@@ -74,10 +74,8 @@ import 'package:fushi_server/src/config/server_config.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_server/src/server_language.dart';
 
-/// 有声书根登记在 `media_sources.mediaKind` 里的串。共享枚举 `SourceLibraryKind` 没有
-/// 有声书（加一个值要改 app 里所有穷举 switch），而这一行只有服务端自己读，所以按原样
-/// 串落库；app 侧 `SourceLibraryKind.tryParse` 对它返回 null，与其它未知种类同样跳过。
-const String kAudiobookSourceMediaKind = 'audiobook';
+/// 有声书根登记在 `media_sources.mediaKind` 里的串（种类登记 [SourceLibraryKind.audiobook]）。
+final String kAudiobookSourceMediaKind = SourceLibraryKind.audiobook.dbValue;
 
 class ScanSummary {
   int videosAdded = 0;
@@ -254,7 +252,7 @@ class LibraryScanner {
             );
           }
           await _groupBookSeries(summary);
-        case kAudiobookSourceMediaKind:
+        case final String audiobook when audiobook == kAudiobookSourceMediaKind:
           final _BookScan scan = await _scanAudiobooks(dir, root, summary);
           if (pruneMissing) {
             await _pruneAudiobookRoot(dir, root.id, scan, summary);

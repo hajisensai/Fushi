@@ -155,7 +155,7 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
             icon: FushiIcons.folderOpen,
             label: t.media_import_inbox,
             description: importInboxHintText(
-              folder: ImportInbox.folderNameFor('manga') ?? '',
+              folder: ImportInbox.folderNameFor(SourceLibraryKind.manga) ?? '',
             ),
             destination: ImportDestination.dialog,
             enabled: _localSourcesKey.currentState?.isBusy != true,
@@ -166,7 +166,7 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
           kind: ImportMethodKind.network,
           icon: FushiIcons.cloud,
           label: t.media_source_add_network,
-          description: importNetworkTransportsSummary('manga'),
+          description: importNetworkTransportsSummary(SourceLibraryKind.manga),
           destination: ImportDestination.source,
           onTap: _addNetworkSource,
         ),
@@ -219,7 +219,7 @@ class _MangaSourcesPageState extends ConsumerState<MangaSourcesPage> {
               addSourceEnabled: _localSourcesKey.currentState?.isBusy != true,
               sources: MediaSourcesView(
                 key: _localSourcesKey,
-                mediaKind: 'manga',
+                kind: SourceLibraryKind.manga,
                 presentation: MediaSourcesPresentation.blocks,
                 entranceIndexOffset: spec.sourceEntranceIndex,
                 onBrowseInterconnect: _browseInterconnect,

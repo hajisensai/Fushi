@@ -7,6 +7,13 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart'
+    show
+        LibraryHost,
+        SourceKindDeferred,
+        SourceKindHosted,
+        SourceKindNotApplicable,
+        SourceLibraryKind;
 import 'package:fushi_engine/sync/fushi_sync_server.dart' show FushiListenScope;
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart'
     show FushiAddressRangeSet;
@@ -17,21 +24,32 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 import 'package:fushi_server/src/server_language.dart';
 
-/// 服务端扫描根支持的 kind：`fushi_server.yaml` 的 `libraries[].kind`、admin API 新增
-/// 库根与 WebUI 选择框共用这一份，与 `LibraryScanner.scanAll` 的分派一一对应。
-/// `music` 刻意不在内（所有者 2026-10-28 决定延后），见 `docs/agent/server-parity-gaps.md`。
-const List<String> kServerLibraryRootKinds = <String>[
-  'video',
-  'book',
-  'manga',
-  'audiobook',
+/// 服务端扫描根支持的 kind：取自种类登记（`SourceLibraryKind` 里服务端已接的种类），
+/// `fushi_server.yaml` 的 `libraries[].kind`、admin API 新增库根与 WebUI 选择框共用这一份，
+/// 扫描分派（引擎 `SourceLibraryScanner`）按同一份登记走。延后的种类（音乐）与不适用的
+/// 种类（游戏）的原因也写在登记里。
+final List<String> kServerLibraryRootKinds = <String>[
+  for (final SourceLibraryKind kind in SourceLibraryKind.hostedOn(
+    LibraryHost.server,
+  ))
+    kind.dbValue,
 ];
 
-/// [kind] 不是服务端支持的扫描根种类时的说明（含可选值；`music` 额外指向缺口文档）。
-String unsupportedLibraryKindMessage(String kind) => kind == 'music'
-    ? 'kind "music" is not supported by fushi_server yet (music libraries are deferred; '
-          'see docs/agent/server-parity-gaps.md); supported: ${kServerLibraryRootKinds.join(' / ')}'
-    : 'unsupported kind "$kind"; supported: ${kServerLibraryRootKinds.join(' / ')}';
+/// [kind] 不是服务端支持的扫描根种类时的说明（含可选值；登记里延后 / 不适用的种类带上
+/// 登记写明的原因）。
+String unsupportedLibraryKindMessage(String kind) {
+  final String supported = kServerLibraryRootKinds.join(' / ');
+  return switch (SourceLibraryKind.tryParse(kind)?.on(LibraryHost.server)) {
+    SourceKindDeferred(:final String note) =>
+      'kind "$kind" is not supported by fushi_server yet ($note); '
+          'supported: $supported',
+    SourceKindNotApplicable(:final String reason) =>
+      'kind "$kind" does not apply to fushi_server ($reason); '
+          'supported: $supported',
+    SourceKindHosted() ||
+    null => 'unsupported kind "$kind"; supported: $supported',
+  };
+}
 
 /// `bind` 配置值 → 互联监听范围（互联 host 与 AnkiConnect 监听的「是否只听本机」判据
 /// 都从这里出，只此一份）：

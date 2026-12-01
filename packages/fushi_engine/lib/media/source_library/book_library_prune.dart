@@ -619,6 +619,12 @@ Future<Set<String>> enumerateBookSourceRelPaths(
         'kind',
         'game roots are reconciled by the game source scanner',
       );
+    case SourceLibraryKind.audiobook:
+      throw ArgumentError.value(
+        kind,
+        'kind',
+        'audiobook roots are keyed by audiobook folders',
+      );
   }
   return <String>{
     for (final String path in paths) bookSourceRelPath(root.path, path),

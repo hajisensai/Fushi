@@ -1775,8 +1775,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   Future<void> _openManageSources() async {
     await showAppDialog<void>(
       context: context,
-      builder: (_) =>
-          MediaSourcesDialog(mediaKind: _mangaOnly ? 'manga' : 'book'),
+      builder: (_) => MediaSourcesDialog(
+        kind: _mangaOnly ? SourceLibraryKind.manga : SourceLibraryKind.book,
+      ),
     );
     if (!mounted) return;
     ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));

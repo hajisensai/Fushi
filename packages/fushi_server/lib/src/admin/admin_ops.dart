@@ -583,8 +583,8 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
       summary:
           'Add a library root folder on the server (created if missing). Undo removes it again (the folder and its files stay).',
       risk: OpRisk.write,
-      params: const <OpParam>[
-        OpParam.string(
+      params: <OpParam>[
+        const OpParam.string(
           'path',
           description: 'Absolute folder path on the server.',
           required: true,
@@ -594,7 +594,7 @@ Future<Object?> _srsSetDeck(AdminDispatch dispatch, String uid, String deck) =>
           description: 'What the folder holds.',
           enumValues: kServerLibraryRootKinds,
         ),
-        OpParam.string(
+        const OpParam.string(
           'id',
           description: 'Optional stable id; generated when omitted.',
         ),

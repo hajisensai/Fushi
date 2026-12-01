@@ -97,7 +97,7 @@ void main() {
     final String spec = File(
       'lib/src/media/import/import_surface_spec.dart',
     ).readAsStringSync();
-    expect(source, contains('importNetworkTransports(widget.mediaKind)'));
+    expect(source, contains('widget.kind.networkTransports'));
     expect(
       spec,
       // 音乐网络来源与视频同一套可流播 transport（逐曲远程播放同样要按偏移读）。
@@ -135,7 +135,7 @@ void main() {
       contains("enabled: !busy && row.videoGroupingMode != 'folder'"),
     );
     expect(view, contains('tooltip: t.video_source_scrape_settings'));
-    expect(view, contains("widget.mediaKind == 'video'"));
+    expect(view, contains('_ui.videoScrape'));
     expect(view, contains('controller.runSourceScan(row.id, scan)'));
     expect(
       view,

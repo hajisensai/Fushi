@@ -52,6 +52,9 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart'
         kDragSubtitleExtensions;
 import 'package:fushi/src/media/import/import_carrier.dart'
     show kMangaCarrierFileExtensions;
+import 'package:fushi/src/media/source_library/source_kind_ui.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show SourceContentMode, SourceLibraryKind;
 import 'package:fushi/src/storage/directory_move.dart'
     show moveDirectoryMerging;
 
@@ -93,11 +96,13 @@ class ImportInbox {
   /// 装在配对的 Windows 主机上、远程启动后串流），本机没有任何游戏导入管线，`Games` 只是
   /// [reservedFolderNames] 里的预留目录，不映射到任何媒体种类。音乐也不单列：视频页的
   /// `Video` 收纯音频并交给音乐库（见 [acceptsFile]）。
-  static const Map<String, String> kindFolderNames = <String, String>{
-    'book': 'Books',
-    'video': 'Video',
-    'manga': 'Manga',
-  };
+  /// 名字登记在 app 的种类能力表里（[SourceKindUi.inboxFolderName]），这里只派生。
+  static final Map<SourceLibraryKind, String> kindFolderNames =
+      <SourceLibraryKind, String>{
+        for (final SourceLibraryKind kind in SourceLibraryKind.values)
+          if (sourceKindUiOf(kind)?.inboxFolderName case final String name)
+            kind: name,
+      };
 
   /// 只建不读的预留子目录（拍板台 kmfCiXlIU_-scope 拍板 c：目录结构与五大模块对齐）。
   ///
@@ -111,12 +116,14 @@ class ImportInbox {
 
   /// [mediaKind] 是否要先把文件移进数据根（`inbox_imports/<域>/<批次>/`）再扫描。
   ///
-  /// 只有视频：库条目原地引用文件。书 / 漫画的导入器把内容复制进书库，原件不再被引用，
-  /// 移进数据根只会制造一份用户看不见、也删不掉的重复（见文件头）。
-  static bool movesIntoDataRoot(String mediaKind) => mediaKind == 'video';
+  /// 只有原地引用源文件的种类（[SourceContentMode.referencedInPlace]，收件箱里只有视频）：
+  /// 库条目原地引用文件。书 / 漫画的导入器把内容复制进书库，原件不再被引用，移进数据根
+  /// 只会制造一份用户看不见、也删不掉的重复（见文件头）。
+  static bool movesIntoDataRoot(SourceLibraryKind mediaKind) =>
+      mediaKind.contentMode == SourceContentMode.referencedInPlace;
 
   /// 收件箱里 [mediaKind] 的分类子目录（不保证存在）；不支持的种类返回 null。
-  static Directory? kindFolder(Directory inbox, String mediaKind) {
+  static Directory? kindFolder(Directory inbox, SourceLibraryKind mediaKind) {
     final String? folder = folderNameFor(mediaKind);
     return folder == null ? null : Directory(p.join(inbox.path, folder));
   }
@@ -135,10 +142,10 @@ class ImportInbox {
   /// 空批次目录（只剩隐藏项）顺手删掉，不当成待续导。
   static Future<List<Directory>> unfinishedBatches({
     required Directory stagingRoot,
-    required String mediaKind,
+    required SourceLibraryKind mediaKind,
   }) async {
     final Directory kindStaging = Directory(
-      p.join(stagingRoot.path, mediaKind),
+      p.join(stagingRoot.path, mediaKind.dbValue),
     );
     if (!await kindStaging.exists()) return const <Directory>[];
     final List<Directory> out = <Directory>[];
@@ -161,7 +168,8 @@ class ImportInbox {
   }
 
   /// [mediaKind] 的收件箱子目录名；不支持的种类返回 null。
-  static String? folderNameFor(String mediaKind) => kindFolderNames[mediaKind];
+  static String? folderNameFor(SourceLibraryKind mediaKind) =>
+      kindFolderNames[mediaKind];
 
   /// [inbox] 下由 Fushi 建的全部子目录名：分类子目录 + 预留子目录。
   static List<String> get allFolderNames => <String>[
@@ -194,29 +202,31 @@ class ImportInbox {
   ///  - video：视频 / 播放列表 / 外挂字幕；纯音频也收——视频来源扫到纯音频交给音乐库
   ///    （`music_audio_intake.dart`），与视频页「导入文件夹」同一结果；
   ///  - manga：单卷载体（`.mokuro` / 压缩包 / PDF）与页图。
-  static bool acceptsFile(String mediaKind, String path) {
+  static bool acceptsFile(SourceLibraryKind mediaKind, String path) {
     final String ext = _extensionOf(path);
     if (ext.isEmpty) return false;
     switch (mediaKind) {
-      case 'book':
+      case SourceLibraryKind.book:
         return _bare(<String>[
           ...kDragBookExtensions,
           ...kDragSubtitleExtensions,
           ...kDragAudioExtensions,
         ]).contains(ext);
-      case 'video':
+      case SourceLibraryKind.video:
         return _bare(<String>[
               ...kVideoExtensions,
               ...kDragPlaylistExtensions,
               ...kDragSubtitleExtensions,
             ]).contains(ext) ||
             isAudioOnlyMediaPath(path);
-      case 'manga':
+      case SourceLibraryKind.manga:
         return _bare(<String>[
           ...kMangaCarrierFileExtensions,
           ...kMangaImageExtensions,
         ]).contains(ext);
-      default:
+      case SourceLibraryKind.music:
+      case SourceLibraryKind.game:
+      case SourceLibraryKind.audiobook:
         return false;
     }
   }
@@ -226,7 +236,7 @@ class ImportInbox {
   /// - 隐藏项（`.` 开头：`.DS_Store`、「文件」App 的 `.Trash` 等）不碰；
   /// - 子目录整个收走（整季视频、页图文件夹、原盘目录都是目录形态，归属交给扫描器判）；
   /// - 文件看 [acceptsFile]。
-  static bool shouldTake(String mediaKind, FileSystemEntity entity) {
+  static bool shouldTake(SourceLibraryKind mediaKind, FileSystemEntity entity) {
     final String name = p.basename(entity.path);
     if (name.isEmpty || name.startsWith('.')) return false;
     if (entity is Directory) return true;
@@ -237,7 +247,7 @@ class ImportInbox {
   /// 收件箱 [inbox] 里 [mediaKind] 子目录下待导入的顶层条目。子目录不存在时为空。
   static Future<List<FileSystemEntity>> pendingEntries({
     required Directory inbox,
-    required String mediaKind,
+    required SourceLibraryKind mediaKind,
   }) async {
     final String? folder = folderNameFor(mediaKind);
     if (folder == null) return const <FileSystemEntity>[];
@@ -266,7 +276,7 @@ class ImportInbox {
   /// 它们的归属没法凭名字判断；用「文件」App 的用户本来就能把目录放进分类子目录。
   static Future<List<File>> pendingRootFiles({
     required Directory inbox,
-    required String mediaKind,
+    required SourceLibraryKind mediaKind,
   }) async {
     if (folderNameFor(mediaKind) == null) return const <File>[];
     if (!await inbox.exists()) return const <File>[];
@@ -283,7 +293,7 @@ class ImportInbox {
   /// 根上。目标名由 [planRootAdoption] 按依赖组整组分配，见其说明。
   static Future<List<String>> adoptRootFiles({
     required Directory inbox,
-    required String mediaKind,
+    required SourceLibraryKind mediaKind,
     required List<File> files,
   }) async {
     final Directory? kindDir = kindFolder(inbox, mediaKind);
@@ -483,7 +493,7 @@ class ImportInbox {
   static Future<ImportInboxBatch?> takeBatch({
     required Directory inbox,
     required Directory stagingRoot,
-    required String mediaKind,
+    required SourceLibraryKind mediaKind,
     DateTime? now,
   }) async {
     final List<FileSystemEntity> pending = await pendingEntries(
@@ -492,7 +502,7 @@ class ImportInbox {
     );
     if (pending.isEmpty) return null;
     final Directory batch = await _freshBatchDirectory(
-      Directory(p.join(stagingRoot.path, mediaKind)),
+      Directory(p.join(stagingRoot.path, mediaKind.dbValue)),
       now ?? DateTime.now(),
     );
     await batch.create(recursive: true);

@@ -3510,7 +3510,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   Future<void> _openManageSources() async {
     await showAppDialog<void>(
       context: context,
-      builder: (_) => const MediaSourcesDialog(mediaKind: 'video'),
+      builder: (_) => const MediaSourcesDialog(kind: SourceLibraryKind.video),
     );
     // 注意：本对话框管的是**扫描根**（本地目录 / SFTP / FTP 源库），改不了互联对端，
     // 所以这里不做远端缓存失效——换对端的失效由 [remoteLibraryCacheProvider] 订阅

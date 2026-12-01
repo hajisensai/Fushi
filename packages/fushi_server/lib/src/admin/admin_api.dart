@@ -879,25 +879,27 @@ class AdminApi {
 
   /// 按库根 kind 分派的 force 对账（见 [_removeLibrary]）。
   Future<LibraryPruneReport> _purgeRoot(LibraryRootConfig library) async {
-    if (library.kind == kAudiobookSourceMediaKind) {
-      final SourceLibraryRow? source =
-          await LibraryScanner.findLocalSourceByMediaKind(
-            ctx.db,
-            library.path,
-            kAudiobookSourceMediaKind,
-          );
-      if (source == null) {
-        return const LibraryPruneReport(considered: 0, missing: 0, deleted: 0);
-      }
-      return LibraryScanner.pruneAudiobookSource(
-        db: ctx.db,
-        source: source,
-        root: Directory(library.path),
-        force: true,
-      );
-    }
     final SourceLibraryKind? kind = SourceLibraryKind.tryParse(library.kind);
     switch (kind) {
+      case SourceLibraryKind.audiobook:
+        final SourceLibraryRow? source = await LibraryScanner.findLocalSource(
+          ctx.db,
+          library.path,
+          SourceLibraryKind.audiobook,
+        );
+        if (source == null) {
+          return const LibraryPruneReport(
+            considered: 0,
+            missing: 0,
+            deleted: 0,
+          );
+        }
+        return LibraryScanner.pruneAudiobookSource(
+          db: ctx.db,
+          source: source,
+          root: Directory(library.path),
+          force: true,
+        );
       case SourceLibraryKind.video:
         return pruneMissingVideoRows(
           repository: VideoBookRepository(ctx.db),

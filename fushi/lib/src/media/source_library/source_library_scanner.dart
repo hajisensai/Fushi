@@ -2220,6 +2220,9 @@ class SourceLibraryScanner {
         case SourceLibraryKind.game:
           // 同上：游戏来源分流给 [_scanGameSource]。
           throw StateError('game sources are routed to _scanGameSource');
+        case SourceLibraryKind.audiobook:
+          // 种类登记里 app 侧没接：没有入口登记这种来源。
+          throw StateError('audiobook sources are not hosted in the app');
       }
     } catch (e, stack) {
       // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。

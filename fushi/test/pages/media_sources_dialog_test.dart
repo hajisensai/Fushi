@@ -16,8 +16,6 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/import/import_surface_spec.dart'
-    show importNetworkTransports;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/media_sources_dialog.dart';
@@ -56,7 +54,11 @@ Future<void> _pumpDialog(
         // 固定窄窗，避免 master-detail 宽窗分支（既往测试教训）。
         home: MediaQuery(
           data: const MediaQueryData(size: Size(420, 800)),
-          child: Scaffold(body: MediaSourcesDialog(mediaKind: mediaKind)),
+          child: Scaffold(
+            body: MediaSourcesDialog(
+              kind: SourceLibraryKind.tryParse(mediaKind)!,
+            ),
+          ),
         ),
       ),
     ),
@@ -325,7 +327,9 @@ void main() {
         child: MaterialApp(
           home: MediaQuery(
             data: const MediaQueryData(size: Size(420, 800)),
-            child: Scaffold(body: MediaSourcesDialog(mediaKind: 'video')),
+            child: Scaffold(
+              body: MediaSourcesDialog(kind: SourceLibraryKind.video),
+            ),
           ),
         ),
       ),
@@ -494,23 +498,25 @@ void main() {
         // 四选、视频去掉 FTP，见 _networkTransports），测试连接复用 sync 子系统的
         // WebDavSyncBackend（PROPFIND 探活），凭据仍走 saveSecret（上面的红线守卫
         // 覆盖），绝不作为列写进来源行。
-        // #3515（IM10）起 transport 集的真相源是 import_surface_spec 的
-        // [importNetworkTransports]（导入页网络共享块的说明也从它派生），来源页
-        // 只转发——这里钉转发 + 直接测真相源的取值。
+        // transport 集的真相源是种类登记 [SourceLibraryKind.networkTransports]（导入页
+        // 网络共享块的说明也从它派生），来源页只转发——这里钉转发 + 直接测登记的取值。
         expect(
-          src.contains('importNetworkTransports(widget.mediaKind)'),
+          src.contains('widget.kind.networkTransports'),
           isTrue,
-          reason: '来源页的 transport 集必须取自 importNetworkTransports',
+          reason: '来源页的 transport 集必须取自种类登记',
         );
-        for (final String kind in <String>['book', 'manga']) {
-          expect(importNetworkTransports(kind), <String>[
+        for (final SourceLibraryKind kind in <SourceLibraryKind>[
+          SourceLibraryKind.book,
+          SourceLibraryKind.manga,
+        ]) {
+          expect(kind.networkTransports, <String>[
             'sftp',
             'ftp',
             'webdav',
             'alist',
           ], reason: '书/漫画的网络来源 transport 集必须提供 SFTP/FTP/WebDAV/AList 四选');
         }
-        expect(importNetworkTransports('video'), <String>[
+        expect(SourceLibraryKind.video.networkTransports, <String>[
           'sftp',
           'webdav',
           'alist',

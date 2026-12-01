@@ -2614,7 +2614,7 @@ sub_b/ep2.mp4
         expect(after.lastScanError, isNull);
 
         // DAO 计数分支：manga 源按 epub_books(format='manga') 反向 COUNT。
-        expect(await db.countMediaBySourceId(sid, 'manga'), 1);
+        expect(await db.countMediaBySourceId(sid, SourceLibraryKind.manga), 1);
       },
     );
 
