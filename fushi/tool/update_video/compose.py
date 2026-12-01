@@ -187,10 +187,31 @@ def clip_segment(seg: dict, clips: Path, out: Path, work: Path, painter: Painter
     )
     audio_in = ["-ss", f"{start}", "-t", f"{dur}", "-i", str(src)] if has_audio(src) else \
         ["-f", "lavfi", "-t", f"{dur}", "-i", "anullsrc=r=48000:cl=stereo"]
-    af = f"[2:a]aresample=48000,afade=t=in:d={FADE},afade=t=out:st={fade_out}:d={FADE},apad[aout]"
+    # audioCues：录屏只有画面时，把 app 当时播的音频按原时刻混回来（cues.json 由录制场景写，
+    # [{"atMs": 相对片段开头, "file": 同目录文件名}]，文件可以是音频也可以是带声音的视频片段）。
+    cue_in: list[str] = []
+    cue_f = ""
+    cue_labels = ""
+    if seg.get("audioCues"):
+        cues_path = Path(seg["audioCues"])
+        for i, cue in enumerate(json.loads(cues_path.read_text(encoding="utf-8"))):
+            at = cue["atMs"] / 1000 - start
+            if at < 0 or at >= dur:
+                continue
+            k = 3 + len(cue_in) // 2
+            cue_in += ["-i", str(cues_path.parent / cue["file"])]
+            ms = round(at * 1000)
+            cue_f += (f"[{k}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                      f"adelay={ms}|{ms},apad,atrim=duration={dur:.3f}[c{i}];")
+            cue_labels += f"[c{i}]"
+    mix_in = "[2:a]aresample=48000,aformat=channel_layouts=stereo"
+    if cue_labels:
+        n = cue_labels.count("[") + 1
+        mix_in = f"{cue_f}{mix_in}[base_a];[base_a]{cue_labels}amix=inputs={n}:normalize=0:duration=first"
+    af = f"{mix_in},afade=t=in:d={FADE},afade=t=out:st={fade_out}:d={FADE},apad[aout]"
     run(["ffmpeg", "-y", "-ss", f"{start}", "-t", f"{dur}", "-i", str(src),
          "-loop", "1", "-framerate", str(FPS), "-t", f"{dur}", "-i", str(cap),
-         *audio_in,
+         *audio_in, *cue_in,
          "-filter_complex", vf + ";" + af, "-map", "[v]", "-map", "[aout]", "-t", f"{dur}",
          *ENC, str(out)])
 

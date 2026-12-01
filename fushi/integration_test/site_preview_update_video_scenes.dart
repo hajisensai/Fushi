@@ -688,13 +688,26 @@ Future<void> _sceneUvSrsCard(_Ctx c) async {
   final ProviderContainer container = ProviderScope.containerOf(c.nav.context);
   final SrsDbStore store = (await container.read(srsStoreProvider.future))!;
   final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  // 录屏只有画面：复习页翻面自动播放的卡片音频（句子原声 / 片段）经这层照常播放，同时记下
+  // 开播时刻和文件，成片按原时刻把同一份音频混回去（compose.py 的 audioCues）。
+  final List<(DateTime, String)> played = <(DateTime, String)>[];
   unawaited(
     c.nav.push(
       adaptivePageRoute<void>(
         context: c.nav.context,
-        builder: (_) => SrsReviewPage(
-          deckId: store.defaultDeckId,
-          deckName: (cfg['deckName'] as String?) ?? 'English',
+        builder: (_) => ProviderScope(
+          overrides: <Override>[
+            srsCardAudioOutputProvider.overrideWith(
+              (Ref ref) => _UvLoggingCardAudioOutput(
+                srsDefaultCardAudioOutput(ref),
+                played,
+              ),
+            ),
+          ],
+          child: SrsReviewPage(
+            deckId: store.defaultDeckId,
+            deckName: (cfg['deckName'] as String?) ?? 'English',
+          ),
         ),
       ),
     ),
@@ -728,6 +741,7 @@ Future<void> _sceneUvSrsCard(_Ctx c) async {
     await _hold(tester, const Duration(milliseconds: 900));
   }
   await _hold(tester, const Duration(milliseconds: 1500));
+  _uvWriteAudioCues('srs-card-audio', rec.startedAt, played);
   await c.end(
     'uv-srs-card',
     rec,
@@ -738,6 +752,49 @@ Future<void> _sceneUvSrsCard(_Ctx c) async {
   );
   c.nav.popUntil((Route<dynamic> r) => r.isFirst);
   await _hold(tester, const Duration(seconds: 1));
+}
+
+/// 复习页的卡片音频出口：照常交给 [_inner] 播，同时记下每段开播的时刻和文件。
+class _UvLoggingCardAudioOutput implements SrsCardAudioOutput {
+  _UvLoggingCardAudioOutput(this._inner, this._played);
+
+  final SrsCardAudioOutput _inner;
+  final List<(DateTime, String)> _played;
+
+  @override
+  Future<String?> resolve(String name) => _inner.resolve(name);
+
+  @override
+  Future<bool> playToEnd(String path) {
+    _played.add((DateTime.now(), path));
+    return _inner.playToEnd(path);
+  }
+
+  @override
+  Future<void> stop() => _inner.stop();
+}
+
+/// 把录制期间播过的音频拷进夹具目录 [dirName]（测试数据根是临时的），写
+/// `cues.json`：`[{"atMs": 相对录制开始, "file": 拷贝后的文件名}]`。录制开始前播的不要。
+void _uvWriteAudioCues(
+  String dirName,
+  DateTime recStartedAt,
+  List<(DateTime, String)> played,
+) {
+  final Directory dir = Directory(_uvPath(dirName));
+  if (dir.existsSync()) dir.deleteSync(recursive: true);
+  dir.createSync(recursive: true);
+  final List<Map<String, Object?>> cues = <Map<String, Object?>>[];
+  for (final (DateTime at, String path) in played) {
+    final int atMs = at.difference(recStartedAt).inMilliseconds;
+    if (atMs < 0) continue;
+    final String name =
+        '${cues.length.toString().padLeft(2, '0')}${p.extension(path)}';
+    File(path).copySync(p.join(dir.path, name));
+    cues.add(<String, Object?>{'atMs': atMs, 'file': name});
+  }
+  File(p.join(dir.path, 'cues.json')).writeAsStringSync(jsonEncode(cues));
+  debugPrint('[uv-srs-card] audio cues ${jsonEncode(cues)}');
 }
 
 /// 浏览器扩展段：让扩展连**本测试 app** 的 Fushi API 服务，由 headless Chrome 录 YouTube

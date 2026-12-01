@@ -143,6 +143,7 @@ import 'package:fushi_srs/fushi_srs.dart'
     show SrsSourceKind, SrsSourceRef, SrsTrustedClock;
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/srs/srs_card_autoplay.dart';
 import 'package:path/path.dart' as p;
 import 'package:window_manager/window_manager.dart';
 
