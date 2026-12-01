@@ -144,7 +144,7 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
       return;
     }
     try {
-      await widget.manager.editStore(store, url);
+      await widget.manager.editStore(store.indexUrl, url);
     } on Object catch (error) {
       _showError(error);
     }
@@ -168,7 +168,7 @@ class _LnReaderExtensionsSectionState extends State<LnReaderExtensionsSection> {
     )) {
       return;
     }
-    await widget.manager.removeStore(store);
+    await widget.manager.removeStore(store.indexUrl);
   }
 
   Future<void> _install(LnReaderRepoPlugin plugin) async {

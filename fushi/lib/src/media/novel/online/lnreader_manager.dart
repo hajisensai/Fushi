@@ -10,6 +10,8 @@ import 'package:fushi/src/media/novel/online/lnreader_download_counts.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/net/github_mirrors.dart';
+import 'package:fushi_engine/utils/net/extension_store_url.dart';
 
 /// LNReader 官方插件仓库地址。**不再内置**（2026-10-09 用户口径：「扩展仓库内置
 /// 仓库全部不内置」）——仓库列表与漫画 / 视频一样从空开始，由用户自己添加。
@@ -384,18 +386,14 @@ class LnReaderManager extends ChangeNotifier {
 
   // ── 仓库 ────────────────────────────────────────────────────────────────
 
-  /// 规范化并校验仓库地址；非 http(s) 返回 null。
-  static String? normaliseStoreUrl(String raw) {
-    final String value = raw.trim();
-    final Uri? uri = Uri.tryParse(value);
-    if (uri == null || uri.host.isEmpty) return null;
-    if (uri.scheme != 'https' && uri.scheme != 'http') return null;
-    return uri.toString();
-  }
-
-  Future<void> addStore(String rawUrl) async {
-    final String? url = normaliseStoreUrl(rawUrl);
-    if (url == null) throw FormatException('Invalid repository URL', rawUrl);
+  /// 仓库地址校验与归一化走全仓唯一判据 [requireExtensionStoreUrl]（与 Mihon
+  /// 仓库共用：全角句点 / 表意句号归一化，明文 http 要调用方拿到用户同意后传
+  /// [allowInsecure]）。
+  Future<void> addStore(String rawUrl, {bool allowInsecure = false}) async {
+    final String url = requireExtensionStoreUrl(
+      rawUrl,
+      allowInsecure: allowInsecure,
+    ).toString();
     await ensureReady();
     if (_stores.any((LnReaderStore store) => store.indexUrl == url)) return;
     _stores = <LnReaderStore>[
@@ -407,13 +405,20 @@ class LnReaderManager extends ChangeNotifier {
     await refreshStores();
   }
 
-  Future<void> editStore(LnReaderStore store, String rawUrl) async {
-    final String? url = normaliseStoreUrl(rawUrl);
-    if (url == null) throw FormatException('Invalid repository URL', rawUrl);
+  /// 把 [fromIndexUrl] 那个仓库的地址改成 [rawUrl]（位置不变）。
+  Future<void> editStore(
+    String fromIndexUrl,
+    String rawUrl, {
+    bool allowInsecure = false,
+  }) async {
+    final String url = requireExtensionStoreUrl(
+      rawUrl,
+      allowInsecure: allowInsecure,
+    ).toString();
     await ensureReady();
     _stores = <LnReaderStore>[
       for (final LnReaderStore existing in _stores)
-        if (existing.indexUrl == store.indexUrl)
+        if (existing.indexUrl == fromIndexUrl)
           LnReaderStore(indexUrl: url, name: lnReaderStoreDisplayName(url))
         else
           existing,
@@ -423,15 +428,15 @@ class LnReaderManager extends ChangeNotifier {
     await refreshStores();
   }
 
-  Future<void> removeStore(LnReaderStore store) async {
+  Future<void> removeStore(String indexUrl) async {
     await ensureReady();
     _stores = <LnReaderStore>[
       for (final LnReaderStore existing in _stores)
-        if (existing.indexUrl != store.indexUrl) existing,
+        if (existing.indexUrl != indexUrl) existing,
     ];
     _available = <LnReaderRepoPlugin>[
       for (final LnReaderRepoPlugin plugin in _available)
-        if (plugin.storeUrl != store.indexUrl) plugin,
+        if (plugin.storeUrl != indexUrl) plugin,
     ];
     await _writeState();
     _notify();
@@ -447,9 +452,10 @@ class LnReaderManager extends ChangeNotifier {
       final List<LnReaderRepoPlugin> merged = <LnReaderRepoPlugin>[];
       for (final LnReaderStore store in _stores) {
         try {
-          final List<LnReaderRepoPlugin> plugins = parseLnReaderIndex(
-            await _getText(store.indexUrl),
-            storeUrl: store.indexUrl,
+          // 解析在候选循环里跑：镜像回一页 HTML 当场判死、换下一个。
+          final List<LnReaderRepoPlugin> plugins = await _fetch(
+            store.indexUrl,
+            (String body) => parseLnReaderIndex(body, storeUrl: store.indexUrl),
           );
           merged.addAll(plugins);
           stores.add(store.withError(null));
@@ -514,10 +520,18 @@ class LnReaderManager extends ChangeNotifier {
     _notify();
   }
 
-  Future<String> _getText(String url) async {
+  /// 拉 [url] 并在候选循环内用 [parse] 判「内容可用」：GitHub 直链走
+  /// [fetchWithGitHubMirrors]（与 Mihon 仓库同一份镜像回退，BUG-1875）。
+  Future<T> _fetch<T>(String url, T Function(String body) parse) =>
+      fetchWithGitHubMirrors<T>(
+        Uri.parse(url),
+        (Uri candidate) async => parse(await _getText(candidate)),
+      );
+
+  Future<String> _getText(Uri url) async {
     final HttpClient client = _httpClientFactory();
     try {
-      final HttpClientRequest request = await client.getUrl(Uri.parse(url));
+      final HttpClientRequest request = await client.getUrl(url);
       final HttpClientResponse response = await request.close().timeout(
         const Duration(seconds: 30),
       );
@@ -526,7 +540,7 @@ class LnReaderManager extends ChangeNotifier {
           .join()
           .timeout(const Duration(seconds: 60));
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw HttpException('HTTP ${response.statusCode}', uri: Uri.parse(url));
+        throw HttpException('HTTP ${response.statusCode}', uri: url);
       }
       return body;
     } finally {
@@ -558,10 +572,12 @@ class LnReaderManager extends ChangeNotifier {
     if (!_busy.add(plugin.id)) return;
     _notify();
     try {
-      final String code = await _getText(plugin.url);
-      if (!code.contains('exports')) {
-        throw FormatException('Not an LNReader plugin', plugin.url);
-      }
+      final String code = await _fetch(plugin.url, (String body) {
+        if (!body.contains('exports')) {
+          throw FormatException('Not an LNReader plugin', plugin.url);
+        }
+        return body;
+      });
       await _writeAtomically(pluginFile(plugin.id), code);
       final LnReaderInstalledPlugin? existing = installedById(plugin.id);
       final int nextOrder = _installed.isEmpty

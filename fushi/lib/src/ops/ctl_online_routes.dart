@@ -13,6 +13,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi_engine/utils/net/extension_store_url.dart';
 import 'package:fushi_engine/media/external_provider.dart'
     show ExternalProviderFailure;
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
@@ -293,19 +294,20 @@ class _OnlineCtl {
   Future<Object?> addRepo(CtlCall call) async {
     final OnlineCtlKind kind = _kind(call);
     final String url = call.requireString('url');
-    if (kind == OnlineCtlKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      if (LnReaderManager.normaliseStoreUrl(url) == null) {
-        throw CtlFailure.badRequest('仓库地址必须是 http(s)：$url');
-      }
-      await manager.addStore(url);
-      return <String, Object?>{'kind': kind.name, 'url': url};
+    // 地址判据与扩展页同一处（[checkExtensionStoreUrl]，Mihon / LNReader 共用）。
+    // 明文仓库：扩展页要用户在确认框里显式同意，这里对应 `allowInsecure: true`；
+    // 没给就拒，不替用户放行。
+    final bool insecure = isInsecureExtensionStoreUrl(url);
+    if (checkExtensionStoreUrl(url, allowInsecure: true).uri == null) {
+      throw CtlFailure.badRequest('仓库地址必须是 http(s)：$url');
     }
-    // 明文仓库：扩展页要用户在确认框里显式同意（_confirmInsecureUrl），这里对应
-    // `allowInsecure: true`；没给就拒，不替用户放行。
-    final bool insecure = Uri.tryParse(url)?.scheme == 'http';
     if (insecure && call.optBool('allowInsecure') != true) {
       throw CtlFailure.rejected('仓库是明文 http：确认信任后加 --insecure 重试（$url）');
+    }
+    if (kind == OnlineCtlKind.novel) {
+      final LnReaderManager manager = await _lnReader();
+      await manager.addStore(url, allowInsecure: insecure);
+      return <String, Object?>{'kind': kind.name, 'url': url};
     }
     final MihonManager manager = await _mihon(kind);
     await _mihonErrors(() => manager.addStore(url, allowInsecure: insecure));
@@ -318,11 +320,10 @@ class _OnlineCtl {
     _requireConfirm(call, '删除仓库');
     if (kind == OnlineCtlKind.novel) {
       final LnReaderManager manager = await _lnReader();
-      final LnReaderStore? store = manager.stores
-          .where((LnReaderStore s) => s.indexUrl == url)
-          .firstOrNull;
-      if (store == null) throw CtlFailure.notFound('没有这个仓库：$url');
-      await manager.removeStore(store);
+      if (!manager.stores.any((LnReaderStore s) => s.indexUrl == url)) {
+        throw CtlFailure.notFound('没有这个仓库：$url');
+      }
+      await manager.removeStore(url);
       return null;
     }
     final MihonManager manager = await _mihon(kind);

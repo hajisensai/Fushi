@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
+import 'package:fushi_engine/utils/net/extension_store_url.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -162,7 +163,7 @@ void main() {
   Future<LnReaderManager> ready({FakeLnReaderRuntime? runtime}) async {
     final LnReaderManager m = manager(runtime ?? FakeLnReaderRuntime());
     await m.initialise();
-    await m.addStore('$base/plugins.min.json');
+    await m.addStore('$base/plugins.min.json', allowInsecure: true);
     return m;
   }
 
@@ -225,7 +226,7 @@ void main() {
     );
 
     // 可以像普通仓库一样改地址 / 删除。
-    await m.removeStore(m.stores.first);
+    await m.removeStore(m.stores.first.indexUrl);
     expect(m.stores.map((LnReaderStore s) => s.indexUrl), <String>[
       '$base/plugins.min.json',
     ]);
@@ -345,7 +346,7 @@ void main() {
 
   test('刷新仓库：坏条目跳过，失败仓库只记在自己身上', () async {
     final LnReaderManager m = await ready();
-    await m.addStore('$base/not-a-repo');
+    await m.addStore('$base/not-a-repo', allowInsecure: true);
     expect(
       m.available.map((LnReaderRepoPlugin p) => p.id),
       contains('yomou.syosetu'),
@@ -495,7 +496,7 @@ void main() {
 
         // 修复前：内存里的空状态在这一步整份写回，已装插件与仓库全丢。
         await expectLater(
-          m.addStore('$base/plugins.min.json'),
+          m.addStore('$base/plugins.min.json', allowInsecure: true),
           throwsA(isA<FileSystemException>()),
         );
         await expectLater(m.ensureReady(), throwsA(isA<FileSystemException>()));
@@ -580,7 +581,7 @@ void main() {
         expect(await backup.readAsString(), broken, reason: '原文件留底，不被覆盖。');
         expect(state.existsSync(), isFalse);
 
-        await m.addStore('$base/plugins.min.json');
+        await m.addStore('$base/plugins.min.json', allowInsecure: true);
         expect(state.existsSync(), isTrue);
         expect(await backup.readAsString(), broken);
         await state.delete();
@@ -653,10 +654,27 @@ void main() {
     expect(compareLnReaderVersions('2.0.0', '10.0.0'), lessThan(0));
   });
 
-  test('仓库地址校验与显示名', () {
-    expect(LnReaderManager.normaliseStoreUrl('ftp://x/y'), isNull);
+  test('仓库地址走共用判据：归一化全角句点、明文 http 要显式同意', () async {
+    final LnReaderManager m = await ready();
+    await expectLater(
+      m.addStore('ftp://x/y'),
+      throwsA(isA<ExtensionStoreUrlException>()),
+    );
+    await expectLater(
+      m.addStore('$base/plugins.min.json'),
+      throwsA(
+        isA<ExtensionStoreUrlException>().having(
+          (ExtensionStoreUrlException e) => e.problem,
+          'problem',
+          ExtensionStoreUrlProblem.insecure,
+        ),
+      ),
+    );
     expect(
-      LnReaderManager.normaliseStoreUrl('  https://a.b/c.json '),
+      checkExtensionStoreUrl(
+        '  https://a。b/c.json ',
+        allowInsecure: false,
+      ).uri.toString(),
       'https://a.b/c.json',
     );
     expect(
@@ -673,7 +691,7 @@ void main() {
       (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
     );
     await m.install(official);
-    await m.addStore('$base/evil.json');
+    await m.addStore('$base/evil.json', allowInsecure: true);
 
     final LnReaderRepoPlugin listed = m.available.firstWhere(
       (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
