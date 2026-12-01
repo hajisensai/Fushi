@@ -195,6 +195,7 @@ void main() {
     LegacyDownloadBackend backend, {
     MigrationFaultInjector? faults,
     Duration externalSnapshotTimeout = kLegacyExternalSnapshotTimeout,
+    Future<String> Function(File file)? readLegacyFile,
   }) => HostStepRunner(
     db: database,
     side: HostStepSide.app,
@@ -210,6 +211,7 @@ void main() {
         onIssue: issues.add,
         externalSnapshotTimeout: externalSnapshotTimeout,
         now: () => DateTime.fromMillisecondsSinceEpoch(3000),
+        readLegacyFile: readLegacyFile,
       ),
     ],
   ).run();
@@ -396,12 +398,12 @@ void main() {
   });
 
   test('external backend unreachable: every plan is kept, actionable, and the '
-      'issue says why (type + redacted message), Errors included', () async {
+      'issue says why (type + redacted message)', () async {
     final LegacyDownloadPlan legacy = plan();
     await writePlan(legacy);
     await runStep(
       qbBackend(
-        (Set<String> _) async => throw StateError(
+        (Set<String> _) async => throw const HttpException(
           'login failed for http://admin:hunter2@qb.local/api?password=hunter2',
         ),
       ),
@@ -414,10 +416,37 @@ void main() {
     expect(await ledgerKind(), 'host');
     final LegacyImportIssue issue = issues.single;
     expect(issue.kind, LegacyImportIssueKind.backendUnreachable);
-    expect(issue.message, contains('StateError'));
+    expect(issue.message, contains('HttpException'));
     expect(issue.message, contains('login failed'));
     expect(issue.message, isNot(contains('hunter2')));
   });
+
+  test(
+    'a programming error while listing the external backend is not '
+    'mistaken for "unreachable": it propagates and the step stays undone',
+    () async {
+      final LegacyDownloadPlan legacy = plan();
+      final File source = await writePlan(legacy);
+      await expectLater(
+        runStep(
+          qbBackend((Set<String> _) async => throw StateError('lister bug')),
+        ),
+        throwsStateError,
+      );
+      expect(await ledgerKind(), isNull);
+      expect(await database.getVideoDownloadJobs(), isEmpty);
+      expect(source.existsSync(), isTrue);
+      expect(issues, isEmpty);
+
+      await runStep(
+        qbBackend(snapshot(<LegacyBackendTorrent>[seededTorrent(legacy)])),
+      );
+      expect(
+        (await database.getVideoDownloadJobs()).single.backendKind,
+        'qbittorrent',
+      );
+    },
+  );
 
   test('external backend that never answers is capped by the snapshot timeout '
       'instead of holding startup', () async {
@@ -550,6 +579,109 @@ void main() {
     expect(source.existsSync(), isFalse);
   });
 
+  test('a plan that cannot be read on the first launch (IO, e.g. a scanner '
+      'holding it) is not mistaken for a corrupt one: the step stays undone, '
+      'and the next launch imports it into the job table', () async {
+    final LegacyDownloadPlan legacy = plan();
+    final File source = await writePlan(legacy);
+    await expectLater(
+      runStep(
+        const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+        readLegacyFile: (File file) async => throw FileSystemException(
+          'The process cannot access the file',
+          file.path,
+          const OSError('sharing violation', 32),
+        ),
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(await ledgerKind(), isNull);
+    expect(await database.getVideoDownloadJobs(), isEmpty);
+    expect(source.existsSync(), isTrue);
+    expect(await pendingLegacyPlanTorrentIds(root), <String>{legacy.id});
+
+    final HostStepReport second = await runStep(
+      const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+    );
+    expect(second.applied, <V183HostStepId>[V183HostStepId.n1LegacyPlansFinal]);
+    final VideoDownloadJobRow job =
+        (await database.getVideoDownloadJobs()).single;
+    expect(job.jobId, 'legacy-plan:${legacy.id}');
+    expect(job.resourceProvider, isNot('legacy-import-report'));
+    expect(source.existsSync(), isFalse);
+    expect(archived('plans', p.basename(source.path)).existsSync(), isTrue);
+    expect(
+      File(
+        p.join(
+          root.path,
+          'legacy_import_quarantine',
+          'plans',
+          p.basename(source.path),
+        ),
+      ).existsSync(),
+      isFalse,
+    );
+  });
+
+  test('pendingLegacyPlanTorrentIds keeps unreadable and corrupt plans too '
+      '(by the v182 file name `<infohash>.json`)', () async {
+    final Directory plans = Directory(p.join(root.path, 'plans'));
+    await plans.create(recursive: true);
+    const String corruptHash = 'CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC';
+    await File(
+      p.join(plans.path, '$corruptHash.json'),
+    ).writeAsString('{not-json');
+    expect(await pendingLegacyPlanTorrentIds(root), <String>{
+      corruptHash.toLowerCase(),
+    });
+  });
+
+  test(
+    'archival follows the committed manifest, not a fresh decode: files '
+    'that showed up after the import are left in place and reported',
+    () async {
+      final LegacyDownloadPlan legacy = plan();
+      final File source = await writePlan(legacy);
+      final File corrupt = File(p.join(root.path, 'plans', 'broken.json'));
+      await corrupt.writeAsString('{not-json');
+      await expectLater(
+        runStep(
+          const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+          faults: _CrashAt(MigrationFaultPoint.hostStepAfterCommit),
+        ),
+        throwsStateError,
+      );
+      final Map<String, dynamic> detail = await ledgerDetail();
+      expect(detail['archiveFiles'], <String>['plans/${legacy.id}.json']);
+      expect(detail['quarantineFiles'], <String>['plans/broken.json']);
+      // 提交之后才出现的文件：不在已提交导入的清单里。
+      final File straggler = File(p.join(root.path, 'plans', 'late.json'));
+      await straggler.writeAsString(jsonEncode(_v182PlanJson(legacy)));
+      issues.clear();
+
+      await runStep(const LegacyUnavailableDownloadBackend());
+
+      expect(source.existsSync(), isFalse);
+      expect(archived('plans', p.basename(source.path)).existsSync(), isTrue);
+      expect(corrupt.existsSync(), isFalse);
+      expect(
+        File(
+          p.join(root.path, 'legacy_import_quarantine', 'plans', 'broken.json'),
+        ).existsSync(),
+        isTrue,
+      );
+      expect(straggler.existsSync(), isTrue, reason: '清单外的文件原地不动');
+      expect(issueKinds(), <LegacyImportIssueKind>[
+        LegacyImportIssueKind.unlistedFile,
+      ]);
+      expect(
+        File(p.join(root.path, 'legacy_import_manifest.json')).existsSync(),
+        isTrue,
+        reason: '没挪完就留着清单，下次启动接着挪',
+      );
+    },
+  );
+
   test(
     'crash after commit, before archive: the next launch only archives',
     () async {
@@ -576,6 +708,11 @@ void main() {
       final VideoDownloadJobRow job =
           (await database.getVideoDownloadJobs()).single;
       expect(job.backendKind, 'embedded', reason: '已完成的步骤不再改库');
+      expect(
+        File(p.join(root.path, 'legacy_import_manifest.json')).existsSync(),
+        isFalse,
+        reason: '全挪完删清单',
+      );
     },
   );
 
@@ -978,6 +1115,73 @@ void main() {
     expect(audiobook.mediaKind, 'audiobook');
     expect(audiobook.organizationPolicy, 'discovery-audiobook');
     expect(audiobook.subtitlePolicy, 'none');
+  });
+
+  // 集成方定（PR 正文「集成方替用户定的」）：v182 的 `subtitleAlignPending`（只有「这一轮
+  // 产出的暂存字幕」才在下完那一轮对轴；更老的计划缺字段 = false = 不对轴）不导入。导入后
+  // 暂存字幕一律交给管线的同一条规则：装了对齐器（用户开了「按参考轨对轴」）就对轴再落盘，
+  // 没装就原样落盘（`_installLegacyStagedSubtitles` → `_sidecarBytes`，管线测试
+  // 「legacy staged subtitles are aligned before they land beside the video」钉住）。
+  // 所以 false / true / 缺字段三种旧计划导出来的暂存行完全相同。
+  test('subtitleAlignPending false, true, and absent import the same staged '
+      'subtitle row (alignment follows the current aligner setting)', () async {
+    final Directory plans = Directory(p.join(root.path, 'plans'));
+    await plans.create(recursive: true);
+    final File staged = File(p.join(root.path, 'subs', 'ep01.ja.srt'));
+    await staged.parent.create(recursive: true);
+    await staged.writeAsString('1\n00:00:01,000 --> 00:00:02,000\nx\n');
+    final Map<String, Object?> variants = <String, Object?>{
+      'a' * 40: false,
+      'b' * 40: true,
+      'c' * 40: null,
+    };
+    for (final MapEntry<String, Object?> variant in variants.entries) {
+      await File(p.join(plans.path, '${variant.key}.json')).writeAsString(
+        jsonEncode(<String, Object?>{
+          'id': variant.key,
+          'createdAtMs': 10,
+          'seriesTitle': 'Show',
+          'torrentTitle': '[G] Show - 01',
+          'magnet': 'magnet:?xt=urn:btih:${variant.key}',
+          'qbCategory': 'fushi',
+          'subtitles': <Object?>[
+            <String, Object?>{
+              'episode': 1,
+              'fileName': 'ep01.ja.srt',
+              'stagedPath': staged.path,
+              'language': 'ja',
+            },
+          ],
+          'status': 'downloading',
+          'subtitleStatus': 'resolved',
+          if (variant.value != null) 'subtitleAlignPending': variant.value,
+        }),
+      );
+    }
+
+    await runStep(
+      const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+    );
+
+    final List<VideoDownloadJobRow> jobs = await database
+        .getVideoDownloadJobs();
+    expect(jobs, hasLength(3));
+    final Set<String> shapes = <String>{};
+    for (final VideoDownloadJobRow job in jobs) {
+      expect(job.subtitlePolicy, 'bestEffort');
+      final VideoDownloadJobSubtitleRow row =
+          (await database.getVideoDownloadJobSubtitles(job.jobId)).single;
+      shapes.add(
+        '${job.subtitlePolicy}|${row.status}|${row.stagedPath}|'
+        '${row.originalFileName}|${row.language}|${row.episode}',
+      );
+    }
+    expect(shapes, hasLength(1));
+    expect(
+      shapes.single,
+      'bestEffort|${VideoDownloadJobSubtitleStatus.staged}|${staged.path}|'
+      'ep01.ja.srt|ja|1',
+    );
   });
 }
 

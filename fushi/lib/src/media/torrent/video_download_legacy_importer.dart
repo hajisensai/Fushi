@@ -11,12 +11,20 @@
 ///
 /// 崩溃纪律（[FileHostStep]）：
 ///
-/// 1. [prepare]：只读——解码全部 JSON；外接后端的计划按分类各列一次种子快照，在快照里
+/// 1. [prepare]：解码全部 JSON（不改库）；外接后端的计划按分类各列一次种子快照，在快照里
 ///    核对 hash / 标题（网络往返次数与计划条数无关，总时长有上限：它挡在启动路径上）。
+///    「读不出来」与「内容坏」是两回事：文件读不出（IO 异常：占用、权限、磁盘错误）时
+///    [FileSystemException] 原样上抛，步骤不完成，按 `abortStartup` 下次启动整步重做（设计
+///    §2.5）；只有读得出、但不是 JSON 对象或缺身份字段的才算损坏。末了把每个文件的去向
+///    （导入 → archive，损坏 → quarantine）原子写进导入清单 `legacy_import_manifest.json`
+///    ——这就是本步骤的暂存件。
 /// 2. [apply]：在执行器开的账本事务里写全部任务 / 订阅 / 损坏文件报告（一个事务，全有或
-///    全无；任务 id 由旧 id 派生，重做时已有的行跳过）。
-/// 3. [finish]：把 JSON 挪进 `legacy_import_archive/`，损坏的挪进 `legacy_import_quarantine/`。
-///    幂等：已完成的步骤每次启动都会再调一次，把上次没挪完的挪完。
+///    全无；任务 id 由旧 id 派生，重做时已有的行跳过），账本 detail 同时记下两份文件清单。
+/// 3. [finish]：**只按导入清单**挪文件（导入的进 `legacy_import_archive/`、损坏的进
+///    `legacy_import_quarantine/`），不再看文件「这一刻能不能解码」：清单只在 [prepare] 里
+///    写，而清单所在的那次 [prepare] 之后账本已提交，清单上的文件就是已被 [apply] 处理过的。
+///    清单外的文件原地不动并报出来。幂等：已完成的步骤每次启动都会再调一次，把上次没挪完
+///    的挪完，全挪完才删清单。
 ///
 /// 在 [apply] 提交之前，`plans/` 里还没导入的计划仍是它们种子的所有者：resume 保留集合
 /// 必须把它们算进去（[pendingLegacyPlanTorrentIds]），否则内置引擎恢复时会把这些种子的
@@ -40,6 +48,8 @@ import 'package:fushi_engine/media/video/download/video_download_subscription_se
         videoDownloadSubscriptionConfigIssue;
 import 'package:fushi_engine/media/video/download/video_library_presence.dart'
     show videoEpisodeKey;
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
+    show writeTextFileAtomically;
 import 'package:path/path.dart' as p;
 
 /// 外接后端上列出的一颗种子（只含核对旧计划需要的字段）。
@@ -123,6 +133,9 @@ enum LegacyImportIssueKind {
   backendUnreachable,
   missingReference,
 
+  /// 目录里有导入清单之外的旧文件（不是本次已提交的导入处理过的）：原地不动，不归档。
+  unlistedFile,
+
   /// 旧版钉选的 Jimaku 条目没有带过来：新管线没有「钉选条目」这个概念（拍板台
   /// `design-b3-n1-jimaku-pin`），原文件留在 `legacy_import_archive/`。
   subtitlePinDropped,
@@ -160,6 +173,22 @@ enum _LegacyFileKind {
   final String directoryName;
 }
 
+/// 一个旧文件在 [VideoDownloadLegacyImportStep.finish] 里的去向。
+enum _LegacyFileDestination {
+  /// 已导入：挪进 `legacy_import_archive/`。
+  archive('legacy_import_archive'),
+
+  /// 内容坏（不是 JSON 对象 / 缺身份字段），已留报告行：挪进 `legacy_import_quarantine/`。
+  quarantine('legacy_import_quarantine');
+
+  const _LegacyFileDestination(this.directoryName);
+
+  final String directoryName;
+}
+
+/// 导入清单的文件名（在下载数据根下，不在 `plans/` / `subscriptions/` 里）。
+const String _kLegacyImportManifestName = 'legacy_import_manifest.json';
+
 /// [VideoDownloadLegacyImportStep.prepare] 读出的一个文件（解码失败时两个值都为 null）。
 final class _PreparedLegacyFile {
   _PreparedLegacyFile({
@@ -181,6 +210,15 @@ final class _PreparedLegacyFile {
   String? externalFailure;
 
   bool get corrupt => plan == null && subscription == null;
+
+  /// [VideoDownloadLegacyImportStep.finish] 把它挪到哪（由解码结果定，[VideoDownloadLegacyImportStep.apply]
+  /// 照同一判据处理）。
+  _LegacyFileDestination get destination => corrupt
+      ? _LegacyFileDestination.quarantine
+      : _LegacyFileDestination.archive;
+
+  /// 清单与账本里的相对路径（`plans/<名>` / `subscriptions/<名>`）。
+  String get relativePath => '${kind.directoryName}/$fileName';
 }
 
 /// 本步骤的读取结果（[prepare] 写、[apply] 读）。
@@ -200,7 +238,9 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     this.onIssue,
     this.externalSnapshotTimeout = kLegacyExternalSnapshotTimeout,
     DateTime Function()? now,
+    Future<String> Function(File file)? readLegacyFile,
   }) : _now = now ?? DateTime.now,
+       _readLegacyFile = readLegacyFile ?? _readFileAsString,
        super(V183HostStepId.n1LegacyPlansFinal);
 
   /// 下载数据根（`AppStorageArea.animeDownloads`），`plans/` 与 `subscriptions/` 在它下面。
@@ -221,7 +261,16 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
 
   final DateTime Function() _now;
 
+  /// 读一个旧文件的全文。读不出来时抛 [FileSystemException]（不吞，见库文档）。测试缝：
+  /// 注入「首启被占用、次启能读」。
+  final Future<String> Function(File file) _readLegacyFile;
+
+  static Future<String> _readFileAsString(File file) => file.readAsString();
+
   _PreparedLegacyImport? _prepared;
+
+  File get _manifestFile =>
+      File(p.join(baseDirectory.path, _kLegacyImportManifestName));
 
   @override
   Future<void> prepare() async {
@@ -234,6 +283,20 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     final LegacyDownloadBackend backend = await resolveBackend();
     if (backend is LegacyExternalDownloadBackend) {
       await _confirmExternalBindings(files, backend);
+    }
+    // 暂存件：每个文件的去向。覆盖写（幂等）；写不下去同样上抛、步骤不完成。
+    if (files.isNotEmpty || await _manifestFile.exists()) {
+      await writeTextFileAtomically(
+        _manifestFile,
+        jsonEncode(<String, Object?>{
+          for (final _LegacyFileDestination destination
+              in _LegacyFileDestination.values)
+            destination.name: <String>[
+              for (final _PreparedLegacyFile file in files)
+                if (file.destination == destination) file.relativePath,
+            ],
+        }),
+      );
     }
     _prepared = _PreparedLegacyImport(files: files, backend: backend);
   }
@@ -258,9 +321,10 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
       snapshot = await backend
           .listTorrents(categories)
           .timeout(externalSnapshotTimeout);
-    } on Object catch (error) {
+    } on Exception catch (error) {
       // 连不上的原因带进 issue（类型 + 脱敏原文），不吞：每条计划都标 needsAttention，
-      // 宿主日志里分得清「后端没这颗种子」与「后端连不上」。
+      // 宿主日志里分得清「后端没这颗种子」与「后端连不上」。只接 Exception（超时、网络、
+      // HTTP、后端拒绝都是）；Error 是编程错误，原样上抛、步骤不完成（设计 §2.5）。
       final String reason = _describeExternalFailure(error);
       for (final _PreparedLegacyFile file in plans) {
         file.externalFailure = reason;
@@ -289,7 +353,7 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
           LegacyImportIssue(kind: kind, fileName: fileName, message: message),
         );
 
-    // v182 的导入器早先把旧订阅导成了 `organizationPolicy = 'legacy'` 的停用行（JSON 已归档，
+    // v182 的导入器早先把旧订阅导成了 `organizationPolicy = 'legacy'` 的行（JSON 已归档，
     // 下面的文件循环看不到它们）。新订阅服务只跑 `library`，这些行同样并入。
     final List<VideoDownloadSubscriptionRow> legacyRows =
         <VideoDownloadSubscriptionRow>[
@@ -409,6 +473,13 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
       'droppedJimakuPins': droppedJimakuPins,
       'alreadyImported': alreadyImported,
       'quarantined': quarantined,
+      // 两份文件清单（与 [prepare] 写的导入清单同一判据）：回滚 / 排查按它找原文件。
+      for (final _LegacyFileDestination destination
+          in _LegacyFileDestination.values)
+        '${destination.name}Files': <String>[
+          for (final _PreparedLegacyFile file in prepared.files)
+            if (file.destination == destination) file.relativePath,
+        ],
       if (issues.isNotEmpty)
         'issues': <Map<String, Object?>>[
           for (final LegacyImportIssue value in issues) value.toJson(),
@@ -416,25 +487,62 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     };
   }
 
-  /// 归档已导入的 JSON、隔离损坏的 JSON。不依赖 [prepare] 的快照：步骤已完成时每次
-  /// 启动只调本方法，按目录现状把剩下的挪完——写这两种文件的代码已删光，此刻还在原处的
-  /// 文件都已被 [apply] 处理过（解码得出的已入库，解码不出的已留了报告行）。
+  /// 按 [prepare] 写的导入清单挪文件：导入的进 `legacy_import_archive/`，损坏的进
+  /// `legacy_import_quarantine/`。不重新解码、不看文件「这一刻能不能读」——去向只由
+  /// 已提交的那次导入定（清单在 [prepare] 里写，执行器只在账本提交后调本方法）。
+  ///
+  /// 清单外的文件（没被已提交的导入处理过）原地不动并报 [LegacyImportIssueKind.unlistedFile]；
+  /// 挪不动的（被占用、权限）报 [LegacyImportIssueKind.archiveFailure]，下次启动再挪。库里
+  /// 的数据此时已完整，这里的 IO 失败只记不抛，不拦启动。全挪完才删清单。
   @override
   Future<void> finish() async {
+    _prepared = null;
+    try {
+      await _finishFromManifest();
+    } on FileSystemException catch (error) {
+      _report(
+        LegacyImportIssue(
+          kind: LegacyImportIssueKind.archiveFailure,
+          fileName: _kLegacyImportManifestName,
+          message: 'legacy JSON archival failed and will be retried: $error',
+        ),
+      );
+    }
+  }
+
+  Future<void> _finishFromManifest() async {
+    final Map<String, _LegacyFileDestination> manifest = await _readManifest();
+    bool settled = true;
     for (final _LegacyFileKind kind in _LegacyFileKind.values) {
       for (final File file in await _listJson(kind)) {
-        final bool decodable = await _decode(kind, file) != null;
+        final String relative =
+            '${kind.directoryName}/${p.basename(file.path)}';
+        final _LegacyFileDestination? destination = manifest[relative];
+        if (destination == null) {
+          settled = false;
+          _report(
+            LegacyImportIssue(
+              kind: LegacyImportIssueKind.unlistedFile,
+              fileName: p.basename(file.path),
+              message:
+                  'legacy JSON is not in the committed import manifest and '
+                  'was left in place',
+            ),
+          );
+          continue;
+        }
         final bool moved = await _moveAfterCommit(
           file,
           Directory(
             p.join(
               baseDirectory.path,
-              decodable ? 'legacy_import_archive' : 'legacy_import_quarantine',
+              destination.directoryName,
               kind.directoryName,
             ),
           ),
         );
         if (!moved) {
+          settled = false;
           _report(
             LegacyImportIssue(
               kind: LegacyImportIssueKind.archiveFailure,
@@ -445,7 +553,33 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         }
       }
     }
-    _prepared = null;
+    if (settled) {
+      try {
+        await _manifestFile.delete();
+      } on PathNotFoundException {
+        // 没有清单（没有旧文件，或上次已删）。
+      }
+    }
+  }
+
+  /// 读导入清单：相对路径 → 去向。没有清单 = 空（目录里剩的文件都算清单外）。清单是本
+  /// 步骤原子写的，解析不出只可能是盘坏了：同样按空处理，文件原地不动、逐个报出来。
+  Future<Map<String, _LegacyFileDestination>> _readManifest() async {
+    final String text;
+    try {
+      text = await _manifestFile.readAsString();
+    } on PathNotFoundException {
+      return const <String, _LegacyFileDestination>{};
+    }
+    final Map<dynamic, dynamic>? raw = _parseJsonMap(text);
+    if (raw == null) return const <String, _LegacyFileDestination>{};
+    return <String, _LegacyFileDestination>{
+      for (final _LegacyFileDestination destination
+          in _LegacyFileDestination.values)
+        if (raw[destination.name] case final List<dynamic> paths)
+          for (final Object? path in paths)
+            if (path is String) path: destination,
+    };
   }
 
   void _report(LegacyImportIssue issue) => onIssue?.call(issue);
@@ -453,7 +587,8 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
   Future<List<_PreparedLegacyFile>> _readDirectory(_LegacyFileKind kind) async {
     final List<_PreparedLegacyFile> prepared = <_PreparedLegacyFile>[];
     for (final File file in await _listJson(kind)) {
-      final Object? decoded = await _decode(kind, file);
+      // 读不出来（[FileSystemException]）原样上抛：步骤不完成，下次启动整步重做。
+      final Object? decoded = _decode(kind, await _readLegacyFile(file));
       prepared.add(
         _PreparedLegacyFile(
           kind: kind,
@@ -482,10 +617,10 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     return files;
   }
 
-  /// 解码一个旧文件：计划 → [LegacyDownloadPlan]，订阅 → [LegacyDownloadSubscription]；
-  /// 读不出、不是 JSON 对象或缺身份字段返回 null。
-  static Future<Object?> _decode(_LegacyFileKind kind, File file) async {
-    final Map<dynamic, dynamic>? raw = await _readJsonMap(file);
+  /// 解码一个旧文件的全文 [text]：计划 → [LegacyDownloadPlan]，订阅 →
+  /// [LegacyDownloadSubscription]；不是 JSON 对象或缺身份字段（内容坏）返回 null。
+  static Object? _decode(_LegacyFileKind kind, String text) {
+    final Map<dynamic, dynamic>? raw = _parseJsonMap(text);
     if (raw == null) return null;
     switch (kind) {
       case _LegacyFileKind.plans:
@@ -811,8 +946,10 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
   }
 
   /// v182 导入器留下的 `organizationPolicy = 'legacy'` 订阅行就地并入 `library` 形态
-  /// （规则同 [_importSubscription]）。旧导入器把它们一律导成了停用，用户原本开没开已经
-  /// 无从知道，所以保持停用，由用户在面板里启用。返回停用原因（能跑时为 null）。
+  /// （规则同 [_importSubscription]）。旧导入器按「旧订阅开着且绑上了后端」写 `enabled`
+  /// （`subscription.enabled && binding != null`），这里沿用行上的 `enabled` 作为用户意图，
+  /// 再过一遍订阅服务的配置校验（[_settleSubscription]）：意图是开且能跑才启用，跑不起来
+  /// 的停用并写校验分类。返回停用原因（能跑时为 null）。
   Future<VideoDownloadSubscriptionConfigIssue?> _convertLegacySubscriptionRow(
     FushiDatabase db,
     VideoDownloadSubscriptionRow row,
@@ -946,13 +1083,12 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
       plan.jimakuEntryId != null &&
       plan.subtitleStatus == LegacyDownloadPlan.subtitlePending;
 
-  static Future<Map<dynamic, dynamic>?> _readJsonMap(File file) async {
+  /// 解析 JSON 对象；不是 JSON 或不是对象返回 null（内容坏）。不碰 IO。
+  static Map<dynamic, dynamic>? _parseJsonMap(String text) {
     try {
-      final Object? decoded = jsonDecode(await file.readAsString());
+      final Object? decoded = jsonDecode(text);
       return decoded is Map ? decoded : null;
     } on FormatException {
-      return null;
-    } on FileSystemException {
       return null;
     }
   }
@@ -1182,11 +1318,15 @@ final class _LegacySubscriptionImport {
   final VideoDownloadSubscriptionConfigIssue? issue;
 }
 
-/// `plans/` 里还没导入的旧计划的种子 hash（旧计划 id 就是 infohash，小写）。
+/// `plans/` 里还没导入的旧计划的种子 hash（小写）。
 ///
 /// 宿主步骤 `n1/legacy_plans_final` 提交之前，这些计划是它们种子的所有者：resume 保留
 /// 集合必须并上它们，否则内置引擎恢复时把这些种子的 `.resume` 当孤儿剪掉。步骤完成后
-/// 文件已归档，这里返回空集合；损坏、读不出的文件没有可信的 hash，不计入。
+/// 文件已归档，这里返回空集合。
+///
+/// 按文件名取，不读内容：v182 的计划仓库把计划写成 `plans/<id>.json`，id 就是 infohash。
+/// 读不出（被占用）或内容坏的计划同样还没导入、同样可能拥有种子——保留集合只能多不能
+/// 少，所以它们也算进来（多保留一个 `.resume` 无害，剪错一个就丢了续传）。
 Future<Set<String>> pendingLegacyPlanTorrentIds(Directory baseDirectory) async {
   final Directory plans = Directory(p.join(baseDirectory.path, 'plans'));
   if (!await plans.exists()) return const <String>{};
@@ -1195,11 +1335,8 @@ Future<Set<String>> pendingLegacyPlanTorrentIds(Directory baseDirectory) async {
     if (entity is! File || p.extension(entity.path).toLowerCase() != '.json') {
       continue;
     }
-    final Object? plan = await VideoDownloadLegacyImportStep._decode(
-      _LegacyFileKind.plans,
-      entity,
-    );
-    if (plan is LegacyDownloadPlan) ids.add(plan.id.trim().toLowerCase());
+    final String id = p.basenameWithoutExtension(entity.path).trim();
+    if (id.isNotEmpty) ids.add(id.toLowerCase());
   }
   return ids;
 }
