@@ -59,15 +59,8 @@ class _RateLimitedHelper implements FushiAnkiSyncClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-PlatformServices _services(AnkiSyncSession session) => PlatformServices(
-  directory: FakeDirectoryService(),
-  lifecycle: FakeLifecycleService(),
-  clipboard: FakeClipboardService(),
-  permission: FakePermissionService(),
-  deviceInfo: FakeDeviceInfoService(),
-  createAnkiRepository: AnkiConnectRepository.new,
-  ankiSyncSession: () => session,
-);
+PlatformServices _services(AnkiSyncSession session) =>
+    fakePlatformServices(ankiSyncSession: () => session);
 
 void main() {
   late Directory root;

@@ -8,14 +8,9 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
 import 'package:fushi/src/mining/galgame_audio_source.dart' show GalAudioSlice;
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/platform/desktop/desktop_clipboard_service.dart';
-import 'package:fushi/src/platform/desktop/desktop_device_info_service.dart';
-import 'package:fushi/src/platform/desktop/desktop_directory_service.dart';
-import 'package:fushi/src/platform/desktop/desktop_lifecycle_service.dart';
-import 'package:fushi/src/platform/desktop/desktop_permission_service.dart';
-import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
+import '../helpers/fake_platform_services.dart';
 import '../mining/fake_loopback_native.dart';
 
 /// BUG-730 — BEHAVIOURAL test (not source-scan): drives the REAL app-external
@@ -64,13 +59,8 @@ class _CapturingAnkiRepo extends BaseAnkiRepository {
 }
 
 AppModel _desktopModel(_CapturingAnkiRepo repo) => AppModel(
-  PlatformServices(
-    directory: DesktopDirectoryService(),
-    lifecycle: DesktopLifecycleService(),
-    clipboard: DesktopClipboardService(),
-    permission: DesktopPermissionService(),
-    deviceInfo: DesktopDeviceInfoService(),
-    createAnkiRepository: ({AnkiSettingsStore? settingsStore}) => repo,
+  fakePlatformServices(
+    ankiRepositoryFactory: ({AnkiSettingsStore? settingsStore}) => repo,
   ),
 );
 

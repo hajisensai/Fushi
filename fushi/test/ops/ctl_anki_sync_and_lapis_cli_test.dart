@@ -41,15 +41,8 @@ const AnkiSettings _settings = AnkiSettings(
   ],
 );
 
-PlatformServices _services(AnkiSyncSession? session) => PlatformServices(
-  directory: FakeDirectoryService(),
-  lifecycle: FakeLifecycleService(),
-  clipboard: FakeClipboardService(),
-  permission: FakePermissionService(),
-  deviceInfo: FakeDeviceInfoService(),
-  createAnkiRepository: AnkiConnectRepository.new,
-  ankiSyncSession: () => session,
-);
+PlatformServices _services(AnkiSyncSession? session) =>
+    fakePlatformServices(ankiSyncSession: () => session);
 
 SettingsActionItem _syncAction(String id) => buildCtlBodyPages()
     .expand((CtlBodyPage p) => p.items)
