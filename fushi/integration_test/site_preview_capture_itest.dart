@@ -1317,7 +1317,13 @@ void main() {
       // 版本更新视频（tool/update_video）：只在点名时录。
       bool uv(String scene) =>
           _kOnly.split(',').map((String s) => s.trim()).contains(scene);
-      if (<String>['uv-manga', 'uv-paste', 'uv-video', 'uv-video2'].any(uv)) {
+      if (<String>[
+        'uv-yt',
+        'uv-manga',
+        'uv-paste',
+        'uv-video',
+        'uv-video2',
+      ].any(uv)) {
         await _uvConfigureMiningTarget(appModel);
         if (!anyScene) await configureFakeAnkiConnect(tester, anki);
         // 有素材夹具时换成真词典（官网场景已导过 demo 词库就不再重复导）。
@@ -1325,6 +1331,7 @@ void main() {
           await _uvImportDictionaries(appModel);
         }
       }
+      if (uv('uv-yt')) await _sceneUvYoutube(c);
       if (uv('uv-home')) await _sceneUvHome(c);
       if (uv('uv-apple')) await _sceneUvApple(c);
       if (uv('uv-manga')) await _sceneUvManga(c);

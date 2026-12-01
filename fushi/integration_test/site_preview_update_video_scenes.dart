@@ -739,3 +739,62 @@ Future<void> _sceneUvSrsCard(_Ctx c) async {
   c.nav.popUntil((Route<dynamic> r) => r.isFirst);
   await _hold(tester, const Duration(seconds: 1));
 }
+
+/// 浏览器扩展段：让扩展连**本测试 app** 的 Fushi API 服务，由 headless Chrome 录 YouTube
+/// 英文字幕查词 + 点「+」制卡（脚本 tool/update_video/english/record_youtube_lookup.mjs）。
+/// 卡落本 app 的制卡目标（mineToSrs 时就是 Fushi 复习），后面的 uv-srs-card 能翻到它。
+///
+/// uv.json `youtube`：{script: 录制脚本绝对路径, out: 片段输出路径, port: API 端口,
+/// args: [其它脚本参数]}。片段不进录屏目录（不是本窗口的画面），合成时经 -ExtraClips 拷入。
+Future<void> _sceneUvYoutube(_Ctx c) async {
+  final WidgetTester tester = c.tester;
+  final Map<String, Object?> cfg =
+      _uvJson()['youtube']! as Map<String, Object?>;
+  final AppModel appModel = c.appModel;
+  final int port = (cfg['port'] as int?) ?? 38991;
+  await appModel.seedFushiApiKeyIfEmpty();
+  await appModel.setFushiApiPort(port);
+  await appModel.setFushiApiServerEnabled(true);
+  await appModel.applyFushiApiServerConfigChange();
+  debugPrint('[site-preview] uv-yt api port=${appModel.fushiApiPort}');
+
+  final ProviderContainer container = ProviderScope.containerOf(c.nav.context);
+  final bool toSrs = container.read(srsMiningToReviewProvider);
+  final int revisionBefore = container.read(srsRevisionProvider);
+  final Process proc = await Process.start('node', <String>[
+    cfg['script']! as String,
+    '--port',
+    '$port',
+    '--token',
+    appModel.fushiApiKey,
+    '--out',
+    cfg['out']! as String,
+    '--mine',
+    for (final Object? a in (cfg['args'] as List<Object?>?) ?? <Object?>[])
+      '$a',
+  ]);
+  proc.stdout
+      .transform(utf8.decoder)
+      .listen((String s) => debugPrint('[uv-yt] ${s.trimRight()}'));
+  proc.stderr
+      .transform(utf8.decoder)
+      .listen((String s) => debugPrint('[uv-yt!] ${s.trimRight()}'));
+  int? exitCode;
+  unawaited(proc.exitCode.then((int code) => exitCode = code));
+  // 脚本跑的几分钟里一直泵帧：API 请求（查词 / 制卡）在本 isolate 里处理。
+  await _waitFor(
+    tester,
+    () => exitCode != null,
+    timeout: const Duration(minutes: 8),
+    what: 'YouTube 查词录制脚本结束',
+  );
+  expect(exitCode, 0, reason: '录制脚本应成功退出');
+  if (toSrs) {
+    await _waitFor(
+      tester,
+      () => container.read(srsRevisionProvider) > revisionBefore,
+      timeout: const Duration(seconds: 30),
+      what: '扩展制的卡写进 Fushi 复习库',
+    );
+  }
+}

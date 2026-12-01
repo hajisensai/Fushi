@@ -71,6 +71,12 @@ const CFG = {
   fps: 30,
   debugPort: Number(args['debug-port'] || 9339),
   noAudio: args['no-audio'] === true,
+  mine: args.mine === true, // 查到后点第一个词条的「+」制卡（后端是 Fushi app 时卡落 app 的制卡目标，如 Fushi 复习）
+  mineHoldSec: Number(args['mine-hold'] || 3.0), // 点「+」后停留
+  // YouTube 的「+」是入队（要服务端裁原声，见 bridge-shim.js 的 clip.mode === 'queue'）：
+  // --generate 再录一段工具栏面板里点「开始生成」、等队列生成完（片段写到 --generate-out）。
+  generate: args.generate === true,
+  generateOut: args['generate-out'] || '',
   keep: args.keep === true,
   dark: args.light !== true,
 };
@@ -254,6 +260,7 @@ async function main() {
       return;
     }
     await record(page, cdp, framesDir);
+    if (CFG.generate) await recordGenerate(cdp, swS);
   } finally {
     try { if (cdp) await cdp.send('Browser.close'); } catch {}
     await sleep(800);
@@ -352,6 +359,49 @@ const POPUP_JS = `(() => {
   return { x: r.x | 0, y: r.y | 0, w: r.width | 0, h: r.height | 0, text: txt.slice(0, 400) };
 })()`;
 
+// 弹窗第一个词条的「+」（制卡按钮）在页面视口里的中心；没有就 null。
+const MINE_BUTTON_JS = `(() => {
+  const host = document.getElementById('fushi-popup-host');
+  const sr = host && host.shadowRoot;
+  const b = sr && sr.querySelector('.entry .mine-button');
+  if (!b) return null;
+  const r = b.getBoundingClientRect();
+  if (r.width < 4 || r.height < 4) return null;
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2, cls: b.className };
+})()`;
+
+// 指针滑到「+」并真点一下（CDP 鼠标事件，与用户点击同一路径），等按钮状态变化 / 提示出现。
+async function mineFirstEntry(page, from) {
+  const btn = await waitFor(() => page.eval(MINE_BUTTON_JS), 5000, 'mine button');
+  const target = { x: Math.round(btn.x), y: Math.round(btn.y) };
+  const steps = 28;
+  for (let i = 1; i <= steps; i++) {
+    const k = i / steps;
+    const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    const x = Math.round(from.x + (target.x - from.x) * e);
+    const y = Math.round(from.y + (target.y - from.y) * e);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: 0 });
+    await page.eval(`window.__recCursor(${x}, ${y}, false)`);
+    await sleep(25);
+  }
+  await sleep(300);
+  await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: target.x, y: target.y, button: 'left', buttons: 1, clickCount: 1 });
+  await sleep(90);
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: target.x, y: target.y, button: 'left', buttons: 0, clickCount: 1 });
+  log('mine clicked at', target.x, target.y, 'button class', btn.cls);
+  // 制卡结果：按钮 class 变化或页面提示条出现（文案只记日志，不判定）。
+  const TOAST_JS = `(() => { const t = document.getElementById('fushi-toast'); return !!(t && t.textContent.trim() && getComputedStyle(t).display !== 'none'); })()`;
+  await waitFor(async () => {
+    const now = await page.eval(MINE_BUTTON_JS);
+    if (now && now.cls !== btn.cls) return true;
+    return (await page.eval(TOAST_JS)) || null;
+  }, 15000, 'mine outcome').catch((e) => log('warn:', e.message));
+  const toast = await page.eval(`(() => { const t = document.getElementById('fushi-toast'); return t ? t.textContent : ''; })()`);
+  const after = await page.eval(MINE_BUTTON_JS);
+  log('mine outcome: toast', JSON.stringify(toast), 'button class', after && after.cls);
+  return target;
+}
+
 async function record(page, cdp, framesDir) {
   // 1. 停在起播点、缓冲好再开录。
   // headless 里暂停状态下 seekTo 远处会一直卡在缓冲（state 3 / readyState 1），所以不 seek：
@@ -431,7 +481,14 @@ async function record(page, cdp, framesDir) {
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, modifiers: 0 });
   await page.eval(`window.__recCursor(${cur.x + 5}, ${cur.y}, false)`);
   await page.eval(`window.__recCursor(${cur.x + 5}, ${cur.y}, false)`);
-  await sleep(CFG.holdSec * 1000);
+  if (CFG.mine) {
+    await sleep(1600);
+    cur = await mineFirstEntry(page, { x: cur.x + 5, y: cur.y });
+    marks.mineWall = wallNow();
+    await sleep(CFG.mineHoldSec * 1000);
+  } else {
+    await sleep(CFG.holdSec * 1000);
+  }
   // 结尾再截一张原尺寸 PNG 当证据 / 封面。
   const still = await page.send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(CFG.work, 'popup.png'), Buffer.from(still.data, 'base64'));
@@ -449,6 +506,116 @@ async function record(page, cdp, framesDir) {
   fs.writeFileSync(path.join(CFG.work, 'marks.json'), JSON.stringify({ marks, popup, word: CFG.word, subtitle: wr.text }, null, 2));
   await encode(frames, marks);
   if (!CFG.keep) fs.rmSync(framesDir, { recursive: true, force: true });
+}
+
+// 工具栏面板（vendor/action-popup.html）：真用户是在 YouTube 页上点扩展图标打开的，面板用
+// chrome.tabs.query({active, currentWindow}) 认「当前页」。headless 没有工具栏，这里把面板开成
+// 独立页、把它的 tabs.query 指回 YouTube 那个标签，其余（点按钮 → SW 跑队列 → 服务端裁剪制卡）
+// 全走真实路径。中间等待生成的那段不收帧（成片只要「点下 → 生成中」和「生成完」两头）。
+async function recordGenerate(cdp, swS) {
+  const extId = new URL(await swS.eval('location.href')).host;
+  const yt = await swS.eval(`chrome.tabs.query({ url: '*://www.youtube.com/*' }).then((t) => t[0] ? { id: t[0].id, url: t[0].url, windowId: t[0].windowId } : null)`);
+  if (!yt) throw new Error('generate: no youtube tab');
+  const W = 420, H = 640, SCALE = 2;
+  const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+  const pop = cdp.session(sessionId);
+  await pop.send('Page.enable');
+  await pop.send('Runtime.enable');
+  await pop.send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: SCALE, mobile: false });
+  if (CFG.dark) await pop.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await pop.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    const tab = ${JSON.stringify({ ...yt, active: true })};
+    const q = chrome.tabs.query.bind(chrome.tabs);
+    chrome.tabs.query = function (info, cb) {
+      if (info && info.active) { if (cb) { cb([tab]); return undefined; } return Promise.resolve([tab]); }
+      return q(info, cb);
+    };
+  })()` });
+  pop.on('Runtime.exceptionThrown', (p) => log('popup exception', JSON.stringify(p.exceptionDetails).slice(0, 600)));
+  await pop.send('Page.navigate', { url: `chrome-extension://${extId}/vendor/action-popup.html` });
+  const GEN = `(() => { const b = document.getElementById('hp-gen'); if (!b) return null; const r = b.getBoundingClientRect(); if (r.width < 4 || b.disabled) return null; return { x: r.x + r.width / 2, y: r.y + r.height / 2, label: (b.innerText || '').trim() }; })()`;
+  const btn = await waitFor(() => pop.eval(GEN), 15000, 'generate button');
+  log('generate button', JSON.stringify(btn));
+  await pop.eval(CURSOR_JS);
+  let cur = { x: W - 40, y: H - 60 };
+  await pop.eval(`window.__recCursor(${cur.x}, ${cur.y}, false)`);
+  await sleep(500);
+
+  const dir = path.join(CFG.work, 'gen-frames');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const frames = [];
+  let capturing = true;
+  let gap = 0; // 不收帧那段的时长，从之后的时间戳里扣掉
+  pop.on('Page.screencastFrame', (f) => {
+    pop.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
+    if (!capturing) return;
+    const file = path.join(dir, String(frames.length).padStart(5, '0') + '.jpg');
+    fs.writeFileSync(file, Buffer.from(f.data, 'base64'));
+    frames.push({ file, ts: f.metadata.timestamp - gap });
+  });
+  await pop.send('Page.startScreencast', { format: 'jpeg', quality: 92, maxWidth: W * SCALE, maxHeight: H * SCALE, everyNthFrame: 1 });
+  await sleep(1200);
+  const target = { x: Math.round(btn.x), y: Math.round(btn.y) };
+  for (let i = 1; i <= 26; i++) {
+    const k = i / 26;
+    const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    const x = Math.round(cur.x + (target.x - cur.x) * e);
+    const y = Math.round(cur.y + (target.y - cur.y) * e);
+    await pop.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: 0 });
+    await pop.eval(`window.__recCursor(${x}, ${y}, false)`);
+    await sleep(25);
+  }
+  await sleep(300);
+  await pop.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: target.x, y: target.y, button: 'left', buttons: 1, clickCount: 1 });
+  await sleep(90);
+  await pop.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: target.x, y: target.y, button: 'left', buttons: 0, clickCount: 1 });
+  log('generate clicked');
+  // 指针挪开，别挡按钮上的「生成中 x/y」。
+  for (let i = 1; i <= 14; i++) {
+    const x = Math.round(target.x + 90 * i / 14);
+    const y = Math.round(target.y + 70 * i / 14);
+    await pop.eval(`window.__recCursor(${x}, ${y}, false)`);
+    await sleep(25);
+  }
+  await sleep(2200);
+  const pauseWall = Date.now() / 1000;
+  capturing = false;
+  // 队列清空（成功项被移除）或只剩失败项 → 生成结束。
+  const left = await waitFor(() => swS.eval(`chrome.storage.local.get(['fushiQueue']).then((g) => { const q = Array.isArray(g.fushiQueue) ? g.fushiQueue : []; const live = q.filter((it) => !(it && (it.failed || it.permanentFailure || it.lastError))); return live.length === 0 ? { left: q.length, items: q.map((it) => it && (it.lastError || it.failed || 'pending')) } : null; })`), 240000, 'youtube batch to finish');
+  log('generate finished', JSON.stringify(left));
+  gap = Date.now() / 1000 - pauseWall;
+  capturing = true;
+  // screencast 只在画面变化时出帧：生成在不收帧那段里结束、之后面板静止，就收不到「生成完」
+  // 的画面。主动截一张接在这里。
+  const done = await pop.send('Page.captureScreenshot', { format: 'jpeg', quality: 92 });
+  const doneFile = path.join(dir, String(frames.length).padStart(5, '0') + '.jpg');
+  fs.writeFileSync(doneFile, Buffer.from(done.data, 'base64'));
+  frames.push({ file: doneFile, ts: Date.now() / 1000 - gap });
+  await sleep(2800);
+  await pop.send('Page.stopScreencast');
+  const endWall = Date.now() / 1000 - gap;
+  const still = await pop.send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(CFG.work, 'generate.png'), Buffer.from(still.data, 'base64'));
+  if (left.left > 0) throw new Error('generate: queue items failed ' + JSON.stringify(left.items));
+
+  let list = 'ffconcat version 1.0\n';
+  for (let i = 0; i < frames.length; i++) {
+    const dur = (i + 1 < frames.length ? frames[i + 1].ts : endWall) - frames[i].ts;
+    list += `file '${frames[i].file.replace(/\\/g, '/')}'\nduration ${Math.max(dur, 0.001).toFixed(4)}\n`;
+  }
+  list += `file '${frames.at(-1).file.replace(/\\/g, '/')}'\n`;
+  const listFile = path.join(CFG.work, 'gen.ffconcat');
+  fs.writeFileSync(listFile, list);
+  const out = CFG.generateOut || CFG.out.replace(/\.mp4$/, '-generate.mp4');
+  run('ffmpeg', ['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', listFile,
+    '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+    // 底下补一条与面板同色（#fefefe）的空白：成片字幕条压在底边，不挡连接行也不挡生成按钮。
+    '-vf', `fps=${CFG.fps},scale=${W * SCALE}:${H * SCALE}:flags=lanczos,pad=iw:ih+${Math.round(H * SCALE * 0.16 / 2) * 2}:0:0:color=0xfefefe,format=yuv420p`,
+    '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-c:a', 'aac',
+    '-t', (endWall - frames[0].ts).toFixed(3), out]);
+  log('wrote', out, (endWall - frames[0].ts).toFixed(2) + 's');
 }
 
 function run(cmd, argv) {
