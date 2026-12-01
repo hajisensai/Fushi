@@ -122,6 +122,26 @@ class _CountingReader implements SourceByteReader {
       throw UnimplementedError();
 }
 
+/// 读到 [failAt] 时抛错的读取器：记下每次领到的路径，验证失败后不再发新往返。
+class _FailingReader implements SourceByteReader {
+  _FailingReader(this.failAt);
+
+  final String failAt;
+  final List<String> started = <String>[];
+
+  @override
+  Future<Uint8List> readBytes(String filePath) async {
+    started.add(filePath);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    if (filePath == failAt) throw const SocketException('offline');
+    return Uint8List(0);
+  }
+
+  @override
+  Future<Uint8List> readRange(String filePath, int offset, int length) =>
+      throw UnimplementedError();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late FushiDatabase db;
@@ -256,6 +276,21 @@ void main() {
     expect(out.keys, hasLength(10));
     expect(out['f7'], Uint8List.fromList(<int>[7]));
     expect(reader.peak, 3);
+  });
+
+  test('readMusicRemoteFiles stops taking new paths after a read fails and '
+      'rethrows once in-flight reads finish', () async {
+    final _FailingReader reader = _FailingReader('f0');
+    await expectLater(
+      readMusicRemoteFiles(
+        <String>[for (int i = 0; i < 10; i++) 'f$i'],
+        reader,
+        concurrency: 2,
+      ),
+      throwsA(isA<SocketException>()),
+    );
+    // f0 与 f1 同时在途；f0 失败后 f1 那个 worker 读完 f1 就停，不再领 f2..f9。
+    expect(reader.started, <String>['f0', 'f1']);
   });
 
   test(

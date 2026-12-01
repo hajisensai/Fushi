@@ -257,8 +257,9 @@ String _imageExtensionOf(Uint8List b) {
 /// 远程扫描同时在途的整文件读取数（CUE / 播放列表）。
 const int kMusicRemoteFileReadConcurrency = 4;
 
-/// 有界并发读 [paths] 的全部字节（至多 [concurrency] 个同时在途）。任一读取失败等其余
-/// 在途的结束后整体抛出（与串行时一样：取字节失败整次扫描失败，不据此软删曲目）。
+/// 有界并发读 [paths] 的全部字节（至多 [concurrency] 个同时在途）。任一读取失败后不再领新
+/// 路径，等已在途的结束后整体抛出第一个错误（与串行时一样：取字节失败整次扫描失败，不据此
+/// 软删曲目；也不在已经失败的扫描上继续发远程往返）。
 Future<Map<String, Uint8List>> readMusicRemoteFiles(
   List<String> paths,
   SourceByteReader reader, {
@@ -266,10 +267,16 @@ Future<Map<String, Uint8List>> readMusicRemoteFiles(
 }) async {
   final Map<String, Uint8List> out = <String, Uint8List>{};
   int next = 0;
+  bool failed = false;
   Future<void> worker() async {
-    while (next < paths.length) {
+    while (!failed && next < paths.length) {
       final String path = paths[next++];
-      out[path] = await reader.readBytes(path);
+      try {
+        out[path] = await reader.readBytes(path);
+      } on Object {
+        failed = true;
+        rethrow;
+      }
     }
   }
 
@@ -334,12 +341,12 @@ class MusicLibraryScanner {
           (path: e.path, mtimeMs: e.modifiedAt, size: e.sizeBytes),
     ];
     // 播放列表文件：Rust 远程游标不认它们，这里读字节、解析、按远程路径拼相对条目。
-    // 自动导入按路径派生歌单 uid、导入过的（含用户删掉的）一律不再导入
-    // （[importMusicPlaylistFile]），所以导入过的列表连字节都不取——每个远程文件一次往返。
+    // 不需要自动导入的（[musicPlaylistFileNeedsAutoImport]）连字节都不取——每个远程文件
+    // 一次往返；筛过的结果经 extraPlaylists 交给 [_importPlaylists]，那里不再筛。
     final List<MusicListedFile> playlistFiles = <MusicListedFile>[
       for (final MusicListedFile f in files)
         if (_isPlaylistFile(f.path) &&
-            !await _db.musicPlaylistUidTaken(importedMusicPlaylistUid(f.path)))
+            await musicPlaylistFileNeedsAutoImport(_db, f.path))
           f,
     ];
     // CUE 与待导入的播放列表有界并发地取（远程每个文件一次往返，串行时扫描时延随文件数
@@ -426,6 +433,7 @@ class MusicLibraryScanner {
     Future<void> Function(List<MusicScannedTrack> tracks)? prepareBatch,
     String? Function(MusicScannedTrack track)? coverPathOf,
     bool embeddedCoverReadable = true,
+    // 调用方已按 [musicPlaylistFileNeedsAutoImport] 筛过的列表（远程扫描）。
     List<MusicScanPlaylist> extraPlaylists = const <MusicScanPlaylist>[],
   }) async {
     final List<({String path, int mtimeAt, int size, String trackUid})> known =
@@ -478,8 +486,11 @@ class MusicLibraryScanner {
           case MusicScanCover():
             // 远程曲目的内嵌封面：本地扫描不会产出这种记录（封面之后按路径现读）。
             await onCover?.call(r);
-          case MusicScanPlaylist():
-            playlists.add(r);
+          case MusicScanPlaylist(:final String path):
+            // 本地扫描每次都报回目录里的全部列表文件：只留需要自动导入的。
+            if (await musicPlaylistFileNeedsAutoImport(_db, path)) {
+              playlists.add(r);
+            }
         }
       }
       if (tracks.isNotEmpty) {
@@ -528,19 +539,14 @@ class MusicLibraryScanner {
         );
   }
 
-  /// 曲目落库之后再导入本次见到的播放列表文件（条目要对上刚扫进来的曲目）。导入过的文件
-  /// 跳过；一条都没对上的不建歌单，下次扫描再试。单份列表出错记进 [errors]，不影响其余。
+  /// 曲目落库之后再导入本次见到的、需要自动导入的播放列表文件（条目要对上刚扫进来的
+  /// 曲目）；一条都没对上的不建歌单，下次扫描再试。单份列表出错记进 [errors]，不影响其余。
   Future<int> _importPlaylists(
-    List<MusicScanPlaylist> playlists,
+    List<MusicScanPlaylist> pending,
     List<MusicScanError> errors,
   ) async {
-    // 导入过的路径 [importMusicPlaylistFile] 直接回 alreadyImported、不看曲库：先筛掉，
-    // 一份待导入的都没有就不读曲库全表（本地扫描每次都会报回目录里的全部列表文件）。
-    final List<MusicScanPlaylist> pending = <MusicScanPlaylist>[
-      for (final MusicScanPlaylist pl in playlists)
-        if (!await _db.musicPlaylistUidTaken(importedMusicPlaylistUid(pl.path)))
-          pl,
-    ];
+    // [pending] 已按 [musicPlaylistFileNeedsAutoImport] 筛过（远程在取字节前、本地在
+    // 收扫描记录时）：一份待导入的都没有就不读曲库全表。
     if (pending.isEmpty) return 0;
     final List<MusicTrackRow> library = await _db.listMusicTracks();
     final int now = DateTime.now().millisecondsSinceEpoch;
