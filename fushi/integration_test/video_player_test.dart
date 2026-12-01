@@ -58,7 +58,7 @@ void main() {
 
         // Seed a video book pointing at the device-side fixture.
         final File fixture = File(_kVideoFixture);
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: const Value(_kVideoBookUid),
             title: const Value('itest sample'),

@@ -19,14 +19,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha1;
-import 'package:drift/drift.dart'
-    show TableUpdate, TableUpdateQuery, UpdateKind, Value;
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/tracking/remote_anime_link.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -164,28 +165,22 @@ class MediaServerVideoLibrary {
       workId: work.id,
     );
     final Set<String> online = <String>{
-      for (final VideoBookRow row in await database.allVideoBooks())
+      for (final VideoBookRow row in await VideoLibraryProjection.of(
+        database,
+      ).rows())
         if (mediaServerWorkOfRow(row) == target) row.bookUid,
     };
     return MediaServerWorkLibraryStatus(online);
   }
 
-  /// 入库行增删的信号（任何入口：服务器详情页、库页菜单、后台新集探针）。只听
-  /// insert / delete——在库与否只随行的增删变，播放进度等 update 不触发。
-  Stream<void> get membershipChanges => database
-      .tableUpdates(
-        TableUpdateQuery.allOf(<TableUpdateQuery>[
-          TableUpdateQuery.onTable(
-            database.videoBooks,
-            limitUpdateKind: UpdateKind.insert,
-          ),
-          TableUpdateQuery.onTable(
-            database.videoBooks,
-            limitUpdateKind: UpdateKind.delete,
-          ),
-        ]),
-      )
-      .map((Set<TableUpdate> _) {});
+  /// 入库行增删的信号（任何入口：服务器详情页、库页菜单、后台新集探针）。走书库行
+  /// 读缓存：只在 uid 集合变了时发——在库与否只随行的增删变，播放进度等列更新不触发。
+  /// 只发订阅**之后**的变化（不重放当前快照）：订阅方订阅时自己读一次当前在库状态
+  /// （[statusOf]）。读缓存加载失败由它自己记日志，不作为错误事件送达。
+  Stream<void> get membershipChanges => VideoLibraryProjection.of(database)
+      .changes()
+      .where((VideoLibrarySnapshot snapshot) => snapshot.uidSetChanged)
+      .map((VideoLibrarySnapshot _) {});
 
   /// 加入媒体库：电影一行；剧把**全部季**的集逐页取回各落一行，归进剧名合集。
   /// 已在库的集跳过（再点一次只补新集，不动已看 / 已下载的行）。返回新加的条数。
@@ -227,27 +222,36 @@ class MediaServerVideoLibrary {
       final RemoteVideoInfo info = browser.toRemoteVideoInfo(leaf);
       infos.add(info);
       rows.add((item: leaf, bookUid: info.id));
-      if (await repository.getByBookUid(info.id) == null) {
-        await repository.saveVideoBook(
-          VideoBooksCompanion(
-            bookUid: Value<String>(info.id),
-            title: Value<String>(info.title),
-            videoPath: Value<String>(
-              mediaServerVideoPath(itemId: info.id, label: info.title),
+    }
+    // 身份是服务器条目 id：已在库原样复用，缺的建（入库单一入口）。
+    final List<VideoAdmissionOutcome> outcomes =
+        await VideoLibraryIntake(
+          database,
+        ).admitRemoteReferences(<RemoteVideoReferenceAdmission>[
+          for (final RemoteVideoInfo info in infos)
+            RemoteVideoReferenceAdmission(
+              path: mediaServerVideoPath(itemId: info.id, label: info.title),
+              identity: VideoUidIdentity(info.id),
+              prepare: videoRowDraft(
+                VideoRowDraft(
+                  title: info.title,
+                  fields: VideoBooksCompanion(
+                    streamSpecJson: Value<String?>(
+                      MediaServerBookSpec(
+                        serverId: browser.serverId,
+                        info: info,
+                        workId: work.id,
+                      ).encode(),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            streamSpecJson: Value<String?>(
-              MediaServerBookSpec(
-                serverId: browser.serverId,
-                info: info,
-                workId: work.id,
-              ).encode(),
-            ),
-            importedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
-          ),
-        );
-        added.add(info.id);
-        addedInfos.add(info);
-      }
+        ], atomicity: VideoAdmissionAtomicity.allOrNothing);
+    for (int i = 0; i < infos.length; i++) {
+      if (!outcomes[i].admittedOrThrow.isNew) continue;
+      added.add(infos[i].id);
+      addedInfos.add(infos[i]);
     }
     // 已在库的集也重新收养一次：合集被用户删掉后重新加入能回到合集里；整部作品
     // 一起收养，整理记录只读一次（BUG-5518）。
@@ -287,7 +291,9 @@ class MediaServerVideoLibrary {
   seriesWorksInLibrary() async {
     final Set<({String serverId, String workId})> works =
         <({String serverId, String workId})>{};
-    for (final VideoBookRow row in await database.allVideoBooks()) {
+    for (final VideoBookRow row in await VideoLibraryProjection.of(
+      database,
+    ).rows()) {
       if (!isMediaServerVideoPath(row.videoPath)) continue;
       final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(
         row.streamSpecJson,

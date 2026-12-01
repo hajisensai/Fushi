@@ -689,7 +689,9 @@ class _Env {
 }
 
 /// 按种子内相对路径真改磁盘上的文件（保存位置 = 来源根），模拟内置引擎的改名。
-class _RenamingBackend implements TorrentBackend {
+class _RenamingBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _RenamingBackend(this.root);
 
   final Directory root;
@@ -738,14 +740,17 @@ class _RenamingBackend implements TorrentBackend {
   }) async => true;
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => const <TorrentSnapshot>[];
 
   @override
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   void close() {}

@@ -120,8 +120,21 @@ List<FushiOp> buildWebSearchOpsFor({
     client: client,
     cache: cache,
   );
-  OpAvailability availability() =>
-      agentWebSearchAvailability(config(), consent());
+  // 两个调用面同一份判据；HTTP 直连面的文案在这里补上（短码留在 `error` 字段，见
+  // `kOpUnavailableDirectReplies`）。
+  OpAvailability availability() {
+    final OpAvailability now = agentWebSearchAvailability(config(), consent());
+    return now.isAvailable
+        ? now
+        : OpAvailability.unavailable(
+            now.code!,
+            now.message,
+            now.code == 'no_search_backend'
+                ? '没配置联网搜索后端（设置 › AI › 联网搜索）'
+                : 'AI 助手联网搜索已在设置里关闭（设置 › AI › 联网搜索）',
+          );
+  }
+
   bool granted() => agentWebSearchConsentGranted(consent());
   // 首次同意：后端可用（没配 / 关掉的由实现回 422，轮不到问同意）且还没同意过才要；
   // 用户表了态就记成长期同意，再调实现。
@@ -169,21 +182,7 @@ class _WebSearchCtl {
   /// 要用的后端配置：没配、或用户在设置里关掉了，在发请求之前拒绝（422）。首次同意
   /// 不在这里——那是绑定时声明的 [OpGateRule]，调到这里时已经过了。
   WebSearchConfig _backend() {
-    final WebSearchConfig? cfg = config();
-    final OpAvailability availability = agentWebSearchAvailability(
-      cfg,
-      consent(),
-    );
-    if (!availability.isAvailable) {
-      throw CtlFailure(
-        422,
-        availability.code!,
-        availability.code == 'no_search_backend'
-            ? '没配置联网搜索后端（设置 › AI › 联网搜索）'
-            : 'AI 助手联网搜索已在设置里关闭（设置 › AI › 联网搜索）',
-      );
-    }
-    return cfg!;
+    return config()!;
   }
 
   /// `web search <搜索词>`：发给用户配置的后端，每条结果发一个结果 id。

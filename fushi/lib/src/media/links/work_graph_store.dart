@@ -21,7 +21,6 @@ library;
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:drift/isolate.dart' show DriftIsolate;
 import 'package:drift/drift.dart'
     show QueryRow, ResultSetImplementation, TableUpdate, TableUpdateQuery;
 import 'package:flutter/foundation.dart';
@@ -207,7 +206,7 @@ const String kWorkGraphIsolateDebugName = 'fushi-work-graph';
 /// 交回（不逐对象拷贝）；从前整段在 UI isolate 上，首次打开媒体页时掉帧。
 Future<WorkGraphSnapshot> loadWorkGraphSnapshotOffUi(FushiDatabase db) async {
   if (debugWorkGraphInline) return loadWorkGraphSnapshot(db);
-  final DriftIsolate connection = await db.backgroundConnection();
+  final FushiSharedConnection connection = await db.backgroundConnection();
   return Isolate.run<WorkGraphSnapshot>(
     () => _loadWorkGraphSnapshotOnConnection(connection),
     debugName: kWorkGraphIsolateDebugName,
@@ -215,9 +214,9 @@ Future<WorkGraphSnapshot> loadWorkGraphSnapshotOffUi(FushiDatabase db) async {
 }
 
 Future<WorkGraphSnapshot> _loadWorkGraphSnapshotOnConnection(
-  DriftIsolate connection,
+  FushiSharedConnection connection,
 ) async {
-  final FushiDatabase db = FushiDatabase.shared(await connection.connect());
+  final FushiDatabase db = await connection.open();
   try {
     return await loadWorkGraphSnapshot(db);
   } finally {

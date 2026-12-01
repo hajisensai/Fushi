@@ -12,8 +12,8 @@ void main() {
 
   test('reader page reports non-left mouse button via onPointerSeek', () {
     expect(src.contains("'mousedown'"), isTrue);
-    expect(src.contains("callHandler('onPointerSeek'"), isTrue);
-    expect(src.contains("handlerName: 'onPointerSeek'"), isTrue);
+    expect(src.contains("fushiBridge.emit('onPointerSeek'"), isTrue);
+    expect(src.contains('case ReaderPointerSeek():'), isTrue);
   });
 
   test('onPointerSeek is gated by the configurable mouse binding', () {

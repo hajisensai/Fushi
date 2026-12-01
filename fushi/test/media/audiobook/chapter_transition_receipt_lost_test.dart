@@ -1,14 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show buildSpreadPageHtml;
-import 'package:fushi/src/reader/reader_search_navigation.dart';
+import 'package:fushi/src/reader/reader_js_event.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../pages/reader_fushi_page_source_corpus.dart';
 
 /// BUG-3798：有声书跨章守卫 `_chapterTransition` 只能由「这次导航的结局」释放——
 /// 落地回执（`_onRestoreComplete` → `notifySectionRestoreCompleted`）或明确的
-/// 中止 / 取消信号（`_failNavigation` → `abortChapterTransition`、
+/// 中止 / 取消信号（位置机的 `RestoreFailed` → `_unwindNavigation` → `abortChapterTransition`、
 /// `cancelChapterTransition`）。本文件钉住此前三条**结局不发信号**的路径：
 ///
 /// 1. `_navigateToChapter` 被拒（页面卸载 / 书或 WebView 未就绪 / 越界 / 被动导航
@@ -60,7 +61,10 @@ void main() {
       final String rest = nav.substring(begin);
       expect(containsCodeLine(rest, 'return true;'), isTrue);
       expect(
-        containsIdentifierCall(rest, '_failNavigation'),
+        containsCodeLine(
+          rest,
+          '_abandonNavigation(RestoreAbandonCause.documentLoadFailed);',
+        ),
         isTrue,
         reason: '装载抛错仍经统一中止收尾（BUG-2529）',
       );
@@ -96,7 +100,7 @@ void main() {
   });
 
   group('② / ③ 导航失败一律走统一中止收尾', () {
-    test('onReceivedError：只认当前导航文档，失败走 _failNavigation', () {
+    test('onReceivedError：只认当前导航文档，失败走统一失败收尾', () {
       final String source = maskComments(corpus);
       final int start = source.indexOf(
         'onReceivedError: (controller, request, error) async {',
@@ -106,17 +110,19 @@ void main() {
       final int correlate = handler.indexOf(
         '_isCurrentChapterDocumentUrl(request.url.toString())',
       );
-      final int fail = handler.indexOf('_failNavigation();');
+      final int fail = handler.indexOf(
+        '_abandonNavigation(RestoreAbandonCause.documentLoadFailed);',
+      );
       expect(correlate, isNonNegative, reason: '被顶掉的旧加载报错不是当前导航的结局');
       expect(fail, greaterThan(correlate));
       expect(
         handler.contains('_restoreInFlight = false;'),
         isFalse,
-        reason: '手写收尾会绕过跨章守卫解除，必须收敛到 _failNavigation',
+        reason: '手写收尾会绕过跨章守卫解除，必须收敛到位置机的失败收尾',
       );
     });
 
-    test('_reloadWithCurrentSettings 装载失败走 _failNavigation', () {
+    test('_reloadWithCurrentSettings 装载失败走统一失败收尾', () {
       final String body = maskComments(
         methodBody(corpus, 'Future<void> _reloadWithCurrentSettings() async'),
       );
@@ -125,13 +131,20 @@ void main() {
       );
       expect(load, isNonNegative);
       final String afterLoad = body.substring(load);
-      expect(containsIdentifierCall(afterLoad, '_failNavigation'), isTrue);
+      expect(
+        containsCodeLine(
+          afterLoad,
+          '_abandonNavigation(RestoreAbandonCause.documentLoadFailed);',
+        ),
+        isTrue,
+      );
       expect(afterLoad.contains('_restoreInFlight = false;'), isFalse);
     });
   });
   group('④ spread 就绪回报带代际，旧文档晚到的就绪不算当前导航完成', () {
-    test('spread 文档把装载时的导航代际随 spreadReady 回报', () {
+    test('spread 文档把装载时的导航代际随 spreadReady 回报（位置参数 + 信封）', () {
       final String html = buildSpreadPageHtml(
+        documentId: 9,
         navigationGeneration: 42,
         leftUrl: 'l.png',
         rightUrl: 'r.png',
@@ -139,49 +152,100 @@ void main() {
         swipeFastDistThreshold: 22,
         swipeFastVelocity: 300,
       );
-      expect(html, contains("callHandler('spreadReady', 42)"));
-      expect(html.contains("callHandler('spreadReady')"), isFalse);
+      expect(html, contains("window.fushiBridge.emit('spreadReady', 42)"));
+      // 信封：这份文档的 id 与装载时的代次。
+      expect(html, contains('var doc = 9, gen = 42'));
+      // 宿主通道只在发送口里出现一次；页面脚本自己不碰 callHandler。
+      final String bridge = webViewEventBridgeScript(
+        envelope: (doc: 9, gen: 42),
+      );
+      expect(html, contains(bridge));
+      expect(html.replaceFirst(bridge, '').contains('callHandler'), isFalse);
     });
 
-    test('代际解析：缺失 / 非数字 / 非整数一律不属于任何导航', () {
-      expect(readerReportedNavigationGeneration(<dynamic>[7], 0), 7);
-      expect(readerReportedNavigationGeneration(<dynamic>[7.0], 0), 7);
-      expect(readerReportedNavigationGeneration(<dynamic>[], 0), isNull);
-      expect(readerReportedNavigationGeneration(<dynamic>['7'], 0), isNull);
-      expect(readerReportedNavigationGeneration(<dynamic>[7.5], 0), isNull);
+    test('代次取自信封：缺失 / 非整数的信封不属于任何文档', () {
+      ReaderJsEnvelope? envelope(List<dynamic> raw) =>
+          ReaderJsEnvelope.split(raw)?.envelope;
       expect(
-        readerReportedNavigationGeneration(<dynamic>[double.nan], 0),
+        envelope(<dynamic>[
+          42,
+          <String, dynamic>{'doc': 3, 'gen': 7},
+        ])?.gen,
+        7,
+      );
+      expect(
+        envelope(<dynamic>[
+          <String, dynamic>{'doc': 3.0, 'gen': 7.0},
+        ])?.doc,
+        3,
+      );
+      expect(envelope(<dynamic>[]), isNull);
+      expect(envelope(<dynamic>[42]), isNull);
+      expect(
+        envelope(<dynamic>[
+          <String, dynamic>{'doc': 3, 'gen': '7'},
+        ]),
         isNull,
       );
-      expect(readerReportedNavigationGeneration(<dynamic>[null, 3], 1), 3);
-      // 旧文档代际 3、当前导航代际 4：不是当前导航的回执。
       expect(
-        isCurrentReaderRestoreCompletion(
-          reportedGeneration: 3,
-          currentGeneration: 4,
-          expectedGeneration: 4,
-        ),
-        isFalse,
+        envelope(<dynamic>[
+          <String, dynamic>{'doc': 3, 'gen': 7.5},
+        ]),
+        isNull,
       );
+      expect(
+        envelope(<dynamic>[
+          <String, dynamic>{'doc': 3, 'gen': 7, 'extra': 1},
+        ]),
+        isNull,
+      );
+      // 旧文档代际晚到的回执由位置机忽略：fushi_engine
+      // test/epub/reading_position_machine_test.dart「旧代的回执被忽略」。
     });
 
-    test('spreadReady 处理器先核代际再收尾，并把落地通知有声书控制器', () {
+    test('spreadReady 落地点把信封里的代际交给位置机，落地通知有声书控制器', () {
       final String source = maskComments(corpus);
-      final int start = source.indexOf("handlerName: 'spreadReady',");
-      expect(start, isNonNegative);
-      final int callback = source.indexOf('callback:', start);
-      final String handler = balancedBlockFrom(source, callback);
-      final int parse = handler.indexOf(
-        'readerReportedNavigationGeneration(args, 0)',
-      );
-      final int gate = handler.indexOf('isCurrentReaderRestoreCompletion(');
-      final int unwind = handler.indexOf('_restoreInFlight = false;');
-      expect(parse, isNonNegative);
-      expect(gate, greaterThan(parse));
-      expect(unwind, greaterThan(gate), reason: '核过代际才能结束当前导航');
       expect(
-        handler.indexOf('notifySectionRestoreCompleted('),
-        greaterThan(unwind),
+        compactCode(source),
+        contains(
+          compactCode(
+            'case ReaderSpreadReady(): '
+            '_acceptSpreadReady(reportedGeneration: event.generation);',
+          ),
+        ),
+      );
+      final String handler = maskComments(
+        methodBody(corpus, 'void _acceptSpreadReady('),
+      );
+      final int receipt = handler.indexOf('RestoreCompleted(');
+      expect(
+        compactCode(handler),
+        contains(compactCode('reportedGeneration: reportedGeneration,')),
+        reason: '代际判据在位置机里，回执必须带信封里的代际',
+      );
+      expect(receipt, isNonNegative);
+      expect(
+        compactCode(handler.substring(receipt)),
+        contains(compactCode('surface: RestoreSurface.spread,')),
+      );
+      expect(
+        handler.contains('_restoreInFlight = false;'),
+        isFalse,
+        reason: '恢复态只由位置机改',
+      );
+      final String succeeded = maskComments(
+        methodBody(corpus, 'void _onRestoreSucceeded('),
+      );
+      expect(
+        compactCode(succeeded),
+        contains(compactCode('case RestoreSurface.spread: _onSpreadReady();')),
+      );
+      expect(
+        containsIdentifierCall(
+          maskComments(methodBody(corpus, 'void _onSpreadReady(')),
+          'notifySectionRestoreCompleted',
+        ),
+        isTrue,
         reason: 'spread 就绪是这次导航的落地回执，必须解除跨章守卫',
       );
     });

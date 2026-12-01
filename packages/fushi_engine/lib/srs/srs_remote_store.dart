@@ -1285,6 +1285,9 @@ class SrsRemoteStoreService {
       throw SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest, '$e');
     } on ArgumentError catch (e) {
       throw SrsRemoteStoreError(400, SrsRemoteStoreError.failed, '$e');
+    } on SrsCoreClosedException catch (e) {
+      // 执行途中主机关了这份库（换库 / 切 profile）：Dart 侧已关与内核报 `CLOSED` 是同一个类型，同一个回包。
+      throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
     } on StateError catch (e) {
       throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
     }

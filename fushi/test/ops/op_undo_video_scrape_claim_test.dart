@@ -46,9 +46,6 @@ class _TestAppModel extends AppModel {
   FushiDatabase get database => _db;
 
   @override
-  bool get isMigrationReadonly => false;
-
-  @override
   Directory get thumbnailsDirectory => _thumbs;
 }
 

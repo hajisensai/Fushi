@@ -130,7 +130,7 @@ extension _VideoLayout on _VideoFushiPageState {
               //     恰好只有一个抢到 `state.playing == true` 才不打架；
               //  ② 恢复必须排在 [_refreshDecodeAfterResumeIfNeeded] 的重建 seek **之后**
               //     （BUG-1863），而第三方 observer 的通知顺序不是本页能定的；
-              //  ③ 查词浮层那条暂停（[_pausedForLookup]）是本页的「单一恢复真相源」，
+              //  ③ 查词浮层那条暂停与后台暂停记在同一个 [PlaybackHoldSet] 里，
               //     后台恢复必须和它互斥，判据得在本页可读、可测。
               // 接管后的实现见 [_VideoFushiPageState.didChangeAppLifecycleState] 的
               // `paused` 分支与 [_resumeAfterBackgroundIfNeeded]。

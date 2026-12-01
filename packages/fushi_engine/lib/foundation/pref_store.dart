@@ -8,7 +8,11 @@
 /// 两个签名刻意与 `PreferencesRepository` 逐字一致，`implements` 零适配。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show rawPrefAccess;
+
 abstract interface class PrefStore {
+  /// 按键读一条偏好：键由调用方给，任何状态都能读到（[rawPrefAccess]）。
+  @rawPrefAccess
   dynamic getPref(String key, {dynamic defaultValue});
 
   Future<void> setPref(String key, dynamic value);

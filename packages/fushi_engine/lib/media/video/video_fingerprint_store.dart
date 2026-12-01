@@ -1,3 +1,4 @@
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -42,12 +43,10 @@ final class _StoredFingerprint {
     final Object? c = raw['c'];
     final Object? h = raw['h'];
     if (s is! int || m is! int || c is! int || h is! String) return null;
-    if (!_digestPattern.hasMatch(h)) return null;
+    if (!isSha256Hex(h)) return null;
     return _StoredFingerprint(size: s, modifiedUs: m, changedUs: c, digest: h);
   }
 }
-
-final RegExp _digestPattern = RegExp(r'^[a-f0-9]{64}$');
 
 /// 视频全文件指纹的落盘缓存（拍板台 left3657）：按绝对路径记「算的那一刻的文件状态
 /// （大小 / 修改时间 / 状态变更时间）+ SHA-256」，状态完全一致才命中，文件一动就当
@@ -178,7 +177,7 @@ class VideoFingerprintStore {
 
   /// 记下 [absolutePath] 在状态 [stat] 下的指纹 [digest]，并等它落盘。
   Future<void> put(String absolutePath, FileStat stat, String digest) async {
-    if (!_digestPattern.hasMatch(digest)) return;
+    if (!isSha256Hex(digest)) return;
     _activePuts++;
     try {
       await _put(absolutePath, stat, digest);

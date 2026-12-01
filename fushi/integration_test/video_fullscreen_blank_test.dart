@@ -65,7 +65,7 @@ Future<String> _seedVideo(VideoBookRepository repo) async {
   ], const Duration(seconds: 120));
   if (!r.isSuccess) fail('ffmpeg: ${r.failureSummary}');
   final String uid = singleVideoBookUid(File(videoPath).absolute.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: const Value('fsblank'),

@@ -27,7 +27,7 @@ const paras = Array.from({ length: 60 }, (_, i) =>
 
 async function run(vertical, effect) {
   const config = {
-    vnMode: false, continuousMode: false, perfTraceEnabled: false,
+    viewMode: 'paginated', perfTraceEnabled: false,
     chromeTopInset: 0, chromeBottomInset: 0, dartPageWidth: W, dartPageHeight: H,
     initialFragment: null, initialCharOffset: -1, initialProgress: 0, sentenceAudioCues: null,
     pageTurnAnimation: effect, pageTurnDurationMs: DURATION, pageTurnFollowDrag: true,

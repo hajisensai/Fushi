@@ -20,8 +20,7 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui'
-    show FlutterView, ViewFocusDirection, ViewFocusEvent, ViewFocusState;
+import 'dart:ui' show ViewFocusEvent;
 
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/gestures.dart'
@@ -92,7 +91,6 @@ import 'package:fushi/src/srs/srs_review_edit.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/srs/srs_review_layout.dart';
 import 'package:fushi/src/srs/srs_review_undo.dart';
-import 'package:fushi/src/sync/desktop_foreground_guard.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show FushiBackdropPage;
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart'
@@ -186,20 +184,6 @@ class SrsReviewPage extends ConsumerStatefulWidget {
   /// 集成测试探针：打开首张卡的各阶段（null = 不记）。
   @visibleForTesting
   static void Function(String phase)? debugPhase;
-
-  /// 把 OS 键盘焦点交回 Flutter 视图（测试覆写以观察调用）。
-  ///
-  /// 生产实现 = `PlatformDispatcher.requestViewFocusChange`，引擎据此 `SetFocus(FlutterView)`。
-  @visibleForTesting
-  static void Function(FlutterView view) requestNativeViewFocus =
-      _requestNativeViewFocus;
-
-  static void _requestNativeViewFocus(FlutterView view) =>
-      WidgetsBinding.instance.platformDispatcher.requestViewFocusChange(
-        viewId: view.viewId,
-        state: ViewFocusState.focused,
-        direction: ViewFocusDirection.undefined,
-      );
 
   @override
   ConsumerState<SrsReviewPage> createState() => _SrsReviewPageState();
@@ -368,33 +352,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 当前卡的音频设置来自哪个牌组（卡所在牌组的 own 祖先）；随换卡 / 改设置重读。
   SrsDeckView? _audioOwner;
 
-  /// 按 [cause] 收回键盘焦点，并把 **OS** 焦点一并拉回 Flutter 视图（#8）。
-  ///
-  /// 卡面 / 释义 / 查词弹窗都是原生 WebView2：指针点进去后 OS 焦点留在 WebView2，而
-  /// Flutter 这边的焦点仍认为在本页（WebView 平台视图自带的 Flutter 焦点节点就在本页
-  /// 子树里，`custom_platform_view.dart` 按下即 requestFocus）。这时 [PageFocusOwnership.reclaim]
-  /// 的 `requestFocus` 只在 Flutter 内部挪节点，视图焦点状态没变、引擎不会 `SetFocus`，
-  /// 按键继续发给那个 WebView2。卡面可见时页内键盘桥还能把空格交回来；可一旦那个
-  /// WebView2 已经不在屏上——评分换卡后原生卡面的释义 WebView 进了正面的 Offstage
-  /// 预热位、查词弹窗关掉后停进热槽——它的文档收不到可见交互，空格就此失灵，直到用户点
-  /// 一下窗口（激活窗口时宿主把焦点交回 FlutterView）。所以换卡 / 弹窗关掉这两个点，
-  /// 在判据放行后显式请求视图焦点；主窗不在前台时不请求（[DesktopForegroundGuard]，
-  /// 免得把主窗抬到别的程序之上，BUG-1619）。
-  ///
-  /// 2026-10-23 Windows 实测（`integration_test/srs_review_os_focus_itest.dart`，读
-  /// `GetGUIThreadInfo.hwndFocus`）：卡面 / 释义 WebView 走 composition 宿主，指针经插件
-  /// `SendMouseInput` 转发，点进去后 OS 焦点**仍在 FLUTTERVIEW**，上面那条「OS 焦点留在
-  /// WebView2」的链在当前宿主下不成立；评分换卡后 Flutter 焦点由 [PageFocusOwnership]
-  /// 收回本页，真投递的空格照常翻面（去掉下面的视图焦点请求同样通过）。请求保留为窗口
-  /// 宿主模式（`--fushi-windowed-hosting`，WebView2 是真子窗口）下的防护，代价是一次
-  /// 空操作的 SetFocus。
-  void _reclaim(FocusReclaimCause cause) {
-    if (!_focusOwnership.reclaim(cause)) return;
-    if (!DesktopForegroundGuard.isMainWindowForeground()) return;
-    final FlutterView? view = View.maybeOf(context);
-    if (view != null) SrsReviewPage.requestNativeViewFocus(view);
-  }
-
   /// 本页焦点取证（OO3O-3ljda：macOS 上点过卡面后空格失灵）：Flutter 焦点离开 / 回到本页、
   /// 窗口视图焦点变化各记一条，封顶 [_kMaxFocusReports] 条免得刷满诊断日志。与卡面的
   /// `SrsWebCardFace.keyNotBridged`（页面收到了键却没交回）合起来能分清键落在了哪一层。
@@ -423,15 +380,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   @override
   void didChangeViewFocus(ViewFocusEvent event) {
     _reportFocus('view ${event.viewId} ${event.state.name}');
-  }
-
-  /// 下一帧结束后 [_reclaim]（换卡后卡面先 build 完）。`addPostFrameCallback` 本身不排帧，
-  /// 树静止时要 [WidgetsBinding.ensureVisualUpdate] 把帧要出来（BUG-1168）。
-  void _reclaimAfterFrame(FocusReclaimCause cause) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _reclaim(cause);
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// 当前卡上引用了、但媒体库里没有的文件（换卡后异步探一次）：不给它们出重播键，自动
@@ -852,7 +800,8 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       ..reset()
       ..start();
     _autoplayAudio();
-    _reclaimAfterFrame(FocusReclaimCause.contentReady);
+    // 换卡后卡面先 build 完再收回（reclaimAfterFrame 自己把帧要出来，BUG-1168）。
+    _focusOwnership.reclaimAfterFrame(FocusReclaimCause.contentReady);
     if (detail != null) {
       _startPrefetch(detail.card.id, afterKnown: afterKnown, after: after);
     }
@@ -2872,7 +2821,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     return SrsCardLookupHost(
       controller: _lookup,
       // 弹窗整栈关掉：焦点回复习页（WebView / 弹窗拿走过 OS 焦点）。
-      onClosed: () => _reclaim(FocusReclaimCause.overlayClosed),
+      onClosed: () => _focusOwnership.reclaim(FocusReclaimCause.overlayClosed),
       // 结构恒定（卡面与底栏都是 Stack 里的 Positioned，只换 bottom 值）：换卡在原生 /
       // WebView 卡面间切换时不重挂卡面平台视图。卡面不画自己的底板、不留左右页边距，
       // 透出路由层的形状背景并铺满正文；底栏浮在卡面上面。

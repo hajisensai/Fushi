@@ -101,7 +101,7 @@ void main() {
         load,
       );
       final int embeddedFallback = page.indexOf(
-        '!SubtitleSource.isEmbeddedPersisted(externalSub)',
+        'SubtitleTrackRef.parse(externalSub) is! SubtitleTrackEmbedded',
         load,
       );
       expect(sidecar, greaterThan(load));

@@ -225,7 +225,7 @@ void main() {
         );
         expect(
           b,
-          contains('_flushPositionAndReportRemotePlaybackStopped('),
+          contains('_episodeSlot.current.close('),
           reason: '退出前仍必须发起位置 flush 与远端停止上报',
         );
         expect(

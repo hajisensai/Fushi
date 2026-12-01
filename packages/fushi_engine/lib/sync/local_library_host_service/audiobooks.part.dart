@@ -384,7 +384,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   ///
   /// 存在性闸门：host 无该 bookKey 的 Audiobooks 行 → [LiveWriteResult.missing]，
   /// 不写孤儿 `audiobook_pos_` pref（与视频「视频不存在不写脏」、书「书不存在不写
-  /// 孤儿行」同语义）。判定口径只在 [resolveLivePositionWrite] 一处。
+  /// 孤儿行」同语义）。判定口径只在 [resolveRegisterWrite] 一处。
   Future<LivePositionWriteOutcome> putAudiobookPositionChecked(
     String identity,
     int positionMs,
@@ -419,11 +419,11 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
           LiveWriteResult result,
           ({int positionMs, int updatedAtMs}) next,
         })
-        decision = resolveLivePositionWrite(
+        decision = resolveRegisterWrite(
+          kPlaybackPositionRegister,
           current: current,
-          positionMs: positionMs,
-          updatedAtMs: updatedAtMs,
-          expectedPositionsMs: expectedPositionsMs,
+          incoming: (positionMs: positionMs, updatedAtMs: updatedAtMs),
+          expected: expectedPositionsMs,
           nowMs: DateTime.now().millisecondsSinceEpoch,
         );
         if (decision.result == LiveWriteResult.applied) {
