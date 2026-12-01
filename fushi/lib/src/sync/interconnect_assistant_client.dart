@@ -92,7 +92,10 @@ class HostAssistantEnvelope {
     final Object? view = json['view'];
     return HostAssistantEnvelope(
       id: '${json['id'] ?? ''}',
-      revision: (json['revision'] as num?)?.toInt() ?? 0,
+      revision: switch (json['revision']) {
+        final num n => n.toInt(),
+        _ => 0,
+      },
       view: view is Map
           ? view.map(
               (Object? key, Object? value) =>

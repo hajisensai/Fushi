@@ -294,7 +294,7 @@ int? boundary(String raw) {
       'typeCheckedCasts_and_guardedJsonList_notReported':
           (BoundaryFailuresTest t) async {
             // 判过型再转的解码写法不会失败，不算来源；判的不是同一个取值、判的类型不同、或没判
-            // 的照算。JSON 形状列表上判过段数的定位访问同样不算。
+            // 的照算。JSON 形状列表上判过段数的定位访问同样不算；集合字面量里的 `if` 与 `if` 语句一样支配它的分支。
             const String src = '''
 String boundary(Map<String, dynamic> m, Object? raw, List<dynamic> args) {
   try {
@@ -307,7 +307,15 @@ String boundary(Map<String, dynamic> m, Object? raw, List<dynamic> args) {
     final int f = m['v'] is num ? m['v'] as int : 0;
     final String g = m['w'] as String;
     final Object? h = args.length >= 3 ? args[2] : null;
-    return '\$a\$b\$c\$d\$e\$f\$g\$h';
+    final List<String> i = <String>[
+      for (final Object? x in args)
+        if (x is Map && x['t'] is String) x['t'] as String else '',
+      for (final Object? x in args)
+        if (x is! Map || x['k'] is! String) '' else x['k'] as String,
+      for (final Object? x in args)
+        if (x is Map) x['u'] as String,
+    ];
+    return '\$a\$b\$c\$d\$e\$f\$g\$h\$i';
   } on Exception {
     return '';
   }
@@ -317,6 +325,7 @@ String boundary(Map<String, dynamic> m, Object? raw, List<dynamic> args) {
               t.lintAt(src, "m['u'] as int"),
               t.lintAt(src, "m['v'] as int"),
               t.lintAt(src, "m['w'] as String"),
+              t.lintAt(src, "x['u'] as String"),
             ]);
           },
       'unavailableByName_notWhitelisted': (BoundaryFailuresTest t) async {

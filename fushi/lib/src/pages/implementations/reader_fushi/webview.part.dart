@@ -165,7 +165,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       }
       final Set<String> allowedPaths =
           (_settings?.customFonts ?? <Map<String, dynamic>>[])
-              .map((e) => e['path'] as String?)
+              .map((e) => e['path'])
               .whereType<String>()
               .map(p.canonicalize)
               .toSet();
@@ -2498,8 +2498,7 @@ updateLive: function(patch) {
             if (args.isEmpty) return;
             String? hoverSettle;
             try {
-              final Map<String, dynamic> payload =
-                  jsonDecode(args[0] as String) as Map<String, dynamic>;
+              final Map<String, dynamic> payload = _selectionMessage(args[0]);
               hoverSettle = ReaderSelectionScripts.hoverLookupSettledInvocation(
                 payload,
               );
@@ -3719,3 +3718,11 @@ const String kContinuousWheelScrollJs = r'''
     return false;
   }
   // END CONTINUOUS_WHEEL_SCROLL''';
+
+/// WebView 发来的选区消息（页面脚本的 JSON 字符串，不可信数据）：形状不符抛 [FormatException]，
+/// 由各自 handler 的 `on Exception` 接住。阅读器与歌词模式共用这一个解码口。
+Map<String, dynamic> _selectionMessage(Object? arg) => parseUntrusted(
+  'reader selection message',
+  arg,
+  (Object? a) => (jsonDecode(a! as String)! as Map).cast<String, dynamic>(),
+);

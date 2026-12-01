@@ -1727,8 +1727,14 @@ class SyncRepository implements InterconnectPairingSource {
   Future<List<FushiClientUrl>> getFushiClientUrls() async {
     final raw = await _db.getPref(_keyFushiClientUrls);
     if (raw != null) {
-      final list = (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
-      return list.map(FushiClientUrl.fromJson).toList();
+      return parseUntrusted(
+        'fushi client urls',
+        jsonDecode(raw),
+        (Object? j) => <FushiClientUrl>[
+          for (final Object? e in j! as List<Object?>)
+            FushiClientUrl.fromJson((e! as Map).cast<String, dynamic>()),
+        ],
+      );
     }
     final legacy = await _db.getPref(_keyFushiClientUrl);
     if (legacy != null && legacy.isNotEmpty) {

@@ -1744,8 +1744,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           callback: (List<dynamic> args) async {
             if (args.isEmpty || !_lyricsMode) return;
             try {
-              final Map<String, dynamic> payload =
-                  jsonDecode(args[0] as String) as Map<String, dynamic>;
+              final Map<String, dynamic> payload = _selectionMessage(args[0]);
               await _handleTextSelected(
                 ReaderSelectionData.fromJson(payload),
                 controllerLookup: payload['controllerLookup'],

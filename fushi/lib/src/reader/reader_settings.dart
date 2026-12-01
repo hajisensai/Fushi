@@ -160,8 +160,13 @@ class ReaderSettings {
   }
 
   Future<void> _migrateMargins() async {
-    final double? first = _cache['first_dimension_margin'] as double?;
-    final double? second = _cache['second_dimension_margin'] as double?;
+    // 旧版本写下的偏好值：按型取，形状不符当没有。
+    double? margin(String key) => switch (_cache[key]) {
+      final num v => v.toDouble(),
+      _ => null,
+    };
+    final double? first = margin('first_dimension_margin');
+    final double? second = margin('second_dimension_margin');
     if (first == null && second == null) return;
     if (!_cache.containsKey('margin_top')) {
       final double topBottom = first ?? 0;

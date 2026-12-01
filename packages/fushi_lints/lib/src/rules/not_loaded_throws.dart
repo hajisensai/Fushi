@@ -403,7 +403,7 @@ bool _isLengthOf(Expression e, SimpleIdentifier name, LocalFacts locals) =>
 typedef _Leaf = bool Function(Expression leaf, bool holds);
 
 /// 从 [access] 往外走到函数体，看有没有一处条件支配这次访问、且按 [leaf] 推得出要的事实：
-/// `if` 的真 / 假分支、条件表达式的两支、`&&` / `||` 的右操作数，以及同一块里前面的
+/// `if`（语句与集合字面量里的）的真 / 假分支、条件表达式的两支、`&&` / `||` 的右操作数，以及同一块里前面的
 /// `if (不成立) return / throw / continue / break;`。
 bool _dominated(AstNode access, _Leaf leaf) {
   AstNode child = access;
@@ -416,6 +416,16 @@ bool _dominated(AstNode access, _Leaf leaf) {
           return true;
         }
         if (identical(child, p.elseStatement) &&
+            _implies(expression, leaf, holds: false)) {
+          return true;
+        }
+      // 集合字面量里的 `if`（`[for (m in xs) if (m['k'] is String) m['k'] as String]`）同理。
+      case IfElement(:final Expression expression):
+        if (identical(child, p.thenElement) &&
+            _implies(expression, leaf, holds: true)) {
+          return true;
+        }
+        if (identical(child, p.elseElement) &&
             _implies(expression, leaf, holds: false)) {
           return true;
         }

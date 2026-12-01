@@ -2691,8 +2691,10 @@ class ThemeNotifier extends ChangeNotifier {
   /// 改变外观的取值，经 [FushiGlassTheme.glassDesign] 进主题（[isGlassDesign]）。
   /// 其余旧值（早年的 cupertino / macos 等）一律归一成 auto，读写两头都走这里。
   static String normalizeDesignSystemPreference(Object? value) {
-    if (value == 'material' || value == 'glass') return value! as String;
-    return 'auto';
+    return switch (value) {
+      final String v when v == 'material' || v == 'glass' => v,
+      _ => 'auto',
+    };
   }
 
   /// 全局 `design_system` 行是早年的隐藏取值时，要把它改写成归一值的那次「比较后写」的

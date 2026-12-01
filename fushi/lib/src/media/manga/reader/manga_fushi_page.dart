@@ -3033,9 +3033,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         kavitaAdoptedPage != null &&
         !isKavitaChapterFinished(
           page: kavitaAdoptedPage,
-          totalPages: chapter.raw['pages'] is int
-              ? chapter.raw['pages']! as int
-              : 0,
+          totalPages: switch (chapter.raw['pages']) {
+            final int pages => pages,
+            _ => 0,
+          },
         )) {
       // 刚采用了服务器进度（别的设备读到这一页）：就从这一页开始。本地章若标着
       // 已读，章级续读点会算成 0（重读语义），把刚采用的页吞掉。

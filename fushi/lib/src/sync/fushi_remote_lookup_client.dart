@@ -300,10 +300,10 @@ class FushiRemoteLookupClient {
     }
     return DictionarySearchResult(
       searchTerm: json['searchTerm']?.toString() ?? '',
-      bestLength: (json['bestLength'] as num?)?.toInt() ?? 0,
-      scrollPosition: (json['scrollPosition'] as num?)?.toInt() ?? 0,
-      truncated: json['truncated'] as bool? ?? false,
-      headwordCount: (json['headwordCount'] as num?)?.toInt() ?? 0,
+      bestLength: _intOr0(json['bestLength']),
+      scrollPosition: _intOr0(json['scrollPosition']),
+      truncated: json['truncated'] == true,
+      headwordCount: _intOr0(json['headwordCount']),
       kanjiResults: kanjiResults,
       entries: entries,
     );
@@ -631,3 +631,9 @@ String _audioExtensionForContentType(String? raw) {
     _ => 'mp3',
   };
 }
+
+/// 服务器回包里的可选整数字段（不可信数据）：按型取，缺失或形状不符取 0。
+int _intOr0(Object? v) => switch (v) {
+  final num n => n.toInt(),
+  _ => 0,
+};
