@@ -707,9 +707,9 @@ class EpubImageRef {
 /// book root (never write a key that cannot name a file inside the book).
 ///
 /// The reader WebView does the same thing in JS (`decodeURIComponent` on the
-/// resolved `/epub/` path) and the illustration library does it from a disk
-/// path; this is the Dart entry point for an href taken straight out of the
-/// markup.
+/// resolved `/epub/` path, then `ImageRevealKey.normalize`); this is the Dart
+/// entry point for an href taken straight out of the markup. Both fold through
+/// [foldEpubImageKey].
 String? normalizeEpubImageKey(String href) {
   if (href.isEmpty) return null;
   String decoded = href;
@@ -718,7 +718,16 @@ String? normalizeEpubImageKey(String href) {
   } on ArgumentError {
     // Malformed escape: keep it verbatim rather than dropping the image.
   }
-  String s = p.posix.normalize(decoded.replaceAll('\\', '/'));
+  return foldEpubImageKey(decoded);
+}
+
+/// 已 percent-decode 的解压根相对路径 [path] → 图片 key：正斜杠归一、折叠 `.` /
+/// `..` / 重复斜杠、去前导斜杠；空串或折叠后逃出解压根（`..` 开头）为 null。
+///
+/// key 的**唯一**折叠规则：解析器侧 [normalizeEpubImageKey] 与阅读器回传侧
+/// （`ImageRevealKey.normalize`）都经这里，两端对同一张图才逐字相等（BUG-898）。
+String? foldEpubImageKey(String path) {
+  String s = p.posix.normalize(path.replaceAll('\\', '/'));
   while (s.startsWith('/')) {
     s = s.substring(1);
   }
