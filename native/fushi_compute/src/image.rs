@@ -3391,7 +3391,7 @@ mod tests {
             status::OK
         );
         assert!(out_len > 0);
-        crate::ffc_free_bytes(out_ptr, out_len);
+        unsafe { crate::ffc_free_bytes(out_ptr, out_len) };
         // 有框数却给空指针 / 框数超上限
         let null_boxes = unsafe {
             ffc_image_fit_jpeg_hq(

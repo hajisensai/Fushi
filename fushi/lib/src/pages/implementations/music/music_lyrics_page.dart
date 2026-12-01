@@ -161,7 +161,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show FushiAppleMenuDivider, FushiAppleMenuSectionHeader, FushiMenuAnchor;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiSlider;
-import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -3680,7 +3679,7 @@ class _SpinningDiscState extends State<_SpinningDisc>
   /// 一圈 12 秒（与设计稿一致；慢到不抢歌词的注意力）。
   late final AnimationController _turn = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 12),
+    duration: _kDiscTurnPeriod,
   );
 
   @override
@@ -3696,7 +3695,7 @@ class _SpinningDiscState extends State<_SpinningDisc>
   }
 
   void _sync() {
-    final bool motion = fushiExpressiveMotionEnabled(context);
+    final bool motion = fushiMotionEnabled(context);
     if (widget.spinning && motion) {
       if (!_turn.isAnimating) unawaited(_turn.repeat());
     } else {
@@ -4020,3 +4019,7 @@ String musicLyricsCandidateSubtitle(
     if (script != null) musicLyricsScriptLabel(script),
   ].join(' · ');
 }
+
+/// 唱片转一圈 12 秒（与设计稿一致；慢到不抢歌词的注意力）。repeat 只在
+/// [fushiMotionEnabled] 时启动。
+const Duration _kDiscTurnPeriod = Duration(seconds: 12);

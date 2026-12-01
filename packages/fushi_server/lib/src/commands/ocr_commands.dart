@@ -48,7 +48,8 @@ import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_cli/cli_output.dart';
-import 'package:fushi_server/src/native_libs.dart' show onnxRuntimeLibraryName;
+import 'package:fushi_server/src/host_bindings.dart'
+    show onnxRuntimeLibraryName;
 import 'package:fushi_server/src/ocr_session_factory.dart'
     show serverOrtLibraryPath;
 import 'package:fushi_server/src/server_runtime.dart';

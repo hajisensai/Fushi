@@ -385,7 +385,7 @@ class RwkvSchedWorker {
   RwkvSchedWorker._(this._isolate, this._inputs, this._bindings);
 
   /// 启动 worker 并建内核。[config] 来自 [rwkvSchedConfig]；[libraryPath] 为 null 走默认定位规则。
-  /// 库加载失败抛 [FushiRwkvUnavailableError]，内核建不起来抛 [RwkvNativeException]。
+  /// 库加载失败抛 [NativeLibraryUnavailableError]，内核建不起来抛 [RwkvNativeException]。
   static Future<RwkvSchedWorker> spawn({
     required Uint8List config,
     String? libraryPath,
@@ -411,7 +411,7 @@ class RwkvSchedWorker {
     if (hello is! SendPort) {
       responses.close();
       isolate.kill(priority: Isolate.immediate);
-      // 启动失败经共享回信信封带回原错误对象（缺库仍是 FushiRwkvUnavailableError）。
+      // 启动失败经共享回信信封带回原错误对象（缺库仍是 NativeLibraryUnavailableError）。
       if (hello is IsolateReply) {
         final (Object error, StackTrace stack) = hello.failure;
         Error.throwWithStackTrace(error, stack);
@@ -474,7 +474,7 @@ class RwkvSchedWorker {
     final Pointer<Uint8> memory = _bindings.alloc(length);
     if (memory == nullptr) {
       throw RwkvNativeException(
-        -4,
+        FfiStatus.panic,
         _bindings.error('frwkv_sched_alloc($length) failed'),
       );
     }

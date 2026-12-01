@@ -819,17 +819,18 @@ pub unsafe extern "C" fn ffc_parse_epub_chapter(
     out_ptr: *mut *mut u16,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null()
-        || out_len.is_null()
-        || (html_len > 0 && html.is_null())
-        || (wanted_len > 0 && wanted.is_null())
-    {
-        return status::NULL_ARGUMENT;
-    }
-    if request & flags::RUBY != 0 && request & flags::TEXT == 0 {
-        return status::INVALID_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null()
+            || out_len.is_null()
+            || (html_len > 0 && html.is_null())
+            || (wanted_len > 0 && wanted.is_null())
+        {
+            return status::NULL_ARGUMENT;
+        }
+        if request & flags::RUBY != 0 && request & flags::TEXT == 0 {
+            return status::INVALID_ARGUMENT;
+        }
+
         let bytes: &[u8] = if html_len == 0 {
             &[]
         } else {

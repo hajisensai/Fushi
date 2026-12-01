@@ -458,7 +458,7 @@ Uint8List hlsSequenceIv(int sequence) {
 
 /// AES-128-CBC + PKCS7 解一个分片（native/fushi_compute，整片一次 FFI 调用）。
 ///
-/// 原生库是硬依赖：缺失时抛 [FushiComputeUnavailableError]。长度不是块长整数倍 /
+/// 原生库是硬依赖：缺失时抛 [NativeLibraryUnavailableError]。长度不是块长整数倍 /
 /// key、IV 长度非法 / 填充非法抛 [ArgumentError]（与原 pointycastle 实现同形态）。
 Uint8List decryptHlsSegment(Uint8List data, Uint8List key, Uint8List iv) =>
     FushiComputeCrypto.instance.aesCbcPkcs7Decrypt(data, key, iv);

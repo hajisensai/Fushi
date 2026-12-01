@@ -21,7 +21,7 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart'
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/config/server_config.dart';
-import 'package:fushi_server/src/native_libs.dart';
+import 'package:fushi_ffi_view/native_library.dart';
 import 'package:fushi_server/src/ocr_session_factory.dart';
 import 'package:fushi_server/src/server_gpu_budget.dart';
 import 'package:fushi_server/src/server_log.dart';
@@ -203,5 +203,12 @@ String? resolveOrtLibraryPath(ServerConfig config) {
   if (configured != null && configured.trim().isNotEmpty) {
     return configured.trim();
   }
-  return locateBundledLibrary(onnxRuntimeLibraryName());
+  return NativeLibraryLoader.locateBundled(onnxRuntimeLibraryName());
+}
+
+/// 各平台 onnxruntime 裸库名（与 asr_onnx_ffi 的 `OrtRuntime.defaultLibraryFileName` 同）。
+String onnxRuntimeLibraryName() {
+  if (Platform.isWindows) return 'onnxruntime.dll';
+  if (Platform.isMacOS) return 'libonnxruntime.dylib';
+  return 'libonnxruntime.so';
 }

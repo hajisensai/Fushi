@@ -315,7 +315,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
       );
       return _kernel = worker;
     } on Object catch (error, stack) {
-      // 起不来内核（原生库加载失败 [FushiRwkvUnavailableError]、后台 isolate 起不来、快照目录
+      // 起不来内核（原生库加载失败 [NativeLibraryUnavailableError]、后台 isolate 起不来、快照目录
       // 不可用）只有一种失败形态：原异常经状态事件通道报出（[_spawnFailed] → [_set] →
       // [statusChanges]，`failed` + 原异常对象），这一次及之后的命令都回 null（「这次没有内核」），
       // 直到「重试」（[start] 的 force / [rebuild]）。状态流就是这个子系统的事件通道：界面

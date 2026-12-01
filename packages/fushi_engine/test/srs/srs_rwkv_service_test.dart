@@ -870,7 +870,7 @@ void main() {
           ]);
           expect(first, <List<double>?>[null, null]);
           final SrsRwkvStatus status = await failed;
-          expect(status.error, isA<FushiRwkvUnavailableError>());
+          expect(status.error, isA<NativeLibraryUnavailableError>());
           expect(service.status.error, same(status.error));
           // 之后的命令：同一种形态，不另起内核、不换成别的错误。
           expect(

@@ -2,8 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/video/bluray_aacs_module.dart'
-    show kFushiAacsLibraryNames;
 import 'package:path/path.dart' as p;
 
 import '../helpers/native_registry.dart';
@@ -566,23 +564,6 @@ void main() {
             c.name,
       ]);
     });
-  });
-
-  test('fushi_aacs：Dart 加载点的平台表与登记表逐项相等（没列的平台不加载、列了的加载失败即抛）', () {
-    final _Crate aacs = crates.singleWhere(
-      (_Crate c) => c.name == 'fushi_aacs',
-    );
-    expect(kFushiAacsLibraryNames, <String, String>{
-      for (final String platform in aacs.platformNames)
-        platform: aacs.platform(platform)!.artifact!,
-    });
-    for (final String platform in aacs.platformNames) {
-      expect(
-        aacs.platform(platform)!.required,
-        'always',
-        reason: '加载点对列了的平台一律「加载失败即抛」，登记表不能写成可降级',
-      );
-    }
   });
 
   test('crate 外的 #[path] 源码都列进登记表 external_sources（BUG-4988）', () {

@@ -16,7 +16,7 @@ import 'plugin_host_test.dart'
         testVaultKey;
 
 /// fushi_music 是硬依赖：插件实例推进 JS（step）或执行宿主调用时原生库加载失败，
-/// [FushiMusicUnavailableError] 原样交给在等结果的调用（与之后的调用），实例停掉——不换成
+/// [NativeLibraryUnavailableError] 原样交给在等结果的调用（与之后的调用），实例停掉——不换成
 /// 「插件出错」的 [MusicPluginException]，不挂到超时，也不漏进 zone。
 ///
 /// 守卫 `fushi/test/build/native_always_no_fallback_guard_test.dart` 认的是「交给错误通道」
@@ -83,9 +83,11 @@ void main() {
 
   test('step 时原生库加载失败：在等的调用与之后的调用都以那个异常结束，实例停掉', () async {
     final String dir = await install();
-    final FushiMusicUnavailableError injected = FushiMusicUnavailableError(
-      'injected: fushi_music missing',
-    );
+    final NativeLibraryUnavailableError injected =
+        NativeLibraryUnavailableError(
+          kFushiMusicSpec.name,
+          'injected: fushi_music missing',
+        );
     final _FailingStepper stepper = _FailingStepper(injected);
     final List<Object> leaked = <Object>[];
     await runZonedGuarded(() async {
@@ -112,9 +114,11 @@ void main() {
 
   test('宿主调用时原生库加载失败：不当成「这次宿主调用失败」交回插件，调用方拿到那个异常', () async {
     final String dir = await install();
-    final FushiMusicUnavailableError injected = FushiMusicUnavailableError(
-      'injected: fushi_music missing during host call',
-    );
+    final NativeLibraryUnavailableError injected =
+        NativeLibraryUnavailableError(
+          kFushiMusicSpec.name,
+          'injected: fushi_music missing during host call',
+        );
     final List<Object> leaked = <Object>[];
     await runZonedGuarded(() async {
       final MusicPluginInstance instance = await open(

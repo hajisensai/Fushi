@@ -11,14 +11,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_anki/fushi_anki_core.dart';
-import 'package:fushi_compute/fushi_compute.dart'
-    show FushiComputeUnavailableError;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_canonical_ids.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
+import 'package:fushi_ffi_view/native_library.dart'
+    show NativeLibraryUnavailableError;
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 
@@ -833,13 +833,9 @@ class SrsMiner with AnkiNoteComposer {
         deckName: await _landedDeckName(noteId, note.deckId),
         audioWarning: rendered.audioWarning,
       );
-    } on FushiFsrsUnavailableError {
-      // fushi_fsrs 是硬依赖：加载不了是部署缺陷，不换成「这张没制成」。
-      rethrow;
-    } on SrsCoreUnavailableError {
-      rethrow;
-    } on FushiComputeUnavailableError {
-      // 笔记的数字 id（SrsIds.ankiNumericId）走 fushi_compute：同样是硬依赖。
+    } on NativeLibraryUnavailableError {
+      // fushi_fsrs / fushi_compute（笔记的数字 id 走 SrsIds.ankiNumericId）都是硬依赖：加载不了是
+      // 部署缺陷，不换成「这张没制成」。
       rethrow;
     } catch (e, stack) {
       return MineOutcome.failure(

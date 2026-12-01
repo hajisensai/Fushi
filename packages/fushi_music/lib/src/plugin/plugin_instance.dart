@@ -144,7 +144,7 @@ class MusicPluginInstance implements MusicPluginRuntime {
   bool _pumping = false;
 
   /// 实例作废的原因（[_die]）：之后的调用都以它结束。插件自己的失败 / 关闭是
-  /// [MusicPluginException]；原生库加载失败是 [FushiMusicUnavailableError] 本身。
+  /// [MusicPluginException]；原生库加载失败是 [NativeLibraryUnavailableError] 本身。
   Object? _death;
   StackTrace? _deathStack;
   Map<String, String>? _storage;
@@ -327,7 +327,7 @@ class MusicPluginInstance implements MusicPluginRuntime {
             .step(_handle, ops, TransferableTypedData.fromList(chunks));
         _consume(r.out, r.blob);
       }
-    } on FushiMusicUnavailableError catch (error, stack) {
+    } on NativeLibraryUnavailableError catch (error, stack) {
       // fushi_music 是硬依赖：加载不了是部署缺陷，不换成「这个插件出错停下」的
       // [MusicPluginException]——原异常交给每个在等结果的调用（与之后的调用），实例停掉。
       _die(error, stack);
@@ -417,7 +417,7 @@ class MusicPluginInstance implements MusicPluginRuntime {
       if (value case final Map<String, Object?> v) {
         if (v.remove('body') case final Uint8List body) op[_kBodyBytes] = body;
       }
-    } on FushiMusicUnavailableError catch (error, stack) {
+    } on NativeLibraryUnavailableError catch (error, stack) {
       // 同上：加载失败不当成「这次宿主调用失败」交回插件，原异常交给等结果的调用、实例停掉。
       _die(error, stack);
       return;

@@ -32,7 +32,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 ///   动效关闭时只显示首帧。
 /// - 文件要求不循环（`elst` 无 repeat）时停在末帧；坏样本停在已显示的帧上。
 /// - 解不开：有 [errorBuilder] 就交给它，否则 [FlutterError.reportError] 并渲染空。原生库缺失
-///   （[FushiComputeUnavailableError]）总是 [FlutterError.reportError]，再交给 [errorBuilder]。
+///   （[NativeLibraryUnavailableError]）总是 [FlutterError.reportError]，再交给 [errorBuilder]。
 class FushiAnimatedAvifImage extends StatefulWidget {
   const FushiAnimatedAvifImage({
     super.key,
@@ -278,7 +278,7 @@ class _FushiAnimatedAvifImageState extends State<FushiAnimatedAvifImage>
   void _fail(Object error, StackTrace? stack) {
     _closeHandle();
     // 原生库是硬依赖：缺库不是「这张图坏了」，有 errorBuilder 也照样报出来。
-    if (widget.errorBuilder == null || error is FushiComputeUnavailableError) {
+    if (widget.errorBuilder == null || error is NativeLibraryUnavailableError) {
       FlutterError.reportError(
         FlutterErrorDetails(
           exception: error,
@@ -606,7 +606,7 @@ class _AvifWorker {
 
   /// 打开 [path]：`widthLimit` / `heightLimit` 是物理像素上限（0 = 不限；高度按源宽高比
   /// 折成宽度）。成功回首帧；坏图抛 [FushiAnimatedAvifException]，库缺失仍是 worker 里那个
-  /// [FushiComputeUnavailableError]（共享回信信封带回原对象）。
+  /// [NativeLibraryUnavailableError]（共享回信信封带回原对象）。
   Future<_AvifOpened> open(String path, int widthLimit, int heightLimit) async {
     final List<Object?> r =
         (await _request(<Object?>['open', path, widthLimit, heightLimit]))!

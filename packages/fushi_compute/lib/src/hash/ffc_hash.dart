@@ -84,8 +84,9 @@ typedef _FreeDart = void Function(Pointer<Void>);
 ///
 /// lookup 名写成字符串字面量：`native/fushi_compute/verify_abi.sh` 从这里抓期望符号集。
 final class _HashBindings {
-  _HashBindings._(DynamicLibrary lib)
-    : ed2kNew = lib.lookupFunction<_NewC, _NewDart>('ffc_hash_ed2k_new'),
+  _HashBindings._(FushiCompute compute, DynamicLibrary lib)
+    : calls = compute.calls,
+      ed2kNew = lib.lookupFunction<_NewC, _NewDart>('ffc_hash_ed2k_new'),
       ed2kUpdate = lib.lookupFunction<_UpdateC, _UpdateDart>(
         'ffc_hash_ed2k_update',
       ),
@@ -145,6 +146,9 @@ final class _HashBindings {
         isLeaf: true,
       );
 
+  /// `ffc_last_error` 与状态码检查（失败抛带原因的 [NativeCallException]）。
+  final NativeCalls calls;
+
   final _NewDart ed2kNew;
   final _UpdateDart ed2kUpdate;
   final _Ed2kFinishDart ed2kFinish;
@@ -166,12 +170,12 @@ final class _HashBindings {
 
   static final Expando<_HashBindings> _cache = Expando<_HashBindings>();
 
-  /// 缺哈希域符号（库比绑定旧）抛 [FushiComputeUnavailableError]。
+  /// 缺哈希域符号（库比绑定旧）抛 [NativeLibraryUnavailableError]。
   static _HashBindings of(FushiCompute compute) {
     final _HashBindings? cached = _cache[compute];
     if (cached != null) return cached;
     try {
-      return _cache[compute] = _HashBindings._(compute.library);
+      return _cache[compute] = _HashBindings._(compute, compute.library);
     } on ArgumentError catch (e) {
       throw compute.missingSymbols('hash', e.message ?? e);
     }
@@ -204,13 +208,17 @@ sealed class FfcStreamingHash implements Finalizable {
   bool get _closed => _ctx == nullptr;
 
   int _update(Pointer<Void> ctx, Pointer<Uint8> data, int length);
+  NativeCalls get _calls;
   void _free(Pointer<Void> ctx);
 
   /// 把 [buffer] 前 [length] 字节追加进哈希。
   void update(int length) {
     RangeError.checkValueInInterval(length, 0, bufferSize, 'length');
     _checkUsable();
-    _checkStatus(_update(_ctx, _bufferOwner.pointer, length));
+    _calls.check(
+      'ffc_hash_update',
+      _update(_ctx, _bufferOwner.pointer, length),
+    );
   }
 
   /// 追加任意 Dart 字节（经 [buffer] 分段拷贝）；读文件时优先直接 readInto [buffer]。
@@ -229,12 +237,6 @@ sealed class FfcStreamingHash implements Finalizable {
     if (_finished) throw StateError('native hasher already finalized');
   }
 
-  static void _checkStatus(int status) {
-    if (status != FfcStatus.ok) {
-      throw StateError('fushi_compute hash call failed: status $status');
-    }
-  }
-
   /// 释放上下文与缓冲区；幂等。
   void close() {
     if (_closed) return;
@@ -251,18 +253,18 @@ final class FfcEd2kHasher extends FfcStreamingHash {
 
   final _HashBindings _b;
 
+  @override
+  NativeCalls get _calls => _b.calls;
+
   /// 新建上下文与 [bufferSize] 字节的原生输入缓冲区。库加载失败或缺符号抛
-  /// [FushiComputeUnavailableError]。
+  /// [NativeLibraryUnavailableError]。
   static FfcEd2kHasher create({
     int bufferSize = 1 << 20,
     FushiCompute? library,
   }) {
     final FushiCompute compute = library ?? FushiCompute.require();
     final _HashBindings b = _HashBindings.of(compute);
-    final Pointer<Void> ctx = b.ed2kNew();
-    if (ctx == nullptr) {
-      throw StateError('ffc_hash_ed2k_new failed');
-    }
+    final Pointer<Void> ctx = b.calls.handle('ffc_hash_ed2k_new', b.ed2kNew());
     return FfcEd2kHasher._(b, ctx, bufferSize);
   }
 
@@ -279,7 +281,10 @@ final class FfcEd2kHasher extends FfcStreamingHash {
     final Pointer<Uint8> out = malloc<Uint8>(32);
     final Pointer<Int32> hasAlternative = malloc<Int32>();
     try {
-      FfcStreamingHash._checkStatus(_b.ed2kFinish(_ctx, out, hasAlternative));
+      _b.calls.check(
+        'ffc_hash_ed2k_finish',
+        _b.ed2kFinish(_ctx, out, hasAlternative),
+      );
       _finished = true;
       final Uint8List bytes = out.asTypedListOutOfLine(32);
       return (
@@ -300,18 +305,21 @@ final class FfcSha256Hasher extends FfcStreamingHash {
 
   final _HashBindings _b;
 
+  @override
+  NativeCalls get _calls => _b.calls;
+
   /// 新建上下文与 [bufferSize] 字节的原生输入缓冲区。库加载失败或缺符号抛
-  /// [FushiComputeUnavailableError]。
+  /// [NativeLibraryUnavailableError]。
   static FfcSha256Hasher create({
     int bufferSize = 1 << 20,
     FushiCompute? library,
   }) {
     final FushiCompute compute = library ?? FushiCompute.require();
     final _HashBindings b = _HashBindings.of(compute);
-    final Pointer<Void> ctx = b.sha256New();
-    if (ctx == nullptr) {
-      throw StateError('ffc_hash_sha256_new failed');
-    }
+    final Pointer<Void> ctx = b.calls.handle(
+      'ffc_hash_sha256_new',
+      b.sha256New(),
+    );
     return FfcSha256Hasher._(b, ctx, bufferSize);
   }
 
@@ -327,7 +335,7 @@ final class FfcSha256Hasher extends FfcStreamingHash {
     _checkUsable();
     final Pointer<Uint8> out = malloc<Uint8>(32);
     try {
-      FfcStreamingHash._checkStatus(_b.sha256Finish(_ctx, out));
+      _b.calls.check('ffc_hash_sha256_finish', _b.sha256Finish(_ctx, out));
       _finished = true;
       return _hex(out.asTypedListOutOfLine(32), 0, 32);
     } finally {
@@ -344,7 +352,7 @@ final NativeScratch _crcScratch = NativeScratch.fixed(_crcSlice);
 /// CRC-32（IEEE，zip 用的那个）：在 [crc]（上一段结果，首段 0）之上续算 [bytes]。
 /// 与 `package:archive` 的 `getCrc32(bytes, crc)` 同语义，可分段链式调用。
 /// 字节按 1 MiB 一段拷进原生暂存区再算（FFI 不能直接借用 Dart 堆上的数组）。
-/// 库不可用抛 [FushiComputeUnavailableError]。
+/// 库不可用抛 [NativeLibraryUnavailableError]。
 int ffcCrc32(List<int> bytes, [int crc = 0, FushiCompute? library]) {
   final _HashBindings b = _HashBindings.of(library ?? FushiCompute.require());
   final Pointer<Uint8> ptr = _crcScratch.pointer;
@@ -358,7 +366,7 @@ int ffcCrc32(List<int> bytes, [int crc = 0, FushiCompute? library]) {
   return value;
 }
 
-/// 内存里一段字节的 SHA-256（64 位十六进制小写）。库不可用抛 [FushiComputeUnavailableError]。
+/// 内存里一段字节的 SHA-256（64 位十六进制小写）。库不可用抛 [NativeLibraryUnavailableError]。
 String ffcSha256Bytes(List<int> bytes, {FushiCompute? library}) {
   final FfcSha256Hasher hasher = FfcSha256Hasher.create(
     bufferSize: min(max(bytes.length, 1), 1 << 20),
@@ -374,7 +382,7 @@ String ffcSha256Bytes(List<int> bytes, {FushiCompute? library}) {
 
 /// 整个文件的 SHA-256（64 位十六进制小写），异步读：1 MiB 一块读进原生缓冲区，
 /// 每块的哈希只占 1 ms 量级，可以在 UI isolate 上用（与原来 `sha256.bind(openRead())`
-/// 同样不长时间阻塞事件循环）。库不可用抛 [FushiComputeUnavailableError]。
+/// 同样不长时间阻塞事件循环）。库不可用抛 [NativeLibraryUnavailableError]。
 Future<String> ffcSha256File(String path, {FushiCompute? library}) async {
   final FfcSha256Hasher hasher = FfcSha256Hasher.create(library: library);
   try {
@@ -405,7 +413,7 @@ Future<String> ffcSha256File(String path, {FushiCompute? library}) async {
 /// 标志 [FfcCancelFlag.cancel] 后，原生侧在读下一块（1 MiB）之前停下、关文件，这里抛
 /// [FfcCancelledException]（调用前已取消则不开文件直接抛）。
 ///
-/// 打不开 / 读失败抛 [FileSystemException]；库不可用抛 [FushiComputeUnavailableError]。
+/// 打不开 / 读失败抛 [FileSystemException]；库不可用抛 [NativeLibraryUnavailableError]。
 String ffcSha256FileSync(
   String path, {
   FushiCompute? library,
@@ -415,6 +423,7 @@ String ffcSha256FileSync(
   return using((Arena arena) {
     final Pointer<Uint8> out = arena<Uint8>(32);
     _fileHashCall(
+      b.calls,
       arena,
       path,
       (Pointer<Uint8> p, int n, Pointer<Uint64> read) => cancel == null
@@ -449,7 +458,7 @@ final class FfcCancelFlag {
     : _owned = owned;
 
   /// 新建一面未置位的标志（调用方负责 [dispose]）。库不可用抛
-  /// [FushiComputeUnavailableError]。
+  /// [NativeLibraryUnavailableError]。
   factory FfcCancelFlag.create({FushiCompute? library}) => FfcCancelFlag._(
     calloc<Uint32>(),
     _HashBindings.of(library ?? FushiCompute.require()),
@@ -500,12 +509,13 @@ final class FfcCancelFlag {
 /// 整个文件的 CRC-32（IEEE，zip 用的那个），同步：读盘与计算都在原生库里一次做完
 /// （`ffc_hash_crc32_file`），不挡 GC，理由同 [ffcSha256FileSync]。只该在后台 isolate 里调。
 ///
-/// 打不开 / 读失败抛 [FileSystemException]；库不可用抛 [FushiComputeUnavailableError]。
+/// 打不开 / 读失败抛 [FileSystemException]；库不可用抛 [NativeLibraryUnavailableError]。
 int ffcCrc32FileSync(String path, {FushiCompute? library}) {
   final _HashBindings b = _HashBindings.of(library ?? FushiCompute.require());
   return using((Arena arena) {
     final Pointer<Uint32> out = arena<Uint32>();
     _fileHashCall(
+      b.calls,
       arena,
       path,
       (Pointer<Uint8> p, int n, Pointer<Uint64> read) =>
@@ -517,6 +527,7 @@ int ffcCrc32FileSync(String path, {FushiCompute? library}) {
 
 /// 把 [path] 按 UTF-8 放进 [arena]，跑一次整文件哈希调用 [call]，按状态码抛错。
 void _fileHashCall(
+  NativeCalls calls,
   Arena arena,
   String path,
   int Function(Pointer<Uint8> path, int pathLength, Pointer<Uint64> read) call,
@@ -524,12 +535,22 @@ void _fileHashCall(
   final Uint8List bytes = utf8.encode(path);
   final Pointer<Uint8> pathPtr = arena<Uint8>(max(bytes.length, 1));
   pathPtr.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
-  final int status = call(pathPtr, bytes.length, arena<Uint64>());
-  if (status == FfcStatus.ioError) {
-    throw FileSystemException('Cannot read file for hashing', path);
+  final NativeCallException? failed = calls.failure(
+    'ffc_hash_file',
+    call(pathPtr, bytes.length, arena<Uint64>()),
+  );
+  if (failed == null) return;
+  if (failed.status == FfiStatus.ioError) {
+    final NativeError? error = failed.error;
+    throw FileSystemException(
+      error == null
+          ? 'Cannot read file for hashing'
+          : 'Cannot read file for hashing: ${error.message}',
+      path,
+    );
   }
-  if (status == FfcStatus.cancelled) throw FfcCancelledException(path);
-  FfcStreamingHash._checkStatus(status);
+  if (failed.status == FfiStatus.cancelled) throw FfcCancelledException(path);
+  throw failed;
 }
 
 String _hex(Uint8List bytes, int start, int end) {
@@ -575,7 +596,7 @@ T _withPacked<T>(
 
 /// 批量 RFC 9562 UUIDv5（SHA-1）：第 i 个以 `namespaces[16i..16i+16]` 为命名空间、
 /// [names] 第 i 项（UTF-8 字节）为名字，返回 16n 字节（已置版本 / 变体位）。
-/// 一次 FFI 调用算完整批；单个也走这里（n = 1）。库不可用抛 [FushiComputeUnavailableError]。
+/// 一次 FFI 调用算完整批；单个也走这里（n = 1）。库不可用抛 [NativeLibraryUnavailableError]。
 Uint8List ffcUuidV5Batch(
   Uint8List namespaces,
   List<List<int>> names, {
@@ -595,7 +616,8 @@ Uint8List ffcUuidV5Batch(
   try {
     ns.asTypedListOutOfLine(namespaces.length).setAll(0, namespaces);
     _withPacked<void>(names, (Pointer<Uint8> data, Pointer<Uint64> offsets) {
-      FfcStreamingHash._checkStatus(
+      b.calls.check(
+        'ffc_hash_uuid_v5_batch',
         b.uuidV5Batch(ns, data, offsets, names.length, out),
       );
     });
@@ -614,7 +636,10 @@ int ffcPowSolve(List<int> prefix, int bits, {FushiCompute? library}) {
   final Pointer<Uint64> nonce = malloc<Uint64>();
   try {
     p.asTypedListOutOfLine(max(prefix.length, 1)).setAll(0, prefix);
-    FfcStreamingHash._checkStatus(b.powSolve(p, prefix.length, bits, nonce));
+    b.calls.check(
+      'ffc_hash_pow_solve',
+      b.powSolve(p, prefix.length, bits, nonce),
+    );
     return nonce.value;
   } finally {
     malloc.free(p);
@@ -641,7 +666,7 @@ bool ffcPowCheck(
       nonce.length,
       bits,
     );
-    if (status < 0) FfcStreamingHash._checkStatus(status);
+    b.calls.check('ffc_hash_pow_check', status);
     return status == 1;
   });
 }
@@ -663,9 +688,11 @@ bool ffcBytesEqual(List<int> a, List<int> b, {FushiCompute? library}) {
     final int n = min(a.length - offset, _equalSlice);
     leftView.setRange(0, n, a, offset);
     rightView.setRange(0, n, b, offset);
-    final int status = bind.bytesEqual(left, n, right, n);
-    if (status < 0) FfcStreamingHash._checkStatus(status);
-    if (status == 0) return false;
+    final int equal = bind.calls.check(
+      'ffc_hash_bytes_equal',
+      bind.bytesEqual(left, n, right, n),
+    );
+    if (equal == 0) return false;
   }
   return true;
 }
@@ -707,7 +734,8 @@ Uint8List ffcUuidV5(
   final Pointer<Uint8> data = _singleInput(name);
   final Uint8List ns = _singleNamespace.asTypedListOutOfLine(32);
   ns.setRange(0, 16, namespace);
-  FfcStreamingHash._checkStatus(
+  b.calls.check(
+    'ffc_hash_uuid_v5_batch',
     b.uuidV5Batch(
       _singleNamespace,
       data,
@@ -720,11 +748,12 @@ Uint8List ffcUuidV5(
 }
 
 /// 53 位确定性正整数（SHA-256 前 7 字节大端取低 53 位，0 记作 1）：`ffc_hash_hash53_batch`
-/// 的 n = 1，不分配。库不可用抛 [FushiComputeUnavailableError]。
+/// 的 n = 1，不分配。库不可用抛 [NativeLibraryUnavailableError]。
 int ffcHash53(List<int> bytes, {FushiCompute? library}) {
   final _HashBindings b = _HashBindings.of(library ?? FushiCompute.require());
   final Pointer<Uint8> data = _singleInput(bytes);
-  FfcStreamingHash._checkStatus(
+  b.calls.check(
+    'ffc_hash_hash53_batch',
     b.hash53Batch(data, _singleOffsets, 1, _singleOut),
   );
   return _singleOut.value;
@@ -738,7 +767,7 @@ int ffcHash53(List<int> bytes, {FushiCompute? library}) {
 /// 纯 ASCII 的项（UUID 一类的 id 是绝大多数）逐码元写入，其余项才走 `utf8.encode`（孤立代理
 /// 与 `utf8.encode` 同样写成 U+FFFD）。[prefix] 必须是 ASCII——这样前缀与各项分别编码再拼接
 /// 才恒等于整串编码（`SrsIds.ankiNumericIds` 的 `anki-id/` 不必为每个 id 拼一次字符串）。
-/// 原生内存只活在本次调用内（try/finally 释放）。库不可用抛 [FushiComputeUnavailableError]。
+/// 原生内存只活在本次调用内（try/finally 释放）。库不可用抛 [NativeLibraryUnavailableError]。
 Uint64List ffcHash53Batch(
   List<String> inputs, {
   String prefix = '',
@@ -796,7 +825,10 @@ Uint64List ffcHash53Batch(
       }
     }
     offsetView[n] = at;
-    FfcStreamingHash._checkStatus(b.hash53Batch(data, offsets, n, out));
+    b.calls.check(
+      'ffc_hash_hash53_batch',
+      b.hash53Batch(data, offsets, n, out),
+    );
     return Uint64List.fromList(out.asTypedListOutOfLine(n));
   } finally {
     malloc.free(data);

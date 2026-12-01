@@ -76,7 +76,7 @@ class InspectedTorrentFile {
 ///
 /// bencode 校验、info hash（SHA-1 / SHA-256）与文件清单解析只有一份实现：原生
 /// `ffc_parse_bencode_inspect_torrent`（native/fushi_compute/src/parse/bencode.rs，错误消息与
-/// 判定顺序见该模块注释），没有 Dart 回退；原生库不可用抛 `FushiComputeUnavailableError`。
+/// 判定顺序见该模块注释），没有 Dart 回退；原生库不可用抛 `NativeLibraryUnavailableError`。
 /// 这里只做与 bencode 无关的入口检查、`expectedInfoHash` 比对与展示名 trim。
 InspectedTorrentMetainfo inspectTorrentMetainfo(
   Uint8List bytes, {

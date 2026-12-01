@@ -4,7 +4,7 @@
 #
 # 构建脚本自己只断言「文件存在」，而 FFI 的失败形态恰恰是「文件在、符号不在」：
 # iOS 上 -force_load / dead-strip / strip 任何一环不对，符号会被静默去掉，
-# `DynamicLibrary.process().lookup` 抛 ArgumentError → 运行时调用该域即抛 FushiComputeUnavailableError，
+# `DynamicLibrary.process().lookup` 抛 ArgumentError → 运行时调用该域即抛 NativeLibraryUnavailableError，
 # 而构建与只跑 Linux .so 的 CI 全绿。
 # 期望集**递归**取自 packages/fushi_compute/lib/ 下所有 .dart 里的 'ffc_xxx' 字面量
 # （各域绑定分文件放在 lib/src/<域>/ 下），所以新增域符号自动跟上，不用手改清单。

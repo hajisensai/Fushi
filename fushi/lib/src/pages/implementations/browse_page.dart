@@ -354,7 +354,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       length: tabs.length,
       initialIndex: index,
       // eink：TabBarView 的 300ms 横滑 = 整页一串局部刷新的残影，归零。
-      animationDuration: einkSafeDuration(context, kTabScrollDuration),
+      animationDuration: fushiMotionDuration(context, kTabScrollDuration),
       vsync: this,
     );
     next.addListener(() {
@@ -1316,7 +1316,7 @@ class _BrowseSwipeSectionsState<T extends Object>
       length: values.length,
       initialIndex: _selectedIndex,
       // eink：横滑动画 = 一串局部刷新的残影，归零。
-      animationDuration: einkSafeDuration(context, kTabScrollDuration),
+      animationDuration: fushiMotionDuration(context, kTabScrollDuration),
       vsync: this,
     );
     next.addListener(() {

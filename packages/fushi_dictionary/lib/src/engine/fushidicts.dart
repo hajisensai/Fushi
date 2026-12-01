@@ -31,7 +31,7 @@ import 'transform_asset_loader_stub.dart'
 import 'fushidicts_models.dart';
 
 export '../ffi/fushidicts_ffi_bindings.dart'
-    show fushiDictsLibraryFileName, kFushiDictsLibEnv;
+    show NativeLibraryUnavailableError, kFushiDictsLibEnv, kFushiDictsSpec;
 export 'fushidicts_models.dart';
 export 'background_borrow.dart' show BackgroundBorrowLedger;
 export 'engine_load_spec.dart';
@@ -210,8 +210,9 @@ typedef FushiCorpusTermsFn = Uint8List Function(List<String> sentences);
 abstract final class FushiDicts {
   // ── 宿主配置（随引擎 isolate 启动 / 变更时送过去） ─────────────────
 
-  /// 原生库绝对路径覆盖（null = 平台默认的裸名 / exe 旁 `lib/` 搜索）。纯 Dart 宿主
-  /// （无头服务端）按自己的 bundle 布局定位后在**首次用引擎之前**设好。
+  /// 原生库绝对路径覆盖（null = 加载器的默认候选：环境变量、exe 旁、bundle 的 `lib/`、裸名，见
+  /// `NativeLibraryLoader`）。点名了就只认那个文件；在**首次用引擎之前**设好，绑定一旦创建就缓存，
+  /// 之后再改不会换库。原始 FFI 绑定不对外导出（HBK-AUDIT-098），只开这一个口。
   static String? get nativeLibraryPath =>
       FushidictsFfiBindings.libraryPathOverride;
   static set nativeLibraryPath(String? path) {

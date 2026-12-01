@@ -32,6 +32,8 @@ import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_engine/asr/asr_host_job_runner.dart'
     show asrAudioProfileForJob, parseAsrAudioProfile;
+import 'package:fushi_ffi_view/native_library.dart'
+    show NativeLibraryUnavailableError;
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
@@ -41,8 +43,6 @@ import 'package:fushi_server/src/commands/cli_modules.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
-import 'package:fushi_server/src/dictionary_host.dart'
-    show ServerDictionaryEngineLoadError;
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/host_bindings.dart';
 import 'package:fushi_server/src/json_stdout_isolation.dart';
@@ -257,9 +257,10 @@ Future<ExitCode> runFushiServerCli(List<String> args) async {
       );
     }
     return await _dispatch(parser, command, ctx);
-  } on ServerDictionaryEngineLoadError catch (e) {
-    // 进程的总出口：fushidicts 是硬依赖，加载不了的命令（`serve` 启动、`dict add`）在这里
-    // 报出点名库与修法的错误并以 69（EX_UNAVAILABLE）退出，不带着查不了词的引擎继续。
+  } on NativeLibraryUnavailableError catch (e) {
+    // 进程的总出口：第一方原生库都是硬依赖，加载不了的命令（`serve` 启动、`dict add` 先探
+    // fushidicts，其余命令首次用到的库）在这里报出加载器的逐候选原因与修法，并以 69
+    // （EX_UNAVAILABLE）退出，不带着缺库的引擎继续。
     return ctx.io.fail(kExitUnavailable, '$e');
   }
 }

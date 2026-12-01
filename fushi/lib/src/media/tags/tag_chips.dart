@@ -124,7 +124,7 @@ class _FushiTagToggleChipState extends State<FushiTagToggleChip>
     if (oldWidget.state != widget.state) {
       _select.animateTo(
         widget.state == TagCheckState.none ? 0 : 1,
-        animate: fushiExpressiveMotionEnabled(context),
+        animate: fushiMotionEnabled(context),
       );
     }
   }

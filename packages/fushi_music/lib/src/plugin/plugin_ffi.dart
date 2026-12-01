@@ -182,9 +182,7 @@ class _PluginBindings {
         ? Uint8List(0)
         : Uint8List.fromList(out.value.asTypedListOutOfLine(len.value));
     if (out.value != nullptr) _lib.freeBytes(out.value, len.value);
-    if (rc != FfmStatus.ok) {
-      throw StateError('$what failed with status $rc');
-    }
+    _lib.calls.check(what, rc);
     return (jsonDecode(utf8.decode(bytes)) as Map<Object?, Object?>)
         .cast<String, Object?>();
   });
@@ -201,7 +199,7 @@ Pointer<Uint8> _copyIn(Uint8List bytes, Allocator alloc) {
 abstract final class MusicPluginNative {
   /// 本平台的原生库是否带插件运行时：iOS 伞形库按 App Store 合规不编 `plugin` 特性
   /// （native/fushi_ios_umbrella/Cargo.toml），库里没有 `ffm_plugin_*`。只问「这份已加载的库导没导出
-  /// 插件符号」；库本身加载不了不是「不支持」，[FushiMusicUnavailableError] 原样抛。
+  /// 插件符号」；库本身加载不了不是「不支持」，[NativeLibraryUnavailableError] 原样抛。
   static bool get isSupported =>
       FushiMusic.instance.library.providesSymbol('ffm_plugin_api_version');
 
@@ -295,9 +293,16 @@ abstract final class MusicPluginNative {
         out,
         len,
       );
-      if (rc != FfmStatus.ok || out.value == nullptr) {
+      final NativeCallException? failed = b._lib.calls.failure(
+        'ffm_plugin_step',
+        rc,
+      );
+      if (failed != null) {
         if (out.value != nullptr) b._lib.freeBytes(out.value, len.value);
-        throw StateError('ffm_plugin_step failed with status $rc');
+        throw failed;
+      }
+      if (out.value == nullptr) {
+        throw StateError('ffm_plugin_step returned no output');
       }
       try {
         final Uint8List frame = out.value.asTypedListOutOfLine(len.value);
@@ -395,7 +400,7 @@ abstract final class MusicPluginNativeAsync {
 /// [MusicPluginInstance.open] 的 `spawnStepper` 换成替身（注入 step 的失败）。
 abstract interface class MusicPluginStepper {
   /// 跑一次 [MusicPluginNative.step]。失败以原异常结束（原生库加载失败就是
-  /// [FushiMusicUnavailableError] 本身，不换成别的类型）。
+  /// [NativeLibraryUnavailableError] 本身，不换成别的类型）。
   Future<({Map<String, Object?> out, Uint8List blob})> step(
     int handle,
     List<Map<String, Object?>> ops,
@@ -411,7 +416,7 @@ abstract interface class MusicPluginStepper {
 /// 字节走 [TransferableTypedData]（转移所有权、不复制），ops / 结果的 JSON 编解码也在后台
 /// isolate 做；UI isolate 只交出结构化的操作表与一块二进制区。回信走共享信封
 /// （`package:fushi_isolate_reply`，与词典引擎 isolate 同一份实现）：成败显式标记；step 的失败
-/// 把**原错误对象**送回，原生库加载失败到了宿主这边仍是 [FushiMusicUnavailableError]；对象发不
+/// 把**原错误对象**送回，原生库加载失败到了宿主这边仍是 [NativeLibraryUnavailableError]；对象发不
 /// 过去时退成保留类型名与文本的 [RemoteError]。后台 isolate 死了（spawn 挂着 `onError` /
 /// `onExit`），全部在等的 step 以错误结束，之后的 step 直接失败。
 final class MusicPluginStepWorker implements MusicPluginStepper {

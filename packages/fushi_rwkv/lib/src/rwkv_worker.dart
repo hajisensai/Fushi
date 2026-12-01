@@ -27,7 +27,7 @@ class RwkvWorker {
   }
 
   /// 启动 worker，加载 [libraryPath]（null = 默认定位规则）与 [modelPath] 的权重，建 runtime。
-  /// 加载失败抛 [FushiRwkvUnavailableError] / [RwkvNativeException] / [FileSystemException]。
+  /// 加载失败抛 [NativeLibraryUnavailableError] / [RwkvNativeException] / [FileSystemException]。
   static Future<RwkvWorker> spawn({
     required String modelPath,
     RwkvPrecision precision = RwkvPrecision.recommended,
@@ -57,7 +57,7 @@ class RwkvWorker {
     if (hello is! _Ready) {
       responses.close();
       isolate.kill(priority: Isolate.immediate);
-      // 启动失败经共享回信信封带回原错误对象（缺库仍是 FushiRwkvUnavailableError）。
+      // 启动失败经共享回信信封带回原错误对象（缺库仍是 NativeLibraryUnavailableError）。
       if (hello is IsolateReply) {
         final (Object error, StackTrace stack) = hello.failure;
         Error.throwWithStackTrace(error, stack);

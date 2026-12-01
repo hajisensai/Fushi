@@ -220,7 +220,7 @@ String escapeFfmpegFilterOptionValue(String value) {
 /// `lavfi\.astats\.Overall\.RMS_level\s*=\s*(-?\d+(?:\.\d+)?|-?inf)`（`\s` 含 Unicode 空白）。
 ///
 /// 解析在 Rust（native/fushi_compute `ffc_signal_parse_rms_log`，整段文本一次调用）。
-/// 库不可用抛 `FushiComputeUnavailableError`。
+/// 库不可用抛 `NativeLibraryUnavailableError`。
 List<double> parseAudioRmsEnvelopeFromFfmpegLog(
   String ffmpegStderr, {
   double silenceDb = -120.0,
