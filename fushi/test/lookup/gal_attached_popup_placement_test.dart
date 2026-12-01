@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
@@ -147,9 +148,13 @@ void main() {
   // GlobalLookupController is a singleton whose start() binds the FIRST app
   // model only; every case must share it or later renders lose their context.
   final _LookupAppModel appModel = _LookupAppModel();
-  // 初始化完成的进程形态：AppModel 偏好已装载、来源偏好接了库。
+  // 初始化完成的进程形态：库会话开着、偏好与词典仓库已装载（卡片投影读词典选择，没装载就抛，
+  // BUG-5637），来源偏好接了库（每条用例各自一份，见 declareMemoryMediaSourceDb）。
   setUpAll(() async {
-    await wireMemoryPrefs(appModel);
+    final FushiDatabase db = await openLoadedMemoryDb();
+    appModel.wireDatabaseForTesting(db);
+    await wireMemoryPrefs(appModel, db: db);
+    await appModel.dictRepo.loadFromDb();
     wireTempAppDirectory(appModel);
   });
   declareMemoryMediaSourceDb();

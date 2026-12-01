@@ -20,6 +20,9 @@ dependencies:
   # Windows GetProcessTimes、macOS / iOS sysctl），并锁住会话目录本身
   # （src/utils/process_directory_lock.dart：POSIX flock、Windows 不共享删除的目录句柄）。
   ffi: ^2.1.3
+  # 开库 isolate 的回信信封（src/database/database.dart）：失败以原异常对象过边界。
+  fushi_isolate_reply:
+    path: ../fushi_isolate_reply
 
 dev_dependencies:
   test: ^1.24.0

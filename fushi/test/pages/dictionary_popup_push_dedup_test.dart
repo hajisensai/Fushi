@@ -54,7 +54,7 @@ void main() {
     testWidgets('in-flight same result: refreshCurrentResult returns true '
         'without a second renderPopup injection', (WidgetTester tester) async {
       final appModel = PushDedupAppModel();
-      await ensureMemoryPrefs(appModel, tester: tester);
+      await ensureMemoryDictionaries(appModel, tester: tester);
       wireTempAppDirectory(appModel);
       await tester.pumpWidget(
         wrapPopup(
@@ -96,7 +96,7 @@ void main() {
       'to false; a stale token does not',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         wireTempAppDirectory(appModel);
         int renderedCount = 0;
         await tester.pumpWidget(
@@ -147,7 +147,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final appModel = PushDedupAppModel();
-      await ensureMemoryPrefs(appModel, tester: tester);
+      await ensureMemoryDictionaries(appModel, tester: tester);
       wireTempAppDirectory(appModel);
       // widget.result 可变替身：换结果对象但不重建 widget → didUpdateWidget 不跑，
       // 精确复现 BUG-523「隐藏/屏外槽的结果推送被漏掉」，refreshCurrentResult 是
@@ -212,7 +212,7 @@ void main() {
       'new session with the identical result re-pushes a full render',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         wireTempAppDirectory(appModel);
         final GlobalKey<DictionaryPopupWebViewState> key =
             GlobalKey<DictionaryPopupWebViewState>();
@@ -250,7 +250,7 @@ void main() {
     testWidgets('placeholder in a new session is not pushed; load-more in the '
         'same session stays incremental', (WidgetTester tester) async {
       final appModel = PushDedupAppModel();
-      await ensureMemoryPrefs(appModel, tester: tester);
+      await ensureMemoryDictionaries(appModel, tester: tester);
       wireTempAppDirectory(appModel);
       final GlobalKey<DictionaryPopupWebViewState> key =
           GlobalKey<DictionaryPopupWebViewState>();
@@ -306,7 +306,7 @@ void main() {
     ) async {
       harness.failViewportInjection = true;
       final PushDedupAppModel hostApp = PushDedupAppModel();
-      await ensureMemoryPrefs(hostApp, tester: tester);
+      await ensureMemoryDictionaries(hostApp, tester: tester);
       wireTempAppDirectory(hostApp);
       await tester.pumpWidget(
         wrapPopup(
@@ -335,7 +335,7 @@ void main() {
       (WidgetTester tester) async {
         harness.blockViewportInjection = true;
         final PushDedupAppModel hostApp = PushDedupAppModel();
-        await ensureMemoryPrefs(hostApp, tester: tester);
+        await ensureMemoryDictionaries(hostApp, tester: tester);
         wireTempAppDirectory(hostApp);
         await tester.pumpWidget(
           wrapPopup(
@@ -375,7 +375,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final PushDedupAppModel hostApp = PushDedupAppModel();
-      await ensureMemoryPrefs(hostApp, tester: tester);
+      await ensureMemoryDictionaries(hostApp, tester: tester);
       wireTempAppDirectory(hostApp);
       await tester.pumpWidget(
         wrapPopup(
@@ -429,7 +429,7 @@ void main() {
       'rendered result reload sends full entries, static and extras',
       (WidgetTester tester) async {
         final PushDedupAppModel hostApp = PushDedupAppModel();
-        await ensureMemoryPrefs(hostApp, tester: tester);
+        await ensureMemoryDictionaries(hostApp, tester: tester);
         wireTempAppDirectory(hostApp);
         await tester.pumpWidget(
           wrapPopup(
@@ -487,7 +487,7 @@ void main() {
     ) async {
       final GlobalKey<ReorderProbeState> probe = GlobalKey<ReorderProbeState>();
       final PushDedupAppModel hostApp = PushDedupAppModel();
-      await ensureMemoryPrefs(hostApp, tester: tester);
+      await ensureMemoryDictionaries(hostApp, tester: tester);
       wireTempAppDirectory(hostApp);
       await tester.pumpWidget(
         wrapPopup(
@@ -530,7 +530,7 @@ void main() {
         (WidgetTester tester) async {
           harness.blockViewportInjection = true;
           final PushDedupAppModel hostApp = PushDedupAppModel();
-          await ensureMemoryPrefs(hostApp, tester: tester);
+          await ensureMemoryDictionaries(hostApp, tester: tester);
           wireTempAppDirectory(hostApp);
           await tester.pumpWidget(
             wrapPopup(
@@ -587,7 +587,7 @@ void main() {
       'but still carries the entries + renderPopup',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         wireTempAppDirectory(appModel);
         final ResultHolder holder = ResultHolder(makeResult('語'));
         await tester.pumpWidget(
@@ -642,7 +642,7 @@ void main() {
       'omitted; a static-relevant pref flip resends BOTH static + extras',
       (WidgetTester tester) async {
         final appModel = PushDedupAppModel();
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         wireTempAppDirectory(appModel);
         final ResultHolder holder = ResultHolder(makeResult('語'));
         await tester.pumpWidget(
@@ -740,7 +740,7 @@ void main() {
             ),
           ],
         );
-        await ensureMemoryPrefs(appModel, tester: tester);
+        await ensureMemoryDictionaries(appModel, tester: tester);
         wireTempAppDirectory(appModel);
         final hostKey = GlobalKey<DedupHostPageState>();
         await tester.pumpWidget(

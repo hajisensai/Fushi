@@ -5,7 +5,10 @@
 // 请求失败。手写信封（`'$e'` 文本、`['unavailable', text]` 标签再重建、各写一份「发不过去退
 // RemoteError」）会把这条不变式拆成 N 份各自漂移，所以：
 //
-// app 与各包 `lib/` / `bin/` 里**每一个** `Isolate.spawn(entry, …)` 点，按 spawn 点判：从入口函数
+// app 与各包 `lib/` / `bin/` 里**每一个** spawn 点——`Isolate.spawn(entry, …)` 与同参同义的
+// `spawnOwnedIsolate(entry, …)`（`packages/fushi_core/lib/src/utils/owned_isolate.dart`：把被起的
+// isolate 寿命绑到所有者上的那一个原语，它自己的 `Isolate.spawn` 起的是跳板、真正的入口是调用方
+// 传进来的 `entry`，所以那个文件与共享包一样不扫）——按 spawn 点判：从入口函数
 // `entry` 出发、沿同一个库（文件连同它的 part）里被它引用的函数体往下走，必须走到共享包的回信
 // （`IsolateReply.send*` / `runIsolateJob`）。确实不是「请求 / 回信」的 isolate（没有失败要带回
 // 宿主）按 spawn 点（`文件#入口`）登记在 [_kNotRequestReply]，写明理由；登记项必须对上一个现存的、
@@ -40,7 +43,15 @@ final RegExp _sharedReply = RegExp(
   r'(?<![A-Za-z0-9_$])(?:IsolateReply\s*\.\s*send\w*|runIsolateJob)\s*[<(]',
 );
 
-final RegExp _spawn = RegExp(r'(?<![A-Za-z0-9_$.])Isolate\s*\.\s*spawn\b');
+/// spawn 原语的名字（不论是否调用：`show spawnOwnedIsolate` 也命中，[_classify] 只数调用）。
+final RegExp _spawn = RegExp(
+  r'(?<![A-Za-z0-9_$.])(?:Isolate\s*\.\s*spawn|spawnOwnedIsolate)\b',
+);
+
+/// spawn 原语自己的实现：入口是调用方给的，扫调用点，不扫它。
+const Set<String> _kSpawnPrimitiveFiles = <String>{
+  'packages/fushi_core/lib/src/utils/owned_isolate.dart',
+};
 
 final RegExp _identifier = RegExp(
   r'(?<![A-Za-z0-9_$])[A-Za-z_$][A-Za-z0-9_$]*',
@@ -58,10 +69,18 @@ const Set<String> _keywords = <String>{
 /// 一个 spawn 点：库、入口函数名（闭包入口为 null）、所在文件。
 typedef _SpawnPoint = ({String library, String? entry, String file});
 
-/// `Isolate.spawn<T>(entry, …)` 的入口：跳过类型实参、取第一个实参；`Cls.method` 取末段。
-/// 第一个实参不是具名函数的引用（闭包、调用表达式）返回 null。
-String? _entryAt(String masked, int afterSpawn) {
-  int i = afterSpawn;
+/// [afterSpawn] 处（原语名之后）是不是一次调用：跳过类型实参后紧跟 `(`。`show spawnOwnedIsolate;`、
+/// tear-off 这类不是 spawn 点。
+bool _isCallAt(String masked, int afterSpawn) {
+  int i = _skipTypeArguments(masked, afterSpawn);
+  while (i < masked.length && masked[i].trim().isEmpty) {
+    i++;
+  }
+  return i < masked.length && masked[i] == '(';
+}
+
+int _skipTypeArguments(String masked, int from) {
+  int i = from;
   while (i < masked.length && masked[i].trim().isEmpty) {
     i++;
   }
@@ -71,13 +90,17 @@ String? _entryAt(String masked, int afterSpawn) {
       if (masked[i] == '<') depth++;
       if (masked[i] == '>') {
         depth--;
-        if (depth == 0) {
-          i++;
-          break;
-        }
+        if (depth == 0) return i + 1;
       }
     }
   }
+  return i;
+}
+
+/// `Isolate.spawn<T>(entry, …)` / `spawnOwnedIsolate<T>(entry, …)` 的入口：跳过类型实参、取第一个
+/// 实参；`Cls.method` 取末段。第一个实参不是具名函数的引用（闭包、调用表达式）返回 null。
+String? _entryAt(String masked, int afterSpawn) {
+  final int i = _skipTypeArguments(masked, afterSpawn);
   final Match? m = RegExp(
     r'\s*\(\s*([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*(<[^()]*>)?\s*[,)]',
   ).matchAsPrefix(masked, i);
@@ -123,6 +146,7 @@ bool _reachesSharedReply(String entry, String? Function(String name) bodyOf) {
   for (final MapEntry<String, String> f in files.entries) {
     final String masked = maskCommentsAndStrings(f.value);
     for (final RegExpMatch m in _spawn.allMatches(masked)) {
+      if (!_isCallAt(masked, m.end)) continue;
       final String? entry = _entryAt(masked, m.end);
       final _SpawnPoint point = (library: library, entry: entry, file: f.key);
       all.add(point);
@@ -142,10 +166,13 @@ void main() {
     final ({List<_SpawnPoint> all, List<_SpawnPoint> offenders}) r =
         _classify(lib, <String, String>{
           lib: r'''
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 Future<void> start() async {
   await Isolate.spawn<SendPort>(_viaShared, port.sendPort);
+  await spawnOwnedIsolate<(SendPort, int)>(_ownedViaShared, (port.sendPort, 1));
+  await spawnOwnedIsolate(_ownedHandRolled, port.sendPort);
   await Isolate.spawn<(SendPort, int)>(_viaHelper, (port.sendPort, 1));
   await Isolate.spawn(_Worker._handRolled, port.sendPort);
   await Isolate.spawn((SendPort p) { p.send(1); }, port.sendPort);
@@ -160,6 +187,10 @@ void _viaShared(SendPort reply) {
 }
 
 void _viaHelper((SendPort, int) boot) => unawaited(_serve(boot.$1));
+
+void _ownedViaShared((SendPort, int) boot) => unawaited(_serve(boot.$1));
+
+void _ownedHandRolled(SendPort reply) => reply.send(work());
 
 Future<void> _serve(SendPort reply) async =>
     IsolateReply.sendValue(reply, 0, null);
@@ -178,11 +209,17 @@ class _Worker {
         });
     expect(r.all.map(_key), <String>[
       '$lib#_viaShared',
+      '$lib#_ownedViaShared',
+      '$lib#_ownedHandRolled',
       '$lib#_viaHelper',
       '$lib#_handRolled',
       '$lib#<闭包>',
     ]);
-    expect(r.offenders.map(_key), <String>['$lib#_handRolled', '$lib#<闭包>']);
+    expect(r.offenders.map(_key), <String>[
+      '$lib#_ownedHandRolled',
+      '$lib#_handRolled',
+      '$lib#<闭包>',
+    ]);
   });
 
   test('每个 Isolate.spawn 点的回信都走 fushi_isolate_reply（登记项与现状相等）', () {
@@ -203,11 +240,19 @@ class _Worker {
             .readAsStringSync();
       }
     }
-    // 共享包自己是那份实现。
+    // 共享包自己是那份实现；spawn 原语的实现只起跳板（入口在调用点）。
     sources.removeWhere(
       (String file, String _) =>
-          file.startsWith('packages/fushi_isolate_reply/'),
+          file.startsWith('packages/fushi_isolate_reply/') ||
+          _kSpawnPrimitiveFiles.contains(file),
     );
+    for (final String file in _kSpawnPrimitiveFiles) {
+      expect(
+        File(p.join(_repo.path, file)).existsSync(),
+        isTrue,
+        reason: 'spawn 原语 $file 不在了：从 _kSpawnPrimitiveFiles 删掉，并改 _spawn',
+      );
+    }
 
     final RegExp partOf = RegExp(
       r'''^\s*part\s+of\s+['"]([^'"]+)['"]''',

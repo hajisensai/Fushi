@@ -7,6 +7,7 @@ import 'dart:math' show Random;
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:drift/isolate.dart' show DriftIsolate, ComputeWithDriftIsolate;
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
@@ -384,6 +385,19 @@ Future<DatabaseConnection> _openFushiDatabase(
   required bool allowSidecarDelete,
 }) async {
   final ReceivePort port = ReceivePort('fushi-db-open');
+  // 回信走共享信封（package:fushi_isolate_reply）：开库成功回 drift 服务端的连接端口，失败回
+  // 开库 isolate 里定好类型的原异常对象与栈；isolate 自己崩了 / 没回信就退出（`onError` /
+  // `onExit` 挂在同一端口）以 [isolateDeath] 结束。
+  final PendingIsolateReplies<SendPort> pending =
+      PendingIsolateReplies<SendPort>();
+  final ({int id, Future<SendPort> result}) opened = pending.open();
+  port.listen((Object? message) {
+    if (message is IsolateReply) {
+      pending.deliver(message);
+    } else {
+      pending.failAll(isolateDeath(message, 'fushi.db open isolate'));
+    }
+  });
   try {
     // 开库 isolate 之后就是这条连接的 drift 服务端，与库同寿（不是按任务起、自己退出的），
     // 所以绑到起它的 isolate 上：所有者退出（`dart test` 每个测试文件一个 isolate、跑完
@@ -395,6 +409,7 @@ Future<DatabaseConnection> _openFushiDatabase(
         path: dbFile.absolute.path,
         allowSidecarDelete: allowSidecarDelete,
         reply: port.sendPort,
+        replyId: opened.id,
         sidecarSnapshotCopy: debugSidecarSnapshotCopyForTesting,
         volumeOutOfSpace: debugDbVolumeOutOfSpaceForTesting,
       ),
@@ -402,22 +417,11 @@ Future<DatabaseConnection> _openFushiDatabase(
       onError: port.sendPort,
       onExit: port.sendPort,
     );
-    final Object? reply = await port.first;
-    switch (reply) {
-      case _FushiDbOpened(:final SendPort connectPort):
-        return await DriftIsolate.fromConnectPort(
-          connectPort,
-          serialize: false,
-        ).connect(singleClientMode: true);
-      case _FushiDbOpenFailed(:final Object error, :final String stackTrace):
-        Error.throwWithStackTrace(error, StackTrace.fromString(stackTrace));
-      case [final Object? error, final Object? stack]:
-        // 开库 isolate 自己崩了（`onError` 送来的 [错误文本, 栈文本]）。
-        throw StateError('fushi.db open isolate crashed: $error\n$stack');
-      default:
-        // `onExit`：isolate 没回结果就退出了。
-        throw StateError('fushi.db open isolate exited without a result');
-    }
+    final SendPort connectPort = await opened.result;
+    return await DriftIsolate.fromConnectPort(
+      connectPort,
+      serialize: false,
+    ).connect(singleClientMode: true);
   } finally {
     port.close();
   }
@@ -431,6 +435,7 @@ final class _FushiDbOpenRequest {
     required this.path,
     required this.allowSidecarDelete,
     required this.reply,
+    required this.replyId,
     required this.sidecarSnapshotCopy,
     required this.volumeOutOfSpace,
   });
@@ -438,26 +443,15 @@ final class _FushiDbOpenRequest {
   final String path;
   final bool allowSidecarDelete;
   final SendPort reply;
+
+  /// 回信编号（[PendingIsolateReplies.open] 发的）。
+  final int replyId;
   final Future<void> Function(File src, String destPath)? sidecarSnapshotCopy;
   final bool Function(String directory)? volumeOutOfSpace;
 }
 
-/// 开库成功：库已在开库 isolate 里开好，drift 服务端从 [connectPort] 接受连接。
-final class _FushiDbOpened {
-  const _FushiDbOpened(this.connectPort);
-
-  final SendPort connectPort;
-}
-
-/// 开库失败：开库 isolate 里定好类型的异常与它的栈（栈以文本过 isolate 边界）。
-final class _FushiDbOpenFailed {
-  const _FushiDbOpenFailed(this.error, this.stackTrace);
-
-  final Object error;
-  final String stackTrace;
-}
-
-/// 开库 isolate 的入口：跑恢复阶梯拿到配置好的连接，就地起 drift 服务端交出端口。
+/// 开库 isolate 的入口：跑恢复阶梯拿到配置好的连接，就地起 drift 服务端交出端口（成功回信的值
+/// 是服务端的连接端口）。
 /// 服务端在最后一个客户端断开后关闭、isolate 随之结束（与 `createInBackground` 同一
 /// 生命周期）；开库失败时只回一条失败，isolate 没有活的端口，自然退出。
 Future<void> _fushiDbIsolateMain(_FushiDbOpenRequest request) async {
@@ -470,7 +464,8 @@ Future<void> _fushiDbIsolateMain(_FushiDbOpenRequest request) async {
       allowSidecarDelete: request.allowSidecarDelete,
     );
   } catch (e, stack) {
-    _replyOpenFailure(request.reply, e, stack);
+    // 原异常对象过边界；带着发不过去的成员时信封退成保留类型名与原文的 RemoteError。
+    IsolateReply.sendError(request.reply, request.replyId, e, stack);
     return;
   }
   final DriftIsolate server = DriftIsolate.inCurrent(
@@ -478,23 +473,7 @@ Future<void> _fushiDbIsolateMain(_FushiDbOpenRequest request) async {
     shutdownAfterLastDisconnect: true,
     killIsolateWhenDone: true,
   );
-  request.reply.send(_FushiDbOpened(server.connectPort));
-}
-
-/// 把开库失败送回调用方。异常对象若带着过不了 isolate 边界的成员，`send` 会报
-/// [ArgumentError]：改送一个保留原类型名与原文的 [StateError]，诊断信息不丢，
-/// 调用方仍在 open future 上拿到失败。
-void _replyOpenFailure(SendPort reply, Object error, StackTrace stack) {
-  try {
-    reply.send(_FushiDbOpenFailed(error, stack.toString()));
-  } on ArgumentError {
-    reply.send(
-      _FushiDbOpenFailed(
-        StateError('${error.runtimeType}: $error'),
-        stack.toString(),
-      ),
-    );
-  }
+  IsolateReply.sendValue(request.reply, request.replyId, server.connectPort);
 }
 
 /// 恢复阶梯（只在开库 isolate 里跑，见 [_openFushiDatabase]）。Layer 0 是正常路径；只有
