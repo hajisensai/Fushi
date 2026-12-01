@@ -36,10 +36,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4901 条。点号进各自文件。
+> 共 4903 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5654](bugs/BUG-5654-en-deinflect-spelling-overgenerates.md) | ✅ | ✅ | 英语还原在无词性词典上造出违反拼写规则的假原形（used→us、bigger→bigg/bigge） |
+| [BUG-5653](bugs/BUG-5653-en-transform-names-untranslated.md) | ✅ | ✅ | 查词弹窗的英语变形标签不跟界面语言翻译 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
 | [BUG-5648](bugs/BUG-5648-sched-compat-layer-cleanup.md) | 🚧 | 🚧 | 调度器过渡兼容层（旧 heavy.dart 文件锁）待清理 |
