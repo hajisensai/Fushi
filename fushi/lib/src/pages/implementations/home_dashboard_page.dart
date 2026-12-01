@@ -8,6 +8,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdate, TableUpdateQuery;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/media/collections/collection_cover.dart'
@@ -1389,7 +1390,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     _armMidnightReload(loadedAt);
     // 视频书架、统计事实面、合集/附加图四张表互不依赖：一次全部发出，让 Drift
     // 后台执行器流水线化（首页首绘被这串 await 串行 gate）。
-    final Future<List<VideoBookRow>> videosF = widget.videoRepo.listForShelf();
+    final Future<List<VideoBookRow>> videosF = VideoLibraryProjection.of(
+      db,
+    ).rows();
     // v92：学习统计只经统一事实面读取（study_segments + 冻结的 legacy 投影表，
     // 游戏时长来自 galgame_sessions、游戏 hook 字数来自 legacy game 行 + 段），
     // 首页不再自己读六张表各自累加——与阅读/视频/游戏统计页同一份事实。

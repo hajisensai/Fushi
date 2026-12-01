@@ -21,6 +21,7 @@ import 'package:fushi/src/media/video/media_server/media_server_library.dart'
 import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 import 'package:fushi/src/media/video/video_library_overview.dart'
@@ -629,7 +630,7 @@ Future<NavPeekFeed> _loadVideos({
   );
   final VideoContinueLibrary library = await loadVideoContinueLibrary(
     appModel.database,
-    listBooks: repo.listForShelf,
+    listBooks: VideoLibraryProjection.of(appModel.database).rows,
   );
   int? durationMsOf(String bookUid) => videoDurationMsFromPref(
     appModel.prefsRepo.getPref(videoDurationPrefKey(bookUid)),
@@ -1323,7 +1324,9 @@ Future<AdaptiveNavPeekData> _loadHome({
   final Future<Set<String>> completedF = ref.read(
     completedEpubBookKeysProvider.future,
   );
-  final Future<List<VideoBookRow>> videosF = videoRepo.listForShelf();
+  final Future<List<VideoBookRow>> videosF = VideoLibraryProjection.of(
+    db,
+  ).rows();
   final Future<List<MediaCollectionRow>> collectionsF = db
       .getAllMediaCollections();
   final Future<Map<String, ({int collectionId, int sortIndex})>> membershipF =

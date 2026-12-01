@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
-import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/media_item.dart';
@@ -152,7 +152,7 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
 ) async {
   final MediaVisibility lockVisibility = await MediaVisibility.load(db);
   final List<VideoBookRow> videos = <VideoBookRow>[
-    for (final VideoBookRow v in await VideoBookRepository(db).listForShelf())
+    for (final VideoBookRow v in await VideoLibraryProjection.of(db).rows())
       if (!lockVisibility.hidesVideo(v.bookUid)) v,
   ];
   final List<VideoBookRow> watching = <VideoBookRow>[

@@ -1215,7 +1215,7 @@ mixin _FushiDbStatistics
   ///
   /// 用手动 [StreamController] + [tableUpdates]，**不用** drift keyed `.watch()`：
   /// 后者取消订阅会遗留缓存保留 `Timer.run`，触发 flutter_test `!timersPending`
-  /// 让 flutter_tester 永不退出（BUG-834，见 [watchVideoBookUids] 详注）。
+  /// 让 flutter_tester 永不退出（BUG-834）。
   /// tableUpdates 流取消时不安排该 Timer，widget 测试可正常收敛。
   Stream<void> watchDashboardDataChanges() {
     late final StreamController<void> controller;

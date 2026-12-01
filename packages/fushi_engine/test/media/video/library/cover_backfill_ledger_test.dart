@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:fushi/src/media/video/cover_backfill_ledger.dart';
+import 'package:fushi_engine/media/video/library/cover_backfill_ledger.dart';
 
 /// BUG-1564 ②：封面回填失败记账。失败一次后，同一文件（mtime/size 不变）不再进入
 /// 抽帧重试；文件被替换（身份变化）自动放行；显式清账（下拉刷新入口）放行。

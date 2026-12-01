@@ -43,6 +43,7 @@ import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/source_library/source_auto_scan.dart';
@@ -3572,10 +3573,12 @@ class _HomePageState extends BasePageState<HomePage>
             (_) => unawaited(emit()),
           ),
         );
+        // 库里多了 / 少了视频（任意入库路径）才重算；断点等列更新不影响获取状态。
         subscriptions.add(
-          _videoRepository.watchVideoBookUids().listen(
-            (_) => unawaited(emit()),
-          ),
+          VideoLibraryProjection.of(appModelNoUpdate.database)
+              .watch()
+              .where((VideoLibrarySnapshot s) => s.uidSetChanged)
+              .listen((_) => unawaited(emit()), onError: (Object _) {}),
         );
         _videoLibraryRefreshSignal.addListener(onLibraryRefresh);
         unawaited(emit());

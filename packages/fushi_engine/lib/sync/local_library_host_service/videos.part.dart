@@ -79,13 +79,14 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     // （[resolveVideoFile] 恒 null，对端点开只会撞 `/streamurl` 404，反馈
     // _xEjClqXTQ），所以标 [RemoteVideoInfo.peerPlayable] = false，由对端展示层
     // 不出远端占位卡。光盘标题走盘共享，可播。
-    final List<VideoBookRow> rows = (await _db.allVideoBooks())
-        .where(
-          (VideoBookRow row) =>
-              !isAnimeSourceVideoPath(row.videoPath) &&
-              !isMediaServerVideoPath(row.videoPath),
-        )
-        .toList();
+    final List<VideoBookRow> rows =
+        (await VideoLibraryProjection.of(_db).rows())
+            .where(
+              (VideoBookRow row) =>
+                  !isAnimeSourceVideoPath(row.videoPath) &&
+                  !isMediaServerVideoPath(row.videoPath),
+            )
+            .toList();
     // 按 importedAt 降序（null 排最后）
     rows.sort((VideoBookRow a, VideoBookRow b) {
       final int? ta = a.importedAt;
@@ -530,7 +531,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   ) async {
     final String target = p.normalize(discRoot);
     return <({String id, String path})>[
-      for (final VideoBookRow row in await _db.allVideoBooks())
+      for (final VideoBookRow row in await VideoLibraryProjection.of(
+        _db,
+      ).rows())
         if (discRootForMemberPath(row.videoPath) case final String root
             when p.equals(p.normalize(root), target))
           (

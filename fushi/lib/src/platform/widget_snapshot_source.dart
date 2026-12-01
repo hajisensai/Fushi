@@ -7,13 +7,13 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
     show DiscoveryDownloadQueue, DiscoveryDownloadStatus, DiscoveryDownloadTask;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart'
     show TorrentSnapshot;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
-import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/srs/srs_stats.dart' show SrsStatsReport;
 import 'package:fushi_engine/srs/srs_stats_loader.dart'
@@ -1158,9 +1158,9 @@ class WidgetSnapshotSource {
     FushiDatabase db,
     StatFacts facts,
   ) async {
-    final List<VideoBookRow> videos = await VideoBookRepository(
+    final List<VideoBookRow> videos = await VideoLibraryProjection.of(
       db,
-    ).listForShelf();
+    ).rows();
     final List<VideoBookRow> watching = <VideoBookRow>[
       for (final VideoBookRow v in videos)
         if (v.lastPositionMs > 0 && v.completedAt == null) v,
