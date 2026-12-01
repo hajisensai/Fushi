@@ -294,7 +294,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   bool _shuffled = false;
 
   /// 此刻真在出声（[isPlaying]）：只由后端的播放态事件和出声 / 暂停续体写（续体按
-  /// [_intentGen] 判这次结果还算不算数）。不是播放意图，要不要暂停 / 切换 / 按住读
+  /// [_intentGen] 判这次结果还算不算数）；[_openCurrent] 开头置假（取流期间旧曲已停）。不是播放意图，要不要暂停 / 切换 / 按住读
   /// [playIntent]。
   bool _playing = false;
 
@@ -309,9 +309,15 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// 回声（或被更晚按键顶掉的那次的回声），只写 [_playing]，不改写 [_wantPlay]。
   int _transportInFlight = 0;
 
-  /// 打开在途时按的跳转（最新一次说了算）：后端里还没有可跳的文件，打开落定后再跳；
-  /// 下一次打开开头作废。
+  /// 打开在途时按的跳转（最新一次说了算）：后端里还没有可跳的文件。发 openPair 之前
+  /// 按的直接当起播点（[_openCurrent]），openPair 在途时才按的落定后补跳；下一次打开
+  /// 开头作废。
   Duration? _seekOnSettle;
+
+  /// 打开落定后补跳（[_seekOnSettle]）的目标还没落地：期间后端报的位置是起播点的过渡值，
+  /// 不收（不写 [_position]、不通知，免得区间试听等监听方把旧起点当成当前位置）。用户在
+  /// 这期间再跳（[seek]）就以那次为准，这里作废。
+  Duration? _seekLanding;
   Duration _position = Duration.zero;
 
   /// 已通知「开始播」（[onTrackStarted]）的那一首在位置清零前播到了哪；[_announced] 表示
@@ -322,7 +328,8 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// [_announced] 那一首（通知开播时记下；自管队列就地换项后队列里那格可能已不是它）。
   MusicPlayItem? _announcedItem;
 
-  /// 断点续播的起点（[_openCurrent] 按 [resolveStartPosition] 定的）还没落地：后端报的位置
+  /// 打开时的起播点（[_openCurrent] 按 [resolveStartPosition] 定的断点，或发 openPair 前
+  /// 用户按的跳转目标）还没落地：后端报的位置
   /// 追上它（差 [kMusicResumeLandingSlack] 以内）、实际已播 [kMusicResumeGuardGrace]、或
   /// 用户自己 [seek] 时清掉。期间的位置是过渡值（打开时的 0），不能当断点写。
   Duration? _resumeTarget;
@@ -822,12 +829,15 @@ class MusicPlayerEngine extends ChangeNotifier {
     _needsReopen = false;
     _intentGen++;
     _wantPlay = play;
+    // 取流期间旧曲已停、新曲还没出声：不是在出声。落定续体按意图写回。
+    _playing = false;
     _resolving = true;
     _seekOnSettle = null;
+    _seekLanding = null;
     _pendingExternalNowPlaying = null;
     notifyListeners();
     if (play) onWillPlay?.call();
-    // 打开期间按的跳转（在 `finally` 里取出）。
+    // openPair 在途时按的跳转（在 `finally` 里取出）。
     Duration? seekOnSettle;
     try {
       final Future<Duration> Function(MusicPlayItem, EpisodeStartIntent)?
@@ -843,13 +853,22 @@ class MusicPlayerEngine extends ChangeNotifier {
         // 读断点期间用户又切了别的：这次作废（读到的断点不套到别的曲目上）。
         if (gen != _openGen) return;
       }
-      // 读断点期间用户已经按了跳转：界面停在跳转目标，落定后跳过去，不再守断点。
+      // 读断点期间用户已经按了跳转：界面停在跳转目标，下面改从它起播，不再守断点。
       if (startFrom > Duration.zero && _seekOnSettle == null) {
         _position = startFrom;
         _resumeTarget = startFrom;
       }
       await backend.applySettings(currentSettings);
       if (gen != _openGen) return;
+      // 读断点 / 应用设置期间已按的跳转：直接从跳转目标起播，不先从断点 / 原位出一段声
+      // 再跳。只有 openPair 在途时才按的留到落定后补跳；不支持起点的后端照旧落定后跳。
+      final Duration? seekBeforeOpen = _seekOnSettle;
+      if (seekBeforeOpen != null && capabilities.startAt) {
+        _seekOnSettle = null;
+        startFrom = seekBeforeOpen;
+        // 起点还没落地：openPair 回来后后端先报的过渡位置不能当断点写（同断点续播）。
+        if (startFrom > Duration.zero) _resumeTarget = startFrom;
+      }
       final bool crossfade = crossfadeToNext;
       _sentCrossfadeNext = crossfade;
       await backend.openPair(
@@ -884,11 +903,24 @@ class MusicPlayerEngine extends ChangeNotifier {
     final MusicPlayItem? pendingNowPlaying = _pendingExternalNowPlaying;
     _pendingExternalNowPlaying = null;
     if (seekOnSettle != null) {
-      // 打开期间按了跳转：后端里现在有文件了，跳过去（最新一次说了算）。
-      await backend.seek(seekOnSettle);
+      // openPair 在途时按了跳转：后端里现在有文件了，跳过去（最新一次说了算）。补跳落地前
+      // 后端报的还是起播点的位置，不收（[_seekLanding]）。
+      _seekLanding = seekOnSettle;
+      try {
+        await backend.seek(seekOnSettle);
+      } finally {
+        if (gen == _openGen && _seekLanding == seekOnSettle) {
+          _seekLanding = null;
+          _position = seekOnSettle;
+          _resumeTarget = null;
+        }
+      }
       if (gen != _openGen) return;
-      _position = seekOnSettle;
-      _resumeTarget = null;
+      if (_needsReopen) {
+        // 补跳期间后端报了这一首失败（[_onBackendEvent] 处理过）。
+        notifyListeners();
+        return;
+      }
     }
     // 落定那一刻的播放意图：打开期间的按键（[play] / [pause]）已同步写进它。
     final bool soundOnSettle = playIntent;
@@ -1042,6 +1074,8 @@ class MusicPlayerEngine extends ChangeNotifier {
       // 重开又失败了（或被别的打开顶掉）：没有可跳的文件。
       if (_needsReopen || _resolving) return;
     }
+    // 打开落定后的补跳还没落地：以这次为准，那次作废（不再挡位置、不回写它的目标）。
+    _seekLanding = null;
     await backend.seek(clamped);
     _position = clamped;
     // 用户自己定了位置：断点恢复不用再等（守护挡的是过渡值，这已经是真值）。
@@ -1383,6 +1417,7 @@ class MusicPlayerEngine extends ChangeNotifier {
     _backend = null;
     _openGen++;
     _resolving = false;
+    _seekLanding = null;
     _needsReopen = false;
     _consecutiveUnavailable = 0;
     await _eventSub?.cancel();
@@ -1441,6 +1476,9 @@ class MusicPlayerEngine extends ChangeNotifier {
       ):
         // 真出声了：这一首拿到了流。
         if (position > Duration.zero) _consecutiveUnavailable = 0;
+        if (duration != null && duration > Duration.zero) _duration = duration;
+        // 打开落定后的补跳还没落地：这是起播点的过渡位置，不收也不通知。
+        if (_seekLanding != null) return;
         _position = position;
         final Duration? target = _resumeTarget;
         if (target != null &&
@@ -1448,7 +1486,6 @@ class MusicPlayerEngine extends ChangeNotifier {
                 position >= kMusicResumeGuardGrace)) {
           _resumeTarget = null;
         }
-        if (duration != null && duration > Duration.zero) _duration = duration;
         notifyListeners();
       case MusicBackendPlaying(:final bool playing):
         // 我们发的起播 / 暂停还没落定：这是命令的回声（或被更晚按键顶掉那次的回声），
