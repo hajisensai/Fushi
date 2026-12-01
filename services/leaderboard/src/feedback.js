@@ -95,29 +95,25 @@ import {
   textFlags,
 } from './feedback_guard.js';
 import { REPO_BUG_LIMITS, ciRepoBugList, ciRepoBugSync } from './feedback_repo_bugs.js';
+import { FEEDBACK_WIRE } from '../contract/feedback_wire.js';
 
 export const CATEGORIES = ['bug', 'suggestion', 'other'];
 export const STATUSES = ['open', 'in_progress', 'resolved', 'wont_fix', 'duplicate', 'closed'];
 /** 结案状态：附件到期清理、客户端不再轮询。 */
 export const CLOSED_STATUSES = ['resolved', 'wont_fix', 'duplicate', 'closed'];
 
-export const FEEDBACK_LIMITS = {
-  titleMax: 120,
-  bodyMax: 8000,
-  contactMax: 200,
-  replyMax: 4000,
-  /** 开发者私有：AI 总结 / 开发者批改的字数上限（见 devSaveNotes）。 */
+// 与 app 共享的那部分（标题 / 正文 / 截图 / 日志 / 视频 / 样本文件 / 补传窗口……）唯一来源是
+// contract/feedback_wire.js（app 侧由它生成 feedback_wire.g.dart）；这里只展开它，再加服务端独有的限额。
+// 只取数值上限；槽位名 / 错误码 / 扩展名白名单这类非上限的共享项各在用处直接引用 FEEDBACK_WIRE。
+const SHARED_LIMITS = Object.fromEntries(Object.entries(FEEDBACK_WIRE).filter(([, v]) => typeof v === 'number'));
+
+export const FEEDBACK_LIMITS = Object.freeze({
+  ...SHARED_LIMITS,
+  /** 开发者私有：AI 总结的字数上限（见 devSaveNotes）。 */
   aiSummaryMax: 4000,
-  devNoteMax: 8000,
   metaMaxBytes: 4096,
-  screenshots: 3,
-  screenshotMaxBytes: 1536 * 1024,
-  logMaxBytes: 2 * 1024 * 1024,
-  /** 提交后多久内还能补传附件。 */
-  attachWindowMs: 24 * HOUR,
   submitPerIpHour: 10,
   messagesPerFeedbackHour: 20,
-  statusBatch: 50,
   /** 已结案多久后清掉附件。 */
   attachmentRetentionMs: 90 * 24 * HOUR,
   /** 单条反馈追加说明的累计上限（防止一张回执被拿来无限灌消息）。 */
@@ -137,35 +133,17 @@ export const FEEDBACK_LIMITS = {
   /** 跨来源同内容打 duplicate 标记的回看窗口。 */
   duplicateLookbackMs: 24 * HOUR,
   /**
-   * 视频附件（槽位 v0）单个上限：100 MB（十进制 1e8 字节）。客户端常量 FeedbackLimits.videoMaxBytes
-   * （packages/fushi_engine/lib/feedback/feedback_models.dart）必须同值。取十进制而不是 100 MiB：
-   * 请求体在进 Worker 之前先过 Cloudflare 边缘的请求体上限（Free / Pro 套餐 100 MB，文档没写是
-   * 1e8 还是 2^20 进制），1e8 在两种口径下都过得去；Business（200 MB）以上套餐同样不受影响。
-   * 视频是流式写 R2（见 putStreamedAttachment），不进 Worker 内存，所以 Worker 128 MB 内存上限不相干。
-   */
-  videoMaxBytes: 100 * 1000 * 1000,
-  /** 样本文件（槽位 f0..f2）个数与单个上限；客户端 FeedbackLimits.files / fileMaxBytes 同值。 */
-  files: 3,
-  fileMaxBytes: 100 * 1000 * 1000,
-  /**
    * 每个上传 IP 每天（UTC 日窗口）视频总字节上限（按声明长度计，传失败不退）：2 段满额（100 MB）视频。
    * 匿名每 IP 每小时能提 10 条反馈、每条一个 100 MB 视频，没有这一道时一个 IP 一小时就能占掉 1 GB
-   * （视频池默认就是 1 GiB，见 budget.js）。
+   * （视频池默认就是 1 GiB，见 budget.js）。样本文件那份额度（fileBytesPerIpDay）是共享常量。
    */
   videoBytesPerIpDay: 200 * 1024 * 1024,
-  /**
-   * 每个上传 IP 每天（UTC 日窗口）样本文件（f0..f2）总字节上限，与视频那份分开记（拍板台 left3660）：
-   * 一个满额（100 MB）样本文件。客户端 FeedbackLimits.fileBytesPerDay 同值（feedback_files.test.js 核对），
-   * 选的文件合计超过它时撰写页先提醒。
-   */
-  fileBytesPerIpDay: 100 * 1024 * 1024,
   /** 视频在结案后保留多久（与创建后保留期取先到者）。 */
   videoRetentionAfterCloseMs: 7 * 24 * HOUR,
   /** 视频自创建起最多保留多久（未结案也删）。 */
   videoRetentionMs: 30 * 24 * HOUR,
-  /** 「我的反馈」每页条数（默认 / 上限）。 */
+  /** 「我的反馈」每页默认条数（上限 minePageMax 是共享常量）。 */
   minePageDefault: 30,
-  minePageMax: 50,
   /** CI：一次标记修复最多几条（一个 PR / commit 引用的反馈）。 */
   ciFixedIds: 50,
   /** CI：一次回填发布最多几条；pending 一次最多返回几条。 */
@@ -173,7 +151,7 @@ export const FEEDBACK_LIMITS = {
   ciPendingMax: 500,
   /** CI：标记修复超过这么久还没发布的不再回填（pending 不再列出）。 */
   ciPendingWindowMs: 180 * 24 * HOUR,
-};
+});
 
 /** 修复追踪（迁移 0009）的取值域；接口与 scripts/feedback.mjs 共用。 */
 export const FIX_SHA_RE = /^[0-9a-f]{40}$/;
@@ -184,7 +162,7 @@ export const RELEASE_VERSION_RE = /^[A-Za-z0-9.+-]{1,64}$/;
 
 /** 整段读进内存的小附件槽位（日志 / 截图）；v0 与 f0..f2 走流式（putStreamedAttachment）。 */
 const SLOT_RE = /^(log|s[0-2])$/;
-const VIDEO_SLOT = 'v0';
+const VIDEO_SLOT = FEEDBACK_WIRE.videoSlot;
 /** 大附件：流式上传、占视频池、按视频保留期清理（has_video = 1）。 */
 const LARGE_KINDS = ['video', 'file'];
 const isLarge = (a) => LARGE_KINDS.includes(a.kind);
@@ -808,7 +786,7 @@ export async function putStreamedAttachment(env, row, slot, request, now, ip) {
     const quota = slot === VIDEO_SLOT
       ? { bucket: `feedback:video:ip:${ip}`, limit: FEEDBACK_LIMITS.videoBytesPerIpDay }
       : { bucket: `feedback:file:ip:${ip}`, limit: FEEDBACK_LIMITS.fileBytesPerIpDay };
-    await hit(env, quota.bucket, DAY, quota.limit, now, length, 'upload_quota_daily');
+    await hit(env, quota.bucket, DAY, quota.limit, now, length, FEEDBACK_WIRE.dailyQuotaError);
     await spend(env, 'media', 1, now);
     await reserveMediaBytes(env, length, 'video');
     reserved = true;

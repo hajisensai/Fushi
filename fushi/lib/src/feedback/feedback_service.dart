@@ -516,7 +516,7 @@ class FeedbackService extends ChangeNotifier {
     await run;
   }
 
-  /// 账户列表最多拉几页（每页 [FeedbackLimits.minePage] 条）。
+  /// 账户列表最多拉几页（每页 [FeedbackLimits.minePageMax] 条）。
   static const int _kMinePages = 5;
 
   /// 已登录排行榜账户时拉 GET /v1/feedback/mine，替换账户列表（保留各条的已读时刻）。
@@ -533,7 +533,7 @@ class FeedbackService extends ChangeNotifier {
     for (int page = 0; page < _kMinePages; page++) {
       final FeedbackInboxPage got = await client.myFeedback(
         cursor: cursor,
-        limit: FeedbackLimits.minePage,
+        limit: FeedbackLimits.minePageMax,
       );
       items.addAll(got.items);
       cursor = got.next;
