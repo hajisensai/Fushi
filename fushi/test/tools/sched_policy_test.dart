@@ -49,12 +49,14 @@ SchedNode _remote(
   Map<int, String> warm = const <int, String>{},
   Set<int> busySlots = const <int>{},
   int? memBudgetMb,
+  Map<SchedJobKind, int> measuredMb = const <SchedJobKind, int>{},
 }) => SchedNode(
   name: name,
   platform: platform,
   capabilities: capabilities,
   slots: slots,
   memBudgetMb: memBudgetMb,
+  measuredMb: measuredMb,
   speed: speed,
   healthy: healthy,
   unhealthyWhy: healthy ? null : 'unreachable',
@@ -93,6 +95,7 @@ SchedJob _job(
   Set<String>? nodes,
   Map<String, Set<int>> avoid = const <String, Set<int>>{},
   int memMb = 2000,
+  int capMb = 12288,
   bool light = false,
   String? worktreeExclusive,
   String? prepareKey,
@@ -111,6 +114,7 @@ SchedJob _job(
   nodes: nodes,
   avoid: avoid,
   memMb: memMb,
+  capMb: capMb,
   light: light,
   worktreeExclusive: worktreeExclusive == null
       ? null
@@ -391,12 +395,14 @@ void main() {
       );
     });
 
-    test('an analyze books by the OS of the node it goes to, not the '
-        'client machine\'s number (2026-12-02: self-linux OOM-killed 36 of 64 '
-        'full analyzes booked at the Windows 8 GB)', () {
-      final SchedNode linux = _remote(
+    test('another machine books what batches of the kind measured there, '
+        'else the kind\'s ceiling -- never the client machine\'s number '
+        '(2026-12-02: self-linux OOM-killed 36 of 64 full analyzes booked at '
+        'the Windows 8 GB)', () {
+      SchedNode linux({Map<SchedJobKind, int> measured = const {}}) => _remote(
         'L',
         memBudgetMb: defaultHeavyBudgetMb(15917),
+        measuredMb: measured,
       );
       SchedJob analyze({bool localAllowed = false}) => _job(
         'A',
@@ -405,20 +411,26 @@ void main() {
         localAllowed: localAllowed,
         remoteAllowed: true,
         memMb: 4096,
+        capMb: 16384,
+      );
+      expect(analyze().memMbOn(linux()), 16384, reason: 'not measured: cap');
+      expect(
+        analyze().memMbOn(
+          linux(measured: <SchedJobKind, int>{SchedJobKind.analyze: 9984}),
+        ),
+        9984,
       );
       expect(
-        analyze().memMbOn(linux),
-        schedAnalyzeBookMbOn(DistPlatform.linux),
+        analyze().memMbOn(
+          linux(measured: <SchedJobKind, int>{SchedJobKind.test: 3000}),
+        ),
+        16384,
+        reason: 'per kind',
       );
       expect(
         analyze().memMbOn(_local()),
         4096,
         reason: 'this machine: as sent',
-      );
-      expect(
-        _job('T', memMb: 4096).memMbOn(linux),
-        4096,
-        reason: 'a test batch books what its closure says on any OS',
       );
       final List<SchedRunning> small = <SchedRunning>[
         _run('t', 'T', 'L', 0, memMb: 2048, estMs: 600000),
@@ -426,29 +438,36 @@ void main() {
       expect(
         schedPlace(
           _world(
-            <SchedNode>[_local(), linux],
+            <SchedNode>[_local(), linux()],
             <SchedJob>[analyze()],
             running: small,
           ),
         ),
         isEmpty,
-        reason: 'the 4096 MB the client sent would fit; the Linux booking not',
+        reason: 'the 4096 MB the client sent would fit; the ceiling not',
       );
-      final SchedPlacement alone = schedPlace(
-        _world(<SchedNode>[_local(), linux], <SchedJob>[analyze()]),
+      final SchedPlacement measured = schedPlace(
+        _world(
+          <SchedNode>[
+            _local(),
+            linux(measured: <SchedJobKind, int>{SchedJobKind.analyze: 7936}),
+          ],
+          <SchedJob>[analyze()],
+          running: small,
+        ),
       ).single;
-      expect(
-        (alone.node, alone.memMb),
-        ('L', schedAnalyzeBookMbOn(DistPlatform.linux)),
-      );
+      expect((measured.node, measured.memMb), ('L', 7936));
       final SchedPlacement here = schedPlace(
         _world(
-          <SchedNode>[_local(speed: 5), linux],
+          <SchedNode>[_local(speed: 5), linux()],
           <SchedJob>[analyze(localAllowed: true)],
           running: small,
         ),
       ).single;
       expect((here.node, here.memMb), (kSchedLocalNode, 4096));
+      expect(schedRemoteCapMb(16384, 15917), 15917 - 15917 ~/ 8);
+      expect(schedRemoteCapMb(12288, 65536), 12288);
+      expect(schedRemoteCapMb(12288, null), 12288);
     });
 
     test('a remote node books against its own budget (2026-12-02: '
@@ -467,6 +486,7 @@ void main() {
         localAllowed: false,
         remoteAllowed: true,
         memMb: memMb,
+        capMb: memMb,
       );
       expect(
         schedPlace(

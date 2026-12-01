@@ -96,6 +96,7 @@ class SchedTaskRecord {
     this.exitCode,
     this.infra,
     this.speculative = false,
+    this.peakMb,
   });
 
   final String node;
@@ -111,6 +112,11 @@ class SchedTaskRecord {
   final int? exitCode;
   final String? infra;
   final bool speculative;
+
+  /// The batch's peak memory: this machine's Job peak, or what a remote
+  /// worker's sampler saw its process group take (worker_proc.sh
+  /// wp_mem_watch). Null when nothing measured it.
+  final int? peakMb;
 
   Duration get ran => Duration(microseconds: endedUs - startedUs);
   Duration get waited => Duration(microseconds: startedUs - queuedUs);
@@ -152,6 +158,7 @@ class SchedTaskRecord {
       exitCode: exitCode,
       infra: why,
       speculative: speculative,
+      peakMb: j['peakMb'] is int ? j['peakMb']! as int : null,
     );
   }
 
@@ -173,6 +180,28 @@ class SchedTaskRecord {
     infra: infra,
     exitCode: exitCode,
   );
+}
+
+/// How many measured batches of a kind a node needs before it books by them
+/// ([schedMeasuredBookMb]); fewer book the kind's ceiling.
+const int kSchedMeasuredMinSamples = 5;
+
+/// The most recent peaks per node and kind that count.
+const int kSchedMeasuredMaxSamples = 200;
+
+/// How far back the daemon reads peaks from the journal at start.
+const Duration kSchedMeasuredWindow = Duration(days: 14);
+
+/// What one batch books by the [peaks] measured for its node and kind
+/// (oldest first): the p90 of the last [kSchedMeasuredMaxSamples], rounded up
+/// to 256 MB; null with fewer than [kSchedMeasuredMinSamples].
+int? schedMeasuredBookMb(List<int> peaks) {
+  if (peaks.length < kSchedMeasuredMinSamples) return null;
+  final int from = peaks.length > kSchedMeasuredMaxSamples
+      ? peaks.length - kSchedMeasuredMaxSamples
+      : 0;
+  final int p90 = heavyPercentile(peaks.sublist(from), 0.9);
+  return (p90 / 256).ceil() * 256;
 }
 
 /// The tasks of [journal] that ended at or after [since]; unreadable lines
