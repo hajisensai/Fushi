@@ -115,17 +115,17 @@ ExitCode g() => _id(70);
             const String src = '''
 import 'package:fushi_cli/cli_output.dart';
 
-T launder<T>(T seed, Object y) => <Object?>[y].cast<T>().first;
+T launder<T>(T seed, Object y) => <Object?>{y}.cast<T>().first;
 
 class Box<T> {
   Box(this.seed);
   final T seed;
-  T forge(Object y) => <Object?>[y].cast<T>().first;
+  T forge(Object y) => <Object?>{y}.cast<T>().first;
 }
 
 List<T> a<T>(T seed, List<Object?> ys) => List<T>.from(ys);
 List<T> a2<T>(T seed, List<Object?> ys) => List.from(ys);
-Iterable<T> b<T>(T seed, List<Object?> ys) => Iterable.castFrom<Object?, T>(ys);
+Set<T> b<T>(T seed, Set<Object?> ys) => Set.castFrom<Object?, T>(ys);
 Iterable<T> c<T>(T seed, List<Object?> ys) => ys.whereType<T>();
 
 ExitCode f() => launder<ExitCode>(kExitOk, 70);
