@@ -136,6 +136,8 @@ void main() {
       'plugins': 2,
       'storagePlugins': 2,
       'storageKeys': 3,
+      // 卸载后保留的存储没有插件登记可反查，按安全名导入（重装时认领）。
+      'storageWithoutPlugin': <String>['gone'],
     });
   });
 

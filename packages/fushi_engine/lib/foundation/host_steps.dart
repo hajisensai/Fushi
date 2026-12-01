@@ -246,9 +246,11 @@ final class HostStepRunner {
   }
 
   Future<HostStepOutcome> _runShared(FileHostStep step) =>
-      _inFlight[step.id] ??= _runOne(
-        step,
-      ).whenComplete(() => _inFlight.remove(step.id));
+      _inFlight[step.id] ??= _runOne(step).whenComplete(() {
+        // 块体、不返回值：`remove` 返回的正是本 future，交回 whenComplete 会让它
+        // 等自己、永不完成。
+        _inFlight.remove(step.id);
+      });
 
   Future<HostStepOutcome> _runOne(FileHostStep step) async {
     if (await MigrationSegmentLedger.isRecorded(db, step.id.id)) {

@@ -59,10 +59,14 @@ void main() {
         LnReaderNovelItem(name: 'Novel B', path: '/b'),
       ],
     );
-    // 预置一个已装插件（表 + 源码文件），其余目录由 debugSetAvailable 给。
+    // 预置一个已装插件（表 + 源码文件），其余目录由 debugSetAvailable 给。仓库表里
+    // 是导入时由旧内置仓库迁移来的那条普通记录（migrateLegacyBuiltinLnReaderStore）。
     (:db, :store) = newLnReaderTestStore();
     await seedLnReaderState(
       store,
+      stores: const <LnReaderStore>[
+        LnReaderStore(indexUrl: builtin, name: 'LNReader'),
+      ],
       plugins: <LnReaderInstalledPlugin>[
         testInstalledLnReaderPlugin(
           'syosetu',

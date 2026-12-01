@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/novel/online/lnreader_download_counts.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 import 'fake_lnreader_runtime.dart';
 import 'lnreader_test_store.dart';
@@ -231,11 +233,15 @@ void main() {
       }
       await request.response.close();
     });
+    // 两个 manager 共用同一份状态库（与共用一个数据根同义）。
+    final ({FushiDatabase db, LnReaderStateStore store}) state =
+        newLnReaderTestStore();
+    addTearDown(state.db.close);
     LnReaderManager build({required bool fetch}) => LnReaderManager(
       rootDirectory: root,
       runtime: FakeLnReaderRuntime(),
       httpClientFactory: HttpClient.new,
-      store: newLnReaderTestStore().store,
+      store: state.store,
       ensureImported: lnReaderAlreadyImported,
       fetchDownloadCounts: fetch,
       downloadCountsClient: LnReaderDownloadCountsClient(

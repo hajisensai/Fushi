@@ -1178,7 +1178,13 @@ void main() {
       loaders.add(loader);
       await expectLater(
         loader.ensureLoaded(lnReaderOnlineChapterFile(row.extractDir, 0).path),
-        throwsA(isA<FileSystemException>()),
+        throwsA(
+          isA<LnReaderStateUnavailable>().having(
+            (LnReaderStateUnavailable e) => e.cause,
+            'cause',
+            isA<FileSystemException>(),
+          ),
+        ),
       );
       expect(
         lnReaderOnlineChapterFile(row.extractDir, 0).readAsStringSync(),
