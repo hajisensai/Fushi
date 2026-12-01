@@ -258,6 +258,14 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'secure-random pairing session id',
   '../packages/fushi_engine/lib/sync/fushi_sync_server.dart#ExportPackageCache._latest':
       'export content key (book key + variant)',
+  // 通用 host 任务：任务 id 由 Random.secure 生成并随记录落 `<jobRoot>/<id>/job.json`，
+  // 进程重启后读盘接着认（不是进程内发号）；_runners 的键是 runner 自报的任务种类。
+  '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._runners':
+      'job kind declared by each HostJobRunner',
+  '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._jobs':
+      'random job id persisted in job.json',
+  '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._cancels':
+      'random job id persisted in job.json',
   '../packages/fushi_engine/lib/sync/pairing/fushi_pairing_protocol.dart#FushiPinRateLimiter._records':
       'remote peer address',
   '../packages/fushi_engine/lib/tts/manga_audio/manga_audio_script.dart#MangaAudioScriptStore._files':
