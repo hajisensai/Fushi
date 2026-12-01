@@ -22,258 +22,43 @@
 // (also driven from popup_render_tail_batching_test.dart inside `flutter test`).
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { loadPopup: loadHost } = require('./_popup_dom_host.js');
 
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-const source = fs.readFileSync(popupPath, 'utf8');
-// 生产里 popup.html 先装 dict-media.js 再装 popup.js（`popup.html:15/17`），两者同在一个
-// document 里共享全局。harness 只装 popup.js 的话，popup.js 里对 dict-media.js 顶层函数的
-// 引用（如 createGlossarySection → runDictScripts）会 ReferenceError —— 那不是被测代码的
-// 缺陷，是 harness 没复刻装载。按同一顺序跑，别打桩：打桩会让「谁定义了它」这件事失真。
-const dictMediaPath = path.resolve(__dirname, '../../assets/popup/dict-media.js');
-const dictMediaSource = fs.readFileSync(dictMediaPath, 'utf8');
-
-// ---------- 最小假 DOM（与 popup_empty_entry_card_test.js 同形，够 renderPopup 跑通） ----------
-
-function makeClassList() {
-  return {
-    _set: new Set(),
-    add(name) { this._set.add(name); },
-    remove(name) { this._set.delete(name); },
-    contains(name) { return this._set.has(name); },
-    toggle(name, force) {
-      const shouldHave = force === undefined ? !this._set.has(name) : !!force;
-      if (shouldHave) { this._set.add(name); } else { this._set.delete(name); }
-      return shouldHave;
-    },
-  };
-}
-
-function matchClass(el, cls) {
-  if (!el) return false;
-  if (el.classList && el.classList.contains(cls)) return true;
-  const cn = typeof el.className === 'string' ? el.className : '';
-  return cn.split(/\s+/).indexOf(cls) >= 0;
-}
-
-// `log` 记录几何读写顺序：{ op: 'write:width' | 'read:height', el }。
-function makeElement(tag, log) {
-  const styleStore = {};
-  const node = {
-    tagName: (tag || 'div').toUpperCase(),
-    className: '',
-    id: '',
-    textContent: '',
-    nodeType: 1,
-    _innerHTML: '',
-    dataset: {},
-    children: [],
-    childNodes: [],
-    attributes: {},
-    parentElement: null,
-    isConnected: true,
-    classList: makeClassList(),
-    clientWidth: 600,
-    _height: 40,
-    style: new Proxy(styleStore, {
-      set(target, prop, value) {
-        if (prop === 'width' && log) log.push({ op: 'write:width', el: node });
-        target[prop] = value;
-        return true;
-      },
-      get(target, prop) {
-        if (prop === 'setProperty') return (k, v) => { target[k] = v; };
-        return prop in target ? target[prop] : '';
-      },
-    }),
-    get offsetHeight() {
-      if (log) log.push({ op: 'read:height', el: node });
-      return node._height;
-    },
-    get innerHTML() { return this._innerHTML; },
-    set innerHTML(v) {
-      this._innerHTML = v;
-      if (v === '') { this.children = []; this.childNodes = []; }
-    },
-    appendChild(child) {
-      if (child && child.tagName === 'DOCUMENTFRAGMENT') {
-        for (const c of child.children) { this.appendChild(c); }
-        return child;
-      }
-      this.children.push(child);
-      this.childNodes.push(child);
-      if (child && typeof child === 'object') { child.parentElement = this; child.parentNode = this; }
-      return child;
-    },
-    insertBefore(child, ref) {
-      const idx = ref ? this.children.indexOf(ref) : -1;
-      if (idx < 0) return this.appendChild(child);
-      this.children.splice(idx, 0, child);
-      this.childNodes.splice(idx, 0, child);
-      if (child && typeof child === 'object') { child.parentElement = this; child.parentNode = this; }
-      return child;
-    },
-    append(...nodes) {
-      for (const n of nodes) {
-        if (typeof n === 'string') this.children.push({ nodeType: 3, textContent: n });
-        else this.appendChild(n);
-      }
-    },
-    remove() {
-      const p = this.parentElement;
-      if (!p) return;
-      p.children = p.children.filter(c => c !== this);
-      p.childNodes = p.childNodes.filter(c => c !== this);
-    },
-    setAttribute(k, v) { this.attributes[k] = String(v); },
-    getAttribute(k) {
-      return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null;
-    },
-    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k); },
-    removeAttribute(k) { delete this.attributes[k]; },
-    addEventListener() {},
-    closest(sel) {
-      const cls = sel.replace(/^\./, '');
-      let cur = this;
-      while (cur) {
-        if (matchClass(cur, cls)) return cur;
-        cur = cur.parentElement;
-      }
-      return null;
-    },
-    getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; },
-    querySelector(sel) {
-      const all = this.querySelectorAll(sel);
-      return all.length ? all[0] : null;
-    },
-    querySelectorAll(sel) {
-      const out = [];
-      if (sel === ':scope > .entry') {
-        for (const c of this.children) if (matchClass(c, 'entry')) out.push(c);
-        return out;
-      }
-      if (sel === '.glossary-section .category-body' ||
-          sel === '.glossary-section > .category-body') {
-        const find = (el, underGlossary) => {
-          for (const c of (el.children || [])) {
-            if (c && c.nodeType === 1) {
-              const ug = underGlossary || matchClass(c, 'glossary-section');
-              if (ug && matchClass(c, 'category-body')) out.push(c);
-              find(c, ug);
-            }
-          }
-        };
-        find(this, false);
-        return out;
-      }
-      if (sel === ':scope > .glossary-group > [data-dictionary]') {
-        for (const g of this.children) {
-          if (matchClass(g, 'glossary-group')) {
-            for (const d of (g.children || [])) {
-              if (d && d.getAttribute && d.getAttribute('data-dictionary') != null) out.push(d);
-            }
-          }
-        }
-        return out;
-      }
-      return out;
-    },
-  };
-  return node;
-}
-
-function makeSandbox(opts) {
+// 共享宿主（_popup_dom_host.js）+ 本测试要的三样：可手动排空的 setTimeout 队列（__timers）、
+// 可手动推帧的 requestAnimationFrame（__frames）、记录观察目标的 ResizeObserver（__ro）。
+// `log` 记录几何读写顺序（宿主假元素的 width 写 / offsetHeight 读）。
+function loadPopup(opts) {
   const o = opts || {};
-  const log = o.log || null;
-  const fragmentFactory = () => {
-    const f = makeElement('documentfragment', log);
-    f.tagName = 'DOCUMENTFRAGMENT';
-    return f;
-  };
-  const documentObj = {
-    documentElement: { style: { setProperty() {} }, classList: makeClassList() },
-    head: makeElement('head', log),
-    body: makeElement('body', log),
-    _byId: {},
-    getElementById(id) { return this._byId[id] || null; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
-    createElement(tag) {
-      if ((tag || '').toLowerCase() === 'fragment') return fragmentFactory();
-      return makeElement(tag, log);
-    },
-    createDocumentFragment() { return fragmentFactory(); },
-    createTextNode(text) { return { nodeType: 3, textContent: String(text) }; },
-    addEventListener() {},
-  };
-  const windowObj = {
-    audioSources: [],
-    needsAudio: false,
-    lookupEntries: [],
-    kanjiResults: [],
-    dictionaryStyles: {},
-    collapsedDictionaryNames: [],
-    innerWidth: 1200,
-    innerHeight: 800,
-    flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
-    getSelection() { return { toString() { return ''; } }; },
-    addEventListener() {},
-    scrollTo() {},
-  };
-  documentObj.defaultView = windowObj;
-
   const timers = [];
-  const sandbox = {
-    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
-    Date, Math, URL, JSON, RegExp, Set, Map, Object, Array, Number, String, console, Promise,
-    performance: o.performance || { now() { return 0; } },
+  const globals = {
     setTimeout(cb) { timers.push(cb); return timers.length; },
     clearTimeout() {},
     __timers: timers,
-    DOMParser: class {
-      parseFromString() { return { body: makeElement('body', log), querySelectorAll() { return []; } }; }
-    },
-    document: documentObj,
-    window: windowObj,
-    getComputedStyle() {
-      return {
-        getPropertyValue(name) {
-          return name === '--dict-columns' ? String(o.dictColumns === undefined ? 2 : o.dictColumns) : '';
-        },
+  };
+  if (o.performance) globals.performance = o.performance;
+  if (o.MessageChannel) globals.MessageChannel = o.MessageChannel;
+  return loadHost({
+    log: o.log,
+    dictColumns: o.dictColumns === undefined ? 2 : o.dictColumns,
+    globals: globals,
+    beforeRun(sandbox) {
+      if (o.masonry === false) return;
+      // masonrySupported() 要 requestAnimationFrame 与 ResizeObserver 都是 function。
+      sandbox.__frames = [];
+      sandbox.requestAnimationFrame = (cb) => { sandbox.__frames.push(cb); return sandbox.__frames.length; };
+      sandbox.cancelAnimationFrame = () => {};
+      // 记录回调与观察目标，供 ⑦ 手动触发「尺寸通知」。
+      sandbox.ResizeObserver = class {
+        constructor(cb) { this.cb = cb; this.targets = []; sandbox.__ro = this; }
+        observe(t) { if (!this.targets.includes(t)) this.targets.push(t); }
+        disconnect() { this.targets = []; sandbox.__roDisconnects = (sandbox.__roDisconnects || 0) + 1; }
       };
     },
-  };
-  if (o.masonry !== false) {
-    // masonrySupported() 要 requestAnimationFrame 与 ResizeObserver 都是 function。
-    sandbox.__frames = [];
-    sandbox.requestAnimationFrame = (cb) => { sandbox.__frames.push(cb); return sandbox.__frames.length; };
-    sandbox.cancelAnimationFrame = () => {};
-    // 记录回调与观察目标，供 ⑦ 手动触发「尺寸通知」。
-    sandbox.ResizeObserver = class {
-      constructor(cb) { this.cb = cb; this.targets = []; sandbox.__ro = this; }
-      observe(t) { if (!this.targets.includes(t)) this.targets.push(t); }
-      disconnect() { this.targets = []; sandbox.__roDisconnects = (sandbox.__roDisconnects || 0) + 1; }
-    };
-  }
-  if (o.MessageChannel) sandbox.MessageChannel = o.MessageChannel;
-  sandbox.globalThis = sandbox;
-  return sandbox;
-}
-
-function loadPopup(opts) {
-  const sandbox = makeSandbox(opts);
-  vm.createContext(sandbox);
-  vm.runInContext(dictMediaSource, sandbox, { filename: 'dict-media.js' });
-  const exported = source + `
-    ;window.__test = {
+    exports: `
       layoutMasonry, markMasonryDirty, scheduleMasonry, scheduleMasonryAll,
       scheduleRenderTail, observeMasonryTargets, ensureDictionaryStyle, createGlossarySection,
-    };
-  `;
-  vm.runInContext(exported, sandbox, { filename: 'popup.js' });
-  return sandbox;
+    `,
+  });
 }
 
 function el(sb, cls) {

@@ -6,98 +6,15 @@
 // Run: node fushi/test/pages/popup_redirect_entry_filter_test.js
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-// popup.html loads dict-media.js BEFORE popup.js, and popup.js calls straight
-// into it with no guard (constructDictCss / rewriteDictLinks /
-// rewriteDictionaryMediaPath / normalizeDictMediaPath / runDictScripts).
-// Running popup.js on its own only ever worked by accident -- by whichever of
-// those call sites this fixture's branches happened not to reach. Load the real
-// sibling into the same context, in the same order, so a new cross-file call in
-// popup.js cannot break fixtures that have nothing to do with it.
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-const dictMediaPath = path.resolve(__dirname, '../../assets/popup/dict-media.js');
-const dictMediaSource = fs.readFileSync(dictMediaPath, 'utf8');
-const source = fs.readFileSync(popupPath, 'utf8');
-
-function makeElement(tag) {
-  return {
-    tagName: (tag || 'div').toUpperCase(),
-    className: '',
-    id: '',
-    textContent: '',
-    innerHTML: '',
-    style: {},
-    dataset: {},
-    children: [],
-    attributes: [],
-    classList: {
-      _set: new Set(),
-      add(name) { this._set.add(name); },
-      remove(name) { this._set.delete(name); },
-      contains(name) { return this._set.has(name); },
-    },
-    appendChild(child) { this.children.push(child); return child; },
-    append(...nodes) { this.children.push(...nodes); },
-    setAttribute() {},
-    removeAttribute() {},
-    addEventListener() {},
-    querySelectorAll() { return []; },
-    querySelector() { return null; },
-    closest() { return null; },
-  };
-}
+const { loadPopup: loadHost } = require('./_popup_dom_host.js');
 
 function loadPopup() {
-  const documentObj = {
-    documentElement: { style: {}, classList: makeElement().classList },
-    head: { appendChild() {} },
-    body: makeElement('body'),
-    getElementById() { return null; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
-    createElement(tag) { return makeElement(tag); },
-    addEventListener() {},
-  };
-  const windowObj = {
-    audioSources: [],
-    needsAudio: false,
-    lookupEntries: [],
-    dictionaryStyles: {},
-    collapsedDictionaryNames: [],
-    flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
-    getSelection() { return { toString() { return ''; } }; },
-  };
-  documentObj.defaultView = windowObj;
-  const sandbox = {
-    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
-    Date, Math, URL, JSON, RegExp, Set, Map, Object, Array, Promise, console,
-    performance: { now() { return 0; } },
-    setTimeout, clearTimeout,
-    DOMParser: class {
-      parseFromString() {
-        return {
-          body: makeElement('body'),
-          querySelectorAll() { return []; },
-        };
-      }
-    },
-    document: documentObj,
-    window: windowObj,
-    getComputedStyle() { return {}; },
-  };
-  sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(dictMediaSource, sandbox, { filename: 'dict-media.js' });
-  vm.runInContext(source + `
-    ;window.__test = {
+  return loadHost({
+    exports: `
       isRedirect: function(glossary) { return isRedirectGlossary(glossary); },
       wrap: function(entry) { return createGlossarySectionWrapper(entry); },
-    };
-  `, sandbox, { filename: 'popup.js' });
-  return sandbox;
+    `,
+  });
 }
 
 function structured(...content) {

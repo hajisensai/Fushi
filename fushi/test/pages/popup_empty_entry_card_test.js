@@ -23,211 +23,12 @@
 // (also driven from popup_empty_entry_card_test.dart inside `flutter test`).
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { loadPopup, waitForRenderSettled } = require('./_popup_dom_host.js');
 
-// popup.html loads dict-media.js BEFORE popup.js, and popup.js calls straight
-// into it with no guard (constructDictCss / rewriteDictLinks /
-// rewriteDictionaryMediaPath / normalizeDictMediaPath / runDictScripts).
-// Running popup.js on its own only ever worked by accident -- by whichever of
-// those call sites this fixture's branches happened not to reach. Load the real
-// sibling into the same context, in the same order, so a new cross-file call in
-// popup.js cannot break fixtures that have nothing to do with it.
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-const dictMediaPath = path.resolve(__dirname, '../../assets/popup/dict-media.js');
-const dictMediaSource = fs.readFileSync(dictMediaPath, 'utf8');
-const source = fs.readFileSync(popupPath, 'utf8');
-
-// A fake DOM node that supports the subset of operations popup.js exercises when
-// building entry trees and rendering: children tree, className, textContent,
-// attributes, append/appendChild, and a tiny querySelectorAll understanding the
-// few selectors popup.js uses (':scope > .entry', '.glossary-section .category-body',
-// ':scope > .glossary-group > [data-dictionary]', '.glossary-content ruby').
-function makeElement(tag) {
-  const node = {
-    tagName: (tag || 'div').toUpperCase(),
-    className: '',
-    id: '',
-    textContent: '',
-    nodeType: 1,
-    _innerHTML: '',
-    style: {},
-    dataset: {},
-    children: [],
-    childNodes: [],
-    attributes: {},
-    parentElement: null,
-    classList: {
-      _set: new Set(),
-      add(name) { this._set.add(name); },
-      remove(name) { this._set.delete(name); },
-      contains(name) { return this._set.has(name); },
-      // Standard DOMTokenList.toggle(name, force?) semantics: force===true adds,
-      // force===false removes, omitted flips. popup.js setMineState uses the
-      // two-arg force form for the open-anki button (TODO-1360).
-      toggle(name, force) {
-        const shouldHave = force === undefined ? !this._set.has(name) : !!force;
-        if (shouldHave) { this._set.add(name); } else { this._set.delete(name); }
-        return shouldHave;
-      },
-    },
-    get innerHTML() { return this._innerHTML; },
-    set innerHTML(v) {
-      this._innerHTML = v;
-      if (v === '') {
-        this.children = [];
-        this.childNodes = [];
-      }
-    },
-    appendChild(child) {
-      if (child && child.tagName === 'DOCUMENTFRAGMENT') {
-        for (const c of child.children) { this.appendChild(c); }
-        return child;
-      }
-      this.children.push(child);
-      this.childNodes.push(child);
-      if (child && typeof child === 'object') child.parentElement = this;
-      return child;
-    },
-    append(...nodes) {
-      for (const n of nodes) {
-        if (typeof n === 'string') {
-          this.children.push({ nodeType: 3, textContent: n });
-        } else {
-          this.appendChild(n);
-        }
-      }
-    },
-    setAttribute(k, v) { this.attributes[k] = String(v); },
-    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null; },
-    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k); },
-    removeAttribute(k) { delete this.attributes[k]; },
-    addEventListener() {},
-    closest() { return null; },
-    getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; },
-    querySelector(sel) {
-      const all = this.querySelectorAll(sel);
-      return all.length ? all[0] : null;
-    },
-    querySelectorAll(sel) {
-      // Walk all descendants and match a handful of selectors used by popup.js.
-      const out = [];
-      const matchClass = (el, cls) => {
-        if (!el) return false;
-        if (el.classList && el.classList.contains(cls)) return true;
-        const cn = typeof el.className === 'string' ? el.className : '';
-        return cn.split(/\s+/).indexOf(cls) >= 0;
-      };
-      if (sel === ':scope > .entry') {
-        for (const c of this.children) { if (matchClass(c, 'entry')) out.push(c); }
-        return out;
-      }
-      const collectDesc = (el, pred) => {
-        for (const c of (el.children || [])) {
-          if (c && c.nodeType === 1) {
-            if (pred(c)) out.push(c);
-            collectDesc(c, pred);
-          }
-        }
-      };
-      if (sel === '.glossary-section .category-body') {
-        // descendant category-body whose ancestor chain includes glossary-section
-        const find = (el, underGlossary) => {
-          for (const c of (el.children || [])) {
-            if (c && c.nodeType === 1) {
-              const ug = underGlossary || matchClass(c, 'glossary-section');
-              if (ug && matchClass(c, 'category-body')) out.push(c);
-              find(c, ug);
-            }
-          }
-        };
-        find(this, false);
-        return out;
-      }
-      if (sel === ':scope > .glossary-group > [data-dictionary]') {
-        for (const g of this.children) {
-          if (matchClass(g, 'glossary-group')) {
-            for (const d of (g.children || [])) {
-              if (d && d.getAttribute && d.getAttribute('data-dictionary') != null) out.push(d);
-            }
-          }
-        }
-        return out;
-      }
-      if (sel === '.glossary-content ruby') {
-        return out; // no ruby in these fixtures
-      }
-      // Generic className selector fallback (e.g. unknown) → empty.
-      collectDesc(this, () => false);
-      return out;
-    },
-  };
-  return node;
-}
-
-function makeSandbox() {
-  const fragmentFactory = () => {
-    const f = makeElement('documentfragment');
-    f.tagName = 'DOCUMENTFRAGMENT';
-    return f;
-  };
-  const documentObj = {
-    documentElement: { style: {}, classList: makeElement().classList },
-    head: { appendChild() {} },
-    body: makeElement('body'),
-    _byId: {},
-    getElementById(id) { return this._byId[id] || null; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
-    createElement(tag) {
-      if ((tag || '').toLowerCase() === 'fragment') return fragmentFactory();
-      return makeElement(tag);
-    },
-    createDocumentFragment() { return fragmentFactory(); },
-    createTextNode(text) { return { nodeType: 3, textContent: String(text) }; },
-    addEventListener() {},
-  };
-
-  const windowObj = {
-    audioSources: [],
-    needsAudio: false,
-    lookupEntries: [],
-    kanjiResults: [],
-    dictionaryStyles: {},
-    collapsedDictionaryNames: [],
-    flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
-    getSelection() { return { toString() { return ''; } }; },
-  };
-  documentObj.defaultView = windowObj;
-
-  const sandbox = {
-    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
-    Date, Math, URL, JSON, RegExp, Set, Map, Object, Array, console,
-    performance: { now() { return 0; } },
-    setTimeout, clearTimeout,
-    DOMParser: class { parseFromString() { return { body: makeElement('body'), querySelectorAll() { return []; } }; } },
-    document: documentObj,
-    window: windowObj,
-    getComputedStyle() { return {}; },
-  };
-  sandbox.globalThis = sandbox;
-  return sandbox;
-}
-
-function loadPopup() {
-  const sandbox = makeSandbox();
-  vm.createContext(sandbox);
-  vm.runInContext(dictMediaSource, sandbox, { filename: 'dict-media.js' });
-  const exported = source + `
-    ;window.__test = {
-      build: function(entry, idx) { return buildEntryElement(entry, idx); },
-      wrap: function(entry) { return entryGlossaryWrapperOrNull(entry); },
-    };
-  `;
-  vm.runInContext(exported, sandbox, { filename: 'popup.js' });
-  return sandbox;
-}
+const EXPORTS = `
+  build: function(entry, idx) { return buildEntryElement(entry, idx); },
+  wrap: function(entry) { return entryGlossaryWrapperOrNull(entry); },
+`;
 
 function gloss(dictionary) {
   return { dictionary: dictionary, content: '"def"', definitionTags: '', termTags: '' };
@@ -259,36 +60,10 @@ function countEntryCards(sb) {
 }
 
 function setupContainer(sb) {
-  const container = makeElementFromSandbox(sb);
+  const container = sb.document.createElement('div');
   container.id = 'entries-container';
-  sb.document._byId['entries-container'] = container;
+  sb.document.body.appendChild(container);
   return container;
-}
-
-// reuse the same makeElement shape the sandbox uses (so classList works)
-function makeElementFromSandbox(sb) {
-  return sb.document.createElement('div');
-}
-
-// renderPopup reveals the first entry's first visible dictionary block
-// synchronously and then appends ONE more block per macrotask, so the number of
-// macrotasks needed to settle grows with entries x dictionaries. Wait on the
-// renderer's own completion signal (`_renderInProgress`, cleared by the terminal
-// _firePopupRendered()) instead of sleeping a fixed number of milliseconds: any
-// fixed sleep silently turns into a false red the moment the deferral chain gets
-// one link longer. Asserting early is not merely flaky — updatePopupIncremental
-// deliberately falls back to a full renderPopup() while a render is in flight,
-// so a premature assertion measures a different code path than the one under test.
-async function waitForRenderSettled(sb, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (sb.window._renderInProgress) {
-    if (Date.now() > deadline) {
-      throw new Error(
-        'renderPopup did not settle within ' + timeoutMs + 'ms ' +
-        '(_renderInProgress still true)');
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
 }
 
 (async function run() {
@@ -297,7 +72,7 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
   // popup.js only sees what survived), entry1 is normal → only ONE .entry card, and
   // no leading/dangling <hr>.
   {
-    const sb = loadPopup();
+    const sb = loadPopup({ exports: EXPORTS });
     setupContainer(sb);
     sb.window.lookupEntries = [
       entry([], { reading: 'おおかた', frequencies: [{ dictionary: 'JPDBv2', frequencies: [{ value: '15199' }] }] }),
@@ -317,7 +92,7 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
 
   // Test 2: single normal entry → exactly one card (no regression).
   {
-    const sb = loadPopup();
+    const sb = loadPopup({ exports: EXPORTS });
     setupContainer(sb);
     sb.window.lookupEntries = [entry(['JMdict'])];
     sb.window.renderPopup();
@@ -330,7 +105,7 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
   // (buildEntryElement is never reached). Assert buildEntryElement isn't what
   // gates kanji and that a normal kanji card still produces a kanji-card-section.
   {
-    const sb = loadPopup();
+    const sb = loadPopup({ exports: EXPORTS });
     setupContainer(sb);
     sb.window.lookupEntries = [];
     sb.window.kanjiResults = [{ character: '猫', onyomi: 'ビョウ', kunyomi: 'ねこ', meanings: ['cat'] }];
@@ -348,7 +123,7 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
   // shows (must NOT degrade into "has freq, keep the shell"). The card renders
   // and contains a frequency section.
   {
-    const sb = loadPopup();
+    const sb = loadPopup({ exports: EXPORTS });
     const card = sb.window.__test.build(
       entry(['JMdict'], { frequencies: [{ dictionary: 'JPDBv2', frequencies: [{ value: '15199' }] }] }), 0);
     assert.notStrictEqual(card, null, 'an entry with a visible glossary must render');
@@ -363,7 +138,7 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
   // Test 4b: pure predicate — an entry with no glossary yields a
   // null card (the skip judgement is exactly "glossaryWrapper === null").
   {
-    const sb = loadPopup();
+    const sb = loadPopup({ exports: EXPORTS });
     const card = sb.window.__test.build(entry([]), 0);
     assert.strictEqual(card, null,
       'an entry without any glossary must produce no card (return null)');
@@ -377,7 +152,7 @@ async function waitForRenderSettled(sb, timeoutMs = 5000) {
   // be mis-indexed into another card. With the bug (raw existingEntries[idx]) the
   // skipped middle shifts indices and the wrong card gets the definition.
   {
-    const sb = loadPopup();
+    const sb = loadPopup({ exports: EXPORTS });
     setupContainer(sb);
     const e0 = entry(['JMdict'], { reading: 'a' });
     const e1 = entry([], { reading: 'b' }); // skipped (no glossary at all)

@@ -22,89 +22,12 @@
 //  inside `flutter test`).
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-const source = fs.readFileSync(popupPath, 'utf8');
-
-// A throwaway DOM element good enough for the popup helpers that might touch the
-// DOM. (With empty glossaries none are actually exercised, but createElement
-// must hand back something with the methods popup.js calls.)
-function makeElement(tag) {
-  return {
-    tagName: (tag || 'div').toUpperCase(),
-    className: '',
-    id: '',
-    textContent: '',
-    innerHTML: '',
-    style: {},
-    dataset: {},
-    children: [],
-    attributes: [],
-    classList: {
-      _set: new Set(),
-      add(name) { this._set.add(name); },
-      remove(name) { this._set.delete(name); },
-      contains(name) { return this._set.has(name); },
-    },
-    appendChild(child) { this.children.push(child); return child; },
-    append(...nodes) { this.children.push(...nodes); },
-    setAttribute() {},
-    removeAttribute() {},
-    addEventListener() {},
-    querySelectorAll() { return []; },
-    querySelector() { return null; },
-    closest() { return null; },
-  };
-}
-
-function makeSandbox() {
-  const documentObj = {
-    documentElement: { style: {}, classList: makeElement().classList },
-    head: { appendChild() {} },
-    body: makeElement('body'),
-    getElementById() { return null; },
-    querySelector() { return null; },
-    querySelectorAll() { return []; },
-    createElement(tag) { return makeElement(tag); },
-    // Glossary selection highlighting walks text nodes; the fake DOM has none.
-    createTreeWalker() { return { nextNode() { return null; } }; },
-    addEventListener() {},
-  };
-
-  const windowObj = {
-    audioSources: [],
-    needsAudio: false,
-    lookupEntries: [],
-    dictionaryStyles: {},
-    flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
-    getSelection() { return { toString() { return ''; } }; },
-  };
-  documentObj.defaultView = windowObj;
-
-  const sandbox = {
-    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
-    NodeFilter: { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 },
-    Date, Math, URL, JSON, RegExp, Set, Map, Object, Array, console,
-    performance: { now() { return 0; } },
-    setTimeout, clearTimeout,
-    DOMParser: class { parseFromString() { return { body: makeElement('body'), querySelectorAll() { return []; } }; } },
-    document: documentObj,
-    window: windowObj,
-    getComputedStyle() { return {}; },
-  };
-  sandbox.globalThis = sandbox;
-  return sandbox;
-}
+const { loadPopup: loadHost } = require('./_popup_dom_host.js');
 
 // Load the real popup.js into a fresh sandbox and surface module-scope symbols.
 function loadPopup() {
-  const sandbox = makeSandbox();
-  vm.createContext(sandbox);
-  const exported = source + `
-    ;window.__test = {
+  return loadHost({
+    exports: `
       buildMinePayload: buildMinePayload,
       getSelected: function(idx) { return selectedDictionaries[idx]; },
       selectDictionary: function(idx, name) {
@@ -117,10 +40,8 @@ function loadPopup() {
           return k + '=' + selectedDictionaries[k].name;
         });
       },
-    };
-  `;
-  vm.runInContext(exported, sandbox, { filename: 'popup.js' });
-  return sandbox;
+    `,
+  });
 }
 
 function makeEntry(expression, reading) {
