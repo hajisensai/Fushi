@@ -110,11 +110,8 @@ void main() {
       expect(d.autoAddTrackerSubscription, app.autoAddTrackerSubscription);
       expect(d.trackerSubscriptionUrl, app.trackerSubscriptionUrl);
       final ServerTorrentSessionConfig off = ServerConfig.parse(
-        'torrent:
-  tracker_subscription: false
-'
-        '  tracker_subscription_url: "https://example.org/t.txt"
-',
+        'torrent:\n  tracker_subscription: false\n'
+        '  tracker_subscription_url: "https://example.org/t.txt"\n',
         configDir: '/etc',
       ).torrentSession;
       expect(off.autoAddTrackerSubscription, isFalse);
@@ -133,9 +130,7 @@ void main() {
       // 不是 http(s) 地址拒绝启动并点名键。
       expect(
         () => ServerConfig.parse(
-          'torrent:
-  tracker_subscription_url: "ftp://x"
-',
+          'torrent:\n  tracker_subscription_url: "ftp://x"\n',
           configDir: '/etc',
         ),
         throwsA(
@@ -148,7 +143,9 @@ void main() {
       );
       // admin API 增量更新。
       expect(
-        d.mergeAdminJson(<String, dynamic>{'autoAddTrackerSubscription': false}),
+        d.mergeAdminJson(<String, dynamic>{
+          'autoAddTrackerSubscription': false,
+        }),
         const ServerTorrentSessionConfig(autoAddTrackerSubscription: false),
       );
       expect(

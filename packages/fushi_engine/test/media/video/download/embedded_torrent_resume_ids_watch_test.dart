@@ -12,7 +12,7 @@ const String _hash = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 VideoDownloadJobRow _job({
   double stageProgress = 0,
-  VideoDownloadJobLifecycle lifecycle = VideoDownloadJobLifecycle.active,
+  String lifecycle = VideoDownloadJobLifecycle.active,
 }) => VideoDownloadJobRow(
   jobId: 'job-1',
   resourceProvider: 'nyaa:default',
