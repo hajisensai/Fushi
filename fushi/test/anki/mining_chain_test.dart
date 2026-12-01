@@ -32,6 +32,9 @@ class _Backend implements BaseAnkiRepository {
   bool get supportsSourceNotes => readsSourceNotes;
 
   @override
+  bool get forwardsToPairedDevice => false;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

@@ -1470,7 +1470,7 @@ class _VideoOsdMessage {
   final IconData? icon;
   final double? progress;
 
-  /// 调用点自带的配色（经 `FushiToast.show` 交给本页的提示，如标签 chip 透传自身颜色）：
+  /// 调用点自带的配色（全局短提示交给本页时带来的，如标签 chip 透传自身颜色）：
   /// 照它画、不配语义图标，与底部 toast 同一约定。
   final Color? backgroundColor;
   final Color? textColor;
