@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart';
+import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:material_ui/material_ui.dart';
 
 // Actual title bar and semantics/actions; only OS window operations are mocked.
@@ -88,6 +89,8 @@ void main() {
   }
 
   setUp(() {
+    // 窗口通道按通道清单判平台（测试宿主默认「没有原生侧」），钉成 Windows。
+    debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
     maximized = false;
     actions.clear();
     captionCalls.clear();
@@ -116,7 +119,7 @@ void main() {
       return null;
     });
     messenger.setMockMethodCallHandler(
-      const MethodChannel('app.fushi/window'),
+      FushiChannels.window.debugMethodChannel,
       (MethodCall call) async {
         captionCalls.add(call);
         return null;
@@ -125,6 +128,7 @@ void main() {
   });
 
   tearDown(() {
+    debugFushiChannelPlatformOverride = null;
     FushiDesktopTitleBar.setContentFullscreen(
       owner: fullscreenOwner,
       enabled: false,
@@ -136,7 +140,7 @@ void main() {
       null,
     );
     messenger.setMockMethodCallHandler(
-      const MethodChannel('app.fushi/window'),
+      FushiChannels.window.debugMethodChannel,
       null,
     );
   });

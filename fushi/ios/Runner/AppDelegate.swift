@@ -93,6 +93,8 @@ final class FushiRemotePush {
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterStreamHandler, FlutterImplicitEngineDelegate {
   private static let ankiMobilePasteboardType = "net.ankimobile.json"
+  /// 查词输入法语言钩子是否装上（lookup_ime 的 probe 回报给 Dart）。
+  private var lookupImeInstalled = false
   /// BUG-2150: how long to wait for the app to actually become active after an
   /// AnkiMobile x-callback return before giving up and reading anyway.
   private static let ankiMobilePasteboardActiveTimeout: TimeInterval = 5
@@ -275,32 +277,11 @@ final class FushiRemotePush {
     FushiHomeWidgets.shared.install(binaryMessenger: binaryMessenger)
     // 查词输入框的输入法语言。install 必须在任何输入框成为第一响应者之前完成——
     // `textInputMode` 是在 becomeFirstResponder **之前**被读的。
-    let imeInstalled = LookupImeLanguage.install()
+    lookupImeInstalled = LookupImeLanguage.install()
     let lookupImeChannel = FlutterMethodChannel(
       name: FushiChannelName.lookupIme,
       binaryMessenger: binaryMessenger)
-    lookupImeChannel.setMethodCallHandler { (call, result) in
-      switch call.method {
-      case FushiChannelMethod.LookupIme.setLanguage:
-        let tag = call.arguments as? String
-        LookupImeLanguage.desiredLanguage = (tag?.isEmpty ?? true) ? nil : tag
-        result(nil)
-      case FushiChannelMethod.LookupIme.probe:
-        // 探针：分辨「属性压根没被调用」和「被调用了但系统没采纳返回值」——
-        // 这两种失败的修法完全不同（见 LookupImeLanguage 的类注释）。
-        result([
-          "installed": imeInstalled,
-          "desired": LookupImeLanguage.desiredLanguage ?? "",
-          "resolveCount": LookupImeLanguage.resolveCount,
-          "lastResolved": LookupImeLanguage.lastResolved ?? "",
-          "activeInputModes": UITextInputMode.activeInputModes.compactMap {
-            $0.primaryLanguage
-          },
-        ])
-      default:
-        result(FlutterMethodNotImplemented)
-      }
-    }
+    lookupImeChannel.setMethodCallHandler(FushiChannelMethod.LookupIme.dispatch(to: self))
 
     challengeBrowser = FushiChallengeBrowser(binaryMessenger: binaryMessenger) {
       UIApplication.shared.connectedScenes
@@ -882,5 +863,28 @@ enum FushiStartupTrace {
       ]
       result(payload)
     }
+  }
+}
+
+/// `app.fushi.reader/lookup_ime` 的 iOS 实现（方法表由通道清单生成）。
+extension AppDelegate: FushiLookupImeMethodHandler {
+  func lookupImeSetLanguage(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let tag = call.arguments as? String
+    LookupImeLanguage.desiredLanguage = (tag?.isEmpty ?? true) ? nil : tag
+    result(nil)
+  }
+
+  func lookupImeProbe(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    // 探针：分辨「属性压根没被调用」和「被调用了但系统没采纳返回值」——
+    // 这两种失败的修法完全不同（见 LookupImeLanguage 的类注释）。
+    result([
+      "installed": lookupImeInstalled,
+      "desired": LookupImeLanguage.desiredLanguage ?? "",
+      "resolveCount": LookupImeLanguage.resolveCount,
+      "lastResolved": LookupImeLanguage.lastResolved ?? "",
+      "activeInputModes": UITextInputMode.activeInputModes.compactMap {
+        $0.primaryLanguage
+      },
+    ])
   }
 }

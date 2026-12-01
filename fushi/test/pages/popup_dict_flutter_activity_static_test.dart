@@ -28,7 +28,8 @@ void main() {
     expect(src, contains('"popupMain"'));
     expect(src, contains('executeDartEntrypoint'));
     expect(src, contains('FlutterEngineCache.getInstance()'));
-    expect(src, contains('ChannelNames.POPUP'));
+    // popup 通道由生成的 bindPopupEngine 按清单名创建，这里交回 handler。
+    expect(src, contains('override fun popupHandler('));
     final int handlerIdx = src.indexOf('FushiEngineChannels.bindPopupEngine(');
     final int executeIdx = src.indexOf('executeDartEntrypoint');
     expect(handlerIdx, isNonNegative);

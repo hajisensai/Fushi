@@ -1,6 +1,5 @@
 package app.fushi.reader;
 
-import app.fushi.reader.constants.ChannelNames;
 import app.fushi.reader.constants.FushiEngineChannels;
 import android.content.Context;
 import android.os.Handler;
@@ -41,7 +40,6 @@ import io.flutter.plugin.common.MethodChannel;
  */
 final class SrsWriteRelay {
     private static final String TAG = "SrsWriteRelay";
-    static final String HOST_CHANNEL = ChannelNames.SRS_WRITE_RELAY_HOST;
     private static final String HEADLESS_ENTRYPOINT = "srsWriteHostMain";
 
     /** 执行引擎装好处理器（{@code ready}）的时限：主界面冷启动时初始化、闪退提示都在它前面。 */
@@ -107,12 +105,12 @@ final class SrsWriteRelay {
     }
 
     /** 主界面的引擎建好（MainActivity.configureFlutterEngine）。 */
-    static void attachMain(@NonNull FlutterEngine engine, @NonNull Context context) {
+    @NonNull
+    static MethodChannel.MethodCallHandler attachMain(@NonNull FlutterEngine engine,
+            @NonNull MethodChannel channel, @NonNull Context context) {
         appContext = context.getApplicationContext();
-        final MethodChannel channel =
-                new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), HOST_CHANNEL);
         final Target t = new Target(engine, channel, false);
-        channel.setMethodCallHandler((call, result) -> {
+        final MethodChannel.MethodCallHandler handler = (call, result) -> {
             switch (call.method) {
                 case "ready":
                     t.ready = true;
@@ -126,9 +124,10 @@ final class SrsWriteRelay {
                 default:
                     result.notImplemented();
             }
-        });
+        };
         main = t;
         pump();
+        return handler;
     }
 
     /** 主界面的引擎要销毁（MainActivity.onDestroy）。已派给它、还没回的请求报失败。 */
@@ -236,12 +235,12 @@ final class SrsWriteRelay {
             super(context);
         }
 
+        @NonNull
         @Override
-        public void bindSrsWriteRelayHost(@NonNull FlutterEngine engine) {
-            final MethodChannel channel = new MethodChannel(
-                    engine.getDartExecutor().getBinaryMessenger(), HOST_CHANNEL);
+        public MethodChannel.MethodCallHandler srsWriteRelayHostHandler(
+                @NonNull FlutterEngine engine, @NonNull MethodChannel channel) {
             final Target t = new Target(engine, channel, true);
-            channel.setMethodCallHandler((call, result) -> {
+            final MethodChannel.MethodCallHandler handler = (call, result) -> {
                 if ("ready".equals(call.method)) {
                     t.ready = true;
                     result.success(null);
@@ -256,8 +255,9 @@ final class SrsWriteRelay {
                 } else {
                     result.notImplemented();
                 }
-            });
+            };
             headless = t;
+            return handler;
         }
     }
 

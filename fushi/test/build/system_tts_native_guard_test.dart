@@ -39,8 +39,9 @@ void main() {
         'android/app/src/main/java/app/fushi/reader/SystemTtsController.java',
       ).readAsStringSync(),
     );
-    expect(handler, contains('case ChannelNames.TtsMethods.GET_ENGINES:'));
-    expect(handler, contains('case ChannelNames.TtsMethods.GET_VOICES:'));
+    // 方法分发由生成的 FushiEngineChannels.dispatchTts 做，这里钉实现体。
+    expect(handler, contains('public void ttsGetEngines('));
+    expect(handler, contains('public void ttsGetVoices('));
     expect(handler, contains('call.argument("engine")'));
     expect(handler, contains('call.argument("voice")'));
     // 按包名绑引擎；只用两参构造器就又只能绑默认引擎了。
@@ -60,8 +61,10 @@ void main() {
       File('ios/Runner/FushiSystemTts.swift').readAsStringSync(),
     );
     expect(swift, contains('FushiChannelName.tts'));
-    expect(swift, contains('FushiChannelMethod.Tts.ttsToFile'));
-    expect(swift, contains('FushiChannelMethod.Tts.getVoices'));
+    // 方法分发由生成的 FushiChannelMethod.Tts.dispatch(to:) 做，这里钉协议实现。
+    expect(swift, contains('FushiChannelMethod.Tts.dispatch(to: shared)'));
+    expect(swift, contains('func ttsTtsToFile('));
+    expect(swift, contains('func ttsGetVoices('));
     expect(
       File('ios/Runner/AppDelegate.swift').readAsStringSync(),
       contains('FushiSystemTts.register(binaryMessenger:'),

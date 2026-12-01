@@ -347,10 +347,7 @@ void main() {
       final String activity = read(
         'android/app/src/main/java/app/fushi/reader/MainActivity.java',
       );
-      expect(
-        activity,
-        contains('EinkRefreshChannel.registerWith(flutterEngine, this);'),
-      );
+      expect(activity, contains('return EinkRefreshChannel.handler(this);'));
       final String channel = read(
         'android/app/src/main/java/app/fushi/reader/EinkRefreshChannel.java',
       );

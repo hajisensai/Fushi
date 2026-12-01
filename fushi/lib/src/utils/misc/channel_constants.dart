@@ -7,6 +7,9 @@ import 'package:fushi/src/platform/fushi_channel.dart';
 export 'package:fushi/src/platform/fushi_channel.dart';
 
 /// App 自有的平台通道（唯一源：`tool/platform_channels/manifest.dart`）。
+///
+/// 登记了方法的通道是 [FushiContractChannel]：只收清单里的方法常量，没有
+/// 裸字符串的 `invokeMethod`。
 abstract final class FushiChannels {
   /// 启动屏收起时机。
   static const FushiMethodChannel splash = FushiMethodChannel(
@@ -42,13 +45,15 @@ abstract final class FushiChannels {
 
   /// 系统 TTS 与本地音频库查询。副引擎上同样要有：缺了它 app 外查词的本地发音
   /// 查询抛 MissingPluginException（BUG-3663）。
-  static const FushiMethodChannel tts = FushiMethodChannel(
-    'app.fushi.reader/tts',
-    platforms: <FushiChannelPlatform>{
-      FushiChannelPlatform.android,
-      FushiChannelPlatform.ios,
-    },
-  );
+  static const FushiContractChannel<FushiTtsMethod> tts =
+      FushiContractChannel<FushiTtsMethod>(
+        'app.fushi.reader/tts',
+        platforms: <FushiChannelPlatform>{
+          FushiChannelPlatform.android,
+          FushiChannelPlatform.ios,
+        },
+        methods: FushiTtsMethods.values,
+      );
 
   /// 自更新安装（Android 装 APK / iOS 跳商店）。
   static const FushiMethodChannel update = FushiMethodChannel(
@@ -85,15 +90,17 @@ abstract final class FushiChannels {
   /// 查词输入框的输入法语言。桌面 / iOS 上原生侧据此真的切换系统输入法；Android 做
   /// 不到切换，只把用户选的语言存下来给**原生**查词输入框（悬浮词典 / 弹窗词典
   /// 那两个 EditText，它们不是 Flutter TextField，吃不到 hintLocales 参数）。
-  static const FushiMethodChannel lookupIme = FushiMethodChannel(
-    'app.fushi.reader/lookup_ime',
-    platforms: <FushiChannelPlatform>{
-      FushiChannelPlatform.android,
-      FushiChannelPlatform.ios,
-      FushiChannelPlatform.macos,
-      FushiChannelPlatform.windows,
-    },
-  );
+  static const FushiContractChannel<FushiLookupImeMethod> lookupIme =
+      FushiContractChannel<FushiLookupImeMethod>(
+        'app.fushi.reader/lookup_ime',
+        platforms: <FushiChannelPlatform>{
+          FushiChannelPlatform.android,
+          FushiChannelPlatform.ios,
+          FushiChannelPlatform.macos,
+          FushiChannelPlatform.windows,
+        },
+        methods: FushiLookupImeMethods.values,
+      );
 
   /// Activity 生命周期辅助（移到后台等）。
   static const FushiMethodChannel lifecycle = FushiMethodChannel(
@@ -333,12 +340,6 @@ abstract final class FushiChannels {
     },
   );
 
-  /// 旧悬浮词典入口 `floatingDictMain` 的通道。没有任何平台有原生侧。
-  static const FushiMethodChannel floatingOverlay = FushiMethodChannel(
-    'app.fushi.reader/floating_overlay',
-    platforms: <FushiChannelPlatform>{},
-  );
-
   /// iOS AnkiMobile 制卡（`ankimobile_repository.dart`）。
   static const FushiMethodChannel ankiMobile = FushiMethodChannel(
     'app.fushi.reader/ankimobile',
@@ -536,18 +537,22 @@ abstract final class FushiChannels {
   );
 
   /// 桌面窗口命令（标题栏配色、背景材质、启动显示、心跳等）。
-  static const FushiMethodChannel window = FushiMethodChannel(
-    'app.fushi/window',
-    platforms: <FushiChannelPlatform>{
-      FushiChannelPlatform.macos,
-      FushiChannelPlatform.windows,
-    },
-  );
+  static const FushiContractChannel<FushiWindowMethod> window =
+      FushiContractChannel<FushiWindowMethod>(
+        'app.fushi/window',
+        platforms: <FushiChannelPlatform>{
+          FushiChannelPlatform.macos,
+          FushiChannelPlatform.windows,
+        },
+        methods: FushiWindowMethods.values,
+      );
 
   /// Windows 输入法上下文守卫。
-  static const FushiMethodChannel windowsImeGuard = FushiMethodChannel(
+  static const FushiContractChannel<FushiWindowsImeGuardMethod>
+  windowsImeGuard = FushiContractChannel<FushiWindowsImeGuardMethod>(
     'app.fushi/windows_ime_guard',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+    methods: FushiWindowsImeGuardMethods.values,
   );
 
   /// WKContentRuleList 广告过滤。原生侧在打过补丁的 flutter_inappwebview（ci/patches）里。
@@ -585,69 +590,99 @@ abstract final class FushiPlatformViews {
   static const String nativeMaterial = 'app.fushi/native_material';
 }
 
+/// `app.fushi.reader/tts` 的一个方法：只能取 [FushiTtsMethods] 里的常量。
+final class FushiTtsMethod extends FushiChannelMethod {
+  const FushiTtsMethod._(
+    super.name, {
+    required super.platforms,
+    super.fromNative,
+  });
+}
+
 /// `app.fushi.reader/tts` 的方法（唯一源：`tool/platform_channels/manifest.dart`）。
 abstract final class FushiTtsMethods {
-  static const FushiChannelMethod playUrl = FushiChannelMethod(
+  static const FushiTtsMethod playUrl = FushiTtsMethod._(
     'playUrl',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
   );
-  static const FushiChannelMethod setLocalAudioDb = FushiChannelMethod(
+  static const FushiTtsMethod setLocalAudioDb = FushiTtsMethod._(
     'setLocalAudioDb',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
   );
-  static const FushiChannelMethod listLocalAudioSources = FushiChannelMethod(
+  static const FushiTtsMethod listLocalAudioSources = FushiTtsMethod._(
     'listLocalAudioSources',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
   );
-  static const FushiChannelMethod queryLocalAudio = FushiChannelMethod(
+  static const FushiTtsMethod queryLocalAudio = FushiTtsMethod._(
     'queryLocalAudio',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
   );
-  static const FushiChannelMethod extractLocalAudio = FushiChannelMethod(
+  static const FushiTtsMethod extractLocalAudio = FushiTtsMethod._(
     'extractLocalAudio',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
   );
-  static const FushiChannelMethod playFile = FushiChannelMethod(
+  static const FushiTtsMethod playFile = FushiTtsMethod._(
     'playFile',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
   );
-  static const FushiChannelMethod extractEmbeddedCover = FushiChannelMethod(
+  static const FushiTtsMethod extractEmbeddedCover = FushiTtsMethod._(
     'extractEmbeddedCover',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
   );
-  static const FushiChannelMethod getEngines = FushiChannelMethod(
+  static const FushiTtsMethod getEngines = FushiTtsMethod._(
     'getEngines',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
   );
-  static const FushiChannelMethod getVoices = FushiChannelMethod(
+  static const FushiTtsMethod getVoices = FushiTtsMethod._(
     'getVoices',
     platforms: <FushiChannelPlatform>{
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
     },
   );
-  static const FushiChannelMethod ttsToFile = FushiChannelMethod(
+  static const FushiTtsMethod ttsToFile = FushiTtsMethod._(
     'ttsToFile',
     platforms: <FushiChannelPlatform>{
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
     },
   );
-  static const FushiChannelMethod stop = FushiChannelMethod(
+  static const FushiTtsMethod stop = FushiTtsMethod._(
     'stop',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
   );
 
   /// 原生发给 Dart 的回调。
-  static const FushiChannelMethod nativeHandlerAttached = FushiChannelMethod(
+  static const FushiTtsMethod nativeHandlerAttached = FushiTtsMethod._(
     'nativeHandlerAttached',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    fromNative: true,
   );
+
+  static const List<FushiTtsMethod> values = <FushiTtsMethod>[
+    playUrl,
+    setLocalAudioDb,
+    listLocalAudioSources,
+    queryLocalAudio,
+    extractLocalAudio,
+    playFile,
+    extractEmbeddedCover,
+    getEngines,
+    getVoices,
+    ttsToFile,
+    stop,
+    nativeHandlerAttached,
+  ];
+}
+
+/// `app.fushi.reader/lookup_ime` 的一个方法：只能取 [FushiLookupImeMethods] 里的常量。
+final class FushiLookupImeMethod extends FushiChannelMethod {
+  const FushiLookupImeMethod._(super.name, {required super.platforms});
 }
 
 /// `app.fushi.reader/lookup_ime` 的方法（唯一源：`tool/platform_channels/manifest.dart`）。
 abstract final class FushiLookupImeMethods {
-  static const FushiChannelMethod setLanguage = FushiChannelMethod(
+  static const FushiLookupImeMethod setLanguage = FushiLookupImeMethod._(
     'setLanguage',
     platforms: <FushiChannelPlatform>{
       FushiChannelPlatform.ios,
@@ -655,7 +690,7 @@ abstract final class FushiLookupImeMethods {
       FushiChannelPlatform.windows,
     },
   );
-  static const FushiChannelMethod probe = FushiChannelMethod(
+  static const FushiLookupImeMethod probe = FushiLookupImeMethod._(
     'probe',
     platforms: <FushiChannelPlatform>{
       FushiChannelPlatform.ios,
@@ -663,16 +698,131 @@ abstract final class FushiLookupImeMethods {
       FushiChannelPlatform.windows,
     },
   );
-  static const FushiChannelMethod persistLanguage = FushiChannelMethod(
+  static const FushiLookupImeMethod persistLanguage = FushiLookupImeMethod._(
     'persistLanguage',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
   );
+
+  static const List<FushiLookupImeMethod> values = <FushiLookupImeMethod>[
+    setLanguage,
+    probe,
+    persistLanguage,
+  ];
+}
+
+/// `app.fushi/window` 的一个方法：只能取 [FushiWindowMethods] 里的常量。
+final class FushiWindowMethod extends FushiChannelMethod {
+  const FushiWindowMethod._(
+    super.name, {
+    required super.platforms,
+    super.fromNative,
+  });
+}
+
+/// `app.fushi/window` 的方法（唯一源：`tool/platform_channels/manifest.dart`）。
+abstract final class FushiWindowMethods {
+  static const FushiWindowMethod showStartupWindow = FushiWindowMethod._(
+    'showStartupWindow',
+    platforms: <FushiChannelPlatform>{
+      FushiChannelPlatform.macos,
+      FushiChannelPlatform.windows,
+    },
+  );
+  static const FushiWindowMethod beginStartupWindowPreparation =
+      FushiWindowMethod._(
+        'beginStartupWindowPreparation',
+        platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+      );
+  static const FushiWindowMethod endStartupWindowPreparation =
+      FushiWindowMethod._(
+        'endStartupWindowPreparation',
+        platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+      );
+  static const FushiWindowMethod setCaptionColors = FushiWindowMethod._(
+    'setCaptionColors',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+  static const FushiWindowMethod setSystemBackdrop = FushiWindowMethod._(
+    'setSystemBackdrop',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+  static const FushiWindowMethod clearTaskbarFlash = FushiWindowMethod._(
+    'clearTaskbarFlash',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+  static const FushiWindowMethod setFullscreen = FushiWindowMethod._(
+    'setFullscreen',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+  static const FushiWindowMethod isFullscreen = FushiWindowMethod._(
+    'isFullscreen',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+  static const FushiWindowMethod reportRasterizedFrameSize =
+      FushiWindowMethod._(
+        'reportRasterizedFrameSize',
+        platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+      );
+  static const FushiWindowMethod dartHeartbeat = FushiWindowMethod._(
+    'dartHeartbeat',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+  static const FushiWindowMethod setWindowIcon = FushiWindowMethod._(
+    'setWindowIcon',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+  static const FushiWindowMethod setShortcutIcon = FushiWindowMethod._(
+    'setShortcutIcon',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+  static const FushiWindowMethod setCaptionMaxButtonRect = FushiWindowMethod._(
+    'setCaptionMaxButtonRect',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+  );
+
+  /// 原生发给 Dart 的回调。
+  static const FushiWindowMethod onCaptionMaxButton = FushiWindowMethod._(
+    'onCaptionMaxButton',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+    fromNative: true,
+  );
+  static const FushiWindowMethod setBorderlessFullscreen = FushiWindowMethod._(
+    'setBorderlessFullscreen',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.macos},
+  );
+
+  static const List<FushiWindowMethod> values = <FushiWindowMethod>[
+    showStartupWindow,
+    beginStartupWindowPreparation,
+    endStartupWindowPreparation,
+    setCaptionColors,
+    setSystemBackdrop,
+    clearTaskbarFlash,
+    setFullscreen,
+    isFullscreen,
+    reportRasterizedFrameSize,
+    dartHeartbeat,
+    setWindowIcon,
+    setShortcutIcon,
+    setCaptionMaxButtonRect,
+    onCaptionMaxButton,
+    setBorderlessFullscreen,
+  ];
+}
+
+/// `app.fushi/windows_ime_guard` 的一个方法：只能取 [FushiWindowsImeGuardMethods] 里的常量。
+final class FushiWindowsImeGuardMethod extends FushiChannelMethod {
+  const FushiWindowsImeGuardMethod._(super.name, {required super.platforms});
 }
 
 /// `app.fushi/windows_ime_guard` 的方法（唯一源：`tool/platform_channels/manifest.dart`）。
 abstract final class FushiWindowsImeGuardMethods {
-  static const FushiChannelMethod setImeEnabled = FushiChannelMethod(
-    'setImeEnabled',
-    platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
-  );
+  static const FushiWindowsImeGuardMethod setImeEnabled =
+      FushiWindowsImeGuardMethod._(
+        'setImeEnabled',
+        platforms: <FushiChannelPlatform>{FushiChannelPlatform.windows},
+      );
+
+  static const List<FushiWindowsImeGuardMethod> values =
+      <FushiWindowsImeGuardMethod>[setImeEnabled];
 }

@@ -22,7 +22,7 @@ void main() {
 
     // channel 分支：method 名 + 正确入参 key（iconPath，而非 setWindowIcon 的 path）。
     expect(
-      src.contains('"setShortcutIcon"'),
+      src.contains('void FlutterWindow::WindowSetShortcutIcon('),
       isTrue,
       reason: 'channel 必须处理 setShortcutIcon',
     );
@@ -171,7 +171,7 @@ void main() {
       reason: '必须复用 app.fushi/window channel',
     );
     expect(
-      src.contains("'setShortcutIcon'"),
+      src.contains('FushiWindowMethods.setShortcutIcon'),
       isTrue,
       reason: '必须调 setShortcutIcon method',
     );

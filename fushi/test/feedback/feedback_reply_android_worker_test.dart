@@ -161,7 +161,7 @@ void main() {
     );
     expect(
       _read('android/app/src/main/java/app/fushi/reader/MainActivity.java'),
-      contains('FeedbackReplyWorkChannel.registerWith('),
+      contains('FeedbackReplyWorkChannel.handler('),
     );
     // 原生 Worker 本身不碰 Flutter 引擎（这正是本次修复的全部意义）。判代码不判注释：
     // 类注释里正是在解释「旧实现用 FlutterEngine(applicationContext) 起后台引擎」。

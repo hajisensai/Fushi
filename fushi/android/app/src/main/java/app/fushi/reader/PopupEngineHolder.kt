@@ -3,7 +3,6 @@ package app.fushi.reader
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import app.fushi.reader.constants.ChannelNames
 import app.fushi.reader.constants.FushiEngineChannels
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
@@ -157,13 +156,15 @@ object PopupEngineHolder {
         FushiEngineChannels.bindPopupEngine(
             engine,
             object : SecondaryEngineChannelBindings(appContext), FushiEngineChannels.PopupEngine {
-                override fun bindSelectionActions(target: FlutterEngine) {
-                    SelectionActionChannel.registerWith(target, appContext)
-                }
+                override fun selectionActionsHandler(
+                    engine: FlutterEngine,
+                    channel: MethodChannel,
+                ): MethodChannel.MethodCallHandler = SelectionActionChannel.handler(appContext)
 
-                override fun bindPopup(target: FlutterEngine) {
-                    bindPopupChannel(target)
-                }
+                override fun popupHandler(
+                    engine: FlutterEngine,
+                    channel: MethodChannel,
+                ): MethodChannel.MethodCallHandler = popupChannelHandler(channel)
             },
         )
 
@@ -175,9 +176,10 @@ object PopupEngineHolder {
         return true
     }
 
-    private fun bindPopupChannel(engine: FlutterEngine) {
-        val ch = MethodChannel(engine.dartExecutor.binaryMessenger, ChannelNames.POPUP)
-        ch.setMethodCallHandler { call, result ->
+    /** `:popup` 引擎上 popup 通道（由生成代码按清单名创建）的 handler。 */
+    private fun popupChannelHandler(ch: MethodChannel): MethodChannel.MethodCallHandler {
+        channel = ch
+        return MethodChannel.MethodCallHandler { call, result ->
             when (call.method) {
                 "getInitialProcessText" -> {
                     val map = HashMap<String, Any>()
@@ -199,7 +201,6 @@ object PopupEngineHolder {
                 else -> result.notImplemented()
             }
         }
-        channel = ch
     }
 
     /**

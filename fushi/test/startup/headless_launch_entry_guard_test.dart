@@ -92,8 +92,8 @@ void main() {
       body,
       contains('FushiEngineChannels.bindMainEngine(flutterEngine, this);'),
     );
-    expect(java, contains('ProcessExitChannel.registerWith(flutterEngine'));
-    expect(java, contains('ttsChannelHandler.register(flutterEngine);'));
+    expect(java, contains('ProcessExitChannel.handler('));
+    expect(java, contains('ttsChannelHandler.attach(channel)'));
   });
 
   test('放行条件只认前台生命周期，不靠计时', () {

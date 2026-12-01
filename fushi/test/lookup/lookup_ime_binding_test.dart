@@ -10,7 +10,7 @@ import 'package:fushi/src/utils/misc/channel_constants.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const MethodChannel channel = FushiChannels.lookupIme;
+  final MethodChannel channel = FushiChannels.lookupIme.debugMethodChannel;
   late List<Object?> sent;
   late List<Object?> persisted;
 

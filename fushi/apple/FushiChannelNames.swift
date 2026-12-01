@@ -2,6 +2,12 @@
 // Source: fushi/tool/platform_channels/manifest.dart
 // Regenerate: (in fushi/) dart tool/gen_platform_channels.dart
 
+#if os(iOS)
+import Flutter
+#else
+import FlutterMacOS
+#endif
+
 /// iOS / macOS 实现的平台通道名与平台视图类型（唯一源：通道清单）。
 /// 只在一个系统上实现的包在 `#if os(...)` 里：另一个系统引用它就编译不过。
 enum FushiChannelName {
@@ -159,4 +165,101 @@ enum FushiChannelMethod {
     static let setLanguage = "setLanguage"
     static let probe = "probe"
   }
+  /// 桌面窗口命令（标题栏配色、背景材质、启动显示、心跳等）。
+  #if os(macOS)
+  enum Window {
+    #if os(macOS)
+    static let showStartupWindow = "showStartupWindow"
+    #endif
+    #if os(macOS)
+    static let setBorderlessFullscreen = "setBorderlessFullscreen"
+    #endif
+  }
+  #endif
 }
+
+#if os(iOS)
+/// `app.fushi.reader/tts` 在本系统上的方法实现（清单登记的每个方法一个）。
+protocol FushiTtsMethodHandler: AnyObject {
+  #if os(iOS)
+  func ttsGetVoices(_ call: FlutterMethodCall, result: @escaping FlutterResult)
+  #endif
+  #if os(iOS)
+  func ttsTtsToFile(_ call: FlutterMethodCall, result: @escaping FlutterResult)
+  #endif
+}
+
+extension FushiChannelMethod.Tts {
+  /// 按清单分发 `app.fushi.reader/tts`；清单外的方法一律 FlutterMethodNotImplemented。
+  static func dispatch(to handler: FushiTtsMethodHandler) -> FlutterMethodCallHandler {
+    return { call, result in
+      switch call.method {
+      #if os(iOS)
+      case FushiChannelMethod.Tts.getVoices:
+        handler.ttsGetVoices(call, result: result)
+      #endif
+      #if os(iOS)
+      case FushiChannelMethod.Tts.ttsToFile:
+        handler.ttsTtsToFile(call, result: result)
+      #endif
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+}
+#endif
+
+/// `app.fushi.reader/lookup_ime` 在本系统上的方法实现（清单登记的每个方法一个）。
+protocol FushiLookupImeMethodHandler: AnyObject {
+  func lookupImeSetLanguage(_ call: FlutterMethodCall, result: @escaping FlutterResult)
+  func lookupImeProbe(_ call: FlutterMethodCall, result: @escaping FlutterResult)
+}
+
+extension FushiChannelMethod.LookupIme {
+  /// 按清单分发 `app.fushi.reader/lookup_ime`；清单外的方法一律 FlutterMethodNotImplemented。
+  static func dispatch(to handler: FushiLookupImeMethodHandler) -> FlutterMethodCallHandler {
+    return { call, result in
+      switch call.method {
+      case FushiChannelMethod.LookupIme.setLanguage:
+        handler.lookupImeSetLanguage(call, result: result)
+      case FushiChannelMethod.LookupIme.probe:
+        handler.lookupImeProbe(call, result: result)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+}
+
+#if os(macOS)
+/// `app.fushi/window` 在本系统上的方法实现（清单登记的每个方法一个）。
+protocol FushiWindowMethodHandler: AnyObject {
+  #if os(macOS)
+  func windowShowStartupWindow(_ call: FlutterMethodCall, result: @escaping FlutterResult)
+  #endif
+  #if os(macOS)
+  func windowSetBorderlessFullscreen(_ call: FlutterMethodCall, result: @escaping FlutterResult)
+  #endif
+}
+
+extension FushiChannelMethod.Window {
+  /// 按清单分发 `app.fushi/window`；清单外的方法一律 FlutterMethodNotImplemented。
+  static func dispatch(to handler: FushiWindowMethodHandler) -> FlutterMethodCallHandler {
+    return { call, result in
+      switch call.method {
+      #if os(macOS)
+      case FushiChannelMethod.Window.showStartupWindow:
+        handler.windowShowStartupWindow(call, result: result)
+      #endif
+      #if os(macOS)
+      case FushiChannelMethod.Window.setBorderlessFullscreen:
+        handler.windowSetBorderlessFullscreen(call, result: result)
+      #endif
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+}
+#endif

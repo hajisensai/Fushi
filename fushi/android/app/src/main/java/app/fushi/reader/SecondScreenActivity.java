@@ -31,7 +31,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import app.fushi.reader.constants.ChannelNames;
 import app.fushi.reader.constants.FushiEngineChannels;
 import io.flutter.FlutterInjector;
 import io.flutter.embedding.android.FlutterActivity;
@@ -191,17 +190,19 @@ public class SecondScreenActivity extends FlutterActivity
             super(context);
         }
 
+        @NonNull
         @Override
-        public void bindSecondScreen(@NonNull FlutterEngine engine) {
-            bindPanelChannel(engine);
+        public MethodChannel.MethodCallHandler secondScreenHandler(
+                @NonNull FlutterEngine engine, @NonNull MethodChannel panelChannel) {
+            channel = panelChannel;
+            return panelHandler();
         }
     }
 
-    private void bindPanelChannel(@NonNull FlutterEngine engine) {
-        channel = new MethodChannel(
-                engine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.SECOND_SCREEN);
-        channel.setMethodCallHandler((call, result) -> {
+    /** 面板与主进程之间的 second_screen 通道（由生成代码按清单名创建）的 handler。 */
+    @NonNull
+    private MethodChannel.MethodCallHandler panelHandler() {
+        return (call, result) -> {
             switch (call.method) {
                 case "launchInfo": {
                     // Asked first by secondScreenMain to pick what to render.
@@ -238,7 +239,7 @@ public class SecondScreenActivity extends FlutterActivity
                 default:
                     result.notImplemented();
             }
-        });
+        };
     }
 
     @Override

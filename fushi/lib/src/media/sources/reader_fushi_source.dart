@@ -1475,8 +1475,8 @@ class ReaderFushiSource extends ReaderMediaSource {
   ///
   /// **不要直接读 [readerSettings]。** 它在整个进程里只有一个赋值点
   /// （`AppModel._initialiseOnce()`），而 `AppModel.initialiseForDictionaryPopup()`
-  /// 从不给它赋值。于是在 Android 独立 `:popup` 进程与悬浮查词窗
-  /// （`popup_main.dart` / `floating_dict_main.dart`）里它**恒为 null**：任何直接
+  /// 从不给它赋值。于是在 Android 独立 `:popup` 进程
+  /// （`popup_main.dart`）里它**恒为 null**：任何直接
   /// 读它的判据在 app 外查词时都会静默退化成「用户什么都没配」。
   ///
   /// 没有活着的阅读器时退到 DB 背书的实例。注意必须**同时**灌 prefs 快照

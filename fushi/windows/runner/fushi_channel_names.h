@@ -5,6 +5,14 @@
 #ifndef RUNNER_FUSHI_CHANNEL_NAMES_WINDOWS_H_
 #define RUNNER_FUSHI_CHANNEL_NAMES_WINDOWS_H_
 
+#include <flutter/encodable_value.h>
+#include <flutter/method_call.h>
+#include <flutter/method_result.h>
+
+#include <memory>
+#include <string>
+#include <utility>
+
 // windows runner 实现的平台通道名（唯一源：通道清单）。
 namespace fushi_channels {
 
@@ -77,12 +85,159 @@ constexpr char kTray[] = "app.fushi/tray";
 
 // 桌面窗口命令（标题栏配色、背景材质、启动显示、心跳等）。
 constexpr char kWindow[] = "app.fushi/window";
+namespace window_methods {
+constexpr char kShowStartupWindow[] = "showStartupWindow";
+constexpr char kBeginStartupWindowPreparation[] = "beginStartupWindowPreparation";
+constexpr char kEndStartupWindowPreparation[] = "endStartupWindowPreparation";
+constexpr char kSetCaptionColors[] = "setCaptionColors";
+constexpr char kSetSystemBackdrop[] = "setSystemBackdrop";
+constexpr char kClearTaskbarFlash[] = "clearTaskbarFlash";
+constexpr char kSetFullscreen[] = "setFullscreen";
+constexpr char kIsFullscreen[] = "isFullscreen";
+constexpr char kReportRasterizedFrameSize[] = "reportRasterizedFrameSize";
+constexpr char kDartHeartbeat[] = "dartHeartbeat";
+constexpr char kSetWindowIcon[] = "setWindowIcon";
+constexpr char kSetShortcutIcon[] = "setShortcutIcon";
+constexpr char kSetCaptionMaxButtonRect[] = "setCaptionMaxButtonRect";
+constexpr char kOnCaptionMaxButton[] = "onCaptionMaxButton";
+}  // namespace window_methods
 
 // Windows 输入法上下文守卫。
 constexpr char kWindowsImeGuard[] = "app.fushi/windows_ime_guard";
 namespace windows_ime_guard_methods {
 constexpr char kSetImeEnabled[] = "setImeEnabled";
 }  // namespace windows_ime_guard_methods
+
+// app.fushi.reader/lookup_ime 在 windows 上的方法实现：清单登记的每个方法一个纯虚函数。
+class LookupImeMethodHandler {
+ public:
+  using Call = flutter::MethodCall<flutter::EncodableValue>;
+  using Result = std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>;
+
+  virtual ~LookupImeMethodHandler() = default;
+  virtual void LookupImeSetLanguage(const Call& call, Result result) = 0;
+  virtual void LookupImeProbe(const Call& call, Result result) = 0;
+};
+
+// 按清单分发 app.fushi.reader/lookup_ime；清单外的方法一律 NotImplemented。
+inline void DispatchLookupIme(LookupImeMethodHandler& handler,
+                     const LookupImeMethodHandler::Call& call,
+                     LookupImeMethodHandler::Result result) {
+  const std::string& method = call.method_name();
+  if (method == lookup_ime_methods::kSetLanguage) {
+    handler.LookupImeSetLanguage(call, std::move(result));
+    return;
+  }
+  if (method == lookup_ime_methods::kProbe) {
+    handler.LookupImeProbe(call, std::move(result));
+    return;
+  }
+  result->NotImplemented();
+}
+
+// app.fushi/window 在 windows 上的方法实现：清单登记的每个方法一个纯虚函数。
+class WindowMethodHandler {
+ public:
+  using Call = flutter::MethodCall<flutter::EncodableValue>;
+  using Result = std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>;
+
+  virtual ~WindowMethodHandler() = default;
+  virtual void WindowShowStartupWindow(const Call& call, Result result) = 0;
+  virtual void WindowBeginStartupWindowPreparation(const Call& call, Result result) = 0;
+  virtual void WindowEndStartupWindowPreparation(const Call& call, Result result) = 0;
+  virtual void WindowSetCaptionColors(const Call& call, Result result) = 0;
+  virtual void WindowSetSystemBackdrop(const Call& call, Result result) = 0;
+  virtual void WindowClearTaskbarFlash(const Call& call, Result result) = 0;
+  virtual void WindowSetFullscreen(const Call& call, Result result) = 0;
+  virtual void WindowIsFullscreen(const Call& call, Result result) = 0;
+  virtual void WindowReportRasterizedFrameSize(const Call& call, Result result) = 0;
+  virtual void WindowDartHeartbeat(const Call& call, Result result) = 0;
+  virtual void WindowSetWindowIcon(const Call& call, Result result) = 0;
+  virtual void WindowSetShortcutIcon(const Call& call, Result result) = 0;
+  virtual void WindowSetCaptionMaxButtonRect(const Call& call, Result result) = 0;
+};
+
+// 按清单分发 app.fushi/window；清单外的方法一律 NotImplemented。
+inline void DispatchWindow(WindowMethodHandler& handler,
+                     const WindowMethodHandler::Call& call,
+                     WindowMethodHandler::Result result) {
+  const std::string& method = call.method_name();
+  if (method == window_methods::kShowStartupWindow) {
+    handler.WindowShowStartupWindow(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kBeginStartupWindowPreparation) {
+    handler.WindowBeginStartupWindowPreparation(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kEndStartupWindowPreparation) {
+    handler.WindowEndStartupWindowPreparation(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kSetCaptionColors) {
+    handler.WindowSetCaptionColors(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kSetSystemBackdrop) {
+    handler.WindowSetSystemBackdrop(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kClearTaskbarFlash) {
+    handler.WindowClearTaskbarFlash(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kSetFullscreen) {
+    handler.WindowSetFullscreen(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kIsFullscreen) {
+    handler.WindowIsFullscreen(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kReportRasterizedFrameSize) {
+    handler.WindowReportRasterizedFrameSize(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kDartHeartbeat) {
+    handler.WindowDartHeartbeat(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kSetWindowIcon) {
+    handler.WindowSetWindowIcon(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kSetShortcutIcon) {
+    handler.WindowSetShortcutIcon(call, std::move(result));
+    return;
+  }
+  if (method == window_methods::kSetCaptionMaxButtonRect) {
+    handler.WindowSetCaptionMaxButtonRect(call, std::move(result));
+    return;
+  }
+  result->NotImplemented();
+}
+
+// app.fushi/windows_ime_guard 在 windows 上的方法实现：清单登记的每个方法一个纯虚函数。
+class WindowsImeGuardMethodHandler {
+ public:
+  using Call = flutter::MethodCall<flutter::EncodableValue>;
+  using Result = std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>;
+
+  virtual ~WindowsImeGuardMethodHandler() = default;
+  virtual void WindowsImeGuardSetImeEnabled(const Call& call, Result result) = 0;
+};
+
+// 按清单分发 app.fushi/windows_ime_guard；清单外的方法一律 NotImplemented。
+inline void DispatchWindowsImeGuard(WindowsImeGuardMethodHandler& handler,
+                     const WindowsImeGuardMethodHandler::Call& call,
+                     WindowsImeGuardMethodHandler::Result result) {
+  const std::string& method = call.method_name();
+  if (method == windows_ime_guard_methods::kSetImeEnabled) {
+    handler.WindowsImeGuardSetImeEnabled(call, std::move(result));
+    return;
+  }
+  result->NotImplemented();
+}
 
 }  // namespace fushi_channels
 

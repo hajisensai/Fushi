@@ -104,8 +104,8 @@ List<String> validateChannelSpecs(List<ChannelSpec> specs) {
     if (s.platforms.toSet().length != s.platforms.length) {
       problems.add('${s.id}: platforms 重复');
     }
-    if (s.kind == ChannelKind.platformView && s.methods.isNotEmpty) {
-      problems.add('${s.id}: 平台视图没有方法');
+    if (s.kind != ChannelKind.method && s.methods.isNotEmpty) {
+      problems.add('${s.id}: 只有 MethodChannel 能登记方法');
     }
     final Set<String> methods = <String>{};
     for (final ChannelMethod m in s.methods) {
@@ -141,7 +141,49 @@ List<String> _docLines(String doc) => doc.split('\n');
 
 String _platformName(ChannelPlatform p) => p.name;
 
+/// [m] 在哪些平台有原生侧。
+List<ChannelPlatform> methodPlatforms(ChannelSpec s, ChannelMethod m) =>
+    m.platforms ?? s.platforms;
+
+List<ChannelMethod> _methodsOn(ChannelSpec s, ChannelPlatform p) => s.methods
+    .where((ChannelMethod m) => methodPlatforms(s, m).contains(p))
+    .toList();
+
+/// [p] 上原生侧要实现（Dart 发过来）的方法：分发骨架里每个一项。
+List<ChannelMethod> handledMethodsOn(ChannelSpec s, ChannelPlatform p) =>
+    _methodsOn(s, p).where((ChannelMethod m) => !m.fromNative).toList();
+
+/// 登记了方法级契约的通道：Dart 侧生成类型化入口，原生侧生成分发骨架。
+bool hasMethodContract(ChannelSpec s) => s.methods.isNotEmpty;
+
+/// 原生分发骨架里一个方法实现的名字（lowerCamel；C++ 再转 UpperCamel）：通道 id +
+/// 方法名，同一个类实现多条通道时不会撞名。
+String handlerMethodName(ChannelSpec s, ChannelMethod m) =>
+    '${s.id}${_upperCamel(m.name)}';
+
+/// 各平台引用分发骨架的写法（守卫据此检查原生侧确实经骨架分发）。Android 为 null：
+/// 那边的通道由生成的 `bind<Engine>Engine` 创建、handler 类型就是生成的
+/// `<Channel>MethodHandler`，不经骨架根本编不过。
+String? dispatchReference(ChannelSpec s, ChannelPlatform p) => switch (p) {
+  ChannelPlatform.android => null,
+  ChannelPlatform.ios || ChannelPlatform.macos =>
+    'FushiChannelMethod.${_upperCamel(s.id)}.dispatch(to:',
+  ChannelPlatform.windows ||
+  ChannelPlatform.linux => 'fushi_channels::Dispatch${_upperCamel(s.id)}(',
+};
+
 // ---------------------------------------------------------------- Dart
+
+String _dartMethodType(ChannelSpec s) => 'Fushi${_upperCamel(s.id)}Method';
+
+String _dartMethodsClass(ChannelSpec s) => 'Fushi${_upperCamel(s.id)}Methods';
+
+String _dartPlatformSet(Iterable<ChannelPlatform> ps) {
+  final String items = ps
+      .map((ChannelPlatform p) => 'FushiChannelPlatform.${_platformName(p)}')
+      .join(', ');
+  return '<FushiChannelPlatform>{$items}';
+}
 
 String renderDart(List<ChannelSpec> specs) {
   final StringBuffer b = StringBuffer()
@@ -154,6 +196,9 @@ String renderDart(List<ChannelSpec> specs) {
     ..writeln("export 'package:fushi/src/platform/fushi_channel.dart';")
     ..writeln()
     ..writeln('/// App 自有的平台通道（唯一源：`$_source`）。')
+    ..writeln('///')
+    ..writeln('/// 登记了方法的通道是 [FushiContractChannel]：只收清单里的方法常量，没有')
+    ..writeln('/// 裸字符串的 `invokeMethod`。')
     ..writeln('abstract final class FushiChannels {');
   for (final ChannelSpec s in specs) {
     if (s.kind == ChannelKind.platformView) continue;
@@ -161,16 +206,25 @@ String renderDart(List<ChannelSpec> specs) {
       b.writeln('  /// $line');
     }
     if (s.testOnly) b.writeln('  ///\n  /// 只给集成测试用。');
+    final String platforms = _dartPlatformSet(s.platforms);
+    if (hasMethodContract(s)) {
+      final String type = 'FushiContractChannel<${_dartMethodType(s)}>';
+      b
+        ..writeln('  static const $type ${s.id} = $type(')
+        ..writeln("    '${s.name}',")
+        ..writeln('    platforms: $platforms,')
+        ..writeln('    methods: ${_dartMethodsClass(s)}.values,')
+        ..writeln('  );')
+        ..writeln();
+      continue;
+    }
     final String type = s.kind == ChannelKind.event
         ? 'FushiEventChannel'
         : 'FushiMethodChannel';
-    final String platforms = s.platforms
-        .map((ChannelPlatform p) => 'FushiChannelPlatform.${_platformName(p)}')
-        .join(', ');
     b
       ..writeln('  static const $type ${s.id} = $type(')
       ..writeln("    '${s.name}',")
-      ..writeln('    platforms: <FushiChannelPlatform>{$platforms},')
+      ..writeln('    platforms: $platforms,')
       ..writeln('  );')
       ..writeln();
   }
@@ -191,39 +245,41 @@ String renderDart(List<ChannelSpec> specs) {
     }
     b.writeln('}');
   }
-  for (final ChannelSpec s in specs) {
-    if (s.methods.isEmpty) continue;
+  for (final ChannelSpec s in specs.where(hasMethodContract)) {
+    final String type = _dartMethodType(s);
     b
       ..writeln()
+      ..writeln('/// `${s.name}` 的一个方法：只能取 [${_dartMethodsClass(s)}] 里的常量。')
+      ..writeln('final class $type extends FushiChannelMethod {')
+      // 只有含原生回调的通道才收 fromNative，否则生成物里是从不传值的形参。
+      ..writeln(
+        s.methods.any((ChannelMethod m) => m.fromNative)
+            ? '  const $type._(super.name, {required super.platforms, '
+                  'super.fromNative});'
+            : '  const $type._(super.name, {required super.platforms});',
+      )
+      ..writeln('}')
+      ..writeln()
       ..writeln('/// `${s.name}` 的方法（唯一源：`$_source`）。')
-      ..writeln('abstract final class Fushi${_upperCamel(s.id)}Methods {');
+      ..writeln('abstract final class ${_dartMethodsClass(s)} {');
     for (final ChannelMethod m in s.methods) {
-      final String platforms = methodPlatforms(s, m)
-          .map(
-            (ChannelPlatform p) => 'FushiChannelPlatform.${_platformName(p)}',
-          )
-          .join(', ');
       if (m.fromNative) b.writeln('  /// 原生发给 Dart 的回调。');
       b
-        ..writeln(
-          '  static const FushiChannelMethod ${m.name} = FushiChannelMethod(',
-        )
+        ..writeln('  static const $type ${m.name} = $type._(')
         ..writeln("    '${m.name}',")
-        ..writeln('    platforms: <FushiChannelPlatform>{$platforms},')
-        ..writeln('  );');
+        ..writeln('    platforms: ${_dartPlatformSet(methodPlatforms(s, m))},');
+      if (m.fromNative) b.writeln('    fromNative: true,');
+      b.writeln('  );');
     }
-    b.writeln('}');
+    b
+      ..writeln()
+      ..writeln('  static const List<$type> values = <$type>[')
+      ..writeln(s.methods.map((ChannelMethod m) => '    ${m.name},').join('\n'))
+      ..writeln('  ];')
+      ..writeln('}');
   }
   return b.toString();
 }
-
-/// [m] 在哪些平台有原生侧。
-List<ChannelPlatform> methodPlatforms(ChannelSpec s, ChannelMethod m) =>
-    m.platforms ?? s.platforms;
-
-List<ChannelMethod> _methodsOn(ChannelSpec s, ChannelPlatform p) => s.methods
-    .where((ChannelMethod m) => methodPlatforms(s, m).contains(p))
-    .toList();
 
 // ---------------------------------------------------------------- Java
 
@@ -282,7 +338,15 @@ String _engineInterface(AndroidEngine e) => '${_upperCamel(e.name)}Engine';
 
 String _binder(ChannelSpec s) => '${_upperCamel(s.id)}Binder';
 
-String _bindMethod(ChannelSpec s) => 'bind${_upperCamel(s.id)}';
+/// Binder 上取 handler 的方法名：`<id>Handler`。
+String androidHandlerGetter(ChannelSpec s) => '${s.id}Handler';
+
+String _javaMethodHandler(ChannelSpec s) => '${_upperCamel(s.id)}MethodHandler';
+
+String _javaDispatch(ChannelSpec s) => 'dispatch${_upperCamel(s.id)}';
+
+bool _androidContract(ChannelSpec s) =>
+    handledMethodsOn(s, ChannelPlatform.android).isNotEmpty;
 
 String renderJavaEngines(List<ChannelSpec> specs) {
   final List<ChannelSpec> android = specs.where(_onAndroid).toList();
@@ -296,24 +360,88 @@ String renderJavaEngines(List<ChannelSpec> specs) {
     ..writeln('import androidx.annotation.NonNull;')
     ..writeln()
     ..writeln('import io.flutter.embedding.engine.FlutterEngine;')
+    ..writeln('import io.flutter.plugin.common.BinaryMessenger;')
+    ..writeln('import io.flutter.plugin.common.EventChannel;')
+    ..writeln('import io.flutter.plugin.common.MethodCall;')
+    ..writeln('import io.flutter.plugin.common.MethodChannel;')
     ..writeln()
     ..writeln('/**')
     ..writeln(' * 每种 Flutter 引擎该注册哪些 app 通道（唯一源：通道清单）。')
     ..writeln(' *')
-    ..writeln(' * <p>每条通道一个 {@code <Channel>Binder} 接口，每种引擎一个把它该有的')
-    ..writeln(' * Binder 全部继承下来的接口：引擎入口实现该接口，清单给某引擎加了通道而实现')
-    ..writeln(' * 没跟上就编译不过（BUG-865、BUG-3663 这类「副引擎漏注册」不再能写出来）。')
-    ..writeln(' * 引擎入口只调对应的 {@code bind<Engine>Engine} 一处。')
+    ..writeln(' * <p>通道由这里的 {@code bind<Engine>Engine} 按清单名创建，引擎入口只提供')
+    ..writeln(' * handler：每条通道一个 {@code <Channel>Binder} 接口，')
+    ..writeln(
+      ' * {@code <id>Handler(engine, channel)} 交回非 null 的 handler（channel 可留着往 Dart',
+    )
+    ..writeln(' * 发回调）；每种引擎一个把它该有的 Binder 全部继承下来的接口。清单给某引擎加了')
+    ..writeln(' * 通道而实现没跟上就编译不过；通道名由生成代码绑死，实现方写不出「注册成别的')
+    ..writeln(' * 名字」或「什么都没注册」（BUG-865、BUG-3663）。')
+    ..writeln(' *')
+    ..writeln(' * <p>登记了方法的通道，handler 是生成的 {@code <Channel>MethodHandler}（清单')
+    ..writeln(' * 里的每个方法一个接口方法），分发由 {@code dispatch<Channel>} 生成：清单外的')
+    ..writeln(' * 方法一律 notImplemented，实现方没法绕过清单加方法。')
     ..writeln(' */')
     ..writeln('public final class FushiEngineChannels {')
     ..writeln('    private FushiEngineChannels() {}');
-  for (final ChannelSpec s in android) {
+  for (final ChannelSpec s in android.where(_androidContract)) {
+    final List<ChannelMethod> methods = handledMethodsOn(
+      s,
+      ChannelPlatform.android,
+    );
+    final String names = 'ChannelNames.${_upperCamel(s.id)}Methods';
     b
       ..writeln()
-      ..writeln('    /** 注册 {@code ${s.name}}。 */')
-      ..writeln('    public interface ${_binder(s)} {')
+      ..writeln('    /** {@code ${s.name}} 在 Android 上的方法实现（清单登记的每个方法一个）。 */')
+      ..writeln('    public interface ${_javaMethodHandler(s)} {');
+    for (final ChannelMethod m in methods) {
+      b.writeln(
+        '        void ${handlerMethodName(s, m)}(@NonNull MethodCall call, '
+        '@NonNull MethodChannel.Result result);',
+      );
+    }
+    b
+      ..writeln('    }')
+      ..writeln()
+      ..writeln('    /** 按清单分发 {@code ${s.name}}；清单外的方法一律 notImplemented。 */')
+      ..writeln('    @NonNull')
       ..writeln(
-        '        void ${_bindMethod(s)}(@NonNull FlutterEngine engine);',
+        '    public static MethodChannel.MethodCallHandler ${_javaDispatch(s)}(',
+      )
+      ..writeln('            @NonNull ${_javaMethodHandler(s)} handler) {')
+      ..writeln('        return (call, result) -> {')
+      ..writeln('            switch (call.method) {');
+    for (final ChannelMethod m in methods) {
+      b
+        ..writeln('                case $names.${_upperSnake(m.name)}:')
+        ..writeln(
+          '                    handler.${handlerMethodName(s, m)}(call, result);',
+        )
+        ..writeln('                    return;');
+    }
+    b
+      ..writeln('                default:')
+      ..writeln('                    result.notImplemented();')
+      ..writeln('            }')
+      ..writeln('        };')
+      ..writeln('    }');
+  }
+  for (final ChannelSpec s in android) {
+    final String handlerType = s.kind == ChannelKind.event
+        ? 'EventChannel.StreamHandler'
+        : _androidContract(s)
+        ? _javaMethodHandler(s)
+        : 'MethodChannel.MethodCallHandler';
+    final String channelType = s.kind == ChannelKind.event
+        ? 'EventChannel'
+        : 'MethodChannel';
+    b
+      ..writeln()
+      ..writeln('    /** 提供 {@code ${s.name}} 的 handler。 */')
+      ..writeln('    public interface ${_binder(s)} {')
+      ..writeln('        @NonNull')
+      ..writeln(
+        '        $handlerType ${androidHandlerGetter(s)}'
+        '(@NonNull FlutterEngine engine, @NonNull $channelType channel);',
       )
       ..writeln('    }');
   }
@@ -339,16 +467,55 @@ String renderJavaEngines(List<ChannelSpec> specs) {
       ..writeln('    }')
       ..writeln()
       ..writeln(
+        '    /** 按清单在 engine 上创建 {@code ${e.name}} 引擎的全部 app 通道并挂上 handler。 */',
+      )
+      ..writeln(
         '    public static void bind${_engineInterface(e)}('
         '@NonNull FlutterEngine engine,',
       )
-      ..writeln('            @NonNull ${_engineInterface(e)} binder) {');
+      ..writeln('            @NonNull ${_engineInterface(e)} binder) {')
+      ..writeln(
+        '        final BinaryMessenger messenger = '
+        'engine.getDartExecutor().getBinaryMessenger();',
+      );
     for (final ChannelSpec s in on) {
-      b.writeln('        binder.${_bindMethod(s)}(engine);');
+      final String v = '${s.id}Channel';
+      final String name = 'ChannelNames.${_upperSnake(s.id)}';
+      final String get = 'binder.${androidHandlerGetter(s)}(engine, $v)';
+      if (s.kind == ChannelKind.event) {
+        b
+          ..writeln(
+            '        final EventChannel $v = new EventChannel(messenger, $name);',
+          )
+          ..writeln('        $v.setStreamHandler(require($get, $name));');
+      } else {
+        final String handler = _androidContract(s)
+            ? '${_javaDispatch(s)}(require($get, $name))'
+            : 'require($get, $name)';
+        b
+          ..writeln(
+            '        final MethodChannel $v = new MethodChannel(messenger, $name);',
+          )
+          ..writeln('        $v.setMethodCallHandler($handler);');
+      }
     }
     b.writeln('    }');
   }
-  b.writeln('}');
+  b
+    ..writeln()
+    ..writeln('    /** Kotlin 平台类型 / 反射等仍可能交回 null：当场失败，不留没挂 handler 的通道。 */')
+    ..writeln('    @NonNull')
+    ..writeln(
+      '    private static <T> T require(T handler, @NonNull String channel) {',
+    )
+    ..writeln('        if (handler == null) {')
+    ..writeln(
+      '            throw new IllegalStateException(channel + ": binder 交回了 null handler");',
+    )
+    ..writeln('        }')
+    ..writeln('        return handler;')
+    ..writeln('    }')
+    ..writeln('}');
   return b.toString();
 }
 
@@ -365,12 +532,34 @@ String? _swiftCondition(ChannelSpec s) {
   return ios ? 'os(iOS)' : 'os(macOS)';
 }
 
+/// 方法在哪个 Apple 系统上：两边都有为 null，都没有为空串。
+String? _swiftMethodCondition(List<ChannelPlatform> on) {
+  final bool ios = on.contains(ChannelPlatform.ios);
+  final bool mac = on.contains(ChannelPlatform.macos);
+  if (ios && mac) return null;
+  if (!ios && !mac) return '';
+  return ios ? 'os(iOS)' : 'os(macOS)';
+}
+
+String _swiftHandlerProtocol(ChannelSpec s) =>
+    'Fushi${_upperCamel(s.id)}MethodHandler';
+
+bool _appleContract(ChannelSpec s) =>
+    handledMethodsOn(s, ChannelPlatform.ios).isNotEmpty ||
+    handledMethodsOn(s, ChannelPlatform.macos).isNotEmpty;
+
 String renderSwift(List<ChannelSpec> specs) {
   final List<ChannelSpec> apple = specs.where(_onApple).toList();
   final StringBuffer b = StringBuffer()
     ..writeln('// GENERATED FILE - DO NOT EDIT.')
     ..writeln('// Source: fushi/$_source')
     ..writeln('// Regenerate: (in fushi/) $_regen')
+    ..writeln()
+    ..writeln('#if os(iOS)')
+    ..writeln('import Flutter')
+    ..writeln('#else')
+    ..writeln('import FlutterMacOS')
+    ..writeln('#endif')
     ..writeln()
     ..writeln('/// iOS / macOS 实现的平台通道名与平台视图类型（唯一源：通道清单）。')
     ..writeln('/// 只在一个系统上实现的包在 `#if os(...)` 里：另一个系统引用它就编译不过。')
@@ -395,13 +584,8 @@ String renderSwift(List<ChannelSpec> specs) {
       final StringBuffer body = StringBuffer()
         ..writeln('  enum ${_upperCamel(s.id)} {');
       for (final ChannelMethod m in s.methods) {
-        final List<ChannelPlatform> on = methodPlatforms(s, m);
-        final bool ios = on.contains(ChannelPlatform.ios);
-        final bool mac = on.contains(ChannelPlatform.macos);
-        if (!ios && !mac) continue;
-        final String? cond = ios && mac
-            ? null
-            : (ios ? 'os(iOS)' : 'os(macOS)');
+        final String? cond = _swiftMethodCondition(methodPlatforms(s, m));
+        if (cond == '') continue;
         if (cond != null) body.writeln('    #if $cond');
         body.writeln('    static let ${m.name} = "${m.name}"');
         if (cond != null) body.writeln('    #endif');
@@ -410,6 +594,60 @@ String renderSwift(List<ChannelSpec> specs) {
       _swiftMember(b, s, body.toString());
     }
     b.writeln('}');
+  }
+  for (final ChannelSpec s in apple.where(_appleContract)) {
+    final String? channelCond = _swiftCondition(s);
+    final String proto = _swiftHandlerProtocol(s);
+    final String ns = 'FushiChannelMethod.${_upperCamel(s.id)}';
+    final List<ChannelMethod> handled = s.methods
+        .where(
+          (ChannelMethod m) =>
+              !m.fromNative &&
+              _swiftMethodCondition(methodPlatforms(s, m)) != '',
+        )
+        .toList();
+    b.writeln();
+    if (channelCond != null) b.writeln('#if $channelCond');
+    b
+      ..writeln('/// `${s.name}` 在本系统上的方法实现（清单登记的每个方法一个）。')
+      ..writeln('protocol $proto: AnyObject {');
+    for (final ChannelMethod m in handled) {
+      final String? cond = _swiftMethodCondition(methodPlatforms(s, m));
+      if (cond != null) b.writeln('  #if $cond');
+      b.writeln(
+        '  func ${handlerMethodName(s, m)}('
+        '_ call: FlutterMethodCall, result: @escaping FlutterResult)',
+      );
+      if (cond != null) b.writeln('  #endif');
+    }
+    b
+      ..writeln('}')
+      ..writeln()
+      ..writeln('extension $ns {')
+      ..writeln('  /// 按清单分发 `${s.name}`；清单外的方法一律 FlutterMethodNotImplemented。')
+      ..writeln(
+        '  static func dispatch(to handler: $proto) -> FlutterMethodCallHandler {',
+      )
+      ..writeln('    return { call, result in')
+      ..writeln('      switch call.method {');
+    for (final ChannelMethod m in handled) {
+      final String? cond = _swiftMethodCondition(methodPlatforms(s, m));
+      if (cond != null) b.writeln('      #if $cond');
+      b
+        ..writeln('      case $ns.${m.name}:')
+        ..writeln(
+          '        handler.${handlerMethodName(s, m)}(call, result: result)',
+        );
+      if (cond != null) b.writeln('      #endif');
+    }
+    b
+      ..writeln('      default:')
+      ..writeln('        result(FlutterMethodNotImplemented)')
+      ..writeln('      }')
+      ..writeln('    }')
+      ..writeln('  }')
+      ..writeln('}');
+    if (channelCond != null) b.writeln('#endif');
   }
   return b.toString();
 }
@@ -432,6 +670,10 @@ String renderCppHeader(List<ChannelSpec> specs, ChannelPlatform platform) {
   final List<ChannelSpec> on = specs
       .where((ChannelSpec s) => s.platforms.contains(platform))
       .toList();
+  final List<ChannelSpec> contracts = on
+      .where((ChannelSpec s) => handledMethodsOn(s, platform).isNotEmpty)
+      .toList();
+  final bool linux = platform == ChannelPlatform.linux;
   final StringBuffer b = StringBuffer()
     ..writeln('// GENERATED FILE - DO NOT EDIT.')
     ..writeln('// Source: fushi/$_source')
@@ -439,7 +681,26 @@ String renderCppHeader(List<ChannelSpec> specs, ChannelPlatform platform) {
     ..writeln()
     ..writeln('#ifndef $guard')
     ..writeln('#define $guard')
-    ..writeln()
+    ..writeln();
+  if (contracts.isNotEmpty) {
+    if (linux) {
+      b
+        ..writeln('#include <flutter_linux/flutter_linux.h>')
+        ..writeln()
+        ..writeln('#include <cstring>');
+    } else {
+      b
+        ..writeln('#include <flutter/encodable_value.h>')
+        ..writeln('#include <flutter/method_call.h>')
+        ..writeln('#include <flutter/method_result.h>')
+        ..writeln()
+        ..writeln('#include <memory>')
+        ..writeln('#include <string>')
+        ..writeln('#include <utility>');
+    }
+    b.writeln();
+  }
+  b
     ..writeln('// ${platform.name} runner 实现的平台通道名（唯一源：通道清单）。')
     ..writeln('namespace fushi_channels {');
   for (final ChannelSpec s in on) {
@@ -455,6 +716,78 @@ String renderCppHeader(List<ChannelSpec> specs, ChannelPlatform platform) {
         b.writeln('constexpr char ${_cppConst(m.name)}[] = "${m.name}";');
       }
       b.writeln('}  // namespace ${_snake(s.id)}_methods');
+    }
+  }
+  for (final ChannelSpec s in contracts) {
+    final String cls = '${_upperCamel(s.id)}MethodHandler';
+    final String ns = '${_snake(s.id)}_methods';
+    final List<ChannelMethod> handled = handledMethodsOn(s, platform);
+    b
+      ..writeln()
+      ..writeln('// ${s.name} 在 ${platform.name} 上的方法实现：清单登记的每个方法一个纯虚函数。')
+      ..writeln('class $cls {')
+      ..writeln(' public:');
+    if (!linux) {
+      b
+        ..writeln(
+          '  using Call = flutter::MethodCall<flutter::EncodableValue>;',
+        )
+        ..writeln(
+          '  using Result = std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>;',
+        )
+        ..writeln();
+    }
+    b.writeln('  virtual ~$cls() = default;');
+    for (final ChannelMethod m in handled) {
+      final String fn = _upperCamel(handlerMethodName(s, m));
+      b.writeln(
+        linux
+            ? '  virtual void $fn(FlMethodCall* call) = 0;'
+            : '  virtual void $fn(const Call& call, Result result) = 0;',
+      );
+    }
+    b
+      ..writeln('};')
+      ..writeln()
+      ..writeln('// 按清单分发 ${s.name}；清单外的方法一律 NotImplemented。');
+    if (linux) {
+      b
+        ..writeln(
+          'inline void Dispatch${_upperCamel(s.id)}($cls& handler, FlMethodCall* call) {',
+        )
+        ..writeln('  const gchar* method = fl_method_call_get_name(call);');
+      for (final ChannelMethod m in handled) {
+        b
+          ..writeln(
+            '  if (std::strcmp(method, $ns::${_cppConst(m.name)}) == 0) {',
+          )
+          ..writeln(
+            '    handler.${_upperCamel(handlerMethodName(s, m))}(call);',
+          )
+          ..writeln('    return;')
+          ..writeln('  }');
+      }
+      b
+        ..writeln('  fl_method_call_respond_not_implemented(call, nullptr);')
+        ..writeln('}');
+    } else {
+      b
+        ..writeln('inline void Dispatch${_upperCamel(s.id)}($cls& handler,')
+        ..writeln('                     const $cls::Call& call,')
+        ..writeln('                     $cls::Result result) {')
+        ..writeln('  const std::string& method = call.method_name();');
+      for (final ChannelMethod m in handled) {
+        b
+          ..writeln('  if (method == $ns::${_cppConst(m.name)}) {')
+          ..writeln(
+            '    handler.${_upperCamel(handlerMethodName(s, m))}(call, std::move(result));',
+          )
+          ..writeln('    return;')
+          ..writeln('  }');
+      }
+      b
+        ..writeln('  result->NotImplemented();')
+        ..writeln('}');
     }
   }
   b

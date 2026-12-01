@@ -1,6 +1,5 @@
 package app.fushi.reader;
 
-import app.fushi.reader.constants.ChannelNames;
 import android.content.Context;
 import android.os.Build;
 import android.os.Bundle;
@@ -17,7 +16,6 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -41,7 +39,6 @@ import io.flutter.plugin.common.MethodChannel;
  */
 final class CrossAppAudioChannel {
     private static final String TAG = "CrossAppAudioChannel";
-    static final String CHANNEL = ChannelNames.CROSS_APP_AUDIO;
     private static final int AAC_BIT_RATE = 64_000;
 
     private static final ExecutorService ENCODER = Executors.newSingleThreadExecutor();
@@ -59,12 +56,11 @@ final class CrossAppAudioChannel {
     /**
      * @param ownsState 主进程主引擎传 true：接管服务的状态回调并推给 Dart。
      */
-    static void registerWith(@NonNull FlutterEngine engine, @NonNull Context context,
-            boolean ownsState) {
+    @NonNull
+    static MethodChannel.MethodCallHandler handler(@NonNull MethodChannel channel,
+            @NonNull Context context, boolean ownsState) {
         final Context app = context.getApplicationContext();
-        MethodChannel channel =
-                new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), CHANNEL);
-        channel.setMethodCallHandler((call, result) -> {
+        final MethodChannel.MethodCallHandler handler = (call, result) -> {
             final String method = call.method;
             if (CrossAppAudioPolicy.callsProviderOffMain(method)) {
                 // 跨进程 RPC（+ snapshot 在 Provider 端的同步写盘）不压在平台主线程上
@@ -101,7 +97,7 @@ final class CrossAppAudioChannel {
                 default:
                     result.notImplemented();
             }
-        });
+        };
         if (ownsState) {
             mainChannel = channel;
             CrossAppAudioService.setStateListener((boolean running, @Nullable String error) -> {
@@ -113,6 +109,7 @@ final class CrossAppAudioChannel {
                 target.invokeMethod("onState", args);
             });
         }
+        return handler;
     }
 
     /** 主引擎销毁时调用，免得服务回调打到已死的引擎。 */

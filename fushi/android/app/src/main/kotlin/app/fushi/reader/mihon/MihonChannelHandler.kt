@@ -1,7 +1,6 @@
 package app.fushi.reader.mihon
 
 import android.app.Application
-import app.fushi.reader.constants.ChannelNames
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -16,7 +15,6 @@ import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.online.HttpSource
-import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.runBlocking
@@ -76,16 +74,13 @@ class MihonChannelHandler(private val app: Application) {
         )
     }
 
-    fun register(engine: FlutterEngine) {
-        val registered = MethodChannel(
-            engine.dartExecutor.binaryMessenger,
-            ChannelNames.MIHON,
-        )
+    /** 拿到生成代码（FushiEngineChannels）按清单名建好的 mihon 通道，交回它的 handler。 */
+    fun attach(registered: MethodChannel): MethodChannel.MethodCallHandler {
         channel = registered
-        registered.setMethodCallHandler { call, result ->
+        return MethodChannel.MethodCallHandler { call, result ->
             if (disposed) {
                 result.error("DISPOSED", "Android Mihon runtime is disposed", null)
-                return@setMethodCallHandler
+                return@MethodCallHandler
             }
             if (call.method == "cancelImageRequests") {
                 val requestIds = call.argument<List<String>>("requestIds").orEmpty()
@@ -93,7 +88,7 @@ class MihonChannelHandler(private val app: Application) {
                     activeImageRequests.remove(requestId)?.cancel(true)
                 }
                 result.success(null)
-                return@setMethodCallHandler
+                return@MethodCallHandler
             }
             val requestId = if (call.method == "fetchImage") {
                 call.argument<String>("requestId")

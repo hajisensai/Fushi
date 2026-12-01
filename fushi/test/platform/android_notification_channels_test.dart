@@ -110,7 +110,7 @@ void main() {
     test('主引擎注册了 handler', () {
       expect(
         _read('$_javaRoot/MainActivity.java'),
-        contains('NotificationChannelNames.registerWith(flutterEngine'),
+        contains('NotificationChannelNames.handler('),
       );
     });
   });

@@ -18,7 +18,8 @@ import 'package:fushi/src/utils/misc/channel_constants.dart';
 class LookupImeChannel {
   const LookupImeChannel._();
 
-  static const MethodChannel _channel = FushiChannels.lookupIme;
+  static const FushiContractChannel<FushiLookupImeMethod> _channel =
+      FushiChannels.lookupIme;
 
   /// 上一次真正发出去的值，避免同一页反复重建时刷 channel。
   static String? _lastSent;
@@ -61,8 +62,8 @@ class LookupImeChannel {
     if (normalized == _lastSent) return;
     _lastSent = normalized;
     try {
-      await _channel.invokeMethod<void>(
-        FushiLookupImeMethods.setLanguage.name,
+      await _channel.invoke<void>(
+        FushiLookupImeMethods.setLanguage,
         normalized,
       );
     } on PlatformException catch (error) {
@@ -81,8 +82,8 @@ class LookupImeChannel {
   static Future<void> persistForNativeSurfaces(String? tag) async {
     if (!FushiLookupImeMethods.persistLanguage.isSupported) return;
     try {
-      await _channel.invokeMethod<void>(
-        FushiLookupImeMethods.persistLanguage.name,
+      await _channel.invoke<void>(
+        FushiLookupImeMethods.persistLanguage,
         tag ?? '',
       );
     } on PlatformException catch (error) {
@@ -114,9 +115,7 @@ class LookupImeChannel {
     if (!FushiLookupImeMethods.probe.isSupported) return null;
     try {
       final Map<Object?, Object?>? raw = await _channel
-          .invokeMethod<Map<Object?, Object?>>(
-            FushiLookupImeMethods.probe.name,
-          );
+          .invoke<Map<Object?, Object?>>(FushiLookupImeMethods.probe);
       if (raw == null) return null;
       return raw.map(
         (Object? key, Object? value) =>

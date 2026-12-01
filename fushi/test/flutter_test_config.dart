@@ -13,6 +13,8 @@ import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/media/video/cover_backfill_ledger.dart'
     show debugVideoCoverBackfillEnabled;
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
+import 'package:fushi/src/platform/fushi_channel.dart'
+    show debugNoNativeChannelHost;
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
 import 'package:fushi/src/utils/net/app_http_image.dart';
@@ -66,6 +68,9 @@ import 'package:fushi_web_core/testing.dart';
 ///    "does this file exist" on the calling isolate, so its timeout timer never
 ///    outlives the test; plain `test()` cases keep the production async stat.
 ///    See [installInlineMediaPathProbe].
+/// 13. Reports no native runner to the platform-channel manifest, so every
+///    manifest-derived `isSupported` answers the same on Windows and Linux hosts.
+///    See [installNoNativeChannelHost].
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 引擎（fushi_engine）的日志 / 数据根 / ffmpeg 平台后端装配点：与 main() 同一份，
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
@@ -82,11 +87,22 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installNoCoverSeedLoadTimeout();
   installReleaseOfParkedDatabaseWork();
   installInlineMediaPathProbe();
+  installNoNativeChannelHost();
   // 网页内容核心（fushi_web_core）是硬依赖：指向本仓刚编好的原生库（或 FUSHI_WEB_CORE_LIB）。
   // 找不到不在这里报错——用到它的测试第一次加载时抛 FushiWebCoreLibraryMissing，照常失败。
   useDevFushiWebCoreLibrary();
   installPerTestInterconnectCapabilitiesCache();
   await testMain();
+}
+
+/// `flutter test` 的进程里没有原生 runner：平台通道清单派生的 `isSupported`
+/// （`FushiChannelMethod` / `FushiContractChannel`）在整个 `test/` 套件里默认答「不支持」。
+///
+/// 否则同一条用例在 Windows 开发机上会把窗口 / 输入法守卫等调用真发出去（撞没人接的
+/// 通道），在 Linux CI 上却不发——两个宿主两种行为。测原生分流的用例用
+/// `debugFushiChannelPlatformOverride` 钉平台，优先于此默认。
+void installNoNativeChannelHost() {
+  debugNoNativeChannelHost = true;
 }
 
 /// 互联能力表缓存（[resetInterconnectCapabilitiesCache]）是进程级的：同一个测试文件里

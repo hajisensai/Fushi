@@ -576,14 +576,6 @@ void main() {
       isTrue,
       reason: '制卡到主机的返回路径不套本机复习层（§4.8）',
     );
-    final String floating = File(
-      'lib/src/pages/implementations/floating_dict_page.dart',
-    ).readAsStringSync();
-    expect(
-      floating.contains('appModel.refreshForWarmDictionaryPopup()'),
-      isTrue,
-      reason: '悬浮词典热复用与 :popup 同一条对账（含镜像主进程作品会话）',
-    );
     final String videoMining = File(
       'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
     ).readAsStringSync();

@@ -483,12 +483,6 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
     androidEngines: _mainEngine,
   ),
   ChannelSpec(
-    'floatingOverlay',
-    'app.fushi.reader/floating_overlay',
-    doc: '旧悬浮词典入口 `floatingDictMain` 的通道。没有任何平台有原生侧。',
-    platforms: <ChannelPlatform>[],
-  ),
-  ChannelSpec(
     'ankiMobile',
     'app.fushi.reader/ankimobile',
     doc: 'iOS AnkiMobile 制卡（`ankimobile_repository.dart`）。',
@@ -697,6 +691,30 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
       ChannelPlatform.macos,
       ChannelPlatform.windows,
     ],
+    methods: <ChannelMethod>[
+      ChannelMethod('showStartupWindow'),
+      ChannelMethod('beginStartupWindowPreparation', platforms: _windows),
+      ChannelMethod('endStartupWindowPreparation', platforms: _windows),
+      ChannelMethod('setCaptionColors', platforms: _windows),
+      ChannelMethod('setSystemBackdrop', platforms: _windows),
+      ChannelMethod('clearTaskbarFlash', platforms: _windows),
+      ChannelMethod('setFullscreen', platforms: _windows),
+      ChannelMethod('isFullscreen', platforms: _windows),
+      ChannelMethod('reportRasterizedFrameSize', platforms: _windows),
+      ChannelMethod('dartHeartbeat', platforms: _windows),
+      ChannelMethod('setWindowIcon', platforms: _windows),
+      ChannelMethod('setShortcutIcon', platforms: _windows),
+      ChannelMethod('setCaptionMaxButtonRect', platforms: _windows),
+      ChannelMethod(
+        'onCaptionMaxButton',
+        platforms: _windows,
+        fromNative: true,
+      ),
+      ChannelMethod(
+        'setBorderlessFullscreen',
+        platforms: <ChannelPlatform>[ChannelPlatform.macos],
+      ),
+    ],
   ),
   ChannelSpec(
     'windowsImeGuard',
@@ -738,4 +756,16 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
 const Map<String, String> kPluginOwnedChannels = <String, String>{
   'app.fushi.reader/launch_presence':
       'packages/fushi_launch_presence 插件包自带的通道（Dart 常量 kLaunchPresenceChannelName）',
+};
+
+/// app 代码里直接开、但协议归第三方插件所有的通道（名字由插件定，不是 app 通道）。
+/// 守卫扫到通道构造调用里的名字字面量，必须在清单、[kPluginOwnedChannels] 或这里逐条
+/// 登记——不按前缀放行，新直连一条第三方通道就得在这里写明是谁的、为什么绕过插件 API。
+const Map<String, String> kThirdPartyChannels = <String, String>{
+  'com.pichillilorenzo/flutter_inappwebview_manager':
+      'flutter_inappwebview 的管理通道：Windows 退出前主动 disposeAll 释放共享合成资源，'
+      '插件 Dart API 不暴露这个调用（lib/src/platform/desktop/windows_native_pre_exit.dart）',
+  'xyz.luan/gamepads':
+      '随仓 vendored 的 gamepads_windows 插件通道：只为查 gameInputAvailable（GameInput.dll '
+      '缺失时提示安装），插件抽象层不暴露（lib/src/shortcuts/gamepad_service.dart，TODO-1223）',
 };
