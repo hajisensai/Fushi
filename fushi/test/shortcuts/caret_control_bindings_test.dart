@@ -80,8 +80,8 @@ void main() {
             ShortcutSurface.reader,
             GamepadShortcutInput(GamepadButton.x),
           ),
-          isNull,
-          reason: '书签手柄 X 已让位',
+          ShortcutAction.audiobookNextSentence,
+          reason: '书签手柄 X 已让位：阅读器界面上 X 落到有声书「下一句」',
         );
       });
     }

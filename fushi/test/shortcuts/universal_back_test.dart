@@ -236,7 +236,7 @@ void main() {
           reason: '${action.key} 留着 Esc 会遮蔽退出阶梯',
         );
       }
-      // 页面 scope 里 Esc 已无归属 ⇒ 兜底解析必然轮到 universal。
+      // 页面层里 Esc 已无归属 ⇒ 阅读器分派计划解析必然轮到 universal。
       expect(
         registry.resolve(
           ShortcutSurface.reader,
@@ -245,7 +245,7 @@ void main() {
             modifiers: const <ModifierKey>{},
           ),
         ),
-        isNull,
+        ShortcutAction.globalBack,
       );
     });
 
@@ -452,12 +452,26 @@ void main() {
 
     test('阅读器键盘/手柄解析都以 universal 兜底（否则 Esc 到不了执行体）', () {
       final String code = maskComments(File(readerPath).readAsStringSync());
+      for (final ShortcutChannel channel in <ShortcutChannel>[
+        ShortcutChannel.keyboard,
+        ShortcutChannel.gamepad,
+      ]) {
+        expect(
+          ShortcutSurface.reader.resolvedLayers.any(
+            (ScopeLayer l) => l.covers(ShortcutAction.globalBack, channel),
+          ),
+          isTrue,
+          reason: '阅读器分派计划在 $channel 上必须含 universal 层，否则退不出书',
+        );
+      }
       expect(
-        'scope: ShortcutScope.universal'.allMatches(code).length,
-        2,
+        code.contains('KeyboardShortcutInput(') &&
+            code.contains('GamepadShortcutInput(') &&
+            code.contains('ShortcutSurface.reader'),
+        isTrue,
         reason:
             '键盘 (_resolveReaderKeyboardShortcut) 与手柄 (_handleGamepadButton) '
-            '各一处兜底解析；少一处就有一条通道退不出书',
+            '都必须按阅读器分派计划解析；少一处就有一条通道退不出书',
       );
     });
 
@@ -469,12 +483,26 @@ void main() {
         isTrue,
         reason: '漫画必须有「退出」这个落点动作',
       );
+      for (final ShortcutChannel channel in <ShortcutChannel>[
+        ShortcutChannel.keyboard,
+        ShortcutChannel.gamepad,
+      ]) {
+        expect(
+          ShortcutSurface.manga.resolvedLayers.any(
+            (ScopeLayer l) => l.covers(ShortcutAction.globalBack, channel),
+          ),
+          isTrue,
+          reason: '漫画分派计划在 $channel 上必须含 universal 层',
+        );
+      }
       expect(
-        'scope: ShortcutScope.universal'.allMatches(code).length,
-        2,
+        code.contains('KeyboardShortcutInput(') &&
+            code.contains('GamepadShortcutInput(') &&
+            code.contains('ShortcutSurface.manga'),
+        isTrue,
         reason:
             '键盘 (_resolveMangaKeyAction) 与手柄 (_resolveMangaGamepadAction) '
-            '各一处兜底解析 universal；少一处就有一条通道退不出漫画'
+            '都必须按漫画分派计划解析；少一处就有一条通道退不出漫画'
             '（手柄那条缺席时 B 会走全局 maybePop 兜底，弹窗开着直接退页）',
       );
       final int idx = code.indexOf('if (action == ShortcutAction.globalBack)');
@@ -507,9 +535,13 @@ void main() {
       const String path = 'lib/src/shortcuts/global_navigation.dart';
       final String code = maskComments(File(path).readAsStringSync());
       expect(
-        code.contains('scope: ShortcutScope.universal'),
+        code.contains('ShortcutSurface.appRoot'),
         isTrue,
-        reason: '最外层兜底必须按 universal 解析 globalBack',
+        reason: '最外层兜底必须按 app 根分派计划（含 universal）解析 globalBack',
+      );
+      expect(
+        ShortcutSurface.appRoot.resolvedScopes,
+        contains(ShortcutScope.universal),
       );
       // 唯一允许残留的硬编码 Escape 判定：注册表缺席（测试宿主）时的降级，以及
       // 「Esc 落在弹层上让给框架」那一条既有语义。

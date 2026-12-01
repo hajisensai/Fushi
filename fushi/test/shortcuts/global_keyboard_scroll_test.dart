@@ -143,7 +143,7 @@ void main() {
       }
     });
 
-    test('六件套的键在 home+global co-active 组内互不撞键、也不撞 globalBack', () {
+    test('六件套的键在首页界面内互不撞键、也不撞 globalBack', () {
       final FushiShortcutRegistry registry = desktopRegistry();
       for (final LogicalKeyboardKey key in <LogicalKeyboardKey>[
         LogicalKeyboardKey.pageDown,
@@ -154,19 +154,23 @@ void main() {
         LogicalKeyboardKey.end,
       ]) {
         expect(
-          registry.resolve(
-            ShortcutSurface.home,
-            KeyboardShortcutInput(key, modifiers: const <ModifierKey>{}),
-          ),
-          isNull,
-          reason: 'home scope 不得占用 ${key.keyLabel}',
+          registry
+              .resolve(
+                ShortcutSurface.home,
+                KeyboardShortcutInput(key, modifiers: const <ModifierKey>{}),
+              )
+              ?.scope,
+          ShortcutScope.global,
+          reason: 'home scope 不得占用 ${key.keyLabel}：首页上它落到整页滚动',
         );
         expect(
-          registry.resolve(
-            ShortcutSurface.appRoot,
-            KeyboardShortcutInput(key, modifiers: const <ModifierKey>{}),
-          ),
-          isNull,
+          registry
+              .resolve(
+                ShortcutSurface.appRoot,
+                KeyboardShortcutInput(key, modifiers: const <ModifierKey>{}),
+              )
+              ?.scope,
+          isNot(ShortcutScope.universal),
           reason: 'universal scope 不得占用 ${key.keyLabel}',
         );
         expect(

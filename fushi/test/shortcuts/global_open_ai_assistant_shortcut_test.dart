@@ -98,7 +98,7 @@ void main() {
       }
     });
 
-    test('注册表冲突检测（同 co-active 组）也查不出冲突', () {
+    test('注册表冲突检测（同界面）也查不出冲突', () {
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
         ..loadDefaults(TargetPlatform.windows);
       expect(
@@ -119,8 +119,8 @@ void main() {
             modifiers: <ModifierKey>{ModifierKey.ctrl},
           ),
         ),
-        isNull,
-        reason: 'home 页先解析 home scope，Ctrl+J 不能被首页动作截走',
+        ShortcutAction.globalOpenAiAssistant,
+        reason: '首页界面先解析 home 层，Ctrl+J 不能被首页动作截走',
       );
     });
   });

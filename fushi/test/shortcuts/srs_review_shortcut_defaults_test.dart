@@ -85,18 +85,18 @@ void main() {
         ),
         ShortcutAction.srsReviewPrimary,
       );
-      // Esc / Alt+← 不归本页：冒泡给 universal 的「返回上一级」。
-      expect(kb(r, LogicalKeyboardKey.escape), isNull);
+      // Esc / Alt+← / 手柄 B 不归本页：复习界面的 universal 层解析成「返回上一级」。
+      expect(kb(r, LogicalKeyboardKey.escape), ShortcutAction.globalBack);
       expect(
         kb(r, LogicalKeyboardKey.arrowLeft, <ModifierKey>{ModifierKey.alt}),
-        isNull,
+        ShortcutAction.globalBack,
       );
       expect(
         r.resolve(
           ShortcutSurface.srsReview,
           GamepadShortcutInput(GamepadButton.b),
         ),
-        isNull,
+        ShortcutAction.globalBack,
       );
       // 改造前带 Shift / Alt 的裸键一律放行，现在精确匹配同样不中。
       expect(

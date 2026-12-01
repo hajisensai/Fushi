@@ -142,13 +142,15 @@ void main() {
   testWidgets('Escape is captured, not treated as a dialog dismiss', (
     WidgetTester tester,
   ) async {
-    // homeFocusSearch lives in a scope where Escape is unbound by default, so
-    // it is recorded rather than rejected as a conflict — this isolates the
-    // "Escape must not leak to the dismiss intent" behaviour.
+    // popupNextEntry lives on the dictionary popup surface, which never
+    // bubbles to the app root, so Escape is free there and gets recorded rather
+    // than rejected as a conflict — this isolates the "Escape must not leak to
+    // the dismiss intent" behaviour. (On every page surface Escape reaches
+    // globalBack, so binding it there is a conflict.)
     await pumpDialog(
       tester,
       buildRegistry(),
-      action: ShortcutAction.homeFocusSearch,
+      action: ShortcutAction.popupNextEntry,
     );
     await startCapture(tester);
 

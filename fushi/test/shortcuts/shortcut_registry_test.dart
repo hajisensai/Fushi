@@ -412,14 +412,14 @@ void main() {
         // readerToggleChrome → Esc toggled the bottom bar instead of leaving the
         // book. readerToggleChrome moved to KeyM.
         // v8 统一：Esc 不再属于 reader 组的任何动作，而是全 app 唯一的
-        // 「返回上一级」globalBack（universal scope），由页面在自身 scope
-        // 未命中后兜底解析。故 reader scope 里它必须解析不到。
+        // 「返回上一级」globalBack（universal scope），阅读器分派计划在页面层
+        // 未命中后由 universal 层解析到它。
         expect(
           registry.resolve(
             ShortcutSurface.reader,
             KeyboardShortcutInput(LogicalKeyboardKey.escape, modifiers: {}),
           ),
-          isNull,
+          ShortcutAction.globalBack,
         );
         expect(
           registry.resolve(

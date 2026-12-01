@@ -60,7 +60,7 @@ void main() {
           ShortcutSurface.manga,
           GamepadShortcutInput(GamepadButton.b),
         ),
-        isNull,
+        ShortcutAction.globalBack,
       );
       expect(
         registry.resolve(
@@ -183,11 +183,8 @@ void main() {
         TargetPlatform.windows,
       );
       expect(
-        registry.resolve(
-          ShortcutSurface.manga,
-          GamepadShortcutInput(GamepadButton.rb),
-        ),
-        isNull,
+        registry.bindingsFor(ShortcutAction.mangaPageForward).gamepadBindings,
+        isNot(contains(const GamepadBinding(GamepadButton.rb))),
         reason: '改过键盘的 mangaPageForward 不得被迁移覆写',
       );
       // 没动过的兄弟动作照常补发。
