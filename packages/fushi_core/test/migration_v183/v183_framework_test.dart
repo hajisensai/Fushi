@@ -274,7 +274,7 @@ void main() {
       "INSERT INTO preferences (key, value, updated_at) "
       "VALUES ('zz_retired_family_1', 's:x', 0)",
     );
-    raw.dispose();
+    raw.close();
 
     final PrefKeyRegistry registry = PrefKeyRegistry(<PrefKeyDef>[
       PrefKeyFamily.retired(prefix: 'zz_retired_family_', movedTo: 'nowhere'),
