@@ -1475,6 +1475,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     final ReaderProgressSession session = ReaderProgressStore(db).openSession(
       bookUid,
       opened: opened,
+      anchorOf: (ReaderPosition row) => _charAnchorOf(row.charOffset),
       onExternalLanding: _onExternalLanding,
     );
     _progressSession = session;
@@ -1522,6 +1523,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   }
 
   /// 量化后的精确偏移 [exact] 对应的精确锚（落库与外部落地的裁决用同一个完整位置）。
+  /// 库里的行也经它换到阅读器坐标（会话的 anchorOf）：别的写者只给了分数的行（无锚）
+  /// 恢复走分数，之后量出的精确偏移与这一行是同一个位置，所以无锚 = unmeasured。
   ///
   /// BUG-162: >=0 写精确锚（char_offset 列）。null（WebView 当帧算不出精确偏移）
   /// → unmeasured：进度仓在同 section 且位置没动时保留既有精确锚、否则失效。

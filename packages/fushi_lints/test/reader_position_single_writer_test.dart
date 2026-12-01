@@ -123,6 +123,53 @@ Future<void> f(FushiDatabase db) async {
         t.lintAt(src, 'commit', occurrence: 2),
       ]);
     },
+    // 复审变异（BUG-5655 第 3 轮）：批量写口 commitAll 曾因规则按名字 'commit' 认写口而
+    // 不算 commitKind，任何文件都能不登记就向进度仓提交。现在按 `@progressWriter` 认：
+    // 直接调用、tear-off、级联一样报；只读的 countLandings 不报。
+    'commitAll_call_tearOff_cascade_reported':
+        (ReaderPositionWriterTest t) async {
+          const String src = '''
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+Future<void> f(FushiDatabase db) async {
+  final ReaderProgressStore store = ReaderProgressStore(db);
+  await store.countLandings(const <ReaderProgressWrite>[]);
+  await ReaderProgressStore(db).commitAll(const <ReaderProgressWrite>[]);
+  final Future<int> Function(List<ReaderProgressWrite>) all = store.commitAll;
+  store..commitAll(const <ReaderProgressWrite>[]);
+  all.hashCode;
+}
+''';
+          final String path = t.writePackageFile(_otherPage, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'commitAll', occurrence: 0),
+            t.lintAt(src, 'commitAll', occurrence: 1),
+            t.lintAt(src, 'commitAll', occurrence: 2),
+          ]);
+        },
+    'commitAll_overrideInSubclass_reported':
+        (ReaderPositionWriterTest t) async {
+          const String src = '''
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+class BatchStore extends ReaderProgressStore {
+  BatchStore(super.db);
+
+  @override
+  Future<int> commitAll(List<ReaderProgressWrite> writes) async => 0;
+}
+
+Future<void> f(FushiDatabase db) async {
+  await BatchStore(db).commitAll(const <ReaderProgressWrite>[]);
+}
+''';
+          final String path = t.writePackageFile(_otherPage, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, 'commitAll', occurrence: 1),
+          ]);
+        },
     'driftTable_reported': (ReaderPositionWriterTest t) async {
       const String src = '''
 import 'package:fushi_core/fushi_core.dart';
@@ -354,6 +401,14 @@ class PageState {
         .where((Allowance a) => a.path == path && a.kind == kind)
         .fold<int>(0, (int s, Allowance a) => s + a.count);
     expect(allowed('fushi/$_navigation', ReaderPositionWriters.commitKind), 1);
+    expect(
+      allowed(
+        'fushi/lib/src/sync/backup_merge_engine.dart',
+        ReaderPositionWriters.commitKind,
+      ),
+      1,
+      reason: '备份合并经进度仓 commitAll 整批提交，登记在账',
+    );
     expect(allowed('fushi/$_shell', ReaderPositionWriters.ownerKind), 1);
     for (final String kind in <String>[
       ReaderPositionWriters.writeKind,
@@ -366,7 +421,7 @@ class PageState {
         reason: kind,
       );
     }
-    // 手写 SQL 改这张表只有备份导出清空副本一处；备份合并经进度仓提交，不在账上。
+    // 手写 SQL 改这张表只有备份导出清空副本一处；备份合并经进度仓提交（commitKind）。
     expect(
       <String>[
         for (final Allowance a in ReaderPositionWriters.exemptions)
@@ -465,7 +520,14 @@ class ReaderProgressWrite {
   const ReaderProgressWrite();
 }
 
+final class ProgressWriter {
+  const ProgressWriter._();
+}
+
+const ProgressWriter progressWriter = ProgressWriter._();
+
 class ReaderProgressSession {
+  @progressWriter
   Future<void> commit({required int sectionIndex}) async {}
 }
 
@@ -474,9 +536,13 @@ class ReaderProgressStore {
   final FushiDatabase db;
   Future<ReaderPosition?> findByBookUid(String bookUid) async => null;
   ReaderProgressSession openSession(String bookUid) => ReaderProgressSession();
+  @progressWriter
   Future<void> commit(ReaderProgressWrite write) => db.upsertReaderPosition(
     const ReaderPositionsCompanion.insert(bookUid: 'b'),
   );
+  @progressWriter
+  Future<int> commitAll(List<ReaderProgressWrite> writes) async => 0;
+  Future<int> countLandings(List<ReaderProgressWrite> writes) async => 0;
 }
 ''');
     newPackage('fushi_engine')

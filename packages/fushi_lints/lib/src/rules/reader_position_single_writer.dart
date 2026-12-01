@@ -32,8 +32,9 @@ import 'sql_text.dart';
 ///   里，会改 `reader_positions` 的表引用（`INSERT` / `REPLACE INTO`、`UPDATE`、
 ///   `DELETE FROM`、DDL），每处各算一个。识别口径与 `fushi_preferences_via_prefs_core` 的
 ///   sql 类共用一份（`sql_text.dart`）；只读的 `SELECT … FROM reader_positions` 不算。
-/// - [ReaderPositionWriters.commitKind]：引用解析到 fushi_audio 进度仓的
-///   `ReaderProgressStore.commit` / `ReaderProgressSession.commit`（及子类继承的同一成员）。
+/// - [ReaderPositionWriters.commitKind]：引用解析到 fushi_audio 进度仓上打了
+///   `@progressWriter` 的写口（`ReaderProgressStore.commit` / `commitAll`、
+///   `ReaderProgressSession.commit`，及子类覆写的同名成员）；按注解认，不按方法名。
 /// - [ReaderPositionWriters.ownerKind]（只在页面层）：新建 `ReadingPositionMachine` /
 ///   `ReadingPositionDriver`（只认这两个类本身，fushi_engine / fushi app 里的定义）。
 /// - [ReaderPositionWriters.mirrorKind]（只在页面层）：非 final 的字段 / 顶层变量，声明
@@ -106,10 +107,8 @@ class ReaderPositionSingleWriter extends RatchetedRule {
   }
 }
 
-const Set<String> _storeTypes = <String>{
-  'ReaderProgressStore',
-  'ReaderProgressSession',
-};
+/// 进度仓写口的标记注解类（fushi_audio，`@progressWriter`）。
+const String _writerMarker = 'ProgressWriter';
 const String _databaseWrite = 'upsertReaderPosition';
 const Set<String> _tableTypes = <String>{
   r'$ReaderPositionsTable',
@@ -290,17 +289,33 @@ bool _isDatabaseWrite(Element? element) =>
     element.name == _databaseWrite &&
     _inPackage(element, 'fushi_core');
 
-/// [element] 解析到进度仓的提交（`ReaderProgressStore.commit` /
-/// `ReaderProgressSession.commit`，含子类继承的同一成员）。
+/// [element] 解析到进度仓的写口：fushi_audio 里打了 `@progressWriter`（`ProgressWriter`
+/// 标记）的成员，或子类里覆写它的同名成员。不按方法名认——进度仓新加的批量写口
+/// （`commitAll`）也打同一个标记，不登记就向进度仓提交写不出来。
 bool _isStoreCommit(Element? element) {
-  if (element is! ExecutableElement || element.name != 'commit') return false;
-  final Element? owner = element.enclosingElement;
-  if (owner is! InterfaceElement) return false;
-  bool isStore(InterfaceType t) =>
-      _storeTypes.contains(t.element.name) &&
-      _inPackage(t.element, 'fushi_audio');
-  return isStore(owner.thisType) || owner.thisType.allSupertypes.any(isStore);
+  if (element is! ExecutableElement) return false;
+  final ExecutableElement base = element.baseElement;
+  final String? name = base.name;
+  final Element? owner = base.enclosingElement;
+  if (name == null || owner is! InterfaceElement) return false;
+  for (final InterfaceType t in <InterfaceType>[
+    owner.thisType,
+    ...owner.thisType.allSupertypes,
+  ]) {
+    final MethodElement? declared = t.element.getMethod(name);
+    if (declared != null && _isProgressWriter(declared)) return true;
+  }
+  return false;
 }
+
+/// [member] 带 fushi_audio 的 `ProgressWriter` 标记注解。
+bool _isProgressWriter(Element member) =>
+    member.metadata.annotations.any((ElementAnnotation a) {
+      final DartType? type = a.computeConstantValue()?.type;
+      return type is InterfaceType &&
+          type.element.name == _writerMarker &&
+          _inPackage(type.element, 'fushi_audio');
+    });
 
 bool _isTableType(DartType? type) {
   if (type is! InterfaceType) return false;

@@ -6911,6 +6911,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final ReaderProgressSession session = ReaderProgressStore(db).openSession(
       bookUid,
       opened: opened,
+      anchorOf: (ReaderPosition row) => _progressAnchor(
+        MangaFushiPage.charOffsetToWebtoonFraction(row.charOffset),
+      ),
       onExternalLanding: _onExternalLanding,
     );
     _progressSession = session;
@@ -6943,7 +6946,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   }
 
   /// 这一页上的精确锚：webtoon / 连续模式是页内滚动千分比（同一张长图里滚动只体现在
-  /// 这里，分数坐标恒 0），翻页模式恒 0。落库与外部落地的裁决用同一个完整位置。
+  /// 这里，分数坐标恒 0），翻页模式恒 0。落库与外部落地的裁决用同一个完整位置；库里的
+  /// 行经会话的 anchorOf 按同一个函数换到这里（无锚行 = 页首 = 千分比 0），与恢复时
+  /// 跳到的位置一致。
   ReaderCharAnchor _progressAnchor(double fraction) => ReaderCharAnchor.exact(
     _mode.isContinuous
         ? MangaFushiPage.webtoonFractionToCharOffset(fraction)

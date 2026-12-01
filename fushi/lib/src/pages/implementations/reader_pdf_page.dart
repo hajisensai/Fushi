@@ -301,6 +301,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       _progressSession = store.openSession(
         bookUid,
         opened: saved,
+        anchorOf: (ReaderPosition _) => _pageAnchor,
         onExternalLanding: _onExternalLanding,
       );
     }
@@ -394,7 +395,8 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     }
   }
 
-  /// PDF 无章内字符偏移：精确锚恒 0（落库与外部落地的裁决用同一个完整位置）。
+  /// PDF 无章内字符偏移：精确锚恒 0。库里任何一行（别的写者写的无锚行也一样）在 PDF
+  /// 的坐标里都是这个锚（会话的 anchorOf），落库与外部落地的裁决用同一个完整位置。
   static const ReaderCharAnchor _pageAnchor = ReaderCharAnchor.exact(0);
 
   Future<void> _persistPosition(int pageIndex) async {

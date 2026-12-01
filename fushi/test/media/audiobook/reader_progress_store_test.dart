@@ -411,11 +411,17 @@ void main() {
   });
 
   group('reader session', () {
+    /// 小说阅读器的坐标：有精确锚给 exact，无锚行恢复走分数（unmeasured）。
+    ReaderCharAnchor novelAnchor(ReaderPosition row) => row.charOffset == null
+        ? ReaderCharAnchor.unmeasured
+        : ReaderCharAnchor.exact(row.charOffset!);
+
     test('unmoved flush never overwrites a newer external landing', () async {
       final ReaderPosition opened = await seed('s', 3, 1000);
       final ReaderProgressSession session = repo.openSession(
         's',
         opened: opened,
+        anchorOf: novelAnchor,
       );
       // 会话开着时互联落地了另一台设备的位置。
       await repo.commit(adopted('s', 8, 2000, const DecidedAgainst(1000)));
@@ -442,6 +448,7 @@ void main() {
       final ReaderProgressSession session = repo.openSession(
         's',
         opened: opened,
+        anchorOf: novelAnchor,
       );
       await repo.commit(adopted('s', 8, 2000, const DecidedAgainst(1000)));
       final ReaderProgressOutcome moved = await session.commit(
@@ -463,6 +470,7 @@ void main() {
       final ReaderProgressSession session = repo.openSession(
         's',
         opened: opened,
+        anchorOf: novelAnchor,
         onExternalLanding: seen.add,
       );
       await session.commit(
@@ -489,6 +497,7 @@ void main() {
         updatedAt: 1000,
         sectionIndex: 3,
         normCharOffset: 0,
+        anchor: ReaderCharAnchor.none,
       );
       ReaderSessionVerdict at(int section) => reconcileSessionLanding(
         base: base,
@@ -496,6 +505,7 @@ void main() {
         sectionIndex: section,
         normCharOffset: 0,
         charAnchor: ReaderCharAnchor.none,
+        anchorOf: novelAnchor,
       );
       expect(at(3), ReaderSessionVerdict.keepCurrent);
       expect(at(5), ReaderSessionVerdict.keepSession);
@@ -511,6 +521,7 @@ void main() {
         final ReaderProgressSession session = repo.openSession(
           's',
           opened: opened,
+          anchorOf: novelAnchor,
         );
         await repo.commit(adopted('s', 8, 2000, const DecidedAgainst(1000)));
         final ReaderProgressOutcome aligned = await session.commit(
@@ -539,6 +550,7 @@ void main() {
       final ReaderProgressSession session = repo.openSession(
         's',
         opened: opened,
+        anchorOf: novelAnchor,
       );
       await repo.commit(adopted('s', 8, 2000, const DecidedAgainst(1000)));
       bool ran = false;
@@ -567,6 +579,7 @@ void main() {
         final ReaderProgressSession session = repo.openSession(
           'w',
           opened: opened,
+          anchorOf: novelAnchor,
         );
         final ReaderPosition landed = ReaderPosition()
           ..bookUid = 'w'
@@ -606,6 +619,160 @@ void main() {
         await session.close();
       },
     );
+  });
+
+  // BUG-5655 复审（第 3 轮）：云同步 / Kavita / 重置 / 外部导入写无锚行（char_offset
+  // 为空），阅读器报告的却是它自己的锚（PDF 恒 exact(0)、漫画页内千分比、小说量出的
+  // 精确偏移）。不换到阅读器坐标就拿库里的列比，开在无锚行上、一页没翻的会话会被判成
+  // 「动过」：不跟外部落地，关书 flush 还把它盖回去。会话经 anchorOf 统一坐标后，四种
+  // 阅读器在这种行上没动过都判 keepCurrent。
+  group('reader-domain anchors on an unanchored base row', () {
+    int webtoonOffset(int? stored) =>
+        stored == null || stored <= 0 ? 0 : stored.clamp(0, 1000);
+
+    final List<_AnchorCase> cases = <_AnchorCase>[
+      (
+        name: 'pdf',
+        anchorOf: (ReaderPosition _) => const ReaderCharAnchor.exact(0),
+        norm: 0,
+        unmoved: const ReaderCharAnchor.exact(0),
+      ),
+      (
+        name: 'manga paged',
+        anchorOf: (ReaderPosition _) => const ReaderCharAnchor.exact(0),
+        norm: 0,
+        unmoved: const ReaderCharAnchor.exact(0),
+      ),
+      (
+        name: 'manga webtoon',
+        anchorOf: (ReaderPosition row) =>
+            ReaderCharAnchor.exact(webtoonOffset(row.charOffset)),
+        norm: 0,
+        unmoved: const ReaderCharAnchor.exact(0),
+      ),
+      (
+        name: 'novel',
+        anchorOf: (ReaderPosition row) => row.charOffset == null
+            ? ReaderCharAnchor.unmeasured
+            : ReaderCharAnchor.exact(row.charOffset!),
+        norm: 500,
+        unmoved: const ReaderCharAnchor.exact(1234),
+      ),
+    ];
+
+    /// 别的写者（Kavita / 云同步）只给了分数：char_offset 落库为空。
+    Future<ReaderPosition> openUnanchored(String uid, int norm) async {
+      await repo.commit(
+        AdoptedProgressWrite(
+          bookUid: uid,
+          sectionIndex: 3,
+          normCharOffset: norm,
+          charAnchor: ReaderCharAnchor.none,
+          sourceStamp: 1000,
+          guard: const SourceNewer(),
+        ),
+      );
+      final ReaderPosition opened = (await repo.findByBookUid(uid))!;
+      expect(opened.charOffset, isNull);
+      return opened;
+    }
+
+    Future<void> land(String uid) => repo.commit(
+      AdoptedProgressWrite(
+        bookUid: uid,
+        sectionIndex: 8,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.none,
+        sourceStamp: 2000,
+        guard: const DecidedAgainst(1000),
+      ),
+    );
+
+    for (final _AnchorCase c in cases) {
+      test('${c.name}: unmoved session follows an external landing', () async {
+        final ReaderProgressSession session = repo.openSession(
+          c.name,
+          opened: await openUnanchored(c.name, c.norm),
+          anchorOf: c.anchorOf,
+        );
+        await land(c.name);
+        final ReaderPosition landed = (await repo.findByBookUid(c.name))!;
+        expect(
+          session.reconcile(
+            landed,
+            sectionIndex: 3,
+            normCharOffset: c.norm,
+            charAnchor: c.unmoved,
+          ),
+          ReaderSessionVerdict.keepCurrent,
+        );
+        await session.close();
+      });
+
+      test('${c.name}: unmoved flush keeps the external landing', () async {
+        final ReaderProgressSession session = repo.openSession(
+          c.name,
+          opened: await openUnanchored(c.name, c.norm),
+          anchorOf: c.anchorOf,
+        );
+        await land(c.name);
+        final ReaderProgressOutcome flush = await session.commit(
+          sectionIndex: 3,
+          normCharOffset: c.norm,
+          charAnchor: c.unmoved,
+        );
+        expect(flush, isA<ReaderProgressKept>());
+        final ReaderPosition pos = (await repo.findByBookUid(c.name))!;
+        expect(pos.sectionIndex, 8);
+        expect(pos.updatedAt, 2000);
+        await session.close();
+      });
+
+      test('${c.name}: with no other writer the session lands', () async {
+        final ReaderProgressSession session = repo.openSession(
+          c.name,
+          opened: await openUnanchored(c.name, c.norm),
+          anchorOf: c.anchorOf,
+        );
+        final ReaderProgressOutcome written = await session.commit(
+          sectionIndex: 4,
+          normCharOffset: c.norm,
+          charAnchor: c.unmoved,
+        );
+        expect(written.written, isTrue);
+        await session.close();
+      });
+    }
+
+    test('manga webtoon: scrolling within the opened page is moved', () async {
+      final _AnchorCase webtoon = cases.firstWhere(
+        (_AnchorCase c) => c.name == 'manga webtoon',
+      );
+      final ReaderProgressSession session = repo.openSession(
+        'wt',
+        opened: await openUnanchored('wt', 0),
+        anchorOf: webtoon.anchorOf,
+      );
+      await land('wt');
+      final ReaderProgressOutcome scrolled = await session.commit(
+        sectionIndex: 3,
+        normCharOffset: 0,
+        charAnchor: const ReaderCharAnchor.exact(300),
+      );
+      expect(scrolled.written, isTrue);
+      expect((await repo.findByBookUid('wt'))!.charOffset, 300);
+      await session.close();
+    });
+
+    test('anchors compare within one domain', () {
+      const ReaderCharAnchor e0 = ReaderCharAnchor.exact(0);
+      expect(e0.sameAs(const ReaderCharAnchor.exact(0)), isTrue);
+      expect(e0.sameAs(const ReaderCharAnchor.exact(1)), isFalse);
+      expect(e0.sameAs(ReaderCharAnchor.none), isFalse);
+      expect(ReaderCharAnchor.none.sameAs(ReaderCharAnchor.none), isTrue);
+      expect(ReaderCharAnchor.unmeasured.sameAs(e0), isTrue);
+      expect(e0.sameAs(ReaderCharAnchor.unmeasured), isTrue);
+    });
   });
 
   // BUG-5655 复审：外来时间戳的未来截断收进进度仓（BUG-3367 / BUG-5612 同一口径）。
@@ -716,3 +883,11 @@ void main() {
     });
   });
 }
+
+/// 一种阅读器的坐标：库里一行怎么换成它的锚、开书分数、没动过时它报告的锚。
+typedef _AnchorCase = ({
+  String name,
+  ReaderAnchorOf anchorOf,
+  int norm,
+  ReaderCharAnchor unmoved,
+});

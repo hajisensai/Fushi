@@ -37,8 +37,8 @@ abstract final class ReaderPositionWriters {
   /// final 字段 / 顶层变量——位置的镜像。只在 [pagePrefixes] 下判。
   static const String mirrorKind = 'positionMirrorField';
 
-  /// 向进度仓提交一次写入（`ReaderProgressStore.commit` /
-  /// `ReaderProgressSession.commit`）。
+  /// 向进度仓提交写入：引用进度仓上打了 `@progressWriter` 的写口
+  /// （`ReaderProgressStore.commit` / `commitAll`、`ReaderProgressSession.commit`）。
   static const String commitKind = 'progressCommit';
 
   /// 位置机的唯一持有者：驱动器自己新建它。
@@ -128,6 +128,12 @@ abstract final class ReaderPositionWriters {
       commitKind,
       1,
       '外部阅读器（Hoshi）备份导入（来源更新才落）',
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_engine.dart',
+      commitKind,
+      1,
+      '备份合并导入：src 库的阅读位置整批经进度仓 commitAll（来源更新 / 只补缺才落）',
     ),
     Allowance(
       'fushi/lib/src/sync/backup_service.dart',

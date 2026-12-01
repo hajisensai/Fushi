@@ -160,6 +160,25 @@ class BackupMergeEngine {
       : '(SELECT book_key FROM book_tombstones '
             'UNION ALL SELECT book_key FROM $_excludedBookKeysTable)';
 
+  /// src 行的 bookKey 表达式 [keyExpr] 不在阻挡集合（删除墓碑 + [_excludedBookKeys]）里的
+  /// 条件，排除集合以参数绑定、不依赖临时表：只读的预览（[preview]）在合并事务之外跑，
+  /// 它与合并里读 src 的查询共用这一份，预览计数与实际落地按同一个阻挡集合
+  /// （与 [_blockedBookKeysSubquery] 同一集合）。
+  ({String sql, List<Variable<Object>> variables}) _notBlockedBookKey(
+    String keyExpr,
+  ) {
+    final List<String> excluded = _excludedBookKeys.toList(growable: false);
+    return (
+      sql:
+          '$keyExpr NOT IN (SELECT book_key FROM book_tombstones)'
+          '${excluded.isEmpty ? '' : ' AND $keyExpr NOT IN '
+                    '(${List<String>.filled(excluded.length, '?').join(', ')})'}',
+      variables: <Variable<Object>>[
+        for (final String key in excluded) Variable<String>(key),
+      ],
+    );
+  }
+
   Future<void> _createExcludedBookKeysTable() async {
     if (_excludedBookKeys.isEmpty) return;
     await _db.customStatement('DROP TABLE IF EXISTS $_excludedBookKeysTable');
@@ -776,14 +795,15 @@ class BackupMergeEngine {
     String keyColumn, {
     bool skipBookTombstones = false,
   }) async {
-    final String tombstoneGuard = skipBookTombstones
-        ? 'AND s.$keyColumn NOT IN (SELECT book_key FROM book_tombstones) '
-        : '';
+    final ({String sql, List<Variable<Object>> variables})? guard =
+        skipBookTombstones ? _notBlockedBookKey('s.$keyColumn') : null;
     final row = await _db
         .customSelect(
           'SELECT COUNT(*) AS c FROM $_srcAlias.$table AS s '
           'WHERE NOT EXISTS (SELECT 1 FROM $table AS t '
-          'WHERE t.$keyColumn = s.$keyColumn) $tombstoneGuard',
+          'WHERE t.$keyColumn = s.$keyColumn)'
+          '${guard == null ? '' : ' AND ${guard.sql}'}',
+          variables: guard?.variables ?? const <Variable<Object>>[],
         )
         .getSingle();
     return row.data['c'] as int;
@@ -826,28 +846,27 @@ class BackupMergeEngine {
   /// Counts reader positions the merge would touch: the progress store's own
   /// verdict on [_srcReaderPositionWrites] against the live rows (dry run, no
   /// writes) — the same rule [_mergeReaderPositions] commits with.
-  Future<int> _countReaderPositionChanges() async => ReaderProgressStore(
-    _db,
-  ).countLandings(await _srcReaderPositionWrites(inMerge: false));
+  Future<int> _countReaderPositionChanges() async =>
+      ReaderProgressStore(_db).countLandings(await _srcReaderPositionWrites());
 
   /// src 库的阅读位置，逐行换成交给进度仓的外来写入（BUG-5655：裁决只在进度仓）。
   ///
-  /// v82 起 book_uid 经 [_srcBookUidRekey] 双侧换键（两库随机 uid 不可直比）；墓碑书
-  /// （合并中还有 [_excludedBookKeys]，见 [_blockedBookKeysSubquery]）的位置一律不落
-  /// （TODO-1195 part B）。来源时刻是 src 行的 `updated_at`（原值交出，毒戳的比较与截断
-  /// 在进度仓）；「只补缺」合并（[_fillMissingOnly]）只落本库没有的书。
-  Future<List<AdoptedProgressWrite>> _srcReaderPositionWrites({
-    required bool inMerge,
-  }) async {
-    final String blocked = inMerge
-        ? _blockedBookKeysSubquery
-        : '(SELECT book_key FROM book_tombstones)';
+  /// v82 起 book_uid 经 [_srcBookUidRekey] 双侧换键（两库随机 uid 不可直比）；删除墓碑
+  /// 与用户在导入对话框里排除的书（[_excludedBookKeys]）的位置一律不落（TODO-1195
+  /// part B）。预览（[_countReaderPositionChanges]）与合并（[_mergeReaderPositions]）
+  /// 走这同一份查询：排除集合以参数传入、不依赖只在合并事务里存在的临时表，预览计数与
+  /// 实际落地按同一个阻挡集合。来源时刻是 src 行的 `updated_at`（原值交出，毒戳的比较
+  /// 与截断在进度仓）；「只补缺」合并（[_fillMissingOnly]）只落本库没有的书。
+  Future<List<AdoptedProgressWrite>> _srcReaderPositionWrites() async {
+    final ({String sql, List<Variable<Object>> variables}) guard =
+        _notBlockedBookKey(_srcBookKeyForTombstone);
     final List<QueryRow> rows = await _db
         .customSelect(
           'SELECT $_srcBookUidRekey AS book_uid, s.section_index, '
           's.norm_char_offset, s.char_offset, s.updated_at '
           'FROM $_srcAlias.reader_positions AS s '
-          'WHERE $_srcBookKeyForTombstone NOT IN $blocked',
+          'WHERE ${guard.sql}',
+          variables: guard.variables,
         )
         .get();
     return <AdoptedProgressWrite>[
@@ -1384,9 +1403,7 @@ class BackupMergeEngine {
   /// decides (source strictly newer, poisoned stamps count as 0, landed stamp
   /// capped) and broadcasts each landing; no LWW of its own here.
   Future<void> _mergeReaderPositions() async {
-    await ReaderProgressStore(
-      _db,
-    ).commitAll(await _srcReaderPositionWrites(inMerge: true));
+    await ReaderProgressStore(_db).commitAll(await _srcReaderPositionWrites());
   }
 
   /// ReadingStatistics MAX-union per {title, dateKey} bucket. Grouping is by
