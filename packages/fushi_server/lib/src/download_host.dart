@@ -34,10 +34,13 @@ import 'package:fushi_engine/media/torrent/torrent_backend_selection.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
+import 'package:fushi_engine/foundation/host_slot.dart';
+import 'package:fushi_engine/media/video/disc/disc_library_import.dart'
+    show DiscCollectionReadyHook;
+import 'package:fushi_engine/media/video/download/download_runtime.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
-import 'package:fushi_engine/media/video/download/video_download_subscription_auto_disable.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_prefs.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
@@ -46,6 +49,7 @@ import 'package:fushi_engine/media/video/download/video_subtitle_registry_source
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
+import 'package:fushi_engine/updates/update_feed_port.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 import 'package:fushi_engine/sync/subscriptions/pipeline_subscription_host.dart';
@@ -135,9 +139,12 @@ class ServerDownloadHost implements HostDownloadHost {
   /// 管线；在飞的那一轮用到结束，不会被拔掉 client。测试缝：注入不联网的假来源。
   final VideoSubtitleRegistrySource _subtitleSource;
 
-  VideoDownloadPipelineService? _pipeline;
+  /// 在跑的下载运行时（管线 + 订阅，引擎 [DownloadRuntime] 组装）；后端没起来时 null。
+  DownloadRuntime? _runtime;
+  VideoDownloadPipelineService? get _pipeline => _runtime?.pipeline;
+  VideoDownloadSubscriptionService? get _subscriptionService =>
+      _runtime?.subscriptions;
   VideoResourceRegistry? _registry;
-  VideoDownloadSubscriptionService? _subscriptionService;
   PipelineSubscriptionHost? _subscriptions;
 
   /// 内容订阅面（`/api/subscriptions`）。下载后端没起来时也挂着——能力位如实报
@@ -439,50 +446,79 @@ class ServerDownloadHost implements HostDownloadHost {
 
   void _startPipeline(VideoResourceRegistry registry) {
     _registry = registry;
-    final VideoDownloadPipelineService pipeline = VideoDownloadPipelineService(
-      database: db,
-      resourceRegistry: registry,
-      // 字幕来源不跟管线起停：每轮字幕阶段现借（见 [_subtitleSource]）。一家都没配
-      // 时借不到——管线按「本机没配字幕」处理（best-effort 直接入库，required 的
-      // 任务如实报 needsAttention），而不是拿空 registry 白搜一轮。
-      subtitleRegistrySource: _subtitleSource,
-      // 全局字幕语言（配置 `subtitle_language` + 偏好 `default_content_language`）：
-      // 每轮字幕阶段开头现读，WebUI / 互联改了下一个任务即生效，在飞的那一轮不变。
-      subtitleLanguages: () => VideoDownloadSubtitleLanguages(
-        preferred: serverPreferredSubtitleLanguages(_subtitleLanguage()),
-        defaultContentLanguage: serverDefaultContentLanguage(prefs),
-      ),
-      // 按作品的字幕语言：读每系列记忆（app 写、经互联同步过来的同一个偏好键）。
-      subtitleLanguageResolver: serverDownloadSubtitleLanguageResolver(prefs),
-      // 按内嵌字幕轨对时间轴（开关每次现读，默认开）。
-      subtitleAligner: serverSubtitleAligner(prefs),
-      backendResolver: _resolveBackend,
-      scrapeCoordinator: scrape.coordinator,
-      manualTorrentDirectory: paths.area(
-        kServerHostAreas[HostSubsystemArea.manualTorrents],
-      ),
-      workerId: 'fushi-server-${identity.deviceId}',
-      pollInterval: pollInterval,
-      // 非视频域：整包按域入库（书 / 漫画 / 有声书），见 discovery_import_host.dart。
-      discoveryImporter: serverDiscoveryImporter(db),
-      // 目标来源失效的任务重试时改绑到服务端自己的下载来源（BUG-2755）。
-      defaultTargetSourceId: () async => _sourceId,
-    )..start();
-    _pipeline = pipeline;
-    // 内容订阅：host 自己抢租约、搜、投管线（与 app 同一个服务类）。
-    final VideoDownloadSubscriptionService subscriptions =
-        VideoDownloadSubscriptionService(
-          database: db,
-          resourceRegistry: registry,
-          enqueue: pipeline.enqueue,
-          workerId: 'fushi-server-sub-${identity.deviceId}',
-          // 与 app 读同一个设置：追更订阅久无新集自动停用。
-          autoDisableAfterDays: () =>
-              readVideoDownloadSubscriptionAutoDisableDays(prefs),
-        );
-    subscriptions.start();
-    _subscriptionService = subscriptions;
+    _runtime = DownloadRuntime.start(downloadRuntimeAssembly(registry));
     _subscriptions = null; // 让 getter 按新的 service 重建
+  }
+
+  /// 交给引擎下载运行时的装配（与 app 同一个 [DownloadRuntimeAssembly]）。服务端没有的
+  /// 能力逐项写明原因，`docs/agent/server-parity-gaps.md` 的下载运行时钩子表由它生成。
+  DownloadRuntimeAssembly downloadRuntimeAssembly(
+    VideoResourceRegistry registry,
+  ) => DownloadRuntimeAssembly(
+    database: db,
+    prefs: prefs,
+    resourceRegistry: registry,
+    pipelineWorkerId: 'fushi-server-${identity.deviceId}',
+    subscriptionWorkerId: 'fushi-server-sub-${identity.deviceId}',
+    pollInterval: pollInterval,
+    backendResolver: _resolveBackend,
+    scrapeCoordinator: scrape.coordinator,
+    // 字幕来源不跟管线起停：每轮字幕阶段现借（见 [_subtitleSource]）。一家都没配
+    // 时借不到——管线按「本机没配字幕」处理（best-effort 直接入库，required 的
+    // 任务如实报 needsAttention），而不是拿空 registry 白搜一轮。
+    subtitleSource: _subtitleSource,
+    // 全局字幕语言（配置 `subtitle_language` + 偏好 `default_content_language`）：
+    // 每轮字幕阶段开头现读，WebUI / 互联改了下一个任务即生效，在飞的那一轮不变。
+    subtitleLanguages: () => VideoDownloadSubtitleLanguages(
+      preferred: serverPreferredSubtitleLanguages(_subtitleLanguage()),
+      defaultContentLanguage: serverDefaultContentLanguage(prefs),
+    ),
+    // 按作品的字幕语言：读每系列记忆（app 写、经互联同步过来的同一个偏好键）。
+    subtitleLanguageResolver: serverDownloadSubtitleLanguageResolver(prefs),
+    // 按内嵌字幕轨对时间轴（开关每次现读，默认开）。
+    subtitleAligner: serverSubtitleAligner(prefs),
+    // 非视频域：整包按域入库（书 / 漫画 / 有声书），见 discovery_import_host.dart。
+    discoveryImporter: serverDiscoveryImporter(db),
+    manualTorrentDirectory: paths.area(
+      kServerHostAreas[HostSubsystemArea.manualTorrents],
+    ),
+    // 目标来源失效的任务重试时改绑到服务端自己的下载来源（BUG-2755）。
+    defaultTargetSourceId: () async => _sourceId,
+    embeddedCheckpoint: HostProvided<DownloadEmbeddedCheckpoint>(
+      _checkpointEmbedded,
+    ),
+    downloadOnlyCompleted: const HostNotYetWired<DownloadOnlyCompletedHandler>(
+      '有声书「只下载」完成后的转录后入库队列：服务端没有转录队列'
+      '（server-parity-gaps.md「Download runtime」）',
+    ),
+    updateFeed: const HostNotApplicable<UpdateFeedPublisher>(
+      '更新提醒是 app 的通知 / 首页卡片；服务端没有界面可投递',
+    ),
+    discArtwork: const HostNotYetWired<DiscCollectionReadyHook>(
+      '原盘盘面图写入走 app 的 MediaCoverService（server-parity-gaps.md「Download runtime」）；'
+      '合集照常入库，回落刮削图',
+    ),
+    releaseAudio: const HostNotYetWired<DownloadReleaseAudioHandOff>(
+      '服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」）',
+    ),
+    releaseCompanionsRelocated:
+        const HostNotYetWired<DownloadReleaseCompanionsRelocated>(
+          '服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」）',
+        ),
+  );
+
+  /// 内置引擎接到新任务后：保留集合按库刷新、强制落一次 resume——进程在下一次周期保存
+  /// 之前被杀，刚投递的任务也能续传（与 app 同一件事）。引擎没起时什么也不做。
+  Future<void> _checkpointEmbedded(VideoDownloadJobRow job) async {
+    if (job.backendKind != QbConnectionConfig.backendEmbedded) return;
+    final EmbeddedTorrentHostClient? host = _embedded.current;
+    if (host == null) return;
+    try {
+      await host.updateRetention(await _refreshTorrentRetention());
+      await host.saveResumeSnapshot(force: true);
+    } on Object catch (e, st) {
+      engineLog.log('ServerDownloadHost.checkpointEmbedded', e, st);
+    }
   }
 
   Future<void> _reloadOps = Future<void>.value();
@@ -508,10 +544,8 @@ class ServerDownloadHost implements HostDownloadHost {
 
   Future<void> _reloadResourceIndexers() async {
     final VideoResourceRegistry? oldRegistry = _registry;
-    final VideoDownloadPipelineService? oldPipeline = _pipeline;
-    final VideoDownloadSubscriptionService? oldSubscriptions =
-        _subscriptionService;
-    if (oldPipeline == null) {
+    final DownloadRuntime? old = _runtime;
+    if (old == null) {
       // 后端没起来：没有管线在用 registry，只换订阅面（能力位 providers 跟着新配置）。
       _registry = null;
       _subscriptions = null;
@@ -520,14 +554,12 @@ class ServerDownloadHost implements HostDownloadHost {
     }
     // 换档期间 _registry 仍指向旧的：这段时间来的订阅请求拿旧 registry + 无 service
     // （能力位 supported=false，建订阅 409），不会顺手再造一个没人关的 registry。
-    _subscriptionService = null;
+    _runtime = null;
     _subscriptions = null;
-    if (oldSubscriptions != null) await oldSubscriptions.dispose();
-    _pipeline = null;
-    await oldPipeline.dispose(drainTimeout: const Duration(seconds: 5));
+    await old.dispose(drainTimeout: const Duration(seconds: 5));
     _startPipeline(_buildRegistry());
     unawaited(
-      oldPipeline.stop().whenComplete(() {
+      old.pipeline.stop().whenComplete(() {
         oldRegistry?.close();
       }),
     );
@@ -668,16 +700,10 @@ class ServerDownloadHost implements HostDownloadHost {
     await _reloadOps;
     _maintenanceTimer?.cancel();
     _maintenanceTimer = null;
-    final VideoDownloadSubscriptionService? subscriptions =
-        _subscriptionService;
-    _subscriptionService = null;
+    final DownloadRuntime? runtime = _runtime;
+    _runtime = null;
     _subscriptions = null;
-    if (subscriptions != null) await subscriptions.dispose();
-    final VideoDownloadPipelineService? pipeline = _pipeline;
-    _pipeline = null;
-    if (pipeline != null) {
-      await pipeline.dispose(drainTimeout: const Duration(seconds: 5));
-    }
+    await runtime?.dispose(drainTimeout: const Duration(seconds: 5));
     _registry?.close();
     _registry = null;
     _backend?.close();

@@ -352,7 +352,6 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
-import 'package:fushi_engine/media/video/download/video_download_subscription_auto_disable.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi/src/media/torrent/anime_download_importer.dart';
@@ -394,9 +393,17 @@ import 'package:fushi_engine/media/video/download/download_confirmed_identity.da
     show DownloadConfirmedIdentityResolver;
 import 'package:fushi/src/media/downloads/video_download_pipeline_runtime.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/download_runtime.dart';
+import 'package:fushi_engine/foundation/host_slot.dart' show HostProvided;
+import 'package:fushi_engine/updates/update_feed_port.dart'
+    show UpdateFeedPublisher;
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
+import 'package:fushi_engine/media/video/download/video_subtitle_registry_source.dart'
+    show FixedVideoSubtitleRegistrySource;
+import 'package:fushi_engine/media/video/disc/disc_library_import.dart'
+    show DiscCollectionReadyHook;
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
@@ -10400,88 +10407,99 @@ class AppModel
     undo.add(scrape.close);
     final VideoDownloadBackendCache backend = VideoDownloadBackendCache();
     undo.add(backend.close);
-    final VideoDownloadPipelineService pipeline = VideoDownloadPipelineService(
-      database: db,
-      resourceRegistry: resources,
-      subtitleRegistry: subtitles,
-      subtitleAligner: alignDownloadedSubtitle,
-      preferredSubtitleLanguages: <String>[
-        if (preferredLanguage.isNotEmpty) preferredLanguage,
-      ],
-      defaultContentLanguage: prefs.defaultContentLanguage,
-      // 按作品的字幕语言：读字幕工作台 / AI 下载写的每系列记忆，键与导入落库的
-      // 合集名同源；没记过就走上面的全局默认语言链。
-      subtitleLanguageResolver: _resolveVideoDownloadSubtitleLanguage,
-      // 现读偏好：设置里一改，还没拿到文件表的任务就按新值跳过特典。
-      skipDownloadExtras: () => prefs.videoDownloadSkipExtras,
-      backendResolver: (VideoDownloadJobRow job) =>
-          _resolveVideoDownloadBackend(job, prefs, backend),
-      scrapeCoordinator: scrape,
-      onBackendTaskAdded: (VideoDownloadJobRow job) =>
-          session.runResourceCallback<void>(
+    final List<String> preferredSubtitleLanguages = <String>[
+      if (preferredLanguage.isNotEmpty) preferredLanguage,
+    ];
+    final VideoDownloadSubtitleLanguages subtitleLanguages =
+        VideoDownloadSubtitleLanguages(
+          preferred: preferredSubtitleLanguages,
+          defaultContentLanguage: prefs.defaultContentLanguage,
+        );
+    // 管线 + 订阅由引擎的下载运行时组装（与无头服务端同一个 [DownloadRuntime]）；这里
+    // 只交依赖。app 的字幕来源与全局字幕语言是这一代固定的一份（改设置整套重建）。
+    final DownloadRuntime downloads = DownloadRuntime.start(
+      DownloadRuntimeAssembly(
+        database: db,
+        prefs: prefs,
+        resourceRegistry: resources,
+        pipelineWorkerId: 'video-${generateVideoDownloadInstallationId()}',
+        subscriptionWorkerId:
+            'video-sub-${generateVideoDownloadInstallationId()}',
+        pollInterval: const Duration(seconds: 5),
+        backendResolver: (VideoDownloadJobRow job) =>
+            _resolveVideoDownloadBackend(job, prefs, backend),
+        scrapeCoordinator: scrape,
+        subtitleSource: FixedVideoSubtitleRegistrySource(subtitles),
+        subtitleLanguages: () => subtitleLanguages,
+        // 按作品的字幕语言：读字幕工作台 / AI 下载写的每系列记忆，键与导入落库的
+        // 合集名同源；没记过就走上面的全局默认语言链。
+        subtitleLanguageResolver: _resolveVideoDownloadSubtitleLanguage,
+        subtitleAligner: alignDownloadedSubtitle,
+        // 手动添加任务（下载页「添加任务」）：非视频内容整包交发现导入执行器
+        // 按域入库；.torrent 元数据落 app 目录随任务持久化。
+        discoveryImporter: (DiscoveryMediaKind kind, List<String> paths) =>
+            discoveryImportExecutor.importPaths(kind, paths),
+        manualTorrentDirectory: Directory(
+          kAppHostAreas[HostSubsystemArea.manualTorrents].pathUnder(
+            appDirectory.path,
+          ),
+        ),
+        // 目标来源被删的任务重试时改绑到默认下载来源（BUG-2755）。
+        defaultTargetSourceId: _defaultVideoDownloadSourceId,
+        embeddedCheckpoint: HostProvided<DownloadEmbeddedCheckpoint>(
+          (VideoDownloadJobRow job) => session.runResourceCallback<void>(
             (SessionCallback callback) =>
                 _checkpointEmbeddedVideoDownload(job, callback),
           ),
-      // 手动添加任务（下载页「添加任务」）：非视频内容整包交发现导入执行器
-      // 按域入库；.torrent 元数据落 app 目录随任务持久化。
-      discoveryImporter: (DiscoveryMediaKind kind, List<String> paths) =>
-          discoveryImportExecutor.importPaths(kind, paths),
-      // 「只下载」有声书（CoreAudio/TMW 合集单卷）下完：同样交执行器分类——
-      // 只有音频 → 转录后入库队列（开关关 / 本机无 ASR 时什么也不做，任务
-      // 面板的「配对」入口照旧）。
-      onDownloadOnlyCompleted: _onDownloadOnlyCompleted,
-      manualTorrentDirectory: Directory(
-        kAppHostAreas[HostSubsystemArea.manualTorrents].pathUnder(
-          appDirectory.path,
         ),
+        // 「只下载」有声书（CoreAudio/TMW 合集单卷）下完：同样交执行器分类——
+        // 只有音频 → 转录后入库队列（开关关 / 本机无 ASR 时什么也不做，任务
+        // 面板的「配对」入口照旧）。
+        downloadOnlyCompleted: HostProvided<DownloadOnlyCompletedHandler>(
+          _onDownloadOnlyCompleted,
+        ),
+        updateFeed: HostProvided<UpdateFeedPublisher>(updateFeedService),
+        // 下载的原盘入库后补盘面图，与扫描导入同一份（BUG-4245）。
+        discArtwork: HostProvided<DiscCollectionReadyHook>(
+          (int collectionId, String discRootPath) =>
+              applyBlurayDiscCollectionArtwork(db, collectionId, discRootPath),
+        ),
+        // 发布里随附的 CD / OST 交给音乐库（下载入库不走来源扫描，否则视频来源没开
+        // 自动扫描时这些音频永远进不了音乐库）。
+        releaseAudio: HostProvided<DownloadReleaseAudioHandOff>(
+          (MediaSourceRow source, List<String> audio) =>
+              adoptDownloadedReleaseAudio(
+                db: db,
+                intake: MusicAudioIntake(db),
+                source: source,
+                audioPaths: audio,
+              ),
+        ),
+        // 补搬走的外挂件里，早先被误收成「歌」的整片外挂音轨：重扫所在音乐来源对账掉。
+        releaseCompanionsRelocated:
+            HostProvided<DownloadReleaseCompanionsRelocated>(
+              (List<String> movedFrom) => rescanMusicSourcesOfMovedFiles(
+                db: db,
+                movedFromPaths: movedFrom,
+                rescan: (MediaSourceRow source) => SourceLibraryScanner(
+                  db,
+                  transcribeAudiobook: null,
+                ).scan(source),
+              ),
+            ),
       ),
-      updateFeed: updateFeedService,
-      // 目标来源被删的任务重试时改绑到默认下载来源（BUG-2755）。
-      defaultTargetSourceId: _defaultVideoDownloadSourceId,
-      // 下载的原盘入库后补盘面图，与扫描导入同一份（BUG-4245）。
-      onDiscCollectionImported: (int collectionId, String discRootPath) =>
-          applyBlurayDiscCollectionArtwork(db, collectionId, discRootPath),
-      // 发布里随附的 CD / OST 交给音乐库（下载入库不走来源扫描，否则视频来源没开
-      // 自动扫描时这些音频永远进不了音乐库）。
-      onReleaseAudioImported: (MediaSourceRow source, List<String> audio) =>
-          adoptDownloadedReleaseAudio(
-            db: db,
-            intake: MusicAudioIntake(db),
-            source: source,
-            audioPaths: audio,
-          ),
-      // 补搬走的外挂件里，早先被误收成「歌」的整片外挂音轨：重扫所在音乐来源对账掉。
-      onReleaseCompanionsRelocated: (List<String> movedFrom) =>
-          rescanMusicSourcesOfMovedFiles(
-            db: db,
-            movedFromPaths: movedFrom,
-            rescan: (MediaSourceRow source) => SourceLibraryScanner(
-              db,
-              transcribeAudiobook: null,
-            ).scan(source),
-          ),
-    )..start();
-    undo.add(() => unawaited(pipeline.dispose()));
+    );
+    undo.add(() => unawaited(downloads.dispose()));
     final VideoDownloadJobsKeepAliveBinding keepAlive =
         VideoDownloadJobsKeepAliveBinding(db.watchVideoDownloadJobs());
     undo.add(() => unawaited(keepAlive.dispose()));
-    final VideoDownloadSubscriptionService subscriptions =
-        VideoDownloadSubscriptionService(
-          database: db,
-          resourceRegistry: resources,
-          enqueue: pipeline.enqueue,
-          autoDisableAfterDays: () =>
-              readVideoDownloadSubscriptionAutoDisableDays(prefs),
-        )..start();
-    undo.add(() => unawaited(subscriptions.dispose()));
     // 下载那一刻没搜到字幕的分集，过几小时再找（连载番字幕常晚一两天上传）。
     // 起管线时立刻看一轮：移动端很少连续前台 30 分钟，只靠周期首轮基本触发不到。
     final Timer subtitleRetryTimer = startDownloadSubtitleRetryLoop(
       () => unawaited(_retryDownloadSubtitles(db, backfill)),
     );
     return VideoDownloadPipelineRuntime(
-      pipeline: pipeline,
-      subscriptions: subscriptions,
+      downloads: downloads,
       keepAlive: keepAlive,
       subtitleBackfill: backfill,
       providers: providers,

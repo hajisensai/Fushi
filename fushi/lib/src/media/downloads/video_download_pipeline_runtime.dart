@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fushi/src/media/downloads/download_keep_alive_bindings.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/video/download/download_runtime.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
@@ -62,8 +63,7 @@ final class VideoDownloadBackendCache {
 /// 再建一个新的。
 final class VideoDownloadPipelineRuntime {
   VideoDownloadPipelineRuntime({
-    required this.pipeline,
-    required this.subscriptions,
+    required this.downloads,
     required this.keepAlive,
     required this.subtitleBackfill,
     required this.providers,
@@ -74,8 +74,10 @@ final class VideoDownloadPipelineRuntime {
   }) : _subtitleRetryTimer = subtitleRetryTimer,
        _drainTimeout = drainTimeout;
 
-  final VideoDownloadPipelineService pipeline;
-  final VideoDownloadSubscriptionService subscriptions;
+  /// 管线 + 订阅（引擎 [DownloadRuntime] 组装，与无头服务端同一份）。
+  final DownloadRuntime downloads;
+  VideoDownloadPipelineService get pipeline => downloads.pipeline;
+  VideoDownloadSubscriptionService get subscriptions => downloads.subscriptions;
 
   /// BUG-2714：内置引擎有活动任务时挂下载保活。
   final VideoDownloadJobsKeepAliveBinding keepAlive;
@@ -98,8 +100,7 @@ final class VideoDownloadPipelineRuntime {
   Future<void> dispose() async {
     _subtitleRetryTimer.cancel();
     await keepAlive.dispose();
-    await subscriptions.dispose();
-    await pipeline.dispose(drainTimeout: _drainTimeout());
+    await downloads.dispose(drainTimeout: _drainTimeout());
     providers.close();
     scrape.close();
     backend.close();

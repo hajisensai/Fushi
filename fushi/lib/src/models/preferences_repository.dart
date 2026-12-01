@@ -3994,8 +3994,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 下载进受管视频来源时跳过特典（PV / CM / NCOP / NCED / 菜单…）。默认关：
   /// 整颗种子全下（旧行为）。下载管线每轮现读，改了对还没拿到文件表的任务生效。
-  bool get videoDownloadSkipExtras =>
-      getPref(kVideoDownloadSkipExtrasPref, defaultValue: false) as bool;
+  bool get videoDownloadSkipExtras => readVideoDownloadSkipExtras(this);
 
   Future<void> setVideoDownloadSkipExtras(bool enabled) async {
     await setPref(kVideoDownloadSkipExtrasPref, enabled);
