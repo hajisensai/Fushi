@@ -14,6 +14,12 @@
 /// 第 1 步之后崩溃：源还在、账本没写，下次启动整步重做。第 2 步之后崩溃：账本已写但收尾
 /// 没做——执行器对**每个已完成的步骤**每次启动都再调一次 [FileHostStep.finish]（它必须
 /// 幂等：没有可提交的暂存件、源已不在就什么都不做），所以收尾不会永远停在半截。
+///
+/// 失败隔离（M2b 起）：各步骤动的是互不相干的文件，一步失败（读旧文件 IO 出错等）不拖住
+/// 其它步骤——[HostStepRunner.run] 把它记进 [HostStepReport.failed] 接着跑下一步，交宿主
+/// 上报。失败的步骤账本没写，它的消费端（如 LNReader 面）据此显示类型化的「状态读取失败」，
+/// 并经 [HostStepRunner.runStep] 在原地重跑**同一个**步骤实例——启动表与消费端的重试走
+/// 同一个执行器、同一份崩溃纪律，不另开导入通道；同一步骤的并发调用合并成一次。
 library;
 
 import 'dart:convert';
@@ -93,6 +99,30 @@ abstract base class FileHostStep extends HostStep {
   Future<void> finish();
 }
 
+/// 单个步骤这次怎么结束的。
+enum HostStepOutcome {
+  /// 本次做完（账本行由本次认领）。
+  applied,
+
+  /// 之前已做完（或别的进程刚做完），本次只补跑了收尾。
+  alreadyDone,
+}
+
+/// 一个失败的步骤（账本没写，下次 [HostStepRunner.run] / [HostStepRunner.runStep] 从头再跑）。
+final class HostStepFailure {
+  /// 见字段。
+  const HostStepFailure(this.step, this.error, this.stackTrace);
+
+  /// 哪个步骤。
+  final V183HostStepId step;
+
+  /// 抛出的错误（原样）。
+  final Object error;
+
+  /// 错误的栈。
+  final StackTrace stackTrace;
+}
+
 /// 一次执行的结果。
 final class HostStepReport {
   /// 见字段。
@@ -100,6 +130,7 @@ final class HostStepReport {
     required this.applied,
     required this.alreadyDone,
     required this.pending,
+    required this.failed,
   });
 
   /// 本次做完的步骤。
@@ -110,6 +141,9 @@ final class HostStepReport {
 
   /// 还没实现、被跳过的步骤。
   final List<V183HostStepId> pending;
+
+  /// 本次失败的步骤（其余步骤照常跑完）。宿主负责上报。
+  final List<HostStepFailure> failed;
 }
 
 /// 宿主文件步骤执行器（见库文档）。
@@ -151,55 +185,97 @@ final class HostStepRunner {
   /// 仅测试：故障注入。
   final MigrationFaultInjector? faults;
 
+  /// 正在跑的步骤：同一步骤的并发调用（启动表 + 消费端重试）合并成一次。
+  final Map<V183HostStepId, Future<HostStepOutcome>> _inFlight =
+      <V183HostStepId, Future<HostStepOutcome>>{};
+
   /// 还没实现的步骤（`<id> (<负责 PR>)`）；收口时必须为空。
   List<String> get pendingSteps => <String>[
     for (final HostStep step in steps)
       if (step is PendingHostStep) '${step.id.id} (${step.owner})',
   ];
 
-  /// 按序执行全部步骤（见库文档的崩溃纪律）。
+  /// 按序执行全部步骤（见库文档的崩溃纪律与失败隔离）。不抛：失败的步骤在
+  /// [HostStepReport.failed] 里。
   Future<HostStepReport> run() async {
     final List<V183HostStepId> applied = <V183HostStepId>[];
     final List<V183HostStepId> alreadyDone = <V183HostStepId>[];
     final List<V183HostStepId> pending = <V183HostStepId>[];
+    final List<HostStepFailure> failed = <HostStepFailure>[];
     for (final HostStep step in steps) {
       switch (step) {
         case PendingHostStep():
           pending.add(step.id);
         case FileHostStep():
-          if (await MigrationSegmentLedger.isRecorded(db, step.id.id)) {
-            await step.finish();
-            alreadyDone.add(step.id);
-            continue;
-          }
-          await step.prepare();
-          faults?.reached(MigrationFaultPoint.hostStepAfterPrepare, step.id.id);
-          bool claimed = false;
-          await db.transaction(() async {
-            claimed = await MigrationSegmentLedger.claim(
-              db,
-              step.id.id,
-              MigrationSegmentKind.host,
-            );
-            if (!claimed) return;
-            final Map<String, Object?> detail = await step.apply(db);
-            if (detail.isNotEmpty) {
-              await MigrationSegmentLedger.writeDetail(
-                db,
-                step.id.id,
-                jsonEncode(detail),
-              );
+          try {
+            switch (await _runShared(step)) {
+              case HostStepOutcome.applied:
+                applied.add(step.id);
+              case HostStepOutcome.alreadyDone:
+                alreadyDone.add(step.id);
             }
-          });
-          faults?.reached(MigrationFaultPoint.hostStepAfterCommit, step.id.id);
-          await step.finish();
-          (claimed ? applied : alreadyDone).add(step.id);
+          } on Object catch (error, stack) {
+            failed.add(HostStepFailure(step.id, error, stack));
+          }
       }
     }
     return HostStepReport(
       applied: applied,
       alreadyDone: alreadyDone,
       pending: pending,
+      failed: failed,
     );
+  }
+
+  /// 只跑 [id] 这一步（消费端在步骤失败后的重试入口），失败**原样抛**。与 [run] 用
+  /// 同一个步骤实例与同一份崩溃纪律；已完成时只补跑收尾。[id] 不属于本宿主抛
+  /// [ArgumentError]，还没实现抛 [StateError]。
+  Future<HostStepOutcome> runStep(V183HostStepId id) {
+    for (final HostStep step in steps) {
+      if (step.id != id) continue;
+      return switch (step) {
+        PendingHostStep() => Future<HostStepOutcome>.error(
+          StateError('host step ${id.id} is not implemented (${step.owner})'),
+        ),
+        FileHostStep() => _runShared(step),
+      };
+    }
+    return Future<HostStepOutcome>.error(
+      ArgumentError.value(id.id, 'id', 'not a ${side.name} host step'),
+    );
+  }
+
+  Future<HostStepOutcome> _runShared(FileHostStep step) =>
+      _inFlight[step.id] ??= _runOne(
+        step,
+      ).whenComplete(() => _inFlight.remove(step.id));
+
+  Future<HostStepOutcome> _runOne(FileHostStep step) async {
+    if (await MigrationSegmentLedger.isRecorded(db, step.id.id)) {
+      await step.finish();
+      return HostStepOutcome.alreadyDone;
+    }
+    await step.prepare();
+    faults?.reached(MigrationFaultPoint.hostStepAfterPrepare, step.id.id);
+    bool claimed = false;
+    await db.transaction(() async {
+      claimed = await MigrationSegmentLedger.claim(
+        db,
+        step.id.id,
+        MigrationSegmentKind.host,
+      );
+      if (!claimed) return;
+      final Map<String, Object?> detail = await step.apply(db);
+      if (detail.isNotEmpty) {
+        await MigrationSegmentLedger.writeDetail(
+          db,
+          step.id.id,
+          jsonEncode(detail),
+        );
+      }
+    });
+    faults?.reached(MigrationFaultPoint.hostStepAfterCommit, step.id.id);
+    await step.finish();
+    return claimed ? HostStepOutcome.applied : HostStepOutcome.alreadyDone;
   }
 }
