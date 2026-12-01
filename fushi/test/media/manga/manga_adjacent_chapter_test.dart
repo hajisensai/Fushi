@@ -261,10 +261,28 @@ void main() {
     );
 
     test('chapter edge resolves its target through the skip rules', () {
-      final String edge = methodBody(
+      // 入口 `_onReachedChapterEdge` 只是导航边界包装（guardMangaChapterNavigation，
+      // BUG-5729），真实现在它一跳可达的 `_onReachedChapterEdgeUnguarded` 里：
+      // 先钉住入口确实委托给它，再在实现体里断言换章目标走跳章规则。
+      final String? entry = topLevelFunctionBody(
         source,
-        'Future<void> _onReachedChapterEdge(int delta) async {',
+        '_onReachedChapterEdge',
       );
+      expect(entry, isNotNull, reason: '找不到 _onReachedChapterEdge 的声明');
+      expect(
+        containsIdentifierCall(entry!, 'guardMangaChapterNavigation'),
+        isTrue,
+      );
+      expect(
+        containsIdentifierCall(entry, '_onReachedChapterEdgeUnguarded'),
+        isTrue,
+        reason: '章边界入口必须委托给 _onReachedChapterEdgeUnguarded',
+      );
+      final String? edge = topLevelFunctionBody(
+        source,
+        '_onReachedChapterEdgeUnguarded',
+      );
+      expect(edge, isNotNull, reason: '找不到 _onReachedChapterEdgeUnguarded');
       expect(edge, contains('_adjacentChapterIndex(forward: forward)'));
       expect(edge, isNot(contains('_shelfChapterIndex +')));
       final String adjacent = methodBody(
