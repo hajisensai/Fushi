@@ -36,10 +36,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4901 条。点号进各自文件。
+> 共 4903 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5668](bugs/BUG-5668-manga-ocr-system-rerun-keeps-stale-cache.md) | ✅ | ✅ | 系统 OCR「重新识别」不清旧逐页缓存，中途取消后重开书旧页被当成本轮成果恢复 |
+| [BUG-5667](bugs/BUG-5667-app-onnx-plugin-backend-not-ffi.md) | 🚧 | 🚧 | app 的 ONNX 推理仍走带补丁栈的 MethodChannel 插件，与服务端的 dart:ffi 后端两套并存 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
 | [BUG-5648](bugs/BUG-5648-sched-compat-layer-cleanup.md) | 🚧 | 🚧 | 调度器过渡兼容层（旧 heavy.dart 文件锁）待清理 |

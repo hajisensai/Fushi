@@ -6,7 +6,6 @@
 /// 在进程内跑；生产由 `manga_ocr_service_impl.dart` 包在后台 isolate 里调用。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -17,11 +16,13 @@ import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/media/system_junk_entries.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_pipeline.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart'
     show mangaOcrFocusIndex;
+import 'package:fushi_engine/ocr/manga_ocr_volume_runner.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
-import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 
 /// OCR 产物目录名（在被扫描目录内，枚举时必须排除自己）。
 const String kMangaOcrOutDirName = 'manga_ocr_out';
@@ -66,7 +67,7 @@ const String kMangaOcrPagesCacheDirName = '_pages';
 // 复用（BUG-1173）。
 const String kMangaOcrPipelineRevision = 'v8-ink-ruby-stretch-orientation';
 const String kLocalMangaOcrEngineSignature =
-    'local-onnx-$kMangaOcrPipelineRevision';
+    '$kLocalOnnxSignaturePrefix$kMangaOcrPipelineRevision';
 
 /// 整块识别（manga-ocr）文本与当前版本逐字相同、只缺行几何的旧版本：同一模型指纹
 /// 下，这些版本的逐页缓存经 `LineLayoutOcrRecognizer.layoutRecognized` 升级，不必
@@ -89,17 +90,19 @@ List<String> relayoutableMangaOcrEngineSignatures(String engineSignature) {
   if (suffix.isNotEmpty && !suffix.startsWith('-')) return const <String>[];
   return <String>[
     for (final String revision in kMangaOcrRelayoutRevisions)
-      'local-onnx-$revision$suffix',
+      '$kLocalOnnxSignaturePrefix$revision$suffix',
   ];
 }
 
 /// manga.json 的 OCR 元数据是否是「只缺行几何」的本地旧版结果——只看元数据，
 /// 所以只是**候选**；能不能由当前本地模型原地升级见 [isMangaOcrRelayoutPending]。
 bool isMangaOcrRelayoutCandidate(MangaOcrMetadata? ocr) {
-  if (ocr == null || ocr.engine != 'local_onnx') return false;
+  if (ocr == null || ocr.engine != MangaOcrEngineId.localOnnx.wireName) {
+    return false;
+  }
   final String signature = ocr.engineSignature;
   for (final String revision in kMangaOcrRelayoutRevisions) {
-    final String prefix = 'local-onnx-$revision';
+    final String prefix = '$kLocalOnnxSignaturePrefix$revision';
     if (signature == prefix || signature.startsWith('$prefix-')) return true;
   }
   return false;
@@ -251,87 +254,6 @@ List<MangaOcrPageFile> enumerateMangaPages(Directory root) {
   return pages;
 }
 
-/// 页缓存文件名：相对 url 的 `/` 折叠成 `__`（一层子目录不会撞名，除非原名里
-/// 本来就带 `__`——那种病态输入两页同名时后写覆盖，属可接受权衡）。
-String ocrPageCacheFileName(String relativeUrl) =>
-    '${relativeUrl.replaceAll('/', '__')}.json';
-
-/// [OcrPageCache] 的文件实现：`<cacheDir>/<页名>.json`，一页一文件。
-/// 键按**页名**而非页号——目录内容变化（增删页）后页号漂移，页名缓存仍能命中。
-class MangaOcrFilePageCache implements OcrPageCache {
-  MangaOcrFilePageCache({
-    required this.cacheDir,
-    required this.pageNames,
-    required this.pageFiles,
-  }) : assert(pageNames.length == pageFiles.length);
-
-  final Directory cacheDir;
-
-  /// 与当前枚举顺序对齐的相对 url 列表（pageIndex → 页名）。
-  final List<String> pageNames;
-  final List<File> pageFiles;
-
-  File _fileFor(int pageIndex) =>
-      File(p.join(cacheDir.path, ocrPageCacheFileName(pageNames[pageIndex])));
-
-  @override
-  Future<OcrPageResult?> read(String bookId, int pageIndex) async {
-    if (pageIndex < 0 || pageIndex >= pageNames.length) {
-      return null;
-    }
-    try {
-      // 不在锁外先 existsSync：那一下探测会让同一刻写这页的替换失败（BUG-5651）。
-      final String? source = await readAtomicallyWrittenTextFileIfExists(
-        _fileFor(pageIndex),
-      );
-      if (source == null) {
-        return null;
-      }
-      final Map<String, dynamic> json =
-          jsonDecode(source) as Map<String, dynamic>;
-      final FileStat stat = await pageFiles[pageIndex].stat();
-      if (json['source_path'] != pageNames[pageIndex] ||
-          json['source_size'] != stat.size ||
-          json['source_modified_ms'] != stat.modified.millisecondsSinceEpoch) {
-        return null;
-      }
-      final Object? rawResult = json['result'];
-      if (rawResult is! Map<String, dynamic>) {
-        return null;
-      }
-      // 缓存里的 pageIndex 是写入时的页号；目录变化后以当前页号为准。
-      final OcrPageResult parsed = OcrPageResult.fromJson(rawResult);
-      return OcrPageResult(
-        pageIndex: pageIndex,
-        imageWidth: parsed.imageWidth,
-        imageHeight: parsed.imageHeight,
-        blocks: parsed.blocks,
-      );
-    } catch (_) {
-      // 损坏缓存当 miss（该页重跑覆盖写）。
-      return null;
-    }
-  }
-
-  @override
-  Future<void> write(String bookId, OcrPageResult result) async {
-    if (result.pageIndex < 0 || result.pageIndex >= pageNames.length) {
-      return;
-    }
-    await cacheDir.create(recursive: true);
-    final FileStat stat = await pageFiles[result.pageIndex].stat();
-    await writeTextFileAtomically(
-      _fileFor(result.pageIndex),
-      jsonEncode(<String, Object?>{
-        'source_path': pageNames[result.pageIndex],
-        'source_size': stat.size,
-        'source_modified_ms': stat.modified.millisecondsSinceEpoch,
-        'result': result.toJson(),
-      }),
-    );
-  }
-}
-
 /// 估算 mokuro `font_size`（像素）：`sqrt(框面积 / 字符数)`——把框视为
 /// 字符网格的经典估计，横竖排通用。无字符或零面积返回 0（覆盖层渲染端已有
 /// 非零兜底，ERRATA M1）。
@@ -456,7 +378,8 @@ Future<img.Image> decodeMangaPageFile(File file) async {
 
 /// 跑整卷目录任务，返回产出的 `manga.json` 绝对路径。
 ///
-/// - 逐页断点缓存落 `<imageDirPath>/manga_ocr_out/_pages/<页名>.json`
+/// - 整卷编排（页表、逐页缓存、产物与署名）走 [MangaOcrVolume]；逐页断点缓存落
+///   `<imageDirPath>/manga_ocr_out/_pages/<签名>/<页名>.json`
 ///   （[MangaOcrFilePageCache]），重跑只补缺页。
 /// - [cancelToken] 置位后在页/块边界抛 [OcrCancelledException]；已完成页
 ///   缓存保留。
@@ -505,49 +428,35 @@ Future<String> runMangaOcrFolderJob({
     throw StateError('no images found in $imageDirPath');
   }
 
-  final Directory outDir = Directory(p.join(imageDirPath, kMangaOcrOutDirName));
-  final Directory cacheDir = Directory(
-    p.join(outDir.path, kMangaOcrPagesCacheDirName, engineSignature),
+  final MangaOcrVolume volume = MangaOcrVolume.open(
+    engine: MangaOcrEngineId.localOnnx,
+    imageDirPath: imageDirPath,
+    engineSignature: engineSignature,
+    pages: pages,
   );
-  await cacheDir.create(recursive: true);
-
-  final List<String> pageNames = <String>[
-    for (final MangaOcrPageFile page in pages) page.relativeUrl,
-  ];
-  final List<File> pageFiles = <File>[
-    for (final MangaOcrPageFile page in pages) page.file,
-  ];
-  final MangaOcrFilePageCache cache = MangaOcrFilePageCache(
-    cacheDir: cacheDir,
-    pageNames: pageNames,
-    pageFiles: pageFiles,
-  );
+  final MangaOcrPageCacheStore<Object> store = volume.store;
+  if (store is! MangaOcrFilePageCache) {
+    throw StateError('local OCR cache must store raw page results');
+  }
+  await store.prepare();
   // 同一模型、只缺行几何的旧版缓存（BUG-2813）：缺页时只补几何，不重新识别。
   final List<OcrPageCache> legacyCaches = <OcrPageCache>[
-    for (final String legacy in relayoutableMangaOcrEngineSignatures(
-      engineSignature,
-    ))
-      if (Directory(
-        p.join(outDir.path, kMangaOcrPagesCacheDirName, legacy),
-      ).existsSync())
+    for (final String legacy in volume.relatedSignatures)
+      if (mangaOcrPageCacheDirectory(imageDirPath, legacy).existsSync())
         MangaOcrFilePageCache(
-          cacheDir: Directory(
-            p.join(outDir.path, kMangaOcrPagesCacheDirName, legacy),
-          ),
-          pageNames: pageNames,
-          pageFiles: pageFiles,
+          cacheDir: mangaOcrPageCacheDirectory(imageDirPath, legacy),
+          pages: pages,
         ),
   ];
   final MangaOcrPipeline pipeline = MangaOcrPipeline(
     detector: detector,
     recognizer: recognizer,
-    cache: cache,
+    cache: store,
     sweeper: sweeper,
   );
   final Future<img.Image> Function(File file) decode =
       decodePage ?? decodeMangaPageFile;
   final List<OcrPageResult> results = await pipeline.processBook(
-    bookId: 'manga_ocr',
     pageCount: pages.length,
     loadPage: (int pageIndex) => decode(pages[pageIndex].file),
     startPage: startPage,
@@ -560,22 +469,9 @@ Future<String> runMangaOcrFolderJob({
   );
 
   // Reader requests own page caches, never the complete volume output.
-  if (requested != null) return cacheDir.path;
+  if (requested != null) return store.directory.path;
 
-  final MokuroPayload generated = buildMangaPayloadFromResults(pages, results);
-  final MokuroPayload payload = MokuroPayload(
-    images: generated.images,
-    ocr: MangaOcrMetadata(
-      engine: 'local_onnx',
-      engineSignature: engineSignature,
-      schemaVersion: 1,
-      completedAt: DateTime.now().toUtc(),
-    ),
-  );
-  final File output = File(p.join(outDir.path, kMangaOcrOutputFileName));
-  await writeTextFileAtomically(
-    output,
-    jsonEncode(mangaPayloadToJson(payload)),
-  );
-  return output.path;
+  return volume.writeResult(<MokuroImage>[
+    for (int i = 0; i < pages.length; i++) store.toImage(i, results[i]),
+  ]);
 }

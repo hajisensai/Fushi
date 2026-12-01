@@ -1139,9 +1139,6 @@ const DerivationCounts _registryOutOfReach = <String, Map<String, int>>{
 /// 名字像根、实际是区域内部的目录：`ErrorLogService.appDirectory` 是诊断目录
 /// （[AppStorageArea.diagnosticsLogs]），崩溃取证的状态文件与 MetricKit 目录都在它里面。
 const DerivationCounts _areaInternals = <String, Map<String, int>>{
-  '../packages/fushi_engine/lib/ocr/manga_ocr_folder_job.dart': <String, int>{
-    r'ocrPageCacheFileName(pageNames[pageIndex])': 1,
-  },
   'lib/src/diagnostics/previous_exit_log.dart': <String, int>{
     r'session_marker.json': 1,
     r'$_kExitReportStateFileName': 1,

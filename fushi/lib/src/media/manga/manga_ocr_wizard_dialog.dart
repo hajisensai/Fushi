@@ -19,6 +19,7 @@ import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
+import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
@@ -401,18 +402,23 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
       _pagesDone = 0;
       _pagesTotal = 0;
     });
-    switch (_engine) {
-      case MangaOcrEngineId.localOnnx:
-        _runBuiltin(dir);
-      case MangaOcrEngineId.systemOcr:
-        _runSystem(dir);
-      case MangaOcrEngineId.googleLens:
-        _runLens(dir);
-      case MangaOcrEngineId.externalMokuro:
-        _runExternal(dir);
-      case MangaOcrEngineId.pairedHost:
-        _runRemote(dir);
-    }
+    // 前台跑与后台任务是同一条事件流（[mangaOcrBackgroundEvents]）：重新识别清缓存、
+    // 整卷命中回放、取消语义都与后台一致，对话框只负责显示进度与落库。
+    _runSub = mangaOcrBackgroundEvents(_jobSpec(dir)).listen((
+      MangaOcrBackgroundEvent event,
+    ) {
+      if (!mounted) return;
+      if (event.finished) {
+        unawaited(_onOcrFinished(event.resultPath!, external: event.external));
+      } else {
+        setState(() {
+          _remoteUploading = event.uploading;
+          _indeterminate = event.pagesTotal <= 0;
+          _pagesDone = event.pagesDone;
+          _pagesTotal = event.pagesTotal;
+        });
+      }
+    }, onError: (Object error) => _onOcrError(_runErrorMessage(error)));
   }
 
   Future<String> _ensureReadableImport() async {
@@ -452,115 +458,13 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     }
   }
 
-  void _runSystem(String dir) {
-    _runSub = _engines.systemOcrRunner!
-        .ocrFolder(
-          imageDirPath: dir,
-          volumeTitle: _title,
-          startPage: widget.startPage,
-          onlyMissing: widget.onlyMissing,
-          language: _lensLanguage,
-        )
-        .listen((MangaOcrVolumeEvent event) {
-          if (!mounted) return;
-          if (event.finished) {
-            unawaited(_onOcrFinished(event.mangaJsonPath!, external: false));
-          } else {
-            setState(() {
-              _indeterminate = event.pagesTotal <= 0;
-              _pagesDone = event.pagesDone;
-              _pagesTotal = event.pagesTotal;
-            });
-          }
-        }, onError: (Object error) => _onOcrError(error));
-  }
-
-  void _runLens(String dir) {
-    _runSub = _engines.lensRunner!
-        .ocrFolder(
-          imageDirPath: dir,
-          volumeTitle: _title,
-          startPage: widget.startPage,
-          onlyMissing: widget.onlyMissing,
-          language: _lensLanguage,
-        )
-        .listen((MangaOcrVolumeEvent event) {
-          if (!mounted) return;
-          if (event.finished) {
-            unawaited(_onOcrFinished(event.mangaJsonPath!, external: false));
-          } else {
-            setState(() {
-              _indeterminate = event.pagesTotal <= 0;
-              _pagesDone = event.pagesDone;
-              _pagesTotal = event.pagesTotal;
-            });
-          }
-        }, onError: (Object error) => _onOcrError(error));
-  }
-
-  void _runBuiltin(String dir) {
-    _runSub = _engines.service
-        .ocrFolder(
-          imageDirPath: dir,
-          volumeTitle: _title,
-          startPage: widget.startPage,
-        )
-        .listen((MangaOcrVolumeEvent event) {
-          if (!mounted) return;
-          if (event.finished) {
-            unawaited(_onOcrFinished(event.mangaJsonPath!, external: false));
-          } else {
-            setState(() {
-              _indeterminate = event.pagesTotal <= 0;
-              _pagesDone = event.pagesDone;
-              _pagesTotal = event.pagesTotal;
-            });
-          }
-        }, onError: (Object e) => _onOcrError(e));
-  }
-
-  void _runExternal(String dir) {
-    _runSub = _engines.externalRunner!.run(dir).listen((MokuroRunEvent event) {
-      if (!mounted) return;
-      if (event.finished) {
-        unawaited(_onOcrFinished(event.mokuroPath!, external: true));
-      } else if (event.isRunning) {
-        setState(() => _indeterminate = true);
-      } else {
-        setState(() {
-          _indeterminate = event.total <= 0;
-          _pagesDone = event.done;
-          _pagesTotal = event.total;
-        });
-      }
-    }, onError: (Object e) => _onOcrError(_mokuroErrorMessage(e)));
-  }
-
-  /// 漫画 P3：已配对主机代跑。上传/远端两阶段进度分别展示；完成事件携带的
-  /// manga.json 已由 client 写到 `<所选文件夹>/manga_ocr_out/manga.json`，与内置
-  /// 引擎产物同布局，落库走同一条 `importFromMangaJson` 路径。
-  void _runRemote(String dir) {
-    final MangaOcrRemoteTarget? target = _remoteTarget;
-    if (target == null) {
-      _onOcrError(t.manga_remote_ocr_no_host);
-      return;
-    }
-    _runSub = _engines.remoteRunner!
-        .run(target: target, imageDirPath: dir, volumeTitle: _title)
-        .listen((MangaOcrRemoteEvent event) {
-          if (!mounted) return;
-          if (event.finished) {
-            unawaited(_onOcrFinished(event.mangaJsonPath!, external: false));
-          } else {
-            setState(() {
-              _remoteUploading = event.uploading;
-              _indeterminate = event.total <= 0;
-              _pagesDone = event.done;
-              _pagesTotal = event.total;
-            });
-          }
-        }, onError: (Object e) => _onOcrError(_remoteErrorMessage(e)));
-  }
+  /// 任务失败 → 本地化文案：外部 mokuro 与已配对主机的错误带机器可读 code，按类型
+  /// 映射；其余原样。
+  String _runErrorMessage(Object error) => switch (error) {
+    MokuroRunnerException() => _mokuroErrorMessage(error),
+    MangaOcrRemoteException() => _remoteErrorMessage(error),
+    _ => '$error',
+  };
 
   /// 外部 mokuro 失败 → 本地化文案；原始异常（含启动失败的底层原因）进日志。
   ///

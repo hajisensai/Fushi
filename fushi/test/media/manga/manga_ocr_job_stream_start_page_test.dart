@@ -186,7 +186,7 @@ void main() {
 
   test('本地引擎：起点传到服务，逐页事件带真实页号与该页自己的文字层', () async {
     final _FolderJobService service = _FolderJobService();
-    final List<MangaOcrBackgroundEvent> events = await mangaOcrLocalEvents(
+    final List<MangaOcrBackgroundEvent> events = await mangaOcrPerPageEvents(
       spec(service, 2),
     ).toList();
 
@@ -210,10 +210,10 @@ void main() {
 
   test('整卷已缓存的快路径同样按起点顺序回放', () async {
     final _FolderJobService service = _FolderJobService();
-    await mangaOcrLocalEvents(spec(service, 0)).drain<void>();
+    await mangaOcrPerPageEvents(spec(service, 0)).drain<void>();
     service.startPages.clear();
 
-    final List<MangaOcrBackgroundEvent> events = await mangaOcrLocalEvents(
+    final List<MangaOcrBackgroundEvent> events = await mangaOcrPerPageEvents(
       spec(service, 3),
     ).toList();
 
@@ -230,7 +230,7 @@ void main() {
 
   test('不报页号的实现：退回按完成计数推页号', () async {
     final _LegacyService service = _LegacyService();
-    final List<MangaOcrBackgroundEvent> events = await mangaOcrLocalEvents(
+    final List<MangaOcrBackgroundEvent> events = await mangaOcrPerPageEvents(
       spec(service, 2),
     ).toList();
 

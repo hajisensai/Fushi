@@ -5,6 +5,7 @@ import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:image/image.dart' as img;
@@ -74,11 +75,12 @@ void main() {
         ..writeAsStringSync('{}');
       final MangaOcrFilePageCache cache = MangaOcrFilePageCache(
         cacheDir: selected,
-        pageNames: <String>['001.png'],
-        pageFiles: <File>[page],
+        pages: <MangaOcrPageFile>[
+          MangaOcrPageFile(file: page, relativeUrl: '001.png'),
+        ],
       );
       await cache.write(
-        'manga_ocr',
+        0,
         const OcrPageResult(
           pageIndex: 0,
           imageWidth: 4,
@@ -102,11 +104,11 @@ void main() {
         lensLanguage: 'ja',
         onlyMissing: onlyMissing,
       );
-      final events = await mangaOcrLocalEvents(spec(true)).toList();
+      final events = await mangaOcrPerPageEvents(spec(true)).toList();
       expect(service.jobs, 0, reason: 'must replay the selected model cache');
       expect(events.first.page!.blocks.single.lines, <String>['選択中のモデル']);
       expect(events.last.finished, isTrue);
-      await mangaOcrLocalEvents(spec(false)).drain<void>();
+      await mangaOcrPerPageEvents(spec(false)).drain<void>();
       expect(service.jobs, 1);
       expect(selected.existsSync(), isFalse);
       expect(unrelated.existsSync(), isTrue);

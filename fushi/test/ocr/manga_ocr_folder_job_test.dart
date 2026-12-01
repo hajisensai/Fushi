@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_pipeline.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
@@ -822,14 +823,11 @@ void main() {
             'local-onnx-v4-antialias-text-dedup$suffix',
           ),
         ),
-        pageNames: <String>[
-          for (final MangaOcrPageFile page in pages) page.relativeUrl,
-        ],
-        pageFiles: <File>[for (final MangaOcrPageFile page in pages) page.file],
+        pages: pages,
       );
       for (int i = 0; i < pages.length; i++) {
         await legacy.write(
-          'manga_ocr',
+          i,
           OcrPageResult(
             pageIndex: i,
             imageWidth: i == 0 ? 40 : 50,

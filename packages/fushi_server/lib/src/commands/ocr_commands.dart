@@ -40,6 +40,7 @@ import 'package:fushi_engine/media/manga/panel_model_manifest.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
 import 'package:fushi_engine/ocr/ocr_host_bindings.dart';
@@ -620,7 +621,13 @@ class OcrCommands extends CliModule {
       final String cacheDir = await service.resolvePageCacheDirPath(
         imageDirPath: dir,
       );
-      final File cached = File(p.join(cacheDir, ocrPageCacheFileName(name)));
+      final MangaOcrFilePageCache pageCache = MangaOcrFilePageCache(
+        cacheDir: Directory(cacheDir),
+        pages: <MangaOcrPageFile>[
+          MangaOcrPageFile(file: image, relativeUrl: name),
+        ],
+      );
+      final File cached = pageCache.pageFile(0);
       final Stopwatch open = Stopwatch()..start();
       final MangaOcrPageSession session = await service.openPageSession(
         imageDirPath: dir,
@@ -637,11 +644,7 @@ class OcrCommands extends CliModule {
       } finally {
         await session.close();
       }
-      final OcrPageResult? result = await MangaOcrFilePageCache(
-        cacheDir: Directory(cacheDir),
-        pageNames: <String>[name],
-        pageFiles: <File>[image],
-      ).read('manga_ocr', 0);
+      final OcrPageResult? result = await pageCache.read(0);
       if (result == null) {
         throw StateError(
           tr(
@@ -773,10 +776,12 @@ class OcrCommands extends CliModule {
           final Directory cache = Directory(cacheDir);
           if (await cache.exists()) await cache.delete(recursive: true);
         } else {
-          for (final MangaOcrPageFile page in targets) {
-            final File cached = File(
-              p.join(cacheDir, ocrPageCacheFileName(page.relativeUrl)),
-            );
+          final MangaOcrFilePageCache pageCache = MangaOcrFilePageCache(
+            cacheDir: Directory(cacheDir),
+            pages: targets,
+          );
+          for (int i = 0; i < targets.length; i++) {
+            final File cached = pageCache.pageFile(i);
             if (await cached.exists()) await cached.delete();
           }
         }
@@ -922,14 +927,11 @@ class OcrCommands extends CliModule {
     }
     final MangaOcrFilePageCache cache = MangaOcrFilePageCache(
       cacheDir: Directory(cacheDir),
-      pageNames: <String>[
-        for (final MangaOcrPageFile page in targets) page.relativeUrl,
-      ],
-      pageFiles: <File>[for (final MangaOcrPageFile page in targets) page.file],
+      pages: targets,
     );
     final List<OcrPageResult> results = <OcrPageResult>[];
     for (int i = 0; i < targets.length; i++) {
-      final OcrPageResult? result = await cache.read('manga_ocr', i);
+      final OcrPageResult? result = await cache.read(i);
       if (result == null) {
         throw StateError(
           tr(
