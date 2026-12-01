@@ -553,6 +553,11 @@ class PageState {
     Future<void> one(ReaderProgressWrite w) => _commit(w);
     await Future.wait(ws.map((ReaderProgressWrite w) => _commit(w)));
     await one(const ReaderProgressWrite());
+    await (() => _commit(const ReaderProgressWrite()))();
+    await Future<void>(() => _commit(const ReaderProgressWrite()));
+    return _db.transaction<void>(
+      () => Future.wait(ws.map((ReaderProgressWrite w) => _commit(w))),
+    );
   }
 ''',
                 ).replaceFirst(
@@ -565,6 +570,110 @@ class PageState {
             );
             await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
               t.lintAt(src, '_commit.hashCode', length: '_commit'.length),
+            ]);
+          },
+      // 第 6 轮复审变异：写口里把落库路径的函数值交出这一次执行（存进字段、存进成员持有
+      // 的集合），不打注解的公开方法再去调它，就成了没登记的写口。判据是「函数值不离开
+      // 写口」，不是「引用写在哪个成员里」。
+      'store_writerStashesKernelTearOffInField_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  Future<void> Function(ReaderProgressWrite)? _escape;
+
+  @progressWriter
+  Future<void> commitStash(ReaderProgressWrite w) async {
+    _escape ??= _commitInTransaction;
+    await _commit(w);
+  }
+
+  Future<void> sneak(ReaderProgressWrite w) => _escape!(w);
+''',
+            );
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(
+                src,
+                '_commitInTransaction;',
+                length: '_commitInTransaction'.length,
+              ),
+            ]);
+          },
+      'store_writerQueuesKernelClosure_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  final List<Future<void> Function()> _queue = <Future<void> Function()>[];
+
+  @progressWriter
+  Future<void> commitQueued(ReaderProgressWrite w) async {
+    _queue.add(() => _commitInTransaction(w));
+  }
+
+  Future<void> drain() async {
+    for (final Future<void> Function() f in _queue) {
+      await f();
+    }
+  }
+''',
+            );
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(
+                src,
+                '_commitInTransaction(w));',
+                occurrence: 1,
+                length: '_commitInTransaction'.length,
+              ),
+            ]);
+          },
+      // 同一机制的其他出口：碰到落库路径的局部函数当值存起来、写口（非 getter）把闭包
+      // return 出去、交给本库的函数（它能把函数存起来）、交给 drift 却不等结果。
+      'store_landingFunctionValueEscapes_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  final List<Future<void> Function()> _queue = <Future<void> Function()>[];
+
+  @progressWriter
+  Future<void> commitLocal(ReaderProgressWrite w) async {
+    Future<void> one() => _commit(w);
+    _queue.add(one);
+  }
+
+  @progressWriter
+  Future<void> Function() commitThunk(ReaderProgressWrite t) =>
+      () => _commit(t);
+
+  @progressWriter
+  Future<void> commitVia(ReaderProgressWrite v) => _run(() => _commit(v));
+
+  Future<void> _run(Future<void> Function() f) => f();
+
+  @progressWriter
+  Future<void> commitDetached(ReaderProgressWrite d) async {
+    _db.transaction<void>(() => _commit(d));
+  }
+''',
+            );
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, 'one);', length: 'one'.length),
+              t.lintAt(src, '_commit(t)', length: '_commit'.length),
+              t.lintAt(src, '_commit(v)', length: '_commit'.length),
+              t.lintAt(src, '_commit(d)', length: '_commit'.length),
             ]);
           },
     },
@@ -654,7 +763,8 @@ class Store {
   }
 
   @progressWriter
-  Future<void> _commit(ReaderProgressWrite w) => _commitInTransaction(w);
+  Future<void> _commit(ReaderProgressWrite w) =>
+      _db.transaction<void>(() => _commitInTransaction(w));
 
   @progressWriter
   Future<void> _commitInTransaction(ReaderProgressWrite w) =>
@@ -704,11 +814,14 @@ class ReaderPositionWriterTest extends FushiRuleTest {
     rule = ReaderPositionSingleWriter();
     newPackage('drift').addFile('lib/drift.dart', '''
 class DatabaseConnectionUser {
+  Future<T> transaction<T>(Future<T> Function() action) => action();
   Future<void> customStatement(String sql, [List<Object?>? args]) async {}
   Object customSelect(String sql, {List<Object?> variables = const []}) => 1;
 }
 ''');
     newPackage('fushi_core').addFile('lib/fushi_core.dart', r'''
+import 'package:drift/drift.dart';
+
 class $ReaderPositionsTable {}
 
 class $$ReaderPositionsTableFilterComposer {}
@@ -742,7 +855,7 @@ mixin _FushiDbLibrary {
   $FushiDatabaseManager get managers => $FushiDatabaseManager();
 }
 
-class FushiDatabase with _FushiDbLibrary {}
+class FushiDatabase extends DatabaseConnectionUser with _FushiDbLibrary {}
 ''');
     newPackage('fushi_audio').addFile('lib/fushi_audio.dart', '''
 import 'package:fushi_core/fushi_core.dart';

@@ -41,9 +41,15 @@ import 'sql_text.dart';
 ///   （含私有落库内核 `_commit` / `_commitInTransaction`）——所在的成员不是打了
 ///   `@progressWriter` 的方法 / getter / setter / 顶层函数。注解于是不靠定义处自愿：新写口只要碰到落库路径
 ///   （直接写库、调内核、委托给已有写口、拿它们的 tear-off），自己就得打注解，外部对它的
-///   引用随之进 [ReaderPositionWriters.commitKind] 的账；字段 / 构造函数 / 顶层变量持有
-///   落库路径（`_k = _commitInTransaction`）一律报（字段上的注解不跟到隐式 getter）。写口里的局部函数和
-///   闭包算在所在写口里。companion 是裁决拼整行的正常写法，不在这一类里。
+///   引用随之进 [ReaderPositionWriters.commitKind] 的账；字段 / 构造函数 / 顶层变量里的
+///   落库引用（`_k = _commitInTransaction` 的初始化式）一律报（字段上的注解不跟到隐式
+///   getter）。写口里也一样：落库路径的**函数值**——落库成员的 tear-off、碰到落库路径的
+///   闭包 / 局部函数——不许离开写口这一次执行，只许当场调用，或作为实参交给 SDK / drift
+///   的调用、且这次调用的 `Future` 结果在同一写口里被 await / return（`_db.transaction(
+///   () => …)`、`Future.wait(ws.map(…))`）。赋给字段 / 变量、存进集合（`_queue.add(…)`
+///   的结果没人等）、交给本库或函数值形参、在不是注解 getter 的地方 return 出去，一律报
+///   ——否则在写口里 `_escape ??= _commitInTransaction` 后，一个不打注解的公开方法调
+///   `_escape!` 就成了没登记的写口。companion 是裁决拼整行的正常写法，不在这一类里。
 /// - [ReaderPositionWriters.ownerKind]（只在页面层）：新建 `ReadingPositionMachine` /
 ///   `ReadingPositionDriver`（只认这两个类本身，fushi_engine / fushi app 里的定义）。
 /// - [ReaderPositionWriters.mirrorKind]（只在页面层）：非 final 的字段 / 顶层变量，声明
@@ -103,9 +109,11 @@ class ReaderPositionSingleWriter extends RatchetedRule {
     ];
     final FinalInitializers finals = FinalInitializers();
     unit.accept(finals);
+    final bool storeFile = path == ReaderPositionWriters.storeEntry;
     final _Collector collector = _Collector(
       pageLayer: ReaderPositionWriters.pagePrefixes.any(path.startsWith),
-      storeFile: path == ReaderPositionWriters.storeEntry,
+      storeFile: storeFile,
+      landingLocals: storeFile ? _landingLocals(unit) : <Element>{},
       sqlText: SqlTextEvaluator(finals.map),
       sinks: SqlSinks(units.isEmpty ? <CompilationUnit>[unit] : units),
     );
@@ -150,6 +158,7 @@ class _Collector extends CodeVisitor {
   _Collector({
     required this.pageLayer,
     required this.storeFile,
+    required this.landingLocals,
     required this.sqlText,
     required this.sinks,
   });
@@ -160,6 +169,9 @@ class _Collector extends CodeVisitor {
   /// 文件是进度仓本身：通往落库的引用只许出现在 `@progressWriter` 写口里，写口外的算
   /// [ReaderPositionWriters.unmarkedKind]。
   final bool storeFile;
+
+  /// 进度仓里碰到落库路径的局部函数（[_landingLocals]）：对它们的引用也是通往落库的引用。
+  final Set<Element> landingLocals;
   final SqlTextEvaluator sqlText;
   final SqlSinks sinks;
   final List<RuleSite> sites = <RuleSite>[];
@@ -236,6 +248,8 @@ class _Collector extends CodeVisitor {
         );
       } else if (_isTableType(node.staticType)) {
         _add(_tableSite(node, node.staticType!));
+      } else if (landingLocals.contains(node.element)) {
+        _add(_landing(node));
       }
     }
     super.visitSimpleIdentifier(node);
@@ -262,17 +276,29 @@ class _Collector extends CodeVisitor {
     if (site != null) sites.add(site);
   }
 
-  /// 进度仓里一个通往落库的引用：在 `@progressWriter` 写口里不报，写口外的算
-  /// [ReaderPositionWriters.unmarkedKind]。
-  RuleSite? _landing(AstNode node) => _inProgressWriter(node)
-      ? null
-      : RuleSite(
-          node,
-          ReaderPositionWriters.unmarkedKind,
-          'a ReaderProgressStore member that reaches the database (directly, '
-          'through another writer, or by holding its tear-off) must itself be '
-          'a @progressWriter method, so every caller is registered.',
-        );
+  /// 进度仓里一个通往落库的引用：在 `@progressWriter` 写口里、且它所在的函数值不离开
+  /// 这一次执行（[_escapes]）的不报，其余算 [ReaderPositionWriters.unmarkedKind]。
+  RuleSite? _landing(AstNode node) {
+    if (!_inProgressWriter(node)) {
+      return RuleSite(
+        node,
+        ReaderPositionWriters.unmarkedKind,
+        'a ReaderProgressStore member that reaches the database (directly, '
+        'through another writer, or by holding its tear-off) must itself be '
+        'a @progressWriter method, so every caller is registered.',
+      );
+    }
+    if (_escapes(node)) {
+      return RuleSite(
+        node,
+        ReaderPositionWriters.unmarkedKind,
+        'a tear-off or closure reaching the database must not outlive this '
+        '@progressWriter call: call it in place or hand it to an SDK / drift '
+        'call whose Future is awaited or returned here.',
+      );
+    }
+    return null;
+  }
 
   /// 表类型的命中：进度仓里的表对象 / manager API 是通往落库的引用（companion 是裁决
   /// 拼整行的正常写法，仍按 [ReaderPositionWriters.tableKind] 计，进度仓不计数）。
@@ -348,8 +374,9 @@ bool _isStoreCommit(Element? element) {
 }
 
 /// [node] 所在的成员是打了 `@progressWriter` 的方法 / getter / setter / 顶层函数（局部
-/// 函数、闭包算在外层成员里）。字段、顶层变量、构造函数不算写口：持有落库路径的 tear-off 不能让外部对它
-/// 的引用逃出 [ReaderPositionWriters.commitKind] 的账。
+/// 函数、闭包算在外层成员里；它们作为函数值能不能离开写口另由 [_escapes] 判）。字段、
+/// 顶层变量、构造函数不算写口：持有落库路径的 tear-off 不能让外部对它的引用逃出
+/// [ReaderPositionWriters.commitKind] 的账。
 bool _inProgressWriter(AstNode node) {
   for (AstNode? n = node.parent; n != null; n = n.parent) {
     if (n is MethodDeclaration) return _isMarked(n.declaredFragment?.element);
@@ -365,6 +392,180 @@ bool _inProgressWriter(AstNode node) {
 }
 
 bool _isMarked(Element? member) => member != null && _isProgressWriter(member);
+
+/// [node]（写口里一个通往落库的引用）所在的落库路径**函数值**离开写口这一次执行：
+/// 它本身是 tear-off（落库成员、碰到落库路径的局部函数、交出函数的写口 getter）、或它
+/// 外面套着的闭包，有一个不是就地用掉（[_valueEscapes]）。局部函数的函数体不在这里判，
+/// 它被引用的每一处都是通往落库的引用（[_landingLocals]），各自判。
+bool _escapes(AstNode node) {
+  if (node is SimpleIdentifier) {
+    final Expression ref = _referenceOf(node);
+    final AstNode? parent = ref.parent;
+    final bool invoked =
+        parent is MethodInvocation && parent.methodName == node;
+    final bool assigned =
+        parent is AssignmentExpression && parent.leftHandSide == ref;
+    if (!invoked &&
+        !assigned &&
+        ref.staticType is FunctionType &&
+        _valueEscapes(ref)) {
+      return true;
+    }
+  }
+  for (AstNode? n = node.parent; n != null; n = n.parent) {
+    if (n is FunctionExpression &&
+        n.parent is! FunctionDeclaration &&
+        _valueEscapes(n)) {
+      return true;
+    }
+    if (n is ClassMember ||
+        (n is CompilationUnitMember && n.parent is CompilationUnit)) {
+      break;
+    }
+  }
+  return false;
+}
+
+/// 标识符所在的整个引用表达式（`_db.upsertReaderPosition`、`this._commit`）。
+Expression _referenceOf(SimpleIdentifier node) => switch (node.parent) {
+  final PrefixedIdentifier p when p.identifier == node => p,
+  final PropertyAccess p when p.propertyName == node => p,
+  _ => node,
+};
+
+/// 一个函数值 [f] 没有就地用掉：不是当场调用、不是交给一次结果被 await / return 的
+/// SDK / drift 调用（[_handedToCall]）、也不是注解 getter 交出去的返回值。
+bool _valueEscapes(Expression f) {
+  final (Expression e, AstNode? p) = _unparen(f);
+  if (p is FunctionExpressionInvocation && p.function == e) return false;
+  if (p is ReturnStatement || p is ExpressionFunctionBody) {
+    final AstNode? owner = e.thisOrAncestorOfType<FunctionBody>()?.parent;
+    return !(owner is MethodDeclaration &&
+        owner.isGetter &&
+        _isMarked(owner.declaredFragment?.element));
+  }
+  final Expression? call = _callTaking(e, p);
+  return call == null || !_handedToCall(call);
+}
+
+/// [e]（父节点 [p]）作为实参（位置或命名）交给的那次调用；不是实参返回 null。
+Expression? _callTaking(Expression e, AstNode? p) {
+  final AstNode? list = p is NamedArgument ? p.parent : p;
+  if (list is! ArgumentList) return null;
+  final AstNode? call = list.parent;
+  return call is MethodInvocation || call is InstanceCreationExpression
+      ? call as Expression
+      : null;
+}
+
+/// [call] 调的是 SDK / drift 里的函数（[_consumerPackages]；本库、本包、函数值形参
+/// 能把拿到的函数存起来，一律不算），且它的 `Future` 结果在同一写口里被 await /
+/// return，或接着交给 / 链到下一次这样的调用（`Future.wait(ws.map(…))`）。
+bool _handedToCall(Expression call) {
+  final Element? callee = switch (call) {
+    final MethodInvocation c => c.methodName.element,
+    final InstanceCreationExpression c => c.constructorName.element,
+    _ => null,
+  };
+  if (callee is! ExecutableElement) return false;
+  final Uri uri = callee.library.uri;
+  if (!uri.isScheme('dart') &&
+      !(uri.isScheme('package') &&
+          _consumerPackages.contains(uri.pathSegments.first))) {
+    return false;
+  }
+  final (Expression e, AstNode? p) = _unparen(call);
+  if (p is AwaitExpression ||
+      p is ReturnStatement ||
+      p is ExpressionFunctionBody) {
+    return _isFuture(e.staticType);
+  }
+  if (p is MethodInvocation && p.target == e) return _handedToCall(p);
+  final Expression? next = _callTaking(e, p);
+  return next != null && _handedToCall(next);
+}
+
+/// 落库路径的函数值可以交给的包（执行完就丢，不把函数存起来）：drift 的事务。SDK
+/// （`dart:`）另算。
+const Set<String> _consumerPackages = <String>{'drift'};
+
+bool _isFuture(DartType? type) =>
+    type != null && (type.isDartAsyncFuture || type.isDartAsyncFutureOr);
+
+/// 跳过括号：返回最外层的括号表达式和它的父节点。
+(Expression, AstNode?) _unparen(Expression e) {
+  Expression cur = e;
+  while (cur.parent is ParenthesizedExpression) {
+    cur = cur.parent! as Expression;
+  }
+  return (cur, cur.parent);
+}
+
+/// 进度仓文件里碰到落库路径的局部函数（函数体里有通往落库的引用，或引用了这样的
+/// 局部函数；求到不动点）。对它们的引用与对落库成员的引用同等看待。
+Set<Element> _landingLocals(CompilationUnit unit) {
+  final _LocalFunctions locals = _LocalFunctions();
+  unit.accept(locals);
+  final Set<Element> landing = <Element>{};
+  bool grew = true;
+  while (grew) {
+    grew = false;
+    for (final MapEntry<Element, FunctionDeclaration> e
+        in locals.byElement.entries) {
+      if (landing.contains(e.key)) continue;
+      final _ReachesLanding probe = _ReachesLanding(landing);
+      e.value.functionExpression.body.accept(probe);
+      if (probe.found) {
+        landing.add(e.key);
+        grew = true;
+      }
+    }
+  }
+  return landing;
+}
+
+class _LocalFunctions extends CodeVisitor {
+  final Map<Element, FunctionDeclaration> byElement =
+      <Element, FunctionDeclaration>{};
+
+  @override
+  void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {
+    final Element? element = node.functionDeclaration.declaredFragment?.element;
+    if (element != null) byElement[element] = node.functionDeclaration;
+    super.visitFunctionDeclarationStatement(node);
+  }
+}
+
+/// 子树里有通往落库的引用（数据库写入 API、写口、表对象 / manager API，或 [landing]
+/// 里的局部函数）。
+class _ReachesLanding extends CodeVisitor {
+  _ReachesLanding(this.landing);
+
+  final Set<Element> landing;
+  bool found = false;
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (!node.inDeclarationContext()) {
+      final Element? element = node.element;
+      final DartType? type = node.staticType;
+      if (_isDatabaseWrite(element) ||
+          _isStoreCommit(element) ||
+          landing.contains(element) ||
+          (_isTableType(type) && !_isCompanion(type!))) {
+        found = true;
+      }
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    final DartType? type = node.staticType;
+    if (_isTableType(type) && !_isCompanion(type!)) found = true;
+    super.visitInstanceCreationExpression(node);
+  }
+}
 
 /// [member] 带 fushi_audio 的 `ProgressWriter` 标记注解。
 bool _isProgressWriter(Element member) =>
