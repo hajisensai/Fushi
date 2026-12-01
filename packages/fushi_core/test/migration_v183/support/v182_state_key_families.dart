@@ -1,0 +1,433 @@
+import 'dart:convert';
+
+import 'package:fushi_core/fushi_core.dart' show PrefCodec;
+
+/// F5b（设计 §10.1 第 3 条）要搬出 `preferences` 的状态键族，以及每族在 v182 的真实磁盘
+/// 形态：键怎么拼、值怎么编码、读取方能不能解出来。
+///
+/// 这份清单是种子 `tool/db_fixture/seeds/v182_release_seed.sql` F5b 段的**判据**：每族
+/// 至少一行，且每一行都要能被 v182 的读取方按它自己的口径解出来——只查「有没有行」会让
+/// 虚构的键名 / 值编码混进 fixture，下游 F5b 回填用例再照着假形态写。
+///
+/// 每族的 [V182StateKeyFamily.check] 复刻 v3.4.2 读取方的解码路径（注释里标了出处）；
+/// 本包测试不能 import app / engine，所以复刻的是判定，不是调用。值的编码分两种：
+/// - 经 `PreferencesRepository.setPref` / `PrefStore.setPref` 写的带 [PrefCodec] 类型标签；
+/// - 经 `FushiDatabase.setPref` 直接写的是裸串（覆盖并集、跨页配对缓存），不带标签。
+///
+/// [V182StateKeyFamily.table] 是 P0 `batch3_tables.dart` F5b 段里取代该族的表。
+final class V182StateKeyFamily {
+  const V182StateKeyFamily({
+    required this.prefix,
+    required this.table,
+    required this.check,
+    this.exactKey = false,
+  });
+
+  /// 键前缀；[exactKey] 为 true 时是完整键名。
+  final String prefix;
+
+  /// 取代这一族的 v183 表。
+  final String table;
+
+  /// 整个键就是 [prefix]（`airing_calendar_cache` 这种单键）。
+  final bool exactKey;
+
+  /// 按 v182 读取方的口径判定一行：返回 null = 能解出来，否则是问题描述。
+  final String? Function(String suffix, String raw, V182SeedIdentities ids)
+  check;
+
+  bool matches(String key) => exactKey ? key == prefix : key.startsWith(prefix);
+}
+
+/// 种子里各类实体的身份集合（键后缀要指向真实存在的实体时用）。
+final class V182SeedIdentities {
+  const V182SeedIdentities({
+    required this.bookKeys,
+    required this.videoUids,
+    required this.collectionIds,
+    required this.musicTrackUids,
+    required this.galgameExePaths,
+  });
+
+  /// `epub_books.book_key`（TTS 断点、跨页配对缓存的键后缀口径）。
+  final Set<String> bookKeys;
+
+  /// `video_books.book_uid`。
+  final Set<String> videoUids;
+
+  /// `media_collections.id`。
+  final Set<int> collectionIds;
+
+  /// `music_tracks.track_uid`。
+  final Set<String> musicTrackUids;
+
+  /// `galgames.exe_path`（原样）。
+  final Set<String> galgameExePaths;
+}
+
+/// 匹配 [key] 的族：取前缀最长的那一族（`video_volume_collection_` 优先于
+/// `video_volume_`，`…_at_` 优先于值键）。不属于任何 F5b 族时返回 null。
+V182StateKeyFamily? v182StateKeyFamilyOf(String key) {
+  V182StateKeyFamily? best;
+  for (final V182StateKeyFamily f in kV182StateKeyFamilies) {
+    if (!f.matches(key)) continue;
+    if (best == null || f.prefix.length > best.prefix.length) best = f;
+  }
+  return best;
+}
+
+final RegExp _tagged = RegExp(r'^[zbidsj]:', dotAll: true);
+
+/// 带类型标签的值按 [PrefCodec] 解码；没带标签时返回 [_untagged]（v182 的仓库层写入
+/// 一定带标签，裸串说明种子写错了口径）。
+Object? _decodeTagged(String raw) =>
+    _tagged.hasMatch(raw) ? PrefCodec.decodeUntyped(raw) : _untagged;
+
+const Object _untagged = Object();
+
+String? _expectTaggedInt(String raw, {bool positive = false}) {
+  final Object? v = _decodeTagged(raw);
+  if (identical(v, _untagged)) return '值没带 PrefCodec 标签：$raw';
+  if (v is! int) return '期望 i: 整数，实际 $raw';
+  if (positive && v <= 0) return '期望正整数，实际 $raw';
+  return null;
+}
+
+String? _expectTaggedString(String raw, bool Function(String) valid) {
+  final Object? v = _decodeTagged(raw);
+  if (identical(v, _untagged)) return '值没带 PrefCodec 标签：$raw';
+  if (v is! String) return '期望 s: 字符串，实际 $raw';
+  return valid(v) ? null : '字符串内容不符合读取方口径：$raw';
+}
+
+String? _expectTaggedDouble(String raw) {
+  final Object? v = _decodeTagged(raw);
+  if (identical(v, _untagged)) return '值没带 PrefCodec 标签：$raw';
+  // `PrefCodec.decode<double?>` 对 int 也会转 double；v182 的写入方只写 double。
+  return v is double ? null : '期望 d: 浮点数，实际 $raw';
+}
+
+/// 带 `s:` 标签、内容是 JSON 对象的值（仓库层 setPref 写入 jsonEncode 结果）。
+Map<String, Object?>? _taggedJsonObject(String raw) {
+  final Object? v = _decodeTagged(raw);
+  if (v is! String) return null;
+  try {
+    final Object? decoded = jsonDecode(v);
+    return decoded is Map<String, Object?> ? decoded : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// `IntervalCoverage.fromJson`（fushi/lib/src/stats/interval_coverage.dart）：裸 JSON
+/// 数组，每项 `[start, end]`。读取方对坏数据静默当空覆盖，所以这里要求至少一段合法区间
+/// ——否则「解出来是空」与「种子写坏了」分不开。
+String? _rawCoverage(String raw) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } on FormatException {
+    return '不是裸 JSON（FushiDatabase.setPref 不加标签）：$raw';
+  }
+  if (decoded is! List || decoded.isEmpty) return '期望非空区间数组：$raw';
+  for (final Object? item in decoded) {
+    if (item is! List ||
+        item.length != 2 ||
+        item[0] is! int ||
+        item[1] is! int ||
+        (item[0]! as int) >= (item[1]! as int)) {
+      return '区间项不是 [start, end]：$raw';
+    }
+  }
+  return null;
+}
+
+/// 远端视频身份不在库里（来自互联对端），按集键带 `#ep<n>`；本机视频要在 `video_books`。
+bool _videoUidShape(String suffix, V182SeedIdentities ids) =>
+    ids.videoUids.contains(suffix) || suffix.startsWith('r-');
+
+String? _videoSuffix(String suffix, V182SeedIdentities ids) {
+  final String uid = suffix.split('#ep').first;
+  return _videoUidShape(uid, ids) ? null : '后缀 $suffix 不是视频身份';
+}
+
+/// `GalLookupSurfaceProfileV1.normalizeExePath`（fushi/lib/src/lookup/
+/// gal_lookup_surface_profile.dart）。
+String _normalizeExePath(String value) {
+  String normalized = value.trim().replaceAll('/', r'\').toLowerCase();
+  final bool isUnc = normalized.startsWith(r'\\');
+  if (isUnc) normalized = normalized.substring(2);
+  normalized = normalized.replaceAll(RegExp(r'\\+'), r'\');
+  return isUnc ? r'\\' + normalized : normalized;
+}
+
+const Set<String> _kUpdateFeedKindDbValues = <String>{
+  // packages/fushi_engine/lib/updates/update_feed_kind.dart（v3.4.2）
+  'videoEpisode',
+  'mangaChapter',
+  'mangaExtension',
+  'appRelease',
+  'animeExtension',
+};
+
+/// 全部 F5b 状态键族（与 P0 `batch3_tables.dart` F5b 段各表注释列出的前缀一一对应）。
+final List<V182StateKeyFamily> kV182StateKeyFamilies = <V182StateKeyFamily>[
+  // ── video_playback_settings ──
+  // 主字幕调轴：video_fushi_page.dart `setPref(videoRemoteDelayPrefKey(uid), clamped)`（int）。
+  V182StateKeyFamily(
+    prefix: 'video_remote_delay_',
+    table: 'video_playback_settings',
+    check: (String s, String raw, V182SeedIdentities ids) =>
+        _videoSuffix(s, ids) ?? _expectTaggedInt(raw),
+  ),
+  // 四族的 `_at_` 戳：`setPref(atKey, nowMs)`（int 毫秒）。
+  for (final String family in <String>[
+    'video_remote_delay_at_',
+    'video_remote_audio_track_at_',
+    'video_remote_secondary_subtitle_at_',
+    'video_remote_secondary_delay_at_',
+  ])
+    V182StateKeyFamily(
+      prefix: family,
+      table: 'video_playback_settings',
+      check: (String s, String raw, V182SeedIdentities ids) =>
+          _videoSuffix(s, ids) ?? _expectTaggedInt(raw, positive: true),
+    ),
+  // 音轨：`_stampRemoteStringPref` 写字符串；空串 = 已清除。
+  V182StateKeyFamily(
+    prefix: 'video_remote_audio_track_',
+    table: 'video_playback_settings',
+    check: (String s, String raw, V182SeedIdentities ids) =>
+        _videoSuffix(s, ids) ?? _expectTaggedString(raw, (String _) => true),
+  ),
+  // 副字幕源：四态编码（本地字幕路径 / `embedded:<n>` / `off:` / 空串 = 未选）。
+  V182StateKeyFamily(
+    prefix: 'video_remote_secondary_subtitle_',
+    table: 'video_playback_settings',
+    check: (String s, String raw, V182SeedIdentities ids) =>
+        _videoSuffix(s, ids) ??
+        _expectTaggedString(
+          raw,
+          (String v) =>
+              v.isEmpty ||
+              v == 'off:' ||
+              RegExp(r'^embedded:\d+$').hasMatch(v) ||
+              v.contains(r'\') ||
+              v.contains('/'),
+        ),
+  ),
+  // 副字幕调轴：`_stampRemoteStringPref(…, clamped?.toString())`——字符串形态的整数，
+  // 空串 = 回到跟随主字幕。
+  V182StateKeyFamily(
+    prefix: 'video_remote_secondary_delay_',
+    table: 'video_playback_settings',
+    check: (String s, String raw, V182SeedIdentities ids) =>
+        _videoSuffix(s, ids) ??
+        _expectTaggedString(
+          raw,
+          (String v) => v.isEmpty || int.tryParse(v) != null,
+        ),
+  ),
+  // 逐条音量 / 倍速：video_volume_pref.dart / video_speed_pref.dart（double）。
+  for (final String family in <String>['video_volume_', 'video_speed_'])
+    V182StateKeyFamily(
+      prefix: family,
+      table: 'video_playback_settings',
+      check: (String s, String raw, V182SeedIdentities ids) =>
+          (ids.videoUids.contains(s) ? null : '后缀 $s 不是本机视频') ??
+          _expectTaggedDouble(raw),
+    ),
+  // 方向：preferences_repository.dart `setVideoOrientationForWork`（landscape / portrait）。
+  V182StateKeyFamily(
+    prefix: 'video_orientation::',
+    table: 'video_playback_settings',
+    check: (String s, String raw, V182SeedIdentities ids) =>
+        (ids.videoUids.contains(s) ? null : '后缀 $s 不是本机视频') ??
+        _expectTaggedString(
+          raw,
+          (String v) => v == 'landscape' || v == 'portrait',
+        ),
+  ),
+  // 弹幕剧集：preferences_repository.dart `setVideoDanmakuEpisodeId(bookUid, int)`，
+  // 读取方 `getPref(…, defaultValue: 0) as int`，> 0 才算绑定。
+  V182StateKeyFamily(
+    prefix: 'video_danmaku_episode/',
+    table: 'video_playback_settings',
+    check: (String s, String raw, V182SeedIdentities ids) =>
+        (ids.videoUids.contains(s) ? null : '后缀 $s 不是本机视频') ??
+        _expectTaggedInt(raw, positive: true),
+  ),
+  // ── video_collection_playback_settings ──
+  for (final String family in <String>[
+    'video_volume_collection_',
+    'video_speed_collection_',
+  ])
+    V182StateKeyFamily(
+      prefix: family,
+      table: 'video_collection_playback_settings',
+      check: (String s, String raw, V182SeedIdentities ids) =>
+          (ids.collectionIds.contains(int.tryParse(s))
+              ? null
+              : '后缀 $s 不是 media_collections.id') ??
+          _expectTaggedDouble(raw),
+    ),
+  // ── media_play_coverage ──（FushiDatabase.setPref 写裸 IntervalCoverage JSON）
+  V182StateKeyFamily(
+    prefix: 'video_watch_coverage_',
+    table: 'media_play_coverage',
+    check: (String s, String raw, V182SeedIdentities ids) =>
+        _videoSuffix(s, ids) ?? _rawCoverage(raw),
+  ),
+  V182StateKeyFamily(
+    prefix: 'music_lyric_coverage_',
+    table: 'media_play_coverage',
+    check: (String s, String raw, V182SeedIdentities ids) =>
+        (ids.musicTrackUids.contains(s) ? null : '后缀 $s 不是曲目 uid') ??
+        _rawCoverage(raw),
+  ),
+  // ── tts_resume_points ──：tts_voice_preset.dart `resumeKeyFor(bookKey)`，值
+  // `jsonEncode(TtsResumePoint.toJson())` 经 PrefStore.setPref（s: 标签）；`fromJson` 要
+  // s / m / o 为整数、k 为字符串。
+  V182StateKeyFamily(
+    prefix: 'tts_resume_',
+    table: 'tts_resume_points',
+    check: (String s, String raw, V182SeedIdentities ids) {
+      if (!ids.bookKeys.contains(s)) return '后缀 $s 不是 epub_books.book_key';
+      final Map<String, Object?>? m = _taggedJsonObject(raw);
+      if (m == null ||
+          m['s'] is! int ||
+          m['m'] is! int ||
+          m['o'] is! int ||
+          m['k'] is! String) {
+        return 'TtsResumePoint.fromJson 解不出：$raw';
+      }
+      return null;
+    },
+  ),
+  // ── airing_calendar_cache ──：唯一键，值 `encodeAiringScheduleCache`（s: 标签）；
+  // `decodeAiringScheduleCache` 要 fetchedAtMs 整数、signature 字符串、episodes 数组且每项
+  // mediaId / episode / airingAt 为整数（不合格的项被静默跳过，这里要求全合格）。
+  V182StateKeyFamily(
+    prefix: 'airing_calendar_cache',
+    exactKey: true,
+    table: 'airing_calendar_cache',
+    check: (String s, String raw, V182SeedIdentities ids) {
+      final Map<String, Object?>? m = _taggedJsonObject(raw);
+      if (m == null ||
+          m['fetchedAtMs'] is! int ||
+          m['signature'] is! String ||
+          m['episodes'] is! List ||
+          (m['episodes']! as List<Object?>).isEmpty) {
+        return 'decodeAiringScheduleCache 解不出：$raw';
+      }
+      for (final Object? e in m['episodes']! as List<Object?>) {
+        if (e is! Map ||
+            e['mediaId'] is! int ||
+            e['episode'] is! int ||
+            e['airingAt'] is! int) {
+          return '剧集项不合格：$e';
+        }
+      }
+      return null;
+    },
+  ),
+  // ── update_feed_checks ──：update_check_scheduler.dart
+  // `updates_last_check_${kind.dbValue}`，值 int 毫秒。
+  V182StateKeyFamily(
+    prefix: 'updates_last_check_',
+    table: 'update_feed_checks',
+    check: (String s, String raw, V182SeedIdentities ids) =>
+        (_kUpdateFeedKindDbValues.contains(s)
+            ? null
+            : '后缀 $s 不是 UpdateFeedKind.dbValue') ??
+        _expectTaggedInt(raw, positive: true),
+  ),
+  // ── epub_spread_cache ──：epub_spread_analyzer.dart `saveCache` 经 FushiDatabase.setPref
+  // 写裸 JSON `{"<章>": bool}`；`loadCached` 直接 jsonDecode，带标签就解不出。
+  V182StateKeyFamily(
+    prefix: 'spread_match:',
+    table: 'epub_spread_cache',
+    check: (String s, String raw, V182SeedIdentities ids) {
+      if (!ids.bookKeys.contains(s)) return '后缀 $s 不是 epub_books.book_key';
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(raw);
+      } on FormatException {
+        return '不是裸 JSON：$raw';
+      }
+      if (decoded is! Map<String, Object?> || decoded.isEmpty) {
+        return '期望非空对象：$raw';
+      }
+      for (final MapEntry<String, Object?> e in decoded.entries) {
+        if (int.tryParse(e.key) == null || e.value is! bool) {
+          return '项不是 {章序号: bool}：$raw';
+        }
+      }
+      return null;
+    },
+  ),
+  // ── galgame_capture_memories ──：gal_hook_session_controller.dart
+  // `_captureMemoryKeyForGame` = exe 路径 trim + toLowerCase；值 `GalCaptureMemory.toJson()`
+  // 经仓库层 setPref（s: 标签），`fromJson` 要 excludedTracks 是字符串数组。
+  V182StateKeyFamily(
+    prefix: 'gal_capture_memory::',
+    table: 'galgame_capture_memories',
+    check: (String s, String raw, V182SeedIdentities ids) {
+      final bool knownExe = ids.galgameExePaths.any(
+        (String exe) => exe.trim().toLowerCase() == s,
+      );
+      if (!knownExe) return '后缀 $s 不是某个游戏 exe 路径的小写形态';
+      final Map<String, Object?>? m = _taggedJsonObject(raw);
+      final Object? excluded = m?['excludedTracks'];
+      if (m == null ||
+          excluded is! List ||
+          excluded.any((Object? e) => e is! String)) {
+        return 'GalCaptureMemory.fromJson 解不出：$raw';
+      }
+      return null;
+    },
+  ),
+  // ── galgame_lookup_surfaces ──：gal_lookup_surface_profile.dart
+  // `preferenceKeyForExePath` = 前缀 + normalizeExePath；值 `toJson()` 经仓库层 setPref；
+  // `tryFromJson` 要求键集合恰好六个、schemaVersion = 1、mode 合法、sha256 为 64 位小写十六进制。
+  V182StateKeyFamily(
+    prefix: 'gal_lookup_surface_v1::',
+    table: 'galgame_lookup_surfaces',
+    check: (String s, String raw, V182SeedIdentities ids) {
+      final bool knownExe = ids.galgameExePaths.any(
+        (String exe) => _normalizeExePath(exe) == s,
+      );
+      if (!knownExe) return '后缀 $s 不是某个游戏 exe 的规范路径';
+      final Map<String, Object?>? m = _taggedJsonObject(raw);
+      if (m == null) return '不是 s: 标签的 JSON 对象：$raw';
+      const Set<String> keys = <String>{
+        'schemaVersion',
+        'exePath',
+        'exeSha256',
+        'mode',
+        'unsafeLeftClickAccepted',
+        'variants',
+      };
+      if (m.keys.toSet().length != keys.length ||
+          !m.keys.every(keys.contains)) {
+        return '键集合不是 tryFromJson 要的六个：${m.keys}';
+      }
+      if (m['schemaVersion'] != 1 ||
+          m['exePath'] is! String ||
+          _normalizeExePath(m['exePath']! as String) != s ||
+          m['exeSha256'] is! String ||
+          !RegExp(r'^[0-9a-f]{64}$').hasMatch(m['exeSha256']! as String) ||
+          !const <String>{
+            'auto',
+            'nativeOnly',
+            'attachedOnly',
+            'off',
+          }.contains(m['mode']) ||
+          m['unsafeLeftClickAccepted'] is! bool ||
+          m['variants'] is! List) {
+        return 'GalLookupSurfaceProfileV1.tryFromJson 解不出：$raw';
+      }
+      return null;
+    },
+  ),
+];

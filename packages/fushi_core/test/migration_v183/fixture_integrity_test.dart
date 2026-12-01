@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 
 import 'support/fixture_db.dart';
 import 'support/fixture_sql.dart';
+import 'support/v182_state_key_families.dart';
 
 /// 入库冻结的发版 fixture 本身：确实出自声明的发版 tag、`user_version` 对得上、文本形态
 /// 可逆（还原再导出逐字节相同，说明没被手改成导出器写不出来的样子）。fixture 只能由
@@ -150,19 +151,6 @@ void main() {
         'video_remote_completed_',
         'video_remote_completed_at_',
         'video_duration_ms_',
-        'video_remote_delay_',
-        'video_remote_audio_track_',
-        'video_remote_secondary_subtitle_',
-        'video_remote_secondary_delay_',
-        'video_volume_',
-        'video_speed_',
-        'tts_resume_',
-        'airing_calendar_',
-        'updates_last_check_',
-        'video_danmaku_episode/',
-        'music_lyric_coverage_',
-        'spread_match:',
-        'gal_',
         'media_source_scan_index_',
         'local_audio_dbs',
         'audio_source_configs',
@@ -237,5 +225,94 @@ void main() {
     } finally {
       db.close();
     }
+  });
+  // F5b 键族（§10.1 第 3 条）：每族至少一行，且每一行（偏好表 + Profile 快照）都能被 v182
+  // 读取方按它的口径解出来——键后缀指向真实实体、值编码与写入方一致。判据在
+  // support/v182_state_key_families.dart，逐族注明了 v182 写入 / 读取方出处。
+  test('v182 fixture 的 F5b 状态键族齐全，且每行按 v182 读取方能解出来', () {
+    final Database db = sqlite3.openInMemory();
+    try {
+      loadDump(db, ReleaseFixture.v182.file.readAsStringSync());
+      Set<String> texts(String sql) => <String>{
+        for (final Row r in db.select(sql)) r.values.first! as String,
+      };
+      final V182SeedIdentities ids = V182SeedIdentities(
+        bookKeys: texts('SELECT book_key FROM epub_books'),
+        videoUids: texts('SELECT book_uid FROM video_books'),
+        collectionIds: <int>{
+          for (final Row r in db.select('SELECT id FROM media_collections'))
+            r.values.first! as int,
+        },
+        musicTrackUids: texts('SELECT track_uid FROM music_tracks'),
+        galgameExePaths: texts('SELECT exe_path FROM galgames'),
+      );
+      final Map<String, int> hits = <String, int>{
+        for (final V182StateKeyFamily f in kV182StateKeyFamilies) f.prefix: 0,
+      };
+      final List<String> problems = <String>[];
+      final ResultSet rows = db.select(
+        'SELECT key, value FROM preferences UNION ALL '
+        "SELECT key, value FROM profile_settings WHERE category = 'pref'",
+      );
+      for (final Row r in rows) {
+        final String key = r['key']! as String;
+        final V182StateKeyFamily? family = v182StateKeyFamilyOf(key);
+        if (family == null) continue;
+        hits[family.prefix] = hits[family.prefix]! + 1;
+        final String suffix = family.exactKey
+            ? ''
+            : key.substring(family.prefix.length);
+        final String? problem = family.check(
+          suffix,
+          r['value']! as String,
+          ids,
+        );
+        if (problem != null) problems.add('$key → $problem');
+      }
+      expect(problems, isEmpty);
+      for (final MapEntry<String, int> e in hits.entries) {
+        expect(e.value, greaterThan(0), reason: 'F5b 键族 ${e.key} 没有种子行');
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  // 判据本身能判红：上一版种子里那几类虚构形态（uid 当 bookKey、不存在的键、错的值编码、
+  // 游戏 id 当 exe 路径）每一行都要被拦下。
+  test('F5b 判据拦得住虚构的键名与值编码', () {
+    const V182SeedIdentities ids = V182SeedIdentities(
+      bookKeys: <String>{'b-win-epub'},
+      videoUids: <String>{'v-src-ep'},
+      collectionIds: <int>{1},
+      musicTrackUids: <String>{'t-live'},
+      galgameExePaths: <String>{r'D:\Games\VN\vn.exe'},
+    );
+    const Map<String, String> fabricated = <String, String>{
+      'tts_resume_u-b-win-epub': 's:{"s":1,"m":0,"o":0,"k":"a"}',
+      'tts_resume_b-win-epub': 's:{"section":1,"offset":120}',
+      'updates_last_check_github': 'i:1764000000000',
+      'video_danmaku_episode/v-src-ep': 's:bilibili:123',
+      'music_lyric_coverage_t-live': 'i:3',
+      'spread_match:b-win-epub': 's:{"0":true}',
+      'gal_capture_memory::g-1': 's:{"excludedTracks":[]}',
+      r'gal_capture_memory::d:\games\vn\vn.exe': 's:{"region":[0,0,100,100]}',
+      'video_watch_coverage_v-src-ep': 's:[[0,1000]]',
+      'video_remote_secondary_delay_r-remote1': 'i:-80',
+      'video_volume_collection_9': 'd:0.5',
+      'video_orientation::v-src-ep': 's:sideways',
+      'airing_calendar_cache':
+          's:{"fetchedAtMs":1,"signature":"x","episodes":[{"mediaId":"21"}]}',
+    };
+    for (final MapEntry<String, String> e in fabricated.entries) {
+      final V182StateKeyFamily? family = v182StateKeyFamilyOf(e.key);
+      expect(family, isNotNull, reason: e.key);
+      final String suffix = family!.exactKey
+          ? ''
+          : e.key.substring(family.prefix.length);
+      expect(family.check(suffix, e.value, ids), isNotNull, reason: e.key);
+    }
+    // 不存在的键（`airing_calendar_last_seen`）不属于任何 F5b 族。
+    expect(v182StateKeyFamilyOf('airing_calendar_last_seen'), isNull);
   });
 }
