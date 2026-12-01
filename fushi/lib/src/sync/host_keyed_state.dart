@@ -17,7 +17,6 @@
 library;
 
 import 'package:drift/drift.dart';
-import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:fushi/src/profile/remote_dictionary_profile_meta.dart'
     show remoteDictionaryHostIdOfProfileKey, remoteDictionaryProfileKey;
 import 'package:fushi/src/sync/hidden_remote_book.dart';
@@ -51,19 +50,16 @@ final class HostKeyedState {
     this.name, {
     required Future<void> Function(FushiDatabase db, HostKeyMerge merge)
     this.merge,
-    this.cachedPrefKeys = const <String>{},
   }) : handling = HostKeyedStateHandling.merged,
        note = null;
 
   const HostKeyedState.transient(this.name, {required String this.note})
     : handling = HostKeyedStateHandling.transient,
-      merge = null,
-      cachedPrefKeys = const <String>{};
+      merge = null;
 
   const HostKeyedState.pending(this.name, {required String this.note})
     : handling = HostKeyedStateHandling.pending,
-      merge = null,
-      cachedPrefKeys = const <String>{};
+      merge = null;
 
   /// 守卫表里引用的名字。
   final String name;
@@ -72,10 +68,6 @@ final class HostKeyedState {
 
   /// [HostKeyedStateHandling.merged] 的搬键实现（在调用方的库事务里跑，不自开事务）。
   final Future<void> Function(FushiDatabase db, HostKeyMerge merge)? merge;
-
-  /// 这项状态里经 `PreferencesRepository` 内存缓存读的偏好行：归并改了库之后，持有
-  /// 缓存的一方要按行重读（[hostKeyedStateMergedRevision]）。
-  final Set<String> cachedPrefKeys;
 
   /// transient 的理由 / pending 的 BUG 编号与根本方案。
   final String? note;
@@ -97,11 +89,7 @@ const List<HostKeyedState> kHostKeyedStates = <HostKeyedState>[
   ),
   HostKeyedState.merged('syncBaselineSlots', merge: _mergeSyncBaselineSlots),
   HostKeyedState.merged('sourceShareLedger', merge: _mergeSourceShareLedger),
-  HostKeyedState.merged(
-    'hiddenRemoteBooks',
-    merge: _mergeHiddenRemoteBooks,
-    cachedPrefKeys: <String>{kHiddenRemoteBooksPrefKey},
-  ),
+  HostKeyedState.merged('hiddenRemoteBooks', merge: _mergeHiddenRemoteBooks),
   HostKeyedState.merged('audiobookRevisions', merge: _mergeAudiobookRevisions),
   HostKeyedState.pending(
     'srsSyncDirectory',
@@ -119,16 +107,6 @@ const List<HostKeyedState> kHostKeyedStates = <HostKeyedState>[
     note: '视频遥控封面磁盘缓存的命名空间：键变了只是重新下载封面。',
   ),
 ];
-
-/// 归并事务改过库、且涉及 [HostKeyedState.cachedPrefKeys] 时自增。持有偏好缓存的一方
-/// （`AppModel`）据此按行重读这些键；与 `SyncRepository.fushiClientUrlsRevision` 同一
-/// 范式（进程内广播，消费方重读真值）。
-final ValueNotifier<int> hostKeyedStateMergedRevision = ValueNotifier<int>(0);
-
-/// 全部 [HostKeyedState.cachedPrefKeys]。
-Set<String> get hostKeyedCachedPrefKeys => <String>{
-  for (final HostKeyedState s in kHostKeyedStates) ...s.cachedPrefKeys,
-};
 
 /// 把 [merges] 逐项、逐个登记状态执行完。必须在调用方的库事务里调用（见库注释）；
 /// 任何一步抛错整个事务回滚，下次加载 / 写入重来。幂等：旧键名下没有行时是空操作。

@@ -445,63 +445,43 @@ class SyncRepository {
   // 故读写一律带 [SyncChannelScope]。
 
   Future<String?> getRootFolderId(SyncChannelScope scope) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyRootFolderId))))
-            .getSingleOrNull();
-    return row?.value;
+    return _db.getPref(scope.key(_keyRootFolderId));
   }
 
   Future<void> setRootFolderId(SyncChannelScope scope, String? id) async {
     final String key = scope.key(_keyRootFolderId);
     if (id == null) {
-      await (_db.delete(_db.preferences)..where((t) => t.key.equals(key))).go();
+      await _db.deletePrefs(<String>[key]);
       return;
     }
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(key: key, value: id),
-        );
+    await _db.putPrefRowUnstamped(key, id);
   }
 
   Future<Map<String, String>> getFolderCache(SyncChannelScope scope) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyFolderCache))))
-            .getSingleOrNull();
-    if (row == null) return {};
-    return Map<String, String>.from(
-      jsonDecode(row.value) as Map<String, dynamic>,
-    );
+    final String? raw = await _db.getPref(scope.key(_keyFolderCache));
+    if (raw == null) return {};
+    return Map<String, String>.from(jsonDecode(raw) as Map<String, dynamic>);
   }
 
   Future<void> setFolderCache(
     SyncChannelScope scope,
     Map<String, String> cache,
   ) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(
-            key: scope.key(_keyFolderCache),
-            value: jsonEncode(cache),
-          ),
-        );
+    await _db.putPrefRowUnstamped(
+      scope.key(_keyFolderCache),
+      jsonEncode(cache),
+    );
   }
 
   /// [scope] 通道的云盘内容判型缓存（`CloudLegacyMangaSniffer`）；没有或损坏返回空表。
   Future<Map<String, Object?>> getContentSniffCache(
     SyncChannelScope scope,
   ) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyContentSniffCache))))
-            .getSingleOrNull();
-    if (row == null) return <String, Object?>{};
+    final String? raw = await _db.getPref(scope.key(_keyContentSniffCache));
+    if (raw == null) return <String, Object?>{};
     final Object? decoded;
     try {
-      decoded = jsonDecode(row.value);
+      decoded = jsonDecode(raw);
     } on FormatException {
       // 缓存行坏了就当没有缓存：最坏是重新嗅探一遍，不影响任何用户数据。
       return <String, Object?>{};
@@ -515,24 +495,17 @@ class SyncRepository {
     SyncChannelScope scope,
     Map<String, Object?> entries,
   ) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(
-            key: scope.key(_keyContentSniffCache),
-            value: jsonEncode(entries),
-          ),
-        );
+    await _db.putPrefRowUnstamped(
+      scope.key(_keyContentSniffCache),
+      jsonEncode(entries),
+    );
   }
 
   Future<void> clearFolderCache(SyncChannelScope scope) async {
-    await (_db.delete(_db.preferences)..where(
-          (t) => t.key.isIn(<String>[
-            scope.key(_keyRootFolderId),
-            scope.key(_keyFolderCache),
-          ]),
-        ))
-        .go();
+    await _db.deletePrefs(<String>[
+      scope.key(_keyRootFolderId),
+      scope.key(_keyFolderCache),
+    ]);
   }
 
   /// 清掉**所有**通道的 folder 缓存（含解耦前的旧全局键）。
@@ -549,7 +522,7 @@ class SyncRepository {
         scope.key(_keyFolderCache),
       ],
     ];
-    await (_db.delete(_db.preferences)..where((t) => t.key.isIn(keys))).go();
+    await _db.deletePrefs(keys);
   }
 
   /// 一次性清理解耦前的**全局** folder 缓存键（BUG-1576 迁移）。
@@ -563,10 +536,7 @@ class SyncRepository {
   ///
   /// 幂等：键已不存在时是 no-op。
   Future<void> migrateFolderCacheToPerChannel() async {
-    await (_db.delete(_db.preferences)..where(
-          (t) => t.key.isIn(<String>[_keyRootFolderId, _keyFolderCache]),
-        ))
-        .go();
+    await _db.deletePrefs(<String>[_keyRootFolderId, _keyFolderCache]);
   }
 
   // ── Sync settings ─────────────────────────────────────────────────
@@ -784,18 +754,14 @@ class SyncRepository {
 
   Future<void> setDesktopCredentials(String? json) async {
     if (json == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyDesktopCredentials))).go();
+      await _deleteKey(_keyDesktopCredentials);
       return;
     }
     await _setString(_keyDesktopCredentials, _encodeSecret(json));
   }
 
   Future<void> clearDesktopSession() async {
-    await (_db.delete(
-      _db.preferences,
-    )..where((t) => t.key.equals(_keyDesktopCredentials))).go();
+    await _deleteKey(_keyDesktopCredentials);
   }
 
   // ── Backend type ───────────────────────────────────────────────────
@@ -1190,9 +1156,7 @@ class SyncRepository {
   Future<String?> getWebDavUrl() => _getStringOrNull(_keyWebDavUrl);
   Future<void> setWebDavUrl(String? url) async {
     if (url == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavUrl))).go();
+      await _deleteKey(_keyWebDavUrl);
       return;
     }
     await _setString(_keyWebDavUrl, url);
@@ -1201,9 +1165,7 @@ class SyncRepository {
   Future<String?> getWebDavUsername() => _getStringOrNull(_keyWebDavUsername);
   Future<void> setWebDavUsername(String? username) async {
     if (username == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavUsername))).go();
+      await _deleteKey(_keyWebDavUsername);
       return;
     }
     await _setString(_keyWebDavUsername, username);
@@ -1216,9 +1178,7 @@ class SyncRepository {
 
   Future<void> setWebDavPassword(String? password) async {
     if (password == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavPassword))).go();
+      await _deleteKey(_keyWebDavPassword);
       return;
     }
     await _setString(_keyWebDavPassword, _encodeSecret(password));
@@ -1786,11 +1746,6 @@ class SyncRepository {
     0,
   );
 
-  /// 候选列表「读-改-写」的进程级串行化：后台地址学习、链接配对各自读-改-写，
-  /// 并发时后写者会把前者的结果（甚至用户刚删掉的 host 连同 token）写回来
-  /// （审查问题 10）。[transform] 返回同一个实例 = 不写盘。
-  static Future<void> _urlsWriteChain = Future<void>.value();
-
   /// 配对列表的读-改-写口（地址列表；全局凭据另见 [setFushiClientToken]，两者同一条
   /// 写路径 [_updatePairing]）。[transform] 返回同一个实例 = 不写盘。
   Future<List<FushiClientUrl>> updateFushiClientUrls(
@@ -1799,46 +1754,51 @@ class SyncRepository {
 
   /// 配对事实（地址列表 + 全局凭据）唯一的写路径（批 3 B5）：
   ///
-  /// - 进程级串行（[_urlsWriteChain]），查词开关继承（[inheritInterconnectLookupDisabled]）。
+  /// - 读、改、写与键归并全在**一个库事务**里：同一个库上的事务互斥，后台地址学习、
+  ///   链接配对、设置页各自的读-改-写不会互相覆盖（并发时后写者把前者的结果、甚至用户
+  ///   刚删掉的 host 连同 token 写回来，审查问题 10）。不另设进程级写链——串行化的
+  ///   范围就是这个库，别的库（测试里每例一个）的写不会被排在一起。
+  /// - 查词开关继承（[inheritInterconnectLookupDisabled]）。
   /// - 写入前后两本身份账按 [hostKeyMerges] 算出要并的键（老 host 学到 / 认领到
-  ///   真实 hostId、换了凭据、规范键随老地址增删而变），与配对事实**同一个库事务**
-  ///   落盘（[mergeHostKeyedState]），任何一步失败都不落。
+  ///   真实 hostId、换了凭据、规范键随老地址增删而变），与配对事实同一事务落盘
+  ///   （[mergeHostKeyedState]），任何一步失败都不落。
+  /// - [urls] 返回同一个实例、[token] 与现值相同 = 不写盘。
   Future<List<FushiClientUrl>> _updatePairing({
     List<FushiClientUrl> Function(List<FushiClientUrl> current)? urls,
     (String?,)? token,
-  }) {
-    final Future<List<FushiClientUrl>> result = _urlsWriteChain.then((_) async {
-      final List<FushiClientUrl> before = await getFushiClientUrls();
-      final String? beforeToken = await getFushiClientToken();
-      final String? afterToken = token == null ? beforeToken : token.$1;
-      final List<FushiClientUrl> after = urls == null
-          ? before
-          : inheritInterconnectLookupDisabled(
-              before,
-              urls(before),
-              fallbackToken: afterToken,
-            );
-      final bool urlsChanged = !identical(after, before);
-      final bool tokenChanged = token != null && afterToken != beforeToken;
-      if (!urlsChanged && !tokenChanged) return after;
-      final List<HostKeyMerge> merges = hostKeyMerges(
-        HostIdentityBook<FushiClientUrl>(after, fallbackToken: afterToken),
-        before: HostIdentityBook<FushiClientUrl>(
-          before,
-          fallbackToken: beforeToken,
-        ),
-      );
-      await _db.transaction(() async {
+  }) async {
+    final (List<FushiClientUrl> after, bool changed) = await _db.transaction(
+      () async {
+        final List<FushiClientUrl> before = await getFushiClientUrls();
+        final String? beforeToken = await getFushiClientToken();
+        final String? afterToken = token == null ? beforeToken : token.$1;
+        final List<FushiClientUrl> after = urls == null
+            ? before
+            : inheritInterconnectLookupDisabled(
+                before,
+                urls(before),
+                fallbackToken: afterToken,
+              );
+        final bool urlsChanged = !identical(after, before);
+        final bool tokenChanged = token != null && afterToken != beforeToken;
+        if (!urlsChanged && !tokenChanged) return (after, false);
         if (urlsChanged) await _writeFushiClientUrls(after);
         if (tokenChanged) await _writeFushiClientToken(afterToken);
-        await mergeHostKeyedState(_db, merges);
-      });
-      if (urlsChanged || tokenChanged) fushiClientUrlsRevision.value++;
-      if (merges.isNotEmpty) hostKeyedStateMergedRevision.value++;
-      return after;
-    });
-    _urlsWriteChain = result.then<void>((_) {}, onError: (Object _) {});
-    return result;
+        await mergeHostKeyedState(
+          _db,
+          hostKeyMerges(
+            HostIdentityBook<FushiClientUrl>(after, fallbackToken: afterToken),
+            before: HostIdentityBook<FushiClientUrl>(
+              before,
+              fallbackToken: beforeToken,
+            ),
+          ),
+        );
+        return (after, true);
+      },
+    );
+    if (changed) fushiClientUrlsRevision.value++;
+    return after;
   }
 
   /// 每个库在本进程里只做一次的「加载时归并」（[_settleHostKeys]）。
@@ -1851,27 +1811,21 @@ class SyncRepository {
   /// 身份前把别名并进规范键（[hostKeyMerges]，不带 before）。之后的变化都由
   /// [_updatePairing] 在写入事务里并掉，本进程不再重复。失败则下次读时重来。
   ///
-  /// 配对列表在**同一个库事务里**读出并归并，不排进写链 [_urlsWriteChain]：读身份的
-  /// 一方不该等写链（写链是进程级静态链，排在它后面会把读侧绑在别处的写上）；与写链
-  /// 交错也安全——归并只由列表推出、全部幂等，写口自己的事务会再按写后的列表并一次。
+  /// 与写口 [_updatePairing] 一样在一个库事务里读列表并归并，两者互斥。
   Future<void> _settleHostKeys() {
     final Future<void>? done = _hostKeysSettled[_db];
     if (done != null) return done;
-    final Future<void> run = _db
-        .transaction<bool>(() async {
-          final List<HostKeyMerge> merges = hostKeyMerges(
-            HostIdentityBook<FushiClientUrl>(
-              await getFushiClientUrls(),
-              fallbackToken: await getFushiClientToken(),
-            ),
-          );
-          if (merges.isEmpty) return false;
-          await mergeHostKeyedState(_db, merges);
-          return true;
-        })
-        .then((bool merged) {
-          if (merged) hostKeyedStateMergedRevision.value++;
-        });
+    final Future<void> run = _db.transaction<void>(() async {
+      await mergeHostKeyedState(
+        _db,
+        hostKeyMerges(
+          HostIdentityBook<FushiClientUrl>(
+            await getFushiClientUrls(),
+            fallbackToken: await getFushiClientToken(),
+          ),
+        ),
+      );
+    });
     _hostKeysSettled[_db] = run;
     return run.catchError((Object e, StackTrace st) {
       _hostKeysSettled[_db] = null;
@@ -2210,13 +2164,14 @@ class SyncRepository {
       policy: PrefPolicy.local,
       kind: PrefKind.state,
     ),
-    // 主进程此刻打开的作品会话（值是本库自增配置 id，只给本机弹窗进程镜像用）。
-    // 主进程此刻打开的作品会话（发给弹窗进程镜像）：与 active_profile_id 同族。
+    // 主进程此刻打开的作品会话（值是本库自增配置 id，发给本机弹窗进程镜像）：策略与
+    // active_profile_id 同族。弹窗进程从**自己的偏好缓存**读它（`mirrorMainProcessWorkSession`），
+    // 只能靠 `prefs_version` 看到变化，所以类别是跨进程状态、写入抬水位。
     PrefKey<String>(
       kWorkProfileSessionPrefKey,
       defaultValue: '',
       policy: PrefPolicy.local,
-      kind: PrefKind.state,
+      kind: PrefKind.crossProcessState,
     ),
     // 「本版新内容」看到哪个版本：描述这台设备装过的包，跟去别的设备会误判。
     // 「本版新内容」看到哪个版本：描述本机装过的包，与新手引导标志同族。
@@ -3182,6 +3137,26 @@ class SyncRepository {
           policy: PrefPolicy.local,
           kind: PrefKind.state,
         ),
+    // 每轮同步都会写的按通道游标 / 目录缓存（[_perChannelSyncStateBases]）：只把类别登记
+    // 成状态（写入不抬 `prefs_version`，同步一轮不让弹窗进程整表重载），策略照登记前的
+    // 生效策略（未登记起算 + `sync_` 形状兜底 = profileUnsynced），各通道判定不变。
+    // 三者都经 [_setString] / [_getStringOrNull] 按裸字符串读写，登记成 [PrefKey.raw]。
+    for (final String base in _perChannelSyncStateBases)
+      for (final SyncChannelScope scope in SyncChannelScope.all)
+        PrefKey.raw(
+          scope.key(base),
+          policy: PrefPolicy.profileUnsynced,
+          kind: PrefKind.state,
+        ),
+  ];
+
+  /// 按通道分槽、每轮同步都写、但不在设备本地清单里的状态键基名（见 [prefKeyDefs]
+  /// 末尾）：冷却戳（解耦前就随备份恢复，见 [_perChannelDeviceLocalBases]）与云盘目录
+  /// 缓存。
+  static const List<String> _perChannelSyncStateBases = <String>[
+    _keyLastSyncMs,
+    _keyRootFolderId,
+    _keyFolderCache,
   ];
 
   // ── Helpers ───────────────────────────────────────────────────────
@@ -3195,21 +3170,12 @@ class SyncRepository {
   }
 
   Future<void> _deleteKey(String key) async {
-    await (_db.delete(_db.preferences)..where((t) => t.key.equals(key))).go();
+    await _db.deletePrefs(<String>[key]);
   }
 
-  Future<String?> _getStringOrNull(String key) async {
-    final row = await (_db.select(
-      _db.preferences,
-    )..where((t) => t.key.equals(key))).getSingleOrNull();
-    return row?.value;
-  }
+  Future<String?> _getStringOrNull(String key) => _db.getPref(key);
 
   Future<void> _setString(String key, String value) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(key: key, value: value),
-        );
+    await _db.putPrefRowUnstamped(key, value);
   }
 }

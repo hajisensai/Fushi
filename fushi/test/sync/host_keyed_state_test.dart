@@ -328,27 +328,24 @@ void main() {
     });
   });
 
-  test('归并改了缓存里的行：偏好缓存按行重读，读改写拿库里的当前清单', () async {
+  test('归并改的偏好行经提交报告进同一份偏好缓存，读改写拿库里的当前清单', () async {
     final PreferencesRepository prefs = PreferencesRepository(db);
-    await prefs.loadFromDb();
     await rawPairing(const <FushiClientUrl>[
       FushiClientUrl(url: 'https://lan:8765', hostId: hostId, token: 'tk'),
       FushiClientUrl(url: 'http://ddns:8765', token: 'tk'),
     ]);
     await hidden(<String>['http://ddns:8765']);
-    await prefs.reloadPrefRows(hostKeyedCachedPrefKeys);
+    await prefs.loadFromDb();
     expect(
       prefs.hiddenRemoteBooks.map((HiddenRemoteBook b) => b.sourceHost),
       <String?>['http://ddns:8765'],
     );
 
-    final int revision = hostKeyedStateMergedRevision.value;
     await sync.getHostIdentityBook();
-    expect(hostKeyedStateMergedRevision.value, greaterThan(revision));
-    await prefs.reloadPrefRows(hostKeyedCachedPrefKeys);
     expect(
       prefs.hiddenRemoteBooks.map((HiddenRemoteBook b) => b.sourceHost),
       <String?>[hostId],
+      reason: '不需要谁再按行重读：归并的写和偏好仓库读的是同一份缓存',
     );
 
     await prefs.updateHiddenRemoteBooks(
@@ -378,6 +375,5 @@ void main() {
           expect(s.note, isNotEmpty, reason: s.name);
       }
     }
-    expect(hostKeyedCachedPrefKeys, contains(kHiddenRemoteBooksPrefKey));
   });
 }

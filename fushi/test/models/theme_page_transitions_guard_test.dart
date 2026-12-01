@@ -29,8 +29,9 @@ void main() {
   late FushiDatabase db;
   late ThemeNotifier notifier;
 
-  setUp(() {
+  setUp(() async {
     db = FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
+    await db.prefsCore.load();
     notifier = ThemeNotifier(db, () => const TextTheme());
   });
 

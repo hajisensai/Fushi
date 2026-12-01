@@ -7,6 +7,11 @@ import 'package:fushi/src/media/collections/collection_episode_slot.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// 合集内分季（用户拍板「多季直接在合集里面分开」；分组是**文件名的纯函数、
 /// 不落库**）落到当前详情页形态：顶部大图 + 横向剧集轨 + 默认折叠的管理列表。
@@ -18,6 +23,7 @@ import 'package:fushi_core/fushi_core.dart';
 /// ③单季合集**不出现 tab**（不给普通合集平白加一层 UI）；
 /// ④分季纯派生：只看/只切 tab 绝不写 DB，表结构里也没有任何分组列。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FushiDatabase db;
@@ -132,7 +138,7 @@ void main() {
   ) async {
     useTallSurface(tester);
     await seedMultiSeason();
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     // hayase 式改版（TODO-2491）：集列表默认全量可见，不再有折叠的管理列表。
@@ -170,7 +176,7 @@ void main() {
       ('video/s1e2', 'Hibike! Euphonium - 02 (BD 1280x720 x264 AACx3)'),
       ('video/s2e2', 'Hibike! Euphonium 2 - 02 (BD 1280x720 x264 AAC)'),
     ]);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     final Finder tabs = find.byKey(
@@ -194,7 +200,7 @@ void main() {
   testWidgets('多季合集：切 tab 换成该季剧集', (WidgetTester tester) async {
     useTallSurface(tester);
     await seedMultiSeason();
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     // 无任何播放痕迹 → 续播落在全序第 0 个（S02E01），tab 随之停在第 2 季。
@@ -229,7 +235,7 @@ void main() {
       completed: const <String>{'video/s1e1', 'video/s1e2'},
       started: const <String>{'video/s2e1'},
     );
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     expect(railText('Show S02E01'), findsOneWidget);
@@ -246,7 +252,7 @@ void main() {
       ('video/e1', 'Show 01'),
       ('video/e2', 'Show 02'),
     ]);
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     expect(
@@ -266,7 +272,9 @@ void main() {
     // 页面每次落盘都会喊 onChanged 让库页刷新 —— 用它当「有没有写过 DB」的
     // 探针，比只比 sortIndex 强：把同一份顺序重写一遍，值不变但确实写了。
     int persistCalls = 0;
-    await tester.pumpWidget(buildApp(onChanged: () => persistCalls++));
+    await tester.pumpWidget(
+      memoryHostScope(_testHost, buildApp(onChanged: () => persistCalls++)),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('第 1 季'));
     await tester.pumpAndSettle();
@@ -286,7 +294,7 @@ void main() {
   ) async {
     useTallSurface(tester);
     await seedMultiSeason();
-    await tester.pumpWidget(buildApp());
+    await tester.pumpWidget(memoryHostScope(_testHost, buildApp()));
     await tester.pumpAndSettle();
 
     // 管理动作默认平铺、放不下才收进「⋯」（FushiAdaptiveActionStrip）；1280 宽

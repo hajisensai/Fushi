@@ -3752,7 +3752,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
     try {
       await _resolveAudioSlot(forceReload: true);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.openAlignmentImport', e, stack);
     }
     if (!mounted) return;

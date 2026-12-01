@@ -81,7 +81,7 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
     readStore: () async {
       try {
         return await ref.read(srsStoreProvider.future);
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.readStore', e, stack);
         return null;
       }
@@ -93,7 +93,7 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
         return await ref.read(srsStoreProvider.future);
       } on SrsStoreOpenBlocked {
         rethrow;
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.readRemoteStore', e, stack);
         return null;
       }
@@ -101,7 +101,7 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
     readMedia: () async {
       try {
         return await ref.read(srsMediaStoreProvider.future);
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.readMedia', e, stack);
         return null;
       }
@@ -754,7 +754,6 @@ class SrsAppRuntime {
   }
 
   List<String> _ignoredConflicts() {
-    if (!app.isPreferencesReady) return const <String>[];
     final Object? raw = app.prefsRepo.getPref(kIgnoredProfileConflictsPrefKey);
     return raw is List
         ? <String>[for (final Object? x in raw) '$x']
@@ -803,7 +802,6 @@ class SrsAppRuntime {
             _deferredConflictKey = conflict.ignoreKey;
             return;
           case SrsProfileConflictKeepSeparate():
-            if (!app.isPreferencesReady) return;
             await app.prefsRepo.setPref(
               kIgnoredProfileConflictsPrefKey,
               <String>[..._ignoredConflicts(), conflict.ignoreKey],
@@ -836,7 +834,7 @@ class SrsAppRuntime {
               );
             }
         }
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsAppRuntime.profileConflict', e, stack);
       } finally {
         _conflictDialogOpen = false;

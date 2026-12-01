@@ -98,7 +98,7 @@ void main() {
   Future<ReaderFushiSource> bindSource(FushiDatabase db) async {
     MediaSource.setDatabase(db);
     final ReaderFushiSource source = ReaderFushiSource.instance;
-    await source.refreshPreferencesFromDb();
+    await MediaSource.reloadSharedPreferences();
     return source;
   }
 

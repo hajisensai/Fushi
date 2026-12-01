@@ -36,6 +36,7 @@ import 'package:fushi_engine/sync/ttu_filename.dart';
 import '../helpers/test_platform_services.dart';
 import '../sync/fake_asset_store.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/shortcut_scope.dart';
 
 void main() {
   group('去重与收养（数据层）', () {
@@ -186,18 +187,20 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: gridShellTheme(),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => client,
-            remoteBookDownloadDestination: (RemoteBookInfo book) async =>
-                File('${pathProviderDir.path}/${book.title}.epub'),
-            remoteBookImporter: importAs,
-            remoteAudiobookFetcher: audiobookFetcher,
-            remoteAudiobookImporter: audiobookFetcher == null
-                ? null
-                : (File package, String? bookKeyOverride) async {},
+      child: withShortcutScope(
+        MaterialApp(
+          theme: gridShellTheme(),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              remoteBookClientLoader: () async => client,
+              remoteBookDownloadDestination: (RemoteBookInfo book) async =>
+                  File('${pathProviderDir.path}/${book.title}.epub'),
+              remoteBookImporter: importAs,
+              remoteAudiobookFetcher: audiobookFetcher,
+              remoteAudiobookImporter: audiobookFetcher == null
+                  ? null
+                  : (File package, String? bookKeyOverride) async {},
+            ),
           ),
         ),
       ),

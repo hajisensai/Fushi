@@ -475,7 +475,7 @@ extension _VideoWebSource on _VideoFushiPageState {
         initialSpeed: _playbackSpeed,
         initialVolume: _playbackVolume,
       );
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       // WebView2 Runtime 缺失 / 用户数据目录被占 / 资产缺失：落进带返回键的失败态。
       ErrorLogService.instance.log('VideoFushi.web', e, st);
       session.dispose();

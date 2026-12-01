@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 三个域统计页收敛到游戏页骨架（用户 2026-09-08「统计全改成游戏那种」）后的两个
 /// 共享件：
@@ -13,8 +14,10 @@ import 'package:fushi/src/pages/implementations/stat_shared.dart';
 Future<void> _pump(WidgetTester tester, Widget child) async {
   await tester.pumpWidget(
     TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(body: SingleChildScrollView(child: child)),
+      child: withShortcutScope(
+        MaterialApp(
+          home: Scaffold(body: SingleChildScrollView(child: child)),
+        ),
       ),
     ),
   );

@@ -28,6 +28,7 @@ import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 统一「浏览器设置」：浏览器本身 + 浏览器扩展各组。扩展各组的键名 / 缺省值以扩展为准，
 /// 改值写进 app 内浏览器的扩展存储（页内脚本读的同一份）；宽屏双栏、窄屏下钻。

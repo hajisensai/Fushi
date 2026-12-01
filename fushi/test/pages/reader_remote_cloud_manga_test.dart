@@ -26,6 +26,7 @@ import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 // 反馈 ecNgkRQcTk：云盘同步里未下载的漫画（`<title>.manga.zip`）以「远端 · 未下载」
 // 占位卡出现在**书籍**书架而不是漫画书架。本文件走真实 [CloudRemoteBookClient]
@@ -100,20 +101,22 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        builder: (BuildContext context, Widget? child) =>
-            child ?? const SizedBox.shrink(),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            mangaOnly: mangaOnly,
-            remoteBookClientLoader: () async => CloudRemoteBookClient(
-              backend: backend,
-              backendType: SyncBackendType.oneDrive,
-              rootFolderId: 'root',
-              database: db,
+      child: withShortcutScope(
+        MaterialApp(
+          builder: (BuildContext context, Widget? child) =>
+              child ?? const SizedBox.shrink(),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              mangaOnly: mangaOnly,
+              remoteBookClientLoader: () async => CloudRemoteBookClient(
+                backend: backend,
+                backendType: SyncBackendType.oneDrive,
+                rootFolderId: 'root',
+                database: db,
+              ),
+              remoteBookDownloadDestination: (RemoteBookInfo book) async =>
+                  File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
             ),
-            remoteBookDownloadDestination: (RemoteBookInfo book) async =>
-                File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
           ),
         ),
       ),

@@ -61,13 +61,32 @@ class DictionaryRepository {
   static const int popupSearchCacheMaxBytes = 8 << 20; // 8 MB
   static const int popupSearchCacheMaxBytesLowMemory = 2 << 20; // 2 MB
 
-  List<Dictionary> _dictionariesCache = [];
+  /// 已装载的本机词典元数据（按 `order` 排好）；null = 还没 [loadFromDb]。装载前读任何
+  /// 由它派生的东西都抛 [PrefsNotLoadedError]（BUG-5637）：以前是空表，「词典仓库没装载」
+  /// 被读成「没装词典」，调用方拿空集合 / 默认值冒充用户的词典配置。
+  List<Dictionary>? _loadedDictionaries;
+
+  List<Dictionary> get _dictionariesCache =>
+      _loadedDictionaries ?? (throw _notLoaded());
+
+  set _dictionariesCache(List<Dictionary> value) => _loadedDictionaries = value;
+
+  static PrefsNotLoadedError _notLoaded() => PrefsNotLoadedError(
+    '词典仓库还没装载：先 await loadFromDb()（AppModel 在本代库会话打开时建仓库、'
+    '初始化完成前装载），不要把「没装载」读成「没装词典」',
+  );
 
   /// 服务器托管词典（`remote_dictionary_metadata`）里**此刻参与查词**的那些：所属
   /// host 仍在配对列表里且开着「用这台服务器查词典」（[remoteDictionaryLookupHostIdsOf]）。
   /// 按 `order` 排好。没配对 / 关掉的 host 的行留在库里（重新配对时设置还在），只是
   /// 不进这里。
-  List<RemoteDictionary> _remoteDictionariesCache = const <RemoteDictionary>[];
+  List<RemoteDictionary>? _loadedRemoteDictionaries;
+
+  List<RemoteDictionary> get _remoteDictionariesCache =>
+      _loadedRemoteDictionaries ?? (throw _notLoaded());
+
+  set _remoteDictionariesCache(List<RemoteDictionary> value) =>
+      _loadedRemoteDictionaries = value;
 
   /// [remoteDictionaries] 换了内容就 +1（重读目录 / 配置写入）。词典管理页据此重建；
   /// 静态是因为换库 / 切配置时 AppModel 会换掉仓库实例，页面监听不该跟着丢。
@@ -706,7 +725,7 @@ class DictionaryRepository {
   /// [reloadMetadataIfChangedInDb] 里对账。远端查词的总闸
   /// （`AppModel.remoteLookupEnabled`）就从这里派生，没有单独的全局开关。
   Set<String> get remoteLookupHostIds =>
-      _loadedRemoteSnapshot?.hosts ?? const <String>{};
+      (_loadedRemoteSnapshot ?? (throw _notLoaded())).hosts;
 
   /// 读服务器词典目录行与此刻参与查词的 host（配对列表是同一个库里的偏好，见
   /// [remoteDictionaryLookupHostIdsOf]）。

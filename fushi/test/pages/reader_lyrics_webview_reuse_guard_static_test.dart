@@ -140,7 +140,7 @@ void main() {
       '  Future<void> _loadLyricsPage()',
     );
     expect(guarded, contains('await _loadLyricsPageUnguarded();'));
-    expect(guarded, contains('} catch (e, stack) {'));
+    expect(guarded, contains('} on Exception catch (e, stack) {'));
     expect(guarded, contains("'ReaderFushi.loadLyricsPage'"));
     final String load = methodBody(
       lyrics,

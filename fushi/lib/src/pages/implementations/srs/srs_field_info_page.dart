@@ -155,11 +155,10 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
 
   Future<void> _load() async {
     try {
-      final SrsCollection? store = await readSrsCollection(ref);
-      if (store == null) throw StateError('srs store unavailable');
+      final SrsCollection store = await requireSrsCollection(ref);
       final SrsNoteTypeView? type = await store.noteType(widget.noteTypeId);
       if (type == null || type.fieldById(widget.fieldId) == null) {
-        throw StateError('field not found');
+        throw SrsUnavailableException.missing('field ${widget.fieldId}');
       }
       // 只要一条样本：走索引取第一条 id，不把整个类型的笔记都列出来。
       final List<String> notes = await store.noteIdsOfType(type.id, limit: 1);
@@ -184,7 +183,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
       _description.text = _saved;
       _spot = _renderSpotlight(type);
       setState(() => _loading = false);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsFieldInfo.load', e, stack);
       if (mounted) {
         setState(() {
