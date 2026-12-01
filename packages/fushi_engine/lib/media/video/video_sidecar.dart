@@ -387,31 +387,39 @@ Future<String?> findSidecarSubtitle(
 
   final List<String> mine = listSidecarSubtitles(baseNameNoExt, dirFiles);
   if (mine.isEmpty) return null;
-  final String? picked = await _pickSidecarWithSniff(
-    dir,
+  Future<File> localFile(String name) async => File(p.join(dir, name));
+  final String? picked = await pickSidecarWithScriptSniff(
     baseNameNoExt,
     mine,
-    langCode,
+    langCode: langCode,
+    localFileOf: localFile,
   );
   if (picked != null) return p.normalize(p.join(dir, picked));
   if (langCode.trim().isNotEmpty || fallbackLanguage == null) return null;
   final String fallback = (await fallbackLanguage()).trim();
   if (fallback.isEmpty) return null;
-  final String? byFallback = await _pickSidecarWithSniff(
-    dir,
+  final String? byFallback = await pickSidecarWithScriptSniff(
     baseNameNoExt,
     mine,
-    fallback,
+    langCode: fallback,
+    localFileOf: localFile,
   );
   return byFallback == null ? null : p.normalize(p.join(dir, byFallback));
 }
 
-Future<String?> _pickSidecarWithSniff(
-  String dir,
+/// [pickSidecar] 的读盘版：[mine] 是已认给这个视频的外挂字幕原名（[listSidecarSubtitles]
+/// 的结果），目标是带书写系统的中文而标记分不出繁简时，对
+/// [sidecarSubtitlesNeedingScriptSniff] 列出的那几份读正文判繁简，再交给
+/// [rankSidecarSubtitles] 排。播放器（[findSidecarSubtitle]）与来源扫描（本地 / 网络
+/// 传输，[localFileOf] 负责把候选落到本地文件）共用这一份，不各写一套。
+///
+/// 读不出（[FileSystemException]）的候选按「书写系统未知」排，不让一份坏字幕拖垮挑选。
+Future<String?> pickSidecarWithScriptSniff(
   String baseNameNoExt,
-  List<String> mine,
-  String langCode,
-) async {
+  List<String> mine, {
+  required String langCode,
+  required Future<File> Function(String name) localFileOf,
+}) async {
   final Map<String, ChineseScript> contentScripts = <String, ChineseScript>{};
   for (final String name in sidecarSubtitlesNeedingScriptSniff(
     baseNameNoExt,
@@ -419,7 +427,7 @@ Future<String?> _pickSidecarWithSniff(
     langCode: langCode,
   )) {
     final ChineseScript? script = await _sniffChineseScript(
-      File(p.join(dir, name)),
+      await localFileOf(name),
     );
     if (script != null) contentScripts[name] = script;
   }

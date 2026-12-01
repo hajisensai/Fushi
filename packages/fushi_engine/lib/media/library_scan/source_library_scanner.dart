@@ -35,6 +35,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:collection/collection.dart' show MapEquality;
 import 'package:drift/drift.dart' show Value;
 import 'package:path/path.dart' as p;
 
@@ -42,7 +43,12 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/media/video/video_member_file.dart';
-import 'package:fushi_engine/media/video/video_sidecar.dart' show pickSidecar;
+import 'package:fushi_engine/media/video/video_sidecar.dart'
+    show
+        listSidecarSubtitles,
+        pickSidecar,
+        pickSidecarWithScriptSniff,
+        sidecarSubtitlesNeedingScriptSniff;
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart'
     show isSourceIncomingPath;
@@ -204,22 +210,72 @@ bool _listEquals(List<String> a, List<String> b) {
 /// One pending video item: video path + associated same-stem subtitle (or null).
 @immutable
 class ScanVideoItem {
-  const ScanVideoItem({required this.videoPath, this.subtitlePath});
+  const ScanVideoItem({
+    required this.videoPath,
+    this.subtitlePath,
+    this.subtitleScriptSniff,
+  });
 
   /// Full video file path (source namespace).
   final String videoPath;
 
-  /// Associated subtitle full path; null when no same-name subtitle.
+  /// Associated subtitle full path; null when no same-name subtitle. Picked by
+  /// the plan from file names alone; when [subtitleScriptSniff] is set the
+  /// import phase re-picks after reading the ambiguous candidates.
   final String? subtitlePath;
+
+  /// 规划阶段（纯函数、不读盘）分不出繁简时留给导入阶段的读正文判据；null = 文件名
+  /// 已够用。
+  final ScanSubtitleScriptSniff? subtitleScriptSniff;
 
   @override
   bool operator ==(Object other) =>
       other is ScanVideoItem &&
       other.videoPath == videoPath &&
-      other.subtitlePath == subtitlePath;
+      other.subtitlePath == subtitlePath &&
+      other.subtitleScriptSniff == subtitleScriptSniff;
 
   @override
-  int get hashCode => Object.hash(videoPath, subtitlePath);
+  int get hashCode => Object.hash(videoPath, subtitlePath, subtitleScriptSniff);
+}
+
+/// 视频外挂字幕的「读正文判繁简」待办：首选字幕语言是带书写系统的中文（`zh-Hant` /
+/// `zh-Hans`），而候选只标了 `zh` 或没标语言（[sidecarSubtitlesNeedingScriptSniff]
+/// 非空）。规划是纯函数，读盘交给导入阶段经来源传输做（与播放器
+/// [pickSidecarWithScriptSniff] 同一份判据）。
+@immutable
+class ScanSubtitleScriptSniff {
+  const ScanSubtitleScriptSniff({
+    required this.videoStem,
+    required this.langCode,
+    required this.candidatePaths,
+  });
+
+  /// 视频文件名去扩展名（与规划时喂给 [pickSidecar] 的同一个主干）。
+  final String videoStem;
+
+  /// 首选字幕语言标签（宿主端口 `preferredSubtitleLanguage`）。
+  final String langCode;
+
+  /// 认给这个视频的全部外挂字幕：原名 → 来源路径（[listSidecarSubtitles] 的顺序）。
+  final Map<String, String> candidatePaths;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ScanSubtitleScriptSniff &&
+      other.videoStem == videoStem &&
+      other.langCode == langCode &&
+      const MapEquality<String, String>().equals(
+        other.candidatePaths,
+        candidatePaths,
+      );
+
+  @override
+  int get hashCode => Object.hash(
+    videoStem,
+    langCode,
+    const MapEquality<String, String>().hash(candidatePaths),
+  );
 }
 
 /// One pending playlist item: an m3u8/m3u manifest scanned in a video source.
@@ -1257,18 +1313,36 @@ ScanPlan planScanFromFileList(
       final String dir = p.dirname(e.path);
       final List<String> siblings = namesByDir[dir] ?? const <String>[];
       // 同名外挂字幕与播放器同一条规则（[pickSidecar]：最长主干认领 + 按首选字幕语言
-      // [subtitleLanguage] 排语言档），不另立一套；不读正文判繁简（规划是纯函数）。
+      // [subtitleLanguage] 排语言档），不另立一套。规划是纯函数不读盘：要读正文判
+      // 繁简的候选记进 [ScanSubtitleScriptSniff]，导入阶段读完再按同一条规则重挑。
+      final String stem = p.basenameWithoutExtension(e.name);
       final String? subtitle = pickSidecar(
-        p.basenameWithoutExtension(e.name),
+        stem,
         siblings,
         langCode: subtitleLanguage,
       );
       final Map<String, String> dirPaths =
           pathByDir[dir] ?? const <String, String>{};
+      final List<String> mine = listSidecarSubtitles(stem, siblings);
+      final bool needsSniff = sidecarSubtitlesNeedingScriptSniff(
+        stem,
+        mine,
+        langCode: subtitleLanguage,
+      ).isNotEmpty;
       videos.add(
         ScanVideoItem(
           videoPath: e.path,
           subtitlePath: subtitle == null ? null : dirPaths[subtitle],
+          subtitleScriptSniff: needsSniff
+              ? ScanSubtitleScriptSniff(
+                  videoStem: stem,
+                  langCode: subtitleLanguage,
+                  candidatePaths: <String, String>{
+                    for (final String name in mine)
+                      if (dirPaths[name] case final String path) name: path,
+                  },
+                )
+              : null,
         ),
       );
     }
@@ -3944,6 +4018,25 @@ class SourceLibraryScanner {
     // Temp dir only used by non-local transports (copyToLocal downloads here);
     // for local transport copyToLocal returns the original path unchanged.
     Directory? subtitleTmp;
+    Directory scratch() =>
+        subtitleTmp ??= createScratchTempSync('m1c_scan_subs_');
+
+    // 视频的外挂字幕：规划按文件名挑好了；规划分不出繁简的（[ScanVideoItem.
+    // subtitleScriptSniff]）经来源传输把候选落到本地读正文，与播放器同一份判据重挑
+    // （[pickSidecarWithScriptSniff]）。入库与搬家改绑都只认这里的结果。
+    Future<String?> subtitleOf(ScanVideoItem item) async {
+      final ScanSubtitleScriptSniff? sniff = item.subtitleScriptSniff;
+      if (sniff == null) return item.subtitlePath;
+      final Directory tmp = scratch();
+      final String? picked = await pickSidecarWithScriptSniff(
+        sniff.videoStem,
+        sniff.candidatePaths.keys.toList(),
+        langCode: sniff.langCode,
+        localFileOf: (String name) async =>
+            File(await fs.copyToLocal(sniff.candidatePaths[name]!, tmp.path)),
+      );
+      return picked == null ? null : sniff.candidatePaths[picked];
+    }
 
     try {
       final List<String> createdPaths = <String>[];
@@ -3976,9 +4069,10 @@ class SourceLibraryScanner {
             // 合集归属 / 统计全在原 bookUid 上，原样保住，不再另建 `X (2)`。
             // 字幕 sidecar 只在旧字幕已失效、新位置有字幕时才跟着换。
             rebindMoves[moved.videoPath] = item.videoPath;
-            if (item.subtitlePath != null &&
-                await _isDeadLocalPath(moved.subtitleSource)) {
-              rebindMoves[moved.subtitleSource!] = item.subtitlePath!;
+            if (await _isDeadLocalPath(moved.subtitleSource)) {
+              if (await subtitleOf(item) case final String subtitle) {
+                rebindMoves[moved.subtitleSource!] = subtitle;
+              }
             }
             sidecarArtifactPaths ??= <String>[
               for (final VideoSidecarArtifactRow a
@@ -4054,20 +4148,20 @@ class SourceLibraryScanner {
           String? subtitleFormat;
           String? streamSpecJson;
           List<AudioCue> cues = const <AudioCue>[];
+          final String? subtitlePath = await subtitleOf(item);
           if (streamInPlace) {
-            final String? subUrl = item.subtitlePath;
+            final String? subUrl = subtitlePath;
             streamSpecJson = StreamVideoSpec(
               subtitleUrl: subUrl,
               subtitleFileName: subUrl == null
                   ? null
                   : sourceEntryBasename(subUrl),
             ).toStorageJson();
-          } else if (item.subtitlePath != null) {
-            final String fmt = _extOf(p.basename(item.subtitlePath!));
-            subtitleTmp ??= createScratchTempSync('m1c_scan_subs_');
+          } else if (subtitlePath != null) {
+            final String fmt = _extOf(p.basename(subtitlePath));
             final String localSub = await fs.copyToLocal(
-              item.subtitlePath!,
-              subtitleTmp.path,
+              subtitlePath,
+              scratch().path,
             );
             // readTextWithEncoding(File) keeps the non-UTF-8 charset detection;
             // local copyToLocal returns the original path so behaviour is
@@ -4078,7 +4172,7 @@ class SourceLibraryScanner {
               format: fmt,
               bookUid: bookUid,
             );
-            subtitleSource = item.subtitlePath;
+            subtitleSource = subtitlePath;
             subtitleFormat = fmt;
           }
 
@@ -4165,9 +4259,10 @@ class SourceLibraryScanner {
         firstError: firstError,
       );
     } finally {
-      if (subtitleTmp != null) {
+      final Directory? tmp = subtitleTmp;
+      if (tmp != null) {
         try {
-          subtitleTmp.deleteSync(recursive: true);
+          tmp.deleteSync(recursive: true);
         } catch (_) {}
       }
     }

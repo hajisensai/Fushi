@@ -66,4 +66,30 @@ void main() {
   test('subtitle_language 留空（自动）：几种语言混着时不猜', () async {
     expect(await scannedSubtitle(''), isNull);
   });
+
+  /// 两份只标中文、分不出繁简的候选（`.zh` 是简体正文、`.chi` 是繁体正文）。
+  void writeChineseCandidates() {
+    String srt(String line) =>
+        '1\n00:00:01,000 --> 00:00:03,000\n$line\n\n'
+        '2\n00:00:04,000 --> 00:00:06,000\n$line\n';
+    for (final String name in <String>['movie.ja.srt', 'movie.en.srt']) {
+      File(p.join(libraryRoot.path, name)).deleteSync();
+    }
+    File(
+      p.join(libraryRoot.path, 'movie.zh.srt'),
+    ).writeAsStringSync(srt('这是简体中文的对话，我们说话时会这样写。这里还有国际电视节目。'));
+    File(
+      p.join(libraryRoot.path, 'movie.chi.srt'),
+    ).writeAsStringSync(srt('這是繁體中文的對話，我們說話時會這樣寫。這裡還有國際電視節目。'));
+  }
+
+  test('subtitle_language: zh-Hant，标记分不出繁简时读正文挑繁体', () async {
+    writeChineseCandidates();
+    expect(await scannedSubtitle('zh-Hant'), 'movie.chi.srt');
+  });
+
+  test('subtitle_language: zh-Hans，同一组候选挑简体', () async {
+    writeChineseCandidates();
+    expect(await scannedSubtitle('zh-Hans'), 'movie.zh.srt');
+  });
 }

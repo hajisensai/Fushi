@@ -53,4 +53,29 @@ void main() {
       'Movie.Eng.srt',
     );
   });
+
+  test('首选繁 / 简中文而标记分不出时，规划把候选留给导入阶段读正文', () {
+    ScanPlan planOf(String subtitleLanguage) =>
+        planScanFromFileList(<SourceFileEntry>[
+          for (final String n in <String>[
+            'EP01.mkv',
+            'EP01.zh.srt',
+            'EP01.chi.srt',
+          ])
+            _file(p.join(root, n)),
+        ], subtitleLanguage: subtitleLanguage);
+    final ScanSubtitleScriptSniff? sniff = planOf(
+      'zh-Hant',
+    ).videos.single.subtitleScriptSniff;
+    expect(sniff, isNotNull);
+    expect(sniff!.videoStem, 'EP01');
+    expect(sniff.langCode, 'zh-Hant');
+    expect(sniff.candidatePaths, <String, String>{
+      'EP01.zh.srt': p.join(root, 'EP01.zh.srt'),
+      'EP01.chi.srt': p.join(root, 'EP01.chi.srt'),
+    });
+    // 标记已够用（不是带书写系统的中文）：不读盘。
+    expect(planOf('ja').videos.single.subtitleScriptSniff, isNull);
+    expect(planOf('').videos.single.subtitleScriptSniff, isNull);
+  });
 }
