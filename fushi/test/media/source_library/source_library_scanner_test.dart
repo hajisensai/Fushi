@@ -5,7 +5,7 @@
 //      rows with sourceId + parses sidecar cues + writes updateMediaSourceScanResult.
 //  (3) SourceLibraryScanner.scan over a real temp dir (book kind): imports EPUB via
 //      the real isolate, epub_books.sourceId backfilled.
-//  (4) sourceId backfill is opt-in: saveVideoBook/EpubImporter without sourceId
+//  (4) sourceId backfill is opt-in: video rows / EpubImporter without sourceId
 //      leave the column NULL (backward compatible).
 
 import 'dart:convert';
@@ -574,12 +574,12 @@ void main() {
   });
 
   group('sourceId backfill is opt-in (backward compatible)', () {
-    test('saveVideoBook without sourceId leaves the column NULL', () async {
+    test('upsertVideoBook without sourceId leaves the column NULL', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
       final VideoBookRepository repo = VideoBookRepository(db);
 
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/manual'),
           title: const Value('Manual'),
@@ -593,7 +593,7 @@ void main() {
       expect(row!.sourceId, isNull);
     });
 
-    test('saveVideoBook with sourceId backfills the column', () async {
+    test('upsertVideoBook with sourceId backfills the column', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
       final VideoBookRepository repo = VideoBookRepository(db);
@@ -607,14 +607,13 @@ void main() {
         ),
       );
 
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/scanned'),
           title: const Value('Scanned'),
           videoPath: const Value('/srv/vids/scanned.mp4'),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-        ),
-        sourceId: sid,
+        ).copyWith(sourceId: Value<int?>(sid)),
       );
 
       final VideoBookRow? row = await repo.getByBookUid('video/scanned');
@@ -1345,7 +1344,7 @@ void main() {
   // A .m3u8 manifest sitting in a scanned video source folder must import as a
   // PLAYLIST VideoBook (playlistJson carrying the parsed episodes), NOT be
   // ignored (the reported bug) and NOT be mis-imported as a single video.
-  // Reuses parseM3u8 + saveVideoBook, the same persistence as the manual
+  // Reuses parseM3u8 + VideoLibraryIntake, the same persistence as the manual
   // "playlist" button and the drag-drop importNewPlaylist path.
   group('SourceLibraryScanner.scan video playlist (TODO-1237)', () {
     late Directory tmp;
@@ -1457,7 +1456,7 @@ ep2.mp4
           (await db.getAllMediaCollections()).single;
 
       // 用户删除合集后清单文件仍留在扫描根：重扫必须尊重删除墓碑，不得由
-      // importSplitPlaylist 的 createMediaCollection 把删除静默撤销。
+      // admitSplitPlaylist 的 createMediaCollection 把删除静默撤销。
       await db.deleteMediaCollection(playlist.id);
       await SourceLibraryScanner(db, transcribeAudiobook: null).scan(source);
       expect(
@@ -1794,7 +1793,7 @@ sub_b/ep2.mp4
           'current manifest (BUG-830), not silently skip',
     );
     expect(
-      src.contains('importSplitPlaylist('),
+      src.contains('admitSplitPlaylist('),
       isTrue,
       reason: 'playlist scan must split into per-episode rows + a collection',
     );

@@ -83,11 +83,11 @@ void main() {
     final String playlist = _slice(
       dialogSource,
       'Future<void> _importPlaylistFromPath(',
-      'Future<String> _uniqueBookUid(',
+      'Future<void> _doImport()',
     );
     _expectOrdered(playlist, <String>[
       '_runVideoImportCoverMutation(',
-      'importSplitPlaylist(',
+      'admitSplitPlaylist(',
       '_admitAutoFrameCoverWrite(',
       'extractPlaylistCover(',
       'updateCover(',
@@ -101,10 +101,10 @@ void main() {
     );
     _expectOrdered(local, <String>[
       '_runVideoImportCoverMutation(',
-      '_uniqueBookUid(',
+      'admitLocalFiles(',
+      'FreshVideoIdentity(',
       '_admitAutoFrameCoverWrite(',
       'extractVideoCover(',
-      'saveVideoBook(',
       '_commitAutoFrameCoverWrite(',
     ]);
 
@@ -117,10 +117,10 @@ void main() {
     );
     _expectOrdered(stream, <String>[
       '_runVideoImportCoverMutation(',
-      'uniqueVideoBookUid(',
+      'admitRemoteReferences(',
+      'FreshVideoIdentity(uidBase: streamVideoBookUid(url))',
       '_admitAutoFrameCoverWrite(',
       '_resolveYoutubeImportCover(',
-      'saveVideoBook(',
       '_commitAutoFrameCoverWrite(',
     ]);
     expect(stream, contains('downloadCover: coverMetaStore != null'));
@@ -133,7 +133,7 @@ void main() {
       compactCode(dialogStream),
       contains('StreamVideoUrlImporter(widget.repo).importUrl('),
     );
-    expect(dialogStream, isNot(contains('saveVideoBook(')));
+    expect(dialogStream, isNot(contains('admitRemoteReferences(')));
   });
 
   test('YouTube 受保护或 maintenance 路径只取标题、不派生封面文件', () {
@@ -178,11 +178,10 @@ void main() {
     );
     _expectOrdered(upsert, <String>[
       'runExternalVideoCoverMutation(',
-      'findByVideoPath(',
-      'allowsAutoFrameWrite(candidateUid)',
+      'admitLocalFiles(',
+      'allowsAutoFrameWrite(bookUid)',
       'extractVideoCover(',
-      'saveVideoBook(',
-      'markAutoFrameAfterWrite(candidateUid)',
+      'markAutoFrameAfterWrite(bookUid)',
     ]);
   });
 }

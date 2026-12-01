@@ -1,0 +1,153 @@
+import 'package:analyzer/analysis_rule/rule_context.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/type.dart';
+import 'package:analyzer/error/error.dart';
+
+import '../ledger/video_rows_via_intake.dart';
+import '../ratchet.dart';
+
+/// 视频条目表的新建 / 覆盖只经入库单一入口 `VideoLibraryIntake`（架构重构 E4）。
+///
+/// 被守住的那类问题：「一个视频进库」此前没有唯一原语，十几个入口各自拼 uid、各自
+/// 查重、各自写行，搬家识别（BUG-2979 / BUG-4820 / BUG-5530）修在一个入口上，别的入口
+/// 照样带着旧的身份缺陷。身份规则现在只在入口里，这条规则让绕开它的写法写不出来：
+///
+/// - 调用 / tear-off fushi_core `FushiDatabase.upsertVideoBook`（按解析出的方法元素判：
+///   声明在 `package:fushi_core/` 里名叫 `upsertVideoBook` 的实例方法）；
+/// - 把视频条目表交给 `into(...)`（按实参的静态类型判：fushi_core 生成的
+///   `$VideoBooksTable`）；
+/// - 字符串字面量里的 `INSERT … INTO video_books` 裸 SQL。
+///
+/// 改已在库的行的某几列（进度、封面、字幕选择）走各自的 `update`，不归这条规则管。
+class VideoRowsViaIntakeRule extends RatchetedRule {
+  VideoRowsViaIntakeRule()
+    : super(VideoRowsViaIntake.ledger, description: '视频条目只经入库单一入口写入');
+
+  static const String ruleName = VideoRowsViaIntake.ruleName;
+
+  static const LintCode code = LintCode(
+    ruleName,
+    'Video rows are created only by VideoLibraryIntake ({0}): {1}',
+    correctionMessage:
+        'Admit the video through VideoLibraryIntake.admitLocalFiles / '
+        'admitDiscTitles / admitRemoteReferences '
+        '(packages/fushi_engine/lib/media/video/video_library_intake.dart); '
+        'update existing rows through the column-specific update methods.',
+    severity: DiagnosticSeverity.WARNING,
+  );
+
+  static const LintCode stale = LintCode(
+    '${ruleName}_stale_allowance',
+    'fushi_lints allows {1} direct video row write(s) ({0}) in this file but '
+        'found {2}.',
+    correctionMessage:
+        'Lower or delete the Allowance in '
+        'packages/fushi_lints/lib/src/ledger/video_rows_via_intake.dart.',
+    severity: DiagnosticSeverity.WARNING,
+  );
+
+  @override
+  LintCode get violationCode => code;
+
+  @override
+  LintCode get staleCode => stale;
+
+  @override
+  List<RuleSite> collect(CompilationUnit unit, RuleContext context) {
+    final _Collector collector = _Collector(repoRelativePath(context)!);
+    unit.accept(collector);
+    return collector.sites;
+  }
+}
+
+class _Collector extends RecursiveAstVisitor<void> {
+  _Collector(this.path);
+
+  final String path;
+  final List<RuleSite> sites = <RuleSite>[];
+
+  static final RegExp _sqlInsert = RegExp(
+    r'\bINSERT\b[^;]*?\bINTO\s+["`]?video_books["`]?(?![\w])',
+    caseSensitive: false,
+  );
+
+  void _add(AstNode node, String kind, String detail) {
+    if (VideoRowsViaIntake.ledger.isUncounted(path, kind)) return;
+    sites.add(RuleSite(node, kind, detail));
+  }
+
+  @override
+  void visitComment(Comment node) {}
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    final Element? element = node.element;
+    if (element is MethodElement &&
+        element.name == VideoRowsViaIntake.upsertKind &&
+        _inFushiCore(element.library)) {
+      _add(
+        node,
+        VideoRowsViaIntake.upsertKind,
+        'this bypasses identity resolution (path / uid dedup, move detection, '
+        'content fingerprint).',
+      );
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.methodName.name == 'into' &&
+        node.argumentList.arguments.length == 1 &&
+        _isVideoBooksTable(node.argumentList.arguments.single.staticType)) {
+      _add(
+        node,
+        VideoRowsViaIntake.tableInsertKind,
+        'only the single write primitive inserts into the video row table.',
+      );
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitSimpleStringLiteral(SimpleStringLiteral node) {
+    _checkSql(node, node.value);
+    super.visitSimpleStringLiteral(node);
+  }
+
+  @override
+  void visitStringInterpolation(StringInterpolation node) {
+    final String text = <String>[
+      for (final InterpolationElement e in node.elements)
+        if (e is InterpolationString) e.value else r'$',
+    ].join();
+    _checkSql(node, text);
+    super.visitStringInterpolation(node);
+  }
+
+  void _checkSql(StringLiteral node, String text) {
+    if (!_sqlInsert.hasMatch(text)) return;
+    _add(
+      node,
+      VideoRowsViaIntake.sqlInsertKind,
+      'raw SQL inserting video rows skips the single intake.',
+    );
+  }
+
+  static bool _inFushiCore(LibraryElement? library) {
+    final Uri? uri = library?.uri;
+    return uri != null &&
+        uri.isScheme('package') &&
+        uri.pathSegments.isNotEmpty &&
+        uri.pathSegments.first == 'fushi_core';
+  }
+
+  static bool _isVideoBooksTable(DartType? type) {
+    final Element? element = type?.element;
+    return element is InterfaceElement &&
+        element.name == r'$VideoBooksTable' &&
+        _inFushiCore(element.library);
+  }
+}

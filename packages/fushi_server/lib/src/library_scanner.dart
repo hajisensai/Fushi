@@ -67,7 +67,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart';
 import 'package:fushi_engine/media/video/video_folder_group_coordinator.dart';
-import 'package:fushi_engine/media/video/video_library_import.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -342,68 +342,77 @@ class LibraryScanner {
     }
     files.sort((File a, File b) => a.path.compareTo(b.path));
     final List<VideoBookRow> existingRows = await _videos.listAll();
-    final Set<String> existingKeys = existingRows
-        .map((VideoBookRow r) => r.bookUid)
-        .toSet();
-    // 下面的循环会往 existingKeys 里追加本轮新行，基线要在这之前单独留一份。
-    final Set<String> baselineKeys = Set<String>.of(existingKeys);
-    // 物理路径集合一次算好、循环内查集合。此前逐文件调 `isDuplicateVideoPath`
-    // （它内部每次都 `listAll()` 全表读），整个扫描是 O(n²)。比对语义与
-    // `VideoBookRepository.isDuplicateVideoPath` 一致：两侧都 [normalizeVideoPath]。
-    final Set<String> existingPaths = <String>{
-      for (final VideoBookRow r in existingRows)
-        if (r.videoPath.isNotEmpty) normalizeVideoPath(r.videoPath),
+    // 导入前已在库的行 uid（对账的基线）。
+    final Set<String> baselineKeys = <String>{
+      for (final VideoBookRow r in existingRows) r.bookUid,
     };
-    final Set<String> found = <String>{};
-    for (final File file in files) {
-      final String normalized = normalizeVideoPath(file.path);
-      found.add(normalized);
-      try {
-        if (!existingPaths.add(normalized)) {
+    final Set<String> found = <String>{
+      for (final File file in files) normalizeVideoPath(file.path),
+    };
+    // 身份（同路径复用 / 搬家 / 新建）由入库单一入口定；已在库的无归属行不被本源认领
+    // （与 app 来源扫描同一口径）。
+    final List<VideoAdmissionOutcome> outcomes = await VideoLibraryIntake(db)
+        .admitLocalFiles(
+          <LocalVideoFileAdmission>[
+            for (final File file in files)
+              LocalVideoFileAdmission(
+                path: file.path,
+                prepare: (String bookUid, VideoBookRow? existing) async {
+                  final String? sidecar = await findSidecarSubtitle(
+                    file.path,
+                    langCode: subtitleLanguage,
+                  );
+                  return VideoRowDraft(
+                    title: p.basenameWithoutExtension(file.path),
+                    fields: VideoBooksCompanion(
+                      subtitleSource: Value<String?>(sidecar),
+                      subtitleFormat: Value<String?>(
+                        sidecar == null
+                            ? null
+                            : p
+                                  .extension(sidecar)
+                                  .replaceFirst('.', '')
+                                  .toLowerCase(),
+                      ),
+                      embeddedSubtitleTrack: sidecar == null
+                          ? const Value<int?>(0)
+                          : const Value<int?>(null),
+                    ),
+                  );
+                },
+              ),
+          ],
+          sourceId: source.id,
+          claim: VideoSourceClaim.newRowsOnly,
+        );
+    for (final VideoAdmissionOutcome outcome in outcomes) {
+      switch (outcome) {
+        case VideoAdmissionFailed(
+          :final Object error,
+          :final StackTrace stackTrace,
+        ):
+          summary.errors.add('${outcome.requestedPath}: $error');
+          engineLog.log('LibraryScanner.video', error, stackTrace);
+        case VideoAdmitted(isNew: false):
           summary.videosSkipped++;
-          continue;
-        }
-        final String bookUid = uniqueVideoBookUid(
-          singleVideoBookUid(file.path),
-          existingKeys,
-        );
-        existingKeys.add(bookUid);
-        final String? sidecar = await findSidecarSubtitle(
-          file.path,
-          langCode: subtitleLanguage,
-        );
-        final String? subtitleFormat = sidecar == null
-            ? null
-            : p.extension(sidecar).replaceFirst('.', '').toLowerCase();
-        await _videos.saveVideoBook(
-          VideoBooksCompanion(
-            bookUid: Value(bookUid),
-            title: Value(p.basenameWithoutExtension(file.path)),
-            videoPath: Value(file.path),
-            subtitleSource: Value<String?>(sidecar),
-            subtitleFormat: Value<String?>(subtitleFormat),
-            embeddedSubtitleTrack: sidecar == null
-                ? const Value<int?>(0)
-                : const Value<int?>(null),
-            importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-            sourceId: Value<int?>(source.id),
-          ),
-        );
-        createdPaths.add(file.path);
-        summary.videosAdded++;
-        (_newMembers[CollectionShelfDomain.video] ??= <String>{}).add(
-          '${MediaKind.video.dbValue}\u0000$bookUid',
-        );
-        if (extractCovers) {
-          final String? cover = await extractVideoCover(
-            videoPath: file.path,
-            bookUid: bookUid,
+        case VideoAdmitted(:final String bookUid):
+          createdPaths.add(outcome.requestedPath);
+          summary.videosAdded++;
+          (_newMembers[CollectionShelfDomain.video] ??= <String>{}).add(
+            '${MediaKind.video.dbValue}\u0000$bookUid',
           );
-          if (cover != null) await _videos.updateCover(bookUid, cover);
-        }
-      } catch (e, stack) {
-        summary.errors.add('${file.path}: $e');
-        engineLog.log('LibraryScanner.video', e, stack);
+          if (extractCovers) {
+            try {
+              final String? cover = await extractVideoCover(
+                videoPath: outcome.requestedPath,
+                bookUid: bookUid,
+              );
+              if (cover != null) await _videos.updateCover(bookUid, cover);
+            } catch (e, stack) {
+              summary.errors.add('${outcome.requestedPath}: $e');
+              engineLog.log('LibraryScanner.video', e, stack);
+            }
+          }
       }
     }
     await _organizeVideoSource(

@@ -37,6 +37,7 @@ import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show downloadVideoCoverToPath, videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -405,15 +406,23 @@ class OnlineLibraryApplier {
             (spec is! String || spec.length > kStreamVideoSpecMaxChars * 4))) {
       throw const FormatException('bad online video entry');
     }
-    await _db.upsertVideoBook(
-      VideoBooksCompanion(
-        bookUid: Value<String>(item.key),
-        title: Value<String>(item.title.isEmpty ? item.key : item.title),
-        videoPath: Value<String>(path),
-        streamSpecJson: Value<String?>(spec as String?),
-        importedAt: Value<int?>(item.addedAt),
-      ),
-    );
+    (await VideoLibraryIntake(_db).admitRemoteReferences(
+      <RemoteVideoReferenceAdmission>[
+        RemoteVideoReferenceAdmission(
+          path: path,
+          identity: VideoUidIdentity(item.key),
+          prepare: videoRowDraft(
+            VideoRowDraft(
+              title: item.title.isEmpty ? item.key : item.title,
+              fields: VideoBooksCompanion(
+                streamSpecJson: Value<String?>(spec as String?),
+                importedAt: Value<int?>(item.addedAt),
+              ),
+            ),
+          ),
+        ),
+      ],
+    )).single.admittedOrThrow;
     final String uid = item.key;
     followUps.add(() => _backfillVideoCover(uid, path, spec));
     return true;

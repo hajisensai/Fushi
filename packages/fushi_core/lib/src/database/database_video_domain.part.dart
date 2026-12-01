@@ -3690,6 +3690,22 @@ mixin _FushiDbVideoDomain
     VideoBooksCompanion(subtitleSource: Value(subtitleSource)),
   );
 
+  /// 换掉主字幕的落库三列（外挂源 / 格式 / 内嵌轨），行不存在就什么都不做——不是
+  /// 入库：只改已在库的行（互联 host 收字幕 / 清字幕）。[embeddedSubtitleTrack] 不给
+  /// 时不动该列。
+  Future<void> updateVideoBookPrimarySubtitle(
+    String bookUid, {
+    required String? subtitleSource,
+    required String? subtitleFormat,
+    Value<int?> embeddedSubtitleTrack = const Value<int?>.absent(),
+  }) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
+    VideoBooksCompanion(
+      subtitleSource: Value<String?>(subtitleSource),
+      subtitleFormat: Value<String?>(subtitleFormat),
+      embeddedSubtitleTrack: embeddedSubtitleTrack,
+    ),
+  );
+
   /// 更新用户选中的副字幕源（TODO-857）：与 [updateVideoBookSubtitleSource] 同款
   /// 四态编码（外挂路径 / `embedded:<n>` / `off:` / null）。
   Future<void> updateVideoBookSecondarySubtitleSource(

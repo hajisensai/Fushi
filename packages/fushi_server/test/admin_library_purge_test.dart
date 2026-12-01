@@ -113,7 +113,7 @@ void main() {
 
   Future<String> addVideo(String path) async {
     final String uid = 'video/${p.basename(path)}';
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(p.basenameWithoutExtension(path)),

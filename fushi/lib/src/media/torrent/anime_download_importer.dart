@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
@@ -17,7 +18,7 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart'
 
 /// 把**本批**下载完成的视频路径按解析集号升序排（集号缺失排末尾，同集按文件名）。
 ///
-/// ⚠️ 这只定本批内部的相对序，**不是**合集成员顺序的真相源：`importSplitPlaylist`
+/// ⚠️ 这只定本批内部的相对序，**不是**合集成员顺序的真相源：`admitSplitPlaylist`
 /// 对已存在的合集是尾插（`_nextCollectionSortIndex` 取 max+1），所以每一批都成为
 /// 「内部升序、整段追加到表尾」的区块，跨批次顺序 = 下载完成先后（BUG-1896：
 /// 13 | 01 02 | 07 08 | 05 …）。合集顺序的真相源是
@@ -38,7 +39,7 @@ List<String> sortVideoPathsByEpisode(List<String> paths) {
 }
 
 /// 组装番剧下载完成后的入库回调：N 集拆行 + playlist 合集（一个事务，复用
-/// [VideoBookRepository.importSplitPlaylist]）→ 记 added 活动事件 → 绑定
+/// [VideoBookRepository.admitSplitPlaylist]）→ 记 added 活动事件 → 绑定
 /// AniList id → 封面。
 ///
 /// 封面分两层、各自 best-effort（用户 2026-08-02：作品海报只归合集封面，成员条目
@@ -96,16 +97,18 @@ Future<AnimeDownloadImportOutcome?> _importAnimeDownload(
 }) async {
   if (videoAbsolutePaths.isEmpty) return null;
   final List<String> sorted = sortVideoPathsByEpisode(videoAbsolutePaths);
-  final SplitPlaylistImportResult result = await repo.importSplitPlaylist(
-    collectionName: plan.seriesTitle,
-    // plan JSON 与 Drift 无法做同一事务；若进程在 DB 提交后、计划 flag
-    // 回写前崩溃，重启会重放 importer。以归一化视频路径作稳定业务键并在
-    // importSplitPlaylist 的单事务内复用条目/合集，重放只补状态、不重复副作用。
-    reuseExistingPaths: true,
-    entries: <PlaylistEntry>[
-      for (final String path in sorted) PlaylistEntry(title: '', path: path),
-    ],
-  );
+  final SplitPlaylistImportResult result = await VideoLibraryIntake(db)
+      .admitSplitPlaylist(
+        collectionName: plan.seriesTitle,
+        // plan JSON 与 Drift 无法做同一事务；若进程在 DB 提交后、计划 flag
+        // 回写前崩溃，重启会重放 importer。以归一化视频路径作稳定业务键并在
+        // admitSplitPlaylist 的单事务内复用条目/合集，重放只补状态、不重复副作用。
+        reuseExistingPaths: true,
+        entries: <PlaylistEntry>[
+          for (final String path in sorted)
+            PlaylistEntry(title: '', path: path),
+        ],
+      );
 
   // BUG-1896：番剧下载是「一集一个独立任务、完成先后随机」的自动下载流水线，与
   // 手动 playlist 导入（作者序即真相）性质不同。上面的批内排序只管本批，合集是

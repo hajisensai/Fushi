@@ -28,6 +28,7 @@ import 'package:fushi/src/media/video/web_video_bridge.dart'
     show shouldOpenInWebVideoPlayer;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
@@ -176,11 +177,6 @@ class StreamVideoUrlImporter {
     late String bookUid;
     late String title;
     await _runVideoImportCoverMutation((bool allowAutoCover) async {
-      final List<VideoBookRow> existing = await repo.listAll();
-      bookUid = uniqueVideoBookUid(
-        streamVideoBookUid(url),
-        existing.map((VideoBookRow r) => r.bookUid).toSet(),
-      );
       final String subtitleUrlRaw = (subtitleUrl ?? '').trim();
       final String? subtitle = isPlayableStreamUrl(subtitleUrlRaw)
           ? subtitleUrlRaw
@@ -201,44 +197,54 @@ class StreamVideoUrlImporter {
       // best-effort：抓取失败退回 URL 派生标题 + 无封面，导入不中止（见
       // [resolveYoutubeMetadata]）。直链/HLS 无此问题，保持原逻辑。
       title = _streamTitleForUrl(url);
-      final CoverMetaStore? coverMetaStore = await _admitAutoFrameCoverWrite(
-        allowAutoCover: allowAutoCover,
-        bookUid: bookUid,
-      );
+      CoverMetaStore? coverMetaStore;
       String? coverPath;
-      switch (streamImportCoverStrategy(url)) {
-        case StreamImportCoverStrategy.youtubeThumbnail:
-          coverPath = await _resolveYoutubeImportCover(
-            url,
-            bookUid,
-            (String resolved) => title = resolved,
-            downloadCover: coverMetaStore != null,
-          );
-        case StreamImportCoverStrategy.noAutomaticCover:
-          // BUG-1975：已知网页视频站的 URL 是 HTML 播放页，不是 ffmpeg 可解复用
-          // 的媒体输入。网页播放器仍照常导入/打开，封面用占位图。
-          coverPath = null;
-        case StreamImportCoverStrategy.ffmpegFrame:
-          // TODO-1304：直链/HLS 也出封面。videoPath 是可 seek 的流 URL → ffmpeg 抽一帧
-          // （桌面 CLI / 移动端 ffmpeg-kit，均支持 http 输入，经 _isRemoteFfmpegInput 放行）。
-          // 抽不到（无 ffmpeg / 流不可 seek）→ null，书架占位（与本地视频无 ffmpeg 一致，不中止）。
-          if (coverMetaStore != null) {
-            coverPath = await extractVideoCover(
-              videoPath: url,
-              bookUid: bookUid,
-            );
-          }
-      }
-      await repo.saveVideoBook(
-        VideoBooksCompanion(
-          bookUid: Value(bookUid),
-          title: Value(title),
-          videoPath: Value(url),
-          streamSpecJson: Value<String?>(spec.toStorageJson()),
-          coverPath: Value<String?>(coverPath),
-          importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-        ),
-      );
+      // 用户明示导入一份：每次都是新条目（身份与落库交给入库单一入口）。
+      bookUid = (await VideoLibraryIntake(repo.database).admitRemoteReferences(
+        <RemoteVideoReferenceAdmission>[
+          RemoteVideoReferenceAdmission(
+            path: url,
+            identity: FreshVideoIdentity(uidBase: streamVideoBookUid(url)),
+            prepare: (String uid, VideoBookRow? existing) async {
+              coverMetaStore = await _admitAutoFrameCoverWrite(
+                allowAutoCover: allowAutoCover,
+                bookUid: uid,
+              );
+              switch (streamImportCoverStrategy(url)) {
+                case StreamImportCoverStrategy.youtubeThumbnail:
+                  coverPath = await _resolveYoutubeImportCover(
+                    url,
+                    uid,
+                    (String resolved) => title = resolved,
+                    downloadCover: coverMetaStore != null,
+                  );
+                case StreamImportCoverStrategy.noAutomaticCover:
+                  // BUG-1975：已知网页视频站的 URL 是 HTML 播放页，不是 ffmpeg 可解复用
+                  // 的媒体输入。网页播放器仍照常导入/打开，封面用占位图。
+                  coverPath = null;
+                case StreamImportCoverStrategy.ffmpegFrame:
+                  // TODO-1304：直链/HLS 也出封面。videoPath 是可 seek 的流 URL → ffmpeg
+                  // 抽一帧（桌面 CLI / 移动端 ffmpeg-kit，均支持 http 输入）。抽不到
+                  // （无 ffmpeg / 流不可 seek）→ null，书架占位（不中止）。
+                  if (coverMetaStore != null) {
+                    coverPath = await extractVideoCover(
+                      videoPath: url,
+                      bookUid: uid,
+                    );
+                  }
+              }
+              return VideoRowDraft(
+                title: title,
+                fields: VideoBooksCompanion(
+                  streamSpecJson: Value<String?>(spec.toStorageJson()),
+                  coverPath: Value<String?>(coverPath),
+                ),
+              );
+            },
+          ),
+        ],
+        atomicity: VideoAdmissionAtomicity.allOrNothing,
+      )).single.admittedOrThrow.bookUid;
       await _commitAutoFrameCoverWrite(
         store: coverMetaStore,
         bookUid: bookUid,
@@ -527,11 +533,13 @@ class _VideoImportDialogState extends State<VideoImportDialog>
         }
 
         // 统一合集 Phase 2：多集拆成 N 条独立 VideoBooks 行 + 一个 playlist 合集
-        // （单一真相源 importSplitPlaylist，与 v38 迁移落库形状对齐）。
+        // （单一真相源 admitSplitPlaylist，与 v38 迁移落库形状对齐）。
         final SplitPlaylistImportResult result =
             await _runVideoImportCoverMutation((bool allowAutoCover) async {
-              final SplitPlaylistImportResult imported = await widget.repo
-                  .importSplitPlaylist(
+              final SplitPlaylistImportResult imported =
+                  await VideoLibraryIntake(
+                    widget.repo.database,
+                  ).admitSplitPlaylist(
                     collectionName: p.basenameWithoutExtension(m3u8Path),
                     entries: entries,
                   );
@@ -581,16 +589,6 @@ class _VideoImportDialogState extends State<VideoImportDialog>
     );
   }
 
-  /// 用现有 VideoBooks 的 book_uid 集对 [base] 做同名去重（静默加后缀）。
-  /// 对齐 EpubImporter 的无回调去重 UX，保证不写入重复主键。
-  Future<String> _uniqueBookUid(String base) async {
-    final List<VideoBookRow> existing = await widget.repo.listAll();
-    final Set<String> keys = existing
-        .map((VideoBookRow r) => r.bookUid)
-        .toSet();
-    return uniqueVideoBookUid(base, keys);
-  }
-
   Future<void> _doImport() async {
     if (!_canImport) return;
     // TODO-1157：粘贴了可播流 URL 时优先把它当视频源导入（进书架、可重开）；无 URL 才走
@@ -612,86 +610,89 @@ class _VideoImportDialogState extends State<VideoImportDialog>
       action: () async {
         late String bookUid;
         await _runVideoImportCoverMutation((bool allowAutoCover) async {
-          bookUid = await _uniqueBookUid(singleVideoBookUid(pickedVideoPath));
-          // 临时副本先挪进 app 自有持久目录，落库的是新路径（反馈 HfXM-ECaE8）。
-          final String videoPath = await adoptPickedVideoCopy(
-            pickedPath: pickedVideoPath,
-            isRealPath: pickedIsRealPath,
-            bookUid: bookUid,
-            copiesRoot: await enginePaths.pickedVideoCopiesDirectory(),
-          );
-          if (videoPath != pickedVideoPath && mounted) {
-            // 源副本已被挪走：后续失败重试必须指向新位置。
-            setState(() {
-              _videoPath = videoPath;
-              _videoPathIsRealPath = true;
-            });
-          }
+          CoverMetaStore? coverMetaStore;
+          String? coverPath;
+          // 用户明示导入一份：每次都是新条目（身份与落库交给入库单一入口）。
+          final VideoAdmitted admitted =
+              (await VideoLibraryIntake(widget.repo.database).admitLocalFiles(
+                <LocalVideoFileAdmission>[
+                  LocalVideoFileAdmission(
+                    path: pickedVideoPath,
+                    identity: const FreshVideoIdentity(),
+                    prepare: (String uid, VideoBookRow? existing) async {
+                      // 临时副本先挪进 app 自有持久目录，落库的是新路径（反馈
+                      // HfXM-ECaE8）。
+                      final String videoPath = await adoptPickedVideoCopy(
+                        pickedPath: pickedVideoPath,
+                        isRealPath: pickedIsRealPath,
+                        bookUid: uid,
+                        copiesRoot: await enginePaths
+                            .pickedVideoCopiesDirectory(),
+                      );
+                      if (videoPath != pickedVideoPath && mounted) {
+                        // 源副本已被挪走：后续失败重试必须指向新位置。
+                        setState(() {
+                          _videoPath = videoPath;
+                          _videoPathIsRealPath = true;
+                        });
+                      }
 
-          String? format;
-          List<AudioCue>? cues;
-          if (subtitlePath != null) {
-            // 选了外挂字幕：先解析 cue；封面文件只在其余输入已就绪后才发布。
-            format = p
-                .extension(subtitlePath)
-                .replaceFirst('.', '')
-                .toLowerCase();
-            final String content = await readTextWithEncoding(
-              File(subtitlePath),
-            );
-            cues = await parseSubtitleCues(
-              content: content,
-              format: format,
-              bookUid: bookUid,
-            );
-          }
+                      String? format;
+                      List<AudioCue> cues = const <AudioCue>[];
+                      if (subtitlePath != null) {
+                        // 选了外挂字幕：先解析 cue；封面文件只在其余输入已就绪后才发布。
+                        format = p
+                            .extension(subtitlePath)
+                            .replaceFirst('.', '')
+                            .toLowerCase();
+                        final String content = await readTextWithEncoding(
+                          File(subtitlePath),
+                        );
+                        cues = await parseSubtitleCues(
+                          content: content,
+                          format: format,
+                          bookUid: uid,
+                        );
+                      }
 
-          final CoverMetaStore? coverMetaStore =
-              await _admitAutoFrameCoverWrite(
-                allowAutoCover: allowAutoCover,
-                bookUid: bookUid,
-              );
-          // 抽一帧做书架封面（桌面 ffmpeg；移动端无 ffmpeg 时留空占位）。
-          final String? coverPath = coverMetaStore == null
-              ? null
-              : await extractVideoCover(videoPath: videoPath, bookUid: bookUid);
-
-          if (subtitlePath != null) {
-            await widget.repo.saveVideoBook(
-              VideoBooksCompanion(
-                bookUid: Value(bookUid),
-                title: Value(p.basenameWithoutExtension(videoPath)),
-                videoPath: Value(videoPath),
-                subtitleSource: Value(subtitlePath),
-                subtitleFormat: Value(format!),
-                coverPath: Value<String?>(coverPath),
-                importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-              ),
-            );
-          } else {
-            // 未选外挂字幕：标记用内嵌默认轨（track 0），不写 cue——字幕靠 libmpv
-            // 画面渲染，cue 级功能（高亮/句导航）无数据（Phase 0 已知降级）。
-            await widget.repo.saveVideoBook(
-              VideoBooksCompanion(
-                bookUid: Value(bookUid),
-                title: Value(p.basenameWithoutExtension(videoPath)),
-                videoPath: Value(videoPath),
-                subtitleSource: const Value<String?>(null),
-                subtitleFormat: const Value<String?>(null),
-                embeddedSubtitleTrack: const Value<int?>(0),
-                coverPath: Value<String?>(coverPath),
-                importedAt: Value(DateTime.now().millisecondsSinceEpoch),
-              ),
-            );
-          }
+                      coverMetaStore = await _admitAutoFrameCoverWrite(
+                        allowAutoCover: allowAutoCover,
+                        bookUid: uid,
+                      );
+                      // 抽一帧做书架封面（桌面 ffmpeg；移动端无 ffmpeg 时留空占位）。
+                      coverPath = coverMetaStore == null
+                          ? null
+                          : await extractVideoCover(
+                              videoPath: videoPath,
+                              bookUid: uid,
+                            );
+                      return VideoRowDraft(
+                        title: p.basenameWithoutExtension(videoPath),
+                        storedPath: videoPath,
+                        cues: cues,
+                        // 未选外挂字幕：标记用内嵌默认轨（track 0），不写 cue——字幕靠
+                        // libmpv 画面渲染，cue 级功能（高亮/句导航）无数据（Phase 0 已知
+                        // 降级）。
+                        fields: VideoBooksCompanion(
+                          subtitleSource: Value<String?>(subtitlePath),
+                          subtitleFormat: Value<String?>(format),
+                          embeddedSubtitleTrack: subtitlePath == null
+                              ? const Value<int?>(0)
+                              : const Value<int?>.absent(),
+                          coverPath: Value<String?>(coverPath),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+                atomicity: VideoAdmissionAtomicity.allOrNothing,
+              )).single.admittedOrThrow;
+          bookUid = admitted.bookUid;
           await _commitAutoFrameCoverWrite(
             store: coverMetaStore,
             bookUid: bookUid,
             coverPath: coverPath,
           );
-          if (cues != null) {
-            await widget.repo.saveCues(bookUid: bookUid, cues: cues);
-          }
         });
 
         // v49：用户明示导入单个视频成功 → 记一条 added 活动事件（喂首页 Activity

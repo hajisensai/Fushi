@@ -132,7 +132,7 @@ void main() {
         outPath: p.join(fixtureDir.path, 'source-review.mp4'),
         duration: const Duration(seconds: 45),
       );
-      await videos.saveVideoBook(
+      await videos.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(_bookUid),
           title: const Value('Source return video fixture'),

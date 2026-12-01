@@ -224,7 +224,7 @@ void main() {
 
     await tapDownloadAwaitRow(tester);
 
-    // 撤掉 saveVideoBook 建行后此断言转红（行不存在）。
+    // 撤掉入库建行后此断言转红（行不存在）。
     final VideoBookRow? row = await repo.getByBookUid('remote-clip');
     expect(row, isNotNull);
     expect(row!.title, 'Remote Clip');
@@ -241,19 +241,19 @@ void main() {
     );
   });
 
-  // 重复下载去重的保证来自「bookUid 恒为稳定 video.id + saveVideoBook 是 upsert」。
+  // 重复下载去重的保证来自「bookUid 恒为稳定 video.id + 入库单一入口按 uid 覆盖」。
   // 首测试已验证 UI 下载路径建行用 bookUid=video.id；这里在 repo 层验证「同 bookUid
   // 二次写只覆盖同一行、不新增条目」（第一次下载后该卡已从配对区去重消失，UI 无法重复
   // tap，故去重不靠 UI 二次点击而靠稳定身份 + upsert）。
   test('重复下载同一对端视频 upsert 同一行（同 video.id 不新增条目）', () async {
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('remote-clip'),
         title: Value('Remote Clip'),
         videoPath: Value('/dl/remote-clip.mp4'),
       ),
     );
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value('remote-clip'),
         title: Value('Remote Clip Re-downloaded'),

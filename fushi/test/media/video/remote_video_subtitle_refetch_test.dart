@@ -89,7 +89,7 @@ void main() {
 
     // 模拟「当初从服务端下载」的状态：字幕 v1（落在 video_subtitles/<uid>.srt，与
     // 首次下载同名）+ cue v1 + 已看到 12 分钟。
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value(uid),
         title: const Value('ep01'),
