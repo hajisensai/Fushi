@@ -349,9 +349,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
 
 /// 「字母前缀 + 集合长度」形状的字符串（键：`<文件>#<字面量>`）：它是什么。
 const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
-  // 模型没给工具调用 id 时的兜底：只在这一次回复的调用列表里区分先后。
-  r"../packages/fushi_engine/lib/ai/ai_chat_client.dart#'call_${calls.length}'":
-      'fallback tool-call id within one model response',
   // 导出包清单里系列的序号：写进包文件，包内自洽，不是进程内对象的 id。
   r"lib/src/media/manga/audio/manga_audio_package_export.dart#'s${series.length + 1}'":
       'series ordinal inside one exported package manifest',

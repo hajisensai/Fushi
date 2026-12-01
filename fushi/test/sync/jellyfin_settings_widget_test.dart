@@ -25,7 +25,10 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/settings/material_settings_renderer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi/src/sync/jellyfin_settings_widget.dart';
 import 'package:fushi/src/sync/jellyfin_video_client.dart';
 import 'package:fushi/src/sync/remote_library_cache.dart';
@@ -141,6 +144,7 @@ Widget _harness({
   required AppModel appModel,
   required RemoteLibraryCache cache,
   required http.Client Function() clientFactory,
+  bool wholePage = false,
 }) {
   final ThemeNotifier themeNotifier = ThemeNotifier(db, () => const TextTheme())
     ..loadFromPrefsSnapshot(<String, String>{
@@ -174,9 +178,25 @@ Widget _harness({
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
               );
-              return JellyfinConfigWidget(
-                settingsContext: sctx,
+              Widget body(SettingsContext c) => JellyfinConfigWidget(
+                settingsContext: c,
                 httpClientFactory: clientFactory,
+              );
+              if (!wholePage) return body(sctx);
+              // 整页：两枚全局开关是本页的 schema 行（O3 起不在正文里），按生产
+              // 渲染器把 sections 与正文接在一起；正文换成接假服务器的同一个组件。
+              final SettingsDestination page =
+                  buildJellyfinSettingsDestination();
+              return MaterialSettingsRenderer().buildDetailContent(
+                settingsContext: sctx,
+                destination: SettingsDestination(
+                  id: page.id,
+                  title: page.title,
+                  icon: page.icon,
+                  sections: page.sections,
+                  body: body,
+                ),
+                shrinkWrap: true,
               );
             },
           ),
@@ -232,6 +252,7 @@ void main() {
         appModel: appModel,
         cache: RemoteLibraryCache(),
         clientFactory: server.client,
+        wholePage: true,
       ),
     );
     await tester.pump(const Duration(milliseconds: 100));

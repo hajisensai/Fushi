@@ -109,11 +109,47 @@ void main() {
       expect(game, contains('addGameViaFilePicker'));
     });
 
+    // 提示语按域的登记在来源种类单一登记 `sourceKindUiOf`（E2 SourceKindSpec）：
+    // 共享 importFolder 读当前种类的 `folderImportAsSourceHint`，三个域各在自己的
+    // switch 分支里绑定本域的 key（不许串域、不许漏）。
     test('共享 importFolder 按域出「设为常驻来源」提示语', () {
-      expect(view, contains('Future<void> importFolder()'));
-      expect(view, contains('t.video_import_folder_as_source_hint'));
-      expect(view, contains('t.manga_import_folder_as_source_hint'));
-      expect(view, contains('t.book_import_folder_as_source_hint'));
+      final String importFolder = methodBody(
+        view,
+        'Future<void> importFolder()',
+      );
+      expect(
+        importFolder,
+        contains('_ui.folderImportAsSourceHint'),
+        reason: '提示语要取当前种类登记的那一句',
+      );
+      final String kindUi = _read(
+        'lib/src/media/source_library/source_kind_ui.dart',
+      );
+      const List<String> arms = <String>[
+        'SourceLibraryKind.book =>',
+        'SourceLibraryKind.video =>',
+        'SourceLibraryKind.manga =>',
+        'SourceLibraryKind.music =>',
+        'SourceLibraryKind.game =>',
+        'SourceLibraryKind.audiobook =>',
+      ];
+      for (final (String kind, String key) in <(String, String)>[
+        ('book', 't.book_import_folder_as_source_hint'),
+        ('video', 't.video_import_folder_as_source_hint'),
+        ('manga', 't.manga_import_folder_as_source_hint'),
+      ]) {
+        final String arm = switchCaseBody(
+          kindUi,
+          'SourceLibraryKind.$kind =>',
+          searchFrom: kindUi.indexOf('SourceKindUi? sourceKindUiOf('),
+          nextLabels: arms,
+        );
+        expect(
+          arm,
+          contains('folderImportAsSourceHint: () => $key'),
+          reason: '$kind 的「设为常驻来源」提示语要登记成本域的那一句',
+        );
+      }
     });
   });
 

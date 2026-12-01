@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 架构重构 H5（审计 video-library-projection）的类守卫：视频库行只有一个读缓存。
 ///
 /// 从前视频库页自己订阅两条表级流（uid 集合流、整表拼签名的进度流）并整表重读，
@@ -86,11 +88,9 @@ void main() {
     return count;
   }
 
-  /// 去掉注释行后的源码（注释里讲历史沿革可以提旧名字）。
-  String code(File file) => file
-      .readAsLinesSync()
-      .where((String line) => !line.trimLeft().startsWith('//'))
-      .join('\n');
+  /// 注释掩成空白后的源码（注释里讲历史沿革可以提旧名字；行注释、行尾注释、
+  /// 块注释一起掩，字符串照留）。
+  String code(File file) => maskComments(file.readAsStringSync());
 
   test('只有书库行读缓存对 video_books 挂表级监听', () {
     final List<String> offenders = <String>[
