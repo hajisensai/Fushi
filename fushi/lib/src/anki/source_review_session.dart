@@ -133,23 +133,29 @@ class SourceReviewSession extends ChangeNotifier {
     _hasDraft = false;
   }
 
-  Future<MineOutcome> _reviewMining(SourceReviewMiningDraft mining) async {
-    final AnkiSourceNote original = await _readOriginal();
-    // Persist the selected peer before media preparation. A failed request can
-    // subsequently resume only against this same paired device.
-    final SourceReviewDraft saved = await draftStore.saveMining(
-      link: mining.link,
-      rawPayloadJson: mining.rawPayloadJson,
-      context: mining.context,
-      peerUrl: _peerUrl,
-      peerIdentity: _peerIdentity,
-    );
-    final Map<String, String> candidate = await repository
-        .prepareSourceNoteFields(
-          rawPayloadJson: saved.mining!.rawPayloadJson,
-          context: saved.mining!.context,
-        );
-    return _reviewFields(original, candidate);
+  /// 续草稿的唯一入口校验：这次读到出处笔记的设备必须就是草稿记录的设备，续写只校验、
+  /// 不改写草稿里的设备（读在哪由链决定，见 [_peerUrl]）。
+  ///
+  /// - 记了已配对设备的草稿：必须在同一台（同一配对身份）上读到，复习 / 本机里读到的不写。
+  /// - 没记设备的修改草稿：修改草稿只在读到原卡后才存，设备已定是本机，不写到已配对设备。
+  /// - 没记设备的制卡草稿：[mine] 读原卡失败（对端离线、Anki 没开）时也会留草稿，此时设备
+  ///   尚未确定，现有草稿格式分不出它与「本机读到后取消预览」的草稿，只能由这次读取定下设备；
+  ///   定下的设备在 [_patch] 存修改草稿时才第一次落盘。草稿显式记「本机 / 未定」归第 3 批
+  ///   （改草稿格式），见 BUG-5725。
+  void _requireDraftDevice(SourceReviewDraft draft) {
+    final String? readOn = _peerUrl;
+    if (draft.peerUrl != null) {
+      if (readOn == null) {
+        throw StateError('The draft belongs to a paired device');
+      }
+      if (draft.peerIdentity != _peerIdentity) {
+        throw StateError('The draft belongs to another paired device');
+      }
+      return;
+    }
+    if (draft.patch != null && readOn != null) {
+      throw StateError('The draft belongs to local Anki');
+    }
   }
 
   Future<MineOutcome> _reviewFields(
@@ -262,25 +268,25 @@ class SourceReviewSession extends ChangeNotifier {
           pairingIdentity: pairingIdentity,
         );
       }
-      if (draft.patch != null) {
-        final AnkiSourceNote current = await _readOriginal();
-        // 草稿与这次读到的出处笔记必须在同一台设备上：本机草稿不能写到已配对设备，
-        // 反之亦然（读在哪由链决定，见 [_peerUrl]）。
-        if ((draft.peerUrl == null) != (_peerUrl == null)) {
-          throw StateError(
-            draft.peerUrl == null
-                ? 'The draft belongs to local Anki'
-                : 'The draft belongs to a paired device',
-          );
-        }
-        if (current.noteId != draft.patch!.original.noteId) {
+      final AnkiSourceNote current = await _readOriginal();
+      _requireDraftDevice(draft);
+      final SourceReviewPatchDraft? patch = draft.patch;
+      final SourceReviewMiningDraft? mining = draft.mining;
+      if (patch != null) {
+        if (current.noteId != patch.original.noteId) {
           throw StateError('The original note was replaced');
         }
         // Compare the current note to the saved candidate again. The user must
         // explicitly choose fields against the fresh snapshot before saving.
-        await _reviewFields(current, draft.patch!.fields);
-      } else if (draft.mining != null) {
-        await _reviewMining(draft.mining!);
+        await _reviewFields(current, patch.fields);
+      } else if (mining != null) {
+        // 草稿里的媒体已在保存时拷进草稿目录，原样交给链渲染；不重存草稿（重存会改写设备）。
+        final Map<String, String> candidate = await repository
+            .prepareSourceNoteFields(
+              rawPayloadJson: mining.rawPayloadJson,
+              context: mining.context,
+            );
+        await _reviewFields(current, candidate);
       } else {
         throw StateError('Empty source draft');
       }

@@ -7,7 +7,7 @@ import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart'
     show RemoteMineSender, RemoteSourceNoteSender;
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiSourceNote, BaseAnkiRepository;
+    show AnkiSourceNote, BaseAnkiRepository, CardSourceKind, CardSourceLink;
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
 
@@ -46,7 +46,18 @@ class _Sender implements RemoteMineSender {
 /// 已配对设备上有这条出处笔记（切换到复习之前制进 Anki 的卡）。
 class _PeerSender implements RemoteMineSender, RemoteSourceNoteSender {
   static const String peer = 'https://desktop:8765';
+  static final String identity = 'a' * 64;
   final Set<String> served = <String>{};
+
+  /// 续已配对设备的草稿时会话先把出处绑到这台设备（`bindSourcePeer`）。
+  final Set<String> bound = <String>{};
+
+  @override
+  Future<void> bindSourcePeer(
+    String sourceId,
+    String peerUrl, {
+    required String pairingIdentity,
+  }) async => bound.add(sourceId);
 
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
@@ -60,11 +71,11 @@ class _PeerSender implements RemoteMineSender, RemoteSourceNoteSender {
 
   @override
   String? sourcePeerUrl(String sourceId) =>
-      served.contains(sourceId) ? peer : null;
+      served.contains(sourceId) || bound.contains(sourceId) ? peer : null;
 
   @override
   String? sourcePeerIdentity(String sourceId) =>
-      served.contains(sourceId) ? 'pairing' : null;
+      served.contains(sourceId) || bound.contains(sourceId) ? identity : null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -79,6 +90,31 @@ class _EmptyReview implements SrsMiner {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
+
+/// 复习库里恰有一条带这个出处的笔记。
+class _HitReview implements SrsMiner {
+  static const String noteId = 'review-note';
+
+  @override
+  Future<List<String>> sourceNoteCandidates(String sourceId) async =>
+      const <String>[noteId];
+
+  @override
+  Future<Map<String, String>?> fieldsByName(String id) async =>
+      <String, String>{
+        'Sentence': 'review',
+        'Source': CardSourceLink(
+          kind: CardSourceKind.book,
+          uid: 'book-uid',
+          sourceId: _sourceId,
+        ).toHtml(),
+      };
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+const String _sourceId = '00112233-4455-4677-8899-aabbccddeeff';
 
 void main() {
   test('本机制卡链：层序与各目标的形状', () {
@@ -266,14 +302,46 @@ void main() {
           pairedHost: PairedHostBaseDeps(client: () => sender),
         ),
       );
-      const String sourceId = '00112233-4455-4677-8899-aabbccddeeff';
-      expect(repo.sourcePeerUrl(sourceId), isNull);
-      final AnkiSourceNote? note = await repo.readSourceNote(sourceId);
+      expect(repo.sourcePeerUrl(_sourceId), isNull);
+      final AnkiSourceNote? note = await repo.readSourceNote(_sourceId);
       expect(note?.noteId, 7);
       // 会话问整条链（不看最外层类型）就能把草稿绑到这台设备。
-      expect(repo.sourcePeerUrl(sourceId), _PeerSender.peer);
-      expect(repo.sourcePeerIdentity(sourceId), 'pairing');
+      expect(repo.sourcePeerUrl(_sourceId), _PeerSender.peer);
+      expect(repo.sourcePeerIdentity(_sourceId), _PeerSender.identity);
       expect(repo.forwardsToPairedDevice, isTrue);
+    });
+
+    test('复习里命中的出处笔记：即使转发层已把这个出处绑到对端，链也报本机', () async {
+      final _PeerSender sender = _PeerSender();
+      final BaseAnkiRepository repo = buildMiningChain(
+        destination: const ReviewDestination(),
+        role: MiningChainRole.sourceReview,
+        localBackend: _Backend(readsSourceNotes: false),
+        deps: MiningLayerDeps(
+          review: ReviewLayerDeps(
+            miner: () async => _HitReview(),
+            openNote: (String _) async => false,
+            writer: const LocalSrsNoteWriter(),
+          ),
+          pairedHost: PairedHostBaseDeps(client: () => sender),
+        ),
+      );
+      // 续已配对设备的草稿：会话先绑主机，转发层从此对这个出处报对端。
+      await repo.bindSourcePeer(
+        _sourceId,
+        _PeerSender.peer,
+        pairingIdentity: _PeerSender.identity,
+      );
+      expect(
+        (repo as SrsMiningAnkiRepository).inner.sourcePeerUrl(_sourceId),
+        _PeerSender.peer,
+      );
+      final AnkiSourceNote? note = await repo.readSourceNote(_sourceId);
+      expect(note?.fields['Sentence'], 'review');
+      expect(sender.served, isEmpty);
+      // 读到的是本机复习笔记：链报本机，会话据此拒绝把对端草稿写进复习。
+      expect(repo.sourcePeerUrl(_sourceId), isNull);
+      expect(repo.sourcePeerIdentity(_sourceId), isNull);
     });
 
     test('Anki 目标：后端读不了出处笔记（AnkiMobile）时来源回看由已配对设备代读写', () {
