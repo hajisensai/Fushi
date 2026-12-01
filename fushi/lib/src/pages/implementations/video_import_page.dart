@@ -13,12 +13,11 @@
 ///   本页只接线。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'dart:async' show unawaited;
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audio_cd/audio_cd_import.dart'
     show audioCdRipAvailableOnHost;

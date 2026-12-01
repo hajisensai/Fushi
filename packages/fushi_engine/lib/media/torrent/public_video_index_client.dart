@@ -1,8 +1,7 @@
-import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'dart:convert';
 
+import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:http/http.dart' as http;
-
 import 'package:fushi_engine/media/torrent/anime_release_descriptor.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart';
 import 'package:fushi_engine/media/torrent/public_trackers.dart';

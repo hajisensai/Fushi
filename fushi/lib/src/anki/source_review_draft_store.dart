@@ -1,11 +1,10 @@
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_engine/sync/remote_source_note.dart';
 
 class SourceReviewMiningDraft {

@@ -13,11 +13,11 @@
 // 漫画来源索引逐卷落盘（BUG-4833）的测试在 source_library_scanner_test.dart 的
 // 「SourceLibraryScanner.scan manga source」组里（要用那里的压缩包夹具）。
 
-import 'package:fushi_engine/media/video/intake/video_move_identity.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/intake/video_move_identity.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';

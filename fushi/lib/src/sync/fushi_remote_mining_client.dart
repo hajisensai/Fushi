@@ -1,6 +1,6 @@
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
