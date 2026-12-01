@@ -315,11 +315,15 @@ final class FushiComputeCrypto implements Finalizable {
         ..setAll(0, src)
         ..setAll(src.length, dst);
       final int code = fn(buf, src.length, buf + src.length, dst.length);
-      if (code == FfcCryptoStatus.syncIoError) {
-        throw FileSystemException('sync $op failed', '$source -> $destination');
-      }
       if (code != FfcStatus.ok) {
-        throwFfcStatus('ffc_crypto_sync_${op}_file', code);
+        throwFfcStatus(
+          'ffc_crypto_sync_${op}_file',
+          code,
+          path: '$source -> $destination',
+          domainFailure: (int s) => s == FfcCryptoStatus.syncIoError
+              ? FileSystemException('sync $op failed', '$source -> $destination')
+              : null,
+        );
       }
     } finally {
       malloc.free(buf);
@@ -417,17 +421,33 @@ final class FushiComputeCrypto implements Finalizable {
   }
 }
 
+/// 一批 AACS 单元解到哪儿停下（[AacsNativeDecoder.decryptUnits] 的结局）。域码只在本库里认，
+/// 调用方拿的是这个枚举，不碰原生状态码。
+enum AacsUnitOutcome {
+  /// 全部解完。
+  ok,
+
+  /// 未加密单元的 TS 同步字节不对（[FfcCryptoStatus.aacsClearUnitInvalid]）：数据损坏或不是
+  /// M2TS，与密钥无关。
+  clearUnitInvalid,
+
+  /// 密钥不符、不支持的保护，或首个加密单元就坏了（[FfcCryptoStatus.aacsNoMatchingKey]）。
+  noMatchingKey,
+
+  /// 数据损坏、不是密钥问题（[FfcCryptoStatus.aacsUnitCorrupt]）。
+  unitCorrupt,
+}
+
 /// [AacsNativeDecoder.decryptUnits] 的结果。
 final class AacsUnitsResult {
-  const AacsUnitsResult(this.status, this.unitsDone);
+  const AacsUnitsResult(this.outcome, this.unitsDone);
 
-  /// [FfcStatus.ok] 或 [FfcCryptoStatus] 的错误码。
-  final int status;
+  final AacsUnitOutcome outcome;
 
   /// 成功解完的单元数；失败时等于失败单元的下标（该单元及其后保持原样）。
   final int unitsDone;
 
-  bool get ok => status == FfcStatus.ok;
+  bool get ok => outcome == AacsUnitOutcome.ok;
 }
 
 /// 原生侧持有 unit key 与「上次命中的 key」的 AACS 解码器。随 Dart 对象回收释放。
@@ -455,15 +475,16 @@ final class AacsNativeDecoder implements Finalizable {
       ..setAll(0, units);
     final Pointer<Size> doneOut = _done.pointer.cast<Size>();
     final int code = _crypto._aacsDecrypt(_handle, buf, units.length, doneOut);
-    if (code != FfcStatus.ok &&
-        code != FfcCryptoStatus.aacsClearUnitInvalid &&
-        code != FfcCryptoStatus.aacsNoMatchingKey &&
-        code != FfcCryptoStatus.aacsUnitCorrupt) {
-      throwFfcStatus('ffc_crypto_aacs_decrypt_units', code);
-    }
+    final AacsUnitOutcome outcome = switch (code) {
+      FfcStatus.ok => AacsUnitOutcome.ok,
+      FfcCryptoStatus.aacsClearUnitInvalid => AacsUnitOutcome.clearUnitInvalid,
+      FfcCryptoStatus.aacsNoMatchingKey => AacsUnitOutcome.noMatchingKey,
+      FfcCryptoStatus.aacsUnitCorrupt => AacsUnitOutcome.unitCorrupt,
+      _ => throwFfcStatus('ffc_crypto_aacs_decrypt_units', code),
+    };
     final int done = doneOut.value;
     // 只拷回成功的单元：失败单元及其后保持调用方原样。
     if (done > 0) units.setRange(0, done * unitLength, view);
-    return AacsUnitsResult(code, done);
+    return AacsUnitsResult(outcome, done);
   }
 }

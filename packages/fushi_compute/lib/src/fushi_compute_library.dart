@@ -21,13 +21,26 @@ abstract final class FfcStatus {
   static const int panic = -100;
 }
 
+/// [FfcStatus] 里的通用码（与 lib.rs 的 `status` 模块一致）：它们的失败类型在 [throwFfcStatus] 里
+/// 固定，不交给域的 `domainFailure`。
+const Set<int> _genericStatuses = <int>{
+  FfcStatus.ok,
+  FfcStatus.nullArgument,
+  FfcStatus.invalidArgument,
+  FfcStatus.badInput,
+  FfcStatus.bufferTooSmall,
+  FfcStatus.ioError,
+  FfcStatus.cancelled,
+  FfcStatus.panic,
+};
+
 /// 把 fushi_compute 原生调用的失败状态码翻成失败类型——**唯一**的映射：各域绑定的非 ok 状态
 /// 码一律经它抛，不在调用点各判各的（`test/ffc_status_single_mapping_guard_test.dart` 钉住）。
 /// 不再各自 `throw StateError(...)`——`StateError` 说不清是运行期失败还是编程错误（BUG-5657）。
 ///
 /// * [FfcStatus.badInput]：内核拒收输入数据（文件 / 源站 / 用户内容）→ [FormatException]，
 ///   运行期失败；按域细化时给 [inputFailure]（按状态码造：AES 解密的「填充非法」、AniDB
-///   目录解析的错误种类），它造出的必须是 [Exception]——域的细化只在这一个参数里，不在调用点
+///   目录解析的错误种类），它造出的必须是 [Exception]——域的细化只在本函数的参数里，不在调用点
 ///   另判；
 /// * [FfcStatus.ioError]：读写文件失败 → [FileSystemException]（带 [path]），运行期失败；
 /// * [FfcStatus.cancelled]：调用方取消 → [FfcCallCancelled]，运行期——取消只有这一个类型；
@@ -35,6 +48,10 @@ abstract final class FfcStatus {
 ///   返回 [FfcStatus.invalidArgument]，搜索框来自校准数据）→ 同 [FfcStatus.badInput]；
 /// * [FfcStatus.invalidArgument]（不在 [inputStatuses] 里时）：调用方交了不合法的参数，违反
 ///   调用契约 → [ContractError]，编程错误；
+/// * 域码（不是 [FfcStatus] 里的通用码，例如 archive 的 -20…-25「要口令 / 条目不安全 …」、
+///   crypto 的「混淆读写失败」）：交给 [domainFailure]，它按码造出这个域的失败（必须是
+///   [Exception]）；不认识的码返回 null。通用码（`ioError` / `cancelled` …）**不**经它，
+///   固定按上面映射——同一个通用码在任何域里都是同一种失败类型；
 /// * 其余（空指针 / 缓冲区不够 / panic / 未知码）：Dart 绑定与内核之间的契约被破坏，是编程
 ///   错误 → [InvariantError]。两种编程错误都穿过 `on Exception` 边界进未处理异常报告。
 Never throwFfcStatus(
@@ -43,10 +60,15 @@ Never throwFfcStatus(
   String? path,
   Exception Function(int status)? inputFailure,
   Set<int> inputStatuses = const <int>{},
+  Exception? Function(int status)? domainFailure,
 }) {
   if (status == FfcStatus.badInput || inputStatuses.contains(status)) {
     throw inputFailure?.call(status) ??
         FormatException('$symbol rejected its input (status $status)');
+  }
+  if (!_genericStatuses.contains(status)) {
+    final Exception? domain = domainFailure?.call(status);
+    if (domain != null) throw domain;
   }
   switch (status) {
     case FfcStatus.invalidArgument:

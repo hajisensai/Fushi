@@ -212,6 +212,12 @@ class ArchiveUnpacker {
         archivePath,
         e.failure.name,
       );
+    } on FileSystemException catch (e) {
+      throw ArchiveUnpackException(
+        ArchiveUnpackFailure.corrupt,
+        archivePath,
+        'io: ${e.message}',
+      );
     }
   }
 
@@ -308,14 +314,20 @@ class ArchiveUnpacker {
               ArchiveUnpackFailure.missingVolume,
               archivePath,
             ),
-            FfcArchiveFailure.corrupt ||
-            FfcArchiveFailure.io ||
-            FfcArchiveFailure.cancelled => ArchiveUnpackException(
+            FfcArchiveFailure.corrupt => ArchiveUnpackException(
               ArchiveUnpackFailure.corrupt,
               archivePath,
               e.failure.name,
             ),
           };
+        } on FileSystemException catch (e) {
+          // 原生解包读写失败（ioError 经 throwFfcStatus 固定成 FileSystemException）：对用户
+          // 仍是「解压失败」，原因带进 detail。本入口不传取消旗标，不会有 FfcCallCancelled。
+          throw ArchiveUnpackException(
+            ArchiveUnpackFailure.corrupt,
+            archivePath,
+            'io: ${e.message}',
+          );
         }
       },
     );
