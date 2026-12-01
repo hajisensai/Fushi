@@ -299,9 +299,9 @@ void main() {
     db: db,
     side: HostStepSide.app,
     steps: <HostStep>[
-      const PendingHostStep(V183HostStepId.d2LayoutApp, owner: 'test'),
+      const PendingHostStep(V183HostStepId.d2LayoutApp),
       lnreader ?? LnReaderLegacyImportStep(root: root, clock: () => 99),
-      const PendingHostStep(V183HostStepId.n1LegacyPlansFinal, owner: 'test'),
+      const PendingHostStep(V183HostStepId.n1LegacyPlansFinal),
     ],
   );
 

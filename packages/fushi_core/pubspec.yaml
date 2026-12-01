@@ -16,6 +16,9 @@ dependencies:
   drift: ">=2.33.0 <2.34.0"
   sqlite3: ">=3.4.0 <4.0.0"
   path: ^1.8.2
+  # `@visibleForTesting`：测试专用的开库构造器（上下文可省）与快照锁只许测试调用，
+  # 由 analyzer 拦住生产代码（第 3 批 P0）。
+  meta: ^1.9.0
   # 专属临时根的进程会话按本进程的启动时刻命名（src/utils/process_start_stamp.dart：
   # Windows GetProcessTimes、macOS / iOS sysctl），并锁住会话目录本身
   # （src/utils/process_directory_lock.dart：POSIX flock、Windows 不共享删除的目录句柄）。

@@ -18,6 +18,8 @@
 /// 才去解析平台目录，普通开库不碰 `path_provider`；上下文本身可跨 isolate 发送。
 library;
 
+import 'package:meta/meta.dart' show visibleForTesting;
+
 import '../prefs/pref_key.dart';
 import '../storage/storage_root_id.dart';
 
@@ -88,6 +90,9 @@ final class LegacyRootHints {
 
 /// v183 迁移与宿主文件步骤里可注入故障的位置（只给测试用，见 [MigrationFaultInjector]）。
 enum MigrationFaultPoint {
+  /// 升级前快照：已持锁、`VACUUM INTO` 未执行（注入 `SQLITE_FULL` 等写失败）。
+  beforeSnapshotWrite,
+
   /// 段事务内、提交前（数据改动与账本行已写，事务未提交）。
   beforeSegmentCommit,
 
@@ -141,8 +146,11 @@ final class DatabaseHostContext {
 
   /// 测试开库。默认不做快照、**允许未实现的 v183 段**（按空操作跳过、不记账本）——
   /// 集成分支上段实现陆续落地期间，既有的旧版本迁移测试照样能把夹具迁到当前版本。
-  /// 验 `PendingSegment` 拦截本身的测试传 `allowPendingV183Segments: false`。
-  /// 生产构造器没有这个开关。
+  /// 验 `PendingSegment` / `PendingHostStep` 拦截本身的测试传
+  /// `allowPendingV183Segments: false`。
+  /// 生产构造器没有这个开关；本构造器标 `@visibleForTesting`，生产代码拿不到它，也就
+  /// 绕不过 `PendingSegment` 门。
+  @visibleForTesting
   DatabaseHostContext.forTests({
     StorageRootResolver? resolveRoots,
     PrefKeyRegistry? prefRegistry,
@@ -168,6 +176,7 @@ final class DatabaseHostContext {
   /// 升级到 v183 前是否在库文件旁做 `fushi.db.pre-v183` 快照（按文件开的库才做得到）。
   final bool snapshotBeforeV183;
 
-  /// 仅测试：存在 `PendingSegment` 时是否按空操作跳过（生产恒 false = 拒绝升级）。
+  /// 仅测试：存在未实现的 v183 库段（`PendingSegment`）或宿主文件步骤（`PendingHostStep`）
+  /// 时是否放行（生产恒 false：升级门拒绝升级，宿主执行器要求步骤清单与登记一致）。
   final bool allowPendingV183Segments;
 }

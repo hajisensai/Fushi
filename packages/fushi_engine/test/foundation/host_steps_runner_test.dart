@@ -129,7 +129,7 @@ void main() {
       db: db,
       side: HostStepSide.app,
       steps: <HostStep>[
-        const PendingHostStep(V183HostStepId.d2LayoutApp, owner: 'D2-app'),
+        const PendingHostStep(V183HostStepId.d2LayoutApp),
         m2,
         n1,
       ],

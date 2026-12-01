@@ -182,11 +182,14 @@ Future<_SrsRestoreUnits?> _prepareSrsRestoreUnits({
       }
     } else if (legacySrsTablesInFile(mainPath)) {
       // 2026-10-23 之前：SRS 表在备份主库里，只有 v1 事件 → JSONL，内核在临时协议 3 库里备好再读入。
-      // 只读出老形态的 SRS 表；合并路径传进来的 [backupDbPath] 已由调用方按包里
-      // 的源设备根迁过（restore.part.dart `mergeRestoreBackup`），这里不改写路径。
+      // 只读出老形态的 SRS 表。包内库一律按包里记录的**源设备**根开（设计 §2.3）：
+      // 合并路径传进来的 [backupDbPath] 已由调用方按同一份根迁过（restore.part.dart
+      // `mergeRestoreBackup`），再开是空操作；没迁过的包内库在这里迁时根也对得上。
       final FushiDatabase src = FushiDatabase.atFile(
         mainPath,
-        hostContext: AppDatabaseHostContexts.backupBlob(StorageRootTable.none),
+        hostContext: AppDatabaseHostContexts.backupBlob(
+          meta?.sourceRoots ?? StorageRootTable.none,
+        ),
       );
       try {
         final SrsBackupSource source = SrsBackupSource.database(src);

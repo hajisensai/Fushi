@@ -17,7 +17,8 @@ import '../helpers/scan_scale.dart';
 /// + 5 个 pref key）。人的记忆靠不住，把它变成 CI。
 ///
 /// 本测试扫源码、与 `path_rebase_coverage.dart` 的声明**双向**比对：
-///  1. tables.dart 里名字形似路径的 TextColumn 必须在 [kPathRebaseColumns] 里登记；
+///  1. 各 Drift 表定义文件（[tableSources]：tables.dart 与第 3 批的 batch3_tables.dart）
+///     里名字形似路径的 TextColumn 必须在 [kPathRebaseColumns] 里登记；
 ///  2. 登记的列必须真实存在（删了列就要删声明，杜绝陈旧豁免）；
 ///  3. 每条声明必须给出非空理由（豁免要说得出为什么）；
 ///  4. 标了「必须 rebase」的列，其列名必须真的出现在 `data_root_migrator.dart` 里；
@@ -27,15 +28,35 @@ import '../helpers/scan_scale.dart';
 /// **正则刻意宽松**（`path|dir|root|url|source|file|json`）：宁可多要求几条
 /// `notAPath` 声明，也不放过一个真的存绝对路径的新列。
 void main() {
-  final String tablesPath = p.join(
+  // 所有声明 Drift 表的源文件：新开一个表定义文件就加进来，否则那里的路径列逃过本守卫。
+  // 「表文件清单完整」用例反向核对：fushi_core 的 database/ 下凡是声明了 `extends Table`
+  // 的文件，要么在这份清单里，要么在下面只减不增的未审名单里。
+  final String databaseDir = p.join(
     '..',
     'packages',
     'fushi_core',
     'lib',
     'src',
     'database',
-    'tables.dart',
   );
+  final List<String> tableSources = <String>[
+    p.join(databaseDir, 'tables.dart'),
+    p.join(databaseDir, 'batch3_tables.dart'),
+  ];
+  // BUG-5730：本守卫以前只扫 tables.dart，这些文件里的路径列从未登记。**只减不增**：
+  // 第 3 批 D2-core 的 StoredPath 清单收编它们时移进 [tableSources] 并逐列登记。
+  final List<String> unauditedTableSources = <String>[
+    for (final String name in <String>[
+      'media_link_ai_verdict_tables.dart',
+      'music_scrape_tables.dart',
+      'music_tables.dart',
+      'music_video_match_cache_tables.dart',
+      'people_tables.dart',
+      'theme_song_span_tables.dart',
+      'video_content_fingerprint_tables.dart',
+    ])
+      p.join(databaseDir, name),
+  ];
   final String migratorPath = p.join(
     'lib',
     'src',
@@ -55,27 +76,68 @@ void main() {
   );
   final RegExp prefCall = RegExp(r"(?:get|set)Pref\(\s*'([^']+)'");
 
-  /// tables.dart 里的 (表类名, 列 getter 名) 全集。
+  /// 各表定义文件里的 (表类名, 列 getter 名) 全集。
   Set<String> allTextColumns() {
-    final File file = File(tablesPath);
-    expect(
-      file.existsSync(),
-      isTrue,
-      reason: '本测试假定 cwd 为 fushi/（flutter test 默认）：$tablesPath',
-    );
     final Set<String> out = <String>{};
-    String? table;
-    for (final String line in file.readAsLinesSync()) {
-      final RegExpMatch? t = tableDecl.firstMatch(line);
-      if (t != null) table = t.group(1);
-      final RegExpMatch? c = textColumnDecl.firstMatch(line);
-      if (c != null && table != null) out.add('$table.${c.group(1)}');
+    for (final String tablesPath in tableSources) {
+      final File file = File(tablesPath);
+      expect(
+        file.existsSync(),
+        isTrue,
+        reason: '本测试假定 cwd 为 fushi/（flutter test 默认）：$tablesPath',
+      );
+      final Set<String> fromFile = <String>{};
+      String? table;
+      for (final String line in file.readAsLinesSync()) {
+        final RegExpMatch? t = tableDecl.firstMatch(line);
+        if (t != null) table = t.group(1);
+        final RegExpMatch? c = textColumnDecl.firstMatch(line);
+        if (c != null && table != null) fromFile.add('$table.${c.group(1)}');
+      }
+      expect(fromFile, isNotEmpty, reason: '$tablesPath 里没扫到 TextColumn');
+      out.addAll(fromFile);
     }
-    expect(out, isNotEmpty);
     return out;
   }
 
-  test('tables.dart 里每个路径形 TextColumn 都在 kPathRebaseColumns 里登记', () {
+  test('fushi_core 里每个声明 Drift 表的文件都被本守卫扫到（新表文件逃不掉）', () {
+    final Set<String> withTables = <String>{
+      for (final FileSystemEntity e in Directory(
+        databaseDir,
+      ).listSync(recursive: true, followLinks: false))
+        if (e is File &&
+            e.path.endsWith('.dart') &&
+            !e.path.endsWith('.g.dart') &&
+            e.readAsLinesSync().any(tableDecl.hasMatch))
+          p.normalize(e.path),
+    };
+    final Set<String> scanned = tableSources.map(p.normalize).toSet();
+    final Set<String> unaudited = unauditedTableSources
+        .map(p.normalize)
+        .toSet();
+    final List<String> missing =
+        withTables.difference(scanned).difference(unaudited).toList()..sort();
+    expect(
+      missing,
+      isEmpty,
+      reason:
+          '这些文件声明了 Drift 表却没进本守卫的 tableSources，其中的路径形列不受'
+          '登记约束：$missing',
+    );
+    // 未审名单只减不增：文件删了 / 不再声明表 / 已移进 tableSources 就要从名单里删。
+    final List<String> staleUnaudited =
+        unaudited
+            .where((String f) => !withTables.contains(f) || scanned.contains(f))
+            .toList()
+          ..sort();
+    expect(
+      staleUnaudited,
+      isEmpty,
+      reason: '这些未审名单条目已不成立，请删掉（BUG-5730）：$staleUnaudited',
+    );
+  });
+
+  test('各表定义文件里每个路径形 TextColumn 都在 kPathRebaseColumns 里登记', () {
     final Set<String> declared = kPathRebaseColumns
         .map((PathRebaseColumn c) => '${c.table}.${c.column}')
         .toSet();
@@ -104,11 +166,7 @@ void main() {
             .where((String id) => !actual.contains(id))
             .toList()
           ..sort();
-    expect(
-      stale,
-      isEmpty,
-      reason: '这些声明指向 tables.dart 里已不存在的列，删列时请一并删声明：$stale',
-    );
+    expect(stale, isEmpty, reason: '这些声明指向表定义文件里已不存在的列，删列时请一并删声明：$stale');
   });
 
   test('每条列声明都给出了非空理由', () {

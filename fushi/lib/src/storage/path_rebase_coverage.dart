@@ -39,21 +39,27 @@ enum PathRebaseKind {
   /// 不是文件系统绝对路径：相对 href、裸文件名、成员引用、远端 URL、枚举/编码值、
   /// 与路径无关的结构化 JSON。
   notAPath,
+
+  /// 第 3 批 D2 的逻辑路径（`StoredPath` 文本形态：`fushi-root://<根>/<rel>`、
+  /// `fushi-src://<来源>/<rel>`、`fushi-ext:<外部绝对路径>`），或根下相对路径（与
+  /// `StoredPath` 的 rel 同口径，根由同行的根 id 列给出）。运行期按根注册表解析，换数据
+  /// 位置不需要改写——迁移**绝不能**把它当绝对路径动。
+  storedPath,
 }
 
 /// 一列 Drift 列的迁移处置声明。
 ///
-/// [table] / [column] 用 packages/fushi_core/lib/src/database/tables.dart 里的
+/// [table] / [column] 用 packages/fushi_core/lib/src/database/tables.dart（及第 3 批的 batch3_tables.dart）里的
 /// **Dart 名**（表类名 + 列 getter 名），因为守卫测试扫的就是那份源码；SQL 名由 drift
 /// 从它派生（全仓无 named() 显式改名），两者一一对应。
 @immutable
 class PathRebaseColumn {
   const PathRebaseColumn(this.table, this.column, this.kind, this.reason);
 
-  /// tables.dart 里的 Dart 表类名（如 VideoBooks）。
+  /// 表定义文件里的 Dart 表类名（如 VideoBooks）。
   final String table;
 
-  /// tables.dart 里的 Dart 列 getter 名（如 coverPath）。
+  /// 表定义文件里的 Dart 列 getter 名（如 coverPath）。
   final String column;
 
   final PathRebaseKind kind;
@@ -131,12 +137,12 @@ class PathRebasePref {
   String toString() => '$key($kind/$shape)';
 }
 
-/// tables.dart 里**所有**名字带 path|dir|root|url|source|file|json 的 TextColumn 的
+/// 各表定义文件（tables.dart、batch3_tables.dart）里**所有**名字带 path|dir|root|url|source|file|json 的 TextColumn 的
 /// 处置声明，外加几列名字看不出、但确实承载路径 / KV 的列（preferences.value、
 /// profile_settings.value、galgames.launchArgs、galgames.upscalingMode）。
 ///
 /// 守卫双向比对：路径形列漏声明红、声明了但列已不存在也红。
-/// 按 tables.dart 出现顺序排列，便于人工对照。
+/// 按表定义文件出现顺序排列，便于人工对照。
 const List<PathRebaseColumn> kPathRebaseColumns = <PathRebaseColumn>[
   // ── media_open_history（v80 最近打开流，取代 media_items）──────────
   // v124 AI 整理记录：改动细节 JSON（合集名 / 成员键 / 分组键）与「规则 / AI」来源
@@ -312,6 +318,21 @@ const List<PathRebaseColumn> kPathRebaseColumns = <PathRebaseColumn>[
     'coverPath',
     PathRebaseKind.documentsRooted,
     '<documents>/audiobooks/<hash>/cover.<ext> 绝对路径。',
+  ),
+  PathRebaseColumn(
+    'SrtBooks',
+    'audioMissingDismissedPathsJson',
+    PathRebaseKind.storedPath,
+    'v183（I1，吸收 srt_book_audio_missing_dismissed_ 键族）：关掉「音频缺失」提示时那组'
+        '音频路径的 JSON 数组，元素是 StoredPath 文本形态（I1 迁移段写入时已转成逻辑路径），'
+        '换根不改写。',
+  ),
+  PathRebaseColumn(
+    'SrtBooks',
+    'detachedAudioPathsJson',
+    PathRebaseKind.storedPath,
+    'v183（I1，吸收 srt_book_detached_audio_paths_ 键族）：已解绑音频路径的 JSON 数组，'
+        '元素是 StoredPath 文本形态，换根不改写。',
   ),
 
   // ── dictionary_metadata / dictionary_history ──────────────────────
@@ -1300,6 +1321,126 @@ const List<PathRebaseColumn> kPathRebaseColumns = <PathRebaseColumn>[
     'overridesJson',
     PathRebaseKind.notAPath,
     '稀疏阅读器设置 JSON（枚举值与数值），无路径。',
+  ),
+
+  // ── 第 3 批（v183，fushi_core batch3_tables.dart）────────────────────
+  PathRebaseColumn(
+    'SchemaMigrationSegments',
+    'detailJson',
+    PathRebaseKind.notAPath,
+    '段账本的诊断计数 JSON（只写不读）；宿主文件步骤记下的搬迁源 / 目标只供人工回滚'
+        '对照，不被任何代码当路径解析。',
+  ),
+  PathRebaseColumn(
+    'ManagedFiles',
+    'rootId',
+    PathRebaseKind.notAPath,
+    'StorageRootId.name 枚举值。',
+  ),
+  PathRebaseColumn(
+    'ManagedFiles',
+    'relPath',
+    PathRebaseKind.storedPath,
+    '受管根下相对路径（与 StoredPath 的 rel 同口径，根由 rootId 给出）。',
+  ),
+  PathRebaseColumn(
+    'ManagedFileRefs',
+    'rootId',
+    PathRebaseKind.notAPath,
+    'StorageRootId.name 枚举值（→ managed_files.root_id）。',
+  ),
+  PathRebaseColumn(
+    'ManagedFileRefs',
+    'relPath',
+    PathRebaseKind.storedPath,
+    '→ managed_files.rel_path，根下相对路径。',
+  ),
+  PathRebaseColumn(
+    'SourceEntries',
+    'relPath',
+    PathRebaseKind.storedPath,
+    '相对来源根的路径（`/` 分隔，整根一卷为 `.`），根由 source_id 给出。',
+  ),
+  PathRebaseColumn(
+    'VideoPlaybackSettings',
+    'secondarySubtitle',
+    PathRebaseKind.storedPath,
+    'F5b 副字幕来源四态编码：本地字幕文件那一态是 StoredPath 文本形态，其余是 '
+        '`embedded:<n>` / `off:` 编码值，换根不改写。',
+  ),
+  PathRebaseColumn(
+    'LnreaderStores',
+    'indexUrl',
+    PathRebaseKind.notAPath,
+    '远端仓库索引 URL。',
+  ),
+  PathRebaseColumn(
+    'LnreaderPlugins',
+    'url',
+    PathRebaseKind.notAPath,
+    '远端插件脚本 URL（本地副本位置由插件 id 派生，不存库）。',
+  ),
+  PathRebaseColumn(
+    'LnreaderPlugins',
+    'iconUrl',
+    PathRebaseKind.notAPath,
+    '远端图标 URL。',
+  ),
+  PathRebaseColumn(
+    'LnreaderPlugins',
+    'storeUrl',
+    PathRebaseKind.notAPath,
+    '来源仓库的索引 URL。',
+  ),
+  PathRebaseColumn(
+    'LnreaderPluginStorage',
+    'valueJson',
+    PathRebaseKind.notAPath,
+    '插件自己的键值存储（插件写什么就是什么，Fushi 不当路径解析）。',
+  ),
+  PathRebaseColumn(
+    'MediaPlayCoverage',
+    'coverageJson',
+    PathRebaseKind.notAPath,
+    'IntervalCoverage 时间窗并集 JSON（毫秒区间），无路径。',
+  ),
+  PathRebaseColumn(
+    'AiringCalendarCache',
+    'episodesJson',
+    PathRebaseKind.notAPath,
+    '放送日历剧集列表 JSON（远端元数据与图片 URL），无本机路径。',
+  ),
+  PathRebaseColumn(
+    'EpubSpreadCache',
+    'matchesJson',
+    PathRebaseKind.notAPath,
+    '`{章序号: 与下一章成对}` JSON，无路径。',
+  ),
+  PathRebaseColumn(
+    'GalgameCaptureMemories',
+    'exeKey',
+    PathRebaseKind.externalUserPath,
+    '游戏 exe 的本机绝对路径（小写）作键：游戏装在用户自选位置，不在数据根内，'
+        '换数据位置绝不能动。',
+  ),
+  PathRebaseColumn(
+    'GalgameCaptureMemories',
+    'memoryJson',
+    PathRebaseKind.notAPath,
+    'GalCaptureMemory JSON（音轨 / 文本线程指纹、文本处理管线、OCR 区域），无路径。',
+  ),
+  PathRebaseColumn(
+    'GalgameLookupSurfaces',
+    'exeKey',
+    PathRebaseKind.externalUserPath,
+    '规范化的游戏 exe 本机绝对路径作键：用户自选位置，不在数据根内。',
+  ),
+  PathRebaseColumn(
+    'GalgameLookupSurfaces',
+    'profileJson',
+    PathRebaseKind.externalUserPath,
+    'GalLookupSurfaceProfileV1 JSON：含游戏 exePath（与 exeKey 同一个用户自选的外部路径）'
+        '与 exe 哈希、浮层模式与变体，不在数据根内。',
   ),
 ];
 

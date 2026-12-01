@@ -19,7 +19,7 @@ mixin _FushiDbPrefsMedia
   PrefKeyRegistry get prefRegistry;
 
   /// 写 [keys] 这一组要不要抬跨进程水位 `prefs_version`：组里只要有一个键按类别要抬
-  /// （[PrefKeyRegistry.signalsOtherProcesses]；登记表里没有的键按设置算）就抬
+  /// （[PrefKeyRegistry.signalsOtherProcesses]；空登记表 = 全按未登记的设置算）就抬
   /// 一次。版本键自己不算：直写版本键（同步 / 备份回放持久化的计数）不能在自己的值上
   /// 再抬。下面**每个**偏好写入口（含删除）都经它决定，调用方不挑「这次抬不抬」。
   bool _signalsOtherProcesses(Iterable<String> keys) {

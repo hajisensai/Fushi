@@ -2,7 +2,8 @@
 ///
 /// 主进程开主库（升级）之后、任何媒体服务启动前执行；`:popup` 与复习写入宿主不跑
 /// （它们不拥有文件布局）。各步骤由负责的 PR 把 [PendingHostStep] 换成 `FileHostStep`
-/// 实现。
+/// 实现，并把 [V183HostStepId.implemented] 改成 true（升级门按它判，见 `pendingV183Segments`；
+/// 生产上下文里执行器构造期校验两者一致）。
 ///
 /// 每一代主库开库后 `AppModel` 用 [buildAppHostStepRunner] 建**一个**执行器、先跑一遍
 /// （[HostStepRunner.run]，单步失败不拖住其它步骤）；同一个实例也是各步骤消费端的重试
@@ -21,11 +22,11 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 /// app 的步骤实现位（顺序 = [V183HostStepId.on] 的 app 段，执行器构造期校验）。
 /// [databaseDirectory] 是数据根（各 `AppStorageArea` 由它派生）。
 List<HostStep> appHostSteps({required String databaseDirectory}) => <HostStep>[
-  const PendingHostStep(V183HostStepId.d2LayoutApp, owner: 'D2-app'),
+  const PendingHostStep(V183HostStepId.d2LayoutApp),
   LnReaderLegacyImportStep(
     root: Directory(AppStorageArea.lnreader.pathUnder(databaseDirectory)),
   ),
-  const PendingHostStep(V183HostStepId.n1LegacyPlansFinal, owner: 'N1'),
+  const PendingHostStep(V183HostStepId.n1LegacyPlansFinal),
 ];
 
 /// 本代主库的 app 宿主步骤执行器（见库文档）。
