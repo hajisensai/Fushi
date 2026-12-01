@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/focus/native_surface_focus_arbiter.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
+import 'package:fushi/src/sync/desktop_foreground_guard.dart';
 
 void main() {
   /// 建一个真挂在焦点树上的 [PageFocusOwnership]，这样 `requestFocus` 有可观测
@@ -59,6 +61,51 @@ void main() {
     }
 
     expect(asked, FocusReclaimCause.values);
+  });
+
+  group('OS 视图焦点与 Flutter 焦点一起恢复（NativeSurfaceFocusArbiter）', () {
+    late List<int> viewRequests;
+    setUp(() {
+      viewRequests = <int>[];
+      final void Function(FlutterView) original =
+          NativeSurfaceFocusArbiter.requestViewFocus;
+      NativeSurfaceFocusArbiter.requestViewFocus = (FlutterView view) =>
+          viewRequests.add(view.viewId);
+      addTearDown(() {
+        NativeSurfaceFocusArbiter.requestViewFocus = original;
+        DesktopForegroundGuard.debugMainWindowForeground = null;
+      });
+    });
+
+    testWidgets('判据放行：Flutter 节点持焦，并请求一次 OS 视图焦点', (WidgetTester tester) async {
+      final (PageFocusOwnership ownership, _) = await mount(
+        tester,
+        canOwn: (FocusReclaimCause _) => true,
+      );
+      expect(ownership.reclaim(FocusReclaimCause.gesture), isTrue);
+      await tester.pump();
+      expect(ownership.node.hasFocus, isTrue);
+      expect(viewRequests, hasLength(1));
+    });
+
+    testWidgets('判据否决：两层都不动', (WidgetTester tester) async {
+      final (PageFocusOwnership ownership, _) = await mount(
+        tester,
+        canOwn: (FocusReclaimCause _) => false,
+      );
+      expect(ownership.reclaim(FocusReclaimCause.gesture), isFalse);
+      expect(viewRequests, isEmpty);
+    });
+
+    testWidgets('主窗不在前台：不请求 OS 视图焦点（BUG-1619）', (WidgetTester tester) async {
+      DesktopForegroundGuard.debugMainWindowForeground = false;
+      final (PageFocusOwnership ownership, _) = await mount(
+        tester,
+        canOwn: (FocusReclaimCause _) => true,
+      );
+      ownership.reclaim(FocusReclaimCause.gesture);
+      expect(viewRequests, isEmpty, reason: '否则 SetFocus 会把主窗抬到前台');
+    });
   });
 
   testWidgets('reclaimAfterFrame defers to the next frame', (

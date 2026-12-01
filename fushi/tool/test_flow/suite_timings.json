@@ -497,7 +497,7 @@
     "test/focus/fushi_focus_scroll_test.dart": 300,
     "test/focus/global_focus_contract_test.dart": 200,
     "test/focus/main_window_focus_gate_test.dart": 100,
-    "test/focus/media_page_focus_ownership_guard_test.dart": 200,
+    "test/focus/native_surface_focus_guard_test.dart": 200,
     "test/focus/mixed_page_directional_focus_test.dart": 100,
     "test/focus/mouse_click_to_focus_test.dart": 100,
     "test/focus/page_focus_ownership_test.dart": 100,
