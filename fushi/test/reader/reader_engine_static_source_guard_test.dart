@@ -337,7 +337,9 @@ void main() {
       for (final String part in <String>[
         'ReaderInjectionSegment.engine: ReaderEngineBundle.source(',
         'ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig)',
-        'whenInitialRestoreSettled',
+        // 晚到的光标重锚经 deferred 记在本段名下回报（ReaderInjectionBatch）。
+        'whenInitialRestoreSettled(',
+        'deferred(function() {',
         'readerCaretReanchorScript(',
         'ReaderInjectionSegment.audiobookBridge: audiobookBridge.script',
         'ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript',

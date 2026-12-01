@@ -78,6 +78,7 @@ R.INTERFACE = [
   'highlightSelectorCue',
   'revealAudioCue',
   'audioCueSpan',
+  'reportTextLeadsScreenCues',
   'audioCuePageSplit',
   'revealAudioCueTail',
   'dropAudioCueTail',
@@ -153,7 +154,8 @@ R.nonScrollingSemantics = function() {
 /**
  * 整章正文就在 document 里的 mode（分页 / 连续）：没有「屏克隆 → 源章节」映射，位置就是
  * document 里的位置；有声书的选择器 cue 由有声书桥按 querySelector 处理（返回 false =
- * 本 mode 不接管）；没有 VN 的点空白推进。
+ * 本 mode 不接管）；没有 VN 的点空白推进；没有「一屏」这个单位，文字领读的当前屏补报
+ * 无屏可报（VN 才逐屏把句子首尾报给 Dart）。
  */
 R.wholeDocumentSemantics = function() {
   return {
@@ -165,6 +167,7 @@ R.wholeDocumentSemantics = function() {
     },
     highlightSelectorCue: function() { return false; },
     blankTapAdvances: function() { return false; },
+    reportTextLeadsScreenCues: function() {},
   };
 };
 

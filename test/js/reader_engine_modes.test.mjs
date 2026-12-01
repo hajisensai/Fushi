@@ -241,6 +241,24 @@ const PROBES = [
   new RegExp(String.raw`'(\w+)'\s+in\s+(?:window\.)?fushiReader\b`, "g"),
 ];
 
+/**
+ * Dart 源码里一段注入 JS 常被拆成相邻的字符串字面量（`'…fushiReader' '.x…'`，中间
+ * 常隔着换行与缩进），拼接后才是 WebView 里真正执行的文本；扫描前先把相邻字面量接
+ * 起来，不然拆在字面量边界上的探测 / 调用就漏掉了。
+ */
+export function joinAdjacentDartLiterals(text) {
+  return text.replace(/'\s+'/g, "").replace(/"\s+"/g, "");
+}
+
+/** 扫描用的源码文本：去掉整行注释；Dart 再接上相邻字符串字面量。 */
+function scannableSource(file) {
+  const text = readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//"))
+    .join("\n");
+  return file.endsWith(".dart") ? joinAdjacentDartLiterals(text) : text;
+}
+
 export function findReaderProbes(text, methodNames) {
   const hits = [];
   for (const re of PROBES) {
@@ -268,7 +286,7 @@ test("no source probes fushiReader methods with typeof / truthiness", async () =
   const offenders = [];
   for (const [names, files] of scopes) {
     for (const file of files) {
-      const hits = findReaderProbes(readFileSync(file, "utf8"), names);
+      const hits = findReaderProbes(scannableSource(file), names);
       if (hits.length) offenders.push(`${file.slice(FUSHI.length)}: ${hits.join(" | ")}`);
     }
   }
@@ -289,6 +307,11 @@ test("the probe scanner catches the mutations it exists for", async () => {
   ]) {
     assert.notDeepEqual(findReaderProbes(mutation, methods), [], mutation);
   }
+  // Dart 里拆在相邻字符串字面量边界上的探测：接上字面量后照样抓到。
+  const split = "source:\n  'if(window.fushiReader&&typeof window.fushiReader'\n" +
+    "  '.reportTextLeadsScreenCues===\"function\")'\n" +
+    "  'window.fushiReader.reportTextLeadsScreenCues(true,$adopt);',";
+  assert.notDeepEqual(findReaderProbes(joinAdjacentDartLiterals(split), methods), [], split);
   // 直接调用、属性读取不算探测。
   for (const fine of [
     "if (r) r.noteUserScroll();",
@@ -297,6 +320,37 @@ test("the probe scanner catches the mutations it exists for", async () => {
   ]) {
     assert.deepEqual(findReaderProbes(fine, methods), [], fine);
   }
+});
+
+// 宿主（Dart 注入的 JS、引擎里 mode 以外的模块）对 `fushiReader` 的调用一律是契约方法：
+// 只在某个 mode 上存在的方法，换到别的 mode 就是 TypeError，或者被人补一个 typeof 兜底
+// 变成静默 no-op。mode 文件自己调自己（this.x）不算宿主调用。
+const HOST_CALL = /\bfushiReader\??\.(\w+)\s*\(/g;
+
+export function findNonContractCalls(text, contract) {
+  return [...text.matchAll(HOST_CALL)].filter((m) => !contract.has(m[1])).map((m) => m[0]);
+}
+
+test("hosts call only contract methods on fushiReader", async () => {
+  const { window } = await installEngine("paginated");
+  const contract = new Set(window.__fushiReaderCore.INTERFACE);
+  const files = [
+    ...sourceFiles(join(FUSHI, "assets", "reader_engine"), ".js")
+      .filter((f) => !/[\\/]mode_\w+\.js$/.test(f)),
+    ...sourceFiles(join(FUSHI, "lib"), ".dart"),
+  ];
+  const offenders = [];
+  for (const file of files) {
+    const hits = findNonContractCalls(scannableSource(file), contract);
+    if (hits.length) offenders.push(`${file.slice(FUSHI.length)}: ${hits.join(" | ")}`);
+  }
+  assert.deepEqual(offenders, [], "add the method to R.INTERFACE and give every mode an answer");
+  // 扫描器本身：拆在字面量边界上的非契约调用照样抓到，契约方法放行。
+  assert.deepEqual(
+    findNonContractCalls(joinAdjacentDartLiterals("'window.fushiReader'\n  '.vnOnlyThing(1);'"), contract),
+    ["fushiReader.vnOnlyThing("],
+  );
+  assert.deepEqual(findNonContractCalls("window.fushiReader.reportTextLeadsScreenCues(true,false);", contract), []);
 });
 
 test("only core maps C.viewMode to a mode; nothing else in the engine reads it", () => {

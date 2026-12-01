@@ -19,7 +19,8 @@ void main() {
       expect(engine, greaterThan(0));
       expect(bridge, greaterThan(engine));
       expect(hl, greaterThan(bridge));
-      expect('try { (function() {'.allMatches(script).length, 3);
+      expect('try { (function(deferred) {'.allMatches(script).length, 3);
+      expect(script, contains('})(deferredFor("engine")); ok["engine"]'));
       expect(script, contains('catch (e) { fail("engine", e); }'));
       expect(script, contains('ok["audiobookBridge"] = true;'));
       expect(script, contains(kReaderInjectionSegmentFailedHandler));

@@ -67,3 +67,21 @@ test("all segments succeed: every segment reports true and nothing is reported f
     assert.equal(calls.filter((c) => c[0] === "onInjectionSegmentFailed").length, 0, mode);
   }
 });
+
+test("work a segment defers past the batch reports its failure under that segment", async () => {
+  // 光标重锚段只同步登记到 whenInitialRestoreSettled；真跑在初次恢复落定后，抛错照样以
+  // 本段名经 onInjectionSegmentFailed 回报（成败表只覆盖同步登记）。
+  for (const mode of ["paginated", "continuous", "vn"]) {
+    const { calls, result } = await installEngine(mode, {
+      segments: {
+        caretReanchor:
+          "window.fushiReader.whenInitialRestoreSettled(deferred(function() { throw new Error('late boom'); }));",
+      },
+    });
+    assert.equal(result.caretReanchor, true, mode);
+    const failures = calls.filter((c) => c[0] === "onInjectionSegmentFailed");
+    assert.equal(failures.length, 1, `${mode}: ${JSON.stringify(calls)}`);
+    assert.equal(failures[0][1], "caretReanchor");
+    assert.match(failures[0][2], /late boom/);
+  }
+});

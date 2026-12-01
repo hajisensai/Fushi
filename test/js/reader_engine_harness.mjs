@@ -78,7 +78,7 @@ export function engineBoot(config) {
 /** Dart `ReaderInjectionBatch(segments).script`：只保留给出的段，顺序按 Dart 的段表。 */
 export function injectionBatch(segments) {
   let script = DART_FIXTURE.batch;
-  for (const m of [...DART_FIXTURE.batch.matchAll(/try \{ \(function\(\) \{\n\/\*@segment:(\w+)\*\/\n\}\)\(\); ok\["\w+"\] = true; \} catch \(e\) \{ fail\("\w+", e\); \}\n/g)]) {
+  for (const m of [...DART_FIXTURE.batch.matchAll(/try \{ \(function\(deferred\) \{\n\/\*@segment:(\w+)\*\/\n\}\)\(deferredFor\("\w+"\)\); ok\["\w+"\] = true; \} catch \(e\) \{ fail\("\w+", e\); \}\n/g)]) {
     const id = m[1];
     script = id in segments
       ? script.replace(`/*@segment:${id}*/`, () => segments[id])

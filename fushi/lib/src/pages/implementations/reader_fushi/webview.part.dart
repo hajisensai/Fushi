@@ -1536,12 +1536,13 @@ extension _ReaderWebView on _ReaderFushiPageState {
           ),
           ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig),
           // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在新章
-          // 重新落位——排到初次恢复落定之后，读的是恢复后的版面。（光标在弹窗上时正文
-          // 光标环已隐藏，不动。）
+          // 重新落位——排到初次恢复落定之后，读的是恢复后的版面；晚到的异常经 deferred
+          // 记在本段名下回报。（光标在弹窗上时正文光标环已隐藏，不动。）
           if (_caretOnReader)
             ReaderInjectionSegment.caretReanchor:
-                'window.fushiReader.whenInitialRestoreSettled(function() { '
-                '${readerCaretReanchorScript('forward')} });',
+                'window.fushiReader.whenInitialRestoreSettled('
+                'deferred(function() { '
+                '${readerCaretReanchorScript('forward')} }));',
           if (audiobookBridge != null)
             ReaderInjectionSegment.audiobookBridge: audiobookBridge.script,
           ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript,

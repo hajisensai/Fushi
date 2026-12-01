@@ -102,3 +102,30 @@ test("hosts without a router get the plain bridge: no envelope, never overriding
   await reader.window.fushiBridge.emit("onTextSelected", "{}");
   assert.deepEqual(plain(reader.calls), [["onTextSelected", "{}", { doc: DOC, gen: 1 }]]);
 });
+
+test("a page's own fushiBridge global neither blocks nor replaces the host's send port", async () => {
+  // 共享选词脚本注入任意网页（浏览器标签页）：页面先定义了同名全局，发送口照样装上。
+  const before = blankWindow();
+  before.window.eval("window.fushiBridge = { emit: function() { window.__stolen = true; } };");
+  before.window.eval(DART_FIXTURE.plainBridgeInstall);
+  await before.window.fushiBridge.emit("onTextSelected", "{}");
+  assert.equal(before.window.__stolen, undefined);
+  assert.deepEqual(plain(before.calls), [["onTextSelected", "{}"]]);
+
+  // 页面在发送口装好之后再赋值 / 改 emit / 声明同名 var：都换不掉它（页面非严格模式下静默失败）。
+  const after = blankWindow();
+  after.window.eval(DART_FIXTURE.plainBridgeInstall);
+  after.window.eval("window.fushiBridge = { emit: function() { window.__stolen = true; } };");
+  after.window.eval("window.fushiBridge.emit = function() { window.__stolen = true; };");
+  after.window.eval("var fushiBridge = 1;");
+  await after.window.fushiBridge.emit("onTextSelected", "{}");
+  assert.equal(after.window.__stolen, undefined);
+  assert.deepEqual(plain(after.calls), [["onTextSelected", "{}"]]);
+
+  // 阅读器文档：带信封那份仍能覆盖先装的不带信封那份。
+  const reader = blankWindow();
+  reader.window.eval(DART_FIXTURE.plainBridgeInstall);
+  reader.window.eval(DART_FIXTURE.bridgeInstall);
+  await reader.window.fushiBridge.emit("onTextSelected", "{}");
+  assert.deepEqual(plain(reader.calls), [["onTextSelected", "{}", { doc: DOC, gen: 1 }]]);
+});

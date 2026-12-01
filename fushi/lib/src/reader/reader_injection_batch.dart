@@ -30,7 +30,10 @@ enum ReaderInjectionSegment {
   /// 无缝换章：重置有声书 cue 推进锚点。
   resetImagePauseAnchor,
 
-  /// 正文光标重新落位。
+  /// 正文光标重新落位。这一段同步做的只是把重锚登记到
+  /// `fushiReader.whenInitialRestoreSettled`，结果表里的成败只覆盖登记；真正的重锚在初次
+  /// 恢复落定后才跑，用 `deferred(fn)` 包住（见 [ReaderInjectionBatch]），晚到的异常照样
+  /// 记在本段名下经 `onInjectionSegmentFailed` 回报。
   caretReanchor;
 
   /// 段在 JS 里的标识（回报给 Dart 的 `onInjectionSegmentFailed` 与结果表的键）。
@@ -57,7 +60,7 @@ const String kReaderInjectionSegmentFailedHandler = 'onInjectionSegmentFailed';
 /// ```js
 /// (function() {
 ///   var ok = {};
-///   try { (function() { <段源码> })(); ok.engine = true; }
+///   try { (function(deferred) { <段源码> })(deferredFor('engine')); ok.engine = true; }
 ///   catch (e) { ok.engine = false; <经 onInjectionSegmentFailed 回报 Dart>; }
 ///   …
 ///   return JSON.stringify(ok);
@@ -67,6 +70,11 @@ const String kReaderInjectionSegmentFailedHandler = 'onInjectionSegmentFailed';
 /// 段源码包在函数里执行：各段只写 `window.x`（引擎、有声书桥、高亮桥都是这样写的），
 /// 不依赖顶层声明跨段可见。失败不吞：每段的异常都经 [kReaderInjectionSegmentFailedHandler]
 /// 回报，evaluate 的返回值是各段成败表，由 [ReaderInjectionResult.parse] 读回。
+///
+/// 成败表只能反映段的**同步**执行。段里排到以后才跑的动作（等初次恢复落定的光标重锚）
+/// 用段函数的参数 `deferred(fn)` 包住回调：回调抛错时同样以本段名经
+/// [kReaderInjectionSegmentFailedHandler] 回报（成败表早已返回，不再改它），不落到引擎
+/// 等待队列只打 console 的那层兜底里。
 class ReaderInjectionBatch {
   ReaderInjectionBatch(Map<ReaderInjectionSegment, String> segments)
     : segments = Map<ReaderInjectionSegment, String>.unmodifiable(segments);
@@ -79,20 +87,33 @@ class ReaderInjectionBatch {
     final StringBuffer out = StringBuffer()
       ..writeln('(function() {')
       ..writeln('var ok = {};')
-      ..writeln('function fail(id, e) {')
-      ..writeln('  ok[id] = false;')
+      ..writeln('function report(id, e) {')
       ..writeln(
         '  if (window.fushiBridge) window.fushiBridge.emit('
         "'$kReaderInjectionSegmentFailedHandler', id, "
         'String((e && e.stack) || e));',
       )
+      ..writeln('}')
+      ..writeln('function fail(id, e) {')
+      ..writeln('  ok[id] = false;')
+      ..writeln('  report(id, e);')
+      ..writeln('}')
+      ..writeln('function deferredFor(id) {')
+      ..writeln('  return function(fn) {')
+      ..writeln('    return function() {')
+      ..writeln('      try { return fn.apply(this, arguments); }')
+      ..writeln('      catch (e) { report(id, e); }')
+      ..writeln('    };')
+      ..writeln('  };')
       ..writeln('}');
     segments.forEach((ReaderInjectionSegment segment, String source) {
       final String id = jsonEncode(segment.wireName);
       out
-        ..writeln('try { (function() {')
+        ..writeln('try { (function(deferred) {')
         ..writeln(source)
-        ..writeln('})(); ok[$id] = true; } catch (e) { fail($id, e); }');
+        ..writeln(
+          '})(deferredFor($id)); ok[$id] = true; } catch (e) { fail($id, e); }',
+        );
     });
     out
       ..writeln('return JSON.stringify(ok);')

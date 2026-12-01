@@ -11,8 +11,14 @@
 ///   `doc` 是这份文档装载时铸的 id，router 据此丢弃已被替换的文档晚到的事件；`gen` 是
 ///   文档当前的导航代次（同一文档内导航会变，见 `bindGeneration`）。无条件安装：覆盖同一
 ///   文档里先装的不带信封那份。
-/// * [envelope] 为 null（没有 router 的宿主）：不加信封，wire 与改动前完全相同；只在文档
-///   里还没有 `fushiBridge` 时安装，绝不覆盖阅读器装的那份。
+/// * [envelope] 为 null（没有 router 的宿主）：不加信封，wire 与改动前完全相同；文档里
+///   已有**本发送口装的** `fushiBridge`（带 `hostEventBridge` 标记）时不装，绝不覆盖阅读器
+///   装的那份。
+///
+/// 发送口挂在 `window` 上但**不可写**、对象本身冻结：共享选词脚本会注入任意网页（浏览器
+/// 标签页），页面自己的同名全局（`window.fushiBridge = …` / `var fushiBridge = …`）既换不
+/// 掉它、也挡不住它安装（不看「有没有 fushiBridge」，只认自己的标记），选词查词的事件
+/// 不会被页面截走或弄丢。可配置：同一文档里带信封的那份要能覆盖先装的不带信封那份。
 ///
 /// `emit` 永不同步抛错，总返回 Promise：宿主通道不在（半销毁 / 文档早于通道就绪）时兑现
 /// 为 null（要等通道的发送方先看 `available()`）；`callHandler` 同步抛错或宿主回执拒绝时
@@ -26,7 +32,8 @@ String webViewEventBridgeScript({({int doc, int gen})? envelope}) {
   return '''
 ;(function() {
   var ENVELOPE = $withEnvelope;
-  if (!ENVELOPE && window.fushiBridge) return;
+  var current = window.fushiBridge;
+  if (!ENVELOPE && current && current.hostEventBridge === true) return;
   var doc = $doc, gen = $gen, genSource = null;
   function host() {
     var h = window.flutter_inappwebview;
@@ -49,14 +56,23 @@ String webViewEventBridgeScript({({int doc, int gen})? envelope}) {
     });
     return sent;
   }
-  window.fushiBridge = {
+  var bridge = Object.freeze({
+    hostEventBridge: true,
     doc: doc,
     emit: emit,
     // 文档内导航（无缝换章）会换代次：正文引擎把代次的真值（C.navigationGeneration）
     // 绑进来，信封每次现读，不另存一份。
     bindGeneration: function(fn) { genSource = typeof fn === 'function' ? fn : null; },
     available: function() { return host() !== null; },
-  };
+  });
+  try {
+    Object.defineProperty(window, 'fushiBridge', {
+      value: bridge, writable: false, enumerable: false, configurable: true,
+    });
+  } catch (e) {
+    // 页面先把同名属性定义成不可配置：装不上，选词脚本找不到发送口。照实记下，不静默。
+    if (window.console) window.console.warn('[fushiBridge] install failed: ' + e);
+  }
 })();
 ''';
 }

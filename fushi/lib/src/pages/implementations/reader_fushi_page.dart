@@ -5988,8 +5988,7 @@ $liveConfigJs
     if (controller == null) return;
     final Object? raw = await _controller?.evaluateJavascript(
       source:
-          'window.fushiReader && window.fushiReader.cueIdAtPoint'
-          ' ? window.fushiReader.cueIdAtPoint($x, $y) : null',
+          'window.fushiReader ? window.fushiReader.cueIdAtPoint($x, $y) : null',
     );
     // await 期间用户可能退出有声书（_audiobookController 被置空并 dispose）。
     // 用快照同一性校验，避免对已 dispose 的旧 controller 调 playCueAndContinue。
