@@ -36,10 +36,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4903 条。点号进各自文件。
+> 共 4905 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5728](bugs/BUG-5728-open-recovery-ladder-runs-on-migration-time-ioerr.md) | 🚧 | ✅ | 迁移里抛的 IOERR 被当成侧车残留：恢复阶梯在另一个进程正升级的活库上跑 checkpoint + journal_mode=DELETE（可删侧车） |
+| [BUG-5727](bugs/BUG-5727-v183-typed-open-refusals-stay-wrapped-in-drift-remote.md) | 🚧 | ✅ | v183 的类型化开库拒绝（正在升级 / 段未实现 / 快照写不下 / 校验失败）到调用方手里仍包在 DriftRemoteException 里，按类型分派接不住 |
 | [BUG-5726](bugs/BUG-5726-v183-snapshot-staging-race-between-processes.md) | 🚧 | ✅ | 两个进程同时升级到 v183 时，升级前快照的暂存件被互相删除 / 改名，出现未分类失败或残缺快照 |
 | [BUG-5717](bugs/BUG-5717-legacy-srs-tables-created-for-pre-v117-libraries.md) | 🚧 | 🚧 | v117 之前的库升级时被凭空建出协议 1 的 SRS 表，SRS 存储随即被「先用旧版本搬迁」挡住 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |

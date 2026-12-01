@@ -35,16 +35,9 @@ void main() {
           expect(readUserVersion(dbPath), 183);
           return;
         }
-        await expectLater(
-          open,
-          throwsA(
-            predicate<Object>(
-              (Object e) =>
-                  e is Batch3IncompleteError ||
-                  '$e'.contains('Batch3IncompleteError'),
-            ),
-          ),
-        );
+        // 只认真实类型：开库夹具不拆包，生产开库拦截器没把它从 `DriftRemoteException`
+        // 里还原出来时这里就该红（app 按类型分派「还有段没做完」，包着的它接不住）。
+        await expectLater(open, throwsA(isA<Batch3IncompleteError>()));
         expect(File(dbPath).readAsBytesSync(), before, reason: '被拒绝的升级动了库');
         expect(readUserVersion(dbPath), fixture.schemaVersion);
       },

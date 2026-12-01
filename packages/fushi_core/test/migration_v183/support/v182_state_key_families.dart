@@ -431,3 +431,85 @@ final List<V182StateKeyFamily> kV182StateKeyFamilies = <V182StateKeyFamily>[
     },
   ),
 ];
+
+/// 设计 §3.5「本批不搬」清单里的键族写法（§10.1 第 3 条拍板改成本批全部搬表，即 F5b 的
+/// 范围），原样照抄，含通配项 `gal_*`（这里写成前缀 `gal_`）。[kV182StateKeyFamilies] 是
+/// 把这份范围落到 v182 具体键族的结果；通配项展开出来但不搬的键族必须在
+/// [kV182F5bRetainedFamilies] 写明理由，否则 `f5b_scope_test.dart` 红。
+const List<String> kF5bDesignScopePrefixes = <String>[
+  'video_remote_delay_',
+  'video_remote_audio_track_',
+  'video_remote_secondary_',
+  'video_volume_',
+  'video_speed_',
+  'tts_resume_',
+  'airing_calendar_',
+  'updates_last_check_',
+  'video_danmaku_episode/',
+  'music_lyric_coverage_',
+  'spread_match:',
+  'gal_',
+];
+
+/// 落在 [kF5bDesignScopePrefixes] 范围里、但 F5b **不搬**的 v182 键族 → 理由（带出处）。
+///
+/// §3.5 那份清单的标题是「留在偏好表按 `state` 不抬版本号的键族」，范围只含状态键；
+/// 通配项 `gal_*` 展开后的设置键族不属于它。
+const Map<String, String> kV182F5bRetainedFamilies = <String, String>{
+  'gal_mining_overrides::':
+      '设置，不是状态：单游戏制卡设置覆盖层（GalGameMiningOverrides JSON，后缀 = '
+      'galgames.id），用户在游戏详情页手改、随 Profile 走；登记为 '
+      '`PrefKind.setting` / `PrefPolicy.profile`（fushi/lib/src/prefs/app_pref_keys.dart '
+      '的 `gal_mining_overrides::` 族声明）。留在偏好表。',
+};
+
+/// v3.4.2（schema 182）`fushi/lib/src/models/preference_keys.dart` 的
+/// `kKnownPreferenceKeyPrefixes` 全集（常量已展开）。冻结的发版数据：v182 登记过的全部
+/// 动态键族前缀，F5b 范围按它展开通配项；不随当前代码改。
+const List<String> kV182KnownPreferenceKeyPrefixes = <String>[
+  'audiobook_delay_',
+  'audiobook_delay_at_',
+  'audiobook_follow_',
+  'audiobook_health_overlay_',
+  'audiobook_image_pause_',
+  'audiobook_pos_',
+  'audiobook_pos_at_',
+  'audiobook_speed_',
+  'audiobook_volume_',
+  'current_source/',
+  'gal_capture_memory::',
+  'gal_lookup_surface_v1::',
+  'gal_mining_overrides::',
+  'media_source_secret_',
+  'media_source_scan_index_',
+  'music_lyric_coverage_',
+  'section_tab_order::',
+  'library_manual_order::',
+  'srs_day_rollover_pending::',
+  'srs_day_rollover_seen::',
+  'mining_tts_fallback_voice::',
+  'page_backdrop_image_landscape::',
+  'page_backdrop_image_portrait::',
+  'page_backdrop_module_images::',
+  'page_backdrop_seed_cache::',
+  'music_scan_parser_revision::',
+  'src:',
+  'sync_online_library_peer:',
+  'sync_remote_account__',
+  'updates_last_check_',
+  'tts_resume_',
+  'video_danmaku_episode/',
+  'video_orientation::',
+  'video_remote_audio_track_',
+  'video_remote_audio_track_at_',
+  'video_remote_completed_',
+  'video_remote_completed_at_',
+  'video_remote_delay_',
+  'video_remote_delay_at_',
+  'video_remote_position_',
+  'video_remote_position_at_',
+  'video_remote_secondary_delay_',
+  'video_remote_secondary_delay_at_',
+  'video_remote_secondary_subtitle_',
+  'video_remote_secondary_subtitle_at_',
+];
