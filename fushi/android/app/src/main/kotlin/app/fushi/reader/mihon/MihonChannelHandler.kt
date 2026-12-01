@@ -530,8 +530,12 @@ class MihonChannelHandler(private val app: Application) {
     private fun clearSourceData(arguments: Map<String, Any?>) {
         val loaded = loader.load(arguments.requiredString("packageName"))
         val source = loaded.source(arguments.requiredString("sourceId"))
-        if (source is ConfigurableSource) source.getSourcePreferences().edit().clear().commit()
-        if (source is ConfigurableAnimeSource) source.getSourcePreferences().edit().clear().commit()
+        if (source is ConfigurableSource) {
+            MihonPreferenceBridge.clear(app, sourceId(source), source.getSourcePreferences())
+        }
+        if (source is ConfigurableAnimeSource) {
+            MihonPreferenceBridge.clear(app, sourceId(source), source.getSourcePreferences())
+        }
         if (source is HttpSource || source is AnimeHttpSource) {
             val network = Injekt.get<NetworkHelper>()
             val (_, _, baseUrl) = httpSurface(source)
@@ -555,12 +559,16 @@ class MihonChannelHandler(private val app: Application) {
         return loaded.source(sourceId)
     }
 
+    /**
+     * 让源读到库里的偏好快照。按台账写（[MihonPreferenceBridge.applySnapshot]）：同一份快照随每次请求
+     * （含逐张页图）重复到达时只做比较、不落盘。
+     */
     private fun applyPreferences(source: Any, arguments: Map<String, Any?>) {
         when (source) {
             is ConfigurableSource ->
-                MihonPreferenceBridge.apply(app, source, arguments.mapList("preferences"))
+                MihonPreferenceBridge.applySnapshot(app, source, arguments.mapList("preferences"))
             is ConfigurableAnimeSource ->
-                MihonPreferenceBridge.apply(app, source, arguments.mapList("preferences"))
+                MihonPreferenceBridge.applySnapshot(app, source, arguments.mapList("preferences"))
             else -> Unit
         }
     }

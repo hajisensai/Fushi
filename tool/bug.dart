@@ -389,9 +389,14 @@ List<BugEntry> scanBugs() {
 }
 
 /// 生成索引表 markdown（不含 marker）。
+///
+/// 只放「每条 bug 一行」：`docs/BUGS.md` 按行并集合并（`.gitattributes` 的
+/// `merge=union`），每一行都必须只由它那一条 bug 决定。不放总条数之类随每次增删都变的
+/// 汇总行——两边各加一条 bug 时它在两边各变一次，并集合并会把两个版本都留下，合一次
+/// 多一行过期的「共 N 条」。
 String buildIndexTable(List<BugEntry> entries) {
   final sb = StringBuffer();
-  sb.writeln('> 共 ${entries.length} 条。点号进各自文件。');
+  sb.writeln('> 点号进各自文件。');
   sb.writeln();
   sb.writeln('| BUG | 修复 | 测试 | 标题 |');
   sb.writeln('|---|:--:|:--:|---|');
