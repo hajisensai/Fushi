@@ -93,6 +93,7 @@ class OpParam {
     this.min,
     this.blankIsValue = false,
     this.modelGuard,
+    this.legacyNames = const <String>[],
   });
 
   const OpParam.string(
@@ -101,6 +102,7 @@ class OpParam {
     bool required = false,
     List<String>? enumValues,
     bool inPath = false,
+    List<String> legacyNames = const <String>[],
   }) : this(
          name,
          OpParamType.string,
@@ -108,6 +110,7 @@ class OpParam {
          required: required,
          enumValues: enumValues,
          inPath: inPath,
+         legacyNames: legacyNames,
        );
 
   /// 会被请求的外部地址（[OpParamRole.remoteUrl]）：声明即要求操作先确认。
@@ -211,11 +214,13 @@ class OpParam {
     String name, {
     required String description,
     bool required = false,
+    List<String> legacyNames = const <String>[],
   }) : this(
          name,
          OpParamType.stringList,
          description: description,
          required: required,
+         legacyNames: legacyNames,
        );
 
   /// [spread]：对象里的键值铺进 body 顶层（路由按动态键名读参数时用，如
@@ -283,6 +288,12 @@ class OpParam {
   /// 亲手给就是用户意图的那类值（如带 tracker 地址的磁力链接）。判据写在参数声明
   /// 上，实现与转发层都不再各判一遍。不进线上 schema。
   final CtlFailure? Function(String value)? modelGuard;
+
+  /// 这个参数上线过的旧名（线上调用方可能还在发）：经 HTTP 或进程内直连调用时，给了
+  /// 旧名等于给了 [name]（[OpArgs.parse] 归到 [name] 下，两个都给 400）。只是 wire
+  /// 兼容：不进线上 schema、不进操作目录，模型的调用（`OpInvoker.buildCall` 只认
+  /// [name]）不收。
+  final List<String> legacyNames;
 
   Map<String, Object?> toJsonSchema() => <String, Object?>{
     'type': type.schemaType,

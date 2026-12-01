@@ -4,6 +4,16 @@ import 'dart:io';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:test/test.dart';
 
+const OpParam _word = OpParam.string('word', description: 'Word.');
+
+const OpSpec _echo = OpSpec(
+  id: 'test.echo',
+  method: 'POST',
+  pattern: '/api/admin/echo',
+  summary: 'Echo a word.',
+  params: <OpParam>[_word],
+);
+
 class FakeHandler implements CtlDesktopHandler {
   bool initialised = true;
   final List<String> opened = <String>[];
@@ -32,6 +42,7 @@ class FakeHandler implements CtlDesktopHandler {
       (CtlCall call) async => <String>['pong', call.query['n'] ?? ''],
       requiresReady: false,
     ),
+    _echo.bind(handler: (OpArgs args) async => args.text(_word)).route,
   ];
 
   @override
@@ -293,6 +304,34 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('HTTP 多给的未声明参数：照常执行，回包头列出被忽略的键，客户端据此告警', () async {
+    final List<String> warnings = <String>[];
+    final CtlClient client = CtlClient(
+      endpoint,
+      onIgnoredParams: (String method, String path, List<String> names) =>
+          warnings.add('$method $path ${names.join(',')}'),
+    );
+    addTearDown(client.close);
+    expect(
+      await client.call(
+        'POST',
+        '/api/admin/echo',
+        body: <String, Object?>{'word': '猫', 'wrod': 1, 'future': true},
+      ),
+      '猫',
+    );
+    expect(warnings, <String>['POST /api/admin/echo wrod,future']);
+    expect(
+      await client.call(
+        'POST',
+        '/api/admin/echo',
+        body: <String, Object?>{'word': '犬'},
+      ),
+      '犬',
+    );
+    expect(warnings, hasLength(1), reason: '没有被忽略的参数就不告警');
   });
 
   test('注册路由：未就绪回 409，requiresReady:false 的照常服务', () async {

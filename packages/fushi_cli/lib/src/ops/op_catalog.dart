@@ -119,7 +119,8 @@ class OpCatalog {
 /// 进程内调用器：AI 助手与 `/api/admin/ops/call` 都经它调操作。
 ///
 /// 表态参数按 [OpCaller] 处理（模型不许给），再经与 HTTP 直连同一个 [FushiOp.parse]
-/// 得到 [OpArgs]（未知参数、类型、枚举、必填一律 400 回给调用方）调 [FushiOp.run]——
+/// 得到 [OpArgs]（未知参数、类型、枚举、必填一律 400 回给调用方——进程内调用不像 HTTP
+/// 那样对未声明参数告警放行）调 [FushiOp.run]——
 /// 与按钮、`fushi_cli` 走同一个方法。
 class OpInvoker {
   OpInvoker(this.catalog, {bool Function()? ready})
@@ -166,8 +167,9 @@ class OpInvoker {
   /// 校验参数并拼出 [OpArgs]（单独暴露给测试与「确认卡片」预览）。
   ///
   /// 这里只做进程内调用独有的两件事——表态参数由谁给（模型不许给）、对象参数铺进
-  /// body 顶层——然后交给 [FushiOp.parse]（与 HTTP 直连同一个：拒绝未知参数、查必填、
-  /// 转换），转换只有 [coerceOpParam] 一份。
+  /// body 顶层——然后交给 [FushiOp.parse]（与 HTTP 直连同一个：查必填、转换；未知参数
+  /// 在这里就拒绝——只认参数的正式名，旧名 [OpParam.legacyNames] 不收），转换只有
+  /// [coerceOpParam] 一份。
   OpArgs buildCall(
     FushiOp op,
     Map<String, Object?> args, {

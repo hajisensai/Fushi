@@ -59,6 +59,8 @@ import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 import 'package:fushi/src/sync/interconnect_subscription_client.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
+    show HostSubscriptionCreateRequest;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/assistant/video_acquisition_assistant_host.dart';
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
@@ -3094,7 +3096,7 @@ class _HomePageState extends BasePageState<HomePage>
                   final VideoMediaReference reference = selection.media;
                   await remoteClient.create(
                     selection.target,
-                    HostSubscriptionCreate(
+                    HostSubscriptionCreateRequest(
                       // 与本地订阅同一个稳定 id：同一作品在同一台 host 上重复订阅只 upsert。
                       subscriptionId: videoDiscoverySubscriptionId(reference),
                       title: reference.title,

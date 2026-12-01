@@ -111,6 +111,8 @@ void main() {
             headers: const <String, String>{'Content-Type': 'application/json'},
           );
         }),
+        downloads: () => null,
+        jobs: () => null,
       ),
     );
     final FushiOp op = invoker.catalog['server.storage.usage']!;

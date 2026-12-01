@@ -552,11 +552,19 @@ void main() {
       'server.srs.notes.find-replace',
     ];
 
-    OpCatalog catalog() =>
-        buildServerAdminOpCatalog(() => api.invoke, srs: () => host.srs);
+    OpCatalog catalog() => buildServerAdminOpCatalog(
+      () => api.invoke,
+      downloads: () => null,
+      jobs: () => null,
+      srs: () => host.srs,
+    );
 
     test('接了复习库才有这组操作；没有可用的 profile 时不可用；风险分级与撤销齐全、都不常驻', () async {
-      final OpCatalog without = buildServerAdminOpCatalog(() => api.invoke);
+      final OpCatalog without = buildServerAdminOpCatalog(
+        () => api.invoke,
+        downloads: () => null,
+        jobs: () => null,
+      );
       final OpCatalog with_ = catalog();
       for (final String id in kDataOps) {
         expect(without[id], isNull, reason: id);
@@ -699,6 +707,8 @@ void main() {
             forwarded.add('${r.method} /${r.url.path}');
             return api.handle(r);
           }),
+          downloads: () => null,
+          jobs: () => null,
           srs: () => host.srs,
         ),
       );

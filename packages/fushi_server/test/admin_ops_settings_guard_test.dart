@@ -81,6 +81,8 @@ void main() {
             headers: const <String, String>{'Content-Type': 'application/json'},
           );
         }),
+        downloads: () => null,
+        jobs: () => null,
       ),
     );
     for (final Map<String, Object?> args in <Map<String, Object?>>[

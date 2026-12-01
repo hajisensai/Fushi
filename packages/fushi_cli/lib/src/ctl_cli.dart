@@ -295,15 +295,16 @@ class _Cli {
     } on _CliFailure catch (failure) {
       return io.fail(failure.exitCode, failure.message);
     } on CtlException catch (error) {
-      final ExitCode code = switch (error.code) {
-        kCtlErrorUnauthorized => kExitNoPerm,
-        kCtlErrorNotReady || 'conflict' => kExitTempFail,
-        kCtlErrorUnreachable => kExitUnavailable,
-        _ => kExitFailure,
-      };
-      return io.fail(code, _describe(error));
+      return io.fail(_exitCodeOf(error), _describe(error));
     }
   }
+
+  static ExitCode _exitCodeOf(CtlException error) => switch (error.code) {
+    kCtlErrorUnauthorized => kExitNoPerm,
+    kCtlErrorNotReady || 'conflict' => kExitTempFail,
+    kCtlErrorUnreachable => kExitUnavailable,
+    _ => kExitFailure,
+  };
 
   Future<ExitCode> _runGroup(
     CtlCommandGroup group,
@@ -339,12 +340,27 @@ class _Cli {
       );
     }
     await _ensureReady();
-    final Object? data = await _client!.call(
-      request.method,
-      request.path,
-      query: request.query,
-      body: request.body,
-    );
+    final Object? data;
+    try {
+      data = await _client!.call(
+        request.method,
+        request.path,
+        query: request.query,
+        body: request.body,
+      );
+    } on CtlException catch (error) {
+      final String? hint = group.errorHints[error.code];
+      if (hint == null) rethrow;
+      // 提示在前、宿主的原始消息在后：同一短码可能有不止一种原因（缺后端 / 这台
+      // host 不支持），只给提示会把真正的原因藏起来。
+      final String? detail = error.message;
+      throw _CliFailure(
+        _exitCodeOf(error),
+        detail == null || detail.isEmpty || detail == hint
+            ? hint
+            : '$hint\n$detail',
+      );
+    }
     final Future<ExitCode> Function(CtlFollowContext, Object?)? follow =
         spec.follow;
     if (follow != null) {
@@ -515,7 +531,13 @@ class _Cli {
       return current;
     }
     current?.close();
-    return _client = CtlClient(endpoint);
+    return _client = CtlClient(
+      endpoint,
+      // 宿主经 HTTP 收下请求、忽略了它没声明的参数（多半是拼错的 flag 或给更新版本写
+      // 的脚本）：照常执行，在这里告警一次。
+      onIgnoredParams: (String method, String path, List<String> names) =>
+          err.writeln('警告：$method $path 忽略了未声明的参数：${names.join(', ')}'),
+    );
   }
 
   /// 确保 app 在运行且初始化完成；没在运行就拉起。

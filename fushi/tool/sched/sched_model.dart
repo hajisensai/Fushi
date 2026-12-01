@@ -54,6 +54,9 @@ class SchedNode {
     this.foreignSlots = 0,
     this.foreignLanes = const <int>{},
     this.busySlots = const <int>{},
+    this.measuredMb = const <SchedJobKind, int>{},
+    this.checksMemory = false,
+    this.memShortWhy,
   });
 
   final String name;
@@ -117,6 +120,25 @@ class SchedNode {
   /// holding back from a free local slot for a "soon free" remote slot that
   /// stayed busy, for six minutes.
   final Set<int> busySlots;
+
+  /// Remote nodes: per kind, what one batch books here by its measured
+  /// peaks (sched_stats.dart schedMeasuredBookMb); a kind without enough
+  /// of them is not in the map (it books its ceiling, [schedBookMbOn]).
+  final Map<SchedJobKind, int> measuredMb;
+
+  /// Remote nodes whose worker can admit each batch by the machine's
+  /// available memory (SchedRemote.checksMemory, RAM known). Memory nobody
+  /// here booked (a [busySlots] slot, another coordinator's run) is the
+  /// worker's to judge there for a job whose snapshot's scripts do judge it
+  /// ([SchedJob.workerAdmitsMemory]), so it does not end idleness for that
+  /// job: with nothing of this scheduler's running, the node takes one of
+  /// its batches whatever its booking, and the worker admits it or not.
+  final bool checksMemory;
+
+  /// Set while the node's worker recently found the machine short of memory
+  /// for a batch (SchedRemoteFailureKind.memory): why; no task goes here
+  /// until the backoff ends.
+  final String? memShortWhy;
 }
 
 /// One unit of work: a test suite (path relative to the package), an itest
@@ -147,43 +169,59 @@ class SchedUnit {
   bool get pinned => platforms != null || capabilities.isNotEmpty;
 }
 
-/// What one analyze books on another machine running [platform]. The
-/// client's booking ([SchedJob.memMb]) is this machine's: heavy_budget's
-/// analyze booking (measured on the Windows desktop, p90 8 GB) or its
-/// measured book of the runs here, neither of which says what the analysis
-/// server takes under another OS. Per OS, from the scheduler's
-/// journal (tasks.jsonl) of 2026-11-30..12-02, full `flutter analyze` of the
-/// app:
-///   * Windows (this desktop, peaks measured): p50 11.6 GB, p90 15.9 GB,
-///     max 16.4 GB -- the 8 GB constant is long outgrown.
-///   * Linux (self-linux, 16 GB, no swap): 36 of 64 runs were OOM-killed
-///     (exit 247); the analysis server was seen at 9.7 GB RSS and still
-///     growing when it was killed.
-///   * macOS (self-mac, 16 GB with swap): no peak recorded; the app's
-///     analyzer heap is the same Dart VM's as on Linux.
-/// Remote nodes report no peaks yet and have no ceiling that stops a run
-/// (this machine's Job object does), so each OS books the analyze ceiling
-/// until its own peaks are measured: on a 16 GB node a full analyze runs
-/// only when nothing else does.
-int schedAnalyzeBookMbOn(DistPlatform platform) => switch (platform) {
-  DistPlatform.windows => 16384,
-  DistPlatform.linux => 16384,
-  DistPlatform.macos => 16384,
-};
-
-/// What one batch of a [kind] job whose client booked [memMb] (for this
-/// machine) books on a node: [memMb] on this machine and for every kind but
-/// analyze (a test batch's booking follows its import closure and testers,
-/// not the OS); an analyze on another machine books
-/// [schedAnalyzeBookMbOn] of that machine's platform.
+/// What one batch of a [kind] job books on a node. This machine: [memMb],
+/// what its client booked here (heavy_budget's booking or its measured book
+/// of the runs here, in the Job object's terms). Another machine: what
+/// batches of that kind measured there ([SchedNode.measuredMb], p90 of the
+/// peaks its worker reported, sched_stats.dart schedMeasuredBookMb), else
+/// the kind's ceiling [capMb] until there are enough of them -- not the
+/// client's number, which says nothing about another OS: 2026-12-02 a full
+/// analyze booked at the Windows desktop's 8 GB was OOM-killed on self-linux
+/// (16 GB, no swap) in 36 of 64 runs, at 10 GB and growing. A ceiling past
+/// the node's budget runs there only by the policy's idle rule; where the
+/// node's worker admits by the machine's memory ([SchedNode.checksMemory])
+/// what others hold there does not end idleness, elsewhere it does
+/// (SchedNode.busySlots, memory unknown).
 int schedBookMbOn(
-  SchedJobKind kind,
-  int memMb, {
-  required bool local,
-  required DistPlatform platform,
-}) => local || kind != SchedJobKind.analyze
-    ? memMb
-    : schedAnalyzeBookMbOn(platform);
+  SchedJobKind kind, {
+  required int memMb,
+  required int capMb,
+  required SchedNode node,
+}) => node.local ? memMb : node.measuredMb[kind] ?? capMb;
+
+/// The ceiling a remote worker holds one batch to (DIST_MEM_CAP_MB,
+/// worker_proc.sh wp_mem_watch): the kind's ceiling [capMb], and never more
+/// than the node's RAM less an eighth (at least 1 GB) for the system, so a
+/// runaway is ended and reported instead of taken by the kernel's OOM
+/// killer with whatever else runs there. [memTotalMb] null (RAM unknown):
+/// [capMb].
+int schedRemoteCapMb(int capMb, int? memTotalMb) {
+  if (memTotalMb == null) return capMb;
+  final int room = memTotalMb - schedRemoteReserveMb(memTotalMb);
+  return capMb < room ? capMb : room;
+}
+
+/// What a remote machine keeps free for its system (DIST_MEM_FLOOR_MB): an
+/// eighth of its RAM, at least 1 GB (RAM unknown: 1 GB).
+int schedRemoteReserveMb(int? memTotalMb) =>
+    memTotalMb == null || memTotalMb ~/ 8 < 1024 ? 1024 : memTotalMb ~/ 8;
+
+/// What one batch is estimated to take on a remote node, for its worker's
+/// admission (DIST_MEM_NEED_MB, worker_proc.sh wp_mem_admit): what batches
+/// of the kind measured there ([measuredMb]), else the client's own booking
+/// [memMb], held to the ceiling [capMb]. Unlike the booking
+/// ([schedBookMbOn]) not the ceiling for an unmeasured kind: the worker
+/// checks the estimate against what the machine really has, and its sampler
+/// ends a batch that outgrows it once the machine runs short -- reported,
+/// its peak measured, so the next estimate is the measurement.
+int schedRemoteNeedMb({
+  required int? measuredMb,
+  required int memMb,
+  required int capMb,
+}) {
+  final int need = measuredMb ?? memMb;
+  return need < capMb ? need : capMb;
+}
 
 /// A job as the policy sees it.
 class SchedJob {
@@ -200,12 +238,14 @@ class SchedJob {
     this.nodes,
     this.avoid = const <String, Set<int>>{},
     required this.memMb,
+    required this.capMb,
     this.light = false,
     this.worktreeExclusive,
     this.flutterVersion,
     this.prepareKey,
     this.blockedSinceUs,
     this.runningUnits = const <SchedUnit>[],
+    this.workerAdmitsMemory = false,
   });
 
   final String id;
@@ -240,9 +280,14 @@ class SchedJob {
   /// [SchedNode.memBudgetMb].
   final int memMb;
 
+  /// The most one batch of this job may take (heavy_budget's ceiling of its
+  /// kind): what it books on another machine until batches of its kind
+  /// measured there, and the worker's ceiling there (DIST_MEM_CAP_MB).
+  final int capMb;
+
   /// What one batch of this job books on [node] ([schedBookMbOn]).
   int memMbOn(SchedNode node) =>
-      schedBookMbOn(kind, memMb, local: node.local, platform: node.platform);
+      schedBookMbOn(kind, memMb: memMb, capMb: capMb, node: node);
 
   /// Analyze: may use a light lane.
   final bool light;
@@ -272,6 +317,13 @@ class SchedJob {
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
+
+  /// Whether the worker scripts of the job's snapshot admit each batch by
+  /// the machine's available memory (sched_worker_config.dart
+  /// distSnapshotAdmitsMemory): a batch runs its snapshot's scripts, so only
+  /// then may a node whose worker could check ([SchedNode.checksMemory])
+  /// take it beside memory nobody here booked. False until known.
+  final bool workerAdmitsMemory;
 }
 
 /// A batch running now.

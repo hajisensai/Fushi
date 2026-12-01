@@ -24,7 +24,6 @@ const String kAdminSrsPath = '/api/admin/srs';
 const String kAdminBackupsPath = '/api/admin/backups';
 const String kAdminDictionariesPath = '/api/admin/dictionaries';
 const String _settingsPath = '/api/admin/settings';
-const String _downloadsPath = '/api/admin/downloads';
 
 /// 不可逆操作的表态参数名。
 const String kServerOpConfirmGate = 'confirm';
@@ -35,14 +34,6 @@ const OpParam serverOpConfirmParam = OpParam.userGate(
   description: 'The user confirmed this irreversible operation in the app.',
 );
 
-/// `server.download.add-with-trackers` 的表态参数：用户在确认卡片上看过完整的磁力链接。
-const String kServerOpTrustMagnetAddressesGate = 'trustMagnetAddresses';
-
-const OpParam serverOpTrustMagnetAddressesParam = OpParam.userGate(
-  kServerOpTrustMagnetAddressesGate,
-  description: 'The user confirmed the magnet link with its addresses.',
-);
-
 /// 路径里的 id（各类列表操作回的 id）。
 const OpParam serverOpIdParam = OpParam.string(
   'id',
@@ -50,102 +41,6 @@ const OpParam serverOpIdParam = OpParam.string(
   required: true,
   inPath: true,
 );
-
-/// 磁力链接里让 BT 客户端去请求的地址参数（BEP 9 / 19：tracker、web seed、exact /
-/// acceptable source、peer 地址；`tr.1` 这类编号写法同样算）。
-const List<String> kMagnetAddressParams = <String>[
-  'tr',
-  'ws',
-  'xs',
-  'as',
-  'x.pe',
-];
-
-/// [magnet] 带不带地址参数（见 [kMagnetAddressParams]）。解析不了的一律按带了算。
-bool magnetHasAddressParams(String magnet) {
-  final int q = magnet.indexOf('?');
-  if (q < 0) return false;
-  for (final String pair in magnet.substring(q + 1).split('&')) {
-    final int eq = pair.indexOf('=');
-    final String rawKey = eq < 0 ? pair : pair.substring(0, eq);
-    final String key;
-    try {
-      key = Uri.decodeQueryComponent(rawKey).toLowerCase();
-    } on FormatException {
-      return true;
-    }
-    for (final String p in kMagnetAddressParams) {
-      if (key == p || key.startsWith('$p.')) return true;
-    }
-  }
-  return false;
-}
-
-/// `server.download.add` 的磁力参数对**模型**发起的调用的取值门（[OpParam.modelGuard]）：
-/// 磁力链接里的 tr= / ws= / xs= / as= / x.pe= 是 BT 客户端随后会去请求的地址，模型
-/// 自己拼的 tracker URL 能把它看到的任何数据带出去，这一下出站撤销不了（spec §5.2）。
-/// 不带这些参数的磁力（纯 DHT）直接执行、可撤销；带了的必须走先确认的那条
-/// （`server.download.add-with-trackers`，确认卡片上能看到完整链接）。判据是「有没有
-/// 地址参数」而不是「是不是已知 tracker」：服务端这层没有可信的 tracker 白名单，按
-/// 主机名放行也挡不住 `udp://known:1337/announce?<数据>`。
-///
-/// 只约束模型：用户自己调用（`op call`、终端 flag、WebUI / `fushi_server ctl` 直接
-/// POST /api/admin/downloads）给的磁力就是用户的意图，照常投递。
-CtlFailure? magnetWithoutAddressesForModel(String magnet) =>
-    magnetHasAddressParams(magnet)
-    ? const CtlFailure.rejected(
-        'magnet_has_addresses: the magnet carries tracker / web seed '
-        'addresses; use server.download.add-with-trackers (the user '
-        'confirms the link)',
-      )
-    : null;
-
-/// 磁力链接参数的两种语义（构造期校验要求地址类参数显式选角色）：
-/// - `server.download.add-with-trackers`：链接带 tracker / web seed 地址，BT 客户端会去
-///   请求它们——会被请求的外部地址，声明即要求先确认；
-/// - `server.download.add`：值只是内容哈希引用，调用方选不了目的主机——模型发起的
-///   调用只收不带地址参数的磁力，这条约束就写在参数上（[magnetWithoutAddressesForModel]）。
-const OpParam serverOpMagnetWithAddressesParam = OpParam.remoteUrl(
-  'magnet',
-  description: 'Magnet URI.',
-  required: true,
-);
-const OpParam serverOpMagnetHashOnlyParam = OpParam(
-  'magnet',
-  OpParamType.string,
-  description: 'Magnet URI.',
-  required: true,
-  role: OpParamRole.entityRef,
-  modelGuard: magnetWithoutAddressesForModel,
-);
-
-const List<OpParam> _downloadAddParams = <OpParam>[
-  OpParam.string(
-    'title',
-    description: 'Work title (used for organizing and scraping).',
-    required: true,
-  ),
-  OpParam.string(
-    'mediaKind',
-    description: 'movie or tv.',
-    enumValues: <String>['movie', 'tv'],
-  ),
-  OpParam.integer('year', description: 'Release year, when known.'),
-  OpParam.string(
-    'metadataProvider',
-    description: 'Identity provider, given together with externalId.',
-    enumValues: <String>['anidb', 'mal', 'tmdb'],
-  ),
-  OpParam.string(
-    'externalId',
-    description: 'Positive integer id at metadataProvider.',
-  ),
-  OpParam.string(
-    'subtitlePolicy',
-    description: 'Subtitle fetching policy.',
-    enumValues: <String>['none', 'bestEffort', 'required'],
-  ),
-];
 
 /// 设置里 AI 可以改的项（都能写回旧值；凭据 / 要重启的项不在其中）。
 /// `server.settings.set` 的参数表与它逐项一致（守卫测试卡住）。
@@ -182,41 +77,6 @@ abstract final class ServerOps {
     paths: CtlPathStyle.span,
     summary:
         'List the library roots the server scans (id, path, kind, whether the folder exists).',
-  );
-
-  static const OpSpec jobList = OpSpec(
-    id: 'server.job.list',
-    method: 'GET',
-    pattern: '/api/admin/jobs',
-    paths: CtlPathStyle.span,
-    summary: 'List background jobs (ASR / OCR / subtitle) on the server.',
-  );
-
-  static const OpSpec downloadList = OpSpec(
-    id: 'server.download.list',
-    method: 'GET',
-    pattern: _downloadsPath,
-    paths: CtlPathStyle.span,
-    summary:
-        'List download jobs on the server with lifecycle, stage and progress.',
-  );
-
-  static const OpSpec downloadSubtitles = OpSpec(
-    id: 'server.download.subtitles',
-    method: 'GET',
-    pattern: '/api/admin/downloads/:id/subtitles',
-    paths: CtlPathStyle.span,
-    summary: 'List the subtitle files fetched for one download job.',
-    params: <OpParam>[serverOpIdParam],
-  );
-
-  static const OpSpec subscriptionList = OpSpec(
-    id: 'server.subscription.list',
-    method: 'GET',
-    pattern: '/api/admin/subscriptions',
-    paths: CtlPathStyle.span,
-    summary:
-        'List content subscriptions (auto-download of new episodes) with item counts.',
   );
 
   static const OpSpec scrapePending = OpSpec(
@@ -327,97 +187,6 @@ abstract final class ServerOps {
         'Stop scanning a library root (config only; no files are deleted, indexed items stay). Undo adds it back.',
     risk: OpRisk.write,
     params: <OpParam>[serverOpIdParam],
-  );
-
-  static const OpSpec downloadCancel = OpSpec(
-    id: 'server.download.cancel',
-    method: 'POST',
-    pattern: '/api/admin/downloads/:id/cancel',
-    paths: CtlPathStyle.span,
-    summary:
-        'Cancel a running download job (downloaded data is kept). Undo retries it.',
-    risk: OpRisk.write,
-    params: <OpParam>[serverOpIdParam],
-  );
-
-  static const OpSpec downloadRetry = OpSpec(
-    id: 'server.download.retry',
-    method: 'POST',
-    pattern: '/api/admin/downloads/:id/retry',
-    paths: CtlPathStyle.span,
-    summary: 'Retry a failed or stuck download job. Undo cancels it again.',
-    risk: OpRisk.write,
-    params: <OpParam>[serverOpIdParam],
-  );
-
-  static const OpSpec subscriptionCreate = OpSpec(
-    id: 'server.subscription.create',
-    method: 'POST',
-    pattern: '/api/admin/subscriptions',
-    paths: CtlPathStyle.span,
-    summary:
-        'Create a content subscription that auto-downloads matching releases on the server. Undo deletes it.',
-    risk: OpRisk.write,
-    params: <OpParam>[
-      OpParam.string('title', description: 'Work title.', required: true),
-      OpParam.string(
-        'searchQuery',
-        description: 'Query sent to the resource provider.',
-        required: true,
-      ),
-      OpParam.string(
-        'mediaKind',
-        description: 'movie or tv.',
-        required: true,
-        enumValues: <String>['movie', 'tv'],
-      ),
-      OpParam.string(
-        'resourceProvider',
-        description:
-            'Resource provider id (see server.status subscriptions capability).',
-        required: true,
-      ),
-      OpParam.string(
-        'mode',
-        description: 'oneShot or ongoing.',
-        enumValues: <String>['oneShot', 'ongoing'],
-      ),
-      OpParam.string(
-        'metadataProvider',
-        description: 'Identity provider, given together with externalId.',
-        enumValues: <String>['anidb', 'mal', 'tmdb'],
-      ),
-      OpParam.string('externalId', description: 'Id at metadataProvider.'),
-      OpParam.integer('year', description: 'Release year.'),
-      OpParam.integer('season', description: 'Season number.'),
-      OpParam.integer(
-        'startAfterEpisode',
-        description: 'Only fetch episodes after this one.',
-      ),
-      OpParam.string(
-        'subtitlePolicy',
-        description: 'Subtitle policy.',
-        enumValues: <String>['none', 'bestEffort', 'required'],
-      ),
-    ],
-  );
-
-  static const OpSpec subscriptionEnable = OpSpec(
-    id: 'server.subscription.enable',
-    method: 'POST',
-    pattern: '/api/admin/subscriptions/:id/enable',
-    paths: CtlPathStyle.span,
-    summary:
-        'Enable or pause a subscription. Undo restores the previous state.',
-    risk: OpRisk.write,
-    params: <OpParam>[
-      serverOpIdParam,
-      OpParam.boolean(
-        'enabled',
-        description: 'true = enabled, false = paused.',
-        required: true,
-      ),
-    ],
   );
 
   static const OpSpec settingsSet = OpSpec(
@@ -602,59 +371,6 @@ abstract final class ServerOps {
     ],
   );
 
-  static const OpSpec subscriptionCheck = OpSpec(
-    id: 'server.subscription.check',
-    method: 'POST',
-    pattern: '/api/admin/subscriptions/check',
-    paths: CtlPathStyle.span,
-    summary:
-        'Check all subscriptions for new releases now; matches are queued as downloads.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[serverOpConfirmParam],
-  );
-
-  static const OpSpec subscriptionCheckOne = OpSpec(
-    id: 'server.subscription.check-one',
-    method: 'POST',
-    pattern: '/api/admin/subscriptions/:id/check',
-    paths: CtlPathStyle.span,
-    summary:
-        'Check one subscription for new releases now; matches are queued as downloads.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[serverOpIdParam, serverOpConfirmParam],
-  );
-
-  static const OpSpec subscriptionDelete = OpSpec(
-    id: 'server.subscription.delete',
-    method: 'DELETE',
-    pattern: '/api/admin/subscriptions/:id',
-    paths: CtlPathStyle.span,
-    summary: 'Delete a subscription and its matched-item history.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[serverOpIdParam, serverOpConfirmParam],
-  );
-
-  static const OpSpec downloadDelete = OpSpec(
-    id: 'server.download.delete',
-    method: 'DELETE',
-    pattern: '/api/admin/downloads/:id',
-    paths: CtlPathStyle.spanRaw,
-    summary:
-        'Delete a download job; the server also deletes its downloaded data.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[serverOpIdParam, serverOpConfirmParam],
-  );
-
-  static const OpSpec jobDelete = OpSpec(
-    id: 'server.job.delete',
-    method: 'DELETE',
-    pattern: '/api/admin/jobs/:id',
-    paths: CtlPathStyle.spanRaw,
-    summary: 'Delete a background job record and its output.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[serverOpIdParam, serverOpConfirmParam],
-  );
-
   static const OpSpec ankiSync = OpSpec(
     id: 'server.anki.sync',
     method: 'POST',
@@ -721,44 +437,6 @@ abstract final class ServerOps {
         required: true,
       ),
       serverOpConfirmParam,
-    ],
-  );
-
-  // 回包里的 jobId 就是任务 id；AI 运行时按它轮询到下载结束再报告、续一轮。
-  static const OpSpec downloadAdd = OpSpec(
-    id: 'server.download.add',
-    method: 'POST',
-    pattern: _downloadsPath,
-    paths: CtlPathStyle.span,
-    summary:
-        'Queue a torrent download (magnet link) on the server into its '
-        'managed library. Magnets with tracker / web seed addresses '
-        '(tr=, ws=…) are refused here: use '
-        'server.download.add-with-trackers. Undo cancels the job unless '
-        'it already finished.',
-    risk: OpRisk.write,
-    longRunning: true,
-    params: <OpParam>[serverOpMagnetHashOnlyParam, ..._downloadAddParams],
-  );
-
-  /// [downloadAdd] 的收窄视图：同一条端点，磁力带地址，先确认。
-  static const OpSpec downloadAddWithTrackers = OpSpec(
-    id: 'server.download.add-with-trackers',
-    method: 'POST',
-    pattern: _downloadsPath,
-    paths: CtlPathStyle.span,
-    summary:
-        'Queue a torrent download whose magnet link carries tracker / web '
-        'seed addresses (tr=, ws=, xs=, as=, x.pe=). The client contacts '
-        'those addresses, so the user confirms the full link first. Undo '
-        'cancels the job unless it already finished.',
-    risk: OpRisk.write,
-    confirm: true,
-    longRunning: true,
-    params: <OpParam>[
-      serverOpMagnetWithAddressesParam,
-      ..._downloadAddParams,
-      serverOpTrustMagnetAddressesParam,
     ],
   );
 }

@@ -10092,6 +10092,11 @@ class AppModel
     targetSourceId: _defaultVideoDownloadSourceId,
     resourceRegistry: () => _videoResourceRegistry,
     subscriptionService: () => _videoDownloadSubscriptionService,
+    isManagedVideoSource: (int sourceId) async =>
+        (await getManagedVideoDownloadSources()).any(
+          (MediaSourceRow s) => s.id == sourceId,
+        ),
+    pathMappings: downloadPathMappingsForProfile,
   );
 
   /// 对端代下载的视频落地来源：用户选的默认受管来源，没选就取第一个可用的
