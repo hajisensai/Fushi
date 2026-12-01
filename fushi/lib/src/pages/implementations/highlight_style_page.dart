@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -208,8 +209,8 @@ class _HighlightStylePageState extends State<HighlightStylePage>
     final Color paper = widget.paper ?? cs.surface;
     final Color ink = widget.ink ?? cs.onSurface;
     final bool eink = isEinkTheme(context);
-    return AdaptiveSettingsScaffold(
-      title: Text(t.reader_highlight_title),
+    return SettingsKitScaffold.list(
+      title: t.reader_highlight_title,
       actions: <Widget>[
         FushiTextButton(
           key: const ValueKey<String>('highlight_style_reset'),

@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/settings/settings_cli_values.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -8,7 +7,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 
 /// 词典样式编辑器「可视化」页（`DictStyleVisualEditor`，规则表）在控制通道上的
-/// 条目：`fushi_cli config items lookup.custom_css.cli.visual_rules ls|add|set|rm`。
+/// 入口（挂在 `lookup.custom_css` 行之下，见 `settings_flow_ops.dart`）：`fushi_cli config items lookup.custom_css.cli.visual_rules ls|add|set|rm`。
 ///
 /// 一条记录 = 一个「部位 + 作用域」的属性集合（与编辑器同一个数据结构
 /// [DictStyleRule]）。记录 id：全局 = `<部位>`，单本词典 = `<部位>@<词典名>`
@@ -23,74 +22,69 @@ const String kCtlDictStyleRulesId = 'lookup.custom_css.cli.visual_rules';
 /// 清除某个属性的写法（空串同义）。
 const String _kClear = 'none';
 
-List<CtlBodyPage> buildCtlDictStyleBodyPages() => <CtlBodyPage>[
-  CtlBodyPage(
-    breadcrumb: '${t.settings_destination_lookup} › ${t.dict_style_title}',
-    items: <SettingsItem>[
-      SettingsCustomItem(
-        id: kCtlDictStyleRulesId,
-        builder: (SettingsContext _) => const SizedBox.shrink(),
-        searchTitle: t.dict_style_title,
-        cliList: SettingsCliList(
-          list: (SettingsContext c) async => <Map<String, Object?>>[
-            for (final DictStyleRule rule in c.appModel.dictStyleRules)
-              dictStyleRuleCliRecord(rule),
-          ],
-          add: _add,
-          update: _update,
-          remove: _remove,
-          fields: <SettingsCliParam>[
-            SettingsCliParam(
-              'part',
-              help:
-                  '部位（仅 add）：'
-                  '${DictStylePart.values.map((DictStylePart p) => p.name).join(' / ')}',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'dictionary',
-              help: '词典名（仅 add；省略 = 全部词典；只有 glossaryContent / glossaryTag 可限定）',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'text_color',
-              help: '文字颜色 #RRGGBB / #AARRGGBB；none = 清除',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'background_color',
-              help: '背景（高亮）色 #RRGGBB / #AARRGGBB；none = 清除',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'bold',
-              help: 'true / false；none = 清除',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'italic',
-              help: 'true / false；none = 清除',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'underline',
-              help: 'true / false；none = 清除',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'font_scale',
-              help: '字号倍数 0.6–2.4；none = 清除',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'corner_radius',
-              help: '圆角像素 0–24（配合背景色）；none = 清除',
-              required: false,
-            ),
-          ],
+List<SettingsItem> dictStyleFlowOps() => <SettingsItem>[
+  SettingsCustomItem(
+    id: kCtlDictStyleRulesId,
+    builder: (SettingsContext _) => const SizedBox.shrink(),
+    searchTitle: t.dict_style_title,
+    cliList: SettingsCliList(
+      list: (SettingsContext c) async => <Map<String, Object?>>[
+        for (final DictStyleRule rule in c.appModel.dictStyleRules)
+          dictStyleRuleCliRecord(rule),
+      ],
+      add: _add,
+      update: _update,
+      remove: _remove,
+      fields: <SettingsCliParam>[
+        SettingsCliParam(
+          'part',
+          help:
+              '部位（仅 add）：'
+              '${DictStylePart.values.map((DictStylePart p) => p.name).join(' / ')}',
+          required: false,
         ),
-      ),
-    ],
+        const SettingsCliParam(
+          'dictionary',
+          help: '词典名（仅 add；省略 = 全部词典；只有 glossaryContent / glossaryTag 可限定）',
+          required: false,
+        ),
+        const SettingsCliParam(
+          'text_color',
+          help: '文字颜色 #RRGGBB / #AARRGGBB；none = 清除',
+          required: false,
+        ),
+        const SettingsCliParam(
+          'background_color',
+          help: '背景（高亮）色 #RRGGBB / #AARRGGBB；none = 清除',
+          required: false,
+        ),
+        const SettingsCliParam(
+          'bold',
+          help: 'true / false；none = 清除',
+          required: false,
+        ),
+        const SettingsCliParam(
+          'italic',
+          help: 'true / false；none = 清除',
+          required: false,
+        ),
+        const SettingsCliParam(
+          'underline',
+          help: 'true / false；none = 清除',
+          required: false,
+        ),
+        const SettingsCliParam(
+          'font_scale',
+          help: '字号倍数 0.6–2.4；none = 清除',
+          required: false,
+        ),
+        const SettingsCliParam(
+          'corner_radius',
+          help: '圆角像素 0–24（配合背景色）；none = 清除',
+          required: false,
+        ),
+      ],
+    ),
   ),
 ];
 

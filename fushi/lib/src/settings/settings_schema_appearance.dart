@@ -23,6 +23,7 @@ import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/second_screen/input/controller_lookup_target.dart';
 import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
+import 'package:fushi/src/settings/content_language_cli.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -40,6 +41,8 @@ import 'package:fushi/src/utils/components/content_language_picker.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/platform/host_platform.dart';
+import 'package:fushi/src/utils/misc/app_icon_apply.dart'
+    show appIconSwitchSupported;
 
 /// 「功能模块」开关行的 item id。
 ///
@@ -740,8 +743,8 @@ SettingsDestination buildAppearanceDestination() {
             title: t.app_icon_label,
             subtitle: t.settings_appearance_app_icon_hint,
             icon: FushiIcons.widgets,
-            visible: (_) => hostPlatform.isAndroid || hostPlatform.isWindows,
-            builder: (_) => const MiscellaneousSettingsPage(),
+            visible: (_) => appIconSwitchSupported,
+            child: buildAppIconSettingsDestination,
           ),
           // 应用图标 ↔ 主题色的两个开关，紧挨「应用图标」入口，默认都关。
           // ①「图标跟随主题色」：内置吉祥物 logo（宽屏 rail 品牌位、悬浮球）按
@@ -842,16 +845,25 @@ SettingsItem buildDefaultContentLanguageItem() {
         current: current.isEmpty ? null : current,
         autoDetected: '',
         autoLabel: t.settings_content_language_unset,
-        onSelected: (String? tag) async {
-          await settingsContext.appModel.prefsRepo.setDefaultContentLanguage(
-            tag ?? '',
-          );
-          settingsContext.refresh();
-          notifyReaderSettingsChanged(settingsContext);
-        },
+        onSelected: (String? tag) =>
+            _setDefaultContentLanguage(settingsContext, tag ?? ''),
       );
     },
+    cliValue: contentLanguageCliValue(
+      read: (SettingsContext c) => c.appModel.prefsRepo.defaultContentLanguage,
+      write: _setDefaultContentLanguage,
+    ),
   );
+}
+
+/// 默认内容语言的唯一写入：选择器与控制通道（`config set
+/// appearance.content_language`）都调它。活着的阅读器按新语言重选字体链。
+Future<void> _setDefaultContentLanguage(
+  SettingsContext settingsContext,
+  String tag,
+) async {
+  await settingsContext.appModel.prefsRepo.setDefaultContentLanguage(tag);
+  notifyReaderSettingsChanged(settingsContext);
 }
 
 // 「功能模块」：14 个模块的总开关，值域与顺序都是 [ModuleId]。

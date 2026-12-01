@@ -62,7 +62,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 最近一次 game scrape 的候选：键是 `<资料源>:<源内 id>`，对端给的。
   'lib/src/ops/ctl_game_routes.dart#_GameCtl._scrapeCandidates':
       'metadata source key + external id',
-  'lib/src/ops/ctl_settings_body_custom_themes.dart#_colorRoles':
+  'lib/src/ops/settings_flow_ops_custom_themes.dart#_colorRoles':
       'static catalog of colour role names',
   'lib/src/ops/ctl_settings_credential_endpoints.dart#CtlCredentialEndpoints.listFields':
       'settings list id from the settings catalog',

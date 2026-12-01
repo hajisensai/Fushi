@@ -6,7 +6,6 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/reader/custom_font_library.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/settings/settings_cli_tasks.dart';
@@ -15,7 +14,8 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
 /// 字体库页（[CustomFontsPage]，外观 / 阅读 / 查词 / 游戏 / 听力五个入口是同一个
-/// 库、只差新增字体默认挂的用途）在控制通道上的条目。
+/// 库、只差新增字体默认挂的用途）在控制通道上的入口，挂在「外观 › 字体库」行之下
+/// （`settings_flow_ops.dart`）。
 ///
 /// - `config items appearance.font_catalog.cli.fonts ls|add|set|rm`：列出 / 导入本机
 ///   文件或压缩包 / 下载 URL / 下载推荐字体 / 添加系统字体 / 改用途与排序 / 删除。
@@ -58,142 +58,129 @@ List<Map<String, Object?>> _records(List<CustomFontCatalogRow> rows) =>
       for (final CustomFontCatalogRow row in rows) ctlFontRecord(row),
     ];
 
-List<CtlBodyPage> buildCtlFontsBodyPages() => <CtlBodyPage>[
-  CtlBodyPage(
-    breadcrumb:
-        '${t.settings_destination_appearance} › ${t.custom_fonts_catalog_title}',
-    items: <SettingsItem>[
-      SettingsCustomItem(
-        id: _id('fonts'),
-        builder: (SettingsContext _) => const SizedBox.shrink(),
-        searchTitle: t.custom_fonts_catalog_title,
-        cliList: SettingsCliList(
-          list: (SettingsContext c) async => _records(await _lib(c).list()),
-          add: _addFont,
-          update: _updateFont,
-          remove: (SettingsContext c, String id) async {
-            final CustomFontRemoval removal = await _lib(c).remove(id);
-            if (removal.fileError != null) {
-              // 目录已更新，文件没删掉：交给控制通道报错，别装作删干净了。
-              throw StateError('已移出字体库，但删除字体文件失败：${removal.fileError}');
-            }
-          },
-          fields: <SettingsCliParam>[
-            const SettingsCliParam(
-              'path',
-              help: '新增来源①：本机字体文件或压缩包（ttf/otf/ttc/woff/woff2/zip…）',
-              required: false,
-              path: true,
-            ),
-            const SettingsCliParam(
-              'url',
-              help: '新增来源②：字体文件 / 压缩包的 http(s) 下载地址；多个镜像用 | 分隔',
-              required: false,
-            ),
-            SettingsCliParam(
-              'recommended',
-              help: '新增来源③：推荐字体名（config run ${_id('recommended')} 列出）',
-              required: false,
-            ),
-            SettingsCliParam(
-              'system',
-              help: '新增来源④：系统字体族名（config run ${_id('system_fonts')} 列出）',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'name',
-              help: '新增时覆盖显示名（path / url 来源）',
-              required: false,
-            ),
-            SettingsCliParam(
-              'targets',
-              help: '用途，逗号分隔：$_targetNames；新增省略 = body，修改时整体替换（空串 = 不用于任何用途）',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'position',
-              help: '修改：挪到目录第 N 位（0 起）。目录顺序 = 各用途的字体链 / 缺字回退顺序',
-              required: false,
-            ),
-          ],
+List<SettingsItem> fontCatalogFlowOps() => <SettingsItem>[
+  SettingsCustomItem(
+    id: _id('fonts'),
+    builder: (SettingsContext _) => const SizedBox.shrink(),
+    searchTitle: t.custom_fonts_catalog_title,
+    cliList: SettingsCliList(
+      list: (SettingsContext c) async => _records(await _lib(c).list()),
+      add: _addFont,
+      update: _updateFont,
+      remove: (SettingsContext c, String id) async {
+        final CustomFontRemoval removal = await _lib(c).remove(id);
+        if (removal.fileError != null) {
+          // 目录已更新，文件没删掉：交给控制通道报错，别装作删干净了。
+          throw StateError('已移出字体库，但删除字体文件失败：${removal.fileError}');
+        }
+      },
+      fields: <SettingsCliParam>[
+        const SettingsCliParam(
+          'path',
+          help: '新增来源①：本机字体文件或压缩包（ttf/otf/ttc/woff/woff2/zip…）',
+          required: false,
+          path: true,
         ),
-      ),
-      for (final FontTarget target in FontTarget.values)
-        SettingsCustomItem(
-          id: _id('target.${target.name}'),
-          builder: (SettingsContext _) => const SizedBox.shrink(),
-          searchTitle: '${t.custom_fonts_catalog_title} · ${target.name}',
-          visible: (SettingsContext _) =>
-              isFontTargetAvailableOnPlatform(target),
-          cliValue: SettingsCliValue(
-            read: (SettingsContext c) => _targetChainOf(target),
-            write: (SettingsContext c, String raw) async {
-              final List<String> keys = <String>[
-                for (final String part in raw.split(','))
-                  if (part.trim().isNotEmpty) part.trim(),
-              ];
-              await _lib(c).setTargetFonts(target, keys);
-            },
-            help:
-                '该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空',
-          ),
+        const SettingsCliParam(
+          'url',
+          help: '新增来源②：字体文件 / 压缩包的 http(s) 下载地址；多个镜像用 | 分隔',
+          required: false,
         ),
-      SettingsActionItem(
-        id: _id('download'),
-        title: t.custom_fonts_downloading,
-        subtitle:
-            '后台下载字体（URL 或推荐字体）；立即返回任务，fushi_cli task get <id> --wait 看进度，task cancel <id> 取消',
-        cli: SettingsCliAction(
-          run: _downloadFont,
-          params: <SettingsCliParam>[
-            const SettingsCliParam(
-              'url',
-              help: '字体文件 / 压缩包的 http(s) 地址；多个镜像用 | 分隔（与 recommended 二选一）',
-              required: false,
-            ),
-            SettingsCliParam(
-              'recommended',
-              help: '推荐字体名（config run ${_id('recommended')} 列出）',
-              required: false,
-            ),
-            const SettingsCliParam(
-              'name',
-              help: '覆盖显示名（url 来源）',
-              required: false,
-            ),
-            SettingsCliParam(
-              'targets',
-              help: '用途，逗号分隔：$_targetNames；省略 = body',
-              required: false,
-            ),
-          ],
+        SettingsCliParam(
+          'recommended',
+          help: '新增来源③：推荐字体名（config run ${_id('recommended')} 列出）',
+          required: false,
         ),
-        // 逃生口条目不进设置页渲染；页面的下载按钮自带进度条与取消。
-        onTap: (SettingsContext _) =>
-            throw UnsupportedError('${_id('download')} 只经控制通道执行'),
-      ),
-      SettingsActionItem(
-        id: _id('recommended'),
-        title: t.custom_fonts_recommended,
-        subtitle: '列出推荐字体表（name 可作 items add --arg recommended=…）',
-        cli: SettingsCliAction(run: _listRecommended),
-        onTap: (SettingsContext c) =>
-            _listRecommended(c, const <String, String>{}),
-      ),
-      SettingsActionItem(
-        id: _id('system_fonts'),
-        title: t.custom_fonts_add_system,
-        subtitle: '列出本机系统字体族（family 可作 items add --arg system=…）',
-        cli: SettingsCliAction(
-          run: _listSystemFonts,
-          params: const <SettingsCliParam>[
-            SettingsCliParam('query', help: '按族名子串过滤（不分大小写）', required: false),
-          ],
+        SettingsCliParam(
+          'system',
+          help: '新增来源④：系统字体族名（config run ${_id('system_fonts')} 列出）',
+          required: false,
         ),
-        onTap: (SettingsContext c) =>
-            _listSystemFonts(c, const <String, String>{}),
+        const SettingsCliParam(
+          'name',
+          help: '新增时覆盖显示名（path / url 来源）',
+          required: false,
+        ),
+        SettingsCliParam(
+          'targets',
+          help: '用途，逗号分隔：$_targetNames；新增省略 = body，修改时整体替换（空串 = 不用于任何用途）',
+          required: false,
+        ),
+        const SettingsCliParam(
+          'position',
+          help: '修改：挪到目录第 N 位（0 起）。目录顺序 = 各用途的字体链 / 缺字回退顺序',
+          required: false,
+        ),
+      ],
+    ),
+  ),
+  for (final FontTarget target in FontTarget.values)
+    SettingsCustomItem(
+      id: _id('target.${target.name}'),
+      builder: (SettingsContext _) => const SizedBox.shrink(),
+      searchTitle: '${t.custom_fonts_catalog_title} · ${target.name}',
+      visible: (SettingsContext _) => isFontTargetAvailableOnPlatform(target),
+      cliValue: SettingsCliValue(
+        read: (SettingsContext c) => _targetChainOf(target),
+        write: (SettingsContext c, String raw) async {
+          final List<String> keys = <String>[
+            for (final String part in raw.split(','))
+              if (part.trim().isNotEmpty) part.trim(),
+          ];
+          await _lib(c).setTargetFonts(target, keys);
+        },
+        help:
+            '该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空',
       ),
-    ],
+    ),
+  SettingsActionItem(
+    id: _id('download'),
+    title: t.custom_fonts_downloading,
+    subtitle:
+        '后台下载字体（URL 或推荐字体）；立即返回任务，fushi_cli task get <id> --wait 看进度，task cancel <id> 取消',
+    cli: SettingsCliAction(
+      run: _downloadFont,
+      params: <SettingsCliParam>[
+        const SettingsCliParam(
+          'url',
+          help: '字体文件 / 压缩包的 http(s) 地址；多个镜像用 | 分隔（与 recommended 二选一）',
+          required: false,
+        ),
+        SettingsCliParam(
+          'recommended',
+          help: '推荐字体名（config run ${_id('recommended')} 列出）',
+          required: false,
+        ),
+        const SettingsCliParam('name', help: '覆盖显示名（url 来源）', required: false),
+        SettingsCliParam(
+          'targets',
+          help: '用途，逗号分隔：$_targetNames；省略 = body',
+          required: false,
+        ),
+      ],
+    ),
+    // 逃生口条目不进设置页渲染；页面的下载按钮自带进度条与取消。
+    onTap: (SettingsContext _) =>
+        throw UnsupportedError('${_id('download')} 只经控制通道执行'),
+  ),
+  SettingsActionItem(
+    id: _id('recommended'),
+    title: t.custom_fonts_recommended,
+    subtitle: '列出推荐字体表（name 可作 items add --arg recommended=…）',
+    cli: SettingsCliAction(run: _listRecommended),
+    onTap: (SettingsContext c) => _listRecommended(c, const <String, String>{}),
+  ),
+  SettingsActionItem(
+    id: _id('system_fonts'),
+    title: t.custom_fonts_add_system,
+    subtitle: '列出本机系统字体族（family 可作 items add --arg system=…）',
+    cli: SettingsCliAction(
+      run: _listSystemFonts,
+      params: const <SettingsCliParam>[
+        SettingsCliParam('query', help: '按族名子串过滤（不分大小写）', required: false),
+      ],
+    ),
+    onTap: (SettingsContext c) => _listSystemFonts(c, const <String, String>{}),
   ),
 ];
 
