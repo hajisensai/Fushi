@@ -12,24 +12,27 @@
 ///    （本包不能反向依赖服务端）。
 /// 2. 源码层（补判据）：扫 `packages/` 下**每一个带 `bin/` 的包**（即每个 CLI 包）的
 ///    `lib/` 与 `bin/`：除 cli_output.dart 外不许另立退出码常量（含取表里值的别名）/ 输出
-///    通道类 / `--json` 登记或读取函数，不许内联 `addFlag('json'` / `['json']`，不许伪造退出码
-///    （`as ExitCode` / `as dynamic` / `cast<ExitCode>` / 以 ExitCode 为右侧的 typedef）或绕过表
-///    直接给进程设数字退出码（`exit(3)` / `exitCode = 3`），失败不许
+///    通道类 / `--json` 登记或读取函数，不许内联 `addFlag('json'` / `['json']`，失败不许
 ///    写成「`…err.writeln(…)` 再 `return` 退出码」（含级联 `io.err..writeln(…)`）——写 stderr 后第一条 return 只能是
 ///    `io.fail(…)` / `io.usage(…)` / `kExitOk` / `0` / `null`（`--json` 时 stdout 才有
 ///    `{"ok":false,…}`；已写出整份 JSON 结果文档再按成败返回码的，点名进
 ///    [_kResultDocReturnLedger]），不许把原始编码器的结果直接写到输出流；命令层文件（import 了
 ///    `package:args` 的）里的 `jsonEncode` / `JsonEncoder` 只允许 [_kEncoderLedger] 登记的
-///    落盘 / 线上格式用途，计数必须与现状相等（新增一处或删掉一处都要改账本）。伪造退出码与失败
-///    出口两条是结构判据：在去掉注释与字符串内容的代码上判，括号配平，字符串里的 `;` 不截断。
+///    落盘 / 线上格式用途，计数必须与现状相等（新增一处或删掉一处都要改账本）。失败出口一条是
+///    结构判据：在去掉注释与字符串内容的代码上判，括号配平，字符串里的 `;` 不截断。
 ///
 /// 「退出码只取表里的值」不靠正则追写法，靠类型：表里的常量是 [ExitCode]（构造函数私有的
 /// extension type），[CommandIo.fail] / `usage`、各命令函数、`CliModule.run` 一路到两个 `bin/`
 /// 入口都以它为类型，`return 70;`、switch 分支 `=> 71`、`throw _CliFailure(70, …)` 直接编译不过；
 /// 每个带 `bin/` 的包的 analysis_options.yaml 开着 `strict-casts`，`dynamic` 值（`70 as dynamic`、
 /// 从 jsonDecode / `Map<String, dynamic>` 取出来的）也不能隐式向下转换成 [ExitCode]——边界处
-/// 必须按类型解析。本文件钉三件事：入口的类型确实是 [ExitCode]（下面的编译期断言）、每个带
-/// `bin/` 的包都开着 strict-casts（结构断言），以及本包以外没人显式伪造它（源码判据）。
+/// 必须按类型解析。剩下的路是「运行期按类型认值」（`as` / `is` / 模式 / `on` catch、`List.from` /
+/// `cast` / `whereType` 这类不收 ExitCode 值却交出 ExitCode 的泛型实例化、对类型形参做运行期检查）
+/// 与 `exit(…)` / `exitCode = …` 收裸 int：这些由 analyzer 插件规则 `fushi_exit_code_from_table`
+/// （`packages/fushi_lints/lib/src/rules/exit_code_from_table.dart`）按解析出的类型判，显式写出与推断
+/// 得出的类型实参一样算，不看文本写法。本文件钉三件事：入口的类型确实是 [ExitCode]（下面的编译期
+/// 断言）、每个带 `bin/` 的包都开着 strict-casts（结构断言）、每个用到 cli_output.dart 的 CLI 包的
+/// lib/ 与 bin/ 都在那条规则的作用域里（结构断言）。
 /// 3. 输出端构造点（[_kIoLedger]）：`CommandIo(` / `CommandIo.forCommand(` /
 ///    `CommandIo.forUnparsedArgs(` 只出现在 CLI 的
 ///    分发处，计数与账本相等。命令模块拿分发处传进来的那一个（BUG-5646：json 位要每个模块
@@ -41,7 +44,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:args/args.dart';
 import 'package:fushi_cli/cli_output.dart';
@@ -117,35 +119,18 @@ const Map<String, int> _kResultDocReturnLedger = <String, int>{
   'fushi_server/lib/src/commands/video_commands.dart': 1,
 };
 
-const String _kForgeRule = '伪造退出码';
 const String _kBypassRule = '失败绕过 CommandIo.fail';
 
-/// 一段源码命中了哪些源码层判据。正则判据看原文；退出码字面量与失败出口两条是结构判据，
-/// 看去掉注释与字符串内容后的代码（[_codeOnly]）。
+/// 一段源码命中了哪些源码层判据。正则判据看原文；失败出口一条是结构判据，看去掉注释与字符串
+/// 内容后的代码（[_codeOnly]）。
 List<String> _sourceViolations(String source) {
   final String code = _codeOnly(source);
   return <String>[
     for (final MapEntry<String, RegExp> rule in _kSourceRules.entries)
       if (rule.value.hasMatch(source)) rule.key,
-    if (_kForgeExit.hasMatch(code)) _kForgeRule,
     if (_failureBypassCount(code) > 0) _kBypassRule,
   ];
 }
-
-/// 伪造退出码：在 cli_output.dart 以外把别的值变成 [ExitCode]，或绕过表直接给进程设数字退出码。
-///
-/// 真正的屏障是类型系统：[ExitCode] 的构造函数私有（出了 cli_output.dart 编译不过，也没有公开
-/// 构造），加上 strict-casts（`dynamic` 不能隐式向下转换）。这里拦的是类型系统放行的显式写法：
-/// `as ExitCode`（extension type 的 `as` 运行期不查值）、`cast<ExitCode>()`、以 ExitCode 为右侧
-/// 的 typedef（起别名后 `70 as EC` 绕开名字判据）、`as dynamic`（把数字洗成 dynamic 再交出去；
-/// strict-casts 下编不过，这里再拦一道），以及 `exit(3)` / `exitCode = 3`。`ExitCode._(` /
-/// `ExitCode(` 两支本来就编译不过，只是双保险。
-final RegExp _kForgeExit = RegExp(
-  r'\bExitCode\s*(?:\.\s*_|\()|\bas\s+[\w<>?, ]*\bExitCode\b|\bas\s+dynamic\b'
-  r'|\bcast\s*<\s*(?:\w+\s*\.\s*)?ExitCode\b'
-  r'|\btypedef\s+\w+(?:\s*<[^>]*>)?\s*=\s*(?:\w+\s*\.\s*)?ExitCode\s*\??\s*;'
-  r'|\bexit\s*\(\s*\d|\bexitCode\s*=\s*\d',
-);
 
 final RegExp _kInnermostGroup = RegExp(
   r'\([^()\[\]{}]+\)|\[[^()\[\]{}]+\]|\{[^()\[\]{}]+\}',
@@ -332,12 +317,47 @@ bool _strictCastsOn(File options) {
   return language['strict-casts'] == true;
 }
 
-/// `packages/` 目录：按包解析，不依赖测试从哪个目录起跑。
-Future<Directory> _packagesDir() async {
-  final Uri lib = (await Isolate.resolvePackageUri(
-    Uri.parse('package:fushi_cli/'),
-  ))!;
-  return Directory.fromUri(lib).parent.parent;
+/// 仓库根下的 `packages/` 目录：从当前目录往上找 pub workspace 根（`pubspec.yaml` 里有顶层
+/// `workspace:` 的那一层）。`dart test` 与 `flutter test` 都在包目录起跑，从仓库根起跑也找得到；
+/// 不经 `Isolate.resolvePackageUri`——`flutter test` 的测试 isolate 不支持它。
+Directory _packagesDir() {
+  for (Directory dir = Directory.current.absolute; ; dir = dir.parent) {
+    final File pubspec = File(p.join(dir.path, 'pubspec.yaml'));
+    if (pubspec.existsSync()) {
+      final Object? doc = loadYaml(pubspec.readAsStringSync());
+      if (doc is YamlMap && doc.containsKey('workspace')) {
+        return Directory(p.join(dir.path, 'packages'));
+      }
+    }
+    if (dir.parent.path == dir.path) {
+      fail('no pub workspace root above ${Directory.current.path}');
+    }
+  }
+}
+
+/// `fushi_exit_code_from_table` 账本里登记的作用域（相对仓库根，`/` 结尾的目录）。按文本取
+/// `scope:` 列表里的字符串字面量：那份账本按约定只 import `dart:` 与同目录文件（门要不装依赖地
+/// 原样求值它），`fushi_lints` 又是独立包，这里不引它。
+List<String> _exitCodeRuleScope(Directory root) {
+  final String ledger = File(
+    p.join(
+      root.path,
+      'packages',
+      'fushi_lints',
+      'lib',
+      'src',
+      'ledger',
+      'exit_code_from_table.dart',
+    ),
+  ).readAsStringSync();
+  final RegExpMatch? scope = RegExp(
+    r'scope:\s*<String>\[([^\]]*)\]',
+  ).firstMatch(ledger);
+  if (scope == null) return const <String>[];
+  return <String>[
+    for (final RegExpMatch m in RegExp(r"'([^']*)'").allMatches(scope[1]!))
+      m[1]!,
+  ];
 }
 
 void main() {
@@ -367,8 +387,8 @@ void main() {
     expect(jsonFlagDrift(parser), <String>['bad: help=other negatable=true']);
   });
 
-  test('每个 CLI 包的 lib/ 与 bin/ 只经 cli_output.dart 用输出约定', () async {
-    final Directory packages = await _packagesDir();
+  test('每个 CLI 包的 lib/ 与 bin/ 只经 cli_output.dart 用输出约定', () {
+    final Directory packages = _packagesDir();
     final String home = p.join(
       packages.path,
       'fushi_cli',
@@ -457,8 +477,8 @@ void main() {
     expect(text, contains('String formatJson(Object? value)'));
   });
 
-  test('每个带 bin/ 的 Dart 包都开着 strict-casts（dynamic 不能隐式变成 ExitCode）', () async {
-    final Directory packages = await _packagesDir();
+  test('每个带 bin/ 的 Dart 包都开着 strict-casts（dynamic 不能隐式变成 ExitCode）', () {
+    final Directory packages = _packagesDir();
     final Directory root = packages.parent;
     // packages/ 下的 CLI 包与根 tool/ 下自带 pubspec 的命令行工具。
     final List<Directory> cliPackages = <Directory>[
@@ -493,6 +513,62 @@ void main() {
           'dynamic 值会隐式向下转换成 ExitCode 等具体类型，边界处要按类型解析',
     );
   });
+
+  test(
+    '每个用到 cli_output.dart 的 CLI 包，lib/ 与 bin/ 都在 fushi_exit_code_from_table 的作用域里',
+    () {
+      final Directory root = _packagesDir().parent;
+      final Set<String> scope = _exitCodeRuleScope(root).toSet();
+      // 防止解析失败整体空过。
+      expect(scope, contains('packages/fushi_cli/lib/'));
+      final List<String> missing = <String>[];
+      int cliPackages = 0;
+      for (final Directory parent in <Directory>[
+        Directory(p.join(root.path, 'packages')),
+        Directory(p.join(root.path, 'tool')),
+      ]) {
+        for (final Directory pkg in parent.listSync().whereType<Directory>()) {
+          if (!Directory(p.join(pkg.path, 'bin')).existsSync() ||
+              !File(p.join(pkg.path, 'pubspec.yaml')).existsSync()) {
+            continue;
+          }
+          final List<Directory> code = <Directory>[
+            for (final String sub in <String>['lib', 'bin'])
+              if (Directory(p.join(pkg.path, sub)).existsSync())
+                Directory(p.join(pkg.path, sub)),
+          ];
+          final bool usesExitCode =
+              p.basename(pkg.path) == 'fushi_cli' ||
+              code.any(
+                (Directory d) => d
+                    .listSync(recursive: true)
+                    .whereType<File>()
+                    .where((File f) => f.path.endsWith('.dart'))
+                    .any(
+                      (File f) =>
+                          f.readAsStringSync().contains('package:fushi_cli/'),
+                    ),
+              );
+          if (!usesExitCode) continue;
+          cliPackages++;
+          for (final Directory d in code) {
+            final String rel =
+                '${p.relative(d.path, from: root.path).replaceAll(r'\', '/')}/';
+            if (!scope.contains(rel)) missing.add(rel);
+          }
+        }
+      }
+      expect(cliPackages, greaterThanOrEqualTo(2));
+      expect(
+        missing,
+        isEmpty,
+        reason:
+            '这些 CLI 代码目录不在 packages/fushi_lints/lib/src/ledger/'
+            'exit_code_from_table.dart 的 scope 里：表外的值在那里伪造成 ExitCode 不会被拦'
+            '（作用域扩到新包时，那个包的 analysis_options.yaml 要挂上 fushi_lints 插件）',
+      );
+    },
+  );
 
   test('strict-casts 判据认得出关掉 / 缺失 / 写错层级', () {
     final Directory tmp = Directory.systemTemp.createTempSync('strict_casts_');
@@ -592,20 +668,6 @@ void main() {
       'const int kCliExitUnavailable = 69;': '另立退出码常量',
       'const int kExitSelfUpdated = 10;': '另立退出码常量',
       'const ExitCode kAiAskNotDelivered = kExitTempFail;': '另立退出码常量',
-      // 表外的数字只能靠伪造才变得成 ExitCode（直接写数字编译不过）。
-      'return ExitCode._(70);': '伪造退出码',
-      'throw _CliFailure(ExitCode (70), m);': '伪造退出码',
-      'kCtlErrorUnreachable => 69 as ExitCode,': '伪造退出码',
-      'final f = code as Future<ExitCode>;': '伪造退出码',
-      // 第三轮复审：dynamic 隐式向下转换（strict-casts 挡编译，源码层再拦显式洗码）、
-      // typedef 别名与 cast<ExitCode>()。
-      'return 70 as dynamic;': '伪造退出码',
-      'kCtlErrorUnreachable => (69 as dynamic),': '伪造退出码',
-      'typedef EC = ExitCode;\nreturn 70 as EC;': '伪造退出码',
-      'typedef Exit<T> = cli.ExitCode?;': '伪造退出码',
-      'return <int>[70].cast<ExitCode>().first;': '伪造退出码',
-      'exitCode = 70;': '伪造退出码',
-      'exit(3);': '伪造退出码',
       // 第十二轮复审实测漏网的级联写法。
       "io.err\n  ..writeln('a')\n  ..writeln('b');\nreturn kExitUsage;":
           '失败绕过 CommandIo.fail',

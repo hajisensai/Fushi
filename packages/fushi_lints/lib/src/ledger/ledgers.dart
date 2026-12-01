@@ -1,4 +1,5 @@
 import 'episode_session_threading.dart';
+import 'exit_code_from_table.dart';
 import 'host_assembly_shape.dart';
 import 'ledger.dart';
 import 'manga_chapter_navigation_boundary.dart';
@@ -36,6 +37,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   SyncStageErrorBoundary.ledger,
   PlaybackPlaySites.ledger,
   EpisodeSessionThreading.ledger,
+  ExitCodeFromTable.ledger,
   SeekLandingGuess.ledger,
   StorageWriteAccessLedger.ledger,
   OpsGateReads.ledger,

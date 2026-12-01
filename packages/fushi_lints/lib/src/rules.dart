@@ -1,5 +1,6 @@
 import 'ratchet.dart';
 import 'rules/episode_session_threading.dart';
+import 'rules/exit_code_from_table.dart';
 import 'rules/host_assembly_shape.dart';
 import 'rules/manga_chapter_navigation_boundary.dart';
 import 'rules/no_legacy_design_import.dart';
@@ -36,6 +37,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   SyncStageErrorBoundaryRule(),
   PlaybackPlaySitesRule(),
   EpisodeSessionThreadingRule(),
+  ExitCodeFromTableRule(),
   SeekLandingGuessRule(),
   StorageWriteAccessRule(),
   OpsGateReadsRule(),

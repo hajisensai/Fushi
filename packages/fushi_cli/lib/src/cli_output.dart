@@ -1,8 +1,9 @@
 /// 全仓命令行的输出约定——**只此一份**：`fushi_cli`（驱动桌面 app）与 `fushi_server`
 /// （服务端离线命令 / `ctl`）都从这里取。守卫有两层：`fushi_cli` 的
 /// `test/cli_output_convention_guard_test.dart` 扫 `packages/` 下**每个带 `bin/` 的包**的
-/// lib/ 与 bin/（源码层：不另立、失败不绕过 [CommandIo.fail]、退出码只取本表、输出端只在
-/// 分发处建）；`fushi_server` 那份只走服务端真参数表的行为层（`--json` 都出自 [addJsonFlag]）。
+/// lib/ 与 bin/（源码层：不另立、失败不绕过 [CommandIo.fail]、输出端只在分发处建）；
+/// `fushi_server` 那份只走服务端真参数表的行为层（`--json` 都出自 [addJsonFlag]）。退出码只取
+/// 本表由类型（[ExitCode]）+ strict-casts + analyzer 插件规则 `fushi_exit_code_from_table` 保证。
 ///
 /// - 退出码（sysexits）：0 成功、1 业务失败、64 用法错误、65 数据格式不对、66 找不到输入、
 ///   69 依赖不可用（app 没在运行 / 缺原生库 / 模型 / 凭据）、75 暂时失败（数据目录被 serve
@@ -38,8 +39,10 @@ import 'package:args/args.dart';
 /// 往上到两个 `bin/` 入口的 `runFushiCli` / `runFushiServerCli`）都以 [ExitCode] 为类型，表外的
 /// 数字（`return 70;`、switch 分支 `=> 71`、`throw _CliFailure(70, …)`、局部变量）编译不过。
 /// `implements int`：进程入口 `exitCode = …`、`--json` 失败文档里的 `exitCode` 字段、测试里
-/// `expect(code, 64)` 都直接当 int 用；反方向（int → [ExitCode]）只有本文件能做。守卫
-/// （`cli_output_convention_guard_test.dart`）钉住本文件以外不出现 `ExitCode._` / `as ExitCode`。
+/// `expect(code, 64)` 都直接当 int 用；反方向（int → [ExitCode]）只有本文件能做。运行期按类型认值
+/// （`as ExitCode`、`is` / 模式、`List<ExitCode>.from`、`cast` / `whereType<ExitCode>` 这类泛型）与
+/// `exit(…)` / `exitCode = …` 收裸 int，由 analyzer 插件规则 `fushi_exit_code_from_table`
+/// （`packages/fushi_lints`）在全部 CLI 包里判红。
 extension type const ExitCode._(int value) implements int {}
 
 const ExitCode kExitOk = ExitCode._(0);
