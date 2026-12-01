@@ -468,9 +468,16 @@ void main() {
   });
 
   test('unknown step bits are rejected', () {
+    // 绑定只经 NativeCalls 判成败：非 badInput 的失败原样抛 NativeCallException（带失败码）。
     expect(
       () => _native.chapterHtml(Uint8List(0), steps: 0x10),
-      throwsA(isA<StateError>()),
+      throwsA(
+        isA<NativeCallException>().having(
+          (NativeCallException e) => e.status,
+          'status',
+          FfiStatus.invalidArgument,
+        ),
+      ),
     );
   });
 }
