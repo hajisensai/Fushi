@@ -360,11 +360,6 @@ final class _DartChannelTypes {
   /// 否则是静态方法调用（如 `IosUrlEventChannel.getInitialUrl()`）。
   final Map<String, Set<String>> namedCtors;
 
-  static const _DartChannelTypes none = _DartChannelTypes(
-    <String, bool>{},
-    <String, Set<String>>{},
-  );
-
   /// `type.named(` 是不是构造调用（SDK 通道类没有命名构造）。
   bool isNamedCtor(String type, String named) =>
       namedCtors[type]?.contains(named) ?? false;
@@ -1367,9 +1362,9 @@ void main() {
         'f() => ServicesBinding.instance.channelBuffers'
             ".setListener('zz.mut/cb', l);",
       ): 'literal:zz.mut/cb',
-      ("a.dart", "f() => ui.channelBuffers.push('zz/cbp', d, cb);"):
+      ('a.dart', "f() => ui.channelBuffers.push('zz/cbp', d, cb);"):
           'literal:zz/cbp',
-      ("a.dart", "f(B b) => b.channelBuffers.push('flutter/lifecycle', d, c);"):
+      ('a.dart', "f(B b) => b.channelBuffers.push('flutter/lifecycle', d, c);"):
           'literal:flutter/lifecycle',
       (
         'a.dart',
