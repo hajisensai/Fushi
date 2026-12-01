@@ -295,12 +295,12 @@ void main() {
   });
 
   /// 与 app 同形的宿主步骤执行器（只有 LNReader 一步是实现）。
-  HostStepRunner hostSteps() => HostStepRunner(
+  HostStepRunner hostSteps({FileHostStep? lnreader}) => HostStepRunner(
     db: db,
     side: HostStepSide.app,
     steps: <HostStep>[
       const PendingHostStep(V183HostStepId.d2LayoutApp, owner: 'test'),
-      LnReaderLegacyImportStep(root: root, clock: () => 99),
+      lnreader ?? LnReaderLegacyImportStep(root: root, clock: () => 99),
       const PendingHostStep(V183HostStepId.n1LegacyPlansFinal, owner: 'test'),
     ],
   );
@@ -383,9 +383,11 @@ void main() {
     });
 
     test('启动表上失败的步骤：其它步骤照跑，manager 经同一个执行器重试成功', () async {
-      // state.json 是个目录：读它 IO 失败（模拟占用 / 权限），步骤不完成。
-      await Directory('${root.path}/state.json').create();
-      final HostStepRunner runner = hostSteps();
+      // 读旧文件 IO 失败（模拟占用 / 权限）：真实导入步骤外包一层，读之前先抛。
+      final _UnreadableUntilFixed step = _UnreadableUntilFixed(
+        LnReaderLegacyImportStep(root: root, clock: () => 99),
+      );
+      final HostStepRunner runner = hostSteps(lnreader: step);
       final HostStepReport report = await runner.run();
       expect(report.failed.map((HostStepFailure f) => f.step), <V183HostStepId>[
         V183HostStepId.m2LnreaderImport,
@@ -406,7 +408,7 @@ void main() {
       await m.initialise();
       expect(m.state, isA<LnReaderLoadFailed>());
 
-      await Directory('${root.path}/state.json').delete();
+      step.unreadable = false;
       await m.initialise();
       expect(m.state, isA<LnReaderReady>());
       expect(
@@ -603,4 +605,26 @@ void main() {
     ]);
     expect(await store.readStorage('p'), <String, Object?>{'n': 19});
   });
+}
+
+/// 真实导入步骤外包一层：[unreadable] 时 prepare 先抛 IO 错误（旧文件读不出来）。
+final class _UnreadableUntilFixed extends FileHostStep {
+  _UnreadableUntilFixed(this._inner) : super(_inner.id);
+
+  final LnReaderLegacyImportStep _inner;
+  bool unreadable = true;
+
+  @override
+  Future<void> prepare() async {
+    if (unreadable) {
+      throw const FileSystemException('Access is denied', 'state.json');
+    }
+    await _inner.prepare();
+  }
+
+  @override
+  Future<Map<String, Object?>> apply(FushiDatabase db) => _inner.apply(db);
+
+  @override
+  Future<void> finish() => _inner.finish();
 }
