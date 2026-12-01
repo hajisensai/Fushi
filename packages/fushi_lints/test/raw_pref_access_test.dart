@@ -587,7 +587,9 @@ class Unk {
     // 复审 wave1j must-fix 1：闭包形参的实参看不到（交给 `.map(...)`、存进局部再调用、交给
     // 别的对象）时，两遍分析走同一张来源表、同一个「认不出 = 不安全」判据：未标注成员按
     // 不受限报（复审变异 zBulk / zVar 原样写进来），带标记成员推成 opaque。常量列表上的
-    // `.map` 同样报——已知误报，闭包实参看不到，宁严勿漏（改读固定键或打标记）。
+    // `.map` 同样报——已知误报，闭包实参看不到，宁严勿漏（改读固定键或打标记）。同类：
+    // 函数字面量自己就是交出面，外层是 void 成员 / 构造函数也照样报；键受限、只在本体内
+    // 按常量调用的局部函数不报。
     'unknownClosureSources_unbounded': (RawPrefAccessTest t) async {
       const String src = '''
 import 'package:fushi_core/fushi_core.dart';
@@ -616,6 +618,21 @@ class Clo {
     final Future<String?> Function(String) h = (String k5) => db.readKey(k5);
     return h(q5);
   }
+  void zVoidAttach(List<Holder> sink) {
+    sink.add(Holder((String k6) => db.readKey(k6)));
+  }
+  void zVoidBounded(List<Holder> sink) {
+    sink.add(Holder((String k8) => db.readKey('safe_k')));
+  }
+  void zVoidLocalOnly() {
+    Future<String?> r(String k9) => db.readKey(k9);
+    r('safe_x');
+  }
+}
+
+class Wired {
+  Wired(FushiDatabase db) : reader = Holder((String k7) => db.readKey(k7));
+  final Holder reader;
 }
 ''';
       final String path = t.writePackageFile('lib/src/models/clo.dart', src);
@@ -625,6 +642,9 @@ class Clo {
         t.lintAt(src, 'readKey', occurrence: 1),
         t.lintAt(src, 'readKey', occurrence: 2),
         t.lintAt(src, 'k5', occurrence: 1),
+        // 外层成员返回 void / 是构造函数也一样：闭包本身经实参 / 字段交出去。
+        t.lintAt(src, 'readKey', occurrence: 4),
+        t.lintAt(src, 'readKey', occurrence: 7),
       ]);
     },
     // 复审 wave1j must-fix 2：带标记成员有键参数时调用处只按键实参判它，体内键不由形参决定

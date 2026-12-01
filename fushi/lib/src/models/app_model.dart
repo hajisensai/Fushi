@@ -772,15 +772,13 @@ SectionTabOrderStore? _appSectionTabOrderStore(BuildContext context) {
 /// AppModel's preferences are loaded. Defined here rather than next to
 /// [SecondScreenController] so that file stays out of the AppModel import
 /// cycle (`test/build/import_cycle_guard_test.dart`): the controller only gets
-/// preference callbacks injected.
+/// the narrow `PrefStore` interface injected.
 final ChangeNotifierProvider<SecondScreenController>
 secondScreenControllerProvider = ChangeNotifierProvider<SecondScreenController>(
   (Ref ref) {
     final AppModel appModel = ref.read(appProvider);
     final SecondScreenController controller = SecondScreenController(
-      readPref: (String key) => appModel.prefsRepo.getPref(key),
-      writePref: (String key, Object? value) =>
-          appModel.prefsRepo.setPref(key, value),
+      prefs: () => appModel.prefsRepo,
       host: SecondScreenHost.forCurrentPlatform(),
     );
     void maybeStart() {

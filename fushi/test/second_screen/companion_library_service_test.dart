@@ -10,6 +10,7 @@ import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 
 import 'fake_second_screen_platform.dart';
+import '../helpers/memory_pref_store.dart';
 
 CompanionLibraryRecord _book(
   String key, {
@@ -679,8 +680,7 @@ void main() {
       );
       final SecondScreenHost host = SecondScreenHost(platform);
       final SecondScreenController controller = SecondScreenController(
-        readPref: (String k) => prefs[k],
-        writePref: (String k, Object? v) async => prefs[k] = v,
+        prefs: () => MemoryPrefStore(prefs),
         host: host,
       );
       final CompanionContextRegistry contexts = CompanionContextRegistry();

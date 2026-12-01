@@ -316,8 +316,15 @@ class GalHookTextOverlayController extends ChangeNotifier {
     _attachedText =
         attachedText ??
         GalAttachedTextController(
-          preferenceReader: (String key) => _readPreference(key, ''),
-          preferenceWriter: _writeAttachedPreference,
+          profileReader: (String exePath) => _readPreference(
+            GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
+            '',
+          ),
+          profileWriter: (String exePath, Object? value) =>
+              _writeAttachedPreference(
+                GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
+                value,
+              ),
           onBeforeAttachedActivation: _beforeAttachedActivation,
           onLookup: _onAttachedLookupText,
         );

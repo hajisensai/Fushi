@@ -64,6 +64,9 @@ import 'ops_gate_reads.dart';
 ///   `Future` / `FutureOr` / `Stream` 后可赋值，或类型实参里含它）才算交出原样整份；
 ///   派生成别的类型（`ReaderSettings`、`List<RemoteVideoInfo>`）不算。
 /// - 声明类型是 `void` / `Future<void>` / `FutureOr<void>` / `Stream<void>` 的成员不交出值。
+/// - **函数字面量与局部函数各自也是交出面**：它的调用方是拿到它的一方（实参、字段、返回
+///   值），与外层成员的声明类型无关——`void` 成员、构造函数（含初始化列表）体内的闭包照样
+///   按闭包自己的返回类型判；键的来源走外层声明体的同一张来源表。
 ///
 /// **边界**（超出静态分析，按行为守）：原语的 tear-off 经实参存进别的对象再经那个对象调用
 /// （闭包字面量会按上面判不受限，tear-off 只按声明类型判交出）、最底层原语直接查表时按
@@ -426,26 +429,41 @@ class _Declarations extends RecursiveAstVisitor<void> {
     }
   }
 
+  /// 构造函数不把值交还调用方（读到的值拷进字段是规则文档写明的边界），只查它体内
+  /// （含初始化列表、形参默认值）的函数字面量。
   @override
-  void visitConstructorDeclaration(ConstructorDeclaration node) {}
+  void visitConstructorDeclaration(ConstructorDeclaration node) {
+    final ConstructorElement? element = node.declaredFragment?.element;
+    if (element != null) _check(element, null, node, element.displayName);
+  }
 
-  void _check(Element member, DartType type, AstNode body, String name) {
-    if (_isVoidLike(type) ||
-        isRawPrefAccess(member) ||
-        opsGateSurfaceKind(member) != null) {
-      return;
-    }
+  /// 未标注成员 [member]（声明类型 [type]；null = 不交还值，如构造函数）体内交出的不受限
+  /// 读。除了成员自己按声明类型交还的值，体内每个函数字面量 / 局部函数也各是一个交出面：
+  /// 它的调用方是拿到它的那一方（实参、字段、返回值），与外层成员声明成什么类型（含
+  /// `void`、构造函数）无关，按它自己的返回类型判交出，键的来源仍走外层声明体的同一张
+  /// 来源表（[_Sources]；直接调用、只在本体内调用的按实参追，交给别处的形参来源不明）。
+  /// 带标记成员的体内（含函数字面量）由 [_conform] 一并推导，门状态读取面不归本规则管。
+  void _check(Element member, DartType? type, AstNode body, String name) {
+    if (isRawPrefAccess(member) || opsGateSurfaceKind(member) != null) return;
     final LibraryElement? library = member.library;
     if (library == null) return;
-    final _Reads reads = _Reads(
-      stateKeys,
-      values,
-      _collectSources(body),
-      type,
-      library.typeSystem,
-    );
-    body.accept(reads);
-    for (final AstNode read in reads.unbounded) {
+    final _Sources sources = _collectSources(body);
+    final List<AstNode> unbounded = <AstNode>[
+      if (type != null && !_isVoidLike(type))
+        ..._unboundedReads(body, sources, type, library.typeSystem),
+    ];
+    final _FunctionLiterals literals = _FunctionLiterals();
+    body.accept(literals);
+    for (final FunctionExpression f in literals.found) {
+      final DartType? fn = f.staticType;
+      if (fn is! FunctionType || _isVoidLike(fn.returnType)) continue;
+      unbounded.addAll(
+        _unboundedReads(f.body, sources, fn.returnType, library.typeSystem),
+      );
+    }
+    final Set<AstNode> reported = <AstNode>{};
+    for (final AstNode read in unbounded) {
+      if (!reported.add(read)) continue;
       sites.add(
         RuleSite(
           read,
@@ -455,6 +473,28 @@ class _Declarations extends RecursiveAstVisitor<void> {
         ),
       );
     }
+  }
+
+  List<AstNode> _unboundedReads(
+    AstNode body,
+    _Sources sources,
+    DartType type,
+    TypeSystem types,
+  ) {
+    final _Reads reads = _Reads(stateKeys, values, sources, type, types);
+    body.accept(reads);
+    return reads.unbounded;
+  }
+}
+
+/// 声明体里的全部函数字面量（闭包）与局部函数（它们的 [FunctionExpression]）。
+class _FunctionLiterals extends RecursiveAstVisitor<void> {
+  final List<FunctionExpression> found = <FunctionExpression>[];
+
+  @override
+  void visitFunctionExpression(FunctionExpression node) {
+    found.add(node);
+    super.visitFunctionExpression(node);
   }
 }
 
