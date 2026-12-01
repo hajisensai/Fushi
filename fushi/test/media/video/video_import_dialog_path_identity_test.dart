@@ -14,6 +14,8 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/import/import_flow_mixin.dart'
+    show ImportFlowMixin;
 import 'package:fushi/src/media/import/real_path_directory_picker.dart'
     show PickedFilePath;
 import 'package:fushi/src/media/video/video_import_dialog.dart';
@@ -120,7 +122,9 @@ void main() {
   Finder confirmButton() =>
       find.widgetWithText(FilledButton, t.video_import_confirm);
 
-  /// 点确认，在真实时钟里推到对话框关掉自己的路由、或这次导入结束（确认键重新可点）为止。
+  /// 点确认，在真实时钟里跑到对话框关掉自己的路由、或这次导入结束（`importing` 复位）为止。
+  /// 导入链路有真实文件 / 数据库 IO，点击与等待都放在真实时钟里（关窗是 `closeOwnRoute`
+  /// 同步 pop，观察者的 didPop 当场收到）。
   Future<void> confirm(WidgetTester tester, _OpenDialog dialog) async {
     expect(
       tester
@@ -128,25 +132,18 @@ void main() {
           .onPressed,
       isNotNull,
     );
-    await tester.tap(confirmButton());
-    await tester.pump();
-    final Stopwatch waited = Stopwatch()..start();
-    while (waited.elapsed < const Duration(seconds: 20)) {
-      // 导入链路有真实文件 / 数据库 IO：放真实时钟走一小段再推一帧看状态。
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (dialog.popped.routes.contains(dialog.route)) break;
-      final Finder button = confirmButton();
-      if (button.evaluate().isNotEmpty &&
-          tester
-                  .widget<FilledButton>(glassUnwrap<FilledButton>(button))
-                  .onPressed !=
-              null) {
-        break;
+    final ImportFlowMixin<VideoImportDialog> flow =
+        tester.state<State<VideoImportDialog>>(find.byType(VideoImportDialog))
+            as ImportFlowMixin<VideoImportDialog>;
+    await tester.runAsync(() async {
+      await tester.tap(confirmButton());
+      final Stopwatch waited = Stopwatch()..start();
+      while (!dialog.popped.routes.contains(dialog.route) &&
+          flow.importing &&
+          waited.elapsed < const Duration(seconds: 20)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
       }
-    }
+    });
     await tester.pumpAndSettle();
   }
 
