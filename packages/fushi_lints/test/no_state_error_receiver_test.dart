@@ -48,6 +48,98 @@ bool b(Object e) => e is! StateError;
           t.lintAt(src, 'StateError', occurrence: 1),
         ]);
       },
+      'prefixImport_reported': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+import 'dart:core' as core;
+
+core.bool f(core.Object e) => e is core.StateError;
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'core.StateError'),
+        ]);
+      },
+      'typedefAlias_reported': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+typedef Se = StateError;
+
+void f(void Function() body) {
+  try {
+    body();
+  } on Se {
+    return;
+  }
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'Se', occurrence: 1),
+        ]);
+      },
+      'objectPattern_switch_reported': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+String f(Object e) => switch (e) {
+  StateError() => 'state',
+  _ => 'other',
+};
+
+String g(Object e) {
+  switch (e) {
+    case StateError(:final message):
+      return message;
+  }
+  return '';
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'StateError'),
+          t.lintAt(src, 'StateError', occurrence: 1),
+        ]);
+      },
+      'declaredVariablePattern_ifCase_reported':
+          (NoStateErrorReceiverTest t) async {
+            const String src = '''
+String f(Object e) {
+  if (e case StateError s) return s.message;
+  if (e case final StateError s2) return s2.message;
+  return '';
+}
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'StateError'),
+              t.lintAt(src, 'StateError', occurrence: 1),
+            ]);
+          },
+      'wildcardPattern_reported': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+bool f(Object e) {
+  if (e case StateError _) return true;
+  return false;
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'StateError'),
+        ]);
+      },
+      'typeLiteral_runtimeType_reported': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+bool f(Object e) => e.runtimeType == StateError;
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'StateError'),
+        ]);
+      },
+      'typeArgument_whereType_and_tearOff_reported':
+          (NoStateErrorReceiverTest t) async {
+            const String src = '''
+int f(List<Object> es) => es.whereType<StateError>().length;
+
+Iterable<StateError> Function() g(List<Object> es) => es.whereType<StateError>;
+''';
+            // 返回类型标注 `Iterable<StateError>` 不算（不按类型挑失败）。
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'StateError'),
+              t.lintAt(src, 'StateError', occurrence: 2),
+            ]);
+          },
       'typedException_subclass_and_throw_clean':
           (NoStateErrorReceiverTest t) async {
             // 接具体异常、接 StateError 的具名子类（带名字的契约）、抛 StateError、同名的别的类都不算。

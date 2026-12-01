@@ -13,7 +13,9 @@ abstract final class StateErrorReceivers {
   /// `on StateError` catch 子句。
   static const String onKind = 'on StateError';
 
-  /// `x is StateError` / `x is! StateError`（`catchError(test:)`、`on Object` 体里分流等）。
+  /// 按类型判别 StateError：`x is StateError` / `is!`（`catchError(test:)`、`on Object` 体里分流等），
+  /// 以及等价的 Dart 3 模式（`StateError()` / `StateError e` / `StateError _`）、类型字面量
+  /// （`runtimeType == StateError`）、过滤类型实参（`whereType<StateError>()`）。
   static const String isKind = 'is StateError';
 
   static const List<Allowance> exemptions = <Allowance>[
@@ -133,18 +135,6 @@ abstract final class StateErrorReceivers {
       'deleteVideoBooksAndReclaimAssets：刮削资料清理在跑',
     ),
     Allowance(
-      'packages/fushi_engine/lib/srs/ankiconnect/srs_ankiconnect_handler.dart',
-      StateErrorReceivers.onKind,
-      1,
-      '宿主 store 闭包「没有复习库」（srs_app_runtime / server_ankiconnect 明写 StateError）',
-    ),
-    Allowance(
-      'packages/fushi_engine/lib/srs/srs_ctl_routes.dart',
-      StateErrorReceivers.onKind,
-      1,
-      'mergeNotes：srs_db_store _mergeNotesCommand 把内核「笔记不在 / 类型不同」换成的 StateError；关库另由路由表统一映射',
-    ),
-    Allowance(
       'packages/fushi_engine/lib/srs/srs_profile_link.dart',
       StateErrorReceivers.onKind,
       1,
@@ -210,16 +200,27 @@ abstract final class StateErrorReceivers {
   static const RuleLedger ledger = RuleLedger(
     name: ruleName,
     // 挂了本插件的全部包的 lib/（测试不管：测试断言抛出类型用 isA<StateError>() 是对的）。
+    // 抛类型化异常的包（fushi_srs 等）也挂上，接收方写在哪个包都管得到。Flutter 插件包（fushi_platform、
+    // flutter_inappwebview_* 等）没挂：它们的 lib 现在没有 StateError 接收方，挂载要另过插件包的解析，以后
+    // 有了再挂。
     scope: <String>[
       'fushi/lib/',
       'packages/fushi_anki/lib/',
       'packages/fushi_audio/lib/',
+      'packages/fushi_cli/lib/',
+      'packages/fushi_compute/lib/',
       'packages/fushi_core/lib/',
+      'packages/fushi_corpus/lib/',
       'packages/fushi_dictionary/lib/',
       'packages/fushi_engine/lib/',
+      'packages/fushi_ffi_view/lib/',
       'packages/fushi_music/lib/',
+      'packages/fushi_p2p/lib/',
       'packages/fushi_rwkv/lib/',
       'packages/fushi_server/lib/',
+      'packages/fushi_srs/lib/',
+      'packages/fushi_torrent/lib/',
+      'packages/fushi_web_core/lib/',
     ],
     kinds: <String>{onKind, isKind},
     allowances: exemptions,
