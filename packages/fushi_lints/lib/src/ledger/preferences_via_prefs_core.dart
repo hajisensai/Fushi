@@ -190,7 +190,7 @@ abstract final class PreferencesViaPrefsCore {
           '词典传输在库关着时不取连接）',
     ),
     Allowance(
-      'fushi/lib/src/ops/ctl_data_routes.dart',
+      'fushi/lib/src/ops/ctl_download_job_routes.dart',
       readyCheck,
       1,
       '控制通道的下载中心：库关着时没有直链队列可看',
