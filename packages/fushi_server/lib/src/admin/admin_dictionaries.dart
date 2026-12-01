@@ -44,6 +44,8 @@ import 'package:fushi_server/src/admin/upload_store.dart';
 import 'package:fushi_server/src/commands/dict_commands.dart';
 import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_engine/storage/storage_tree_walk.dart'
+    show measureTreeBytes;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 
@@ -154,7 +156,7 @@ class AdminDictionaries {
       'displayName': r.displayName,
       'languageOverride': _blankToNull(r.languageOverride),
       'packageLanguage': _packageLanguageOf(r.metadataJson),
-      'sizeBytes': present ? await _directorySize(dir) : 0,
+      'sizeBytes': present ? await measureTreeBytes(dir.path) : 0,
     };
   }
 
@@ -413,17 +415,6 @@ Value<String?>? _clearableString(Map<String, dynamic> body, String key) {
     );
   }
   return Value<String?>(_blankToNull(raw as String?));
-}
-
-Future<int> _directorySize(Directory dir) async {
-  int total = 0;
-  await for (final FileSystemEntity e in dir.list(
-    recursive: true,
-    followLinks: false,
-  )) {
-    if (e is File) total += await e.length();
-  }
-  return total;
 }
 
 CtlReply _json(Object body, {int status = 200}) => CtlReply(status, body);

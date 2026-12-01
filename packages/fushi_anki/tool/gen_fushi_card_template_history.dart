@@ -2,7 +2,7 @@
 // lib/src/fushi_card_template_history.dart：内置 Fushi 卡片模板每一版的样式哈希与正背面
 // 切分规格。
 //
-// 用法（在 packages/fushi_anki/ 下）：dart run tool/gen_fushi_card_template_history.dart
+// 用法（在 packages/fushi_anki/ 下）：dart tool/gen_fushi_card_template_history.dart
 //
 // 登记表**只追加不改删**：已有条目原样保留（顺序、内容都不动），只把还没登记的版本按
 // 时间顺序追加到末尾。改了模板数据（tool/gen_fushi_card_template.dart 重新生成后）要再跑

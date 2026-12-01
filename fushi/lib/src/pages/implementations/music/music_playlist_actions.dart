@@ -12,7 +12,10 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
@@ -294,8 +297,8 @@ Future<void> musicExportPlaylistM3u8({
         severity: ToastSeverity.success,
       );
     } else {
-      final Directory dir = await Directory(
-        p.join(Directory.systemTemp.path, 'fushi_playlist_export'),
+      final Directory dir = await appScratchDirectory(
+        AppStorageArea.playlistExportTemp,
       ).create(recursive: true);
       final String out = p.join(dir.path, fileName);
       await File(out).writeAsString(

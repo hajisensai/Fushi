@@ -1,0 +1,536 @@
+// The wire format between the scheduler's clients (sched_client.dart) and
+// its daemon (sched_daemon.dart): JSON objects, one per line, over a
+// loopback TCP connection whose port and token are in
+// <state>/sched/endpoint.json (sched_launch.dart).
+//
+// Every message is an object with a type field `t`. The first line a client
+// sends is `hello`; the daemon answers `welcome` (the connection is a
+// session from then on) or `refuse` and closes. `hello` with purpose
+// `retire` and a higher generation than the daemon's asks it to retire
+// instead (that form never changes, so a newer client can always retire an
+// older daemon whatever else changed).
+//
+// Compatibility: [kSchedProtocol] names the wire format, [kSchedGeneration]
+// the behaviour. A daemon serves clients of its own protocol whose
+// generation is not newer than its own; a client that finds an older
+// generation retires that daemon and starts its own. Any change to the
+// message set or to a message's fields MUST bump [kSchedGeneration] (and
+// [kSchedProtocol] when an older peer could no longer parse it):
+// test/tools/sched_protocol_test.dart pins a snapshot of [kSchedMessageFields]
+// per (protocol, generation) and fails when the fields change under the
+// same numbers.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import '../test_flow/dist_plan.dart' show DistPlatform;
+import '../test_flow/heavy_budget.dart' show HeavyKind;
+import 'sched_model.dart';
+import 'sched_work.dart';
+
+/// The wire format version.
+const int kSchedProtocol = 1;
+
+/// The behaviour version: bump it for any change of what the daemon does
+/// (a peer of the previous one would get it wrong, or the running daemon
+/// should be replaced). sched_launch.dart schedBehaviourHash +
+/// sched_generation.json make a behaviour change without a bump fail
+/// test/tools/sched_protocol_test.dart.
+///
+/// 2: prefetch only to nodes the policy may give the job, remote slot locks
+/// recorded by the node (released when idle / at exit even when only a
+/// prefetch took them).
+///
+/// 3: runs outside every checkout for real: worker_slot.sh bundled next to
+/// the kernel and loaded at start (--resources), relative paths refused
+/// (wire fields, workers config, state dir).
+///
+/// 4: one judgment of a unit's way out (sched_policy.dart schedUnitOutlet)
+/// asked for every pending unit every round: never placeable -> handed back
+/// at once, stalled (unhealthy / cannot prepare / every slot busy elsewhere)
+/// -> handed back after kSchedStalledFor; a second unreachable / prepare
+/// failure of a unit on a node avoids that node.
+///
+/// 5: a connection whose write fails (peer reset) ends like a read error
+/// instead of raising an uncaught error.
+///
+/// 6: host executables (node, ffmpeg, python, headless Chrome) are node
+/// capabilities only by probe (sched_exes.dart: this machine at start,
+/// worker_slot.sh `exes` remotely), never by the workers config; tasks.jsonl
+/// journals `outcome` (sched_stats.dart SchedTaskOutcome: busy apart from
+/// infra), `nodeSlots`, and `queuedUs` from when the batch's units last
+/// entered the queue.
+///
+/// 7: `unplaceable.noNode` only when the config has no node for the unit at
+/// all (schedNoConfiguredNode); speculation and hold-back see a straggler
+/// far past its estimate as needing that long again (schedExpectedEndUs)
+/// and node speed is corrected by the batches running there
+/// (schedLiveSpeed); worktree-exclusive runs compare checkouts as
+/// SchedWorktree (one spelling: heavyWorktreeKey); this machine's capacity
+/// comes from one node view, foreign light lanes included, and a local slot
+/// is taken against what older tools hold at that moment; remote nodes are
+/// closed (every lock, held or being taken, let go) on reload and exit, and
+/// a kill that comes before a batch's process starts is kept.
+///
+/// 8: the process a local grant goes to holds its grant file
+/// (`granted.hold` / `runLocal.hold`, SchedGrantHold): a daemon that dies
+/// leaves its running grants visible to the next one as held, which counts
+/// them against slots and budget until their holders let go; grant files
+/// are scanned with the transition layer off too.
+///
+/// 9: a remote slot that answered busy is a node fact
+/// (SchedNode.busySlots, taken with no expected end), no longer a running
+/// task ending when the backoff does: hold-back, the earliest finish,
+/// speculation and the ETA wait only for this scheduler's own tasks; the
+/// busy backoff doubles for each busy answer in a row (up to 8x).
+///
+/// 10: only analyze / compile-check jobs get speculative copies
+/// (schedKindSpeculates), and a copy that came to no verdict (`localDone`
+/// `infra`) never stops the other; the memory-reservation clock starts at
+/// the first memory block and runs until a batch starts
+/// (schedBlockedSince); each daemon holds `grant-<tag>.alive` for its life,
+/// and an untaken grant of a live issuer counts as held (the issuer drops
+/// it when its task ends) -- no longer covered only by the transition
+/// layer; the prepare key comes from the snapshot's own worker_prepare.sh.
+///
+/// 11: a remote batch announced with `remoteStarted` that ends without a
+/// verdict (infrastructure failure, busy at run time, killed) is announced
+/// as `remoteLost`, so a client never waits for a batch that is over (a
+/// single job whose remote copy failed waited for it forever); a daemon
+/// takes its `.alive` lock under admission.lock, where the scan that
+/// deletes unheld `.alive` files runs.
+const int kSchedGeneration = 11;
+
+/// Every message type and the fields it may carry (besides `t`). Encoders
+/// go through [schedMessage], which rejects a field not listed here, so this
+/// table is the whole wire surface.
+const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
+  // client -> daemon
+  'hello': <String>[
+    'proto',
+    'generation',
+    'token',
+    'pid',
+    'purpose',
+    'distConfig',
+  ],
+  'lease': <String>[
+    'id',
+    'kind',
+    'label',
+    'cwd',
+    'worktreeRoot',
+    'bookMb',
+    'capMb',
+    'light',
+    'worktreeExclusive',
+    'runKey',
+    'waitMaxMs',
+    'via',
+  ],
+  'release': <String>['id', 'exitCode', 'peakMb', 'ranMs'],
+  'submit': <String>[
+    'id',
+    'kind',
+    'label',
+    'cwd',
+    'worktreeRoot',
+    'units',
+    'work',
+    'localBookMb',
+    'localCapMb',
+    'localAllowed',
+    'snapshot',
+    'flutterVersion',
+    'prepareKey',
+    'nodes',
+    'light',
+    'worktreeExclusive',
+    'runKey',
+    'waitMaxMs',
+    'maxRunMs',
+  ],
+  'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
+  'more': <String>['id', 'seq', 'units', 'avoid'],
+  'cancel': <String>['id'],
+  'status': <String>['id'],
+  'retire': <String>['generation'],
+  // daemon -> client
+  'welcome': <String>['proto', 'generation', 'pid', 'session', 'hash'],
+  'refuse': <String>['why', 'proto', 'generation'],
+  'queued': <String>['id', 'ahead', 'etaMs', 'why'],
+  'granted': <String>['id', 'slot', 'waitedMs', 'env', 'hold'],
+  'hopeless': <String>['id', 'etaMs', 'waitedMs'],
+  'superseded': <String>['id'],
+  'failed': <String>['id', 'why', 'retiring'],
+  'runLocal': <String>['id', 'task', 'units', 'slot', 'env', 'hold'],
+  'cancelLocal': <String>['id', 'task'],
+  'remoteStarted': <String>['id', 'task', 'node', 'slot', 'units'],
+  'remoteLine': <String>['id', 'task', 'line'],
+  'note': <String>['id', 'text'],
+  'remoteDone': <String>['id', 'task', 'node', 'exitCode', 'ranMs'],
+  'remoteLost': <String>['id', 'task', 'node', 'why'],
+  'unplaceable': <String>['id', 'units', 'why', 'noNode'],
+  'jobDone': <String>['id', 'seq'],
+  'jobEnded': <String>['id', 'reason', 'etaMs', 'waitedMs', 'limitMs', 'why'],
+  'statusReply': <String>['id', 'lines'],
+  'retiring': <String>['pid'],
+};
+
+/// `jobEnded.reason` values.
+const String kSchedEndHopeless = 'hopeless';
+const String kSchedEndSuperseded = 'superseded';
+const String kSchedEndTimedOut = 'timedOut';
+const String kSchedEndCancelled = 'cancelled';
+const String kSchedEndFailed = 'failed';
+
+/// Builds message [type] with [fields] (null values are dropped). Throws
+/// [ArgumentError] for an unknown type or a field the table does not list.
+Map<String, Object?> schedMessage(String type, Map<String, Object?> fields) {
+  final List<String>? allowed = kSchedMessageFields[type];
+  if (allowed == null) throw ArgumentError('unknown message type $type');
+  final Map<String, Object?> out = <String, Object?>{'t': type};
+  for (final MapEntry<String, Object?> e in fields.entries) {
+    if (!allowed.contains(e.key)) {
+      throw ArgumentError('message $type has no field ${e.key}');
+    }
+    if (e.value != null) out[e.key] = e.value;
+  }
+  return out;
+}
+
+/// Encodes [unit] for the wire.
+Map<String, Object?> schedUnitToJson(SchedUnit unit) => <String, Object?>{
+  'id': unit.id,
+  'path': unit.path,
+  'weightMs': unit.weightMs,
+  if (unit.platforms != null)
+    'platforms': <String>[for (final DistPlatform p in unit.platforms!) p.name],
+  if (unit.capabilities.isNotEmpty)
+    'capabilities': unit.capabilities.toList()..sort(),
+};
+
+/// Decodes a unit encoded by [schedUnitToJson].
+SchedUnit schedUnitFromJson(Map<String, Object?> j) => SchedUnit(
+  id: j['id']! as int,
+  path: j['path']! as String,
+  weightMs: j['weightMs']! as int,
+  platforms: j['platforms'] == null
+      ? null
+      : <DistPlatform>{
+          for (final Object? p in j['platforms']! as List<Object?>)
+            DistPlatform.values.byName(p! as String),
+        },
+  capabilities: j['capabilities'] == null
+      ? const <String>{}
+      : (j['capabilities']! as List<Object?>).cast<String>().toSet(),
+);
+
+/// The `lease` message fields of a local lease request (sched_client.dart
+/// SchedLeaseRequest) under client id [id].
+Map<String, Object?> schedLeaseMessage({
+  required String id,
+  required HeavyKind kind,
+  required String label,
+  required String cwd,
+  required String? worktreeRoot,
+  required int bookMb,
+  required int capMb,
+  required bool light,
+  required bool worktreeExclusive,
+  required String? runKey,
+  required Duration? waitMax,
+  required String? via,
+}) => schedMessage('lease', <String, Object?>{
+  'id': id,
+  'kind': kind.name,
+  'label': label,
+  'cwd': cwd,
+  'worktreeRoot': worktreeRoot,
+  'bookMb': bookMb,
+  'capMb': capMb,
+  'light': light,
+  'worktreeExclusive': worktreeExclusive,
+  'runKey': runKey,
+  'waitMaxMs': waitMax?.inMilliseconds,
+  'via': via,
+});
+
+/// A decoded `lease` message.
+class SchedLeaseWire {
+  const SchedLeaseWire({
+    required this.id,
+    required this.kind,
+    required this.label,
+    required this.cwd,
+    required this.worktreeRoot,
+    required this.bookMb,
+    required this.capMb,
+    required this.light,
+    required this.worktreeExclusive,
+    required this.runKey,
+    required this.waitMax,
+    required this.via,
+  });
+
+  final String id;
+  final HeavyKind kind;
+  final String label;
+  final String cwd;
+  final String? worktreeRoot;
+  final int bookMb;
+  final int capMb;
+  final bool light;
+  final bool worktreeExclusive;
+  final String? runKey;
+  final Duration? waitMax;
+  final String? via;
+
+  /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree):
+  /// what the daemon compares, never the string as the client spelled it.
+  SchedWorktree? get worktree =>
+      worktreeRoot == null ? null : SchedWorktree.of(worktreeRoot!);
+
+  static SchedLeaseWire fromJson(Map<String, Object?> j) => SchedLeaseWire(
+    id: j['id']! as String,
+    kind: HeavyKind.values.byName(j['kind']! as String),
+    label: j['label']! as String,
+    cwd: schedWirePath('cwd', j['cwd']! as String)!,
+    worktreeRoot: schedWirePath('worktreeRoot', j['worktreeRoot'] as String?),
+    bookMb: j['bookMb']! as int,
+    capMb: j['capMb']! as int,
+    light: j['light'] == true,
+    worktreeExclusive: j['worktreeExclusive'] == true,
+    runKey: j['runKey'] as String?,
+    waitMax: _ms(j['waitMaxMs']),
+    via: j['via'] as String?,
+  );
+}
+
+/// A decoded `submit` message: a job request (sched_client.dart
+/// SchedJobRequest) under client id [id].
+class SchedSubmitWire {
+  const SchedSubmitWire({
+    required this.id,
+    required this.kind,
+    required this.label,
+    required this.cwd,
+    required this.worktreeRoot,
+    required this.units,
+    required this.work,
+    required this.localBookMb,
+    required this.localCapMb,
+    required this.localAllowed,
+    required this.snapshot,
+    required this.flutterVersion,
+    required this.prepareKey,
+    required this.nodes,
+    required this.light,
+    required this.worktreeExclusive,
+    required this.runKey,
+    required this.waitMax,
+    required this.maxRun,
+  });
+
+  final String id;
+  final SchedJobKind kind;
+  final String label;
+  final String cwd;
+  final String? worktreeRoot;
+  final List<SchedUnit> units;
+  final SchedWork work;
+  final int localBookMb;
+  final int localCapMb;
+  final bool localAllowed;
+  final SchedSnapshot? snapshot;
+  final String? flutterVersion;
+  final String? prepareKey;
+  final Set<String>? nodes;
+  final bool light;
+  final bool worktreeExclusive;
+  final String? runKey;
+  final Duration? waitMax;
+  final Duration? maxRun;
+
+  /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree).
+  SchedWorktree? get worktree =>
+      worktreeRoot == null ? null : SchedWorktree.of(worktreeRoot!);
+
+  Map<String, Object?> toJson() => schedMessage('submit', <String, Object?>{
+    'id': id,
+    'kind': kind.name,
+    'label': label,
+    'cwd': cwd,
+    'worktreeRoot': worktreeRoot,
+    'units': <Map<String, Object?>>[
+      for (final SchedUnit u in units) schedUnitToJson(u),
+    ],
+    'work': work.toJson(),
+    'localBookMb': localBookMb,
+    'localCapMb': localCapMb,
+    'localAllowed': localAllowed,
+    'snapshot': snapshot?.toJson(),
+    'flutterVersion': flutterVersion,
+    'prepareKey': prepareKey,
+    'nodes': nodes == null ? null : (nodes!.toList()..sort()),
+    'light': light,
+    'worktreeExclusive': worktreeExclusive,
+    'runKey': runKey,
+    'waitMaxMs': waitMax?.inMilliseconds,
+    'maxRunMs': maxRun?.inMilliseconds,
+  });
+
+  static SchedSubmitWire fromJson(Map<String, Object?> j) => SchedSubmitWire(
+    id: j['id']! as String,
+    kind: SchedJobKind.values.byName(j['kind']! as String),
+    label: j['label']! as String,
+    cwd: schedWirePath('cwd', j['cwd']! as String)!,
+    worktreeRoot: schedWirePath('worktreeRoot', j['worktreeRoot'] as String?),
+    units: <SchedUnit>[
+      for (final Object? u in j['units']! as List<Object?>)
+        schedUnitFromJson(
+          (u! as Map<Object?, Object?>).cast<String, Object?>(),
+        ),
+    ],
+    work: SchedWork.fromJson(
+      (j['work']! as Map<Object?, Object?>).cast<String, Object?>(),
+    ),
+    localBookMb: j['localBookMb']! as int,
+    localCapMb: j['localCapMb']! as int,
+    localAllowed: j['localAllowed'] != false,
+    snapshot: j['snapshot'] == null
+        ? null
+        : _absoluteSnapshot(
+            SchedSnapshot.fromJson(
+              (j['snapshot']! as Map<Object?, Object?>).cast<String, Object?>(),
+            ),
+          ),
+    flutterVersion: j['flutterVersion'] as String?,
+    prepareKey: j['prepareKey'] as String?,
+    nodes: j['nodes'] == null
+        ? null
+        : (j['nodes']! as List<Object?>).cast<String>().toSet(),
+    light: j['light'] == true,
+    worktreeExclusive: j['worktreeExclusive'] == true,
+    runKey: j['runKey'] as String?,
+    waitMax: _ms(j['waitMaxMs']),
+    maxRun: _ms(j['maxRunMs']),
+  );
+}
+
+/// An optional millisecond field as a duration.
+Duration? schedMs(Object? v) => _ms(v);
+
+Duration? _ms(Object? v) => v is int ? Duration(milliseconds: v) : null;
+
+/// [value] of path field [field] as the daemon takes it: absolute only. The
+/// daemon runs with <state>/sched as its working directory, so a relative
+/// path would silently name something under it; the request fails instead
+/// (FormatException). Null stays null.
+String? schedWirePath(String field, String? value) {
+  if (value == null) return null;
+  if (!File(value).isAbsolute) {
+    throw FormatException('$field is not absolute: $value');
+  }
+  return value;
+}
+
+SchedSnapshot _absoluteSnapshot(SchedSnapshot s) {
+  schedWirePath('snapshot.repoRoot', s.repoRoot);
+  return s;
+}
+
+/// String map (`env`) from a decoded message.
+Map<String, String> schedStringMap(Object? v) => v is Map
+    ? <String, String>{
+        for (final MapEntry<Object?, Object?> e in v.entries)
+          '${e.key}': '${e.value}',
+      }
+    : const <String, String>{};
+
+/// Int list (`units`) from a decoded message.
+List<int> schedIntList(Object? v) =>
+    v is List ? <int>[for (final Object? e in v) e! as int] : const <int>[];
+
+/// One end of a connection: decoded messages in, encoded messages out.
+class SchedWire {
+  SchedWire(this.socket) {
+    socket.setOption(SocketOption.tcpNoDelay, true);
+    _sub = utf8.decoder
+        .bind(socket)
+        .transform(const LineSplitter())
+        .listen(
+          _line,
+          onError: (Object e) => _close(e),
+          onDone: () => _close(null),
+          cancelOnError: true,
+        );
+    // A write that fails (the peer reset the connection: errno 54 on macOS
+    // when a client process ends with a reply in flight) completes the
+    // socket's sink with the error. It ends this connection like a read
+    // error; left unheard it is an uncaught error of the whole process.
+    socket.done.then<void>((_) {}, onError: (Object e) => _close(e));
+  }
+
+  final Socket socket;
+  late final StreamSubscription<String> _sub;
+  final StreamController<Map<String, Object?>> _in =
+      StreamController<Map<String, Object?>>();
+  final Completer<Object?> _closed = Completer<Object?>();
+  bool _isClosed = false;
+
+  /// Every decoded message, in order. Ends when the connection does.
+  Stream<Map<String, Object?>> get messages => _in.stream;
+
+  /// Completes (with the error, or null) once the connection is gone.
+  Future<Object?> get closed => _closed.future;
+  bool get isClosed => _isClosed;
+
+  void _line(String line) {
+    if (line.trim().isEmpty) return;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(line);
+    } on FormatException catch (e) {
+      _close(e);
+      return;
+    }
+    if (decoded is! Map) {
+      _close(FormatException('not a message: $line'));
+      return;
+    }
+    _in.add(decoded.cast<String, Object?>());
+  }
+
+  /// Sends [message] (built with [schedMessage]); a no-op once closed.
+  void send(Map<String, Object?> message) {
+    if (_isClosed) return;
+    try {
+      socket.write('${jsonEncode(message)}\n');
+    } on Object catch (e) {
+      _close(e);
+    }
+  }
+
+  /// Flushes what was sent and closes the connection.
+  Future<void> close() async {
+    if (_isClosed) return;
+    try {
+      await socket.flush();
+    } on Object {
+      // Already broken: closing is all that is left.
+    }
+    socket.destroy();
+    _close(null);
+  }
+
+  void _close(Object? error) {
+    if (_isClosed) return;
+    _isClosed = true;
+    unawaited(_sub.cancel());
+    socket.destroy();
+    unawaited(_in.close());
+    _closed.complete(error);
+  }
+}

@@ -35,6 +35,85 @@ const String _ffmpeg =
     'mpeg';
 
 void main() {
+  group('host executables', () {
+    // Assembled: this file's code must not start a program by name itself.
+    const String node = "'no' 'de'";
+    const String launch =
+        'Process.'
+        'start';
+
+    Set<String> caps(String src) => scanSuiteRequirement(src).capabilities;
+
+    test('a program name in a file that starts processes', () {
+      expect(caps('void main() { $launch($node, []); }'), <String>{'node'});
+      // Picked into a variable first.
+      expect(
+        caps(
+          'final List<String> c = <String>[$node]; '
+          'void main() { for (final n in c) $launch(n, []); }',
+        ),
+        <String>{'node'},
+      );
+      expect(
+        caps("void main() { $launch(exe, x ? ['a'] : [$node]); }"),
+        <String>{'node'},
+      );
+    });
+
+    test('a helper library import or an indirect marker', () {
+      expect(
+        caps("import '../helpers/node_runtime.dart'; void main() {}"),
+        <String>{'node'},
+      );
+      expect(
+        caps("import '../helpers/unified_ffmpeg.dart'; void main() {}"),
+        <String>{'ffmpeg'},
+      );
+      expect(
+        caps("void main() { final e = env['CHROME_' 'EXECUTABLE']; }"),
+        <String>{'chrome'},
+      );
+      expect(
+        caps(
+          'void main() { probe(needs'
+          'Chrome: true); }',
+        ),
+        <String>{'chrome'},
+      );
+      expect(
+        caps(
+          'void main() { probe(needs'
+          'Chrome: false); }',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('not without a launch, not as a key, not in a comment or a longer '
+        'string', () {
+      for (final String src in <String>[
+        'void main() { print($node); }',
+        "void main() { $launch('git', []); final m = {$node: 1}; }",
+        "void main() { $launch('git', []); print(row[$node]); }",
+        "void main() { $launch('git', []); switch (x) { case $node: } }",
+        "void main() { $launch('git', []); } // $node",
+        "void main() { $launch('git', ['run node here']); }",
+      ]) {
+        expect(caps(src), isEmpty, reason: src);
+      }
+    });
+
+    test('programs started by a literal name, last path segment', () {
+      expect(
+        distProgramsStartedByName(
+          "void main() { $launch('git', []); Process.runSync("
+          r"'C:\x\ffmpeg.exe'"
+          ', []); Process.run(exe, []); }',
+        ),
+        <String>{'git', 'ffmpeg.exe'},
+      );
+    });
+  });
   group('scanSuiteRequirement', () {
     test('no gate: anywhere', () {
       final SuiteRequirement r = scanSuiteRequirement('void main() {}');
@@ -114,6 +193,88 @@ void main() {
       );
     });
 
+    // 2026-11-30: sched_dist_job_test writes a fixture file whose text
+    // holds a Linux test-on annotation, and the text scanner pinned the
+    // whole suite to Linux. Only code counts: string and comment text never.
+    test('gates and tags inside strings or comments do not count', () {
+      for (final String src in <String>[
+        "final String f = \"$_testOn('linux')\nlibrary;\";",
+        "final String f = '''\n$_testOn('linux')\n''';",
+        "final String f = r'$_testOn(\"linux\")';",
+        "// $_testOn('linux')\nvoid main() {}",
+        "/* $_testOn('linux') /* nested */ */ void main() {}",
+        "void main() { print('${_platform}isWindows'); }",
+        '/// ${_platform}isMacOS\nvoid main() {}',
+        "final String f = \"$_tags(['$_goldenTag'])\";",
+        "final String f = \"x($_tagsArg ['$_chrome'])\";",
+        "void main() {} // $_tagsArg '$_ffmpeg'",
+      ]) {
+        final SuiteRequirement r = scanSuiteRequirement(src);
+        expect(r.platforms, isEmpty, reason: src);
+        expect(r.capabilities, isEmpty, reason: src);
+      }
+    });
+
+    test('code inside an interpolation counts; a test-on that is not the '
+        'leading (library) annotation does not', () {
+      expect(
+        scanSuiteRequirement(
+          "void main() { print('on \${${_platform}isWindows}'); }",
+        ).platforms,
+        <DistPlatform>{DistPlatform.windows},
+      );
+      expect(
+        scanSuiteRequirement(
+          "$_testOn('vm')\nlibrary;\nvoid main() {}\n"
+          "class A { $_testOn('linux') void f() {} }",
+        ).platforms,
+        isEmpty,
+      );
+      expect(
+        scanSuiteRequirement(
+          "// header\n$_testOn('linux')\nlibrary;\nvoid main() {}",
+        ).platforms,
+        <DistPlatform>{DistPlatform.linux},
+      );
+      expect(
+        scanSuiteRequirement(
+          "test('x', () {}, $_tagsArg const <String>['$_chrome']);",
+        ).capabilities,
+        <String>{_chrome},
+      );
+    });
+
+    test("a test's own testOn gates like a platform check", () {
+      expect(
+        scanSuiteRequirement("test('x', () {}, testOn: 'windows');").platforms,
+        <DistPlatform>{DistPlatform.windows},
+      );
+      expect(
+        scanSuiteRequirement("test('x', () {}, testOn: '!windows');").platforms,
+        <DistPlatform>{DistPlatform.macos},
+      );
+      expect(
+        scanSuiteRequirement(
+          "test('x', () {}, testOn: 'windows || linux || mac-os');",
+        ).platforms,
+        isEmpty,
+      );
+      expect(
+        scanSuiteRequirement("// testOn: 'windows'\nvoid main() {}").platforms,
+        isEmpty,
+      );
+    });
+
+    test('the suite of the live-run regression is not pinned', () {
+      // Its own leading annotation is a VM one; its fixtures write other
+      // annotations into strings.
+      final SuiteRequirement r = scanSuiteRequirement(
+        File('test/tools/sched_dist_job_test.dart').readAsStringSync(),
+      );
+      expect(r.platforms, isEmpty);
+      expect(r.capabilities, isEmpty);
+    });
+
     test('a selector nobody can read, or no worker platform matches: '
         'left unpinned', () {
       expect(platformsAdmittedBy('windows &&'), DistPlatform.values.toSet());
@@ -159,39 +320,8 @@ void main() {
       expect(out.single.leftToCi, isFalse);
     });
 
-    test('an offload without this machine in it hands the command back when '
-        'a suite has nowhere else to run', () {
-      final List<DistNoWorker> noWorker = distNoWorker(
-        <DistUnit>[linux, mac, any],
-        anyEligible: (DistUnit u) => u.platform == null,
-        configPlatforms: <DistPlatform>{DistPlatform.windows},
-      );
-      // --no-local: the mac suite would never run; the one left to CI is
-      // nobody's here either way.
-      expect(
-        distOffloadHandsBack(
-          noWorker,
-          localInRun: false,
-        ).map((DistNoWorker n) => n.unit),
-        <DistUnit>[mac],
-      );
-      // With this machine as the run's peer the verdict reports them itself.
-      expect(distOffloadHandsBack(noWorker, localInRun: true), isEmpty);
-      expect(
-        distOffloadHandsBack(const <DistNoWorker>[], localInRun: false),
-        isEmpty,
-      );
-      // dist_test.dart asks before it plans anything.
-      final String distTest = File('tool/dist_test.dart').readAsStringSync();
-      expect(
-        distTest.indexOf('distOffloadHandsBack('),
-        inInclusiveRange(0, distTest.indexOf('DistSuiteQueue queue')),
-      );
-    });
-
     test('every selector-gated suite of the repo is only placed where its '
         'selector admits', () {
-      final RegExp selector = RegExp('$_testOn\\(\\s*[\'"]([^\'"]*)[\'"]');
       final Directory repo = Directory.current.parent;
       final List<File> suites = <File>[
         for (final Directory root in <Directory>[
@@ -210,12 +340,13 @@ void main() {
       int gated = 0;
       for (final File suite in suites) {
         final String source = suite.readAsStringSync();
-        final Iterable<RegExpMatch> selectors = selector.allMatches(source);
+        // The file's real selectors (its library annotations), not text.
+        final List<String> selectors = distSuiteTestOn(source);
         if (selectors.isEmpty) continue;
         gated++;
         final Set<DistPlatform> placed = scanSuiteRequirement(source).platforms;
-        for (final RegExpMatch m in selectors) {
-          final Set<DistPlatform> admitted = platformsAdmittedBy(m.group(1)!);
+        for (final String sel in selectors) {
+          final Set<DistPlatform> admitted = platformsAdmittedBy(sel);
           if (admitted.isEmpty) continue;
           expect(
             admitted.containsAll(placed.isEmpty ? DistPlatform.values : placed),
@@ -223,7 +354,7 @@ void main() {
             reason:
                 '${suite.path}: placed on '
                 '${placed.isEmpty ? 'any platform' : placed} but its '
-                'selector "${m.group(1)}" only admits $admitted',
+                'selector "$sel" only admits $admitted',
           );
         }
       }
@@ -781,62 +912,6 @@ void main() {
       ]) {
         expect(distBuildOf(c), isNull, reason: c.join(' '));
       }
-    });
-  });
-
-  group('distWantedWhilePreparing: who dist_test still waits for', () {
-    bool wanted({
-      bool claimLost = false,
-      bool batchesInFlight = false,
-      bool workLeftForIt = true,
-      bool localPeer = false,
-      bool othersAtIt = true,
-      bool anyResults = false,
-    }) => distWantedWhilePreparing(
-      claimLost: claimLost,
-      batchesInFlight: batchesInFlight,
-      workLeftForIt: workLeftForIt,
-      localPeer: localPeer,
-      othersAtIt: othersAtIt,
-      anyResults: anyResults,
-    );
-
-    test('any worker: wanted while something it may run is left', () {
-      expect(wanted(), isTrue);
-      expect(wanted(workLeftForIt: false), isFalse);
-      // A batch in flight may still requeue suites for it.
-      expect(wanted(workLeftForIt: false, batchesInFlight: true), isTrue);
-      // The caller's machine took the run: nobody is wanted any more.
-      expect(wanted(claimLost: true), isFalse);
-    });
-
-    test('a remote worker is waited for whatever the others do', () {
-      expect(wanted(othersAtIt: false), isTrue);
-    });
-
-    test('this machine waits for a heavy slot while another machine is at '
-        'it, and leaves the queue once none is', () {
-      // 2026-11-20: wight-win alone could run a Windows suite and hung in its
-      // push; this machine (Windows, idle) must take the suite meanwhile.
-      expect(wanted(localPeer: true, othersAtIt: true), isTrue);
-      // Every other machine busy / unreachable / done: heavy.dart queues
-      // here and keeps asking them, better than a dist_test that waits.
-      expect(wanted(localPeer: true, othersAtIt: false), isFalse);
-      expect(
-        wanted(localPeer: true, othersAtIt: true, workLeftForIt: false),
-        isFalse,
-      );
-      // Something already ran: the run will not decline, so leaving the
-      // queue would only lose this machine its place for what is left.
-      expect(
-        wanted(localPeer: true, othersAtIt: false, anyResults: true),
-        isTrue,
-      );
-    });
-
-    test('the --no-local flag is dist_test\'s own option', () {
-      expect(kDistNoLocalFlag, startsWith('--'));
-      expect(kDistNoLocalFlag, isNot(contains('=')));
     });
   });
 }

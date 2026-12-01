@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -41,7 +42,7 @@ Future<BlurayFfmpegInput> prepareBlurayFfmpegArgs(
         i,
   ];
   if (paths.isEmpty) return BlurayFfmpegInput(args, null);
-  final Directory temp = await Directory.systemTemp.createTemp('fushi-mpls-');
+  final Directory temp = await createScratchTemp('fushi-mpls-');
   try {
     final List<String> rewritten = <String>[];
     final Map<int, double> playlistInputs = <int, double>{};

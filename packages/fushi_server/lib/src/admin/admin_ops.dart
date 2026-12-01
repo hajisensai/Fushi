@@ -292,6 +292,7 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   // ── 只读 ───────────────────────────────────────────────────────────
   expose(ServerOps.taskGet);
   expose(ServerOps.status);
+  expose(ServerOps.storageUsage);
   expose(ServerOps.libraryList);
   expose(ServerOps.jobList);
   expose(ServerOps.downloadList);

@@ -3928,7 +3928,6 @@
     "test/tools/gal_workbench_track_manager_guard_test.dart": 100,
     "test/tools/gamepads_windows_delayload_guard_test.dart": 100,
     "test/tools/heavy_budget_test.dart": 100,
-    "test/tools/heavy_lease_test.dart": 6000,
     "test/tools/hook_overlay_hittest_alpha_floor_guard_test.dart": 100,
     "test/tools/i18n_sync_ops_test.dart": 2200,
     "test/tools/image_picker_usage_guard_test.dart": 700,

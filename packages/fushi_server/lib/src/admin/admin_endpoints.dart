@@ -162,6 +162,10 @@ abstract final class ServerOps {
   /// 读一个后台动作任务的状态（声明在 fushi_cli：app 的 CLI 也引用它）。
   static const OpSpec taskGet = ServerTaskOps.get;
 
+  /// 服务端数据目录按存储类目的占用（声明在 fushi_cli：与 app 的 `storage.usage` 同路径、
+  /// 同回包形状）。
+  static const OpSpec storageUsage = ServerStorageOps.usage;
+
   static const OpSpec status = OpSpec(
     id: 'server.status',
     method: 'GET',
