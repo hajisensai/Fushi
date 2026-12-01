@@ -2813,7 +2813,7 @@ class AppModel
         requested: requested,
         prefs: prefs,
       ),
-      // 与本机查词、弹窗投影同一份选择（仓库未就绪的判定只在 lookupSelection 里）。
+      // 与本机查词、弹窗投影同一份选择（[lookupSelection]）。
       filters: filters ?? lookupSelection,
     );
   }
@@ -4403,14 +4403,11 @@ class AppModel
   ///
   /// 打开的作品带着作品级配置时按那份配置的视图（与本机查词同一份过滤，反馈 r9SgiayKxa）。
   ///
-  /// 词典仓库未就绪（启动早期、或重建期间 [_dictionaryRepoReady] 置回 false）时还不知道
-  /// 有哪些词典、哪本关着：给 [DictionarySelection.nothingHidden]，渲染方照原样显示——
-  /// 「未就绪」只在这里判一次，调用方不各自分支。
+  /// 词典仓库没装载就抛（[dictRepo]，BUG-5637）：不拿「什么都不藏」冒充一份选择——那会把
+  /// 关掉的词典原样交给渲染方。
   DictionarySelection get lookupSelection =>
       WorkProfileScope.instance.lookupView?.lookupFilters ??
-      (_dictionaryRepoReady
-          ? dictRepo.lookupFilters
-          : DictionarySelection.nothingHidden);
+      dictRepo.lookupFilters;
 
   /// 弹窗呈现（折叠 / 展开）该看的词典列表：打开的作品带着作品级配置时是那份配置的视图，
   /// 否则是激活配置（与 [lookupSelection] 同一口径，反馈 r9SgiayKxa）。
