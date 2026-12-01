@@ -849,7 +849,8 @@ SettingsItem buildDefaultContentLanguageItem() {
             _setDefaultContentLanguage(settingsContext, tag ?? ''),
       );
     },
-    cliValue: contentLanguageCliValue(
+    cliValue: SettingsCliValue.coded(
+      codec: ctlContentLanguageCodec,
       read: (SettingsContext c) => c.appModel.prefsRepo.defaultContentLanguage,
       write: _setDefaultContentLanguage,
     ),

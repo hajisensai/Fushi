@@ -651,18 +651,40 @@ void main() {
       reason: '宿主又开始自己预选端口了 —— token 可能发给抢占该端口的陌生进程',
     );
 
-    // token 必须在拿到「子进程自报的端口」之后才可能发出。
+    // token 必须在拿到「子进程自报的端口」之后才可能发出。端口与 token 同属一代侧车
+    // 会话（`_SidecarSession`，端口是 final 字段、只经构造给出）：请求只能经会话发，
+    // 所以「会话只在一处构造、端口取子进程自报的值、构造在等到就绪行之后且在第一次
+    // 带 token 的请求之前」就是「token 只发给自报端口的子进程」。
+    final int sessionClass = runtime.indexOf('final class _SidecarSession {');
+    expect(sessionClass, greaterThan(-1), reason: '侧车会话类不见了');
+    final String sessionBody = runtime.substring(
+      sessionClass,
+      runtime.indexOf('\n}', sessionClass),
+    );
+    expect(
+      sessionBody,
+      contains('final int port;'),
+      reason: '会话端口不再是 final：构造之后还能被改写，下面的次序判据就守不住了',
+    );
+    final List<int> sessionBuilds = <int>[
+      for (final Match m in RegExp(
+        r'(?<!class )_SidecarSession\(\s*generation:',
+      ).allMatches(runtime))
+        m.start,
+    ];
+    expect(sessionBuilds, hasLength(1), reason: '侧车会话（端口 + token）只许在启动流程里构造一次');
     final int awaitPort = runtime.indexOf('await announced.future');
-    final int assignPort = runtime.indexOf('_port = readyPort;');
-    final int firstRequest = runtime.indexOf('await _readCapabilities()');
+    final int assignPort = runtime.indexOf('port: readyPort,');
+    final int firstRequest = runtime.indexOf('await _readCapabilities(ready)');
     expect(awaitPort, greaterThan(-1), reason: '等待就绪行的地方不见了');
-    expect(assignPort, greaterThan(-1), reason: '_port 的赋值点不见了');
+    expect(assignPort, greaterThan(-1), reason: '会话端口不再取子进程自报的 readyPort');
     expect(firstRequest, greaterThan(-1), reason: '就绪探测请求不见了');
-    expect(awaitPort, lessThan(assignPort));
+    expect(awaitPort, lessThan(sessionBuilds.single));
+    expect(sessionBuilds.single, lessThan(assignPort));
     expect(
       assignPort,
       lessThan(firstRequest),
-      reason: '_port 必须在第一次带 token 的请求之前、且只能由子进程自报的值赋出',
+      reason: '会话端口必须在第一次带 token 的请求之前、且只能由子进程自报的值给出',
     );
 
     // 就绪循环：先查子进程死没死，再发认证请求。
@@ -781,7 +803,8 @@ void main() {
     );
     expect(runtime, isNot(contains("'data':")));
     expect(runtime, contains("'apkSha256': apkSha256"));
-    expect(runtime, contains("_uri('/apk/\$apkSha256')"));
+    // 上传走当代侧车会话的地址（端口与 token 同属一代会话）。
+    expect(runtime, contains("session.uri('/apk/\$apkSha256')"));
     expect(runtime, contains("payload['apkByDigest'] != true"));
     final String controller = _read(
       '$_vendorRoot/overlay/server/src/main/kotlin/mextensionserver/'

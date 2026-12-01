@@ -12,6 +12,7 @@ import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import '../utils/fushi_debug_print.dart';
+import '../utils/owned_isolate.dart';
 import '../utils/media_title_clean.dart';
 import '../prefs/raw_pref_access.dart';
 import 'activity_event_types.dart';
@@ -384,7 +385,11 @@ Future<DatabaseConnection> _openFushiDatabase(
 }) async {
   final ReceivePort port = ReceivePort('fushi-db-open');
   try {
-    await Isolate.spawn<_FushiDbOpenRequest>(
+    // 开库 isolate 之后就是这条连接的 drift 服务端，与库同寿（不是按任务起、自己退出的），
+    // 所以绑到起它的 isolate 上：所有者退出（`dart test` 每个测试文件一个 isolate、跑完
+    // kill）时服务端随之退出，不留下整个 isolate 组（helper_isolate_lifetime_guard_test）。
+    // 正常收尾仍是 [FushiDatabase.close] 断开最后一个客户端 → `shutdownAfterLastDisconnect`。
+    await spawnOwnedIsolate<_FushiDbOpenRequest>(
       _fushiDbIsolateMain,
       _FushiDbOpenRequest(
         path: dbFile.absolute.path,

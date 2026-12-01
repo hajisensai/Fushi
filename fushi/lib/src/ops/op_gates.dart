@@ -24,8 +24,8 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 
@@ -39,11 +39,22 @@ const String kReadonlyDirectMessage = '数据已迁移到新版，旧版处于�
 /// 撤销往返时替换它。
 bool Function() gameOpsPlatformSupported = () => Platform.isWindows;
 
+/// [OpGates] 取判据的宿主（`AppModel` 实现）。本文件只经这个窄接口读模块开关与主库，
+/// 不 import `AppModel`：路由的门声明是控制通道的底层，反向连到 AppModel 会把它拖进
+/// AppModel 的大 import 环（`import_cycle_guard_test.dart`）。
+abstract interface class OpGatesHost {
+  /// 用户开关 ∧ 本平台有这个模块（[ModuleVisibility.isEnabled]）。
+  ModuleVisibility get moduleVisibility;
+
+  /// 主库（只读判据取它的 `writeGate`）。
+  FushiDatabase get database;
+}
+
 /// 一组路由声明门时用的判据来源。生产用 `OpContext.gates`；路由表本体收一个 [OpGates]，
-/// 测试用 [OpGates.fake] 注入状态，不必起 [AppModel]。
+/// 测试用 [OpGates.fake] 注入状态，不必起 `AppModel`。
 class OpGates {
-  /// 判据取自 [app]（现取：路由表在启动早期构建，那时 [AppModel] 还没初始化完）。
-  OpGates(AppModel Function() app)
+  /// 判据取自 [app]（现取：路由表在启动早期构建，那时 `AppModel` 还没初始化完）。
+  OpGates(OpGatesHost Function() app)
     : _moduleOn = ((ModuleId module) =>
           app().moduleVisibility.isEnabled(module)),
       _readonly = (() => app().database.writeGate.isReadonly),
