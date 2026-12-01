@@ -591,9 +591,9 @@ void main() {
     'lnReaderManager',
   ];
 
-  /// 允许 [hostBranchTokens] 的 _OnlineCtl 基础设施成员。
+  /// 允许 [hostBranchTokens] 的 _OnlineCtl 基础设施成员。按 kind 的可用性门已迁成
+  /// 路由声明（类外的 `_onlineKindAvailability`），类里不再有 `_requireKind`。
   const Set<String> kindInfrastructure = <String>{
-    '_requireKind',
     '_kind',
     '_mihon',
     '_lnReader',
