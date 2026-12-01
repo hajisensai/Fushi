@@ -1,7 +1,6 @@
-import 'dart:convert';
-
 import 'package:args/args.dart';
 
+import '../cli_output.dart' show jsonLine;
 import '../ctl_commands.dart';
 import '../ops/op_routes.dart';
 
@@ -646,7 +645,7 @@ String _renderNoteBatch(Object? data) {
       if (row is! Map) continue;
       out.write(
         '\n  ${row['note']}  ${row['field']}: '
-        '${jsonEncode(row['before'])} → ${jsonEncode(row['after'])}',
+        '${jsonLine(row['before'])} → ${jsonLine(row['after'])}',
       );
     }
   }

@@ -48,9 +48,7 @@ import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
 import 'package:fushi_server/src/ctl/ctl_host_commands.dart';
 import 'package:fushi_server/src/ctl/ctl_srs_commands.dart';
-import 'package:fushi_server/src/commands/command_io.dart'
-    show addJsonFlag, wantsJson;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// `ctl` 子命令的参数表；所有动作的选项平铺在这一层（动词在 rest 里）。
 ArgParser buildCtlParser() {
@@ -323,8 +321,7 @@ Future<int> runCtl(
   StringSink? err,
   Map<String, String>? environment,
 }) async {
-  final StringSink o = out ?? stdout;
-  final StringSink e = err ?? stderr;
+  final CommandIo io = CommandIo(out: out, err: err, json: wantsJson(command));
   final String? url = command['url'] as String?;
   final Map<String, String> env = environment ?? Platform.environment;
   // 显式 --url 是 admin 模式，压过环境变量里的 FUSHI_HOST_URL。
@@ -346,19 +343,18 @@ Future<int> runCtl(
         fingerprint: command['fingerprint'] as String?,
       );
     } on AdminApiException catch (ex) {
-      e.writeln(ex.message);
-      return 64;
+      return io.fail(kExitUsage, ex.message);
     } on FormatException catch (ex) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '无效的 --interconnect: ${ex.message}',
           'Invalid --interconnect: ${ex.message}',
         ),
       );
-      return 64;
     }
     try {
-      return await runCtlAction(client, command, out: o, err: e);
+      return await runCtlAction(client, command, out: io.out, err: io.err);
     } finally {
       client.close();
     }
@@ -368,25 +364,25 @@ Future<int> runCtl(
     try {
       config = await ServerConfig.load(configFile);
     } on FormatException catch (ex) {
-      e.writeln(
+      return io.fail(
+        kExitDataError,
         tr(
           '配置文件解析失败: ${ex.message}',
           'Failed to parse the config file: ${ex.message}',
         ),
       );
-      return 65;
     }
   } else if (url != null && command['token'] != null) {
     // 远程用法：地址与凭据都显式给了，不需要本机配置。
     config = ServerConfig.defaults(dataDir: configFile.parent.path);
   } else {
-    e.writeln(
+    return io.fail(
+      kExitNoInput,
       tr(
         '找不到配置文件 ${configFile.path}；用 --config 指定，或同时给 --url 与 --token',
         'Config file not found: ${configFile.path}; specify it with --config, or give both --url and --token',
       ),
     );
-    return 66;
   }
   final AdminClient client;
   try {
@@ -397,14 +393,15 @@ Future<int> runCtl(
       fingerprint: command['fingerprint'] as String?,
     );
   } on AdminApiException catch (ex) {
-    e.writeln(ex.message);
-    return 69;
+    return io.fail(kExitUnavailable, ex.message);
   } on FormatException catch (ex) {
-    e.writeln(tr('无效的 --url: ${ex.message}', 'Invalid --url: ${ex.message}'));
-    return 64;
+    return io.fail(
+      kExitUsage,
+      tr('无效的 --url: ${ex.message}', 'Invalid --url: ${ex.message}'),
+    );
   }
   try {
-    return await runCtlAction(client, command, out: o, err: e);
+    return await runCtlAction(client, command, out: io.out, err: io.err);
   } finally {
     client.close();
   }
@@ -435,27 +432,18 @@ Future<int> runCtlAction(
   bool Function()? keepFollowing,
   CtlTorrentFetcher? fetchTorrent,
 }) async {
+  final CommandIo io = CommandIo(out: out, err: err, json: wantsJson(command));
   final List<String> rest = command.rest;
-  if (rest.isEmpty) {
-    err.writeln(kCtlUsage);
-    return 64;
-  }
+  if (rest.isEmpty) return io.fail(kExitUsage, kCtlUsage);
   // 多请求的动作单独走，不进「一个动作 = 一个请求」的表。
   if (rest.first == 'upload') {
-    return _upload(
-      client,
-      command,
-      out: out,
-      err: err,
-      chunkBytes: uploadChunkBytes,
-    );
+    return _upload(client, command, io: io, chunkBytes: uploadChunkBytes);
   }
   if (rest.first == 'jobs') {
     final Future<int>? jobs = runCtlJobsAction(
       client,
       command,
-      out: out,
-      err: err,
+      io: io,
       exitCodeFor: _exitCodeFor,
     );
     if (jobs != null) return jobs;
@@ -466,8 +454,7 @@ Future<int> runCtlAction(
     return runCtlDownloadAdd(
       client,
       command,
-      out: out,
-      err: err,
+      io: io,
       exitCodeFor: _exitCodeFor,
       fetch: fetchTorrent,
     );
@@ -475,16 +462,18 @@ Future<int> runCtlAction(
   if (rest.first == 'logs' && command['follow'] as bool) {
     return _followLogs(
       client,
-      out: out,
-      err: err,
+      io: io,
       interval: followInterval,
       keepGoing: keepFollowing ?? () => true,
     );
   }
+  // 解析失败的原因先收进 [why]，再经统一的失败出口（`--json` 时 stdout 也有一份）。
+  final StringBuffer why = StringBuffer();
   final _CtlRequest? request = kCtlHostActions.contains(rest.first)
-      ? _fromHost(parseCtlHostAction(rest, command, err))
-      : _parseAction(rest, command, err, readSecret ?? _readSecretDefault);
-  if (request == null) return 64;
+      ? _fromHost(parseCtlHostAction(rest, command, why))
+      : _parseAction(rest, command, why, readSecret ?? _readSecretDefault);
+  if (request == null) return io.fail(kExitUsage, '$why'.trimRight());
+  if (why.isNotEmpty) io.err.write(why);
   final Object? response;
   try {
     response = await client.send(
@@ -494,28 +483,26 @@ Future<int> runCtlAction(
       query: request.query,
     );
   } on AdminApiException catch (ex) {
-    err.writeln(
+    return io.fail(
+      _exitCodeFor(ex),
       tr(
         '${request.method} ${request.path} 失败: $ex',
         '${request.method} ${request.path} failed: $ex',
       ),
+      extra: <String, Object?>{if (ex.body != null) 'response': ex.body},
     );
-    if (wantsJson(command) && ex.body != null) {
-      out.writeln(_pretty(ex.body));
-    }
-    return _exitCodeFor(ex);
   }
   final String? grep = command['grep'] as String?;
   final Object? shown = grep == null || grep.trim().isEmpty
       ? response
       : grepRows(response, grep);
-  if (wantsJson(command)) {
-    out.writeln(_pretty(shown));
+  if (io.json) {
+    io.writeJson(shown);
   } else {
-    request.render(shown, out);
+    request.render(shown, io.out);
   }
-  if (response is Map && response['ok'] == false) return 1;
-  return 0;
+  if (response is Map && response['ok'] == false) return kExitFailure;
+  return kExitOk;
 }
 
 /// `--grep`：列表响应（顶层数组）里只留 title / id / 文件名 / 路径包含 [needle] 的条目
@@ -572,11 +559,11 @@ _CtlRequest? _fromSrs(CtlSrsRequest? r) => r == null
       );
 
 int _exitCodeFor(AdminApiException ex) => switch (ex.status) {
-  kCtlUsageErrorStatus => 64,
-  0 => 69,
-  401 => 77,
-  409 => 75,
-  _ => 1,
+  kCtlUsageErrorStatus => kExitUsage,
+  0 => kExitUnavailable,
+  401 => kExitNoPerm,
+  409 => kExitConflict,
+  _ => kExitFailure,
 };
 
 /// 与 WebUI 同一块大小（web_ui.dart 的 `CHUNK`）。
@@ -586,20 +573,19 @@ const int kCtlUploadChunkBytes = 8 * 1024 * 1024;
 Future<int> _upload(
   AdminClient client,
   ArgResults command, {
-  required StringSink out,
-  required StringSink err,
+  required CommandIo io,
   required int chunkBytes,
 }) async {
   final List<String> files = command.rest.sublist(1);
   final String? library = command['lib'] as String?;
   if (files.isEmpty || library == null || library.trim().isEmpty) {
-    err.writeln(
+    return io.fail(
+      kExitUsage,
       tr(
         '用法: fushi_server ctl upload <文件…> --lib <库根 id> [--path <目录>]',
         'Usage: fushi_server ctl upload <files…> --lib <library root id> [--path <directory>]',
       ),
     );
-    return 64;
   }
   final String dir = ((command['path'] as String?) ?? '').replaceAll(
     RegExp(r'^/+|/+$'),
@@ -607,8 +593,10 @@ Future<int> _upload(
   );
   for (final String local in files) {
     if (!File(local).existsSync()) {
-      err.writeln(tr('找不到文件: $local', 'File not found: $local'));
-      return 66;
+      return io.fail(
+        kExitNoInput,
+        tr('找不到文件: $local', 'File not found: $local'),
+      );
     }
   }
   final List<Map<String, Object?>> results = <Map<String, Object?>>[];
@@ -635,7 +623,7 @@ Future<int> _upload(
           headers: const <String, String>{'Content-Range': 'bytes 0-0/0'},
         );
       } else if (offset >= size) {
-        err.writeln(
+        io.err.writeln(
           tr(
             '$rel: 服务端已有完整文件，跳过',
             '$rel: the server already has the complete file, skipping',
@@ -670,38 +658,39 @@ Future<int> _upload(
               );
             }
             offset = received;
-            err.write(
+            io.err.write(
               '\r$rel  ${(offset * 100 / size).toStringAsFixed(1)}%   ',
             );
             if (r is Map && r['complete'] == true) break;
           }
-          err.writeln();
+          io.err.writeln();
         } finally {
           await raf.close();
         }
       }
       results.add(<String, Object?>{'file': local, 'path': rel, 'bytes': size});
-      if (!wantsJson(command)) {
-        out.writeln(
+      if (!io.json) {
+        io.out.writeln(
           tr('已上传 $local → $library:$rel', 'Uploaded $local -> $library:$rel'),
         );
       }
     } on AdminApiException catch (ex) {
-      err.writeln(tr('\n$rel 上传失败: $ex', '\n$rel upload failed: $ex'));
-      return _exitCodeFor(ex);
+      return io.fail(
+        _exitCodeFor(ex),
+        tr('\n$rel 上传失败: $ex', '\n$rel upload failed: $ex'),
+      );
     }
   }
-  if (wantsJson(command)) {
-    out.writeln(_pretty(<String, Object?>{'uploaded': results}));
+  if (io.json) {
+    io.writeJson(<String, Object?>{'uploaded': results});
   }
-  return 0;
+  return kExitOk;
 }
 
 /// `ctl logs -f`：轮询 `/logs`，只打印新出现的行。
 Future<int> _followLogs(
   AdminClient client, {
-  required StringSink out,
-  required StringSink err,
+  required CommandIo io,
   required Duration interval,
   required bool Function() keepGoing,
 }) async {
@@ -711,18 +700,20 @@ Future<int> _followLogs(
     try {
       response = await client.get('$_api/logs');
     } on AdminApiException catch (ex) {
-      err.writeln(tr('GET $_api/logs 失败: $ex', 'GET $_api/logs failed: $ex'));
-      return _exitCodeFor(ex);
+      return io.fail(
+        _exitCodeFor(ex),
+        tr('GET $_api/logs 失败: $ex', 'GET $_api/logs failed: $ex'),
+      );
     }
     final Object? raw = response is Map ? response['lines'] : null;
     final List<String> current = raw is List
         ? raw.map((Object? l) => '$l').toList()
         : const <String>[];
     for (final String line in newLogLines(previous, current)) {
-      out.writeln(line);
+      io.out.writeln(line);
     }
     previous = current;
-    if (!keepGoing()) return 0;
+    if (!keepGoing()) return kExitOk;
     await Future<void>.delayed(interval);
   }
 }
@@ -1292,13 +1283,10 @@ Object? _jsonArg(String text, StringSink err) {
 
 // ── 输出 ───────────────────────────────────────────────────────────────
 
-String _pretty(Object? value) =>
-    const JsonEncoder.withIndent('  ').convert(value);
-
 String _scalar(Object? value) => switch (value) {
   null => '-',
   String() || num() || bool() => '$value',
-  _ => jsonEncode(value),
+  _ => jsonLine(value),
 };
 
 void _renderGeneric(Object? response, StringSink out) {
@@ -1307,7 +1295,7 @@ void _renderGeneric(Object? response, StringSink out) {
   } else if (response is Map) {
     _renderKeyValues(response, out);
   } else if (response != null) {
-    out.writeln(_pretty(response));
+    out.writeln(formatJson(response));
   }
 }
 
@@ -1539,7 +1527,7 @@ _Render _listRenderer(String key) => (Object? response, StringSink out) {
   if (rows is! List) return _renderGeneric(response, out);
   _renderRows(rows, out);
   if (response is Map && response['purge'] is Map) {
-    out.writeln('purge: ${jsonEncode(response['purge'])}');
+    out.writeln('purge: ${jsonLine(response['purge'])}');
   }
 };
 

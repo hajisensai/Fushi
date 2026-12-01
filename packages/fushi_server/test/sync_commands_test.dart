@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:args/args.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
@@ -109,8 +110,7 @@ void main() {
     Map<String, String> env = const <String, String>{},
   }) {
     final SyncModule module = SyncModule(
-      out: out,
-      err: err,
+      io: CommandIo(out: out, err: err),
       env: env,
       remoteFactory: (SyncTarget _) => remote,
     );

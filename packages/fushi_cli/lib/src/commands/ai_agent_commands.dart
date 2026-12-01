@@ -1,8 +1,7 @@
-import 'dart:convert';
-
 import 'package:args/args.dart';
 
 import '../agent_ask.dart';
+import '../cli_output.dart' show jsonLine;
 import '../ctl_commands.dart';
 
 /// 终端版 AI 助手（spec `docs/specs/2026-10-26-ai-operations-agent-design.md` §8 P2），
@@ -205,13 +204,13 @@ String _confirmText(Map<Object?, Object?>? card) {
         ).hasMatch(tool)
         ? '要安装这个扩展吗？ $tool'
         : '执行前请确认：$tool',
-    if (args is Map && args.isNotEmpty) '  ${jsonEncode(args)}',
+    if (args is Map && args.isNotEmpty) '  ${jsonLine(args)}',
     irreversible ? '  这一步无法撤销。' : '  执行后可以撤销。',
   ].join('\n');
 }
 
 String? _entryLine(Map<Object?, Object?> e, bool json) {
-  if (json) return jsonEncode(e);
+  if (json) return jsonLine(e);
   final String status = '${e['status']}';
   switch (e['kind']) {
     case 'user':

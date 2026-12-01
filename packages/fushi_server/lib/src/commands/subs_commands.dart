@@ -36,18 +36,8 @@ import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/command_io.dart'
-    show
-        CommandIo,
-        addJsonFlag,
-        wantsJson,
-        kExitFailure,
-        kExitNoInput,
-        kExitOk,
-        kExitUnavailable,
-        kExitUsage;
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/commands/video_cli_support.dart';
-import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:fushi_server/src/server_subtitle_providers.dart';
 import 'package:path/path.dart' as p;
@@ -86,12 +76,9 @@ class SubsCliModule extends CliModule {
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) {
+    final CommandIo io = CommandIo(json: commandChainWantsJson(command));
     final ArgResults? sub = command.command;
-    if (sub == null) {
-      stderr.writeln(_usage);
-      return Future<int>.value(kExitUsage);
-    }
-    final CommandIo io = CommandIo(json: wantsJson(sub));
+    if (sub == null) return Future<int>.value(io.fail(kExitUsage, _usage));
     return ctx.withRuntime(
       (ServerRuntime rt) => runSubsCommand(sub, rt: rt, io: io),
     );

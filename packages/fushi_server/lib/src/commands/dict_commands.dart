@@ -21,9 +21,7 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/dictionary_host.dart';
-import 'package:fushi_server/src/commands/command_io.dart'
-    show addJsonFlag, wantsJson;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 
@@ -342,7 +340,9 @@ Map<String, Object?> dictionaryRowJson(
 };
 
 class DictCliModule extends CliModule {
-  const DictCliModule();
+  const DictCliModule({CommandIo io = const CommandIo()}) : _io = io;
+
+  final CommandIo _io;
 
   @override
   List<String> get commands => const <String>['dict'];
@@ -368,81 +368,72 @@ Dictionaries (offline; changes reach the engine after serve restarts):
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final bool json = wantsJson(command);
+    final CommandIo io = _io.withJson(commandChainWantsJson(command));
     final List<String> rest = command.rest;
     final String verb = rest.isEmpty ? '' : rest.first;
     switch (verb) {
       case 'ls':
-        if (rest.length != 1) return _usageError();
-        return ctx.withRuntime((ServerRuntime rt) => _list(rt, json: json));
+        if (rest.length != 1) return _usageError(io);
+        return ctx.withRuntime((ServerRuntime rt) => _list(rt, io));
       case 'add':
-        if (rest.length != 2) return _usageError();
+        if (rest.length != 2) return _usageError(io);
         final File archive = File(rest[1]);
         if (!await archive.exists()) {
-          stderr.writeln(
+          return io.fail(
+            kExitNoInput,
             tr(
               '找不到词典包 ${archive.path}',
               'Dictionary package not found: ${archive.path}',
             ),
           );
-          return 66;
         }
-        return ctx.withRuntime(
-          (ServerRuntime rt) => _add(rt, archive, json: json),
-        );
+        return ctx.withRuntime((ServerRuntime rt) => _add(rt, archive, io));
       case 'rm':
-        if (rest.length != 2) return _usageError();
-        return ctx.withRuntime(
-          (ServerRuntime rt) => _remove(rt, rest[1], json: json),
-        );
+        if (rest.length != 2) return _usageError(io);
+        return ctx.withRuntime((ServerRuntime rt) => _remove(rt, rest[1], io));
       default:
-        return _usageError();
+        return _usageError(io);
     }
   }
 
-  int _usageError() {
-    stderr.writeln(usage);
-    return 64;
-  }
+  int _usageError(CommandIo io) => io.fail(kExitUsage, usage);
 
-  Future<int> _list(ServerRuntime rt, {required bool json}) async {
+  Future<int> _list(ServerRuntime rt, CommandIo io) async {
     final List<DictionaryMetaRow> rows = await rt.db.getAllDictionaryMetadata()
       ..sort(
         (DictionaryMetaRow a, DictionaryMetaRow b) =>
             a.order.compareTo(b.order),
       );
-    if (json) {
-      stdout.writeln(
-        jsonEncode(<Map<String, Object?>>[
-          for (final DictionaryMetaRow r in rows)
-            dictionaryRowJson(r, rt.paths.dictionaryResources),
-        ]),
-      );
-      return 0;
+    if (io.json) {
+      io.writeJson(<Map<String, Object?>>[
+        for (final DictionaryMetaRow r in rows)
+          dictionaryRowJson(r, rt.paths.dictionaryResources),
+      ]);
+      return kExitOk;
     }
     if (rows.isEmpty) {
-      stdout.writeln(tr('（没有词典）', '(No dictionaries)'));
-      return 0;
+      io.out.writeln(tr('（没有词典）', '(No dictionaries)'));
+      return kExitOk;
     }
     for (final DictionaryMetaRow r in rows) {
       final Map<String, Object?> row = dictionaryRowJson(
         r,
         rt.paths.dictionaryResources,
       );
-      stdout.writeln(
+      io.out.writeln(
         '${r.order.toString().padLeft(3)}  ${r.type.padRight(9)} '
         '${((row['language'] as String?) ?? '-').padRight(5)} ${r.name}'
         '${row['hidden'] == true ? '  [hidden]' : ''}${row['present'] == true ? '' : '  [missing files]'}',
       );
     }
-    return 0;
+    return kExitOk;
   }
 
-  Future<int> _add(ServerRuntime rt, File archive, {required bool json}) async {
+  Future<int> _add(ServerRuntime rt, File archive, CommandIo io) async {
     // 导入器就是词典引擎的原生库：先确认能加载，缺库在导入之前抛
     // ServerDictionaryEngineLoadError（与服务端启动同一条），由 CLI 总出口报错并退出 69。
     await ensureServerDictionaryEngine(resolveFushiDictsLibraryPath());
-    stderr.writeln(tr('导入 ${archive.path} …', 'Importing ${archive.path} …'));
+    io.err.writeln(tr('导入 ${archive.path} …', 'Importing ${archive.path} …'));
     final DictImportOutcome r;
     try {
       r = await importDictionaryArchive(
@@ -451,22 +442,22 @@ Dictionaries (offline; changes reach the engine after serve restarts):
         archive: archive,
       );
     } on DictImportException catch (e) {
-      stderr.writeln(tr('导入失败：${e.message}', 'Import failed: ${e.message}'));
-      return 1;
-    }
-    if (json) {
-      stdout.writeln(
-        jsonEncode(<String, Object?>{
-          'name': r.name,
-          'type': r.type,
-          'termCount': r.termCount,
-          'kanjiCount': r.kanjiCount,
-          'replaced': r.replaced,
-          'language': r.language,
-        }),
+      return io.fail(
+        kExitFailure,
+        tr('导入失败：${e.message}', 'Import failed: ${e.message}'),
       );
+    }
+    if (io.json) {
+      io.writeJson(<String, Object?>{
+        'name': r.name,
+        'type': r.type,
+        'termCount': r.termCount,
+        'kanjiCount': r.kanjiCount,
+        'replaced': r.replaced,
+        'language': r.language,
+      });
     } else {
-      stdout.writeln(
+      io.out.writeln(
         tr(
           '${r.replaced ? '已更新' : '已导入'}「${r.name}」（${r.type}，${r.termCount} 词条'
               '${r.kanjiCount > 0 ? '，${r.kanjiCount} 汉字' : ''}）；重启 serve 后生效',
@@ -475,41 +466,39 @@ Dictionaries (offline; changes reach the engine after serve restarts):
         ),
       );
     }
-    return 0;
+    return kExitOk;
   }
 
-  Future<int> _remove(
-    ServerRuntime rt,
-    String name, {
-    required bool json,
-  }) async {
+  Future<int> _remove(ServerRuntime rt, String name, CommandIo io) async {
     final List<DictionaryMetaRow> rows = await rt.db.getAllDictionaryMetadata();
     if (!rows.any((DictionaryMetaRow r) => r.name == name)) {
-      stderr.writeln(tr('没有名为「$name」的词典', 'No dictionary named "$name"'));
-      return 1;
+      return io.fail(
+        kExitFailure,
+        tr('没有名为「$name」的词典', 'No dictionary named "$name"'),
+      );
     }
     final String safe = p.basename(name);
     if (safe != name || name == '.' || name == '..') {
-      stderr.writeln(tr('非法词典名：$name', 'Illegal dictionary name: $name'));
-      return 64;
+      return io.fail(
+        kExitUsage,
+        tr('非法词典名：$name', 'Illegal dictionary name: $name'),
+      );
     }
     await rt.db.deleteDictionaryMeta(name);
     final DictDirDeleteOutcome outcome = await deleteDictionaryDirectory(
       Directory(p.join(rt.paths.dictionaryResources.path, name)),
       reloadEngine: () {},
     );
-    if (json) {
-      stdout.writeln(
-        jsonEncode(<String, Object?>{'name': name, 'files': outcome.name}),
-      );
+    if (io.json) {
+      io.writeJson(<String, Object?>{'name': name, 'files': outcome.name});
     } else {
-      stdout.writeln(
+      io.out.writeln(
         tr(
           '已删除「$name」；重启 serve 后生效',
           'Deleted "$name"; takes effect after restarting serve',
         ),
       );
     }
-    return 0;
+    return kExitOk;
   }
 }

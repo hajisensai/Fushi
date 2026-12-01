@@ -1,0 +1,216 @@
+/// 全仓命令行的输出约定——**只此一份**：`fushi_cli`（驱动桌面 app）与 `fushi_server`
+/// （服务端离线命令 / `ctl`）都从这里取，守卫 `test/cli_output_convention_guard_test.dart`
+/// （fushi_cli 与 fushi_server 各一份，扫自己的 lib/）钉住不再另立。
+///
+/// - 退出码（sysexits）：0 成功、1 业务失败、64 用法错误、65 数据格式不对、66 找不到输入、
+///   69 依赖不可用（app 没在运行 / 缺原生库 / 模型 / 凭据）、75 暂时失败（数据目录被 serve
+///   或另一条离线命令占着、app 还在初始化、外部服务暂时不可用，稍后重试）、77 鉴权失败、
+///   78 配置错误（解析不出控制通道目录之类）。fushi_server 远程更新装完要求重启用的是另一个专用码
+///   [kExitSelfUpdated]（10）：服务单元据此「75 不重启、10 重启」。
+/// - `--json`：只由 [addJsonFlag] 挂、只由 [wantsJson] / [commandChainWantsJson] 读。
+///   机器可读结果整段打到 stdout，一律经 [CommandIo.writeJson]（[formatJson] 的缩进两格）；
+///   失败一律经 [CommandIo.fail]（stderr 给人读的原因，`--json` 时 stdout 再给一个
+///   `{"ok":false,"exitCode":…,"error":…}`）；进度与诊断走 stderr，不混进 JSON。
+///   流式事件（一事件一行）用 [jsonLine]。
+/// - 人读文案语言：进程级一份 [outputLanguage]，文案就地写成 `tr('中文', 'English')`。
+///
+/// 输出流可注入（测试捕获 stdout 而不必起子进程）；缺省就是进程的 stdout / stderr。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:args/args.dart';
+
+// ── 退出码 ──────────────────────────────────────────────────────────────
+
+const int kExitOk = 0;
+const int kExitFailure = 1;
+
+/// 用法错误（EX_USAGE）。
+const int kExitUsage = 64;
+
+/// 输入数据格式不对（EX_DATAERR）。
+const int kExitDataError = 65;
+
+/// 找不到输入（EX_NOINPUT）。
+const int kExitNoInput = 66;
+
+/// 依赖不可用（EX_UNAVAILABLE）。
+const int kExitUnavailable = 69;
+
+/// 暂时失败，稍后重试（EX_TEMPFAIL）。
+const int kExitTempFail = 75;
+
+/// 冲突（数据目录被占着）：属于「暂时失败」，与 [kExitTempFail] 同一个码。
+const int kExitConflict = kExitTempFail;
+
+/// 鉴权失败（EX_NOPERM）。
+const int kExitNoPerm = 77;
+
+/// 配置错误（EX_CONFIG）。
+const int kExitConfig = 78;
+
+/// 服务端退出码：装好了新版（或启动收尾把中断的换包还原了），等服务管理器重启。
+///
+/// 专用码，不与任何别的退出码共用：75（EX_TEMPFAIL）是冲突（数据目录被占、端口被占、
+/// ctl 409……，即 [kExitConflict]），服务单元要能「75 不重启、
+/// 这个码重启」——两者共用一个码时，数据目录被另一个实例占着的服务端会被服务管理器
+/// 无限重启。选 10：非零（systemd `Restart=on-failure`、NSSM 默认都会拉起），不在
+/// LSB（1–7）、sysexits（64–78）、shell（≥126）与 systemd 自用（200+）的有含义区间里。
+/// 契约钉在 fushi_server 的 `cli_exit_code_test.dart`。
+const int kExitSelfUpdated = 10;
+
+// ── 人读文案语言 ────────────────────────────────────────────────────────
+
+/// 环境变量覆盖：`FUSHI_LANGUAGE=zh|en`。
+const String kOutputLanguageEnv = 'FUSHI_LANGUAGE';
+const String kOutputLanguageEnglish = 'en';
+const String kOutputLanguageChinese = 'zh';
+const List<String> kOutputLanguages = <String>[
+  kOutputLanguageEnglish,
+  kOutputLanguageChinese,
+];
+const String kDefaultOutputLanguage = kOutputLanguageEnglish;
+
+String _outputLanguage = kDefaultOutputLanguage;
+
+/// 当前人读输出语言（`en` / `zh`）：CLI 帮助 / 提示 / 错误、服务端日志与 admin API 错误文案。
+String get outputLanguage => _outputLanguage;
+
+/// 设输出语言；不认识的值回落默认（英文），不抛——这里只管显示。
+set outputLanguage(String value) {
+  final String v = value.trim().toLowerCase();
+  _outputLanguage = kOutputLanguages.contains(v) ? v : kDefaultOutputLanguage;
+}
+
+/// 按当前语言二选一。
+String tr(String zh, String en) =>
+    _outputLanguage == kOutputLanguageChinese ? zh : en;
+
+// ── JSON 渲染 ──────────────────────────────────────────────────────────
+
+/// 机器可读结果的唯一渲染：缩进两格（便于人眼复查；脚本照样能 `jq`）。
+String formatJson(Object? value) =>
+    const JsonEncoder.withIndent('  ').convert(value);
+
+/// 单行紧凑 JSON：流式事件（一事件一行，NDJSON），以及人读表格 / 提示里内嵌的一个值。
+String jsonLine(Object? value) => jsonEncode(value);
+
+// ── 输出端 ─────────────────────────────────────────────────────────────
+
+/// 一个命令的输出端：全部 CLI 命令共用这一份。
+///
+/// [json] 是这次调用要不要机器可读输出；命令按需用 [withJson] 换开关，[fail] 在
+/// `--json` 时额外给 stdout 一份 `{"ok":false,...}`。
+class CommandIo {
+  const CommandIo({StringSink? out, StringSink? err, this.json = false})
+    : _out = out,
+      _err = err;
+
+  final StringSink? _out;
+  final StringSink? _err;
+
+  /// 是否以 JSON 输出结果。
+  final bool json;
+
+  /// 结果（人读文本或 `--json` 的 JSON）。缺省取进程的 stdout，取用时才解析，
+  /// 以便 CLI 入口的 stdout 隔离先接管。
+  StringSink get out => _out ?? stdout;
+
+  /// 进度与诊断。
+  StringSink get err => _err ?? stderr;
+
+  /// 换一个 json 开关的同通道副本。
+  CommandIo withJson(bool value) =>
+      CommandIo(out: _out, err: _err, json: value);
+
+  /// `--json` 结果。
+  void writeJson(Object? value) => out.writeln(formatJson(value));
+
+  /// 同一个结果的两种呈现：`--json` 时 [value]，否则人读的 [human]。
+  void emit(Object? value, String human) {
+    if (json) {
+      writeJson(value);
+    } else {
+      out.writeln(human);
+    }
+  }
+
+  /// 用法错误：消息 + 用法行，经 [fail] 以 64 结束。
+  int usage(String message, String usageLine) => fail(
+    kExitUsage,
+    '$message\n${tr('用法: $usageLine', 'Usage: $usageLine')}',
+  );
+
+  /// 统一的错误出口：原因打到 stderr；`--json` 时同时在 stdout 给一个
+  /// `{"ok":false,...}`，脚本不用解析 stderr 也能拿到原因；返回 [code] 便于
+  /// `return io.fail(...)`。
+  int fail(
+    int code,
+    String message, {
+    Map<String, Object?> extra = const <String, Object?>{},
+  }) {
+    err.writeln(message);
+    if (json) {
+      writeJson(<String, Object?>{
+        'ok': false,
+        'exitCode': code,
+        'error': message,
+        ...extra,
+      });
+    }
+    return code;
+  }
+}
+
+// ── --json 的登记与读取 ────────────────────────────────────────────────
+
+/// 全部 CLI 命令的 `--json` 都由这里挂上（叶子参数表或命令层），help 文案只有这一份。
+ArgParser addJsonFlag(ArgParser parser) => parser
+  ..addFlag(
+    'json',
+    negatable: false,
+    help: tr('输出机器可读 JSON（stdout）', 'Output machine-readable JSON (stdout)'),
+  );
+
+/// 这一层参数表有没有要 `--json`（未登记 `--json` 时按 false）。
+bool wantsJson(ArgResults results) =>
+    results.options.contains('json') && results['json'] as bool;
+
+/// 这次调用的命令链（`audiobook` → `align` …）里有没有哪一层要了 `--json`。
+bool commandChainWantsJson(ArgResults results) {
+  ArgResults? level = results;
+  while (level != null) {
+    if (wantsJson(level)) return true;
+    level = level.command;
+  }
+  return false;
+}
+
+/// 自检：递归走遍 [root] 的每一层命令，返回登记了 `json` 却与 [addJsonFlag] 挂出的那一个
+/// 不一致（不是 flag / 可取反 / help 或缩写不同）的命令路径；登记了 `json` 的层同时记进
+/// [registered]。给各 CLI 包的输出约定守卫用，证明每个 `--json` 都出自 [addJsonFlag]。
+List<String> jsonFlagDrift(ArgParser root, {List<String>? registered}) {
+  final Option canonical = addJsonFlag(ArgParser()).options['json']!;
+  final List<String> drift = <String>[];
+  void walk(ArgParser parser, String path) {
+    final Option? own = parser.options['json'];
+    if (own != null) {
+      registered?.add(path);
+      if (!own.isFlag ||
+          own.negatable != canonical.negatable ||
+          own.help != canonical.help ||
+          own.abbr != canonical.abbr) {
+        drift.add('$path: help=${own.help} negatable=${own.negatable}');
+      }
+    }
+    parser.commands.forEach(
+      (String name, ArgParser sub) =>
+          walk(sub, path == '<root>' ? name : '$path $name'),
+    );
+  }
+
+  walk(root, '<root>');
+  return drift;
+}

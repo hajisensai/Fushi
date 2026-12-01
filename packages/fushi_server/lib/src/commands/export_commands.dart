@@ -7,7 +7,6 @@
 /// - `local-audio <displayName>` → `.fushiaudiolib`（本地音频库 .db + 子来源配置）。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
@@ -16,16 +15,9 @@ import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/command_io.dart'
-    show addJsonFlag, wantsJson;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
-
-const int _exitOk = 0;
-const int _exitFailure = 1;
-const int _exitUsage = 64;
-const int _exitNoInput = 66;
 
 /// 可导出的资产种类。
 enum ExportKind {
@@ -126,10 +118,9 @@ Future<File> exportSyncAsset({
 }
 
 class ExportModule extends CliModule {
-  const ExportModule({this.out, this.err});
+  const ExportModule({CommandIo io = const CommandIo()}) : _io = io;
 
-  final StringSink? out;
-  final StringSink? err;
+  final CommandIo _io;
 
   @override
   List<String> get commands => const <String>['export'];
@@ -163,8 +154,7 @@ export dictionary|audiobook|local-audio <key> -o <file> [--force] [--json]
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final StringSink o = out ?? stdout;
-    final StringSink e = err ?? stderr;
+    final CommandIo io = _io.withJson(commandChainWantsJson(command));
     final List<String> rest = command.rest;
     final ExportKind? kind = rest.isEmpty ? null : ExportKind.parse(rest.first);
     final String? outPath = command['out'] as String?;
@@ -172,23 +162,23 @@ export dictionary|audiobook|local-audio <key> -o <file> [--force] [--json]
         kind == null ||
         outPath == null ||
         outPath.isEmpty) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '用法: export dictionary|audiobook|local-audio <key> -o <file>',
           'Usage: export dictionary|audiobook|local-audio <key> -o <file>',
         ),
       );
-      return _exitUsage;
     }
     final File output = File(p.absolute(outPath));
     if (await output.exists() && !(command['force'] as bool)) {
-      e.writeln(
+      return io.fail(
+        kExitFailure,
         tr(
           '已存在: ${output.path}（加 --force 覆盖）',
           'Already exists: ${output.path} (add --force to overwrite)',
         ),
       );
-      return _exitFailure;
     }
     return ctx.withRuntime((ServerRuntime rt) async {
       // 先写到旁边的临时文件，成功后再换上去：--force 时导出中途失败不能把旧文件先删掉。
@@ -209,30 +199,27 @@ export dictionary|audiobook|local-audio <key> -o <file> [--force] [--json]
         );
         written = await partial.rename(output.path);
       } on ExportSourceMissing catch (x) {
-        e.writeln(x.message);
-        return _exitNoInput;
+        return io.fail(kExitNoInput, x.message);
       } finally {
         if (await partial.exists()) await partial.delete();
       }
       final int bytes = await written.length();
-      if (wantsJson(command)) {
-        o.writeln(
-          jsonEncode(<String, Object?>{
-            'kind': kind.arg,
-            'key': rest[1],
-            'file': written.path,
-            'bytes': bytes,
-          }),
-        );
+      if (io.json) {
+        io.writeJson(<String, Object?>{
+          'kind': kind.arg,
+          'key': rest[1],
+          'file': written.path,
+          'bytes': bytes,
+        });
       } else {
-        o.writeln(
+        io.out.writeln(
           tr(
             '已导出 ${kind.arg} 「${rest[1]}」→ ${written.path}（$bytes 字节）',
             'Exported ${kind.arg} "${rest[1]}" -> ${written.path} ($bytes bytes)',
           ),
         );
       }
-      return _exitOk;
+      return kExitOk;
     });
   }
 }

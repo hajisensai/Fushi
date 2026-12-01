@@ -72,7 +72,7 @@ import 'package:fushi_engine/media/video/video_library_prune.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// 有声书根登记在 `media_sources.mediaKind` 里的串。共享枚举 `SourceLibraryKind` 没有
 /// 有声书（加一个值要改 app 里所有穷举 switch），而这一行只有服务端自己读，所以按原样

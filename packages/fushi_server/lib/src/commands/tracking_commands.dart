@@ -13,7 +13,6 @@
 /// （`InterconnectServiceConfigSnapshot`，引擎既有契约）。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
@@ -21,15 +20,8 @@ import 'package:fushi_engine/media/tracking/bangumi_api_client.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/command_io.dart'
-    show addJsonFlag, wantsJson;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_runtime.dart';
-
-const int _exitOk = 0;
-const int _exitFailure = 1;
-const int _exitUsage = 64;
-const int _exitUnavailable = 69;
 
 /// 直接给 Bangumi 令牌的环境变量。
 const String kBangumiTokenEnv = 'FUSHI_BANGUMI_TOKEN';
@@ -40,15 +32,18 @@ const String kServerBangumiUserAgent =
 
 /// 一轮同步结果 → 退出码：未授权 69，有失败 1，否则 0。
 int trackingSyncExitCode(MediaTrackingSyncResult r) {
-  if (r.unauthorized) return _exitUnavailable;
-  return r.failed > 0 ? _exitFailure : _exitOk;
+  if (r.unauthorized) return kExitUnavailable;
+  return r.failed > 0 ? kExitFailure : kExitOk;
 }
 
 class TrackingModule extends CliModule {
-  const TrackingModule({this.out, this.err, this.env, this.apiFactory});
+  const TrackingModule({
+    CommandIo io = const CommandIo(),
+    this.env,
+    this.apiFactory,
+  }) : _io = io;
 
-  final StringSink? out;
-  final StringSink? err;
+  final CommandIo _io;
 
   /// 测试注入点：环境变量 / Bangumi 客户端。
   final Map<String, String>? env;
@@ -83,17 +78,16 @@ tracking sync [--force] [--json] | tracking status [--json]
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final StringSink o = out ?? stdout;
-    final StringSink e = err ?? stderr;
+    final CommandIo io = _io.withJson(commandChainWantsJson(command));
     final ArgResults? sub = command.command;
     if (sub == null || (sub.name != 'sync' && sub.name != 'status')) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '用法: tracking sync [--force] | tracking status',
           'Usage: tracking sync [--force] | tracking status',
         ),
       );
-      return _exitUsage;
     }
     return ctx.withRuntime((ServerRuntime rt) async {
       final MediaTrackingService service = MediaTrackingService(
@@ -108,14 +102,15 @@ tracking sync [--force] [--json] | tracking status [--json]
         if (envToken.isNotEmpty && envToken != service.accessToken) {
           try {
             final BangumiUser user = await service.connect(envToken);
-            e.writeln(
+            io.err.writeln(
               tr(
                 '已连接 Bangumi 账号 ${user.nickname.isEmpty ? user.username : user.nickname}',
                 'Connected Bangumi account ${user.nickname.isEmpty ? user.username : user.nickname}',
               ),
             );
           } on BangumiApiException catch (x) {
-            e.writeln(
+            return io.fail(
+              kExitUnavailable,
               x.isUnauthorized
                   ? tr(
                       '$kBangumiTokenEnv 被 Bangumi 拒绝（令牌无效或过期）',
@@ -126,7 +121,6 @@ tracking sync [--force] [--json] | tracking status [--json]
                       'Bangumi token validation failed: $x',
                     ),
             );
-            return _exitUnavailable;
           }
         }
         if (sub.name == 'status') {
@@ -150,10 +144,10 @@ tracking sync [--force] [--json] | tracking status [--json]
                 },
             ],
           };
-          if (wantsJson(sub)) {
-            o.writeln(const JsonEncoder.withIndent('  ').convert(status));
+          if (io.json) {
+            io.writeJson(status);
           } else {
-            o.writeln(
+            io.out.writeln(
               s.configured
                   ? tr(
                       '账号: ${s.accountName.isEmpty ? '（已配置）' : s.accountName}',
@@ -161,25 +155,25 @@ tracking sync [--force] [--json] | tracking status [--json]
                     )
                   : tr('未配置 Bangumi 令牌', 'No Bangumi token configured'),
             );
-            o.writeln(
+            io.out.writeln(
               tr(
                 '待发送: ${s.pending}  已关联: ${s.mappings.length}  未关联: ${s.unlinked.length}',
                 'Pending: ${s.pending}  linked: ${s.mappings.length}  unlinked: ${s.unlinked.length}',
               ),
             );
           }
-          return _exitOk;
+          return kExitOk;
         }
         if (!service.isConfigured) {
-          e.writeln(
+          return io.fail(
+            kExitUnavailable,
             tr(
               '没有 Bangumi 令牌：设置环境变量 $kBangumiTokenEnv（在 ${BangumiApiClient.accessTokenUrl} 生成）',
               'No Bangumi token: set the environment variable $kBangumiTokenEnv (generate one at ${BangumiApiClient.accessTokenUrl})',
             ),
           );
-          return _exitUnavailable;
         }
-        e.writeln(tr('同步 Bangumi …', 'Syncing Bangumi …'));
+        io.err.writeln(tr('同步 Bangumi …', 'Syncing Bangumi …'));
         final MediaTrackingSyncResult r = await service.syncNow(
           force: sub['force'] as bool,
         );
@@ -189,10 +183,10 @@ tracking sync [--force] [--json] | tracking status [--json]
           'pending': r.pending,
           'unauthorized': r.unauthorized,
         };
-        if (wantsJson(sub)) {
-          o.writeln(jsonEncode(report));
+        if (io.json) {
+          io.writeJson(report);
         } else {
-          o.writeln(
+          io.out.writeln(
             tr(
               '成功 ${r.succeeded}  失败 ${r.failed}  仍待发 ${r.pending}${r.unauthorized ? '  （令牌被拒）' : ''}',
               'Succeeded ${r.succeeded}  failed ${r.failed}  still pending ${r.pending}${r.unauthorized ? '  (token rejected)' : ''}',

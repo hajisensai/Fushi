@@ -41,7 +41,7 @@ import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// manifest 里的格式标记。
 const String kServerBackupFormat = 'fushi_server_backup';

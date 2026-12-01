@@ -10,8 +10,7 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 import 'package:fushi_server/src/cli.dart';
-import 'package:fushi_server/src/commands/command_io.dart'
-    show kExitUnavailable;
+import 'package:fushi_cli/cli_output.dart' show kExitUnavailable;
 import 'package:fushi_server/src/commands/dict_commands.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';

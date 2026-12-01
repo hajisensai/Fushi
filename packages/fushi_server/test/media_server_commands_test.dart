@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/media_server_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -164,8 +165,7 @@ void main() {
     Map<String, String> env = const <String, String>{},
   }) {
     final MediaServerModule module = MediaServerModule(
-      out: out,
-      err: err,
+      io: CommandIo(out: out, err: err),
       env: env,
       httpClient: () => MockClient(handler),
       delay: (Duration _) async {},

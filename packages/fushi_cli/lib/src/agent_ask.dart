@@ -22,6 +22,8 @@ library;
 
 import 'dart:math';
 
+import 'cli_output.dart';
+
 /// 请求里提问 id 的键。
 const String kAgentAskIdKey = 'askId';
 
@@ -30,7 +32,7 @@ const String kAgentAsksKey = 'asks';
 
 /// `fushi_cli ai ask` 的退出码：这句话没进对话（EX_TEMPFAIL，可以再说一遍）。与
 /// 「进了对话、那一轮里有步骤失败」的 1 分开，脚本能区分「没问成」和「问了没办成」。
-const int kAiAskExitNotDelivered = 75;
+const int kAiAskExitNotDelivered = kExitTempFail;
 
 /// 提问 id 的长度上限（进线时超了按参数错误拒绝）。
 const int kAgentAskIdMaxLength = 64;

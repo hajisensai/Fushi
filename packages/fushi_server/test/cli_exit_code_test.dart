@@ -12,9 +12,8 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_cli/cli_output.dart' as io;
 import 'package:fushi_server/src/cli.dart';
-import 'package:fushi_server/src/commands/command_io.dart' as io;
-import 'package:fushi_server/src/self_update/server_self_updater.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -95,17 +94,17 @@ void main() {
         // ctl 的 HTTP 状态映射（ctl_commands.dart `_exitCodeFor`）。
         64, 69, 75, 77,
       ];
-      expect(others, isNot(contains(kExitSelfUpdated)));
+      expect(others, isNot(contains(io.kExitSelfUpdated)));
       expect(io.kExitConflict, 75);
     });
 
     test('非零，且不落在有既定含义的区间', () {
       // 非零：systemd Restart=on-failure / NSSM 默认 / WinSW onfailure 才会拉起。
-      expect(kExitSelfUpdated, isNot(0));
+      expect(io.kExitSelfUpdated, isNot(0));
       // LSB 1–7、sysexits 64–78、shell 126+、systemd 自用 200+。
-      expect(kExitSelfUpdated, greaterThan(7));
-      expect(kExitSelfUpdated, isNot(inInclusiveRange(64, 78)));
-      expect(kExitSelfUpdated, lessThan(126));
+      expect(io.kExitSelfUpdated, greaterThan(7));
+      expect(io.kExitSelfUpdated, isNot(inInclusiveRange(64, 78)));
+      expect(io.kExitSelfUpdated, lessThan(126));
     });
   });
 }

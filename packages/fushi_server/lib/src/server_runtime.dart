@@ -12,11 +12,9 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
-import 'package:fushi_server/src/commands/command_io.dart' show kExitConflict;
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/host_bindings.dart';
-import 'package:fushi_server/src/self_update/server_self_updater.dart'
-    show kExitSelfUpdated;
 import 'package:fushi_server/src/self_update/server_update_recovery.dart';
 import 'package:fushi_server/src/server_data_lock.dart';
 import 'package:fushi_server/src/server_identity.dart';
@@ -24,7 +22,6 @@ import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
 
 class ServerRuntime {
   ServerRuntime({
@@ -87,7 +84,7 @@ Future<int> withServerRuntime(
         'Config file not found: ${configFile.path}; run fushi_server init first',
       ),
     );
-    return 66;
+    return kExitNoInput;
   }
   ServerConfig config;
   try {
@@ -99,7 +96,7 @@ Future<int> withServerRuntime(
         'Failed to parse the config file: ${e.message}',
       ),
     );
-    return 65;
+    return kExitDataError;
   }
   // 先拿数据目录锁再碰任何东西（配置回写、迁移、偏好补写都是写）：两个进程同开
   // 一份库没有任何协调，迁移撞上 serve 的写事务就是损坏 / SQLITE_BUSY。

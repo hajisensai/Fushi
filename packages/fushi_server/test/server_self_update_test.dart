@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_cli/cli_output.dart' show kExitSelfUpdated;
 import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';

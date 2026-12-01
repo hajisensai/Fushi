@@ -18,7 +18,7 @@
 library;
 
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 class ServerTorrentSessionConfig {
   const ServerTorrentSessionConfig({

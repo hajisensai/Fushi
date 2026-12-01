@@ -23,20 +23,12 @@ import 'package:args/args.dart';
 import 'package:fushi_engine/media/video/media_server/plex/plex_api.dart';
 import 'package:fushi_engine/media/video/media_server/plex/plex_tv_auth.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/command_io.dart'
-    show addJsonFlag, wantsJson;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_server/src/server_paths.dart';
-
-const int _exitOk = 0;
-const int _exitFailure = 1;
-const int _exitUsage = 64;
-const int _exitNoInput = 66;
-const int _exitUnavailable = 69;
 
 /// 直连 PMS 时的 token 环境变量。
 const String kPlexTokenEnv = 'FUSHI_PLEX_TOKEN';
@@ -166,15 +158,13 @@ Map<String, Object?> plexMetadataToJson(PlexMetadata m) => <String, Object?>{
 
 class MediaServerModule extends CliModule {
   const MediaServerModule({
-    this.out,
-    this.err,
+    CommandIo io = const CommandIo(),
     this.env,
     this.httpClient,
     this.delay,
-  });
+  }) : _io = io;
 
-  final StringSink? out;
-  final StringSink? err;
+  final CommandIo _io;
 
   /// 测试注入点：环境变量 / 出站客户端（缺省引擎的 `createAppHttpIoClient()`）/ 轮询等待。
   final Map<String, String>? env;
@@ -247,27 +237,26 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final StringSink o = out ?? stdout;
-    final StringSink e = err ?? stderr;
+    final CommandIo io = _io.withJson(commandChainWantsJson(command));
     final ArgResults? plex = command.command;
     final ArgResults? sub = plex?.command;
     if (plex == null || plex.name != 'plex' || sub == null) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '用法: media-server plex login|logout|status|servers|ls …',
           'Usage: media-server plex login|logout|status|servers|ls …',
         ),
       );
-      return _exitUsage;
     }
     if (sub.name == 'ls' && sub.rest.length > 1) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '用法: media-server plex ls [--section <key>] [<ratingKey>]',
           'Usage: media-server plex ls [--section <key>] [<ratingKey>]',
         ),
       );
-      return _exitUsage;
     }
     return ctx.withRuntime((ServerRuntime rt) async {
       final PlexCredentialStore store = PlexCredentialStore.under(
@@ -281,12 +270,12 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
       try {
         switch (sub.name) {
           case 'login':
-            return await _login(sub, store, cred, info, o, e);
+            return await _login(sub, store, cred, info, io);
           case 'logout':
             await store.save(
               PlexAccountCredential(clientIdentifier: cred.clientIdentifier),
             );
-            o.writeln(
+            io.out.writeln(
               cred.signedIn
                   ? tr(
                       '已退出 Plex 账号 ${cred.username ?? ''}',
@@ -294,81 +283,85 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
                     )
                   : tr('本来就没登录', 'Was not signed in'),
             );
-            return _exitOk;
+            return kExitOk;
           case 'status':
             final Map<String, Object?> status = <String, Object?>{
               'signedIn': cred.signedIn,
               'username': cred.username,
               'clientIdentifier': cred.clientIdentifier,
             };
-            o.writeln(
-              wantsJson(sub)
-                  ? jsonEncode(status)
-                  : (cred.signedIn
-                        ? tr(
-                            '已登录: ${cred.username}',
-                            'Signed in: ${cred.username}',
-                          )
-                        : tr(
-                            '未登录（media-server plex login）',
-                            'Not signed in (media-server plex login)',
-                          )),
+            io.emit(
+              status,
+              cred.signedIn
+                  ? tr('已登录: ${cred.username}', 'Signed in: ${cred.username}')
+                  : tr(
+                      '未登录（media-server plex login）',
+                      'Not signed in (media-server plex login)',
+                    ),
             );
-            return _exitOk;
+            return kExitOk;
           case 'servers':
             if (!cred.signedIn) {
-              e.writeln(
+              return io.fail(
+                kExitUnavailable,
                 tr(
                   '未登录 Plex：先 media-server plex login',
                   'Not signed in to Plex: run media-server plex login first',
                 ),
               );
-              return _exitUnavailable;
             }
             final PlexTvApi tv = PlexTvApi(clientInfo: info, client: _client());
             try {
               final List<PlexResource> servers = await tv.resources(
                 cred.accountToken!,
               );
-              _renderServers(servers, wantsJson(sub), o);
-              return _exitOk;
+              _renderServers(servers, io);
+              return kExitOk;
             } finally {
               tv.close();
             }
           case 'ls':
-            return await _ls(sub, cred, info, o, e);
+            return await _ls(sub, cred, info, io);
         }
-        e.writeln(tr('未知动作: ${sub.name}', 'Unknown action: ${sub.name}'));
-        return _exitUsage;
+        return io.fail(
+          kExitUsage,
+          tr('未知动作: ${sub.name}', 'Unknown action: ${sub.name}'),
+        );
       } on PlexApiException catch (x) {
         if (x.statusCode == 401 || x.statusCode == 403) {
-          e.writeln(
+          return io.fail(
+            kExitUnavailable,
             tr(
               'Plex 拒绝了凭据（${x.statusCode}）：token 失效，重新 media-server plex login',
               'Plex rejected the credentials (${x.statusCode}): the token is no longer valid, run media-server plex login again',
             ),
           );
-          return _exitUnavailable;
         }
         if (x.statusCode == 404) {
-          e.writeln(tr('Plex 上找不到 ${x.path}', 'Not found on Plex: ${x.path}'));
-          return _exitNoInput;
+          return io.fail(
+            kExitNoInput,
+            tr('Plex 上找不到 ${x.path}', 'Not found on Plex: ${x.path}'),
+          );
         }
-        e.writeln(tr('Plex 请求失败: $x', 'Plex request failed: $x'));
-        return _exitFailure;
+        return io.fail(
+          kExitFailure,
+          tr('Plex 请求失败: $x', 'Plex request failed: $x'),
+        );
       } on FormatException catch (x) {
-        e.writeln(
+        return io.fail(
+          kExitFailure,
           tr(
             'Plex 返回了无法解析的响应: ${x.message}',
             'Plex returned a response that could not be parsed: ${x.message}',
           ),
         );
-        return _exitFailure;
       } on Exception catch (x) {
         // 引擎把 http.ClientException 包成凭据已脱敏的普通 Exception 再抛（断网 / 拒连 /
         // 超时）；能走到这里的都是传输层失败。
-        e.writeln(tr('连不上 Plex: $x', 'Cannot reach Plex: $x'));
-        return _exitUnavailable;
+        return io.fail(
+          kExitUnavailable,
+          tr('连不上 Plex: $x', 'Cannot reach Plex: $x'),
+        );
       }
     });
   }
@@ -378,27 +371,26 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
     PlexCredentialStore store,
     PlexAccountCredential cred,
     PlexClientInfo info,
-    StringSink o,
-    StringSink e,
+    CommandIo io,
   ) async {
     final int? minutes = int.tryParse(sub['timeout'] as String);
     if (minutes == null || minutes < 1) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr('--timeout 需要正整数分钟', '--timeout needs a positive number of minutes'),
       );
-      return _exitUsage;
     }
     final PlexTvApi tv = PlexTvApi(clientInfo: info, client: _client());
     try {
       final PlexPin pin = await tv.createPin();
-      o.writeln(
+      io.out.writeln(
         tr(
           '在浏览器打开下面的链接登录并授权「${info.deviceName}」：',
           'Open the link below in a browser to sign in and authorize "${info.deviceName}":',
         ),
       );
-      o.writeln(tv.authUrl(pin));
-      e.writeln(
+      io.out.writeln(tv.authUrl(pin));
+      io.err.writeln(
         tr(
           '等待授权（最多 $minutes 分钟）…',
           'Waiting for authorization (up to $minutes minutes) …',
@@ -413,10 +405,10 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
           );
       if (polled.outcome != PlexPinPollOutcome.authorized ||
           polled.token == null) {
-        e.writeln(
+        return io.fail(
+          kExitFailure,
           tr('PIN 已过期或超时，未登录', 'The PIN expired or timed out; not signed in'),
         );
-        return _exitFailure;
       }
       final PlexTvUser user = await tv.user(polled.token!);
       await store.save(
@@ -426,44 +418,42 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
           username: user.username,
         ),
       );
-      o.writeln(
+      io.out.writeln(
         tr('已登录 Plex: ${user.username}', 'Signed in to Plex: ${user.username}'),
       );
-      return _exitOk;
+      return kExitOk;
     } finally {
       tv.close();
     }
   }
 
-  void _renderServers(List<PlexResource> servers, bool json, StringSink o) {
-    if (json) {
-      o.writeln(
-        const JsonEncoder.withIndent('  ').convert(<Object?>[
-          for (final PlexResource r in servers)
-            <String, Object?>{
-              'name': r.name,
-              'id': r.clientIdentifier,
-              'owned': r.owned,
-              'connections': <Object?>[
-                for (final PlexConnection c in orderPlexConnections(
-                  r.connections,
-                ))
-                  <String, Object?>{
-                    'uri': c.uri,
-                    'local': c.local,
-                    'relay': c.relay,
-                  },
-              ],
-            },
-        ]),
-      );
+  void _renderServers(List<PlexResource> servers, CommandIo io) {
+    if (io.json) {
+      io.writeJson(<Object?>[
+        for (final PlexResource r in servers)
+          <String, Object?>{
+            'name': r.name,
+            'id': r.clientIdentifier,
+            'owned': r.owned,
+            'connections': <Object?>[
+              for (final PlexConnection c in orderPlexConnections(
+                r.connections,
+              ))
+                <String, Object?>{
+                  'uri': c.uri,
+                  'local': c.local,
+                  'relay': c.relay,
+                },
+            ],
+          },
+      ]);
       return;
     }
     if (servers.isEmpty) {
-      o.writeln(tr('（账号下没有服务器）', '(No servers under this account)'));
+      io.out.writeln(tr('（账号下没有服务器）', '(No servers under this account)'));
     }
     for (final PlexResource r in servers) {
-      o.writeln(
+      io.out.writeln(
         tr(
           '${r.name}  ${r.clientIdentifier}${r.owned ? '' : '  (分享)'}  ${r.connections.length} 条连接',
           '${r.name}  ${r.clientIdentifier}${r.owned ? '' : '  (shared)'}  ${r.connections.length} connections',
@@ -487,7 +477,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
       if (token.isEmpty) {
         return (
           null,
-          _exitUnavailable,
+          kExitUnavailable,
           tr(
             '--url 直连需要环境变量 $kPlexTokenEnv（或先 login）',
             '--url direct connection needs the environment variable $kPlexTokenEnv (or log in first)',
@@ -498,7 +488,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
       if (normalized.isEmpty) {
         return (
           null,
-          _exitUsage,
+          kExitUsage,
           tr('--url 不是合法地址', '--url is not a valid address'),
         );
       }
@@ -509,14 +499,14 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
           clientInfo: info,
           client: _client(),
         ),
-        _exitOk,
+        kExitOk,
         '',
       );
     }
     if (!cred.signedIn) {
       return (
         null,
-        _exitUnavailable,
+        kExitUnavailable,
         tr(
           '未登录 Plex：先 media-server plex login，或用 --url 直连',
           'Not signed in to Plex: run media-server plex login first, or use --url to connect directly',
@@ -536,7 +526,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
       final String names = servers.map((PlexResource r) => r.name).join(', ');
       return (
         null,
-        selector == null && servers.length > 1 ? _exitUsage : _exitNoInput,
+        selector == null && servers.length > 1 ? kExitUsage : kExitNoInput,
         selector == null
             ? tr(
                 '账号下有多台服务器（$names），用 --server 指定',
@@ -562,7 +552,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
     if (reachable == null) {
       return (
         null,
-        _exitUnavailable,
+        kExitUnavailable,
         tr(
           '服务器「${server.name}」的所有连接地址都连不上',
           'None of the connection addresses of server "${server.name}" is reachable',
@@ -576,7 +566,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
         clientInfo: info,
         client: _client(),
       ),
-      _exitOk,
+      kExitOk,
       '',
     );
   }
@@ -585,8 +575,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
     ArgResults sub,
     PlexAccountCredential cred,
     PlexClientInfo info,
-    StringSink o,
-    StringSink e,
+    CommandIo io,
   ) async {
     final int? start = int.tryParse(sub['start'] as String);
     final int? size = int.tryParse(sub['size'] as String);
@@ -596,71 +585,64 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
         size == null ||
         size < 1 ||
         (section != null && sub.rest.isNotEmpty)) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '--start 需 ≥0、--size 需 ≥1；--section 与 <ratingKey> 二选一',
           '--start must be >= 0 and --size must be >= 1; use either --section or <ratingKey>',
         ),
       );
-      return _exitUsage;
     }
     final (PlexApi? api, int code, String why) = await _resolveServer(
       sub,
       cred,
       info,
     );
-    if (api == null) {
-      e.writeln(why);
-      return code;
-    }
-    final bool json = wantsJson(sub);
+    if (api == null) return io.fail(code, why);
+    final bool json = io.json;
     try {
       if (section == null && sub.rest.isEmpty) {
         final List<PlexSection> sections = await api.sections();
         if (json) {
-          o.writeln(
-            const JsonEncoder.withIndent('  ').convert(<String, Object?>{
-              'server': api.serverUrl,
-              'sections': <Object?>[
-                for (final PlexSection s in sections)
-                  <String, Object?>{
-                    'key': s.key,
-                    'title': s.title,
-                    'type': s.type,
-                  },
-              ],
-            }),
-          );
+          io.writeJson(<String, Object?>{
+            'server': api.serverUrl,
+            'sections': <Object?>[
+              for (final PlexSection s in sections)
+                <String, Object?>{
+                  'key': s.key,
+                  'title': s.title,
+                  'type': s.type,
+                },
+            ],
+          });
         } else {
           for (final PlexSection s in sections) {
-            o.writeln('${s.key}  ${s.title}  (${s.type})');
+            io.out.writeln('${s.key}  ${s.title}  (${s.type})');
           }
         }
-        return _exitOk;
+        return kExitOk;
       }
       final PlexMetadataPage page = section != null
           ? await api.sectionItems(section, start: start, size: size)
           : await api.children(sub.rest.single, start: start, size: size);
       if (json) {
-        o.writeln(
-          const JsonEncoder.withIndent('  ').convert(<String, Object?>{
-            'server': api.serverUrl,
-            'start': start,
-            'totalSize': page.totalSize,
-            'items': <Object?>[
-              for (final PlexMetadata m in page.items) plexMetadataToJson(m),
-            ],
-          }),
-        );
+        io.writeJson(<String, Object?>{
+          'server': api.serverUrl,
+          'start': start,
+          'totalSize': page.totalSize,
+          'items': <Object?>[
+            for (final PlexMetadata m in page.items) plexMetadataToJson(m),
+          ],
+        });
       } else {
         for (final PlexMetadata m in page.items) {
           final String index = m.index == null ? '' : '#${m.index} ';
-          o.writeln(
+          io.out.writeln(
             '${m.ratingKey}  [${m.type}] $index${m.title}${m.year == null ? '' : ' (${m.year})'}',
           );
         }
         if (start + page.rawCount < page.totalSize) {
-          o.writeln(
+          io.out.writeln(
             tr(
               '… 共 ${page.totalSize} 条，下一页 --start ${start + page.rawCount}',
               '… ${page.totalSize} items in total, next page --start ${start + page.rawCount}',
@@ -668,7 +650,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
           );
         }
       }
-      return _exitOk;
+      return kExitOk;
     } finally {
       api.close();
     }

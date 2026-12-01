@@ -15,7 +15,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipelin
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_work_context_loader.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
-import 'package:fushi_server/src/commands/command_io.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/commands/subgen_commands.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';

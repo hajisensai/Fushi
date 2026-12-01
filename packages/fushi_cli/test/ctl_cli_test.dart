@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -107,7 +108,7 @@ void main() {
       pollInterval: const Duration(milliseconds: 20),
       groups: testGroups,
     );
-    expect(code, kCliExitOk, reason: err.toString());
+    expect(code, kExitOk, reason: err.toString());
     expect(
       (jsonDecode(out.toString().trim()) as Map<String, Object?>)['running'],
       isTrue,
@@ -115,7 +116,7 @@ void main() {
   });
 
   test('status：没在运行 → 69，且不拉起 app', () async {
-    expect(await run(<String>['status', '--json']), kCliExitUnavailable);
+    expect(await run(<String>['status', '--json']), kExitUnavailable);
     expect(jsonDecode(out.toString().trim()), <String, Object?>{
       'running': false,
     });
@@ -123,7 +124,7 @@ void main() {
 
   test('status：在运行 → JSON 带 pid 与就绪状态', () async {
     await startApp();
-    expect(await run(<String>['--json', 'status']), kCliExitOk);
+    expect(await run(<String>['--json', 'status']), kExitOk);
     final Map<String, Object?> json =
         jsonDecode(out.toString().trim()) as Map<String, Object?>;
     expect(json['running'], isTrue);
@@ -138,7 +139,7 @@ void main() {
     );
     expect(
       await run(<String>['status']),
-      kCliExitUnavailable,
+      kExitUnavailable,
       reason: err.toString(),
     );
   });
@@ -164,14 +165,14 @@ void main() {
     );
     expect(
       await run(<String>['status']),
-      kCliExitUnavailable,
+      kExitUnavailable,
       reason: err.toString(),
     );
   });
 
   test('open：相对路径在 CLI 侧转成绝对路径', () async {
     final FakeHandler handler = await startApp();
-    expect(await run(<String>['open', 'clips/a.mkv']), kCliExitOk);
+    expect(await run(<String>['open', 'clips/a.mkv']), kExitOk);
     expect(handler.opened.single, p.normalize(p.absolute('clips/a.mkv')));
   });
 
@@ -183,13 +184,13 @@ void main() {
 
   test('open：app 拒绝 → 退出码 1 并说明原因', () async {
     await startApp();
-    expect(await run(<String>['open', '/x/a.txt']), kCliExitFailed);
+    expect(await run(<String>['open', '/x/a.txt']), kExitFailure);
     expect(err.toString(), contains('unsupported'));
   });
 
   test('lookup：多个参数拼成一个词', () async {
     final FakeHandler handler = await startApp();
-    expect(await run(<String>['lookup', 'hello', 'world']), kCliExitOk);
+    expect(await run(<String>['lookup', 'hello', 'world']), kExitOk);
     expect(handler.lookups, <String>['hello world']);
   });
 
@@ -210,21 +211,18 @@ void main() {
         }());
       },
     );
-    expect(code, kCliExitOk, reason: err.toString());
+    expect(code, kExitOk, reason: err.toString());
     expect(launched, <String>[app]);
     expect(handler!.lookups, <String>['猫']);
   });
 
   test('--no-launch：没在运行就失败，不拉起', () async {
     await fakeAppBinary();
-    expect(
-      await run(<String>['--no-launch', 'lookup', '猫']),
-      kCliExitUnavailable,
-    );
+    expect(await run(<String>['--no-launch', 'lookup', '猫']), kExitUnavailable);
   });
 
   test('找不到 app → 69', () async {
-    expect(await run(<String>['lookup', '猫']), kCliExitUnavailable);
+    expect(await run(<String>['lookup', '猫']), kExitUnavailable);
     expect(err.toString(), contains(kFushiAppEnv));
   });
 
@@ -235,24 +233,24 @@ void main() {
       '1',
       'start',
     ], starter: (String exe, List<String> args) async {});
-    expect(code, kCliExitTempFail);
+    expect(code, kExitTempFail);
     expect(err.toString(), contains('超时'));
   });
 
   test('quit：没在运行也算成功', () async {
-    expect(await run(<String>['quit']), kCliExitOk);
+    expect(await run(<String>['quit']), kExitOk);
   });
 
   test('quit：转交给 app', () async {
     final FakeHandler handler = await startApp();
-    expect(await run(<String>['quit']), kCliExitOk);
+    expect(await run(<String>['quit']), kExitOk);
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(handler.quits, 1);
   });
 
   test('域命令：按命令表拼请求并输出 JSON', () async {
     await startApp();
-    expect(await run(<String>['--json', 'library', 'ls']), kCliExitOk);
+    expect(await run(<String>['--json', 'library', 'ls']), kExitOk);
     expect(jsonDecode(out.toString().trim()), <String, Object?>{
       'books': <Object?>[
         <String, Object?>{'key': 'a/1', 'title': '猫の本'},
@@ -262,26 +260,26 @@ void main() {
 
   test('域命令：app 回 404 → 退出码 1 并带原因', () async {
     await startApp();
-    expect(await run(<String>['library', 'rm', 'zzz']), kCliExitFailed);
+    expect(await run(<String>['library', 'rm', 'zzz']), kExitFailure);
     expect(err.toString(), contains('没有这本书'));
   });
 
   test('域命令：缺位置参数 → 64，且不拉起 app', () async {
-    expect(await run(<String>['library', 'rm']), kCliExitUsage);
+    expect(await run(<String>['library', 'rm']), kExitUsage);
     expect(err.toString(), contains('<key>'));
   });
 
   test('域命令：只给域名 → 列出子命令', () async {
-    expect(await run(<String>['library', '--help']), kCliExitOk);
+    expect(await run(<String>['library', '--help']), kExitOk);
     expect(out.toString(), contains('rm <key>'));
   });
 
   test('没有命令 → 用法错误', () async {
-    expect(await run(const <String>[]), kCliExitUsage);
+    expect(await run(const <String>[]), kExitUsage);
   });
 
   test('mcp：没给配对令牌 → 64，且不拉起 app、stdout 不写东西', () async {
-    expect(await run(const <String>['mcp']), kCliExitUsage);
+    expect(await run(const <String>['mcp']), kExitUsage);
     expect('$out', isEmpty);
     expect('$err', contains(kMcpTokenEnv));
   });

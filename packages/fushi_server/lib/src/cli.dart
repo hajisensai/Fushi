@@ -32,15 +32,13 @@ import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
 import 'package:fushi_engine/asr/asr_host_job_runner.dart'
     show asrAudioProfileForJob, parseAsrAudioProfile;
-import 'package:fushi_server/src/self_update/server_self_updater.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/admin/admin_server.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/cli_modules.dart';
-import 'package:fushi_server/src/commands/command_io.dart'
-    show commandChainWantsJson, kExitUnavailable;
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/ctl_commands.dart';
 import 'package:fushi_server/src/dictionary_host.dart'
@@ -210,7 +208,7 @@ void _usage(ArgParser parser) {
 
 Future<int> runFushiServerCli(List<String> args) async {
   // 帮助文案建 parser 时就按语言出，所以先定语言（只读配置里的 language 一行）。
-  serverLanguage = resolveServerLanguage(
+  outputLanguage = resolveServerLanguage(
     args,
     defaultConfigFileName: kDefaultConfigFileName,
   );
@@ -221,7 +219,7 @@ Future<int> runFushiServerCli(List<String> args) async {
   } on FormatException catch (e) {
     stderr.writeln(e.message);
     _usage(parser);
-    return 64;
+    return kExitUsage;
   }
   final ArgResults? command = results.command;
   final bool helpRequested = results['help'] as bool;
@@ -345,7 +343,7 @@ Future<int> _dispatch(
     }
   }
   _usage(parser);
-  return 64;
+  return kExitUsage;
 }
 
 Future<int> _init(File configFile, ArgResults command) async {
@@ -356,7 +354,7 @@ Future<int> _init(File configFile, ArgResults command) async {
         'Already exists: ${configFile.path} (not overwritten)',
       ),
     );
-    return 1;
+    return kExitFailure;
   }
   final String dataDir =
       command['data-dir'] as String? ?? p.join(configFile.parent.path, 'data');
@@ -364,11 +362,11 @@ Future<int> _init(File configFile, ArgResults command) async {
   config = config.copyWith(
     port: int.tryParse(command['port'] as String) ?? ServerConfig.defaultPort,
     deviceName: command['device-name'] as String? ?? config.deviceName,
-    language: command['language'] as String? ?? serverLanguage,
+    language: command['language'] as String? ?? outputLanguage,
     adminToken: FushiSyncServer.generateToken(),
   );
   await config.save(configFile);
-  serverLanguage = config.language;
+  outputLanguage = config.language;
   stdout.writeln(tr('已写入 ${configFile.path}', 'Wrote ${configFile.path}'));
   stdout.writeln('data_dir: ${config.dataDir}');
   stdout.writeln(
@@ -383,7 +381,7 @@ Future<int> _init(File configFile, ArgResults command) async {
       'Next: add library folders to libraries[], then run fushi_server serve',
     ),
   );
-  return 0;
+  return kExitOk;
 }
 
 Future<int> _serve(ServerRuntime rt, {required bool scan, bool? prune}) async {
@@ -398,7 +396,7 @@ Future<int> _serve(ServerRuntime rt, {required bool scan, bool? prune}) async {
     await host.start();
   } on SyncServerPortInUseException catch (e) {
     stderr.writeln(tr('端口被占用: $e', 'Port in use: $e'));
-    return 75;
+    return kExitConflict;
   }
   stdout.writeln(
     '${tr('fushi_server 已启动', 'fushi_server started')}: '
@@ -527,7 +525,7 @@ Future<int> _scan(ServerRuntime rt, {bool? prune, bool? scrape}) async {
         'No libraries[] in the config; nothing to scan.',
       ),
     );
-    return 0;
+    return kExitOk;
   }
   final ScanSummary summary = await LibraryScanner(
     db: rt.db,
@@ -608,7 +606,7 @@ Future<int> _status(ServerRuntime rt) async {
   stdout.writeln('libraries:   ${rt.config.libraries.length}');
   stdout.writeln('videos:      $videos');
   stdout.writeln('paired:      ${peers.length}');
-  return 0;
+  return kExitOk;
 }
 
 Future<int> _pair(ServerRuntime rt, List<String> rest) async {
@@ -618,7 +616,7 @@ Future<int> _pair(ServerRuntime rt, List<String> rest) async {
       final List<FushiPairedPeerRow> peers = await rt.db.getPairedPeers();
       if (peers.isEmpty) {
         stdout.writeln(tr('（尚无已配对设备）', '(no paired devices yet)'));
-        return 0;
+        return kExitOk;
       }
       final InterconnectOwnerDeviceStore ownerDevices =
           InterconnectOwnerDeviceStore(rt.db);
@@ -637,13 +635,13 @@ Future<int> _pair(ServerRuntime rt, List<String> rest) async {
           '${owner ? tr('  [我的设备]', '  [my device]') : ''}',
         );
       }
-      return 0;
+      return kExitOk;
     case 'revoke':
       if (rest.length < 2) {
         stderr.writeln(
           tr('用法: pair revoke <peerId>', 'Usage: pair revoke <peerId>'),
         );
-        return 64;
+        return kExitUsage;
       }
       // host 没在这个进程里跑：直接改库（在跑的那个进程下次读凭据时生效）。
       final bool revoked = await revokeInterconnectPairedPeer(rt.db, rest[1]);
@@ -660,7 +658,7 @@ Future<int> _pair(ServerRuntime rt, List<String> rest) async {
           'Usage: pair ls | pair revoke <peerId>',
         ),
       );
-      return 64;
+      return kExitUsage;
   }
 }
 
@@ -678,7 +676,7 @@ Future<int> _admin(ServerRuntime rt, List<String> rest) async {
           'New admin_token: ${next.adminToken}',
         ),
       );
-      return 0;
+      return kExitOk;
     case 'reset-tls':
       // 数据目录锁由 withServerRuntime 持有：serve 在跑时这里拿不到锁（75），
       // 不会在运行中的进程脚下换掉证书。
@@ -697,7 +695,7 @@ Future<int> _admin(ServerRuntime rt, List<String> rest) async {
           'Paired devices pin the old fingerprint and will refuse to connect; pair them with this server again.',
         ),
       );
-      return 0;
+      return kExitOk;
     default:
       stderr.writeln(
         tr(
@@ -705,7 +703,7 @@ Future<int> _admin(ServerRuntime rt, List<String> rest) async {
           'Usage: admin reset-token | admin reset-tls',
         ),
       );
-      return 64;
+      return kExitUsage;
   }
 }
 
@@ -760,7 +758,7 @@ asr.AsrLanguage? _languageArg(ArgResults command) {
 
 Future<int> _models(ServerRuntime rt, ArgResults command) async {
   final String sub = command.rest.isEmpty ? 'status' : command.rest.first;
-  if (!_applyModelArg(command)) return 64;
+  if (!_applyModelArg(command)) return kExitUsage;
   final asr.AsrTranscriptionService service =
       createServerAsrTranscriptionService(
         audioProfile:
@@ -791,11 +789,11 @@ Future<int> _models(ServerRuntime rt, ArgResults command) async {
     stdout.writeln(
       _mossStatusLine(await mossProvisionStatus(backend: mossBackend)),
     );
-    return 0;
+    return kExitOk;
   }
   if (sub == 'pull') {
     final asr.AsrLanguage? language = _languageArg(command);
-    if (language == null) return 64;
+    if (language == null) return kExitUsage;
     final asr.AsrTranscribePlan plan = await service.plan(
       language: language,
       preference: asr.AsrAccelerationPreference.auto,
@@ -804,7 +802,7 @@ Future<int> _models(ServerRuntime rt, ArgResults command) async {
       stdout.writeln(
         tr('${language.tag}: 模型已就绪', '${language.tag}: model ready'),
       );
-      return 0;
+      return kExitOk;
     }
     String last = '';
     await for (final asr.ModelDownloadEvent e in service.downloadModel(
@@ -821,14 +819,14 @@ Future<int> _models(ServerRuntime rt, ArgResults command) async {
     stdout.writeln(
       tr('${language.tag}: 下载完成', '${language.tag}: download complete'),
     );
-    return 0;
+    return kExitOk;
   }
   stderr.writeln(
     '${tr('用法', 'Usage')}: '
     'models status | models pull --language <tag> [--profile mixedAudio] '
     '| models pull moss [--moss-backend auto|cuda|vulkan|cpu]',
   );
-  return 64;
+  return kExitUsage;
 }
 
 /// `models status` 里 MOSS 那一行。
@@ -854,7 +852,7 @@ Future<int> _pullMoss(MossBackendPreference backend) async {
         'MOSS is unavailable on this machine: ${before.unavailableReason}',
       ),
     );
-    return 69;
+    return kExitUnavailable;
   }
   if (before.ready) {
     stdout.writeln(
@@ -863,7 +861,7 @@ Future<int> _pullMoss(MossBackendPreference backend) async {
         'moss: ready (${before.decision.backend!.cliValue})',
       ),
     );
-    return 0;
+    return kExitOk;
   }
   String last = '';
   await for (final asr.ModelDownloadEvent e in ensureMossProvisioned(
@@ -882,7 +880,7 @@ Future<int> _pullMoss(MossBackendPreference backend) async {
       'moss: downloaded, verified and unpacked (${before.decision.backend!.cliValue})',
     ),
   );
-  return 0;
+  return kExitOk;
 }
 
 /// 离线直转：不经 HTTP，方便脚本与排障（与 `/api/jobs` 的 asr runner 同一条链路）。
@@ -894,16 +892,16 @@ Future<int> _transcribe(ServerRuntime rt, ArgResults command) async {
         'Usage: transcribe <audio> --language <tag> [--out x.srt]',
       ),
     );
-    return 64;
+    return kExitUsage;
   }
   final String audio = p.absolute(command.rest.first);
   if (!await File(audio).exists()) {
     stderr.writeln(tr('找不到文件: $audio', 'File not found: $audio'));
-    return 66;
+    return kExitNoInput;
   }
   final asr.AsrLanguage? language = _languageArg(command);
-  if (language == null) return 64;
-  if (!_applyModelArg(command)) return 64;
+  if (language == null) return kExitUsage;
+  if (!_applyModelArg(command)) return kExitUsage;
   final asr.AsrAccelerationPreference preference = command['cpu'] as bool
       ? asr.AsrAccelerationPreference.cpuOnly
       : asr.AsrAccelerationPreference.auto;
@@ -925,7 +923,7 @@ Future<int> _transcribe(ServerRuntime rt, ArgResults command) async {
         '${language.tag} model not downloaded: run fushi_server models pull -l ${language.tag} --profile ${service.audioProfile.name} first',
       ),
     );
-    return 69;
+    return kExitUnavailable;
   }
   final asr.AsrRunningTranscription running = await service.start(
     audioPaths: <String>[audio],
@@ -956,7 +954,7 @@ Future<int> _transcribe(ServerRuntime rt, ArgResults command) async {
   stderr.writeln();
   if (result == null) {
     stderr.writeln(tr('转录未产生结果', 'Transcription produced no result'));
-    return 1;
+    return kExitFailure;
   }
   final String out = command['out'] as String? ?? p.setExtension(audio, '.srt');
   await File(result.srtPath).copy(out);
@@ -972,5 +970,5 @@ Future<int> _transcribe(ServerRuntime rt, ArgResults command) async {
       'Wrote $out (${result.cueCount} subtitle lines)',
     ),
   );
-  return 0;
+  return kExitOk;
 }

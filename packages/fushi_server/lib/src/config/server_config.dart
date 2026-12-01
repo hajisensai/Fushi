@@ -15,7 +15,7 @@ import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/config/server_torrent_session_config.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// 服务端扫描根支持的 kind：`fushi_server.yaml` 的 `libraries[].kind`、admin API 新增
 /// 库根与 WebUI 选择框共用这一份，与 `LibraryScanner.scanAll` 的分派一一对应。
@@ -199,13 +199,11 @@ class ServerConfig {
   ];
 
   /// `language`：WebUI（以及服务端面向人的输出）用的界面语言。
-  static const String languageEnglish = 'en';
-  static const String languageChinese = 'zh';
-  static const List<String> supportedLanguages = <String>[
-    languageEnglish,
-    languageChinese,
-  ];
-  static const String defaultLanguage = languageEnglish;
+  /// 取值与人读输出语言同一份（`package:fushi_cli/cli_output.dart`）。
+  static const String languageEnglish = kOutputLanguageEnglish;
+  static const String languageChinese = kOutputLanguageChinese;
+  static const List<String> supportedLanguages = kOutputLanguages;
+  static const String defaultLanguage = kDefaultOutputLanguage;
 
   /// 已有配置文件里没写 `language` 时用的语言：这些是加这个键之前装的服务端，
   /// 界面一直是中文，升级后保持中文；新装（`init` 写出的配置）才是 [defaultLanguage]。

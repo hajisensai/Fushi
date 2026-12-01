@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/tracking/bangumi_api_client.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
@@ -68,8 +69,7 @@ void main() {
     Map<String, String> env = const <String, String>{},
   }) {
     final TrackingModule module = TrackingModule(
-      out: out,
-      err: err,
+      io: CommandIo(out: out, err: err),
       env: env,
       apiFactory: (String token) => _FakeBangumi(token, calls),
     );

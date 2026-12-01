@@ -55,9 +55,8 @@ import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show kMangaOcrOutDirName, kMangaOcrOutputFileName;
 import 'package:fushi_engine/utils/archive/archive_volumes.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/command_io.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/discovery_import_host.dart';
-import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;

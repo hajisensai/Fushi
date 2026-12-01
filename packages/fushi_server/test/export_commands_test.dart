@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart';
@@ -75,7 +76,9 @@ void main() {
   });
 
   Future<int> export(List<String> args) {
-    final ExportModule module = ExportModule(out: out, err: err);
+    final ExportModule module = ExportModule(
+      io: CommandIo(out: out, err: err),
+    );
     final ArgParser parser = ArgParser();
     module.register(parser);
     return module.run(

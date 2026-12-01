@@ -10,7 +10,7 @@ import 'dart:typed_data';
 import 'package:args/args.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/video_clip_exporter.dart';
-import 'package:fushi_server/src/commands/command_io.dart'
+import 'package:fushi_cli/cli_output.dart'
     show CommandIo, kExitFailure, kExitOk, kExitUnavailable, kExitUsage;
 import 'package:fushi_server/src/commands/video_commands.dart';
 import 'package:path/path.dart' as p;

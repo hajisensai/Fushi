@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_signing.dart';
@@ -210,8 +211,7 @@ void main() {
     out.clear();
     err.clear();
     final LeaderboardModule module = LeaderboardModule(
-      out: out,
-      err: err,
+      io: CommandIo(out: out, err: err),
       env: env,
       readSecret: stdinSecret ?? (String _) async => null,
       httpClientFactory: () async => http.Client(),

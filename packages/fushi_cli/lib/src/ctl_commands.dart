@@ -3,11 +3,10 @@
 /// 渲染结果。新增命令只动对应域文件，不碰 CLI 主循环。
 library;
 
-import 'dart:convert';
-
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
+import 'cli_output.dart' show formatJson;
 import 'ops/fushi_op.dart' show OpParam;
 import 'ops/op_spec.dart';
 
@@ -275,8 +274,7 @@ String ctlAbsolutePath(String raw) {
 }
 
 /// 缺省渲染：缩进 JSON。
-String renderCtlJson(Object? data) =>
-    const JsonEncoder.withIndent('  ').convert(data);
+String renderCtlJson(Object? data) => formatJson(data);
 
 /// 把 `List<Map>` 渲染成对齐的文本表；[columns] 是 `(表头, 字段名)`。
 String renderCtlTable(

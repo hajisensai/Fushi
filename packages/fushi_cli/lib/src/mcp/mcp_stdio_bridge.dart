@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../cli_output.dart' show kExitOk;
 import '../ctl_endpoint.dart';
 import 'mcp_http.dart';
 import 'mcp_server.dart';
@@ -67,7 +68,7 @@ class McpStdioBridge {
     }
     await Future.wait(_inFlight.toList());
     if (_ownsHttp) _http.close(force: true);
-    return 0;
+    return kExitOk;
   }
 
   Future<void> _forward(String line) async {

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:drift/native.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
@@ -66,7 +67,9 @@ void main() {
 
     setUp(() async {
       h = await CommandHarness.create();
-      module = BackupModule(out: h.out, err: h.err);
+      module = BackupModule(
+        io: CommandIo(out: h.out, err: h.err),
+      );
     });
     tearDown(() => h.dispose());
 

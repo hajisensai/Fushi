@@ -13,11 +13,11 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
 
+import 'cli_output.dart';
 import 'ctl_client.dart';
 import 'ctl_command_registry.dart';
 import 'ctl_commands.dart';
@@ -27,33 +27,13 @@ import 'ctl_paths.dart';
 import 'ctl_protocol.dart';
 import 'mcp/mcp_stdio_bridge.dart';
 
-/// 退出码：沿用 `fushi_server ctl` 的 sysexits 约定，两个 CLI 在脚本里同一套判断。
-const int kCliExitOk = 0;
-
-/// app 拒绝了请求（不支持的目标 / 文件不存在 / 模块关闭）或其它 4xx/5xx。
-const int kCliExitFailed = 1;
-
-/// 用法错误（EX_USAGE）。
-const int kCliExitUsage = 64;
-
-/// app 没在运行 / 找不到或起不来 app（EX_UNAVAILABLE）。`status` 未运行时也是它，
-/// 便于脚本 `if fushi_cli status; then …`。
-const int kCliExitUnavailable = 69;
-
-/// 拉起后等不到就绪 / app 还在初始化（EX_TEMPFAIL，稍后重试）。
-const int kCliExitTempFail = 75;
-
-/// 控制通道鉴权失败（EX_NOPERM）。
-const int kCliExitNoPerm = 77;
-
-/// 解析不出控制通道目录（EX_CONFIG）。
-const int kCliExitConfig = 78;
-
 const Duration _defaultTimeout = Duration(seconds: 90);
 
-ArgParser _buildParser(List<CtlCommandGroup> groups) {
-  final ArgParser parser = ArgParser()
-    ..addFlag('json', negatable: false, help: '输出 JSON（便于脚本解析）')
+/// `fushi_cli` 的参数表（全局选项 + 内置命令 + [groups] 里登记的命令组）。
+ArgParser buildCtlCliParser([
+  List<CtlCommandGroup> groups = kCtlCommandGroups,
+]) {
+  final ArgParser parser = addJsonFlag(ArgParser())
     ..addOption(
       'app',
       help: 'Fushi app 可执行文件路径（缺省查 FUSHI_APP / CLI 同级目录 / 默认安装位置）',
@@ -120,7 +100,7 @@ void _usage(ArgParser parser, List<CtlCommandGroup> groups, StringSink sink) {
     ..writeln()
     ..writeln('commands:')
     ..writeln(
-      '  status              app 是否在运行（不拉起 app；未运行退出码 $kCliExitUnavailable）',
+      '  status              app 是否在运行（不拉起 app；未运行退出码 $kExitUnavailable）',
     )
     ..writeln('  start               确保 app 在运行并就绪')
     ..writeln('  open <路径|URL>     打开视频文件 / fushi:// 深链 / 卡片来源 URL')
@@ -158,32 +138,30 @@ Future<int> runFushiCli(
 }) async {
   final StringSink stdoutSink = out ?? stdout;
   final StringSink stderrSink = err ?? stderr;
-  final ArgParser parser = _buildParser(groups);
+  final ArgParser parser = buildCtlCliParser(groups);
   final ArgResults results;
   try {
     results = parser.parse(args);
   } on FormatException catch (e) {
     stderrSink.writeln(e.message);
     _usage(parser, groups, stderrSink);
-    return kCliExitUsage;
+    return kExitUsage;
   }
   final ArgResults? command = results.command;
   if (results['help'] as bool || command == null) {
     _usage(parser, groups, results['help'] as bool ? stdoutSink : stderrSink);
-    return results['help'] as bool ? kCliExitOk : kCliExitUsage;
+    return results['help'] as bool ? kExitOk : kExitUsage;
   }
   final int? timeoutSeconds = int.tryParse(results['timeout'] as String);
   if (timeoutSeconds == null || timeoutSeconds <= 0) {
     stderrSink.writeln('--timeout 必须是正整数秒');
-    return kCliExitUsage;
+    return kExitUsage;
   }
 
   final Map<String, String> env = environment ?? Platform.environment;
   final String os = operatingSystem ?? Platform.operatingSystem;
   final _Cli cli = _Cli(
-    json: results['json'] as bool,
-    out: stdoutSink,
-    err: stderrSink,
+    io: CommandIo(out: stdoutSink, err: stderrSink, json: wantsJson(results)),
     environment: env,
     operatingSystem: os,
     cliExecutable: cliExecutable ?? Platform.resolvedExecutable,
@@ -222,9 +200,7 @@ class _CliFailure implements Exception {
 
 class _Cli {
   _Cli({
-    required this.json,
-    required this.out,
-    required this.err,
+    required this.io,
     required this.environment,
     required this.operatingSystem,
     required this.cliExecutable,
@@ -247,9 +223,11 @@ class _Cli {
   final Future<String?> Function() readLine;
   final ArgParser parser;
 
-  final bool json;
-  final StringSink out;
-  final StringSink err;
+  /// 输出端（全仓 CLI 共用的约定，见 cli_output.dart）。
+  final CommandIo io;
+  bool get json => io.json;
+  StringSink get out => io.out;
+  StringSink get err => io.err;
   final Map<String, String> environment;
   final String operatingSystem;
   final String cliExecutable;
@@ -275,7 +253,7 @@ class _Cli {
             status.toJson(),
             '就绪：Fushi ${status.version ?? ''}（pid ${status.pid}）',
           );
-          return kCliExitOk;
+          return kExitOk;
         case 'open':
           return await _open(command.rest);
         case 'lookup':
@@ -288,19 +266,17 @@ class _Cli {
       for (final CtlCommandGroup group in groups) {
         if (group.name == command.name) return await _runGroup(group, command);
       }
-      throw _CliFailure(kCliExitUsage, '未知命令：${command.name}');
+      throw _CliFailure(kExitUsage, '未知命令：${command.name}');
     } on _CliFailure catch (failure) {
-      _fail(failure.message, failure.exitCode);
-      return failure.exitCode;
+      return io.fail(failure.exitCode, failure.message);
     } on CtlException catch (error) {
       final int code = switch (error.code) {
-        kCtlErrorUnauthorized => kCliExitNoPerm,
-        kCtlErrorNotReady || 'conflict' => kCliExitTempFail,
-        kCtlErrorUnreachable => kCliExitUnavailable,
-        _ => kCliExitFailed,
+        kCtlErrorUnauthorized => kExitNoPerm,
+        kCtlErrorNotReady || 'conflict' => kExitTempFail,
+        kCtlErrorUnreachable => kExitUnavailable,
+        _ => kExitFailure,
       };
-      _fail(_describe(error), code);
-      return code;
+      return io.fail(code, _describe(error));
     }
   }
 
@@ -308,14 +284,14 @@ class _Cli {
     final ArgResults? sub = groupArgs.command;
     if (sub == null) {
       _groupUsage(group, groupArgs['help'] as bool ? out : err);
-      return groupArgs['help'] as bool ? kCliExitOk : kCliExitUsage;
+      return groupArgs['help'] as bool ? kExitOk : kExitUsage;
     }
     final CtlCommandSpec spec = group.find(sub.name!)!;
     final ArgParser commandParser =
         parser.commands[group.name]!.commands[spec.name]!;
     if (sub['help'] as bool) {
       _commandUsage(group, spec, commandParser, out);
-      return kCliExitOk;
+      return kExitOk;
     }
     final CtlRequestSpec request;
     final CtlCommandContext commandContext = CtlCommandContext(sub);
@@ -324,7 +300,7 @@ class _Cli {
     } on CtlUsageError catch (error) {
       err.writeln(error.message);
       _commandUsage(group, spec, commandParser, err);
-      return kCliExitUsage;
+      return kExitUsage;
     }
     await _ensureReady();
     final Object? data = await _client!.call(
@@ -349,30 +325,30 @@ class _Cli {
       );
     }
     if (json) {
-      out.writeln(jsonEncode(data));
+      io.writeJson(data);
     } else {
       out.writeln((spec.render ?? renderCtlJson)(data));
     }
-    if (data is Map && data['ok'] == false) return kCliExitFailed;
-    return kCliExitOk;
+    if (data is Map && data['ok'] == false) return kExitFailure;
+    return kExitOk;
   }
 
   Future<int> _status() async {
     final CtlAppStatus? status = await _probe();
     if (status == null) {
       _emit(const <String, Object?>{'running': false}, 'Fushi 没有在运行');
-      return kCliExitUnavailable;
+      return kExitUnavailable;
     }
     _emit(<String, Object?>{
       'running': true,
       ...status.toJson(),
     }, 'Fushi 正在运行（pid ${status.pid}，${status.initialised ? '已就绪' : '初始化中'}）');
-    return kCliExitOk;
+    return kExitOk;
   }
 
   Future<int> _open(List<String> rest) async {
     if (rest.length != 1)
-      throw const _CliFailure(kCliExitUsage, '用法：fushi_cli open <路径|URL>');
+      throw const _CliFailure(kExitUsage, '用法：fushi_cli open <路径|URL>');
     final String target = ctlAbsolutePath(rest.single);
     await _ensureReady();
     final CtlOpenKind? kind = await _client!.open(target);
@@ -381,17 +357,17 @@ class _Cli {
       'target': target,
       'kind': kind?.wireName,
     }, '已交给 Fushi 打开：$target');
-    return kCliExitOk;
+    return kExitOk;
   }
 
   Future<int> _lookup(List<String> rest) async {
     final String word = rest.join(' ').trim();
     if (word.isEmpty)
-      throw const _CliFailure(kCliExitUsage, '用法：fushi_cli lookup <词>');
+      throw const _CliFailure(kExitUsage, '用法：fushi_cli lookup <词>');
     await _ensureReady();
     await _client!.lookup(word);
     _emit(<String, Object?>{'ok': true, 'word': word}, '已弹出查词：$word');
-    return kCliExitOk;
+    return kExitOk;
   }
 
   Future<int> _quit() async {
@@ -401,11 +377,11 @@ class _Cli {
         'ok': true,
         'running': false,
       }, 'Fushi 没有在运行');
-      return kCliExitOk;
+      return kExitOk;
     }
     await _client!.quit();
     _emit(<String, Object?>{'ok': true, 'pid': status.pid}, '已请求 Fushi 退出');
-    return kCliExitOk;
+    return kExitOk;
   }
 
   /// `fushi_cli mcp`：stdio ↔ app 控制通道 `/mcp` 的桥（[McpStdioBridge]）。
@@ -422,14 +398,14 @@ class _Cli {
         )
         ..writeln()
         ..writeln(parser.commands['mcp']!.usage);
-      return kCliExitOk;
+      return kExitOk;
     }
     final String token =
         ((command['token'] as String?) ?? environment[kMcpTokenEnv] ?? '')
             .trim();
     if (token.isEmpty) {
       throw const _CliFailure(
-        kCliExitUsage,
+        kExitUsage,
         '缺少配对令牌：在 Fushi › 设置 › 模型 › LLM › AI 助手里生成，'
         '放进 MCP 客户端配置的环境变量 $kMcpTokenEnv',
       );
@@ -468,7 +444,7 @@ class _Cli {
     final String? dir = stateDir;
     if (dir == null) {
       throw const _CliFailure(
-        kCliExitConfig,
+        kExitConfig,
         '无法确定控制通道目录（缺 HOME / LOCALAPPDATA），可用 $kCtlDirEnv 指定',
       );
     }
@@ -512,7 +488,7 @@ class _Cli {
     if (status == null) {
       if (!allowLaunch) {
         throw const _CliFailure(
-          kCliExitUnavailable,
+          kExitUnavailable,
           'Fushi 没有在运行（已指定 --no-launch）',
         );
       }
@@ -524,7 +500,7 @@ class _Cli {
       );
       if (app == null) {
         throw const _CliFailure(
-          kCliExitUnavailable,
+          kExitUnavailable,
           '找不到 Fushi app，请用 --app <路径> 或环境变量 $kFushiAppEnv 指定',
         );
       }
@@ -536,13 +512,13 @@ class _Cli {
           starter: starter,
         );
       } on ProcessException catch (error) {
-        throw _CliFailure(kCliExitUnavailable, '启动 Fushi 失败：${error.message}');
+        throw _CliFailure(kExitUnavailable, '启动 Fushi 失败：${error.message}');
       }
     }
     while (status == null || !status.initialised) {
       if (DateTime.now().isAfter(deadline)) {
         throw _CliFailure(
-          kCliExitTempFail,
+          kExitTempFail,
           status == null
               ? '等待 Fushi 控制通道超时（${timeout.inSeconds}s）。若 app 已打开，可能是不带控制通道的旧版本'
               : '等待 Fushi 初始化完成超时（${timeout.inSeconds}s）',
@@ -554,23 +530,8 @@ class _Cli {
     return status;
   }
 
-  void _emit(Map<String, Object?> payload, String human) {
-    out.writeln(json ? jsonEncode(payload) : human);
-  }
-
-  void _fail(String message, int exitCode) {
-    if (json) {
-      out.writeln(
-        jsonEncode(<String, Object?>{
-          'ok': false,
-          'exitCode': exitCode,
-          'error': message,
-        }),
-      );
-    } else {
-      err.writeln(message);
-    }
-  }
+  void _emit(Map<String, Object?> payload, String human) =>
+      io.emit(payload, human);
 
   static String _describe(CtlException error) => switch (error.code) {
     'not_found' ||

@@ -74,7 +74,7 @@ import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_paths.dart';
 
 shelf.Response _json(Object body, {int status = 200}) => shelf.Response(

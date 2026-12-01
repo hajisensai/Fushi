@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -65,8 +66,7 @@ void main() {
 
   Future<int> discover(List<String> args) {
     final DiscoverModule module = DiscoverModule(
-      out: out,
-      err: err,
+      io: CommandIo(out: out, err: err),
       portsFactory: (ServerRuntime _) => (
         search: (VideoDiscoveryRequest r) async {
           requests.add(r);

@@ -45,20 +45,8 @@ import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:fushi_engine/leaderboard/local_shelf.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/command_io.dart'
-    show
-        CommandIo,
-        addJsonFlag,
-        wantsJson,
-        kExitDataError,
-        kExitFailure,
-        kExitNoPerm,
-        kExitOk,
-        kExitTempFail,
-        kExitUnavailable,
-        kExitUsage;
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/leaderboard_store.dart';
-import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
@@ -246,17 +234,15 @@ leaderboard (leaderboard account and shelf sync):
 
 class LeaderboardModule extends CliModule {
   const LeaderboardModule({
-    this.out,
-    this.err,
+    CommandIo io = const CommandIo(),
     this.env,
     this.readSecret,
     this.httpClientFactory,
     this.clockMs,
     this.coverThumb = serverLeaderboardCoverThumb,
-  });
+  }) : _io = io;
 
-  final StringSink? out;
-  final StringSink? err;
+  final CommandIo _io;
 
   /// 测试注入点：环境变量 / stdin / 出站 client / 时钟 / 封面缩略图。
   final Map<String, String>? env;
@@ -404,14 +390,9 @@ class LeaderboardModule extends CliModule {
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
     final ArgResults? sub = command.command;
-    final CommandIo io = CommandIo(
-      out: out ?? stdout,
-      err: err ?? stderr,
-      json: sub != null && wantsJson(sub),
-    );
+    final CommandIo io = _io.withJson(commandChainWantsJson(command));
     if (sub == null) {
-      io.err.writeln(_usage);
-      return kExitUsage;
+      return io.fail(kExitUsage, _usage);
     }
     final int? profileArg = _intOption(sub, 'profile');
     if (sub.options.contains('profile') &&
@@ -718,8 +699,7 @@ class _Session {
       }
     }
     if (failure != null) {
-      io.err.writeln(failure.message);
-      return failure.code;
+      return io.fail(failure.code, failure.message);
     }
     return kExitOk;
   }
