@@ -99,8 +99,11 @@ mod tests {
         if out_ptr.is_null() {
             return (code, Vec::new());
         }
-        let bytes = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
-        crate::ffc_free_bytes(out_ptr, out_len);
+        let bytes = unsafe {
+            let bytes = std::slice::from_raw_parts(out_ptr, out_len).to_vec();
+            crate::ffc_free_bytes(out_ptr, out_len);
+            bytes
+        };
         let n = items.len();
         let off =
             |i: usize| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()) as usize;
