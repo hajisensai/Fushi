@@ -470,9 +470,8 @@ class HomeVideoPage extends BaseModuleTabPage {
   final VideoFrameDurationProbe frameCoverDurationProbe;
   final VideoFrameFileGrabber frameCoverGrabber;
 
-  /// 测试钩子：强制重查本地视频列表（程序化 seed 视频后让其出现在网格）。
-  /// 视频页用 initState 一次性 FutureBuilder + IndexedStack 保活，seed 晚于
-  /// 首次查询时不会自动重查；仅 debug/profile build 在 initState 注册。
+  /// 测试钩子：强制重载本地库页的分组映射（合集 / 刮削 / 来源）。书库行本身由
+  /// 读缓存跟着写入走，不需要这一下；仅 debug/profile build 在 initState 注册。
   @visibleForTesting
   static void Function()? debugRefreshVideos;
 

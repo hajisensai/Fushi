@@ -618,7 +618,7 @@ class HomeDashboardPage extends BaseModuleTabPage with SectionDeferredBuild {
   /// Jellyfin / Emby / Plex 与 Audiobookshelf 真取）；生产恒 null。
   final Future<List<ServerContinueCandidate>> Function()? serverContinueLoader;
 
-  /// 视频库仓库：仪表盘「继续观看」与视频计数的数据源（[VideoBookRepository.listForShelf]）。
+  /// 视频库仓库：仪表盘「继续观看」与视频计数的数据源（行经 `VideoLibraryProjection` 读缓存）。
   final VideoBookRepository videoRepo;
 
   /// 测试缝：打开本地视频播放页的实现覆盖（默认走共享 [openLocalVideoBook] 真实

@@ -89,7 +89,7 @@ const int _kCoverProbeLimit = kWidgetShelfLimit;
 ///   「继续」同口径混排：
 ///   - 书 / 漫画：`fushiBooksProvider` + [isDashboardContinueBook]，最近阅读时刻取
 ///     `bookLastReadAtProvider`。
-///   - 视频：`VideoBookRepository.listForShelf()` 里有断点且没看完的，进度
+///   - 视频：书库行读缓存（`VideoLibraryProjection`）里有断点且没看完的，进度
 ///     [dashboardVideoContinueProgress]，封面 [dashboardVideoCoverPath]。
 ///   - 游戏：`GalgameRepository` 里玩过的（`lastPlayedMs > 0`，与首页同判据），点卡
 ///     落到游戏 tab。

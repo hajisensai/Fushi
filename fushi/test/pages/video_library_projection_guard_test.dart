@@ -42,6 +42,12 @@ void main() {
 
   String normalized(String path) => path.replaceAll(r'\', '/');
 
+  /// 去掉注释行后的源码（注释里讲历史沿革可以提旧名字）。
+  String code(File file) => file
+      .readAsLinesSync()
+      .where((String line) => !line.trimLeft().startsWith('//'))
+      .join('\n');
+
   test('只有书库行读缓存对 video_books 挂表级监听', () {
     final RegExp tableWatch = RegExp(
       r'TableUpdateQuery\.onTable\(\s*(?:\w+\.)?videoBooks\b',
@@ -49,7 +55,7 @@ void main() {
     final List<String> offenders = <String>[
       for (final File file in dartSources())
         if (normalized(file.path) != projectionFile &&
-            tableWatch.hasMatch(file.readAsStringSync()))
+            tableWatch.hasMatch(code(file)))
           normalized(file.path),
     ];
     expect(
@@ -68,7 +74,7 @@ void main() {
     );
     final List<String> offenders = <String>[
       for (final File file in dartSources())
-        if (removed.hasMatch(file.readAsStringSync())) normalized(file.path),
+        if (removed.hasMatch(code(file))) normalized(file.path),
     ];
     expect(offenders, isEmpty);
   });
@@ -82,7 +88,7 @@ void main() {
     for (final File file in dartSources()) {
       if (normalized(file.path) == projectionFile) continue;
       if (normalized(file.path).startsWith('../packages/fushi_core/')) continue;
-      count += 'allVideoBooks()'.allMatches(file.readAsStringSync()).length;
+      count += 'allVideoBooks()'.allMatches(code(file)).length;
     }
     expect(count, lessThanOrEqualTo(baseline));
   });

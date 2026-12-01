@@ -17,6 +17,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/updates/video_library_update_probe.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/strm_file.dart';
@@ -350,8 +351,13 @@ void main() {
         (_) => signals++,
       );
       addTearDown(sub.cancel);
-      Future<void> flush() => Future<void>.delayed(Duration.zero);
+      // 读缓存把写入带到（按 uid 增量），再让订阅回调跑完。
+      Future<void> flush() async {
+        await VideoLibraryProjection.of(database).current();
+        await Future<void>.delayed(Duration.zero);
+      }
 
+      await flush();
       expect(await library.addToLibrary(browser, series), 3);
       await flush();
       expect(signals, greaterThan(0), reason: '加入要通知压在栈里的详情页');
