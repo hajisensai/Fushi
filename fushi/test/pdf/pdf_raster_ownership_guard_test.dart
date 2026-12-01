@@ -206,7 +206,7 @@ void main() {
       expect(
         rendersPdfOutsideOwner(
           app,
-          "${engineImport}f(p) async => (await openPdfDocument(p)).pages.first.render();",
+          '${engineImport}f(p) async => (await openPdfDocument(p)).pages.first.render();',
         ),
         isTrue,
       );
