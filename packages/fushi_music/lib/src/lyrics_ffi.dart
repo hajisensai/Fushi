@@ -203,44 +203,40 @@ class _LyricsBindings {
   static _LyricsBindings get instance =>
       _instance ??= _LyricsBindings(FushiMusic.instance);
 
-  /// 跑一次调用：分配输出指针、取回并释放 Rust 缓冲区。
-  ({int status, Uint8List bytes}) call(
+  /// 跑一次「交出字节」调用：出参、成败判断、释放都经 [NativeCalls.callBytes]，绑定里拿不到原始返回码；
+  /// 失败抛带 `ffm_last_error` 原因的 [NativeCallException]。[body] 的 [Arena] 只管入参拷贝。
+  Uint8List call(
+    String operation,
     int Function(Arena arena, Pointer<Pointer<Uint8>> out, Pointer<Size> len)
     body,
-  ) => using((Arena arena) {
-    final Pointer<Pointer<Uint8>> out = arena<Pointer<Uint8>>();
-    final Pointer<Size> len = arena<Size>();
-    out.value = nullptr;
-    len.value = 0;
-    final int rc = body(arena, out, len);
-    final Uint8List bytes = out.value == nullptr
-        ? Uint8List(0)
-        : Uint8List.fromList(out.value.asTypedListOutOfLine(len.value));
-    if (out.value != nullptr) _lib.freeBytes(out.value, len.value);
-    return (status: rc, bytes: bytes);
-  });
+  ) => _lib.calls.callBytes(
+    operation,
+    (Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
+        using((Arena arena) => body(arena, out, len)),
+  );
+
+  /// 解析 / 内嵌读取：内容解析不了 / 文件读不了（`badInput`）转成 [LyricsParseException]（原因是
+  /// `ffm_last_error` 的文字），其余失败原样抛 [NativeCallException]。
+  Uint8List callParsing(
+    String operation,
+    int Function(Arena arena, Pointer<Pointer<Uint8>> out, Pointer<Size> len)
+    body,
+  ) {
+    try {
+      return call(operation, body);
+    } on NativeCallException catch (e) {
+      if (e.status == FfiStatus.badInput) {
+        throw LyricsParseException(e.error?.message ?? e.toString());
+      }
+      rethrow;
+    }
+  }
 }
 
 Pointer<Uint8> _copyIn(Uint8List bytes, Allocator alloc) {
   final Pointer<Uint8> p = alloc<Uint8>(bytes.isEmpty ? 1 : bytes.length);
   p.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
   return p;
-}
-
-/// 解析 / 内嵌读取失败时抛：先经 `calls.failure` 判成败，badInput（内容解析不了 / 文件读不了）抛
-/// [LyricsParseException]，原因是 Rust 写进出参的错误文字；其余失败抛带 `ffm_last_error` 原因的
-/// [NativeCallException]。
-void _throwOnFailure(
-  _LyricsBindings b,
-  String op,
-  ({int status, Uint8List bytes}) r,
-) {
-  final NativeCallException? failed = b._lib.calls.failure(op, r.status);
-  if (failed == null) return;
-  if (failed.status == FfiStatus.badInput) {
-    throw LyricsParseException(utf8.decode(r.bytes, allowMalformed: true));
-  }
-  throw failed;
 }
 
 /// 歌词胖核心（native/fushi_music/src/lyrics）的同步入口。每个方法 = 一次 FFI 调用、整首处理。
@@ -259,7 +255,8 @@ abstract final class FushiLyrics {
   }) {
     final _LyricsBindings b = _LyricsBindings.instance;
     final Uint8List h = utf8.encode(hint);
-    final ({int status, Uint8List bytes}) r = b.call(
+    final Uint8List r = b.callParsing(
+      'ffm_lyrics_parse',
       (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) => b.parse(
         _copyIn(bytes, a),
         bytes.length,
@@ -270,20 +267,19 @@ abstract final class FushiLyrics {
         len,
       ),
     );
-    _throwOnFailure(b, 'ffm_lyrics_parse', r);
-    return decodeLyricTimeline(r.bytes);
+    return decodeLyricTimeline(r);
   }
 
   /// 读音频文件的内嵌歌词（可能多条）。文件读不了抛 [LyricsParseException]。
   static List<EmbeddedLyrics> embedded(String path, {int? durationMs}) {
     final _LyricsBindings b = _LyricsBindings.instance;
     final Uint8List p = utf8.encode(path);
-    final ({int status, Uint8List bytes}) r = b.call(
+    final Uint8List r = b.callParsing(
+      'ffm_lyrics_embedded',
       (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
           b.embedded(_copyIn(p, a), p.length, durationMs ?? -1, out, len),
     );
-    _throwOnFailure(b, 'ffm_lyrics_embedded', r);
-    final ByteData v = ByteData.sublistView(r.bytes);
+    final ByteData v = ByteData.sublistView(r);
     int pos = 0;
     int u32() {
       final int x = v.getUint32(pos, Endian.little);
@@ -293,7 +289,7 @@ abstract final class FushiLyrics {
 
     Uint8List bytes() {
       final int n = u32();
-      final Uint8List s = Uint8List.sublistView(r.bytes, pos, pos + n);
+      final Uint8List s = Uint8List.sublistView(r, pos, pos + n);
       pos += n;
       return s;
     }
@@ -320,7 +316,8 @@ abstract final class FushiLyrics {
     final Uint8List p = encodeLyricTimeline(primary);
     final Uint8List s = encodeLyricTimeline(secondary);
     final Uint8List l = utf8.encode(lang);
-    final ({int status, Uint8List bytes}) r = b.call(
+    final Uint8List r = b.call(
+      'ffm_lyrics_merge',
       (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) => b.merge(
         _copyIn(p, a),
         p.length,
@@ -332,8 +329,7 @@ abstract final class FushiLyrics {
         len,
       ),
     );
-    b._lib.calls.check('ffm_lyrics_merge', r.status);
-    return decodeLyricTimeline(r.bytes);
+    return decodeLyricTimeline(r);
   }
 
   /// 导出成 `ttml`（无损）或 `lrc`（丢声部 / 和声 / 注音）。
@@ -341,12 +337,12 @@ abstract final class FushiLyrics {
     final _LyricsBindings b = _LyricsBindings.instance;
     final Uint8List t = encodeLyricTimeline(timeline);
     final Uint8List f = utf8.encode(format);
-    final ({int status, Uint8List bytes}) r = b.call(
+    final Uint8List r = b.call(
+      'ffm_lyrics_export',
       (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
           b.export(_copyIn(t, a), t.length, _copyIn(f, a), f.length, out, len),
     );
-    b._lib.calls.check('ffm_lyrics_export', r.status);
-    return r.bytes;
+    return r;
   }
 
   /// 按 `[startMs, endMs)` 截取并平移成区间内时间（[endMs] null = 到结尾）：CUE 整轨
@@ -354,31 +350,31 @@ abstract final class FushiLyrics {
   static LyricTimeline slice(LyricTimeline timeline, int startMs, int? endMs) {
     final _LyricsBindings b = _LyricsBindings.instance;
     final Uint8List t = encodeLyricTimeline(timeline);
-    final ({int status, Uint8List bytes}) r = b.call(
+    final Uint8List r = b.call(
+      'ffm_lyrics_slice',
       (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
           b.slice(_copyIn(t, a), t.length, startMs, endMs ?? -1, out, len),
     );
-    b._lib.calls.check('ffm_lyrics_slice', r.status);
-    return decodeLyricTimeline(r.bytes);
+    return decodeLyricTimeline(r);
   }
 }
 
 /// ASS 原样渲染的准备（任意编码 → UTF-8 + 画布尺寸），整份一次 FFI。
 AssRawScript prepareAssRawScript(Uint8List bytes) {
   final _LyricsBindings b = _LyricsBindings.instance;
-  final ({int status, Uint8List bytes}) r = b.call(
+  final Uint8List r = b.call(
+    'ffm_lyrics_ass_raw',
     (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
         b.assRaw(_copyIn(bytes, a), bytes.length, out, len),
   );
-  b._lib.calls.check('ffm_lyrics_ass_raw', r.status);
-  if (r.bytes.length < 8) {
-    throw StateError('ffm_lyrics_ass_raw: ${r.bytes.length}-byte result');
+  if (r.length < 8) {
+    throw StateError('ffm_lyrics_ass_raw: ${r.length}-byte result');
   }
-  final ByteData v = ByteData.sublistView(r.bytes);
+  final ByteData v = ByteData.sublistView(r);
   return AssRawScript(
     playResX: v.getUint32(0, Endian.little),
     playResY: v.getUint32(4, Endian.little),
-    text: utf8.decode(Uint8List.sublistView(r.bytes, 8), allowMalformed: true),
+    text: utf8.decode(Uint8List.sublistView(r, 8), allowMalformed: true),
   );
 }
 

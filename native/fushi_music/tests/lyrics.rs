@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use fushi_music::lyrics::model::*;
 use fushi_music::lyrics::{ffi, qrc, text, wire};
-use fushi_music::{ffm_free_bytes, status};
+use fushi_music::{ffm_free_bytes, ffm_free_string, ffm_last_error, status};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lyrics")
@@ -42,9 +42,23 @@ fn ffi_parse(bytes: &[u8], hint: &str, duration: i64) -> Result<Timeline, String
     };
     let buf = take(out, len);
     if code != status::OK {
-        return Err(format!("code {code}: {}", String::from_utf8_lossy(&buf)));
+        // 失败只交状态码，出参不交缓冲区；原因只在 `ffm_last_error` 里。
+        assert!(buf.is_empty(), "failure must not hand over a buffer");
+        return Err(format!("code {code}: {}", last_error()));
     }
     Ok(wire::decode(&buf).expect("wire decodes"))
+}
+
+/// 取走本线程的 `ffm_last_error`（JSON 原文）；没有时 panic（失败必须带原因）。
+fn last_error() -> String {
+    let raw = ffm_last_error();
+    assert!(!raw.is_null(), "failure without ffm_last_error");
+    // Safety: raw 是本库刚交出的 NUL 结尾字符串，读完用 ffm_free_string 还回去。
+    let s = unsafe { std::ffi::CStr::from_ptr(raw) }
+        .to_string_lossy()
+        .into_owned();
+    unsafe { ffm_free_string(raw) };
+    s
 }
 
 fn dump(t: &Timeline) -> String {
@@ -212,6 +226,28 @@ fn unsupported_inputs_report_errors() {
     );
     assert!(ffi_parse(b"not midi", "kar", -1).is_err());
     assert!(ffi_parse(b"<tt><body><p>", "ttml", -1).is_err());
+    // 失败码是 BAD_INPUT，last_error 的 kind 与之一致。
+    let err = ffi_parse(b"\x98\x25\x00\x11garbage", "qrc", -1).unwrap_err();
+    assert!(
+        err.starts_with(&format!("code {}:", status::BAD_INPUT)),
+        "{err}"
+    );
+    assert!(err.contains("\"kind\":\"bad_input\""), "{err}");
+}
+
+#[test]
+fn embedded_lyrics_of_unreadable_file_reports_reason_via_last_error() {
+    let p = "/definitely/not/here.flac";
+    let mut out: *mut u8 = std::ptr::null_mut();
+    let mut len = 0usize;
+    let code = unsafe { ffi::ffm_lyrics_embedded(p.as_ptr(), p.len(), -1, &mut out, &mut len) };
+    assert_eq!(code, status::BAD_INPUT);
+    assert!(
+        out.is_null() && len == 0,
+        "failure must not hand over a buffer"
+    );
+    let err = last_error();
+    assert!(err.contains("\"kind\":\"bad_input\""), "{err}");
 }
 
 #[test]
