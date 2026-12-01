@@ -677,7 +677,7 @@ class _CoverTileState extends State<_CoverTile> with TickerProviderStateMixin {
     if (oldWidget.isPlaying != widget.isPlaying) {
       _playScale.animateTo(
         widget.isPlaying ? 1 : 0,
-        animate: fushiExpressiveMotionEnabled(context),
+        animate: fushiMotionEnabled(context),
       );
     }
   }
@@ -721,7 +721,7 @@ class _CoverTileState extends State<_CoverTile> with TickerProviderStateMixin {
   }
 
   void _onHover(PointerHoverEvent event) {
-    if (!fushiExpressiveMotionEnabled(context)) return;
+    if (!fushiMotionEnabled(context)) return;
     final Size? size = context.size;
     if (size == null || size.isEmpty) return;
     setState(() {
@@ -794,12 +794,12 @@ class _CoverTileState extends State<_CoverTile> with TickerProviderStateMixin {
         child: Center(
           child: TweenAnimationBuilder<Offset>(
             tween: Tween<Offset>(end: tilt),
-            duration: FushiMotion.medium,
+            duration: fushiMotionDuration(context, FushiMotion.medium),
             curve: FushiSpringCurve.spatial,
             builder: (BuildContext context, Offset tiltValue, Widget? _) {
               return TweenAnimationBuilder<double>(
                 tween: Tween<double>(end: liftTarget),
-                duration: FushiMotion.medium,
+                duration: fushiMotionDuration(context, FushiMotion.medium),
                 curve: FushiSpringCurve.spatial,
                 builder: (BuildContext context, double lift, Widget? _) {
                   return AnimatedBuilder(

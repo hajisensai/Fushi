@@ -518,7 +518,7 @@ class _AudioSourcesDialogState extends State<AudioSourcesDialog> {
         // 页面不自持滚动实现，统一走 FushiFocusScroll。
         FushiFocusScroll.ensureVisible(
           fieldContext,
-          duration: const Duration(milliseconds: 150),
+          duration: fushiMotionDuration(context, Durations.short3),
         );
       }
     });

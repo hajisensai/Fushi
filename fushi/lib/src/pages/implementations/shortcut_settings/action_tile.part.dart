@@ -165,7 +165,7 @@ class _ActionTileState extends State<_ActionTile> {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         AnimatedSwitcher(
-          duration: motion,
+          duration: fushiMotionDuration(context, motion),
           transitionBuilder: (Widget child, Animation<double> animation) =>
               ScaleTransition(scale: animation, child: child),
           child: w.modified
