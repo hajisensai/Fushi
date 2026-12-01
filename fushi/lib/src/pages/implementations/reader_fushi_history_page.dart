@@ -179,6 +179,7 @@ import 'package:fushi/src/sync/interconnect_download_background_tasks.dart'
     show interconnectDownloadStageLabel, interconnectDownloadStageStatus;
 import 'package:fushi/src/sync/hidden_remote_books.dart';
 import 'package:fushi/src/sync/remote_book_source_host.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/hidden_remote_book.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';

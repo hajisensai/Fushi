@@ -26,10 +26,8 @@ import 'package:fushi/src/sync/backup_path_rebase.dart'
     show rebaseFontCatalogJson, rebaseFontListJson;
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi/src/sync/sync_repository.dart'
-    show
-        SyncRepository,
-        isRemoteDictionaryPseudoHostId,
-        remoteDictionaryLookupHostIdsOf;
+    show SyncRepository, remoteDictionaryLookupHostIdsOf;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart'
     show kPageBackdropProfileParkedPrefKeyPrefixes;
 
@@ -684,11 +682,13 @@ class ProfileRepository {
           _isCredentialOrDeviceLocalPref(row.key)) {
         continue;
       }
-      // 服务器词典的配置行 key 是 `<hostId>/<真名>`；老配对没有 hostId 时 hostId 是
-      // 服务器地址（伪 id），导出会把地址带出本机——剔掉。真 hostId 不透明，照常导出。
+      // 服务器词典的配置行 key 是 `<host 身份键>/<真名>`；学不到 hostId 的老 host 的身份键
+      // 是服务器地址（[HostIdentity.isAddressDerivedKey]），导出会把地址带出本机——剔掉。
+      // 真 hostId 不透明，照常导出。
       if (row.category == ProfileKeys.categoryRemoteDictionaryMeta) {
         final String? hostId = remoteDictionaryHostIdOfProfileKey(row.key);
-        if (hostId == null || isRemoteDictionaryPseudoHostId(hostId)) continue;
+        if (hostId == null || HostIdentity.isAddressDerivedKey(hostId))
+          continue;
       }
       settings.add(
         ProfileSettingEntry(
@@ -999,7 +999,7 @@ class ProfileRepository {
         ),
     ];
     final Set<String> lookupHosts = remoteDictionaryLookupHostIdsOf(
-      await SyncRepository(_db).getFushiClientUrls(),
+      await SyncRepository(_db).getHostIdentityBook(),
     );
 
     final AnkiSettings liveAnki = await _ankiRepo.loadSettings();

@@ -2,6 +2,7 @@
 /// 由电脑的 AI 与下载管线去办；手机只收快照、发动作。
 library;
 
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -37,7 +38,7 @@ class HostAssistantTarget {
   /// 请求按它选路 / 取凭据 / 钉扎，而不是按 [baseUrl] 那一条地址：会话期间同一台
   /// host 换了可达地址（LAN 断了、改走 IPv6 / 组网 / P2P）照样续得上。
   InterconnectHostRef get hostRef =>
-      host ?? InterconnectHostRef.legacyUrl(interconnectPersistedUrl(baseUrl));
+      host ?? InterconnectHostRef.anchor(baseUrl);
 
   /// 这台 host 的持久代表地址（`p2p://` 而非本次的本地转发口）。
   final String baseUrl;
@@ -219,7 +220,7 @@ class InterconnectAssistantClient {
     );
     if (host == null) {
       return InterconnectCapabilityUnavailable<HostAssistantTarget>(
-        host: InterconnectHostRef.legacyUrl(interconnectPersistedUrl(url)),
+        host: InterconnectHostRef.anchor(url),
         label: url,
         failure: InterconnectHostFailure.notPaired,
       );
@@ -232,11 +233,13 @@ class InterconnectAssistantClient {
   Future<InterconnectCapabilityOutcome<HostAssistantTarget>> probeHost(
     InterconnectHostRef host,
   ) async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+    final List<FushiClientUrl> rows = book.rows;
     String? pin;
     String? rawName;
     for (final FushiClientUrl u in rows) {
-      if (!host.matches(u)) continue;
+      if (!host.matches(u, book)) continue;
       final String? fp = u.fingerprintSha256;
       if (pin == null && fp != null && fp.isNotEmpty) pin = fp;
       final String? name = u.deviceName;
@@ -250,7 +253,7 @@ class InterconnectAssistantClient {
             .isNotEmpty;
     return probeInterconnectCapability<HostAssistantTarget>(
       _channel(host),
-      label: interconnectHostLabel(rows, host),
+      label: interconnectHostLabel(book, host),
       timeout: _probeTimeout,
       parse: (Map<String, dynamic> caps, FushiClientUrl via) {
         final String? deviceName = via.deviceName ?? groupName;

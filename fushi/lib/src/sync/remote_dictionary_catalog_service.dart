@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/sync_backend.dart' show SyncAuthError;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 
@@ -114,7 +115,7 @@ class RemoteDictionaryCatalogService {
   static ValueNotifier<int> get reachabilityRevision =>
       RemoteDictionaryReachability.revision;
 
-  /// 每台 host（[remoteDictionaryHostIdOf] 口径）本次运行里最近一次互联往返的结局
+  /// 每台 host（`HostIdentity.key`）本次运行里最近一次互联往返的结局
   /// （拉目录、查词、后台探测都算）。
   Map<String, RemoteDictionaryHostReachability> get hostReachability =>
       _reachability.hosts;
@@ -137,6 +138,7 @@ class RemoteDictionaryCatalogService {
     SyncRepository.fushiClientUrlsRevision.addListener(_onClientUrlsChanged);
     catalogRevision.addListener(_onCatalogChanged);
     _reachability.probe = probeHost;
+    _detached(_reachability.watchPairings(_syncRepository));
     _detached(_serial(_syncLookupHosts));
   }
 
@@ -203,7 +205,7 @@ class RemoteDictionaryCatalogService {
     return diffs;
   }
 
-  /// 只刷新一台 host（[hostId] 按 [remoteDictionaryHostIdOf] 口径）。
+  /// 只刷新一台 host（[hostId] 是 `HostIdentity.key`）。
   Future<RemoteDictionaryCatalogDiff?> refreshHost(String hostId) =>
       _serial(() => _refreshHostNow(hostId));
 
@@ -229,7 +231,7 @@ class RemoteDictionaryCatalogService {
   }
 
   Future<Set<String>> _lookupHostIds() async => remoteDictionaryLookupHostIdsOf(
-    await _syncRepository.getFushiClientUrls(),
+    await _syncRepository.getHostIdentityBook(),
   );
 
   /// 拉 [hostId] 的清单并对账；拉不到（不可达 / 老 host / 凭据被拒 / 回包畸形）返回
@@ -266,9 +268,10 @@ class RemoteDictionaryCatalogService {
         path: kRemoteDictionaryCatalogPath,
         timeout: timeout,
         authErrorMessage: 'Fushi server rejected dictionary catalog token',
-        candidateFilter: (FushiClientUrl candidate) =>
-            candidate.isDictionaryLookupCandidate &&
-            remoteDictionaryHostIdOf(candidate) == hostId,
+        candidateFilter:
+            (FushiClientUrl candidate, HostIdentityBook<FushiClientUrl> book) =>
+                candidate.isDictionaryLookupCandidate &&
+                book.identityOf(candidate)?.key == hostId,
       );
     } on SyncAuthError catch (e, stack) {
       ErrorLogService.instance.log('remoteDictionaryCatalog.auth', e, stack);

@@ -5,6 +5,8 @@
 /// 用的那个）不变，只有落库的「存储维度」不同。
 library;
 
+import 'package:fushi/src/sync/host_identity_adoption.dart'
+    show moveSyncBaselineRows;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -86,21 +88,18 @@ Future<void> _adoptOne(
   String source,
   String target,
   LegacyBaselineAdoption adoption,
-) => db.transaction(() async {
+) => db.transaction(
+  () => adoption == LegacyBaselineAdoption.move
+      ? moveSyncBaselineRows(db, source, target)
+      : _dropSyncBaselineRows(db, source),
+);
+
+Future<void> _dropSyncBaselineRows(FushiDatabase db, String source) async {
   final Map<String, int> legacy = await db.getSyncBaselinesForDimension(source);
-  if (legacy.isEmpty) return;
-  for (final MapEntry<String, int> row in legacy.entries) {
-    if (adoption == LegacyBaselineAdoption.move) {
-      final int? existing = await db.getSyncBaseline(row.key, target);
-      if (existing == null) {
-        await db.setSyncBaseline(row.key, target, row.value);
-      } else if (existing != row.value) {
-        await db.deleteSyncBaseline(row.key, target);
-      }
-    }
-    await db.deleteSyncBaseline(row.key, source);
+  for (final String assetKey in legacy.keys) {
+    await db.deleteSyncBaseline(assetKey, source);
   }
-});
+}
 
 // ── 文件箱进度基线的远端作用域（BUG-4434 步骤 8）────────────────────────────
 

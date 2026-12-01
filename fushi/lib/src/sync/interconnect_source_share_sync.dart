@@ -71,7 +71,7 @@ final class SourceShareLedger {
   SourceShareLedger(this.hosts);
 
   /// 偏好键（设备本地：在 `SyncRepository.deviceLocalPrefKeys`，不随备份 / 设置同步出境）。
-  static const String prefKey = 'interconnect_source_share_ledger';
+  static const String prefKey = kSourceShareLedgerPrefKey;
 
   final Map<String, Map<String, SourceShareLedgerEntry>> hosts;
 

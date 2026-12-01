@@ -40,6 +40,8 @@ import 'package:fushi/src/sync/remote_video_list_store.dart'
 import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show kInterconnectAudiobookRevisionsPrefKey;
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/sync/host_identity_adoption.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
     show applyIssuedInterconnectToken, InterconnectAddressOwnerConflict;
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
@@ -74,7 +76,7 @@ export 'package:fushi_engine/sync/sync_channel_scope.dart'
 /// 配对第二台就会把第一台的 token 覆盖掉——之后第一台地址排在前面、依然可达、
 /// 却用着第二台的 token → 401。故 token 落在**地址行上**，[token] 为空的行
 /// （老配置 / 手动加的同 host 备用地址）回落到全局键，行为与升级前逐字一致。
-class FushiClientUrl {
+class FushiClientUrl implements HostAddressFacts {
   const FushiClientUrl({
     required this.url,
     this.enabled = true,
@@ -87,12 +89,14 @@ class FushiClientUrl {
     this.lookupEnabled = true,
   });
 
+  @override
   final String url;
   final bool enabled;
 
   /// https 端点的证书 SHA-256 指纹钉扎值（aa:bb:.. 形式）。null = 明文 http
   /// 老路径不钉扎（向后兼容）；非 null = https 路径，client 用它做指纹钉扎。
   /// M0 仅落地字段，钉扎接线在 M1。
+  @override
   final String? fingerprintSha256;
 
   /// 对端展示名（M0 仅落地，UI/配对在 M1 使用）。
@@ -104,13 +108,17 @@ class FushiClientUrl {
   /// 该字段随 `sync_hibiki_client_urls` 落库，而该键已在
   /// [SyncRepository.deviceLocalPrefKeys] 的设备本地清单里，故不会随备份/同步
   /// 携带出设备（与全局 token 键同待遇）。
+  @override
   final String? token;
 
   /// 这条地址属于哪台 host（host 的稳定设备 id，来自 `/api/ping` 与
   /// `/api/host/addresses` 回报的 `hostId`）。同 hostId 的多条地址是**同一台机器**的不同路径（LAN / IPv6 /
   /// 组网 / 公网 / P2P），选路时组内并发、列设备时合并为一台。null = 老条目或
   /// 老 host，单独成组，行为与升级前逐字一致
-  /// （docs/specs/2026-09-28-interconnect-remote-reach.md §1）。
+  /// （docs/specs/2026-09-28-interconnect-remote-reach.md §1）。读时归一：空白串当没有
+  /// （[FushiClientUrl.fromJson]）。这台 host 的身份一律经 [HostIdentity.of] 判，不在
+  /// 调用方拿它与地址各拼一套口径。
+  @override
   final String? hostId;
 
   /// 由 host 公布的地址集自动学到（而非用户手输）。只有 learned 条目会被后续
@@ -150,7 +158,10 @@ class FushiClientUrl {
     fingerprintSha256: json['fingerprintSha256'] as String?,
     deviceName: json['deviceName'] as String?,
     token: json['token'] as String?,
-    hostId: json['hostId'] as String?,
+    hostId: switch ((json['hostId'] as String?)?.trim()) {
+      final String id when id.isNotEmpty => id,
+      _ => null,
+    },
     learned: json['learned'] as bool? ?? false,
     addressKind: json['kind'] as String?,
     lookupEnabled: json['lookupEnabled'] as bool? ?? true,
@@ -180,64 +191,60 @@ class FushiClientUrl {
   );
 }
 
-/// 服务器托管词典（`remote_dictionary_metadata`）按哪个 host 身份归档：配对记下的
-/// [FushiClientUrl.hostId]；老条目没有 hostId 时用地址本身（去掉首尾空白与结尾 `/`）
-/// 充当伪 id——与 `InterconnectSyncBackend.connectedHostIdentity` 对老条目的口径一致，
-/// 同步编排的词典阶段拿到的身份与这里算出的能对上。
-String remoteDictionaryHostIdOf(FushiClientUrl candidate) {
-  final String? hostId = candidate.hostId;
-  if (hostId != null && hostId.isNotEmpty) return hostId;
-  final String url = candidate.url.trim();
-  return url.endsWith('/') ? url.substring(0, url.length - 1) : url;
-}
-
-/// [remoteDictionaryHostIdOf] 给出的是不是**地址充当的伪 id**（老条目没有 hostId，
-/// 拿 URL 顶上）。伪 id 是服务器地址，配置导出时必须剔掉（不把用户的服务器地址带出
-/// 本机）；真 hostId 是不透明的设备 id，照常导出。
-bool isRemoteDictionaryPseudoHostId(String hostId) => hostId.contains('://');
-
 /// 「用这台服务器查词典」是按 host 的设置：一台 host 原有的地址全都关掉了它时，
 /// 这次写入里**新加入**这台 host 的地址（新 URL，或原有 URL 新归到这台 host）也跟着
 /// 关掉——否则配对学到一条新地址 / 手动加一条地址后，用户关掉的 host 会悄悄重新
 /// 参与查词。原有地址的值（含用户刚在设置页整组打开）一律不动。没有任何变化时原样
-/// 返回 [after]（调用方靠 `identical` 判断要不要落库）。
+/// 返回 [after]（调用方靠 `identical` 判断要不要落库）。host 按 [HostIdentity.of]
+/// 归组（写入前后各用各自那批行判）。
 List<FushiClientUrl> inheritInterconnectLookupDisabled(
   List<FushiClientUrl> before,
-  List<FushiClientUrl> after,
-) {
-  final Map<String, bool> allOffByHost = <String, bool>{};
-  final Set<String> knownMembership = <String>{};
+  List<FushiClientUrl> after, {
+  required String? fallbackToken,
+}) {
+  final HostIdentityBook<FushiClientUrl> was = HostIdentityBook<FushiClientUrl>(
+    before,
+    fallbackToken: fallbackToken,
+  );
+  final Map<HostIdentity, bool> allOffByHost = <HostIdentity, bool>{};
+  final Set<(HostIdentity, String)> knownMembership =
+      <(HostIdentity, String)>{};
   for (final FushiClientUrl u in before) {
-    final String host = remoteDictionaryHostIdOf(u);
+    final HostIdentity? host = was.identityOf(u);
+    if (host == null) continue;
     allOffByHost[host] = (allOffByHost[host] ?? true) && !u.lookupEnabled;
-    knownMembership.add('$host\u0000${u.url}');
+    knownMembership.add((host, u.url));
   }
   if (!allOffByHost.containsValue(true)) return after;
-  bool changed = false;
-  final List<FushiClientUrl> out = <FushiClientUrl>[
+  final HostIdentityBook<FushiClientUrl> now = HostIdentityBook<FushiClientUrl>(
+    after,
+    fallbackToken: fallbackToken,
+  );
+  bool joinsDisabledHost(FushiClientUrl u) {
+    if (!u.lookupEnabled) return false;
+    final HostIdentity? host = now.identityOf(u);
+    return host != null &&
+        allOffByHost[host] == true &&
+        !knownMembership.contains((host, u.url));
+  }
+
+  if (!after.any(joinsDisabledHost)) return after;
+  return <FushiClientUrl>[
     for (final FushiClientUrl u in after)
-      if (u.lookupEnabled &&
-          allOffByHost[remoteDictionaryHostIdOf(u)] == true &&
-          !knownMembership.contains(
-            '${remoteDictionaryHostIdOf(u)}\u0000${u.url}',
-          ))
-        () {
-          changed = true;
-          return u.copyWith(lookupEnabled: false);
-        }()
-      else
-        u,
+      joinsDisabledHost(u) ? u.copyWith(lookupEnabled: false) : u,
   ];
-  return changed ? out : after;
 }
 
-/// [urls] 里此刻承担远端词典查词的 host 身份集合（[FushiClientUrl.isDictionaryLookupCandidate]
-/// 的地址按 [remoteDictionaryHostIdOf] 归组）。词典仓库只把这些 host 的目录行混进查词过滤。
-Set<String> remoteDictionaryLookupHostIdsOf(Iterable<FushiClientUrl> urls) =>
-    <String>{
-      for (final FushiClientUrl u in urls)
-        if (u.isDictionaryLookupCandidate) remoteDictionaryHostIdOf(u),
-    };
+/// [book] 里此刻承担远端词典查词的 host 键集合（[FushiClientUrl.isDictionaryLookupCandidate]
+/// 的地址按 [HostIdentity.of] 归组，取 [HostIdentity.key]）。词典仓库只把这些 host 的
+/// 目录行混进查词过滤。
+Set<String> remoteDictionaryLookupHostIdsOf(
+  HostIdentityBook<FushiClientUrl> book,
+) => <String>{
+  for (final FushiClientUrl u in book.rows)
+    if (u.isDictionaryLookupCandidate)
+      if (book.identityOf(u) case final HostIdentity host) host.key,
+};
 
 /// BUG-1550：解析某个候选地址该用哪份凭据——地址行自带的 [FushiClientUrl.token]
 /// 优先，为空时回落全局 token（老配置 / 同 host 的备用地址）。两者都空返回 null，
@@ -246,12 +253,8 @@ Set<String> remoteDictionaryLookupHostIdsOf(Iterable<FushiClientUrl> urls) =>
 /// 抽成顶层函数而非 [SyncRepository] 方法：全部消费方（sync backend / POST 传输层 /
 /// 漫画 OCR client）都已经各自把候选列表与全局 token 读在手上，这里只做纯选择，
 /// 不再多打一次库。
-String? interconnectTokenFor(FushiClientUrl candidate, String? fallbackToken) {
-  final String? own = candidate.token;
-  if (own != null && own.isNotEmpty) return own;
-  if (fallbackToken != null && fallbackToken.isNotEmpty) return fallbackToken;
-  return null;
-}
+String? interconnectTokenFor(FushiClientUrl candidate, String? fallbackToken) =>
+    hostAddressCredential(candidate, fallbackToken);
 
 /// TODO-961 M1：当一个已记录非空指纹的 https 候选地址再次出现、但带来的新指纹与
 /// 已存指纹不符时抛出（疑似 MITM 或 host 重置了证书）。**绝不静默覆盖已存指纹**——
@@ -1788,23 +1791,51 @@ class SyncRepository {
   /// （审查问题 10）。[transform] 返回同一个实例 = 不写盘。
   static Future<void> _urlsWriteChain = Future<void>.value();
 
+  ///
+  /// 领养真实 hostId（批 3 B5）：这次写入让某台老 host（凭据作用域）第一次有了真实
+  /// hostId（[hostIdentityAdoptions]）时，配对列表与按旧身份记账的状态
+  /// （[adoptRealHostIds]）在**同一个库事务**里落盘，任何一步失败都不落。
   Future<List<FushiClientUrl>> updateFushiClientUrls(
     List<FushiClientUrl> Function(List<FushiClientUrl> current) transform,
   ) {
     final Future<List<FushiClientUrl>> result = _urlsWriteChain.then((_) async {
       final List<FushiClientUrl> before = await getFushiClientUrls();
+      final String? fallbackToken = await getFushiClientToken();
       final List<FushiClientUrl> after = inheritInterconnectLookupDisabled(
         before,
         transform(before),
+        fallbackToken: fallbackToken,
       );
-      if (!identical(after, before)) await setFushiClientUrls(after);
+      if (identical(after, before)) return after;
+      final List<HostIdentityAdoption> adoptions = hostIdentityAdoptions(
+        HostIdentityBook<FushiClientUrl>(before, fallbackToken: fallbackToken),
+        HostIdentityBook<FushiClientUrl>(after, fallbackToken: fallbackToken),
+      );
+      await _db.transaction(() async {
+        await _writeFushiClientUrls(after);
+        await adoptRealHostIds(_db, adoptions);
+      });
+      fushiClientUrlsRevision.value++;
       return after;
     });
     _urlsWriteChain = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
 
-  Future<void> setFushiClientUrls(List<FushiClientUrl> urls) async {
+  /// 配对地址行 + 全局凭据的身份账本（[HostIdentityBook]）：需要「这条地址是哪台
+  /// host」的地方都从它判。
+  Future<HostIdentityBook<FushiClientUrl>> getHostIdentityBook() async =>
+      HostIdentityBook<FushiClientUrl>(
+        await getFushiClientUrls(),
+        fallbackToken: await getFushiClientToken(),
+      );
+
+  /// 整份替换配对列表。与 [updateFushiClientUrls] 同一条写路径（串行化、查词开关继承、
+  /// 领养真实 hostId），没有绕过它的写法。
+  Future<void> setFushiClientUrls(List<FushiClientUrl> urls) =>
+      updateFushiClientUrls((_) => urls);
+
+  Future<void> _writeFushiClientUrls(List<FushiClientUrl> urls) async {
     if (urls.isEmpty) {
       await _deleteKey(_keyFushiClientUrls);
     } else {
@@ -1813,7 +1844,6 @@ class SyncRepository {
         jsonEncode(urls.map((FushiClientUrl u) => u.toJson()).toList()),
       );
     }
-    fushiClientUrlsRevision.value++;
   }
 
   /// 追加 / 升级一个候选地址（TOFU 指纹记录器）。保持原有顺序与 token 不变，返回最终列表。

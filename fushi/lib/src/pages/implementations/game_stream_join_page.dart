@@ -9,8 +9,8 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/pages/implementations/game_stream_session_opener.dart';
 import 'package:fushi/src/sync/game_stream_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
-    show RemoteLookupDictionaryConfig;
+import 'package:fushi/src/sync/fushi_remote_lookup_client.dart'
+    show RemoteLookupDictionaryConfigFor;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -48,8 +48,7 @@ class GameStreamJoinPage extends StatefulWidget {
 
   /// 本机对每台 host 的词典选择（生产接 `AppModel.remoteLookupDictionaryConfigFor`），
   /// 串流查词随请求发给 host，见 [openGameStreamSession]。
-  final RemoteLookupDictionaryConfig? Function(FushiClientUrl candidate)
-  dictionaryConfigFor;
+  final RemoteLookupDictionaryConfigFor dictionaryConfigFor;
 
   /// Lookup rail geometry stored on this device; null = defaults, unsaved.
   final GameStreamLookupLayout Function()? readLookupLayout;

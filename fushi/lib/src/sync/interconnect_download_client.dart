@@ -2,6 +2,7 @@
 /// 由 host 下到它自己的库里；之后经既有远程库路径流播。
 library;
 
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -27,7 +28,7 @@ class HostDownloadTarget {
 
   /// 请求按它选路 / 取凭据 / 钉扎，而不是按 [baseUrl] 那一条地址。
   InterconnectHostRef get hostRef =>
-      host ?? InterconnectHostRef.legacyUrl(interconnectPersistedUrl(baseUrl));
+      host ?? InterconnectHostRef.anchor(baseUrl);
 
   /// host 的 `DELETE /api/downloads/<id>` 认不认 `deleteFiles` 参数（能力位
   /// `downloads.deleteFilesParam`，BUG-3437）。false = 老 host：删不删文件由它的
@@ -219,7 +220,7 @@ class InterconnectDownloadClient {
   Future<List<InterconnectCapabilityOutcome<HostDownloadTarget>>>
   probeAllOutcomes() async {
     final List<InterconnectHostRef> hosts = interconnectPairedHostRefs(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
     );
     return Future.wait(
       <Future<InterconnectCapabilityOutcome<HostDownloadTarget>>>[
@@ -232,11 +233,13 @@ class InterconnectDownloadClient {
   Future<InterconnectCapabilityOutcome<HostDownloadTarget>> probeHost(
     InterconnectHostRef host,
   ) async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+    final List<FushiClientUrl> rows = book.rows;
     String? pin;
     String? rawName;
     for (final FushiClientUrl u in rows) {
-      if (!host.matches(u)) continue;
+      if (!host.matches(u, book)) continue;
       final String? fp = u.fingerprintSha256;
       if (pin == null && fp != null && fp.isNotEmpty) pin = fp;
       final String? name = u.deviceName;
@@ -246,7 +249,7 @@ class InterconnectDownloadClient {
     final String? groupName = rawName;
     return probeInterconnectCapability<HostDownloadTarget>(
       _channel(host),
-      label: interconnectHostLabel(rows, host),
+      label: interconnectHostLabel(book, host),
       timeout: _probeTimeout,
       parse: (Map<String, dynamic> caps, FushiClientUrl via) {
         final Object? downloads = caps['downloads'];

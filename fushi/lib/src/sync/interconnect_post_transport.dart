@@ -9,6 +9,7 @@ import 'package:fushi/src/sync/interconnect_host_channel.dart'
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 import 'package:http/http.dart' as http;
@@ -127,7 +128,11 @@ class InterconnectPostTransport {
     required String authErrorMessage,
     FushiClientUrl? onlyCandidate,
     Map<String, dynamic>? Function(FushiClientUrl candidate)? bodyFor,
-    bool Function(FushiClientUrl candidate)? candidateFilter,
+    bool Function(
+      FushiClientUrl candidate,
+      HostIdentityBook<FushiClientUrl> book,
+    )?
+    candidateFilter,
     void Function(int statusCode, Map<String, dynamic>? json)?
     onRejectedResponse,
   }) async {
@@ -170,7 +175,11 @@ class InterconnectPostTransport {
     required String path,
     required Duration timeout,
     required String authErrorMessage,
-    bool Function(FushiClientUrl candidate)? candidateFilter,
+    bool Function(
+      FushiClientUrl candidate,
+      HostIdentityBook<FushiClientUrl> book,
+    )?
+    candidateFilter,
   }) async {
     final _InterconnectExchange exchange = await _exchange(
       path: path,
@@ -208,7 +217,11 @@ class InterconnectPostTransport {
     )
     send,
     FushiClientUrl? onlyCandidate,
-    bool Function(FushiClientUrl candidate)? candidateFilter,
+    bool Function(
+      FushiClientUrl candidate,
+      HostIdentityBook<FushiClientUrl> book,
+    )?
+    candidateFilter,
     void Function(int statusCode, Map<String, dynamic>? json)?
     onRejectedResponse,
   }) async {
@@ -219,9 +232,7 @@ class InterconnectPostTransport {
         await interconnectRankedCandidates(
           _repo,
           onlyCandidate: onlyCandidate,
-          member: candidateFilter == null
-              ? null
-              : (FushiClientUrl row, String? _) => candidateFilter(row),
+          member: candidateFilter,
           probe: _probe,
         );
     if (ranked.members.isEmpty) {

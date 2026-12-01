@@ -715,7 +715,7 @@ class DictionaryRepository {
       await _db.getAllRemoteDictionaryMetadata(),
     )..sort(_compareRemoteRows);
     final Set<String> hosts = remoteDictionaryLookupHostIdsOf(
-      await SyncRepository(_db).getFushiClientUrls(),
+      await SyncRepository(_db).getHostIdentityBook(),
     );
     return (rows: rows, hosts: hosts);
   }
@@ -2180,7 +2180,7 @@ class RemoteDictionaryHostSource {
     required this.catalog,
   });
 
-  /// [remoteDictionaryHostIdOf] 口径的 host 身份。
+  /// [HostIdentity.key]（host 身份）。
   final String hostId;
 
   /// 展示名（配对记下的设备名，没有时用地址）。

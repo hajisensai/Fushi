@@ -475,6 +475,8 @@ import 'package:fushi_engine/sync/host_jobs/host_audiobook_inputs.dart';
 import 'package:fushi_engine/sync/host_jobs/host_input_matcher.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_runner.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
+import 'package:fushi_engine/sync/host_identity.dart'
+    show HostIdentity, HostIdentityBook;
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
 import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
@@ -5652,14 +5654,16 @@ class AppModel
   Future<void> forgetRemoteDictionaryHost(String hostId) =>
       dictRepo.forgetRemoteDictionaryHost(hostId);
 
-  /// 配对列表里每台 host（[remoteDictionaryHostIdOf] 口径）的展示名：配对记下的
+  /// 配对列表里每台 host（[HostIdentity.key]）的展示名：配对记下的
   /// 设备名，没有时用地址。词典管理页的来源标签与 host 提示用它。
   Future<Map<String, String>> remoteDictionaryHostNames() async {
     final Map<String, String> names = <String, String>{};
-    for (final FushiClientUrl u in await SyncRepository(
+    final HostIdentityBook<FushiClientUrl> book = await SyncRepository(
       _database,
-    ).getFushiClientUrls()) {
-      final String id = remoteDictionaryHostIdOf(u);
+    ).getHostIdentityBook();
+    for (final FushiClientUrl u in book.rows) {
+      final String? id = book.identityOf(u)?.key;
+      if (id == null) continue;
       final String? device = u.deviceName?.trim();
       if (device != null && device.isNotEmpty) {
         names[id] = device;
@@ -5674,9 +5678,10 @@ class AppModel
   /// 词典」的——卡片上要能把它打开），带全部目录行（各类型、含已缺席的）。按配对
   /// 列表里首次出现排。
   Future<List<RemoteDictionaryHostSource>> remoteDictionaryHostSources() async {
-    final List<FushiClientUrl> urls = await SyncRepository(
+    final HostIdentityBook<FushiClientUrl> book = await SyncRepository(
       _database,
-    ).getFushiClientUrls();
+    ).getHostIdentityBook();
+    final List<FushiClientUrl> urls = book.rows;
     final Map<String, List<RemoteDictionary>> catalogs =
         <String, List<RemoteDictionary>>{};
     for (final RemoteDictionaryMetaRow row
@@ -5689,8 +5694,8 @@ class AppModel
     final List<RemoteDictionaryHostSource> out = <RemoteDictionaryHostSource>[];
     final Set<String> seen = <String>{};
     for (final FushiClientUrl u in urls) {
-      final String id = remoteDictionaryHostIdOf(u);
-      if (!seen.add(id)) continue;
+      final String? id = book.identityOf(u)?.key;
+      if (id == null || !seen.add(id)) continue;
       final List<RemoteDictionary>? catalog = catalogs[id];
       if (catalog == null || catalog.isEmpty) continue;
       out.add(
@@ -5699,7 +5704,7 @@ class AppModel
           name: names[id] ?? id,
           lookupEnabled: urls.any(
             (FushiClientUrl c) =>
-                remoteDictionaryHostIdOf(c) == id && c.lookupEnabled,
+                book.identityOf(c)?.key == id && c.lookupEnabled,
           ),
           catalog: List<RemoteDictionary>.unmodifiable(
             catalog..sort(RemoteDictionary.compareByOrder),
@@ -5720,6 +5725,7 @@ class AppModel
     await applyInterconnectHostLookupIntent(
       hostId: hostId,
       enabled: enabled,
+      fallbackToken: await SyncRepository(_database).getFushiClientToken(),
       mutateUrls:
           (List<FushiClientUrl> Function(List<FushiClientUrl>) transform) =>
               SyncRepository(_database).updateFushiClientUrls(transform),
@@ -5741,10 +5747,10 @@ class AppModel
   }
 
   /// 词典管理页「推送到 <服务器>」的候选 host：已配对、开着「用它查词典」的 host
-  /// （[remoteDictionaryHostIdOf] 口径）。
+  /// （[HostIdentity.key]）。
   Future<Set<String>> remoteDictionaryPushHostIds() async =>
       remoteDictionaryLookupHostIdsOf(
-        await SyncRepository(_database).getFushiClientUrls(),
+        await SyncRepository(_database).getHostIdentityBook(),
       );
 
   /// 按 host 推送 / 下载单本词典的服务（与目录服务同在主进程；弹窗进程没有 = null，
@@ -7184,6 +7190,9 @@ class AppModel
       // 本进程没有目录服务：后台再探测由查词客户端自己做（BUG-4692），判死的 host
       // 不在查词路径上重付连接超时。
       _remoteDictionaryReachability.probe = _probeRemoteDictionaryHost;
+      await _remoteDictionaryReachability.watchPairings(
+        SyncRepository(_database),
+      );
 
       mediaHistoryRepo = MediaHistoryRepository(_database);
       await mediaHistoryRepo.loadFromDb();
@@ -12737,11 +12746,12 @@ class AppModel
   /// 说不出选择，请求按旧版形状发、host 用自己的配置。不能去碰 late 的 [dictRepo]——
   /// 那会让整次远端查词抛 LateInitializationError（遥控 / 串流查词直接失败），与
   /// [lookupViewDictionaries] 同一条就绪门。
+  ///
+  /// [hostId] 是那台 host 的 [HostIdentity.key]（查词客户端按候选算好传进来）。
   RemoteLookupDictionaryConfig? remoteLookupDictionaryConfigFor(
-    FushiClientUrl candidate, {
+    String hostId, {
     ProfileSettingsView? profileView,
   }) {
-    final String hostId = remoteDictionaryHostIdOf(candidate);
     if (profileView != null) return profileView.filtersForHost(hostId);
     if (!_dictionaryRepoReady) return null;
     return dictRepo.filtersForHost(hostId);
@@ -12783,9 +12793,9 @@ class AppModel
             rubySpans: rubySpans,
             // 本端生效配置（作品 / 扩展所选配置视图，否则激活配置）对每台 host 的词典
             // 选择：host 只按它排除与排序，不需要知道配置是什么。
-            dictionaryConfigFor: (FushiClientUrl candidate) =>
+            dictionaryConfigFor: (String hostKey) =>
                 remoteLookupDictionaryConfigFor(
-                  candidate,
+                  hostKey,
                   profileView: profileView,
                 ),
           );
@@ -14856,16 +14866,21 @@ class AppModel
   /// 配对列表的内存副本（主进程跟随 [SyncRepository.fushiClientUrlsRevision]），只给
   /// 设置页「查词 › 词典服务器」那行的同步副标题用（[remoteDictionaryServersSummary]）。
   /// 查词闸门不读它（弹窗进程没有这条广播），读 [remoteLookupEnabled]。
-  List<FushiClientUrl> get pairedFushiClientUrls => _pairedFushiClientUrls;
-  List<FushiClientUrl> _pairedFushiClientUrls = const <FushiClientUrl>[];
+  HostIdentityBook<FushiClientUrl> get pairedFushiClientUrls =>
+      _pairedFushiClientUrls;
+  HostIdentityBook<FushiClientUrl> _pairedFushiClientUrls =
+      HostIdentityBook<FushiClientUrl>(
+        const <FushiClientUrl>[],
+        fallbackToken: null,
+      );
 
   /// 重读 [pairedFushiClientUrls]。读失败只记日志、保留旧副本（只是一行副标题）。
   Future<void> refreshPairedFushiClientUrls() async {
     if (!isDatabaseReady) return;
     try {
-      _pairedFushiClientUrls = List<FushiClientUrl>.unmodifiable(
-        await SyncRepository(_database).getFushiClientUrls(),
-      );
+      _pairedFushiClientUrls = await SyncRepository(
+        _database,
+      ).getHostIdentityBook();
     } catch (e, stack) {
       ErrorLogService.instance.log('AppModel.pairedFushiClientUrls', e, stack);
     }

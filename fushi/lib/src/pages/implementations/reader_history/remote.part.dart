@@ -648,9 +648,12 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   Future<({String? identity, String label})> _describeInterconnectHost(
     InterconnectSyncBackend backend,
   ) async {
-    List<FushiClientUrl> urls = const <FushiClientUrl>[];
+    HostIdentityBook<FushiClientUrl> book = HostIdentityBook<FushiClientUrl>(
+      const <FushiClientUrl>[],
+      fallbackToken: null,
+    );
     try {
-      urls = await SyncRepository(appModel.database).getFushiClientUrls();
+      book = await SyncRepository(appModel.database).getHostIdentityBook();
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.interconnectHostLabel',
@@ -658,7 +661,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         stack,
       );
     }
-    return describeInterconnectHost(urls, backend.resolvedHostBaseUrl);
+    return describeInterconnectHost(book, backend);
   }
 
   /// 合集详情页成员语境下菜单末尾的「移出合集」（本地书卡 / SRT 卡 / 远端占位卡

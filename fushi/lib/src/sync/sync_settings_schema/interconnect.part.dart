@@ -187,6 +187,13 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   late final TextEditingController _tokenController;
   late final FocusNode _tokenFocus;
   List<FushiClientUrl> _urls = <FushiClientUrl>[];
+
+  /// 库里存的全局配对凭据（输入框里正在改的不算）：与 [_urls] 一起定每行的 host 身份。
+  String? _storedToken;
+
+  /// [_urls] 的身份账本（[HostIdentity.of]）。
+  HostIdentityBook<FushiClientUrl> get _book =>
+      HostIdentityBook<FushiClientUrl>(_urls, fallbackToken: _storedToken);
   // url -> last test-connection result (null = not tested this session).
   final Map<String, bool> _reachable = <String, bool>{};
   // 53NT7G_tSO：url -> 上一次测试失败的**原因**（凭据被拒 / 证书未记录 / 超时 / 连不上）。
@@ -274,6 +281,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     if (!mounted) return;
     setState(() {
       _urls = urls;
+      _storedToken = token;
       _tokenController.text = token ?? '';
       _tokenPresent = _tokenController.text.trim().isNotEmpty;
       _loaded = true;
@@ -313,6 +321,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     await applyInterconnectHostLookupIntent(
       hostId: hostId,
       enabled: enabled,
+      fallbackToken: await _repo.getFushiClientToken(),
       mutateUrls: _mutateUrls,
     );
     if (mounted) setState(() {});
@@ -366,6 +375,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     if (!mounted) return;
     setState(() {
       _urls = urls;
+      _storedToken = token;
       if (!_tokenFocus.hasFocus) {
         _tokenController.text = token ?? '';
       }
@@ -832,7 +842,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   Future<void> _deleteUrl(int index) async {
     final String url = _urls[index].url;
     final String? hostId = _urls[index].hostId;
-    final String dictionaryHostId = remoteDictionaryHostIdOf(_urls[index]);
+    final HostIdentity? identity = _book.identityOf(_urls[index]);
     final String hostName =
         (_urls[index].deviceName?.trim().isNotEmpty ?? false)
         ? _urls[index].deviceName!.trim()
@@ -857,10 +867,12 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
           withoutInterconnectHost(current, url: url, hostId: hostId),
     );
     // 这台 host 的地址删光了（真解除配对）才问服务器词典设置要不要一起忘掉。
-    if (!_urls.any(
-      (FushiClientUrl u) => remoteDictionaryHostIdOf(u) == dictionaryHostId,
-    )) {
-      await _offerForgetHostDictionaries(dictionaryHostId, hostName);
+    // 按身份（[HostIdentity] 的相等：hostId，或同一份配对凭据）判这台 host 还有没有地址。
+    if (identity != null &&
+        !_book.rows.any(
+          (FushiClientUrl u) => _book.identityOf(u) == identity,
+        )) {
+      await _offerForgetHostDictionaries(identity.key, hostName);
     }
   }
 
@@ -1132,7 +1144,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
             ),
             const SizedBox(height: 8),
             InterconnectDictionaryLookupSection(
-              urls: _urls,
+              book: _book,
               summaries: _dictionarySummaries,
               refreshingHosts: _refreshingDictionaryHosts,
               onLookupChanged: (String hostId, bool enabled) =>
