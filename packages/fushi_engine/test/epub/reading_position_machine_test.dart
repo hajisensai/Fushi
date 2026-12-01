@@ -149,6 +149,17 @@ void main() {
       );
       expect(m.state.awaitingDocument, isFalse);
       expect(m.state.contentReady, isTrue);
+      expect(m.state.everReady, isTrue, reason: 'spread 冷开底栏不能等看门狗');
+      // everReady 只置一次：之后再导航（遮罩重挂）也不复位，切章底栏不闪。
+      m.dispatch(
+        NavigationStarted(
+          section: 9,
+          target: ReaderRestoreAnchor.chapterStart,
+          now: t0,
+        ),
+      );
+      expect(m.state.contentReady, isFalse);
+      expect(m.state.everReady, isTrue);
     });
   });
 
@@ -259,7 +270,12 @@ void main() {
     test('TODO-1128：重定向到宿主章时恢复目标与可信位置一起归到宿主章首', () {
       final ReadingPositionMachine m = ReadingPositionMachine();
       m.dispatch(
-        const ResumePointChosen(section: 0, progress: 0.99, charOffset: 0),
+        const ResumePointChosen(
+          section: 0,
+          progress: 0.99,
+          charOffset: 40,
+          charOffsetEnd: 70,
+        ),
       );
       m.dispatch(const SectionRedirected(section: 1));
       expect(m.state.section, 1);
@@ -272,6 +288,7 @@ void main() {
     test('看门狗到点前不动，到点按失败收尾并撤遮罩', () {
       final ReadingPositionMachine m = ReadingPositionMachine();
       m.dispatch(EngineAttached(now: t0));
+      m.dispatch(const DocumentRequested());
       expect(
         m.dispatch(
           RestoreWatchdogExpired(now: t0.add(const Duration(seconds: 7))),
@@ -287,8 +304,11 @@ void main() {
       final RestoreFailed failed = fired.whereType<RestoreFailed>().single;
       expect(failed.cause, RestoreAbandonCause.watchdogExpired);
       expect(failed.revealed, isTrue);
+      // BUG-868：三样在飞态（恢复、遮罩、文档装载）一起解开，否则翻页闸恒关、
+      // 翻页永久失效、位置不再保存。
       expect(m.state.restoreInFlight, isFalse);
       expect(m.state.contentReady, isTrue);
+      expect(m.state.awaitingDocument, isFalse);
     });
 
     test('有明确信号的失败立刻收尾，不等看门狗', () {

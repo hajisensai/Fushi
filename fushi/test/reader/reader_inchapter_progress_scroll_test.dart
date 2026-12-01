@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
-    show parseReaderStableProgressDetails, readerScrollProgressRefreshAllowed;
+    show parseReaderStableProgressDetails;
 
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
@@ -12,89 +12,14 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 /// 滚动 / 分页模式触摸·trackpad·键盘箭头落 body 的原生滚动）此前没有任何刷新通道，要
 /// 等 10s 轮询或翻章才更新一次。修复给两模式共享的 setup 脚本挂一条统一 scroll → Dart
 /// 通道（`onReaderScroll`）；BUG-380 后改为 rAF 节流（边滑边回传）+ 尾沿补一发，
-/// Dart 侧经纯函数门控走 `_refreshProgressFromScroll()` 的 coalesce 守卫调
-/// `_refreshProgress()`，进度边滑边实时更新而不是只在滑停后跳一下。
+/// Dart 侧把回传交给阅读位置机（`ScrollReported`），由它判门控 / 在飞合并 / 50ms
+/// 节流，判「现在采」时走 `_runScrollSample()` 调 `_refreshProgress()`，进度边滑边
+/// 实时更新而不是只在滑停后跳一下。
 ///
-/// reader_fushi_page.dart 太重（WebView + DB + provider）不便整页 mount，门控逻辑
-/// 抽成 [readerScrollProgressRefreshAllowed] 纯函数在此锁定真值表；JS 通道与 Dart
-/// 接线由源码扫描守卫锁定，防回归。
+/// 门控 / 合并 / 节流的真值表是位置机的行为测（fushi_engine
+/// `test/epub/reading_position_machine_test.dart`「滚动采样」组）；JS 通道与 Dart
+/// 接线由本文件的源码扫描守卫锁定，防回归。
 void main() {
-  group('readerScrollProgressRefreshAllowed（章内滚动刷新门控真值表）', () {
-    test('全部就绪：正常章内滚动触发进度刷新', () {
-      expect(
-        readerScrollProgressRefreshAllowed(
-          readerContentReady: true,
-          restoreInFlight: false,
-          lyricsMode: false,
-          controllerAvailable: true,
-        ),
-        isTrue,
-      );
-    });
-
-    test('恢复期（restoreInFlight）一律抑制——程序化恢复滚动不误触发', () {
-      expect(
-        readerScrollProgressRefreshAllowed(
-          readerContentReady: true,
-          restoreInFlight: true,
-          lyricsMode: false,
-          controllerAvailable: true,
-        ),
-        isFalse,
-        reason: '章节恢复/重载期 WebView 正被程序化滚动到锚点，不应当章内滚动刷新进度',
-      );
-    });
-
-    test('内容未就绪（!readerContentReady）抑制', () {
-      expect(
-        readerScrollProgressRefreshAllowed(
-          readerContentReady: false,
-          restoreInFlight: false,
-          lyricsMode: false,
-          controllerAvailable: true,
-        ),
-        isFalse,
-        reason: '内容未就绪时 fushiProgressDetails 可能算不出总数',
-      );
-    });
-
-    test('歌词模式（lyricsMode）抑制——非正文阅读无章内进度语义', () {
-      expect(
-        readerScrollProgressRefreshAllowed(
-          readerContentReady: true,
-          restoreInFlight: false,
-          lyricsMode: true,
-          controllerAvailable: true,
-        ),
-        isFalse,
-      );
-    });
-
-    test('控制器已释放（!controllerAvailable）抑制——dispose 竞态', () {
-      expect(
-        readerScrollProgressRefreshAllowed(
-          readerContentReady: true,
-          restoreInFlight: false,
-          lyricsMode: false,
-          controllerAvailable: false,
-        ),
-        isFalse,
-      );
-    });
-
-    test('多守卫同时不满足时仍抑制', () {
-      expect(
-        readerScrollProgressRefreshAllowed(
-          readerContentReady: false,
-          restoreInFlight: true,
-          lyricsMode: true,
-          controllerAvailable: false,
-        ),
-        isFalse,
-      );
-    });
-  });
-
   group('parseReaderStableProgressDetails（stable 进度结果解析）', () {
     test('解析稳定进度和精确 charOffset', () {
       final snapshot = parseReaderStableProgressDetails('"250,1000,345"');
@@ -247,62 +172,51 @@ void main() {
       );
     });
 
-    test('Dart 注册 onReaderScroll handler 并走纯函数门控后 coalesce 刷新', () {
+    test('Dart 注册 onReaderScroll handler 并把回传交给位置机', () {
       expect(
         containsCodeLine(src, "handlerName: 'onReaderScroll'"),
         isTrue,
         reason: '必须注册 onReaderScroll JS handler',
       );
-      // TODO-718：callback 现按 isUserDriven 传 _handleReaderScroll(bool)，签名加参。
       expect(containsCodeLine(src, '_handleReaderScroll('), isTrue);
       final String body = methodBody(src, 'void _handleReaderScroll()');
       expect(
-        containsCodeLine(body, 'readerScrollProgressRefreshAllowed('),
+        containsCodeLine(body, 'ScrollReported('),
         isTrue,
-        reason: '门控必须走纯函数 readerScrollProgressRefreshAllowed',
+        reason: '要不要采、什么时候采只由位置机判（ScrollReported）',
       );
-      // BUG-380：门控通过后走 coalesce 守卫（高频滚动不堆积 evaluateJavascript），
-      // 而不是裸调 _refreshProgress()。
       expect(
-        containsCodeLine(body, '_refreshProgressFromScroll();'),
-        isTrue,
-        reason: '滚动路径门控通过后必须走 _refreshProgressFromScroll coalesce 守卫',
+        containsIdentifierCall(body, '_refreshProgress'),
+        isFalse,
+        reason: '回传不得绕过位置机直接采样',
       );
     });
 
-    test('BUG-380/卡死：_refreshProgressFromScroll 是 coalesce 守卫 + 50ms 节流', () {
-      final String body = methodBody(src, 'void _refreshProgressFromScroll()');
-      // 在飞时再来的滚动只置 pending，不并发跑第二次 evaluateJavascript。
-      expect(
-        containsCodeLine(body, 'if (_scrollProgressInFlight) {'),
-        isTrue,
-        reason: '在飞期必须只置 pending，避免 fushiProgressDetails 调用堆积',
-      );
-      expect(containsCodeLine(body, '_scrollProgressPending = true;'), isTrue);
-      // 飞完后若有 pending 补跑一次，保证最终静止位置一定被刷到。
-      expect(
-        containsCodeLine(body, 'whenComplete('),
-        isTrue,
-        reason: '必须在刷新完成后清在飞标记并按 pending 补跑（coalesce）',
+    test('BUG-380/卡死：采样由位置机效果驱动（在飞合并 + 50ms 节流尾沿）', () {
+      final String dispatch = methodBody(
+        src,
+        'List<ReadingPositionEffect> _dispatchPosition(',
       );
       expect(
-        containsCodeLine(body, '_refreshProgress()'),
+        containsCodeLine(dispatch, 'case ScrollSampleNow():'),
         isTrue,
-        reason: 'coalesce 守卫最终仍调既有 _refreshProgress 重算进度',
+        reason: '位置机判「现在采」才采',
       );
-      // 卡死修复：时间节流（对齐 hoshi 安卓 CONTINUOUS_PROGRESS_THROTTLE_MS=50ms）。原本只有
-      // coalesce、一完成就背靠背补跑 calculateProgress 全文重算 → 鼠标拖动/连续滚动把 WebView
-      // JS 线程占满卡死。节流后滑动中最多每 50ms 一次 + 尾沿补发最终位置。
+      expect(containsCodeLine(dispatch, '_runScrollSample();'), isTrue);
+      // 节流尾沿：位置机给出补采时刻，页面只起计时器、到点交回位置机。
       expect(
-        containsCodeLine(body, 'throttleMs'),
-        isTrue,
-        reason: '滚动进度重算必须时间节流，否则背靠背全文重算 → JS 卡死（对齐 hoshi 安卓 50ms）',
-      );
-      expect(
-        containsCodeLine(body, '_scrollProgressThrottleTimer'),
+        containsCodeLine(dispatch, '_scrollSampleThrottleTimer = Timer('),
         isTrue,
         reason: '节流尾沿 timer 必须存在（保证停止后最终位置被刷到）',
       );
+      expect(containsCodeLine(dispatch, 'ScrollThrottleElapsed('), isTrue);
+      final String run = methodBody(src, 'void _runScrollSample()');
+      expect(
+        containsCodeLine(run, '_refreshProgress().whenComplete('),
+        isTrue,
+        reason: '采样完成后告诉位置机（ScrollSampleFinished），由它决定补采',
+      );
+      expect(containsCodeLine(run, 'ScrollSampleFinished('), isTrue);
     });
 
     test('刷新进度必须走 stableProgressInvocation，避免恢复/重锚瞬态 0 落库', () {
@@ -318,7 +232,7 @@ void main() {
       );
       final String body = methodBody(
         src,
-        'Future<Object?> _takeStableProgressSnapshot(String errorSource) async',
+        '_takeStableProgressSnapshot(String errorSource) async',
       );
       expect(
         containsCodeLine(

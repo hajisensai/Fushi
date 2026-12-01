@@ -1166,7 +1166,7 @@ ShortcutAction? resolveSpreadKeyBridgeAction(
 
 /// TODO-937：连续/滚动模式下手动滚动后，是否应重定位字符级焦点环（caret）到
 /// 首个可见字符。caret 没有 JS scroll 监听，只在 Dart 显式调 _caretRefresh()
-/// 时移动；连续模式手动滚动只走 _refreshProgressFromScroll 刷进度、从不碰
+/// 时移动；连续模式手动滚动只走滚动采样（_runScrollSample）刷进度、从不碰
 /// caret，旧锚字符随内容滚出视口后焦点环钉死在屏外。该谓词决定是否在
 /// 滚动进度刷新落地的同一节流相位补一次 _caretRefresh()：
 /// - !`continuousMode`（分页模式）：翻页走 _caretReanchor 已跟随，不走此支；

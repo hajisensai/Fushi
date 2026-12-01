@@ -197,28 +197,33 @@ void main() {
     final String navigation = File(
       'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
     ).readAsStringSync();
+    // 「回报的代次必须是当前在飞的那一代」由阅读位置机判（RestoreCompleted，机测
+    // 「旧代的回执被忽略，不完成当前导航」）；收尾副作用只在它发出 RestoreSucceeded
+    // 之后执行。这里钉回执原样交给位置机、页面不在入口处自己做收尾。
     final int gateStart = navigation.indexOf('void _acceptRestoreComplete({');
-    final int settleStart = navigation.indexOf(
-      'void _onRestoreComplete()',
-      gateStart,
-    );
     expect(gateStart, greaterThanOrEqualTo(0));
-    expect(settleStart, greaterThan(gateStart));
-    final String gate = navigation.substring(gateStart, settleStart);
+    final String gate = navigation.substring(
+      gateStart,
+      navigation.indexOf('\n  }\n', gateStart),
+    );
     expect(
       RegExp(
-        r'isCurrentReaderRestoreCompletion\(\s*'
-        r'reportedGeneration:\s*reportedGeneration,\s*'
-        r'currentGeneration:\s*_navigateGeneration,\s*'
-        r'expectedGeneration:\s*_restoreExpectedGeneration,\s*\)',
+        r'RestoreCompleted\(\s*'
+        r'reportedGeneration:\s*reportedGeneration,',
       ).hasMatch(gate),
       isTrue,
-      reason: 'Dart must compare reported, current, and expected generations',
+      reason: 'the reported generation must reach the position machine',
     );
     expect(
-      gate.indexOf('isCurrentReaderRestoreCompletion('),
-      lessThan(gate.indexOf('_onRestoreComplete();')),
+      gate.contains('_onRestoreComplete('),
+      isFalse,
       reason: 'generation gate must run before restore side effects settle',
+    );
+    expect(
+      navigation,
+      contains(
+        'case RestoreSucceeded():\n          _onRestoreSucceeded(effect);',
+      ),
     );
   });
 

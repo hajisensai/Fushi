@@ -762,7 +762,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final AudiobookPlayerController? controller = _audiobookController;
     if (controller == null) return;
     // BUG-2212：听书播放态是阅读输入——每次 cue 推进喂一次空闲门。歌词模式没有
-    // 滚动回传（不经 _refreshProgressFromScroll），听一小时只计到空闲门 10 分钟；
+    // 滚动回传（不经滚动采样 `_runScrollSample`），听一小时只计到空闲门 10 分钟；
     // 非歌词模式的跟随也顺带经过（无害，与滚动回传的 touch 幂等）。暂停态的被动
     // 高亮（重开 / 手动跳句）不算播放，不喂。
     if (controller.isPlaying) _studyClock?.touch();

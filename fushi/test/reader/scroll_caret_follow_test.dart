@@ -9,16 +9,17 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///
 /// 根因：caret 没有 JS scroll 监听，只在 Dart 显式调 `_caretRefresh()`（refresh 原语，
 /// 锚字符离开视口时 `_firstVisibleStop()` 重锚首个可见字符）时移动。分页模式翻页走
-/// `_caretReanchor` 焦点跟随；但连续模式手动滚动只走 `_handleReaderScroll` →
-/// `_refreshProgressFromScroll`（navigation.part.dart）刷进度，整链从不碰 caret，
-/// 旧锚字符随内容滚出视口后焦点环钉死在屏外。
+/// `_caretReanchor` 焦点跟随；但连续模式手动滚动只走 `_handleReaderScroll` → 滚动采样
+/// （navigation.part.dart）刷进度，整链从不碰 caret，旧锚字符随内容滚出视口后焦点环
+/// 钉死在屏外。
 ///
-/// 修复：在 `_refreshProgressFromScroll` 进度刷新落地的同一 50ms 节流相位
-/// （已对齐 hoshi 安卓 CONTINUOUS_PROGRESS_THROTTLE_MS，高频滚动只刷一次 + 停止后
-/// 尾沿补一发），经纯函数 [readerScrollCaretFollowAllowed] 门控追加一次 `_caretRefresh()`。
-/// 严格在 `readerScrollProgressRefreshAllowed`（恢复期/重锚 settle/歌词/未就绪统一抑制）
-/// 之后；只在连续模式 + caret 激活在正文（非弹窗非歌词）时触发，分页模式 / caret 未激活
-/// / 弹窗滚动零影响。
+/// 修复：在滚动采样落地的同一 50ms 节流相位（已对齐 hoshi 安卓
+/// CONTINUOUS_PROGRESS_THROTTLE_MS，高频滚动只刷一次 + 停止后尾沿补一发），经纯函数
+/// [readerScrollCaretFollowAllowed] 门控追加一次 `_caretRefresh()`。节流相位与「恢复期 /
+/// 重锚 settle / 歌词 / 未就绪统一抑制」由阅读位置机判（`ScrollReported` → 只有判「现在
+/// 采」才发 `ScrollSampleNow` → `_runScrollSample`），所以挂在 `_runScrollSample` 里
+/// 就是挂在穿过节流闸门之后；只在连续模式 + caret 激活在正文（非弹窗非歌词）时触发，
+/// 分页模式 / caret 未激活 / 弹窗滚动零影响。
 ///
 /// reader_fushi_page.dart 太重（WebView + DB + provider）不便整页 mount，门控逻辑抽成
 /// [readerScrollCaretFollowAllowed] 纯函数在此锁定真值表；调用点接线与节流去抖由
@@ -77,13 +78,9 @@ void main() {
     final String source = readReaderPageSource();
 
     test(
-      '_refreshProgressFromScroll 内经 readerScrollCaretFollowAllowed 门控调 _caretRefresh',
+      '_runScrollSample 内经 readerScrollCaretFollowAllowed 门控调 _caretRefresh',
       () {
-        // 限定在 _refreshProgressFromScroll 方法体内取门控调用点（语料首处
-        // readerScrollCaretFollowAllowed( 是纯函数定义，须从方法起点之后再找）。
-        final int methodIdx = source.indexOf(
-          'void _refreshProgressFromScroll()',
-        );
+        final int methodIdx = source.indexOf('void _runScrollSample()');
         expect(methodIdx, greaterThanOrEqualTo(0));
         final int gateIdx = source.indexOf(
           'readerScrollCaretFollowAllowed(',
@@ -106,39 +103,31 @@ void main() {
           lessThan(220),
           reason: 'readerScrollCaretFollowAllowed 与 _caretRefresh 必须在同一 if 块',
         );
+        // 与进度刷新同相：在同一个采样里、刷新进度之前。
+        final int progressIdx = source.indexOf('_refreshProgress()', methodIdx);
+        expect(progressIdx, greaterThan(refreshIdx));
       },
     );
 
-    test(
-      '该 _caretRefresh 调用挂在 _refreshProgressFromScroll 的节流相位（与进度刷新同相去抖）',
-      () {
-        final int methodIdx = source.indexOf(
-          'void _refreshProgressFromScroll()',
-        );
-        expect(methodIdx, greaterThanOrEqualTo(0));
-        final int gateIdx = source.indexOf(
-          'readerScrollCaretFollowAllowed(',
-          methodIdx,
-        );
-        expect(
-          gateIdx,
-          greaterThanOrEqualTo(0),
-          reason:
-              '焦点环跟随必须落在 _refreshProgressFromScroll 内，复用其 50ms 节流/尾沿去抖，'
-              '不得另起 Future.delayed 轮询或逐 scroll 回传重测',
-        );
-        // 节流相位锚点：跟随门控必须在 _lastScrollProgressAt 更新（穿过节流闸门）之后。
-        final int throttlePassIdx = source.indexOf(
-          '_lastScrollProgressAt = now;',
-          methodIdx,
-        );
-        expect(throttlePassIdx, greaterThanOrEqualTo(0));
-        expect(
-          gateIdx,
-          greaterThan(throttlePassIdx),
-          reason: '焦点环跟随必须在穿过 50ms 节流闸门之后，与进度刷新同相，不在节流早退分支',
-        );
-      },
-    );
+    test('_runScrollSample 只由位置机的 ScrollSampleNow 驱动（穿过节流闸门之后）', () {
+      final int dispatchIdx = source.indexOf(
+        'List<ReadingPositionEffect> _dispatchPosition(',
+      );
+      expect(dispatchIdx, greaterThanOrEqualTo(0));
+      final int nowIdx = source.indexOf('case ScrollSampleNow():', dispatchIdx);
+      expect(nowIdx, greaterThanOrEqualTo(0));
+      expect(
+        source.indexOf('_runScrollSample();', nowIdx) - nowIdx,
+        lessThan(80),
+        reason:
+            '焦点环跟随必须复用位置机的 50ms 节流 / 尾沿去抖，不得另起 Future.delayed '
+            '轮询或逐 scroll 回传重测',
+      );
+      expect(
+        '_runScrollSample();'.allMatches(source).length,
+        1,
+        reason: '滚动采样只有位置机这一个入口',
+      );
+    });
   });
 }

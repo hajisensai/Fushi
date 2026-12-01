@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_mask.dart';
+
 /// BUG-459 接线守卫：收藏句 / 制卡历史「跳回原文」必须按「章节内绝对字符锚」定位，
 /// 不能把 getNormalizedOffset 口径的绝对索引误当 0-10000 进度分数 /10000≈0 而恒跳
 /// 章首；且临时浏览跳转不得覆盖用户该书已保存的真实阅读进度。
@@ -91,22 +93,18 @@ void main() {
       ),
       reason: '不精确时仍按分数恢复，未破坏既有行为',
     );
-    // 起点必须经唯一写入口写——这才是那次重构真正要护住的东西，旧守卫护不到：
-    // 绕开它单写 _initialCharOffset 就会让别的分支残留锚复活。
+    // 起点必须经唯一写入口写——这才是那次重构真正要护住的东西：绕开它单写起点
+    // 某一项就会让别的分支残留锚复活。起点现由阅读位置机一次写齐
+    // （ResumePointChosen），页面里只有 _setOpenResumePoint 发这条事件。
     expect(
       src,
       contains('void _setOpenResumePoint({'),
       reason: '开书起点必须保留唯一写入口',
     );
     expect(
-      RegExp(
-        r'^\s*_initialCharOffset\s*=',
-        multiLine: true,
-      ).allMatches(src).length,
+      'ResumePointChosen('.allMatches(maskComments(src)).length,
       1,
-      reason:
-          '_initialCharOffset 只能在 _setOpenResumePoint 里被赋值一次'
-          '（字段声明的初始化不算——正则按行首赋值语句匹配）',
+      reason: '开书起点只能经 _setOpenResumePoint 交给位置机',
     );
   });
 
@@ -114,9 +112,11 @@ void main() {
     final String src = File(
       'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
     ).readAsStringSync();
-    // 抑制守卫必须在写 _lastSaved* / upsert 之前（debounce 与退出 flush 都汇聚此处）。
+    // 抑制守卫必须在告诉位置机「已落库」/ upsert 之前（debounce 与退出 flush 都汇聚此处）。
     final int guardIdx = src.indexOf('if (_suppressPositionPersist)');
-    final int persistIdx = src.indexOf('_lastSavedSection = section;');
+    final int persistIdx = src.indexOf(
+      '_dispatchPosition(PersistIssued(anchor: anchor));',
+    );
     expect(
       guardIdx,
       greaterThanOrEqualTo(0),
