@@ -143,6 +143,7 @@ function loadContent(storedHidden) {
   // 浏览器里 self === window；UMD 头（video-target.js 等）按 self 挂导出。
   sandbox.self = sandbox.window;
 
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   loadFushiDictMedia(sandbox);
   // manifest：video-target.js 排在 content.js 之前，提供 fushiControlledVideo——视频快捷键

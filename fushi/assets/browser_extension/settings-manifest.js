@@ -3,7 +3,10 @@
 // 键名、缺省值、取值表、上下限只在这里写一次：
 // - 扩展侧：options.js（开关 / 下拉缺省）、subtitle-style.js（字幕外观缺省 / 上下限 / 字体栈）、
 //   video-shortcuts.js（默认组合键、默认关的动作、快退秒数 / 按住倍速取值）都从
-//   self.FUSHI_SETTINGS_MANIFEST 取，不再各写一份常量；
+//   self.FUSHI_SETTINGS_MANIFEST 取，不再各写一份常量；各运行时脚本（content.js、subtitle-panel.js、
+//   player-controls.js、side-panel.js、touch-lookup.js、mobile-drawer.js、study-tracker.js、
+//   vendor/action-popup.js）读开关一律经下面的 toggle / toggleDefault，不写字面回落
+//   （守卫 settings-manifest-runtime-reads.test.js）；
 // - app 侧：fushi/tool/gen_browser_extension_settings.dart 把下面的 JSON 生成成
 //   fushi/lib/src/settings/web_browser_extension_settings_manifest.dart（入库），
 //   「浏览器设置」里扩展那几组从生成的 const 表取缺省。守卫
@@ -151,6 +154,25 @@
     }
     return value;
   }
+  // 运行时脚本读开关一律经这两个函数（复审 PR #4724：缺省值不许再以 `x !== false` /
+  // `x === true` / 三元回落的形式散落在各脚本里——那样改了上面的 default，设置页和 app
+  // 跟着变，网页上的实际行为却不变）。守卫 settings-manifest-runtime-reads.test.js。
+  // - toggle(saved, key)：saved[key] 是布尔就取它，否则（没存 / 被删 / 类型不对）回落 default；
+  // - toggleDefault(key)：storage 还没读回来之前的初值。
+  // 不可枚举、不在 JSON 区块内：生成器与 Object.keys(manifest) 看不到它们。
+  function toggleSpec(key) {
+    var spec = manifest.toggles[key];
+    if (!spec) throw new Error('settings-manifest.js: unknown toggle ' + key);
+    return spec;
+  }
+  function toggleDefault(key) { return toggleSpec(key).default; }
+  function toggle(saved, key) {
+    var spec = toggleSpec(key);
+    var value = saved && typeof saved === 'object' ? saved[key] : undefined;
+    return typeof value === 'boolean' ? value : spec.default;
+  }
+  Object.defineProperty(manifest, 'toggle', { value: toggle });
+  Object.defineProperty(manifest, 'toggleDefault', { value: toggleDefault });
   deepFreeze(manifest);
   if (root) root.FUSHI_SETTINGS_MANIFEST = manifest;
   try { if (typeof module !== 'undefined' && module.exports) module.exports = manifest; } catch (_) { /* no-op */ }

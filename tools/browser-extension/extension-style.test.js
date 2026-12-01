@@ -57,6 +57,7 @@ function loadTheme(opts) {
     },
   };
   sandbox.window = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(THEME_SRC, sandbox, { filename: 'theme.js' });
   return { theme: sandbox.fushiTheme, rootAttrs, stored, removed, set: (p) => sandbox.chrome.storage.local.set(p) };
@@ -155,6 +156,7 @@ function loadContent(fushiTheme) {
   };
   if (fushiTheme) sandbox.window.fushiTheme = fushiTheme;
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'vendor', 'dict-media.js'), 'utf8'), sandbox);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'content.js'), 'utf8'), sandbox, { filename: 'content.js' });
@@ -421,15 +423,15 @@ test('工具栏菜单：快捷开关缺省值与设置页 settingDefaults 逐项
   const ap = require('./vendor/action-popup.js');
   // 设置页 settingDefaults 与工具栏菜单都取 settings-manifest.js 的 toggles。
   const toggles = require('./settings-manifest.js').toggles;
-  for (const [key, value] of Object.entries(ap.FUSHI_AP_QUICK_DEFAULTS)) {
+  for (const key of ap.FUSHI_AP_QUICK_KEYS) {
     assert.ok(toggles[key], 'settings-manifest toggles 缺 ' + key);
-    assert.strictEqual(value, toggles[key].default, key + ' 缺省值与设置页不一致');
-    assert.strictEqual(ap.fushiQuickToggleOn(key, {}), value);
+    const value = toggles[key].default;
+    assert.strictEqual(ap.fushiQuickToggleOn(key, {}), value, key + ' 缺省值与设置页不一致');
     assert.strictEqual(ap.fushiQuickToggleOn(key, { [key]: !value }), !value);
   }
   const html = fs.readFileSync(path.join(__dirname, 'vendor', 'action-popup.html'), 'utf8');
   const keys = [...html.matchAll(/class="hp-toggle hp-quick-toggle"[^>]*data-key="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(keys.sort(), Object.keys(ap.FUSHI_AP_QUICK_DEFAULTS).sort());
+  assert.deepStrictEqual(keys.sort(), [...ap.FUSHI_AP_QUICK_KEYS].sort());
   // 菜单里的开关总数控制在三个（含「Fushi 字幕」）。
   assert.strictEqual((html.match(/class="hp-toggle /g) || []).length, 3);
 });
