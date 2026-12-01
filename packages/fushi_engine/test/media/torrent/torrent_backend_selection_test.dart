@@ -173,6 +173,73 @@ void main() {
     });
   });
 
+  group('resolveTorrentBackendForClaim', () {
+    test('auto：已有任务留在自己的后端上，不随落点翻转', () {
+      final QbConnectionConfig auto = _config(
+        QbConnectionConfig.backendAuto,
+        baseUrl: 'http://nas:8080',
+      );
+      // 内置变可用后新任务落到内置，运行库缺失时建的 qB 任务仍认领到 qB。
+      expect(resolveTorrentBackendForPlacement(auto, _ready), _embedded);
+      expect(resolveTorrentBackendForClaim(auto, _ready, _qb), _qb);
+      expect(resolveTorrentBackendForClaim(auto, _ready, _embedded), _embedded);
+      // 运行库缺失：内置任务认领不到（不悄悄交给 qB）。
+      expect(
+        resolveTorrentBackendForClaim(auto, _dllMissing, _embedded),
+        isNull,
+      );
+      expect(resolveTorrentBackendForClaim(auto, _dllMissing, _qb), _qb);
+      expect(resolveTorrentBackendForClaim(auto, _dllMissing, _host), isNull);
+    });
+
+    test('显式后端：只认它；qB 没配好也认领不到', () {
+      expect(
+        resolveTorrentBackendForClaim(
+          _config(_embedded, baseUrl: 'http://nas:8080'),
+          _ready,
+          _qb,
+        ),
+        isNull,
+      );
+      expect(
+        resolveTorrentBackendForClaim(
+          _config(_qb, baseUrl: 'http://nas:8080'),
+          _ready,
+          _embedded,
+        ),
+        isNull,
+      );
+      expect(resolveTorrentBackendForClaim(_config(_qb), _ready, _qb), isNull);
+      expect(
+        resolveTorrentBackendForClaim(
+          _config(_host, remoteHostUrl: 'http://peer:8766'),
+          _ready,
+          _host,
+        ),
+        _host,
+      );
+    });
+
+    test('无内置引擎的平台：auto 与显式内置都规约成 qB', () {
+      expect(
+        resolveTorrentBackendForClaim(
+          _config(_embedded, baseUrl: 'http://nas:8080'),
+          _ios,
+          _qb,
+        ),
+        _qb,
+      );
+      expect(
+        resolveTorrentBackendForClaim(
+          _config(QbConnectionConfig.backendAuto, baseUrl: 'http://nas:8080'),
+          _ios,
+          _embedded,
+        ),
+        isNull,
+      );
+    });
+  });
+
   group('TorrentBackendFactory', () {
     final TorrentBackendFactory dllMissing = TorrentBackendFactory(
       embedded: const _NoEmbedded(),
@@ -221,6 +288,22 @@ void main() {
       );
       expect(
         dllMissing.placement(_config(QbConnectionConfig.backendAuto)),
+        isNull,
+      );
+    });
+
+    test('claim：配置定成任务所在的那个后端', () {
+      final TorrentBackendPlacement? claimed = dllMissing.claim(
+        _config(QbConnectionConfig.backendAuto, baseUrl: 'http://nas:8080'),
+        _qb,
+      );
+      expect(claimed?.backend, _qb);
+      expect(claimed?.config.backend, _qb);
+      expect(
+        dllMissing.claim(
+          _config(QbConnectionConfig.backendAuto, baseUrl: 'http://nas:8080'),
+          _embedded,
+        ),
         isNull,
       );
     });

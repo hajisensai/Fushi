@@ -75,12 +75,45 @@ void main() {
     final VideoDownloadBackendCache cache = VideoDownloadBackendCache();
     addTearDown(cache.close);
     final VideoDownloadBackendBinding? binding = await app
-        .resolveVideoDownloadBackendForTesting(cache);
+        .resolveVideoDownloadBackendForTesting(target.identity.kind, cache);
     expect(binding, isNotNull, reason: '按 qB 身份落库的任务必须取得到 qB 后端');
     expect(binding!.backend, isA<QbTorrentBackend>());
     expect(binding.identity.kind, target.identity.kind);
     expect(binding.identity.profileId, target.identity.profileId);
     expect(binding.identity.fingerprint, target.identity.fingerprint);
+
+    // 运行库缺失时落在内置引擎上的旧任务：如实报运行库不可用，不认领到 qB 上。
+    await expectLater(
+      app.resolveVideoDownloadBackendForTesting(
+        QbConnectionConfig.backendEmbedded,
+        cache,
+      ),
+      throwsA(
+        isA<VideoDownloadPipelineActionRequired>().having(
+          (VideoDownloadPipelineActionRequired e) => e.message,
+          'message',
+          videoDownloadEmbeddedBackendUnavailableMessage,
+        ),
+      ),
+    );
+  });
+
+  test('配置已换成别的后端：落在旧后端上的任务取不到后端（管线报原后端没配置）', () async {
+    final _EmbeddedMissingAppModel app = await appWith(
+      const QbConnectionConfig(
+        backend: QbConnectionConfig.backendQbittorrent,
+        baseUrl: 'http://127.0.0.1:8080',
+      ),
+    );
+    final VideoDownloadBackendCache cache = VideoDownloadBackendCache();
+    addTearDown(cache.close);
+    expect(
+      await app.resolveVideoDownloadBackendForTesting(
+        QbConnectionConfig.backendEmbedded,
+        cache,
+      ),
+      isNull,
+    );
   });
 
   test('显式内置 + 内置不可用：三处一致地报不可用，不悄悄落到 qB', () async {
@@ -99,7 +132,10 @@ void main() {
     final VideoDownloadBackendCache cache = VideoDownloadBackendCache();
     addTearDown(cache.close);
     await expectLater(
-      app.resolveVideoDownloadBackendForTesting(cache),
+      app.resolveVideoDownloadBackendForTesting(
+        QbConnectionConfig.backendEmbedded,
+        cache,
+      ),
       throwsA(isA<VideoDownloadPipelineActionRequired>()),
     );
   });

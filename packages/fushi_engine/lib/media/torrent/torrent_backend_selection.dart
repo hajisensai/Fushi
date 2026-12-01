@@ -17,12 +17,17 @@
 /// - [resolveTorrentBackendExact]：借给已配对设备的后端只认配置解析出的那一个，连 `auto`
 ///   也不回退（对端问的是「这台设备选的引擎」，不借一台它没选的）。
 ///
+/// - [resolveTorrentBackendForClaim]：认领**已有**任务——任务落在哪个后端就问那个后端，
+///   只要配置还容得下它（选的就是它；`auto` 能落到的内置引擎与外接 qB 都算）、它此刻可用
+///   且配好了。`auto` 的新任务落点会随内置引擎可用性在两者间翻转，已有任务不跟着翻。
+///
 /// 本机「当前后端」只有一份解析结果：[TorrentBackendFactory.placement]。它按落点规则定出
 /// 具体后端、把配置定成这个具体后端（`auto` 不原样流到下游），并按同一份能力快照构造
-/// 后端；app 的新任务落点身份、管线认领任务时取后端、旧任务迁移都从这一个值派生
-/// （BUG-5731 复审：落点按落点规则、取后端按 exact 规则时，`auto` + 内置不可用 + 配了 qB
-/// 会让任务按 qB 身份落库、管线却取不到后端而卡死）。防止把任务认领到别的后端上靠管线
-/// 的身份指纹比对，不靠取后端时拒绝回退。
+/// 后端；app 的新任务落点身份、就绪判据、旧任务迁移都从这一个值派生（BUG-5731 复审：
+/// 落点按落点规则、取后端按 exact 规则时，`auto` + 内置不可用 + 配了 qB 会让任务按 qB
+/// 身份落库、管线却取不到后端而卡死）。管线取后端走 [TorrentBackendFactory.claim]，与
+/// 落点同一套「配置定成具体后端 + 同一份能力快照构造」；是不是同一台后端由管线的身份
+/// 指纹比对，不靠取后端时拒绝回退。
 ///
 /// 与设计系统无关的纯 Dart 层（引擎包，不依赖 Flutter）。
 library;
@@ -118,6 +123,41 @@ String? resolveTorrentBackendExact(
   return torrentBackendConfigured(kind, config) ? kind : null;
 }
 
+/// 配置容不容得下 [kind]：配置解析出的就是它，或 `auto` 下的外接 qB（`auto` 在内置
+/// 引擎不可用时会落到 qB）。不看可用性与配没配好。
+bool torrentBackendAdmits(
+  QbConnectionConfig config,
+  String kind, {
+  required bool embeddedSupported,
+}) {
+  if (kind == config.resolveBackend(embeddedSupported: embeddedSupported)) {
+    return true;
+  }
+  return config.backend == QbConnectionConfig.backendAuto &&
+      kind == QbConnectionConfig.backendQbittorrent;
+}
+
+/// 已有任务落在 [kind] 上：配置容得下它（[torrentBackendAdmits]）、此刻可用（内置引擎
+/// 要 embeddedReady）且配好了（[torrentBackendConfigured]）→ [kind]，否则 null。
+String? resolveTorrentBackendForClaim(
+  QbConnectionConfig config,
+  TorrentBackendAvailability availability,
+  String kind,
+) {
+  if (!torrentBackendAdmits(
+    config,
+    kind,
+    embeddedSupported: availability.embeddedSupported,
+  )) {
+    return null;
+  }
+  if (kind == QbConnectionConfig.backendEmbedded &&
+      !availability.embeddedReady) {
+    return null;
+  }
+  return torrentBackendConfigured(kind, config) ? kind : null;
+}
+
 /// 宿主的内置引擎来源（app：懒建 + 数据根迁移门；服务端：按 `torrent.library`
 /// 探测）。
 abstract interface class EmbeddedTorrentBackendSource {
@@ -205,10 +245,32 @@ final class TorrentBackendFactory {
     final EmbeddedTorrentHostCapabilities? capabilities = embedded.supported
         ? embedded.capabilities
         : null;
-    final String? kind = resolveTorrentBackendForPlacement(
+    return _placed(
+      resolveTorrentBackendForPlacement(config, _availability(capabilities)),
       config,
-      _availability(capabilities),
+      capabilities,
     );
+  }
+
+  /// 认领落在 [kind] 上的已有任务用的后端（[resolveTorrentBackendForClaim]）；配置容不下 /
+  /// 此刻不可用 / 没配好 → null。形状与 [placement] 相同（配置定成 [kind]、同一份能力
+  /// 快照构造）。
+  TorrentBackendPlacement? claim(QbConnectionConfig config, String kind) {
+    final EmbeddedTorrentHostCapabilities? capabilities = embedded.supported
+        ? embedded.capabilities
+        : null;
+    return _placed(
+      resolveTorrentBackendForClaim(config, _availability(capabilities), kind),
+      config,
+      capabilities,
+    );
+  }
+
+  TorrentBackendPlacement? _placed(
+    String? kind,
+    QbConnectionConfig config,
+    EmbeddedTorrentHostCapabilities? capabilities,
+  ) {
     if (kind == null) return null;
     final QbConnectionConfig pinned = config.copyWith(backend: kind);
     return TorrentBackendPlacement._(
@@ -286,7 +348,8 @@ final class TorrentBackendFactory {
   }
 }
 
-/// 本机当前落点后端的唯一解析结果（[TorrentBackendFactory.placement]）。
+/// 定成具体后端的一次解析结果（[TorrentBackendFactory.placement] /
+/// [TorrentBackendFactory.claim]）。
 final class TorrentBackendPlacement {
   const TorrentBackendPlacement._({
     required this.backend,

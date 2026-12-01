@@ -283,14 +283,18 @@ class ServerDownloadHost implements HostDownloadHost {
             ));
 
   /// 外接 qB 的常驻客户端（管线与远程引擎路由共用一份）。
-  TorrentBackend _qbBackend() => _backend ??= _backends.forEnqueue(_qbConfig);
+  TorrentBackend _qbBackend() => _backend ??= _backends.forEnqueue(
+    _torrentConfig(QbConnectionConfig.backendQbittorrent),
+  );
 
   /// 内置引擎的后端：先把会话建起来（建不出来 → null，调用方按自己的口径报），再经
   /// 统一工厂取共享会话上的短命视图。
   Future<TorrentBackend?> _embeddedBackend() async {
     final EmbeddedTorrentHostClient? host = await _ensureEmbedded();
     if (host == null) return null;
-    return _backends.forEnqueue(_qbConfig);
+    return _backends.forEnqueue(
+      _torrentConfig(QbConnectionConfig.backendEmbedded),
+    );
   }
 
   /// 内置引擎 resume 的持有登记：本机任务行 + 远程租约（服务端没有旧 JSON 计划）。
@@ -756,14 +760,25 @@ class ServerDownloadHost implements HostDownloadHost {
     );
   }
 
-  VideoDownloadBackendIdentity _identity() => buildVideoDownloadBackendIdentity(
-    config: _qbConfig,
-    resolvedBackend: _resolvedBackend == ServerConfig.torrentEngineEmbedded
+  /// 新任务的落点身份（启动时解析定的后端）。
+  VideoDownloadBackendIdentity _identity() => _identityOf(
+    _resolvedBackend == ServerConfig.torrentEngineEmbedded
         ? QbConnectionConfig.backendEmbedded
         : QbConnectionConfig.backendQbittorrent,
-    embeddedInstallationId: identity.deviceId,
   );
 
+  /// [kind] 这个具体后端的实例身份（配置定成它）。
+  VideoDownloadBackendIdentity _identityOf(String kind) =>
+      buildVideoDownloadBackendIdentity(
+        config: _torrentConfig(kind),
+        resolvedBackend: kind,
+        embeddedInstallationId: identity.deviceId,
+      );
+
+  /// 管线认领任务时取的后端：任务落在哪个后端就问哪个（引擎
+  /// [resolveTorrentBackendForClaim]，与 app 同一条规则）。`auto` 的新任务落点随内置库
+  /// 可用性在重启之间翻转时，已有任务不跟着翻；是不是同一台后端由管线按身份指纹核对。
+  /// 配置已容不下它 → null（管线报「原后端没配置」）。
   Future<VideoDownloadBackendBinding?> _resolveBackend(
     VideoDownloadJobRow job,
   ) async {
@@ -774,8 +789,13 @@ class ServerDownloadHost implements HostDownloadHost {
         identity: _identity(),
       );
     }
-    switch (_resolvedBackend) {
-      case ServerConfig.torrentEngineEmbedded:
+    final String? kind = resolveTorrentBackendForClaim(
+      _torrentConfig(config.torrentEngine),
+      _backends.availability,
+      job.backendKind,
+    );
+    switch (kind) {
+      case QbConnectionConfig.backendEmbedded:
         final TorrentBackend? view = await _embeddedBackend();
         if (view == null) {
           throw const VideoDownloadPipelineActionRequired(
@@ -785,17 +805,25 @@ class ServerDownloadHost implements HostDownloadHost {
         // 短命视图，共享常驻 session（与 app 的后端工厂同一份）。
         return VideoDownloadBackendBinding(
           backend: view,
-          identity: _identity(),
+          identity: _identityOf(QbConnectionConfig.backendEmbedded),
         );
-      case ServerConfig.torrentEngineQbittorrent:
+      case QbConnectionConfig.backendQbittorrent:
         return VideoDownloadBackendBinding(
           backend: _qbBackend(),
-          identity: _identity(),
+          identity: _identityOf(QbConnectionConfig.backendQbittorrent),
         );
     }
-    throw const VideoDownloadPipelineActionRequired(
-      'no torrent backend configured on this host',
-    );
+    if (job.backendKind == QbConnectionConfig.backendEmbedded &&
+        torrentBackendAdmits(
+          _torrentConfig(config.torrentEngine),
+          job.backendKind,
+          embeddedSupported: true,
+        )) {
+      throw const VideoDownloadPipelineActionRequired(
+        'embedded torrent engine unavailable on this host',
+      );
+    }
+    return null;
   }
 
   @override

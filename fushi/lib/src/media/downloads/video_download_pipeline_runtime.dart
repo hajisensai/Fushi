@@ -27,30 +27,37 @@ final class VideoDownloadProviderSet {
   }
 }
 
-/// 流水线向后端投任务时用的那一个后端连接（按配置 + 实例指纹缓存，配置变了换一个）。
-/// 属于它所在的那套运行时，随运行时关。
+/// 流水线向后端投任务时用的后端连接：每种后端（`embedded` / `qbittorrent` / `fushi_host`）
+/// 各留一个，按配置 + 实例指纹缓存，同一种后端的配置变了就换掉它。`auto` 下已有任务各留
+/// 在自己的后端上（[TorrentBackendFactory.claim]），两种后端的任务交替认领时不来回重建
+/// 连接。属于它所在的那套运行时，随运行时关。
 final class VideoDownloadBackendCache {
-  TorrentBackend? _backend;
-  String? _cacheKey;
+  final Map<String, ({String key, TorrentBackend backend})> _byKind =
+      <String, ({String key, TorrentBackend backend})>{};
   bool _closed = false;
 
-  /// [cacheKey] 对应的后端；与上次不同就关掉旧的、用 [create] 建新的（[create] 返回 null =
-  /// 没有可用后端，同样记住，直到 key 变）。运行时收尾之后不再建。
-  TorrentBackend? resolve(String cacheKey, TorrentBackend? Function() create) {
+  /// [kind] 这种后端在 [cacheKey] 下的连接；与上次不同就关掉旧的、用 [create] 建新的。
+  /// 运行时收尾之后不再建（null）。
+  TorrentBackend? resolve(
+    String kind,
+    String cacheKey,
+    TorrentBackend Function() create,
+  ) {
     if (_closed) return null;
-    if (_backend == null || _cacheKey != cacheKey) {
-      _backend?.close();
-      _backend = create();
-      _cacheKey = cacheKey;
-    }
-    return _backend;
+    final ({String key, TorrentBackend backend})? cached = _byKind[kind];
+    if (cached != null && cached.key == cacheKey) return cached.backend;
+    cached?.backend.close();
+    final TorrentBackend backend = create();
+    _byKind[kind] = (key: cacheKey, backend: backend);
+    return backend;
   }
 
   void close() {
     _closed = true;
-    _backend?.close();
-    _backend = null;
-    _cacheKey = null;
+    for (final ({String key, TorrentBackend backend}) entry in _byKind.values) {
+      entry.backend.close();
+    }
+    _byKind.clear();
   }
 }
 

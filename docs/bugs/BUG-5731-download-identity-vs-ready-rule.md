@@ -17,10 +17,14 @@
   `resolveTorrentBackendExact`（连 `auto` 也不回退），而 app 交进去的配置是原样的 `auto`。`auto` + 内置不可用 +
   配了 qB 时就绪判据放行、任务按 qB 身份落库，管线取后端拿到 null、任务刚建就卡在「原后端没配置」。现在引擎的
   `TorrentBackendFactory.placement` 是唯一解析结果：按落点规则定出具体后端、把配置定成这个具体后端（与服务端
-  `_qbConfig` 一样，`auto` 不原样流到下游），并按同一份能力快照构造后端；app 的落点身份、管线取后端
-  （`_resolveVideoDownloadBackend`）、旧任务迁移的认领都从它派生（`AppModel._videoDownloadPlacement`）。防止
-  认领到别的后端靠管线 `_validateBackendBinding` 的身份指纹比对，不靠取后端时拒绝回退；`exact` 只剩「借给已配对
-  设备」一处用。没有落点时的报错收成 `throwNoVideoDownloadPlacement`，`buildVideoDownloadBackendIdentity` 去掉了
+  `_qbConfig` 一样，`auto` 不原样流到下游），并按同一份能力快照构造后端；app 的落点身份、就绪判据、旧任务迁移
+  的认领都从它派生（`AppModel._videoDownloadPlacement`）。管线认领已有任务改走同形状的
+  `TorrentBackendFactory.claim`（规则 `resolveTorrentBackendForClaim`）：任务落在哪个后端就问哪个，只要配置容得下
+  （`auto` 下内置与 qB 都算）、此刻可用且配好了——`auto` 的新任务落点随内置引擎可用性翻转时（app 里下载服务备好
+  路径前后；服务端重启前后库从缺到有），已有任务不跟着翻、不被判成后端变了。app 与服务端
+  （`ServerDownloadHost._resolveBackend`）都用它；管线连接缓存 `VideoDownloadBackendCache` 改成每种后端各留一个。
+  是不是同一台后端靠管线 `_validateBackendBinding` 的身份指纹比对，不靠取后端时拒绝回退；`exact` 只剩「借给已
+  配对设备」一处用。没有落点时的报错收成 `throwNoVideoDownloadPlacement`，`buildVideoDownloadBackendIdentity` 去掉了
   `embeddedAvailable` 开关。app 的能力快照与「运行库在不在」也同出一处可覆写的探测
   `probeEmbeddedTorrentCapabilities`。
   用户可见变化见拍板台条目 `review-n4-backend-placement`（集成方登记）：app 显式内置 + 运行库缺失 + 配了 qB 时，
@@ -29,7 +33,9 @@
 - **[x] ② 已加自动化测试** — `packages/fushi_engine/test/media/torrent/torrent_backend_selection_test.dart`
   （落点 / 投递 / 工厂三层，含 `placement` 定成具体后端）、`fushi/test/models/video_download_backend_placement_test.dart`
   （app 层：auto + 内置不可用 + 配了 qB 时就绪判据、`currentVideoDownloadBackendTarget()` 与管线后端解析给出同一个
-  qB、binding 非空；显式内置不可用三处一致报不可用）、`packages/fushi_server/test/download_host_engine_resolution_test.dart`
-  （显式 embedded + 无库 + 配了 qB → 不起下载后端；auto 退 qB）。
+  qB、binding 非空；运行库缺失时内置任务报运行库不可用；配置换了后端时旧任务取不到后端；显式内置不可用三处一致
+  报不可用）、引擎 `resolveTorrentBackendForClaim` / `claim` 用例（auto 落点翻到内置后 qB 任务仍认领到 qB）、`packages/fushi_server/test/download_host_engine_resolution_test.dart`
+  （显式 embedded + 无库 + 配了 qB → 不起下载后端；auto 退 qB；auto 落点为内置时 qB 任务仍认领到 qB；显式 qB 时
+  内置任务认领不到）。
 - **备注**：拍板台条目 `review-n4-backend-placement` 由集成方补登（实现会话没有拍板台写入凭据），内容见 PR #4758
   正文「待拍板」。

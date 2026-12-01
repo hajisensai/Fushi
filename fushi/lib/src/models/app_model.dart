@@ -10108,10 +10108,11 @@ class AppModel
 
   /// 本机当前的落点后端（[TorrentBackendFactory.placement]，与就绪判据
   /// [readyVideoDownloadBackend]、服务端启动解析同一条规则）及按它建的身份。新任务落点
-  /// 身份、管线认领任务时取后端、旧任务迁移都从这**一个**值派生：配置已定成具体后端，
+  /// 身份、旧任务迁移的认领、下载路径映射都从这**一个**值派生：配置已定成具体后端，
   /// `auto` 不会原样流到别处再按另一条规则解析（BUG-5731 复审：落点按落点规则、取后端
   /// 按 exact 规则时，`auto` + 内置不可用 + 配了 qB 的任务按 qB 身份落库、管线却取不到
-  /// 后端而卡死）。没有落点时如实抛出「内置引擎不可用」/「后端没配好」。
+  /// 后端而卡死）。管线认领已有任务走同形状的 [TorrentBackendFactory.claim]
+  /// （[_resolveVideoDownloadBackend]）。没有落点时如实抛出「内置引擎不可用」/「后端没配好」。
   Future<_VideoDownloadPlacement> _videoDownloadPlacement(
     QbConnectionConfig config,
     PreferencesRepository prefs,
@@ -10445,8 +10446,8 @@ class AppModel
         subscriptionWorkerId:
             'video-sub-${generateVideoDownloadInstallationId()}',
         pollInterval: const Duration(seconds: 5),
-        backendResolver: (VideoDownloadJobRow _) =>
-            _resolveVideoDownloadBackend(prefs, backend),
+        backendResolver: (VideoDownloadJobRow job) =>
+            _resolveVideoDownloadBackend(job.backendKind, prefs, backend),
         scrapeCoordinator: scrape,
         subtitleSource: FixedVideoSubtitleRegistrySource(subtitles),
         subtitleLanguages: () => subtitleLanguages,
@@ -10645,33 +10646,55 @@ class AppModel
   /// 管线的后端解析（[_resolveVideoDownloadBackend]）的测试入口。
   @visibleForTesting
   Future<VideoDownloadBackendBinding?> resolveVideoDownloadBackendForTesting(
+    String jobBackendKind,
     VideoDownloadBackendCache cache,
-  ) => _resolveVideoDownloadBackend(prefsRepo, cache);
+  ) => _resolveVideoDownloadBackend(jobBackendKind, prefsRepo, cache);
 
-  /// 管线认领任务时取的后端：与新任务落点身份同一个落点（[_videoDownloadPlacement]）。
-  /// 任务该不该交给它由管线按身份指纹核对。
+  /// 管线认领落在 [jobBackendKind] 上的任务时取的后端（[TorrentBackendFactory.claim]）：
+  /// 任务落在哪个后端就问哪个，配置定成那个具体后端、与落点同一份能力快照构造。`auto` 的
+  /// 新任务落点随内置引擎可用性翻转时，已有任务不跟着翻。是不是同一台后端由管线按身份
+  /// 指纹核对；配置已容不下它（换了后端 / 没配好）→ null，管线如实报「原后端没配置」，
+  /// 内置引擎此刻不可用则报运行库不可用。
   Future<VideoDownloadBackendBinding?> _resolveVideoDownloadBackend(
+    String jobBackendKind,
     PreferencesRepository prefs,
     VideoDownloadBackendCache cache,
   ) async {
     final QbConnectionConfig config = effectiveTorrentConfig(
       prefs.qbConnectionConfig,
     );
-    final _VideoDownloadPlacement placed;
-    try {
-      placed = await _videoDownloadPlacement(config, prefs);
-    } on VideoDownloadBackendUnavailable catch (error) {
-      throw VideoDownloadPipelineActionRequired(error.message);
+    final TorrentBackendFactory backends = _torrentBackends;
+    final TorrentBackendPlacement? claimed = backends.claim(
+      config,
+      jobBackendKind,
+    );
+    if (claimed == null) {
+      if (jobBackendKind == QbConnectionConfig.backendEmbedded &&
+          torrentBackendAdmits(
+            config,
+            jobBackendKind,
+            embeddedSupported: backends.embedded.supported,
+          )) {
+        throw const VideoDownloadPipelineActionRequired(
+          videoDownloadEmbeddedBackendUnavailableMessage,
+        );
+      }
+      return null;
     }
-    final VideoDownloadBackendIdentity identity = placed.identity;
-    // 取后端与身份同一个落点（配置已定成具体后端，`auto` 翻转时键随之变）；任务是否属于
-    // 这台后端由管线按身份指纹核对，不靠取后端时拒绝回退。
+    final VideoDownloadBackendIdentity identity =
+        buildVideoDownloadBackendIdentity(
+          config: claimed.config,
+          resolvedBackend: claimed.backend,
+          embeddedInstallationId: await prefs
+              .ensureVideoDownloadEmbeddedInstallationId(),
+        );
     final String cacheKey =
-        '${encodeQbConnectionConfig(placed.placement.config)}\u0000'
+        '${encodeQbConnectionConfig(claimed.config)}\u0000'
         '${identity.fingerprint}';
     final TorrentBackend? backend = cache.resolve(
+      claimed.backend,
       cacheKey,
-      placed.placement.open,
+      claimed.open,
     );
     if (backend == null) return null;
     final List<VideoDownloadPathMapping> mappings =
