@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -305,10 +306,7 @@ class _FushiIconButtonState extends State<FushiIconButton>
     if (value && _tapHandler == null) return;
     // Apple 路径不挂 [_trackPress]；防御性地不让弹簧在 Apple 下跑。
     if (isGlassDesign(context)) return;
-    _press.animateTo(
-      value ? 1 : 0,
-      animate: fushiExpressiveMotionEnabled(context),
-    );
+    _press.animateTo(value ? 1 : 0, animate: fushiMotionEnabled(context));
   }
 
   /// 包一层指针监听，把按下 / 抬起喂给 [_press]。用 [Listener] 而不是手势
@@ -514,9 +512,7 @@ class _FushiIconButtonState extends State<FushiIconButton>
       shape: fixedShape == null
           ? null
           : WidgetStatePropertyAll<OutlinedBorder>(fixedShape),
-      animationDuration: fushiExpressiveMotionEnabled(context)
-          ? null
-          : Duration.zero,
+      animationDuration: fushiMotionEnabled(context) ? null : Duration.zero,
     );
     if (!eink && background == null) {
       // 选中态补浅色底（官方标准 toggle 不加容器，见
@@ -626,7 +622,7 @@ class _FushiIconButtonState extends State<FushiIconButton>
   ) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool morph = fushiExpressiveMotionEnabled(context);
+    final bool morph = fushiMotionEnabled(context);
     final Color contentColor = enabled
         ? (widget.enabledColor ??
               (eink ? enabledColor : cs.onSecondaryContainer))
@@ -942,10 +938,12 @@ class _AppleIconPressableState extends State<_AppleIconPressable> {
               ? widget.hoverFill
               : Color.alphaBlend(widget.hoverFill, fill));
     final Widget body = AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
+      duration: fushiMotionDuration(context, FushiMotion.micro),
       decoration: ShapeDecoration(color: color, shape: widget.shape),
       child: AnimatedOpacity(
-        duration: _pressed ? Duration.zero : const Duration(milliseconds: 180),
+        duration: _pressed
+            ? Duration.zero
+            : fushiMotionDuration(context, _kPressReleaseFade),
         opacity: _pressed ? 0.35 : 1,
         child: widget.child,
       ),
@@ -979,3 +977,6 @@ class _AppleIconPressableState extends State<_AppleIconPressable> {
     );
   }
 }
+
+/// 按压反馈松手后的淡回时长（按下即时变暗；经 [fushiMotionDuration] 门控）。
+const Duration _kPressReleaseFade = Duration(milliseconds: 180);

@@ -88,7 +88,7 @@ if [ "$app" = yes ]; then
   wp_spawn "$dart_bin" tool/gen_shader_bundles.dart >&2 < /dev/null
   pid=$wp_child
   wp_holder "$state" analyze "$pid"
-  wait "$pid"
+  wp_wait "$pid"
   gen=$?
   wp_reap "$pid"
   if [ "$gen" -ne 0 ]; then
@@ -106,7 +106,7 @@ else
 fi
 pid=$wp_child
 wp_holder "$state" analyze "$pid"
-wait "$pid"
+wp_wait "$pid"
 rc=$?
 wp_reap "$pid"
 wp_work_end "$state"

@@ -130,7 +130,7 @@ run_child() {
   wp_spawn "$@" < /dev/null
   pid=$wp_child
   wp_holder "$state" run "$pid"
-  wait "$pid"
+  wp_wait "$pid"
   status=$?
   wp_reap "$pid"
   return "$status"

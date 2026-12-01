@@ -216,7 +216,7 @@ class _VerticalSample extends StatelessWidget {
         }
         return AnimatedDefaultTextStyle(
           key: const ValueKey<String>('reader_settings_preview_vertical'),
-          duration: duration,
+          duration: fushiMotionDuration(context, duration),
           curve: FushiMotion.standard,
           style: style.copyWith(fontSize: size, height: 1.15),
           child: ClipRect(

@@ -61,9 +61,11 @@ import 'sched_remote.dart';
 import 'sched_worker_config.dart'
     show
         DistConfigError,
+        DistMemShort,
         DistWorkerConfig,
         DistWorkerError,
         DistWorkerKind,
+        DistWorkerMemory,
         distCollapseProgress,
         distGitSshProgram,
         distLastProgressLine,
@@ -309,6 +311,12 @@ class SshSchedRemote implements SchedRemote {
   );
 
   bool get _shim => config.kind == DistWorkerKind.sshShim;
+
+  @override
+  bool get checksMemory =>
+      !_shim &&
+      (config.platform == DistPlatform.linux ||
+          config.platform == DistPlatform.macos);
 
   _Slot _slot(int slot) {
     if (slot < 0 || slot >= _slots.length) {
@@ -856,7 +864,7 @@ class SshSchedRemote implements SchedRemote {
     required Duration timeout,
     required void Function(String line) onLine,
     required void Function(String line) log,
-    int? memCapMb,
+    SchedRemoteMemory? memory,
   }) async {
     final _Slot s = _slot(slot);
     // On record before the first await, so a kill() from here on is kept.
@@ -864,7 +872,7 @@ class SshSchedRemote implements SchedRemote {
       ..running = true
       ..killed = false;
     try {
-      return await _run(s, work, units, timeout, onLine, log, memCapMb);
+      return await _run(s, work, units, timeout, onLine, log, memory);
     } finally {
       s
         ..running = false
@@ -879,7 +887,7 @@ class SshSchedRemote implements SchedRemote {
     Duration timeout,
     void Function(String line) onLine,
     void Function(String line) log,
-    int? memCapMb,
+    SchedRemoteMemory? memory,
   ) async {
     final int slot = s.index;
     final Stopwatch watch = Stopwatch()..start();
@@ -891,7 +899,7 @@ class SshSchedRemote implements SchedRemote {
     }
     final ({String remote, String input}) request;
     try {
-      request = _request(s, tenure, work, units, memCapMb);
+      request = _request(s, tenure, work, units, memory);
     } on DistWorkerError catch (e) {
       return infra(e.message);
     }
@@ -924,6 +932,7 @@ class SshSchedRemote implements SchedRemote {
     final StringBuffer errors = StringBuffer();
     int? peakMb;
     ({int capMb, int seenMb})? overCap;
+    DistMemShort? memShort;
     final Future<void> out = p.stdout
         .transform(decoder)
         .transform(const LineSplitter())
@@ -947,11 +956,11 @@ class SshSchedRemote implements SchedRemote {
             return;
           }
           // What its work took (worker_proc.sh), not output of the step.
-          final ({int? peakMb, ({int capMb, int seenMb})? overCap})? memory =
-              distWorkerMemoryLine(line);
-          if (memory != null) {
-            peakMb = memory.peakMb ?? peakMb;
-            overCap = memory.overCap ?? overCap;
+          final DistWorkerMemory? said = distWorkerMemoryLine(line);
+          if (said != null) {
+            peakMb = said.peakMb ?? peakMb;
+            overCap = said.overCap ?? overCap;
+            memShort = said.memShort ?? memShort;
             log(line);
             return;
           }
@@ -1005,6 +1014,19 @@ class SshSchedRemote implements SchedRemote {
     if (exitCode == kSshConnectionFailure) {
       return infra('ssh connection failed (exit $exitCode): $tail');
     }
+    final DistMemShort? short = memShort;
+    if (short != null && !printed) {
+      return SchedRemoteResult(
+        exitCode: 1,
+        ran: watch.elapsed,
+        infra:
+            'the machine has ${short.availMb} MB available, '
+            '${short.heldMb} MB of it held for other admitted work, and keeps '
+            '${short.floorMb} MB free: short of the ${short.needMb} MB this '
+            'batch is estimated to take',
+        memShort: short,
+      );
+    }
     if (code == kDistShimBusy) return infra(tail.isEmpty ? 'busy' : tail);
     if (code == kDistShimRefused && !printed) {
       if (stderr.contains(kSchedLockLostMarker)) s.lost();
@@ -1031,12 +1053,17 @@ class SshSchedRemote implements SchedRemote {
     String tenure,
     SchedWork work,
     List<String> units,
-    int? memCapMb,
+    SchedRemoteMemory? memory,
   ) {
     final String slotWord = '${s.index + 1}';
-    // The worker's sampler ends the work past this (worker_proc.sh
+    // The worker admits the work by the machine's available memory and its
+    // sampler ends it past these (worker_proc.sh wp_mem_admit /
     // wp_mem_watch); the shim takes no environment from here.
-    final String cap = memCapMb == null ? '' : 'DIST_MEM_CAP_MB=$memCapMb ';
+    final String cap = memory == null
+        ? ''
+        : 'DIST_MEM_CAP_MB=${memory.capMb} '
+              'DIST_MEM_NEED_MB=${memory.needMb} '
+              'DIST_MEM_FLOOR_MB=${memory.floorMb} ';
     switch (work) {
       case SchedTestWork():
         for (final String f in units) {

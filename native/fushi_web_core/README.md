@@ -17,7 +17,7 @@ app 内**网页内容**的计算核心（Rust），给 Dart FFI（`packages/fush
 - **FFI 边界要粗**：不在循环里逐元素跨 FFI；大块数据（列表原文、图片）以字节指针传，不来回编码成字符串；
   慢调用（引擎编译、整批图片判定）放后台 isolate。
 - UI、平台插件、WebView 桥、i18n、**联网**留在 Dart（联网必须走 app 的 `createAppHttpClient` 全局代理）。
-- 原生库是**硬依赖**：Dart 侧没有「缺库判不可用」的分支，缺库抛 `FushiWebCoreLibraryMissing`；
+- 原生库是**硬依赖**：Dart 侧没有「缺库判不可用」的分支，缺库抛 `NativeLibraryUnavailableError`；
   登记表 `native/crates.json` 五端都是 `required: always`——缺库任何构建配置（Debug 也一样）都直接构建失败；
   测试找不到库就失败，不 skip。
 

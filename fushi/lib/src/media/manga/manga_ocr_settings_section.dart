@@ -2035,6 +2035,7 @@ class _MotionSize extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Duration duration = fushiMotionDuration(context, this.duration);
     if (duration == Duration.zero) return child;
     return AnimatedSize(
       duration: duration,
