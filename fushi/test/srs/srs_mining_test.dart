@@ -34,7 +34,6 @@ import 'srs_test_support.dart';
 import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 import '../helpers/memory_prefs.dart';
 
-/// 假的内层 Anki 仓库：记录 mineEntry，结果与查重可配。
 /// 数复习库被问了几次出处候选（= [SrsMiningAnkiRepository.readSourceNote] 读了几次复习）。
 class _CountingMiner extends SrsMiner {
   _CountingMiner({required super.store, required super.media});
@@ -48,6 +47,7 @@ class _CountingMiner extends SrsMiner {
   }
 }
 
+/// 假的内层 Anki 仓库：记录 mineEntry，结果与查重可配。
 class _FakeAnki extends BaseAnkiRepository {
   _FakeAnki({this.duplicate = false});
 
