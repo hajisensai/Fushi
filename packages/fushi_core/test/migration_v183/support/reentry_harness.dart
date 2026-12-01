@@ -1,7 +1,10 @@
 // 「中途崩溃可重入」的通用判定（设计 §7.4）。
 //
 // 判据：同一个 fixture，
-// 1. 一次跑完得到基线；对已完成的库再跑一遍必须是空操作（整库导出不变）；
+// 1. 一次跑完得到基线；对已完成的库再调用一次 [upgrade]，整库导出不变——真实迁移下
+//    user_version 已是新版、根本不进 onUpgrade，所以这一步只证「重开已完成的库不改数据」；
+//    「整段迁移再跑一遍是空操作」由调用方的「账本全满、版本号未提交」注入点覆盖（v183 是
+//    afterSegmentCommit 的 z99/verify），走第 2 条的判据；
 // 2. 对每个注入点：在该点崩一次（必须真的经过该点并抛出 [InjectedMigrationCrash]），再不带
 //    故障重跑到完成，最终整库导出与基线**逐字节相同**；
 // 3. 可选地把磁盘上的文件树（宿主文件步骤：复制后 / 库提交后 / 删源前）一并纳入比较。
@@ -71,7 +74,7 @@ Future<void> expectCrashReentrant<P extends Object>({
 
   await upgrade(baselineDir, null);
   final String rerun = settledState(baselineDir);
-  _expectSameState(rerun, baseline, '对已完成的库再跑一遍必须是空操作');
+  _expectSameState(rerun, baseline, '重开已完成的库不改数据');
 
   int index = 0;
   for (final P point in faultPoints) {

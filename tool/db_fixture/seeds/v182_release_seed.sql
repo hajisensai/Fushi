@@ -210,27 +210,54 @@ INSERT INTO preferences (key, value, updated_at) VALUES
   -- 与本地行同 uid：戳与行上的 last_played_at 相等（平局保留本机行）
   ('video_remote_position_v-src-playlist', 'i:1000', 1764000700000),
   ('video_remote_position_at_v-src-playlist', 'i:1764000700000', 1764000700000),
-  -- F5b：视频逐条播放偏好与其余状态键族（§10.1 第 3 条：本批一起搬表）
+  -- F5b：视频逐条播放偏好与其余状态键族（§10.1 第 3 条：本批一起搬表）。键名用 v182 写入方的
+  -- 键构造器，值用写入方的真实编码：经 PreferencesRepository.setPref 写的带 PrefCodec 标签
+  -- （i: / d: / s:），经 FushiDatabase.setPref 写的是裸串（覆盖并集、跨页配对缓存）。
+  -- → video_playback_settings：调轴 / 音轨 / 副字幕源 / 副字幕调轴（各带 _at_ 戳）、音量、倍速、方向、弹幕剧集
+  -- 主字幕调轴：setPref(videoRemoteDelayPrefKey, int)（video_fushi_page.dart 调轴写入）
   ('video_remote_delay_r-remote1', 'i:120', 1764000390000),
   ('video_remote_delay_at_r-remote1', 'i:1764000390000', 1764000390000),
+  -- 音轨 / 副字幕源 / 副字幕调轴：_stampRemoteStringPref 一律写字符串（副字幕调轴是 int.toString()）
   ('video_remote_audio_track_r-remote1', 's:2', 1764000390000),
   ('video_remote_audio_track_at_r-remote1', 'i:1764000390000', 1764000390000),
   ('video_remote_secondary_subtitle_r-remote1', 's:embedded:3', 1764000390000),
   ('video_remote_secondary_subtitle_at_r-remote1', 'i:1764000390000', 1764000390000),
-  ('video_remote_secondary_delay_r-remote1', 'i:-80', 1764000390000),
+  ('video_remote_secondary_delay_r-remote1', 's:-80', 1764000390000),
   ('video_remote_secondary_delay_at_r-remote1', 'i:1764000390000', 1764000390000),
+  -- 「清除回跟随主字幕」：值是空串、戳仍在（显式清除也要跨设备收敛）
+  ('video_remote_secondary_delay_r-remote2', 's:', 1764000395000),
+  ('video_remote_secondary_delay_at_r-remote2', 'i:1764000395000', 1764000395000),
   ('video_volume_v-win-local', 'd:0.65', 1764000390000),
   ('video_speed_v-win-local', 'd:1.5', 1764000390000),
-  ('tts_resume_u-b-win-epub', 's:{"section":1,"offset":120}', 1764000390000),
-  ('airing_calendar_last_seen', 'i:1764000000000', 1764000390000),
-  ('updates_last_check_github', 'i:1764000000000', 1764000390000),
-  ('video_danmaku_episode/v-src-ep', 's:bilibili:123', 1764000390000),
-  ('music_lyric_coverage_t-live', 'i:3', 1764000390000),
-  ('spread_match:u-m-local', 's:{"offset":1}', 1764000390000),
-  ('gal_capture_memory::g-1', 's:{"region":[0,0,100,100]}', 1764000390000),
+  ('video_orientation::v-win-local', 's:portrait', 1764000390000),
+  -- 弹幕剧集：setVideoDanmakuEpisodeId(bookUid, int)
+  ('video_danmaku_episode/v-src-ep', 'i:1234', 1764000390000),
+  -- → video_collection_playback_settings：系列音量 / 倍速（后缀 = media_collections.id）
+  ('video_volume_collection_1', 'd:0.8', 1764000390000),
+  ('video_speed_collection_1', 'd:1.25', 1764000390000),
+  -- → media_play_coverage：IntervalCoverage.toJson() 的裸 JSON（FushiDatabase.setPref 不加标签）；
+  -- 远端 host-playlist 的按集并集带 #ep<n> 后缀（BUG-2587）
+  ('video_watch_coverage_v-win-local', '[[0,600000],[1200000,1800000]]', 1764000390000),
+  ('video_watch_coverage_r-remote2#ep3', '[[0,42000]]', 1764000390000),
+  ('music_lyric_coverage_t-live', '[[0,30000],[45000,90000]]', 1764000390000),
+  -- → tts_resume_points：键后缀 = epub_books.book_key，值 = TtsResumePoint.toJson()（s/m/o/k）
+  ('tts_resume_b-win-epub', 's:{"s":1,"m":120,"o":2500,"k":"tts-audio-key-1"}', 1764000390000),
+  -- → airing_calendar_cache：唯一一个键，值 = encodeAiringScheduleCache()
+  ('airing_calendar_cache', 's:{"fetchedAtMs":1764000000000,"signature":"1763856000|ids:21,9253","episodes":[{"mediaId":21,"episode":1100,"airingAt":1764003600,"romaji":"One Piece"},{"mediaId":9253,"episode":12,"airingAt":1764090000,"native":"シュタインズ・ゲート","cover":"https://img.example/9253.jpg"}]}', 1764000390000),
+  -- → update_feed_checks：后缀 = UpdateFeedKind.dbValue
+  ('updates_last_check_videoEpisode', 'i:1764000000000', 1764000390000),
+  ('updates_last_check_appRelease', 'i:1764000100000', 1764000390000),
+  -- → epub_spread_cache：EpubSpreadAnalyzer.saveCache 经 FushiDatabase.setPref 写裸 JSON {章序号: 与下一章成对}
+  ('spread_match:b-win-epub', '{"0":true,"2":false}', 1764000390000),
+  -- → galgame_capture_memories：键 = exe 路径 toLowerCase()（_captureMemoryKeyForGame），值 = GalCaptureMemory.toJson()
+  ('gal_capture_memory::d:\games\vn\vn.exe', 's:{"excludedTracks":["fp-bgm"],"voiceTrack":"fp-voice","textThread":"fp-text","textThreadLen":24}', 1764000390000),
+  -- → galgame_lookup_surfaces：键 = GalLookupSurfaceProfileV1.preferenceKeyForExePath，值 = 方案 toJson()
+  ('gal_lookup_surface_v1::d:\games\vn\vn.exe', 's:{"schemaVersion":1,"exePath":"d:\\games\\vn\\vn.exe","exeSha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","mode":"auto","unsafeLeftClickAccepted":false,"variants":[]}', 1764000390000),
   -- E3：扫描索引快照 + 日志覆盖（书来源 2、漫画来源 6、有声书来源 5、游戏来源 4）
   ('media_source_scan_index_2', 's:{"v":1,"entries":{"Novel/a.epub":"u-b-src-epub","Novel/old.epub":"u-gone"},"rejected":{"Novel/notes.epub":"fp-notes"},"signatures":{"Novel/a.epub":"sig-a"}}', 1764000000000),
-  -- 日志覆盖：old.epub 已移除（空对象），新增 b.epub 被判为非书
+  -- 日志行：v182 的 BookSourceIndex.load 只 apply 行里出现的 u / r / s 字段，`{}` 什么都不改——
+  -- old.epub 在 v182 下仍归 u-gone（删除只在整份 save 时生效，book_library_prune.dart），E3 回填以
+  -- 这个结果为准；b.epub 一行被判为非书（r）
   ('media_source_scan_index_2~Novel/old.epub', 's:{}', 1764000010000),
   ('media_source_scan_index_2~Novel/b.epub', 's:{"r":"fp-b"}', 1764000010000),
   ('media_source_scan_index_6', 's:{"v":1,"entries":{"Vol1.cbz":"u-m-local"}}', 1764000000000),

@@ -144,28 +144,35 @@ final class TableShape {
       <Object?>[table],
     )) {
       final String name = i['name'] as String;
-      final List<String> keys = <String>[
+      // 自动索引（UNIQUE / 主键约束）没有建索引语句，也不会有表达式键。
+      final String? indexSql =
+          db.select(
+                "SELECT sql FROM main.sqlite_schema WHERE type = 'index' "
+                'AND name = ?',
+                <Object?>[name],
+              ).firstOrNull?['sql']
+              as String?;
+      final List<Row> keyRows = <Row>[
         for (final Row k in db.select(
           'SELECT seqno, cid, name, "desc", coll, "key" '
           'FROM pragma_index_xinfo(?) ORDER BY seqno',
           <Object?>[name],
         ))
-          if ((k['key'] as int) != 0)
-            '${k['cid'] == -2 ? '<expr>' : k['name']}'
-                '${(k['desc'] as int) != 0 ? ' DESC' : ''}'
-                ' COLLATE ${k['coll']}',
+          if ((k['key'] as int) != 0) k,
+      ];
+      // 表达式键（cid = -2）pragma 只报 `NULL` 名，表达式文本要从建索引语句里切：键条目
+      // 与 xinfo 的键行按书写顺序一一对应。
+      final List<String>? keyItems = keyRows.any((Row k) => k['cid'] == -2)
+          ? _indexKeyItems(indexSql!)
+          : null;
+      final List<String> keys = <String>[
+        for (int n = 0; n < keyRows.length; n++)
+          '${keyRows[n]['cid'] == -2 ? 'expr(${_expressionKeyText(keyItems![n])})' : keyRows[n]['name']}'
+              '${(keyRows[n]['desc'] as int) != 0 ? ' DESC' : ''}'
+              ' COLLATE ${keyRows[n]['coll']}',
       ];
       String? where;
-      if ((i['partial'] as int) != 0) {
-        final String sql =
-            db.select(
-                  "SELECT sql FROM main.sqlite_schema WHERE type = 'index' "
-                  'AND name = ?',
-                  <Object?>[name],
-                ).first['sql']
-                as String;
-        where = _partialWhere(sql);
-      }
+      if ((i['partial'] as int) != 0) where = _partialWhere(indexSql!);
       final IndexShape shape = IndexShape(
         unique: (i['unique'] as int) != 0,
         origin: i['origin'] as String,
@@ -380,12 +387,11 @@ final class _CreateTableParts {
     for (final String item in _splitTopLevel(sql.substring(open + 1, close))) {
       final String trimmed = item.trim();
       final String upper = trimmed.toUpperCase();
-      if (upper.startsWith('CHECK')) {
+      // 约束条目 = 关键字后跟空白或括号；不带引号、以这些词开头的列名（`checked_at`、
+      // `unique_key`）是列定义。
+      if (_tableCheckItem.hasMatch(upper)) {
         checks.addAll(_extractChecks(trimmed));
-      } else if (upper.startsWith('CONSTRAINT') ||
-          upper.startsWith('PRIMARY KEY') ||
-          upper.startsWith('UNIQUE') ||
-          upper.startsWith('FOREIGN KEY')) {
+      } else if (_tableConstraintItem.hasMatch(upper)) {
         // 主键 / 唯一 / 外键由 pragma 报告；具名 CONSTRAINT 里的 CHECK 仍要收。
         if (upper.contains('CHECK')) checks.addAll(_extractChecks(trimmed));
       } else {
@@ -400,6 +406,11 @@ final class _CreateTableParts {
   final Map<String, String> columnDefs;
   final List<String> tableChecks;
 }
+
+final RegExp _tableCheckItem = RegExp(r'^CHECK\s*\(');
+final RegExp _tableConstraintItem = RegExp(
+  r'^(?:CONSTRAINT\s|PRIMARY\s+KEY\s*\(|UNIQUE\s*\(|FOREIGN\s+KEY\s*\()',
+);
 
 /// 按顶层逗号切分（跳过括号、引号内的逗号）。
 List<String> _splitTopLevel(String body) {
@@ -482,6 +493,42 @@ String? _extractCollation(String def) {
   ).firstMatch(def);
   return m?.group(1)?.toUpperCase();
 }
+
+/// 建索引语句 `ON <表> (…)` 括号内的顶层键条目（原文）。
+List<String> _indexKeyItems(String createIndexSql) {
+  final RegExpMatch m = RegExp(
+    r'\bON\s+(?:"[^"]*"|`[^`]*`|\[[^\]]*\]|[^\s(]+)\s*\(',
+    caseSensitive: false,
+  ).firstMatch(createIndexSql)!;
+  int depth = 0;
+  String? quote;
+  for (int i = m.end - 1; i < createIndexSql.length; i++) {
+    final String ch = createIndexSql[i];
+    if (quote != null) {
+      if (ch == quote) quote = null;
+      continue;
+    }
+    if (ch == "'" || ch == '"' || ch == '`') {
+      quote = ch;
+    } else if (ch == '(') {
+      depth++;
+    } else if (ch == ')') {
+      depth--;
+      if (depth == 0) {
+        return _splitTopLevel(createIndexSql.substring(m.end, i));
+      }
+    }
+  }
+  throw FormatException('建索引语句括号不配平', createIndexSql);
+}
+
+/// 表达式键条目去掉尾部的排序方向与 COLLATE（这两项由 pragma 单独报告），规范化。
+String _expressionKeyText(String item) => normalizeSql(
+  item.trim().replaceFirst(
+    RegExp(r'(\s+COLLATE\s+\S+)?(\s+(ASC|DESC))?$', caseSensitive: false),
+    '',
+  ),
+);
 
 String _partialWhere(String createIndexSql) {
   final RegExpMatch? m = RegExp(

@@ -9,7 +9,8 @@
 // 1. `git archive <ref>` 取出该发版 tag 的 `packages/fushi_core`（连同根 `pubspec.lock`）到
 //    系统临时目录——用的是**发版时的** `fushi_core` 代码，不是当前分支的；
 // 2. 在临时目录建一个独立小包（不进 workspace），依赖指向取出的 `fushi_core`，第三方包
-//    按该 tag 的 `pubspec.lock` 钉到发版时的精确版本，`dart pub get`（先离线后在线）；
+//    中 runner 依赖图里实际用到的那些按该 tag 的 `pubspec.lock` 钉到发版时的精确版本
+//    （先不带覆盖解析出依赖图再只钉图里的包，见 `_resolvePinned`），`dart pub get`（先离线后在线）；
 // 3. 在那个包里 `dart run`：用该版的 `FushiDatabase` 新装一个库（走它的 `onCreate`），
 //    断言 `user_version` 等于 `--schema-version`，在一个事务里灌种子 SQL，`PRAGMA
 //    foreign_key_check` 必须为空，按 `test/migration_v183/support/fixture_sql.dart` 的口径
@@ -87,18 +88,9 @@ Future<void> main(List<String> args) async {
 
     final String runner = _join(tmp.path, 'runner');
     Directory(_join(runner, 'bin')).createSync(recursive: true);
-    File(
-      _join(runner, 'pubspec.yaml'),
-    ).writeAsStringSync(_runnerPubspec(coreDir, pins));
     File(_join(runner, 'bin/runner.dart')).writeAsStringSync(_runnerSource);
     fixtureSql.copySync(_join(runner, 'bin/fixture_sql.dart'));
-
-    try {
-      await _run(_dart, <String>['pub', 'get', '--offline'], cwd: runner);
-    } on _ProcessFailure {
-      stdout.writeln('离线解析失败，改为在线 pub get');
-      await _run(_dart, <String>['pub', 'get'], cwd: runner);
-    }
+    await _resolvePinned(runner, coreDir, pins);
 
     final String commit = (await _run('git', <String>[
       '-C',
@@ -248,7 +240,60 @@ Map<String, String> _hostedPins(String lock) {
   return pins;
 }
 
-String _runnerPubspec(String coreDir, Map<String, String> pins) {
+/// 解析 runner 的依赖，并把**它实际用到的**第三方包钉到发版版本。
+///
+/// 发版的 `pubspec.lock` 是整个 workspace 的锁，里面有大量 Flutter 插件（依赖
+/// `sdk: flutter`）；把它们整份写进 `dependency_overrides` 会让纯 Dart 的 runner 也去
+/// 解析这些包，没有 Flutter SDK 的环境直接解析失败。所以先不带覆盖解析一次拿到
+/// runner 的真实依赖图，再只钉图里的包；钉到旧版本可能引入新的传递依赖，于是重复到
+/// 依赖图里每个发版锁里有的包都已钉住为止。
+Future<void> _resolvePinned(
+  String runner,
+  String coreDir,
+  Map<String, String> pins,
+) async {
+  final File pubspec = File(_join(runner, 'pubspec.yaml'));
+  final File lock = File(_join(runner, 'pubspec.lock'));
+  Set<String> pinned = <String>{};
+  pubspec.writeAsStringSync(_runnerPubspec(coreDir, pins, pinned));
+  await _pubGet(runner);
+  for (int round = 0; ; round++) {
+    final Set<String> graph = _lockedPackages(
+      lock.readAsStringSync(),
+    ).intersection(pins.keys.toSet());
+    if (round > 0 && graph.difference(pinned).isEmpty) return;
+    if (round >= 5) {
+      _fail('钉住发版版本后依赖图仍在变化：${graph.difference(pinned)}');
+    }
+    pinned = pinned.union(graph);
+    pubspec.writeAsStringSync(_runnerPubspec(coreDir, pins, pinned));
+    await _pubGet(runner);
+  }
+}
+
+Future<void> _pubGet(String runner) async {
+  try {
+    await _run(_dart, <String>['pub', 'get', '--offline'], cwd: runner);
+  } on _ProcessFailure {
+    stdout.writeln('离线解析失败，改为在线 pub get');
+    await _run(_dart, <String>['pub', 'get'], cwd: runner);
+  }
+}
+
+/// `pubspec.lock` 里 `packages:` 下的全部包名。
+Set<String> _lockedPackages(String lock) => <String>{
+  for (final RegExpMatch m in RegExp(
+    r'^  ([A-Za-z0-9_]+):$',
+    multiLine: true,
+  ).allMatches(lock.replaceAll('\r\n', '\n')))
+    m.group(1)!,
+};
+
+String _runnerPubspec(
+  String coreDir,
+  Map<String, String> pins,
+  Set<String> pinned,
+) {
   final StringBuffer b = StringBuffer()
     ..writeln('name: fushi_db_fixture_runner')
     ..writeln('publish_to: none')
@@ -258,9 +303,10 @@ String _runnerPubspec(String coreDir, Map<String, String> pins) {
     ..writeln('  fushi_core:')
     ..writeln('    path: ${jsonEncode(coreDir.replaceAll(r'\', '/'))}')
     ..writeln('  sqlite3: ${pins['sqlite3']}')
-    ..writeln('# 第三方包一律钉到发版 tag 的 pubspec.lock，库的形态与发版时逐字节一致。')
-    ..writeln('dependency_overrides:');
-  final List<String> names = pins.keys.toList()..sort();
+    ..writeln('# 用到的第三方包一律钉到发版 tag 的 pubspec.lock，库的形态与发版时逐字节一致。');
+  if (pinned.isEmpty) return b.toString();
+  b.writeln('dependency_overrides:');
+  final List<String> names = pinned.toList()..sort();
   for (final String name in names) {
     b.writeln('  $name: ${pins[name]}');
   }

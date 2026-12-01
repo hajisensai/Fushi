@@ -21,7 +21,8 @@ void main() {
   }
 
   const String base = '''
-CREATE TABLE "parent" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL UNIQUE);
+CREATE TABLE "parent" ("id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL UNIQUE, checked_at INTEGER NULL CHECK (checked_at > 0));
+CREATE INDEX idx_parent_name_lower ON parent (lower(name) DESC, id);
 CREATE TABLE "child" (
   "id" INTEGER NOT NULL PRIMARY KEY,
   "parent_id" INTEGER NOT NULL REFERENCES parent (id) ON DELETE CASCADE,
@@ -40,7 +41,8 @@ CREATE TRIGGER trg_child_gone AFTER DELETE ON parent BEGIN DELETE FROM child WHE
 
   test('列序不同、引号风格不同、列由 ADD COLUMN 追加：判等', () {
     const String upgraded = '''
-CREATE TABLE parent (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
+CREATE TABLE parent (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, checked_at INTEGER CHECK ("checked_at" > 0));
+CREATE INDEX idx_parent_name_lower ON parent (lower( name ) DESC, id);
 CREATE TABLE child (
   id INTEGER NOT NULL PRIMARY KEY,
   "flag" INTEGER NOT NULL DEFAULT 0 CHECK ("flag" IN (0, 1)),
@@ -91,6 +93,15 @@ ALTER TABLE t DROP COLUMN c;
         "CHECK (\"state\" IN ('live'))",
       ),
       'table child.state: CHECK',
+    ),
+    // 不带引号、以 CHECK 开头的列名不能被当成表级约束（否则这列的 CHECK 不进列比较）。
+    '列名以 check 开头的列 CHECK': (
+      base.replaceFirst('CHECK (checked_at > 0)', 'CHECK (checked_at >= 0)'),
+      'table parent.checked_at: CHECK',
+    ),
+    '表达式索引的表达式': (
+      base.replaceFirst('(lower(name) DESC', '(upper(name) DESC'),
+      'table parent index idx_parent_name_lower',
     ),
     'COLLATE': (
       base.replaceFirst('COLLATE NOCASE', ''),
