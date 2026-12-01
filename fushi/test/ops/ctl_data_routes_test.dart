@@ -374,8 +374,8 @@ void main() {
     test('downloadJobDetailsToWire：无实时快照的已完成任务，旧 state 键不为空', () {
       // buildPersistedVideoDownloadJobDetails 的形状：phase 由持久化阶段推出，
       // 没有后端原词。
-      final Map<String, Object?> wire = downloadJobDetailsToWire(
-        const VideoDownloadJobDetails(
+      final Map<String, Object?> wire = downloadJobDetailsToWire((
+        details: const VideoDownloadJobDetails(
           snapshot: TorrentSnapshot(
             hash: 'abc',
             name: 'Show',
@@ -388,7 +388,8 @@ void main() {
           files: <TorrentFileEntry>[],
           liveDataAbsence: VideoDownloadLiveDataAbsence.backendOffline,
         ),
-      );
+        location: null,
+      ));
       final Map<String, Object?> torrent =
           wire['torrent']! as Map<String, Object?>;
       expect(torrent['phase'], 'finished');
