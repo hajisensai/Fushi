@@ -88,6 +88,9 @@ final class LegacyRootHints {
 
 /// v183 迁移与宿主文件步骤里可注入故障的位置（只给测试用，见 [MigrationFaultInjector]）。
 enum MigrationFaultPoint {
+  /// 升级前快照：已持锁、`VACUUM INTO` 未执行（注入 `SQLITE_FULL` 等写失败）。
+  beforeSnapshotWrite,
+
   /// 段事务内、提交前（数据改动与账本行已写，事务未提交）。
   beforeSegmentCommit,
 

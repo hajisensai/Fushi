@@ -606,13 +606,10 @@ const List<String> _deviceLocalTables = <String>[
   // 本机 bak 回灌。无外键。
   'music_server_pending_actions',
   'music_server_track_states',
-  // 第 3 批（v183）：段账本（这台设备的迁移 / 宿主文件步骤历史）、更新流检查时刻、
-  // 游戏捕获记忆与查词浮层方案（键是本机 exe 路径）、LNReader（与 <support>/lnreader/
-  // 目录同去向，子表在前）。
+  // 第 3 批（v183）：段账本（这台设备的迁移 / 宿主文件步骤历史）、更新流检查时刻（与
+  // update_feed_entries 同去向）、LNReader（与 <support>/lnreader/ 目录同去向，子表在前）。
   'schema_migration_segments',
   'update_feed_checks',
-  'galgame_capture_memories',
-  'galgame_lookup_surfaces',
   'lnreader_plugin_storage',
   'lnreader_plugins',
   'lnreader_stores',
@@ -666,8 +663,6 @@ const List<String> _deviceLocalTablesParentFirst = <String>[
   'music_server_track_states',
   'schema_migration_segments',
   'update_feed_checks',
-  'galgame_capture_memories',
-  'galgame_lookup_surfaces',
   'lnreader_stores',
   'lnreader_plugins',
   'lnreader_plugin_storage',
