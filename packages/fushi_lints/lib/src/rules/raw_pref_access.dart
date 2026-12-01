@@ -58,20 +58,23 @@ import 'ops_gate_reads.dart';
 /// - **带标记成员体内不由形参决定的读同样要受限**：它有键参数时调用处只按键实参判，体内
 ///   经别的原语、键是常量门状态键 / 整表 / 实例成员 / 认不出来源的局部的读调用处看不到，
 ///   按未标注成员的同一判据（形参交给上一条的推导）判出不受限就推成 opaque
-///   （`misdeclared`）。体内直接查表（整表句柄交给 `select`）的是最底层原语，不在此列。
+///   （`misdeclared`）。只有经 `this` 把自己类上的整表句柄交给 `select` 的是最底层原语、
+///   不在此列；经别的接收者直接查表（`db.select(db.preferences)`）照算。
 /// - 不带键的读（整份快照 / 整表 / 命名参数传键）、tear-off、整表句柄交给结果为 drift
 ///   `Selectable` 的调用：读到的值的静态类型能被成员的声明类型接住（去掉
 ///   `Future` / `FutureOr` / `Stream` 后可赋值，或类型实参里含它）才算交出原样整份；
 ///   派生成别的类型（`ReaderSettings`、`List<RemoteVideoInfo>`）不算。
 /// - 声明类型是 `void` / `Future<void>` / `FutureOr<void>` / `Stream<void>` 的成员不交出值。
 /// - **函数字面量与局部函数各自也是交出面**：它的调用方是拿到它的一方（实参、字段、返回
-///   值），与外层成员的声明类型无关——`void` 成员、构造函数（含初始化列表）体内的闭包照样
-///   按闭包自己的返回类型判；键的来源走外层声明体的同一张来源表。
+///   值），与外层成员的声明类型、带不带标记都无关——`void` 成员、构造函数（含初始化
+///   列表）、带标记成员体内的闭包照样按闭包自己的返回类型判（外层标记只约束外层的调用处，
+///   经交出的闭包发生的读调用处数不到）；键的来源走外层声明体的同一张来源表，带标记成员的
+///   形参按它的标记算（语义已由上面的推导与标记比对）。
 ///
 /// **边界**（超出静态分析，按行为守）：原语的 tear-off 经实参存进别的对象再经那个对象调用
-/// （闭包字面量会按上面判不受限，tear-off 只按声明类型判交出）、最底层原语直接查表时按
-/// 什么键查（SQL 构造式，`FushiDatabase` 的前缀查询由 `fushi/test/database/
-/// epub_book_metas_test.dart` 按行为守）、读到的值
+/// （闭包字面量会按上面判不受限，tear-off 只按声明类型判交出）、最底层原语（经 `this` 查
+/// 自己类上整表的带标记成员）直接查表时按什么键查（SQL 构造式，`FushiDatabase` 的前缀
+/// 查询由 `fushi/test/database/epub_book_metas_test.dart` 按行为守）、读到的值
 /// 先拷进字段再由普通 getter 交出、派生成别的类型后仍按键可查、键函数把参数原样返回、
 /// `dynamic` 接收者、`customSelect` 的原始 SQL——引用处都判不出。门的拒绝行为由
 /// `fushi/test/ops/route_gate_replies_test.dart` 对 develop 基线逐路由守住。生成文件
@@ -336,8 +339,9 @@ class _Declarations extends RecursiveAstVisitor<void> {
     // 调用处只按键实参判它（有键参数）时，体内经别的原语、键不由形参决定的读（常量门状态
     // 键、整表、实例成员、认不出来源的局部）调用处永远看不到：按未标注成员的同一判据
     // （[_Reads]，形参留给上面的值流推导）找出来，有就推成 opaque。没有键参数的成员调用处
-    // 本来就按整份交出判，不受这条约束；体内直接查表的是最底层原语，语义就是它的标记
-    // （[_Reads.tableQueries]）。
+    // 本来就按整份交出判，不受这条约束；经 `this` 直接查自己类上整表句柄的是最底层原语，
+    // 语义就是它的标记（[_Reads.bottomPrimitive]）。体内函数字面量另按各自的交出面判
+    // （[_check] → [_literalSurfaces]）。
     final LibraryElement? library = element.library;
     if (semantics._checked.isNotEmpty && library != null) {
       final _Reads reads = _Reads(
@@ -347,7 +351,7 @@ class _Declarations extends RecursiveAstVisitor<void> {
         element.returnType,
         library.typeSystem,
         declared: semantics.params,
-        tableQueries: false,
+        bottomPrimitive: true,
       );
       body.accept(reads);
       reads.unbounded.forEach(semantics._unbounded);
@@ -437,41 +441,79 @@ class _Declarations extends RecursiveAstVisitor<void> {
     if (element != null) _check(element, null, node, element.displayName);
   }
 
-  /// 未标注成员 [member]（声明类型 [type]；null = 不交还值，如构造函数）体内交出的不受限
-  /// 读。除了成员自己按声明类型交还的值，体内每个函数字面量 / 局部函数也各是一个交出面：
-  /// 它的调用方是拿到它的那一方（实参、字段、返回值），与外层成员声明成什么类型（含
-  /// `void`、构造函数）无关，按它自己的返回类型判交出，键的来源仍走外层声明体的同一张
-  /// 来源表（[_Sources]；直接调用、只在本体内调用的按实参追，交给别处的形参来源不明）。
-  /// 带标记成员的体内（含函数字面量）由 [_conform] 一并推导，门状态读取面不归本规则管。
+  /// 声明 [member]（声明类型 [type]；null = 不交还值，如构造函数）体内交出的不受限读，
+  /// 分两种交出面、同一套判据（[_Reads]）：
+  /// - 成员自己按声明类型交还的值：只查未标注成员；带标记成员交还的值由调用处按键实参判，
+  ///   标记与体内值流是否一致由 [_conform] 推导。
+  /// - 体内每个函数字面量 / 局部函数（[_literalSurfaces]）：它的调用方是拿到它的那一方
+  ///   （实参、字段、返回值），与外层成员声明成什么类型（含 `void`、构造函数）、**带不带
+  ///   标记**都无关——外层的标记只约束外层自己的调用处，`fushi_ops_gate_reads` 数不到经
+  ///   交出的闭包发生的读。所以带标记成员体内的字面量同样逐个判，外层形参作 `declared`
+  ///   （它们流进键的语义已由 [_conform] 推导并与标记比对）。
+  /// 偏好以外的门状态读取面（平台 / 模块门等）不归本规则管；偏好原语本身
+  /// （[opsGateSurfaceKind] 对它回 `pref`）照查字面量。
   void _check(Element member, DartType? type, AstNode body, String name) {
-    if (isRawPrefAccess(member) || opsGateSurfaceKind(member) != null) return;
+    final bool marked = isRawPrefAccess(member);
+    if (!marked && opsGateSurfaceKind(member) != null) return;
     final LibraryElement? library = member.library;
     if (library == null) return;
     final _Sources sources = _collectSources(body);
-    final List<AstNode> unbounded = <AstNode>[
-      if (type != null && !_isVoidLike(type))
-        ..._unboundedReads(body, sources, type, library.typeSystem),
-    ];
-    final _FunctionLiterals literals = _FunctionLiterals();
-    body.accept(literals);
-    for (final FunctionExpression f in literals.found) {
-      final DartType? fn = f.staticType;
-      if (fn is! FunctionType || _isVoidLike(fn.returnType)) continue;
-      unbounded.addAll(
-        _unboundedReads(f.body, sources, fn.returnType, library.typeSystem),
+    if (!marked && type != null && !_isVoidLike(type)) {
+      _report(
+        _unboundedReads(body, sources, type, library.typeSystem),
+        '$name hands its caller a raw preference read whose key the caller '
+        'controls (or the whole table).',
       );
     }
-    final Set<AstNode> reported = <AstNode>{};
-    for (final AstNode read in unbounded) {
-      if (!reported.add(read)) continue;
-      sites.add(
-        RuleSite(
-          read,
-          RawPrefAccessLedger.undeclared,
-          '$name hands its caller a raw preference read whose key the caller '
-          'controls (or the whole table).',
-        ),
-      );
+    _report(
+      _literalSurfaces(
+        body,
+        sources,
+        marked && member is ExecutableElement
+            ? <Element>{
+                for (final FormalParameterElement p in member.formalParameters)
+                  p.baseElement,
+              }
+            : const <Element>{},
+        library.typeSystem,
+      ),
+      'a function literal in $name hands whoever receives it a raw preference '
+      'read whose key the receiver controls (or the whole table).',
+    );
+  }
+
+  /// [body] 里每个函数字面量 / 局部函数各自作为交出面，按它自己的返回类型判出的不受限读。
+  /// 键来源走外层声明体的同一张来源表 [sources]；[declared] 是外层带标记成员的形参（未标注
+  /// 成员为空：外层形参 = 调用方给的键）。
+  List<AstNode> _literalSurfaces(
+    AstNode body,
+    _Sources sources,
+    Set<Element> declared,
+    TypeSystem types,
+  ) {
+    final _FunctionLiterals literals = _FunctionLiterals();
+    body.accept(literals);
+    return <AstNode>[
+      for (final FunctionExpression f in literals.found)
+        if (f.staticType case final FunctionType fn
+            when !_isVoidLike(fn.returnType))
+          ..._unboundedReads(
+            f.body,
+            sources,
+            fn.returnType,
+            types,
+            declared: declared,
+          ),
+    ];
+  }
+
+  /// 同一处读只报一次（外层与字面量两种交出面可能判到同一处）。
+  final Set<AstNode> _reported = <AstNode>{};
+
+  void _report(List<AstNode> reads, String message) {
+    for (final AstNode read in reads) {
+      if (!_reported.add(read)) continue;
+      sites.add(RuleSite(read, RawPrefAccessLedger.undeclared, message));
     }
   }
 
@@ -479,9 +521,17 @@ class _Declarations extends RecursiveAstVisitor<void> {
     AstNode body,
     _Sources sources,
     DartType type,
-    TypeSystem types,
-  ) {
-    final _Reads reads = _Reads(stateKeys, values, sources, type, types);
+    TypeSystem types, {
+    Set<Element> declared = const <Element>{},
+  }) {
+    final _Reads reads = _Reads(
+      stateKeys,
+      values,
+      sources,
+      type,
+      types,
+      declared: declared,
+    );
     body.accept(reads);
     return reads.unbounded;
   }
@@ -854,7 +904,7 @@ class _Reads extends RecursiveAstVisitor<void> {
     this.memberType,
     this.types, {
     this.declared = const <Element>{},
-    this.tableQueries = true,
+    this.bottomPrimitive = false,
   });
 
   final Map<String, String> stateKeys;
@@ -864,10 +914,12 @@ class _Reads extends RecursiveAstVisitor<void> {
   /// 不受限。未标注成员为空。
   final Set<Element> declared;
 
-  /// 直接查偏好表（整表句柄交给 `select`）算不算一处读。带标记成员里不算：体内直接查表的
-  /// 是最底层原语，它按什么键查写在 SQL 构造式里（`t.key.like(…)`），静态判不了，语义
-  /// 就是它的标记（规则文档的边界，行为由数据库层的用例守）。未标注成员里照算。
-  final bool tableQueries;
+  /// 在判带标记成员自己（[_conform] 那遍）：它经 `this`（隐式或显式）把自己类上的整表
+  /// 句柄交给 `select`，就是最底层原语——按什么键查写在 SQL 构造式里（`t.key.like(…)`），
+  /// 静态判不了，语义就是它的标记（规则文档的边界，行为由数据库层的用例守），不算一处读。
+  /// 经别的接收者直接查表（`db.select(db.preferences)`）、未标注成员与函数字面量里的直接
+  /// 查表一律照算。
+  final bool bottomPrimitive;
 
   /// 成员的声明类型（交出值的类型）。
   final DartType memberType;
@@ -883,7 +935,8 @@ class _Reads extends RecursiveAstVisitor<void> {
     if (element == null) return;
     if (_isRawPrefMember(element)) {
       if (_handsOut(node, element)) unbounded.add(node);
-    } else if (tableQueries && _isRawPrefHandle(element)) {
+    } else if (_isRawPrefHandle(element) &&
+        !(bottomPrimitive && _viaThis(node, element))) {
       final DartType? row = _selectedRow(node);
       if (row != null && _escapes(row)) unbounded.add(node);
     }
@@ -1271,6 +1324,15 @@ class _KeySources extends RecursiveAstVisitor<void> {
 
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {}
+}
+
+/// [node] 经 `this` 引用实例成员：隐式（[_implicitThisMember]）或显式 `this.x`。
+bool _viaThis(SimpleIdentifier node, Element element) {
+  final AstNode? parent = node.parent;
+  return _implicitThisMember(node, element) ||
+      (parent is PropertyAccess &&
+          identical(parent.propertyName, node) &&
+          parent.target is ThisExpression);
 }
 
 /// [node] 是不带显式接收者引用的实例成员（隐式 `this`）。

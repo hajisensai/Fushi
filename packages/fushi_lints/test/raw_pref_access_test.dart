@@ -579,6 +579,8 @@ class Unk {
         t.lintAt(src, 'kp', occurrence: 1),
         t.lintAt(src, 'ks', occurrence: 3),
         t.lintAt(src, 'km', occurrence: 1),
+        // 交给 `.map` 的闭包自己也是交出面（外层带标记照查）：km 来源认不出 → 不受限。
+        t.lintAt(src, 'getPrefsByPrefix', occurrence: 0),
         t.lintAt(src, 'readKey', occurrence: 0),
         t.lintAt(src, 'readKey', occurrence: 1),
         t.lintAt(src, 'goodCompound', occurrence: 1),
@@ -642,6 +644,8 @@ class Wired {
         t.lintAt(src, 'readKey', occurrence: 1),
         t.lintAt(src, 'readKey', occurrence: 2),
         t.lintAt(src, 'k5', occurrence: 1),
+        // 外层带标记不豁免字面量：存进局部的闭包按自己的交出面同样报。
+        t.lintAt(src, 'readKey', occurrence: 3),
         // 外层成员返回 void / 是构造函数也一样：闭包本身经实参 / 字段交出去。
         t.lintAt(src, 'readKey', occurrence: 4),
         t.lintAt(src, 'readKey', occurrence: 7),
@@ -682,11 +686,21 @@ class Ign {
     final Map<String, String> all = repo.prefsSnapshot;
     return all[p7];
   }
-  // 最底层原语：体内直接查表，按什么键查写在 SQL 构造式里，静态判不了（规则文档的边界，
-  // 由数据库层的行为用例守），语义就是它的标记。
+  // 复审 wave1k nit：经别的接收者直接查整表不是最底层原语，照算 → 推成 opaque。
   @rawPrefPrefixAccess
-  Future<List<PreferenceRow>> bottomPrimitive(String p8) =>
+  Future<List<PreferenceRow>> zForeignTable(String p8) =>
       db.select(db.preferences).get();
+}
+
+// 最底层原语：经 `this` 把自己类上的整表句柄交给 `select`，按什么键查写在 SQL 构造式里，
+// 静态判不了（规则文档的边界，由数据库层的行为用例守），语义就是它的标记。
+class OwnDb extends FushiDatabase {
+  @rawPrefPrefixAccess
+  Future<List<PreferenceRow>> bottomImplicit(String p9) =>
+      select(preferences).get();
+  @rawPrefPrefixAccess
+  Future<List<PreferenceRow>> bottomExplicit(String p10) =>
+      select(this.preferences).get();
 }
 ''';
       final String path = t.writePackageFile('lib/src/models/ign.dart', src);
@@ -695,6 +709,59 @@ class Ign {
         t.lintAt(src, 'readKey', occurrence: 0),
         t.lintAt(src, 'readKey', occurrence: 2),
         t.lintAt(src, 'exportAll', occurrence: 1),
+        t.lintAt(src, 'preferences', occurrence: 1),
+      ]);
+    },
+    // 复审 wave1k must-fix：带标记成员体内的函数字面量同样是交出面——外层标记只约束外层的
+    // 调用处，经交出的闭包发生的读调用处数不到。复审变异 zMV0（无形参的标记成员把任意键
+    // 闭包交给字段）、zMW（标记成员把交出整份快照的闭包交给字段）原样写进来，均报。字面量
+    // 只读受限常量键、或只转外层带标记成员自己的键形参的不报。
+    'markedLiteralSurfaces_checked': (RawPrefAccessTest t) async {
+      const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+
+class Holder {
+  Holder(this.read);
+  final Future<String?> Function(String) read;
+}
+
+class Mk {
+  Mk(this.db, this.repo);
+  final FushiDatabase db;
+  final PreferencesRepository repo;
+  final List<Holder> sink = <Holder>[];
+  final List<Map<String, String> Function()> sink2 =
+      <Map<String, String> Function()>[];
+  final List<Future<String?> Function()> sink3 =
+      <Future<String?> Function()>[];
+
+  @rawPrefAccess
+  Future<String?> zMV0() {
+    sink.add(Holder((String kb) => db.readKey(kb)));
+    return db.readKey('safe_y');
+  }
+  @rawPrefAccess
+  Future<String?> zMW(String p) {
+    sink2.add(() => repo.prefsSnapshot);
+    return db.readKey(p);
+  }
+  @rawPrefAccess
+  Future<String?> goodConstLiteral(String q) {
+    sink3.add(() => db.readKey('safe_z'));
+    return db.readKey(q);
+  }
+  @rawPrefAccess
+  Future<String?> goodForwardOwnKey(String r) {
+    sink3.add(() => db.readKey(r));
+    return db.readKey(r);
+  }
+}
+''';
+      final String path = t.writePackageFile('lib/src/models/mk.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'readKey', occurrence: 0),
+        t.lintAt(src, 'prefsSnapshot', occurrence: 0),
       ]);
     },
     'outsideScope_notChecked': (RawPrefAccessTest t) async {
