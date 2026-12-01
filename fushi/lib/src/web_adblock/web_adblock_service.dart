@@ -42,11 +42,9 @@ class WebAdblockService extends ChangeNotifier
 
   /// 用 [AppModel] 的目录装配；列表下载走全应用代理（`createAppHttpClient`）。
   factory WebAdblockService.forApp(AppModel appModel) => WebAdblockService(
-    dataDir: () => appModel.isInitialised
-        ? Directory(
-            AppStorageArea.webAdblock.pathUnder(appModel.appDirectory.path),
-          )
-        : null,
+    dataDir: () => Directory(
+      AppStorageArea.webAdblock.pathUnder(appModel.appDirectory.path),
+    ),
     fetcher: httpClientAdblockFetcher(clientFactory: createAppHttpClient),
   );
 

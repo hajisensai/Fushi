@@ -36,6 +36,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 可控的 RWKV 服务替身：阶段由测试拨，事件**同步**发出（复现「事件在排队途中到达」的时序）。
 class _FakeRwkvService extends SrsRwkvService {
@@ -175,9 +176,11 @@ void main() {
     _FakeRwkvService rwkv,
   ) async {
     final List<String> faces = <String>[];
+    final AppModel hostApp = AppModel(testPlatformServices());
+    await ensureMemoryPrefs(hostApp, tester: tester);
     final ProviderContainer container = ProviderContainer(
       overrides: <Override>[
-        appProvider.overrideWith((Ref ref) => AppModel(testPlatformServices())),
+        appProvider.overrideWith((Ref ref) => hostApp),
         srsStoreProvider.overrideWith((Ref ref) async => store),
         srsRwkvServiceProvider.overrideWith((Ref ref) async => rwkv),
         srsMediaStoreProvider.overrideWith(
@@ -312,9 +315,11 @@ void main() {
     );
     store.rwkv = rwkv;
     addTearDown(() => tester.runAsync(rwkv.close));
+    final AppModel hostApp = AppModel(testPlatformServices());
+    await ensureMemoryPrefs(hostApp, tester: tester);
     final ProviderContainer container = ProviderContainer(
       overrides: <Override>[
-        appProvider.overrideWith((Ref ref) => AppModel(testPlatformServices())),
+        appProvider.overrideWith((Ref ref) => hostApp),
         srsStoreProvider.overrideWith((Ref ref) async => store),
         srsRwkvServiceProvider.overrideWith((Ref ref) async => rwkv),
       ],
@@ -459,11 +464,11 @@ void main() {
       );
       addTearDown(() => tester.runAsync(rwkv.close));
       final Completer<void> attach = Completer<void>();
+      final AppModel hostApp = AppModel(testPlatformServices());
+      await ensureMemoryPrefs(hostApp, tester: tester);
       final ProviderContainer container = ProviderContainer(
         overrides: <Override>[
-          appProvider.overrideWith(
-            (Ref ref) => AppModel(testPlatformServices()),
-          ),
+          appProvider.overrideWith((Ref ref) => hostApp),
           srsStoreProvider.overrideWith((Ref ref) async => store),
           srsRwkvServiceProvider.overrideWith((Ref ref) async {
             await attach.future;

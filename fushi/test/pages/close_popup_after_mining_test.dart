@@ -6,12 +6,15 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 拍板台 8ldy3d8XFA（取代用户建议 q16Apecgbg 的全局开关）：「制卡后行为」按模块
 /// 单选——留弹窗 / 关弹窗不续播 / 关弹窗并续播，视频默认关弹窗并续播。
 /// [closePopupAfterAcceptedMine] 是两条弹窗车道（阅读器 base_source_page / 视频等
 /// DictionaryPageMixin）唯一的关窗判据。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   group('closePopupAfterAcceptedMine', () {
     /// 返回宿主收到的调用序列（'drop' = 撤查词暂停标记，'close' = 关栈；没动 = 空表）。
     Future<List<String>> run(

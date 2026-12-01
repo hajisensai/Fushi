@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_acquisition_dialogs.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 用户实际选中的那条：纯 TV 本篇 BD 打包，没有集数区间也没有 batch 关键词，
 /// 唯一特征是解析不出集号。
@@ -110,20 +111,23 @@ void main() {
   }) async {
     VideoDiscoverySubscriptionSelection? submitted;
     await tester.pumpWidget(
-      TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
-            body: VideoResourceSearchSurface(
-              pageMode: true,
-              initialItem: VideoDiscoveryItem(reference: _media()),
-              registry: VideoResourceRegistry(<VideoResourceProvider>[
-                _Provider(candidates),
-              ]),
-              sources: const <MediaSourceRow>[_source],
-              onSubscriptionSubmit:
-                  (VideoDiscoverySubscriptionSelection selection) async {
-                    submitted = selection;
-                  },
+      await downloadNoticeDismissedScope(
+        tester,
+        TranslationProvider(
+          child: MaterialApp(
+            home: Scaffold(
+              body: VideoResourceSearchSurface(
+                pageMode: true,
+                initialItem: VideoDiscoveryItem(reference: _media()),
+                registry: VideoResourceRegistry(<VideoResourceProvider>[
+                  _Provider(candidates),
+                ]),
+                sources: const <MediaSourceRow>[_source],
+                onSubscriptionSubmit:
+                    (VideoDiscoverySubscriptionSelection selection) async {
+                      submitted = selection;
+                    },
+              ),
             ),
           ),
         ),

@@ -67,6 +67,17 @@ typedef GameStreamStartingCallback = Future<void> Function({String? gameId});
 /// Result of a [FushiSyncServerController.start] attempt, so the caller (the
 /// settings toggle) can surface the right message while a headless app-init
 /// start can just log a failure.
+/// 开游戏串流被拒：此刻没有在跑的 Windows 游戏会话、互联服务起不来、或起服务期间游戏会话变了。
+/// 都是运行期状态，不是编程错误——游戏首页的 `on Exception` 错误边界把 [message] 拼进失败 toast。
+final class GameStreamStartException implements Exception {
+  const GameStreamStartException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 sealed class FushiServerStartOutcome {
   const FushiServerStartOutcome();
 }
@@ -315,12 +326,12 @@ class FushiSyncServerController extends ChangeNotifier {
     if (!Platform.isWindows ||
         hook.boundWindow?.hwnd != hwnd ||
         !hook.isActive) {
-      throw StateError('需要当前运行中的 Windows 游戏会话');
+      throw const GameStreamStartException('需要当前运行中的 Windows 游戏会话');
     }
     if (!isRunning) {
       final FushiServerStartOutcome outcome = await start();
       if (outcome is! FushiServerStarted) {
-        throw StateError('无法启动 Fushi 互联服务');
+        throw const GameStreamStartException('无法启动 Fushi 互联服务');
       }
     }
     final GalHookSessionState currentHook =
@@ -329,7 +340,7 @@ class FushiSyncServerController extends ChangeNotifier {
         currentHook.boundWindow?.hwnd != hwnd ||
         currentHook.sessionStartedAt != hook.sessionStartedAt) {
       _detachGameStreamTexthooker();
-      throw StateError('游戏会话已变化，请重新开启串流');
+      throw const GameStreamStartException('游戏会话已变化，请重新开启串流');
     }
     await _onGameStreamStarting?.call(gameId: gameId);
     _gameStreamHwnd = hwnd;

@@ -152,12 +152,12 @@ class FontSyncService {
     };
     final AssetEntry? manifestEntry = remote[kFontSyncManifestName];
     if (manifestEntry == null) return report;
-    final Object? manifest = await _store.getJsonAsset(manifestEntry.id);
-    if (manifest is! Map ||
-        manifest['version'] != kFontSyncManifestVersion ||
-        manifest['fonts'] is! List) {
-      throw const FormatException('Unrecognised font sync manifest');
-    }
+    final RemoteFontManifest manifest =
+        await _store.readJsonAsset(
+          manifestEntry.id,
+          RemoteFontManifest.parse,
+        ) ??
+        (throw const FormatException('Unrecognised font sync manifest'));
 
     final FontCatalogState local = await _local.readState();
     final Map<String, String> localPathByAsset = await _localFilesByAssetName(
@@ -168,17 +168,14 @@ class FontSyncService {
     // 的用途行随之丢掉，不会留下一个指向不存在文件的条目。
     final Map<String, ({String name, String? path})> resolved =
         <String, ({String name, String? path})>{};
-    for (final Object? row in manifest['fonts'] as List<Object?>) {
-      if (row is! Map) continue;
-      final Object? id = row['id'];
-      final Object? name = row['name'];
-      if (id is! String || name is! String || name.isEmpty) continue;
-      final Object? assetName = row['file'];
+    for (final RemoteFontRow row in manifest.fonts) {
+      final String id = row.id;
+      final String name = row.name;
+      final String? assetName = row.file;
       if (assetName == null) {
         resolved[id] = (name: name, path: null);
         continue;
       }
-      if (assetName is! String || !isFontAssetName(assetName)) continue;
       final String? existing = localPathByAsset[assetName];
       if (existing != null) {
         resolved[id] = (name: name, path: existing);
@@ -199,11 +196,10 @@ class FontSyncService {
       }
     }
 
-    final Object? rawTargets = manifest['targets'];
     final FontCatalogState merged = mergeRemoteFontConfig(
       local: local,
       remoteFonts: resolved,
-      remoteTargets: rawTargets is Map ? rawTargets : const <String, Object?>{},
+      remoteTargets: manifest.targets,
     );
     await _local.applyState(merged);
     report.configApplied = true;
@@ -271,6 +267,65 @@ Future<String> fontAssetNameFor(File file) async {
 bool isFontAssetName(String name) =>
     RegExp(r'^[0-9a-f]{64}\.[a-z0-9]{1,8}$').hasMatch(name);
 
+/// 远端字体清单的一行：远端字体 id、名字、字体资产名（系统字体为 null；非 null 时已过
+/// [isFontAssetName]）。
+typedef RemoteFontRow = ({String id, String name, String? file});
+
+/// 远端字体清单里一个用途下的一行：远端字体 id 与是否启用。
+typedef RemoteFontTargetRow = ({String fontId, bool enabled});
+
+/// 远端字体清单（[kFontSyncManifestName]）解析后的形状。清单是远端数据，只在
+/// [parse] 里取值（经 `SyncAssetJson.readJsonAsset` 的形状边界）。
+final class RemoteFontManifest {
+  const RemoteFontManifest({required this.fonts, required this.targets});
+
+  /// 合法的字体行（缺 id / 名字、资产名不合法的行直接丢掉）。
+  final List<RemoteFontRow> fonts;
+
+  /// 用途键 → 行列表（不认识的行直接丢掉）。
+  final Map<String, List<RemoteFontTargetRow>> targets;
+
+  /// 版本不对 / 缺 `fonts` → [FormatException]。
+  static RemoteFontManifest parse(Object? json) {
+    if (json is! Map ||
+        json['version'] != kFontSyncManifestVersion ||
+        json['fonts'] is! List) {
+      throw const FormatException('Unrecognised font sync manifest');
+    }
+    final List<RemoteFontRow> fonts = <RemoteFontRow>[];
+    for (final Object? row in json['fonts'] as List<Object?>) {
+      if (row is! Map) continue;
+      final Object? id = row['id'];
+      final Object? name = row['name'];
+      if (id is! String || name is! String || name.isEmpty) continue;
+      final Object? file = row['file'];
+      if (file == null) {
+        fonts.add((id: id, name: name, file: null));
+      } else if (file is String && isFontAssetName(file)) {
+        fonts.add((id: id, name: name, file: file));
+      }
+    }
+    final Object? rawTargets = json['targets'];
+    final Map<String, List<RemoteFontTargetRow>> targets =
+        <String, List<RemoteFontTargetRow>>{
+          if (rawTargets is Map)
+            for (final MapEntry<Object?, Object?> target in rawTargets.entries)
+              if (target.key is String && target.value is List)
+                target.key! as String: <RemoteFontTargetRow>[
+                  for (final Object? row in target.value! as List<Object?>)
+                    if (row is Map && row['fontId'] is String)
+                      (
+                        fontId: row['fontId']! as String,
+                        enabled: row['enabled'] is bool
+                            ? row['enabled']! as bool
+                            : true,
+                      ),
+                ],
+        };
+    return RemoteFontManifest(fonts: fonts, targets: targets);
+  }
+}
+
 /// 下载合并（纯函数，见 [FontSyncService] 的合并语义）。
 ///
 /// [remoteFonts] 是已落地到本机的远端字体（远端 id → 名字 + 本机路径，系统字体
@@ -278,7 +333,7 @@ bool isFontAssetName(String name) =>
 FontCatalogState mergeRemoteFontConfig({
   required FontCatalogState local,
   required Map<String, ({String name, String? path})> remoteFonts,
-  required Map<Object?, Object?> remoteTargets,
+  required Map<String, List<RemoteFontTargetRow>> remoteTargets,
 }) {
   final List<FontCatalogEntry> fonts = <FontCatalogEntry>[...local.fonts];
   final Set<String> ids = <String>{
@@ -321,18 +376,14 @@ FontCatalogState mergeRemoteFontConfig({
 
   final Map<String, List<FontTargetFont>> targets =
       <String, List<FontTargetFont>>{...local.targets};
-  for (final MapEntry<Object?, Object?> target in remoteTargets.entries) {
-    final Object? key = target.key;
-    final Object? rows = target.value;
-    if (key is! String || rows is! List) continue;
-    targets[key] = <FontTargetFont>[
-      for (final Object? row in rows)
-        if (row is Map &&
-            row['fontId'] is String &&
-            localIdByRemoteId.containsKey(row['fontId']))
+  for (final MapEntry<String, List<RemoteFontTargetRow>> target
+      in remoteTargets.entries) {
+    targets[target.key] = <FontTargetFont>[
+      for (final RemoteFontTargetRow row in target.value)
+        if (localIdByRemoteId.containsKey(row.fontId))
           FontTargetFont(
-            fontId: localIdByRemoteId[row['fontId']]!,
-            enabled: row['enabled'] is bool ? row['enabled']! as bool : true,
+            fontId: localIdByRemoteId[row.fontId]!,
+            enabled: row.enabled,
           ),
     ];
   }

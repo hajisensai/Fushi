@@ -1103,7 +1103,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     _lastProgressCharOffset = -1; // BUG-2580：同上，不让上一章偏移串到新章
     try {
       await _loadSpreadPage(entry);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi._navigateToSpread', e, stack);
       debugPrint('[ReaderFushi] _navigateToSpread failed: $e');
       _failNavigation();

@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 「主题色跟随图标」与「图标跟随主题色」两个开关的 ThemeNotifier 行为。
 void main() {

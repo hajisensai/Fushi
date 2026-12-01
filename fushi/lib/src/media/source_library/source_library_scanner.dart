@@ -165,6 +165,20 @@ final Set<String> kScanMangaCarrierExtensions = <String>{
     if (extension != '.mokuro') extension.substring(1),
 };
 
+/// 一次来源扫描在开扫前就被拒（落库的媒体类型不认识、网络视频来源的传输协议读不了区间）。
+///
+/// 这是来源配置 / 落库数据的运行期状态，不是编程错误：[SourceLibraryScanner] 的整次扫描错误边界
+/// （`on Exception`）把它记进来源的 `lastScanError`；路由不变量（音乐 / 游戏来源本该在进 try 前分流）仍是
+/// [StateError]，照常上抛。
+final class SourceScanRejectedException implements Exception {
+  const SourceScanRejectedException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'SourceScanRejectedException: $message';
+}
+
 /// One pending book item: EPUB path + optional same-stem sidecar subtitle/audio.
 ///
 /// TODO-946：当 EPUB 旁有同名字幕**且**有同名音频时，[subtitlePath] / [audioPaths]
@@ -1926,11 +1940,9 @@ class SourceLibraryScanner {
         source.mediaKind,
       );
       if (kind == null) {
-        throw ArgumentError.value(
-          source.mediaKind,
-          'mediaKind',
-          'Unsupported media kind for scan '
-              '(expected book | video | manga | music | game)',
+        throw SourceScanRejectedException(
+          'Unsupported media kind for scan: ${source.mediaKind} '
+          '(expected book | video | manga | music | game)',
         );
       }
       // 网络视频来源支持 SFTP、WebDAV 与 AList/OpenList，按流媒体书原地入库
@@ -1941,7 +1953,7 @@ class SourceLibraryScanner {
       if (!transportFs.isLocal &&
           kind == SourceLibraryKind.video &&
           !kStreamableVideoSourceTransports.contains(source.transport)) {
-        throw StateError(
+        throw const SourceScanRejectedException(
           'Network video sources support SFTP/WebDAV/AList only',
         );
       }
@@ -2221,7 +2233,7 @@ class SourceLibraryScanner {
           // 同上：游戏来源分流给 [_scanGameSource]。
           throw StateError('game sources are routed to _scanGameSource');
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
       if (e is DatabaseWorkCancelledException) rethrow;
       scanError = e.toString();

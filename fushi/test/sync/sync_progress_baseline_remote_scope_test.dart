@@ -1,16 +1,14 @@
 /// BUG-4434（步骤 8 接线）：SyncManager 的文件箱进度基线挂在当前远端名下。
 ///
-/// 此前 SyncManager 用 `progressBaselineDimensionOf` 的固定维度读写基线：在远端 A
+/// 此前 SyncManager 用固定维度 `kFileBoxProgressDimension` 读写基线：在远端 A
 /// 达成一致（基线 = 本地戳 L）后换到远端 B，B 上是更早的旧进度——本地 == 基线、
 /// B ≠ 基线 → 判「只远端动了」→ B 的旧进度静默导入本机。修复后基线按远端分槽，
-/// B 的作用域没有基线，两边不等判冲突；互联文件箱在会话中途换 host 时不落地、不写
-/// 基线。
+/// B 的作用域没有基线，两边不等判冲突。（互联 host 不是文件箱，不走这里。）
 library;
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_baseline_scope.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
@@ -169,71 +167,6 @@ Future<SyncBookResult> _sync(
   syncAudioBook: false,
 );
 
-/// 互联文件箱假后端：会话钉在 hostId `a`，在 [switchOnImport] / [switchOnExport]
-/// 时故障切换到 `b`（真 [InterconnectSyncBackend.checkHostPin] 核对）。
-class _SwitchingFileBox extends InterconnectSyncBackend {
-  _SwitchingFileBox({this.switchOnImport = false, this.switchOnExport = false})
-    : super.withProbe((String url, String token) async => true) {
-    debugSwitchHostScope('a');
-  }
-
-  final bool switchOnImport;
-  final bool switchOnExport;
-  int remoteTs = 0;
-  int progressWrites = 0;
-
-  @override
-  Future<InterconnectHostScope> liveHostScope() async =>
-      const InterconnectHostScope(
-        pin: InterconnectHostPin(
-          identity: InterconnectScopeIdentity.host('a'),
-          serial: 1,
-        ),
-        adoption: LegacyBaselineAdoption.keep,
-      );
-
-  @override
-  Future<String> findOrCreateRootFolder() async => 'root';
-
-  @override
-  Future<String> ensureBookFolder({
-    required String bookTitle,
-    required String rootFolderId,
-    SyncCoverDataProvider? readCoverData,
-  }) async => 'folder';
-
-  @override
-  Future<SyncFileTrio> listSyncFiles(String folderId) async => SyncFileTrio(
-    progress: SyncFileRef(id: 'p', name: progressFileName(remoteTs, 0.3)),
-  );
-
-  @override
-  Future<TtuProgress> getProgressFile(String fileId) async {
-    if (switchOnImport) debugSwitchHostScope('b');
-    return TtuProgress(
-      dataId: 0,
-      exploredCharCount: 300,
-      progress: 0.3,
-      lastBookmarkModified: remoteTs,
-    );
-  }
-
-  @override
-  Future<void> updateProgressFile({
-    required String folderId,
-    required String? fileId,
-    required TtuProgress progress,
-  }) async {
-    progressWrites++;
-    if (switchOnExport) debugSwitchHostScope('b');
-  }
-}
-
-String _hostScoped(String hostId) => remoteScopedKey(
-  'progress__fushiServer',
-  syncRemoteTag('fushiServer\n$hostId'),
-);
-
 void main() {
   test('agreement on remote A is not reused against remote B: B holding an '
       'older progress is a conflict, not an import', () async {
@@ -377,61 +310,5 @@ void main() {
     expect(result.direction, SyncResult.imported);
     expect((await db.getReaderPosition(book.uid))!.updatedAt, 300);
     expect(await _allBaselines(db), isEmpty);
-  });
-
-  group('interconnect file box pinned to the session host', () {
-    test('host changes while reading the remote progress → no import, no '
-        'baseline, phase ends', () async {
-      final FushiDatabase db = _memDb();
-      final EpubBookRow book = await _seedBook(db);
-      await _seedPosition(db, book.uid, updatedAt: 100, fraction: 0.6);
-      await db.setSyncBaseline(_assetKey, _hostScoped('a'), 100);
-      final _SwitchingFileBox backend = _SwitchingFileBox(switchOnImport: true)
-        ..remoteTs = 200;
-
-      await expectLater(
-        SyncManager(db: db, backend: backend).syncAllBooks(
-          syncStats: false,
-          statsSyncMode: StatisticsSyncMode.merge,
-          syncAudioBook: false,
-        ),
-        throwsA(isA<InterconnectHostChangedException>()),
-      );
-      final ReaderPositionRow pos = (await db.getReaderPosition(book.uid))!;
-      expect(pos.updatedAt, 100);
-      expect(pos.normCharOffset, 6000);
-      expect(backend.progressWrites, 0);
-      expect(await db.getSyncBaseline(_assetKey, _hostScoped('a')), 100);
-      expect(await db.getSyncBaseline(_assetKey, _hostScoped('b')), isNull);
-      expect(
-        await db.getSyncBaseline(_assetKey, 'progress__fushiServer'),
-        isNull,
-      );
-    });
-
-    test('host changes during the upload → no baseline recorded', () async {
-      final FushiDatabase db = _memDb();
-      final EpubBookRow book = await _seedBook(db);
-      await _seedPosition(db, book.uid, updatedAt: 300, fraction: 0.6);
-      await db.setSyncBaseline(_assetKey, _hostScoped('a'), 100);
-      final _SwitchingFileBox backend = _SwitchingFileBox(switchOnExport: true)
-        ..remoteTs = 100;
-
-      await expectLater(
-        SyncManager(db: db, backend: backend).syncAllBooks(
-          syncStats: false,
-          statsSyncMode: StatisticsSyncMode.merge,
-          syncAudioBook: false,
-        ),
-        throwsA(isA<InterconnectHostChangedException>()),
-      );
-      expect(backend.progressWrites, 1);
-      expect(await db.getSyncBaseline(_assetKey, _hostScoped('a')), 100);
-      expect(await db.getSyncBaseline(_assetKey, _hostScoped('b')), isNull);
-      expect(
-        await db.getSyncBaseline(_assetKey, 'progress__fushiServer'),
-        isNull,
-      );
-    });
   });
 }

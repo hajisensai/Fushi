@@ -20,7 +20,7 @@ import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -84,17 +84,17 @@ class LeaderboardPairedLogin {
   LeaderboardPairedLogin({
     required LeaderboardService service,
     required SyncRepository repository,
-    InterconnectPostTransport Function()? transport,
+    InterconnectHostFanout Function()? transport,
     int Function()? clockMs,
   }) : _service = service,
        _repo = repository,
        _transport =
-           transport ?? (() => InterconnectPostTransport(repo: repository)),
+           transport ?? (() => InterconnectHostFanout(repo: repository)),
        _clockMs = clockMs ?? _systemClockMs;
 
   final LeaderboardService _service;
   final SyncRepository _repo;
-  final InterconnectPostTransport Function() _transport;
+  final InterconnectHostFanout Function() _transport;
   final int Function() _clockMs;
 
   static int _systemClockMs() => DateTime.now().millisecondsSinceEpoch;
@@ -150,6 +150,8 @@ class LeaderboardPairedLogin {
           // host 还要再打一次排行榜服务（自身 30 秒超时）。
           timeout: const Duration(seconds: 45),
           authErrorMessage: 'Paired device login rejected',
+          // host 替本机向排行榜服务签发登录：不重发。
+          idempotent: false,
           onRejectedResponse: (int status, Map<String, dynamic>? json) {
             final Object? code = json?['error'];
             rejections.add(code is String ? code : 'http_$status');

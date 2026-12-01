@@ -85,8 +85,7 @@ class _AiDownloadCtl {
   /// 发现页「AI 下载」按钮同一组门（`discoveryAiAcquireAction`）+ 提供商指派
   /// （`openAiMediaAcquisition` 在未指派时引导去设置，这里回 422 说明去哪配）。
   HostAssistantSession _openMedia(AiMediaAcquisitionDomain domain) {
-    if (!appModel.isPreferencesReady ||
-        !StoreRestrictedCapability.downloads.isAvailable ||
+    if (!StoreRestrictedCapability.downloads.isAvailable ||
         !StoreRestrictedCapability.externalDiscovery.isAvailable ||
         !isAiModuleEnabled(appModel.moduleVisibility)) {
       throw const HostAssistantUnavailable('disabled');

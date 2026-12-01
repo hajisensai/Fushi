@@ -541,14 +541,18 @@ void main() {
     });
 
     test('(o) 把词典类型探测放回「这一本改判失败」的兜底里', () {
+      // 旧写法：探测在 try 里、兜底是 catch-all（加载失败的 Error 也被改判成「这一本失败」）。
+      // 现在的兜底是 on Exception、接不住加载失败，两样都放回去才是旧写法。
       final List<_Finding> added = mutate(
         'fushi/lib/src/models/app_model.dart',
         RegExp(
-          r'final int mask = FushiDicts\.probeDictContent\(probeDir\);\s*try \{',
+          r'final int mask = FushiDicts\.probeDictContent\(probeDir\);\s*try \{'
+          r'([\s\S]*?)\} on Exception catch \(e, stack\) \{',
         ),
         (Match m) =>
             'try {\n'
-            '          final int mask = FushiDicts.probeDictContent(probeDir);',
+            '          final int mask = FushiDicts.probeDictContent(probeDir);'
+            '${m[1]}} catch (e, stack) {',
       );
       expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
         '4 catch 罩住 FushiDicts.probeDictContent',

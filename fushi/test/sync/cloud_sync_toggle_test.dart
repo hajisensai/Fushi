@@ -79,7 +79,7 @@ void main() {
     final ({int ran, List<Object> errors}) result =
         await runOnAuthenticatedSyncChannels(
           db: db,
-          body: (SyncBackend _) async => calls++,
+          body: (SyncRemote _) async => calls++,
         );
     expect(result.ran, 0);
     expect(result.errors, isEmpty);

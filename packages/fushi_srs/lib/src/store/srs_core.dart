@@ -33,6 +33,7 @@ final class SrsCoreException implements Exception {
   /// 其余是一般的 [SrsCoreException]。
   static SrsCoreException of(int code, String message) =>
       SrsStoreOpenBlocked.tryParse(code, message) ??
+      SrsCoreClosedException.tryParse(code, message) ??
       SrsCoreUnwiredException.tryParse(code, message) ??
       SrsCoreRemovedException.tryParse(code, message) ??
       SrsProfileUnboundException.tryParse(code, message) ??
@@ -132,6 +133,22 @@ final class SrsProfileUnboundException extends SrsCoreException {
   String toString() =>
       'SrsProfileUnboundException: profile $profile has no gen4 collection '
       'yet (bindings arrive with $owner)';
+}
+
+/// 库已关闭：本对象已关（Dart 侧 [SrsCore.isClosed]），或经句柄号调用时句柄的拥有者已关库（内核报
+/// native/fushi_fsrs/src/store/mod.rs `CLOSED`）。两条路径报同一个类型——关库是运行期生命周期状态，不是编程错误，
+/// 页面的 `on Exception` 错误边界据此进出错态，[SrsCore.refreshKeys] 据此给 null。
+final class SrsCoreClosedException extends SrsCoreException {
+  const SrsCoreClosedException(super.code, super.message);
+
+  /// Dart 侧已关时报的错误（与内核同一句、同一个一般错误码）。
+  const SrsCoreClosedException.local() : super(-1, kSrsCoreClosed);
+
+  static SrsCoreClosedException? tryParse(int code, String message) =>
+      message == kSrsCoreClosed ? SrsCoreClosedException(code, message) : null;
+
+  @override
+  String toString() => 'SrsCoreClosedException: $message';
 }
 
 /// 只读打开（[SrsOpenMode.secondary]）的库上发了写命令（gen4/kernel.rs `READ_ONLY`）：写要交给主进程。
@@ -883,7 +900,7 @@ final class SrsCore {
       ).close(ffi.Pointer<ffi.Void>.fromAddress(address));
 
   ffi.Pointer<ffi.Void> get _h {
-    if (isClosed) throw StateError('srs store is closed');
+    if (isClosed) throw const SrsCoreClosedException.local();
     return _handle;
   }
 
@@ -1082,9 +1099,8 @@ final class SrsCore {
       k = sync2(SrsKernelOp.refreshKeys, <String, Object?>{
         'profile': profile,
       }).map;
-    } on SrsCoreException catch (e) {
-      if (e.message == kSrsCoreClosed) return null;
-      rethrow;
+    } on SrsCoreClosedException {
+      return null;
     }
     return srsRefreshKeysOf(k);
   }

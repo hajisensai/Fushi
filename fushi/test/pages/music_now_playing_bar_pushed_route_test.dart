@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 Future<FushiDatabase> _seed() async {
   final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -61,6 +62,7 @@ Future<FushiDatabase> _seed() async {
 }
 
 Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
+  await ensureMemoryPrefs(app, tester: tester);
   LocaleSettings.setLocale(AppLocale.en);
   await tester.pumpWidget(
     ProviderScope(

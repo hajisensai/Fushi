@@ -19,6 +19,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
@@ -219,12 +220,7 @@ void main() {
       dictionaryResourceRoot: work,
       audioDatabaseRoot: work,
       tempDir: work,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
     // 先让 client 学到 host 能力（新 host 直接 PUT，不先 GET），PUT 计数只看写。
     await sync.remotePosition(_videoUid);
@@ -233,10 +229,9 @@ void main() {
       ..gate = Completer<void>();
 
     final SyncRunReport report = SyncRunReport();
-    final Future<void> sweep = orch.syncVideoProgressLiveForTest(
-      report,
-      backend,
-    );
+    final Future<void> sweep = orch.runKinds(report, const <SyncKindId>{
+      SyncKindId.videoProgress,
+    });
     final Future<LiveReportResult> live = sync.reportLive(
       _videoUid,
       _pos(25000, now),

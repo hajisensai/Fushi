@@ -1,9 +1,11 @@
 // AI 多 key 冷却记录的偏好表落库：按条（指纹）合并，不拿进程缓存整份覆盖。
 //
-// 生产里主进程与 Android `:popup` 进程各有一份 PreferencesRepository 缓存，共用同一
-// 张 preferences 表。这里用同一个库上的两个仓库实例模拟两个进程：各自 loadFromDb
-// 之后缓存就互不相知，正是覆盖写回会互相抹掉对方冷却记录的形状。
-import 'package:drift/drift.dart' show DatabaseConnection;
+// 生产里主进程与 Android `:popup` 进程各有一份偏好缓存，共用同一张 preferences 表。偏好
+// 缓存一条连接一份（PrefsCore），所以两个进程 = 同一个库文件上的两条连接：各自装载之后
+// 缓存互不相知，正是覆盖写回会互相抹掉对方冷却记录的形状。
+import 'dart:io';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -23,20 +25,46 @@ AiKeyHealth _health(int failures, {String reason = 'rate_limited'}) =>
     );
 
 void main() {
+  late Directory dir;
+  late File file;
   late FushiDatabase db;
+  final List<FushiDatabase> connections = <FushiDatabase>[];
 
-  setUp(() {
-    db = FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
+  FushiDatabase connect() {
+    final FushiDatabase connection = FushiDatabase.forTesting(
+      NativeDatabase(file),
+    );
+    connections.add(connection);
+    return connection;
+  }
+
+  setUp(() async {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    dir = Directory.systemTemp.createTempSync('ai_key_health_');
+    file = File('${dir.path}/fushi.db');
+    db = connect();
+    // 先把库建好（迁移跑完），后面的连接打开的都是现成的库。
+    await db.getPref(PreferencesRepository.aiKeyHealthPrefKey);
   });
 
   tearDown(() async {
     // loadFromDb 把全局装配点换成了偏好表实现；还原，别让它指向已关闭的库。
     aiKeyHealthStore = InMemoryAiKeyHealthStore();
-    await db.close();
+    for (final FushiDatabase connection in connections.reversed) {
+      await connection.close();
+    }
+    connections.clear();
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = false;
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows 上句柄释放稍晚，临时目录留给系统清。
+    }
   });
 
+  /// 一个「进程」：自己的连接、自己的偏好缓存。
   Future<PreferencesRepository> process() async {
-    final PreferencesRepository prefs = PreferencesRepository(db);
+    final PreferencesRepository prefs = PreferencesRepository(connect());
     await prefs.loadFromDb();
     return prefs;
   }
