@@ -236,19 +236,6 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
   @override
   bool get forwardsToPairedDevice => true;
 
-  /// Safe display identity for the peer bound when the original note was read.
-  @override
-  String? sourcePeerUrl(String sourceId) {
-    final RemoteMineSender client = _client;
-    return client is RemoteSourceNoteSender
-        ? (client as RemoteSourceNoteSender).sourcePeerUrl(sourceId)
-        : null;
-  }
-
-  @override
-  String? sourcePeerIdentity(String sourceId) =>
-      _sourceClient.sourcePeerIdentity(sourceId);
-
   /// 出处笔记在主机上读写（主机的客户端不支持时 [readSourceNote] 等明确抛错，不回退本机）。
   @override
   bool get supportsSourceNotes => true;
@@ -270,6 +257,7 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async => _sourceClient.prepareForwardedSourceNote(
@@ -277,6 +265,7 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
       rawPayloadJson: rawPayloadJson,
       context: context,
     ),
+    original: original,
   );
 
   @override

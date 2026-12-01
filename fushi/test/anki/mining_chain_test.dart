@@ -43,6 +43,17 @@ class _Sender implements RemoteMineSender {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// 读自 [_PeerSender] 那台设备的句柄位置。
+class _PeerLocation extends AnkiSourceNoteLocation {
+  const _PeerLocation();
+
+  @override
+  String get peerUrl => _PeerSender.peer;
+
+  @override
+  String get peerIdentity => _PeerSender.identity;
+}
+
 /// 已配对设备上有这条出处笔记（切换到复习之前制进 Anki 的卡）。
 class _PeerSender implements RemoteMineSender, RemoteSourceNoteSender {
   static const String peer = 'https://desktop:8765';
@@ -66,16 +77,9 @@ class _PeerSender implements RemoteMineSender, RemoteSourceNoteSender {
       sourceId: sourceId,
       noteId: 7,
       fields: const <String, String>{'Sentence': 'anki'},
+      location: const _PeerLocation(),
     );
   }
-
-  @override
-  String? sourcePeerUrl(String sourceId) =>
-      served.contains(sourceId) || bound.contains(sourceId) ? peer : null;
-
-  @override
-  String? sourcePeerIdentity(String sourceId) =>
-      served.contains(sourceId) || bound.contains(sourceId) ? identity : null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -304,12 +308,11 @@ void main() {
           pairedHost: PairedHostBaseDeps(client: () => sender),
         ),
       );
-      expect(repo.sourcePeerUrl(_sourceId), isNull);
       final AnkiSourceNote? note = await repo.readSourceNote(_sourceId);
       expect(note?.noteId, 7);
-      // 会话问整条链（不看最外层类型）就能把草稿绑到这台设备。
-      expect(repo.sourcePeerUrl(_sourceId), _PeerSender.peer);
-      expect(repo.sourcePeerIdentity(_sourceId), _PeerSender.identity);
+      // 句柄带着读到它的设备穿过整条链（不看最外层类型），会话据此把草稿绑到这台设备。
+      expect(note!.peerUrl, _PeerSender.peer);
+      expect(note.peerIdentity, _PeerSender.identity);
       expect(repo.forwardsToPairedDevice, isTrue);
     });
 
@@ -334,16 +337,13 @@ void main() {
         _PeerSender.peer,
         pairingIdentity: _PeerSender.identity,
       );
-      expect(
-        (repo as SrsMiningAnkiRepository).inner.sourcePeerUrl(_sourceId),
-        _PeerSender.peer,
-      );
+      expect(sender.bound, contains(_sourceId));
       final AnkiSourceNote? note = await repo.readSourceNote(_sourceId);
       expect(note?.fields['Sentence'], 'review');
       expect(sender.served, isEmpty);
-      // 读到的是本机复习笔记：链报本机，会话据此拒绝把对端草稿写进复习。
-      expect(repo.sourcePeerUrl(_sourceId), isNull);
-      expect(repo.sourcePeerIdentity(_sourceId), isNull);
+      // 读到的是本机复习笔记：句柄报本机，会话据此拒绝把对端草稿写进复习。
+      expect(note!.peerUrl, isNull);
+      expect(note.peerIdentity, isNull);
     });
 
     test('Anki 目标：后端读不了出处笔记（AnkiMobile）时来源回看由已配对设备代读写', () {

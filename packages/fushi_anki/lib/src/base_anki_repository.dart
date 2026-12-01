@@ -301,16 +301,6 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// checking the outermost runtime type.
   bool get forwardsToPairedDevice => false;
 
-  /// The paired device that served [sourceId]'s source note on the last
-  /// [readSourceNote] (a safe display URL), or null when the note was read on
-  /// this device. Source review drafts persist it so a resumed draft returns to
-  /// the same device.
-  String? sourcePeerUrl(String sourceId) => null;
-
-  /// Verified pairing identity of [sourcePeerUrl]; null when the note was read
-  /// on this device.
-  String? sourcePeerIdentity(String sourceId) => null;
-
   /// Rebind [sourceId] to the paired device a saved draft came from. A
   /// repository that never forwards source notes cannot honour it.
   Future<void> bindSourcePeer(
@@ -321,13 +311,27 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     'Source notes are not forwarded to a paired device',
   );
 
-  /// Prepare mapped fields/media for an explicit field-diff editor. Never adds
-  /// a note or changes an existing note. Uploaded unused media may be cleaned
-  /// by Anki's normal unused-media cleanup if the user cancels the editor.
+  /// Prepare mapped fields/media for an explicit field-diff editor, rendered
+  /// for the note [original] was read from (its [AnkiSourceNote.location]).
+  /// Never adds a note or changes an existing note. Uploaded unused media may
+  /// be cleaned by Anki's normal unused-media cleanup if the user cancels the
+  /// editor.
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async => throw UnsupportedError('Source note editing is unavailable');
+
+  /// A source note handed back to this device's own backend must have been read
+  /// here (or carry no location: decoded from the wire / a draft). A handle read
+  /// on a paired device or in review is never written through local Anki.
+  @protected
+  void requireLocalSourceNote(AnkiSourceNote original) {
+    final AnkiSourceNoteLocation? location = original.location;
+    if (location != null && location is! LocalAnkiSourceNoteLocation) {
+      throw StateError('The source note was read on another device');
+    }
+  }
 
   /// Candidate notes whose fields contain the source ID substring (see
   /// [CardSourceLink.searchQueryForSourceId]). Must propagate backend failure
@@ -381,6 +385,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
       sourceId: sourceId,
       noteId: match.key,
       fields: match.value,
+      location: const LocalAnkiSourceNoteLocation(),
     );
   }
 
@@ -393,6 +398,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     required Map<String, String> fields,
   }) async {
     if (fields.isEmpty) return;
+    requireLocalSourceNote(original);
     final Map<String, String> patch = Map<String, String>.of(fields);
     final AnkiSourceNote? current = await readSourceNote(original.sourceId);
     if (current == null || current.noteId != original.noteId) {

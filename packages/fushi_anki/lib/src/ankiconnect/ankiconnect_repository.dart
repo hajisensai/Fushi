@@ -661,9 +661,11 @@ class AnkiConnectRepository extends BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
+    requireLocalSourceNote(original);
     final AnkiSettings settings = await loadSettings();
     final AnkiMiningPayload payload = AnkiMiningPayload.fromJson(
       Map<String, dynamic>.from(jsonDecode(rawPayloadJson) as Map),

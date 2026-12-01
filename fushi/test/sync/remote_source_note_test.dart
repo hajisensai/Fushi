@@ -52,8 +52,9 @@ class _Service
 
   @override
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  ) async {
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  }) async {
     prepared = payload;
     return <String, String>{'Sentence': payload.sentence};
   }
@@ -165,8 +166,9 @@ void main() {
           repo: repo,
           pinnedClientFactory: clientForPin,
         );
-        await first.readSourceNote(sourceId);
-        final String savedIdentity = first.sourcePeerIdentity(sourceId)!;
+        final String savedIdentity = (await first.readSourceNote(
+          sourceId,
+        ))!.peerIdentity!;
         expect(savedIdentity, ownerIdentity);
         await repo.setFushiClientUrls(<FushiClientUrl>[
           FushiClientUrl(
@@ -197,7 +199,6 @@ void main() {
           throwsStateError,
         );
         expect(requests, 1);
-        expect(restarted.sourcePeerIdentity(sourceId), isNull);
       },
     );
   }
@@ -402,12 +403,21 @@ void main() {
             sentence: '',
             sourceLink: sourceLink,
           ),
+          original: original,
         ),
         throwsStateError,
       );
       await expectLater(
         client.patchSourceNote(
           original: original,
+          fields: <String, String>{'Sentence': 'new'},
+        ),
+        throwsStateError,
+      );
+      // 读在本机 / 复习里的句柄绝不经对端写，也不拿它去挑一台主机。
+      await expectLater(
+        client.patchSourceNote(
+          original: original.locatedAt(const LocalAnkiSourceNoteLocation()),
           fields: <String, String>{'Sentence': 'new'},
         ),
         throwsStateError,

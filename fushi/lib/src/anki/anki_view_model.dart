@@ -774,8 +774,8 @@ final ankiRepositoryProvider = Provider<BaseAnkiRepository>((ref) {
 /// 卡片来源回看（[MiningChainRole.sourceReview]）读 / 回写出处笔记用的仓库：出处笔记住在哪由
 /// [miningChainBase] 按本机制卡目标给出——复习 → 本机复习层（复习里没有再问底座）；底座是本机
 /// 后端，AnkiMobile 读不了出处笔记时改由已配对设备代读写；制卡到已配对设备 → 转发。不制新卡，
-/// 故不套缓存 / 自动重排 / 待发队列；某条笔记在哪台设备读到由链回答
-/// （[BaseAnkiRepository.sourcePeerUrl]），会话据此绑定主机。
+/// 故不套缓存 / 自动重排 / 待发队列；某条笔记在哪台设备读到由读回的句柄带着
+/// （[AnkiSourceNote.location]），会话据此记草稿设备、改卡写回同一处。
 final Provider<BaseAnkiRepository> sourceReviewAnkiRepositoryProvider =
     Provider<BaseAnkiRepository>((Ref ref) {
       return buildMiningChain(

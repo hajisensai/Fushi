@@ -81,7 +81,7 @@ enum MiningChainRole {
   /// 卡片来源回看（读 / 比对 / 回写出处笔记，不制新卡）：只要「出处笔记住在哪」那一层。
   /// 目标是复习 → 本机复习层（复习里没有再问底座）；底座是本机后端，后端读不了出处笔记
   /// （AnkiMobile）时改由已配对设备代读写（[miningChainBase]）；目标是已配对设备 → 转发。
-  /// 某条出处笔记最后是在哪台设备读到的由链自己回答（[BaseAnkiRepository.sourcePeerUrl]）。
+  /// 某条出处笔记在哪台设备读到由读回的句柄自己带着（[AnkiSourceNote.location]）。
   sourceReview,
 }
 
@@ -165,8 +165,8 @@ List<MiningChainLayer> miningChainLayers(
     ],
   },
   // 来源回看不制新卡：缓存 / 自动重排 / 待发队列都管不到出处笔记，只留决定「出处笔记在哪」的
-  // 复习层。会话绑定主机问整条链（[BaseAnkiRepository.sourcePeerUrl] / `bindSourcePeer`，
-  // 装饰层透传），不看最外层类型。
+  // 复习层。出处笔记读在哪台设备由读回的句柄带着（[AnkiSourceNote.location]），续草稿绑主机
+  // 走整条链的 `bindSourcePeer`（装饰层透传），不看最外层类型。
   MiningChainRole.sourceReview => switch (destination) {
     ReviewDestination() => const <MiningChainLayer>[MiningChainLayer.review],
     AnkiDestination() || PairedHostDestination() => const <MiningChainLayer>[],

@@ -39,6 +39,17 @@ class _UncalledSourceSender
   }
 }
 
+/// 读自某台已配对设备的句柄位置。
+class _PeerLocation extends AnkiSourceNoteLocation {
+  const _PeerLocation(this.peerUrl, this.peerIdentity);
+
+  @override
+  final String peerUrl;
+
+  @override
+  final String peerIdentity;
+}
+
 /// 已配对设备上读得到出处笔记，但任何写入都不该发生。
 class _ServingSourceSender implements RemoteMineSender, RemoteSourceNoteSender {
   static const int noteId = 17;
@@ -51,23 +62,22 @@ class _ServingSourceSender implements RemoteMineSender, RemoteSourceNoteSender {
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
     served = true;
-    return AnkiSourceNote(sourceId: sourceId, noteId: noteId, fields: fields);
+    return AnkiSourceNote(
+      sourceId: sourceId,
+      noteId: noteId,
+      fields: fields,
+      location: const _PeerLocation('https://desktop:8765', 'pairing'),
+    );
   }
 
   @override
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  ) async {
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  }) async {
     prepares++;
     return const <String, String>{'Sentence': 'prepared on desktop'};
   }
-
-  @override
-  String? sourcePeerUrl(String sourceId) =>
-      served ? 'https://desktop:8765' : null;
-
-  @override
-  String? sourcePeerIdentity(String sourceId) => served ? 'pairing' : null;
 
   @override
   Future<void> patchSourceNote({
@@ -97,25 +107,21 @@ class _BindingSourceSender implements RemoteMineSender, RemoteSourceNoteSender {
   }) async => bound = true;
 
   @override
-  String? sourcePeerUrl(String sourceId) => bound ? _peer : null;
-
-  @override
-  String? sourcePeerIdentity(String sourceId) => bound ? _peerIdentity : null;
-
-  @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
     reads++;
     return AnkiSourceNote(
       sourceId: sourceId,
       noteId: 17,
       fields: const <String, String>{'Sentence': 'on desktop'},
+      location: _PeerLocation(_peer, _peerIdentity),
     );
   }
 
   @override
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  ) async {
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  }) async {
     prepares++;
     return const <String, String>{'Sentence': 'prepared on desktop'};
   }
@@ -211,8 +217,12 @@ class _Repository implements BaseAnkiRepository {
   AnkiSourceNote? patchedOriginal;
   Map<String, String>? patchedFields;
 
-  AnkiSourceNote get snapshot =>
-      AnkiSourceNote(sourceId: _sourceId, noteId: 17, fields: current);
+  AnkiSourceNote get snapshot => AnkiSourceNote(
+    sourceId: _sourceId,
+    noteId: 17,
+    fields: current,
+    location: const LocalAnkiSourceNoteLocation(),
+  );
 
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
@@ -224,6 +234,7 @@ class _Repository implements BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
@@ -251,13 +262,6 @@ class _Repository implements BaseAnkiRepository {
     additions++;
     throw StateError('Source edits must never add notes');
   }
-
-  /// 出处笔记在本机读写。
-  @override
-  String? sourcePeerUrl(String sourceId) => null;
-
-  @override
-  String? sourcePeerIdentity(String sourceId) => null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
