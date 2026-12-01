@@ -808,7 +808,8 @@ SettingsDestination buildLookupDestination() {
                 },
               );
             },
-            cliValue: contentLanguageCliValue(
+            cliValue: SettingsCliValue.coded(
+              codec: ctlContentLanguageCodec,
               read: (SettingsContext c) =>
                   c.appModel.prefsRepo.lookupImeLanguage,
               write: _setLookupImeLanguage,

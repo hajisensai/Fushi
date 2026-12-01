@@ -552,6 +552,21 @@ class SettingsCliValue {
     this.offPageWritable = false,
   });
 
+  /// 值的写法由 [codec] 编解码：[read] 取偏好值、[write] 收偏好值（与该行界面回调
+  /// 调的是同一个写入函数）。写法不合法时以失败的 Future 报出（与其它 write 同一
+  /// 契约），不同步抛。
+  SettingsCliValue.coded({
+    required String Function(SettingsContext context) read,
+    required Future<void> Function(SettingsContext context, String stored)
+    write,
+    required SettingsCliCodec codec,
+    this.offPageWritable = false,
+  }) : read = ((SettingsContext c) => codec.show(read(c))),
+       write = ((SettingsContext c, String raw) async =>
+           write(c, codec.parse(raw))),
+       help = codec.help,
+       options = ((SettingsContext _) => codec.options());
+
   /// 行本身只在某个页面里可见（如只在播放页快捷面板出现），但值是全局偏好、
   /// 离开那个页面写入同样有效（下次进入生效）：控制通道不按行可见性拒绝。
   final bool offPageWritable;
@@ -568,6 +583,24 @@ class SettingsCliValue {
   /// 可选值（有固定取值集时）。
   final List<String> Function(SettingsContext context)? options;
 }
+
+/// 一种值写法的编解码（偏好值 ↔ CLI 写法），多行共用同一份写法时交给
+/// [SettingsCliValue.coded]。是记录类型：声明写法的文件不必 import 本文件（本文件经
+/// [SettingsContext] 连到 AppModel，写法文件反向连过来就进了 AppModel 的大 import 环，
+/// 见 `import_cycle_guard_test.dart`）。
+typedef SettingsCliCodec = ({
+  /// 偏好值 → CLI 写法。
+  String Function(String stored) show,
+
+  /// CLI 写法 → 偏好值；不合法时抛 [ArgumentError] / [FormatException]（→ 400）。
+  String Function(String raw) parse,
+
+  /// 可写的取值。
+  List<String> Function() options,
+
+  /// 写法说明。
+  String help,
+});
 
 /// [SettingsCustomItem.cliList]：可增删的记录列表在控制通道上的操作
 /// （`fushi_cli config items ls|add|set|rm <key>`）。每条记录必须带 `id` 字段。

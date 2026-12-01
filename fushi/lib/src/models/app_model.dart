@@ -190,6 +190,7 @@ import 'package:fushi/src/models/dictionary_format_upgrade.dart';
 import 'package:fushi/src/models/dictionary_download_resume.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
 import 'package:fushi/src/onboarding/recommended_pack_tutorial_state.dart';
+import 'package:fushi/src/ops/op_gates.dart' show OpGatesHost;
 import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
@@ -1096,7 +1097,8 @@ class AppModel
         LookupMatchSearchHost,
         StudyGoalHost,
         TrackingSeriesCardHost,
-        AiringCalendarHost {
+        AiringCalendarHost,
+        OpGatesHost {
   /// Platform-specific service implementations, injected at construction.
   final PlatformServices platformServices;
 
