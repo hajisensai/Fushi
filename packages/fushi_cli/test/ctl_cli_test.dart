@@ -279,7 +279,7 @@ void main() {
 
   test('域命令：命中组的错误提示 → 终端先显示提示、下一行仍带原始消息，退出码按短码', () async {
     await startApp();
-    expect(await run(<String>['hinted', 'rm', 'zzz']), kCliExitFailed);
+    expect(await run(<String>['hinted', 'rm', 'zzz']), kExitFailure);
     expect(err.toString(), contains('换成终端提示'));
     expect(err.toString(), contains('没有这本书'));
     expect(
