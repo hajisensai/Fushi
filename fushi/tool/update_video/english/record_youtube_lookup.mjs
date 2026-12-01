@@ -235,12 +235,18 @@ async function main() {
     await page.send('Emulation.setDeviceMetricsOverride', { width: CFG.width, height: CFG.height, deviceScaleFactor: 1, mobile: false });
     if (CFG.dark) await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     // 未登录的偏好 cookie：f6=400 深色主题；wide=1 影院模式（视频占满宽度）。
-    for (const [name, value] of [['PREF', CFG.dark ? 'f6=400&hl=zh-CN' : 'hl=zh-CN'], ['wide', '1']]) {
+    // gl=US：地区按 cookie 固定，不随代理出口变（出口在别的地区时 logo 会带地区代码、推荐栏换成当地内容）。
+    // hl=en：YouTube 按界面语言定音轨的「默认字幕轨」，扩展的 Fushi 字幕先取默认轨；界面是中文、视频又有
+    // 人工中文字幕时，覆盖层出的是中文译文，没有英文词可查。
+    for (const [name, value] of [['PREF', (CFG.dark ? 'f6=400&' : '') + 'hl=en&gl=US'], ['wide', '1']]) {
       await page.send('Network.setCookie', { name, value, domain: '.youtube.com', path: '/', secure: true });
     }
     await page.send('Page.navigate', { url: `https://www.youtube.com/watch?v=${CFG.video}&t=${Math.floor(CFG.start) - 1}s` });
     await waitFor(() => page.eval(`!!(document.querySelector('#movie_player') && document.querySelector('video') && document.querySelector('#movie_player').getPlayerState)`), 45000, 'youtube player');
     log('player present');
+    // 画面只留播放器、标题和频道：推荐栏 / 评论 / 商品架是 YouTube 按账号与地区推送的第三方内容，
+    // 录进成片不可控（曾录进时政缩略图）；logo 上的地区代码同理。
+    await page.eval(`(() => { const s = document.createElement('style'); s.textContent = '#secondary, #related, ytd-watch-next-secondary-results-renderer, #comments, ytd-merch-shelf-renderer, ytd-topbar-logo-renderer #country-code, #country-code { display: none !important; }'; document.documentElement.appendChild(s); return true; })()`);
     await preparePlayer(page);
     if (args.probe) {
       const stat = `(() => { const p = document.querySelector('#movie_player'); const v = document.querySelector('video'); return JSON.stringify({ s: p.getPlayerState(), t: +v.currentTime.toFixed(2), rs: v.readyState, paused: v.paused, ad: p.classList.contains('ad-showing'), src: !!v.src }); })()`;
@@ -452,7 +458,16 @@ async function record(page, cdp, framesDir) {
   await sleep(500);
 
   // 4. 指针滑到目标词，按下 Shift 查词。
-  const wr = await waitFor(() => page.eval(wordRectJs(CFG.word)), 5000, 'word rect');
+  let wr;
+  try {
+    wr = await waitFor(() => page.eval(wordRectJs(CFG.word)), 12000, 'word rect');
+  } catch (e) {
+    // 找不到目标词：把此刻覆盖层的字幕和整页截图留下来，便于判断是没加载出字幕还是时间点不对。
+    log('overlay text at failure:', JSON.stringify(await page.eval(`(() => { const o = document.querySelector('#fushi-subtitle-overlay'); return o ? (o.innerText || '(empty)') : '(no overlay)'; })()`)));
+    const shot = await page.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(path.join(CFG.work, 'word-fail.png'), Buffer.from(shot.data, 'base64'));
+    throw e;
+  }
   log('subtitle:', JSON.stringify(wr.text), 'word box', Math.round(wr.x), Math.round(wr.y), Math.round(wr.w), Math.round(wr.h));
   const target = { x: Math.round(wr.x + wr.w * 0.45), y: Math.round(wr.y + wr.h * 0.55) };
   const steps = 36;
