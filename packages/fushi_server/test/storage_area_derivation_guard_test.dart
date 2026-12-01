@@ -47,7 +47,7 @@ void main() {
           '从根的路径后面又手拼了一段。先登记成区域（两个宿主都有的放引擎的 '
           'EngineStorageArea / HostSubsystemArea，服务端独有的放 server_paths.dart 的 '
           'ServerStorageArea），再经 ServerPaths.area / hostArea 取。'
-          '_knownRootDerivations 按（文件，段文本，处数）记，只许减，不是可以往里加的'
+          '_knownRootDerivations 按（文件，所在声明 + 段形态，处数）记，只许减，不是可以往里加的'
           '基线：\n'
           '${describeRootDerivations(sources, diff.added)}',
     );
@@ -68,8 +68,9 @@ void main() {
   });
 }
 
-/// 服务端存量的「根 + 段」派生点，按（文件，段文本，处数）记（只许减：同一个文件里再写
-/// 一处段文本相同的也算新增）。
+/// 服务端存量的「根 + 段」派生点，按（文件，键，处数）记；键是 [derivationSiteKey]（所在
+/// 声明 + 段形态），不是段原文，改写法不过期（只许减：同一个声明里再写一处同形态的也算
+/// 新增）。
 ///
 /// - `server_paths.dart`：根自己的布局——`data_dir` 下的 `documents` / `support` / `tmp`
 ///   三个根就是在这里定义的，不是根下面的区域。
@@ -81,17 +82,16 @@ void main() {
 ///   目录走，不在任何根下），名字像根而已。
 const DerivationCounts _knownRootDerivations = <String, Map<String, int>>{
   'lib/src/server_paths.dart': <String, int>{
-    'documents': 1,
-    'support': 1,
-    'tmp': 1,
+    'ServerPaths.documents（固定名）': 1,
+    'ServerPaths.support（固定名）': 1,
+    'ServerPaths.temp（固定名）': 1,
   },
   'lib/src/backup/server_backup.dart': <String, int>{
-    r"'backup-${DateTime.now().microsecondsSinceEpoch}.db'": 1,
-    'p.basename(e.path)': 1,
-    'name': 2,
+    'createServerBackup（拼名）': 1,
+    'restoreServerBackup（表达式）': 3,
   },
   'lib/src/commands/ocr_commands.dart': <String, int>{
-    'ocrPageCacheFileName(name)': 1,
-    'ocrPageCacheFileName(page.relativeUrl)': 1,
+    'OcrCommands._screenPageMode（表达式）': 1,
+    'OcrCommands._ocrManga（表达式）': 1,
   },
 };
