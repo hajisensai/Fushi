@@ -26,6 +26,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsFieldDef, SrsNoteTypeView;
 import 'package:fushi_engine/srs/srs_miner.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi/src/anki/anki_backup_word_reader.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_dialogs.dart';

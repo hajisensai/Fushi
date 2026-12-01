@@ -4783,7 +4783,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 复习日表（统计日 → 复习数）：只在有复习目标且走内置 SRS 时读（与复习首页共用
   /// 一份统计）；null = 复习数不可得（复习目标不出现）。
   Map<String, int>? _studyGoalReviews(WidgetGoalsInput input) {
-    final AppModel appModel = ref.read(appProvider);
     final bool wantsReviews =
         input.goals.any((StudyGoal g) => g.metric == StudyGoalId.reviews) &&
         ref.watch(miningDestinationProvider).reviewsInFushi;

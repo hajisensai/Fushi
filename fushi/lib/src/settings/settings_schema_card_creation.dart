@@ -13,8 +13,6 @@ import 'package:fushi/src/settings/settings_schema_models.dart'
     show buildMiningTtsFallbackSection;
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show buildMineToServerItems;
-import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/srs/srs_providers.dart'
     show miningDestinationProvider;
 import 'package:fushi/i18n/strings.g.dart';
