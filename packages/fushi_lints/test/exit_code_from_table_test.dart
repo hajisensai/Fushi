@@ -154,6 +154,37 @@ Future<T> serial<T>(Future<void> tail, Future<T> Function() body) =>
     tail.then((_) => body());
 ''');
       },
+      'sdkEmptyContainers_clean': (ExitCodeFromTableTest t) async {
+        // SDK 的空容器：元素以后只能经 T 类型的入口（complete / add）写进来，不是转换。
+        // 给了回调的 fromIterable 由回调交出 V，同样不算。
+        await t.assertNoDiagnostics('''
+import 'dart:async';
+
+import 'package:fushi_cli/cli_output.dart';
+
+Completer<T> pending<T>() => Completer<T>();
+Completer<T> pendingSync<T>() => Completer<T>.sync();
+List<T> none<T>() => List<T>.empty(growable: true);
+Completer<ExitCode> exitLater() => Completer<ExitCode>();
+Map<int, ExitCode> fed(List<int> xs) =>
+    Map<int, ExitCode>.fromIterable(xs, value: (Object? _) => kExitOk);
+''');
+      },
+      'sdkIdentityDefaults_reported': (ExitCodeFromTableTest t) async {
+        // 省掉回调时 SDK 按恒等未检查地转；List.unmodifiable 收不带元素类型的 Iterable。
+        const String src = '''
+import 'package:fushi_cli/cli_output.dart';
+
+Map<int, ExitCode> a(List<int> xs) => Map<int, ExitCode>.fromIterable(xs);
+List<ExitCode> b(List<int> xs) => List<ExitCode>.unmodifiable(xs);
+Map<int, T> c<T>(List<int> xs) => Map<int, T>.fromIterable(xs);
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'ExitCode', occurrence: 1),
+          t.lintAt(src, 'ExitCode', occurrence: 3),
+          t.lintAt(src, 'T>.fromIterable', length: 1),
+        ]);
+      },
       'processExit_bareInt_reported': (ExitCodeFromTableTest t) async {
         const String src = '''
 import 'dart:io';

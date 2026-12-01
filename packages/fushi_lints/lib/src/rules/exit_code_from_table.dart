@@ -25,7 +25,10 @@ import '../ratchet.dart';
 ///   `T id<T>(Object? x) => x as T` 的 `id<ExitCode>(70)` 与按返回类型推断出的 `id(70)`）。
 ///   当值出现指：直接是值形参的类型（`T x`、`FutureOr<T>`、`Iterable<T>`），或回调的返回位置
 ///   （`map<T>(T Function(E))`）；只在回调的参数位置不算。构造按**这一个构造**的形参判
-///   （`List.from(Iterable elements)` 不收 `E`，`List.filled(n, E fill)` 收）。
+///   （`List.from(Iterable elements)` 不收 `E`，`List.filled(n, E fill)` 收）。SDK 的被调方体不可见，
+///   不按签名猜，只认把值未检查地转成类型形参的那一族（`cast` / `castFrom` / `whereType` / `from` /
+///   `unmodifiable` / `fromIterable` / `generate`，后两者省掉回调时才算）：`Completer<ExitCode>()`、
+///   `StreamController<T>()` 这类空容器的元素以后只能经 `T` 类型的入口写入，不算。
 ///   `Future.value(kExitOk)`、`then((_) => kExitOk)`、`fold<ExitCode>(kExitOk, …)` 都是拿进
 ///   `ExitCode` 值，不算；
 /// - [ExitCodeFromTable.typeParameterTest]：作用域内「未检查地转成类型形参」——这是上一条里
@@ -217,6 +220,7 @@ class _Collector extends CodeVisitor {
       node.typeArgumentTypes,
       node.typeArguments,
       node.methodName,
+      node.argumentList,
     );
     _processExitCall(node);
     super.visitMethodInvocation(node);
@@ -230,6 +234,7 @@ class _Collector extends CodeVisitor {
       node.typeArgumentTypes,
       node.typeArguments,
       node.function,
+      node.argumentList,
     );
     super.visitFunctionExpressionInvocation(node);
   }
@@ -250,6 +255,7 @@ class _Collector extends CodeVisitor {
       node.typeArgumentTypes,
       node.typeArguments,
       node,
+      null,
     );
     super.visitFunctionReference(node);
   }
@@ -262,6 +268,7 @@ class _Collector extends CodeVisitor {
       node.staticType,
       type.typeArguments,
       type,
+      node.argumentList,
     );
     super.visitInstanceCreationExpression(node);
   }
@@ -276,6 +283,7 @@ class _Collector extends CodeVisitor {
       tearOff is FunctionType ? tearOff.returnType : type.type,
       type.typeArguments,
       type,
+      null,
     );
     super.visitConstructorReference(node);
   }
@@ -291,6 +299,7 @@ class _Collector extends CodeVisitor {
       node.staticType,
       node.typeArguments,
       node.constructorName,
+      node.argumentList,
     );
     super.visitDotShorthandConstructorInvocation(node);
   }
@@ -304,38 +313,43 @@ class _Collector extends CodeVisitor {
       node.typeArgumentTypes,
       node.typeArguments,
       node.memberName,
+      node.argumentList,
     );
     super.visitDotShorthandInvocation(node);
   }
 
   /// 泛型函数 / 方法的一次调用或 tear-off：按被调方**声明**的签名判（[element] 解析不到时用
-  /// [functionType]，即函数值的泛型类型）。
+  /// [functionType]，即函数值的泛型类型）。[args] 是调用点的实参（tear-off 为 null）。
   void _invocation(
     Element? element,
     DartType? functionType,
     List<DartType>? actuals,
     TypeArgumentList? explicit,
     AstNode inferredAt,
+    ArgumentList? args,
   ) {
-    final List<TypeParameterElement> formals;
-    final List<DartType> params;
     if (element is ExecutableElement) {
       final ExecutableElement declared = element.baseElement;
-      formals = declared.typeParameters;
-      params = <DartType>[
-        for (final FormalParameterElement p in declared.formalParameters)
-          p.type,
-      ];
+      _judge(
+        declared,
+        declared.typeParameters,
+        declared.formalParameters,
+        actuals,
+        explicit,
+        inferredAt,
+        args,
+      );
     } else if (functionType is FunctionType) {
-      formals = functionType.typeParameters;
-      params = <DartType>[
-        for (final FormalParameterElement p in functionType.formalParameters)
-          p.type,
-      ];
-    } else {
-      return;
+      _judge(
+        null,
+        functionType.typeParameters,
+        functionType.formalParameters,
+        actuals,
+        explicit,
+        inferredAt,
+        args,
+      );
     }
-    _judge(formals, params, actuals, explicit, inferredAt);
   }
 
   /// 泛型类的一次构造 / 构造 tear-off：类型形参是类的，「值形参」只看**这一个构造**的形参——
@@ -345,18 +359,18 @@ class _Collector extends CodeVisitor {
     DartType? created,
     TypeArgumentList? explicit,
     AstNode inferredAt,
+    ArgumentList? args,
   ) {
     if (constructor == null || created is! InterfaceType) return;
     final ConstructorElement declared = constructor.baseElement;
     _judge(
+      declared,
       declared.enclosingElement.typeParameters,
-      <DartType>[
-        for (final FormalParameterElement p in declared.formalParameters)
-          p.type,
-      ],
+      declared.formalParameters,
       created.typeArguments,
       explicit,
       inferredAt,
+      args,
     );
   }
 
@@ -366,14 +380,33 @@ class _Collector extends CodeVisitor {
   /// - 含作用域内的类型形参（`<Object?>[y].cast<T>()`、`List<T>.from(ys)`、`whereType<T>()`）→
   ///   [ExitCodeFromTable.typeParameterTest]：与 `x as T` 同一判据，在声明处管，不论谁来把 T
   ///   定成 `ExitCode`（外层再拿一个 `T seed` 当幌子也躲不过）。
+  ///
+  /// [callee] 声明在 SDK（`dart:` 库）时不按签名猜，按 [_sdkUncheckedConverters] 认：SDK 的体不在
+  /// 扫描范围，「值形参里不出现 T」对它说明不了什么——`Completer<T>()`、`StreamController<T>()`、
+  /// `Queue<T>()`、`List<T>.empty()` 造的是空容器，之后的元素只能经 `T` 类型的入口（`complete`、
+  /// `add`）写进来，没有转换；反过来 `Iterable<E>.generate(n)`、`Map<K, V>.fromIterable(xs)` 签名
+  /// 里有返回 `E` / `V` 的回调，省掉它时 SDK 按恒等未检查地转。所以对 SDK 只认点名的那一族，且
+  /// 「当值喂到」只算必填形参与调用点 [args] 真给了的可选形参（tear-off 的 [args] 为 null，只算
+  /// 必填）。作用域内的被调方照旧按签名判：它们体内的转换另由 `as T` / `is T` 在声明处管。
   void _judge(
+    Element? callee,
     List<TypeParameterElement> formals,
-    List<DartType> params,
+    List<FormalParameterElement> params,
     List<DartType>? actuals,
     TypeArgumentList? explicit,
     AstNode inferredAt,
+    ArgumentList? args,
   ) {
     if (actuals == null || actuals.length != formals.length) return;
+    final bool sdk = callee?.library?.uri.isScheme('dart') ?? false;
+    if (sdk && !_sdkUncheckedConverters.contains(callee!.name)) return;
+    final Set<Element> supplied = <Element>{
+      for (final Argument arg in args?.arguments ?? const <Argument>[])
+        ?arg.correspondingParameter?.baseElement,
+    };
+    bool feeds(FormalParameterElement p, TypeParameterElement formal) =>
+        (!sdk || !p.isOptional || supplied.contains(p.baseElement)) &&
+        _asValue(p.type, formal);
     for (int i = 0; i < formals.length; i++) {
       final DartType actual = actuals[i];
       final bool forged = ExitCodeFromTableRule.containsExitCode(actual);
@@ -381,7 +414,9 @@ class _Collector extends CodeVisitor {
         continue;
       }
       final TypeParameterElement formal = formals[i];
-      if (params.any((DartType t) => _asValue(t, formal))) continue;
+      if (params.any((FormalParameterElement p) => feeds(p, formal))) {
+        continue;
+      }
       final List<TypeAnnotation>? written = explicit?.arguments;
       final bool isWritten = written != null && i < written.length;
       final String where = isWritten ? '' : ' (inferred here)';
@@ -405,6 +440,21 @@ class _Collector extends CodeVisitor {
       );
     }
   }
+
+  /// SDK 里把值**未检查地**转成类型形参的成员名（`dart:core` / `dart:async` / `dart:collection` 的
+  /// 声明）：`cast` / `castFrom`（`Iterable` / `List` / `Set` / `Map` / `Queue` / `Stream` /
+  /// `StreamTransformer` / `Converter`）、`whereType`、`from` 与 `unmodifiable`（收不带元素类型的
+  /// `Iterable` / `Map`）、`fromIterable` / `generate`（省掉 key / value / generator 时按恒等转）。
+  /// 别的 SDK 泛型交出来的值都来自 `T` 类型的入口。
+  static const Set<String> _sdkUncheckedConverters = <String>{
+    'cast',
+    'castFrom',
+    'whereType',
+    'from',
+    'unmodifiable',
+    'fromIterable',
+    'generate',
+  };
 
   static bool _sameFormal(TypeParameterElement a, TypeParameterElement b) =>
       a.baseElement == b.baseElement;
