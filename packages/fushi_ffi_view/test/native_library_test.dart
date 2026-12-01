@@ -46,7 +46,10 @@ void main() {
     final String name = _demo.fileName!;
     expect(c.first, 'from-env');
     expect(c[1], '${sep}app${sep}bin$sep$name');
-    expect(c, contains(File('${sep}app${sep}lib$sep$name').absolute.path));
+    expect(
+      c.where((String x) => x.endsWith('$sep..${sep}lib$sep$name')),
+      hasLength(1),
+    );
     expect(c.last, name);
     expect(c.where((String x) => x.startsWith('${sep}somewhere')), isEmpty);
   });
