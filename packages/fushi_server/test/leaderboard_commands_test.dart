@@ -211,17 +211,24 @@ void main() {
     out.clear();
     err.clear();
     final LeaderboardModule module = LeaderboardModule(
-      io: CommandIo(out: out, err: err),
       env: env,
       readSecret: stdinSecret ?? (String _) async => null,
       httpClientFactory: () async => http.Client(),
     );
     final ArgParser parser = ArgParser();
     module.register(parser);
+    final ArgResults command = parser.parse(<String>[
+      'leaderboard',
+      ...args,
+    ]).command!;
     return module.run(
       'leaderboard',
-      parser.parse(<String>['leaderboard', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+      command,
+      CliContext(
+        configFile: configFile,
+        verbose: false,
+        io: CommandIo.forCommand(command, out: out, err: err),
+      ),
     );
   }
 

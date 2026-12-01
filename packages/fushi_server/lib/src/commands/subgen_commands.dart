@@ -97,7 +97,6 @@ class SubgenOptions {
     this.outDir,
     this.mossCli,
     this.mossModel,
-    this.json = false,
   }) : _suffix = suffix;
 
   final List<String> inputs;
@@ -120,7 +119,6 @@ class SubgenOptions {
   final String? outDir;
   final String? mossCli;
   final String? mossModel;
-  final bool json;
 }
 
 /// 给 `subgen` 登记参数表。
@@ -281,7 +279,6 @@ SubgenOptions parseSubgenOptions(ArgResults command) {
     outDir: command['out-dir'] as String?,
     mossCli: command['moss-cli'] as String?,
     mossModel: command['moss-model'] as String?,
-    json: wantsJson(command),
   );
 }
 
@@ -420,15 +417,9 @@ Future<VideoSubtitleRecognizerChoice> _resolveRecognizer(
 
 /// `subgen` 模块。
 class SubgenModule extends CliModule {
-  const SubgenModule({
-    this.deps = const SubgenDeps(),
-    this.io = const CommandIo(),
-  });
+  const SubgenModule({this.deps = const SubgenDeps()});
 
   final SubgenDeps deps;
-
-  /// 输出端（测试注入缓冲区）。
-  final CommandIo io;
 
   @override
   List<String> get commands => const <String>['subgen'];
@@ -442,6 +433,7 @@ class SubgenModule extends CliModule {
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     final SubgenOptions options;
     try {
       options = parseSubgenOptions(command);
@@ -791,7 +783,7 @@ Future<int> runSubgen(
     }
   }
 
-  if (options.json) {
+  if (io.json) {
     io.writeJson(<String, Object?>{
       'recognizer': choice.recognizer.id,
       if (choice.mossBackend != null) 'mossBackend': choice.mossBackend!.name,

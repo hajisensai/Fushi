@@ -62,6 +62,8 @@ class ServerRuntime {
 /// 配置解析失败 → 65；数据目录被另一个 fushi_server 进程占着（serve 或别的离线命令）
 /// → 75；缺 admin_token 时补一个写回配置。
 ///
+/// 前置失败经 [io] 的统一出口（`--json` 时 stdout 也有 `{"ok":false,…}`）。
+///
 /// [serve] 标明调用方是 `serve`（锁文件里记成 serve，被拒的离线命令据此提示改用
 /// `ctl`）；[command] 是写进锁文件的命令摘要。
 ///
@@ -72,31 +74,32 @@ Future<int> withServerRuntime(
   File configFile,
   bool verbose,
   Future<int> Function(ServerRuntime rt) body, {
+  required CommandIo io,
   bool serve = false,
   String? command,
   Future<ServerUpdateRecovery> Function(EngineLogSink log) recoverSelfUpdate =
       _recoverRunningBundle,
 }) async {
   if (!await configFile.exists()) {
-    stderr.writeln(
+    return io.fail(
+      kExitNoInput,
       tr(
         '找不到配置文件 ${configFile.path}；先跑 fushi_server init',
         'Config file not found: ${configFile.path}; run fushi_server init first',
       ),
     );
-    return kExitNoInput;
   }
   ServerConfig config;
   try {
     config = await ServerConfig.load(configFile);
   } on FormatException catch (e) {
-    stderr.writeln(
+    return io.fail(
+      kExitDataError,
       tr(
         '配置文件解析失败: ${e.message}',
         'Failed to parse the config file: ${e.message}',
       ),
     );
-    return kExitDataError;
   }
   // 先拿数据目录锁再碰任何东西（配置回写、迁移、偏好补写都是写）：两个进程同开
   // 一份库没有任何协调，迁移撞上 serve 的写事务就是损坏 / SQLITE_BUSY。
@@ -108,7 +111,8 @@ Future<int> withServerRuntime(
       command: command,
     );
   } on ServerDataLockedException catch (e) {
-    stderr.writeln(
+    return io.fail(
+      kExitConflict,
       serve
           ? tr(
               'serve 拒绝启动：${e.describe()}',
@@ -116,7 +120,6 @@ Future<int> withServerRuntime(
             )
           : e.describe(),
     );
-    return kExitConflict;
   }
   ServerLog? log;
   try {

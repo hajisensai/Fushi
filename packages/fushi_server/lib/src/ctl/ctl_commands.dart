@@ -314,14 +314,14 @@ $kCtlHostUsage
 );
 
 /// 读配置、建客户端、执行一条 `ctl` 动作。退出码见 [runCtlAction]。
+///
+/// [io] 是这次调用的输出端（`cli.dart` 分发处按命令链建的那一个）。
 Future<int> runCtl(
   File configFile,
   ArgResults command, {
-  StringSink? out,
-  StringSink? err,
+  required CommandIo io,
   Map<String, String>? environment,
 }) async {
-  final CommandIo io = CommandIo(out: out, err: err, json: wantsJson(command));
   final String? url = command['url'] as String?;
   final Map<String, String> env = environment ?? Platform.environment;
   // 显式 --url 是 admin 模式，压过环境变量里的 FUSHI_HOST_URL。
@@ -432,7 +432,8 @@ Future<int> runCtlAction(
   bool Function()? keepFollowing,
   CtlTorrentFetcher? fetchTorrent,
 }) async {
-  final CommandIo io = CommandIo(out: out, err: err, json: wantsJson(command));
+  // ctl 动作自己的入口（测试与 [runCtl] 都从这里进）：输出端照样从命令本身定 json 位。
+  final CommandIo io = CommandIo.forCommand(command, out: out, err: err);
   final List<String> rest = command.rest;
   if (rest.isEmpty) return io.fail(kExitUsage, kCtlUsage);
   // 多请求的动作单独走，不进「一个动作 = 一个请求」的表。

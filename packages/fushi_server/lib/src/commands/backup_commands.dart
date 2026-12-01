@@ -17,9 +17,7 @@ import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 
 class BackupModule extends CliModule {
-  const BackupModule({CommandIo io = const CommandIo()}) : _io = io;
-
-  final CommandIo _io;
+  const BackupModule();
 
   @override
   List<String> get commands => const <String>['backup'];
@@ -84,7 +82,7 @@ backup restore <file> --yes [--no-config] [--json]
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final CommandIo io = _io.withJson(commandChainWantsJson(command));
+    final CommandIo io = ctx.io;
     final List<String> rest = command.rest;
     final String verb = rest.isEmpty ? '' : rest.first;
     switch (verb) {

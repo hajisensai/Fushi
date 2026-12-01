@@ -37,13 +37,7 @@ int trackingSyncExitCode(MediaTrackingSyncResult r) {
 }
 
 class TrackingModule extends CliModule {
-  const TrackingModule({
-    CommandIo io = const CommandIo(),
-    this.env,
-    this.apiFactory,
-  }) : _io = io;
-
-  final CommandIo _io;
+  const TrackingModule({this.env, this.apiFactory});
 
   /// 测试注入点：环境变量 / Bangumi 客户端。
   final Map<String, String>? env;
@@ -78,7 +72,7 @@ tracking sync [--force] [--json] | tracking status [--json]
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final CommandIo io = _io.withJson(commandChainWantsJson(command));
+    final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     if (sub == null || (sub.name != 'sync' && sub.name != 'status')) {
       return io.fail(

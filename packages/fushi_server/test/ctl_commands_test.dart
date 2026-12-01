@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
@@ -1309,13 +1310,13 @@ void main() {
 
     test('runCtl 从环境变量取 host 地址与密码（不需要配置文件）', () async {
       admin.nextBody = <String, Object?>{'jobs': <Object?>[]};
+      final ArgResults command = buildCtlParser().parse(<String>['downloads']);
       final int code = await runCtl(
         File(
           '${Directory.systemTemp.path}/no-such-dir-${DateTime.now().microsecondsSinceEpoch}/fushi_server.yaml',
         ),
-        buildCtlParser().parse(<String>['downloads']),
-        out: out,
-        err: err,
+        command,
+        io: CommandIo.forCommand(command, out: out, err: err),
         environment: <String, String>{
           'FUSHI_HOST_URL': admin.uri.toString(),
           'FUSHI_HOST_PASSWORD': 'env-pw',
@@ -1330,15 +1331,15 @@ void main() {
     });
 
     test('缺密码 = 64', () async {
+      final ArgResults command = buildCtlParser().parse(<String>[
+        'downloads',
+        '--interconnect',
+        admin.uri.toString(),
+      ]);
       final int code = await runCtl(
         File('${Directory.systemTemp.path}/nope/fushi_server.yaml'),
-        buildCtlParser().parse(<String>[
-          'downloads',
-          '--interconnect',
-          admin.uri.toString(),
-        ]),
-        out: out,
-        err: err,
+        command,
+        io: CommandIo.forCommand(command, out: out, err: err),
         environment: const <String, String>{},
       );
       expect(code, 64);

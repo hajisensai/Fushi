@@ -12,10 +12,15 @@
 ///    （本包不能反向依赖服务端）。
 /// 2. 源码层（补判据）：扫 `packages/` 下**每一个带 `bin/` 的包**（即每个 CLI 包）的
 ///    `lib/` 与 `bin/`：除 cli_output.dart 外不许另立退出码常量 / 输出通道类 / `--json`
-///    登记或读取函数，不许内联 `addFlag('json'` / `['json']`，不许用 sysexits 数字字面量
-///    当退出码，不许把原始编码器的结果直接写到输出流；命令层文件（import 了
+///    登记或读取函数，不许内联 `addFlag('json'` / `['json']`，退出码不许写 0 / 1 以外的
+///    数字字面量（含 `? 0 : 1` 这类三元，0 / 1 也写常量），失败不许写成「`…err.writeln(…)`
+///    再 `return kExit…`」（要 `return io.fail(…)` / `io.usage(…)`，`--json` 时 stdout 才有
+///    `{"ok":false,…}`），不许把原始编码器的结果直接写到输出流；命令层文件（import 了
 ///    `package:args` 的）里的 `jsonEncode` / `JsonEncoder` 只允许 [_kEncoderLedger] 登记的
 ///    落盘 / 线上格式用途，计数必须与现状相等（新增一处或删掉一处都要改账本）。
+/// 3. 输出端构造点（[_kIoLedger]）：`CommandIo(` / `CommandIo.forCommand(` 只出现在 CLI 的
+///    分发处，计数与账本相等。命令模块拿分发处传进来的那一个（BUG-5646：json 位要每个模块
+///    自己接，漏一个就有一个模块 `--json` 失败时 stdout 是空的）。
 ///
 /// 边界：源码层是文本扫描，看不到「先把 jsonEncode 的结果存进变量再写到 stdout」这种
 /// 间接写法——命令层文件里任何新的 jsonEncode 都会先撞上账本计数，所以绕不过去；
@@ -39,7 +44,15 @@ final Map<String, RegExp> _kSourceRules = <String, RegExp>{
   '另立 --json 读取函数': RegExp(r'\bbool\s+\w*[Jj]son\w*\s*\(\s*ArgResults\b'),
   '另立输出通道类': RegExp(r'\bclass\s+\w*Io\b'),
   '另立退出码常量': RegExp(r'\bconst\s+int\s+\w*[Ee]xit\w*\s*=\s*\d'),
-  '退出码数字字面量': RegExp(r'\breturn\s+(64|65|66|69|75|77|78)\s*;|\bfail\(\s*\d'),
+  '退出码数字字面量': RegExp(
+    r'\breturn\s+(?:[2-9]|\d{2,})\s*;'
+    r'|\breturn\s+[^;?]*\?\s*\d+\s*:\s*\d+\s*;'
+    r'|\b(?:fail|usage)\(\s*\d',
+  ),
+  '失败绕过 CommandIo.fail': RegExp(
+    r'\b\w*[eE]rr\w*\s*\.\s*write(?:ln)?\([^;]*?\);\s*(?:\}\s*)?'
+    r'return\s+kExit(?!Ok\b)\w+\s*;',
+  ),
   '原始编码器直接写输出流': RegExp(
     r'\b(?:stdout|stderr|out|err|o|e|sink|io\.out|io\.err)\s*\.\s*write(?:ln)?\(\s*'
     r'(?:jsonEncode\b|(?:const\s+)?JsonEncoder\b)',
@@ -66,6 +79,19 @@ const Map<String, int> _kEncoderLedger = <String, int>{
 };
 
 final RegExp _kEncoder = RegExp(r'\bjsonEncode\(|\bJsonEncoder\b');
+
+/// CLI 的 lib/ 与 bin/ 里建输出端的地方（相对 `packages/`，值是 `CommandIo(` 与
+/// `CommandIo.forCommand(` 的出现次数）。全是分发处：命令模块与 ctl 动作都拿传进来的。
+const Map<String, int> _kIoLedger = <String, int>{
+  // fushi_cli 入口：参数解析失败（认不出 --json）一处 + 解析后按命令链建一处。
+  'fushi_cli/lib/src/ctl_cli.dart': 2,
+  // fushi_server 入口：解析失败、没给命令各一处（认不出 --json）+ 按命令链建一处。
+  'fushi_server/lib/src/cli.dart': 3,
+  // `ctl` 动作自己的入口 runCtlAction（测试与 runCtl 都从这里进），同样按命令建。
+  'fushi_server/lib/src/ctl/ctl_commands.dart': 1,
+};
+
+final RegExp _kIoConstruction = RegExp(r'\bCommandIo(?:\.forCommand)?\(');
 
 /// 一段源码命中了哪些源码层判据。
 List<String> _sourceViolations(String source) => <String>[
@@ -125,6 +151,7 @@ void main() {
 
     final List<String> violations = <String>[];
     final Map<String, int> encoders = <String, int>{};
+    final Map<String, int> ioSites = <String, int>{};
     int scanned = 0;
     for (final Directory pkg in cliPackages) {
       for (final String sub in <String>['lib', 'bin']) {
@@ -145,6 +172,8 @@ void main() {
             final int n = _kEncoder.allMatches(source).length;
             if (n > 0) encoders[rel] = n;
           }
+          final int io = _kIoConstruction.allMatches(source).length;
+          if (io > 0) ioSites[rel] = io;
         }
       }
     }
@@ -156,6 +185,13 @@ void main() {
       reason:
           '命令层的原始 JSON 编码与账本不符：命令输出改走 CommandIo.writeJson / '
           'formatJson / jsonLine；确属落盘 / 线上格式的新用途才进账本',
+    );
+    expect(
+      ioSites,
+      equals(_kIoLedger),
+      reason:
+          '输出端构造点与账本不符：命令模块用分发处传进来的 io（CliContext.io / '
+          'CtlFollowContext.io），不自己建 CommandIo',
     );
 
     // 唯一的一份确实在 home 里（防止判据因改名整体失效而空过）。
@@ -177,7 +213,7 @@ void main() {
 
     out.clear();
     err.clear();
-    final CommandIo json = human.withJson(true);
+    final CommandIo json = CommandIo(out: out, err: err, json: true);
     expect(
       json.fail(kExitUnavailable, 'down', extra: <String, Object?>{'k': 1}),
       kExitUnavailable,
@@ -187,6 +223,18 @@ void main() {
       '$out',
       '${formatJson(<String, Object?>{'ok': false, 'exitCode': kExitUnavailable, 'error': 'down', 'k': 1})}\n',
     );
+  });
+
+  test('CommandIo.forCommand：json 位取自整条命令链', () {
+    final ArgParser parser = ArgParser();
+    addJsonFlag(parser.addCommand('leaf'));
+    parser.addCommand('plain');
+    expect(
+      CommandIo.forCommand(parser.parse(<String>['leaf', '--json'])).json,
+      isTrue,
+    );
+    expect(CommandIo.forCommand(parser.parse(<String>['leaf'])).json, isFalse);
+    expect(CommandIo.forCommand(parser.parse(<String>['plain'])).json, isFalse);
   });
 
   test('wantsJson / commandChainWantsJson 只认登记过的 --json', () {
@@ -221,7 +269,22 @@ void main() {
       'const int kExitSelfUpdated = 10;': '另立退出码常量',
       'return 64;': '退出码数字字面量',
       '  return 75 ;': '退出码数字字面量',
+      'return 70;': '退出码数字字面量',
+      'if (state is! Map) return 76;': '退出码数字字面量',
+      'return 2;': '退出码数字字面量',
+      'return failed ? 1 : 0;': '退出码数字字面量',
+      'return revoked ? 0 : 1;': '退出码数字字面量',
       'return io.fail(66, msg);': '退出码数字字面量',
+      'return io.usage(64, msg);': '退出码数字字面量',
+      "c.err.writeln('app 没返回会话 id');\n    return kExitProtocol;":
+          '失败绕过 CommandIo.fail',
+      "_io.err.writeln(\n  tr('找不到: \$p', 'Not found: \$p'),\n);\nreturn kExitNoInput;":
+          '失败绕过 CommandIo.fail',
+      "for (final String p in missing) {\n  io.err.writeln(p);\n}\nreturn kExitNoInput;":
+          '失败绕过 CommandIo.fail',
+      "stderrSink.writeln('--timeout 必须是正整数秒');\n    return kExitUsage;":
+          '失败绕过 CommandIo.fail',
+      'stderr.writeln(e);\n    return kExitUnavailable;': '失败绕过 CommandIo.fail',
       'out.writeln(jsonEncode(value));': '原始编码器直接写输出流',
       'stdout.writeln(\n  const JsonEncoder.withIndent("  ").convert(v),\n);':
           '原始编码器直接写输出流',
@@ -242,6 +305,12 @@ void main() {
           'return io.fail(kExitUsage, msg);\n'
           'return kExitOk;\n'
           'return 0;\n'
+          'return 1;\n'
+          'return failed ? kExitFailure : kExitOk;\n'
+          'return a.dir ? -1 : 1;\n'
+          'io.err.writeln(progress);\nreturn kExitOk;\n'
+          "io.err.writeln('! \$provider');\n}\nreturn code;\n"
+          'err.writeln(kCtlUsage);\n  return null;\n'
           'io.out.writeln(jsonLine(event));\n'
           'request.write(jsonEncode(body));\n'
           'const int kAiAskExitNotDelivered = kExitTempFail;',

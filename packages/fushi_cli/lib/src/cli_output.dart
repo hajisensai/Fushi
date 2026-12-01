@@ -1,16 +1,23 @@
 /// 全仓命令行的输出约定——**只此一份**：`fushi_cli`（驱动桌面 app）与 `fushi_server`
-/// （服务端离线命令 / `ctl`）都从这里取，守卫 `test/cli_output_convention_guard_test.dart`
-/// （fushi_cli 与 fushi_server 各一份，扫自己的 lib/）钉住不再另立。
+/// （服务端离线命令 / `ctl`）都从这里取。守卫有两层：`fushi_cli` 的
+/// `test/cli_output_convention_guard_test.dart` 扫 `packages/` 下**每个带 `bin/` 的包**的
+/// lib/ 与 bin/（源码层：不另立、失败不绕过 [CommandIo.fail]、退出码只取本表、输出端只在
+/// 分发处建）；`fushi_server` 那份只走服务端真参数表的行为层（`--json` 都出自 [addJsonFlag]）。
 ///
 /// - 退出码（sysexits）：0 成功、1 业务失败、64 用法错误、65 数据格式不对、66 找不到输入、
 ///   69 依赖不可用（app 没在运行 / 缺原生库 / 模型 / 凭据）、75 暂时失败（数据目录被 serve
-///   或另一条离线命令占着、app 还在初始化、外部服务暂时不可用，稍后重试）、77 鉴权失败、
-///   78 配置错误（解析不出控制通道目录之类）。fushi_server 远程更新装完要求重启用的是另一个专用码
-///   [kExitSelfUpdated]（10）：服务单元据此「75 不重启、10 重启」。
+///   或另一条离线命令占着、app 还在初始化、外部服务暂时不可用，稍后重试）、76 对端回的东西
+///   不合约定（app 的回复缺字段 / 形状不对）、77 鉴权失败、78 配置错误（解析不出控制通道
+///   目录之类）。fushi_server 远程更新装完要求重启用的是另一个专用码
+///   [kExitSelfUpdated]（10）：服务单元据此「75 不重启、10 重启」。**退出码只取本表的常量**，
+///   不写数字字面量（0 / 1 也写 [kExitOk] / [kExitFailure]）。
+/// - 输出端：一次调用一个 [CommandIo]，只由 CLI 的分发处按 [CommandIo.forCommand] 从解析
+///   结果建一次（`--json` 位随之定死），再传给各命令；命令自己不建、不换 json 位。
 /// - `--json`：只由 [addJsonFlag] 挂、只由 [wantsJson] / [commandChainWantsJson] 读。
-///   机器可读结果整段打到 stdout，一律经 [CommandIo.writeJson]（[formatJson] 的缩进两格）；
-///   失败一律经 [CommandIo.fail]（stderr 给人读的原因，`--json` 时 stdout 再给一个
-///   `{"ok":false,"exitCode":…,"error":…}`）；进度与诊断走 stderr，不混进 JSON。
+///   机器可读结果整段打到 stdout，一律经 [CommandIo.writeJson] / [CommandIo.emit]
+///   （[formatJson] 的缩进两格）；失败一律 `return io.fail(…)` / `io.usage(…)`（stderr 给人读的
+///   原因，`--json` 时 stdout 再给一个 `{"ok":false,"exitCode":…,"error":…}`），不写成
+///   「`err.writeln` 再 `return` 退出码」；进度与诊断走 stderr，不混进 JSON。
 ///   流式事件（一事件一行）用 [jsonLine]。
 /// - 人读文案语言：进程级一份 [outputLanguage]，文案就地写成 `tr('中文', 'English')`。
 ///
@@ -44,6 +51,9 @@ const int kExitTempFail = 75;
 
 /// 冲突（数据目录被占着）：属于「暂时失败」，与 [kExitTempFail] 同一个码。
 const int kExitConflict = kExitTempFail;
+
+/// 对端（app / 服务端）回的东西不合约定：缺该有的字段、形状不对（EX_PROTOCOL）。
+const int kExitProtocol = 76;
 
 /// 鉴权失败（EX_NOPERM）。
 const int kExitNoPerm = 77;
@@ -101,12 +111,21 @@ String jsonLine(Object? value) => jsonEncode(value);
 
 /// 一个命令的输出端：全部 CLI 命令共用这一份。
 ///
-/// [json] 是这次调用要不要机器可读输出；命令按需用 [withJson] 换开关，[fail] 在
-/// `--json` 时额外给 stdout 一份 `{"ok":false,...}`。
+/// [json] 是这次调用要不要机器可读输出；[fail] 在 `--json` 时额外给 stdout 一份
+/// `{"ok":false,...}`。CLI 的 lib/ 与 bin/ 里只有分发处建它（[CommandIo.forCommand]，
+/// 外加「参数还没解析出来」那种认不出 `--json` 的出口），命令拿传进来的那一个，不自己建、
+/// 不换 json 位——守卫按构造点账本钉住。直接给 [json] 的构造留给测试注入。
 class CommandIo {
   const CommandIo({StringSink? out, StringSink? err, this.json = false})
     : _out = out,
       _err = err;
+
+  /// 一次调用的输出端：`--json` 位取自 [results] 的整条命令链（[commandChainWantsJson]）。
+  /// CLI 的分发处建一次，传给命令；命令层不自己建。
+  CommandIo.forCommand(ArgResults results, {StringSink? out, StringSink? err})
+    : _out = out,
+      _err = err,
+      json = commandChainWantsJson(results);
 
   final StringSink? _out;
   final StringSink? _err;
@@ -120,10 +139,6 @@ class CommandIo {
 
   /// 进度与诊断。
   StringSink get err => _err ?? stderr;
-
-  /// 换一个 json 开关的同通道副本。
-  CommandIo withJson(bool value) =>
-      CommandIo(out: _out, err: _err, json: value);
 
   /// `--json` 结果。
   void writeJson(Object? value) => out.writeln(formatJson(value));

@@ -110,16 +110,20 @@ void main() {
     Map<String, String> env = const <String, String>{},
   }) {
     final SyncModule module = SyncModule(
-      io: CommandIo(out: out, err: err),
       env: env,
       remoteFactory: (SyncTarget _) => remote,
     );
     final ArgParser parser = ArgParser();
     module.register(parser);
+    final ArgResults command = parser.parse(<String>['sync', ...args]).command!;
     return module.run(
       'sync',
-      parser.parse(<String>['sync', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+      command,
+      CliContext(
+        configFile: configFile,
+        verbose: false,
+        io: CommandIo.forCommand(command, out: out, err: err),
+      ),
     );
   }
 

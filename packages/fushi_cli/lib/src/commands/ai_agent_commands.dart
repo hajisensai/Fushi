@@ -1,7 +1,7 @@
 import 'package:args/args.dart';
 
 import '../agent_ask.dart';
-import '../cli_output.dart' show jsonLine;
+import '../cli_output.dart' show kExitFailure, kExitOk, kExitProtocol, jsonLine;
 import '../ctl_commands.dart';
 
 /// 终端版 AI 助手（spec `docs/specs/2026-10-26-ai-operations-agent-design.md` §8 P2），
@@ -60,8 +60,7 @@ CtlRequestSpec _buildAsk(CtlCommandContext c) => CtlRequestSpec.post(
 Future<int> _followAsk(CtlFollowContext c, Object? first) async {
   final String? sessionId = first is Map ? first['sessionId'] as String? : null;
   if (sessionId == null) {
-    c.err.writeln('app 没返回会话 id');
-    return 70;
+    return c.io.fail(kExitProtocol, 'app 没返回会话 id');
   }
   // app 回显了提问 id 才按它读下场；老版本 app 不回显，照旧只看 running。
   final Object? echoedAskId = first is Map ? first[kAgentAskIdKey] : null;
@@ -72,7 +71,9 @@ Future<int> _followAsk(CtlFollowContext c, Object? first) async {
   bool failed = false;
   while (true) {
     final Object? state = await c.call('GET', path);
-    if (state is! Map) return 70;
+    if (state is! Map) {
+      return c.io.fail(kExitProtocol, 'app 回的会话状态不是对象：$state');
+    }
     final List<Object?> entries =
         state['entries'] as List<Object?>? ?? const [];
     for (final Object? raw in entries) {
@@ -83,8 +84,8 @@ Future<int> _followAsk(CtlFollowContext c, Object? first) async {
       // 还在跑 / 等回答的条目等落定后再打印（确认卡片下面单独处理）。
       if (status == 'running' || status == 'pending') continue;
       printed.add(id);
-      final String? line = _entryLine(raw, c.json);
-      if (line != null) c.out.writeln(line);
+      final String? line = _entryLine(raw, c.io.json);
+      if (line != null) c.io.out.writeln(line);
       if (raw['kind'] == 'notice' || status == 'failed') failed = true;
     }
     final Object? pending = state['pending'];
@@ -99,10 +100,10 @@ Future<int> _followAsk(CtlFollowContext c, Object? first) async {
         if (pending['entryId'] is String) 'entryId': pending['entryId'],
       };
       if (pending['kind'] == 'confirm') {
-        c.out.writeln(_confirmText(card));
+        c.io.out.writeln(_confirmText(card));
         bool approve = autoYes;
         if (!autoYes) {
-          c.out.write('执行？[y/N] ');
+          c.io.out.write('执行？[y/N] ');
           final String answer =
               (await c.readLine())?.trim().toLowerCase() ?? '';
           approve = answer == 'y' || answer == 'yes';
@@ -115,16 +116,16 @@ Future<int> _followAsk(CtlFollowContext c, Object? first) async {
       } else {
         final List<Object?> options =
             card?['options'] as List<Object?>? ?? const [];
-        c.out.writeln('${card?['text'] ?? ''}');
+        c.io.out.writeln('${card?['text'] ?? ''}');
         for (int i = 0; i < options.length; i++) {
           final Object? o = options[i];
           if (o is Map) {
-            c.out.writeln(
+            c.io.out.writeln(
               '  ${i + 1}. ${o['label']}${o['detail'] == null ? '' : ' · ${o['detail']}'}',
             );
           }
         }
-        c.out.write('选哪个？（序号，回车 = 都不是）');
+        c.io.out.write('选哪个？（序号，回车 = 都不是）');
         final int? index = int.tryParse((await c.readLine())?.trim() ?? '');
         final Object? picked =
             index != null && index >= 1 && index <= options.length
@@ -154,18 +155,18 @@ Future<int> _followAsk(CtlFollowContext c, Object? first) async {
         ? null
         : _notDeliveredReason(ask);
     if (notDelivered != null) {
-      c.err.writeln(
+      return c.io.fail(
+        kAiAskExitNotDelivered,
         '这句话没有送到（没进对话）：$notDelivered。'
         '再说一遍：fushi_cli ai ask --session $sessionId …',
       );
-      return kAiAskExitNotDelivered;
     }
     // 还在准备 / 排队时 running 可以是 false：等它有了定论再看。
     if (state['running'] != true && !(ask?.pending ?? false)) {
-      c.out.writeln(
+      c.io.out.writeln(
         '（会话 $sessionId · ${state['tokens'] ?? 0} tokens；接着说：fushi_cli ai ask --session $sessionId …）',
       );
-      return failed ? 1 : 0;
+      return failed ? kExitFailure : kExitOk;
     }
     await c.delay();
   }

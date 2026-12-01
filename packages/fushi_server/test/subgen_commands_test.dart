@@ -109,7 +109,6 @@ void main() {
   tearDown(() => h.dispose());
 
   SubgenModule module({_Completer? completer}) => SubgenModule(
-    io: h.io,
     deps: SubgenDeps(
       resolveRecognizer:
           (

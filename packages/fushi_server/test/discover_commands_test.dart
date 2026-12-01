@@ -66,7 +66,6 @@ void main() {
 
   Future<int> discover(List<String> args) {
     final DiscoverModule module = DiscoverModule(
-      io: CommandIo(out: out, err: err),
       portsFactory: (ServerRuntime _) => (
         search: (VideoDiscoveryRequest r) async {
           requests.add(r);
@@ -78,10 +77,18 @@ void main() {
     );
     final ArgParser parser = ArgParser();
     module.register(parser);
+    final ArgResults command = parser.parse(<String>[
+      'discover',
+      ...args,
+    ]).command!;
     return module.run(
       'discover',
-      parser.parse(<String>['discover', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+      command,
+      CliContext(
+        configFile: configFile,
+        verbose: false,
+        io: CommandIo.forCommand(command, out: out, err: err),
+      ),
     );
   }
 

@@ -76,7 +76,7 @@ class SubsCliModule extends CliModule {
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) {
-    final CommandIo io = CommandIo(json: commandChainWantsJson(command));
+    final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     if (sub == null) return Future<int>.value(io.fail(kExitUsage, _usage));
     return ctx.withRuntime(

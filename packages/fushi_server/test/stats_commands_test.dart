@@ -130,17 +130,19 @@ void main() {
   });
 
   Future<int> stats(List<String> args, {File? config}) {
-    final StatsModule module = StatsModule(
-      io: CommandIo(out: out, err: err),
-      clock: () => _now,
-    );
+    final StatsModule module = StatsModule(clock: () => _now);
     final ArgParser parser = ArgParser();
     module.register(parser);
     final ArgResults results = parser.parse(<String>['stats', ...args]);
+    final ArgResults command = results.command!;
     return module.run(
       'stats',
-      results.command!,
-      CliContext(configFile: config ?? configFile, verbose: false),
+      command,
+      CliContext(
+        configFile: config ?? configFile,
+        verbose: false,
+        io: CommandIo.forCommand(command, out: out, err: err),
+      ),
     );
   }
 

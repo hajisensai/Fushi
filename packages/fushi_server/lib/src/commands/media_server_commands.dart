@@ -157,14 +157,7 @@ Map<String, Object?> plexMetadataToJson(PlexMetadata m) => <String, Object?>{
 };
 
 class MediaServerModule extends CliModule {
-  const MediaServerModule({
-    CommandIo io = const CommandIo(),
-    this.env,
-    this.httpClient,
-    this.delay,
-  }) : _io = io;
-
-  final CommandIo _io;
+  const MediaServerModule({this.env, this.httpClient, this.delay});
 
   /// 测试注入点：环境变量 / 出站客户端（缺省引擎的 `createAppHttpIoClient()`）/ 轮询等待。
   final Map<String, String>? env;
@@ -237,7 +230,7 @@ media-server plex ls [--server <name|id> | --url <pms>] [--section <key>] [<rati
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final CommandIo io = _io.withJson(commandChainWantsJson(command));
+    final CommandIo io = ctx.io;
     final ArgResults? plex = command.command;
     final ArgResults? sub = plex?.command;
     if (plex == null || plex.name != 'plex' || sub == null) {

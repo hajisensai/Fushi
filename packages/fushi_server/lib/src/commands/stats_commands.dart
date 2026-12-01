@@ -299,10 +299,9 @@ void renderStatShowReport(Map<String, Object?> report, StringSink out) {
 }
 
 class StatsModule extends CliModule {
-  const StatsModule({CommandIo io = const CommandIo(), this.clock}) : _io = io;
+  const StatsModule({this.clock});
 
-  /// 测试注入点：缺省 stdout / stderr / 系统时钟。
-  final CommandIo _io;
+  /// 测试注入点：系统时钟。
   final DateTime Function()? clock;
 
   @override
@@ -354,7 +353,7 @@ stats show [--window today|7d|30d|all] [--kind read|watch|play] [--json]
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final CommandIo io = _io.withJson(commandChainWantsJson(command));
+    final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     if (sub == null || sub.name != 'show') {
       return io.fail(

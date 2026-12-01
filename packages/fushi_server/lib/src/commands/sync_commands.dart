@@ -528,14 +528,7 @@ Future<(SyncTarget?, int, String)> resolveSyncTarget({
 };
 
 class SyncModule extends CliModule {
-  const SyncModule({
-    CommandIo io = const CommandIo(),
-    this.env,
-    this.remoteFactory,
-    this.readPin,
-  }) : _io = io;
-
-  final CommandIo _io;
+  const SyncModule({this.env, this.remoteFactory, this.readPin});
 
   /// 测试注入点：环境变量表 / 传输 / PIN 输入。
   final Map<String, String>? env;
@@ -625,7 +618,7 @@ sync peers [--json] | sync forget <url>''',
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final CommandIo io = _io.withJson(commandChainWantsJson(command));
+    final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     switch (sub?.name) {
       case 'pull':

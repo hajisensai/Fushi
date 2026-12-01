@@ -76,15 +76,21 @@ void main() {
   });
 
   Future<int> export(List<String> args) {
-    final ExportModule module = ExportModule(
-      io: CommandIo(out: out, err: err),
-    );
+    final ExportModule module = ExportModule();
     final ArgParser parser = ArgParser();
     module.register(parser);
+    final ArgResults command = parser.parse(<String>[
+      'export',
+      ...args,
+    ]).command!;
     return module.run(
       'export',
-      parser.parse(<String>['export', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+      command,
+      CliContext(
+        configFile: configFile,
+        verbose: false,
+        io: CommandIo.forCommand(command, out: out, err: err),
+      ),
     );
   }
 

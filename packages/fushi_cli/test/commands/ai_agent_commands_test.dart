@@ -1,6 +1,8 @@
 import 'dart:collection';
+import 'dart:convert';
 
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:test/test.dart';
 
@@ -77,6 +79,59 @@ void main() {
     );
   });
 
+  group('app 回的东西不合约定 → 76，经统一失败出口', () {
+    Future<(int, String, String)> follow(
+      Object? first,
+      List<Map<String, Object?>> states, {
+      required bool json,
+    }) async {
+      final _ScriptedApp app = _ScriptedApp(states);
+      final StringBuffer out = StringBuffer();
+      final StringBuffer err = StringBuffer();
+      final int code = await ask.follow!(
+        CtlFollowContext(
+          command: _context(ask, <String>['x']),
+          call: app.call,
+          io: CommandIo.forCommand(
+            addJsonFlag(ArgParser()).parse(<String>[if (json) '--json']),
+            out: out,
+            err: err,
+          ),
+          readLine: () async => 'n',
+          delay: () async {},
+        ),
+        first,
+      );
+      return (code, out.toString(), err.toString());
+    }
+
+    test('没给会话 id：--json 时 stdout 是 {"ok":false,…}', () async {
+      final (int code, String out, String err) = await follow(
+        const <String, Object?>{},
+        const <Map<String, Object?>>[],
+        json: true,
+      );
+      expect(code, kExitProtocol);
+      expect(err, contains('会话 id'));
+      expect(jsonDecode(out), <String, Object?>{
+        'ok': false,
+        'exitCode': kExitProtocol,
+        'error': 'app 没返回会话 id',
+      });
+    });
+
+    test('没给会话 id：人读时 stdout 为空、原因在 stderr', () async {
+      final (int code, String out, String err) = await follow(
+        const <String, Object?>{},
+        const <Map<String, Object?>>[],
+        json: false,
+      );
+      expect(code, kExitProtocol);
+      expect(out, isEmpty);
+      expect(err, contains('会话 id'));
+    });
+  });
+
   group('这句话的下场（askId）', () {
     Future<(int, String, String, _ScriptedApp)> follow(
       List<Map<String, Object?>> states, {
@@ -92,9 +147,7 @@ void main() {
         CtlFollowContext(
           command: _context(ask, <String>['x']),
           call: app.call,
-          out: out,
-          err: err,
-          json: false,
+          io: CommandIo(out: out, err: err),
           readLine: () async => 'n',
           delay: () async {},
         ),
@@ -304,9 +357,7 @@ void main() {
       CtlFollowContext(
         command: _context(ask, <String>['x']),
         call: app.call,
-        out: out,
-        err: StringBuffer(),
-        json: false,
+        io: CommandIo(out: out, err: StringBuffer()),
         readLine: () async => 'n',
         delay: () async {},
       ),
@@ -356,9 +407,7 @@ void main() {
         CtlFollowContext(
           command: _context(ask, <String>['x']),
           call: app.call,
-          out: out,
-          err: StringBuffer(),
-          json: false,
+          io: CommandIo(out: out, err: StringBuffer()),
           readLine: () async => input,
           delay: () async {},
         ),
@@ -393,9 +442,7 @@ void main() {
       CtlFollowContext(
         command: _context(ask, <String>['x', '--yes']),
         call: app.call,
-        out: out,
-        err: StringBuffer(),
-        json: false,
+        io: CommandIo(out: out, err: StringBuffer()),
         readLine: () async => fail('不该读终端'),
         delay: () async {},
       ),

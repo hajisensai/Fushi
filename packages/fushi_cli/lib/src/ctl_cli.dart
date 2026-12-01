@@ -94,6 +94,14 @@ void _commandUsage(
     ..writeln(parser.usage);
 }
 
+/// 把一段写到 sink 的帮助渲染成字符串：用法错误把它并进 [CommandIo.fail] 的原因里，
+/// 和别的失败走同一个出口（`--json` 时 stdout 也有 `{"ok":false,…}`）。
+String _rendered(void Function(StringSink sink) write) {
+  final StringBuffer buffer = StringBuffer();
+  write(buffer);
+  return '$buffer'.trimRight();
+}
+
 void _usage(ArgParser parser, List<CtlCommandGroup> groups, StringSink sink) {
   sink
     ..writeln('fushi_cli <command> [options]')
@@ -143,25 +151,38 @@ Future<int> runFushiCli(
   try {
     results = parser.parse(args);
   } on FormatException catch (e) {
-    stderrSink.writeln(e.message);
-    _usage(parser, groups, stderrSink);
-    return kExitUsage;
+    // 参数没解析出来，认不出 `--json`：只给 stderr。
+    return CommandIo(out: stdoutSink, err: stderrSink).fail(
+      kExitUsage,
+      '${e.message}\n'
+      '${_rendered((StringSink sink) => _usage(parser, groups, sink))}',
+    );
   }
+  final CommandIo io = CommandIo.forCommand(
+    results,
+    out: stdoutSink,
+    err: stderrSink,
+  );
   final ArgResults? command = results.command;
-  if (results['help'] as bool || command == null) {
-    _usage(parser, groups, results['help'] as bool ? stdoutSink : stderrSink);
-    return results['help'] as bool ? kExitOk : kExitUsage;
+  if (results['help'] as bool) {
+    _usage(parser, groups, io.out);
+    return kExitOk;
+  }
+  if (command == null) {
+    return io.fail(
+      kExitUsage,
+      _rendered((StringSink sink) => _usage(parser, groups, sink)),
+    );
   }
   final int? timeoutSeconds = int.tryParse(results['timeout'] as String);
   if (timeoutSeconds == null || timeoutSeconds <= 0) {
-    stderrSink.writeln('--timeout 必须是正整数秒');
-    return kExitUsage;
+    return io.fail(kExitUsage, '--timeout 必须是正整数秒');
   }
 
   final Map<String, String> env = environment ?? Platform.environment;
   final String os = operatingSystem ?? Platform.operatingSystem;
   final _Cli cli = _Cli(
-    io: CommandIo(out: stdoutSink, err: stderrSink, json: wantsJson(results)),
+    io: io,
     environment: env,
     operatingSystem: os,
     cliExecutable: cliExecutable ?? Platform.resolvedExecutable,
@@ -283,8 +304,14 @@ class _Cli {
   Future<int> _runGroup(CtlCommandGroup group, ArgResults groupArgs) async {
     final ArgResults? sub = groupArgs.command;
     if (sub == null) {
-      _groupUsage(group, groupArgs['help'] as bool ? out : err);
-      return groupArgs['help'] as bool ? kExitOk : kExitUsage;
+      if (groupArgs['help'] as bool) {
+        _groupUsage(group, out);
+        return kExitOk;
+      }
+      return io.fail(
+        kExitUsage,
+        _rendered((StringSink sink) => _groupUsage(group, sink)),
+      );
     }
     final CtlCommandSpec spec = group.find(sub.name!)!;
     final ArgParser commandParser =
@@ -298,9 +325,11 @@ class _Cli {
     try {
       request = spec.request(commandContext);
     } on CtlUsageError catch (error) {
-      err.writeln(error.message);
-      _commandUsage(group, spec, commandParser, err);
-      return kExitUsage;
+      return io.fail(
+        kExitUsage,
+        '${error.message}\n'
+        '${_rendered((StringSink sink) => _commandUsage(group, spec, commandParser, sink))}',
+      );
     }
     await _ensureReady();
     final Object? data = await _client!.call(
@@ -315,9 +344,7 @@ class _Cli {
         CtlFollowContext(
           command: commandContext,
           call: _client!.call,
-          out: out,
-          err: err,
-          json: json,
+          io: io,
           readLine: readLine,
           delay: () => Future<void>.delayed(pollInterval),
         ),

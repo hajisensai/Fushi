@@ -87,7 +87,7 @@ class VideoCliModule extends CliModule {
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) {
-    final CommandIo io = CommandIo(json: commandChainWantsJson(command));
+    final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     if (sub == null) return Future<int>.value(io.fail(kExitUsage, _usage));
     // hash / probe-bluray 是纯本地文件操作，不开数据库也能跑——但 identify / sidecar

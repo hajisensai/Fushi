@@ -340,9 +340,7 @@ Map<String, Object?> dictionaryRowJson(
 };
 
 class DictCliModule extends CliModule {
-  const DictCliModule({CommandIo io = const CommandIo()}) : _io = io;
-
-  final CommandIo _io;
+  const DictCliModule();
 
   @override
   List<String> get commands => const <String>['dict'];
@@ -368,7 +366,7 @@ Dictionaries (offline; changes reach the engine after serve restarts):
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final CommandIo io = _io.withJson(commandChainWantsJson(command));
+    final CommandIo io = ctx.io;
     final List<String> rest = command.rest;
     final String verb = rest.isEmpty ? '' : rest.first;
     switch (verb) {

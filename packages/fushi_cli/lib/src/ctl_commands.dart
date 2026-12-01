@@ -6,7 +6,7 @@ library;
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
-import 'cli_output.dart' show formatJson;
+import 'cli_output.dart' show CommandIo, formatJson;
 import 'ops/fushi_op.dart' show OpParam;
 import 'ops/op_spec.dart';
 
@@ -153,9 +153,7 @@ class CtlFollowContext {
   const CtlFollowContext({
     required this.command,
     required this.call,
-    required this.out,
-    required this.err,
-    required this.json,
+    required this.io,
     required this.readLine,
     required this.delay,
   });
@@ -171,9 +169,9 @@ class CtlFollowContext {
     Map<String, Object?>? body,
   })
   call;
-  final StringSink out;
-  final StringSink err;
-  final bool json;
+
+  /// 这次调用的输出端（分发处建的那一个）：结果写 [CommandIo.out]，失败 `return io.fail(…)`。
+  final CommandIo io;
 
   /// 读终端一行（stdin 关了返回 null）。
   final Future<String?> Function() readLine;

@@ -118,9 +118,7 @@ Future<File> exportSyncAsset({
 }
 
 class ExportModule extends CliModule {
-  const ExportModule({CommandIo io = const CommandIo()}) : _io = io;
-
-  final CommandIo _io;
+  const ExportModule();
 
   @override
   List<String> get commands => const <String>['export'];
@@ -154,7 +152,7 @@ export dictionary|audiobook|local-audio <key> -o <file> [--force] [--json]
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final CommandIo io = _io.withJson(commandChainWantsJson(command));
+    final CommandIo io = ctx.io;
     final List<String> rest = command.rest;
     final ExportKind? kind = rest.isEmpty ? null : ExportKind.parse(rest.first);
     final String? outPath = command['out'] as String?;

@@ -165,17 +165,24 @@ void main() {
     Map<String, String> env = const <String, String>{},
   }) {
     final MediaServerModule module = MediaServerModule(
-      io: CommandIo(out: out, err: err),
       env: env,
       httpClient: () => MockClient(handler),
       delay: (Duration _) async {},
     );
     final ArgParser parser = ArgParser();
     module.register(parser);
+    final ArgResults command = parser.parse(<String>[
+      'media-server',
+      ...args,
+    ]).command!;
     return module.run(
       'media-server',
-      parser.parse(<String>['media-server', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+      command,
+      CliContext(
+        configFile: configFile,
+        verbose: false,
+        io: CommandIo.forCommand(command, out: out, err: err),
+      ),
     );
   }
 

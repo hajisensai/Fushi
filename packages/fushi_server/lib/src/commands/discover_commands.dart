@@ -74,10 +74,8 @@ Map<String, Object?> buildDiscoveryReport(
 }
 
 class DiscoverModule extends CliModule {
-  const DiscoverModule({CommandIo io = const CommandIo(), this.portsFactory})
-    : _io = io;
+  const DiscoverModule({this.portsFactory});
 
-  final CommandIo _io;
   final DiscoveryPortsFactory? portsFactory;
 
   @override
@@ -131,7 +129,7 @@ discover search <query> [--category movie|tv|anime] [--year Y] [--page N] [--siz
 
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final CommandIo io = _io.withJson(commandChainWantsJson(command));
+    final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
     if (sub == null ||
         sub.name != 'search' ||

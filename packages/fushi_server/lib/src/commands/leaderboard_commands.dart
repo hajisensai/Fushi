@@ -234,15 +234,12 @@ leaderboard (leaderboard account and shelf sync):
 
 class LeaderboardModule extends CliModule {
   const LeaderboardModule({
-    CommandIo io = const CommandIo(),
     this.env,
     this.readSecret,
     this.httpClientFactory,
     this.clockMs,
     this.coverThumb = serverLeaderboardCoverThumb,
-  }) : _io = io;
-
-  final CommandIo _io;
+  });
 
   /// 测试注入点：环境变量 / stdin / 出站 client / 时钟 / 封面缩略图。
   final Map<String, String>? env;
@@ -390,7 +387,7 @@ class LeaderboardModule extends CliModule {
   @override
   Future<int> run(String name, ArgResults command, CliContext ctx) async {
     final ArgResults? sub = command.command;
-    final CommandIo io = _io.withJson(commandChainWantsJson(command));
+    final CommandIo io = ctx.io;
     if (sub == null) {
       return io.fail(kExitUsage, _usage);
     }

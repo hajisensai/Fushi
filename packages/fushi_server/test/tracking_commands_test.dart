@@ -69,16 +69,23 @@ void main() {
     Map<String, String> env = const <String, String>{},
   }) {
     final TrackingModule module = TrackingModule(
-      io: CommandIo(out: out, err: err),
       env: env,
       apiFactory: (String token) => _FakeBangumi(token, calls),
     );
     final ArgParser parser = ArgParser();
     module.register(parser);
+    final ArgResults command = parser.parse(<String>[
+      'tracking',
+      ...args,
+    ]).command!;
     return module.run(
       'tracking',
-      parser.parse(<String>['tracking', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+      command,
+      CliContext(
+        configFile: configFile,
+        verbose: false,
+        io: CommandIo.forCommand(command, out: out, err: err),
+      ),
     );
   }
 

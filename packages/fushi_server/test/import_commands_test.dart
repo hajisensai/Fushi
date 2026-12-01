@@ -17,7 +17,7 @@ void main() {
 
   setUp(() async {
     h = await CommandHarness.create();
-    module = ImportCommands(io: h.io);
+    module = ImportCommands();
   });
 
   tearDown(() => h.dispose());
@@ -135,11 +135,7 @@ void main() {
         final String epub = p.join(bare.tmp.path, 'a.epub');
         writeTestEpub(epub, 'A');
         expect(
-          await bare.run(ImportCommands(io: bare.io), <String>[
-            'import',
-            'epub',
-            epub,
-          ]),
+          await bare.run(ImportCommands(), <String>['import', 'epub', epub]),
           66,
         );
       } finally {

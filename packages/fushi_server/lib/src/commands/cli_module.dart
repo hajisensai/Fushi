@@ -7,6 +7,7 @@ library;
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 
 /// 一次命令调用的上下文。
@@ -14,18 +15,33 @@ class CliContext {
   const CliContext({
     required this.configFile,
     required this.verbose,
+    required this.io,
     this.commandLabel,
   });
 
   final File configFile;
   final bool verbose;
 
+  /// 这次调用的输出端：`cli.dart` 分发处按 [CommandIo.forCommand] 从命令链建一次
+  /// （`--json` 位随之定死）。模块不自己建、不换 json 位：结果 `io.emit` / `io.writeJson`，
+  /// 失败 `return io.fail(…)` / `io.usage(…)`（BUG-5646）。
+  final CommandIo io;
+
   /// 命令链摘要（`audiobook align`），写进数据目录锁文件给被拒的进程看。
   final String? commandLabel;
 
   /// 离线命令的标准前置（打开配置 / 数据库 / 宿主装配；数据目录被占 → 75），见 [withServerRuntime]。
-  Future<int> withRuntime(Future<int> Function(ServerRuntime rt) body) =>
-      withServerRuntime(configFile, verbose, body, command: commandLabel);
+  Future<int> withRuntime(
+    Future<int> Function(ServerRuntime rt) body, {
+    bool serve = false,
+  }) => withServerRuntime(
+    configFile,
+    verbose,
+    body,
+    io: io,
+    serve: serve,
+    command: commandLabel,
+  );
 }
 
 /// 一组顶层子命令。

@@ -86,7 +86,9 @@ void main() {
 
   Future<T> withRt<T>(Future<T> Function(ServerRuntime rt) body) async {
     late T value;
-    await withServerRuntime(config, false, (ServerRuntime rt) async {
+    await withServerRuntime(config, false, io: const CommandIo(), (
+      ServerRuntime rt,
+    ) async {
       value = await body(rt);
       return 0;
     });
