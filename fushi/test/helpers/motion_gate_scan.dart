@@ -349,7 +349,7 @@ List<AstNode> _patternScopes(DeclaredVariablePattern p) {
           return <AstNode>[owner!.parent!];
         }
       case ForEachPartsWithPattern():
-        return <AstNode>[n.parent!];
+        return <AstNode>[n.parent];
       case GuardedPattern():
         final AstNode? owner = n.parent;
         switch (owner) {
