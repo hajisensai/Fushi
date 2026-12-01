@@ -388,6 +388,8 @@ Future<void> _restoreWindowsWindowIcon(AppIconSelection selection) async {
 /// video path here. We stash the first supported video path for the widget tree
 /// to act on once the app has finished initialising.
 void main([List<String> args = const <String>[]]) {
+  // 本 isolate 跑在哪个 Android 引擎上：清单派生的 isSupported 按它回答。
+  declareFushiAndroidEngine(FushiAndroidEngine.main);
   StartupTimeline.begin();
   // 启动期限：到点主窗还没显示，把已走到的启动阶段落盘（卡在哪个 await，见该文件注释）。
   armStartupStallDeadline();

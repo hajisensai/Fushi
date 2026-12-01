@@ -185,6 +185,15 @@ String _dartPlatformSet(Iterable<ChannelPlatform> ps) {
   return '<FushiChannelPlatform>{$items}';
 }
 
+/// Android 引擎集合；不含 android 的平台集合不写（构造参数默认空集）。
+String? _dartEngineSet(ChannelSpec s, Iterable<ChannelPlatform> ps) {
+  if (!ps.contains(ChannelPlatform.android)) return null;
+  final String items = s.androidEngines
+      .map((AndroidEngine e) => 'FushiAndroidEngine.${e.name}')
+      .join(', ');
+  return '<FushiAndroidEngine>{$items}';
+}
+
 String renderDart(List<ChannelSpec> specs) {
   final StringBuffer b = StringBuffer()
     ..writeln('// GENERATED FILE - DO NOT EDIT.')
@@ -207,12 +216,14 @@ String renderDart(List<ChannelSpec> specs) {
     }
     if (s.testOnly) b.writeln('  ///\n  /// 只给集成测试用。');
     final String platforms = _dartPlatformSet(s.platforms);
+    final String? engines = _dartEngineSet(s, s.platforms);
     if (hasMethodContract(s)) {
       final String type = 'FushiContractChannel<${_dartMethodType(s)}>';
       b
         ..writeln('  static const $type ${s.id} = $type(')
         ..writeln("    '${s.name}',")
         ..writeln('    platforms: $platforms,')
+        ..write(engines == null ? '' : '    androidEngines: $engines,\n')
         ..writeln('    methods: ${_dartMethodsClass(s)}.values,')
         ..writeln('  );')
         ..writeln();
@@ -225,6 +236,7 @@ String renderDart(List<ChannelSpec> specs) {
       ..writeln('  static const $type ${s.id} = $type(')
       ..writeln("    '${s.name}',")
       ..writeln('    platforms: $platforms,')
+      ..write(engines == null ? '' : '    androidEngines: $engines,\n')
       ..writeln('  );')
       ..writeln();
   }
@@ -247,17 +259,21 @@ String renderDart(List<ChannelSpec> specs) {
   }
   for (final ChannelSpec s in specs.where(hasMethodContract)) {
     final String type = _dartMethodType(s);
+    final bool anyAndroid = s.methods.any(
+      (ChannelMethod m) =>
+          methodPlatforms(s, m).contains(ChannelPlatform.android),
+    );
+    final String superParams = <String>[
+      'required super.platforms',
+      if (anyAndroid) 'super.androidEngines',
+      // 只有含原生回调的通道才收 fromNative，否则生成物里是从不传值的形参。
+      if (s.methods.any((ChannelMethod m) => m.fromNative)) 'super.fromNative',
+    ].join(', ');
     b
       ..writeln()
       ..writeln('/// `${s.name}` 的一个方法：只能取 [${_dartMethodsClass(s)}] 里的常量。')
       ..writeln('final class $type extends FushiChannelMethod {')
-      // 只有含原生回调的通道才收 fromNative，否则生成物里是从不传值的形参。
-      ..writeln(
-        s.methods.any((ChannelMethod m) => m.fromNative)
-            ? '  const $type._(super.name, {required super.platforms, '
-                  'super.fromNative});'
-            : '  const $type._(super.name, {required super.platforms});',
-      )
+      ..writeln('  const $type._(super.name, {$superParams});')
       ..writeln('}')
       ..writeln()
       ..writeln('/// `${s.name}` 的方法（唯一源：`$_source`）。')
@@ -268,6 +284,10 @@ String renderDart(List<ChannelSpec> specs) {
         ..writeln('  static const $type ${m.name} = $type._(')
         ..writeln("    '${m.name}',")
         ..writeln('    platforms: ${_dartPlatformSet(methodPlatforms(s, m))},');
+      final String? methodEngines = _dartEngineSet(s, methodPlatforms(s, m));
+      if (methodEngines != null) {
+        b.writeln('    androidEngines: $methodEngines,');
+      }
       if (m.fromNative) b.writeln('    fromNative: true,');
       b.writeln('  );');
     }

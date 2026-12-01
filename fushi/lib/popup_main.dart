@@ -25,6 +25,7 @@ import 'package:fushi/src/pages/implementations/popup_dictionary_loading_view.da
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show dictionaryPopupWebViewUsesHybridComposition;
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
+import 'package:fushi/src/platform/fushi_channel.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/profile/profile_view_model.dart'
     show invalidateAnkiStateAfterPrefsChange;
@@ -34,6 +35,8 @@ import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
 
 @pragma('vm:entry-point')
 void popupMain() {
+  // 本 isolate 跑在哪个 Android 引擎上：清单派生的 isSupported 按它回答。
+  declareFushiAndroidEngine(FushiAndroidEngine.popup);
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();

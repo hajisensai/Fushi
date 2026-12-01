@@ -5,6 +5,7 @@ import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
 import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/platform/fushi_channel.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/srs/srs_providers.dart' show srsProfileStoresProvider;
@@ -20,6 +21,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 /// 收到 `release`——做完手上的请求、关库，由原生销毁。同一进程里同一时刻只有一个 Primary。
 @pragma('vm:entry-point')
 void srsWriteHostMain() {
+  // 本 isolate 跑在哪个 Android 引擎上：清单派生的 isSupported 按它回答。
+  declareFushiAndroidEngine(FushiAndroidEngine.srsWriteHost);
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();

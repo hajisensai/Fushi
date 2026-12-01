@@ -18,6 +18,7 @@ abstract final class FushiChannels {
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 冷启动原生段计时（进程创建到 Dart `main()` 之前），`get` 取一次。Windows runner
@@ -29,18 +30,26 @@ abstract final class FushiChannels {
       FushiChannelPlatform.ios,
       FushiChannelPlatform.windows,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// AnkiDroid 制卡。副引擎（app 外查词 / 第二块屏 / 无界面写入）上同样要有（BUG-865）。
   static const FushiMethodChannel anki = FushiMethodChannel(
     'app.fushi.reader/anki',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
 
   /// `:popup` 查词弹窗的宿主命令（取初始选区、关窗等），只在 popup 引擎上。
   static const FushiMethodChannel popup = FushiMethodChannel(
     'app.fushi.reader/popup',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.popup},
   );
 
   /// 系统 TTS 与本地音频库查询。副引擎上同样要有：缺了它 app 外查词的本地发音
@@ -52,6 +61,12 @@ abstract final class FushiChannels {
           FushiChannelPlatform.android,
           FushiChannelPlatform.ios,
         },
+        androidEngines: <FushiAndroidEngine>{
+          FushiAndroidEngine.main,
+          FushiAndroidEngine.popup,
+          FushiAndroidEngine.secondScreen,
+          FushiAndroidEngine.srsWriteHost,
+        },
         methods: FushiTtsMethods.values,
       );
 
@@ -62,12 +77,14 @@ abstract final class FushiChannels {
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 音量键翻页拦截开关。
   static const FushiMethodChannel volumeKeys = FushiMethodChannel(
     'app.fushi.reader/volume_keys',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 悬浮歌词窗。
@@ -79,12 +96,14 @@ abstract final class FushiChannels {
       FushiChannelPlatform.windows,
       FushiChannelPlatform.linux,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// Android 悬浮词典服务。
   static const FushiMethodChannel floatingDict = FushiMethodChannel(
     'app.fushi.reader/floating_dict',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 查词输入框的输入法语言。桌面 / iOS 上原生侧据此真的切换系统输入法；Android 做
@@ -99,6 +118,7 @@ abstract final class FushiChannels {
           FushiChannelPlatform.macos,
           FushiChannelPlatform.windows,
         },
+        androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
         methods: FushiLookupImeMethods.values,
       );
 
@@ -106,6 +126,7 @@ abstract final class FushiChannels {
   static const FushiMethodChannel lifecycle = FushiMethodChannel(
     'app.fushi.reader/lifecycle',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 系统字体列表。
@@ -117,6 +138,7 @@ abstract final class FushiChannels {
       FushiChannelPlatform.macos,
       FushiChannelPlatform.windows,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// Android SAF 目录 / 文件选择；iOS 目录导入（`FushiDirectoryImport.swift`）。
@@ -126,12 +148,14 @@ abstract final class FushiChannels {
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// Hibiki→Fushi 跨包名迁移（探测/拉起新包、卸载引导、注销系统入口）。
   static const FushiMethodChannel migration = FushiMethodChannel(
     'app.fushi.reader/migration',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 下载保活（Android dataSync 前台服务 + 进度通知 / iOS beginBackgroundTask）。原生侧
@@ -143,12 +167,14 @@ abstract final class FushiChannels {
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 切换 app 图标。
   static const FushiMethodChannel iconSwitch = FushiMethodChannel(
     'app.fushi.reader/icon_switch',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 长按 app 图标的系统快捷方式（Android launcher shortcuts / iOS quick actions）。
@@ -159,6 +185,7 @@ abstract final class FushiChannels {
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 主屏小组件 Live Activity / macOS 菜单栏播放条。Dart 门面
@@ -180,6 +207,7 @@ abstract final class FushiChannels {
       FushiChannelPlatform.ios,
       FushiChannelPlatform.macos,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 反馈回复后台检查（反馈 yjn-3h8B-7）：主引擎上排 / 撤 Android 纯原生的
@@ -187,6 +215,7 @@ abstract final class FushiChannels {
   static const FushiMethodChannel feedbackReplyWork = FushiMethodChannel(
     'app.fushi.reader/feedback_reply_work',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// Android 文件分享（BUG-4740）。share_plus 在 Android 主线程上整份拷贝待分享文件，
@@ -194,6 +223,7 @@ abstract final class FushiChannels {
   static const FushiMethodChannel share = FushiMethodChannel(
     'app.fushi.reader/share',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 复制图片到系统剪贴板（视频截图 / 阅读器内联图）。
@@ -206,6 +236,7 @@ abstract final class FushiChannels {
       FushiChannelPlatform.windows,
       FushiChannelPlatform.linux,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 「用其他应用打开」/ 分享进来的书 / 漫画文件（拍板台 oeJzVRQ9p1）。原生侧
@@ -213,6 +244,7 @@ abstract final class FushiChannels {
   static const FushiMethodChannel openWith = FushiMethodChannel(
     'app.fushi.reader/open_with',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// Android 系统代理（Wi-Fi 手动 / PAC / 全局 HTTP 代理）。副引擎的查词发音 / 网络
@@ -220,6 +252,12 @@ abstract final class FushiChannels {
   static const FushiMethodChannel systemProxy = FushiMethodChannel(
     'app.fushi.reader/system_proxy',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
 
   /// 上次进程退出原因（`getHistoricalProcessExitReasons`）与 `onTrimMemory` 记录。
@@ -227,6 +265,7 @@ abstract final class FushiChannels {
   static const FushiMethodChannel processExit = FushiMethodChannel(
     'app.fushi.reader/process_exit',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 系统默认网络变了：互联 P2P 隧道据此通知 iroh 重新探测路径。
@@ -236,6 +275,7 @@ abstract final class FushiChannels {
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 阅读器屏幕亮度。
@@ -245,12 +285,17 @@ abstract final class FushiChannels {
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 选区动作（网页搜索等）。主引擎与 `:popup` 引擎共用同一接缝。
   static const FushiMethodChannel selectionActions = FushiMethodChannel(
     'app.fushi.reader/selection_actions',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+    },
   );
 
   /// Cloudflare 质询代理浏览器（`apple/FushiChallengeBrowser.swift`）。
@@ -282,12 +327,14 @@ abstract final class FushiChannels {
   static const FushiMethodChannel pictureInPicture = FushiMethodChannel(
     'app.fushi.reader/picture_in_picture',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 墨水屏全刷的厂商 EPD 通道（Onyx / 瑞芯微 / NTX，反射探测）。
   static const FushiMethodChannel einkRefresh = FushiMethodChannel(
     'app.fushi.reader/eink_refresh',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 第二块屏宿主（双屏掌机下屏 / 外接显示器上的面板）。主进程 `SecondScreenDisplay`
@@ -295,6 +342,10 @@ abstract final class FushiChannels {
   static const FushiMethodChannel secondScreen = FushiMethodChannel(
     'app.fushi.reader/second_screen',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.secondScreen,
+    },
   );
 
   /// Linux GTK runner：用 Wayland `xdg_activation_v1` token 拉起主窗口。Runner 侧
@@ -309,12 +360,14 @@ abstract final class FushiChannels {
   static const FushiMethodChannel notificationChannels = FushiMethodChannel(
     'app.fushi.reader/notification_channels',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 互联配对链接写 NFC 贴纸（`NfcTagWriterChannelHandler`）。
   static const FushiMethodChannel nfcTagWriter = FushiMethodChannel(
     'app.fushi.reader/nfc_tag_writer',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 设备自带文字识别：漫画 OCR 的零下载兜底引擎。
@@ -326,6 +379,7 @@ abstract final class FushiChannels {
       FushiChannelPlatform.macos,
       FushiChannelPlatform.windows,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 全局悬浮球（系统常驻球 + 截屏 OCR）。契约见 docs/specs/2026-09-28-floating-ball.md。
@@ -338,6 +392,7 @@ abstract final class FushiChannels {
       FushiChannelPlatform.windows,
       FushiChannelPlatform.linux,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// iOS AnkiMobile 制卡（`ankimobile_repository.dart`）。
@@ -389,6 +444,12 @@ abstract final class FushiChannels {
   static const FushiMethodChannel crossAppAudio = FushiMethodChannel(
     'app.fushi.reader/cross_app_audio',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
 
   /// 上锁作品解锁的系统验证（生物识别 / 设备锁屏，拍板台 qiqSbvdxrk）。
@@ -399,6 +460,7 @@ abstract final class FushiChannels {
       FushiChannelPlatform.ios,
       FushiChannelPlatform.macos,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 桌面取前台应用选区（划词查词）。
@@ -427,6 +489,7 @@ abstract final class FushiChannels {
   static const FushiMethodChannel mihon = FushiMethodChannel(
     'app.fushi.reader/mihon',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// 音乐输出设备 / 采样率。
@@ -436,6 +499,7 @@ abstract final class FushiChannels {
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
     },
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   /// iOS 远程推送（反馈回复）。
@@ -455,12 +519,21 @@ abstract final class FushiChannels {
   static const FushiMethodChannel srsWriteRelay = FushiMethodChannel(
     'app.fushi.reader/srs_write_relay',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
 
   /// BUG-5542 复习写入转交的执行端：主引擎或无界面写入引擎。
   static const FushiMethodChannel srsWriteRelayHost = FushiMethodChannel(
     'app.fushi.reader/srs_write_relay_host',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
 
   /// iOS 打开 URL 的初始值查询。
@@ -595,6 +668,7 @@ final class FushiTtsMethod extends FushiChannelMethod {
   const FushiTtsMethod._(
     super.name, {
     required super.platforms,
+    super.androidEngines,
     super.fromNative,
   });
 }
@@ -604,40 +678,94 @@ abstract final class FushiTtsMethods {
   static const FushiTtsMethod playUrl = FushiTtsMethod._(
     'playUrl',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
   static const FushiTtsMethod setLocalAudioDb = FushiTtsMethod._(
     'setLocalAudioDb',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
   static const FushiTtsMethod listLocalAudioSources = FushiTtsMethod._(
     'listLocalAudioSources',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
   static const FushiTtsMethod queryLocalAudio = FushiTtsMethod._(
     'queryLocalAudio',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
   static const FushiTtsMethod extractLocalAudio = FushiTtsMethod._(
     'extractLocalAudio',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
   static const FushiTtsMethod playFile = FushiTtsMethod._(
     'playFile',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
   static const FushiTtsMethod extractEmbeddedCover = FushiTtsMethod._(
     'extractEmbeddedCover',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
   static const FushiTtsMethod getEngines = FushiTtsMethod._(
     'getEngines',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
   static const FushiTtsMethod getVoices = FushiTtsMethod._(
     'getVoices',
     platforms: <FushiChannelPlatform>{
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
+    },
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
     },
   );
   static const FushiTtsMethod ttsToFile = FushiTtsMethod._(
@@ -646,16 +774,34 @@ abstract final class FushiTtsMethods {
       FushiChannelPlatform.android,
       FushiChannelPlatform.ios,
     },
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
   static const FushiTtsMethod stop = FushiTtsMethod._(
     'stop',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
   );
 
   /// 原生发给 Dart 的回调。
   static const FushiTtsMethod nativeHandlerAttached = FushiTtsMethod._(
     'nativeHandlerAttached',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{
+      FushiAndroidEngine.main,
+      FushiAndroidEngine.popup,
+      FushiAndroidEngine.secondScreen,
+      FushiAndroidEngine.srsWriteHost,
+    },
     fromNative: true,
   );
 
@@ -677,7 +823,11 @@ abstract final class FushiTtsMethods {
 
 /// `app.fushi.reader/lookup_ime` 的一个方法：只能取 [FushiLookupImeMethods] 里的常量。
 final class FushiLookupImeMethod extends FushiChannelMethod {
-  const FushiLookupImeMethod._(super.name, {required super.platforms});
+  const FushiLookupImeMethod._(
+    super.name, {
+    required super.platforms,
+    super.androidEngines,
+  });
 }
 
 /// `app.fushi.reader/lookup_ime` 的方法（唯一源：`tool/platform_channels/manifest.dart`）。
@@ -701,6 +851,7 @@ abstract final class FushiLookupImeMethods {
   static const FushiLookupImeMethod persistLanguage = FushiLookupImeMethod._(
     'persistLanguage',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
   static const List<FushiLookupImeMethod> values = <FushiLookupImeMethod>[

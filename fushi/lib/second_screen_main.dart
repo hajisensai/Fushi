@@ -19,6 +19,8 @@ import 'package:fushi/src/utils/misc/channel_constants.dart';
 /// stream's lookup panel, or the companion.
 @pragma('vm:entry-point')
 void secondScreenMain() {
+  // 本 isolate 跑在哪个 Android 引擎上：清单派生的 isSupported 按它回答。
+  declareFushiAndroidEngine(FushiAndroidEngine.secondScreen);
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();

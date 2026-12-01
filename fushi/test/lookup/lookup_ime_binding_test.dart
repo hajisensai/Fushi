@@ -139,6 +139,33 @@ void main() {
       expect(persisted, <Object?>['']);
     });
 
+    test('副引擎上不发：lookup_ime 只装在主引擎，isSupported 按「平台 + 引擎」回答', () async {
+      expect(FushiChannels.lookupIme.androidEngines, <FushiAndroidEngine>{
+        FushiAndroidEngine.main,
+      });
+      for (final FushiAndroidEngine engine in FushiAndroidEngine.values) {
+        if (engine == FushiAndroidEngine.main) continue;
+        declareFushiAndroidEngine(engine);
+        try {
+          expect(FushiLookupImeMethods.persistLanguage.isSupported, isFalse);
+          expect(FushiChannels.lookupIme.isSupported, isFalse);
+          await LookupImeChannel.persistForNativeSurfaces('ja');
+          expect(persisted, isEmpty, reason: engine.name);
+          expect(
+            () => FushiChannels.lookupIme.invoke<void>(
+              FushiLookupImeMethods.persistLanguage,
+              'ja',
+            ),
+            throwsA(isA<FushiChannelUnsupportedError>()),
+            reason: '${engine.name}：漏判就是编程错误，不等到 MissingPluginException',
+          );
+        } finally {
+          declareFushiAndroidEngine(FushiAndroidEngine.main);
+        }
+      }
+      expect(FushiLookupImeMethods.persistLanguage.isSupported, isTrue);
+    });
+
     test('Android 上不发 setLanguage（清单没登记，切不了系统输入法）', () async {
       await LookupImeChannel.persistForNativeSurfaces('ja');
       await LookupImeChannel.setLanguage('ja');

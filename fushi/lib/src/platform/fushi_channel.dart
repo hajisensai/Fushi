@@ -21,6 +21,33 @@ FushiChannelPlatform? get currentFushiChannelPlatform {
   return null;
 }
 
+/// Android 上的 Flutter 引擎种类（与通道清单 `AndroidEngine` 一一对应）：同一平台上，
+/// 一条通道只装在清单声明的那几个引擎上。
+enum FushiAndroidEngine { main, popup, secondScreen, srsWriteHost }
+
+FushiAndroidEngine _currentAndroidEngine = FushiAndroidEngine.main;
+
+/// 本 isolate 跑在哪个 Android 引擎上（其它平台恒为 [FushiAndroidEngine.main]，不参与判断）。
+FushiAndroidEngine get currentFushiAndroidEngine => _currentAndroidEngine;
+
+/// 各引擎的 Dart 入口（`main` / `popupMain` / `secondScreenMain` / `srsWriteHostMain`）
+/// 开头声明自己是哪个引擎，清单派生的 `isSupported` 据此回答「本引擎装没装这条通道」。
+/// 守卫查每个入口都声明了。
+void declareFushiAndroidEngine(FushiAndroidEngine engine) {
+  _currentAndroidEngine = engine;
+}
+
+/// 当前平台（Android 上再加当前引擎）在 [platforms] / [androidEngines] 之内。
+bool _supportedHere(
+  Set<FushiChannelPlatform> platforms,
+  Set<FushiAndroidEngine> androidEngines,
+) {
+  final FushiChannelPlatform? platform = currentFushiChannelPlatform;
+  if (!platforms.contains(platform)) return false;
+  return platform != FushiChannelPlatform.android ||
+      androidEngines.contains(_currentAndroidEngine);
+}
+
 /// 测试里改写 [currentFushiChannelPlatform]。
 @visibleForTesting
 FushiChannelPlatform? debugFushiChannelPlatformOverride;
@@ -36,22 +63,35 @@ bool debugNoNativeChannelHost = false;
 /// `MissingPluginException`。登记了方法的通道是 [FushiContractChannel]（守卫里的
 /// 棘轮只许本类的条目减少）。本类与设计系统无关（纯平台边界）。
 class FushiMethodChannel extends MethodChannel {
-  const FushiMethodChannel(super.name, {required this.platforms});
+  const FushiMethodChannel(
+    super.name, {
+    required this.platforms,
+    this.androidEngines = const <FushiAndroidEngine>{},
+  });
 
   /// 有原生实现的平台。
   final Set<FushiChannelPlatform> platforms;
 
-  /// 当前平台有原生实现。
-  bool get isSupported => platforms.contains(currentFushiChannelPlatform);
+  /// Android 上装了这条通道的引擎。
+  final Set<FushiAndroidEngine> androidEngines;
+
+  /// 当前平台（Android 上：当前引擎）有原生实现。
+  bool get isSupported => _supportedHere(platforms, androidEngines);
 }
 
 /// 清单里声明的一条 EventChannel，语义同 [FushiMethodChannel]。
 class FushiEventChannel extends EventChannel {
-  const FushiEventChannel(super.name, {required this.platforms});
+  const FushiEventChannel(
+    super.name, {
+    required this.platforms,
+    this.androidEngines = const <FushiAndroidEngine>{},
+  });
 
   final Set<FushiChannelPlatform> platforms;
 
-  bool get isSupported => platforms.contains(currentFushiChannelPlatform);
+  final Set<FushiAndroidEngine> androidEngines;
+
+  bool get isSupported => _supportedHere(platforms, androidEngines);
 }
 
 /// 清单里登记的一个通道方法：带着「哪些平台的原生侧实现了它」。
@@ -62,6 +102,7 @@ abstract class FushiChannelMethod {
   const FushiChannelMethod(
     this.name, {
     required this.platforms,
+    this.androidEngines = const <FushiAndroidEngine>{},
     this.fromNative = false,
   });
 
@@ -71,11 +112,15 @@ abstract class FushiChannelMethod {
   /// 哪些平台的原生侧实现了它（[fromNative] 时：哪些平台的原生侧会发它）。
   final Set<FushiChannelPlatform> platforms;
 
+  /// Android 上装了所属通道的引擎。
+  final Set<FushiAndroidEngine> androidEngines;
+
   /// 原生发给 Dart 的回调（Dart 侧经 [FushiContractChannel.setNativeCallHandler] 收）。
   final bool fromNative;
 
-  /// 当前平台的原生侧实现了它。调用方先问这个，不支持的平台不发调用。
-  bool get isSupported => platforms.contains(currentFushiChannelPlatform);
+  /// 当前平台（Android 上：当前引擎）的原生侧实现了它。调用方先问这个，不支持的
+  /// 平台 / 引擎不发调用。
+  bool get isSupported => _supportedHere(platforms, androidEngines);
 
   @override
   String toString() => name;
@@ -89,8 +134,11 @@ class FushiChannelUnsupportedError extends UnsupportedError {
   FushiChannelUnsupportedError(String channel, FushiChannelMethod method)
     : super(
         '$channel.${method.name} 在 '
-        '${currentFushiChannelPlatform?.name ?? 'web'} 上没有原生实现'
-        '（清单只登记了 ${method.platforms.map((FushiChannelPlatform p) => p.name).join(', ')}；'
+        '${currentFushiChannelPlatform?.name ?? 'web'}'
+        '${currentFushiChannelPlatform == FushiChannelPlatform.android ? ' ${currentFushiAndroidEngine.name} 引擎' : ''}'
+        ' 上没有原生实现'
+        '（清单只登记了 ${method.platforms.map((FushiChannelPlatform p) => p.name).join(', ')}'
+        '${method.androidEngines.isEmpty ? '' : '；Android 引擎 ${method.androidEngines.map((FushiAndroidEngine e) => e.name).join(', ')}'}；'
         '调用前先问 isSupported）',
       );
 }
@@ -105,6 +153,7 @@ class FushiContractChannel<M extends FushiChannelMethod> {
   const FushiContractChannel(
     this.name, {
     required this.platforms,
+    this.androidEngines = const <FushiAndroidEngine>{},
     required this.methods,
   });
 
@@ -114,11 +163,14 @@ class FushiContractChannel<M extends FushiChannelMethod> {
   /// 有原生实现的平台。
   final Set<FushiChannelPlatform> platforms;
 
+  /// Android 上装了这条通道的引擎。
+  final Set<FushiAndroidEngine> androidEngines;
+
   /// 清单登记的全部方法。
   final List<M> methods;
 
-  /// 当前平台有原生实现（至少一部分方法）。
-  bool get isSupported => platforms.contains(currentFushiChannelPlatform);
+  /// 当前平台（Android 上：当前引擎）有原生实现（至少一部分方法）。
+  bool get isSupported => _supportedHere(platforms, androidEngines);
 
   MethodChannel get _channel => MethodChannel(name);
 

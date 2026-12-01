@@ -759,13 +759,28 @@ const Map<String, String> kPluginOwnedChannels = <String, String>{
 };
 
 /// app 代码里直接开、但协议归第三方插件所有的通道（名字由插件定，不是 app 通道）。
-/// 守卫扫到通道构造调用里的名字字面量，必须在清单、[kPluginOwnedChannels] 或这里逐条
-/// 登记——不按前缀放行，新直连一条第三方通道就得在这里写明是谁的、为什么绕过插件 API。
+/// 守卫逐个看通道构造调用的名字实参（字面量、常量、标识符都追到底），必须解析成清单的
+/// 生成常量，或在 [kPluginOwnedChannels] / 这里逐条登记——不按前缀放行，新直连一条第三方
+/// 通道就得在这里写明是谁的、为什么绕过插件 API。
 const Map<String, String> kThirdPartyChannels = <String, String>{
+  'desktop_drop':
+      '随仓 vendored 的 desktop_drop 插件通道：Windows 上原生表面销毁后查询 / 重新注册拖放'
+      '（status / reinitialize 是 fork 加的方法），插件 Dart API 不暴露'
+      '（lib/src/media/drag_drop/desktop_drop_reinitializer.dart）',
   'com.pichillilorenzo/flutter_inappwebview_manager':
       'flutter_inappwebview 的管理通道：Windows 退出前主动 disposeAll 释放共享合成资源，'
       '插件 Dart API 不暴露这个调用（lib/src/platform/desktop/windows_native_pre_exit.dart）',
   'xyz.luan/gamepads':
       '随仓 vendored 的 gamepads_windows 插件通道：只为查 gameInputAvailable（GameInput.dll '
       '缺失时提示安装），插件抽象层不暴露（lib/src/shortcuts/gamepad_service.dart，TODO-1223）',
+};
+
+/// 第三方插件「一个实例一条」的动态通道：名字是这里登记的前缀 + 运行期后缀（如平台视图 id）。
+/// 守卫只放行「前缀常量 + 插值 / 拼接」的写法，且前缀必须逐条登记在这里并写明理由。
+const Map<String, String> kThirdPartyChannelPrefixes = <String, String>{
+  'com.pichillilorenzo/custom_platform_view_':
+      '随仓 vendored 的 flutter_inappwebview_windows fork 每个平台视图一条（后缀是视图 id）：'
+      '网页播放器的 setShaders / setWindowedInputEnabled / setWindowedInputExclusions，'
+      '插件 Dart API 不暴露；只有 Windows fork 实现，Dart 侧唯一的开通道处与平台判据在 '
+      'lib/src/media/video/web_video_shaders.dart（webVideoPlatformViewChannel*）',
 };
