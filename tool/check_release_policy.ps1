@@ -21,6 +21,10 @@ function Read-RepoFile {
 }
 
 $failures = [System.Collections.Generic.List[string]]::new()
+# (Pattern, Violation) pairs whose sample has already been verified. Forbid-Pattern runs
+# once per workflow file, but the sample check is a property of the rule, not of the file:
+# a broken rule is reported once, not once per workflow it is applied to.
+$checkedViolationSamples = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
 
 # Rule helpers validate their own arguments instead of relying on [Parameter(Mandatory)]:
 # a mandatory parameter left unbound makes PowerShell PROMPT for it, and on a host that is
@@ -58,9 +62,9 @@ function Require-Text {
 }
 
 # Every forbidden pattern carries a -Violation sample, a minimal text the rule exists to
-# reject. The sample is matched on every run: a regex that cannot fire (typo, wrong
-# escaping, two arguments merged into one pattern) fails the guard instead of passing
-# silently forever.
+# reject. The sample is matched on every run (once per pattern/sample pair): a regex that
+# cannot fire (typo, wrong escaping, two arguments merged into one pattern) fails the guard
+# instead of passing silently forever.
 function Forbid-Pattern {
   param(
     [string]$RelativePath,
@@ -71,8 +75,8 @@ function Forbid-Pattern {
   )
 
   Assert-RuleArgs 'Forbid-Pattern' @{ RelativePath = $RelativePath; Content = $Content; Pattern = $Pattern; Reason = $Reason; Violation = $Violation } $args
-  if ($Violation -notmatch $Pattern) {
-    $failures.Add("check_release_policy.ps1: forbidden pattern '$Pattern' for $RelativePath does not match its own violation sample '$Violation'; the rule can never fire")
+  if ($checkedViolationSamples.Add("$Pattern`n$Violation") -and $Violation -notmatch $Pattern) {
+    $failures.Add("check_release_policy.ps1: forbidden pattern '$Pattern' (first applied to $RelativePath) does not match its own violation sample '$Violation'; the rule can never fire")
   }
   if ($Content -match $Pattern) {
     $failures.Add("${RelativePath}: forbidden pattern '$Pattern' ($Reason)")

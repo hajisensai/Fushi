@@ -10,6 +10,8 @@
 ///   [kPdfRasterMaxInFlight] 页同时在编（一页 1600 宽的 BGRA 约 14 MB，并发度即内存上限）。
 ///
 /// app 与服务端共用；PDFium 的加载由宿主装配（[ensurePdfium]）。
+///
+/// @docImport 'package:fushi_engine/pdf/pdfium_runtime.dart';
 library;
 
 import 'dart:io';
@@ -20,7 +22,6 @@ import 'dart:typed_data';
 import 'package:fushi_compute/fushi_compute.dart'
     show FfcBgraEncoding, FushiComputeImage;
 import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
-import 'package:fushi_engine/pdf/pdfium_runtime.dart';
 import 'package:fushi_engine/pdf/src/pdf_document_open.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
