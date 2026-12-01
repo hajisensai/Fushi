@@ -15,10 +15,13 @@ import '../helpers/source_guard.dart';
 /// 1. OS 视图焦点只在 `native_surface_focus_arbiter.dart` 一处请求，由
 ///    `PageFocusOwnership.reclaim` 在判据放行后与 Flutter 焦点一起恢复；
 /// 2. 持有 `PageFocusOwnership` 的页面（连同它的 part 文件）不得绕过它裸调
-///    `requestFocus`；
-/// 3. lib/ 下每个挂原生表面的文件都必须归类：要么属于某个持焦页面，要么登记在
-///    [_nonOwnerSurfaceHosts] 并写明为什么不需要回收。新增一个原生表面而没有
-///    归类就红——不会再出现「新页面挂了 WebView、键盘一点就死」却没人发现。
+///    `requestFocus`；页面内两个 Flutter 节点之间的搬运按**接收者节点**逐个登记
+///    （[_intraPageFocusTransfer]），不整份文件豁免；
+/// 3. 原生表面宿主按**传递闭包**推导：直接构造原生表面的类，以及（经登记的原生
+///    表面组件 [_surfaceComponents]）构造 / 混入 / 继承 / 引用它们的类，一路推到
+///    不动点。闭包里每个库都必须归类：持焦页面、原生表面组件（义务继续上推给它的
+///    使用方），或登记在 [_nonOwnerSurfaceHosts] 并写明理由。新页面经组件挂上
+///    WebView 而没有归类就红——组件不能用一句「宿主负责」替使用方豁免。
 ///
 /// 只扫原生表面宿主，不扫全 lib：对话框、输入框之间的页面内焦点转移是正常的
 /// `requestFocus`，不属于这个根因。
@@ -59,33 +62,56 @@ void main() {
     );
   });
 
+  test('裸 requestFocus 扫描：只放行登记的接收者节点', () {
+    const String code = '''
+      _queryFocus.requestFocus();
+      _focusNode.requestFocus();
+      FocusScope.of(context).requestFocus(_queryFocus);
+      final FocusNode n = _queryFocus; n.requestFocus();
+      widget.node?.requestFocus();
+      _queryFocus.requestFocus(_other);
+    ''';
+    final List<String> hits = _bareRequestFocus(code, <String>{'_queryFocus'});
+    expect(hits, hasLength(5), reason: '$hits');
+    expect(hits.first, contains('_focusNode.requestFocus'));
+  });
+
   test('持焦页面不得绕过 PageFocusOwnership 裸调 requestFocus', () {
-    final Set<String> owners = _ownerLibraries(sources);
+    final _Model model = _Model(sources);
     expect(
-      owners,
+      model.ownerLibraries,
       containsAll(_requiredOwners),
       reason: '这些原生表面页必须用统一的焦点所有者（PageFocusOwnership）',
     );
-    final Map<String, _Source> byPath = <String, _Source>{
-      for (final _Source s in sources) s.path: s,
-    };
     final List<String> violations = <String>[];
-    for (final String owner in owners) {
-      final _Source lib = byPath[owner]!;
+    final List<String> stale = <String>[];
+    for (final String owner in model.ownerLibraries) {
       expect(
-        lib.code,
+        model.byPath[owner]!.code,
         contains('FocusReclaimCause'),
         reason: '$owner 的回收必须自证原因（cause），判据按 cause 分流',
       );
-      for (final String path in <String>[owner, ..._partsOf(lib)]) {
-        if (_intraPageFocusTransfer.containsKey(path)) continue;
-        final _Source? s = byPath[path];
-        if (s == null) continue;
-        for (final String line in s.code.split('\n')) {
-          if (line.contains('requestFocus')) {
-            violations.add('$path: ${line.trim()}');
-          }
+    }
+    for (final _Source s in sources) {
+      if (!model.ownerLibraries.contains(s.library)) continue;
+      final Map<String, String> allowed =
+          _intraPageFocusTransfer[s.path] ?? const <String, String>{};
+      for (final String hit in _bareRequestFocus(
+        s.code,
+        allowed.keys.toSet(),
+      )) {
+        violations.add('${s.path}: $hit');
+      }
+      for (final String receiver in allowed.keys) {
+        if (!_receiverCall(receiver).hasMatch(s.code)) {
+          stale.add('${s.path}: $receiver');
         }
+      }
+    }
+    for (final String path in _intraPageFocusTransfer.keys) {
+      final _Source? s = model.byPath[path];
+      if (s == null || !model.ownerLibraries.contains(s.library)) {
+        stale.add('$path（不是持焦页面的库）');
       }
     }
     expect(
@@ -96,44 +122,100 @@ void main() {
           'guardOverlay —— 任何形式的 requestFocus（含 FocusScope.of(context)'
           '.requestFocus(node) 与经局部变量中转）都会绕过该页按 cause 分流的判据，'
           '也拿不到 OS 视图焦点的恢复。确属页面内两个 Flutter 节点之间的搬运，'
-          '登记进 _intraPageFocusTransfer 并写明理由。命中：$violations',
+          '把**接收者节点**登记进 _intraPageFocusTransfer 并写明理由（不整份文件豁免）。'
+          '命中：$violations',
     );
+    expect(stale, isEmpty, reason: '_intraPageFocusTransfer 登记已过期，删掉：$stale');
   });
 
-  test('每个原生表面宿主都已归类（持焦页面或登记的非持焦宿主）', () {
-    final Set<String> owners = _ownerLibraries(sources);
-    final Map<String, _Source> byPath = <String, _Source>{
-      for (final _Source s in sources) s.path: s,
-    };
-    final Set<String> owned = <String>{
-      for (final String o in owners) ...<String>[o, ..._partsOf(byPath[o]!)],
-    };
-    final Set<String> hosts = <String>{
-      for (final _Source s in sources)
-        if (_surface.hasMatch(s.code)) s.path,
-    };
+  test('原生表面宿主闭包：组件的使用方未归类就红', () {
+    final _Model model = _Model(<_Source>[
+      _Source('lib/a/comp.dart', '''
+class Comp extends StatefulWidget {
+  const Comp();
+  static int helper() => 0;
+  State<Comp> createState() => _CompState();
+}
+class _CompState extends State<Comp> {
+  Widget build(BuildContext c) => InAppWebView();
+}
+final Provider<Builder> compBuilderProvider = Provider<Builder>(
+  (Ref ref) => (BuildContext c) => Comp(),
+);
+'''),
+      _Source('lib/a/page.dart', '''
+class Page extends StatelessWidget {
+  Widget build(BuildContext c) => const Comp();
+}
+'''),
+      _Source('lib/a/via_provider.dart', '''
+class Other extends StatelessWidget {
+  Widget build(BuildContext c) => ref.watch(compBuilderProvider)(c);
+}
+'''),
+      _Source('lib/a/static_only.dart', '''
+class Third extends StatelessWidget {
+  Widget build(BuildContext c) => Gap(Comp.helper());
+}
+'''),
+    ]);
+    final Map<String, String> hosts = model.surfaceHostLibraries(
+      components: <String>{'lib/a/comp.dart'},
+      stops: const <String>{},
+    );
+    expect(hosts.keys.toSet(), <String>{
+      'lib/a/comp.dart',
+      'lib/a/page.dart',
+      'lib/a/via_provider.dart',
+    }, reason: '静态方法调用不是构造，不该算宿主：$hosts');
+    final Map<String, String> unregistered = model.surfaceHostLibraries(
+      components: const <String>{},
+      stops: const <String>{},
+    );
+    expect(unregistered.keys.toSet(), <String>{
+      'lib/a/comp.dart',
+    }, reason: '没登记成组件时义务停在组件本身（它自己就必须归类）');
+  });
+
+  test('每个原生表面宿主都已归类（持焦页面 / 组件 / 登记的非持焦宿主）', () {
+    final _Model model = _Model(sources);
+    final Map<String, String> hosts = model.surfaceHostLibraries(
+      components: _surfaceComponents.keys.toSet(),
+      stops: <String>{...model.ownerLibraries, ..._nonOwnerSurfaceHosts.keys},
+    );
     final List<String> unclassified = <String>[
-      for (final String h in hosts)
-        if (!owned.contains(h) && !_nonOwnerSurfaceHosts.containsKey(h)) h,
+      for (final MapEntry<String, String> h in hosts.entries)
+        if (!model.ownerLibraries.contains(h.key) &&
+            !_surfaceComponents.containsKey(h.key) &&
+            !_nonOwnerSurfaceHosts.containsKey(h.key))
+          '${h.key}（${h.value}）',
     ]..sort();
     expect(
       unclassified,
       isEmpty,
       reason:
-          '这些文件挂了原生表面（WebView / media_kit Video / 平台视图），但既不属于'
-          '持 PageFocusOwnership 的页面，也没登记进 _nonOwnerSurfaceHosts。页面有'
-          '键盘快捷键就接 PageFocusOwnership；没有（登录页、预览、装饰背景）就登记'
-          '并写明理由。命中：$unclassified',
+          '这些库会把原生表面（WebView / media_kit Video / 平台视图）挂进自己的界面'
+          '（括号里是推导链），但既不是持 PageFocusOwnership 的页面，也没登记。'
+          '页面有键盘快捷键就接 PageFocusOwnership；只是转手给使用方的组件登记进 '
+          '_surfaceComponents（义务继续上推）；没有页面级键盘（登录页、预览、装饰'
+          '背景、触屏页）就登记进 _nonOwnerSurfaceHosts 并写明理由。命中：$unclassified',
     );
     final List<String> stale = <String>[
-      for (final String h in _nonOwnerSurfaceHosts.keys)
-        if (!hosts.contains(h) || owned.contains(h)) h,
+      for (final String h in <String>[
+        ..._nonOwnerSurfaceHosts.keys,
+        ..._surfaceComponents.keys,
+      ])
+        if (!hosts.containsKey(h) || model.ownerLibraries.contains(h)) h,
     ];
     expect(
       stale,
       isEmpty,
-      reason: '登记已过期（文件不再挂原生表面，或已接入 PageFocusOwnership），删掉：$stale',
+      reason: '登记已过期（不再挂原生表面，或已接入 PageFocusOwnership），删掉：$stale',
     );
+    final Set<String> both = _surfaceComponents.keys.toSet().intersection(
+      _nonOwnerSurfaceHosts.keys.toSet(),
+    );
+    expect(both, isEmpty, reason: '一个库只能归一类：$both');
   });
 }
 
@@ -154,29 +236,46 @@ const Set<String> _requiredOwners = <String>{
   'lib/src/pages/implementations/srs/srs_browse_page.dart',
 };
 
-/// 持焦页面里允许裸 `requestFocus` 的文件：在两个都由 Flutter 拥有的节点之间搬运
-/// 焦点（不是从原生控件手里夺回），套 cause 模型是硬凑。
-const Map<String, String> _intraPageFocusTransfer = <String, String>{
-  'lib/src/pages/implementations/reader_fushi/caret.part.dart':
-      '查词浮层顶栏 ↔ 正文之间的焦点来回，留在 caret 域内',
-  'lib/src/pages/implementations/srs/srs_browse_page.dart':
-      '快捷键聚焦顶部搜索框（页面内 Flutter 输入框之间的转移）',
+/// 持焦页面里允许裸 `<接收者>.requestFocus()` 的**节点**（按文件 → 接收者登记）：
+/// 在两个都由 Flutter 拥有的节点之间搬运焦点（不是从原生控件手里夺回），套 cause
+/// 模型是硬凑。只放行 `<接收者>.requestFocus()` 这一种写法；同文件里别的接收者、
+/// `FocusScope.of(context).requestFocus(x)`、经局部变量中转一律照样判红。
+const Map<String, Map<String, String>> _intraPageFocusTransfer =
+    <String, Map<String, String>>{
+      'lib/src/pages/implementations/reader_fushi/caret.part.dart':
+          <String, String>{
+            '_popupHeaderScope': '光标在弹窗顶部按上：焦点从正文搬到查词浮层顶栏（Flutter 按钮）',
+            '_focusNode':
+                '顶栏 ↔ 正文来回搬运时光标正忙（caretBusy），PageFocusOwnership 的判据'
+                '按设计拒绝回收；这是 caret 域内的 Flutter 节点切换，不是从原生控件夺回',
+          },
+      'lib/src/pages/implementations/srs/srs_browse_page.dart':
+          <String, String>{'_queryFocus': 'Ctrl+F 聚焦顶部搜索框（页面内 Flutter 输入框）'},
+    };
+
+/// 原生表面组件：自己不持焦，把原生表面转手交给使用方——**义务继续上推**，使用方
+/// （构造 / 混入 / 继承 / 经 provider 取用它的库）同样必须归类。
+const Map<String, String> _surfaceComponents = <String, String>{
+  'lib/src/media/video/web_video_session.dart': '网页视频的 WebView 表面',
+  'lib/src/pages/implementations/dictionary_popup_webview.dart': '查词弹窗 WebView',
+  'lib/src/pages/implementations/dictionary_popup_layer.dart': '查词弹窗栈',
+  'lib/src/pages/implementations/dictionary_page_mixin.dart': '查词宿主 mixin',
+  'lib/src/pages/base_source_page.dart': '媒体页基类（挂查词弹窗栈）',
+  'lib/src/pages/implementations/srs/srs_card_face.dart': '复习卡面 WebView',
+  'lib/src/pages/implementations/srs/srs_card_video_clip.dart': '卡面视频片段',
+  'lib/src/pages/implementations/srs/srs_fushi_card_view.dart': 'Fushi 卡片视图',
+  'lib/src/pages/implementations/srs/srs_browse_preview.dart': '浏览页卡面预览',
+  'lib/src/pages/implementations/srs/srs_card_lookup.dart': '卡面 / 浏览器查词宿主',
+  'lib/src/pages/implementations/srs/srs_note_preview.dart': '笔记预览卡面',
 };
 
-/// 挂原生表面、但不持 PageFocusOwnership 的文件，以及为什么不需要回收。
+/// 挂原生表面、但不持 PageFocusOwnership 的库，以及为什么不需要回收。
 const Map<String, String> _nonOwnerSurfaceHosts = <String, String>{
-  // —— 原生表面组件：宿主页持焦并负责回收 ——
-  'lib/src/media/video/web_video_session.dart':
-      '网页视频的 WebView 组件，宿主 web_video_fushi_page 持 PageFocusOwnership',
-  'lib/src/pages/implementations/dictionary_popup_webview.dart':
-      '查词浮层组件，宿主页经 FocusReclaimCause.popupRendered / popupDismissed 回收',
-  'lib/src/pages/implementations/srs/srs_card_face.dart':
-      '卡面组件，宿主 srs_review_page / srs_browse_page 持 PageFocusOwnership',
-  'lib/src/pages/implementations/srs/srs_card_video_clip.dart':
-      '卡面视频片段组件，宿主同 srs_card_face',
   // —— 网页本身需要 OS 键盘焦点（用户要在网页里打字）——
   'lib/src/web_browser/tab_view/web_browser_tab_view.dart':
       '浏览器：网页输入框必须拿到 OS 焦点，不能一律交还 FlutterView',
+  'lib/src/pages/implementations/fushi_web_browser_page.dart':
+      '浏览器壳：标签页 WebView 归 web_browser_tab_view，网页输入框要 OS 焦点',
   'lib/src/media/discovery/download_gateway_challenge_page.dart':
       '网页验证页，用户在网页里操作',
   'lib/src/media/manga/cookie/cloudflare_challenge_page.dart': '网页验证页，用户在网页里操作',
@@ -185,10 +284,20 @@ const Map<String, String> _nonOwnerSurfaceHosts = <String, String>{
       '网页登录页，用户在网页里输入账号',
   'lib/src/pages/implementations/music/music_plugin_login.dart':
       '网页登录页，用户在网页里输入账号',
-  // —— 只做预览 / 装饰，页面没有键盘快捷键 ——
+  // —— 只做预览 / 装饰，键盘归页面里的编辑框（点一下 Flutter 编辑框即取回 OS 焦点）——
   'lib/src/anki/anki_video_template_page.dart': '模板预览，键盘归页面里的编辑框',
   'lib/src/anki/lapis_style_editor_page.dart': '样式预览，键盘归页面里的编辑框',
   'lib/src/pages/implementations/dict_style_preview.dart': '词典样式预览，无键盘交互',
+  'lib/src/pages/implementations/srs/srs_card_appearance_page.dart':
+      '卡面外观页：预览卡面只读，键盘归左侧控件',
+  'lib/src/pages/implementations/srs/srs_field_editors.dart':
+      '字段编辑器：预览卡面只读，键盘归字段输入框',
+  'lib/src/pages/implementations/srs/srs_field_info_page.dart':
+      '字段说明页：预览卡面只读，键盘归说明输入框',
+  'lib/src/pages/implementations/srs/srs_note_editor_page.dart':
+      '笔记编辑页：预览卡面只读，键盘归字段输入框',
+  'lib/src/pages/implementations/srs/srs_template_editor_page.dart':
+      '模板编辑器：预览卡面只读，键盘归源码编辑框',
   'lib/src/pages/implementations/feedback/feedback_dev_video_page.dart':
       '开发者反馈视频预览，无页面级快捷键',
   'lib/src/pages/implementations/music/music_lyrics_mv_backdrop.dart':
@@ -196,14 +305,46 @@ const Map<String, String> _nonOwnerSurfaceHosts = <String, String>{
   'lib/src/pages/implementations/music/music_mv_page.dart': 'MV 播放页，无页面级键盘处理',
   'lib/src/utils/components/glass/fushi_native_material.dart':
       'AppKit / UIKit 原生材质背景，不可聚焦、不接键盘',
+  // —— 触屏 / 无页面级键盘的查词弹窗宿主 ——
+  'lib/src/pages/implementations/game_stream_companion_page.dart':
+      '游戏串流副屏的触屏查词面板，无页面级键盘处理',
+  'lib/src/pages/implementations/video_remote_page.dart':
+      '手机字幕遥控器（触屏），无页面级键盘处理',
+  'lib/src/media/favorites/favorite_batch_mining.dart':
+      '收藏夹批量制卡进度页：弹窗只用来渲染取字段，无键盘交互',
+  'lib/src/media/audiobook/floating_lyric_lookup_host.dart':
+      '悬浮字幕点词查词的宿主（请求来自独立 native 悬浮窗），本身无页面级键盘',
+  // —— 有页面级键盘、尚未接入 PageFocusOwnership 的查词弹窗宿主（BUG-5695）——
+  'lib/src/pages/implementations/game_stream_page.dart':
+      'BUG-5695：弹窗关闭后 OS 焦点未交回，接入 PageFocusOwnership 后删登记',
+  'lib/src/pages/implementations/home_dictionary_page.dart':
+      'BUG-5695：弹窗关闭后 OS 焦点未交回，接入 PageFocusOwnership 后删登记',
+  'lib/src/pages/implementations/music/music_lyrics_page.dart':
+      'BUG-5695：弹窗关闭后 OS 焦点未交回，接入 PageFocusOwnership 后删登记',
+  'lib/src/pages/implementations/reader_pdf_page.dart':
+      'BUG-5695：弹窗关闭后 OS 焦点未交回，接入 PageFocusOwnership 后删登记',
+  'lib/src/pages/implementations/texthooker_page.dart':
+      'BUG-5695：弹窗关闭后 OS 焦点未交回，接入 PageFocusOwnership 后删登记',
+  'lib/src/pages/implementations/popup_dictionary_page.dart':
+      'BUG-5695：弹窗关闭后 OS 焦点未交回，接入 PageFocusOwnership 后删登记',
 };
 
 class _Source {
-  _Source(this.path, this.raw) : code = maskCommentsAndStrings(raw);
+  _Source(this.path, this.raw) : code = maskCommentsAndStrings(raw) {
+    final RegExpMatch? partOf = _partOfDirective.firstMatch(raw);
+    library = partOf == null
+        ? path
+        : Uri.parse(
+            '${path.substring(0, path.lastIndexOf('/'))}/',
+          ).resolve(partOf.group(1)!).toString();
+  }
 
   final String path;
   final String raw;
   final String code;
+
+  /// 所属库的主文件（part 文件取 `part of` 指向的文件）。
+  late final String library;
 }
 
 List<_Source> _libSources() => <_Source>[
@@ -215,22 +356,205 @@ List<_Source> _libSources() => <_Source>[
       _Source(e.path.replaceAll(r'\', '/'), e.readAsStringSync()),
 ];
 
-/// 构造 PageFocusOwnership 的库（类本身所在文件除外）。
-Set<String> _ownerLibraries(List<_Source> sources) => <String>{
-  for (final _Source s in sources)
-    if (s.path != 'lib/src/focus/page_focus_ownership.dart' &&
-        s.code.contains('PageFocusOwnership(') &&
-        !RegExp(r'^part of ', multiLine: true).hasMatch(s.code))
-      s.path,
-};
+final RegExp _partOfDirective = RegExp(r"^part of '([^']+)';", multiLine: true);
 
-final RegExp _partDirective = RegExp(r"^part '([^']+)';", multiLine: true);
+final RegExp _requestFocusWord = RegExp(r'\brequestFocus\b');
 
-/// [lib] 的 part 文件（仓库相对路径）。路径从原文取（掩码会抹掉字符串）。
-List<String> _partsOf(_Source lib) {
-  final String dir = lib.path.substring(0, lib.path.lastIndexOf('/'));
-  return <String>[
-    for (final RegExpMatch m in _partDirective.allMatches(lib.raw))
-      Uri.parse('$dir/').resolve(m.group(1)!).toString(),
+RegExp _receiverCall(String receiver) => RegExp(
+  r'(?<![\w$.?])' + RegExp.escape(receiver) + r'\s*\.\s*requestFocus\s*\(\s*\)',
+);
+
+/// [code]（已掩码）里每一处 `requestFocus`，除了 `<allowed 接收者>.requestFocus()`。
+List<String> _bareRequestFocus(String code, Set<String> allowed) {
+  final List<RegExp> exempt = <RegExp>[
+    for (final String r in allowed) _receiverCall(r),
   ];
+  final Set<int> exemptAt = <int>{
+    for (final RegExp e in exempt)
+      for (final RegExpMatch m in e.allMatches(code))
+        m.start + code.substring(m.start, m.end).indexOf('requestFocus'),
+  };
+  return <String>[
+    for (final RegExpMatch m in _requestFocusWord.allMatches(code))
+      if (!exemptAt.contains(m.start)) _lineAt(code, m.start),
+  ];
+}
+
+String _lineAt(String code, int offset) {
+  final int start = code.lastIndexOf('\n', offset) + 1;
+  final int end = code.indexOf('\n', offset);
+  return code.substring(start, end < 0 ? code.length : end).trim();
+}
+
+/// 一个顶层声明（类 / mixin / extension，或顶层函数 / 变量）。
+class _Unit {
+  _Unit(this.source, this.name, this.header, this.body, {required this.isType});
+
+  final _Source source;
+  final String name;
+
+  /// `extends / with / implements / on` 子句（只对类型有）。
+  final String header;
+  final String body;
+  final bool isType;
+
+  bool get isPrivate => name.startsWith('_');
+
+  /// 别处「用到」本声明的写法：类型只认构造（含声明过的命名构造、`.new` 撕下），
+  /// 静态方法调用不算；顶层函数 / 变量认任何标识符引用。
+  late final RegExp use = isType
+      ? RegExp(
+          r'(?<![\w$.])' +
+              RegExp.escape(name) +
+              r'(?:\s*\.\s*(?:' +
+              <String>[
+                'new',
+                for (final RegExpMatch m in RegExp(
+                  r'^\s*(?:const\s+|factory\s+)*' +
+                      RegExp.escape(name) +
+                      r'\.(\w+)\s*\(',
+                  multiLine: true,
+                ).allMatches(body))
+                  m.group(1)!,
+              ].join('|') +
+              r'))?(?:\s*<[^()]*?>)?\s*\(|' +
+              r'(?<![\w$.])' +
+              RegExp.escape(name) +
+              r'\s*\.\s*new\b',
+        )
+      : RegExp(r'(?<![\w$.])' + RegExp.escape(name) + r'(?![\w$])');
+
+  late final RegExp typeRef = RegExp(
+    r'(?<![\w$.])' + RegExp.escape(name) + r'(?![\w$])',
+  );
+
+  @override
+  String toString() => name;
+}
+
+final RegExp _typeDecl = RegExp(
+  r'^(?:abstract\s+|final\s+|base\s+|sealed\s+|interface\s+)*'
+  r'(?:class|mixin|extension)\s+(\w+)([^{]*)\{',
+  multiLine: true,
+);
+final RegExp _topLevelStart = RegExp(r'^[A-Za-z_]');
+final RegExp _topLevelName = RegExp(
+  r'(\w+)\s*(?:<[^()=]*>)?\s*(?:\(|=(?![=>])|;)',
+);
+
+class _Model {
+  _Model(this.sources)
+    : byPath = <String, _Source>{for (final _Source s in sources) s.path: s};
+
+  final List<_Source> sources;
+  final Map<String, _Source> byPath;
+
+  /// 构造 PageFocusOwnership 的库（类本身所在文件除外）。
+  late final Set<String> ownerLibraries = <String>{
+    for (final _Source s in sources)
+      if (s.path != 'lib/src/focus/page_focus_ownership.dart' &&
+          s.code.contains('PageFocusOwnership('))
+        s.library,
+  };
+
+  late final List<_Unit> units = <_Unit>[
+    for (final _Source s in sources) ..._unitsOf(s),
+  ];
+
+  static List<_Unit> _unitsOf(_Source s) {
+    final String c = s.code;
+    final List<_Unit> out = <_Unit>[];
+    void topLevel(String segment) {
+      final StringBuffer body = StringBuffer();
+      String? name;
+      void flush() {
+        if (name != null) {
+          out.add(_Unit(s, name!, '', body.toString(), isType: false));
+        }
+        body.clear();
+        name = null;
+      }
+
+      for (final String line in segment.split('\n')) {
+        if (_topLevelStart.hasMatch(line) &&
+            !RegExp(r'^(?:import|export|part|library)\b').hasMatch(line)) {
+          flush();
+          name = _topLevelName.firstMatch(line)?.group(1);
+        }
+        body.writeln(line);
+      }
+      flush();
+    }
+
+    int last = 0;
+    for (final RegExpMatch m in _typeDecl.allMatches(c)) {
+      if (m.start < last) continue;
+      int depth = 0;
+      int i = m.end - 1;
+      for (; i < c.length; i++) {
+        if (c[i] == '{') {
+          depth++;
+        } else if (c[i] == '}' && --depth == 0) {
+          break;
+        }
+      }
+      topLevel(c.substring(last, m.start));
+      out.add(
+        _Unit(
+          s,
+          m.group(1)!,
+          m.group(2)!,
+          c.substring(m.end, i < c.length ? i : c.length),
+          isType: true,
+        ),
+      );
+      last = i + 1;
+    }
+    if (last < c.length) topLevel(c.substring(last));
+    return out;
+  }
+
+  /// 把原生表面挂进界面的库 → 推导链（`A <- B <- InAppWebView(`）。
+  ///
+  /// 直接构造原生表面的声明是起点；之后迭代到不动点：声明 u 用到（构造 / 混入 /
+  /// 继承 / 经 provider 引用）已在闭包里的声明 v，且 v 在**同一个库**里或 v 的库是
+  /// [components]，则 u 也进闭包。[stops] 里的库（持焦页、登记的非持焦宿主）自己
+  /// 进闭包但不再上推——它们已经对这块原生表面负责。
+  Map<String, String> surfaceHostLibraries({
+    required Set<String> components,
+    required Set<String> stops,
+  }) {
+    final Map<_Unit, String> chain = <_Unit, String>{
+      for (final _Unit u in units)
+        if (_surface.hasMatch(u.body))
+          u: '$u <- ${_surface.firstMatch(u.body)!.group(0)}',
+    };
+    bool changed = true;
+    while (changed) {
+      changed = false;
+      for (final _Unit u in units) {
+        if (chain.containsKey(u)) continue;
+        for (final MapEntry<_Unit, String> e in chain.entries.toList()) {
+          final _Unit v = e.key;
+          final bool sameLibrary = v.source.library == u.source.library;
+          if (!sameLibrary &&
+              (v.isPrivate ||
+                  stops.contains(v.source.library) ||
+                  !components.contains(v.source.library))) {
+            continue;
+          }
+          if (v.use.hasMatch(u.body) || v.typeRef.hasMatch(u.header)) {
+            chain[u] = '$u <- ${e.value}';
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    final Map<String, String> hosts = <String, String>{};
+    for (final MapEntry<_Unit, String> e in chain.entries) {
+      hosts.putIfAbsent(e.key.source.library, () => e.value);
+    }
+    return hosts;
+  }
 }
