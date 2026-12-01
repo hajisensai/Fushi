@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show buildSpreadPageHtml;
+import 'package:fushi/src/reader/reader_js_event.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 import 'package:fushi/src/reader/reader_search_navigation.dart';
 
 import '../../helpers/source_guard.dart';
@@ -141,8 +143,9 @@ void main() {
     });
   });
   group('④ spread 就绪回报带代际，旧文档晚到的就绪不算当前导航完成', () {
-    test('spread 文档把装载时的导航代际随 spreadReady 回报', () {
+    test('spread 文档把装载时的导航代际随 spreadReady 回报（位置参数 + 信封）', () {
       final String html = buildSpreadPageHtml(
+        documentId: 9,
         navigationGeneration: 42,
         leftUrl: 'l.png',
         rightUrl: 'r.png',
@@ -150,40 +153,74 @@ void main() {
         swipeFastDistThreshold: 22,
         swipeFastVelocity: 300,
       );
-      expect(html, contains("callHandler('spreadReady', 42)"));
-      expect(html.contains("callHandler('spreadReady')"), isFalse);
+      expect(html, contains("window.fushiBridge.emit('spreadReady', 42)"));
+      // 信封：这份文档的 id 与装载时的代次。
+      expect(html, contains('var doc = 9, gen = 42'));
+      // 宿主通道只在发送口里出现一次；页面脚本自己不碰 callHandler。
+      final String bridge = webViewEventBridgeScript(
+        envelope: (doc: 9, gen: 42),
+      );
+      expect(html, contains(bridge));
+      expect(html.replaceFirst(bridge, '').contains('callHandler'), isFalse);
     });
 
-    test('代际解析：缺失 / 非数字 / 非整数一律不属于任何导航', () {
-      expect(readerReportedNavigationGeneration(<dynamic>[7], 0), 7);
-      expect(readerReportedNavigationGeneration(<dynamic>[7.0], 0), 7);
-      expect(readerReportedNavigationGeneration(<dynamic>[], 0), isNull);
-      expect(readerReportedNavigationGeneration(<dynamic>['7'], 0), isNull);
-      expect(readerReportedNavigationGeneration(<dynamic>[7.5], 0), isNull);
+    test('代次取自信封：缺失 / 非整数的信封不属于任何文档', () {
+      ReaderJsEnvelope? envelope(List<dynamic> raw) =>
+          ReaderJsEnvelope.split(raw)?.envelope;
       expect(
-        readerReportedNavigationGeneration(<dynamic>[double.nan], 0),
+        envelope(<dynamic>[
+          42,
+          <String, dynamic>{'doc': 3, 'gen': 7},
+        ])?.gen,
+        7,
+      );
+      expect(
+        envelope(<dynamic>[
+          <String, dynamic>{'doc': 3.0, 'gen': 7.0},
+        ])?.doc,
+        3,
+      );
+      expect(envelope(<dynamic>[]), isNull);
+      expect(envelope(<dynamic>[42]), isNull);
+      expect(
+        envelope(<dynamic>[
+          <String, dynamic>{'doc': 3, 'gen': '7'},
+        ]),
         isNull,
       );
-      expect(readerReportedNavigationGeneration(<dynamic>[null, 3], 1), 3);
+      expect(
+        envelope(<dynamic>[
+          <String, dynamic>{'doc': 3, 'gen': 7.5},
+        ]),
+        isNull,
+      );
+      expect(
+        envelope(<dynamic>[
+          <String, dynamic>{'doc': 3, 'gen': 7, 'extra': 1},
+        ]),
+        isNull,
+      );
       // 旧文档代际晚到的回执由位置机忽略：fushi_engine
       // test/epub/reading_position_machine_test.dart「旧代的回执被忽略」。
     });
 
-    test('spreadReady 处理器把带代际的回执交给位置机，落地通知有声书控制器', () {
-      final String source = maskComments(corpus);
-      final int start = source.indexOf("handlerName: 'spreadReady',");
+    test('spreadReady 事件把信封代际交给位置机，落地通知有声书控制器', () {
+      final String source = compactCode(maskComments(corpus));
+      final int start = source.indexOf(compactCode('case ReaderSpreadReady():'));
       expect(start, isNonNegative);
-      final int callback = source.indexOf('callback:', start);
-      final String handler = balancedBlockFrom(source, callback);
-      final int parse = handler.indexOf(
-        'readerReportedNavigationGeneration(args, 0)',
+      final String handler = source.substring(
+        start,
+        source.indexOf('return null;', start),
       );
-      final int receipt = handler.indexOf('RestoreCompleted(');
-      expect(parse, isNonNegative);
-      expect(receipt, greaterThan(parse), reason: '代际判据在位置机里，回执必须带代际');
       expect(
-        compactCode(handler.substring(receipt)),
-        contains(compactCode('surface: RestoreSurface.spread,')),
+        handler,
+        contains(
+          compactCode(
+            'RestoreCompleted( reportedGeneration: event.generation, '
+            'surface: RestoreSurface.spread, )',
+          ),
+        ),
+        reason: '代际判据在位置机里，回执必须带信封代际',
       );
       expect(
         handler.contains('_restoreInFlight = false;'),

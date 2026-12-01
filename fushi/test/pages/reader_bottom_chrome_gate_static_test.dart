@@ -108,8 +108,8 @@ void main() {
     () {
       final String spread = _functionSource(
         src,
-        "handlerName: 'spreadReady'",
-        "handlerName: 'onPointerSeek'",
+        'void _onSpreadReady(int generation) {',
+        '\n  }\n',
       );
       expect(
         spread.replaceAll(RegExp(r'\s+'), ''),

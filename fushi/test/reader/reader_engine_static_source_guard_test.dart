@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// 守卫：阅读器引擎 JS 的 per-nav 参数走 [ReaderEngineConfig] 运行时读取，引擎源码本身
 /// 只依赖 view-mode 与编译期常量。
@@ -26,95 +26,70 @@ void main() {
   late String webview;
 
   setUpAll(() {
-    webview = File(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
+    webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
+    ).replaceAll('\r\n', '\n');
   });
 
   group('1. 引擎源码与导航状态无关', () {
-    test('引擎构造器是 static，参数表只有 view-mode 开关', () {
-      // 这是本改动的地基：static 让编译器保证引擎源码不可能掺进 _settings /
-      // 恢复目标 / MediaQuery 这类每次导航才知道的值。
-      // static 保证读不到实例状态；参数表只许有 view-mode 两个开关——多一个
-      // per-nav 参数，引擎就会随导航变化，memoize 立刻失效。
-      final int declIdx = webview.indexOf(
-        'static String _buildReaderEngineSource({',
-      );
+    test('引擎源码只由 view-mode 决定（memoize 的地基）', () {
+      // ReaderEngineBundle 是 static、只收一个 ReaderViewMode：编译器保证引擎源码不可能
+      // 掺进 _settings / _initialProgress / MediaQuery 这类每次导航才知道的值。
+      final String bundle = File(
+        'lib/src/reader/reader_engine_bundle.dart',
+      ).readAsStringSync().replaceAll('\r\n', '\n');
+      expect(bundle, contains('static String source(ReaderViewMode mode) =>'));
       expect(
-        declIdx,
-        isNonNegative,
-        reason: '_buildReaderEngineSource 必须是 static',
-      );
-      final String params = webview.substring(
-        declIdx,
-        webview.indexOf('}) {', declIdx),
-      );
-      expect(params.contains('required bool vnMode,'), isTrue);
-      expect(params.contains('required bool continuousMode,'), isTrue);
-      expect(
-        'required '.allMatches(params).length,
-        2,
-        reason:
-            '参数表只许有 vnMode / continuousMode 两个 view-mode 开关；'
-            '多一个 per-nav 参数，引擎就会随导航变化，memoize 立刻失效',
+        bundle,
+        contains('static String assemble(\n    ReaderViewMode mode, {'),
       );
       expect(
         webview.contains('String _buildReaderSetupScript({'),
         isFalse,
         reason: '旧的 per-nav 拼装入口必须彻底消失，不能两条路并存',
       );
-    });
-
-    test('三种 shell 的源码访问器同样无参', () {
-      final String pagination = File(
-        'lib/src/reader/reader_pagination_scripts.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
-      final String vn = File(
-        'lib/src/reader/reader_visual_novel_scripts.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
       expect(
-        pagination.contains('static String paginatedShellSource() {'),
-        isTrue,
-      );
-      expect(
-        pagination.contains('static String continuousShellSource() {'),
-        isTrue,
-      );
-      expect(vn.contains('static String vnShellScript() => _shell();'), isTrue);
-      expect(
-        pagination.contains('static String shellScript('),
+        webview.contains('_buildReaderEngineSource'),
         isFalse,
-        reason: '旧的按模式插值的 shellScript 必须消失',
+        reason: '引擎由 ReaderEngineBundle 装配，webview 里不再有第二份拼装',
       );
     });
 
     test('同一进程里同一模式的引擎源码恒定（memoize 的前提）', () {
-      expect(readerFushiEngineSource(), same(readerFushiEngineSource()));
       expect(
-        readerFushiEngineSource(continuousMode: true),
-        same(readerFushiEngineSource(continuousMode: true)),
+        ReaderEngineBundle.source(ReaderViewMode.paginated),
+        same(ReaderEngineBundle.source(ReaderViewMode.paginated)),
       );
       expect(
-        readerFushiEngineSource(vnMode: true),
-        same(readerFushiEngineSource(vnMode: true)),
+        ReaderEngineBundle.source(ReaderViewMode.continuous),
+        same(ReaderEngineBundle.source(ReaderViewMode.continuous)),
+      );
+      expect(
+        ReaderEngineBundle.source(ReaderViewMode.vn),
+        same(ReaderEngineBundle.source(ReaderViewMode.vn)),
       );
       // 三种模式各自不同（没有被 memoize key 串味）。
       expect(
-        readerFushiEngineSource() ==
-            readerFushiEngineSource(continuousMode: true),
+        ReaderEngineBundle.source(ReaderViewMode.paginated) ==
+            ReaderEngineBundle.source(ReaderViewMode.continuous),
         isFalse,
       );
     });
 
     test('引擎只定义不执行，install 之外没有顶层副作用', () {
-      final String src = readerFushiEngineSource().trim();
-      expect(
-        src.startsWith('window.__fushiEngine = {'),
-        isTrue,
-        reason:
-            '引擎顶层只能是一个 window.__fushiEngine 对象字面量赋值；'
-            '顶层副作用会脱离 install 的时序控制',
-      );
+      final String src = ReaderEngineBundle.source(
+        ReaderViewMode.paginated,
+      ).trim();
+      // 顶层只有四个全局赋值：常量表、跨宿主片段表、模块函数表、mode 模块数组，最后是
+      // install.js 的 window.__fushiEngine 对象字面量；模块体全部包在函数里，由 install
+      // 按名调用——顶层副作用会脱离 install 的时序控制。
+      expect(src.startsWith('window.__fushiEngineK = {'), isTrue);
+      final String entry = readerEngineFile('install').trim();
+      expect(entry.startsWith('window.__fushiEngine = {'), isTrue);
+      expect(entry.endsWith('};'), isTrue);
       expect(src.endsWith('};'), isTrue);
       expect('install: function(C) {'.allMatches(src).length, 1);
     });
@@ -126,14 +101,16 @@ void main() {
       // 行而假绿（本轮负向验证实测过——删掉整个 caret 载荷，特征行版本照样全绿）。
       // 比对对象取压缩**之前**的引擎，因为载荷是字面拼接、压缩后才逐行剥注释。
       final Map<String, String> payloads = <String, String>{
-        'selection': ReaderSelectionScripts.source(),
-        'longPressDrag': ReaderSelectionScripts.longPressDragGestureScript(),
+        // 引擎里是选词脚本本体；`ReaderSelectionScripts.source()` 给别的宿主时多前置一份
+        // 不带信封的事件发送口，阅读器的发送口由装章注入批的第一段装。
+        'selection': readerEngineFile('selection'),
+        'longPressDrag': readerEngineFile('long_press_drag'),
         'caret': ReaderCaretScripts.source(),
       };
       final Map<String, String> engines = <String, String>{
-        'paged': readerFushiEngineSourceUncompacted(),
-        'continuous': readerFushiEngineSourceUncompacted(continuousMode: true),
-        'vn': readerFushiEngineSourceUncompacted(vnMode: true),
+        'paged': ReaderEngineBundle.assemble(ReaderViewMode.paginated),
+        'continuous': ReaderEngineBundle.assemble(ReaderViewMode.continuous),
+        'vn': ReaderEngineBundle.assemble(ReaderViewMode.vn),
       };
       engines.forEach((String mode, String engine) {
         payloads.forEach((String name, String payload) {
@@ -146,22 +123,21 @@ void main() {
           );
         });
       });
-      // 每种模式还必须整段带上**自己那一份** shell。
-      final Map<String, String> shells = <String, String>{
-        'paged': _stripScriptTags(
-          ReaderPaginationScripts.paginatedShellSource(),
-        ),
-        'continuous': _stripScriptTags(
-          ReaderPaginationScripts.continuousShellSource(),
-        ),
-        'vn': _stripScriptTags(ReaderVisualNovelScripts.vnShellScript()),
+      // 每种模式还必须整段带上**自己那一份** mode 文件（清单顺序）。
+      const Map<String, ReaderViewMode> modes = <String, ReaderViewMode>{
+        'paged': ReaderViewMode.paginated,
+        'continuous': ReaderViewMode.continuous,
+        'vn': ReaderViewMode.vn,
       };
-      shells.forEach((String mode, String shell) {
-        expect(
-          engines[mode]!.contains(shell),
-          isTrue,
-          reason: '$mode 引擎没有整段带上自己那一份 shell',
-        );
+      modes.forEach((String mode, ReaderViewMode viewMode) {
+        for (final String name
+            in ReaderEngineAssets.manifest.modes[viewMode]!) {
+          expect(
+            engines[mode]!.contains(readerEngineFile(name)),
+            isTrue,
+            reason: '$mode 引擎没有整段带上 $name.js',
+          );
+        }
       });
     });
 
@@ -172,9 +148,9 @@ void main() {
         'vn': 'vn',
       };
       final Map<String, String> engines = <String, String>{
-        'paged': readerFushiEngineSource(),
-        'continuous': readerFushiEngineSource(continuousMode: true),
-        'vn': readerFushiEngineSource(vnMode: true),
+        'paged': ReaderEngineBundle.source(ReaderViewMode.paginated),
+        'continuous': ReaderEngineBundle.source(ReaderViewMode.continuous),
+        'vn': ReaderEngineBundle.source(ReaderViewMode.vn),
       };
       engines.forEach((String mode, String engine) {
         expect(
@@ -182,17 +158,25 @@ void main() {
             'window.__fushiShells.${expected[mode]} = function(C)',
           ),
           isTrue,
-          reason: '\$mode 引擎必须装 \${expected[mode]} shell',
+          reason: '$mode 引擎必须装 ${expected[mode]} shell',
         );
-        // 分流仍读运行时 C：Dart 只决定嵌哪一份，不决定运行时走哪条分支。
-        expect(engine.contains('if (C.vnMode)'), isTrue);
-        expect(engine.contains('if (C.continuousMode)'), isTrue);
+        // 只装自己那一份：别的 mode 的工厂不在这份 bundle 里。
+        for (final String other in expected.values) {
+          if (other == expected[mode]) continue;
+          expect(
+            engine.contains('window.__fushiShells.$other = function(C)'),
+            isFalse,
+            reason: '$mode 引擎混进了 $other shell',
+          );
+        }
+        // 运行时按 C.viewMode 取工厂（core 的 __fushiInstallShell）。
+        expect(engine.contains('window.__fushiShells[name]'), isTrue);
         expect(engine.contains('window.__fushiInstallShell(C);'), isTrue);
       });
     });
 
     test('caret / furigana 的初始化改成读运行时 config', () {
-      final String engine = readerFushiEngineSource();
+      final String engine = ReaderEngineBundle.source(ReaderViewMode.paginated);
       expect(engine.contains('window.fushiCaret.init({'), isTrue);
       expect(engine.contains('color: C.caretColor,'), isTrue);
       // 振假名三态后 JS 不再按 C.furiganaMode 分支（隐藏由 CSS 承担，揭示在
@@ -205,7 +189,7 @@ void main() {
 
   group('3. 每章注入载荷必须保持极小（收益本身）', () {
     test('boot 载荷只有 config + 一次 install 调用，不含引擎本体', () {
-      final String boot = readerFushiEngineBoot(_sampleConfig());
+      final String boot = ReaderEngineBundle.boot(_sampleConfig());
       expect(
         boot.length,
         lessThan(4096),
@@ -256,32 +240,32 @@ void main() {
     });
 
     test('BUG-1812 engine turns margin percentages into Dart-sized pixels', () {
-      final String engine = readerFushiEngineSource();
+      final String engine = ReaderEngineBundle.source(ReaderViewMode.paginated);
       expect(engine, contains('window.__fushiApplyReaderMargins = function'));
       expect(engine, contains('h * pct(C.marginTop) / 100'));
       expect(engine, contains('w * pct(C.marginRight) / 100'));
       expect(engine, contains("setProperty('--reader-margin-top'"));
       expect(
-        ReaderPaginationScripts.paginatedShellSource(),
+        readerEngineModeJs(ReaderViewMode.paginated),
         contains(
           'window.__fushiApplyReaderMargins(newWidth, newViewportHeight)',
         ),
         reason: 'resizing a paginated reader must recompute pixel margins',
       );
       expect(
-        ReaderPaginationScripts.continuousShellSource(),
+        readerEngineModeJs(ReaderViewMode.continuous),
         contains('window.__fushiApplyReaderMargins(newWidth, newHeight)'),
       );
       expect(
-        ReaderVisualNovelScripts.vnShellScript(),
+        readerEngineModeJs(ReaderViewMode.vn),
         contains('window.__fushiApplyReaderMargins(w, h)'),
       );
     });
 
     test('三种 shell 回传 immutable navigation generation', () {
-      final String pagination = ReaderPaginationScripts.paginatedShellSource();
-      final String continuous = ReaderPaginationScripts.continuousShellSource();
-      final String vn = ReaderVisualNovelScripts.vnShellScript();
+      final String pagination = readerEngineModeJs(ReaderViewMode.paginated);
+      final String continuous = readerEngineModeJs(ReaderViewMode.continuous);
+      final String vn = readerEngineModeJs(ReaderViewMode.vn);
       for (final String shell in <String>[pagination, continuous, vn]) {
         expect(shell, contains("'onRestoreComplete'"));
         expect(
@@ -310,9 +294,8 @@ void main() {
         reason: '收尾只在位置机确认是当前一代之后（RestoreSucceeded）才做',
       );
       expect(webview, contains('navigationGeneration: gen,'));
-      // BUG-3798：代际解析收敛到 readerReportedNavigationGeneration（spreadReady 共用）。
-      expect(webview, contains('readerReportedNavigationGeneration(args, 1)'));
-      expect(webview, contains('reportedGeneration: generation,'));
+      // BUG-3798 / G3：代次取自事件信封（ReaderJsEnvelope.split 统一校验，spreadReady 共用）。
+      expect(webview, contains('reportedGeneration: event.generation,'));
     });
   });
 
@@ -323,7 +306,7 @@ void main() {
       // evalSetupScript 打点之前、同一个 _navigateGeneration 守卫下。
       final int buildIdx = webview.indexOf('final String setupScript =');
       final int evalIdx = webview.indexOf(
-        'await controller.evaluateJavascript(source: setupScript);',
+        'await controller.evaluateJavascript(source: setupScript),',
       );
       final int markIdx = webview.indexOf(
         "ReaderChapterPerfTrace.mark('evalSetupScript')",
@@ -332,30 +315,52 @@ void main() {
       expect(evalIdx, greaterThan(buildIdx));
       expect(markIdx, greaterThan(evalIdx));
       expect(
-        readerFushiEngineSource().contains(
-          "if (document.readyState === 'complete')",
-        ),
+        ReaderEngineBundle.source(
+          ReaderViewMode.paginated,
+        ).contains("if (document.readyState === 'complete')"),
         isTrue,
         reason: 'shell 的 load / readyState 双分支 boot 语义保持不变',
       );
     });
 
-    test('注入仍是一次往返（不得拆成多次 evaluateJavascript）', () {
-      // 实测那条通道的固定往返约 7.5ms、与载荷大小几乎无关，拆成两次就是白送 7.5ms。
+    test('装章注入是一次往返：引擎 + boot + 光标 + 有声书桥 + 收藏高亮（各段独立失败域）', () {
+      // 实测那条通道的固定往返约 7.5ms、与载荷大小几乎无关；以前这里是串行五次往返。
       final int start = webview.indexOf(
         'final ReaderEngineConfig engineConfig =',
       );
       final int end = webview.indexOf(
-        "ReaderChapterPerfTrace.mark('caretReanchor')",
+        'if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {',
         start,
       );
       expect(start, isNonNegative);
       expect(end, greaterThan(start));
-      expect(
-        'evaluateJavascript('.allMatches(webview.substring(start, end)).length,
-        1,
-        reason: 'setup 注入必须保持单次往返',
+      final String region = webview.substring(start, end);
+      expect('evaluateJavascript('.allMatches(region).length, 1);
+      // 每段是 ReaderInjectionBatch 里的一个独立执行单元（自己的 try/catch，失败经
+      // onInjectionSegmentFailed 报回 Dart）。
+      expect(region, contains('ReaderInjectionBatch('));
+      for (final String part in <String>[
+        'ReaderInjectionSegment.engine: ReaderEngineBundle.source(',
+        'ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig)',
+        // 晚到的光标重锚经 deferred 记在本段名下回报（ReaderInjectionBatch）。
+        'whenInitialRestoreSettled(',
+        'deferred(function() {',
+        'readerCaretReanchorScript(',
+        'ReaderInjectionSegment.audiobookBridge: audiobookBridge.script',
+        'ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript',
+        'ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(',
+      ]) {
+        expect(region, contains(part));
+      }
+      // 注入之后不再有逐块的补发往返。
+      final String tail = webview.substring(
+        end,
+        webview.indexOf('_lastSyncedWidth = _paginatedWidth;', end),
       );
+      expect(tail.contains('evaluateJavascript'), isFalse);
+      expect(tail.contains('HighlightBridge.inject'), isFalse);
+      expect(tail.contains('_caretReanchor('), isFalse);
+      expect(tail.contains('_applyChapterHighlights('), isFalse);
     });
   });
 
@@ -369,10 +374,10 @@ void main() {
       final Directory tmp = Directory.systemTemp.createTempSync('fushi-engine');
       try {
         for (final MapEntry<String, String> entry in <String, String>{
-          'paged': readerFushiEngineSource(),
-          'continuous': readerFushiEngineSource(continuousMode: true),
-          'vn': readerFushiEngineSource(vnMode: true),
-          'boot': readerFushiEngineBoot(_sampleConfig()),
+          'paged': ReaderEngineBundle.source(ReaderViewMode.paginated),
+          'continuous': ReaderEngineBundle.source(ReaderViewMode.continuous),
+          'vn': ReaderEngineBundle.source(ReaderViewMode.vn),
+          'boot': ReaderEngineBundle.boot(_sampleConfig()),
         }.entries) {
           final File f = File('${tmp.path}/${entry.key}.js')
             ..writeAsStringSync(entry.value);
@@ -397,8 +402,7 @@ ProcessResult _runNode(List<String> args) {
 ReaderEngineConfig _sampleConfig({String? sentenceAudioCuesJson}) =>
     ReaderEngineConfig(
       navigationGeneration: 17,
-      continuousMode: false,
-      vnMode: false,
+      viewMode: ReaderViewMode.paginated,
       vnClickAdvance: false,
       scanNonJapaneseText: false,
       hoverAutoLookup: false,
@@ -437,8 +441,3 @@ ReaderEngineConfig _sampleConfig({String? sentenceAudioCuesJson}) =>
       vnMergeCrossScreenSentenceAudioCues: false,
       sentenceAudioCuesJson: sentenceAudioCuesJson,
     );
-
-String _stripScriptTags(String js) => js
-    .replaceFirst(RegExp('^<script[^>]*>'), '')
-    .replaceFirst(RegExp(r'</script>$'), '')
-    .trim();

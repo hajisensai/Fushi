@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -270,7 +271,7 @@ void main() {
 
           final ReaderFushiSource source = ReaderFushiSource.instance;
           final String originalWritingMode = source.readerWritingMode;
-          final String originalViewMode = source.readerViewMode;
+          final ReaderViewMode originalViewMode = source.readerViewMode;
           final bool originalJustify = source.readerEnableTextJustification;
 
           final List<String> summary = <String>[];
@@ -312,7 +313,9 @@ void main() {
               ]) {
                 for (final bool justify in <bool>[false, true]) {
                   await source.setReaderWritingMode(wm);
-                  await source.setReaderViewMode(mode);
+                  await source.setReaderViewMode(
+                    ReaderViewMode.fromStored(mode),
+                  );
                   await source.setReaderEnableTextJustification(justify);
                   await _pumpForPref(tester);
                   await _pinSection(appModel, row!.uid, section, offset);

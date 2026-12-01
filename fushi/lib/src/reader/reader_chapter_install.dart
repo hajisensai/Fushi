@@ -1,7 +1,30 @@
 import 'dart:async';
 
+import 'package:fushi/src/reader/reader_injection_batch.dart';
 import 'package:fushi/src/reader/reading_position_driver.dart';
 import 'package:fushi_engine/epub/reading_position_machine.dart';
+
+/// 往章节文档里装正文引擎（[runReaderChapterInstall] 的 `installEngine`）的结果。
+enum ReaderEngineInstallOutcome {
+  /// 引擎与 boot 两段都执行成功：恢复由引擎的异步回执落定。
+  installed,
+
+  /// 装之前已被新导航顶掉：这一代不再是当前代，什么都不做。
+  superseded,
+
+  /// 引擎或 boot 段在 JS 里抛错（成败表上不是成功）：这一代的恢复回执永远不会来。
+  failed,
+}
+
+/// 装章那一次注入的成败表 → [ReaderEngineInstallOutcome]。只有引擎源码与 boot 两段
+/// 决定恢复会不会开始；其余段（光标、有声书桥、高亮）各自是独立失败域，不在恢复链上。
+ReaderEngineInstallOutcome readerEngineInstallOutcomeOf(
+  ReaderInjectionResult injected,
+) =>
+    injected.succeeded(ReaderInjectionSegment.engine) &&
+        injected.succeeded(ReaderInjectionSegment.boot)
+    ? ReaderEngineInstallOutcome.installed
+    : ReaderEngineInstallOutcome.failed;
 
 /// 章节文档装载完成之后的一步旁路注入（光标重锚、有声书桥、高亮、预取、歌词恢复…）。
 final class ReaderChapterSideStep {
@@ -15,9 +38,10 @@ final class ReaderChapterSideStep {
 
 /// 章节文档装载完成（`onLoadStop`）之后的注入流水线，失败归因只在这里写一次。
 ///
-/// 恢复链只有一环：**往文档里装正文引擎**（[installEngine]：准备句子音频 cue + 一次
-/// `evaluateJavascript` 发 setup 脚本，引擎装上后自己按 config 恢复、异步回执
-/// `onRestoreComplete`）。这一环抛错 = 这一代的恢复回执永远不会来，立刻按
+/// 恢复链只有一环：**往文档里装正文引擎**（[installEngine]：准备数据 + 一次
+/// `evaluateJavascript` 发整批注入，引擎装上后自己按 config 恢复、异步回执
+/// `onRestoreComplete`）。这一环抛错、或成败表上引擎 / boot 段失败
+/// （[ReaderEngineInstallOutcome.failed]）= 这一代的恢复回执永远不会来，立刻按
 /// [RestoreAbandonCause.engineInstallFailed] 收尾（只认 [generation] 这一代，期间被新
 /// 导航顶掉的旧装载由位置机的代际判据丢弃），不等看门狗。
 ///
@@ -32,28 +56,35 @@ Future<void> runReaderChapterInstall({
   required ReadingPositionDriver position,
   required int generation,
   required bool Function() isCurrent,
-  required Future<bool> Function() installEngine,
+  required Future<ReaderEngineInstallOutcome> Function() installEngine,
   required List<ReaderChapterSideStep> sideSteps,
   required void Function(String step, Object error, StackTrace stack)
   logFailure,
 }) async {
-  final bool installed;
+  ReaderEngineInstallOutcome outcome;
   try {
-    installed = await installEngine();
+    outcome = await installEngine();
   } catch (e, stack) {
     logFailure('installEngine', e, stack);
-    if (position.hostActive) {
-      position.dispatch(
-        RestoreAbandoned(
-          cause: RestoreAbandonCause.engineInstallFailed,
-          reportedGeneration: generation,
-        ),
-      );
-    }
-    return;
+    outcome = ReaderEngineInstallOutcome.failed;
   }
-  // 没装（装之前已被新导航顶掉）：这一代已经不是当前代，后面的步骤也不属于它。
-  if (!installed) return;
+  switch (outcome) {
+    case ReaderEngineInstallOutcome.installed:
+      break;
+    // 没装（装之前已被新导航顶掉）：这一代已经不是当前代，后面的步骤也不属于它。
+    case ReaderEngineInstallOutcome.superseded:
+      return;
+    case ReaderEngineInstallOutcome.failed:
+      if (position.hostActive) {
+        position.dispatch(
+          RestoreAbandoned(
+            cause: RestoreAbandonCause.engineInstallFailed,
+            reportedGeneration: generation,
+          ),
+        );
+      }
+      return;
+  }
   for (final ReaderChapterSideStep step in sideSteps) {
     if (!isCurrent()) return;
     try {

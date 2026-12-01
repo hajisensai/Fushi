@@ -46,12 +46,16 @@ void main() {
       isTrue,
       reason: '非 sasayaki cue 未接 VN 原语 —— VN 下自动跟随会静默失效',
     );
+    // highlightSelectorCue 是宿主契约（core 的 R.INTERFACE）：分页 / 连续经
+    // R.wholeDocumentSemantics 返回 false（不接管），调用方不再探测方法存在。
     expect(
-      body.contains(
-        'typeof window.fushiReader.highlightSelectorCue==="function"',
-      ),
-      isTrue,
-      reason: '必须带存在性判定，否则分页/连续模式会抛 TypeError',
+      body.contains('typeof window.fushiReader.highlightSelectorCue'),
+      isFalse,
+    );
+    expect(
+      File('assets/reader_engine/core.js').readAsStringSync(),
+      contains('highlightSelectorCue: function() { return false; },'),
+      reason: '分页/连续模式必须显式返回「不接管」',
     );
   });
 
@@ -62,11 +66,18 @@ void main() {
       reason: '丢了 __fushiHighlight 回落，分页/连续模式的跟随会一起坏掉',
     );
     final int vnCall = body.indexOf('highlightSelectorCue(');
-    final int fallback = body.indexOf('}else if(typeof __fushiHighlight');
+    final int notTaken = body.indexOf("'===false)&&typeof __fushiHighlight");
+    final int fallback = body.indexOf("'__fushiHighlight(");
+    expect(vnCall, isNonNegative);
+    expect(
+      notTaken,
+      greaterThan(vnCall),
+      reason: 'VN 原语必须在前，mode 返回 false（不接管）才回落',
+    );
     expect(
       fallback,
-      greaterThan(vnCall),
-      reason: 'VN 原语必须在前、__fushiHighlight 作为 else 回落',
+      greaterThan(notTaken),
+      reason: '__fushiHighlight 只在 mode 不接管时回落',
     );
   });
 

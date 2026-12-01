@@ -1,47 +1,46 @@
-import 'package:fushi/src/reader/page_turn_animation.dart';
-
-/// 小说阅读器**分页模式**的翻页动画 + 拖动跟手（JS 片段）。
-///
-/// 片段是 `window.fushiReader = { ... }` 对象字面量里的一串方法属性（每个以 `,`
-/// 结尾），只插进分页 shell（[ReaderPaginationScripts.paginatedShellSource]）——
-/// 连续滚动与视觉小说两个 shell 不含它，那两种模式的翻页路径逐字不变。
-///
-/// ## 快照翻页（View Transitions）
-///
-/// 翻页仍然是「把 scrollLeft / scrollTop 赋到相邻整页」，只是相邻翻页时这次赋值包进
-/// `document.startViewTransition(update)`：浏览器先截旧页快照、再跑 update 换到新页、
-/// 然后按 `::view-transition-old/new(root)` 的关键帧把两张快照动起来。竖排分栏
-/// 沿 y 轴排列，相邻页在屏外的纵向位置，平滑滚动做不出「左右翻」——快照式动画与分栏
-/// 轴无关，方向只看**阅读方向**（[pageTurnMoveDirection]）。
-///
-/// - 快照对象是**根（视口）**，规则只在动画期间生效（`html[data-fushi-pt]` 门控）。
-///   不给滚动容器 `body` 单独命名：WebKit 对竖排 `scrollTop` 滚过的 body 截出的新页
-///   快照是空白（Mac WKWebView 实测，Chromium 正常），根快照与滚动轴无关。控制栏在
-///   Flutter 层，不在 WebView 里，不会被截进去。
-/// - 位置**在动画开始时就落定**：update 回调里写死新位置并广播滚动，进度按新页算；
-///   回调跑之前若有人读几何（[getScrollContext]），先同步落位并跳过这次动画
-///   （[_flushPendingPageTurn]），读方绝不会看到旧位置。Dart 侧刷新进度的
-///   `stableProgressInvocation` 在这短短一帧里返 null，等滚动事件补刷。
-/// - 连按：上一个动画立刻 `skipTransition()`，下一次照常起。
-/// - 不支持 `startViewTransition`（旧 WebView、iOS < 18）或墨水屏
-///   （`--fushi-reader-eink-mode: 1`）时退化为原来的瞬时赋值。
-/// - 只有相邻翻页走这里：恢复 / 跳转 / 重锚 / 搜索全部经 `setPagePosition`（瞬时，
-///   且会先结束正在播的动画）。
-///
-/// ## 拖动跟手
-///
-/// 效果为平移 / 覆盖且开关打开时，触摸横向拖动进入跟手（[followDragUpdate]）：
-/// - 横排从左往右读、左滑 = 前进：相邻页就在 x 轴上，直接滚正文（`scroll` 模式），
-///   手指下就是真实的下一页；
-/// - 其余（竖排 / 从右往左读 / 反转了滑动方向）：只让**当前页**随手指位移
-///   （`shift` 模式，body `translateX`，露出底色）。
-/// - 松手（[followDragEnd]）：位移超过视口宽 [kPageTurnFollowCommitFraction] 或速度超过
-///   [kPageTurnFollowFlingVelocity] px/ms 即提交——返回滑动方向，调用方照常走 `onSwipe`
-///   → Dart `_paginate`（跨章 / 节流 / 统计全部一致）；随后到达的 `paginate` 从当前
-///   偏移接着播，剩余时长按比例缩短。否则回弹。章首 / 章末阻尼 0.3×、回弹后仍返回方向，
-///   跨章照旧。
-const String kReaderPageTurnJs =
-    '''
+/* global C, K */
+// 小说阅读器**分页模式**的翻页动画 + 拖动跟手（JS 片段）。
+//
+// 片段是 `P.pageTurn(C)` 返回的方法表，只合进分页 mode（mode_paginated.js）——
+// 连续滚动与视觉小说两个 mode 不含它，那两种模式的翻页路径逐字不变。
+//
+// ## 快照翻页（View Transitions）
+//
+// 翻页仍然是「把 scrollLeft / scrollTop 赋到相邻整页」，只是相邻翻页时这次赋值包进
+// `document.startViewTransition(update)`：浏览器先截旧页快照、再跑 update 换到新页、
+// 然后按 `::view-transition-old/new(root)` 的关键帧把两张快照动起来。竖排分栏
+// 沿 y 轴排列，相邻页在屏外的纵向位置，平滑滚动做不出「左右翻」——快照式动画与分栏
+// 轴无关，方向只看**阅读方向**（[pageTurnMoveDirection]）。
+//
+// - 快照对象是**根（视口）**，规则只在动画期间生效（`html[data-fushi-pt]` 门控）。
+//   不给滚动容器 `body` 单独命名：WebKit 对竖排 `scrollTop` 滚过的 body 截出的新页
+//   快照是空白（Mac WKWebView 实测，Chromium 正常），根快照与滚动轴无关。控制栏在
+//   Flutter 层，不在 WebView 里，不会被截进去。
+// - 位置**在动画开始时就落定**：update 回调里写死新位置并广播滚动，进度按新页算；
+//   回调跑之前若有人读几何（[getScrollContext]），先同步落位并跳过这次动画
+//   （[_flushPendingPageTurn]），读方绝不会看到旧位置。Dart 侧刷新进度的
+//   `stableProgressInvocation` 在这短短一帧里返 null，等滚动事件补刷。
+// - 连按：上一个动画立刻 `skipTransition()`，下一次照常起。
+// - 不支持 `startViewTransition`（旧 WebView、iOS < 18）或墨水屏
+//   （`--fushi-reader-eink-mode: 1`）时退化为原来的瞬时赋值。
+// - 只有相邻翻页走这里：恢复 / 跳转 / 重锚 / 搜索全部经 `setPagePosition`（瞬时，
+//   且会先结束正在播的动画）。
+//
+// ## 拖动跟手
+//
+// 效果为平移 / 覆盖且开关打开时，触摸横向拖动进入跟手（[followDragUpdate]）：
+// - 横排从左往右读、左滑 = 前进：相邻页就在 x 轴上，直接滚正文（`scroll` 模式），
+//   手指下就是真实的下一页；
+// - 其余（竖排 / 从右往左读 / 反转了滑动方向）：只让**当前页**随手指位移
+//   （`shift` 模式，body `translateX`，露出底色）。
+// - 松手（[followDragEnd]）：位移超过视口宽 [kPageTurnFollowCommitFraction] 或速度超过
+//   [kPageTurnFollowFlingVelocity] px/ms 即提交——返回滑动方向，调用方照常走 `onSwipe`
+//   → Dart `_paginate`（跨章 / 节流 / 统计全部一致）；随后到达的 `paginate` 从当前
+//   偏移接着播，剩余时长按比例缩短。否则回弹。章首 / 章末阻尼 0.3×、回弹后仍返回方向，
+//   跨章照旧。
+// 分页翻页动效（滑动 / 覆盖 / 淡入 / 卷页 / 跟手）：分页 mode 的方法片段（P.pageTurn(C)）。
+window.__fushiReaderParts.pageTurn = function(C) {
+  return {
   _pageTurn: null,
   _curl: null,
   _followDrag: null,
@@ -119,9 +118,7 @@ const String kReaderPageTurnJs =
     this._resetFollowDragVisual();
     this._setPagePositionNow(pt.context, pt.target);
     // 动画开始即广播新位置：进度按新页算，打断也不丢进度。
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      try { window.flutter_inappwebview.callHandler('onReaderScroll'); } catch (e) {}
-    }
+    window.fushiBridge.emit('onReaderScroll');
     var queue = pt.queue;
     pt.queue = [];
     for (var i = 0; i < queue.length; i++) {
@@ -189,7 +186,7 @@ const String kReaderPageTurnJs =
       '@keyframes fushi-pt-new-move{from{transform:translateX(var(--fushi-pt-new-from,0px));}' +
         'to{transform:translateX(0px);}}',
       '@keyframes fushi-pt-fade-in{from{opacity:0;}to{opacity:1;}}'
-    ].join('\\n');
+    ].join('\n');
     var style = document.createElement('style');
     style.id = id;
     style.textContent = css;
@@ -256,7 +253,7 @@ const String kReaderPageTurnJs =
     var distance = context.pageSize > 0
       ? Math.round(Math.abs(target - from) / context.pageSize) : 0;
     if (effect === 'none' || !this.pageTurnAnimationSupported() ||
-        distance > $kPageTurnAnimationMaxAnimatedDistance) {
+        distance > K.pageTurnMaxAnimatedDistance) {
       this._resetFollowDragVisual();
       return this.setPagePosition(context, target);
     }
@@ -388,8 +385,8 @@ const String kReaderPageTurnJs =
     this.followDragUpdate(dx);
     var W = fd.width || 1;
     var v = Number(velocity) || 0;
-    var commit = dx !== 0 && (Math.abs(dx) > $kPageTurnFollowCommitFraction * W ||
-      (Math.abs(v) > $kPageTurnFollowFlingVelocity && (v < 0) === (dx < 0)));
+    var commit = dx !== 0 && (Math.abs(dx) > K.pageTurnFollowCommitFraction * W ||
+      (Math.abs(v) > K.pageTurnFollowFlingVelocity && (v < 0) === (dx < 0)));
     var dir = dx < 0 ? 'left' : 'right';
     if (!commit || fd.atLimit) {
       // 章首 / 章末：回弹后照常回传方向，跨章逻辑不变。
@@ -501,4 +498,5 @@ const String kReaderPageTurnJs =
     if (!token) return;
     this._restoreFollowBase(token.fd);
   },
-''';
+  };
+};
