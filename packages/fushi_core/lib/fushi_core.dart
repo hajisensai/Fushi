@@ -12,6 +12,7 @@ export 'src/database/db_schema_version.dart';
 export 'src/database/database_check.dart';
 export 'src/database/sql_functions.dart';
 export 'src/database/sqlite_busy_timeout.dart';
+export 'src/database/sync_stamp.dart';
 export 'src/database/epub_book_meta.dart';
 export 'src/database/media_image_kind.dart';
 export 'src/database/media_kind.dart';

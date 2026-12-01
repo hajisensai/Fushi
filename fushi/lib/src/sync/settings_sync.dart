@@ -153,18 +153,22 @@ bool isSettingsSnapshotName(String name) =>
     name.startsWith('settings-') && name.endsWith('.json');
 
 /// 把多份对端快照折叠成「每个 key 最新的那份值」。时刻相同取字典序较大的值，
-/// 保证与折叠顺序无关（各设备折出同一个结果）。
+/// 保证与折叠顺序无关（各设备折出同一个结果）。时刻按 [trustedStoredSyncStamp] 比
+/// （BUG-3367 毒戳纪律）：时钟走快的设备写下的未来戳按 0，不会在折叠里永远胜出。
 Map<String, PortableSettingValue> foldSettingsSnapshots(
-  Iterable<SettingsSnapshot> snapshots,
-) {
+  Iterable<SettingsSnapshot> snapshots, {
+  required int nowMs,
+}) {
+  int stamp(PortableSettingValue v) =>
+      trustedStoredSyncStamp(v.updatedAt, nowMs: nowMs);
   final Map<String, PortableSettingValue> out =
       <String, PortableSettingValue>{};
   for (final SettingsSnapshot s in snapshots) {
     s.entries.forEach((String k, PortableSettingValue v) {
       final PortableSettingValue? cur = out[k];
       if (cur == null ||
-          v.updatedAt > cur.updatedAt ||
-          (v.updatedAt == cur.updatedAt && v.value.compareTo(cur.value) > 0)) {
+          stamp(v) > stamp(cur) ||
+          (stamp(v) == stamp(cur) && v.value.compareTo(cur.value) > 0)) {
         out[k] = v;
       }
     });
@@ -175,7 +179,9 @@ Map<String, PortableSettingValue> foldSettingsSnapshots(
 /// 远端设置里该落到本机的那部分：**每项按真实修改时刻严格 LWW**，对哪台设备都一样。
 ///
 /// 本机没有这项、或远端时刻**严格更新**（且值不同）才采纳；平局保留本机（与
-/// `FushiDatabase.setPrefIfNewer` 同一规则）。
+/// `FushiDatabase.setPrefIfNewer` 同一规则）。「更新」按 [syncStampNewer] 判（两侧的
+/// 毒戳都按 0），采纳的值带 [capFutureSyncStamp] 截过的时刻——在线同步与备份合并
+/// 导入共用这一份，毒戳既压不住本机、也不随采纳扩散进本库。
 ///
 /// 没有「首次对齐以远端为准」的特例：那条规则让先开同步的新设备把它从没改过的
 /// 默认值整批盖到后开同步的老设备上，且关掉再开会重演。比较键 `updated_at` 记的是
@@ -185,14 +191,20 @@ Map<String, PortableSettingValue> foldSettingsSnapshots(
 Map<String, PortableSettingValue> settingsToAdopt({
   required Map<String, PortableSettingValue> local,
   required Map<String, PortableSettingValue> remote,
+  required int nowMs,
 }) {
   final Map<String, PortableSettingValue> out =
       <String, PortableSettingValue>{};
   remote.forEach((String k, PortableSettingValue r) {
     if (!PortableSettingsPolicy.isPortable(k)) return;
     final PortableSettingValue? l = local[k];
-    if (l == null || (r.updatedAt > l.updatedAt && l.value != r.value)) {
-      out[k] = r;
+    if (l == null ||
+        (syncStampNewer(r.updatedAt, l.updatedAt, nowMs: nowMs) &&
+            l.value != r.value)) {
+      out[k] = PortableSettingValue(
+        r.value,
+        capFutureSyncStamp(r.updatedAt, nowMs: nowMs),
+      );
     }
   });
   return out;
@@ -210,17 +222,20 @@ Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
   };
 }
 
-/// 把 [adopt] 写进本机（沿用对端时刻，严格更新才写）；返回实际改动的行数。
+/// 把 [adopt] 写进本机（沿用对端时刻，严格更新才写，判据与 [settingsToAdopt] 同一个
+/// [nowMs]）；返回实际改动的行数。在线同步与备份合并导入都经这里落库。
 Future<int> applyAdoptedSettings(
   FushiDatabase db,
-  Map<String, PortableSettingValue> adopt,
-) async {
+  Map<String, PortableSettingValue> adopt, {
+  required int nowMs,
+}) async {
   int changed = 0;
   for (final MapEntry<String, PortableSettingValue> e in adopt.entries) {
     final bool wrote = await db.setPrefIfNewer(
       e.key,
       e.value.value,
       updatedAt: e.value.updatedAt,
+      nowMs: nowMs,
     );
     if (wrote) changed++;
   }

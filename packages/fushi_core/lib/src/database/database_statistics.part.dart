@@ -709,9 +709,15 @@ mixin _FushiDbStatistics
   /// 批量形态（聚合同步首轮要落上万段）：墓碑表与激活 Profile 在事务内各读一次，
   /// upsert 走一次 [batch]，不再逐行跨 isolate 查碑 + 插入。事务内只写段、不写碑，
   /// 所以一次读出的墓碑集合与逐行查询看到的完全相同。
+  ///
+  /// 「更新」按 [storedSyncStampOlderThan] 判、落地戳截到 [capFutureSyncStamp]
+  /// （BUG-3367 毒戳纪律，与聚合同步的并集、备份合并同一口径）：对端的毒戳段压不住
+  /// 本机已有段，本机已存的毒戳段会被下一次正常值盖掉。
   Future<void> upsertStudySegmentsIfNewer(
-    Iterable<StudySegmentsCompanion> rows,
-  ) => transaction(() async {
+    Iterable<StudySegmentsCompanion> rows, {
+    int? nowMs,
+  }) => transaction(() async {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final List<StudySegmentsCompanion> inputs = rows.toList();
     if (inputs.isEmpty) return;
     final int? activeProfileId =
@@ -737,7 +743,11 @@ mixin _FushiDbStatistics
         );
     if (writable.isEmpty) return;
     await batch((Batch b) {
-      for (final StudySegmentsCompanion row in writable) {
+      for (final StudySegmentsCompanion input in writable) {
+        final int incomingAt = input.updatedAt.value;
+        final StudySegmentsCompanion row = input.copyWith(
+          updatedAt: Value(capFutureSyncStamp(incomingAt, nowMs: now)),
+        );
         b.insert(
           studySegments,
           row,
@@ -745,7 +755,7 @@ mixin _FushiDbStatistics
             (old) => row.copyWith(profileId: const Value.absent()),
             target: [studySegments.uid],
             where: (old) =>
-                old.updatedAt.isSmallerThanValue(row.updatedAt.value),
+                storedSyncStampOlderThan(old.updatedAt, incomingAt, nowMs: now),
           ),
         );
       }
@@ -766,20 +776,24 @@ mixin _FushiDbStatistics
     required String mediaKey,
     required int deletedAt,
     int? profileId,
+    int? nowMs,
   }) => transaction(() async {
     final int scope = profileId ?? await resolveActiveProfileId();
-    await upsertStudySegmentTombstone(
+    // 按碑实际存着的删除戳压段：对端的毒戳碑没压过已存碑时不多删，落地时也已截过，
+    // 不会把删除之后才开始的段一并删掉。
+    final int landed = await upsertStudySegmentTombstone(
       mediaKind: mediaKind,
       mediaKey: mediaKey,
       deletedAt: deletedAt,
       profileId: scope,
+      nowMs: nowMs,
     );
     await (delete(studySegments)..where(
           (t) =>
               t.profileId.equals(scope) &
               t.mediaKind.equals(mediaKind) &
               t.mediaKey.equals(mediaKey) &
-              t.startAt.isSmallerThanValue(deletedAt),
+              t.startAt.isSmallerThanValue(landed),
         ))
         .go();
   });

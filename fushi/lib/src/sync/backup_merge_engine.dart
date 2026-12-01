@@ -26,7 +26,6 @@ import 'package:fushi_engine/srs/srs_backup_merge.dart'
         mergeSrsFromBackup,
         srsLocalProfilesOf;
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 
 /// ATTACH-then-upsert merge engine for backup "merge" import (TODO-888).
 ///
@@ -131,13 +130,12 @@ class BackupMergeEngine {
   late final int _nowMs = DateTime.now().millisecondsSinceEpoch;
 
   /// 备份合并的 LWW 判据（BUG-5612）：src 行的戳 [srcStamp] 严格新于目标行的戳
-  /// [targetStamp]（两者都是 SQL 列表达式）。两侧都按同步侧的
-  /// [trustedStoredSyncStampSql] 看——超出未来余量的毒戳（时钟走快的设备写下的）按 0
-  /// 比较：备份里的毒戳不会压住本机真实的较新值，本机已有的毒戳也会被备份里的正常
-  /// 值盖掉（自愈）。与同步侧 `registerLwwReplaces` 同一口径；平局保留本机。
+  /// [targetStamp]（两者都是 SQL 列表达式）。就是同步侧 [syncStampNewer] 的 SQL 版
+  /// [syncStampNewerSql]——超出未来余量的毒戳（时钟走快的设备写下的）按 0 比较：备份
+  /// 里的毒戳不会压住本机真实的较新值，本机已有的毒戳也会被备份里的正常值盖掉
+  /// （自愈）；平局保留本机。
   String _srcStampNewer(String srcStamp, String targetStamp) =>
-      '${trustedStoredSyncStampSql(srcStamp, nowMs: _nowMs)} > '
-      '${trustedStoredSyncStampSql(targetStamp, nowMs: _nowMs)}';
+      syncStampNewerSql(srcStamp, targetStamp, nowMs: _nowMs);
 
   /// src 行落进本库时写的戳：截到 [capFutureSyncStampSql]，毒戳不随合并扩散进本库。
   String _landedStamp(String srcStamp) =>
@@ -670,9 +668,9 @@ class BackupMergeEngine {
 
   /// 把源库里的可移植设置按修改时刻并进来（反馈 AWp-0BtDDv）。
   ///
-  /// 判定与同步页「同步设置」是同一个 [PortableSettingsPolicy]；合并规则同
-  /// [FushiDatabase.setPrefIfNewer]：本机没有这项、或备份那份**严格更新**才写，平局保留
-  /// 本机，写入时沿用备份那份的时刻。放在点名内容 pref 合并之后：判定已把那几类
+  /// 判定与落库都和同步页「同步设置」是同一份：[settingsToAdopt] 选出该采纳的项（本机
+  /// 没有、或备份那份**严格更新**，毒戳按 0、采纳时截戳），[applyAdoptedSettings] 经
+  /// [FushiDatabase.setPrefIfNewer] 落库。放在点名内容 pref 合并之后：判定已把那几类
   /// 内容键排除在外，两者不会争同一行。
   Future<void> _mergePortableSettingsFromSource() async {
     final List<QueryRow> rows = await _db
@@ -692,17 +690,9 @@ class BackupMergeEngine {
     final Map<String, PortableSettingValue> adopt = settingsToAdopt(
       local: await loadLocalPortableSettings(_db),
       remote: source,
+      nowMs: _nowMs,
     );
-    for (final MapEntry<String, PortableSettingValue> e in adopt.entries) {
-      await _db.customStatement(
-        'INSERT INTO preferences ("key", "value", "updated_at") '
-        'VALUES (?, ?, ?) '
-        'ON CONFLICT("key") DO UPDATE SET "value" = excluded."value", '
-        '"updated_at" = excluded."updated_at" '
-        'WHERE excluded."updated_at" > preferences."updated_at"',
-        <Object>[e.key, e.value.value, e.value.updatedAt],
-      );
-    }
+    await applyAdoptedSettings(_db, adopt, nowMs: _nowMs);
   }
 
   /// 把源库里**本机还没有**的 `preferences` 行补进来（insert-if-absent）。
@@ -1750,27 +1740,32 @@ class BackupMergeEngine {
     // 只补缺：不引入源库的删除碑（会删掉本机既有段）。
     if (!_fillMissingOnly) {
       // 几个 src 游戏可能映射到同一个本机游戏 → 同 (profile, kind, key) 多条碑，取 MAX。
+      // 碑戳与段戳同一毒戳纪律（[_srcStampNewer] / [_landedStamp]，与 DAO
+      // `upsertStudySegmentTombstone` 同口径）：备份里的未来删除戳截断后落地，不会
+      // 把删除之后才开始的段一并压掉；本机已存的毒戳碑被备份里的正常碑盖掉。
       await _db.customStatement(
         'INSERT OR IGNORE INTO study_segment_tombstones '
         '(profile_id, media_kind, media_key, deleted_at) '
-        'SELECT $profileId, s.media_kind, $key, MAX(s.deleted_at) '
+        'SELECT $profileId, s.media_kind, $key, '
+        '${_landedStamp('MAX(s.deleted_at)')} '
         'FROM $_srcAlias.study_segment_tombstones AS s $join$profileJoin'
         'WHERE $hasHost '
         'GROUP BY $profileId, s.media_kind, $key',
       );
       await _db.customStatement(
         'UPDATE study_segment_tombstones SET deleted_at = ('
-        'SELECT MAX(s.deleted_at) '
+        'SELECT ${_landedStamp('MAX(s.deleted_at)')} '
         'FROM $_srcAlias.study_segment_tombstones AS s $join$profileJoin'
         'WHERE $profileId = study_segment_tombstones.profile_id '
         'AND s.media_kind = study_segment_tombstones.media_kind '
-        'AND $key = study_segment_tombstones.media_key) '
+        'AND $key = study_segment_tombstones.media_key '
+        'AND ${_srcStampNewer('s.deleted_at', 'study_segment_tombstones.deleted_at')}) '
         'WHERE EXISTS (SELECT 1 '
         'FROM $_srcAlias.study_segment_tombstones AS s $join$profileJoin'
         'WHERE $profileId = study_segment_tombstones.profile_id '
         'AND s.media_kind = study_segment_tombstones.media_kind '
         'AND $key = study_segment_tombstones.media_key '
-        'AND s.deleted_at > study_segment_tombstones.deleted_at)',
+        'AND ${_srcStampNewer('s.deleted_at', 'study_segment_tombstones.deleted_at')})',
       );
     }
     final List<String> cols = <String>[
@@ -1800,6 +1795,7 @@ class BackupMergeEngine {
       'media_key' => '$key AS media_key',
       'profile_id' => '$profileId AS profile_id',
       'lookups' when !srcHasLookups => '0 AS lookups',
+      'updated_at' => '${_landedStamp('s.updated_at')} AS updated_at',
       _ => 's.$c',
     };
     final String colList = cols.join(', ');
@@ -1825,7 +1821,7 @@ class BackupMergeEngine {
         'UPDATE study_segments SET $setClause '
         'WHERE EXISTS (SELECT 1 FROM $_srcAlias.study_segments AS s $join'
         'WHERE s.uid = study_segments.uid AND $hasHost '
-        'AND s.updated_at > study_segments.updated_at)',
+        'AND ${_srcStampNewer('s.updated_at', 'study_segments.updated_at')})',
       );
     }
     await _db.customStatement(
