@@ -230,14 +230,11 @@ class EmbeddedTorrentHost {
     bool enableDht = true,
     int Function()? clockMs,
   }) {
-    EmbeddedTorrentEngine engine;
-    try {
-      engine = EmbeddedTorrentEngine.open(libraryPath: libraryPath);
-    } on ArgumentError {
-      return null; // DLL 缺失/未构建
-    } on Object {
-      return null;
-    }
+    // 可选库（缺库回退外接 qBittorrent）：加载不了就没有内置引擎，原因由 [probeCapabilities] 留档。
+    final EmbeddedTorrentEngine? engine = EmbeddedTorrentEngine.tryOpen(
+      libraryPath: libraryPath,
+    );
+    if (engine == null) return null;
     final EmbeddedTorrentSession? session = EmbeddedTorrentSession.open(
       engine,
       listenInterfaces: listenInterfaces,

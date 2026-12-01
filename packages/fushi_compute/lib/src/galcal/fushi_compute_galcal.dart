@@ -180,11 +180,11 @@ class FushiComputeGal {
 
   static FushiComputeGal? _instance;
 
-  /// 默认库上的绑定；库不可用或缺符号抛 [FushiComputeUnavailableError]。
+  /// 默认库上的绑定；库不可用或缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeGal get instance =>
       _instance ??= bind(FushiCompute.require());
 
-  /// 在指定库上绑定（测试用）。缺符号抛 [FushiComputeUnavailableError]。
+  /// 在指定库上绑定（测试用）。缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeGal bind(FushiCompute lib) {
     try {
       return FushiComputeGal._(lib);
@@ -196,11 +196,8 @@ class FushiComputeGal {
   /// 6 种墨迹模式（`_InkMode` 顺序）。
   static const int modeCount = 6;
 
-  void _check(String symbol, int status) {
-    if (status < 0) {
-      throw StateError('fushi_compute $symbol failed: status $status');
-    }
-  }
+  /// 失败（负数状态码）时抛带 `ffc_last_error` 原因的 [NativeCallException]；成功返回非负返回值。
+  int _check(String symbol, int status) => _lib.calls.check(symbol, status);
 
   static Pointer<Uint8> _pixelsIn(FfcGalPixels p) {
     final Pointer<Uint8> ptr = NativeScratch.input.reserve(p.pixels.length);
@@ -238,10 +235,18 @@ class FushiComputeGal {
         outPtr,
         outLen,
       );
-      if (status == FfcStatus.invalidArgument) {
-        throw RangeError('calibration search rect lies outside the capture');
+      final NativeCallException? failed = _lib.calls.failure(
+        'ffc_gal_measure_ink',
+        status,
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.invalidArgument) {
+          throw RangeError(
+            failed.explain('calibration search rect lies outside the capture'),
+          );
+        }
+        throw failed;
       }
-      _check('ffc_gal_measure_ink', status);
       final Pointer<Uint8> blob = outPtr.value;
       final int n = outLen.value;
       try {
@@ -344,8 +349,8 @@ class FushiComputeGal {
         hookBreak ? 1 : 0,
         out,
       );
-      _check('ffc_gal_fit_sample', status);
-      if (status == 0) return null;
+      final int fitted = _check('ffc_gal_fit_sample', status);
+      if (fitted == 0) return null;
       return (
         columns: out[0].toInt(),
         indent: out[1].toInt(),
@@ -438,8 +443,8 @@ class FushiComputeGal {
         out,
         mask,
       );
-      _check('ffc_gal_ink_search', status);
-      if (status == 0) return null;
+      final int found = _check('ffc_gal_ink_search', status);
+      if (found == 0) return null;
       return (
         score: out[0],
         left: out[1],

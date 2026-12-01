@@ -279,36 +279,6 @@ void main() {
   });
 
   group('原生库 / 变形表定位', () {
-    test('FUSHI_DICTS_LIB 优先于 bundle 布局', () {
-      expect(
-        resolveFushiDictsLibraryPath(
-          environment: <String, String>{
-            kFushiDictsLibEnv: '/opt/x/libfushidicts_ffi.so',
-          },
-          executablePath: '/nonexistent/bin/fushi_server',
-        ),
-        '/opt/x/libfushidicts_ffi.so',
-      );
-    });
-
-    test('bundle 的 bin/../lib/ 里有库就用它', () async {
-      final Directory tmp = await Directory.systemTemp.createTemp(
-        'fushi_dict_lib_',
-      );
-      addTearDown(() => tmp.delete(recursive: true));
-      Directory(p.join(tmp.path, 'bin')).createSync();
-      Directory(p.join(tmp.path, 'lib')).createSync();
-      final File so = File(p.join(tmp.path, 'lib', 'libfushidicts_ffi.so'))
-        ..writeAsStringSync('');
-      expect(
-        resolveFushiDictsLibraryPath(
-          environment: const <String, String>{},
-          executablePath: p.join(tmp.path, 'bin', 'fushi_server'),
-        ),
-        so.path,
-      );
-    }, testOn: 'linux');
-
     test(
       '变形表：环境变量 > bundle share/fushi/transforms；目录里要有 manifest.json',
       () async {
@@ -361,7 +331,7 @@ void main() {
   });
 
   group('原生库缺失', () {
-    test('start 抛 ServerDictionaryEngineLoadError 并点名库与修法', () async {
+    test('start 抛 NativeLibraryUnavailableError 并点名库、路径与修法', () async {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
@@ -379,14 +349,14 @@ void main() {
       await expectLater(
         host.start(),
         throwsA(
-          isA<ServerDictionaryEngineLoadError>()
+          isA<NativeLibraryUnavailableError>()
               .having(
-                (ServerDictionaryEngineLoadError e) => e.libraryPath,
-                'libraryPath',
-                '/nonexistent/libfushidicts_ffi.so',
+                (NativeLibraryUnavailableError e) => e.library,
+                'library',
+                'fushidicts',
               )
               .having(
-                (ServerDictionaryEngineLoadError e) => '$e',
+                (NativeLibraryUnavailableError e) => '$e',
                 'message',
                 allOf(
                   contains('/nonexistent/libfushidicts_ffi.so'),

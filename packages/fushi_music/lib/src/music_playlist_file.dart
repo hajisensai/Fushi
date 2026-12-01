@@ -73,9 +73,11 @@ MusicPlaylistFile parseMusicPlaylistFile(Uint8List bytes, {String? baseDir}) {
       outPtr,
       outLen,
     );
-    if (rc != FfmStatus.ok) {
-      throw MusicScanWireError('ffm_playlist_parse failed (status $rc)');
-    }
+    final NativeCallException? failed = b._lib.calls.failure(
+      'ffm_playlist_parse',
+      rc,
+    );
+    if (failed != null) throw MusicScanWireError(failed.toString());
     final int len = outLen.value;
     final Uint8List copy = Uint8List.fromList(
       outPtr.value.asTypedListOutOfLine(len),

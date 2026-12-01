@@ -78,13 +78,19 @@ typedef _FrameDart =
 
 /// `ffc_pano_*` 失败（参数表不合法、原生 panic）。
 final class FfcPanoException implements Exception {
-  const FfcPanoException(this.operation, this.status);
+  const FfcPanoException(this.operation, this.status, [this.error]);
 
   final String operation;
   final int status;
 
+  /// 原生库记下的原因（`ffc_last_error`）。
+  final NativeError? error;
+
   @override
-  String toString() => 'FfcPanoException: $operation failed (status $status)';
+  String toString() {
+    final String reason = error == null ? '' : ': $error';
+    return 'FfcPanoException: $operation failed (${FfiStatus.describe(status)})$reason';
+  }
 }
 
 /// 全景模式：首页可操作（星系开场，拉近变球幕）/ 分享用的 16 秒开场动画。
@@ -404,7 +410,11 @@ final class FfcPanorama implements Finalizable {
   }
 
   static void _check(String op, int rc) {
-    if (rc != FfcStatus.ok) throw FfcPanoException(op, rc);
+    final NativeCallException? failed = _PanoBindings.instance.calls.failure(
+      'ffc_pano_$op',
+      rc,
+    );
+    if (failed != null) throw FfcPanoException(op, failed.status, failed.error);
   }
 
   static Pointer<Float> _copyF32(Float32List src) {
@@ -422,7 +432,8 @@ final class FfcPanorama implements Finalizable {
 
 final class _PanoBindings {
   _PanoBindings._(FushiCompute lib)
-    : create = lib.library.lookupFunction<_NewC, _NewDart>('ffc_pano_new'),
+    : calls = lib.calls,
+      create = lib.library.lookupFunction<_NewC, _NewDart>('ffc_pano_new'),
       buffers = lib.library.lookupFunction<_BuffersC, _BuffersDart>(
         'ffc_pano_buffers',
       ),
@@ -445,6 +456,7 @@ final class _PanoBindings {
             void Function(Pointer<Void>)
           >('ffc_pano_free');
 
+  final NativeCalls calls;
   final _NewDart create;
   final _BuffersDart buffers;
   final _SetModeDart setMode;
