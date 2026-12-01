@@ -28,9 +28,6 @@ class _TestAppModel extends AppModel {
 
   @override
   FushiDatabase get database => _db;
-
-  @override
-  bool get isMigrationReadonly => false;
 }
 
 class _Ref implements WidgetRef {

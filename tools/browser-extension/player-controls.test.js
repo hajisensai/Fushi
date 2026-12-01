@@ -268,6 +268,7 @@ function load(options = {}) {
     },
   };
   sandbox.self = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.runInNewContext(SRC, sandbox, { filename: 'player-controls.js' });
 
   const api = sandbox.FUSHI_PLAYER_CONTROLS;

@@ -12,19 +12,24 @@
 //                                                       批改在这期间被别人改过 → 409 note_changed，不覆盖（批改是整段替换，
 //                                                       代理不先读就写会冲掉别人的批改）。devNote 空串 = 清除。
 //
-// 鉴权只认请求头，不读 Cookie，所以没有 CSRF 面；限流在 worker.js 按 IP 过 READ_LIMITER。
+// 鉴权只认请求头，不读 Cookie，所以没有 CSRF 面；限流与鉴权由路由表（FEEDBACK_API_ROUTES）声明、worker.js 分发器执行。
 
 import { HttpError, json, parseJsonBytes, readBodyBytes } from './util.js';
+import { ANY } from './router.js';
+import { FEEDBACK_ATTACHMENT_SLOTS, slotGroupSource } from '../contract/feedback_wire.js';
+import { canViewFeedback } from './roles.js';
 import { API_KEY_LIMITS, apiKeyAccount, createApiKey, listApiKeys, revokeApiKey } from './api_keys.js';
 import { cleanKeyLabel } from './decisions_api.js';
 import {
-  FEEDBACK_LIMITS, attachmentResponse, canViewFeedback, cleanDevNoteText, devList, devView, feedbackById,
+  FEEDBACK_LIMITS, attachmentResponse, cleanDevNoteText, devList, devView, feedbackById,
 } from './feedback.js';
 
 export const FEEDBACK_KEY_PREFIX = 'ffk_';
 export const FEEDBACK_KEY_RE = /^ffk_[A-Za-z0-9_-]{43}$/;
 export const FEEDBACK_KEY_LIMITS = API_KEY_LIMITS;
 export const FEEDBACK_API_PREFIX = '/v1/agent/feedback';
+/** 取附件（相对 FEEDBACK_API_PREFIX 的余下路径）：槽位由契约 FEEDBACK_ATTACHMENT_SLOTS 派生。 */
+export const FEEDBACK_API_ATTACHMENT_RE = new RegExp(`^([A-Za-z0-9_-]{8,16})/a/${slotGroupSource(FEEDBACK_ATTACHMENT_SLOTS)}$`);
 
 /** 反馈密钥：开发者与 triage 都能签，只能读反馈、写内部批改。 */
 export const FEEDBACK_KEY_KIND = Object.freeze({
@@ -68,13 +73,6 @@ export function revokeFeedbackKey(env, account, keyId, now) {
   return revokeApiKey(env, FEEDBACK_KEY_KIND, account, keyId, now);
 }
 
-/**
- * @param {string} path
- * @returns {boolean}
- */
-export function isFeedbackApiPath(path) {
-  return path === FEEDBACK_API_PREFIX || path.startsWith(`${FEEDBACK_API_PREFIX}/`);
-}
 
 /** 只在批改仍是读到的那一份时才写（dev_note IS ?4：两边都可为 NULL）。 */
 const SAVE_NOTE_IF_UNCHANGED_SQL = `UPDATE feedback SET dev_note = ?2, dev_note_at = ?3
@@ -120,15 +118,25 @@ async function readJson(request, max) {
 }
 
 /**
- * /v1/agent/feedback/** 的路由。worker.js 已过限流。
+ * /v1/agent/feedback/** 的路由挂载点：整棵子树同一组属性（读限流、反馈密钥、不缓存），分发器在调到
+ * 这里之前已验过密钥。
+ * @type {ReadonlyArray<import('./router.js').Route>}
+ */
+export const FEEDBACK_API_ROUTES = Object.freeze([
+  {
+    method: ANY, path: new RegExp(`^${FEEDBACK_API_PREFIX}(/.*)?$`), limiter: 'read', cache: 'none', auth: 'feedbackKey',
+    doc: '反馈 JSON API（本文件头）', handler: (c) => routeFeedbackApi(c.request, c.env, c.url, c.now),
+  },
+]);
+
+/**
  * @param {Request} request
  * @param {object} env
  * @param {URL} url
  * @param {number} now
  * @returns {Promise<Response>}
  */
-export async function routeFeedbackApi(request, env, url, now) {
-  await apiKeyAccount(env, FEEDBACK_KEY_KIND, request, now);
+async function routeFeedbackApi(request, env, url, now) {
   const path = url.pathname;
   const method = request.method;
   const noStore = { 'Cache-Control': 'private, no-store' };
@@ -149,7 +157,7 @@ export async function routeFeedbackApi(request, env, url, now) {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
     return json(await devView(env, await feedbackById(env, m[1])), 200, noStore);
   }
-  if ((m = /^([A-Za-z0-9_-]{8,16})\/a\/(log|s[0-2]|v0|f[0-2])$/.exec(rest))) {
+  if ((m = FEEDBACK_API_ATTACHMENT_RE.exec(rest))) {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
     return attachmentResponse(env, await feedbackById(env, m[1]), m[2], url.searchParams.get('view') === 'text', {
       range: request.headers.get('Range'),
@@ -163,4 +171,14 @@ export async function routeFeedbackApi(request, env, url, now) {
     return json({ ok: true, ...(await saveNoteIfUnchanged(env, row, body.devNote, body.base, now)) }, 200, noStore);
   }
   throw new HttpError(404, 'not_found');
+}
+
+/**
+ * Bearer 反馈密钥 → 账户（credentials.js feedbackKey）。
+ * @param {object} env
+ * @param {Request} request
+ * @param {number} now
+ */
+export function feedbackKeyAccount(env, request, now) {
+  return apiKeyAccount(env, FEEDBACK_KEY_KIND, request, now);
 }

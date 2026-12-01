@@ -230,10 +230,12 @@ void main() {
       final File src = File(
         p.join(
           Directory.current.path,
+          '..',
+          'packages',
+          'fushi_engine',
           'lib',
-          'src',
           'media',
-          'source_library',
+          'library_scan',
           'source_file_system.dart',
         ),
       );

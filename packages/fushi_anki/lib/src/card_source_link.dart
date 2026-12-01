@@ -1,3 +1,4 @@
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 import 'dart:math';
 
@@ -210,8 +211,7 @@ class CardSourceLink {
 
   void _validate() {
     validateSourceId(sourceId);
-    if (fingerprint != null &&
-        !RegExp(r'^[0-9a-f]{64}$').hasMatch(fingerprint!)) {
+    if (fingerprint != null && !isSha256Hex(fingerprint!)) {
       throw const FormatException('Invalid source file fingerprint');
     }
     // Existing video identities contain a relative namespace and the original

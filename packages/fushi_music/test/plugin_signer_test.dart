@@ -25,6 +25,7 @@ module.exports = {
   setUp(() {
     root = Directory.systemTemp.createTempSync('fmp-signer-');
     m = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
       httpClientFactory: HttpClient.new,

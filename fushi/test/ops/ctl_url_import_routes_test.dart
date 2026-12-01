@@ -7,6 +7,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart'
     show StreamVideoUrlImporter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,12 +34,10 @@ void main() {
   late List<CtlRoute> routes;
   late List<String> captionLangs;
   bool enabled = true;
-  bool readonly = false;
   bool failVariants = false;
 
   setUp(() {
     enabled = true;
-    readonly = false;
     failVariants = false;
     captionLangs = <String>[];
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -46,8 +45,7 @@ void main() {
       for (final FushiOp op in buildUrlImportOpsFor(
         kit: OpDescribeKit(OpContext(ref: _UnusedRef())),
         importer: () => StreamVideoUrlImporter(VideoBookRepository(db)),
-        videoEnabled: () => enabled,
-        isReadonly: () => readonly,
+        gates: OpGates.fake(moduleOn: (ModuleId _) => enabled),
         youtube: UrlImportYoutubeProbe(
           metadata: (String url) async => const YoutubeMetadata(
             title: 'Never Gonna Give You Up',
@@ -105,7 +103,7 @@ void main() {
     Map<String, Object?> body = const <String, Object?>{},
   }) => routes
       .singleWhere((CtlRoute r) => r.method == method && r.pattern == pattern)
-      .handler(CtlCall(method: method, path: pattern, body: body));
+      .invoke(CtlCall(method: method, path: pattern, body: body));
 
   Map<String, Object?> asMap(Object? v) => (v! as Map).cast<String, Object?>();
 
@@ -222,15 +220,6 @@ void main() {
       _status(400),
     );
     expect(() => call('GET', '${UrlImportOps.root}/probe'), _status(400));
-    readonly = true;
-    expect(
-      () => call(
-        'POST',
-        UrlImportOps.root,
-        body: <String, Object?>{'url': 'https://cdn.example.com/a.mp4'},
-      ),
-      _status(422),
-    );
     enabled = false;
     expect(
       () => call(
@@ -244,7 +233,7 @@ void main() {
   });
 
   test('HTTP 直连：参数在进实现之前校验完——400 文案都带参数名、未知参数 400、'
-      '参数错误先于模块门 / 只读门', () async {
+      '参数错误先于模块门', () async {
     Matcher bad(String message) => throwsA(
       isA<CtlFailure>()
           .having((CtlFailure f) => f.status, 'status', 400)
@@ -296,8 +285,7 @@ void main() {
       ),
       bad('未知参数：quality'),
     );
-    // 顺序：参数错误（400）先于只读门 / 模块门（422）；参数没问题才轮到门。
-    readonly = true;
+    // 参数错误（400）在进实现之前就报。
     expect(
       () => call(
         'POST',
@@ -307,14 +295,8 @@ void main() {
       bad('url 只认 http(s) 地址：file:///a.mp4'),
     );
     expect(() => call('POST', UrlImportOps.root), bad('url 缺失'));
-    expect(
-      () => call(
-        'POST',
-        UrlImportOps.root,
-        body: <String, Object?>{'url': 'https://cdn.example.com/a.mp4'},
-      ),
-      _status(422),
-    );
+    // 模块门声明在路由上、由路由入口执行；HTTP 直连面参数错误（400）在先，与迁移前
+    // 处理器里「先解析参数、再判模块」的顺序一致。
     enabled = false;
     expect(() => call('GET', '${UrlImportOps.root}/probe'), bad('url 缺失'));
     expect(

@@ -87,6 +87,34 @@ void main() {
       ]);
       expect(a.flutterArgs, <String>['--fatal-infos']);
       expect(a.paths, <String>['lib']);
+      expect(a.analyzeJob!.paths, <String>['fushi/lib']);
+      expect(a.analyzeJob!.tool, 'flutter');
+
+      final DistTestOptions d = DistTestOptions.parse(
+        <String>[
+          '--analyze',
+          '--analyzer=dart',
+          '--package=packages/fushi_engine',
+          r'..\..\fushi\lib',
+          'lib',
+        ],
+        dartTests: (String _) => true,
+        analyzePathExists: (String package, String path) =>
+            package == 'packages/fushi_engine' &&
+            <String>{'../../fushi/lib', 'lib'}.contains(path),
+      );
+      expect(d.analyzeJob!.tool, 'dart');
+      expect(d.analyzeJob!.dir, 'packages/fushi_engine');
+      expect(d.analyzeJob!.paths, <String>[
+        'fushi/lib',
+        'packages/fushi_engine/lib',
+      ]);
+      expect(d.paths, <String>['../../fushi/lib', 'lib']);
+      expect(
+        () => parse(<String>['--analyzer=dart', 'test/a_test.dart']),
+        throwsFormatException,
+        reason: '--analyzer goes with --analyze',
+      );
 
       final DistTestOptions b = parse(<String>[
         '--build',

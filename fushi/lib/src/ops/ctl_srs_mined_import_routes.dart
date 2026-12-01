@@ -27,7 +27,9 @@ List<CtlRoute> buildSrsMinedImportCtlRoutesFor({
   required SrsCtlDeps srs,
   required FushiDatabase Function() database,
 }) => srsCtlMapClosedStore(<CtlRoute>[
-  CtlRoute.post(kSrsMinedImportCtlPath, (CtlCall call) async {
+  CtlRoute.post(kSrsMinedImportCtlPath, availability: srs.moduleGate, (
+    CtlCall call,
+  ) async {
     final SrsDbStore store = await requireSrsCtlStore(srs);
     if (call.optBool('confirm') != true) {
       throw const CtlFailure.badRequest(

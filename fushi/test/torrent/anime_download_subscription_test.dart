@@ -54,7 +54,9 @@ AnimeDownloadSubscription _subscription({Set<int> processed = const <int>{}}) {
   ).copyWith(processedEpisodes: processed);
 }
 
-class _FakeBackend implements TorrentBackend {
+class _FakeBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   final List<String> added = <String>[];
   bool addResult = true;
   bool reportExisting = false;
@@ -98,14 +100,16 @@ class _FakeBackend implements TorrentBackend {
       const <TorrentFileEntry>[];
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      reportExisting
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => reportExisting
       ? const <TorrentSnapshot>[
           TorrentSnapshot(
             hash: 'abc123',
             name: 'Existing qB task',
             progress: 0.2,
-            state: 'downloading',
+            phase: TorrentPhase.downloading,
             savePath: '',
             contentPath: '',
             amountLeft: 1,
@@ -117,7 +121,8 @@ class _FakeBackend implements TorrentBackend {
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 }
 
 void main() {

@@ -21,7 +21,7 @@ abstract final class StateErrorReceivers {
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
     Allowance(
-      'fushi/lib/src/media/source_library/source_library_scanner.dart',
+      'fushi/lib/src/media/video/bluray_disc_collection_artwork.dart',
       StateErrorReceivers.onKind,
       1,
       'MediaCoverService.applyCollectionDiscImage 的 StateError（合集 / 图不在）',

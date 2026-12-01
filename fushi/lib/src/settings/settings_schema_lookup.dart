@@ -32,6 +32,7 @@ import 'package:fushi/src/reader/reader_settings.dart' show FontTarget;
 import 'package:fushi/src/settings/audio_sources_cli.dart'
     show listAudioSourcesForCli;
 import 'package:fushi/src/settings/settings_actions.dart';
+import 'package:fushi/src/settings/content_language_cli.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -791,13 +792,7 @@ SettingsDestination buildLookupDestination() {
                 autoDetected: '',
                 autoLabel: t.settings_lookup_ime_language_unset,
                 onSelected: (String? tag) async {
-                  await settingsContext.appModel.prefsRepo.setLookupImeLanguage(
-                    tag ?? '',
-                  );
-                  // 原生查词界面（Android 悬浮 / 弹窗词典的 EditText）读的是这份
-                  // 持久化值，它们可能在任何 Flutter 查词页面打开之前就被拉起。
-                  await LookupImeChannel.persistForNativeSurfaces(tag);
-                  settingsContext.refresh();
+                  await _setLookupImeLanguage(settingsContext, tag ?? '');
                   // 选了系统里没装的输入法时说一声。否则用户设完发现「没反应」，
                   // 而真正的原因（系统里根本没这个输入法）他无从知道——我们又不该
                   // 替他往系统里装一个。
@@ -811,6 +806,11 @@ SettingsDestination buildLookupDestination() {
                 },
               );
             },
+            cliValue: contentLanguageCliValue(
+              read: (SettingsContext c) =>
+                  c.appModel.prefsRepo.lookupImeLanguage,
+              write: _setLookupImeLanguage,
+            ),
           ),
         ],
       ),
@@ -1417,7 +1417,7 @@ SettingsItem buildManageAudioSourcesItem() {
     icon: Icons.volume_up_outlined,
     // 对话框的主视图 = 当前来源列表；增删改 / 启停 / 排序走
     // `config items lookup.audio_sources.items`，重置 / 本地子来源见
-    // ctl_settings_body_audio_sources.dart（同一套 audio_sources_cli.dart）。
+    // ops/settings_flow_ops_dialogs.dart（同一套 audio_sources_cli.dart）。
     cli: SettingsCliAction(
       run: (SettingsContext c, Map<String, String> _) async =>
           <String, Object?>{'sources': listAudioSourcesForCli(c.appModel)},
@@ -1564,4 +1564,17 @@ SettingsItem buildRemoteDictionaryLookupItem() {
       settingsContext.refresh();
     },
   );
+}
+
+/// 查词输入法语言的唯一写入（[tag] 空串 = 未设置）：选择器与控制通道（`config
+/// set lookup.ime_language`）都调它。原生查词界面（Android 悬浮 / 弹窗词典的
+/// EditText）读的是这份持久化值，它们可能在任何 Flutter 查词页面打开之前就被
+/// 拉起，所以同步持久化给原生侧。
+Future<void> _setLookupImeLanguage(
+  SettingsContext settingsContext,
+  String tag,
+) async {
+  await settingsContext.appModel.prefsRepo.setLookupImeLanguage(tag);
+  await LookupImeChannel.persistForNativeSurfaces(tag.isEmpty ? null : tag);
+  settingsContext.refresh();
 }

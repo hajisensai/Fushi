@@ -13,7 +13,7 @@ import 'package:test/test.dart';
 /// 序号同时喂三处单调比较，倒退把它们一起锁死：
 ///   1. Android `versionCode = versionCodeBase + 100 * seq + abiOffset`
 ///      → 比已装的小，系统安装器直接拒装；
-///   2. app 内更新器按 `releaseSequence` 全序比较（update_checker_release.dart）
+///   2. app 内更新器按 `releaseSequence` 全序比较（fushi_engine 的 release_model.dart）
 ///      → 判远端「不比本机新」，用户永远收不到更新，且提示「已是最新版本」；
 ///   3. `tool/merge_update_manifest.py` 的「Never downgrades the advertised
 ///      top-level release」→ 新包根本写不进清单。
