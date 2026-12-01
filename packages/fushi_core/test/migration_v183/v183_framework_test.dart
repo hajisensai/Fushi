@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -27,6 +27,46 @@ void main() {
   });
 
   String dbPath() => p.join(tmp.path, fushiDatabaseFileName);
+
+  /// 库目录里残留的快照暂存件（`<快照>.<pid>.tmp`）。
+  List<String> snapshotStaging() => <String>[
+    for (final FileSystemEntity e in tmp.listSync())
+      if (p
+              .basename(e.path)
+              .startsWith('${fushiDatabaseFileName}$kV183SnapshotSuffix.') &&
+          e.path.endsWith('.tmp'))
+        p.basename(e.path),
+  ];
+
+  int snapshotUserVersion() {
+    final sqlite3.Database snap = sqlite3.sqlite3.open(
+      '${dbPath()}$kV183SnapshotSuffix',
+    );
+    try {
+      return snap.select('PRAGMA user_version').single.values.single! as int;
+    } finally {
+      snap.close();
+    }
+  }
+
+  bool snapshotHasTable(String table) {
+    final sqlite3.Database snap = sqlite3.sqlite3.open(
+      '${dbPath()}$kV183SnapshotSuffix',
+    );
+    try {
+      return snap.select(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        <Object>[table],
+      ).isNotEmpty;
+    } finally {
+      snap.close();
+    }
+  }
+
+  /// 开库直到迁移结束（或抛）。drift 的迁移错误在后台连接上可能被包一层，按类型名认。
+  Matcher throwsTyped<T>() => throwsA(
+    anyOf(isA<T>(), predicate<Object>((Object e) => '$e'.contains('$T'))),
+  );
 
   Future<List<String>> ledgerIds(FushiDatabase db) async => <String>[
     for (final QueryRow row
@@ -216,12 +256,107 @@ void main() {
     expect(await batch3Shape(db), freshShape);
     await db.close();
     expect(File('${dbPath()}$kV183SnapshotSuffix').existsSync(), isTrue);
-    expect(File('${dbPath()}$kV183SnapshotSuffix.tmp').existsSync(), isFalse);
+    expect(snapshotStaging(), isEmpty);
+    // 快照在 onUpgrade 开头、任何迁移语句之前拍：是升级前原库的原样副本。
+    expect(snapshotUserVersion(), 182);
+    expect(snapshotHasTable('schema_migration_segments'), isFalse);
 
     final FushiDatabase again = FushiDatabase.forTestingDirectory(tmp.path);
     expect(await userVersion(again), 183);
     expect(await batch3Shape(again), freshShape);
     await again.close();
+  });
+
+  test(
+    '快照写不下（VACUUM INTO 报 SQLITE_FULL）：抛 V183SnapshotNoSpaceException，库原样',
+    () async {
+      await writeV182ShapedDb();
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+        tmp.path,
+        hostContext: DatabaseHostContext.forTests(
+          snapshotBeforeV183: true,
+          faults: _ThrowAt(
+            MigrationFaultPoint.beforeSnapshotWrite,
+            kV183SnapshotStepId,
+            sqlite3.SqliteException(
+              extendedResultCode: 13,
+              message: 'database or disk is full',
+            ),
+          ),
+        ),
+      );
+      await expectLater(
+        db.customSelect('SELECT 1').get(),
+        throwsTyped<V183SnapshotNoSpaceException>(),
+      );
+      await db.close();
+      expect(File('${dbPath()}$kV183SnapshotSuffix').existsSync(), isFalse);
+      expect(snapshotStaging(), isEmpty);
+      final sqlite3.Database raw = sqlite3.sqlite3.open(dbPath());
+      try {
+        expect(raw.select('PRAGMA user_version').single.values.single, 182);
+      } finally {
+        raw.close();
+      }
+    },
+  );
+
+  test('快照写失败但不是空间不足：原样上抛，不冒充空间不足', () async {
+    await writeV182ShapedDb();
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(
+        snapshotBeforeV183: true,
+        faults: _ThrowAt(
+          MigrationFaultPoint.beforeSnapshotWrite,
+          kV183SnapshotStepId,
+          sqlite3.SqliteException(
+            extendedResultCode: 778,
+            message: 'disk I/O error',
+          ),
+        ),
+      ),
+    );
+    Object? error;
+    try {
+      await db.customSelect('SELECT 1').get();
+    } on Object catch (e) {
+      error = e;
+    }
+    await db.close();
+    expect(error, isNotNull);
+    expect('$error', isNot(contains('V183SnapshotNoSpaceException')));
+    expect('$error', contains('disk I/O error'));
+  });
+
+  test('另一升级方持有快照锁：抛 V183UpgradeBusyException、库原样；放锁后照常升级', () async {
+    await writeV182ShapedDb();
+    final V183SnapshotLock held = V183SnapshotLock.tryAcquire(dbPath())!;
+    // 同一把锁拿第二次（另一条连接 / 另一进程的视角）拿不到。
+    expect(V183SnapshotLock.tryAcquire(dbPath()), isNull);
+    final FushiDatabase blocked = FushiDatabase.forTestingDirectory(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(snapshotBeforeV183: true),
+    );
+    await expectLater(
+      blocked.customSelect('SELECT 1').get(),
+      throwsTyped<V183UpgradeBusyException>(),
+    );
+    await blocked.close();
+    expect(File('${dbPath()}$kV183SnapshotSuffix').existsSync(), isFalse);
+    held.release();
+
+    // 上次崩溃留下的别家暂存件：持锁后清掉，不留与库一样大的残骸。
+    File('${dbPath()}$kV183SnapshotSuffix.999999.tmp').writeAsStringSync('x');
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(snapshotBeforeV183: true),
+    );
+    expect(await userVersion(db), 183);
+    await db.close();
+    expect(File('${dbPath()}$kV183SnapshotSuffix').existsSync(), isTrue);
+    expect(snapshotStaging(), isEmpty);
+    expect(snapshotUserVersion(), 182);
   });
 
   test('段提交前崩溃：整段回滚、user_version 不前移；重开从该段接着跑', () async {
@@ -274,7 +409,7 @@ void main() {
       "INSERT INTO preferences (key, value, updated_at) "
       "VALUES ('zz_retired_family_1', 's:x', 0)",
     );
-    raw.dispose();
+    raw.close();
 
     final PrefKeyRegistry registry = PrefKeyRegistry(<PrefKeyDef>[
       PrefKeyFamily.retired(prefix: 'zz_retired_family_', movedTo: 'nowhere'),
@@ -385,6 +520,20 @@ final class _CrashAt implements MigrationFaultInjector {
     if (point == this.point && stepId == this.stepId) {
       throw StateError('injected crash at ${point.name} $stepId');
     }
+  }
+}
+
+/// 在 [point] / [stepId] 抛指定的 [error]（模拟该处的具体失败，如 `SQLITE_FULL`）。
+final class _ThrowAt implements MigrationFaultInjector {
+  _ThrowAt(this.point, this.stepId, this.error);
+
+  final MigrationFaultPoint point;
+  final String stepId;
+  final Exception error;
+
+  @override
+  void reached(MigrationFaultPoint point, String stepId, {String? label}) {
+    if (point == this.point && stepId == this.stepId) throw error;
   }
 }
 

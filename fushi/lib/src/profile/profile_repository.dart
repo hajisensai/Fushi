@@ -307,31 +307,12 @@ class ProfileRepository {
       }
       await _restorePerProfileDeviceLocalPrefs(profileId);
       for (final entry in prefMap.entries) {
-        // [FushiDatabase.setPref] auto-bumps the persisted prefs-version
-        // (TODO-855) for every non-version key written here, so the common
-        // profile switch (which always writes at least one pref) is already
-        // signalled to the :popup process.
         await _db.setPref(entry.key, entry.value);
       }
-      // TODO-855: guarantee a bump even for the edge cases the per-key
-      // auto-bump above does NOT cover — a switch into a profile with an empty
-      // snapshot, or one whose only effect is deleting prefs (deletePref does
-      // not bump). Read the CURRENT (post-loop, already-bumped) version and add
-      // one more so the counter is always present and strictly monotonic; an
-      // extra increment on top of the per-key bumps is harmless (the popup just
-      // reloads once on its next lookup). Written through _db.setPref against
-      // the version key itself, whose recursion guard skips re-bumping, so this
-      // does NOT double-count. prefs_version is excluded from profile snapshots,
-      // so it is neither pruned above nor present in prefMap.
-      final String? rawVersion = await _db.getPref(
-        PreferencesRepository.prefsVersionKey,
-      );
-      final int nextVersion =
-          (rawVersion == null ? 0 : PrefCodec.decode<int>(rawVersion, 0)) + 1;
-      await _db.setPref(
-        PreferencesRepository.prefsVersionKey,
-        PrefCodec.encode(nextVersion),
-      );
+      // TODO-855：换快照本身就要让 :popup 等别的进程整表重新对账。逐键写入口只按键类别
+      // 抬 prefs_version（F5 第一步），换进来的快照可能一个设置键都没写（空快照、只删不写、
+      // 与当前值全同），所以这里显式发一次「快照已替换」，与逐键的抬法无关。
+      await _db.signalPrefsSnapshotReplaced();
     });
 
     // Anki settings (Drift `anki_settings` row via the repository store)

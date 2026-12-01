@@ -451,6 +451,8 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   // E5 增强作业（§3.4）：单元身份属于本机书库，恢复后由扫描重新入列。
   'library_enrichment_jobs': BackupTableRule.alwaysStripped(),
   // H1 视频进度（§3.6）、I2 有声书位置（§3.8）、F5b TTS 朗读断点：备份「进度」类别。
+  // tts_resume_ 旧键族归「设置」类别只是没登记时的默认策略；它是续读位置，与有声书
+  // 位置同类（集成方代拍，见 #4752 正文「F5b 备份去向」）。
   'video_progress': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.progress,
   }),
@@ -476,18 +478,27 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'video_collection_playback_settings': BackupTableRule.follows(
     <BackupCategory>{BackupCategory.settings},
   ),
-  // F5b 学习时长覆盖窗口：统计页的观看 / 听歌时长来源，跟「统计」类别。
+  // F5b 学习时长覆盖窗口：统计页的观看 / 听歌时长来源，跟「统计」类别——它是
+  // video_watch_statistics 等计数的去重依据，两者必须同进同出，否则只恢复其中一边会
+  // 重复计时或漏计（旧键族归「设置」类别是没登记时的默认策略）。
   'media_play_coverage': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.statistics,
   }),
   // F5b 纯缓存（放送日历、EPUB 跨页配对）：可重算，不随包、不回灌。
   'airing_calendar_cache': BackupTableRule.alwaysStripped(),
   'epub_spread_cache': BackupTableRule.alwaysStripped(),
-  // F5b 更新流检查时刻：与 update_feed_entries 同为设备本地。
+  // F5b 更新流检查时刻：与它判定的 update_feed_entries 同为设备本地。旧键族随备份恢复
+  // 检查时刻却不恢复条目，换机恢复后到期判据以为刚查过、更新流空到下个周期——两者必须
+  // 同去向。
   'update_feed_checks': BackupTableRule.deviceLocal(),
-  // F5b 游戏捕获记忆 / 查词浮层方案：键是本机 exe 路径，设备本地。
-  'galgame_capture_memories': BackupTableRule.deviceLocal(),
-  'galgame_lookup_surfaces': BackupTableRule.deviceLocal(),
+  // F5b 游戏捕获记忆 / 查词浮层方案：键是本机 exe 路径（不跨设备同步），但旧键族一直随
+  // 备份「设置」类别走（profileUnsynced）——同一台机器重装后恢复备份要能找回，不改。
+  'galgame_capture_memories': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.settings,
+  }),
+  'galgame_lookup_surfaces': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.settings,
+  }),
   // M2b LNReader（§3.10）：与 <support>/lnreader/ 目录的去向一致（不进备份，覆盖恢复后
   // 从本机 bak 回灌）。子表在前。
   'lnreader_plugin_storage': BackupTableRule.deviceLocal(),

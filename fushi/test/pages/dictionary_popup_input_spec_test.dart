@@ -2,6 +2,7 @@
 // 类型撞车；这里只需要 LogicalKeyboardKey，把它 hide 掉。
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart' show PrefsNotLoadedError;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
@@ -82,13 +83,13 @@ void main() {
     expect(spec.mouseButtons, <int>[3], reason: '鼠标侧同理：4 号键归弹窗，只留 3');
   });
 
-  test('注册表未装载时返回空表（空表 ≠ 用户清空了绑定，但下发空表安全）', () {
+  test('注册表未装载时抛 PrefsNotLoadedError（空表与「用户清空」分不开，不下发）', () {
     expect(
-      dictionaryPopupInputSpecFor(
+      () => dictionaryPopupInputSpecFor(
         registry: FushiShortcutRegistry(),
         actions: <ShortcutAction>{ShortcutAction.readerDismissDict},
-      ).isEmpty,
-      isTrue,
+      ),
+      throwsA(isA<PrefsNotLoadedError>()),
     );
   });
 

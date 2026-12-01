@@ -15,6 +15,7 @@ import 'package:fushi/src/settings/theme_preset_card.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

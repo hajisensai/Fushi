@@ -235,7 +235,9 @@ class LocalMangaStreamPageRecognizer
       pageFiles: <File>[pageFile],
     ).read('manga_ocr', 0);
     if (result == null) {
-      throw StateError('OCR page cache missing for $relativeUrl');
+      // 逐页缓存刚写完却读不到（磁盘 / 缓存目录状态）：运行期文件状态，按文件缺失报，
+      // 调用方的 `on Exception` 错误边界接住它。
+      throw FileSystemException('OCR page cache missing', relativeUrl);
     }
     return buildMangaPayloadFromResults(
       <MangaOcrPageFile>[

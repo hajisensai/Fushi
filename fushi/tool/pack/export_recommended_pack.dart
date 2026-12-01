@@ -28,6 +28,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -69,7 +70,11 @@ void main() {
       )) {
         throw StateError('推荐包导出必须使用数据库副本，不能净化用户活库');
       }
-      final FushiDatabase db = FushiDatabase.forTestingDirectory(dbCopyDir);
+      // 开的是活库的副本：根是本设备的，副本不做升级前快照。
+      final FushiDatabase db = FushiDatabase(
+        dbCopyDir,
+        hostContext: AppDatabaseHostContexts.localCopy,
+      );
       addTearDown(db.close);
       if (db.schemaVersion > baseline.schemaVersion) {
         throw StateError(
