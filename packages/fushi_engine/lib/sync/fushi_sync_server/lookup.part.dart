@@ -21,6 +21,12 @@ extension _FushiSyncServerLookup on FushiSyncServer {
         popupDictionaryCssProvider: _dictionaryStylesProvider == null
             ? null
             : _peerDictionaryCss,
+        // 浏览器扩展直连本 host（无头服务端）：与 app 的 FushiApiServer 同一契约下发弹窗
+        // 主题 / 尺寸盒与 UI 语言，弹窗不再退回 CSS 兜底（窄盒 + 非 M3E 配色）。
+        themeColorsProvider: _extensionPopupAppearance?.themeVars,
+        appLocaleProvider: _extensionPopupAppearance == null
+            ? null
+            : () => _extensionPopupAppearance!.appLocale,
       ),
     );
   }

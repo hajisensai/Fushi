@@ -1,0 +1,17 @@
+## BUG-5655 · 连无头服务端时浏览器扩展查词弹窗没有主题 / 尺寸盒 / 语言（窄、非 M3E 配色、按钮换行），popup-size 405
+- **报告**：2026-12-01（用户：录英语宣传视频时扩展接 fushi_server，弹窗与 app 内外观不一致，要求用 Material 那套）
+- **真实性**：✅ 真 bug。扩展接 Fushi app 时连的是 app 的扩展端口（`FushiApiServer`），查词响应带 `theme`（`AppModel.browserExtensionThemeColors`：`--md-*` 成品色 + `--fushi-popup-max-*` 尺寸盒 + zoom / 列数 / 圆角）与 `appLocale`，status 带 `locale`，`POST /api/extension/popup-size` 由 `FushiExtensionApiCore` 接住。接无头服务端时连的是互联 host `FushiSyncServer`：
+  - `packages/fushi_engine/lib/sync/fushi_sync_server/lookup.part.dart:13`（修前）调共享的 `buildRemoteDictionaryLookupResponse` 时没传 `themeColorsProvider` / `appLocaleProvider` → 响应里没有 `theme` / `appLocale`；
+  - `packages/fushi_engine/lib/sync/fushi_sync_server/host_routes.part.dart:1519`（修前）`_handleExtensionStatus` 不带 `locale`；同文件 lookup 模块只登记了 `/api/extension/status`，没有 `/api/extension/popup-size` → 落到表外 405；
+  - 扩展侧 `tools/browser-extension/content.js` `fushiApplyTheme` 首行 `if (!theme …) return`：没有 theme 就既不建尺寸盒（宿主宽度缩成内容宽 ~290px、顶栏按钮挤换行），也不挂 M3E 视觉层（`applyPopupStyle`），配色落回 popup.css 兜底。
+  - 根上是互联 host 装配（`FushiHostAssembly`）没有「扩展弹窗外观」这个钩子，服务端无从提供；且服务端没有 Flutter `ColorScheme`，不能照抄 app 那份成品色。
+- **[x] ① 已修复** —
+  - 引擎新增 `packages/fushi_engine/lib/sync/extension_popup_appearance.dart`：`ExtensionPopupAppearance` 接口 + `PrefExtensionPopupAppearance`（读写 app 同名偏好键：`extension_popup_*` / `popup_max_*` / `dictionary_entry_font_size` / `popup_dictionary_columns` / `pure_black_dark`）。`theme` 下发主题身份（app 出厂种子 `#1f4959` + vibrant + 纯黑）、尺寸盒、zoom、列数、圆角；不下发成品色。
+  - `FushiHostAssembly` 新槽位 `extensionPopupAppearance`：`FushiSyncServer` 查词响应带 `theme` / `appLocale`、status 带 `locale`、新增 `POST /api/extension/popup-size`（夹取 + 拖即解锁，与 app `_applyExtensionPopupSize` 同语义）。服务端装 `PrefExtensionPopupAppearance(prefs, locale: serverLanguage)`；app 声明不适用（扩展连 app 自己的扩展端口）。
+  - 扩展 `theme.js` `hostSpecPopupVars`：「跟随 Fushi」下 host 的 theme 只有身份、没有成品色时，用 theme-palette.js 与 app 同一套算法（material_color_utilities 移植 + Fushi 表面阶梯）派生 `--md-*`；content.js / side-panel.js / nested-popup.js 把这次查词的 theme 交给 `applyPopupPalette`。
+  - 共享而非另抄：`effective_lookup_size.dart`（尺寸常量 / 夹取 / 跟随判据）整份从 app 搬进引擎 `packages/fushi_engine/lib/dictionary/`；弹窗 zoom 公式 `extensionPopupZoom`、缺省种子 `kFushiDefaultThemeSeedArgb`、popup-size 路径常量由 app 与引擎共用。
+- **[x] ② 已加自动化测试** —
+  - `packages/fushi_engine/test/sync/extension_popup_appearance_test.dart`：真 HTTP 打 `FushiSyncServer`，查词 `theme` / `appLocale`、status `locale`、popup-size 回写后下次查词生效、未接槽位时字段省略 + 404。
+  - `fushi/test/sync/headless_extension_popup_appearance_parity_test.dart`：同一份偏好上逐键对比服务端 theme 与 `AppModel.browserExtensionThemeColors`（键 ⊆、值相等），钉住偏好键 / 默认值 / 格式与共享常量。
+  - `tools/browser-extension/theme-palette.test.js`：只带身份的 theme 派生出的弹窗变量 = app 缺省种子按同一算法的值；带成品色 / 无种子时不覆盖；三处弹窗壳都把 theme 交给 `applyPopupPalette`。
+- **备注**：服务端没有主题设置，弹窗永远是 app 出厂主题（种子 #1f4959）；弹窗显示偏好（音调去重、自动展开、逐本折叠、滑动关闭、滚轮速度等）服务端不下发，扩展用自己的缺省。已登记 `docs/agent/server-parity-gaps.md`「Browser extension popup appearance」。设备复测（2026-12-01）：修后源码 `dart build cli` 的服务端 + 修后扩展，headless Chrome for Testing 在 YouTube 字幕上 Shift 悬停查词，弹窗 480×480、M3E 卡片与填充按钮、深色 Material 配色（修前同场景 ~300px 宽、黑底裸样式、按钮挤成一行下移）。

@@ -259,7 +259,7 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/lookup/advanced_mining_handoff.dart';
 import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/lookup_edge_punctuation.dart';
 export 'package:fushi/src/lookup/lookup_edge_punctuation.dart'
     show leadingPunctuationStripUnits;
@@ -434,6 +434,8 @@ import 'package:fushi_engine/media/video/metadata/anime_identity_mapping.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeTaskController;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
+import 'package:fushi_engine/sync/extension_popup_appearance.dart'
+    show extensionPopupZoom;
 import 'package:fushi/src/asr_host/asr_host.dart'
     show
         MossBackendPreference,
@@ -7743,10 +7745,8 @@ class AppModel
     // 叠加 appUiScale 会把弹窗放大到 1.5×+ → 浮在网页上盖住大半屏、需滚动条，且大 zoom 作用于
     // 嵌套容器时触发 Blink「CSS zoom + 振假名(rt)绝对定位错位」→ 假名与正文重叠（app 内缩放的
     // 是页面根 documentElement，无此问题；扩展只能缩放浮层嵌套容器）。要更大在词典字号设置里调。
-    final double rawZoom = inputs.dictionaryFontSize / 16.0;
-    final double zoom = (rawZoom.isFinite && rawZoom > 0)
-        ? rawZoom.clamp(0.3, 8.0)
-        : 1.0;
+    // 与无头服务端同一函数（fushi_engine extension_popup_appearance.dart）。
+    final double zoom = extensionPopupZoom(inputs.dictionaryFontSize);
     return <String, String>{
       // BUG-688：content.css/popup.css 的正文色/底色直接读 --text-color / --background-color
       // （见 content.css `color: var(--text-color)` / `background-color: var(--background-color)`）。

@@ -9,7 +9,7 @@ import 'package:fushi/src/pages/implementations/dictionary_settings_dialog_page.
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/pages/implementations/local_audio_sources_dialog.dart';
 import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart'
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
     show
         kLookupPopupDefaultHeight,
         kLookupPopupDefaultWidth,

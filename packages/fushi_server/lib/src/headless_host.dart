@@ -20,6 +20,7 @@ import 'package:fushi_engine/asr/asr_host_job_runner.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr show AsrAudioProfile;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/sync/extension_popup_appearance.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_host_runtime.dart';
@@ -650,6 +651,11 @@ class HeadlessHost {
       ),
       dictionaryStylesProvider: HostProvided<HostDictionaryStylesProvider>(
         dictionaries.styles,
+      ),
+      // 浏览器扩展直连服务端：查词弹窗的主题身份 / 尺寸盒 / UI 语言，与 app 的扩展端口同一
+      // 契约（弹窗尺寸读写 app 同名偏好键；语言 = 服务端配置的 `language`）。
+      extensionPopupAppearance: HostProvided<ExtensionPopupAppearance>(
+        PrefExtensionPopupAppearance(prefs, locale: () => serverLanguage),
       ),
       // 互联制卡（/api/mine、/api/mine/forward、/api/duplicate、/api/mine/targets、/api/anki/*）：
       // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）或服务端复习库（`srs:` 段选的
