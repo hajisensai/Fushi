@@ -36,11 +36,13 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4906 条。点号进各自文件。
+> 共 4908 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5657](bugs/BUG-5657-narrowed-boundary-runtime-errors.md) | 🚧 | 🚧 | 收窄成 on Exception 的错误边界下游仍有以 Error 抛出的运行期失败 |
+| [BUG-5711](bugs/BUG-5711-boundary-runtime-error-stock.md) | 🚧 | 🚧 | fushi_boundary_failures_are_exceptions 账本存量 447 处待逐批清零 |
+| [BUG-5710](bugs/BUG-5710-implicit-downcast-invisible-to-boundary-guard.md) | 🚧 | 🚧 | 收窄边界守卫看不见没写 as 的隐式下转型（需 strict-casts） |
+| [BUG-5657](bugs/BUG-5657-narrowed-boundary-runtime-errors.md) | ✅ | ✅ | 收窄成 on Exception 的错误边界下游仍有以 Error 抛出的运行期失败 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
 | [BUG-5648](bugs/BUG-5648-sched-compat-layer-cleanup.md) | 🚧 | 🚧 | 调度器过渡兼容层（旧 heavy.dart 文件锁）待清理 |

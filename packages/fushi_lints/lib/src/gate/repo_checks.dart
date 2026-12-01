@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
@@ -8,6 +7,7 @@ import 'package:glob/glob.dart';
 import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 
+import '../generated_source.dart';
 import '../ratchet.dart';
 import '../sentinel.dart';
 
@@ -20,8 +20,8 @@ const String pluginDir = 'packages/fushi_lints';
 /// 被 `analyzer: exclude:` 挡在分析器之外、却落在规则作用域里的文件，凭什么可以
 /// 不看。
 enum ExcludeProof {
-  /// 机器生成的：文件头几行必须带「generated」字样。只按文件名放行的话，把手写
-  /// 文件起名 `foo.g.dart` 就能整份躲开全部规则。
+  /// 机器生成的（判据见 `generated_source.dart`）：文件头几行必须带「generated」字样。只按文件名
+  /// 放行的话，把手写文件起名 `foo.g.dart` 就能整份躲开全部规则。
   generated,
 
   /// 只有常量的桩文件（构建期烘入的密钥）：没有任何 import / export / part，
@@ -35,10 +35,9 @@ enum ExcludeProof {
 /// `lib/src/foo/**`，那一片的全部不变式静默失效。所以凡是真的挡住了作用域内
 /// 文件的模式，都必须在这里登记；别的模式挡住作用域内文件就红。登记了的模式
 /// 挡住的每个文件还要过 [ExcludeProof]。
-const Map<String, ExcludeProof> allowedScopeExcludes = <String, ExcludeProof>{
-  '**.g.dart': ExcludeProof.generated,
-  '**.freezed.dart': ExcludeProof.generated,
-  '**/generated_plugin_registrant.dart': ExcludeProof.generated,
+final Map<String, ExcludeProof> allowedScopeExcludes = <String, ExcludeProof>{
+  for (final String pattern in generatedSourcePatterns)
+    pattern: ExcludeProof.generated,
   '**/google_oauth_secret.dart': ExcludeProof.constantsOnly,
   '**/log_upload_secret.dart': ExcludeProof.constantsOnly,
 };
@@ -47,12 +46,7 @@ const Map<String, ExcludeProof> allowedScopeExcludes = <String, ExcludeProof>{
 String? excludeProofFailure(ExcludeProof proof, String content) {
   switch (proof) {
     case ExcludeProof.generated:
-      final String head = const LineSplitter()
-          .convert(content)
-          .take(5)
-          .join(' ')
-          .toLowerCase();
-      return head.contains('generated')
+      return hasGeneratedMarker(content)
           ? null
           : '文件头却没有生成标记（generated）——手写文件不许起生成文件的名字躲规则';
     case ExcludeProof.constantsOnly:

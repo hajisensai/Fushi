@@ -12,40 +12,36 @@
   `fushi/lib/src/sync/fushi_server_controller.dart`（`GameStreamStartException`）、
   `fushi/lib/src/media/manga/reader/manga_reader_stream_ocr.dart`（`FileSystemException`）、
   `fushi/lib/src/media/audiobook/remote/audiobookshelf_stream_service.dart`（`AudiobookshelfNoAudioTracks`）。
-  更深的调用链（深度 ≥ 2、跨包、经闭包 / 接口运行期才连上的）还没有盘点完，也还没有守卫阻止新写出
-  「运行期失败抛 `Error`」。
-- **[ ] ① 未修复** — 根本解（2026-12-01 复审后按「显式 + 隐式」两半重写；原方案只管显式 `throw`，漏了最常见的一半）：
-  - **隐式 Error（主体）**：不可信数据（`jsonDecode` 结果、`fromJson` 入参、MethodChannel / EventChannel 回包与
-    `call.arguments`、网络 / 文件 / 互联 wire）上的 `as` 强转（`TypeError`）、`!`（`TypeError`）、下标 / `.first` /
-    `.single`（`RangeError` / `StateError`）在形状不符时以 `Error` 抛出，穿过收窄后的 `on Exception` 边界。
-    根本解是**类型化解析层**：所有不可信数据入口只经一层解析函数，形状不符抛 `FormatException` 或领域
-    `Exception`（范式：`packages/fushi_engine/lib/srs/srs_remote_store.dart` 的 `guard`、本 PR 的
-    `decodeSrsWriteRelayMessage`）；解析层之外不对解码结果做 `as` / `!` / 下标。
-  - **显式 Error**：从收窄边界的 try 体可达、表达运行期状态（库不可用、对端没回、数据被并发改了）却
-    `throw StateError / ArgumentError` 的地方改抛领域 `Exception`；编程错误（参数违约、生命周期误用、装载状态）
-    照旧是 `Error`。
-  - **守卫**：fushi_lints 新规则 `fushi_boundary_failures_are_exceptions`。不变式：`on Exception` 错误边界的 `try`
-    体里没有一次访问会以运行期 `Error` 失败、穿过边界。按调用图跨库派生（复用 `not_loaded_throws` 的派生，
-    新增失败种类 `DerivedFailure.runtime`，只在 `package:fushi` / `package:fushi_*` 里派生）。来源：显式 `throw`
+  更深的调用链（深度 ≥ 2、跨包）当时既没盘点、也没有守卫阻止新写出「运行期失败抛 `Error`」——由下面的守卫
+  与账本补上（经闭包 / 接口运行期才连上的按静态目标派生，见规则文档「管不到的」）。
+- **[x] ① 已修复（机制）** — 根本解按「显式 + 隐式」两半：
+  - **守卫**：fushi_lints 规则 `fushi_boundary_failures_are_exceptions`
+    （`packages/fushi_lints/lib/src/rules/boundary_failures_are_exceptions.dart`）。不变式：`on Exception` 错误边界的
+    `try` 体里没有一次访问会以运行期 `Error` 失败、穿过边界。按调用图跨库派生（复用 `not_loaded_throws.dart`，新增
+    失败种类 `DerivedFailure.runtime`），只在本仓库手写的库里派生：第三方 / SDK 的 `Error` 是它们的契约，**生成库**
+    （`packages/fushi_lints/lib/src/generated_source.dart`：文件名合生成模式且文件头带生成标记，与门放行
+    `analyzer: exclude:` 的判据是同一份）也是生成器的契约——上一轮在 dist self-linux 上被 SIGKILL 的根因就是派生
+    进了 3 千万字节的 `strings.g.dart`，排除后 app 的边界文件分两批 analyze，峰值 10～13.5 GB。来源：显式 `throw`
     一个不在编程错误白名单里的 `Error`（白名单：装载状态、`*UnavailableError` 原生库加载、`UnimplementedError`、
-    `AssertionError`），以及 `dynamic` / `Object` 上的 `as`、`dynamic` 上的 `!`。报在边界 `try` 体里的那次访问上；
-    嵌套边界只计最内层；边界内外的 `try` 接住了的不计。存量按「文件 × kind」进棘轮，只减不增，逐批清零。
-    实现与 6 条规则单测在 `wip/bug5657-boundary-guard`（b4dd64e679，单测 6/6 绿）。还没进 PR #4738，原因是
-    账本存量还没盘：143 个边界文件的 analyze 在 dist self-linux 上被 SIGKILL（exit 247），本机排队预计
-    193 分钟。没盘存量就登记规则，会把 analyze 打红。
-  - **隐式下转型**（`final String s = json['k'];`，`dynamic` 赋给具体类型，没写 `as`）：已解析 AST 里没有对应节点，
-    lint 认不出来。根本机制是在 analysis_options 打开 `strict-casts`，让每处隐式下转型都必须写成显式 `as`，
-    写成 `as` 之后上面的守卫就能看见。这件事会动到全部挂了插件的包，要单独一批做。
-  - **规模口径**：按「从收窄边界可达」算，不按全仓总数算。可达集合的起点是挂了插件的 app 与 8 个工作区包里的
-    `on Exception` 边界，`grep` 计 291 处、143 个文件（含注释里的提及；`fushi_srs` 没挂插件，那里有 1 处
-    不在守卫范围内）。从这些边界按调用图可达的来源数，由上面的守卫在全量 analyze 里给出，作为账本存量的
-    初始值。以前写的「jsonDecode 946 处、显式 throw Error 1256 处」是全仓总数，不能当可达规模用，已删除。
-  - **已做（PR #4738）**：复审点名的复习写入转交跨进程回包与请求（`srs_write_relay_channel.dart`，
-    `as Map` / 空回包 `StateError` → `decodeSrsWriteRelayMessage` 抛 `SrsWriteRelayException` / `FormatException`）、
-    `srs_mining.dart` `_requireMiner` 与 `srs_app_runtime.dart` AnkiConnect 端点的「复习不可用」
-    （`StateError` → `SrsUnavailableException`）。
-- **[ ] ② 未加自动化测试**：上面那条规则就是守卫，规则单测已在 WIP 分支上；要等存量盘完、规则登记进 PR 之后
-  才能勾。类型化解析层的每个入口，还要补「畸形输入抛 `Exception`」的单测。
+    `AssertionError`），以及 `dynamic` / `Object` 上的 `as`、`dynamic` 上的 `!`。嵌套边界只计最内层；边界内外的
+    `try` 接住了的不计。
+  - **账本**（只减不增）：`packages/fushi_lints/lib/src/ledger/boundary_failures_are_exceptions.dart`，纳入时按文件
+    盘出 447 处 / 102 个文件（app 与 8 个工作区包里全部含 `on Exception` 的文件逐个 analyze 得出），逐批清零登记为
+    BUG-5711。
+  - **显式 Error 的直接下游**已改抛领域 `Exception`（第 9 轮 8 处，见上；PR #4738：`srs_write_relay_channel.dart`
+    类型化解码、`srs_mining._requireMiner`、AnkiConnect 端点「复习不可用」）。「复习库不可用」收成引擎里的
+    `SrsUnavailableException`（`packages/fushi_engine/lib/srs/srs_unavailable.dart`），AnkiConnect handler 按它认
+    「库不可用」，app 与服务端两个宿主都抛它。
+  - **隐式下转型**（`final String s = json['k'];`，没写 `as`）：已解析 AST 里没有节点，规则认不出，根本机制是
+    `strict-casts`，单独登记为 BUG-5710。
+  - **规模口径**：按「从收窄边界可达」算，起点是挂了插件的 app 与 8 个工作区包里含 `on Exception` 的文件
+    （app 129 个、包 14 个；`fushi_srs` 没挂插件，不在守卫范围内）。
+- **[x] ② 已加自动化测试** — 规则单测 `packages/fushi_lints/test/boundary_failures_are_exceptions_test.dart`
+  （7 条：下游 Error 报在边界访问上、直接 throw / 强转 / `!`、白名单与有类型担保的强转不报、catch-all / 内外层
+  try 接住不报、async 只在 await 时报且嵌套只计最内层、跨库派生本仓库包不派生第三方包、生成库不派生而冒名的
+  手写 `*.g.dart` 照样派生）；账本由门（`packages/fushi_lints/tool/gate.dart`）与 analyze 的 `_stale_allowance`
+  守着与现状相等；引擎单测 `packages/fushi_engine/test/srs/ankiconnect/srs_ankiconnect_handler_test.dart`
+  「复习库不可用」组。
 - **备注**：第 9 轮在三处初始化总出口留下了「先 `on PrefsNotLoadedError { rethrow; }`、再 catch-all」的写法，
   PR #4738 已删掉。原因是重抛的 `PrefsNotLoadedError` 没有人接（main 早已 runApp），只会停在启动画面。三条入口
   改成共用 `AppModel._recordInitFailure`（`@failureOutlet`），任何失败（含原生库加载失败、装载状态编程错误）

@@ -3,9 +3,12 @@ import 'package:analyzer/dart/analysis/session.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/nullability_suffix.dart';
 import 'package:analyzer/dart/element/scope.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/dart/element/type_system.dart';
+
+import '../generated_source.dart';
 
 /// 装载状态标记 `LoadState`、`ThrowsUntilLoaded` 与失败类型 `PrefsNotLoadedError` 的
 /// 声明库。
@@ -95,10 +98,71 @@ bool isContainerOf(Element? element) {
       isRiverpodLibrary(e.library.uri);
 }
 
-/// 两种「没就绪就抛」的失败：偏好没装载（`PrefsNotLoadedError`）与取不到 riverpod 宿主
-/// （`ProviderScope.containerOf` 的 `StateError`）。各自一套派生：`catch` 接不接得住只看
-/// 失败类型，与派生结果无关，所以派生图的边是确定的。
-enum NotLoadedFailure { prefs, container }
+/// 按调用图派生的失败种类。各自一套派生：`catch` 接不接得住只看失败类型，与派生结果无关，
+/// 所以派生图的边是确定的。
+///
+/// * [prefs] / [container]：两种「没就绪就抛」——偏好没装载（`PrefsNotLoadedError`）与取不到
+///   riverpod 宿主（`ProviderScope.containerOf` 的 `StateError`）。
+/// * [runtime]：运行期失败以 `Error` 抛出（BUG-5657）——显式 `throw` 一个不是编程错误的
+///   `Error`（[isRuntimeError]），或不可信数据上的强转（[isUntypedOperand]：`dynamic` /
+///   `Object` 上的 `as`、`dynamic` 上的 `!`）。只在本仓库的库里派生（[isRepoLibrary]）。
+enum DerivedFailure {
+  prefs,
+  container,
+  runtime;
+
+  /// 「没就绪就抛」的两种（ready-check 认的）。
+  static const List<DerivedFailure> notLoaded = <DerivedFailure>[
+    prefs,
+    container,
+  ];
+}
+
+/// [uri] 是不是本仓库自己的包（`package:fushi` / `package:fushi_*`）：运行期失败只往这里派生
+/// （SDK、Flutter 与第三方包的 `Error` 是它们的契约，不在这里改）。
+bool isRepoLibrary(Uri uri) =>
+    uri.isScheme('package') &&
+    uri.pathSegments.isNotEmpty &&
+    (uri.pathSegments.first == 'fushi' ||
+        uri.pathSegments.first.startsWith('fushi_'));
+
+/// [type] 是不是「运行期失败却以 `Error` 抛出」：`Error` 的子类型，且不是编程错误白名单里的
+/// 类型——装载状态（`PrefsNotLoadedError`）、`UnimplementedError`、`AssertionError`、
+/// 原生库加载失败（以 `UnavailableError` 结尾的 `Error` 类型：原生库是硬依赖，
+/// 加载失败落初始化失败屏，见原生库无回退守卫）。`StateError` / `ArgumentError` /
+/// `RangeError` 一律算：表达运行期状态（库不可用、对端没回、数据不符合预期）的改抛领域
+/// `Exception`，确属参数违约 / 生命周期误用的在账本里逐处写明理由。
+bool isRuntimeError(DartType? type) {
+  if (type is! InterfaceType) return false;
+  final List<InterfaceType> chain = <InterfaceType>[
+    type,
+    ...type.allSupertypes,
+  ];
+  bool core(InterfaceType t, String name) =>
+      t.element.name == name && t.element.library.isDartCore;
+  if (!chain.any((InterfaceType t) => core(t, 'Error'))) return false;
+  if (isPrefsNotLoaded(type)) return false;
+  return !chain.any(
+    (InterfaceType t) =>
+        core(t, 'UnimplementedError') ||
+        core(t, 'AssertionError') ||
+        (t.element.name ?? '').endsWith('UnavailableError'),
+  );
+}
+
+/// [type] 是不是「没有静态类型担保」的值：`dynamic`，或 `Object` / `Object?`。在它上面
+/// `as` 成具体类型（`dynamic` 上还有 `!`），形状不符就是运行期 `TypeError`——不可信数据
+/// （`jsonDecode` 结果、`fromJson` 入参、平台通道回包）的典型形状。
+bool isUntypedOperand(DartType? type) =>
+    type is DynamicType || (type is InterfaceType && type.isDartCoreObject);
+
+/// `as` 的目标 [type] 是不是真的收窄（转成 `dynamic` / `Object?` 不会失败）。
+bool _narrows(DartType? type) =>
+    type != null &&
+    type is! DynamicType &&
+    !(type is InterfaceType &&
+        type.isDartCoreObject &&
+        type.nullabilitySuffix != NullabilitySuffix.none);
 
 /// 函数体里的一处访问或抛出（见 [NotLoadedThrows]）。
 final class ThrowSite {
@@ -111,8 +175,9 @@ final class ThrowSite {
   /// （只在未解析的 AST 里出现）；直接抛出时为 null。
   final Object? target;
 
-  /// 直接抛出的失败种类（`throw PrefsNotLoadedError(…)`）；访问时为 null。
-  final NotLoadedFailure? direct;
+  /// 直接抛出的失败种类（`throw PrefsNotLoadedError(…)`、运行期 `Error`、不可信数据上的强转）；
+  /// 访问时为 null。
+  final DerivedFailure? direct;
 }
 
 /// 「没就绪就抛」的派生，按调用图闭合、跨库（见规则文档 ready-check / unmarked-thrower）。
@@ -178,8 +243,7 @@ final class NotLoadedThrows {
   late final _World _resolved;
 
   /// 失败种类对应的静态类型（`catch` 接不接得住按它判）。
-  DartType failureType(NotLoadedFailure failure) =>
-      _session.failureType(failure);
+  DartType failureType(DerivedFailure failure) => _session.failureType(failure);
 
   /// 已解析 AST 里 [root]（函数体或 `try` 体）下的访问 / 抛出点（闭包与局部函数声明的
   /// 体除外）。
@@ -188,24 +252,25 @@ final class NotLoadedThrows {
 
   /// [site]（已解析 AST）这次访问会不会在它所在的位置抛 [failure]：被访问的是带标记的
   /// 元素 / 外部实例 / 派生出来的可执行体，且 `async` / 生成器体被 `await` 了。
-  bool throwsAt(ThrowSite site, NotLoadedFailure failure) =>
+  bool throwsAt(ThrowSite site, DerivedFailure failure) =>
       _resolved.throwsAt(site, failure, null);
 
   /// 从 [site] 往外走：碰到接得住 [failure] 的 `try`（[site] 在它的 `try` 体里）就返回
   /// 那个 `try`；先碰到函数体就返回函数体（失败带出了这个函数）。
-  AstNode escape(AstNode site, NotLoadedFailure failure) =>
+  AstNode escape(AstNode site, DerivedFailure failure) =>
       _resolved.escape(site, failure, null);
 
   /// [node] 里按 Dart 的 catch 语义接住 [failure] 的子句（源码顺序第一个类型覆盖它的）；
   /// 没有 = null。
-  CatchClause? catchingClause(TryStatement node, NotLoadedFailure failure) =>
+  CatchClause? catchingClause(TryStatement node, DerivedFailure failure) =>
       _resolved.catchingClause(node, failure, null);
 
-  /// [library] 在不在派生范围里（见类文档）。
-  bool inDomain(LibraryElement library) => _session.inDomain(library);
+  /// [library] 在不在 [failure] 的派生范围里（见类文档）。
+  bool inDomain(LibraryElement library, DerivedFailure failure) =>
+      _session.inDomainFor(library, failure);
 
   /// 已解析的 [body]（闭包体也行）自己有没有一处没被接住、会抛 [failure] 的访问 / 抛出。
-  bool bodyThrows(FunctionBody body, NotLoadedFailure failure) {
+  bool bodyThrows(FunctionBody body, DerivedFailure failure) {
     for (final ThrowSite site in sitesOf(body)) {
       if (throwsAt(site, failure) &&
           identical(escape(site.node, failure), body)) {
@@ -219,7 +284,13 @@ final class NotLoadedThrows {
 /// 一个分析会话里共享的东西：跨库的解析树、跨库派生的结果、派生范围。会话在任何文件
 /// 变化后作废、换新，所以按会话缓存是可靠的。
 final class _SessionCache {
-  _SessionCache._(this.session, this.typeSystem, this._prefs, this._state);
+  _SessionCache._(
+    this.session,
+    this.typeSystem,
+    this._prefs,
+    this._state,
+    this._error,
+  );
 
   static final Expando<_SessionCache> _bySession = Expando<_SessionCache>();
 
@@ -231,11 +302,14 @@ final class _SessionCache {
     // 找不到 StateError（精简的 SDK）时按 Object 算：只有 catch-all / on Object 接得住。
     final DartType state =
         object.element.library.getClass('StateError')?.thisType ?? object;
+    final DartType error =
+        object.element.library.getClass('Error')?.thisType ?? object;
     final _SessionCache cache = _SessionCache._(
       session,
       typeSystem,
       null,
       state,
+      error,
     );
     _bySession[session] = cache;
     return cache;
@@ -245,6 +319,7 @@ final class _SessionCache {
   final TypeSystem typeSystem;
   DartType? _prefs;
   final DartType _state;
+  final DartType _error;
 
   late final _World parsedWorld = _World(_ParsedLanguage(this), this);
 
@@ -252,10 +327,29 @@ final class _SessionCache {
       <LibraryElement, ParsedLibraryResult?>{};
   final Map<LibraryElement, bool> _domain = <LibraryElement, bool>{};
 
-  DartType failureType(NotLoadedFailure failure) => switch (failure) {
-    NotLoadedFailure.prefs => _prefs ?? _state,
-    NotLoadedFailure.container => _state,
+  DartType failureType(DerivedFailure failure) => switch (failure) {
+    DerivedFailure.prefs => _prefs ?? _state,
+    DerivedFailure.container => _state,
+    DerivedFailure.runtime => _error,
   };
+
+  /// [failure] 的派生范围：运行期失败只在本仓库手写的库里派生（[isRepoLibrary]，生成库除外：
+  /// [_generated]），「没就绪就抛」按导入闭包（[inDomain]）。
+  bool inDomainFor(LibraryElement library, DerivedFailure failure) =>
+      failure == DerivedFailure.runtime
+      ? isRepoLibrary(library.uri) && !_generated(library)
+      : inDomain(library);
+
+  final Map<LibraryElement, bool> _generatedLibraries =
+      <LibraryElement, bool>{};
+
+  /// [library] 是不是机器生成的（`generated_source.dart` 的判据：文件名合生成模式且文件头带生成
+  /// 标记）。生成代码里的 `Error` 是生成器的契约，同第三方包，不往里派生。
+  bool _generated(LibraryElement library) =>
+      _generatedLibraries[library] ??= isGeneratedSource(
+        library.uri.path,
+        () => library.firstFragment.source.contents.data,
+      );
 
   /// 见到标记声明库里的 `PrefsNotLoadedError` 时记下它的类型。
   void notePrefsType(LibraryElement markerLibrary) {
@@ -341,12 +435,12 @@ final class _World {
   /// 世界之间没有环）。
   final _World? _parsed;
 
-  final Map<NotLoadedFailure, _Solver> _solvers = <NotLoadedFailure, _Solver>{};
+  final Map<DerivedFailure, _Solver> _solvers = <DerivedFailure, _Solver>{};
 
-  _Solver _solver(NotLoadedFailure failure) =>
+  _Solver _solver(DerivedFailure failure) =>
       _solvers[failure] ??= _Solver(this, failure);
 
-  bool derives(Object key, NotLoadedFailure failure) {
+  bool derives(Object key, DerivedFailure failure) {
     final _World? parsed = _parsed;
     if (parsed != null && !language.ownsKey(key)) {
       return parsed.derives(key, failure);
@@ -355,16 +449,17 @@ final class _World {
   }
 
   /// [site] 处访问的东西（不看派生）本身就是 [failure] 的来源：带标记 / 外部实例 / 直接抛。
-  bool isSource(ThrowSite site, NotLoadedFailure failure) {
+  bool isSource(ThrowSite site, DerivedFailure failure) {
     if (site.direct != null) return site.direct == failure;
     final Object? target = site.target;
     if (target is ProviderCreate) {
-      return failure == NotLoadedFailure.prefs && _marked(target.variable);
+      return failure == DerivedFailure.prefs && _marked(target.variable);
     }
     if (target is! Element) return false;
     return switch (failure) {
-      NotLoadedFailure.prefs => _marked(target),
-      NotLoadedFailure.container => isContainerOf(target),
+      DerivedFailure.prefs => _marked(target),
+      DerivedFailure.container => isContainerOf(target),
+      DerivedFailure.runtime => false,
     };
   }
 
@@ -376,18 +471,18 @@ final class _World {
   }
 
   /// [site] 的访问在它的位置会不会抛 [failure]（来源，或派生出来的可执行体）。
-  bool throwsAt(ThrowSite site, NotLoadedFailure failure, Object? ctx) {
+  bool throwsAt(ThrowSite site, DerivedFailure failure, Object? ctx) {
     if (!language.surfaces(site, ctx)) return false;
     if (isSource(site, failure)) return true;
     final Object? target = site.target;
-    if (target == null || !language.hasBody(target)) return false;
+    if (target == null || !language.hasBody(target, failure)) return false;
     return derives(_keyOf(target), failure);
   }
 
   /// 从 [site] 往外走到接得住 [failure] 的 `try`，或到它所在那段代码的起点
   /// （[_Body.roots] 的一种：函数体、构造函数初始化列表的一项、字段 / 顶层变量的
   /// 初始化式）。
-  AstNode escape(AstNode site, NotLoadedFailure failure, Object? ctx) {
+  AstNode escape(AstNode site, DerivedFailure failure, Object? ctx) {
     final DartType type = cache.failureType(failure);
     if (site is ConstructorInitializer) return site;
     AstNode child = site;
@@ -417,7 +512,7 @@ final class _World {
   /// 见 [NotLoadedThrows.catchingClause]。
   CatchClause? catchingClause(
     TryStatement node,
-    NotLoadedFailure failure,
+    DerivedFailure failure,
     Object? ctx,
   ) {
     final DartType type = cache.failureType(failure);
@@ -553,7 +648,7 @@ final class _Solver {
   _Solver(this.world, this.failure);
 
   final _World world;
-  final NotLoadedFailure failure;
+  final DerivedFailure failure;
 
   final Map<Object, bool> _done = <Object, bool>{};
   final Map<Object, int> _index = <Object, int>{};
@@ -575,7 +670,7 @@ final class _Solver {
     _stack.add(v);
     _onStack.add(v);
     bool r = false;
-    final _Body? body = world.language.bodyOf(v);
+    final _Body? body = world.language.bodyOf(v, failure);
     for (final AstNode root in body?.roots ?? const <AstNode>[]) {
       for (final ThrowSite site in world.language.sitesOf(root, body!.ctx)) {
         if (!world.language.surfaces(site, body.ctx)) continue;
@@ -587,7 +682,9 @@ final class _Solver {
           continue;
         }
         final Object? target = site.target;
-        if (target == null || !world.language.hasBody(target)) continue;
+        if (target == null || !world.language.hasBody(target, failure)) {
+          continue;
+        }
         final Object w = _keyOf(target);
         if (!world.language.ownsKey(w)) {
           // 别的世界（当前库 → 解析树）：那边自己求完，没有回边。
@@ -790,9 +887,10 @@ abstract class _Language {
     _ => true,
   };
 
-  bool hasBody(Object target);
+  /// [target] 有没有在 [failure] 的派生范围里、可取的体。
+  bool hasBody(Object target, DerivedFailure failure);
 
-  _Body? bodyOf(Object key);
+  _Body? bodyOf(Object key, DerivedFailure failure);
 
   List<ThrowSite> sitesOf(AstNode root, Object? ctx);
 
@@ -911,19 +1009,22 @@ final class _ResolvedLanguage extends _Language {
   bool owns(Element element) => element.library == flow.library;
 
   @override
-  bool hasBody(Object target) {
+  bool hasBody(Object target, DerivedFailure failure) {
     if (target is FunctionExpression) return true;
     if (target is ProviderCreate) {
       final PropertyInducingElement v = target.variable;
-      return owns(v) ? bodies.containsKey(target) : flow.inDomain(v.library);
+      return owns(v)
+          ? bodies.containsKey(target)
+          : flow.inDomain(v.library, failure);
     }
     if (target is! Element) return false;
     if (owns(target)) return bodies.containsKey(_keyOf(target));
-    return _executableWithBody(target) && flow.inDomain(target.library!);
+    return _executableWithBody(target) &&
+        flow.inDomain(target.library!, failure);
   }
 
   @override
-  _Body? bodyOf(Object key) {
+  _Body? bodyOf(Object key, DerivedFailure failure) {
     if (key is FunctionExpression) return _Body(<AstNode>[key.body], null);
     final List<AstNode>? roots = bodies[key];
     return roots == null ? null : _Body(roots, null);
@@ -971,10 +1072,30 @@ class _ResolvedSites extends RecursiveAstVisitor<void> {
 
   @override
   void visitThrowExpression(ThrowExpression node) {
-    if (isPrefsNotLoaded(node.expression.staticType)) {
-      sites.add(ThrowSite(node, null, direct: NotLoadedFailure.prefs));
+    final DartType? type = node.expression.staticType;
+    if (isPrefsNotLoaded(type)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.prefs));
+    } else if (isRuntimeError(type)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
     super.visitThrowExpression(node);
+  }
+
+  @override
+  void visitAsExpression(AsExpression node) {
+    if (isUntypedOperand(node.expression.staticType) &&
+        _narrows(node.type.type)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
+    }
+    super.visitAsExpression(node);
+  }
+
+  @override
+  void visitPostfixExpression(PostfixExpression node) {
+    if (node.operator.lexeme == '!' && node.operand.staticType is DynamicType) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
+    }
+    super.visitPostfixExpression(node);
   }
 
   @override
@@ -1101,22 +1222,22 @@ final class _ParsedLanguage extends _Language {
       <FunctionExpression, _Scope>{};
 
   @override
-  bool hasBody(Object target) {
+  bool hasBody(Object target, DerivedFailure failure) {
     if (target is FunctionDeclaration || target is FunctionExpression) {
       return true;
     }
     if (target is ProviderCreate) {
-      return cache.inDomain(target.variable.library);
+      return cache.inDomainFor(target.variable.library, failure);
     }
     if (target is! Element) return false;
     final LibraryElement? library = target.library;
     return _executableWithBody(target) &&
         library != null &&
-        cache.inDomain(library);
+        cache.inDomainFor(library, failure);
   }
 
   @override
-  _Body? bodyOf(Object key) {
+  _Body? bodyOf(Object key, DerivedFailure failure) {
     if (key is FunctionDeclaration) {
       final _Scope? scope = _localScopes[key];
       return scope == null
@@ -1128,13 +1249,13 @@ final class _ParsedLanguage extends _Language {
       return scope == null ? null : _Body(<AstNode>[key.body], scope);
     }
     if (key is ProviderCreate) {
-      final _Body? init = bodyOf(key.variable);
+      final _Body? init = bodyOf(key.variable, failure);
       final AstNode? root = init?.roots.firstOrNull;
       return root is Expression ? _Body(_createRoots(root), init!.ctx) : null;
     }
     if (key is! Element) return null;
     final LibraryElement? library = key.library;
-    if (library == null || !cache.inDomain(library)) return null;
+    if (library == null || !cache.inDomainFor(library, failure)) return null;
     final ParsedLibraryResult? parsed = cache.parsedLibrary(library);
     if (parsed == null) return null;
     // 没写出来的默认构造：跑类的字段初始化式（声明节点取类的）。
@@ -1564,10 +1685,26 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
 
   @override
   void visitThrowExpression(ThrowExpression node) {
-    if (isPrefsNotLoaded(language.typeOf(node.expression, scope))) {
-      sites.add(ThrowSite(node, null, direct: NotLoadedFailure.prefs));
+    final DartType? type = language.typeOf(node.expression, scope);
+    if (isPrefsNotLoaded(type)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.prefs));
+    } else if (isRuntimeError(type)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
     super.visitThrowExpression(node);
+  }
+
+  /// 解析树没有静态类型：操作数的类型查得出来时按 [isUntypedOperand] 判；查不出来、操作数
+  /// 又是下标（`json['k'] as String`，解码结果的典型形状）时也算。
+  @override
+  void visitAsExpression(AsExpression node) {
+    final Expression operand = node.expression.unParenthesized;
+    final DartType? type = language.typeOf(operand, scope);
+    if (isUntypedOperand(type) ||
+        (type == null && operand is IndexExpression)) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
+    }
+    super.visitAsExpression(node);
   }
 
   @override
