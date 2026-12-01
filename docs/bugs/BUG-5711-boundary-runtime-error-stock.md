@@ -1,4 +1,4 @@
-## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → app 43 + 包 7）
+## BUG-5711 · fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → app 43 + 包 6）
 - **报告**：2026-12-01（架构重构 prefs-core 跟进 PR #4738，BUG-5657 守卫纳入时盘出的存量）
 - **真实性**：✅ 真问题（存量）。`fushi_boundary_failures_are_exceptions` 纳入时，按「从 `on Exception` 错误边界按
   调用图可达」盘出 457 处、105 个文件（账本 `packages/fushi_lints/lib/src/ledger/boundary_failures_are_exceptions.dart`）：
@@ -51,7 +51,7 @@
     被 SIGKILL，exit 247），拿不到逐处证据链与清理后的计数；账本必须与现状逐文件相等，不能盲改。清理要在能跑 app 全量
     analyze 的会话里按下面的类做，每类做完重盘一次。
 - **进展（PR #4738 第三次返工，2026-12-02）**：app 153 → 43 处（26 文件）。这次是 app 全量 analyze 从真实路径跑的
-  （`FUSHI_HEAVY_ANALYZE_VIA=off`，见 BUG-5751），结果是全 app 没有额度外的新来源。包内 7 处（3 文件）还是沿用旧数。
+  （`FUSHI_HEAVY_ANALYZE_VIA=off`，见 BUG-5751），结果是全 app 没有额度外的新来源。包内也重盘了（改动包 + 有额度的包，插件按现源码重编）：7 → 6 处（2 文件），`admin_api` 归零，`source_library_scanner` 新查出的 2 处已修。
   本轮按类做的机制：
   - 交给 SDK 同步回调成员的闭包体并入调用点所在的体（BUG-5748 的前一半）。集合字面量里的 `if` 也算支配性校验。
   - 新增 fushi_failures 的 `parseContract`：契约数据（内核 FFI 回包）取值失败 → `InvariantError`。SRS 内核回包统一经
@@ -61,7 +61,7 @@
     地址列表、有声书 / SRT 音频路径列。其余可选字段一律按类型取。
   - 显式抛出定性：目录锁、qBittorrent 地址、下载后端拒收（新 `VideoDownloadBackendRejected`）、AACS 关闭赛跑
     （`AacsMediaSessionClosedException`）。
-- **剩余（按类，2026-12-02 app 全量盘点，app 43 处 / 包 7 处，来源按文件计）**：
+- **剩余（按类，2026-12-02 app 全量盘点，app 43 处 / 包 6 处，来源按文件计）**：
   - 外部 JSON 解码收进 `parseUntrusted` 或按类型取：
     - `fushi_web_core` `web_novel_session.dart`（7 处取值，另有 3 处显式 `StateError`，见下）；
     - `mokuro_payload.dart`（10）；
@@ -77,7 +77,6 @@
   - 显式抛出待定性：
     - `backup_service.dart` `prefSelectionSql` 3 处（声明错误 → `InvariantError`）；
     - `web_novel_session.dart` 3 处（会话已关 / 原生返回失败 → 领域 Exception）；
-    - `source_library_scanner.dart:2168`；
     - `ffc_hash.dart:739`（`ArgumentError.value` → `ContractError`）。
   - Galgame Hook 域 `gal_ingame_lookup_controller.dart:1598`（先按 `docs/agent/galgame-hooking.md` 走）。
   - 接收方一侧只有一套机制：develop 的 `fushi_no_state_error_receiver`（BUG-5724，账本
