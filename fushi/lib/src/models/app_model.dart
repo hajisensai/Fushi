@@ -239,7 +239,6 @@ import 'package:fushi/src/media/floating_dict_channel.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/sync/browser_extension_font_catalog.dart';
-import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
@@ -328,6 +327,7 @@ import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_slot.dart';
+import 'package:fushi_engine/media/torrent/embedded_torrent_maintenance.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
     show
         EmbeddedTorrentHostOpenArgs,
@@ -9906,22 +9906,20 @@ class AppModel
     // 才是第一道防线，别指望兜底。
     await session.whileOpen(_refreshEmbeddedTorrentKeepIds(session));
 
-    // 内置引擎维护节拍（上传 / 做种策略与反吸血只能靠周期扫描兑现，resume 周期
-    // 落盘；与无头服务端 `ServerDownloadHost._maintenanceTick` 同一节拍）。登记在
-    // 这一代上：这一代关闭即停，下一代的启动重新登记。也是本方法幂等的标记。
+    // 内置引擎维护节拍（引擎侧唯一实现 [EmbeddedTorrentMaintenanceTicker]，与无头
+    // 服务端同一个类）。登记在这一代上：这一代关闭即停，下一代的启动重新登记。也是
+    // 本方法幂等的标记。resume 落盘要在这一代库的资源回调里现算保留集合。
     _embeddedTorrentMaintenanceSlot.obtain(
       session,
-      () => Timer.periodic(kEmbeddedTorrentMaintenanceInterval, (_) {
-        // 引擎没起时什么也不做，不为维护拉起 session（BUG-1053）。
-        final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
-        if (host == null) return;
-        // BUG-3577：两轮扫描在工作 isolate 里按序执行，这里只投递。
-        host.postMaintenanceSweep();
-        session.postResourceCallback(
+      () => EmbeddedTorrentMaintenanceTicker(
+        slot: _embeddedTorrentHostSlot,
+        saveResume: (_) async => session.postResourceCallback(
           'torrent.resumeTick',
           _saveEmbeddedTorrentResume,
-        );
-      }),
+        ),
+        onError: (Object error, StackTrace stack) => ErrorLogService.instance
+            .log('AppModel.embeddedTorrentMaintenance', error, stack),
+      )..start(),
     );
 
     // TODO-1961-a：上次会话留下的种子在这里接回来（续传 + 继续做种）。
@@ -9934,19 +9932,13 @@ class AppModel
     await session.whileOpen(_launchVideoDownloadPipeline(session, prefs));
   }
 
-  /// 内置引擎维护节拍的间隔（与服务端 `ServerDownloadHost.maintenanceInterval`
-  /// 默认值相同）。
-  static const Duration kEmbeddedTorrentMaintenanceInterval = Duration(
-    seconds: 20,
-  );
-
   /// 内置引擎维护节拍：下载中心随某一代启动时登记（[startDownloadCenter]），
-  /// 那一代关闭即取消。
-  late final OwnedSlot<Timer> _embeddedTorrentMaintenanceSlot =
-      OwnedSlot<Timer>(
-        'embeddedTorrentMaintenance',
-        (Timer timer) => timer.cancel(),
-      );
+  /// 那一代关闭即停。
+  late final OwnedSlot<EmbeddedTorrentMaintenanceTicker>
+  _embeddedTorrentMaintenanceSlot = OwnedSlot<EmbeddedTorrentMaintenanceTicker>(
+    'embeddedTorrentMaintenance',
+    (EmbeddedTorrentMaintenanceTicker ticker) => ticker.stop(),
+  );
 
   /// [session] 这一代要下载流水线运行时：先把意图登记在这一代上（见
   /// [_videoDownloadPipelineLaunchSlot]），再经它的队列起第一套。
@@ -10029,8 +10021,8 @@ class AppModel
             backend.close();
           }
         },
-        // 旧订阅 JSON 没有可同时核对的 torrent hash/title/category，不能仅因
-        // “当前恰好配置了一个后端”就把它接管。Importer 会保留记录、禁用并标成
+        // 旧版留下的订阅 JSON 没有可同时核对的 torrent hash/title/category，不能
+        // 仅因“当前恰好配置了一个后端”就把它接管。导入器会保留记录、禁用并标成
         // needsAttention，等待用户明确重新确认实例与严格版本规则。
         subscriptionBackendResolver: null,
       ).importAll(),

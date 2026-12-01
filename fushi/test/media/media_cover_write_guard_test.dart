@@ -19,7 +19,7 @@
 //
 // ③（BUG-1394 补的覆盖洞）**豁免是逐函数的，不是整文件的**。②/① 都是「同一个
 //    文件里同时出现派生 + 裸写」才报，于是「派生点与写盘点跨文件」两边都逃：
-//    anime_download_importer.dart 派生了 videoCoverFileName 目的地但自己不写盘
+//    当时的番剧下载导入器（已随旧 JSON 计划系统删除）派生了 videoCoverFileName 目的地但自己不写盘
 //    （→ ② 的 rawWrite 不命中直接放行），真正的裸 writeAsBytes 在被整文件豁免的
 //    video_cover_extractor.dart 里（→ ② 的白名单直接 continue）。结果是给「导入
 //    期首写」开的豁免被三个**覆盖写**调用点（番剧下载重放、流媒体换封面、导入

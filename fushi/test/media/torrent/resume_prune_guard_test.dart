@@ -2,7 +2,7 @@
 //
 // 竞态长什么样（PR#437 原实现）：
 //   startDownloadCenter()
-//     ├─ 旧下载服务..start()                          ← 立刻 unawaited(tick())
+//     ├─ 当时的下载服务..start()                      ← 立刻 unawaited(tick())
 //     │    └─ _torrentBackendFor → _ensureEmbeddedTorrentHost()
 //     │         └─ EmbeddedTorrentHost.open(restoreIds: _embeddedTorrentKeepIds)
 //     │              └─ restoreFromResume({}) → 剪枝 keepIds = 空集合

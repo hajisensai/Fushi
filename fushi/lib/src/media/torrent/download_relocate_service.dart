@@ -185,8 +185,8 @@ class DownloadRelocateService {
     );
   }
 
-  /// 共用骨架：引擎先动，成了再迁库。后端连接每次现开现关（与
-  /// `AnimeDownloadService` 每 tick 建后端的姿态一致）。
+  /// 共用骨架：引擎先动，成了再迁库。后端连接每次现开现关（内置引擎拿的是共享
+  /// 会话的短命视图，close 不连累会话）。
   Future<RelocateOutcome> _run({
     Future<void> Function(TorrentBackend)? prepare,
     required Future<TorrentStorageResult> Function(TorrentBackend) op,
