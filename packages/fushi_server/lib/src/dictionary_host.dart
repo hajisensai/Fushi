@@ -26,6 +26,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import 'package:fushi_ffi_view/native_library_unavailable.dart';
 import 'package:fushi_server/src/native_libs.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_server/src/server_language.dart';
@@ -37,7 +38,8 @@ import 'package:fushi_server/src/server_language.dart';
 /// （拍板 design-arch-b1-native-no-fallback-rest）。
 ///
 /// 是 [Error] 而不是 [Exception]：部署缺陷，调用方不该当业务失败接住重试。
-final class ServerDictionaryEngineLoadError extends Error {
+final class ServerDictionaryEngineLoadError
+    extends NativeLibraryUnavailableError {
   ServerDictionaryEngineLoadError(this.libraryPath, this.cause);
 
   /// 点名加载的路径；null = 按加载器的默认顺序找（[kFushiDictsLibEnv]、随包位置、裸名）。

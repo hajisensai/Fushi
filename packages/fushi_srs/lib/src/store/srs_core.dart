@@ -12,6 +12,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_library_unavailable.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../ffi/fushi_fsrs_library.dart';
@@ -19,12 +20,16 @@ import 'srs_kernel_ops.g.dart';
 import 'srs_rows.dart';
 
 /// 加载到的 fushi_fsrs 缺 `ffsrs_store_*` 符号（库比绑定旧）。
-final class SrsCoreUnavailableError extends StateError {
+final class SrsCoreUnavailableError extends NativeLibraryUnavailableError {
   SrsCoreUnavailableError(String detail)
-    : super(
-        'srs store (fushi_fsrs ffsrs_store_*) is not available: $detail; '
-        'build native/fushi_fsrs (tool/native_libs.ps1) or set FUSHI_FSRS_LIB',
-      );
+    : message =
+          'srs store (fushi_fsrs ffsrs_store_*) is not available: $detail; '
+          'build native/fushi_fsrs (tool/native_libs.ps1) or set FUSHI_FSRS_LIB';
+
+  final String message;
+
+  @override
+  String toString() => 'SrsCoreUnavailableError: $message';
 }
 
 /// Rust 侧命令失败（SQL 错误、坏数据、状态不对）。

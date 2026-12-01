@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_library_unavailable.dart';
 
 import 'ffi/fushi_web_core_bindings.dart';
 
@@ -13,15 +14,19 @@ const String kFushiWebCoreLibEnv = 'FUSHI_WEB_CORE_LIB';
 
 /// 原生库加载失败。它是**硬依赖**：发布包里缺库是构建 / 打包错误，不是一种能力降级，
 /// 所以没有「判不可用、照常运行」的分支——上层拿到这个异常就该如实报错。
-class FushiWebCoreLibraryMissing extends StateError {
+class FushiWebCoreLibraryMissing extends NativeLibraryUnavailableError {
   FushiWebCoreLibraryMissing(this.tried)
-    : super(
-        'fushi_web_core native library not found (tried: ${tried.join(', ')}). '
-        'Build native/fushi_web_core (cargo build --release, or the platform '
-        'build_*.{sh,ps1}) or set $kFushiWebCoreLibEnv.',
-      );
+    : message =
+          'fushi_web_core native library not found (tried: ${tried.join(', ')}). '
+          'Build native/fushi_web_core (cargo build --release, or the platform '
+          'build_*.{sh,ps1}) or set $kFushiWebCoreLibEnv.';
 
   final List<String> tried;
+
+  final String message;
+
+  @override
+  String toString() => 'FushiWebCoreLibraryMissing: $message';
 }
 
 /// 已加载的 fushi_web_core 原生库（网页内容计算核心：广告拦截 + 漫画章末广告页识别）。

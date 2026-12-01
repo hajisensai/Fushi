@@ -1,6 +1,8 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:fushi_ffi_view/native_library_unavailable.dart';
+
 import 'fushi_fsrs_bindings.dart';
 
 /// 环境变量：显式指定原生库绝对路径（测试 / harness / 手工部署）。
@@ -29,7 +31,7 @@ const int kFushiFsrsAbiVersion = 8;
 /// 架构不符 / 库比绑定旧），所以抛出带库名与逐个候选路径失败原因的异常，而不是把复习判成「不可用」。
 ///
 /// 是 [Error] 而不是 [Exception]：这是部署缺陷，调用方不该把它当业务失败吞掉重试。
-final class FushiFsrsUnavailableError extends Error {
+final class FushiFsrsUnavailableError extends NativeLibraryUnavailableError {
   FushiFsrsUnavailableError(this.message, [this.attempts = const <String>[]]);
 
   final String message;

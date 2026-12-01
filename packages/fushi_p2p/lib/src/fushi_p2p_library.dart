@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_ffi_view/native_library_unavailable.dart';
 
 import 'ffi/fushi_p2p_bindings.dart';
 
@@ -15,7 +16,7 @@ const String kFushiP2pLibEnv = 'FUSHI_P2P_LIB';
 /// 与逐个候选路径失败原因的异常，而不是把 P2P 判成「不可用」让功能悄悄消失。
 ///
 /// 是 [Error] 而不是 [Exception]：这是部署缺陷，调用方不该把它当业务失败吞掉重试。
-final class FushiP2pUnavailableError extends Error {
+final class FushiP2pUnavailableError extends NativeLibraryUnavailableError {
   FushiP2pUnavailableError(this.message, [this.attempts = const <String>[]]);
 
   final String message;

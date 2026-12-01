@@ -54,11 +54,14 @@ String boundary(Object? raw, dynamic json) {
             ]);
           },
       'exceptionsWhitelistAndTypedCasts_clean': (BoundaryFailuresTest t) async {
-        // 抛 Exception、编程错误白名单里的原生库加载失败（*UnavailableError）、有静态类型
-        // 担保的强转（num → int）、转成 Object? 都不算。（UnimplementedError / AssertionError
-        // 的白名单按 dart:core 的声明认，测试用的 mock SDK 里没有它们。）
+        // 抛 Exception、编程错误白名单里的原生库加载失败（继承 fushi_ffi_view 的
+        // NativeLibraryUnavailableError）、有静态类型担保的强转（num → int）、转成 Object? 都
+        // 不算。（UnimplementedError / AssertionError 的白名单按 dart:core 的声明认，测试用的
+        // mock SDK 里没有它们。）
         await t.assertNoDiagnostics('''
-final class FushiFooUnavailableError extends Error {}
+import 'package:fushi_ffi_view/native_library_unavailable.dart';
+
+final class FushiFooUnavailableError extends NativeLibraryUnavailableError {}
 
 class PeerSilent implements Exception {}
 
@@ -76,6 +79,78 @@ Object? boundary(num n, dynamic j) {
   }
 }
 ''');
+      },
+      'untrustedShapeOps_reported_typedInvariants_clean':
+          (BoundaryFailuresTest t) async {
+            // 隐式半边按数据来处认：split 结果上可能越界的定位访问、JSON 形状映射 / 进程外映射
+            // 的查表结果上的 !、外部输入解析结果上的 !、dynamic 上的 ! 以 Error 失败，计；有类型
+            // 的集合上的一般访问（l.first、l[0]、值有类型的映射查表 !、firstWhere）是本进程的
+            // 不变式，不计；split 至少给一段，.first / .last / [0] 不计。
+            const String src = '''
+class Link {
+  Map<String, String> get queryParameters => <String, String>{};
+}
+
+String boundary(
+  Link link,
+  String raw,
+  List<String> l,
+  Map<String, String> typed,
+  Map<String, dynamic> json,
+  dynamic d,
+) {
+  try {
+    final List<String> parts = raw.split(':');
+    final String a = raw.split(':')[1];
+    final String b = parts[2];
+    final String c = json['k']!;
+    final String q = link.queryParameters['q']!;
+    final int n = int.tryParse(raw)!;
+    final int g = d!;
+    final String ok1 = parts.first + parts.last + parts[0];
+    final String ok2 = typed['k']! + l.first + l[0];
+    final String ok3 = l.firstWhere((String x) => x == raw);
+    return '\$a\$b\$c\$q\$n\$g\$ok1\$ok2\$ok3';
+  } on Exception {
+    return '';
+  }
+}
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, "raw.split(':')[1]"),
+              t.lintAt(src, 'parts[2]'),
+              t.lintAt(src, "json['k']!"),
+              t.lintAt(src, "link.queryParameters['q']!"),
+              t.lintAt(src, 'int.tryParse(raw)!'),
+              t.lintAt(src, 'd!'),
+            ]);
+          },
+      'unavailableByName_notWhitelisted': (BoundaryFailuresTest t) async {
+        // 白名单按类型认，不按类名后缀：运行期状态起名 *UnavailableError、却不继承
+        // NativeLibraryUnavailableError，照样是运行期 Error；同名的冒牌基类（别的库里声明的
+        // NativeLibraryUnavailableError）也不算。
+        const String src = '''
+class NativeLibraryUnavailableError extends Error {}
+
+final class SrsStoreUnavailableError extends Error {}
+
+final class FakeNativeUnavailableError extends NativeLibraryUnavailableError {}
+
+int store() => throw SrsStoreUnavailableError();
+int fake() => throw FakeNativeUnavailableError();
+
+int boundary() {
+  try {
+    return store() + fake();
+  } on Exception {
+    return 0;
+  }
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'store', occurrence: 1),
+          t.lintAt(src, 'fake', occurrence: 1),
+        ]);
       },
       'catchAllOrInnerCatch_notBoundaryOrHandled':
           (BoundaryFailuresTest t) async {
@@ -243,6 +318,10 @@ class BoundaryFailuresTest extends FushiRuleTest {
       ..addFile('lib/strings.g.dart', _generated)
       ..addFile('lib/fake.g.dart', _fakeGenerated);
     newPackage('third').addFile('lib/third.dart', _third);
+    newPackage('fushi_ffi_view').addFile(
+      'lib/native_library_unavailable.dart',
+      'abstract class NativeLibraryUnavailableError extends Error {}\n',
+    );
     super.setUp();
   }
 }

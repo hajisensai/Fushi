@@ -1,6 +1,7 @@
 import 'package:analyzer/dart/analysis/results.dart';
 import 'package:analyzer/dart/analysis/session.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/nullability_suffix.dart';
@@ -126,12 +127,22 @@ bool isRepoLibrary(Uri uri) =>
     (uri.pathSegments.first == 'fushi' ||
         uri.pathSegments.first.startsWith('fushi_'));
 
+/// 原生库加载失败的公共基类型 `NativeLibraryUnavailableError` 的声明库。
+final Uri nativeLibraryUnavailableLibrary = Uri.parse(
+  'package:fushi_ffi_view/native_library_unavailable.dart',
+);
+
+/// [t] 是不是 fushi_ffi_view 的 `NativeLibraryUnavailableError`（按声明库 + 类名认，不按类名
+/// 后缀：运行期状态起名带 `Unavailable` 很自然，按名字认会让它们绕过守卫）。
+bool _isNativeLibraryUnavailable(InterfaceType t) =>
+    t.element.name == 'NativeLibraryUnavailableError' &&
+    t.element.library.uri == nativeLibraryUnavailableLibrary;
+
 /// [type] 是不是「运行期失败却以 `Error` 抛出」：`Error` 的子类型，且不是编程错误白名单里的
 /// 类型——装载状态（`PrefsNotLoadedError`）、`UnimplementedError`、`AssertionError`、
-/// 原生库加载失败（以 `UnavailableError` 结尾的 `Error` 类型：原生库是硬依赖，
-/// 加载失败落初始化失败屏，见原生库无回退守卫）。`StateError` / `ArgumentError` /
-/// `RangeError` 一律算：表达运行期状态（库不可用、对端没回、数据不符合预期）的改抛领域
-/// `Exception`，确属参数违约 / 生命周期误用的在账本里逐处写明理由。
+/// 原生库加载失败（`NativeLibraryUnavailableError` 的子类型：原生库是硬依赖，加载失败落
+/// 初始化失败屏，见原生库无回退守卫）。`StateError` / `ArgumentError` / `RangeError` 一律算：
+/// 表达运行期状态（库不可用、对端没回、数据不符合预期）的改抛领域 `Exception`。
 bool isRuntimeError(DartType? type) {
   if (type is! InterfaceType) return false;
   final List<InterfaceType> chain = <InterfaceType>[
@@ -146,7 +157,7 @@ bool isRuntimeError(DartType? type) {
     (InterfaceType t) =>
         core(t, 'UnimplementedError') ||
         core(t, 'AssertionError') ||
-        (t.element.name ?? '').endsWith('UnavailableError'),
+        _isNativeLibraryUnavailable(t),
   );
 }
 
@@ -163,6 +174,142 @@ bool _narrows(DartType? type) =>
     !(type is InterfaceType &&
         type.isDartCoreObject &&
         type.nullabilitySuffix != NullabilitySuffix.none);
+
+/// 结果「在不在」由外部数据决定的 SDK 查找 / 解析：`!` 在它们的结果上，输入不合预期就是运行期
+/// `TypeError`（`int.tryParse(s)!`、`re.firstMatch(s)!`）。
+const Set<String> _dataLookups = <String>{
+  'tryParse',
+  'firstMatch',
+  'stringMatch',
+  'matchAsPrefix',
+};
+
+/// 内容由进程外决定的 SDK 映射（`uri.queryParameters`、`Platform.environment`）：键在不在是
+/// 外部数据决定的。
+const Set<String> _externalMaps = <String>{'queryParameters', 'environment'};
+
+/// [type] 是不是 JSON 形状的映射：值类型没有静态担保（`dynamic` / `Object` / `Object?`）——
+/// 解码结果、平台通道回包的典型类型。
+bool _jsonShapedMap(DartType? type) =>
+    type is InterfaceType &&
+    type.element.name == 'Map' &&
+    type.element.library.isDartCore &&
+    type.typeArguments.length == 2 &&
+    isUntypedOperand(type.typeArguments[1]);
+
+/// [node] 是不是**不可信形状上的 SDK 操作**：失败与否取决于外部数据的内容，不合预期时以
+/// `Error` 失败（BUG-5657 的隐式半边）。判据是数据的来处，不是操作本身：
+/// * `!` 在 `dynamic` 上；在 JSON 形状映射（[_jsonShapedMap]）或进程外映射（[_externalMaps]）
+///   的查表结果上；在外部输入的查找 / 解析结果上（[_dataLookups]）；
+/// * `String.split` 结果上可能越界的定位访问：下标不是字面量 `0` 的 `[i]` / `elementAt(i)`，
+///   以及 `.single`（段数由输入决定；`.first` / `.last` / `[0]` 恒有，`split` 至少给一段）。
+///   经本函数 `final` 局部变量转一手的也认（[localInit]）。
+///
+/// 不认的（有意）：有类型的集合上的一般访问——`l[i]`、`l.first`、`m[k]!`（值有类型的映射）、
+/// 没给 `orElse` 的 `firstWhere`。这些集合是本进程按自己的不变式建的（或已经过类型化解析层），
+/// 访问失败说明不变式被破坏，是编程错误，收窄的边界就该放它过去（2026-11-30 收窄的本意）；
+/// 外部数据要先经类型化解析层收成有类型的值，解析层里的失败抛 `FormatException`。
+///
+/// [typeOf] 给表达式的静态类型（查不到 = null），[localInit] 给 `final` 局部变量的初始化式
+/// （不是 / 查不到 = null），[sdkMember] 判一次调用是不是落到 SDK 的成员上（仓库自己的同名
+/// 方法按体派生，不在这里认）。
+bool isUntrustedShapeOp(
+  AstNode node, {
+  required DartType? Function(Expression e) typeOf,
+  required Expression? Function(SimpleIdentifier name) localInit,
+  required bool Function(MethodInvocation call) sdkMember,
+}) {
+  bool split(Expression? receiver) {
+    Expression? x = receiver?.unParenthesized;
+    if (x is SimpleIdentifier) x = localInit(x)?.unParenthesized;
+    return x is MethodInvocation &&
+        x.methodName.name == 'split' &&
+        x.realTarget != null &&
+        sdkMember(x);
+  }
+
+  bool mayOverrun(Expression index) {
+    final Expression i = index.unParenthesized;
+    return !(i is IntegerLiteral && i.value == 0);
+  }
+
+  bool externalMap(Expression? target) {
+    final Expression? t = target?.unParenthesized;
+    final String? name = switch (t) {
+      PropertyAccess(:final SimpleIdentifier propertyName) => propertyName.name,
+      PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier.name,
+      _ => null,
+    };
+    return name != null && _externalMaps.contains(name);
+  }
+
+  switch (node) {
+    case PostfixExpression(:final Expression operand)
+        when node.operator.lexeme == '!':
+      final Expression x = operand.unParenthesized;
+      if (x is IndexExpression) {
+        final Expression? target = x.realTarget;
+        return externalMap(target) ||
+            (target != null && _jsonShapedMap(typeOf(target)));
+      }
+      if (x is MethodInvocation &&
+          _dataLookups.contains(x.methodName.name) &&
+          sdkMember(x)) {
+        return true;
+      }
+      return typeOf(x) is DynamicType;
+    case IndexExpression(:final Expression index):
+      return mayOverrun(index) && split(node.realTarget);
+    case PropertyAccess(:final SimpleIdentifier propertyName)
+        when propertyName.name == 'single':
+      return split(node.realTarget);
+    case PrefixedIdentifier(:final SimpleIdentifier identifier)
+        when identifier.name == 'single':
+      return split(node.prefix);
+    case MethodInvocation(:final SimpleIdentifier methodName)
+        when methodName.name == 'elementAt':
+      final NodeList<Argument> args = node.argumentList.arguments;
+      return args.length == 1 &&
+          mayOverrun(args.single.argumentExpression) &&
+          split(node.realTarget);
+    default:
+      return false;
+  }
+}
+
+/// 已解析的 [name] 若是本函数里的 `final` 局部变量，给它的初始化式。
+Expression? resolvedLocalInit(SimpleIdentifier name) {
+  final Element? e = name.element;
+  if (e is! LocalVariableElement || !e.isFinal) return null;
+  AstNode? body = name;
+  while (body != null && body is! FunctionBody) {
+    body = body.parent;
+  }
+  if (body == null) return null;
+  Expression? found;
+  body.accept(
+    _LocalDeclarationFinder((VariableDeclaration d) {
+      if (d.declaredFragment?.element == e) found = d.initializer;
+    }),
+  );
+  return found;
+}
+
+class _LocalDeclarationFinder extends RecursiveAstVisitor<void> {
+  _LocalDeclarationFinder(this.onDeclaration);
+
+  final void Function(VariableDeclaration d) onDeclaration;
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    onDeclaration(node);
+    super.visitVariableDeclaration(node);
+  }
+}
+
+/// 已解析的调用 [call] 是不是落到 SDK（`dart:*`）的成员上。
+bool resolvedSdkMember(MethodInvocation call) =>
+    call.methodName.element?.library?.uri.isScheme('dart') ?? false;
 
 /// 函数体里的一处访问或抛出（见 [NotLoadedThrows]）。
 final class ThrowSite {
@@ -264,6 +411,15 @@ final class NotLoadedThrows {
   /// 没有 = null。
   CatchClause? catchingClause(TryStatement node, DerivedFailure failure) =>
       _resolved.catchingClause(node, failure, null);
+
+  /// [site] 会抛 [failure] 的一条证据链（经过的可执行体，末尾是来源的位置与源码），供诊断
+  /// 说明「去哪里改」；直接来源时就是它自己。求不到 = null。
+  String? explain(ThrowSite site, DerivedFailure failure) {
+    if (site.direct != null) return describeSource(site.node);
+    final Object? target = site.target;
+    if (target == null) return null;
+    return _resolved.explainKey(_keyOf(target), failure);
+  }
 
   /// [library] 在不在 [failure] 的派生范围里（见类文档）。
   bool inDomain(LibraryElement library, DerivedFailure failure) =>
@@ -439,6 +595,16 @@ final class _World {
 
   _Solver _solver(DerivedFailure failure) =>
       _solvers[failure] ??= _Solver(this, failure);
+
+  /// [key] 派生成立的证据链（见 [_Solver.explain]）。
+  String? explainKey(Object key, DerivedFailure failure) {
+    final _World? parsed = _parsed;
+    if (parsed != null && !language.ownsKey(key)) {
+      return parsed.explainKey(key, failure);
+    }
+    if (!derives(key, failure)) return null;
+    return _solver(failure).explain(key);
+  }
 
   bool derives(Object key, DerivedFailure failure) {
     final _World? parsed = _parsed;
@@ -651,6 +817,11 @@ final class _Solver {
   final DerivedFailure failure;
 
   final Map<Object, bool> _done = <Object, bool>{};
+
+  /// 派生成立的证据：[_source] 是体里直接的来源（说明文字），[_via] 是体里一次会抛的访问
+  /// 指向的下一个节点（同世界或别的世界）。只为说明诊断用（[explain]），不参与求解。
+  final Map<Object, String> _source = <Object, String>{};
+  final Map<Object, Object> _via = <Object, Object>{};
   final Map<Object, int> _index = <Object, int>{};
   final Map<Object, int> _low = <Object, int>{};
   final Map<Object, bool> _partial = <Object, bool>{};
@@ -679,6 +850,7 @@ final class _Solver {
         }
         if (world.isSource(site, failure)) {
           r = true;
+          _source[v] ??= describeSource(site.node, v);
           continue;
         }
         final Object? target = site.target;
@@ -688,17 +860,25 @@ final class _Solver {
         final Object w = _keyOf(target);
         if (!world.language.ownsKey(w)) {
           // 别的世界（当前库 → 解析树）：那边自己求完，没有回边。
-          if (world.derives(w, failure)) r = true;
+          if (world.derives(w, failure)) {
+            r = true;
+            _via[v] ??= w;
+          }
           continue;
         }
         final bool? done = _done[w];
         if (done != null) {
+          if (done) _via[v] ??= w;
           r = r || done;
         } else if (!_index.containsKey(w)) {
-          r = _visit(w) || r;
+          if (_visit(w)) {
+            r = true;
+            _via[v] ??= w;
+          }
           _low[v] = _min(_low[v]!, _low[w]!);
         } else if (_onStack.contains(w)) {
           _low[v] = _min(_low[v]!, _index[w]!);
+          _via[v] ??= w;
         }
       }
     }
@@ -721,7 +901,63 @@ final class _Solver {
     return r;
   }
 
+  /// [key] 派生成立的一条证据链：经过的可执行体，末尾是来源（见 [_source]）。没派生 / 求不到
+  /// 时为 null。只为诊断说明。
+  String? explain(Object key) {
+    final List<String> hops = <String>[];
+    final Set<Object> seen = <Object>{};
+    Object k = key;
+    while (seen.add(k) && hops.length < 12) {
+      if (!world.language.ownsKey(k)) {
+        final String? rest = world.explainKey(k, failure);
+        return rest == null ? null : <String>[...hops, rest].join(' -> ');
+      }
+      if (_done[k] != true) return null;
+      hops.add(_keyName(k));
+      final String? src = _source[k];
+      if (src != null) return <String>[...hops, src].join(' -> ');
+      final Object? next = _via[k];
+      if (next == null) return null;
+      k = next;
+    }
+    return null;
+  }
+
   static int _min(int a, int b) => a < b ? a : b;
+}
+
+/// 派生图节点 [key] 的可读名（`Class.member`，局部函数取名字）。
+String _keyName(Object key) {
+  String element(Element e) {
+    final Element? owner = e.enclosingElement;
+    final String name = e.displayName;
+    return owner is InterfaceElement ? '${owner.displayName}.$name' : name;
+  }
+
+  return switch (key) {
+    Element() => element(key),
+    ProviderCreate(:final PropertyInducingElement variable) =>
+      'create(${element(variable)})',
+    FunctionDeclaration(:final Token name) => name.lexeme,
+    _ => '<closure>',
+  };
+}
+
+/// 来源 [node] 的说明：所在文件与行，加上（截断的）源码。解析树（别的库）的编译单元不带
+/// 来源：用它所在可执行体 [owner] 的声明库标位置（`part` 里的行号按 part 文件算）。
+String describeSource(AstNode node, [Object? owner]) {
+  final AstNode root = node.root;
+  String where = '';
+  if (root is CompilationUnit) {
+    final String? path =
+        root.declaredFragment?.source.uri.toString() ??
+        (owner is Element ? owner.library?.uri.toString() : null);
+    final int line = root.lineInfo.getLocation(node.offset).lineNumber;
+    where = path == null ? 'line $line' : '$path:$line';
+  }
+  String code = node.toSource().replaceAll(RegExp(r'\s+'), ' ');
+  if (code.length > 60) code = '${code.substring(0, 57)}...';
+  return where.isEmpty ? '`$code`' : '`$code` ($where)';
 }
 
 /// 一个可执行体执行的代码与名字解析上下文（解析树世界里是 [_Scope]）。
@@ -1090,12 +1326,39 @@ class _ResolvedSites extends RecursiveAstVisitor<void> {
     super.visitAsExpression(node);
   }
 
-  @override
-  void visitPostfixExpression(PostfixExpression node) {
-    if (node.operator.lexeme == '!' && node.operand.staticType is DynamicType) {
+  void _shape(AstNode node) {
+    if (isUntrustedShapeOp(
+      node,
+      typeOf: (Expression e) => e.staticType,
+      localInit: resolvedLocalInit,
+      sdkMember: resolvedSdkMember,
+    )) {
       sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
+  }
+
+  @override
+  void visitPostfixExpression(PostfixExpression node) {
+    _shape(node);
     super.visitPostfixExpression(node);
+  }
+
+  @override
+  void visitIndexExpression(IndexExpression node) {
+    _shape(node);
+    super.visitIndexExpression(node);
+  }
+
+  @override
+  void visitPropertyAccess(PropertyAccess node) {
+    _shape(node);
+    super.visitPropertyAccess(node);
+  }
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    _shape(node);
+    super.visitPrefixedIdentifier(node);
   }
 
   @override
@@ -1129,6 +1392,7 @@ class _ResolvedSites extends RecursiveAstVisitor<void> {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
+    _shape(node);
     final NodeList<Argument> args = node.argumentList.arguments;
     if (args.isNotEmpty && isProviderRead(node.methodName.element)) {
       providerParts(
@@ -1707,8 +1971,48 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
     super.visitAsExpression(node);
   }
 
+  void _shape(AstNode node) {
+    if (isUntrustedShapeOp(
+      node,
+      typeOf: (Expression e) => language.typeOf(e, scope),
+      localInit: (SimpleIdentifier name) {
+        final Object? ref = language.resolveName(name, scope);
+        if (ref is! _Local) return null;
+        final AstNode d = ref.declaration;
+        final AstNode? list = d.parent;
+        return d is VariableDeclaration &&
+                list is VariableDeclarationList &&
+                list.isFinal
+            ? d.initializer
+            : null;
+      },
+      // 解析树里查得到、落在本仓库的同名方法按体派生，不当 SDK 查找；查不到的按名字认。
+      sdkMember: (MethodInvocation call) {
+        final Object? invoked = language._invoked(call, scope, <AstNode>{});
+        return invoked is! _Local &&
+            !(invoked is Element &&
+                isRepoLibrary(invoked.library?.uri ?? Uri()));
+      },
+    )) {
+      sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
+    }
+  }
+
+  @override
+  void visitPostfixExpression(PostfixExpression node) {
+    _shape(node);
+    super.visitPostfixExpression(node);
+  }
+
+  @override
+  void visitIndexExpression(IndexExpression node) {
+    _shape(node);
+    super.visitIndexExpression(node);
+  }
+
   @override
   void visitMethodInvocation(MethodInvocation node) {
+    _shape(node);
     final Object? invoked = language._invoked(node, scope, <AstNode>{});
     final NodeList<Argument> args = node.argumentList.arguments;
     if (args.isNotEmpty && invoked is Element && isProviderRead(invoked)) {
@@ -1796,6 +2100,7 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
 
   @override
   void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    _shape(node);
     node.prefix.accept(this);
     if (node.identifier.inGetterContext()) {
       _add(
@@ -1814,6 +2119,7 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
 
   @override
   void visitPropertyAccess(PropertyAccess node) {
+    _shape(node);
     node.target?.accept(this);
     if (node.propertyName.inGetterContext()) {
       _add(

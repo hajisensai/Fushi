@@ -1,6 +1,8 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:fushi_ffi_view/native_library_unavailable.dart';
+
 /// 环境变量：显式指定原生库绝对路径（测试 / harness / 手工部署）。
 const String kFushiCorpusLibEnv = 'FUSHI_CORPUS_LIB';
 
@@ -22,7 +24,7 @@ abstract final class FcorpStatus {
 /// fushi_corpus 是**硬依赖**：没有 Dart 回退实现。走到这里说明部署坏了（构建漏了库 /
 /// 架构不符 / 库比绑定旧），所以抛带原因的异常，而不是返回 null 让「我库里的例句」悄悄变空。
 /// 是 [Error] 而不是 [Exception]：这是部署缺陷，调用方不该把它当业务失败吞掉重试。
-final class FushiCorpusUnavailableError extends Error {
+final class FushiCorpusUnavailableError extends NativeLibraryUnavailableError {
   FushiCorpusUnavailableError(this.message, [this.attempts = const <String>[]]);
 
   final String message;

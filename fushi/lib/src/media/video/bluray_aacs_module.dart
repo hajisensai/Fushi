@@ -7,6 +7,7 @@ import 'package:ffi/ffi.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_encryption.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_library_unavailable.dart';
 import 'package:path/path.dart' as p;
 
 /// The bundled `native/fushi_aacs` module that libbluray loads as libaacs.
@@ -51,7 +52,7 @@ bool blurayAacsModuleBundled() => fushiAacsLibraryName() != null;
 /// symbol is absent, or its ABI is not [kFushiAacsAbiVersion]. fushi_aacs is a
 /// hard dependency wherever the registry lists it, so this is a packaging
 /// defect to report, never "this platform has no module".
-final class FushiAacsUnavailableError extends Error {
+final class FushiAacsUnavailableError extends NativeLibraryUnavailableError {
   FushiAacsUnavailableError(this.library, this.reason);
 
   final String library;

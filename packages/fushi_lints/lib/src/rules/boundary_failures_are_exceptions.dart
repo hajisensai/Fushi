@@ -19,14 +19,21 @@ import 'not_loaded_throws.dart';
 ///
 /// 「会以运行期 `Error` 失败」按调用图派生、跨库闭合，复用 `not_loaded_throws.dart` 的派生
 /// （[DerivedFailure.runtime]），来源有两种：
-/// * 显式：`throw` 一个 `Error` 子类型、又不在编程错误白名单里的值（[isRuntimeError]）；
-/// * 隐式：不可信数据上的强转（[isUntypedOperand]）——`dynamic` / `Object` 上 `as` 成具体
-///   类型、`dynamic` 上的 `!`，形状不符就是 `TypeError`。
+/// * 显式：`throw` 一个 `Error` 子类型、又不在编程错误白名单里的值（[isRuntimeError]）。白名单
+///   按**类型**认（声明库 + 类名），不按类名：装载状态 `PrefsNotLoadedError`、原生库加载失败
+///   `NativeLibraryUnavailableError`（fushi_ffi_view）的子类型、`UnimplementedError`、
+///   `AssertionError`；
+/// * 隐式：不可信数据上会以 `Error` 失败的操作——`dynamic` / `Object` 上 `as` 成具体类型，以及
+///   外部数据决定形状的 SDK 操作（[isUntrustedShapeOp]：`dynamic` 上的 `!`、JSON 形状映射 /
+///   进程外映射查表结果上的 `!`、`tryParse` / `firstMatch` 结果上的 `!`、`split` 结果上可能
+///   越界的定位访问）。有类型的集合上的一般访问（`l[i]`、`l.first`、值有类型的映射查表 `!`、
+///   `firstWhere`）不算：它们是本进程的不变式，失败是编程错误，收窄的边界就该放它过去。
 ///
 /// 边界：`try` 有一个 `on Exception` 子句（只经 `rethrow` / `throw` 离开的不算），而且没有
 /// 子句接得住 `Error`。边界 `try` 体里（闭包体不算）的每次访问 / 抛出 / 强转，只要会抛运行期
 /// `Error`、又没被边界里面的 `try` 接住，也没被同一函数里边界外面的 `try` 接住（那样失败有人
-/// 处理），就计一处；嵌套的边界只计在最内层。
+/// 处理），就计一处；嵌套的边界只计在最内层。诊断消息带派生的证据链（`[source: …]`：经过的
+/// 可执行体与来源的位置），告诉改的人去哪里改。
 ///
 /// 改法（不是放宽）：下游表达运行期状态的 `StateError` / `ArgumentError` 改抛领域
 /// `Exception`；不可信数据经一层类型化解析，形状不符抛 `FormatException`（范式：
@@ -34,7 +41,7 @@ import 'not_loaded_throws.dart';
 /// `fushi/lib/src/srs/srs_write_relay_channel.dart` 的 `decodeSrsWriteRelayMessage`）。
 ///
 /// 管不到的：没写 `as` 的隐式下转型（`final String s = json['k'];`，`dynamic` 赋给具体类型）——
-/// 分析器的已解析 AST 里没有这个节点，要靠 `strict-casts` 把它们变成显式 `as`（BUG-5657 ①）；
+/// 分析器的已解析 AST 里没有这个节点，要靠 `strict-casts` 把它们变成显式 `as`（BUG-5710）；
 /// 解析树世界（别的库）没有静态类型，强转只认查得出操作数类型的，或操作数是下标的；
 /// 虚分派只按静态目标派生；闭包体（`Future.then` 回调等）不在调用处执行，不算。
 class BoundaryFailuresAreExceptions extends RatchetedRule {
@@ -124,7 +131,11 @@ class _Boundaries extends RecursiveAstVisitor<void> {
         }
         if (!identical(_innermostBoundary(site.node), node)) continue;
         sites.add(
-          RuleSite(site.node, BoundaryFailures.runtimeError, _detail(site)),
+          RuleSite(
+            site.node,
+            BoundaryFailures.runtimeError,
+            _detail(site, throws.explain(site, DerivedFailure.runtime)),
+          ),
         );
       }
     }
@@ -146,19 +157,25 @@ class _Boundaries extends RecursiveAstVisitor<void> {
     return null;
   }
 
-  static String _detail(ThrowSite site) {
+  /// 违规说明；[chain] 是派生的证据链（经过的可执行体与来源位置），告诉改的人去哪里改。
+  static String _detail(ThrowSite site, String? chain) {
+    final String why = _why(site);
+    return chain == null ? why : '$why [source: $chain]';
+  }
+
+  static String _why(ThrowSite site) {
     final AstNode node = site.node;
     if (node is ThrowExpression) {
       return 'it throws an Error for a runtime failure; throw a domain '
           'Exception instead';
     }
-    if (node is AsExpression || node is PostfixExpression) {
-      return 'a cast on untyped data throws TypeError when the shape is '
-          'wrong; decode it through a typed parser';
+    if (site.direct != null) {
+      return 'this operation on untrusted data throws an Error when the '
+          'shape is wrong; decode it through a typed parser';
     }
     final Object? target = site.target;
     final String name = target is Element ? (target.displayName) : 'this call';
     return "'$name' can fail with a runtime Error downstream (an Error-typed "
-        'throw, or a cast on untyped data)';
+        'throw, or an operation on untrusted data)';
   }
 }

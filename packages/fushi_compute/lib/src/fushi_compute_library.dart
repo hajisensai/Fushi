@@ -1,6 +1,8 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:fushi_ffi_view/native_library_unavailable.dart';
+
 /// 环境变量：显式指定原生库绝对路径（测试 / harness / 手工部署）。
 const String kFushiComputeLibEnv = 'FUSHI_COMPUTE_LIB';
 
@@ -27,7 +29,7 @@ abstract final class FfcStatus {
 ///
 /// 是 [Error] 而不是 [Exception]：这是部署缺陷，调用方不该把它当业务失败吞掉重试。
 /// 各域（哈希 / 图像 / 文本 …）共用这一个类型。
-final class FushiComputeUnavailableError extends Error {
+final class FushiComputeUnavailableError extends NativeLibraryUnavailableError {
   FushiComputeUnavailableError(
     this.message, [
     this.attempts = const <String>[],

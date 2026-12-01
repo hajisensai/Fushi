@@ -1,6 +1,8 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:fushi_ffi_view/native_library_unavailable.dart';
+
 /// 环境变量：显式指定原生库绝对路径（测试 / harness / 手工部署）。
 const String kFushiRwkvLibEnv = 'FUSHI_RWKV_LIB';
 
@@ -15,7 +17,7 @@ const int kFrwkvReviewSize = 80;
 /// fushi_rwkv 是**硬依赖**：五个平台 app 都随包，没有 Dart 回退实现。走到这里说明部署坏了
 /// （构建漏了库 / 架构不符 / 库比绑定旧），所以抛带原因的异常，而不是让 RWKV 悄悄失效。
 /// 是 [Error] 而不是 [Exception]：调用方不该把部署缺陷当业务失败吞掉重试。
-final class FushiRwkvUnavailableError extends Error {
+final class FushiRwkvUnavailableError extends NativeLibraryUnavailableError {
   FushiRwkvUnavailableError(this.message, [this.attempts = const <String>[]]);
 
   final String message;
