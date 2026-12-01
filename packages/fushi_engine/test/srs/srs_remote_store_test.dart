@@ -822,6 +822,17 @@ void main() {
     expect((await store.history(cardId)).lastEffective?.id, isNot(logId));
   });
 
+  test('执行途中主机关了库（SrsCoreClosedException）：409 failed，不落成 500 internal', () async {
+    // BUG-5724：Dart 侧已关从 StateError 改成 SrsCoreClosedException 后，`_run` 的 `on StateError` 接不到它。
+    final (SrsDbStore store, SrsRemoteStoreService service, _) = await _setUp();
+    await store.core.close();
+    final (int status, Map<String, Object?> body) = await _route(
+      service,
+      <String, Object?>{'profile': _uid, 'op': 'deckTree'},
+    );
+    expect((status, body['error']), (409, SrsRemoteStoreError.failed));
+  });
+
   test('错误码：配置变了、不认识的操作、参数不对、模块关着', () async {
     final (_, SrsRemoteStoreService service, _) = await _setUp();
     Future<(int, Object?)> err(Map<String, Object?> body) async {

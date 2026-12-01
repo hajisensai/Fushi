@@ -26,7 +26,7 @@ void main() {
     'Future<String?> _prepareSentenceAudioCuesJson() async {',
   );
   final int injectStart = readerSrc.indexOf(
-    'Future<void> _injectAudiobookBridge() async {',
+    '_prepareAudiobookBridge() async {',
   );
 
   test('方法边界可定位（防守卫因重命名失效）', () {

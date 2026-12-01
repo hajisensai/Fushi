@@ -39,9 +39,10 @@
 // 但 R2 对象已被它覆盖；donorId 由 profileUid 派生，能撞上的人本就能拿到 donorKey，按 spec 接受。
 
 import { HttpError, hex, json, sha256 } from './util.js';
+import { bearerToken } from './credentials.js';
 import { DAY, HOUR, hit } from './ratelimit.js';
 import { deleteMedia, poolUsage, releaseMediaBytes, reserveMediaBytes, spend } from './budget.js';
-import { checkBasicAuth } from './admin.js';
+import { ANY } from './router.js';
 
 export const SRS_DONATION_PATH = '/v1/srs-donations/';
 export const SRS_DONATION_ADMIN_PATH = '/v1/admin/srs-donations';
@@ -72,18 +73,6 @@ const APP_VERSION_RE = /^[A-Za-z0-9.+_-]{1,64}$/;
 const NO_STORE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 
 /**
- * 路径是否归本模块。
- * @param {string} path
- * @returns {boolean}
- */
-export function isSrsDonationPath(path) {
-  return path.startsWith(SRS_DONATION_PATH)
-    || path === SRS_DONATION_ADMIN_PATH
-    || path.startsWith(`${SRS_DONATION_ADMIN_PATH}/`)
-    || path.startsWith(SRS_DONATION_DOWNLOAD_PATH);
-}
-
-/**
  * R2 键。
  * @param {string} donorId
  * @returns {string}
@@ -103,9 +92,9 @@ export async function donorKeyHash(donorKey) {
 
 /** 取 Bearer donorKey（格式不对 401 bad_donor_key）。 */
 function bearerKey(request) {
-  const m = /^Bearer\s+(\S+)$/i.exec(request.headers.get('Authorization') || '');
-  if (!m || !DONOR_KEY_RE.test(m[1])) throw new HttpError(401, 'bad_donor_key');
-  return m[1].toLowerCase();
+  const token = bearerToken(request);
+  if (!DONOR_KEY_RE.test(token)) throw new HttpError(401, 'bad_donor_key');
+  return token.toLowerCase();
 }
 
 /** 非负整数头（必须给）。 */
@@ -422,44 +411,71 @@ async function downloadRoute(env, request, url) {
   });
 }
 
+const SRS_ADMIN_RE = new RegExp(`^${SRS_DONATION_ADMIN_PATH}(/.*)?$`);
+const notFound = () => {
+  throw new HttpError(404, 'not_found');
+};
+
 /**
- * 本模块的全部路由；路径不归它返回 null。
- * @param {Request} request
- * @param {object} env
- * @param {URL} url
- * @param {number} now
- * @param {string} ip 限流键（worker.js clientIp，IPv6 按 /64）
- * @returns {Promise<Response|null>}
+ * @param {import('./router.js').RouteContext} c
+ * @returns {Promise<Response>}
  */
-export async function routeSrsDonations(request, env, url, now, ip) {
-  const path = url.pathname;
-  const method = request.method;
-  if (path === `${SRS_DONATION_ADMIN_PATH}/feeds` && method === 'POST') {
-    checkBasicAuth(request, env);
-    const body = await adminJson(request);
-    return json(await createDonationFeed(env, url.origin, body.label, now), 200, NO_STORE);
-  }
-  const feedId = /^\/v1\/admin\/srs-donations\/feeds\/(\d{1,12})$/.exec(path);
-  if (feedId && method === 'DELETE') {
-    checkBasicAuth(request, env);
-    return json(await revokeDonationFeed(env, Number(feedId[1]), now), 200, NO_STORE);
-  }
-  if (path === SRS_DONATION_ADMIN_PATH && method === 'GET') {
-    checkBasicAuth(request, env);
-    return json(await donationStats(env), 200, NO_STORE);
-  }
-  if (path.startsWith(SRS_DONATION_DOWNLOAD_PATH) && method === 'GET') return downloadRoute(env, request, url);
-  if (path === `${SRS_DONATION_PATH}stats`) {
-    if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
-    return json(await publicStats(env), 200, NO_STORE);
-  }
-  if (path.startsWith(SRS_DONATION_PATH)) {
-    const donorId = path.slice(SRS_DONATION_PATH.length);
-    if (!DONOR_ID_RE.test(donorId)) throw new HttpError(400, 'bad_donor_id');
-    if (method === 'PUT') return putDonation(env, request, donorId, now, ip);
-    if (method === 'GET') return getDonation(env, request, donorId);
-    if (method === 'DELETE') return deleteDonation(env, request, donorId, now);
-    throw new HttpError(405, 'method_not_allowed');
-  }
-  return null;
+async function donorRoute(c) {
+  const donorId = c.params[0];
+  if (!DONOR_ID_RE.test(donorId)) throw new HttpError(400, 'bad_donor_id');
+  const method = c.request.method;
+  if (method === 'PUT') return putDonation(c.env, c.request, donorId, c.now, c.ip);
+  if (method === 'GET') return getDonation(c.env, c.request, donorId);
+  if (method === 'DELETE') return deleteDonation(c.env, c.request, donorId, c.now);
+  throw new HttpError(405, 'method_not_allowed');
 }
+
+/**
+ * 本模块的路由（属性含义见 router.js）：写入口按 IP 过 auth 限流，读（含 feed 下载）过 read；一律不进边缘缓存。
+ * @type {ReadonlyArray<import('./router.js').Route>}
+ */
+export const SRS_DONATION_ROUTES = Object.freeze([
+  {
+    method: 'POST', path: `${SRS_DONATION_ADMIN_PATH}/feeds`, limiter: 'auth', cache: 'none', auth: 'basicAdmin',
+    doc: '签发长期 feed 凭据',
+    handler: async (c) => json(await createDonationFeed(c.env, c.url.origin, (await adminJson(c.request)).label, c.now),
+      200, NO_STORE),
+  },
+  {
+    method: 'DELETE', path: new RegExp(`^${SRS_DONATION_ADMIN_PATH}/feeds/(\\d{1,12})$`), limiter: 'auth', cache: 'none',
+    auth: 'basicAdmin', doc: '吊销 feed（幂等）',
+    handler: async (c) => json(await revokeDonationFeed(c.env, Number(c.params[0]), c.now), 200, NO_STORE),
+  },
+  {
+    method: 'GET', path: SRS_DONATION_ADMIN_PATH, limiter: 'read', cache: 'none', auth: 'basicAdmin', doc: '捐赠统计',
+    handler: async (c) => json(await donationStats(c.env), 200, NO_STORE),
+  },
+  {
+    method: 'GET', path: { prefix: SRS_DONATION_DOWNLOAD_PATH }, limiter: 'read', cache: 'none', auth: 'linkToken',
+    doc: 'feed 下载（清单 / .apkg / withdrawn.txt）', handler: (c) => downloadRoute(c.env, c.request, c.url),
+  },
+  {
+    method: 'GET', path: `${SRS_DONATION_PATH}stats`, limiter: 'read', cache: 'none', auth: 'none', doc: '公开统计',
+    handler: async (c) => json(await publicStats(c.env), 200, NO_STORE),
+  },
+  {
+    method: ANY, path: `${SRS_DONATION_PATH}stats`, limiter: 'auth', cache: 'none', auth: 'none', doc: '公开统计（其他方法 405）',
+    handler: () => {
+      throw new HttpError(405, 'method_not_allowed');
+    },
+  },
+  {
+    method: 'GET', path: { prefix: SRS_DONATION_PATH }, limiter: 'read', cache: 'none', auth: 'donorKey', doc: '查自己的捐赠',
+    handler: donorRoute,
+  },
+  {
+    method: ANY, path: { prefix: SRS_DONATION_PATH }, limiter: 'auth', cache: 'none', auth: 'donorKey',
+    doc: '上传（PUT，流式写 R2）/ 撤回（DELETE）；其他方法 405', handler: donorRoute,
+  },
+  { method: 'GET', path: SRS_ADMIN_RE, limiter: 'read', cache: 'none', auth: 'none', doc: '管理组其余路径', handler: notFound },
+  { method: ANY, path: SRS_ADMIN_RE, limiter: 'auth', cache: 'none', auth: 'none', doc: '管理组其余路径', handler: notFound },
+  {
+    method: ANY, path: { prefix: SRS_DONATION_DOWNLOAD_PATH }, limiter: 'auth', cache: 'none', auth: 'none',
+    doc: 'feed 下载的其他方法', handler: notFound,
+  },
+]);

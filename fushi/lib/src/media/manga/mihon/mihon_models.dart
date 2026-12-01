@@ -307,6 +307,7 @@ class MihonPage {
     required this.url,
     this.imageUrl,
     this.sourceImageUrl,
+    this.issuerGeneration,
   });
 
   factory MihonPage.fromJson(Map<String, Object?> json) => MihonPage(
@@ -327,6 +328,21 @@ class MihonPage {
   /// （取图时才经 `getImageUrl` 从 [url] 换出来）。两个宿主都在桥上单独报这一项
   /// （audit-035），不随运行时进程变。
   final String? sourceImageUrl;
+
+  /// 发出这一页的运行时进程代号（桌面 sidecar 的会话代号）。[imageUrl] 只在那个
+  /// 进程活着时有效；运行时据此判「旧进程发的页」并报
+  /// [kMihonStalePageReferenceCode]。null = 运行时不按进程区分（Android）。
+  /// 只在内存里随页引用走，不进 JSON。
+  final int? issuerGeneration;
+
+  /// 同一页，标上发出它的进程代号。
+  MihonPage issuedBy(int generation) => MihonPage(
+    index: index,
+    url: url,
+    imageUrl: imageUrl,
+    sourceImageUrl: sourceImageUrl,
+    issuerGeneration: generation,
+  );
 
   String get resolvedUrl => imageUrl?.isNotEmpty == true ? imageUrl! : url;
 

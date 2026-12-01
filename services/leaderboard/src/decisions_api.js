@@ -17,9 +17,11 @@
 //   DELETE /v1/decisions/:id/files/:n/share       撤销第 n 个附件的公开链接 → {revoked}
 //
 // SQL 与校验全部复用 decisions.js（与网页、wrangler 模式的 CLI 同一份）。
-// 鉴权只认请求头，不读 Cookie，所以没有 CSRF 面；限流在 worker.js 按 IP 过 READ_LIMITER。
+// 鉴权只认请求头，不读 Cookie，所以没有 CSRF 面；限流与鉴权由路由表（DECISIONS_API_ROUTES）声明、worker.js 分发器执行。
 
 import { HttpError, json, parseJsonBytes, readBodyBytes } from './util.js';
+import { ANY } from './router.js';
+import { isDeveloper } from './roles.js';
 import { API_KEY_LIMITS, apiKeyAccount, createApiKey, listApiKeys, revokeApiKey } from './api_keys.js';
 import {
   ADD_NOTE_SQL, CLOSE_DECISION_SQL, DECISION_ID_RE, DECISION_LIMITS, DECISION_VERDICTS, INSERT_DECISION_SQL, SET_VERDICT_SQL,
@@ -36,7 +38,7 @@ export const DECISION_KEY_KIND = Object.freeze({
   table: 'decision_api_keys',
   prefix: DECISION_KEY_PREFIX,
   re: DECISION_KEY_RE,
-  roleOk: (role) => role === 'dev',
+  roleOk: isDeveloper,
   missingCode: 'decision_key_required',
   badCode: 'bad_decision_key',
 });
@@ -105,9 +107,6 @@ export function decisionKeyAccount(env, request, now) {
   return apiKeyAccount(env, DECISION_KEY_KIND, request, now);
 }
 
-export function isDecisionsApiPath(path) {
-  return path === '/v1/decisions' || path.startsWith('/v1/decisions/');
-}
 
 /**
  * 个人密钥能拿到的事项字段白名单。listDecisions / getDecision 是网页与 wrangler CLI 共用的完整行，
@@ -226,15 +225,26 @@ const APPEND_AGENT_FILE_SQL = `UPDATE decisions SET files = json_insert(COALESCE
 const REPLACE_FILES_SQL = 'UPDATE decisions SET files = ?2, updated_at = ?3 WHERE id = ?1 AND files = ?4';
 
 /**
- * /v1/decisions/** 的路由。worker.js 已过限流。
+ * /v1/decisions/** 的路由挂载点：整棵子树同一组属性（读限流、拍板台密钥、不缓存），分发器在调到这里
+ * 之前已验过密钥（c.account 就是密钥所属的开发者）。
+ * @type {ReadonlyArray<import('./router.js').Route>}
+ */
+export const DECISIONS_API_ROUTES = Object.freeze([
+  {
+    method: ANY, path: /^\/v1\/decisions(\/.*)?$/, limiter: 'read', cache: 'none', auth: 'decisionKey',
+    doc: '拍板台 JSON API（本文件头）', handler: (c) => routeDecisionsApi(c.request, c.env, c.url, c.now, c.account),
+  },
+]);
+
+/**
  * @param {Request} request
  * @param {object} env
  * @param {URL} url
  * @param {number} now
+ * @param {{id: string}} dev 密钥所属的开发者
  * @returns {Promise<Response>}
  */
-export async function routeDecisionsApi(request, env, url, now) {
-  const dev = await decisionKeyAccount(env, request, now);
+async function routeDecisionsApi(request, env, url, now, dev) {
   const path = url.pathname;
   const method = request.method;
   const noStore = { 'Cache-Control': 'private, no-store' };

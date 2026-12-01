@@ -62,9 +62,6 @@ class _TtsTestModel extends AppModel {
   Directory get databaseDirectory => _dir;
 
   @override
-  bool get isMigrationReadonly => false;
-
-  @override
   bool moduleEnabled(ModuleId module) => !disabled.contains(module);
 }
 
@@ -417,7 +414,7 @@ void main() {
     Map<String, Object?> body = const <String, Object?>{},
   }) => routes
       .singleWhere((CtlRoute r) => r.method == method && r.pattern == pattern)
-      .handler(
+      .invoke(
         CtlCall(method: method, path: pattern, params: params, body: body),
       );
 
@@ -440,7 +437,7 @@ void main() {
     final OpUndo undo = op.undo!;
     final Map<String, Object?> before =
         await undo.capture?.call(c) ?? const <String, Object?>{};
-    final Object? result = await op.route.handler(c);
+    final Object? result = await op.route.invoke(c);
     final OpUndoRecord record = undo.record(c, before, result);
     final Map<String, Object?> payload =
         jsonDecode(jsonEncode(record.payload)) as Map<String, Object?>;

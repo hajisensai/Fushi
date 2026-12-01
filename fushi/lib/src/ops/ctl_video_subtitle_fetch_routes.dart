@@ -11,7 +11,6 @@ import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfil
 import 'package:fushi_engine/media/video/subtitle/subtitle_work_identity.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 在线字幕（Jimaku / OpenSubtitles / SubDL）的控制通道路由（CLI：`fushi_cli video
@@ -29,13 +28,24 @@ List<CtlRoute> buildVideoSubtitleFetchCtlRoutes(OpContext context) {
     database: () => appModel().database,
     service: () => appModel().videoSubtitleBackfillService,
     seriesLanguage: (String key) => appModel().seriesSubtitleLanguage(key),
-    videoModuleEnabled: () =>
-        appModel().moduleVisibility.isEnabled(ModuleId.video),
   );
+  final OpGate video = context.gates.video;
   return <CtlRoute>[
-    CtlRoute.post(kCtlVideoSubtitleFetchPath, handlers.fetch),
-    CtlRoute.post(kCtlVideoSubtitleSearchPath, handlers.search),
-    CtlRoute.post(kCtlVideoSubtitleInstallPath, handlers.install),
+    CtlRoute.post(
+      kCtlVideoSubtitleFetchPath,
+      handlers.fetch,
+      availability: video,
+    ),
+    CtlRoute.post(
+      kCtlVideoSubtitleSearchPath,
+      handlers.search,
+      availability: video,
+    ),
+    CtlRoute.post(
+      kCtlVideoSubtitleInstallPath,
+      handlers.install,
+      availability: video,
+    ),
   ];
 }
 
@@ -55,22 +65,14 @@ class CtlVideoSubtitleFetchHandlers {
     required this.database,
     required this.service,
     required this.seriesLanguage,
-    required this.videoModuleEnabled,
   });
 
   final FushiDatabase Function() database;
   final VideoSubtitleBackfillService? Function() service;
   final String? Function(String seriesKey) seriesLanguage;
-  final bool Function() videoModuleEnabled;
 
   final ProcessLocalTable<CtlSubtitleSearchHit> _hits =
       ProcessLocalTable<CtlSubtitleSearchHit>('vs', capacity: 500);
-
-  void _requireVideoModule() {
-    if (!videoModuleEnabled()) {
-      throw const CtlFailure.rejected('「视频」模块已关闭（设置 › 功能模块）');
-    }
-  }
 
   /// 字幕运行时随下载管线起停；没起来或一个来源都没配时如实拒绝。
   VideoSubtitleBackfillService _requireService() {
@@ -85,7 +87,6 @@ class CtlVideoSubtitleFetchHandlers {
 
   /// `subtitle-fetch`：与刮削后自动补字幕同一条路。
   Future<Object?> fetch(CtlCall call) async {
-    _requireVideoModule();
     final String bookUid = call.requireString('bookUid');
     final VideoSubtitleBackfillReport? report =
         await backfillLibraryVideoSubtitle(
@@ -129,7 +130,6 @@ class CtlVideoSubtitleFetchHandlers {
 
   /// `subtitle-search`：列候选与来源失败，不下载。
   Future<Object?> search(CtlCall call) async {
-    _requireVideoModule();
     final VideoSubtitleBackfillService backfill = _requireService();
     final String bookUid = call.requireString('bookUid');
     final SubtitleBackfillTarget target = await _target(call, bookUid);
@@ -165,7 +165,6 @@ class CtlVideoSubtitleFetchHandlers {
 
   /// `subtitle-get <候选 id>`：下载用户点名的候选并落 sidecar。
   Future<Object?> install(CtlCall call) async {
-    _requireVideoModule();
     final VideoSubtitleBackfillService backfill = _requireService();
     final String id = call.requireString('id');
     final CtlSubtitleSearchHit? hit = _hits[id];

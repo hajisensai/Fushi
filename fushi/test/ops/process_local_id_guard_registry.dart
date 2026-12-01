@@ -62,7 +62,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 最近一次 game scrape 的候选：键是 `<资料源>:<源内 id>`，对端给的。
   'lib/src/ops/ctl_game_routes.dart#_GameCtl._scrapeCandidates':
       'metadata source key + external id',
-  'lib/src/ops/ctl_settings_body_custom_themes.dart#_colorRoles':
+  'lib/src/ops/settings_flow_ops_custom_themes.dart#_colorRoles':
       'static catalog of colour role names',
   'lib/src/ops/ctl_settings_credential_endpoints.dart#CtlCredentialEndpoints.listFields':
       'settings list id from the settings catalog',
@@ -115,13 +115,13 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persistent track uid (database)',
   'lib/src/media/novel/online/lnreader_online_book.dart#LnReaderOnlineChapterLoader._unacknowledged':
       'chapter index of the open book',
-  'lib/src/media/source_library/source_library_scanner.dart#_MangaSourceIdentity._entryByPath':
+  '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_MangaSourceIdentity._entryByPath':
       'file path',
-  'lib/src/media/source_library/source_library_scanner.dart#_BookSourceIdentity._rowByUid':
+  '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_BookSourceIdentity._rowByUid':
       'persistent book uid (database)',
-  'lib/src/media/source_library/source_library_scanner.dart#_BookSourceIdentity._rowByTitleKey':
+  '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_BookSourceIdentity._rowByTitleKey':
       'normalized title',
-  'lib/src/media/source_library/source_library_scanner.dart#_BookSourceIdentity._entryByPath':
+  '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_BookSourceIdentity._entryByPath':
       'file path',
   'lib/src/media/tags/tag_picker_sheet.dart#TagPickerPanelState._intents':
       'tag primary key (database)',
@@ -303,8 +303,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'stale-callback generation, printed in a debug log line',
   'lib/src/lookup/gal_attached_text_controller.dart#_calibrationLogCount':
       'debug log line counter',
-  'lib/src/media/audiobook/audiobook_controller.dart#_explicitSeekPlatformOpSeq':
-      'stale-operation guard for seeks, compared in process only',
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
   'lib/src/media/manga/library/online_manga_runtime_adapter.dart#_nextPageRequestId':
       'request id pairing page requests with the source runtime, in process',

@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
@@ -6,6 +7,7 @@ import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/register/register_stamp.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
 
 /// 互联书籍进度没接未来时间戳防护：host 上一条超限毒戳（时钟走快的设备写下的）
@@ -45,7 +47,7 @@ class _RecordingBackend extends InterconnectSyncBackend
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => video;
 
   @override
@@ -53,7 +55,7 @@ class _RecordingBackend extends InterconnectSyncBackend
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     videoPuts.add((positionMs: positionMs, updatedAtMs: updatedAtMs));
   }

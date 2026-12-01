@@ -309,6 +309,62 @@ void main() {
     });
   });
 
+  test('an analyze in the generation-11 form is journaled with the client '
+      'generation', () async {
+    final SchedDaemon d = await startDaemon();
+    final SchedClient c = await connect();
+    final SchedJobRequest base = jobReq(1, remote: false);
+    Future<void> runOne(SchedWork work, int id) async {
+      final SchedJobHandle h = c.submit(
+        SchedJobRequest(
+          kind: SchedJobKind.analyze,
+          label: 'analyze $id',
+          cwd: base.cwd,
+          worktreeRoot: null,
+          units: <SchedUnit>[SchedUnit(id: 0, path: 'analyze', weightMs: 1000)],
+          work: work,
+          localBookMb: 1000,
+          localCapMb: 1000,
+          localAllowed: true,
+          worktreeExclusive: false,
+          snapshot: null,
+          flutterVersion: '3.50.0',
+        ),
+      );
+      final List<SchedJobEvent> ev = collect(h);
+      await _until(() => ev.whereType<SchedRunLocal>().isNotEmpty);
+      h.localDone(ev.whereType<SchedRunLocal>().single.task, exitCode: 0);
+      await _until(() => d.debugWorld().running.isEmpty);
+    }
+
+    await runOne(
+      SchedWork.fromJson(<String, Object?>{
+        'type': 'analyze',
+        'options': <String>[],
+        'paths': <String>['lib'],
+      }),
+      1,
+    );
+    await runOne(
+      const SchedAnalyzeWork(
+        tool: 'dart',
+        dir: 'fushi',
+        options: <String>[],
+        paths: <String>['fushi/lib'],
+      ),
+      2,
+    );
+    final List<Map<String, Object?>> journal = <Map<String, Object?>>[
+      for (final String l in File(
+        '${tmp.path}/sched/tasks.jsonl',
+      ).readAsLinesSync())
+        jsonDecode(l) as Map<String, Object?>,
+    ];
+    expect(journal, hasLength(2));
+    expect(journal.first['legacyAnalyzeFrom'], kSchedGeneration);
+    expect(journal.last.containsKey('legacyAnalyzeFrom'), isFalse);
+  });
+
   group('local leases', () {
     test('granted, queued behind, handed on at release', () async {
       final SchedDaemon d = await startDaemon();
@@ -469,6 +525,67 @@ void main() {
         <int>[0, 1],
       );
       expect(local.childEnvironment[kHeavyLeaseEnv], isNotEmpty);
+    });
+
+    test('a remote node books what its tasks book against the budget its '
+        'probe gave (2026-12-02: remote tasks booked 0 MB)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 2)..memTotalMb = 16384;
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      expect(
+        d.debugWorld().nodes.last.memBudgetMb,
+        defaultHeavyBudgetMb(16384),
+      );
+      SchedJobRequest big() => SchedJobRequest(
+        kind: SchedJobKind.test,
+        label: 'big',
+        cwd: tmp.path,
+        worktreeRoot: null,
+        units: <SchedUnit>[
+          SchedUnit(id: 0, path: 'test/u0_test.dart', weightMs: 1000),
+        ],
+        work: const SchedTestWork(package: 'fushi'),
+        localBookMb: 8192,
+        localCapMb: 8192,
+        localAllowed: false,
+        worktreeExclusive: false,
+        snapshot: SchedSnapshot(
+          repoRoot: tmp.path,
+          commit: 'c',
+          base: 'b',
+          tree: 't',
+        ),
+        flutterVersion: '3.50.0',
+      );
+      final List<SchedJobEvent> a = collect(c.submit(big()));
+      final List<SchedJobEvent> b = collect(c.submit(big()));
+      await _until(() => r1.running.length == 1);
+      expect(
+        d.debugWorld().running.single.memMb,
+        8192,
+        reason: 'a remote task books its job memory',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(
+        r1.running.length,
+        1,
+        reason: 'the second slot is free but 8192 + 8192 MB exceeds the budget',
+      );
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(
+        () =>
+            (a.whereType<SchedJobDone>().isNotEmpty ? 1 : 0) +
+                (b.whereType<SchedJobDone>().isNotEmpty ? 1 : 0) ==
+            1,
+      );
+      await _until(() => r1.running.length == 1);
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(
+        () =>
+            a.whereType<SchedJobDone>().isNotEmpty &&
+            b.whereType<SchedJobDone>().isNotEmpty,
+      );
     });
 
     test('a slot only a prefetch locked is released when idle and at exit; '
@@ -692,6 +809,33 @@ void main() {
         r1.finish(0, exitCode: 0);
         await _until(() => ev2.whereType<SchedJobDone>().isNotEmpty);
 
+        // machine: the node itself refuses every prepare -- unhealthy for
+        // hours, whatever a probe says, instead of tried with each new
+        // prepare key (2026-12-02: wight-win, errno 448 in pub get).
+        r1.readyScript.add(
+          const SchedRemoteFailure(
+            SchedRemoteFailureKind.machine,
+            'prepare: this machine refuses it: errno = 448',
+          ),
+        );
+        final SchedJobHandle hm = c.submit(jobReq(1, localAllowed: false));
+        collect(hm);
+        await _until(() => !r1Node().healthy);
+        expect(r1Node().unhealthyWhy, contains('errno = 448'));
+        final int probes = r1.probes;
+        d.debugProbeAll();
+        await _until(() => r1.probes > probes);
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(
+          r1Node().healthy,
+          isFalse,
+          reason: 'a probe that answers does not lift a machine failure',
+        );
+        expect(r1Node().unhealthyWhy, contains('errno = 448'));
+        d.debugLiftMachineFailure('r1');
+        await _until(() => r1Node().healthy);
+        if (r1.running.containsKey(0)) r1.finish(0, exitCode: 0);
+
         // prepare: the prepare key is avoided on that node.
         r1.readyScript.add(
           const SchedRemoteFailure(SchedRemoteFailureKind.prepare, 'pub get'),
@@ -703,6 +847,63 @@ void main() {
         await _until(() => r1Node().cannotPrepare.contains('pk1'));
       },
     );
+
+    test('remote peaks book their node and kind; past its ceiling a batch '
+        'is reported and goes elsewhere (2026-12-02)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      SchedNode r1Node() =>
+          d.debugWorld().nodes.firstWhere((SchedNode n) => n.name == 'r1');
+      expect(r1Node().measuredMb, isEmpty);
+      final List<int> peaks = <int>[3000, 3100, 3200, 3300, 3400];
+      for (final int peak in peaks) {
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => r1.running.containsKey(0));
+        r1.finish(0, exitCode: 0, peakMb: peak);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      }
+      expect(
+        r1.capsAsked.first,
+        schedRemoteCapMb(1000, 16384),
+        reason: 'the ceiling a worker holds the batch to',
+      );
+      expect(r1Node().measuredMb[SchedJobKind.test], 3584);
+      final List<Map<String, Object?>> journal = <Map<String, Object?>>[
+        for (final String l in File(
+          '${tmp.path}/sched/tasks.jsonl',
+        ).readAsLinesSync())
+          jsonDecode(l) as Map<String, Object?>,
+      ];
+      expect(journal.last['peakMb'], 3400);
+
+      // A daemon that starts later books by the journal.
+      await d.stop();
+      final SchedDaemon d2 = await startDaemon(remotes: <SchedRemote>[r1]);
+      // Its remotes come from the config a client's hello names.
+      final SchedClient c2 = await connect();
+      await _until(() => d2.debugWorld().nodes.last.healthy);
+      expect(d2.debugWorld().nodes.last.measuredMb[SchedJobKind.test], 3584);
+
+      // Over its ceiling: not a verdict, and not there again.
+      final List<SchedJobEvent> ev = collect(
+        c2.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => r1.running.containsKey(0));
+      r1.finish(0, exitCode: 143, overCap: (capMb: 1000, seenMb: 1200));
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedRemoteDone>(), isEmpty, reason: 'no verdict');
+      final Map<String, Object?> last =
+          jsonDecode(
+                File('${tmp.path}/sched/tasks.jsonl').readAsLinesSync().last,
+              )
+              as Map<String, Object?>;
+      expect('${last['infra']}', contains('memory ceiling'));
+      expect(last['peakMb'], 1200);
+    });
 
     test('maxRun ends the job: remote killed, local told to stop', () async {
       final _FakeRemote r1 = _FakeRemote('r1');
@@ -1432,7 +1633,7 @@ class _GreedyPolicy {
               used.where((int s) => s < kLightSlotBase).length +
               (n.local ? n.foreignSlots : 0);
           if (taken >= n.slots) continue;
-          final int mem = n.local ? j.localMemMb : 0;
+          final int mem = j.memMb;
           final int? budget = n.memBudgetMb;
           if (budget != null &&
               (used.isNotEmpty || n.foreignSlots > 0) &&
@@ -1511,8 +1712,12 @@ class _FakeRemote implements SchedRemote {
   final List<int> kills = <int>[];
   final List<int> releases = <int>[];
 
+  /// The memCapMb argument of every run().
+  final List<int?> capsAsked = <int?>[];
+
   /// What probe() reports.
   String flutterVersion = '3.50.0';
+  int? memTotalMb;
 
   /// What probe(executables: true) reports (null: the node cannot say).
   Set<String>? exes;
@@ -1526,13 +1731,20 @@ class _FakeRemote implements SchedRemote {
   final Map<int, Completer<SchedRemoteResult>> running =
       <int, Completer<SchedRemoteResult>>{};
 
-  void finish(int slot, {required int exitCode}) {
+  void finish(
+    int slot, {
+    required int exitCode,
+    int? peakMb,
+    ({int capMb, int seenMb})? overCap,
+  }) {
     running
         .remove(slot)!
         .complete(
           SchedRemoteResult(
             exitCode: exitCode,
             ran: const Duration(milliseconds: 50),
+            peakMb: peakMb,
+            overCap: overCap,
           ),
         );
   }
@@ -1549,6 +1761,7 @@ class _FakeRemote implements SchedRemote {
     return SchedProbe(
       reachable: true,
       flutterVersion: flutterVersion,
+      memTotalMb: memTotalMb,
       executables: executables ? exes : null,
     );
   }
@@ -1586,8 +1799,10 @@ class _FakeRemote implements SchedRemote {
     required Duration timeout,
     required void Function(String line) onLine,
     required void Function(String line) log,
+    int? memCapMb,
   }) {
     runCount++;
+    capsAsked.add(memCapMb);
     final String? infra = autoInfra ?? runFault?.call();
     if (infra != null) {
       return Future<SchedRemoteResult>.value(

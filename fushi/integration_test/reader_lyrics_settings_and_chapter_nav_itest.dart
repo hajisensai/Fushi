@@ -330,7 +330,7 @@ void main() {
 
           // ── ② 歌词模式顶栏必须仍有章节导航键，跳章走音频定位而不换文档 ──
           await ReaderFushiPage.debugEvaluateJavascript?.call(
-            "window.flutter_inappwebview.callHandler('onLyricsTapEmpty');true",
+            "window.fushiBridge.emit('onLyricsTapEmpty');true",
           );
           final Finder header = find.byKey(
             const ValueKey<String>('fushi_desktop_header'),

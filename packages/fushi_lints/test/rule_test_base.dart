@@ -158,6 +158,20 @@ abstract class FushiRuleTest extends AnalysisRuleTest {
     });
   }
 
+  /// 测试 SDK 的 `dart:core` 没有 `StateError`：照真实 SDK 补一个（`extends Error`）。
+  /// 调用时机同 [patchSdkForAsyncAndJson]。
+  void patchSdkForStateError() {
+    _patchSdkUnit(
+      'core/core.dart',
+      (String s) =>
+          '$s\n'
+          'class StateError extends Error {\n'
+          '  StateError(this.message);\n'
+          '  final String message;\n'
+          '}\n',
+    );
+  }
+
   static String _replaceOnce(String source, String anchor, String with_) {
     if (!source.contains(anchor)) {
       throw StateError('test SDK changed, anchor not found: $anchor');

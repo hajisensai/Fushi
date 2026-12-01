@@ -476,9 +476,9 @@ class HighlightBridge {
   @visibleForTesting
   static String get debugScriptSource => _js;
 
-  static Future<void> inject(InAppWebViewController controller) async {
-    await controller.evaluateJavascript(source: _js);
-  }
+  /// 收藏高亮的安装脚本（幂等）。装章时与引擎同一次 `evaluateJavascript` 发出
+  /// （见 `_onChapterLoadComplete`），不单独往返。
+  static String get installScript => _js;
 
   static Future<({int offset, int length, String text})?> getSelectionRange(
     InAppWebViewController controller,
@@ -505,6 +505,21 @@ class HighlightBridge {
     // 重新应用不传，保证翻页与重排永远不重放动画。
     List<String> freshIds = const <String>[],
   }) async {
+    await controller.evaluateJavascript(
+      source: applyHighlightsInvocation(
+        highlights,
+        backgroundHex: backgroundHex,
+        freshIds: freshIds,
+      ),
+    );
+  }
+
+  /// [applyHighlights] 发出的那段脚本（装章时并进引擎注入的同一次往返）。
+  static String applyHighlightsInvocation(
+    List<FavoriteSentence> highlights, {
+    String backgroundHex = '#ffffff',
+    List<String> freshIds = const <String>[],
+  }) {
     // Stored offsets are navigation hints, not highlight character indexes.
     // Always send the text, including for old favorites with a non-null offset.
     final List<Map<String, dynamic>> payload = highlights
@@ -526,11 +541,8 @@ class HighlightBridge {
     final String args = freshIds.isEmpty
         ? json
         : '$json, ${jsonEncode(freshIds)}';
-    await controller.evaluateJavascript(
-      source:
-          'window.__fushiHighlightBgDark=$backgroundIsDark;'
-          'window.__fushiApplyHighlights && window.__fushiApplyHighlights($args);',
-    );
+    return 'window.__fushiHighlightBgDark=$backgroundIsDark;'
+        'window.__fushiApplyHighlights && window.__fushiApplyHighlights($args);';
   }
 
   static Future<void> removeHighlight(

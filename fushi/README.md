@@ -25,7 +25,7 @@ Android / iOS / macOS / Windows / Linux 五端出包。项目介绍、下载、�
 
 这些包随 Melos workspace 一起解析（根 `pubspec.yaml` 的 `workspace:` 列表），改动直接在本仓提交，不需要钉版本。
 
-### 独立仓库的自有包（`git:` 引用，钉 sha）
+### 独立仓库的自有包（钉 sha，补丁副本经根 override 引入）
 
 | 包 | 来源 | 职责 |
 |---|---|---|
@@ -41,14 +41,13 @@ Android / iOS / macOS / Windows / Linux 五端出包。项目介绍、下载、�
 
 ## 升级 `fushi_asr_core` 钉住的 sha
 
-钉 sha 而不是分支：转录产物要能字节级复现，跟着分支飘会让「同一版 Fushi 转出来的字幕不一样」无从追查。升级步骤：
+钉 sha 而不是分支：转录产物要能字节级复现，跟着分支飘会让「同一版 Fushi 转出来的字幕不一样」无从追查。sha 每侧只写一处：Dart 侧是补丁目录名 `ci/patches/git/fushi-subtitles-<sha>/`（本包 `pubspec.yaml` 只写 `fushi_asr_*: any`，版本由根 `pubspec.yaml` 的 `dependency_overrides` 决定），Rust 侧是 `native/fushi_compute/Cargo.toml` 的 rev 与两份 `Cargo.lock`。**不要手改任何一处**，升级步骤：
 
 1. 在上游拿目标提交：`git ls-remote https://github.com/hajisensai/fushi-subtitles.git main`。
-2. 先看两个 sha 之间 `packages/asr_core/lib` 的 diff，找公共 API 变化（枚举加值、接口方法加参数、包名/入口文件改名），再对照本仓消费方（`grep -rn "package:fushi_asr_core/" lib test tool integration_test`）。
-3. 改 `pubspec.yaml` 的 `ref:`；若包名变了，依赖名和所有 `import 'package:…'` 一起改。
+2. 先看两个 sha 之间 `packages/asr_core/lib` 的 diff，找公共 API 变化（枚举加值、接口方法加参数、包名/入口文件改名），再对照本仓消费方（`grep -rn "package:fushi_asr_core/" lib test tool integration_test`）。若包名变了，依赖名和所有 `import 'package:…'` 一起改。
    注意 `test/onnx/onnxruntime_device_memory_guard_test.dart` 按包名在 `package_config.json` 里找源码，包名变了它会直接抛 `StateError`。
-4. 仓库根跑 `powershell -ExecutionPolicy Bypass -File tool/bootstrap.ps1`（pub get + 补丁），确认 `pubspec.lock` 只动了这个包的条目。
-5. `flutter analyze`，再定向跑 `flutter test --no-pub test/asr test/onnx test/media/audiobook/asr_*`。
+3. 仓库根跑 `dart fushi/tool/bump_git_dep.dart fushi-subtitles <sha>`：一次改补丁目录名、Cargo rev、`cargo update -p` 两份 lock、重建补丁副本（补丁不再适用会当场失败）、重跑原生许可证；然后把 `ci/patches/git/`、`native/*/Cargo.*`、`assets/licenses/native/` 一起提交。守卫 `test/build/git_dep_sha_single_source_guard_test.dart` 与该命令共用同一个解析器核对各处。
+4. `flutter analyze`，再定向跑 `flutter test --no-pub test/asr test/onnx test/media/audiobook/asr_* test/build/git_dep_sha_single_source_guard_test.dart`。
 
 ## 第三方 vendored 包
 

@@ -17,6 +17,7 @@
 ///     停在 awaitingHostConfirmation（error = install_permission）。
 library;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:io' show Platform;
 

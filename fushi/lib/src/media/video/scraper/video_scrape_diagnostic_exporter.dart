@@ -15,6 +15,8 @@ import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/source_library/source_kind_ui.dart'
+    show sourceKindUiOfDbValue;
 import 'package:path/path.dart' as p;
 
 class VideoScrapeDiagnosticExportResult {
@@ -55,7 +57,8 @@ class VideoScrapeDiagnosticExporter {
     required String platform,
     DateTime? exportedAt,
   }) async {
-    if (source.transport != 'local' || source.mediaKind != 'video') {
+    if (source.transport != 'local' ||
+        sourceKindUiOfDbValue(source.mediaKind)?.videoScrape != true) {
       throw ArgumentError('Diagnostics require a local video source');
     }
     final String root = p.normalize(p.absolute(source.rootPath));

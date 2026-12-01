@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 /// BUG-007 设备验证（真 InAppWebView）：cue 推进高亮从图片**前**一句推进到图片**后**
 /// 一句时（中间隔着 svg），`__fushiHighlight` 的锚点间 DOM 检测必须真的触发
@@ -53,6 +54,10 @@ void main() {
               },
               onLoadStop: (InAppWebViewController controller, WebUri? url) async {
                 // 注入真实 bridge（含 __fushiHighlight）。
+                // 宿主事件发送口：生产里由装章注入批的第一段装（bridge 经它回报）。
+                await controller.evaluateJavascript(
+                  source: webViewEventBridgeScript(),
+                );
                 await AudiobookBridge.inject(controller);
                 // 先高亮图片前一句（建立 __fushiPrevHighlight 锚点）。
                 await controller.evaluateJavascript(
@@ -116,6 +121,10 @@ void main() {
                       'window.fushiReader={scrollToTarget:function(t){'
                       "window.flutter_inappwebview.callHandler('reportReveal',"
                       '(t&&(t.id||t.tagName))||null);}};',
+                );
+                // 宿主事件发送口：生产里由装章注入批的第一段装（bridge 经它回报）。
+                await controller.evaluateJavascript(
+                  source: webViewEventBridgeScript(),
                 );
                 await AudiobookBridge.inject(controller);
                 await controller.evaluateJavascript(
@@ -193,6 +202,10 @@ void main() {
                 window.fushiReader.cueRangesMap.set('c2', [rng('[data-fushi-sid=s2]')]);
               })();
             ''',
+                );
+                // 宿主事件发送口：生产里由装章注入批的第一段装（bridge 经它回报）。
+                await controller.evaluateJavascript(
+                  source: webViewEventBridgeScript(),
                 );
                 await AudiobookBridge.inject(controller);
                 await controller.evaluateJavascript(

@@ -1,10 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2652：iOS 上先以分页开书、再在书内切到滚动模式，落点每次都被钉回章首。
 ///
@@ -47,9 +47,9 @@ void main() {
       );
 
       final Map<String, String> payload = <String, String>{
-        'paged': ReaderPaginationScripts.paginatedShellSource(),
-        'continuous': ReaderPaginationScripts.continuousShellSource(),
-        'studyUnits': kStudyUnitJs,
+        'paged': readerEngineModeJs(ReaderViewMode.paginated),
+        'continuous': readerEngineModeJs(ReaderViewMode.continuous),
+        'studyUnits': readerEngineFile('study_unit'),
       };
       final NodeHarnessResult result = await runNodeHarness(
         nodeExe,

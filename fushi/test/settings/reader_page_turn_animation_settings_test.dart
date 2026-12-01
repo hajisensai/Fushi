@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -156,28 +157,28 @@ void main() {
     test('跨章淡入只在翻页模式且效果非无', () {
       expect(
         readerChapterFadeInEnabled(
-          viewMode: 'paginated',
+          viewMode: ReaderViewMode.paginated,
           effect: PageTurnAnimation.fade,
         ),
         isTrue,
       );
       expect(
         readerChapterFadeInEnabled(
-          viewMode: 'continuous',
+          viewMode: ReaderViewMode.continuous,
           effect: PageTurnAnimation.slide,
         ),
         isFalse,
       );
       expect(
         readerChapterFadeInEnabled(
-          viewMode: 'vn',
+          viewMode: ReaderViewMode.vn,
           effect: PageTurnAnimation.fade,
         ),
         isFalse,
       );
       expect(
         readerChapterFadeInEnabled(
-          viewMode: 'paginated',
+          viewMode: ReaderViewMode.paginated,
           effect: PageTurnAnimation.none,
         ),
         isFalse,
@@ -258,7 +259,7 @@ void main() {
     expect(speed.defaultValue, PageTurnAnimationSpeed.normal);
     expect(follow.defaultValue, isTrue);
 
-    await readerSettings.setViewMode('paginated');
+    await readerSettings.setViewMode(ReaderViewMode.paginated);
     expect(effect.isEnabled(settingsContext), isTrue);
     expect(speed.isEnabled(settingsContext), isTrue);
     expect(effect.resolveSubtitle(settingsContext), isNull);
@@ -271,7 +272,7 @@ void main() {
     expect(follow.isEnabled(settingsContext), isTrue);
 
     for (final String mode in <String>['continuous', 'vn']) {
-      await readerSettings.setViewMode(mode);
+      await readerSettings.setViewMode(ReaderViewMode.fromStored(mode));
       for (final SettingsItem item in <SettingsItem>[effect, speed, follow]) {
         final bool enabled = item is SettingsSwitchItem
             ? item.isEnabled(settingsContext)

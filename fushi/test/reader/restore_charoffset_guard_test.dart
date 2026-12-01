@@ -1,7 +1,6 @@
-import 'dart:io';
-
 import 'package:test/test.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-162 回归守卫（源码扫描，沿用 `reanchor_charoffset_guard_test.dart` 的
 /// `File(...).readAsStringSync()` + `contains` 模式）。
@@ -24,9 +23,10 @@ void main() {
   // TODO-589 batch8: fushiProgressDetails(setup 脚本) + initialCharOffset 注入
   // 已搬到 reader_fushi/webview.part.dart，改读「主壳 + 全部 part」合并语料。
   final String pageSrc = readReaderPageSource();
-  final String jsSrc = File(
-    'lib/src/reader/reader_pagination_scripts.dart',
-  ).readAsStringSync();
+  final String jsSrc = readReaderSources(
+    dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+    engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+  );
 
   test('fushiProgressDetails 携带 getFirstVisibleCharOffset 精确偏移 (BUG-162)', () {
     final int start = pageSrc.indexOf('window.fushiProgressDetails = function');
@@ -98,9 +98,11 @@ void main() {
         reason: '恢复必须读 saved.charOffset 作精确锚',
       );
       expect(
-        pageSrc.contains('initialCharOffset: _initialCharOffset,'),
+        pageSrc.contains(
+          'initialCharOffset: _position.state.target.charOffset,',
+        ),
         isTrue,
-        reason: 'ReaderEngineConfig 必须把 _initialCharOffset 传给 JS',
+        reason: 'ReaderEngineConfig 必须把恢复目标的精确偏移传给 JS',
       );
     },
   );

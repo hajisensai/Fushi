@@ -13,8 +13,8 @@
 //    a free slot (analyze: light lane first, then a regular slot; others:
 //    regular slots only; foreignSlots count as taken); on nodes with a
 //    memBudgetMb: booked (running + foreignBookedMb) + memMb <= budget,
-//    except that an idle node (nothing running, nothing foreign) always
-//    admits one task; worktreeExclusive local tasks of the same worktree
+//    except that an idle node (nothing running, nothing foreign, no busy
+//    remote slot) always admits one task; worktreeExclusive local tasks of the same worktree
 //    never overlap.
 //  - Fairness: repeatedly pick the job with the fewest running
 //    (non-speculative) batches, then the least pending weight, then the
@@ -39,7 +39,7 @@
 //  - Memory reservation: a job whose next unit was first blocked by this
 //    machine's memory longer than [kSchedReserveAfter] ago
 //    ([schedBlockedSince])
-//    reserves its localMemMb: other jobs may then take local capacity only
+//    reserves its memMb: other jobs may then take local capacity only
 //    within budget - reserved.
 //  - Speculation: when a job has nothing pending and a task of it is
 //    expected ([schedExpectedEndUs]: a straggler far past its estimate
@@ -461,9 +461,6 @@ class _Run {
 /// A free slot a job may take.
 typedef _Slot = ({int slot, bool light});
 
-int _memFor(SchedJob job, SchedNode node) =>
-    node.local ? job.localMemMb : job.remoteMemMb;
-
 /// The slot [job] would take on [node] given [runs], or null when none is
 /// free, memory does not fit (keeping [reservedMb] for others), or a
 /// worktree-exclusive run of the same worktree is on this machine.
@@ -493,13 +490,16 @@ _Slot? _slotFor(
   }
   final int? budget = node.memBudgetMb;
   if (budget != null) {
+    // Slots someone else holds (local foreign, remote busy) carry memory
+    // nobody here booked: the node is not idle while one is taken.
     final bool idle =
         count == 0 &&
         node.foreignSlots == 0 &&
         node.foreignLanes.isEmpty &&
-        node.foreignBookedMb == 0;
+        node.foreignBookedMb == 0 &&
+        node.busySlots.isEmpty;
     final bool fits =
-        booked + node.foreignBookedMb + _memFor(job, node) <=
+        booked + node.foreignBookedMb + job.memMbOn(node) <=
         budget - reservedMb;
     if (!fits && !(idle && reservedMb == 0)) return null;
   }
@@ -594,7 +594,7 @@ class _JobState {
   /// 1 / speed of each node slot running a non-speculative batch of it.
   double speedSum = 0;
 
-  /// Holds back [SchedJob.localMemMb] of this machine for itself.
+  /// Holds back [SchedJob.memMb] of this machine for itself.
   bool reserving;
 
   int get pendingMs => _weightOf(pending);
@@ -667,7 +667,7 @@ class _Round {
     for (final _JobState r in states) {
       if (!r.reserving || identical(r, s)) continue;
       if (s.reserving && !_blockedBefore(r.job, s.job)) continue;
-      sum += r.job.localMemMb;
+      sum += r.job.memMb;
     }
     return sum;
   }
@@ -793,7 +793,7 @@ class _Round {
   }
 
   SchedPlacement start(_JobState s, _Choice c, String? duplicateOf) {
-    final int mem = _memFor(s.job, c.node);
+    final int mem = s.job.memMbOn(c.node);
     runs.add(
       _Run(
         job: s.job.id,
@@ -921,8 +921,8 @@ SchedJob _jobWith(
   remoteAllowed: j.remoteAllowed,
   nodes: j.nodes,
   avoid: j.avoid,
-  localMemMb: j.localMemMb,
-  remoteMemMb: j.remoteMemMb,
+  memMb: j.memMb,
+  capMb: j.capMb,
   light: j.light,
   worktreeExclusive: j.worktreeExclusive,
   flutterVersion: j.flutterVersion,

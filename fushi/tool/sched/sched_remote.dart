@@ -31,6 +31,7 @@ class SchedProbe {
     this.paused = false,
     this.freeDiskGb,
     this.minFreeDiskGb,
+    this.memTotalMb,
     this.setupWhy,
     this.why,
     this.executables,
@@ -44,6 +45,10 @@ class SchedProbe {
   final bool paused;
   final int? freeDiskGb;
   final int? minFreeDiskGb;
+
+  /// The node's RAM (`mem_total_mb`), from which its memory budget is
+  /// derived (SchedNode.memBudgetMb); null when it did not say.
+  final int? memTotalMb;
 
   /// Non-null: the worker's installed shim is too old for what the daemon
   /// needs (the owner must rerun worker_setup); the text says what.
@@ -94,6 +99,10 @@ enum SchedRemoteFailureKind {
   /// succeeds.
   unreachable,
 
+  /// The machine refuses what every prepare needs (distMachineFailureLine):
+  /// the node takes no work for kSchedMachineFailureFor.
+  machine,
+
   /// worker_prepare failed for this snapshot's dependencies (pub get could
   /// not fetch, Flutter mismatch, native build): jobs with the same
   /// prepareKey avoid this node for a while.
@@ -109,6 +118,8 @@ class SchedRemoteResult {
     required this.exitCode,
     required this.ran,
     this.infra,
+    this.peakMb,
+    this.overCap,
   });
 
   /// The worker's exit code (distRemoteExitCode applied).
@@ -119,6 +130,13 @@ class SchedRemoteResult {
   /// stalled, busy at run time, refused by the shim, toolchain missing);
   /// the daemon gives the units another node.
   final String? infra;
+
+  /// The most memory the batch's processes took, as its worker sampled it
+  /// (worker_proc.sh); null when it did not say (Windows, an older script).
+  final int? peakMb;
+
+  /// Non-null: the worker ended the batch for passing its ceiling.
+  final ({int capMb, int seenMb})? overCap;
 }
 
 abstract class SchedRemote {
@@ -186,6 +204,7 @@ abstract class SchedRemote {
     required Duration timeout,
     required void Function(String line) onLine,
     required void Function(String line) log,
+    int? memCapMb,
   });
 
   /// Kills whatever runs on [slot] now (run() then returns infra 'killed'),

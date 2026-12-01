@@ -35,8 +35,9 @@ final class RuleLedger {
   /// 规则名（也是违规诊断的 code）。
   final String name;
 
-  /// 作用域：仓库相对路径前缀（`fushi/lib/`）。文件路径以其中任何一条开头，规则
-  /// 就管它。写成数据而不是函数，门才能跨提交比较「作用域有没有被收窄」。
+  /// 作用域：每条要么是以 `/` 结尾的目录（`fushi/lib/`，管它下面的全部文件），要么
+  /// 是一个 `.dart` 文件的完整路径（只管它自己），与 [uncounted] 同一套匹配
+  /// （[placeCovers]）。写成数据而不是函数，门才能跨提交比较「作用域有没有被收窄」。
   final List<String> scope;
 
   /// 规则管的全部 kind；null 表示 kind 不可枚举（凡命中都算在管）。
@@ -53,7 +54,8 @@ final class RuleLedger {
   /// （只那一个文件）；怎么算「盖住」见 [placeCovers]。
   final Map<String, List<String>> uncounted;
 
-  bool appliesTo(String repoPath) => scope.any(repoPath.startsWith);
+  bool appliesTo(String repoPath) =>
+      scope.any((String place) => placeCovers(place, repoPath));
 
   bool manages(String kind) => kinds == null || kinds!.contains(kind);
 
