@@ -205,11 +205,7 @@ R.assertInterface = function(C) {
   var missing = R.missingInterface(window.fushiReader, R.modeName(C));
   if (!missing.length) return;
   var error = new Error('[FushiReader] mode "' + R.modeName(C) + '" is missing: ' + missing.join(', '));
-  try {
-    if (window.flutter_inappwebview && typeof window.flutter_inappwebview.callHandler === 'function') {
-      window.flutter_inappwebview.callHandler('onRestoreFailed', String(error), C.navigationGeneration);
-    }
-  } catch (_ignored) {}
+  window.fushiBridge.emit('onRestoreFailed', String(error), C.navigationGeneration);
   throw error;
 };
 
@@ -315,13 +311,11 @@ R.restoreProtocol = function(C) {
   notifyRestoreComplete: function() {
     this._restoreReceiptSent = true;
     this.perfMark('restoreDone');
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler(
-        'onRestoreComplete',
-        this.perfSnapshot(),
-        C.navigationGeneration
-      );
-    }
+    window.fushiBridge.emit(
+      'onRestoreComplete',
+      this.perfSnapshot(),
+      C.navigationGeneration
+    );
     this.warmPaginationMetrics();
     this._settleInitialRestore();
   },
@@ -334,13 +328,11 @@ R.restoreProtocol = function(C) {
     try { if (window.console && console.error) console.error('[FushiReader] initial restore failed', error); } catch (_ignored) {}
     if (this._restoreReceiptSent === true) return;
     this._restoreReceiptSent = true;
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler(
-        'onRestoreFailed',
-        String(error && error.message ? error.message : error),
-        C.navigationGeneration
-      );
-    }
+    window.fushiBridge.emit(
+      'onRestoreFailed',
+      String(error && error.message ? error.message : error),
+      C.navigationGeneration
+    );
     this._settleInitialRestore();
   },
   // BUG-4975 续：恢复入口把「落定 + 回执」排进 setTimeout 的回调里，回调里抛的异常
@@ -414,7 +406,7 @@ R.sharedMethods = function(C) {
     return this.turnSpan(axis, rect);
   },
   // BUG-493 根因修复：_reanchorPending 的唯一写入口（清旗单点化，_sharedJs 两 shell 共用）。
-  // true→false 转换 = 重锚 settle，那一刻（bridge 可用时）callHandler('onReanchorSettled')
+  // true→false 转换 = 重锚 settle，那一刻 emit('onReanchorSettled')
   // 通知 Dart 补刷一次进度（webview.part.dart 注册），事件驱动替代旧的 Dart 侧 120ms×8
   // 轮询重试——setChromeInsets/updatePageSize/begin·commit 系列任何一处清旗（含 commit
   // 成功之外的逃逸路径）都会通知，进度不再锁死等 10s 轮询。
@@ -424,9 +416,7 @@ R.sharedMethods = function(C) {
     // 重锚落定 = 排版已按新几何落定：所有高亮的窄条层（__fushiLanes，按文字片段量出的绝对坐标）
     // 按新排版重画。
     if (settled && window.__fushiLanes) window.__fushiLanes.repaint();
-    if (settled && window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      try { window.flutter_inappwebview.callHandler('onReanchorSettled'); } catch (e) {}
-    }
+    if (settled) window.fushiBridge.emit('onReanchorSettled');
   },
   // BUG-2465：重锚的落定一律排在下一帧（rAF），但页面隐藏时（macOS 窗口不可见 /
   // 隐藏、Chromium 最小化）浏览器冻结 requestAnimationFrame，`_reanchorPending` 就一直

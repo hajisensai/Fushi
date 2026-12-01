@@ -10,6 +10,7 @@ import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
+import '../../helpers/reader_js_event_source.dart';
 
 /// BUG-2961：后台挂有声书——切回来高亮 / 视口与音频不同步；挂久了音频断掉且点不起来。
 ///
@@ -410,10 +411,8 @@ void main() {
       final String lyrics = read(
         'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
       ).replaceAll('\r\n', '\n');
-      final int handler = lyrics.indexOf("handlerName: 'onLyricsVisible'");
-      expect(handler, greaterThan(-1));
       expect(
-        lyrics.substring(handler, lyrics.indexOf('\n        );', handler)),
+        readerJsEventCaseBody(lyrics, 'LyricsVisible'),
         contains('_resyncLyricsOverlayToAudio()'),
       );
       final int sync = lyrics.indexOf('void _syncLyricsOverlayCue(');

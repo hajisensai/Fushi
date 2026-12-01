@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 import '../helpers/reader_engine_sources.dart';
 
@@ -15,6 +16,7 @@ void main() {
       'continuous': readerEngineModeJs(ReaderViewMode.continuous),
       'vn': readerEngineModeJs(ReaderViewMode.vn),
       'engine': ReaderEngineBundle.assemble(ReaderViewMode.paginated),
+      'bridge': webViewEventBridgeScript(),
     });
     final Directory temp = Directory.systemTemp.createTempSync(
       'fushi-reader-production-js-',
@@ -60,6 +62,8 @@ function fragment() {
 }
 function instantiate(source) {
   const window = {scrollX: 0, CSS: {}, Highlight: function() {}};
+  // 生产发送口：宿主通道（flutter_inappwebview）在 emit 时现读，测试稍后再挂。
+  new Function('window', data.bridge)(window);
   const document = {
     documentElement: {},
     scrollingElement: null,

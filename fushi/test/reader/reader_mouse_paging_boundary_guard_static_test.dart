@@ -94,7 +94,7 @@ void main() {
       () {
         final String pointerMove = _listenerBody(setupScript, 'pointermove');
         expect(
-          containsCodeLine(pointerMove, "callHandler('onSwipe'"),
+          containsCodeLine(pointerMove, "fushiBridge.emit('onSwipe'"),
           isFalse,
           reason:
               '方向在 move 决定，onSwipe 仍只从 pointerup/_finishFushiReaderMouseDrag 发一次',
@@ -232,7 +232,7 @@ void main() {
         lexicon: SourceLexicon.js,
       );
       expect(
-        containsCodeLine(tick, "callHandler('onWheelPaginate'"),
+        containsCodeLine(tick, "fushiBridge.emit('onWheelPaginate'"),
         isTrue,
         reason: '分页滚轮翻页改走 onWheelPaginate（产语义意图 forward/backward）',
       );
@@ -283,7 +283,7 @@ void main() {
         reason: '旧的 deltaY<0=forward 裸符号（方向矛盾根因）必须移除',
       );
       expect(
-        containsCodeLine(wheel, "callHandler('onSwipe'"),
+        containsCodeLine(wheel, "fushiBridge.emit('onSwipe'"),
         isFalse,
         reason: 'wheel 块不得再回传 onSwipe（onSwipe 专属触摸/鼠标拖动）',
       );
@@ -317,20 +317,18 @@ void main() {
         // test/reader/reader_wheel_page_turn_direction_test.dart 锁定。Dart handler 在合并
         // 语料的 webview.part.dart 段，setupScript 切片不含它，故读整源 [source]。
         //
-        // 窗口由 `controller.addJavaScriptHandler(...)` 的**圆括号配对**给出。旧写法是
-        // `substring(handlerName 处, 下一个 addJavaScriptHandler 处)`：既依赖「下一个
-        // handler 恰好存在」，又把两个 handler 之间的注释块一并读进窗口——那正是
-        // `canTurnPage: ...` 这条断言差一点被注释顶包的地方。
-        final EnclosingCall handler = enclosingCallOf(
-          source,
-          "handlerName: 'onWheelPaginate'",
-        );
+        // onWheelPaginate 在正文 router 的事件 switch 里落地（G3），处理体是
+        // `_onBodyWheelPaginate`；窗口由方法体的**花括号配对**给出（methodBody），不读进
+        // 相邻注释——那正是 `canTurnPage: ...` 这条断言差一点被注释顶包的地方。
         expect(
-          handler.name,
-          endsWith('addJavaScriptHandler'),
-          reason: 'onWheelPaginate 必须仍以 addJavaScriptHandler 的具名实参注册',
+          containsCodeLine(source, '_onBodyWheelPaginate(event);'),
+          isTrue,
+          reason: 'case ReaderWheelPaginate() 必须交给 _onBodyWheelPaginate',
         );
-        final String body = handler.text;
+        final String body = methodBody(
+          source,
+          'void _onBodyWheelPaginate(ReaderWheelPaginate event)',
+        );
         expect(
           containsCodeLine(body, 'readerWheelTickIsForward('),
           isTrue,

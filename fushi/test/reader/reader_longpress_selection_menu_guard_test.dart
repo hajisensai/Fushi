@@ -70,7 +70,7 @@ void main() {
         );
         expect(
           menuBody,
-          contains("callHandler('onSelectionMenu'"),
+          contains("fushiBridge.emit('onSelectionMenu'"),
           reason: 'fireSelectionMenu 必须派发 onSelectionMenu 给 Dart 弹菜单',
         );
 
@@ -81,7 +81,7 @@ void main() {
         );
         expect(
           tapBody,
-          contains("callHandler('onTextSelected'"),
+          contains("fushiBridge.emit('onTextSelected'"),
           reason: 'tap 查词路径仍走 onTextSelected',
         );
       },
@@ -152,12 +152,12 @@ void main() {
       );
       expect(
         src,
-        contains("handlerName: 'onSelectionMenu'"),
+        contains('case ReaderSelectionMenu():'),
         reason: '缺 onSelectionMenu handler 注册',
       );
       expect(
         src,
-        contains('_handleSelectionMenu(ReaderSelectionData'),
+        contains('_handleSelectionMenu(event.selection)'),
         reason: 'onSelectionMenu 必须路由到 _handleSelectionMenu',
       );
     });

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_js_event_source.dart';
 
 /// BUG-1071 源码守卫：关闭词典（查词弹窗）的三症同源修复。原生平台 WebView 抢 OS
 /// 焦点 + 鼠标键无运行时消费者这两个根因在 headless 单测里难稳定复现（无真实平台
@@ -23,13 +24,8 @@ void main() {
     late String seekBody;
     late String seekBranch;
     setUpAll(() {
-      final int h = corpus.indexOf("handlerName: 'onPointerSeek'");
-      expect(h, greaterThanOrEqualTo(0), reason: 'onPointerSeek handler 必须存在');
-      // 取该 handler 的注册语句（到它自己的 `);` 收尾）。2026-10-04 起它是正文
-      // onWebViewCreated 里最后一个 handler，「到下一个 addJavaScriptHandler」会一路
-      // 吞进后面别的 part（歌词覆盖层的 WebView），故按注册语句收尾截取。
-      final int next = corpus.indexOf('\n        );\n', h);
-      seekBody = corpus.substring(h, next > h ? next : corpus.length);
+      // onPointerSeek 在正文 router 的 switch 里落地，处理体在 _onBodyPointerSeek。
+      seekBody = readerJsEventCaseBody(corpus, 'ReaderPointerSeek');
 
       // 「位置型动作」分支体（花括号配对取整块），用于结构性断言：controller 门控必须
       // 关在这个分支**里面**，不能挡住后面的通用派发。

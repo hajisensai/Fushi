@@ -3,8 +3,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 const source = engineFile('selection');
 const window = { CSS: {}, getSelection: () => null };
+installEventBridge(window);
 const document = { elementFromPoint: () => null, createRange: () => ({
   setStart() {}, setEnd() {}, getClientRects: () => [],
 }) };

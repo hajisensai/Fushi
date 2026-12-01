@@ -38,6 +38,7 @@ const path = require('path');
 const { compileScript } = require('./reader_harness_support.js');
 const { spawnSync } = require('child_process');
 const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 const mutation = process.argv[2] || null;
 assert.ok(!mutation || mutation.startsWith('--mutant='), 'unknown harness argument');
 
@@ -91,8 +92,8 @@ const mutations = {
     '/* clear while dragging */', '25_viewport_clear_and_bridge_order',
   ],
   skip_empty_notification: [
-    "window.flutter_inappwebview.callHandler('onSelectionCleared');",
-    "if (this.selection) window.flutter_inappwebview.callHandler('onSelectionCleared');", '25_viewport_clear_and_bridge_order',
+    "window.fushiBridge.emit('onSelectionCleared');",
+    "if (this.selection) window.fushiBridge.emit('onSelectionCleared');", '25_viewport_clear_and_bridge_order',
   ],
   hide_until_release: [
     '      this.showSelectionHandles();',
@@ -107,7 +108,7 @@ const mutations = {
     '    this.renderSelectionHighlight();\n  },', '29_handle_listener_live_coordinates_and_bridge',
   ],
   skip_drag_bridge: [
-    "      window.flutter_inappwebview.callHandler('onSelectionDragStarted');",
+    "      window.fushiBridge.emit('onSelectionDragStarted');",
     '      /* stale menu stays up */', '29_handle_listener_live_coordinates_and_bridge',
   ],
   late_end_without_session: [
@@ -626,6 +627,7 @@ function buildDocument(spec) {
       writingMode: spec.vertical ? 'vertical-rl' : 'horizontal-tb',
     }),
   };
+  installEventBridge(win);
 
   return {
     doc,

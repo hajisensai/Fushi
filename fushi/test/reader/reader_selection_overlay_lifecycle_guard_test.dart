@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_js_event_source.dart';
 
 // BUG-3049: route/bridge wiring guard. Actual DOM geometry and Android platform
 // composition still require the device matrix; a source guard is not a UI test.
@@ -62,11 +63,10 @@ void main() {
     'JS clear notification removes host controls without a JS clear loop',
     () {
       final String source = maskComments(webview);
-      final int start = source.indexOf("handlerName: 'onSelectionCleared'");
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = source.indexOf('controller.addJavaScriptHandler(', start);
-      expect(end, greaterThan(start));
-      final String handler = source.substring(start, end);
+      final String handler = readerJsEventCaseBody(
+        source,
+        'ReaderSelectionCleared',
+      );
       expect(handler, contains('_removeSelectionActionBar()'));
       expect(handler, isNot(contains('_clearReaderAppSelection')));
       expect(handler, isNot(contains('evaluateJavascript')));
@@ -155,11 +155,10 @@ void main() {
     'grip movement removes only the host bar, not the moving DOM target',
     () {
       final String source = maskComments(webview);
-      final int start = source.indexOf("handlerName: 'onSelectionDragStarted'");
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = source.indexOf('controller.addJavaScriptHandler(', start);
-      expect(end, greaterThan(start));
-      final String handler = source.substring(start, end);
+      final String handler = readerJsEventCaseBody(
+        source,
+        'ReaderSelectionDragStarted',
+      );
       expect(handler, contains('_removeSelectionActionBar()'));
       expect(handler, isNot(contains('_clearReaderAppSelection')));
       expect(handler, isNot(contains('evaluateJavascript')));

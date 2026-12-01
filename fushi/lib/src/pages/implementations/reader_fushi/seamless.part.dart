@@ -40,22 +40,6 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     );
   }
 
-  /// `onSeamlessChapterActivated` 的入口。args = [to, from, seq]。
-  void _handleSeamlessChapterActivated(List<dynamic> args) {
-    final int? to = args.isNotEmpty ? (args[0] as num?)?.toInt() : null;
-    final int? from = args.length > 1 ? (args[1] as num?)?.toInt() : null;
-    final int? seq = args.length > 2 ? (args[2] as num?)?.toInt() : null;
-    if (to == null || from == null || seq == null) {
-      ErrorLogService.instance.log(
-        'ReaderFushi.seamlessActivated',
-        StateError('invalid args: $args'),
-        StackTrace.current,
-      );
-      return;
-    }
-    unawaited(_onSeamlessChapterActivated(to: to, from: from, seq: seq));
-  }
-
   Future<void> _onSeamlessChapterActivated({
     required int to,
     required int from,

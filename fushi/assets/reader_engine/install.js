@@ -3,6 +3,11 @@ install: function(C) {
   var K = window.__fushiEngineK;
   var M = window.__fushiEngineModules;
   var H = window.__fushiEngineHost;
+  // 事件发送口由 Dart 在同一次注入的第一段装好（带本文档的 doc id，见
+  // webViewEventBridgeScript）。信封里的导航代次只认 C.navigationGeneration 这一个真值
+  // （无缝换章 ack 时改它），发送口每次现读。
+  if (!window.fushiBridge) throw new Error('[FushiReader] window.fushiBridge is not installed');
+  window.fushiBridge.bindGeneration(function() { return C.navigationGeneration; });
   // BUG-1017: guarantee the `#fushi-cloak` FOUC guard is always removed, even if
   // any synchronous statement in this setup IIFE throws before the tail reaches
   // its removal (below). Without this a single unhandled sync error anywhere in
@@ -110,9 +115,8 @@ install: function(C) {
     return !!r && r.curlFollowDragEnabled();
   }
   function _fushiCurlSend(phase, x, y, velocity) {
-    if (!window.flutter_inappwebview || !window.flutter_inappwebview.callHandler) return;
     var w = window.innerWidth || 1, h = window.innerHeight || 1;
-    window.flutter_inappwebview.callHandler('onPageCurlDrag', phase,
+    window.fushiBridge.emit('onPageCurlDrag', phase,
       x / w, y / h, (velocity || 0) / w, startX / w, startY / h);
   }
   function _fushiCurlMove(x, y) {
@@ -364,7 +368,7 @@ install: function(C) {
     if (_fushiSwipeTurnsPage() && direction) {
       if (_fushiReaderMouseDragSwipeSent) return true;
       _fushiReaderMouseDragSwipeSent = true;
-      window.flutter_inappwebview.callHandler('onSwipe', direction);
+      window.fushiBridge.emit('onSwipe', direction);
     }
     return true;
   }
@@ -413,9 +417,7 @@ install: function(C) {
         if (key && window.__fushiMarkImageRevealed) {
           window.__fushiMarkImageRevealed(key);
         }
-        if (key && window.flutter_inappwebview) {
-          window.flutter_inappwebview.callHandler('onImageRevealed', key);
-        }
+        window.fushiBridge.emit('onImageRevealed', key);
       }
       return true;
     }
@@ -438,7 +440,7 @@ install: function(C) {
     var imgUrl = _fushiBlockImageUrl(target);
     if (!imgUrl) return;
     e.preventDefault();
-    window.flutter_inappwebview.callHandler(
+    window.fushiBridge.emit(
       'onImageContextMenu',
       imgUrl,
       e.clientX || 0,
@@ -488,7 +490,7 @@ install: function(C) {
       var followDir = window.fushiReader
         ? window.fushiReader.followDragEnd(followDx, followVelocity) : null;
       if (e && e.preventDefault) e.preventDefault();
-      if (followDir) window.flutter_inappwebview.callHandler('onSwipe', followDir);
+      if (followDir) window.fushiBridge.emit('onSwipe', followDir);
       return;
     }
     // BUG-iPhone 滑动误查词：必须在 hasStart 清掉前记录松手点，并结合每次
@@ -507,9 +509,9 @@ install: function(C) {
     if (_fushiSwipeTurnsPage() && absDx > absDy && (absDx >= C.swipeDistThreshold || (absDx >= C.swipeFastDistThreshold && velocity >= C.swipeFastVelocity))) {
       if (e && e.preventDefault) e.preventDefault();
       if (dx < 0) {
-        window.flutter_inappwebview.callHandler('onSwipe', 'left');
+        window.fushiBridge.emit('onSwipe', 'left');
       } else {
-        window.flutter_inappwebview.callHandler('onSwipe', 'right');
+        window.fushiBridge.emit('onSwipe', 'right');
       }
     } else if (!gestureExceededTapSlop) {
       // BUG-手机翻短了会查词：查词框与翻页距离阈值**解耦**。旧判据把上界取成
@@ -529,7 +531,7 @@ install: function(C) {
       // 单击正文与点空白同一语义——VN「点击前进」不再只认字面外的点。
       var tapLookupOff = !shiftTap && !!tapGate && tapGate.lookup === false;
       if (imgUrl) {
-        window.flutter_inappwebview.callHandler('onImageTap', imgUrl);
+        window.fushiBridge.emit('onImageTap', imgUrl);
       } else if (window.fushiReader && window.fushiReader.blankTapAdvances() &&
           (tapLookupOff || _fushiVnTapIsBlank(x, y))) {
         // TODO-909: VN blank-tap. Only when the tap is NOT over matchable
@@ -542,7 +544,7 @@ install: function(C) {
         // 是 _showChrome，悬浮态下恒 true，区分不出「已收起」）。见
         // chrome.part.dart 的 _handleVnBlankTap。
         if (e && e.preventDefault) e.preventDefault();
-        window.flutter_inappwebview.callHandler('onVnBlankTap');
+        window.fushiBridge.emit('onVnBlankTap');
       } else {
         // TODO-806 [806-TAP] 框选点击坐标取证探针（默认 off，由 DebugLogService 门控：
         // C.debugLogging 为 false 时整段跳过，不打日志）。打印 onTap
@@ -568,7 +570,7 @@ install: function(C) {
           window.fushiSelection.selectText(x, y, tapGate.maxLen || 400, false);
         } else {
           // 视口尺寸给 Dart 侧的点击翻页区域模板归一化坐标（reader_tap_zones.dart）。
-          window.flutter_inappwebview.callHandler('onTap', x, y, shiftTap,
+          window.fushiBridge.emit('onTap', x, y, shiftTap,
             window.innerWidth, window.innerHeight);
         }
       }
@@ -589,9 +591,7 @@ install: function(C) {
     var lower = href.toLowerCase();
     if (lower.indexOf('javascript:') === 0) return;
     e.preventDefault();
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler('onInternalLink', a.href);
-    }
+    window.fushiBridge.emit('onInternalLink', a.href);
   }, true);
   document.addEventListener('touchstart', function(e) {
     var t = e.touches[0];
@@ -613,7 +613,7 @@ install: function(C) {
       // 「揭开优先」，揭开后再长按才弹出图片操作菜单。复用同一 _fushiRevealBlurredImage。
       var pressEl = document.elementFromPoint(imageLongPressStartX, imageLongPressStartY);
       if (_fushiRevealBlurredImage(pressEl)) return;
-      window.flutter_inappwebview.callHandler('onImageLongPress', imgUrl);
+      window.fushiBridge.emit('onImageLongPress', imgUrl);
     }, 550);
   }, {passive: true});
   document.addEventListener('touchmove', function(e) {
@@ -787,9 +787,9 @@ install: function(C) {
     }
     e.preventDefault();
     var _b = e.button;
-    window.flutter_inappwebview.callHandler('onPointerSeek', _b, e.clientX, e.clientY);
+    window.fushiBridge.emit('onPointerSeek', _b, e.clientX, e.clientY);
     window.__fushiMouseHold.start(_b, function() {
-      return window.flutter_inappwebview.callHandler('onReaderMouseHoldRepeat', _b);
+      return window.fushiBridge.emit('onReaderMouseHoldRepeat', _b);
     });
   }, {passive: false});
   document.addEventListener('selectstart', function(e) {
@@ -1005,7 +1005,7 @@ install: function(C) {
       // 反馈 R7k887yaJI 重开：文档内换章的所有者（章节无缝衔接）认领了这一侧就由它换章，
       // 不再让 Dart 从（可能已在文档内换过的）章号再跨一章。
       if (r.claimBoundaryTurn(wheelDir)) return;
-      window.flutter_inappwebview.callHandler(
+      window.fushiBridge.emit(
         'onBoundarySwipe', wheelDir, pointerKind);
       return;
     }
@@ -1022,74 +1022,8 @@ install: function(C) {
     // 触控板两指滑（BUG-3358），不管鼠标滚轮。
     _handlePagedWheelTick(e);
   }, {passive: false});
-  var _shiftHoverLastX = -1, _shiftHoverLastY = -1;
-  // 查词卡顿（P0-2）：悬停查词原先三跳——mousemove → onShiftHover 进 Dart → Dart
-  // evaluateJavascript(selectText) 回 JS → 选中后 onTextSelected 再进 Dart。宿主那一跳
-  // 没有任何门控（onShiftHover 回调只是原样转发 selectText(x, y, 400, true)），所以与
-  // 点按快路（BUG-712）一样在 JS 里直接选词，只留 onTextSelected 一跳。
-  //
-  // 背压：一帧最多选一次（rAF 合并）；onTextSelected 发出后、宿主处理完（callHandler 的
-  // Promise 兑现）之前不再发新查词，只记最后一个指针位置；回执到达后若还挂着位置就补发
-  // 那一个。同一个词内的移动由 selectText 自己的 fromHover 同词短路吃掉，不占回执。
-  //
-  // 释放有两条独立的路，按 onTextSelected 的序号（payload.selectedSeq）对账：
-  //   ① 回执：callHandler 的 Promise 兑现或拒绝；
-  //   ② 宿主显式释放：Dart 的 onTextSelected 回调处理完（成功、失败、异常都在 finally 里）
-  //      调 window.__fushiHoverLookupSettled(seq)。
-  // 只靠 ①，平台把那个 Promise 弄丢（通道重建、handler 摘除）时悬停查词就永久卡死；有了
-  // ②，任一条先到就释放。序号不匹配的释放（上一次的迟到回执）一律忽略，不会放掉新一次。
-  var _fushiHoverLookupX = 0, _fushiHoverLookupY = 0;
-  var _fushiHoverLookupPending = false;
-  var _fushiHoverLookupFrame = false;
-  // 正在等的 onTextSelected 序号；0 = 没有在飞的悬停查词。
-  var _fushiHoverLookupAwaitSeq = 0;
-  function _fushiHoverLookupSchedule() {
-    if (_fushiHoverLookupFrame || _fushiHoverLookupAwaitSeq !== 0 || !_fushiHoverLookupPending) return;
-    _fushiHoverLookupFrame = true;
-    requestAnimationFrame(_fushiHoverLookupFlush);
-  }
-  function _fushiHoverLookupRelease(seq) {
-    if (_fushiHoverLookupAwaitSeq === 0 || seq !== _fushiHoverLookupAwaitSeq) return;
-    _fushiHoverLookupAwaitSeq = 0;
-    _fushiHoverLookupSchedule();
-  }
-  window.__fushiHoverLookupSettled = function(seq) {
-    _fushiHoverLookupRelease(seq);
-  };
-  function _fushiHoverLookupFlush() {
-    _fushiHoverLookupFrame = false;
-    if (_fushiHoverLookupAwaitSeq !== 0 || !_fushiHoverLookupPending) return;
-    _fushiHoverLookupPending = false;
-    var sel = window.fushiSelection;
-    var gate = window.__fushiTapGate;
-    var before = sel.textSelectedSeq || 0;
-    sel.selectText(_fushiHoverLookupX, _fushiHoverLookupY, (gate && gate.maxLen) || 400, true);
-    var fired = sel.textSelectedSeq || 0;
-    if (fired === before) return;
-    var ack = sel.lastTextSelectedAck;
-    if (!ack || typeof ack.then !== 'function') return;
-    _fushiHoverLookupAwaitSeq = fired;
-    var settle = function() { _fushiHoverLookupRelease(fired); };
-    ack.then(settle, settle);
-  }
-  document.addEventListener('mousemove', function(e) {
-    // BUG-2508：宿主腿活着的平台上本腿让路（macOS 上这里本来也收不到事件）。
-    if (window.__fushiHostHoverLookup) return;
-    // TODO-756b：开了 window.__hoverAutoLookup 则纯悬停即查词（不要求 Shift）；
-    // 否则退回 756a 的 Shift 门控。未触发分支仍复位节流锚，使下次进入即触发。
-    if (!e[window.__fushiHoverKey || 'shiftKey'] && !window.__hoverAutoLookup) { _shiftHoverLastX = -1; _shiftHoverLastY = -1; return; }
-    var dx = e.clientX - _shiftHoverLastX, dy = e.clientY - _shiftHoverLastY;
-    if (dx * dx + dy * dy < 64) return;
-    _shiftHoverLastX = e.clientX; _shiftHoverLastY = e.clientY;
-    if (window.fushiSelection && typeof window.fushiSelection.selectText === 'function') {
-      _fushiHoverLookupX = e.clientX; _fushiHoverLookupY = e.clientY;
-      _fushiHoverLookupPending = true;
-      _fushiHoverLookupSchedule();
-      return;
-    }
-    // 选区脚本未就绪：退回宿主转发链，行为与旧实现一致。
-    window.flutter_inappwebview.callHandler('onShiftHover', e.clientX, e.clientY);
-  }, {passive: true});
+  // 悬停查词（mousemove → 选词，带背压）：正文与歌词文档共用 selection.js 里的同一份。
+  window.__fushiInstallHoverLookup();
   // TODO-1078：桌面 Windows 阅读器裸 Space 被 WebView2 吞成 Chromium 默认
   // scrollByPage（向下翻屏），而不是走 Flutter 的 Space 覆写（有声书激活→
   // 播放/暂停、否则→翻页）。桥接细节（为何需要、放行哪些情况）见
@@ -1169,20 +1103,18 @@ install: function(C) {
       var r = window.fushiReader;
       // TODO-151/164 / BUG-225 诊断：默认 off（C.debugLogging 由 DebugLogService
       // 下发），开了才打印。reanchorPending=true 会早返回不回传，
-      // hasBridge=false 说明 callHandler 不可用——便于真机定位「滚动了但进度没动」哪一链断。
+      // hasBridge=false 说明宿主通道不可用——便于真机定位「滚动了但进度没动」哪一链断。
       // console.log 经 onConsoleMessage → debugPrint → DebugLogService 环形缓冲。
       if (C.debugLogging) {
         console.log('[ReaderDiag] scroll report'
           + ' reanchorPending=' + (r ? r._reanchorPending === true : 'noReader')
-          + ' hasBridge=' + !!(window.flutter_inappwebview && window.flutter_inappwebview.callHandler));
+          + ' hasBridge=' + window.fushiBridge.available());
       }
       if (r && r._reanchorPending === true) return;
       // 翻页动画回调未落位 / 拖动跟手中（scroll 停在两页之间）：不回传，落定时
       // _applyPageTurn 会主动补一发 onReaderScroll。
       if (r && r.pageTurnBusy()) return;
-      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-        window.flutter_inappwebview.callHandler('onReaderScroll');
-      }
+      window.fushiBridge.emit('onReaderScroll');
     }
     function _onReaderScrollEvent() {
       // rAF 节流：滑动中每个动画帧最多回传一次（合并同帧内多次 scroll 事件），

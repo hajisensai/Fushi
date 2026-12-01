@@ -33,7 +33,7 @@ import 'test_helpers.dart';
 ///     **不查词**——判据是 JS 侧 `window.flutter_inappwebview.callHandler` 的探针
 ///     计数（`onTextSelected` / `onTapEmpty` 都为 0）加 `fushiSelection.selection`
 ///     仍为 null；Dart 侧 `_handleTextSelected` 是私有方法、查词弹窗也没有稳定 key，
-///     而 `callHandler('onTextSelected')` 正是 JS→Dart 唯一的查词入口，探针计数是
+///     而 `fushiBridge.emit('onTextSelected')` 正是 JS→Dart 唯一的查词入口，探针计数是
 ///     最贴近真实路径的可观察点；
 ///  3. 再点同一点走正常查词：`onTextSelected` 计数 +1、`selection.text` 非空；
 ///  4. 热切到 `hidden`（`setReaderFuriganaMode` → `onSettingsChangedLive`，与设置页

@@ -118,9 +118,7 @@ window.__fushiReaderParts.pageTurn = function(C) {
     this._resetFollowDragVisual();
     this._setPagePositionNow(pt.context, pt.target);
     // 动画开始即广播新位置：进度按新页算，打断也不丢进度。
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      try { window.flutter_inappwebview.callHandler('onReaderScroll'); } catch (e) {}
-    }
+    window.fushiBridge.emit('onReaderScroll');
     var queue = pt.queue;
     pt.queue = [];
     for (var i = 0; i < queue.length; i++) {

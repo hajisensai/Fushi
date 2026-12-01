@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { engineFile, engineFiles } = require('../helpers/reader_engine_js.cjs');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 const sources = {
   // 共用方法（core）+ 分页 + 连续，同序：按出现次序取方法（paginate #0 = 分页、#1 = 连续）。
   pagination: engineFiles('core', 'mode_paginated', 'mode_continuous'),
@@ -112,6 +113,7 @@ function fixture({continuous = true, css = true, writingMode = 'horizontal-tb', 
       assert.equal(end.style.display, 'none');
     }},
   };
+  installEventBridge(window);
   const frames = [], timers = [];
   const sandbox = vm.createContext({window, document: doc, CSS: {highlights}, Node: {TEXT_NODE: 3}, console, Date,
     requestAnimationFrame: callback => frames.push(callback), setTimeout: callback => timers.push(callback)});

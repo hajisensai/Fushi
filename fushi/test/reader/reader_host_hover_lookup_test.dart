@@ -185,7 +185,7 @@ void main() {
       dart: const <String>[
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
       ],
-      engine: const <String>['install', 'wheel_paged'],
+      engine: const <String>['install', 'wheel_paged', 'selection'],
     ).replaceAll('\r\n', '\n');
     final String lyrics = File(
       'lib/src/media/audiobook/lyrics_mode_html.dart',
@@ -265,13 +265,22 @@ void main() {
         isTrue,
         reason: '正文 mousemove 腿必须在入口按 __fushiHostHoverLookup 让路',
       );
+      // 歌词页是独立文档：它装的是同一份页内悬停腿（selection.js 的
+      // __fushiInstallHoverLookup，正文 install.js 也装它），让路判据随之同一份。
       expect(
-        RegExp(
-          r"document\.addEventListener\('mousemove', function\(e\) \{\s*"
-          r'(?://[^\n]*\n\s*)*if \(window\.__fushiHostHoverLookup\) return;',
-        ).hasMatch(lyrics),
+        js.contains('window.__fushiInstallHoverLookup = function() {'),
         isTrue,
-        reason: '歌词页是独立文档，它的 mousemove 腿同样要让路',
+      );
+      expect(js.contains('window.__fushiInstallHoverLookup();'), isTrue);
+      expect(
+        lyrics.contains('window.__fushiInstallHoverLookup();'),
+        isTrue,
+        reason: '歌词页的 mousemove 腿必须是正文同一份（同样按宿主腿让路）',
+      );
+      expect(
+        lyrics.contains("document.addEventListener('mousemove'"),
+        isFalse,
+        reason: '歌词页不得另写一份悬停腿',
       );
       // 歌词页不经 setup 脚本：开关随 __hoverAutoLookup 一起 live 下发。
       expect(

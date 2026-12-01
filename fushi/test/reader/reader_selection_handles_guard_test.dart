@@ -146,7 +146,7 @@ void main() {
         'notifySelectionDragStarted: function',
         'liveDragAnchor: function',
       );
-      expect(notify, contains("callHandler('onSelectionDragStarted')"));
+      expect(notify, contains("fushiBridge.emit('onSelectionDragStarted')"));
     });
 
     test(
@@ -334,19 +334,18 @@ void main() {
         final String clear = js.substring(
           js.indexOf('clearSelection: function'),
         );
-        final int notify = clear.indexOf("callHandler('onSelectionCleared')");
+        final int notify = clear.indexOf(
+          "fushiBridge.emit('onSelectionCleared')",
+        );
         expect(notify, greaterThan(clear.indexOf('this.selection = null;')));
         expect(notify, greaterThan(clear.indexOf('this.dragAnchor = null;')));
         expect(
           notify,
           greaterThan(clear.indexOf('this.hideSelectionHandles();')),
         );
-        expect(
-          clear,
-          contains(
-            "typeof window.flutter_inappwebview.callHandler === 'function'",
-          ),
-        );
+        // 宿主通道不在时由发送口自己兑现为 null（webViewEventBridgeScript），
+        // 页内不再各自探测 flutter_inappwebview。
+        expect(clear, isNot(contains('flutter_inappwebview')));
         expect(clear, isNot(contains('if (!this.selection) return')));
       },
     );

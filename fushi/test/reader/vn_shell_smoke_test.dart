@@ -7,7 +7,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_search_navigation.dart';
+import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
@@ -100,7 +100,7 @@ void main() {
 
   // TODO-1085 / BUG-513 症状①：VN 模式常驻遮罩。Dart 侧 loading 遮罩
   // (reader_fushi_page.dart `if (!_readerContentReady) Positioned.fill(ColoredBox)`)
-  // 只由 JS 的 notifyRestoreComplete -> callHandler('onRestoreComplete') 清除。
+  // 只由 JS 的 notifyRestoreComplete -> fushiBridge.emit('onRestoreComplete') 清除。
   // notifyRestoreComplete 是 initialize() readyPromise 链的最后一步，且所有 restore
   // 方法都 await 这同一个 readyPromise —— 链上任何一步 reject 都会静默吞掉 notify，
   // 遮罩只能等 8s 兜底才消。根因修复：readyPromise 补 .catch 兜底仍 fire notify。
@@ -154,51 +154,36 @@ void main() {
     );
     final String callback = _extractRestoreHandlerCallback(webview);
 
-    // The generation (args[1]) is parsed by the single shared validator that
-    // spreadReady also uses (BUG-3796); a null result must return before the
-    // restore gate is entered.
-    final int parse = callback.indexOf(
-      'final int? generation = readerReportedNavigationGeneration(args, 1);',
-    );
-    expect(
-      parse,
-      greaterThanOrEqualTo(0),
-      reason: 'Dart handler must validate args[1] with the shared parser',
-    );
-    final int rejectNull = callback.indexOf('if (generation == null) {');
-    final int accept = callback.indexOf('_acceptRestoreComplete(');
-    expect(rejectNull, greaterThan(parse));
-    expect(
-      _extractBraceBlockAt(callback, rejectNull).contains('return;'),
-      isTrue,
-      reason: 'an invalid generation must not reach the restore gate',
-    );
-    expect(accept, greaterThan(rejectNull));
+    // The generation comes from the envelope every event carries (G3, BUG-3796):
+    // [ReaderJsEnvelope.split] is the single validator, the router drops an
+    // event whose envelope is missing or malformed, so only a validated integer
+    // reaches the restore gate.
     expect(
       RegExp(
         r'_acceptRestoreComplete\(\s*'
-        r'reportedGeneration:\s*generation,\s*'
-        r'perfSnapshot:\s*args\.first,\s*\)',
+        r'reportedGeneration:\s*event\.generation,\s*'
+        r'perfSnapshot:\s*event\.perfSnapshot,\s*\)',
       ).hasMatch(callback),
       isTrue,
-      reason: 'only the validated generation may enter the restore gate',
+      reason: 'only the envelope generation may enter the restore gate',
     );
-    // The validator itself rejects missing / non-numeric / non-finite /
-    // fractional generations (what the old inline checks did).
-    expect(readerReportedNavigationGeneration(<dynamic>['perf'], 1), isNull);
+    Map<String, Object?> envelope(Object? gen) => <String, Object?>{
+      'doc': 1,
+      'gen': gen,
+    };
+    // The validator rejects missing / non-numeric / non-finite / fractional
+    // generations (what the old inline checks did).
+    expect(ReaderJsEnvelope.split(<dynamic>['perf']), isNull);
+    expect(ReaderJsEnvelope.split(<dynamic>['perf', envelope('7')]), isNull);
     expect(
-      readerReportedNavigationGeneration(<dynamic>['perf', '7'], 1),
+      ReaderJsEnvelope.split(<dynamic>['perf', envelope(double.infinity)]),
       isNull,
     );
+    expect(ReaderJsEnvelope.split(<dynamic>['perf', envelope(7.5)]), isNull);
     expect(
-      readerReportedNavigationGeneration(<dynamic>['perf', double.infinity], 1),
-      isNull,
+      ReaderJsEnvelope.split(<dynamic>['perf', envelope(7.0)])?.envelope.gen,
+      7,
     );
-    expect(
-      readerReportedNavigationGeneration(<dynamic>['perf', 7.5], 1),
-      isNull,
-    );
-    expect(readerReportedNavigationGeneration(<dynamic>['perf', 7.0], 1), 7);
 
     final String navigation = File(
       'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
@@ -512,20 +497,16 @@ void main() {
 }
 
 String _extractRestoreHandlerCallback(String source) {
-  const String handlerMarker = "handlerName: 'onRestoreComplete'";
+  const String handlerMarker = 'case ReaderRestoreComplete():';
   final int handlerStart = source.indexOf(handlerMarker);
   expect(
     handlerStart,
     greaterThanOrEqualTo(0),
-    reason: 'Dart must register the onRestoreComplete handler',
+    reason: 'Dart must handle the onRestoreComplete event',
   );
-  final int callbackStart = source.indexOf('callback:', handlerStart);
-  expect(
-    callbackStart,
-    greaterThan(handlerStart),
-    reason: 'onRestoreComplete must have a callback',
-  );
-  return _extractBraceBlockAt(source, callbackStart);
+  final int next = source.indexOf('\n      case ', handlerStart + 1);
+  expect(next, greaterThan(handlerStart));
+  return source.substring(handlerStart, next);
 }
 
 String _extractBraceBlock(String source, String marker) {
@@ -558,7 +539,7 @@ String _extractBraceBlockAt(String source, int start) {
 
 bool _hasGenerationAwareRestoreCall(String source) {
   return RegExp(
-    r"callHandler\(\s*'onRestoreComplete'\s*,\s*this\.perfSnapshot\(\)\s*,\s*"
+    r"fushiBridge\.emit\(\s*'onRestoreComplete'\s*,\s*this\.perfSnapshot\(\)\s*,\s*"
     r'C\.navigationGeneration\s*\)',
   ).hasMatch(source);
 }

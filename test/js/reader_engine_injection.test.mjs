@@ -23,6 +23,7 @@ test("engine install throwing still installs the bridges and reports the failure
   });
   assert.deepEqual(errors, []);
   assert.deepEqual(result, {
+    bridge: true,
     engine: true,
     boot: false,
     audiobookBridge: true,
@@ -62,7 +63,7 @@ test("all segments succeed: every segment reports true and nothing is reported f
     const { calls, result } = await installEngine(mode, {
       segments: { highlightBridge: DART_FIXTURE.highlightBridgeInstall },
     });
-    assert.deepEqual(result, { engine: true, boot: true, highlightBridge: true }, mode);
+    assert.deepEqual(result, { bridge: true, engine: true, boot: true, highlightBridge: true }, mode);
     assert.equal(calls.filter((c) => c[0] === "onInjectionSegmentFailed").length, 0, mode);
   }
 });

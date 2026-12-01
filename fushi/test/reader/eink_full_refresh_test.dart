@@ -283,14 +283,14 @@ void main() {
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
         engine: const <String>['install', 'wheel_paged'],
       );
-      expect(webview, contains("handlerName: 'onEinkScrollPage'"));
+      expect(webview, contains('case ReaderEinkScrollPage():'));
 
       final String js = read(
         'lib/src/reader/reader_pagination_scripts.dart',
         engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
       );
       expect(js, contains('this._noteEinkScroll(previous, position);'));
-      expect(js, contains("callHandler('onEinkScrollPage')"));
+      expect(js, contains("fushiBridge.emit('onEinkScrollPage')"));
     });
 
     test('漫画：只在真翻页处计，开章 / 切布局写 _pageNotifier 不计', () {

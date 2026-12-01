@@ -14,6 +14,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { installEventBridge } = require('../../helpers/webview_event_bridge_fake.js');
 
 // ── fake DOM ────────────────────────────────────────────────────────────────
 
@@ -151,6 +152,7 @@ function makeEnv(body, opts) {
     sandbox.__fushiMarkImageRevealed = (key) => calls.marked.push(key);
   }
   sandbox.window = sandbox;
+  installEventBridge(sandbox);
   const ctx = vm.createContext(sandbox);
   vm.runInContext(highlightFn, ctx);
   vm.runInContext(sentenceAudioFn, ctx);

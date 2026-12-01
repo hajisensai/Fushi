@@ -249,7 +249,7 @@ void main() {
         isTrue,
       );
       expect(
-        containsCodeLine(pointerMove, "callHandler('onSwipe'"),
+        containsCodeLine(pointerMove, "fushiBridge.emit('onSwipe'"),
         isFalse,
         reason: 'continuous pointer drag should scroll, not page-turn',
       );
@@ -309,7 +309,7 @@ void main() {
       containsCodeLine(finishFn, '_fushiReaderMouseDragSwipeSent = true'),
       isTrue,
     );
-    expect(containsCodeLine(finishFn, "callHandler('onSwipe'"), isTrue);
+    expect(containsCodeLine(finishFn, "fushiBridge.emit('onSwipe'"), isTrue);
     expect(
       containsCodeLine(finishFn, '_fushiReaderMouseDragPageDirection = null'),
       isTrue,
@@ -317,7 +317,7 @@ void main() {
 
     final String pointerMove = _jsListener(setupScript, 'pointermove');
     expect(
-      containsCodeLine(pointerMove, "callHandler('onSwipe'"),
+      containsCodeLine(pointerMove, "fushiBridge.emit('onSwipe'"),
       isFalse,
       reason:
           'paged mouse drag decides direction during move but sends once '
@@ -348,7 +348,7 @@ void main() {
         isTrue,
       );
       expect(
-        containsCodeLine(mouseDown, "callHandler('onPointerSeek'"),
+        containsCodeLine(mouseDown, "fushiBridge.emit('onPointerSeek'"),
         isTrue,
       );
     },

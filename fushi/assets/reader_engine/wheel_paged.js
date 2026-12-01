@@ -50,7 +50,7 @@
     if (delta === 0) return;
     e.preventDefault();
     var direction = delta > 0 ? 'forward' : 'backward';
-    window.flutter_inappwebview.callHandler('onWheelPaginate', direction,
+    window.fushiBridge.emit('onWheelPaginate', direction,
       horizontal ? 'horizontal' : 'vertical',
       _isTrackpadWheel(e) ? 'trackpad' : 'mouse');
   }

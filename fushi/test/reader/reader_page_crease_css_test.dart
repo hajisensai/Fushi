@@ -209,6 +209,7 @@ void main() {
 
   test('EPUB 图片跨页：铰链缝进两半之间，无缝时不发', () {
     String html(double gutter) => buildSpreadPageHtml(
+      documentId: 1,
       navigationGeneration: 1,
       leftUrl: 'l.jpg',
       rightUrl: 'r.jpg',

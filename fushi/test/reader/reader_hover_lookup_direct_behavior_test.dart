@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
 import '../helpers/node_runtime.dart';
 import '../helpers/reader_engine_sources.dart';
@@ -27,14 +26,14 @@ void main() {
     skip: runtime.skipReason,
     () {
       final String node = runtime.requireNode();
+      // 正文与歌词共用的那一份：selection.js 的 `__fushiInstallHoverLookup`。
       final String source = readReaderSources(
-        dart: const <String>[
-          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-        ],
-        engine: const <String>['install', 'wheel_paged'],
+        engine: const <String>['selection'],
       ).replaceAll('\r\n', '\n');
-      final int start = source.indexOf('  var _shiftHoverLastX = -1');
-      const String endMarker = '  }, {passive: true});\n';
+      final int start = source.indexOf(
+        'window.__fushiInstallHoverLookup = function() {',
+      );
+      const String endMarker = '  }, {passive: true});\n};\n';
       final int end = source.indexOf(endMarker, start);
       expect(start, greaterThan(0), reason: 'hover block moved; update test');
       expect(end, greaterThan(start), reason: 'hover block moved; update test');
@@ -65,39 +64,6 @@ void main() {
       }
     },
   );
-
-  test('宿主显式释放只认悬停查词与合法序号', () {
-    expect(
-      ReaderSelectionScripts.hoverLookupSettledInvocation(<String, dynamic>{
-        'fromHover': true,
-        'selectedSeq': 7,
-      }),
-      'window.__fushiHoverLookupSettled && window.__fushiHoverLookupSettled(7)',
-    );
-    // JSON 里的整数可能被解成 double。
-    expect(
-      ReaderSelectionScripts.hoverLookupSettledInvocation(<String, dynamic>{
-        'fromHover': true,
-        'selectedSeq': 7.0,
-      }),
-      endsWith('(7)'),
-    );
-    for (final Map<String, dynamic> payload in <Map<String, dynamic>>[
-      <String, dynamic>{'fromHover': false, 'selectedSeq': 7},
-      <String, dynamic>{'selectedSeq': 7},
-      <String, dynamic>{'fromHover': true},
-      <String, dynamic>{'fromHover': true, 'selectedSeq': 0},
-      <String, dynamic>{'fromHover': true, 'selectedSeq': 1.5},
-      <String, dynamic>{'fromHover': true, 'selectedSeq': '7'},
-      <String, dynamic>{'fromHover': true, 'selectedSeq': double.nan},
-    ]) {
-      expect(
-        ReaderSelectionScripts.hoverLookupSettledInvocation(payload),
-        isNull,
-        reason: '$payload',
-      );
-    }
-  });
 }
 
 const String _runner = r'''
@@ -116,7 +82,7 @@ function setup(opts) {
     __hoverAutoLookup: !!opts.auto,
     __fushiHoverKey: 'shiftKey',
     __fushiTapGate: { chrome: true, lookup: true, maxLen: 321 },
-    flutter_inappwebview: { callHandler: (name, ...args) => { calls.handler.push([name, ...args]); } },
+    fushiBridge: { emit: (name, ...args) => { calls.handler.push([name, ...args]); return Promise.resolve(null); } },
   };
   if (!opts.noSelection) {
     window.fushiSelection = {
@@ -134,6 +100,7 @@ function setup(opts) {
   const document = { addEventListener: (type, fn) => { listeners[type] = fn; } };
   const requestAnimationFrame = (fn) => { frames.push(fn); return frames.length; };
   new Function('window', 'document', 'requestAnimationFrame', block)(window, document, requestAnimationFrame);
+  window.__fushiInstallHoverLookup();
   return {
     window, calls,
     move(x, y, shift) { listeners.mousemove({ clientX: x, clientY: y, shiftKey: shift !== false }); },

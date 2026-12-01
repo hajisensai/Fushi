@@ -172,6 +172,8 @@ import 'package:fushi/src/reader/reader_chapter_path_index.dart';
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_injection_batch.dart';
+import 'package:fushi/src/reader/reader_js_event.dart';
+import 'package:fushi/src/reader/reader_js_router.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/page_curl/page_curl.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
@@ -230,6 +232,7 @@ import 'package:fushi/src/reader/ttu_toc_flatten.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/webview/parked_webview_slot.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
@@ -922,7 +925,7 @@ bool studyClockMayRun({
 /// 闪现即消失**的根因修复。
 ///
 /// spread 页是内联 HTML（两张整页 `<img>`）。旧实现的 `<script>` 在**解析那一刻**就
-/// 同步 `callHandler('spreadReady')`——**不等图片 decode**。cf0adf642（BUG-568 v3）把
+/// 同步 `emit('spreadReady')`——**不等图片 decode**。cf0adf642（BUG-568 v3）把
 /// 当时的跨章冷却窗重锚接在 spreadReady 上，本意是「新章内容一就绪就开一个完整
 /// 450ms 窗口挡住残余滚轮」。但 spreadReady 早于图片可见，整页大图 decode 常 >450ms
 /// → 冷却窗在图片 paint 之前就过期 → 图片刚出现（闪）时残余惯性滚轮不再被拦 →
@@ -962,8 +965,12 @@ String buildSpreadPageHtml({
   required int swipeDistThreshold,
   required int swipeFastDistThreshold,
   required int swipeFastVelocity,
-  // BUG-3798：本次导航的代际，随 spreadReady 回报，Dart 侧据此丢弃晚到的旧文档就绪消息。
+  // BUG-3798：本次导航的代际，随 spreadReady 回报（位置参数与信封的 gen），Dart 侧据此
+  // 丢弃晚到的旧文档就绪消息。
   required int navigationGeneration,
+  // 这份文档的 id（[ReaderJsRouter.beginDocument]），写进信封：被替换的 spread 文档晚到的
+  // 任何事件都由 router 丢弃。
+  required int documentId,
   String keyBridgeScript = '',
   // 折叠屏书本姿态：两页之间让出的铰链缝（逻辑像素，fushiHingeGutterPx）。0 = 无缝。
   double gutterPx = 0,
@@ -990,11 +997,12 @@ $gutterCss
 <div class="spread-half"><img src="$rightUrl" class="block-img"/></div>
 </div>
 <script>
+${webViewEventBridgeScript(envelope: (doc: documentId, gen: navigationGeneration))}
 (function(){
   var imgs = Array.prototype.slice.call(document.querySelectorAll('img'));
   imgs.forEach(function(img){
     img.addEventListener('click',function(){
-      window.flutter_inappwebview.callHandler('onImageTap',img.src);
+      window.fushiBridge.emit('onImageTap', img.src);
     });
   });
   // BUG-1280：spread 是第四种独立文档（继歌词 BUG-756、VN BUG-1195 之后），HTML 本身
@@ -1011,7 +1019,7 @@ $gutterCss
   // 给 Dart，由 Dart 判唤出还是收起（chrome 可见性的真值只在 Dart 侧）。
   document.addEventListener('click', function(e){
     if (e && e.target && e.target.tagName === 'IMG') return;
-    window.flutter_inappwebview.callHandler('onSpreadTapEmpty');
+    window.fushiBridge.emit('onSpreadTapEmpty');
   });
   // BUG-1426：翻页输入。正文引擎（滚轮 / 横扫 / 键桥都在里面）对 spread 文档是
   // 被守卫挡住的，本文档必须自带，否则进了双页页面滚轮和翻页键一起没反应。
@@ -1051,7 +1059,7 @@ ${ReaderEngineAssets.file('wheel_paged')}
         !(absDx >= $swipeFastDistThreshold && velocity >= $swipeFastVelocity)) return;
     if (e.preventDefault) e.preventDefault();
     _swipeDoneAt = Date.now();
-    window.flutter_inappwebview.callHandler('onSwipe', dx < 0 ? 'left' : 'right');
+    window.fushiBridge.emit('onSwipe', dx < 0 ? 'left' : 'right');
   }, {passive: false});
   // 横扫之后浏览器仍可能合成一次 click；不拦就会同时命中 onImageTap（弹图片查看器）
   // 或 onSpreadTapEmpty（翻底栏）。capture 阶段单点吞掉，两个消费者都碰不到它。
@@ -1067,7 +1075,7 @@ ${ReaderEngineAssets.file('wheel_paged')}
   function signalReady(){
     if (signaled) return;
     signaled = true;
-    window.flutter_inappwebview.callHandler('spreadReady', $navigationGeneration);
+    window.fushiBridge.emit('spreadReady', $navigationGeneration);
   }
   // TODO-1229：等两张整页图 decode 完（或 error）再发 spreadReady，让跨章冷却窗
   // 重锚对齐图片真实可见时刻，避免大图 decode 期间冷却窗过早过期被残余滚轮二次跨章。
@@ -2619,6 +2627,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     surface: 'reader_fushi_lyrics',
     flushBeforeRebuild: () async {
       ++_lyricsLoadGeneration;
+      _lyricsJsRouter.retireDocument();
       _lyricsReadyFinalizingGeneration = null;
       _lyricsDocumentLoadGeneration = null;
       _lyricsWebViewController = null;
@@ -2647,8 +2656,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // BUG-493 (TODO-1053 Bug B) 根因修复（事件驱动版）：恢复完成后首发 _refreshProgress()
   // 撞上 JS 侧 _reanchorPending=true → stableProgressInvocation 返 null → 顶部进度条隐藏。
   // 旧修复在 Dart 侧武装 120ms×8 轮询重试兜「清旗时机不可知」；现已把 JS 侧清旗收敛到
-  // 单一 setter（_sharedJs 的 _setReanchorPending），true→false 转换即 callHandler
-  // 'onReanchorSettled'（webview.part.dart 注册）→ Dart 补刷一次进度。事件覆盖所有清旗
+  // 单一 setter（_sharedJs 的 _setReanchorPending），true→false 转换即 emit
+  // 'onReanchorSettled'（ReaderJsRouter 落地）→ Dart 补刷一次进度。事件覆盖所有清旗
   // 路径（含 commit 之外的逃逸路径），轮询重试字段已整体删除。
   // 卡死修复：滚动触发的进度重算加时间节流（对齐 hoshi 安卓 CONTINUOUS_PROGRESS_THROTTLE_MS
   // = 50ms）。原本只有「在飞/pending」coalesce，一完成就背靠背补跑 calculateProgress（遍历整章
@@ -2877,6 +2886,17 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   final WebViewMenuDismissBridge _bodyMenuDismiss = WebViewMenuDismissBridge();
   final WebViewMenuDismissBridge _lyricsMenuDismiss =
       WebViewMenuDismissBridge();
+
+  /// 正文 / 歌词两个 WebView 的 JS 事件落地点（[ReaderJsRouter]：铸文档 id、剥信封、丢
+  /// 过期文档的事件、释放悬停背压）。两个 WebView 都只注册各自这一个 router。
+  late final ReaderJsRouter _bodyJsRouter = ReaderJsRouter(
+    ReaderJsSurface.body,
+    onEvent: (ReaderJsEvent event) => _onBodyJsEvent(event),
+  );
+  late final ReaderJsRouter _lyricsJsRouter = ReaderJsRouter(
+    ReaderJsSurface.lyrics,
+    onEvent: (ReaderJsEvent event) => _onLyricsJsEvent(event),
+  );
 
   /// 歌词 WebView 已经挂上过（第一次进入歌词模式之后恒真）：此后不在歌词模式时
   /// 它停在屏外，不卸载。
@@ -6405,26 +6425,17 @@ $liveConfigJs
   @override
   void onCaptionBlankTap(Offset globalPosition) {
     if (!_hasEverLoaded || _lyricsOverlayShown) return;
-    _handleReaderBlankTap(const <dynamic>[], sizeIndex: 2);
+    _handleReaderBlankTap();
   }
 
   // ── Reader chrome helpers kept in the shell ─────────────────────────
-  // `_colorToCssRgba` / `_toDouble` stay here because their other call sites
+  // `_colorToCssRgba` stays here because its other call sites
   // live in the still-in-shell WebView region; the rest of the reader chrome
   // domain lives in `reader_fushi/chrome.part.dart` (TODO-589 batch7).
 
   static String? _colorToCssRgba(Color? c) {
     if (c == null) return null;
     return readerColorToCssRgba(c);
-  }
-
-  static double? _toDouble(dynamic result) {
-    if (result is double) return result;
-    if (result is int) return result.toDouble();
-    if (result is String) {
-      return double.tryParse(result.trim().replaceAll('"', ''));
-    }
-    return null;
   }
 
   @override

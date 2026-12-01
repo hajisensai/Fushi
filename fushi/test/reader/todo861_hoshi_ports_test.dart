@@ -157,7 +157,7 @@ void main() {
         'if (_fushiRevealBlurredImage(pressEl)) return;',
       );
       final int longPressIdx = src.indexOf(
-        "window.flutter_inappwebview.callHandler('onImageLongPress', imgUrl);",
+        "window.fushiBridge.emit('onImageLongPress', imgUrl);",
       );
       expect(revealIdx, isNonNegative, reason: '长按分支必须先尝试揭开 blurred 图');
       expect(longPressIdx, isNonNegative);

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 import '../helpers/reader_engine_sources.dart';
 
@@ -44,6 +45,7 @@ void main() {
     final String payload = jsonEncode(<String, String>{
       'paged': readerEngineModeJs(ReaderViewMode.paginated),
       'support': File('test/reader/reader_harness_support.js').absolute.path,
+      'bridge': webViewEventBridgeScript(),
     });
     final Directory temp = Directory.systemTemp.createTempSync(
       'fushi-page-turn-js-',
@@ -151,6 +153,8 @@ function makeEnv(opts) {
     flutter_inappwebview: { callHandler(...args) { handlers.push(args); } },
     performance: { now: () => fakeNow }
   };
+  // 生产发送口（Dart webViewEventBridgeScript）：引擎只经 window.fushiBridge.emit 发事件。
+  new Function('window', data.bridge)(window);
   const C = Object.assign({
     perfTraceEnabled: false,
     pageTurnAnimation: 'fade',

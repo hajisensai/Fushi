@@ -63,7 +63,7 @@ void main() {
       // 连续模式 wheel 监听器到底必须回传 onBoundarySwipe（复用边界跨章通道）。
       //
       // BUG-2015：这条回传现在带第三个实参（pointerKind）且被 dart format 折了行，
-      // 原来的裸 `contains("callHandler('onBoundarySwipe', wheelDir)")` 只是被**排版**
+      // 原来的裸 `contains("fushiBridge.emit('onBoundarySwipe', wheelDir)")` 只是被**排版**
       // 打掉，语义并没有变。判据改成「掩掉 Dart/JS 注释后再折叠空白」的形状匹配：
       // 既跨得过换行与新增实参，又不会被注释里的同名文字骗绿（compactCode 走的是
       // maskComments，这里额外先剥三引号内的 JS 注释）。
@@ -71,7 +71,7 @@ void main() {
         pageSource,
       ).replaceAll(RegExp(r'\s+'), '');
       expect(
-        compactWheelJs.contains("callHandler('onBoundarySwipe',wheelDir"),
+        compactWheelJs.contains("fushiBridge.emit('onBoundarySwipe',wheelDir"),
         isTrue,
         reason: '连续模式滚轮到内容轴尽头必须跨章，否则插画/章末滚轮无反应',
       );

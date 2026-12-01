@@ -293,7 +293,7 @@ void main() {
         // must call the same onImageTap handler the pointer-gesture path uses;
         // el.click() would be a no-op.
         expect(js, contains("window.fushiReader && this.el.tagName === 'IMG'"));
-        expect(js, contains("callHandler('onImageTap', this.el.src)"));
+        expect(js, contains("fushiBridge.emit('onImageTap', this.el.src)"));
       },
     );
 

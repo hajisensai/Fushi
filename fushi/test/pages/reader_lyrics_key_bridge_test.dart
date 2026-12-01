@@ -17,6 +17,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 import 'reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_js_event_source.dart';
 
 /// 反馈 NmpRV-amTY / PHs18V7U3K：歌词模式里点了「↺ 跟随音频」后 Space / Esc 失灵；
 /// 点词出查词弹窗后 Esc 关不掉弹窗。
@@ -173,6 +174,7 @@ void main() {
 
   group('歌词文档 HTML 契约', () {
     String html({String keyBridgeScript = ''}) => LyricsModeHtml.generate(
+      documentId: 1,
       cues: <AudioCue>[cue(0), cue(1)],
       currentIndex: 0,
       backgroundColor: 'transparent',
@@ -195,7 +197,7 @@ void main() {
       final String block = doc.substring(at, doc.indexOf('});', at));
       expect(
         block,
-        contains("callHandler('onLyricsPointerSeek', e.button, idx)"),
+        contains("fushiBridge.emit('onLyricsPointerSeek', e.button, idx)"),
       );
       expect(block, contains(': -1;'));
       expect(
@@ -210,7 +212,7 @@ void main() {
       final int pill = doc.indexOf("document.getElementById('ly-follow')");
       expect(pill, greaterThanOrEqualTo(0));
       final String block = doc.substring(pill, doc.indexOf('})();', pill));
-      expect(block, contains("callHandler('onLyricsFollowResume')"));
+      expect(block, contains("fushiBridge.emit('onLyricsFollowResume')"));
       expect(block, contains('_lyResume()'));
     });
   });
@@ -218,16 +220,10 @@ void main() {
   group('阅读器接线守卫', () {
     final String src = readReaderPageSource();
 
-    String handler(String name) {
-      // 只认注册处（后面紧跟 callback），不认生成键桥脚本时的同名 handlerName 实参。
-      final RegExpMatch? m = RegExp(
-        "handlerName: '${RegExp.escape(name)}',\\s*callback:",
-      ).firstMatch(src);
-      expect(m, isNotNull, reason: name);
-      final int at = m!.start;
-      final int end = src.indexOf('addJavaScriptHandler(', at);
-      return src.substring(at, end < 0 ? src.length : end);
-    }
+    // 歌词文档的事件在歌词 router 的事件 switch 里落地（G3）：取该事件的 case 分支
+    // （连同它委托出去的 `_onXxx` 落地方法）。生成键桥脚本时的同名 handlerName 实参
+    // 不是落地处。
+    String handler(String eventClass) => readerJsEventCaseBody(src, eventClass);
 
     test('歌词文档装载时注入 onLyricsKey 键桥（按注册表当前绑定）', () {
       expect(
@@ -241,7 +237,7 @@ void main() {
     });
 
     test('onLyricsKey：Space 走正文同款解析，其余走动作集反解析，执行后收回焦点', () {
-      final String body = handler('onLyricsKey');
+      final String body = handler('LyricsKey');
       expect(body, contains('_resolveWebViewSpaceAction()'));
       expect(body, contains('actions: kLyricsBridgedActions'));
       expect(body, contains('_executeShortcutAction(action)'));
@@ -253,8 +249,8 @@ void main() {
 
     test('胶囊与中键点句都收回焦点', () {
       for (final String name in <String>[
-        'onLyricsFollowResume',
-        'onLyricsPointerSeek',
+        'LyricsFollowResume',
+        'LyricsPointerSeek',
       ]) {
         expect(
           handler(name),
@@ -265,7 +261,7 @@ void main() {
     });
 
     test('HBK-AUDIT-221：onLyricsPointerSeek 与正文 onPointerSeek 同一条三级阶梯', () {
-      final String body = handler('onLyricsPointerSeek');
+      final String body = handler('LyricsPointerSeek');
       final int reclaim = body.indexOf(
         '_focusOwnership.reclaim(FocusReclaimCause.gesture)',
       );

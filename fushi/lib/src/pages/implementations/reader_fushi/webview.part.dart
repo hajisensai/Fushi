@@ -38,26 +38,6 @@ class _ReaderResourceResponse {
 extension _ReaderWebView on _ReaderFushiPageState {
   // ── URL & Resource Serving (mirrors Hoshi Android's fushi.local scheme) ──
 
-  /// 悬停查词背压的宿主侧显式释放（[ReaderSelectionScripts.hoverLookupSettledInvocation]）。
-  /// fire-and-forget：半销毁 WebView 上 eval 抛 MissingPluginException 时就地记日志——
-  /// 那时 JS 上下文也已随之作废，没有要释放的东西。
-  void _settleHoverLookupJs(
-    InAppWebViewController controller,
-    String invocation,
-  ) {
-    try {
-      controller.evaluateJavascript(source: invocation).catchError((
-        Object e,
-        StackTrace s,
-      ) {
-        ErrorLogService.instance.log('ReaderFushi.hoverLookupSettle', e, s);
-        return null;
-      });
-    } catch (e, stack) {
-      ErrorLogService.instance.log('ReaderFushi.hoverLookupSettle', e, stack);
-    }
-  }
-
   String _chapterUrl(int index) {
     if (_book == null || index < 0 || index >= _book!.chapters.length) {
       return 'about:blank';
@@ -76,6 +56,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
       });
     }
     _isNavigatingToChapter = true;
+    // 新文档从这一刻起才是事件的合法来源：被它替换的文档晚到的事件由 router 丢弃。
+    _bodyJsRouter.beginDocument();
     try {
       await _controller!.loadUrl(urlRequest: URLRequest(url: WebUri(url)));
     } catch (e) {
@@ -1270,762 +1252,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
           _loadChapterDirectly(_currentChapter);
         }
 
-        controller.addJavaScriptHandler(
-          handlerName: 'onTextSelected',
-          callback: (args) async {
-            if (args.isEmpty) return;
-            String? hoverSettle;
-            try {
-              final Map<String, dynamic> payload =
-                  jsonDecode(args[0] as String) as Map<String, dynamic>;
-              hoverSettle = ReaderSelectionScripts.hoverLookupSettledInvocation(
-                payload,
-              );
-              await _handleTextSelected(
-                ReaderSelectionData.fromJson(payload),
-                controllerLookup: payload['controllerLookup'],
-              );
-            } catch (e, stack) {
-              ErrorLogService.instance.log(
-                'ReaderFushi.onTextSelected',
-                e,
-                stack,
-              );
-              debugPrint('[ReaderFushi] onTextSelected error: $e');
-            } finally {
-              // 悬停查词背压的显式释放：不只靠本回调返回时 callHandler 的 Promise。
-              if (hoverSettle != null) {
-                _settleHoverLookupJs(controller, hoverSettle);
-              }
-            }
-          },
-        );
-
-        // TODO-1317: a mobile long-press *drag*-select fires this instead of
-        // onTextSelected. Dart shows a selection menu (Copy / Lookup) so a
-        // plain-text range selection (copy) and lookup/mining coexist -- the
-        // drag no longer forces an immediate lookup (BUG-609 regression).
-        // While a grip is moving, the old action bar must not cover its path.
-        controller.addJavaScriptHandler(
-          handlerName: 'onSelectionDragStarted',
-          callback: (_) {
-            if (mounted) _removeSelectionActionBar();
-            return null;
-          },
-        );
-
-        // Mirror JS selection teardown without calling JS again (no clear loop).
-        controller.addJavaScriptHandler(
-          handlerName: 'onSelectionCleared',
-          callback: (_) {
-            if (mounted) _removeSelectionActionBar();
-            return null;
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onSelectionMenu',
-          callback: (args) async {
-            if (args.isEmpty) return;
-            try {
-              final Map<String, dynamic> payload =
-                  jsonDecode(args[0] as String) as Map<String, dynamic>;
-              await _handleSelectionMenu(ReaderSelectionData.fromJson(payload));
-            } catch (e, stack) {
-              ErrorLogService.instance.log(
-                'ReaderFushi.onSelectionMenu',
-                e,
-                stack,
-              );
-              debugPrint('[ReaderFushi] onSelectionMenu error: $e');
-            }
-          },
-        );
-
-        // 装章 / 无缝换章那一次注入里某段脚本抛错（[ReaderInjectionBatch]）：
-        // args[0] = 段名，args[1] = 错误文本。其余段照常执行，这里只负责不吞。
-        controller.addJavaScriptHandler(
-          handlerName: kReaderInjectionSegmentFailedHandler,
-          callback: (List<dynamic> args) {
-            final ReaderInjectionSegment? segment =
-                ReaderInjectionSegment.fromWireName(
-                  args.isEmpty ? null : args.first,
-                );
-            final String error = args.length > 1 ? '${args[1]}' : '';
-            ErrorLogService.instance.log(
-              'ReaderFushi.injection.${segment?.wireName ?? 'unknown'}',
-              error,
-            );
-            debugPrint(
-              '[ReaderFushi] injection segment ${segment?.wireName} failed: '
-              '$error',
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onRestoreComplete',
-          // args[0] = JS 侧 perfSnapshot()；args[1] = 文档安装引擎时捕获的
-          // navigationGeneration。代次缺失/失配一律不能完成当前 restore，更不能
-          // 消费当前代 pending。
-          callback: (List<dynamic> args) {
-            final int? generation = readerReportedNavigationGeneration(args, 1);
-            if (generation == null) {
-              debugPrint(
-                '[ReaderFushi] onRestoreComplete missing/invalid generation',
-              );
-              return;
-            }
-            _acceptRestoreComplete(
-              reportedGeneration: generation,
-              perfSnapshot: args.first,
-            );
-          },
-        );
-
-        // gap-readerjs1-2：引擎初始化 / 初次恢复链抛异常时的失败回执。
-        // args[0] = 错误描述；args[1] = 文档的 navigationGeneration（同上，缺失/失配丢弃）。
-        controller.addJavaScriptHandler(
-          handlerName: 'onRestoreFailed',
-          callback: (List<dynamic> args) {
-            final int? generation = readerReportedNavigationGeneration(args, 1);
-            if (generation == null) {
-              debugPrint(
-                '[ReaderFushi] onRestoreFailed missing/invalid generation',
-              );
-              return;
-            }
-            _acceptRestoreFailed(
-              reportedGeneration: generation,
-              reason: args.isEmpty ? '' : '${args.first}',
-            );
-          },
-        );
-
-        // BUG-493 根因修复：JS 侧 `_reanchorPending` 清旗已单点化（_sharedJs 的
-        // `_setReanchorPending`），true→false（重锚 settle）那一刻回调此处。settle 即补
-        // 刷一次进度，事件驱动替代旧的 Dart 侧 120ms×8 轮询重试——commit 成功 / gate 不
-        // 放行 / begin 采不到锚 / 已有别处重锚在飞等**所有**清旗路径都会通知，进度不再
-        // 依赖轮询猜测清旗时机。图片/封面章的 null 稳态仍由 _refreshProgress 内的
-        // _applyImagePageProgressFallback 兜底，不受影响。
-        // 反馈 R7k887yaJI ③：连续模式章节无缝衔接——JS 已把邻章晋升为活动章（DOM 与
-        // 引擎索引都已换好），这里把阅读器状态换到新章并 ack。args = [to, from, seq]。
-        controller.addJavaScriptHandler(
-          handlerName: 'onSeamlessChapterActivated',
-          callback: (List<dynamic> args) =>
-              _handleSeamlessChapterActivated(args),
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onReanchorSettled',
-          callback: (_) {
-            if (!mounted) return;
-            unawaited(_refreshProgress());
-          },
-        );
-
-        // BUG-213: 章内原生滚动（连续模式 window 滚动 / 分页模式触摸·trackpad·键盘
-        // 箭头落 body 的原生滚动）经 setup 脚本的 scroll reporter 回传，刷新章内进度
-        // 条。门控由 readerScrollProgressRefreshAllowed 纯函数统一判定，恢复期/歌词/
-        // 未就绪一律不触发（JS 侧已抑制 _reanchorPending 重锚瞬态）。
-        controller.addJavaScriptHandler(
-          handlerName: 'onReaderScroll',
-          callback: (_) => _handleReaderScroll(),
-        );
-
-        // 墨水屏「每 N 页全刷」：连续模式每滚过一屏回传一次（JS `_noteEinkScroll`）。
-        // 恢复 / 换章在飞时的程序化滚动不是用户翻页，丢弃——翻页跨章由
-        // _onRestoreComplete 自己计。
-        controller.addJavaScriptHandler(
-          handlerName: 'onEinkScrollPage',
-          callback: (_) {
-            if (!_readerContentReady || _restoreInFlight || _lyricsMode) return;
-            _noteEinkPageTurn();
-          },
-        );
-
-        // BUG-117: primary internal-link path. The JS click interceptor (in the
-        // reader setup script) preventDefaults <a> clicks and forwards the
-        // browser-resolved absolute href here, so link navigation works on every
-        // platform — including the Windows fork, whose shouldOverrideUrlLoading
-        // never fires for clicks.
-        controller.addJavaScriptHandler(
-          handlerName: 'onInternalLink',
-          callback: (args) async {
-            if (args.isEmpty) return;
-            await _handleInternalLinkUrl(args[0] as String);
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onTap',
-          callback: (args) {
-            if (args.length < 2) return;
-            // BUG-2276：抽屉压着正文时，这次点击是「点遮罩关抽屉」，不是正文点击。
-            if (_closeSideSheetForWebViewPointer()) return;
-            final bool shiftKey = args.length >= 3 && args[2] == true;
-            // 挤压态栏收起：这一击只管唤栏（不查词）。点击翻页区域模板（indZkg2A0I）
-            // 先认领两侧，中间照旧唤栏。
-            if (!shiftKey && !_tapGateChrome) {
-              if (_turnPageByTapZone(args, 0)) return;
-              _toggleChrome();
-              // Tap handed OS focus to the WebView; reclaim it so ESC still
-              // exits after a tap-to-toggle-chrome (BUG-136). _toggleChrome()
-              // here does not move focus to the bar, so the reader keeps it.
-              _focusOwnership.reclaim(FocusReclaimCause.gesture);
-              return;
-            }
-            // GitHub #3088（反馈 6UvuZxRQkW）：「单击查词」关闭时，单击正文与点空白
-            // **同一语义**（关弹窗 / 清拖选 / 翻页区域模板 / 悬浮栏唤出收起），查词只剩
-            // 长按选词与 Shift。旧实现在这里只 reclaim 焦点就吞掉了这一击——悬浮底栏
-            // 下点正文既不唤栏也不翻页，用户只能去找空白处点。
-            if (!shiftKey && !ReaderFushiSource.instance.highlightOnTap) {
-              _handleReaderBlankTap(args, sizeIndex: 3);
-              return;
-            }
-            final double x = _ReaderFushiPageState._toDouble(args[0]) ?? 0;
-            final double y = _ReaderFushiPageState._toDouble(args[1]) ?? 0;
-            // Selection → onTextSelected → popup, which takes focus itself; do
-            // not reclaim here or we would fight the popup for focus.
-            _selectTextAt(x, y);
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onShiftHover',
-          callback: (args) {
-            if (args.length < 2) return;
-            // 连续查词（和鼠标一样）：**不再**门控 isDictionaryShown（旧 TODO-851
-            // 放开）。弹窗未出时这里出首弹；某些平台弹窗出现后 WebView DOM 仍收
-            // mousemove（barrier 不拦原生视图指针），此时也照常换词——与
-            // onDismissBarrierHover 入口一致，防平台事件路由差异漏网。换词经
-            // prunePopupStack(0) 复用热槽无缝替换，同词由 JS selectText 的 fromHover
-            // 同词短路去重，二者协同不叠层不闪。
-            final double x = _ReaderFushiPageState._toDouble(args[0]) ?? 0;
-            final double y = _ReaderFushiPageState._toDouble(args[1]) ?? 0;
-            // TODO-851：悬停路径传 fromHover:true，命中空白不触发 onTapEmpty。
-            _selectTextAt(x, y, fromHover: true);
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onTapEmpty',
-          callback: (List<dynamic> args) {
-            // BUG-2276：抽屉压着正文时，这次点击是「点遮罩关抽屉」，不是正文点击。
-            if (_closeSideSheetForWebViewPointer()) return;
-            _handleReaderBlankTap(args, sizeIndex: 2);
-          },
-        );
-
-        // BUG-1195: VN（视觉小说）模式空白点击的专用桥。JS 只判「这一点落在字面外」，
-        // 翻页还是唤出控制栏由 Dart 判（chrome 可见性的真值在 Dart 侧）。
-        controller.addJavaScriptHandler(
-          handlerName: 'onVnBlankTap',
-          callback: (_) {
-            // BUG-2276：抽屉压着正文时，这次点击是「点遮罩关抽屉」，不是正文点击。
-            if (_closeSideSheetForWebViewPointer()) return;
-            _handleVnBlankTap();
-          },
-        );
-
-        // BUG-1280：双页 spread 空白点击的专用桥，与上面的歌词桥同族。spread 是
-        // [buildSpreadPageHtml] 生成的独立文档，HTML 本身不含正文 fushiReader 的
-        // onTap/onTapEmpty，自带手势只有「点图片 → onImageTap」（弹图片查看器）。
-        // 底栏一收起，spread 页就再没有唤出通道 → 看不到返回按钮 → 退不出书。
-        // （修复前 Android 因 baseUrl 被保留而被误注入过正文引擎，见
-        // _onChapterLoadComplete 的 spread 守卫；那条误注入已堵掉，本桥现在是两个
-        // 平台上唯一且语义一致的唤出通道。）
-        // 与歌词同理，这里对隐藏的底栏**无条件唤出/收起**——不看
-        // tapEmptyToHideChrome（那开关管的是正文点空白是否收起底栏；spread 没有别的
-        // 唤出途径，绝不能被它关死）。收尾 reclaim 阅读焦点：本次 pointer 手势把 OS
-        // 焦点交给了 WebView，不夺回 Flutter _focusNode 就收不到 ESC（BUG-136）。
-        controller.addJavaScriptHandler(
-          handlerName: 'onSpreadTapEmpty',
-          callback: (_) {
-            // BUG-2276：抽屉压着双页 spread 时，这次点击是「点遮罩关抽屉」。
-            if (_closeSideSheetForWebViewPointer()) return;
-            if (isDictionaryShown) {
-              clearDictionaryResult();
-              return;
-            }
-            if (_anyChromeFloating) {
-              _handleFloatingChromeReveal();
-            } else {
-              _toggleChrome();
-            }
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-          },
-        );
-
-        // BUG-1426：spread 独立文档的键桥落地点。JS 侧的表由
-        // [spreadKeyBridgeTokens] 按注册表当前绑定导出（裸 Space 除外，那条归上面
-        // 的 onSpaceKey 桥），所以这里只做「token → 动作」的反解析，解析走的是与
-        // Flutter 焦点路径**同一个** resolveKeyboard——改键对两条路一起生效。
-        // 收尾 reclaim：这一次按键说明 OS 焦点在 WebView2 手里，不夺回来后续按键
-        // 还是只到 DOM（与 onSpaceKey / onSwipe 的 BUG-136 修复同款）。
-        //
-        // BUG-1442：反解析的 scope **不在这里硬编码**，而是由
-        // [resolveSpreadKeyBridgeAction] 从 [kSpreadBridgedActions] 自身导出并逐个
-        // 试（页面专属 scope 在前、兜底 scope 在后）。硬编码单 scope 时，往动作集
-        // 里加任何非 reader scope 的动作都会静默失效：token 进了 JS 表、按下也回传
-        // 到这里，但解析不到动作就早退，桥形同虚设。
-        controller.addJavaScriptHandler(
-          handlerName: 'onSpreadKey',
-          callback: (List<dynamic> args) {
-            if (args.isEmpty || _lyricsMode) return;
-            final InputBinding? binding = InputBinding.deserialize(
-              args[0] as String,
-            );
-            if (binding == null) return;
-            final ShortcutAction? bound = resolveSpreadKeyBridgeAction(
-              appModel.shortcutRegistry,
-              binding,
-            );
-            // 裸 ← / → 与键盘焦点路径同一套语义：跟随阅读方向 / 反转开关、有声在场
-            // 改作切句（反馈 uz_2m0E_Eu）。此前这里直接执行注册表绑定，竖排书的双页
-            // 插图页上 WebView 持焦时左右键方向是反的。
-            final ShortcutAction? action =
-                _resolveReaderArrowKey(
-                  binding.key,
-                  modifiers: binding.modifiers,
-                  boundAction: bound,
-                ) ??
-                bound;
-            if (action == null) return;
-            _executeShortcutAction(action, keyboardTriggerKey: binding.key);
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-          },
-        );
-
-        // 卷页跟手（JS 手势转发手指位置，page_curl.part.dart）。
-        controller.addJavaScriptHandler(
-          handlerName: 'onPageCurlDrag',
-          callback: (List<dynamic> args) {
-            if (_lyricsMode) return;
-            _onPageCurlDrag(args);
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onSwipe',
-          callback: (List<dynamic> args) {
-            if (args.isEmpty || _lyricsMode) return;
-            // The swipe/wheel gesture handed OS focus to the WebView; reclaim it
-            // so ESC still exits the book after a page turn (BUG-136).
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-            final String dir = args[0] as String;
-            final bool invert = ReaderFushiSource.instance.invertSwipeDirection;
-            // BUG-横排滑动翻页方向不随书写方向翻转：滑动/鼠标拖动翻页此前只看
-            // invertSwipeDirection 开关，不看书写方向，横排与竖排共用同一套映射。
-            // 键盘方向键早已用 `leftIsForward = rtl ^ reverse` 按书写方向翻转
-            // （resolveReaderArrowPageTurn），滑动却漏了。改用同构的纯谓词
-            // swipeLeftIsForward(invert ^ rtl)：竖排(rtl=true)默认手感不变，横排
-            // (rtl=false)整体反转——向左滑=前进（LTR 下一页在右，推内容向左露出）。
-            final bool leftIsForward = swipeLeftIsForward(
-              invert: invert,
-              rtl: _isRtlReading,
-            );
-            if (dir == 'left') {
-              _paginate(
-                leftIsForward
-                    ? ReaderNavigationDirection.forward
-                    : ReaderNavigationDirection.backward,
-              );
-            } else if (dir == 'right') {
-              _paginate(
-                leftIsForward
-                    ? ReaderNavigationDirection.backward
-                    : ReaderNavigationDirection.forward,
-              );
-            }
-          },
-        );
-
-        // TODO-737: 分页滚轮翻页专用 handler。JS 回传主轴 delta 的符号
-        // (forward = delta>0) 与轴、设备类型；方向由纯谓词 readerWheelTickIsForward
-        // 一处决定：鼠标滚轮**不读** invertSwipeDirection（TODO-737 定死）；触控板
-        // 两指滑（= 滑动翻页手势）横纵两轴都按该开关折算，横向另看书写方向
-        // （BUG-3358；纵向补漏后翻页与 VN 模式的两指上下滑也认开关）。
-        // 横向触控板惯性先经跨 document 持久的
-        // ReaderWheelGestureGate 聚合为一次手势；纵向鼠标滚轮只走既有固定窗口节流。
-        controller.addJavaScriptHandler(
-          handlerName: 'onWheelPaginate',
-          callback: (List<dynamic> args) {
-            if (args.length < 2 || _lyricsMode) return;
-            final String dir = args[0] as String;
-            final String axis = args[1] as String;
-            // BUG-1745：老 shell（或未来别的注入点）可能只传两个参数；缺省按
-            // 「横向即触摸板」推断，与本次改动前的行为完全一致。
-            final String pointerKind = args.length > 2
-                ? args[2] as String
-                : (axis == 'horizontal' ? 'trackpad' : 'mouse');
-            final int throttleMs =
-                ReaderFushiSource.instance.wheelPageTurnInterval;
-            // BUG-1380：闸门的 token 消费必须晚于「这一 tick 能不能翻页」的确认。
-            // 换章加载/restore 在飞时 _paginate 会直接丢弃这一 tick，若此刻仍认领
-            // token，整段惯性的后续 tick 全在闸门早退 → 用户这一次滑动零反馈。
-            // canTurnPage=false 时闸门只查询不认领，且仍放行到 _paginate——那里的
-            // in-flight 分支要靠这些 tick 续跨章冷却窗（TODO-1229 v2）。
-            // BUG-1745：闸门的判据从「轴」改成「输入设备」。
-            //
-            // 旧判据 `axis == 'horizontal'` 隐含假设「纵向 = 鼠标滚轮」，可
-            // macOS 触摸板上下双指滑同样是纵向：一次滑动的惯性流持续 1~1.5 秒，
-            // 全部漏过闸门、只受 _paginate 的固定 450ms 窗管，于是一次上下滑
-            // 稳定翻 3 页；用户若把「滚轮翻页间隔」调到下限 150ms 就是 10 页。
-            // 真正要区分的从来不是轴，而是「离散 tick（鼠标，一格一页）」与
-            // 「连续惯性流（触摸板，一次滑动一页）」。
-            if (pointerKind == 'trackpad' &&
-                !_pagedWheelGestureGate.shouldStartNewGesture(
-                  now: DateTime.now(),
-                  settleInterval: Duration(milliseconds: throttleMs),
-                  canTurnPage: !_paginationInFlight,
-                )) {
-              return;
-            }
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-            if (dir != 'forward' && dir != 'backward') return;
-            _paginate(
-              readerWheelTickIsForward(
-                    deltaPositive: dir == 'forward',
-                    horizontal: axis == 'horizontal',
-                    trackpad: pointerKind == 'trackpad',
-                    rtl: _isRtlReading,
-                    invertSwipe:
-                        ReaderFushiSource.instance.invertSwipeDirection,
-                  )
-                  ? ReaderNavigationDirection.forward
-                  : ReaderNavigationDirection.backward,
-              throttleMs: throttleMs,
-            );
-          },
-        );
-
-        // TODO-1078：内容层捕获的裸 Space（Windows WebView2 抢焦点后 Flutter
-        // _focusNode 收不到键，JS 已 preventDefault 掐掉 Chromium 默认 scrollByPage）。
-        // 经 _resolveWebViewSpaceAction 走与键盘焦点路径同款解析：有声书激活 →
-        // 播放/暂停，否则 → reader scope 裸 Space 的真实绑定（默认翻页）。执行后
-        // reclaim 焦点，让后续按键回到 _handleKeyEvent（对齐 onSwipe/onTap 的 BUG-136
-        // 修复）。带修饰键 / 文本框 / composing 的空格 JS 侧已放行，不会到这里。
-        controller.addJavaScriptHandler(
-          handlerName: 'onSpaceKey',
-          callback: (List<dynamic> args) {
-            if (_lyricsMode) return;
-            final ShortcutAction? action = _resolveWebViewSpaceAction();
-            if (action == null) return;
-            _executeShortcutAction(action);
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onBoundarySwipe',
-          callback: (List<dynamic> args) async {
-            if (args.isEmpty || _lyricsMode) return;
-            // TODO-737 节流分流：连续滚轮跨章直接调 _handlePageTurnLimit、**绕过
-            // _paginate 入口闸门**，所以用户配的「滚轮翻页间隔」必须在这里就地补一道，
-            // 否则连续模式的跨章不受任何限速。
-            //
-            // BUG-2424：闸门顺序与 _paginate 入口保持**完全一致**——先节流、再 stamp、
-            // 最后才是在飞排队。跨章和章内翻页受同一个用户设置管，两种模式一视同仁；
-            // 把节流放到排队之后会让加载期的输入绕过限速直接入队，落定后一次性连翻。
-            final int throttleMs =
-                ReaderFushiSource.instance.wheelPageTurnInterval;
-            if (throttleMs > 0 && _lastPaginateTime != null) {
-              final int elapsedMs = DateTime.now()
-                  .difference(_lastPaginateTime!)
-                  .inMilliseconds;
-              if (elapsedMs < throttleMs) return;
-            }
-            // 过了节流 = 这一次输入被**接受**，占掉一个翻页配额，此刻就 stamp（哪怕它
-            // 接着要进队列等重放），否则加载期内每个 tick 都会被接受入队。
-            if (throttleMs > 0) {
-              _lastPaginateTime = DateTime.now();
-            }
-            // BUG-2424：导航/恢复在飞时**排队**而不是丢弃——旧实现直接 return，用户在
-            // 换章那几百毫秒里拨的滚轮石沉大海。此刻不能就地执行（前一次章加载未落定时
-            // 再次跨章 = 跳两章），但意图必须留下：由 [_replayPendingPageTurn] 在新章
-            // content-ready 之后重放，走完整 _paginate（章内还有页就翻页，真到边界才
-            // 跨章），所以刚落地新章的章首插图页不会被越过。
-            if (_paginationInFlight) {
-              _pageTurnQueue.push(
-                args[0] == 'backward'
-                    ? ReaderNavigationDirection.backward
-                    : ReaderNavigationDirection.forward,
-              );
-              return;
-            }
-            // Boundary swipe → chapter turn also stole focus to the WebView
-            // (BUG-136); reclaim it so ESC keeps exiting after a chapter flip.
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-            final String dir = args[0] as String;
-            // BUG-1745 起 JS 侧就随 dir 一起回传输入设备（鼠标='wheel'/触摸板=
-            // 'trackpad'），但这个 handler 一直只读 args[0] 把它丢了，于是只能对所有
-            // 设备一刀切上时间窗。缺省按鼠标推断（老 shell / 触摸边界 IIFE 只传 dir，
-            // 它们本就是离散的一次性手势）。
-            final String pointerKind = args.length > 1
-                ? args[1] as String
-                : 'wheel';
-            if (!_hasChapterTurnTarget(dir)) return;
-            // BUG-2424：触摸板的一次物理滑动会喷出持续 1s+ 的惯性 tick，必须聚合成
-            // 一次跨章。**不能靠 JS 侧那道 `startsNewWheelGesture`**——跨章会 loadUrl
-            // 换文档，JS 侧的 `_continuousWheelLastTickAt` 随之归零，新章的第一个残余
-            // 惯性 tick 会被它误判成「新手势」而放行 → 二次跨章。这正是必须由活在
-            // reader State、跨文档持续存在的 gate（BUG-1342 同一实例）来兜的洞。
-            //
-            // 鼠标滚轮不经这道 gate：一格就是一个 tick、一次明确的翻页意图，它的速率
-            // 由上面那道用户可配的节流管，不需要再被聚合成「一次手势」。
-            //
-            // 被删掉的是**另一道**窗：450ms 跨章冷却窗（`_kChapterTurnCooldown`）。它
-            // 不可配置，而且锚点被重 stamp 到新章 content-ready，与节流相加让下一次跨章
-            // 最早要等 `T_load + 450ms`，期间输入还被静默丢弃——那正是用户报的「来回
-            // 跨章要强制等待、按了没反应」。节流窗保留（用户自己配的限速器，统一管
-            // 章内翻页与跨章），冷却窗删除。
-            if (pointerKind == 'trackpad' &&
-                !_pagedWheelGestureGate.shouldStartNewGesture(
-                  now: DateTime.now(),
-                  settleInterval: Duration(
-                    milliseconds:
-                        ReaderFushiSource.instance.wheelPageTurnInterval,
-                  ),
-                  canTurnPage: true,
-                )) {
-              return;
-            }
-            // 反馈 R7k887yaJI 重开：边界换章的意图相对发出它那一刻的章号。截图要 await，
-            // 其间文档内换章（无缝晋升 → _onSeamlessChapterActivated 同步换掉
-            // _currentChapter）一旦落地，这次意图描述的边界已经不存在，再从新章号跨一章
-            // 就是跳两章。
-            final int fromChapter = _currentChapter;
-            if (!await _prepareContinuousChapterTransition()) return;
-            if (!mounted ||
-                _paginationInFlight ||
-                _currentChapter != fromChapter ||
-                !_hasChapterTurnTarget(dir)) {
-              _discardIdleChapterTransitionSnapshot();
-              return;
-            }
-            // BUG-369/TODO-656 诊断：跨章手势汇合点（滚轮/触摸/指针都经此）。
-            debugPrint(
-              '[xchapter] onBoundarySwipe dir=$dir '
-              'chapter=$_currentChapter kind=$pointerKind',
-            );
-            if (dir == 'forward') {
-              _handlePageTurnLimit('forward');
-            } else if (dir == 'backward') {
-              _handlePageTurnLimit('backward');
-            }
-            // 导航真的开始时 _beginNavigation 已把 _readerContentReady 置 false（同步，
-            // 早于本行）；仍为 true 就说明这次跨章被 _handlePageTurnLimit 内部守卫吃掉，
-            // 快照没有消费者，必须就地丢弃。
-            _discardIdleChapterTransitionSnapshot();
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onImageDetected',
-          // 歌词模式下插图停留由歌词插图状态机发起（只认连续播放经过、同一张
-          // 一次经过只停一次、红点模式不停，见 lyrics.part.dart
-          // `_observeLyricsIllustrations`），正文 WebView 的跨图信号不再重复触发。
-          callback: (_) {
-            if (_lyricsMode) return;
-            _audiobookController?.triggerImagePause();
-          },
-        );
-
-        // 文字领读：VN 引擎每次换屏回传当前屏的有声书句子首尾。
-        controller.addJavaScriptHandler(
-          handlerName: 'onTextLeadsScreenCues',
-          callback: _onTextLeadsScreenCues,
-        );
-
-        // TODO-1289 / BUG-898：JS 揭开防剧透图后回传稳定 key（extractDir 相对归一路径）。
-        // 归一化后登记进本次阅读会话内存集（章节重载 _buildReaderHtml 嵌回分页脚本跳过重
-        // 遮罩），并持久化到 Drift（跨 app 重启永久 + 图片库双向同步的真相源）。
-        controller.addJavaScriptHandler(
-          handlerName: 'onImageRevealed',
-          callback: (List<dynamic> args) {
-            if (args.isEmpty) return;
-            final String? key = ImageRevealKey.normalize(
-              args[0]?.toString() ?? '',
-            );
-            if (key == null) return;
-            // 仅新揭开才写库（省重复写）；DB 失败不阻塞 UI（内存集已生效）。
-            // v82：revealed_images 键 = 书 uid（[_bookUid]）；uid 缺失只留内存
-            // 集（本次会话有效），不拿 bookKey 兜底写孤儿行。
-            if (_revealedImageKeys.add(key)) {
-              final String? bookUid = _bookUid;
-              if (bookUid == null) return;
-              unawaited(
-                appModel.database.markImageRevealed(
-                  bookUid,
-                  key,
-                  DateTime.now().millisecondsSinceEpoch,
-                ),
-              );
-            }
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onImageTap',
-          callback: (args) {
-            if (args.isEmpty) return;
-            // BUG-2276：抽屉压着正文时，点插图同样是「点遮罩关抽屉」——尤其在
-            // spread / 图片章，整屏几乎都是 img，不拦就会跳进图片查看器。
-            if (_closeSideSheetForWebViewPointer()) return;
-            // BUG-1280：点图片同样把 OS 焦点交给了 WebView，不 reclaim 则看完图
-            // pop 回来后 ESC 退不出书（BUG-136 同族）。在 spread 页尤其致命：两张
-            // 整页图铺满视口，点击几乎必然命中 img，于是「唤不出底栏」与「ESC 失效」
-            // 同时成立，两条退出通道一起死——所以本轮先修这一条。
-            //
-            // 口径更正：onImageTap **不是**「全阅读器唯一没 reclaim 的手势入口」。
-            // 同族至今仍有 4 处 JS 桥零 reclaim：onSelectionMenu、onImageRevealed、
-            // onImageContextMenu、onImageLongPress（onPointerSeek 已由 BUG-4718、
-            // onLyricsPointerSeek 已由 NmpRV-amTY 补上）。其中 onImageRevealed / onImageContextMenu /
-            // onImageLongPress 连兄弟桥兜底都没有。本轮只修 spread 退出
-            // 路径必经的这一条，其余未覆盖——别把这里当作「此族已清干净」的证据。
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-            _openImageViewer(args[0] as String);
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onImageContextMenu',
-          callback: (args) async {
-            if (args.isEmpty) return;
-            final double x = args.length > 1
-                ? (_ReaderFushiPageState._toDouble(args[1]) ?? 0)
-                : 0;
-            final double y = args.length > 2
-                ? (_ReaderFushiPageState._toDouble(args[2]) ?? 0)
-                : 0;
-            await _showReaderImageContextMenu(args[0] as String, Offset(x, y));
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onImageLongPress',
-          callback: (args) async {
-            if (args.isEmpty) return;
-            await _showReaderImageActions(args[0] as String);
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'spreadReady',
-          // args[0] = spread 文档装载时冻结的导航代际（buildSpreadPageHtml）。
-          callback: (List<dynamic> args) {
-            // BUG-3798：与 onRestoreComplete 同一判据——代际缺失 / 不是当前导航的一律
-            // 丢弃。旧实现不带代际：被新导航顶掉的 spread 文档晚到的就绪消息会把**当前**
-            // 在飞导航判成完成（清兜底计时、摘遮罩、complete(true)），真正的回执反而
-            // 失去兜底。
-            final int? generation = readerReportedNavigationGeneration(args, 0);
-            if (!mounted ||
-                generation == null ||
-                !isCurrentReaderRestoreCompletion(
-                  reportedGeneration: generation,
-                  currentGeneration: _navigateGeneration,
-                  expectedGeneration: _restoreExpectedGeneration,
-                )) {
-              debugPrint(
-                '[ReaderFushi] stale spreadReady: reported=$generation '
-                'current=$_navigateGeneration',
-              );
-              return;
-            }
-            _isNavigatingToChapter = false;
-            _restoreInFlight = false;
-            if (_restoreCompleter != null && !_restoreCompleter!.isCompleted) {
-              _restoreCompleter!.complete(true);
-            }
-            _restoreCompleter = null;
-            if (mounted) {
-              // BUG-438 / TODO-889：spread 内容就绪，清兜底 deadline，下次导航拿新窗口。
-              _clearContentReadyTimeout();
-              _rebuild(() {
-                _readerContentReady = true;
-                // spread(漫画双页)路径只发 'spreadReady'，从不发 'onRestoreComplete'，
-                // 故不走 _onRestoreComplete 的 _hasEverLoaded 置位。这里补齐，与另外
-                // 三个 content-ready 完成点对齐 —— 否则 spread 书冷开时底栏(有声书条/
-                // 设置条)要等 8s _startContentReadyTimeout 兜底才出现。set-once，不复位。
-                _hasEverLoaded = true;
-              });
-              // BUG-2424：spread 内容就绪同样是一个 content-ready 完成点，积压的翻页
-              // 意图在这里重放（与 _onRestoreComplete 对齐）。spread 路径从不发
-              // onRestoreComplete，漏掉这里积压意图就会一直压到下一次真实导航。
-              unawaited(_replayPendingPageTurn());
-              // BUG-467：spread 内容就绪同样补下 chrome insets（_hasEverLoaded 刚翻 true，
-              // 初始 HTML 漏了底栏预留）。
-              _reapplyChromeInsetsAfterFirstLoad();
-              // TODO-700 T3：spread 内容就绪确定性落焦到正文（门控见 helper）。
-              _focusOwnership.reclaim(FocusReclaimCause.contentReady);
-              // BUG-3798：spread 就绪就是这次导航的落地回执，与 _onRestoreComplete 同样
-              // 通知有声书控制器（解除跨章守卫、按当前位置重算 cue）。
-              _audiobookController?.notifySectionRestoreCompleted(
-                currentReaderSection: _currentChapter,
-                success: true,
-              );
-            }
-          },
-        );
-
-        // 反馈 C9wcnKaPq_：合成书左键点句跳播的 `onCueTap` 桥已删（左键只查词，与
-        // EPUB 书一致）；跳到点击句只走下面的位置型 `onPointerSeek`（中键）与触屏
-        // 长按选区操作条「从此句播放」（chrome.part.dart `_playFromSelectionSentence`）。
-        // 页内鼠标按住连发（[webViewMouseHoldRepeatScript]）的每一跳。返回 false 让页内
-        // 停掉连发。
-        controller.addJavaScriptHandler(
-          handlerName: 'onReaderMouseHoldRepeat',
-          callback: (List<dynamic> args) {
-            final int button = args.isEmpty
-                ? -1
-                : (args[0] as num?)?.toInt() ?? -1;
-            return _handleReaderWebViewMouseHoldRepeat(button);
-          },
-        );
-        controller.addJavaScriptHandler(
-          handlerName: 'onPointerSeek',
-          callback: (List<dynamic> args) async {
-            if (args.length < 3) return;
-            final int button = (args[0] as num?)?.toInt() ?? -1;
-            if (button < 0) return;
-            // BUG-4718（反馈 mNogI-kBAh）：这次非左键按下已把 OS 键盘焦点交给原生
-            // WebView（BUG-136 同族），与它绑的是哪个动作无关——下面 ①②③ 各自早退，
-            // 原先全程不收回，右键「跳转到点击句」后快捷键只到 DOM、全部失效。故在任何
-            // 按动作分流之前收回一次（歌词文档的 onLyricsPointerSeek 同款）。
-            _focusOwnership.reclaim(FocusReclaimCause.gesture);
-            final registry = appModel.shortcutRegistry;
-            // ① **位置型动作**先行：「seek 到点击句」需要知道点在哪一句上，只有页内
-            // JS 拿得到坐标，故它恒由本条路承担（Flutter 侧那个入口会跳过它，判据
-            // [isSeekToClickedSentenceButton] 两侧共用）。仅有声书表面有意义，故仍需
-            // controller。
-            if (isSeekToClickedSentenceButton(registry, button)) {
-              if (_audiobookController == null) return;
-              final double x = _ReaderFushiPageState._toDouble(args[1]) ?? 0;
-              final double y = _ReaderFushiPageState._toDouble(args[2]) ?? 0;
-              await _seekToClickedSentence(x, y);
-              return;
-            }
-            // ② 指针归宿主的平台（Windows 的 composition WebView）上，其余绑定由页面
-            // 根 [Listener]（[_handleReaderPointerDown]）派发；这里再派一次就是同一次
-            // 按下触发两回。判据与漫画、查词弹窗三处共用同一个
-            // [hostOwnsWebViewPointerInput]。
-            if (hostOwnsWebViewPointerInput) return;
-            // ③ 其余一律走与键盘/手柄**完全相同**的执行体。
-            //
-            // 此前这里硬编码只判两件事（关词典 + seek 到点击句），于是 reader /
-            // audiobook scope 明明开着 mouse 通道、设置页也给「添加鼠标按键」入口，
-            // 但除这两个动作外**绑什么都没反应**——翻页、振假名、加入暂存……全是死项。
-            // 那正是用户复诉的「有的支持鼠标有的没有」在页面内部的那一半。
-            final ShortcutAction? action = resolveMouseBindingActionForButton(
-              registry: registry,
-              button: button,
-              ladder: kReaderMouseLadder,
-            );
-            if (action == null) return;
-            _executeShortcutAction(action);
-          },
-        );
+        _bodyJsRouter.attach(controller);
       },
       shouldInterceptRequest: (controller, request) async {
         return await _interceptRequest(request.url);
@@ -2295,8 +1522,15 @@ extension _ReaderWebView on _ReaderFushiPageState {
         navigationGeneration: gen,
         sentenceAudioCuesJson: sentenceAudioCuesJson,
       );
+      // 这份文档的事件发送口（带信封 {doc, gen}），先于一切会发事件的段装好。
+      final int documentId =
+          _bodyJsRouter.currentDocument ?? _bodyJsRouter.beginDocument();
       final String setupScript = ReaderInjectionBatch(
         <ReaderInjectionSegment, String>{
+          ReaderInjectionSegment.bridge: _bodyJsRouter.bridgeScript(
+            doc: documentId,
+            gen: gen,
+          ),
           ReaderInjectionSegment.engine: ReaderEngineBundle.source(
             engineConfig.viewMode,
           ),
@@ -2323,6 +1557,14 @@ extension _ReaderWebView on _ReaderFushiPageState {
       );
       ReaderChapterPerfTrace.mark('evalSetupScript');
       if (!mounted || _navigateGeneration != gen) return;
+      // 发送口没装上时整份文档的事件都到不了 Dart（连失败回报都发不出来），只能从
+      // evaluate 的成败表上看到。
+      if (!injected.succeeded(ReaderInjectionSegment.bridge)) {
+        ErrorLogService.instance.log(
+          'ReaderFushi.injection.bridge',
+          StateError('fushiBridge install failed'),
+        );
+      }
       _initialFragment = null;
       // Dart 侧的 cue 装载只在桥那段真的执行成功后才做：桥没装上时认定「桥已就位」
       // 会让跟读对着不存在的 JS 函数发高亮（失败本身已经 onInjectionSegmentFailed 记过）。
@@ -2358,5 +1600,579 @@ extension _ReaderWebView on _ReaderFushiPageState {
       );
       debugPrint('[ReaderFushi] _onChapterLoadComplete failed: $e');
     }
+  }
+
+  /// 正文 WebView（章节文档与双页 spread 文档）事件的落地点：[_bodyJsRouter] 剥完信封、
+  /// 丢掉过期文档的事件、解码成 [ReaderJsEvent] 后交到这里。返回值原样交回 JS。
+  FutureOr<Object?> _onBodyJsEvent(ReaderJsEvent event) {
+    switch (event) {
+      case ReaderTextSelected():
+        // 悬停查词背压的显式释放由 router 在这之后统一做（[ReaderJsRouter]）。
+        return _handleTextSelected(
+          event.selection,
+          controllerLookup: event.controllerLookup,
+        );
+
+      // TODO-1317: a mobile long-press *drag*-select fires this instead of
+      // onTextSelected. Dart shows a selection menu (Copy / Lookup) so a
+      // plain-text range selection (copy) and lookup/mining coexist -- the
+      // drag no longer forces an immediate lookup (BUG-609 regression).
+      // While a grip is moving, the old action bar must not cover its path.
+      case ReaderSelectionDragStarted():
+        if (mounted) _removeSelectionActionBar();
+        return null;
+
+      // Mirror JS selection teardown without calling JS again (no clear loop).
+      case ReaderSelectionCleared():
+        if (mounted) _removeSelectionActionBar();
+        return null;
+
+      case ReaderSelectionMenu():
+        return _handleSelectionMenu(event.selection);
+
+      // 装章 / 无缝换章那一次注入里某段脚本抛错（[ReaderInjectionBatch]）。其余段照常
+      // 执行，这里只负责不吞。
+      case ReaderInjectionSegmentFailed():
+        ErrorLogService.instance.log(
+          'ReaderFushi.injection.${event.segment}',
+          event.error,
+        );
+        debugPrint(
+          '[ReaderFushi] injection segment ${event.segment} failed: '
+          '${event.error}',
+        );
+        return null;
+
+      // 代次取自信封（文档发回执那一刻的导航代次）。代次失配一律不能完成当前 restore，
+      // 更不能消费当前代 pending。
+      case ReaderRestoreComplete():
+        _acceptRestoreComplete(
+          reportedGeneration: event.generation,
+          perfSnapshot: event.perfSnapshot,
+        );
+        return null;
+
+      // gap-readerjs1-2：引擎初始化 / 初次恢复链抛异常时的失败回执。
+      case ReaderRestoreFailed():
+        _acceptRestoreFailed(
+          reportedGeneration: event.generation,
+          reason: event.reason,
+        );
+        return null;
+
+      // 反馈 R7k887yaJI ③：连续模式章节无缝衔接——JS 已把邻章晋升为活动章（DOM 与
+      // 引擎索引都已换好），这里把阅读器状态换到新章并 ack。
+      case ReaderSeamlessChapterActivated():
+        unawaited(
+          _onSeamlessChapterActivated(
+            to: event.to,
+            from: event.from,
+            seq: event.seq,
+          ),
+        );
+        return null;
+
+      // BUG-493 根因修复：JS 侧 `_reanchorPending` 清旗已单点化（_setReanchorPending），
+      // true→false（重锚 settle）那一刻回调此处。settle 即补刷一次进度，事件驱动替代旧
+      // 的 Dart 侧轮询重试——commit 成功 / gate 不放行 / begin 采不到锚 / 已有别处重锚
+      // 在飞等**所有**清旗路径都会通知。图片/封面章的 null 稳态仍由 _refreshProgress
+      // 内的 _applyImagePageProgressFallback 兜底。
+      case ReaderReanchorSettled():
+        if (!mounted) return null;
+        unawaited(_refreshProgress());
+        return null;
+
+      // BUG-213: 章内原生滚动（连续模式 window 滚动 / 分页模式触摸·trackpad·键盘箭头落
+      // body 的原生滚动）经 scroll reporter 回传，刷新章内进度条。门控由
+      // readerScrollProgressRefreshAllowed 纯函数统一判定，恢复期/歌词/未就绪一律不触发
+      // （JS 侧已抑制 _reanchorPending 重锚瞬态）。
+      case ReaderScrolled():
+        _handleReaderScroll();
+        return null;
+
+      // 墨水屏「每 N 页全刷」：连续模式每滚过一屏回传一次（JS `_noteEinkScroll`）。
+      // 恢复 / 换章在飞时的程序化滚动不是用户翻页，丢弃——翻页跨章由
+      // _onRestoreComplete 自己计。
+      case ReaderEinkScrollPage():
+        if (!_readerContentReady || _restoreInFlight || _lyricsMode) {
+          return null;
+        }
+        _noteEinkPageTurn();
+        return null;
+
+      // BUG-117: primary internal-link path. The JS click interceptor
+      // preventDefaults <a> clicks and forwards the browser-resolved absolute
+      // href here, so link navigation works on every platform — including the
+      // Windows fork, whose shouldOverrideUrlLoading never fires for clicks.
+      case ReaderInternalLink():
+        return _handleInternalLinkUrl(event.url);
+
+      case ReaderTap():
+        _onBodyTap(event);
+        return null;
+
+      case ReaderShiftHover():
+        // 连续查词（和鼠标一样）：**不再**门控 isDictionaryShown（旧 TODO-851 放开）。
+        // 弹窗未出时这里出首弹；某些平台弹窗出现后 WebView DOM 仍收 mousemove（barrier
+        // 不拦原生视图指针），此时也照常换词——与 onDismissBarrierHover 入口一致。换词
+        // 经 prunePopupStack(0) 复用热槽无缝替换，同词由 JS selectText 的 fromHover
+        // 同词短路去重，二者协同不叠层不闪。
+        // TODO-851：悬停路径传 fromHover:true，命中空白不触发 onTapEmpty。
+        _selectTextAt(event.x, event.y, fromHover: true);
+        return null;
+
+      case ReaderTapEmpty():
+        // BUG-2276：抽屉压着正文时，这次点击是「点遮罩关抽屉」，不是正文点击。
+        if (_closeSideSheetForWebViewPointer()) return null;
+        _handleReaderBlankTap(
+          x: event.x,
+          y: event.y,
+          viewportWidth: event.viewportWidth,
+          viewportHeight: event.viewportHeight,
+        );
+        return null;
+
+      // BUG-1195: VN（视觉小说）模式空白点击的专用桥。JS 只判「这一点落在字面外」，
+      // 翻页还是唤出控制栏由 Dart 判（chrome 可见性的真值在 Dart 侧）。
+      case ReaderVnBlankTap():
+        // BUG-2276：抽屉压着正文时，这次点击是「点遮罩关抽屉」，不是正文点击。
+        if (_closeSideSheetForWebViewPointer()) return null;
+        _handleVnBlankTap();
+        return null;
+
+      // BUG-1280：双页 spread 空白点击的专用桥。spread 是 [buildSpreadPageHtml] 生成的
+      // 独立文档，HTML 本身不含正文 fushiReader 的 onTap/onTapEmpty，自带手势只有
+      // 「点图片 → onImageTap」。底栏一收起，spread 页就再没有唤出通道 → 看不到返回
+      // 按钮 → 退不出书。这里对隐藏的底栏**无条件唤出/收起**——不看
+      // tapEmptyToHideChrome（spread 没有别的唤出途径，绝不能被它关死）。收尾 reclaim
+      // 阅读焦点：本次 pointer 手势把 OS 焦点交给了 WebView（BUG-136）。
+      case ReaderSpreadTapEmpty():
+        // BUG-2276：抽屉压着双页 spread 时，这次点击是「点遮罩关抽屉」。
+        if (_closeSideSheetForWebViewPointer()) return null;
+        if (isDictionaryShown) {
+          clearDictionaryResult();
+          return null;
+        }
+        if (_anyChromeFloating) {
+          _handleFloatingChromeReveal();
+        } else {
+          _toggleChrome();
+        }
+        _focusOwnership.reclaim(FocusReclaimCause.gesture);
+        return null;
+
+      // BUG-1426：spread 独立文档的键桥落地点。JS 侧的表由 [spreadKeyBridgeTokens] 按
+      // 注册表当前绑定导出（裸 Space 除外，那条归 onSpaceKey 桥），所以这里只做
+      // 「token → 动作」的反解析，解析走的是与 Flutter 焦点路径**同一个**
+      // resolveKeyboard——改键对两条路一起生效。收尾 reclaim（BUG-136 同款）。
+      //
+      // BUG-1442：反解析的 scope **不在这里硬编码**，而是由
+      // [resolveSpreadKeyBridgeAction] 从 [kSpreadBridgedActions] 自身导出并逐个试。
+      case ReaderSpreadKey():
+        if (_lyricsMode) return null;
+        final InputBinding? binding = InputBinding.deserialize(event.token);
+        if (binding == null) return null;
+        final ShortcutAction? bound = resolveSpreadKeyBridgeAction(
+          appModel.shortcutRegistry,
+          binding,
+        );
+        // 裸 ← / → 与键盘焦点路径同一套语义：跟随阅读方向 / 反转开关、有声在场改作
+        // 切句（反馈 uz_2m0E_Eu）。
+        final ShortcutAction? action =
+            _resolveReaderArrowKey(
+              binding.key,
+              modifiers: binding.modifiers,
+              boundAction: bound,
+            ) ??
+            bound;
+        if (action == null) return null;
+        _executeShortcutAction(action, keyboardTriggerKey: binding.key);
+        _focusOwnership.reclaim(FocusReclaimCause.gesture);
+        return null;
+
+      // 卷页跟手（JS 手势转发手指位置，page_curl.part.dart）。
+      case ReaderPageCurlDrag():
+        if (_lyricsMode) return null;
+        _onPageCurlDrag(event);
+        return null;
+
+      case ReaderSwipe():
+        _onBodySwipe(event.direction);
+        return null;
+
+      case ReaderWheelPaginate():
+        _onBodyWheelPaginate(event);
+        return null;
+
+      // TODO-1078：内容层捕获的裸 Space（Windows WebView2 抢焦点后 Flutter _focusNode
+      // 收不到键，JS 已 preventDefault 掐掉 Chromium 默认 scrollByPage）。经
+      // _resolveWebViewSpaceAction 走与键盘焦点路径同款解析：有声书激活 → 播放/暂停，
+      // 否则 → reader scope 裸 Space 的真实绑定（默认翻页）。执行后 reclaim 焦点（对齐
+      // onSwipe/onTap 的 BUG-136 修复）。带修饰键 / 文本框 / composing 的空格 JS 侧已
+      // 放行，不会到这里。
+      case ReaderSpaceKey():
+        if (_lyricsMode) return null;
+        final ShortcutAction? action = _resolveWebViewSpaceAction();
+        if (action == null) return null;
+        _executeShortcutAction(action);
+        _focusOwnership.reclaim(FocusReclaimCause.gesture);
+        return null;
+
+      case ReaderBoundarySwipe():
+        return _onBodyBoundarySwipe(event);
+
+      // 歌词模式下插图停留由歌词插图状态机发起（只认连续播放经过、同一张一次经过只停
+      // 一次、红点模式不停，见 lyrics.part.dart `_observeLyricsIllustrations`），正文
+      // WebView 的跨图信号不再重复触发。
+      case ReaderImageDetected():
+        if (_lyricsMode) return null;
+        _audiobookController?.triggerImagePause();
+        return null;
+
+      // 文字领读：VN 引擎每次换屏回传当前屏的有声书句子首尾。
+      case ReaderTextLeadsScreenCues():
+        _onTextLeadsScreenCues(event);
+        return null;
+
+      // TODO-1289 / BUG-898：JS 揭开防剧透图后回传稳定 key（extractDir 相对归一路径）。
+      // 归一化后登记进本次阅读会话内存集（章节重载跳过重遮罩），并持久化到 Drift
+      // （跨 app 重启永久 + 图片库双向同步的真相源）。
+      case ReaderImageRevealed():
+        final String? key = ImageRevealKey.normalize(event.key);
+        if (key == null) return null;
+        // 仅新揭开才写库（省重复写）；DB 失败不阻塞 UI（内存集已生效）。
+        // v82：revealed_images 键 = 书 uid（[_bookUid]）；uid 缺失只留内存集（本次会话
+        // 有效），不拿 bookKey 兜底写孤儿行。
+        if (_revealedImageKeys.add(key)) {
+          final String? bookUid = _bookUid;
+          if (bookUid == null) return null;
+          unawaited(
+            appModel.database.markImageRevealed(
+              bookUid,
+              key,
+              DateTime.now().millisecondsSinceEpoch,
+            ),
+          );
+        }
+        return null;
+
+      case ReaderImageTap():
+        // BUG-2276：抽屉压着正文时，点插图同样是「点遮罩关抽屉」——尤其在 spread /
+        // 图片章，整屏几乎都是 img，不拦就会跳进图片查看器。
+        if (_closeSideSheetForWebViewPointer()) return null;
+        // BUG-1280：点图片同样把 OS 焦点交给了 WebView，不 reclaim 则看完图 pop 回来后
+        // ESC 退不出书（BUG-136 同族）。在 spread 页尤其致命：两张整页图铺满视口，点击
+        // 几乎必然命中 img，于是「唤不出底栏」与「ESC 失效」同时成立。
+        //
+        // 口径：onImageTap 不是「全阅读器唯一没 reclaim 的手势入口」。同族至今仍有
+        // onSelectionMenu、onImageRevealed、onImageContextMenu、onImageLongPress 零
+        // reclaim（onPointerSeek 已由 BUG-4718、onLyricsPointerSeek 已由 NmpRV-amTY 补上）。
+        _focusOwnership.reclaim(FocusReclaimCause.gesture);
+        _openImageViewer(event.url);
+        return null;
+
+      case ReaderImageContextMenu():
+        return _showReaderImageContextMenu(event.url, Offset(event.x, event.y));
+
+      case ReaderImageLongPress():
+        return _showReaderImageActions(event.url);
+
+      case ReaderSpreadReady():
+        _onSpreadReady(event.generation);
+        return null;
+
+      // 页内鼠标按住连发（[webViewMouseHoldRepeatScript]）的每一跳。返回 false 让页内
+      // 停掉连发。
+      case ReaderMouseHoldRepeat():
+        return _handleReaderWebViewMouseHoldRepeat(event.button);
+
+      case ReaderPointerSeek():
+        return _onBodyPointerSeek(event);
+
+      // 歌词表面的事件：正文 router 不注册（[ReaderJsEvent.specsFor]），到不了这里。
+      case LyricsTapEmpty() ||
+          LyricsPointerSeek() ||
+          LyricsFollowResume() ||
+          LyricsKey() ||
+          LyricsCueTap() ||
+          LyricsReady() ||
+          LyricsEdge() ||
+          LyricsBrowse() ||
+          LyricsVisible() ||
+          LyricsBrowseDiag():
+        return null;
+    }
+  }
+
+  void _onBodyTap(ReaderTap event) {
+    // BUG-2276：抽屉压着正文时，这次点击是「点遮罩关抽屉」，不是正文点击。
+    if (_closeSideSheetForWebViewPointer()) return;
+    // 挤压态栏收起：这一击只管唤栏（不查词）。点击翻页区域模板（indZkg2A0I）先认领两侧，
+    // 中间照旧唤栏。
+    if (!event.shiftKey && !_tapGateChrome) {
+      if (_turnPageByTapZone(
+        x: event.x,
+        y: event.y,
+        viewportWidth: event.viewportWidth,
+        viewportHeight: event.viewportHeight,
+      )) {
+        return;
+      }
+      _toggleChrome();
+      // Tap handed OS focus to the WebView; reclaim it so ESC still exits after
+      // a tap-to-toggle-chrome (BUG-136). _toggleChrome() here does not move
+      // focus to the bar, so the reader keeps it.
+      _focusOwnership.reclaim(FocusReclaimCause.gesture);
+      return;
+    }
+    // GitHub #3088（反馈 6UvuZxRQkW）：「单击查词」关闭时，单击正文与点空白**同一语义**
+    // （关弹窗 / 清拖选 / 翻页区域模板 / 悬浮栏唤出收起），查词只剩长按选词与 Shift。
+    if (!event.shiftKey && !ReaderFushiSource.instance.highlightOnTap) {
+      _handleReaderBlankTap(
+        x: event.x,
+        y: event.y,
+        viewportWidth: event.viewportWidth,
+        viewportHeight: event.viewportHeight,
+      );
+      return;
+    }
+    // Selection → onTextSelected → popup, which takes focus itself; do not
+    // reclaim here or we would fight the popup for focus.
+    _selectTextAt(event.x, event.y);
+  }
+
+  void _onBodySwipe(String dir) {
+    if (_lyricsMode) return;
+    // The swipe/wheel gesture handed OS focus to the WebView; reclaim it so ESC
+    // still exits the book after a page turn (BUG-136).
+    _focusOwnership.reclaim(FocusReclaimCause.gesture);
+    final bool invert = ReaderFushiSource.instance.invertSwipeDirection;
+    // BUG-横排滑动翻页方向不随书写方向翻转：滑动/鼠标拖动翻页此前只看
+    // invertSwipeDirection 开关，不看书写方向。改用与键盘方向键同构的纯谓词
+    // swipeLeftIsForward(invert ^ rtl)：竖排(rtl=true)默认手感不变，横排(rtl=false)
+    // 整体反转——向左滑=前进（LTR 下一页在右，推内容向左露出）。
+    final bool leftIsForward = swipeLeftIsForward(
+      invert: invert,
+      rtl: _isRtlReading,
+    );
+    if (dir == 'left') {
+      _paginate(
+        leftIsForward
+            ? ReaderNavigationDirection.forward
+            : ReaderNavigationDirection.backward,
+      );
+    } else if (dir == 'right') {
+      _paginate(
+        leftIsForward
+            ? ReaderNavigationDirection.backward
+            : ReaderNavigationDirection.forward,
+      );
+    }
+  }
+
+  // TODO-737: 分页滚轮翻页。JS 回传主轴 delta 的符号 (forward = delta>0) 与轴、设备
+  // 类型；方向由纯谓词 readerWheelTickIsForward 一处决定：鼠标滚轮**不读**
+  // invertSwipeDirection（TODO-737 定死）；触控板两指滑（= 滑动翻页手势）横纵两轴都按
+  // 该开关折算，横向另看书写方向（BUG-3358）。横向触控板惯性先经跨 document 持久的
+  // ReaderWheelGestureGate 聚合为一次手势；纵向鼠标滚轮只走既有固定窗口节流。
+  void _onBodyWheelPaginate(ReaderWheelPaginate event) {
+    if (_lyricsMode) return;
+    final int throttleMs = ReaderFushiSource.instance.wheelPageTurnInterval;
+    // BUG-1380：闸门的 token 消费必须晚于「这一 tick 能不能翻页」的确认。换章加载 /
+    // restore 在飞时 _paginate 会直接丢弃这一 tick，若此刻仍认领 token，整段惯性的后续
+    // tick 全在闸门早退 → 用户这一次滑动零反馈。canTurnPage=false 时闸门只查询不认领，
+    // 且仍放行到 _paginate——那里的 in-flight 分支要靠这些 tick 续跨章冷却窗
+    // （TODO-1229 v2）。
+    //
+    // BUG-1745：闸门的判据是「输入设备」而不是「轴」：macOS 触摸板上下双指滑同样是
+    // 纵向，一次滑动的惯性流持续 1~1.5 秒；真正要区分的是「离散 tick（鼠标，一格一页）」
+    // 与「连续惯性流（触摸板，一次滑动一页）」。
+    if (event.pointerKind == 'trackpad' &&
+        !_pagedWheelGestureGate.shouldStartNewGesture(
+          now: DateTime.now(),
+          settleInterval: Duration(milliseconds: throttleMs),
+          canTurnPage: !_paginationInFlight,
+        )) {
+      return;
+    }
+    _focusOwnership.reclaim(FocusReclaimCause.gesture);
+    if (event.direction != 'forward' && event.direction != 'backward') return;
+    _paginate(
+      readerWheelTickIsForward(
+            deltaPositive: event.direction == 'forward',
+            horizontal: event.axis == 'horizontal',
+            trackpad: event.pointerKind == 'trackpad',
+            rtl: _isRtlReading,
+            invertSwipe: ReaderFushiSource.instance.invertSwipeDirection,
+          )
+          ? ReaderNavigationDirection.forward
+          : ReaderNavigationDirection.backward,
+      throttleMs: throttleMs,
+    );
+  }
+
+  Future<void> _onBodyBoundarySwipe(ReaderBoundarySwipe event) async {
+    if (_lyricsMode) return;
+    // TODO-737 节流分流：连续滚轮跨章直接调 _handlePageTurnLimit、**绕过 _paginate
+    // 入口闸门**，所以用户配的「滚轮翻页间隔」必须在这里就地补一道，否则连续模式的
+    // 跨章不受任何限速。
+    //
+    // BUG-2424：闸门顺序与 _paginate 入口保持**完全一致**——先节流、再 stamp、最后才是
+    // 在飞排队。跨章和章内翻页受同一个用户设置管，两种模式一视同仁。
+    final int throttleMs = ReaderFushiSource.instance.wheelPageTurnInterval;
+    if (throttleMs > 0 && _lastPaginateTime != null) {
+      final int elapsedMs = DateTime.now()
+          .difference(_lastPaginateTime!)
+          .inMilliseconds;
+      if (elapsedMs < throttleMs) return;
+    }
+    // 过了节流 = 这一次输入被**接受**，占掉一个翻页配额，此刻就 stamp（哪怕它接着要进
+    // 队列等重放），否则加载期内每个 tick 都会被接受入队。
+    if (throttleMs > 0) {
+      _lastPaginateTime = DateTime.now();
+    }
+    final String dir = event.direction;
+    // BUG-2424：导航/恢复在飞时**排队**而不是丢弃。此刻不能就地执行（前一次章加载未
+    // 落定时再次跨章 = 跳两章），但意图必须留下：由 [_replayPendingPageTurn] 在新章
+    // content-ready 之后重放，走完整 _paginate（章内还有页就翻页，真到边界才跨章）。
+    if (_paginationInFlight) {
+      _pageTurnQueue.push(
+        dir == 'backward'
+            ? ReaderNavigationDirection.backward
+            : ReaderNavigationDirection.forward,
+      );
+      return;
+    }
+    // Boundary swipe → chapter turn also stole focus to the WebView (BUG-136);
+    // reclaim it so ESC keeps exiting after a chapter flip.
+    _focusOwnership.reclaim(FocusReclaimCause.gesture);
+    final String pointerKind = event.pointerKind;
+    if (!_hasChapterTurnTarget(dir)) return;
+    // BUG-2424：触摸板的一次物理滑动会喷出持续 1s+ 的惯性 tick，必须聚合成一次跨章。
+    // **不能靠 JS 侧那道 `startsNewWheelGesture`**——跨章会 loadUrl 换文档，JS 侧的
+    // `_continuousWheelLastTickAt` 随之归零，新章的第一个残余惯性 tick 会被它误判成
+    // 「新手势」而放行 → 二次跨章。必须由活在 reader State、跨文档持续存在的 gate
+    // （BUG-1342 同一实例）来兜。鼠标滚轮不经这道 gate：一格就是一次明确的翻页意图，
+    // 速率由上面那道用户可配的节流管。
+    if (pointerKind == 'trackpad' &&
+        !_pagedWheelGestureGate.shouldStartNewGesture(
+          now: DateTime.now(),
+          settleInterval: Duration(milliseconds: throttleMs),
+          canTurnPage: true,
+        )) {
+      return;
+    }
+    // 反馈 R7k887yaJI 重开：边界换章的意图相对发出它那一刻的章号。截图要 await，其间
+    // 文档内换章（无缝晋升 → _onSeamlessChapterActivated 同步换掉 _currentChapter）一旦
+    // 落地，这次意图描述的边界已经不存在，再从新章号跨一章就是跳两章。
+    final int fromChapter = _currentChapter;
+    if (!await _prepareContinuousChapterTransition()) return;
+    if (!mounted ||
+        _paginationInFlight ||
+        _currentChapter != fromChapter ||
+        !_hasChapterTurnTarget(dir)) {
+      _discardIdleChapterTransitionSnapshot();
+      return;
+    }
+    // BUG-369/TODO-656 诊断：跨章手势汇合点（滚轮/触摸/指针都经此）。
+    debugPrint(
+      '[xchapter] onBoundarySwipe dir=$dir '
+      'chapter=$_currentChapter kind=$pointerKind',
+    );
+    if (dir == 'forward') {
+      _handlePageTurnLimit('forward');
+    } else if (dir == 'backward') {
+      _handlePageTurnLimit('backward');
+    }
+    // 导航真的开始时 _beginNavigation 已把 _readerContentReady 置 false（同步，早于
+    // 本行）；仍为 true 就说明这次跨章被 _handlePageTurnLimit 内部守卫吃掉，快照没有
+    // 消费者，必须就地丢弃。
+    _discardIdleChapterTransitionSnapshot();
+  }
+
+  /// spread 文档就绪（[generation] 取自信封）。
+  void _onSpreadReady(int generation) {
+    // BUG-3798：与 onRestoreComplete 同一判据——不是当前导航的一律丢弃。被新导航顶掉的
+    // spread 文档晚到的就绪消息会把**当前**在飞导航判成完成（清兜底计时、摘遮罩、
+    // complete(true)），真正的回执反而失去兜底。
+    if (!mounted ||
+        !isCurrentReaderRestoreCompletion(
+          reportedGeneration: generation,
+          currentGeneration: _navigateGeneration,
+          expectedGeneration: _restoreExpectedGeneration,
+        )) {
+      debugPrint(
+        '[ReaderFushi] stale spreadReady: reported=$generation '
+        'current=$_navigateGeneration',
+      );
+      return;
+    }
+    _isNavigatingToChapter = false;
+    _restoreInFlight = false;
+    if (_restoreCompleter != null && !_restoreCompleter!.isCompleted) {
+      _restoreCompleter!.complete(true);
+    }
+    _restoreCompleter = null;
+    // BUG-438 / TODO-889：spread 内容就绪，清兜底 deadline，下次导航拿新窗口。
+    _clearContentReadyTimeout();
+    _rebuild(() {
+      _readerContentReady = true;
+      // spread(漫画双页)路径只发 'spreadReady'，从不发 'onRestoreComplete'，故不走
+      // _onRestoreComplete 的 _hasEverLoaded 置位。这里补齐，与另外三个 content-ready
+      // 完成点对齐 —— 否则 spread 书冷开时底栏要等 8s _startContentReadyTimeout 兜底才
+      // 出现。set-once，不复位。
+      _hasEverLoaded = true;
+    });
+    // BUG-2424：spread 内容就绪同样是一个 content-ready 完成点，积压的翻页意图在这里
+    // 重放（与 _onRestoreComplete 对齐）。
+    unawaited(_replayPendingPageTurn());
+    // BUG-467：spread 内容就绪同样补下 chrome insets（_hasEverLoaded 刚翻 true，初始
+    // HTML 漏了底栏预留）。
+    _reapplyChromeInsetsAfterFirstLoad();
+    // TODO-700 T3：spread 内容就绪确定性落焦到正文（门控见 helper）。
+    _focusOwnership.reclaim(FocusReclaimCause.contentReady);
+    // BUG-3798：spread 就绪就是这次导航的落地回执，与 _onRestoreComplete 同样通知有声书
+    // 控制器（解除跨章守卫、按当前位置重算 cue）。
+    _audiobookController?.notifySectionRestoreCompleted(
+      currentReaderSection: _currentChapter,
+      success: true,
+    );
+  }
+
+  Future<void> _onBodyPointerSeek(ReaderPointerSeek event) async {
+    final int button = event.button;
+    // BUG-4718（反馈 mNogI-kBAh）：这次非左键按下已把 OS 键盘焦点交给原生
+    // WebView（BUG-136 同族），与它绑的是哪个动作无关——下面 ①②③ 各自早退，
+    // 原先全程不收回，右键「跳转到点击句」后快捷键只到 DOM、全部失效。故在任何
+    // 按动作分流之前收回一次（歌词文档的 onLyricsPointerSeek 同款）。
+    _focusOwnership.reclaim(FocusReclaimCause.gesture);
+    final registry = appModel.shortcutRegistry;
+    // ① **位置型动作**先行：「seek 到点击句」需要知道点在哪一句上，只有页内
+    // JS 拿得到坐标，故它恒由本条路承担（Flutter 侧那个入口会跳过它，判据
+    // [isSeekToClickedSentenceButton] 两侧共用）。仅有声书表面有意义，故仍需
+    // controller。
+    if (isSeekToClickedSentenceButton(registry, button)) {
+      if (_audiobookController == null) return;
+      await _seekToClickedSentence(event.x, event.y);
+      return;
+    }
+    // ② 指针归宿主的平台（Windows 的 composition WebView）上，其余绑定由页面
+    // 根 [Listener]（[_handleReaderPointerDown]）派发；这里再派一次就是同一次
+    // 按下触发两回。判据与漫画、查词弹窗三处共用同一个
+    // [hostOwnsWebViewPointerInput]。
+    if (hostOwnsWebViewPointerInput) return;
+    // ③ 其余一律走与键盘/手柄**完全相同**的执行体。
+    //
+    // 此前这里硬编码只判两件事（关词典 + seek 到点击句），于是 reader /
+    // audiobook scope 明明开着 mouse 通道、设置页也给「添加鼠标按键」入口，
+    // 但除这两个动作外**绑什么都没反应**——翻页、振假名、加入暂存……全是死项。
+    // 那正是用户复诉的「有的支持鼠标有的没有」在页面内部的那一半。
+    final ShortcutAction? action = resolveMouseBindingActionForButton(
+      registry: registry,
+      button: button,
+      ladder: kReaderMouseLadder,
+    );
+    if (action == null) return;
+    _executeShortcutAction(action);
   }
 }

@@ -54,7 +54,7 @@ void main() {
     });
 
     test('handler is registered and routed through the generation check', () {
-      expect(src, contains("handlerName: 'onRestoreFailed'"));
+      expect(src, contains('case ReaderRestoreFailed():'));
       final String accept = methodBody(src, 'void _acceptRestoreFailed(');
       expect(
         containsCodeLine(accept, 'isCurrentReaderRestoreCompletion('),

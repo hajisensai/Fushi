@@ -18,6 +18,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_js_event_source.dart';
 
 /// BUG-1426 守卫：进了双页 spread 页面，滚轮和左右翻页一起失效。
 ///
@@ -36,6 +37,7 @@ void main() {
   const String rightUrl = 'fushi.local/OEBPS/img/right.png';
 
   String htmlWith({String keyBridgeScript = ''}) => buildSpreadPageHtml(
+    documentId: 1,
     navigationGeneration: 1,
     leftUrl: leftUrl,
     rightUrl: rightUrl,
@@ -50,7 +52,7 @@ void main() {
       final String html = htmlWith();
       expect(
         html,
-        contains("callHandler('onWheelPaginate'"),
+        contains("fushiBridge.emit('onWheelPaginate'"),
         reason: 'spread 页没有 wheel 桥 = 滚轮完全无反应（用户报的第一个症状）',
       );
       expect(
@@ -75,6 +77,7 @@ void main() {
 
     test('横扫桥直连既有 onSwipe，阈值来自入参而非另立默认', () {
       final String html = buildSpreadPageHtml(
+        documentId: 1,
         navigationGeneration: 1,
         leftUrl: leftUrl,
         rightUrl: rightUrl,
@@ -82,7 +85,7 @@ void main() {
         swipeFastDistThreshold: 33,
         swipeFastVelocity: 300,
       );
-      expect(html, contains("callHandler('onSwipe'"));
+      expect(html, contains("fushiBridge.emit('onSwipe'"));
       expect(html, contains('77'), reason: '阈值必须从调用方（随灵敏度设置缩放的真值）插进来');
       expect(html, contains('33'));
     });
@@ -411,17 +414,10 @@ void main() {
   group('Dart 侧接线 (BUG-1426)', () {
     final String source = readReaderPageSource();
 
-    test('注册了 onSpreadKey 处理器，走注册表解析并 reclaim 焦点', () {
-      // `handlerName: 'onSpreadKey'` 在合并语料里出现两次——一次是 _loadSpreadPage
-      // 生成桥脚本时的入参，一次才是 handler 注册。裸 indexOf 会切到前者（那段只有
-      // 一行，任何断言都红），所以锚点必须连着 addJavaScriptHandler 一起匹配。
-      final int idx = source.indexOf(
-        RegExp(r"addJavaScriptHandler\(\s*handlerName: 'onSpreadKey'"),
-      );
-      expect(idx, greaterThan(0), reason: 'JS 发了键桥而 Dart 不接 = 桥是死的');
-      final int end = source.indexOf('addJavaScriptHandler', idx + 1);
-      expect(end, greaterThan(idx));
-      final String body = source.substring(idx, end);
+    test('接了 onSpreadKey 事件，走注册表解析并 reclaim 焦点', () {
+      // `handlerName: 'onSpreadKey'` 只出现在 _loadSpreadPage 生成桥脚本的入参里；Dart
+      // 侧的落地点是正文 router 事件 switch 的 `case ReaderSpreadKey():`（G3）。
+      final String body = readerJsEventCaseBody(source, 'ReaderSpreadKey');
 
       expect(
         body,
@@ -486,8 +482,8 @@ void main() {
     // 滚轮/横扫桥只有在 Dart 侧 handler 仍然存在时才有意义。它们是**既有** handler，
     // 本次没动；这条钉住「以后谁把它们改名/删掉，spread 的滚轮会静默失效」。
     test('spread 复用的既有 handler 仍在', () {
-      expect(source, contains("handlerName: 'onWheelPaginate'"));
-      expect(source, contains("handlerName: 'onSwipe'"));
+      expect(source, contains('case ReaderWheelPaginate():'));
+      expect(source, contains('case ReaderSwipe():'));
     });
   });
 

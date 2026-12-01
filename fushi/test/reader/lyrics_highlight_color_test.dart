@@ -76,6 +76,7 @@ void main() {
 
     test('generate inlines the override into :root', () {
       final String html = LyricsModeHtml.generate(
+        documentId: 1,
         cues: <AudioCue>[
           AudioCue()
             ..id = 1

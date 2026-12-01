@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
-import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
@@ -102,7 +101,9 @@ void main() {
       // 行而假绿（本轮负向验证实测过——删掉整个 caret 载荷，特征行版本照样全绿）。
       // 比对对象取压缩**之前**的引擎，因为载荷是字面拼接、压缩后才逐行剥注释。
       final Map<String, String> payloads = <String, String>{
-        'selection': ReaderSelectionScripts.source(),
+        // 引擎里是选词脚本本体；`ReaderSelectionScripts.source()` 给别的宿主时多前置一份
+        // 不带信封的事件发送口，阅读器的发送口由装章注入批的第一段装。
+        'selection': readerEngineFile('selection'),
         'longPressDrag': readerEngineFile('long_press_drag'),
         'caret': ReaderCaretScripts.source(),
       };
@@ -288,9 +289,8 @@ void main() {
       expect(guarded, contains('isCurrentReaderRestoreCompletion('));
       expect(guarded, contains('reportedGeneration: reportedGeneration,'));
       expect(webview, contains('navigationGeneration: gen,'));
-      // BUG-3798：代际解析收敛到 readerReportedNavigationGeneration（spreadReady 共用）。
-      expect(webview, contains('readerReportedNavigationGeneration(args, 1)'));
-      expect(webview, contains('reportedGeneration: generation,'));
+      // BUG-3798 / G3：代次取自事件信封（ReaderJsEnvelope.split 统一校验，spreadReady 共用）。
+      expect(webview, contains('reportedGeneration: event.generation,'));
     });
   });
 

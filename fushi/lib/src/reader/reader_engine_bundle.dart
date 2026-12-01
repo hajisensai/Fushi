@@ -205,6 +205,7 @@ abstract final class ReaderEngineBundle {
     'spaceKeyBridge': webViewKeyBridgeScript(
       handlerName: 'onSpaceKey',
       keys: const <String>[' '],
+      viaEventBridge: true,
     ),
   };
 

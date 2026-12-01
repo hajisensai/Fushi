@@ -160,7 +160,7 @@ void main() {
 
     test('JS 空白点只回传事实，绝不自己 paginate', () {
       expect(
-        webview.contains("callHandler('onVnBlankTap')"),
+        webview.contains("fushiBridge.emit('onVnBlankTap')"),
         isTrue,
         reason: 'VN blank-tap 必须回传 Dart 决策',
       );
@@ -178,7 +178,7 @@ void main() {
 
     test('Dart 侧注册了 onVnBlankTap handler 并接到唯一决策点', () {
       expect(
-        webview.contains("handlerName: 'onVnBlankTap'"),
+        webview.contains('case ReaderVnBlankTap():'),
         isTrue,
         reason: 'handler 未注册则 VN 空白点变成完全无响应（比原 bug 更糟）',
       );
@@ -275,7 +275,7 @@ void main() {
 
     test('onVnBlankTap 只在 VN 分支里回传，非 VN 走不到', () {
       final String code = _stripLineComments(webview);
-      final int callAt = code.indexOf("callHandler('onVnBlankTap')");
+      final int callAt = code.indexOf("fushiBridge.emit('onVnBlankTap')");
       expect(callAt, greaterThan(0));
       // 回传点之前最近的分支条件必须问 mode 的策略 blankTapAdvances()：只有 VN 且开了
       // 「点击前进」时为真（分页 / 连续是 R.wholeDocumentSemantics 的恒 false）。
@@ -308,7 +308,7 @@ void main() {
       );
       // 全文只有这一处回传：多一处就意味着某条非 VN 路径也在发这个信号。
       expect(
-        RegExp(r"callHandler\('onVnBlankTap'\)").allMatches(code).length,
+        RegExp(r"fushiBridge\.emit\('onVnBlankTap'\)").allMatches(code).length,
         1,
         reason: 'onVnBlankTap 只能有唯一回传点',
       );
@@ -316,7 +316,7 @@ void main() {
 
     test('onTapEmpty 通道原封不动（分页 / 连续模式唯一的唤栏路径）', () {
       expect(
-        webview.contains("handlerName: 'onTapEmpty'"),
+        webview.contains('case ReaderTapEmpty():'),
         isTrue,
         reason: '非 VN 模式点空白仍走 onTapEmpty，此通道不得被本 bug 的修复动到',
       );

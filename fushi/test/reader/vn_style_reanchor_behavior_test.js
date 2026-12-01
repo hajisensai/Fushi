@@ -7,6 +7,7 @@
 // - this.refitScreensToCurrentViewport(off);                （commit 按锚重切屏）
 // - var index = this.screenIndexForCharOffset(anchorCharOffset === undefined ? -1 : anchorCharOffset);
 const { readPayload, compileScript, vnHostContractScript } = require('./reader_harness_support.js');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 const data = readPayload();
 function assert(value, message) {
   if (!value) throw new Error(message);
@@ -20,6 +21,7 @@ const document = {
   body: {nodeType: 1, childNodes: []}
 };
 const window = {};
+installEventBridge(window);
 
 // VN 对象替身：只补 shim 依赖的协作者。屏表用 {start,end} 表示可匹配字符区间；
 // fitScreensToViewport 的替身按 opts.refit 返回「新 CSS 下」的新屏表。

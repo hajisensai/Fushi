@@ -13,6 +13,7 @@
 import assert from 'node:assert/strict';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { readPayload } from './reader_harness_support.js';
+import { plainEventBridgeSource } from '../helpers/webview_event_bridge_fake.js';
 
 const scripts = readPayload();
 if (!resolveChrome()) {
@@ -47,6 +48,7 @@ const page = '<!doctype html><html><head><meta charset="utf-8">' +
   '};' +
   'window.__events = [];' +
   'window.flutter_inappwebview = { callHandler: function() { window.__events.push(Array.prototype.slice.call(arguments)); return Promise.resolve(null); } };' +
+  plainEventBridgeSource() + ';' +
   'window.fushiReader = {' +
   '  _reanchorPending: false,' +
   '  isVertical: function() { return false; },' +

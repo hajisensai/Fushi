@@ -30,7 +30,7 @@ void main() {
   group('hover lookup continuous guards', () {
     test('onShiftHover passes fromHover:true to _selectTextAt', () {
       final RegExp re = RegExp(
-        r"handlerName:\s*'onShiftHover'[\s\S]*?"
+        r'case ReaderShiftHover\(\):[\s\S]*?'
         r'_selectTextAt\([^;]*fromHover:\s*true[^;]*\);',
       );
       expect(
@@ -56,7 +56,7 @@ void main() {
       // 截取 onShiftHover callback「进入 → 首个 _selectTextAt」这一段，断言其中不再
       // 出现 isDictionaryShown 门控（连续查词：弹窗已出仍换词）。
       final Match? m = RegExp(
-        r"handlerName:\s*'onShiftHover'[\s\S]*?_selectTextAt\(",
+        r'case ReaderShiftHover\(\):[\s\S]*?_selectTextAt\(',
       ).firstMatch(src);
       expect(m, isNotNull, reason: 'onShiftHover handler 结构变了，守卫需同步更新。');
       // 检测门控**语句** `if (isDictionaryShown) return;`，而非这个词——注释里会提到

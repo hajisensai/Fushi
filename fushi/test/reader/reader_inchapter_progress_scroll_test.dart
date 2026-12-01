@@ -177,7 +177,7 @@ void main() {
       // 与 document 都监听（覆盖连续模式 window 滚动 + 分页模式 body 内部滚动）。
       // TODO-718：第二参传 isUserDriven（最近真实用户输入驱动），故匹配前缀不含闭括号。
       expect(
-        containsCodeLine(src, "callHandler('onReaderScroll'"),
+        containsCodeLine(src, "fushiBridge.emit('onReaderScroll'"),
         isTrue,
         reason: 'scroll reporter 必须经 callHandler 把进度回传 Dart',
       );
@@ -250,7 +250,7 @@ void main() {
 
     test('Dart 注册 onReaderScroll handler 并走纯函数门控后 coalesce 刷新', () {
       expect(
-        containsCodeLine(src, "handlerName: 'onReaderScroll'"),
+        containsCodeLine(src, 'case ReaderScrolled():'),
         isTrue,
         reason: '必须注册 onReaderScroll JS handler',
       );

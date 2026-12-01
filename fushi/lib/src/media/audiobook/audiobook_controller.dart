@@ -451,9 +451,8 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 与 [_hasPlayedOnce] 都已就绪时触发；只报新章的 index。
   ///
   /// 对齐 Sasayaki 原版 SasayakiPlayer.updateCue 行为：cue 与当前 reader 章
-  /// 不同 → loadChapter(cue.chapterIndex, 0)。reader 页面接这个回调调
-  /// `AudiobookBridge.requestSectionNav`，跳完务必回调
-  /// [notifySectionRestoreCompleted] 把 chapterTransition 守卫清掉。
+  /// 不同 → loadChapter(cue.chapterIndex, 0)。reader 页面接这个回调走自己的章节导航，
+  /// 跳完务必回调 [notifySectionRestoreCompleted] 把 chapterTransition 守卫清掉。
   ///
   /// 控制器不直接调桥，避免和 WebView 耦合；reader 页面是唯一持有
   /// InAppWebViewController 的地方。

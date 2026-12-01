@@ -10,7 +10,7 @@ import '../helpers/reader_engine_sources.dart';
 ///
 /// 该链路涉 WebView2 + 平台键盘转发，widget 测试照不到真实按键落 DOM，故用源码扫描
 /// 钉死接线不回退：① 内容层注入 keydown 监听裸 Space；② preventDefault 掐掉浏览器默认
-/// 滚屏；③ 经 callHandler('onSpaceKey') 回传；④ Dart 注册 onSpaceKey handler；⑤ handler
+/// 滚屏；③ 经 fushiBridge.emit('onSpaceKey') 回传；④ Dart 注册 onSpaceKey handler；⑤ handler
 /// 经 _resolveWebViewSpaceAction 走 resolveReaderSpaceOverride 统一解析。
 void main() {
   final File webview = File(
@@ -74,8 +74,8 @@ void main() {
     // ② Dart 侧注册 onSpaceKey handler 并解析动作。
     expect(
       flat,
-      contains("handlerName: 'onSpaceKey'"),
-      reason: 'Dart 必须注册 onSpaceKey handler 接收回传',
+      contains('case ReaderSpaceKey():'),
+      reason: 'Dart 的正文 router 必须接住 onSpaceKey（ReaderSpaceKey）回传',
     );
     expect(
       flat,

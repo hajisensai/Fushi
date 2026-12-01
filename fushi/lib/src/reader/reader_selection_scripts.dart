@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:ui';
 
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 /// TODO-393：阅读器 DOM 里「当前查词句」前后一条上下文句的解析结果。
 /// [normOffset]/[normLength] 是整书归一化偏移（有 [window.fushiReader] 时才有值），
@@ -57,22 +58,6 @@ class ReaderSelectionScripts {
   static String adoptRubySnapTapInvocation(String expectedText) =>
       'JSON.stringify(window.fushiSelection.adoptRubySnapTap('
       '${jsonEncode(expectedText)}) === true)';
-
-  /// 悬停查词背压的宿主侧显式释放（见 webview.part.dart 的 `_fushiHoverLookup*`）：
-  /// onTextSelected 回调处理完一次**悬停**查词（成功、失败、异常都算）后对正文 WebView
-  /// eval 这一句，按 payload 里的 `selectedSeq` 释放 JS 侧在等的那一次。不依赖
-  /// callHandler 的 Promise 是否送达；序号对不上（已被回执释放、又发了新一次）时 JS 侧忽略。
-  /// 非悬停查词（点按 / 键盘）或没有合法序号的 payload 返回 null，调用方什么也不做。
-  static String? hoverLookupSettledInvocation(Map<String, dynamic> payload) {
-    if (payload['fromHover'] != true) return null;
-    final Object? raw = payload['selectedSeq'];
-    if (raw is! num || !raw.isFinite || raw != raw.truncate() || raw <= 0) {
-      return null;
-    }
-    final int seq = raw.toInt();
-    return 'window.__fushiHoverLookupSettled && '
-        'window.__fushiHoverLookupSettled($seq)';
-  }
 
   /// BUG-402：取**浏览器原生选区**（`window.getSelection()`）的纯文本，给桌面
   /// Windows 的 Ctrl+C 复制兼容层用。刻意走原生 `getSelection()` 而非
@@ -234,5 +219,10 @@ class ReaderSelectionScripts {
 
   static String script() => '<script>\n${source()}\n</script>';
 
-  static String source() => ReaderEngineAssets.file('selection');
+  /// 共享选词脚本（`selection.js`）连同它发事件用的发送口。选词脚本一律经
+  /// `window.fushiBridge.emit` 发事件；阅读器的文档先装带信封的那份（这里的不带信封版
+  /// 见到已装的就不动），漫画 / 复习卡面 / 浏览器这些没有 router 的宿主用这里装的不带
+  /// 信封版，wire 与改动前相同。
+  static String source() =>
+      '${webViewEventBridgeScript()}\n${ReaderEngineAssets.file('selection')}';
 }

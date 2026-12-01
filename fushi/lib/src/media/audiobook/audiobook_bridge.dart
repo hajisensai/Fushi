@@ -12,7 +12,7 @@ import 'package:material_ui/material_ui.dart';
 /// WebView ↔ Flutter 双向通道，用于有声书句子高亮和点击跳转。
 ///
 /// fushiReader 架构：不再依赖 ttu IndexedDB / __ttu* JS API，
-/// 改用 window.fushiReader (pagination_scripts) + flutter_inappwebview.callHandler。
+/// 改用 window.fushiReader + window.fushiBridge.emit（阅读器 WebView 的事件发送口）。
 class AudiobookBridge {
   AudiobookBridge._();
 
@@ -110,9 +110,7 @@ window.__fushiRevealBlurredBetween = function(prev, el) {
     if (m.classList && m.classList.contains('blurred')) {
       m.classList.remove('blurred');
     }
-    if (key && window.flutter_inappwebview) {
-      window.flutter_inappwebview.callHandler('onImageRevealed', key);
-    }
+    if (key) window.fushiBridge.emit('onImageRevealed', key);
     revealed++;
   }
   return revealed;
@@ -141,9 +139,7 @@ window.__fushiRevealAllBlurred = function() {
     if (m.classList && m.classList.contains('blurred')) {
       m.classList.remove('blurred');
     }
-    if (key && window.flutter_inappwebview) {
-      window.flutter_inappwebview.callHandler('onImageRevealed', key);
-    }
+    if (key) window.fushiBridge.emit('onImageRevealed', key);
     revealed++;
   }
   return revealed;
@@ -184,9 +180,7 @@ window.__fushiImagePauseAdvance = function(el, reveal, pauseEnabled, fromChapter
   // 无元素带 blurred 类，remove 天然 no-op，与图片暂停功能解耦、零副作用。
   window.__fushiRevealBlurredBetween(prev, el);
   if (!crossed) return false;
-  if (window.flutter_inappwebview) {
-    window.flutter_inappwebview.callHandler('onImageDetected');
-  }
+  window.fushiBridge.emit('onImageDetected');
   if (reveal && pauseEnabled) {
     window.__fushiRevealTarget(crossed);
     return true;
@@ -323,24 +317,6 @@ window.__fushiHighlightSentenceAudioCueById = function(key, reveal, pauseEnabled
 };
 ''';
 
-  /// 章节导航 — 通过 flutter_inappwebview.callHandler 请求 Dart 侧跳章。
-  static const String _chapterNavFn = '''
-window.__sentenceAudioAutoNav = window.__sentenceAudioAutoNav || false;
-
-window.__sentenceAudioRequestNav = async function(n) {
-  window.__sentenceAudioAutoNav = true;
-  try {
-    if (window.flutter_inappwebview) {
-      await window.flutter_inappwebview.callHandler('onChapterNavigationRequested', n);
-    }
-  } catch (e) {
-    console.error('[hoshi] chapter nav error: ' + e);
-  } finally {
-    queueMicrotask(function() { window.__sentenceAudioAutoNav = false; });
-  }
-};
-''';
-
   /// 自动句子标注函数：按日文句末标点分割文本节点，包裹 data-fushi-sid span。
   static const String _annotateFn = '''
 window.__fushiAnnotate = function(chapterHref) {
@@ -431,7 +407,6 @@ window.__fushiAnnotate = function(chapterHref) {
 })();
 $_highlightFn
 $_sentenceAudioFn
-$_chapterNavFn
 $_annotateFn
 void 0;
 ''';
@@ -711,25 +686,6 @@ void 0;
   static String annotateInvocation(String chapterHref) =>
       'if(typeof __fushiAnnotate!=="undefined")'
       '__fushiAnnotate(${jsonEncode(chapterHref)});';
-
-  /// 请求跳转到指定章节。Dart 侧通过 callHandler 处理。
-  static Future<void> requestSectionNav(
-    InAppWebViewController controller, {
-    required int sectionIndex,
-  }) async {
-    await controller.evaluateJavascript(
-      source:
-          '''
-(async function(){
-  if (typeof __sentenceAudioRequestNav !== "undefined") {
-    await __sentenceAudioRequestNav($sectionIndex);
-  } else if (window.flutter_inappwebview) {
-    await window.flutter_inappwebview.callHandler('onChapterNavigationRequested', $sectionIndex);
-  }
-})();
-''',
-    );
-  }
 
   /// 解析 WebView console 消息。返回 null 表示消息与有声书无关。
   static AudiobookClickEvent? parseMessage(Map<String, dynamic> json) {

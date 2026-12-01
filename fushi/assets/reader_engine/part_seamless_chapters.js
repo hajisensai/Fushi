@@ -701,9 +701,7 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
     });
     rebuildEngineIndex();
     S.seq += 1;
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler('onSeamlessChapterActivated', to, from, S.seq);
-    }
+    window.fushiBridge.emit('onSeamlessChapterActivated', to, from, S.seq);
     S.ensureWindow();
     return true;
   };

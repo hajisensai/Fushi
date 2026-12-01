@@ -137,9 +137,7 @@ window.fushiReader = Object.assign({
   // 回传一页（Dart `onEinkScrollPage` → 计数），并清零拖动累计。
   _noteEinkPage: function() {
     this.__einkScrollAccum = 0;
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      try { window.flutter_inappwebview.callHandler('onEinkScrollPage'); } catch (e) {}
-    }
+    window.fushiBridge.emit('onEinkScrollPage');
   },
   _writeContinuousScroll: function(pos) {
     if (this.isVertical()) {
@@ -1126,9 +1124,7 @@ window.fushiReader = Object.assign({
     var r = _reader();
     if (r.chapterTurnEpoch() !== downEpoch) return;
     if (r.claimBoundaryTurn(dir)) return;
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler('onBoundarySwipe', dir);
-    }
+    window.fushiBridge.emit('onBoundarySwipe', dir);
   }
   document.addEventListener('touchstart', function(e) {
     if (e.touches.length !== 1) { hasDown = false; assist = false; return; }

@@ -24,6 +24,7 @@ AudioCue _cue(int i) => AudioCue()
 
 String _doc({bool before = false, bool after = false}) =>
     LyricsModeHtml.generate(
+      documentId: 1,
       cues: <AudioCue>[for (int i = 0; i < 5; i++) _cue(i)],
       currentIndex: 2,
       hasCuesBefore: before,
@@ -73,7 +74,7 @@ void main() {
   test('document splices cues in place and requests edges', () {
     final String doc = _doc(after: true);
     expect(doc, contains('window.__lyricsSpliceCues = function('));
-    expect(doc, contains("callHandler('onLyricsEdge'"));
+    expect(doc, contains("fushiBridge.emit('onLyricsEdge'"));
     // 拼接后由脚本按锚点补偿，浏览器自带的滚动锚定关掉免得补两次。
     expect(doc, contains('overflow-anchor: none'));
   });
@@ -122,7 +123,7 @@ void main() {
       greaterThan(slide),
     );
     expect(reload, isNonNegative);
-    expect(source, contains("handlerName: 'onLyricsEdge'"));
+    expect(source, contains('case LyricsEdge():'));
     final String slideFn = _between(
       source,
       '  bool _slideLyricsWindow({required bool forward, required int anchor}) {',
@@ -160,8 +161,8 @@ void main() {
 
       final String edge = _between(
         source,
-        "handlerName: 'onLyricsEdge',",
-        'controller.addJavaScriptHandler(',
+        'case LyricsEdge():',
+        'case LyricsBrowse():',
       );
       expect(edge, contains('_lyricsFollowsPlayback(ctrl)'));
       expect(edge, contains('_lyricsCueIndexOffset + viewRel'));
@@ -169,10 +170,10 @@ void main() {
 
       final String browse = _between(
         source,
-        "handlerName: 'onLyricsBrowse',",
-        'controller.addJavaScriptHandler(',
+        'case LyricsBrowse():',
+        'case LyricsVisible():',
       );
-      expect(browse, contains('_lyricsJsBrowsing = browsing'));
+      expect(browse, contains('_lyricsJsBrowsing = event.browsing'));
       expect(browse, contains('_resyncLyricsOverlayToAudio()'));
     },
   );
@@ -182,15 +183,15 @@ void main() {
     expect(
       doc,
       contains(
-        "bridge.callHandler('onLyricsEdge', dir, window.__fushiLyricsLoadGeneration,\n"
-        '        _lyViewAnchorIndex());',
+        "window.fushiBridge.emit('onLyricsEdge', dir, window.__fushiLyricsLoadGeneration,\n"
+        '      _lyViewAnchorIndex()).then(null, function() { _lyEdgeWant &= ~bit; });',
       ),
     );
     expect(doc, contains('window.__lyricsEdgeIdle = function(dir)'));
     expect(
       doc,
       contains(
-        "bridge.callHandler('onLyricsBrowse', on, window.__fushiLyricsLoadGeneration);",
+        "window.fushiBridge.emit('onLyricsBrowse', on, window.__fushiLyricsLoadGeneration);",
       ),
     );
     // 浏览态只经 _lySetBrowsing 写（否则 Dart 收不到进出）。

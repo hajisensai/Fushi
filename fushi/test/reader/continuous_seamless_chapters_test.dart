@@ -23,6 +23,7 @@ import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_js_event_source.dart';
 
 /// 反馈 R7k887yaJI ③：连续（滚动）模式章节无缝衔接（设计
 /// `docs/specs/2026-11-07-continuous-seamless-chapters-design.md`）。
@@ -263,7 +264,7 @@ void main() {
     final String page = maskCommentsAndScriptLines(readReaderPageSource());
 
     test('注册 onSeamlessChapterActivated，config 由 _seamlessEngineConfig 派生', () {
-      expect(page, contains("handlerName: 'onSeamlessChapterActivated'"));
+      expect(page, contains('case ReaderSeamlessChapterActivated():'));
       expect(page, contains('seamlessChapters: seamless.active'));
       expect(page, contains('seamlessChapterIndex: seamless.index'));
       expect(page, contains('seamlessChapterOrder: seamless.order'));
@@ -394,7 +395,9 @@ void main() {
         'if (r.chapterTurnEpoch() !== downEpoch) return;',
       );
       final int claim = bEnd.indexOf('if (r.claimBoundaryTurn(dir)) return;');
-      final int handoff = bEnd.indexOf("callHandler('onBoundarySwipe', dir)");
+      final int handoff = bEnd.indexOf(
+        "fushiBridge.emit('onBoundarySwipe', dir)",
+      );
       expect(epoch, greaterThan(0));
       expect(claim, greaterThan(epoch));
       expect(handoff, greaterThan(claim));
@@ -443,12 +446,7 @@ void main() {
 
     test('Dart 边界换章：意图相对发出时的章号，await 期间换过章就作废', () {
       final String page = maskCommentsAndScriptLines(readReaderPageSource());
-      final int handler = page.indexOf("handlerName: 'onBoundarySwipe'");
-      expect(handler, isNonNegative);
-      final String body = page.substring(
-        handler,
-        page.indexOf('controller.addJavaScriptHandler(', handler + 1),
-      );
+      final String body = readerJsEventCaseBody(page, 'ReaderBoundarySwipe');
       final int capture = body.indexOf(
         'final int fromChapter = _currentChapter;',
       );

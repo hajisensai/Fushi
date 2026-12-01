@@ -5,10 +5,14 @@ import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_injection_batch.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 /// test/js 的 jsdom 测试读的 Dart 产物夹具（相对 `fushi/`）。
 const String kReaderEngineJsFixturePath =
     '../test/js/fixtures/reader_engine_dart.json';
+
+/// 夹具注入批里事件发送口的文档 id。
+const int kReaderEngineFixtureDocumentId = 7;
 
 /// 夹具里代替引擎文件内容的占位符（jsdom 侧按名换成 `assets/reader_engine/<name>.js`）。
 String readerEngineFilePlaceholder(String name) =>
@@ -91,6 +95,13 @@ String readerEngineJsFixture() {
         segment: readerInjectionSegmentPlaceholder(segment),
     }).script,
     'highlightBridgeInstall': HighlightBridge.installScript,
+    // 装章注入批第一段：带信封的事件发送口（doc 与 [readerEngineFixtureConfig] 的
+    // navigationGeneration 对应 jsdom 测试里断言的信封）。
+    'bridgeInstall': webViewEventBridgeScript(
+      envelope: (doc: kReaderEngineFixtureDocumentId, gen: 1),
+    ),
+    // 没有 router 的宿主（漫画 / 复习卡面 / 浏览器）经 ReaderSelectionScripts.source() 装的那份。
+    'plainBridgeInstall': webViewEventBridgeScript(),
   };
   return '${const JsonEncoder.withIndent('  ').convert(data)}\n';
 }

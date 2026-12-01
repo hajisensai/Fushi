@@ -98,7 +98,7 @@ void main() {
       final String js = ReaderCaretScripts.source();
       expect(js, contains("this.el.classList.remove('blurred');"));
       expect(js, contains('window.__fushiImageRevealKey(this.el)'));
-      expect(js, contains("callHandler('onImageRevealed', revealKey)"));
+      expect(js, contains("fushiBridge.emit('onImageRevealed', revealKey)"));
       expect(js, contains('window.__fushiMarkImageRevealed(revealKey)'));
     });
 
@@ -108,10 +108,10 @@ void main() {
         engine: const <String>['install', 'wheel_paged'],
       );
       // 点击揭开回传。
-      expect(src, contains("callHandler('onImageRevealed', key)"));
+      expect(src, contains("fushiBridge.emit('onImageRevealed', key)"));
       expect(src, contains('window.__fushiMarkImageRevealed(key)'));
       // 注册处理器把 key 收进会话内存集。
-      expect(src, contains("handlerName: 'onImageRevealed'"));
+      expect(src, contains('case ReaderImageRevealed():'));
       expect(src, contains('_revealedImageKeys.add(key)'));
       // BUG-1140 第二阶段①：会话集不再嵌进脚本源码，改随每章 config 下发。
       expect(src, contains('revealedKeys: _revealedImageKeys.toList(),'));

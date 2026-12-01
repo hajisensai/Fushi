@@ -69,14 +69,14 @@ void main() {
       );
       final String handler = slice(
         webview,
-        "handlerName: 'onPointerSeek'",
+        'Future<void> _onBodyPointerSeek(ReaderPointerSeek event)',
         'hostOwnsWebViewPointerInput',
       );
       expect(
         handler,
         contains('isSeekToClickedSentenceButton(registry, button)'),
       );
-      expect(handler, contains('_seekToClickedSentence(x, y)'));
+      expect(handler, contains('_seekToClickedSentence(event.x, event.y)'));
     });
   });
 

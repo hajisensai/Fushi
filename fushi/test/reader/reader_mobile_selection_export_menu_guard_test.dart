@@ -133,12 +133,12 @@ void main() {
       ).readAsStringSync();
       final String handler = _between(
         webview,
-        "handlerName: 'onTapEmpty'",
-        "handlerName: 'onSwipe'",
+        'case ReaderTapEmpty():',
+        'case ReaderVnBlankTap():',
       );
       // 空白单击语义收口在 _handleReaderBlankTap（GitHub #3088：单击查词关闭时
       // 点正文也走它）。
-      expect(handler, contains('_handleReaderBlankTap(args, sizeIndex: 2);'));
+      expect(handler, contains('_handleReaderBlankTap('));
       final String body = _between(
         chromePart,
         'void _handleReaderBlankTap(',

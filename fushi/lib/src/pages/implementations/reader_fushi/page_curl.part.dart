@@ -163,19 +163,18 @@ extension _ReaderPageCurl on _ReaderFushiPageState {
   /// [PageCurlDrag] 句柄在卷页不可用 / 换章在飞 / 已有卷页会话时按普通滑动处理（松手
   /// 经 [_ReaderPageCurlHost.swipeTurn] 走 [_paginate]，在飞时排队重放），后续
   /// move / end / cancel 只交给这个句柄。
-  void _onPageCurlDrag(List<dynamic> args) {
-    if (args.isEmpty) return;
-    final String phase = args[0] as String;
-    double arg(int i) =>
-        i < args.length && args[i] is num ? (args[i] as num).toDouble() : 0;
+  void _onPageCurlDrag(ReaderPageCurlDrag event) {
     final Size size = _pageCurlSize;
-    final Offset position = Offset(arg(1) * size.width, arg(2) * size.height);
-    switch (phase) {
-      case 'start':
+    final Offset position = Offset(event.x * size.width, event.y * size.height);
+    switch (event.phase) {
+      case ReaderPageCurlPhase.start:
         _focusOwnership.reclaim(FocusReclaimCause.gesture);
         // 上一次手势的 end / cancel 丢了：不让它继续占着会话。
         _pageCurlDrag?.cancel();
-        final Offset start = Offset(arg(4) * size.width, arg(5) * size.height);
+        final Offset start = Offset(
+          event.startX * size.width,
+          event.startY * size.height,
+        );
         final bool leftIsForward = _readerSwipeLeftIsForward;
         final bool movedLeft = position.dx < start.dx;
         final PageCurlDrag drag = _ensurePageCurl().dragStart(
@@ -187,13 +186,13 @@ extension _ReaderPageCurl on _ReaderFushiPageState {
         );
         _pageCurlDrag = drag;
         drag.update(position);
-      case 'move':
+      case ReaderPageCurlPhase.move:
         _pageCurlDrag?.update(position);
-      case 'end':
+      case ReaderPageCurlPhase.end:
         final PageCurlDrag? drag = _pageCurlDrag;
         _pageCurlDrag = null;
-        drag?.end(position, arg(3) * size.width);
-      case 'cancel':
+        drag?.end(position, event.velocity * size.width);
+      case ReaderPageCurlPhase.cancel:
         final PageCurlDrag? drag = _pageCurlDrag;
         _pageCurlDrag = null;
         drag?.cancel();

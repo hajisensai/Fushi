@@ -18,6 +18,7 @@ const path = require('path');
 const vm = require('vm');
 
 const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 const source = engineFile('selection');
 
 function extractMethod(name) {
@@ -65,6 +66,7 @@ function makeHarness(sc) {
   const windowObj = {
     flutter_inappwebview: { callHandler(name) { if (name === 'onTapEmpty') calls.onTapEmpty++; } },
   };
+  installEventBridge(windowObj);
   const sandbox = {
     document: documentObj,
     window: windowObj,

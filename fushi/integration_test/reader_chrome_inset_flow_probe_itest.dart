@@ -184,14 +184,10 @@ void main() {
 
             await snap('01-squeeze-open');
             // 点空白 → 挤压态收起 chrome（走真实 JS→Dart 通道）。
-            await runJs(
-              "window.flutter_inappwebview.callHandler('onTapEmpty', 100, 100)",
-            );
+            await runJs("window.fushiBridge.emit('onTapEmpty', 100, 100)");
             await tester.pump(const Duration(seconds: 2));
             await snap('02-squeeze-hidden');
-            await runJs(
-              "window.flutter_inappwebview.callHandler('onTapEmpty', 100, 100)",
-            );
+            await runJs("window.fushiBridge.emit('onTapEmpty', 100, 100)");
             await tester.pump(const Duration(seconds: 2));
             await snap('03-squeeze-shown');
             // 切到悬浮态（与设置页同一条路：toggle + 重锚通知）。
@@ -202,9 +198,7 @@ void main() {
             await snap('04-floating-just-switched');
             await tester.pump(const Duration(seconds: 6));
             await snap('05-floating-autohidden');
-            await runJs(
-              "window.flutter_inappwebview.callHandler('onTapEmpty', 100, 100)",
-            );
+            await runJs("window.fushiBridge.emit('onTapEmpty', 100, 100)");
             await tester.pump(const Duration(seconds: 2));
             await snap('06-floating-revealed');
             await tester.pump(const Duration(seconds: 6));

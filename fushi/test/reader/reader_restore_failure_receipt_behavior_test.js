@@ -36,6 +36,7 @@
 
 const assert = require('node:assert');
 const { readPayload, shellObjectLiteral, compileScript } = require('./reader_harness_support.js');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 
 const scripts = readPayload();
 const GENERATION = 7;
@@ -58,6 +59,7 @@ function makeEnv(extraC) {
     flutter_inappwebview: { callHandler: (...args) => calls.push(args) },
     addEventListener: () => {},
   };
+  installEventBridge(window);
   const console = { error: (...args) => errors.push(args.map(String).join(' ')), log: () => {} };
   window.console = console;
   const document = {

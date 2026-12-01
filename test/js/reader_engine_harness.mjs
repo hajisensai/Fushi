@@ -91,8 +91,8 @@ const CHAPTER_BODY = "<p>吾輩は猫である。名前はまだ無い。</p><p>
 
 /**
  * 建一个已加载完的章节文档，像装章那样一次求值注入批（引擎 + boot + [segments] 里的
- * 其余段）。返回 `{ dom, window, calls, errors, result }`：calls 是经 `callHandler` 发给
- * Dart 的全部消息（`[name, ...args]`），errors 是求值本身抛出的异常（注入批把每段的异常
+ * 其余段，第一段照 Dart 装好带信封的事件发送口）。返回 `{ dom, window, calls, errors, result }`：
+ * calls 是经 `fushiBridge.emit` → `callHandler` 发给 Dart 的全部消息（`[name, ...args, 信封]`），errors 是求值本身抛出的异常（注入批把每段的异常
  * 都接住并回报，正常应为空），result 是 evaluate 的返回值（各段成败表）。
  */
 export async function installEngine(
@@ -135,6 +135,7 @@ export async function installEngine(
   const C = engineConfig(mode, config);
   try {
     result = JSON.parse(window.eval(injectionBatch({
+      bridge: DART_FIXTURE.bridgeInstall,
       engine: assembleEngine(mode, { modeFiles }),
       boot: engineBoot(C),
       ...segments,

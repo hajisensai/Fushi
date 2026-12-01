@@ -4,6 +4,10 @@ import 'dart:convert';
 ///
 /// 段的顺序就是执行顺序；每段是一个独立的失败域（见 [ReaderInjectionBatch]）。
 enum ReaderInjectionSegment {
+  /// 这份文档的事件发送口 `window.fushiBridge`（带信封，`webViewEventBridgeScript`）。
+  /// 必须排第一：其余各段与它们的失败回报都经它发事件。
+  bridge,
+
   /// 正文引擎源码（按 view mode memoized 的那份，定义 `window.__fushiEngine`）。
   engine,
 
@@ -77,13 +81,11 @@ class ReaderInjectionBatch {
       ..writeln('var ok = {};')
       ..writeln('function fail(id, e) {')
       ..writeln('  ok[id] = false;')
-      ..writeln('  try {')
       ..writeln(
-        '    window.flutter_inappwebview.callHandler('
+        '  if (window.fushiBridge) window.fushiBridge.emit('
         "'$kReaderInjectionSegmentFailedHandler', id, "
         'String((e && e.stack) || e));',
       )
-      ..writeln('  } catch (_ignored) {}')
       ..writeln('}');
     segments.forEach((ReaderInjectionSegment segment, String source) {
       final String id = jsonEncode(segment.wireName);

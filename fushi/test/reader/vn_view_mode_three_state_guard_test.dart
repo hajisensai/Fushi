@@ -219,7 +219,9 @@ void main() {
       // 手势）。JS 只回传事实，翻页/唤栏由 Dart 判——详见
       // vn_blank_tap_chrome_reveal_bug1195_test.dart。
       expect(
-        readerEngineFile('install').contains("callHandler('onVnBlankTap')"),
+        readerEngineFile(
+          'install',
+        ).contains("fushiBridge.emit('onVnBlankTap')"),
         isTrue,
         reason: 'VN blank-tap must be routed to Dart, not paginated in JS',
       );

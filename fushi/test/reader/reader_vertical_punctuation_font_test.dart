@@ -127,6 +127,7 @@ void main() {
   group('歌词竖排共用同一子集', () {
     String lyrics({required bool vertical, String language = 'ja'}) =>
         LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[
             AudioCue()
               ..id = 1

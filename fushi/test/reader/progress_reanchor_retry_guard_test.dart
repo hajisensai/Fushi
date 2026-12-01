@@ -12,7 +12,7 @@ import '../helpers/reader_engine_sources.dart';
 ///
 /// 根因修复（轮询 → 事件）：JS 侧把 _reanchorPending 的写入收敛到单一 setter
 /// `_setReanchorPending`（_sharedJs，两 shell 共用），true→false（重锚 settle）那一刻
-/// callHandler('onReanchorSettled') 通知 Dart；Dart 侧（webview.part.dart）注册该 handler，
+/// fushiBridge.emit('onReanchorSettled') 通知 Dart；Dart 侧（webview.part.dart）注册该 handler，
 /// 收到即补刷一次进度。任何一处清旗（含 commit 成功之外的逃逸路径）都会通知，轮询重试
 /// 机制整体删除。本守卫盯死：清旗单点化（除 setter 外无直接赋值）、settle 通知存在、
 /// Dart handler 接线、轮询不复活、onAfterCommit 补刷仍在。
@@ -54,7 +54,7 @@ void main() {
     final String body = js.substring(start, end);
     expect(
       body,
-      contains("callHandler('onReanchorSettled')"),
+      contains("fushiBridge.emit('onReanchorSettled')"),
       reason: 'settle（true→false）必须经 bridge 通知 Dart 补刷进度',
     );
     // 只在真的发生 true→false 转换时通知（置 true / false→false 不得刷屏）。
@@ -72,10 +72,10 @@ void main() {
     );
     expect(
       webview,
-      contains("handlerName: 'onReanchorSettled'"),
+      contains('case ReaderReanchorSettled():'),
       reason: 'webview.part.dart 必须注册 settle 通知 handler',
     );
-    final int start = webview.indexOf("handlerName: 'onReanchorSettled'");
+    final int start = webview.indexOf('case ReaderReanchorSettled():');
     final String body = webview.substring(start, start + 400);
     expect(
       body,

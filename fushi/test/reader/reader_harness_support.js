@@ -9,6 +9,7 @@
 const assert = require('node:assert');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { plainEventBridgeSource } = require('../helpers/webview_event_bridge_fake.js');
 
 /// Dart 测试把 payload 经 stdin 送进来（`test/helpers/node_runtime.dart` 的 runNodeHarness）。
 /// 跑手要在探测 Chrome / 提前退出之前读：先退出时 Dart 那头的写端会撞上已关闭的管道。
@@ -104,7 +105,9 @@ function vnShellConfig(overrides) {
 function vnShellPage(scripts, body, boot) {
   const bridge = 'window.__fushiShells={};window.__handlerCalls=[];' +
     'window.flutter_inappwebview={callHandler:function(name){' +
-    'window.__handlerCalls.push(name);return Promise.resolve(null);}};';
+    'window.__handlerCalls.push(name);return Promise.resolve(null);}};' +
+    // 生产发送口（Dart webViewEventBridgeScript）：页面脚本只经 window.fushiBridge.emit 回报。
+    plainEventBridgeSource();
   return '<!doctype html><html><head><meta charset="utf-8">' +
     // 与生产（reader_fushi_page.dart）一样带 id：VN 量书本块级小图时按这个 id 排除阅读器样式。
     '<style id="fushi-reader-style">' + scripts.css + '</style>' +

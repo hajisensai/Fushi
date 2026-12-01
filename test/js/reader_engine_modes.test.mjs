@@ -51,7 +51,7 @@ test("a mode that misses a contract method fails loudly before boot", async () =
   const { window, calls, errors, result } = await installEngine("paginated", { modeFiles: [broken] });
   // 注入批接住了 boot 段的异常：求值本身不抛，boot 段记失败并经统一 handler 回报 Dart。
   assert.deepEqual(errors, []);
-  assert.deepEqual(result, { engine: true, boot: false });
+  assert.deepEqual(result, { bridge: true, engine: true, boot: false });
   const reported = calls.find((c) => c[0] === "onInjectionSegmentFailed");
   assert.ok(reported, JSON.stringify(calls));
   assert.equal(reported[1], "boot");
@@ -140,7 +140,7 @@ for (const mode of MODES) {
     touch("touchend", 100, 304);
     const swipes = calls.slice(before).filter((c) => c[0] === "onSwipe");
     if (STRATEGY[mode].swipeTurnsPage) {
-      assert.deepEqual(swipes, [["onSwipe", "left"]]);
+      assert.deepEqual(swipes.map((c) => c.slice(0, -1)), [["onSwipe", "left"]]);
     } else {
       assert.deepEqual(swipes, []);
     }

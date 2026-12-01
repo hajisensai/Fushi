@@ -22,7 +22,7 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 /// 三层：
 /// ① 同源：两个注入点的产物都**逐字包含** [readerEngineFile('wheel_paged')]；
 /// ② 唯一：全语料里 `function _isTrackpadWheel(` / `function _handlePagedWheelTick(`
-///    / `callHandler('onWheelPaginate'` 各只出现一次（再抄一遍立刻转红）；
+///    / `fushiBridge.emit('onWheelPaginate'` 各只出现一次（再抄一遍立刻转红）；
 /// ③ 行为：把 **生产 spread HTML 里的脚本**原样丢进 node 真跑，断言四条
 ///    `_isTrackpadWheel` 判据与主轴抖动余量都真的生效。第三层是本 PR 核心新逻辑
 ///    此前**零覆盖**的那块——`_isTrackpadWheel` 整个改成 `return false` 以前全套
@@ -47,6 +47,7 @@ void main() {
       );
 
       final String spread = buildSpreadPageHtml(
+        documentId: 1,
         navigationGeneration: 1,
         leftUrl: 'fushi.local/l.png',
         rightUrl: 'fushi.local/r.png',
@@ -86,7 +87,7 @@ void main() {
         reason: '分页 wheel tick 只能有一份定义',
       );
       expect(
-        countOf("callHandler('onWheelPaginate'"),
+        countOf("fushiBridge.emit('onWheelPaginate'"),
         1,
         reason:
             '滚轮桥的回传点只能有一处；spread 若再自己 callHandler 一次，'
@@ -96,6 +97,7 @@ void main() {
 
     test('spread 生产 HTML 真跑：四条触摸板判据 + 主轴抖动余量（行为级）', () {
       final String html = buildSpreadPageHtml(
+        documentId: 1,
         navigationGeneration: 1,
         leftUrl: 'fushi.local/l.png',
         rightUrl: 'fushi.local/r.png',

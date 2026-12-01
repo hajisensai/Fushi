@@ -2428,18 +2428,17 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   }
 
   /// VN 引擎 `onTextLeadsScreenCues` 回调：当前屏句子首尾 → 控制器。
-  void _onTextLeadsScreenCues(List<dynamic> args) {
+  void _onTextLeadsScreenCues(ReaderTextLeadsScreenCues event) {
     final AudiobookPlayerController? ctrl = _audiobookController;
-    if (ctrl == null || !ctrl.textLeads || args.isEmpty) return;
+    if (ctrl == null || !ctrl.textLeads) return;
     // 进章 / 恢复位置期间 VN 可能先渲一屏过渡屏再落到目标屏：只认落定后的那一屏
     // （_onRestoreComplete 会强制补报），否则音频会先跳到过渡屏再跳回来。
     if (_restoreInFlight) return;
     final TextLeadsPageBounds? bounds = textLeadsBoundsFromPayload(
-      args[0]?.toString() ?? '',
+      event.payload,
       _cachedAllCues ?? const <AudioCue>[],
     );
-    final bool adoptOnly = args.length > 1 && args[1] == 'adopt';
-    unawaited(ctrl.onReaderPageBounds(bounds, adoptOnly: adoptOnly));
+    unawaited(ctrl.onReaderPageBounds(bounds, adoptOnly: event.adoptOnly));
   }
 }
 

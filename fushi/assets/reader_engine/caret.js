@@ -1004,13 +1004,11 @@ window.fushiCaret = {
             if (revealKey && window.__fushiMarkImageRevealed) {
               window.__fushiMarkImageRevealed(revealKey);
             }
-            if (revealKey && window.flutter_inappwebview) {
-              window.flutter_inappwebview.callHandler('onImageRevealed', revealKey);
-            }
+            if (revealKey) window.fushiBridge.emit('onImageRevealed', revealKey);
           }
           return 'activated';
         }
-        window.flutter_inappwebview.callHandler('onImageTap', this.el.src);
+        window.fushiBridge.emit('onImageTap', this.el.src);
         return 'activated';
       }
       var asLink = this.el.matches('a[href]') || !!this.el.closest('a[href]');

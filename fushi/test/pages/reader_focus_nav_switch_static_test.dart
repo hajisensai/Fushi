@@ -6,6 +6,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_js_event_source.dart';
 
 /// 合并守卫：阅读器焦点系统（reader_focus_guards）。
 /// 本文件是该家族的 host：除本身的 BUG-161（焦点导航分支门控在全局开关上）外，
@@ -270,14 +271,14 @@ void main() {
     // 每个纯指针手势 JS 回调（用户触摸 WebView 触发 → WebView 抢焦点）都必须在
     // 回调体内夺回阅读器焦点，否则该手势之后 ESC / 快捷键失效（BUG-136）。
     for (final String handler in <String>[
-      'onSwipe', // 滑动 + 鼠标滚轮翻页（JS wheel 也 callHandler('onSwipe')）
-      'onBoundarySwipe', // 边界手势 → 翻章
-      'onTapEmpty', // 点空白切底栏
+      'ReaderSwipe', // onSwipe：滑动 + 鼠标滚轮翻页（JS wheel 也 emit('onSwipe')）
+      'ReaderBoundarySwipe', // onBoundarySwipe：边界手势 → 翻章
+      'ReaderTapEmpty', // onTapEmpty：点空白切底栏
     ]) {
       test("'$handler' 回调体内回收焦点（FocusReclaimCause.gesture）", () {
-        // 2026-10-04 歌词覆盖层有自己的 WebView，同名桥（onTapEmpty）注册两处
-        // （正文 + 歌词）——每一处都必须回收焦点，不能只验第一处。
-        final List<String> bodies = _handlerCallbackBodies(code, handler);
+        // 2026-10-04 歌词覆盖层有自己的 WebView，同名事件（onTapEmpty）落地两处
+        // （正文 + 歌词各自的 router）——每一处都必须回收焦点，不能只验第一处。
+        final List<String> bodies = readerJsEventCaseBodies(code, handler);
         expect(bodies, isNotEmpty);
         for (final String handlerBody in bodies) {
           // 正文 onTapEmpty 委托给 _handleReaderBlankTap（GitHub #3088：单击查词
@@ -297,7 +298,7 @@ void main() {
     }
 
     test("'onTap' 回调（切栏/无选区分支）夺回焦点", () {
-      final String body = _handlerCallbackBody(code, 'onTap');
+      final String body = readerJsEventCaseBody(code, 'ReaderTap');
       expect(
         body.contains('_focusOwnership.reclaim(FocusReclaimCause.gesture)'),
         isTrue,
@@ -318,20 +319,6 @@ void main() {
   });
 }
 
-/// 取某个 `handlerName: '<name>'` 之后、到下一个 `handlerName:`（或文件末尾）之前的
-/// 源码片段，作为该回调体的近似范围，用于断言夺回焦点的调用确实接在该回调里。
-/// [handlerName] 的全部注册处（正文 WebView 与歌词覆盖层 WebView 可能各注册一份）。
-List<String> _handlerCallbackBodies(String code, String handlerName) {
-  final List<String> out = <String>[];
-  int start = code.indexOf("handlerName: '$handlerName'");
-  while (start >= 0) {
-    final int next = code.indexOf('handlerName:', start + 1);
-    out.add(next < 0 ? code.substring(start) : code.substring(start, next));
-    start = code.indexOf("handlerName: '$handlerName'", start + 1);
-  }
-  return out;
-}
-
 /// 取 `[signature]` 起到方法体结束（两格缩进的 `}` 行）的源码。
 String _methodBody(String code, String signature) {
   final int start = code.indexOf(signature);
@@ -339,17 +326,6 @@ String _methodBody(String code, String signature) {
   final int end = code.indexOf('\n  }\n', start);
   expect(end, greaterThan(start), reason: '`$signature` 方法体没闭合');
   return code.substring(start, end);
-}
-
-String _handlerCallbackBody(String code, String handlerName) {
-  final int start = code.indexOf("handlerName: '$handlerName'");
-  expect(
-    start,
-    isNonNegative,
-    reason: "找不到 handlerName: '$handlerName' —— 回调被改名/移除，更新此守卫",
-  );
-  final int next = code.indexOf('handlerName:', start + 1);
-  return next < 0 ? code.substring(start) : code.substring(start, next);
 }
 
 /// 折叠所有连续空白为单个空格，便于匹配被 dart format 折行的多行表达式。

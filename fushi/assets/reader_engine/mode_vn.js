@@ -1222,9 +1222,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     for (var i = from + 1; i < targetIndex; i++) {
       if (!this.isMediaOnlyScreen(this.screens[i])) continue;
       this.renderScreen(i, true);
-      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-        window.flutter_inappwebview.callHandler('onImageDetected');
-      }
+      window.fushiBridge.emit('onImageDetected');
       return true;
     }
     return false;
@@ -3679,7 +3677,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     return { type: 'sid', first: picked[0], last: picked[picked.length - 1] };
   },
   reportTextLeadsScreenCues: function(force, adopt) {
-    if (!window.flutter_inappwebview || !window.flutter_inappwebview.callHandler) return;
+    if (!window.fushiBridge.available()) return;
     var payload;
     try {
       payload = JSON.stringify(this.textLeadsScreenCues());
@@ -3689,7 +3687,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var key = this.currentScreenIndex + '|' + payload;
     if (!force && key === this.lastTextLeadsReportKey) return;
     this.lastTextLeadsReportKey = key;
-    window.flutter_inappwebview.callHandler('onTextLeadsScreenCues', payload, adopt ? 'adopt' : 'change');
+    window.fushiBridge.emit('onTextLeadsScreenCues', payload, adopt ? 'adopt' : 'change');
   },
   // 中键「跳到点击句」反查（Dart `_seekToClickedSentence` 调 cueIdAtPoint，查词载荷的
   // audioCuePayload 调 cueIdAtDomPoint）。分页 / 连续 shell 按 cue↔DOM 映射表反查，VN 屏上

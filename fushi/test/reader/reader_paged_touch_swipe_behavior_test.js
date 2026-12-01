@@ -39,6 +39,7 @@ const { readPayload } = require('./reader_harness_support.js');
 // reader_fushi/webview.part.dart. The slice markers are unchanged, so the
 // harness now reads the part file (the slice lives entirely inside it).
 const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 const source = engineFile('install');
 
 // Extract the self-contained handler slice: from the strategy-method helpers
@@ -160,6 +161,7 @@ function makeHarness(continuousMode, opts) {
       },
     },
   };
+  installEventBridge(windowObj);
 
   const sandbox = {
     // ELEMENT_NODE 不能少：缺了它，生产代码里

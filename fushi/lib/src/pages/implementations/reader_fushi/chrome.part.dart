@@ -12,12 +12,10 @@ part of '../reader_fushi_page.dart';
 /// `setState(` calls (`_toggleChrome`, `_reloadWithCurrentSettings`,
 /// `_onThemeChanged`, and the two in `_toggleFavoriteSentence`) forwarded
 /// through the main-shell `_rebuild(` helper (extensions cannot call the
-/// @protected `State.setState` directly), and (2) the two class statics that
-/// stay in the shell because their other call sites live in the still-in-shell
-/// WebView region — `_colorToCssRgba` (called from `_customThemeTextCss`) and
-/// `_toDouble` (called from `_addBookmarkAtCurrentPosition`) — referenced here
-/// fully qualified as `_ReaderFushiPageState._colorToCssRgba` /
-/// `_ReaderFushiPageState._toDouble`.
+/// @protected `State.setState` directly), and (2) the class static that stays
+/// in the shell because its other call sites live in the still-in-shell WebView
+/// region — `_colorToCssRgba` (called from `_customThemeTextCss`) — referenced
+/// here fully qualified as `_ReaderFushiPageState._colorToCssRgba`.
 ///
 /// The two class statics whose only call sites moved with this domain
 /// (`_themeMap`, used by `_readerThemeColors`; `_didScroll`, used by
@@ -1468,23 +1466,24 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 丢掉当前句属于双重副作用；底栏已经可见时，下一次空白点击才推进。
   /// indZkg2A0I：按「点击翻页区域」模板分发一次**没有点到文字**的点击。
   ///
-  /// [args] 是 JS 回传的参数表：`args[xIndex]` / `args[xIndex + 1]` 为视口 CSS
-  /// 坐标，`args[sizeIndex]` / `args[sizeIndex + 1]` 为 `innerWidth` /
-  /// `innerHeight`（缺省紧跟在 onTap 的 shift 旗之后，即下标 3）。命中翻页区就
-  /// 翻页、夺回焦点并返回 true；未命中（模板关闭 / 点在中间 / 坐标缺失）返回
-  /// false，调用方照旧走工具栏分支。三种 view mode 共用 [_paginate]，含义见
+  /// 坐标是视口 CSS 坐标，[viewportWidth] / [viewportHeight] 为 `innerWidth` /
+  /// `innerHeight`。命中翻页区就翻页、夺回焦点并返回 true；未命中（模板关闭 / 点在中间 /
+  /// 坐标缺失）返回 false，调用方照旧走工具栏分支。三种 view mode 共用 [_paginate]，含义见
   /// reader_tap_zones.dart；歌词覆盖层有自己的桥，不经这里。
-  bool _turnPageByTapZone(List<dynamic> args, int xIndex, {int sizeIndex = 3}) {
+  bool _turnPageByTapZone({
+    required double? x,
+    required double? y,
+    required double? viewportWidth,
+    required double? viewportHeight,
+  }) {
     if (_lyricsMode) return false;
     final ReaderTapZoneLayout layout = ReaderFushiSource.instance.tapZoneLayout;
     if (layout == ReaderTapZoneLayout.disabled) return false;
-    double? at(int i) =>
-        i < args.length ? _ReaderFushiPageState._toDouble(args[i]) : null;
     final ({double x, double y})? point = normalizeReaderTapPoint(
-      x: at(xIndex),
-      y: at(xIndex + 1),
-      viewportWidth: at(sizeIndex),
-      viewportHeight: at(sizeIndex + 1),
+      x: x,
+      y: y,
+      viewportWidth: viewportWidth,
+      viewportHeight: viewportHeight,
     );
     if (point == null) return false;
     final ReaderNavigationDirection? direction = readerTapZoneTurn(
@@ -1500,11 +1499,15 @@ extension _ReaderChrome on _ReaderFushiPageState {
     return true;
   }
 
-  /// 正文「空白单击」的唯一语义：JS 选词判空白回传的 `onTapEmpty`
-  /// （`args` = x, y, 视口宽, 视口高 → [sizeIndex] 2），以及「单击查词」关闭时
-  /// 落到正文上的 `onTap`（`args` = x, y, shift, 视口宽, 视口高 → [sizeIndex] 3，
-  /// GitHub #3088：关掉单击查词后点正文就是点空白，不能被吞掉）。
-  void _handleReaderBlankTap(List<dynamic> args, {required int sizeIndex}) {
+  /// 正文「空白单击」的唯一语义：JS 选词判空白回传的 `onTapEmpty`，以及「单击查词」
+  /// 关闭时落到正文上的 `onTap`（GitHub #3088：关掉单击查词后点正文就是点空白，不能被
+  /// 吞掉）。坐标与视口尺寸缺省 ⇒ 不参与点击翻页区域模板（标题行单击）。
+  void _handleReaderBlankTap({
+    double? x,
+    double? y,
+    double? viewportWidth,
+    double? viewportHeight,
+  }) {
     // TODO-1027：有可见查词弹窗时，这一击是 dismiss barrier 转发的真点击命中空白
     // （onDismissBarrierTap → _selectTextAt 命中真空白才 fire onTapEmpty）。此时按
     // barrier 旧语义清整栈（clearDictionaryResult → onAllPopupsDismissed 续播
@@ -1520,8 +1523,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // indZkg2A0I：点击翻页区域模板认领两侧（或上下）三分之一；中间三分之一与
     // 关闭模板时落到下面原来的工具栏分支。查词弹窗在场时上面已经 return，
     // 所以「点空白关弹窗」永远先于翻页。
-    if (args.length >= sizeIndex + 2 &&
-        _turnPageByTapZone(args, 0, sizeIndex: sizeIndex)) {
+    if (_turnPageByTapZone(
+      x: x,
+      y: y,
+      viewportWidth: viewportWidth,
+      viewportHeight: viewportHeight,
+    )) {
       return;
     }
     // TODO-975 决策#3：开启「点空白处隐藏控制栏」即底栏悬浮模式。此时点空白

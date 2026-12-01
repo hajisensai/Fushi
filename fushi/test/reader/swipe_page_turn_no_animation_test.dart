@@ -154,13 +154,13 @@ void main() {
     );
     expect(
       src,
-      contains("callHandler('onWheelPaginate'"),
+      contains("fushiBridge.emit('onWheelPaginate'"),
       reason: 'paged wheel helper must still bridge to the Dart handler',
     );
     // 分页滚轮不再经 onSwipe（那是触摸/鼠标拖动专用，受 invertSwipeDirection 管）。
     expect(
       wheelBlock,
-      isNot(contains("callHandler('onSwipe'")),
+      isNot(contains("fushiBridge.emit('onSwipe'")),
       reason: 'TODO-737: 滚轮翻页改走 onWheelPaginate，wheel 块内不得再回传 onSwipe',
     );
 
@@ -191,13 +191,13 @@ void main() {
     // onBoundarySwipe。TODO-737 后分页通道是 onWheelPaginate，连续分支同样不得回传。
     expect(
       continuousBranch,
-      isNot(contains("callHandler('onWheelPaginate'")),
+      isNot(contains("fushiBridge.emit('onWheelPaginate'")),
       reason:
           'continuous wheel must not page-turn via onWheelPaginate (BUG-239)',
     );
     expect(
       continuousBranch,
-      isNot(contains("callHandler('onSwipe'")),
+      isNot(contains("fushiBridge.emit('onSwipe'")),
       reason: 'continuous wheel must not page-turn via onSwipe (BUG-239)',
     );
   });
