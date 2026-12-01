@@ -127,6 +127,24 @@ class SettingsDestination {
 
   bool isVisible(SettingsContext context) => visible?.call(context) ?? true;
 
+  /// 换掉 [body]、其余字段原样保留的副本。替换正文（例如测试里把正文换成接假
+  /// 服务器的同一个组件）一律走这里，不按字段手抄——手抄会漏掉
+  /// [bodyBeforeSections] 这类影响布局的字段，且以后增删字段不会跟着走。
+  SettingsDestination copyWith({SettingsItemBuilder? body}) {
+    return SettingsDestination(
+      id: id,
+      title: title,
+      icon: icon,
+      sections: sections,
+      summary: summary,
+      visible: visible,
+      body: body ?? this.body,
+      bodyBeforeSections: bodyBeforeSections,
+      bodySearchEntries: bodySearchEntries,
+      bodyFillsViewport: bodyFillsViewport,
+    );
+  }
+
   List<SettingsSection> visibleSections(SettingsContext context) {
     return sections
         .where((SettingsSection section) => section.isVisible(context))

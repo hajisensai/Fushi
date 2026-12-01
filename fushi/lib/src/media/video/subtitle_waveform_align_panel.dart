@@ -708,7 +708,7 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView> {
     }
     _listController.animateTo(
       target,
-      duration: FushiMotion.medium,
+      duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: FushiSpringCurve.effects,
     );
   }
@@ -745,7 +745,7 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView> {
     }
     _scrollController.animateTo(
       target,
-      duration: FushiMotion.medium,
+      duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: FushiSpringCurve.effects,
     );
   }

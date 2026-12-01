@@ -159,16 +159,7 @@ void main() {
         reason: '${c.name}: ${c.dartPackage}/lib 里没找到调 DynamicLibrary 的绑定文件',
       );
     }
-    expect(
-      scan.errorTypes,
-      containsAll(<String>[
-        'FushiComputeUnavailableError',
-        'FushiFsrsUnavailableError',
-        'FushiP2pUnavailableError',
-        'FushiWebCoreLibraryMissing',
-        'SrsCoreUnavailableError',
-      ]),
-    );
+    expect(scan.errorTypes, contains('NativeLibraryUnavailableError'));
     // 业务异常没被算成加载异常（否则规则 3 会把正常的业务处理块判红）。
     expect(scan.errorTypes, isNot(contains('SrsCoreException')));
     expect(scan.errorTypes, isNot(contains('FushiP2pException')));
@@ -333,7 +324,7 @@ void main() {
               '    probe();\n'
               '    return true;\n'
               '  } catch (e) {\n'
-              '    if (e is FushiComputeUnavailableError) return false;\n'
+              '    if (e is NativeLibraryUnavailableError) return false;\n'
               '    rethrow;\n'
               '  }\n'
               '}\n',
@@ -342,7 +333,7 @@ void main() {
       },
     );
 
-    test('(d) 绑定文件之外 on SrsCoreUnavailableError → null', () {
+    test('(d) 绑定文件之外 on NativeLibraryUnavailableError → null', () {
       final List<_Finding> added = mutate(
         'fushi/lib/src/diagnostics/status_monitor.dart',
         RegExp(r'$'),
@@ -350,7 +341,7 @@ void main() {
             '\nString? srsNoteOrNull(String? Function() probe) {\n'
             '  try {\n'
             '    return probe();\n'
-            '  } on SrsCoreUnavailableError {\n'
+            '  } on NativeLibraryUnavailableError {\n'
             '    return null;\n'
             '  }\n'
             '}\n',
@@ -431,13 +422,13 @@ void main() {
             '    probe();\n'
             '    return true;\n'
             '  } catch (e) {\n'
-            '    if (e.runtimeType == FushiComputeUnavailableError) return false;\n'
+            '    if (e.runtimeType == NativeLibraryUnavailableError) return false;\n'
             '    rethrow;\n'
             '  }\n'
             '}\n',
       );
       expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-        '5 runtimeType == FushiComputeUnavailableError',
+        '5 runtimeType == NativeLibraryUnavailableError',
       ]);
     });
 
@@ -518,13 +509,13 @@ void main() {
             '    probe();\n'
             '    return true;\n'
             '  } catch (e) {\n'
-            '    if (e is FushiComputeUnavailableError == false) rethrow;\n'
+            '    if (e is NativeLibraryUnavailableError == false) rethrow;\n'
             '    return false;\n'
             '  }\n'
             '}\n',
       );
       expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-        '5 is FushiComputeUnavailableError',
+        '5 is NativeLibraryUnavailableError',
       ]);
     });
 
@@ -538,14 +529,14 @@ void main() {
             '  try {\n'
             '    probe();\n'
             '    return true;\n'
-            '  } on SrsCoreUnavailableError {\n'
-            "    gLastSrsFailure = SrsCoreUnavailableError('gone');\n"
+            '  } on NativeLibraryUnavailableError {\n'
+            "    gLastSrsFailure = NativeLibraryUnavailableError('fushi_fsrs', 'gone');\n"
             '    return false;\n'
             '  }\n'
             '}\n',
       );
       expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-        '3 on SrsCoreUnavailableError',
+        '3 on NativeLibraryUnavailableError',
       ]);
     });
 
@@ -579,15 +570,15 @@ void main() {
             '      probe();\n'
             '      return true;\n'
             '    } catch (e) {\n'
-            '      if (e is SrsCoreUnavailableError) return false;\n'
+            '      if (e is NativeLibraryUnavailableError) return false;\n'
             '      rethrow;\n'
             '    }\n'
             '  }\n'
-            "  static Never fail() => throw SrsCoreUnavailableError('gone');\n"
+            "  static Never fail() => throw NativeLibraryUnavailableError('fushi_fsrs', 'gone');\n"
             '}\n',
       );
       expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-        '5 is SrsCoreUnavailableError',
+        '5 is NativeLibraryUnavailableError',
       ]);
     });
 
@@ -616,35 +607,6 @@ void main() {
       );
       expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
         for (final String _ in fakes) '4 catch 罩住 FushiDicts.initializeTyped',
-      ]);
-    });
-
-    test('(r) 拿别的库的加载异常类型 rethrow，本库的加载失败照样落进 return null', () {
-      final List<_Finding> added = mutate(
-        'fushi/lib/src/srs/srs_providers.dart',
-        RegExp(r'$'),
-        (Match m) =>
-            '\nObject? srsKernelUnlessP2p() {\n'
-            '  try {\n'
-            '    return FfiFsrsEngine.create();\n'
-            '  } catch (e) {\n'
-            '    if (e is FushiP2pUnavailableError) rethrow;\n'
-            '    return null;\n'
-            '  }\n'
-            '}\n'
-            'Object? srsKernelUnlessP2pNamed() {\n'
-            '  try {\n'
-            '    return FfiFsrsEngine.create();\n'
-            '  } on FushiP2pUnavailableError {\n'
-            '    rethrow;\n'
-            '  } catch (_) {\n'
-            '    return null;\n'
-            '  }\n'
-            '}\n',
-      );
-      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-        '4 catch 罩住 FfiFsrsEngine.create',
-        '4 catch 罩住 FfiFsrsEngine.create',
       ]);
     });
   });
@@ -1810,7 +1772,7 @@ void ownTypeBuilt(SendPort port) {
 ///
 /// 表里没有遗留。拍板台 `design-arch-b1-native-no-fallback-rest` 的三处（SRS 排程内核、fushi_aacs
 /// 加载点、服务端词典宿主）都已收掉：fushidicts 成了主机测试库（登记表 `host_test_lib`）之后，
-/// `ServerDictionaryHost.start` 加载失败直接抛（`ServerDictionaryEngineLoadError`），`available` /
+/// `ServerDictionaryHost.start` 加载失败直接抛（`NativeLibraryUnavailableError`），`available` /
 /// `unavailableReason` 与 admin / WebUI 的词典可用性契约一并删了。新增条目必须先过拍板台。
 ///
 /// 前三条是**加载失败的终点**：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
@@ -1832,17 +1794,17 @@ const Map<String, String> _registered = <String, String>{
       '终点：数据根迁移的失败出口。此时资源已全部关闭（_isInitialised=false），本进程无法原地恢复，'
       '任何失败都记 fatal 日志并切到要求重启的失败遮罩，返回 DataRootMigrationRunOutcome.failed；'
       '继续抛会跳过遮罩，留下一个关了库却还在跑的界面',
-  '4|packages/fushi_server/lib/src/commands/dict_commands.dart|on ArgumentError 罩住 FushiDicts.probeDictContent':
-      '终点：fushi_server `dict add` 命令的出口。导入前先探一次原生库，加载失败（开库 / 绑符号抛的 '
-      'ArgumentError）= 命令失败：stderr 写与服务端启动同一条 ServerDictionaryEngineLoadError（点名库与'
-      '修法）、进程以 69（EX_UNAVAILABLE）退出，没有导入半截也没有继续跑',
-  '5|packages/fushi_rwkv/lib/src/rwkv_sched.dart|is FushiRwkvUnavailableError':
+  '3|packages/fushi_server/lib/src/commands/dict_commands.dart|on NativeLibraryUnavailableError':
+      '终点：fushi_server `dict add` 命令的出口。导入前先探一次原生库，加载失败（唯一加载器抛的 '
+      'NativeLibraryUnavailableError）= 命令失败：stderr 写加载器的逐候选原因与修法、进程以 69'
+      '（EX_UNAVAILABLE）退出，没有导入半截也没有继续跑',
+  '5|packages/fushi_rwkv/lib/src/rwkv_sched.dart|is NativeLibraryUnavailableError':
       '错误信封：排程 worker isolate 的 _Failure.of 把异常拆成（是否加载失败, 文案）发回主 isolate，'
-      '_Failure.rebuild 按那一位重建 FushiRwkvUnavailableError 再抛给调用方；加载失败照样到达调用方，'
+      '_Failure.rebuild 按那一位重建 NativeLibraryUnavailableError 再抛给调用方；加载失败照样到达调用方，'
       '只是换了个 isolate',
-  '5|packages/fushi_rwkv/lib/src/rwkv_worker.dart|pattern FushiRwkvUnavailableError':
+  '5|packages/fushi_rwkv/lib/src/rwkv_worker.dart|pattern NativeLibraryUnavailableError':
       '错误信封：推理 worker isolate 的 _Failure.of 用 switch 把异常拆成（kind, code, 文案），'
-      'kind=1 即加载失败，_Failure.rebuild 在主 isolate 重建 FushiRwkvUnavailableError 再抛给调用方',
+      'kind=1 即加载失败，_Failure.rebuild 在主 isolate 重建 NativeLibraryUnavailableError 再抛给调用方',
 };
 
 /// [_registered] 的条数上限。只许调小。
@@ -2272,14 +2234,27 @@ _Unit? _parseUnit(String file, String? container, String decl) {
   );
 }
 
+/// 开库：直接 `DynamicLibrary.open/process`，或经唯一加载器按 spec 加载
+/// （`NativeLibraryLoader.load/instance/tryLoad`，packages/fushi_ffi_view）。
 final RegExp _dynamicLibrary = RegExp(
-  r'\bDynamicLibrary\s*\.\s*(open|process)\s*\(',
+  r'\bDynamicLibrary\s*\.\s*(open|process)\s*\('
+  r'|\bNativeLibraryLoader\s*\.\s*(load|instance|tryLoad)\s*\(',
 );
-final RegExp _dynamicLibraryToken = RegExp(r'\bDynamicLibrary\b');
+final RegExp _dynamicLibraryToken = RegExp(
+  r'\b(?:DynamicLibrary|LoadedNativeLibrary|NativeLibraryLoader)\b',
+);
+
+/// 唯一加载器抛的加载异常（packages/fushi_ffi_view，所有第一方库共用一个类型）：经加载器开库的
+/// 绑定文件不再自己声明加载异常，这个类型算进每个有绑定文件的库。
+const Set<String> _sharedLoadErrors = <String>{'NativeLibraryUnavailableError'};
+
+/// 绑定文件经唯一加载器开库（见 [_sharedLoadErrors]）。
+final RegExp _viaSharedLoader = RegExp(r'\bNativeLibraryLoader\s*\.');
 
 /// 「开库 / 绑符号」的成员：调 `DynamicLibrary.open/process`，或向库要符号。
 final RegExp _loadsOrBinds = RegExp(
   r'\bDynamicLibrary\s*\.\s*(?:open|process)\s*\('
+  r'|\bNativeLibraryLoader\s*\.\s*(?:load|instance|tryLoad)\s*\('
   r'|\.\s*lookup(?:Function)?\s*<'
   r'|\bprovidesSymbol\s*\(',
 );
@@ -3388,7 +3363,9 @@ final class _Scan {
         ];
         for (final String text in loading) {
           for (final RegExpMatch m in _throwsType.allMatches(text)) {
-            if (!declared.contains(m[1])) continue;
+            if (!declared.contains(m[1]) && !_sharedLoadErrors.contains(m[1])) {
+              continue;
+            }
             scan.errorTypes.add(m[1]!);
             errorTypesBy[c].add(m[1]!);
           }
@@ -3402,6 +3379,16 @@ final class _Scan {
           }
         }
       }
+    }
+    for (int c = 0; c < perCrate.length; c++) {
+      // 只算经唯一加载器开库的库：绑定文件里直接 `DynamicLibrary.open` 的（合成源码里的演示库）不抛它。
+      if (!perCrate[c].$1.any(
+        (String f) => _viaSharedLoader.hasMatch(parsed[f]!.code),
+      )) {
+        continue;
+      }
+      scan.errorTypes.addAll(_sharedLoadErrors);
+      errorTypesBy[c].addAll(_sharedLoadErrors);
     }
     errorSupers.removeAll(scan.errorTypes);
     // `Exception` 接不住 `Error`；真正能兜住加载失败的宽类型在下面点名。

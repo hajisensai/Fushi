@@ -54,6 +54,10 @@
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
     "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
   },
+  "DELETE /api/admin/subscriptions/:id": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
   "DELETE /api/admin/web/bookmarks/:id": {
     "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
@@ -91,6 +95,10 @@
     "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
   },
   "GET /api/admin/downloads/:id/details": {
+    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
+    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+  },
+  "GET /api/admin/downloads/:id/subtitles": {
     "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
   },
@@ -437,15 +445,7 @@
     "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
   },
-  "POST /api/admin/downloads": {
-    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
-    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
-  },
   "POST /api/admin/downloads/:id/cancel": {
-    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
-    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
-  },
-  "POST /api/admin/downloads/:id/priority": {
     "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
   },

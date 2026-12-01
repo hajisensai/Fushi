@@ -75,7 +75,7 @@ final class CueMatchWindowResult {
 
 /// native/fushi_compute 文本域：有声书 cue ↔ EPUB 匹配。
 ///
-/// 原生库是硬依赖：库或符号缺失时 [instance] 抛 [FushiComputeUnavailableError]，
+/// 原生库是硬依赖：库或符号缺失时 [instance] 抛 [NativeLibraryUnavailableError]，
 /// 不退回任何 Dart 实现（这套算法只有 Rust 一份）。
 final class FushiComputeText {
   FushiComputeText._(this._compute, this._cueMatch, this._alignPositions);
@@ -89,11 +89,11 @@ final class FushiComputeText {
 
   static FushiComputeText? _instance;
 
-  /// 按 [FushiCompute.require] 加载；不可用时抛 [FushiComputeUnavailableError]。
+  /// 按 [FushiCompute.require] 加载；不可用时抛 [NativeLibraryUnavailableError]。
   static FushiComputeText get instance =>
       _instance ??= forLibrary(FushiCompute.require());
 
-  /// 绑定指定的已加载库（测试用）；缺符号时抛 [FushiComputeUnavailableError]。
+  /// 绑定指定的已加载库（测试用）；缺符号时抛 [NativeLibraryUnavailableError]。
   static FushiComputeText forLibrary(FushiCompute compute) {
     for (final String symbol in <String>[
       cueMatchSymbol,
@@ -152,9 +152,7 @@ final class FushiComputeText {
         out,
         outLen,
       );
-      if (code != FfcStatus.ok) {
-        throw StateError('$alignPositionsSymbol failed with status $code');
-      }
+      FushiCompute.require().calls.check(alignPositionsSymbol, code);
       final Int32List all = out.asTypedListOutOfLine(outLen);
       final Int32List offsets = aOff.asTypedListOutOfLine(count + 1);
       return <Int32List>[
@@ -300,9 +298,7 @@ final class FushiComputeText {
         outRecover,
         outRecoverCount,
       );
-      if (code != FfcStatus.ok) {
-        throw StateError('$cueMatchSymbol failed with status $code');
-      }
+      FushiCompute.require().calls.check(cueMatchSymbol, code);
 
       final Int32List stats = outStats.asTypedListOutOfLine(windowCount * 3);
       final Int32List recoverCounts = outRecoverCount.asTypedListOutOfLine(

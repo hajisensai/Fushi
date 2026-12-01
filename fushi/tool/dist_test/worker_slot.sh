@@ -76,7 +76,10 @@ headless_chrome() {
     ( sleep 20; kill -9 "$pid" 2>/dev/null ) > /dev/null 2>&1 &
     dog=$!
     local ok=1
-    wait "$pid" && grep -q '<html' "$dir/out" && ok=0
+    # A Chrome the watchdog killed is reported by bash 3.2 (macOS) from
+    # inside `wait`, on stderr; the builtin writes nothing else
+    # (worker_proc.sh wp_wait).
+    wait "$pid" 2>/dev/null && grep -q '<html' "$dir/out" && ok=0
     { kill "$dog"; wait "$dog"; } > /dev/null 2>&1
     rm -rf "$dir"
     [ "$ok" = 0 ] && return 0

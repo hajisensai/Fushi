@@ -79,6 +79,7 @@ class _VideoChapterPanelState extends State<VideoChapterPanel> {
 
   void _scrollToCurrentChapter() {
     _autoScroller.scrollToIndex(
+      context,
       widget.currentIndex,
       itemCount: widget.controller.chapters.length,
     );

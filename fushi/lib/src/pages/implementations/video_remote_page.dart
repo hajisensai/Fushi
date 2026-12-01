@@ -1896,10 +1896,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
       },
       child: Scaffold(
         body: AnimatedSwitcher(
-          duration: fushiMotionDuration(
-            context,
-            const Duration(milliseconds: 220),
-          ),
+          duration: fushiMotionDuration(context, Durations.short4),
           child: _touchpad ? _touchpadView() : _scaffold(projection),
         ),
       ),

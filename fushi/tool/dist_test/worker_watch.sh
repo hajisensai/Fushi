@@ -153,7 +153,7 @@ while :; do
     esac
   fi
   if ! kill -0 "$child" 2>/dev/null; then
-    wait "$child"
+    wp_wait "$child"
     rc=$?
     wp_reap "$child"
     flush
