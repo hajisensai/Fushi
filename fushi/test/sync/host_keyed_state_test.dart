@@ -423,12 +423,16 @@ void main() {
     for (final bool ownCredential in <bool>[false, true]) {
       test(
         ownCredential
-            ? '经带行内凭据的老地址重配：同一作用域的地址都归它，状态与基线槽跟过去'
+            ? '经带行内凭据的老地址配对：锚点归新身份，同作用域的其余老地址与状态不跟过去'
             : '经只借全局键的老地址重配：只有这一条归新身份，其余老行与状态留在原作用域',
         () async {
-          // S2：两条老地址都靠 S 鉴权（一个凭据作用域，规范键是字典序最小那条）。
+          // 两条老地址都靠 S 鉴权（一个凭据作用域，规范键是字典序最小那条）。
           // ownCredential = false：两条都只借全局键 S（BUG-1550 之前配对的老配置）——这份
           // 数据与「先记下新 host 的地址再配对」一模一样，判不出 WAN 是不是同一台。
+          // ownCredential = true：锚点带行内凭据 S，只说明这条地址当初连的是 S 的签发者；
+          // DHCP 改分给另一台后照样带着，说明不了此刻在它上面应答的还是那台（T6）。
+          // 两种都没有 host 一侧的证据，其余老地址与 S 名下的状态留在 S 作用域
+          // （BUG-5758，拍板台 design-b5-host-repair-evidence）。
           const String lan = 'http://a-lan:8765';
           const String wan = 'http://b-wan:8765';
           final String sSlot = remoteScopedKey(
@@ -448,37 +452,19 @@ void main() {
           final List<FushiClientUrl> rows = await sync.getFushiClientUrls();
           final HostIdentityBook<FushiClientUrl> book = await sync
               .getHostIdentityBook();
-          if (ownCredential) {
-            expect(
-              <String, String?>{
-                for (final FushiClientUrl u in rows) u.url: u.token,
-              },
-              <String, String?>{lan: 'T2', wan: 'T2'},
-            );
-            expect(book.hosts, <HostIdentity>[
-              const HostIdentity.hostId(hostId),
-            ], reason: '同一台机器不显示成两台');
-            await expectAllUnder(hostId);
-            expect(
-              await db.getSyncBaselinesForDimension(hostSlot),
-              <String, int>{'book-1': 7},
-            );
-            expect(await db.getSyncBaselinesForDimension(sSlot), isEmpty);
-          } else {
-            expect(
-              <String, String?>{
-                for (final FushiClientUrl u in rows) u.url: u.token,
-              },
-              <String, String?>{lan: 'T2', wan: 'S'},
-            );
-            expect(book.identityOf(rows[0]), const HostIdentity.hostId(hostId));
-            expect(book.identityOf(rows[1])!.key, wan);
-            await expectAllUnder(wan);
-            expect(await db.getSyncBaselinesForDimension(sSlot), <String, int>{
-              'book-1': 7,
-            });
-            expect(await db.getSyncBaselinesForDimension(hostSlot), isEmpty);
-          }
+          expect(
+            <String, String?>{
+              for (final FushiClientUrl u in rows) u.url: u.token,
+            },
+            <String, String?>{lan: 'T2', wan: 'S'},
+          );
+          expect(book.identityOf(rows[0]), const HostIdentity.hostId(hostId));
+          expect(book.identityOf(rows[1])!.key, wan);
+          await expectAllUnder(wan);
+          expect(await db.getSyncBaselinesForDimension(sSlot), <String, int>{
+            'book-1': 7,
+          });
+          expect(await db.getSyncBaselinesForDimension(hostSlot), isEmpty);
         },
       );
     }
@@ -718,6 +704,35 @@ void main() {
       await prefs.setSrsLocationKey('interconnect:$self', key('dd'));
       expect(await disabled(), <String>{'folder:x', 'interconnect:$self'});
       expect((await storedKeys()).keys, <String>['interconnect:$self']);
+    });
+
+    test('密钥表里类型不对的坏项只丢它自己', () async {
+      final String salt = '00' * 16;
+      await db.setPrefTyped<String>(
+        kSrsLocationKeysPrefKey,
+        jsonEncode(<String, Object?>{
+          'folder:good': <String, Object?>{
+            'key': 'aa',
+            'kdf': <String, Object?>{'salt': salt},
+          },
+          'folder:key-number': <String, Object?>{
+            'key': 42,
+            'kdf': <String, Object?>{'salt': salt},
+          },
+          'folder:pending-string': <String, Object?>{
+            'key': 'bb',
+            'kdf': <String, Object?>{'salt': salt},
+            'pending': 'yes',
+          },
+          'folder:kdf-list': <String, Object?>{
+            'key': 'cc',
+            'kdf': <Object?>[salt],
+          },
+        }),
+      );
+      final Map<String, SrsLocationKey> keys = await storedKeys();
+      expect(keys.keys, <String>['folder:good']);
+      expect(keys['folder:good']?.keyHex, 'aa');
     });
   });
 

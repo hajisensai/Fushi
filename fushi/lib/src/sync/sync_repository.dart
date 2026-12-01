@@ -1764,13 +1764,13 @@ class SyncRepository {
   ///   真实 hostId、换了凭据、规范键随老地址增删而变），与配对事实同一事务落盘
   ///   （[mergeHostKeyedState]），任何一步失败都不落。
   /// - [issue]（链接配对签发凭据，与 [urls] 二选一）拿到写入前的地址列表与全局凭据——
-  ///   「同一台 host」按写入前的身份账判（[applyIssuedInterconnectToken]）；它认定的
-  ///   「锚点写入前的身份就是这台 host」（[HostCredentialIssue.reissued]）交给
-  ///   [hostKeyMerges]，凭据与按 host 记账的状态按同一个判定走。
+  ///   「同一台 host」按写入前的身份账判（[applyIssuedInterconnectToken]），与
+  ///   [hostKeyMerges] 同一口径：凭据作用域不因签发被认作新 host，凭据与按 host 记账的
+  ///   状态按同一个判定走。
   /// - [urls] / [issue] 返回同一个实例、[token] 与现值相同 = 不写盘。
   Future<List<FushiClientUrl>> _updatePairing({
     List<FushiClientUrl> Function(List<FushiClientUrl> current)? urls,
-    HostCredentialIssue<FushiClientUrl> Function(
+    List<FushiClientUrl> Function(
       List<FushiClientUrl> current,
       String? currentToken,
     )?
@@ -1783,12 +1783,8 @@ class SyncRepository {
         final List<FushiClientUrl> before = await getFushiClientUrls();
         final String? beforeToken = await getFushiClientToken();
         final String? afterToken = token == null ? beforeToken : token.$1;
-        final HostCredentialIssue<FushiClientUrl>? issued = issue?.call(
-          before,
-          beforeToken,
-        );
         final List<FushiClientUrl> edited =
-            issued?.rows ?? urls?.call(before) ?? before;
+            issue?.call(before, beforeToken) ?? urls?.call(before) ?? before;
         final List<FushiClientUrl> after = identical(edited, before)
             ? before
             : inheritInterconnectLookupDisabled(
@@ -1809,7 +1805,6 @@ class SyncRepository {
               before,
               fallbackToken: beforeToken,
             ),
-            reissued: issued?.reissued,
           ),
         );
         return (after, true);

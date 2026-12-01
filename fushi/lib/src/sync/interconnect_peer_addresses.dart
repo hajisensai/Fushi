@@ -1047,13 +1047,14 @@ final class InterconnectAddressOwnerConflict implements Exception {
 /// 配对」）则这一行脱离旧组（清 hostId / token / 展示名 / learned），再按「行还没有
 /// hostId」处理，旧组其余各行一律不动。
 ///
-/// 「同一台 host」按写入前的身份账判（[issueHostCredential]），不看裸 hostId 相等：
+/// 「同一台 host」按写入前的身份账、只认 host 自报的 [hostId] 判（[issueHostCredential]），
+/// 不看裸 hostId 相等，也不把锚点写入前的凭据作用域认作这台（URL 不是 host 身份）：
 /// 被认领进这台 host 的老行（手补的 DDNS 地址、BUG-1550 之前没有 hostId、靠全局键
 /// [fallbackToken] 鉴权的行）一并换上新 token，继续归在这台 host 下；别的 host 上靠
 /// 全局键鉴权的行实体化为行内旧凭据——全局键随之改成 [token] 只是「最近一次配对的
 /// 凭据」变了，不是在说它们也改用它（批 3 B5 复审）。[fallbackToken] 是写入前的全局
 /// 配对凭据。[url] 不在列表里时只做后一条。
-HostCredentialIssue<FushiClientUrl> applyIssuedInterconnectToken(
+List<FushiClientUrl> applyIssuedInterconnectToken(
   List<FushiClientUrl> list, {
   required String url,
   required String token,
