@@ -50,6 +50,36 @@ String? hostAddressCredential(HostAddressFacts row, String? fallbackToken) {
   return null;
 }
 
+/// 全局配对凭据要从 [from] 换成 [to]、而这次换不是在说「别的行也改用 [to]」（链接配对一台
+/// host 时全局键随之改成新签发的凭据）：把行内凭据为空、靠 [from] 鉴权的行实体化为行内
+/// [from]，返回新列表；没有要改的行、或 [from] 为空 / 与 [to] 相同 → 原样返回 [rows]（同一
+/// 个实例）。
+///
+/// 全局回落凭据只表示「最近一次配对的凭据」，不是 host 身份的证据：老行若跟着它漂到新
+/// 凭据，就会按凭据相等被认领成刚配对的那台（[HostIdentity.of] 第 2 条），把另一台 host
+/// 的按 host 记账的状态并过去，鉴权也随之 401。实体化之后这些行的身份与鉴权都不变。
+/// [withCredential] 造一份行内凭据为给定值的行（app 的 `FushiClientUrl.copyWith`）。
+List<T> pinFallbackCredential<T extends HostAddressFacts>(
+  List<T> rows, {
+  required String? from,
+  required String? to,
+  required T Function(T row, String credential) withCredential,
+}) {
+  if (from == null || from.isEmpty || from == to) return rows;
+  bool changed = false;
+  final List<T> out = <T>[];
+  for (final T row in rows) {
+    final String? own = row.token;
+    if (own == null || own.isEmpty) {
+      changed = true;
+      out.add(withCredential(row, from));
+    } else {
+      out.add(row);
+    }
+  }
+  return changed ? out : rows;
+}
+
 /// 行上记的 hostId（空串当没有）。
 String? _ownHostIdOf(HostAddressFacts row) {
   final String? id = row.hostId?.trim();
@@ -345,9 +375,13 @@ final class HostKeyMerge {
 /// - **前任规范键**（只在有 [before] 时）：写入前的某个凭据作用域 B——
 ///   - 写入后仍在（同一份凭据），规范键却变了（字典序最小的那条老地址被删 / 新加了更
 ///     小的）→ 旧键并进新键；
-///   - 写入后不在了，它的地址行（按 URL 对齐）写入后全落在**同一台** host A 上（学到 /
-///     认领到 hostId、换了凭据）→ B 的键、别名与基线标签并进 A。落在多台上 → 来源不
-///     可考，不并。hostId 身份消失不并（地址改归另一台 host 是换了机器）。
+///   - 写入后不在了，它的地址行（按 URL 对齐）写入后全落在**同一台** host A 上，且至少
+///     有一行是**凭据没变**落到 A 的（同一份凭据学到 / 认领到 A 的 hostId：凭据是那台
+///     host 签发的随机值，这才是「B 就是 A」的身份证据）→ B 的键、别名与基线标签并进 A。
+///     只靠 URL 对齐、凭据却换了（重新配对，可能已是另一台机器；全局凭据改了而老行
+///     回落到它）不算证据，不并：首轮判冲突，不丢数据，也不把别的 host 的状态并进来
+///     （BUG-4434 取舍 T6「URL 不是 host 身份」）。落在多台上 → 来源不可考，不并。
+///     hostId 身份消失不并（地址改归另一台 host 是换了机器）。
 ///
 /// 任何一台现存 host 的规范键 / 基线标签都不会被当成旧键并走。
 List<HostKeyMerge> hostKeyMerges<T extends HostAddressFacts>(
@@ -384,12 +418,21 @@ List<HostKeyMerge> hostKeyMerges<T extends HostAddressFacts>(
         still.addAll(wasKeys);
         continue;
       }
-      final Set<HostIdentity> landed = <HostIdentity>{
-        for (final T row in before.membersOf(was))
-          if (afterByUrl[row.url] case final T now)
-            if (after.identityOf(now) case final HostIdentity id) id,
-      };
-      if (landed.length != 1) continue;
+      final Set<HostIdentity> landed = <HostIdentity>{};
+      final Set<HostIdentity> sameCredential = <HostIdentity>{};
+      for (final T row in before.membersOf(was)) {
+        final T? now = afterByUrl[row.url];
+        if (now == null) continue;
+        final HostIdentity? id = after.identityOf(now);
+        if (id == null) continue;
+        landed.add(id);
+        if (after.credentialOf(now) == before.credentialOf(row)) {
+          sameCredential.add(id);
+        }
+      }
+      if (landed.length != 1 || !sameCredential.contains(landed.single)) {
+        continue;
+      }
       keys[landed.single]!.addAll(wasKeys);
       tags[landed.single]!.add(was.baselineTag);
     }

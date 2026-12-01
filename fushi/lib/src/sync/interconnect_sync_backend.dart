@@ -57,6 +57,7 @@ import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
@@ -300,21 +301,38 @@ class InterconnectSyncBackend extends SyncBackend
   /// / [_scopeIdentity]）由 [_loadConfig] 按新账本重算，不停在选路那一刻。单例与进程
   /// 同寿，从不摘掉；一次性实例（[InterconnectSyncBackend.scopedToHost]）不挂。
   void _followPairingWrites() {
-    final VoidCallback listener = () {
+    void listener() {
       final SyncRepository? repo = _learnRepo;
       if (repo == null) return;
-      unawaited(
-        _loadConfig(repo).then<void>(
-          (_) {},
-          onError: (Object e, StackTrace st) => debugPrint(
-            '[fushi-client] reload after pairing write failed: $e',
-          ),
-        ),
-      );
-    };
+      unawaited(_reloadAfterPairingWrite(repo));
+    }
+
     _pairingWriteListener = listener;
     SyncRepository.fushiClientUrlsRevision.addListener(listener);
   }
+
+  /// 配对写入后重读配置；读失败不沿用旧账本上的会话身份：作废会话、记下「配置待重读」
+  /// （[_pairingReloadFailed]），下一次选路（[_resolveSession]）先重读，再读不到就让选路
+  /// 本身失败，不拿旧身份继续按 host 记账。
+  Future<void> _reloadAfterPairingWrite(SyncRepository repo) async {
+    try {
+      await _loadConfig(repo);
+    } on Exception catch (e, stack) {
+      _pairingReloadFailed = true;
+      _sessionResolved = false;
+      _resolveFlight = null;
+      sessionIdentityRevision.value++;
+      ErrorLogService.instance.log(
+        'InterconnectSyncBackend.reloadAfterPairingWrite',
+        e,
+        stack,
+      );
+    }
+  }
+
+  /// 配对写入后的重读失败过（[_reloadAfterPairingWrite]），会话身份已作废；下一次
+  /// [_loadConfig] 成功时清掉。
+  bool _pairingReloadFailed = false;
 
   /// [_followPairingWrites] 挂上的监听者（没挂 = null）。
   VoidCallback? _pairingWriteListener;
@@ -841,6 +859,7 @@ class InterconnectSyncBackend extends SyncBackend
         .getHostIdentityBook();
     if (serial < _appliedLoadSerial) return;
     _appliedLoadSerial = serial;
+    _pairingReloadFailed = false;
     final bool Function(FushiClientUrl, HostIdentityBook<FushiClientUrl>)?
     filter = _candidateFilter;
     final List<FushiClientUrl> candidates = book.rows
@@ -1025,6 +1044,8 @@ class InterconnectSyncBackend extends SyncBackend
   /// 调用（单飞）。
   Future<void> _resolveSession() async {
     if (_sessionResolved) return;
+    final SyncRepository? staleRepo = _pairingReloadFailed ? _learnRepo : null;
+    if (staleRepo != null) await _loadConfig(staleRepo);
     if (!_hasAnyCredential) {
       throw SyncAuthError(
         'Fushi server credentials not configured',

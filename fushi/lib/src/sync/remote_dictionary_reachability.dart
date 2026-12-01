@@ -116,7 +116,14 @@ class RemoteDictionaryReachability {
     if (repository == null) return;
     try {
       _book = await repository.getHostIdentityBook();
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
+      // 读不到新账本就不沿用旧的：换成空账本（只认得出带 hostId 的地址，老条目只凭
+      // 它自己那一行判），不把上报按过期的身份记到别的 host 头上。可达性是进程内瞬态，
+      // 下一次配对写入再重读。
+      _book = HostIdentityBook<FushiClientUrl>(
+        const <FushiClientUrl>[],
+        fallbackToken: null,
+      );
       ErrorLogService.instance.log('remoteDictionaryReachability', e, stack);
     }
   }

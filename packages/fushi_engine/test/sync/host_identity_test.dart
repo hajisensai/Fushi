@@ -279,6 +279,127 @@ void main() {
       expect(hostKeyMerges(after, before: before), isEmpty);
     });
 
+    test('pairing a second host does not pull the old host into it', () {
+      // 老配置：一台 host M1，两条明文老地址，行内没有凭据，靠全局键 T1 鉴权。用链接
+      // 配对另一台 host X（hostId Hx、https 带指纹、行内 T2），全局键随之改成 T2。
+      const List<_Row> before = <_Row>[
+        _Row('http://192.168.1.10:8765'),
+        _Row('http://m1.ddns.net:8765'),
+      ];
+      final List<_Row> pinned = pinFallbackCredential<_Row>(
+        before,
+        from: 'T1',
+        to: 'T2',
+        withCredential: (_Row r, String c) =>
+            _Row(r.url, hostId: r.hostId, token: c),
+      );
+      final List<_Row> after = <_Row>[
+        ...pinned,
+        const _Row(
+          'https://192.168.1.20:8766',
+          hostId: 'Hx',
+          fingerprintSha256: 'aa:bb',
+          token: 'T2',
+        ),
+      ];
+      final HostIdentityBook<_Row> a = HostIdentityBook<_Row>(
+        after,
+        fallbackToken: 'T2',
+      );
+      final HostIdentityBook<_Row> b = HostIdentityBook<_Row>(
+        before,
+        fallbackToken: 'T1',
+      );
+      // M1 的两行身份不变：仍是 T1 的凭据作用域，没被认领成 Hx。
+      expect(a.identityOf(after[0]), b.identityOf(before[0]));
+      expect(a.identityOf(after[1]), b.identityOf(before[1]));
+      final String t1 = HostIdentity.credentialTagOf('T1');
+      for (final HostKeyMerge m in hostKeyMerges(a, before: b)) {
+        if (m.into != const HostIdentity.hostId('Hx')) continue;
+        // Hx 只收它自己所用凭据（T2）的前任槽。
+        expect(m.keys, isEmpty, reason: '$m');
+        expect(m.baselineTags, <String>{
+          HostIdentity.credentialTagOf('T2'),
+        }, reason: '$m');
+        expect(m.baselineTags, isNot(contains(t1)), reason: '$m');
+      }
+    });
+
+    test('a scope that vanished only because its credential drifted is not '
+        'merged', () {
+      // 不经实体化、全局键直接漂到另一台 host 的凭据：老行按凭据相等被认领成 Hx，但
+      // 这不是身份证据——B 的键与基线槽不得并进 Hx。
+      const List<_Row> before = <_Row>[_Row('http://m1:8765')];
+      const List<_Row> after = <_Row>[
+        _Row('http://m1:8765'),
+        _Row(
+          'https://x:8766',
+          hostId: 'Hx',
+          fingerprintSha256: 'aa',
+          token: 'T2',
+        ),
+      ];
+      final List<HostKeyMerge> got = hostKeyMerges(
+        HostIdentityBook<_Row>(after, fallbackToken: 'T2'),
+        before: HostIdentityBook<_Row>(before, fallbackToken: 'T1'),
+      );
+      for (final HostKeyMerge m in got) {
+        expect(
+          m.baselineTags,
+          isNot(contains(HostIdentity.credentialTagOf('T1'))),
+        );
+      }
+    });
+
+    test('the same url re-paired with a new credential is not merged', () {
+      // 同一 URL 换了凭据、学到 hostId（重新配对，可能已是另一台机器）：URL 不是 host
+      // 身份，旧作用域的键与基线槽不并进新 hostId。
+      final List<HostKeyMerge> got = hostKeyMerges(
+        HostIdentityBook<_Row>(<_Row>[
+          const _Row('http://a', hostId: 'H', token: 'new'),
+        ], fallbackToken: null),
+        before: HostIdentityBook<_Row>(<_Row>[
+          const _Row('http://a', token: 'old'),
+        ], fallbackToken: null),
+      );
+      for (final HostKeyMerge m in got) {
+        expect(m.keys, isNot(contains('http://a')));
+        expect(
+          m.baselineTags,
+          isNot(contains(HostIdentity.credentialTagOf('old'))),
+        );
+      }
+    });
+
+    test('pinning leaves rows with their own credential untouched', () {
+      const List<_Row> rows = <_Row>[_Row('http://a', token: 'own')];
+      expect(
+        identical(
+          pinFallbackCredential<_Row>(
+            rows,
+            from: 'g',
+            to: 'h',
+            withCredential: (_Row r, String c) => _Row(r.url, token: c),
+          ),
+          rows,
+        ),
+        isTrue,
+      );
+      const List<_Row> bare = <_Row>[_Row('http://b')];
+      expect(
+        identical(
+          pinFallbackCredential<_Row>(
+            bare,
+            from: 'g',
+            to: 'g',
+            withCredential: (_Row r, String c) => _Row(r.url, token: c),
+          ),
+          bare,
+        ),
+        isTrue,
+      );
+    });
+
     test('live keys are never merged away', () {
       final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[
         const _Row('http://a', hostId: 'H', token: 't'),

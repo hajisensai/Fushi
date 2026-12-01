@@ -4,7 +4,8 @@
   - 复习库同步目录的身份是 `interconnect:<HostIdentity.key>`（`fushi/lib/src/srs/srs_directory_key.dart:67`），经 `InterconnectSyncBackend.connectedHostIdentity` 取得。
   - 老 host 学到 hostId 后，目录键从地址伪 id 变成 hostId。
   - 复习库的位置和绑定（`via` 目录键）存在 SRS store 里，不在配对列表所在的那个 Drift 库事务内，配对列表的键归并（`fushi/lib/src/sync/host_keyed_state.dart` 的 `mergeHostKeyedState`）够不到。
-  - 已在登记表 `kHostKeyedStates` 里登记为 `pending` 项 `srsSyncDirectory`（登记守卫 `host_keyed_state_registry_guard_test.dart` 认它），其余五类合并型状态已随 BUG-5718 / 5719 修好。
+  - 已在登记表 `kHostKeyedStates` 里登记为 `pending` 项 `srsSyncDirectory`（登记守卫 `host_keyed_state_registry_guard_test.dart` 认它），其余合并型状态已随 BUG-5718 / 5719 修好。
+  - **范围（批 3 B5 复审收窄）**：本 bug 只剩 Rust SRS store 那半（`sync2_locations` 里的位置与 `via` 绑定）。同一位置身份在 app 库里按它记账的两条设备本地偏好——关掉的位置 `srs_sync2_disabled_locations`、端到端加密密钥 `srs_sync2_location_keys`——与配对列表同库，已登记为合并型 `srsLocationPrefs`，在配对写口 / 启动归并的同一事务里把 `interconnect:<旧键>`（及 `obfuscated:` 前缀版）改成规范键（`host_keyed_state.dart` 的 `_mergeSrsLocationPrefs`）。之前漏了它们：用户关掉的位置换键后会静默重新开启、开了加密的位置换键后每轮报「需要口令」。待忘清单 `srs_sync2_forget_pending` 只记文件夹位置（`folder:<id>`），不涉及。登记守卫现在也把派生键构造函数 `srsInterconnectDirectoryKey(` / `srsInterconnectLocationIds(` 算作用到 host 键。
   - 结果：被当成换了同步目录。
   - **升级当下就会触发一次，不只是将来「学到 hostId」那一刻**（批 3 B5 复审补记）：B5 之前目录键取「所连那条地址的 URL」，B5 之后取 [`HostIdentity.key`](../../packages/fushi_engine/lib/sync/host_identity.dart)。升级到 v183 的第一次复习同步，下面两类用户的目录键当场就变，复习库当成「加入新目录」重新上传一遍（不丢数据，但会整库重传、旧目录的位置 / 绑定成孤儿）：
     1. 复习同步走的是一条**没有 hostId 的老地址**，而同一份配对凭据（或同一证书指纹）下另有一行带 hostId——老地址被认领，键从它的 URL 变成那台的 hostId；

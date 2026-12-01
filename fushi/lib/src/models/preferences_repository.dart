@@ -89,7 +89,10 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/host_keyed_scope.dart' show HostKeyedScope;
 import 'package:fushi/src/sync/host_keyed_state.dart'
-    show kHiddenRemoteBooksPrefKey;
+    show
+        kHiddenRemoteBooksPrefKey,
+        kSrsDisabledLocationsPrefKey,
+        kSrsLocationKeysPrefKey;
 import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart'
     show
         kMangaCoverCacheDefaultMaxAgeDays,
@@ -4701,7 +4704,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 复习同步 v2 里这台设备关掉的同步通道位置（JSON 字符串数组，元素是位置身份 = `srs_directory_key.dart`）。
   /// 只管复习同步：通道本身（书 / 视频等常规同步）照常跑。设备本地：是这台设备「在不在那里同步」的选择。
-  static const String srsDisabledLocationsKey = 'srs_sync2_disabled_locations';
+  static const String srsDisabledLocationsKey = kSrsDisabledLocationsPrefKey;
 
   Set<String> get srsDisabledLocations {
     final Object? raw = getPref(srsDisabledLocationsKey, defaultValue: '');
@@ -4734,7 +4737,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 复习同步 v2 各存储位置的端到端加密密钥（JSON：位置身份 → [SrsLocationKey]）。**凭据**：设备本地，
   /// 不进备份 / 同步 / Profile 快照，不写日志。
-  static const String srsLocationKeysKey = 'srs_sync2_location_keys';
+  static const String srsLocationKeysKey = kSrsLocationKeysPrefKey;
 
   Map<String, SrsLocationKey> get srsLocationKeys {
     final Object? raw = getPref(srsLocationKeysKey, defaultValue: '');

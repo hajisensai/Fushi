@@ -103,7 +103,8 @@ final class SourceShareLedger {
   }
 
   /// 键归并（`host_keyed_state.dart`，配对写口的库事务里）：[from] 各键名下的条目并进
-  /// [into]，[into] 已有同一条目时以它为准。返回是否改了。
+  /// [into]，[into] 已有同一条目时摘要以它为准、拒收标记（[SourceShareLedgerEntry.declined]）
+  /// 取并集。返回是否改了。
   static Future<bool> mergeKeys(
     FushiDatabase db, {
     required Set<String> from,
@@ -120,7 +121,14 @@ final class SourceShareLedger {
       final Map<String, SourceShareLedgerEntry> target = ledger.hosts
           .putIfAbsent(into, () => <String, SourceShareLedgerEntry>{});
       for (final MapEntry<String, SourceShareLedgerEntry> e in legacy.entries) {
-        target.putIfAbsent(e.key, () => e.value);
+        final SourceShareLedgerEntry? kept = target[e.key];
+        if (kept == null) {
+          target[e.key] = e.value;
+        } else if (e.value.declined && !kept.declined) {
+          // 同一条目两边都有：摘要以规范键为准，「本机删了、不再接收」取并集——任一边
+          // 拒收过，归并后仍拒收，不把用户删掉的来源重新装回。
+          target[e.key] = SourceShareLedgerEntry(kept.digest, declined: true);
+        }
       }
     }
     if (changed) await ledger._save(db);

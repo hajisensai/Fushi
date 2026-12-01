@@ -7,7 +7,8 @@
 ///
 /// 扫 `fushi/lib` 与 `packages/*/lib` 的手写 Dart（注释行不算），凡是取 host 身份键
 /// （[_tokens]：`connectedHostIdentity()` / `resolvedHostIdentity` /
-/// `identityOf(..).key` / `identity.key` / `remoteBookSourceHost(` / `.baselineTag`）的
+/// `identityOf(..).key` / `identity.key` / `remoteBookSourceHost(` / `.baselineTag`，以及由
+/// host 键派生键的构造函数 `srsInterconnectDirectoryKey(` / `srsInterconnectLocationIds(`）的
 /// 文件都必须在 [_users] 里登记它碰的状态名；状态名必须在 `kHostKeyedStates` 里。
 /// 新文件开始用 host 键 → 红；登记了却不再用 → 也红（棘轮，删掉那一行）。新增一类按
 /// host 记账的状态，就在 `kHostKeyedStates` 加一项（merged 必带搬键实现）再来这里登记。
@@ -31,6 +32,10 @@ final List<RegExp> _tokens = <RegExp>[
   RegExp(r'\bidentity\.key\b'),
   RegExp(r'\bremoteBookSourceHost\('),
   RegExp(r'\.baselineTag\b'),
+  // 由 host 键派生的键（复习同步的位置身份 `interconnect:<host 键>`）同样按 host 记账：
+  // 按位置身份落库的状态（关掉的位置、加密密钥）随 host 键归并（批 3 B5 复审）。
+  RegExp(r'\bsrsInterconnectDirectoryKey\('),
+  RegExp(r'\bsrsInterconnectLocationIds\('),
 ];
 
 const String _home = 'fushi/lib/src/sync/host_keyed_state.dart';
@@ -38,6 +43,8 @@ const Set<String> _exempt = <String>{
   _home,
   // 定义 HostIdentity.key / baselineTag 本身。
   'packages/fushi_engine/lib/sync/host_identity.dart',
+  // 定义由 host 键派生的复习同步位置身份。
+  'packages/fushi_engine/lib/srs/sync2/srs_host_directory.dart',
 };
 
 /// 按 host 记账的存储的原始写口（表写方法 / 偏好键）→ 允许出现的文件（批 3 B5 复审）。
@@ -140,8 +147,16 @@ _users = <String, ({Set<String> states, String why})>{
     why: '「仅从本机移除」记来源 host',
   ),
   'fushi/lib/src/srs/srs_directory_key.dart': (
-    states: <String>{'srsSyncDirectory'},
-    why: '复习库同步目录键',
+    states: <String>{'srsSyncDirectory', 'srsLocationPrefs'},
+    why: '复习库同步目录键（也是关掉的位置 / 加密密钥的位置身份）',
+  ),
+  'fushi/lib/src/srs/srs_app_runtime.dart': (
+    states: <String>{},
+    why: '本机作为 host 时自己目录的位置身份，用的是本机设备 id，不是所连 host 的键',
+  ),
+  'packages/fushi_server/lib/src/server_srs.dart': (
+    states: <String>{},
+    why: '服务端自己目录的位置身份，用的是本机设备 id，不是所连 host 的键',
   ),
   'fushi/lib/src/sync/fushi_remote_lookup_client.dart': (
     states: <String>{'sessionIdentity'},

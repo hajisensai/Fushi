@@ -22,6 +22,8 @@
 /// `sync_repository.dart` import 它，闭包里不许长出 app 上层。
 library;
 
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 import 'package:fushi/src/profile/remote_dictionary_profile_meta.dart'
     show remoteDictionaryHostIdOfProfileKey, remoteDictionaryProfileKey;
@@ -33,6 +35,8 @@ import 'package:fushi/src/sync/source_share_ledger.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/profile/profile_document.dart'
     show kProfileSettingCategoryRemoteDictionaryMeta;
+import 'package:fushi_engine/srs/sync2/srs_host_directory.dart'
+    show srsInterconnectLocationIds;
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart' show remoteScopedKey;
 
@@ -83,6 +87,14 @@ final class HostKeyedState {
 /// 缓存读它）。
 const String kHiddenRemoteBooksPrefKey = 'hidden_remote_books';
 
+/// 偏好 `srs_sync2_disabled_locations`（复习同步 v2 里这台设备关掉的位置，JSON 字符串
+/// 数组，元素是位置身份；`PreferencesRepository.srsDisabledLocationsKey`）。
+const String kSrsDisabledLocationsPrefKey = 'srs_sync2_disabled_locations';
+
+/// 偏好 `srs_sync2_location_keys`（复习同步 v2 各位置的端到端加密密钥，JSON：位置身份 →
+/// 密钥；`PreferencesRepository.srsLocationKeysKey`）。
+const String kSrsLocationKeysPrefKey = 'srs_sync2_location_keys';
+
 /// 全部按 host 记账的状态。新增一类就在这里加一项，并在守卫表里登记写它的文件。
 const List<HostKeyedState> kHostKeyedStates = <HostKeyedState>[
   HostKeyedState.merged(
@@ -97,12 +109,14 @@ const List<HostKeyedState> kHostKeyedStates = <HostKeyedState>[
   HostKeyedState.merged('sourceShareLedger', merge: _mergeSourceShareLedger),
   HostKeyedState.merged('hiddenRemoteBooks', merge: _mergeHiddenRemoteBooks),
   HostKeyedState.merged('audiobookRevisions', merge: _mergeAudiobookRevisions),
+  HostKeyedState.merged('srsLocationPrefs', merge: _mergeSrsLocationPrefs),
   HostKeyedState.pending(
     'srsSyncDirectory',
     note:
-        'BUG-5720：复习库同步目录键 `interconnect:<HostIdentity.key>` 存在 Rust SRS '
-        'store（sync2_locations），不在配对列表所在的库事务内；根本方案是给内核加'
-        '「目录键改名」命令，由归并事务提交后调用（要重编五端原生库）。',
+        'BUG-5720：复习库同步目录键 `interconnect:<HostIdentity.key>` 在 Rust SRS '
+        'store（sync2_locations）里的位置 / 绑定，不在配对列表所在的库事务内；根本方案是'
+        '给内核加「目录键改名」命令，由归并事务提交后调用（要重编五端原生库）。同一位置'
+        '身份在 app 库里的设备本地偏好（关掉的位置、加密密钥）是 srsLocationPrefs，已归并。',
   ),
   HostKeyedState.transient(
     'sessionIdentity',
@@ -290,6 +304,107 @@ Future<void> _mergeAudiobookRevisions(
     kInterconnectAudiobookRevisionsPrefKey,
     encodeRemoteAudiobookRevisions(next),
   );
+}
+
+/// 复习同步 v2 按位置身份（`interconnect:<host 键>`，开了混淆再加 `obfuscated:` 前缀）
+/// 记的两条设备本地偏好，旧键的位置身份改成规范键的：
+///
+/// - 关掉的位置（[kSrsDisabledLocationsPrefKey]）：任一旧键或规范键关着 → 规范键关着。
+///   这个清单只记「关」，规范键不在里面不代表用户在那里选过「开」；宁可多关一个（用户
+///   在复习同步页一键打开），也不把整个复习库传给用户明确关掉的 host。
+/// - 加密密钥（[kSrsLocationKeysPrefKey]）：规范键已有密钥 → 以它为准，旧键的删掉；没有
+///   → 旧键名下的密钥都相同才搬过去，彼此不同（来源不可考）→ 都不搬，下一轮按「需要
+///   口令」请用户重新输入，不拿可能错的密钥去解另一份数据。
+///
+/// 待忘清单（`srs_sync2_forget_pending`）只记文件夹位置（`folder:<id>`，见
+/// `PreferencesRepository.removeSrsFolderLocation`），不含互联位置，不在这里搬。
+Future<void> _mergeSrsLocationPrefs(
+  FushiDatabase db,
+  HostKeyMerge merge,
+) async {
+  final List<String> intoIds = srsInterconnectLocationIds(merge.into.key);
+  final List<List<String>> fromIds = <List<String>>[
+    for (final String from in merge.keys) srsInterconnectLocationIds(from),
+  ];
+
+  final String disabledRaw = await db.getPrefTyped<String>(
+    kSrsDisabledLocationsPrefKey,
+    '',
+  );
+  final List<String>? disabled = _decodeStringList(disabledRaw);
+  if (disabled != null) {
+    final Set<String> next = <String>{...disabled};
+    bool changed = false;
+    for (int variant = 0; variant < intoIds.length; variant++) {
+      for (final List<String> ids in fromIds) {
+        if (next.remove(ids[variant])) {
+          changed = true;
+          next.add(intoIds[variant]);
+        }
+      }
+    }
+    if (changed) {
+      await db.setPrefTyped<String>(
+        kSrsDisabledLocationsPrefKey,
+        jsonEncode(next.toList()..sort()),
+      );
+    }
+  }
+
+  final String keysRaw = await db.getPrefTyped<String>(
+    kSrsLocationKeysPrefKey,
+    '',
+  );
+  final Map<String, Object?>? keys = _decodeObject(keysRaw);
+  if (keys != null) {
+    bool changed = false;
+    for (int variant = 0; variant < intoIds.length; variant++) {
+      final Set<String> candidates = <String>{};
+      Object? carried;
+      for (final List<String> ids in fromIds) {
+        if (!keys.containsKey(ids[variant])) continue;
+        final Object? value = keys.remove(ids[variant]);
+        changed = true;
+        if (candidates.add(jsonEncode(value))) carried = value;
+      }
+      if (candidates.length == 1 && !keys.containsKey(intoIds[variant])) {
+        keys[intoIds[variant]] = carried;
+      }
+    }
+    if (changed) {
+      await db.setPrefTyped<String>(kSrsLocationKeysPrefKey, jsonEncode(keys));
+    }
+  }
+}
+
+/// 偏好里的 JSON 字符串数组；空串当空清单，坏值 → null（不动它，读侧同样当空）。
+List<String>? _decodeStringList(String raw) {
+  if (raw.isEmpty) return const <String>[];
+  try {
+    final Object? j = jsonDecode(raw);
+    if (j is! List) return null;
+    return <String>[
+      for (final Object? e in j)
+        if (e is String && e.isNotEmpty) e,
+    ];
+  } on FormatException {
+    return null;
+  }
+}
+
+/// 偏好里的 JSON 对象；空串当空表，坏值 → null（不动它，读侧同样当空）。
+Map<String, Object?>? _decodeObject(String raw) {
+  if (raw.isEmpty) return <String, Object?>{};
+  try {
+    final Object? j = jsonDecode(raw);
+    if (j is! Map) return null;
+    return <String, Object?>{
+      for (final MapEntry<Object?, Object?> e in j.entries)
+        if (e.key is String) e.key! as String: e.value,
+    };
+  } on FormatException {
+    return null;
+  }
 }
 
 /// 存储维度 [source] 的同步基线行按 move 规则并入 [target] 后删除：目标行不存在或与

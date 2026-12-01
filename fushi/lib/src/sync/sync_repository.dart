@@ -1763,21 +1763,36 @@ class SyncRepository {
   /// - 写入前后两本身份账按 [hostKeyMerges] 算出要并的键（老 host 学到 / 认领到
   ///   真实 hostId、换了凭据、规范键随老地址增删而变），与配对事实同一事务落盘
   ///   （[mergeHostKeyedState]），任何一步失败都不落。
+  /// - [keepRowCredentials]：这次全局凭据的变化只是「最近一次配对的凭据」跟着变（链接
+  ///   配对一台 host），不是在说别的行也改用它——先把行内凭据为空、靠旧全局凭据鉴权的
+  ///   行实体化为行内旧凭据（[pinFallbackCredential]），再交给 [urls]。它们的身份与鉴权
+  ///   都不变，不会按凭据相等被认领成刚配对的那台、把另一台 host 的状态并过去。用户手贴
+  ///   全局凭据（[overrideFushiClientToken]）是显式覆盖，不走这条。
   /// - [urls] 返回同一个实例、[token] 与现值相同 = 不写盘。
   Future<List<FushiClientUrl>> _updatePairing({
     List<FushiClientUrl> Function(List<FushiClientUrl> current)? urls,
     (String?,)? token,
+    bool keepRowCredentials = false,
   }) async {
     final (List<FushiClientUrl> after, bool changed) = await _db.transaction(
       () async {
         final List<FushiClientUrl> before = await getFushiClientUrls();
         final String? beforeToken = await getFushiClientToken();
         final String? afterToken = token == null ? beforeToken : token.$1;
-        final List<FushiClientUrl> after = urls == null
-            ? before
-            : inheritInterconnectLookupDisabled(
+        final List<FushiClientUrl> base = keepRowCredentials
+            ? pinFallbackCredential<FushiClientUrl>(
                 before,
-                urls(before),
+                from: beforeToken,
+                to: afterToken,
+                withCredential: (FushiClientUrl u, String credential) =>
+                    u.copyWith(token: credential),
+              )
+            : before;
+        final List<FushiClientUrl> after = urls == null
+            ? base
+            : inheritInterconnectLookupDisabled(
+                base,
+                urls(base),
                 fallbackToken: afterToken,
               );
         final bool urlsChanged = !identical(after, before);
@@ -1936,8 +1951,32 @@ class SyncRepository {
   }
 
   /// 全局配对凭据。改它会改变靠它鉴权的老条目的身份（凭据作用域），所以与地址列表
-  /// 走同一条写路径 [_updatePairing]（键归并同一事务）。
+  /// 走同一条写路径 [_updatePairing]（键归并同一事务）。地址行上的行内凭据不动；用户
+  /// 手贴凭据要压过行内凭据时用 [overrideFushiClientToken]。
   Future<void> setFushiClientToken(String? v) => _updatePairing(token: (v,));
+
+  /// BUG-1550：用户在设置页手贴凭据——显式覆盖：全局键改成 [v]，同时清掉各地址行上残留
+  /// 的 per-peer 凭据（否则那些行仍用旧凭据，用户贴了也不生效、还查不出为什么）。两件事
+  /// 在 [_updatePairing] 的同一个事务里落盘，身份账只变一次。
+  Future<void> overrideFushiClientToken(String? v) => _updatePairing(
+    token: (v,),
+    urls: (List<FushiClientUrl> urls) {
+      if (!urls.any((FushiClientUrl u) => u.token != null)) return urls;
+      return <FushiClientUrl>[
+        for (final FushiClientUrl u in urls)
+          FushiClientUrl(
+            url: u.url,
+            enabled: u.enabled,
+            fingerprintSha256: u.fingerprintSha256,
+            deviceName: u.deviceName,
+            hostId: u.hostId,
+            learned: u.learned,
+            addressKind: u.addressKind,
+            lookupEnabled: u.lookupEnabled,
+          ),
+      ];
+    },
+  );
 
   Future<void> _writeFushiClientToken(String? v) async {
     if (v == null) {
@@ -1950,8 +1989,10 @@ class SyncRepository {
   /// BUG-1550：把配对拿到的 per-peer token 落在**这一条地址**上，并同步写全局键。
   ///
   /// 两处都写的理由：地址行上的 token 让「多台对端各自一份凭据」成立（这是本 bug
-  /// 的根因修复）；全局键继续维持，是为了那些 token 为空的行（老配置、用户手动补
-  /// 的同 host 备用地址）仍能鉴权——升级前的行为逐字保留（Never break userspace）。
+  /// 的根因修复）；全局键继续维持，是给之后手动补的、行内没有凭据的同 host 备用地址
+  /// 用的。全局键这一变只是「最近一次配对的凭据」跟着变：写入前就靠旧全局键鉴权的行
+  /// 先实体化为行内旧凭据（`keepRowCredentials`），身份与鉴权都不随之漂移——否则另一
+  /// 台老 host 的行会 401，且按凭据相等被认领成这台，把它的状态并过来（批 3 B5 复审）。
   ///
   /// [url] 不在列表里时只写全局键（配对流程会在此之前把地址 append 进去，正常路径
   /// 不会走到；防御性处理避免凭据丢失）。
@@ -1978,28 +2019,8 @@ class SyncRepository {
         reassignOwner: reassignOwner,
       ),
       token: (token,),
+      keepRowCredentials: true,
     );
-  }
-
-  /// BUG-1550：清空所有地址行上的 per-peer token，让全局键重新成为唯一凭据。
-  /// 用户在设置页手贴 token 时调用——那是显式覆盖，不该被残留的行内凭据压过。
-  Future<void> clearFushiClientUrlTokens() async {
-    await updateFushiClientUrls((List<FushiClientUrl> urls) {
-      if (!urls.any((FushiClientUrl u) => u.token != null)) return urls;
-      return <FushiClientUrl>[
-        for (final FushiClientUrl u in urls)
-          FushiClientUrl(
-            url: u.url,
-            enabled: u.enabled,
-            fingerprintSha256: u.fingerprintSha256,
-            deviceName: u.deviceName,
-            hostId: u.hostId,
-            learned: u.learned,
-            addressKind: u.addressKind,
-            lookupEnabled: u.lookupEnabled,
-          ),
-      ];
-    });
   }
 
   /// BUG-1557：某条地址已铉扎的证书指纹（未铉扎 / 地址不在列表里 → null）。

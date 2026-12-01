@@ -67,3 +67,14 @@ Future<List<String>> srsHostProfilesOfDir(SrsCore core, String dir) {
 
 /// 互联目录的身份（客户端连 host、host 读自己的目录，同一块目录给同一个值）。
 String srsInterconnectDirectoryKey(String hostId) => 'interconnect:$hostId';
+
+/// 开了「防扫盘混淆」的后端，目录身份在原身份前加这个前缀（目录里的名字不同，单独算
+/// 一个目录）。
+const String kSrsObfuscatedDirectoryPrefix = 'obfuscated:';
+
+/// 所连 host 键为 [hostKey] 的互联目录可能出现的全部位置身份（不混淆 / 混淆各一个）：
+/// 按位置身份记账的设备本地状态（关掉的位置、端到端加密密钥）随 host 键归并时用。
+List<String> srsInterconnectLocationIds(String hostKey) {
+  final String base = srsInterconnectDirectoryKey(hostKey);
+  return <String>[base, '$kSrsObfuscatedDirectoryPrefix$base'];
+}

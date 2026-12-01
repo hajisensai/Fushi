@@ -540,10 +540,9 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   Future<void> _saveToken() async {
     try {
       final String token = _tokenController.text.trim();
-      await _repo.setFushiClientToken(token.isEmpty ? null : token);
-      // BUG-1550：手贴 token 是用户的显式覆盖动作，必须压过各地址行上残留的
-      // per-peer token（否则那些行仍用旧凭据，用户贴了也不生效、还查不出为什么）。
-      await _repo.clearFushiClientUrlTokens();
+      // BUG-1550：手贴 token 是用户的显式覆盖动作，同一次写入压过各地址行上残留的
+      // per-peer token。
+      await _repo.overrideFushiClientToken(token.isEmpty ? null : token);
     } catch (e, stack) {
       ErrorLogService.instance.log('SyncConfig.saveFushiToken', e, stack);
     }
