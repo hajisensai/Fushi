@@ -451,9 +451,9 @@ List<(int, String)> _channelNameArgs(
   final List<(int, String)> out = <(int, String)>[
     if (dart) ..._dartChannelOpenings(src, dartTypes),
   ];
-  void add(int at, int open, {bool firstArg = false}) {
+  void add(int at, int open) {
     final String args = _callArgs(src, open);
-    final String? arg = _nameArgument(path, args, firstArg: firstArg);
+    final String? arg = _nameArgument(path, args);
     if (arg != null) out.add((at, arg));
   }
 
