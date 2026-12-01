@@ -194,7 +194,7 @@ class _FushiMeshBackdropState extends State<FushiMeshBackdrop> {
     final bool motion =
         widget.animate &&
         !isGlassDesign(context) &&
-        fushiExpressiveMotionEnabled(context) &&
+        fushiMotionEnabled(context) &&
         TickerMode.valuesOf(context).enabled;
     if (motion && !_driver.isActive) {
       _lastFrame = -1;
@@ -688,7 +688,7 @@ class _FushiWavySeekBarState extends State<FushiWavySeekBar>
     if (!identical(oldWidget.clock, widget.clock)) _readClock();
   }
 
-  bool get _motion => fushiExpressiveMotionEnabled(context);
+  bool get _motion => fushiMotionEnabled(context);
 
   /// 播放态 → 振幅目标 + 刷新节奏。波浪只在「播放中且允许动效」时有。
   void _syncMotion({required bool animate}) {
@@ -1091,11 +1091,14 @@ class _FushiWavySeekBarState extends State<FushiWavySeekBar>
                 child: Center(
                   child: AnimatedOpacity(
                     opacity: _dragFraction == null ? 0 : 1,
-                    duration: const Duration(milliseconds: 120),
+                    duration: fushiMotionDuration(context, FushiMotion.micro),
                     child: AnimatedScale(
                       scale: _dragFraction == null ? 0.6 : 1,
                       alignment: Alignment.bottomCenter,
-                      duration: FushiMotion.medium,
+                      duration: fushiMotionDuration(
+                        context,
+                        FushiMotion.medium,
+                      ),
                       curve: FushiSpringCurve.spatialFast,
                       child: DecoratedBox(
                         decoration: ShapeDecoration(
@@ -1571,7 +1574,7 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
     if (oldWidget.isPlaying != widget.isPlaying) {
       _shape.animateTo(
         widget.isPlaying ? 1 : 0,
-        animate: fushiExpressiveMotionEnabled(context),
+        animate: fushiMotionEnabled(context),
       );
     }
   }
@@ -1584,7 +1587,7 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
   }
 
   void _setPressed(bool pressed) {
-    if (!fushiExpressiveMotionEnabled(context)) return;
+    if (!fushiMotionEnabled(context)) return;
     _press.animateTo(pressed ? 1 : 0, animate: true);
   }
 
@@ -1601,9 +1604,8 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
     }
     final ColorScheme cs = Theme.of(context).colorScheme;
     final double size = widget.size;
-    final bool motion = fushiExpressiveMotionEnabled(context);
     final Widget icon = AnimatedSwitcher(
-      duration: Duration(milliseconds: motion ? 220 : 0),
+      duration: fushiMotionDuration(context, Durations.short4),
       switchInCurve: FushiSpringCurve.spatialFast,
       switchOutCurve: FushiMotion.exit,
       transitionBuilder: (Widget child, Animation<double> animation) =>

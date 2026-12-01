@@ -20,7 +20,11 @@ class VideoPanelAutoScroller {
 
   /// 把第 [index] 项滚到视口中部偏上；下标越界、与上次滚过的项相同、或列表
   /// 尚无 viewport（未挂载）时 no-op。
-  void scrollToIndex(int index, {required int itemCount}) {
+  void scrollToIndex(
+    BuildContext context,
+    int index, {
+    required int itemCount,
+  }) {
     if (index < 0 || index >= itemCount) return;
     if (index == _lastScrolledIndex) return;
     if (!controller.hasClients) return;
@@ -33,7 +37,7 @@ class VideoPanelAutoScroller {
     );
     controller.animateTo(
       clamped,
-      duration: FushiMotion.medium,
+      duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: FushiSpringCurve.effects,
     );
   }

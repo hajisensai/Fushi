@@ -1,11 +1,41 @@
 import 'dart:ffi';
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_library.dart';
 
 import 'ffi/fushi_torrent_bindings.dart';
+import 'ffi/fushi_torrent_symbols.dart';
 import 'native_json.dart';
+
+export 'package:fushi_ffi_view/native_library.dart'
+    show NativeLibraryUnavailableError;
+
+/// 环境变量：显式指定内置 torrent 引擎库的绝对路径（测试 / harness / 手工部署）。
+const String kFushiTorrentLibEnv = 'FUSHI_TORRENT_LIB';
+
+/// 内置 torrent 引擎（C++ 模块 native/fushi_torrent）的 spec（登记表 `native/crates.json`；加载规则见
+/// [NativeLibraryLoader]）。
+///
+/// 不是硬依赖：登记表里 Linux / macOS / Android 是 copy-if-present，缺库回退外接 qBittorrent。
+/// 曾经带 `hibiki_torrent_ffi` 旧名兜底；W9 起 Windows 安装器显式删除升级路径上的旧名 DLL、其余平台整包
+/// 替换，留着回退反而会在新 DLL 缺失时静默加载上一版旧 ABI，所以只认现名。Windows 上按绝对路径加载前
+/// 先预载同目录的 vcpkg 依赖 DLL（[NativeLibrarySpec.preloadSiblingsOnWindows]）。
+const NativeLibrarySpec kFushiTorrentSpec = NativeLibrarySpec(
+  name: 'fushi_torrent',
+  envVar: kFushiTorrentLibEnv,
+  windows: 'fushi_torrent_ffi.dll',
+  macos: 'libfushi_torrent_ffi.dylib',
+  linux: 'libfushi_torrent_ffi.so',
+  android: 'libfushi_torrent_ffi.so',
+  // iOS 按商店合规没有下载中心，不链这个库（登记表也没列 iOS）。
+  iosLinked: false,
+  required: false,
+  preloadSiblingsOnWindows: true,
+  // C++ 模块没有 ABI 握手：整张符号表查齐才算这个候选可用（见 [kFushiTorrentSymbols]）。
+  commonSymbols: kFushiTorrentSymbols,
+  buildHint: 'build it with native/fushi_torrent/build_*.{ps1,sh}',
+);
 
 /// 内置 libtorrent 引擎的 Dart 侧薄封装（阶段1b：真实下载管线）。
 ///
@@ -27,130 +57,29 @@ class EmbeddedTorrentEngine {
   /// 底层 FFI 绑定（高级封装之外的逃生口）。
   final FushiTorrentBindings bindings;
 
-  /// 加载本地原生库并构造引擎。[libraryPath] 显式指定 DLL/so/dylib 绝对路径
-  /// （standalone 构建产物或 harness 传入）；缺省按平台默认名从系统搜索路径找。
-  factory EmbeddedTorrentEngine.open({String? libraryPath}) {
-    if (libraryPath != null && Platform.isWindows) {
-      // Windows LoadLibrary 不把目标 DLL 所在目录纳入其依赖搜索路径（打包
-      // 后依赖在 exe 旁没这问题；standalone 测试/harness 会 126）。先把同
-      // 目录里 vcpkg applocal 部署的依赖 DLL 预载进进程，之后按模块名即可
-      // 命中。依赖间有先后（libssl 依赖 libcrypto），用「有进展就再来一轮」
-      // 消序。
-      _preloadSiblingLibraries(libraryPath);
-    }
-    final DynamicLibrary lib = libraryPath != null
-        ? DynamicLibrary.open(libraryPath)
-        : _openByPlatformDefault();
-    return EmbeddedTorrentEngine._(FushiTorrentBindings(lib));
-  }
-
-  static void _preloadSiblingLibraries(String libraryPath) {
-    final Directory dir = File(libraryPath).parent;
-    if (!dir.existsSync()) return;
-    final String target = libraryPath.replaceAll('\\', '/').split('/').last;
-    List<String> pending = dir
-        .listSync()
-        .whereType<File>()
-        .map((File f) => f.path)
-        .where((String path) {
-          final String name = path.replaceAll('\\', '/').split('/').last;
-          return name.toLowerCase().endsWith('.dll') && name != target;
-        })
-        .toList();
-    bool progressed = true;
-    while (progressed && pending.isNotEmpty) {
-      progressed = false;
-      final List<String> failed = <String>[];
-      for (final String path in pending) {
-        try {
-          DynamicLibrary.open(path);
-          progressed = true;
-        } on ArgumentError {
-          failed.add(path); // 依赖未就绪或无关库；留待下一轮/放弃。
-        }
-      }
-      pending = failed;
-    }
-  }
-
-  /// 平台默认库名候选。
-  ///
-  /// 曾经带 `hibiki_torrent_ffi` 旧名兜底，理由是「改名前发布的包里躺着的是旧名，
-  /// 按名加载走 exe 同目录，只认新名会让存量用户静默回退外接 qb」。W9 起该理由
-  /// 不成立：Windows 安装器 [InstallDelete] 已显式删除升级路径上的旧名 DLL
-  /// （见 fushi.iss），macOS/Android 的包是整体替换，任何平台的 exe 同目录都不会
-  /// 再有旧名产物。留着回退反而危险——新 DLL 万一缺失时会静默加载上一版的旧 ABI，
-  /// 拿新 bindings 去调旧符号，失败方式比「引擎不可用」难查得多。
-  /// iOS 静态链进主二进制，不参与按名查找。
-  static List<String> defaultLibraryNames() {
-    if (Platform.isWindows) {
-      return const <String>['fushi_torrent_ffi.dll'];
-    }
-    if (Platform.isMacOS) {
-      return const <String>['libfushi_torrent_ffi.dylib'];
-    }
-    if (Platform.isLinux || Platform.isAndroid) {
-      return const <String>['libfushi_torrent_ffi.so'];
-    }
-    return const <String>[];
-  }
-
-  /// 平台默认加载候选（按顺序尝试）。
-  ///
-  /// Linux 桌面包先试 `<exe 同级>/lib/<名>`：runner CMake 把
-  /// `prebuilt/linux-x64/libfushi_torrent_ffi.so` copy-if-present 进 `bundle/lib/`
-  /// （`fushi/linux/CMakeLists.txt`）。裸名 dlopen 能否命中取决于**发起调用的那个
-  /// 共享对象**的 RUNPATH（glibc 语义；可执行文件的 `$ORIGIN/lib` 管不到 Flutter 引擎
-  /// 里发起的 dlopen），所以显式给出绝对路径，不押在链接器 dtag 上；裸名留作兜底
-  /// （系统路径 / `LD_LIBRARY_PATH`）。
-  ///
-  /// macOS 包先试 `<exe>/../Frameworks/<名>`：Runner 构建阶段
-  /// （`fushi/macos/bundle_native_libs.sh`）把
-  /// `prebuilt/macos/libfushi_torrent_ffi.dylib` copy-if-present 进
-  /// `Contents/Frameworks`。dyld 对 dlopen 的**叶名**只查 `DYLD_*` 环境变量与当前
-  /// 目录，不保证走可执行文件的 `@executable_path/../Frameworks` rpath，所以同样显式给
-  /// 绝对路径；裸名留作兜底。
-  ///
-  /// 其余平台只有裸名：Windows 走 exe 同目录、Android 走 APK native lib 目录。
-  /// [executablePath] 仅供测试覆盖。
-  static List<String> defaultLibraryCandidates({String? executablePath}) {
-    final List<String> names = defaultLibraryNames();
-    final String? bundledDir;
-    if (Platform.isLinux) {
-      final String exe = executablePath ?? Platform.resolvedExecutable;
-      bundledDir = '${File(exe).parent.path}/lib';
-    } else if (Platform.isMacOS) {
-      final String exe = executablePath ?? Platform.resolvedExecutable;
-      bundledDir = '${File(exe).parent.parent.path}/Frameworks';
-    } else {
-      bundledDir = null;
-    }
-    if (bundledDir == null) return names;
-    return <String>[
-      for (final String name in names) '$bundledDir/$name',
-      ...names,
-    ];
-  }
-
-  static DynamicLibrary _openByPlatformDefault() {
-    if (Platform.isIOS) return DynamicLibrary.process();
-    final List<String> names = defaultLibraryCandidates();
-    if (names.isEmpty) {
-      throw UnsupportedError(
-        'fushi_torrent: unsupported platform ${Platform.operatingSystem}',
+  /// 加载本地原生库并构造引擎。[libraryPath] 显式指定 DLL/so/dylib 绝对路径（standalone 构建产物或
+  /// harness 传入，只试这一个）；缺省按 [kFushiTorrentSpec] 的默认候选找（加载规则见
+  /// [NativeLibraryLoader]）。加载不了抛 [NativeLibraryUnavailableError]（带逐个候选的原因）。
+  factory EmbeddedTorrentEngine.open({String? libraryPath}) =>
+      EmbeddedTorrentEngine._(
+        FushiTorrentBindings(
+          NativeLibraryLoader.load(
+            kFushiTorrentSpec,
+            libraryPath: libraryPath,
+          ).library,
+        ),
       );
-    }
-    ArgumentError? lastError;
-    for (final String name in names) {
-      // 绝对路径候选不存在就跳过（不让「文件不在」盖掉裸名那次的真实错误）。
-      if (name.contains('/') && !File(name).existsSync()) continue;
-      try {
-        return DynamicLibrary.open(name);
-      } on ArgumentError catch (e) {
-        lastError = e; // 该候选名不存在/加载失败，退到下一个名字。
-      }
-    }
-    throw lastError!;
+
+  /// 同 [open]，但库加载不了时返回 null：内置引擎是可选库（[kFushiTorrentSpec] 的 `required: false`，
+  /// 缺库回退外接 qBittorrent），哪个库能这样降级由 spec 决定。要失败原因（诊断）用 [open]。
+  static EmbeddedTorrentEngine? tryOpen({String? libraryPath}) {
+    final LoadedNativeLibrary? loaded = NativeLibraryLoader.tryLoad(
+      kFushiTorrentSpec,
+      libraryPath: libraryPath,
+    );
+    return loaded == null
+        ? null
+        : EmbeddedTorrentEngine._(FushiTorrentBindings(loaded.library));
   }
 
   /// libtorrent 运行时版本串（如 "2.0.11.0"）。

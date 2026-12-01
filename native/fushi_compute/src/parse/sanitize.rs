@@ -667,29 +667,30 @@ pub unsafe extern "C" fn ffc_parse_sanitize_chapter(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    let (Some(input), Some(images), Some(head_start), Some(head_end)) = (
-        slice_or_empty(input, input_len),
-        slice_or_empty(images, images_len),
-        slice_or_empty(head_start, head_start_len),
-        slice_or_empty(head_end, head_end_len),
-    ) else {
-        return status::NULL_ARGUMENT;
-    };
-    if steps & !ALL_FLAGS != 0 {
-        return status::INVALID_ARGUMENT;
-    }
-    guard(
-        || match sanitize_chapter(input, steps, images, head_start, head_end) {
+    guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        let (Some(input), Some(images), Some(head_start), Some(head_end)) = (
+            slice_or_empty(input, input_len),
+            slice_or_empty(images, images_len),
+            slice_or_empty(head_start, head_start_len),
+            slice_or_empty(head_end, head_end_len),
+        ) else {
+            return status::NULL_ARGUMENT;
+        };
+        if steps & !ALL_FLAGS != 0 {
+            return status::INVALID_ARGUMENT;
+        }
+
+        match sanitize_chapter(input, steps, images, head_start, head_end) {
             Ok(bytes) => {
                 hand_over_bytes(bytes, out_ptr, out_len);
                 status::OK
             }
             Err(HeadOrderError) => status::BAD_INPUT,
-        },
-    )
+        }
+    })
 }
 
 /// 书内 CSS 整条链。`flags` 只认 [INPUT_IS_TEXT]；输出由本库分配，调用方用 `ffc_free_bytes`
@@ -705,16 +706,17 @@ pub unsafe extern "C" fn ffc_parse_sanitize_css(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    let Some(input) = slice_or_empty(input, input_len) else {
-        return status::NULL_ARGUMENT;
-    };
-    if flags & !INPUT_IS_TEXT != 0 {
-        return status::INVALID_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        let Some(input) = slice_or_empty(input, input_len) else {
+            return status::NULL_ARGUMENT;
+        };
+        if flags & !INPUT_IS_TEXT != 0 {
+            return status::INVALID_ARGUMENT;
+        }
+
         hand_over_bytes(sanitize_css(input, flags), out_ptr, out_len);
         status::OK
     })
@@ -864,7 +866,7 @@ mod tests {
         };
         assert_eq!(rc, status::OK);
         assert_eq!(unsafe { std::slice::from_raw_parts(ptr, len) }, b"<a></a>");
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
         let rc = unsafe {
             ffc_parse_sanitize_chapter(
                 input.as_ptr(),
@@ -900,6 +902,6 @@ mod tests {
         let rc = unsafe { ffc_parse_sanitize_css(std::ptr::null(), 0, 0, &mut ptr, &mut len) };
         assert_eq!(rc, status::OK);
         assert_eq!(len, 0);
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
     }
 }

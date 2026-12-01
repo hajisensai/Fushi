@@ -27,7 +27,6 @@ import 'package:fushi/src/media/video/video_continue_watching.dart'
 import 'package:fushi_engine/media/video/media_path_probe.dart'
     show debugOverrideMediaPathExists;
 import 'package:fushi_engine/stats/stat_facts.dart' show debugStatFactsInline;
-import 'package:fushi_web_core/testing.dart';
 
 /// Suite-wide setup for all tests under `test/`.
 ///
@@ -83,9 +82,6 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installNoCoverSeedLoadTimeout();
   installReleaseOfParkedDatabaseWork();
   installInlineMediaPathProbe();
-  // 网页内容核心（fushi_web_core）是硬依赖：指向本仓刚编好的原生库（或 FUSHI_WEB_CORE_LIB）。
-  // 找不到不在这里报错——用到它的测试第一次加载时抛 FushiWebCoreLibraryMissing，照常失败。
-  useDevFushiWebCoreLibrary();
   installPerTestInterconnectCapabilitiesCache();
   installReaderEngineAssetsFromDisk();
   await testMain();

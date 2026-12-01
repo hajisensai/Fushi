@@ -60,7 +60,8 @@ import 'package:fushi_server/src/download_host.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/host_bindings.dart';
 import 'package:fushi_server/src/library_scanner.dart';
-import 'package:fushi_server/src/native_libs.dart';
+import 'package:fushi_ffi_view/native_library.dart';
+import 'package:fushi_torrent/fushi_torrent.dart' show kFushiTorrentSpec;
 import 'package:fushi_server/src/profile_hub.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:http/http.dart' as http;
@@ -1421,7 +1422,9 @@ class AdminApi {
       'listen': ctx.config.torrentListen,
       // 已配对设备借本机引擎下载时，除下载根外允许落盘的目录（保存即生效）。
       'peerRoots': ctx.config.torrentPeerRoots,
-      'embeddedLibraryFound': locateBundledLibrary(torrentLibraryName()),
+      'embeddedLibraryFound': NativeLibraryLoader.locateBundled(
+        kFushiTorrentSpec.fileName!,
+      ),
       // 内置引擎会话设置（上传开关 / 限速 / 活跃名额 / 做种上限，BUG-5160）：
       // 保存即重新铺到常驻会话，不用重启。
       ...ctx.config.torrentSession.toAdminJson(),
