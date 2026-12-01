@@ -218,11 +218,13 @@ trusted_proxies: []           # 可信反代地址（IP / CIDR，如 - "127.0.0.
 p2p: false                    # 允许经 iroh P2P 隧道远程连接（无公网 IP 时用；会连 iroh 公共中继与发现服务）。需随包 libfushi_p2p（bin/../lib/ 或 FUSHI_P2P_LIB）
 p2p_relays: []                # 自建 iroh-relay 地址；空 = iroh 公共中继
 torrent:
-  engine: "auto"              # auto | embedded | qbittorrent
+  engine: "auto"              # auto | embedded | qbittorrent（显式选的不可用就不起下载后端，不会换用另一个；只有 auto 在内置库缺失时退到 qBittorrent）
   # library: "/opt/fushi_server/lib/libfushi_torrent_ffi.so"   # 缺省找 bundle/lib，再找系统路径
   listen: "0.0.0.0:6881,[::]:6881"
   # peer_roots:                 # 借出引擎时除下载根外允许落盘的目录（绝对路径；典型是挂载进来的 app 媒体库共享）
   #   - "/mnt/pc-video"
+  tracker_subscription: true    # 新下载自动追加订阅的公共 Tracker 列表（内置引擎与 qBittorrent 都用；开着时会联网拉取列表，与 app 默认一致）；false = 不拉
+  tracker_subscription_url: "https://cf.trackerslist.com/best.txt"   # Tracker 订阅地址（http/https）
 qbittorrent:                  # engine=qbittorrent 或 auto 无内置库时用
   url: "http://127.0.0.1:8080"
   username: "admin"

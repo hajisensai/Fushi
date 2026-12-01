@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/scan_scale.dart';
+import '../../helpers/source_guard.dart';
 
 /// H3 `SubtitleTrackRef`（审计 subtitle-slot-typed-source）：字幕选择的冻结字符串编码
 /// （`off:` / `embedded:<n>` / `hostsidecar:<名>` / 路径）只由
@@ -57,11 +58,11 @@ void main() {
           .replaceAll(r'\', '/');
       if (rel == codecFile) continue;
       final List<String> lines = file.readAsLinesSync();
+      // 注释掩成等长空白（行尾 / 块注释也算），按行与原文对齐。
+      final List<String> code = maskComments(lines.join('\n')).split('\n');
       for (int i = 0; i < lines.length; i++) {
-        final String line = lines[i];
-        if (line.trimLeft().startsWith('//')) continue;
-        if (frozenPrefixLiteral.hasMatch(line)) {
-          offenders.add('$rel:${i + 1}: ${line.trim()}');
+        if (frozenPrefixLiteral.hasMatch(code[i])) {
+          offenders.add('$rel:${i + 1}: ${lines[i].trim()}');
         }
       }
     }

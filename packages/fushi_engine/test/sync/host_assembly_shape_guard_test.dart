@@ -72,6 +72,8 @@ void main() {
         'LocalProfileTransferHost',
         'LocalLivePositionWriteHost',
         'OnlineLibraryHostEndpoint',
+        'DownloadRuntimeAssembly',
+        'VideoDownloadPipelineHooks',
       ]),
     );
   });

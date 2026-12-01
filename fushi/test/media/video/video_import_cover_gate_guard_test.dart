@@ -102,8 +102,10 @@ void main() {
     _expectOrdered(local, <String>[
       '_runVideoImportCoverMutation(',
       'admitLocalFiles(',
-      // 单文件按路径认身份：同一路径再导入复用已有行，不建重复行。
-      'identity: const VideoPathIdentity()',
+      // 单文件按内容认身份：同一路径 / 同一份内容再导入复用已有行，不建重复行；
+      // 选择器临时副本交给入库原语按最终 uid 收进持久目录。
+      'identity: const VideoContentIdentity()',
+      'transientCopy:',
       '_admitAutoFrameCoverWrite(',
       'extractVideoCover(',
       '_commitAutoFrameCoverWrite(',

@@ -6,6 +6,8 @@ import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/source_guard.dart';
+
 void main() {
   group('classifyDroppedFiles', () {
     test('epub goes to books', () {
@@ -220,13 +222,8 @@ void main() {
       'lib',
     ).listSync(recursive: true, followLinks: false)) {
       if (f is! File || !f.path.endsWith('.dart')) continue;
-      final String code = f
-          .readAsLinesSync()
-          .map((String l) {
-            final int c = l.indexOf('//');
-            return c < 0 ? l : l.substring(0, c);
-          })
-          .join('\n');
+      // 注释掩成空白（字符串里的 `//` 不当注释、块注释也掩）。
+      final String code = maskComments(f.readAsStringSync());
       for (final Match m in literalSet.allMatches(code)) {
         final String body = m.group(1)!;
         final List<String> items = <String>[

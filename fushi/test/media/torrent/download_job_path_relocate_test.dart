@@ -17,6 +17,7 @@ import 'package:fushi/src/media/torrent/download_relocate_service.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -112,8 +113,9 @@ void main() {
 
     DownloadRelocateService serviceFor(List<TorrentFileEntry> files) =>
         DownloadRelocateService(
-          backendFactory: () => _OkBackend(files),
-          pathMappings: () async => const <VideoDownloadPathMapping>[],
+          backendFactory: () =>
+              RoutedTorrentBackend.single('embedded', _OkBackend(files)),
+          pathMappings: (String _) async => const <VideoDownloadPathMapping>[],
           applyRelocation: VideoBookRepository(db).applyDownloadRelocation,
         );
 

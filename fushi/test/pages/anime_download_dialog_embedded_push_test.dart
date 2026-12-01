@@ -8,6 +8,7 @@ import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/media/torrent/anime_download_service.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
@@ -140,7 +141,8 @@ class _FakeAppModel extends AppModel {
     service = AnimeDownloadService(
       store: store,
       configProvider: () => qbConnectionConfig,
-      backendFactory: (_) => backend,
+      backendFactory: (QbConnectionConfig config) =>
+          RoutedTorrentBackend.single(config.backend, backend),
       importer: (_, __) async =>
           const AnimeDownloadImportOutcome(collectionId: 42),
     );
@@ -185,7 +187,8 @@ class _FakeAppModel extends AppModel {
   AnimeDownloadService? get animeDownloadService => service;
 
   @override
-  TorrentBackend createTorrentBackend(QbConnectionConfig config) => backend;
+  RoutedTorrentBackend createTorrentBackend(QbConnectionConfig config) =>
+      RoutedTorrentBackend.single(config.backend, backend);
 }
 
 void main() {
