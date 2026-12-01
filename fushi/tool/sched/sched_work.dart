@@ -150,8 +150,10 @@ class SchedAnalyzeWork extends SchedWork {
   final List<String> paths;
 
   /// From a generation-11 client: sent to the worker in that generation's
-  /// form (sched_remote_ssh.dart). Drop with kDistAnalyzePathPattern once no
-  /// generation-11 checkout asks a scheduler any more.
+  /// form (sched_remote_ssh.dart); the daemon journals each such task with
+  /// the client's generation (tasks.jsonl `legacyAnalyzeFrom`). A registered
+  /// compatibility layer (docs/bugs/BUG-5737): dropped with
+  /// kDistAnalyzePathPattern once no such line came for 7 days in a row.
   final bool legacy;
 
   DistAnalyze get analyze =>
