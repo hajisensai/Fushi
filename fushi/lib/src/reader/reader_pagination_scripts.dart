@@ -889,15 +889,15 @@ class ReaderPaginationScripts {
       "window.fushiReader && window.fushiReader.paginate('${direction.jsValue}')";
 
   /// 卷页预览（page_curl.dart）：正文瞬时落到相邻页、不记账。返回 'ok' / 'limit'；
-  /// 不是分页 shell（没有 curlPreview）时返回 'limit'，调用方回落普通翻页。
+  /// 不分页的 mode（宿主契约里明确返回 'limit'）与没有正文引擎的文档都是 'limit'，
+  /// 调用方回落普通翻页。
   static String curlPreviewInvocation(ReaderNavigationDirection direction) =>
-      "(window.fushiReader && typeof window.fushiReader.curlPreview === 'function')"
-      " ? window.fushiReader.curlPreview('${direction.jsValue}') : 'limit'";
+      "window.fushiReader ? window.fushiReader.curlPreview('${direction.jsValue}')"
+      " : 'limit'";
 
   /// 撤销卷页预览，正文回到原页。
   static const String curlRevertInvocation =
-      "window.fushiReader && typeof window.fushiReader.curlRevert === 'function'"
-      ' && window.fushiReader.curlRevert()';
+      'window.fushiReader && window.fushiReader.curlRevert()';
 
   static String progressInvocation() =>
       'window.fushiReader && window.fushiReader.calculateProgress()';
@@ -906,7 +906,7 @@ class ReaderPaginationScripts {
       'window.fushiReader && !window.fushiReader._reanchorPending '
       // 翻页动画回调还没落位 / 拖动跟手中：几何停在旧页或两页之间，返 null 等落定后的
       // 滚动事件补刷（part_page_turn.js 的 pageTurnBusy）。
-      '&& !(window.fushiReader.pageTurnBusy && window.fushiReader.pageTurnBusy()) '
+      '&& !window.fushiReader.pageTurnBusy() '
       '&& window.fushiProgressDetails ? window.fushiProgressDetails() : null';
 
   static String updatePageSizeInvocation(double width, double height) =>
@@ -954,9 +954,10 @@ class ReaderPaginationScripts {
 
   /// Returns the current page / total pages within the loaded chapter as a JSON
   /// string (`{"currentPage":N,"totalPages":M}`), or the literal `"null"` when
-  /// the reader is in a non-paged mode (continuous) where pages don't apply.
+  /// the reader is in a non-paged mode (continuous / VN return null from the
+  /// host-contract `pageInfo`) where pages don't apply.
   static String pageInfoInvocation() =>
-      'JSON.stringify((window.fushiReader && window.fushiReader.pageInfo) '
+      'JSON.stringify(window.fushiReader '
       '? window.fushiReader.pageInfo() : null)';
 
   static String setChromeInsetsInvocation(double topPx, double bottomPx) =>
@@ -965,12 +966,10 @@ class ReaderPaginationScripts {
   /// TODO-693: 连续模式 appUiScale 缩放重锚的第一阶段——在缩放重建那一帧同步采样首个
   /// 可见字符偏移并置 `_reanchorPending`（挡住 reflow 归零 scroll 污染落库）。返回采到
   /// 的字符偏移；-1 = 无可用锚 / 已有重锚在飞 → 调用方跳过提交阶段。
-  /// `beginUiScaleReanchor` 只存在于连续模式的 `window.fushiReader`，分页模式缺席，
-  /// `typeof` 守卫使分页模式整体 no-op（分页有 snap/lock 保护，无需此重锚）。
+  /// 不原生滚动的 mode（分页 / VN）在宿主契约里明确返回 -1（分页有 snap/lock 保护，
+  /// 无需此重锚），调用方因此整体跳过。
   static String beginUiScaleReanchorInvocation() =>
-      '(window.fushiReader && '
-      "typeof window.fushiReader.beginUiScaleReanchor === 'function') "
-      '? window.fushiReader.beginUiScaleReanchor() : -1';
+      'window.fushiReader ? window.fushiReader.beginUiScaleReanchor() : -1';
 
   /// TODO-693: 第二阶段——过渡帧 settle 后把暂存锚滚回视口首边并清 `_reanchorPending`。
   /// 仅当第一阶段成功暂存了有效锚时才生效，否则 no-op（绝不误清别处的重锚旗）。
@@ -978,14 +977,10 @@ class ReaderPaginationScripts {
   /// [beginUiScaleReanchorInvocation] 的现场采样），commit 仍是
   /// [commitUiScaleReanchorInvocation]。
   static String beginRestoreReanchorInvocation() =>
-      '(window.fushiReader && '
-      "typeof window.fushiReader.beginRestoreReanchor === 'function') "
-      '? window.fushiReader.beginRestoreReanchor() : -1';
+      'window.fushiReader ? window.fushiReader.beginRestoreReanchor() : -1';
 
   static String commitUiScaleReanchorInvocation() =>
-      '(window.fushiReader && '
-      "typeof window.fushiReader.commitUiScaleReanchor === 'function') "
-      '? window.fushiReader.commitUiScaleReanchor() : false';
+      'window.fushiReader ? window.fushiReader.commitUiScaleReanchor() : false';
 
   /// TODO-736 B-1（必补点2）：样式变更专用两阶段重锚的第一阶段调用——在换样式那一刻
   /// 同步采锚 + 换 CSS（[jsonCss] 须是已 jsonEncode 的 JS 字符串字面量）+ 失效 metrics +
@@ -1010,10 +1005,6 @@ class ReaderPaginationScripts {
       'return window.fushiReader.beginStyleReanchor(el, css);'
       '}'
       'if (el) el.textContent = css;'
-      'if (window.fushiReader && '
-      'window.fushiReader.paginationMetrics !== undefined) {'
-      'window.fushiReader.paginationMetrics = null;'
-      '}'
       'return -1;'
       '})()';
 

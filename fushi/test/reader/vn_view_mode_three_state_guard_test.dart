@@ -239,10 +239,12 @@ void main() {
       );
     });
 
-    test('VN scripts install the three injected dependencies and the Fushi '
+    test('VN scripts install the injected dependencies and the Fushi '
         'restore bridge', () {
+      // 文本语义（可匹配白名单 / 归一化）是 core 的同一份，VN 不再内联副本。
+      expect(vnScripts, isNot(contains('fushiReaderTextSemantics')));
+      expect(vnScripts, contains('return R.textSemantics;'));
       for (final String dep in <String>[
-        'global.fushiReaderTextSemantics',
         'global.fushiReaderVnContentStream',
         'global.fushiReaderVnRangeMap',
         'global.fushiReaderMediaSemantics',

@@ -7,110 +7,170 @@
 //      搜索、高亮……即 [R.sharedMethods]），分页 / 连续 mode 用 `Object.assign` 并入；
 //   2. 初始化时各 mode 共用的步骤（视口 meta、图片归类与防剧透遮罩、初次恢复三选一、
 //      load 时 boot）；
-//   3. 宿主契约 [R.INTERFACE]：Dart 与引擎其余模块会调用的 `window.fushiReader` 方法
-//      全表。boot 前逐项核对，缺一个就抛错并走 onRestoreFailed 回报——不再像以前那样
-//      由调用方 `typeof … === 'function'` 兜底、缺实现时静默成 no-op。
-//      三种 mode 各装一次核对这张表的测试在 test/js/reader_engine_modes.test.mjs。
+//   3. 宿主契约 [R.INTERFACE]：Dart 与引擎其余模块（含 install.js 的手势层）会调用的
+//      `window.fushiReader` 方法全表，**三种 mode 一律全部实现**——只在某个 mode 有意义的
+//      能力，其它 mode 也给出明确的「不适用」语义（[R.unpagedSemantics] 等）。boot 前逐项
+//      核对，缺一个就抛错并走 onRestoreFailed 回报。调用方因此从不 `typeof … ===
+//      'function'` 探测、也不读 `C.viewMode` 分叉：mode 相关的行为由 mode 的策略方法
+//      （swipeTurnsPage / viewportScrollsNatively / blankTapAdvances …）回答。
+//      三种 mode 各装一次核对这张表、并扫描探测写法的测试在
+//      test/js/reader_engine_modes.test.mjs。
 window.__fushiShells = {};
 window.__fushiReaderParts = {};
 var R = window.__fushiReaderCore = {};
 
 /**
- * 宿主契约：Dart 与引擎其余模块（caret / 选区 / 有声书桥 / 高亮桥 / 手势层）会调用、
- * 三种 mode 都必须实现的 `window.fushiReader` 方法。新增一个宿主会调的通用能力就加在
- * 这里，三个 mode 都得实现（不适用的 mode 也要给出明确语义，不靠调用方 typeof 兜底）。
+ * 宿主契约：Dart 与引擎其余模块（caret / 选区 / 有声书桥 / 高亮桥 / 手势层）会调用的
+ * `window.fushiReader` 方法，三种 mode 都必须实现。新增一个宿主会调的能力就加在这里，
+ * 三个 mode 都得给出语义——不适用的 mode 显式返回「不适用」的值，调用方不探测。
  */
 R.INTERFACE = [
+  // ── 生命周期 / 恢复 ──
   'initialize',
   'updatePageSize',
-  'paginate',
-  'isAtEnd',
-  'isVertical',
-  'calculateProgress',
   'restoreProgress',
   'restoreToCharOffset',
   'jumpToFragment',
   'notifyRestoreComplete',
   'notifyRestoreFailed',
   'whenInitialRestoreSettled',
-  'whenPageTurnApplied',
+  'perfSnapshot',
+  // ── 位置 / 进度 ──
+  'paginate',
+  'isAtEnd',
+  'isVertical',
+  'calculateProgress',
+  'chapterCharTotal',
   'getFirstVisibleCharOffset',
   'getLastVisibleCharOffset',
+  'heldReadingAnchorCharOffset',
+  'exploredCharsThroughCharOffset',
+  'pageInfo',
+  // ── 版面变化重锚 ──
   'setChromeInsets',
   'beginStyleReanchor',
   'commitStyleReanchor',
+  'beginUiScaleReanchor',
+  'beginRestoreReanchor',
+  'commitUiScaleReanchor',
+  'reapplyImageLateAnchor',
+  'noteUserScroll',
+  'noteViewportScroll',
+  'noteNativeScrollIntent',
+  // ── 文本索引 / 源映射 ──
   'buildNodeOffsets',
   'createWalker',
   'countChars',
   'isMatchableChar',
+  'getMatchableOffset',
+  'sourceTextOffsetForNode',
+  'sourceTextPosition',
+  'documentIsScreenClone',
+  // ── 搜索 / 揭示 ──
   'scrollToSearchMatch',
   'clearSearchHighlight',
+  'revealNode',
+  // ── 有声书跟读 ──
   'applySentenceAudioCues',
+  'resetSentenceAudioCues',
   'highlightSentenceAudioCue',
   'clearSentenceAudioCue',
+  'highlightSelectorCue',
+  'revealAudioCue',
+  'audioCueSpan',
+  'audioCuePageSplit',
+  'revealAudioCueTail',
+  'dropAudioCueTail',
   'cueIdAtPoint',
   'cueIdAtDomPoint',
+  // ── 翻页动画 / 跟手 / 卷页 ──
+  'whenPageTurnApplied',
+  'pageTurnBusy',
+  'pendingPageTurnTarget',
+  'finishPageTurnAnimation',
+  'curlPreview',
+  'curlRevert',
+  'curlFollowDragEnabled',
+  'followDragEnabled',
+  'followDragUpdate',
+  'followDragEnd',
+  'followDragCancel',
+  // ── 输入策略（install.js 的手势层与 caret 只问这些，不读 C.viewMode） ──
+  'swipeTurnsPage',
+  'touchDrivesPointerPan',
+  'viewportScrollsNatively',
+  'blankTapAdvances',
+  'claimBoundaryTurn',
+  'caretPagesAtEdge',
 ];
 
 /**
- * 各 mode 声明的专有能力（只在该 mode 下才有意义、宿主只在该 mode 下调用）。声明了就
- * 必须实现，同样在 boot 前核对。
+ * 不分页的 mode（连续 / VN）对分页专有能力的明确语义：没有页、没有翻页动画、没有跟手
+ * 与卷页，跨页句与几何持锚都不存在。由这两个 mode 在组合时显式并入。
  */
-R.MODE_INTERFACE = {
-  paginated: [
-    'pageInfo',
-    'assignPagePosition',
-    'scrollToRange',
-    'revealElement',
-    'revealAudioCue',
-    'revealAudioCueTail',
-    'audioCueSpan',
-    'audioCuePageSplit',
-    'dropAudioCueTail',
-    'curlPreview',
-    'curlRevert',
-    'pageTurnBusy',
-    'finishPageTurnAnimation',
-    'followDragEnabled',
-    'followDragUpdate',
-    'followDragEnd',
-    'followDragCancel',
-    'heldReadingAnchorCharOffset',
-    'exploredCharsThroughCharOffset',
-    'isEinkMode',
-    'noteUserScroll',
-    'perfSnapshot',
-  ],
-  continuous: [
-    'scrollToTarget',
-    'revealElement',
-    'revealAudioCue',
-    'audioCueSpan',
-    'beginRestoreReanchor',
-    'beginUiScaleReanchor',
-    'commitUiScaleReanchor',
-    'chapterCharTotal',
-    'claimBoundaryTurn',
-    'noteUserScroll',
-    'perfSnapshot',
-  ],
-  vn: [
-    'highlightSelectorCue',
-    'reportTextLeadsScreenCues',
-    'getMatchableOffset',
-    'sourceTextOffsetForNode',
-    'sourceTextPosition',
-  ],
+R.unpagedSemantics = function() {
+  return {
+    pageInfo: function() { return null; },
+    pageTurnBusy: function() { return false; },
+    pendingPageTurnTarget: function() { return undefined; },
+    finishPageTurnAnimation: function() {},
+    curlPreview: function() { return 'limit'; },
+    curlRevert: function() { return false; },
+    curlFollowDragEnabled: function() { return false; },
+    followDragEnabled: function() { return false; },
+    followDragUpdate: function() { return false; },
+    followDragEnd: function() { return null; },
+    followDragCancel: function() {},
+    audioCuePageSplit: function() { return null; },
+    revealAudioCueTail: function() { return null; },
+    dropAudioCueTail: function() {},
+    heldReadingAnchorCharOffset: function() { return -1; },
+    // 没有几何持锚（上一项恒 -1）时宿主不会调它；语义仍明确：偏移之前的字数，钳到章总数。
+    exploredCharsThroughCharOffset: function(charOffset) {
+      return Math.min(charOffset, this.chapterCharTotal());
+    },
+    caretPagesAtEdge: function() { return false; },
+  };
 };
 
-/** mode [modeName] 必须实现的全部方法：共同契约 + 该 mode 声明的专有能力。 */
-R.requiredMethods = function(modeName) {
-  return R.INTERFACE.concat(R.MODE_INTERFACE[modeName] || []);
+/**
+ * 视口不靠原生滚动的 mode（分页 / VN）对连续滚动专有能力的明确语义：没有缩放 / 恢复
+ * 两阶段重锚（-1 / false = 调用方跳过提交阶段）、没有边界拉拽跨章、没有原生滚动意图。
+ */
+R.nonScrollingSemantics = function() {
+  return {
+    viewportScrollsNatively: function() { return false; },
+    touchDrivesPointerPan: function() { return false; },
+    beginUiScaleReanchor: function() { return -1; },
+    beginRestoreReanchor: function() { return -1; },
+    commitUiScaleReanchor: function() { return false; },
+    claimBoundaryTurn: function() { return false; },
+    noteViewportScroll: function() {},
+    noteNativeScrollIntent: function() {},
+  };
+};
+
+/**
+ * 整章正文就在 document 里的 mode（分页 / 连续）：没有「屏克隆 → 源章节」映射，位置就是
+ * document 里的位置；有声书的选择器 cue 由有声书桥按 querySelector 处理（返回 false =
+ * 本 mode 不接管）；没有 VN 的点空白推进。
+ */
+R.wholeDocumentSemantics = function() {
+  return {
+    documentIsScreenClone: function() { return false; },
+    sourceTextPosition: function() { return null; },
+    sourceTextOffsetForNode: function() { return undefined; },
+    getMatchableOffset: function(node, offset) {
+      return window.fushiSelection.documentMatchableOffset(node, offset);
+    },
+    highlightSelectorCue: function() { return false; },
+    blankTapAdvances: function() { return false; },
+  };
 };
 
 /** 返回 [reader] 作为 mode [modeName] 缺的方法名（空数组 = 齐全）。 */
 R.missingInterface = function(reader, modeName) {
-  var required = R.requiredMethods(modeName);
+  var required = R.INTERFACE;
   var missing = [];
   for (var i = 0; i < required.length; i++) {
     var name = required[i];
@@ -152,6 +212,34 @@ R.assertInterface = function(C) {
   } catch (_ignored) {}
   throw error;
 };
+
+/**
+ * 正文文本语义：可匹配字符白名单（有声书 cue 匹配、纯图片章判定、搜索、可匹配偏移的
+ * 坐标系）与学习单位计数。三种 mode 只用这一份——分页 / 连续经 [R.sharedMethods] 的
+ * `normalizeText` / `isMatchableChar`，VN 的内容流与 `fushiReader` 直接读它。白名单与
+ * Dart `AudioTextNormalizer` 同口径（含 ゝ-ゟ、ー-ヿ：ヽ ヾ ヿ ゟ 都算可匹配）。
+ */
+R.textSemantics = (function() {
+  var readerRegexNegated = /[^0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゟァ-ヺー-ヿ０-９Ａ-Ｚａ-ｚｦ-ﾝ\u{2E80}-\u{2EFF}\u{2F00}-\u{2FDF}\u{3400}-\u{4DBF}\u{4E00}-\u{9FFF}\u{F900}-\u{FAFF}\u{20000}-\u{2A6DF}\u{2A700}-\u{2EBE0}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]+/gimu;
+  var readerRegex = /[0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゟァ-ヺー-ヿ０-９Ａ-Ｚａ-ｚｦ-ﾝ\u{2E80}-\u{2EFF}\u{2F00}-\u{2FDF}\u{3400}-\u{4DBF}\u{4E00}-\u{9FFF}\u{F900}-\u{FAFF}\u{20000}-\u{2A6DF}\u{2A700}-\u{2EBE0}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]/iu;
+  return Object.freeze({
+    readerRegexNegated: readerRegexNegated,
+    readerRegex: readerRegex,
+    normalizeText: function(text) {
+      return String(text || '').replace(readerRegexNegated, '');
+    },
+    isMatchableChar: function(char) {
+      return readerRegex.test(char || '');
+    },
+    // 统计 / 进度口径：学习单位数（与 Dart countStudyChars 逐样本对拍）。
+    countChars: function(text) {
+      return window.fushiStudyUnits.count(text);
+    },
+    countRawChars: function(text) {
+      return Array.from(text || '').length;
+    },
+  });
+})();
 
 /**
  * 初次恢复回执协议 + 分段计时：三种 mode 都经它拿到同一份实现（分页 / 连续经
@@ -278,8 +366,8 @@ R.sharedMethods = function(C) {
   cueRangesMap: new Map(),
   cueRubyElements: new Map(),
   activeCueId: null,
-  readerRegexNegated: /[^0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゟァ-ヺー-ヿ０-９Ａ-Ｚａ-ｚｦ-ﾝ\u{2E80}-\u{2EFF}\u{2F00}-\u{2FDF}\u{3400}-\u{4DBF}\u{4E00}-\u{9FFF}\u{F900}-\u{FAFF}\u{20000}-\u{2A6DF}\u{2A700}-\u{2EBE0}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]+/gimu,
-  readerRegex: /[0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゟァ-ヺー-ヿ０-９Ａ-Ｚａ-ｚｦ-ﾝ\u{2E80}-\u{2EFF}\u{2F00}-\u{2FDF}\u{3400}-\u{4DBF}\u{4E00}-\u{9FFF}\u{F900}-\u{FAFF}\u{20000}-\u{2A6DF}\u{2A700}-\u{2EBE0}\u{2F800}-\u{2FA1F}\u{30000}-\u{323AF}]/iu,
+  readerRegexNegated: R.textSemantics.readerRegexNegated,
+  readerRegex: R.textSemantics.readerRegex,
   nodeStartOffsets: new WeakMap(),
   isVertical: function() {
     return window.getComputedStyle(document.body).writingMode === "vertical-rl";
@@ -407,17 +495,17 @@ R.sharedMethods = function(C) {
     return !!(el && el.closest('rt, rp'));
   },
   normalizeText: function(text) {
-    return (text || '').replace(this.readerRegexNegated, '');
+    return R.textSemantics.normalizeText(text);
   },
   // 统计 / 进度口径：学习单位数（无空格文字按码点、空格分词文字按连续串）。与 Dart
   // countStudyChars 逐样本对拍（study_char_count_parity_test.dart）。**不要**改回
   // normalizeText——那套白名单是有声书 cue 匹配与纯图片章判定的坐标系，见
   // reader_study_unit_script.dart 的「与匹配 / 归一化的分界」。
   countChars: function(text) {
-    return window.fushiStudyUnits.count(text);
+    return R.textSemantics.countChars(text);
   },
   isMatchableChar: function(char) {
-    return this.readerRegex.test(char || '');
+    return R.textSemantics.isMatchableChar(char);
   },
   // TODO-630 / BUG-366：sasayaki 高亮运行期把 cue 原文 needle 在实时 DOM 归一化全文
   // full 里做 full.indexOf(needle) 重定位（BUG-060）。匹配坐标系（Dart
@@ -548,9 +636,7 @@ R.sharedMethods = function(C) {
   },
   clearImageLateAnchor: function() {
     // 明确导航替换语义落点；分页的旧几何回调不能再把用户拉回去。
-    if (typeof this._invalidateGeometryReanchor === 'function') {
-      this._invalidateGeometryReanchor();
-    }
+    this._invalidateGeometryReanchor();
     // 锚代际：每次替换 / 清除都 +1。延后执行的回调（分页 _alignRangeToPage 的下一帧复核）
     // 凭它判断「我落页时的那个目标还是不是当前目标」，不是就不再写位置（BUG-4808）。
     this.__imgAnchorGen = (this.__imgAnchorGen || 0) + 1;
@@ -589,11 +675,6 @@ R.sharedMethods = function(C) {
       s.clearSelectionOnViewportChange();
     }
   },
-  // 连续 shell 独有 scrollToChapterEnd —— 与既有重锚回调同一条判别（不能用
-  // scrollToProgressPaged，那是 _sharedJs 两 shell 都有的，连续会误走分页分支）。
-  _isContinuousShell: function() {
-    return typeof this.scrollToChapterEnd === 'function';
-  },
   reapplyImageLateAnchor: function() {
     // 卷页预览中（正文暂时落在相邻页、用户还没决定翻不翻）：先记下，提交即作废、
     // 回卷后由 curlRevert 补做，不在预览页上把视口拽走。
@@ -602,27 +683,22 @@ R.sharedMethods = function(C) {
       return false;
     }
     // 迟到图片按已登记目标重新定位；旧的几何采样锚不再拥有当前位置。
-    if ((this.__imgReanchorTarget || this.__imgReanchorFragment ||
+    if (this.__imgReanchorTarget || this.__imgReanchorFragment ||
         (typeof this.__imgReanchorCharOffset === 'number' && this.__imgReanchorCharOffset > 0) ||
-        typeof this.__imgReanchorProgress === 'number') &&
-        typeof this._invalidateGeometryReanchor === 'function') {
+        typeof this.__imgReanchorProgress === 'number') {
       this._invalidateGeometryReanchor();
     }
     // BUG-2744：程序化揭示的目标——对齐回这个目标本身（分页落到它起始边所在页；连续按
-    // 跟读同一套安全带判据滚回可见），绝不回退到开章落点。
+    // 跟读同一套安全带判据滚回可见），绝不回退到开章落点。怎么落由 mode 的
+    // _alignLateAnchor* 回答（分页 / 连续各实现一份）。
     var target = this.__imgReanchorTarget;
     if (target) {
-      if (this._isContinuousShell()) this.scrollToTarget(target);
-      else this._alignRangeToPage(target);
+      this._alignLateAnchorTarget(target);
       return true;
     }
     var co = this.__imgReanchorCharOffset;
     if (typeof co === 'number' && co > 0) {
-      if (this._isContinuousShell()) {
-        this.scrollToCharOffset(co, this.__imgReanchorCharOffsetEnd);
-      } else {
-        this.scrollToCharOffset(co);
-      }
+      this._alignLateAnchorCharOffset(co, this.__imgReanchorCharOffsetEnd);
       return true;
     }
     if (this.__imgReanchorFragment) {
@@ -630,16 +706,7 @@ R.sharedMethods = function(C) {
     }
     var p = this.__imgReanchorProgress;
     if (typeof p !== 'number') return false;
-    if (this._isContinuousShell()) {
-      if (p >= 0.99) this.scrollToChapterEnd();
-      else if (p <= 0) this.scrollToChapterStart();
-      else this.scrollToProgressContinuous(p);
-      return true;
-    }
-    var rctx = this.getScrollContext();
-    if (!rctx || rctx.pageSize <= 0) return false;
-    this.scrollToProgressPaged(rctx, p);
-    return true;
+    return this._alignLateAnchorProgress(p);
   },
   createWalker: function(rootNode) {
     var root = rootNode || document.body;
@@ -849,25 +916,6 @@ R.sharedMethods = function(C) {
     var rect = this.getRect(range);
     if (!rect || rect.width <= 0 || rect.height <= 0) return false;
     return vertical ? rect.left >= window.innerWidth : rect.bottom <= 0;
-  },
-  // TODO-736 A-2：getFirstVisibleCharOffset 的全文扫描兜底。连续模式下 caretRangeFromPoint
-  // 在竖排 / ruby / 图片页 / 视口首边落在折叠盒时返 null → getFirstVisibleCharOffset 退化
-  // 返 -1（落库丢精确锚、退回章节粒度分数）。本兜底用 countCharsBeforeViewport 全文累加，
-  // 返「视口首边之前的可匹配字符总数」= 首个可见字符的绝对字符偏移（与 scrollToCharOffset
-  // 的字符坐标系同口径，逆运算），无 caret 几何依赖。仅连续模式调用（分页有 snap/lock）。
-  firstVisibleCharOffsetByScan: function() {
-    var vertical = this.isVertical();
-    // BUG-2903：连续 shell 有章内文本索引，同一个数走二分，不再全章 walk。
-    if (typeof this._charsBeforeEdge === 'function') return this._charsBeforeEdge(vertical);
-    var walker = this.createWalker();
-    var explored = 0;
-    var node;
-    while (node = walker.nextNode()) {
-      if (this.countChars(node.textContent) > 0) {
-        explored += this.countCharsBeforeViewport(node, vertical);
-      }
-    }
-    return explored;
   },
   // TODO-773 P0：分页版 getFirstVisibleCharOffset 的扫描兜底。竖排切字号/字体/主题后
   // 页顶常落 ruby / 图片 / 折叠盒 → caretRangeFromPoint 返 null → 分页版三个失败出口
@@ -1273,22 +1321,15 @@ R.sharedMethods = function(C) {
       this._audioRevealPageTurn = true;
       var revealed = false;
       try {
-        // 反馈 tUJsiLpL9d：shell 有 revealAudioCue 时把整句区间一并交给它（分页量跨页句的
-        // 翻页时刻、连续做整行对齐）；没有就走原来的单段揭示。
-        if (this.revealAudioCue) {
-          revealed = !!this.revealAudioCue(cueId, target, targetRange,
-            this.audioCueSpan([].concat(wrappers, rubyElements, ranges)));
-        } else {
-          revealed = targetRange
-            ? !!(this.revealRange && this.revealRange(targetRange))
-            : !!(target && this.revealElement && this.revealElement(target));
-        }
+        // 反馈 tUJsiLpL9d：把整句区间一并交给 mode 的 revealAudioCue（分页量跨页句的
+        // 翻页时刻、连续做整行对齐）。
+        revealed = !!this.revealAudioCue(cueId, target, targetRange,
+          this.audioCueSpan([].concat(wrappers, rubyElements, ranges)));
       } finally {
         this._audioRevealPageTurn = false;
       }
       if (revealed) {
-        return this.calculateProgress(
-          this.pendingPageTurnTarget ? this.pendingPageTurnTarget() : undefined);
+        return this.calculateProgress(this.pendingPageTurnTarget());
       }
     }
     return null;
@@ -1669,18 +1710,9 @@ R.sharedMethods = function(C) {
     if (window.__fushiCssHighlightsSupported) {
       CSS.highlights.set('fushi-search', new Highlight(range));
     }
-    if (this.scrollToRange) {
-      this.scrollToRange(range);
-    } else if (this.scrollToTarget) {
-      // TODO-1308 问题②（BUG-696 根因②）：旧兜底 range.surroundContents(span) 在
-      // rb/rtc 形态书（JIS mono-ruby，如 <ruby><rb>貫</rb>…<rb>禄</rb>…）上，命中词
-      // 跨相邻 <rb> 基字时 Range 部分包含元素节点 → 抛 InvalidStateError → 滚动被
-      // 跳过；跨章搜索经 _applyPendingPreciseLocate（catch 后只记日志）确定性停在
-      // 章节开头。scrollToTarget → getRect 用 getClientRects()[0]，Range 原生支持
-      // → 直接滚 Range，不做 DOM 手术（旧 span 无高亮 class 只当滚动靶，且
-      // surroundContents 还会切开文本节点、永久残留 span、作废 nodeStartOffsets）。
-      this.scrollToTarget(range);
-    }
+    // 分页落到命中所在页、连续把 Range 滚进视口（TODO-1308 问题② / BUG-696 根因②：直接滚
+    // Range，不做 surroundContents 之类的 DOM 手术）。
+    this.revealRange(range);
     return this.calculateProgress();
   },
   clearSearchHighlight: function() {
@@ -1841,9 +1873,7 @@ R.initImages = function(C) {
         // **语义锚**（char / progress / fragment）重算一次落点，终态与「图片本来就在」
         // 等价。属程序化滚动，不污染 TODO-798 userDriven 因果门；有用户输入
         // （paginate 已 clearImageLateAnchor）则不动。三种锚的分派见 reapplyImageLateAnchor。
-        if (r && typeof r.reapplyImageLateAnchor === 'function') {
-          r.reapplyImageLateAnchor();
-        }
+        if (r) r.reapplyImageLateAnchor();
       });
     }
   });

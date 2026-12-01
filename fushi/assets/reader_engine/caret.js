@@ -27,8 +27,9 @@ window.fushiCaret = {
     // Match fushiReader.isVertical(): the reader only lays out vertical-rl.
     return window.getComputedStyle(document.body).writingMode === 'vertical-rl';
   },
+  // 走到页边是翻页（分页 mode）还是滚动视口：问 mode 的策略（宿主契约 caretPagesAtEdge）。
   _paged: function() {
-    return !!(window.fushiReader && ('paginationMetrics' in window.fushiReader));
+    return !!window.fushiReader && window.fushiReader.caretPagesAtEdge();
   },
   _logicalDir: function(dir, vertical) {
     if (dir === 'forward' || dir === 'backward' || dir === 'lineNext' || dir === 'linePrev') {

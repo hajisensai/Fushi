@@ -54,12 +54,26 @@ install: function(C) {
     insetBottom: C.caretInsetBottom,
     scopeSelector: null
   });
-  // BUG-239: 连续模式不让 _gestureEnd 回传 onSwipe（交给原生滚动 + 边界 IIFE），
-  // 消除横向滑动 90% 跳页与原生滚动的轴向冲突；分页模式照旧水平滑动翻页。
-  var fushiContinuousMode = C.viewMode === 'continuous';
-  // TODO-909: VN-mode blank-tap advance flag (see Dart above).
-  var fushiVnMode = C.viewMode === 'vn';
-  var fushiVnClickAdvance = C.vnClickAdvance;
+  // 手势层不读 C.viewMode：mode 相关的输入行为一律问 mode 的策略方法（宿主契约
+  // R.INTERFACE，三种 mode 都实现）。
+  //   swipeTurnsPage        触摸横滑 / 鼠标拖动是否翻页（BUG-239：连续模式交给原生滚动
+  //                         + 边界拉拽，不回传 onSwipe，消除轴向冲突）
+  //   touchDrivesPointerPan 触摸是否走 pointer 拖动状态机（TODO-553：只有连续模式）
+  //   viewportScrollsNatively 视口是否原生滚动（滚轮 / 鼠标拖动平移走原生滚动轴）
+  //   blankTapAdvances      点空白是否交给 Dart 判「推进 / 唤栏」（TODO-909：VN 点击前进）
+  //   curlFollowDragEnabled / followDragEnabled  卷页 / 平移覆盖的拖动跟手
+  function _fushiSwipeTurnsPage() {
+    var r = window.fushiReader;
+    return !!r && r.swipeTurnsPage();
+  }
+  function _fushiTouchDrivesPointerPan() {
+    var r = window.fushiReader;
+    return !!r && r.touchDrivesPointerPan();
+  }
+  function _fushiViewportScrollsNatively() {
+    var r = window.fushiReader;
+    return !!r && r.viewportScrollsNatively();
+  }
   window.__hoverAutoLookup = C.hoverAutoLookup;
   window.__fushiHoverKey = C.hoverKey || 'shiftKey';
   // BUG-2508：宿主（Flutter）侧接管悬停查词的平台上，本文档的 mousemove 腿整条关掉
@@ -93,10 +107,7 @@ install: function(C) {
   var _fushiCurlLastX = 0, _fushiCurlLastY = 0;
   function _fushiCurlFollowEnabled() {
     var r = window.fushiReader;
-    if (fushiContinuousMode || fushiVnMode || !r) return false;
-    if (C.pageTurnAnimation !== 'curl' || C.pageTurnFollowDrag !== true) return false;
-    if (typeof r.isEinkMode === 'function' && r.isEinkMode()) return false;
-    return true;
+    return !!r && r.curlFollowDragEnabled();
   }
   function _fushiCurlSend(phase, x, y, velocity) {
     if (!window.flutter_inappwebview || !window.flutter_inappwebview.callHandler) return;
@@ -117,8 +128,7 @@ install: function(C) {
   }
   function _fushiFollowReader() {
     var r = window.fushiReader;
-    if (fushiContinuousMode || fushiVnMode || !r) return null;
-    if (typeof r.followDragEnabled !== 'function' || !r.followDragEnabled()) return null;
+    if (!r || !r.followDragEnabled()) return null;
     return r;
   }
   function _fushiFollowSample(x) {
@@ -144,7 +154,7 @@ install: function(C) {
       return;
     }
     var r = window.fushiReader;
-    if (r && typeof r.followDragCancel === 'function') r.followDragCancel();
+    if (r) r.followDragCancel();
   }
   function _fushiFollowMove(x, y) {
     if (!hasStart || window.__fushiTextSelectDragActive || imageLongPressConsumed) {
@@ -273,7 +283,7 @@ install: function(C) {
   // （890378f19 前的行为）。鼠标左键在两种模式都走 pointer 机（拖选/划词/拖动翻页）。
   function _fushiReaderPointerEngages(e) {
     if (!_fushiReaderPointerPrimaryButton(e)) return false;
-    if (e.pointerType === 'touch') return fushiContinuousMode;
+    if (e.pointerType === 'touch') return _fushiTouchDrivesPointerPan();
     return true;
   }
   function _fushiReaderPointerNoSelect(enabled) {
@@ -302,7 +312,7 @@ install: function(C) {
     // 桌面滚动改用滚轮。原来 return true 会让鼠标左键走 JS scrollBy 模拟平移——这是
     // 卡顿（每次 move 触发全文 progress 重算）+「鼠标拖动没到章首就跨章」的来源。
     // 分页模式仍走下方逻辑（鼠标拖动转翻页 BUG-368 不受影响）。
-    if (fushiContinuousMode) return false;
+    if (!_fushiSwipeTurnsPage()) return false;
     if (window.fushiSelection &&
         window.fushiSelection.getCharacterAtPoint &&
         window.fushiSelection.getCharacterAtPoint(e.clientX, e.clientY)) {
@@ -316,7 +326,7 @@ install: function(C) {
     // →scrollBy({top: -dy})。BUG-338: 旧实现给竖排加了 (vertical-rl ? -1 : 1) 的 sign
     // 翻符号，把 vertical-rl 写成 scrollBy({left: dx}) 致拖动方向反了；删掉该特殊情况。
     var r = window.fushiReader;
-    var vertical = !!(r && r.isVertical && r.isVertical());
+    var vertical = !!(r && r.isVertical());
     if (vertical) {
       window.scrollBy({left: -dx, top: 0, behavior: 'auto'});
     } else {
@@ -351,7 +361,7 @@ install: function(C) {
     hasStart = false;
     if (!claimed) return false;
     if (e && e.preventDefault) e.preventDefault();
-    if (!fushiContinuousMode && direction) {
+    if (_fushiSwipeTurnsPage() && direction) {
       if (_fushiReaderMouseDragSwipeSent) return true;
       _fushiReaderMouseDragSwipeSent = true;
       window.flutter_inappwebview.callHandler('onSwipe', direction);
@@ -475,7 +485,7 @@ install: function(C) {
         _fushiCurlSend('end', x, y, followVelocity);
         return;
       }
-      var followDir = window.fushiReader && window.fushiReader.followDragEnd
+      var followDir = window.fushiReader
         ? window.fushiReader.followDragEnd(followDx, followVelocity) : null;
       if (e && e.preventDefault) e.preventDefault();
       if (followDir) window.flutter_inappwebview.callHandler('onSwipe', followDir);
@@ -492,9 +502,9 @@ install: function(C) {
     var absDx = Math.abs(dx);
     var absDy = Math.abs(dy);
     var velocity = absDx / Math.max(1, elapsed) * 1000;
-    // BUG-239: 连续模式（fushiContinuousMode）不在此回传 onSwipe——原生滚动沿书写轴
-    // 翻屏，到边界由 onBoundarySwipe 跨章；此处的水平 onSwipe 只属分页模式。
-    if (!fushiContinuousMode && absDx > absDy && (absDx >= C.swipeDistThreshold || (absDx >= C.swipeFastDistThreshold && velocity >= C.swipeFastVelocity))) {
+    // BUG-239: 视口原生滚动的 mode（连续）不在此回传 onSwipe——原生滚动沿书写轴翻屏，
+    // 到边界由 onBoundarySwipe 跨章；此处的水平 onSwipe 只属翻页的 mode（swipeTurnsPage）。
+    if (_fushiSwipeTurnsPage() && absDx > absDy && (absDx >= C.swipeDistThreshold || (absDx >= C.swipeFastDistThreshold && velocity >= C.swipeFastVelocity))) {
       if (e && e.preventDefault) e.preventDefault();
       if (dx < 0) {
         window.flutter_inappwebview.callHandler('onSwipe', 'left');
@@ -520,9 +530,8 @@ install: function(C) {
       var tapLookupOff = !shiftTap && !!tapGate && tapGate.lookup === false;
       if (imgUrl) {
         window.flutter_inappwebview.callHandler('onImageTap', imgUrl);
-      } else if (fushiVnMode && fushiVnClickAdvance &&
-          (tapLookupOff || _fushiVnTapIsBlank(x, y)) &&
-          window.fushiReader && window.fushiReader.paginate) {
+      } else if (window.fushiReader && window.fushiReader.blankTapAdvances() &&
+          (tapLookupOff || _fushiVnTapIsBlank(x, y))) {
         // TODO-909: VN blank-tap. Only when the tap is NOT over matchable
         // text (so word lookup still wins on text).
         // BUG-1195: 这里**不再**自己 paginate。旧实现直调
@@ -590,10 +599,7 @@ install: function(C) {
     clearImageLongPressTimer();
     if (_fushiFollowActive) _fushiFollowCancel();
     // 按下即结束正在播的翻页动画（落点早已写死）：随后的点词 / 滑动都基于新页几何。
-    if (!fushiContinuousMode && !fushiVnMode && window.fushiReader &&
-        typeof window.fushiReader.finishPageTurnAnimation === 'function') {
-      window.fushiReader.finishPageTurnAnimation();
-    }
+    if (window.fushiReader) window.fushiReader.finishPageTurnAnimation();
     _gestureStart(t.clientX, t.clientY);
     var imgUrl = _fushiBlockImageUrl(e.target || document.elementFromPoint(t.clientX, t.clientY));
     if (!imgUrl) return;
@@ -657,7 +663,7 @@ install: function(C) {
     _gestureTrackMovement(e.clientX, e.clientY);
     // TODO-553: pointermove 的 button 恒 -1，不能用 _fushiReaderPointerEngages
     // （它查 button===0）；分页模式触摸只需在此直接放行回 touch swipe 路径。
-    if (e.pointerType === 'touch' && !fushiContinuousMode) return;
+    if (e.pointerType === 'touch' && !_fushiTouchDrivesPointerPan()) return;
     if (_fushiReaderMouseDragPointerId !== null && e.pointerId !== _fushiReaderMouseDragPointerId) return;
     if (!_fushiReaderPointerStillDown(e) || !hasStart) return;
     var totalDx = e.clientX - startX;
@@ -675,7 +681,7 @@ install: function(C) {
       // 本次手势从「原生选词」转换为「拖动翻页」（清掉已起的选区、接管 pointer、
       // 后续走 _finishFushiReaderMouseDrag 回传 onSwipe）；否→保持原行为（竖向/短拖
       // 交还原生选区，仍可正常划词查词）。
-      var ntDir = (!fushiContinuousMode)
+      var ntDir = _fushiSwipeTurnsPage()
           ? _fushiReaderMouseDragResolvePageDirection(e.clientX, e.clientY)
           : null;
       if (ntDir) {
@@ -709,7 +715,7 @@ install: function(C) {
     var dy = e.clientY - _fushiReaderMouseDragLastY;
     _fushiReaderMouseDragLastX = e.clientX;
     _fushiReaderMouseDragLastY = e.clientY;
-    if (fushiContinuousMode) {
+    if (_fushiViewportScrollsNatively()) {
       _fushiReaderMouseDragScrollBy(dx, dy);
     } else {
       _fushiReaderMouseDragPageDirection =
@@ -721,7 +727,7 @@ install: function(C) {
     if (!_fushiReaderPointerEngages(e)) return;
     if (_fushiReaderMouseDragPointerId !== null && e.pointerId !== _fushiReaderMouseDragPointerId) return;
     if (_fushiReaderMouseDragClaimed) {
-      if (!fushiContinuousMode && !_fushiReaderMouseDragPageDirection) {
+      if (_fushiSwipeTurnsPage() && !_fushiReaderMouseDragPageDirection) {
         _fushiReaderMouseDragPageDirection =
             _fushiReaderMouseDragResolvePageDirection(e.clientX, e.clientY);
       }
@@ -758,7 +764,7 @@ install: function(C) {
     _gestureEnd(e.clientX, e.clientY, e);
   }, {passive: false});
   document.addEventListener('pointercancel', function(e) {
-    if (e.pointerType === 'touch' && !fushiContinuousMode) return;
+    if (e.pointerType === 'touch' && !_fushiTouchDrivesPointerPan()) return;
     if (_fushiReaderMouseDragPointerId !== null && e.pointerId !== _fushiReaderMouseDragPointerId) return;
     _fushiReaderMouseDragActive = false;
     _fushiReaderMouseDragClaimed = false;
@@ -916,7 +922,7 @@ install: function(C) {
     // BUG-239 / TODO-345 同源门控：连续模式靠浏览器原生滚动（滚动轴 = 书写轴）。
     // 此处一旦在连续模式回传 onSwipe（90% 整屏跳页），就与原生滚动产生轴向冲突。
     var r = window.fushiReader;
-    if (fushiContinuousMode) {
+    if (r && r.viewportScrollsNatively()) {
       // TODO-345: 横排连续滚动轴 = 纵向（与桌面鼠标滚轮的 deltaY 默认轴一致），
       // 放行原生滚动即可顺滑滚动。竖排连续滚动轴 = 横向（CSS overflow-x 可滚、
       // overflow-y:hidden），但桌面鼠标滚轮只产生 deltaY、不产生 deltaX，浏览器
@@ -929,7 +935,7 @@ install: function(C) {
       // 边界 IIFE 同款 atStart/atEnd 判定与 _handlePageTurnLimit；未到底仍放行/投影
       // 正常滚动，不打断滚动手感。统一手势纯谓词 continuousWheelBoundaryDirection。
       var root = document.scrollingElement || document.documentElement;
-      var vertical = r && r.isVertical && r.isVertical();
+      var vertical = r && r.isVertical();
       var wheelTickAt = Date.now();
       var wheelQuietMs = Math.max(150, C.wheelGestureQuietMs || 450);
       var startsNewWheelGesture = _continuousWheelLastTickAt === 0
@@ -998,17 +1004,15 @@ install: function(C) {
       if (pointerKind === 'trackpad' && !startsNewWheelGesture) return;
       // 反馈 R7k887yaJI 重开：文档内换章的所有者（章节无缝衔接）认领了这一侧就由它换章，
       // 不再让 Dart 从（可能已在文档内换过的）章号再跨一章。
-      if (r && typeof r.claimBoundaryTurn === 'function' && r.claimBoundaryTurn(wheelDir)) return;
+      if (r.claimBoundaryTurn(wheelDir)) return;
       window.flutter_inappwebview.callHandler(
         'onBoundarySwipe', wheelDir, pointerKind);
       return;
     }
-    // BUG-2364: VN uses the same paginate(direction) contract as the regular
-    // paged shell, but intentionally has no paginationMetrics (it advances a
-    // screen stream rather than a CSS column viewport). The old capability
-    // gate therefore discarded every VN wheel event before it reached the
-    // shared onWheelPaginate -> _paginate throttle/chapter-turn path.
-    if (!r || (!fushiVnMode && !('paginationMetrics' in r))) return;
+    // BUG-2364: 不原生滚动的 mode（分页、VN）都走 paginate(direction) 契约——VN 没有
+    // paginationMetrics（它推进屏流而不是 CSS 分栏视口），旧的「有 paginationMetrics 才翻」
+    // 能力门因此把 VN 的滚轮全丢了。现在只看策略，不看分页几何字段。
+    if (!r) return;
     // TODO-737: 分页滚轮方向脱钩 invertSwipeDirection——改回传新 handler onWheelPaginate
     // 产「语义意图」(forward/backward)，方向 deltaY>0=forward 对齐连续滚轮(沿书写轴
     // delta>0=前进)，不再经 onSwipe 被 invertSwipeDirection(默认 true) 连坐反向。
@@ -1096,23 +1100,11 @@ install: function(C) {
     var r = window.fushiReader;
     if (!r) return '';
     var p = r.calculateProgress();
-    var m = r.paginationMetrics;
-    var total = (m && m.totalChars) ? m.totalChars : 0;
-    // VN shell：整章正文被 detach 进游离的 sourceRoot，document 里只剩当前一屏的克隆，
-    // 下面的 createWalker() 兜底只会数到**本屏**字数（几十字），于是 round(p × 本屏字数)
-    // 恒为 0、progress 恒 0.0，Dart 侧去抖把每一次翻屏都当「没动」丢掉，charOffset
-    // 一次也落不了库——退出重开永远回到第 0 屏；打字渐显未完成时 walker 还会剔掉未揭示
-    // 节点让 total 归零、整段返空串。VN 在 initialize 里已算好章级 totalChapterChars
-    // （contentStream.totalStudyChars），与分页 shell 的 paginationMetrics.totalChars
-    // 同口径，这里直接用它，walker 只留给真没有章级计数的 shell。
-    if (total <= 0 && typeof r.totalChapterChars === 'number' && r.totalChapterChars > 0) {
-      total = r.totalChapterChars;
-    }
-    // BUG-2903：连续 shell 的章总字数来自缓存的章内文本索引，滚动中逐帧回报不再全章 walk。
-    if (total <= 0 && typeof r.chapterCharTotal === 'function') {
-      total = r.chapterCharTotal();
-    }
-    if (total <= 0 && r.createWalker) {
+    // 章级学习单位总数由 mode 回答（分页：分页度量；连续：章内文本索引，BUG-2903；VN：
+    // initialize 时按整章源文本算好的 totalChapterChars——document 里只有当前一屏的克隆，
+    // 现数只会数到本屏）。mode 给不出（0）时才在 document 上现数。
+    var total = r.chapterCharTotal();
+    if (total <= 0) {
       var walker = r.createWalker();
       var node;
       total = 0;
@@ -1146,12 +1138,10 @@ install: function(C) {
     // 读到哪里以锚为准，落库的字符偏移与进度都报锚；这一页是几何补偿不是阅读，不报
     // 可见终点（-1 = Dart 不 arrive）。安卓切后台时系统栏让排版在后台临时缩水，旧实现
     // 把临时页首字落库，进程在后台被回收后重开就退到前一页（BUG-3446）。
-    var held = typeof r.heldReadingAnchorCharOffset === 'function'
-        ? r.heldReadingAnchorCharOffset() : -1;
+    var held = r.heldReadingAnchorCharOffset();
     if (held >= 0 && held !== off && !atEnd) {
       off = held;
-      read = typeof r.exploredCharsThroughCharOffset === 'function'
-          ? r.exploredCharsThroughCharOffset(held) : Math.min(held, total);
+      read = r.exploredCharsThroughCharOffset(held);
       end = -1;
     }
     return read + ',' + total + ',' + off + ',' + end;
@@ -1189,7 +1179,7 @@ install: function(C) {
       if (r && r._reanchorPending === true) return;
       // 翻页动画回调未落位 / 拖动跟手中（scroll 停在两页之间）：不回传，落定时
       // _applyPageTurn 会主动补一发 onReaderScroll。
-      if (r && typeof r.pageTurnBusy === 'function' && r.pageTurnBusy()) return;
+      if (r && r.pageTurnBusy()) return;
       if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
         window.flutter_inappwebview.callHandler('onReaderScroll');
       }

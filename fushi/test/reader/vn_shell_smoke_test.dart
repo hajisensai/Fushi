@@ -17,7 +17,9 @@ void main() {
   test('VN shell builds and contains the object + restore + deps', () {
     final String shell = readerEngineModeJs(ReaderViewMode.vn);
     expect(shell.contains('window.fushiReader = Object.assign({'), isTrue);
-    expect(shell.contains('global.fushiReaderTextSemantics'), isTrue);
+    // 文本语义只在 core 写一次（R.textSemantics），VN 不再自带一份。
+    expect(shell.contains('global.fushiReaderTextSemantics'), isFalse);
+    expect(shell.contains('R.textSemantics'), isTrue);
     expect(shell.contains('global.fushiReaderVnContentStream'), isTrue);
     expect(shell.contains('global.fushiReaderVnRangeMap'), isTrue);
     expect(shell.contains('global.fushiReaderMediaSemantics'), isTrue);

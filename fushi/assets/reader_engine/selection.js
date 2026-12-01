@@ -2473,11 +2473,9 @@ window.fushiSelection = {
     // 模式的句子边界因此一致（分页 / 连续本就是整章 DOM，没有这个钩子，原地取句）。
     // 返回的 sStart / sEnd 节点随之是源节点，归一化 / 音频偏移由阅读器按源节点换算。
     var reader = window.fushiReader;
-    if (reader && typeof reader.sourceTextPosition === 'function') {
-      var source = reader.sourceTextPosition(startNode, startOffset);
-      if (source && source.node && source.node !== startNode) {
-        return this.getSentenceContext(source.node, source.offset);
-      }
+    var source = reader ? reader.sourceTextPosition(startNode, startOffset) : null;
+    if (source && source.node && source.node !== startNode) {
+      return this.getSentenceContext(source.node, source.offset);
     }
     var container = this.findParagraph(startNode) || document.body;
     var walker = this.createWalker(container);
@@ -2823,7 +2821,7 @@ window.fushiSelection = {
       text: text,
       rubyReadings: rubyReadings,
       sentence: sentence,
-      audioCuePayload: window.fushiReader && window.fushiReader.cueIdAtDomPoint
+      audioCuePayload: window.fushiReader
         ? window.fushiReader.cueIdAtDomPoint(startNode, startOffset) : null,
       normalizedOffset: normalizedOffset,
       normalizedLength: normalizedLength,
@@ -3360,7 +3358,7 @@ window.fushiSelection = {
       // whole viewport, leaving no room around it. Carry the tapped glyph too
       // so the host can fall back to anchoring next to the word.
       glyphRect: mangaGroupRect ? this.getSelectionRect(x, y) : null,
-      audioCuePayload: window.fushiReader && window.fushiReader.cueIdAtDomPoint
+      audioCuePayload: window.fushiReader
         ? window.fushiReader.cueIdAtDomPoint(startNode, startOffset) : null,
       normalizedOffset: normalizedOffset,
       normalizedLength: normalizedLength,
@@ -4050,11 +4048,14 @@ window.fushiSelection = {
   // counts. Do not read nodeStartOffsets: that index belongs to navigation.
   getMatchableOffset: function(targetNode, offset) {
     if (!window.fushiReader || !targetNode) return null;
-    // VN renders a clone of one screen. Its source map retains the chapter
-    // position; walking document.body here would restart audio offsets at zero.
-    if (typeof window.fushiReader.getMatchableOffset === 'function') {
-      return window.fushiReader.getMatchableOffset(targetNode, offset);
-    }
+    // 坐标由 mode 回答（宿主契约）：VN 只渲染一屏克隆，按源章节映射保留章内位置（在
+    // document.body 上数会让音频偏移从零重来）；整章在 document 里的 mode 回到下面的
+    // documentMatchableOffset。
+    return window.fushiReader.getMatchableOffset(targetNode, offset);
+  },
+  // 整章正文就在 document 里时的可匹配偏移（分页 / 连续 mode 的 getMatchableOffset）。
+  documentMatchableOffset: function(targetNode, offset) {
+    if (!targetNode) return null;
     // 查词卡顿（P0-1）：旧实现每次都从 document.body 把整章文本节点逐码点走一遍，而
     // buildSelectionPayload 一次查词要调 4 次（词首尾 + 句首尾），全在 onTextSelected
     // 交给 Dart 之前同步执行，章越长越卡。现在按文本节点缓存「此节点之前的可匹配码元数」
@@ -4160,8 +4161,7 @@ window.fushiSelection = {
       ? window.fushiReader.nodeStartOffsets.get(targetNode) : undefined;
     // BUG-3630：视觉小说模式取句回到源章节，句首 / 句尾是源节点（不在 document 里，下面
     // 遍历 body 的兜底数不到它），用源节点自己的章内偏移。
-    if (base === undefined &&
-        typeof window.fushiReader.sourceTextOffsetForNode === 'function') {
+    if (base === undefined) {
       base = window.fushiReader.sourceTextOffsetForNode(targetNode);
     }
     if (base !== undefined) {
@@ -4203,7 +4203,7 @@ window.fushiSelection = {
       window.__fushiLiveRanges.normalize(window.__fushiLiveRanges.unwrap(this.highlightWrappers[i]));
     }
     this.highlightWrappers = [];
-    if (!window.__fushiCssHighlightsSupported && window.fushiReader && window.fushiReader.buildNodeOffsets) {
+    if (!window.__fushiCssHighlightsSupported && window.fushiReader) {
       window.fushiReader.buildNodeOffsets();
     }
   },

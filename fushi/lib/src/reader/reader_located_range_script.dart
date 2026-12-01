@@ -50,9 +50,8 @@ if (typeof window.__fushiMarkLocatedRange !== 'function') {
       var from = Number(start);
       var to = Number(end);
       if (!isFinite(from) || !isFinite(to) || from < 0 || to <= from) return false;
-      // VN 屏是克隆片段：章内起点只认 buildNodeOffsets 建的表。
-      var screenMapped = !!reader.rangeMap && !!reader.nodeStartOffsets &&
-        typeof reader.nodeStartOffsets.get === 'function';
+      // document 里只有一屏克隆的 mode（VN）：章内起点只认 buildNodeOffsets 建的表。
+      var screenMapped = reader.documentIsScreenClone();
       var walker = reader.createWalker();
       var running = 0;
       var node;

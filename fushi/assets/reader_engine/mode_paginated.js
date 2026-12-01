@@ -14,7 +14,8 @@ window.fushiReader = Object.assign({
   viewportHeight: 0,
   paginationMetrics: null,
 
-}, R.sharedMethods(C), P.rubyGap(C), P.pageTurn(C), {
+}, R.nonScrollingSemantics(), R.wholeDocumentSemantics(),
+    R.sharedMethods(C), P.rubyGap(C), P.pageTurn(C), {
   revealElement: function(element) {
     var range = document.createRange();
     range.selectNodeContents(element);
@@ -1229,6 +1230,46 @@ window.fushiReader = Object.assign({
     return true;
   }
 }, {
+  // ── 宿主契约：分页 mode 的输入策略与章级量（R.INTERFACE） ──
+  // 触摸横滑 / 鼠标拖动 / 滚轮都翻页；触摸走 touchstart/touchend 的滑动路径，不进 pointer
+  // 拖动状态机（R.nonScrollingSemantics）；caret 走到页边就翻页。
+  swipeTurnsPage: function() { return true; },
+  caretPagesAtEdge: function() { return true; },
+  // 卷页跟手：效果是卷页、开了拖动跟手、且不是墨水屏（墨水屏一律无动画）。
+  curlFollowDragEnabled: function() {
+    return C.pageTurnAnimation === 'curl' && C.pageTurnFollowDrag === true &&
+      !this.isEinkMode();
+  },
+  // 章级学习单位总数：分页度量里那份（度量没建好时 0，宿主在 document 上现数）。
+  chapterCharTotal: function() {
+    var m = this.paginationMetrics;
+    return (m && m.totalChars) ? m.totalChars : 0;
+  },
+  // 把节点揭示到视口：body overflow:hidden 下原生 scrollIntoView 不滚动，按页对齐。用
+  // selectNode 取节点自身盒（img / svg / 文本都成立；selectNodeContents 对空 img 取不到 rect）。
+  revealNode: function(node) {
+    try {
+      var range = document.createRange();
+      range.selectNode(node);
+      this.scrollToRange(range);
+    } catch (e) {
+      this.revealElement(node);
+    }
+    return true;
+  },
+  // 迟到图片锚的三种落法（core 的 reapplyImageLateAnchor 按锚类型分派到这里）。
+  _alignLateAnchorTarget: function(target) {
+    this._alignRangeToPage(target);
+  },
+  _alignLateAnchorCharOffset: function(charOffset) {
+    this.scrollToCharOffset(charOffset);
+  },
+  _alignLateAnchorProgress: function(progress) {
+    var rctx = this.getScrollContext();
+    if (!rctx || rctx.pageSize <= 0) return false;
+    this.scrollToProgressPaged(rctx, progress);
+    return true;
+  },
   initialize: function() {
     if (window.fushiReader.didInitialize) return;
     window.fushiReader.didInitialize = true;

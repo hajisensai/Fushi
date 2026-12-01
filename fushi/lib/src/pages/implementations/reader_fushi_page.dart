@@ -6204,7 +6204,7 @@ $liveConfigJs
       _evaluateScrollForward(
         '(function(){var r=window.fushiReader;'
         'if(window.__fushiArmWheelGesture)window.__fushiArmWheelGesture();'
-        'var v=r&&r.isVertical&&r.isVertical();'
+        'var v=r&&r.isVertical();'
         'if(v){var s=window.getComputedStyle(document.body).writingMode'
         "==='vertical-rl'?-1:1;"
         "window.scrollBy({left:$px*s,top:0,behavior:'auto'});}"
@@ -6287,7 +6287,7 @@ $liveConfigJs
       await controller.evaluateJavascript(
         source:
             '(function(){var r=window.fushiReader;'
-            'if(r&&r.noteUserScroll)r.noteUserScroll();})();$js',
+            'if(r)r.noteUserScroll();})();$js',
       );
     } catch (e, s) {
       ErrorLogService.instance.log('ReaderFushi.scrollDismissForward', e, s);

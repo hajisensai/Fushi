@@ -3,11 +3,15 @@
 //
 // 以前三种 shell 之间只有「隐式接口」，缺方法由调用方 typeof 兜底成静默 no-op
 // （BUG-2261 / 2576 / 1688 / 1743 / 2468 都是「某个 shell 没跟上」），守卫是对 Dart
-// 字符串做 contains。现在 core 在 boot 前对 R.INTERFACE + R.MODE_INTERFACE[mode] 逐项
-// 核对，这里对三种 mode 各执行一次。
+// 字符串做 contains。现在 core 在 boot 前对 R.INTERFACE 逐项核对（三种 mode 同一张表，
+// 只在某个 mode 有意义的能力其它 mode 显式给「不适用」），这里对三种 mode 各执行一次；
+// 再扫描引擎与 Dart 源码，不许再出现对 fushiReader 方法的 typeof / 真值探测，手势层
+// （install.js）也不许再读 C.viewMode。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   ENGINE_DIR,
   MODES,
@@ -25,9 +29,8 @@ for (const mode of MODES) {
     const R = window.__fushiReaderCore;
     assert.ok(R, "core installed");
     assert.deepEqual([...R.missingInterface(window.fushiReader, mode)], []);
-    // 契约表本身：共同部分非空，三种 mode 都有声明（可以为空数组，但键必须在）。
-    assert.ok(R.INTERFACE.length > 20);
-    assert.deepEqual(Object.keys(R.MODE_INTERFACE).sort(), [...MODES].sort());
+    assert.ok(R.INTERFACE.length > 60);
+    assert.equal(R.MODE_INTERFACE, undefined, "one contract for every mode");
     const restore = calls.find((c) => c[0] === "onRestoreComplete" || c[0] === "onRestoreFailed");
     assert.ok(restore, `no restore receipt: ${JSON.stringify(calls)}`);
     assert.equal(restore[0], "onRestoreComplete", JSON.stringify(restore));
@@ -52,6 +55,107 @@ test("a mode that misses a contract method fails loudly before boot", async () =
   assert.ok(failed, JSON.stringify(calls));
   assert.match(failed[1], /is missing/);
   assert.equal(window.fushiReader.didInitialize, undefined);
+});
+
+// 手势层与 caret 只问 mode 的策略方法；每种 mode 的回答在这里写死，改了就得改这张表。
+const STRATEGY = {
+  paginated: {
+    swipeTurnsPage: true,
+    touchDrivesPointerPan: false,
+    viewportScrollsNatively: false,
+    blankTapAdvances: false,
+    caretPagesAtEdge: true,
+    documentIsScreenClone: false,
+  },
+  continuous: {
+    swipeTurnsPage: false,
+    touchDrivesPointerPan: true,
+    viewportScrollsNatively: true,
+    blankTapAdvances: false,
+    caretPagesAtEdge: false,
+    documentIsScreenClone: false,
+  },
+  vn: {
+    swipeTurnsPage: true,
+    touchDrivesPointerPan: false,
+    viewportScrollsNatively: false,
+    blankTapAdvances: true,
+    caretPagesAtEdge: false,
+    // 一屏克隆在初次恢复渲染出屏后才成立（rangeMap 建好）。
+    documentIsScreenClone: true,
+  },
+};
+
+for (const mode of MODES) {
+  test(`${mode}: input strategy and not-applicable answers are explicit`, async () => {
+    const { window } = await installEngine(mode, {
+      config: { vnClickAdvance: true, pageTurnAnimation: "curl", pageTurnFollowDrag: true },
+    });
+    const r = window.fushiReader;
+    for (const [name, expected] of Object.entries(STRATEGY[mode])) {
+      assert.equal(r[name](), expected, `${mode}.${name}()`);
+    }
+    // 卷页跟手只在分页成立（这里开了卷页 + 跟手，jsdom 不是墨水屏）。
+    assert.equal(r.curlFollowDragEnabled(), mode === "paginated");
+    if (mode !== "paginated") {
+      assert.equal(r.pageInfo(), null);
+      assert.equal(r.pageTurnBusy(), false);
+      assert.equal(r.curlPreview("forward"), "limit");
+      assert.equal(r.followDragEnabled(), false);
+      assert.equal(r.audioCuePageSplit("k"), null);
+      assert.equal(r.heldReadingAnchorCharOffset(), -1);
+    }
+    if (mode !== "continuous") {
+      assert.equal(r.beginUiScaleReanchor(), -1);
+      assert.equal(r.beginRestoreReanchor(), -1);
+      assert.equal(r.commitUiScaleReanchor(), false);
+      assert.equal(r.claimBoundaryTurn("forward"), false);
+    }
+    if (mode !== "vn") {
+      assert.equal(r.highlightSelectorCue("#x", true, false, false), false);
+      assert.equal(r.sourceTextPosition(window.document.body, 0), null);
+      assert.equal(r.sourceTextOffsetForNode(window.document.body), undefined);
+    } else {
+      assert.equal(r.revealNode(window.document.body), false);
+      assert.equal(r.reapplyImageLateAnchor(), false);
+    }
+    assert.ok(r.chapterCharTotal() >= 0);
+  });
+
+  test(`${mode}: a horizontal touch swipe turns the page only where swipeTurnsPage`, async () => {
+    const { window, calls } = await installEngine(mode);
+    const touch = (type, x, y) => {
+      const ev = new window.Event(type, { bubbles: true, cancelable: true });
+      ev.touches = type === "touchend" ? [] : [{ clientX: x, clientY: y }];
+      ev.changedTouches = [{ clientX: x, clientY: y }];
+      window.document.body.dispatchEvent(ev);
+    };
+    const before = calls.length;
+    touch("touchstart", 300, 300);
+    touch("touchend", 100, 304);
+    const swipes = calls.slice(before).filter((c) => c[0] === "onSwipe");
+    if (STRATEGY[mode].swipeTurnsPage) {
+      assert.deepEqual(swipes, [["onSwipe", "left"]]);
+    } else {
+      assert.deepEqual(swipes, []);
+    }
+  });
+}
+
+test("text semantics are core's single copy: ヽ ヾ ゟ ヿ match in every mode", async () => {
+  const sample = "こゝろヽヾゟヿ、テスト。";
+  const results = [];
+  for (const mode of MODES) {
+    const { window } = await installEngine(mode);
+    const r = window.fushiReader;
+    results.push(r.normalizeText ? r.normalizeText(sample) : window.__fushiReaderCore.textSemantics.normalizeText(sample));
+    for (const ch of ["ヽ", "ヾ", "ゟ", "ヿ"]) {
+      assert.equal(r.isMatchableChar(ch), true, `${mode}: ${ch}`);
+    }
+    assert.equal(r.isMatchableChar("、"), false);
+  }
+  assert.deepEqual(results, results.map(() => "こゝろヽヾゟヿテスト"));
+  assert.ok(!readEngineFile("mode_vn").includes("readerRegex"), "VN keeps no regex copy");
 });
 
 test("every K.<name> the engine references has a constant", () => {
@@ -89,4 +193,106 @@ test("work queued with whenInitialRestoreSettled runs once, after the restore re
   assert.deepEqual(order, ["queued"], "waiters run once");
   protocol.whenInitialRestoreSettled(() => order.push("late"));
   assert.deepEqual(order, ["queued", "late"], "after the receipt it runs immediately");
+});
+
+// ── 源码守卫：不探测 fushiReader 的方法、手势层不读 view mode ──
+
+const FUSHI = fileURLToPath(new URL("../../fushi/", import.meta.url));
+
+function sourceFiles(dir, ext) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) out.push(...sourceFiles(path, ext));
+    else if (name.endsWith(ext)) out.push(path);
+  }
+  return out;
+}
+
+/** 三种 mode 下 `window.fushiReader` 上全部方法名的并集（运行时解析，不靠手抄）。 */
+async function readerMethodNames() {
+  const names = new Set();
+  for (const mode of MODES) {
+    const { window } = await installEngine(mode);
+    const r = window.fushiReader;
+    for (const key of Object.getOwnPropertyNames(r)) {
+      if (typeof r[key] === "function") names.add(key);
+    }
+  }
+  return names;
+}
+
+// 指向阅读器对象的写法：`this.`（mode / core 方法体）、`r.` / `reader.` / `self.`（引擎与
+// Dart 注入脚本里的局部别名）、`window.fushiReader.` / `fushiReader.`。
+const READER = String.raw`(?:\bthis|\br|\breader|\bself|(?:window\.)?\bfushiReader)`;
+const PROBES = [
+  // typeof r.x === 'function' / !== "function"（Dart 字符串里引号可能带反斜杠转义）
+  new RegExp(String.raw`typeof\s+${READER}\.(\w+)\s*[!=]==?\s*\\?['"]function`, "g"),
+  // r.x && … / r.x ? … : …（真值探测；排除可选链 ?. 与调用结果）
+  new RegExp(String.raw`${READER}\.(\w+)\s*(?:&&|\?(?![.?]))`, "g"),
+  // if (r && r.x) r.x(); / if (r.x) { … }（条件里最后一项是方法本身）
+  new RegExp(String.raw`${READER}\.(\w+)\s*\)\s*(?=[{\w$])`, "g"),
+  // 'x' in fushiReader
+  new RegExp(String.raw`'(\w+)'\s+in\s+(?:window\.)?fushiReader\b`, "g"),
+];
+
+export function findReaderProbes(text, methodNames) {
+  const hits = [];
+  for (const re of PROBES) {
+    for (const m of text.matchAll(re)) {
+      if (methodNames.has(m[1])) hits.push(m[0]);
+    }
+  }
+  return hits;
+}
+
+test("no source probes fushiReader methods with typeof / truthiness", async () => {
+  const methods = await readerMethodNames();
+  const files = [
+    ...sourceFiles(join(FUSHI, "assets", "reader_engine"), ".js"),
+    ...sourceFiles(join(FUSHI, "lib"), ".dart"),
+  ];
+  const offenders = [];
+  for (const file of files) {
+    const hits = findReaderProbes(readFileSync(file, "utf8"), methods);
+    if (hits.length) offenders.push(`${file.slice(FUSHI.length)}: ${hits.join(" | ")}`);
+  }
+  assert.deepEqual(offenders, [], "contract methods are called directly; " +
+    "a mode that does not apply answers explicitly (R.unpagedSemantics etc.)");
+});
+
+test("the probe scanner catches the mutations it exists for", async () => {
+  const methods = await readerMethodNames();
+  for (const mutation of [
+    "if (typeof window.fushiReader.curlPreview === 'function') {}",
+    `'(window.fushiReader&&typeof window.fushiReader.audioCuePageSplit===\\"function\\")?'`,
+    "if (typeof this.reportTextLeadsScreenCues === 'function') this.reportTextLeadsScreenCues(false);",
+    "var held = typeof r.heldReadingAnchorCharOffset === 'function' ? r.heldReadingAnchorCharOffset() : -1;",
+    "if (r && r.noteUserScroll) r.noteUserScroll();",
+    "var d = window.fushiReader.followDragEnd ? window.fushiReader.followDragEnd(1, 2) : null;",
+    "return !!(window.fushiReader && ('paginationMetrics' in window.fushiReader) && 'pageInfo' in fushiReader);",
+  ]) {
+    assert.notDeepEqual(findReaderProbes(mutation, methods), [], mutation);
+  }
+  // 直接调用、属性读取不算探测。
+  for (const fine of [
+    "if (r) r.noteUserScroll();",
+    "window.fushiReader ? window.fushiReader.pageInfo() : null",
+    "var m = r.paginationMetrics;",
+  ]) {
+    assert.deepEqual(findReaderProbes(fine, methods), [], fine);
+  }
+});
+
+test("only core maps C.viewMode to a mode; nothing else in the engine reads it", () => {
+  const readers = [];
+  for (const file of sourceFiles(join(FUSHI, "assets", "reader_engine"), ".js")) {
+    const text = readFileSync(file, "utf8");
+    for (const line of text.split("\n")) {
+      if (/\bC\.viewMode\b/.test(line) && !line.trim().startsWith("//")) {
+        readers.push(`${file.slice(FUSHI.length)}: ${line.trim()}`);
+      }
+    }
+  }
+  assert.deepEqual(readers, [`${join("assets", "reader_engine", "core.js")}: return C.viewMode;`]);
 });

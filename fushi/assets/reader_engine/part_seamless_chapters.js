@@ -654,7 +654,7 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
   }
   function clearChapterScopedState() {
     var r = reader();
-    if (typeof r.resetSentenceAudioCues === 'function') r.resetSentenceAudioCues();
+    r.resetSentenceAudioCues();
     if (typeof window.__fushiApplyHighlights === 'function') window.__fushiApplyHighlights([]);
     r.clearSearchHighlight();
     if (window.fushiSelection && typeof window.fushiSelection.clearSelection === 'function') {

@@ -1,37 +1,6 @@
 window.__fushiShells.vn = function(C) {
 var R = window.__fushiReaderCore;
 var P = window.__fushiReaderParts;
-(function(global) {
-  'use strict';
-
-  var readerRegexNegated = /[^0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゞァ-ヺー０-９Ａ-Ｚａ-ｚｦ-ﾝ\p{Radical}\p{Unified_Ideograph}]+/gimu;
-  var readerRegex = /[0-9A-Za-z○◯々-〇〻ぁ-ゖゝ-ゞァ-ヺー０-９Ａ-Ｚａ-ｚｦ-ﾝ\p{Radical}\p{Unified_Ideograph}]/iu;
-
-  function normalizeText(text) {
-    return String(text || '').replace(readerRegexNegated, '');
-  }
-
-  function isMatchableChar(char) {
-    return readerRegex.test(char || '');
-  }
-
-  // 学习单位口径，与分页 shell / Dart countStudyChars 同源（window.fushiStudyUnits
-  // 由 ReaderPaginationScripts.engineShell 在任何 shell 安装之前注入）。
-  function countChars(text) {
-    return window.fushiStudyUnits.count(text);
-  }
-
-  function countRawChars(text) {
-    return Array.from(text || '').length;
-  }
-
-  global.fushiReaderTextSemantics = {
-    normalizeText: normalizeText,
-    isMatchableChar: isMatchableChar,
-    countChars: countChars,
-    countRawChars: countRawChars
-  };
-})(window);
   var _fushiImageReveal = R.imageReveal(C);
   var _fushiBlurImage = _fushiImageReveal.blur;
 
@@ -76,11 +45,9 @@ var P = window.__fushiReaderParts;
     return Array.from(node && node.childNodes ? node.childNodes : []);
   }
 
+  // 文本语义只在 core 写一次（R.textSemantics），与分页 / 连续同一份白名单。
   function textSemantics() {
-    if (!global.fushiReaderTextSemantics) {
-      throw new Error('fushiReaderTextSemantics is required for VN content stream');
-    }
-    return global.fushiReaderTextSemantics;
+    return R.textSemantics;
   }
 
   function normalizeText(text) {
@@ -820,7 +787,10 @@ var P = window.__fushiReaderParts;
   };
 })(window);
 
-window.fushiReader = Object.assign({
+// 不分页、不原生滚动的明确语义放在最前面（优先级最低）：VN 对象与下面的契约实现同名
+// 时以后者为准。
+var vnClickAdvance = !!C.vnClickAdvance;
+window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSemantics(), {
   revealSpeed: C.vnRevealSpeed,
   screenMode: C.vnScreenMode,
   sentencesPerScreen: C.vnSentencesPerScreen,
@@ -892,10 +862,7 @@ window.fushiReader = Object.assign({
     return !!(el && el.closest('[data-fushi-visual-novel-unrevealed]'));
   },
   textSemantics: function() {
-    if (!window.fushiReaderTextSemantics) {
-      throw new Error('fushiReaderTextSemantics is required for reader text semantics');
-    }
-    return window.fushiReaderTextSemantics;
+    return R.textSemantics;
   },
   normalizeText: function(text) {
     return this.textSemantics().normalizeText(text);
@@ -1039,9 +1006,7 @@ window.fushiReader = Object.assign({
       this.lateImageRelayoutScheduled = false;
       var rebuild = this.lateImageReclassified === true;
       this.lateImageReclassified = false;
-      if (typeof this.refitScreensToCurrentViewport === 'function') {
-        this.refitScreensToCurrentViewport(undefined, rebuild);
-      }
+      this.refitScreensToCurrentViewport(undefined, rebuild);
     }, 0);
   },
   initialize: function() {
@@ -2729,7 +2694,7 @@ window.fushiReader = Object.assign({
     if (this.revealComplete) this.applyCurrentScreenHighlights();
     if (this.revealComplete) this.refreshSentenceAudioCuePresentation();
     // 文字领读：新屏的句子首尾报给宿主（宿主侧没开文字领读时直接丢弃）。
-    if (typeof this.reportTextLeadsScreenCues === 'function') this.reportTextLeadsScreenCues(false);
+    this.reportTextLeadsScreenCues(false);
   },
   // BUG-2711：拆屏判据（measureScreenFits → renderedTextFitsBounds）认的是**字形墨迹**
   // 落在内容盒内，而 flex 居中认的是段落的 margin 盒。长段落被拆开后，屏上那一截的
@@ -3406,7 +3371,7 @@ window.fushiReader = Object.assign({
     this.prewrapScreenSentenceAudioCues();
     if (this.activeCueId) this.refreshSentenceAudioCuePresentation();
     // 句子数据晚于首屏渲染到达：补报一次当前屏范围（文字领读）。
-    if (typeof this.reportTextLeadsScreenCues === 'function') this.reportTextLeadsScreenCues(false);
+    this.reportTextLeadsScreenCues(false);
   },
   highlightSentenceAudioCue: function(cue, reveal, pauseEnabled, fromChapterStart) {
     var cueObject = this.sentenceAudioCueForInput(cue);
@@ -3475,6 +3440,29 @@ window.fushiReader = Object.assign({
   // 直接实现。以前是 21 处 `if (typeof vn.X !== 'function')` 事后补接口，缺一个就静默；
   // 现在一律直接定义（组合的最后一段，同名覆盖前面的实现），齐不齐由 core 在 boot 前对
   // R.INTERFACE 逐项核对。
+  //
+  // 输入策略：横滑 / 鼠标拖动 / 滚轮都推进屏（与分页同一条 paginate 契约，BUG-2364）；
+  // 点空白按「点击前进」开关交给 Dart 判推进还是唤栏（TODO-909 / BUG-1195）。
+  swipeTurnsPage: function() { return true; },
+  blankTapAdvances: function() { return vnClickAdvance; },
+  // document 里只有当前一屏的克隆（已渲染出屏后）：节点的章内位置只认 buildNodeOffsets
+  // 建的映射表。
+  documentIsScreenClone: function() { return !!this.rangeMap; },
+  // 章级学习单位总数：document 里只有当前一屏的克隆，按整章源文本在 initialize 时算好的
+  // totalChapterChars 回答（还没算好时 0，宿主在 document 上现数）。
+  chapterCharTotal: function() {
+    return this.totalChapterChars > 0 ? this.totalChapterChars : 0;
+  },
+  // VN 一次只渲染一屏克隆，没有「在整章 document 里滚到某处」这回事：节点揭示交还宿主
+  // （false = 宿主自己 scrollIntoView）；有声书 cue 的揭示走 highlightSelectorCue /
+  // highlightSentenceAudioCue 的换屏，不走 revealAudioCue（返回 false = 没有揭示）。
+  revealNode: function() { return false; },
+  revealAudioCue: function() { return false; },
+  audioCueSpan: function() { return null; },
+  // 迟到的图片由 VN 自己的重切屏处理（scheduleLateImageRelayout），没有迟到图片锚。
+  reapplyImageLateAnchor: function() { return false; },
+  // 没有迟到图片锚 / 恢复锚可放弃：用户滚动意图是空操作。
+  noteUserScroll: function() {},
   // BUG-1688：可用盒变了（视口尺寸 or chrome 预留带）就得按新盒重切屏并停在原处。
   // updatePageSize / setChromeInsets 只在「写哪几个 CSS 变量」上不同，重切动作同一份。
   // 可选 anchorCharOffset（BUG-2261 样式重锚用）：给了就落到覆盖该字符偏移的屏，
@@ -3518,7 +3506,7 @@ window.fushiReader = Object.assign({
     this.currentScreenIndex = index;
     this.centerScreenInk(this.screen ? this.screen.firstElementChild : null);
     if (window.__fushiLanes) window.__fushiLanes.repaint();
-    if (typeof this.reportTextLeadsScreenCues === 'function') this.reportTextLeadsScreenCues(false);
+    this.reportTextLeadsScreenCues(false);
   },
   refitScreensToCurrentViewport: function(anchorCharOffset, rebuildBaseScreens) {
     if (!this.screens || !this.screens.length) return;

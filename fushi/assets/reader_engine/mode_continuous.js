@@ -66,7 +66,8 @@ window.fushiReader = Object.assign({
         '--fushi-continuous-height', this._visibleViewportHeight(fallback) + 'px');
   },
 
-}, R.sharedMethods(C), P.rubyGap(C), {
+}, R.unpagedSemantics(), R.wholeDocumentSemantics(),
+    R.sharedMethods(C), P.rubyGap(C), {
   scrollToChapterStart: function() {
     var root = document.scrollingElement || document.documentElement;
     window.scrollTo(0, 0);
@@ -280,6 +281,46 @@ window.fushiReader = Object.assign({
       window.scrollBy({left: rl ? -delta : delta, behavior: behavior});
     }
     return true;
+  },
+  // ── 宿主契约：连续 mode 的输入策略（R.INTERFACE） ──
+  // 视口是原生滚动容器：横滑 / 鼠标拖动不翻页（BUG-239，到边界由 onBoundarySwipe 跨章），
+  // 滚轮与鼠标拖动平移沿书写轴原生滚动；触摸走 pointer 拖动状态机（TODO-553）。
+  swipeTurnsPage: function() { return false; },
+  viewportScrollsNatively: function() { return true; },
+  touchDrivesPointerPan: function() { return true; },
+  // 原生滚动：内容轴变化时清选区（下方 document scroll 监听转进来）。
+  noteViewportScroll: function() {
+    this._onContinuousViewportScroll();
+  },
+  // BUG-2748：原生滚动的输入意图（滚轮 / 触摸 / 滚动条 / 方向键）放弃迟到图片锚与恢复锚。
+  noteNativeScrollIntent: function() {
+    this.noteUserScroll();
+  },
+  // 连续 mode 没有几何采样重锚（那是分页的 settle 机制）：作废它是空操作。
+  _invalidateGeometryReanchor: function() {},
+  revealNode: function(node) {
+    this.revealElement(node);
+    return true;
+  },
+  // 迟到图片锚的三种落法（core 的 reapplyImageLateAnchor 按锚类型分派到这里）。
+  _alignLateAnchorTarget: function(target) {
+    this.scrollToTarget(target);
+  },
+  _alignLateAnchorCharOffset: function(charOffset, endCharOffset) {
+    this.scrollToCharOffset(charOffset, endCharOffset);
+  },
+  _alignLateAnchorProgress: function(progress) {
+    if (progress >= 0.99) this.scrollToChapterEnd();
+    else if (progress <= 0) this.scrollToChapterStart();
+    else this.scrollToProgressContinuous(progress);
+    return true;
+  },
+  // TODO-736 A-2：getFirstVisibleCharOffset 的兜底。caretRangeFromPoint 在竖排 / ruby /
+  // 图片页 / 视口首边落在折叠盒时返 null → 退化成 -1（落库丢精确锚）。这里返「视口首边之前
+  // 的可数字数」= 首个可见字符的绝对字符偏移（与 scrollToCharOffset 同一字符坐标系，逆运算），
+  // 不依赖 caret 几何。BUG-2903：走章内文本索引二分，不全章 walk。
+  firstVisibleCharOffsetByScan: function() {
+    return this._charsBeforeEdge(this.isVertical());
   },
   chapterCharTotal: function() {
     return this._textIndex().total;
@@ -936,7 +977,7 @@ window.fushiReader = Object.assign({
   var flingRaf = 0;
   function _reader() {
     var r = window.fushiReader;
-    return (r && r._isContinuousShell && r._isContinuousShell()) ? r : null;
+    return (r && r.viewportScrollsNatively()) ? r : null;
   }
   function _cfg() { return window.__fushiReaderConfig || {}; }
   function _vertical() { var r = window.fushiReader; return !!(r && r.isVertical()); }
@@ -1116,9 +1157,7 @@ window.fushiReader = Object.assign({
   window.__fushiContinuousViewportScrollInstalled = true;
   document.addEventListener('scroll', function() {
     var r = window.fushiReader;
-    if (r && r._isContinuousShell && r._isContinuousShell()) {
-      r._onContinuousViewportScroll();
-    }
+    if (r) r.noteViewportScroll();
   }, {capture: true, passive: true});
 })();
 // BUG-2748：连续模式用户滚动的输入入口统一在这里认领，调 noteUserScroll（语义见 _sharedJs）。
@@ -1136,9 +1175,7 @@ window.fushiReader = Object.assign({
   };
   function note() {
     var r = window.fushiReader;
-    if (r && r._isContinuousShell && r._isContinuousShell() && r.noteUserScroll) {
-      r.noteUserScroll();
-    }
+    if (r) r.noteNativeScrollIntent();
   }
   var opts = {capture: true, passive: true};
   document.addEventListener('wheel', note, opts);
