@@ -83,10 +83,9 @@ bool tryGlobalExternalLookupGamepadButton(
 ) {
   final DictionaryPopupGamepadHooks? popup =
       DictionaryPopupGamepadRegistry.current;
-  final ShortcutAction? action = registry.resolve(
-    surface,
+  final ShortcutAction? action = registry.resolveInLayers(
+    surface.resolutionLayers(dictionaryPopupVisible: popup != null),
     GamepadShortcutInput(button),
-    dictionaryPopupVisible: popup != null,
   );
   if (action == null) return null;
   final bool ranOnPopup =

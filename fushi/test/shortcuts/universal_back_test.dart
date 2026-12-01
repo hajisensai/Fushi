@@ -464,10 +464,13 @@ void main() {
           reason: '阅读器分派计划在 $channel 上必须含 universal 层，否则退不出书',
         );
       }
+      // 手柄那一路「必须经共享入口」由 shortcut_surface_plan_test 的计划守卫管；这里
+      // 只钉它确实存在、且解析的是阅读器界面（守卫不管「有没有」与「哪个界面」）。
       expect(
         code.contains('KeyboardShortcutInput(') &&
-            code.contains('resolveSurfaceGamepadButton(') &&
-            code.contains('ShortcutSurface.reader'),
+            RegExp(
+              r'resolveSurfaceGamepadButton\(\s*[\w.]+,\s*ShortcutSurface\.reader,',
+            ).hasMatch(code),
         isTrue,
         reason:
             '键盘 (_resolveReaderKeyboardShortcut) 与手柄 (_handleGamepadButton) '
@@ -495,10 +498,14 @@ void main() {
           reason: '漫画分派计划在 $channel 上必须含 universal 层',
         );
       }
+      // 同阅读器：手柄解析经共享入口由计划守卫管，这里钉存在与界面。
       expect(
-        code.contains('KeyboardShortcutInput(') &&
-            code.contains('resolveSurfaceGamepadButton(') &&
-            code.contains('ShortcutSurface.manga'),
+        RegExp(
+              r'resolve\(\s*ShortcutSurface\.manga,\s*KeyboardShortcutInput\(',
+            ).hasMatch(code) &&
+            RegExp(
+              r'resolveSurfaceGamepadButton\(\s*[\w.]+,\s*ShortcutSurface\.manga,',
+            ).hasMatch(code),
         isTrue,
         reason:
             '键盘 (_resolveMangaKeyAction) 与手柄 (_resolveMangaGamepadAction) '

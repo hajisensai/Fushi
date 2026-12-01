@@ -626,8 +626,8 @@ enum ShortcutSurface {
       .where((ScopeLayer l) => l.dispatch == ShortcutLayerDispatch.surface)
       .toList(growable: false);
 
-  /// 本界面的处理器在当前浮层状态下要逐层比对的层（[FushiShortcutRegistry.resolve]
-  /// 走这里）：自解析层 + 查词弹窗可见时它在层表里声明的覆盖层，保持层表顺序。
+  /// 本界面的手柄处理器在当前浮层状态下要逐层比对的层（`resolveSurfaceGamepadButton`
+  /// 经 [FushiShortcutRegistry.resolveInLayers] 走这里）：自解析层 + 查词弹窗可见时它在层表里声明的覆盖层，保持层表顺序。
   List<ScopeLayer> resolutionLayers({required bool dictionaryPopupVisible}) =>
       _ownLayers
           .where(

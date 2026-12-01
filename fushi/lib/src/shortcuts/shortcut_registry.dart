@@ -659,23 +659,27 @@ class FushiShortcutRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 把一次输入在 [surface] 上解析成动作：按
-  /// [ShortcutSurface.resolutionLayers] 的优先级逐层比对，首个命中的层赢；层内按动作
-  /// 声明序取首个。键盘探针按「精确 → 物理键回退」逐层比对（同层先精确，见
+  /// 把一次输入在 [surface] 上解析成动作：按 [ShortcutSurface.resolvedLayers]（界面
+  /// 自己的处理器无条件解析的层）的优先级逐层比对，首个命中的层赢；层内按动作声明序
+  /// 取首个。键盘探针按「精确 → 物理键回退」逐层比对（同层先精确，见
   /// [KeyboardShortcutInput]）。
   ///
   /// 只走界面自己的层表：抢占层（app 外查词）与 app 根兜底层由各自的派发器经
-  /// [ShortcutSurface.globalExternal] / [ShortcutSurface.appRoot] 解析。
-  /// [dictionaryPopupVisible] 为 true 时，界面层表里声明的查词弹窗手柄覆盖层按其位置
-  /// 参与（页面手柄处理器经 `resolveSurfaceGamepadButton` 传入，不手写先后）。
-  ShortcutAction? resolve(
-    ShortcutSurface surface,
-    ShortcutInput input, {
-    bool dictionaryPopupVisible = false,
-  }) {
-    for (final ScopeLayer layer in surface.resolutionLayers(
-      dictionaryPopupVisible: dictionaryPopupVisible,
-    )) {
+  /// [ShortcutSurface.globalExternal] / [ShortcutSurface.appRoot] 解析。查词弹窗手柄
+  /// 覆盖层**不在这里**：页面手柄处理器一律经 `resolveSurfaceGamepadButton` 解析，弹窗
+  /// 可见性只在那一个入口里读，页面拿不到「弹窗可见与否」这个自由参数。
+  ShortcutAction? resolve(ShortcutSurface surface, ShortcutInput input) =>
+      resolveInLayers(surface.resolvedLayers, input);
+
+  /// 按给定的层序（高 → 低）解析 [input]，首个命中的层赢。层序一律取自分派计划
+  /// （[ShortcutSurface.resolvedLayers] / [ShortcutSurface.resolutionLayers]），不手写；
+  /// 页面不直接调——带弹窗覆盖层的界面上，手柄输入只能在 `resolveSurfaceGamepadButton`
+  /// 函数体里构造并解析（`shortcut_surface_plan_test` 按文件 + 函数体守着）。
+  ShortcutAction? resolveInLayers(
+    Iterable<ScopeLayer> layers,
+    ShortcutInput input,
+  ) {
+    for (final ScopeLayer layer in layers) {
       final ShortcutAction? hit = _resolveLayer(layer, input);
       if (hit != null) return hit;
     }

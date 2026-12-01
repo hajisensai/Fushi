@@ -108,6 +108,14 @@ void main() {
       registry = FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
     });
 
+    // 弹窗可见时界面手柄处理器的解析口径（与 resolveSurfaceGamepadButton 同一条：
+    // resolveInLayers + resolutionLayers(dictionaryPopupVisible: true)）。
+    ShortcutAction? withPopup(ShortcutSurface surface, ShortcutInput input) =>
+        registry.resolveInLayers(
+          surface.resolutionLayers(dictionaryPopupVisible: true),
+          input,
+        );
+
     test('漫画页：global 层排在 manga / universal 之后，且冲突检测看得见它（BUG-5662）', () {
       // 用户把 F11（全屏）也绑给漫画「下一页」：漫画页里 F11 翻页、全屏静默失效。
       // 旧冲突检测以为 manga 自成一组，不报；分派计划把 global 排进漫画页，必须报。
@@ -281,48 +289,28 @@ void main() {
       );
       // 弹窗开着：阅读器 / 视频页弹窗绑定优先。
       expect(
-        registry.resolve(
-          ShortcutSurface.reader,
-          y,
-          dictionaryPopupVisible: true,
-        ),
+        withPopup(ShortcutSurface.reader, y),
         ShortcutAction.popupPlayAudio,
       );
       expect(
-        registry.resolve(
-          ShortcutSurface.reader,
-          x,
-          dictionaryPopupVisible: true,
-        ),
+        withPopup(ShortcutSurface.reader, x),
         ShortcutAction.popupMineEntry,
       );
       expect(
-        registry.resolve(
-          ShortcutSurface.video,
-          x,
-          dictionaryPopupVisible: true,
-        ),
+        withPopup(ShortcutSurface.video, x),
         ShortcutAction.popupMineEntry,
       );
       expect(
-        registry.resolve(
-          ShortcutSurface.video,
-          up,
-          dictionaryPopupVisible: true,
-        ),
+        withPopup(ShortcutSurface.video, up),
         ShortcutAction.popupPrevEntry,
       );
       // 首页 / 漫画：覆盖层排在页面层之后，页面专属键仍优先。
       expect(
-        registry.resolve(ShortcutSurface.home, y, dictionaryPopupVisible: true),
+        withPopup(ShortcutSurface.home, y),
         ShortcutAction.homeFocusSearch,
       );
       expect(
-        registry.resolve(
-          ShortcutSurface.manga,
-          y,
-          dictionaryPopupVisible: true,
-        ),
+        withPopup(ShortcutSurface.manga, y),
         ShortcutAction.mangaToggleChrome,
       );
     });
@@ -360,7 +348,9 @@ void main() {
       // 上面的解析必须把弹窗可见性带进去，否则覆盖层的位置（排在页面层前还是后）在
       // 运行时不生效——以后把哪个界面的覆盖层挪到页面层之前，那个页面也不会悄悄走
       // 「页面先吃键」。lib 下每一处构造 GamepadShortcutInput 的语句必须属于下列之一：
-      //   · 带 dictionaryPopupVisible: —— 共享入口 resolveSurfaceGamepadButton 本体；
+      //   · 共享入口 resolveSurfaceGamepadButton 本体——按位置认（gamepad_service.dart
+      //     里这一个函数的函数体），不按语句文本认：注册表的 resolve 不再接受弹窗可见性
+      //     参数，页面拿不到这个自由参数；手抄一份入口放到别处同样算绕过；
       //   · 解析的界面在计划里没有覆盖层（手柄查词模式 / 查词弹窗 / app 外查词）；
       //   · app 根兜底（resolveAll(ShortcutSurface.appRoot)）：它的覆盖层由同一文件里
       //     先调用的 tryDictionaryPopupGamepadButton 派发；
@@ -374,11 +364,23 @@ void main() {
       final RegExp surfaceLiteral = RegExp(r'ShortcutSurface\.(\w+)');
       final List<String> offenders = <String>[];
       int checked = 0;
+      // 共享入口的函数体范围（只在 gamepad_service.dart 里有）。
+      ({int start, int end})? entryBody;
       for (final FileSystemEntity f in Directory(
         'lib',
       ).listSync(recursive: true)) {
         if (f is! File || !f.path.endsWith('.dart')) continue;
         final String src = maskComments(f.readAsStringSync());
+        ({int start, int end})? entry;
+        if (f.path
+            .replaceAll(r'\', '/')
+            .endsWith('lib/src/shortcuts/gamepad_service.dart')) {
+          final int decl = src.indexOf('? resolveSurfaceGamepadButton(\n');
+          if (decl >= 0) {
+            entry = (start: decl, end: src.indexOf('\n}\n', decl));
+            entryBody = entry;
+          }
+        }
         for (final RegExpMatch m in construct.allMatches(src)) {
           // 类自身的构造函数声明。
           if (src.startsWith('GamepadShortcutInput(this.', m.start)) continue;
@@ -395,7 +397,9 @@ void main() {
             stmtStart,
             stmtEnd < 0 ? src.length : stmtEnd,
           );
-          if (stmt.contains('dictionaryPopupVisible:')) continue;
+          if (entry != null && m.start > entry.start && m.start < entry.end) {
+            continue;
+          }
           if (stmt.contains('.triggers(')) continue;
           final List<ShortcutSurface> surfaces = <ShortcutSurface>[
             for (final RegExpMatch s in surfaceLiteral.allMatches(stmt))
@@ -416,6 +420,12 @@ void main() {
         }
       }
       expect(checked, greaterThan(0), reason: '扫描没命中任何构造点，守卫失效');
+      expect(
+        entryBody != null && entryBody!.end > entryBody!.start,
+        isTrue,
+        reason:
+            '没在 gamepad_service.dart 找到 resolveSurfaceGamepadButton 函数体，放行失效',
+      );
       expect(
         offenders,
         isEmpty,
@@ -444,7 +454,7 @@ void main() {
         ShortcutSurface.manga,
       ]) {
         expect(
-          registry.resolve(surface, r3, dictionaryPopupVisible: true),
+          withPopup(surface, r3),
           isNull,
           reason: '$surface 的页面处理器不执行手柄 global 命令，不该在页内解析到它',
         );
