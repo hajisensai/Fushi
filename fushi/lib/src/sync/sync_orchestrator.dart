@@ -43,6 +43,7 @@ import 'package:fushi/src/sync/book_change_gate.dart';
 import 'package:fushi/src/sync/book_content_recovery.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
 import 'package:fushi/src/sync/font_sync.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/online_library_items.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
@@ -2751,11 +2752,13 @@ class SyncOrchestrator {
           outcome == SingleDictionaryTransferOutcome.transferred) {
         remote = await b.listRemoteDictionaries();
       }
-      await RemoteDictionaryCatalogService.reconcileHost(
-        _db,
-        hostId: await b.connectedHostIdentity(),
-        infos: remote,
-        now: DateTime.now().millisecondsSinceEpoch,
+      await SyncRepository(_db).updateHostKeyedState(
+        await b.connectedHostIdentity(),
+        (HostKeyedScope scope) => RemoteDictionaryCatalogService.reconcileHost(
+          scope,
+          infos: remote,
+          now: DateTime.now().millisecondsSinceEpoch,
+        ),
       );
     } catch (e) {
       _noteDimensionError(report, 'refresh server dictionary catalog', e);

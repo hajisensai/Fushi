@@ -613,22 +613,20 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         client is InterconnectSyncBackend
         ? await _describeInterconnectHost(client)
         : null;
-    final HiddenRemoteBook hidden = HiddenRemoteBook.of(
-      sourceId: client.remoteLibrarySourceId,
-      book: book,
-      sourceHost: host?.identity,
-      sourceLabel: host?.label,
-    );
     // 写偏好即可：书架订阅了偏好变更（[_onPrefsChangedForRemoteGate]），隐藏清单
-    // 一变就重取远端列表——找回列表里「恢复」也走同一条路。
-    await prefs.updateHiddenRemoteBooks(
-      (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
-        for (final HiddenRemoteBook h in current)
-          if (h.key != hidden.key) h,
-        hidden,
-      ],
+    // 一变就重取远端列表——找回列表里「恢复」也走同一条路。互联来源按 host 记账，
+    // [PreferencesRepository.hideRemoteBook] 在库事务里规范化 host 键再记；这台 host
+    // 刚被忘记就不记（书也不会再出现在书架上）。
+    final HiddenRemoteBook? hidden = await prefs.hideRemoteBook(
+      (String? sourceHost) => HiddenRemoteBook.of(
+        sourceId: client.remoteLibrarySourceId,
+        book: book,
+        sourceHost: sourceHost,
+        sourceLabel: host?.label,
+      ),
+      hostKey: host?.identity,
     );
-    if (!mounted) return;
+    if (hidden == null || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       FushiSnackBar(
         content: Text(t.remote_book_hidden_message),

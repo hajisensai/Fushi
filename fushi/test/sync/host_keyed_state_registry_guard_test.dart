@@ -11,6 +11,10 @@
 /// 文件都必须在 [_users] 里登记它碰的状态名；状态名必须在 `kHostKeyedStates` 里。
 /// 新文件开始用 host 键 → 红；登记了却不再用 → 也红（棘轮，删掉那一行）。新增一类按
 /// host 记账的状态，就在 `kHostKeyedStates` 加一项（merged 必带搬键实现）再来这里登记。
+///
+/// 另一条（批 3 B5 复审）：按 host 记账的存储的原始写口只许在存储文件里出现
+/// （[_storageWrites]），存储按 host 新建条目的 API 只收 `HostKeyedScope`，入口
+/// `runInHostKeyedScope` 只由 `SyncRepository.updateHostKeyedState` 调用。
 library;
 
 import 'dart:io';
@@ -33,6 +37,55 @@ const Set<String> _exempt = <String>{
   _home,
   // 定义 HostIdentity.key / baselineTag 本身。
   'packages/fushi_engine/lib/sync/host_identity.dart',
+};
+
+/// 按 host 记账的存储的原始写口（表写方法 / 偏好键）→ 允许出现的文件（批 3 B5 复审）。
+///
+/// 写入方在会话开头拿 host 键、隔了网络往返才写，期间配对写口可能已把键并走；整份写回
+/// 会抹掉并进来的数据、把旧键写回成孤儿。所以这些存储只许在「存储本身」的文件里碰，
+/// 而存储按 host 写的 API 只收 `HostKeyedScope`（`host_keyed_scope.dart`，只由
+/// `SyncRepository.updateHostKeyedState` 在库事务里按现读的配对账本规范化后构造）。
+/// 新文件直接碰这些写口 → 红：改成经存储的 HostKeyedScope API 写。
+final Map<RegExp, Map<String, String>>
+_storageWrites = <RegExp, Map<String, String>>{
+  RegExp(
+    r'\bupsertRemoteDictionaryCatalog\(|\bmarkRemoteDictionariesMissing\(',
+  ): <String, String>{
+    'fushi/lib/src/sync/remote_dictionary_catalog_service.dart':
+        'reconcileHost 收 HostKeyedScope',
+    'packages/fushi_core/lib/src/database/database_content_misc.part.dart':
+        '表写方法定义处',
+  },
+  RegExp(
+    r'\bkSourceShareLedgerPrefKey\b|SourceShareLedger\.prefKey',
+  ): <String, String>{
+    'fushi/lib/src/sync/source_share_ledger.dart':
+        '按 host 读写只收 HostKeyedScope（entriesOf / updateHost），整本写回只给键归并',
+    'packages/fushi_engine/lib/sync/interconnect_source_share.dart': '偏好键定义处',
+  },
+  RegExp(
+    r"\bkHiddenRemoteBooksPrefKey\b|'hidden_remote_books'",
+  ): <String, String>{
+    'fushi/lib/src/models/preferences_repository.dart':
+        'hideRemoteBook 经 updateHostKeyedState 规范化 host 键；updateHiddenRemoteBooks 只给删条目',
+    'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
+    'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
+  },
+  RegExp(r'\bkInterconnectAudiobookRevisionsPrefKey\b'): <String, String>{
+    'fushi/lib/src/sync/remote_audiobook_revision.dart': '偏好键定义处',
+    'fushi/lib/src/sync/remote_audiobook_revision_store.dart':
+        '记录经 updateHostKeyedState 规范化 host 键',
+    'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
+    'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
+  },
+};
+
+/// 上表里按 host 键**新建**条目的存储文件：必须经 `HostKeyedScope` 写。
+const Set<String> _scopedStorages = <String>{
+  'fushi/lib/src/sync/remote_dictionary_catalog_service.dart',
+  'fushi/lib/src/sync/source_share_ledger.dart',
+  'fushi/lib/src/models/preferences_repository.dart',
+  'fushi/lib/src/sync/remote_audiobook_revision_store.dart',
 };
 
 /// 文件 → 它用 host 身份键碰的状态（`kHostKeyedStates` 的名字）。空集只给「这里的
@@ -176,6 +229,67 @@ void main() {
         for (final String s in e.value.states.difference(registered))
           '${e.key} 登记的状态 $s 不在 kHostKeyedStates',
     ];
+    expect(problems, isEmpty, reason: problems.join('\n'));
+  });
+
+  test('按 host 记账的存储只在存储文件里写，存储按 host 写只收 HostKeyedScope', () {
+    final Directory repo = Directory.current.parent;
+    final Map<String, Set<String>> seen = <String, Set<String>>{};
+    final List<String> problems = <String>[];
+    final RegExp entry = RegExp(r'\brunInHostKeyedScope\b');
+    final RegExp ctor = RegExp(r'\bHostKeyedScope\._\(');
+    final RegExp forTesting = RegExp(r'\bHostKeyedScope\.forTesting\(');
+    for (final Directory root in _roots(repo)) {
+      for (final FileSystemEntity e in root.listSync(recursive: true)) {
+        if (e is! File || !e.path.endsWith('.dart') || _generated(e.path)) {
+          continue;
+        }
+        final String rel = p
+            .relative(e.path, from: repo.path)
+            .replaceAll(r'\', '/');
+        final List<String> code = <String>[
+          for (final String line in e.readAsLinesSync())
+            if (!line.trimLeft().startsWith('//')) line,
+        ];
+        for (final MapEntry<RegExp, Map<String, String>> w
+            in _storageWrites.entries) {
+          if (code.any(w.key.hasMatch)) {
+            seen.putIfAbsent(w.key.pattern, () => <String>{}).add(rel);
+            if (!w.value.containsKey(rel)) {
+              problems.add(
+                '$rel 直接碰按 host 记账的存储（${w.key.pattern}）：改经存储的 HostKeyedScope API',
+              );
+            }
+          }
+        }
+        const String home = 'fushi/lib/src/sync/host_keyed_scope.dart';
+        if (rel != home &&
+            rel != 'fushi/lib/src/sync/sync_repository.dart' &&
+            code.any(entry.hasMatch)) {
+          problems.add(
+            '$rel 直接调 runInHostKeyedScope：改用 SyncRepository.updateHostKeyedState',
+          );
+        }
+        if (rel != home && code.any(ctor.hasMatch)) {
+          problems.add('$rel 构造 HostKeyedScope：只有入口能构造');
+        }
+        if (code.any(forTesting.hasMatch)) {
+          problems.add('$rel 在产品代码里用 HostKeyedScope.forTesting（绕过配对账本核对）');
+        }
+        if (_scopedStorages.contains(rel) &&
+            !code.any((String l) => l.contains('HostKeyedScope'))) {
+          problems.add('$rel 是按 host 新建条目的存储，却不经 HostKeyedScope 写');
+        }
+      }
+    }
+    for (final MapEntry<RegExp, Map<String, String>> w
+        in _storageWrites.entries) {
+      for (final String f in w.value.keys.toSet().difference(
+        seen[w.key.pattern] ?? const <String>{},
+      )) {
+        problems.add('$f 已不再碰 ${w.key.pattern}，从 _storageWrites 删掉这一行');
+      }
+    }
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
 

@@ -150,18 +150,26 @@ InterconnectPeerAddressSlot? interconnectPeerAddressSlotOf(
 /// 复审）：被认领到某台 host 的手输老地址（如一条已失效的 DDNS 别名）删它只删那一行，
 /// 删那台 host 的任一行也不连带删它——否则用户再没有办法只删一条失效别名。是否改成
 /// 按认领整台删属用户可见行为变化，已登记拍板台，拍板前保持这个语义。
+///
+/// [hostId]：调用方已在写入前解析出的、要删的那一行**行上记着**的 hostId（控制通道
+/// `peer forget` 经 [resolveForgetHost] 得到）。非 null 时按它删，不依赖 [url] 那一行在
+/// 写入时还在（它可能是 learned 地址，解析与写入之间被后台地址学习删掉，同一 hostId 的
+/// 其余地址照样要删）；null 时按写入时 [url] 那一行现读（设置页地址行的删除）。
 List<FushiClientUrl> withoutInterconnectHost(
   Iterable<FushiClientUrl> rows, {
   required String url,
+  String? hostId,
 }) {
-  String? hostId;
-  for (final FushiClientUrl u in rows) {
-    if (u.url == url) hostId = HostIdentity.ownHostIdOf(u);
+  String? target = hostId;
+  if (target == null) {
+    for (final FushiClientUrl u in rows) {
+      if (u.url == url) target = HostIdentity.ownHostIdOf(u);
+    }
   }
   return <FushiClientUrl>[
     for (final FushiClientUrl u in rows)
       if (u.url != url &&
-          (hostId == null || HostIdentity.ownHostIdOf(u) != hostId))
+          (target == null || HostIdentity.ownHostIdOf(u) != target))
         u,
   ];
 }

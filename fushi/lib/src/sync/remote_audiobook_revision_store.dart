@@ -10,10 +10,12 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/remote_book_source_host.dart'
     show remoteBookSourceHost;
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';
 import 'package:fushi/src/sync/remote_book_client.dart';
+import 'package:fushi/src/sync/sync_repository.dart' show SyncRepository;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart'
@@ -57,9 +59,10 @@ class RemoteAudiobookRevisionStore {
 Future<String> remoteAudiobookRevisionSource(
   FushiDatabase db,
   RemoteBookClient client,
-) async =>
-    '${client.remoteLibrarySourceId}|'
-    '${await remoteBookSourceHost(db, client) ?? ''}';
+) async => _revisionSource(client, await remoteBookSourceHost(db, client));
+
+String _revisionSource(RemoteBookClient client, String? host) =>
+    '${client.remoteLibrarySourceId}|${host ?? ''}';
 
 /// 一次**整包**有声书下载导入成功后，记下本机拿到的是 host 哪一版内容。
 ///
@@ -79,12 +82,24 @@ Future<void> recordRemoteAudiobookPackageDownload({
     final String? revision =
         await SyncAssetPackageService.readAudioPackageContentRevision(package);
     if (revision == null) return;
-    await RemoteAudiobookRevisionStore(db).put(
+    final RemoteAudiobookRevisionStore store = RemoteAudiobookRevisionStore(db);
+    Future<void> put(String? host) => store.put(
       key,
       RemoteAudiobookRevisionRecord(
-        sourceId: await remoteAudiobookRevisionSource(db, client),
+        sourceId: _revisionSource(client, host),
         revision: revision,
       ),
+    );
+    final String? host = await remoteBookSourceHost(db, client);
+    if (host == null) {
+      await put(null);
+      return;
+    }
+    // 互联来源按 host 记账：在库事务里按现读的配对账本规范化 host 键再记（下载整包
+    // 期间配对写口可能已把会话的键并走）；这台 host 已被忘记就不记。
+    await SyncRepository(db).updateHostKeyedState<void>(
+      host,
+      (HostKeyedScope scope) => put(scope.key),
     );
   } catch (e, stack) {
     ErrorLogService.instance.log(

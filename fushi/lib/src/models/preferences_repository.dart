@@ -80,6 +80,7 @@ import 'package:fushi/src/sync/sync_repository.dart'
     show FushiClientUrl, SyncRepository;
 import 'package:fushi/src/sync/hidden_remote_book.dart'
     show HiddenRemoteBook, decodeHiddenRemoteBooks, encodeHiddenRemoteBooks;
+import 'package:fushi/src/sync/host_keyed_scope.dart' show HostKeyedScope;
 import 'package:fushi/src/sync/host_keyed_state.dart'
     show kHiddenRemoteBooksPrefKey;
 import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart'
@@ -1018,16 +1019,55 @@ class PreferencesRepository extends ChangeNotifier
     List<HiddenRemoteBook> Function(List<HiddenRemoteBook> current) transform,
   ) async {
     _ensureWritable('updateHiddenRemoteBooks');
-    await _db.transaction(() async {
-      final List<HiddenRemoteBook> current = decodeHiddenRemoteBooks(
-        await _db.getPrefTyped<String>(kHiddenRemoteBooksPrefKey, ''),
-      );
-      await _db.setPrefTyped<String>(
-        kHiddenRemoteBooksPrefKey,
-        encodeHiddenRemoteBooks(transform(current)),
-      );
-    });
+    await _db.transaction(() => _rewriteHiddenRemoteBooks(transform));
     notifyListeners();
+  }
+
+  /// 把一本远端书记进隐藏清单（同一本已在清单里就换成新条目）。[build] 拿到条目该记的
+  /// 来源 host 键造条目；返回记下的那一条。
+  ///
+  /// 互联来源（[hostKey] 非空）属按 host 记账的状态：经
+  /// [SyncRepository.updateHostKeyedState] 在库事务里按现读的配对账本把 [hostKey] 规范化
+  /// 后再记，不把会话里可能已被配对写口并走的旧键写进清单；这台 host 已不在配对列表里
+  /// → 不记，返回 null。
+  Future<HiddenRemoteBook?> hideRemoteBook(
+    HiddenRemoteBook Function(String? sourceHost) build, {
+    String? hostKey,
+  }) async {
+    _ensureWritable('hideRemoteBook');
+    Future<HiddenRemoteBook> record(String? sourceHost) async {
+      final HiddenRemoteBook hidden = build(sourceHost);
+      await _rewriteHiddenRemoteBooks(
+        (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
+          for (final HiddenRemoteBook h in current)
+            if (h.key != hidden.key) h,
+          hidden,
+        ],
+      );
+      return hidden;
+    }
+
+    final HiddenRemoteBook? hidden = hostKey == null
+        ? await _db.transaction(() => record(null))
+        : await SyncRepository(_db).updateHostKeyedState(
+            hostKey,
+            (HostKeyedScope scope) => record(scope.key),
+          );
+    notifyListeners();
+    return hidden;
+  }
+
+  /// 隐藏清单的读改写本体：调用方负责开库事务。
+  Future<void> _rewriteHiddenRemoteBooks(
+    List<HiddenRemoteBook> Function(List<HiddenRemoteBook> current) transform,
+  ) async {
+    final List<HiddenRemoteBook> current = decodeHiddenRemoteBooks(
+      await _db.getPrefTyped<String>(kHiddenRemoteBooksPrefKey, ''),
+    );
+    await _db.setPrefTyped<String>(
+      kHiddenRemoteBooksPrefKey,
+      encodeHiddenRemoteBooks(transform(current)),
+    );
   }
 
   // ── Jellyfin / Emby 媒体服务器 ───────────────────────────────────────

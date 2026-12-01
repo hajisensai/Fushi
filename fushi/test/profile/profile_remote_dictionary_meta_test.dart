@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -264,8 +265,7 @@ void main() {
 
     // 目录随后到：h1 默认关掉明镜、默认开着大辞林——配置的选择压过 host 默认。
     await RemoteDictionaryCatalogService.reconcileHost(
-      db,
-      hostId: 'h1',
+      HostKeyedScope.forTesting(db, 'h1'),
       infos: const <RemoteDictionaryInfo>[
         RemoteDictionaryInfo(name: 'Daijirin', type: 'term'),
         RemoteDictionaryInfo(

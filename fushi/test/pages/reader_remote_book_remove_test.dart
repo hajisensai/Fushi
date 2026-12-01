@@ -433,6 +433,9 @@ void main() {
   }
 
   testWidgets('找回列表：按来源分组列出，「恢复」后书重新出现在书架上', (WidgetTester tester) async {
+    // 互联来源按 host 记账（批 3 B5）：只对配对列表里的 host 记隐藏条目。
+    await SyncRepository(db).setFushiClientToken('tk');
+    await SyncRepository(db).addFushiClientUrl(_FakeInterconnectClient.baseUrl);
     final _FakeInterconnectClient client = _FakeInterconnectClient();
     await tester.pumpWidget(buildApp(client));
     await tester.pumpAndSettle();

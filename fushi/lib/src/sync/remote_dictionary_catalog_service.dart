@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/profile/remote_dictionary_profile_meta.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/interconnect_post_transport.dart';
 import 'package:fushi/src/sync/remote_dictionary_reachability.dart';
 import 'package:fushi/src/sync/sync_backend.dart' show SyncAuthError;
@@ -246,11 +247,13 @@ class RemoteDictionaryCatalogService {
     );
     if (infos == null) return null;
     _lastFetched[hostId] = _now();
-    return reconcileHost(
-      _db,
-      hostId: hostId,
-      infos: infos,
-      now: _now().millisecondsSinceEpoch,
+    return _syncRepository.updateHostKeyedState(
+      hostId,
+      (HostKeyedScope scope) => reconcileHost(
+        scope,
+        infos: infos,
+        now: _now().millisecondsSinceEpoch,
+      ),
     );
   }
 
@@ -307,7 +310,10 @@ class RemoteDictionaryCatalogService {
     }
   }
 
-  /// 把 [hostId] 的一份完整清单 [infos] 对账进目录表（一个事务），返回差异。
+  /// 把 [scope] 那台 host 的一份完整清单 [infos] 对账进目录表（一个事务），返回差异。
+  /// 按 host 记账：键是 [scope] 在库事务里按现读的配对账本规范化过的（调用方经
+  /// `SyncRepository.updateHostKeyedState` 拿到），拉清单期间配对写口把键并走也不会在
+  /// 旧键名下重建一套目录行。
   ///
   /// 静态、只碰库：同步编排的词典阶段已经拉了连接中那台 host 的清单，直接交给这里，
   /// 不用再持有服务实例。真正改了行就 bump [catalogRevision]。
@@ -319,11 +325,12 @@ class RemoteDictionaryCatalogService {
   /// 2. 本机同名词典（刚推送上去的那本，落在本机行的位置、沿用本机开关）；
   /// 3. host 的默认开关，顺序接在全部已有词典之后。
   static Future<RemoteDictionaryCatalogDiff> reconcileHost(
-    FushiDatabase db, {
-    required String hostId,
+    HostKeyedScope scope, {
     required List<RemoteDictionaryInfo> infos,
     required int now,
   }) async {
+    final FushiDatabase db = scope.db;
+    final String hostId = scope.key;
     final RemoteDictionaryCatalogDiff diff = await db.transaction(() async {
       final Map<String, RemoteDictionaryMetaRow> existing =
           <String, RemoteDictionaryMetaRow>{

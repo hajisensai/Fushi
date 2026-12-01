@@ -31,6 +31,7 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
 import 'package:fushi/src/sync/source_share_ledger.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -194,9 +195,12 @@ final class InterconnectSourceShareSync {
     final InterconnectSourceShareCatalog? catalog = await remote
         .getRemoteSourceShareCatalog();
     if (catalog == null) return result;
-    final SourceShareLedger ledger = await SourceShareLedger.load(_db);
-    final Map<String, SourceShareLedgerEntry> hostLedger =
-        ledger.hosts[hostId] ?? <String, SourceShareLedgerEntry>{};
+    // 按 host 记账：读写都经 [SyncRepository.updateHostKeyedState]（事务内按现读的配对
+    // 账本规范化 [hostId]）。这一轮要联网下载 / 安装，期间配对写口可能把键并走（学到
+    // hostId 等）；读到的是此刻的规范键名下的条目，这台 host 已被忘记就整轮不做。
+    final Map<String, SourceShareLedgerEntry>? hostLedger = await repo
+        .updateHostKeyedState(hostId, SourceShareLedger.entriesOf);
+    if (hostLedger == null) return result;
     final Map<String, SourceShareLedgerEntry> nextLedger =
         <String, SourceShareLedgerEntry>{};
 
@@ -232,9 +236,36 @@ final class InterconnectSourceShareSync {
         nextLedger[e.key] = e.value;
       }
     }
-    ledger.hosts[hostId] = nextLedger;
-    await ledger.save(_db);
+    // 只把这一轮改过的条目（相对读入时的 [hostLedger]）落到写入时的规范键名下：期间
+    // 配对写口并进来的条目、用户别处改的条目都不被整份覆盖；这台 host 已被忘记就不写
+    // （不在不存在的键名下造孤儿）。
+    await repo.updateHostKeyedState<void>(
+      hostId,
+      (HostKeyedScope scope) => SourceShareLedger.updateHost(
+        scope,
+        (Map<String, SourceShareLedgerEntry> current) =>
+            _applyLedgerDelta(current, before: hostLedger, after: nextLedger),
+      ),
+    );
     return result;
+  }
+
+  /// [before] → [after] 改了的条目（新增 / 改值 / 销账）落到 [current] 上，没改的条目
+  /// 保留 [current] 的现值。
+  static void _applyLedgerDelta(
+    Map<String, SourceShareLedgerEntry> current, {
+    required Map<String, SourceShareLedgerEntry> before,
+    required Map<String, SourceShareLedgerEntry> after,
+  }) {
+    for (final String id in <String>{...before.keys, ...after.keys}) {
+      final SourceShareLedgerEntry? next = after[id];
+      if (next == before[id]) continue;
+      if (next == null) {
+        current.remove(id);
+      } else {
+        current[id] = next;
+      }
+    }
   }
 
   static Map<String, SourceShareLedgerEntry> _slice(

@@ -40,6 +40,7 @@ import 'package:fushi/src/sync/remote_video_list_store.dart'
 import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show kInterconnectAudiobookRevisionsPrefKey;
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/host_keyed_state.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
@@ -1830,6 +1831,20 @@ class SyncRepository {
       fallbackToken: await getFushiClientToken(),
     );
   }
+
+  /// 按 host 记账的状态唯一的读-改-写入口（`host_keyed_scope.dart`）：在一个库事务里
+  /// （与配对写口 [_updatePairing] 互斥）把 [hostKey] 按现读的配对账本规范化
+  /// （[HostIdentityBook.canonicalKeyOf]）后交给 [body]；这台 host 已不在配对列表里
+  /// （被忘记 / 来源不可考）→ 放弃这一次，返回 null。写入方不在事务外拿着键整份写回。
+  Future<R?> updateHostKeyedState<R>(
+    String hostKey,
+    Future<R> Function(HostKeyedScope scope) body,
+  ) => runInHostKeyedScope<R>(
+    _db,
+    hostKey: hostKey,
+    readBook: getHostIdentityBook,
+    body: body,
+  );
 
   /// 整份替换配对列表。与 [updateFushiClientUrls] 同一条写路径（串行化、查词开关继承、
   /// 键归并），没有绕过它的写法。

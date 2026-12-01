@@ -142,15 +142,27 @@ class ProfileRepository {
     await _parkPerProfileDeviceLocalPrefs(profileId);
 
     final Map<SettingKey, String> current = await currentSettings();
-    await _db.replaceProfileSettings(profileId, <ProfileSettingsCompanion>[
-      for (final MapEntry<SettingKey, String> e in current.entries)
-        ProfileSettingsCompanion.insert(
-          profileId: profileId,
-          category: e.key.category,
-          key: e.key.key,
-          value: e.value,
-        ),
-    ]);
+    // 服务器词典的快照键带 host 键（`<HostIdentity.key>/<真名>`，按 host 记账，批 3 B5）：
+    // 读快照与整份替换之间配对写口若把 host 键并走（学到 hostId 等），整份替换会把刚
+    // 并好的键换回旧键、旧键成为孤儿。这一类在写入的库事务里按目录行重读（同一个库上
+    // 的事务互斥，读到的就是写入时的规范键）。
+    await _db.transaction<void>(() async {
+      current
+        ..removeWhere(
+          (SettingKey k, String _) =>
+              k.category == ProfileKeys.categoryRemoteDictionaryMeta,
+        )
+        ..addAll(await _remoteDictionaryMetaSettings());
+      await _db.replaceProfileSettings(profileId, <ProfileSettingsCompanion>[
+        for (final MapEntry<SettingKey, String> e in current.entries)
+          ProfileSettingsCompanion.insert(
+            profileId: profileId,
+            category: e.key.category,
+            key: e.key.key,
+            value: e.value,
+          ),
+      ]);
+    });
   }
 
   /// 激活配置（默认组合）此刻的全量设置，即 [snapshotCurrentSettings] 写进快照的那一份；
@@ -195,19 +207,24 @@ class ProfileRepository {
     // 全局事实，只快照配置拥有的两列；暂时没参与查词的 host（关掉 / 未连上）的行也
     // 快照，否则切回来时它们的设置就丢了。
     if (wants(ProfileKeys.categoryRemoteDictionaryMeta)) {
-      for (final RemoteDictionaryMetaRow row
-          in await _db.getAllRemoteDictionaryMetadata()) {
-        out[SettingKey(
-          ProfileKeys.categoryRemoteDictionaryMeta,
-          remoteDictionaryProfileKey(row.hostId, row.name),
-        )] = jsonEncode(<String, Object>{
-          'order': row.order,
-          'hidden': row.hidden,
-        });
-      }
+      out.addAll(await _remoteDictionaryMetaSettings());
     }
     return out;
   }
+
+  /// 服务器词典目录行里属于配置的两列（顺序 / 开关），键 `<host 键>/<真名>`。
+  Future<Map<SettingKey, String>> _remoteDictionaryMetaSettings() async =>
+      <SettingKey, String>{
+        for (final RemoteDictionaryMetaRow row
+            in await _db.getAllRemoteDictionaryMetadata())
+          SettingKey(
+            ProfileKeys.categoryRemoteDictionaryMeta,
+            remoteDictionaryProfileKey(row.hostId, row.name),
+          ): jsonEncode(<String, Object>{
+            'order': row.order,
+            'hidden': row.hidden,
+          }),
+      };
 
   Future<void> applyProfile(int profileId) async {
     // A non-positive (sentinel) id has no snapshot rows, so the prune step

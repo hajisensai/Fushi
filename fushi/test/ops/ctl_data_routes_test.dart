@@ -460,6 +460,23 @@ void main() {
       );
     });
 
+    test('withoutInterconnectHost：显式 hostId 时那一行已不在也照删同一 hostId 的其余地址', () {
+      // 控制通道先 resolveForgetHost 解析出 learned 地址那一行的 hostId，写入前那一行被
+      // 后台地址学习删掉：仍按解析出的 hostId 删整台。
+      final List<FushiClientUrl> withoutLearned = <FushiClientUrl>[
+        for (final FushiClientUrl u in urls)
+          if (u.url != 'https://[fd00::2]:7000') u,
+      ];
+      expect(
+        withoutInterconnectHost(
+          withoutLearned,
+          url: 'https://[fd00::2]:7000',
+          hostId: 'h1',
+        ).map((FushiClientUrl u) => u.url),
+        <String>['http://legacy:7000'],
+      );
+    });
+
     // 批 3 B5 复审：删除粒度是「行上记的 hostId」，不是 [HostIdentity.of] 的认领结果。
     // 凭同一份凭据被认领到 h1 的手输老地址（失效的 DDNS 别名）只删它自己；删 h1 的
     // 任一行也不连带删它。

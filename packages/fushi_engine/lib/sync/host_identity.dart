@@ -267,6 +267,37 @@ final class HostIdentityBook<T extends HostAddressFacts> {
       ],
   }..remove(identity.key);
 
+  /// 把一个按 host 记账的键 [key] 规范到这本账里的规范键：写入方在会话开头拿到键、
+  /// 隔了网络往返才落库，期间配对写口可能已把它并进别的键（`host_keyed_state.dart`
+  /// 的读-改-写入口在库事务里用它核对）。
+  ///
+  /// 1. [key] 就是某台现存 host 的规范键 → 原样。
+  /// 2. [key] 是某一台 host 的别名（[legacyKeysOf]，没有 hostId 的老地址的旧口径键）
+  ///    → 那台的规范键。
+  /// 3. [key] 是某条地址学到 / 认领到 hostId **之前**的地址伪 id（那条地址此刻行上记着
+  ///    hostId，或被认领到某台 hostId）→ 那条地址现在的身份；对上的地址落在多台上 →
+  ///    来源不可考。
+  /// 4. 都对不上（host 被忘记、凭据换了导致旧作用域整体消失且来源不可考）→ null：
+  ///    调用方放弃这一次写入，不在一个已不存在的键名下造孤儿。
+  String? canonicalKeyOf(String key) {
+    final List<HostIdentity> live = hosts;
+    for (final HostIdentity h in live) {
+      if (h.key == key) return key;
+    }
+    final Set<String> aliasOf = <String>{
+      for (final HostIdentity h in live)
+        if (legacyKeysOf(h).contains(key)) h.key,
+    };
+    if (aliasOf.length == 1) return aliasOf.single;
+    if (aliasOf.length > 1) return null;
+    final Set<String> landed = <String>{
+      for (final T row in rows)
+        if (row.url == key || HostIdentity.addressKeyOf(row.url) == key)
+          if (identityOf(row) case final HostIdentity id) id.key,
+    };
+    return landed.length == 1 ? landed.single : null;
+  }
+
   /// [identity] 是 hostId 时，同一台 host 的各行所用凭据的凭据作用域标签：这些行学到
   /// hostId 之前（或认领到它之前）写下的基线就在这些槽里，由 [hostKeyMerges] 并入
   /// hostId 槽。凭据作用域本身没有前任。

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/interconnect_post_transport.dart';
 import 'package:fushi/src/sync/remote_dictionary_catalog_service.dart';
@@ -66,8 +67,7 @@ void main() {
       );
       final RemoteDictionaryCatalogDiff diff =
           await RemoteDictionaryCatalogService.reconcileHost(
-            db,
-            hostId: 'h1',
+            HostKeyedScope.forTesting(db, 'h1'),
             infos: <RemoteDictionaryInfo>[info('B'), info('A'), info('B')],
             now: 100,
           );
@@ -97,8 +97,7 @@ void main() {
         ),
       );
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('L'), info('N')],
         now: 100,
       );
@@ -162,8 +161,7 @@ void main() {
         ),
       );
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[
           info('L'),
           info('Off', defaultEnabled: false),
@@ -190,8 +188,7 @@ void main() {
 
     test('BUG-4693：快照只播种新行，已有行的配置列不被它改', () async {
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A')],
         now: 1,
       );
@@ -203,8 +200,7 @@ void main() {
       );
       await activeProfileWith(<String, (int, bool)>{'h1/A': (0, true)});
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A')],
         now: 2,
       );
@@ -215,8 +211,7 @@ void main() {
 
     test('刷新保留配置列；目录列（版本）照常更新', () async {
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A', revision: 'r1')],
         now: 1,
       );
@@ -228,8 +223,7 @@ void main() {
       );
       final RemoteDictionaryCatalogDiff diff =
           await RemoteDictionaryCatalogService.reconcileHost(
-            db,
-            hostId: 'h1',
+            HostKeyedScope.forTesting(db, 'h1'),
             infos: <RemoteDictionaryInfo>[info('A', revision: 'r2')],
             now: 2,
           );
@@ -243,8 +237,7 @@ void main() {
 
     test('新行按 host 默认开关初始化 hidden；已有行的开关从不被它改', () async {
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[
           info('Off', defaultEnabled: false),
           info('On', defaultEnabled: true),
@@ -265,8 +258,7 @@ void main() {
         hidden: false,
       );
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[
           info('Off', defaultEnabled: false),
           info('On', defaultEnabled: false),
@@ -282,14 +274,12 @@ void main() {
 
     test('消失记 missingSince（行与设置保留）；回来清掉；别的 host 不受影响', () async {
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A'), info('B')],
         now: 1,
       );
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h2',
+        HostKeyedScope.forTesting(db, 'h2'),
         infos: <RemoteDictionaryInfo>[info('A')],
         now: 1,
       );
@@ -302,8 +292,7 @@ void main() {
 
       RemoteDictionaryCatalogDiff diff =
           await RemoteDictionaryCatalogService.reconcileHost(
-            db,
-            hostId: 'h1',
+            HostKeyedScope.forTesting(db, 'h1'),
             infos: <RemoteDictionaryInfo>[info('A')],
             now: 10,
           );
@@ -315,8 +304,7 @@ void main() {
 
       // 再刷新一次仍不在：时刻不刷新。
       diff = await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A')],
         now: 20,
       );
@@ -324,8 +312,7 @@ void main() {
       expect((await rows())['h1/B']!.missingSince, 10);
 
       diff = await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'h1',
+        HostKeyedScope.forTesting(db, 'h1'),
         infos: <RemoteDictionaryInfo>[info('A'), info('B')],
         now: 30,
       );
@@ -420,8 +407,7 @@ void main() {
 
     test('不可达 / 老 host（404）不改任何行', () async {
       await RemoteDictionaryCatalogService.reconcileHost(
-        db,
-        hostId: 'host-1',
+        HostKeyedScope.forTesting(db, 'host-1'),
         infos: <RemoteDictionaryInfo>[info('A')],
         now: 1,
       );

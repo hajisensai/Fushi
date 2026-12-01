@@ -174,6 +174,45 @@ void main() {
     });
   });
 
+  group('canonicalKeyOf', () {
+    test('a live key maps to itself', () {
+      final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[
+        const _Row('http://a', hostId: 'H', token: 't'),
+        const _Row('http://b', token: 'u'),
+      ], fallbackToken: null);
+      expect(book.canonicalKeyOf('H'), 'H');
+      expect(book.canonicalKeyOf('http://b'), 'http://b');
+    });
+
+    test('an alias maps to the canonical key of its host', () {
+      final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[
+        const _Row('https://lan', hostId: 'H', token: 't'),
+        const _Row('http://ddns/', token: 't'),
+        const _Row('http://b', token: 'u'),
+        const _Row('http://a', token: 'u'),
+      ], fallbackToken: null);
+      expect(book.canonicalKeyOf('http://ddns/'), 'H');
+      expect(book.canonicalKeyOf('http://ddns'), 'H');
+      expect(book.canonicalKeyOf('http://b'), 'http://a');
+    });
+
+    test('the pseudo id a row had before learning its hostId maps to it', () {
+      final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[
+        const _Row('http://a/', hostId: 'H', token: 't'),
+      ], fallbackToken: null);
+      expect(book.canonicalKeyOf('http://a'), 'H');
+      expect(book.canonicalKeyOf('http://a/'), 'H');
+    });
+
+    test('a forgotten host has no canonical key', () {
+      final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[
+        const _Row('http://a', hostId: 'H', token: 't'),
+      ], fallbackToken: null);
+      expect(book.canonicalKeyOf('G'), isNull);
+      expect(book.canonicalKeyOf('http://gone'), isNull);
+    });
+  });
+
   group('hostKeyMerges', () {
     test('load: aliases of a claimed legacy row merge into the hostId', () {
       final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[

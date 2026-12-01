@@ -8,6 +8,12 @@
 /// 升级前就按旧口径（每条地址各自的伪 id）落库的键、学到 / 认领到真实 hostId 时换掉的
 /// 键都并进规范键，读侧只认规范键，不留读时归一的第二套口径。不自造 id。
 ///
+/// 写入方一侧：按 host 读改写一律经 `SyncRepository.updateHostKeyedState`
+/// （`host_keyed_scope.dart`）——在库事务里（与归并互斥）把会话开头拿到的键按现读的
+/// 配对账本规范化，host 已不在就放弃；存储按 host 新建条目的 API 只收 `HostKeyedScope`。
+/// 同步基线另由会话 pin（`InterconnectSyncBackend.checkHostPin`）作废换了作用域的在途写，
+/// 前任基线槽每次归并都列出。
+///
 /// 守卫 `fushi/test/sync/host_keyed_state_registry_guard_test.dart`：用到 host 身份键的
 /// 每个文件都要在那张表里写明它碰的是哪几项状态（或「不落库」），状态名必须在这里登记；
 /// 新增一类按 host 记账的状态没登记 → 守卫红。
@@ -199,29 +205,13 @@ Future<void> _mergeSyncBaselineSlots(
   }
 }
 
-/// 账本走它自己的编解码（[SourceShareLedger.load] / [SourceShareLedger.save]），与
-/// 来源共享同步读写的是同一套，不另读原始偏好串。
+/// 账本走它自己的编解码（[SourceShareLedger.mergeKeys]），与来源共享同步读写的是同一套，
+/// 不另读原始偏好串。
 Future<void> _mergeSourceShareLedger(
   FushiDatabase db,
   HostKeyMerge merge,
 ) async {
-  final SourceShareLedger ledger = await SourceShareLedger.load(db);
-  bool changed = false;
-  for (final String from in merge.keys) {
-    final Map<String, SourceShareLedgerEntry>? legacy = ledger.hosts.remove(
-      from,
-    );
-    if (legacy == null) continue;
-    changed = true;
-    final Map<String, SourceShareLedgerEntry> into = ledger.hosts.putIfAbsent(
-      merge.into.key,
-      () => <String, SourceShareLedgerEntry>{},
-    );
-    for (final MapEntry<String, SourceShareLedgerEntry> e in legacy.entries) {
-      into.putIfAbsent(e.key, () => e.value);
-    }
-  }
-  if (changed) await ledger.save(db);
+  await SourceShareLedger.mergeKeys(db, from: merge.keys, into: merge.into.key);
 }
 
 /// 「仅从本机移除」清单：互联来源的 [HiddenRemoteBook.sourceHost] 从旧键改成规范键；
