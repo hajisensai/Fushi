@@ -175,6 +175,7 @@ mixin _FushiDbCollectionIdentity
   /// 子行插入用 `INSERT OR IGNORE`（还在的行不动），插入前逐个外键核对父行：父行已
   /// 不在的子行（例如它引用的人物条目已被清掉）跳过，不硬塞违反外键的行。列按当前
   /// 表结构取交集（快照之后升级过 schema 也能还原）。成员不在这里还原。
+  @writesSyncKernelTable
   Future<int?> restoreMediaCollectionSnapshot(Map<String, Object?> snapshot) =>
       transaction(() async {
         if (snapshot['v'] != kMediaCollectionSnapshotVersion) return null;

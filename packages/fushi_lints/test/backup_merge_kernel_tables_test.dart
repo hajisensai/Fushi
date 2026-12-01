@@ -1,6 +1,7 @@
 import 'package:fushi_lints/src/ledger/backup_merge_kernel_tables.dart';
+import 'package:fushi_lints/src/ratchet.dart' show Allowance;
 import 'package:fushi_lints/src/rules/backup_merge_kernel_tables.dart';
-import 'package:test/test.dart' show expect, isEmpty, test;
+import 'package:test/test.dart' show expect, isNotEmpty, test;
 
 import 'rule_test_base.dart';
 
@@ -170,6 +171,43 @@ Future<void> f(FushiDatabase db, Other other) async {
 }
 ''', const <ExpectedDiagnostic>[]);
           },
+      // 第 4 次复审的变异：名字对不上任何「写 DAO」形状、但确实写内核表（定义处带标注）的
+      // 真实 DAO 名，一律报。
+      'dao_markedWhateverTheName_reported':
+          (BackupMergeKernelTablesTest t) async {
+            const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Future<void> f(FushiDatabase db) async {
+  await db.confirmMediaLink(1);
+  await db.removeEntryFromAllCollections('video', 'v');
+  await db.adoptRemoteCollectionMembers(1);
+  await db.replaceCollectionTombstonesFor('n', 'collection');
+}
+''';
+            await t.check(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'confirmMediaLink'),
+              t.lintAt(src, 'removeEntryFromAllCollections'),
+              t.lintAt(src, 'adoptRemoteCollectionMembers'),
+              t.lintAt(src, 'replaceCollectionTombstonesFor'),
+            ]);
+          },
+      'dao_overrideWithoutMark_reported':
+          (BackupMergeKernelTablesTest t) async {
+            const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+class Sneaky extends FushiDatabase {
+  @override
+  Future<void> confirmMediaLink(int id) async {}
+}
+
+Future<void> f(Sneaky db) => db.confirmMediaLink(1);
+''';
+            await t.check(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'confirmMediaLink', occurrence: 1),
+            ]);
+          },
 
       // ── 作用域 ──
       'outOfScope_clean': (BackupMergeKernelTablesTest t) async {
@@ -186,8 +224,14 @@ Future<void> f(FushiDatabase db) async {
     },
   );
 
-  test('没有豁免', () {
-    expect(BackupMergeKernelTables.ledger.allowances, isEmpty);
+  test('豁免只在备份合并引擎上，且每条都写了理由', () {
+    for (final Allowance a in BackupMergeKernelTables.ledger.allowances) {
+      expect(
+        a.path,
+        'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
+      );
+      expect(a.reason, isNotEmpty);
+    }
   });
 }
 
@@ -208,13 +252,29 @@ class TagAssignments extends Table {}
 
 class $TagAssignmentsTable extends TagAssignments {}
 
+final class WritesSyncKernelTable {
+  const WritesSyncKernelTable();
+}
+
+const WritesSyncKernelTable writesSyncKernelTable = WritesSyncKernelTable();
+
 class FushiDatabase {
   $MediaLinksTable get mediaLinks => throw 0;
   $TagAssignmentsTable get tagAssignments => throw 0;
   void into(Object table) {}
   Future<void> customStatement(String sql) async {}
+  @writesSyncKernelTable
   Future<void> removeMediaLinkBetween(String key) async {}
+  @writesSyncKernelTable
   Future<void> addTagToBook(String key) async {}
+  @writesSyncKernelTable
+  Future<void> confirmMediaLink(int id) async {}
+  @writesSyncKernelTable
+  Future<void> removeEntryFromAllCollections(String t, String k) async {}
+  @writesSyncKernelTable
+  Future<void> adoptRemoteCollectionMembers(int id) async {}
+  @writesSyncKernelTable
+  Future<void> replaceCollectionTombstonesFor(String n, String t) async {}
   Future<List<int>> allMediaLinks() async => <int>[];
 }
 

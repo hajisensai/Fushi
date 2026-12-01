@@ -4,8 +4,10 @@ import 'ledger.dart';
 /// `lib/src/rules/backup_merge_kernel_tables.dart`。
 ///
 /// 2026-12-01 迁入（架构重构 B7 复审，BUG-5722）：取代
-/// `fushi/test/sync/backup_merge_kernel_test.dart` 里读源码文本的守卫。迁入时备份合并
-/// 引擎已经不碰这几张表，没有豁免。
+/// `fushi/test/sync/backup_merge_kernel_test.dart` 里读源码文本的守卫。2026-12-02（B7 第 4 次
+/// 复审）：写内核表的 DAO 改从定义处派生（`fushi_core` 的 `@writesSyncKernelTable` 标注，
+/// 由 `fushi_sync_kernel_write_marked` 规则逼着标全），不再按方法名猜；内核表补全成清单类
+/// 种类落地的全部表（合集行、私密 / NSFW / 上锁时钟与解锁口令）。
 abstract final class BackupMergeKernelTables {
   static const String ruleName = 'fushi_backup_merge_kernel_tables';
 
@@ -16,35 +18,35 @@ abstract final class BackupMergeKernelTables {
   /// 别名变量、`into(t)` 的实参……）。
   static const String tableObjectKind = 'kernel_table_object';
 
-  /// 在静态类型是 `FushiDatabase`（或其子类型）的接收者上调用 / 拆下写内核表的 DAO。
+  /// 引用（调用 / 拆下 / 读 getter）带 [writeMarkClass] 标注的声明——写内核表的 DAO。
+  /// 标注从定义处派生（`fushi_sync_kernel_write_marked` 逼着 fushi_core 里每个写内核表的
+  /// 声明都带上），不按方法名或接收者猜。
   static const String daoKind = 'kernel_table_dao';
 
   /// 走同步内核落地的表：SQL 名 → drift 表类名（`tables.dart` 里的 `Table` 子类；生成的
-  /// `$<名>Table` 继承它，Companion 是 `<名>Companion`）。
+  /// `$<名>Table` 继承它，Companion 是 `<名>Companion`）。清单类同步种类落地的全部表——
+  /// 合集（行、成员、成员 / 合集墓碑）、标签（标签、挂载、挂载墓碑，私密 / NSFW / 上锁
+  /// 时钟，解锁口令）、作品图谱。全仓只在这里写一次。
   static const Map<String, String> kernelTables = <String, String>{
+    'media_collections': 'MediaCollections',
     'media_collection_items': 'MediaCollectionItems',
     'collection_member_tombstones': 'CollectionMemberTombstones',
     'tag_assignments': 'TagAssignments',
     'book_tags': 'BookTags',
     'book_tag_membership_tombstones': 'BookTagMembershipTombstones',
+    'media_privacy_flags': 'MediaPrivacyFlags',
+    'media_nsfw_flags': 'MediaNsfwFlags',
+    'media_locked_flags': 'MediaLockedFlags',
+    'media_lock_credentials': 'MediaLockCredentials',
     'media_links': 'MediaLinks',
   };
 
-  /// 表类与数据库类所在的包（库 URI 前缀）。
+  /// 表类、数据库类与写标注所在的包（库 URI 前缀）。
   static const String corePackage = 'package:fushi_core/';
 
-  /// DAO 的接收者类型。
-  static const String databaseClass = 'FushiDatabase';
-
-  /// 写内核表的 DAO 方法名形状（动词前缀 + 内核实体名）。接收者按静态类型认，名字只用来
-  /// 从数据库的几百个方法里挑出写这几张表的那些；读的 DAO（`all*` / `get*` / `is*`…）
-  /// 不在其中——备份合并经清单 loader 读，经 `applyCollectionLocalChanges` /
-  /// `applyTagManifest` / `applyMediaLinkManifest` 写。
-  static const String daoNamePattern =
-      r'^(?:add|remove|delete|upsert|create|set|merge|insert|update|apply|'
-      r'rename|move|reorder|clear|purge|retarget|enforce|write)\w*'
-      r'(?:Tag|CollectionItem|CollectionMember|ToCollection|FromCollection|'
-      r'MediaLink)\w*$';
+  /// 「写内核表」标注的类名（`packages/fushi_core/lib/src/database/sync_kernel_write.dart`，
+  /// 用常量 `writesSyncKernelTable` 标注）。
+  static const String writeMarkClass = 'WritesSyncKernelTable';
 
   /// SQL 字符串命中至少要有这么多个内核表名的字符落在已知（非通配）片段上：通配段
   /// 前后各一个字母不算拼出了表名。
@@ -52,6 +54,24 @@ abstract final class BackupMergeKernelTables {
 
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
+    Allowance(
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
+      sqlKind,
+      1,
+      '备份新建的合集带过备份里的建行时刻与封面借用（UPDATE media_collections SET '
+          'created_at, cover_source）：在线同步不同步这两样（封面是设备本地路径），清单'
+          '表达不了；只写本次新建的合集行，不碰成员 / 墓碑 / 序。',
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
+      daoKind,
+      2,
+      'reconcileEpubCollectionMemberKeys：备份用 SQL 插书绕过了 insertEpubBook 的入口'
+          '自愈，插完书把透传成员行升格成本机 uid（与在线同步落书同一个 DAO）；'
+          'setMediaPrivate：备份带进来的条目在源设备属于隐私来源、本机没有承接的隐私来源'
+          '时补作品级私密标记，与本机删隐私来源（deleteMediaSource）同一个用户意图 DAO，'
+          '不是合并对侧的私密时钟（那经 applyTagManifest 按时钟落地）。',
+    ),
     // ALLOWANCES-END
   ];
 

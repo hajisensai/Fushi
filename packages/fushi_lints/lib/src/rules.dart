@@ -8,6 +8,7 @@ import 'rules/preferences_via_prefs_core.dart';
 import 'rules/process_entry_claims_scratch_session.dart';
 import 'rules/pure_dart_package_imports.dart';
 import 'rules/remote_json_parse.dart';
+import 'rules/sync_kernel_write_marked.dart';
 import 'rules/sync_stage_error_boundary.dart';
 import 'rules/tree_bytes_via_storage_walk.dart';
 
@@ -22,6 +23,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   ProcessEntryClaimsScratchSession(),
   PureDartPackageImports(),
   RemoteJsonParseRule(),
+  SyncKernelWriteMarkedRule(),
   SyncStageErrorBoundaryRule(),
   TreeBytesViaStorageWalk(),
 ];

@@ -542,6 +542,7 @@ mixin _FushiDbContentMisc
   /// 备份是某一时刻的快照，恢复它是重现当时的拥有事实，而不是用户在知道某次删除
   /// 之后又主动取回了它——快照之后别处发生的「从所有设备删除」理应照常对它弹确认；
   /// 写成恢复时刻会让一次整库恢复把快照之后被删掉的所有条目静默留下。
+  @writesSyncKernelTable
   Future<String> insertEpubBook(EpubBooksCompanion book) async {
     final EpubBooksCompanion withLocalAddedAt = book.localAddedAt.present
         ? book
@@ -1898,6 +1899,7 @@ mixin _FushiDbContentMisc
   /// resurrects this book from an old backup (TODO-1195 part B). Internal
   /// deletes that are NOT user intent (e.g. an import-rollback, or stripping a
   /// book from an export copy) pass the default false so no tombstone leaks.
+  @writesSyncKernelTable
   Future<int> deleteEpubBook(
     String bookKey, {
     bool tombstone = false,

@@ -701,16 +701,15 @@ class BackupMergeEngine {
           .customSelect(
             'SELECT 1 FROM $table AS t WHERE t.$keyColumn = ? '
             'AND NOT EXISTS (SELECT 1 FROM media_sources AS ts '
-            'WHERE ts.id = t.source_id AND ts.is_private = 1) '
-            'AND NOT EXISTS (SELECT 1 FROM media_privacy_flags AS f '
-            'WHERE f.media_kind = ? AND f.entry_key = t.$keyColumn)',
-            variables: <Variable<Object>>[
-              Variable<String>(key),
-              Variable<String>(kind.dbValue),
-            ],
+            'WHERE ts.id = t.source_id AND ts.is_private = 1)',
+            variables: <Variable<Object>>[Variable<String>(key)],
           )
           .getSingleOrNull();
       if (row == null) continue;
+      // 本机对这个作品表过态（私密时钟有任一只戳）就不动；时钟经读 DAO 读，不在引擎里
+      // 手写内核表的 SQL（fushi_backup_merge_kernel_tables）。
+      final MediaPrivacyClock clock = await _db.mediaPrivacyClock(kind, key);
+      if (clock.privateAt != null || clock.clearedAt != null) continue;
       await _db.setMediaPrivate(kind, key, true, at: now);
     }
   }

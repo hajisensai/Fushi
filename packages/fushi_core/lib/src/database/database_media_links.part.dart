@@ -193,6 +193,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
 
   /// 生效方的两列一起写：`confirmed_by` 与它的镜像 `is_user_confirmed`。所有写入口
   /// 都经这里，调用方不各写各的。
+  @writesSyncKernelTable
   static MediaLinksCompanion _confirmerColumns(String? confirmer) =>
       MediaLinksCompanion(
         confirmedBy: Value<String?>(confirmer),
@@ -240,6 +241,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
 
   /// 手动连接（或重新连接一条被删除 / 否决过的连接）：恒为已确认、清墓碑，
   /// 来源记 `manual`、清掉推断的置信度与理由。已有行保留 `createdAt`。
+  @writesSyncKernelTable
   Future<MediaLinkId> upsertManualMediaLink({
     required MediaLinkRelation relation,
     required MediaLinkEndpoint from,
@@ -281,6 +283,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   /// 推断写入一条**建议**（未确认）。同一对条目之间已有任何行（任意关系、任意
   /// 方向、含否决墓碑）就不写，返回 false——用户否决过的不重复提议，已手动连上的
   /// 也不再用另一种关系去打扰。
+  @writesSyncKernelTable
   Future<bool> proposeMediaLink({
     required MediaLinkRelation relation,
     required MediaLinkEndpoint from,
@@ -376,6 +379,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   ///
   /// 返回写入回执：[MediaLinkAiWrite.previous] 是写入前的行（null = 之前没有），交
   /// [revertAiMediaLink] 撤销用。
+  @writesSyncKernelTable
   Future<MediaLinkAiWrite?> applyAiMediaLink({
     required MediaLinkRelation relation,
     required MediaLinkEndpoint from,
@@ -445,6 +449,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   ///
   /// 这一行已被用户确认 / 否决（或已不在）时不覆盖，返回 false（调用方报
   /// 「已被后续修改覆盖」，与 [discardMediaLinkSuggestion] 同一语义）。
+  @writesSyncKernelTable
   Future<bool> revertAiMediaLink(
     MediaLinkId id, {
     MediaLinkRow? previous,
@@ -493,6 +498,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   /// 检查、互联清单合并（`applyMediaLinkManifest`）完、备份合并完，以及本机写墓碑的
   /// [removeMediaLink] / [revertAiMediaLink] / [restoreMediaLinkSnapshot]。各端按同一
   /// 份数据执行结果一致，再经 LWW 同步后收敛。
+  @writesSyncKernelTable
   Future<int> enforceMediaLinkVetoes({int? at}) => transaction(() async {
     final List<MediaLinkRow> rows = await allMediaLinks();
     String end(String kind, String key) => '$kind\u0000$key';
@@ -552,6 +558,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   /// 不调 [enforceMediaLinkVetoes]：这里不写否决墓碑。返回结论与回执（交
   /// [revertAiMediaLinkRelation]）。
   Future<({MediaLinkAiRelationStatus status, MediaLinkAiRelationWrite? write})>
+  @writesSyncKernelTable
   setAiMediaLinkRelation({
     required MediaLinkRelation relation,
     required MediaLinkEndpoint from,
@@ -661,6 +668,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   ///   旧行）就同样标成「被取代」（用户要的是旧关系，不是否决这一对，否则旧行会被
   ///   否决不变量收掉）；是**新连**（没有旧行）就写否决墓碑（与 [revertAiMediaLink]
   ///   同一语义：用户撤销 AI 的连接 = 这一对不相关，AI 不再重复）。
+  @writesSyncKernelTable
   Future<bool> revertAiMediaLinkRelation(
     MediaLinkAiRelationWrite write, {
     int? at,
@@ -723,6 +731,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
 
   /// 用户确认一条建议或一条 AI 生效的连接（升为 `user`）。行不存在 / 已是墓碑返回
   /// false（被别处否决的不复活）。
+  @writesSyncKernelTable
   Future<bool> confirmMediaLink(MediaLinkId id, {int? at}) =>
       transaction(() async {
         final MediaLinkRow? row = await mediaLinkById(id);
@@ -738,6 +747,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
 
   /// 删除一条连接 / 否决一条建议：写墓碑（不删行，见 [MediaLinks] 注释）。
   /// 行不存在返回 false。
+  @writesSyncKernelTable
   Future<bool> removeMediaLink(MediaLinkId id, {int? at}) =>
       transaction(() async {
         final MediaLinkRow? row = await mediaLinkById(id);
@@ -758,6 +768,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   /// [confirmMediaLink] 的反向（撤销「接受建议」）：一条已生效、未删的**推断**
   /// 连接退回建议，刷新 `updatedAt`（LWW 下这是一次新的用户动作）。手动连接
   /// （`source = manual`）本来就不是建议，不退回。返回是否退回了。
+  @writesSyncKernelTable
   Future<bool> unconfirmMediaLink(MediaLinkId id, {int? at}) =>
       transaction(() async {
         final MediaLinkRow? row = await mediaLinkById(id);
@@ -778,6 +789,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   /// [removeMediaLink] 否决建议的反向（撤销「不相关」）：未生效的墓碑行恢复成
   /// 建议（清墓碑、刷新 `updatedAt`）。行不在 / 不是墓碑 / 是已生效连接（用户确认
   /// 或 AI 生效）的墓碑返回 false。
+  @writesSyncKernelTable
   Future<bool> restoreMediaLinkSuggestion(MediaLinkId id, {int? at}) =>
       transaction(() async {
         final MediaLinkRow? row = await mediaLinkById(id);
@@ -798,6 +810,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   /// [proposeMediaLink] 的反向（撤销一轮「查找相关作品」）：删掉一条用户还没处理过
   /// 的建议行（未确认、无墓碑）。**不写墓碑**——墓碑的语义是「否决过、不再提议」，
   /// 撤销推断不是否决，下次推断仍可以再提。返回是否删了。
+  @writesSyncKernelTable
   Future<bool> discardMediaLinkSuggestion(MediaLinkId id) =>
       transaction(() async {
         final MediaLinkRow? row = await mediaLinkById(id);
@@ -815,6 +828,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   /// （`updatedAt == writtenAt`）才恢复，否则返回 false（用户之后又动过，不覆盖）。
   /// [previous] 为 null = 写入前没有这一行：写墓碑而不删行——行可能已同步到对端，
   /// 物理删除会被 LWW 同步拉回来。恢复也是一次新动作，`updatedAt` 必须大于 [writtenAt]。
+  @writesSyncKernelTable
   Future<bool> restoreMediaLinkSnapshot(
     MediaLinkId id, {
     required int writtenAt,
@@ -856,6 +870,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   ///
   /// 毒戳纪律（BUG-3367）：时钟按 [compareMediaLinkVersions] 比（毒戳按 0），落地的
   /// `updatedAt` 截到 [capFutureSyncStamp]。[nowMs] 缺省取当前时刻。
+  @writesSyncKernelTable
   Future<bool> mergeRemoteMediaLink(
     MediaLinkRow remote, {
     bool confirmerKnown = true,
@@ -907,6 +922,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   /// 物理删除而不写墓碑：墓碑是「否决过这一对」，端点没了谈不上否决；同步 / 备份合并
   /// 落合集 / 游戏端点前都先换算成本机 id、本机没有就跳过（`media_link_sync.dart`、
   /// `backup_merge_engine.dart`），删掉的行不会被拉回来（BUG-5457）。
+  @writesSyncKernelTable
   Future<int> purgeMediaLinksForEndpoint(MediaLinkEndpoint endpoint) =>
       (delete(mediaLinks)..where((t) => _mediaLinkTouches(t, endpoint))).go();
 
@@ -916,6 +932,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   /// - [to] 上已有同一身份的行时按跨端 LWW 内核（[mergeRemoteMediaLink]）取胜者；
   /// - 认不出种类 / 关系的行（对端未来新增）无从换算身份，删掉（端点已不存在）。
   /// 返回改挂成功的行数。
+  @writesSyncKernelTable
   Future<int> retargetMediaLinks({
     required MediaLinkEndpoint from,
     required MediaLinkEndpoint to,
@@ -977,6 +994,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   /// 按 [captureMediaLinkRetargetPreimage] 的记录把改挂目标上的连接还原：记录里有
   /// 原行的写回原行（覆盖改挂 / LWW 改写后的内容），没有的删掉（那是改挂新插的）。
   /// 读不懂的条目跳过。
+  @writesSyncKernelTable
   Future<void> restoreMediaLinkRetargetPreimage(List<Object?> preimage) =>
       transaction(() async {
         for (final Object? raw in preimage) {
@@ -1039,6 +1057,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
 
   /// 清掉端点已不存在的合集 / 游戏连接（[purgeMediaLinksForEndpoint] 之前删合集 /
   /// 游戏不清连接，存量库里留着死行；schema v181 迁移跑一次）。幂等，返回删除行数。
+  @writesSyncKernelTable
   Future<int> purgeDanglingMediaLinks() {
     final String collection = MediaLinkKind.videoCollection.dbValue;
     final String game = MediaLinkKind.game.dbValue;

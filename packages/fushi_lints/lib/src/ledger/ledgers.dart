@@ -8,6 +8,7 @@ import 'preferences_via_prefs_core.dart';
 import 'process_entry_claims_scratch_session.dart';
 import 'pure_dart_package_imports.dart';
 import 'remote_json_parse.dart';
+import 'sync_kernel_write_marked.dart';
 import 'sync_stage_error_boundary.dart';
 import 'tree_bytes_via_storage_walk.dart';
 
@@ -22,6 +23,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   ProcessEntries.ledger,
   PureDartPackages.ledger,
   RemoteJsonParse.ledger,
+  SyncKernelWriteMarks.ledger,
   SyncStageErrorBoundary.ledger,
   TreeBytesWalks.ledger,
 ];
