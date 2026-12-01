@@ -8,6 +8,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dist_worker_scripts.dart';
+
 const String _shim = 'tool/dist_test/worker_shim.sh';
 const String _runA = '20261025-120000-aaaa';
 const String _runB = '20261025-120001-bbbb';
@@ -24,6 +26,11 @@ String _bash() {
 }
 
 void main() {
+  test('installWorkerScript 认得 worker 脚本里每一处引入（自检）', () {
+    // 引入写法认不全，夹具就会少装同伴、脚本在假 checkout 里跑到一半才报找不到。
+    expectWorkerScriptSourcesRecognised();
+  });
+
   late Directory home;
   late String bash;
 
@@ -415,12 +422,9 @@ void main() {
       // flutter test leaves ~1 GB flutter_tools.* per run and suites leak
       // temp dirs; on a worker account's system TMPDIR that reached 30 GB.
       final Directory co = Directory('${home.path}/co');
-      Directory('${co.path}/fushi/tool/dist_test').createSync(recursive: true);
+      installWorkerScript('worker_run.sh', co);
       Directory('${co.path}/fushi/test').createSync(recursive: true);
       File('${co.path}/fushi/test/a_test.dart').writeAsStringSync('');
-      File(
-        'tool/dist_test/worker_run.sh',
-      ).copySync('${co.path}/fushi/tool/dist_test/worker_run.sh');
       final Directory state = Directory('${co.path}/.git/fushi-dist')
         ..createSync(recursive: true);
       // Left by a batch killed before its cleanup ran.
@@ -471,14 +475,9 @@ void main() {
       // The flutter tool merging coverage handles TERM only minutes later; a
       // timed-out batch must not run on at the owner's expense.
       final Directory co = Directory('${home.path}/co');
-      Directory('${co.path}/fushi/tool/dist_test').createSync(recursive: true);
+      installWorkerScript('worker_kill.sh', co);
       final Directory state = Directory('${co.path}/.git/fushi-dist')
         ..createSync(recursive: true);
-      for (final String f in <String>['worker_kill.sh', 'worker_proc.sh']) {
-        File(
-          'tool/dist_test/$f',
-        ).copySync('${co.path}/fushi/tool/dist_test/$f');
-      }
       // Like worker_run.sh: the holder record (itself and its child), a
       // TERM trap that clears it; the test tree under it ignores TERM (and
       // so does its child).

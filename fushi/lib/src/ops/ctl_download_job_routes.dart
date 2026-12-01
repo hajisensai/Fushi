@@ -219,13 +219,17 @@ class _DirectDownloadFacade implements DownloadOpFacade {
   @override
   bool get remote => false;
 
-  /// 库还没开时没有队列可看。
-  DiscoveryDownloadQueue? get _queue =>
-      _appModel.isDatabaseReady ? _appModel.discoveryDownloadQueue : null;
+  /// 不问库开没开：下载操作都要求宿主已就绪（`OpSpec.requiresReady`，入口按
+  /// `isInitialised` 判），而 `isInitialised` 只在这一代库开好、偏好装载完后置 true，
+  /// 在库开始关的同一个同步段里置 false（`DatabaseSession.onConnectionClosing`），
+  /// 所以**进入处理器那一刻**一定有库。处理器之后每个 `await` 之间库仍可能被关
+  /// （与原先在这里判库的写法同样存在检查与使用之间的时间差）；要根治须由操作
+  /// 分发层在处理器执行期间持有这一代库会话的租约，统一解决，不在单个处理器里各判。
+  DiscoveryDownloadQueue get _queue => _appModel.discoveryDownloadQueue;
 
   DiscoveryDownloadTask _task(String id) {
     final String taskId = parseDirectDownloadTaskId(id) ?? id;
-    final DiscoveryDownloadTask? task = _queue?.taskById(taskId);
+    final DiscoveryDownloadTask? task = _queue.taskById(taskId);
     if (task != null) return task;
     throw CtlFailure.notFound('没有这个直链任务：$kCtlDirectDownloadIdPrefix$taskId');
   }
@@ -235,7 +239,7 @@ class _DirectDownloadFacade implements DownloadOpFacade {
 
   @override
   Future<List<Map<String, Object?>>> listJobs() async => <Map<String, Object?>>[
-    ...?_queue?.tasks.map(directDownloadTaskToWire),
+    ..._queue.tasks.map(directDownloadTaskToWire),
   ];
 
   @override
@@ -288,8 +292,7 @@ class _DirectDownloadFacade implements DownloadOpFacade {
     } on FormatException catch (e) {
       throw CtlFailure.badRequest(e.message);
     }
-    final DiscoveryDownloadQueue queue =
-        _queue ?? (throw const CtlFailure.conflict('数据库还没就绪，稍后再试'));
+    final DiscoveryDownloadQueue queue = _queue;
     final bool added = queue.enqueue(
       item,
       destinationDir: await _appModel.discoveryDownloadDirFor(kind),
@@ -311,7 +314,7 @@ class _DirectDownloadFacade implements DownloadOpFacade {
 
   /// 与下载页直链行「取消」同一入口：`.part` 保留，重试即续传。
   @override
-  Future<void> cancel(String id) async => _queue!.cancel(_task(id));
+  Future<void> cancel(String id) async => _queue.cancel(_task(id));
 
   @override
   Future<void> retry(String id) async {
@@ -320,7 +323,7 @@ class _DirectDownloadFacade implements DownloadOpFacade {
         task.status != DiscoveryDownloadStatus.cancelled) {
       throw CtlFailure.conflict('只有失败 / 已取消的任务能重试（当前：${task.status.name}）');
     }
-    _queue!.retry(task);
+    _queue.retry(task);
   }
 
   @override
@@ -338,17 +341,17 @@ class _DirectDownloadFacade implements DownloadOpFacade {
     if (deleteFiles ?? false) {
       throw const CtlFailure.badRequest('直链任务只移除队列行，不支持 --delete-files');
     }
-    _queue!.remove(_task(id));
+    _queue.remove(_task(id));
     return (deletedFiles: false, message: null);
   }
 
   /// 撤销「取消」：直链没有暂停态，重试即续传。
   @override
-  Future<void> reopen(String id) async => _queue!.retry(_task(id));
+  Future<void> reopen(String id) async => _queue.retry(_task(id));
 
   /// 撤销「新建」：摘掉队列行（执行中的先掐断连接，[DiscoveryDownloadQueue.remove]）。
   @override
-  Future<void> discard(String id) async => _queue!.remove(_task(id));
+  Future<void> discard(String id) async => _queue.remove(_task(id));
 
   @override
   void release() {}
