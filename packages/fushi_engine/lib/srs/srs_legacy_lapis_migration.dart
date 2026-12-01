@@ -11,7 +11,7 @@
 ///
 /// **字段按语义映射**（[srsLapisFieldSlot]）：每个源字段先归到一个「语义槽」= Fushi 卡片的
 /// 字段键。判据强弱：内置 fieldId（[SrsLapisFieldMatch.builtinKey]）> 归一后与字段键同名
-/// （[SrsLapisFieldMatch.exactName]）> 同义名表 [kSrsLapisFieldAliases]（[SrsLapisFieldMatch.alias]）。
+/// （[SrsLapisFieldMatch.exactName]）> 字段角色同义名表 [fieldRoleOfName]（[SrsLapisFieldMatch.alias]）。
 /// 同一个槽有多个源字段时，最强的那个做主映射，其余的在主映射为空时按笔记逐条兜底
 /// （[srsPlanLapisFieldFill]）。
 ///
@@ -76,139 +76,17 @@ String? srsLapisDeckRenamed(String name) {
 
 final RegExp _lapisWord = RegExp(r'\blapis\b', caseSensitive: false);
 
-/// 字段名归一：小写、去掉空白与常见分隔符（`Misc Info` = `misc_info` = `MiscInfo`）。
-String srsNormalizeLapisFieldName(String name) =>
-    name.toLowerCase().replaceAll(RegExp(r'[\s_\-\.:/·・（）()\[\]【】「」]'), '');
+/// 字段名归一（与字段角色启发表同一规则，[normalizeFieldRoleName]）。
+String srsNormalizeLapisFieldName(String name) => normalizeFieldRoleName(name);
 
-/// 归一后的 Fushi 卡片字段键 → 字段键。旧名（Lapis 字段名，[FushiCardFields] 的别名）也认，
-/// 落到改名后的字段键上。
-final Map<String, String> _fushiKeyByNormalized = <String, String>{
-  for (final String k in FushiCardNoteType.fields)
-    srsNormalizeLapisFieldName(k): k,
-  for (final MapEntry<String, String> e in FushiCardFields.legacyNames.entries)
-    srsNormalizeLapisFieldName(e.value): e.key,
-};
-
-/// 同义名（已归一）→ Fushi 卡片字段键。
-///
-/// 只收语义明确的名字：Lapis 自身各版本 / 分支模板与常见挖词模板对同一内容的叫法，以及用户
-/// 自己在 Lapis 上加的「来源 / 例句翻译」一类字段。拿不准的（裸 `notes` / `extra` /
-/// `translation`——在带 MainDefinition 的类型里既可能是释义也可能是例句翻译）不收，宁可在
-/// 预演里显示「没有对应字段」让用户走「调整映射」。
-const Map<String, String> kSrsLapisFieldAliases = <String, String>{
-  // Expression
-  'word': 'Expression',
-  'term': 'Expression',
-  'vocab': 'Expression',
-  'vocabulary': 'Expression',
-  'targetword': 'Expression',
-  '单词': 'Expression',
-  '生词': 'Expression',
-  '単語': 'Expression',
-  '見出し語': 'Expression',
-  // ExpressionFurigana
-  'furigana': 'ExpressionFurigana',
-  'wordfurigana': 'ExpressionFurigana',
-  'vocabfurigana': 'ExpressionFurigana',
-  '注音': 'ExpressionFurigana',
-  'ふりがな': 'ExpressionFurigana',
-  // ExpressionReading
-  'reading': 'ExpressionReading',
-  'wordreading': 'ExpressionReading',
-  'vocabreading': 'ExpressionReading',
-  'kana': 'ExpressionReading',
-  '读音': 'ExpressionReading',
-  '読み': 'ExpressionReading',
-  // ExpressionAudio
-  'audio': 'ExpressionAudio',
-  'wordaudio': 'ExpressionAudio',
-  'vocabaudio': 'ExpressionAudio',
-  'expressionsound': 'ExpressionAudio',
-  'pronunciation': 'ExpressionAudio',
-  '发音': 'ExpressionAudio',
-  '単語音声': 'ExpressionAudio',
-  // SelectionText
-  'selection': 'SelectionText',
-  'selectedtext': 'SelectionText',
-  'popupselectiontext': 'SelectionText',
-  // MainDefinition
-  'definition': 'MainDefinition',
-  'meaning': 'MainDefinition',
-  'primarydefinition': 'MainDefinition',
-  'selecteddefinition': 'MainDefinition',
-  '释义': 'MainDefinition',
-  '词义': 'MainDefinition',
-  '意味': 'MainDefinition',
-  '定義': 'MainDefinition',
-  // DefinitionPicture
-  'definitionimage': 'DefinitionPicture',
-  'primarydefinitionpicture': 'DefinitionPicture',
-  // Sentence
-  'example': 'Sentence',
-  'examplesentence': 'Sentence',
-  'context': 'Sentence',
-  '例句': 'Sentence',
-  '句子': 'Sentence',
-  '例文': 'Sentence',
-  // SentenceFurigana
-  'sentencereading': 'SentenceFurigana',
-  // SentenceAudio
-  'sentencesound': 'SentenceAudio',
-  '例句音频': 'SentenceAudio',
-  '例文音声': 'SentenceAudio',
-  // Picture
-  'image': 'Picture',
-  'screenshot': 'Picture',
-  '图片': 'Picture',
-  '截图': 'Picture',
-  '画像': 'Picture',
-  // Glossary
-  'definitions': 'Glossary',
-  'fullglossary': 'Glossary',
-  'dictionary': 'Glossary',
-  '词典': 'Glossary',
-  '辞書': 'Glossary',
-  // Hint
-  '提示': 'Hint',
-  'ヒント': 'Hint',
-  // PitchPosition
-  'pitch': 'PitchPosition',
-  'pitchaccent': 'PitchPosition',
-  'pitchaccentpositions': 'PitchPosition',
-  'papositions': 'PitchPosition',
-  '音调': 'PitchPosition',
-  'アクセント': 'PitchPosition',
-  // PitchCategories
-  'pitchaccentcategories': 'PitchCategories',
-  // Frequency
-  'frequencies': 'Frequency',
-  'frequenciesstylized': 'Frequency',
-  '词频': 'Frequency',
-  '頻度': 'Frequency',
-  // FreqSort
-  'frequencysort': 'FreqSort',
-  'frequencyrank': 'FreqSort',
-  'freqrank': 'FreqSort',
-  // MiscInfo（来源）
-  'misc': 'MiscInfo',
-  'miscellaneous': 'MiscInfo',
-  'source': 'MiscInfo',
-  'sourceinfo': 'MiscInfo',
-  'documenttitle': 'MiscInfo',
-  '来源': 'MiscInfo',
-  '出处': 'MiscInfo',
-  '出典': 'MiscInfo',
-  // SentenceTranslation
-  'sentencemeaning': 'SentenceTranslation',
-  'sentenceenglish': 'SentenceTranslation',
-  'translatedsentence': 'SentenceTranslation',
-  'sentencetrans': 'SentenceTranslation',
-  '例句翻译': 'SentenceTranslation',
-  '句子翻译': 'SentenceTranslation',
-  '例句释义': 'SentenceTranslation',
-  '例文訳': 'SentenceTranslation',
-  '文訳': 'SentenceTranslation',
-};
+/// 旧 Lapis 迁移时，歧义名字（[FieldRoleMatch.ambiguous]）的取向：`pronunciation` 当单词音频、
+/// 裸「意思 / 释义」当主释义（Lapis 的 MainDefinition）。裸 `translation` / `english` 不认（[FieldRolePreference.undecidedWith]）
+/// ——在带 MainDefinition 的类型里既可能是释义也可能是例句翻译，宁可在预演里显示「没有对应
+/// 字段」让用户走「调整映射」。
+const FieldRolePreference kLapisMigrationRolePreference = FieldRolePreference(
+  <FushiFieldRole>[FushiFieldRole.termAudio, FushiFieldRole.mainDefinition],
+  undecidedWith: <FushiFieldRole>{FushiFieldRole.sentenceTranslation},
+);
 
 /// [t] 是不是受支持的旧 Lapis 变体（见文件头）；不是返回 null。
 SrsLapisVariantKind? srsDetectLapisVariant(SrsNoteTypeView t) {
@@ -268,29 +146,26 @@ SrsLapisFieldSlot? srsLapisFieldSlot(
     t.builtinKey,
   )?[f.id];
   if (builtinName != null) {
-    return _fushiKeyByNormalized.containsKey(
-          srsNormalizeLapisFieldName(builtinName),
-        )
+    return FushiFieldRole.ofFieldName(builtinName) != null
         ? SrsLapisFieldSlot(
             FushiCardFields.canonical(builtinName),
             SrsLapisFieldMatch.builtinKey,
           )
         : null;
   }
+  final FieldRoleMatch? match = fieldRoleOfName(f.name);
+  final FushiFieldRole? role = match?.pick(kLapisMigrationRolePreference);
+  if (match == null || role == null) return null;
+  // 字段本来就叫某个角色的 Lapis / Fushi 卡片名（归一后）= 精确命中；查同义名表 = 别名。
   final String n = srsNormalizeLapisFieldName(f.name);
-  if (n.isEmpty) return null;
-  final String? exact = _fushiKeyByNormalized[n];
-  if (exact != null) {
-    return SrsLapisFieldSlot(exact, SrsLapisFieldMatch.exactName);
-  }
-  final String? alias = kSrsLapisFieldAliases[n];
-  if (alias != null) {
-    return SrsLapisFieldSlot(
-      FushiCardFields.canonical(alias),
-      SrsLapisFieldMatch.alias,
-    );
-  }
-  return null;
+  final bool exact =
+      n == srsNormalizeLapisFieldName(role.fushiCardName) ||
+      (role.lapisName != null &&
+          n == srsNormalizeLapisFieldName(role.lapisName!));
+  return SrsLapisFieldSlot(
+    role.fushiCardName,
+    exact ? SrsLapisFieldMatch.exactName : SrsLapisFieldMatch.alias,
+  );
 }
 
 /// 目标（内置 Fushi 卡片）字段 [f] 的字段键：内置字段按 fieldId；用户自己加的字段返回 null

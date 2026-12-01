@@ -12,7 +12,7 @@
 /// 导出 .apkg 后在 Anki / AnkiDroid 里没有宿主注入，卡面照常按默认外观显示。
 library;
 
-import 'fushi_card_fields.dart';
+import 'fushi_field_role.dart';
 import 'fushi_card_template_data.dart';
 import 'lapis_note_type.dart';
 
@@ -28,60 +28,18 @@ class FushiCardNoteType {
   static const String cardName = 'Card 1';
 
   /// 扩展字段：例句翻译。
-  static const String sentenceTranslationField = 'SentenceTranslation';
+  static final String sentenceTranslationField =
+      FushiFieldRole.sentenceTranslation.fushiCardName;
 
-  /// 字段：Lapis 的全部字段（同序，其中 9 个按 [FushiCardFields] 改了名）+ 扩展字段。
-  /// 写成字面量是因为 [template] 是 const；与 Lapis 的对应关系由测试
-  /// `fushi_card_fields_test.dart` 钉死。
-  static const List<String> fields = <String>[
-    'Term',
-    'TermFurigana',
-    'TermReading',
-    'TermAudio',
-    'LookupSelection',
-    'MainDefinition',
-    'DefinitionMedia',
-    'Sentence',
-    'SentenceFurigana',
-    'SentenceAudio',
-    'Media',
-    'Glossary',
-    'Hint',
-    'IsWordAndSentenceCard',
-    'IsClickCard',
-    'IsSentenceCard',
-    'IsAudioCard',
-    'PitchPosition',
-    'PitchCategories',
-    'Frequency',
-    'FrequencyRank',
-    'Source',
-    sentenceTranslationField,
-  ];
+  /// 字段：Lapis 的全部字段（同序，其中 9 个改了名）+ 扩展字段，由 [FushiFieldRole] 派生。
+  static final List<String> fields = kFushiCardFieldNames;
 
-  /// 字段 → 制卡占位符默认映射：与 Lapis 相同（键按 [FushiCardFields] 改名；扩展字段没有对应的
-  /// 制卡内容，留空）。
-  static const Map<String, String> defaultFieldMappings = <String, String>{
-    'Term': '{expression}',
-    'TermFurigana': '{furigana-plain}',
-    'TermReading': '{reading}',
-    'TermAudio': '{audio}',
-    // 保留样式的选中内容（拍板 RdmYdegMPJ 选 a）。
-    'LookupSelection': '{popup-selection-html}',
-    'MainDefinition': '{glossary-first}',
-    'Sentence': '{sentence}',
-    'SentenceAudio': '{sentence-audio}',
-    'Media': '{card-image}',
-    'Glossary': '{glossary}',
-    'PitchPosition': '{pitch-accent-positions}',
-    'PitchCategories': '{pitch-accent-categories}',
-    'Frequency': '{frequencies}',
-    'FrequencyRank': '{frequency-harmonic-rank}',
-    'Source': FushiCardFields.sourceDefaultMapping,
-    'IsWordAndSentenceCard': 'x',
-  };
+  /// 字段 → 制卡占位符默认映射：与 Lapis 相同（键用 Fushi 卡片字段名；扩展字段没有对应的
+  /// 制卡内容，留空）。由 [FushiFieldRole.defaultHandlebar] 派生。
+  static final Map<String, String> defaultFieldMappings =
+      kFushiCardDefaultFieldMappings;
 
-  static const AnkiNoteTypeTemplate template = AnkiNoteTypeTemplate(
+  static final AnkiNoteTypeTemplate template = AnkiNoteTypeTemplate(
     name: modelName,
     fields: fields,
     cardName: cardName,
