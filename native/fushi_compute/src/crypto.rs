@@ -201,11 +201,8 @@ pub unsafe extern "C" fn ffc_crypto_aacs_decrypt_units(
             let code = decoder.decrypt_unit(unit);
             if code != status::OK {
                 *out_done = index;
-                return fushi_ffi_core::FfiError::new(
-                    code,
-                    format!("aligned unit {index}: {}", aacs_failure_reason(code)),
-                )
-                .report();
+                // 失败单元的下标经 out_done 交回（调用方换算成流内偏移），原因只写判定。
+                return fushi_ffi_core::FfiError::new(code, aacs_failure_reason(code)).report();
             }
         }
         *out_done = len / AACS_UNIT_LEN;
@@ -487,7 +484,7 @@ mod tests {
             .into_owned();
         unsafe { crate::ffc_free_string(raw) };
         assert!(
-            json.contains("\"message\":\"aligned unit 1: no unit key"),
+            json.contains("\"message\":\"no unit key yields valid TS although the keys are proven"),
             "{json}"
         );
         unsafe { ffc_crypto_aacs_close(handle) };

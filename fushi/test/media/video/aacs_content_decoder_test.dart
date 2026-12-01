@@ -90,11 +90,11 @@ void main() {
         .having((e) => e.streamName, 'streamName', '00001.m2ts')
         .having((e) => e.zeroFilled, 'zeroFilled', zeroFilled)
         .having((e) => e.message, 'message', contains(text ?? ''))
-        // 原生侧的原因（ffc_last_error：失败单元在本批里的下标与判定）不在转换里丢掉。
+        // 原生侧的原因（ffc_last_error 里的判定）不在转换里丢掉。
         .having(
           (e) => e.nativeFailure?.error?.message,
           'nativeFailure.error.message',
-          startsWith('aligned unit '),
+          contains('valid TS'),
         )
         .having(
           (e) => e.message.endsWith('(native: ${e.nativeFailure!.error})'),
