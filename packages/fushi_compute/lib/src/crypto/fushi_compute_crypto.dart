@@ -226,10 +226,17 @@ final class FushiComputeCrypto implements Finalizable {
       _outLen,
     );
     _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code == FfiStatus.badInput) {
-      throw ArgumentError('Invalid or corrupted pad block');
+    final NativeCallException? failed = _calls.failure(
+      'ffc_crypto_aes_cbc_pkcs7_decrypt',
+      code,
+    );
+    if (failed != null) {
+      if (failed.status == FfiStatus.badInput) {
+        // 与 pointycastle 逐字一致（crypto_vectors.json 钉住），不拼原生原因。
+        throw ArgumentError('Invalid or corrupted pad block');
+      }
+      throw failed;
     }
-    _calls.check('ffc_crypto_aes_cbc_pkcs7_decrypt', code);
     return Uint8List.fromList(Uint8List.sublistView(view, 0, _outLen.value));
   }
 
@@ -313,14 +320,20 @@ final class FushiComputeCrypto implements Finalizable {
     _loadScalar(privateKey);
     final int code = _p256PublicKey(_scalarBuf, _pointBuf);
     _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code == FfiStatus.invalidArgument) {
-      throw ArgumentError.value(
-        privateKey,
-        'privateKey',
-        'scalar out of range',
-      );
+    final NativeCallException? failed = _calls.failure(
+      'ffc_crypto_p256_public_key',
+      code,
+    );
+    if (failed != null) {
+      if (failed.status == FfiStatus.invalidArgument) {
+        throw ArgumentError.value(
+          privateKey,
+          'privateKey',
+          failed.explain('scalar out of range'),
+        );
+      }
+      throw failed;
     }
-    _calls.check('ffc_crypto_p256_public_key', code);
     return Uint8List.fromList(_pointBuf.asTypedListOutOfLine(65));
   }
 
@@ -333,14 +346,20 @@ final class FushiComputeCrypto implements Finalizable {
       msg.asTypedListOutOfLine(message.length).setAll(0, message);
     final int code = _p256Sign(_scalarBuf, msg, message.length, _sigBuf);
     _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code == FfiStatus.invalidArgument) {
-      throw ArgumentError.value(
-        privateKey,
-        'privateKey',
-        'scalar out of range',
-      );
+    final NativeCallException? failed = _calls.failure(
+      'ffc_crypto_p256_sign_sha256',
+      code,
+    );
+    if (failed != null) {
+      if (failed.status == FfiStatus.invalidArgument) {
+        throw ArgumentError.value(
+          privateKey,
+          'privateKey',
+          failed.explain('scalar out of range'),
+        );
+      }
+      throw failed;
     }
-    _calls.check('ffc_crypto_p256_sign_sha256', code);
     return Uint8List.fromList(_sigBuf.asTypedListOutOfLine(64));
   }
 

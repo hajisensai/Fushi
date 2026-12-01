@@ -172,14 +172,22 @@ final class EpubChapterScanner implements Finalizable {
         _outPtr,
         _outLen,
       );
-      if (status == FfiStatus.badInput) {
-        // 旧 `package:html` 的 `parse()` 在这类输入上抛异常（数字字符引用溢出 64 位
-        // 等），这里同样抛，调用方的「这一章解析失败」分支照旧生效。
-        throw const FormatException(
-          'ffc_parse_epub_chapter: chapter HTML cannot be parsed',
-        );
+      final NativeCallException? failed = FushiCompute.require().calls.failure(
+        'ffc_parse_epub_chapter',
+        status,
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) {
+          // 旧 `package:html` 的 `parse()` 在这类输入上抛异常（数字字符引用溢出 64 位
+          // 等），这里同样抛，调用方的「这一章解析失败」分支照旧生效。
+          throw FormatException(
+            failed.explain(
+              'ffc_parse_epub_chapter: chapter HTML cannot be parsed',
+            ),
+          );
+        }
+        throw failed;
       }
-      FushiCompute.require().calls.check('ffc_parse_epub_chapter', status);
       final Pointer<Uint16> out = _outPtr.value;
       final int len = _outLen.value;
       try {

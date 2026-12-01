@@ -235,13 +235,23 @@ final class FfcOcrLineTracker implements Finalizable {
         outLen,
         meta,
       );
-      if (status == FfiStatus.badInput) {
-        throw const FormatException('ffc_ocrline_feed_png: not a PNG');
+      final NativeCallException? failed = FushiCompute.require().calls.failure(
+        'ffc_ocrline_feed_png',
+        status,
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) {
+          throw FormatException(
+            failed.explain('ffc_ocrline_feed_png: undecodable PNG'),
+          );
+        }
+        if (failed.status == FfiStatus.invalidArgument) {
+          throw ArgumentError(
+            failed.explain('OCR region does not intersect the frame'),
+          );
+        }
+        throw failed;
       }
-      if (status == FfiStatus.invalidArgument) {
-        throw ArgumentError('OCR region does not intersect the frame');
-      }
-      _check('ffc_ocrline_feed_png', status);
       final FfcOcrLineFrameAction action =
           FfcOcrLineFrameAction.values[meta[0]];
       if (action != FfcOcrLineFrameAction.ocr) return FfcOcrLineFrame(action);

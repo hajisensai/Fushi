@@ -256,8 +256,8 @@ final class NativeCalls {
   }
 
   /// [status] 为负（失败）时返回带本次 [lastError] 的 [NativeCallException]，成功时 null。给要按失败码
-  /// 分支（`failed.status == FfiStatus.ioError`）或抛领域异常（带上 `failed.error`）的调用点用；不认识的
-  /// 失败码原样 `throw failed`。
+  /// 分支（`failed.status == FfiStatus.ioError`）或抛领域异常（文案用 `failed.explain(...)` 带上原因）的
+  /// 调用点用；不认识的失败码原样 `throw failed`。
   NativeCallException? failure(String operation, int status) =>
       status < FfiStatus.ok
       ? NativeCallException(operation, status, lastError())
@@ -333,6 +333,10 @@ final class NativeCallException implements Exception {
 
   /// 原生库记下的原因（`<p>_last_error`）；库没记时为 null。
   final NativeError? error;
+
+  /// 按失败码转成领域异常时的文案：[summary] 后接原生原因（有的话），原因不会在转换里丢掉。
+  String explain(String summary) =>
+      error == null ? summary : '$summary: $error';
 
   @override
   String toString() {

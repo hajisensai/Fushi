@@ -64,4 +64,21 @@ void main() {
       'NativeCallException(ffc_hash_ed2k_new): native panic: panic: panic: boom',
     );
   });
+
+  test('explain keeps the native reason when mapping to a domain error', () {
+    const NativeCallException withReason = NativeCallException(
+      'ffc_ocrline_feed_png',
+      FfiStatus.badInput,
+      NativeError(kind: 'bad_input', message: 'PNG CRC mismatch', status: -6),
+    );
+    expect(
+      withReason.explain('undecodable PNG'),
+      'undecodable PNG: bad_input: PNG CRC mismatch',
+    );
+    const NativeCallException bare = NativeCallException(
+      'ffc_ocrline_feed_png',
+      FfiStatus.badInput,
+    );
+    expect(bare.explain('undecodable PNG'), 'undecodable PNG');
+  });
 }

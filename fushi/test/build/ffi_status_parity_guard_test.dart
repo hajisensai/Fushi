@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_mask.dart';
+
 /// 守卫：原生返回码全库只有一套。
 ///
 /// - Rust 侧公共段只在 `native/fushi_ffi_core/src/lib.rs` 的 `status` 模块定义；各 crate 要么整个
@@ -324,6 +326,11 @@ void main() {
       'case -401:',
       'x(-3 != rc);',
       'final bool b = -3 > rc;',
+      // dart format 在比较运算符处折行：扫描按语句拼回一段。
+      'if (status ==\n      -6) {\n  throw x;\n}',
+      'if (-6\n    != rc) return;',
+      // switch 表达式的第二个及以后的分支（同一段里前面是逗号）。
+      'return switch (status) {\n  FfiStatus.ok => a,\n  -402 => b,\n};',
     ];
     const List<String> fine = <String>[
       'if (a - 6 == b) return;',
@@ -331,12 +338,18 @@ void main() {
       'if (status == FfiStatus.ioError) return;',
       'List<int> xs = <int>[-1];',
       'if (i > 0) return;',
+      'final int a = b -\n    6 == c ? 1 : 2;',
+      "final String s = 'status == -6';",
+      '// if (status == -6) throw x;',
     ];
-    for (final String line in uses) {
-      expect(_usesNegativeLiteral(line), isTrue, reason: line);
+    bool flagged(String source) => dartStatements(
+      source,
+    ).any((SourceStatement s) => _usesNegativeLiteral(s.code));
+    for (final String source in uses) {
+      expect(flagged(source), isTrue, reason: source);
     }
-    for (final String line in fine) {
-      expect(_usesNegativeLiteral(line), isFalse, reason: line);
+    for (final String source in fine) {
+      expect(flagged(source), isFalse, reason: source);
     }
   });
 
@@ -366,20 +379,19 @@ void main() {
       for (final File f in files) {
         final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
         if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
-        final String text = f.readAsStringSync();
-        final List<String> lines = text.split('\n');
+        // 按语句查：`dart format` 在比较运算符处折行（`status ==\n    -6`）照样拼回一段。
+        final List<SourceStatement> statements = dartStatements(
+          f.readAsStringSync(),
+        );
         final bool handlesStatus =
             bindingPackage ||
-            lines.any(
-              (String l) =>
-                  !l.trimLeft().startsWith('//') &&
-                  RegExp(r'\b(?:FfiStatus|NativeCalls)\b').hasMatch(l),
+            statements.any(
+              (SourceStatement s) =>
+                  RegExp(r'\b(?:FfiStatus|NativeCalls)\b').hasMatch(s.code),
             );
         if (!handlesStatus) continue;
-        for (int i = 0; i < lines.length; i++) {
-          final String line = lines[i];
-          if (line.trimLeft().startsWith('//')) continue;
-          if (_usesNegativeLiteral(line)) stray.add('$rel:${i + 1}');
+        for (final SourceStatement s in statements) {
+          if (_usesNegativeLiteral(s.code)) stray.add('$rel:${s.line}');
         }
       }
     }
@@ -421,15 +433,17 @@ const String _negativeLiteral = r'-\s*\(?\s*(?:\d|0x)[\w]*\s*\)?';
 const String _comparison =
     r'(?:==|!=|<=|>=|(?<![<=-])<(?![<=])|(?<![>=-])>(?![>=]))';
 
-/// 拿负数字面量比较（比较运算符任一侧）或做模式（`-4 =>`、`-4 ||`、`case -4`）。左侧只认一元负号
-/// （前面是行首、括号、逗号、运算符或 `return`），`a - 6 == b` 这种减法不算。
-bool _usesNegativeLiteral(String line) => _negativeLiteralUse.hasMatch(line);
+/// 拿负数字面量比较（比较运算符任一侧）或做模式（`-4 =>`、`, -4 =>`、`-4 ||`、`case -4`）。左侧只认
+/// 一元负号（前面是语句开头、括号、逗号、运算符或 `return`），`a - 6 == b` 这种减法不算。[statement] 是
+/// [dartStatements] 切出的一段（注释、字符串已掩掉，折行已拼回）。
+bool _usesNegativeLiteral(String statement) =>
+    _negativeLiteralUse.hasMatch(statement);
 
 final RegExp _negativeLiteralUse = RegExp(
   <String>[
     '$_comparison\\s*$_negativeLiteral',
     '(?:^|[(\\[{,;:?!&|=]|\\breturn\\b)\\s*$_negativeLiteral\\s*$_comparison',
-    '^\\s*$_negativeLiteral\\s*(?:=>|\\|\\||&&|:)',
+    '(?:^|,)\\s*$_negativeLiteral\\s*(?:=>|\\|\\||&&|:)',
     '\\bcase\\s+$_negativeLiteral',
   ].join('|'),
 );

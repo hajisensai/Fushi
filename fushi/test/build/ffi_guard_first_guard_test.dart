@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_mask.dart';
+
 /// 守卫：第一方 Rust 原生库的报错通道两头都接上（审计 rust-ffi-core-crate 复审）。
 ///
 /// - Rust：接了 `fushi_ffi_core::ffi_exports!` 的 crate 里，每个返回 `i32` 状态码的 `extern "C" fn`
@@ -14,8 +16,10 @@ import 'package:path/path.dart' as p;
 /// - Dart：每个接了 `ffi_exports!` 的库，Dart 侧的 spec 都声明 `exportsPrefix: '<p>'`（加载期查齐
 ///   `<p>_free_bytes` / `_free_string` / `_last_error`，[NativeCalls] 由它构造），失败原因不会只停在 Rust 那一半。
 /// - Dart：这些库的绑定（spec 带 `exportsPrefix` 的包）里，返回码的成败只经 `NativeCalls.check` / `failure` /
-///   `handle` / `callBytes` 判断：逐行查，不按文件豁免——不拿返回码和 `FfiStatus.ok` / `0` 比较（任一侧、
-///   任一比较运算符、switch 模式），不抛只带返回码的 `StateError`；`fushi/lib` 里不拿 `FfiStatus.ok` 比较。
+///   `handle` / `callBytes` 判断。按语句查（`dartStatements`，`dart format` 折行的条件照样拼回一段），
+///   不按文件豁免——不拿返回码和 `FfiStatus.ok` / `0` 比较（任一侧、任一比较运算符、switch 模式、`.isNegative`），不抛只带返回码的
+///   `StateError`，不按原始返回码分流后直接抛（`if (status == FfiStatus.badInput) throw ...` 读不到原因，
+///   要先 `calls.failure`、按 `failed.status` 分流）；`fushi/lib` 里不拿 `FfiStatus.ok` 比较。
 ///   判定式自身的覆盖面由「判定式自检」用例钉住。
 /// - Dart：`NativeCallException(` 只许在 `NativeCalls` 内部构造（`fushi_ffi_view/lib/src/native_call.dart`），
 ///   绑定一律经 `NativeCalls` 抛，异常里总带着 `<p>_last_error` 的原因。
@@ -193,6 +197,9 @@ void main() {
       'if (r.status == 0) return null;',
       'bool get ok => status == 0;',
       'if (krc >= 0) return;',
+      'if (result < 0) throw StateError(\'x\');',
+      'if (status.isNegative) throw StateError(\'x\');',
+      'if (r.status.isNegative) return null;',
     ];
     const List<String> statusOnlyThrows = <String>[
       "throw StateError('ffm_scan_next failed with status \$rc');",
@@ -223,7 +230,56 @@ void main() {
     }
   });
 
-  test('Dart：绑定不自己判返回码成败，一律经 NativeCalls（逐行查，无豁免）', () {
+  /// 整段源码按语句切开后，任一条被判中（扫描时用的就是这一路）。
+  bool flagged(String source) =>
+      dartStatements(source).any(
+        (SourceStatement s) =>
+            _selfJudgesStatus(s.code) || _throwsBareStatus(s.text),
+      ) ||
+      _rawStatusThrowLines(source).isNotEmpty;
+
+  test('Dart 判定式自检：dart format 折行后的写法同样认得出，按原始返回码分流后直接抛也认得出', () {
+    const List<String> bad = <String>[
+      "if (status !=\n      FfiStatus.ok) {\n  throw StateError('x');\n}",
+      'if (FfiStatus.ok\n    == status) return;',
+      'if (rc <\n    0) return;',
+      "throw StateError(\n  'ffm_scan_next failed with status \$rc',\n);",
+      "if (status == FfiStatus.badInput) {\n  throw const FormatException('x');\n}",
+      'if (code ==\n    FfiStatus.invalidArgument) throw ArgumentError();',
+      'if (status == FfiStatus.badInput) throw _error();',
+      "if (a) {\n} else if (rc == FfiStatus.ioError) {\n  throw FileSystemException('x');\n}",
+      'if (status == FfiStatus.badInput) {\n  if (kind == 2) throw const A();\n  throw B(offset);\n}',
+      "if (status == FfiStatus.badInput ||\n    status == FfiStatus.invalidArgument) {\n  throw StateError('x');\n}",
+    ];
+    const List<String> fine = <String>[
+      'if (status == FfiStatus.badInput) return null;\nthrow failed;',
+      "if (failed.status == FfiStatus.ioError) {\n  throw FileSystemException('x');\n}",
+      'bool get unsupported => status == FfiStatus.musicUnsupported;',
+      'if (status == FfiStatus.computeUpscaleNotReady) {\n  return null;\n}\nthrow failed;',
+      '// if (status != FfiStatus.ok) throw StateError(\'x\');',
+      "final String s = 'status != FfiStatus.ok';",
+      "_ => throw StateError('ffc_upscale_submit: unknown result \$result'),",
+    ];
+    for (final String source in bad) {
+      expect(flagged(source), isTrue, reason: source);
+    }
+    for (final String source in fine) {
+      expect(flagged(source), isFalse, reason: source);
+    }
+  });
+
+  test('dartStatements：按 ; { } 切、折叠空白、行号指回起始行、注释不进语料', () {
+    final List<SourceStatement> statements = dartStatements(
+      "a();\n// x;\nif (b !=\n    c) {\n  d('; {'); /* e; */\n}",
+    );
+    expect(
+      statements.map((SourceStatement s) => (s.line, s.text)),
+      <(int, String)>[(1, 'a()'), (3, 'if (b != c)'), (5, "d('; {')")],
+    );
+    expect(statements.last.code, isNot(contains(';')));
+  });
+
+  test('Dart：绑定不自己判返回码成败，一律经 NativeCalls（按语句查，无豁免）', () {
     final List<String> stray = <String>[];
     final List<String> bindingRoots = <String>[];
     for (final Directory pkg in Directory(
@@ -258,14 +314,17 @@ void main() {
         if (!f.path.endsWith('.dart')) continue;
         final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
         if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
-        final List<String> lines = f.readAsLinesSync();
-        for (int i = 0; i < lines.length; i++) {
-          final String line = lines[i];
-          if (line.trimLeft().startsWith('//')) continue;
+        final String source = f.readAsStringSync();
+        for (final SourceStatement s in dartStatements(source)) {
           final bool bad = bindings
-              ? _selfJudgesStatus(line) || _throwsBareStatus(line)
-              : _comparesOk(line);
-          if (bad) stray.add('$rel:${i + 1}: ${line.trim()}');
+              ? _selfJudgesStatus(s.code) || _throwsBareStatus(s.text)
+              : _comparesOk(s.code);
+          if (bad) stray.add('$rel:${s.line}: ${s.text}');
+        }
+        if (bindings) {
+          for (final int line in _rawStatusThrowLines(source)) {
+            stray.add('$rel:$line: 按原始返回码分流后抛');
+          }
         }
       }
     }
@@ -301,12 +360,9 @@ void main() {
         if (!f.path.endsWith('.dart')) continue;
         final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
         if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
-        final List<String> lines = f.readAsLinesSync();
-        for (int i = 0; i < lines.length; i++) {
-          final String line = lines[i].trimLeft();
-          if (line.startsWith('//')) continue;
-          if (RegExp(r'\bNativeCallException\s*\(').hasMatch(line)) {
-            stray.add('$rel:${i + 1}');
+        for (final SourceStatement s in dartStatements(f.readAsStringSync())) {
+          if (RegExp(r'\bNativeCallException\s*\(').hasMatch(s.code)) {
+            stray.add('$rel:${s.line}');
           }
         }
       }
@@ -323,8 +379,12 @@ void main() {
 
 const String _cmp = r'(?:==|!=|<=|>=|<|>)';
 
-/// 原生返回码习惯用的变量名（`status` / `rc` / `krc` / `code` / `ret`，或某个记录的 `.status`）。
-const String _statusName = r'(?:\b(?:status|rc|krc|code|ret)\b|\.status\b)';
+/// 原生返回码习惯用的变量名（`status` / `rc` / `krc` / `code` / `ret` / `result`，或某个记录的 `.status`）。
+const String _statusName =
+    r'(?:\b(?:status|rc|krc|code|ret|result)\b|\.status\b)';
+
+/// 返回码变量本身：不含 `failed.status` 这种 [NativeCallException] 字段（那上面已经带着原因）。
+const String _rawStatusName = r'(?<![.\w])(?:status|rc|krc|code|ret|result)\b';
 
 /// 拿 `FfiStatus.ok` 做比较（任一侧）或做 switch 模式。
 bool _comparesOk(String line) => RegExp(
@@ -335,18 +395,63 @@ bool _comparesOk(String line) => RegExp(
       r'\s*FfiStatus\.ok\b|FfiStatus\.ok\s*=>|\bcase\s+FfiStatus\.ok\b',
 ).hasMatch(line);
 
-/// 自己判返回码成败：和 `FfiStatus.ok` 比较，或返回码变量和 `0` 比较（任一侧）。
+/// 自己判返回码成败：和 `FfiStatus.ok` 比较，返回码变量和 `0` 比较（任一侧），或取 `.isNegative`。
 bool _selfJudgesStatus(String line) =>
-    _comparesOk(line) ||
-    RegExp(
-      _statusName +
-          r'\s*' +
-          _cmp +
-          r'\s*0\b(?!\.)|\b0\s*' +
-          _cmp +
-          r'\s*' +
-          _statusName,
-    ).hasMatch(line);
+    _comparesOk(line) || _statusVsZero.hasMatch(line);
+
+final RegExp _statusVsZero = RegExp(
+  <String>[
+    '$_statusName\\s*$_cmp\\s*0\\b(?!\\.)',
+    '\\b0\\s*$_cmp\\s*$_statusName',
+    '$_statusName\\s*\\.\\s*isNegative\\b',
+  ].join('|'),
+);
+
+/// 按原始返回码分流后抛（`if (status == FfiStatus.badInput) { ... throw ...; }`，条件 / 分支体怎么折行都算）
+/// 的 `if` 所在行（从 1 起）：`<p>_last_error` 的原因没人读，丢了。要分流先 `calls.failure(op, status)`，
+/// 按 `failed.status` 分支，异常里带上 `failed.error`。分支体里只要有 `throw`（含嵌套）就算；只 `return` /
+/// `continue` 的分流（「这种失败当作没有」）不算。
+List<int> _rawStatusThrowLines(String source) {
+  final String code = maskCommentsAndStrings(source);
+  final RegExp space = RegExp(r'\s+');
+  final List<int> out = <int>[];
+  for (final RegExpMatch m in RegExp(r'\bif\s*\(').allMatches(code)) {
+    final int condEnd = _closing(code, m.end - 1, '(', ')');
+    if (condEnd < 0) continue;
+    final String cond = code.substring(m.end, condEnd).replaceAll(space, ' ');
+    if (!_rawStatusComparison.hasMatch(cond)) continue;
+    int bodyStart = condEnd + 1;
+    while (bodyStart < code.length && code[bodyStart].trim().isEmpty) {
+      bodyStart++;
+    }
+    final int bodyEnd = bodyStart < code.length && code[bodyStart] == '{'
+        ? _closing(code, bodyStart, '{', '}')
+        : code.indexOf(';', bodyStart);
+    if (bodyEnd < 0) continue;
+    if (RegExp(r'\bthrow\b').hasMatch(code.substring(bodyStart, bodyEnd))) {
+      out.add('\n'.allMatches(code.substring(0, m.start)).length + 1);
+    }
+  }
+  return out;
+}
+
+/// 原始返回码变量和某个 `FfiStatus.<码>` 比较（任一侧）。
+final RegExp _rawStatusComparison = RegExp(
+  <String>[
+    '$_rawStatusName\\s*(?:==|!=)\\s*FfiStatus\\.\\w+',
+    'FfiStatus\\.\\w+\\s*(?:==|!=)\\s*$_rawStatusName',
+  ].join('|'),
+);
+
+/// [code]（注释、字符串已掩掉）里 [open] 处的开括号配对的闭括号下标；找不到返回 -1。
+int _closing(String code, int open, String o, String c) {
+  int depth = 0;
+  for (int i = open; i < code.length; i++) {
+    if (code[i] == o) depth++;
+    if (code[i] == c && --depth == 0) return i;
+  }
+  return -1;
+}
 
 /// 抛只带返回码、不带原生原因的异常（`StateError('… $status')`）。
 bool _throwsBareStatus(String line) => RegExp(

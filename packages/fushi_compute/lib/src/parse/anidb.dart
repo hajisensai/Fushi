@@ -567,9 +567,16 @@ final class AniDbCatalogBuilderNative implements Finalizable {
     );
   }
 
+  /// 失败时：badInput 是目录数据本身不合格，抛 builder 记下的结构化原因（[AniDbCatalogNativeError]，
+  /// 比 `ffc_last_error` 的文字更细）；其余抛带 `ffc_last_error` 原因的 [NativeCallException]。
   void _status(int status, String symbol) {
-    if (status == FfiStatus.badInput) throw _error();
-    _check(status, symbol);
+    final NativeCallException? failed = _n.compute.calls.failure(
+      symbol,
+      status,
+    );
+    if (failed == null) return;
+    if (failed.status == FfiStatus.badInput) throw _error();
+    throw failed;
   }
 
   /// 喂一块解压后的字节。

@@ -146,7 +146,12 @@ void _check(int status, String what) {
     what,
     status,
   );
-  if (failed == null) return;
+  if (failed != null) _throwFailure(failed, what);
+}
+
+/// [_check] 的抛出半边：已经拿到 [failed]（调用点先按自己的失败码分流过）时直接用它，不再读第二次
+/// `ffc_last_error`（读一次就取走）。
+Never _throwFailure(NativeCallException failed, String what) {
   if (failed.status == FfiStatus.invalidArgument) {
     throw ArgumentError(
       'fushi_compute $what: ${failed.error ?? 'invalid argument'}',
@@ -270,10 +275,18 @@ Float64List ffcParseRmsLog(
       outPtr,
       outLen,
     );
-    if (status == FfiStatus.badInput) {
-      throw const FormatException('ffmpeg RMS log is not valid UTF-8');
+    final NativeCallException? failed = FushiCompute.require().calls.failure(
+      'ffc_signal_parse_rms_log',
+      status,
+    );
+    if (failed != null) {
+      if (failed.status == FfiStatus.badInput) {
+        throw FormatException(
+          failed.explain('ffmpeg RMS log is not valid UTF-8'),
+        );
+      }
+      _throwFailure(failed, 'ffc_signal_parse_rms_log');
     }
-    _check(status, 'ffc_signal_parse_rms_log');
     final int bytes = outLen.value;
     if (bytes == 0) return Float64List(0);
     try {

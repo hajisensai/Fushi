@@ -235,10 +235,18 @@ class FushiComputeGal {
         outPtr,
         outLen,
       );
-      if (status == FfiStatus.invalidArgument) {
-        throw RangeError('calibration search rect lies outside the capture');
+      final NativeCallException? failed = _lib.calls.failure(
+        'ffc_gal_measure_ink',
+        status,
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.invalidArgument) {
+          throw RangeError(
+            failed.explain('calibration search rect lies outside the capture'),
+          );
+        }
+        throw failed;
       }
-      _check('ffc_gal_measure_ink', status);
       final Pointer<Uint8> blob = outPtr.value;
       final int n = outLen.value;
       try {

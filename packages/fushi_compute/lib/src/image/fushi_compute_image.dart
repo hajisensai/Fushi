@@ -578,6 +578,15 @@ class FushiComputeImage {
     }
   }
 
+  /// `ffc_image_ai_crops*` 的失败：坐标换算后非有限（invalidArgument）抛与旧 `floor()` / `ceil()` 逐字
+  /// 一致的 [UnsupportedError]（调用方按这条文案认「整份作废」，所以不拼原生原因）；其余原样抛 [failed]。
+  static Never _throwAiCropsFailure(NativeCallException failed) {
+    if (failed.status == FfiStatus.invalidArgument) {
+      throw UnsupportedError('Infinity or NaN toInt');
+    }
+    throw failed;
+  }
+
   /// 非 0 状态码：参数已在 Dart 侧校验，走到这里是调用方传了自相矛盾的尺寸 / 缓冲区。
   void _check(String symbol, int status) {
     FushiCompute.require().calls.check(symbol, status);
@@ -1467,11 +1476,14 @@ class FushiComputeImage {
         outPtr,
         outLen,
       );
-      if (status == FfiStatus.badInput) return null;
-      if (status == FfiStatus.invalidArgument) {
-        throw UnsupportedError('Infinity or NaN toInt');
+      final NativeCallException? failed = _lib.calls.failure(
+        'ffc_image_ai_crops',
+        status,
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        _throwAiCropsFailure(failed);
       }
-      _check('ffc_image_ai_crops', status);
       final Uint8List blob = _takeBytes(outPtr, outLen);
       final ByteData view = ByteData.sublistView(blob);
       final List<Uint8List?> crops = <Uint8List?>[];
@@ -1548,10 +1560,11 @@ class FushiComputeImage {
         outPtr,
         outLen,
       );
-      if (status == FfiStatus.invalidArgument) {
-        throw UnsupportedError('Infinity or NaN toInt');
-      }
-      _check('ffc_image_ai_crops_rgba', status);
+      final NativeCallException? failed = _lib.calls.failure(
+        'ffc_image_ai_crops_rgba',
+        status,
+      );
+      if (failed != null) _throwAiCropsFailure(failed);
       final Uint8List blob = _takeBytes(outPtr, outLen);
       final ByteData view = ByteData.sublistView(blob);
       final List<Uint8List?> crops = <Uint8List?>[];
