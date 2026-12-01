@@ -595,7 +595,7 @@ import 'package:fushi/src/mining/sentence_audio_source_text.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show einkSafeDuration, isEinkTheme;
+    show isEinkTheme;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -8710,9 +8710,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 与 media_kit 的 `controlsTransitionDuration` 默认对齐：桌面 150ms、移动 300ms。
   /// [_desktopControlsTheme] / [_mobileControlsTheme] / [_buildLockToggleButton] /
   /// [_buildVideoSideActionRail] 都读它，将来调一处全部跟随，不再各写各的 200ms。
-  /// eink 主题下经 [einkSafeDuration] 归零（墨水屏连续重绘=残影），控制条与全部
+  /// 墨水屏 / 系统「减弱动态效果」下经 [fushiMotionDuration] 归零，控制条与全部
   /// 跟随者一次改单点全部生效（UI 巡检 PR-4）。
-  Duration get _videoControlsTransitionDuration => einkSafeDuration(
+  Duration get _videoControlsTransitionDuration => fushiMotionDuration(
     context,
     _isDesktopVideoControls
         ? const Duration(milliseconds: 150)

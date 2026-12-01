@@ -20,6 +20,7 @@ import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -92,11 +93,11 @@ class _UpdatesDashboardBannerState extends State<UpdatesDashboardBanner> {
     // 下间距挂在**有内容的那一支**上，不在调用方：调用方在构建时还不知道计数
     // （异步），在外面写死一个 SizedBox 会让没有更新时首页顶部空出一条。
     return AnimatedSize(
-      duration: einkSafeDuration(context, const Duration(milliseconds: 220)),
+      duration: fushiMotionDuration(context, Durations.short4),
       curve: Curves.easeOutCubic,
       alignment: Alignment.topCenter,
       child: AnimatedSwitcher(
-        duration: einkSafeDuration(context, const Duration(milliseconds: 180)),
+        duration: fushiMotionDuration(context, FushiMotion.short),
         child: visible
             ? Padding(
                 key: const ValueKey<String>('updates-banner'),

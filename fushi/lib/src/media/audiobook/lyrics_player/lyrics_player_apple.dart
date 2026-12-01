@@ -4,6 +4,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
@@ -22,7 +23,6 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart'
     show FushiTextStyleFigures, FushiTypography, FushiTypographyContext;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -365,7 +365,7 @@ class _ArtworkState extends State<_Artwork> {
 
   @override
   Widget build(BuildContext context) {
-    final bool motion = fushiExpressiveMotionEnabled(context);
+    final bool motion = fushiMotionEnabled(context);
     final bool playing = widget.isPlaying;
     final double size = widget.size;
     final ImageProvider? cover = widget.cover;
@@ -1050,7 +1050,7 @@ class _LyricsIconButton extends StatelessWidget {
           height: diameter,
           child: Center(
             child: AnimatedSwitcher(
-              duration: fushiExpressiveMotionEnabled(context)
+              duration: fushiMotionEnabled(context)
                   ? const Duration(milliseconds: 200)
                   : Duration.zero,
               transitionBuilder: (Widget child, Animation<double> anim) =>
@@ -1573,7 +1573,7 @@ class _LyricsScrubberState extends State<_LyricsScrubber> {
         ? (shown.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
         : 0;
     final bool active = _hovered || _focused || _dragFraction != null;
-    final bool motion = fushiExpressiveMotionEnabled(context);
+    final bool motion = fushiMotionEnabled(context);
     final Color focusColor = appleColorsOf(context).accent;
     final TextStyle timeStyle = TextStyle(
       fontSize: 11,

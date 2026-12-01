@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 
 /// 启动品牌标的前景图：与 Android 12+ 系统启动画面
@@ -118,7 +119,10 @@ class StartupSplashMark extends StatelessWidget {
                           if (wasSynchronouslyLoaded) return child;
                           return AnimatedOpacity(
                             opacity: frame == null ? 0 : 1,
-                            duration: const Duration(milliseconds: 150),
+                            duration: fushiMotionDuration(
+                              context,
+                              Durations.short3,
+                            ),
                             child: child,
                           );
                         },

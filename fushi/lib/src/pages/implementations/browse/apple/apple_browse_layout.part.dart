@@ -437,7 +437,7 @@ class _AppleBrowseSectionsState<T extends Object>
     final TabController next = TabController(
       length: widget.values.length,
       initialIndex: _selectedIndex,
-      animationDuration: einkSafeDuration(context, kTabScrollDuration),
+      animationDuration: fushiMotionDuration(context, kTabScrollDuration),
       vsync: this,
     );
     next.addListener(() {

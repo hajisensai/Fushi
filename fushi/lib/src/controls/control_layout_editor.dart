@@ -78,8 +78,7 @@ class ControlEditorStyle {
   factory ControlEditorStyle.of(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool motion =
-        !eink && !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    final bool motion = fushiMotionEnabled(context);
     if (isGlassDesign(context)) {
       final FushiAppleColors a = appleColorsOf(context);
       final bool dark = cs.brightness == Brightness.dark;

@@ -293,7 +293,7 @@ Future<T?> adaptiveModalSheet<T>({
   final RouteSettings? routeSettings = studyClockRouteSettings(
     transparent: studyClockTransparent,
   );
-  final bool noMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+  final bool noMotion = !fushiMotionEnabled(context);
   final AnimationStyle sheetMotion = noMotion
       ? AnimationStyle.noAnimation
       : fushiM3eSheetAnimationStyle;
@@ -498,7 +498,7 @@ class _LiquidSheetBodyState extends State<_LiquidSheetBody> {
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
     final MediaQueryData media = MediaQuery.of(context);
-    final bool noMotion = media.disableAnimations;
+    final bool noMotion = !fushiMotionEnabled(context);
     final bool solid =
         _large || glassMaterialOf(context) == FushiGlassMaterial.off;
     final double margin = _large ? 0 : _margin;

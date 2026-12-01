@@ -321,12 +321,12 @@ class _FushiCardState extends State<FushiCard>
   );
 
   void _retarget() {
-    if (!mounted || !_animated || !fushiExpressiveMotionEnabled(context)) {
+    if (!mounted || !_animated || !fushiMotionEnabled(context)) {
       return;
     }
     _ensureSpring().animateTo(
       _stateLevel,
-      animate: fushiExpressiveMotionEnabled(context),
+      animate: fushiMotionEnabled(context),
     );
   }
 
@@ -483,8 +483,7 @@ class _FushiCardState extends State<FushiCard>
     // 弹簧在首次需要时以「当前状态」为初值建好，之后的悬停 / 按下才有过渡。
     if (_animated) _ensureSpring();
     // 动效关（墨水屏 / 减弱动态效果）或未首次交互时直接取状态值，不建弹簧。
-    final Animation<double> level =
-        _animated && fushiExpressiveMotionEnabled(context)
+    final Animation<double> level = _animated && fushiMotionEnabled(context)
         ? _spring!.animation
         : AlwaysStoppedAnimation<double>(_animated ? _stateLevel : 0);
     return AnimatedBuilder(
@@ -500,7 +499,7 @@ class _FushiCardState extends State<FushiCard>
         // 颜色走状态时长渐变（AnimatedContainer）；圆角 / 投影由弹簧逐帧给值，
         // AnimatedContainer 只在两帧之间补间，弹簧仍是形变节奏的唯一来源。
         return AnimatedContainer(
-          duration: einkSafeDuration(context, fushiMd3StateDuration),
+          duration: fushiMotionDuration(context, fushiMd3StateDuration),
           curve: fushiMd3StateCurve,
           decoration: ShapeDecoration(
             color: color,
@@ -887,7 +886,7 @@ class _FushiListItemState extends State<FushiListItem> {
           : Colors.transparent,
     );
     final Widget material = AnimatedContainer(
-      duration: einkSafeDuration(context, FushiMotion.short),
+      duration: fushiMotionDuration(context, FushiMotion.short),
       curve: FushiMotion.standard,
       margin: EdgeInsets.symmetric(horizontal: inset),
       decoration: BoxDecoration(
@@ -2637,7 +2636,7 @@ class _FushiTagChipState extends State<FushiTagChip> {
       children: contentChildren,
     );
     final Widget chip = AnimatedContainer(
-      duration: einkSafeDuration(context, fushiMd3StateDuration),
+      duration: fushiMotionDuration(context, fushiMd3StateDuration),
       curve: fushiMd3StateCurve,
       padding: EdgeInsets.symmetric(
         horizontal: tokens.spacing.gap,
@@ -3437,7 +3436,7 @@ class _AppleSwatchPressDimState extends State<_AppleSwatchPressDim> {
             opacity: _pressed ? 0.5 : 1,
             duration: _pressed
                 ? Duration.zero
-                : einkSafeDuration(context, const Duration(milliseconds: 150)),
+                : fushiMotionDuration(context, Durations.short3),
             child: widget.child,
           ),
         ),

@@ -2078,7 +2078,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     // transparentBackground），就绪后淡入。
     final Widget faded = AnimatedOpacity(
       opacity: _lyricsPageReady ? 1 : 0,
-      duration: const Duration(milliseconds: 180),
+      duration: fushiMotionDuration(context, FushiMotion.short),
       // renderer 死亡后换代重建（[_lyricsWebViewDeathGuard.rebuildKey]），挂在
       // WebView 之上，不动 `fushi_lyrics_webview` 这个 finder 锚点。
       child: KeyedSubtree(

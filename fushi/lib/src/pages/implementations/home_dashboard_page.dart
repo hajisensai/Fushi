@@ -4263,7 +4263,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 书封面：正常主题 700ms 淡入；eink 下直接出图——淡入是一串灰阶中间帧，
   /// 墨水屏上每帧都是一次局部刷新（残影）。`FadeInImage` 不接受零时长
-  /// （TweenSequence 权重断言 > 0），所以不能靠 einkSafeDuration，只能换 widget。
+  /// （TweenSequence 权重断言 > 0），所以不能靠 fushiMotionDuration，只能换 widget。
   Widget _bookCoverImage(
     FushiDesignTokens tokens,
     ImageProvider image, {

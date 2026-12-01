@@ -60,7 +60,7 @@ import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
 // - [FushiFloatingActionsPill]：把页头登记进 [FushiShellActionsSlot] 的动作画成
 //   悬浮动作组；动作集合变了（如进入多选）按 M3E 上下文切换做形变交叉切换。
 //
-// 墨水屏与系统「减弱动态效果」下不做任何位移 / 形变（[fushiExpressiveMotionEnabled]），
+// 墨水屏与系统「减弱动态效果」下不做任何位移 / 形变（[fushiMotionEnabled]），
 // 显隐直接切换。
 //
 // Apple 设计系统（[isGlassDesign]）：显隐 / 换组改走 `context.fushiMotion` 的 Apple
@@ -783,7 +783,7 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
         spring: fushiChromeRevealFadeSpring(context),
       );
     } else {
-      final bool animate = fushiExpressiveMotionEnabled(context);
+      final bool animate = fushiMotionEnabled(context);
       spring.animateTo(controller.visible ? 1 : 0, animate: animate);
       _fade?.animateTo(controller.visible ? 1 : 0, animate: animate);
     }
@@ -978,7 +978,7 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
                 ? 0
                 : fushiMastheadProgressOf(
                     compact: geometry.compact,
-                    motionEnabled: fushiExpressiveMotionEnabled(context),
+                    motionEnabled: fushiMotionEnabled(context),
                     offset: controller.mastheadScrollOffset.value,
                   );
             final double panelProgress = appleBar
@@ -1404,7 +1404,7 @@ class _FushiSpringRevealState extends State<FushiSpringReveal>
   void didUpdateWidget(covariant FushiSpringReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.visible != widget.visible) {
-      final bool animate = fushiExpressiveMotionEnabled(context);
+      final bool animate = fushiMotionEnabled(context);
       _spring.animateTo(widget.visible ? 1 : 0, animate: animate);
       _fade.animateTo(widget.visible ? 1 : 0, animate: animate);
     }
@@ -1558,7 +1558,7 @@ class FushiFloatingActionsPill extends StatelessWidget {
       listenable: slot,
       builder: (BuildContext context, Widget? _) {
         final Widget? actions = slot.actions;
-        final bool motion = fushiExpressiveMotionEnabled(context);
+        final bool motion = fushiMotionEnabled(context);
         final bool apple = isGlassDesign(context);
         final Widget pill = actions == null
             ? const SizedBox.shrink(key: ValueKey<String>('empty'))
@@ -1994,7 +1994,7 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
                       switchBaseline: switchBaseline,
                       headlineNatural: headlineNatural,
                       scrollOffset: host?.scrollOffset,
-                      motionEnabled: fushiExpressiveMotionEnabled(context),
+                      motionEnabled: fushiMotionEnabled(context),
                       onGeometry: host == null ? null : _onMastheadGeometry,
                       apple: apple,
                       children: <Widget>[
@@ -3105,7 +3105,7 @@ class _FushiMastheadCollapseAwayState extends State<FushiMastheadCollapseAway> {
       _offset?.addListener(_onOffset);
     }
     _compact = fushiMastheadCompact(context);
-    _motion = fushiExpressiveMotionEnabled(context);
+    _motion = fushiMotionEnabled(context);
     _collapsed = _computeCollapsed();
   }
 

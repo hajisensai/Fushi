@@ -225,7 +225,7 @@ class _VideoRemoteEpisodeCover extends StatelessWidget {
                           opacity: frame == null ? 0 : 1,
                           duration: fushiMotionDuration(
                             context,
-                            const Duration(milliseconds: 200),
+                            Durations.short4,
                           ),
                           child: child,
                         );

@@ -200,9 +200,7 @@ const Map<String, int> _legacy = <String, int>{
       1,
   'lib/src/pages/implementations/stat_shared.dart|fushiMotionDuration(context,FushiMotion.medium)':
       1,
-  'lib/src/pages/implementations/updates_dashboard_banner.dart|einkSafeDuration(context,constDuration(milliseconds:220))':
-      1,
-  'lib/src/pages/implementations/video_fushi/subtitle.part.dart|einkSafeDuration(context,constDuration(milliseconds:200))':
+  'lib/src/pages/implementations/updates_dashboard_banner.dart|fushiMotionDuration(context,Durations.short4)':
       1,
   'lib/src/reader/reader_control_layout_editor.dart|fushiMotionDuration(context,FushiMotion.short)':
       1,

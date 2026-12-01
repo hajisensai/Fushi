@@ -156,10 +156,7 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
       widget.libraryHost?.addListener(_onLibraryRows);
     }
     if (oldWidget.tabBar != widget.tabBar) {
-      _t.animateTo(
-        widget.tabBar ? 1 : 0,
-        animate: fushiExpressiveMotionEnabled(context),
-      );
+      _t.animateTo(widget.tabBar ? 1 : 0, animate: fushiMotionEnabled(context));
     }
   }
 

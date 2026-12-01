@@ -78,7 +78,7 @@ export 'package:fushi/src/utils/components/settings_section_anchor.dart'
 // - [SettingsKitStyle.apple]：「玻璃」设计系统（iOS / macOS 26「设置」）。系统色
 //   着色的图标字形（不垫底）、液态玻璃胶囊搜索框、大标题收成行内标题。
 //
-// 墨水屏与系统「减弱动态效果」下所有装饰性动效归零（[fushiExpressiveMotionEnabled]
+// 墨水屏与系统「减弱动态效果」下所有装饰性动效归零（[fushiMotionEnabled]
 // / [fushiMotionDuration]），状态变化仍然发生、只是瞬间到位。
 //
 // API 一览（快捷键页等新页面直接复用）：
@@ -215,10 +215,7 @@ class _SettingsSpringValueState extends State<SettingsSpringValue>
   void didUpdateWidget(SettingsSpringValue oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.value != widget.value) {
-      _spring.animateTo(
-        widget.value,
-        animate: fushiExpressiveMotionEnabled(context),
-      );
+      _spring.animateTo(widget.value, animate: fushiMotionEnabled(context));
     }
   }
 
@@ -833,7 +830,7 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader> {
     final ThemeData theme = Theme.of(context);
     final double p = fushiMastheadProgressOf(
       compact: fushiMastheadCompact(context),
-      motionEnabled: fushiExpressiveMotionEnabled(context),
+      motionEnabled: fushiMotionEnabled(context),
       offset: _mastheadOffset,
     );
     final String? subtitle = widget.subtitle;
@@ -2160,9 +2157,7 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
                           ? 0
                           : fushiMastheadProgressOf(
                               compact: fushiMastheadCompact(context),
-                              motionEnabled: fushiExpressiveMotionEnabled(
-                                context,
-                              ),
+                              motionEnabled: fushiMotionEnabled(context),
                               offset: _controller.positions.first.pixels,
                             ),
                     ),

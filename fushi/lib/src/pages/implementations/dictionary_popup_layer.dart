@@ -1230,10 +1230,7 @@ class _PopupScrolledUnderBar extends StatelessWidget {
     final Color? tone = dictionaryPopupToolGroupColor(context);
     if (!enabled || tone == null) return child;
     final Color under = Theme.of(context).colorScheme.surfaceContainer;
-    final Duration duration = fushiMotionDuration(
-      context,
-      const Duration(milliseconds: 200),
-    );
+    final Duration duration = fushiMotionDuration(context, Durations.short4);
     return ValueListenableBuilder<bool>(
       valueListenable: scrolledUnder,
       child: child,

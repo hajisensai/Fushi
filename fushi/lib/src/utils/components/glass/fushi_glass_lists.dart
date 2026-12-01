@@ -2,6 +2,7 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiCard;
 import 'package:fushi/src/utils/components/settings_shared.dart'
@@ -408,7 +409,7 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
             // 按下即亮、松开淡出（iOS 单元格的高亮节奏）。
             duration: _pressed
                 ? Duration.zero
-                : einkSafeDuration(context, const Duration(milliseconds: 200)),
+                : fushiMotionDuration(context, Durations.short4),
             curve: Curves.easeOut,
             decoration: BoxDecoration(color: background, borderRadius: radius),
             foregroundDecoration: BoxDecoration(

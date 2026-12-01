@@ -1069,7 +1069,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     _backdropRotationTimer?.cancel();
     _backdropRotationTimer = null;
     if (!mounted || _backdropSources.length < 2) return;
-    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
+    if (!fushiMotionEnabled(context)) return;
     _backdropRotationTimer = Timer.periodic(const Duration(seconds: 10), (
       Timer _,
     ) {

@@ -562,10 +562,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
               // 玻璃：iOS 披露箭头 chevron_forward 展开时转到朝下（1/4 圈）。
               turns: expanded ? (glassDesign ? 0.25 : 0.5) : 0.0,
               // eink 下动画归零（连续重绘=残影），箭头直接跳到目标朝向。
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               child: glassDesign
                   ? const FushiAppleChevron()
                   : FushiIcon(
@@ -580,10 +577,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
         // 平滑高度过渡，ClipRect 防过渡帧溢出。eink 下高度过渡同样归零。
         child: ClipRect(
           child: FushiAnimatedSize(
-            duration: einkSafeDuration(
-              context,
-              const Duration(milliseconds: 180),
-            ),
+            duration: fushiMotionDuration(context, FushiMotion.short),
             curve: Curves.easeInOut,
             alignment: Alignment.topCenter,
             child: expanded
@@ -736,10 +730,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
             AnimatedRotation(
               turns: expanded ? 0.5 : 0.0,
               // eink 下动画归零（连续重绘=残影）。
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               child: FushiIcon(
                 Icons.expand_more,
                 size: 22,
@@ -758,10 +749,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
           // 收起时行不入树（不可聚焦、不参与焦点驱动）。
           ClipRect(
             child: FushiAnimatedSize(
-              duration: einkSafeDuration(
-                context,
-                const Duration(milliseconds: 180),
-              ),
+              duration: fushiMotionDuration(context, FushiMotion.short),
               curve: Curves.easeInOut,
               alignment: Alignment.topCenter,
               child: expanded
@@ -3089,7 +3077,7 @@ class _SegmentedStripScrollerState extends State<_SegmentedStripScroller> {
     if (animate) {
       _controller.animateTo(
         clamped,
-        duration: const Duration(milliseconds: 200),
+        duration: fushiMotionDuration(context, Durations.short4),
         curve: Curves.easeOutCubic,
       );
     } else {

@@ -210,8 +210,7 @@ class FushiDownloadCoverOverlay extends StatelessWidget {
     );
     final bool eink = isEinkTheme(context);
     final bool glass = isGlassDesign(context);
-    final bool reduceMotion =
-        eink || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    final bool reduceMotion = !fushiMotionEnabled(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
     // 暗底上的前景：MD3 取 primaryFixedDim（固定色阶 80，明暗主题下都够亮，
     // 让环带上主题色）；Apple 是白色（iOS 封面上的下载环是白环，不上强调色——

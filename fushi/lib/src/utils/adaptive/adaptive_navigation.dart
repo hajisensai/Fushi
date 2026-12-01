@@ -46,10 +46,7 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/components/nsfw_cover_blur.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart'
-    show
-        FushiSpring,
-        fushiExpressiveDefaultSpatial,
-        fushiExpressiveMotionEnabled;
+    show FushiSpring, fushiExpressiveDefaultSpatial;
 import 'package:fushi/src/utils/misc/platform_utils.dart' show WindowSizeClass;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
@@ -1771,7 +1768,7 @@ class _MaterialFloatingBarState extends State<_MaterialFloatingBar>
     if (oldWidget.minimized != widget.minimized) {
       _min.animateTo(
         widget.minimized ? 1 : 0,
-        animate: fushiExpressiveMotionEnabled(context),
+        animate: fushiMotionEnabled(context),
       );
     }
   }
@@ -2348,7 +2345,7 @@ class _SlidingIndicatorScopeState extends State<_SlidingIndicatorScope>
   /// 「按住不动、想好了再拖」的路径，并给一下拎起触感）。
   void _beginDrag(Offset localPosition, {required bool lift}) {
     if (widget.dragTargets == null || _dragging) return;
-    _dragFollows = fushiExpressiveMotionEnabled(context);
+    _dragFollows = fushiMotionEnabled(context);
     if (lift) fushiLiftHaptic(context);
     _lift.animateTo(1, animate: _dragFollows);
     setState(() {
@@ -2474,7 +2471,7 @@ class _SlidingIndicatorScopeState extends State<_SlidingIndicatorScope>
     if (oldWidget.selectedId != widget.selectedId) {
       final Rect? from = _painted ?? _rectOf(oldWidget.selectedId);
       final bool animate =
-          fushiExpressiveMotionEnabled(context) &&
+          fushiMotionEnabled(context) &&
           from != null &&
           oldWidget.selectedId != null;
       _progress.animateTo(0, animate: false);
@@ -3169,10 +3166,7 @@ class _AnimatedRailWidthState extends State<_AnimatedRailWidth>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.width != widget.width) {
       _narrowEnd = math.min(_width.value, widget.width);
-      _width.animateTo(
-        widget.width,
-        animate: fushiExpressiveMotionEnabled(context),
-      );
+      _width.animateTo(widget.width, animate: fushiMotionEnabled(context));
     }
   }
 
@@ -3536,9 +3530,7 @@ class _GlassTabCapsuleState extends State<_GlassTabCapsule> {
         onHorizontalDragCancel: widget.swipeSelect ? _onDragEnd : null,
         child: SpringBuilder(
           value: morph && _down ? 1.04 : 1.0,
-          spring: GlassSpring.snappy(
-            duration: const Duration(milliseconds: 300),
-          ),
+          spring: GlassSpring.snappy(duration: Durations.medium2),
           builder: (BuildContext context, double scale, Widget? _) {
             return Transform.scale(
               scale: scale,
@@ -3574,7 +3566,7 @@ class _GlassTabCapsuleState extends State<_GlassTabCapsule> {
                             value: align,
                             springWhenActive: GlassSpring.interactive(),
                             springWhenReleased: GlassSpring.snappy(
-                              duration: const Duration(milliseconds: 350),
+                              duration: Durations.medium3,
                             ),
                             active: _dragging,
                             builder:
@@ -3594,9 +3586,7 @@ class _GlassTabCapsuleState extends State<_GlassTabCapsule> {
                                         ? 1.0
                                         : 0.0,
                                     spring: GlassSpring.snappy(
-                                      duration: const Duration(
-                                        milliseconds: 300,
-                                      ),
+                                      duration: Durations.medium2,
                                     ),
                                     builder:
                                         (

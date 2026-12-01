@@ -16,6 +16,10 @@ import '../helpers/source_guard.dart';
 ///   漫画 OCR、歌词、字幕等用户可配字体的内容区若必须写死字号，放进白名单并
 ///   说明原因。
 ///
+/// 动画**时长**另有两条零容忍规则（2026-12 动效时长 helper 合一）：动画实参不写裸
+/// `Duration(` 字面量（只从 FushiMotion / Durations / 具名常量取），归零判据只有
+/// `fushiMotionEnabled` 一处（einkSafeDuration、fushiExpressiveMotionEnabled 已删）。
+///
 /// 这是**棘轮**：下面两张表是 2026-10-05 的存量（每个文件的出现次数），只许
 /// 减少不许增加；新文件一律不许出现。迁移掉存量后把对应计数调低或删行。
 void main() {
@@ -113,6 +117,146 @@ void main() {
           '${offenders.join('\n')}',
     );
   });
+
+  test(
+    'duration literal scanner: animation args only, snackbar display time exempt',
+    () {
+      final String code = maskCommentsAndStrings(r'''
+      AnimatedOpacity(duration: const Duration(milliseconds: 120));
+      x.animateTo(1, duration: Duration(milliseconds: 200));
+      fushiMotionDuration(context, const Duration(milliseconds: 180));
+      FushiSnackBar(content: Text(m), duration: const Duration(seconds: 6));
+      Timer(const Duration(seconds: 1), f);
+      const Duration kNamed = Duration(milliseconds: 300);
+      AnimatedSize(duration: fushiMotionDuration(context, FushiMotion.short));
+    ''');
+      expect(_durationLiteralOffsets(code), hasLength(3));
+    },
+  );
+
+  test('lib/ 动画时长不写裸 Duration 字面量（用 FushiMotion / Durations token）', () {
+    final List<String> offenders = <String>[];
+    for (final _LibSource s in _libSources()) {
+      if (s.path == _motionTokenSource) continue;
+      for (final int at in _durationLiteralOffsets(s.code)) {
+        final int line = '\n'.allMatches(s.code.substring(0, at)).length + 1;
+        offenders.add('${s.path}:$line');
+      }
+    }
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '动画时长（duration / reverseDuration / animationDuration / '
+          'transitionDuration 实参，以及 fushiMotionDuration 的第二个参数）只从 '
+          'token 取：FushiMotion.* / Durations.*（M3 官方档位）/ 组件文件里带文档的'
+          '具名常量；要随墨水屏与「减弱动态效果」归零的补间一律包 '
+          'fushiMotionDuration(context, …)。SnackBar 的展示时长不是动画，已豁免。'
+          '命中：\n${offenders.join('\n')}',
+    );
+  });
+
+  test('动效归零判据只有 fushiMotionEnabled 一处', () {
+    final List<String> offenders = <String>[];
+    for (final _LibSource s in _libSources()) {
+      for (final RegExpMatch m in _retiredMotionGates.allMatches(s.code)) {
+        offenders.add('${s.path}: ${m.group(0)} 已删除');
+      }
+      if (s.path == _motionTokenSource ||
+          _contextFreeReducedMotionReaders.containsKey(s.path)) {
+        continue;
+      }
+      if (_reducedMotionRead.hasMatch(s.code)) {
+        offenders.add('${s.path}: 直接读「减弱动态效果」开关');
+      }
+    }
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '「墨水屏 + 系统减弱动态效果」的归零策略只在 fushi_motion_tokens.dart 的 '
+          'fushiMotionEnabled / fushiMotionDuration 一处；另立 helper 或直接读 '
+          'MediaQuery.disableAnimations 会再次分叉成两套语义（einkSafeDuration 不看'
+          '减弱动态效果即此）：\n${offenders.join('\n')}',
+    );
+  });
+}
+
+class _LibSource {
+  _LibSource(this.path, this.code);
+
+  final String path;
+
+  /// 已掩掉注释与字符串的源码。
+  final String code;
+}
+
+List<_LibSource> _libSources() => <_LibSource>[
+  for (final FileSystemEntity e in Directory('lib').listSync(recursive: true))
+    if (e is File && e.path.endsWith('.dart') && !e.path.endsWith('.g.dart'))
+      _LibSource(
+        e.path.replaceAll(r'\', '/'),
+        maskCommentsAndStrings(e.readAsStringSync()),
+      ),
+];
+
+/// 动效 token 的定义源：token 本身必须写字面量。
+const String _motionTokenSource =
+    'lib/src/utils/components/fushi_motion_tokens.dart';
+
+/// 已删除的第二套 / 第三套归零 helper，防回潮。
+final RegExp _retiredMotionGates = RegExp(
+  r'\b(?:einkSafeDuration|fushiExpressiveMotionEnabled)\b',
+);
+
+/// 直接读系统「减弱动态效果」开关。
+final RegExp _reducedMotionRead = RegExp(
+  r'\bmaybeDisableAnimationsOf\b|\.disableAnimations\b',
+);
+
+/// 拿不到 BuildContext、只能读平台开关的生成器（理由写在值里）。
+const Map<String, String> _contextFreeReducedMotionReaders = <String, String>{
+  'lib/src/pages/implementations/popup_settings_injection.dart':
+      '查词弹窗 WebView 注入样式在 widget 树之外生成，读平台无障碍开关；'
+      '墨水屏另由 eink 参数归零',
+};
+
+final RegExp _durationLiteral = RegExp(
+  r'\b(?:duration|reverseDuration|animationDuration|transitionDuration|'
+  r'reverseTransitionDuration)\s*:\s*(?:const\s+)?Duration\(|'
+  r'\bfushiMotionDuration\(\s*[\w.]+\s*,\s*(?:const\s+)?Duration\(',
+);
+
+/// [code]（已掩掉注释与字符串）里动画时长写成裸 `Duration(` 的位置。
+/// 外层调用是 `…SnackBar(` 的展示时长不算动画，跳过。
+List<int> _durationLiteralOffsets(String code) => <int>[
+  for (final RegExpMatch m in _durationLiteral.allMatches(code))
+    if (!_enclosingCallName(code, m.start).endsWith('SnackBar')) m.start,
+];
+
+final RegExp _trailingIdentifier = RegExp(r'([\w.]+)\s*$');
+
+/// [offset] 所在实参列表的调用名（向前找到未闭合的 `(`，取它前面的标识符）。
+String _enclosingCallName(String code, int offset) {
+  int depth = 0;
+  for (int i = offset - 1; i >= 0; i--) {
+    final String c = code[i];
+    if (c == ')' || c == ']' || c == '}') {
+      depth++;
+    } else if (c == '(' || c == '[' || c == '{') {
+      if (depth > 0) {
+        depth--;
+        continue;
+      }
+      if (c != '(') return '';
+      final int from = i > 200 ? i - 200 : 0;
+      return _trailingIdentifier
+              .firstMatch(code.substring(from, i))
+              ?.group(1) ??
+          '';
+    }
+  }
+  return '';
 }
 
 final RegExp _curvePattern = RegExp(r'\bCurves\.\w+');
