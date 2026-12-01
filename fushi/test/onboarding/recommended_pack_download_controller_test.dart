@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/onboarding/recommended_pack.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
-import 'package:fushi/src/utils/misc/segmented_downloader.dart';
+import 'package:fushi_engine/utils/misc/segmented_downloader.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:path/path.dart' as p;
 

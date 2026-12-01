@@ -1184,13 +1184,13 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
     ];
   }
 
-  /// 已选样本文件合计超过每天的样本文件上传额度（[FeedbackLimits.fileBytesPerDay]）。
+  /// 已选样本文件合计超过每天的样本文件上传额度（[FeedbackLimits.fileBytesPerIpDay]）。
   bool get _filesOverDailyQuota =>
       _files.fold<int>(
         0,
         (int sum, ({File file, int bytes}) f) => sum + f.bytes,
       ) >
-      FeedbackLimits.fileBytesPerDay;
+      FeedbackLimits.fileBytesPerIpDay;
 
   /// 样本文件区：说明 + 已选文件（文件名 · 大小 · ×）+ 「添加文件」（名额满了不显示）。
   /// 正文发出之后（上传附件时）锁住。
@@ -1212,7 +1212,7 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage> {
         key: const ValueKey<String>('feedback-files-over-quota'),
         severity: FushiNoticeSeverity.warning,
         message: t.feedback_compose_files_over_quota(
-          max: FushiByteFormat.bytes(FeedbackLimits.fileBytesPerDay),
+          max: FushiByteFormat.bytes(FeedbackLimits.fileBytesPerIpDay),
         ),
       ),
     ],

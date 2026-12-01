@@ -37,7 +37,7 @@ const List<String> _startupFlows = <String>[
   'Future<void> startAnimeDownloadService()',
   'Future<void> _launchVideoDownloadPipeline(',
   'Future<void> _importLegacyVideoDownloads(',
-  'Future<Set<String>> _refreshAnimeDownloadPlanIds(',
+  'Future<TorrentRetention> _refreshTorrentRetention(',
   'Future<void> _restoreEmbeddedTorrentSession(',
   'Future<void> _startVideoDownloadPipelineRuntime(',
   'VideoDownloadPipelineRuntime _buildVideoDownloadPipelineRuntime(',
@@ -52,14 +52,15 @@ const Map<String, String> _resourceCallbacks = <String, String>{
       'VideoDownloadJobRowjob,SessionCallbackcallback,)async{',
   'Future<void> _saveEmbeddedTorrentResume(':
       'Future<void>_saveEmbeddedTorrentResume(SessionCallbackcallback)async{',
-  'Future<Set<String>> _refreshAnimeDownloadPlanIdsInCallback(':
-      'Future<Set<String>>_refreshAnimeDownloadPlanIdsInCallback('
-      'AnimeDownloadPlanStorestore,SessionCallbackcallback,)async{',
+  'Future<TorrentRetention> _refreshTorrentRetentionInCallback(':
+      'Future<TorrentRetention>_refreshTorrentRetentionInCallback('
+      'AnimeDownloadPlanStore?store,SessionCallbackcallback,)async{',
 };
 
 /// 两类调用方共用的只读一层：连接由调用方按自己握的那一代给。
 const List<String> _sharedReads = <String>[
-  'Future<Set<String>> _loadAnimeDownloadKeepIds(',
+  'Future<Map<TorrentRetentionHolder, Set<String>>> '
+      '_loadTorrentRetentionReports(',
 ];
 
 /// 流程开头「取这一代」的那两行：只有流程的入口可以读当前的一代与它的偏好仓库。
@@ -230,21 +231,24 @@ void main() {
     // 两类各自的提交层都读同一个只读层，连接各给各的。
     expect(
       compactCode(
-        methodBody(source, 'Future<Set<String>> _refreshAnimeDownloadPlanIds('),
+        methodBody(
+          source,
+          'Future<TorrentRetention> _refreshTorrentRetention(',
+        ),
       ),
       contains(
-        'awaitsession.whileOpen('
-        '_loadAnimeDownloadKeepIds(store,session.database),);',
+        '_loadTorrentRetentionReports(store,session.database);'
+        'return_recordTorrentRetention(awaitsession.whileOpen(load));',
       ),
     );
     expect(
       compactCode(
         methodBody(
           source,
-          'Future<Set<String>> _refreshAnimeDownloadPlanIdsInCallback(',
+          'Future<TorrentRetention> _refreshTorrentRetentionInCallback(',
         ),
       ),
-      contains('await_loadAnimeDownloadKeepIds(store,callback.database,);'),
+      contains('await_loadTorrentRetentionReports(store,callback.database);'),
     );
   });
 
@@ -257,16 +261,17 @@ void main() {
     expect(
       compactCode(leases),
       contains(
-        "session.postResourceCallback('torrent.leaseKeepIds',"
-        '(SessionCallbackcallback)=>'
-        '_refreshAnimeDownloadPlanIdsInCallback(store,callback),);',
+        '_torrentRetention.report(TorrentRetentionHolder.peerLeases,hashes);',
       ),
-      reason: '租约变更引发的刷新是开着的那一代名下的回调：由它的关闭排空，错误有出口',
+      reason: '租约变更只重报租约这一类持有者（全量），不重读任何一代的库',
     );
     expect(
-      _offendingLines(leases, RegExp(r'\bunawaited\(|\bwhileOpen\b')),
+      _offendingLines(
+        leases,
+        RegExp(r'\bwhileOpen\b|\bcallback\b|\bdatabase\b|\bsession\b'),
+      ),
       isEmpty,
-      reason: '裸 unawaited 的刷新在关库途中会变成没人接的异步错误',
+      reason: '租约表是进程级的：变更处理不读库、不归任何一代',
     );
     expect(
       compactCode(

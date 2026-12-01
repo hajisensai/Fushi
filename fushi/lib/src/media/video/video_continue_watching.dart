@@ -1,6 +1,5 @@
 import 'dart:isolate';
 
-import 'package:drift/isolate.dart' show DriftIsolate;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -25,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart'
     show
         CollectionScrapeMetaRow,
         FushiDatabase,
+        FushiSharedConnection,
         MediaCollectionItemRow,
         MediaCollectionRow,
         MediaKind,
@@ -390,10 +390,10 @@ Future<VideoLibraryMembership> loadVideoLibraryMembership(
 
 /// 闭包只捕获本函数的两个参数（都可发送），不碰调用方的库对象。
 Future<VideoLibraryMembership> _loadVideoLibraryMembershipInBackground(
-  DriftIsolate connection,
+  FushiSharedConnection connection,
   List<VideoBookRow> books,
 ) => Isolate.run<VideoLibraryMembership>(() async {
-  final FushiDatabase db = FushiDatabase.shared(await connection.connect());
+  final FushiDatabase db = await connection.open();
   try {
     return await _loadVideoLibraryMembershipHere(db, books);
   } finally {

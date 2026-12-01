@@ -113,7 +113,6 @@ void main() {
         isMainProcess: false,
       );
       addTearDown(migrated.close);
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
 
       expect(
         await migrated

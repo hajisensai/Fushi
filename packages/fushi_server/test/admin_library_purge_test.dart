@@ -113,7 +113,7 @@ void main() {
 
   Future<String> addVideo(String path) async {
     final String uid = 'video/${p.basename(path)}';
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(p.basenameWithoutExtension(path)),
@@ -130,7 +130,7 @@ void main() {
     await addVideo(p.join(gone, 'b.mkv'));
     final (:AdminApi api, :AdminContext ctx) = await build(
       libraries: <LibraryRootConfig>[
-        LibraryRootConfig(id: 'v', path: gone, kind: 'video'),
+        LibraryRootConfig(id: 'v', path: gone, kind: SourceLibraryKind.video),
       ],
     );
 
@@ -147,7 +147,7 @@ void main() {
     await addVideo(p.join(gone, 'a.mkv'));
     final (:AdminApi api, :AdminContext ctx) = await build(
       libraries: <LibraryRootConfig>[
-        LibraryRootConfig(id: 'v', path: gone, kind: 'video'),
+        LibraryRootConfig(id: 'v', path: gone, kind: SourceLibraryKind.video),
       ],
     );
     final VideoScrapeOperationLease maintenance =
@@ -170,7 +170,11 @@ void main() {
     File(drop).writeAsStringSync('x');
     final (api: _, :AdminContext ctx) = await build(
       libraries: <LibraryRootConfig>[
-        LibraryRootConfig(id: 'v', path: root.path, kind: 'video'),
+        LibraryRootConfig(
+          id: 'v',
+          path: root.path,
+          kind: SourceLibraryKind.video,
+        ),
       ],
       pruneOverride: false,
     );
@@ -209,7 +213,11 @@ void main() {
     );
     final (:AdminApi api, :AdminContext ctx) = await build(
       libraries: <LibraryRootConfig>[
-        LibraryRootConfig(id: 'm', path: root.path, kind: 'manga'),
+        LibraryRootConfig(
+          id: 'm',
+          path: root.path,
+          kind: SourceLibraryKind.manga,
+        ),
       ],
     );
     expect((await ctx.scanLibraries()).mangaAdded, 1);
@@ -229,7 +237,7 @@ void main() {
         LibraryRootConfig(
           id: 'b',
           path: p.join(tmp.path, 'books'),
-          kind: 'book',
+          kind: SourceLibraryKind.book,
         ),
       ],
     );

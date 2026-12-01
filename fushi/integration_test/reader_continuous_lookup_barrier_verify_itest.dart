@@ -266,7 +266,7 @@ String _twoWordPointsJs() => r'''
 ''';
 
 /// 派发一次真实单击（pointer + click），让阅读器 onTap 的 JS 侧
-/// `callHandler('onTap', x, y, false)` 真触发。
+/// `fushiBridge.emit('onTap', x, y, false)` 真触发。
 String _dispatchClickJs(double x, double y) =>
     '''
 (function() {

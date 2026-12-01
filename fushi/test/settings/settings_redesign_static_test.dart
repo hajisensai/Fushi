@@ -842,10 +842,10 @@ void main() {
     // must route through that one shell — NOT its own bespoke scaffold — so the
     // user never sees a style jump between the detail pane and what it opens.
     // (Anki / Profile are projected as destination bodies and so are covered by
-    // the renderer directly; these two are pushed sub-pages.)
+    // the renderer directly; the app-icon page is a schema sub-page now
+    // (buildAppIconSettingsDestination); this one is a pushed sub-page.)
     for (final String path in <String>[
       'lib/src/pages/implementations/shortcut_settings_page.dart',
-      'lib/src/pages/implementations/miscellaneous_settings_page.dart',
     ]) {
       final String source =
           readNormalizedSource(path) +
@@ -860,9 +860,9 @@ void main() {
         reason: '$path must render through the unified settings detail shell',
       );
       // No parallel page-shell vocabulary: the converged pages do not stand up
-      // their own AdaptiveSettingsScaffold or hand-rolled FushiPageScaffold.
+      // their own SettingsKitScaffold or hand-rolled FushiPageScaffold.
       expect(
-        containsIdentifierCall(source, 'AdaptiveSettingsScaffold'),
+        containsIdentifierCall(source, 'SettingsKitScaffold'),
         isFalse,
         reason: '$path must not reintroduce its own settings scaffold',
       );

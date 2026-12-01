@@ -48,6 +48,7 @@ InstalledMusicPlugin _plugin(
 class _FakeManager extends MusicPluginManager {
   _FakeManager(this.plugins)
     : super(
+        ensureWritable: (String _) {},
         rootDir: Directory('${Directory.systemTemp.path}/fushi-lyr-prov-none'),
         httpClientFactory: HttpClient.new,
         log: (_, _, _) {},

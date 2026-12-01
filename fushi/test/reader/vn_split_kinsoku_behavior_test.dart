@@ -2,12 +2,13 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2905：VN 模式同一段落被切成两屏。
 ///
@@ -23,7 +24,7 @@ void main() {
     final ReaderSettings settings = ReaderSettings(db);
     await settings.refreshFromDb();
     await settings.setWritingMode('vertical-rl');
-    await settings.setViewMode('vn');
+    await settings.setViewMode(ReaderViewMode.vn);
     final String css = ReaderContentStyles.css(settings: settings);
     expect(css, contains('hanging-punctuation: allow-end !important;'));
     final RegExp vnRule = RegExp(
@@ -45,7 +46,7 @@ void main() {
     await settings.refreshFromDb();
     await settings.setWritingMode('vertical-rl');
     for (final String mode in <String>['paginated', 'continuous', 'vn']) {
-      await settings.setViewMode(mode);
+      await settings.setViewMode(ReaderViewMode.fromStored(mode));
       final String css = ReaderContentStyles.css(settings: settings);
       // strict 会把「たった」的っ、「コート」的ー当行首禁则字，落在列尾时前一个字被
       // 一起推到下一列、本列留空，看起来像错误换行。
@@ -55,7 +56,7 @@ void main() {
   });
 
   test('VN 切屏切点遵守禁则（node 行为级）', () async {
-    final String shell = ReaderVisualNovelScripts.vnShellScript();
+    final String shell = readerEngineModeJs(ReaderViewMode.vn);
     final Map<String, String> payload = <String, String>{'shell': shell};
     final File runner = File('test/reader/vn_split_kinsoku_behavior_test.js');
     expect(runner.existsSync(), isTrue);

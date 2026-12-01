@@ -167,7 +167,7 @@ void main() {
     final SourceScanSummary? summary = await importLocalFolderOnceAt(
       db: db,
       transcribeAudiobook: null,
-      mediaKind: 'video',
+      kind: SourceLibraryKind.video,
       path: show,
     );
 
@@ -187,7 +187,7 @@ void main() {
     await importLocalFolderOnceAt(
       db: db,
       transcribeAudiobook: null,
-      mediaKind: 'video',
+      kind: SourceLibraryKind.video,
       path: show,
     );
     // 修前状态：无来源视频从没被本地索引过，没有作品、没有特典绑定（FK 级联删 extras）。

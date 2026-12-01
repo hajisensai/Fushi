@@ -1081,7 +1081,7 @@ void main() {
           if (route.method != method) continue;
           final Map<String, String>? params = route.match(path);
           if (params == null) continue;
-          final Object? result = await route.handler(
+          final Object? result = await route.invoke(
             CtlCall(method: method, path: path, params: params, body: body),
           );
           return result is Map

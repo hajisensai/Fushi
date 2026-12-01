@@ -6,6 +6,7 @@
 //   只收网络流（UNC / 盘符 / POSIX / file:// 一条都不入库）；
 // - fetchRemoteIptvPlaylist：基址 / 列表名推导、非 2xx 抛错、超限边读边停；
 // - 台标：同地址只下一次、有上限、可取消，远端列表不打回环 / 私网。
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -526,13 +527,14 @@ void main() {
       );
       addTearDown(db.close);
       final VideoBookRepository repo = VideoBookRepository(db);
-      final SplitPlaylistImportResult local = await repo.importSplitPlaylist(
-        collectionName: 'TV',
-        entries: const <PlaylistEntry>[
-          PlaylistEntry(title: 'ep1', path: '/videos/ep1.mkv'),
-          PlaylistEntry(title: 'ep2', path: '/videos/ep2.mkv'),
-        ],
-      );
+      final SplitPlaylistImportResult local =
+          await VideoLibraryIntake(repo.database).admitSplitPlaylist(
+            collectionName: 'TV',
+            entries: const <PlaylistEntry>[
+              PlaylistEntry(title: 'ep1', path: '/videos/ep1.mkv'),
+              PlaylistEntry(title: 'ep2', path: '/videos/ep2.mkv'),
+            ],
+          );
       final IptvPlaylistSource source = _remote(
         'https://iptv.example/lists/tv.m3u',
         listName: 'TV',

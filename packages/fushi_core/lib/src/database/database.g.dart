@@ -89444,6 +89444,218 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
   late final $AiAgentActionsTable aiAgentActions = $AiAgentActionsTable(this);
   late final $RemoteAudioBindingsTable remoteAudioBindings =
       $RemoteAudioBindingsTable(this);
+  late final Index idxSearchHistoryKey = Index(
+    'idx_search_history_key',
+    'CREATE INDEX idx_search_history_key ON search_history_items (history_key)',
+  );
+  late final Index idxAudiobooksBookKey = Index(
+    'idx_audiobooks_book_key',
+    'CREATE INDEX idx_audiobooks_book_key ON audiobooks (book_key)',
+  );
+  late final Index idxAudioCuesBookChapterSentence = Index(
+    'idx_audio_cues_book_chapter_sentence',
+    'CREATE INDEX idx_audio_cues_book_chapter_sentence ON audio_cues (book_key, chapter_href, sentence_index)',
+  );
+  late final Index idxAudioCuesBookKey = Index(
+    'idx_audio_cues_book_key',
+    'CREATE INDEX idx_audio_cues_book_key ON audio_cues (book_key)',
+  );
+  late final Index idxSrtBooksBookKey = Index(
+    'idx_srt_books_book_key',
+    'CREATE INDEX idx_srt_books_book_key ON srt_books (book_key)',
+  );
+  late final Index idxBookmarksBookUidCreated = Index(
+    'idx_bookmarks_book_uid_created',
+    'CREATE INDEX idx_bookmarks_book_uid_created ON bookmarks (book_uid, created_at DESC)',
+  );
+  late final Index idxEpubBooksTitle = Index(
+    'idx_epub_books_title',
+    'CREATE INDEX idx_epub_books_title ON epub_books (title)',
+  );
+  late final Index idxEpubBooksUid = Index(
+    'idx_epub_books_uid',
+    'CREATE UNIQUE INDEX idx_epub_books_uid ON epub_books (uid) WHERE uid != \'\'',
+  );
+  late final Index idxTagAssignmentsTagId = Index(
+    'idx_tag_assignments_tag_id',
+    'CREATE INDEX idx_tag_assignments_tag_id ON tag_assignments (tag_id)',
+  );
+  late final Index idxProfilesUid = Index(
+    'idx_profiles_uid',
+    'CREATE UNIQUE INDEX idx_profiles_uid ON profiles (uid) WHERE uid IS NOT NULL AND uid != \'\'',
+  );
+  late final Index idxProfileSettingsProfile = Index(
+    'idx_profile_settings_profile',
+    'CREATE INDEX idx_profile_settings_profile ON profile_settings (profile_id)',
+  );
+  late final Index idxMediaTypeProfilesProfile = Index(
+    'idx_media_type_profiles_profile',
+    'CREATE INDEX idx_media_type_profiles_profile ON media_type_profiles (profile_id)',
+  );
+  late final Index idxBookProfilesProfile = Index(
+    'idx_book_profiles_profile',
+    'CREATE INDEX idx_book_profiles_profile ON book_profiles (profile_id)',
+  );
+  late final Index idxLanguageProfilesProfile = Index(
+    'idx_language_profiles_profile',
+    'CREATE INDEX idx_language_profiles_profile ON language_profiles (profile_id)',
+  );
+  late final Index idxVideoWatchStatisticsTitle = Index(
+    'idx_video_watch_statistics_title',
+    'CREATE INDEX idx_video_watch_statistics_title ON video_watch_statistics (title)',
+  );
+  late final Index idxFavoriteWordsSourceType = Index(
+    'idx_favorite_words_source_type',
+    'CREATE INDEX idx_favorite_words_source_type ON favorite_words (source_type)',
+  );
+  late final Index idxLookupMiningCountersBookTitle = Index(
+    'idx_lookup_mining_counters_book_title',
+    'CREATE INDEX idx_lookup_mining_counters_book_title ON lookup_mining_counters (book_key, title)',
+  );
+  late final Index idxActivityEventsTimestamp = Index(
+    'idx_activity_events_timestamp',
+    'CREATE INDEX idx_activity_events_timestamp ON activity_events (timestamp_ms DESC)',
+  );
+  late final Index idxGalgameSessionsProfileDate = Index(
+    'idx_galgame_sessions_profile_date',
+    'CREATE INDEX idx_galgame_sessions_profile_date ON galgame_sessions (profile_id, date_key)',
+  );
+  late final Index idxVideoMetadataEpisodesBook = Index(
+    'idx_video_metadata_episodes_book',
+    'CREATE INDEX idx_video_metadata_episodes_book ON video_metadata_episodes (book_uid)',
+  );
+  late final Index idxVideoMetadataIdentityExternal = Index(
+    'idx_video_metadata_identity_external',
+    'CREATE INDEX idx_video_metadata_identity_external ON video_metadata_provider_identities (provider, external_id)',
+  );
+  late final Index idxVideoScrapeRunsSourceStarted = Index(
+    'idx_video_scrape_runs_source_started',
+    'CREATE INDEX idx_video_scrape_runs_source_started ON video_source_scrape_runs (source_id, started_at DESC)',
+  );
+  late final Index idxVideoSidecarArtifactsSourceRun = Index(
+    'idx_video_sidecar_artifacts_source_run',
+    'CREATE INDEX idx_video_sidecar_artifacts_source_run ON video_sidecar_artifacts (source_id, run_id)',
+  );
+  late final Index idxVideoDownloadJobsBackendTask = Index(
+    'idx_video_download_jobs_backend_task',
+    'CREATE INDEX idx_video_download_jobs_backend_task ON video_download_jobs (backend_kind, backend_task_id)',
+  );
+  late final Index idxVideoDownloadJobsClaim = Index(
+    'idx_video_download_jobs_claim',
+    'CREATE INDEX idx_video_download_jobs_claim ON video_download_jobs (lifecycle, next_attempt_at, priority DESC, created_at)',
+  );
+  late final Index idxVideoDownloadJobsFingerprintTorrent = Index(
+    'idx_video_download_jobs_fingerprint_torrent',
+    'CREATE UNIQUE INDEX idx_video_download_jobs_fingerprint_torrent ON video_download_jobs (fingerprint, torrent_hash) WHERE torrent_hash IS NOT NULL',
+  );
+  late final Index idxVideoDownloadJobFilesJobStatus = Index(
+    'idx_video_download_job_files_job_status',
+    'CREATE INDEX idx_video_download_job_files_job_status ON video_download_job_files (job_id, status)',
+  );
+  late final Index idxVideoDownloadJobSubtitlesJobStatus = Index(
+    'idx_video_download_job_subtitles_job_status',
+    'CREATE INDEX idx_video_download_job_subtitles_job_status ON video_download_job_subtitles (job_id, status)',
+  );
+  late final Index idxVideoDownloadSubscriptionsClaim = Index(
+    'idx_video_download_subscriptions_claim',
+    'CREATE INDEX idx_video_download_subscriptions_claim ON video_download_subscriptions (enabled, next_check_at, claim_expires_at)',
+  );
+  late final Index idxVideoDownloadSubscriptionItemsJob = Index(
+    'idx_video_download_subscription_items_job',
+    'CREATE INDEX idx_video_download_subscription_items_job ON video_download_subscription_items (job_id)',
+  );
+  late final Index idxVideoDownloadSubscriptionItemsState = Index(
+    'idx_video_download_subscription_items_state',
+    'CREATE INDEX idx_video_download_subscription_items_state ON video_download_subscription_items (subscription_id, status, season, episode)',
+  );
+  late final Index idxStudySegmentsProfileDate = Index(
+    'idx_study_segments_profile_date',
+    'CREATE INDEX idx_study_segments_profile_date ON study_segments (profile_id, date_key)',
+  );
+  late final Index idxStudySegmentsProfileLookups = Index(
+    'idx_study_segments_profile_lookups',
+    'CREATE INDEX idx_study_segments_profile_lookups ON study_segments (profile_id, media_key) WHERE lookups > 0',
+  );
+  late final Index idxStudySegmentsProfileMedia = Index(
+    'idx_study_segments_profile_media',
+    'CREATE INDEX idx_study_segments_profile_media ON study_segments (profile_id, media_kind, media_key, title)',
+  );
+  late final Index idxUpdateFeedKindSeen = Index(
+    'idx_update_feed_kind_seen',
+    'CREATE INDEX idx_update_feed_kind_seen ON update_feed_entries (kind, seen_at)',
+  );
+  late final Index idxUpdateFeedDiscovered = Index(
+    'idx_update_feed_discovered',
+    'CREATE INDEX idx_update_feed_discovered ON update_feed_entries (discovered_at)',
+  );
+  late final Index idxMangaDownloadJobsIdentity = Index(
+    'idx_manga_download_jobs_identity',
+    'CREATE UNIQUE INDEX idx_manga_download_jobs_identity ON manga_download_jobs (kind, book_key, chapter_key)',
+  );
+  late final Index idxMangaDownloadJobsStatusCreated = Index(
+    'idx_manga_download_jobs_status_created',
+    'CREATE INDEX idx_manga_download_jobs_status_created ON manga_download_jobs (status, created_at)',
+  );
+  late final Index idxAnidbFileIdentitiesAnime = Index(
+    'idx_anidb_file_identities_anime',
+    'CREATE INDEX idx_anidb_file_identities_anime ON anidb_file_identities (anidb_anime_id)',
+  );
+  late final Index idxAnidbFileIdentitiesPath = Index(
+    'idx_anidb_file_identities_path',
+    'CREATE INDEX idx_anidb_file_identities_path ON anidb_file_identities (file_path, file_size)',
+  );
+  late final Index idxMusicTracksAlbum = Index(
+    'idx_music_tracks_album',
+    'CREATE INDEX idx_music_tracks_album ON music_tracks (album_uid, disc_no, track_no)',
+  );
+  late final Index idxMusicTracksPath = Index(
+    'idx_music_tracks_path',
+    'CREATE INDEX idx_music_tracks_path ON music_tracks (path)',
+  );
+  late final Index idxMusicTracksPathKey = Index(
+    'idx_music_tracks_path_key',
+    'CREATE INDEX idx_music_tracks_path_key ON music_tracks (path_key)',
+  );
+  late final Index idxMusicTracksSource = Index(
+    'idx_music_tracks_source',
+    'CREATE INDEX idx_music_tracks_source ON music_tracks (source_id)',
+  );
+  late final Index idxMusicTrackCreditsArtist = Index(
+    'idx_music_track_credits_artist',
+    'CREATE INDEX idx_music_track_credits_artist ON music_track_credits (artist_uid, role)',
+  );
+  late final Index idxMusicPlaylistEntriesPlaylist = Index(
+    'idx_music_playlist_entries_playlist',
+    'CREATE INDEX idx_music_playlist_entries_playlist ON music_playlist_entries (playlist_uid, position)',
+  );
+  late final Index idxMusicPlayEventsStarted = Index(
+    'idx_music_play_events_started',
+    'CREATE INDEX idx_music_play_events_started ON music_play_events (started_at)',
+  );
+  late final Index idxMusicPlayEventsTrack = Index(
+    'idx_music_play_events_track',
+    'CREATE INDEX idx_music_play_events_track ON music_play_events (track_uid, started_at)',
+  );
+  late final Index idxAiAgentSessionsOriginUpdated = Index(
+    'idx_ai_agent_sessions_origin_updated',
+    'CREATE INDEX idx_ai_agent_sessions_origin_updated ON ai_agent_sessions (origin_peer_id, updated_at)',
+  );
+  late final Index idxAiAgentSessionsProfileUpdated = Index(
+    'idx_ai_agent_sessions_profile_updated',
+    'CREATE INDEX idx_ai_agent_sessions_profile_updated ON ai_agent_sessions (profile_uid, updated_at)',
+  );
+  late final Index idxAiAgentSessionsUpdated = Index(
+    'idx_ai_agent_sessions_updated',
+    'CREATE INDEX idx_ai_agent_sessions_updated ON ai_agent_sessions (updated_at)',
+  );
+  late final Index idxAiAgentActionsCreated = Index(
+    'idx_ai_agent_actions_created',
+    'CREATE INDEX idx_ai_agent_actions_created ON ai_agent_actions (created_at)',
+  );
+  late final Index idxAiAgentActionsSession = Index(
+    'idx_ai_agent_actions_session',
+    'CREATE INDEX idx_ai_agent_actions_session ON ai_agent_actions (session_id, created_at)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -89593,6 +89805,59 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     aiAgentSessions,
     aiAgentActions,
     remoteAudioBindings,
+    idxSearchHistoryKey,
+    idxAudiobooksBookKey,
+    idxAudioCuesBookChapterSentence,
+    idxAudioCuesBookKey,
+    idxSrtBooksBookKey,
+    idxBookmarksBookUidCreated,
+    idxEpubBooksTitle,
+    idxEpubBooksUid,
+    idxTagAssignmentsTagId,
+    idxProfilesUid,
+    idxProfileSettingsProfile,
+    idxMediaTypeProfilesProfile,
+    idxBookProfilesProfile,
+    idxLanguageProfilesProfile,
+    idxVideoWatchStatisticsTitle,
+    idxFavoriteWordsSourceType,
+    idxLookupMiningCountersBookTitle,
+    idxActivityEventsTimestamp,
+    idxGalgameSessionsProfileDate,
+    idxVideoMetadataEpisodesBook,
+    idxVideoMetadataIdentityExternal,
+    idxVideoScrapeRunsSourceStarted,
+    idxVideoSidecarArtifactsSourceRun,
+    idxVideoDownloadJobsBackendTask,
+    idxVideoDownloadJobsClaim,
+    idxVideoDownloadJobsFingerprintTorrent,
+    idxVideoDownloadJobFilesJobStatus,
+    idxVideoDownloadJobSubtitlesJobStatus,
+    idxVideoDownloadSubscriptionsClaim,
+    idxVideoDownloadSubscriptionItemsJob,
+    idxVideoDownloadSubscriptionItemsState,
+    idxStudySegmentsProfileDate,
+    idxStudySegmentsProfileLookups,
+    idxStudySegmentsProfileMedia,
+    idxUpdateFeedKindSeen,
+    idxUpdateFeedDiscovered,
+    idxMangaDownloadJobsIdentity,
+    idxMangaDownloadJobsStatusCreated,
+    idxAnidbFileIdentitiesAnime,
+    idxAnidbFileIdentitiesPath,
+    idxMusicTracksAlbum,
+    idxMusicTracksPath,
+    idxMusicTracksPathKey,
+    idxMusicTracksSource,
+    idxMusicTrackCreditsArtist,
+    idxMusicPlaylistEntriesPlaylist,
+    idxMusicPlayEventsStarted,
+    idxMusicPlayEventsTrack,
+    idxAiAgentSessionsOriginUpdated,
+    idxAiAgentSessionsProfileUpdated,
+    idxAiAgentSessionsUpdated,
+    idxAiAgentActionsCreated,
+    idxAiAgentActionsSession,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([

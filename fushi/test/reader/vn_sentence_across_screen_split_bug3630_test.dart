@@ -3,12 +3,10 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_ownership_script.dart';
-import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-3630：视觉小说模式把一句话切到两屏时（量尺装不下、按字切，ruby 是原子单元），
 /// 查词 / 制卡的句子必须仍是源章节里的整句，而不是当前屏那半句。真 Chrome 跑完整 VN
@@ -23,10 +21,10 @@ void main() {
         return;
       }
       final Map<String, String> payload = <String, String>{
-        'shell': ReaderVisualNovelScripts.vnShellScript(),
+        'shell': readerEngineModeJs(ReaderViewMode.vn),
         'selection': ReaderSelectionScripts.source(),
         'units':
-            '$kStudyUnitJs\n$kSentenceAudioOwnershipJs\n$kSentenceAudioRelocationJs',
+            '${readerEngineFile('study_unit')}\n${readerEngineFile('sentence_audio_ownership')}\n${readerEngineFile('sentence_audio_relocation')}',
       };
       final NodeHarnessResult result = await runNodeHarness(
         nodeExe,

@@ -160,19 +160,20 @@ class MusicAnalysisModelState {
   final String? error;
 }
 
-/// 引擎接口（native 绑定 [FushiComputeMusicAnalysis] 的那几个调用；测试注入假引擎）。
+/// 引擎接口（native 绑定 [FushiComputeMusicAnalysis] 的那几个调用；测试注入假引擎）。返回
+/// [NativeCallException] 的调用：null = 成功，否则是带原生原因的失败。
 abstract interface class MusicAudioAnalysisEngine {
   Stream<FfcManaEvent> get events;
   int get pipelineVersion;
-  int start();
-  int configure({
+  NativeCallException? start();
+  NativeCallException? configure({
     required String? ortPath,
     required String? beatThisModel,
     required String? htdemucsModel,
     required int threads,
     int backend,
   });
-  int submit({
+  NativeCallException? submit({
     required int token,
     required String pcmPath,
     required String outPath,
@@ -192,9 +193,9 @@ class _NativeEngine implements MusicAudioAnalysisEngine {
   @override
   int get pipelineVersion => _b.pipelineVersion;
   @override
-  int start() => _b.start();
+  NativeCallException? start() => _b.start();
   @override
-  int configure({
+  NativeCallException? configure({
     required String? ortPath,
     required String? beatThisModel,
     required String? htdemucsModel,
@@ -208,7 +209,7 @@ class _NativeEngine implements MusicAudioAnalysisEngine {
     backend: backend,
   );
   @override
-  int submit({
+  NativeCallException? submit({
     required int token,
     required String pcmPath,
     required String outPath,
@@ -669,11 +670,11 @@ class MusicAudioAnalysisService {
 
   Future<bool> _ensureStarted() => _started ??= () async {
     // fushi_compute 是硬依赖：库加载不了 / 缺 music_analysis 符号是部署缺陷，
-    // `FushiComputeUnavailableError` 原样抛，不并进「引擎没起来 → false」。
+    // `NativeLibraryUnavailableError` 原样抛，不并进「引擎没起来 → false」。
     final MusicAudioAnalysisEngine engine = _engineFactory();
-    final int status = engine.start();
-    if (status != FfcStatus.ok) {
-      _log('start', 'ffc_mana_start status $status');
+    final NativeCallException? failed = engine.start();
+    if (failed != null) {
+      _log('start', failed);
       return false;
     }
     _engine = engine;
@@ -713,7 +714,7 @@ class MusicAudioAnalysisService {
     }
     final String? ort = await _ortPath();
     final int backend = await _backend();
-    final int status = engine.configure(
+    final NativeCallException? failed = engine.configure(
       ortPath: ort,
       beatThisModel: beat
           ? p.join(dir.path, kMusicBeatThisModel.fileName)
@@ -724,11 +725,8 @@ class MusicAudioAnalysisService {
       threads: _threads,
       backend: backend,
     );
-    if (status != FfcStatus.ok) {
-      _log(
-        'configure',
-        'ffc_mana_configure status $status (ort $ort): ${engine.takeLastError()}',
-      );
+    if (failed != null) {
+      _log('configure', '$failed (ort $ort): ${engine.takeLastError()}');
       _wantedFlags = 0;
       return;
     }
@@ -768,7 +766,7 @@ class MusicAudioAnalysisService {
         return;
       }
       req.token = token;
-      final int status = _engine!.submit(
+      final NativeCallException? failed = _engine!.submit(
         token: token,
         pcmPath: pcm,
         outPath: req.outPath!,
@@ -776,9 +774,9 @@ class MusicAudioAnalysisService {
             FfcManaSubmitFlags.deleteInput |
             (req.urgent ? FfcManaSubmitFlags.urgent : 0),
       );
-      if (status != FfcStatus.ok) {
+      if (failed != null) {
         _deleteQuietly(pcm);
-        _fail(req, 'ffc_mana_submit status $status');
+        _fail(req, failed.toString());
       }
       // 之后由事件推进（_onEvent）。
     } on MusicAnalysisDecodeException catch (e) {

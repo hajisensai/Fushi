@@ -235,7 +235,7 @@ void main() {
         // （lyrics_mode_html.dart 里就是这么调的）。顶栏与底栏是同一台状态机，
         // 所以两者一起断言——只出一个才说明顶栏那半边被漏掉了。
         await ReaderFushiPage.debugEvaluateJavascript?.call(
-          "window.flutter_inappwebview.callHandler('onLyricsTapEmpty');true",
+          "window.fushiBridge.emit('onLyricsTapEmpty');true",
         );
         final Finder header = find.byKey(
           const ValueKey<String>('fushi_desktop_header'),

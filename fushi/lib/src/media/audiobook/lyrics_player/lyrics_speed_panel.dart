@@ -103,8 +103,6 @@ Future<void> showLyricsAnchoredPanel({
       barrierLabel: MaterialLocalizations.of(
         anchorContext,
       ).modalBarrierDismissLabel,
-      enterDuration: fushiMotionDuration(anchorContext, FushiMotion.medium),
-      exitDuration: fushiMotionDuration(anchorContext, FushiMotion.short),
     ),
   );
 }
@@ -115,15 +113,11 @@ class _LyricsSpeedPanelRoute extends PopupRoute<void> {
     required this.themes,
     required this.builder,
     required this.barrierLabel,
-    required this.enterDuration,
-    required this.exitDuration,
   });
 
   final Rect anchor;
   final CapturedThemes themes;
   final WidgetBuilder builder;
-  final Duration enterDuration;
-  final Duration exitDuration;
 
   @override
   final String barrierLabel;
@@ -135,10 +129,12 @@ class _LyricsSpeedPanelRoute extends PopupRoute<void> {
   bool get barrierDismissible => true;
 
   @override
-  Duration get transitionDuration => enterDuration;
+  Duration get transitionDuration =>
+      fushiRouteMotionDuration(this, FushiMotion.medium);
 
   @override
-  Duration get reverseTransitionDuration => exitDuration;
+  Duration get reverseTransitionDuration =>
+      fushiRouteMotionDuration(this, FushiMotion.short);
 
   @override
   Widget buildPage(

@@ -62,10 +62,18 @@ class _TtsTestModel extends AppModel {
   Directory get databaseDirectory => _dir;
 
   @override
-  bool get isMigrationReadonly => false;
-
-  @override
   bool moduleEnabled(ModuleId module) => !disabled.contains(module);
+
+  /// 路由的模块门（`OpGates`）读的是可见性，不是 [moduleEnabled]；AppModel 的实现
+  /// 还要读偏好里的模块顺序，替身没装载偏好，这里只按开关与平台推出可见性。
+  @override
+  ModuleVisibility get moduleVisibility => ModuleVisibility.resolve(
+    prefOf: moduleEnabled,
+    isWindows: platformServices.isWindows,
+    isDesktop: platformServices.isDesktop,
+    isIOS: platformServices.isIOS,
+    isAndroid: platformServices.isAndroid,
+  );
 }
 
 class _Ref implements WidgetRef {
@@ -417,7 +425,7 @@ void main() {
     Map<String, Object?> body = const <String, Object?>{},
   }) => routes
       .singleWhere((CtlRoute r) => r.method == method && r.pattern == pattern)
-      .handler(
+      .invoke(
         CtlCall(method: method, path: pattern, params: params, body: body),
       );
 
@@ -440,7 +448,7 @@ void main() {
     final OpUndo undo = op.undo!;
     final Map<String, Object?> before =
         await undo.capture?.call(c) ?? const <String, Object?>{};
-    final Object? result = await op.route.handler(c);
+    final Object? result = await op.route.invoke(c);
     final OpUndoRecord record = undo.record(c, before, result);
     final Map<String, Object?> payload =
         jsonDecode(jsonEncode(record.payload)) as Map<String, Object?>;

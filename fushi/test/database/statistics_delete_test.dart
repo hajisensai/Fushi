@@ -731,7 +731,7 @@ void main() {
   });
 
   group('v113：从库移除游戏默认保留游玩会话（所有者 2026-09-27「保留会话」）', () {
-    // 与生产开库（`_openWithRecovery`）一样打开外键：不开的话 v112 的 cascade
+    // 与生产开库（`_openSqliteWithRecovery`）一样打开外键：不开的话 v112 的 cascade
     // 本来就不生效，「会话保留」断言测的是一个 app 里不存在的行为。
     Future<FushiDatabase> openFkDb() async {
       final FushiDatabase db = FushiDatabase.forTesting(

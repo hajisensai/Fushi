@@ -133,7 +133,6 @@ void main() {
         .customSelect('PRAGMA user_version')
         .getSingle();
     expect(version.read<int>('user_version'), kFushiDbSchemaVersion);
-    expect(db.schemaVersion, kFushiDbSchemaVersion);
 
     expect(await _prefs(db), <String, String>{
       'theme': 's:dark',

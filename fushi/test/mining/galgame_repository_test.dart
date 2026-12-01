@@ -160,7 +160,7 @@ void main() {
     late GalgameRepository repo;
 
     setUp(() {
-      // 生产开库在 `_openWithRecovery` 里 `PRAGMA foreign_keys = ON`；内存测试库
+      // 生产开库在 `_openSqliteWithRecovery` 里 `PRAGMA foreign_keys = ON`；内存测试库
       // 必须自己打开，否则 cascade 断言测的是一个 app 里不存在的行为。
       db = FushiDatabase.forTesting(
         NativeDatabase.memory(

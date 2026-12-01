@@ -158,7 +158,7 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
 
   /// GET 对端 host 当前删除墓碑清单（显式确认式删除传播，host→client 消费方向）。
   /// 老 host 无 `/api/tombstones` 端点返回 404 时优雅降级返回 null（调用方跳过删除墓碑
-  /// 消费，绝不因老 server 缺端点崩溃，与 [getRemoteCollectionManifest] 同纪律）。
+  /// 消费，绝不因老 server 缺端点崩溃，与 [getLiveManifests] 同纪律）。
   /// 返回体是 JSON 数组，逐条 [parseDeletionTombstoneJson] 解码；非法条目安全跳过。
   Future<List<({String mediaType, String itemKey, int deletedAt})>?>
   getRemoteDeletionTombstones() async {
