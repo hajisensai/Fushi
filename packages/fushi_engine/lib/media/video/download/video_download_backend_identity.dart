@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 
 /// 一个下载后端**实例**的身份。
@@ -83,7 +84,7 @@ VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
     }
     final String installationId = embeddedInstallationId.trim();
     if (installationId.isEmpty) {
-      throw ArgumentError('embedded installation id must not be empty');
+      throw ContractError('embedded installation id must not be empty');
     }
     return VideoDownloadBackendIdentity(
       kind: QbConnectionConfig.backendEmbedded,

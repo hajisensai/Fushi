@@ -600,7 +600,7 @@ final class PrefsCore {
   /// 的缓存只由装载与提交报告推进，在它上面调直接抛。
   void mergeIntoFixed(Map<String, String> rows) {
     if (!isReadOnly) {
-      throw StateError(
+      throw InvariantError(
         'PrefsCore.mergeIntoFixed on a live cache: a live cache only advances '
         'through load() and commit reports',
       );

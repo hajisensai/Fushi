@@ -165,7 +165,7 @@ abstract final class MangaWebViewEnvironment {
   /// Chromium 参数，外加 fork 的窗口宿主哨兵（fork 剥掉后交给 WebView2，故与浏览器共用同一个
   /// 浏览器进程与 cookie 罐）。按共享环境缓存：浏览器环境因代理变化重建时它跟着重建。
   ///
-  /// 共享环境建不出来时抛 [StateError]（调用方落失败态）：不退回独立目录——那正是要修掉的
+  /// 共享环境建不出来时抛 [MangaWebViewEnvironmentUnavailable]（调用方落失败态）：不退回独立目录——那正是要修掉的
   /// 「登录态不共享」。非 Windows 调用是调用方的错（窗口宿主只有 Windows fork 有，入口按
   /// 平台门控），抛 [InvariantError]。
   static Future<WebViewEnvironment> obtainWindowedHosting() async {
@@ -181,7 +181,7 @@ abstract final class MangaWebViewEnvironment {
     do {
       shared = await _obtainShared();
       if (shared == null) {
-        throw StateError('shared WebView2 environment unavailable');
+        throw const MangaWebViewEnvironmentUnavailable();
       }
     } while (!identical(shared, _current));
     final Future<WebViewEnvironment>? pending = _windowedPending;
@@ -298,4 +298,13 @@ class _SharedEnvironment {
   final WebViewEnvironment environment;
   final String folder;
   final String arguments;
+}
+
+/// 共享 WebView2 环境建不出来（运行时缺失 / 用户数据目录被占）：运行期失败，调用方落失败态。
+final class MangaWebViewEnvironmentUnavailable implements Exception {
+  const MangaWebViewEnvironmentUnavailable();
+
+  @override
+  String toString() =>
+      'MangaWebViewEnvironmentUnavailable: shared WebView2 environment unavailable';
 }

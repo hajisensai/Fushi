@@ -699,7 +699,7 @@ Uint8List ffcUuidV5(
   FushiCompute? library,
 }) {
   if (namespace.length != 16) {
-    throw ArgumentError.value(
+    throw ContractError.value(
       namespace.length,
       'namespace',
       'must be 16 bytes',

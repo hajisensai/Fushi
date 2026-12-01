@@ -13,6 +13,7 @@ import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:just_audio/just_audio.dart';
 
 /// 有声书播放控制器。
@@ -1910,10 +1911,18 @@ class AudiobookPlayerController extends ChangeNotifier {
   }) async {
     await _loadReady.future;
     if (fileIndex < 0 || fileIndex >= _audioFiles.length) {
-      throw RangeError.range(fileIndex, 0, _audioFiles.length - 1, 'fileIndex');
+      throw ContractError.value(
+        fileIndex,
+        'fileIndex',
+        'must be in 0..${_audioFiles.length - 1}',
+      );
     }
     if (positionMs < 0) {
-      throw RangeError.value(positionMs, 'positionMs', 'Must be non-negative');
+      throw ContractError.value(
+        positionMs,
+        'positionMs',
+        'must be non-negative',
+      );
     }
     final List<IndexedAudioSource>? sequence = _player.sequence;
     final Duration? targetDuration =

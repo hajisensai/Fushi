@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 
 /// 环境变量：显式指定 fushidicts 原生库的绝对路径（测试 / CI / 手工部署）。登记表
 /// `native/crates.json` 里 fushidicts 的 `env_prefix`（`FUSHI_DICTS`）加 `_LIB`：CI 的
@@ -50,7 +51,8 @@ String fushiDictsLibraryFileName() {
   if (Platform.isWindows) return 'fushidicts_ffi.dll';
   if (Platform.isMacOS) return 'libfushidicts_ffi.dylib';
   if (Platform.isAndroid || Platform.isLinux) return 'libfushidicts_ffi.so';
-  throw UnsupportedError(
+  // iOS 静态链接不走文件名；其余目标平台之外没有宿主：走到这里是平台门控写错了。
+  throw InvariantError(
     'fushidicts: unsupported platform ${Platform.operatingSystem}',
   );
 }

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:fushi_compute/src/fushi_compute_library.dart';
 import 'package:fushi_compute/src/native_scratch.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 /// `ffc_crypto_*` 的本域状态码（native/fushi_compute/src/crypto.rs）。
@@ -322,13 +323,14 @@ final class FushiComputeCrypto implements Finalizable {
   }
 
   /// P-256 公钥：32 字节大端私钥标量 → 65 字节未压缩点 `04‖x‖y`。
-  /// 长度不对或标量不在 [1, n-1] 抛 [ArgumentError]。
+  /// 长度不对或标量不在 [1, n-1] 是调用方违约（私钥字节由 LeaderboardIdentity 先验过），
+  /// 抛 [ContractError]。
   Uint8List p256PublicKey(Uint8List privateKey) {
     _loadScalar(privateKey);
     final int code = _p256PublicKey(_scalarBuf, _pointBuf);
     _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
     if (code == FfcStatus.invalidArgument) {
-      throw ArgumentError.value(
+      throw ContractError.value(
         privateKey,
         'privateKey',
         'scalar out of range',
@@ -386,7 +388,7 @@ final class FushiComputeCrypto implements Finalizable {
 
   void _loadScalar(Uint8List privateKey) {
     if (privateKey.length != 32) {
-      throw ArgumentError.value(
+      throw ContractError.value(
         privateKey.length,
         'privateKey',
         'must be 32 bytes',

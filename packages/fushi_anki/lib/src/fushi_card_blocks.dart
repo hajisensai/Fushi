@@ -556,7 +556,9 @@ class _SideDefaults {
     }
     for (int i = 0; i < spans.length; i++) {
       if (spans[i].kind != blocks[i].name) {
-        throw StateError('Fushi Card block "${blocks[i].name}" out of place');
+        throw InvariantError(
+          'Fushi Card block "${blocks[i].name}" out of place',
+        );
       }
       snippets[blocks[i]] = template.substring(spans[i].start, spans[i].end);
       slots.add((start: spans[i].start, end: spans[i].end));

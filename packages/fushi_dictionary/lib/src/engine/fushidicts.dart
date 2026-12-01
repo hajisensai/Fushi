@@ -191,9 +191,7 @@ class FushiDicts {
     // `_handle!` 拦不住它；放行下去每个导出都无条件解引用 handle → SIGSEGV，而
     // ffi_guard 接不住信号。在入口判掉，把不可诊断的段错误换成可诊断的异常。
     if (handle == nullptr) {
-      throw StateError(
-        'fushidicts_create returned nullptr (native engine unavailable)',
-      );
+      throw FushidictsEngineUnavailableError();
     }
     _handle = handle;
   }
@@ -1849,4 +1847,15 @@ final class FushidictsSymbolMissingError extends NativeLibraryUnavailableError {
   @override
   String toString() =>
       'FushidictsSymbolMissingError: $symbol is not available in this build';
+}
+
+/// `fushidicts_create` 返回空句柄：原生引擎起不来（库在、但引擎初始化失败）。原生库是硬依赖，
+/// 与加载失败同属部署 / 原生侧缺陷，不当业务失败吞掉重试。
+final class FushidictsEngineUnavailableError
+    extends NativeLibraryUnavailableError {
+  FushidictsEngineUnavailableError();
+
+  @override
+  String toString() =>
+      'FushidictsEngineUnavailableError: fushidicts_create returned nullptr';
 }

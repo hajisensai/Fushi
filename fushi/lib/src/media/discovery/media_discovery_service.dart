@@ -120,7 +120,7 @@ class MediaDiscoveryService {
     if (sourceId != null) {
       final MediaDiscoverySource? source = sourceById(sourceId);
       if (source == null) {
-        throw ArgumentError.value(sourceId, 'sourceId', 'unknown source');
+        throw ContractError.value(sourceId, 'sourceId', 'unknown source');
       }
       candidates = <MediaDiscoverySource>[source];
     } else {

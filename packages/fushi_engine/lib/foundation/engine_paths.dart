@@ -13,7 +13,7 @@ library;
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
-    show scratchRootDirectory, InvariantError;
+    show scratchRootDirectory, InvariantError, ContractError;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
 export 'package:fushi_engine/foundation/engine_host_bindings.dart'
@@ -26,7 +26,7 @@ export 'package:fushi_engine/foundation/engine_host_bindings.dart'
 /// 名字运行时才定的一次性工作目录不登记，用 `createScratchTemp(prefix)`。
 String appScratchPath(StorageArea purpose) {
   if (purpose.root != StorageRootId.scratch) {
-    throw ArgumentError(
+    throw ContractError(
       'storage area ${purpose.id} lives under ${purpose.root.name}, not the '
       'scratch root: resolve it through EnginePaths / AppPaths.areaDirectory',
     );

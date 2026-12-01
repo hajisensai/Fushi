@@ -1367,7 +1367,7 @@ class VideoDownloadPipelineService {
     }
     final String title = request.title.trim();
     if (title.isEmpty) {
-      throw ArgumentError.value(request.title, 'title');
+      throw ContractError.value(request.title, 'title', 'must not be blank');
     }
     if (request.maxAttempts <= 0) {
       throw ArgumentError.value(request.maxAttempts, 'maxAttempts');
