@@ -15,6 +15,7 @@
 /// （失败 / 重复 / 音频缺失）经 [SrsBackgroundMineReporter] 交给装配处提示。
 library;
 
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -32,7 +33,6 @@ import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/forwarded_mine_codec.dart';
 import 'package:fushi/src/mining/serial_job_queue.dart';
 import 'package:fushi/src/srs/srs_generation_kind.dart';
-import 'package:fushi/src/srs/srs_providers.dart' show SrsUnavailableException;
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
 

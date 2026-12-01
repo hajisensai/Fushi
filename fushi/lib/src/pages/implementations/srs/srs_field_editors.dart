@@ -12,6 +12,7 @@
 /// [srsEditorFieldKindOf]；技术选型说明见 srs_rich_text_controller.dart 文件头。
 library;
 
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 import 'dart:io';
 

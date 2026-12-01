@@ -11,6 +11,7 @@
 /// 零额外开销）。main.dart 在 `appModel.initialise()` 之后 listen 本 provider 保活。
 library;
 
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 import 'dart:io';
 

@@ -18,6 +18,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/server_srs.dart';
 import 'package:shelf/shelf.dart' as shelf;
@@ -178,38 +179,39 @@ class ServerAnkiConnect {
   /// 配了 profile key 却没有共用 key 时，带了不认识的 key 的请求：处理器拿它核对，必然不等，按 AnkiConnect 回错。
   static const String _kNoSuchKey = '\u0000no-such-key';
 
-  SrsAnkiConnectEndpoint _endpointFor(String uid) =>
-      _endpoints[uid] ??= SrsAnkiConnectEndpoint(
-        corsOrigins: () {
-          final List<String> extra = _config().corsOrigins;
-          return extra.isEmpty
-              ? kSrsAnkiDefaultCorsOrigins
-              : <String>[...kSrsAnkiDefaultCorsOrigins, ...extra];
-        },
-        handler: SrsAnkiConnectHandler(
-          store: () async {
-            final SrsDbStore? store = _srs.storeFor(uid);
-            if (store == null) {
-              throw StateError('Fushi review is not available');
-            }
-            return store;
-          },
-          instanceId: instanceId,
-          apiKey: () => Zone.current[_matchedKeyZone] as String?,
-          profileName: () {
-            final String name = _srs.profile(uid)?.name ?? '';
-            return name.isEmpty ? uid : name;
-          },
-          onSync: () => unawaited(_srs.syncNow(uid)),
-          mediaSink: (String filename, Uint8List bytes) {
-            final ServerSrsProfile? prof = _srs.profile(uid);
-            if (prof == null) {
-              throw StateError('Fushi review is not available');
-            }
-            return prof.storeMedia(filename, bytes);
-          },
-        ),
-      );
+  SrsAnkiConnectEndpoint _endpointFor(
+    String uid,
+  ) => _endpoints[uid] ??= SrsAnkiConnectEndpoint(
+    corsOrigins: () {
+      final List<String> extra = _config().corsOrigins;
+      return extra.isEmpty
+          ? kSrsAnkiDefaultCorsOrigins
+          : <String>[...kSrsAnkiDefaultCorsOrigins, ...extra];
+    },
+    handler: SrsAnkiConnectHandler(
+      store: () async {
+        final SrsDbStore? store = _srs.storeFor(uid);
+        if (store == null) {
+          throw const SrsUnavailableException('Fushi review is not available');
+        }
+        return store;
+      },
+      instanceId: instanceId,
+      apiKey: () => Zone.current[_matchedKeyZone] as String?,
+      profileName: () {
+        final String name = _srs.profile(uid)?.name ?? '';
+        return name.isEmpty ? uid : name;
+      },
+      onSync: () => unawaited(_srs.syncNow(uid)),
+      mediaSink: (String filename, Uint8List bytes) {
+        final ServerSrsProfile? prof = _srs.profile(uid);
+        if (prof == null) {
+          throw const SrsUnavailableException('Fushi review is not available');
+        }
+        return prof.storeMedia(filename, bytes);
+      },
+    ),
+  );
 
   static Future<Uint8List?> _readBody(shelf.Request request) async {
     final BytesBuilder b = BytesBuilder(copy: false);

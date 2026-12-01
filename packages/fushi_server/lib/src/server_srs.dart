@@ -21,6 +21,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_engine/srs/srs_devices.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
@@ -483,7 +484,9 @@ class ServerSrsProfile {
   /// 所以单有这个入口：不写库只存媒体的调用方（AnkiConnect 的 `storeMediaFile`）走它，别的设备才收得到文件。
   Future<String> storeMedia(String filename, Uint8List bytes) async {
     final SrsMediaStore? m = media;
-    if (m == null) throw StateError('Fushi review is not available');
+    if (m == null) {
+      throw const SrsUnavailableException('Fushi review is not available');
+    }
     final String stored = await m.store(filename, bytes);
     scheduleSync();
     return stored;

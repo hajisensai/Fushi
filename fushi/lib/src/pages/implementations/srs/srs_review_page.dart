@@ -18,6 +18,7 @@
 ///   改回原值。
 library;
 
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui'
