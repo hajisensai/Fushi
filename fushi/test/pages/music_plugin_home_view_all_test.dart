@@ -123,6 +123,7 @@ class _Source extends MusicPluginSource {
 class _Manager extends MusicPluginManager {
   _Manager(Directory root)
     : super(
+        ensureWritable: (String _) {},
         rootDir: root,
         httpClientFactory: HttpClient.new,
         log: (String _, String __, String ___) {},

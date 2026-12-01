@@ -2693,7 +2693,11 @@ class BackupRestoreService {
   /// exactly how the two sides would drift: every key the strip removed but the
   /// list did not name would be deleted from the imported DB and never restored,
   /// silently wiping this device's own SFTP passwords / API keys on import.
-  @rawPrefAccess
+  ///
+  /// Reads the whole table and keeps what the predicate matches: [dbDirectory]
+  /// picks the database, not a key, so the call site cannot see which keys
+  /// come back ([rawPrefOpaqueAccess]).
+  @rawPrefOpaqueAccess
   static Future<Map<String, String>> _readDeviceLocalPrefs(
     String dbDirectory,
   ) async {
