@@ -59,6 +59,81 @@ class CollectionSyncEngine {
     bool localIsPeer = false,
     bool stampPublish = true,
     CollectionRuleOrder? ruleOrder,
+  }) => _merge(
+    local: local,
+    remote: remote,
+    lastSyncedAtMs: lastSyncedAtMs,
+    nowMs: nowMs,
+    localIsPeer: localIsPeer,
+    stampPublish: stampPublish,
+    ruleOrder: ruleOrder,
+    remoteWinsOrderTie: true,
+  );
+
+  /// 没有共同基线的「只并集」合并（备份合并导入用，架构重构 B7）：把 [remote]（另一份
+  /// 库物化出的清单）并进本机快照 [local]，**只增不删**。
+  ///
+  /// 与 [merge] 是同一个内核，只差三处显式参数，都由「备份没有共同祖先」推出：
+  /// - **对侧的墓碑 / 删除一律不认**：备份成员行不带加入时刻，本机此刻在的成员可能是
+  ///   备份那次移出之后又加回来的，没有基线就分不清「没见过的移出」与「移出后的重加」，
+  ///   认了就会把本机现有成员当成删除（审计「方案风险 ②」）。对侧清单剥掉成员墓碑与死
+  ///   条目再并。
+  /// - **本机的墓碑 / 删除照常生效**（基线 = 0，本端墓碑一律是新闻）：备份不复活本机
+  ///   已移出的成员、已删的合集。
+  /// - **手动序平手保留本机**：同步里「平手取远端」是为了多端收敛，单向导入不需要收敛，
+  ///   备份只在手动序**严格更新**时改本机的序。
+  ///
+  /// 变更集里不会有删除（死条目 / 移空的活壳都滤掉）：只并集的导入不解散本机任何合集。
+  /// [fillMissingOnly]：只补缺——对侧的手动序一律不采纳（既有合集的序不动）。
+  static CollectionSyncOutcome mergeUnionOnly({
+    required CollectionManifest local,
+    required CollectionManifest remote,
+    bool fillMissingOnly = false,
+    CollectionRuleOrder? ruleOrder,
+  }) {
+    final CollectionManifest unionOnly = CollectionManifest(
+      collections: <CollectionManifestEntry>[
+        for (final CollectionManifestEntry e in remote.collections)
+          if (e.deletedAt == null)
+            CollectionManifestEntry(
+              name: e.name,
+              collectionType: e.collectionType,
+              orderUpdatedAt: fillMissingOnly ? 0 : e.orderUpdatedAt,
+              members: e.members,
+              tagNames: e.tagNames,
+              episodeOrdered: e.episodeOrdered,
+              origin: e.origin,
+              organizeKey: e.organizeKey,
+              organizeAliases: e.organizeAliases,
+            ),
+      ],
+    );
+    final CollectionSyncOutcome outcome = _merge(
+      local: local,
+      remote: unionOnly,
+      lastSyncedAtMs: 0,
+      stampPublish: false,
+      ruleOrder: ruleOrder,
+      remoteWinsOrderTie: false,
+    );
+    return CollectionSyncOutcome(
+      merged: outcome.merged,
+      changes: CollectionLocalChanges(<CollectionManifestEntry>[
+        for (final CollectionManifestEntry e in outcome.changes.entries)
+          if (e.deletedAt == null && e.members.isNotEmpty) e,
+      ]),
+    );
+  }
+
+  static CollectionSyncOutcome _merge({
+    required CollectionManifest local,
+    required CollectionManifest remote,
+    required int lastSyncedAtMs,
+    required bool remoteWinsOrderTie,
+    int? nowMs,
+    bool localIsPeer = false,
+    bool stampPublish = true,
+    CollectionRuleOrder? ruleOrder,
   }) {
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     // 本端侧（未发布快照）的发布戳一律不读：本地 DB 的 publishedAt 是「进入本库的时刻」，
@@ -88,6 +163,7 @@ class CollectionSyncEngine {
         r,
         lastSyncedAtMs: lastSyncedAtMs,
         lPeer: localIsPeer,
+        remoteWinsOrderTie: remoteWinsOrderTie,
       );
       if (merged == null) continue; // 双方都无知识（不可达）或全空壳被剪枝。
       merged = _withEpisodeOrder(merged);
@@ -215,6 +291,7 @@ class CollectionSyncEngine {
     required int lastSyncedAtMs,
     bool lPeer = false,
     bool rPeer = true,
+    bool remoteWinsOrderTie = true,
   }) {
     // 单侧知识：原样并入（对侧从未见过该合集/墓碑）。
     if (l == null && r == null) return null;
@@ -314,8 +391,11 @@ class CollectionSyncEngine {
       }
     }
 
-    // 手动序整合集 LWW：新者的整表顺序为准；平手取远端（共享态）保证收敛。
-    final bool localOrderWins = l.orderUpdatedAt > r.orderUpdatedAt;
+    // 手动序整合集 LWW：新者的整表顺序为准；平手取远端（共享态）保证收敛。单向导入
+    // （[mergeUnionOnly]）不需要收敛，平手保留本机。
+    final bool localOrderWins = remoteWinsOrderTie
+        ? l.orderUpdatedAt > r.orderUpdatedAt
+        : l.orderUpdatedAt >= r.orderUpdatedAt;
     final _NormalizedEntry winner = localOrderWins ? l : r;
     final _NormalizedEntry loser = localOrderWins ? r : l;
     final List<String> orderedAlive = <String>[

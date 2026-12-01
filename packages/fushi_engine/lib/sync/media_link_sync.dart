@@ -433,15 +433,7 @@ bool mediaLinkManifestCovers(
   MediaLinkManifest remote,
   MediaLinkManifest local,
 ) {
-  bool endpointMatches(MediaLinkWireEndpoint a, MediaLinkWireEndpoint b) {
-    if (a.kind != b.kind) return false;
-    final Set<String> keys = a.allKeys.toSet();
-    return b.allKeys.any(keys.contains);
-  }
-
   for (final MediaLinkManifestEntry l in local.links) {
-    final bool undirected =
-        MediaLinkRelation.tryParse(l.relation)?.directed == false;
     final bool covered = remote.links.any((MediaLinkManifestEntry r) {
       if (r.relation != l.relation) return false;
       // 按 `mediaLinkRemoteWins` 的全序：远端比本机旧时本机会赢，远端还没有本机的
@@ -456,14 +448,43 @@ bool mediaLinkManifestCovers(
             l.confirmer == MediaLinkConfirmer.ai;
         if (!legacyHoldsAi) return false;
       }
-      if (endpointMatches(r.from, l.from) && endpointMatches(r.to, l.to)) {
-        return true;
-      }
-      return undirected &&
-          endpointMatches(r.from, l.to) &&
-          endpointMatches(r.to, l.from);
+      return _sameMediaLink(r, l);
     });
     if (!covered) return false;
   }
   return true;
+}
+
+/// [remote] 里 [local] 完全没有的那些连接（只补缺用：备份合并的「从覆盖前快照恢复」，
+/// 架构重构 B7）。本机已有的连接（同关系、同一对端点，无方向关系两端互换也算）一律
+/// 不碰——不按时钟改写、不压成墓碑；本机没有的整条照常经 [applyMediaLinkManifest] 落地。
+MediaLinkManifest mediaLinkManifestMissingFrom(
+  MediaLinkManifest remote,
+  MediaLinkManifest local,
+) => MediaLinkManifest(
+  links: <MediaLinkManifestEntry>[
+    for (final MediaLinkManifestEntry r in remote.links)
+      if (!local.links.any((MediaLinkManifestEntry l) => _sameMediaLink(r, l)))
+        r,
+  ],
+);
+
+/// 两条清单行是不是同一条连接：同关系，端点按种类 + 任一身份键对齐；无方向关系两端
+/// 互换也算对上。
+bool _sameMediaLink(MediaLinkManifestEntry a, MediaLinkManifestEntry b) {
+  if (a.relation != b.relation) return false;
+  bool endpointMatches(MediaLinkWireEndpoint x, MediaLinkWireEndpoint y) {
+    if (x.kind != y.kind) return false;
+    final Set<String> keys = x.allKeys.toSet();
+    return y.allKeys.any(keys.contains);
+  }
+
+  if (endpointMatches(a.from, b.from) && endpointMatches(a.to, b.to)) {
+    return true;
+  }
+  final bool undirected =
+      MediaLinkRelation.tryParse(b.relation)?.directed == false;
+  return undirected &&
+      endpointMatches(a.from, b.to) &&
+      endpointMatches(a.to, b.from);
 }

@@ -12,6 +12,15 @@ import 'package:fushi_engine/media/video/strm_file.dart'
         kNetworkStreamSchemes,
         kSourceLibrarySftpScheme;
 import 'package:fushi_engine/sync/aggregate_merge_service.dart';
+import 'package:fushi_engine/sync/collection_book_identity_index.dart';
+import 'package:fushi_engine/sync/collection_manifest.dart';
+import 'package:fushi_engine/sync/collection_sync_engine.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
+import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart'
+    show CanonicalJsonManifest;
+import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show kProfileFallbackIdPrefKey, kWorkProfileSessionPrefKey;
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -26,6 +35,7 @@ import 'package:fushi_engine/srs/srs_backup_merge.dart'
         mergeSrsFromBackup,
         srsLocalProfilesOf;
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
+import 'package:meta/meta.dart' show visibleForTesting;
 
 /// ATTACH-then-upsert merge engine for backup "merge" import (TODO-888).
 ///
@@ -85,7 +95,9 @@ class BackupMergeEngine {
     bool mergePortableSettings = false,
     bool fillMissingOnly = false,
     Set<String> excludedBookKeys = const <String>{},
-  }) : _srcAlias = srcAlias,
+    @visibleForTesting bool legacyRelationalKinds = false,
+  }) : _legacyRelationalKinds = legacyRelationalKinds,
+       _srcAlias = srcAlias,
        _mergePortableSettings = mergePortableSettings,
        _fillMissingOnly = fillMissingOnly,
        _excludedBookKeys = excludedBookKeys,
@@ -95,6 +107,10 @@ class BackupMergeEngine {
 
   final FushiDatabase _db;
   final String _srcAlias;
+
+  /// 对拍用（架构重构 B7）：走旧的手写 SQL 合并合集 / 标签 / 作品图谱，与内核路径逐项
+  /// 对照。对照一致后连同旧 SQL 一起删掉。
+  final bool _legacyRelationalKinds;
 
   /// 是否把源库的 `preferences` 整体接管过来（**只有同机换包名的迁移**该开）。
   ///
@@ -234,9 +250,14 @@ class BackupMergeEngine {
   ///
   /// 复习数据不在这里并：它落进另一个文件（新代库 `srs4.db`，内核的连接），两个文件不能一起原子提交。调用方在主库
   /// 事务**提交之后**另走 [mergeSrsIntoLocal]（主库回滚时复习一行都没写；复习落库本身幂等，中途失败重跑即收敛）。
-  Future<void> merge() => _mergeMainDatabase();
+  Future<void> merge() async {
+    final _SourceManifests? source = _legacyRelationalKinds
+        ? null
+        : await _materializeSourceManifests();
+    await _mergeMainDatabase(source);
+  }
 
-  Future<void> _mergeMainDatabase() async {
+  Future<void> _mergeMainDatabase(_SourceManifests? source) async {
     await _db.transaction(() async {
       await _createExcludedBookKeysTable();
       // 书 / 视频行的 source_id 是两库各自的 media_sources 自增 id，先建好
@@ -283,7 +304,7 @@ class BackupMergeEngine {
       // Media collections (unified-collections Phase 5) have no dialog toggle:
       // always merge the grouping itself; orphan members are kept and folded in
       // the UI. Self-guards against missing src tables (pre-migration backups).
-      await _mergeMediaCollections();
+      if (_legacyRelationalKinds) await _mergeMediaCollections();
       if (_wants('progress')) await _mergeReaderPositions();
       // v105：Profile 先于统计并入——段 / 游玩会话按 Profile **名字**落到本机
       // 同名 Profile，src 独有的 Profile 得先按名建出来，统计才有归属可落。
@@ -315,11 +336,15 @@ class BackupMergeEngine {
         await _mergeGalgameSessions();
       }
       await _mergeFavoriteSentences();
-      await _mergeTagsAndMappings();
-      await _mergeCollectionTags();
-      // v129：作品图谱连接——端点里的合集 id / 游戏 id 是 src 本地身份，要在
-      // [_mergeMediaCollections] 与 [_buildGameIdMap] 之后重映射。
-      await _mergeMediaLinks();
+      if (_legacyRelationalKinds) {
+        await _mergeTagsAndMappings();
+        await _mergeCollectionTags();
+        await _mergeMediaLinks();
+      } else {
+        // 清单类同步种类（合集 / 标签 / 作品图谱）与在线同步同一个内核落地：内容行、
+        // 游戏映射都已就位，宿主解析得到（[_applyKernelKinds]）。
+        await _applyKernelKinds(source!);
+      }
       // v80：media_items → media_open_history，PK 是 (media_source, media_id)
       // 双列，_insertMissing 的单键形装不下，展开写。
       await _db.customStatement(
@@ -371,6 +396,225 @@ class BackupMergeEngine {
       await _db.customStatement('DROP TABLE IF EXISTS $_sourceMapTable');
       await _db.customStatement('DROP TABLE IF EXISTS $_excludedBookKeysTable');
     });
+  }
+
+  /// 备份库在本连接上 ATTACH 成 [_srcAlias] 的那个文件。
+  Future<String> _srcFilePath() async {
+    final QueryRow row = await _db
+        .customSelect(
+          'SELECT file FROM pragma_database_list WHERE name = ?',
+          variables: <Variable<Object>>[Variable<String>(_srcAlias)],
+        )
+        .getSingle();
+    final String path = row.read<String>('file');
+    if (path.isEmpty) {
+      throw StateError('backup merge source "$_srcAlias" is not a file');
+    }
+    return path;
+  }
+
+  /// 在备份库的只读视图上物化清单类种类的清单（架构重构 B7）：与在线同步读本机清单
+  /// 是同一个 loader（[HostedManifestKind.loadLocal]），只是读的是另一份库。视图在主库
+  /// 事务开始**之前**打开、读完即关：备份库在合并期间不变，物化与落地之间没有竞态。
+  ///
+  /// 物化的是跨端身份（书 wire 键、合集自然键、游戏跨端身份），所以两库各自的自增
+  /// id 不需要映射表；只有合集成员里的游戏键按内核契约是裸 `galgames.id`，落地前经
+  /// [_buildGameIdMap] 换（[_applyKernelKinds]）。
+  Future<_SourceManifests> _materializeSourceManifests() async {
+    final FushiDatabase view = FushiDatabase.atFile(
+      await _srcFilePath(),
+      isMainProcess: false,
+    );
+    try {
+      final Map<SyncKindId, CanonicalJsonManifest> manifests =
+          <SyncKindId, CanonicalJsonManifest>{};
+      for (final SyncKind kind in kSyncKinds) {
+        if (backupMergeCoverageOf(kind.id) is! BackupMergeViaKernel) continue;
+        manifests[kind.id] = switch (kind.manifest) {
+          final HostedManifestKind<CanonicalJsonManifest> hosted =>
+            await hosted.loadLocal(view),
+          _ => throw StateError(
+            'backup merge: ${kind.id.name} is declared kernel-merged but has '
+            'no hosted manifest kind',
+          ),
+        };
+      }
+      final CollectionBookIdentityIndex ids =
+          await CollectionBookIdentityIndex.load(view, withGames: false);
+      final Set<int> withMembers = <int>{
+        for (final QueryRow r
+            in await view
+                .customSelect(
+                  'SELECT DISTINCT collection_id AS id FROM media_collection_items',
+                )
+                .get())
+          r.read<int>('id'),
+      };
+      final Map<(String, String), _CollectionCarry> carry =
+          <(String, String), _CollectionCarry>{};
+      final List<MediaCollectionRow> collections = List<MediaCollectionRow>.of(
+        await view.getAllMediaCollections(),
+      )..sort((MediaCollectionRow a, MediaCollectionRow b) => a.id - b.id);
+      for (final MediaCollectionRow c in collections) {
+        final String? cover = c.coverSource;
+        final int bar = cover?.indexOf('|') ?? -1;
+        carry.putIfAbsent(
+          (c.name, c.collectionType),
+          () => _CollectionCarry(
+            empty: !withMembers.contains(c.id),
+            origin: CollectionOrigin.parse(c.origin),
+            organizeKey: c.organizeKey,
+            createdAt: c.createdAt,
+            coverMediaType: bar > 0 ? cover!.substring(0, bar) : null,
+            coverWireKey: bar > 0
+                ? ids.wireKey(
+                    cover!.substring(0, bar),
+                    cover.substring(bar + 1),
+                  )
+                : null,
+            coverVerbatim: bar > 0 ? null : cover,
+          ),
+        );
+      }
+      return _SourceManifests(manifests, carry);
+    } finally {
+      await view.close();
+    }
+  }
+
+  /// 清单类种类按登记表顺序落地（合集先于标签 / 作品图谱：后两者的合集宿主要先存在）。
+  /// 每种都是在线同步的同一个落地函数；备份只决定两件自己的事：合集按「只并集」模式
+  /// 并（没有共同基线，[CollectionSyncEngine.mergeUnionOnly]），以及只补缺模式下先
+  /// 滤掉本机已有的知识（`…MissingFrom`）。
+  Future<void> _applyKernelKinds(_SourceManifests source) async {
+    for (final SyncKind kind in kSyncKinds) {
+      final CanonicalJsonManifest? src = source.manifests[kind.id];
+      if (src == null) continue;
+      switch (kind.manifest!) {
+        case CollectionsManifestKind():
+          await _applyCollections(src as CollectionManifest, source.carry);
+        case TagsManifestKind():
+          final TagManifest tags = src as TagManifest;
+          await applyTagManifest(
+            _db,
+            _fillMissingOnly
+                ? tagManifestMissingFrom(tags, await loadLocalTagManifest(_db))
+                : tags,
+          );
+        case MediaLinksManifestKind():
+          final MediaLinkManifest links = src as MediaLinkManifest;
+          await applyMediaLinkManifest(
+            _db,
+            _fillMissingOnly
+                ? mediaLinkManifestMissingFrom(
+                    links,
+                    await loadLocalMediaLinkManifest(_db),
+                  )
+                : links,
+          );
+        case OnlineLibraryManifestKind():
+          throw StateError('online library is not merged from backups');
+      }
+    }
+  }
+
+  /// 合集：备份清单里的游戏成员（裸 src `galgames.id`）经 [_gameMapTable] 换成本机
+  /// 游戏、落不了地的丢掉；再与本机清单「只并集」合并，变更集经在线同步同一个应用器
+  /// [applyCollectionLocalChanges] 落地。
+  ///
+  /// 同步清单表达不了的三样由备份自己带（[_CollectionCarry]）：新建合集的创建时刻、
+  /// 封面借用，以及**空合集**——清单把无成员的活合集当成「移空自删」的壳剪掉，备份里
+  /// 用户建了还没放东西的合集照样建出来（本机删过的不复活）。
+  Future<void> _applyCollections(
+    CollectionManifest src,
+    Map<(String, String), _CollectionCarry> carry,
+  ) async {
+    final Map<String, String> gameIdMap = await _readGameIdMap();
+    final String game = MediaKind.game.dbValue;
+    final CollectionManifest remote = CollectionManifest(
+      collections: <CollectionManifestEntry>[
+        for (final CollectionManifestEntry e in src.collections)
+          CollectionManifestEntry(
+            name: e.name,
+            collectionType: e.collectionType,
+            orderUpdatedAt: e.orderUpdatedAt,
+            deletedAt: e.deletedAt,
+            deletedPublishedAt: e.deletedPublishedAt,
+            members: <CollectionManifestMember>[
+              for (final CollectionManifestMember m in e.members)
+                if (m.mediaType != game)
+                  m
+                else if (gameIdMap[m.entryKey] case final String dst)
+                  CollectionManifestMember(
+                    mediaType: m.mediaType,
+                    entryKey: dst,
+                    sortIndex: m.sortIndex,
+                    pinned: m.pinned,
+                  ),
+            ],
+            tagNames: e.tagNames,
+            episodeOrdered: e.episodeOrdered,
+            origin: e.origin,
+            organizeKey: e.organizeKey,
+            organizeAliases: e.organizeAliases,
+            organizeMerged: e.organizeMerged,
+          ),
+      ],
+    );
+    await _db.reconcileEpubCollectionMemberKeys();
+    final Set<(String, String)> before = <(String, String)>{
+      for (final MediaCollectionRow c in await _db.getAllMediaCollections())
+        (c.name, c.collectionType),
+    };
+    final CollectionSyncOutcome outcome = CollectionSyncEngine.mergeUnionOnly(
+      local: await loadLocalCollectionManifest(_db),
+      remote: remote,
+      fillMissingOnly: _fillMissingOnly,
+      ruleOrder: await loadBookSeriesRuleOrder(_db),
+    );
+    await applyCollectionLocalChanges(_db, outcome.changes);
+    final Set<(String, String)> deletedHere = <(String, String)>{
+      for (final CollectionMemberTombstoneRow t
+          in await _db.getAllCollectionMemberTombstones())
+        if (t.mediaType == FushiDatabase.collectionTombstoneSentinel &&
+            t.entryKey == FushiDatabase.collectionTombstoneSentinel)
+          (t.collectionName, t.collectionType),
+    };
+    for (final MapEntry<(String, String), _CollectionCarry> e
+        in carry.entries) {
+      if (!e.value.empty ||
+          before.contains(e.key) ||
+          deletedHere.contains(e.key)) {
+        continue;
+      }
+      await _db.createMediaCollection(
+        e.key.$1,
+        collectionType: e.key.$2,
+        origin: e.value.origin,
+        organizeKey: e.value.organizeKey,
+      );
+    }
+    final CollectionBookIdentityIndex ids =
+        await CollectionBookIdentityIndex.load(_db, withGames: false);
+    for (final MediaCollectionRow c in await _db.getAllMediaCollections()) {
+      final (String, String) key = (c.name, c.collectionType);
+      if (before.contains(key)) continue;
+      final _CollectionCarry? from = carry[key];
+      if (from == null) continue;
+      final String? cover = switch (from.coverMediaType) {
+        null => from.coverVerbatim,
+        final String type when type == game =>
+          gameIdMap[from.coverWireKey!] == null
+              ? null
+              : '$type|${gameIdMap[from.coverWireKey!]}',
+        final String type => '$type|${ids.localKey(type, from.coverWireKey!)}',
+      };
+      await _db.customStatement(
+        'UPDATE media_collections SET created_at = ?, cover_source = ? '
+        'WHERE id = ?',
+        <Object?>[from.createdAt, cover, c.id],
+      );
+    }
   }
 
   /// TEMP table `(src_id, dst_id)`：src `media_sources.id` → 本机代表**同一个
@@ -2584,6 +2828,147 @@ class BackupMergeEngine {
     }
   }
 }
+
+/// 备份库视图上物化出来的清单类种类清单（[BackupMergeEngine._materializeSourceManifests]）。
+final class _SourceManifests {
+  const _SourceManifests(this.manifests, this.carry);
+
+  final Map<SyncKindId, CanonicalJsonManifest> manifests;
+
+  /// 备份里每个合集（自然键）的创建时刻与封面借用：同步清单不带这两样，备份新建合集
+  /// 时随行带过来。封面借用的条目键已换成跨端身份（epub 是 wire 书键）。
+  final Map<(String, String), _CollectionCarry> carry;
+}
+
+final class _CollectionCarry {
+  const _CollectionCarry({
+    required this.empty,
+    required this.origin,
+    required this.organizeKey,
+    required this.createdAt,
+    required this.coverMediaType,
+    required this.coverWireKey,
+    required this.coverVerbatim,
+  });
+
+  /// 备份里这个合集没有成员（同步清单不带空合集，见 [BackupMergeEngine._applyCollections]）。
+  final bool empty;
+
+  /// 空合集新建时的来源与分组键（有成员的合集由清单带）。
+  final CollectionOrigin origin;
+  final String? organizeKey;
+
+  final int createdAt;
+
+  /// `cover_source` 是 `<mediaType>|<entryKey>` 借用形时的种类与跨端条目键。
+  final String? coverMediaType;
+  final String? coverWireKey;
+
+  /// 不是借用形的 `cover_source`（自有封面路径 / NULL），原样带。
+  final String? coverVerbatim;
+}
+
+/// 同步种类登记表里一个种类在备份合并导入里怎么落（架构重构 B7）。
+///
+/// 每个 [SyncKindId] 都必须在 [backupMergeCoverageOf] 里有一个结论（穷尽 switch：新增
+/// 种类不表态就编不过）。[BackupMergeViaKernel] 的种类由 [BackupMergeEngine] 自动在备份
+/// 库视图上物化清单、经同步内核落地——新增一个清单类种类，登记进来就参与备份合并。
+sealed class BackupMergeCoverage {
+  const BackupMergeCoverage();
+}
+
+/// 与在线同步同一个清单内核落地（[ManifestKind]）。
+final class BackupMergeViaKernel extends BackupMergeCoverage {
+  const BackupMergeViaKernel();
+}
+
+/// 备份合并自己的关系型步骤：内容行只增并集、统计 MAX 并集、进度 LWW 等。判据与同步
+/// 侧共用（时间戳纪律 [syncStampNewerSql]、[AggregateMergeService]、[settingsToAdopt]），
+/// 输入是 ATTACH 的另一份库。[step] 写明是哪一步。
+final class BackupMergeOwnStep extends BackupMergeCoverage {
+  const BackupMergeOwnStep(this.step);
+
+  final String step;
+}
+
+/// 不进备份合并。[reason] 写明为什么。
+final class BackupMergeExcluded extends BackupMergeCoverage {
+  const BackupMergeExcluded(this.reason);
+
+  final String reason;
+}
+
+/// [id] 在备份合并导入里的落法（见 [BackupMergeCoverage]）。
+BackupMergeCoverage backupMergeCoverageOf(SyncKindId id) => switch (id) {
+  SyncKindId.rootSpillPrune => const BackupMergeExcluded(
+    'housekeeping of a sync root; a backup has no sync root',
+  ),
+  SyncKindId.serviceConfig => const BackupMergeExcluded(
+    'handed down by an interconnect host; not user content',
+  ),
+  SyncKindId.sourceShare => const BackupMergeExcluded(
+    'served live by an interconnect host; nothing stored to merge',
+  ),
+  SyncKindId.bookRecovery => const BackupMergeExcluded(
+    're-downloads books this device lost from a sync peer; the backup '
+    'carries the book rows and files themselves (bookContent)',
+  ),
+  SyncKindId.bookContent => const BackupMergeOwnStep(
+    'push-only union of epub_books / srt_books (+ carried files)',
+  ),
+  SyncKindId.bookProgress => const BackupMergeOwnStep(
+    'reader_positions LWW under syncStampNewerSql, bookmarks union',
+  ),
+  SyncKindId.mangaChapterProgress => const BackupMergeOwnStep(
+    'chapter states live in the book rows carried by bookContent',
+  ),
+  SyncKindId.dictionaries => const BackupMergeOwnStep(
+    'push-only union of dictionary_metadata (+ carried files)',
+  ),
+  SyncKindId.localAudio => const BackupMergeOwnStep(
+    'local-audio registry prefs union (_mergeAudioSourcePrefs)',
+  ),
+  SyncKindId.fonts => const BackupMergeOwnStep(
+    'font files travel in the backup tree, copied if absent',
+  ),
+  SyncKindId.audiobookFiles => const BackupMergeOwnStep(
+    'push-only union of audiobooks / audio_cues (+ carried files)',
+  ),
+  SyncKindId.videoFiles => const BackupMergeOwnStep(
+    'push-only union of reachable video_books (+ carried files)',
+  ),
+  SyncKindId.videoProgress => const BackupMergeOwnStep(
+    'positions ride on the video_books rows (bookContent-style union)',
+  ),
+  SyncKindId.audiobookProgress => const BackupMergeOwnStep(
+    'audiobook position prefs union (_mergeAudiobookPositionPrefs)',
+  ),
+  SyncKindId.aggregate => const BackupMergeOwnStep(
+    'statistics MAX-union, study segments LWW, favorites dedupe-union — '
+    'the relational projection of AggregateMergeService',
+  ),
+  SyncKindId.settings => const BackupMergeOwnStep(
+    'portable settings through settingsToAdopt / applyAdoptedSettings '
+    '(opt-in: mergePortableSettings)',
+  ),
+  SyncKindId.onlineLibrary => const BackupMergeExcluded(
+    'online-source entries are book / video rows; they travel with '
+    'bookContent / videoFiles',
+  ),
+  SyncKindId.collections => const BackupMergeViaKernel(),
+  SyncKindId.tags => const BackupMergeViaKernel(),
+  SyncKindId.mediaLinks => const BackupMergeViaKernel(),
+  SyncKindId.videoMetadata => const BackupMergeOwnStep(
+    'scrape metadata rides on the video_books rows',
+  ),
+  SyncKindId.deletionTombstones => const BackupMergeOwnStep(
+    "this device's book_tombstones gate every content insert; a backup's "
+    'own tombstones are not imported (no causal baseline)',
+  ),
+  SyncKindId.pendingMines => const BackupMergeExcluded(
+    'device-local queue (mergeSkippedDeviceLocalTableNames)',
+  ),
+};
 
 /// 值是**本库**自增 id 的偏好键：接管源库偏好（同机换包名迁移）时不能照搬——
 /// profiles 按名字合并、id 重新分配，源库的 id 在本库指向的是别的配置。

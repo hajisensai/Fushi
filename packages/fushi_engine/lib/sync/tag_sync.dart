@@ -581,6 +581,67 @@ bool tagManifestCovers(TagManifest remote, TagManifest local) {
   return true;
 }
 
+/// [remote] 里 [local] 完全没有的那些标签知识（只补缺用：备份合并的「从覆盖前快照恢复」，
+/// 架构重构 B7）。宿主按 kind + 任一身份键对齐（同 [tagManifestCovers]）：
+/// - 本机没有这个宿主的条目：整条保留；
+/// - 本机有：只留本机对其**既没有加入戳、也没有移除戳**的标签名；私密 / NSFW / 上锁
+///   时钟只在本机对它毫无知识时保留；
+/// - 口令摘要只在本机没有口令记录时保留。
+/// 结果再经 [applyTagManifest] 落地：本机已有的任何标签知识都不被改写（不按时钟移除、
+/// 不复活本机移除过的标签）。
+TagManifest tagManifestMissingFrom(TagManifest remote, TagManifest local) {
+  final Map<String, TagManifestEntry> localByKey = <String, TagManifestEntry>{};
+  for (final TagManifestEntry l in local.entries) {
+    for (final String k in l.allKeys) {
+      localByKey.putIfAbsent('${l.kind}\u0000$k', () => l);
+    }
+  }
+  final List<TagManifestEntry> entries = <TagManifestEntry>[];
+  for (final TagManifestEntry r in remote.entries) {
+    TagManifestEntry? l;
+    for (final String k in r.allKeys) {
+      l = localByKey['${r.kind}\u0000$k'];
+      if (l != null) break;
+    }
+    if (l == null) {
+      entries.add(r);
+      continue;
+    }
+    final TagManifestEntry known = l;
+    bool unknown(String name) =>
+        !known.addedAt.containsKey(name) && !known.tombstones.containsKey(name);
+    final TagManifestEntry missing = TagManifestEntry(
+      kind: r.kind,
+      key: r.key,
+      aliases: r.aliases,
+      addedAt: <String, int>{
+        for (final MapEntry<String, int> e in r.addedAt.entries)
+          if (unknown(e.key)) e.key: e.value,
+      },
+      tombstones: <String, int>{
+        for (final MapEntry<String, int> e in r.tombstones.entries)
+          if (unknown(e.key)) e.key: e.value,
+      },
+      privacy: known.privacy == null ? r.privacy : null,
+      nsfw: known.nsfw == null ? r.nsfw : null,
+      locked: known.locked == null ? r.locked : null,
+    );
+    if (missing.addedAt.isEmpty &&
+        missing.tombstones.isEmpty &&
+        missing.privacy == null &&
+        missing.nsfw == null &&
+        missing.locked == null) {
+      continue;
+    }
+    entries.add(missing);
+  }
+  return TagManifest(
+    tags: remote.tags,
+    entries: entries,
+    lockCredential: local.lockCredential == null ? remote.lockCredential : null,
+  );
+}
+
 /// 远端私密时钟逐戳不比本机旧（本机没有私密知识时恒为 true）。
 bool _privacyCovers(MediaPrivacyClock? remote, MediaPrivacyClock? local) {
   if (local == null) return true;
