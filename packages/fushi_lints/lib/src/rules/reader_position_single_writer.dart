@@ -35,6 +35,12 @@ import 'sql_text.dart';
 /// - [ReaderPositionWriters.commitKind]：引用解析到 fushi_audio 进度仓上打了
 ///   `@progressWriter` 的写口（`ReaderProgressStore.commit` / `commitAll`、
 ///   `ReaderProgressSession.commit`，及子类覆写的同名成员）；按注解认，不按方法名。
+/// - [ReaderPositionWriters.kernelKind]（只在进度仓文件里）：进度仓内部通往落库的每个
+///   引用——调落库内核（同样打 `@progressWriter` 的私有 `_commit` /
+///   `_commitInTransaction`）、调数据库写入 API、碰表对象或 manager API。公开写口靠注解
+///   认，可注解是定义处自愿加的；这一类把守口放在一定会经过的地方：进度仓里新加一个
+///   公开写口，不管打没打注解、走内核还是直接写库，进度仓文件的计数都会超额。
+///   companion 是裁决拼整行的正常写法，不在这一类里。
 /// - [ReaderPositionWriters.ownerKind]（只在页面层）：新建 `ReadingPositionMachine` /
 ///   `ReadingPositionDriver`（只认这两个类本身，fushi_engine / fushi app 里的定义）。
 /// - [ReaderPositionWriters.mirrorKind]（只在页面层）：非 final 的字段 / 顶层变量，声明
@@ -96,6 +102,7 @@ class ReaderPositionSingleWriter extends RatchetedRule {
     unit.accept(finals);
     final _Collector collector = _Collector(
       pageLayer: ReaderPositionWriters.pagePrefixes.any(path.startsWith),
+      storeFile: path == ReaderPositionWriters.storeEntry,
       sqlText: SqlTextEvaluator(finals.map),
       sinks: SqlSinks(units.isEmpty ? <CompilationUnit>[unit] : units),
     );
@@ -110,9 +117,10 @@ class ReaderPositionSingleWriter extends RatchetedRule {
 /// 进度仓写口的标记注解类（fushi_audio，`@progressWriter`）。
 const String _writerMarker = 'ProgressWriter';
 const String _databaseWrite = 'upsertReaderPosition';
+const String _companionType = 'ReaderPositionsCompanion';
 const Set<String> _tableTypes = <String>{
   r'$ReaderPositionsTable',
-  'ReaderPositionsCompanion',
+  _companionType,
 };
 
 /// drift manager API 为这张表生成的一族类的名字前缀（`TableManager`、`FilterComposer`、
@@ -138,12 +146,16 @@ const String _tokenAlias = 'PositionSampleToken';
 class _Collector extends RecursiveAstVisitor<void> {
   _Collector({
     required this.pageLayer,
+    required this.storeFile,
     required this.sqlText,
     required this.sinks,
   });
 
   /// 文件在页面层（位置所有者 / 镜像字段只在这里判）。
   final bool pageLayer;
+
+  /// 文件是进度仓本身：通往落库的引用一律算 [ReaderPositionWriters.kernelKind]。
+  final bool storeFile;
   final SqlTextEvaluator sqlText;
   final SqlSinks sinks;
   final List<RuleSite> sites = <RuleSite>[];
@@ -200,30 +212,29 @@ class _Collector extends RecursiveAstVisitor<void> {
     if (!node.inDeclarationContext()) {
       if (_isDatabaseWrite(node.element)) {
         sites.add(
-          RuleSite(
-            node,
-            ReaderPositionWriters.writeKind,
-            'reader_positions is written only by ReaderProgressStore; commit a '
-            'ReaderProgressWrite (or the reader session) instead.',
-          ),
+          storeFile
+              ? _kernel(node)
+              : RuleSite(
+                  node,
+                  ReaderPositionWriters.writeKind,
+                  'reader_positions is written only by ReaderProgressStore; '
+                  'commit a ReaderProgressWrite (or the reader session) '
+                  'instead.',
+                ),
         );
       } else if (_isStoreCommit(node.element)) {
         sites.add(
-          RuleSite(
-            node,
-            ReaderPositionWriters.commitKind,
-            'every ReaderProgressStore committer is registered in the ledger.',
-          ),
+          storeFile
+              ? _kernel(node)
+              : RuleSite(
+                  node,
+                  ReaderPositionWriters.commitKind,
+                  'every ReaderProgressStore committer is registered in the '
+                  'ledger.',
+                ),
         );
       } else if (_isTableType(node.staticType)) {
-        sites.add(
-          RuleSite(
-            node,
-            ReaderPositionWriters.tableKind,
-            'reader_positions is read through FushiDatabase read APIs and '
-            'written only by ReaderProgressStore.',
-          ),
-        );
+        sites.add(_tableSite(node, node.staticType!));
       }
     }
     super.visitSimpleIdentifier(node);
@@ -233,14 +244,7 @@ class _Collector extends RecursiveAstVisitor<void> {
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
     final DartType? type = node.staticType;
     if (_isTableType(type)) {
-      sites.add(
-        RuleSite(
-          node.constructorName,
-          ReaderPositionWriters.tableKind,
-          'reader_positions is read through FushiDatabase read APIs and '
-          'written only by ReaderProgressStore.',
-        ),
-      );
+      sites.add(_tableSite(node.constructorName, type!));
     } else if (pageLayer && _isOwnerType(type)) {
       sites.add(
         RuleSite(
@@ -252,6 +256,26 @@ class _Collector extends RecursiveAstVisitor<void> {
     }
     super.visitInstanceCreationExpression(node);
   }
+
+  /// 进度仓里一个通往落库的引用。
+  RuleSite _kernel(AstNode node) => RuleSite(
+    node,
+    ReaderPositionWriters.kernelKind,
+    'every path to the database inside ReaderProgressStore is registered: a '
+    'new committer goes through the existing public writers.',
+  );
+
+  /// 表类型的命中：进度仓里的表对象 / manager API 是通往落库的引用（companion 是裁决
+  /// 拼整行的正常写法，仍按 [ReaderPositionWriters.tableKind] 计，进度仓不计数）。
+  RuleSite _tableSite(AstNode node, DartType type) =>
+      storeFile && !_isCompanion(type)
+      ? _kernel(node)
+      : RuleSite(
+          node,
+          ReaderPositionWriters.tableKind,
+          'reader_positions is read through FushiDatabase read APIs and '
+          'written only by ReaderProgressStore.',
+        );
 
   @override
   void visitFieldDeclaration(FieldDeclaration node) {
@@ -291,7 +315,9 @@ bool _isDatabaseWrite(Element? element) =>
 
 /// [element] 解析到进度仓的写口：fushi_audio 里打了 `@progressWriter`（`ProgressWriter`
 /// 标记）的成员，或子类里覆写它的同名成员。不按方法名认——进度仓新加的批量写口
-/// （`commitAll`）也打同一个标记，不登记就向进度仓提交写不出来。
+/// （`commitAll`）也打同一个标记，不登记就向进度仓提交写不出来。私有的落库内核
+/// （`_commit` / `_commitInTransaction`）同样带标记，进度仓文件里对它们的引用算
+/// [ReaderPositionWriters.kernelKind]。
 bool _isStoreCommit(Element? element) {
   if (element is! ExecutableElement) return false;
   final ExecutableElement base = element.baseElement;
@@ -324,6 +350,9 @@ bool _isTableType(DartType? type) {
       (_tableTypes.contains(name) || name.startsWith(_managerPrefix)) &&
       _inPackage(type.element, 'fushi_core');
 }
+
+bool _isCompanion(DartType type) =>
+    type is InterfaceType && type.element.name == _companionType;
 
 bool _isOwnerType(DartType? type) =>
     type is InterfaceType &&

@@ -5,7 +5,7 @@ import 'ledger.dart';
 ///
 /// 两层不变式：
 /// - **库层**（全 app 作用域）：`reader_positions` 只经单一进度仓 `ReaderProgressStore`
-///   （`fushi_audio`）写入。数据库写入 API、表对象、companion、manager API 在进度仓之外
+///   （`fushi_audio`）写入；进度仓内部通往落库的引用也逐个登记（[kernelKind]）。数据库写入 API、表对象、companion、manager API 在进度仓之外
 ///   一处都没有（BUG-5655 收口后存量为 0）；手写 SQL 改这张表只有备份导出清空副本里的
 ///   进度一处（[sqlKind]）。
 /// - **页面层**（[pagePrefixes]）：阅读器页面只有一个位置所有者，没有位置的镜像字段
@@ -40,6 +40,13 @@ abstract final class ReaderPositionWriters {
   /// 向进度仓提交写入：引用进度仓上打了 `@progressWriter` 的写口
   /// （`ReaderProgressStore.commit` / `commitAll`、`ReaderProgressSession.commit`）。
   static const String commitKind = 'progressCommit';
+
+  /// 进度仓内部通往落库的引用（只在 [storeEntry] 里判）：调私有落库内核
+  /// （`_commit` / `_commitInTransaction`，也打 `@progressWriter`）、调数据库写入 API、
+  /// 碰表对象或 manager API。公开写口能不能被 [commitKind] 认出来取决于定义处记不记得
+  /// 打注解；这一类按进度仓里一定会经过的地方计数，新加一个公开写口（打没打注解都
+  /// 一样）都会让进度仓的计数超额。
+  static const String kernelKind = 'progressKernel';
 
   /// 位置机的唯一持有者：驱动器自己新建它。
   static const String driverEntry =
@@ -136,6 +143,14 @@ abstract final class ReaderPositionWriters {
       '备份合并导入：src 库的阅读位置整批经进度仓 commitAll（来源更新 / 只补缺才落）',
     ),
     Allowance(
+      storeEntry,
+      kernelKind,
+      5,
+      '进度仓内部通往落库的引用：commit 与会话 commit 调 _commit（2）、_commit 与 '
+      'commitAll 调 _commitInTransaction（2）、_commitInTransaction 调 '
+      'upsertReaderPosition（1）',
+    ),
+    Allowance(
       'fushi/lib/src/sync/backup_service.dart',
       sqlKind,
       1,
@@ -161,11 +176,13 @@ abstract final class ReaderPositionWriters {
       ownerKind,
       mirrorKind,
       commitKind,
+      kernelKind,
     },
     allowances: exemptions,
     uncounted: <String, List<String>>{
       ownerKind: <String>[driverEntry],
-      writeKind: <String>[storeEntry],
+      // 进度仓里的数据库写入与表对象算 [kernelKind]；companion 是裁决拼整行的正常写法，
+      // 不计。
       tableKind: <String>[storeEntry],
     },
   );

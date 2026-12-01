@@ -396,6 +396,82 @@ class PageState {
     },
   });
 
+  // 复审变异（BUG-5655 第 4 轮）：公开写口靠 `@progressWriter` 认，可注解是定义处自愿
+  // 加的。进度仓里新加一个公开写口、不打注解、直接调私有内核（或直接写库 / 拿表对象
+  // 写），它的调用方就不进 commitKind。现在进度仓文件里每个通往落库的引用都登记，
+  // 新写口不管打没打注解都会让计数超额。
+  defineRuleTests<ReaderProgressKernelTest>(
+    ReaderProgressKernelTest.new,
+    <String, RuleCase<ReaderProgressKernelTest>>{
+      'kernel_exactAllowance_clean': (ReaderProgressKernelTest t) async {
+        final String path = t.writePackageFile(
+          ReaderProgressKernelTest.storeInPackage,
+          _store(),
+        );
+        await t.assertNoDiagnosticsInFile(path);
+      },
+      'kernel_unmarkedWriterCallingKernel_reported':
+          (ReaderProgressKernelTest t) async {
+            final String src = _store(
+              extra: '''
+
+  Future<void> adoptAll(ReaderProgressWrite w) => _commitInTransaction(w);
+''',
+            );
+            final String path = t.writePackageFile(
+              ReaderProgressKernelTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(
+              path,
+              _kernelSites(
+                t,
+                src,
+                extra: <ExpectedDiagnostic>[
+                  t.lintAt(
+                    src,
+                    '_commitInTransaction(w)',
+                    occurrence: 2,
+                    length: 20,
+                  ),
+                ],
+              ),
+            );
+          },
+      'kernel_unmarkedWriterViaDriftTable_reported':
+          (ReaderProgressKernelTest t) async {
+            final String src = _store(
+              extra: '''
+
+  Future<int> adopt(ReaderPositionsCompanion row) =>
+      _db.into(_db.readerPositions).insert(row);
+''',
+            );
+            final String path = t.writePackageFile(
+              ReaderProgressKernelTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(
+              path,
+              _kernelSites(
+                t,
+                src,
+                extra: <ExpectedDiagnostic>[t.lintAt(src, 'readerPositions')],
+              ),
+            );
+          },
+      'kernel_removedPath_isStale': (ReaderProgressKernelTest t) async {
+        final String path = t.writePackageFile(
+          ReaderProgressKernelTest.storeInPackage,
+          _store().replaceFirst('_commit(w);', 'Future<void>.value();'),
+        );
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.staleAllowance(),
+        ]);
+      },
+    },
+  );
+
   test('账本：数据库写入与表在进度仓之外没有额度，页面层各一处', () {
     int allowed(String path, String kind) => ReaderPositionWriters.exemptions
         .where((Allowance a) => a.path == path && a.kind == kind)
@@ -433,20 +509,84 @@ class PageState {
       ReaderPositionWriters.ledger.uncounted[ReaderPositionWriters.ownerKind],
       <String>[ReaderPositionWriters.driverEntry],
     );
-    for (final String kind in <String>[
-      ReaderPositionWriters.writeKind,
-      ReaderPositionWriters.tableKind,
-    ]) {
-      expect(ReaderPositionWriters.ledger.uncounted[kind], <String>[
-        ReaderPositionWriters.storeEntry,
-      ]);
-    }
+    // 进度仓里的数据库写入不再整文件不计数，而是按通往落库的引用逐个登记
+    // （kernelKind）；只有 companion（tableKind）在进度仓里不计。
+    expect(
+      ReaderPositionWriters.ledger.uncounted[ReaderPositionWriters.writeKind],
+      null,
+    );
+    expect(
+      ReaderPositionWriters.ledger.uncounted[ReaderPositionWriters.tableKind],
+      <String>[ReaderPositionWriters.storeEntry],
+    );
+    expect(
+      <String>[
+        for (final Allowance a in ReaderPositionWriters.exemptions)
+          if (a.kind == ReaderPositionWriters.kernelKind)
+            '${a.path}:${a.count}',
+      ],
+      <String>['${ReaderPositionWriters.storeEntry}:5'],
+    );
     expect(
       ReaderPositionWriters.ledger.appliesTo('fushi/lib/src/sync/x.dart'),
       isTrue,
     );
   });
 }
+
+/// 进度仓文件本身（测试包放在 `packages/fushi_audio`，仓库相对路径与账本的
+/// storeEntry 相同）。结构照抄真实进度仓：两个公开写口与会话写口经私有内核落库。
+String _store({String extra = ''}) =>
+    '''
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+class Store {
+  Store(this._db);
+  final FushiDatabase _db;
+
+  @progressWriter
+  Future<void> commit(ReaderProgressWrite w) => _commit(w);
+
+  @progressWriter
+  Future<void> commitAll(List<ReaderProgressWrite> ws) async {
+    for (final ReaderProgressWrite w in ws) {
+      await _commitInTransaction(w);
+    }
+  }
+
+  @progressWriter
+  Future<void> _commit(ReaderProgressWrite w) => _commitInTransaction(w);
+
+  @progressWriter
+  Future<void> _commitInTransaction(ReaderProgressWrite w) =>
+      _db.upsertReaderPosition(
+        const ReaderPositionsCompanion.insert(bookUid: 'b'),
+      );
+$extra}
+
+class Session {
+  Session(this._store);
+  final Store _store;
+
+  @progressWriter
+  Future<void> commit(ReaderProgressWrite w) => _store._commit(w);
+}
+''';
+
+/// [src] 里进度仓现有的 5 个通往落库的引用（按源码顺序，[extra] 插在第 4 个之后）。
+List<ExpectedDiagnostic> _kernelSites(
+  ReaderProgressKernelTest t,
+  String src, {
+  List<ExpectedDiagnostic> extra = const <ExpectedDiagnostic>[],
+}) => <ExpectedDiagnostic>[
+  t.lintAt(src, '_commit(w)', length: '_commit'.length),
+  t.lintAt(src, '_commitInTransaction(w)', length: 20),
+  t.lintAt(src, '_commitInTransaction(w)', occurrence: 1, length: 20),
+  t.lintAt(src, 'upsertReaderPosition'),
+  ...extra,
+  t.lintAt(src, '_commit(w)', occurrence: 1, length: '_commit'.length),
+];
 
 const String _navigation =
     'lib/src/pages/implementations/reader_fushi/navigation.part.dart';
@@ -461,6 +601,15 @@ class ReadingPositionDriver {
   int get generation => _machine.hashCode;
 }
 ''';
+
+/// 进度仓文件里的规则用例（[ReaderPositionWriters.kernelKind]）。
+class ReaderProgressKernelTest extends ReaderPositionWriterTest {
+  @override
+  String get packageDir => 'packages/fushi_audio';
+
+  static const String storeInPackage =
+      'lib/src/audiobook/reader_progress_store.dart';
+}
 
 class ReaderPositionWriterTest extends FushiRuleTest {
   static const String driverInPackage =

@@ -107,7 +107,8 @@ final class ReaderProgressStore {
   ///
   /// [anchorOf]：库里一行在本阅读器坐标里的精确锚——阅读器从这一行恢复后会报告的那个
   /// 锚（见 [ReaderAnchorOf]）。会话的一切「动没动」判断（基线、库里现行行、外部落地对
-  /// 会话位置）都先经它换到阅读器自己的坐标再比较：别的写者（云同步、Kavita、重置、
+  /// 会话位置）都在比较的那一刻经它换到阅读器当下的坐标再比较（它可以读阅读器可变的
+  /// 状态，如漫画的阅读模式；开书时模式还没定、会话中途切模式都不影响）：别的写者（云同步、Kavita、重置、
   /// 导入）写的是 [ReaderCharAnchor.none]，阅读器报告的是它自己的锚（PDF 恒 exact(0)），
   /// 直接拿库里的列比，没动过的会话也会被判成动过。
   ///
@@ -123,10 +124,13 @@ final class ReaderProgressStore {
     this,
     bookUid,
     anchorOf,
-    ReaderProgressMark.of(opened, anchorOf),
+    ReaderProgressMark.of(opened),
     onExternalLanding,
   );
 
+  /// 落库内核（一个事务 + 落地广播）。私有，但同样打 `@progressWriter`：进度仓文件里
+  /// 对它的每个引用都登记在账（见 [ProgressWriter]）。
+  @progressWriter
   Future<ReaderProgressOutcome> _commit(
     ReaderProgressWrite write, {
     required Future<void> Function()? alongside,
@@ -142,7 +146,8 @@ final class ReaderProgressStore {
     return outcome;
   }
 
-  /// 已在事务里：读当前行、裁决、写入 / 跑附带写入。
+  /// 已在事务里：读当前行、裁决、写入 / 跑附带写入。唯一调数据库写入 API 的地方。
+  @progressWriter
   Future<ReaderProgressOutcome> _commitInTransaction(
     ReaderProgressWrite write, {
     required Future<void> Function()? alongside,
@@ -273,6 +278,11 @@ final class ReaderProgressStore {
 /// analyzer 规则 `fushi_reader_position_single_writer` 的 commitKind 按这个注解认写口
 /// （不按方法名写死）：每个引用打了它的成员（含子类覆写、tear-off、级联）的地方都要在
 /// 账本里登记。进度仓 / 会话新增会落库的公开成员一律打上它。
+///
+/// 私有的落库内核（[ReaderProgressStore._commit] / `_commitInTransaction`）也打：规则
+/// 把进度仓文件里对内核、数据库写入 API、表对象的每个引用算作 `progressKernel`，账本
+/// 按现有的确切次数登记。新加的公开写口就算忘了打注解，也一定要经过这些地方之一，
+/// 进度仓的计数随之超额——守口不靠定义处记得加注解。
 final class ProgressWriter {
   const ProgressWriter._();
 }
@@ -352,7 +362,8 @@ sealed class ReaderCharAnchor {
 
 /// 库里一行 [row] 在某个阅读器坐标里的精确锚：阅读器从这一行恢复后会报告的锚。
 ///
-/// 会话的「动没动」判断只在阅读器自己的坐标里做（[ReaderProgressStore.openSession]）。
+/// 会话的「动没动」判断只在阅读器自己的坐标里做（[ReaderProgressStore.openSession]），
+/// 每次比较现调：返回值跟随阅读器此刻的状态，进度仓不缓存它的结果。
 /// 例：PDF 恒 `exact(0)`（页就是位置）；漫画按当前模式把行的页内千分比换回它报告的锚；
 /// 小说行有精确锚给 `exact`，没有（别的写者只给了分数）给 [ReaderCharAnchor.unmeasured]
 /// ——恢复走分数，量出的精确偏移与这一行是同一个位置。
@@ -499,56 +510,55 @@ final class ReaderProgressKept extends ReaderProgressOutcome {
 /// 会话最后一次「看见」的库里位置：开书时恢复所用的行、会话自己最后一次写入（或判为
 /// 已在位）的行、或会话最后一次采纳的外部落地。没有行时时间戳为 0、位置为书首。
 ///
-/// 位置是完整的，且在阅读器自己的坐标里：分数坐标 ([sectionIndex], [normCharOffset]) 加
-/// 经 [ReaderAnchorOf] 换过的精确锚 [anchor]。漫画 webtoon / 连续模式的页内滚动只体现在
-/// 精确锚上（分数恒 0），只比分数会把「同一张长图里滚过」判成没动过；精确锚不换坐标直接
-/// 拿库里的列比，又会把「别的写者只给了分数的行」判成动过。
+/// 存的是库里那一行本身（原始列），不存换算好的锚：位置的比较一律在比较的那一刻经
+/// 阅读器的 [ReaderAnchorOf] 换到阅读器当下的坐标（[samePlace]）。锚若在建标记时就算
+/// 好，它就固定在当时的坐标里——漫画开书时阅读模式还没定下、或会话中途切了
+/// webtoon / 翻页，基线锚与阅读器之后报告的锚不在同一个坐标里，没动过的会话会被判成
+/// 动过（BUG-5655 第 4 轮复审）。
+///
+/// 位置是完整的：分数坐标 ([sectionIndex], [normCharOffset]) 加精确锚。漫画 webtoon /
+/// 连续模式的页内滚动只体现在精确锚上（分数恒 0），只比分数会把「同一张长图里滚过」
+/// 判成没动过；精确锚不换坐标直接拿库里的列比，又会把「别的写者只给了分数的行」判成
+/// 动过。
 final class ReaderProgressMark {
-  const ReaderProgressMark({
-    required this.updatedAt,
-    required this.sectionIndex,
-    required this.normCharOffset,
-    required this.anchor,
-  });
-
-  /// 库里的行 [position]（没有行 = 书首、时间戳 0）在 [anchorOf] 坐标里的标记。
-  factory ReaderProgressMark.of(
-    ReaderPosition? position,
-    ReaderAnchorOf anchorOf,
-  ) {
-    final ReaderPosition row = position ?? _bookStart();
-    return ReaderProgressMark(
-      updatedAt: row.updatedAt,
-      sectionIndex: row.sectionIndex,
-      normCharOffset: row.normCharOffset,
-      anchor: anchorOf(row),
-    );
-  }
+  /// 库里的行 [position] 的标记（没有行 = 书首、无精确锚、时间戳 0）。
+  ReaderProgressMark.of(ReaderPosition? position)
+    : updatedAt = position?.updatedAt ?? 0,
+      sectionIndex = position?.sectionIndex ?? 0,
+      normCharOffset = position?.normCharOffset ?? 0,
+      charOffset = position?.charOffset,
+      _bookUid = position?.bookUid ?? '';
 
   final int updatedAt;
   final int sectionIndex;
   final int normCharOffset;
 
-  /// 精确锚（阅读器坐标）。
-  final ReaderCharAnchor anchor;
+  /// 库里的精确锚列（`null` = 无锚），未换坐标。
+  final int? charOffset;
 
-  /// 会话位置 ([section], [normCharOffset], [charAnchor]) 是不是本标记的位置。
+  final String _bookUid;
+
+  /// 会话位置 ([section], [normCharOffset], [charAnchor]，阅读器坐标) 是不是本标记的
+  /// 位置。本标记的行此刻经 [anchorOf] 换到阅读器坐标再比（每次比较都现算，跟随阅读器
+  /// 当下的模式）。
   bool samePlace(
     int section,
     int normCharOffset,
-    ReaderCharAnchor charAnchor,
-  ) =>
+    ReaderCharAnchor charAnchor, {
+    required ReaderAnchorOf anchorOf,
+  }) =>
       sectionIndex == section &&
       this.normCharOffset == normCharOffset &&
-      charAnchor.sameAs(anchor);
-}
+      charAnchor.sameAs(anchorOf(_row()));
 
-/// 没有行时会话所在的位置：书首、无精确锚、时间戳 0（阅读器从书首开读）。
-ReaderPosition _bookStart() => ReaderPosition()
-  ..bookUid = ''
-  ..sectionIndex = 0
-  ..normCharOffset = 0
-  ..updatedAt = 0;
+  /// 交给 [ReaderAnchorOf] 的行（每次新建：换算函数拿到的是副本，改不动标记）。
+  ReaderPosition _row() => ReaderPosition()
+    ..bookUid = _bookUid
+    ..sectionIndex = sectionIndex
+    ..normCharOffset = normCharOffset
+    ..charOffset = charOffset
+    ..updatedAt = updatedAt;
+}
 
 /// 会话写入 / 外部落地的裁决结果。
 enum ReaderSessionVerdict {
@@ -565,7 +575,8 @@ enum ReaderSessionVerdict {
 /// 会话写入的裁决（与 [reconcileSessionLanding] 同一条规则）。
 ///
 /// 位置一律按完整位置（分数坐标 + 精确锚，[ReaderCharAnchor.sameAs]）比较，且都在会话
-/// 阅读器的坐标里：[base] 已是，库里现行行 [current] 先经 [anchorOf] 换过来。
+/// 阅读器此刻的坐标里：[base] 与库里现行行 [current] 都在这一次比较里经同一个
+/// [anchorOf] 换过来（基线不带建标记时的旧坐标）。
 /// - 库里的行仍是会话最后看见的那一行（[base]）：没有别人写过，写。
 /// - 别人写过，库里已经是会话的位置（只差时间戳）：已在位，不写，基线挪到现行行。
 /// - 别人写过，而会话要写的位置还是它最后看见的位置——会话里用户没动过（例如关书
@@ -584,13 +595,20 @@ ReaderSessionVerdict arbitrateSessionWrite({
     return ReaderSessionVerdict.keepSession;
   }
   if (current != null &&
-      ReaderProgressMark.of(
-        current,
-        anchorOf,
-      ).samePlace(sectionIndex, normCharOffset, charAnchor)) {
+      ReaderProgressMark.of(current).samePlace(
+        sectionIndex,
+        normCharOffset,
+        charAnchor,
+        anchorOf: anchorOf,
+      )) {
     return ReaderSessionVerdict.aligned;
   }
-  return base.samePlace(sectionIndex, normCharOffset, charAnchor)
+  return base.samePlace(
+        sectionIndex,
+        normCharOffset,
+        charAnchor,
+        anchorOf: anchorOf,
+      )
       ? ReaderSessionVerdict.keepCurrent
       : ReaderSessionVerdict.keepSession;
 }
@@ -683,7 +701,7 @@ final class ReaderProgressSession {
     switch (outcome) {
       case ReaderProgressWritten(:final ReaderPosition position):
       case ReaderProgressAligned(current: final ReaderPosition position):
-        _base = ReaderProgressMark.of(position, _anchorOf);
+        _base = ReaderProgressMark.of(position);
       case ReaderProgressKept():
     }
     return outcome;
@@ -709,12 +727,11 @@ final class ReaderProgressSession {
       anchorOf: _anchorOf,
     );
     if (verdict == ReaderSessionVerdict.aligned) {
-      _base = ReaderProgressMark.of(landed, _anchorOf);
+      _base = ReaderProgressMark.of(landed);
     }
     return verdict;
   }
 
   /// 页面已跟到外部落地的 [landed]：它成为会话最后看见的位置。
-  void follow(ReaderPosition landed) =>
-      _base = ReaderProgressMark.of(landed, _anchorOf);
+  void follow(ReaderPosition landed) => _base = ReaderProgressMark.of(landed);
 }

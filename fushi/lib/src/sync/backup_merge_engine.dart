@@ -134,9 +134,6 @@ class BackupMergeEngine {
   /// 插回来只是打不开的空壳（维护者 2026-11-16）。空 = 只认 `book_tombstones`。
   final Set<String> _excludedBookKeys;
 
-  /// [_excludedBookKeys] 的连接级临时表，[_mergeMainDatabase] 事务开头建、结尾删。
-  static const String _excludedBookKeysTable = 'temp.merge_excluded_book_keys';
-
   /// 本次合并比较时间戳用的「现在」（毫秒）。一次合并只取一次，所有 LWW 语句同一口径。
   late final int _nowMs = DateTime.now().millisecondsSinceEpoch;
 
@@ -153,46 +150,20 @@ class BackupMergeEngine {
   String _landedStamp(String srcStamp) =>
       capFutureSyncStampSql(srcStamp, nowMs: _nowMs);
 
-  /// 「这本书不得落进本库」的 bookKey 子查询：删除墓碑，加上 [_excludedBookKeys]。
-  /// 只在 [_mergeMainDatabase] 内使用（临时表只在那里存在）。
-  String get _blockedBookKeysSubquery => _excludedBookKeys.isEmpty
-      ? '(SELECT book_key FROM book_tombstones)'
-      : '(SELECT book_key FROM book_tombstones '
-            'UNION ALL SELECT book_key FROM $_excludedBookKeysTable)';
-
-  /// src 行的 bookKey 表达式 [keyExpr] 不在阻挡集合（删除墓碑 + [_excludedBookKeys]）里的
-  /// 条件，排除集合以参数绑定、不依赖临时表：只读的预览（[preview]）在合并事务之外跑，
-  /// 它与合并里读 src 的查询共用这一份，预览计数与实际落地按同一个阻挡集合
-  /// （与 [_blockedBookKeysSubquery] 同一集合）。
-  ({String sql, List<Variable<Object>> variables}) _notBlockedBookKey(
-    String keyExpr,
-  ) {
-    final List<String> excluded = _excludedBookKeys.toList(growable: false);
-    return (
-      sql:
-          '$keyExpr NOT IN (SELECT book_key FROM book_tombstones)'
-          '${excluded.isEmpty ? '' : ' AND $keyExpr NOT IN '
-                    '(${List<String>.filled(excluded.length, '?').join(', ')})'}',
-      variables: <Variable<Object>>[
-        for (final String key in excluded) Variable<String>(key),
-      ],
-    );
-  }
-
-  Future<void> _createExcludedBookKeysTable() async {
-    if (_excludedBookKeys.isEmpty) return;
-    await _db.customStatement('DROP TABLE IF EXISTS $_excludedBookKeysTable');
-    await _db.customStatement(
-      'CREATE TEMP TABLE merge_excluded_book_keys '
-      '(book_key TEXT PRIMARY KEY)',
-    );
-    for (final String key in _excludedBookKeys) {
-      await _db.customStatement(
-        'INSERT OR IGNORE INTO $_excludedBookKeysTable (book_key) VALUES (?)',
-        <Object?>[key],
-      );
-    }
-  }
+  /// 「这本书不得落进本库」：src 行的 bookKey 表达式 [keyExpr] 不在阻挡集合（删除墓碑 +
+  /// [_excludedBookKeys]）里的条件。
+  ///
+  /// 阻挡集合只有这一份实现：合并里的书库行、srt、audio_cues、有声书位置、阅读位置，
+  /// 和只读的预览（[preview]，在合并事务之外跑）都用它，预览计数与实际落地按同一个
+  /// 集合判。排除集合以一个参数（JSON 数组，`json_each` 展开）绑定，不依赖只在合并
+  /// 事务里存在的临时表，也不随排除的书数增加绑定变量的个数。[excluded] 是要绑到
+  /// 那一个 `?` 上的值。
+  ({String sql, String excluded}) _notBlockedBookKey(String keyExpr) => (
+    sql:
+        '$keyExpr NOT IN (SELECT book_key FROM book_tombstones) '
+        'AND $keyExpr NOT IN (SELECT value FROM json_each(?))',
+    excluded: jsonEncode(_excludedBookKeys.toList(growable: false)),
+  );
 
   /// Per-category merge gate (the `BackupCategory.name`s the user kept ticked in
   /// the import dialog); null = merge every category (legacy full merge). Only
@@ -269,7 +240,6 @@ class BackupMergeEngine {
 
   Future<void> _mergeMainDatabase() async {
     await _db.transaction(() async {
-      await _createExcludedBookKeysTable();
       // 书 / 视频行的 source_id 是两库各自的 media_sources 自增 id，先建好
       // src → 本机来源的身份映射，插行时逐行换（BUG-5392）。
       await _buildSourceIdMap();
@@ -400,7 +370,6 @@ class BackupMergeEngine {
       }
       await _db.customStatement('DROP TABLE IF EXISTS $_gameMapTable');
       await _db.customStatement('DROP TABLE IF EXISTS $_sourceMapTable');
-      await _db.customStatement('DROP TABLE IF EXISTS $_excludedBookKeysTable');
     });
   }
 
@@ -795,15 +764,18 @@ class BackupMergeEngine {
     String keyColumn, {
     bool skipBookTombstones = false,
   }) async {
-    final ({String sql, List<Variable<Object>> variables})? guard =
-        skipBookTombstones ? _notBlockedBookKey('s.$keyColumn') : null;
+    final ({String sql, String excluded})? guard = skipBookTombstones
+        ? _notBlockedBookKey('s.$keyColumn')
+        : null;
     final row = await _db
         .customSelect(
           'SELECT COUNT(*) AS c FROM $_srcAlias.$table AS s '
           'WHERE NOT EXISTS (SELECT 1 FROM $table AS t '
           'WHERE t.$keyColumn = s.$keyColumn)'
           '${guard == null ? '' : ' AND ${guard.sql}'}',
-          variables: guard?.variables ?? const <Variable<Object>>[],
+          variables: <Variable<Object>>[
+            if (guard != null) Variable<String>(guard.excluded),
+          ],
         )
         .getSingle();
     return row.data['c'] as int;
@@ -853,20 +825,20 @@ class BackupMergeEngine {
   ///
   /// v82 起 book_uid 经 [_srcBookUidRekey] 双侧换键（两库随机 uid 不可直比）；删除墓碑
   /// 与用户在导入对话框里排除的书（[_excludedBookKeys]）的位置一律不落（TODO-1195
-  /// part B）。预览（[_countReaderPositionChanges]）与合并（[_mergeReaderPositions]）
-  /// 走这同一份查询：排除集合以参数传入、不依赖只在合并事务里存在的临时表，预览计数与
-  /// 实际落地按同一个阻挡集合。来源时刻是 src 行的 `updated_at`（原值交出，毒戳的比较
+  /// part B，[_notBlockedBookKey]）。预览（[_countReaderPositionChanges]）与合并
+  /// （[_mergeReaderPositions]）走这同一份查询，预览计数与实际落地按同一个阻挡集合。来源时刻是 src 行的 `updated_at`（原值交出，毒戳的比较
   /// 与截断在进度仓）；「只补缺」合并（[_fillMissingOnly]）只落本库没有的书。
   Future<List<AdoptedProgressWrite>> _srcReaderPositionWrites() async {
-    final ({String sql, List<Variable<Object>> variables}) guard =
-        _notBlockedBookKey(_srcBookKeyForTombstone);
+    final ({String sql, String excluded}) guard = _notBlockedBookKey(
+      _srcBookKeyForTombstone,
+    );
     final List<QueryRow> rows = await _db
         .customSelect(
           'SELECT $_srcBookUidRekey AS book_uid, s.section_index, '
           's.norm_char_offset, s.char_offset, s.updated_at '
           'FROM $_srcAlias.reader_positions AS s '
           'WHERE ${guard.sql}',
-          variables: guard.variables,
+          variables: <Variable<Object>>[Variable<String>(guard.excluded)],
         )
         .get();
     return <AdoptedProgressWrite>[
@@ -918,15 +890,16 @@ class BackupMergeEngine {
     await _assertIntegerForeignKeysRemapped(table);
     final List<String> cols = await _columnsExceptId(table);
     final String colList = cols.join(', ');
-    final String tombCol = tombstoneKeyColumn ?? keyColumn;
-    final String tombstoneGuard = skipBookTombstones
-        ? 'AND s.$tombCol NOT IN $_blockedBookKeysSubquery '
-        : '';
+    final ({String sql, String excluded})? guard = skipBookTombstones
+        ? _notBlockedBookKey('s.${tombstoneKeyColumn ?? keyColumn}')
+        : null;
     await _db.customStatement(
       'INSERT INTO $table ($colList) '
       'SELECT $colList FROM $_srcAlias.$table AS s '
       'WHERE NOT EXISTS (SELECT 1 FROM $table AS t '
-      'WHERE t.$keyColumn = s.$keyColumn) $tombstoneGuard',
+      'WHERE t.$keyColumn = s.$keyColumn)'
+      '${guard == null ? '' : ' AND ${guard.sql}'}',
+      <Object?>[if (guard != null) guard.excluded],
     );
   }
 
@@ -953,20 +926,24 @@ class BackupMergeEngine {
               'ELSE s.uid END';
         })
         .join(', ');
+    final ({String sql, String excluded}) guard = _notBlockedBookKey(
+      's.book_key',
+    );
     final String where =
         'NOT EXISTS (SELECT 1 FROM epub_books AS t '
         'WHERE t.book_key = s.book_key) '
-        'AND s.book_key NOT IN $_blockedBookKeysSubquery';
+        'AND ${guard.sql}';
     final List<String> privateKeys = await _privateSourceKeysToInsert(
       'epub_books',
       'book_key',
       where,
-      const <Object?>[],
+      <Object?>[guard.excluded],
     );
     await _db.customStatement(
       'INSERT INTO epub_books ($colList) '
       'SELECT $selList FROM $_srcAlias.epub_books AS s '
       'WHERE $where',
+      <Object?>[guard.excluded],
     );
     await _carrySourcePrivacy(
       TagHostKind.epub,
@@ -1388,13 +1365,17 @@ class BackupMergeEngine {
     await _assertIntegerForeignKeysRemapped('audio_cues');
     final List<String> cols = await _columnsExceptId('audio_cues');
     final String colList = cols.join(', ');
+    // TODO-1195 part B: never bring back a deleted book's cues.
+    final ({String sql, String excluded}) guard = _notBlockedBookKey(
+      's.book_key',
+    );
     await _db.customStatement(
       'INSERT INTO audio_cues ($colList) '
       'SELECT $colList FROM $_srcAlias.audio_cues AS s '
       'WHERE NOT EXISTS (SELECT 1 FROM audio_cues AS t '
       'WHERE t.book_key = s.book_key) '
-      // TODO-1195 part B: never bring back a deleted book's cues.
-      'AND s.book_key NOT IN $_blockedBookKeysSubquery',
+      'AND ${guard.sql}',
+      <Object?>[guard.excluded],
     );
   }
 
@@ -2416,16 +2397,20 @@ class BackupMergeEngine {
   /// backup positions for books the device lacks are added, without clobbering
   /// the device's existing positions.
   ///
-  /// 与书库行同一道「这本书不得落进本库」闸（[_blockedBookKeysSubquery]：删除墓碑 +
+  /// 与书库行同一道「这本书不得落进本库」闸（[_notBlockedBookKey]：删除墓碑 +
   /// `excludedBookKeys`）：被挡住的书，它的进度也不落，否则恢复后留下没有书的孤儿
   /// 进度，按同一 key 重新导入时还会捡回删除前的旧进度。
   Future<void> _mergeAudiobookPositionPrefs() async {
+    final ({String sql, String excluded}) guard = _notBlockedBookKey(
+      _audiobookPositionBookKey,
+    );
     await _db.customStatement(
       'INSERT INTO preferences ("key", "value") '
       'SELECT "key", "value" FROM $_srcAlias.preferences AS s '
       "WHERE s.\"key\" LIKE 'audiobook_pos_%' "
       'AND NOT EXISTS (SELECT 1 FROM preferences AS t WHERE t."key" = s."key") '
-      'AND $_audiobookPositionBookKey NOT IN $_blockedBookKeysSubquery',
+      'AND ${guard.sql}',
+      <Object?>[guard.excluded],
     );
   }
 

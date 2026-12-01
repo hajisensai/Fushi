@@ -493,11 +493,12 @@ void main() {
         ..sectionIndex = 8
         ..normCharOffset = 0
         ..updatedAt = 2000;
-      const ReaderProgressMark base = ReaderProgressMark(
-        updatedAt: 1000,
-        sectionIndex: 3,
-        normCharOffset: 0,
-        anchor: ReaderCharAnchor.none,
+      final ReaderProgressMark base = ReaderProgressMark.of(
+        ReaderPosition()
+          ..bookUid = 's'
+          ..sectionIndex = 3
+          ..normCharOffset = 0
+          ..updatedAt = 1000,
       );
       ReaderSessionVerdict at(int section) => reconcileSessionLanding(
         base: base,
@@ -763,6 +764,68 @@ void main() {
       expect((await repo.findByBookUid('wt'))!.charOffset, 300);
       await session.close();
     });
+
+    // BUG-5655 第 4 轮复审：基线的锚不能在建标记时就算死。漫画开书时阅读模式还没定下
+    // （openSession 早于模式落定），会话中途也能切 webtoon / 翻页；anchorOf 读的是阅读器
+    // 可变的模式。基线若存的是开会话那一刻算好的锚（翻页模式 = exact(0)），切到 webtoon
+    // 后阅读器从这一行恢复报告的是 exact(500)，没动过的会话被判成动过：不跟外部落地，
+    // 关书 flush 还把它盖回去。
+    test(
+      'the base row is re-anchored in the reader mode at compare time',
+      () async {
+        bool webtoon = false;
+        ReaderCharAnchor mangaAnchor(ReaderPosition row) =>
+            ReaderCharAnchor.exact(webtoon ? webtoonOffset(row.charOffset) : 0);
+        await repo.commit(
+          LocalProgressWrite(
+            bookUid: 'mode',
+            sectionIndex: 3,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(500),
+            atMs: 1000,
+          ),
+        );
+        final ReaderPosition opened = (await repo.findByBookUid('mode'))!;
+        expect(opened.charOffset, 500);
+        final ReaderProgressSession session = repo.openSession(
+          'mode',
+          opened: opened,
+          anchorOf: mangaAnchor,
+        );
+        webtoon = true;
+        await land('mode');
+        final ReaderPosition landed = (await repo.findByBookUid('mode'))!;
+        expect(
+          session.reconcile(
+            landed,
+            sectionIndex: 3,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(500),
+          ),
+          ReaderSessionVerdict.keepCurrent,
+          reason: '开书后才定下 webtoon：恢复到 500 千分比、一下没动',
+        );
+        final ReaderProgressOutcome flush = await session.commit(
+          sectionIndex: 3,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(500),
+        );
+        expect(flush, isA<ReaderProgressKept>());
+        expect((await repo.findByBookUid('mode'))!.sectionIndex, 8);
+        // 中途切回翻页：基线同样按翻页模式重算（exact(0)），没翻过的会话仍判没动过。
+        webtoon = false;
+        expect(
+          session.reconcile(
+            landed,
+            sectionIndex: 3,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(0),
+          ),
+          ReaderSessionVerdict.keepCurrent,
+        );
+        await session.close();
+      },
+    );
 
     test('anchors compare within one domain', () {
       const ReaderCharAnchor e0 = ReaderCharAnchor.exact(0);

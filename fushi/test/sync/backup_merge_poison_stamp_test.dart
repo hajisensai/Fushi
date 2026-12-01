@@ -282,6 +282,11 @@ void main() {
       await src.upsertReaderPosition(
         position('src-drop-new', sectionIndex: 2, updatedAt: now - 100),
       );
+      // 有声书位置走同一道阻挡集合（BUG-5655 第 4 轮复审：集合只有一份实现）。
+      await src.customStatement(
+        'INSERT INTO preferences ("key", "value") VALUES '
+        "('audiobook_pos_drop-new', '11'), ('audiobook_pos_keep', '12')",
+      );
     });
     final FushiDatabase target = await buildTarget((FushiDatabase t) async {
       await t.insertEpubBook(book('keep', 'tgt-keep'));
@@ -309,5 +314,16 @@ void main() {
     expect((await target.getReaderPosition('tgt-drop'))!.sectionIndex, 1);
     expect(await target.getReaderPosition('src-drop-new'), isNull);
     expect(await target.getEpubBook('drop-new'), isNull);
+    final List<String> audiobookPositions = <String>[
+      for (final QueryRow r
+          in await target
+              .customSelect(
+                'SELECT "key" FROM preferences '
+                "WHERE \"key\" LIKE 'audiobook_pos_%' ORDER BY \"key\"",
+              )
+              .get())
+        r.read<String>('key'),
+    ];
+    expect(audiobookPositions, <String>['audiobook_pos_keep']);
   });
 }
