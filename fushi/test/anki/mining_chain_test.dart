@@ -107,6 +107,8 @@ class _HitReview implements SrsMiner {
           kind: CardSourceKind.book,
           uid: 'book-uid',
           sourceId: _sourceId,
+          chapterIndex: 0,
+          charOffset: 0,
         ).toHtml(),
       };
 
