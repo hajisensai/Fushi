@@ -40,6 +40,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/intake/video_storage_presence.dart'
+    show videoStorageVolumeRoot;
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
@@ -121,8 +123,11 @@ void debugOverrideMediaPathExists(MediaPathExistsQuery? query) {
 /// [path] 所在「卷」的键：同一个键上的路径共享同一个挂载，卡住时一起卡住。
 ///
 /// Windows：盘符根（`Z:\`）或 UNC 共享根（`\\server\share\`），大小写不敏感。
-/// POSIX：根下前两级（`/Volumes/nas`、`/mnt/share`、`/run/user`）——网络挂载点通常就在
-/// 这一层；取得再浅会把整台机器都算成一个卷，一处卡住全盘熔断。
+/// POSIX：可插拔存储容器下的路径（`/Volumes/<卷>`、`/mnt/<卷>`、安卓
+/// `/storage/<卷号>`、`/media/<用户>/<卷>`……）与「存储在不在线」用同一个卷根
+/// （[videoStorageVolumeRoot]，粒度只在那里写一次）；不在这些容器下的路径那边的卷根是
+/// `/`，熔断不能按它分（一处卡住会全盘熔断），退到根下前两级（`/home/me`、
+/// `/run/user`）——网络挂载点通常就在这一层。
 String mediaVolumeKeyOf(String path) {
   if (_looksLikeWindowsPath(path)) {
     // rootPrefix 给 `Z:\` / `z:/` / `\\server\share\`：统一分隔符、去尾分隔符、转小写。
@@ -132,6 +137,8 @@ String mediaVolumeKeyOf(String path) {
     }
     return root.toLowerCase();
   }
+  final String? volume = videoStorageVolumeRoot(path);
+  if (volume != null && volume != '/') return volume;
   final List<String> parts = p.posix.split(p.posix.normalize(path));
   if (parts.isEmpty || parts.first != '/') return parts.isEmpty ? '' : '.';
   return p.posix.joinAll(parts.take(3));
