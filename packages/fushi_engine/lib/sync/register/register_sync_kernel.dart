@@ -11,9 +11,13 @@
 /// - [PreconditionedRegisterRemote]：远端读、带前置条件的写（回执 [LivePushStatus]）、
 ///   绑定作用域（给出基线槽 [RegisterSlot]）。
 ///
+/// - [RegisterEntryLock]：条目资源锁（BUG-4432），内核自己持锁的入口（[RegisterSyncKernel.reportLive]）
+///   与调用方要在同一把锁里跑的整段（[RegisterSyncKernel.withEntryLock]）都走它。
+///
 /// 只有支持「带前置条件的写」的远端能驱动本内核：云文件箱只有「读 + 无条件写」，它
-/// 只复用纯判定（[decideRegisterThreeWay]）与基线，不接这里的推送状态机——类型上就
-/// 接不进来，不靠运行时开关。
+/// 复用纯判定（[decideRegisterThreeWay]）、基线槽的读与记（[RegisterBaselineStore]）与
+/// 落地截戳（[registerWithCappedStamp]），不接这里的推送状态机——类型上就接不进来，不靠
+/// 运行时开关。
 library;
 
 import 'package:fushi_core/fushi_core.dart';
@@ -63,6 +67,84 @@ typedef RegisterBaselineSnapshot = ({
   Map<String, int> baselines,
   Map<String, int> pending,
 });
+
+/// 一个基线槽（`sync_baselines` 里一个存储维度，外加可选的「待确认」维度）的读与记。
+/// 寄存器的基线只经这里落库：互联 live 的 [RegisterSyncKernel] 与云文件箱进度共用，
+/// 「记基线即作废待确认行」这类纪律只写一次。
+final class RegisterBaselineStore<V, B> {
+  const RegisterBaselineStore({
+    required FushiDatabase db,
+    required this.semantics,
+    required this.baseDimension,
+    this.pendingDimension,
+  }) : _db = db;
+
+  final FushiDatabase _db;
+
+  /// 值语义（基线的编解码）。
+  final RegisterSemantics<V, B> semantics;
+
+  /// 「上次两端达成一致的值」的存储维度。
+  final String baseDimension;
+
+  /// 「已发出、尚未确认」的推送值的存储维度；远端没有待确认语义（云文件箱）时为 null。
+  final String? pendingDimension;
+
+  /// [assetKey] 的基线（没有 → null）。
+  Future<B?> read(String assetKey) async => semantics.baselineFromStored(
+    await _db.getSyncBaseline(assetKey, baseDimension),
+  );
+
+  /// [assetKey] 的「待确认」值（没有，或本槽无待确认维度 → null）。
+  Future<B?> readPending(String assetKey) async {
+    final String? dim = pendingDimension;
+    if (dim == null) return null;
+    return semantics.baselineFromStored(
+      await _db.getSyncBaseline(assetKey, dim),
+    );
+  }
+
+  /// 记下两端此刻达成一致的基线；同时作废「待确认」行（两端已对齐，它不再携带信息）。
+  Future<void> record(String assetKey, B agreed) async {
+    await _db.setSyncBaseline(
+      assetKey,
+      baseDimension,
+      semantics.encodeBaseline(agreed),
+    );
+    await dropPending(assetKey);
+  }
+
+  /// 记下「待确认」值。本槽没有待确认维度时是编程错误。
+  Future<void> recordPending(String assetKey, B value) => _db.setSyncBaseline(
+    assetKey,
+    pendingDimension!,
+    semantics.encodeBaseline(value),
+  );
+
+  /// 删「待确认」行。
+  Future<void> dropPending(String assetKey) async {
+    final String? dim = pendingDimension;
+    if (dim != null) await _db.deleteSyncBaseline(assetKey, dim);
+  }
+
+  /// 一次读齐本槽全部条目的基线与「待确认」基线（两条查询）。
+  Future<RegisterBaselineSnapshot> snapshot() async {
+    final String? dim = pendingDimension;
+    return (
+      baselines: await _db.getSyncBaselinesForDimension(baseDimension),
+      pending: dim == null
+          ? const <String, int>{}
+          : await _db.getSyncBaselinesForDimension(dim),
+    );
+  }
+}
+
+/// 一个条目的资源锁（BUG-4432）：同一条目的「读基线 / 本端 → 判定 → 写远端 / 本端 →
+/// 记基线」必须原子，锁罩住网络往返。由适配层按既有资源键实现（书锁 / 播放位置锁）。
+abstract interface class RegisterEntryLock<K> {
+  /// 拿到 [key] 的条目锁后跑 [body]，结束（含抛错）时释放。不可重入。
+  Future<T> withEntryLock<T>(K key, Future<T> Function() body);
+}
 
 /// 一条寄存器一次完整同步的结局（[RegisterSyncKernel.syncOne]）。
 ///
@@ -119,17 +201,21 @@ abstract interface class PreconditionedRegisterRemote<K, V, B> {
 /// 进度类寄存器的三方同步内核。一个实例一生只绑一台远端（[bind]），基线读写都落那台
 /// 远端的槽，远端读写都钉住它；sweep 每轮、弹窗每次加载各建新实例。
 ///
-/// 调用方须持有这一条目的资源锁（书锁 / 播放位置锁）：「读基线 / 本端 → 判定 → 写远端 /
-/// 本端 → 记基线」必须原子（BUG-4432）。
+/// 条目锁（BUG-4432）：「读基线 / 本端 → 判定 → 写远端 / 本端 → 记基线」必须原子。
+/// 内核自己发起的整段（[reportLive]）在内核里拿 [RegisterEntryLock]；sweep、开播、弹窗
+/// 这类「读远端 → [syncOne] / [pushLocal] / [applyRemote] / [alignSynced]」的整段由调用方
+/// 用 [withEntryLock]（同一把锁）罩住——锁不可重入，那几个步骤本身不再拿锁。
 base class RegisterSyncKernel<K, V, B> {
   RegisterSyncKernel({
     required FushiDatabase db,
     required this.semantics,
     required RegisterLocalStore<K, V> local,
     required PreconditionedRegisterRemote<K, V, B> remote,
+    required RegisterEntryLock<K> lock,
   }) : _db = db,
        _local = local,
-       _remote = remote;
+       _remote = remote,
+       _lock = lock;
 
   final FushiDatabase _db;
 
@@ -137,15 +223,21 @@ base class RegisterSyncKernel<K, V, B> {
   final RegisterSemantics<V, B> semantics;
   final RegisterLocalStore<K, V> _local;
   final PreconditionedRegisterRemote<K, V, B> _remote;
+  final RegisterEntryLock<K> _lock;
 
   Future<void>? _binding;
-  RegisterSlot? _slot;
+  RegisterBaselineStore<V, B>? _store;
 
   /// 绑到会话此刻所连的远端（BUG-4434）。同一实例只绑一次（并发调用 await 同一个）；
   /// 失败下次重试。不发请求。
   Future<void> bind() => _binding ??= _remote.bind().then(
     (RegisterSlot slot) {
-      _slot = slot;
+      _store = RegisterBaselineStore<V, B>(
+        db: _db,
+        semantics: semantics,
+        baseDimension: slot.baseDimension,
+        pendingDimension: slot.pendingDimension,
+      );
     },
     onError: (Object e, StackTrace st) {
       _binding = null;
@@ -153,15 +245,26 @@ base class RegisterSyncKernel<K, V, B> {
     },
   );
 
+  /// 在 [key] 的条目锁里跑 [body]（BUG-4432）。锁不可重入：[body] 里不能再调
+  /// [reportLive]。
+  Future<T> withEntryLock<T>(K key, Future<T> Function() body) =>
+      _lock.withEntryLock(key, body);
+
   /// 测试入口：绑定后的基线存储维度。
   @visibleForTesting
   Future<String> storageDimensionForTest() async {
     await bind();
-    return _slot!.baseDimension;
+    return _store!.baseDimension;
   }
 
-  String get _baseDim => _slot!.baseDimension;
-  String get _pendingDim => _slot!.pendingDimension;
+  /// 测试入口：绑定后的「待确认」存储维度。
+  @visibleForTesting
+  Future<String> pendingStorageDimensionForTest() async {
+    await bind();
+    return _store!.pendingDimension!;
+  }
+
+  RegisterBaselineStore<V, B> get _baselines => _store!;
 
   /// 本端当前值。
   Future<V> localValue(K key) => _local.read(key);
@@ -181,23 +284,16 @@ base class RegisterSyncKernel<K, V, B> {
   /// 与绑定的远端上次达成一致的基线（没有 → null）。
   Future<B?> baseline(K key) async {
     await bind();
-    return semantics.baselineFromStored(
-      await _db.getSyncBaseline(_local.assetKeyOf(key), _baseDim),
-    );
+    return _baselines.read(_local.assetKeyOf(key));
   }
 
-  Future<B?> _pending(K key) async => semantics.baselineFromStored(
-    await _db.getSyncBaseline(_local.assetKeyOf(key), _pendingDim),
-  );
+  Future<B?> _pending(K key) => _baselines.readPending(_local.assetKeyOf(key));
 
   /// 一次读齐全部条目的基线与「待确认」基线（两条查询），供 sweep 在内存里判定
   /// [isSettled]，免逐条读。
   Future<RegisterBaselineSnapshot> loadBaselineSnapshot() async {
     await bind();
-    return (
-      baselines: await _db.getSyncBaselinesForDimension(_baseDim),
-      pending: await _db.getSyncBaselinesForDimension(_pendingDim),
-    );
+    return _baselines.snapshot();
   }
 
   /// 两端已完全收敛、这一轮无事可做：两端值与时间戳都相同、基线已等于该值、没有
@@ -303,29 +399,22 @@ base class RegisterSyncKernel<K, V, B> {
   /// 记下两端此刻达成一致的基线；同时作废「待确认」推送（两端已对齐，它不再携带信息）。
   Future<void> recordBaseline(K key, B agreed) async {
     await bind();
-    final String assetKey = _local.assetKeyOf(key);
-    await _db.setSyncBaseline(
-      assetKey,
-      _baseDim,
-      semantics.encodeBaseline(agreed),
-    );
-    await _db.deleteSyncBaseline(assetKey, _pendingDim);
+    await _baselines.record(_local.assetKeyOf(key), agreed);
   }
 
   /// 推送前记下「待确认」值（见 [decide]）。先核对会话仍连着绑定的远端：换了远端就
   /// 不在这台远端的槽里留一条注定不会发出的「待确认」行（BUG-4434）。
   Future<void> _recordPending(K key, V value) {
     _remote.checkBound();
-    return _db.setSyncBaseline(
+    return _baselines.recordPending(
       _local.assetKeyOf(key),
-      _pendingDim,
-      semantics.encodeBaseline(semantics.baselineOf(value)),
+      semantics.baselineOf(value),
     );
   }
 
   /// 删「待确认」行：这次推送远端明确没采纳（BUG-4431），它不再携带信息。
   Future<void> _dropPending(K key) =>
-      _db.deleteSyncBaseline(_local.assetKeyOf(key), _pendingDim);
+      _baselines.dropPending(_local.assetKeyOf(key));
 
   /// 本端胜出：推给远端，**远端确认**后本端对齐到远端写后的时间戳、记基线（BUG-4431）。
   /// 返回推送结局与落定的值（确认时带远端写后的戳）。
@@ -472,8 +561,16 @@ base class RegisterSyncKernel<K, V, B> {
   ///
   /// 两者都没有（从未同步过）：现读远端跑一次 [decide]——synced 只记基线，pushLocal 以
   /// 读到的远端值为前置条件推送，applyRemote / conflict 不写（使用中不把远端值落到本端），
-  /// 返回 held。调用方须持有该条目的资源锁，锁罩住网络往返（BUG-4432）。
-  Future<({LiveReportResult result, B? baseline})> reportLive(
+  /// 返回 held。
+  ///
+  /// 整段在该条目的条目锁里跑（[RegisterEntryLock]，BUG-4432）：锁罩住网络往返，远端的
+  /// 写入顺序与基线的写入顺序一致——否则先确认的写可能后记基线，把基线倒退；sweep /
+  /// 弹窗也不会拿各自的旧判定与它交错落地。锁由内核自己拿，不靠调用方约定；已持该条目
+  /// 锁的调用方（锁不可重入）不能调它。
+  Future<({LiveReportResult result, B? baseline})> reportLive(K key, V live) =>
+      _lock.withEntryLock(key, () => _reportLiveUnderLock(key, live));
+
+  Future<({LiveReportResult result, B? baseline})> _reportLiveUnderLock(
     K key,
     V live,
   ) async {

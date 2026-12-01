@@ -107,6 +107,9 @@ final class _MemRemote<V, B>
 
   int writes = 0;
 
+  /// 每次写入前回调（核对写入发生在条目锁里）。
+  void Function(String key)? onWrite;
+
   @override
   Future<RegisterSlot> bind() async => slot;
 
@@ -132,6 +135,7 @@ final class _MemRemote<V, B>
   }) async {
     checkBound();
     writes++;
+    onWrite?.call(key);
     final V? third = thirdDevice?.call(key);
     if (third != null) values[key] = third;
     thirdDevice = null;
@@ -154,6 +158,21 @@ final class _MemRemote<V, B>
       },
       hostNow: r.next,
     );
+  }
+}
+
+/// 条目锁：记下此刻被持有的条目；同一条目重入即测试失败（真锁不可重入）。
+final class _MemLock implements RegisterEntryLock<String> {
+  final Set<String> held = <String>{};
+
+  @override
+  Future<T> withEntryLock<T>(String key, Future<T> Function() body) async {
+    if (!held.add(key)) throw StateError('entry lock "$key" re-entered');
+    try {
+      return await body();
+    } finally {
+      held.remove(key);
+    }
   }
 }
 
@@ -212,6 +231,7 @@ void _kernelSuite<V, B>(_Kind<V, B> kind) {
     late FushiDatabase db;
     late _MemLocal<V, B> local;
     late _MemRemote<V, B> remote;
+    late _MemLock lock;
     late RegisterSyncKernel<String, V, B> kernel;
 
     RegisterSyncKernel<String, V, B> kernelOn(_MemRemote<V, B> r) =>
@@ -220,10 +240,12 @@ void _kernelSuite<V, B>(_Kind<V, B> kind) {
           semantics: sem,
           local: local,
           remote: r,
+          lock: lock,
         );
 
     setUp(() {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
+      lock = _MemLock();
       local = _MemLocal<V, B>(sem, empty);
       remote = _MemRemote<V, B>(sem, empty, _slotA);
       kernel = kernelOn(remote);
@@ -408,6 +430,96 @@ void _kernelSuite<V, B>(_Kind<V, B> kind) {
           remote: v(9, now - 1000),
         ),
         RegisterSyncAction.applyRemote,
+      );
+    });
+
+    test('BUG-3528 实时上报确认丢失：待确认值已落在远端、基线仍旧，下一次上报 confirmed', () async {
+      await agreeAt(5, now - 3000);
+      remote.loseAck = true;
+      await expectLater(
+        kernel.reportLive('k', v(7, now - 2000)),
+        throwsA(isA<TimeoutException>()),
+      );
+      remote.loseAck = false;
+      expect(same(remote.values['k'], v(7, now - 2000)), isTrue);
+      expect(
+        sem.encodeBaseline((await kernel.baseline('k')) as B),
+        sem.encodeBaseline(sem.baselineOf(v(5, 0))),
+        reason: '确认丢失：基线没推进',
+      );
+      // 前置条件带上「待确认」值：远端停在本机上一次已发出的值上，接续推进。
+      final ({LiveReportResult result, B? baseline}) r = await kernel
+          .reportLive('k', v(9, now - 1000));
+      expect(r.result, LiveReportResult.confirmed);
+      expect(same(remote.values['k'], v(9, now - 1000)), isTrue);
+      expect(
+        sem.encodeBaseline((await kernel.baseline('k')) as B),
+        sem.encodeBaseline(sem.baselineOf(v(9, 0))),
+      );
+    });
+
+    test('BUG-4432 实时上报由内核自己持条目锁，锁罩住远端写入', () async {
+      await agreeAt(5, now - 3000);
+      final List<bool> heldDuringWrite = <bool>[];
+      remote.onWrite = (String key) =>
+          heldDuringWrite.add(lock.held.contains(key));
+      final ({LiveReportResult result, B? baseline}) r = await kernel
+          .reportLive('k', v(7, now - 2000));
+      expect(r.result, LiveReportResult.confirmed);
+      expect(heldDuringWrite, <bool>[true]);
+      expect(lock.held, isEmpty, reason: '结束即释放');
+      await expectLater(
+        kernel.withEntryLock('k', () => kernel.reportLive('k', v(8, now))),
+        throwsA(isA<StateError>()),
+        reason: '锁不可重入：持锁的整段里不能再调 reportLive',
+      );
+    });
+
+    test('BUG-4431 alignSynced：远端判定后被第三方改写（superseded）→ 不记基线、删待确认行', () async {
+      await agreeAt(4, now - 5000);
+      // 两端都走到同一位置 5，只差时间戳：判定为 synced，本端戳较新要推给远端。
+      local.values['k'] = v(5, now - 1000);
+      remote.values['k'] = v(5, now - 3000);
+      await db.setSyncBaseline(
+        'k',
+        _slotA.pendingDimension,
+        sem.encodeBaseline(sem.baselineOf(v(5, 0))),
+      );
+      remote.thirdDevice = (String _) => v(8, now - 500);
+      expect(
+        await kernel.alignSynced(
+          'k',
+          local: v(5, now - 1000),
+          remote: v(5, now - 3000),
+        ),
+        isFalse,
+      );
+      expect(
+        sem.encodeBaseline((await kernel.baseline('k')) as B),
+        sem.encodeBaseline(sem.baselineOf(v(4, 0))),
+        reason: '判定已作废，基线不前进',
+      );
+      expect((await kernel.loadBaselineSnapshot()).pending, isEmpty);
+      expect(same(remote.values['k'], v(8, now - 500)), isTrue);
+    });
+
+    test('BUG-3367 applyRemote：远端超限未来戳截到余量内再落本端', () async {
+      final int poison = now + kSyncFutureStampToleranceMs + 86400000;
+      await agreeAt(5, now - 3000);
+      remote.values['k'] = v(7, poison);
+      expect(
+        await kernel.applyRemote('k', v(7, poison), local: v(5, now - 3000)),
+        isTrue,
+      );
+      final V landed = local.values['k'] ?? empty;
+      expect(sem.samePosition(landed, v(7, 0)), isTrue);
+      expect(
+        sem.stampOf(landed),
+        inInclusiveRange(
+          now + kSyncFutureStampToleranceMs,
+          DateTime.now().millisecondsSinceEpoch + kSyncFutureStampToleranceMs,
+        ),
+        reason: '截到 now + 余量：不落毒戳，也不按 0 丢掉远端的「新」',
       );
     });
 

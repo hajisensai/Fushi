@@ -7,6 +7,7 @@ import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/sync/sync_progress_resolver.dart';
+import 'package:fushi_engine/sync/register/register_stamp.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart'
     show RegisterSyncAction;
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -364,6 +365,63 @@ void main() {
     final ReaderPositionRow pos = (await db.getReaderPosition(book.uid))!;
     expect(pos.updatedAt, 100);
     expect(await db.getSyncBaseline(assetKey, 'progress'), 100);
+  });
+
+  // BUG-3367（云通道复用寄存器内核的落地截戳）：时钟走快的设备导出的进度文件带着
+  // 远超未来余量的戳。导入时本端只落截过的戳，基线记远端原值；下一轮本端偏离基线、
+  // 远端停在基线 → 判导出，把本端可信戳写回远端，毒戳就此自愈。
+  test('BUG-3367: poisoned remote stamp is capped on import and healed by the '
+      'next round export', () async {
+    final FushiDatabase db = _testDb();
+    addTearDown(db.close);
+
+    final EpubBookRow book = await _seedBook(db, title);
+    await _seedPosition(db, book.uid, updatedAt: 50, fraction: 0.3);
+    await db.setSyncBaseline(assetKey, 'progress', 50);
+
+    final int poison =
+        DateTime.now().millisecondsSinceEpoch +
+        kSyncFutureStampToleranceMs +
+        86400000;
+    final backend = _FakeSyncBackend(
+      remoteProgressFile: _progressFile(poison, 0.6),
+      remoteProgress: TtuProgress(
+        dataId: 0,
+        exploredCharCount: 600,
+        progress: 0.6,
+        lastBookmarkModified: poison,
+      ),
+    );
+
+    final SyncBookResult imported = await SyncManager(db: db, backend: backend)
+        .syncBook(
+          book: book,
+          syncStats: false,
+          statsSyncMode: StatisticsSyncMode.merge,
+          syncAudioBook: false,
+        );
+    expect(imported.direction, SyncResult.imported);
+    final ReaderPositionRow pos = (await db.getReaderPosition(book.uid))!;
+    expect(pos.normCharOffset, 6000);
+    expect(
+      pos.updatedAt,
+      lessThanOrEqualTo(
+        DateTime.now().millisecondsSinceEpoch + kSyncFutureStampToleranceMs,
+      ),
+      reason: 'the poisoned stamp must not land locally',
+    );
+    expect(await db.getSyncBaseline(assetKey, 'progress'), poison);
+
+    final SyncBookResult healed = await SyncManager(db: db, backend: backend)
+        .syncBook(
+          book: book,
+          syncStats: false,
+          statsSyncMode: StatisticsSyncMode.merge,
+          syncAudioBook: false,
+        );
+    expect(healed.direction, SyncResult.exported);
+    expect(backend.exportedProgress!.lastBookmarkModified, pos.updatedAt);
+    expect(await db.getSyncBaseline(assetKey, 'progress'), pos.updatedAt);
   });
 
   // BUG-201: 退出书触发的 fire-and-forget 同步先把本地进度上传到远端，再写

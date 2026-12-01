@@ -191,7 +191,7 @@ void main() {
     final PlaybackPosition staleRemote = await sync.remoteValue(_videoUid);
 
     expect(
-      await sync.reportLive(_videoUid, _pos(30000, now)),
+      (await sync.reportLive(_videoUid, _pos(30000, now))).result,
       LiveReportResult.confirmed,
     );
     expect(await hostPos(), 30000);
@@ -233,10 +233,8 @@ void main() {
     final Future<void> sweep = orch.runKinds(report, const <SyncKindId>{
       SyncKindId.videoProgress,
     });
-    final Future<LiveReportResult> live = sync.reportLive(
-      _videoUid,
-      _pos(25000, now),
-    );
+    final Future<({LiveReportResult result, int? baseline})> live = sync
+        .reportLive(_videoUid, _pos(25000, now));
     await _until(() => host.puts >= 1);
     // 给第二个写者足够时间：没有条目锁时它此刻已经到达 host。
     await Future<void>.delayed(const Duration(milliseconds: 400));

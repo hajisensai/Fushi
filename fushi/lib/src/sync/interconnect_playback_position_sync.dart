@@ -121,6 +121,7 @@ final class InterconnectPlaybackPositionSync
         semantics: kPlaybackPositionRegister,
         local: _PlaybackPositionLocal(db, kind),
         remote: remote,
+        lock: _PlaybackPositionLock(kind),
       );
 
   /// 条目种类。
@@ -205,17 +206,19 @@ final class InterconnectPlaybackPositionSync
         remote.updatedAtMs > local.updatedAtMs ? remote : local,
     };
   }
+}
 
-  /// [RegisterSyncKernel.reportLive] 在该条目的 [syncPlaybackPositionResource] 锁里跑
-  /// （BUG-4432）：锁罩住网络往返，host 上的写入顺序与基线的写入顺序一致——否则先确认
-  /// 的写可能后记基线，把基线倒退；sweep / 弹窗也不会拿各自的旧判定与它交错落地。
-  /// 播放页的每秒上报经 [LivePositionReporter] 合并，积压不超过每条一个在途 + 一个待发。
-  Future<({LiveReportResult result, int? baseline})> reportLiveLocked(
-    String key,
-    PlaybackPosition live,
-  ) => syncResourceLocks.withResources(<String>{
-    syncPlaybackPositionResource(kind, key),
-  }, () => reportLive(key, live));
+/// 播放位置的条目锁：[syncPlaybackPositionResource]（BUG-4432）。
+final class _PlaybackPositionLock implements RegisterEntryLock<String> {
+  const _PlaybackPositionLock(this._kind);
+
+  final PlaybackPositionKind _kind;
+
+  @override
+  Future<T> withEntryLock<T>(String key, Future<T> Function() body) =>
+      syncResourceLocks.withResources(<String>{
+        syncPlaybackPositionResource(_kind, key),
+      }, body);
 }
 
 /// [kind] 的基线逻辑维度（冻结键）。
@@ -500,8 +503,10 @@ class LivePositionReporter {
       if (await sync.baseline(key) == _held[key]) return;
       _held.remove(key);
     }
-    final ({LiveReportResult result, int? baseline}) r = await sync
-        .reportLiveLocked(key, live);
+    final ({LiveReportResult result, int? baseline}) r = await sync.reportLive(
+      key,
+      live,
+    );
     if (r.result == LiveReportResult.held) {
       _held[key] = r.baseline;
     }
@@ -561,7 +566,7 @@ class InterconnectRemotePlaybackSession {
   ///   上报自动恢复。
   ///
   /// 网络失败 / 会话换了 host 时才求 [fallback]（离线照常能播），之后的上报照
-  /// [InterconnectPlaybackPositionSync.reportLive] 的规则走。[fallback] 惰性求值：
+  /// [RegisterSyncKernel.reportLive] 的规则走。[fallback] 惰性求值：
   /// 判定成功时不算回退值——播放页的回退值本身要读库 / 清单，不该在每次开播前白算，
   /// 更不该再问一次 host（离线时多等一轮超时）。
   Future<int> startPositionFor(
@@ -570,9 +575,10 @@ class InterconnectRemotePlaybackSession {
   }) async {
     final InterconnectPlaybackPositionSync sync = _reporter._sync;
     try {
-      return await syncResourceLocks.withResources(<String>{
-        syncPlaybackPositionResource(sync.kind, key),
-      }, () => _startPositionLocked(sync, key));
+      return await sync.withEntryLock(
+        key,
+        () => _startPositionLocked(sync, key),
+      );
     } on InterconnectHostChangedException catch (e) {
       _reporter._rebind(sync);
       debugPrint('[sync] remote playback start "$key": $e');

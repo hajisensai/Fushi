@@ -519,10 +519,10 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
     // 并挂在远端名下（见上方 fileBoxBaseDimension），与 SyncManager 读写的是同一行。
     final int? base = fileBoxBaseDimension == null
         ? null
-        : await db.getSyncBaseline(
-            sanitizeTtuFilename(title),
+        : await fileBoxProgressBaselines(
+            db,
             fileBoxBaseDimension,
-          );
+          ).read(sanitizeTtuFilename(title));
 
     // 互联 live 行：远端进度 / 时间戳换成 host DB 的（BUG-2506）；host 无记录时
     // 远端显示「无数据」而不是文件箱里 client 自己上次导出的旧值。

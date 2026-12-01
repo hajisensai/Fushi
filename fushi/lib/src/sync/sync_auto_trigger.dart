@@ -17,7 +17,7 @@ import 'package:fushi/src/sync/interconnect_manga_chapter_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_activity.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show RegisterSyncAction;
+    show RemoteBookProgress;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart' show SyncToggle;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart';

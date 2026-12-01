@@ -5,6 +5,7 @@ import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dar
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/sync/interconnect_register_remote.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -65,6 +66,7 @@ final class InterconnectBookProgressSync
         semantics: kBookProgressRegister,
         local: _BookProgressLocal(db),
         remote: remote,
+        lock: const _BookProgressLock(),
       );
 
   final FushiDatabase _db;
@@ -209,6 +211,17 @@ final class InterconnectBookProgressSync
       for (final Completer<RemoteBookProgressRead> c in slots) c.future,
     ];
   }
+}
+
+/// 书进度的条目锁：[syncBookResource]（BUG-4432）。
+final class _BookProgressLock implements RegisterEntryLock<EpubBookRow> {
+  const _BookProgressLock();
+
+  @override
+  Future<T> withEntryLock<T>(EpubBookRow book, Future<T> Function() body) =>
+      syncResourceLocks.withResources(<String>{
+        syncBookResource(book.bookKey),
+      }, body);
 }
 
 /// 书进度的远端：host 的书进度 live 端点（钉住绑定的 host）。

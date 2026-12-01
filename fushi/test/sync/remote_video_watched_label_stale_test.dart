@@ -160,7 +160,10 @@ void main() {
     await prefs.setPref(videoRemotePositionEpisodePrefKey(_uid, 0), 20000);
     await prefs.setPref(videoRemotePositionEpisodeAtPrefKey(_uid, 0), _t1);
     expect(
-      await sync.reportLive(_uid, (positionMs: 20000, updatedAtMs: _t1)),
+      (await sync.reportLive(_uid, (
+        positionMs: 20000,
+        updatedAtMs: _t1,
+      ))).result,
       LiveReportResult.confirmed,
     );
     await _hostWatches(hostDb, 50000, _t2);

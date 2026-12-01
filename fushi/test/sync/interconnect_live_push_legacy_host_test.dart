@@ -178,7 +178,10 @@ void main() {
     await sync.recordBaseline('v1', 600);
 
     expect(
-      await sync.reportLive('v1', (positionMs: 610, updatedAtMs: now + 1000)),
+      (await sync.reportLive('v1', (
+        positionMs: 610,
+        updatedAtMs: now + 1000,
+      ))).result,
       LiveReportResult.confirmed,
     );
     expect(host.positionMs, 610);
@@ -186,7 +189,10 @@ void main() {
 
     host.requests.clear();
     expect(
-      await sync.reportLive('v1', (positionMs: 620, updatedAtMs: now + 2000)),
+      (await sync.reportLive('v1', (
+        positionMs: 620,
+        updatedAtMs: now + 2000,
+      ))).result,
       LiveReportResult.confirmed,
     );
     expect(host.requests, <String>['GET', 'PUT', 'GET']);
