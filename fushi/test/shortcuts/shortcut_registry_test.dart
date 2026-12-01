@@ -22,7 +22,7 @@ void main() {
       }
     });
 
-    test('resolveKeyboard finds readerPageForward with PageDown', () {
+    test('resolve(reader, keyboard) finds readerPageForward with PageDown', () {
       final result = registry.resolve(
         ShortcutSurface.reader,
         KeyboardShortcutInput(LogicalKeyboardKey.pageDown, modifiers: {}),
@@ -44,7 +44,7 @@ void main() {
       expect(result, isNot(ShortcutAction.readerPageForward));
     });
 
-    test('resolveKeyboard returns null for unbound key', () {
+    test('resolve(reader, keyboard) returns null for unbound key', () {
       final result = registry.resolve(
         ShortcutSurface.reader,
         KeyboardShortcutInput(LogicalKeyboardKey.f12, modifiers: {}),
@@ -52,18 +52,21 @@ void main() {
       expect(result, isNull);
     });
 
-    test('resolveKeyboard respects scope filter', () {
-      final result = registry.resolve(
-        ShortcutSurface.reader,
-        KeyboardShortcutInput(
-          LogicalKeyboardKey.digit1,
-          modifiers: {ModifierKey.ctrl},
-        ),
-      );
-      expect(result, isNull);
-    });
+    test(
+      'resolve(reader, keyboard) ignores actions outside the reader plan',
+      () {
+        final result = registry.resolve(
+          ShortcutSurface.reader,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.digit1,
+            modifiers: {ModifierKey.ctrl},
+          ),
+        );
+        expect(result, isNull);
+      },
+    );
 
-    test('resolveKeyboard finds home action in home scope', () {
+    test('resolve(home, keyboard) finds home action', () {
       final result = registry.resolve(
         ShortcutSurface.home,
         KeyboardShortcutInput(
@@ -74,7 +77,7 @@ void main() {
       expect(result, ShortcutAction.homeTabBooks);
     });
 
-    test('resolveGamepad finds action by button', () {
+    test('resolve(reader, gamepad) finds action by button', () {
       final result = registry.resolve(
         ShortcutSurface.reader,
         GamepadShortcutInput(GamepadButton.rb),
@@ -405,7 +408,7 @@ void main() {
     });
 
     test(
-      'resolveKeyboard Escape resolves to globalBack (universal fallback)',
+      'resolve(reader, keyboard) Escape resolves to globalBack (universal layer)',
       () {
         // Regression: Escape used to be double-bound to BOTH readerToggleChrome
         // and readerDismissDict, and enum order made it resolve to
@@ -432,7 +435,7 @@ void main() {
     );
 
     test(
-      'resolveKeyboard KeyM resolves to readerToggleChrome (open bottom bar)',
+      'resolve(reader, keyboard) KeyM resolves to readerToggleChrome (open bottom bar)',
       () {
         final result = registry.resolve(
           ShortcutSurface.reader,

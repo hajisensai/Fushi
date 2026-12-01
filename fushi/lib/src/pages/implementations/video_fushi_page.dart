@@ -10641,7 +10641,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「浮层可见时按侧键关词典」由**另一条**路承担：浮层是原生 WebView，指针落在它上面
   /// 时由 [DictionaryPopupLayer] 自己的 Listener 折出 token 回传
   /// （[dictionaryPopupForwardedActions] → [onDictionaryPopupInputToken]）。那条路读的是
-  /// `bindingsFor` / `resolveMouse`，与本入口共用同一份绑定，但不经过这里。
+  /// `bindingsFor` / `resolve(surface, MouseShortcutInput)`，与本入口共用同一份绑定，
+  /// 但不经过这里。
   void _handleVideoPointerDown(PointerDownEvent event) {
     if (_discLearningBlocked) return;
     final ShortcutAction? action = resolveMouseBindingAction(

@@ -124,7 +124,7 @@ void main() {
   }
 
   // 捕获用例统一挂在 readerDismissDict 上：mouse 通道现在只对 reader / audiobook
-  // 开放（它们是 WebView 宿主，`resolveMouse` 真有解析入口），而 readerDismissDict
+  // 开放（它们是 WebView 宿主，`resolve(surface, MouseShortcutInput)` 真有解析入口），而 readerDismissDict
   // 正是 reader 侧那个真消费者（webview.part.dart 的 onPointerSeek）。曾用的
   // homeFocusSearch 所在的 home scope 已不再开放 mouse 通道（无任何 Flutter 侧
   // 鼠标派发管线），捕获入口不再渲染。

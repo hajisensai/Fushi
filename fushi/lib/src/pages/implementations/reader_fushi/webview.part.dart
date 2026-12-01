@@ -1802,7 +1802,7 @@ install: function(C) {
     _fushiReaderPointerNoSelect(false);
     hasStart = false;
   }, {passive: true});
-  // 非左键（中键/侧键）：上报 Dart，由 resolveMouse 判定是否绑定「seek 到点击句」。
+  // 非左键（中键/侧键）：上报 Dart，由 resolve(reader, 鼠标) 判定是否绑定「seek 到点击句」。
   // mousedown 一定触发，preventDefault 压掉中键自动滚动。触屏合成事件 button 恒 0，
   // 被首行排除，不干扰触摸手势。
   // 按住连发（翻页 / 上一句下一句）：连发走单独的 onReaderMouseHoldRepeat，Dart 回

@@ -82,11 +82,11 @@ class ShortcutDefaults {
     // TODO-728：一键打开阅读器设置菜单（_showAppearanceSheet）。键盘默认 T，
     // 在 reader 界面（reader+audiobook）里未被占用，避开 M / 方向 /
     // PageUp/Down / Enter 系 / Ctrl+方向 / Ctrl+Space。手柄留空——reader 组手柄键
-    // 已被翻页/查词/句子导航占满，再绑会触发 no-shadow 守卫；用户可在设置里自绑。
+    // 已被翻页/查词/句子导航占满，再绑会与分派计划冲突；用户可在设置里自绑。
     ShortcutAction.readerOpenMenu: _kb([_key(LogicalKeyboardKey.keyT)]),
     // TODO-1309①：一键打开阅读器「导航」界面直达 location 子页。键盘默认 Ctrl+F。
     // reader+audiobook 界面内 Ctrl+F 未被占用；home 组的 homeFocusSearch 同绑
-    // Ctrl+F 但属不同界面、绝不同时激活，无 no-shadow 冲突。手柄留空（reader
+    // Ctrl+F 但属不同界面（分派计划互不包含），不构成冲突。手柄留空（reader
     // 组手柄键已被翻页/查词/句子导航占满，用户可自绑）。
     ShortcutAction.readerOpenNavigation: _kb([
       _key(LogicalKeyboardKey.keyF, {ModifierKey.ctrl}),
@@ -126,7 +126,7 @@ class ShortcutDefaults {
     // TODO-700 T7：进入选字查词光标，默认键盘 Enter。与 readerLookupAtCursor 同绑
     // Enter 是有意的并行别名（前者「进光标」、后者「进光标后查词/激活」）；
     // enter-trigger 经 bindingsFor(readerEnterCaret) 谓词查询，不经 resolve，
-    // 故无枚举顺序歧义，no-shadow 守卫已显式排除它。
+    // 故无枚举顺序歧义，分派计划在 reader 层登记为有意遮蔽。
     ShortcutAction.readerEnterCaret: _kb([_key(LogicalKeyboardKey.enter)]),
     ShortcutAction.homeTabBooks: _kb([
       _key(LogicalKeyboardKey.digit1, {ModifierKey.ctrl}),
@@ -257,7 +257,7 @@ class ShortcutDefaults {
     ),
 
     // 中键点句 → 跳到该句并播放。鼠标键是位置型动作，运行时不走
-    // _executeShortcutAction，而是 onPointerSeek 经 resolveMouse 判定后定位执行。
+    // _executeShortcutAction，而是 onPointerSeek 经 resolve(reader, 鼠标) 判定后定位执行。
     ShortcutAction.audiobookSeekToClickedSentence: const ShortcutBindingSet(
       mouseBindings: [MouseBinding(1)],
     ),
@@ -275,7 +275,7 @@ class ShortcutDefaults {
     // resolves only the video scope, so there is no cross-scope shadowing here.
     // TODO-1342：视频播放器手柄映射（video 独立界面，与 reader/home 的手柄
     // 键不同页面绝不同时激活，互不冲突；每个按钮在 video scope 内唯一归属一个动作，
-    // 由 shortcut_defaults_test 的 video no-shadow 守卫保证）。核心遥控键：
+    // 由 shortcut_surface_plan_test 的默认表零冲突守卫保证）。核心遥控键：
     //   A=播放/暂停、B=退出全屏/返回、LB/RB 与 dpad 左右=快退/快进、dpad 上下=音量、
     //   X/Y=上/下一句字幕、LT=重听当前句、RT=全屏、Start=字幕跳转列表。
     // BUG-1995：「只关词典」的可选专用动作，**默认空绑定**（与 readerDismissDict
@@ -821,16 +821,17 @@ class ShortcutDefaults {
     ),
     // 制卡（= 点弹窗里的「＋」）。默认 Ctrl+Enter，与阅读器既有的
     // readerCreateCardFromPopup 同键：两者是同一件事在不同焦点归属下的两条执行路径，
-    // 键位若不一致，用户在阅读器和在 app 外查词窗就得记两个键。dictionaryPopup 是独立
-    // 界面，与任何页面键位都不冲突（阅读器那条同键绑定在 reader 组，两组永不
-    // 同时解析，no-shadow 守卫只扫同组）。
+    // 键位若不一致，用户在阅读器和在 app 外查词窗就得记两个键。键盘上两者不冲突：
+    // 弹窗的键盘绑定由弹窗 WebView 的 JS 独占消费，分派计划里查词弹窗只以手柄覆盖层
+    // 插进宿主界面（`ShortcutSurface.layers`），与 reader 的键盘层互不相见。
     ShortcutAction.popupMineEntry: ShortcutBindingSet(
       keyboardBindings: <InputBinding>[
         _key(LogicalKeyboardKey.enter, {ModifierKey.ctrl}),
       ],
-      // 手柄 X = 制卡（P2，Dart 侧弹窗兜底派发）。reader 的 X=书签、video 的
-      // X=上一句在各自页面先命中——弹窗可见时它们仍优先，这是「页面专属键优先」
-      // 的既定哲学；漫画/首页词典/独立查词页没占 X，弹窗制卡直达。
+      // 手柄 X = 制卡（P2，Dart 侧弹窗兜底派发）。reader 的 X=有声书下一句、video
+      // 的 X=上一句在各自页面先命中——弹窗可见时它们仍优先，这是「页面专属键优先」
+      // 的既定哲学，在分派计划里登记为有意遮蔽（`intentionalShadows`）；漫画/首页
+      // 词典/独立查词页没占 X，弹窗制卡直达。
       gamepadBindings: const <GamepadBinding>[_gX],
     ),
     // 发音（P2 新增）：默认只有手柄 Y——键盘/鼠标用户点按钮已经够近，而手柄用户

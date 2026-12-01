@@ -31,6 +31,38 @@ void main() {
     }
   });
 
+  test('每个动作的每条通道都有某个界面的某层解析（抢占 / 覆盖层也算）', () {
+    // 按 scope 登记只保证「scope 在某个界面里」；层还能按动作 / 通道收窄，收窄漏掉的
+    // 动作在所有界面上既解析不到、也做不了冲突检测 = 设置里能配、按了没反应的死键。
+    final List<String> dead = <String>[
+      for (final ShortcutAction action in ShortcutAction.values)
+        for (final ShortcutChannel channel in action.channels)
+          if (!ShortcutSurface.values.any(
+            (ShortcutSurface s) =>
+                s.layers.any((ScopeLayer l) => l.covers(action, channel)),
+          ))
+            '${action.key} @ ${channel.name}',
+    ];
+    expect(dead, isEmpty, reason: dead.join('\n'));
+  });
+
+  test('global 的整页滚动层与命令层按构造互补（不靠手列名单）', () {
+    for (final ShortcutAction action in ShortcutAction.actionsForScope(
+      ShortcutScope.global,
+    )) {
+      final List<ScopeLayer> globalLayers = ShortcutSurface.appRoot.layers
+          .where((ScopeLayer l) => l.scope == ShortcutScope.global)
+          .toList();
+      final int hits = globalLayers
+          .where(
+            (ScopeLayer l) =>
+                action.channels.any((ShortcutChannel c) => l.covers(action, c)),
+          )
+          .length;
+      expect(hits, 1, reason: '${action.key} 应恰好落进 app 根 global 的一层');
+    }
+  });
+
   test('默认表在分派计划下零冲突（有意遮蔽须登记在层上）', () {
     final List<String> violations = <String>[];
     for (final TargetPlatform platform in platforms) {
@@ -159,6 +191,95 @@ void main() {
           ShortcutAction.mangaPageForward,
           ShortcutAction.globalScrollLineDown,
           down,
+        ),
+        isFalse,
+      );
+    });
+
+    test('查词弹窗手柄层夹在页面与 app 根之间（运行时顺序）', () {
+      for (final ShortcutSurface surface in ShortcutSurface.values) {
+        final List<ScopeLayer> layers = surface.layers;
+        final int overlay = layers.indexWhere(
+          (ScopeLayer l) => l.dispatch == ShortcutLayerDispatch.overlay,
+        );
+        final bool hostsPopup = <ShortcutSurface>{
+          ShortcutSurface.controllerLookup,
+          ShortcutSurface.dictionaryPopup,
+          ShortcutSurface.globalExternal,
+        }.every((ShortcutSurface s) => s != surface);
+        if (!hostsPopup) {
+          expect(overlay, -1, reason: '$surface 不该有弹窗覆盖层');
+          continue;
+        }
+        expect(overlay, isNot(-1), reason: '$surface 缺弹窗覆盖层');
+        expect(layers[overlay].scope, ShortcutScope.dictionaryPopup);
+        expect(layers[overlay].channels, <ShortcutChannel>{
+          ShortcutChannel.gamepad,
+        });
+        // 之前只能是抢占层或本界面自解析的层，之后只能是 app 根兜底层（app 根自己
+        // 的层在 appRoot 界面上是 surface）。
+        for (int i = 0; i < overlay; i++) {
+          expect(
+            layers[i].dispatch,
+            surface == ShortcutSurface.appRoot
+                ? ShortcutLayerDispatch.preempt
+                : isNot(ShortcutLayerDispatch.appRoot),
+          );
+        }
+        for (int i = overlay + 1; i < layers.length; i++) {
+          expect(
+            layers[i].dispatch,
+            surface == ShortcutSurface.appRoot
+                ? ShortcutLayerDispatch.surface
+                : ShortcutLayerDispatch.appRoot,
+          );
+        }
+      }
+    });
+
+    test('页面手柄键与弹窗手柄动作撞键报冲突，登记过的页面专属键不报', () {
+      const GamepadBinding x = GamepadBinding(GamepadButton.x);
+      // 用户把阅读器「打开菜单」绑到 X：弹窗开着时制卡永远触发不到，必须报。
+      expect(
+        shortcutBindingsConflict(
+          ShortcutAction.readerOpenMenu,
+          ShortcutAction.popupMineEntry,
+          x,
+        ),
+        isTrue,
+      );
+      // 默认的阅读器 X（有声书下一句）/ 视频 X（上一句）是登记过的有意遮蔽。
+      expect(
+        shortcutBindingsConflict(
+          ShortcutAction.audiobookNextSentence,
+          ShortcutAction.popupMineEntry,
+          x,
+        ),
+        isFalse,
+      );
+      expect(
+        shortcutBindingsConflict(
+          ShortcutAction.videoPreviousSubtitle,
+          ShortcutAction.popupMineEntry,
+          x,
+        ),
+        isFalse,
+      );
+      // 弹窗动作绑到 B 会压过 app 根的「返回上一级」，必须报。
+      expect(
+        shortcutBindingsConflict(
+          ShortcutAction.popupMineEntry,
+          ShortcutAction.globalBack,
+          const GamepadBinding(GamepadButton.b),
+        ),
+        isTrue,
+      );
+      // 弹窗层只登记手柄：键盘由弹窗 JS 独占消费，不与页面键盘键互判。
+      expect(
+        shortcutBindingsConflict(
+          ShortcutAction.readerOpenMenu,
+          ShortcutAction.popupPlayAudio,
+          const InputBinding(key: LogicalKeyboardKey.keyT),
         ),
         isFalse,
       );

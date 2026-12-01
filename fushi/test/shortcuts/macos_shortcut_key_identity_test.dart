@@ -87,7 +87,7 @@ void main() {
     });
   });
 
-  group('resolveKeyboard', () {
+  group('resolve(reader, keyboard)', () {
     FushiShortcutRegistry registryWith(InputBinding binding) {
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
         ..loadDefaults(TargetPlatform.macOS);

@@ -134,7 +134,7 @@ void main() {
     );
   });
 
-  group('resolveGamepad in the video scope', () {
+  group('resolve(video, gamepad)', () {
     test('resolves every expected button to its video action', () {
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
         ..loadDefaults(TargetPlatform.windows);

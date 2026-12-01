@@ -6,7 +6,7 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 void main() {
-  test('resolveMouse maps default middle button to seek action', () {
+  test('resolve(reader, mouse) maps default middle button to seek action', () {
     final reg = FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
     expect(
       reg.resolve(ShortcutSurface.reader, MouseShortcutInput(1)),
@@ -14,7 +14,7 @@ void main() {
     );
   });
 
-  test('resolveMouse returns null for unbound button', () {
+  test('resolve(reader, mouse) returns null for unbound button', () {
     final reg = FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
     expect(reg.resolve(ShortcutSurface.reader, MouseShortcutInput(4)), isNull);
   });
