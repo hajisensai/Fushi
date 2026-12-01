@@ -210,7 +210,7 @@ void main() {
               // DialogRoute 同步消费用于捕获继承主题；lint 的跨 await 告警在此为误报。
               // ignore: use_build_context_synchronously
               context: rootNavigator.context,
-              builder: (_) => const MediaSourcesDialog(mediaKind: 'book'),
+              builder: (_) => const MediaSourcesDialog(kind: SourceLibraryKind.book),
             ),
           ),
         );
