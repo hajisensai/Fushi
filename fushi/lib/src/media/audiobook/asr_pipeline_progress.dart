@@ -304,7 +304,7 @@ class _Connector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedContainer(
-      duration: duration,
+      duration: fushiMotionDuration(context, duration),
       curve: FushiMotion.standard,
       height: 2,
       margin: const EdgeInsets.symmetric(horizontal: 3),
@@ -373,7 +373,7 @@ class _StageMarker extends StatelessWidget {
     return SizedBox.square(
       dimension: size,
       child: AnimatedSwitcher(
-        duration: duration,
+        duration: fushiMotionDuration(context, duration),
         switchInCurve: FushiMotion.enter,
         switchOutCurve: FushiMotion.exit,
         transitionBuilder: (Widget c, Animation<double> a) => FadeTransition(

@@ -6,14 +6,19 @@
 //! 活得比 isolate 久：Android 上 audio_service 在 Activity 走后 `AudioService.onDestroy` 会
 //! `FlutterEngine.destroy()`，进程却留在后台；工作线程这时报一个进度 / 完成事件，进程就没了。
 //!
+//! 本仓长驻、带回调的原生引擎（音乐分析、超分，以及之后接进来的任何一个）一律经这里回调 Dart；
+//! `NativeCallable` / `Pointer.fromFunction` 不出现在第一方绑定包里（守卫
+//! `fushi/test/build/native_callback_channel_guard_test.dart`）。
+//!
 //! 端口没有这个问题：isolate 没了端口就关了，`Dart_PostCObject` 返回 false、消息丢掉，不碰任何已释放
 //! 的东西；新 isolate 再登记自己的端口即可。`Dart_PostCObject` 本身是 VM 的进程级入口，由 Dart 侧把
 //! `NativeApi.postCObject` 传进来（不用链 dart_api_dl）。
 //!
 //! 两种用法：
-//! - [DartPort]：本库自己的引擎发事件（一条消息 = 一个 `int` 列表）；
-//! - [ffc_port_wakeup]：给只认 `void (*)(void*)` 的 C 库（libmpv 的 `mpv_set_wakeup_callback`）当唤醒
-//!   回调，`d` 指向调用方分配的 [PortWakeup]，每次唤醒往端口发一个 `int`。
+//! - [DartPort]：引擎自己发事件（一条消息 = 一个 `int` 列表）；
+//! - [port_wakeup]：给只认 `void (*)(void*)` 的 C 库（libmpv 的 `mpv_set_wakeup_callback`）当唤醒
+//!   回调，`d` 指向调用方分配的 [PortWakeup]，每次唤醒往端口发一个 `int`。由某个库以带前缀的名字导出
+//!   （fushi_compute 的 `ffc_port_wakeup`）。
 
 use std::ffi::c_void;
 
@@ -99,7 +104,7 @@ impl DartPort {
     }
 }
 
-/// [ffc_port_wakeup] 的 `d`：由调用方分配（C 布局），在 C 库可能调回调期间一直有效。
+/// [port_wakeup] 的 `d`：由调用方分配（C 布局），在 C 库可能调回调期间一直有效。
 #[repr(C)]
 pub struct PortWakeup {
     /// `NativeApi.postCObject`。
@@ -115,8 +120,7 @@ pub struct PortWakeup {
 ///
 /// # Safety
 /// `d` 为空（什么也不做）或指向有效的 [PortWakeup]。
-#[no_mangle]
-pub unsafe extern "C" fn ffc_port_wakeup(d: *mut c_void) {
+pub unsafe extern "C" fn port_wakeup(d: *mut c_void) {
     let Some(wakeup) = (d as *const PortWakeup).as_ref() else {
         return;
     };
@@ -126,8 +130,9 @@ pub unsafe extern "C" fn ffc_port_wakeup(d: *mut c_void) {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
+/// 依赖方单元测试用的假 `Dart_PostCObject` 与收件箱（feature `testing`，只在 `[dev-dependencies]` 里开）。
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
     use super::*;
     use std::collections::HashMap;
     use std::sync::Mutex;
@@ -138,8 +143,8 @@ pub(crate) mod testing {
     /// 解码一条只含 int64 / int64 数组的消息。
     ///
     /// # Safety
-    /// `message` 指向 [DartPort::post_ints] / [ffc_port_wakeup] 构造的消息。
-    pub(crate) unsafe fn decode(message: *const DartCObject) -> Vec<i64> {
+    /// `message` 指向 [DartPort::post_ints] / [port_wakeup] 构造的消息。
+    pub unsafe fn decode(message: *const DartCObject) -> Vec<i64> {
         let message = &*message;
         match message.kind {
             KIND_INT64 => vec![message.value.as_int64],
@@ -158,7 +163,7 @@ pub(crate) mod testing {
     }
 
     /// 假的 `Dart_PostCObject`：端口号为负当作「已关」（返回 false、不收），否则收进 [INBOX]。
-    pub(crate) unsafe extern "C" fn fake_post(port: i64, message: *mut DartCObject) -> bool {
+    pub unsafe extern "C" fn fake_post(port: i64, message: *mut DartCObject) -> bool {
         if port < 0 {
             return false;
         }
@@ -174,12 +179,12 @@ pub(crate) mod testing {
     }
 
     /// 一个只给本测试用的端口（各测试用不同端口号，互不干扰）。
-    pub(crate) fn port(id: i64) -> DartPort {
+    pub fn port(id: i64) -> DartPort {
         DartPort::new(Some(fake_post), id).unwrap()
     }
 
     /// 端口 [id] 迄今收到的消息。
-    pub(crate) fn received(id: i64) -> Vec<Vec<i64>> {
+    pub fn received(id: i64) -> Vec<Vec<i64>> {
         INBOX
             .lock()
             .unwrap()
@@ -219,9 +224,9 @@ mod tests {
             value: 0x1234_5678_9abc,
         };
         unsafe {
-            ffc_port_wakeup(&wakeup as *const PortWakeup as *mut c_void);
-            ffc_port_wakeup(&wakeup as *const PortWakeup as *mut c_void);
-            ffc_port_wakeup(std::ptr::null_mut());
+            port_wakeup(&wakeup as *const PortWakeup as *mut c_void);
+            port_wakeup(&wakeup as *const PortWakeup as *mut c_void);
+            port_wakeup(std::ptr::null_mut());
         }
         assert_eq!(
             received(9002),
@@ -232,7 +237,7 @@ mod tests {
             port: -9002,
             value: 1,
         };
-        unsafe { ffc_port_wakeup(&closed as *const PortWakeup as *mut c_void) };
+        unsafe { port_wakeup(&closed as *const PortWakeup as *mut c_void) };
     }
 
     /// 与 `dart_native_api.h` 的 `Dart_CObject` 对齐：值联合体从 8 字节处开始（32 / 64 位都一样，

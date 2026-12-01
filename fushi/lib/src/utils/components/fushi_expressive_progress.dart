@@ -50,10 +50,6 @@ double _appleLinearMaxHeight(BuildContext context) {
   };
 }
 
-/// 是否允许动画（系统「减少动态效果」时为 false）。
-bool _motionAllowed(BuildContext context) =>
-    !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-
 /// 确定态的值停止变化多久后波形停止流动（形状保留，只是相位定住）。
 const Duration kWavyProgressFlowSettle = Duration(seconds: 3);
 
@@ -205,7 +201,7 @@ class _FushiWavyLinearProgressState extends State<FushiWavyLinearProgress>
   // 不跑控制器——否则「已看完」贴底满条这类静止装饰会永远每帧重绘。
   @override
   bool wantsAnimation(BuildContext context) {
-    if (!_motionAllowed(context) || isGlassDesign(context)) return false;
+    if (!fushiMotionEnabled(context) || isGlassDesign(context)) return false;
     final double? value = widget.value;
     if (value != null && !widget.waving) return false;
     return value == null || _amplitudeEase(value.clamp(0.0, 1.0)) > 0;
@@ -228,7 +224,7 @@ class _FushiWavyLinearProgressState extends State<FushiWavyLinearProgress>
       );
     }
     final double? value = widget.value;
-    final bool motion = _motionAllowed(context);
+    final bool motion = fushiMotionEnabled(context);
     final double stroke = widget.strokeWidth;
     final double amp = motion ? FushiWavyLinearProgress.amplitude : 0;
     return Semantics(
@@ -249,14 +245,12 @@ class _FushiWavyLinearProgressState extends State<FushiWavyLinearProgress>
             tween: Tween<double>(
               end: value != null && !widget.waving ? 0 : amp,
             ),
-            duration: motion
-                ? const Duration(milliseconds: 300)
-                : Duration.zero,
+            duration: fushiMotionDuration(context, Durations.medium2),
             curve: FushiMotion.enter,
             builder: (BuildContext context, double liveAmp, Widget? _) {
               return TweenAnimationBuilder<double>(
                 tween: Tween<double>(end: (value ?? 0).clamp(0.0, 1.0)),
-                duration: const Duration(milliseconds: 250),
+                duration: fushiMotionDuration(context, Durations.medium1),
                 curve: FushiMotion.enter,
                 builder:
                     (BuildContext context, double animatedValue, Widget? _) {
@@ -495,13 +489,13 @@ class _FushiWavyCircularProgressState extends State<FushiWavyCircularProgress>
 
   @override
   bool wantsAnimation(BuildContext context) =>
-      _motionAllowed(context) && !isGlassDesign(context);
+      fushiMotionEnabled(context) && !isGlassDesign(context);
 
   @override
   Widget build(BuildContext context) {
     if (isGlassDesign(context)) return _buildApple(context);
     final double? value = widget.value;
-    final bool motion = _motionAllowed(context);
+    final bool motion = fushiMotionEnabled(context);
     return Semantics(
       label: widget.semanticsLabel,
       value:
@@ -514,7 +508,7 @@ class _FushiWavyCircularProgressState extends State<FushiWavyCircularProgress>
           child: RepaintBoundary(
             child: TweenAnimationBuilder<double>(
               tween: Tween<double>(end: (value ?? 0).clamp(0.0, 1.0)),
-              duration: const Duration(milliseconds: 250),
+              duration: fushiMotionDuration(context, Durations.medium1),
               curve: FushiMotion.enter,
               builder: (BuildContext context, double animatedValue, Widget? _) {
                 return CustomPaint(
@@ -742,12 +736,12 @@ class _FushiSegmentedProgressRingState extends State<FushiSegmentedProgressRing>
 
   @override
   bool wantsAnimation(BuildContext context) =>
-      _motionAllowed(context) && !isGlassDesign(context);
+      fushiMotionEnabled(context) && !isGlassDesign(context);
 
   @override
   Widget build(BuildContext context) {
     final bool apple = isGlassDesign(context);
-    final bool motion = _motionAllowed(context) && !apple;
+    final bool motion = fushiMotionEnabled(context) && !apple;
     return Semantics(
       label: widget.semanticsLabel,
       child: SizedBox.square(
@@ -962,7 +956,7 @@ class _FushiExpressiveLoadingIndicatorState
 
   @override
   bool wantsAnimation(BuildContext context) =>
-      _motionAllowed(context) && !isGlassDesign(context);
+      fushiMotionEnabled(context) && !isGlassDesign(context);
 
   @override
   Widget build(BuildContext context) {
@@ -991,7 +985,7 @@ class _FushiExpressiveLoadingIndicatorState
       child: CustomPaint(
         painter: _MorphPainter(
           progress: ticker,
-          animate: _motionAllowed(context),
+          animate: fushiMotionEnabled(context),
           color: color,
           containerColor: widget.contained
               ? (widget.containerColor ?? cs.primaryContainer)

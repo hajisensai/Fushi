@@ -276,7 +276,7 @@ class _LookupHistoryCollageRowState extends State<LookupHistoryCollageRow> {
       skipTraversal: true,
       onFocusChange: _setMenuFocused,
       child: AnimatedOpacity(
-        duration: duration,
+        duration: fushiMotionDuration(context, duration),
         curve: FushiMotion.standard,
         opacity: reveal ? 1 : 0,
         child: FushiOverflowMenu<String>(
