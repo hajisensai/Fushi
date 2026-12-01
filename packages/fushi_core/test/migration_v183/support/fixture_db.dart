@@ -1,0 +1,150 @@
+// v183 迁移测试的公共夹具（设计 §7）：把入库冻结的发版 fixture 还原成真实磁盘库、用当前代码
+// 按生产开库路径升级、读结构形状 / 整库导出。各项 PR 的回填用例、结构等价守卫、重入与并发用例
+// 都从这里拿库，不各自拼开库代码。
+//
+// 开库只在 [openWithCurrentCode] 一处：P0 给 `FushiDatabase` 加上必填的开库上下文
+// （`DatabaseHostContext`）后，只改这一处。
+import 'dart:io';
+
+import 'package:fushi_core/fushi_core.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' as sqlite3;
+
+import 'fixture_sql.dart';
+import 'schema_shape.dart';
+
+/// 入库冻结的发版 fixture。
+enum ReleaseFixture {
+  /// 上一个正式版 v3.4.2（schema 182）：第 3 批 v183 台阶的输入形状，带覆盖各迁移面的种子。
+  v182('v182_release.sql', 182, 'v3.4.2'),
+
+  /// 现存最老、`fushi_core` 已是纯 Dart 的正式版 v2.7.0（schema 104），只有结构、没有种子：
+  /// 走完现有阶梯 104 → 182 再进 v183，验「最老 fixture 升级后与新装库等价」。
+  v104('v104_release.sql', 104, 'v2.7.0');
+
+  const ReleaseFixture(this.fileName, this.schemaVersion, this.releaseTag);
+
+  final String fileName;
+  final int schemaVersion;
+  final String releaseTag;
+
+  /// fixture 文件（`dart test` 的工作目录是包根）。
+  File get file => File(p.join('test', 'fixtures', fileName));
+}
+
+/// v182 fixture 种子（`tool/db_fixture/seeds/v182_release_seed.sql`）里三种「设备」的根。
+///
+/// 种子里的路径按设备分组；各项回填用例按要验的那台设备给开库上下文（P0 的
+/// `DatabaseHostContext`：根表 + legacyHints），断言该设备的行落进对应根、别的设备的行按
+/// legacyHints 认旧容器或落 `fushi-ext:`。键是 `StorageRootId.name`（另有 D2 新增的
+/// `downloads` / `androidAltDocuments`）；来源根不在这里，取 `media_sources.root_path`。
+enum FixtureDevice {
+  windows(<String, String>{
+    'documents': r'C:\Users\fx\Documents\Fushi',
+    'support': r'C:\Users\fx\AppData\Roaming\app.fushi.reader\Fushi',
+    'appCache': r'C:\Users\fx\AppData\Local\app.fushi.reader\cache',
+    'downloads': r'D:\Downloads\Fushi',
+  }),
+  android(<String, String>{
+    'documents': '/data/user/0/app.fushi.reader/app_flutter',
+    'support': '/data/user/0/app.fushi.reader/files',
+    'appCache': '/data/user/0/app.fushi.reader/cache',
+    'androidAltDocuments':
+        '/storage/emulated/0/Android/data/app.fushi.reader/files',
+  }),
+  ios(<String, String>{
+    'documents':
+        '/var/mobile/Containers/Data/Application/'
+        '2B2B2B2B-0000-4000-8000-000000000002/Documents',
+    'support':
+        '/var/mobile/Containers/Data/Application/'
+        '2B2B2B2B-0000-4000-8000-000000000002/Library/Application Support',
+    'appCache':
+        '/var/mobile/Containers/Data/Application/'
+        '2B2B2B2B-0000-4000-8000-000000000002/Library/Caches',
+    'temp':
+        '/var/mobile/Containers/Data/Application/'
+        '2B2B2B2B-0000-4000-8000-000000000002/tmp',
+  });
+
+  const FixtureDevice(this.roots);
+
+  /// 根 id → 该设备上的绝对路径。
+  final Map<String, String> roots;
+}
+
+/// 把 [fixture] 还原成 `<dir>/fushi.db`（WAL 模式，与生产库一致），返回库文件路径。
+String materializeFixture(ReleaseFixture fixture, Directory dir) {
+  final String path = p.join(dir.path, fushiDatabaseFileName);
+  final sqlite3.Database db = sqlite3.sqlite3.open(path);
+  try {
+    loadDump(db, fixture.file.readAsStringSync());
+    db.execute('PRAGMA journal_mode = WAL');
+    db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+  } finally {
+    db.close();
+  }
+  return path;
+}
+
+/// 用**当前代码**按生产路径（按目录开库、后台 isolate 连接）打开 [dir] 里的库：新库走
+/// `onCreate`，旧库走迁移；开好即关。迁移抛的异常原样抛出。
+Future<void> openWithCurrentCode(
+  Directory dir, {
+  bool isMainProcess = true,
+}) async {
+  final FushiDatabase db = FushiDatabase(
+    dir.path,
+    isMainProcess: isMainProcess,
+  );
+  try {
+    await db.customSelect('SELECT 1').get();
+  } finally {
+    await db.close().catchError((Object _) {
+      // 开库回调本身抛了时 LazyDatabase.close 会把同一个异常再抛一次；异常已由上面抛出。
+    });
+  }
+}
+
+/// 在 [parent] 下新建目录、用当前代码新装一个库，返回库文件路径。
+Future<String> freshInstall(Directory parent) async {
+  final Directory dir = Directory(p.join(parent.path, 'fresh'))
+    ..createSync(recursive: true);
+  await openWithCurrentCode(dir);
+  return p.join(dir.path, fushiDatabaseFileName);
+}
+
+/// 只读打开 [dbPath] 做 [body]。
+T readDatabase<T>(String dbPath, T Function(sqlite3.Database db) body) {
+  final sqlite3.Database db = sqlite3.sqlite3.open(
+    dbPath,
+    mode: sqlite3.OpenMode.readOnly,
+  );
+  try {
+    return body(db);
+  } finally {
+    db.close();
+  }
+}
+
+/// [dbPath] 的结构形状。
+SchemaShape readShape(String dbPath) => readDatabase(dbPath, SchemaShape.read);
+
+/// [dbPath] 的 `user_version`。
+int readUserVersion(String dbPath) => readDatabase(
+  dbPath,
+  (sqlite3.Database db) =>
+      db.select('PRAGMA user_version').first.values.first! as int,
+);
+
+/// [dbPath] 的整库导出（[dumpDatabase] 口径），用于「两次结果逐字节相同」类断言。
+String dumpDatabaseFile(String dbPath) => readDatabase(dbPath, dumpDatabase);
+
+/// 删除临时目录；Windows 上后台 isolate 的句柄可能晚一步释放，残留无害。
+void deleteTempDir(Directory dir) {
+  try {
+    dir.deleteSync(recursive: true);
+  } on FileSystemException {
+    // 见上。
+  }
+}

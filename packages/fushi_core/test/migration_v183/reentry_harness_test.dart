@@ -1,0 +1,227 @@
+import 'dart:io';
+
+import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' as sqlite3;
+import 'package:test/test.dart';
+
+import 'support/fixture_db.dart';
+import 'support/reentry_harness.dart';
+
+/// [expectCrashReentrant] 自身既能判绿也能判红。
+///
+/// 被测对象是一个照设计 §2.2 段账本协议写的玩具迁移（直接在 v182 fixture 上跑原始 SQL）：
+/// 每段一个事务、第一条语句 `INSERT OR IGNORE` 本段账本行、影响 0 行就整段跳过。第二段
+/// 故意写成不幂等的改写（值后追加一个字符），只有账本能挡住它被做两次。
+/// - 按协议写：在任何注入点崩溃后重跑，结果都与一次跑完逐字节相同 → 判定通过；
+/// - 去掉账本：在第二段提交后崩溃再重跑，第二段被做两次 → 判定必须失败；
+/// - 注入点没被经过（迁移不抛就跑完）→ 判定必须失败。
+///
+/// 这也是 P0 段执行器的可执行规格：真实执行器接上 `MigrationFaultInjector` 后，
+/// `crash_reentry_test.dart` 用同一个判定跑真实的 v183。
+void main() {
+  late Directory tmp;
+  setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_reentry_'));
+  tearDown(() => deleteTempDir(tmp));
+
+  test('按段账本协议写的迁移：每个注入点崩溃后重跑都与一次跑完相同', () async {
+    await expectCrashReentrant<_ToyPoint>(
+      fixture: ReleaseFixture.v182,
+      workDir: tmp,
+      faultPoints: _ToyPoint.all,
+      volatileColumns: const <String>{'toy_migration_segments.completed_at'},
+      upgrade: (Directory dir, _ToyPoint? crashAt) async =>
+          _toyUpgrade(dir, crashAt, useLedger: true),
+    );
+  });
+
+  test('不记账本的迁移：判定失败（第二段被做两次）', () async {
+    await expectLater(
+      expectCrashReentrant<_ToyPoint>(
+        fixture: ReleaseFixture.v182,
+        workDir: tmp,
+        faultPoints: const <_ToyPoint>[
+          _ToyPoint(_ToySegment.rewrite, _ToyPhase.afterCommit),
+        ],
+        upgrade: (Directory dir, _ToyPoint? crashAt) async =>
+            _toyUpgrade(dir, crashAt, useLedger: false),
+      ),
+      throwsA(isA<TestFailure>()),
+    );
+  });
+
+  test('注入点没被经过：判定失败', () async {
+    await expectLater(
+      expectCrashReentrant<_ToyPoint>(
+        fixture: ReleaseFixture.v182,
+        workDir: tmp,
+        faultPoints: const <_ToyPoint>[
+          _ToyPoint(_ToySegment.rewrite, _ToyPhase.beforeCommit),
+        ],
+        upgrade: (Directory dir, _ToyPoint? crashAt) async =>
+            _toyUpgrade(dir, null, useLedger: true),
+      ),
+      throwsA(isA<TestFailure>()),
+    );
+  });
+
+  group('宿主文件步骤（文件树纳入比较）', () {
+    // 玩具宿主步骤：把 <dir>/src.txt 搬进 <dir>/dst/，库里记一条完成。
+    // 正确写法（设计 §2.5）：复制成暂存件 → 库里记完成 → 提交暂存件、删源。
+    // 错误写法：先删源再复制，在两者之间崩溃就永久丢文件。
+    void prepare(Directory dir) =>
+        File(p.join(dir.path, 'src.txt')).writeAsStringSync('payload');
+
+    Future<void> moveStep(
+      Directory dir,
+      _ToyPhase? crashAt, {
+      required bool correctOrder,
+    }) async {
+      final File src = File(p.join(dir.path, 'src.txt'));
+      final File staged = File(p.join(dir.path, 'dst', 'src.txt.staged'));
+      final File dst = File(p.join(dir.path, 'dst', 'src.txt'));
+      final sqlite3.Database db = sqlite3.sqlite3.open(
+        p.join(dir.path, fushiDatabaseFileName),
+      );
+      try {
+        db.execute(
+          'CREATE TABLE IF NOT EXISTS toy_host_steps (id TEXT PRIMARY KEY)',
+        );
+        final bool done = db
+            .select("SELECT 1 FROM toy_host_steps WHERE id = 'move'")
+            .isNotEmpty;
+        if (correctOrder) {
+          if (!done) {
+            staged.parent.createSync(recursive: true);
+            src.copySync(staged.path);
+            if (crashAt == _ToyPhase.beforeCommit) {
+              throw InjectedMigrationCrash(crashAt!);
+            }
+            db.execute("INSERT INTO toy_host_steps VALUES ('move')");
+            if (crashAt == _ToyPhase.afterCommit) {
+              throw InjectedMigrationCrash(crashAt!);
+            }
+          }
+          // 已提交：把暂存件转正、删源（重入时接着做完）。
+          if (staged.existsSync()) staged.renameSync(dst.path);
+          if (src.existsSync()) src.deleteSync();
+        } else {
+          if (done) return;
+          final String content = src.existsSync() ? src.readAsStringSync() : '';
+          if (src.existsSync()) src.deleteSync();
+          if (crashAt != null) throw InjectedMigrationCrash(crashAt);
+          dst.parent.createSync(recursive: true);
+          dst.writeAsStringSync(content);
+          db.execute("INSERT INTO toy_host_steps VALUES ('move')");
+        }
+      } finally {
+        db.close();
+      }
+    }
+
+    test('复制 → 提交 → 删源：各点崩溃后重跑与一次跑完相同', () async {
+      await expectCrashReentrant<_ToyPhase>(
+        fixture: ReleaseFixture.v182,
+        workDir: tmp,
+        faultPoints: _ToyPhase.values,
+        fileTree: fileTreeDigest,
+        prepare: prepare,
+        upgrade: (Directory dir, _ToyPhase? crashAt) =>
+            moveStep(dir, crashAt, correctOrder: true),
+      );
+    });
+
+    test('先删源再复制：判定失败', () async {
+      await expectLater(
+        expectCrashReentrant<_ToyPhase>(
+          fixture: ReleaseFixture.v182,
+          workDir: tmp,
+          faultPoints: const <_ToyPhase>[_ToyPhase.beforeCommit],
+          fileTree: fileTreeDigest,
+          prepare: prepare,
+          upgrade: (Directory dir, _ToyPhase? crashAt) =>
+              moveStep(dir, crashAt, correctOrder: false),
+        ),
+        throwsA(isA<TestFailure>()),
+      );
+    });
+  });
+}
+
+enum _ToySegment { insert, rewrite, delete }
+
+enum _ToyPhase { beforeCommit, afterCommit }
+
+final class _ToyPoint {
+  const _ToyPoint(this.segment, this.phase);
+
+  static final List<_ToyPoint> all = <_ToyPoint>[
+    for (final _ToySegment s in _ToySegment.values)
+      for (final _ToyPhase ph in _ToyPhase.values) _ToyPoint(s, ph),
+  ];
+
+  final _ToySegment segment;
+  final _ToyPhase phase;
+
+  @override
+  String toString() => '${segment.name}/${phase.name}';
+}
+
+/// 三段玩具迁移：插入一个键 → 给它的值追加 `+`（不幂等）→ 删掉另一个键。
+void _toyUpgrade(Directory dir, _ToyPoint? crashAt, {required bool useLedger}) {
+  final sqlite3.Database db = sqlite3.sqlite3.open(
+    p.join(dir.path, fushiDatabaseFileName),
+  );
+  try {
+    db.execute(
+      'CREATE TABLE IF NOT EXISTS toy_migration_segments ('
+      'segment_id TEXT NOT NULL PRIMARY KEY, completed_at INTEGER NOT NULL)',
+    );
+    for (final _ToySegment segment in _ToySegment.values) {
+      db.execute('BEGIN IMMEDIATE');
+      try {
+        if (useLedger) {
+          db.execute(
+            'INSERT OR IGNORE INTO toy_migration_segments VALUES (?, ?)',
+            <Object?>[segment.name, DateTime.now().microsecondsSinceEpoch],
+          );
+          if (db.updatedRows == 0) {
+            db.execute('COMMIT');
+            continue;
+          }
+        }
+        switch (segment) {
+          case _ToySegment.insert:
+            db.execute(
+              "INSERT OR IGNORE INTO preferences (key, value, updated_at) "
+              "VALUES ('toy_key', 's:v', 0)",
+            );
+            db.execute(
+              "INSERT OR IGNORE INTO preferences (key, value, updated_at) "
+              "VALUES ('toy_doomed', 's:x', 0)",
+            );
+          case _ToySegment.rewrite:
+            db.execute(
+              "UPDATE preferences SET value = value || '+' WHERE key = 'toy_key'",
+            );
+          case _ToySegment.delete:
+            db.execute("DELETE FROM preferences WHERE key = 'toy_doomed'");
+        }
+        if (crashAt?.segment == segment &&
+            crashAt?.phase == _ToyPhase.beforeCommit) {
+          throw InjectedMigrationCrash(crashAt!);
+        }
+        db.execute('COMMIT');
+      } on Object {
+        if (!db.autocommit) db.execute('ROLLBACK');
+        rethrow;
+      }
+      if (crashAt?.segment == segment &&
+          crashAt?.phase == _ToyPhase.afterCommit) {
+        throw InjectedMigrationCrash(crashAt!);
+      }
+    }
+  } finally {
+    db.close();
+  }
+}
