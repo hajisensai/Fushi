@@ -2227,6 +2227,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     List<MediaItem> books, [
     AsyncSnapshot<_RemoteBookState?>? remoteSnapshot,
   ]) {
+    if (!_mangaOnly) {
+      // 书单出一份就体检一次（自愈被旧数据根遗弃的路径 + 断链集合）：由书单本身触发，
+      // 与哪张字幕书卡被 build 脱钩——卡还没滚到、收在合集里、被筛选掉时照样自愈。
+      ref.watch(srtBookPathHealthProvider);
+    }
     final List<SrtBook> srtBooks = _mangaOnly
         ? const <SrtBook>[]
         : ref.watch(srtBooksProvider).valueOrNull ?? const <SrtBook>[];

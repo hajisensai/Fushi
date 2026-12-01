@@ -129,7 +129,8 @@ final srtBooksProvider = FutureProvider<List<SrtBook>>((ref) {
 
 /// 有声书路径体检（[SrtBookRepository.healPaths]）：随 [srtBooksProvider] 每出一份
 /// 新列表在后台 isolate 探一次盘，同一次结论既自愈被旧数据根遗弃的路径，也给出书架
-/// 卡的断链集合。真改写了行就让书单重读（模型要换成修好的路径）；重读后的这次体检
+/// 卡的断链集合。书架 `buildBody` 与书单并列 watch 它，体检只由书单触发、与哪张字幕书卡
+/// 被 build 无关。真改写了行就让书单重读（模型要换成修好的路径）；重读后的这次体检
 /// 已无可修的行，不会再触发。
 final srtBookPathHealthProvider = FutureProvider<AudiobookPathHealth>((
   ref,
