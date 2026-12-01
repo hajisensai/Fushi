@@ -232,15 +232,15 @@ class MangaUpscaleService {
         (await AppPaths.appCacheRootDirectory()).path,
       ),
     );
-    final int status = FushiComputeUpscale.instance.start(
+    final NativeCallException? failed = FushiComputeUpscale.instance.start(
       ortPath: runtime.ortPath,
       cacheDir: cache.path,
       cacheBytes: kMangaUpscaleCacheBytes,
     );
-    if (status != FfiStatus.ok) {
+    if (failed != null) {
       ErrorLogService.instance.log(
         'MangaUpscaleService.start',
-        'ffc_upscale_start status $status (ort ${runtime.ortPath}): '
+        '$failed (ort ${runtime.ortPath}): '
             '${FushiComputeUpscale.instance.takeLastError()}',
         StackTrace.current,
       );
@@ -297,16 +297,16 @@ class MangaUpscaleService {
         ?inside,
         outside,
       ], onDownload);
-      final (:int status, :int generation) = engine.configure(
+      final (:NativeCallException? failure, :int generation) = engine.configure(
         tier: tier,
         backend: backend,
         insideModel: inside == null ? null : p.join(dir.path, inside.fileName),
         outsideModel: p.join(dir.path, outside.fileName),
       );
-      if (status != FfiStatus.ok) {
+      if (failure != null) {
         ErrorLogService.instance.log(
           'MangaUpscaleService.configure',
-          'ffc_upscale_configure status $status ($tier / $backend)',
+          '$failure ($tier / $backend)',
           StackTrace.current,
         );
         return null;

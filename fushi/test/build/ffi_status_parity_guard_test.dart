@@ -34,13 +34,6 @@ void main() {
     r'\bconst\s+(?:int\s+)?(\w+)\s*=\s*-\s*\(?\s*(?:\d|0x)',
   );
 
-  /// 拿负数字面量比较（`== -4`、`!= -4`、`< -4`）或做模式（`-4 =>`、`-4 ||`、`case -4`）。
-  final RegExp negativeLiteralUse = RegExp(
-    r'(?:[=!]=|<=?|[^=]>=?)\s*-\s*\(?\s*(?:\d|0x)'
-    r'|^\s*-\s*\(?\s*(?:\d|0x)\w*\s*\)?\s*(?:=>|\|\||&&|:)'
-    r'|\bcase\s+-\s*(?:\d|0x)',
-  );
-
   /// `crate_status!` 里的一项：`NAME = -N => "kind";`。
   final RegExp crateStatusEntry = RegExp(
     r'^\s*([A-Z_0-9]+)\s*=\s*(-?\d+)\s*=>\s*"([^"]*)"\s*;',
@@ -319,6 +312,34 @@ void main() {
     );
   });
 
+  test('Dart 负数字面量判定式自检：比较任一侧、模式都认得出，减法不误报', () {
+    const List<String> uses = <String>[
+      'if (status == -5) throw x;',
+      'if (-6 == status) throw x;',
+      'if (-(6) != rc) return;',
+      'if (rc < -400) return;',
+      'if (-0x10 >= code) return;',
+      'return -401 == status;',
+      '  -401 => FfcArchiveFailure.wrongPassword,',
+      'case -401:',
+      'x(-3 != rc);',
+      'final bool b = -3 > rc;',
+    ];
+    const List<String> fine = <String>[
+      'if (a - 6 == b) return;',
+      'final int x = -6;',
+      'if (status == FfiStatus.ioError) return;',
+      'List<int> xs = <int>[-1];',
+      'if (i > 0) return;',
+    ];
+    for (final String line in uses) {
+      expect(_usesNegativeLiteral(line), isTrue, reason: line);
+    }
+    for (final String line in fine) {
+      expect(_usesNegativeLiteral(line), isFalse, reason: line);
+    }
+  });
+
   test('Dart：处理返回码的文件里不拿负数字面量比较 / 做模式', () {
     final List<String> stray = <String>[];
     final List<Directory> roots = <Directory>[
@@ -330,22 +351,35 @@ void main() {
     ];
     for (final Directory root in roots) {
       if (!root.existsSync()) continue;
-      for (final File f in root.listSync(recursive: true).whereType<File>()) {
-        if (!f.path.endsWith('.dart') || f.path.endsWith('.g.dart')) continue;
+      final List<File> files = root
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where(
+            (File f) => f.path.endsWith('.dart') && !f.path.endsWith('.g.dart'),
+          )
+          .toList();
+      // 接了 ffi_exports! 的库的绑定包（spec 声明 exportsPrefix）：整个包都算处理返回码。
+      final bool bindingPackage = files.any(
+        (File f) =>
+            RegExp(r"exportsPrefix:\s*'").hasMatch(f.readAsStringSync()),
+      );
+      for (final File f in files) {
         final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
         if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
         final String text = f.readAsStringSync();
         final List<String> lines = text.split('\n');
-        final bool handlesStatus = lines.any(
-          (String l) =>
-              !l.trimLeft().startsWith('//') &&
-              RegExp(r'\b(?:FfiStatus|NativeCalls)\b').hasMatch(l),
-        );
+        final bool handlesStatus =
+            bindingPackage ||
+            lines.any(
+              (String l) =>
+                  !l.trimLeft().startsWith('//') &&
+                  RegExp(r'\b(?:FfiStatus|NativeCalls)\b').hasMatch(l),
+            );
         if (!handlesStatus) continue;
         for (int i = 0; i < lines.length; i++) {
           final String line = lines[i];
           if (line.trimLeft().startsWith('//')) continue;
-          if (negativeLiteralUse.hasMatch(line)) stray.add('$rel:${i + 1}');
+          if (_usesNegativeLiteral(line)) stray.add('$rel:${i + 1}');
         }
       }
     }
@@ -379,3 +413,27 @@ void main() {
     );
   });
 }
+
+/// 负数字面量（`-5`、`-(5)`、`-0x10`）。
+const String _negativeLiteral = r'-\s*\(?\s*(?:\d|0x)[\w]*\s*\)?';
+
+/// 比较运算符（不含 `=>`、`>>`、`<<`、`->`）。
+const String _comparison =
+    r'(?:==|!=|<=|>=|(?<![<=-])<(?![<=])|(?<![>=-])>(?![>=]))';
+
+/// 拿负数字面量比较（比较运算符任一侧）或做模式（`-4 =>`、`-4 ||`、`case -4`）。左侧只认一元负号
+/// （前面是行首、括号、逗号、运算符或 `return`），`a - 6 == b` 这种减法不算。
+bool _usesNegativeLiteral(String line) => RegExp(
+  _comparison +
+      r'\s*' +
+      _negativeLiteral +
+      r'|(?:^|[(\[{,;:?!&|=]|\breturn\b)\s*' +
+      _negativeLiteral +
+      r'\s*' +
+      _comparison +
+      r'|^\s*' +
+      _negativeLiteral +
+      r'\s*(?:=>|\|\||&&|:)'
+          r'|\bcase\s+' +
+      _negativeLiteral,
+).hasMatch(line);

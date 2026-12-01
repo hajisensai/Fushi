@@ -580,9 +580,7 @@ class FushiComputeImage {
 
   /// 非 0 状态码：参数已在 Dart 侧校验，走到这里是调用方传了自相矛盾的尺寸 / 缓冲区。
   void _check(String symbol, int status) {
-    if (status != FfiStatus.ok) {
-      throw StateError('fushi_compute $symbol failed: status $status');
-    }
+    FushiCompute.require().calls.check(symbol, status);
   }
 
   /// 把输入拷进本 isolate 的输入暂存区（[NativeScratch.input]，不需要释放）。

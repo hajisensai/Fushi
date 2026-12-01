@@ -335,8 +335,6 @@ final class FfcOcrLineTracker implements Finalizable {
   }
 
   static void _check(String symbol, int status) {
-    if (status != FfiStatus.ok) {
-      throw StateError('fushi_compute $symbol failed: $status');
-    }
+    FushiCompute.require().calls.check(symbol, status);
   }
 }

@@ -172,9 +172,12 @@ class MusicTagFieldsIo {
     try {
       pathPtr.asTypedListOutOfLine(p.length).setAll(0, p);
       kvPtr.asTypedListOutOfLine(kv.length).setAll(0, kv);
-      final int rc = _write(pathPtr, p.length, kvPtr, kv.length);
-      if (rc != FfiStatus.ok) {
-        throw MusicTagWriteException(path, rc, _lib.calls.errorOf(rc));
+      final NativeCallException? failed = _lib.calls.failure(
+        'ffm_tags_write_fields',
+        _write(pathPtr, p.length, kvPtr, kv.length),
+      );
+      if (failed != null) {
+        throw MusicTagWriteException(path, failed.status, failed.error);
       }
     } finally {
       malloc.free(pathPtr);

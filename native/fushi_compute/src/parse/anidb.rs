@@ -13,7 +13,7 @@
 use std::ffi::c_void;
 
 use crate::parse::title_score::{encode_string_list, units_arg};
-use crate::{guard, hand_over_bytes, status};
+use crate::{guard, guard_ptr, hand_over_bytes, into_handle, status};
 
 mod catalog;
 mod dart_sort;
@@ -39,13 +39,16 @@ unsafe fn catalog<'a>(handle: *const c_void) -> Option<&'a Catalog> {
     (handle as *const Catalog).as_ref()
 }
 
+/// 新建流式目录构建器；失败（panic）返回 NULL，原因见 `ffc_last_error`。
 #[no_mangle]
 pub extern "C" fn ffc_parse_anidb_catalog_builder_new() -> *mut c_void {
-    let handle = Box::new(BuilderHandle {
-        parser: Some(StreamParser::new()),
-        error: None,
-    });
-    Box::into_raw(handle) as *mut c_void
+    guard_ptr(|| {
+        Ok(into_handle(BuilderHandle {
+            parser: Some(StreamParser::new()),
+            error: None,
+        })
+        .cast::<c_void>())
+    })
 }
 
 fn record_result(handle: &mut BuilderHandle, result: Result<(), CatalogError>) -> i32 {

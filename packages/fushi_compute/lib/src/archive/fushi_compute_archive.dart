@@ -192,20 +192,27 @@ final class FfcArchiveExtractStats {
   final int bytes;
 }
 
-FfcArchiveFailure? _failureOf(int status) => switch (status) {
-  FfiStatus.ok => null,
-  FfiStatus.computeArchivePasswordRequired =>
-    FfcArchiveFailure.passwordRequired,
-  FfiStatus.computeArchiveWrongPassword => FfcArchiveFailure.wrongPassword,
-  FfiStatus.computeArchiveUnsafeEntry => FfcArchiveFailure.unsafeEntry,
-  FfiStatus.computeArchiveTooLarge => FfcArchiveFailure.tooLarge,
-  FfiStatus.computeArchiveUnsupported => FfcArchiveFailure.unsupported,
-  FfiStatus.computeArchiveMissingVolume => FfcArchiveFailure.missingVolume,
-  FfiStatus.badInput => FfcArchiveFailure.corrupt,
-  FfiStatus.ioError => FfcArchiveFailure.io,
-  FfiStatus.cancelled => FfcArchiveFailure.cancelled,
-  _ => throw StateError('ffc_archive_* returned $status'),
-};
+/// 归档的业务失败 → [FfcArchiveException]（带 `ffc_last_error` 的原因）；不是归档业务失败的码原样抛
+/// [NativeCallException]。
+FfcArchiveException _archiveException(
+  String path,
+  NativeCallException failed,
+) => FfcArchiveException(_failureOf(failed), path, failed.status, failed.error);
+
+FfcArchiveFailure _failureOf(NativeCallException failed) =>
+    switch (failed.status) {
+      FfiStatus.computeArchivePasswordRequired =>
+        FfcArchiveFailure.passwordRequired,
+      FfiStatus.computeArchiveWrongPassword => FfcArchiveFailure.wrongPassword,
+      FfiStatus.computeArchiveUnsafeEntry => FfcArchiveFailure.unsafeEntry,
+      FfiStatus.computeArchiveTooLarge => FfcArchiveFailure.tooLarge,
+      FfiStatus.computeArchiveUnsupported => FfcArchiveFailure.unsupported,
+      FfiStatus.computeArchiveMissingVolume => FfcArchiveFailure.missingVolume,
+      FfiStatus.badInput => FfcArchiveFailure.corrupt,
+      FfiStatus.ioError => FfcArchiveFailure.io,
+      FfiStatus.cancelled => FfcArchiveFailure.cancelled,
+      _ => throw failed,
+    };
 
 Pointer<Uint8> _utf8(Arena arena, String value, void Function(int) len) {
   final Uint8List bytes = utf8.encode(value);
@@ -230,16 +237,11 @@ FfcArchiveInfo ffcArchiveProbeSync(String path, {FushiCompute? library}) {
     final Pointer<Uint64> count = arena<Uint64>();
     final Pointer<Uint64> size = arena<Uint64>();
     final Pointer<Uint8> fp = arena<Uint8>(32);
-    final int status = b.probe(p, pathLen, format, encryption, count, size, fp);
-    final FfcArchiveFailure? failure = _failureOf(status);
-    if (failure != null) {
-      throw FfcArchiveException(
-        failure,
-        path,
-        status,
-        compute.calls.errorOf(status),
-      );
-    }
+    final NativeCallException? failed = compute.calls.failure(
+      'ffc_archive_probe',
+      b.probe(p, pathLen, format, encryption, count, size, fp),
+    );
+    if (failed != null) throw _archiveException(path, failed);
     final Uint8List digest = fp.asTypedListOutOfLine(32);
     return FfcArchiveInfo(
       format: FfcArchiveFormat.values[format.value],
@@ -302,15 +304,11 @@ FfcArchiveExtractStats ffcArchiveExtractSync(
       files,
       bytes,
     );
-    final FfcArchiveFailure? failure = _failureOf(status);
-    if (failure != null) {
-      throw FfcArchiveException(
-        failure,
-        archivePath,
-        status,
-        compute.calls.errorOf(status),
-      );
-    }
+    final NativeCallException? failed = compute.calls.failure(
+      'ffc_archive_extract',
+      status,
+    );
+    if (failed != null) throw _archiveException(archivePath, failed);
     return FfcArchiveExtractStats(files: files.value, bytes: bytes.value);
   });
 }

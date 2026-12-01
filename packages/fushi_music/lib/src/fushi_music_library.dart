@@ -24,12 +24,12 @@ const NativeLibrarySpec kFushiMusicSpec = NativeLibrarySpec.rust(
   envVar: kFushiMusicLibEnv,
   abiSymbol: 'ffm_abi_version',
   abiVersion: kFushiMusicAbiVersion,
-  commonSymbols: <String>['ffm_free_bytes'],
+  exportsPrefix: 'ffm',
 );
 
 /// 已加载的 fushi_music 原生库（加载经 [NativeLibraryLoader]，失败抛 [NativeLibraryUnavailableError]）。
 class FushiMusic {
-  FushiMusic._(this._loaded) : calls = NativeCalls(_loaded.library, 'ffm');
+  FushiMusic._(this._loaded) : calls = _loaded.nativeCalls();
 
   final LoadedNativeLibrary _loaded;
 

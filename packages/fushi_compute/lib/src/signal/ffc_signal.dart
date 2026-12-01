@@ -140,12 +140,19 @@ final class _SignalBindings {
   }
 }
 
+/// 失败时抛带 `ffc_last_error` 原因的异常：参数非法是 [ArgumentError]，其余是 [NativeCallException]。
 void _check(int status, String what) {
-  if (status == FfiStatus.ok) return;
-  if (status == FfiStatus.invalidArgument) {
-    throw ArgumentError('fushi_compute $what: invalid argument');
+  final NativeCallException? failed = FushiCompute.require().calls.failure(
+    what,
+    status,
+  );
+  if (failed == null) return;
+  if (failed.status == FfiStatus.invalidArgument) {
+    throw ArgumentError(
+      'fushi_compute $what: ${failed.error ?? 'invalid argument'}',
+    );
   }
-  throw StateError('fushi_compute $what failed: status $status');
+  throw failed;
 }
 
 /// 把 [values] 拷进 [arena] 分配的原生 f64 数组（空列表也给一个非空指针）。
@@ -224,9 +231,9 @@ Float64List ffcPcmRmsDb(
       need,
     );
     final int first = call(nullptr, 0);
-    if (first == FfiStatus.ok && need.value == 0) return Float64List(0);
     if (first != FfiStatus.bufferTooSmall) {
       _check(first, 'ffc_signal_pcm_rms_db');
+      if (need.value == 0) return Float64List(0);
     }
     final int count = need.value;
     final Pointer<Double> out = arena<Double>(count);

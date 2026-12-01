@@ -624,7 +624,13 @@ fn open_source(path: &Path) -> Result<Source, FfiError> {
         });
     };
     if number != 1 {
-        return Err(status::ARCHIVE_MISSING_VOLUME.into());
+        return Err(FfiError::new(
+            status::ARCHIVE_MISSING_VOLUME,
+            format!(
+                "{} is volume {number}, not the first volume",
+                path.display()
+            ),
+        ));
     }
     let mut files = Vec::new();
     for k in 1u64.. {
@@ -635,7 +641,10 @@ fn open_source(path: &Path) -> Result<Source, FfiError> {
         files.push(File::open(&part).map_err(|e| FfiError::io("read archive", e))?);
     }
     if files.is_empty() {
-        return Err(status::IO_ERROR.into());
+        return Err(FfiError::io(
+            "read archive",
+            format!("{} is not a file", path.display()),
+        ));
     }
     Ok(Source {
         reader: VolumeReader::new(files).map_err(|e| FfiError::io("read archive", e))?,

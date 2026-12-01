@@ -181,9 +181,7 @@ class _PluginBindings {
         ? Uint8List(0)
         : Uint8List.fromList(out.value.asTypedListOutOfLine(len.value));
     if (out.value != nullptr) _lib.freeBytes(out.value, len.value);
-    if (rc != FfiStatus.ok) {
-      throw StateError('$what failed with status $rc');
-    }
+    _lib.calls.check(what, rc);
     return (jsonDecode(utf8.decode(bytes)) as Map<Object?, Object?>)
         .cast<String, Object?>();
   });
@@ -294,9 +292,16 @@ abstract final class MusicPluginNative {
         out,
         len,
       );
-      if (rc != FfiStatus.ok || out.value == nullptr) {
+      final NativeCallException? failed = b._lib.calls.failure(
+        'ffm_plugin_step',
+        rc,
+      );
+      if (failed != null) {
         if (out.value != nullptr) b._lib.freeBytes(out.value, len.value);
-        throw StateError('ffm_plugin_step failed with status $rc');
+        throw failed;
+      }
+      if (out.value == nullptr) {
+        throw StateError('ffm_plugin_step returned no output');
       }
       try {
         final Uint8List frame = out.value.asTypedListOutOfLine(len.value);

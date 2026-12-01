@@ -179,9 +179,7 @@ final class EpubChapterScanner implements Finalizable {
           'ffc_parse_epub_chapter: chapter HTML cannot be parsed',
         );
       }
-      if (status != FfiStatus.ok) {
-        throw StateError('ffc_parse_epub_chapter failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_parse_epub_chapter', status);
       final Pointer<Uint16> out = _outPtr.value;
       final int len = _outLen.value;
       try {

@@ -9,11 +9,16 @@ import 'package:path/path.dart' as p;
 ///   函数体第一句必须是 `guard(` / `guard_result(`（参数校验、切片构造都写在业务体里），或者整个函数体只是
 ///   转调本 crate 里满足同一条要求的函数。guard 进门清掉本线程最近错误，失败时写这一次的原因；在 guard
 ///   外面先返回失败码的导出既不清旧错误也不写新错误，`<p>_last_error` 会读到上一次调用留下的原因。
-///   返回值不是状态码的 `i32` 导出（下标、版本号）登记在 [notStatus]，只减不增。
-/// - Dart：每个接了 `ffi_exports!` 的库，Dart 侧都要有一处 `NativeCalls(<库>, '<p>')`（它读
-///   `<p>_last_error`），失败原因不会只停在 Rust 那一半。
+///   返回值不是状态码的 `i32` 导出（下标、版本号）登记在 [notStatus]，只减不增。返回指针（句柄）的
+///   `extern "C" fn` 函数体第一句必须是 `guard_ptr(`：进门清旧错误，失败 / panic 时空指针与原因同时出现。
+/// - Dart：每个接了 `ffi_exports!` 的库，Dart 侧的 spec 都声明 `exportsPrefix: '<p>'`（加载期查齐
+///   `<p>_free_bytes` / `_free_string` / `_last_error`，[NativeCalls] 由它构造），失败原因不会只停在 Rust 那一半。
+/// - Dart：这些库的绑定（spec 带 `exportsPrefix` 的包）里，返回码的成败只经 `NativeCalls.check` / `failure` /
+///   `handle` / `callBytes` 判断：逐行查，不按文件豁免——不拿返回码和 `FfiStatus.ok` / `0` 比较（任一侧、
+///   任一比较运算符、switch 模式），不抛只带返回码的 `StateError`；`fushi/lib` 里不拿 `FfiStatus.ok` 比较。
+///   判定式自身的覆盖面由「判定式自检」用例钉住。
 /// - Dart：`NativeCallException(` 只许在 `NativeCalls` 内部构造（`fushi_ffi_view/lib/src/native_call.dart`），
-///   绑定一律经 `NativeCalls.check` / `callBytes` 抛，异常里总带着 `<p>_last_error` 的原因。
+///   绑定一律经 `NativeCalls` 抛，异常里总带着 `<p>_last_error` 的原因。
 void main() {
   final String repo = p.normalize(p.absolute('..'));
 
@@ -42,6 +47,8 @@ void main() {
     );
   });
 
+  final List<_RustFn> pointerExports = <_RustFn>[];
+
   test('Rust：返回状态码的导出函数体第一句就是 guard', () {
     final List<String> stray = <String>[];
     final Set<String> seenNotStatus = <String>{};
@@ -57,6 +64,7 @@ void main() {
         for (final _RustFn fn in _functions(f.readAsStringSync(), rel)) {
           (fns[fn.name] ??= <_RustFn>[]).add(fn);
           if (fn.isExternC && fn.returnsI32) exports.add(fn);
+          if (fn.isExternC && fn.returnsPtr) pointerExports.add(fn);
         }
       }
       final Map<_RustFn, bool> memo = <_RustFn, bool>{};
@@ -111,9 +119,29 @@ void main() {
       isEmpty,
       reason: 'notStatus 里的项已经不存在了，删掉（只减不增）',
     );
+    // 上面的扫描同时收集了返回指针的导出。
+    final List<String> unguarded = <String>[
+      for (final _RustFn fn in pointerExports)
+        if (!RegExp(
+          r'^(?:fushi_ffi_core::|crate::)?guard_ptr\s*\(',
+        ).hasMatch(fn.body))
+          '${fn.file}: ${fn.name}',
+    ];
+    expect(
+      pointerExports.map((_RustFn f) => f.name),
+      contains('ffc_hash_ed2k_new'),
+      reason: '返回指针的导出扫描失效',
+    );
+    expect(
+      unguarded,
+      isEmpty,
+      reason:
+          '返回句柄的导出函数体第一句必须是 guard_ptr(|| ...)：自己写 catch_unwind 既不清旧错误，失败 / panic '
+          '时也不写原因，Dart 侧 NativeCalls.handle 拿到空指针却读不到 <p>_last_error',
+    );
   });
 
-  test('Dart：每个接了 ffi_exports! 的库都有读 <p>_last_error 的 NativeCalls', () {
+  test('Dart：每个接了 ffi_exports! 的库的 spec 都声明 exportsPrefix', () {
     final StringBuffer dart = StringBuffer();
     for (final Directory pkg in Directory(
       p.join(repo, 'packages'),
@@ -136,7 +164,7 @@ void main() {
       expect(m, isNotNull, reason: '${p.basename(crate.path)} 的 ffi_exports!');
       final String prefix = m![1]!;
       if (!RegExp(
-        "NativeCalls\\(\\s*[\\w.]+\\s*,\\s*'${RegExp.escape(prefix)}'\\s*\\)",
+        "exportsPrefix:\\s*'${RegExp.escape(prefix)}'",
       ).hasMatch(all)) {
         missing.add('${p.basename(crate.path)}（${prefix}_last_error）');
       }
@@ -145,46 +173,115 @@ void main() {
       missing,
       isEmpty,
       reason:
-          '这些库的失败原因 Rust 写了、Dart 没人读：在该库的 Dart 入口类上持有 '
-          "`NativeCalls(library, '<p>')`，状态码调用经它的 check / callBytes 抛",
+          "这些库的失败原因 Rust 写了、Dart 没人读：该库的 NativeLibrarySpec 写 `exportsPrefix: '<p>'`，"
+          '入口类持有 `_loaded.nativeCalls()`，状态码调用经它的 check / failure / callBytes 判断',
     );
   });
 
-  test('Dart：自己比较状态码、不经 NativeCalls 的文件只减不增（BUG-5681）', () {
-    final Set<String> found = <String>{};
-    final List<String> roots = <String>[
-      'fushi/lib',
-      for (final Directory pkg in Directory(
-        p.join(repo, 'packages'),
-      ).listSync().whereType<Directory>())
-        p.relative(p.join(pkg.path, 'lib'), from: repo),
+  test('Dart 判定式自检：各种写法的自比成败都认得出，按名字判失败码的不误报', () {
+    const List<String> selfJudged = <String>[
+      'if (status != FfiStatus.ok) throw StateError(\'x\');',
+      'if (FfiStatus.ok != status) return null;',
+      'if (status < FfiStatus.ok) {',
+      'if (status >= FfiStatus.ok) return status;',
+      'return code == FfiStatus.ok;',
+      'FfiStatus.ok => FfcThing.queued,',
+      'case FfiStatus.ok:',
+      'if (status < 0) {',
+      'if (0 > rc) throw x;',
+      'if (rc != 0) return const <String>[];',
+      'if (r.status == 0) return null;',
+      'bool get ok => status == 0;',
+      'if (krc >= 0) return;',
     ];
-    final RegExp compares = RegExp(r'[!=]=\s*FfiStatus\.ok\b');
-    final RegExp viaCalls = RegExp(
-      r'calls\.(?:check|errorOf|callBytes|callJson|lastError)\(',
+    const List<String> statusOnlyThrows = <String>[
+      "throw StateError('ffm_scan_next failed with status \$rc');",
+      "throw StateError('\$symbol failed: \${r.status}');",
+      "_ => throw StateError('ffc_upscale_query failed: status \$status'),",
+    ];
+    const List<String> fine = <String>[
+      'if (failed.status == FfiStatus.ioError) {',
+      'if (status == FfiStatus.computeUpscaleNotReady) {',
+      'errorCode > 0 &&',
+      'final int found = calls.check(op, status);',
+      'if (found == 0) return null;',
+      'int get status => failure?.status ?? FfiStatus.ok;',
+      "throw StateError('ffc_upscale_query: unknown key state \$state');",
+    ];
+    for (final String line in selfJudged) {
+      expect(_selfJudgesStatus(line), isTrue, reason: line);
+    }
+    for (final String line in statusOnlyThrows) {
+      expect(_throwsBareStatus(line), isTrue, reason: line);
+    }
+    for (final String line in fine) {
+      expect(
+        _selfJudgesStatus(line) || _throwsBareStatus(line),
+        isFalse,
+        reason: line,
+      );
+    }
+  });
+
+  test('Dart：绑定不自己判返回码成败，一律经 NativeCalls（逐行查，无豁免）', () {
+    final List<String> stray = <String>[];
+    final List<String> bindingRoots = <String>[];
+    for (final Directory pkg in Directory(
+      p.join(repo, 'packages'),
+    ).listSync().whereType<Directory>()) {
+      final Directory lib = Directory(p.join(pkg.path, 'lib'));
+      if (!lib.existsSync()) continue;
+      final bool declaresExports = lib
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((File f) => f.path.endsWith('.dart'))
+          .any(
+            (File f) =>
+                RegExp(r"exportsPrefix:\s*'").hasMatch(f.readAsStringSync()),
+          );
+      if (declaresExports) {
+        bindingRoots.add(p.relative(lib.path, from: repo));
+      }
+    }
+    expect(
+      bindingRoots.map((String r) => r.replaceAll(r'\', '/')),
+      containsAll(<String>[
+        'packages/fushi_compute/lib',
+        'packages/fushi_corpus/lib',
+        'packages/fushi_music/lib',
+      ]),
     );
-    for (final String root in roots) {
+    void scan(String root, {required bool bindings}) {
       final Directory dir = Directory(p.join(repo, root));
-      if (!dir.existsSync()) continue;
+      if (!dir.existsSync()) return;
       for (final File f in dir.listSync(recursive: true).whereType<File>()) {
         if (!f.path.endsWith('.dart')) continue;
         final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
         if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
-        final String text = f.readAsStringSync();
-        if (compares.hasMatch(text) && !viaCalls.hasMatch(text)) found.add(rel);
+        final List<String> lines = f.readAsLinesSync();
+        for (int i = 0; i < lines.length; i++) {
+          final String line = lines[i];
+          if (line.trimLeft().startsWith('//')) continue;
+          final bool bad = bindings
+              ? _selfJudgesStatus(line) || _throwsBareStatus(line)
+              : _comparesOk(line);
+          if (bad) stray.add('$rel:${i + 1}: ${line.trim()}');
+        }
       }
     }
+
+    for (final String root in bindingRoots) {
+      scan(root, bindings: true);
+    }
+    scan('fushi/lib', bindings: false);
     expect(
-      found.difference(_legacyStatusFiles),
+      stray,
       isEmpty,
       reason:
-          '新代码里状态码失败一律经该库的 `calls.check(op, status)`（读 <p>_last_error、抛带原因的异常），'
-          '要抛领域异常时用 `calls.errorOf(status)` 带上原因；不要自己 `!= FfiStatus.ok` 再 throw',
-    );
-    expect(
-      _legacyStatusFiles.difference(found),
-      isEmpty,
-      reason: '这些文件已经改走 NativeCalls 了，从 _legacyStatusFiles 删掉（只减不增）',
+          '返回码的成败只经该库的 NativeCalls 判断：`calls.check(op, status)`（失败抛带 <p>_last_error 原因的 '
+          '异常，成功返回非负值）、`calls.failure(op, status)`（要按失败码分支或抛领域异常时，带上 '
+          '`failed.error`）、`calls.handle(op, ptr)`（返回句柄的调用）；不要自己和 FfiStatus.ok / 0 比较，'
+          '不要抛只带返回码的 StateError',
     );
   });
 
@@ -224,52 +321,48 @@ void main() {
   });
 }
 
-/// 还在自己比较状态码、失败时丢掉 `<p>_last_error` 原因的文件（BUG-5681 收尾，只减不增）。
-const Set<String> _legacyStatusFiles = <String>{
-  'packages/fushi_compute/lib/src/font/fushi_font.dart',
-  'packages/fushi_compute/lib/src/image/fushi_compute_avif_animation.dart',
-  'packages/fushi_compute/lib/src/image/fushi_compute_bitmap_subtitle.dart',
-  'packages/fushi_compute/lib/src/image/fushi_compute_image.dart',
-  'packages/fushi_compute/lib/src/music_analysis/fushi_compute_music_analysis.dart',
-  'packages/fushi_compute/lib/src/ocr/fushi_compute_ocr.dart',
-  'packages/fushi_compute/lib/src/ocr/fushi_compute_ocr_line.dart',
-  'packages/fushi_compute/lib/src/pano/fushi_compute_pano.dart',
-  'packages/fushi_compute/lib/src/parse/anidb.dart',
-  'packages/fushi_compute/lib/src/parse/anki_media.dart',
-  'packages/fushi_compute/lib/src/parse/bencode.dart',
-  'packages/fushi_compute/lib/src/parse/danmaku.dart',
-  'packages/fushi_compute/lib/src/parse/epub.dart',
-  'packages/fushi_compute/lib/src/parse/fold.dart',
-  'packages/fushi_compute/lib/src/parse/fribb.dart',
-  'packages/fushi_compute/lib/src/parse/media_name.dart',
-  'packages/fushi_compute/lib/src/parse/sanitize.dart',
-  'packages/fushi_compute/lib/src/parse/study_chars.dart',
-  'packages/fushi_compute/lib/src/parse/subtitle.dart',
-  'packages/fushi_compute/lib/src/parse/subtitle_timing.dart',
-  'packages/fushi_compute/lib/src/parse/tts_split.dart',
-  'packages/fushi_compute/lib/src/signal/ffc_signal.dart',
-  'packages/fushi_compute/lib/src/stats/fushi_compute_stats.dart',
-  'packages/fushi_compute/lib/src/text/cue_match.dart',
-  'packages/fushi_compute/lib/src/text/legacy_text.dart',
-  'packages/fushi_compute/lib/src/ts/fushi_compute_ts.dart',
-  'packages/fushi_compute/lib/src/upscale/fushi_compute_upscale.dart',
-  'packages/fushi_music/lib/src/audio_cd.dart',
-  'packages/fushi_music/lib/src/audio_fingerprint.dart',
-  'packages/fushi_music/lib/src/lyrics_ffi.dart',
-  'packages/fushi_music/lib/src/music_playlist_file.dart',
-  'packages/fushi_music/lib/src/music_scanner.dart',
-  'packages/fushi_music/lib/src/plugin/plugin_ffi.dart',
-  'fushi/lib/src/media/manga/reader/manga_upscale_controller.dart',
-  'fushi/lib/src/media/music/analysis/music_audio_analysis_service.dart',
-};
+const String _cmp = r'(?:==|!=|<=|>=|<|>)';
 
-/// 一个 Rust 函数：名字、所在文件、是否 `extern "C"`、是否返回 `i32`、函数体（去掉首尾空白与开头注释）。
+/// 原生返回码习惯用的变量名（`status` / `rc` / `krc` / `code` / `ret`，或某个记录的 `.status`）。
+const String _statusName = r'(?:\b(?:status|rc|krc|code|ret)\b|\.status\b)';
+
+/// 拿 `FfiStatus.ok` 做比较（任一侧）或做 switch 模式。
+bool _comparesOk(String line) => RegExp(
+  r'FfiStatus\.ok\s*' +
+      _cmp +
+      r'(?!=)|(?<![=!<>])' +
+      _cmp +
+      r'\s*FfiStatus\.ok\b|FfiStatus\.ok\s*=>|\bcase\s+FfiStatus\.ok\b',
+).hasMatch(line);
+
+/// 自己判返回码成败：和 `FfiStatus.ok` 比较，或返回码变量和 `0` 比较（任一侧）。
+bool _selfJudgesStatus(String line) =>
+    _comparesOk(line) ||
+    RegExp(
+      _statusName +
+          r'\s*' +
+          _cmp +
+          r'\s*0\b(?!\.)|\b0\s*' +
+          _cmp +
+          r'\s*' +
+          _statusName,
+    ).hasMatch(line);
+
+/// 抛只带返回码、不带原生原因的异常（`StateError('… $status')`）。
+bool _throwsBareStatus(String line) => RegExp(
+  r'\b(?:StateError|Exception|Error)\s*\(\s*'
+  "['\"]"
+  r'[^\n]*\$\{?(?:status|rc|krc|code|\w+\.status)\b',
+).hasMatch(line);
+
+/// 一个 Rust 函数：名字、所在文件、是否 `extern "C"`、是否返回 `i32` / 指针、函数体（去掉首尾空白与开头注释）。
 final class _RustFn {
   const _RustFn({
     required this.name,
     required this.file,
     required this.isExternC,
     required this.returnsI32,
+    required this.returnsPtr,
     required this.body,
   });
 
@@ -277,6 +370,7 @@ final class _RustFn {
   final String file;
   final bool isExternC;
   final bool returnsI32;
+  final bool returnsPtr;
   final String body;
 }
 
@@ -307,6 +401,7 @@ List<_RustFn> _functions(String src, String file) {
         file: file,
         isExternC: before.contains('extern "C"'),
         returnsI32: RegExp(r'->\s*i32\s*$').hasMatch(sig.trim()),
+        returnsPtr: RegExp(r'->\s*\*(?:mut|const)\b').hasMatch(sig.trim()),
         body: _stripLeadingComments(src.substring(i + 1, bodyEnd)),
       ),
     );

@@ -287,9 +287,13 @@ final class FushiComputeCrypto implements Finalizable {
       buf.asTypedListOutOfLine(src.length + dst.length)
         ..setAll(0, src)
         ..setAll(src.length, dst);
-      final int code = fn(buf, src.length, buf + src.length, dst.length);
-      if (code == FfiStatus.ioError) {
-        final NativeError? error = _calls.errorOf(code);
+      final NativeCallException? failed = _calls.failure(
+        'ffc_crypto_sync_${op}_file',
+        fn(buf, src.length, buf + src.length, dst.length),
+      );
+      if (failed == null) return;
+      if (failed.status == FfiStatus.ioError) {
+        final NativeError? error = failed.error;
         throw FileSystemException(
           error == null
               ? 'sync $op failed'
@@ -297,7 +301,7 @@ final class FushiComputeCrypto implements Finalizable {
           '$source -> $destination',
         );
       }
-      _calls.check('ffc_crypto_sync_${op}_file', code);
+      throw failed;
     } finally {
       malloc.free(buf);
     }
@@ -354,13 +358,12 @@ final class FushiComputeCrypto implements Finalizable {
     if (message.isNotEmpty)
       msg.asTypedListOutOfLine(message.length).setAll(0, message);
     final int code = _p256Verify(_pointBuf, msg, message.length, _sigBuf);
-    if (code == FfiStatus.ok) return true;
     if (code == FfiStatus.computeP256SignatureInvalid ||
         code == FfiStatus.badInput) {
       return false;
     }
     _calls.check('ffc_crypto_p256_verify_sha256', code);
-    throw StateError('ffc_crypto_p256_verify_sha256 returned $code');
+    return true;
   }
 
   void _loadScalar(Uint8List privateKey) {
@@ -404,15 +407,18 @@ final class FushiComputeCrypto implements Finalizable {
 
 /// [AacsNativeDecoder.decryptUnits] 的结果。
 final class AacsUnitsResult {
-  const AacsUnitsResult(this.status, this.unitsDone);
-
-  /// [FfiStatus.ok] 或 `FfiStatus.computeAacs*` 的错误码。
-  final int status;
+  const AacsUnitsResult(this.unitsDone, [this.failure]);
 
   /// 成功解完的单元数；失败时等于失败单元的下标（该单元及其后保持原样）。
   final int unitsDone;
 
-  bool get ok => status == FfiStatus.ok;
+  /// 某个单元没解开（`FfiStatus.computeAacs*`，带 `ffc_last_error` 的原因）；全部解完时为 null。
+  final NativeCallException? failure;
+
+  /// [FfiStatus.ok] 或 `FfiStatus.computeAacs*` 的错误码。
+  int get status => failure?.status ?? FfiStatus.ok;
+
+  bool get ok => failure == null;
 }
 
 /// 原生侧持有 unit key 与「上次命中的 key」的 AACS 解码器。随 Dart 对象回收释放。
@@ -430,6 +436,13 @@ final class AacsNativeDecoder implements Finalizable {
   /// 单元长度。
   static const int unitLength = 6144;
 
+  /// 「这个单元没解开」的业务失败码（经 [AacsUnitsResult] 交回）；其余失败码直接抛。
+  static const Set<int> _unitFailures = <int>{
+    FfiStatus.computeAacsClearUnitInvalid,
+    FfiStatus.computeAacsNoMatchingKey,
+    FfiStatus.computeAacsUnitCorrupt,
+  };
+
   /// 原地解 [units]（长度须为 6144 的正整数倍），一次 FFI 调用处理全部单元。
   AacsUnitsResult decryptUnits(Uint8List units) {
     if (units.isEmpty || units.length % unitLength != 0) {
@@ -439,16 +452,14 @@ final class AacsNativeDecoder implements Finalizable {
     final Uint8List view = buf.asTypedListOutOfLine(units.length)
       ..setAll(0, units);
     final Pointer<Size> doneOut = _done.pointer.cast<Size>();
-    final int code = _crypto._aacsDecrypt(_handle, buf, units.length, doneOut);
-    if (code != FfiStatus.ok &&
-        code != FfiStatus.computeAacsClearUnitInvalid &&
-        code != FfiStatus.computeAacsNoMatchingKey &&
-        code != FfiStatus.computeAacsUnitCorrupt) {
-      _crypto._calls.check('ffc_crypto_aacs_decrypt_units', code);
-    }
+    final NativeCallException? failed = _crypto._calls.failure(
+      'ffc_crypto_aacs_decrypt_units',
+      _crypto._aacsDecrypt(_handle, buf, units.length, doneOut),
+    );
+    if (failed != null && !_unitFailures.contains(failed.status)) throw failed;
     final int done = doneOut.value;
     // 只拷回成功的单元：失败单元及其后保持调用方原样。
     if (done > 0) units.setRange(0, done * unitLength, view);
-    return AacsUnitsResult(code, done);
+    return AacsUnitsResult(done, failed);
   }
 }

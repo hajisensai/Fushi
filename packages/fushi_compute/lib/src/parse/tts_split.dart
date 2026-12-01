@@ -183,11 +183,7 @@ final class TtsSplitNative {
         countPtr,
         poolLengthPtr,
       );
-      if (status != FfiStatus.ok) {
-        throw StateError(
-          'ffc_parse_tts_split_utf16 failed with status $status',
-        );
-      }
+      FushiCompute.require().calls.check('ffc_parse_tts_split_utf16', status);
       final int count = countPtr.value;
       final Int32List records = recordPtr.asTypedListOutOfLine(count * 4);
       final Uint16List pool = poolPtr.asTypedListOutOfLine(poolLengthPtr.value);

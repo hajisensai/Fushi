@@ -298,11 +298,9 @@ final class _AniDbNative implements Finalizable {
   }
 }
 
-void _check(int status, String symbol) {
-  if (status != FfiStatus.ok) {
-    throw StateError('$symbol failed with status $status');
-  }
-}
+/// 失败（负数状态码）时抛带 `ffc_last_error` 原因的 [NativeCallException]。
+void _check(int status, String symbol) =>
+    _AniDbNative.instance.compute.calls.check(symbol, status);
 
 /// Rust `encode_string_list` 的格式（`u32 count`、`count` 个 `u32` 长度、拼接的 UTF-16 码元）。
 List<String> _decodeStringList(Uint8List bytes, [int offset = 0]) {
@@ -544,10 +542,10 @@ final class AniDbCatalogNativeError implements Exception {
 /// 流式喂入解压后标题包的构建器。用完必须 [dispose]（成功 [finish] 之后也要）。
 final class AniDbCatalogBuilderNative implements Finalizable {
   AniDbCatalogBuilderNative() : _n = _AniDbNative.instance {
-    _handle = _n.builderNew();
-    if (_handle == nullptr) {
-      throw StateError('ffc_parse_anidb_catalog_builder_new returned null');
-    }
+    _handle = _n.compute.calls.handle(
+      'ffc_parse_anidb_catalog_builder_new',
+      _n.builderNew(),
+    );
   }
 
   final _AniDbNative _n;

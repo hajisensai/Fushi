@@ -1,6 +1,8 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import 'native_call.dart';
+
 /// 一个第一方原生库（Rust crate 或 C/C++ 模块）在 Dart 侧的唯一描述：叫什么、去哪找、
 /// 怎么核对它是这份绑定要的那个版本。各绑定包只写一个 `const` 的 spec，加载一律经
 /// [NativeLibraryLoader]（守卫 `fushi/test/build/native_library_loader_guard_test.dart`：
@@ -23,6 +25,7 @@ final class NativeLibrarySpec {
     this.abiVersion,
     this.commonSymbols = const <String>[],
     this.check,
+    this.exportsPrefix,
     this.required = true,
     this.debugVariant,
     this.preloadSiblingsOnWindows = false,
@@ -41,6 +44,7 @@ final class NativeLibrarySpec {
     required int this.abiVersion,
     this.commonSymbols = const <String>[],
     this.check,
+    this.exportsPrefix,
     this.debugVariant,
   }) : windows = '$name.dll',
        macos = 'lib$name.dylib',
@@ -77,6 +81,18 @@ final class NativeLibrarySpec {
 
   /// 额外核对（例如 ffigen 绑定表能否整份构造）：返回 null = 可用，否则是原因。
   final String? Function(DynamicLibrary library)? check;
+
+  /// 接了 `fushi_ffi_core::ffi_exports!` 的 Rust crate 的导出前缀（`ffc` / `fcorp` / `ffm`）：加载器按它查齐
+  /// `<p>_free_bytes` / `<p>_free_string` / `<p>_last_error`，[LoadedNativeLibrary.nativeCalls] 按它构造
+  /// [NativeCalls]。没接的库为 null。
+  final String? exportsPrefix;
+
+  /// 加载时必须查得到的全部公共符号：[commonSymbols] 加上 [exportsPrefix] 派生的三个。
+  List<String> get requiredSymbols => <String>[
+    ...commonSymbols,
+    if (exportsPrefix case final String prefix)
+      ...NativeCalls.commonSymbolsOf(prefix),
+  ];
 
   /// 硬依赖：加载失败只能抛 [NativeLibraryUnavailableError]，不能走 [NativeLibraryLoader.tryLoad]。
   final bool required;
@@ -189,6 +205,17 @@ final class LoadedNativeLibrary {
   /// 某个域的绑定 lookup 失败时抛的统一错误。
   NativeLibraryUnavailableError missingSymbols(String domain, Object error) =>
       spec.missingSymbols(path, domain, error);
+
+  /// 这个库的公共导出与返回码判定（[NativeLibrarySpec.exportsPrefix] 的三个符号加载期已查齐）。
+  NativeCalls nativeCalls() {
+    final String? prefix = spec.exportsPrefix;
+    if (prefix == null) {
+      throw StateError(
+        '${spec.name} does not use fushi_ffi_core::ffi_exports!',
+      );
+    }
+    return NativeCalls(library, prefix);
+  }
 }
 
 /// 一次加载的结果：成功时 [library]，失败时 [error]（恰有一个非空）。
@@ -526,7 +553,7 @@ abstract final class NativeLibraryLoader {
         return 'ABI version $version, bindings expect ${spec.abiVersion}';
       }
     }
-    for (final String symbol in spec.commonSymbols) {
+    for (final String symbol in spec.requiredSymbols) {
       if (!lib.providesSymbol(symbol)) return 'missing symbol $symbol';
     }
     final String? Function(DynamicLibrary)? check = spec.check;

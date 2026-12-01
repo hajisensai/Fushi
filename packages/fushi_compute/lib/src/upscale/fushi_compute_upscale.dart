@@ -96,6 +96,7 @@ enum FfcUpscaleSubmit {
 
 /// `ffc_upscale_submit` 的非错误结果（错误码见 `FfiStatus.computeUpscale*`）。
 abstract final class FfcUpscaleSubmitResult {
+  static const int queued = 0;
   static const int alreadyCached = 1;
   static const int inProgress = 2;
   static const int settled = 3;
@@ -268,20 +269,24 @@ class FushiComputeUpscale {
   }
 
   /// 启动（或更新）引擎。[ortPath] 是本进程那份 onnxruntime 动态库；null = 从本进程符号找（Apple）。
-  /// 返回原生状态码：[FfiStatus.ok]、[FfiStatus.computeUpscaleRuntimeUnavailable]（ORT 接不上）等。
-  int start({
+  /// 成功返回 null；失败返回带 `ffc_last_error` 原因的失败（`status` 如
+  /// [FfiStatus.computeUpscaleRuntimeUnavailable]：ORT 接不上）。
+  NativeCallException? start({
     required String? ortPath,
     required String cacheDir,
     required int cacheBytes,
   }) {
     final NativeEventPort port = _port ??= NativeEventPort(_onEvent);
     return using((Arena arena) {
-      return _start(
-        ortPath == null ? nullptr : ortPath.toNativeUtf8(allocator: arena),
-        cacheDir.toNativeUtf8(allocator: arena),
-        cacheBytes,
-        port.post,
-        port.nativePort,
+      return _lib.calls.failure(
+        'ffc_upscale_start',
+        _start(
+          ortPath == null ? nullptr : ortPath.toNativeUtf8(allocator: arena),
+          cacheDir.toNativeUtf8(allocator: arena),
+          cacheBytes,
+          port.post,
+          port.nativePort,
+        ),
       );
     });
   }
@@ -296,9 +301,10 @@ class FushiComputeUpscale {
 
   /// 配置档位与模型文件；配置变了，引擎在下一页之前重载模型（并丢掉旧配置排队的任务）。
   ///
-  /// 返回原生状态码与生效的配置代际：配置变了（或这代模型加载失败过、重新启用）代际加一，否则不变。
+  /// 返回失败（成功为 null；带 `ffc_last_error` 原因）与生效的配置代际：配置变了（或这代模型加载失败过、
+  /// 重新启用）代际加一，否则不变。
   /// [FfcUpscaleEventKind.modelsFailed] 的 token 就是失败的那一代。
-  ({int status, int generation}) configure({
+  ({NativeCallException? failure, int generation}) configure({
     required FfcUpscaleTier tier,
     required FfcUpscaleBackend backend,
     required String? insideModel,
@@ -315,7 +321,10 @@ class FushiComputeUpscale {
         outsideModel.toNativeUtf8(allocator: arena),
         generation,
       );
-      return (status: status, generation: generation.value);
+      return (
+        failure: _lib.calls.failure('ffc_upscale_configure', status),
+        generation: generation.value,
+      );
     });
   }
 
@@ -347,13 +356,16 @@ class FushiComputeUpscale {
           floats ~/ 4,
         ),
       );
-      return switch (status) {
-        FfiStatus.ok => FfcUpscaleSubmit.queued,
+      if (status == FfiStatus.computeUpscaleNotReady) {
+        return FfcUpscaleSubmit.notReady;
+      }
+      final int result = _lib.calls.check('ffc_upscale_submit', status);
+      return switch (result) {
+        FfcUpscaleSubmitResult.queued => FfcUpscaleSubmit.queued,
         FfcUpscaleSubmitResult.alreadyCached => FfcUpscaleSubmit.alreadyCached,
-        FfiStatus.computeUpscaleNotReady => FfcUpscaleSubmit.notReady,
         FfcUpscaleSubmitResult.inProgress => FfcUpscaleSubmit.inProgress,
         FfcUpscaleSubmitResult.settled => FfcUpscaleSubmit.settled,
-        _ => throw StateError('ffc_upscale_submit failed: status $status'),
+        _ => throw StateError('ffc_upscale_submit: unknown result $result'),
       };
     } finally {
       malloc.free(dataPtr);
@@ -366,14 +378,17 @@ class FushiComputeUpscale {
     final int status = using(
       (Arena arena) => _query(key.toNativeUtf8(allocator: arena)),
     );
-    return switch (status) {
+    if (status == FfiStatus.computeUpscaleNotReady) {
+      return FfcUpscaleKeyState.notReady;
+    }
+    final int state = _lib.calls.check('ffc_upscale_query', status);
+    return switch (state) {
       0 => FfcUpscaleKeyState.unknown,
       1 => FfcUpscaleKeyState.cached,
       2 => FfcUpscaleKeyState.pending,
       3 => FfcUpscaleKeyState.skipped,
       4 => FfcUpscaleKeyState.failed,
-      FfiStatus.computeUpscaleNotReady => FfcUpscaleKeyState.notReady,
-      _ => throw StateError('ffc_upscale_query failed: status $status'),
+      _ => throw StateError('ffc_upscale_query: unknown key state $state'),
     };
   }
 
@@ -392,7 +407,11 @@ class FushiComputeUpscale {
         (Arena arena) =>
             _cached(key.toNativeUtf8(allocator: arena), outPtr, outLen),
       );
-      if (status != FfiStatus.ok) return null;
+      if (status == FfiStatus.computeUpscaleNotCached ||
+          status == FfiStatus.computeUpscaleNotReady) {
+        return null;
+      }
+      _lib.calls.check('ffc_upscale_cached_path', status);
       final Pointer<Uint8> data = outPtr.value;
       final int n = outLen.value;
       try {
@@ -411,7 +430,10 @@ class FushiComputeUpscale {
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      if (_lastError(outPtr, outLen) != FfiStatus.ok) return null;
+      final int status = _lastError(outPtr, outLen);
+      // 没有待取的引擎错误。
+      if (status == FfiStatus.computeUpscaleNotCached) return null;
+      _lib.calls.check('ffc_upscale_last_error', status);
       final Pointer<Uint8> data = outPtr.value;
       final int n = outLen.value;
       try {

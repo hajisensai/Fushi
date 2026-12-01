@@ -99,11 +99,10 @@ FfcTorrentInspection ffcInspectTorrentMetainfo(Uint8List bytes) {
   try {
     input.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
     final int status = bindings.inspect(input, bytes.length, outPtr, outLen);
-    if (status != FfiStatus.ok) {
-      throw StateError(
-        'ffc_parse_bencode_inspect_torrent failed with status $status',
-      );
-    }
+    FushiCompute.require().calls.check(
+      'ffc_parse_bencode_inspect_torrent',
+      status,
+    );
     final Pointer<Uint8> out = outPtr.value;
     final int length = outLen.value;
     try {

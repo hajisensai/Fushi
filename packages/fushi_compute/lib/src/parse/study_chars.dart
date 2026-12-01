@@ -91,11 +91,7 @@ final class StudyCharsNative implements Finalizable {
     countSlot.value = count;
     inWordSlot.value = inWord ? 1 : 0;
     final int status = _countUtf16(buffer, length, countSlot, inWordSlot);
-    if (status != FfiStatus.ok) {
-      throw StateError(
-        'ffc_parse_study_chars_utf16 failed with status $status',
-      );
-    }
+    FushiCompute.require().calls.check('ffc_parse_study_chars_utf16', status);
     return (count: countSlot.value, inWord: inWordSlot.value != 0);
   }
 
@@ -121,11 +117,7 @@ final class StudyCharsNative implements Finalizable {
     final Pointer<Uint64> outPtr = (base + textBytes + offsetBytes)
         .cast<Uint64>();
     final int status = _prefixes(unitsPtr, length, offsetsPtr, n, outPtr);
-    if (status != FfiStatus.ok) {
-      throw StateError(
-        'ffc_parse_study_char_prefixes failed with status $status',
-      );
-    }
+    FushiCompute.require().calls.check('ffc_parse_study_char_prefixes', status);
     return List<int>.of(outPtr.asTypedListOutOfLine(n));
   }
 }

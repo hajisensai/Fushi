@@ -24,12 +24,12 @@ const NativeLibrarySpec kFushiCorpusSpec = NativeLibrarySpec.rust(
   envVar: kFushiCorpusLibEnv,
   abiSymbol: 'fcorp_abi_version',
   abiVersion: kFushiCorpusAbiVersion,
-  commonSymbols: <String>['fcorp_free_bytes'],
+  exportsPrefix: 'fcorp',
 );
 
 /// 已加载的 fushi_corpus 原生库（加载经 [NativeLibraryLoader]，失败抛 [NativeLibraryUnavailableError]）。
 class FushiCorpus {
-  FushiCorpus._(this._loaded) : calls = NativeCalls(_loaded.library, 'fcorp');
+  FushiCorpus._(this._loaded) : calls = _loaded.nativeCalls();
 
   final LoadedNativeLibrary _loaded;
 

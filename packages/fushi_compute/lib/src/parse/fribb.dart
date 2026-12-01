@@ -124,9 +124,7 @@ final class FribbNative {
         if (errorKind.value == 2) throw const FfcFribbNotAList();
         throw FfcFribbInvalidJson(errorOffset.value);
       }
-      if (status != FfiStatus.ok) {
-        throw StateError('ffc_parse_fribb_entries failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_parse_fribb_entries', status);
       final Pointer<Uint8> ptr = outPtr.value;
       final int len = outLen.value;
       try {

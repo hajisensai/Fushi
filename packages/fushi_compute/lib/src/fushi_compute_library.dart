@@ -25,7 +25,7 @@ const NativeLibrarySpec kFushiComputeSpec = NativeLibrarySpec.rust(
   envVar: kFushiComputeLibEnv,
   abiSymbol: 'ffc_abi_version',
   abiVersion: kFushiComputeAbiVersion,
-  commonSymbols: <String>['ffc_free_bytes'],
+  exportsPrefix: 'ffc',
 );
 
 /// 已加载的 fushi_compute 原生库。
@@ -33,7 +33,7 @@ const NativeLibrarySpec kFushiComputeSpec = NativeLibrarySpec.rust(
 /// 加载时核对 ABI 版本与公共符号；各域的符号由该域的绑定在首次使用时 lookup，缺符号同样抛
 /// [NativeLibraryUnavailableError]（见 [missingSymbols]）。
 class FushiCompute {
-  FushiCompute._(this._loaded) : calls = NativeCalls(_loaded.library, 'ffc');
+  FushiCompute._(this._loaded) : calls = _loaded.nativeCalls();
 
   final LoadedNativeLibrary _loaded;
 

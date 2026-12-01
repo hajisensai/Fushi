@@ -103,9 +103,7 @@ abstract final class LegacyTextDecoder {
     try {
       input.asTypedListOutOfLine(length).setAll(0, bytes);
       final int status = decode(input, length, outPtr, outLen);
-      if (status != FfiStatus.ok) {
-        throw StateError('ffc_text_decode_document failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_text_decode_document', status);
       final Pointer<Uint8> out = outPtr.value;
       final int len = outLen.value;
       if (out == nullptr) return null;
@@ -161,9 +159,7 @@ abstract final class LegacyTextDecoder {
       }
       offsetsView[count] = cursor;
       final int status = decode(bytes, offsets, count, outPtr, outLen);
-      if (status != FfiStatus.ok) {
-        throw StateError('ffc_text_legacy_decode failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_text_legacy_decode', status);
       final Pointer<Uint8> out = outPtr.value;
       final int len = outLen.value;
       if (out == nullptr) return null;

@@ -150,11 +150,7 @@ final class FfcMediaNameMatcher implements Finalizable {
         names.length,
         out,
       );
-      if (status != FfiStatus.ok) {
-        throw StateError(
-          'ffc_parse_anki_matcher_new failed with status $status',
-        );
-      }
+      FushiCompute.require().calls.check('ffc_parse_anki_matcher_new', status);
       final FfcMediaNameMatcher matcher = FfcMediaNameMatcher._(
         compute,
         bindings,
@@ -201,9 +197,7 @@ final class FfcMediaNameMatcher implements Finalizable {
         outPtr,
         outLen,
       );
-      if (status != FfiStatus.ok) {
-        throw StateError('ffc_parse_anki_names_in failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_parse_anki_names_in', status);
       final Pointer<Uint8> out = outPtr.value;
       final int length = outLen.value;
       try {
@@ -253,11 +247,7 @@ final class FfcMediaNameMatcher implements Finalizable {
         buffer[i] = text.codeUnitAt(i);
       }
       final int status = bindings.lower(buffer, text.length);
-      if (status != FfiStatus.ok) {
-        throw StateError(
-          'ffc_parse_anki_lower_utf16 failed with status $status',
-        );
-      }
+      FushiCompute.require().calls.check('ffc_parse_anki_lower_utf16', status);
       return String.fromCharCodes(buffer.asTypedListOutOfLine(text.length));
     } finally {
       malloc.free(buffer);

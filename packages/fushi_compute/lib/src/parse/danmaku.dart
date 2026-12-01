@@ -202,9 +202,7 @@ final class DanmakuNative {
         }
       }
       final int status = call(input, length, outPtr, outLen);
-      if (status != FfiStatus.ok) {
-        throw StateError('ffc_parse_danmaku_* failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_parse_danmaku_*', status);
       final Pointer<Uint8> out = outPtr.value;
       final int outLength = outLen.value;
       try {

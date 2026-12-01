@@ -103,6 +103,9 @@ pub mod status {
 #[allow(unused_imports)]
 pub(crate) use fushi_ffi_core::guard;
 
+/// 返回句柄的导出用：失败 / panic 返回空指针并记进本线程最近错误（见 [ffc_last_error]）。
+pub(crate) use fushi_ffi_core::{guard_ptr, into_handle};
+
 /// 把 Rust 分配的字节交给调用方：写 `out_ptr` / `out_len`，之后用 [ffc_free_bytes] 释放。
 #[allow(unused_imports)]
 pub(crate) use fushi_ffi_core::hand_over_bytes;

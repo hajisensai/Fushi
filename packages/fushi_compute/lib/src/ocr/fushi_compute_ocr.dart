@@ -205,9 +205,7 @@ class FushiComputeOcr {
   static const int _detFields = 6;
 
   void _check(String symbol, int status) {
-    if (status != FfiStatus.ok) {
-      throw StateError('fushi_compute $symbol failed: status $status');
-    }
+    FushiCompute.require().calls.check(symbol, status);
   }
 
   static Pointer<Float> _floatsIn(NativeScratch scratch, Float32List v) {

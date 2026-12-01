@@ -176,9 +176,7 @@ final class ReaderSanitizeNative implements Finalizable {
   }
 
   Uint8List _takeOutput(int status, String symbol) {
-    if (status != FfiStatus.ok) {
-      throw StateError('$symbol failed with status $status');
-    }
+    FushiCompute.require().calls.check(symbol, status);
     final Pointer<Uint8> ptr = _outPtr.value;
     final int len = _outLen.value;
     try {

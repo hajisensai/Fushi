@@ -242,9 +242,7 @@ final class SubtitleParseNative implements Finalizable {
     );
     if (_buffer.capacity > _retainCapacity * 2) _buffer.release();
     if (_ends.capacity > _retainCapacity * 2) _ends.release();
-    if (status != FfiStatus.ok) {
-      throw StateError('ffc_parse_subtitle_* failed with status $status');
-    }
+    FushiCompute.require().calls.check('ffc_parse_subtitle_*', status);
     final SubtitleNativeResult result = SubtitleNativeResult._(
       _compute,
       _outPtr.value,
@@ -272,9 +270,7 @@ final class SubtitleParseNative implements Finalizable {
     }
     final int status = invoke(buffer, length);
     if (_buffer.capacity > _retainCapacity * 2) _buffer.release();
-    if (status != FfiStatus.ok) {
-      throw StateError('ffc_parse_subtitle_* failed with status $status');
-    }
+    FushiCompute.require().calls.check('ffc_parse_subtitle_*', status);
     return SubtitleNativeResult._(_compute, _outPtr.value, _outLen.value);
   }
 }

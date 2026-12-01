@@ -140,9 +140,7 @@ final class FushiComputeStats {
       if (status == FfiStatus.badInput) {
         throw const FormatException('ffc_stats_derive: malformed input');
       }
-      if (status != FfiStatus.ok) {
-        throw StateError('ffc_stats_derive failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_stats_derive', status);
       final Pointer<Uint8> out = outPtr.value;
       final int n = outLen.value;
       try {

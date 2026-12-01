@@ -31,6 +31,7 @@ const _: Option<&str> = option_env!("FUSHI_WORKTREE_ROOT");
 use std::cell::RefCell;
 use std::ffi::{CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::ptr::NonNull;
 
 pub mod dart_port;
 
@@ -235,9 +236,9 @@ pub fn last_error() -> Option<(i32, Option<String>)> {
     LAST_ERROR.with(|slot| slot.borrow().clone())
 }
 
-/// 取走本线程最近一次失败，序列化成 `{"kind": ..., "message": ...}`；没有返回 None。取走后再读为 None。
-/// kind 由 [kind_of] 从码派生（[ffi_exports!] 传入本 crate 的 `status::kind_of`）；没有原因时 message 是
-/// `"<kind> (<码>)"`。
+/// 取走本线程最近一次失败，序列化成 `{"kind": ..., "message": ..., "status": <码>}`；没有返回 None。取走后
+/// 再读为 None。kind 由 [kind_of] 从码派生（[ffi_exports!] 传入本 crate 的 `status::kind_of`）；没有原因时
+/// message 是 `"<kind> (<码>)"`。`status` 让只拿到空指针的调用方（[guard_ptr] 导出）也知道失败码。
 pub fn take_last_error_json(kind_of: fn(i32) -> &'static str) -> Option<String> {
     LAST_ERROR
         .with(|slot| slot.borrow_mut().take())
@@ -248,7 +249,7 @@ pub fn take_last_error_json(kind_of: fn(i32) -> &'static str) -> Option<String> 
             push_json_string(&mut out, kind);
             out.push_str(",\"message\":");
             push_json_string(&mut out, &message);
-            out.push('}');
+            out.push_str(&format!(",\"status\":{code}}}"));
             out
         })
 }
@@ -329,16 +330,29 @@ pub fn guard_result(body: impl FnOnce() -> Result<i32, FfiError>) -> i32 {
     })
 }
 
-/// 跑返回指针的 [body]：进门清掉本线程最近错误；panic 转成空指针并记进最近错误。
-pub fn guard_ptr<T>(body: impl FnOnce() -> *mut T) -> *mut T {
+/// 跑返回指针（句柄）的 [body]：进门清掉本线程最近错误；业务体失败（[FfiError]）或 panic 时返回空指针并
+/// 记进最近错误。成功值是 [NonNull]，所以「返回空指针」与「写了这一次的原因」总是同时发生：调用方见到
+/// 空指针就读 `<p>_last_error`（带 `status`）。返回指针的导出函数体第一句必须就是它（守卫
+/// `ffi_guard_first_guard_test.dart`）。
+pub fn guard_ptr<T>(body: impl FnOnce() -> Result<NonNull<T>, FfiError>) -> *mut T {
     clear_last_error();
     match catch_unwind(AssertUnwindSafe(body)) {
-        Ok(ptr) => ptr,
+        Ok(Ok(ptr)) => ptr.as_ptr(),
+        Ok(Err(err)) => {
+            err.record();
+            std::ptr::null_mut()
+        }
         Err(payload) => {
             record_panic(payload.as_ref());
             std::ptr::null_mut()
         }
     }
+}
+
+/// 把新建的 Rust 对象交给调用方当句柄（[guard_ptr] 的成功值）；对应的 `*_free` 导出用 `Box::from_raw`
+/// 还回来。
+pub fn into_handle<T>(value: T) -> NonNull<T> {
+    NonNull::from(Box::leak(Box::new(value)))
 }
 
 /// 把 Rust 分配的字节交给调用方：写 `out_ptr` / `out_len`，之后用本库的 `<p>_free_bytes` 释放。
@@ -449,7 +463,7 @@ macro_rules! ffi_exports {
             }));
         }
 
-        /// 取走本线程最近一次失败：`{"kind": ..., "message": ...}`（UTF-8，新分配，用同一个库的释放字符串
+        /// 取走本线程最近一次失败：`{"kind": ..., "message": ..., "status": <码>}`（UTF-8，新分配，用同一个库的释放字符串
         /// 导出释放）；没有则空指针。读一次就取走，再读为空指针。
         #[no_mangle]
         pub extern "C" fn $last_error() -> *mut ::std::ffi::c_char {
@@ -530,13 +544,19 @@ mod tests {
         assert_eq!(code, status::PANIC);
         assert_eq!(
             take_export().as_deref(),
-            Some(r#"{"kind":"panic","message":"panic: boom"}"#)
+            Some(r#"{"kind":"panic","message":"panic: boom","status":-100}"#)
         );
         let p: *mut u8 = guard_ptr(|| panic!("again"));
         assert!(p.is_null());
         assert_eq!(
             last_error(),
             Some((status::PANIC, Some("panic: again".into())))
+        );
+        let p: *mut u8 = guard_ptr(|| Err(FfiError::invalid_argument("bad size")));
+        assert!(p.is_null());
+        assert_eq!(
+            take_export().as_deref(),
+            Some(r#"{"kind":"invalid_argument","message":"bad size","status":-2}"#)
         );
     }
 
@@ -548,7 +568,7 @@ mod tests {
         assert_eq!(guard(|| status::IO_ERROR), status::IO_ERROR);
         assert_eq!(
             take_export().as_deref(),
-            Some(r#"{"kind":"io","message":"io (-5)"}"#)
+            Some(r#"{"kind":"io","message":"io (-5)","status":-5}"#)
         );
         assert_eq!(guard(|| panic!("old")), status::PANIC);
         let code = guard_result(|| Err(FfiError::io("open x", "denied")));
@@ -571,9 +591,11 @@ mod tests {
         assert_eq!(guard_result(|| Ok(status::OK)), status::OK);
         assert_eq!(last_error(), None);
         assert_eq!(guard(|| panic!("old")), status::PANIC);
-        let p: *mut u8 = guard_ptr(|| std::ptr::NonNull::dangling().as_ptr());
+        let p: *mut u64 = guard_ptr(|| Ok(into_handle(7u64)));
         assert!(!p.is_null());
         assert_eq!(last_error(), None);
+        // SAFETY: p 刚由 into_handle 交出，只还这一次。
+        drop(unsafe { Box::from_raw(p) });
     }
 
     #[test]
@@ -590,7 +612,7 @@ mod tests {
         assert_eq!(guard(|| fake_status::WRITE_FAILED), -201);
         assert_eq!(
             take_export().as_deref(),
-            Some(r#"{"kind":"write_failed","message":"write_failed (-201)"}"#)
+            Some(r#"{"kind":"write_failed","message":"write_failed (-201)","status":-201}"#)
         );
         assert_eq!(
             guard(|| FfiError::new(fake_status::WRITE_FAILED, "disk full").report()),
@@ -598,7 +620,7 @@ mod tests {
         );
         assert_eq!(
             take_export().as_deref(),
-            Some(r#"{"kind":"write_failed","message":"disk full"}"#)
+            Some(r#"{"kind":"write_failed","message":"disk full","status":-201}"#)
         );
         assert_eq!(
             guard_result(|| Err(fake_status::UNSUPPORTED.into())),
@@ -606,13 +628,13 @@ mod tests {
         );
         assert_eq!(
             take_export().as_deref(),
-            Some(r#"{"kind":"unsupported","message":"unsupported (-202)"}"#)
+            Some(r#"{"kind":"unsupported","message":"unsupported (-202)","status":-202}"#)
         );
         // 不在任何表里的码。
         assert_eq!(guard(|| -299), -299);
         assert_eq!(
             take_export().as_deref(),
-            Some(r#"{"kind":"unknown_status","message":"unknown_status (-299)"}"#)
+            Some(r#"{"kind":"unknown_status","message":"unknown_status (-299)","status":-299}"#)
         );
         assert_eq!(fake_status::kind_of(status::CANCELLED), "cancelled");
         assert_eq!(fake_status::KINDS.len(), 2);
@@ -628,7 +650,7 @@ mod tests {
         );
         assert_eq!(
             take_export().as_deref(),
-            Some(r#"{"kind":"io","message":"open: can't open \"x\"\n"}"#)
+            Some(r#"{"kind":"io","message":"open: can't open \"x\"\n","status":-5}"#)
         );
         assert_eq!(ftest_abi_version(), 7);
     }

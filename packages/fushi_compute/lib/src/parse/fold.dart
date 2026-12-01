@@ -133,9 +133,7 @@ final class AudioTextFoldNative implements Finalizable {
       _capacity,
       _outLen,
     );
-    if (status != FfiStatus.ok) {
-      throw StateError('ffc_parse_fold_audio_utf16 failed with status $status');
-    }
+    FushiCompute.require().calls.check('ffc_parse_fold_audio_utf16', status);
     return _outLen.value;
   }
 
@@ -182,11 +180,10 @@ final class AudioTextFoldNative implements Finalizable {
       _outLen,
       _total,
     );
-    if (status != FfiStatus.ok) {
-      throw StateError(
-        'ffc_parse_fold_audio_study_utf16 failed with status $status',
-      );
-    }
+    FushiCompute.require().calls.check(
+      'ffc_parse_fold_audio_study_utf16',
+      status,
+    );
     final int n = _outLen.value;
     return (
       text: n == 0 ? '' : String.fromCharCodes(_output.asTypedListOutOfLine(n)),
@@ -229,9 +226,7 @@ final class AudioTextFoldNative implements Finalizable {
       _capacity,
       _outLen,
     );
-    if (status != FfiStatus.ok) {
-      throw StateError('ffc_parse_fold_audio_utf16 failed with status $status');
-    }
+    FushiCompute.require().calls.check('ffc_parse_fold_audio_utf16', status);
     final int n = _outLen.value;
     final Uint32List starts = _starts.asTypedListOutOfLine(n);
     // 输出 starts 单调不减：第 k 段的输出起点 = 第一个 starts ≥ 段输入起点的下标。

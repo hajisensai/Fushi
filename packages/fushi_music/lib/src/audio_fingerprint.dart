@@ -62,12 +62,22 @@ final class AudioFingerprintMatch {
 
 /// 声纹计算失败（采样率 / 声道非法）。业务层失败：调用方传错了格式。
 final class AudioFingerprintFormatError implements Exception {
-  const AudioFingerprintFormatError(this.status);
+  const AudioFingerprintFormatError(this.status, [this.error]);
 
   final int status;
 
+  /// 原生库记下的原因（`ffm_last_error`）。
+  final NativeError? error;
+
+  /// 原生失败 → 格式错误（带原因）。
+  AudioFingerprintFormatError.of(NativeCallException failed)
+    : this(failed.status, failed.error);
+
   @override
-  String toString() => 'AudioFingerprintFormatError: status $status';
+  String toString() {
+    final String reason = error == null ? '' : ': $error';
+    return 'AudioFingerprintFormatError: ${FfiStatus.describe(status)}$reason';
+  }
 }
 
 typedef _VersionC = Uint32 Function();
@@ -209,15 +219,11 @@ class AudioFingerprinter {
     final Pointer<Size> outLen = calloc<Size>();
     try {
       if (pcm.isNotEmpty) input.asTypedListOutOfLine(pcm.length).setAll(0, pcm);
-      final int rc = _compute(
-        input,
-        pcm.length,
-        sampleRate,
-        channels,
-        outPtr,
-        outLen,
+      final NativeCallException? failed = _lib.calls.failure(
+        'ffm_fp_compute',
+        _compute(input, pcm.length, sampleRate, channels, outPtr, outLen),
       );
-      if (rc != FfiStatus.ok) throw AudioFingerprintFormatError(rc);
+      if (failed != null) throw AudioFingerprintFormatError.of(failed);
       final int len = outLen.value;
       final Pointer<Uint8> bytes = outPtr.value;
       if (len == 0 || bytes == nullptr) return Uint32List(0);
@@ -252,8 +258,11 @@ class AudioFingerprinter {
       if (fingerprint.isNotEmpty) {
         input.asTypedListOutOfLine(fingerprint.length).setAll(0, fingerprint);
       }
-      final int rc = _encode(input, fingerprint.length, outPtr, outLen);
-      if (rc != FfiStatus.ok) throw AudioFingerprintFormatError(rc);
+      final NativeCallException? failed = _lib.calls.failure(
+        'ffm_fp_acoustid_encode',
+        _encode(input, fingerprint.length, outPtr, outLen),
+      );
+      if (failed != null) throw AudioFingerprintFormatError.of(failed);
       final int len = outLen.value;
       final Pointer<Uint8> bytes = outPtr.value;
       if (len == 0 || bytes == nullptr) return '';
@@ -303,15 +312,11 @@ class AudioFingerprinter {
         h.asTypedListOutOfLine(haystack.length).setAll(0, haystack);
       }
       final int minItems = (minMatch.inMicroseconds / 1000 / itemMs).ceil();
-      final int rc = _align(
-        n,
-        needle.length,
-        h,
-        haystack.length,
-        minItems,
-        out,
+      final NativeCallException? failed = _lib.calls.failure(
+        'ffm_fp_align',
+        _align(n, needle.length, h, haystack.length, minItems, out),
       );
-      if (rc != FfiStatus.ok) throw AudioFingerprintFormatError(rc);
+      if (failed != null) throw AudioFingerprintFormatError.of(failed);
       final _FfmFpMatch m = out.ref;
       if (m.found == 0) return null;
       return AudioFingerprintMatch(

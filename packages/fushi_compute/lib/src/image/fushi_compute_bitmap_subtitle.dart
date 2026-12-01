@@ -163,9 +163,7 @@ class FushiComputeBitmapSubtitle {
   }
 
   static void _check(String symbol, int status) {
-    if (status != FfiStatus.ok) {
-      throw StateError('fushi_compute $symbol failed: status $status');
-    }
+    FushiCompute.require().calls.check(symbol, status);
   }
 
   static Pointer<Uint8> _copyIn(Uint8List bytes, Arena arena) {

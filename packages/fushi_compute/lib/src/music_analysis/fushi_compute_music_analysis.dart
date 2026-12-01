@@ -226,67 +226,80 @@ class FushiComputeMusicAnalysis {
   /// 分析算法版本（缓存失效判据）。
   int get pipelineVersion => _pipelineVersion();
 
-  /// 启动引擎（幂等；事件改发到本 isolate）。返回原生状态码。
-  int start() {
+  /// 启动引擎（幂等；事件改发到本 isolate）。成功返回 null，失败返回带 `ffc_last_error` 原因的失败。
+  NativeCallException? start() {
     final NativeEventPort port = _port ??= NativeEventPort(_onEvent);
-    return _start(port.post, port.nativePort);
+    return _lib.calls.failure(
+      'ffc_mana_start',
+      _start(port.post, port.nativePort),
+    );
   }
 
   /// 配置可选模型（null = 不用）。有模型时接上 [ortPath] 那份 onnxruntime（null = 从本进程符号找，Apple）；
-  /// 接不上返回 [FfiStatus.computeManaRuntimeUnavailable]，引擎只跑 DSP。
+  /// 接不上返回 `status` 为 [FfiStatus.computeManaRuntimeUnavailable] 的失败，引擎只跑 DSP。成功返回 null。
   ///
   /// [backend] 与超分同一套代码（`FfcUpscaleBackend.code`：0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK）：
   /// 这份 ORT 里没有就静默用 CPU；建会话或跑模型失败就退回 CPU 并发一次 [FfcManaEventKind.backendFallback]。
-  int configure({
+  NativeCallException? configure({
     required String? ortPath,
     required String? beatThisModel,
     required String? htdemucsModel,
     required int threads,
     int backend = 0,
   }) => using(
-    (Arena arena) => _configure(
-      ortPath == null ? nullptr : ortPath.toNativeUtf8(allocator: arena),
-      beatThisModel == null
-          ? nullptr
-          : beatThisModel.toNativeUtf8(allocator: arena),
-      htdemucsModel == null
-          ? nullptr
-          : htdemucsModel.toNativeUtf8(allocator: arena),
-      threads < 1 ? 1 : threads,
-      backend,
+    (Arena arena) => _lib.calls.failure(
+      'ffc_mana_configure',
+      _configure(
+        ortPath == null ? nullptr : ortPath.toNativeUtf8(allocator: arena),
+        beatThisModel == null
+            ? nullptr
+            : beatThisModel.toNativeUtf8(allocator: arena),
+        htdemucsModel == null
+            ? nullptr
+            : htdemucsModel.toNativeUtf8(allocator: arena),
+        threads < 1 ? 1 : threads,
+        backend,
+      ),
     ),
   );
 
   /// 提交一首（[pcmPath] 是 44.1 kHz 立体声 s16le raw；结果写 [outPath]）。之后必有一个带 [token] 的
-  /// done / failed / cancelled 事件。返回原生状态码。
-  int submit({
+  /// done / failed / cancelled 事件。成功返回 null，失败返回带 `ffc_last_error` 原因的失败（不会再有事件）。
+  NativeCallException? submit({
     required int token,
     required String pcmPath,
     required String outPath,
     int flags = 0,
   }) => using(
-    (Arena arena) => _submit(
-      token,
-      pcmPath.toNativeUtf8(allocator: arena),
-      outPath.toNativeUtf8(allocator: arena),
-      flags,
+    (Arena arena) => _lib.calls.failure(
+      'ffc_mana_submit',
+      _submit(
+        token,
+        pcmPath.toNativeUtf8(allocator: arena),
+        outPath.toNativeUtf8(allocator: arena),
+        flags,
+      ),
     ),
   );
 
   /// 取消（排队的立即发 cancelled；在跑的到下一个检查点停）。不认识的令牌返回
-  /// [FfcManaCancelResult.unknownToken]。
-  int cancel(int token) => _cancel(token);
+  /// [FfcManaCancelResult.unknownToken]；失败抛 [NativeCallException]。
+  int cancel(int token) => _lib.calls.check('ffc_mana_cancel', _cancel(token));
 
-  /// 同步分析（不进队列、不发事件，用当前模型配置）：后台 isolate / 无头 / 测试用。返回原生状态码。
-  int analyzeFileSync({
+  /// 同步分析（不进队列、不发事件，用当前模型配置）：后台 isolate / 无头 / 测试用。成功返回 null，失败
+  /// 返回带 `ffc_last_error` 原因的失败。
+  NativeCallException? analyzeFileSync({
     required String pcmPath,
     required String outPath,
     int flags = 0,
   }) => using(
-    (Arena arena) => _analyze(
-      pcmPath.toNativeUtf8(allocator: arena),
-      outPath.toNativeUtf8(allocator: arena),
-      flags,
+    (Arena arena) => _lib.calls.failure(
+      'ffc_mana_analyze_file',
+      _analyze(
+        pcmPath.toNativeUtf8(allocator: arena),
+        outPath.toNativeUtf8(allocator: arena),
+        flags,
+      ),
     ),
   );
 
@@ -295,7 +308,7 @@ class FushiComputeMusicAnalysis {
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      if (_lastError(outPtr, outLen) != FfiStatus.ok) return null;
+      _lib.calls.check('ffc_mana_last_error', _lastError(outPtr, outLen));
       final Pointer<Uint8> data = outPtr.value;
       final int n = outLen.value;
       try {

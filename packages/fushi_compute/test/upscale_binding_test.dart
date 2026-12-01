@@ -52,23 +52,25 @@ void main() {
   // configure 交出配置代际（HBK-AUDIT-006：modelsFailed 的 token 就是失败那一代）：同配置不换代，
   // 换配置加一。不需要 ORT（模型在工作线程里才加载）。
   test('configure hands out the engine generation', () {
-    ({int status, int generation}) light() => engine.configure(
-      tier: FfcUpscaleTier.light,
-      backend: FfcUpscaleBackend.cpu,
-      insideModel: null,
-      outsideModel: 'binding_test_light.onnx',
-    );
-    final ({int status, int generation}) first = light();
-    expect(first.status, FfiStatus.ok);
+    ({NativeCallException? failure, int generation}) light() =>
+        engine.configure(
+          tier: FfcUpscaleTier.light,
+          backend: FfcUpscaleBackend.cpu,
+          insideModel: null,
+          outsideModel: 'binding_test_light.onnx',
+        );
+    final ({NativeCallException? failure, int generation}) first = light();
+    expect(first.failure, isNull);
     expect(first.generation, greaterThan(0));
     expect(light().generation, first.generation);
-    final ({int status, int generation}) other = engine.configure(
-      tier: FfcUpscaleTier.light,
-      backend: FfcUpscaleBackend.cpu,
-      insideModel: null,
-      outsideModel: 'binding_test_other.onnx',
-    );
-    expect(other.status, FfiStatus.ok);
+    final ({NativeCallException? failure, int generation}) other = engine
+        .configure(
+          tier: FfcUpscaleTier.light,
+          backend: FfcUpscaleBackend.cpu,
+          insideModel: null,
+          outsideModel: 'binding_test_other.onnx',
+        );
+    expect(other.failure, isNull);
     expect(other.generation, first.generation + 1);
     expect(
       engine
@@ -78,7 +80,8 @@ void main() {
             insideModel: 'a.onnx',
             outsideModel: 'b.onnx',
           )
-          .status,
+          .failure
+          ?.status,
       FfiStatus.computeUpscaleUnsupported,
     );
   });

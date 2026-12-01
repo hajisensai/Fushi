@@ -138,16 +138,19 @@ abstract final class FfiStatus {
   };
 }
 
-/// 原生库报告的一次失败：`<p>_last_error` 的 `{"kind": ..., "message": ...}`，或 JSON 命令型接口
-/// 错误信封 `{"error": "<message>", "kind": "<kind>"}`（`fushi_ffi_core::error_envelope`）。
+/// 原生库报告的一次失败：`<p>_last_error` 的 `{"kind": ..., "message": ..., "status": <码>}`，或 JSON
+/// 命令型接口错误信封 `{"error": "<message>", "kind": "<kind>"}`（`fushi_ffi_core::error_envelope`）。
 final class NativeError {
-  const NativeError({required this.kind, required this.message});
+  const NativeError({required this.kind, required this.message, this.status});
 
   /// 稳定的机器可读类别（`snake_case`）；老库没给 kind 时为 null。调用方按它分支，不匹配 [message]。
   final String? kind;
 
   /// 给人看的原因。
   final String message;
+
+  /// 失败的返回码（[FfiStatus]）；错误信封不带时为 null。
+  final int? status;
 
   /// 解析 `<p>_last_error` 的 JSON；不是该形状时返回 null。
   static NativeError? fromLastErrorJson(String json) {
@@ -161,7 +164,12 @@ final class NativeError {
     final Object? message = decoded['message'];
     if (message is! String) return null;
     final Object? kind = decoded['kind'];
-    return NativeError(kind: kind is String ? kind : null, message: message);
+    final Object? status = decoded['status'];
+    return NativeError(
+      kind: kind is String ? kind : null,
+      message: message,
+      status: status is int ? status : null,
+    );
   }
 
   /// 从 JSON 命令型接口的回复里取错误信封；回复不是错误时返回 null。`error` 恒为字符串。
@@ -186,6 +194,14 @@ typedef _FreeBytesC = Void Function(Pointer<Uint8>, Size);
 /// 一个 Rust 原生库的公共导出（`fushi_ffi_core::ffi_exports!` 生成的 `<p>_free_bytes` /
 /// `<p>_free_string` / `<p>_last_error`）与「交出字节」调用约定的唯一 Dart 实现。
 ///
+/// 三个公共导出都是必需的：经 [LoadedNativeLibrary.nativeCalls] 构造，加载器在加载期已按
+/// [NativeLibrarySpec.exportsPrefix] 查齐（缺了就是 [NativeLibraryUnavailableError]），这里没有「缺符号就当
+/// 没有原因」的分支。
+///
+/// 返回码的成败只在这里判断：绑定拿到原生返回码后一律交给 [check]（失败就抛）或 [failure]（要按失败码
+/// 分支 / 抛领域异常时），返回句柄的调用交给 [handle]；绑定里不自己拿返回码和 `FfiStatus.ok` / `0` 比较
+/// （守卫 `ffi_guard_first_guard_test.dart`），所以每个失败都带着 `<p>_last_error` 的原因。
+///
 /// 「交出字节」：函数签名以 `(…, *mut *mut u8 out_ptr, *mut usize out_len) -> i32` 结尾，成功时 Rust
 /// 分配缓冲区、调用方读完用 `<p>_free_bytes` 还回去。各绑定不再自己 `calloc` 出参、读、释放、再
 /// `free` 出参：交给 [callBytes] / [callJson]。
@@ -193,54 +209,74 @@ typedef _FreeBytesC = Void Function(Pointer<Uint8>, Size);
 /// 只适合小 / 中等输出（一次调用一次分配）；热路径上的大输入 / 大输出继续用各包自己的 `NativeScratch`
 /// 复用缓冲（按需选用，不是默认）。
 final class NativeCalls {
+  /// [library] 必须导出 `<prefix>_free_bytes` / `_free_string` / `_last_error`（缺了 lookup 抛
+  /// [ArgumentError]）；正常路径经 [LoadedNativeLibrary.nativeCalls]，加载期就查齐了。
   NativeCalls(DynamicLibrary library, String prefix)
     : _freeBytes = library.lookupFunction<_FreeBytesC, _FreeBytesDart>(
         '${prefix}_free_bytes',
       ),
-      _freeString = library.providesSymbol('${prefix}_free_string')
-          ? library.lookupFunction<_FreeStringC, _FreeStringDart>(
-              '${prefix}_free_string',
-            )
-          : null,
-      _lastError = library.providesSymbol('${prefix}_last_error')
-          ? library.lookupFunction<_LastErrorC, _LastErrorDart>(
-              '${prefix}_last_error',
-            )
-          : null;
+      _freeString = library.lookupFunction<_FreeStringC, _FreeStringDart>(
+        '${prefix}_free_string',
+      ),
+      _lastError = library.lookupFunction<_LastErrorC, _LastErrorDart>(
+        '${prefix}_last_error',
+      );
+
+  /// `<p>_free_bytes` / `<p>_free_string` / `<p>_last_error`：加载器按它们查齐公共符号。
+  static List<String> commonSymbolsOf(String prefix) => <String>[
+    '${prefix}_free_bytes',
+    '${prefix}_free_string',
+    '${prefix}_last_error',
+  ];
 
   final _FreeBytesDart _freeBytes;
-  final _FreeStringDart? _freeString;
-  final _LastErrorDart? _lastError;
+  final _FreeStringDart _freeString;
+  final _LastErrorDart _lastError;
 
   /// 释放原生库交出的缓冲区。
   void freeBytes(Pointer<Uint8> ptr, int len) => _freeBytes(ptr, len);
 
-  /// 本线程最近一次失败（`<p>_last_error`）；没有或库不导出时为 null。
+  /// 本线程最近一次失败（`<p>_last_error`，读一次就取走）；没有时为 null。
   NativeError? lastError() {
-    final _LastErrorDart? lastError = _lastError;
-    final _FreeStringDart? freeString = _freeString;
-    if (lastError == null || freeString == null) return null;
-    final Pointer<Utf8> raw = lastError();
+    final Pointer<Utf8> raw = _lastError();
     if (raw == nullptr) return null;
     try {
       return NativeError.fromLastErrorJson(raw.toDartString());
     } finally {
-      freeString(raw);
+      _freeString(raw);
     }
   }
 
-  /// 只返回状态码的调用：[status] 为负（失败）时读本次调用的 [lastError]，抛带原因的
-  /// [NativeCallException]；否则原样返回（非负返回值可能是计数等）。绑定里状态码失败一律经它抛，不自己
-  /// 构造 [NativeCallException]（守卫 `ffi_guard_first_guard_test.dart`）。
+  /// 只返回状态码的调用：[status] 为负（失败）时抛带本次 [lastError] 的 [NativeCallException]；否则原样
+  /// 返回（非负返回值可能是计数等，调用方按它的含义命名）。
   int check(String operation, int status) {
-    if (status >= FfiStatus.ok) return status;
-    throw NativeCallException(operation, status, lastError());
+    final NativeCallException? failed = failure(operation, status);
+    if (failed != null) throw failed;
+    return status;
   }
 
-  /// 本次调用失败的原因，给要抛领域异常的调用点用（例如归档的口令错误）：[status] 为负时读
-  /// [lastError]，否则 null。
-  NativeError? errorOf(int status) =>
-      status < FfiStatus.ok ? lastError() : null;
+  /// [status] 为负（失败）时返回带本次 [lastError] 的 [NativeCallException]，成功时 null。给要按失败码
+  /// 分支（`failed.status == FfiStatus.ioError`）或抛领域异常（带上 `failed.error`）的调用点用；不认识的
+  /// 失败码原样 `throw failed`。
+  NativeCallException? failure(String operation, int status) =>
+      status < FfiStatus.ok
+      ? NativeCallException(operation, status, lastError())
+      : null;
+
+  /// 返回句柄的调用（`fushi_ffi_core::guard_ptr` 导出）：非空原样返回；空指针时读本次 [lastError]（带失败码）
+  /// 抛 [NativeCallException]。
+  Pointer<T> handle<T extends NativeType>(String operation, Pointer<T> ptr) {
+    if (ptr != nullptr) return ptr;
+    final NativeError? error = lastError();
+    final int? status = error?.status;
+    if (status == null) {
+      throw StateError(
+        '$operation returned a null handle without recording the last error '
+        '(the export is not wrapped in fushi_ffi_core::guard_ptr)',
+      );
+    }
+    throw NativeCallException(operation, status, error);
+  }
 
   /// 跑一次「交出字节」调用：[call] 收到两个出参指针并返回状态码。成功返回拷贝到 Dart 堆的字节
   /// （原生缓冲区已释放）；失败抛 [NativeCallException]（带状态码与 [lastError]）。
@@ -254,9 +290,10 @@ final class NativeCalls {
       final int status = call(outPtr, outLen);
       final Pointer<Uint8> ptr = outPtr.value;
       final int len = outLen.value;
-      if (status != FfiStatus.ok) {
+      final NativeCallException? failed = failure(operation, status);
+      if (failed != null) {
         if (ptr != nullptr) _freeBytes(ptr, len);
-        throw NativeCallException(operation, status, lastError());
+        throw failed;
       }
       if (ptr == nullptr || len == 0) {
         if (ptr != nullptr) _freeBytes(ptr, len);
@@ -284,7 +321,7 @@ final class NativeCalls {
   }
 }
 
-/// 原生调用返回了非 0 状态码。
+/// 原生调用失败（返回负数状态码，或返回句柄的调用给了空指针）。
 final class NativeCallException implements Exception {
   const NativeCallException(this.operation, this.status, [this.error]);
 

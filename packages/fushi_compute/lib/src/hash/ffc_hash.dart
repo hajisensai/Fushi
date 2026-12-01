@@ -264,10 +264,7 @@ final class FfcEd2kHasher extends FfcStreamingHash {
   }) {
     final FushiCompute compute = library ?? FushiCompute.require();
     final _HashBindings b = _HashBindings.of(compute);
-    final Pointer<Void> ctx = b.ed2kNew();
-    if (ctx == nullptr) {
-      throw StateError('ffc_hash_ed2k_new failed');
-    }
+    final Pointer<Void> ctx = b.calls.handle('ffc_hash_ed2k_new', b.ed2kNew());
     return FfcEd2kHasher._(b, ctx, bufferSize);
   }
 
@@ -319,10 +316,10 @@ final class FfcSha256Hasher extends FfcStreamingHash {
   }) {
     final FushiCompute compute = library ?? FushiCompute.require();
     final _HashBindings b = _HashBindings.of(compute);
-    final Pointer<Void> ctx = b.sha256New();
-    if (ctx == nullptr) {
-      throw StateError('ffc_hash_sha256_new failed');
-    }
+    final Pointer<Void> ctx = b.calls.handle(
+      'ffc_hash_sha256_new',
+      b.sha256New(),
+    );
     return FfcSha256Hasher._(b, ctx, bufferSize);
   }
 
@@ -538,9 +535,13 @@ void _fileHashCall(
   final Uint8List bytes = utf8.encode(path);
   final Pointer<Uint8> pathPtr = arena<Uint8>(max(bytes.length, 1));
   pathPtr.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
-  final int status = call(pathPtr, bytes.length, arena<Uint64>());
-  if (status == FfiStatus.ioError) {
-    final NativeError? error = calls.errorOf(status);
+  final NativeCallException? failed = calls.failure(
+    'ffc_hash_file',
+    call(pathPtr, bytes.length, arena<Uint64>()),
+  );
+  if (failed == null) return;
+  if (failed.status == FfiStatus.ioError) {
+    final NativeError? error = failed.error;
     throw FileSystemException(
       error == null
           ? 'Cannot read file for hashing'
@@ -548,8 +549,8 @@ void _fileHashCall(
       path,
     );
   }
-  if (status == FfiStatus.cancelled) throw FfcCancelledException(path);
-  calls.check('ffc_hash_file', status);
+  if (failed.status == FfiStatus.cancelled) throw FfcCancelledException(path);
+  throw failed;
 }
 
 String _hex(Uint8List bytes, int start, int end) {
@@ -687,9 +688,11 @@ bool ffcBytesEqual(List<int> a, List<int> b, {FushiCompute? library}) {
     final int n = min(a.length - offset, _equalSlice);
     leftView.setRange(0, n, a, offset);
     rightView.setRange(0, n, b, offset);
-    final int status = bind.bytesEqual(left, n, right, n);
-    bind.calls.check('ffc_hash_bytes_equal', status);
-    if (status == 0) return false;
+    final int equal = bind.calls.check(
+      'ffc_hash_bytes_equal',
+      bind.bytesEqual(left, n, right, n),
+    );
+    if (equal == 0) return false;
   }
   return true;
 }

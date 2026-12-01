@@ -71,9 +71,7 @@ final class FushiFont {
       input.asTypedListOutOfLine(len).setAll(0, woff2);
       final int status = _woff2ToSfnt(input, len, outPtr, outLen);
       if (status == FfiStatus.badInput) return null;
-      if (status != FfiStatus.ok) {
-        throw StateError('ffc_font_woff2_to_sfnt failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_font_woff2_to_sfnt', status);
       final int n = outLen.value;
       final Pointer<Uint8> out = outPtr.value;
       try {
@@ -106,9 +104,7 @@ final class FushiFont {
     try {
       buf.asTypedListOutOfLine(len).setRange(0, len, data, offset);
       final int status = _tableChecksum(buf, len, headTable ? 1 : 0, out);
-      if (status != FfiStatus.ok) {
-        throw StateError('ffc_font_table_checksum failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_font_table_checksum', status);
       return out.value;
     } finally {
       malloc.free(buf);

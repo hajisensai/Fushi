@@ -152,9 +152,7 @@ final class FushiComputeText {
         out,
         outLen,
       );
-      if (code != FfiStatus.ok) {
-        throw StateError('$alignPositionsSymbol failed with status $code');
-      }
+      FushiCompute.require().calls.check(alignPositionsSymbol, code);
       final Int32List all = out.asTypedListOutOfLine(outLen);
       final Int32List offsets = aOff.asTypedListOutOfLine(count + 1);
       return <Int32List>[
@@ -300,9 +298,7 @@ final class FushiComputeText {
         outRecover,
         outRecoverCount,
       );
-      if (code != FfiStatus.ok) {
-        throw StateError('$cueMatchSymbol failed with status $code');
-      }
+      FushiCompute.require().calls.check(cueMatchSymbol, code);
 
       final Int32List stats = outStats.asTypedListOutOfLine(windowCount * 3);
       final Int32List recoverCounts = outRecoverCount.asTypedListOutOfLine(

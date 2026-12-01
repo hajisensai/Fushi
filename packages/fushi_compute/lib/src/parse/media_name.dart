@@ -209,11 +209,10 @@ final class MediaNameNative implements Finalizable {
       _input.count,
       seasonOut,
     );
-    if (status != FfiStatus.ok) {
-      throw StateError(
-        'ffc_parse_filename_trailing_season_batch failed with status $status',
-      );
-    }
+    FushiCompute.require().calls.check(
+      'ffc_parse_filename_trailing_season_batch',
+      status,
+    );
     final Int32List out = seasonOut.asTypedListOutOfLine(needed);
     return <FfcTrailingSeason?>[
       for (int i = 0; i < texts.length; i++)
@@ -253,9 +252,7 @@ final class MediaNameNative implements Finalizable {
       _outPtr,
       _outLen,
     );
-    if (status != FfiStatus.ok) {
-      throw StateError('$symbol failed with status $status');
-    }
+    FushiCompute.require().calls.check(symbol, status);
     final Pointer<Uint8> ptr = _outPtr.value;
     final int len = _outLen.value;
     try {

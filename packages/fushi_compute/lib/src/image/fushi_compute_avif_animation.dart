@@ -112,11 +112,7 @@ final class FfcAvifAnimation implements Finalizable {
     );
     final int status = b.open(src, bytes.length, maxWidth, handleOut, info);
     if (status == FfiStatus.badInput) return null;
-    if (status != FfiStatus.ok) {
-      throw StateError(
-        'fushi_compute ffc_image_avif_anim_open failed: $status',
-      );
-    }
+    FushiCompute.require().calls.check('ffc_image_avif_anim_open', status);
     final FfcAvifAnimation anim = FfcAvifAnimation._(
       b,
       handleOut.value,
@@ -164,11 +160,7 @@ final class FfcAvifAnimation implements Finalizable {
     final Pointer<Uint32> meta = _meta.pointer.cast();
     final int status = _b.next(_handle, out, len, meta);
     if (status == FfiStatus.badInput) return null;
-    if (status != FfiStatus.ok) {
-      throw StateError(
-        'fushi_compute ffc_image_avif_anim_next failed: $status',
-      );
-    }
+    FushiCompute.require().calls.check('ffc_image_avif_anim_next', status);
     return (
       index: meta[0],
       durationMs: meta[1],
