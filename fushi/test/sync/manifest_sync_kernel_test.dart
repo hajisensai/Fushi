@@ -14,7 +14,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
-import 'package:fushi/src/sync/sync_peer_gap.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
