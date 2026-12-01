@@ -20,6 +20,7 @@ import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 同步/互联设置页排版的 golden 基线（C 系列重组的改前/改后对照）。
 ///

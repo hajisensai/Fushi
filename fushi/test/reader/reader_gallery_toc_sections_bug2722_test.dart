@@ -7,6 +7,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show computeTocAnchorCharOffsets, tocAnchorKey;
 import 'package:fushi/src/reader/reader_gallery_page.dart';
 import 'package:fushi/src/reader/ttu_toc_flatten.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-2722：照《無職転生 25》的结构造书——
 ///
@@ -126,19 +127,21 @@ Future<void> _pumpGallery(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
-    MaterialApp(
-      home: ReaderGalleryPage(
-        images: book.images,
-        currentChapter: currentChapter,
-        fileForRef: (_) => null,
-        onOpenImage: (_) {},
-        onJumpTo: (_) {},
-        toc: ReaderGalleryToc(
-          entries: toc,
-          currentEntry: resolveCurrentTocEntry(
-            toc,
-            currentChapter,
-            currentCharOffset,
+    withShortcutScope(
+      MaterialApp(
+        home: ReaderGalleryPage(
+          images: book.images,
+          currentChapter: currentChapter,
+          fileForRef: (_) => null,
+          onOpenImage: (_) {},
+          onJumpTo: (_) {},
+          toc: ReaderGalleryToc(
+            entries: toc,
+            currentEntry: resolveCurrentTocEntry(
+              toc,
+              currentChapter,
+              currentCharOffset,
+            ),
           ),
         ),
       ),

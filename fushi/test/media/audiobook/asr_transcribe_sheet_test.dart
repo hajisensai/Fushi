@@ -27,6 +27,9 @@ import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsSection;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/memory_prefs.dart';
+import '../../helpers/test_platform_services.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 class _NoopSession implements OnnxSession {
   @override
@@ -285,12 +288,15 @@ final GlobalKey _previewBoundary = GlobalKey();
 
 void main() {
   late Directory tmp;
+  late MemoryHost testHost;
 
   /// 「上次选的语言」偏好桩：默认日语；setter 写回 [savedLanguage]。
   String savedLanguage = 'ja';
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('asr_sheet_test_');
     savedLanguage = 'ja';
+    // 弹层没注入的口从宿主 AppModel 取（生产宿主必有，初始化完成后可达）。
+    testHost = await openMemoryHost();
   });
   tearDown(() async {
     if (tmp.existsSync()) await tmp.delete(recursive: true);
@@ -314,6 +320,10 @@ void main() {
     bool autoProofread = false,
   }) {
     return ProviderScope(
+      overrides: <Override>[
+        platformServicesProvider.overrideWithValue(testPlatformServices()),
+        memoryHostAppOverride(testHost),
+      ],
       child: TranslationProvider(
         child: MaterialApp(
           theme: theme,
@@ -1529,6 +1539,9 @@ void main() {
 
         File(p.join(tmp.path, kAsrRawTranscriptFileName)).deleteSync();
         await tester.pumpWidget(const SizedBox());
+        // 卸掉作用域时 AppModel 连同它接管的偏好仓库一起释放；第二次挂是新的一次
+        // 会话，接一份新的宿主资源。
+        testHost = await openMemoryHost(tester: tester);
         await tester.pumpWidget(
           wrapWithCatalog(service, proofreadHost: countingHost(ranOn)),
         );

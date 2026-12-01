@@ -2,10 +2,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/floating_dict_page.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import '../helpers/test_platform_services.dart';
 
 void main() {
@@ -22,7 +23,8 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          appProvider.overrideWith((ref) => AppModel(testPlatformServices())),
+          platformServicesProvider.overrideWithValue(testPlatformServices()),
+          memoryHostAppOverride(await openMemoryHost(tester: tester)),
         ],
         child: const MaterialApp(
           home: FloatingDictPage(channel: MethodChannel('fushi.test/floating')),

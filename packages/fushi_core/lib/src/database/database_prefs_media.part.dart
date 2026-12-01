@@ -13,6 +13,123 @@ const String kLegacyBookmarksPrefKeyPrefix = 'bookmarks_';
 mixin _FushiDbPrefsMedia
     on _$FushiDatabase, _FushiDbInfra, _FushiDbLibrary, _FushiDbTagsSync {
   // ── preferences helpers ─────────────────────────────────────────
+  PrefsCore? _prefsCore;
+
+  /// 本连接的偏好缓存：进程内读偏好的唯一入口（见 [PrefsCore]）。下面每个偏好写入口都在
+  /// 事务体里、语句执行之后登记改过的行（[_recordPrefWrite]），最外层事务提交后整批报告给
+  /// 它，所以经哪个入口写都不会留下第二份过期副本。没人取过它的连接（后台 isolate 的只写
+  /// 连接）不建缓存，登记只是往事务帧里追加一条记录。
+  PrefsCore get prefsCore => _prefsCore ??= PrefsCore(
+    _DatabasePrefsBacking(this),
+    versionKey: FushiDatabase.prefsVersionKey,
+  );
+
+  /// 事务帧的 zone key：**每条连接一个**。别的连接的事务 zone 里调本连接的写入口时，本连接
+  /// 看不到那一帧，自己开最外层帧、提交后报告给自己的缓存。
+  final Object _prefTxZoneKey = Object();
+
+  /// 最外层事务的串行序号：在事务体里（持有连接写锁时）取，所以与库里的提交顺序一致。
+  int _prefCommitOrder = 0;
+
+  _PrefTxFrame? _openPrefTxFrame() {
+    final Object? frame = Zone.current[_prefTxZoneKey];
+    return frame is _PrefTxFrame && !frame.closed ? frame : null;
+  }
+
+  /// 每层事务一帧，帧里按执行顺序记着这一层改过的偏好行：
+  ///
+  /// * 这一层成功结束：有外层就并进外层的帧（保存点释放，落不落盘还看外层）；没有外层 =
+  ///   已提交，整批交给 [PrefsCore.commitBaseWrites]——先全部写进缓存再发一次信号，监听者
+  ///   不会逐键看到应用了一半的配置（应用一份配置 = 一个事务里几百次写）。
+  /// * 这一层抛出（保存点 / 整个事务回滚）：这一层的记录全部丢弃，其中乐观写的凭据交给
+  ///   [PrefsCore.abandonWrites]，缓存退回库里的真值。
+  ///
+  /// 序号在事务体里取而不是在调用时取：有事务开着时，后发起的事务内写会先于早发起、还在
+  /// 等锁的事务外写执行，缓存必须跟库里的执行顺序走。
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) {
+    final _PrefTxFrame? parent = _openPrefTxFrame();
+    final _PrefTxFrame frame = _PrefTxFrame();
+    return runZoned<Future<T>>(() async {
+      final T result;
+      try {
+        result = await super.transaction<T>(() {
+          if (parent == null) frame.order = ++_prefCommitOrder;
+          return action();
+        }, requireNew: requireNew);
+      } catch (_) {
+        frame.closed = true;
+        final List<PrefWriteTicket> tickets = frame.tickets;
+        if (tickets.isNotEmpty) _prefsCore?.abandonWrites(tickets);
+        rethrow;
+      }
+      frame.closed = true;
+      if (frame.writes.isEmpty) return result;
+      if (parent != null && !parent.closed) {
+        parent.writes.addAll(frame.writes);
+      } else {
+        // 外层帧已经结束还在跑的内层（没被 await 的写）：按此刻的顺序自己报告。
+        if (frame.order == 0) frame.order = ++_prefCommitOrder;
+        _prefsCore?.commitBaseWrites(frame.order, frame.writes);
+      }
+      return result;
+    }, zoneValues: <Object?, Object?>{_prefTxZoneKey: frame});
+  }
+
+  /// 登记一次已经执行的偏好行写入（[entries] 值为 null = 删除这一行）。必须在本连接的
+  /// [transaction] 体里、语句执行**之后**调：事务外没有帧可记，直接抛。
+  void _recordPrefWrite(
+    Map<String, String?> entries, [
+    PrefWriteTicket? ticket,
+  ]) {
+    final _PrefTxFrame? frame = _openPrefTxFrame();
+    if (frame == null) {
+      throw StateError(
+        'preference rows written outside FushiDatabase.transaction: '
+        '${entries.keys.join(', ')}',
+      );
+    }
+    ticket?.holdForCommit();
+    frame.writes.add(PrefRowsWrite(Map<String, String?>.of(entries), ticket));
+  }
+
+  /// 不经 [setPref] 系入口、直接对 `preferences` 行下语句的库内代码的唯一通道：[write] 在
+  /// 事务里执行，执行完把 [rows]（值为 null = 删除）登记进这次事务的提交报告。绕开它的
+  /// 直写不会进 [prefsCore]（守卫 `prefs_single_cache_guard_test` 按文件钉住）。
+  Future<void> writePrefRowsDirect(
+    Map<String, String?> rows,
+    Future<void> Function() write,
+  ) => transaction(() async {
+    await write();
+    _recordPrefWrite(rows);
+  });
+
+  /// `preferences` 表里的**状态行**（同步游标、远端目录缓存、设备清单这类不是用户设置的
+  /// KV）的写入口：与 [setPref] 的区别只有不抬 `prefs_version`（它们变了不该让别的进程整表
+  /// 重读）、不动 LWW 戳。照样进提交报告，所以本连接的 [prefsCore] 里不会留一份过期的行。
+  Future<void> putPrefStateRow(String key, String value) =>
+      transaction(() async {
+        await into(preferences).insertOnConflictUpdate(
+          PreferencesCompanion.insert(key: key, value: value),
+        );
+        _recordPrefWrite(<String, String?>{key: value});
+      });
+
+  /// 删一批状态行（见 [putPrefStateRow]）；空集合不开事务。
+  Future<void> deletePrefStateRows(Iterable<String> keys) async {
+    final List<String> rows = keys.toList(growable: false);
+    if (rows.isEmpty) return;
+    await transaction(() async {
+      await (delete(preferences)..where((t) => t.key.isIn(rows))).go();
+      _recordPrefWrite(<String, String?>{
+        for (final String key in rows) key: null,
+      });
+    });
+  }
+
   Future<String?> getPref(String key) async {
     final q = select(preferences)..where((t) => t.key.equals(key));
     final row = await q.getSingleOrNull();
@@ -57,6 +174,86 @@ mixin _FushiDbPrefsMedia
                 if (!controller.isClosed) controller.addError(error, stack);
               },
             );
+      },
+      onCancel: () async {
+        await updatesSub?.cancel();
+      },
+    );
+    return controller.stream;
+  }
+
+  /// `preferences` 表任何一行被写的信号（不带数据，不比较值）。
+  ///
+  /// 表级订阅只在本入口里：消费方不直接对 `preferences` 订 [tableUpdates]（lint
+  /// `fushi_preferences_via_prefs_core` 按解析出的表访问器钉住）。要的是「这一个键 / 这一族
+  /// 键的值变了」就用 [watchPrefChanged] / [watchPrefsByPrefixChanged]，它们不会被别的偏好
+  /// 写入惊动；只有「任何偏好变了都要重算」的消费方（依据是整份生效偏好的缓存）用这里。
+  Stream<void> watchPrefRowsChanged() => tableUpdates(
+    TableUpdateQuery.onTable(preferences),
+  ).map((Set<TableUpdate> _) {});
+
+  /// [watchPrefRowsChanged] 再加上 [others] 这几张表：任何一张被写就发一次，同一次提交
+  /// 同时碰到几张表也只发一次（一条 [tableUpdates] 订阅，不是几条流合并）。给「偏好与
+  /// 别的表一起决定的东西」用（激活 Profile 名 = `profiles` + `active_profile_id`；
+  /// 伴屏面板 = 偏好 + 词典顺序 / 开关）。
+  Stream<void> watchPrefRowsOrTablesChanged(
+    List<ResultSetImplementation<dynamic, dynamic>> others,
+  ) => tableUpdates(
+    TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
+      preferences,
+      ...others,
+    ]),
+  ).map((Set<TableUpdate> _) {});
+
+  /// 以 [prefix] 开头的这一族偏好（键集或值）变了就发一次（不带数据）。
+  ///
+  /// 订阅表级更新，比较这族键的快照，变了才发；别的偏好写入不发。首次查询只登记基线。
+  /// 查询在途时到达的通知合并成一次重查（高频写入不排长队）。同 [watchPrefChanged] 用
+  /// 手动 [StreamController] + [tableUpdates]，不用 drift keyed `.watch()`（BUG-834）。
+  /// 读失败（库已关闭等）作为错误事件交给订阅方。
+  Stream<void> watchPrefsByPrefixChanged(String prefix) {
+    late final StreamController<void> controller;
+    StreamSubscription<void>? updatesSub;
+    Map<String, String>? last;
+    bool running = false;
+    bool rerun = false;
+
+    bool sameRows(Map<String, String> a, Map<String, String> b) {
+      if (a.length != b.length) return false;
+      for (final MapEntry<String, String> e in a.entries) {
+        if (b[e.key] != e.value) return false;
+      }
+      return true;
+    }
+
+    Future<void> check() async {
+      if (running) {
+        rerun = true;
+        return;
+      }
+      running = true;
+      try {
+        do {
+          rerun = false;
+          final Map<String, String> snapshot = await getPrefsByPrefix(prefix);
+          if (controller.isClosed) return;
+          final Map<String, String>? previous = last;
+          last = snapshot;
+          if (previous != null && !sameRows(previous, snapshot)) {
+            controller.add(null);
+          }
+        } while (rerun && !controller.isClosed);
+      } catch (error, stack) {
+        if (!controller.isClosed) controller.addError(error, stack);
+      } finally {
+        running = false;
+      }
+    }
+
+    controller = StreamController<void>(
+      onListen: () {
+        unawaited(check());
+        updatesSub = watchPrefRowsChanged().listen((_) => unawaited(check()));
       },
       onCancel: () async {
         await updatesSub?.cancel();
@@ -122,7 +319,14 @@ mixin _FushiDbPrefsMedia
             ),
       );
 
-  Future<void> setPref(String key, String value) async {
+  Future<void> setPref(String key, String value) =>
+      _setPrefs(<String, String>{key: value}, null);
+
+  Future<void> _setPrefs(
+    Map<String, String> entries,
+    PrefWriteTicket? ticket,
+  ) async {
+    if (entries.isEmpty) return;
     // BUG-906 (A): the business write and the version bump MUST land in one
     // transaction. Previously these were two independent awaits, so two
     // concurrent setPref calls could interleave between the insert and the
@@ -133,24 +337,33 @@ mixin _FushiDbPrefsMedia
     // transactional pref write: no lost increments, and a cross-process reader
     // never observes the new value paired with a stale version.
     await transaction(() async {
-      await into(preferences).insert(
-        PreferencesCompanion.insert(
-          key: key,
-          value: value,
-          // BUG-1502: a write that changes the value stamps `now`; one that
-          // rewrites the same value keeps the old stamp ([_keepStampIfUnchanged]).
-          updatedAt: Value<int>(DateTime.now().millisecondsSinceEpoch),
-        ),
-        onConflict: _keepStampIfUnchanged,
-      );
-      // Bump the cross-process change signal for every real pref write. Skip
-      // the version key itself (a direct write of it — e.g. a sync/backup
-      // restore replaying the persisted counter — must NOT recursively bump on
-      // top of its own value, which would double-count and break monotonic
-      // alignment).
-      if (key != FushiDatabase.prefsVersionKey) {
+      // BUG-1502: one stamp for the whole group — it is ONE logical setting
+      // written atomically, so its rows must not disagree on when that was. A
+      // write that changes the value stamps `now`; one that rewrites the same
+      // value keeps the old stamp ([_keepStampIfUnchanged]).
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      for (final MapEntry<String, String> entry in entries.entries) {
+        await into(preferences).insert(
+          PreferencesCompanion.insert(
+            key: entry.key,
+            value: entry.value,
+            updatedAt: Value<int>(now),
+          ),
+          onConflict: _keepStampIfUnchanged,
+        );
+      }
+      // Bump the cross-process change signal once for the whole group (it is a
+      // change *signal*, not a per-key counter). Skip when the group only
+      // carries the version key itself (a direct write of it — e.g. a
+      // sync/backup restore replaying the persisted counter — must NOT
+      // recursively bump on top of its own value, which would double-count and
+      // break monotonic alignment).
+      if (entries.keys.any(
+        (String key) => key != FushiDatabase.prefsVersionKey,
+      )) {
         await _bumpPrefsVersion();
       }
+      _recordPrefWrite(entries, ticket);
     });
   }
 
@@ -169,30 +382,8 @@ mixin _FushiDbPrefsMedia
   /// The bump happens once for the whole group (it is a change *signal*, not a
   /// per-key counter) and is skipped when the group only carries the version
   /// key itself. An empty map is a no-op — no transaction, no bump.
-  Future<void> setPrefs(Map<String, String> entries) async {
-    if (entries.isEmpty) return;
-    await transaction(() async {
-      // BUG-1502: one stamp for the whole group — it is ONE logical setting
-      // written atomically, so its rows must not disagree on when that was.
-      final int now = DateTime.now().millisecondsSinceEpoch;
-      for (final MapEntry<String, String> entry in entries.entries) {
-        await into(preferences).insert(
-          PreferencesCompanion.insert(
-            key: entry.key,
-            value: entry.value,
-            updatedAt: Value<int>(now),
-          ),
-          // Keys of the group whose value did not change keep their stamp.
-          onConflict: _keepStampIfUnchanged,
-        );
-      }
-      if (entries.keys.any(
-        (String key) => key != FushiDatabase.prefsVersionKey,
-      )) {
-        await _bumpPrefsVersion();
-      }
-    });
-  }
+  Future<void> setPrefs(Map<String, String> entries) =>
+      _setPrefs(entries, null);
 
   /// Atomically replaces one preference only while its raw persisted value is
   /// still [expectedValue]. A successful non-version write advances
@@ -226,6 +417,7 @@ mixin _FushiDbPrefsMedia
       if (key != FushiDatabase.prefsVersionKey) {
         await _bumpPrefsVersion();
       }
+      _recordPrefWrite(<String, String?>{key: newValue});
       return true;
     });
   }
@@ -243,7 +435,7 @@ mixin _FushiDbPrefsMedia
   /// looking at anything, and the existence check is the primary-key conflict
   /// itself. The prefs-version bump rides the same transaction only when a row
   /// actually landed, so other processes reload exactly when something changed.
-  Future<bool> insertPrefIfAbsent(String key, String value) {
+  Future<bool> insertPrefIfAbsent(String key, String value) async {
     return transaction(() async {
       final int inserted = await customUpdate(
         'INSERT OR IGNORE INTO preferences (key, value, updated_at) '
@@ -261,6 +453,7 @@ mixin _FushiDbPrefsMedia
       if (key != FushiDatabase.prefsVersionKey) {
         await _bumpPrefsVersion();
       }
+      _recordPrefWrite(<String, String?>{key: value});
       return true;
     });
   }
@@ -340,6 +533,7 @@ mixin _FushiDbPrefsMedia
       if (key != FushiDatabase.prefsVersionKey) {
         await _bumpPrefsVersion();
       }
+      _recordPrefWrite(<String, String?>{key: value});
       return true;
     });
   }
@@ -437,9 +631,13 @@ mixin _FushiDbPrefsMedia
     return true;
   });
 
-  Future<void> deletePref(String key) async {
-    await (delete(preferences)..where((t) => t.key.equals(key))).go();
-  }
+  Future<void> deletePref(String key) => _deletePref(key, null);
+
+  Future<void> _deletePref(String key, PrefWriteTicket? ticket) =>
+      transaction(() async {
+        await (delete(preferences)..where((t) => t.key.equals(key))).go();
+        _recordPrefWrite(<String, String?>{key: null}, ticket);
+      });
 
   Future<Map<String, String>> getAllPrefs() async {
     final rows = await select(preferences).get();
@@ -786,4 +984,42 @@ mixin _FushiDbPrefsMedia
       (update(videoBooks)
             ..where(($VideoBooksTable t) => t.bookUid.equals(bookUid)))
           .write(VideoBooksCompanion(sourceId: Value<int?>(sourceId)));
+}
+
+/// [PrefsCore] 在一条连接上的持久层：就是这条连接自己的偏好读写入口。
+/// 一层事务里按执行顺序记下的偏好行写入（见 [_FushiDbPrefsMedia.transaction]）。
+final class _PrefTxFrame {
+  /// 最外层帧的提交序号（事务体里取）；内层帧不用。
+  int order = 0;
+
+  /// 这一层已经结束（成功并入外层 / 已报告，或已回滚）。
+  bool closed = false;
+
+  final List<PrefRowsWrite> writes = <PrefRowsWrite>[];
+
+  List<PrefWriteTicket> get tickets => <PrefWriteTicket>[
+    for (final PrefRowsWrite write in writes) ?write.ticket,
+  ];
+}
+
+final class _DatabasePrefsBacking implements PrefsBacking {
+  _DatabasePrefsBacking(this._db);
+
+  final _FushiDbPrefsMedia _db;
+
+  @override
+  Future<Map<String, String>> readAllPrefs() => _db.getAllPrefs();
+
+  @override
+  Future<String?> readPref(String key) => _db.getPref(key);
+
+  @override
+  Future<void> writePrefs(
+    Map<String, String> entries,
+    PrefWriteTicket ticket,
+  ) => _db._setPrefs(entries, ticket);
+
+  @override
+  Future<void> deletePrefRow(String key, PrefWriteTicket ticket) =>
+      _db._deletePref(key, ticket);
 }

@@ -20,6 +20,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
 import 'package:fushi/src/utils/components/library_reorder.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 书籍合集详情页（[MediaCollectionGridDetailPage]）网格拖排 + 长按/右键上下文菜单
 /// 真穿库验证：
@@ -69,14 +70,16 @@ void main() {
     FushiDatabase db, {
     void Function(String mediaType, String entryKey)? onOpenMember,
   }) => TranslationProvider(
-    child: MaterialApp(
-      theme: gridShellTheme(),
-      home: MediaCollectionGridDetailPage(
-        database: db,
-        collection: col,
-        memberCardBuilder: cardBuilder,
-        onOpenMember: onOpenMember,
-        onChanged: () {},
+    child: withShortcutScope(
+      MaterialApp(
+        theme: gridShellTheme(),
+        home: MediaCollectionGridDetailPage(
+          database: db,
+          collection: col,
+          memberCardBuilder: cardBuilder,
+          onOpenMember: onOpenMember,
+          onChanged: () {},
+        ),
       ),
     ),
   );
@@ -187,21 +190,23 @@ void main() {
     addTearDown(refresh.dispose);
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          theme: gridShellTheme(),
-          home: MediaCollectionGridDetailPage(
-            database: s.db,
-            collection: s.col,
-            memberCardBuilder: cardBuilder,
-            onOpenMember: (String mediaType, String entryKey) {},
-            onChanged: () {},
-            memberInfoOf: (String mediaType, String entryKey) =>
-                CollectionMemberInfo(
-                  title: 'T-$entryKey',
-                  progress: progress[entryKey],
-                  completed: done.contains(entryKey),
-                ),
-            memberInfoRefresh: refresh,
+        child: withShortcutScope(
+          MaterialApp(
+            theme: gridShellTheme(),
+            home: MediaCollectionGridDetailPage(
+              database: s.db,
+              collection: s.col,
+              memberCardBuilder: cardBuilder,
+              onOpenMember: (String mediaType, String entryKey) {},
+              onChanged: () {},
+              memberInfoOf: (String mediaType, String entryKey) =>
+                  CollectionMemberInfo(
+                    title: 'T-$entryKey',
+                    progress: progress[entryKey],
+                    completed: done.contains(entryKey),
+                  ),
+              memberInfoRefresh: refresh,
+            ),
           ),
         ),
       ),
@@ -290,13 +295,15 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          theme: gridShellTheme(),
-          home: MediaCollectionGridDetailPage(
-            database: db,
-            collection: col,
-            memberCardBuilder: filteredBuilder,
-            onChanged: () {},
+        child: withShortcutScope(
+          MaterialApp(
+            theme: gridShellTheme(),
+            home: MediaCollectionGridDetailPage(
+              database: db,
+              collection: col,
+              memberCardBuilder: filteredBuilder,
+              onChanged: () {},
+            ),
           ),
         ),
       ),
@@ -365,13 +372,15 @@ void main() {
 
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          theme: gridShellTheme(),
-          home: MediaCollectionGridDetailPage(
-            database: s.db,
-            collection: s.col,
-            memberCardBuilder: capturingBuilder,
-            onChanged: () {},
+        child: withShortcutScope(
+          MaterialApp(
+            theme: gridShellTheme(),
+            home: MediaCollectionGridDetailPage(
+              database: s.db,
+              collection: s.col,
+              memberCardBuilder: capturingBuilder,
+              onChanged: () {},
+            ),
           ),
         ),
       ),
@@ -404,14 +413,16 @@ void main() {
     )?
     onDeleteMembersMedia,
   }) => TranslationProvider(
-    child: MaterialApp(
-      theme: gridShellTheme(),
-      home: MediaCollectionGridDetailPage(
-        database: db,
-        collection: col,
-        memberCardBuilder: cardBuilder,
-        onChanged: () {},
-        onDeleteMembersMedia: onDeleteMembersMedia,
+    child: withShortcutScope(
+      MaterialApp(
+        theme: gridShellTheme(),
+        home: MediaCollectionGridDetailPage(
+          database: db,
+          collection: col,
+          memberCardBuilder: cardBuilder,
+          onChanged: () {},
+          onDeleteMembersMedia: onDeleteMembersMedia,
+        ),
       ),
     ),
   );
@@ -592,25 +603,27 @@ void main() {
       VoidCallback? entry;
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
-            theme: gridShellTheme(),
-            home: MediaCollectionGridDetailPage(
-              database: s.db,
-              collection: s.col,
-              memberCardBuilder: cardBuilder,
-              onShowMemberMenu:
-                  (
-                    String mediaType,
-                    String entryKey, {
-                    required VoidCallback onRemoveFromCollection,
-                  }) async {
-                    // 调用方（库页）用自己的 context 弹菜单：同步派发期间读到的
-                    // 必须是合集页的入口。
-                    entry = libraryReorderEntryOf(
-                      tester.element(find.byType(MaterialApp)),
-                    );
-                  },
-              onChanged: () {},
+          child: withShortcutScope(
+            MaterialApp(
+              theme: gridShellTheme(),
+              home: MediaCollectionGridDetailPage(
+                database: s.db,
+                collection: s.col,
+                memberCardBuilder: cardBuilder,
+                onShowMemberMenu:
+                    (
+                      String mediaType,
+                      String entryKey, {
+                      required VoidCallback onRemoveFromCollection,
+                    }) async {
+                      // 调用方（库页）用自己的 context 弹菜单：同步派发期间读到的
+                      // 必须是合集页的入口。
+                      entry = libraryReorderEntryOf(
+                        tester.element(find.byType(MaterialApp)),
+                      );
+                    },
+                onChanged: () {},
+              ),
             ),
           ),
         ),
@@ -662,22 +675,24 @@ void main() {
       List<String>? opened,
       List<String>? menus,
     }) => TranslationProvider(
-      child: MaterialApp(
-        theme: gridShellTheme(),
-        home: MediaCollectionGridDetailPage(
-          database: s.db,
-          collection: s.col,
-          memberCardBuilder: cardBuilder,
-          onOpenMember: (String mediaType, String entryKey) =>
-              opened?.add(entryKey),
-          onShowMemberMenu:
-              (
-                String mediaType,
-                String entryKey, {
-                required VoidCallback onRemoveFromCollection,
-              }) async => menus?.add(entryKey),
-          onChanged: () {},
-          memberInfoOf: seriesInfo,
+      child: withShortcutScope(
+        MaterialApp(
+          theme: gridShellTheme(),
+          home: MediaCollectionGridDetailPage(
+            database: s.db,
+            collection: s.col,
+            memberCardBuilder: cardBuilder,
+            onOpenMember: (String mediaType, String entryKey) =>
+                opened?.add(entryKey),
+            onShowMemberMenu:
+                (
+                  String mediaType,
+                  String entryKey, {
+                  required VoidCallback onRemoveFromCollection,
+                }) async => menus?.add(entryKey),
+            onChanged: () {},
+            memberInfoOf: seriesInfo,
+          ),
         ),
       ),
     );
@@ -791,20 +806,22 @@ void main() {
       final ({FushiDatabase db, MediaCollectionRow col}) s = await seedSeries();
       await tester.pumpWidget(
         TranslationProvider(
-          child: MaterialApp(
-            theme: gridShellTheme(),
-            home: MediaCollectionGridDetailPage(
-              database: s.db,
-              collection: s.col,
-              memberCardBuilder: cardBuilder,
-              onOpenMember: (_, __) {},
-              onShowMemberMenu:
-                  (
-                    String mediaType,
-                    String entryKey, {
-                    required VoidCallback onRemoveFromCollection,
-                  }) async => anchors.add(activeContextMenuAnchor),
-              onChanged: () {},
+          child: withShortcutScope(
+            MaterialApp(
+              theme: gridShellTheme(),
+              home: MediaCollectionGridDetailPage(
+                database: s.db,
+                collection: s.col,
+                memberCardBuilder: cardBuilder,
+                onOpenMember: (_, __) {},
+                onShowMemberMenu:
+                    (
+                      String mediaType,
+                      String entryKey, {
+                      required VoidCallback onRemoveFromCollection,
+                    }) async => anchors.add(activeContextMenuAnchor),
+                onChanged: () {},
+              ),
             ),
           ),
         ),
@@ -860,16 +877,18 @@ void main() {
     final List<String> opened = <String>[];
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          // 默认库页布局 2026-11-15 起是封面网格：本例守拼贴，显式钉住。
-          theme: shellLayoutTheme(ShellContentLayout.collage),
-          home: MediaCollectionGridDetailPage(
-            database: s.db,
-            collection: s.col,
-            memberCardBuilder: cardBuilder,
-            onOpenMember: (String mediaType, String entryKey) =>
-                opened.add(entryKey),
-            onChanged: () {},
+        child: withShortcutScope(
+          MaterialApp(
+            // 默认库页布局 2026-11-15 起是封面网格：本例守拼贴，显式钉住。
+            theme: shellLayoutTheme(ShellContentLayout.collage),
+            home: MediaCollectionGridDetailPage(
+              database: s.db,
+              collection: s.col,
+              memberCardBuilder: cardBuilder,
+              onOpenMember: (String mediaType, String entryKey) =>
+                  opened.add(entryKey),
+              onChanged: () {},
+            ),
           ),
         ),
       ),

@@ -829,7 +829,9 @@ class MangaDownloadService {
     required bool autoOcr,
   }) async {
     if (!onlineMangaChapterDownloadsAvailable(entry.runtime)) {
-      throw StateError('Chapter downloads are unavailable on this platform');
+      throw const MangaDownloadPreconditionFailed(
+        'Chapter downloads are unavailable on this platform',
+      );
     }
     final String bookKey = OnlineMangaLibraryService.bookKeyOf(entry);
     final String jobId = mangaDownloadJobId(

@@ -21,6 +21,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/video_header_more.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 「全部视频」的系列归属筛选。
 ///
@@ -95,12 +96,14 @@ void main() {
       appProvider.overrideWith((ref) => appModel),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(
-          body: HomeVideoPage(
-            key: pageKey,
-            repo: VideoBookRepository(db),
-            section: section,
+      child: withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: HomeVideoPage(
+              key: pageKey,
+              repo: VideoBookRepository(db),
+              section: section,
+            ),
           ),
         ),
       ),

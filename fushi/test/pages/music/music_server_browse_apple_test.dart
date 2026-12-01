@@ -7,7 +7,6 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoColors;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_browse_widgets.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommend_widgets.dart';
@@ -17,6 +16,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/memory_prefs.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// 一台能按统计浏览的服务器（Jellyfin 家族形态）：主页三项、流派、专辑 / 艺人。
@@ -117,7 +118,8 @@ Future<void> _pump(
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
-        appProvider.overrideWith((Ref ref) => AppModel(testPlatformServices())),
+        platformServicesProvider.overrideWithValue(testPlatformServices()),
+        memoryHostAppOverride(await openMemoryHost(tester: tester)),
       ],
       child: TranslationProvider(
         child: MaterialApp(

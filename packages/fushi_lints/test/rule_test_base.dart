@@ -60,10 +60,13 @@ abstract class FushiRuleTest extends AnalysisRuleTest {
   }
 
   /// [source] 里第 [occurrence] 处 [needle] 的违规诊断。
+  ///
+  /// [length] 给出时诊断只覆盖 [needle] 开头的这么多个字符（needle 用来定位）。
   ExpectedDiagnostic lintAt(
     String source,
     String needle, {
     int occurrence = 0,
+    int? length,
   }) {
     int at = -1;
     for (int i = 0; i <= occurrence; i++) {
@@ -72,7 +75,7 @@ abstract class FushiRuleTest extends AnalysisRuleTest {
         throw ArgumentError('"$needle" #$occurrence not found in source');
       }
     }
-    return lint(at, needle.length);
+    return lint(at, length ?? needle.length);
   }
 
   /// [source] 里以 [prefix] 开头的那次调用（到配平的右括号为止）的违规诊断——多行

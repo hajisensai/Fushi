@@ -13,6 +13,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1207：无内置引擎的平台（Android 支持后只剩 iOS——它从不构建也从不
 /// 打包 `libfushi_torrent_ffi.so`）不得把「内置引擎」画出来让用户选中：
@@ -49,7 +51,10 @@ const QbConnectionConfig _explicitEmbedded = QbConnectionConfig(
   backend: QbConnectionConfig.backendEmbedded,
 );
 
-Widget _harness({required bool embeddedSupported}) {
+Future<Widget> _harness(
+  WidgetTester tester, {
+  required bool embeddedSupported,
+}) async {
   final FushiDatabase db = FushiDatabase.forTesting(
     DatabaseConnection(NativeDatabase.memory()),
   );
@@ -62,6 +67,8 @@ Widget _harness({required bool embeddedSupported}) {
     });
   final AppModel appModel = _TestAppModel(_explicitEmbedded)
     ..themeNotifier = themeNotifier;
+  // 页面读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  await wireMemoryPrefs(appModel, tester: tester, db: db);
   addTearDown(() async {
     themeNotifier.dispose();
     await db.close();
@@ -141,7 +148,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness(embeddedSupported: false));
+    await tester.pumpWidget(await _harness(tester, embeddedSupported: false));
     await tester.pumpAndSettle();
 
     // ① 后端二选一整个控件不存在——用户点不到一个够不着的档位。
@@ -184,7 +191,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness(embeddedSupported: true));
+    await tester.pumpWidget(await _harness(tester, embeddedSupported: true));
     await tester.pumpAndSettle();
 
     expect(find.byType(AdaptiveSettingsSegmentedRow<String>), findsOneWidget);
