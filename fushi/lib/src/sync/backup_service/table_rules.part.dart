@@ -452,7 +452,8 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'library_enrichment_jobs': BackupTableRule.alwaysStripped(),
   // H1 视频进度（§3.6）、I2 有声书位置（§3.8）、F5b TTS 朗读断点：备份「进度」类别。
   // tts_resume_ 旧键族归「设置」类别只是没登记时的默认策略；它是续读位置，与有声书
-  // 位置同类（集成方代拍，见 #4752 正文「F5b 备份去向」）。
+  // 位置同类（集成方代拍，见 #4752 正文「F5b 备份去向」、拍板台
+  // design-b3-f5b-backup-sync）。
   'video_progress': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.progress,
   }),

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_core/src/database/migrations/v183/z99_verify.dart'
+    show verifyV183RetiredPrefsGone;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import 'package:test/test.dart';
@@ -63,10 +65,23 @@ void main() {
     }
   }
 
-  /// 开库直到迁移结束（或抛）。drift 的迁移错误在后台连接上可能被包一层，按类型名认。
-  Matcher throwsTyped<T>() => throwsA(
-    anyOf(isA<T>(), predicate<Object>((Object e) => '$e'.contains('$T'))),
-  );
+  /// 开库直到迁移结束（或抛）。按目录开的库走生产的 drift 后台连接：v183 的升级拒绝
+  /// （[V183UpgradeRefusal]）必须由开库拦截器剥回原类型到达调用方，这里只认类型，不按
+  /// 字符串兜底——包在 `DriftRemoteException` 里就是红。
+  Matcher throwsTyped<T>() => throwsA(isA<T>());
+
+  /// 账本里登记项（`s00/ledger` + [kV183Steps]）的那几行。段组在升级路径上另有展开段
+  /// 的行（`d2/<表>` 等），口径见 segments.dart 库文档；登记项 id 两条路径都在。
+  List<String> registeredIds(List<String> ledger) {
+    final Set<String> registered = <String>{
+      kV183LedgerSegmentId,
+      for (final V183Step step in kV183Steps) step.id,
+    };
+    return <String>[
+      for (final String id in ledger)
+        if (registered.contains(id)) id,
+    ];
+  }
 
   Future<List<String>> ledgerIds(FushiDatabase db) async => <String>[
     for (final QueryRow row
@@ -218,14 +233,7 @@ void main() {
     );
     await expectLater(
       db.customSelect('SELECT 1').get(),
-      throwsA(
-        anyOf(
-          isA<Batch3IncompleteError>(),
-          predicate<Object>(
-            (Object e) => '$e'.contains('Batch3IncompleteError'),
-          ),
-        ),
-      ),
+      throwsTyped<Batch3IncompleteError>(),
     );
     await db.close();
     expect(File(dbPath()).readAsBytesSync(), before);
@@ -246,7 +254,7 @@ void main() {
     );
     expect(await userVersion(db), 183);
     expect(
-      await ledgerIds(db),
+      registeredIds(await ledgerIds(db)),
       <String>[
         kV183LedgerSegmentId,
         for (final V183Step step in kV183Steps)
@@ -325,7 +333,7 @@ void main() {
     }
     await db.close();
     expect(error, isNotNull);
-    expect('$error', isNot(contains('V183SnapshotNoSpaceException')));
+    expect(error, isNot(isA<V183UpgradeRefusal>()));
     expect('$error', contains('disk I/O error'));
   });
 
@@ -401,33 +409,46 @@ void main() {
     await reopened.close();
   });
 
-  test('z99/verify：退役键族还有残留行时拒绝前移 user_version', () async {
+  test('z99/verify：退役键族的断言直接取唯一来源，不经开库上下文的登记表', () async {
+    // 测试库默认空登记表；z99 仍跑 kV183RetiredPrefKeyFamilies 的断言（P0 时为空，
+    // 照样前移）。族由各项 PR 追加后，这条升级自然覆盖它们。
     await writeV182ShapedDb();
-    // 182 库直接用 sqlite 插种子行（不经 drift，不触发迁移）。
-    final sqlite3.Database raw = sqlite3.sqlite3.open(dbPath());
-    raw.execute(
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(tmp.path);
+    expect(await userVersion(db), 183);
+    await db.close();
+  });
+
+  test('z99/verify：退役键族在 preferences / profile_settings 还有残留行就拒绝', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final List<PrefKeyFamily<Object?>> families = <PrefKeyFamily<Object?>>[
+      PrefKeyFamily.retired(prefix: 'zz_retired_family_', movedTo: 'nowhere'),
+    ];
+    await verifyV183RetiredPrefsGone(db, families: families);
+    await db.customStatement(
       "INSERT INTO preferences (key, value, updated_at) "
       "VALUES ('zz_retired_family_1', 's:x', 0)",
     );
-    raw.close();
-
-    final PrefKeyRegistry registry = PrefKeyRegistry(<PrefKeyDef>[
-      PrefKeyFamily.retired(prefix: 'zz_retired_family_', movedTo: 'nowhere'),
-    ]);
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      tmp.path,
-      hostContext: DatabaseHostContext.forTests(prefRegistry: registry),
+    await db.customStatement(
+      "INSERT INTO profiles (name, created_at, updated_at) VALUES ('p', 0, 0)",
+    );
+    await db.customStatement(
+      'INSERT INTO profile_settings (profile_id, category, "key", "value") '
+      "SELECT id, 'pref', 'zz_retired_family_2', 's:y' FROM profiles",
     );
     await expectLater(
-      db.customSelect('SELECT 1').get(),
+      verifyV183RetiredPrefsGone(db, families: families),
       throwsA(
-        anyOf(
-          isA<V183VerificationError>(),
-          predicate<Object>((Object e) => '$e'.contains('zz_retired_family_1')),
+        isA<V183VerificationError>().having(
+          (V183VerificationError e) => e.message,
+          'message',
+          allOf(
+            contains('preferences:zz_retired_family_1'),
+            contains('profile_settings:zz_retired_family_2'),
+          ),
         ),
       ),
     );
-    await db.close();
   });
 
   test('受管文件触发器：属主删除删引用，最后一条引用删除后文件置 pending_delete', () async {

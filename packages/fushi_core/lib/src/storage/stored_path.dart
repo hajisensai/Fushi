@@ -59,7 +59,10 @@ sealed class StoredPath {
   static bool looksLikeUri(String value) =>
       !isFushiForm(value) && _uriShape.hasMatch(value);
 
-  /// 解析文本形态。不认识的形态（例如裸绝对路径）抛 [FormatException]，不猜。
+  /// 解析文本形态。不认识的形态（例如裸绝对路径）与认得前缀但内容不合规的值（`rel` 含
+  /// `..` / 空段 / 反斜杠、来源 id 不是正整数、外部路径为空）一律抛 [FormatException]，
+  /// 不猜：列转换器读到坏值时，调用方按 `on FormatException` 接得住。直接构造时同样的
+  /// 违规仍抛 [ArgumentError]（那是调用方的编程错误）。
   static StoredPath parse(String stored) {
     if (stored.startsWith(rootPrefix)) {
       final String body = stored.substring(rootPrefix.length);
@@ -72,7 +75,7 @@ sealed class StoredPath {
       if (root == null) {
         throw FormatException('StoredPath: unknown root "$rootName"', stored);
       }
-      return RootedPath(root, body.substring(slash + 1));
+      return RootedPath(root, _parsedRel(body.substring(slash + 1), stored));
     }
     if (stored.startsWith(sourcePrefix)) {
       final String body = stored.substring(sourcePrefix.length);
@@ -85,13 +88,17 @@ sealed class StoredPath {
       }
       final String idText = body.substring(0, slash);
       final int? id = int.tryParse(idText);
-      if (id == null || idText != '$id') {
+      if (id == null || idText != '$id' || id <= 0) {
         throw FormatException('StoredPath: bad source id "$idText"', stored);
       }
-      return SourcePath(id, body.substring(slash + 1));
+      return SourcePath(id, _parsedRel(body.substring(slash + 1), stored));
     }
     if (stored.startsWith(externalPrefix)) {
-      return ExternalPath(stored.substring(externalPrefix.length));
+      final String absolute = stored.substring(externalPrefix.length);
+      if (absolute.isEmpty) {
+        throw FormatException('StoredPath: empty external path', stored);
+      }
+      return ExternalPath(absolute);
     }
     if (looksLikeUri(stored)) return UriPath(stored);
     throw FormatException('StoredPath: unrecognised stored form', stored);
@@ -107,21 +114,33 @@ sealed class StoredPath {
     return null;
   }
 
-  /// 校验 `rel`：`/` 分隔、不以 `/` 开头、无空段 / `.` / `..` / 反斜杠。空串 = 根本身。
-  static String _checkedRel(String rel) {
-    if (rel.isEmpty) return rel;
-    if (rel.contains(r'\')) {
-      throw ArgumentError.value(rel, 'rel', 'must use "/" separators');
-    }
+  /// `rel` 哪里不合规（`/` 分隔、不以 `/` 开头、无空段 / `.` / `..` / 反斜杠；空串 =
+  /// 根本身）；合规时 null。构造（[_checkedRel]）与解析（[_parsedRel]）共用这一份判定，
+  /// 只是抛的类型不同。
+  static String? _relProblem(String rel) {
+    if (rel.isEmpty) return null;
+    if (rel.contains(r'\')) return 'must use "/" separators';
     for (final String segment in rel.split('/')) {
       if (segment.isEmpty || segment == '.' || segment == '..') {
-        throw ArgumentError.value(
-          rel,
-          'rel',
-          'must be a normalized relative path (no leading "/", empty, '
-              '"." or ".." segments)',
-        );
+        return 'must be a normalized relative path (no leading "/", empty, '
+            '"." or ".." segments)';
       }
+    }
+    return null;
+  }
+
+  /// 构造用：不合规抛 [ArgumentError]。
+  static String _checkedRel(String rel) {
+    final String? problem = _relProblem(rel);
+    if (problem != null) throw ArgumentError.value(rel, 'rel', problem);
+    return rel;
+  }
+
+  /// 解析用：不合规抛 [FormatException]。
+  static String _parsedRel(String rel, String stored) {
+    final String? problem = _relProblem(rel);
+    if (problem != null) {
+      throw FormatException('StoredPath: rel $problem', stored);
     }
     return rel;
   }

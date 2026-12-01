@@ -393,19 +393,25 @@ class LnreaderPlugins extends Table {
   /// 安装时刻（毫秒）。
   IntColumn get installedAt => integer()();
 
+  /// 源级开关「合并段内换行」（拍板台 zCkIxtnwcV；v182 `state.json` 的
+  /// `mergeLineBreaks`）。
+  BoolColumn get mergeLineBreaks =>
+      boolean().withDefault(const Constant<bool>(false))();
+
   @override
   Set<Column> get primaryKey => <Column>{pluginId};
 }
 
-/// LNReader 插件的键值存储（插件删除级联）。设备本地。
+/// LNReader 插件的键值存储。设备本地。
+///
+/// **不挂外键到 `lnreader_plugins`**：卸载默认保留插件的登录态、重装接回（spec
+/// 2026-10-26 §5.2），所以存储行比插件登记活得久；v182 卸载后留下的
+/// `storage/<id>.json` 导入时也没有对应的插件行。与 `manga_source_preferences`
+/// 不挂 `manga_extensions` 同一口径。清数据（或卸载时勾「同时清数据」）才删这里的行。
 @DataClassName('LnreaderPluginStorageRow')
 class LnreaderPluginStorage extends Table {
-  /// → `lnreader_plugins.plugin_id`。
-  TextColumn get pluginId => text().references(
-    LnreaderPlugins,
-    #pluginId,
-    onDelete: KeyAction.cascade,
-  )();
+  /// 插件 id（与 `lnreader_plugins.plugin_id` 同值，不是外键，见类文档）。
+  TextColumn get pluginId => text()();
 
   /// 存储键。
   TextColumn get storageKey => text()();
@@ -426,7 +432,8 @@ class LnreaderPluginStorage extends Table {
 // ── F5b：状态键族搬出偏好表（§10.1 第 3 条拍板） ────────────────────────
 //
 // 各键族搬表后的 Profile / 同步 / 备份语义（§10.1 第 3 条只拍了「搬表」，其余由集成方按
-// 用户授权代拍，记在 #4752 正文「F5b 语义」与拍板台，用户可推翻）：
+// 用户授权代拍，记在 #4752 正文「F5b 语义」与拍板台 `design-b3-f5b-backup-sync`，
+// 用户可推翻）：
 //
 // - **不随 Profile**：这些都是「这条内容 / 这台设备」的状态（播放到哪条音轨、朗读停在
 //   哪句、这首歌哪段已计过时长），不是某个人设的偏好；旧键族随 Profile 只是没登记时的默认

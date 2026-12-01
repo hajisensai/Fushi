@@ -49,6 +49,15 @@ void main() {
       'fushi-src://abc/a',
       'fushi-src://007/a',
       'fushi-other:x',
+      // 认得前缀、内容不合规：同样是 FormatException，不以构造器的 ArgumentError 冒出。
+      'fushi-root://documents/../x',
+      'fushi-root://documents/a//b',
+      r'fushi-root://documents/a\b',
+      'fushi-root://documents//a',
+      'fushi-src://1/./a',
+      'fushi-src://0/a',
+      'fushi-src://-1/a',
+      'fushi-ext:',
     ]) {
       expect(
         () => StoredPath.parse(stored),
@@ -62,5 +71,9 @@ void main() {
     const StoredPathConverter converter = StoredPathConverter();
     final StoredPath value = StoredPath.inRoot(StorageRootId.temp, 'x');
     expect(converter.fromSql(converter.toSql(value)), value);
+    expect(
+      () => converter.fromSql('fushi-root://temp/../x'),
+      throwsFormatException,
+    );
   });
 }

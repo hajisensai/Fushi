@@ -14,50 +14,25 @@
 /// 第 1 步之后崩溃：源还在、账本没写，下次启动整步重做。第 2 步之后崩溃：账本已写但收尾
 /// 没做——执行器对**每个已完成的步骤**每次启动都再调一次 [FileHostStep.finish]（它必须
 /// 幂等：没有可提交的暂存件、源已不在就什么都不做），所以收尾不会永远停在半截。
+///
+/// 失败策略（M2b 起）：每个 [FileHostStep] 用 [FileHostStep.failurePolicy] 声明自己
+/// 失败时怎么办，执行器只按声明分流，不替步骤猜：
+///
+/// * [HostStepFailurePolicy.abortStartup]（默认）：失败原样抛出 [HostStepRunner.run]，宿主
+///   中止启动，下次启动整步重做。没有消费端能在原地补救的步骤（布局搬迁等）都该是它。
+/// * [HostStepFailurePolicy.retryByConsumer]：只有 [Exception]（读旧文件 IO 出错等可重试
+///   的失败）被收进 [HostStepReport.failed]，其余步骤照常跑；该步骤的消费端（如 LNReader
+///   面）据「账本没写」显示类型化的失败，并经 [HostStepRunner.runStep] 在原地重跑**同一个**
+///   步骤实例——启动表与消费端的重试走同一个执行器、同一份崩溃纪律，不另开导入通道；同一
+///   步骤的并发调用合并成一次。
+///
+/// [Error]（编程错误：状态机用错、类型错、模拟崩溃）不论策略一律原样上抛，不当成可重试的
+/// 失败吞掉。
 library;
 
 import 'dart:convert';
 
 import 'package:fushi_core/fushi_core.dart';
-
-/// 步骤跑在哪个宿主上。
-enum HostStepSide {
-  /// app 主进程。
-  app,
-
-  /// 无头服务端。
-  server,
-}
-
-/// 第 3 批的宿主文件步骤 id（顺序即执行顺序，设计 §2.5 H1–H4）。账本 id = [id]。
-enum V183HostStepId {
-  /// `<support>/local_audio_<时间戳>.db` → `<support>/local_audio/`；`window_icon_*.png`
-  /// → 固定目录；同事务改对应 `StoredPath` 值（D2-app）。
-  d2LayoutApp('d2/layout_app', HostStepSide.app),
-
-  /// `<data_dir>/support/dictionaries` → 与 app 同布局（D2-server，§10 Q9）。
-  d2LayoutServer('d2/layout_server', HostStepSide.server),
-
-  /// `<数据根>/lnreader/state.json` 与 `storage/*.json` → 三张 `lnreader_*` 表（M2b）。
-  m2LnreaderImport('m2/lnreader_import', HostStepSide.app),
-
-  /// 旧版留下的 JSON 下载计划最后导入一次（N1）。
-  n1LegacyPlansFinal('n1/legacy_plans_final', HostStepSide.app);
-
-  const V183HostStepId(this.id, this.side);
-
-  /// 账本 id。
-  final String id;
-
-  /// 跑在哪个宿主上。
-  final HostStepSide side;
-
-  /// [side] 上的全部步骤（按执行顺序）。
-  static List<V183HostStepId> on(HostStepSide side) => <V183HostStepId>[
-    for (final V183HostStepId step in values)
-      if (step.side == side) step,
-  ];
-}
 
 /// 一个宿主文件步骤的实现位。
 sealed class HostStep {
@@ -67,20 +42,35 @@ sealed class HostStep {
   final V183HostStepId id;
 }
 
-/// 还没实现的步骤：执行器跳过、不记账本，实现 PR 换成 [FileHostStep]。收口时必须
-/// 一个不剩（[HostStepRunner.pendingSteps]）。
+/// 还没实现的步骤：执行器跳过、不记账本，实现 PR 换成 [FileHostStep]，并把
+/// [V183HostStepId.implemented] 改成 true。
+///
+/// 半套迁移靠升级门拦：[V183HostStepId.implemented] 为 false 的步骤一个不剩之前，生产
+/// 上下文拒绝把 182 库升上来（`pendingV183Segments`，与 `PendingSegment` 同一判据），所以
+/// 生产里执行器只会在**新装库**上遇到它——新库没有旧文件可搬，跳过无损。
 final class PendingHostStep extends HostStep {
   /// 见字段。
-  const PendingHostStep(super.id, {required this.owner});
+  const PendingHostStep(super.id);
+}
 
-  /// 负责实现的 PR（设计 §8 的 PR 名）。
-  final String owner;
+/// 一个 [FileHostStep] 失败时执行器怎么办（见库文档「失败策略」）。
+enum HostStepFailurePolicy {
+  /// 失败原样抛出、宿主中止启动（下次启动整步重做）。
+  abortStartup,
+
+  /// [Exception] 收进 [HostStepReport.failed]、其余步骤照常跑；由该步骤的消费端经
+  /// [HostStepRunner.runStep] 重试。只有真有这样一个消费端的步骤才能声明它。
+  retryByConsumer,
 }
 
 /// 已实现的步骤（崩溃纪律见库文档）。
 abstract base class FileHostStep extends HostStep {
   /// 见字段。
   const FileHostStep(super.id);
+
+  /// 失败策略（见库文档）。默认 [HostStepFailurePolicy.abortStartup]：只有有消费端在原地
+  /// 重试的步骤才覆写成 [HostStepFailurePolicy.retryByConsumer]。
+  HostStepFailurePolicy get failurePolicy => HostStepFailurePolicy.abortStartup;
 
   /// 第 1 步：复制成目标旁的暂存件。必须幂等（覆盖写），可重复跑；不得改库。
   Future<void> prepare();
@@ -93,6 +83,30 @@ abstract base class FileHostStep extends HostStep {
   Future<void> finish();
 }
 
+/// 单个步骤这次怎么结束的。
+enum HostStepOutcome {
+  /// 本次做完（账本行由本次认领）。
+  applied,
+
+  /// 之前已做完（或别的进程刚做完），本次只补跑了收尾。
+  alreadyDone,
+}
+
+/// 一个失败的步骤（账本没写，下次 [HostStepRunner.run] / [HostStepRunner.runStep] 从头再跑）。
+final class HostStepFailure {
+  /// 见字段。
+  const HostStepFailure(this.step, this.error, this.stackTrace);
+
+  /// 哪个步骤。
+  final V183HostStepId step;
+
+  /// 抛出的错误（原样）。
+  final Object error;
+
+  /// 错误的栈。
+  final StackTrace stackTrace;
+}
+
 /// 一次执行的结果。
 final class HostStepReport {
   /// 见字段。
@@ -100,6 +114,7 @@ final class HostStepReport {
     required this.applied,
     required this.alreadyDone,
     required this.pending,
+    required this.failed,
   });
 
   /// 本次做完的步骤。
@@ -110,32 +125,76 @@ final class HostStepReport {
 
   /// 还没实现、被跳过的步骤。
   final List<V183HostStepId> pending;
+
+  /// 本次失败、按 [HostStepFailurePolicy.retryByConsumer] 隔离下来的步骤（其余步骤照常
+  /// 跑完）。宿主负责上报，消费端负责重试。
+  final List<HostStepFailure> failed;
+}
+
+/// 核对宿主的步骤清单恰好覆盖 [side] 上的全部步骤、按 [V183HostStepId] 的顺序给出：
+/// 漏一个、多一个、顺序不对都抛 [ArgumentError]。
+void checkHostStepsCoverage(HostStepSide side, List<HostStep> steps) {
+  final List<V183HostStepId> expected = V183HostStepId.on(side);
+  final List<V183HostStepId> given = <V183HostStepId>[
+    for (final HostStep step in steps) step.id,
+  ];
+  if (given.length != expected.length ||
+      !Iterable<int>.generate(
+        given.length,
+      ).every((int i) => given[i] == expected[i])) {
+    throw ArgumentError.value(
+      given.map((V183HostStepId s) => s.id).toList(),
+      'steps',
+      'must be exactly ${expected.map((V183HostStepId s) => s.id).toList()} '
+          'for ${side.name}',
+    );
+  }
+}
+
+/// 核对宿主的步骤清单与登记一致：先按 [checkHostStepsCoverage] 查覆盖与顺序，再要求每一步
+/// [PendingHostStep] ⇔ [V183HostStepId.implemented] 为 false，不一致抛 [StateError]。
+///
+/// 升级门（`pendingV183Segments`）只看登记位、看不到清单里放的是哪种实现，所以「登记与
+/// 清单一致」必须单独核对。这是唯一实现，两处共用：
+///
+/// * CI：app 与服务端各有一条静态守卫对 `kAppHostSteps` / `kServerHostSteps` 调它
+///   （`fushi/test/storage/app_host_steps_registry_guard_test.dart`、
+///   `packages/fushi_server/test/server_host_steps_registry_guard_test.dart`），不依赖
+///   任何开库上下文——测试库默认放行未实现段，跳过了 [HostStepRunner] 的运行期核对。
+/// * 运行期：[HostStepRunner] 在生产上下文里构造时再核一次（兜底，不是主防线）。
+void checkHostStepsMatchRegistry(HostStepSide side, List<HostStep> steps) {
+  checkHostStepsCoverage(side, steps);
+  for (final HostStep step in steps) {
+    if ((step is PendingHostStep) == step.id.implemented) {
+      final String problem = step is PendingHostStep
+          ? 'is still a PendingHostStep but V183HostStepId.implemented is true'
+          : 'is implemented but V183HostStepId.implemented is false';
+      throw StateError('host step ${step.id.id} $problem');
+    }
+  }
 }
 
 /// 宿主文件步骤执行器（见库文档）。
 final class HostStepRunner {
-  /// [steps] 必须恰好覆盖 [side] 上的全部步骤、按 [V183HostStepId] 的顺序给出——
-  /// 漏一个、多一个、顺序不对都在构造期抛 [ArgumentError]。
+  /// [steps] 必须恰好覆盖 [side] 上的全部步骤、按 [V183HostStepId] 的顺序给出
+  /// （[checkHostStepsCoverage]），否则构造期抛 [ArgumentError]。
+  ///
+  /// 生产上下文（`db.hostContext.allowPendingV183Segments` 为 false）里还按
+  /// [checkHostStepsMatchRegistry] 核对实现位与登记一致，否则构造期抛 [StateError]。
+  /// 这只是兜底：清单与登记不一致的主防线是 CI 里的静态守卫（见
+  /// [checkHostStepsMatchRegistry]）——测试开库默认放行未实现段，会跳过这里的核对；
+  /// 而运行期才暴露时，登记已实现、清单还是 [PendingHostStep] 的那个方向已经让升级门
+  /// 放行、库已升上 183，宿主步骤却在每次启动时失败。
   HostStepRunner({
     required this.db,
     required this.side,
     required List<HostStep> steps,
     this.faults,
   }) : steps = List<HostStep>.unmodifiable(steps) {
-    final List<V183HostStepId> expected = V183HostStepId.on(side);
-    final List<V183HostStepId> given = <V183HostStepId>[
-      for (final HostStep step in steps) step.id,
-    ];
-    if (given.length != expected.length ||
-        !Iterable<int>.generate(
-          given.length,
-        ).every((int i) => given[i] == expected[i])) {
-      throw ArgumentError.value(
-        given.map((V183HostStepId s) => s.id).toList(),
-        'steps',
-        'must be exactly ${expected.map((V183HostStepId s) => s.id).toList()} '
-            'for ${side.name}',
-      );
+    if (db.hostContext.allowPendingV183Segments) {
+      checkHostStepsCoverage(side, steps);
+    } else {
+      checkHostStepsMatchRegistry(side, steps);
     }
   }
 
@@ -151,55 +210,98 @@ final class HostStepRunner {
   /// 仅测试：故障注入。
   final MigrationFaultInjector? faults;
 
-  /// 还没实现的步骤（`<id> (<负责 PR>)`）；收口时必须为空。
-  List<String> get pendingSteps => <String>[
-    for (final HostStep step in steps)
-      if (step is PendingHostStep) '${step.id.id} (${step.owner})',
-  ];
+  /// 正在跑的步骤：同一步骤的并发调用（启动表 + 消费端重试）合并成一次。
+  final Map<V183HostStepId, Future<HostStepOutcome>> _inFlight =
+      <V183HostStepId, Future<HostStepOutcome>>{};
 
-  /// 按序执行全部步骤（见库文档的崩溃纪律）。
+  /// 按序执行全部步骤（见库文档的崩溃纪律与失败策略）。声明
+  /// [HostStepFailurePolicy.retryByConsumer] 的步骤抛 [Exception] 时记进
+  /// [HostStepReport.failed]；其余失败（[HostStepFailurePolicy.abortStartup] 的步骤、任何
+  /// [Error]）原样抛出，后面的步骤不再跑。
   Future<HostStepReport> run() async {
     final List<V183HostStepId> applied = <V183HostStepId>[];
     final List<V183HostStepId> alreadyDone = <V183HostStepId>[];
     final List<V183HostStepId> pending = <V183HostStepId>[];
+    final List<HostStepFailure> failed = <HostStepFailure>[];
     for (final HostStep step in steps) {
       switch (step) {
         case PendingHostStep():
           pending.add(step.id);
         case FileHostStep():
-          if (await MigrationSegmentLedger.isRecorded(db, step.id.id)) {
-            await step.finish();
-            alreadyDone.add(step.id);
-            continue;
-          }
-          await step.prepare();
-          faults?.reached(MigrationFaultPoint.hostStepAfterPrepare, step.id.id);
-          bool claimed = false;
-          await db.transaction(() async {
-            claimed = await MigrationSegmentLedger.claim(
-              db,
-              step.id.id,
-              MigrationSegmentKind.host,
-            );
-            if (!claimed) return;
-            final Map<String, Object?> detail = await step.apply(db);
-            if (detail.isNotEmpty) {
-              await MigrationSegmentLedger.writeDetail(
-                db,
-                step.id.id,
-                jsonEncode(detail),
-              );
+          try {
+            switch (await _runShared(step)) {
+              case HostStepOutcome.applied:
+                applied.add(step.id);
+              case HostStepOutcome.alreadyDone:
+                alreadyDone.add(step.id);
             }
-          });
-          faults?.reached(MigrationFaultPoint.hostStepAfterCommit, step.id.id);
-          await step.finish();
-          (claimed ? applied : alreadyDone).add(step.id);
+          } on Exception catch (error, stack) {
+            if (step.failurePolicy != HostStepFailurePolicy.retryByConsumer) {
+              rethrow;
+            }
+            failed.add(HostStepFailure(step.id, error, stack));
+          }
       }
     }
     return HostStepReport(
       applied: applied,
       alreadyDone: alreadyDone,
       pending: pending,
+      failed: failed,
     );
+  }
+
+  /// 只跑 [id] 这一步（消费端在步骤失败后的重试入口），失败**原样抛**。与 [run] 用
+  /// 同一个步骤实例与同一份崩溃纪律；已完成时只补跑收尾。[id] 不属于本宿主抛
+  /// [ArgumentError]，还没实现抛 [StateError]。
+  Future<HostStepOutcome> runStep(V183HostStepId id) {
+    for (final HostStep step in steps) {
+      if (step.id != id) continue;
+      return switch (step) {
+        PendingHostStep() => Future<HostStepOutcome>.error(
+          StateError('host step ${id.id} is not implemented (${id.owner})'),
+        ),
+        FileHostStep() => _runShared(step),
+      };
+    }
+    return Future<HostStepOutcome>.error(
+      ArgumentError.value(id.id, 'id', 'not a ${side.name} host step'),
+    );
+  }
+
+  Future<HostStepOutcome> _runShared(FileHostStep step) =>
+      _inFlight[step.id] ??= _runOne(step).whenComplete(() {
+        // 块体、不返回值：`remove` 返回的正是本 future，交回 whenComplete 会让它
+        // 等自己、永不完成。
+        _inFlight.remove(step.id);
+      });
+
+  Future<HostStepOutcome> _runOne(FileHostStep step) async {
+    if (await MigrationSegmentLedger.isRecorded(db, step.id.id)) {
+      await step.finish();
+      return HostStepOutcome.alreadyDone;
+    }
+    await step.prepare();
+    faults?.reached(MigrationFaultPoint.hostStepAfterPrepare, step.id.id);
+    bool claimed = false;
+    await db.transaction(() async {
+      claimed = await MigrationSegmentLedger.claim(
+        db,
+        step.id.id,
+        MigrationSegmentKind.host,
+      );
+      if (!claimed) return;
+      final Map<String, Object?> detail = await step.apply(db);
+      if (detail.isNotEmpty) {
+        await MigrationSegmentLedger.writeDetail(
+          db,
+          step.id.id,
+          jsonEncode(detail),
+        );
+      }
+    });
+    faults?.reached(MigrationFaultPoint.hostStepAfterCommit, step.id.id);
+    await step.finish();
+    return claimed ? HostStepOutcome.applied : HostStepOutcome.alreadyDone;
   }
 }

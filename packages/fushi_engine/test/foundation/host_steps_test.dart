@@ -78,12 +78,88 @@ void main() {
 
   test('未实现的步骤跳过、不记账', () async {
     final HostStepRunner runner = serverRunner(
-      const PendingHostStep(V183HostStepId.d2LayoutServer, owner: 'D2-server'),
+      const PendingHostStep(V183HostStepId.d2LayoutServer),
     );
-    expect(runner.pendingSteps, <String>['d2/layout_server (D2-server)']);
     final HostStepReport report = await runner.run();
     expect(report.pending, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
     expect(await ledgerKind('d2/layout_server'), isNull);
+  });
+
+  test('未实现的宿主步骤进升级门的拒绝清单（与 PendingSegment 同一判据）', () {
+    for (final V183HostStepId step in V183HostStepId.values) {
+      expect(
+        pendingV183Segments().contains('${step.id} (${step.owner})'),
+        !step.implemented,
+        reason: step.id,
+      );
+    }
+  });
+
+  group('生产上下文：步骤清单的实现位必须与 V183HostStepId.implemented 一致', () {
+    late FushiDatabase prodDb;
+
+    setUp(() {
+      prodDb = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+        hostContext: DatabaseHostContext.forTests(
+          allowPendingV183Segments: false,
+        ),
+      );
+    });
+
+    tearDown(() => prodDb.close());
+
+    HostStepRunner prodRunner(HostStep step) => HostStepRunner(
+      db: prodDb,
+      side: HostStepSide.server,
+      steps: <HostStep>[step],
+    );
+
+    test('一致时照常构造；新装库上的 PendingHostStep 跳过、不记账', () async {
+      final HostStep step = V183HostStepId.d2LayoutServer.implemented
+          ? _RecordingStep(V183HostStepId.d2LayoutServer)
+          : const PendingHostStep(V183HostStepId.d2LayoutServer);
+      final HostStepReport report = await prodRunner(step).run();
+      if (step is PendingHostStep) {
+        expect(report.pending, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+      }
+    });
+
+    test('不一致时构造期抛 StateError', () {
+      final HostStep mismatched = V183HostStepId.d2LayoutServer.implemented
+          ? const PendingHostStep(V183HostStepId.d2LayoutServer)
+          : _RecordingStep(V183HostStepId.d2LayoutServer);
+      expect(() => prodRunner(mismatched), throwsStateError);
+    });
+  });
+
+  group('checkHostStepsMatchRegistry（静态守卫与生产构造共用的唯一核对）', () {
+    HostStep mismatched() => V183HostStepId.d2LayoutServer.implemented
+        ? const PendingHostStep(V183HostStepId.d2LayoutServer)
+        : _RecordingStep(V183HostStepId.d2LayoutServer);
+
+    test('登记已实现而清单还是 PendingHostStep，或反过来：抛 StateError', () {
+      expect(
+        () => checkHostStepsMatchRegistry(HostStepSide.server, <HostStep>[
+          mismatched(),
+        ]),
+        throwsStateError,
+      );
+    });
+
+    test('覆盖不全先按 ArgumentError 报', () {
+      expect(
+        () => checkHostStepsMatchRegistry(
+          HostStepSide.server,
+          const <HostStep>[],
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('测试上下文（放行未实现段）构造时只核覆盖、不核实现位', () {
+      expect(() => serverRunner(mismatched()), returnsNormally);
+    });
   });
 
   test('步骤清单漏项 / 错宿主 / 顺序不对在构造期抛', () {
@@ -99,9 +175,7 @@ void main() {
       () => HostStepRunner(
         db: db,
         side: HostStepSide.app,
-        steps: const <HostStep>[
-          PendingHostStep(V183HostStepId.d2LayoutServer, owner: 'x'),
-        ],
+        steps: const <HostStep>[PendingHostStep(V183HostStepId.d2LayoutServer)],
       ),
       throwsArgumentError,
     );
@@ -110,9 +184,9 @@ void main() {
         db: db,
         side: HostStepSide.app,
         steps: const <HostStep>[
-          PendingHostStep(V183HostStepId.m2LnreaderImport, owner: 'x'),
-          PendingHostStep(V183HostStepId.d2LayoutApp, owner: 'x'),
-          PendingHostStep(V183HostStepId.n1LegacyPlansFinal, owner: 'x'),
+          PendingHostStep(V183HostStepId.m2LnreaderImport),
+          PendingHostStep(V183HostStepId.d2LayoutApp),
+          PendingHostStep(V183HostStepId.n1LegacyPlansFinal),
         ],
       ),
       throwsArgumentError,

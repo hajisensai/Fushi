@@ -21,7 +21,12 @@ export 'src/database/migrations/v183/runner.dart'
         kV183SnapshotSuffix;
 export 'src/database/migrations/v183/segment.dart';
 export 'src/database/migrations/v183/segments.dart'
-    show kV183Steps, kV183LedgerSegmentId, pendingV183Segments;
+    show
+        HostStepSide,
+        V183HostStepId,
+        kV183Steps,
+        kV183LedgerSegmentId,
+        pendingV183Segments;
 export 'src/database/db_disk_space.dart';
 export 'src/database/db_schema_version.dart';
 export 'src/database/database_check.dart';
