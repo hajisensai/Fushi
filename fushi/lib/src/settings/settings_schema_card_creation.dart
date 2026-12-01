@@ -16,7 +16,7 @@ import 'package:fushi/src/sync/sync_settings_schema.dart'
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/srs/srs_providers.dart'
-    show srsMiningToReviewProvider;
+    show miningDestinationProvider;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/platform/host_platform.dart';
 
@@ -589,12 +589,11 @@ SettingsDestination _buildAnkiPanel(AnkiSettingsPanel panel, String title) {
 }
 
 /// 制卡此刻发往 Fushi 复习：只作用于 Anki 发送链路的项不显示、不进搜索索引。
-/// 与正文 [AnkiSettingsBody] 的 [srsMiningToReviewProvider] 同一判据，但直接读
-/// [SettingsContext.appModel]（宿主 watch 着它，目标一改就重建；搜索索引在没有
-/// 平台服务装配的宿主里也能求值）。
+/// 与正文 [AnkiSettingsBody] 的 [miningDestinationProvider] 同一来源
+/// （[AppModel.miningDestination]），但直接读 [SettingsContext.appModel]（宿主 watch 着它，
+/// 目标一改就重建；搜索索引在没有平台服务装配的宿主里也能求值）。
 bool _toReview(SettingsContext c) =>
-    c.appModel.moduleVisibility.isEnabled(ModuleId.srs) &&
-    c.appModel.srsMiningTarget == SrsMiningTarget.srs;
+    c.appModel.miningDestination.landsInLocalReview;
 
 /// 只作用于 Anki 的项：目标为 Fushi 复习时隐藏，否则再看 [inner]（默认恒可见）。
 SettingsVisibility _ankiOnly([SettingsVisibility? inner]) =>

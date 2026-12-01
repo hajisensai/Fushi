@@ -240,7 +240,7 @@ class WidgetSnapshotSource {
     final String signature = <Object?>[
       LocaleSettings.currentLocale.languageTag,
       for (final ModuleId id in ModuleId.values) modules.isEnabled(id) ? 1 : 0,
-      appModel.srsMiningTarget.wire,
+      '${appModel.miningDestination}',
       // 目标记录（含迁移态）+ 全局文字单位 + 默认内容语言（语言目标的兜底）。
       encodeStudyGoals(appModel.studyGoals),
       // 一周从星期几开始：每周目标的窗口与热力图的星期对齐都跟着它。
@@ -619,17 +619,15 @@ class WidgetSnapshotSource {
     }
   }
 
-  /// provider 规则（不另设开关，见 docs/agent/android-widgets.md）：制卡去向是 Anki
-  /// → `anki`；去向是 Fushi 复习且复习模块开着 → `fushi`；其余 → `none`。
+  /// provider 规则（不另设开关，见 docs/agent/android-widgets.md）：只读制卡目标
+  /// （[miningDestinationProvider]）的 [MiningDestination.reviewsInFushi]——复习在 Fushi
+  /// 复习里 → `fushi`，否则 → `anki`（复习模块关着时制卡恒发 Anki）。
   Future<WidgetSrsInput> _collectSrs(AppModel appModel, DateTime now) async {
-    if (appModel.srsMiningTarget == SrsMiningTarget.anki) {
+    if (!_ref.read(miningDestinationProvider).reviewsInFushi) {
       return WidgetSrsInput(
         provider: WidgetSrsProvider.anki,
         label: t.widget_label_provider_anki,
       );
-    }
-    if (!_ref.read(srsMiningToReviewProvider)) {
-      return const WidgetSrsInput();
     }
     final SrsDeckListData? decks = await _ref.read(srsDeckListProvider.future);
     final _SrsStatsDigest? digest = await _srsStatsDigest();

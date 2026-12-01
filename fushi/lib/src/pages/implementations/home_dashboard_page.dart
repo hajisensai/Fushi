@@ -4786,10 +4786,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final AppModel appModel = ref.read(appProvider);
     final bool wantsReviews =
         input.goals.any((StudyGoal g) => g.metric == StudyGoalId.reviews) &&
-        studyGoalsUseBuiltInSrs(
-          appModel.prefsRepo,
-          miningToReview: ref.watch(srsMiningToReviewProvider),
-        );
+        ref.watch(miningDestinationProvider).reviewsInFushi;
     if (!wantsReviews) return null;
     final SrsHomeStats? stats = ref.watch(srsHomeStatsProvider).value;
     return stats == null

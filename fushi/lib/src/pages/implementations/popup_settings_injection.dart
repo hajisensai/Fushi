@@ -1217,12 +1217,11 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   // 「复习」功能模块（[ModuleId.srs]，默认关）。关着时 popup.js 不渲染复习词状态标记、
   // 也不发 srsTermStatus 桥（零开销）；与制卡模块互不牵连（只想看复习状态也行）。
   final bool srsEnabled = appModel.moduleVisibility.isEnabled(ModuleId.srs);
-  // 制卡此刻发往 Fushi 复习（与 `srsMiningToReviewProvider` 同一判据）：这时词条头上
+  // 制卡此刻落进本机 Fushi 复习（[AppModel.miningDestination]，与装饰链同一来源）：这时词条头上
   // 「在 Anki 中打开」↗ 经 SrsMiningAnkiRepository.openWordInAnki 打开的正是复习状态
   // 标记（「新卡」/「复习中」）打开的同一张笔记编辑页——两颗按钮去同一个地方，popup.js
   // 据此只留状态标记一颗。
-  final bool srsMiningToReview =
-      srsEnabled && appModel.srsMiningTarget == SrsMiningTarget.srs;
+  final bool srsMiningToReview = appModel.miningDestination.landsInLocalReview;
 
   final String slotKey =
       '${options.globalLookup}|${options.mobileExternal}'

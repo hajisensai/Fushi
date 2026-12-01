@@ -193,6 +193,8 @@ import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:fushi/src/anki/mining_chain.dart';
 import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/srs/srs_storage_host.dart';
 import 'package:fushi/src/srs/srs_write_relay.dart';
@@ -14175,6 +14177,37 @@ class AppModel
     );
   }
 
+  /// 本机制卡此刻落到哪里（[resolveMiningDestination] 的唯一 app 侧装配：模块开关 + 叠作品
+  /// 会话的挖词目标 + 「制卡到已配对设备」）。装饰链、设置显隐、小组件、首页目标、弹窗标记
+  /// 都只读它（经 `miningDestinationProvider`），不再各自拼 `srsMiningTarget == srs`。
+  MiningDestination get miningDestination => resolveMiningDestination(
+    MiningInputs(
+      srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
+      target: srsMiningTarget,
+      forwardToPairedHost: mineToServerEnabled,
+    ),
+  );
+
+  /// 替别的设备 / 浏览器扩展 / 游戏串流接收端制卡时的落点：挖词目标读激活配置的值（不叠本机
+  /// 作品会话），主机自己就是落卡端、不再转发。
+  MiningDestination get hostMiningDestination => resolveMiningDestination(
+    MiningInputs(
+      srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
+      target: hostSrsMiningTarget,
+      forwardToPairedHost: false,
+    ),
+  );
+
+  /// 按 [view] 那份配置替浏览器扩展制卡时的落点（挖词目标读 [view]，模块开关是整台设备的）。
+  MiningDestination hostMiningDestinationForView(ProfileSettingsView view) =>
+      resolveMiningDestination(
+        MiningInputs(
+          srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
+          target: SrsMiningTarget.fromWire(view.prefs.srsMiningTarget),
+          forwardToPairedHost: false,
+        ),
+      );
+
   // 挖词目标 = Fushi 复习时的「后台制卡」（透传 prefsRepo）。可空读同上：装饰链每次制卡
   // 现读它，prefs 未装配时按关（同步写入，现状）。
   bool get srsMiningBackground => _prefsRepo?.srsMiningBackground ?? false;
@@ -14631,13 +14664,13 @@ class AppModel
     await setStudyGoals(next);
   }
 
-  /// 复习目标为什么在首页上不出现（与 `srsMiningToReviewProvider` 同一判据：复习模块
-  /// 开着、挖词目标是 Fushi 复习时才有复习数）。
+  /// 复习目标为什么在首页上不出现（判据是 [miningDestination] 的
+  /// [MiningDestination.reviewsInFushi]：复习模块开着、复习在 Fushi 复习里时才有复习数）。
   @override
   StudyGoalReviewsHidden? get studyGoalReviewsHidden =>
       studyGoalReviewsHiddenFor(
         srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
-        miningToAnki: srsMiningTarget != SrsMiningTarget.srs,
+        destination: miningDestination,
       );
 
   /// 首页「今日」格主目标（记录 id）与左右滑范围。
@@ -15774,34 +15807,53 @@ class AppModel
   /// Fushi 复习（且复习模块开着，模块开关是整台设备的）时，与 `hostMiningAnkiRepositoryProvider`
   /// 同形地包一层 [SrsMiningAnkiRepository]：制卡 / 查重 / 同词反查 / 在复习里打开都走**那份
   /// 配置**的复习副本（[extensionSrsMinerForView]），不碰 App 激活配置的复习、也不改发 Anki。
-  BaseAnkiRepository hostMiningRepositoryForView(ProfileSettingsView view) {
-    if (!moduleVisibility.isEnabled(ModuleId.srs) ||
-        SrsMiningTarget.fromWire(view.prefs.srsMiningTarget) !=
-            SrsMiningTarget.srs) {
-      return platformServices.createAnkiRepository(
-        settingsStore: view.ankiSettingsStore,
-      );
-    }
-    return _reviewMiningRepositoryForView(view);
-  }
+  BaseAnkiRepository hostMiningRepositoryForView(ProfileSettingsView view) =>
+      switch (hostMiningDestinationForView(view)) {
+        ReviewDestination() => _reviewMiningRepositoryForView(view),
+        AnkiDestination() ||
+        PairedHostDestination() => platformServices.createAnkiRepository(
+          settingsStore: view.ankiSettingsStore,
+        ),
+      };
 
   /// 不论 [view] 自己的挖词目标，落进它那份配置复习副本的仓库（Anki 设置同样读 [view]）。
   BaseAnkiRepository _reviewMiningRepositoryForView(ProfileSettingsView view) =>
-      SrsMiningAnkiRepository(
-        inner: platformServices.createAnkiRepository(
+      _hostReviewMiningChain(
+        platformServices.createAnkiRepository(
           settingsStore: view.ankiSettingsStore,
         ),
         miner: () => extensionSrsMinerForView(view),
         openNote: (String noteId) => extensionSrsOpenNote(view, noteId),
       );
 
+  /// 主机侧落进复习的链（[MiningChainRole.host] × [ReviewDestination]，形状与
+  /// `hostMiningAnkiRepositoryProvider` 落复习时同一份声明 [miningChainLayers]）。
+  BaseAnkiRepository _hostReviewMiningChain(
+    BaseAnkiRepository base, {
+    required SrsMinerResolver miner,
+    required Future<bool> Function(String noteId) openNote,
+  }) => assembleMiningChain(
+    base,
+    miningChainLayers(const ReviewDestination(), MiningChainRole.host),
+    (MiningChainLayer layer, BaseAnkiRepository inner) => switch (layer) {
+      MiningChainLayer.review => SrsMiningAnkiRepository(
+        inner: inner,
+        miner: miner,
+        openNote: openNote,
+      ),
+      MiningChainLayer.minedCache ||
+      MiningChainLayer.autoReposition ||
+      MiningChainLayer.pendingQueue => throw StateError(
+        'host review chain has no $layer layer',
+      ),
+    },
+  );
+
   /// 互联主机的「保存到」（§4.8）：手机挑本机的 Anki 牌组 / 各配置的复习与牌组。见
   /// [HostRemoteMiningTargets]。
   late final HostRemoteMiningTargets hostRemoteMiningTargets =
       HostRemoteMiningTargets(
-        defaultKind: () =>
-            moduleVisibility.isEnabled(ModuleId.srs) &&
-                hostSrsMiningTarget == SrsMiningTarget.srs
+        defaultKind: () => hostMiningDestination.landsInLocalReview
             ? kRemoteMiningKindReview
             : kRemoteMiningKindAnki,
         defaultRepository: () => hostMiningAnkiRepository,
@@ -15849,8 +15901,8 @@ class AppModel
   ) async {
     if (srsProfileStoresReader == null) return null;
     if (profileUid == await database.resolveActiveProfileUid()) {
-      return SrsMiningAnkiRepository(
-        inner: platformServices.createAnkiRepository(),
+      return _hostReviewMiningChain(
+        platformServices.createAnkiRepository(),
         miner: () => _hostReviewMiningMiner(profileUid),
         openNote: (String noteId) async =>
             await SrsAppHost.current?.openNote(noteId) ?? false,
