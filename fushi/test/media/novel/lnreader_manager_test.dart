@@ -628,6 +628,10 @@ final class _UnreadableUntilFixed extends FileHostStep {
   final LnReaderLegacyImportStep _inner;
   bool unreadable = true;
 
+  /// 策略跟随被包装的真实步骤：这条用例要证明的正是真实步骤声明的隔离策略。
+  @override
+  HostStepFailurePolicy get failurePolicy => _inner.failurePolicy;
+
   @override
   Future<void> prepare() async {
     if (unreadable) {
