@@ -423,7 +423,7 @@ bool videoImportCanImport({
 class VideoImportDialog extends StatefulWidget {
   const VideoImportDialog({
     required this.repo,
-    this.initialVideoPath,
+    this.initialVideo,
     this.initialSubtitlePath,
     this.initialPlaylistPath,
     this.initialStreamUrl,
@@ -431,7 +431,10 @@ class VideoImportDialog extends StatefulWidget {
   });
 
   final VideoBookRepository repo;
-  final String? initialVideoPath;
+
+  /// 预填的视频（拖入 / 别的入口交来的文件），连同它的出处：选择器临时副本
+  /// （[PickedFilePath.isRealPath] 为 false）落库前要收进持久目录，不能原样落库。
+  final PickedFilePath? initialVideo;
   final String? initialSubtitlePath;
 
   /// 拖入 m3u8/m3u 播放列表时预填的路径。非空时对话框打开后自动走
@@ -452,8 +455,9 @@ class _VideoImportDialogState extends State<VideoImportDialog>
     with ImportFlowMixin<VideoImportDialog> {
   String? _videoPath;
 
-  /// [_videoPath] 是不是用户原始位置的真实路径（拖入 / 初始路径恒为 true）。
-  /// false = 选择器临时副本，落库前必须经 [adoptPickedVideoCopy] 挪进持久目录。
+  /// [_videoPath] 是不是用户原始位置的真实路径（出处跟着路径走：选择器 / 预填的
+  /// [VideoImportDialog.initialVideo] 交来什么就是什么）。false = 选择器临时副本，落库前
+  /// 必须经 [adoptPickedVideoCopy] 挪进持久目录。
   bool _videoPathIsRealPath = true;
   String? _subtitlePath;
   final TextEditingController _streamUrlController = TextEditingController();
@@ -468,7 +472,8 @@ class _VideoImportDialogState extends State<VideoImportDialog>
   @override
   void initState() {
     super.initState();
-    _videoPath = widget.initialVideoPath;
+    _videoPath = widget.initialVideo?.path;
+    _videoPathIsRealPath = widget.initialVideo?.isRealPath ?? true;
     _subtitlePath = widget.initialSubtitlePath;
     // 拖入 m3u8：路径已知，跳过 FilePicker，开窗后直接解析导入（首帧后执行，
     // 避免在 initState 内同步 setState）。
@@ -767,6 +772,14 @@ class _VideoImportDialogState extends State<VideoImportDialog>
           );
         });
         final String bookUid = admitted.bookUid;
+        if (mounted) {
+          // 落成的行上存的才是之后能碰的文件：按内容认回别处的行时这次交来的临时副本
+          // 已被入库删掉，后续（挂字幕失败后的重试）一律指向行上的路径。
+          setState(() {
+            _videoPath = admitted.videoPath;
+            _videoPathIsRealPath = true;
+          });
+        }
 
         if (admitted.isNew) {
           // v49：用户明示导入单个视频成功 → 记一条 added 活动事件（喂首页 Activity

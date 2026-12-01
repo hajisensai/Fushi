@@ -39,6 +39,7 @@ import 'package:fushi_engine/media/video/disc/disc_format.dart'
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/intake/video_move_identity.dart';
+import 'package:fushi_engine/media/video/intake/video_storage_presence.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath;
@@ -179,8 +180,13 @@ final class LocalVideoFileAdmission extends VideoAdmission {
 /// 反馈 HfXM-ECaE8）：不能原样落库（过一阵会被系统清掉）。
 ///
 /// 行要指向这个文件时（新建、外部身份落点覆盖、认出搬家 / 同一份内容的旧行改指），入库
-/// 先经 [adopt] 按最终 uid 把它挪进持久目录，行上存的是 [adopt] 返回的路径；认回已在库、
-/// 文件还在的行时这份副本多余，落库成功后删掉。
+/// 先经 [adopt] 按最终 uid 把它挪进持久目录，行上存的是 [adopt] 返回的路径；按内容认回
+/// 已在库、文件还在别处的行时这份副本多余，落库成功后删掉（[VideoAdmitted.videoPath]
+/// 给出行上的路径）。
+///
+/// 临时副本的路径不是身份：iOS 导入模式把副本固定放在 `tmp/<文件名>`，同名文件每次都落到
+/// 同一个路径（先删旧的再挪新的）。按路径对上的旧行（2026-11-09 前从 iOS 导入、存的就是
+/// 这个易失路径）借这次重选改指到持久副本；内容与旧行记的指纹对不上时不认。
 final class TransientVideoCopy {
   const TransientVideoCopy({required this.adopt});
 
@@ -264,10 +270,16 @@ final class VideoAdmitted extends VideoAdmissionOutcome {
     required String requestedPath,
     required this.bookUid,
     required this.kind,
+    required this.videoPath,
   }) : super(requestedPath);
 
   final String bookUid;
   final VideoAdmissionKind kind;
+
+  /// 落成的行上存的路径。一般等于 [requestedPath]；临时副本（[TransientVideoCopy]）是
+  /// 收进持久目录后的路径，按内容认回别处的行时是那一行的路径（这次交来的副本已被删掉）。
+  /// 调用方之后要再碰这份文件（失败重试、挂字幕）一律用它，不要再用请求路径。
+  final String videoPath;
 
   bool get isNew => kind == VideoAdmissionKind.created;
 }
@@ -619,7 +631,7 @@ class VideoLibraryIntake {
       case VideoUidIdentity(:final String uid):
         final VideoBookRow? existing = s.byUid[uid];
         if (existing != null && !physical) {
-          return _Plan.reuse(item, uid);
+          return _Plan.reuse(item, uid, existing.videoPath);
         }
         final String stored = await _settledPath(item, uid);
         final VideoRowDraft draft = await item.prepare(uid, existing);
@@ -674,17 +686,50 @@ class VideoLibraryIntake {
       if (moved != null) return moved;
     }
     if (liveUid == null) return null;
+    final VideoBookRow? row = s.byUid[liveUid];
+    if (item is LocalVideoFileAdmission &&
+        item.transientCopy != null &&
+        row != null) {
+      return _resolveVolatileRow(item, s, row);
+    }
     if (physical) s.considerReown(liveUid, item.path, sourceId);
     if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
       s.claimIfUnowned(liveUid);
     }
-    return _Plan.reuse(item, liveUid);
+    return _Plan.reuse(item, liveUid, row?.videoPath ?? item.path);
+  }
+
+  /// 临时副本（[TransientVideoCopy]）的路径对上了已在库的行 [row]：这一行存的就是易失的
+  /// 选择器路径（iOS 导入模式的 `tmp/<文件名>`，同名文件每次落到同一个路径），这份文件
+  /// 就是行上那份。原样复用会让行继续指着会被系统清掉的副本，所以借这次重选改指到收进
+  /// 持久目录的副本（进度 / cue / 标签 / 合集都在原 uid 上）。旧行记过指纹而内容对不上
+  /// （同名的另一个文件覆盖了这个路径）时不认，交给按内容认身份 / 新建，为 null。
+  Future<_Plan?> _resolveVolatileRow(
+    LocalVideoFileAdmission item,
+    _Snapshot s,
+    VideoBookRow row,
+  ) async {
+    final VideoContentFingerprintRow? known = (await s.fingerprints(
+      _db,
+    ))[row.bookUid];
+    if (known != null &&
+        await matchVideoContent(
+              known,
+              item.path,
+              sampledOf: contentProbe.sampled,
+              fullHashOf: contentProbe.full,
+            ) ==
+            VideoContentMatch.different) {
+      return null;
+    }
+    return _planMove(item, s, row);
   }
 
   /// [VideoContentIdentity] 的第二步：已记内容指纹的行里有没有与 [item] 同一份内容的
-  /// （[_sameContent]）。有且文件还在 → 复用；文件已不在、盘在线 → 改指到这次的文件
-  /// （进度 / cue / 标签 / 合集全在原 uid 上）；文件所在的盘不在线 → 不认（盘回来时旧行
-  /// 仍指着它，与搬家判据同一条「盘不在线不是搬家」）。都没有为 null。
+  /// （[_sameContent]）。有且文件还在 → 复用（这次交来的临时副本多余，落库后删掉）；
+  /// 文件已不在、存储在线 → 改指到这次的文件（进度 / cue / 标签 / 合集全在原 uid 上）；
+  /// 文件所在的存储不在线 → 不认（盘回来时旧行仍指着它，与搬家判据共用
+  /// [videoRowFilePresence]）。都没有为 null。
   Future<_Plan?> _resolveByContent(
     LocalVideoFileAdmission item,
     _Snapshot s,
@@ -700,14 +745,27 @@ class VideoLibraryIntake {
       final VideoBookRow? row = s.byUid[known.bookUid];
       if (row == null || !isVideoContentFingerprintCandidate(row)) continue;
       if (!await _sameContent(known, row, item.path)) continue;
-      if (await File(row.videoPath).exists()) {
-        if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
-          s.claimIfUnowned(row.bookUid);
-        }
-        return _Plan.reuse(item, row.bookUid);
+      switch (await videoRowFilePresence(row.videoPath)) {
+        case VideoRowFilePresence.present:
+          if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
+            s.claimIfUnowned(row.bookUid);
+          }
+          return _Plan.reuse(
+            item,
+            row.bookUid,
+            row.videoPath,
+            // 行上那份文件在别处还在：这次交来的临时副本多余。路径对得上（行存的就是
+            // 这个副本）时副本就是行的文件，不能删——那种行在 [_resolveByPath] 已改指。
+            discardsTransientCopy:
+                item.transientCopy != null &&
+                normalizeVideoPath(row.videoPath) !=
+                    normalizeVideoPath(item.path),
+          );
+        case VideoRowFilePresence.missing:
+          return _planMove(item, s, row);
+        case VideoRowFilePresence.storageOffline:
+          continue;
       }
-      if (!await _rootOnline(row.videoPath)) continue;
-      return _planMove(item, s, row);
     }
     return null;
   }
@@ -757,17 +815,14 @@ class VideoLibraryIntake {
     return stored;
   }
 
-  /// 认回已在库、文件还在的行后，这次交来的临时副本（[TransientVideoCopy]）多余：删掉，
-  /// 不在选择器缓存里留一份整片视频。删不掉只记日志——行已落成，副本由系统清缓存时带走。
+  /// 按内容认回别处已在库、文件还在的行后，这次交来的临时副本（[TransientVideoCopy]）
+  /// 多余：删掉，不在选择器缓存里留一份整片视频。只认解析时定下的
+  /// [_Plan.discardsTransientCopy]，不凭「复用」二字删——按路径认回的行存的可能就是这个
+  /// 副本。删不掉只记日志：行已落成，副本由系统清缓存时带走。
   Future<void> _discardRedundantCopy(_Plan plan) async {
-    final VideoAdmission item = plan.item;
-    if (plan.kind != VideoAdmissionKind.reused ||
-        item is! LocalVideoFileAdmission ||
-        item.transientCopy == null) {
-      return;
-    }
+    if (!plan.discardsTransientCopy) return;
     try {
-      final File copy = File(item.path);
+      final File copy = File(plan.item.path);
       if (await copy.exists()) await copy.delete();
     } on FileSystemException catch (error, stack) {
       engineLog.log('VideoLibraryIntake.discardRedundantCopy', error, stack);
@@ -864,6 +919,7 @@ class VideoLibraryIntake {
           requestedPath: item.path,
           bookUid: uid,
           kind: VideoAdmissionKind.reused,
+          videoPath: plan.storedPath,
         );
       case VideoAdmissionKind.moved:
         await _recordFingerprint(uid, plan.fingerprint);
@@ -871,9 +927,11 @@ class VideoLibraryIntake {
           requestedPath: item.path,
           bookUid: uid,
           kind: VideoAdmissionKind.moved,
+          videoPath: plan.storedPath,
         );
       case VideoAdmissionKind.created:
-        if (await _db.getVideoBookByBookUid(uid) != null) {
+        final VideoBookRow? raced = await _db.getVideoBookByBookUid(uid);
+        if (raced != null) {
           switch (item) {
             // 外部身份的引用：快照之后别的写手先建了同一个身份，就是它。
             case RemoteVideoReferenceAdmission()
@@ -882,6 +940,7 @@ class VideoLibraryIntake {
                 requestedPath: item.path,
                 bookUid: uid,
                 kind: VideoAdmissionKind.reused,
+                videoPath: raced.videoPath,
               );
             // 本机落点：外部身份的内容以本次为准（与 [VideoAdmissionKind.replaced] 同）。
             case LocalVideoFileAdmission() || DiscTitleAdmission()
@@ -926,6 +985,7 @@ class VideoLibraryIntake {
       requestedPath: item.path,
       bookUid: uid,
       kind: plan.kind,
+      videoPath: storedPath,
     );
   }
 
@@ -1019,17 +1079,6 @@ Future<int?> _localFileSize(String path) async {
   }
 }
 
-/// [path] 所在的盘根在线（移动硬盘没插、网络盘没挂时文件「不在」不说明什么）。
-Future<bool> _rootOnline(String path) async {
-  final String root = p.rootPrefix(path);
-  if (root.isEmpty) return false;
-  try {
-    return await Directory(root).exists();
-  } on FileSystemException {
-    return false;
-  }
-}
-
 /// 本机文件内容指纹的一次性计算缓存：搬家判据、入库记账、扫描后的补算共用。
 class VideoContentProbe {
   VideoContentProbe({
@@ -1088,36 +1137,48 @@ class VideoContentProbe {
 
 /// 一条请求的解析结果。
 final class _Plan {
-  _Plan.reuse(this.item, this.bookUid)
-    : kind = VideoAdmissionKind.reused,
-      storedPath = item.path,
-      draft = null,
-      fingerprint = null;
+  /// 认回已在库的行 [bookUid]，行上存的路径是 [rowPath]（复用不改路径）。
+  _Plan.reuse(
+    this.item,
+    this.bookUid,
+    String rowPath, {
+    this.discardsTransientCopy = false,
+  }) : kind = VideoAdmissionKind.reused,
+       storedPath = rowPath,
+       draft = null,
+       fingerprint = null;
   _Plan.moved(this.item, this.bookUid, this.storedPath)
     : kind = VideoAdmissionKind.moved,
       draft = null,
-      fingerprint = null;
+      fingerprint = null,
+      discardsTransientCopy = false;
   _Plan.write(
     this.item,
     this.bookUid,
     this.storedPath,
     VideoRowDraft this.draft,
     this.kind,
-  ) : fingerprint = null;
+  ) : fingerprint = null,
+      discardsTransientCopy = false;
   _Plan._withFingerprint(_Plan plan, this.fingerprint)
     : item = plan.item,
       bookUid = plan.bookUid,
       kind = plan.kind,
       storedPath = plan.storedPath,
-      draft = plan.draft;
+      draft = plan.draft,
+      discardsTransientCopy = plan.discardsTransientCopy;
 
   final VideoAdmission item;
   final String bookUid;
   final VideoAdmissionKind kind;
 
-  /// 行上存的路径：一般就是请求路径，临时副本（[TransientVideoCopy]）是收进持久目录后的
-  /// 路径。复用的行不改路径，这里只是请求路径。
+  /// 行上存的路径：新建 / 改指时一般就是请求路径，临时副本（[TransientVideoCopy]）是收进
+  /// 持久目录后的路径；复用时是被复用那一行原有的路径。
   final String storedPath;
+
+  /// 落库后要删掉这次交来的临时副本：只在按内容认回**别处**还在的行时为 true（副本不是
+  /// 行的文件）。按路径认回的行存的可能就是这个副本，删了行就打不开。
+  final bool discardsTransientCopy;
   final VideoRowDraft? draft;
 
   /// 本机文件落库时要记的内容指纹（事务外算好，见 [VideoLibraryIntake._resolve]）。

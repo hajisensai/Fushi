@@ -10,6 +10,8 @@
 // - 同大小不同内容 → 新建，行上存的是收进持久目录后的路径，指纹记在新路径上；
 // - 同一份内容的旧行文件已不在 → 改指到收进持久目录后的副本，进度留在原 uid；
 // - 旧行只记了采样指纹（后台还没升级到整文件哈希）→ 两边各整份算一次再认；
+// - 旧行存的就是易失的选择器路径（iOS 导入模式 `tmp/<文件名>`，同名每次同一路径）时
+//   重选同一份内容：改指到持久副本，不当「多余副本」删掉；内容对不上时不认那一行；
 // - 来源扫描的路径身份不按内容合并：同一份内容放两处是两行；
 // - 内容身份只给本机文件，远端引用拿它直接报错。
 import 'dart:io';
@@ -121,6 +123,7 @@ void main() {
 
     expect(again.kind, VideoAdmissionKind.reused);
     expect(again.bookUid, created.bookUid);
+    expect(again.videoPath, stored, reason: '调用方之后要碰的是行上那份文件');
     expect(await db.allVideoBooks(), hasLength(1));
     expect(adoptedUids, <String>[created.bookUid]);
     expect(File(second).existsSync(), isFalse, reason: '多余的临时副本要删掉');
@@ -216,6 +219,61 @@ void main() {
     );
     expect(other.kind, VideoAdmissionKind.created);
     expect(other.bookUid, isNot(created.bookUid));
+  });
+
+  test('旧行存的就是易失的选择器路径，重选同一文件（副本落回同一路径）：改指到持久副本，文件不删', () async {
+    final List<int> bytes = List<int>.generate(4096, (int i) => i % 241);
+    // iOS 导入模式：副本固定在 tmp/<文件名>；2026-11-09 前的导入把这个路径原样落了库。
+    final String tmpPath = p.join(temp.path, 'tmp', 'foo.mkv');
+    _write(tmpPath, bytes);
+    final VideoAdmitted legacy = await admitOne(
+      admission(tmpPath, identity: const VideoPathIdentity()),
+    );
+    await db.updateVideoBookPosition(legacy.bookUid, 4200, playedAt: 1);
+
+    // 再选同一个文件：选择器先删旧副本再把新副本挪到同一路径。
+    File(tmpPath).deleteSync();
+    _write(tmpPath, bytes);
+    final VideoAdmitted again = await admitOne(
+      admission(tmpPath, transientCopy: pickedCopy(tmpPath)),
+    );
+
+    expect(again.kind, VideoAdmissionKind.moved);
+    expect(again.bookUid, legacy.bookUid);
+    final VideoBookRow row = (await db.getVideoBookByBookUid(legacy.bookUid))!;
+    expect(row.videoPath, again.videoPath);
+    expect(p.isWithin(copies.path, row.videoPath), isTrue);
+    expect(
+      File(row.videoPath).existsSync(),
+      isTrue,
+      reason: '行上的文件不能被当成多余副本删掉',
+    );
+    expect(row.lastPositionMs, 4200);
+    expect(await db.allVideoBooks(), hasLength(1));
+  });
+
+  test('易失路径上换成了同名的另一个文件：不认那一行，另建', () async {
+    final String tmpPath = p.join(temp.path, 'tmp', 'foo.mkv');
+    _write(tmpPath, List<int>.filled(4096, 7));
+    final VideoAdmitted legacy = await admitOne(
+      admission(tmpPath, identity: const VideoPathIdentity()),
+    );
+
+    File(tmpPath).deleteSync();
+    _write(tmpPath, List<int>.filled(8192, 9));
+    final VideoAdmitted picked = await admitOne(
+      admission(tmpPath, transientCopy: pickedCopy(tmpPath)),
+    );
+
+    expect(picked.kind, VideoAdmissionKind.created);
+    expect(picked.bookUid, isNot(legacy.bookUid));
+    expect(p.isWithin(copies.path, picked.videoPath), isTrue);
+    expect(File(picked.videoPath).existsSync(), isTrue);
+    expect(
+      (await db.getVideoBookByBookUid(legacy.bookUid))!.videoPath,
+      tmpPath,
+      reason: '别的内容不改指旧行',
+    );
   });
 
   test('来源扫描的路径身份不按内容合并：同一份内容放两处是两行', () async {
