@@ -15,6 +15,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _AppModel extends AppModel {
   _AppModel(this.store) : super(testPlatformServices());
@@ -55,9 +56,11 @@ void main() {
     AnimeDownloadPlanStore store,
     ValueChanged<List<DownloadTaskEntry>> onTasks,
   ) async {
+    final _AppModel app = _AppModel(store);
+    await ensureMemoryPrefs(app, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [appProvider.overrideWith((ref) => _AppModel(store))],
+        overrides: [appProvider.overrideWith((ref) => app)],
         child: TranslationProvider(
           child: MaterialApp(
             home: Scaffold(

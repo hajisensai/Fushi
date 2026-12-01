@@ -83,9 +83,7 @@ Future<List<MusicOrderedSource>> loadOrderedMusicOnlineSources(
   final List<MusicOnlineSource> sources = await loadMusicOnlineSources(app);
   return orderMusicOnlineSources(
     sources,
-    app.isPreferencesReady
-        ? parseLyricsProviders(app.prefsRepo.musicOnlineSourcesRaw)
-        : const <LyricsProviderEntry>[],
+    parseLyricsProviders(app.prefsRepo.musicOnlineSourcesRaw),
   );
 }
 

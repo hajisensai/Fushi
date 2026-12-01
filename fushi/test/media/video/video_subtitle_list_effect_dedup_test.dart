@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// BUG-841 守卫：特效叠加 / 多层 ASS 用多条 Dialogue 事件渲染**同一句可见文本**（不同
 /// layer / style / 位置做描边、辉光、逐字变色特效），字幕列表必须按 `(startMs, 文本)` 折叠
@@ -19,8 +20,10 @@ AudioCue _cue(int sentence, int startMs, String text) => AudioCue()
   ..endMs = startMs + 2000
   ..audioFileIndex = 0;
 
-Widget _wrap(Widget child) => MaterialApp(
-  home: Scaffold(body: Stack(children: <Widget>[child])),
+Widget _wrap(Widget child) => withShortcutScope(
+  MaterialApp(
+    home: Scaffold(body: Stack(children: <Widget>[child])),
+  ),
 );
 
 int _rowCount(WidgetTester tester) =>

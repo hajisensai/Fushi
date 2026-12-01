@@ -174,23 +174,18 @@ Future<void> _dismiss(AppModel appModel, DownloadNoticeKind kind) =>
 
 /// 发起下载前调用：需要说明就弹框，返回这次是否继续。
 ///
-/// 已勾过「不再提示」直接返回 true。拿不到 AppModel（没有 `ProviderScope` 的
-/// widget 测试树）时同样放行——说明是给用户看的，不是下载的前置条件。
+/// 已勾过「不再提示」直接返回 true。下载入口都在初始化完成后的界面里，宿主必有
+/// `ProviderScope`（测试同样挂上并注入偏好），取不到就抛，不当成「已勾过」放行。
 Future<bool> confirmDownloadNotice(
   BuildContext context,
   DownloadNoticeKind kind, {
   DownloadTransferMethod? method,
 }) async {
-  AppModel? appModel;
-  try {
-    appModel = ProviderScope.containerOf(
-      context,
-      listen: false,
-    ).read(appProvider);
-  } on StateError {
-    appModel = null;
-  }
-  if (appModel == null || _dismissed(appModel, kind)) return true;
+  final AppModel appModel = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(appProvider);
+  if (_dismissed(appModel, kind)) return true;
   if (!context.mounted) return false;
   final DownloadNoticeResult? result =
       await showAppDialog<DownloadNoticeResult>(

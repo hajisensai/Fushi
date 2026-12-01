@@ -24,7 +24,7 @@ abstract interface class SyncConflictDecider {
   /// [SyncCompareDialog.decisions]）。
   Future<void> decide({
     required FushiDatabase db,
-    required SyncBackend backend,
+    required SyncRemote backend,
     required List<SyncConflict> conflicts,
     Map<String, SyncChoice>? decisions,
   });
@@ -88,7 +88,7 @@ class SyncConflictPolicyDecider implements SyncConflictDecider {
   @override
   Future<void> decide({
     required FushiDatabase db,
-    required SyncBackend backend,
+    required SyncRemote backend,
     required List<SyncConflict> conflicts,
     Map<String, SyncChoice>? decisions,
   }) async {
@@ -105,7 +105,7 @@ class SyncConflictPolicyDecider implements SyncConflictDecider {
 
   Future<void> _decideBooks(
     FushiDatabase db,
-    SyncBackend backend,
+    SyncRemote backend,
     Map<String, SyncChoice>? decisions,
   ) async {
     // 与冲突弹窗同一条链路：重新拉差异（不拿报告里的旧快照替用户做决定），只看真分叉。
@@ -167,7 +167,7 @@ class SyncConflictPolicyDecider implements SyncConflictDecider {
 
   Future<void> _decidePositions(
     FushiDatabase db,
-    SyncBackend backend,
+    SyncRemote backend,
     List<SyncConflict> conflicts,
   ) async {
     final List<PlaybackPositionConflictView> views =

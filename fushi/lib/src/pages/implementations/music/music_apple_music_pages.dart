@@ -109,7 +109,7 @@ void playMusicServerTracks(
   if (tracks.isEmpty) return;
   final AppModel app = _app(context);
   final int? limit = musicServerBitrateLimit(
-    app.isPreferencesReady ? app.prefsRepo.musicServerMaxBitrate : 0,
+    app.prefsRepo.musicServerMaxBitrate,
   );
   unawaited(
     app.musicSession.engine.playQueue(
@@ -167,7 +167,7 @@ Future<void> _startStationFor(
       return;
     }
     playAppleMusicStation(context, catalog, st);
-  } on Object catch (e) {
+  } on Exception catch (e) {
     _toastError(e);
   }
 }
@@ -1323,7 +1323,7 @@ class _AppleMusicArtistPageState extends State<AppleMusicArtistPage> {
             try {
               final List<MusicServerTrack> top = await _top;
               if (context.mounted) playMusicServerTracks(context, catalog, top);
-            } on Object catch (e) {
+            } on Exception catch (e) {
               _toastError(e);
             }
           },
@@ -1635,7 +1635,7 @@ Future<void> _showTrackMenu(
             browser,
             track,
             maxBitrateKbps: musicServerBitrateLimit(
-              app.isPreferencesReady ? app.prefsRepo.musicServerMaxBitrate : 0,
+              app.prefsRepo.musicServerMaxBitrate,
             ),
           ),
         ),

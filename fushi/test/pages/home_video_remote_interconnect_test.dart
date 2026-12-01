@@ -22,6 +22,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -85,16 +86,18 @@ void main() {
       appProvider.overrideWith((ref) => appModel),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(
-          body: HomeVideoPage(
-            repo: VideoBookRepository(db),
-            // #792 分区化：home 分区只渲染 dashboard 概览，远端占位卡所在的
-            // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
-            section: VideoLibrarySection.allVideos,
-            remoteVideoClientLoader: () async => remoteClient,
-            remoteVideoDownloadDestination: (RemoteVideoInfo video) async =>
-                File('${pathProviderDir.path}/${video.id.hashCode}.mp4'),
+      child: withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: HomeVideoPage(
+              repo: VideoBookRepository(db),
+              // #792 分区化：home 分区只渲染 dashboard 概览，远端占位卡所在的
+              // 混排墙（_buildLocalVideoSlivers）搬进了 series 分区，钉住它。
+              section: VideoLibrarySection.allVideos,
+              remoteVideoClientLoader: () async => remoteClient,
+              remoteVideoDownloadDestination: (RemoteVideoInfo video) async =>
+                  File('${pathProviderDir.path}/${video.id.hashCode}.mp4'),
+            ),
           ),
         ),
       ),

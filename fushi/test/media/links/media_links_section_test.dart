@@ -20,6 +20,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:material_ui/material_ui.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 详情页「同一作品」区块（作品图谱 L0 + L1 建议卡）。
 ///
@@ -64,14 +65,16 @@ void main() {
     void Function(MediaLinkEntry)? onOpen,
     Future<List<RemoteVideoSource>> Function()? remoteVideoSources,
   }) => TranslationProvider(
-    child: MaterialApp(
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: MediaLinksSection(
-            database: db,
-            self: book,
-            onOpen: onOpen ?? (MediaLinkEntry _) {},
-            remoteVideoSources: remoteVideoSources,
+    child: withShortcutScope(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: MediaLinksSection(
+              database: db,
+              self: book,
+              onOpen: onOpen ?? (MediaLinkEntry _) {},
+              remoteVideoSources: remoteVideoSources,
+            ),
           ),
         ),
       ),

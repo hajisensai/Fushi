@@ -95,7 +95,7 @@ void main() {
       // 共用），守卫跟着钉在它身上，对话框只许经它解析。
       final String resolver = _functionSource(
         source,
-        'Future<SyncBackend?> resolveSyncCompareBackend(',
+        'Future<SyncRemote?> resolveSyncCompareBackend(',
         '/// 拉一次对比数据',
       );
       final String body = _functionSource(

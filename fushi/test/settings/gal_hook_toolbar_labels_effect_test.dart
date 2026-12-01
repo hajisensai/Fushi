@@ -23,6 +23,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 // The hook engine and OS channel are boundaries. Schema callbacks, AppModel,
 // persisted preferences and overlay controller are production implementations.
@@ -67,6 +68,8 @@ Future<void> _waitUntil(bool Function() done) async {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
   const MethodChannel channel = MethodChannel('app.fushi.reader/gal_hook_text');
   const MethodChannel paths = MethodChannel('plugins.flutter.io/path_provider');

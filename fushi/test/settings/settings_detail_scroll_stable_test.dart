@@ -20,6 +20,7 @@ import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 // Regression (BUG-037 — sync/backup page "jumps" while scrolling up/down on
 // touch): the own-scrolling settings detail used a LAZY `ListView.builder`.

@@ -32,7 +32,7 @@ void main() {
     );
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     host = ServerDownloadHost(
       config: config,
       paths: paths,

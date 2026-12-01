@@ -191,7 +191,7 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     final int gen = ++_loadGen;
     try {
       await _load(gen);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsConflictsPage.reload', e, stack);
       if (mounted && gen == _loadGen) {
         setState(() {
