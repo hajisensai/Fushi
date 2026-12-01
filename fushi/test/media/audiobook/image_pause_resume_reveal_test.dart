@@ -31,8 +31,16 @@ void main() {
       'void onImageDwellTimerFired(int token)',
       '\n  }\n',
     );
-    expect(fired, contains('ResumeMainPlayer()'));
-    expect(fired, contains('snapReaderToAudio()'), reason: '恢复播放后须把视口拉回当前 cue');
+    // 恢复与拉回一起交给状态机恢复主播放器的唯一出口（片段试听在播时两步一起推迟，
+    // BUG-5686）；出口里当场恢复时发 ResumeMainPlayer 并拉回当前 cue。
+    expect(fired, contains('_resumeMainPlayer(snapReader: !readerMovedAway)'));
+    final String exit = bodyOf(
+      coordinator,
+      'void _resumeMainPlayer(',
+      '\n  }\n',
+    );
+    expect(exit, contains('ResumeMainPlayer()'));
+    expect(exit, contains('snapReaderToAudio()'), reason: '恢复播放后须把视口拉回当前 cue');
   });
 
   test('停留中手动按播放：作废停留并拉回当前句', () {

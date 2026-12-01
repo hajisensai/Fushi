@@ -39,7 +39,9 @@ void main() {
     );
     expect(
       coordinatorSource,
-      contains('_releaseUserHold();\n    _forceReveal = true;'),
+      contains(
+        '_releaseUserHold();\n    _oneShotReveal = const ForceReveal();',
+      ),
       reason:
           'Explicit snap/follow actions should resume normal audio-follow behavior.',
     );
