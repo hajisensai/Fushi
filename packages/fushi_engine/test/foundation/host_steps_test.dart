@@ -5,7 +5,8 @@ import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:test/test.dart';
 
 /// v183 宿主文件步骤执行器（设计 §2.5）：账本认领与改库同一事务；已完成的步骤只重跑
-/// `finish`；提交后崩溃重开时不重复改库；步骤清单必须与 [V183HostStepId.on] 一致。
+/// 收尾（`promoteStaged` → `removeSource`）；提交后 / 删源前崩溃重开时不重复改库、收尾
+/// 补齐；步骤清单必须与 [V183HostStepId.on] 一致。
 void main() {
   late FushiDatabase db;
 
@@ -34,21 +35,26 @@ void main() {
     faults: faults,
   );
 
-  test('首次执行 prepare → apply → finish 并记 kind=host；再跑只 finish', () async {
-    final _RecordingStep step = _RecordingStep(V183HostStepId.d2LayoutServer);
-    final HostStepReport first = await serverRunner(step).run();
-    expect(first.applied, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
-    expect(step.calls, <String>['prepare', 'apply', 'finish']);
-    expect(await ledgerKind('d2/layout_server'), 'host');
+  test(
+    '首次执行 prepare → apply → promote → removeSource 并记 kind=host；再跑只补收尾',
+    () async {
+      final _RecordingStep step = _RecordingStep(V183HostStepId.d2LayoutServer);
+      final HostStepReport first = await serverRunner(step).run();
+      expect(first.applied, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+      expect(step.calls, <String>['prepare', 'apply', ..._finishCalls]);
+      expect(await ledgerKind('d2/layout_server'), 'host');
 
-    step.calls.clear();
-    final HostStepReport second = await serverRunner(step).run();
-    expect(second.alreadyDone, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
-    expect(second.applied, isEmpty);
-    expect(step.calls, <String>['finish']);
-  });
+      step.calls.clear();
+      final HostStepReport second = await serverRunner(step).run();
+      expect(second.alreadyDone, <V183HostStepId>[
+        V183HostStepId.d2LayoutServer,
+      ]);
+      expect(second.applied, isEmpty);
+      expect(step.calls, _finishCalls);
+    },
+  );
 
-  test('提交后、finish 前崩溃：重开不再 apply，只补 finish', () async {
+  test('提交后、收尾前崩溃：重开不再 apply，只补收尾', () async {
     final _RecordingStep step = _RecordingStep(V183HostStepId.d2LayoutServer);
     await expectLater(
       serverRunner(
@@ -60,7 +66,22 @@ void main() {
     expect(step.calls, <String>['prepare', 'apply']);
     step.calls.clear();
     await serverRunner(step).run();
-    expect(step.calls, <String>['finish']);
+    expect(step.calls, _finishCalls);
+  });
+
+  test('转正后、删源前崩溃：执行器拥有这个崩溃点，重开不再 apply，只补收尾', () async {
+    final _RecordingStep step = _RecordingStep(V183HostStepId.d2LayoutServer);
+    await expectLater(
+      serverRunner(
+        step,
+        faults: _CrashAt(MigrationFaultPoint.hostStepBeforeSourceDelete),
+      ).run(),
+      throwsStateError,
+    );
+    expect(step.calls, <String>['prepare', 'apply', 'promote']);
+    step.calls.clear();
+    await serverRunner(step).run();
+    expect(step.calls, _finishCalls);
   });
 
   test('apply 抛错：账本行随事务回滚，下次重跑整步', () async {
@@ -73,7 +94,7 @@ void main() {
 
     final _RecordingStep retry = _RecordingStep(V183HostStepId.d2LayoutServer);
     await serverRunner(retry).run();
-    expect(retry.calls, <String>['prepare', 'apply', 'finish']);
+    expect(retry.calls, <String>['prepare', 'apply', ..._finishCalls]);
   });
 
   test('未实现的步骤跳过、不记账', () async {
@@ -211,8 +232,14 @@ final class _RecordingStep extends FileHostStep {
   }
 
   @override
-  Future<void> finish() async => calls.add('finish');
+  Future<void> promoteStaged() async => calls.add('promote');
+
+  @override
+  Future<void> removeSource() async => calls.add('removeSource');
 }
+
+/// 收尾的两步，按执行器的调用顺序。
+const List<String> _finishCalls = <String>['promote', 'removeSource'];
 
 final class _CrashAt implements MigrationFaultInjector {
   _CrashAt(this.point);

@@ -44,8 +44,8 @@
 | [BUG-5734](bugs/BUG-5734-valid-regexps-extended-pictographic.md) | 🚧 | 🚧 | fushi_server dictionary_host.dart 的 \p{Extended_Pictographic} 被 valid_regexps 误报 |
 | [BUG-5730](bugs/BUG-5730-path-rebase-guard-unscanned-table-files.md) | 🚧 | 🚧 | 路径覆盖守卫只扫 tables.dart，另外 7 个表定义文件的路径列从未登记 |
 | [BUG-5728](bugs/BUG-5728-open-recovery-ladder-runs-on-migration-time-ioerr.md) | 🚧 | ✅ | 迁移里抛的 IOERR 被当成侧车残留：恢复阶梯在另一个进程正升级的活库上跑 checkpoint + journal_mode=DELETE（可删侧车） |
-| [BUG-5727](bugs/BUG-5727-v183-typed-open-refusals-stay-wrapped-in-drift-remote.md) | 🚧 | ✅ | v183 的类型化开库拒绝（正在升级 / 段未实现 / 快照写不下 / 校验失败）到调用方手里仍包在 DriftRemoteException 里，按类型分派接不住 |
-| [BUG-5726](bugs/BUG-5726-v183-snapshot-staging-race-between-processes.md) | 🚧 | ✅ | 两个进程同时升级到 v183 时，升级前快照的暂存件被互相删除 / 改名，出现未分类失败或残缺快照 |
+| [BUG-5727](bugs/BUG-5727-v183-typed-open-refusals-stay-wrapped-in-drift-remote.md) | ✅ | ✅ | v183 的类型化开库拒绝（正在升级 / 段未实现 / 快照写不下 / 校验失败）到调用方手里仍包在 DriftRemoteException 里，按类型分派接不住 |
+| [BUG-5726](bugs/BUG-5726-v183-snapshot-staging-race-between-processes.md) | ✅ | ✅ | 两个进程同时升级到 v183 时，升级前快照的暂存件被互相删除 / 改名，出现未分类失败或残缺快照 |
 | [BUG-5717](bugs/BUG-5717-legacy-srs-tables-created-for-pre-v117-libraries.md) | 🚧 | 🚧 | v117 之前的库升级时被凭空建出协议 1 的 SRS 表，SRS 存储随即被「先用旧版本搬迁」挡住 |
 | [BUG-5713](bugs/BUG-5713-mihon-uninstall-clear-data-host-store.md) | 🚧 | 🚧 | mihon-uninstall-clear-data-host-store |
 | [BUG-5657](bugs/BUG-5657-narrowed-boundary-runtime-errors.md) | 🚧 | 🚧 | 收窄成 on Exception 的错误边界下游仍有以 Error 抛出的运行期失败 |

@@ -105,8 +105,11 @@ enum MigrationFaultPoint {
   /// 宿主文件步骤：暂存件已就位、库事务未开始。
   hostStepAfterPrepare,
 
-  /// 宿主文件步骤：库事务（改值 + 账本）已提交、收尾（提交暂存件 / 删源）未做。
+  /// 宿主文件步骤：库事务（改值 + 账本）已提交、收尾（转正暂存件 / 删源）未做。
   hostStepAfterCommit,
+
+  /// 宿主文件步骤：暂存件已转正、删源 / 改名留档未做（首次完成与每次启动补跑收尾都经过）。
+  hostStepBeforeSourceDelete,
 }
 
 /// 测试用的故障注入：在 [point] 抛异常即模拟该处崩溃。生产上下文里恒为 null。

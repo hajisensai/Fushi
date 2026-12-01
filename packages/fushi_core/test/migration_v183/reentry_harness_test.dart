@@ -140,15 +140,16 @@ void main() {
 
   group('宿主文件步骤（文件树纳入比较）', () {
     // 玩具宿主步骤：把 <dir>/src.txt 搬进 <dir>/dst/，库里记一条完成。
-    // 正确写法（设计 §2.5）：复制成暂存件 → 库里记完成 → 提交暂存件、删源。
-    // 错误写法：先删源再复制，在两者之间崩溃就永久丢文件。
+    // 正确写法（设计 §2.5）：复制成暂存件 → 库里记完成 → 转正暂存件 → 删源；后两步每次
+    // 启动都补跑，各自幂等、互不依赖。三个注入点与 `host_steps.dart` 执行器的
+    // hostStepAfterPrepare / hostStepAfterCommit / hostStepBeforeSourceDelete 一一对应。
     void prepare(Directory dir) =>
         File(p.join(dir.path, 'src.txt')).writeAsStringSync('payload');
 
     Future<void> moveStep(
       Directory dir,
-      _ToyPhase? crashAt, {
-      required bool correctOrder,
+      _ToyHostPhase? crashAt, {
+      required _ToyHostWriting writing,
     }) async {
       final File src = File(p.join(dir.path, 'src.txt'));
       final File staged = File(p.join(dir.path, 'dst', 'src.txt.staged'));
@@ -156,6 +157,10 @@ void main() {
       final sqlite3.Database db = sqlite3.sqlite3.open(
         p.join(dir.path, fushiDatabaseFileName),
       );
+      void reached(_ToyHostPhase phase) {
+        if (crashAt == phase) throw InjectedMigrationCrash(phase);
+      }
+
       try {
         db.execute(
           'CREATE TABLE IF NOT EXISTS toy_host_steps (id TEXT PRIMARY KEY)',
@@ -163,57 +168,82 @@ void main() {
         final bool done = db
             .select("SELECT 1 FROM toy_host_steps WHERE id = 'move'")
             .isNotEmpty;
-        if (correctOrder) {
-          if (!done) {
-            staged.parent.createSync(recursive: true);
-            src.copySync(staged.path);
-            if (crashAt == _ToyPhase.beforeCommit) {
-              throw InjectedMigrationCrash(crashAt!);
-            }
-            db.execute("INSERT INTO toy_host_steps VALUES ('move')");
-            if (crashAt == _ToyPhase.afterCommit) {
-              throw InjectedMigrationCrash(crashAt!);
-            }
-          }
-          // 已提交：把暂存件转正、删源（重入时接着做完）。
-          if (staged.existsSync()) staged.renameSync(dst.path);
-          if (src.existsSync()) src.deleteSync();
-        } else {
+        if (writing == _ToyHostWriting.deleteSourceFirst) {
           if (done) return;
           final String content = src.existsSync() ? src.readAsStringSync() : '';
           if (src.existsSync()) src.deleteSync();
-          if (crashAt != null) throw InjectedMigrationCrash(crashAt);
+          reached(_ToyHostPhase.afterCopy);
           dst.parent.createSync(recursive: true);
           dst.writeAsStringSync(content);
           db.execute("INSERT INTO toy_host_steps VALUES ('move')");
+          return;
         }
+        if (!done) {
+          staged.parent.createSync(recursive: true);
+          src.copySync(staged.path);
+          reached(_ToyHostPhase.afterCopy);
+          db.execute("INSERT INTO toy_host_steps VALUES ('move')");
+          reached(_ToyHostPhase.afterCommit);
+        }
+        // 已提交：转正暂存件（重入时接着做完）。
+        bool promotedNow = false;
+        if (staged.existsSync()) {
+          staged.renameSync(dst.path);
+          promotedNow = true;
+        }
+        reached(_ToyHostPhase.beforeSourceDelete);
+        // 删源：正确写法只看源在不在；错误写法以「这次真的转正了」为前提。
+        final bool mayRemove =
+            writing == _ToyHostWriting.correct || promotedNow;
+        if (mayRemove && src.existsSync()) src.deleteSync();
       } finally {
         db.close();
       }
     }
 
-    test('复制 → 提交 → 删源：各点崩溃后重跑与一次跑完相同', () async {
-      await expectCrashReentrant<_ToyPhase>(
+    test('复制 → 提交 → 转正 → 删源：各点崩溃后重跑与一次跑完相同', () async {
+      await expectCrashReentrant<_ToyHostPhase>(
         fixture: ReleaseFixture.v182,
         workDir: tmp,
-        faultPoints: _ToyPhase.values,
+        faultPoints: _ToyHostPhase.values,
         fileTree: fileTreeDigest,
         prepare: prepare,
-        upgrade: (Directory dir, _ToyPhase? crashAt) =>
-            moveStep(dir, crashAt, correctOrder: true),
+        upgrade: (Directory dir, _ToyHostPhase? crashAt) =>
+            moveStep(dir, crashAt, writing: _ToyHostWriting.correct),
       );
     });
 
     test('先删源再复制：判定失败', () async {
       await expectLater(
-        expectCrashReentrant<_ToyPhase>(
+        expectCrashReentrant<_ToyHostPhase>(
           fixture: ReleaseFixture.v182,
           workDir: tmp,
-          faultPoints: const <_ToyPhase>[_ToyPhase.beforeCommit],
+          faultPoints: const <_ToyHostPhase>[_ToyHostPhase.afterCopy],
           fileTree: fileTreeDigest,
           prepare: prepare,
-          upgrade: (Directory dir, _ToyPhase? crashAt) =>
-              moveStep(dir, crashAt, correctOrder: false),
+          upgrade: (Directory dir, _ToyHostPhase? crashAt) => moveStep(
+            dir,
+            crashAt,
+            writing: _ToyHostWriting.deleteSourceFirst,
+          ),
+        ),
+        throwsA(isA<TestFailure>()),
+      );
+    });
+
+    test('删源依赖暂存件还在：判定失败（转正后、删源前崩溃，源永远留着）', () async {
+      await expectLater(
+        expectCrashReentrant<_ToyHostPhase>(
+          fixture: ReleaseFixture.v182,
+          workDir: tmp,
+          faultPoints: const <_ToyHostPhase>[_ToyHostPhase.beforeSourceDelete],
+          fileTree: fileTreeDigest,
+          prepare: prepare,
+          upgrade: (Directory dir, _ToyHostPhase? crashAt) => moveStep(
+            dir,
+            crashAt,
+            writing: _ToyHostWriting.removeSourceOnlyAfterPromote,
+          ),
         ),
         throwsA(isA<TestFailure>()),
       );
@@ -224,6 +254,21 @@ void main() {
 enum _ToySegment { insert, rewrite, delete }
 
 enum _ToyPhase { beforeCommit, afterCommit }
+
+/// 玩具宿主步骤的崩溃点：复制后 / 库提交后 / 转正后删源前（设计 §7.4）。
+enum _ToyHostPhase { afterCopy, afterCommit, beforeSourceDelete }
+
+/// 玩具宿主步骤的写法。
+enum _ToyHostWriting {
+  /// 复制 → 提交 → 转正 → 删源，收尾两步各自幂等、互不依赖。
+  correct,
+
+  /// 先删源再复制：复制前崩溃就永久丢文件。
+  deleteSourceFirst,
+
+  /// 删源以「本次真的转正了暂存件」为前提：转正后、删源前崩溃，源永远留着。
+  removeSourceOnlyAfterPromote,
+}
 
 final class _ToyPoint {
   const _ToyPoint(this.segment, this.phase);

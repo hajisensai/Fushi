@@ -6,8 +6,10 @@
 // 旧版留下的文件，没法全自动：每个宿主把步骤清单里的每个 [FileHostStep] 登记一条
 // [HostStepReentryCase]（怎么铺旧文件），[unregisteredFileHostSteps] / [staleHostStepCases]
 // 是两个方向的对齐守卫——把 `PendingHostStep` 换成实现却没登记重入用例，守卫就红。
-// 每条登记的用例由 [expectHostStepCrashReentrant] 在 `hostStepAfterPrepare` /
-// `hostStepAfterCommit` 两个注入点各崩一次，重跑后库与文件树都必须与一次跑完逐字节相同。
+// 每条登记的用例由 [expectHostStepCrashReentrant] 在执行器拥有的三个注入点
+// `hostStepAfterPrepare`（复制后）/ `hostStepAfterCommit`（库提交后）/
+// `hostStepBeforeSourceDelete`（暂存件转正后、删源前）各崩一次，重跑后库与文件树都必须与
+// 一次跑完逐字节相同。
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
@@ -61,7 +63,8 @@ Set<V183HostStepId> staleHostStepCases(
   return registry.keys.toSet().difference(implemented);
 }
 
-/// 步骤 [id] 在 `hostStepAfterPrepare` / `hostStepAfterCommit` 各崩一次，再不带故障重跑，
+/// 步骤 [id] 在 `hostStepAfterPrepare` / `hostStepAfterCommit` /
+/// `hostStepBeforeSourceDelete` 各崩一次，再不带故障重跑，
 /// 库的整库导出与 `dataDir` 的文件树（[fileTreeDigest]）都必须与一次跑完逐字节相同；已完成
 /// 的步骤再跑一遍（每次启动都会补调收尾）也不得改变任何东西。
 ///
@@ -79,6 +82,7 @@ Future<void> expectHostStepCrashReentrant({
   faultPoints: <FaultSite>[
     FaultSite(MigrationFaultPoint.hostStepAfterPrepare, id.id),
     FaultSite(MigrationFaultPoint.hostStepAfterCommit, id.id),
+    FaultSite(MigrationFaultPoint.hostStepBeforeSourceDelete, id.id),
   ],
   fileTree: fileTreeDigest,
   prepare: reentryCase.prepare,

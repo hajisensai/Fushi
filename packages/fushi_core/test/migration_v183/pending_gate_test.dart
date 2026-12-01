@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 import 'support/fixture_db.dart';
 
 /// 生产口径的升级门（设计 §2.2）在真实发版 fixture 上：登记表里还有 `PendingSegment`
-/// 时，按生产规则（不放行未实现段）打开 v182 / 最老的 v104 库必须抛
+/// 时，按生产规则（不放行未实现段）打开各发版 fixture（含最老的 v94）必须抛
 /// [Batch3IncompleteError]，库文件逐字节不动（182 以前的旧阶梯也一步都不跑）。全部段
 /// 实现后同一口径必须能升到底。
 void main() {

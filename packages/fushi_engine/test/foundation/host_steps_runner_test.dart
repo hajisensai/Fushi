@@ -26,7 +26,6 @@ final class _FakeStep extends FileHostStep {
   Error? bugPrepare;
   Completer<void>? holdPrepare;
   int prepares = 0;
-  int finishes = 0;
 
   @override
   Future<void> prepare() async {
@@ -47,10 +46,10 @@ final class _FakeStep extends FileHostStep {
   }
 
   @override
-  Future<void> finish() async {
-    finishes++;
-    log.add('${id.id}:finish');
-  }
+  Future<void> promoteStaged() async => log.add('${id.id}:promote');
+
+  @override
+  Future<void> removeSource() async => log.add('${id.id}:removeSource');
 }
 
 void main() {
@@ -144,7 +143,10 @@ void main() {
       await runner.runStep(V183HostStepId.m2LnreaderImport),
       HostStepOutcome.alreadyDone,
     );
-    expect(log, <String>['m2/lnreader_import:finish']);
+    expect(log, <String>[
+      'm2/lnreader_import:promote',
+      'm2/lnreader_import:removeSource',
+    ]);
   });
 
   test('同一步骤的并发调用（启动表 + 消费端重试）合并成一次', () async {

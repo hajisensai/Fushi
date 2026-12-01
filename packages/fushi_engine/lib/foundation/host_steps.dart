@@ -9,11 +9,20 @@
 ///
 /// 1. [FileHostStep.prepare]：复制成目标旁的暂存件（覆盖写，幂等，可重复跑）。
 /// 2. 一个库事务：认领账本行 + [FileHostStep.apply] 改对应的库值，一起提交。
-/// 3. [FileHostStep.finish]：提交暂存件、删源 / 改名留档。
+/// 3. [FileHostStep.promoteStaged]：把暂存件转正（只动暂存件 / 目标，不碰源）。
+/// 4. [FileHostStep.removeSource]：删源 / 改名留档。
 ///
-/// 第 1 步之后崩溃：源还在、账本没写，下次启动整步重做。第 2 步之后崩溃：账本已写但收尾
-/// 没做——执行器对**每个已完成的步骤**每次启动都再调一次 [FileHostStep.finish]（它必须
-/// 幂等：没有可提交的暂存件、源已不在就什么都不做），所以收尾不会永远停在半截。
+/// 收尾拆成 3、4 两个方法、由执行器依次调，是为了让「转正之后、删源之前」成为执行器
+/// 拥有的崩溃点（[MigrationFaultPoint.hostStepBeforeSourceDelete]，设计 §7.4「复制后 /
+/// 库提交后 / 删源前各杀一次」）：收尾若是一个方法，两步之间的崩溃谁都注入不到，「删源
+/// 依赖暂存件还在」这类写法（转正后暂存件没了，重入时就再也不删源）测不出来。
+///
+/// 第 1 步之后崩溃：源还在、账本没写，下次启动整步重做。第 2 步之后、第 3 或第 4 步之前
+/// 崩溃：账本已写但收尾没做完——执行器对**每个已完成的步骤**每次启动都再依次调一次
+/// [FileHostStep.promoteStaged] 与 [FileHostStep.removeSource]，所以收尾不会永远停在半截。
+/// 这要求两者都幂等（没有可转正的暂存件、源已不在就什么都不做），且**互不以对方的结果为
+/// 前提**：[FileHostStep.removeSource] 不得看暂存件在不在、不得依赖本实例里
+/// [FileHostStep.promoteStaged] 留下的状态——重入时转正早已做完，它看到的只有盘上的现状。
 ///
 /// 失败策略（M2b 起）：每个 [FileHostStep] 用 [FileHostStep.failurePolicy] 声明自己
 /// 失败时怎么办，执行器只按声明分流，不替步骤猜：
@@ -79,8 +88,14 @@ abstract base class FileHostStep extends HostStep {
   /// （搬了什么、从哪到哪）写进账本 `detail_json`，回滚说明按它反向搬。
   Future<Map<String, Object?>> apply(FushiDatabase db);
 
-  /// 第 3 步：提交暂存件、删源 / 改名留档。必须幂等：已完成的步骤每次启动都会再调。
-  Future<void> finish();
+  /// 第 3 步：把暂存件转正（只动暂存件与目标，不碰源）。必须幂等：已完成的步骤每次启动
+  /// 都会再调，暂存件不在（已转正，或本步骤没有暂存件）就什么都不做。
+  Future<void> promoteStaged();
+
+  /// 第 4 步：删源 / 改名留档。必须幂等：已完成的步骤每次启动都会再调，源已不在就什么都
+  /// 不做。**不得以 [promoteStaged] 的结果为前提**（不看暂存件在不在、不读本实例里转正时
+  /// 留下的状态）：转正之后、删源之前崩溃时，重入的这一次转正什么都不做。
+  Future<void> removeSource();
 }
 
 /// 单个步骤这次怎么结束的。
@@ -278,7 +293,7 @@ final class HostStepRunner {
 
   Future<HostStepOutcome> _runOne(FileHostStep step) async {
     if (await MigrationSegmentLedger.isRecorded(db, step.id.id)) {
-      await step.finish();
+      await _finish(step);
       return HostStepOutcome.alreadyDone;
     }
     await step.prepare();
@@ -301,7 +316,14 @@ final class HostStepRunner {
       }
     });
     faults?.reached(MigrationFaultPoint.hostStepAfterCommit, step.id.id);
-    await step.finish();
+    await _finish(step);
     return claimed ? HostStepOutcome.applied : HostStepOutcome.alreadyDone;
+  }
+
+  /// 收尾（第 3、4 步）：首次完成与每次启动补跑走同一条路，中间是执行器拥有的崩溃点。
+  Future<void> _finish(FileHostStep step) async {
+    await step.promoteStaged();
+    faults?.reached(MigrationFaultPoint.hostStepBeforeSourceDelete, step.id.id);
+    await step.removeSource();
   }
 }
