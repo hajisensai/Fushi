@@ -136,7 +136,7 @@ final class DatabaseHostContext {
 
 文件步骤的崩溃纪律统一：先复制成目标旁的暂存件 → 全部成功后在**一个库事务**里改值并写账本 → 再提交暂存件、删源。中途崩溃时源还在、账本没写，下次启动整步重做（复制是覆盖暂存件，幂等）。这沿用了 `android_stray_library_merge.dart` 文件头写明的顺序。
 
-执行器的失败契约（M2b #4749 落地时定下，P0 定稿时并入 `host_steps.dart`）：
+执行器的失败契约（M2b #4749 落地时定下，已在 P0 #4752 定稿并入 `host_steps.dart` / `server_host_steps.dart`，M2b 不再改这两个文件）：
 
 - **失败策略由步骤声明**：`FileHostStep.failurePolicy`，默认 `HostStepFailurePolicy.abortStartup`——失败原样抛出 `run()`、宿主中止启动、下次启动整步重做（H1 / H2 / H4 都是这一档）。只有真有消费端在原地重试的步骤才声明 `retryByConsumer`，本批只有 H3 `m2/lnreader_import`。
 - `run()` 只接 `on Exception`，且只对 `retryByConsumer` 的步骤把失败隔离进 `HostStepReport.failed`（`HostStepFailure`：步骤、原始错误、栈），其余步骤照跑。`Error`（编程错误：apply before prepare、`TypeError`、模拟崩溃）不论策略一律原样上抛，不放宽成 `on Object`。因此步骤读不可信输入时**不得**用类型断言把坏数据变成 `Error`（见 §3.10 导入）。
@@ -316,10 +316,19 @@ E1（扫描器进引擎）还没做，所以本 PR 在 `fushi_engine` 建 `Sourc
 | `audiobook_pos_` / `audiobook_pos_at_` | `audiobook_progress` | i2 |
 | `audiobook_delay_` / `audiobook_delay_at_` / `audiobook_speed_` / `audiobook_volume_` / `audiobook_follow_` / `audiobook_image_pause_` / `audiobook_health_overlay_` | `audiobook_playback_settings` | i2 |
 | `video_remote_position_` / `_at_`（含 `#ep<n>`）、`video_remote_completed_` / `_at_`、`video_duration_ms_` | `video_progress` | h1 |
-| `srt_book_audio_missing_dismissed_`、`srt_book_detached_audio_paths_` | `srt_books` 新列 | i1 |
+| `srt_book_audio_missing_dismissed_`、`srt_book_detached_audio_paths_` | `srt_books` 新列 `audio_missing_dismissed_paths_json` / `detached_audio_paths_json`（P0 落地，见 §3.7） | i1 |
 | `media_source_scan_index_` 及其 `~` 日志键 | `source_entries` | e3 |
 
 搬走的键族在登记表里改成 `PrefKeyFamily.retired(movedTo: ...)`：只允许 v183 段读，任何写入口遇到它直接抛（编程错误）；设置同步、Profile 快照导入、备份合并收到这些键一律丢弃（旧版对端仍会发，见 §5）。`z99/verify` 断言它们在 `preferences` 与 `profile_settings` 里零行。
+
+**P0 落地（拦截的单一实现）**：退役判定只认 fushi_core 的 `kV183RetiredPrefKeyFamilies`（`retired_pref_families.dart` 的 `v183RetiredPrefFamilyOf`），不经任何开库上下文的登记表（测试库是空登记表，也照样拦）；各项 PR 只往这份列表加族、删掉 app 登记表里原来的声明。消费点：
+
+- 库的偏好写入口：`FushiDatabase._recordPrefWrite`（每个写入口——`setPref` / `setPrefs` / `compareAndSetPref` / `insertPrefIfAbsent` / `setPrefIfNewer` / `putPrefRowUnstamped` / `writePrefRowsDirect` / `PrefsCore` 乐观写——都经它）写退役键（值非 null）抛 `StateError`，所在事务整体回滚；删除照常放行。
+- Profile 入站：唯一准入判据 `isAcceptedProfileSettingEntry`（Profile JSON 导入、服务端寄存共用）丢弃退役键的 pref 行。
+- 设置同步与备份合并的可移植设置：判定走 app 登记表，退役族按 `PrefPolicy.local` 登记（app / 服务端登记表都展开这份列表），不收；备份合并的源库先迁到当前 schema 再 ATTACH，旧版备份里的退役键已被 v183 段搬走，`_adoptMissingPreferences` 不会见到它们。
+- `z99/verify` 的零行断言同样直接遍历这份列表。
+
+守卫：`packages/fushi_core/test/v183_retired_pref_keys_guard_test.dart`（每个写入口按族拒写）、`packages/fushi_engine/test/profile/profile_setting_admission_test.dart`（准入丢弃），都按列表逐族遍历，族一加进来自动覆盖。
 
 本批**不搬**、留在偏好表按 `state` 不抬版本号的键族：视频的逐条播放偏好（`video_remote_delay_` / `audio_track_` / `secondary_*`、`video_volume_`、`video_speed_`）以及 `tts_resume_`、`airing_calendar_`、`updates_last_check_`、`video_danmaku_episode/`、`music_lyric_coverage_`、`spread_match:`、`gal_*`。取舍见 §10 Q3。
 
@@ -368,7 +377,9 @@ E1（扫描器进引擎）还没做，所以本 PR 在 `fushi_engine` 建 `Sourc
 | `progress_key` | TEXT | NOT NULL UNIQUE | 互联 / 云同步 / 旧偏好键用的那个身份：`book_key` 非空取它，否则 `srt_uid`（与 `local_library_host_service/audiobooks.part.dart` 的 `identity` 同公式） |
 | `created_at` | INTEGER | NOT NULL | |
 
-`audiobooks`、`srt_books` 各加 `audiobook_id TEXT NOT NULL DEFAULT ''`（`audiobooks` 上部分唯一索引 `WHERE audiobook_id != ''`，`srt_books` 普通索引）。`srt_books` 另加 `audio_missing_dismissed_at INTEGER NULL`、`detached_audio_paths_json TEXT NULL`（`StoredPath` 列表），吸收 `srt_book_audio_missing_dismissed_` / `srt_book_detached_audio_paths_` 两族。
+`audiobooks`、`srt_books` 各加 `audiobook_id TEXT NOT NULL DEFAULT ''`（`audiobooks` 上部分唯一索引 `WHERE audiobook_id != ''`，`srt_books` 普通索引）。`srt_books` 另加 `audio_missing_dismissed_paths_json TEXT NULL`、`detached_audio_paths_json TEXT NULL`（都是 `StoredPath` 文本形态的 JSON 数组），吸收 `srt_book_audio_missing_dismissed_` / `srt_book_detached_audio_paths_` 两族。
+
+> P0 落地偏离：初稿写的是 `audio_missing_dismissed_at INTEGER NULL`。v182 的语义是「用户关掉的是**这一组**音频路径的缺失提示，路径换了重新提示」（`SrtBookMissingAudio.isDismissed`），时刻表达不了，所以存关闭时的那组路径；NULL = 没关过。
 
 派生规则（建行时算一次、之后不重算）：有正文书 → `bk:<bookKey>`；纯字幕书 → `srt:<uid>`。确定性派生的好处：段可重入（同一输入同一结果）、备份合并时两台设备对同一本书算出同一个 id，不需要 uid 重映射。
 
