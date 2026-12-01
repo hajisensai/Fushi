@@ -7,6 +7,7 @@
 /// 走应用内检查 + 下载安装。这里没有 `launchUrl`——「更新」不该把人送出 app。
 library;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 
@@ -24,9 +25,7 @@ import 'package:fushi/src/pages/implementations/debug_pulse_panel.dart';
 import 'package:fushi/src/pages/implementations/updates_center_page.dart';
 import 'package:fushi/src/updates/debug_pulse_service.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart'
-    show UpdateChannel, updaterForCurrentPlatform;
-import 'package:fushi/src/utils/misc/update_checker.dart'
-    show channelForUpdateVersion, currentReleaseSequence;
+    show updaterForCurrentPlatform;
 import 'package:fushi/src/utils/misc/build_version.dart'
     show resolveCurrentAppVersion;
 import 'package:fushi_engine/updates/debug_pulse.dart';

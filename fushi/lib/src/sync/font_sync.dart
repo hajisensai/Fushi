@@ -1,3 +1,4 @@
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:io';
 
 import 'package:fushi/src/reader/font_catalog.dart';
@@ -269,7 +270,7 @@ Future<String> fontAssetNameFor(File file) async {
 /// 是不是一个合法的字体资产名（64 位小写 hex + 扩展名）。清单是远端数据，拿来拼
 /// 本机路径之前必须先过这道，`../` 之类的东西进不来。
 bool isFontAssetName(String name) =>
-    RegExp(r'^[0-9a-f]{64}\.[a-z0-9]{1,8}$').hasMatch(name);
+    RegExp('^$kSha256HexPattern\\.[a-z0-9]{1,8}\$').hasMatch(name);
 
 /// 下载合并（纯函数，见 [FontSyncService] 的合并语义）。
 ///

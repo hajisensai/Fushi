@@ -4,7 +4,7 @@
 /// app（`fushi/lib/src/utils/misc/update_checker*.dart`、`platform_updater.dart`、
 /// 两份换包交接 `update_handoff.dart` / `mac_update_handoff.dart`）与 `fushi_server`
 /// 的自更新（`packages/fushi_server/lib/src/self_update/`）都从这里取判据，不再各写
-/// 一套 draft / prerelease / digest / 版本段比较（`update_release_model_single_source_guard_test.dart`
+/// 一套 draft / prerelease / digest / 版本段比较（`update_stack_single_source_guard_test.dart`
 /// 守着）。纯 Dart、无 I/O。
 ///
 /// 通道准入是**嵌套合集**（BUG-846）：stable 只收 stable；beta 收 {stable, beta}；
@@ -13,7 +13,7 @@
 /// 服务端额外有一个不带版本号的滚动 tag（`debug-rolling`），它属于 debug 轨。
 library;
 
-import 'package:fushi_engine/utils/misc/sha256_digest.dart';
+import 'package:fushi_core/sha256_digest.dart';
 
 /// 更新通道（= 发布轨道）。
 enum UpdateChannel { stable, beta, debug }
@@ -104,6 +104,10 @@ bool isSameReleaseTarget(String a, String b) {
 /// [remote] 是否按 semver 严格新于 [local]（不看通道、不看发布序号）。
 bool isVersionNewer(String remote, String local) =>
     compareReleaseVersions(remote, local) > 0;
+
+/// debug 构建的版本串：`<基版本>-debug.<发布序号>`（[channelForUpdateVersion] 认得的形状）。
+String debugReleaseVersion(String baseVersion, int sequence) =>
+    '$baseVersion-debug.$sequence';
 
 /// 从版本串推断它属于哪条轨：`-debug.<n>` → debug，`-beta.<n>` → beta，其余 stable。
 UpdateChannel channelForUpdateVersion(String version) {
@@ -295,6 +299,23 @@ bool releaseEligibleForChannel(
 // ---------------------------------------------------------------------------
 // 资产
 // ---------------------------------------------------------------------------
+
+/// 资产名属于哪条轨——「资产命名」的唯一判据。CI 把版本串原样嵌进资产文件名：debug
+/// 构建带 `-debug.<seq>`，beta 带 `-beta.<seq>`，其余是正式版命名。各平台安装器只回答
+/// 「这是不是本平台的包」（后缀），轨道一律问这里。
+UpdateChannel assetTrackOf(String assetName) {
+  if (assetName.contains('-debug.')) return UpdateChannel.debug;
+  if (assetName.contains('-beta.')) return UpdateChannel.beta;
+  return UpdateChannel.stable;
+}
+
+/// 资产 [assetName] 能否装给用户通道 [channel]：debug 通道只装 debug 构建的包；
+/// stable / beta 通道只装发布构建的包（beta 包与正式包同属发布构建，release 级的轨道
+/// 准入已由 [releaseEligibleForChannel] 把过关）。
+bool assetMatchesChannel(String assetName, UpdateChannel channel) {
+  final bool debugBuild = assetTrackOf(assetName) == UpdateChannel.debug;
+  return channel == UpdateChannel.debug ? debugBuild : !debugBuild;
+}
 
 /// release（或更新清单）里的一个可下载资产。
 class UpdateAsset {

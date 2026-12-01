@@ -302,4 +302,84 @@ void main() {
       );
     });
   });
+
+  group('偏好档（钉住的来源 / 中转镜像只兜底）', () {
+    const DownloadSource pinned = DownloadSource(
+      url: 'https://z-pinned.example/part',
+    );
+    const DownloadSource preferred = DownloadSource(
+      url: 'https://a-direct.example/part',
+      preference: 1,
+    );
+    const DownloadSource mirror = DownloadSource(
+      url: 'https://0-mirror.example/part',
+      preference: 2,
+    );
+    const List<DownloadSource> tiered = <DownloadSource>[
+      mirror,
+      preferred,
+      pinned,
+    ];
+
+    test('最优档健康时只派给它，哪怕别档没测过、在飞数已到顶', () {
+      final SourceSpeedLedger ledger = SourceSpeedLedger();
+      for (int i = 0; i < 4; i++) {
+        expect(ledger.pick(tiered, perSourceLimit: 1).url, pinned.url);
+      }
+    });
+
+    test('最优档冷却 / 本片失败才落到下一档，再不行才用中转镜像', () {
+      final SourceSpeedLedger ledger = SourceSpeedLedger();
+      final DateTime now = DateTime(2026, 12, 1);
+      ledger.recordFailure(pinned.url, now: now);
+      expect(
+        ledger.pick(tiered, perSourceLimit: 4, now: now).url,
+        preferred.url,
+      );
+      expect(
+        ledger
+            .pick(
+              tiered,
+              perSourceLimit: 4,
+              exclude: <String>{preferred.url},
+              now: now,
+            )
+            .url,
+        mirror.url,
+      );
+    });
+
+    test('冷却过了回到最优档', () {
+      final SourceSpeedLedger ledger = SourceSpeedLedger();
+      final DateTime now = DateTime(2026, 12, 1);
+      ledger.recordFailure(pinned.url, now: now);
+      expect(
+        ledger
+            .pick(
+              tiered,
+              perSourceLimit: 4,
+              now: now.add(const Duration(minutes: 1)),
+            )
+            .url,
+        pinned.url,
+      );
+    });
+
+    test('DownloadPlan 把偏好档带到每片的来源上', () {
+      final DownloadPlan plan = DownloadPlan.forConnections(
+        urls: <String>[pinned.url, preferred.url, mirror.url],
+        totalBytes: 64 << 20,
+        connectionCount: 4,
+        sourcePreference: <String, int>{preferred.url: 1, mirror.url: 2},
+      );
+      for (final DownloadPart part in plan.parts) {
+        expect(
+          <String, int>{
+            for (final DownloadSource s in part.sources) s.url: s.preference,
+          },
+          <String, int>{pinned.url: 0, preferred.url: 1, mirror.url: 2},
+        );
+      }
+    });
+  });
 }

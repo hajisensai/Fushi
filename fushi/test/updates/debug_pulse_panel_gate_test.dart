@@ -1,11 +1,11 @@
 // BUG-4987：调试版流水线面板要对「本机跑的就是调试包」的人可见，不只看通道设置。
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/pages/implementations/updates_center_open.dart'
     show debugPulseUpdateChannel, showsDebugPulsePanel;
-import 'package:fushi/src/utils/misc/platform_updater.dart' show UpdateChannel;
 
 void main() {
   test('TestFlight / 调试 APK：通道没改（stable）但跑的是调试包 → 显示', () {

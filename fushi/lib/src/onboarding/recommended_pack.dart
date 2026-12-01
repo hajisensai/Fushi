@@ -8,7 +8,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:fushi_engine/utils/misc/segmented_downloader.dart';
-import 'package:fushi_engine/utils/misc/sha256_digest.dart';
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:path/path.dart' as p;
 

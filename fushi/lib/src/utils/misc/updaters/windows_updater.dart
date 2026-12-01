@@ -2,11 +2,13 @@
 /// 必要时 UAC 提权、锁文件后复核哈希），并负责安装诊断（注册表安装位置、占用进程）。
 library;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:ffi';
 import 'dart:io';
 
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/mining/galgame_helper_installer.dart'
     show kGalgameHelperInstallDirectoryName;
 import 'package:fushi/src/platform/app_exit_coordinator.dart';
@@ -14,21 +16,14 @@ import 'package:fushi/src/platform/desktop/windows_native_pre_exit.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_handoff.dart';
+import 'package:fushi/src/utils/misc/update_transfer.dart';
 import 'package:fushi_engine/platform/desktop/windows_process_query.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
-import 'package:fushi_engine/utils/misc/sha256_digest.dart';
+import 'package:fushi_core/sha256_digest.dart';
 
-bool _isDebugWindowsSetupAsset(String name) =>
-    name.endsWith('-windows-setup.exe') && name.contains('-debug.');
-
-bool _windowsAssetMatchesChannel(String name, UpdateChannel channel) {
-  if (!name.endsWith('-windows-setup.exe')) return false;
-  return switch (channel) {
-    UpdateChannel.debug => _isDebugWindowsSetupAsset(name),
-    UpdateChannel.stable ||
-    UpdateChannel.beta => !_isDebugWindowsSetupAsset(name),
-  };
-}
+/// 本平台的包 = Inno 安装包；轨道判据在 release 模型的 [assetMatchesChannel]。
+bool _windowsAssetMatchesChannel(String name, UpdateChannel channel) =>
+    name.endsWith('-windows-setup.exe') && assetMatchesChannel(name, channel);
 
 class WindowsUpdater extends PlatformUpdater {
   @override
@@ -66,6 +61,236 @@ class WindowsUpdater extends PlatformUpdater {
       expectedSha256: UpdateDownloadTrust.verifiedSha256For(file),
     );
   }
+
+  @override
+  bool get hasInstallerHandoff => true;
+
+  @override
+  Future<UpdateHandoffOutcome?> reconcileHandoff({
+    required String currentVersion,
+    required Directory updatesDir,
+  }) async {
+    final WindowsUpdateHandoffResult? result =
+        await WindowsUpdateHandoff.reconcile(
+          markerFile: WindowsUpdateHandoff.markerFile(updatesDir),
+          currentVersion: currentVersion,
+        );
+    if (result == null) return null;
+    final bool installed =
+        result.status == WindowsUpdateHandoffStatus.installed;
+
+    // TODO-1089 根因修复：握手确认已成功安装到目标版本时，被这次更新安装的 setup.exe
+    // 生命周期就此终结——立刻回收它，而不是等 7 天 GC 兜底（BUG-517）。纯函数守卫：仅
+    // 安装成功分支、路径非空、且必须是 updates 根目录下的直属文件才删，绝不越界删任意路径。
+    final String? installerToDelete = installerToDeleteAfterSuccessfulHandoff(
+      installed: installed,
+      installerPath: result.record.installerPath,
+      updatesDirPath: updatesDir.path,
+    );
+    if (installerToDelete != null) {
+      try {
+        final File installer = File(installerToDelete);
+        if (await installer.exists()) await installer.delete();
+      } catch (e, stack) {
+        // best-effort：删失败（AV/索引器占用等）不影响成功提示；下次 7 天 GC 兜底。
+        ErrorLogService.instance.log(
+          'UpdateChecker.windowsHandoff.deleteInstaller',
+          e,
+          stack,
+        );
+      }
+    }
+
+    // TODO-1149 根因修复：安装成功时被这次更新用的下载 `.staging` 暂存根也生命周期终结
+    // （promote 只删了内层 {id} 子目录，留下空根）——与安装包一起立刻回收。纯函数守卫同
+    // 安装包：仅安装成功、路径为 updates 根直属文件、按命名规则重建的 `.staging` 目录才删。
+    final String? stagingDirToDelete = stagingDirToDeleteAfterSuccessfulHandoff(
+      installed: installed,
+      installerPath: result.record.installerPath,
+      updatesDirPath: updatesDir.path,
+    );
+    if (stagingDirToDelete != null) {
+      try {
+        final Directory stagingDir = Directory(stagingDirToDelete);
+        if (await stagingDir.exists()) {
+          await stagingDir.delete(recursive: true);
+        }
+      } catch (e, stack) {
+        // best-effort：删失败（AV/句柄占用等）不影响成功提示；下次 GC 按 mtime 兜底。
+        ErrorLogService.instance.log(
+          'UpdateChecker.windowsHandoff.deleteStaging',
+          e,
+          stack,
+        );
+      }
+    }
+
+    ErrorLogService.instance.log(
+      'UpdateChecker.windowsHandoff',
+      'status=${result.status.name}, target=${result.record.targetVersion}, '
+          'current=$currentVersion, installer=${result.record.installerPath}, '
+          'launcherPid=${result.record.launcherPid ?? 'unknown'}, '
+          'pid=${result.record.installerPid ?? 'unknown'}, '
+          'log=${result.record.innoLogPath}, '
+          'logExists=${result.record.innoLogExists}, '
+          'failureType=${result.record.installerFailureType ?? 'unknown'}',
+    );
+    return windowsHandoffOutcome(result);
+  }
+}
+
+/// Windows 交接记录 → 与平台无关的对账结果：正文按状态取，未成功时把安装器失败摘要、
+/// Inno 日志、安装位置、占用进程、launcher 写下的提权 / 复核结论逐行列成诊断。
+UpdateHandoffOutcome windowsHandoffOutcome(WindowsUpdateHandoffResult result) {
+  final WindowsUpdateHandoffRecord record = result.record;
+  final UpdateHandoffStatus status = switch (result.status) {
+    WindowsUpdateHandoffStatus.installed => UpdateHandoffStatus.installed,
+    WindowsUpdateHandoffStatus.incomplete => UpdateHandoffStatus.incomplete,
+    WindowsUpdateHandoffStatus.launchFailed => UpdateHandoffStatus.launchFailed,
+  };
+  final String message = switch (result.status) {
+    WindowsUpdateHandoffStatus.installed => t.update_install_success_message(
+      version: record.targetVersion,
+    ),
+    WindowsUpdateHandoffStatus.incomplete =>
+      t.update_install_incomplete_message,
+    WindowsUpdateHandoffStatus.launchFailed =>
+      t.update_install_launch_failed_message(version: record.targetVersion),
+  };
+  if (status == UpdateHandoffStatus.installed) {
+    return UpdateHandoffOutcome(
+      status: status,
+      targetVersion: record.targetVersion,
+      message: message,
+    );
+  }
+  String processPath(WindowsProcessInfo process) =>
+      process.path ?? process.name ?? 'unknown';
+  final List<UpdateHandoffNote> notes = <UpdateHandoffNote>[
+    if (record.installerFailureSummary != null)
+      UpdateHandoffNote(
+        t.update_install_failure_summary(
+          summary: record.installerFailureSummary!,
+        ),
+        prominent: true,
+      ),
+    UpdateHandoffNote(
+      t.update_install_log_path(path: record.innoLogPath),
+      prominent: true,
+    ),
+    if (record.currentExecutablePath != null)
+      UpdateHandoffNote(
+        t.update_install_current_executable(
+          path: record.currentExecutablePath!,
+        ),
+      ),
+    if (record.targetInstallDir != null)
+      UpdateHandoffNote(
+        t.update_install_target_dir(path: record.targetInstallDir!),
+      ),
+    for (final WindowsDetectedInstallLocation location
+        in record.detectedInstallLocations)
+      if (location.path.isNotEmpty)
+        UpdateHandoffNote(
+          t.update_install_detected_location(
+            source: location.source,
+            path: location.path,
+          ),
+        ),
+    if (record.pathMismatchWarning != null)
+      UpdateHandoffNote(
+        t.update_install_path_mismatch(warning: record.pathMismatchWarning!),
+      ),
+    for (final WindowsProcessInfo process in record.runningFushiProcesses)
+      UpdateHandoffNote(
+        t.update_install_running_process(
+          pid: process.pid,
+          path: processPath(process),
+        ),
+      ),
+    for (final WindowsProcessInfo process in record.libmpvModuleHolders)
+      UpdateHandoffNote(
+        t.update_install_libmpv_holder(
+          pid: process.pid,
+          path: processPath(process),
+        ),
+      ),
+    // 被 hook 的游戏 / `--hold` 的 injector host 正占着 helper 组件：这是「更新装不上」
+    // 里唯一需要用户去关**游戏**而不是关 Fushi 的一类，必须与 libmpv 占用者分开说（BUG-1675）。
+    for (final WindowsProcessInfo process in record.galHookModuleHolders)
+      UpdateHandoffNote(
+        t.update_install_gal_hook_holder(
+          pid: process.pid,
+          path: processPath(process),
+        ),
+      ),
+    for (final WindowsInnoDeleteFileFailure failure
+        in record.innoLogDeleteFileFailures)
+      UpdateHandoffNote(
+        t.update_install_deletefile_failure(
+          path: failure.path,
+          code: failure.code,
+        ),
+      ),
+    if (record.runningFushiProcesses.isNotEmpty ||
+        record.libmpvModuleHolders.isNotEmpty ||
+        record.galHookModuleHolders.isNotEmpty ||
+        record.innoLogDeleteFileFailures.isNotEmpty)
+      UpdateHandoffNote(
+        t.update_install_manual_close_retry,
+        prominent: true,
+        selectable: false,
+      ),
+    if (record.diagnostics.hasLockEvidence)
+      UpdateHandoffNote(
+        t.update_install_restart_windows_hint,
+        prominent: true,
+        selectable: false,
+      ),
+    if (record.launcherPid != null)
+      UpdateHandoffNote(
+        t.update_install_launcher_pid(pid: record.launcherPid!),
+      ),
+    if (record.parentExitObserved != null)
+      UpdateHandoffNote(
+        record.parentExitObserved!
+            ? t.update_install_parent_exit_observed
+            : t.update_install_parent_exit_not_observed,
+        selectable: false,
+      ),
+    if (record.installerPid != null)
+      UpdateHandoffNote(
+        t.update_install_installer_pid(pid: record.installerPid!),
+      ),
+    if (record.innoLogExists != null)
+      UpdateHandoffNote(
+        record.innoLogExists!
+            ? t.update_install_log_observed
+            : t.update_install_log_not_observed,
+        selectable: false,
+      ),
+    // 提权安装（BUG-3567）没起来的两种可由用户处置的原因：UAC 被拒、安装包没过
+    // launcher 的锁定后哈希复核。字段由 update_launcher.cpp 写入。
+    if (record.extraFields['installerElevationDeclined'] == true)
+      UpdateHandoffNote(
+        t.update_install_elevation_declined,
+        prominent: true,
+        selectable: false,
+      ),
+    if (record.extraFields['installerIntegrityCheckFailed'] == true)
+      UpdateHandoffNote(
+        t.update_install_integrity_failed,
+        prominent: true,
+        selectable: false,
+      ),
+    if (record.launchError != null) UpdateHandoffNote(record.launchError!),
+  ];
+  return UpdateHandoffOutcome(
+    status: status,
+    targetVersion: record.targetVersion,
+    message: message,
+    notes: notes,
+  );
 }
 
 /// Inno Setup 静默安装参数：

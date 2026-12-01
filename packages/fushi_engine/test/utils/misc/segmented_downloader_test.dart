@@ -1055,6 +1055,37 @@ void main() {
       );
     });
 
+    test('旧版进度的单个 validator 迁成首个来源的条目：续传首轮照样带 If-Range', () async {
+      final DownloadPlan plan = onePlan(50);
+      part().writeAsBytesSync(Uint8List(200));
+      progress().writeAsStringSync(
+        json.encode(<String, Object?>{
+          'version': 1,
+          'totalBytes': 200,
+          'planVersion': 'v1',
+          'sha256': null,
+          'layout': plan.layoutSignature,
+          'validator': '"old"',
+          'parts': <String, int>{'0': 50, '1': 50},
+        }),
+      );
+      final _FakeHost host = _FakeHost()
+        ..resources['https://a/pack.zip'] = _payload(200);
+
+      await expectLater(
+        SegmentedDownloader(
+          plan: plan,
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          open: host.open,
+          retryBackoff: (int _) => Duration.zero,
+        ).download(),
+        throwsA(isA<SegmentedDownloadResourceChangedException>()),
+        reason: '迁过来的旧校验子与服务端当前版本不符 = 换包，旧半截不能拼进新包',
+      );
+    });
+
     test('切法变了（片表签名不同）→ 按片序号记的进度作废', () async {
       final Uint8List body = _payload(200);
       final DownloadPlan oldPlan = onePlan(100);

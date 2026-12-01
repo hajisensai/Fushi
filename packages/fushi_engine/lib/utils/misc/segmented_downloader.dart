@@ -147,6 +147,7 @@ class SegmentedDownloader {
     this.flushInterval = kDefaultFlushInterval,
     this.retryBackoff,
     this.initialValidators = const <String, String>{},
+    this.onSourcePicked,
     Duration Function()? monotonicClock,
   }) : _now = monotonicClock ?? _realMonotonicNow,
        assert(concurrency > 0, 'concurrency 必须为正'),
@@ -188,6 +189,9 @@ class SegmentedDownloader {
   /// 结论）。给了就对该来源从第一个请求起带 `If-Range`，各片同认一个版本；进度文件
   /// 里记的同一来源校验子与它不同 = 服务端换包，旧进度整份作废。
   final Map<String, String> initialValidators;
+
+  /// 每次给一片选定来源时回调（来源 URL）：多来源下载的诊断（「正在从哪儿下」）用。
+  final void Function(String url)? onSourcePicked;
 
   /// 单调时钟：返回某个固定起点以来经过的时长，只用来量每片的传输耗时（喂给
   /// [SourceSpeedLedger] 的吞吐样本）。默认是进程内一块常驻的真实 [Stopwatch]。
@@ -379,6 +383,7 @@ class SegmentedDownloader {
         perSourceLimit: _perSourceLimit,
         exclude: failedHere,
       );
+      onSourcePicked?.call(source.url);
       // 本次净增字节。切片来源被服务端忽略 Range 时（200，见 _fetchPartFrom）实际
       // 传输量比这个大，吞吐会被略微低估——罕见路径，不值得为它把字节数一路回传。
       final int before = _store.receivedOf(part.index);
@@ -752,6 +757,16 @@ class _ProgressStore {
           final Object? v = e.value;
           if (v is String && v.isNotEmpty) validators[e.key] = v;
         }
+      }
+      // 旧版进度只记一个全局 `validator`（单来源时代）：一次性迁成该计划首个来源的
+      // 条目，续传的第一轮请求照样带 If-Range；下次落盘只写 `validators`。
+      final Object? legacyValidator = decoded['validator'];
+      if (rawValidators == null &&
+          legacyValidator is String &&
+          legacyValidator.isNotEmpty &&
+          plan.parts.isNotEmpty &&
+          plan.parts.first.sources.isNotEmpty) {
+        validators[plan.parts.first.sources.first.url] = legacyValidator;
       }
       return _ProgressStore._(clamped, validators);
     } catch (_) {

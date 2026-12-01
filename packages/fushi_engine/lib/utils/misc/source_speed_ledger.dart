@@ -12,7 +12,9 @@ import 'package:fushi_engine/utils/misc/download_plan.dart';
 /// 所以选源不能是**片的属性**，只能是**取片那一刻的运行时决策**：谁现在快，谁多拿片。
 /// 本类就是那个决策的唯一依据，纯内存、不碰 IO，因此可以单测。
 ///
-/// 三条规则，按序：
+/// 先按偏好档收窄（[DownloadSource.preference]）：只在当前可用的最优档里挑，这一档
+/// 全在冷却 / 本片已失败时才落到下一档——「钉住的来源先用」「中转镜像只在首选来源
+/// 都连不上时才启用」是策略约束，测速不越档。档内三条规则，按序：
 /// 1. **没测过的先测**。没有样本就没法比较；每个来源至少要拿到一次实测。样本过期
 ///    （[probeAfter]）也算没测过——开局慢的来源后来可能变快，不能被永久打入冷宫。
 /// 2. **谁快派给谁**。有样本就取吞吐 EWMA 最高的。
@@ -83,6 +85,12 @@ class SourceSpeedLedger {
       pool,
       (DownloadSource s) => !isCoolingDown(s.url, now: at),
     );
+    final int bestPreference = pool
+        .map((DownloadSource s) => s.preference)
+        .reduce(math.min);
+    pool = pool
+        .where((DownloadSource s) => s.preference == bestPreference)
+        .toList(growable: false);
     pool = _preferring(
       pool,
       (DownloadSource s) => inFlightOf(s.url) < perSourceLimit,

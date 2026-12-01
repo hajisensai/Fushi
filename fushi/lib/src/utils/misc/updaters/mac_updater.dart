@@ -2,15 +2,20 @@
 /// `.app` 并重启，结果经 [MacUpdateHandoff] 在下次启动对账。
 library;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:io';
 
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/platform/app_exit_coordinator.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/mac_update_handoff.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
+import 'package:fushi/src/utils/misc/update_transfer.dart'
+    show updatePathLeafName;
 
 /// macOS 更新产物由 CI `release-desktop.yml` 的 macos job 以
-/// `ditto -c -k --keepParent fushi.app` 打成 `fushi-<version>-macos-arm64.zip`。debug
-/// 通道的版本串内嵌 `-debug.<seq>`，故 debug 包名恒含 `-debug.`（与 Windows 同规则）。
+/// `ditto -c -k --keepParent fushi.app` 打成 `fushi-<version>-macos-arm64.zip`；轨道
+/// 判据（版本串内嵌的 `-<channel>.<seq>`）在 release 模型的 [assetMatchesChannel]。
 ///
 /// 2026-10 起 macOS 版只出 Apple Silicon（arm64），资产名从 `-macos.zip` 改成
 /// `-macos-arm64.zip`：已发出去的旧版本（universal，可能跑在 Intel Mac 上）的更新器
@@ -20,16 +25,8 @@ import 'package:fushi/src/utils/misc/platform_updater.dart';
 bool _isMacosAssetName(String name) =>
     name.endsWith('-macos-arm64.zip') || name.endsWith('-macos.zip');
 
-bool _isDebugMacosAsset(String name) =>
-    _isMacosAssetName(name) && name.contains('-debug.');
-
-bool _macosAssetMatchesChannel(String name, UpdateChannel channel) {
-  if (!_isMacosAssetName(name)) return false;
-  return switch (channel) {
-    UpdateChannel.debug => _isDebugMacosAsset(name),
-    UpdateChannel.stable || UpdateChannel.beta => !_isDebugMacosAsset(name),
-  };
-}
+bool _macosAssetMatchesChannel(String name, UpdateChannel channel) =>
+    _isMacosAssetName(name) && assetMatchesChannel(name, channel);
 
 /// macOS：去沙盒后的应用内自替换（Phase 3）。选 `-macos-arm64.zip` 包；apply 交给
 /// [MacInstaller.runAndExit]——解压→写握手标记→分离脚本等本进程退出后替换
@@ -65,6 +62,83 @@ class MacUpdater extends PlatformUpdater {
   @override
   Future<void> apply(File file, String version) async {
     await MacInstaller.runAndExit(file.path, targetVersion: version);
+  }
+
+  @override
+  bool get hasInstallerHandoff => true;
+
+  /// 读握手标记，据「当前版本是否已到目标」+ 脚本写的 result 判定替换结果，然后清理本轮
+  /// scratch。成功 → 标记已删；未完成 → 保留标记供退避，结果里给「前往下载」入口。
+  @override
+  Future<UpdateHandoffOutcome?> reconcileHandoff({
+    required String currentVersion,
+    required Directory updatesDir,
+  }) async {
+    final MacUpdateHandoffResult? result = await MacUpdateHandoff.reconcile(
+      markerFile: MacUpdateHandoff.markerFile(updatesDir),
+      resultFile: MacUpdateHandoff.resultFile(updatesDir),
+      currentVersion: currentVersion,
+    );
+    if (result == null) return null;
+    // 标记本身仅在成功时已被 reconcile 删除，未完成时保留供退避，故清理排除标记与 result。
+    cleanupMacUpdateScratch(updatesDir);
+    ErrorLogService.instance.log(
+      'UpdateChecker.macHandoff',
+      'status=${result.status.name}, target=${result.record.targetVersion}, '
+          'current=$currentVersion, '
+          'message=${result.message ?? ''}',
+    );
+    return macHandoffOutcome(result);
+  }
+}
+
+/// macOS 换包握手结果 → 与平台无关的对账结果。未完成时脚本写下的原因作为一行诊断，
+/// 并给「前往下载」入口（换包没落地只能重试或手动重装）。
+UpdateHandoffOutcome macHandoffOutcome(MacUpdateHandoffResult result) {
+  final String version = result.record.targetVersion;
+  if (result.status == MacUpdateHandoffStatus.installed) {
+    return UpdateHandoffOutcome(
+      status: UpdateHandoffStatus.installed,
+      targetVersion: version,
+      message: t.update_install_success_message(version: version),
+    );
+  }
+  final String detail = (result.message ?? '').trim();
+  return UpdateHandoffOutcome(
+    status: UpdateHandoffStatus.incomplete,
+    targetVersion: version,
+    message: t.update_mac_install_incomplete_message,
+    notes: <UpdateHandoffNote>[
+      if (detail.isNotEmpty) UpdateHandoffNote(detail, prominent: true),
+    ],
+    offersReleasePage: true,
+  );
+}
+
+/// best-effort 清理 macOS 替换 scratch（`mac-update-*.sh` / `.log` / `.backup` /
+/// `.extracted` 等），排除握手标记与 result 文件（未完成时它们需保留供退避）。避免这些
+/// 非临时后缀的普通文件被旧包回收当「安装包」占用 keep-newest 名额。
+void cleanupMacUpdateScratch(Directory updatesDir) {
+  try {
+    if (!updatesDir.existsSync()) return;
+    const String keepMarker = MacUpdateHandoff.markerFileName;
+    const String keepResult = MacUpdateHandoff.resultFileName;
+    for (final FileSystemEntity entity in updatesDir.listSync()) {
+      final String name = updatePathLeafName(entity.path);
+      if (!name.startsWith('mac-update-')) continue;
+      if (name == keepMarker || name == keepResult) continue;
+      try {
+        if (entity is Directory) {
+          entity.deleteSync(recursive: true);
+        } else {
+          entity.deleteSync();
+        }
+      } catch (e, stack) {
+        ErrorLogService.instance.log('UpdateChecker.macScratch', e, stack);
+      }
+    }
+  } catch (e, stack) {
+    ErrorLogService.instance.log('UpdateChecker.macScratch', e, stack);
   }
 }
 

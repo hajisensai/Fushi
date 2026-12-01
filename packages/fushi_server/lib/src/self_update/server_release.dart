@@ -16,7 +16,7 @@ import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:fushi_engine/updates/release_model.dart';
-import 'package:fushi_engine/utils/misc/sha256_digest.dart';
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:path/path.dart' as p;
 
 /// 独立发布仓（服务端 Release 落在这里，不在 app 仓）。
@@ -126,7 +126,7 @@ String displayVersionOf({
   required String version,
   required int sequence,
 }) => tag == kServerDebugRollingTag
-    ? '$version-debug.$sequence'
+    ? debugReleaseVersion(version, sequence)
     : displayVersionOfTag(tag);
 
 /// 正在运行的可执行文件所在的发布包根目录（`<root>/bin/<exe>` 的 `<root>`）；

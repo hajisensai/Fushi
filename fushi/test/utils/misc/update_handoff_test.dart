@@ -1136,14 +1136,14 @@ void main() {
         'lib/src/utils/misc/update_checker_release.dart',
       ).readAsStringSync();
       final int method = source.indexOf(
-        'static Future<void> _reconcileWindowsInstallerHandoff',
+        'static Future<void> reconcilePendingInstallerHandoff',
       );
       final int guard = source.indexOf(
         'canShowDialogFromContext(context)',
         method,
       );
       final int markerRead = source.indexOf(
-        'WindowsUpdateHandoff.reconcile',
+        'updater.reconcileHandoff(',
         method,
       );
 

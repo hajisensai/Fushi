@@ -6,6 +6,7 @@
 /// 丢到浏览器手动下载，而 UpdateChecker 早就有完整的应用内安装。
 library;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/models/app_model.dart';

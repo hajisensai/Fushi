@@ -24,7 +24,7 @@ import 'package:fushi_engine/tts/local/gpt_sovits_local_server.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
-import 'package:fushi_engine/utils/misc/sha256_digest.dart';
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:path/path.dart' as p;
 
 export 'package:fushi_engine/tts/local/local_service_support.dart'

@@ -1,3 +1,4 @@
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -3932,7 +3933,7 @@ class InterconnectSyncBackend extends SyncBackend
     );
     final Object? decoded = _tryDecodeJson(await _readBodyBounded(res));
     final Object? value = decoded is Map ? decoded['fingerprint'] : null;
-    if (value is String && RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+    if (value is String && isSha256Hex(value)) {
       return value;
     }
     throw RemoteVideoFingerprintUnavailable(id, 'malformed');

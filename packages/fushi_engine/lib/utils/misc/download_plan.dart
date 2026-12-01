@@ -13,10 +13,19 @@ import 'package:meta/meta.dart';
 /// 同一片可以同时挂两种来源（CF 整包 + GitHub 切片互为镜像），失败时轮换。
 @immutable
 class DownloadSource {
-  const DownloadSource({required this.url, this.remoteOffset = 0})
-    : assert(remoteOffset >= 0, 'remoteOffset 不能为负');
+  const DownloadSource({
+    required this.url,
+    this.remoteOffset = 0,
+    this.preference = 0,
+  }) : assert(remoteOffset >= 0, 'remoteOffset 不能为负');
 
   final String url;
+
+  /// 来源偏好档：越小越优先。选源账本（`SourceSpeedLedger.pick`）只在**当前可用的
+  /// 最优档**里按实测吞吐派片，这一档的来源全在冷却 / 本片已失败时才落到下一档。
+  /// 用来表达「用户钉住的来源先用」「中转镜像只在首选来源都连不上时才启用」这类
+  /// 策略——它们是排序约束，不是测速能替代的。调度提示，不进相等性 / 进度文件。
+  final int preference;
 
   /// 本片首字节在该 URL 资源内的偏移；整包来源为该片的绝对偏移，切片来源为 0。
   final int remoteOffset;
@@ -86,12 +95,16 @@ class DownloadPlan {
   /// 整包 + Range 模式：把 [totalBytes] 按 [partSize] 切段，每段挂上全部 [urls]。
   ///
   /// 服务端零改动——只要主机支持 Range，现有直链立刻能并发下载。
+  ///
+  /// [sourcePreference]：来源 URL → 偏好档（见 [DownloadSource.preference]），未列出
+  /// 的来源为 0。
   factory DownloadPlan.ranged({
     required List<String> urls,
     required int totalBytes,
     required int partSize,
     String? sha256,
     String? version,
+    Map<String, int> sourcePreference = const <String, int>{},
   }) {
     if (urls.isEmpty) {
       throw ArgumentError.value(urls, 'urls', '至少要有一个来源');
@@ -116,7 +129,11 @@ class DownloadPlan {
           length: length,
           sources: <DownloadSource>[
             for (final String url in urls)
-              DownloadSource(url: url, remoteOffset: offset),
+              DownloadSource(
+                url: url,
+                remoteOffset: offset,
+                preference: sourcePreference[url] ?? 0,
+              ),
           ],
         ),
       );
@@ -145,6 +162,7 @@ class DownloadPlan {
     int maxConnections = kMaxConnections,
     String? sha256,
     String? version,
+    Map<String, int> sourcePreference = const <String, int>{},
   }) {
     final int partCount = partCountForConnections(
       totalBytes: totalBytes,
@@ -159,6 +177,7 @@ class DownloadPlan {
       partSize: (totalBytes + partCount - 1) ~/ partCount,
       sha256: sha256,
       version: version,
+      sourcePreference: sourcePreference,
     );
   }
 

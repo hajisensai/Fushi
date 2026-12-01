@@ -1,3 +1,4 @@
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';

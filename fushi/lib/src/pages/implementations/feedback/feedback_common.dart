@@ -1,5 +1,6 @@
 // 反馈页面共用：状态 / 分类文案、状态徽标、错误转人话、时间线、图片压缩、入口。
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';

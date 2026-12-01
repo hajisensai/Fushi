@@ -99,8 +99,8 @@ String? officialR2UrlForUpdateAsset(String url) {
 ///
 /// 为什么不是一个裸 `List<String>`：候选顺序和「所选来源用上了没有」本就是同一次决策的
 /// 两个面，只返回列表会把两件事一起丢掉——
-///   1. 下游（竞速门控 [orderedCandidatesAfterRace]）分不出「首项是用户钉的」还是
-///      「首项只是默认排序」，于是探针测速把用户显式选的源顶掉（设置页承诺的
+///   1. 下游（分片计划的偏好档 `_updateSourcePreference`）分不出「首项是用户钉的」还是
+///      「首项只是默认排序」，于是按测速派片会把用户显式选的源顶掉（设置页承诺的
 ///      「优先尝试所选来源」不成立）；
 ///   2. 「用户选了 Cloudflare，但这个资产不在官网 R2 桶里」（旧仓库直链 / 第三方 host /
 ///      畸形路径 → [officialR2UrlForUpdateAsset] 返 null）与「用户没选」完全同形，
@@ -224,7 +224,8 @@ List<String> updateCheckUrls(String url) {
 /// 直连与镜像在检查阶段近乎同时返回合法响应时的 tie-break 窗口（TODO-821）。最快候选是
 /// 镜像时，再多等本窗口看直连是否也成功；成功就优先选直连——与 [updateCheckUrls] 把直连
 /// 恒放首位、视作最权威/最可信的哲学一致（检查命中 `api.github.com` 时镜像必 403，唯一
-/// 真能成功的就是直连）。与下载阶段 race part 的 `_kDirectTieBreakWindow` 同范式、同值。
+/// 真能成功的就是直连）。下载阶段不赛跑：候选全进一份分片计划，由引擎账本按偏好档 +
+/// 实测吞吐派片（BUG-5673）。
 const Duration _kCheckDirectTieBreakWindow = Duration(milliseconds: 500);
 
 /// **可注入核心**：对 [urls] **全部候选并发**调用 [fetch]，返回**第一个合法成功**（非
@@ -277,8 +278,8 @@ class _UpdateCheckOutcome {
 /// 才有资格胜出**（用户 2026-10-18 拍板），成功得再早也只是先记下。失败候选（null /
 /// 抛异常）经 [onFailure] 记录、不参与裁决、不中断其他候选。全失败 → null。
 ///
-/// 与下载阶段 [raceSelectFastestCandidate] 同范式（`Future.any` + `Completer decided` +
-/// tie-break 计时器 + 落败者继续耗尽），统一两阶段并发语义、消除两套实现分裂。
+/// 只用于检查阶段取一小段 release JSON / 文本（谁先拿到合法 body 用谁）；安装包下载
+/// 不赛跑，择源在下载引擎的选源账本里（BUG-5673）。
 ///
 /// **边界**：[urls] 为空 → null；单候选 → 退化为「跑那一个候选」（无并发开销、无 tie-break
 /// 窗口等待，直连/单镜像单请求行为零变化）。
@@ -368,8 +369,8 @@ Future<String?> raceFirstSuccessfulBody(
   return _selectCheckRaceWinner(succeeded);
 }
 
-/// **纯函数（TODO-821）**：从一批合法成功的并发结果里挑胜出 body。规则与下载阶段
-/// [selectRaceWinnerUrl] 一致：存在直连成功 → 直连优先（net.dart「直连恒首位」哲学）；
+/// **纯函数（TODO-821）**：从一批合法成功的并发结果里挑胜出 body。存在直连成功 →
+/// 直连优先（net.dart「直连恒首位」哲学）；
 /// 否则取首个到达的成功首选档；首选档全失败才取首个到达的成功中转镜像（[succeeded] 按
 /// admit 顺序，同档首项即最快返回者）。
 String? _selectCheckRaceWinner(List<_UpdateCheckOutcome> succeeded) {

@@ -8,7 +8,8 @@
 /// * `flatpak_updater.dart` —— 由 Flatpak portal 拉取部署。
 ///
 /// 平台判断只在 [updaterForCurrentPlatform] 出现一次；跨平台的差异（选包、安装、
-/// 落地页、自动安装退避、换包交接对账）都是接口上的方法，调用方不写 `Platform.isX`。
+/// 落地页、自动安装退避、换包交接对账 [PlatformUpdater.reconcileHandoff]）都是接口上的
+/// 方法，调用方不写 `Platform.isX`，也不按 `is XxxUpdater` 分派。
 /// release / 资产模型与版本判据在 `package:fushi_engine/updates/release_model.dart`。
 library;
 
@@ -24,10 +25,6 @@ import 'package:fushi/src/utils/misc/updaters/mac_updater.dart';
 import 'package:fushi/src/utils/misc/updaters/windows_updater.dart';
 import 'package:fushi_engine/updates/release_model.dart';
 
-export 'package:fushi_engine/updates/release_model.dart'
-    show UpdateAsset, UpdateChannel;
-export 'package:fushi/src/utils/misc/update_transfer.dart'
-    show UpdateDownloadTrust;
 export 'package:fushi/src/utils/misc/updaters/android_updater.dart';
 export 'package:fushi/src/utils/misc/updaters/ios_updater.dart';
 export 'package:fushi/src/utils/misc/updaters/mac_updater.dart';
@@ -80,6 +77,72 @@ abstract class PlatformUpdater {
     required String version,
     required Directory updatesDir,
   }) async => false;
+
+  /// 本平台的应用内安装是否经跨进程交接（安装器 / 换包脚本在本进程退出后接手，结果要
+  /// 等下次启动 [reconcileHandoff] 对账）。只有这类平台在启动时做交接对账与旧包兜底回收。
+  bool get hasInstallerHandoff => false;
+
+  /// 启动时对账上一轮应用内安装的跨进程交接：读交接标记、判定是否落地、回收本平台的
+  /// 残留（安装包 / 暂存 / 换包 scratch），返回与平台无关的结果供门面渲染；没有待对账的
+  /// 交接（或本平台没有交接）→ null。平台差异全在实现里，门面不按安装器类型分派。
+  Future<UpdateHandoffOutcome?> reconcileHandoff({
+    required String currentVersion,
+    required Directory updatesDir,
+  }) async => null;
+}
+
+/// 跨进程安装交接的对账结论（与平台无关）。
+enum UpdateHandoffStatus {
+  /// 已到目标版本。
+  installed,
+
+  /// 安装器 / 换包脚本跑了，但仍是旧版本。
+  incomplete,
+
+  /// 安装器没能启动。
+  launchFailed,
+}
+
+/// 交接结果对话框里的一行诊断（由平台安装器按自己的交接记录写好，门面只渲染）。
+class UpdateHandoffNote {
+  const UpdateHandoffNote(
+    this.text, {
+    this.prominent = false,
+    this.selectable = true,
+  });
+
+  final String text;
+
+  /// 需要用户动手的提示（如「关掉占用进程后重试」）按正文字号显示；其余按元数据字号。
+  final bool prominent;
+
+  /// 路径 / 进程号等可复制的行。
+  final bool selectable;
+}
+
+/// [PlatformUpdater.reconcileHandoff] 的结果：门面据此弹一个统一的结果对话框。
+class UpdateHandoffOutcome {
+  const UpdateHandoffOutcome({
+    required this.status,
+    required this.targetVersion,
+    required this.message,
+    this.notes = const <UpdateHandoffNote>[],
+    this.offersReleasePage = false,
+  });
+
+  final UpdateHandoffStatus status;
+  final String targetVersion;
+
+  /// 对话框正文首段（已本地化）。
+  final String message;
+
+  /// 正文之后的诊断行（已本地化）。
+  final List<UpdateHandoffNote> notes;
+
+  /// 是否给「前往下载」入口（换包没落地、只能手动重装的平台）。
+  final bool offersReleasePage;
+
+  bool get installed => status == UpdateHandoffStatus.installed;
 }
 
 /// 更新由系统包管理器取回并安装、Fushi 不下载文件的平台（Linux Flatpak，见

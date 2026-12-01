@@ -1,3 +1,4 @@
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -233,7 +234,7 @@ class SourceReviewDraftStore {
   }
 
   static String? _validatedPeerIdentity(String? value) {
-    if (value != null && !RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+    if (value != null && !isSha256Hex(value)) {
       throw const FormatException('Invalid saved pairing identity');
     }
     return value;

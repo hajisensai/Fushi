@@ -1210,8 +1210,8 @@ class UpdateChecker {
     // 以便 TODO-1123 的「下载 404 → 重取 manifest 换新 URL 单次重试」复用同一套
     // 进度/诊断/取消接线，而不复制下载参数。
     Future<File> downloadAsset(UpdateAsset target) {
-      // 候选计划一次算清：候选序 + 用户所选来源钉在哪个候选上（钉住就不竞速，
-      // 见 orderedCandidatesAfterRace）+ 所选来源是否根本不适用于本资产。
+      // 候选计划一次算清：候选序 + 用户所选来源钉在哪个候选上（钉住的来源在分片
+      // 计划里是最优偏好档，见 _updateSourcePreference）+ 所选来源是否根本不适用于本资产。
       final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(target.url);
       final String? notice = updateDownloadSourceUnavailableNotice(plan);
       onSourceNotice?.call(notice);
@@ -1359,246 +1359,44 @@ class UpdateChecker {
     }
   }
 
-  /// 启动时对账上一轮应用内安装的跨进程交接（Windows launcher / macOS 换包脚本），
-  /// 提示结果并清理残留。按本平台的安装器分派——平台判断只在
-  /// [updaterForCurrentPlatform] 里出现一次；没有交接的平台什么都不做。
+  /// 启动时对账上一轮应用内安装的跨进程交接（Windows launcher / macOS 换包脚本）：先
+  /// 兜底回收过期旧包，再交给本平台安装器的 [PlatformUpdater.reconcileHandoff] 对账并
+  /// 回收本平台残留，门面只把与平台无关的结果渲染成对话框。没有交接的平台什么都不做。
   static Future<void> reconcilePendingInstallerHandoff(
     BuildContext context,
     String currentVersion,
   ) async {
     final PlatformUpdater updater = updaterForCurrentPlatform();
-    if (updater is WindowsUpdater) {
-      await _reconcileWindowsInstallerHandoff(context, currentVersion);
-    } else if (updater is MacUpdater) {
-      await _reconcileMacInstallerHandoff(context, currentVersion);
-    }
-  }
-
-  static Future<void> _reconcileWindowsInstallerHandoff(
-    BuildContext context,
-    String currentVersion,
-  ) async {
+    if (!updater.hasInstallerHandoff) return;
     if (!canShowDialogFromContext(context)) {
       const String message =
           'dialog navigator unavailable before handoff marker reconcile';
-      ErrorLogService.instance.log('UpdateChecker.windowsHandoff', message);
-      debugPrint('[Fushi] windows update handoff reconcile deferred: $message');
+      ErrorLogService.instance.log('UpdateChecker.installerHandoff', message);
+      debugPrint('[Fushi] update handoff reconcile deferred: $message');
       return;
     }
     try {
       // BUG-533 根因修复：完整安装包的兜底 GC（`_cleanupOldApks` 的过期完整包回收，
       // TODO-1010）此前**只**在「检查更新」路径触发；用户关闭自动检查 / neverRemind
       // 短路时它永不跑，于是每升级一版残留的旧安装包（几百 MB）在 updates 目录里无限
-      // 堆积（用户报告「安装包没有自动清除」）。handoff 成功即删（下方 TODO-1089）只
-      // 负责**当次**那个包、且是一次性尝试（AV/句柄占用删失败即无重试锚点）。把兜底 GC
-      // 挂到每次 Windows 启动的 reconcile 入口——不依赖任何用户动作，确定性回收历史堆积，
-      // 也补回 handoff 一次性删除失败的漏网包。GC 自带 handoff 待装包保护，不误删待重启
-      // 安装的包。
+      // 堆积。把兜底 GC 挂到每次启动的交接对账入口——不依赖任何用户动作，确定性回收
+      // 历史堆积，也补回交接成功后一次性删除失败的漏网包。GC 自带交接待装包保护。
       await _cleanupOldApks(currentVersion);
 
       final Directory updatesDir = await updatesDirectoryForCurrentPlatform();
-      final WindowsUpdateHandoffResult? result =
-          await WindowsUpdateHandoff.reconcile(
-            markerFile: WindowsUpdateHandoff.markerFile(updatesDir),
-            currentVersion: currentVersion,
-          );
-      if (result == null) return;
-
-      // TODO-1089 根因修复：握手确认已成功安装到目标版本时，被这次更新安装的 setup.exe
-      // 生命周期就此终结——立刻回收它，而不是等 `_cleanupOldApks` 的 7 天 GC 兜底（那个
-      // GC 只在下次更新检查触发时才跑，关闭自动检查 / neverRemind 短路时永不跑，导致升级
-      // 后 updates 目录里几百 MB 安装包一直残留，BUG-517）。纯函数守卫：仅安装成功分支、
-      // 路径非空、且必须是 updates 根目录下的直属文件才删，绝不越界删任意路径。
-      final String? installerToDelete = installerToDeleteAfterSuccessfulHandoff(
-        installed: result.status == WindowsUpdateHandoffStatus.installed,
-        installerPath: result.record.installerPath,
-        updatesDirPath: updatesDir.path,
-      );
-      if (installerToDelete != null) {
-        try {
-          final File installer = File(installerToDelete);
-          if (await installer.exists()) await installer.delete();
-        } catch (e, stack) {
-          // best-effort：删失败（AV/索引器占用等）不影响成功提示；下次 7 天 GC 兜底。
-          ErrorLogService.instance.log(
-            'UpdateChecker.windowsHandoff.deleteInstaller',
-            e,
-            stack,
-          );
-          debugPrint('[Fushi] delete installed update installer failed: $e');
-        }
-      }
-
-      // TODO-1149 根因修复：安装成功时被这次更新用的下载 `.staging` 暂存根也生命周期终结
-      // （promote 只删了内层 {id} 子目录，留下空根）——与安装包一起立刻回收，不留空根等
-      // 7 天 GC 兜底（消除 updates 目录里空 `.staging` 根无限堆积）。纯函数守卫同安装包：
-      // 仅安装成功、路径为 updates 根直属文件、按命名规则重建的 `.staging` 目录才删，绝不
-      // 越界删任意路径。
-      final String? stagingDirToDelete =
-          stagingDirToDeleteAfterSuccessfulHandoff(
-            installed: result.status == WindowsUpdateHandoffStatus.installed,
-            installerPath: result.record.installerPath,
-            updatesDirPath: updatesDir.path,
-          );
-      if (stagingDirToDelete != null) {
-        try {
-          final Directory stagingDir = Directory(stagingDirToDelete);
-          if (await stagingDir.exists()) {
-            await stagingDir.delete(recursive: true);
-          }
-        } catch (e, stack) {
-          // best-effort：删失败（AV/句柄占用等）不影响成功提示；下次 GC 按 mtime 兜底。
-          ErrorLogService.instance.log(
-            'UpdateChecker.windowsHandoff.deleteStaging',
-            e,
-            stack,
-          );
-          debugPrint('[Fushi] delete installed update staging dir failed: $e');
-        }
-      }
-
-      ErrorLogService.instance.log(
-        'UpdateChecker.windowsHandoff',
-        'status=${result.status.name}, target=${result.record.targetVersion}, '
-            'current=$currentVersion, installer=${result.record.installerPath}, '
-            'launcherPid=${result.record.launcherPid ?? 'unknown'}, '
-            'pid=${result.record.installerPid ?? 'unknown'}, '
-            'log=${result.record.innoLogPath}, '
-            'logExists=${result.record.innoLogExists}, '
-            'failureType=${result.record.installerFailureType ?? 'unknown'}',
-      );
-      if (!context.mounted) return;
-      await showAppDialog<void>(
-        context: context,
-        barrierDismissible:
-            result.status == WindowsUpdateHandoffStatus.installed,
-        builder: (_) => WindowsUpdateHandoffResultDialog(result: result),
-      );
-    } catch (e, stack) {
-      ErrorLogService.instance.log('UpdateChecker.windowsHandoff', e, stack);
-      debugPrint('[Fushi] windows update handoff reconcile failed: $e');
-    }
-  }
-
-  /// macOS 更新握手对账（Phase 3）：启动时读握手标记，据「当前版本是否已到目标」+
-  /// 脚本写的 result 判定替换结果并提示，然后清理本轮 scratch。成功 → 删标记；未完成
-  /// → 保留标记供退避、弹「更新未完成」并给「前往下载」入口。与 Windows 的
-  /// Windows 对账平级，经 [reconcilePendingInstallerHandoff] 分派。
-  static Future<void> _reconcileMacInstallerHandoff(
-    BuildContext context,
-    String currentVersion,
-  ) async {
-    if (!canShowDialogFromContext(context)) {
-      const String message =
-          'dialog navigator unavailable before mac handoff reconcile';
-      ErrorLogService.instance.log('UpdateChecker.macHandoff', message);
-      debugPrint('[Fushi] mac update handoff reconcile deferred: $message');
-      return;
-    }
-    try {
-      // 与 Windows 同：把兜底 GC 挂到启动 reconcile，不依赖用户动作确定性回收旧包。
-      await _cleanupOldApks(currentVersion);
-
-      final Directory updatesDir = await updatesDirectoryForCurrentPlatform();
-      final MacUpdateHandoffResult? result = await MacUpdateHandoff.reconcile(
-        markerFile: MacUpdateHandoff.markerFile(updatesDir),
-        resultFile: MacUpdateHandoff.resultFile(updatesDir),
+      final UpdateHandoffOutcome? outcome = await updater.reconcileHandoff(
         currentVersion: currentVersion,
+        updatesDir: updatesDir,
       );
-      if (result == null) return;
-
-      final bool installed = result.status == MacUpdateHandoffStatus.installed;
-      // 清理本轮替换 scratch（脚本/日志/暂存/备份）；标记本身仅在成功时已被 reconcile
-      // 删除，未完成时保留供退避，故清理排除标记与 result 文件。
-      await _cleanupMacUpdateScratch(updatesDir);
-
-      ErrorLogService.instance.log(
-        'UpdateChecker.macHandoff',
-        'status=${result.status.name}, target=${result.record.targetVersion}, '
-            'current=$currentVersion, '
-            'message=${result.message ?? ''}',
-      );
-
-      if (!context.mounted) return;
+      if (outcome == null || !context.mounted) return;
       await showAppDialog<void>(
         context: context,
-        barrierDismissible: installed,
-        builder: (BuildContext ctx) {
-          if (installed) {
-            return FushiAlertDialog(
-              title: Text(t.update_install_success_title),
-              content: Text(
-                t.update_install_success_message(
-                  version: result.record.targetVersion,
-                ),
-              ),
-              actions: <Widget>[
-                FushiTextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: Text(t.update_hide),
-                ),
-              ],
-            );
-          }
-          final String detail = (result.message ?? '').trim();
-          return FushiAlertDialog(
-            title: Text(t.update_install_incomplete_title),
-            content: Text(
-              detail.isEmpty
-                  ? t.update_mac_install_incomplete_message
-                  : '${t.update_mac_install_incomplete_message}\n\n$detail',
-            ),
-            actions: <Widget>[
-              FushiTextButton(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  launchUrl(
-                    Uri.parse(
-                      'https://github.com/$kGitHubRepo/releases/latest',
-                    ),
-                    mode: LaunchMode.externalApplication,
-                  );
-                },
-                child: Text(t.update_download),
-              ),
-              FushiTextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: Text(t.update_hide),
-              ),
-            ],
-          );
-        },
+        barrierDismissible: outcome.installed,
+        builder: (_) => UpdateHandoffResultDialog(outcome: outcome),
       );
     } catch (e, stack) {
-      ErrorLogService.instance.log('UpdateChecker.macHandoff', e, stack);
-      debugPrint('[Fushi] mac update handoff reconcile failed: $e');
-    }
-  }
-
-  /// best-effort 清理 macOS 替换 scratch（`mac-update-*.sh` / `.log` / `.backup` /
-  /// `.extracted` 等），排除握手标记与 result 文件（未完成时它们需保留供退避）。避免这些
-  /// 非临时后缀的普通文件被 [selectStaleUpdateArtifacts] 当「安装包」占用 keep-newest 名额。
-  static Future<void> _cleanupMacUpdateScratch(Directory updatesDir) async {
-    try {
-      if (!updatesDir.existsSync()) return;
-      const String keepMarker = MacUpdateHandoff.markerFileName;
-      const String keepResult = MacUpdateHandoff.resultFileName;
-      for (final FileSystemEntity entity in updatesDir.listSync()) {
-        final String name = updatePathLeafName(entity.path);
-        if (!name.startsWith('mac-update-')) continue;
-        if (name == keepMarker || name == keepResult) continue;
-        try {
-          if (entity is Directory) {
-            entity.deleteSync(recursive: true);
-          } else {
-            entity.deleteSync();
-          }
-        } catch (e) {
-          debugPrint('[UpdateChecker] mac scratch cleanup delete failed: $e');
-        }
-      }
-    } catch (e) {
-      debugPrint('[UpdateChecker] mac scratch cleanup scan failed: $e');
+      ErrorLogService.instance.log('UpdateChecker.installerHandoff', e, stack);
+      debugPrint('[Fushi] update handoff reconcile failed: $e');
     }
   }
 

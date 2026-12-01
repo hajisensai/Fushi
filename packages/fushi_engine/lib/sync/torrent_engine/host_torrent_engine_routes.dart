@@ -62,8 +62,6 @@ class _HostNotReady implements Exception {
 Future<PeerTorrentLeaseStore> _leasesOf(HostTorrentEngine engine) async =>
     await engine.leases() ?? (throw const _HostNotReady());
 
-final RegExp _hashPattern = RegExp(r'^[0-9a-f]{40}$|^[0-9a-f]{64}$');
-
 Future<Map<Object?, Object?>> _body(
   shelf.Request request, {
   int maxBytes = 1024 * 1024,
@@ -136,7 +134,7 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
           return shelf.Response(405);
         }
         final String hash = seg[1].toLowerCase();
-        if (!_hashPattern.hasMatch(hash)) return _bad('malformed torrent id');
+        if (!isTorrentInfoHashHex(hash)) return _bad('malformed torrent id');
         // 租约归属是远程可见性的唯一判据：host 自己的种子、别的已配对设备交来
         // 的种子，对这台设备都「不存在」（同样回 404，不泄露是否有人在下）。
         if (!await (await _leasesOf(engine)).ownedBy(hash, owner)) {

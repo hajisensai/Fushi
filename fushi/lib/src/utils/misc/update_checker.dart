@@ -12,7 +12,6 @@
 library;
 
 export 'package:fushi/src/utils/misc/update_transfer.dart';
-export 'package:fushi_engine/updates/release_model.dart';
 
 import 'dart:async';
 import 'dart:convert';

@@ -19,7 +19,7 @@ const int _kDefaultDownloadConnections =
 const int _kDefaultMinSegmentBytes = DownloadPlan.kDefaultMinPartBytes;
 
 /// 单个分片最终下载失败前的有界重试次数（指数退避）。耗尽仍失败 → orchestrator 抛出，
-/// 由 [_downloadCandidate] 整体退回单线程路径（绝不半成品 promote）。
+/// 由 [_downloadUpdateAssetUncoalesced] 整体退回单流逐源（绝不半成品 promote）。
 const int _kSegmentMaxAttempts = 3;
 
 /// 打开一次下载请求。与通用下载引擎同形（[ResumableDownloadOpen]），单流 / 分片两条
@@ -507,21 +507,88 @@ Future<File> _downloadUpdateAssetUncoalesced({
     );
   }
 
-  // 候选并发竞速选源（TODO-683，实现 + 门控见 race part orderedCandidatesAfterRace）。
-  final List<String> orderedCandidates = await orderedCandidatesAfterRace(
-    candidateUrls: candidateUrls,
-    asset: asset,
-    stagingPaths: stagingPaths,
-    connectionCount: connectionCount,
-    minSegmentBytes: minSegmentBytes,
-    metadata: metadata,
-    openUrl: openUrl,
-    pinnedCandidateUrl: pinnedCandidateUrl,
-  );
-
   final List<UpdateDownloadAttemptFailure> failures =
       <UpdateDownloadAttemptFailure>[];
-  for (final String url in orderedCandidates) {
+
+  // 多连接分片（TODO-596）：全部候选进**同一份**计划，由引擎的选源账本按实测吞吐派片、
+  // 某家失败就冷却换家（BUG-5673：不再先赛跑选一家、再单源分片）。偏好档见
+  // [_updateSourcePreference]：钉住的来源先用，中转镜像只在首选来源都连不上时才派片。
+  // 只在「真会分片」时进：并发 > 1、尺寸切得出多片、没有单流续传残留（续传接着单流
+  // 走，换路只会让 If-Range 失配重下）。
+  final _UpdateDownloadMetadata? segMetadata =
+      await _UpdateDownloadMetadata.read(stagingPaths.metadataFile);
+  final File? alreadyComplete = await _promotePartIfComplete(
+    paths,
+    stagingPaths,
+    asset,
+    version,
+    segMetadata,
+  );
+  if (alreadyComplete != null) {
+    onProgress?.call(1);
+    return alreadyComplete;
+  }
+  final int? knownSize = asset.sizeBytes ?? segMetadata?.sizeBytes;
+  final bool sizePermitsSegmentation =
+      knownSize == null ||
+      DownloadPlan.partCountForConnections(
+            totalBytes: knownSize,
+            connectionCount: connectionCount,
+            minPartBytes: minSegmentBytes,
+          ) >
+          1;
+  if (connectionCount > 1 &&
+      sizePermitsSegmentation &&
+      await _resumeOffsetForPart(
+            stagingPaths.partFile,
+            asset,
+            version,
+            segMetadata,
+          ) ==
+          0) {
+    cancellation?.throwIfCancelled();
+    try {
+      final File? segmented = await _downloadSegmented(
+        asset: asset,
+        version: version,
+        paths: paths,
+        stagingPaths: stagingPaths,
+        candidateUrls: candidateUrls,
+        sourcePreference: _updateSourcePreference(
+          candidateUrls,
+          pinnedCandidateUrl: pinnedCandidateUrl,
+        ),
+        openUrl: openUrl,
+        metadata: segMetadata,
+        connectionCount: connectionCount,
+        minSegmentBytes: minSegmentBytes,
+        cancellation: cancellation,
+        onProgress: onProgress,
+        onDiagnostics: onDiagnostics,
+      );
+      if (segmented != null) return segmented;
+      // null = 门控退化或分片失败（分片半截已丢弃）：落下方单流逐个候选。
+    } on UpdateDownloadCancelledException {
+      rethrow;
+    } catch (e, stack) {
+      if (cancellation?.isCancelled ?? false) {
+        throw const UpdateDownloadCancelledException();
+      }
+      // 完整性错（大小 / sha256 不符，引擎已删坏档）：记一笔，仍走单流逐源重下。
+      failures.add(
+        UpdateDownloadAttemptFailure(
+          url: candidateUrls.first,
+          error: e,
+          stack: stack,
+        ),
+      );
+      onSourceFailure?.call(candidateUrls.first, e, stack);
+    }
+  }
+
+  // 单流（不支持 Range / 小文件 / 续传 / 分片失败）：按候选序逐个尝试——用户钉住的来源
+  // 恒在首位，中转镜像在后（[downloadUrlCandidates] 的序就是偏好序）。
+  for (final String url in candidateUrls) {
     cancellation?.throwIfCancelled();
     try {
       final _UpdateDownloadMetadata? currentMetadata =
@@ -543,7 +610,7 @@ Future<File> _downloadUpdateAssetUncoalesced({
         version,
         currentMetadata,
       );
-      return await _downloadCandidate(
+      return await _downloadCandidateSingle(
         asset: asset,
         version: version,
         paths: paths,
@@ -552,9 +619,6 @@ Future<File> _downloadUpdateAssetUncoalesced({
         openUrl: openUrl,
         metadata: currentMetadata,
         resumeOffset: resumeOffset,
-        connectionCount: connectionCount,
-        minSegmentBytes: minSegmentBytes,
-        cancellation: cancellation,
         onProgress: onProgress,
         onDiagnostics: onDiagnostics,
       );
@@ -571,7 +635,6 @@ Future<File> _downloadUpdateAssetUncoalesced({
       onSourceFailure?.call(url, e, stack);
     }
   }
-
   // 全候选失败：抛出**最具诊断价值**的那个错误——[selectRepresentativeDownloadFailure]
   // 优先锚定直连失败（真问题=需代理），不被列表末尾死镜像 host-lookup 污染（详见其 doc）。
   final UpdateDownloadAttemptFailure? representative =
@@ -579,76 +642,6 @@ Future<File> _downloadUpdateAssetUncoalesced({
   Error.throwWithStackTrace(
     representative?.error ?? Exception('All download sources failed'),
     representative?.stack ?? StackTrace.current,
-  );
-}
-
-Future<File> _downloadCandidate({
-  required UpdateAsset asset,
-  required String version,
-  required UpdateDownloadPaths paths,
-  required _UpdateDownloadStagingPaths stagingPaths,
-  required String url,
-  required UpdateDownloadOpen openUrl,
-  required _UpdateDownloadMetadata? metadata,
-  required int resumeOffset,
-  int connectionCount = 1,
-  int minSegmentBytes = _kDefaultMinSegmentBytes,
-  UpdateDownloadCancellation? cancellation,
-  void Function(double value)? onProgress,
-  UpdateDownloadDiagnosticsCallback? onDiagnostics,
-  bool restarted = false,
-}) async {
-  // 多线程分片入口（TODO-596）：仅当请求并发 > 1、且不是从断点续传/重启路径进来时，
-  // 先尝试对**当前 url** 分段并发。任一门控不满足或分段失败 → 返回 null，落到下方现有
-  // 单连接体（restarted/resumeOffset 的精密逻辑完全不动）。源回退仍由外层
-  // _downloadUpdateAssetUncoalesced 的 candidateUrls 循环负责，此处不重做源选择。
-  //
-  // **已知 size 预门控**：size（asset / 续传 metadata）已知且切不出多段（小文件）时，
-  // 根本不进 orchestrator、不发探针——保证小文件单线程路径零额外请求（不破坏现有
-  // 单线程行为与续传测试）。size 未知（纯 GFW 302 无 Content-Length）才让探针去拿
-  // 总大小。
-  final int? knownSize = asset.sizeBytes ?? metadata?.sizeBytes;
-  final bool sizePermitsSegmentation =
-      knownSize == null ||
-      DownloadPlan.partCountForConnections(
-            totalBytes: knownSize,
-            connectionCount: connectionCount,
-            minPartBytes: minSegmentBytes,
-          ) >
-          1;
-  if (connectionCount > 1 &&
-      resumeOffset == 0 &&
-      !restarted &&
-      sizePermitsSegmentation) {
-    final File? segmented = await _downloadSegmented(
-      asset: asset,
-      version: version,
-      paths: paths,
-      stagingPaths: stagingPaths,
-      url: url,
-      openUrl: openUrl,
-      metadata: metadata,
-      connectionCount: connectionCount,
-      minSegmentBytes: minSegmentBytes,
-      cancellation: cancellation,
-      onProgress: onProgress,
-      onDiagnostics: onDiagnostics,
-    );
-    if (segmented != null) return segmented;
-    // null = 门控退化或分片失败（分片半截已丢弃）：落单流整体重下。
-  }
-  return _downloadCandidateSingle(
-    asset: asset,
-    version: version,
-    paths: paths,
-    stagingPaths: stagingPaths,
-    url: url,
-    openUrl: openUrl,
-    metadata: metadata,
-    resumeOffset: resumeOffset,
-    onProgress: onProgress,
-    onDiagnostics: onDiagnostics,
-    restarted: restarted,
   );
 }
 
@@ -883,21 +876,40 @@ Future<bool> _hasSegmentedProgress(
   }
 }
 
+/// 分片计划里各候选的偏好档（[DownloadSource.preference]，越小越先）：用户在设置里
+/// 钉住的来源 0；首选来源（官网 Cloudflare / GitHub 直连）1；中转镜像
+/// （[isGitHubMirrorUrl]）2——用户 2026-10-18 拍板「中转只在连不上 Cloudflare 与 GitHub
+/// 时才启用」。档内谁快派给谁由引擎账本按实测吞吐决定。
+Map<String, int> _updateSourcePreference(
+  List<String> candidateUrls, {
+  String? pinnedCandidateUrl,
+}) => <String, int>{
+  for (final String url in candidateUrls)
+    url: url == pinnedCandidateUrl
+        ? 0
+        : isGitHubMirrorUrl(url)
+        ? 2
+        : 1,
+};
+
 /// **多连接分片下载（TODO-596）**，引擎是通用的 [SegmentedDownloader]（与推荐包同一套：
-/// 预分配单文件随机写、按片持久化进度跨进程续传、`If-Range` 同版本约束、取够即断）。
-/// 这里只做自更新专属的外层：探针拿总长与校验子 → 按连接数切计划 → 写 staging
-/// metadata → 跑引擎 → 进度 / 诊断换算 → staging→final promote。
+/// 预分配单文件随机写、按片持久化进度跨进程续传、各来源各自的 `If-Range` 同版本约束、
+/// 取够即断、按实测吞吐跨来源派片）。这里只做自更新专属的外层：探针拿总长与校验子 →
+/// 全部候选进一份计划 → 写 staging metadata → 跑引擎 → 进度 / 诊断换算 →
+/// staging→final promote。
 ///
-/// 只对**当前 [url]** 展开（多源回退仍由外层候选循环负责）。返回 null = 不适合 / 没
-/// 成功分片，调用方退单流：来源不支持 Range、总长未知、切不出多片、某片所有重试
-/// 耗尽、下到一半服务端换包。用户取消 → 抛 [UpdateDownloadCancelledException]，半截
-/// 与进度留着下次续。完整性（大小 / sha256）不符 → 引擎删档并抛错，不退单流。
+/// 探针按偏好序逐个试，第一个回 206 且给出总长的来源定下总长与它的校验子；其余来源的
+/// 校验子由引擎在各自首个 206 上记下。返回 null = 不适合 / 没成功分片，调用方退单流：
+/// 没有来源支持 Range、总长未知、切不出多片、某片所有来源与重试耗尽、下到一半服务端
+/// 换包。用户取消 → 抛 [UpdateDownloadCancelledException]，半截与进度留着下次续。
+/// 完整性（大小 / sha256）不符 → 引擎删档并抛错。
 Future<File?> _downloadSegmented({
   required UpdateAsset asset,
   required String version,
   required UpdateDownloadPaths paths,
   required _UpdateDownloadStagingPaths stagingPaths,
-  required String url,
+  required List<String> candidateUrls,
+  required Map<String, int> sourcePreference,
   required UpdateDownloadOpen openUrl,
   required _UpdateDownloadMetadata? metadata,
   required int connectionCount,
@@ -907,25 +919,36 @@ Future<File?> _downloadSegmented({
   UpdateDownloadDiagnosticsCallback? onDiagnostics,
 }) async {
   await _deleteLegacySegmentFiles(stagingPaths);
-  final Uri uri = Uri.parse(url);
-  final String? knownValidator = metadata?.etag ?? metadata?.lastModified;
-
-  final RangedDownloadProbe? probe = await probeRangedDownload(
-    open: openUrl,
-    uri: uri,
-    validator: knownValidator,
-    firstByteTimeout: _dlTimeouts.firstByte,
-  );
-  if (probe == null) return null; // 源不支持 Range / 打不开 → 单流（换源更完整）。
+  final List<String> probeOrder = <String>[...candidateUrls]
+    ..sort(
+      (String a, String b) =>
+          (sourcePreference[a] ?? 0).compareTo(sourcePreference[b] ?? 0),
+    );
+  String? probedUrl;
+  RangedDownloadProbe? probe;
+  for (final String url in probeOrder) {
+    cancellation?.throwIfCancelled();
+    final RangedDownloadProbe? result = await probeRangedDownload(
+      open: openUrl,
+      uri: Uri.parse(url),
+      firstByteTimeout: _dlTimeouts.firstByte,
+    );
+    if (result == null) continue; // 不支持 Range / 打不开：试下一家。
+    probedUrl = url;
+    probe = result;
+    break;
+  }
+  if (probe == null || probedUrl == null) return null;
   final int? total = probe.totalBytes ?? asset.sizeBytes ?? metadata?.sizeBytes;
   if (total == null || total <= 0) return null;
   final DownloadPlan plan = DownloadPlan.forConnections(
-    urls: <String>[url],
+    urls: candidateUrls,
     totalBytes: total,
     connectionCount: connectionCount,
     minPartBytes: minSegmentBytes,
     sha256: asset.sha256Digest,
     version: version,
+    sourcePreference: sourcePreference,
   );
   if (plan.isSinglePart) return null;
 
@@ -940,7 +963,8 @@ Future<File?> _downloadSegmented({
   );
   await segMetadata.write(stagingPaths.metadataFile);
 
-  final String sourceHost = hostLabelForUpdateUrl(url);
+  // 诊断里的「来源」= 最近一次领片的那家（多来源并拉时随账本派片变化）。
+  String activeUrl = probedUrl;
   final Stopwatch stopwatch = Stopwatch()..start();
   var lastDiagnosticsMs = -_kDownloadDiagnosticsInterval.inMilliseconds;
   int? startedBytes;
@@ -963,8 +987,8 @@ Future<File?> _downloadSegmented({
     final int resumedFrom = startedBytes ?? 0;
     callback(
       UpdateDownloadDiagnostics(
-        sourceUrl: url,
-        sourceHost: sourceHost,
+        sourceUrl: activeUrl,
+        sourceHost: hostLabelForUpdateUrl(activeUrl),
         receivedBytes: received,
         totalBytes: total,
         bytesPerSecond: updateDownloadBytesPerSecond(
@@ -986,10 +1010,12 @@ Future<File?> _downloadSegmented({
     progressFile: _segmentedProgressFile(stagingPaths),
     open: openUrl,
     concurrency: connectionCount.clamp(1, DownloadPlan.kMaxConnections),
-    maxAttemptsPerPart: _kSegmentMaxAttempts,
+    // 每片至少让每个候选各试一次：首选来源全挂时还轮得到中转镜像。
+    maxAttemptsPerPart: math.max(_kSegmentMaxAttempts, candidateUrls.length),
     initialValidators: <String, String>{
-      if (probe.validator != null) url: probe.validator!,
+      if (probe.validator != null) probedUrl: probe.validator!,
     },
+    onSourcePicked: (String url) => activeUrl = url,
     firstByteTimeout: _dlTimeouts.firstByte,
     bodyTimeout: _dlTimeouts.body,
     isCancelled: () => cancellation?.isCancelled ?? false,

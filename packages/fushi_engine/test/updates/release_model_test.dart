@@ -1,5 +1,5 @@
 import 'package:fushi_engine/updates/release_model.dart';
-import 'package:fushi_engine/utils/misc/sha256_digest.dart';
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:test/test.dart';
 
 Map<String, dynamic> _release(
@@ -149,6 +149,46 @@ void main() {
         releaseSequenceFromPlatformBuildNumber('${1000000000 + 100 * 42 + 1}'),
         42,
       );
+    });
+  });
+
+  group('资产命名的轨道判据（各平台安装器共用）', () {
+    test('assetTrackOf 按资产名里嵌的版本串认轨', () {
+      expect(
+        assetTrackOf('fushi-1.2.3-debug.45-windows-setup.exe'),
+        UpdateChannel.debug,
+      );
+      expect(
+        assetTrackOf('fushi-1.2.3-beta.7-arm64-v8a.apk'),
+        UpdateChannel.beta,
+      );
+      expect(assetTrackOf('fushi-1.2.3-macos-arm64.zip'), UpdateChannel.stable);
+    });
+
+    test('assetMatchesChannel：debug 通道只装 debug 构建，其余通道不装 debug 构建', () {
+      const String debug = 'fushi-1.2.3-debug.45-x86_64.flatpak';
+      const String beta = 'fushi-1.2.3-beta.7-x86_64.flatpak';
+      const String stable = 'fushi-1.2.3-x86_64.flatpak';
+      expect(assetMatchesChannel(debug, UpdateChannel.debug), isTrue);
+      expect(assetMatchesChannel(stable, UpdateChannel.debug), isFalse);
+      for (final UpdateChannel c in <UpdateChannel>[
+        UpdateChannel.stable,
+        UpdateChannel.beta,
+      ]) {
+        expect(assetMatchesChannel(debug, c), isFalse);
+        expect(assetMatchesChannel(beta, c), isTrue);
+        expect(assetMatchesChannel(stable, c), isTrue);
+      }
+    });
+  });
+
+  group('sha256 判据（全仓单一来源）', () {
+    test('kSha256HexPattern 与 isSha256Hex 同一口径', () {
+      final String hex = 'a' * 64;
+      expect(isSha256Hex(hex), isTrue);
+      expect(RegExp('^$kSha256HexPattern\$').hasMatch(hex), isTrue);
+      expect(isSha256Hex(hex.toUpperCase()), isFalse);
+      expect(normalizeSha256Digest('sha256:${hex.toUpperCase()}'), hex);
     });
   });
 }

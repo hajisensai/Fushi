@@ -523,9 +523,9 @@ void main() {
     // 根因：`_cleanupOldApks` 的过期完整安装包回收（selectStaleUpdateArtifacts）此前
     // 只在 `_check`（检查更新）路径调用；用户关闭自动检查 / neverRemind 短路时它永不跑，
     // 旧安装包在 updates 目录无限堆积（用户报告「安装包没有自动清除」）。修复把兜底 GC
-    // 挂到每次 Windows 启动的 `_reconcileWindowsInstallerHandoff` 入口。这条路径
-    // 是平台耦合 static 方法（依赖 Platform.isWindows / 平台目录 / 弹窗上下文），无法在
-    // 纯 Dart 单测里端到端跑，故用源码扫描守卫锚定接线，防未来重构悄悄摘掉它复发。
+    // 挂到每次启动的交接对账入口 `reconcilePendingInstallerHandoff`（交接成功后的安装包 /
+    // 暂存回收在各平台安装器的 `reconcileHandoff` 里）。这条路径依赖平台目录 / 弹窗上下文，
+    // 无法在纯 Dart 单测里端到端跑，故用源码扫描守卫锚定接线，防未来重构悄悄摘掉它复发。
     late final String source;
     setUpAll(() {
       source = File(
@@ -533,9 +533,9 @@ void main() {
       ).readAsStringSync();
     });
 
-    test('_reconcileWindowsInstallerHandoff 内调用 _cleanupOldApks', () {
+    test('reconcilePendingInstallerHandoff 内调用 _cleanupOldApks', () {
       final int reconcileIdx = source.indexOf(
-        '_reconcileWindowsInstallerHandoff(',
+        'static Future<void> reconcilePendingInstallerHandoff(',
       );
       expect(
         reconcileIdx,
@@ -557,18 +557,21 @@ void main() {
       );
     });
 
-    test('TODO-1149：reconcile 内握手成功调 stagingDirToDeleteAfterSuccessfulHandoff '
+    test('TODO-1149：Windows 交接对账成功调 stagingDirToDeleteAfterSuccessfulHandoff '
         '即刻清 .staging 暂存根', () {
-      final int reconcileIdx = source.indexOf(
-        '_reconcileWindowsInstallerHandoff(',
+      final String windows = File(
+        'lib/src/utils/misc/updaters/windows_updater.dart',
+      ).readAsStringSync();
+      final int reconcileIdx = windows.indexOf(
+        'Future<UpdateHandoffOutcome?> reconcileHandoff(',
       );
       expect(reconcileIdx, greaterThanOrEqualTo(0));
-      final int nextMethodIdx = source.indexOf(
-        'static bool canShowDialogFromContext',
+      final int endIdx = windows.indexOf(
+        'UpdateHandoffOutcome windowsHandoffOutcome(',
         reconcileIdx,
       );
-      expect(nextMethodIdx, greaterThan(reconcileIdx));
-      final String body = source.substring(reconcileIdx, nextMethodIdx);
+      expect(endIdx, greaterThan(reconcileIdx));
+      final String body = windows.substring(reconcileIdx, endIdx);
       expect(
         body.contains('stagingDirToDeleteAfterSuccessfulHandoff('),
         isTrue,
@@ -599,7 +602,10 @@ void main() {
         greaterThanOrEqualTo(0),
         reason: '_runDownloadAndInstall 必须存在',
       );
-      final int end = source.indexOf('_reconcileWindowsInstallerHandoff(', idx);
+      final int end = source.indexOf(
+        'static Future<void> reconcilePendingInstallerHandoff(',
+        idx,
+      );
       expect(end, greaterThan(idx));
       final String body = source.substring(idx, end);
       expect(
