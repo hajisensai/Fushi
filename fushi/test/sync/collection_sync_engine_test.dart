@@ -915,6 +915,51 @@ void main() {
       expect(await rowOf(a.db, 'Again'), isNotNull, reason: '本机的空合集不被自己的旧墓碑解散');
     });
 
+    test('整理器 / 目录合集的空行不带标记，对端不建（只认用户的合集）', () async {
+      for (final CollectionOrigin origin in <CollectionOrigin>[
+        CollectionOrigin.ai,
+        CollectionOrigin.rule,
+        CollectionOrigin.folder,
+      ]) {
+        await a.db.createMediaCollection('O-${origin.dbValue}', origin: origin);
+      }
+      final CollectionManifest local = await loadLocalCollectionManifest(a.db);
+      expect(
+        local.collections.map((CollectionManifestEntry e) => e.createdEmptyAt),
+        everyElement(isNull),
+      );
+      await a.sync(cloud);
+      await b.sync(cloud);
+      expect(await b.db.getAllMediaCollections(), isEmpty);
+    });
+
+    test('合并后来源不是 user 的条目，标记作废（不信对端自称）', () {
+      const CollectionManifest remote = CollectionManifest(
+        collections: <CollectionManifestEntry>[
+          CollectionManifestEntry(
+            name: 'R',
+            collectionType: 'playlist',
+            origin: 'rule',
+            createdEmptyAt: 100,
+          ),
+        ],
+      );
+      final CollectionSyncOutcome out = CollectionSyncEngine.merge(
+        local: const CollectionManifest(
+          collections: <CollectionManifestEntry>[],
+        ),
+        remote: remote,
+        lastSyncedAtMs: 0,
+        nowMs: 1000,
+      );
+      expect(
+        out.merged.collections.where(
+          (CollectionManifestEntry e) => e.createdEmptyAt != null,
+        ),
+        isEmpty,
+      );
+    });
+
     test('标记不新于移出墓碑：作废、剪掉，与合并顺序无关', () {
       const CollectionManifest stale = CollectionManifest(
         collections: <CollectionManifestEntry>[

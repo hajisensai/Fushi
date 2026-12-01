@@ -641,6 +641,40 @@ void main() {
       );
     });
 
+    // 拍板 design-b7-backup-game-identity：同 id 即同一款是第一级，在线同步同样适用——
+    // 备份恢复出来的库保留原 id，之后一边重新刮削成另一个条目，仍是同一行。
+    test('裸 id 命中但刮削 id 冲突：在线同步仍对上同一行', () async {
+      final FushiDatabase host = memDb();
+      final FushiDatabase client = memDb();
+      await seedGame(
+        host,
+        '1700000000000001',
+        name: 'Clannad',
+        sources: <String, String>{'vndb': 'v4'},
+      );
+      await host.addTagToGame('1700000000000001', await tagId(host, '原版'));
+      await seedGame(
+        client,
+        '1700000000000001',
+        name: 'Clannad FV',
+        sources: <String, String>{'vndb': 'v999'},
+      );
+      await syncPair(client, host);
+      expect(await names(client.getTagsForGame('1700000000000001')), <String>{
+        '原版',
+      }, reason: 'id 是添加时刻铸出的行身份，比刮削 id 硬');
+      expect(
+        (await GameIdentityIndex.load(
+          client,
+        )).resolve(<String>['vndb:v4', '1700000000000001']),
+        isA<GameIdentityMatched>().having(
+          (GameIdentityMatched r) => r.id,
+          'id',
+          '1700000000000001',
+        ),
+      );
+    });
+
     test('一边有外部 id、一边没有时仍可按标题对号（不算冲突）', () async {
       final FushiDatabase host = memDb();
       final FushiDatabase client = memDb();

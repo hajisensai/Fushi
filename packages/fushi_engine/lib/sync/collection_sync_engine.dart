@@ -580,6 +580,8 @@ class CollectionSyncEngine {
   ///
   /// - 死条目（合集墓碑）永远保留——它就是知识本身，不带标记。
   /// - 有成员的活条目不带标记：它以后再被移空就是「移空的壳」，照常解散。
+  /// - 不是用户的合集（合并后的 [CollectionManifestEntry.origin] 不是 `user`）不带标记：
+  ///   空合集只有用户建的才算数，整理器的空行不是意图（与本机清单同一判据）。
   /// - 无成员的活条目：标记比条目里最新的成员移出戳严格新（[compareSyncStamps]，毒戳
   ///   按 0）才留——那是移空之后又建了一个空合集；否则是旧的空合集后来被移空过，标记
   ///   作废。留下的标记截到 [capFutureSyncStamp]，毒戳不随结果扩散。
@@ -596,7 +598,9 @@ class CollectionSyncEngine {
     }
     final int? marker = e.createdEmptyAt;
     int? keptMarker;
-    if (marker != null && e.members.isEmpty) {
+    if (marker != null &&
+        e.members.isEmpty &&
+        CollectionOrigin.parse(e.origin) == CollectionOrigin.user) {
       int? newestRemoval;
       for (final CollectionMemberTombstone t in e.memberTombstones) {
         newestRemoval = newerSyncStamp(
@@ -1087,8 +1091,15 @@ Future<CollectionManifest> loadLocalCollectionManifest(FushiDatabase db) async {
         organizeKey: row.organizeKey,
         organizeAliases: (decodeOrganizeAliases(row.organizeAliases).toList()
           ..sort()),
-        // BUG-5715：有行、没成员 = 用户建的空合集（移空的会被移空自删，留不下行）。
-        createdEmptyAt: items.isEmpty ? row.createdAt : null,
+        // BUG-5715：用户的合集（`origin == user`）有行、没成员 = 用户建的空合集
+        // （移空的会被移空自删，留不下行）。整理器 / 目录合集（ai / rule / folder）
+        // 的空行不是谁的意图（归组器重建、整理落空），不带标记——否则用户移空的系列
+        // 合集会被归组器重建成空行、带着标记扩散到所有设备。
+        createdEmptyAt:
+            items.isEmpty &&
+                CollectionOrigin.parse(row.origin) == CollectionOrigin.user
+            ? row.createdAt
+            : null,
       ),
     );
   }
