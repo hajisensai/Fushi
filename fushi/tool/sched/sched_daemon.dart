@@ -160,11 +160,14 @@ class SchedDaemonLocked implements Exception {
 }
 
 class _Session {
-  _Session(this.id, this.wire, this.pid, this.purpose);
+  _Session(this.id, this.wire, this.pid, this.purpose, this.generation);
   final String id;
   final SchedWire wire;
   final int pid;
   final String purpose;
+
+  /// The client's kSchedGeneration (its hello).
+  final int generation;
   final Set<String> jobs = <String>{};
   bool gone = false;
 }
@@ -682,6 +685,10 @@ class SchedDaemon {
       'killed': t.killed ? true : null,
       'speculative': t.duplicateOf != null ? true : null,
       'peakMb': peakMb,
+      // The generation of a client whose analyze came in the generation-11
+      // form (SchedAnalyzeWork.legacy): the clean-up condition of that
+      // compatibility layer counts these (docs/bugs, heavy-lease.md).
+      'legacyAnalyzeFrom': _legacyAnalyzeFrom(j),
     }..removeWhere((String _, Object? v) => v == null);
     try {
       appendBoundedLog(
@@ -691,6 +698,13 @@ class SchedDaemon {
     } on FileSystemException catch (e) {
       _log('tasks.jsonl: $e');
     }
+  }
+
+  /// The client generation of [j] when its work is an analyze in the
+  /// generation-11 form ([SchedAnalyzeWork.legacy]), else null.
+  static int? _legacyAnalyzeFrom(_Job? j) {
+    final SchedWork? w = j?.work;
+    return w is SchedAnalyzeWork && w.legacy ? j!.session.generation : null;
   }
 
   /// Runs [body]; an exception is logged (never silently dropped).
@@ -778,6 +792,7 @@ class SchedDaemon {
       wire,
       m['pid'] is int ? m['pid']! as int : 0,
       '${m['purpose'] ?? '?'}',
+      generation,
     );
     _sessions[s.id] = s;
     _idleSinceUs = null;
