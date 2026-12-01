@@ -45,6 +45,46 @@ export const FEEDBACK_WIRE = Object.freeze({
   ]),
 });
 
+/**
+ * 附件槽位名：由上面的个数**只派生这一次**。上传校验（feedback.js / feedback_files.js）、各处读附件的
+ * 路由（反馈人 / 开发者签名接口 / 反馈 JSON API / 网页处理台）与 app 侧生成的 Dart（logSlot /
+ * screenshotSlot / fileSlot / isFileSlot）都从这里拼，不再各写 `s[0-2]` / `f[0-2]`——契约改了个数，
+ * 收与取两侧一起变（BUG-5493 那类「上传收下、读取 404」写不出来）。槽位名只含小写字母与数字，
+ * 可直接拼进正则（test/wire_contract.test.js 断言）。
+ */
+export const FEEDBACK_SLOTS = Object.freeze({
+  log: 'log',
+  screenshots: Object.freeze(Array.from({ length: FEEDBACK_WIRE.screenshots }, (_, i) => `s${i}`)),
+  video: FEEDBACK_WIRE.videoSlot,
+  files: Object.freeze(Array.from({ length: FEEDBACK_WIRE.files }, (_, i) => `f${i}`)),
+});
+
+/** 全部附件槽位（日志、截图、视频、样本文件）。 */
+export const FEEDBACK_ATTACHMENT_SLOTS = Object.freeze([
+  FEEDBACK_SLOTS.log,
+  ...FEEDBACK_SLOTS.screenshots,
+  FEEDBACK_SLOTS.video,
+  ...FEEDBACK_SLOTS.files,
+]);
+
+/**
+ * 槽位集合的正则源串：一个捕获组 `(a|b|…)`，拼进路由正则用。
+ * @param {readonly string[]} slots
+ * @returns {string}
+ */
+export function slotGroupSource(slots) {
+  return `(${slots.join('|')})`;
+}
+
+/**
+ * 整串只匹配 slots 之一的正则。
+ * @param {readonly string[]} slots
+ * @returns {RegExp}
+ */
+export function slotRegExp(slots) {
+  return new RegExp(`^${slotGroupSource(slots)}$`);
+}
+
 /** 每个共享常量的说明（生成进 Dart 的文档注释；测试断言每个键都有一条）。 */
 export const FEEDBACK_WIRE_DOCS = Object.freeze({
   titleMax: '标题最长字数。',
@@ -52,7 +92,7 @@ export const FEEDBACK_WIRE_DOCS = Object.freeze({
   contactMax: '联系方式最长字数。',
   replyMax: '一条追加说明 / 回复的最长字数。',
   devNoteMax: '开发者批改的最长字数。',
-  screenshots: '每条反馈最多几张截图（槽位 s0..s2）。',
+  screenshots: '每条反馈最多几张截图（槽位名见 screenshotSlot）。',
   screenshotMaxBytes: '单张截图字节上限。',
   screenshotMaxSide: '截图单边像素上限；超了服务端回 415 `bad_image_dimensions`，永远传不上去。',
   screenshotMaxPixels: '截图总像素上限。',
@@ -64,7 +104,7 @@ export const FEEDBACK_WIRE_DOCS = Object.freeze({
     + 'Worker 前先过 Cloudflare 边缘的请求体上限（Free / Pro 100 MB，没写进制），1e8 在两种口径下都过得去。'
     + '客户端原件不超过它就原样上传，超了才压缩。',
   videoSlot: '视频附件的槽位名。',
-  files: '样本文件附件（字幕 / 书 / 音视频原件 / 词典 / Markdown……，槽位 f0..）个数上限。',
+  files: '样本文件附件（字幕 / 书 / 音视频原件 / 词典 / Markdown……，槽位名见 fileSlot）个数上限。',
   fileMaxBytes: '单个样本文件上限：100 MB（十进制，与视频同口径）。',
   fileBytesPerIpDay:
     '每个上传 IP 每天（UTC 日窗口）样本文件总字节上限：100 MiB（录屏另有一份额度，两者互不挤占，'

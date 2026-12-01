@@ -76,20 +76,6 @@ export function findRoute(routes, method, path) {
 }
 
 /**
- * 某角色的会话 / 签名能不能走这条请求（只看角色，不看凭据本身）。
- * @param {readonly Route[]} routes
- * @param {string} role
- * @param {string} method
- * @param {string} path
- * @returns {boolean}
- */
-export function routeAllowedFor(routes, role, method, path) {
-  const hit = findRoute(routes, method, path);
-  if (!hit) return false;
-  return !hit.route.roles || hit.route.roles.includes(role);
-}
-
-/**
  * @param {PathSpec} spec
  * @returns {string}
  */

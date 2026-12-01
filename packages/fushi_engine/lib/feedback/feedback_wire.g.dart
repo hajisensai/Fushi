@@ -20,7 +20,7 @@ abstract final class FeedbackLimits {
   /// 开发者批改的最长字数。
   static const int devNoteMax = 8000;
 
-  /// 每条反馈最多几张截图（槽位 s0..s2）。
+  /// 每条反馈最多几张截图（槽位名见 screenshotSlot）。
   static const int screenshots = 3;
 
   /// 单张截图字节上限。
@@ -47,7 +47,7 @@ abstract final class FeedbackLimits {
   /// 视频附件的槽位名。
   static const String videoSlot = 'v0';
 
-  /// 样本文件附件（字幕 / 书 / 音视频原件 / 词典 / Markdown……，槽位 f0..）个数上限。
+  /// 样本文件附件（字幕 / 书 / 音视频原件 / 词典 / Markdown……，槽位名见 fileSlot）个数上限。
   static const int files = 3;
 
   /// 单个样本文件上限：100 MB（十进制，与视频同口径）。
@@ -97,12 +97,23 @@ abstract final class FeedbackLimits {
     'avi',
   };
 
-  /// 第 [index] 个样本文件的槽位名（`f0`..）。
-  static String fileSlot(int index) => 'f$index';
+  /// 日志附件的槽位名。
+  static const String logSlot = 'log';
+
+  /// 截图槽位名，共 [screenshots] 个。
+  static const List<String> screenshotSlots = <String>['s0', 's1', 's2'];
+
+  /// 第 [index] 张截图的槽位名。
+  static String screenshotSlot(int index) => screenshotSlots[index];
+
+  /// 样本文件槽位名，共 [files] 个。
+  static const List<String> fileSlots = <String>['f0', 'f1', 'f2'];
+
+  /// 第 [index] 个样本文件的槽位名。
+  static String fileSlot(int index) => fileSlots[index];
 
   /// [slot] 是不是样本文件槽位。
-  static bool isFileSlot(String slot) => _fileSlot.hasMatch(slot);
-  static final RegExp _fileSlot = RegExp(r'^f[0-2]$');
+  static bool isFileSlot(String slot) => fileSlots.contains(slot);
 
   /// 每 IP 日额度在 [now] 之后的下一次重置时刻：服务端按 UTC 日窗口计，即下一个 UTC 零点。
   static DateTime dailyQuotaResetAfter(DateTime now) {

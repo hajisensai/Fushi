@@ -99,7 +99,7 @@ import {
   textFlags,
 } from './feedback_guard.js';
 import { REPO_BUG_LIMITS, ciRepoBugList, ciRepoBugSync } from './feedback_repo_bugs.js';
-import { FEEDBACK_WIRE } from '../contract/feedback_wire.js';
+import { FEEDBACK_SLOTS, FEEDBACK_WIRE, slotRegExp } from '../contract/feedback_wire.js';
 
 export const CATEGORIES = ['bug', 'suggestion', 'other'];
 export const STATUSES = ['open', 'in_progress', 'resolved', 'wont_fix', 'duplicate', 'closed'];
@@ -164,8 +164,8 @@ export const RELEASE_CHANNELS = ['debug', 'beta', 'stable'];
 export const RELEASE_PLATFORMS = ['android', 'windows', 'macos', 'ios', 'linux'];
 export const RELEASE_VERSION_RE = /^[A-Za-z0-9.+-]{1,64}$/;
 
-/** 整段读进内存的小附件槽位（日志 / 截图）；v0 与 f0..f2 走流式（putStreamedAttachment）。 */
-const SLOT_RE = /^(log|s[0-2])$/;
+/** 整段读进内存的小附件槽位（日志 / 截图）；视频与样本文件走流式（putStreamedAttachment）。 */
+export const INLINE_SLOT_RE = slotRegExp([FEEDBACK_SLOTS.log, ...FEEDBACK_SLOTS.screenshots]);
 const VIDEO_SLOT = FEEDBACK_WIRE.videoSlot;
 /** 大附件：流式上传、占视频池、按视频保留期清理（has_video = 1）。 */
 const LARGE_KINDS = ['video', 'file'];
@@ -173,7 +173,7 @@ const isLarge = (a) => LARGE_KINDS.includes(a.kind);
 /** 视频上传时客户端声明的 Content-Type 白名单（存库的类型以魔数嗅探为准）。 */
 const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime'];
 const VIDEO_EXT = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' };
-const SCREENSHOT_SLOT_RE = /^s[0-2]$/;
+export const SCREENSHOT_SLOT_RE = slotRegExp(FEEDBACK_SLOTS.screenshots);
 export const FEEDBACK_ID_RE = /^[A-Za-z0-9_-]{8,16}$/;
 
 /**
@@ -641,7 +641,7 @@ export const ATTACHMENT_MAX_BYTES = Math.max(FEEDBACK_LIMITS.logMaxBytes, FEEDBA
 
 /** PUT /v1/feedback/:id/attachments/:slot。同一槽位只收一次（重试拿到 409 slot_taken 即可视为已传）。 */
 export async function putAttachment(env, row, slot, bytes, now) {
-  if (!SLOT_RE.test(slot)) throw new HttpError(400, 'bad_slot');
+  if (!INLINE_SLOT_RE.test(slot)) throw new HttpError(400, 'bad_slot');
   if (now - row.created_at > FEEDBACK_LIMITS.attachWindowMs) throw new HttpError(403, 'attach_window_closed');
   const existing = parseAttachments(row);
   if (existing.some((a) => a.slot === slot)) throw new HttpError(409, 'slot_taken');
@@ -1469,7 +1469,7 @@ const EMPTY = new Uint8Array();
 /** 反馈人接口的公共属性：按 IP 过读限流，凭据是回执或账户签名（处理函数按资源验）。 */
 const reporter = { limiter: 'read', cache: 'none', auth: 'reporter' };
 /** App 端开发者 / 协查接口：签名 + 角色。 */
-const dev = (roles) => ({ limiter: 'read', cache: 'none', auth: 'signature', roles });
+const dev = (roles) => ({ limiter: 'read', cache: 'none', auth: 'developerSignature', roles });
 /** CI 回填：Bearer FEEDBACK_CI_TOKEN。 */
 const ci = { limiter: 'read', cache: 'none', auth: 'ciToken' };
 

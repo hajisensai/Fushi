@@ -155,7 +155,8 @@ async function route(request, env, now, ctx) {
     c.account = resolved ?? null;
   }
   if (r.body !== undefined && !signsBody) c.bytes = await readBodyBytes(request, r.body);
-  if (r.roles) requireRoles(c.account, r.roles);
+  // 默认拒绝：要求角色的凭据一律验角色（路由没写 roles 时按空表拒；checkRouteCredentials 已在加载时拦下）。
+  if (CREDENTIALS[r.auth].requiresRoles) requireRoles(c.account, r.roles ?? []);
   // 匿名读是同一份公开数据：边缘缓存一分钟；带签名的结果随观看者变，不缓存。
   if (r.cache === 'edge' && !c.account) return cachedRead(c.url.toString(), ctx, () => r.handler(c));
   return r.handler(c);

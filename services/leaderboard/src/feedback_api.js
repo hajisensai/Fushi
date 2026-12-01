@@ -16,6 +16,7 @@
 
 import { HttpError, json, parseJsonBytes, readBodyBytes } from './util.js';
 import { ANY } from './router.js';
+import { FEEDBACK_ATTACHMENT_SLOTS, slotGroupSource } from '../contract/feedback_wire.js';
 import { canViewFeedback } from './roles.js';
 import { API_KEY_LIMITS, apiKeyAccount, createApiKey, listApiKeys, revokeApiKey } from './api_keys.js';
 import { cleanKeyLabel } from './decisions_api.js';
@@ -27,6 +28,8 @@ export const FEEDBACK_KEY_PREFIX = 'ffk_';
 export const FEEDBACK_KEY_RE = /^ffk_[A-Za-z0-9_-]{43}$/;
 export const FEEDBACK_KEY_LIMITS = API_KEY_LIMITS;
 export const FEEDBACK_API_PREFIX = '/v1/agent/feedback';
+/** 取附件（相对 FEEDBACK_API_PREFIX 的余下路径）：槽位由契约 FEEDBACK_ATTACHMENT_SLOTS 派生。 */
+export const FEEDBACK_API_ATTACHMENT_RE = new RegExp(`^([A-Za-z0-9_-]{8,16})/a/${slotGroupSource(FEEDBACK_ATTACHMENT_SLOTS)}$`);
 
 /** 反馈密钥：开发者与 triage 都能签，只能读反馈、写内部批改。 */
 export const FEEDBACK_KEY_KIND = Object.freeze({
@@ -154,7 +157,7 @@ async function routeFeedbackApi(request, env, url, now) {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
     return json(await devView(env, await feedbackById(env, m[1])), 200, noStore);
   }
-  if ((m = /^([A-Za-z0-9_-]{8,16})\/a\/(log|s[0-2]|v0|f[0-2])$/.exec(rest))) {
+  if ((m = FEEDBACK_API_ATTACHMENT_RE.exec(rest))) {
     if (method !== 'GET') throw new HttpError(405, 'method_not_allowed');
     return attachmentResponse(env, await feedbackById(env, m[1]), m[2], url.searchParams.get('view') === 'text', {
       range: request.headers.get('Range'),

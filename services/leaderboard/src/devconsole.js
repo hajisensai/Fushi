@@ -44,6 +44,7 @@ import { consumeCode, requestCode, resolveEmailAccount } from './email.js';
 import { esc } from './pages.js';
 import { LIGHTBOX_STYLE, lightboxImage } from './lightbox.js';
 import { FILE_EXTENSIONS } from './feedback_files.js';
+import { FEEDBACK_ATTACHMENT_SLOTS, slotGroupSource } from '../contract/feedback_wire.js';
 import {
   STATUSES,
   attachmentResponse,
@@ -432,7 +433,7 @@ ${f.aiSummary ? `<span class="sum muted">AI：${esc(f.aiSummary)}</span>` : ''}
 <nav class="tabs">${tabs}</nav>
 ${searchForm}
 <div class="card">${rows || `<p class="muted">${q ? '没有匹配的反馈。' : '没有反馈。'}</p>`}</div>
-${foot}${toTop}`, { signedIn: true, triage: dev.role !== 'dev' }));
+${foot}${toTop}`, { signedIn: true, triage: !isDeveloper(dev.role) }));
 }
 
 const CHANNEL_LABEL = { debug: '调试版', beta: '测试版', stable: '正式版' };
@@ -848,7 +849,7 @@ async function detailPage(env, id, dev) {
     const body = m.body ? `<div class="body">${esc(m.body)}</div>` : '';
     return `<div class="msg ${m.author}"><div class="muted">${who} · ${esc(fmtTime(m.createdAt))}${st}</div>${body}</div>`;
   }).join('');
-  const triage = dev.role !== 'dev';
+  const triage = !isDeveloper(dev.role);
   const options = STATUSES.map((s) => `<option value="${s}"${s === f.status ? ' selected' : ''}>${esc(STATUS_LABEL[s])}</option>`).join('');
   const reporter = f.reporter
     ? `${esc(f.reporter.nickname)}#${String(f.reporter.discriminator).padStart(4, '0')}`
@@ -1270,7 +1271,7 @@ export const DEV_CONSOLE_ROUTES = Object.freeze([
     handler: (c) => detailPage(c.env, c.params[0], c.account),
   },
   {
-    method: 'GET', path: new RegExp(`^/dev/f/${FID}/a/(log|s[0-2]|v0|f[0-2])$`), ...viewer, doc: '反馈附件',
+    method: 'GET', path: new RegExp(`^/dev/f/${FID}/a/${slotGroupSource(FEEDBACK_ATTACHMENT_SLOTS)}$`), ...viewer, doc: '反馈附件',
     handler: async (c) => attachmentResponse(
       c.env, await feedbackById(c.env, c.params[0]), c.params[1], c.url.searchParams.get('view') === 'text', {
         range: c.request.headers.get('Range'),

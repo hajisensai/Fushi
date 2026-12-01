@@ -3,10 +3,31 @@
 import { describe, expect, it } from 'vitest';
 import { BASE, call, lastCode, makeEnv, nextIp, pngHeader, registerUser } from './harness.js';
 import { ACCOUNT_ROLES, canViewFeedback } from '../src/roles.js';
-import { routeAllowedFor } from '../src/router.js';
+import { describeRoutes } from '../src/router.js';
 import { ROUTES } from '../src/routes.js';
+import { CREDENTIALS, routeAllowedFor } from '../src/credentials.js';
+import { FEEDBACK_ATTACHMENT_SLOTS, slotGroupSource } from '../contract/feedback_wire.js';
 
-const consoleRouteAllowed = (role, method, path) => routeAllowedFor(ROUTES, role, method, path);
+/** 路由的身份：方法 + 路径（describeRoutes 的前半行，空白压成一个）。 */
+const routeKey = (r) => describeRoutes([r]).split('  [')[0].replace(/\s+/g, ' ');
+
+const SLOTS = slotGroupSource(FEEDBACK_ATTACHMENT_SLOTS);
+/** triage 能走的全部角色路由（政策本身；新路由给 triage 开权限要在这里显式加一行）。 */
+const TRIAGE_ROUTE_KEYS = [
+  `GET /dev`,
+  `GET /dev/f/([A-Za-z0-9_-]{8,16})`,
+  `GET /dev/f/([A-Za-z0-9_-]{8,16})/a/${SLOTS}`,
+  String.raw`GET /dev/f/([A-Za-z0-9_-]{8,16})\.json`,
+  `GET /dev/feedback.json`,
+  `GET /dev/keys`,
+  `GET /v1/dev/feedback`,
+  `GET /v1/dev/feedback/([A-Za-z0-9_-]{8,16})`,
+  `GET /v1/dev/feedback/([A-Za-z0-9_-]{8,16})/attachments/([a-z0-9]{1,4})`,
+  `POST /dev/f/([A-Za-z0-9_-]{8,16})/note`,
+  `POST /dev/fkeys/([A-Za-z0-9_-]{1,16})/revoke`,
+  `POST /dev/keys`,
+  `POST /v1/dev/feedback/([A-Za-z0-9_-]{8,16})/notes`,
+];
 
 const NOW = Date.UTC(2026, 10, 26, 12);
 const basic = { Authorization: `Basic ${btoa('admin:pw')}` };
@@ -74,20 +95,23 @@ describe('角色表', () => {
     expect((await as(env, u, 'GET', '/v1/me')).data.role).toBe('triage');
   });
 
-  it('triage 处理台可走的路由（路由表 roles 字段）只含反馈只读、批改与自己的反馈密钥', () => {
-    const id = 'AbCdEfGh12';
-    const ok = [['GET', '/dev'], ['GET', '/dev/feedback.json'], ['GET', `/dev/f/${id}`], ['GET', `/dev/f/${id}.json`],
-      ['GET', `/dev/f/${id}/a/log`], ['GET', `/dev/f/${id}/a/s0`], ['GET', `/dev/f/${id}/a/v0`], ['GET', `/dev/f/${id}/a/f2`],
-      ['POST', `/dev/f/${id}/note`], ['GET', '/dev/keys'], ['POST', '/dev/keys'], ['POST', '/dev/fkeys/k1/revoke']];
-    const no = [['POST', `/dev/f/${id}`], ['GET', '/dev/decisions'], ['GET', '/dev/decisions.json'], ['GET', '/dev/stats'],
-      ['GET', '/dev/stats.json'], ['GET', '/dev/project'], ['GET', '/dev/notices'], ['POST', '/dev/keys/k1/revoke'],
-      ['POST', '/dev/d/abc'], ['GET', `/dev/f/${id}/note`]];
-    for (const [m, p] of ok) expect([m, p, consoleRouteAllowed('triage', m, p)]).toEqual([m, p, true]);
-    for (const [m, p] of no) expect([m, p, consoleRouteAllowed('triage', m, p)]).toEqual([m, p, false]);
-    for (const [m, p] of [...ok, ...no]) {
-      expect(consoleRouteAllowed('dev', m, p)).toBe(true);
-      expect(consoleRouteAllowed('user', m, p)).toBe(false);
+  it('要求角色的路由（从路由表派生）：dev 全能走、user 全不能走；triage 能走的只含反馈只读、批改与自己的反馈密钥', () => {
+    const gated = ROUTES.filter((r) => CREDENTIALS[r.auth].requiresRoles);
+    expect(gated.length).toBeGreaterThan(20);
+    for (const r of gated) {
+      const k = routeKey(r);
+      expect([k, r.roles.includes('dev'), r.roles.includes('user')]).toEqual([k, true, false]);
     }
+    expect(gated.filter((r) => r.roles.includes('triage')).map(routeKey).sort()).toEqual([...TRIAGE_ROUTE_KEYS].sort());
+  });
+
+  it('routeAllowedFor 按凭据默认拒绝：要求角色的路由没列进 roles 的角色不可走', () => {
+    const id = 'AbCdEfGh12';
+    for (const r of ['triage', 'dev']) expect(routeAllowedFor(ROUTES, r, 'GET', `/dev/f/${id}`)).toBe(true);
+    expect(routeAllowedFor(ROUTES, 'triage', 'POST', `/dev/f/${id}`)).toBe(false);
+    expect(routeAllowedFor(ROUTES, 'user', 'GET', '/v1/dev/feedback')).toBe(false);
+    // 不要求角色的凭据（这里是登录入口）对任何角色都可走。
+    expect(routeAllowedFor(ROUTES, 'user', 'POST', '/dev/login')).toBe(true);
   });
 });
 

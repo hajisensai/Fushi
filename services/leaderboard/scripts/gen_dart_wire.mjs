@@ -8,7 +8,7 @@
 
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { FEEDBACK_WIRE, FEEDBACK_WIRE_DOCS } from '../contract/feedback_wire.js';
+import { FEEDBACK_SLOTS, FEEDBACK_WIRE, FEEDBACK_WIRE_DOCS } from '../contract/feedback_wire.js';
 
 export const DART_WIRE_PATH = new URL(
   '../../../packages/fushi_engine/lib/feedback/feedback_wire.g.dart',
@@ -53,15 +53,26 @@ export function renderFeedbackWireDart() {
     out.push(`  /// ${doc}\n`);
     out.push(member(key, value));
   }
-  const files = FEEDBACK_WIRE.files;
-  if (!(files >= 1 && files <= 10)) throw new Error('feedback wire contract: files must be 1..10 (slot regex f[0-N])');
+  // 槽位名：与 Worker 同取契约 FEEDBACK_SLOTS（只派生一次），不在 Dart 侧再拼 's$i' / 'f$i'。
+  const quoted = (slots) => slots.map(dartString).join(', ');
   out.push('\n');
-  out.push('  /// 第 [index] 个样本文件的槽位名（`f0`..）。\n');
-  out.push("  static String fileSlot(int index) => 'f$index';\n");
+  out.push('  /// 日志附件的槽位名。\n');
+  out.push(`  static const String logSlot = ${dartString(FEEDBACK_SLOTS.log)};\n`);
+  out.push('\n');
+  out.push('  /// 截图槽位名，共 [screenshots] 个。\n');
+  out.push(`  static const List<String> screenshotSlots = <String>[${quoted(FEEDBACK_SLOTS.screenshots)}];\n`);
+  out.push('\n');
+  out.push('  /// 第 [index] 张截图的槽位名。\n');
+  out.push('  static String screenshotSlot(int index) => screenshotSlots[index];\n');
+  out.push('\n');
+  out.push('  /// 样本文件槽位名，共 [files] 个。\n');
+  out.push(`  static const List<String> fileSlots = <String>[${quoted(FEEDBACK_SLOTS.files)}];\n`);
+  out.push('\n');
+  out.push('  /// 第 [index] 个样本文件的槽位名。\n');
+  out.push('  static String fileSlot(int index) => fileSlots[index];\n');
   out.push('\n');
   out.push('  /// [slot] 是不是样本文件槽位。\n');
-  out.push('  static bool isFileSlot(String slot) => _fileSlot.hasMatch(slot);\n');
-  out.push(`  static final RegExp _fileSlot = RegExp(r'^f[0-${files - 1}]$');\n`);
+  out.push('  static bool isFileSlot(String slot) => fileSlots.contains(slot);\n');
   out.push('\n');
   out.push('  /// 每 IP 日额度在 [now] 之后的下一次重置时刻：服务端按 UTC 日窗口计，即下一个 UTC 零点。\n');
   out.push('  static DateTime dailyQuotaResetAfter(DateTime now) {\n');

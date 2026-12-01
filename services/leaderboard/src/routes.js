@@ -36,7 +36,7 @@ import { recordPing } from './installs.js';
 import { USAGE_LIMITS, recordAiUsage } from './ai_usage.js';
 import { NOTICE_LIMITS, handleNotices } from './notices.js';
 import { SRS_DONATION_ROUTES } from './srs_donations.js';
-import { requireEnvToken } from './credentials.js';
+import { checkRouteCredentials, requireEnvToken } from './credentials.js';
 
 const JSON_BODY_MAX = 16 * 1024;
 /** 心跳体很小（installId + 版本 + 平台 + 通道）。 */
@@ -282,7 +282,7 @@ const WRITE_ROUTES = [
 ];
 
 /** 全部路由，按优先级排好。 */
-export const ROUTES = Object.freeze([
+export const ROUTES = checkRouteCredentials(Object.freeze([
   ...HEAD_ROUTES,
   ...DECISIONS_API_ROUTES,
   ...SRS_DONATION_ROUTES,
@@ -292,7 +292,7 @@ export const ROUTES = Object.freeze([
   ...ACCOUNT_ENTRY_ROUTES,
   ...READ_ROUTES,
   ...WRITE_ROUTES,
-]);
+]));
 
 /**
  * 分发器执行的凭据（credentials.js 里 enforcedBy: 'dispatcher' 的每一种都必须在这里有实现）。
@@ -301,6 +301,7 @@ export const ROUTES = Object.freeze([
  */
 export const AUTH_RESOLVERS = Object.freeze({
   signature: (c) => c.auth(c.bytes || new Uint8Array(), { mutating: c.request.method !== 'GET' }),
+  developerSignature: (c) => c.auth(c.bytes || new Uint8Array(), { mutating: c.request.method !== 'GET' }),
   signatureOptional: (c) => c.auth(new Uint8Array(), { optional: true, unknownAsAnonymous: true }),
   signatureIfPresent: (c) => (c.request.headers.get('X-Fushi-Account') ? c.auth(c.bytes || new Uint8Array(), { mutating: true }) : null),
   ciToken: (c) => (requireEnvToken(c.request, c.env, 'ciToken'), null),

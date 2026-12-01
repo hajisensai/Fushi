@@ -14,10 +14,10 @@
 // 成本：与视频同走大附件池（budget.js 'video' 池）与按 IP 的日字节额度，保留期同视频（创建 30 天 /
 // 结案 7 天先到者），见 feedback.js putStreamedAttachment / purgeFeedbackVideos。
 
-import { FEEDBACK_WIRE } from '../contract/feedback_wire.js';
+import { FEEDBACK_SLOTS, FEEDBACK_WIRE, slotRegExp } from '../contract/feedback_wire.js';
 
-/** 样本文件槽位（f0..，个数是共享常量 files）。 */
-export const FILE_SLOT_RE = new RegExp(`^f[0-${FEEDBACK_WIRE.files - 1}]$`);
+/** 样本文件槽位（名字与个数由契约 FEEDBACK_SLOTS.files 派生）。 */
+export const FILE_SLOT_RE = slotRegExp(FEEDBACK_SLOTS.files);
 
 /**
  * 扩展名 → 魔数分组。键集合必须等于共享白名单 FEEDBACK_WIRE.fileExtensions（contract/feedback_wire.js，
