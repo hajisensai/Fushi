@@ -21,7 +21,6 @@ import 'package:fushi/src/pages/implementations/feedback/feedback_compose_page.d
 import 'package:fushi/src/pages/implementations/feedback/feedback_compose_prefill.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_detail_page.dart';
 import 'package:fushi/src/utils/misc/clipboard_image.dart';
-import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';

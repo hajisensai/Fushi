@@ -24,7 +24,6 @@ import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show ImageZoomFrame;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/channel_constants.dart';
-import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';

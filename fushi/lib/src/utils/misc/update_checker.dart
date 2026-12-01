@@ -25,7 +25,6 @@ import 'package:flutter/material.dart' as legacy show Theme;
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'package:fushi/src/utils/misc/mac_update_handoff.dart';
 import 'package:fushi/src/utils/misc/flatpak_updater.dart'
     show describeManagedInstallFailure;
 import 'package:fushi/src/utils/misc/platform_updater.dart';

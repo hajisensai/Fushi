@@ -6,7 +6,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/feedback/feedback_fix_progress.dart';
-import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
 
 const int _now = 1760000000000;

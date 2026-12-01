@@ -865,17 +865,6 @@ Future<void> _deleteLegacySegmentFiles(
   }
 }
 
-/// staging 里有分片路径留下的进度（上次下到一半被取消 / 杀进程）。
-Future<bool> _hasSegmentedProgress(
-  _UpdateDownloadStagingPaths stagingPaths,
-) async {
-  try {
-    return await _segmentedProgressFile(stagingPaths).exists();
-  } catch (_) {
-    return false;
-  }
-}
-
 /// 分片计划里各候选的偏好档（[DownloadSource.preference]，越小越先）：用户在设置里
 /// 钉住的来源 0；首选来源（官网 Cloudflare / GitHub 直连）1；中转镜像
 /// （[isGitHubMirrorUrl]）2——用户 2026-10-18 拍板「中转只在连不上 Cloudflare 与 GitHub

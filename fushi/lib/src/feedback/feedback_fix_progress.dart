@@ -15,7 +15,6 @@ import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/updates/app_update_check.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
-import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
 
 /// 「正在打包」的窗口：debug 通道每次 push 都出包，标记后这段时间内还没回填多半是在构建。

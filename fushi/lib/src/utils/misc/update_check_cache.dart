@@ -1,8 +1,6 @@
 import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:convert';
 
-import 'package:fushi/src/utils/misc/platform_updater.dart';
-
 /// TODO-1024 / BUG-479：app 自更新「检查更新」的**结果缓存**。
 ///
 /// 根因：旧 `UpdateChecker._check` 每次都冷查 GitHub（新建 `HttpClient`、对直连 + 镜像
