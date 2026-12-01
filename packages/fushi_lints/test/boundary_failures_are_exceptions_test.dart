@@ -204,6 +204,53 @@ String boundary(String raw, String other, List<dynamic> m) {
           t.lintAt(src, 'l[1]'),
         ]);
       },
+      'syncCallbackClosures_inlined_asyncCallbacksNot':
+          (BoundaryFailuresTest t) async {
+            // PR #4738 第三次复审：交给 SDK 同步回调成员（map / where / fold …）的闭包在调用处
+            // 执行，体里的访问并入边界的 try 体；交给它们的函数 / 构造 tear-off 算一次访问；
+            // 外面判过段数的校验穿过闭包照样认。交给 Future.then 的回调不在这里抛，不算。
+            const String src = '''
+class Foo {
+  Foo.fromJson(Map<String, dynamic> j) : v = j['v'] as int;
+  final int v;
+}
+
+class EmptyError extends Error {}
+
+int parse(String s) => s.isEmpty ? throw EmptyError() : 1;
+
+Object? boundary(
+  String raw,
+  List<dynamic> items,
+  List<Map<String, dynamic>> maps,
+  Future<int> f,
+) {
+  try {
+    final List<String> parts = raw.split(':');
+    final List<String> a = <int>[0].map((int _) => parts[1]).toList();
+    final List<String> b = <int>[0].map((int _) => raw.split(':')[1]).toList();
+    final List<Object?> c = items.map((e) => e as Map<String, dynamic>).toList();
+    final List<int> d = <String>['a'].map(parse).toList();
+    final List<Foo> e = maps.map(Foo.fromJson).toList();
+    if (parts.length >= 2) {
+      final List<String> g = <int>[0].map((int _) => parts[1]).toList();
+      a.addAll(g);
+    }
+    f.then((int _) => parts[1]);
+    return '\$a\$b\$c\$d\$e';
+  } on Exception {
+    return null;
+  }
+}
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'parts[1]'),
+              t.lintAt(src, "raw.split(':')[1]"),
+              t.lintAt(src, 'e as Map<String, dynamic>'),
+              t.lintAt(src, 'parse', occurrence: 1),
+              t.lintAt(src, 'Foo.fromJson', occurrence: 1),
+            ]);
+          },
       'lengthGuardedSplit_notReported': (BoundaryFailuresTest t) async {
         // 先判过段数、段数够这次下标的定位访问是带校验的解析，不计（PR #4738 复审：
         // `parseProcStatStartTime` 先判 `fields.length < 20` 再取 `fields[19]`）。段数校验不够

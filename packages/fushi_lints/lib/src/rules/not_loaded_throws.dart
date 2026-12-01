@@ -408,7 +408,7 @@ typedef _Leaf = bool Function(Expression leaf, bool holds);
 bool _dominated(AstNode access, _Leaf leaf) {
   AstNode child = access;
   for (AstNode? p = access.parent; p != null; p = p.parent) {
-    if (p is FunctionBody) return false;
+    if (p is FunctionBody && !isInlineClosureBody(p)) return false;
     switch (p) {
       case IfStatement(:final Expression expression):
         if (identical(child, p.thenStatement) &&
@@ -696,7 +696,7 @@ final class ResolvedLocalFacts implements LocalFacts {
 
 FunctionBody? _bodyAround(AstNode node) {
   for (AstNode? p = node; p != null; p = p.parent) {
-    if (p is FunctionBody) return p;
+    if (p is FunctionBody && !isInlineClosureBody(p)) return p;
   }
   return null;
 }
@@ -804,6 +804,90 @@ class _LocalDeclarationFinder extends CodeVisitor {
 /// 已解析的调用 [call] 是不是落到 SDK（`dart:*`）的成员上。
 bool resolvedSdkMember(MethodInvocation call) =>
     call.methodName.element?.library?.uri.isScheme('dart') ?? false;
+
+/// SDK 里在调用处**同步**执行回调的成员名（声明库须是 `dart:core` / `dart:collection`，见
+/// [syncCallbackCallee]）：集合的遍历 / 归约 / 查找 / 排序 / 原地改写、`List.generate`、
+/// `Map` 的 `putIfAbsent` / `update`、`String` 的按匹配替换。`Iterable.map` / `where` /
+/// `expand` 这类惰性的也算——回调在遍历它的地方执行，紧跟着的 `toList()` / `for` 就在同一处。
+const Set<String> syncCallbackMembers = <String>{
+  'any',
+  'every',
+  'expand',
+  'firstWhere',
+  'fold',
+  'forEach',
+  'generate',
+  'indexWhere',
+  'lastIndexWhere',
+  'lastWhere',
+  'map',
+  'putIfAbsent',
+  'reduce',
+  'removeWhere',
+  'replaceAllMapped',
+  'replaceFirstMapped',
+  'retainWhere',
+  'singleWhere',
+  'skipWhile',
+  'sort',
+  'splitMapJoin',
+  'takeWhile',
+  'update',
+  'updateAll',
+  'where',
+};
+
+/// [callee] 是不是 SDK 同步执行回调的成员（[syncCallbackMembers]，按声明库 + 名字认）。
+bool syncCallbackCallee(Element? callee) {
+  final Uri? uri = callee?.library?.uri;
+  return uri != null &&
+      (uri.toString() == 'dart:core' || uri.toString() == 'dart:collection') &&
+      syncCallbackMembers.contains(callee!.name);
+}
+
+/// [arg] 是不是直接（可经具名实参）交给 SDK 同步回调成员的实参；[calleeOf] 给出调用
+/// （`MethodInvocation` / `InstanceCreationExpression`）落到的元素。
+bool syncCallbackArgument(
+  Expression arg,
+  Element? Function(AstNode call) calleeOf,
+) {
+  AstNode? p = arg.parent;
+  if (p is NamedArgument) p = p.parent;
+  if (p is! ArgumentList) return false;
+  final AstNode? call = p.parent;
+  if (call is! MethodInvocation && call is! InstanceCreationExpression) {
+    return false;
+  }
+  return syncCallbackCallee(calleeOf(call!));
+}
+
+/// 在调用处同步执行的闭包体：访问 / 抛出点并入外层体（[NotLoadedThrows.sitesOf] 下探时
+/// 登记），往外走找 `try`、支配性校验、局部变量的写都穿过它。异步 / 生成器闭包不算（失败
+/// 进 Future / 流，不在调用处抛）。
+final Expando<bool> _inlineClosureBodies = Expando<bool>('inline closure');
+
+/// [node] 是不是一段并入外层体的同步回调闭包体（见 [_inlineClosureBodies]）。
+bool isInlineClosureBody(AstNode node) =>
+    node is FunctionBody && (_inlineClosureBodies[node] ?? false);
+
+/// [closure] 若是同步回调（[syncCallbackArgument]、体不是 async / 生成器）就登记并返回 true。
+bool _enterInlineClosure(
+  FunctionExpression closure,
+  Element? Function(AstNode call) calleeOf,
+) {
+  final FunctionBody body = closure.body;
+  if (body.isAsynchronous || body.isGenerator) return false;
+  if (!syncCallbackArgument(closure, calleeOf)) return false;
+  _inlineClosureBodies[body] = true;
+  return true;
+}
+
+/// 已解析调用落到的元素（[syncCallbackArgument] 的 `calleeOf`）。
+Element? resolvedCallee(AstNode call) => switch (call) {
+  MethodInvocation() => call.methodName.element,
+  InstanceCreationExpression() => call.constructorName.element,
+  _ => null,
+};
 
 /// 函数体里的一处访问或抛出（见 [NotLoadedThrows]）。
 final class ThrowSite {
@@ -1174,7 +1258,10 @@ final class _World {
     if (site is ConstructorInitializer) return site;
     AstNode child = site;
     for (AstNode? p = site.parent; p != null; p = p.parent) {
-      if (p is FunctionBody || p is ConstructorInitializer) return p;
+      if (p is FunctionBody && !isInlineClosureBody(p) ||
+          p is ConstructorInitializer) {
+        return p;
+      }
       if (p is VariableDeclaration &&
           identical(p.initializer, child) &&
           (p.parent?.parent is FieldDeclaration ||
@@ -1844,12 +1931,25 @@ bool _executableWithBody(Element element) {
 }
 
 /// 已解析的一个体里的访问 / 抛出点（闭包与嵌套局部函数声明的体除外：它们各自是
-/// 可执行体，调用它们才是访问）。
+/// 可执行体，调用它们才是访问；交给 SDK 同步回调成员的闭包在调用处执行，并入这个体，
+/// 交给它的函数 / 构造 tear-off 同样算一次访问）。
 class _ResolvedSites extends CodeVisitor {
   final List<ThrowSite> sites = <ThrowSite>[];
 
   @override
-  void visitFunctionExpression(FunctionExpression node) {}
+  void visitFunctionExpression(FunctionExpression node) {
+    if (node.parent is FunctionDeclaration) return;
+    if (_enterInlineClosure(node, resolvedCallee)) node.body.accept(this);
+  }
+
+  @override
+  void visitConstructorReference(ConstructorReference node) {
+    final ConstructorElement? c = node.constructorName.element;
+    if (c != null && syncCallbackArgument(node, resolvedCallee)) {
+      sites.add(ThrowSite(node, c));
+    }
+    super.visitConstructorReference(node);
+  }
 
   @override
   void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}
@@ -1912,8 +2012,28 @@ class _ResolvedSites extends CodeVisitor {
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
-    final Element? target = resolvedAccessTarget(node);
+    final Element? target = resolvedAccessTarget(node) ?? _syncTearOff(node);
     if (target != null) sites.add(ThrowSite(node, target));
+  }
+
+  /// [node] 是交给 SDK 同步回调成员的方法 / 函数 tear-off（`xs.map(parse)`、
+  /// `xs.map(Foo.parse)`）：在调用处执行，算一次访问。
+  static Element? _syncTearOff(SimpleIdentifier node) {
+    final Element? element = node.element;
+    if (element is! MethodElement &&
+        element is! TopLevelFunctionElement &&
+        element is! LocalFunctionElement) {
+      return null;
+    }
+    final AstNode? parent = node.parent;
+    final AstNode expr =
+        parent is PrefixedIdentifier && identical(parent.identifier, node) ||
+            parent is PropertyAccess && identical(parent.propertyName, node)
+        ? parent!
+        : node;
+    return expr is Expression && syncCallbackArgument(expr, resolvedCallee)
+        ? element
+        : null;
   }
 
   @override
@@ -2471,7 +2591,8 @@ class _PatternNames extends CodeVisitor {
   }
 }
 
-/// 解析树里一个体的访问 / 抛出点（闭包与嵌套局部函数声明的体除外）。
+/// 解析树里一个体的访问 / 抛出点（闭包与嵌套局部函数声明的体除外；交给 SDK 同步回调
+/// 成员的闭包并入这个体，见 [_ResolvedSites]）。
 class _ParsedSites extends CodeVisitor {
   _ParsedSites(this.language, this.scope);
 
@@ -2497,7 +2618,16 @@ class _ParsedSites extends CodeVisitor {
   }
 
   @override
-  void visitFunctionExpression(FunctionExpression node) {}
+  void visitFunctionExpression(FunctionExpression node) {
+    if (node.parent is FunctionDeclaration) return;
+    if (_enterInlineClosure(node, _callee)) node.body.accept(this);
+  }
+
+  /// 解析树里调用落到的元素（查不到 = null，不当同步回调）。
+  Element? _callee(AstNode call) => switch (call) {
+    MethodInvocation() => _element(language._invoked(call, scope, <AstNode>{})),
+    _ => null,
+  };
 
   @override
   void visitFunctionDeclarationStatement(FunctionDeclarationStatement node) {}

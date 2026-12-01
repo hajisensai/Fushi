@@ -50,11 +50,11 @@ const String sourcesOutEnvVar = 'FUSHI_LINTS_SOURCES_OUT';
 ///   新变量不算被校验；函数里被再赋值过的局部 / 形参，校验作废（判过之后可能换了值）。
 ///
 /// 不可信数据的取值一律经 fushi_failures 的 `parseUntrusted`（远端同步 JSON 经委托给它的
-/// `parseRemoteJson`）：解码回调（闭包，本规则不进闭包体）里的取值失败被定型成
-/// `FormatException`，所以写在回调里的 `as` / 下标不计来源，回调外面的取值照常计。
+/// `parseRemoteJson`）：解码回调里的取值失败被定型成 `FormatException`，所以写在回调里的
+/// `as` / 下标不计来源，回调外面的取值照常计。
 ///
 /// 边界：`try` 有一个 `on Exception` 子句（只经 `rethrow` / `throw` 离开的不算），而且没有
-/// 子句接得住 `Error`。边界 `try` 体里（闭包体不算）的每次访问 / 抛出 / 强转，只要会抛运行期
+/// 子句接得住 `Error`。边界 `try` 体里的每次访问 / 抛出 / 强转，只要会抛运行期
 /// `Error`、又没被边界里面的 `try` 接住，也没被同一函数里边界外面的 `try` 接住（那样失败有人
 /// 处理），就计一处；嵌套的边界只计在最内层。诊断消息带派生的证据链（`[source: …]`：经过的
 /// 可执行体与来源的位置），告诉改的人去哪里改。
@@ -76,7 +76,16 @@ const String sourcesOutEnvVar = 'FUSHI_LINTS_SOURCES_OUT';
 /// 管不到的：没写 `as` 的隐式下转型（`final String s = json['k'];`，`dynamic` 赋给具体类型）——
 /// 分析器的已解析 AST 里没有这个节点，要靠 `strict-casts` 把它们变成显式 `as`（BUG-5710）；
 /// 解析树世界（别的库）没有静态类型，强转只认查得出操作数类型的，或操作数是下标的；
-/// 虚分派只按静态目标派生；闭包体（`Future.then` 回调等）不在调用处执行，不算。
+/// 虚分派只按静态目标派生。
+///
+/// 闭包体按**是否在调用处同步执行**派生（`not_loaded_throws.dart` 的 [syncCallbackMembers]）：
+/// 直接交给 SDK（`dart:core` / `dart:collection`，按声明库 + 名字认）同步回调成员的闭包——
+/// `map` / `where` / `expand` / `forEach` / `fold` / `firstWhere` / `sort` / `List.generate` /
+/// `Map.update` 等——体里的访问并入调用点所在的体（也就并入边界的 `try` 体），交给它们的函数 /
+/// 构造 tear-off（`xs.map(Foo.fromJson)`）算一次访问；判过段数 / 型的支配性校验穿过闭包照样认。
+/// 异步 / 生成器闭包、交给 `Future.then` 这类异步 API 的回调不在调用处抛，不算。交给**本仓库**
+/// 函数的闭包（含 `parseUntrusted` 的解码回调）不并入：要按被调方体内是否同步调用该形参派生，
+/// 归 BUG-5748。
 class BoundaryFailuresAreExceptions extends RatchetedRule {
   BoundaryFailuresAreExceptions()
     : super(
@@ -192,7 +201,7 @@ class _Boundaries extends CodeVisitor {
   TryStatement? _innermostBoundary(AstNode node) {
     AstNode child = node;
     for (AstNode? p = node.parent; p != null; p = p.parent) {
-      if (p is FunctionBody) return null;
+      if (p is FunctionBody && !isInlineClosureBody(p)) return null;
       if (p is TryStatement &&
           identical(p.body, child) &&
           BoundaryFailuresAreExceptions.isBoundary(p, throws)) {
