@@ -9,6 +9,7 @@
 #   3. tool/update_video/compose.py         标题卡 + 字幕条 + 文字快闪 + BGM（原声处自动压低）+ 响度归一
 #
 # -Uv：素材夹具目录（uv.json + manga/ + video/ + dict/，见场景文件头）；不给就用官网 demo 素材。
+# -ExtraClips：额外片段目录（不靠 app 录的片段，如浏览器扩展段 uv-en-youtube.mp4），合成前拷进片段目录。
 # -Site：官网仓（只用来抽 demo 夹具）。录制约 5 分钟，期间屏幕左上角有置顶 Fushi 窗口，别挡、别熄屏。
 param(
   [Parameter(Mandatory = $true)][string]$Spec,
@@ -17,7 +18,8 @@ param(
   [string]$Bgm = "",
   [string]$Site = "D:\codehibiki-site\fushi.moe",
   [string]$Proxy = "",
-  [string]$Only = ""
+  [string]$Only = "",
+  [string]$ExtraClips = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -41,6 +43,9 @@ New-Item -ItemType Directory -Force (Join-Path $stage "public\preview"), (Join-P
 & $dart run tool/site_previews/postprocess.dart --raw $raw.FullName --site $stage
 if ($LASTEXITCODE -ne 0) { throw "后期失败（exit $LASTEXITCODE）" }
 
+if (-not [string]::IsNullOrWhiteSpace($ExtraClips)) {
+  Copy-Item (Join-Path $ExtraClips "*.mp4") (Join-Path $stage "public\preview") -Force
+}
 $composeArgs = @("tool/update_video/compose.py", "--spec", $Spec, "--clips", (Join-Path $stage "public\preview"), "--out", $Out)
 if (-not [string]::IsNullOrWhiteSpace($Bgm)) { $composeArgs += @("--bgm", $Bgm) }
 & python @composeArgs

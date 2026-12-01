@@ -1292,7 +1292,7 @@ void main() {
       // 版本更新视频（tool/update_video）：只在点名时录。
       bool uv(String scene) =>
           _kOnly.split(',').map((String s) => s.trim()).contains(scene);
-      if (<String>['uv-manga', 'uv-paste', 'uv-video'].any(uv)) {
+      if (<String>['uv-manga', 'uv-paste', 'uv-video', 'uv-video2'].any(uv)) {
         if (!anyScene) await configureFakeAnkiConnect(tester, anki);
         // 有素材夹具时换成真词典（官网场景已导过 demo 词库就不再重复导）。
         if (_kUv.isNotEmpty || !anyScene) {
@@ -1304,6 +1304,9 @@ void main() {
       if (uv('uv-manga')) await _sceneUvManga(c);
       if (uv('uv-paste')) await _sceneUvPaste(c);
       if (uv('uv-video')) await _sceneUvVideo(c);
+      if (uv('uv-video2')) {
+        await _sceneUvVideo(c, scene: 'uv-video2', key: 'video2');
+      }
       if (uv('uv-lyrics')) await _sceneUvLyrics(c);
       if (uv('uv-voiced')) await _sceneUvVoiced(c);
       if (uv('uv-subtitle')) await _sceneUvSubtitle(c);

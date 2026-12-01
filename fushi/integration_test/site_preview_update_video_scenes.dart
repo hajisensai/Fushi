@@ -7,6 +7,7 @@
 //
 // 素材夹具（SITE_PREVIEW_UV，可空；空则用官网 demo 素材）：
 //   uv.json   {"video": {file, subtitles, title, sentence, charIndex, length, cueStartMs},
+//              "video2": {同 video，可缺；uv-video2 用},
 //              "manga": {title}, "dicts": ["dict/a.zip", ...]}
 //   manga/ocr.json + 页图（同 demo：pages[{image,width,height,blocks[{box,vertical,lines}]}]）
 //   video/<片段> + .srt（同名 sidecar）
@@ -640,13 +641,20 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
   }
 }
 
-/// 视频：素材夹具里的片段 + 日语字幕，点字幕查词 → + 制卡。
-Future<void> _sceneUvVideo(_Ctx c) async {
-  expect(_kUv, isNotEmpty, reason: 'uv-video 需要 SITE_PREVIEW_UV');
-  final Map<String, Object?> v = _uvJson()['video']! as Map<String, Object?>;
+/// 视频：素材夹具里的片段 + 字幕，点字幕查词 → + 制卡。
+///
+/// [key] 是 uv.json 里的配置键：`uv-video` 读 `video`，`uv-video2` 读 `video2`
+/// （同一片段换一句 / 换一个词再录一段，例如英语期一段演示词组、一段演示变形）。
+Future<void> _sceneUvVideo(
+  _Ctx c, {
+  String scene = 'uv-video',
+  String key = 'video',
+}) async {
+  expect(_kUv, isNotEmpty, reason: '$scene 需要 SITE_PREVIEW_UV');
+  final Map<String, Object?> v = _uvJson()[key]! as Map<String, Object?>;
   await _recordVideoLookup(
     c,
-    scene: 'uv-video',
+    scene: scene,
     videoSrc: _uvPath(v['file']! as String),
     srtSrc: _uvPath(v['subtitles']! as String),
     sentence: v['sentence']! as String,

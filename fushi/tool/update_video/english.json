@@ -1,0 +1,22 @@
+{
+  "version": "english",
+  "scenes": "uv-video,uv-video2",
+  "accent": "#00B8D4",
+  "fonts": {
+    "regular": "C:/Windows/Fonts/MiSans-Regular.otf",
+    "bold": "C:/Windows/Fonts/msyhbd.ttc"
+  },
+  "segments": [
+    {"type": "clip", "file": "uv-en-youtube.mp4", "from": 0.7, "tag": "浏览器扩展", "caption": "YouTube 英文字幕，指到哪个词就查哪个词"},
+    {"type": "card", "title": "用 Fushi 学英语", "subtitle": "看番 · YouTube · 美剧，查词制卡一条龙", "seconds": 3, "logo": true},
+    {"type": "clip", "file": "uv-video.mp4", "tag": "看番学英语", "caption": "英配 + 英文字幕：点一下 used，认出词组 used to，一键制卡", "captionPos": "top"},
+    {"type": "clip", "file": "uv-video2.mp4", "to": 8.9, "tag": "认出原形", "caption": "cooler 认得出是 cool 的比较级，过去式、复数同理", "captionPos": "top"},
+    {"type": "flash", "secondsEach": 2.6, "items": [
+      ["一键制卡", "整句、截图、原声片段一起进 Anki"],
+      ["片源", "本地文件夹 · Jellyfin / Emby / Plex · BT 订阅 · 在线源"],
+      ["英语词典", "导入 Yomitan / MDX 词典，推荐清单见简介"],
+      ["全平台", "Windows · macOS · Linux · Android · iOS"]
+    ]},
+    {"type": "card", "title": "fushi.moe", "subtitle": "开源免费 · 浏览器扩展在应用设置里安装", "seconds": 4, "logo": true}
+  ]
+}
