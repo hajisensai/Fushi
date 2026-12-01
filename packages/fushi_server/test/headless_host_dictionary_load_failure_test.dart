@@ -60,8 +60,7 @@ void main() {
       throwsA(
         isA<NativeLibraryUnavailableError>()
             .having(
-              (NativeLibraryUnavailableError e) => e.attempts.join('
-'),
+              (NativeLibraryUnavailableError e) => e.attempts.join(' | '),
               'attempts',
               contains(missing),
             )

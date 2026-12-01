@@ -705,7 +705,14 @@ void _avifWorkerMain(SendPort reply) {
       }
     } on NativeLibraryUnavailableError catch (e) {
       // 部署缺陷（库缺失 / 缺符号）：原样转述成同类型，UI 侧不当普通坏图吞掉。
-      body = _WorkerError(NativeLibraryUnavailableError(e.message, e.attempts));
+      body = _WorkerError(
+        NativeLibraryUnavailableError(
+          e.library,
+          e.message,
+          attempts: e.attempts,
+          hint: e.hint,
+        ),
+      );
     } on Object catch (e) {
       body = _WorkerError(
         e is FushiAnimatedAvifException

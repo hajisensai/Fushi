@@ -196,8 +196,9 @@ void main() {
     void installBrokenLibrary() {
       setInterconnectP2pResolver(
         (FushiClientUrl c) async => throw NativeLibraryUnavailableError(
+          'fushi_p2p',
           'cannot load fushi_p2p',
-          const <String>['fushi_p2p.dll: not found'],
+          attempts: const <String>['fushi_p2p.dll: not found'],
         ),
       );
     }

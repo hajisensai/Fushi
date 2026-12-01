@@ -264,8 +264,9 @@ void main() {
   // 这条调用链，靠这里钉住：加载失败必须出现在界面读得到的地方，不能只进日志。
   group('原生库加载失败', () {
     NativeLibraryUnavailableError broken() => NativeLibraryUnavailableError(
+      'fushi_p2p',
       'cannot load fushi_p2p',
-      const <String>['fushi_p2p.dll: not found'],
+      attempts: const <String>['fushi_p2p.dll: not found'],
     );
 
     test('启动时 P2P 开着：host 照常起，p2pLastError 带库名与试过的路径', () async {

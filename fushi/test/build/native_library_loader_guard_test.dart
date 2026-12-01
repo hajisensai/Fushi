@@ -47,8 +47,9 @@ void main() {
                 <String, Object?>{})
             .values) {
       final Object? artifact = (e! as Map<String, Object?>)['artifact'];
-      if (artifact is String && !artifact.contains(' '))
+      if (artifact is String && !artifact.contains(' ')) {
         artifacts.add(artifact);
+      }
     }
   }
 
