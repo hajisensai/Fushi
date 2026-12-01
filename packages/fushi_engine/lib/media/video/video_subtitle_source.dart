@@ -22,6 +22,12 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:meta/meta.dart';
 
+import 'package:fushi_cli/subtitle_track_ref.dart';
+
+/// 字幕轨身份 [SubtitleTrackRef] 与唯一编解码 [SubtitleTrackRefCodec] 定义在 wire 契约包
+/// （CLI 也要解码同一套冻结编码）；引擎侧经本库再导出，并补上 [SubtitleTrackFileFormat]。
+export 'package:fushi_cli/subtitle_track_ref.dart';
+
 /// 视频字幕源统一模型与枚举/加载逻辑。
 ///
 /// 两类字幕源：
@@ -241,19 +247,14 @@ SubtitleFormat? subtitleFormatForPath(String path) {
   }
 }
 
-/// **纯函数**：判断持久化字幕源值 [persisted] 是否「显式导入/下载的外挂字幕文件」
-/// ——即非内嵌（`embedded:`）前缀、且扩展名是受支持字幕格式（srt/ass/ssa/vtt）。
-///
-/// 这类源（用户手动导入 / Jimaku 下载）被拷到 `<appDocs>/video_subtitles/`，其持久化
-/// 值就是文件绝对路径、与视频/剧集目录无关，恢复时应**直接按路径加载**（BUG-132）；
-/// 不能只靠 [listAllSubtitleSources]——它仅扫视频同目录 + 内封轨，扫不到 app 文档目录
-/// 里的导入文件，导致播放列表换集/重进后「字幕又要重新导入」。是否真在磁盘上由调用方
-/// 另查（本函数不碰文件系统，可单测）。
-bool isImportedExternalSubtitlePath(String persisted) {
-  if (persisted.isEmpty) return false;
-  if (persisted.startsWith(SubtitleSource.embeddedPrefix)) return false;
-  if (SubtitleSource.isHostSidecarPersisted(persisted)) return false;
-  return subtitleFormatForPath(persisted) != null;
+/// [SubtitleTrackFile] 的格式判定（字幕格式表在引擎，故不放进 wire 契约包）。
+extension SubtitleTrackFileFormat on SubtitleTrackFile {
+  /// 扩展名是可直接解析的文本字幕格式（srt / ass / ssa / vtt，[subtitleFormatForPath]）。
+  ///
+  /// 「按路径直接重放」的必要条件（BUG-132：导入 / 下载进 `video_subtitles/` 的档不在
+  /// 视频目录里，[listAllSubtitleSources] 扫不到，只能按持久化路径直接加载）；字幕菜单
+  /// 登记**不**看它（BUG-1861：provider 给的 `.sup` / `.smi` 下完也要列出来）。
+  bool get hasParseableExtension => subtitleFormatForPath(path) != null;
 }
 
 /// 从一组拖入文件路径 [paths] 中挑出第一个受支持的字幕文件
@@ -422,8 +423,8 @@ List<AudioCue> Function() _subtitleContentParseTask(
 
 /// 统一字幕源：内嵌轨或外挂文件二选一。
 ///
-/// 持久化到 `VideoBooks.subtitleSource`：外挂源存绝对路径；内嵌源存约定字符串
-/// `embedded:<streamIndex>`（复用同一列，不新增 schema）。
+/// 持久化到 `VideoBooks.subtitleSource` 时只存它的身份 [ref]（编码见
+/// [SubtitleTrackRefCodec]）。
 class SubtitleSource {
   const SubtitleSource.embedded({
     required int this.streamIndex,
@@ -459,42 +460,14 @@ class SubtitleSource {
   /// 菜单显示标签。
   final String label;
 
-  /// 内嵌源约定前缀（持久化时拼 streamIndex）。
-  static const String embeddedPrefix = 'embedded:';
+  /// 本源的类型化身份（[SubtitleTrackRef]）：内嵌 → [SubtitleTrackEmbedded]，
+  /// 外挂 → [SubtitleTrackFile]。
+  SubtitleTrackRef get ref => isEmbedded
+      ? SubtitleTrackEmbedded(streamIndex!)
+      : SubtitleTrackFile(externalPath!);
 
-  /// 远端播放选中「互联 host 上某一条外挂字幕」的持久化编码前缀：
-  /// `hostsidecar:<host 上的文件名>`（反馈 -CaVsioFhG）。它不是本机文件路径——
-  /// 重进时按文件名向 host 重新下载（`GET .../subtitle?sidecar=`），不能当路径读。
-  static const String hostSidecarPrefix = 'hostsidecar:';
-
-  /// 持久化值 [persisted] 是否是 [hostSidecarPrefix] 编码。
-  static bool isHostSidecarPersisted(String? persisted) =>
-      persisted != null && persisted.startsWith(hostSidecarPrefix);
-
-  /// 「用户显式关闭字幕」哨兵（持久化到 `VideoBooks.subtitleSource`）。
-  ///
-  /// 第三态的单一真值：补全 `subtitleSource` 列原本只有「非空=选了具体源」与
-  /// `null=从未选过/无偏好` 两态、把「显式关闭」与「无偏好」压成同一 `null` 的歧义
-  /// （TODO-818）。与 [embeddedPrefix] 同命名空间但不撞——外挂源是绝对路径、内嵌源是
-  /// `embedded:<n>`，都不会是裸 `off:`。
-  ///
-  /// 向后兼容铁律：旧数据里的 `null` 仍按「无偏好→自动选默认」处理；只有新写入的本
-  /// 哨兵才表示「显式关闭」，故 [isOff] 只认这一字符串，绝不把 `null` 当关闭。
-  static const String offSentinel = 'off:';
-
-  /// 持久化值 [persisted] 是否代表「用户显式关闭字幕」（见 [offSentinel]）。
-  /// `null`（旧数据/无偏好）返回 false。
-  static bool isOff(String? persisted) => persisted == offSentinel;
-
-  /// 持久化值 [persisted] 是否代表**内嵌字幕轨**（`embedded:<n>`，见 [embeddedPrefix]）。
-  /// `null`（旧数据/无偏好）、外挂绝对路径、关闭哨兵 [offSentinel] 均返回 false
-  /// （TODO-1246：单视频重开内嵌轨样式重解析的判据）。
-  static bool isEmbeddedPersisted(String? persisted) =>
-      persisted != null && persisted.startsWith(embeddedPrefix);
-
-  /// 持久化值：内嵌 → `embedded:<n>`，外挂 → 绝对路径。
-  String toPersistedValue() =>
-      isEmbedded ? '$embeddedPrefix$streamIndex' : externalPath!;
+  /// 持久化值（[SubtitleTrackRefCodec] 冻结编码）。
+  String toPersistedValue() => ref.persisted;
 
   /// 该源是否就是 [persisted] 持久化值代表的源（用于菜单高亮当前选中）。
   bool matchesPersisted(String? persisted) {
@@ -945,36 +918,37 @@ Future<List<SubtitleSource>> includeCurrentPersistedSubtitleForMenu(
       ];
 
   for (final (String? persisted, List<AudioCue> cues) in persistedSelections) {
-    if (persisted == null ||
-        !isImportedExternalSubtitlePath(persisted) ||
-        await _regularFileStat(persisted) == null) {
-      continue;
+    // 只补「可按路径直接重放的导入档」（BUG-132 / BUG-1861）。
+    if (SubtitleTrackRef.parse(persisted) case SubtitleTrackFile(
+      :final String path,
+      hasParseableExtension: true,
+    ) when await _regularFileStat(path) != null) {
+      // 已被枚举列出（视频同目录 sidecar）或已被另一条指针补进来（主副选同一档）
+      // 都不重复列出——去重判据与列表高亮同一个（大小写 / 分隔符归一）。
+      if (result.any(
+            (SubtitleSource source) =>
+                sameExternalSubtitlePathForMenu(source, path),
+          ) ||
+          extras.any(
+            (SubtitleSource source) =>
+                sameExternalSubtitlePathForMenu(source, path),
+          )) {
+        continue;
+      }
+      final SubtitleSource source = SubtitleSource.external(
+        externalPath: path,
+        label: p.basename(path),
+      );
+      final bool hasUsableCues =
+          cues.isNotEmpty ||
+          (await (loadCues ?? loadCuesForSource)(
+            source,
+            videoPath,
+            bookUid,
+          )).isNotEmpty;
+      if (!hasUsableCues) continue;
+      extras.add(source);
     }
-    // 已被枚举列出（视频同目录 sidecar）或已被另一条指针补进来（主副选同一档）
-    // 都不重复列出——去重判据与列表高亮同一个（大小写 / 分隔符归一）。
-    if (result.any(
-          (SubtitleSource source) =>
-              sameExternalSubtitlePathForMenu(source, persisted),
-        ) ||
-        extras.any(
-          (SubtitleSource source) =>
-              sameExternalSubtitlePathForMenu(source, persisted),
-        )) {
-      continue;
-    }
-    final SubtitleSource source = SubtitleSource.external(
-      externalPath: persisted,
-      label: p.basename(persisted),
-    );
-    final bool hasUsableCues =
-        cues.isNotEmpty ||
-        (await (loadCues ?? loadCuesForSource)(
-          source,
-          videoPath,
-          bookUid,
-        )).isNotEmpty;
-    if (!hasUsableCues) continue;
-    extras.add(source);
   }
 
   if (extras.isEmpty) return result;
@@ -986,11 +960,11 @@ bool subtitleSourceMatchesPersistedForMenu(
   String? currentSubtitleSource,
 ) {
   if (source.matchesPersisted(currentSubtitleSource)) return true;
-  if (currentSubtitleSource == null ||
-      !isImportedExternalSubtitlePath(currentSubtitleSource)) {
-    return false;
-  }
-  return sameExternalSubtitlePathForMenu(source, currentSubtitleSource);
+  return switch (SubtitleTrackRef.parse(currentSubtitleSource)) {
+    SubtitleTrackFile(:final String path, hasParseableExtension: true) =>
+      sameExternalSubtitlePathForMenu(source, path),
+    _ => false,
+  };
 }
 
 bool sameExternalSubtitlePathForMenu(
@@ -1006,29 +980,6 @@ bool sameExternalSubtitlePathForMenu(
 /// 去重路径复用同一判据（BUG-1861）。
 bool sameSubtitleFilePath(String a, String b) =>
     _subtitleMenuPathKey(a) == _subtitleMenuPathKey(b);
-
-/// **纯函数**：[path] 是否是一个可以进字幕轨菜单的**外挂档案路径**，而不是源指针
-/// （`embedded:<n>` 内封轨指针 / `off:` 显式关闭哨兵 / 空串）。
-///
-/// BUG-1861：这是「本会话落盘的档案」登记路径（`_registerImportedSubtitleSource`）的
-/// 唯一过滤条件，**刻意不看扩展名**。登记的语义是「这个档案就在盘上、刚刚被应用」，
-/// 而扩展名是 provider 给的：Jimaku / OpenSubtitles 的 `fileName` 只经
-/// `safeSubtitleFileName` 防路径逃逸，不做白名单，`.sup` / `.smi` / `.ttml` 一样会落进
-/// `<dataRoot>/documents/video_subtitles/`。拿扩展名当登记门 = 下完之后列表里连它的名字
-/// 都看不到，用户只能猜自己有没有下成功——与「坏档也该列出来、不按应用成功门控」
-/// （`_openJimakuDialog` / `_importExternalSubtitleInner` 的既有约定）自相矛盾。
-///
-/// 与 [isImportedExternalSubtitlePath] 是**两件事**，不要合并：那个判的是「一条**持久化
-/// 值**是否可以按路径直接重放」，扩展名是它的必要条件（restore 时要真去解析这个档），
-/// 消费方是视频页的持久化字幕恢复链路（`_restorePersistedSubtitle` 的导入字幕捷径），保持
-/// 不变。
-bool isExternalSubtitleFilePathForMenu(String path) {
-  if (path.trim().isEmpty) return false;
-  if (path.startsWith(SubtitleSource.embeddedPrefix)) return false;
-  if (SubtitleSource.isHostSidecarPersisted(path)) return false;
-  if (SubtitleSource.isOff(path)) return false;
-  return true;
-}
 
 /// **纯函数**：把「本次播放会话里落盘并应用过的外挂字幕档」[imported] 并进字幕轨菜单
 /// 的枚举结果 [enumerated]，返回最终要渲染的列表（导入档排在前，与

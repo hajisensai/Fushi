@@ -2980,6 +2980,7 @@
   "discovery_seeders_leechers": "做種 ${seeders} / 下載 ${leechers}",
   "discovery_source_action_browse": "瀏覽",
   "discovery_source_add_hint_extensions": "到「擴充功能」安裝",
+  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "連接伺服器",
   "discovery_source_add_title": "新增來源",
   "discovery_source_capability_browsable": "可瀏覽目錄或搜尋",

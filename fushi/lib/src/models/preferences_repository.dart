@@ -509,7 +509,9 @@ class PreferencesRepository extends ChangeNotifier
     FushiDicts.scanLengthReader = () => lookupScanLength;
   }
 
-  /// 整份生效偏好（全局值叠上当前作品会话；只读视图 = 那份快照）。
+  /// 整份生效偏好（全局值叠上当前作品会话；只读视图 = 那份快照）：任何键都读得到
+  /// （[rawPrefAccess]）。
+  @rawPrefAccess
   Map<String, String> get prefsSnapshot => _core.effectiveSnapshot();
 
   /// 同步执行 [read]，期间作品级键读的是**全局**（激活配置）值，不叠本机作品会话。给替别的
@@ -543,6 +545,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   @override
+  @rawPrefAccess
   dynamic getPref(String key, {dynamic defaultValue}) {
     final String? raw = _core.rawOf(key);
     if (raw == null) {
@@ -593,6 +596,7 @@ class PreferencesRepository extends ChangeNotifier
   /// 只在持久化原值仍匹配快照时提交更新。耗时迁移在事务外准备文件，
   /// 此处仅短事务比较/写入，避免覆盖其它进程或用户期间的新配置。
   /// [expectedRaw] 使用 [prefsSnapshot] 的原始编码值；null 表示 key 不存在。
+  @rawPrefOpaqueAccess
   Future<bool> compareAndSetPrefs({
     required Map<String, String?> expectedRaw,
     required Map<String, dynamic> updates,
@@ -652,6 +656,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 按行从库里重读 [popupWrittenKeys]（每键一次索引读），有变化才通知监听者。返回是否变过。
   /// 主进程回到前台时调用（弹窗关掉后主 Activity 会 resume）。
+  @rawPrefOpaqueAccess
   Future<bool> reloadPopupWrittenPrefs() async {
     final bool changed = (await _core.reloadKeys(popupWrittenKeys)).isNotEmpty;
     if (changed) notifyListeners();
@@ -659,11 +664,14 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// [key] 在库里的当前原始值（同时刷新本进程缓存）；给 [popupWrittenKeys] 的读改写用。
+  @rawPrefOpaqueAccess
   Future<String?> _freshRaw(String key) async {
     await _core.reloadKeys(<String>[key]);
     return _core.baseRawOf(key);
   }
 
+  /// [key] 有没有值：键由调用方给（[rawPrefAccess]）。
+  @rawPrefAccess
   bool containsKey(String key) => _core.containsKey(key);
 
   // ── player preferences ───────────────────────────────────────────────
@@ -4757,7 +4765,9 @@ class PreferencesRepository extends ChangeNotifier
     await setPrefs(_moduleEntry(ModuleId.tracking, signedIn));
   }
 
-  /// 模块开关是否显式落过盘（没落过 = 读出厂默认 / 判定规则）。
+  /// 模块开关是否显式落过盘（没落过 = 读出厂默认 / 判定规则）。键由 [module] 派生，
+  /// 调用处看不出读的是哪个键（[rawPrefOpaqueAccess]）。
+  @rawPrefOpaqueAccess
   bool _moduleStored(ModuleId module) =>
       getPref(module.prefKey, defaultValue: null) != null;
 
@@ -4958,6 +4968,7 @@ class PreferencesRepository extends ChangeNotifier
     ('gal_mining_image_mode', 'gal_mining_clip_format'),
   ];
 
+  @rawPrefAccess
   VideoMiningImageMode _miningImageMode(
     String key, {
     VideoMiningImageMode fallback = VideoMiningImageMode.videoClip,
@@ -4989,7 +5000,10 @@ class PreferencesRepository extends ChangeNotifier
           if (getPref(modeKey, defaultValue: null) ==
               VideoMiningImageMode.gif.wireName) ...<String, dynamic>{
             if (getPref(formatKey, defaultValue: null) == null)
-              formatKey: _miningClipFormat(formatKey, modeKey).wireName,
+              formatKey: _miningClipFormat(
+                formatKey: formatKey,
+                modeKey: modeKey,
+              ).wireName,
             modeKey: VideoMiningImageMode.videoClip.wireName,
           },
     };
@@ -5109,16 +5123,20 @@ class PreferencesRepository extends ChangeNotifier
   // 的老用户（多为要在 iPhone 上复习的）升级后必须仍是 MP4，否则新卡变成 AnkiMobile 放不了
   // 的 WebM（Never break userspace）。其余人（含从没设过模式、吃新默认 videoClip 的）取
   // 平台默认：iOS MP4，其余 WebM VP9。
-  MiningClipFormat get videoMiningClipFormat =>
-      _miningClipFormat('video_mining_clip_format', 'video_mining_image_mode');
+  MiningClipFormat get videoMiningClipFormat => _miningClipFormat(
+    formatKey: 'video_mining_clip_format',
+    modeKey: 'video_mining_image_mode',
+  );
 
   void setVideoMiningClipFormat(MiningClipFormat format) async {
     await setPref('video_mining_clip_format', format.wireName);
     notifyListeners();
   }
 
-  MiningClipFormat get galMiningClipFormat =>
-      _miningClipFormat('gal_mining_clip_format', 'gal_mining_image_mode');
+  MiningClipFormat get galMiningClipFormat => _miningClipFormat(
+    formatKey: 'gal_mining_clip_format',
+    modeKey: 'gal_mining_image_mode',
+  );
 
   void setGalMiningClipFormat(MiningClipFormat format) async {
     await setPref('gal_mining_clip_format', format.wireName);
@@ -5174,7 +5192,11 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  MiningClipFormat _miningClipFormat(String formatKey, String modeKey) {
+  @rawPrefAccess
+  MiningClipFormat _miningClipFormat({
+    required String formatKey,
+    required String modeKey,
+  }) {
     final String? legacyMode = getPref(modeKey, defaultValue: null) as String?;
     return MiningClipFormat.fromWireName(
       getPref(formatKey, defaultValue: null) as String?,
@@ -5197,7 +5219,10 @@ class PreferencesRepository extends ChangeNotifier
   ) {
     final Map<String, dynamic> values = <String, dynamic>{
       if (getPref(formatKey, defaultValue: null) == null)
-        formatKey: _miningClipFormat(formatKey, modeKey).wireName,
+        formatKey: _miningClipFormat(
+          formatKey: formatKey,
+          modeKey: modeKey,
+        ).wireName,
       modeKey: mode.wireName,
     };
     return setPrefs(values);
@@ -5602,6 +5627,7 @@ class PreferencesRepository extends ChangeNotifier
   static const int galHookTextOutlineColorDefault = 0xE0000000;
   static const double galHookTextBackgroundOpacityDefault = 0.0;
 
+  @rawPrefAccess
   double _galHookDouble(
     String key, {
     required double fallback,
@@ -5613,6 +5639,7 @@ class PreferencesRepository extends ChangeNotifier
     return value.clamp(min, max);
   }
 
+  @rawPrefAccess
   int _galHookColor(String key, int fallback) {
     final Object? stored = getPref(key, defaultValue: fallback);
     return ((stored is num ? stored.toInt() : fallback) & 0xFFFFFFFF).toInt();
@@ -8373,6 +8400,7 @@ class PreferencesRepository extends ChangeNotifier
   static const int _kGoalMinutesMax = 24 * 60;
   static const int _kGoalCountMax = 1000000;
 
+  @rawPrefAccess
   int _goal(String key, int max) =>
       (getPref(key, defaultValue: 0) as int).clamp(0, max);
 

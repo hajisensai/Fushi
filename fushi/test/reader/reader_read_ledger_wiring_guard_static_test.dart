@@ -16,7 +16,7 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///    / 脚注内链 `jumpToFragment` / 书签 `_jumpToBookmark` / 跳回历史
 ///    `_restoreJumpPoint`）；`_onRestoreComplete` 不碰账本（BUG-2225 / 2189：
 ///    旧的 `restoreIsInPlace → rebaseOnNextArrive` 把同章跳转恒判原位、跳走前那页不结算）；
-///  * `_failNavigation`（含内容就绪兜底超时）：`discard`；
+///  * 导航失败收尾 `_unwindNavigation`（含恢复看门狗到点）：`discard`；
 ///  * `_recomputeCharCountsInBackground` 落定：`reset`；
 ///  * 显式跳句 `_handleExplicitCueJump`：`leave`；
 ///  * dispose / `onSourcePagePop` / 进程退出 flush **不碰账本**（BUG-2264：关书不是翻走，
@@ -43,10 +43,10 @@ void main() {
     final int take = code.indexOf('await _takeStableProgressSnapshot(');
     expect(take, isNonNegative);
     expect(containsIdentifierCall(code, 'evaluateJavascript'), isFalse);
-    final int nullReturn = code.indexOf('if (result == null) {', take);
+    final int nullReturn = code.indexOf('if (sample == null) return;', take);
     expect(nullReturn, greaterThan(take));
     expect(
-      code.indexOf('parseReaderStableProgressDetails(result)'),
+      code.indexOf('parseReaderStableProgressDetails(sample.result)'),
       greaterThan(nullReturn),
     );
   });
@@ -95,17 +95,16 @@ void main() {
     final String take = maskComments(
       methodBody(
         corpus,
-        'Future<Object?> _takeStableProgressSnapshot(String errorSource) async',
+        '_takeStableProgressSnapshot(String errorSource) async',
       ),
     );
 
-    test('跨章 JS 请求捕获发起时的文档身份', () {
+    test('跨章 JS 请求捕获发起时的文档身份（位置机样本令牌）', () {
       final int request = take.indexOf('await controller.evaluateJavascript(');
       expect(request, isNonNegative);
       for (final String capture in <String>[
         'final InAppWebViewController? controller = _controller;',
-        'final int generation = _navigateGeneration;',
-        'final int chapter = _currentChapter;',
+        'final PositionSampleToken token = _position.state.sampleToken;',
       ]) {
         final int at = take.indexOf(capture);
         expect(at, isNonNegative);
@@ -119,12 +118,10 @@ void main() {
       expect(gate, greaterThan(request));
       final int gateEnd = take.indexOf('}', gate);
       final String guard = take.substring(gate, gateEnd);
+      // 换文档 / 恢复又起 / 内容未就绪 / 引擎换了的判据在位置机
+      // （trustsSample，机测）；歌词态在首条门就挡掉了（2026-11-10 独立模式）。
       for (final String rejection in <String>[
-        'generation != _navigateGeneration',
-        'chapter != _currentChapter',
-        '!identical(controller, _controller)',
-        '_restoreInFlight',
-        // 歌词态在首条门就挡掉了（2026-11-10 独立模式），这道在途闸不重复看。
+        '!_position.state.trustsSample(token)',
         'return null;',
       ]) {
         expect(guard, contains(rejection));
@@ -134,18 +131,17 @@ void main() {
       final int sample = code.indexOf('await _takeStableProgressSnapshot(');
       expect(sample, isNonNegative);
       expect(containsIdentifierCall(code, 'evaluateJavascript'), isFalse);
-      final int discard = code.indexOf('if (result == null) {', sample);
+      final int discard = code.indexOf('if (sample == null) {', sample);
       expect(discard, greaterThan(sample));
       final int gateEnd2 = code.indexOf('}', discard);
       expect(code.substring(discard, gateEnd2), contains('return;'));
       for (final String consumer in <String>[
-        'parseReaderStableProgressDetails(result)',
+        'parseReaderStableProgressDetails(sample.result)',
         '_applyImagePageProgressFallback()',
-        '_lastProgressSection =',
+        'ViewportSampled(',
         // BUG-3100：经开始方式门再 arrive（arriveReadUnitThroughStartGate 内部调
         // ledger.arrive，门与顺序由 reader_study_clock_start_mode_wiring_guard 钉）。
         'arriveReadUnitThroughStartGate(',
-        '_debouncedSavePosition(',
       ]) {
         expect(code.indexOf(consumer), greaterThan(gateEnd2));
       }
@@ -232,10 +228,10 @@ void main() {
   });
 
   group('leave：离开当前单元只在离开那一刻（BUG-2225 / BUG-2226）', () {
-    test('_beginNavigation 先 leave 再置恢复在飞（所有导航的必经点）', () {
+    test('_beginNavigation 先 leave 再交位置机开导航（所有导航的必经点）', () {
       final String body = methodBody(corpus, 'void _beginNavigation(');
       final int leave = body.indexOf('_readLedger.leave();');
-      final int inFlight = body.indexOf('_restoreInFlight = true;');
+      final int inFlight = body.indexOf('NavigationStarted(');
       expect(leave, isNonNegative, reason: '跳走前那页在离开那一刻结算');
       expect(leave, lessThan(inFlight));
       expect(
@@ -246,7 +242,10 @@ void main() {
     });
 
     test('_onRestoreComplete 不碰账本（不播种、不 rebase、不结算）', () {
-      final String body = methodBody(corpus, 'void _onRestoreComplete()');
+      final String body = methodBody(
+        corpus,
+        'void _onRestoreComplete({required bool revealed})',
+      );
       expect(
         containsIdentifier(body, '_readLedger'),
         isFalse,
@@ -334,29 +333,36 @@ void main() {
   });
 
   group('discard：导航中止 / 内容就绪兜底超时', () {
-    test('_failNavigation 丢弃当前单元', () {
-      final String body = methodBody(corpus, 'void _failNavigation()');
+    test('_unwindNavigation 丢弃当前单元', () {
+      final String body = methodBody(corpus, 'void _unwindNavigation()');
       expect(containsCodeLine(body, '_readLedger.discard();'), isTrue);
     });
 
-    test('内容就绪兜底超时经 _failNavigation（同一份收尾）', () {
-      // BUG-4975：兜底超时与 JS 失败回执共用 _abortStalledRestore，由它调 _failNavigation。
-      final String body = methodBody(
+    test('恢复失败（含看门狗到点）一律经 _unwindNavigation（同一份收尾）', () {
+      // 六种失败来由（JS 回报 / 文档装载 / 引擎注入 / 引擎丢失 / 看门狗 / 销毁）都由
+      // 位置机收成一个 RestoreFailed 效果，驱动器交给宿主（驱动器行为测），页面一份处理。
+      final String failed = methodBody(
         corpus,
-        'void _startContentReadyTimeout()',
+        'void _onRestoreFailed(RestoreFailed failure)',
+      );
+      expect(containsCodeLine(failed, '_unwindNavigation();'), isTrue);
+      expect(
+        compactCode(masked),
+        contains(
+          compactCode(
+            'void onRestoreFailed(RestoreFailed failure) => '
+            '_page._onRestoreFailed(failure);',
+          ),
+        ),
       );
       expect(
-        containsCodeLine(
-          body,
-          '_abortStalledRestore(message: t.reader_content_timeout);',
-        ),
-        isTrue,
+        '_unwindNavigation('.allMatches(masked),
+        hasLength(2),
+        reason: '定义 + _onRestoreFailed 一处调用',
       );
-      final String abort = methodBody(corpus, 'void _abortStalledRestore(');
-      expect(containsCodeLine(abort, '_failNavigation();'), isTrue);
     });
 
-    test('全语料只有 _failNavigation 调 discard', () {
+    test('全语料只有 _unwindNavigation 调 discard', () {
       expect('_readLedger.discard('.allMatches(masked), hasLength(1));
     });
   });
@@ -400,7 +406,9 @@ void main() {
         methodBody(corpus, 'Future<void> _onSeamlessChapterActivated({'),
       );
       final int leave = body.indexOf('_readLedger.leave();');
-      final int switched = body.indexOf('_currentChapter = to;');
+      final int switched = body.indexOf(
+        '_dispatchPosition(SeamlessSectionEntered(section: to));',
+      );
       final int firstAwait = body.indexOf(
         'await controller.evaluateJavascript(',
       );
@@ -548,7 +556,9 @@ void main() {
   group('听书 reveal 落定后补刷进度', () {
     test('_onCueChanged 在 highlight 之后按 reveal 排补刷', () {
       final String body = methodBody(corpus, 'void _onCueChanged()');
-      final int stamp = body.indexOf('_reanchorClearedAt = DateTime.now();');
+      final int stamp = body.indexOf(
+        '_dispatchPosition(ProgrammaticScrollIssued(now: DateTime.now()));',
+      );
       final int highlight = body.indexOf('AudiobookBridge.highlight(', stamp);
       final int schedule = body.indexOf(
         'if (reveal) _scheduleReanchorSettleProgressRefresh();',
@@ -558,7 +568,7 @@ void main() {
       expect(schedule, greaterThan(highlight));
     });
 
-    test('补刷排在 B-3 窗（kReaderReanchorSettleMs）关闭之后，单 Timer 复位', () {
+    test('补刷排在 B-3 窗（位置机 settleWindow）关闭之后，单 Timer 复位', () {
       final String body = methodBody(
         corpus,
         'void _scheduleReanchorSettleProgressRefresh()',
@@ -568,30 +578,25 @@ void main() {
         isTrue,
       );
       expect(
-        containsCodeLine(
-          body,
-          'const Duration(milliseconds: kReaderReanchorSettleMs),',
-        ),
+        containsCodeLine(body, 'ReadingPositionMachine.settleWindow,'),
         isTrue,
-        reason: '与 readerScrollWithinReanchorSettle 同一个窗常量，不再散落 250 字面量',
+        reason: '与位置机判 settle 窗的同一个常量，不再散落 250 字面量',
       );
       expect(containsCodeLine(body, 'unawaited(_refreshProgress());'), isTrue);
       expect(containsCodeLine(body, 'if (!mounted) return;'), isTrue);
     });
 
     test('B-3 窗内丢弃 scroll 回传时也排同一个补刷（BUG-2227）', () {
-      final String body = methodBody(corpus, 'void _handleReaderScroll()');
-      final int gate = body.indexOf('if (readerScrollWithinReanchorSettle(');
-      final int schedule = body.indexOf(
-        '_scheduleReanchorSettleProgressRefresh();',
-        gate,
-      );
-      final int ret = body.indexOf('return;', gate);
-      expect(gate, isNonNegative);
-      expect(schedule, greaterThan(gate));
+      // 判「窗内丢弃」的是位置机（ScrollSampleDeferredPastSettle，机测）；驱动器把这条
+      // 效果交给宿主的 onSampleDeferredPastSettle（驱动器行为测），宿主排同一个补刷。
       expect(
-        ret,
-        greaterThan(schedule),
+        compactCode(masked),
+        contains(
+          compactCode(
+            'void onSampleDeferredPastSettle() => '
+            '_page._scheduleReanchorSettleProgressRefresh();',
+          ),
+        ),
         reason: '丢弃不变，但窗关后必须补刷一次，落点页不能只靠 10s 轮询',
       );
       expect(

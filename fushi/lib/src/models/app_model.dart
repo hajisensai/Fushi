@@ -1,3 +1,4 @@
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -17,7 +18,10 @@ import 'package:fushi/src/media/library_finish_marks.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
-    show SourceLibraryScanner, applyBlurayDiscCollectionArtwork;
+    show SourceLibraryScanner, appScanSubtitleLanguagePreference;
+import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart'
+    show resolveSubtitleLanguageTarget;
+import 'package:fushi/src/media/video/bluray_disc_collection_artwork.dart';
 import 'package:fushi/src/models/app_pref_mirrors.dart';
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
@@ -56,8 +60,7 @@ import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/update_probes.dart';
 import 'package:fushi/src/updates/video_library_update_probe.dart';
-import 'package:fushi/src/media/video/online/video_online_sources_gate.dart'
-    show isVideoOnlineSourcesAvailable;
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/favorites/favorite_video_origin.dart'
     show FavoriteVideoOriginSources;
 import 'package:fushi/src/sync/remote_library_cache.dart'
@@ -82,6 +85,7 @@ import 'package:http/http.dart' as http;
 import 'package:remove_emoji/remove_emoji.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
+import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart'
     show systemTtsDictionaryLanguages;
 import 'package:fushi/src/creator/actions/add_to_stash_action.dart';
@@ -186,6 +190,7 @@ import 'package:fushi/src/models/dictionary_format_upgrade.dart';
 import 'package:fushi/src/models/dictionary_download_resume.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
 import 'package:fushi/src/onboarding/recommended_pack_tutorial_state.dart';
+import 'package:fushi/src/ops/op_gates.dart' show OpGatesHost;
 import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
@@ -334,6 +339,7 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
 import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
     show kEmbeddedTorrentFastResumeExtension;
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
@@ -401,6 +407,8 @@ import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/scraped_work_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
+import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/subtitle/download_subtitle_retry.dart';
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
 import 'package:fushi_engine/ai/ai_video_identity_assistant.dart';
@@ -515,7 +523,7 @@ import 'package:fushi/src/media/music/music_view_style.dart'
     show MusicViewStyleStore;
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/lyrics/music_desktop_lyrics_surface.dart';
-import 'package:fushi/src/media/music/lyrics/music_lookup_pause.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/metadata/music_scrape_service.dart';
@@ -762,15 +770,13 @@ SectionTabOrderStore _appSectionTabOrderStore(BuildContext context) {
 /// AppModel's preferences are loaded. Defined here rather than next to
 /// [SecondScreenController] so that file stays out of the AppModel import
 /// cycle (`test/build/import_cycle_guard_test.dart`): the controller only gets
-/// preference callbacks injected.
+/// the narrow `PrefStore` interface injected.
 final ChangeNotifierProvider<SecondScreenController>
 secondScreenControllerProvider = ChangeNotifierProvider<SecondScreenController>(
   (Ref ref) {
     final AppModel appModel = ref.read(appProvider);
     final SecondScreenController controller = SecondScreenController(
-      readPref: (String key) => appModel.prefsRepo.getPref(key),
-      writePref: (String key, Object? value) =>
-          appModel.prefsRepo.setPref(key, value),
+      prefs: () => appModel.prefsRepo,
       host: SecondScreenHost.forCurrentPlatform(),
     );
     void maybeStart() {
@@ -1091,7 +1097,8 @@ class AppModel
         LookupMatchSearchHost,
         StudyGoalHost,
         TrackingSeriesCardHost,
-        AiringCalendarHost {
+        AiringCalendarHost,
+        OpGatesHost {
   /// Platform-specific service implementations, injected at construction.
   final PlatformServices platformServices;
 
@@ -1144,6 +1151,8 @@ class AppModel
   DatabaseSession? get databaseSessionForTesting => _session;
 
   /// Test seam：标成「初始化已完成」（只接了数据库的测试要验证关库信号把它置回 false 时用）。
+  /// 与生产同一条不变式「初始化完成 ⇒ 偏好已装载」（存储只读判据据此读偏好）：先
+  /// [wirePreferencesForTesting]。
   @visibleForTesting
   void markInitialisedForTesting() => _isInitialised = true;
 
@@ -1232,7 +1241,6 @@ class AppModel
       database: () => database,
       navigatorKey: navigatorKey,
       stopAudiobook: () => audiobookSession.stop(),
-      isMigrationReadonly: () => isMigrationReadonly,
     ),
   );
 
@@ -2016,7 +2024,13 @@ class AppModel
     // 互联服务不随库换代重启。它从库派生、跨请求存活的状态（已配对凭据快照、设备名、合集清单缓存、
     // 导出包、流票……）按连接身份自己失效（engine 的 library_generation.dart），不靠这一声；这一声
     // 只让已配对设备列表按新库重拉。第一代没有可重拉的东西。
-    if (previous != null) syncServerController.databaseGenerationChanged();
+    if (previous != null) {
+      syncServerController.databaseGenerationChanged();
+      // 内置引擎 resume 的保留登记里，任务行 / 旧计划两类是上一代数据报的：作废它们，
+      // 新一代重新报过之前登记不完整，宿主拒绝按旧集合剪枝 / 恢复。
+      _torrentRetention.startDataGeneration();
+      unawaited(_publishTorrentRetention(_torrentRetention.current));
+    }
     // 「连接要关了」的信号，每一代关闭开始时发一次，每条关库路径都一样（不在各路径里手写）：
     // * [isInitialised] 置 false——关库前要等的写手（[addDatabaseCloseQuiescer]）据此不开
     //   新一轮，只等在跑的一轮收尾；
@@ -2046,6 +2060,11 @@ class AppModel
             onHistoryLoaded: notifyListeners,
             isLowMemory: () => prefsRepo.lowMemoryMode,
           ),
+    );
+    // 视频库行读缓存绑这一代连接：关闭开始时撤（停表级监听、关快照流）。
+    session.onClosing(
+      () => VideoLibraryProjection.release(database),
+      label: 'videoLibraryProjection',
     );
     // 存储占用快照里书 / 词典两类的测量由这一代连接的库表更新流负责失效（D4）。
     StorageUsageService.shared.trackLibraryChanges(database);
@@ -2111,8 +2130,13 @@ class AppModel
   /// 偏好仓库变更转发成本模型通知：订阅的是这一代的仓库，本代关闭时撤。
   void _forwardPreferenceChanges(DatabaseSession session) {
     session.own<PreferencesRepository>(
-      () => prefsRepo..addListener(notifyListeners),
-      (PreferencesRepository r) => r.removeListener(notifyListeners),
+      () => prefsRepo
+        ..addListener(notifyListeners)
+        // 只读偏好变了：把新的判据广播给别的 isolate 上的库连接。
+        ..addListener(storageReadonly.refresh),
+      (PreferencesRepository r) => r
+        ..removeListener(notifyListeners)
+        ..removeListener(storageReadonly.refresh),
       label: 'prefsRepo.listener',
     );
   }
@@ -2304,7 +2328,11 @@ class AppModel
     try {
       await _prepareRuntimeDirectories();
       await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path, isMainProcess: false),
+        FushiDatabase.open(
+          _databaseDirectory.path,
+          access: StorageWriteAccess.gated(_installedStorageReadonly),
+          isMainProcess: false,
+        ),
         label: 'srsWriteHost',
         srs: (isMainProcess: true, beforePrimaryOpen: null),
       );
@@ -2560,7 +2588,7 @@ class AppModel
           loadMediaServers: SyncRepository(database).getMediaServers,
           // 不为后台检查拉起 Mihon 宿主（与漫画探针同理）；平台 / 合规门外
           // 恒为 null。
-          animeManager: isVideoOnlineSourcesAvailable
+          animeManager: OnlineSourceKind.anime.isAvailable
               ? _animeMihonManager
               : null,
         ),
@@ -3120,20 +3148,21 @@ class AppModel
       ),
     );
     // 桌面歌词点词查词遵守「查词时暂停」（与歌词页同一个设置）；关卡后续播。
-    final MusicLookupPause lookupPause = MusicLookupPause(
-      playback: engine,
-      isPlaying: () => engine.isPlaying,
-      play: engine.play,
-      pause: engine.pause,
-      settingEnabled: () => prefsRepo.musicLyricsLookupPause,
+    // 查词卡开着期间用户自己恢复了播放就不再欠续播（`playback: engine` 观察到的
+    // 「停 → 播」），之后用户再暂停，关卡也不替用户续播。
+    // 与歌词页、系统音频打断同一份记账（会话唯一的 [MusicSession.holds]）。
+    final PlaybackHoldSet lookupHolds = session.holds;
+    void lookupStarted() => lookupHolds.acquire(
+      PlaybackHoldReason.desktopLyricsLookup,
+      pause: prefsRepo.musicLyricsLookupPause,
     );
-    GlobalLookupController.instance.addHiddenListener(lookupPause.lookupClosed);
-    FloatingLyricLookupNotifier.instance.lookupClosed.addListener(
-      lookupPause.lookupClosed,
-    );
-    // 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：宿主关栈前先撤暂停标记。
+    void lookupClosed() =>
+        lookupHolds.release(PlaybackHoldReason.desktopLyricsLookup);
+    GlobalLookupController.instance.addHiddenListener(lookupClosed);
+    FloatingLyricLookupNotifier.instance.lookupClosed.addListener(lookupClosed);
+    // 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：宿主关栈前先销掉欠的续播。
     FloatingLyricLookupNotifier.instance.lookupPauseDropped.addListener(
-      lookupPause.dropPauseMark,
+      lookupHolds.surrender,
     );
     final MusicLyricsLive live = MusicLyricsLive(
       engine: engine,
@@ -3153,12 +3182,12 @@ class AppModel
               wordRect: wordRect,
             )) {
               // 全局查词卡确实弹出来了才暂停：关卡回调（onHidden）只对弹出过的卡触发。
-              lookupPause.lookupStarted();
+              lookupStarted();
               return;
             }
             // requestLookup 对空白文本直接忽略、不会弹卡，也就不会有关卡回调来续播。
             if (text.trim().isEmpty) return;
-            lookupPause.lookupStarted();
+            lookupStarted();
             FloatingLyricLookupNotifier.instance.requestLookup(
               text,
               index,
@@ -3445,6 +3474,8 @@ class AppModel
     );
     final MusicPluginManager manager = MusicPluginManager(
       rootDir: pluginRoot,
+      // 插件目录是数据目录里的受管文件：与库同一道存储只读门。
+      ensureWritable: ManagedFileWrites.ensureWritable,
       // 非 Windows：保险库数据密钥在系统安全存储里（含旧版明文密钥文件的一次性迁移）。
       vaultKey: MusicPluginVaultKey(
         vaultRoot: pluginRoot.path,
@@ -3806,17 +3837,67 @@ class AppModel
   @loadState
   bool get isInitialised => _isInitialised;
   @loadState
-  bool _isInitialised = false;
+  bool get _isInitialised => _initialisedFlag;
+  set _isInitialised(bool value) {
+    _initialisedFlag = value;
+    // 只读判据含「初始化完成」这一项：变了就广播给别的 isolate 上的库连接。
+    storageReadonly.refresh();
+  }
 
-  /// 已迁移只读态（Fushi 迁移 P1-4，见 [kMigrationReadonlyPrefKey]）。
-  /// 置位后本启动周期内：不自启互联/Yomitan 服务、不跑自动同步与后台写手。
+  bool _initialisedFlag = false;
+
+  /// 存储只读判据：进程级唯一来源（[StorageReadonlyAuthority]，全仓只在这里构造）。
+  /// 主库连接在开库时向它登记（[StorageWriteAccess.gated]），别的 isolate 接上主库的
+  /// 连接经端口继承；数据目录里的受管文件写入口、界面的预判（按钮置灰等）读的也是它
+  /// （经 `database.writeGate`）。
+  ///
+  /// 判据 = 初始化已完成 ∧ 已迁移只读态：初始化期间的开库 / 迁移 / 整理照常写——
+  /// 只读态从初始化完成起生效。
+  late final StorageReadonlyAuthority storageReadonly =
+      StorageReadonlyAuthority(() => _isInitialised && _migrationReadonlyPref);
+
+  /// 开主库时用的只读判据（三条开主库的路径共用）：顺带把同一个判据装给数据目录里
+  /// 受管文件的写入口（[ManagedFileWrites]）——库与受管文件同属一份数据、同一道门。
+  StorageReadonlyAuthority get _installedStorageReadonly {
+    ManagedFileWrites.install(storageReadonly);
+    return storageReadonly;
+  }
+
+  /// 有界面的入口（主界面 [initialise]；查词弹窗 / 悬浮词典 / 第二块屏共用的
+  /// [initialiseForDictionaryPopup]）开主库时用的判据：再把判据上的每一次写入拒绝接到
+  /// 「已迁移只读」提示（[showStorageReadonlyRejections]）。无界面的复习写入引擎不接。
+  ///
+  /// 提示的订阅是进程级常驻的（不握某一代连接、换库不重建）：登记在 [_processLifetime]
+  /// 上，[dispose] 统一收尾。
+  StorageReadonlyAuthority get _storageReadonlyWithNotices {
+    _storageReadonlyNoticesSlot.obtain(
+      _processLifetime,
+      () => showStorageReadonlyRejections(storageReadonly),
+    );
+    return _installedStorageReadonly;
+  }
+
+  late final OwnedSlot<StreamSubscription<StorageReadonlyException>>
+  _storageReadonlyNoticesSlot =
+      OwnedSlot<StreamSubscription<StorageReadonlyException>>(
+        'storageReadonlyNotices',
+        (StreamSubscription<StorageReadonlyException> notices) =>
+            notices.cancel(),
+      );
+
+  /// 已迁移只读态的偏好（Fushi 迁移 P1-4，见 [MigrationReadonlyPref]）。只给
+  /// [storageReadonly] 的判据读，且只在「初始化完成」一项为真之后（判据里短路在它
+  /// 后面）：初始化完成的每条路径都先交出已装载的偏好（[_adoptLoadedPrefs]），所以这里
+  /// 直接读 [prefsRepo]，没装载就抛——不存在「偏好没装载、当它不是只读」的默认分支。
+  /// 别处一律读 [storageReadonly]。置位后本启动周期内：不自启互联/Yomitan 服务、
+  /// 不跑自动同步与后台写手。
   ///
   /// **包名门**：该偏好会随迁移 core 批原样合并进 Fushi 的库，只有真正运行为
   /// 老包（`app.hibiki.reader`）时才生效——否则 Fushi 导入完成后会误锁自己。
   /// 顺序有意：先查偏好（测试夹具里 [packageInfo] 是未初始化的 late 字段，
   /// 偏好为 false 时短路，不触发 LateInitializationError）。
-  bool get isMigrationReadonly =>
-      prefsRepo.getPref(kMigrationReadonlyPrefKey) == true &&
+  bool get _migrationReadonlyPref =>
+      MigrationReadonlyPref.read(prefsRepo) &&
       packageInfo.packageName == kHibikiPackageName;
 
   /// BUG-815: the currently-running [_initialiseOnce] future, or null when no
@@ -6202,7 +6283,12 @@ class AppModel
       ErrorLogService.instance.markInitStep('open-database（Drift 打开 fushi.db）');
       // Android 主进程里替辅助进程执行写入的无界面引擎（BUG-5542）在主界面开主库之前交出主库。
       final DatabaseSession session = await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path),
+        // 主库向进程级只读判据登记（存储写入层的唯一执行点，[StorageWriteGate]）：界面、
+        // 后台任务、控制通道写的是同一个库，不各自在入口判。
+        FushiDatabase.open(
+          _databaseDirectory.path,
+          access: StorageWriteAccess.gated(_storageReadonlyWithNotices),
+        ),
         label: 'main',
         srs: (
           isMainProcess: true,
@@ -6211,6 +6297,9 @@ class AppModel
               : null,
         ),
       );
+      // 上一个进程硬退出留下的 `running` 刮削 run 收成中断：本进程的刮削批次都在
+      // initialise 之后才起，这里先于它们（F8：不再挂在开库的 beforeOpen 里）。
+      await session.database.interruptStaleVideoSourceScrapeRuns();
       _installMediaServerRouteFailover(session);
       // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
       // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。
@@ -6253,6 +6342,8 @@ class AppModel
       // 游戏来源扫完 → 游戏库缓存重载 + 新游戏后台补封面（反馈 9Rm_8JEkGM）。
       onGameSourceScanned = (List<String> created) =>
           unawaited(adoptSourceScannedGames(galgameRepo, created));
+      // 来源扫描给视频 / 有声书挑外挂字幕按 app 的首选字幕语言排序。
+      appScanSubtitleLanguagePreference = () => preferredSubtitleLanguageTag;
 
       // Sync-pref maintenance, before any repository loads them or sync runs:
       // 1) recover device-local sync config if a previous backup import crashed
@@ -6547,6 +6638,14 @@ class AppModel
       // 否则旧定时器会拿着旧 repository 继续同步。
       _mediaTrackingServiceSlot.replace(session, _buildMediaTrackingService);
       _startTrackingPlugins();
+      // 视频库后台维护（封面路径自愈 / 缺封面回填 / 内容指纹补算）跟着这一代连接走，
+      // 不挂在视频库页上：页面没开也补，页面重建不重来（架构重构 H5）。
+      session.own<VideoLibraryMaintenance>(
+        () => VideoLibraryMaintenance.of(session.database)..start(),
+        (VideoLibraryMaintenance _) =>
+            VideoLibraryMaintenance.release(session.database),
+        label: 'VideoLibraryMaintenance',
+      );
       // 互联「来源共享」收插件时用的本机插件体系（同步编排在别处建，经全局装配点取）。
       sourceSharePluginStores = sourceSharePluginStoresOf;
       sourceSharePrefWriter = loadedPrefs.replaceSharedSourceListPref;
@@ -6843,7 +6942,7 @@ class AppModel
       // 已迁移只读态（Fushi 迁移 P1-4）：不再自启互联服务——两版并存时端口
       // 固定必冲突（SyncServerPortInUseException 会打到用户脸上）；老版只保
       // 留「重新导出」通道。
-      if (isMigrationReadonly) {
+      if (storageReadonly.isReadonly) {
         notifyListeners();
         return;
       }
@@ -7103,7 +7202,11 @@ class AppModel
       // TODO-905 D3: the :popup process must NOT delete a poisoned -wal/-shm
       // sidecar (the main process owns recovery); it backs off on IOERR.
       final DatabaseSession session = await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path, isMainProcess: false),
+        FushiDatabase.open(
+          _databaseDirectory.path,
+          access: StorageWriteAccess.gated(_storageReadonlyWithNotices),
+          isMainProcess: false,
+        ),
         label: 'popup',
         srs: (isMainProcess: false, beforePrimaryOpen: null),
       );
@@ -7340,6 +7443,7 @@ class AppModel
 
   // ── sync pref helpers (delegated to PreferencesRepository) ──────────
 
+  @rawPrefAccess
   dynamic _getPref(String key, {dynamic defaultValue}) =>
       prefsRepo.getPref(key, defaultValue: defaultValue);
 
@@ -8537,6 +8641,16 @@ class AppModel
   /// [PreferencesRepository.jimakuDefaultLanguage]。
   String get jimakuDefaultLanguage => prefsRepo.jimakuDefaultLanguage;
 
+  /// 首选字幕语言标签（`ja` / `zh-Hant` …；`''` = 未知，不猜）：字幕工作台默认语言 >
+  /// 默认内容语言（[resolveSubtitleLanguageTarget]，与播放器挑字幕同一条链，只是没有单个
+  /// 视频的证据）。来源扫描与「导入视频」对话框自动挂同名字幕都按它排序。
+  String get preferredSubtitleLanguageTag =>
+      resolveSubtitleLanguageTarget(
+        explicitSubtitlePreference: jimakuDefaultLanguage,
+        globalDefaultContentLanguage: defaultContentLanguage,
+      )?.tag ??
+      '';
+
   /// 默认内容语言（`''` = 未设置）。见 [PreferencesRepository.defaultContentLanguage]。
   @override
   String get defaultContentLanguage => prefsRepo.defaultContentLanguage;
@@ -8830,7 +8944,7 @@ class AppModel
 
   /// 视频收藏「跳回原处」解析器（`resolveFavoriteVideoOrigin`）的真实来源：收藏夹 /
   /// 首页「收藏句子」与手机遥控跳收藏（原生 / 网页播放页）共用这一处装配。在线源的
-  /// 扩展 manager 只在解析器过了 [isVideoOnlineSourcesAvailable] 门、真要重建在线集
+  /// 扩展 manager 只在解析器过了 [OnlineSourceKind.anime.isAvailable] 门、真要重建在线集
   /// 时才取（门外取会在 iOS / 没有 Mihon 宿主的平台上起宿主）；字幕语言与在线作品页
   /// 同一条链；[cache] 是库页的远端清单缓存。
   FavoriteVideoOriginSources favoriteVideoOriginSources({
@@ -8874,14 +8988,10 @@ class AppModel
       MihonMediaKind.anime => _animeMihonManager,
     };
     if (existing != null) return existing;
-    if (!mihonExtensionAutoUpdate || !MihonRuntimeFactory.isSupported) {
+    if (!mihonExtensionAutoUpdate ||
+        !OnlineSourceKind.ofMihon(kind).isAvailable) {
       return null;
     }
-    final StoreRestrictedCapability capability = switch (kind) {
-      MihonMediaKind.manga => StoreRestrictedCapability.onlineMangaSource,
-      MihonMediaKind.anime => StoreRestrictedCapability.onlineVideoSource,
-    };
-    if (!capability.isAvailable) return null;
     final List<MangaExtensionRow> installed = await database.getMangaExtensions(
       mediaKind: kind.dbValue,
     );
@@ -8991,7 +9101,7 @@ class AppModel
 
   /// 小说在线源（LNReader 插件）管理器。按首次访问懒建，只有进入书的「导入」
   /// 视图在线源三段才会碰；插件运行时（headless WebView）更要等第一次真正调用
-  /// 插件才起。平台门在 [isNovelOnlineSourcesAvailable]，没过门的平台别来取。
+  /// 插件才起。平台门在 [OnlineSourceKind.novel.isAvailable]，没过门的平台别来取。
   late final OwnedSlot<LnReaderManager> _lnReaderManagerSlot =
       OwnedSlot<LnReaderManager>(
         'lnReaderManager',
@@ -9367,29 +9477,27 @@ class AppModel
         _embeddedTorrentHostSlot.take();
     _unregisterEmbeddedTorrentExitFlush();
     final EmbeddedTorrentHostClient? host = await releasing;
-    await host?.dispose(keepIds: _animeDownloadPlanIds);
+    await host?.dispose();
   }
 
-  /// 当前仍存在的计划 id 集合（= infohash）。resume 剪枝的真相源：不在这个集合
-  /// 里的 `.resume` 文件一律删，否则用户删掉的任务会在下次启动复活成一个 UI 里
-  /// 看不见、却在后台做种的种子。每轮 tick 与启动时刷新。
-  ///
-  /// **null = 尚未从计划仓库加载过**，绝不能退化成空集合：空集合是「用户真的
-  /// 一个计划都没有」的合法取值，会让剪枝删光所有 `.resume`。两者混为一谈时，
-  /// 启动竞态里一次早到的剪枝就会把用户全部下载/做种任务永久蒸发
-  /// （见 [pruneResumeFiles] 的哨兵与 [startAnimeDownloadService] 的顺序注释）。
-  Set<String>? _animeDownloadPlanIds;
+  /// 内置引擎 resume 的持有登记：旧 JSON 计划、Drift 下载任务、远程租约三类
+  /// 持有者各报各的全量，保留集合由登记派生（[TorrentRetentionLedger]）。三类都报
+  /// 过之前保留集合不完整，宿主的剪枝 / 恢复一律拒绝——不靠启动顺序防删光。
+  /// 登记一变就推给宿主（[_publishTorrentRetention]），宿主的保存 / 关闭只读它。
+  final TorrentRetentionLedger _torrentRetention =
+      TorrentRetentionLedger(const <TorrentRetentionHolder>{
+        TorrentRetentionHolder.legacyPlans,
+        TorrentRetentionHolder.downloadJobs,
+        TorrentRetentionHolder.peerLeases,
+      });
 
-  /// [_animeDownloadPlanIds] 的只读快照（null = 还没加载过）。
+  /// 当前保留集合（不完整 = 还有持有者没报过）。
   @visibleForTesting
-  Set<String>? get animeDownloadKeepIdsForTesting {
-    final Set<String>? ids = _animeDownloadPlanIds;
-    return ids == null ? null : Set<String>.unmodifiable(ids);
-  }
+  TorrentRetention get torrentRetentionForTesting => _torrentRetention.current;
 
   /// 已配对设备借本机引擎下载时登记的种子（`/api/torrent-engine`）。下载中心起来、
-  /// 数据根定下来后才建；并进 [_animeDownloadPlanIds]，否则 resume 剪枝会删掉
-  /// 远程任务、重启后也不续传。
+  /// 数据根定下来后才建；作为 [TorrentRetentionHolder.peerLeases] 登记，否则 resume
+  /// 剪枝会删掉远程任务、重启后也不续传。
   PeerTorrentLeaseStore? _peerTorrentLeases;
 
   /// 启动时用户配置的下载目录不可用（不存在且建不出/写不进）时记下原因与路径，
@@ -9425,7 +9533,7 @@ class AppModel
             baseSavePath: roots.active,
             legacySavePaths: roots.legacy.toList(growable: false),
             resumeDir: resumeDir,
-            restoreIds: _animeDownloadPlanIds,
+            retention: _torrentRetention.current,
             // 恢复阶段先保持 DHT 静默；host 读完 torrent 状态后再按实际下载/
             // 允许做种工作恢复用户配置，避免仅有历史 resume 时启动即广播。
             enableDht: false,
@@ -9456,7 +9564,7 @@ class AppModel
 
   /// 工作 isolate 意外退出（崩溃 / 未捕获错误；它在退出前已关掉 session）：
   /// 槽位已摘下失效客户端，这里停掉只服务它的网络监视。下一次要用内置引擎时
-  /// [_ensureEmbeddedTorrentHost] 按当前计划集合重建并恢复 resume；退出 flush
+  /// [_ensureEmbeddedTorrentHost] 按当前保留集合重建并恢复 resume；退出 flush
   /// 读的是槽位当前值，留着登记即可。
   void _onEmbeddedTorrentHostLost(EmbeddedTorrentHostClient host) {
     _stopTorrentNetworkMonitor();
@@ -9470,7 +9578,7 @@ class AppModel
   /// 桌面退出走 flush 后快杀、不经 [dispose]，没有这一步，「退出前最后一次保存」
   /// 根本不会发生，只剩最多一分钟前的周期保存。
   Future<void> _flushEmbeddedTorrentForExit() async {
-    await _embeddedTorrentHost?.flushResumeForExit(_animeDownloadPlanIds);
+    await _embeddedTorrentHost?.flushResumeForExit();
   }
 
   void _unregisterEmbeddedTorrentExitFlush() {
@@ -9884,8 +9992,8 @@ class AppModel
         kAppHostAreas[HostSubsystemArea.torrentFastResume],
       ),
     )).path;
-    // 租约跟 resume 同在下载数据根下（数据根迁移时一起搬）；必须在下面第一次
-    // 刷新计划 id 之前建好，那次刷新的保留集合才含远程任务。
+    // 租约跟 resume 同在下载数据根下（数据根迁移时一起搬）；在下面第一次登记
+    // 之前建好，那次登记才含远程任务（没建好时 peerLeases 未报，登记不完整）。
     final String leaseFile = path.join(baseDir.path, kPeerTorrentLeaseFileName);
     if (_peerTorrentLeases?.file.path != leaseFile) {
       _peerTorrentLeases = PeerTorrentLeaseStore(
@@ -9900,14 +10008,10 @@ class AppModel
       _importLegacyVideoDownloads(session, prefs, baseDir),
     );
 
-    // 🔴 顺序不可调换：下面两个 service 的 `..start()` 会**立刻** tick →
-    // `_torrentBackendFor` → `_ensureEmbeddedTorrentHost()` → `open()` →
-    // `restoreFromResume(restoreIds)` → 剪枝。计划 id 还没加载时那次剪枝的
-    // keepIds 会是「空集合」，于是把用户**所有** `.resume` 删光 —— 目标功能
-    // （重启后续传/继续做种）被反向实现成一次静默的数据销毁。
-    // 兜底见 [pruneResumeFiles] 的 null 哨兵：真被后来的重构调乱顺序，剪枝会
-    // 拒绝执行而不是删光；但正确顺序才是第一道防线，别指望兜底。
-    await session.whileOpen(_refreshAnimeDownloadPlanIds(store, session));
+    // 下面两个 service 的 `..start()` 会立刻 tick → 可能建出内置宿主。先把三类
+    // 持有者登记齐，宿主一建出来就能按完整保留集合恢复；顺序真被调乱也只是推迟
+    // 恢复（登记不完整时宿主拒绝剪枝 / 恢复，登记完整时自己补做），不会删 resume。
+    await session.whileOpen(_refreshTorrentRetention(store, session));
 
     _animeDownloadServiceSlot.obtain(
       session,
@@ -10039,13 +10143,15 @@ class AppModel
           final TorrentBackend? backend = _createExactTorrentBackend(config);
           if (backend == null) return null;
           try {
-            final List<TorrentSnapshot> snapshots = await session.whileOpen(
-              backend.listTorrents(category: probe.category),
+            final TorrentSnapshot? snapshot = await session.whileOpen(
+              findTorrentByHash(
+                backend,
+                probe.torrentHash,
+                category: probe.category,
+              ),
             );
-            for (final TorrentSnapshot snapshot in snapshots) {
-              if (snapshot.hash.toLowerCase() ==
-                      probe.torrentHash.toLowerCase() &&
-                  snapshot.name.trim() == probe.title.trim()) {
+            if (snapshot != null) {
+              if (snapshot.name.trim() == probe.title.trim()) {
                 return LegacyTorrentBinding(
                   torrentHash: snapshot.hash.toLowerCase(),
                   title: snapshot.name,
@@ -10722,79 +10828,88 @@ class AppModel
     profileId,
   );
 
-  /// 算出 resume 的保留集合（计划 + [db] 里未完成的内置引擎任务 + 远程租约）。只读、不写
-  /// 任何字段：写 [_animeDownloadPlanIds] 的是两类调用方各自的那一层——启动流程的
-  /// [_refreshAnimeDownloadPlanIds]、资源回调的 [_refreshAnimeDownloadPlanIdsInCallback]。
-  /// [db] 由调用方按自己握的那一代给，这里不读「当前的库」。
-  Future<Set<String>> _loadAnimeDownloadKeepIds(
-    AnimeDownloadPlanStore store,
+  /// 按 [db] 这一代读三类持有者各自的全量。只读、不写任何字段：写登记的是两类
+  /// 调用方各自的那一层——启动流程的 [_refreshTorrentRetention]、资源回调的
+  /// [_refreshTorrentRetentionInCallback]。[store] 为 null（旧 JSON 计划系统没起）
+  /// 时不报 [TorrentRetentionHolder.legacyPlans]。
+  Future<Map<TorrentRetentionHolder, Set<String>>> _loadTorrentRetentionReports(
+    AnimeDownloadPlanStore? store,
     FushiDatabase db,
   ) async {
-    final List<AnimeDownloadPlan> plans = await store.loadAll();
     final PeerTorrentLeaseStore? leases = _peerTorrentLeases;
-    final Set<String> resumeIds = await loadEmbeddedTorrentResumeIds(db);
-    final Set<String> leased = leases == null
-        ? const <String>{}
-        : await leases.hashes();
-    return <String>{
-      for (final AnimeDownloadPlan plan in plans) plan.id.toLowerCase(),
-      ...resumeIds,
-      ...leased,
+    return <TorrentRetentionHolder, Set<String>>{
+      if (store != null)
+        TorrentRetentionHolder.legacyPlans: <String>{
+          for (final AnimeDownloadPlan plan in await store.loadAll()) plan.id,
+        },
+      TorrentRetentionHolder.downloadJobs: await loadEmbeddedTorrentResumeIds(
+        db,
+      ),
+      if (leases != null)
+        TorrentRetentionHolder.peerLeases: await leases.hashes(),
     };
   }
 
-  /// 启动 / 恢复流程里刷新 [_animeDownloadPlanIds]（resume 剪枝的真相源）并返回它。
-  /// 返回值非空：调用过一次之后哨兵就不再是 null。
+  /// 把一组持有者报告记进登记表，并把派生出的保留集合推给宿主。
+  Future<TorrentRetention> _recordTorrentRetention(
+    Map<TorrentRetentionHolder, Set<String>> reports,
+  ) async {
+    reports.forEach(_torrentRetention.report);
+    final TorrentRetention retention = _torrentRetention.current;
+    await _publishTorrentRetention(retention);
+    return retention;
+  }
+
+  /// 保留集合推给在跑的宿主。登记第一次完整、宿主之前因登记不完整跳过了恢复时，
+  /// 宿主顺带补做；补回了种子就立刻重开 discovery，不等下一次维护 tick。
+  /// 没有宿主 / 宿主正在关：没有要推的对象，下一次打开按当时的登记恢复。
+  Future<void> _publishTorrentRetention(TorrentRetention retention) async {
+    final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
+    if (host == null || host.isClosed) return;
+    try {
+      final int restored = await host.updateRetention(retention);
+      if (restored > 0) await host.reconcileNetworkDiscoveryState();
+    } on EmbeddedTorrentWorkerClosed {
+      // 推送途中宿主被关（换库 / 数据根迁移 / 工作 isolate 退出）：它关前已按
+      // 上一份登记存过 resume，下一次打开按当时的登记恢复。
+    }
+  }
+
+  /// 启动 / 恢复流程里刷新登记并返回保留集合。
   ///
-  /// [session] 这一代在读的途中开始关闭就抛 [DatabaseSessionClosedException]、不写字段
-  /// ——上一代读到一半的集合不会晚到一步盖掉下一代刚算好的那份（盖掉 = 下一次剪枝按旧
+  /// [session] 这一代在读的途中开始关闭就抛 [DatabaseSessionClosedException]、不写登记
+  /// ——上一代读到一半的报告不会晚到一步盖掉下一代刚报的那份（盖掉 = 下一次剪枝按旧
   /// 集合删 resume）。
-  Future<Set<String>> _refreshAnimeDownloadPlanIds(
+  Future<TorrentRetention> _refreshTorrentRetention(
     AnimeDownloadPlanStore store,
     DatabaseSession session,
   ) async {
-    final Set<String> ids = await session.whileOpen(
-      _loadAnimeDownloadKeepIds(store, session.database),
-    );
-    _animeDownloadPlanIds = ids;
-    return ids;
+    final Future<Map<TorrentRetentionHolder, Set<String>>> load =
+        _loadTorrentRetentionReports(store, session.database);
+    return _recordTorrentRetention(await session.whileOpen(load));
   }
 
-  /// 这一代的资源在存活期内发出的回调里刷新 [_animeDownloadPlanIds] 并返回它：读
-  /// [callback] 那一代的库、跑到底，这一代关闭途中也照常提交——紧接着的数据根迁移 / 退出
-  /// 落盘按这份集合剪枝，少刷一次就会把刚投递的任务的 resume 剪掉。那一代的关闭等它落地
-  /// 之后才算关完，下一代在那之后才打开，所以不会盖掉下一代的集合；万一那一代已经关完
-  /// （排空超过了退出上限），只返回、不写字段。
-  Future<Set<String>> _refreshAnimeDownloadPlanIdsInCallback(
-    AnimeDownloadPlanStore store,
+  /// 这一代的资源在存活期内发出的回调里刷新登记：读 [callback] 那一代的库、跑到底，
+  /// 这一代关闭途中也照常提交——紧接着的数据根迁移 / 退出落盘按这份集合剪枝，少刷
+  /// 一次就会把刚投递的任务的 resume 剪掉。那一代的关闭等它落地之后才算关完，下一代
+  /// 在那之后才打开，所以不会盖掉下一代的登记；万一那一代已经关完（排空超过了退出
+  /// 上限），只返回、不写登记。
+  Future<TorrentRetention> _refreshTorrentRetentionInCallback(
+    AnimeDownloadPlanStore? store,
     SessionCallback callback,
   ) async {
-    final Set<String> ids = await _loadAnimeDownloadKeepIds(
-      store,
-      callback.database,
-    );
-    if (!callback.sessionClosed) _animeDownloadPlanIds = ids;
-    return ids;
+    final Map<TorrentRetentionHolder, Set<String>> reports =
+        await _loadTorrentRetentionReports(store, callback.database);
+    if (callback.sessionClosed) return _torrentRetention.current;
+    return _recordTorrentRetention(reports);
   }
 
-  /// 租约一变就并进保留集合（新租约同步并入，不等下一轮 tick 的刷新——其间的
-  /// 周期 resume 快照会把刚交来的远程任务剪掉）；撤销的租约随后台刷新移出。
+  /// 租约一变就同步重报 [TorrentRetentionHolder.peerLeases]（报的是租约全量：新增
+  /// 与撤销同一条路径），并推给宿主——其间的周期 resume 快照不会剪掉刚交来的远程
+  /// 任务。租约表是进程级的、不读库，不归任何一代。
   void _onPeerTorrentLeasesChanged(Set<String> hashes) {
-    final Set<String>? ids = _animeDownloadPlanIds;
-    // null 是「还没加载过」的哨兵，不能被局部集合顶掉（见字段注释）。
-    if (ids != null) _animeDownloadPlanIds = <String>{...ids, ...hashes};
-    final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
-    // 租约表是进程级的，变更可能落在两代之间：没有开着的一代就没有可读的任务表，下一代
-    // 启动时会整份重算。有开着的一代时，这次刷新是它名下的回调：中途这一代开始关闭也跑完，
-    // 出错进这一代的错误出口。
-    final DatabaseSession? session = _session;
-    if (store != null && session != null && session.isOpen) {
-      session.postResourceCallback(
-        'torrent.leaseKeepIds',
-        (SessionCallback callback) =>
-            _refreshAnimeDownloadPlanIdsInCallback(store, callback),
-      );
-    }
+    _torrentRetention.report(TorrentRetentionHolder.peerLeases, hashes);
+    unawaited(_publishTorrentRetention(_torrentRetention.current));
   }
 
   /// 借给已配对设备的 BT 引擎（互联 host 的 `/api/torrent-engine`）。
@@ -10824,7 +10939,8 @@ class AppModel
 
   /// 可借出后端的只读能力（`/api/pairing` 每次探测都问）：**不建 session**。
   /// 内置引擎的运行期能力位来自 DLL 符号探测，本就不需要 session。
-  ({String backend, bool? pause, bool? detail})? _peerLendableTorrentTraits() {
+  ({String backend, TorrentBackendCapabilities? capabilities})?
+  _peerLendableTorrentTraits() {
     final QbConnectionConfig? config = _peerLendableTorrentConfig();
     if (config == null) return null;
     final String resolved = config.resolveBackend(
@@ -10834,14 +10950,10 @@ class AppModel
       final EmbeddedTorrentHostCapabilities? caps =
           _embeddedTorrentHostCapabilities();
       if (caps == null) return null;
-      return (
-        backend: resolved,
-        pause: caps.supportsPauseControl,
-        detail: caps.supportsDetailInfo,
-      );
+      return (backend: resolved, capabilities: caps.backendCapabilities);
     }
     if (config.baseUrl.trim().isEmpty) return null;
-    return (backend: resolved, pause: true, detail: true);
+    return (backend: resolved, capabilities: TorrentBackendCapabilities.all);
   }
 
   /// 远程任务允许落盘的根：本机下载根（当前 + 历史）与本地受管视频来源根——对端
@@ -11472,11 +11584,11 @@ class AppModel
     final EmbeddedResumeSnapshotSaver? save = embeddedResumeSnapshotSaver;
     if (save == null) return;
     try {
-      final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
-      final Set<String> keepIds = store == null
-          ? await loadEmbeddedTorrentResumeIds(callback.database)
-          : await _refreshAnimeDownloadPlanIdsInCallback(store, callback);
-      await save(keepIds, force: true);
+      await _refreshTorrentRetentionInCallback(
+        _animeDownloadPlanStore,
+        callback,
+      );
+      await save(force: true);
     } catch (e) {
       debugPrint('[torrent] post-enqueue resume checkpoint failed: $e');
     }
@@ -11493,9 +11605,10 @@ class AppModel
   ) async {
     final String? resumeDir = _embeddedTorrentResumeDir;
     if (resumeDir == null || !_supportsEmbeddedTorrent()) return;
-    final Set<String> planIds = await session.whileOpen(
-      _refreshAnimeDownloadPlanIds(store, session),
+    final TorrentRetention retention = await session.whileOpen(
+      _refreshTorrentRetention(store, session),
     );
+    final Set<String> planIds = retention.keep ?? const <String>{};
     if (planIds.isEmpty) return;
     bool hasRestorable = false;
     try {
@@ -11518,18 +11631,9 @@ class AppModel
       return;
     }
     if (!hasRestorable) return;
-    final EmbeddedTorrentHostClient? host = await session.whileOpen(
-      _ensureEmbeddedTorrentHost(),
-    );
-    // host 已经被别处（下载服务 tick）先建出来时，那次 open 可能因为计划 id
-    // 还没加载而跳过了恢复（[EmbeddedTorrentHost.hasRestored] = false）。
-    // 真相源到位了就在这里补做一次，别让「本次启动不续传」变成常态。
-    if (host != null && !host.hasRestored) {
-      await session.whileOpen(host.restoreFromResume(planIds));
-      // 这个防御性延迟恢复发生在 host 已应用用户配置之后；恢复出的活跃下载
-      // 需要立即重开 discovery，不能等下一次维护 tick。
-      await session.whileOpen(host.reconcileNetworkDiscoveryState());
-    }
+    // 宿主按当前保留集合打开（完整即恢复）；别处先建出来、当时登记还不完整而
+    // 跳过了恢复的宿主，在上面那次登记推送里已经补做过。
+    await session.whileOpen(_ensureEmbeddedTorrentHost());
   }
 
   /// TODO-1961-a：周期性把 resume data 落盘（host 内部按
@@ -11541,11 +11645,8 @@ class AppModel
     final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
     if (save == null || store == null) return;
     try {
-      final Set<String> keepIds = await _refreshAnimeDownloadPlanIdsInCallback(
-        store,
-        callback,
-      );
-      await save(keepIds);
+      await _refreshTorrentRetentionInCallback(store, callback);
+      await save();
     } catch (e) {
       // 保存失败不打断下载轮询（下轮再试），但必须留痕：resume 长期写不进去
       // 等于「重启后所有下载蒸发」，静默吞掉用户和开发者都看不见。
@@ -12824,8 +12925,8 @@ class AppModel
     // 已迁移只读态（Fushi 迁移 P1-4b）：单闸门挡掉全部媒体打开路径——进度/
     // 统计/制卡的所有写点都在媒体页内，媒体不开则写路径整体不可达（好过在
     // 每个写点各加一个特例分支）。老版此时只保留「重新导出」通道。
-    if (isMigrationReadonly) {
-      FushiToast.show(msg: t.migration_readonly_note);
+    if (database.writeGate.isReadonly) {
+      showStorageReadonlyNotice();
       return;
     }
     if (killOnPop) {
@@ -13959,17 +14060,16 @@ class AppModel
     _remoteDictionaryCatalogLifecycle?.dispose();
     _remoteDictionaryCatalogLifecycle = null;
     // TODO-1961-a：退出前强制存一次 resume（下次启动据此续传/继续做种）。
-    // 用最近一次 tick 缓存的计划 id 集合剪枝 —— dispose 是同步的，不能在这里
-    // await 一次 `store.loadAll()`；缓存最多落后一个 tick（20s），代价只是某个
-    // 刚删掉的计划多留一轮 resume 文件，下次启动的剪枝会立刻清掉它。
+    // 宿主按它持有的最近一次登记剪枝 —— dispose 是同步的，不能在这里重读登记；
+    // 最多落后一个 tick（20s），代价只是某个刚删掉的任务多留一轮 resume 文件，
+    // 下次启动的剪枝会立刻清掉它。
     _stopTorrentNetworkMonitor();
     _unregisterEmbeddedTorrentExitFlush();
-    final Set<String>? keepIds = _animeDownloadPlanIds;
     // dispose 是同步的：关宿主（存 resume + 关 session + 退工作 isolate）只能
     // 投递出去。生产桌面退出不经这里（见 [_flushEmbeddedTorrentForExit]）。
     unawaited(
       _embeddedTorrentHostSlot.take().then(
-        (EmbeddedTorrentHostClient? host) => host?.dispose(keepIds: keepIds),
+        (EmbeddedTorrentHostClient? host) => host?.dispose(),
       ),
     );
     torrentNetworkIssue.dispose();
@@ -16782,8 +16882,7 @@ String youtubeMineAbortMessage(String? abortReason) {
 }
 
 /// 内置引擎会话的 resume 落盘口（[EmbeddedTorrentHostClient.saveResumeSnapshot] 的形状）。
-typedef EmbeddedResumeSnapshotSaver =
-    Future<int?> Function(Set<String>? keepIds, {bool force});
+typedef EmbeddedResumeSnapshotSaver = Future<int?> Function({bool force});
 
 /// 「某一代要下载流水线运行时」的登记项：那一代、它开始时的偏好仓库、它的启动 / 重建队列。
 final class _VideoDownloadPipelineLaunch {

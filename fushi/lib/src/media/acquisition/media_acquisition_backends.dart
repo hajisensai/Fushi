@@ -34,6 +34,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart'
     show
         LnReaderDownloadAborted,
@@ -347,12 +348,16 @@ class LnReaderNovelAcquisitionBackend implements MediaAcquisitionBackend {
       task: (int i) async {
         final LnReaderInstalledPlugin plugin = plugins[i];
         try {
-          await _manager.load(plugin);
-          final List<LnReaderNovelItem> items = await _manager.runtime.search(
-            plugin.id,
-            query: query,
-            page: 1,
+          // 与源浏览页、AI 操作目录同一个取数会话（装载插件 → 搜索）。
+          final LnReaderSourceSession session = LnReaderSourceSession(
+            manager: _manager,
+            plugin: plugin,
           );
+          await session.prepare();
+          final List<LnReaderNovelItem> items = (await session.fetch(
+            OnlineBrowseQuery.search(query),
+            1,
+          )).items;
           perPlugin[i] = <MediaAcquisitionCandidate>[
             for (final LnReaderNovelItem item in items.take(
               kMediaAcquisitionPerSourceLimit,

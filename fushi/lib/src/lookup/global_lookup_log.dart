@@ -14,11 +14,12 @@
 //     文件追加，Dart 的 append 句柄只在打开那一刻定位到文件尾，常开会把原生写入的行
 //     覆盖掉。
 //   * 文件从前从不轮转，用户机器上长到 1 GB 以上。超过 [kGlookupLogMaxBytes] 就整体
-//     换名为 `.1`（只留一份旧档）。
+//     换名为 `.1`（只留一份旧档，`rotateLogToBackupIfOverSync`：与原生共写兼容的轮转）。
 //   * 单行超过 [kGlookupLogMaxLineChars] 截断：制卡时整张卡的词典内容会被原样带进
 //     日志，一行几十 KB 既拖慢写入又淹没诊断信息。
 
 import 'dart:io';
+import 'package:fushi/src/utils/misc/capped_log_file.dart';
 import 'package:fushi_core/fushi_core.dart' show systemTempRootDirectory;
 
 /// 日志文件超过这个字节数就换名为 `.1` 重新开始。
@@ -58,16 +59,7 @@ String clampGlookupLogLine(String message) {
 void _rotateIfNeeded(File file) {
   if (++_linesSinceRotateCheck < _kRotateCheckEvery) return;
   _linesSinceRotateCheck = 0;
-  try {
-    if (!file.existsSync() || file.lengthSync() <= kGlookupLogMaxBytes) {
-      return;
-    }
-    final File previous = File('${file.path}.1');
-    if (previous.existsSync()) previous.deleteSync();
-    file.renameSync(previous.path);
-  } catch (_) {
-    // 原生侧恰好开着文件时换名会失败：保持原文件，下一轮再试。
-  }
+  rotateLogToBackupIfOverSync(file, maxBytes: kGlookupLogMaxBytes);
 }
 
 void glog(String message) {

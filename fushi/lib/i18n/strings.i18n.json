@@ -2980,6 +2980,7 @@
   "discovery_seeders_leechers": "Seeding ${seeders} / downloading ${leechers}",
   "discovery_source_action_browse": "Browse",
   "discovery_source_add_hint_extensions": "Install from Extensions",
+  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Connect a server",
   "discovery_source_add_title": "Add source",
   "discovery_source_capability_browsable": "Browse folders or search",

@@ -99,4 +99,141 @@ void main() {
           '违规位置：\n${offenders.join('\n')}',
     );
   });
+
+  // F8（migration-ladder-patch-stack）：`FushiDatabase.schemaVersion` 就是
+  // `=> kFushiDbSchemaVersion`，`expect(db.schemaVersion, kFushiDbSchemaVersion)`
+  // 拿常量和它自己比，永远绿，什么都没测到；曾经散在约 96 处迁移测试里，给人
+  // 「升级跑完了」的假象。升级是否真的落到当前版本要断言库里的 `user_version`
+  // （`PRAGMA user_version` 读出来与 `schemaVersion` 比），升级结果的形状由
+  // `packages/fushi_core/test/schema_upgrade_equivalence_test.dart` 与新装逐项对账。
+  //
+  // 按 `expect` 的实参判：两侧一边是 `….schemaVersion`、另一边是（可被 `equals(…)`
+  // 包着的）`kFushiDbSchemaVersion` 就算，实参顺序、换行与包装写法都不影响。
+  test('测试里不得拿 schemaVersion 与 kFushiDbSchemaVersion 自比（恒真断言）', () {
+    final List<Directory> roots = <Directory>[
+      Directory('test'),
+      Directory('integration_test'),
+      for (final FileSystemEntity pkg in packagesDir.listSync())
+        if (pkg is Directory) Directory('${pkg.path}/test'),
+    ];
+    final List<String> offenders = <String>[];
+    int scannedFiles = 0;
+    for (final Directory root in roots) {
+      if (!root.existsSync()) continue;
+      for (final FileSystemEntity entity in root.listSync(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        scannedFiles++;
+        final String masked = maskCommentsAndStrings(entity.readAsStringSync());
+        for (final int offset in schemaVersionTautologyOffsets(masked)) {
+          final int line = '\n'.allMatches(masked.substring(0, offset)).length;
+          offenders.add('${entity.path.replaceAll(r'\', '/')}:${line + 1}');
+        }
+      }
+    }
+    expectScanScale(
+      scannedFiles,
+      what: 'fushi/test、fushi/integration_test 与 packages/*/test 下的 .dart',
+      atLeast: 6000,
+      measured: 7425,
+    );
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          'schemaVersion 恒等于 kFushiDbSchemaVersion，这条断言永远绿。要验升级'
+          '落到当前版本就读库里的 PRAGMA user_version：\n${offenders.join('\n')}',
+    );
+  });
+
+  test('恒真断言识别覆盖各种写法', () {
+    expect(
+      schemaVersionTautologyOffsets(
+        'expect(db.schemaVersion, kFushiDbSchemaVersion);\n'
+        'expect(kFushiDbSchemaVersion, db.schemaVersion);\n'
+        'expect(db.schemaVersion, equals(kFushiDbSchemaVersion));\n'
+        'expect(\n  equals(kFushiDbSchemaVersion),\n  a.b.schemaVersion,\n);\n'
+        'expectLater(db.schemaVersion, kFushiDbSchemaVersion);\n',
+      ),
+      hasLength(5),
+    );
+    expect(
+      schemaVersionTautologyOffsets(
+        'expect(await userVersionOf(db), kFushiDbSchemaVersion);\n'
+        'expect(db.schemaVersion, greaterThanOrEqualTo(120));\n'
+        "expect(f(db.schemaVersion, kFushiDbSchemaVersion), isTrue, reason: ',(');\n",
+      ),
+      isEmpty,
+    );
+  });
+}
+
+final RegExp _expectCallRe = RegExp(r'\bexpect(?:Later)?\s*\(');
+final RegExp _schemaVersionSideRe = RegExp(r'(?:^|\.)schemaVersion$');
+final RegExp _equalsWrapRe = RegExp(r'^equals\((.*)\)$', dotAll: true);
+
+/// [source]（已去注释）里每条「`schemaVersion` 与 `kFushiDbSchemaVersion` 自比」的
+/// `expect` / `expectLater` 调用起点。
+List<int> schemaVersionTautologyOffsets(String source) {
+  final List<int> out = <int>[];
+  for (final RegExpMatch m in _expectCallRe.allMatches(source)) {
+    final List<String>? args = _topLevelArgs(source, m.end);
+    if (args == null || args.length < 2) continue;
+    final String a = _unwrapEquals(args[0]);
+    final String b = _unwrapEquals(args[1]);
+    final bool tautology =
+        (_schemaVersionSideRe.hasMatch(a) && b == 'kFushiDbSchemaVersion') ||
+        (_schemaVersionSideRe.hasMatch(b) && a == 'kFushiDbSchemaVersion');
+    if (tautology) out.add(m.start);
+  }
+  return out;
+}
+
+String _unwrapEquals(String arg) {
+  final String compact = arg.replaceAll(RegExp(r'\s+'), '');
+  final RegExpMatch? m = _equalsWrapRe.firstMatch(compact);
+  return m == null ? compact : m.group(1)!;
+}
+
+/// 从 `expect(` 左括号之后的 [start] 起按括号深度切出顶层实参（跳过字符串字面量）；
+/// 括号不配对时返回 null。
+List<String>? _topLevelArgs(String source, int start) {
+  final List<String> args = <String>[];
+  final StringBuffer current = StringBuffer();
+  int depth = 0;
+  String? quote;
+  for (int i = start; i < source.length; i++) {
+    final String ch = source[i];
+    if (quote != null) {
+      current.write(ch);
+      if (ch == r'\' && i + 1 < source.length) {
+        current.write(source[++i]);
+      } else if (ch == quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch == "'" || ch == '"') {
+      quote = ch;
+      current.write(ch);
+    } else if (ch == '(' || ch == '[' || ch == '{') {
+      depth++;
+      current.write(ch);
+    } else if (ch == ')' || ch == ']' || ch == '}') {
+      if (depth == 0) {
+        if (current.toString().trim().isNotEmpty) args.add(current.toString());
+        return args;
+      }
+      depth--;
+      current.write(ch);
+    } else if (ch == ',' && depth == 0) {
+      args.add(current.toString());
+      current.clear();
+    } else {
+      current.write(ch);
+    }
+  }
+  return null;
 }

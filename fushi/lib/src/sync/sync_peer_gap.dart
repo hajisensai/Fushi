@@ -1,4 +1,6 @@
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 /// 互联同步里因为**对端（host）版本 / 能力不够**而没同步、或降级同步的维度（拍板
 /// other-sync-peer-version-errors）。
@@ -132,4 +134,15 @@ class SyncPeerGap {
             'interconnect host).'
       : '${dimension.label}: the peer does not support this, so '
             '${dimension.consequence}.';
+}
+
+/// 清单类种类在互联上走不通（老 host 没有端点）时记的维度。对 sealed 的 [ManifestKind]
+/// 穷举：新增一个清单类种类不在这里写上就编不过。
+extension ManifestKindPeerGap on ManifestKind<CanonicalJsonManifest> {
+  SyncPeerGapDimension get peerGap => switch (this) {
+    CollectionsManifestKind() => SyncPeerGapDimension.collections,
+    TagsManifestKind() => SyncPeerGapDimension.tags,
+    MediaLinksManifestKind() => SyncPeerGapDimension.mediaLinks,
+    OnlineLibraryManifestKind() => SyncPeerGapDimension.onlineLibrary,
+  };
 }

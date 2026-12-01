@@ -2980,6 +2980,7 @@
   "discovery_seeders_leechers": "做种 ${seeders} / 下载 ${leechers}",
   "discovery_source_action_browse": "浏览",
   "discovery_source_add_hint_extensions": "去「扩展」安装",
+  "discovery_source_add_hint_no_host": "本平台没有扩展宿主：可用内置来源或连接服务器",
   "discovery_source_add_hint_server": "连接服务器",
   "discovery_source_add_title": "添加来源",
   "discovery_source_capability_browsable": "可浏览目录或搜索",

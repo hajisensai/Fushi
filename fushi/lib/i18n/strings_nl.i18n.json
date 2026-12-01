@@ -2980,6 +2980,7 @@
   "discovery_seeders_leechers": "${seeders} seeders / ${leechers} downloaders",
   "discovery_source_action_browse": "Bladeren",
   "discovery_source_add_hint_extensions": "Installeren via Extensies",
+  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Server koppelen",
   "discovery_source_add_title": "Bron toevoegen",
   "discovery_source_capability_browsable": "Mappen doorbladeren of zoeken",

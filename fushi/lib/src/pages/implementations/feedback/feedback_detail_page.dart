@@ -211,12 +211,7 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
       d.attachments.where((FeedbackAttachmentInfo a) => a.isScreenshot).length +
       service
           .pendingSlots(widget.feedbackId)
-          .where(
-            (String s) =>
-                s != 'log' &&
-                s != FeedbackLimits.videoSlot &&
-                !FeedbackLimits.isFileSlot(s),
-          )
+          .where(FeedbackLimits.screenshotSlots.contains)
           .length;
 
   /// 还能追加几张截图；补传窗口过了（或本机没有这条反馈的回执）为 0。
@@ -366,7 +361,8 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                pending.isNotEmpty && pending.every((String s) => s == 'log')
+                pending.isNotEmpty &&
+                        pending.every((String s) => s == FeedbackLimits.logSlot)
                     ? t.feedback_stage_logs
                     : pending.isNotEmpty &&
                           pending.every(FeedbackLimits.isFileSlot)

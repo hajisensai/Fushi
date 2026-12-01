@@ -18,6 +18,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:fushi_engine/sync/register/register_stamp.dart';
 import '../support/app_host_test_assembly.dart';
 
 const String _token = 'live-write-contract-token';

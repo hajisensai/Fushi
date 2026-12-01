@@ -2,6 +2,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/op_gates.dart';
+
+export 'package:fushi/src/ops/op_gates.dart';
 
 /// 按域注册的操作（控制通道路由 / AI 助手工具）拿到的 app 上下文。
 ///
@@ -25,6 +28,9 @@ class OpContext {
   final Future<String?> Function(String path)? ingestExternalVideo;
 
   AppModel get appModel => ref.read(appProvider);
+
+  /// 本上下文的路由声明门时用的判据来源（模块开关 / 合规 / 平台 / 存储只读）。
+  late final OpGates gates = OpGates(() => appModel);
 
   NavigatorState? get navigator => appModel.navigatorKey.currentState;
 

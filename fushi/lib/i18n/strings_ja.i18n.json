@@ -2980,6 +2980,7 @@
   "discovery_seeders_leechers": "シード ${seeders} / ダウンロード中 ${leechers}",
   "discovery_source_action_browse": "閲覧",
   "discovery_source_add_hint_extensions": "拡張機能からインストール",
+  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "サーバーに接続",
   "discovery_source_add_title": "ソースを追加",
   "discovery_source_capability_browsable": "フォルダを閲覧、または検索",

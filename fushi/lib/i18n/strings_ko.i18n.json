@@ -2980,6 +2980,7 @@
   "discovery_seeders_leechers": "시딩 ${seeders} / 다운로드 ${leechers}",
   "discovery_source_action_browse": "둘러보기",
   "discovery_source_add_hint_extensions": "확장 프로그램에서 설치",
+  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "서버 연결",
   "discovery_source_add_title": "소스 추가",
   "discovery_source_capability_browsable": "폴더 탐색 또는 검색",

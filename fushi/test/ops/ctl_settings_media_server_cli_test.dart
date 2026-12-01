@@ -8,8 +8,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/ai_web_knowledge_sites_section.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
-import 'package:fushi/src/ops/ctl_settings_body_media_server.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_ai.dart';
@@ -263,25 +261,28 @@ void main() {
     await expectLater(cli.remove!(sc, id), throwsArgumentError);
   });
 
-  testWidgets('media server body page switches write through prefs', (
-    WidgetTester tester,
-  ) async {
-    await pumpContext(tester);
-    final CtlBodyPage page = buildCtlMediaServerBodyPages().single;
-    final List<SettingsSwitchItem> items = page.items
-        .cast<SettingsSwitchItem>()
-        .toList();
-    expect(items.map((SettingsSwitchItem i) => i.id), <String>[
-      'services.media_server.jellyfin.show_in_library',
-      'services.media_server.jellyfin.auto_list_videos',
-    ]);
-    expect(items[0].value(sc), isFalse);
-    await items[0].onChanged(sc, true);
-    expect(prefs.jellyfinShowInLibrary, isTrue);
-    expect(items[1].value(sc), isTrue);
-    await items[1].onChanged(sc, false);
-    expect(prefs.jellyfinAutoListVideos, isFalse);
-  });
+  testWidgets(
+    'Jellyfin page switches are schema rows that write through prefs',
+    (WidgetTester tester) async {
+      await pumpContext(tester);
+      final List<SettingsSwitchItem> items = buildJellyfinSettingsDestination()
+          .sections
+          .expand((SettingsSection s) => s.items)
+          .cast<SettingsSwitchItem>()
+          .toList();
+      expect(items.map((SettingsSwitchItem i) => i.id), <String>[
+        'services.media_server.jellyfin.show_in_library',
+        'services.media_server.jellyfin.auto_list_videos',
+      ]);
+      expect(items[0].value(sc), isFalse);
+      await items[0].onChanged(sc, true);
+      expect(prefs.jellyfinShowInLibrary, isTrue);
+      expect(items[1].value(sc), isTrue);
+      expect(items[1].isEnabled(sc), isTrue, reason: '混排开着才能改「自动列出」');
+      await items[1].onChanged(sc, false);
+      expect(prefs.jellyfinAutoListVideos, isFalse);
+    },
+  );
 
   test('web knowledge helpers share the page validation', () {
     expect(

@@ -7,8 +7,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
-import 'package:fushi/src/ops/ctl_settings_body_custom_themes.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
+import 'package:fushi/src/ops/settings_flow_ops_custom_themes.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -25,12 +24,9 @@ void main() {
   late Directory tempDir;
 
   SettingsCliList cli() =>
-      (buildCtlCustomThemesBodyPages()
-                  .expand((CtlBodyPage p) => p.items)
-                  .singleWhere(
-                    (SettingsItem i) =>
-                        i.id == '${kCtlCustomThemesIdPrefix}themes',
-                  )
+      (customThemesFlowOps().singleWhere(
+                (SettingsItem i) => i.id == '${kCtlCustomThemesIdPrefix}themes',
+              )
               as SettingsCustomItem)
           .cliList!;
 

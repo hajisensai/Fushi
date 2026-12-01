@@ -1036,8 +1036,7 @@ String? _firstNonEmpty(Iterable<String?> values) {
 String? _normalizeHash(String? raw) {
   if (raw == null) return null;
   final String value = raw.trim().toLowerCase();
-  if (RegExp(r'^[0-9a-f]{40}$').hasMatch(value) ||
-      RegExp(r'^[0-9a-f]{64}$').hasMatch(value)) {
+  if (isTorrentInfoHashHex(value)) {
     return value;
   }
   return null;

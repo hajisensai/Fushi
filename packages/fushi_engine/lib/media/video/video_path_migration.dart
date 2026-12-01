@@ -20,23 +20,25 @@ import 'dart:convert';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/subtitle_text_override_keys.dart';
-
-/// 内嵌字幕轨哨兵前缀（`embedded:<n>`）——不是路径，绝不能当路径重写。
-const String kEmbeddedSubtitlePrefix = 'embedded:';
-
-/// 「用户显式关闭字幕」哨兵前缀（`off:`）——同样不是路径。
-const String kOffSubtitlePrefix = 'off:';
+import 'package:fushi_cli/subtitle_track_ref.dart';
 
 /// 一个值是否是本地绝对路径（而不是哨兵 / 流媒体 URL / 相对路径）。
 ///
-/// 字幕源列是四态编码（绝对路径 / `embedded:<n>` / `off:` / null），
-/// `videoPath` 还可能是 http(s) 流媒体。只有真·本地绝对路径才参与重映射。
+/// 字幕源列的编码由 [SubtitleTrackRefCodec] 唯一解释：只有 [SubtitleTrackFile] 可能
+/// 是路径，内封轨 / 关闭 / host 外挂 / 畸形值都不是。`videoPath` 还可能是 http(s)
+/// 流媒体。只有真·本地绝对路径才参与重映射。
 bool isRemappableMediaPath(String? value) {
-  if (value == null) return false;
-  final String trimmed = value.trim();
-  if (trimmed.isEmpty) return false;
-  if (trimmed.startsWith(kEmbeddedSubtitlePrefix)) return false;
-  if (trimmed.startsWith(kOffSubtitlePrefix)) return false;
+  final String trimmed;
+  switch (SubtitleTrackRef.parse(value)) {
+    case SubtitleTrackFile(:final String path):
+      trimmed = path;
+    case SubtitleTrackOff() ||
+        SubtitleTrackEmbedded() ||
+        SubtitleTrackHostSidecar() ||
+        SubtitleTrackUnrecognized() ||
+        null:
+      return false;
+  }
   // 流媒体书：videoPath 是 http/https，磁盘上没有对应文件。
   final Uri? uri = Uri.tryParse(trimmed);
   if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {

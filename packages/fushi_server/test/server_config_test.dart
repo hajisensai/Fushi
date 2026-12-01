@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:test/test.dart';
 
@@ -16,7 +17,7 @@ void main() {
             LibraryRootConfig(
               id: 'books',
               path: '/srv/media/books',
-              kind: 'book',
+              kind: SourceLibraryKind.book,
               enabled: false,
             ),
           ],
@@ -42,7 +43,7 @@ void main() {
       'anime',
       'books',
     ]);
-    expect(b.libraries[1].kind, 'book');
+    expect(b.libraries[1].kind, SourceLibraryKind.book);
     expect(b.libraries[1].enabled, isFalse);
   });
 

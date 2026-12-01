@@ -2980,6 +2980,7 @@
   "discovery_seeders_leechers": "Раздают: ${seeders} / качают: ${leechers}",
   "discovery_source_action_browse": "Обзор",
   "discovery_source_add_hint_extensions": "Установить из расширений",
+  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Подключить сервер",
   "discovery_source_add_title": "Добавить источник",
   "discovery_source_capability_browsable": "Просмотр папок или поиск",

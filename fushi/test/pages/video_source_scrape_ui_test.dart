@@ -67,7 +67,7 @@ Future<void> _pumpView(
           data: const MediaQueryData(size: Size(900, 900)),
           child: Scaffold(
             body: MediaSourcesView(
-              mediaKind: mediaKind,
+              kind: SourceLibraryKind.tryParse(mediaKind)!,
               onScrapeSource: onScrapeSource,
               onVideoScanCompleted: onVideoScanCompleted,
               scrapeTaskController: scrapeTaskController,
