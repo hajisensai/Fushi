@@ -113,42 +113,25 @@ List<CtlRoute> srsCtlRoutes(SrsCtlHost host) =>
 /// Dart 侧已关与内核报 `CLOSED` 同一个类型）或副本已作废（[SrsStoreUnusableError]）一律回 409 conflict（稍后重试），不落成 500 internal，也不由个别
 /// 路由按别的异常顺手接成别的码。[kSrsCtlRoot] 下的每张路由表都在装配处套这一次（engine 的 [srsCtlRoutes]、
 /// app 的制卡历史导入）；装配点有守卫按 [srsCtlMapsClosedStore] 查，漏套就红。
+///
+/// 映射接在路由的唯一入口上（[CtlRoute.bindFailureTranslator]，与宿主的存储翻译并列），
+/// 不重建路由：路由上声明的可用性门、参数整理、操作描述原样保留。
 List<CtlRoute> srsCtlMapClosedStore(Iterable<CtlRoute> routes) => <CtlRoute>[
   for (final CtlRoute route in routes)
-    srsCtlMapsClosedStore(route) ? route : _mapClosedStore(route),
+    route..bindFailureTranslator(srsCtlClosedStoreFailure),
 ];
-
-CtlRoute _mapClosedStore(CtlRoute route) {
-  final CtlRoute mapped = CtlRoute(
-    route.method,
-    route.pattern,
-    (CtlCall call) => _closedStoreAsConflict(route.handler, call),
-    requiresReady: route.requiresReady,
-    op: route.op,
-  );
-  _closedStoreMapped[mapped] = true;
-  return mapped;
-}
 
 /// [route] 是否经过 [srsCtlMapClosedStore]。
 bool srsCtlMapsClosedStore(CtlRoute route) =>
-    _closedStoreMapped[route] ?? false;
+    route.translatesWith(srsCtlClosedStoreFailure);
 
-final Expando<bool> _closedStoreMapped = Expando<bool>('srsCtlClosedStore');
-
-Future<Object?> _closedStoreAsConflict(
-  CtlRouteHandler handler,
-  CtlCall call,
-) async {
-  try {
-    return await handler(call);
-  } on SrsCoreClosedException catch (e) {
-    throw CtlFailure.conflict(e.message);
-  } on SrsStoreUnusableError catch (e) {
-    // 副本已作废（被换掉 / 写失败重读也失败）：与关库同一种「稍后重试」。
-    throw CtlFailure.conflict(e.message);
-  }
-}
+/// 关库映射本体：执行途中库被关、副本已作废 → 409 conflict；其余不认（null）。
+CtlFailure? srsCtlClosedStoreFailure(Object error) => switch (error) {
+  SrsCoreClosedException(:final String message) => CtlFailure.conflict(message),
+  // 副本已作废（被换掉 / 写失败重读也失败）：与关库同一种「稍后重试」。
+  SrsStoreUnusableError(:final String message) => CtlFailure.conflict(message),
+  _ => null,
+};
 
 /// 路由表本体（未包关库映射，见 [srsCtlRoutes]）。
 List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[

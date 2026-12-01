@@ -56,3 +56,9 @@
     `extends Filter<StateError>`、扩展覆盖 `G<StateError>(x)`）才算接收方；直接作为值形参类型的
     （`Box(StateError('x'))`、`Future.value(…)`、`List.filled(1, …)`）与只在回调返回位置的（`xs.map((x) => StateError(…))`）
     是生产方，不算。变量 / 字段 / 参数 / 返回值上的**类型标注**（`Catcher<StateError> c`）不算接收方。
+
+第四轮（合入 develop 之后）：develop 把 `CtlRoute` 的处理器收成私有、异常翻译改成路由上的
+`bindFailureTranslator`。复习路由的关库映射原先靠「取出处理器、重建一条路由」包一层，合流后既编不过，
+重建也会丢掉路由上声明的可用性门（制卡历史导入的 `availability: srs.moduleGate`）。改成接在唯一入口上的
+异常翻译 `srsCtlClosedStoreFailure`；`CtlRoute` 的翻译由「只能接一个」改为「各层并列、按接上的顺序问、
+第一个认得的为准」（宿主的存储翻译与子系统的关库翻译各接各的），装配守卫按 `translatesWith` 查。
