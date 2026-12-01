@@ -286,6 +286,36 @@ void main() {
 
     setUp(() async => env = await _Env.open());
 
+    test(
+      '执行途中库被关（SrsCoreClosedException）：每条路由一律 409 conflict，不落成 500 / 400',
+      () async {
+        // BUG-5724：Dart 侧已关从 StateError 改成 SrsCoreClosedException 后，merge 的 `on StateError` 不再接它
+        // （以前误落成 400），其余路由一直落成 500 internal。现在由路由表统一映射。
+        final String keep = await _addNote(env.ja, '雪');
+        final String other = await _addNote(env.ja, '雪');
+        await env.ja.core.close();
+        const Map<String, Object?> ja = <String, Object?>{'profile': kJa};
+
+        await expectLater(
+          _call(env.routes, 'GET', '$kSrsCtlRoot/decks', ja),
+          _failure(409, 'conflict'),
+        );
+        await expectLater(
+          _call(
+            env.routes,
+            'POST',
+            '$kSrsCtlRoot/duplicates/merge',
+            <String, Object?>{
+              ...ja,
+              'keep': keep,
+              'absorb': <String>[other],
+            },
+          ),
+          _failure(409, 'conflict'),
+        );
+      },
+    );
+
     test('conflicts 列出重复建议；merge 写的是点名的那份并通知；dismiss 之后建议消失', () async {
       final String keep = await _addNote(env.ja, '雪');
       final String other = await _addNote(env.ja, '雪');

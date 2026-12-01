@@ -180,8 +180,8 @@ class SrsAnkiConnectHandler {
       await store.browseCommand(SrsKernelOp.browseClose, <String, Object?>{
         'owner': browseOwner,
       });
-    } on SrsCoreException catch (e) {
-      if (!e.message.contains('store is closed')) rethrow;
+    } on SrsCoreClosedException {
+      // 检查之后、命令到达之前关的库：会话随内核释放了，同样不用做。
     }
   }
 

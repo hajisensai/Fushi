@@ -105,8 +105,32 @@ Future<SrsCtlTarget> srsCtlOpen(SrsCtlHost host, CtlCall call) async =>
 /// [call] 这次调用作用的 profile（多 profile 宿主）；单库宿主、或这次调用没取过库时 null。
 String? srsCtlProfileOf(CtlCall call) => _targetByCall[call]?.profile;
 
-/// 路由表本体：宿主依赖按 [host] 注入。
+/// 路由表：宿主依赖按 [host] 注入。每条路由执行途中库被关（换库 / 切 profile，[SrsCoreClosedException]：Dart 侧已关与
+/// 内核报 `CLOSED` 同一个类型）一律回 409 conflict（稍后重试），不落成 500 internal，也不由个别路由按别的异常顺手接成 400。
 List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
+  for (final CtlRoute route in _srsCtlRouteTable(host))
+    CtlRoute(
+      route.method,
+      route.pattern,
+      (CtlCall call) => _closedStoreAsConflict(route.handler, call),
+      requiresReady: route.requiresReady,
+      op: route.op,
+    ),
+];
+
+Future<Object?> _closedStoreAsConflict(
+  CtlRouteHandler handler,
+  CtlCall call,
+) async {
+  try {
+    return await handler(call);
+  } on SrsCoreClosedException catch (e) {
+    throw CtlFailure.conflict(e.message);
+  }
+}
+
+/// 路由表本体（未包关库映射，见 [srsCtlRoutes]）。
+List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
   // 旧版本保留副本（D32）：到期状态。
   CtlRoute.get('$kSrsCtlRoot/retained', (CtlCall call) async {
     final String dir = _retainedDir(host);
