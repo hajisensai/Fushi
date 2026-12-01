@@ -3,7 +3,7 @@ import 'package:fushi_engine/sync/aggregate_snapshot.dart'
 import 'package:fushi_audio/fushi_audio_core.dart'
     show FavoriteSentence, FavoriteSentenceRepository;
 import 'package:fushi_core/fushi_core.dart'
-    show capFutureSyncStamp, kActivityMediaGame, syncStampNewer;
+    show capFutureSyncStamp, compareSyncStamps, kActivityMediaGame;
 
 /// Pure, side-effect-free merge semantics for the aggregate families that
 /// travel between devices on both offline backup merge-import (TODO-888) and
@@ -83,11 +83,12 @@ class AggregateMergeService {
   }
 
   /// v92 学习事实段的并集（wire v2）：按 `uid` 并集，同 uid 取 `updatedAt` 大者
-  /// （LWW；相等时保留 local，值本就相同）。**不是** MAX-union——段有幂等键，两端
+  /// （LWW；原始戳相等时保留 local，值本就相同）。**不是** MAX-union——段有幂等键，两端
   /// 各写各的 uid，并集天然不重复、不塌缩，四条不变量照样成立：只增（uid 不会丢）、
   /// 值不缩（同 uid 只被更新的覆盖）、幂等、交换。
   ///
-  /// 「更大」按 [syncStampNewer] 判（BUG-3367 毒戳纪律：超出未来余量的戳按 0），结果里的
+  /// 「更大」按 [compareSyncStamps] 的全序判（BUG-3367 毒戳纪律：超出未来余量的戳按 0，
+  /// 可信值平手再比原始值——两份都是毒戳时胜者与参数顺序无关，交换律成立），结果里的
   /// 戳一律截到 [capFutureSyncStamp]——时钟走快的设备写下的段既不会永远压住真实更新，
   /// 毒戳也不随并集写回本机、再上行扩散。与 DAO `upsertStudySegmentsIfNewer`、备份合并
   /// 同一口径。
@@ -104,7 +105,8 @@ class AggregateMergeService {
     for (final StudySegmentRecord r in remote) {
       final StudySegmentRecord? existing = out[r.uid];
       if (existing == null ||
-          syncStampNewer(r.updatedAt, existing.updatedAt, nowMs: nowMs)) {
+          compareSyncStamps(r.updatedAt, existing.updatedAt, nowMs: nowMs) >
+              0) {
         out[r.uid] = r;
       }
     }
@@ -133,7 +135,7 @@ class AggregateMergeService {
     ]) {
       final StudyTombstoneRecord? prev = out[t.key];
       if (prev == null ||
-          syncStampNewer(t.deletedAt, prev.deletedAt, nowMs: nowMs)) {
+          compareSyncStamps(t.deletedAt, prev.deletedAt, nowMs: nowMs) > 0) {
         out[t.key] = t;
       }
     }

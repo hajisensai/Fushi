@@ -37,24 +37,26 @@ typedef TagClockSet = ({Map<String, int> addedAt, Map<String, int> tombstones});
 /// `privacy` 载荷）。两只戳都为 null = 从没标过。
 typedef MediaPrivacyClock = ({int? privateAt, int? clearedAt});
 
-/// 私密 ⇔ 设为私密的戳比取消的戳新（相等取消胜，与标签墓碑同口径）。
-bool isPrivateByClock(MediaPrivacyClock clock) {
+/// 私密 ⇔ 设为私密的戳比取消的戳新（相等取消胜，与标签墓碑同口径）。「新」按
+/// [compareSyncStamps]（毒戳按 0，BUG-3367）：本机已存的超限毒戳不会压住之后真实的
+/// 反向操作；[nowMs] 是判毒戳用的当前时刻。
+bool isPrivateByClock(MediaPrivacyClock clock, {required int nowMs}) {
   final int? set = clock.privateAt;
   if (set == null) return false;
   final int? cleared = clock.clearedAt;
-  return cleared == null || set > cleared;
+  return cleared == null || compareSyncStamps(set, cleared, nowMs: nowMs) > 0;
 }
 
 /// 一个宿主的「NSFW」标记时钟（[MediaNsfwFlags] 一行；互联标签同步清单条目上的
 /// `nsfw` 载荷）。两只戳都为 null = 从没标过。语义与 [MediaPrivacyClock] 相同。
 typedef MediaNsfwClock = ({int? nsfwAt, int? clearedAt});
 
-/// NSFW ⇔ 标 NSFW 的戳比取消的戳新（相等取消胜）。
-bool isNsfwByClock(MediaNsfwClock clock) {
+/// NSFW ⇔ 标 NSFW 的戳比取消的戳新（相等取消胜；「新」与毒戳纪律同 [isPrivateByClock]）。
+bool isNsfwByClock(MediaNsfwClock clock, {required int nowMs}) {
   final int? set = clock.nsfwAt;
   if (set == null) return false;
   final int? cleared = clock.clearedAt;
-  return cleared == null || set > cleared;
+  return cleared == null || compareSyncStamps(set, cleared, nowMs: nowMs) > 0;
 }
 
 /// 本机已存的 NSFW 时钟 [stored] 并入对端的 [incoming]：逐戳取新（LWW 合并；重放幂等、
@@ -96,12 +98,12 @@ MediaPrivacyClock mergePrivacyClocks(
 /// `locked` 载荷）。两只戳都为 null = 从没上过锁。语义与 [MediaPrivacyClock] 相同。
 typedef MediaLockClock = ({int? lockedAt, int? clearedAt});
 
-/// 上锁 ⇔ 上锁的戳比解除的戳新（相等解除胜）。
-bool isLockedByClock(MediaLockClock clock) {
+/// 上锁 ⇔ 上锁的戳比解除的戳新（相等解除胜；「新」与毒戳纪律同 [isPrivateByClock]）。
+bool isLockedByClock(MediaLockClock clock, {required int nowMs}) {
   final int? set = clock.lockedAt;
   if (set == null) return false;
   final int? cleared = clock.clearedAt;
-  return cleared == null || set > cleared;
+  return cleared == null || compareSyncStamps(set, cleared, nowMs: nowMs) > 0;
 }
 
 /// 解锁口令摘要的一份记录（[MediaLockCredentials] 那一行；互联标签清单顶层的

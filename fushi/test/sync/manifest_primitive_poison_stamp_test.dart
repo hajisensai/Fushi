@@ -52,6 +52,34 @@ void main() {
       expect(syncStampCovers(real, poison, nowMs: now), isTrue);
       expect(syncStampCovers(null, null, nowMs: now), isTrue);
     });
+
+    test('syncStampCovers：可信值平手时对端毒戳不算覆盖（本机已落 0 / 本机也是毒戳）', () {
+      expect(syncStampCovers(poison, 0, nowMs: now), isFalse);
+      expect(syncStampCovers(poison, poison + 1, nowMs: now), isFalse);
+      expect(syncStampCovers(0, poison, nowMs: now), isTrue);
+      expect(syncStampCovers(0, 0, nowMs: now), isTrue);
+      expect(syncStampSupersedes(poison, 0, nowMs: now), isFalse);
+      expect(syncStampSupersedes(real, 0, nowMs: now), isTrue);
+    });
+
+    test('成对时钟读路径：毒戳按 0 与另一只比', () {
+      expect(
+        isPrivateByClock((privateAt: poison, clearedAt: real), nowMs: now),
+        isFalse,
+      );
+      expect(
+        isNsfwByClock((nsfwAt: real, clearedAt: poison), nowMs: now),
+        isTrue,
+      );
+      expect(
+        isLockedByClock((lockedAt: poison, clearedAt: null), nowMs: now),
+        isTrue,
+      );
+      expect(
+        isLockedByClock((lockedAt: real, clearedAt: real), nowMs: now),
+        isFalse,
+      );
+    });
   });
 
   group('标签时钟（mergeRemoteTagClocks）', () {
@@ -184,6 +212,136 @@ void main() {
         clearedAt: real,
       ), nowMs: now);
       expect(await db.isMediaLocked(TagHostKind.epub, 'b'), isFalse);
+    });
+
+    // 本机 setter 与读路径都按真实当前时刻判毒戳：毒戳相对真实时钟种下。
+    group('本机已存毒戳 + 本机 setter 反向操作', () {
+      final int wallPoison = DateTime.now().millisecondsSinceEpoch + year;
+      final int wallPlant = wallPoison + 1;
+
+      test('私密：已存毒戳设 → 本机取消生效；已存毒戳取消 → 本机设生效', () async {
+        final FushiDatabase db = memoryDb();
+        await db.mergeRemotePrivacyClock(TagHostKind.epub, 'a', (
+          privateAt: wallPoison,
+          clearedAt: null,
+        ), nowMs: wallPlant);
+        expect(await db.isMediaPrivate(TagHostKind.epub, 'a'), isTrue);
+        await db.setMediaPrivate(TagHostKind.epub, 'a', false);
+        expect(await db.isMediaPrivate(TagHostKind.epub, 'a'), isFalse);
+        expect(
+          (await db.mediaPrivacyClock(TagHostKind.epub, 'a')).privateAt,
+          0,
+        );
+
+        await db.mergeRemotePrivacyClock(TagHostKind.epub, 'b', (
+          privateAt: null,
+          clearedAt: wallPoison,
+        ), nowMs: wallPlant);
+        await db.setMediaPrivate(TagHostKind.epub, 'b', true);
+        expect(await db.isMediaPrivate(TagHostKind.epub, 'b'), isTrue);
+        expect(await db.privateEntryKeys(TagHostKind.epub), <String>{'b'});
+      });
+
+      test('NSFW：同一纪律', () async {
+        final FushiDatabase db = memoryDb();
+        await db.mergeRemoteNsfwClock(TagHostKind.epub, 'a', (
+          nsfwAt: wallPoison,
+          clearedAt: null,
+        ), nowMs: wallPlant);
+        await db.setMediaNsfw(TagHostKind.epub, 'a', false);
+        expect(await db.isMediaNsfw(TagHostKind.epub, 'a'), isFalse);
+        expect((await db.mediaNsfwClock(TagHostKind.epub, 'a')).nsfwAt, 0);
+
+        await db.mergeRemoteNsfwClock(TagHostKind.epub, 'b', (
+          nsfwAt: null,
+          clearedAt: wallPoison,
+        ), nowMs: wallPlant);
+        await db.setMediaNsfw(TagHostKind.epub, 'b', true);
+        expect(await db.isMediaNsfw(TagHostKind.epub, 'b'), isTrue);
+        expect(await db.nsfwEntryKeys(TagHostKind.epub), <String>{'b'});
+      });
+
+      test('上锁：同一纪律', () async {
+        final FushiDatabase db = memoryDb();
+        await db.mergeRemoteLockClock(TagHostKind.epub, 'a', (
+          lockedAt: wallPoison,
+          clearedAt: null,
+        ), nowMs: wallPlant);
+        await db.setMediaLocked(TagHostKind.epub, 'a', false);
+        expect(await db.isMediaLocked(TagHostKind.epub, 'a'), isFalse);
+        expect((await db.mediaLockClock(TagHostKind.epub, 'a')).lockedAt, 0);
+
+        await db.mergeRemoteLockClock(TagHostKind.epub, 'b', (
+          lockedAt: null,
+          clearedAt: wallPoison,
+        ), nowMs: wallPlant);
+        await db.setMediaLocked(TagHostKind.epub, 'b', true);
+        expect(await db.isMediaLocked(TagHostKind.epub, 'b'), isTrue);
+        expect(await db.lockedEntryKeys(TagHostKind.epub), <String>{'b'});
+      });
+    });
+
+    test('清单覆盖：client 已落 0、host 存毒戳 → 判没覆盖（推过去让 host 自愈）', () {
+      TagManifest manifest({
+        MediaPrivacyClock? privacy,
+        MediaNsfwClock? nsfw,
+        MediaLockClock? locked,
+        Map<String, int> addedAt = const <String, int>{},
+        Map<String, int> tombstones = const <String, int>{},
+      }) => TagManifest(
+        entries: <TagManifestEntry>[
+          TagManifestEntry(
+            kind: TagHostKind.epub.dbValue,
+            key: 'a',
+            addedAt: addedAt,
+            tombstones: tombstones,
+            privacy: privacy,
+            nsfw: nsfw,
+            locked: locked,
+          ),
+        ],
+      );
+      expect(
+        tagManifestCovers(
+          manifest(privacy: (privateAt: poison, clearedAt: null)),
+          manifest(privacy: (privateAt: 0, clearedAt: null)),
+          nowMs: now,
+        ),
+        isFalse,
+      );
+      expect(
+        tagManifestCovers(
+          manifest(nsfw: (nsfwAt: null, clearedAt: poison)),
+          manifest(nsfw: (nsfwAt: null, clearedAt: 0)),
+          nowMs: now,
+        ),
+        isFalse,
+      );
+      expect(
+        tagManifestCovers(
+          manifest(locked: (lockedAt: poison, clearedAt: null)),
+          manifest(locked: (lockedAt: 0, clearedAt: null)),
+          nowMs: now,
+        ),
+        isFalse,
+      );
+      expect(
+        tagManifestCovers(
+          manifest(addedAt: const <String, int>{'N1': poison}),
+          manifest(addedAt: const <String, int>{'N1': 0}),
+          nowMs: now,
+        ),
+        isFalse,
+      );
+      // host 自愈之后（也落成 0）两端平手，不再推：收敛。
+      expect(
+        tagManifestCovers(
+          manifest(locked: (lockedAt: 0, clearedAt: null)),
+          manifest(locked: (lockedAt: 0, clearedAt: null)),
+          nowMs: now,
+        ),
+        isTrue,
+      );
     });
   });
 

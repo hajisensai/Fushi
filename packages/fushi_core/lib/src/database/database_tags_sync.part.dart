@@ -728,22 +728,28 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
 
   // ── media_privacy_flags（v122 作品级私密标记）─────────────────────
 
-  /// 把宿主设为 / 取消私密：只推进对应那只时钟（[at] 缺省取当前时刻），另一只原样
-  /// 保留，互联合并才能按 LWW 裁决并发的设 / 取消。
+  /// 把宿主设为 / 取消私密：只推进对应那只时钟（[at] 缺省取当前时刻），另一只保留
+  /// （已存毒戳按 [trustedStoredSyncStamp] 落成 0），互联合并才能按 LWW 裁决并发的
+  /// 设 / 取消。
   Future<void> setMediaPrivate(
     TagHostKind kind,
     String entryKey,
     bool private, {
     int? at,
   }) => transaction(() async {
-    final int now = at ?? DateTime.now().millisecondsSinceEpoch;
+    final int wall = DateTime.now().millisecondsSinceEpoch;
+    final int now = at ?? wall;
+    // 保留的那只戳按可信值落地（毒戳落成 0，BUG-3367）：原样保留的话，本机已存的毒戳会
+    // 一直压住这次真实的反向操作（读路径的毒戳判据之外再在源头纠正）。
+    int? kept(int? stamp) =>
+        stamp == null ? null : trustedStoredSyncStamp(stamp, nowMs: wall);
     final MediaPrivacyClock current = await mediaPrivacyClock(kind, entryKey);
     await into(mediaPrivacyFlags).insertOnConflictUpdate(
       MediaPrivacyFlagsCompanion.insert(
         mediaKind: kind.dbValue,
         entryKey: entryKey,
-        privateAt: Value(private ? now : current.privateAt),
-        clearedAt: Value(private ? current.clearedAt : now),
+        privateAt: Value(private ? now : kept(current.privateAt)),
+        clearedAt: Value(private ? kept(current.clearedAt) : now),
       ),
     );
   });
@@ -764,14 +770,22 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   }
 
   Future<bool> isMediaPrivate(TagHostKind kind, String entryKey) async =>
-      isPrivateByClock(await mediaPrivacyClock(kind, entryKey));
+      isPrivateByClock(
+        await mediaPrivacyClock(kind, entryKey),
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
 
   /// 某宿主种类当前是私密的全部 entryKey（一趟批查）。
-  Future<Set<String>> privateEntryKeys(TagHostKind kind) async => <String>{
-    for (final MapEntry<String, MediaPrivacyClock> e
-        in (await allPrivacyClocksForKind(kind)).entries)
-      if (isPrivateByClock(e.value)) e.key,
-  };
+  Future<Set<String>> privateEntryKeys(TagHostKind kind) async {
+    final Map<String, MediaPrivacyClock> clocks = await allPrivacyClocksForKind(
+      kind,
+    );
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    return <String>{
+      for (final MapEntry<String, MediaPrivacyClock> e in clocks.entries)
+        if (isPrivateByClock(e.value, nowMs: now)) e.key,
+    };
+  }
 
   /// 某宿主种类全部私密时钟（含已取消的），供互联标签同步构建本机清单。
   Future<Map<String, MediaPrivacyClock>> allPrivacyClocksForKind(
@@ -816,21 +830,27 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   // ── media_nsfw_flags（v156 作品级 NSFW 标记）─────────────────────────
 
   /// 把宿主标为 / 取消 NSFW：只推进对应那只时钟（[at] 缺省取当前时刻），另一只
-  /// 原样保留，互联合并才能按 LWW 裁决并发的设 / 取消。
+  /// 保留（已存毒戳落成 0，同 [setMediaPrivate]），互联合并才能按 LWW 裁决并发的
+  /// 设 / 取消。
   Future<void> setMediaNsfw(
     TagHostKind kind,
     String entryKey,
     bool nsfw, {
     int? at,
   }) => transaction(() async {
-    final int now = at ?? DateTime.now().millisecondsSinceEpoch;
+    final int wall = DateTime.now().millisecondsSinceEpoch;
+    final int now = at ?? wall;
+    // 保留的那只戳按可信值落地（毒戳落成 0，BUG-3367）：原样保留的话，本机已存的毒戳会
+    // 一直压住这次真实的反向操作（读路径的毒戳判据之外再在源头纠正）。
+    int? kept(int? stamp) =>
+        stamp == null ? null : trustedStoredSyncStamp(stamp, nowMs: wall);
     final MediaNsfwClock current = await mediaNsfwClock(kind, entryKey);
     await into(mediaNsfwFlags).insertOnConflictUpdate(
       MediaNsfwFlagsCompanion.insert(
         mediaKind: kind.dbValue,
         entryKey: entryKey,
-        nsfwAt: Value(nsfw ? now : current.nsfwAt),
-        clearedAt: Value(nsfw ? current.clearedAt : now),
+        nsfwAt: Value(nsfw ? now : kept(current.nsfwAt)),
+        clearedAt: Value(nsfw ? kept(current.clearedAt) : now),
       ),
     );
   });
@@ -882,14 +902,20 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   }
 
   Future<bool> isMediaNsfw(TagHostKind kind, String entryKey) async =>
-      isNsfwByClock(await mediaNsfwClock(kind, entryKey));
+      isNsfwByClock(
+        await mediaNsfwClock(kind, entryKey),
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
 
   /// 某宿主种类当前是 NSFW 的全部 entryKey（一趟批查）。
-  Future<Set<String>> nsfwEntryKeys(TagHostKind kind) async => <String>{
-    for (final MapEntry<String, MediaNsfwClock> e
-        in (await allNsfwClocksForKind(kind)).entries)
-      if (isNsfwByClock(e.value)) e.key,
-  };
+  Future<Set<String>> nsfwEntryKeys(TagHostKind kind) async {
+    final Map<String, MediaNsfwClock> clocks = await allNsfwClocksForKind(kind);
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    return <String>{
+      for (final MapEntry<String, MediaNsfwClock> e in clocks.entries)
+        if (isNsfwByClock(e.value, nowMs: now)) e.key,
+    };
+  }
 
   /// 某宿主种类全部 NSFW 时钟（含已取消的），供互联标签同步构建本机清单。
   Future<Map<String, MediaNsfwClock>> allNsfwClocksForKind(
@@ -933,21 +959,27 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   // ── media_locked_flags（v171 作品级上锁标记）─────────────────────────
 
   /// 把宿主上锁 / 解除上锁：只推进对应那只时钟（[at] 缺省取当前时刻），另一只
-  /// 原样保留，互联合并才能按 LWW 裁决并发的上锁 / 解除。
+  /// 保留（已存毒戳落成 0，同 [setMediaPrivate]），互联合并才能按 LWW 裁决并发的
+  /// 上锁 / 解除。
   Future<void> setMediaLocked(
     TagHostKind kind,
     String entryKey,
     bool locked, {
     int? at,
   }) => transaction(() async {
-    final int now = at ?? DateTime.now().millisecondsSinceEpoch;
+    final int wall = DateTime.now().millisecondsSinceEpoch;
+    final int now = at ?? wall;
+    // 保留的那只戳按可信值落地（毒戳落成 0，BUG-3367）：原样保留的话，本机已存的毒戳会
+    // 一直压住这次真实的反向操作（读路径的毒戳判据之外再在源头纠正）。
+    int? kept(int? stamp) =>
+        stamp == null ? null : trustedStoredSyncStamp(stamp, nowMs: wall);
     final MediaLockClock current = await mediaLockClock(kind, entryKey);
     await into(mediaLockedFlags).insertOnConflictUpdate(
       MediaLockedFlagsCompanion.insert(
         mediaKind: kind.dbValue,
         entryKey: entryKey,
-        lockedAt: Value(locked ? now : current.lockedAt),
-        clearedAt: Value(locked ? current.clearedAt : now),
+        lockedAt: Value(locked ? now : kept(current.lockedAt)),
+        clearedAt: Value(locked ? kept(current.clearedAt) : now),
       ),
     );
   });
@@ -968,14 +1000,20 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   }
 
   Future<bool> isMediaLocked(TagHostKind kind, String entryKey) async =>
-      isLockedByClock(await mediaLockClock(kind, entryKey));
+      isLockedByClock(
+        await mediaLockClock(kind, entryKey),
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      );
 
   /// 某宿主种类当前上锁的全部 entryKey（一趟批查）。
-  Future<Set<String>> lockedEntryKeys(TagHostKind kind) async => <String>{
-    for (final MapEntry<String, MediaLockClock> e
-        in (await allLockClocksForKind(kind)).entries)
-      if (isLockedByClock(e.value)) e.key,
-  };
+  Future<Set<String>> lockedEntryKeys(TagHostKind kind) async {
+    final Map<String, MediaLockClock> clocks = await allLockClocksForKind(kind);
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    return <String>{
+      for (final MapEntry<String, MediaLockClock> e in clocks.entries)
+        if (isLockedByClock(e.value, nowMs: now)) e.key,
+    };
+  }
 
   /// 某宿主种类全部上锁时钟（含已解除的），供互联标签同步构建本机清单。
   Future<Map<String, MediaLockClock>> allLockClocksForKind(

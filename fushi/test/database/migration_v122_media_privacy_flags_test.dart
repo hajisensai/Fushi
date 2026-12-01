@@ -150,7 +150,10 @@ void main() {
         ),
         (privateAt: 5, clearedAt: 9),
       );
-      expect(isPrivateByClock((privateAt: null, clearedAt: null)), isFalse);
+      expect(
+        isPrivateByClock((privateAt: null, clearedAt: null), nowMs: 0),
+        isFalse,
+      );
     });
   });
 }

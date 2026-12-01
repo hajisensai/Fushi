@@ -88,9 +88,9 @@ int compareSyncStamps(int a, int b, {required int nowMs}) {
 /// 顺序无关、重放幂等。纯函数。
 ///
 /// 为什么不像单值 LWW 那样截到 [capFutureSyncStamp]：成对时钟的含义是在读路径上拿同一条
-/// 记录的两只戳裸比较（`isPrivateByClock` 等）。截过的毒戳是「现在 + 余量」，会压住此前
-/// 所有真实的设 / 取消；落成 0 则保留「发生过」这件事，又让任何真实的反向事件胜过它——
-/// 与比较时「毒戳按 0」是同一个意思（BUG-3367）。
+/// 记录的两只戳互比（`isPrivateByClock` 等，按 [compareSyncStamps]）。截过的毒戳是
+/// 「现在 + 余量」，在它变旧之前会压住此前所有真实的设 / 取消；落成 0 则保留「发生过」
+/// 这件事，又让任何真实的反向事件胜过它——与比较时「毒戳按 0」是同一个意思（BUG-3367）。
 int? mergeSyncClockStamps(int? a, int? b, {required int nowMs}) {
   final int? winner = newerSyncStamp(a, b, nowMs: nowMs);
   return winner == null ? null : trustedStoredSyncStamp(winner, nowMs: nowMs);
@@ -103,10 +103,35 @@ int? newerSyncStamp(int? a, int? b, {required int nowMs}) => a == null
     ? b
     : (b == null || compareSyncStamps(a, b, nowMs: nowMs) >= 0 ? a : b);
 
+/// 清单类同步「对端那只戳 [remote] 相对本机 [local] 的覆盖序」（正 = 对端严格覆盖本机，
+/// 0 = 对端已覆盖、不必推，负 = 要推）：先比 [trustedStoredSyncStamp] 看过的可信值；可信值
+/// 平手时，**对端原始值是毒戳就算没覆盖**——不论本机那只是 0（已经落过地的毒戳）还是另一只
+/// 毒戳，推过去对端都会按 [mergeSyncClockStamps] / [compareSyncStamps] 同一判据把它落成 0
+/// 自愈；对端落成 0 之后再比就是平手、不再推，收敛。
+///
+/// 与 [compareSyncStamps] 的差别只在「可信值平手、对端是毒戳」：那里按原始值取大（对称
+/// 合并要与顺序无关），这里判「没覆盖」——否则本机落过地的 0 会被对端的毒戳原始值判成
+/// 「已覆盖」，对端永远没有机会自愈。纯函数。
+int compareSyncStampCoverage(int remote, int local, {required int nowMs}) {
+  final int byTrusted = trustedStoredSyncStamp(
+    remote,
+    nowMs: nowMs,
+  ).compareTo(trustedStoredSyncStamp(local, nowMs: nowMs));
+  if (byTrusted != 0) return byTrusted;
+  return trustedStoredSyncStamp(remote, nowMs: nowMs) == remote ? 0 : -1;
+}
+
 /// 「对端那只可空戳 [remote] 已经覆盖本机 [local]」：本机没有这只戳，或对端按
-/// [compareSyncStamps] 不比本机旧。清单类同步判「要不要把本机知识推给对端」时用，与
-/// 落地同一口径——对端存着毒戳、本机是截过 / 真实的戳时判「没覆盖」，
-/// 推过去让对端按同一判据自愈。纯函数。
+/// [compareSyncStampCoverage] 不比本机旧。清单类同步判「要不要把本机知识推给对端」时用，
+/// 与落地同一口径——对端存着毒戳时判「没覆盖」（本机是真实戳、截过的戳或已落成 0 的戳
+/// 都一样），推过去让对端按同一判据自愈。纯函数。
 bool syncStampCovers(int? remote, int? local, {required int nowMs}) =>
     local == null ||
-    (remote != null && compareSyncStamps(remote, local, nowMs: nowMs) >= 0);
+    (remote != null &&
+        compareSyncStampCoverage(remote, local, nowMs: nowMs) >= 0);
+
+/// 「对端那只戳 [remote] 严格压过本机 [local]」（如对端的加入戳压过本机的移除墓碑）：
+/// [compareSyncStampCoverage] 为正。可信值平手一律不算压过（对端是毒戳时同样要推过去
+/// 让它自愈）。纯函数。
+bool syncStampSupersedes(int remote, int local, {required int nowMs}) =>
+    compareSyncStampCoverage(remote, local, nowMs: nowMs) > 0;

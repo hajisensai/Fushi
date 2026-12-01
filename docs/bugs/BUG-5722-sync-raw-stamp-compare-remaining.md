@@ -3,6 +3,7 @@
 - **真实性**：✅ 真缺口。BUG-3367 / BUG-5612 的毒戳纪律（`packages/fushi_core/lib/src/database/sync_stamp.dart`：`syncStampNewer` / `compareSyncStamps` / `capFutureSyncStamp` / `mergeSyncClockStamps`）只有调用方记得用才生效。B7 返修把清单类落地原语（标签时钟、私密 / NSFW / 上锁时钟、解锁口令、合集手动序与多份折叠、作品图谱）、书 CSS、漫画覆写、网页书签整族、在线源条目、视频播放偏好、有声书调轴推拉（BUG-5716）改成原语自己持有纪律；以下仍裸比较（2026-12-01 盘点）：
   - 网页历史：`packages/fushi_engine/lib/sync/aggregate_web_browser.dart:49`（`mergeWebHistory` 的 lastVisitedAt）、`isWebHistorySuppressed`、`packages/fushi_core/lib/src/database/database_web_browser.part.dart:94` / `:197`；
   - 删除墓碑：`packages/fushi_engine/lib/sync/deletion_tombstone_bundle.dart:137`、`deletion_propagation.dart:140`、`packages/fushi_core/lib/src/database/database_library.part.dart:1063`、`packages/fushi_engine/lib/sync/aggregate_sync_service.dart:1918` / `:2068`；
+  - 收藏墓碑（与上一条同族）：`packages/fushi_engine/lib/sync/aggregate_sync_service.dart:1222`（`_mergeTombstoneMap` 的并集 `t.deletedAt > prev`）、`:1240-1250`（`_arbitrateFavorites` 的「删除 vs 重收藏」仲裁：`latestCreated` 取大、`deletedAt <= createdAt`、`latestCreated < deletedAt`）、`:1889`（墓碑落地 `t.deletedAt > existing`）；
   - 合集成员墓碑合并：`packages/fushi_engine/lib/sync/collection_sync_engine.dart:583`（`_mergeTomb` 的 removedAt）及折叠里的 publishedAt / lastWrittenAt；
   - 视频元数据作品：`packages/fushi_engine/lib/sync/video_metadata_work_target.dart:150`；
   - 在线源条目 / 流媒体视频的「删除 vs 加入」：`fushi/lib/src/sync/online_library_items.dart:249`、`fushi/lib/src/sync/sync_orchestrator/stream_videos.part.dart:186`；

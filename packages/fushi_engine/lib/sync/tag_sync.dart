@@ -553,13 +553,13 @@ Future<int> applyTagManifest(
 /// 不比本机旧）。true ⇒ client 无需 POST（避免每轮无谓回写）。宿主按 kind + 任一
 /// 身份键（主键或别名）对齐，游戏在两端主键不同时也不会被误判成「对端缺它」。
 ///
-/// 「不比本机旧」与落地同一口径（[syncStampCovers] / [compareSyncStamps]：毒戳按 0）：
+/// 「不比本机旧」与落地同一口径（[syncStampCovers] / [syncStampSupersedes]：毒戳按 0）：
 /// 对端存着毒戳、本机是截过 / 真实的戳时判「没覆盖」，推过去让对端按同一判据自愈，
 /// 否则两端会各持一份（对端的毒戳永不被纠正）。[nowMs] 缺省取当前时刻。
 bool tagManifestCovers(TagManifest remote, TagManifest local, {int? nowMs}) {
   final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-  bool newer(int a, int b) => compareSyncStamps(a, b, nowMs: now) > 0;
-  bool notOlder(int a, int b) => compareSyncStamps(a, b, nowMs: now) >= 0;
+  bool newer(int a, int b) => syncStampSupersedes(a, b, nowMs: now);
+  bool notOlder(int a, int b) => syncStampCovers(a, b, nowMs: now);
   if (!_lockCredentialCovers(
     remote.lockCredential,
     local.lockCredential,
