@@ -217,6 +217,13 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         'videoCoverFileName 目的地后交给 downloadVideoCoverToPath（video_cover_extractor）'
         '或 backfillStreamVideoThumbnailCover 落盘，本文件自己不写。',
   ),
+  'lib/src/media/video/bluray_disc_collection_artwork.dart': (
+    CoverDeriverRole.writesViaService,
+    '原盘盘面图（扫描 / 下载入库）：派生 <collection_covers>/<id>_disc[_cover].jpg 目的地'
+        '（VideoStorage.collectionCoversDir + videoCoverFileName），字节经引擎 '
+        'copyCoverFileAtomically 收口写盘（与 MediaCoverService.applyCoverFile 同一个 '
+        'writer），本文件不裸写。从 MediaCoverService 挪出是为了不经它连到 AppModel。',
+  ),
   'lib/src/media/video/video_import_dialog.dart': (
     CoverDeriverRole.writesViaService,
     '导入弹窗重取封面，字节走 applyCover*。',
