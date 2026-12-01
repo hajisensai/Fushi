@@ -128,7 +128,7 @@ void main() {
     final VideoBookRepository repo = VideoBookRepository(db);
     final Directory dir = Directory(p.join(libraryRoot.path, 'Frieren'));
     for (final FileSystemEntity f in dir.listSync()) {
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value('legacy/${p.basename(f.path)}'),
           title: Value(p.basenameWithoutExtension(f.path)),

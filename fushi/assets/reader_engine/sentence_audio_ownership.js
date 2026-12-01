@@ -1,25 +1,22 @@
-/// 有声书当前句高亮的「标点归属」——**唯一** JS 源（BUG-2907）。
-///
-/// cue 的 `{start, length}` 按可匹配字（假名 / 汉字 / 字母数字）计数，两条高亮路径
-/// （翻页 / 滚动的 `collectSentenceAudioCueRanges`、VN 的 `collectMatchableSegments`）
-/// 都只把**首个到末个可匹配字**映射回 DOM，于是「…声援が飛ぶ。」的「。」、
-/// 「「さいちゃーん」」两头的括号永远落在高亮框外。
-///
-/// 做法对齐 Hoshi Reader Android（`reader-text-semantics.js` 的
-/// `createSasayakiTextIndex`）：标点按方向并进相邻的字——
-/// - 收尾类（`」』）。、！？…` 等）并进**前一个**字：cue 末端往后延；
-/// - 开头类（`「『（` 等）并进**后一个**字：cue 起点往前移；
-/// - 中性类（`…‥—〜`）跟随前文；前文是开头类、空白或段首时跟随后文；
-/// - 空白等其它字符打断归属；块级元素、`<br>`、图片等屏障两侧互不归属
-///   （下一段开头的「「」不会被并进上一句），注音 `<rt>/<rp>` 不在正文流里。
-///
-/// 每个标点只会归属一侧，相邻两句的高亮不会重叠。cue 坐标、匹配器、学习字数
-/// 一律不动——这里只放宽「cue 区间 → DOM 片段」映射出来的首尾两端。
-library;
-
-/// 定义 `window.fushiSentenceAudioOwnership`（幂等），由 `engineShell` 在任何
-/// shell 安装之前注入，翻页 / 滚动 / VN 三个 shell 共用。
-const String kSentenceAudioOwnershipJs = r"""
+// 有声书当前句高亮的「标点归属」——**唯一** JS 源（BUG-2907）。
+//
+// cue 的 `{start, length}` 按可匹配字（假名 / 汉字 / 字母数字）计数，两条高亮路径
+// （翻页 / 滚动的 `collectSentenceAudioCueRanges`、VN 的 `collectMatchableSegments`）
+// 都只把**首个到末个可匹配字**映射回 DOM，于是「…声援が飛ぶ。」的「。」、
+// 「「さいちゃーん」」两头的括号永远落在高亮框外。
+//
+// 做法对齐 Hoshi Reader Android（`reader-text-semantics.js` 的
+// `createSasayakiTextIndex`）：标点按方向并进相邻的字——
+// - 收尾类（`」』）。、！？…` 等）并进**前一个**字：cue 末端往后延；
+// - 开头类（`「『（` 等）并进**后一个**字：cue 起点往前移；
+// - 中性类（`…‥—〜`）跟随前文；前文是开头类、空白或段首时跟随后文；
+// - 空白等其它字符打断归属；块级元素、`<br>`、图片等屏障两侧互不归属
+//   （下一段开头的「「」不会被并进上一句），注音 `<rt>/<rp>` 不在正文流里。
+//
+// 每个标点只会归属一侧，相邻两句的高亮不会重叠。cue 坐标、匹配器、学习字数
+// 一律不动——这里只放宽「cue 区间 → DOM 片段」映射出来的首尾两端。
+// 定义 `window.fushiSentenceAudioOwnership`（幂等），由 `engineShell` 在任何
+// shell 安装之前注入，翻页 / 滚动 / VN 三个 shell 共用。
 if (!window.fushiSentenceAudioOwnership) {
   window.fushiSentenceAudioOwnership = (function() {
     var OPENING = '「『（〔［｛〈《【〖〘〚“‘｢([{';
@@ -221,4 +218,3 @@ if (!window.fushiSentenceAudioOwnership) {
     return { extendSegments: extendSegments };
   })();
 }
-""";

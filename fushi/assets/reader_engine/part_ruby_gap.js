@@ -1,14 +1,17 @@
-/// BUG-2806 / BUG-2917：有声书句子高亮的「分组包裹」JS 片段。
-///
-/// 片段是 `window.fushiReader = { ... }` 对象字面量里的一串方法属性（每个以 `,`
-/// 结尾），三个阅读器 shell（分页 / 连续 / 视觉小说）都原样插进自己的对象字面量。
-/// 只有这一份实现：VN 曾经各段单独包裹，竖排注音处整句高亮断开（BUG-2917）。
-///
-/// 注音撑出的缝（ruby 留在原位、长注音不能悬挂时基字 wrapper 与邻 wrapper 之间的间距）
-/// 原先由这里逐缝量出、用 box-shadow 补色，接缝改直角（BUG-2806 / 3326）。2026-10-15
-/// 起所有高亮的底色都由窄条层 `__fushiLanes`（reader_selection_scripts.dart）画：同一行
-/// 里同一句的片段并成一条 1em 窄条，缝、叠色、接头一并消失，补缝代码已删除。
-const String kSentenceAudioRubyGapJs = r'''
+/* global C, K */
+// BUG-2806 / BUG-2917：有声书句子高亮的「分组包裹」JS 片段。
+//
+// 片段是 core 的 `P.rubyGap(C)` 返回的方法表，三种 view mode（分页 / 连续 / 视觉小说）
+// 都把它合进自己的 fushiReader。
+// 只有这一份实现：VN 曾经各段单独包裹，竖排注音处整句高亮断开（BUG-2917）。
+//
+// 注音撑出的缝（ruby 留在原位、长注音不能悬挂时基字 wrapper 与邻 wrapper 之间的间距）
+// 原先由这里逐缝量出、用 box-shadow 补色，接缝改直角（BUG-2806 / 3326）。2026-10-15
+// 起所有高亮的底色都由窄条层 `__fushiLanes`（reader_selection_scripts.dart）画：同一行
+// 里同一句的片段并成一条 1em 窄条，缝、叠色、接头一并消失，补缝代码已删除。
+// 有声书句 cue 的 ruby 缝隙处理：三种 view mode 共用的方法片段（P.rubyGap(C)）。
+window.__fushiReaderParts.rubyGap = function(C) {
+  return {
   // BUG-2780 / BUG-2806：把一条 cue 的文本片段（文档序）折成「可整体包裹」的分组：相邻两项
   // 父节点相同就并进同一组，组内首尾之间的兄弟节点全部被完整包含（两端落在同一父节点
   // 的子节点上），包裹不会拆开书的元素。ruby 内的基字片段各自单独成组（wrapper
@@ -88,4 +91,5 @@ const String kSentenceAudioRubyGapJs = r'''
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
     return el && el.closest ? el.closest('ruby') : null;
   },
-''';
+  };
+};

@@ -376,7 +376,7 @@ String _wordPointJs() => r'''
 })()
 ''';
 
-/// 派发一次真实单击，让阅读器 onTap 的 callHandler('onTap', x, y, false) 触发。
+/// 派发一次真实单击，让阅读器 onTap 的 fushiBridge.emit('onTap', x, y, false) 触发。
 String _dispatchClickJs(double x, double y) =>
     '''
 (function() {

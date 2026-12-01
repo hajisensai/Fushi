@@ -311,75 +311,85 @@ void main() {
   // 假红要么假绿。两个方向都断言：
   //   · 计数函数里出现 isMatchableChar = 「调用点漏改一个」，charOffset 静默偏移；
   //   · cue 匹配函数里出现 fushiStudyUnits = 「一刀切全换」，有声书高亮对不上音频。
-  const String paginationPath = 'lib/src/reader/reader_pagination_scripts.dart';
-  const String selectionPath = 'lib/src/reader/reader_selection_scripts.dart';
-  const String vnPath = 'lib/src/reader/reader_visual_novel_scripts.dart';
+  const String engine = 'assets/reader_engine';
+  const String corePath = '$engine/core.js';
+  const String pagedPath = '$engine/mode_paginated.js';
+  const String continuousPath = '$engine/mode_continuous.js';
+  const String selectionPath = '$engine/selection.js';
+  const String vnPath = '$engine/mode_vn.js';
 
   // `<文件>|<JS 函数头>` → **逐个出现**必须命中的证据串（按文件出现顺序）。
   //
-  // 列表长度即「这个函数在文件里有几份实现」：分页 shell 与连续 shell 各有一份
-  // `getFirstVisibleCharOffset` / `scrollToCharOffset`，VN 有一份真实现加一份转发。
-  // 长度也是断言的一部分——多冒出一份没登记的实现就红，这正是「漏改一个」的形状。
+  // 列表长度即「这个函数在文件里有几份实现」：分页 mode 与连续 mode 各有一份
+  // `getFirstVisibleCharOffset` / `scrollToCharOffset`（各在自己的文件里），VN 有一份
+  // 真实现加一份转发。长度也是断言的一部分——多冒出一份没登记的实现就红，这正是
+  // 「漏改一个」的形状。
   //
   // 证据串两种：
   //   · `fushiStudyUnits` —— 自己就在数，必须走学习单位原语；
   //   · 某个**已被本表钉住**的计数函数名 —— 它只是转发，被转发方已在表里。
   //     转发是合法的，但转发目标必须自己也在本表内，否则等于开了后门。
   const Map<String, List<String>> countingFns = <String, List<String>>{
-    '$paginationPath|countChars: function(text) {': <String>['fushiStudyUnits'],
-    '$paginationPath|countCharsBeforeViewport: function(': <String>[
+    // 第一处是 R.textSemantics 的真实现（三种 mode 共用的唯一一份）；第二处是分页 / 连续
+    // fushiReader 上的转发。
+    '$corePath|countChars: function(text) {': <String>[
+      'fushiStudyUnits',
+      'R.textSemantics.countChars',
+    ],
+    '$corePath|countCharsBeforeViewport: function(': <String>[
       'fushiStudyUnits',
     ],
-    '$paginationPath|countCharsBeforeViewportPaged: function(': <String>[
+    '$corePath|countCharsBeforeViewportPaged: function(': <String>[
       'fushiStudyUnits',
     ],
-    // 分页 shell 转发给 _charOffsetAtPoint（下一条已钉；页首 / 页尾两个 caret 探点共用
-    // 同一份「节点基址 + 节点内学习单位累加」）；连续 shell 自己数。
-    '$paginationPath|getFirstVisibleCharOffset: function() {': <String>[
+    // 分页 mode 转发给 _charOffsetAtPoint（下一条已钉；页首 / 页尾两个 caret 探点共用
+    // 同一份「节点基址 + 节点内学习单位累加」）；连续 mode 自己数。
+    '$pagedPath|getFirstVisibleCharOffset: function() {': <String>[
       '_charOffsetAtPoint',
+    ],
+    '$continuousPath|getFirstVisibleCharOffset: function() {': <String>[
       'fushiStudyUnits',
     ],
-    '$paginationPath|_charOffsetAtPoint: function(': <String>[
-      'fushiStudyUnits',
-    ],
+    '$pagedPath|_charOffsetAtPoint: function(': <String>['fushiStudyUnits'],
     // 分页版自己数；连续版转发给 collapsedRangeAtCharOffset（下一条已钉）。
-    '$paginationPath|scrollToCharOffset: function(': <String>[
-      'fushiStudyUnits',
+    '$pagedPath|scrollToCharOffset: function(': <String>['fushiStudyUnits'],
+    '$continuousPath|scrollToCharOffset: function(': <String>[
       'collapsedRangeAtCharOffset',
     ],
-    '$paginationPath|collapsedRangeAtCharOffset: function(': <String>[
+    '$continuousPath|collapsedRangeAtCharOffset: function(': <String>[
       'fushiStudyUnits',
     ],
     '$selectionPath|getNormalizedOffset: function(': <String>[
       'fushiStudyUnits',
     ],
-    // 87 行是真实现；143 行是 ReaderVnContentStream 里的转发。
-    '$vnPath|countChars(text) {': <String>[
-      'fushiStudyUnits',
-      'textSemantics().countChars',
-    ],
+    // VN 内容流的转发：textSemantics() 就是 core 的 R.textSemantics（上面第一处）。
+    '$vnPath|countChars(text) {': <String>['textSemantics().countChars'],
     '$vnPath|textItems: function() {': <String>['fushiStudyUnits'],
   };
   const List<List<String>> cueMatchingFns = <List<String>>[
-    <String>[paginationPath, 'buildSentenceAudioNormIndex: function() {'],
+    <String>[corePath, 'buildSentenceAudioNormIndex: function() {'],
     <String>[vnPath, 'collectMatchableSegments: function('],
   ];
+
+  /// 引擎 JS 源码，注释等长掩成空白（下标与行数不漂移）。
+  String maskedEngineSource(String path) {
+    final File f = File(path);
+    expect(f.existsSync(), isTrue, reason: '$path 不在了');
+    return maskJsComments(f.readAsStringSync());
+  }
 
   /// 按**缩进**取 JS 函数体：从函数头那一行起，到第一条「与函数头同缩进的收口行」
   /// （`}` / `},` / `};`）为止。
   ///
-  /// 不用花括号配对：这些 JS 活在 Dart 三引号原始串里，跨词法边界配对是已知的踩雷点
-  /// （串里的花括号会把配对带偏）。这三份文件的 JS 缩进稳定，行锚点确定。
-  /// 同名函数（分页 shell 与连续 shell 各有一个 `getFirstVisibleCharOffset`）**全部**
-  /// 取出来逐个断言，不许只看第一个。
+  /// 不用花括号配对：JS 里的正则字面量 / 字符串会把配对带偏。引擎文件的 JS 缩进稳定，
+  /// 行锚点确定。同名函数（同一文件里出现多次的 `countChars(text) {`）**全部**取出来
+  /// 逐个断言，不许只看第一个。
   ///
-  /// [source] **必须**是 [maskCommentsAndScriptLines] 掩过的：这些 JS 活在 Dart 三引号
-  /// 原始串里，光用 [maskComments]（Dart 词法器，按设计保留串内容）会把串里的 JS 注释
-  /// 原样留下 —— 于是 `textItems` 里那句「有声书 cue 的 collectMatchableSegments 仍走
-  /// isMatchableChar」注释会先被 `contains` 命中，把一条本该绿的反向断言变成恒红。
-  /// 共享掩码是**等长**的（注释字符换空白、不删行），行数与缩进都不漂移，所以下面
-  /// 按缩进取收口行的锚点照旧成立。手写剥注释是全仓禁用形态（守卫
-  /// `test/tools/source_guard_adoption_test.dart`）：它放过块注释与行尾注释，
+  /// [source] **必须**是 [maskJsComments] 掩过的：`textItems` 里那句「有声书 cue 的
+  /// collectMatchableSegments 仍走 isMatchableChar」注释不掩就会先被 `contains` 命中，
+  /// 把一条本该绿的反向断言变成恒红。共享掩码是**等长**的（注释字符换空白、不删行），
+  /// 行数与缩进都不漂移，所以下面按缩进取收口行的锚点照旧成立。手写剥注释是全仓禁用
+  /// 形态（守卫 `test/tools/source_guard_adoption_test.dart`）：它放过块注释与行尾注释，
   /// 删行还会让下标与原文错位。
   List<String> jsFunctionBodies(String source, String header) {
     final List<String> lines = source.split('\n');
@@ -421,11 +431,8 @@ void main() {
       final String path = key.substring(0, bar);
       final String header = key.substring(bar + 1);
       test('[计数] ${path.split('/').last} · $header 走学习单位口径', () {
-        final File f = File(path);
-        expect(f.existsSync(), isTrue, reason: '$path 不在了');
-        // Dart 注释 + 三引号串内的 JS 注释一起掩（等长掩码，下标不漂移）。
         final List<String> bodies = jsFunctionBodies(
-          maskCommentsAndScriptLines(f.readAsStringSync()),
+          maskedEngineSource(path),
           header,
         );
         expect(
@@ -466,10 +473,8 @@ void main() {
       final String path = entry[0];
       final String header = entry[1];
       test('[cue 匹配] ${path.split('/').last} · $header 保留 isMatchableChar', () {
-        final File f = File(path);
-        expect(f.existsSync(), isTrue, reason: '$path 不在了');
         final List<String> bodies = jsFunctionBodies(
-          maskCommentsAndScriptLines(f.readAsStringSync()),
+          maskedEngineSource(path),
           header,
         );
         expect(bodies, isNotEmpty, reason: '$path 里找不到 `$header`');
@@ -494,9 +499,7 @@ void main() {
     }
 
     test('取函数体的锚点自身可信（不会把相邻函数一起吞进来）', () {
-      final String src = maskCommentsAndScriptLines(
-        File(selectionPath).readAsStringSync(),
-      );
+      final String src = maskedEngineSource(selectionPath);
       final List<String> bodies = jsFunctionBodies(
         src,
         'getNormalizedOffset: function(',

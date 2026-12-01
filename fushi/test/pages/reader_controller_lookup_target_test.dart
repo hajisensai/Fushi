@@ -462,8 +462,19 @@ void main() {
     });
 
     test('both onTextSelected handlers hand the payload token over', () {
+      // 解码只在事件登记处写一次（ReaderTextSelected.decode），正文与歌词两个落地点
+      // 各自把令牌交给 _handleTextSelected。
+      final String events = maskComments(
+        File('lib/src/reader/reader_js_event.dart').readAsStringSync(),
+      );
       expect(
-        "controllerLookup: payload['controllerLookup']".allMatches(src).length,
+        "controllerLookup: payload['controllerLookup']"
+            .allMatches(events)
+            .length,
+        1,
+      );
+      expect(
+        'controllerLookup: event.controllerLookup'.allMatches(src).length,
         2,
       );
     });

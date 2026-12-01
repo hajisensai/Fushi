@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// PR#914 阻塞③：冷启动恢复重定向到「宿主正文章」时，必须把恢复目标（progress /
 /// charOffset / charOffsetEnd）一起归零。
@@ -21,6 +22,7 @@ void main() {
   test('onLoadStop 的宿主章重定向交给位置机（PR#914 ③）', () {
     final String source = _readSource(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      engine: const <String>['install', 'wheel_paged'],
     );
     final String block = _slice(
       source,
@@ -62,10 +64,16 @@ void main() {
   });
 }
 
-String _readSource(String relativePath) {
+String _readSource(
+  String relativePath, {
+  List<String> engine = const <String>[],
+}) {
   final File file = File(relativePath);
   expect(file.existsSync(), isTrue, reason: '源文件不存在：$relativePath');
-  return file.readAsStringSync().replaceAll('\r\n', '\n');
+  return readReaderSources(
+    dart: <String>[relativePath],
+    engine: engine,
+  ).replaceAll('\r\n', '\n');
 }
 
 /// 切出 [start] 到 [end] 之间的片段。两个标记都必须存在，否则守卫会静默扫空区间。

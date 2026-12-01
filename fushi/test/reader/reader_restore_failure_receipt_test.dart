@@ -1,11 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
-
-import '../helpers/source_guard.dart';
-import '../pages/reader_fushi_page_source_corpus.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
+import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// gap-readerjs1-2：阅读器引擎初始化 / 初次恢复链没有失败出口。
 ///
@@ -32,9 +31,9 @@ void main() {
         nodeExe,
         'test/reader/reader_restore_failure_receipt_behavior_test.js',
         <String, String>{
-          'paged': ReaderPaginationScripts.paginatedShellSource(),
-          'continuous': ReaderPaginationScripts.continuousShellSource(),
-          'vn': ReaderVisualNovelScripts.vnShellScript(),
+          'paged': readerEngineModeJs(ReaderViewMode.paginated),
+          'continuous': readerEngineModeJs(ReaderViewMode.continuous),
+          'vn': readerEngineModeJs(ReaderViewMode.vn),
         },
       );
       expect(
@@ -55,7 +54,7 @@ void main() {
     });
 
     test('handler is registered and routed through the generation check', () {
-      expect(src, contains("handlerName: 'onRestoreFailed'"));
+      expect(src, contains('case ReaderRestoreFailed():'));
       final String accept = methodBody(src, 'void _acceptRestoreFailed(');
       // 代际判据在阅读位置机（RestoreAbandoned 带 reportedGeneration，旧代回执被忽略；
       // 机测「JS 回报失败只认这一代」）。

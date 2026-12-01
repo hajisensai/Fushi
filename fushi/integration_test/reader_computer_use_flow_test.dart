@@ -576,7 +576,7 @@ JSON.stringify((function() {
   var ctx = r.getScrollContext ? r.getScrollContext() : null;
   var metrics = r.paginationMetrics ||
       (r.buildPaginationMetrics ? r.buildPaginationMetrics() : null);
-  var info = r.pageInfo ? r.pageInfo() : null;
+  var info = r.pageInfo();
   var scroll = ctx && r.getPagePosition ? r.getPagePosition(ctx) : 0;
   return {
     ready: true,
@@ -586,9 +586,8 @@ JSON.stringify((function() {
     minScroll: Math.round((metrics && metrics.minScroll) || 0),
     currentPage: info ? info.currentPage : null,
     totalPages: info ? info.totalPages : null,
-    firstVisibleCharOffset: r.getFirstVisibleCharOffset ?
-        r.getFirstVisibleCharOffset() : null,
-    progress: r.calculateProgress ? r.calculateProgress() : null,
+    firstVisibleCharOffset: r.getFirstVisibleCharOffset(),
+    progress: r.calculateProgress(),
     vertical: ctx ? !!ctx.vertical : null,
     bodyTextLength: (document.body && document.body.innerText ?
         document.body.innerText.trim().length : 0),

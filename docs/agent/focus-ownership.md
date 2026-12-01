@@ -59,7 +59,7 @@
 
 生成结果整体裹在 `;(function () { … })();` 里，键表关在闭包中：同一 document 注入多份桥（阅读器的 Space 桥、漫画的导航键桥）时，若键表是脚本级全局 `var`，后注入的一份会把先注入的整个覆盖掉而两个 listener 都还在，表现为「某一页的键突然全不响应」。前导 `;` 是拼接安全惯例（本脚本插在 setup 大脚本中间）。
 
-改动注入脚本后注意 `fushi/test/reader/reader_script_compactor_test.dart`：给 setup 模板新增插值必须在它的替身表里登记，否则该守卫直接 `StateError`（它保证最终拼装脚本的压缩有覆盖，并用 node `--check` 真解析）。
+改动注入脚本后跑 `test/js` 的 jsdom 测试（`reader_engine_modes.test.mjs` 等）：三种 view mode 的引擎按 Dart 装配出的同一份产物（`test/js/fixtures/reader_engine_dart.json`）在那里真执行一遍。装章那一次注入由 `ReaderInjectionBatch` 拼成，每段是独立失败域。
 
 ## 漫画页（已接入，注意两处与阅读器相反的规则）
 
