@@ -14,14 +14,10 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import 'temp_dir_cleanup.dart';
 
-/// 第 3 批（v183）各段 / 宿主步骤落地之前，生产上下文升级旧 schema 的备份包会被升级门
-/// 拒绝（`Batch3IncompleteError`，设计 docs/specs/2026-12-01-batch3-single-migration.md
-/// §2.2，PR #4752 写明的预期行为）。本文件的两例走生产恢复路径、包内库是 v146，所以在
-/// [pendingV183Segments] 清空前跳过；最后一段落地、清单变空时自动恢复执行，不需要回来改。
-final Object _skipUntilV183Complete = pendingV183Segments().isEmpty
-    ? false
-    : 'v183 upgrade gate refuses legacy backups until all segments land: '
-          '${pendingV183Segments().join(', ')}';
+/// 第 3 批（v183）还有未实现的段 / 宿主步骤时，生产开库（恢复 / 合并打开包内库与活库都是
+/// 生产上下文）按设计拒绝升级任何旧库（`checkV183Implemented`，第 3 批设计 §2.2）；
+/// 段全部落地后门自动打开，本文件的恢复断言照常生效。
+final bool _batch3Pending = pendingV183Segments().isNotEmpty;
 
 void main() {
   late Directory src;
@@ -145,6 +141,13 @@ void main() {
     final String curDbDir = p.join(dst.path, 'support');
     Directory(curDbDir).createSync(recursive: true);
 
+    if (_batch3Pending) {
+      await expectLater(
+        BackupRestoreService.restoreBackup(dbDirectory: curDbDir, zipPath: zip),
+        throwsA(isA<Batch3IncompleteError>()),
+      );
+      return;
+    }
     await BackupRestoreService.restoreBackup(
       dbDirectory: curDbDir,
       zipPath: zip,
@@ -162,7 +165,7 @@ void main() {
       await cur.close();
     }
     expect(hasTable(p.join(curDbDir, fushiDatabaseFileName)), isFalse);
-  }, skip: _skipUntilV183Complete);
+  });
 
   test('合并导入两次：旧备份带 galgame_text_lines 不报错，本机库不长出这张表', () async {
     final String zip = await legacyBackupZip();
@@ -173,6 +176,24 @@ void main() {
     await addGame(seedDb, 'T1', exePath: r'E:\gal\one.exe');
     await seedDb.close();
 
+    if (_batch3Pending) {
+      await expectLater(
+        BackupRestoreService.mergeRestoreBackup(
+          dbDirectory: curDbDir,
+          zipPath: zip,
+        ),
+        throwsA(isA<Batch3IncompleteError>()),
+      );
+      final FushiDatabase untouched = FushiDatabase.forTestingDirectory(
+        curDbDir,
+      );
+      try {
+        expect(await untouched.getGalgame('T1'), isNotNull);
+      } finally {
+        await untouched.close();
+      }
+      return;
+    }
     for (int round = 0; round < 2; round++) {
       await BackupRestoreService.mergeRestoreBackup(
         dbDirectory: curDbDir,
@@ -192,5 +213,5 @@ void main() {
       await cur.close();
     }
     expect(hasTable(p.join(curDbDir, fushiDatabaseFileName)), isFalse);
-  }, skip: _skipUntilV183Complete);
+  });
 }
