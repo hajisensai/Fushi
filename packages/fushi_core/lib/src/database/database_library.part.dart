@@ -2159,8 +2159,8 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ///
   /// `collectionId` 是单条入口的返回值；`wrote` = 本条真的改了库（清了合集删除
   /// 墓碑、建了合集、插了成员行或删了占位行），批量入口据此告诉调用方要不要重载。
-  Future<({int? collectionId, bool wrote})>
   @writesSyncKernelTable
+  Future<({int? collectionId, bool wrote})>
   _adoptRemoteCollectionMemberInTransaction(
     RemoteCollectionMemberAdoption request,
   ) async {

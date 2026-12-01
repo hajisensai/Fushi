@@ -557,8 +557,8 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   ///
   /// 不调 [enforceMediaLinkVetoes]：这里不写否决墓碑。返回结论与回执（交
   /// [revertAiMediaLinkRelation]）。
-  Future<({MediaLinkAiRelationStatus status, MediaLinkAiRelationWrite? write})>
   @writesSyncKernelTable
+  Future<({MediaLinkAiRelationStatus status, MediaLinkAiRelationWrite? write})>
   setAiMediaLinkRelation({
     required MediaLinkRelation relation,
     required MediaLinkEndpoint from,
