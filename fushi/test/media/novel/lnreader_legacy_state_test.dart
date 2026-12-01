@@ -99,6 +99,7 @@ void main() {
     // v182 的坏文件留底与写到一半的临时文件都不是存储。
     await writeStorage('kakuyomu.json.corrupt-1700000000000', '{"x":1}');
     await writeStorage('kakuyomu.json.3.part', '{"x":1}');
+    await writeStorage('kakuyomu.json.part', '{"x":1}');
 
     final LnReaderLegacySnapshot snapshot = await readLnReaderLegacyState(root);
 
@@ -128,9 +129,9 @@ void main() {
       snapshot.storage.keys,
       unorderedEquals(<String>['yomou.syosetu', 'gone']),
     );
-    expect(snapshot.storage['yomou.syosetu'], <String, Object?>{
-      'token': 'abc',
-      'nested': <String, Object?>{'n': 1},
+    expect(snapshot.storage['yomou.syosetu'], <String, String>{
+      'token': '"abc"',
+      'nested': '{"n":1}',
     });
     expect(snapshot.unreadable, <String>['state.json:stores[3]']);
     expect(snapshot.toDetail(), <String, Object?>{
@@ -196,6 +197,79 @@ void main() {
       'state.json:installed[1]',
       'state.json:$kLnReaderLegacyStoreMigratedKey',
     ]);
+  });
+
+  test('溢出成无穷大的数字（1e400）：两处都不抛 Error，记进 unreadable，其余照导', () async {
+    // `jsonEncode` 不接受无穷大，这里只能手写原文。
+    await File(p.join(root.path, 'state.json')).writeAsString(
+      jsonEncode(<String, Object?>{
+        'stores': <Object?>[],
+        'installed': <Object?>[installed('kakuyomu', other, sortOrder: 4)],
+        kLnReaderLegacyStoreMigratedKey: true,
+      }).replaceFirst('"sortOrder":4', '"sortOrder":1e400'),
+    );
+    await writeStorage(
+      'kakuyomu.json',
+      '{"token":"abc","big":-1e400,"nested":{"n":[1,1e400]},"ok":1e300}',
+    );
+
+    final LnReaderLegacySnapshot snapshot = await readLnReaderLegacyState(root);
+
+    final LnReaderInstalledPlugin kakuyomu = snapshot.plugins.single;
+    expect(kakuyomu.sortOrder, 0, reason: '非有限数按缺省值导入');
+    expect(kakuyomu.installedAt, 1700000000004, reason: '同一项其余字段照导');
+    expect(snapshot.storage, <String, Map<String, String>>{
+      'kakuyomu': <String, String>{'token': '"abc"', 'ok': '1e+300'},
+    });
+    expect(snapshot.unreadable, <String>[
+      'state.json:installed[0].sortOrder',
+      'storage/kakuyomu.json:big',
+      'storage/kakuyomu.json:nested',
+    ]);
+  });
+
+  test('v182 存储目录文件名的唯一判据：本体 / 坏文件留底 / 写盘残留，安全名按最后一个 .json 切', () {
+    LnReaderLegacyStorageFile? parse(String name) =>
+        parseLnReaderLegacyStorageFileName(name);
+    ({String stem, LnReaderLegacyStorageFileKind kind})? of(String name) {
+      final LnReaderLegacyStorageFile? file = parse(name);
+      return file == null ? null : (stem: file.stem, kind: file.kind);
+    }
+
+    expect(of('yomou.syosetu.json'), (
+      stem: 'yomou.syosetu',
+      kind: LnReaderLegacyStorageFileKind.live,
+    ));
+    expect(of('yomou.syosetu.json.corrupt-1700000000000'), (
+      stem: 'yomou.syosetu',
+      kind: LnReaderLegacyStorageFileKind.corruptBackup,
+    ));
+    expect(of('yomou.syosetu.json.3.part'), (
+      stem: 'yomou.syosetu',
+      kind: LnReaderLegacyStorageFileKind.partialWrite,
+    ));
+    expect(of('yomou.syosetu.json.part'), (
+      stem: 'yomou.syosetu',
+      kind: LnReaderLegacyStorageFileKind.partialWrite,
+    ));
+    // 安全名以别的插件安全名为前缀的插件：归它自己。
+    expect(of('a.json.corrupt-x.json'), (
+      stem: 'a.json.corrupt-x',
+      kind: LnReaderLegacyStorageFileKind.live,
+    ));
+    expect(of('a.json.3.json.1.part'), (
+      stem: 'a.json.3',
+      kind: LnReaderLegacyStorageFileKind.partialWrite,
+    ));
+    for (final String name in <String>[
+      '.json',
+      'a.json.corrupt-x',
+      'a.json.x.part',
+      'a.json.1234-abcd-0.tmp',
+      'a.txt',
+    ]) {
+      expect(parse(name), isNull, reason: name);
+    }
   });
 
   test('state.json 的 stores / installed 不是数组：不抛，记进 unreadable', () async {
@@ -275,8 +349,8 @@ void main() {
     final LnReaderLegacySnapshot snapshot = await readLnReaderLegacyState(root);
     expect(snapshot.stores, isEmpty);
     expect(snapshot.plugins, isEmpty);
-    expect(snapshot.storage, <String, Map<String, Object?>>{
-      'b': <String, Object?>{'k': 'v'},
+    expect(snapshot.storage, <String, Map<String, String>>{
+      'b': <String, String>{'k': '"v"'},
     });
     expect(snapshot.unreadable, <String>['state.json', 'storage/a.json']);
   });

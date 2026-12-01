@@ -48,7 +48,7 @@ Future<void> seedLnReaderState(
   LnReaderLegacySnapshot(
     stores: stores,
     plugins: plugins,
-    storage: const <String, Map<String, Object?>>{},
+    storage: const <String, Map<String, String>>{},
     unreadable: const <String>[],
   ),
   importedAt: 0,

@@ -141,7 +141,16 @@ class LnReaderInstalledPlugin {
     }
 
     String field(String key) => read<String>(key, '');
-    int number(String key) => read<num>(key, 0).toInt();
+    // 只收有限数：`jsonDecode` 把溢出的字面量（`1e400`）解成无穷大，
+    // 照 `read<num>` 收下再 `toInt()` 会抛 [UnsupportedError]。
+    int number(String key) {
+      final Object? value = raw[key];
+      final int? parsed = lnReaderJsonInt(value);
+      if (parsed != null) return parsed;
+      if (value != null) malformed?.call(key);
+      return 0;
+    }
+
     return LnReaderInstalledPlugin(
       id: id,
       name: field('name'),
@@ -300,7 +309,7 @@ class LnReaderNovel {
     artist: _optionalString(json['artist']),
     status: _optionalString(json['status']),
     chapters: _chapterList(json['chapters']),
-    totalPages: (json['totalPages'] as num?)?.toInt() ?? 1,
+    totalPages: lnReaderJsonInt(json['totalPages']) ?? 1,
   );
 
   final String name;
@@ -529,6 +538,13 @@ class LnReaderXhtml {
   final String xhtml;
   final List<({String url, String fileName})> images;
 }
+
+/// 不可信 JSON（v182 旧文件、插件返回值、远端统计）里的整数：是有限数就取整，
+/// 否则 null。`jsonDecode` 会把溢出的字面量（`1e400`）解成无穷大，直接
+/// `toInt()` 抛 [UnsupportedError]、`as num` 遇到别的类型抛 [TypeError]——坏数据
+/// 不许变成 `Error`，这一类入口一律走这里。
+int? lnReaderJsonInt(Object? value) =>
+    value is num && value.isFinite ? value.toInt() : null;
 
 String? _optionalString(Object? value) {
   if (value == null) return null;

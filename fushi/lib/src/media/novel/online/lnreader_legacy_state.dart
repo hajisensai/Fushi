@@ -80,11 +80,15 @@ class LnReaderLegacySnapshot {
   /// 已装插件；已按 id 去重。
   final List<LnReaderInstalledPlugin> plugins;
 
-  /// 插件 id → 存储键 → 值（任意 JSON 值）。含已卸载但保留了存储的插件。
-  final Map<String, Map<String, Object?>> storage;
+  /// 插件 id → 存储键 → 值的 JSON 文本（`lnreader_plugin_storage.value_json`
+  /// 原样写入）。含已卸载但保留了存储的插件。编码在读旧文件（步骤的 prepare）
+  /// 时就做完：编码不了的值（溢出成无穷大的数字）在这里记进 [unreadable]，
+  /// 导入事务只写现成字符串，不会再半路抛 `Error`。
+  final Map<String, Map<String, String>> storage;
 
   /// 没能原样导入的内容（相对 LNReader 根）：内容不是 JSON 对象、因而没导入的
-  /// 文件名（`state.json`、`storage/<名>.json`）；`state.json` 是对象但项 / 字段
+  /// 文件名（`state.json`、`storage/<名>.json`）；存储文件里值编码不了、因而没
+  /// 导入的键（`storage/<名>.json:<键>`）；`state.json` 是对象但项 / 字段
   /// 类型不对的位置——`state.json:<键>` 不是数组、`state.json:<键>[<下标>]` 整项
   /// 没导入、`state.json:<键>[<下标>].<字段>` 该字段按缺省值导入。读不出来（IO
   /// 失败）不在这里：那会让整步失败、下次启动重跑。原文件随改名留底保留。
@@ -104,7 +108,7 @@ class LnReaderLegacySnapshot {
     'storagePlugins': storage.length,
     'storageKeys': storage.values.fold<int>(
       0,
-      (int sum, Map<String, Object?> entries) => sum + entries.length,
+      (int sum, Map<String, String> entries) => sum + entries.length,
     ),
     if (unreadable.isNotEmpty) 'unreadable': unreadable,
     if (storageWithoutPlugin.isNotEmpty)
@@ -201,18 +205,28 @@ Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
     for (final LnReaderInstalledPlugin plugin in plugins)
       lnReaderPluginFileStem(plugin.id): plugin.id,
   };
-  final Map<String, Map<String, Object?>> storage =
-      <String, Map<String, Object?>>{};
+  final Map<String, Map<String, String>> storage =
+      <String, Map<String, String>>{};
   final List<String> storageWithoutPlugin = <String>[];
   final Directory storageDir = _storageDirectory(root);
   if (await storageDir.exists()) {
-    final List<File> files = <File>[
-      await for (final FileSystemEntity entity in storageDir.list())
-        // 只认 `<安全名>.json`：v182 的坏文件留底 `<名>.json.corrupt-<时间戳>`
-        // 与写到一半的 `.part` 都不是存储。
-        if (entity is File && p.extension(entity.path) == '.json') entity,
-    ]..sort((File a, File b) => a.path.compareTo(b.path));
-    for (final File file in files) {
+    // 只认存储本体 `<安全名>.json`：v182 的坏文件留底与写到一半的 `.part`
+    // 都不是存储（判据见 [parseLnReaderLegacyStorageFileName]）。
+    final List<(File, String)> files =
+        <(File, String)>[
+          await for (final FileSystemEntity entity in storageDir.list())
+            if (entity is File)
+              if (parseLnReaderLegacyStorageFileName(p.basename(entity.path))
+                  case LnReaderLegacyStorageFile(
+                    kind: LnReaderLegacyStorageFileKind.live,
+                    :final String stem,
+                  ))
+                (entity, stem),
+        ]..sort(
+          ((File, String) a, (File, String) b) =>
+              a.$1.path.compareTo(b.$1.path),
+        );
+    for (final (File file, String stem) in files) {
       final String name = p.basename(file.path);
       final Map<String, Object?>? decoded = _decodeObject(
         await file.readAsBytes(),
@@ -221,18 +235,25 @@ Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
         unreadable.add('storage/$name');
         continue;
       }
-      if (decoded.isEmpty) continue;
-      final String stem = p.basenameWithoutExtension(name);
+      final Map<String, String> values = <String, String>{};
+      for (final MapEntry<String, Object?> entry in decoded.entries) {
+        if (_isJsonEncodable(entry.value)) {
+          values[entry.key] = jsonEncode(entry.value);
+        } else {
+          unreadable.add('storage/$name:${entry.key}');
+        }
+      }
+      if (values.isEmpty) continue;
       final String? id = idByStem[stem];
       if (id == null) storageWithoutPlugin.add(stem);
-      storage[id ?? stem] = decoded;
+      storage[id ?? stem] = values;
     }
   }
 
   return LnReaderLegacySnapshot(
     stores: List<LnReaderStore>.unmodifiable(stores),
     plugins: List<LnReaderInstalledPlugin>.unmodifiable(plugins),
-    storage: Map<String, Map<String, Object?>>.unmodifiable(storage),
+    storage: Map<String, Map<String, String>>.unmodifiable(storage),
     unreadable: List<String>.unmodifiable(unreadable),
     storageWithoutPlugin: List<String>.unmodifiable(storageWithoutPlugin),
   );
@@ -253,6 +274,66 @@ Map<String, Object?>? _decodeObject(List<int> bytes) {
   };
 }
 
+/// [value]（`jsonDecode` 的产物：null / bool / num / String / List / Map）能不能
+/// 原样 `jsonEncode` 回去。唯一编码不了的是溢出成无穷大的数字（`1e400`），
+/// `jsonEncode` 遇到它抛 [JsonUnsupportedObjectError]（`Error`，不是
+/// `Exception`）——在读旧文件时先查掉，不让它拖到导入事务里。
+bool _isJsonEncodable(Object? value) => switch (value) {
+  final num number => number.isFinite,
+  final List<Object?> list => list.every(_isJsonEncodable),
+  final Map<Object?, Object?> map => map.values.every(_isJsonEncodable),
+  _ => true,
+};
+
+/// v182 在 `storage/` 下给一个插件留下的文件的种类。
+enum LnReaderLegacyStorageFileKind {
+  /// 存储本体 `<安全名>.json`。
+  live,
+
+  /// v182 读盘遇坏文件时的改名留底 `<安全名>.json.corrupt-<毫秒时间戳>`
+  /// （v182 `LnReaderManager._quarantine`）。
+  corruptBackup,
+
+  /// v182 写盘崩溃残留的临时文件：`<安全名>.json.<序号>.part`（v182
+  /// `_writeFile` 的 `${target.path}.${++_tempSeq}.part`），更早版本是
+  /// `<安全名>.json.part`。内容是 flush 过的完整存储，同一份 token。
+  partialWrite,
+}
+
+/// [parseLnReaderLegacyStorageFileName] 的结果：属于安全名 [stem] 的插件。
+@immutable
+class LnReaderLegacyStorageFile {
+  const LnReaderLegacyStorageFile({required this.stem, required this.kind});
+
+  final String stem;
+  final LnReaderLegacyStorageFileKind kind;
+}
+
+/// v182 留在 `storage/` 下的文件名的**唯一判据**：是某插件的存储副本就返回它
+/// 属于哪个安全名、是哪一种，否则 null。读旧存储（只认
+/// [LnReaderLegacyStorageFileKind.live]）与「清除数据」删副本
+/// （[purgeLnReaderLegacyStorageCopies]，三种都删）都从这里派生。
+///
+/// 安全名唯一：后缀（`.corrupt-<数字>` / `[.<数字>].part`）里没有 `.json`，
+/// 所以名字里最后一个 `.json` 就是安全名的边界——别的插件的存储（安全名以本
+/// 插件安全名为前缀，如 `a.json.corrupt-x.json` 的安全名是 `a.json.corrupt-x`）
+/// 不会被认成本插件的副本。
+LnReaderLegacyStorageFile? parseLnReaderLegacyStorageFileName(String name) {
+  final RegExpMatch? match = _legacyStorageFileName.firstMatch(name);
+  if (match == null) return null;
+  final String stem = match.group(1)!;
+  final LnReaderLegacyStorageFileKind kind = match.group(2) != null
+      ? LnReaderLegacyStorageFileKind.corruptBackup
+      : match.group(3) != null
+      ? LnReaderLegacyStorageFileKind.partialWrite
+      : LnReaderLegacyStorageFileKind.live;
+  return LnReaderLegacyStorageFile(stem: stem, kind: kind);
+}
+
+final RegExp _legacyStorageFileName = RegExp(
+  r'^(.+)\.json(?:(\.corrupt-\d+)|((?:\.\d+)?\.part))?$',
+);
+
 /// 导入事务提交之后调：`state.json` → `state.json.imported-v183`、`storage/` →
 /// `storage.imported-v183`（保留到下一个正式版，回滚时改回原名即可）。
 ///
@@ -270,9 +351,10 @@ Future<void> retireLnReaderLegacyFiles(Directory root) async {
 }
 
 /// 删掉某插件留在盘上的**全部** v182 存储副本：`storage/`（改名没成功时旧文件
-/// 原名留着）与 `storage.imported-v183/`（导入后的改名留底）下的
-/// `<安全名>.json`、v182 读盘时的坏文件留底 `<安全名>.json.corrupt-<时间戳>`、
-/// 原子写崩溃残留的临时文件 `<安全名>.json[.<标签>].tmp`。
+/// 原名留着）与 `storage.imported-v183/`（导入后的改名留底）下
+/// [parseLnReaderLegacyStorageFileName] 认作该插件的全部文件（存储本体、坏文件
+/// 留底、写盘崩溃残留的 `.part`）。入库之后没有代码再往这两个目录写文件，盘上
+/// 只可能有 v182 留下的这三种。
 ///
 /// 这些副本里是与 `lnreader_plugin_storage` 行同一份登录态 / token：「清除数据」
 /// （[LnReaderStateStore.clearStorage] 删行）**必须**同时调它，否则 token 会在
@@ -283,11 +365,7 @@ Future<void> purgeLnReaderLegacyStorageCopies(
   Directory root,
   String pluginId,
 ) async {
-  final String file = '${lnReaderPluginFileStem(pluginId)}.json';
-  final RegExp copy = RegExp(
-    '^${RegExp.escape(file)}'
-    r'(\.corrupt-\d+|(\.[0-9a-f-]+)?\.tmp)?$',
-  );
+  final String stem = lnReaderPluginFileStem(pluginId);
   for (final Directory dir in <Directory>[
     _storageDirectory(root),
     Directory('${_storageDirectory(root).path}$kLnReaderImportedSuffix'),
@@ -295,7 +373,10 @@ Future<void> purgeLnReaderLegacyStorageCopies(
     if (!await dir.exists()) continue;
     final List<File> targets = <File>[
       await for (final FileSystemEntity entity in dir.list())
-        if (entity is File && copy.hasMatch(p.basename(entity.path))) entity,
+        if (entity is File &&
+            parseLnReaderLegacyStorageFileName(p.basename(entity.path))?.stem ==
+                stem)
+          entity,
     ];
     for (final File target in targets) {
       await target.delete();

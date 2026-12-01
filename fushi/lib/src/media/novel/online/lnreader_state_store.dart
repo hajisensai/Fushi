@@ -60,8 +60,9 @@ class LnReaderStateStore {
     return row == null ? null : _plugin(row);
   }
 
-  /// 插件的 `@libs/storage`：存储键 → 值。值解不开的键跳过（不会出现：只有
-  /// [replaceStorage] 写，写的都是 `jsonEncode` 的结果）。
+  /// 插件的 `@libs/storage`：存储键 → 值。值解不开的键跳过（不会出现：写入的
+  /// 都是 `jsonEncode` 的结果——[replaceStorage] 当场编码，[importLegacy] 写读
+  /// 旧文件时编码好的文本）。
   Future<Map<String, Object?>> readStorage(String pluginId) async {
     final List<LnreaderPluginStorageRow> rows =
         await (_db.select(_db.lnreaderPluginStorage)..where(
@@ -292,7 +293,10 @@ class LnReaderStateStore {
     required int updatedAt,
   }) => _db.transaction(() async {
     await clearStorage(pluginId);
-    await _insertStorage(pluginId, data, updatedAt: updatedAt);
+    await _insertStorage(pluginId, <String, String>{
+      for (final MapEntry<String, Object?> entry in data.entries)
+        entry.key: jsonEncode(entry.value),
+    }, updatedAt: updatedAt);
   });
 
   Future<void> clearStorage(String pluginId) =>
@@ -301,18 +305,19 @@ class LnReaderStateStore {
           ))
           .go();
 
+  /// [valueJsonByKey]：存储键 → 已编码好的值 JSON 文本。
   Future<void> _insertStorage(
     String pluginId,
-    Map<String, Object?> data, {
+    Map<String, String> valueJsonByKey, {
     required int updatedAt,
     InsertMode mode = InsertMode.insert,
   }) => _db.batch((Batch batch) {
     batch.insertAll(_db.lnreaderPluginStorage, <LnreaderPluginStorageCompanion>[
-      for (final MapEntry<String, Object?> entry in data.entries)
+      for (final MapEntry<String, String> entry in valueJsonByKey.entries)
         LnreaderPluginStorageCompanion.insert(
           pluginId: pluginId,
           storageKey: entry.key,
-          valueJson: jsonEncode(entry.value),
+          valueJson: entry.value,
           updatedAt: updatedAt,
         ),
     ], mode: mode);
@@ -343,7 +348,7 @@ class LnReaderStateStore {
           _pluginCompanion(plugin),
       ], mode: InsertMode.insertOrIgnore);
     });
-    for (final MapEntry<String, Map<String, Object?>> entry
+    for (final MapEntry<String, Map<String, String>> entry
         in snapshot.storage.entries) {
       await _insertStorage(
         entry.key,

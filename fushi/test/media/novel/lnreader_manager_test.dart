@@ -549,7 +549,8 @@ void main() {
   });
 
   group('清除数据连同盘上的 v182 旧存储副本一起删', () {
-    // 导入后改名留底的 storage.imported-v183/、v182 的坏文件留底、原子写残留，
+    // 导入后改名留底的 storage.imported-v183/、v182 的坏文件留底、v182 写盘崩溃
+    // 残留的 `.part`（`<名>.json.<序号>.part`，更早版本 `<名>.json.part`），
     // 以及 finish 改名失败时以原名留在 storage/ 下的文件：都是同一份 token。
     Future<LnReaderManager> imported() async {
       final String repo = '$base/plugins.min.json';
@@ -579,8 +580,11 @@ void main() {
       for (final String name in <String>[
         'yomou.syosetu.json',
         'yomou.syosetu.json.corrupt-123',
+        'yomou.syosetu.json.3.part',
+        'yomou.syosetu.json.part',
         // 别的插件：安全名以 `yomou.syosetu` 开头，不能被误删。
         'yomou.syosetu.r18.json',
+        'yomou.syosetu.r18.json.2.part',
         'yomou.syosetu.json.corrupt-x.json',
         'kakuyomu.json',
       ]) {
@@ -590,14 +594,15 @@ void main() {
       }
       final HostStepRunner runner = hostSteps();
       expect((await runner.run()).failed, isEmpty);
-      // finish 改名之后又以原名留在 storage/ 下的副本（改名失败 / 原子写残留）。
+      // finish 改名之后又以原名留在 storage/ 下的副本（改名失败时原名留着的
+      // 存储本体与 v182 写盘残留）。
       await storage.create();
       await File(
         '${storage.path}/yomou.syosetu.json',
       ).writeAsString('{"token":"left"}');
       await File(
-        '${storage.path}/yomou.syosetu.json.1234-abcd-0.tmp',
-      ).writeAsString('{"token":"tmp"}');
+        '${storage.path}/yomou.syosetu.json.7.part',
+      ).writeAsString('{"token":"part"}');
       final LnReaderManager m = manager(
         FakeLnReaderRuntime(),
         ensureImported: importVia(runner),
@@ -617,6 +622,7 @@ void main() {
       'kakuyomu.json',
       'yomou.syosetu.json.corrupt-x.json',
       'yomou.syosetu.r18.json',
+      'yomou.syosetu.r18.json.2.part',
     ];
 
     test('clearData：删行，也删两处目录里该插件的全部副本，别的插件不动', () async {
@@ -636,7 +642,9 @@ void main() {
         left('storage$kLnReaderImportedSuffix'),
         <String>[
           'yomou.syosetu.json',
+          'yomou.syosetu.json.3.part',
           'yomou.syosetu.json.corrupt-123',
+          'yomou.syosetu.json.part',
           ...others,
         ]..sort(),
       );
