@@ -214,6 +214,8 @@ extension on FushiDatabase {
       'managers.mangaSourcePreferences.delete()',
       'batch((b) => b.insert(mangaSourcePreferences, p))',
       'select(this.mangaSourcePreferences).get()',
+      'delete(this.mangaSourcePreferences).go()',
+      'b.insertAll(this.mangaSourcePreferences, <Object>[p])',
     ]) {
       test('所有者文件里闸门外的引用即红：$write', () {
         final String src = ownerWith('Future<void> w(Object p) => $write;');
@@ -224,6 +226,10 @@ extension on FushiDatabase {
     for (final String write in <String>[
       'database.into(database.mangaSourcePreferences).insert(x);',
       'db.managers.mangaSourcePreferences.delete();',
+      'db.delete(db.mangaSourcePreferences).go();',
+      "(db.update(db.mangaSourcePreferences)..where((t) => t.sourceId.equals('1'))).write(c);",
+      'db.batch((b) => b.insertAll(db.mangaSourcePreferences, rows));',
+      'database.into(database!.mangaSourcePreferences).insert(x);',
       r'final $MangaSourcePreferencesTable t = db.table;',
     ]) {
       test('所有者以外的库文件出现表对象即红：$write', () {
