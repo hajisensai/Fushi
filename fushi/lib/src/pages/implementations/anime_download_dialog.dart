@@ -24,6 +24,7 @@ import 'package:fushi/src/media/torrent/anime_download_subscription.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart'
     show kDownloadDiscoveryTimeout;
 import 'package:fushi/src/media/torrent/download_relocate_service.dart';
+import 'package:fushi/src/media/torrent/torrent_pause_control.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
@@ -42,6 +43,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
 import 'package:fushi/src/pages/implementations/download_backend_setup_dialog.dart';
 import 'package:fushi/src/pages/implementations/browse_page.dart';
 import 'package:fushi/src/pages/implementations/torrent_detail_dialog.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart'
     show showDownloadTaskDeleteConfirm;
 import 'package:fushi/src/pages/fushi_page_placeholders.dart';
@@ -2855,15 +2857,14 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     );
     try {
       // 闸门问种子所在的那台（auto 落点翻转后旧任务可能在另一台上）。
-      if (!(await backend.capabilitiesOf(
-        plan.id,
-      )).has(TorrentEngineFeature.pause)) {
-        throw StateError('backend does not support pause control');
+      switch (await setTorrentPaused(backend, plan.id, pause: pause)) {
+        case TorrentPauseOutcome.done:
+          break;
+        case TorrentPauseOutcome.unsupported:
+          throw StateError('backend does not support pause control');
+        case TorrentPauseOutcome.rejected:
+          throw StateError('backend rejected pause/resume');
       }
-      final bool ok = pause
-          ? await backend.pauseTorrent(plan.id)
-          : await backend.resumeTorrent(plan.id);
-      if (!ok) throw StateError('backend rejected pause/resume');
     } finally {
       backend.close();
     }
@@ -2998,20 +2999,24 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     _pauseProbeQueued.clear();
     if (ids.isEmpty || !mounted) return;
     final AppModel appModel = ref.read(appProvider);
-    final RoutedTorrentBackend backend = appModel.createTorrentBackend(
-      effectiveTorrentConfig(appModel.qbConnectionConfig),
-    );
-    final Map<String, bool> resolved = <String, bool>{};
+    RoutedTorrentBackend? backend;
+    Map<String, bool> resolved;
     try {
-      // 一次列表定出这批种子各在哪台，逐颗问能力时不再逐台查找。
-      await backend.listTorrentsByBackend(hashes: ids.toSet());
-      for (final String id in ids) {
-        resolved[id] = (await backend.capabilitiesOf(
-          id,
-        )).has(TorrentEngineFeature.pause);
-      }
+      backend = appModel.createTorrentBackend(
+        effectiveTorrentConfig(appModel.qbConnectionConfig),
+      );
+      resolved = await probeTorrentPauseSupport(backend, ids);
+    } on Object catch (error, stack) {
+      // 问不出来就按不支持记下（不摆按钮），不留成未处理的异步错误、也不在下一次
+      // build 里反复重问。与种子详情定不出后端时同一口径。
+      ErrorLogService.instance.log(
+        'AnimeDownloadDialog.probePauseCapable',
+        error,
+        stack,
+      );
+      resolved = <String, bool>{for (final String id in ids) id: false};
     } finally {
-      backend.close();
+      backend?.close();
     }
     if (!mounted) return;
     setState(() => _pauseCapableByPlan.addAll(resolved));
@@ -3024,18 +3029,17 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   }) async {
     if (!await _ensureBackendReady()) return;
     final AppModel appModel = ref.read(appProvider);
-    final TorrentBackend backend = appModel.createTorrentBackend(
+    final RoutedTorrentBackend backend = appModel.createTorrentBackend(
       effectiveTorrentConfig(appModel.qbConnectionConfig),
     );
-    bool ok = false;
+    TorrentPauseOutcome outcome;
     try {
-      ok = pause
-          ? await backend.pauseTorrent(plan.id)
-          : await backend.resumeTorrent(plan.id);
+      // 按钮只在能暂停时才摆，但缓存的能力位可能过期：动作前按种子所在那台再过一次闸门。
+      outcome = await setTorrentPaused(backend, plan.id, pause: pause);
     } finally {
       backend.close();
     }
-    if (!ok) {
+    if (outcome != TorrentPauseOutcome.done) {
       _snack(t.download_task_toggle_failed);
       return;
     }

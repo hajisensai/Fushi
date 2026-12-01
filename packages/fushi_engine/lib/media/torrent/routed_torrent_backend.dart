@@ -8,12 +8,16 @@
 /// （做种当场断）。现在这些入口一律拿 [RoutedTorrentBackend]
 /// （[TorrentBackendFactory.routed]）：
 ///
-/// - 投递新任务、探测连接、分类、顶层的能力位与会话状态问**落点**那一台（[primary]，
-///   与 [TorrentBackendFactory.forEnqueue] 同一条规则），只在第一次用到时才建——顶层
-///   的 [capabilities] / [sessionStatus] 只回答「投递 / 会话级设置」；
-/// - 针对**某一颗**种子的能力判定（暂停 / 详情 / 摘种子）与会话读数（详情里的 DHT、
-///   本机会话诊断）问它所在的那一台（[backendFor] / [capabilitiesOf]）：落点是内置
-///   引擎、种子在 qB 上时，qB 任务不能套内置引擎的能力位与会话诊断，反之亦然；
+/// - 投递新任务、探测连接、分类问**落点**那一台（[primary]，与
+///   [TorrentBackendFactory.forEnqueue] 同一条规则），只在第一次用到时才建；
+/// - 能力位按 [TorrentFeatureScope] 分两类、结构上分开取：顶层 [capabilities] 只含
+///   投递类（[TorrentFeatureScope.enqueue]，问落点那一台）；针对**某一颗**种子的
+///   能力位（暂停 / 详情 / 摘种子 / tracker / 批量优先级 / 本机会话诊断，
+///   [TorrentFeatureScope.holder]）只能经 [capabilitiesOf] 取，会话读数（详情里的
+///   DHT、监听端口）只能经 [backendFor] 取到种子所在那台再问。顶层 [sessionStatus]
+///   恒为 null（视图没有「一个会话」）。落点是内置引擎、种子在 qB 上时，qB 任务不能
+///   套内置引擎的能力位与会话诊断，反之亦然；把 [RoutedTorrentBackend] 当普通
+///   [TorrentBackend] 读顶层时，按种子的能力最多表现为「不支持」，不会张冠李戴；
 /// - 列种子合并全部持有者（[holders]）的结果，落点那一台一旦建过也算在内；
 /// - 对单个种子的操作（文件列表、改名、移动、暂停、删除、详情……）分派到它所在的
 ///   那一台（[backendOf]），哪台都不认识时交给落点那一台按它自己的契约答。
@@ -144,8 +148,8 @@ final class RoutedTorrentBackend implements TorrentBackend {
   /// [torrentId] 所在那台后端的连接；哪台都不认识时落点那一台（新任务就投在那里）。
   ///
   /// 针对某一颗种子要读能力位或会话状态（种子详情的详情能力 / DHT / 本机会话诊断
-  /// 横幅）一律从这里取，不读本视图顶层的 [capabilities] / [sessionStatus]（那两个
-  /// 只答落点那一台）。种子在别的持有者上时不会为此去建落点那一台。返回的连接归本
+  /// 横幅）一律从这里取：本视图顶层的 [capabilities] 不含按种子的能力位，
+  /// [sessionStatus] 恒为 null。种子在别的持有者上时不会为此去建落点那一台。返回的连接归本
   /// 视图所有：调用方不 close，本视图 close 之后不再用它。
   Future<TorrentBackend> backendFor(String torrentId) => _routeTo(torrentId);
 
@@ -183,10 +187,11 @@ final class RoutedTorrentBackend implements TorrentBackend {
 
   // ── 投递 / 会话级：问落点那一台 ──
 
-  /// 落点那一台的能力，只回答投递新任务与会话级设置；某一颗种子的能力用
-  /// [capabilitiesOf]。
+  /// 落点那一台的**投递类**能力位（[TorrentFeatureScope.enqueue]）。按种子的能力位
+  /// 不在其中，用 [capabilitiesOf]。
   @override
-  TorrentBackendCapabilities get capabilities => _enqueue.capabilities;
+  TorrentBackendCapabilities get capabilities =>
+      _enqueue.capabilities.scoped(TorrentFeatureScope.enqueue);
 
   @override
   Future<TorrentProbeOutcome> probeConnection() => _enqueue.probeConnection();
@@ -236,9 +241,11 @@ final class RoutedTorrentBackend implements TorrentBackend {
     savePath: savePath,
   );
 
-  /// 落点那一台的会话状态（会话级设置用）；某一颗种子所在会话的读数经 [backendFor]。
+  /// 恒为 null：几台后端合成的视图没有「一个会话」，会话读数属于
+  /// [TorrentEngineFeature.detail]（按种子的能力位，顶层 [capabilities] 不含），
+  /// 按契约答失败值。某一颗种子所在会话的读数经 [backendFor]。
   @override
-  Future<TorrentSessionStatusInfo?> sessionStatus() => _enqueue.sessionStatus();
+  Future<TorrentSessionStatusInfo?> sessionStatus() async => null;
 
   // ── 已有内容：合并 / 按所在后端分派 ──
 

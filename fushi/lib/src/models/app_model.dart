@@ -11762,8 +11762,8 @@ class AppModel
       _torrentBackends.availability.embeddedReady;
 
   /// 下载对话框、任务面板、种子详情、下载设置用的后端（[TorrentBackendFactory.routed]）：
-  /// 投递新任务 / 探测 / 顶层能力位问落点那一台（[TorrentBackendFactory.forEnqueue] 同一
-  /// 条规则），列表合并配置容得下的全部后端、对单个种子的操作分派到它所在的那台
+  /// 投递新任务 / 探测 / 顶层的投递类能力位问落点那一台（与
+  /// [TorrentBackendFactory.forEnqueue] 同一条规则），列表合并配置容得下的全部后端、对单个种子的操作分派到它所在的那台
   /// （`auto` 落点翻转后旧任务仍在原来那台，面板照样看得到、动得了）。针对某一颗种子
   /// 的能力判定与会话读数走 [RoutedTorrentBackend.capabilitiesOf] /
   /// [RoutedTorrentBackend.backendFor]，所以静态类型就是 [RoutedTorrentBackend]。调用方

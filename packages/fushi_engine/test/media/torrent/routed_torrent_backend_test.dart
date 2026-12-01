@@ -232,11 +232,12 @@ void main() {
       expect(identical(owner, qb), isTrue);
       expect((await owner.sessionStatus())?.listenPort, 2222);
       expect(embedded.calls, isNot(contains('session')));
-      // 顶层仍只答落点那一台（投递 / 会话级设置）。
+      // 顶层只含投递类能力位：落点内置引擎的本机会话诊断不会漏给 qB 上的种子。
       expect(
         backend.capabilities.has(TorrentEngineFeature.localSessionDiagnostics),
-        isTrue,
+        isFalse,
       );
+      expect(backend.capabilities.has(TorrentEngineFeature.metainfo), isTrue);
       backend.close();
     });
 
@@ -249,7 +250,8 @@ void main() {
         ],
         unreachable: const <String>[],
       );
-      expect(backend.capabilities.has(TorrentEngineFeature.pause), isTrue);
+      // 落点 qB 能力全齐，但顶层不含按种子的能力位：读错了最多是「不支持」。
+      expect(backend.capabilities.has(TorrentEngineFeature.pause), isFalse);
       final TorrentBackendCapabilities caps = await backend.capabilitiesOf(
         'aaa',
       );
@@ -269,6 +271,33 @@ void main() {
         isTrue,
       );
       expect(primaryOpens, 0);
+      backend.close();
+    });
+
+    test('顶层能力位只含投递类、顶层会话读数恒为 null', () async {
+      final RoutedTorrentBackend backend = RoutedTorrentBackend(
+        primary: RoutedTorrentBackendMember('qbittorrent', () => qb),
+        holders: <RoutedTorrentBackendMember>[
+          RoutedTorrentBackendMember('qbittorrent', () => qb),
+        ],
+        unreachable: const <String>[],
+      );
+      expect(
+        backend.capabilities,
+        TorrentBackendCapabilities(<TorrentEngineFeature>{
+          for (final TorrentEngineFeature f in TorrentEngineFeature.values)
+            if (f.scope == TorrentFeatureScope.enqueue &&
+                TorrentBackendCapabilities.all.has(f))
+              f,
+        }),
+      );
+      for (final TorrentEngineFeature f in TorrentEngineFeature.values) {
+        if (f.scope == TorrentFeatureScope.holder) {
+          expect(backend.capabilities.has(f), isFalse, reason: f.name);
+        }
+      }
+      expect(await backend.sessionStatus(), isNull);
+      expect(qb.calls, isNot(contains('session')));
       backend.close();
     });
 
