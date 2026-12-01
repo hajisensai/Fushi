@@ -46,8 +46,9 @@ class CtlNotReady extends CtlFailure {
   const CtlNotReady() : super.conflict('not_ready');
 }
 
-/// 把宿主自己的类型化异常（存储层的只读拒绝等）翻译成 [CtlFailure]；不认得的回 null
-/// （原样往上抛）。接在路由上（[CtlRoute.bindFailureTranslator]），所有调用面同一份。
+/// 把宿主 / 子系统自己的类型化异常（存储层的只读拒绝、复习库执行途中被关等）翻译成
+/// [CtlFailure]；不认得的回 null（交给下一个翻译，都不认得就原样往上抛）。接在路由上
+/// （[CtlRoute.bindFailureTranslator]），所有调用面同一份。
 typedef CtlFailureTranslator = CtlFailure? Function(Object error);
 
 /// 按一次具体调用判可用性（如「按库种类决定归哪个模块」「不是试运行就要能写库」）。
@@ -365,7 +366,8 @@ class CtlRoute {
   CtlCallAvailability? get availabilityFor => _availabilityFor;
   CtlCallAvailability? _availabilityFor;
 
-  CtlFailureTranslator? _translate;
+  /// 接上的异常翻译，按接上的顺序问。
+  final List<CtlFailureTranslator> _translators = <CtlFailureTranslator>[];
 
   /// 把操作的可用性接到路由上。一条路由的可用性只有一份声明：重复接（一条路由挂了
   /// 两个操作，或建路由时已经给过）是编程错误。
@@ -385,14 +387,19 @@ class CtlRoute {
     _availabilityFor = forCall;
   }
 
-  /// 接上宿主的异常翻译（建路由表时由宿主统一接一次；同一个翻译重复接不算错）。
+  /// 接上一层异常翻译。各层各接各的：子系统建路由表时接自己的（复习库的关库映射），
+  /// 宿主装配时再接自己的（存储层的只读拒绝）；同一个翻译重复接不算错、只算一次。
+  /// 翻译时按接上的顺序问，第一个给出 [CtlFailure] 的为准。
   void bindFailureTranslator(CtlFailureTranslator translate) {
-    if (identical(_translate, translate)) return;
-    if (_translate != null) {
-      throw StateError('$method $pattern 已经接过异常翻译');
+    if (_translators.any((CtlFailureTranslator t) => identical(t, translate))) {
+      return;
     }
-    _translate = translate;
+    _translators.add(translate);
   }
+
+  /// 这条路由是否接了 [translate]（装配守卫按它查某一层翻译有没有漏接）。
+  bool translatesWith(CtlFailureTranslator translate) =>
+      _translators.any((CtlFailureTranslator t) => identical(t, translate));
 
   bool get isRaw => _rawHandler != null;
 
@@ -460,7 +467,7 @@ class CtlRoute {
     return handler(prepared);
   }
 
-  Future<Object?> _translating(Future<Object?> result) => _translate == null
+  Future<Object?> _translating(Future<Object?> result) => _translators.isEmpty
       ? result
       : result.then<Object?>(
           (Object? value) => value,
@@ -492,8 +499,14 @@ class CtlRoute {
     if (requiresReady && !ready) throw const CtlNotReady();
   }
 
-  Object _translated(Object error) =>
-      error is CtlFailure ? error : (_translate?.call(error) ?? error);
+  Object _translated(Object error) {
+    if (error is CtlFailure) return error;
+    for (final CtlFailureTranslator translate in _translators) {
+      final CtlFailure? failure = translate(error);
+      if (failure != null) return failure;
+    }
+    return error;
+  }
 
   bool acceptsMethod(String requestMethod) =>
       method == anyMethod || method == requestMethod;

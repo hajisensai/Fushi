@@ -99,7 +99,6 @@ import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/strm_file.dart' show kStrmExtension;
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/video/video_folder_group_coordinator.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
@@ -112,6 +111,7 @@ import 'package:fushi_engine/media/source_library/library_prune_guard.dart'
     show LibraryPruneReport;
 import 'package:fushi_engine/media/video/stream_video_spec.dart';
 import 'package:fushi_engine/media/video/video_library_import.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart'
     show pruneMissingVideoRows;
 
@@ -3964,11 +3964,11 @@ class SourceLibraryScanner {
     }
     // 网络（SFTP/WebDAV/AList 能走到这里，[scan] 入口已拒 FTP）：条目路径就是
     // 可流播地址（http(s) URL，或 SFTP 的 `sftp://` 稳定地址），按流媒体书**原地**
-    // 入库——videoPath=地址、sidecar 字幕地址进
-    // streamSpecJson，播放走既有 stream 通道（isStreamVideoBook 判据 =
-    // videoPath 是 http）。不下载视频、不抽封面、不解析 cue（字幕由播放页按
-    // spec.subtitleUrl 现下载，认证头打开时按 sourceId 现解析）。
+    // 入库——videoPath=地址、sidecar 字幕地址进 streamSpecJson，播放走既有 stream 通道
+    // （isStreamVideoBook 判据 = videoPath 是 http）。不下载视频、不抽封面、不解析 cue
+    // （字幕由播放页按 spec.subtitleUrl 现下载，认证头打开时按 sourceId 现解析）。
     final bool streamInPlace = !fs.isLocal;
+
     // Temp dir only used by non-local transports (copyToLocal downloads here);
     // for local transport copyToLocal returns the original path unchanged.
     Directory? subtitleTmp;
@@ -3979,8 +3979,8 @@ class SourceLibraryScanner {
     // （`ScanVideoItem.subtitleScriptSniff`）读候选正文、与播放器同一份判据重挑
     // （`pickSidecarWithScriptSniff`）。本地读整份；远端（流播来源，零下载）只按区间读
     // 开头一段（`readSourceFileHead`），不落地。读不出的候选由那份契约按书写系统未知排，
-    // 不连累视频入库。新建行的 cue 与搬家改绑的字幕都只认这里的结果；只在真要用到时
-    // 才读（已在库、路径没变的条目不读），同一条目只挑一次。
+    // 不连累视频入库。新建行的内容与搬家时的字幕改绑都只认这里的结果，同一条目只挑一次；
+    // 已在库复用的条目不挑（不为它读盘）。
     final Map<ScanVideoItem, Future<String?>> pickedSubtitles =
         <ScanVideoItem, Future<String?>>{};
     Future<String?> pickSubtitle(ScanVideoItem item) async {
@@ -4090,7 +4090,7 @@ class SourceLibraryScanner {
                 for (final ScanVideoItem item in plan.videos)
                   LocalVideoFileAdmission(
                     path: item.videoPath,
-                    subtitle: () => subtitleOf(item),
+                    movedSubtitle: () => subtitleOf(item),
                     prepare: (String uid, VideoBookRow? existing) =>
                         draftFor(item, uid),
                   ),

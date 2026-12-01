@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/reader_js_event_source.dart';
 
 /// BUG-2276 守卫：阅读设置 / 导航抽屉开着时，点正文必须把抽屉关掉。
 ///
@@ -94,27 +96,24 @@ void main() {
 
     // 反馈 C9wcnKaPq_ 删掉了合成书左键跳句桥 onCueTap（左键只查词），故不再列它。
     test('正文 tap 桥都必须先过 _closeSideSheetForWebViewPointer', () {
-      final String src = File(
-        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync();
+      final String src = readReaderSources(
+        dart: const <String>[
+          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        ],
+        engine: const <String>['install', 'wheel_paged'],
+      );
 
-      // 桥名 → 该 handler 体内必须出现的门控调用。逐个定位 handlerName，再在其后
-      // 一小段窗口里找门控——窗口取到下一个 handler 注册之前即可。
+      // 事件类 → 正文 router 里该事件的落地处（case 分支连同它委托的 `_onXxx`）
+      // 必须出现的门控调用。
       const List<String> bridges = <String>[
-        'onTap', // 正文点击（命中文字 / 唤出控制栏）
-        'onTapEmpty', // 正文空白
-        'onVnBlankTap', // VN 模式空白
-        'onSpreadTapEmpty', // 双页 spread 空白
-        'onImageTap', // 插图（spread / 图片章几乎整屏都是它）
+        'ReaderTap', // 正文点击（命中文字 / 唤出控制栏）
+        'ReaderTapEmpty', // 正文空白
+        'ReaderVnBlankTap', // VN 模式空白
+        'ReaderSpreadTapEmpty', // 双页 spread 空白
+        'ReaderImageTap', // 插图（spread / 图片章几乎整屏都是它）
       ];
       for (final String bridge in bridges) {
-        final int at = src.indexOf("handlerName: '$bridge',");
-        expect(at, greaterThan(-1), reason: '$bridge 桥改名了，守卫需同步更新');
-        final int next = src.indexOf('addJavaScriptHandler(', at);
-        final String body = src.substring(
-          at,
-          next > at ? next : (at + 1200).clamp(0, src.length),
-        );
+        final String body = readerJsEventCaseBody(src, bridge);
         expect(
           body.contains('_closeSideSheetForWebViewPointer()'),
           isTrue,
@@ -131,21 +130,20 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
       ).readAsStringSync();
-      final int consumed = src.indexOf('bool lyricsTapEmptyConsumed() {');
+      final int consumed = src.indexOf('bool _lyricsTapEmptyConsumed() {');
       expect(consumed, greaterThan(-1));
       expect(
         src.substring(consumed, consumed + 400),
         contains('_closeSideSheetForWebViewPointer()'),
       );
-      for (final String bridge in <String>['onTapEmpty', 'onLyricsTapEmpty']) {
-        final int at = src.indexOf("handlerName: '$bridge',");
-        expect(at, greaterThan(-1), reason: '$bridge 桥改名了，守卫需同步更新');
+      for (final String event in <String>['ReaderTapEmpty', 'LyricsTapEmpty']) {
         expect(
-          src.substring(at, at + 200),
-          contains('lyricsTapEmptyConsumed()'),
+          readerJsEventCaseBody(src, event),
+          contains('_lyricsTapEmptyConsumed()'),
+          reason: event,
         );
       }
-      final int cueTap = src.indexOf("handlerName: 'onLyricsCueTap',");
+      final int cueTap = src.indexOf('case LyricsCueTap():');
       expect(cueTap, greaterThan(-1));
       expect(
         src.substring(cueTap, cueTap + 700),

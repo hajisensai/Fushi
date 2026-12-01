@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -152,7 +153,7 @@ void main() {
           // 设置页的切换 = 先持久化 view mode、再调 onLayoutReloadLive 让
           // 同一个 WKWebView 重载章节（settings_schema_reading.dart）。
           await ReaderFushiSource.instance.setReaderWritingMode('vertical-rl');
-          await ReaderFushiSource.instance.setReaderViewMode('vn');
+          await ReaderFushiSource.instance.setReaderViewMode(ReaderViewMode.vn);
           await ReaderFushiSource.instance.setReaderFontSize(42);
 
           await openBookViaProductionPath(tester, bookKey);
@@ -168,7 +169,9 @@ void main() {
           expect(runJs, isNotNull);
           debugPrint('[ioscont] vn geom=${await runJs!(_geomJs)}');
 
-          await ReaderFushiSource.instance.setReaderViewMode('continuous');
+          await ReaderFushiSource.instance.setReaderViewMode(
+            ReaderViewMode.continuous,
+          );
           ReaderFushiSource.onLayoutReloadLive?.call();
           for (int i = 0; i < 24; i++) {
             await tester.pump(const Duration(milliseconds: 250));

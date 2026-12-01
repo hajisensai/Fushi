@@ -1,3 +1,4 @@
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -107,7 +108,7 @@ void main() {
 
         // 开书**之前**切到 VN view-mode：view_mode 是单一 app 级偏好，per-book
         // ReaderSettings 首载时读它来选 shell（webview.part.dart 的 s.isVnMode）。
-        await ReaderFushiSource.instance.setReaderViewMode('vn');
+        await ReaderFushiSource.instance.setReaderViewMode(ReaderViewMode.vn);
         await tester.pump(const Duration(milliseconds: 500));
         expect(
           ReaderFushiSource.instance.readerViewMode,
@@ -270,7 +271,9 @@ void main() {
         await tester.pumpAndSettle();
 
         // 还原 view-mode，别把 VN 留给后续测试 / 本机偏好。
-        await ReaderFushiSource.instance.setReaderViewMode('paginated');
+        await ReaderFushiSource.instance.setReaderViewMode(
+          ReaderViewMode.paginated,
+        );
         await tester.pump(const Duration(milliseconds: 300));
 
         assertStrictErrors(errors);

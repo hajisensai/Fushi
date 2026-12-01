@@ -527,6 +527,67 @@ void main() {
       expect(local.childEnvironment[kHeavyLeaseEnv], isNotEmpty);
     });
 
+    test('a remote node books what its tasks book against the budget its '
+        'probe gave (2026-12-02: remote tasks booked 0 MB)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 2)..memTotalMb = 16384;
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      expect(
+        d.debugWorld().nodes.last.memBudgetMb,
+        defaultHeavyBudgetMb(16384),
+      );
+      SchedJobRequest big() => SchedJobRequest(
+        kind: SchedJobKind.test,
+        label: 'big',
+        cwd: tmp.path,
+        worktreeRoot: null,
+        units: <SchedUnit>[
+          SchedUnit(id: 0, path: 'test/u0_test.dart', weightMs: 1000),
+        ],
+        work: const SchedTestWork(package: 'fushi'),
+        localBookMb: 8192,
+        localCapMb: 8192,
+        localAllowed: false,
+        worktreeExclusive: false,
+        snapshot: SchedSnapshot(
+          repoRoot: tmp.path,
+          commit: 'c',
+          base: 'b',
+          tree: 't',
+        ),
+        flutterVersion: '3.50.0',
+      );
+      final List<SchedJobEvent> a = collect(c.submit(big()));
+      final List<SchedJobEvent> b = collect(c.submit(big()));
+      await _until(() => r1.running.length == 1);
+      expect(
+        d.debugWorld().running.single.memMb,
+        8192,
+        reason: 'a remote task books its job memory',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(
+        r1.running.length,
+        1,
+        reason: 'the second slot is free but 8192 + 8192 MB exceeds the budget',
+      );
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(
+        () =>
+            (a.whereType<SchedJobDone>().isNotEmpty ? 1 : 0) +
+                (b.whereType<SchedJobDone>().isNotEmpty ? 1 : 0) ==
+            1,
+      );
+      await _until(() => r1.running.length == 1);
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(
+        () =>
+            a.whereType<SchedJobDone>().isNotEmpty &&
+            b.whereType<SchedJobDone>().isNotEmpty,
+      );
+    });
+
     test('a slot only a prefetch locked is released when idle and at exit; '
         'prefetch goes only to nodes that may run the job', () async {
       final _FakeRemote r1 = _FakeRemote('r1');
@@ -1488,7 +1549,7 @@ class _GreedyPolicy {
               used.where((int s) => s < kLightSlotBase).length +
               (n.local ? n.foreignSlots : 0);
           if (taken >= n.slots) continue;
-          final int mem = n.local ? j.localMemMb : 0;
+          final int mem = j.memMb;
           final int? budget = n.memBudgetMb;
           if (budget != null &&
               (used.isNotEmpty || n.foreignSlots > 0) &&
@@ -1569,6 +1630,7 @@ class _FakeRemote implements SchedRemote {
 
   /// What probe() reports.
   String flutterVersion = '3.50.0';
+  int? memTotalMb;
 
   /// What probe(executables: true) reports (null: the node cannot say).
   Set<String>? exes;
@@ -1605,6 +1667,7 @@ class _FakeRemote implements SchedRemote {
     return SchedProbe(
       reachable: true,
       flutterVersion: flutterVersion,
+      memTotalMb: memTotalMb,
       executables: executables ? exes : null,
     );
   }

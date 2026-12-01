@@ -154,11 +154,17 @@ void main() {
     await expectLater(
       s.mergeNotes(keepId: notes[0], absorbIds: <String>[notes[1], gone]),
       throwsA(
-        isA<StateError>().having(
-          (StateError e) => e.message,
-          'message',
-          'note $gone not found',
-        ),
+        isA<SrsMergeRejected>()
+            .having(
+              (SrsMergeRejected e) => e.reason,
+              'reason',
+              SrsMergeRejectReason.noteMissing,
+            )
+            .having(
+              (SrsMergeRejected e) => e.message,
+              'message',
+              'note $gone not found',
+            ),
       ),
     );
     // 连还原点都没落（以前还原点之前就报错；现在整条命令一笔）。

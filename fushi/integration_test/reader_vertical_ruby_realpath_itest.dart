@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -202,7 +203,9 @@ void main() {
           // reported scenario). writingMode/viewMode are structural layout keys:
           // fire onLayoutReloadLive to re-run pagination (the product path).
           await ReaderFushiSource.instance.setReaderWritingMode('vertical-rl');
-          await ReaderFushiSource.instance.setReaderViewMode('continuous');
+          await ReaderFushiSource.instance.setReaderViewMode(
+            ReaderViewMode.continuous,
+          );
           ReaderFushiSource.onLayoutReloadLive?.call();
           for (int i = 0; i < 16; i++) {
             await tester.pump(const Duration(milliseconds: 250));

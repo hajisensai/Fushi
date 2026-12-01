@@ -161,19 +161,23 @@ sealed class VideoAdmission {
   final VideoRowPreparer prepare;
 }
 
-/// 本机文件。[subtitle] 给出新位置上的 sidecar 字幕：认出搬家、旧字幕已失效时跟着换；
-/// 按需解析（挑字幕可能要读候选正文），只在真要换的时候才调。
+/// 新位置上的 sidecar 字幕（没有为 null）。惰性：只在认出搬家、旧字幕已失效时才问——
+/// 来源扫描挑字幕可能要读候选正文判繁简（`pickSidecarWithScriptSniff`），已在库的复用行
+/// 不该为它读盘。
+typedef VideoSidecarSubtitleResolver = Future<String?> Function();
+
+/// 本机文件。[movedSubtitle] 给出新位置上的 sidecar 字幕：认出搬家、旧字幕已失效时跟着换。
 /// [transientCopy] 非空 = [path] 是会被系统清掉的临时副本，见 [TransientVideoCopy]。
 final class LocalVideoFileAdmission extends VideoAdmission {
   const LocalVideoFileAdmission({
     required super.path,
     required super.prepare,
     super.identity,
-    this.subtitle,
+    this.movedSubtitle,
     this.transientCopy,
   });
 
-  final Future<String?> Function()? subtitle;
+  final VideoSidecarSubtitleResolver? movedSubtitle;
   final TransientVideoCopy? transientCopy;
 }
 
@@ -893,10 +897,10 @@ class VideoLibraryIntake {
     s.moveCandidates.remove(candidate.bookUid);
     final String stored = await _settledPath(item, candidate.bookUid);
     s.moves[candidate.videoPath] = stored;
-    final Future<String?> Function()? subtitle = item.subtitle;
-    if (subtitle != null &&
+    final VideoSidecarSubtitleResolver? movedSubtitle = item.movedSubtitle;
+    if (movedSubtitle != null &&
         await isDeadLocalVideoCompanion(candidate.subtitleSource)) {
-      if (await subtitle() case final String newSubtitle) {
+      if (await movedSubtitle() case final String newSubtitle) {
         s.moves[candidate.subtitleSource!] = newSubtitle;
       }
     }

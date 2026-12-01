@@ -22,7 +22,7 @@ try {
     const engine = fs.readFileSync(path.join(os.tmpdir(), `fushi_full_engine_${mode}.js`), 'utf8');
     const css = `html,body{margin:0;padding:0} ${continuous ? '' : 'html{overflow:hidden}'} body{font-size:22px;line-height:1.8;writing-mode:${vertical ? 'vertical-rl' : 'horizontal-tb'};${continuous ? '' : `width:${width}px;height:${height}px;box-sizing:border-box;column-width:${vertical ? height : width}px;column-gap:0;column-fill:auto;overflow:hidden;`}}`;
     const config = {
-      vnMode:false,continuousMode:continuous,initialFragment:null,initialCharOffset:-1,initialCharOffsetEnd:-1,initialProgress:0,
+      viewMode:continuous?'continuous':'paginated',initialFragment:null,initialCharOffset:-1,initialCharOffsetEnd:-1,initialProgress:0,
       dartPageWidth:width,dartPageHeight:height,chromeTopInset:0,chromeBottomInset:0,
       marginTop:0,marginBottom:0,marginLeft:0,marginRight:0,sentenceAudioCues:null,
       caretColor:'#ff0000',caretInsetTop:0,caretInsetBottom:0,furiganaMode:'always',

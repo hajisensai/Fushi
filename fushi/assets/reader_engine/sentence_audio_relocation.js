@@ -1,24 +1,21 @@
-/// 有声书 cue「按原文就近重定位」——三种 view mode 共用的**唯一** JS 源。
-///
-/// cue 下发的 `{start, length}` 是 Dart 匹配器在 package:html 坐标系里算出的归一化
-/// 偏移，与浏览器实时 DOM 逐字不一定一致（BUG-060）。所以 start 只当「提示」，运行时用
-/// cue 原文在章节的归一化全文里就近、单调地重新定位，得到真正的 `{start, len}`。
-///
-/// 以前这段算法只写在分页 / 连续 shell 的 `collectSentenceAudioCueRanges` 里，VN 直接拿
-/// start / length 当权威坐标：提示偏 3 个字，VN 每句高亮、切屏、中键反查全错，另两种
-/// 模式仍对（测量组 m1，PR #3830 gap-readerjs2-8；拍板台
-/// `design-nmv-reader-vn-cue-projects`）。现在三种模式都经这里解析，各自只负责
-/// 「归一化全文怎么建」（分页 / 连续：当前 DOM；VN：游离源章节的内容流）。
-///
-/// 算法与 Dart 影子 `ReaderPaginationScripts.resolveCueNormSpansForTesting` 逐条一致
-/// （常量同值，见源码守卫 `sentence_audio_cue_mapping_drift_test.dart`，行为对拍见
-/// `sentence_audio_relocation_behavior_test.dart`）。值折叠与 Dart `AudioTextNormalizer`
-/// 同口径（TODO-630 / BUG-366），全部 1:1 BMP 码元。
-library;
-
-/// 定义 `window.fushiSentenceAudioRelocation`（幂等），由 `engineShell` 在任何 shell
-/// 安装之前注入。
-const String kSentenceAudioRelocationJs = r"""
+// 有声书 cue「按原文就近重定位」——三种 view mode 共用的**唯一** JS 源。
+//
+// cue 下发的 `{start, length}` 是 Dart 匹配器在 package:html 坐标系里算出的归一化
+// 偏移，与浏览器实时 DOM 逐字不一定一致（BUG-060）。所以 start 只当「提示」，运行时用
+// cue 原文在章节的归一化全文里就近、单调地重新定位，得到真正的 `{start, len}`。
+//
+// 以前这段算法只写在分页 / 连续 shell 的 `collectSentenceAudioCueRanges` 里，VN 直接拿
+// start / length 当权威坐标：提示偏 3 个字，VN 每句高亮、切屏、中键反查全错，另两种
+// 模式仍对（测量组 m1，PR #3830 gap-readerjs2-8；拍板台
+// `design-nmv-reader-vn-cue-projects`）。现在三种模式都经这里解析，各自只负责
+// 「归一化全文怎么建」（分页 / 连续：当前 DOM；VN：游离源章节的内容流）。
+//
+// 算法与 Dart 影子 `ReaderPaginationScripts.resolveCueNormSpansForTesting` 逐条一致
+// （常量同值，见源码守卫 `sentence_audio_cue_mapping_drift_test.dart`，行为对拍见
+// `sentence_audio_relocation_behavior_test.dart`）。值折叠与 Dart `AudioTextNormalizer`
+// 同口径（TODO-630 / BUG-366），全部 1:1 BMP 码元。
+// 定义 `window.fushiSentenceAudioRelocation`（幂等），由 `engineShell` 在任何 shell
+// 安装之前注入。
 if (!window.fushiSentenceAudioRelocation) {
   window.fushiSentenceAudioRelocation = (function() {
     // 搜索半径 / 回吃尾巴 / 延续容差，与 Dart ReaderPaginationScripts 的
@@ -137,4 +134,3 @@ if (!window.fushiSentenceAudioRelocation) {
     };
   })();
 }
-""";

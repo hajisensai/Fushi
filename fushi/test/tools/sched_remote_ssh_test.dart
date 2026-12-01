@@ -679,7 +679,8 @@ void main() {
   test('probe reads the shim\'s hello', () async {
     t.reply = (_Call c) => _ok(
       'os=linux\nflutter=3.50.0\ncores=16\nfree_mem_mb=9000\n'
-      'free_disk_gb=12\nmax_slots=2\npaused=no\nanalyze=yes\n',
+      'free_disk_gb=12\nmax_slots=2\npaused=no\nanalyze=yes\n'
+      'mem_total_mb=15917\n',
     );
     final SchedProbe p = await node.probe();
     expect(t.calls.single.remote, 'hello');
@@ -687,6 +688,7 @@ void main() {
     expect(p.flutterVersion, '3.50.0');
     expect(p.paused, isFalse);
     expect(p.freeDiskGb, 12);
+    expect(p.memTotalMb, 15917);
     expect(p.minFreeDiskGb, 20, reason: 'the default when hello does not say');
     expect(p.unhealthyWhy, contains('only 12 GB free disk'));
 
@@ -695,6 +697,11 @@ void main() {
     );
     final SchedProbe paused = await node.probe();
     expect(paused.minFreeDiskGb, 40);
+    expect(
+      paused.memTotalMb,
+      isNull,
+      reason: 'a shim older than mem_total_mb: RAM unknown',
+    );
     expect(paused.unhealthyWhy, 'paused by its owner');
 
     t.reply = (_Call c) => _fail(255, 'ssh: Could not resolve hostname\n');
@@ -873,8 +880,11 @@ void main() {
     });
 
     test('probe asks flutter and df under the configured PATH', () async {
-      t.reply = (_Call c) => _ok('flutter=3.50.0\nfree_disk_gb=300\n');
+      t.reply = (_Call c) =>
+          _ok('flutter=3.50.0\nfree_disk_gb=300\nmem_total_mb=16384\n');
       final SchedProbe p = await node.probe();
+      expect(t.calls.single.remote, contains('mem_total_mb='));
+      expect(p.memTotalMb, 16384);
       expect(
         t.calls.single.remote,
         startsWith('export PATH="\$HOME/flutter/bin'),

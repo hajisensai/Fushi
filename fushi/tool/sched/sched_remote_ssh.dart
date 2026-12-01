@@ -425,7 +425,9 @@ class SshSchedRemote implements SchedRemote {
         ? <String>['hello', ...specs].join(' ')
         : '$_pathPrefix'
               r'''printf 'flutter=%s\n' "$(flutter --version 2>/dev/null | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | head -1)"; '''
-              r'''df -Pk "$HOME" | awk 'NR == 2 { printf "free_disk_gb=%d\n", $4 / 1048576 }' '''
+              r'''df -Pk "$HOME" | awk 'NR == 2 { printf "free_disk_gb=%d\n", $4 / 1048576 }'; '''
+              r'''if [ -r /proc/meminfo ]; then awk '/^MemTotal:/ { printf "mem_total_mb=%d\n", $2 / 1024 }' /proc/meminfo; '''
+              r'''else printf 'mem_total_mb=%s\n' "$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))"; fi '''
               '${specs.isEmpty ? '' : '; bash -s -- exes ${specs.map(shellQuote).join(' ')}'}';
     final ({ProcessResult result, bool stalled, bool overran}) done;
     try {
@@ -1234,6 +1236,10 @@ SchedProbe schedProbeOf(Map<String, String> hello) {
     minFreeDiskGb:
         int.tryParse(hello['min_free_disk_gb'] ?? '') ??
         kSchedDefaultMinFreeDiskGb,
+    memTotalMb: switch (int.tryParse(hello['mem_total_mb'] ?? '')) {
+      final int mb? when mb > 0 => mb,
+      _ => null,
+    },
     executables: schedExesOf(hello['exes']),
   );
 }

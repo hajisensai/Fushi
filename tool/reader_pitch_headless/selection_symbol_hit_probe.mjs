@@ -20,11 +20,8 @@ import { fileURLToPath } from 'node:url';
 import { launchChromeDriver } from './cdp_client.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const dart = fs.readFileSync(
-  path.resolve(here, '../../fushi/lib/src/reader/reader_selection_scripts.dart'), 'utf8');
-const marker = 'static String source() => r"""';
-const bodyStart = dart.indexOf(marker) + marker.length;
-const selectionJs = dart.substring(bodyStart, dart.indexOf('""";', bodyStart));
+const selectionJs = fs.readFileSync(
+  path.resolve(here, '../../fushi/assets/reader_engine/selection.js'), 'utf8');
 
 const FILLER = '彼女はそう言って、こちらを見た。';
 const IMG_ATTRS = ' style="width:1em;height:1em;vertical-align:middle" src="data:image/svg+xml;utf8,' +

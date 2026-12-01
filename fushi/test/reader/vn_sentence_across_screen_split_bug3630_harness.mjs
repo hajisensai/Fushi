@@ -62,7 +62,7 @@ function pageFor() {
     'window.flutter_inappwebview={callHandler:(name,payload)=>{' +
     'if(name==="onTextSelected")window.lastPayload=JSON.parse(payload);' +
     'if(name==="onRestoreComplete")window.restoreCount++;}};' +
-    scripts.units + '</script>' + scripts.shell +
+    scripts.units + '</script><script>' + scripts.shell + '</script>' +
     '<script>' + scripts.selection +
     ';window.__fushiShells.vn(' + JSON.stringify(config) + ');' +
     // The production ruler (measureScreenFits -> real glyph rects) makes the
