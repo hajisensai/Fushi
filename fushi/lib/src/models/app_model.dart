@@ -205,6 +205,7 @@ import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/library_content_audit.dart';
 import 'package:fushi/src/storage/library_sentinel.dart';
+import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_host_steps.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/books_directory.dart';
@@ -2338,7 +2339,11 @@ class AppModel
     try {
       await _prepareRuntimeDirectories();
       await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path, isMainProcess: false),
+        FushiDatabase(
+          _databaseDirectory.path,
+          hostContext: AppDatabaseHostContexts.live,
+          isMainProcess: false,
+        ),
         label: 'srsWriteHost',
         srs: (isMainProcess: true, beforePrimaryOpen: null),
       );
@@ -6244,7 +6249,10 @@ class AppModel
       ErrorLogService.instance.markInitStep('open-database（Drift 打开 fushi.db）');
       // Android 主进程里替辅助进程执行写入的无界面引擎（BUG-5542）在主界面开主库之前交出主库。
       final DatabaseSession session = await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path),
+        FushiDatabase(
+          _databaseDirectory.path,
+          hostContext: AppDatabaseHostContexts.live,
+        ),
         label: 'main',
         srs: (
           isMainProcess: true,
@@ -6253,11 +6261,11 @@ class AppModel
               : null,
         ),
       );
-      _installMediaServerRouteFailover(session);
-      // v183 宿主文件步骤（第 3 批设计 §2.5）：开库成功后、任何媒体服务启动前跑一遍。
+      // v183 宿主文件步骤：主库升级之后、任何媒体服务读写文件之前（设计 §2.5）。
       // 执行器跟着这一代库走；同一个实例也是各步骤消费端的重试入口（LNReader 面的
       // 「状态读取失败 → 重试」），见 [_runHostStep]。
       await _runHostSteps(session);
+      _installMediaServerRouteFailover(session);
       // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
       // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。
       session.own<MusicServerDownloadIndex>(
@@ -7164,7 +7172,11 @@ class AppModel
       // TODO-905 D3: the :popup process must NOT delete a poisoned -wal/-shm
       // sidecar (the main process owns recovery); it backs off on IOERR.
       final DatabaseSession session = await _openDatabaseSession(
-        FushiDatabase(_databaseDirectory.path, isMainProcess: false),
+        FushiDatabase(
+          _databaseDirectory.path,
+          hostContext: AppDatabaseHostContexts.live,
+          isMainProcess: false,
+        ),
         label: 'popup',
         srs: (isMainProcess: false, beforePrimaryOpen: null),
       );
