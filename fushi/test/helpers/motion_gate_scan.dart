@@ -12,8 +12,13 @@
 ///
 /// - `fushiMotionDuration(…)`、链上带 `.fushiMotion`、`FushiMotionScheme.of(…)`
 ///   （都经 `fushiMotionEnabled` 一处判据），声明类型是 `FushiMotionScheme` 的变量
-///   （按类型信任成立的前提：`FushiMotionScheme` 的构造与未降级预设都是库私有，
-///   lib 里只能经 `FushiMotionScheme.of` / `context.fushiMotion` 拿到实例）；
+///   （按类型信任成立的前提：`FushiMotionScheme` 的构造与两套未降级预设都是库私有、
+///   公开静态成员只有 `of`，lib 里只能经 `FushiMotionScheme.of` /
+///   `context.fushiMotion` 拿到实例；守卫用 [publicStaticMembers] 钉住这一点）。
+///   门控入口按名字认，名字的唯一性由两层保证：本库里声明了同名的任何东西
+///   （字段、getter、变量、形参、类型、import 前缀……，名字见 [motionGateNames]）
+///   时，本库里这个名字不再当门控；跨库的同名声明由守卫用
+///   [motionGateNameDeclarations] 在整个 lib 里查，只许 token 源文件声明；
 /// - `Duration.zero`；
 /// - `fushiMotionEnabled(ctx) ? … : Duration.zero`（同一判据的手写形式，反向亦可）；
 /// - 解析到的声明的**全部来源**都已门控：局部变量 = 初值 + 作用域内全部改写；
@@ -21,7 +26,11 @@
 ///   `name =` / `this.name =` 改写 + 库内任何 `<别的对象>.name =` / `..name =` 改写
 ///   （未解析 AST 认不出目标对象的类型，同名字段一律都算来源，宁可误红），构造形参
 ///   `this.name` 一律算未门控（调用方传什么都行）；getter / 返回 Duration 的函数 =
-///   全部 return 值。
+///   全部 return 值。实例成员按动态派发算：库内子类型（extends / with / mixin on）
+///   里同名的重写（getter、字段、方法）全部并进来源；别的库能重写或改写的成员
+///   （公开类型上的公开实例成员、公开的可写顶层变量 / 静态字段）来源追不全，
+///   一律未门控——动效时长成员写成库私有（Dart 的私有成员只能在本库里重写 /
+///   改写，扫描单元正好是库）。
 ///
 /// 门控之后的成员链（`context.fushiMotion.spatialDefault.duration`）每一段都得是
 /// [motionBuiltinMembers] 里的内建成员；扩展成员不随门控归零，一律未门控。
@@ -107,6 +116,117 @@ const Set<String> _gateFunctions = <String>{
   'fushiRouteMotionDuration',
 };
 const String _unproven = '无法证明已门控';
+
+/// 按名字认的门控入口（全部定义在 `fushi_motion_tokens.dart`）：门控函数、
+/// 手写门控的判据、`context.fushiMotion` 扩展 getter、按类型信任的方案类型。
+/// 本库声明了同名的任何东西，这个名字在本库里就不再当门控（[_Library.shadowedGates]）。
+const Set<String> motionGateNames = <String>{
+  ..._gateFunctions,
+  'fushiMotionEnabled',
+  'fushiMotion',
+  'FushiMotionScheme',
+};
+
+/// [source] 单文件里名字在 [motionGateNames] 里的声明（1 起算的行号 + 名字）。
+/// 守卫拿它在整个 lib 里查：只许 token 源文件声明，别处的同名声明会让按名字认的
+/// 门控认错对象（`cfg.fushiMotion` 是个普通 Duration 字段）。
+List<({int line, String name})> motionGateNameDeclarations(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final _GateNameCollector c = _GateNameCollector();
+  unit.accept(c);
+  return <({int line, String name})>[
+    for (final Token t in c.names)
+      (line: unit.lineInfo.getLocation(t.offset).lineNumber, name: t.lexeme),
+  ];
+}
+
+/// 收集名字在 [motionGateNames] 里的声明处（所有会引入名字的语法）。
+class _GateNameCollector extends GeneralizingAstVisitor<void> {
+  final List<Token> names = <Token>[];
+
+  void _add(Token? t) {
+    if (t != null && motionGateNames.contains(t.lexeme)) names.add(t);
+  }
+
+  @override
+  void visitNode(AstNode node) {
+    switch (node) {
+      case VariableDeclaration():
+        _add(node.name);
+      case FunctionDeclaration():
+        _add(node.name);
+      case MethodDeclaration():
+        _add(node.name);
+      case FormalParameter():
+        _add(node.name);
+      case DeclaredIdentifier():
+        _add(node.name);
+      case DeclaredVariablePattern():
+        _add(node.name);
+      case CatchClauseParameter():
+        _add(node.name);
+      case ClassDeclaration():
+        _add(node.namePart.typeName);
+      case MixinDeclaration():
+        _add(node.name);
+      case EnumDeclaration():
+        _add(node.namePart.typeName);
+      case ExtensionTypeDeclaration():
+        _add(node.namePart.typeName);
+      case ExtensionDeclaration():
+        _add(node.name);
+      case TypeAlias():
+        _add(node.name);
+      case EnumConstantDeclaration():
+        _add(node.name);
+      case TypeParameter():
+        _add(node.name);
+      case ImportDirective():
+        _add(node.prefix?.token);
+      default:
+        break;
+    }
+    super.visitNode(node);
+  }
+}
+
+/// [source] 里类 [className] 的公开静态成员与公开构造（构造记成 `new` /
+/// `new.<名字>`，工厂同理）。守卫拿它钉住 `FushiMotionScheme` 只有 `of` 一个公开
+/// 入口——按类型信任 `FushiMotionScheme` 的前提。
+Set<String> publicStaticMembers(String source, String className) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final Set<String> out = <String>{};
+  for (final CompilationUnitMember m in unit.declarations) {
+    if (m is! ClassDeclaration || m.namePart.typeName.lexeme != className) {
+      continue;
+    }
+    for (final ClassMember c in m.body.members) {
+      if (c is FieldDeclaration && c.isStatic) {
+        for (final VariableDeclaration v in c.fields.variables) {
+          if (!v.name.lexeme.startsWith('_')) out.add(v.name.lexeme);
+        }
+      } else if (c is MethodDeclaration &&
+          c.isStatic &&
+          !c.name.lexeme.startsWith('_')) {
+        out.add(c.name.lexeme);
+      } else if (c is ConstructorDeclaration) {
+        final String? name = c.name?.lexeme;
+        if (name == null) {
+          out.add('new');
+        } else if (!name.startsWith('_')) {
+          out.add('new.$name');
+        }
+      }
+    }
+  }
+  return out;
+}
 
 /// [source] 单文件里没能证明已门控的动画时长（自测用）。
 List<UngatedMotionArg> ungatedMotionArgs(
@@ -266,10 +386,17 @@ class _Library {
       }
       u.unit.accept(_AssignmentCollector(assignments, untrackedWrites));
       u.unit.accept(_PatternScopeCollector(patternScopes));
+      final _GateNameCollector gates = _GateNameCollector();
+      u.unit.accept(gates);
+      shadowedGates.addAll(gates.names.map((Token t) => t.lexeme));
     }
   }
 
   final List<_Unit> units;
+
+  /// 本库自己声明了的门控名（[motionGateNames]）：这些名字在本库里指向本库的
+  /// 声明，不当门控。
+  final Set<String> shadowedGates = <String>{};
 
   /// 作用域节点 → 在它里面可见的模式变量（[_patternScopes]）。
   final Map<AstNode, List<DeclaredVariablePattern>> patternScopes =
@@ -608,7 +735,7 @@ class _Resolver {
     final Expression v = _unwrap(e);
     switch (v) {
       case ConditionalExpression():
-        if (_isHandGate(v)) return null;
+        if (_isHandGate(v, lib.shadowedGates)) return null;
         return _all(<Expression>[v.thenExpression, v.elseExpression]);
       case SwitchExpression():
         return _all(<Expression>[
@@ -641,12 +768,18 @@ class _Resolver {
     if (_isZero(v)) return null;
     if (_isDurationLiteral(v)) return 'Duration 字面量';
     final _Chain chain = _chainOf(v);
-    final ({int at, String type})? gate = _gatePoint(chain);
+    final Expression base = chain.base;
+    final List<String> members = chain.members;
+    // `widget.x` 先于门控点判：`widget.fushiMotion` 之类的链不靠门控名放行。
+    if (base is SimpleIdentifier &&
+        base.name == 'widget' &&
+        members.isNotEmpty) {
+      return 'widget.x 转手（门控要放在消费处）';
+    }
+    final ({int at, String type})? gate = _gatePoint(chain, lib.shadowedGates);
     if (gate != null) {
       return _builtinChain(gate.type, chain.members.skip(gate.at + 1));
     }
-    final Expression base = chain.base;
-    final List<String> members = chain.members;
     if (base is SimpleIdentifier &&
         members.isNotEmpty &&
         _rawTokenOwners.contains(base.name)) {
@@ -658,11 +791,6 @@ class _Resolver {
     if (base is MethodInvocation &&
         _rawTokenNames.contains(base.methodName.name)) {
       return base.methodName.name;
-    }
-    if (base is SimpleIdentifier &&
-        base.name == 'widget' &&
-        members.isNotEmpty) {
-      return 'widget.x 转手（门控要放在消费处）';
     }
     final String? why = switch (base) {
       MethodInvocation() => _function(base.methodName),
@@ -707,7 +835,7 @@ class _Resolver {
         break;
     }
     final _Chain chain = _chainOf(v);
-    final ({int at, String type})? gate = _gatePoint(chain);
+    final ({int at, String type})? gate = _gatePoint(chain, lib.shadowedGates);
     String? t;
     Iterable<String> rest = chain.members;
     if (gate != null) {
@@ -768,36 +896,144 @@ class _Resolver {
     final String name = id.name;
     final AstNode? decl = _declarationOf(name, id);
     if (decl == null) return '$name 不在本库（别的文件的值）';
-    if (_isMotionScheme(_declaredType(decl))) return null;
-    if (!visiting.add(decl)) return _cycle;
-    try {
-      final String? why = _sourcesOf(name, decl);
-      return why == null || why == _cycle ? why : '$name ← $why';
-    } finally {
-      visiting.remove(decl);
-    }
+    if (_trustsScheme(_declaredType(decl))) return null;
+    final String? exposed = _exposure(name, decl);
+    if (exposed != null) return '$name ← $exposed';
+    final String? why = _dispatch(
+      decl,
+      _overrides(name, decl),
+      (AstNode d) => _sourcesOf(name, d),
+    );
+    return why == null || why == _cycle ? why : '$name ← $why';
   }
 
   /// 被调用的同库函数 / 方法：返回 Duration 的看全部 return 值，别的不是时长来源。
   String? _function(SimpleIdentifier id) {
     final String name = id.name;
-    if (_gateFunctions.contains(name)) return null;
+    if (_gateFunctions.contains(name) && !lib.shadowedGates.contains(name)) {
+      return null;
+    }
     final AstNode? decl = _declarationOf(name, id);
-    final FunctionBody? body = switch (decl) {
-      FunctionDeclaration() => decl.functionExpression.body,
-      MethodDeclaration() => decl.body,
-      _ => null,
-    };
-    if (body == null) return '$name() 不在本库（别的文件的值）';
-    final TypeAnnotation? type = _declaredType(decl!);
-    if (_isMotionScheme(type)) return null;
-    if (!_isDuration(type)) return '$name() 不返回 Duration';
-    if (!visiting.add(decl)) return _cycle;
-    try {
-      final String? why = _all(_returnValues(body));
-      return why == null || why == _cycle ? why : '$name() ← $why';
-    } finally {
-      visiting.remove(decl);
+    if (decl == null ||
+        (decl is! FunctionDeclaration && decl is! MethodDeclaration)) {
+      return '$name() 不在本库（别的文件的值）';
+    }
+    final String? exposed = _exposure(name, decl);
+    if (exposed != null) return '$name() ← $exposed';
+    final String? why = _dispatch(decl, _overrides(name, decl), (AstNode d) {
+      final FunctionBody? body = switch (d) {
+        FunctionDeclaration() => d.functionExpression.body,
+        MethodDeclaration() => d.body,
+        _ => null,
+      };
+      if (body == null) return '$name 的重写不是方法';
+      final TypeAnnotation? type = _declaredType(d);
+      if (_trustsScheme(type)) return null;
+      if (!_isDuration(type)) return '$name() 不返回 Duration';
+      return _all(_returnValues(body));
+    });
+    return why == null || why == _cycle ? why : '$name() ← $why';
+  }
+
+  /// 声明类型是 `FushiMotionScheme`，且本库没有自己声明同名类型。
+  bool _trustsScheme(TypeAnnotation? t) =>
+      _isMotionScheme(t) && !lib.shadowedGates.contains('FushiMotionScheme');
+
+  /// 动态派发：[decl] 与它在库内子类型里的全部重写 [overrides] 都是来源，逐个用
+  /// [verdict] 判（抽象成员没有来源，跳过）；合并口径同 [_all]。
+  String? _dispatch(
+    AstNode decl,
+    List<AstNode> overrides,
+    String? Function(AstNode) verdict,
+  ) {
+    bool any = false;
+    bool gated = false;
+    for (final AstNode d in <AstNode>[decl, ...overrides]) {
+      if (_isAbstract(d)) continue;
+      any = true;
+      if (!visiting.add(d)) continue;
+      final String? why;
+      try {
+        why = verdict(d);
+      } finally {
+        visiting.remove(d);
+      }
+      if (why == null) {
+        gated = true;
+      } else if (why != _cycle) {
+        return why;
+      }
+    }
+    if (gated) return null;
+    return any ? _cycle : _unproven;
+  }
+
+  /// 实例成员 [decl] 在库内子类型（extends / with / mixin on，传递）里的同名重写。
+  List<AstNode> _overrides(String name, AstNode decl) {
+    final AstNode? owner = _virtualOwner(decl);
+    if (owner == null) return const <AstNode>[];
+    return <AstNode>[
+      for (final AstNode t in lib.types.values)
+        // 扩展不是子类型（成员静态分派，实例成员优先），只看类 / mixin / 枚举。
+        if (_virtualType(t) &&
+            !identical(t, owner) &&
+            _isSubtype(t, owner, <AstNode>{}))
+          for (final ClassMember m in _members(t))
+            ...switch (m) {
+              FieldDeclaration(:final bool isStatic) when !isStatic =>
+                <AstNode>[
+                  for (final VariableDeclaration v in m.fields.variables)
+                    if (v.name.lexeme == name) v,
+                ],
+              MethodDeclaration(:final bool isStatic, :final bool isSetter)
+                  when !isStatic && !isSetter && m.name.lexeme == name =>
+                <AstNode>[m],
+              _ => const <AstNode>[],
+            },
+    ];
+  }
+
+  bool _isSubtype(AstNode t, AstNode owner, Set<AstNode> seen) {
+    for (final String s in _superTypes(t)) {
+      final AstNode? st = lib.types[s];
+      if (st == null || !seen.add(st)) continue;
+      if (identical(st, owner) || _isSubtype(st, owner, seen)) return true;
+    }
+    return false;
+  }
+
+  /// 别的库能重写 / 改写 [decl]（名字公开）时的原因；本库私有或不可改 → null。
+  /// Dart 的私有成员只能在本库里重写 / 改写，扫描单元正好是库，所以私有成员的
+  /// 来源（含 [_overrides]）是全的；公开的来源追不全。
+  String? _exposure(String name, AstNode decl) {
+    if (name.startsWith('_')) return null;
+    const String hint = '动效时长成员写成库私有';
+    switch (decl) {
+      case VariableDeclaration(:final AstNode? parent):
+        if (parent is! VariableDeclarationList) return null;
+        final bool writable =
+            !parent.isConst &&
+            (!parent.isFinal || (parent.isLate && decl.initializer == null));
+        final AstNode? holder = parent.parent;
+        if (holder is TopLevelVariableDeclaration) {
+          return writable ? '公开可写的顶层变量，别的库可改写（$hint）' : null;
+        }
+        if (holder is! FieldDeclaration) return null;
+        if (holder.isStatic) {
+          return writable ? '公开可写的静态字段，别的库可改写（$hint）' : null;
+        }
+        final AstNode? owner = _fieldOwner(decl);
+        if (owner == null || !_isPublicType(owner)) return null;
+        if (writable) return '公开类型上的公开可写字段，别的库可改写（$hint）';
+        return _extendableOutside(owner) ? '公开类型上的公开实例成员，别的库可重写（$hint）' : null;
+      case MethodDeclaration():
+        if (decl.isStatic) return null;
+        final AstNode? owner = decl.parent?.parent;
+        return owner != null && _extendableOutside(owner)
+            ? '公开类型上的公开实例成员，别的库可重写（$hint）'
+            : null;
+      default:
+        return null;
     }
   }
 
@@ -991,6 +1227,56 @@ class _Resolver {
   }
 }
 
+/// 实例成员所在的、会动态派发的类型（类 / mixin / 枚举）；静态成员、扩展成员、
+/// 顶层与局部声明 → null。
+AstNode? _virtualOwner(AstNode decl) {
+  final AstNode? owner = switch (decl) {
+    VariableDeclaration() => switch (decl.parent?.parent) {
+      FieldDeclaration(:final bool isStatic) when !isStatic => _fieldOwner(
+        decl,
+      ),
+      _ => null,
+    },
+    MethodDeclaration(:final bool isStatic) when !isStatic =>
+      decl.parent?.parent,
+    _ => null,
+  };
+  return owner != null && _virtualType(owner) ? owner : null;
+}
+
+/// 成员动态派发的类型声明（类 / mixin / 枚举；扩展与扩展类型静态分派）。
+bool _virtualType(AstNode t) =>
+    t is ClassDeclaration || t is MixinDeclaration || t is EnumDeclaration;
+
+bool _isPublicType(AstNode owner) => switch (owner) {
+  ClassDeclaration() => !owner.namePart.typeName.lexeme.startsWith('_'),
+  MixinDeclaration() => !owner.name.lexeme.startsWith('_'),
+  EnumDeclaration() => !owner.namePart.typeName.lexeme.startsWith('_'),
+  _ => false,
+};
+
+/// 别的库能继承 / 混入 [owner] 并重写它的成员（公开的类，非 final / sealed /
+/// interface；公开的 mixin）。
+bool _extendableOutside(AstNode owner) => switch (owner) {
+  ClassDeclaration() =>
+    _isPublicType(owner) &&
+        owner.finalKeyword == null &&
+        owner.sealedKeyword == null &&
+        owner.interfaceKeyword == null,
+  MixinDeclaration() => _isPublicType(owner),
+  _ => false,
+};
+
+/// 没有来源的抽象成员（抽象 getter / 方法、`abstract` 字段）。
+bool _isAbstract(AstNode decl) => switch (decl) {
+  MethodDeclaration() => decl.body is EmptyFunctionBody,
+  VariableDeclaration(:final AstNode? parent) => switch (parent?.parent) {
+    FieldDeclaration(:final Token? abstractKeyword) => abstractKeyword != null,
+    _ => false,
+  },
+  _ => false,
+};
+
 bool _isTypeDecl(AstNode n) =>
     n is ClassDeclaration ||
     n is MixinDeclaration ||
@@ -1011,6 +1297,9 @@ List<String> _superTypes(AstNode type) => <String>[
   if (type case ClassDeclaration(:final ExtendsClause? extendsClause))
     if (extendsClause != null) extendsClause.superclass.name.lexeme,
   if (type case ClassDeclaration(:final WithClause? withClause))
+    if (withClause != null)
+      for (final NamedType t in withClause.mixinTypes) t.name.lexeme,
+  if (type case EnumDeclaration(:final WithClause? withClause))
     if (withClause != null)
       for (final NamedType t in withClause.mixinTypes) t.name.lexeme,
   if (type case MixinDeclaration(:final MixinOnClause? onClause))
@@ -1176,12 +1465,18 @@ _Chain _chainOf(Expression e) {
 /// 链上最外层的门控处：`fushiMotionDuration(…)` / `fushiRouteMotionDuration(…)`
 /// 作基（[at] = -1，得 Duration），`.fushiMotion` / `FushiMotionScheme.of(…)` 这一段
 /// （得 FushiMotionScheme）。门控处之后的段由 [_Resolver._builtinChain] 核对。
-({int at, String type})? _gatePoint(_Chain c) {
+/// 门控名按名字认：本库声明了同名东西（[shadowed]）的名字不算——`.fushiMotion`
+/// 只有在它必然是 `BuildContext` 上的 `FushiMotionContext` 扩展 getter 时才是门控
+/// （跨库的同名声明由守卫在整个 lib 里禁掉）。
+({int at, String type})? _gatePoint(_Chain c, Set<String> shadowed) {
   for (int i = c.members.length - 1; i >= 0; i--) {
     final String m = c.members[i];
-    if (m == 'fushiMotion') return (at: i, type: 'FushiMotionScheme');
+    if (m == 'fushiMotion' && !shadowed.contains(m)) {
+      return (at: i, type: 'FushiMotionScheme');
+    }
     if (i == 0 &&
         m == 'of' &&
+        !shadowed.contains('FushiMotionScheme') &&
         c.base is SimpleIdentifier &&
         (c.base as SimpleIdentifier).name == 'FushiMotionScheme') {
       return (at: 0, type: 'FushiMotionScheme');
@@ -1190,7 +1485,8 @@ _Chain _chainOf(Expression e) {
   final Expression base = c.base;
   if (base is MethodInvocation &&
       base.realTarget == null &&
-      _gateFunctions.contains(base.methodName.name)) {
+      _gateFunctions.contains(base.methodName.name) &&
+      !shadowed.contains(base.methodName.name)) {
     return (at: -1, type: 'Duration');
   }
   return null;
@@ -1198,7 +1494,8 @@ _Chain _chainOf(Expression e) {
 
 /// `fushiMotionEnabled(ctx) ? … : Duration.zero` / `!fushiMotionEnabled(ctx) ?
 /// Duration.zero : …`。
-bool _isHandGate(ConditionalExpression c) {
+bool _isHandGate(ConditionalExpression c, Set<String> shadowed) {
+  if (shadowed.contains('fushiMotionEnabled')) return false;
   bool isEnabledCall(Expression e) {
     final Expression v = _unwrap(e);
     return v is MethodInvocation &&

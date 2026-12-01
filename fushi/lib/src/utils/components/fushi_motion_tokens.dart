@@ -287,11 +287,9 @@ class FushiMotionScheme {
     return fushiMotionEnabled(context) ? base : base.reduced;
   }
 
-  /// 未降级的预设本身（[apple] = Apple 设计系统，否则 Material），只给 token
-  /// 数值测试用；lib 里一律经 [of] / `context.fushiMotion` 拿。
-  @visibleForTesting
-  static FushiMotionScheme preset({required bool apple}) =>
-      apple ? _apple : _expressive;
+  // [of] 是唯一的公开入口：不另开拿未降级预设的公开口子（测试也经 [of] 在动效
+  // 开启的上下文里取），动画时长门控扫描按类型信任 FushiMotionScheme 的前提就是
+  // 这一点（motion_type_token_guard_test.dart 用 publicStaticMembers 钉住）。
 }
 
 /// `context.fushiMotion` 简写。

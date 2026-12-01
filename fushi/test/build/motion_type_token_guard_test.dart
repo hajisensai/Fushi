@@ -669,6 +669,165 @@ class _S extends State<W> {
     }
   });
 
+  test(
+    'animation gate scanner: gate names are only trusted when nothing in the library redeclares them (2026-12 复审 nit)',
+    () {
+      // T1 / T2 / T18：同名的 Duration 字段 / widget 字段 / 别的对象的字段不是
+      // BuildContext 上的 `fushiMotion` 扩展 getter；本库自己声明的门控函数 / 判据 /
+      // 方案类型同理。
+      const String shadowed = r'''
+class _S extends State<X> {
+  final Duration fushiMotion = FushiMotion.long;
+  Widget build(BuildContext context) =>
+      AnimatedOpacity(duration: this.fushiMotion, opacity: 1);
+}
+''';
+      const String widgetField = r'''
+class X extends StatefulWidget {
+  const X({this.fushiMotion = FushiMotion.long});
+  final Duration fushiMotion;
+}
+class _S extends State<X> {
+  Widget build(BuildContext context) =>
+      AnimatedOpacity(duration: widget.fushiMotion, opacity: 1);
+}
+''';
+      const String otherObject = r'''
+class _Cfg { Duration fushiMotion = FushiMotion.long; }
+final _Cfg _cfg = _Cfg();
+Widget f(BuildContext context) =>
+    AnimatedOpacity(duration: _cfg.fushiMotion, opacity: 1);
+''';
+      const String ownGateFunction = r'''
+Duration fushiMotionDuration(BuildContext c, Duration d) => d;
+Widget f(BuildContext context) => AnimatedOpacity(
+    duration: fushiMotionDuration(context, FushiMotion.long), opacity: 1);
+''';
+      const String ownEnabled = r'''
+bool fushiMotionEnabled(BuildContext c) => true;
+Widget f(BuildContext context) => AnimatedOpacity(
+    duration: fushiMotionEnabled(context) ? FushiMotion.long : Duration.zero,
+    opacity: 1);
+''';
+      const String ownScheme = r'''
+class FushiMotionScheme { Duration get d => FushiMotion.long; }
+Widget f(BuildContext context) => AnimatedOpacity(
+    duration: FushiMotionScheme.of(context).d, opacity: 1);
+''';
+      for (final String code in <String>[
+        shadowed,
+        widgetField,
+        otherObject,
+        ownGateFunction,
+        ownEnabled,
+        ownScheme,
+      ]) {
+        expect(ungatedMotionArgs(code), hasLength(1), reason: code);
+      }
+      // 没有同名声明时 `.fushiMotion` 照常是门控。
+      const String real = r'''
+Widget f(BuildContext context) => AnimatedOpacity(
+    duration: context.fushiMotion.spatialDefault.duration, opacity: 1);
+''';
+      expect(ungatedMotionArgs(real), isEmpty);
+      expect(
+        motionGateNameDeclarations(otherObject),
+        <({int line, String name})>[(line: 1, name: 'fushiMotion')],
+      );
+    },
+  );
+
+  test(
+    'animation gate scanner: instance members count every in-library override; '
+    'members other libraries can override / write are ungated (2026-12 复审 nit)',
+    () {
+      // T16：子类 / mixin 重写了已门控的 getter / 方法，动态派发到原始 token。
+      const String overrides = r'''
+abstract class _Base<T extends StatefulWidget> extends State<T> {
+  Duration get _fade => fushiMotionDuration(context, FushiMotion.short);
+  Duration _slide() => fushiMotionDuration(context, FushiMotion.short);
+  Widget build(BuildContext context) => Column(children: <Widget>[
+    AnimatedOpacity(duration: _fade, opacity: 1),
+    AnimatedOpacity(duration: _slide(), opacity: 1),
+  ]);
+}
+mixin _M on _Base<X> { @override Duration get _fade => FushiMotion.long; }
+class _Sub extends _Base<X> { @override Duration _slide() => FushiMotion.long; }
+''';
+      expect(
+        ungatedMotionArgs(overrides).map((UngatedMotionArg h) => h.line),
+        <int>[5, 6],
+      );
+      // 抽象 getter 的来源是全部重写。
+      const String abstractGated = r'''
+abstract class _Base<T extends StatefulWidget> extends State<T> {
+  Duration get _fade;
+  Widget build(BuildContext context) => AnimatedOpacity(duration: _fade, opacity: 1);
+}
+class _Sub extends _Base<X> {
+  @override
+  Duration get _fade => fushiMotionDuration(context, FushiMotion.short);
+}
+''';
+      expect(ungatedMotionArgs(abstractGated), isEmpty);
+      // 别的库能重写（公开类型的公开实例成员）/ 改写（公开可写的顶层变量、静态字段、
+      // 公开类型上的可写字段）的来源追不全。私有类型上的公开成员别的库碰不到。
+      const String exposed = r'''
+class BaseState extends State<X> {
+  Duration get fade => fushiMotionDuration(context, FushiMotion.short);
+  Widget build(BuildContext context) => AnimatedOpacity(duration: fade, opacity: 1);
+}
+Duration kFade = Duration.zero;
+class K { static Duration slide = Duration.zero; }
+Widget f(BuildContext context) => Column(children: <Widget>[
+  AnimatedOpacity(duration: kFade, opacity: 1),
+  AnimatedOpacity(duration: K.slide, opacity: 1),
+]);
+class _S extends State<X> {
+  Duration get fade => fushiMotionDuration(context, FushiMotion.short);
+  Widget build(BuildContext context) => AnimatedOpacity(duration: fade, opacity: 1);
+}
+''';
+      expect(
+        ungatedMotionArgs(exposed).map((UngatedMotionArg h) => h.line),
+        <int>[3, 8, 9],
+      );
+    },
+  );
+
+  test('门控名只在 fushi_motion_tokens.dart 声明（按名字认门控的前提）', () {
+    final List<String> offenders = <String>[
+      for (final _LibSource s in _libSources())
+        if (s.path != _motionTokenSource)
+          for (final ({int line, String name}) d in motionGateNameDeclarations(
+            s.raw,
+          ))
+            '${s.path}:${d.line} ${d.name}',
+    ];
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '门控扫描按名字认 fushiMotionDuration / fushiRouteMotionDuration / '
+          'fushiMotionEnabled / `.fushiMotion` / FushiMotionScheme：别处再声明同名的'
+          '东西（字段、getter、变量、形参、类型、import 前缀……），`cfg.fushiMotion` '
+          '这类普通值就会被当成门控放行。换个名字：\n${offenders.join('\n')}',
+    );
+  });
+
+  test('FushiMotionScheme 的公开入口只有 of（按类型信任的前提）', () {
+    final String tokens = File(_motionTokenSource).readAsStringSync();
+    expect(
+      publicStaticMembers(tokens, 'FushiMotionScheme'),
+      <String>{'of'},
+      reason:
+          '门控扫描信任声明类型是 FushiMotionScheme 的值，前提是 lib 里只能经 '
+          'FushiMotionScheme.of / context.fushiMotion 拿到实例（随墨水屏 / 减弱动态'
+          '效果降级）。公开构造或返回未降级预设的静态成员会让这份信任失效；测试要'
+          '未降级预设，在动效开启的上下文里经 of 取。',
+    );
+  });
+
   test('lib/ 动画时长实参一律经 fushiMotionDuration 门控', () {
     final Map<String, List<String>> hits = <String, List<String>>{};
     for (final Map<String, String> library in _libraries().values) {
