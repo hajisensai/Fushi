@@ -107,7 +107,12 @@ Set<String> _perChannelBasesUsedInSource() {
   sources.forEach((String path, String src) {
     if (!src.contains('ChannelScope')) return;
     final String file = File(path).uri.pathSegments.last;
-    for (final RegExpMatch m in call.allMatches(src)) {
+    // 注释里提到的 `scope.key(...)` 不是调用点。
+    final String code = src.replaceAll(
+      RegExp(r'^\s*//.*$', multiLine: true),
+      '',
+    );
+    for (final RegExpMatch m in call.allMatches(code)) {
       final String arg = m[1]!;
       final String site = '$file:$arg';
       if (_kNotPrefBaseCallSites.contains(site)) continue;
