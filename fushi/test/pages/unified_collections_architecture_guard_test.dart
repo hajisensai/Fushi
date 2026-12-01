@@ -58,30 +58,34 @@ void main() {
     // merge() = 主库事务（_mergeMainDatabase）。复习数据（新代 srs4.db，另一个文件）不在这里并，由调用方在主库
     // 事务提交之后另走 mergeSrsIntoLocal（复习换代 G11-4）。
     expect(
-      mergeSrc.contains('Future<void> merge() => _mergeMainDatabase();'),
+      bodyOf('Future<void> merge() async {').contains('_mergeMainDatabase('),
       isTrue,
       reason: 'merge() 必须执行主库合并 _mergeMainDatabase()',
     );
     expect(
       bodyOf(
-        'Future<void> _mergeMainDatabase() async {',
-      ).contains('await _mergeMediaCollections();'),
+        'Future<void> _mergeMainDatabase(',
+      ).contains('await _applyKernelKinds('),
       isTrue,
-      reason: 'merge() 必须合并 media_collections，否则备份恢复后分组全丢',
+      reason: '主库合并必须落地清单类种类（合集在其中），否则备份恢复后分组全丢',
     );
-    // 自然键幂等 remap（不能按自增 id 直搬）。
-    expect(mergeSrc.contains('collection_type'), isTrue);
-    // v159：成员冲突时只把 pinned_by_user 取或（不覆盖本机其余列），仍按复合主键去重。
+    // 合集与在线同步走同一个内核（架构重构 B7）：按自然键（名 + 类型）对齐的清单「只并集」
+    // 合并，经同一个应用器落地——不按自增 id 直搬、不另写 SQL（后者由 fushi_lints 规则
+    // fushi_backup_merge_kernel_tables 守）。成员按复合主键去重、pinned 取或的结果由
+    // test/sync/backup_merge_kernel_test.dart 的对拍用例钉住。
     expect(
-      mergeSrc.contains('INSERT INTO media_collection_items') &&
-          mergeSrc.contains(
-            'ON CONFLICT (collection_id, media_type, entry_key) DO UPDATE SET',
-          ) &&
-          mergeSrc.contains(
-            'pinned_by_user = MAX(pinned_by_user, excluded.pinned_by_user)',
-          ),
+      bodyOf(
+        'Future<void> _applyKernelKinds(',
+      ).contains('await _applyCollections('),
       isTrue,
-      reason: '成员按复合主键去重，冲突只把 pinned_by_user 取或',
+      reason: '清单类种类里必须落地合集',
+    );
+    final String collections = bodyOf('Future<void> _applyCollections(');
+    expect(
+      collections.contains('CollectionSyncEngine.mergeUnionOnly(') &&
+          collections.contains('await applyCollectionLocalChanges('),
+      isTrue,
+      reason: '合集必须经同步内核的只并集合并与应用器落地',
     );
   });
 
