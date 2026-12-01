@@ -26,6 +26,7 @@ import 'collection_book_identity.dart';
 import 'database_background_work.dart';
 import 'database_host_context.dart';
 import 'db_disk_space.dart';
+import 'drift_remote_cause.dart';
 import 'db_schema_version.dart';
 import 'epub_book_meta.dart';
 import 'media_kind.dart';
@@ -541,20 +542,6 @@ Future<QueryExecutor> _recoverSidecarAndReopen(
   }
 }
 
-/// 把（可能多层）[DriftRemoteException] 剥到后台 isolate 里抛出的原始异常。
-(Object, StackTrace) _unwrapDriftRemote(
-  DriftRemoteException e,
-  StackTrace stack,
-) {
-  Object cause = e;
-  StackTrace causeStack = stack;
-  while (cause is DriftRemoteException) {
-    causeStack = cause.remoteStackTrace ?? causeStack;
-    cause = cause.remoteCause;
-  }
-  return (cause, causeStack);
-}
-
 /// BUG-4954：drift 后台连接的开库也走恢复阶梯。
 ///
 /// 此前恢复阶梯只包住 Layer 0 的探测连接；探测关掉之后，`createInBackground` 的后台
@@ -595,10 +582,7 @@ class _RecoveringOpenExecutor extends QueryExecutor {
       return await attempted.ensureOpen(user);
     } on DriftRemoteException catch (e, stack) {
       if (!identical(attempted, _initial)) rethrow;
-      final (Object cause, StackTrace causeStack) = _unwrapDriftRemote(
-        e,
-        stack,
-      );
+      final (Object cause, StackTrace causeStack) = unwrapDriftRemote(e, stack);
       if (!_isSidecarOpenError(cause)) rethrow;
       await (_recovery ??= _recover(cause, causeStack));
       return _inner.ensureOpen(user);
@@ -997,10 +981,7 @@ class _TypedOpenErrorInterceptor extends QueryInterceptor {
     try {
       return await executor.ensureOpen(user);
     } on DriftRemoteException catch (e, stack) {
-      final (Object cause, StackTrace causeStack) = _unwrapDriftRemote(
-        e,
-        stack,
-      );
+      final (Object cause, StackTrace causeStack) = unwrapDriftRemote(e, stack);
       if (cause is FushiDatabaseOpenRefusal) {
         Error.throwWithStackTrace(cause, causeStack);
       }

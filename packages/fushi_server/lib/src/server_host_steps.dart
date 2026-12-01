@@ -3,6 +3,7 @@
 /// 与 app 共用 `HostStepRunner`；开库成功后、任何服务启动前执行。各步骤由负责的 PR
 /// 把 [PendingHostStep] 换成 `FileHostStep` 实现，并把
 /// [V183HostStepId.implemented] 改成 true（升级门按它判，见 `pendingV183Segments`）。
+/// 两者一致由静态守卫 `test/server_host_steps_registry_guard_test.dart` 在 CI 里查。
 library;
 
 import 'package:fushi_core/fushi_core.dart';

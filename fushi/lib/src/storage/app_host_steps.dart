@@ -2,13 +2,13 @@
 ///
 /// 主进程开主库（升级）之后、任何媒体服务启动前执行；`:popup` 与复习写入宿主不跑
 /// （它们不拥有文件布局）。各步骤由负责的 PR 把 [PendingHostStep] 换成 `FileHostStep`
-/// 实现，并把 [V183HostStepId.implemented] 改成 true（升级门按它判，见 `pendingV183Segments`；
-/// 生产上下文里执行器构造期校验两者一致）。
+/// 实现，并把 [V183HostStepId.implemented] 改成 true（升级门按它判，见 `pendingV183Segments`）。
+/// 两者一致由静态守卫 `test/storage/app_host_steps_registry_guard_test.dart` 在 CI 里查。
 ///
 /// 每一代主库开库后 `AppModel` 用 [buildAppHostStepRunner] 建**一个**执行器、先跑一遍
-/// （[HostStepRunner.run]，单步失败不拖住其它步骤）；同一个实例也是各步骤消费端的重试
-/// 入口（[HostStepRunner.runStep]，如 LNReader 面的「状态读取失败 → 重试」）——不另开
-/// 导入通道，同一步骤的并发调用由执行器合并。
+/// （[HostStepRunner.run]，失败按各步骤声明的 [HostStepFailurePolicy] 处理）；同一个实例
+/// 也是各步骤消费端的重试入口（[HostStepRunner.runStep]，如 LNReader 面的「状态读取失败
+/// → 重试」）——不另开导入通道，同一步骤的并发调用由执行器合并。
 library;
 
 import 'dart:io';

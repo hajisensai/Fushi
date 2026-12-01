@@ -37,9 +37,9 @@ List<TableInfo<Table, Object?>> batch3NewTables(FushiDatabase db) =>
       db.galgameLookupSurfaces,
     ];
 
-/// 本批新索引（定义在表类的 `@TableIndex` 上，drift 生成库上的 [Index] 字段）。按字段
-/// 直接取而不是遍历 `allSchemaEntities` 按名字筛：漏一个是编译期就看得见的列表项，
-/// 也不会让全表遍历碰到 `preferences`（`fushi_preferences_via_prefs_core`）。
+/// 本批新索引（定义在表类的 `@TableIndex` 上，drift 生成具名的 [Index] 访问器）。按访问器
+/// 点名，不遍历 `allSchemaEntities` 按名字筛：漏改名、删索引在编译期就暴露，也不会顺手
+/// 摸到 `preferences` 等无关表。
 List<Index> batch3NewIndexes(FushiDatabase db) => <Index>[
   db.idxManagedFilesState,
   db.idxManagedFilesArea,
