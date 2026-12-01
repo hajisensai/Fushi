@@ -122,12 +122,14 @@ Object g(FushiDatabase db) => db..select(db..studySegments);
         ]);
       },
       'sqlText_onePerTablePerString': (StatFactReadsInAppTest t) async {
-        // 相邻拼接、插值都按最外层整串算；一串里两张表各算一处；拆开写的表名照样认。
+        // 相邻拼接、插值、`+` 拼接都按最外层整串算；一串里两张表各算一处；拆开写的
+        // 表名照样认（括号不改拼接结果）。
         const String adjacent =
             "'SELECT * FROM study_segments s '\n"
             "      'JOIN galgame_sessions g ON 1'";
         const String interpolated = r"'SELECT * FROM $alias.study_segments'";
         const String split = "'FROM study_' 'segments'";
+        const String plus = "'FROM study_' + ('segm' + 'ents') + ' s'";
         const String src =
             '''
 import 'package:fushi_core/fushi_core.dart';
@@ -138,13 +140,42 @@ Object f(FushiDatabase db) => db.customSelect(
     );
 Object g(FushiDatabase db) => db.customSelect($interpolated);
 Object h(FushiDatabase db) => db.customSelect($split);
+Object i(FushiDatabase db) => db.customSelect($plus);
 ''';
         await t.assertDiagnostics(src, <ExpectedDiagnostic>[
           t.lintAt(src, adjacent),
           t.lintAt(src, adjacent),
           t.lintAt(src, interpolated),
           t.lintAt(src, split),
+          t.lintAt(src, plus),
         ]);
+      },
+      'plusConcat_nonLiteralOperand_breaksText':
+          (StatFactReadsInAppTest t) async {
+            // `+` 的非字面量操作数值不可知，两侧不拼成表名；数值加法不算字符串。
+            await t.assertNoDiagnostics('''
+String f(String x) => 'FROM study_' + x + 'segments';
+int g(int a) => a + 1;
+''');
+          },
+      'tableClass_byType_reported': (StatFactReadsInAppTest t) async {
+        // 按 drift 表类取表（类型实参 / 变量类型）与表访问器同样是直接碰表。
+        const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Object f(FushiDatabase db) =>
+    db.allTables.whereType<\$GalgameSessionsTable>();
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, '\$GalgameSessionsTable'),
+        ]);
+      },
+      'tableClass_sameNameElsewhere_clean': (StatFactReadsInAppTest t) async {
+        await t.assertNoDiagnostics('''
+class \$GalgameSessionsTable {}
+
+Object f(List<Object> all) => all.whereType<\$GalgameSessionsTable>();
+''');
       },
       'nonTableText_clean': (StatFactReadsInAppTest t) async {
         await t.assertNoDiagnostics('''
@@ -260,9 +291,13 @@ class FushiDatabase with _FushiDbStatistics {
   Future<List<int>> getFavoriteSentenceStatRows() async => <int>[];
   // drift 生成的表访问器（真实库里在 `_\$FushiDatabase`）。
   Object get studySegments => Object();
+  List<Object> get allTables => <Object>[\$GalgameSessionsTable()];
   Object select(Object table) => table;
   Object customSelect(String sql) => sql;
 }
+
+/// drift 生成的表类（真实库里在 database.g.dart）。
+class \$GalgameSessionsTable {}
 
 extension FushiDbActivity on FushiDatabase {
   Future<List<int>> getRecentActivityEvents() async => <int>[];

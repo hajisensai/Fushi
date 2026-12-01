@@ -36,11 +36,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4904 条。点号进各自文件。
+> 共 4905 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5700](bugs/BUG-5700-galgame-session-datekey-ignores-reset-hour.md) | 🚧 | 🚧 | galgame-session-datekey-ignores-reset-hour |
+| [BUG-5738](bugs/BUG-5738-galgame-session-duration-cross-reset-split.md) | 🚧 | 🚧 | 跨重置整点的一局游玩时长整局落在结束日、字数按段分两天 |
+| [BUG-5700](bugs/BUG-5700-galgame-session-datekey-ignores-reset-hour.md) | ✅ | ✅ | galgame-session-datekey-ignores-reset-hour |
 | [BUG-5699](bugs/BUG-5699-galgame-home-kpi-counts-hidden-games.md) | ✅ | ✅ | galgame-home-kpi-counts-hidden-games |
 | [BUG-5691](bugs/BUG-5691-video-recency-profile-bypass.md) | ✅ | ✅ | video-recency-profile-bypass |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |

@@ -23,10 +23,13 @@ import '../ratchet.dart';
 ///   扩展、同目录的顶层函数）里、名字在 [StatFactReads.factReads] 的可执行成员——
 ///   调用、tear-off、经子类 / 别名 / 级联的引用都算；kind = 方法名。
 /// - **直接碰表**：引用解析到数据库目录里、名字在 [StatFactReads.statTables] 的表
-///   访问器（`db.select(db.studySegments)`、`TableUpdateQuery.onTable(...)`），或
-///   字符串里出现统计表名（`customSelect('... FROM study_segments')`；相邻拼接与
-///   插值按最外层整串算一处，一串里的每张表各算一处）；kind = SQL 表名。import /
-///   part 的 URI 与注释不算。
+///   访问器（`db.select(db.studySegments)`、`TableUpdateQuery.onTable(...)`），
+///   类型位置写了数据库目录里 drift 生成的表类（`$StudySegmentsTable`：
+///   `db.allTables.whereType<$GalgameSessionsTable>()` 这类按类型取表），或
+///   字符串里出现统计表名（`customSelect('... FROM study_segments')`；相邻拼接、
+///   插值与 `+` 拼接按最外层整串算一处，一串里的每张表各算一处）；kind = SQL
+///   表名。import / part 的 URI 与注释不算。经变量分几条语句拼出来的 SQL
+///   （`sql += ...`）要数据流分析，不在判据内。
 ///
 /// 数据库目录是这些读取与表的定义处，两类都不计数（目录里碰表的公开成员都得登记，
 /// 由 `test/stat_fact_reads_alignment_test.dart` 按表枚举钉住）；统计模块
@@ -77,6 +80,26 @@ const String _databaseDirUri = 'package:fushi_core/src/database/';
 final RegExp _statTableNames = RegExp(
   '\\b(${StatFactReads.statTables.values.join('|')})\\b',
 );
+
+/// drift 生成的表类名（`$StudySegmentsTable`）→ SQL 表名：生成规则是
+/// `$` + 首字母大写的访问器名 + `Table`。
+final Map<String, String> _statTableClasses = <String, String>{
+  for (final MapEntry<String, String> e in StatFactReads.statTables.entries)
+    '\$${e.key[0].toUpperCase()}${e.key.substring(1)}Table': e.value,
+};
+
+/// `a + b` 的字符串拼接（也可能是数值加法；数值加法里没有字符串字面量，不会命中）。
+bool _isPlus(AstNode node) =>
+    node is BinaryExpression && node.operator.lexeme == '+';
+
+/// [node] 在某个更外层的整串里：祖先里有字符串字面量（相邻拼接 / 插值）或 `+`
+/// 拼接。整串只在最外层那一处算。
+bool _insideOuterString(AstNode node) {
+  for (AstNode? p = node.parent; p != null; p = p.parent) {
+    if (p is StringLiteral || _isPlus(p)) return true;
+  }
+  return false;
+}
 
 class _Collector extends RecursiveAstVisitor<void> {
   _Collector(this.path);
@@ -134,6 +157,29 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 
   @override
+  void visitNamedType(NamedType node) {
+    final String? table = _statTableClasses[node.name.lexeme];
+    final String? library = node.element?.library?.uri.toString();
+    if (table != null &&
+        library != null &&
+        library.startsWith(_databaseDirUri)) {
+      _add(
+        node,
+        table,
+        'it names the drift table class of `$table` to reach the stat fact '
+        'table directly instead of a registered fushi_core database method.',
+      );
+    }
+    super.visitNamedType(node);
+  }
+
+  @override
+  void visitBinaryExpression(BinaryExpression node) {
+    if (_isPlus(node)) _string(node);
+    super.visitBinaryExpression(node);
+  }
+
+  @override
   void visitSimpleStringLiteral(SimpleStringLiteral node) {
     _string(node);
     super.visitSimpleStringLiteral(node);
@@ -151,12 +197,11 @@ class _Collector extends RecursiveAstVisitor<void> {
     super.visitStringInterpolation(node);
   }
 
-  /// 最外层的一整串字符串里出现的每张统计表各算一处；内层片段（相邻拼接的成员、
-  /// 插值表达式里的字符串）已算进外层整串，跳过。插值里的表达式照常往下访问。
-  void _string(StringLiteral node) {
-    for (AstNode? p = node.parent; p != null; p = p.parent) {
-      if (p is StringLiteral) return;
-    }
+  /// 最外层的一整串字符串（字面量、相邻拼接、插值、`+` 拼接链）里出现的每张统计
+  /// 表各算一处；内层片段（相邻拼接的成员、`+` 的操作数、插值表达式里的字符串）
+  /// 已算进外层整串，跳过。表达式照常往下访问。
+  void _string(Expression node) {
+    if (_insideOuterString(node)) return;
     final _StringText text = _StringText();
     node.accept(text);
     final Set<String> tables = <String>{
@@ -174,8 +219,9 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 }
 
-/// 一整串字符串的字面文本：相邻拼接的片段与插值两侧的文字按运行时的样子首尾相接
-/// （`'FROM study_' 'segments'` 拼出来就是表名）；插值表达式处断开（它的值不可知），
+/// 一整串字符串的字面文本：相邻拼接的片段、`+` 两侧的字面量与插值两侧的文字按
+/// 运行时的样子首尾相接（`'FROM study_' 'segments'`、`'FROM study_' + 'segments'`
+/// 拼出来就是表名）；值不可知的表达式（插值表达式、`+` 的非字面量操作数）处断开，
 /// 表达式里再出现的字符串字面量也收进来。
 class _StringText extends RecursiveAstVisitor<void> {
   final StringBuffer buffer = StringBuffer();
@@ -192,6 +238,32 @@ class _StringText extends RecursiveAstVisitor<void> {
   void visitInterpolationExpression(InterpolationExpression node) {
     buffer.write('\n');
     super.visitInterpolationExpression(node);
+    buffer.write('\n');
+  }
+
+  @override
+  void visitBinaryExpression(BinaryExpression node) {
+    if (!_isPlus(node)) {
+      _opaque(() => super.visitBinaryExpression(node));
+      return;
+    }
+    _operand(node.leftOperand);
+    _operand(node.rightOperand);
+  }
+
+  /// `+` 的操作数：字面量 / 内层 `+` 链（括号不改拼接结果）首尾相接，其余断开。
+  void _operand(Expression operand) {
+    final Expression e = operand.unParenthesized;
+    if (e is StringLiteral || _isPlus(e)) {
+      e.accept(this);
+    } else {
+      _opaque(() => e.accept(this));
+    }
+  }
+
+  void _opaque(void Function() visit) {
+    buffer.write('\n');
+    visit();
     buffer.write('\n');
   }
 }
