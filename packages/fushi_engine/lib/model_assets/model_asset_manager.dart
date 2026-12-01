@@ -256,6 +256,8 @@ class ModelAssetManager extends EngineChangeNotifier {
     }
     late final StreamController<ModelAssetProgress> out;
     StreamSubscription<ModelAssetProgress>? inner;
+    // 监听方在复核 readiness 的那次 await 里取消订阅：不再以 [asset] 另起一飞。
+    bool cancelled = false;
     void forward(
       Stream<ModelAssetProgress> source, {
       required Future<void> Function() onDone,
@@ -285,14 +287,17 @@ class ModelAssetManager extends EngineChangeNotifier {
             await out.close();
             return;
           }
-          if (out.isClosed) return;
+          if (cancelled || out.isClosed) return;
           forward(
             ensure(asset, onCompanionError: onCompanionError),
             onDone: () => out.close(),
           );
         },
       ),
-      onCancel: () => inner?.cancel(),
+      onCancel: () {
+        cancelled = true;
+        return inner?.cancel();
+      },
     );
     return out.stream;
   }

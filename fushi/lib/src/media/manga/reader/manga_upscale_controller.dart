@@ -206,9 +206,7 @@ class MangaUpscaleActivation {
 /// 进程级：运行时、模型、引擎配置。模型下载经全应用 `modelAssets`
 /// （[MangaUpscaleModelAsset]，一个文件一个单飞键）：本类不另记单飞表。
 class MangaUpscaleService {
-  MangaUpscaleService._()
-    : _downloadModels = downloadMangaUpscaleModels,
-      _assets = modelAssets;
+  MangaUpscaleService._() : _downloadModels = null, _assets = modelAssets;
 
   /// 测试用：注入下载实现与管理器。
   @visibleForTesting
@@ -218,7 +216,8 @@ class MangaUpscaleService {
   }) : _downloadModels = download,
        _assets = assets ?? modelAssets;
 
-  final MangaUpscaleModelDownload _downloadModels;
+  /// null = 用 provider 自带的下载（[MangaUpscaleModelAsset.install]）。
+  final MangaUpscaleModelDownload? _downloadModels;
   final ModelAssetManager _assets;
 
   static final MangaUpscaleService instance = MangaUpscaleService._();
@@ -373,7 +372,7 @@ class MangaUpscaleService {
   }
 }
 
-/// 超分模型下载实现（生产是 [downloadMangaUpscaleModels]，测试注入替身）。
+/// 超分模型下载实现的替身类型（测试注入；生产走 [MangaUpscaleModelAsset] 自带的下载）。
 typedef MangaUpscaleModelDownload =
     Stream<ModelDownloadEvent> Function(
       Directory dir,
@@ -384,17 +383,30 @@ bool _mangaUpscaleModelSized(File file, MangaUpscaleModelFile model) =>
     file.existsSync() && file.lengthSync() == model.expectedBytes;
 
 /// 一个超分模型文件在 `ModelAssetManager` 上的 provider：就绪判据是文件在且字节数对
-/// （sha256 在下载完成时校验过一次），安装是 [download] 只下这一个文件。
+/// （sha256 在下载完成时校验过一次），安装是只下这一个文件并校验。下载实现只从这里
+/// 拿得到（不另开公开入口绕过管理器的单飞）。
 class MangaUpscaleModelAsset extends ModelAsset {
+  /// [download] 整个替换下载实现（测试替身）；[urlCandidates] / [createClient] 只给
+  /// 测试把真下载指到本地服务器。
   MangaUpscaleModelAsset({
     required this.dir,
     required this.file,
-    this.download = downloadMangaUpscaleModels,
-  });
+    MangaUpscaleModelDownload? download,
+    List<String> Function(DownloadableModelFile file)? urlCandidates,
+    HttpClient Function()? createClient,
+  }) : _download =
+           download ??
+           ((Directory dir, List<MangaUpscaleModelFile> files) =>
+               _downloadMangaUpscaleModels(
+                 dir,
+                 files,
+                 urlCandidates: urlCandidates,
+                 createClient: createClient,
+               ));
 
   final Directory dir;
   final MangaUpscaleModelFile file;
-  final MangaUpscaleModelDownload download;
+  final MangaUpscaleModelDownload _download;
 
   @override
   String get id => 'manga-upscale:$kMangaUpscaleModelsVersion/${file.fileName}';
@@ -409,7 +421,7 @@ class MangaUpscaleModelAsset extends ModelAsset {
   /// 关连接，订阅的 `cancel()` 等它跑完才返回。
   @override
   Stream<ModelAssetItemProgress> install() =>
-      download(dir, <MangaUpscaleModelFile>[file])
+      _download(dir, <MangaUpscaleModelFile>[file])
           .where((ModelDownloadEvent e) => !e.done)
           .map(
             (ModelDownloadEvent e) => ModelAssetItemProgress(
@@ -421,7 +433,7 @@ class MangaUpscaleModelAsset extends ModelAsset {
 
 /// 下载 [files] 到 [dir] 并逐个校验字节数与 SHA-256；不符的文件删掉并抛 [StateError]（下次重下）。
 /// 流里是下载器的进度事件；[urlCandidates] / [createClient] 只给测试注入本地服务器。
-Stream<ModelDownloadEvent> downloadMangaUpscaleModels(
+Stream<ModelDownloadEvent> _downloadMangaUpscaleModels(
   Directory dir,
   List<MangaUpscaleModelFile> files, {
   List<String> Function(DownloadableModelFile file)? urlCandidates,

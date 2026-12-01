@@ -14,9 +14,23 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
 import 'package:fushi_engine/mining/sentence_audio_source.dart'
     show SentenceAudioSourcePick;
+import 'package:fushi_engine/model_assets/model_asset_manager.dart'
+    show ModelAssetCancelled;
 
 /// 漫画卡图的取景方式。
 enum MangaCropChoice { wholePage, panel, textArea, custom, none }
+
+/// [AdvancedMiningController.downloadPanelModel] 的结局。
+enum PanelModelDownloadOutcome {
+  /// 装好了。
+  installed,
+
+  /// 被取消（本页或别处取消了这次安装）：不当失败提示。
+  cancelled,
+
+  /// 失败（或这一页没有下载入口 / 已在下载）。
+  failed,
+}
 
 /// 整页（不裁）的归一化矩形。
 const Rect kMangaWholePageRect = Rect.fromLTRB(0, 0, 1, 1);
@@ -1161,50 +1175,61 @@ class AdvancedMiningController extends ChangeNotifier {
     _notify();
   }
 
-  /// 下载分镜模型：显示进度，完成后重新拿建议框并切到「所在分镜」。返回 false = 失败。
-  Future<bool> downloadPanelModel() async {
+  /// 下载分镜模型：显示进度，完成后重新拿建议框并切到「所在分镜」。
+  ///
+  /// 这次安装被别处（设置页「取消」等）取消时以 [ModelAssetCancelled] 结束，算
+  /// [PanelModelDownloadOutcome.cancelled]，不当失败。
+  Future<PanelModelDownloadOutcome> downloadPanelModel() async {
     final AdvancedMiningMangaImageSection? section = mangaSection;
     final Stream<int> Function()? download = section?.downloadPanelModel;
     if (section == null || download == null || downloadingPanelModel) {
-      return false;
+      return PanelModelDownloadOutcome.failed;
     }
     downloadedBytes = 0;
     _notify();
-    final Completer<bool> done = Completer<bool>();
+    final Completer<PanelModelDownloadOutcome> done =
+        Completer<PanelModelDownloadOutcome>();
     _downloadSub = download().listen(
       (int received) {
         downloadedBytes = received;
         _notify();
       },
       onError: (Object e, StackTrace stack) {
+        if (done.isCompleted) return;
+        if (e is ModelAssetCancelled) {
+          done.complete(PanelModelDownloadOutcome.cancelled);
+          return;
+        }
         fushiDebugPrint('AdvancedMining.downloadPanelModel: $e\n$stack');
-        if (!done.isCompleted) done.complete(false);
+        done.complete(PanelModelDownloadOutcome.failed);
       },
       onDone: () {
-        if (!done.isCompleted) done.complete(true);
+        if (!done.isCompleted) {
+          done.complete(PanelModelDownloadOutcome.installed);
+        }
       },
       cancelOnError: true,
     );
-    final bool ok = await done.future;
+    final PanelModelDownloadOutcome outcome = await done.future;
     _downloadSub = null;
-    if (_disposed) return ok;
+    if (_disposed) return outcome;
     downloadedBytes = null;
-    if (!ok) {
+    if (outcome != PanelModelDownloadOutcome.installed) {
       _notify();
-      return false;
+      return outcome;
     }
     panelModelAvailable = true;
     final MangaCropSuggestions? fresh = await _guard<MangaCropSuggestions?>(
       section.loadSuggestions,
       'loadSuggestions',
     );
-    if (_disposed) return true;
+    if (_disposed) return outcome;
     if (fresh != null) cropSuggestions = fresh;
     if (cropSuggestions?.containingPanel != null) {
       cropChoice = MangaCropChoice.panel;
     }
     _notify();
-    return true;
+    return outcome;
   }
 
   // ───────────────────────────── 静态截图（galgame） ─────────────────────────────

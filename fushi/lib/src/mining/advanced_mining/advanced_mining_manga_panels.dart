@@ -52,10 +52,10 @@ String mangaCropSummary(AdvancedMiningController c) {
   return '$label · ${t.popup_advanced_mining_crop_output(width: px.width, height: px.height)}';
 }
 
-/// 下载分镜模型并在失败时如实提示（成功后控制器自己切到「所在分镜」）。
+/// 下载分镜模型并在失败时如实提示（成功后控制器自己切到「所在分镜」；被取消不提示）。
 Future<void> downloadMangaPanelModel(AdvancedMiningController c) async {
-  final bool ok = await c.downloadPanelModel();
-  if (!ok) {
+  final PanelModelDownloadOutcome outcome = await c.downloadPanelModel();
+  if (outcome == PanelModelDownloadOutcome.failed) {
     FushiToast.show(
       msg: t.popup_advanced_mining_crop_download_failed,
       severity: ToastSeverity.warning,

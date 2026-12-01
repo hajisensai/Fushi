@@ -477,6 +477,27 @@ void main() {
       expect(v2.installs, 0);
     });
 
+    test('挂入方在复核 readiness 的 await 里取消订阅：不再以本方另起一飞', () async {
+      final ModelAssetManager m = ModelAssetManager();
+      final _Asset v1 = _Asset('asr:p');
+      final _Asset v2 = _Asset('asr:p');
+      unawaited(_outcome(m.ensure(v1)));
+      await pumpEventQueue();
+      final StreamSubscription<ModelAssetProgress> sub = m
+          .ensure(v2)
+          .listen((_) {});
+      await pumpEventQueue();
+      final Completer<void> gate = Completer<void>();
+      v2.readinessGate = gate;
+      await v1.finish();
+      await pumpEventQueue();
+      await sub.cancel();
+      gate.complete();
+      await pumpEventQueue();
+      expect(v2.installs, 0, reason: '没人在听了，不该替它起安装');
+      expect(m.isInstalling('asr:p'), isFalse);
+    });
+
     test('硬依赖挂到同键另一个对象的那一飞上：装完按依赖自己的判据复核', () async {
       final ModelAssetManager m = ModelAssetManager();
       final _Asset mixedOther = _Asset('asr:mix');
