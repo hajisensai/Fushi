@@ -65,7 +65,9 @@ void main() {
     // 载体分家（漫画导入从书籍导入拆出）后，「.pdf 是什么载体」的判定从
     // _importEpubOnly 的扩展名早退挪到了 classifyImportCarrier 这个纯函数；
     // 对话框只按分类结果分派。守卫跟着锚点走，两段各守一半，强度不放宽。
-    final String carrier = read('lib/src/media/import/import_carrier.dart');
+    final String carrier = read(
+      '../packages/fushi_engine/lib/media/import/import_carrier.dart',
+    );
     expect(
       carrier.contains("ext == '.pdf'"),
       isTrue,

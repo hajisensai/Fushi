@@ -159,8 +159,8 @@ older apps).
 Music was left out of the server's first library-kinds pass (2026-10-28) because of its
 size; see the plan below. The server rejects `kind: music` on
 purpose: yaml loading and `POST /api/admin/libraries` fail with a message that points
-here, and `_purgeRoot` in `packages/fushi_server/lib/src/admin/admin_api.dart` throws for
-`SourceLibraryKind.music`. Do not "quick fix" this by letting music roots through. Without
+here, and admin purge (`LibraryScanner.purgeRoot`) throws for kinds the registry does not
+host on the server. Do not "quick fix" this by letting music roots through. Without
 the host routes below, a client cannot see a scanned music library at all.
 
 Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-design.md`. Size: L/XL.
@@ -172,10 +172,15 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
    `theme_song_detector` dependency, which is reached through `music_scrape_service.dart` /
    `music_video_service.dart`. Keep the analyzer rule `fushi_pure_dart_package_imports`
    (`packages/fushi_lints`) green: no Flutter, plugins or `package:fushi` in the engine.
-2. Server scan: add `case 'music'` to the `scanAll` switch in
-   `packages/fushi_server/lib/src/library_scanner.dart`, plus prune. Music soft-deletes
-   through the music scanner, not through `pruneMissingBookRows`. Add `music` to
-   `kServerLibraryRootKinds` and handle it in admin purge.
+2. Server scan: the server and the app share one scanner, the engine
+   `packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart` (E1). Music is
+   a kind the engine hands to the host (`LibraryScanHost.delegatedScanner`). Once the music
+   stack is in the engine, either scan music inside the engine or delegate from
+   `ServerLibraryScanHost`. Then flip `SourceLibraryKind.music` to hosted on the server in the
+   kind registry (`packages/fushi_core/lib/src/database/source_library_kind.dart`); its
+   missing policy there is `softDelete`. `kServerLibraryRootKinds` and admin purge follow the
+   registry. The guard `packages/fushi_server/test/library_scan_single_impl_guard_test.dart`
+   goes red until the scan path is wired.
 3. Native: build and bundle `native/fushi_music` in `.github/workflows/release-server.yml`
    and `build-multiplatform.yml`. Copy how `fushi_fsrs` is done: a Rust cache, a Linux
    x64 build, `bin/../lib/` lookup, and a hard failure when the build fails.

@@ -17,7 +17,8 @@ import 'package:fushi/src/media/library_finish_marks.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
-    show SourceLibraryScanner, applyBlurayDiscCollectionArtwork;
+    show SourceLibraryScanner;
+import 'package:fushi/src/media/video/bluray_disc_collection_artwork.dart';
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';

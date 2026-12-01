@@ -97,23 +97,26 @@ void main() {
     expect(await VideoBookRepository(db).listAll(), hasLength(1));
   });
 
-  test('整库改名 / 搬家：本轮新入库的行不稀释护栏，旧行（进度与刮削身份）保留', () async {
+  test('整库改名 / 搬家：扫描认出搬家，旧行改指新路径（进度与刮削身份保留），不删不重导', () async {
+    // 与 app 共用引擎扫描器（E1）：内容指纹认出「同一个文件换了路径」，旧行原地改指，
+    // 不会出现「旧行全失效 + 新行等量入库」——那正是对账护栏要防的形态。
     final Directory a = Directory(p.join(libraryRoot.path, 'A'))..createSync();
     for (int i = 0; i < 20; i++) {
-      File(p.join(a.path, 'ep$i.mkv')).writeAsStringSync('x');
+      File(p.join(a.path, 'ep$i.mkv')).writeAsStringSync('episode $i');
     }
-    await scan();
+    final ScanSummary first = await scan();
+    expect(first.videosAdded, 20);
     a.renameSync(p.join(libraryRoot.path, 'B'));
 
     final ScanSummary second = await scan();
 
-    // 旧 20 行全失效、新 20 行入库：若把新行算进分母，20/40 刚好不越过 0.5，
-    // 旧行会被整批删掉。只按导入前的基线算，20/20 被护栏拦下。
-    expect(second.videosAdded, 20);
+    expect(second.videosAdded, 0);
     expect(second.videosPruned, 0);
-    expect(second.pruneSkipped, 1);
-    expect(second.pruneNotes.single, contains('exceeds threshold'));
-    expect(await VideoBookRepository(db).listAll(), hasLength(40));
+    final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
+    expect(rows, hasLength(20));
+    for (final VideoBookRow row in rows) {
+      expect(p.split(row.videoPath), contains('B'), reason: row.videoPath);
+    }
   });
 
   test('库根下的视频全删光（空挂载点形态）→ 不清理并留 note', () async {

@@ -30,14 +30,10 @@ import 'package:fushi_engine/utils/net/app_http.dart'
     show createAppHttpIoClient;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show VideoDownloadPipelineActionRequired;
-import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
-import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show SourceScrapeReport;
-import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_library_prune.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job.dart';
@@ -828,8 +824,8 @@ class AdminApi {
 
   /// 移除一个库根。
   ///
-  /// [purge] 为真时，**在移除配置前**对该根跑一次对账（视频根 `pruneMissingVideoRows`、
-  /// 书 / 漫画根 `pruneMissingBookRows`），回收「行还在、源文件已消失」的条目及其刮削
+  /// [purge] 为真时，**在移除配置前**对该根跑一次对账（引擎 `SourceLibraryScanner.purgeMissing`，
+  /// 与扫描同一份枚举判据），回收「行还在、源文件已消失」的条目及其刮削
   /// 资料 / 正文副本。不删任何用户文件。
   ///
   /// 这是显式的用户意图，所以用 `force`：扫描时的推测性护栏（库根不存在 / 空挂载点 /
@@ -877,64 +873,13 @@ class AdminApi {
     });
   }
 
-  /// 按库根 kind 分派的 force 对账（见 [_removeLibrary]）。
-  Future<LibraryPruneReport> _purgeRoot(LibraryRootConfig library) async {
-    final SourceLibraryKind? kind = SourceLibraryKind.tryParse(library.kind);
-    switch (kind) {
-      case SourceLibraryKind.audiobook:
-        final SourceLibraryRow? source = await LibraryScanner.findLocalSource(
-          ctx.db,
-          library.path,
-          SourceLibraryKind.audiobook,
-        );
-        if (source == null) {
-          return const LibraryPruneReport(
-            considered: 0,
-            missing: 0,
-            deleted: 0,
-          );
-        }
-        return LibraryScanner.pruneAudiobookSource(
-          db: ctx.db,
-          source: source,
-          root: Directory(library.path),
-          force: true,
-        );
-      case SourceLibraryKind.video:
-        return pruneMissingVideoRows(
-          repository: VideoBookRepository(ctx.db),
-          root: Directory(library.path),
-          force: true,
-        );
-      case SourceLibraryKind.book:
-      case SourceLibraryKind.manga:
-        final SourceLibraryRow? source = await LibraryScanner.findLocalSource(
-          ctx.db,
-          library.path,
-          kind!,
-        );
-        if (source == null) {
-          return const LibraryPruneReport(
-            considered: 0,
-            missing: 0,
-            deleted: 0,
-          );
-        }
-        return pruneMissingBookRows(
-          db: ctx.db,
-          sourceId: source.id,
-          root: Directory(library.path),
-          kind: kind,
-          force: true,
-        );
-      case SourceLibraryKind.music:
-      case SourceLibraryKind.game:
-      case null:
-        throw FormatException(
-          'library "${library.id}": ${unsupportedLibraryKindMessage(library.kind)}',
-        );
-    }
-  }
+  /// 库根的 force 对账（见 [_removeLibrary]）：与扫描同一份引擎实现与枚举判据。
+  Future<LibraryPruneReport> _purgeRoot(LibraryRootConfig library) =>
+      LibraryScanner(
+        db: ctx.db,
+        subtitleLanguage: ctx.config.subtitleLanguage,
+        extractCovers: false,
+      ).purgeRoot(library);
 
   shelf.Response _scan(Map<String, dynamic> body) {
     final Object? raw = body['prune'];

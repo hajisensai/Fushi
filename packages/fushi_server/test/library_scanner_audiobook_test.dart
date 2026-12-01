@@ -9,6 +9,7 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
+import 'package:fushi_engine/media/library_scan/audiobook_source_scan.dart';
 import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
@@ -102,7 +103,13 @@ void main() {
     _writeText(p.join(root.path, 'Other.srt'), _kSrt);
     _writeText(p.join(root.path, 'NotABook', 'notes.txt'), 'x');
 
-    final List<AudiobookFolder> folders = planAudiobookFolders(root);
+    final List<AudiobookFolder> folders = planAudiobookFolders(
+      rootPath: root.path,
+      files: <String>[
+        for (final FileSystemEntity e in root.listSync(recursive: true))
+          if (e is File) e.path,
+      ],
+    );
 
     expect(folders.map((AudiobookFolder f) => rel(f.path)), <String>[
       'Author/BookB [B000000001]',
@@ -135,12 +142,11 @@ void main() {
     expect(first.errors, isEmpty);
     expect(first.audiobooksAdded, 1);
     expect(first.audiobooksNeedSubtitle, 1);
-    final MediaSourceRow? source =
-        await LibraryScanner.findLocalSourceByMediaKind(
-          db,
-          root.path,
-          kAudiobookSourceMediaKind,
-        );
+    final MediaSourceRow? source = await LibraryScanner.findLocalSource(
+      db,
+      root.path,
+      SourceLibraryKind.audiobook,
+    );
     expect(source, isNotNull);
     final List<EpubBookRow> books = await db.getAllEpubBooks();
     expect(books, hasLength(1));
@@ -393,10 +399,10 @@ void main() {
     _writeText(p.join(book, 'neko.srt'), _kSrt);
     await scan();
     final SrtBook before = await standalone('Neko');
-    final int sourceId = (await LibraryScanner.findLocalSourceByMediaKind(
+    final int sourceId = (await LibraryScanner.findLocalSource(
       db,
       root.path,
-      kAudiobookSourceMediaKind,
+      SourceLibraryKind.audiobook,
     ))!.id;
     const String rel = 'Neko';
     expect(

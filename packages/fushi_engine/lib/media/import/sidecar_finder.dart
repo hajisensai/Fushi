@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart'
+import 'package:fushi_audio/fushi_audio_core.dart';
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
     show kLearningLanguageCode;
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_pick.dart';

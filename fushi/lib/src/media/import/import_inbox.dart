@@ -50,7 +50,7 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart'
         kDragBookExtensions,
         kDragPlaylistExtensions,
         kDragSubtitleExtensions;
-import 'package:fushi/src/media/import/import_carrier.dart'
+import 'package:fushi_engine/media/import/import_carrier.dart'
     show kMangaCarrierFileExtensions;
 import 'package:fushi/src/media/source_library/source_kind_ui.dart';
 import 'package:fushi_core/fushi_core.dart'

@@ -1742,7 +1742,7 @@ sub_b/ep2.mp4
   // edit can't silently drop it and re-introduce X (2) folder-scan duplicates.
   test('source guard: _importBooks requests DuplicatePolicy.skip (BUG-443)', () {
     final String src = File(
-      'lib/src/media/source_library/source_library_scanner.dart',
+      '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
     ).readAsStringSync();
     // 旧锚点是 `skipIfExists: true`；三态收敛成单参 DuplicatePolicy 后换成
     // `DuplicatePolicy.skip()`。守的仍是同一件事：批量扫描必须向导入器要「静默跳过」，
@@ -1803,25 +1803,22 @@ sub_b/ep2.mp4
   // TODO-1284: the duplicate-skip branch must still attach a sidecar srt+audio
   // added after first import. Guard the attach helper wiring so a future edit
   // can't collapse the catch back to a bare skip that drops the new subtitle.
-  test(
-    'source guard: duplicate-skip attaches sidecar audiobook (TODO-1284)',
-    () {
-      final String src = File(
-        'lib/src/media/source_library/source_library_scanner.dart',
-      ).readAsStringSync();
-      // 新导入与重复跳过两条分支共用同一个挂载 helper（z398R0ndAw 起不再各写一份）。
-      expect(
-        src.contains('_attachAudiobook('),
-        isTrue,
-        reason: 'the duplicate-skip branch must call the sidecar-attach helper',
-      );
-      expect(
-        src.contains('alignAndPersistAudiobook'),
-        isTrue,
-        reason: 'the attach helper must align+persist the newly-added sidecar',
-      );
-    },
-  );
+  test('source guard: duplicate-skip attaches sidecar audiobook (TODO-1284)', () {
+    final String src = File(
+      '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
+    ).readAsStringSync();
+    // 新导入与重复跳过两条分支共用同一个挂载 helper（z398R0ndAw 起不再各写一份）。
+    expect(
+      src.contains('_attachAudiobook('),
+      isTrue,
+      reason: 'the duplicate-skip branch must call the sidecar-attach helper',
+    );
+    expect(
+      src.contains('alignAndPersistAudiobook'),
+      isTrue,
+      reason: 'the attach helper must align+persist the newly-added sidecar',
+    );
+  });
 
   // ── TODO-817 M1c T5: subtitle charset detection via copyToLocal ────────────
   // A real Shift-JIS .srt (Japanese cue) must decode correctly. These bytes
@@ -3221,10 +3218,12 @@ Attributes = A
       final String src = maskComments(
         File(
           p.join(
+            '..',
+            'packages',
+            'fushi_engine',
             'lib',
-            'src',
             'media',
-            'source_library',
+            'library_scan',
             'source_library_scanner.dart',
           ),
         ).readAsStringSync(),
@@ -3463,7 +3462,7 @@ Attributes = A
   // 保证后台重扫不产生重复副本。
   test('source guard: manga scan reuses importers with silent dedup', () {
     final String src = File(
-      'lib/src/media/source_library/source_library_scanner.dart',
+      '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
     ).readAsStringSync();
     expect(
       src.contains('MangaImporter.importFromMokuroPath'),

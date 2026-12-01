@@ -1,13 +1,37 @@
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
+import 'package:fushi/src/media/source_library/source_library_scanner.dart'
+    show AppLibraryScanHost;
 import 'package:fushi/src/media/source_library/source_kind_ui.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/library_scan/source_library_scanner.dart'
+    show kEngineScannedSourceKinds;
 
 /// 种类登记（fushi_core `SourceLibraryKind`）与 app 能力表（`source_kind_ui.dart`）对齐
 /// （架构重构 E2）：新种类没接到 app 的某个能力面、或能力面与登记的宿主支持状态说法
 /// 不一致，就在这里红。穷举本身由 `sourceKindUiOf` 的 switch 在编译期保证。
 void main() {
+  test('app 已接的种类都有扫描实现：引擎自己扫，或 app 宿主代扫（E1）', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final AppLibraryScanHost host = AppLibraryScanHost(db);
+    for (final SourceLibraryKind kind in SourceLibraryKind.hostedOn(
+      LibraryHost.app,
+    )) {
+      final bool engine = kEngineScannedSourceKinds.contains(kind);
+      final bool delegated = host.delegatedScanner(kind) != null;
+      expect(
+        engine != delegated,
+        isTrue,
+        reason:
+            '${kind.dbValue}：要么引擎扫（kEngineScannedSourceKinds），要么 app '
+            '宿主代扫（AppLibraryScanHost.delegatedScanner），恰好一个',
+      );
+    }
+  });
+
   test('app 能力表恰好覆盖登记里 app 已接的种类', () {
     for (final SourceLibraryKind kind in SourceLibraryKind.values) {
       expect(
