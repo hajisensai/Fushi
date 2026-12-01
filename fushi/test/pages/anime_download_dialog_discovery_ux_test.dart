@@ -745,7 +745,9 @@ void main() {
         if (find.byType(SnackBar).evaluate().isNotEmpty) break;
       }
     });
-    await tester.pump();
+    // 推送成功后选种页关闭（路由退场动画走完），提示留在下面那页的 snack 里。
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(AnimeDownloadDialog), findsNothing);
 
     // ① 推送期间一条字幕都没下——这是「配对推迟到 add 之后」的直接证据。
     expect(
@@ -765,7 +767,10 @@ void main() {
     expect(request.backendTarget, same(_kTarget));
     // ③ 用户得知道字幕还在后头，不能以为字幕功能没了。
     expect(
-      find.textContaining(t.anime_download_subs_deferred),
+      find.descendant(
+        of: find.byType(SnackBar),
+        matching: find.textContaining(t.anime_download_subs_deferred),
+      ),
       findsOneWidget,
       reason: '推送成功必须说清字幕的时序',
     );

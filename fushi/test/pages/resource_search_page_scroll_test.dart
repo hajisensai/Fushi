@@ -378,9 +378,15 @@ void main() {
       findsNothing,
       reason: '种子行应直接挂在选种段的滚动视图里',
     );
+    // 阶段区域 = 弹层外壳（标题 / 取消）之间分给选种段的那块 Expanded。
+    final double stageHeight = tester
+        .getSize(
+          find.byKey(const ValueKey<String>('anime-download-stage:torrents')),
+        )
+        .height;
     expect(
       _viewportHeightOf(tester, firstRow),
-      greaterThan(_phone.height * 0.8),
+      greaterThan(stageHeight * 0.95),
       reason: '种子列表视口应吃满整个阶段区域',
     );
     // 合集 / 单集筛选仍在头部。

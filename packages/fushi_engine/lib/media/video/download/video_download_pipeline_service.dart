@@ -4885,9 +4885,11 @@ class VideoDownloadPipelineService {
 
   /// [existing] 是不是由暂存件 [staged] 落成的 sidecar：内容相同，或它是对过轴的
   /// 那份（经对齐备份能反查到的原稿就是 [staged]）。续跑时上一轮已落盘的产物据此
-  /// 认领，不被当成用户自己放的字幕。
-  static Future<bool> _isSidecarOfStaged(File staged, File existing) async {
+  /// 认领，不被当成用户自己放的字幕。与 [_sidecarBytes] 同一判据：没装对齐器就只认
+  /// 内容相同。
+  Future<bool> _isSidecarOfStaged(File staged, File existing) async {
     if (await _filesHaveSameContent(staged, existing)) return true;
+    if (subtitleAligner == null) return false;
     if (!await staged.exists() || !await existing.exists()) return false;
     final Uint8List? original = await findSubtitleAlignmentOriginal(
       await existing.readAsBytes(),

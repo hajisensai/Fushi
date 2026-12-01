@@ -4,7 +4,8 @@
 // 直接调 `TorrentBackend.addTorrent`，于是同一颗种子有两套任务系统、两份状态：
 // 管线表里没有它，下载页、互联、CLI 都看不到，完成后的导入也走另一条路。那套系统
 // 删掉之后，加种子只剩：
-//   1. 下载管线（`VideoDownloadPipelineService` 经 [TorrentAddCoordinator]）；
+//   1. 下载管线（`VideoDownloadPipelineService`：经 [TorrentAddCoordinator]，
+//      暂停态加种子直接调 `addTorrentMetainfoPaused`）；
 //   2. 互联 host 的引擎路由（对端的 `InterconnectTorrentEngineBackend.addTorrent`
 //      落到本机后端，那是后端实现本身的另一半）。
 // 后端实现文件里的 `Future<bool> addTorrent(` 是声明，不是调用，不受限制。新入口
@@ -25,6 +26,7 @@ const List<String> _roots = <String>[
 /// 允许直接调用后端加种子方法的文件（相对 `fushi/`，`/` 分隔）。
 const Set<String> _allowed = <String>{
   '../packages/fushi_engine/lib/media/torrent/torrent_add_coordinator.dart',
+  '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart',
   '../packages/fushi_engine/lib/sync/torrent_engine/host_torrent_engine_routes.dart',
 };
 

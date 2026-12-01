@@ -237,7 +237,7 @@ void main() {
       ),
       contains(
         'awaitsession.whileOpen('
-        '_loadEmbeddedTorrentKeepIds(store,session.database),);',
+        '_loadEmbeddedTorrentKeepIds(session.database),);',
       ),
     );
     expect(
@@ -247,7 +247,7 @@ void main() {
           'Future<Set<String>> _refreshEmbeddedTorrentKeepIdsInCallback(',
         ),
       ),
-      contains('await_loadEmbeddedTorrentKeepIds(store,callback.database,);'),
+      contains('await_loadEmbeddedTorrentKeepIds(callback.database,);'),
     );
   });
 
