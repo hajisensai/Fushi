@@ -62,10 +62,20 @@ Future<void> main(List<String> args) async {
     exit(2);
   }
 
-  // 作用域里的全部 .dart 文件（目前三条规则都只管 fushi/lib/）。
+  // 作用域里的全部 .dart 文件，以及它们所在的包（分析上下文按包根建）。
   final Set<String> files = <String>{};
+  final Set<String> packageRoots = <String>{};
   for (final RatchetedRule rule in rules) {
     for (final String place in rule.ledger.scope) {
+      final List<String> segments = place.split('/');
+      packageRoots.add(
+        p.join(
+          repo,
+          segments.first == 'packages'
+              ? p.join(segments[0], segments[1])
+              : segments.first,
+        ),
+      );
       final String abs = p.join(repo, place);
       if (place.endsWith('/')) {
         final Directory dir = Directory(abs);
@@ -87,7 +97,7 @@ Future<void> main(List<String> args) async {
   ]..sort();
 
   final AnalysisContextCollection collection = AnalysisContextCollection(
-    includedPaths: <String>[p.join(repo, 'fushi')],
+    includedPaths: packageRoots.toList()..sort(),
     resourceProvider: PhysicalResourceProvider.INSTANCE,
   );
   // rule -> path -> kind -> count
