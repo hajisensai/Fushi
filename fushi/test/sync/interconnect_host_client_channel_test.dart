@@ -10,6 +10,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../helpers/refuse_connect_client.dart';
+
 /// BUG-4403 步骤 11：[InterconnectHostClient] 收到共享 host 通道上——GET 与 POST
 /// 共用同一套选路、per-peer 凭据、钉扎闸与 client 生命周期。
 void main() {
@@ -157,8 +159,8 @@ void main() {
       final InterconnectHostClient client = InterconnectHostClient(
         repository: repository,
         peer: deadLan,
-        httpClient: _RefusingClient(
-          '192.168.1.5',
+        httpClient: RefuseConnectClient(
+          <String>{'192.168.1.5'},
           MockClient((http.Request r) async {
             reached.add(r.url.host);
             return http.Response('{"ok":true}', 200);
@@ -314,23 +316,6 @@ void main() {
       reason: 'cancelPending 之后重建通道，同一个 client 还能继续用',
     );
   });
-}
-
-/// [refusedHost] 像「连接被拒」一样失败：不读请求体就抛（真实 IOClient 建连失败时
-/// 也还没开始写请求体）；其余交给 [inner]。
-class _RefusingClient extends http.BaseClient {
-  _RefusingClient(this.refusedHost, this.inner);
-  final String refusedHost;
-  final http.Client inner;
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    if (request.url.host == refusedHost) {
-      return Future<http.StreamedResponse>.error(
-        http.ClientException('Connection refused', request.url),
-      );
-    }
-    return inner.send(request);
-  }
 }
 
 class _TrackingClient extends http.BaseClient {

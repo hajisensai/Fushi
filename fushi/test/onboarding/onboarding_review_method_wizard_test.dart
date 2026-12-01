@@ -28,6 +28,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/srs/srs_providers.dart';
 
 import '../helpers/test_platform_services.dart';
 
@@ -106,6 +107,9 @@ Future<_HostAppModel> _pumpWizard(WidgetTester tester) async {
       overrides: <Override>[
         appProvider.overrideWith((ref) => app),
         platformServicesProvider.overrideWithValue(testPlatformServices()),
+        // 宿主没接 SRS 存储（本用例不测复习库）：按「复习库不可用」给 null——选了 Fushi 复习
+        // 时制卡落点照样回落默认，不去开一份不存在的库。
+        srsStoreProvider.overrideWith((Ref ref) async => null),
       ],
       child: TranslationProvider(
         child: MaterialApp(

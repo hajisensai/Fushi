@@ -25,6 +25,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:material_ui/material_ui.dart';
+import '../../../helpers/memory_prefs.dart';
 
 VideoMetadataImageRow _row({
   required String kind,
@@ -103,7 +104,12 @@ void _expectCappedRemote(ImageProvider? provider, String url, int width) {
   expect((resized.imageProvider as AppCachedHttpImage).url, url);
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory temp;
   setUpAll(() async {
@@ -258,11 +264,14 @@ void main() {
       ],
     );
     await tester.pumpWidget(
-      MaterialApp(
-        home: RemoteVideoWorkDetailPage(
-          info: const RemoteVideoInfo(id: 'v1', title: 'Work'),
-          metadata: _FakeMetadata(work),
-          onPlay: () {},
+      memoryHostScope(
+        _testHost,
+        MaterialApp(
+          home: RemoteVideoWorkDetailPage(
+            info: const RemoteVideoInfo(id: 'v1', title: 'Work'),
+            metadata: _FakeMetadata(work),
+            onPlay: () {},
+          ),
         ),
       ),
     );
@@ -296,7 +305,7 @@ void main() {
     }
     // 测试环境的 HttpClient 一律 400：图片加载失败与本用例无关，清掉再退出；
     // 拆树后再推一段时间，让入场动效 / 缓存管理器的定时器走完。
-    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(memoryHostScope(_testHost, const SizedBox()));
     await tester.pump(const Duration(seconds: 30));
     while (tester.takeException() != null) {}
   });

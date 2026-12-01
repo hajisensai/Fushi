@@ -118,7 +118,7 @@ class _SrsNoteTypesPageState extends ConsumerState<SrsNoteTypesPage> {
   Future<void> _reload() async {
     try {
       await _load();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsNoteTypesPage.reload', e, stack);
       if (mounted) {
         setState(() {

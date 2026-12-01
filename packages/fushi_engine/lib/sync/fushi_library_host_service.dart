@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataWork;
@@ -149,6 +150,18 @@ void setInterconnectHeader(HttpHeaders headers, String name, String value) {
   if (legacy != null) headers.set(legacy, value);
 }
 
+/// [setInterconnectHeader] 的 Map 版：经共享请求通道发请求的调用方没有 `HttpHeaders`
+/// 对象，往请求头表里写。同一张旧名表、同一条双发规则。
+void setInterconnectHeaderIn(
+  Map<String, String> headers,
+  String name,
+  String value,
+) {
+  headers[name] = value;
+  final String? legacy = kLegacyInterconnectHeaderNames[name];
+  if (legacy != null) headers[legacy] = value;
+}
+
 /// 接收 [name] 时按顺序尝试的 header 名：新名在前，改名前的旧名（若有）在后。
 List<String> interconnectHeaderNameCandidates(String name) {
   final String? legacy = kLegacyInterconnectHeaderNames[name];
@@ -212,6 +225,7 @@ class RemoteLocalAudioInfo {
     'contentId': ?contentId,
   };
 
+  @remoteJsonParser
   static RemoteLocalAudioInfo fromJson(Map<String, Object?> json) {
     final Object? id = json['contentId'];
     return RemoteLocalAudioInfo(
@@ -231,15 +245,6 @@ class RemoteLocalAudioInfo {
 const String kLiveLibraryLocalAudioContentIdCapability =
     'localAudioContentIdV2';
 
-/// [capabilities]（`GET /api/capabilities` 的解码结果，老 host 为 null）是否声明
-/// [kLiveLibraryLocalAudioContentIdCapability]。
-bool interconnectHostReportsLocalAudioContentId(Object? capabilities) {
-  if (capabilities is! Map) return false;
-  final Object? live = capabilities['liveLibrary'];
-  if (live is! Map) return false;
-  return live[kLiveLibraryLocalAudioContentIdCapability] == true;
-}
-
 /// `liveLibrary` 里声明「host 列得出删除墓碑」（`GET /api/tombstones`，
 /// [DeletionTombstoneHost]）的能力位。没有这一位的 host 若对该端点回 404，就是
 /// 版本过旧（拍板 other-sync-peer-version-errors）。
@@ -248,32 +253,6 @@ const String kLiveLibraryDeletionTombstonesCapability = 'deletionTombstones';
 /// `liveLibrary` 里声明「host 能删视频」（`DELETE /api/library/videos/<id>`，
 /// [VideoDeletionHost]）的能力位。语义同 [kLiveLibraryDeletionTombstonesCapability]。
 const String kLiveLibraryVideoDeletionCapability = 'videoDeletion';
-
-/// host 对 `liveLibrary` 里某一能力位的声明状态。
-///
-/// 同步维度在 host 上走不通（端点 404 / 能力位不是 true）时，靠它区分两种情形：
-/// - [undeclared]：host 根本不认识这一位（或连 `/api/capabilities` 都没有）——它的
-///   Fushi 比这个能力旧，升级对端就能同步；
-/// - [declaredOff]：host 认识这一位但说不支持（例如无头服务端没有 PDF 引擎）——升级
-///   解决不了，是那台设备的能力边界。
-enum LiveLibraryCapabilityState { supported, declaredOff, undeclared }
-
-/// 读 [capabilities]（`GET /api/capabilities` 的解码结果，老 host 为 null）里
-/// `liveLibrary.<key>` 的声明状态：`true` → supported；键在但不是 `true` →
-/// declaredOff；键 / `liveLibrary` 段 / 整个能力表缺失 → undeclared。
-LiveLibraryCapabilityState liveLibraryCapabilityState(
-  Object? capabilities,
-  String key,
-) {
-  if (capabilities is! Map) return LiveLibraryCapabilityState.undeclared;
-  final Object? live = capabilities['liveLibrary'];
-  if (live is! Map || !live.containsKey(key)) {
-    return LiveLibraryCapabilityState.undeclared;
-  }
-  return live[key] == true
-      ? LiveLibraryCapabilityState.supported
-      : LiveLibraryCapabilityState.declaredOff;
-}
 
 /// 旧名兼容：本地音频 diff 已并入 [SyncKeyDiff]。
 @Deprecated('已并入 SyncKeyDiff（computeKeyUnionDiff），请改用新名')
@@ -383,6 +362,7 @@ class RemoteAudiobookInfo {
     if (locked) 'locked': true,
   };
 
+  @remoteJsonParser
   static RemoteAudiobookInfo fromJson(Map<String, Object?> json) =>
       RemoteAudiobookInfo(
         bookKey: json['bookKey']?.toString() ?? '',
@@ -693,6 +673,7 @@ class RemoteDictionaryInfo {
     if (defaultEnabled != null) 'defaultEnabled': defaultEnabled,
   };
 
+  @remoteJsonParser
   static RemoteDictionaryInfo fromJson(Map<String, Object?> json) =>
       RemoteDictionaryInfo(
         name: json['name']?.toString() ?? '',
@@ -863,7 +844,7 @@ class RemoteBookInfo {
     this.hasMangaChapters = false,
     this.hasPdfContent = false,
     this.mangaReadingMode,
-    this.mangaReaderOverrides = const <String, Object?>{},
+    this.mangaReaderOverridesJson = '{}',
     this.mangaReaderOverrideUpdatedAt = 0,
     this.mangaReaderOverrideDeleted = false,
     this.locked = false,
@@ -911,7 +892,16 @@ class RemoteBookInfo {
   /// 判定）。additive；下载落地时作为初始值带过来（无持续 LWW——列无时间戳，
   /// 后续调整各端各自记忆）。
   final String? mangaReadingMode;
-  final Map<String, Object?> mangaReaderOverrides;
+
+  /// host 端该漫画的阅读器覆写表（`manga_reader_overrides.overridesJson`），规范化的
+  /// JSON 对象文本（空值键已剔除，空表 = `'{}'`），由 [canonicalMangaReaderOverridesJson]
+  /// 在形状边界产出。覆写表对同步层是不透明载荷，不以原始 JSON `Map` 带出
+  /// （fushi_lints `fushi_remote_json_parse`）；wire 仍是对象 `'mangaReaderOverrides'`。
+  final String mangaReaderOverridesJson;
+
+  /// 覆写表非空（[mangaReaderOverridesJson] 不是空对象）。
+  bool get hasMangaReaderOverrides => mangaReaderOverridesJson != '{}';
+
   final int mangaReaderOverrideUpdatedAt;
   final bool mangaReaderOverrideDeleted;
 
@@ -1033,8 +1023,8 @@ class RemoteBookInfo {
     if (hasMangaChapters) 'hasMangaChapters': true,
     if (hasPdfContent) 'hasPdfContent': true,
     if (_isNonEmpty(mangaReadingMode)) 'mangaReadingMode': mangaReadingMode,
-    if (mangaReaderOverrides.isNotEmpty || mangaReaderOverrideDeleted)
-      'mangaReaderOverrides': mangaReaderOverrides,
+    if (hasMangaReaderOverrides || mangaReaderOverrideDeleted)
+      'mangaReaderOverrides': jsonDecode(mangaReaderOverridesJson),
     if (mangaReaderOverrideUpdatedAt > 0)
       'mangaReaderOverrideUpdatedAt': mangaReaderOverrideUpdatedAt,
     if (mangaReaderOverrideDeleted) 'mangaReaderOverrideDeleted': true,
@@ -1063,7 +1053,7 @@ class RemoteBookInfo {
     bool? hasMangaChapters,
     bool? hasPdfContent,
     String? mangaReadingMode,
-    Map<String, Object?>? mangaReaderOverrides,
+    String? mangaReaderOverridesJson,
     int? mangaReaderOverrideUpdatedAt,
     bool? mangaReaderOverrideDeleted,
     bool? locked,
@@ -1091,7 +1081,8 @@ class RemoteBookInfo {
     hasMangaChapters: hasMangaChapters ?? this.hasMangaChapters,
     hasPdfContent: hasPdfContent ?? this.hasPdfContent,
     mangaReadingMode: mangaReadingMode ?? this.mangaReadingMode,
-    mangaReaderOverrides: mangaReaderOverrides ?? this.mangaReaderOverrides,
+    mangaReaderOverridesJson:
+        mangaReaderOverridesJson ?? this.mangaReaderOverridesJson,
     mangaReaderOverrideUpdatedAt:
         mangaReaderOverrideUpdatedAt ?? this.mangaReaderOverrideUpdatedAt,
     mangaReaderOverrideDeleted:
@@ -1099,6 +1090,7 @@ class RemoteBookInfo {
     locked: locked ?? this.locked,
   );
 
+  @remoteJsonParser
   static RemoteBookInfo fromJson(Map<String, Object?> json) {
     final String? coverUrl = _jsonString(json['coverUrl']);
     final String? coverPath = _jsonString(json['coverPath']);
@@ -1138,7 +1130,9 @@ class RemoteBookInfo {
       hasMangaChapters: json['hasMangaChapters'] == true,
       hasPdfContent: json['hasPdfContent'] == true,
       mangaReadingMode: _jsonString(json['mangaReadingMode']),
-      mangaReaderOverrides: _jsonObjectMap(json['mangaReaderOverrides']),
+      mangaReaderOverridesJson: canonicalMangaReaderOverridesJson(
+        json['mangaReaderOverrides'],
+      ),
       mangaReaderOverrideUpdatedAt: _jsonNonNegativeInt(
         json['mangaReaderOverrideUpdatedAt'],
       ),
@@ -1201,6 +1195,7 @@ class RemoteActivityEvent {
   };
 
   /// 宽容解码：字段缺失/类型错给安全默认（坏一条不拖垮整个列表由调用方 skip）。
+  @remoteJsonParser
   static RemoteActivityEvent fromJson(Map<String, Object?> json) {
     return RemoteActivityEvent(
       eventType: json['eventType']?.toString() ?? '',
@@ -1222,13 +1217,16 @@ int _jsonNonNegativeInt(Object? raw) {
   return 0;
 }
 
-Map<String, Object?> _jsonObjectMap(Object? raw) {
-  if (raw is! Map) return const <String, Object?>{};
-  return <String, Object?>{
-    for (final MapEntry<Object?, Object?> e in raw.entries)
-      e.key.toString(): e.value,
-  };
-}
+/// 漫画阅读器覆写表的唯一规范化：任意 JSON 值 → JSON 对象文本（键转字符串、空值键
+/// 剔除；非对象 = 空表 `'{}'`）。互联书目（[RemoteBookInfo]）、同步 sidecar、host 端
+/// 从库行组书目三处共用这一把尺子，覆写表不以原始 JSON `Map` 越过形状边界。
+@remoteJsonParser
+String canonicalMangaReaderOverridesJson(Object? raw) =>
+    jsonEncode(<String, Object?>{
+      if (raw is Map)
+        for (final MapEntry<Object?, Object?> e in raw.entries)
+          if (e.value != null) e.key.toString(): e.value,
+    });
 
 /// 按 `sanitizeTtuFilename(title)` union 的书籍同步 diff 结果。
 ///
@@ -1369,6 +1367,7 @@ class RemoteBookProgress {
     'updatedAtMs': updatedAtMs,
   };
 
+  @remoteJsonParser
   static RemoteBookProgress fromJson(Map<String, Object?> json) =>
       RemoteBookProgress(
         sectionIndex: _jsonInt(json['sectionIndex']) ?? 0,
@@ -1427,6 +1426,7 @@ class RemoteMangaManifest {
       ],
   };
 
+  @remoteJsonParser
   static RemoteMangaManifest fromJson(Map<String, Object?> json) {
     final Object? rawPages = json['pages'];
     final Object? rawChapters = json['chapters'];
@@ -2223,6 +2223,7 @@ class VideoPlaybackSyncState {
     },
   };
 
+  @remoteJsonParser
   static VideoPlaybackSyncState fromJson(Map<String, Object?> json) =>
       VideoPlaybackSyncState(
         delayMs: _jsonInt(json['delayMs']) ?? 0,
@@ -2487,6 +2488,7 @@ class LivePositionWriteOutcome {
   };
 
   /// 解析失败（非 Map、缺字段、`result` 未知）返回 null，不抛；调用方按「未确认」处理。
+  @remoteJsonParser
   static LivePositionWriteOutcome? tryParse(Object? json) {
     if (json is! Map) return null;
     final LiveWriteResult? result = _liveWriteResultOf(json['result']);
@@ -2517,6 +2519,7 @@ class LiveBookProgressWriteOutcome {
   };
 
   /// 解析失败（非 Map、缺 `progress`、`result` 未知）返回 null，不抛。
+  @remoteJsonParser
   static LiveBookProgressWriteOutcome? tryParse(Object? json) {
     if (json is! Map) return null;
     final LiveWriteResult? result = _liveWriteResultOf(json['result']);
@@ -3390,6 +3393,7 @@ class RemoteVideoInfo {
     stream: stream,
   );
 
+  @remoteJsonParser
   static RemoteVideoInfo fromJson(Map<String, Object?> json) {
     final String? coverUrl = _jsonString(json['coverUrl']);
     final String? coverPath = _jsonString(json['coverPath']);
@@ -3615,6 +3619,7 @@ class RemoteVideoStreamUrls {
   /// 退回只用 [subtitleUrl] / [subtitleFileName] 这一条的旧行为。
   final List<RemoteVideoSidecarSubtitle> sidecarSubtitles;
 
+  @remoteJsonParser
   static RemoteVideoStreamUrls fromJson(Map<String, Object?> json) {
     final String streamUrl = json['url']?.toString() ?? '';
     final String? subtitleUrl = json['subtitleUrl']?.toString();

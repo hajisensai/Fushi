@@ -24,6 +24,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// BUG-4691：「配对与设备 → 已添加的设备」逐地址成行（排序 = 组内选路优先级，开关 /
 /// 测试结果 / 重新配对都按地址）。配对一台服务器后 host 公布的第二条地址被学进来，

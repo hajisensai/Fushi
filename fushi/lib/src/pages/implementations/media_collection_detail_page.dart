@@ -1902,55 +1902,26 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 而它属于下载中心——模块关掉时那个页面本身已不可达，入口留着就是一个点了会把
   /// 用户推进一条不存在流程的按钮。同域的 `home_page.dart` 早就按「页面不可达时
   /// 入口就不该渲染」处理（`_downloadsReachable`），这里补齐。
-  ///
-  /// 🔴 **容器缺席要容忍，不能让整页 build 抛**：本页有 8 个 widget 测试把它直接
-  /// 挂在 `MaterialApp` 下、**不带 `ProviderScope`**（它此前的功能没有一处在 build
-  /// 路径上需要 Riverpod——第一次用到容器是「打开字幕工作台」那个方法体里）。裸调
-  /// `ProviderScope.containerOf` 会把「一个入口该不该显示」变成整页崩溃的理由，
-  /// 三个 suite 共 14 条用例当场全红。缺席只可能发生在测试里：三个生产装配点
-  /// （本页推相关合集、`video_work_detail_page`、路由表）全都在 `runApp` 的
-  /// [UncontrolledProviderScope] 之内，所以缺席时回落 `true`（= 改动前的行为）
-  /// 既不影响合规，也让那些不关心下载入口的用例继续测它们本来要测的东西。
-  bool get _downloadsAvailable {
-    final ProviderContainer? container = _maybeProviderContainer();
-    if (container == null) return true;
-    return container
-        .read(appProvider)
-        .moduleVisibility
-        .isEnabled(ModuleId.browse);
-  }
+  bool get _downloadsAvailable =>
+      _app.moduleVisibility.isEnabled(ModuleId.browse);
 
   /// 宽屏版式：true = 海报横幅（与竖屏同形，fanart 横幅在顶、清楚露出），false =
   /// 两栏。用户在右上角切换，跨作品记住（偏好 `video_detail_poster_layout`）。
-  /// 没有 [ProviderScope]（部分 widget 测试）时恒为两栏。
   bool get _posterLayout =>
-      _posterLayoutOverride ??
-      (_maybeProviderContainer()
-              ?.read(appProvider)
-              .prefsRepo
-              .videoDetailPosterLayout ??
-          false);
+      _posterLayoutOverride ?? _app.prefsRepo.videoDetailPosterLayout;
   bool? _posterLayoutOverride;
 
   Future<void> _togglePosterLayout() async {
     final bool next = !_posterLayout;
     setState(() => _posterLayoutOverride = next);
-    await _maybeProviderContainer()
-        ?.read(appProvider)
-        .prefsRepo
-        .setVideoDetailPosterLayout(next);
+    await _app.prefsRepo.setVideoDetailPosterLayout(next);
   }
 
-  /// 本页所在树上的 Riverpod 容器；没有 [ProviderScope] 时返回 null。
-  ///
-  /// 用 `getElementForInheritedWidgetOfExactType` 而不是 `dependOnInherited...`：
-  /// 与 `containerOf(listen: false)` 同语义——只取一次值，不为它注册重建依赖。
-  ProviderContainer? _maybeProviderContainer() {
-    final InheritedElement? element = context
-        .getElementForInheritedWidgetOfExactType<UncontrolledProviderScope>();
-    final Widget? widget = element?.widget;
-    return widget is UncontrolledProviderScope ? widget.container : null;
-  }
+  /// 宿主的 [AppModel]：只取一次值，不为它注册重建依赖。本页的生产装配点（推相关
+  /// 合集、`video_work_detail_page`、路由表）都在根 `ProviderScope` 之内，测试同样
+  /// 挂上并注入偏好；取不到容器就抛，不当成「模块开着 / 追踪关」放行。
+  AppModel get _app =>
+      ProviderScope.containerOf(context, listen: false).read(appProvider);
 
   /// 文件名解出的集号；解不出回落集级刮削行的 episodeNumber（两者都无 → null）。
   int? _episodeNumberOf(CollectionEpisodeSlot slot) =>
@@ -3462,11 +3433,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
             case final String id when marker.supports(id))
           id,
     ];
-    // No container only in widget tests (see [_downloadsAvailable]): nobody
-    // listens to the marks there.
-    final LibraryFinishTracking tracking =
-        _maybeProviderContainer()?.read(appProvider).libraryFinishTracking ??
-        LibraryFinishTracking.none;
+    final LibraryFinishTracking tracking = _app.libraryFinishTracking;
     final WatchedMarkResult result;
     try {
       result = await setVideosWatched(
@@ -3694,11 +3661,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       context,
       title: t.video_watch_progress_clear,
       message: t.library_progress_reset_video_message,
-      // 容器缺席（不挂 ProviderScope 的 widget 测试）按「追踪关」处理：只是少一行
-      // 「追踪站点进度不回退」的说明，与 [_downloadsAvailable] 同一容忍约定。
-      trackingOn:
-          _maybeProviderContainer()?.read(appProvider).isMediaTrackingOn ??
-          false,
+      trackingOn: _app.isMediaTrackingOn,
       itemTitle: local.title,
     );
     if (records == null || !mounted) return;

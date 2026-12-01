@@ -119,7 +119,6 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     peer: widget.peer,
     httpClient: widget.httpClient,
   );
-  late http.Client _dictionaryHttp = widget.httpClient ?? http.Client();
   late FushiRemoteLookupClient _lookup = _createLookup();
   Map<String, dynamic> _state = <String, dynamic>{};
   List<Map<String, dynamic>> _cues = <Map<String, dynamic>>[];
@@ -228,7 +227,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   FushiRemoteLookupClient _createLookup() => FushiRemoteLookupClient(
     repo: widget.repository,
     onlyCandidate: widget.peer,
-    httpClient: _client.guardPlaintext(_dictionaryHttp),
+    httpClient: widget.httpClient,
     pinnedClientFactory: _client.pinnedClientFactory,
   );
 
@@ -243,7 +242,6 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         if (_foreground) return;
         _foreground = true;
         _generation++;
-        _dictionaryHttp = widget.httpClient ?? http.Client();
         _lookup = _createLookup();
         _clock?.cancel();
         _clock = Timer.periodic(
@@ -260,7 +258,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         _retry?.cancel();
         _cancelFavoriteWait();
         final String? lookupContext = _dropLookupSession();
-        _dictionaryHttp.close();
+        _lookup.cancelPending();
         _client.cancelPending();
         _disconnecting = _disconnecting.then(
           (_) => _disconnect(lookupContextId: lookupContext),
@@ -286,7 +284,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     _lookupContextId = null;
     _lookupSerial++;
     _popup.dispose();
-    _dictionaryHttp.close();
+    _lookup.cancelPending();
     _client.cancelPending();
     _generation++;
     _clock?.cancel();
@@ -2059,13 +2057,11 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
           onCloseVideo: canCloseVideo ? () => unawaited(closeVideo()) : null,
           onOpenTouchpad: available ? () => setTouchpad(true) : null,
           onSeek: available ? (Duration to) => unawaited(seekTo(to)) : null,
-          onCustomizeControls: _prefs == null
-              ? null
-              : () => unawaited(
-                  runWithLookupPopupHidden<void>(
-                    () => showVideoRemoteControlEditor(context, prefs: _prefs),
-                  ),
-                ),
+          onCustomizeControls: () => unawaited(
+            runWithLookupPopupHidden<void>(
+              () => showVideoRemoteControlEditor(context, prefs: _prefs),
+            ),
+          ),
         ),
       ),
     );
@@ -2263,12 +2259,10 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     return null;
   }
 
-  /// 按钮布局读偏好（偏好仓库未就绪时用出厂布局）。
-  PreferencesRepository? get _prefs =>
-      mixinAppModel.isPreferencesReady ? mixinAppModel.prefsRepo : null;
+  /// 按钮布局读偏好。
+  PreferencesRepository get _prefs => mixinAppModel.prefsRepo;
 
-  VideoRemoteControlLayout _controlLayout() =>
-      _prefs?.videoRemoteControlLayout ?? VideoRemoteControlLayout.defaults;
+  VideoRemoteControlLayout _controlLayout() => _prefs.videoRemoteControlLayout;
 
   /// 遥控协议没有倍速与电脑端字幕显隐命令：这两个按钮置灰而不是点了没反应。
   /// 选集 / 字幕轨 / 音量要电脑在快照里声明支持（旧版电脑置灰）；选集还要有

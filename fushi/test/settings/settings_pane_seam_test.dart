@@ -36,6 +36,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 class _SeamTestAppModel extends AppModel {
   _SeamTestAppModel() : super(testPlatformServices());

@@ -197,6 +197,8 @@ void main() {
     setUp(() async {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
       repo = DictionaryRepository(db);
+      // 生产里仓库在初始化完成前装载；装载前读派生数据抛（BUG-5637）。
+      await repo.loadFromDb();
       await repo.persistDictionary(
         Dictionary(name: 'JMdict [2026-05-17]', formatKey: 'yomitan', order: 0),
       );

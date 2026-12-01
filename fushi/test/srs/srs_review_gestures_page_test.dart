@@ -22,6 +22,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 手势映射与「只留重来 / 良好」放内存里（不碰数据库）。
 class _GesturesApp extends AppModel {
@@ -52,6 +53,7 @@ Future<void> _pump(
   tester.view.physicalSize = const Size(900, 2600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[appProvider.overrideWith((Ref ref) => app)],
