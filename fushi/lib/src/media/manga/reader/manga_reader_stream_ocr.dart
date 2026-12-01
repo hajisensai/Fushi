@@ -28,7 +28,6 @@ import 'package:fushi/src/media/manga/reader/manga_stream_ocr_types.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
-import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 
@@ -229,16 +228,7 @@ class LocalMangaStreamPageRecognizer
     final String relativeUrl = normalizeMangaUrl(
       p.relative(pageFile.path, from: imageDirPath),
     );
-    final String cacheDir = await session.ocrPage(relativeUrl);
-    final OcrPageResult? result = await MangaOcrFilePageCache(
-      cacheDir: Directory(cacheDir),
-      pages: <MangaOcrPageFile>[
-        MangaOcrPageFile(file: pageFile, relativeUrl: relativeUrl),
-      ],
-    ).read(0);
-    if (result == null) {
-      throw StateError('OCR page cache missing for $relativeUrl');
-    }
+    final OcrPageResult result = await session.ocrPage(relativeUrl);
     return buildMangaPayloadFromResults(
       <MangaOcrPageFile>[
         MangaOcrPageFile(file: pageFile, relativeUrl: relativeUrl),

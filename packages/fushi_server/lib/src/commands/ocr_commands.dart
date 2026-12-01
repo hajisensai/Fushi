@@ -41,7 +41,6 @@ import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
-import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
 import 'package:fushi_engine/ocr/manga_ocr_volume_runner.dart';
@@ -610,7 +609,7 @@ class OcrCommands extends CliModule {
     return reports;
   }
 
-  /// 漫画整页管线：普通页会话 + `ocrPage`（检测器 + 补检 + 逐块识别），结果从逐页缓存读回。
+  /// 漫画整页管线：普通页会话 + `ocrPage`（检测器 + 补检 + 逐块识别），结果由会话直接交回。
   Future<List<Map<String, Object?>>> _screenPageMode(
     MangaOcrServiceImpl service,
     List<File> images,
@@ -620,46 +619,33 @@ class OcrCommands extends CliModule {
     for (final File image in images) {
       final String dir = image.parent.path;
       final String name = p.basename(image.path);
-      final String cacheDir = await service.resolvePageCacheDirPath(
-        imageDirPath: dir,
-      );
+      final String signature = await service.resolveEngineSignature();
       final List<MangaOcrPageFile> page = <MangaOcrPageFile>[
         MangaOcrPageFile(file: image, relativeUrl: name),
       ];
-      final MangaOcrFilePageCache pageCache = MangaOcrFilePageCache(
-        cacheDir: Directory(cacheDir),
-        pages: page,
-      );
       final Stopwatch open = Stopwatch()..start();
       final MangaOcrPageSession session = await service.openPageSession(
         imageDirPath: dir,
       );
       final int sessionMs = open.elapsedMilliseconds;
       final List<int> runsMs = <int>[];
+      // `--repeat` 已校验为正整数，循环至少跑一轮，结果取最后一轮。
+      late OcrPageResult result;
       try {
         for (int i = 0; i < repeat; i++) {
           // 每轮计时前作废这一页的缓存，走与 `--redo` 同一入口（含同源旧签名）。
           await discardMangaOcrRedoCaches(
             imageDirPath: dir,
-            cacheDirPath: cacheDir,
+            engineSignature: signature,
             pages: page,
             wholeVolume: false,
           );
           final Stopwatch run = Stopwatch()..start();
-          await session.ocrPage(name);
+          result = await session.ocrPage(name);
           runsMs.add(run.elapsedMilliseconds);
         }
       } finally {
         await session.close();
-      }
-      final OcrPageResult? result = await pageCache.read(0);
-      if (result == null) {
-        throw StateError(
-          tr(
-            '$name 识别后没有逐页缓存',
-            '$name has no per-page cache after recognition',
-          ),
-        );
       }
       reports.add(<String, Object?>{
         'mode': 'page',
@@ -772,9 +758,6 @@ class OcrCommands extends CliModule {
           ? null
           : MangaAiOcrCache.forVolume(dir, provider);
 
-      final String cacheDir = await service.resolvePageCacheDirPath(
-        imageDirPath: dir,
-      );
       final bool redo = leaf['redo'] as bool;
       final List<MangaOcrPageFile> targets = selection == null
           ? pages
@@ -782,7 +765,7 @@ class OcrCommands extends CliModule {
       if (redo) {
         await discardMangaOcrRedoCaches(
           imageDirPath: dir,
-          cacheDirPath: cacheDir,
+          engineSignature: await service.resolveEngineSignature(),
           pages: targets,
           wholeVolume: selection == null,
         );
@@ -795,12 +778,7 @@ class OcrCommands extends CliModule {
         if (selection == null) {
           payload = await _runWholeVolume(service, dir, row.title);
         } else {
-          final MokuroPayload fresh = await _runPages(
-            service,
-            dir,
-            cacheDir,
-            targets,
-          );
+          final MokuroPayload fresh = await _runPages(service, dir, targets);
           final File existing = File(mangaJsonPath);
           if (!await existing.exists()) {
             _io.err.writeln(
@@ -905,43 +883,26 @@ class OcrCommands extends CliModule {
     return parseMangaJson(await File(path).readAsString());
   }
 
-  /// 指定页：页级会话逐页识别进逐页缓存（与阅读器「边看边 OCR」同一缓存），再按页名
-  /// 读回组装成只含这些页的 payload。
+  /// 指定页：页级会话逐页识别进逐页缓存（与阅读器「边看边 OCR」同一缓存），用会话
+  /// 交回的各页结果组装成只含这些页的 payload。
   Future<MokuroPayload> _runPages(
     MangaOcrServiceImpl service,
     String dir,
-    String cacheDir,
     List<MangaOcrPageFile> targets,
   ) async {
     final MangaOcrPageSession session = await service.openPageSession(
       imageDirPath: dir,
     );
+    final List<OcrPageResult> results = <OcrPageResult>[];
     try {
       for (int i = 0; i < targets.length; i++) {
-        await session.ocrPage(targets[i].relativeUrl);
+        results.add(await session.ocrPage(targets[i].relativeUrl));
         _io.err.writeln(
           'page ${i + 1}/${targets.length} ${targets[i].relativeUrl}',
         );
       }
     } finally {
       await session.close();
-    }
-    final MangaOcrFilePageCache cache = MangaOcrFilePageCache(
-      cacheDir: Directory(cacheDir),
-      pages: targets,
-    );
-    final List<OcrPageResult> results = <OcrPageResult>[];
-    for (int i = 0; i < targets.length; i++) {
-      final OcrPageResult? result = await cache.read(i);
-      if (result == null) {
-        throw StateError(
-          tr(
-            '页 ${targets[i].relativeUrl} 识别后没有逐页缓存',
-            'Page ${targets[i].relativeUrl} has no per-page cache after recognition',
-          ),
-        );
-      }
-      results.add(result);
     }
     return buildMangaPayloadFromResults(targets, results);
   }
@@ -1227,18 +1188,19 @@ class _PanelModelFile implements DownloadableModelFile {
 /// [MangaOcrVolume.discardCachedPages]），本签名加「只缺行几何」的同源旧签名一起作废
 /// ——只删本签名的话，整卷任务会拿旧目录只补几何、文字一个不重认（BUG-2813 同类）。
 ///
-/// [cacheDirPath] 是 `resolvePageCacheDirPath` 的结果（末段即引擎签名）；
-/// [wholeVolume] 为真时删整个签名目录，否则只删 [pages] 各页的缓存文件。
+/// [engineSignature] 取服务直接给出的签名（`MangaOcrPageService.resolveEngineSignature`，
+/// 与页会话 / 整卷任务同源），不从路径反推；[wholeVolume] 为真时删整个签名目录，
+/// 否则只删 [pages] 各页的缓存文件。
 Future<void> discardMangaOcrRedoCaches({
   required String imageDirPath,
-  required String cacheDirPath,
+  required String engineSignature,
   required List<MangaOcrPageFile> pages,
   required bool wholeVolume,
 }) async {
   final MangaOcrVolume volume = MangaOcrVolume.open(
     engine: MangaOcrEngineId.localOnnx,
     imageDirPath: imageDirPath,
-    engineSignature: p.basename(cacheDirPath),
+    engineSignature: engineSignature,
     pages: pages,
   );
   if (wholeVolume) {

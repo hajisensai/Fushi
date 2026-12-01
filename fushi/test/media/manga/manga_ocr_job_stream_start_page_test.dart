@@ -68,14 +68,7 @@ class _FolderJobService implements MangaOcrService, MangaOcrPageService {
   Future<int> deleteModels() async => 0;
 
   @override
-  Future<String> resolvePageCacheDirPath({
-    required String imageDirPath,
-  }) async => p.join(
-    imageDirPath,
-    kMangaOcrOutDirName,
-    kMangaOcrPagesCacheDirName,
-    _signature,
-  );
+  Future<String> resolveEngineSignature() async => _signature;
 
   @override
   Future<MangaOcrPageSession> openPageSession({

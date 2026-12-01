@@ -277,7 +277,7 @@ void main() {
 
       await discardMangaOcrRedoCaches(
         imageDirPath: tmp.path,
-        cacheDirPath: current.path,
+        engineSignature: signature,
         pages: const <MangaOcrPageFile>[],
         wholeVolume: true,
       );
@@ -315,7 +315,7 @@ void main() {
 
       await discardMangaOcrRedoCaches(
         imageDirPath: tmp.path,
-        cacheDirPath: mangaOcrPageCacheDirectory(tmp.path, signature).path,
+        engineSignature: signature,
         pages: <MangaOcrPageFile>[target],
         wholeVolume: false,
       );

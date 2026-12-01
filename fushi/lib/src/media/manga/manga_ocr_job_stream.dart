@@ -14,8 +14,6 @@ library;
 
 import 'dart:async';
 
-import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/manga/external_mokuro_runner.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
@@ -228,11 +226,7 @@ Future<String> _engineSignature(MangaOcrJobSpec spec) async {
     case MangaOcrEngineId.localOnnx:
       final MangaOcrService service = spec.engines.service;
       if (service is MangaOcrPageService) {
-        return p.basename(
-          await (service as MangaOcrPageService).resolvePageCacheDirPath(
-            imageDirPath: spec.imageDirPath,
-          ),
-        );
+        return (service as MangaOcrPageService).resolveEngineSignature();
       }
       return resolveInstalledLocalMangaOcrEngineSignature(
         model: spec.engines.localModel ?? kDefaultMangaOcrLocalModel,

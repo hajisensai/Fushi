@@ -3289,11 +3289,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     try {
       final MangaOcrService local = ref.read(mangaOcrServiceProvider);
       if (local is! MangaOcrPageService) return false;
-      final String cacheDir = await (local as MangaOcrPageService)
-          .resolvePageCacheDirPath(imageDirPath: directory);
+      final String signature = await (local as MangaOcrPageService)
+          .resolveEngineSignature();
       return isMangaOcrRelayoutPending(
         _payload?.ocr,
-        localEngineSignature: p.basename(cacheDir),
+        localEngineSignature: signature,
       );
     } catch (error, stack) {
       ErrorLogService.instance.log(
@@ -3312,18 +3312,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   ) async {
     try {
       final MangaOcrService localService = ref.read(mangaOcrServiceProvider);
-      final String? localCachePath = localService is MangaOcrPageService
-          ? await (localService as MangaOcrPageService).resolvePageCacheDirPath(
-              imageDirPath: managedDirectory,
-            )
+      final String? localSignature = localService is MangaOcrPageService
+          ? await (localService as MangaOcrPageService).resolveEngineSignature()
           : null;
       final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
         managedDirectory: managedDirectory,
         basePayload: loadedPayload,
         mangaJsonPath: mangaJsonPath,
-        localEngineSignature: localCachePath == null
-            ? null
-            : p.basename(localCachePath),
+        localEngineSignature: localSignature,
       );
       final MokuroPayload? current = _payload;
       if (!mounted ||

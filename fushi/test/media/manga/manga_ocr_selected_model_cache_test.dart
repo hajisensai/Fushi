@@ -12,16 +12,14 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 class _SelectedModelService implements MangaOcrService, MangaOcrPageService {
-  _SelectedModelService(this.cachePath);
-  final String cachePath;
+  _SelectedModelService(this.signature);
+  final String signature;
   int jobs = 0;
 
   @override
   bool get isSupportedPlatform => true;
   @override
-  Future<String> resolvePageCacheDirPath({
-    required String imageDirPath,
-  }) async => cachePath;
+  Future<String> resolveEngineSignature() async => signature;
   @override
   Stream<MangaOcrVolumeEvent> ocrFolder({
     required String imageDirPath,
@@ -95,7 +93,7 @@ void main() {
         ),
       );
       final _SelectedModelService service = _SelectedModelService(
-        selected.path,
+        'selected-model-fingerprint',
       );
       MangaOcrJobSpec spec(bool onlyMissing) => MangaOcrJobSpec(
         engine: MangaOcrEngineId.localOnnx,

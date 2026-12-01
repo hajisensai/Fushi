@@ -15,11 +15,15 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// 引用了这些 API 的文件就算「触碰逐页缓存」。
+/// 引用了这些 API 的文件就算「触碰逐页缓存」：逐页缓存的目录 / 文件推导、两种缓存
+/// 格式、整卷编排 [MangaOcrVolume]，以及能拿到缓存身份的入口——引擎签名
+/// （`resolveEngineSignature`，拼上 `mangaOcrPageCacheDirectory` 就是缓存目录）与
+/// 页会话的 `ocrPage`（会写逐页缓存）。页级接口本身不交出缓存路径（`ocrPage` 只回
+/// 页结果），这里把入口也列上，免得新宿主拿签名自己拼路径再删。
 final RegExp _pageCacheApi = RegExp(
-  r'resolvePageCacheDirPath|mangaOcrPageCacheDirectory|'
-  r'kMangaOcrPagesCacheDirName|MangaOcrFilePageCache|MangaOcrImagePageCache|'
-  r'MangaOcrPageCacheStore|\.pageFile\(',
+  r'mangaOcrPageCacheDirectory|kMangaOcrPagesCacheDirName|'
+  r'MangaOcrFilePageCache|MangaOcrImagePageCache|MangaOcrPageCacheStore|'
+  r'MangaOcrVolume\b|resolveEngineSignature|\.ocrPage\(|\.pageFile\(',
 );
 
 final RegExp _delete = RegExp(r'\.delete(Sync)?\(');
@@ -49,6 +53,22 @@ Iterable<File> _dartFiles(String root) => Directory(root)
 String _key(File f) => f.path.replaceAll(r'\', '/');
 
 void main() {
+  test('能拿到缓存身份的入口都算触碰逐页缓存（只调页会话 / 只拿签名也算）', () {
+    for (final String source in <String>[
+      "await session.ocrPage('p1.png');",
+      'final String sig = await service.resolveEngineSignature();',
+      'MangaOcrVolume.open(engine: e, imageDirPath: d, engineSignature: s)',
+      'mangaOcrPageCacheDirectory(dir, sig)',
+    ]) {
+      expect(_pageCacheApi.hasMatch(source), isTrue, reason: source);
+    }
+    expect(
+      _pageCacheApi.hasMatch('MangaOcrVolumeEvent event'),
+      isFalse,
+      reason: '整卷事件类型不碰缓存',
+    );
+  });
+
   test('触碰逐页缓存的宿主文件不手写删除，只经 MangaOcrVolume 的作废入口', () {
     final Map<String, int> found = <String, int>{};
     for (final String root in <String>[

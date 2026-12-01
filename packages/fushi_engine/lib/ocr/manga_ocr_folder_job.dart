@@ -399,7 +399,73 @@ Future<String> runMangaOcrFolderJob({
   required OcrRecognizer recognizer,
   required String engineSignature,
   OcrPageTextSweeper? sweeper,
-  List<String>? relativeUrls,
+  int startPage = 0,
+  OcrCancelToken? cancelToken,
+  OcrProgressCallback? onProgress,
+  Future<img.Image> Function(File file)? decodePage,
+  String? Function()? takeFocus,
+}) async {
+  final ({MangaOcrVolume volume, List<OcrPageResult> results}) run =
+      await _runMangaOcrPages(
+        imageDirPath: imageDirPath,
+        detector: detector,
+        recognizer: recognizer,
+        engineSignature: engineSignature,
+        sweeper: sweeper,
+        startPage: startPage,
+        cancelToken: cancelToken,
+        onProgress: onProgress,
+        decodePage: decodePage,
+        takeFocus: takeFocus,
+      );
+  final MangaOcrPageCacheStore<Object> store = run.volume.store;
+  return run.volume.writeResult(<MokuroImage>[
+    for (int i = 0; i < run.results.length; i++)
+      store.toImage(i, run.results[i]),
+  ]);
+}
+
+/// 识别单页 [relativeUrl]（相对 [imageDirPath] 的正斜杠路径）进逐页缓存，返回该页
+/// 结果；已有有效缓存直接命中、不跑推理。只填逐页缓存，绝不写整卷产物
+/// （阅读器「边看边 OCR」、服务端指定页重认）。
+///
+/// 只交回结果、不交回缓存目录：缓存的读写与作废只归 [MangaOcrVolume]，宿主拿不到
+/// 可以手动删的路径。[relativeUrl] 不在本卷页表里（含越出图片目录的路径）时抛
+/// [ArgumentError]。其余参数语义同 [runMangaOcrFolderJob]。
+Future<OcrPageResult> runMangaOcrPageJob({
+  required String imageDirPath,
+  required String relativeUrl,
+  required OcrDetector detector,
+  required OcrRecognizer recognizer,
+  required String engineSignature,
+  OcrPageTextSweeper? sweeper,
+  OcrCancelToken? cancelToken,
+  Future<img.Image> Function(File file)? decodePage,
+}) async {
+  final ({MangaOcrVolume volume, List<OcrPageResult> results}) run =
+      await _runMangaOcrPages(
+        imageDirPath: imageDirPath,
+        detector: detector,
+        recognizer: recognizer,
+        engineSignature: engineSignature,
+        sweeper: sweeper,
+        relativeUrl: relativeUrl,
+        cancelToken: cancelToken,
+        decodePage: decodePage,
+      );
+  return run.results.single;
+}
+
+/// [runMangaOcrFolderJob] / [runMangaOcrPageJob] 共用的逐页循环：[relativeUrl] 为空
+/// 跑整卷页表，否则只跑这一页（页表子集，不写产物）。
+Future<({MangaOcrVolume volume, List<OcrPageResult> results})>
+_runMangaOcrPages({
+  required String imageDirPath,
+  required OcrDetector detector,
+  required OcrRecognizer recognizer,
+  required String engineSignature,
+  OcrPageTextSweeper? sweeper,
+  String? relativeUrl,
   int startPage = 0,
   OcrCancelToken? cancelToken,
   OcrProgressCallback? onProgress,
@@ -411,15 +477,15 @@ Future<String> runMangaOcrFolderJob({
     throw ArgumentError('image directory does not exist: $imageDirPath');
   }
   final List<MangaOcrPageFile> allPages = enumerateMangaPages(root);
-  final Set<String>? requested = relativeUrls?.map(normalizeMangaUrl).toSet();
+  final String? requested = relativeUrl == null
+      ? null
+      : normalizeMangaUrl(relativeUrl);
   final List<MangaOcrPageFile> pages = requested == null
       ? allPages
       : allPages
-            .where(
-              (MangaOcrPageFile page) => requested.contains(page.relativeUrl),
-            )
+            .where((MangaOcrPageFile page) => page.relativeUrl == requested)
             .toList();
-  if (requested != null && pages.length != requested.length) {
+  if (requested != null && pages.length != 1) {
     throw ArgumentError(
       'Requested OCR page is outside the managed image directory',
     );
@@ -467,11 +533,5 @@ Future<String> runMangaOcrFolderJob({
         ? null
         : () => mangaOcrFocusIndex(pages, takeFocus()),
   );
-
-  // Reader requests own page caches, never the complete volume output.
-  if (requested != null) return store.directory.path;
-
-  return volume.writeResult(<MokuroImage>[
-    for (int i = 0; i < pages.length; i++) store.toImage(i, results[i]),
-  ]);
+  return (volume: volume, results: results);
 }

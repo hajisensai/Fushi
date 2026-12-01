@@ -55,3 +55,11 @@
   plugin EP 注册 / 进程级 core 选择 / 空闲释放，与插件逐条等价测试），升 sha 后本仓
   一次切桌面三端、删 Windows / Linux / macOS 插件树与对应 delta、守卫换成「桌面端不得
   import flutter_onnxruntime」，打包脚本同批改。范围变更待委托方 / 用户拍板。
+- **2026-12-01 第 2 轮返修：上拍板台 `design-arch-L3`**：两个根本方案（a 拆独立流先补上游
+  再切 / b 留在 #4728 等上游一起合）写进拍板台，集成方按用户「根本性做完」的授权定了 a：
+  L3 从 PR #4728（arch/ocr-pipeline）拆出，开独立流 `arch/onnx-ffi-backend`，按上面 1–6
+  一次做完（上游 fushi-subtitles 补齐 → 本仓升 sha → 桌面三端切 FFI → 删插件桌面平台、
+  delta 6–11/13/16、`onnxruntime_*_guard_test` 与服务端 `OcrInputResolvingSessionFactory`
+  → app CMake 接手打包 → Windows 构建验证），不在 #4728 里做半套。#4728 只按 L2 审。
+  方案 `docs/specs/2026-11-28-architecture-redesign.md` §5 的 L3 状态行由集成方同步改为
+  「拆出 → arch/onnx-ffi-backend」（该文件在方案分支上，不在本分支）。
