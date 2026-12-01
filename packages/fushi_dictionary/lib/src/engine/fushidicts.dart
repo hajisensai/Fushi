@@ -501,6 +501,12 @@ abstract final class FushiDicts {
   @visibleForTesting
   static void debugKillEngineIsolate() => _EngineClient.debugKill();
 
+  /// 只给测试用：让引擎 isolate 在收到下一条释放命令（[disposeInstance]）时不回信、直接
+  /// 退出——确定地造出「释放已发出、等回信时引擎才死」，不靠 kill 与 onExit 的先后。
+  @visibleForTesting
+  static Future<void> debugDieOnNextDispose() =>
+      _EngineClient.debugDieOnNextDispose();
+
   /// 释放**全部**已加载词典的文件映射（待装的一并丢掉），完成时映射已解除。
   ///
   /// 为什么需要这个：词典加载时，native 侧把每本词典的索引、记录文件、`media.bin` /

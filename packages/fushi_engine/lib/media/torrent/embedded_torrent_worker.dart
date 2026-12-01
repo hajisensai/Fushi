@@ -439,6 +439,16 @@ class EmbeddedTorrentWorker {
 
   /// 执行 [finalCommand]（如退出前存 resume + 关 session）后关闭工作 isolate。
   /// 幂等；之后的 [run] 一律以 [EmbeddedTorrentWorkerClosed] 失败。
+  ///
+  /// 失败口径：判死（[EmbeddedTorrentWorkerClosed]，isolate 已经没了、session 随它关掉）
+  /// 算关闭达成，与 `RwkvWorker.close` 同一判据。**命令自身失败**（[finalCommand] 或收尾
+  /// 命令在 worker 里抛）这里记 [engineLog] 后照样收尾、不抛给调用方——与 `RwkvWorker.close`
+  /// 的 rethrow 不同，是因为两者所处的边界不同：rwkv 的 close 在用户发起的任务里
+  /// （`srsRwkvReplayPredictions` 的 finally），失败要进任务结果；本类的 close 只在宿主
+  /// 关停边界被调（`EmbeddedTorrentHostClient.dispose` ← app 退出 flush / `AppModel.dispose`
+  /// 的 unawaited 投递 / 服务端 `DownloadHost` 停机），调用方没有可做的补救，抛出去只会让
+  /// unawaited 的那条变成未处理异常、或打断后面的停机步骤。日志落 engineLog（日志文件 /
+  /// WebUI 日志页），不吞。
   Future<void> close([EmbeddedTorrentCommand<Object?>? finalCommand]) async {
     if (_closed) return;
     try {

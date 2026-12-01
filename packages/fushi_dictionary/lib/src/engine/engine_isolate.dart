@@ -179,6 +179,12 @@ class _CmdStop extends _ControlCmd {
   const _CmdStop();
 }
 
+/// 只给测试用（[FushiDicts.debugDieOnNextDispose]）：下一条 [_CmdDispose] 到达时引擎 isolate
+/// 不回信、直接退出，确定地造出「dispose 已发出、等回信时引擎才死」。
+class _CmdDebugDieOnNextDispose extends _ControlCmd {
+  const _CmdDebugDieOnNextDispose();
+}
+
 /// 一条带编号的命令（[id] < 0 = 不要回信）。
 class _Envelope {
   const _Envelope(this.id, this.command);
@@ -238,6 +244,9 @@ class _EngineOwner {
 
   /// 进行中的「映射保持释放」作用域数（可嵌套）。大于 0 时不装载。
   int _holds = 0;
+
+  /// 见 [_CmdDebugDieOnNextDispose]。
+  bool _debugDieOnNextDispose = false;
 
   String? _libraryPath;
   String? _unionFilterCacheDirectory;
@@ -507,6 +516,7 @@ class _EngineOwner {
         _drop();
         return _borrows.settled();
       case _CmdDispose():
+        if (_debugDieOnNextDispose) Isolate.exit();
         _drop();
         _cache.clear();
         return _borrows.settled();
@@ -519,6 +529,9 @@ class _EngineOwner {
         _drop();
         _closeInbox();
         return _borrows.settled();
+      case _CmdDebugDieOnNextDispose():
+        _debugDieOnNextDispose = true;
+        return null;
     }
   }
 
@@ -685,6 +698,10 @@ class _EngineClient {
   /// 见 [FushiDicts.debugKillEngineIsolate]。
   static void debugKill() =>
       _current?._isolate?.kill(priority: Isolate.immediate);
+
+  /// 见 [FushiDicts.debugDieOnNextDispose]。
+  static Future<void> debugDieOnNextDispose() =>
+      instance.request<void>(const _CmdDebugDieOnNextDispose());
 
   static EngineSnapshot lastSnapshot = EngineSnapshot.empty;
   static final StreamController<EngineSnapshot> _snapshots =

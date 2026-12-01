@@ -14,8 +14,9 @@ void main() {
   test('dispose 发出后引擎 isolate 才死：dispose 正常结束，之后照常重启', () async {
     unawaited(FushiDicts.schedule(const EngineLoadSpec()));
     await FushiDicts.loadPendingAsync();
-    // 杀掉后宿主要到下一个事件才收到 onExit；dispose 在那之前已把销毁命令发出去。
-    FushiDicts.debugKillEngineIsolate();
+    // 引擎收到销毁命令时不回信、直接退出：dispose 等到的一定是判死（走它的 catch），
+    // 不会因为 onExit 先到而走「从没起过」的早退分支。
+    await FushiDicts.debugDieOnNextDispose();
     await FushiDicts.disposeInstance();
 
     unawaited(FushiDicts.schedule(const EngineLoadSpec()));
