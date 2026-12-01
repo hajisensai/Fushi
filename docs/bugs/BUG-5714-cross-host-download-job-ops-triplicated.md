@@ -17,4 +17,6 @@
   - 经 HTTP 进来的调用多给未声明的参数：三个面一律告警不拒绝（总方案 C1），回包头 `x-fushi-ignored-params` 列出被忽略的键，CLI 在 stderr 告警；以前 app / admin 回 400 `未知参数`。进程内调用（AI 调用器、撤销 / 组合）照旧 400。
   - app 新建落到互联 host（「下载执行设备」偏好或给了 `device`）时，AI 长任务读数的任务 id 写成 `<设备名>/<jobId>`、按设备名回那台 host 读（以前拿远端 jobId 问本机，读数 404）；本机任务 id 不变。
   - 文件下标收数字字符串（`"2"`），以前只收 JSON 整数。
+  - app 控制通道 HTTP 直连先按声明校验参数再判模块门（OpSpec 路由统一入口的顺序）：新建缺 `target`、改优先级缺 `priority` 回 400，以前先回模块关闭；参数带齐时模块门照旧（`route_gate_replies_test.dart` 登记为 `paramsBeforeModule`）。
+  - 服务端没有下载能力：HTTP 400 与 `error` 文案不变、错误体多 `reason: unsupported`；进程内（AI 调用）错误短码 `bad_request` → `unsupported`。
 - **备注**：互联面的下载 / 任务回包是已配对设备在用的 wire，迁移时只增不减（互联错误体沿用纯文本 / 冲突 JSON 的旧形状，对端多带的字段忽略；`metadataProvider` 不在声明层设大小写敏感的枚举，老对端发的 `TMDB` 照收）。
