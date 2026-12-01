@@ -152,8 +152,8 @@ void main() {
 
     String boundarySwipeHandler() => _slice(
       source,
-      "handlerName: 'onBoundarySwipe'",
-      "handlerName: 'onImageDetected'",
+      'Future<void> _onBodyBoundarySwipe(ReaderBoundarySwipe event)',
+      '\n  }\n',
     );
 
     test('_paginate 的在飞路径必须排队，不得再退回丢弃', () {

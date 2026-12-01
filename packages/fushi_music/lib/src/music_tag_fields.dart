@@ -36,16 +36,23 @@ enum MusicTagField {
   }
 }
 
-/// 读 / 写标签失败。[status] 是 `FfmStatus` 码：`badInput` = 文件读不了，
-/// `invalidArgument` = 字段值非法（文件没动），`writeFailed` = 写盘失败。
+/// 读 / 写标签失败。[status] 是 `FfiStatus` 码：`badInput` = 文件读不了，
+/// `invalidArgument` = 字段值非法（文件没动），`musicWriteFailed` = 写盘失败。[error] 是原生库记下的
+/// 具体原因（`ffm_last_error`）。
 final class MusicTagWriteException implements Exception {
-  const MusicTagWriteException(this.path, this.status);
+  const MusicTagWriteException(this.path, this.status, [this.error]);
 
   final String path;
   final int status;
 
+  /// 原生库给的原因（读不了 / 写失败的底层错误）；没有时为 null。
+  final NativeError? error;
+
   @override
-  String toString() => 'MusicTagWriteException($path): status $status';
+  String toString() {
+    final String reason = error == null ? '' : ': $error';
+    return 'MusicTagWriteException($path): ${FfiStatus.describe(status)}$reason';
+  }
 }
 
 typedef _ReadC =
@@ -128,7 +135,7 @@ class MusicTagFieldsIo {
 
   static MusicTagFieldsIo? _instance;
 
-  /// 按默认规则加载的绑定。库缺失抛 [FushiMusicUnavailableError]。
+  /// 按默认规则加载的绑定。库缺失抛 [NativeLibraryUnavailableError]。
   static MusicTagFieldsIo get instance =>
       _instance ??= MusicTagFieldsIo._(FushiMusic.instance);
 
@@ -140,26 +147,19 @@ class MusicTagFieldsIo {
   Map<MusicTagField, String> read(String path) {
     final Uint8List p = utf8.encode(path);
     final Pointer<Uint8> pathPtr = malloc<Uint8>(p.isEmpty ? 1 : p.length);
-    final Pointer<Pointer<Uint8>> outPtr = calloc<Pointer<Uint8>>();
-    final Pointer<Size> outLen = calloc<Size>();
     try {
       pathPtr.asTypedListOutOfLine(p.length).setAll(0, p);
-      final int rc = _read(pathPtr, p.length, outPtr, outLen);
-      if (rc != FfmStatus.ok) throw MusicTagWriteException(path, rc);
-      final int len = outLen.value;
-      final Pointer<Uint8> bytes = outPtr.value;
-      if (len == 0 || bytes == nullptr) return <MusicTagField, String>{};
-      try {
-        return decodeMusicTagFields(
-          Uint8List.fromList(bytes.asTypedListOutOfLine(len)),
-        );
-      } finally {
-        _lib.freeBytes(bytes, len);
-      }
+      final Uint8List bytes = _lib.calls.callBytes(
+        'ffm_tags_read_fields',
+        (Pointer<Pointer<Uint8>> outPtr, Pointer<Size> outLen) =>
+            _read(pathPtr, p.length, outPtr, outLen),
+      );
+      if (bytes.isEmpty) return <MusicTagField, String>{};
+      return decodeMusicTagFields(bytes);
+    } on NativeCallException catch (e) {
+      throw MusicTagWriteException(path, e.status, e.error);
     } finally {
       malloc.free(pathPtr);
-      calloc.free(outPtr);
-      calloc.free(outLen);
     }
   }
 
@@ -172,8 +172,16 @@ class MusicTagFieldsIo {
     try {
       pathPtr.asTypedListOutOfLine(p.length).setAll(0, p);
       kvPtr.asTypedListOutOfLine(kv.length).setAll(0, kv);
-      final int rc = _write(pathPtr, p.length, kvPtr, kv.length);
-      if (rc != FfmStatus.ok) throw MusicTagWriteException(path, rc);
+      // 字段值来自用户编辑（运行期数据）：数字字段非法 / 键不认识（invalidArgument）是输入被拒收，
+      // 文件不动，不是绑定契约被破坏。
+      final NativeCallException? failed = _lib.calls.failure(
+        'ffm_tags_write_fields',
+        _write(pathPtr, p.length, kvPtr, kv.length),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
+      );
+      if (failed != null) {
+        throw MusicTagWriteException(path, failed.status, failed.error);
+      }
     } finally {
       malloc.free(pathPtr);
       malloc.free(kvPtr);

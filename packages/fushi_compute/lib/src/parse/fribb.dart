@@ -120,14 +120,17 @@ final class FribbNative {
         errorKind,
         errorOffset,
       );
-      if (status != FfcStatus.ok) {
-        throwFfcStatus(
-          'ffc_parse_fribb_entries',
-          status,
-          inputFailure: (_) => errorKind.value == 2
-              ? const FfcFribbNotAList()
-              : FfcFribbInvalidJson(errorOffset.value),
-        );
+      final NativeCallException? failed = FushiCompute.require().calls.failure(
+        'ffc_parse_fribb_entries',
+        status,
+      );
+      if (failed != null) {
+        // badInput 的原因由出参结构化给出（不是列表 / 坏 JSON 的偏移），比 ffc_last_error 的文字更细。
+        if (failed.status == FfiStatus.badInput) {
+          if (errorKind.value == 2) throw const FfcFribbNotAList();
+          throw FfcFribbInvalidJson(errorOffset.value);
+        }
+        throw failed;
       }
       final Pointer<Uint8> ptr = outPtr.value;
       final int len = outLen.value;

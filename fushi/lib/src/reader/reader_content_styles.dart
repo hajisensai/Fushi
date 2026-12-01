@@ -330,7 +330,7 @@ html::after {
   /// BUG-2779：上面两截空白都由**字体度量**决定，`-0.2em` 只对 Hiragino 成立（它的
   /// 内容区几乎就是 em 盒）。换 Klee One（ascent+descent = 1.45em）后 iOS 模拟器实测
   /// 注音 em 盒离基字 em 盒 6.08px、贴上一列，用户真机同样。CSS 拿不到字体 ascent，
-  /// 所以由 `reader_ruby_metrics_script.dart` 在页面里量真实 ruby，把两截空白折成注音
+  /// 所以由 `assets/reader_engine/ruby_metrics.js` 在页面里量真实 ruby，把两截空白折成注音
   /// 字号的倍数写进 `--fushi-ruby-pull`，这里再多压 0.1em（注音 em 盒压进基字 em 盒
   /// 0.1em——假名墨迹不满 em 盒，视觉上正好紧贴；Hiragino 下与旧 `-0.2em` 相差 < 0.1px）。
   /// 变量缺省 0.1 即旧值，脚本没跑到之前行为不变。BUG-4936：WebKit 18（iOS 18）把上面的
@@ -1286,7 +1286,7 @@ ${einkMode ? _einkOverrideCss(einkDark: einkDark) : ''}
   /// Noto Sans JP、Klee One 这类日文字体约 1.45em，背景整盒铺满就比字宽出一截、蹭到旁边的
   /// 振假名（用户 10-13 反馈）。用户 2026-10-15 拍板「所有字体都要一个字高」：窄条固定 1em、
   /// 居中，正好是基字 em 盒——Apple 的注音规则（`--fushi-ruby-pull`，见
-  /// reader_ruby_metrics_script.dart）把注音 em 盒拉到基字 em 盒边上，条再宽就会擦到振假名。
+  /// assets/reader_engine/ruby_metrics.js）把注音 em 盒拉到基字 em 盒边上，条再宽就会擦到振假名。
   /// 字体本身比 1em 薄时按盒厚画，等于原样。这是 CJK 的厚度；西文（及其它非 CJK 文字）按字体真实
   /// 度量盖住上伸 / 下延字形（BUG-3435），有注音时条一律收到振假名墨迹之外。窄条由 JS 窄条层 `__fushiLanes`
   /// （reader_selection_scripts.dart）画，它的 `LANE_EM` 与本常量逐字相同（测试钉住）。

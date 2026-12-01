@@ -8,7 +8,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show NativeLibraryUnavailableError, fushiDebugPrint, spawnOwnedIsolate;
+    show fushiDebugPrint, spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:meta/meta.dart';
 
@@ -28,7 +28,7 @@ import 'transform_asset_loader_stub.dart'
 import 'fushidicts_models.dart';
 
 export '../ffi/fushidicts_ffi_bindings.dart'
-    show fushiDictsLibraryFileName, kFushiDictsLibEnv;
+    show NativeLibraryUnavailableError, kFushiDictsLibEnv, kFushiDictsSpec;
 export 'fushidicts_models.dart';
 export 'background_borrow.dart' show BackgroundBorrowLedger, borrowNativeHandle;
 export 'lookup_scheduler.dart' show LookupJobScheduler;
@@ -190,8 +190,12 @@ class FushiDicts {
     // 现在返回 nullptr 而不再 terminate。nullptr 是个**非 null 的 Pointer 对象**，
     // `_handle!` 拦不住它；放行下去每个导出都无条件解引用 handle → SIGSEGV，而
     // ffi_guard 接不住信号。在入口判掉，把不可诊断的段错误换成可诊断的异常。
+    // 原生库是硬依赖：库在、引擎却起不来，与加载失败同属部署 / 原生侧缺陷，不当业务失败吞掉重试。
     if (handle == nullptr) {
-      throw FushidictsEngineUnavailableError();
+      throw NativeLibraryUnavailableError(
+        kFushiDictsSpec.name,
+        'fushidicts_create returned nullptr',
+      );
     }
     _handle = handle;
   }
@@ -226,9 +230,9 @@ class FushiDicts {
   /// 「我是批量的」——少写一个声明就退化回 O(N²) 的设计不算修好。
   static _PendingDicts? _pending;
 
-  /// 原生库绝对路径覆盖（null = 平台默认的裸名 / exe 旁 `lib/` 搜索）。纯 Dart 宿主
-  /// （无头服务端）按自己的 bundle 布局定位后在**首次用引擎之前**设好；绑定一旦创建
-  /// 就缓存，之后再改不会换库。原始 FFI 绑定不对外导出（HBK-AUDIT-098），只开这一个口。
+  /// 原生库绝对路径覆盖（null = 加载器的默认候选：环境变量、exe 旁、bundle 的 `lib/`、裸名，见
+  /// `NativeLibraryLoader`）。点名了就只认那个文件；在**首次用引擎之前**设好，绑定一旦创建就缓存，
+  /// 之后再改不会换库。原始 FFI 绑定不对外导出（HBK-AUDIT-098），只开这一个口。
   static String? get nativeLibraryPath =>
       FushidictsFfiBindings.libraryPathOverride;
   static set nativeLibraryPath(String? path) =>
@@ -881,12 +885,16 @@ class FushiDicts {
   ///   [FushiRedirectFlagReport.deferred]（下次调用再补）；
   /// * 开始前目录已不存在（刚被删）的跳过。
   ///
-  /// 随包原生库没有这个导出时抛 [UnsupportedError]。
+  /// 随包原生库没有这个导出时抛 [NativeLibraryUnavailableError]。
   static Future<FushiRedirectFlagReport> ensureRedirectFlags(
     List<String> termDictDirs,
   ) async {
     if (lookupEnsureRedirectFlag() == null) {
-      throw FushidictsSymbolMissingError('fushidicts_ensure_redirect_flag');
+      // 随包的库与 Dart 绑定版本不符：部署坏了（原生库是硬依赖）。
+      throw NativeLibraryUnavailableError(
+        kFushiDictsSpec.name,
+        'fushidicts_ensure_redirect_flag is not available in this build',
+      );
     }
     final String? libraryPath = FushidictsFfiBindings.libraryPathOverride;
     final Map<String, int> results = <String, int>{};
@@ -938,7 +946,7 @@ class FushiDicts {
   /// 目录照样占位，所以 `done / total` 单调、最后一本落在 total），`total` 恒为
   /// `dictDirs.length`。
   ///
-  /// 随包原生库没有这个导出时抛 [UnsupportedError]。
+  /// 随包原生库没有这个导出时抛 [NativeLibraryUnavailableError]。
   static Future<FushiDictUpgradeReport> upgradeDictionaryFormats(
     List<String> dictDirs, {
     FushiDictUpgradeProgress? onProgress,
@@ -957,7 +965,7 @@ class FushiDicts {
   /// [upgradeDictionaryFormats]（拍板台 pr3554：升级会整本改写用户词典目录，先提示）。
   ///
   /// 串行化、作用域 deferred、进度回调口径与 [upgradeDictionaryFormats] 完全相同。
-  /// 随包原生库没有这个导出时抛 [UnsupportedError]。
+  /// 随包原生库没有这个导出时抛 [NativeLibraryUnavailableError]。
   static Future<FushiDictUpgradeReport> tidyDictionaryFormats(
     List<String> dictDirs, {
     FushiDictUpgradeProgress? onProgress,
@@ -1835,27 +1843,4 @@ class _PendingDicts {
   final List<String> freqPaths;
   final List<String> pitchPaths;
   final List<String> kanjiPaths;
-}
-
-/// fushidicts 原生库缺本版绑定要用的符号：随包的库与 Dart 绑定版本不符，部署坏了
-/// （原生库是硬依赖，见 [NativeLibraryUnavailableError]）。
-final class FushidictsSymbolMissingError extends NativeLibraryUnavailableError {
-  FushidictsSymbolMissingError(this.symbol);
-
-  final String symbol;
-
-  @override
-  String toString() =>
-      'FushidictsSymbolMissingError: $symbol is not available in this build';
-}
-
-/// `fushidicts_create` 返回空句柄：原生引擎起不来（库在、但引擎初始化失败）。原生库是硬依赖，
-/// 与加载失败同属部署 / 原生侧缺陷，不当业务失败吞掉重试。
-final class FushidictsEngineUnavailableError
-    extends NativeLibraryUnavailableError {
-  FushidictsEngineUnavailableError();
-
-  @override
-  String toString() =>
-      'FushidictsEngineUnavailableError: fushidicts_create returned nullptr';
 }

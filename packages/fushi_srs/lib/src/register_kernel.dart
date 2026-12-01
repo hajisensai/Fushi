@@ -6,7 +6,7 @@
 /// （canonical JSON 的 UTF-8 + 服务器时刻）整块交过去，不在 Dart 侧解析；结果里的寄存器只带下标，
 /// 某条记录真要用到时才按需解析（[SrsEditItem.edit]）。
 ///
-/// 原生库是硬依赖：加载失败抛 [FushiFsrsUnavailableError]，没有 Dart 回退。
+/// 原生库是硬依赖：加载失败抛 [NativeLibraryUnavailableError]，没有 Dart 回退。
 library;
 
 import 'dart:convert';

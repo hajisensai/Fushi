@@ -1,19 +1,12 @@
-import 'dart:convert';
-
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
-    show kVideoSubscriptionTitleExcludeKey, kVideoSubscriptionTitleIncludeKey;
 
 import 'package:fushi/src/ops/op_describe_kit.dart';
-import 'package:fushi/src/pages/implementations/video_download_subscription_edit_dialog.dart'
-    show videoSubscriptionFilterValues;
 
 /// 下载类操作描述（spec `docs/specs/2026-10-26-ai-operations-agent-design.md` §4、§5.2）：
 ///
 /// - 在线源的两个下载队列（`ctl_online_routes.dart`）：漫画章节队列
 ///   （`MangaDownloadService`）、视频源剧集（app 级互联下载管理器），以及 CLI 发起
 ///   的小说整本下载任务；
-/// - 视频下载订阅（`ctl_download_subscription_routes.dart`）；
 /// - 「AI 下载」会话（`ctl_ai_download_routes.dart`）。
 ///
 /// 下载中心本体（磁链 / 直链任务表，`/api/admin/downloads`）归 data 域描述。
@@ -233,124 +226,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
         OpParam.userGate('confirm', description: 'Destructive-action consent.'),
       ],
     ),
-    // ── 视频下载订阅 ──────────────────────────────────────────────────────
-    OpDescription(
-      id: 'downloads.subscription.list',
-      method: 'GET',
-      pattern: '/api/admin/subscriptions',
-      summary:
-          'List video download subscriptions (query, enabled, next check, per-'
-          'episode counts) and whether the download backend supports them.',
-    ),
-    OpDescription(
-      id: 'downloads.subscription.get',
-      method: 'GET',
-      pattern: '/api/admin/subscriptions/:id',
-      summary: 'One video download subscription with its rules.',
-      params: const <OpParam>[_subscriptionId],
-    ),
-    OpDescription(
-      id: 'downloads.subscription.items',
-      method: 'GET',
-      pattern: '/api/admin/subscriptions/:id/items',
-      summary:
-          'Per-episode history of a subscription (status, download job id, error).',
-      params: const <OpParam>[_subscriptionId],
-    ),
-    OpDescription(
-      id: 'downloads.subscription.check-all',
-      method: 'POST',
-      pattern: '/api/admin/subscriptions/check',
-      summary:
-          'Check every enabled subscription now; new matching episodes are queued '
-          'as downloads (torrents announce to peers). The queued jobs are not '
-          'reported, so this cannot be undone and the user confirms.',
-      risk: OpRisk.irreversible,
-    ),
-    OpDescription(
-      id: 'downloads.subscription.check',
-      method: 'POST',
-      pattern: '/api/admin/subscriptions/:id/check',
-      summary:
-          'Check one subscription now; new matching episodes are queued as '
-          'downloads. Cannot be undone, so the user confirms.',
-      risk: OpRisk.irreversible,
-      params: const <OpParam>[_subscriptionId],
-    ),
-    OpDescription(
-      id: 'downloads.subscription.set-enabled',
-      method: 'POST',
-      pattern: '/api/admin/subscriptions/:id/enable',
-      summary:
-          'Enable or disable a subscription. Undo restores the previous state.',
-      risk: OpRisk.write,
-      params: const <OpParam>[
-        _subscriptionId,
-        OpParam.boolean('enabled', description: 'true = on.', required: true),
-      ],
-      undo: kit.readBackUndo(
-        readMethod: 'GET',
-        readPattern: '/api/admin/subscriptions/:id',
-        writeMethod: 'POST',
-        writePattern: '/api/admin/subscriptions/:id/enable',
-        field: 'enabled',
-      ),
-    ),
-    OpDescription(
-      id: 'downloads.subscription.edit',
-      method: 'PUT',
-      pattern: '/api/admin/subscriptions/:id',
-      summary:
-          'Edit a subscription; only the given fields change (same whitelist as '
-          'the edit dialog). Undo writes the previous values back.',
-      risk: OpRisk.write,
-      params: const <OpParam>[
-        _subscriptionId,
-        OpParam.string('searchQuery', description: 'Resource search query.'),
-        OpParam.integer(
-          'startAfterEpisode',
-          description: 'Only episodes after this number are downloaded.',
-        ),
-        OpParam.string(
-          'subtitlePolicy',
-          description: 'Subtitle policy token, as shown by subscription get.',
-        ),
-        OpParam.integer(
-          'source',
-          description: 'Target managed video source id (data dl targets).',
-        ),
-        OpParam.stringList(
-          'releaseGroups',
-          description: 'Preferred release groups (replaces the list).',
-        ),
-        OpParam.stringList(
-          'resolutions',
-          description: 'Allowed resolutions such as 1080p (replaces the list).',
-        ),
-        OpParam.stringList(
-          'titleIncludes',
-          description: 'Title must contain all of these (replaces the list).',
-        ),
-        OpParam.stringList(
-          'titleExcludes',
-          description: 'Title must contain none of these (replaces the list).',
-        ),
-      ],
-      undo: _subscriptionEditUndo(kit),
-    ),
-    OpDescription(
-      id: 'downloads.subscription.remove',
-      method: 'DELETE',
-      pattern: '/api/admin/subscriptions/:id',
-      summary:
-          'Delete a subscription and its episode history (queued downloads and '
-          'files stay). There is no route to recreate it, so the user confirms.',
-      risk: OpRisk.irreversible,
-      params: const <OpParam>[
-        _subscriptionId,
-        OpParam.userGate('confirm', description: 'Destructive-action consent.'),
-      ],
-    ),
     // ── 「AI 下载」会话 ───────────────────────────────────────────────────
     OpDescription(
       id: 'downloads.ai-session.list',
@@ -506,13 +381,6 @@ const OpParam _episodeTaskId = OpParam.string(
   inPath: true,
 );
 
-const OpParam _subscriptionId = OpParam.string(
-  'id',
-  description: 'subscriptionId from downloads.subscription.list.',
-  required: true,
-  inPath: true,
-);
-
 const OpParam _sessionId = OpParam.string(
   'id',
   description: 'Session id from downloads.ai-session.start / list.',
@@ -528,9 +396,6 @@ const OpParam _wait = OpParam.integer(
 );
 
 // ── 私有助手（可能值得提进 OpDescribeKit） ───────────────────────────────
-
-Map<String, Object?> _map(Object? raw) =>
-    raw is Map ? raw.cast<String, Object?>() : const <String, Object?>{};
 
 /// 撤销 = 对同一个 `:id` 调反向路由。反向路由回 404（对象没了）或 409（状态已变，
 /// 如任务已下完、已被手动重试）都算「执行后又被改过」→ superseded，而不是失败。
@@ -560,123 +425,3 @@ OpUndo _inverseUndo(
     }
   },
 );
-
-/// 订阅编辑的 body 字段 → 订阅出参里对应的列（四条版本规则都落在 filterJson）。
-const Map<String, String> _subscriptionEditColumns = <String, String>{
-  'searchQuery': 'searchQuery',
-  'startAfterEpisode': 'startAfterEpisode',
-  'subtitlePolicy': 'subtitlePolicy',
-  'source': 'targetSourceId',
-  'releaseGroups': 'filterJson',
-  'resolutions': 'filterJson',
-  'titleIncludes': 'filterJson',
-  'titleExcludes': 'filterJson',
-};
-
-Map<String, Object?> _subscriptionColumns(
-  Map<String, Object?> wire,
-  Iterable<String> columns,
-) => <String, Object?>{for (final String c in columns) c: wire[c]};
-
-/// 订阅编辑的撤销：只写回这次改到的列。撤销前这些列已不是编辑结果 → superseded。
-/// 版本规则按旧 filterJson 拆回四个列表整组写回（编辑路由只认这四个列表）。
-OpUndo _subscriptionEditUndo(OpDescribeKit kit) {
-  Future<Map<String, Object?>> read(String id) async => _map(
-    await kit.callRoute(
-      'GET',
-      '/api/admin/subscriptions/:id',
-      params: <String, String>{'id': id},
-    ),
-  );
-  return OpUndo(
-    capture: (CtlCall call) async {
-      final List<String> columns = <String>{
-        for (final String key in call.body.keys)
-          if (_subscriptionEditColumns[key] case final String column) column,
-      }.toList();
-      return <String, Object?>{
-        'id': call.params['id'],
-        'columns': columns,
-        'old': _subscriptionColumns(await read(call.params['id']!), columns),
-      };
-    },
-    record: (CtlCall call, Map<String, Object?> before, Object? result) {
-      final List<String> columns = <String>[
-        for (final Object? c in before['columns'] as List? ?? const <Object?>[])
-          '$c',
-      ];
-      final Map<String, Object?> after = _subscriptionColumns(
-        _map(result),
-        columns,
-      );
-      return OpUndoRecord(
-        payload: <String, Object?>{...before, 'new': after},
-        before: jsonEncode(before['old']),
-        after: jsonEncode(after),
-      );
-    },
-    revert: (Map<String, Object?> payload) async {
-      final String id = '${payload['id']}';
-      final List<String> columns = <String>[
-        for (final Object? c
-            in payload['columns'] as List? ?? const <Object?>[])
-          '$c',
-      ];
-      final Map<String, Object?> old = _map(payload['old']);
-      try {
-        if (!OpDescribeKit.sameJson(
-          _subscriptionColumns(await read(id), columns),
-          payload['new'],
-        )) {
-          return const OpUndoOutcome.superseded();
-        }
-        final Map<String, Object?> body = <String, Object?>{
-          if (columns.contains('searchQuery'))
-            'searchQuery': old['searchQuery'],
-          if (columns.contains('startAfterEpisode'))
-            'startAfterEpisode': old['startAfterEpisode'],
-          if (columns.contains('subtitlePolicy'))
-            'subtitlePolicy': old['subtitlePolicy'],
-          if (columns.contains('targetSourceId') &&
-              old['targetSourceId'] != null)
-            'source': old['targetSourceId'],
-        };
-        if (columns.contains('filterJson')) {
-          final String filter = '${old['filterJson'] ?? '{}'}';
-          body['releaseGroups'] = videoSubscriptionFilterValues(
-            filter,
-            'releaseGroup',
-          );
-          body['resolutions'] = videoSubscriptionFilterValues(
-            filter,
-            'resolution',
-          );
-          body['titleIncludes'] = videoSubscriptionFilterValues(
-            filter,
-            kVideoSubscriptionTitleIncludeKey,
-          );
-          body['titleExcludes'] = videoSubscriptionFilterValues(
-            filter,
-            kVideoSubscriptionTitleExcludeKey,
-          );
-        }
-        if (body.isEmpty) {
-          return const OpUndoOutcome.failed(
-            'previous target library was unset and cannot be cleared',
-          );
-        }
-        await kit.callRoute(
-          'PUT',
-          '/api/admin/subscriptions/:id',
-          params: <String, String>{'id': id},
-          body: body,
-        );
-        return const OpUndoOutcome.done();
-      } on CtlFailure catch (failure) {
-        return failure.status == 404
-            ? OpUndoOutcome.superseded(failure.message)
-            : OpUndoOutcome.failed(failure.message ?? failure.code);
-      }
-    },
-  );
-}

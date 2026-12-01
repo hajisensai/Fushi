@@ -78,7 +78,7 @@ final class FfcStatSnapshot {
 
 /// native/fushi_compute 学习统计派生域（`ffc_stats_*`，`src/stats.rs`）的绑定。
 ///
-/// 硬依赖、没有 Dart 回退：库不可用或缺符号时 [instance] 抛 [FushiComputeUnavailableError]。
+/// 硬依赖、没有 Dart 回退：库不可用或缺符号时 [instance] 抛 [NativeLibraryUnavailableError]。
 /// 每个 isolate 各自加载一次（统计事实面在后台 isolate 里调它）。
 final class FushiComputeStats {
   FushiComputeStats._(this._compute, this._derive);
@@ -92,7 +92,7 @@ final class FushiComputeStats {
   static FushiComputeStats get instance =>
       FushiComputeStats.of(FushiCompute.require());
 
-  /// 绑定到指定的已加载库。缺本域符号（库比绑定旧）抛 [FushiComputeUnavailableError]。
+  /// 绑定到指定的已加载库。缺本域符号（库比绑定旧）抛 [NativeLibraryUnavailableError]。
   ///
   /// lookup 名写成字符串字面量：`native/fushi_compute/verify_abi.sh` 从这里抓期望符号集。
   factory FushiComputeStats.of(FushiCompute compute) {
@@ -138,13 +138,17 @@ final class FushiComputeStats {
         outPtr,
         outLen,
       );
-      if (status != FfcStatus.ok) {
-        throwFfcStatus(
-          'ffc_stats_derive',
-          status,
-          inputFailure: (_) =>
-              const FormatException('ffc_stats_derive: malformed input'),
-        );
+      final NativeCallException? failed = FushiCompute.require().calls.failure(
+        'ffc_stats_derive',
+        status,
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) {
+          throw FormatException(
+            failed.explain('ffc_stats_derive: malformed input'),
+          );
+        }
+        throw failed;
       }
       final Pointer<Uint8> out = outPtr.value;
       final int n = outLen.value;

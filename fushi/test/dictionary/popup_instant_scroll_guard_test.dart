@@ -18,6 +18,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_engine_sources.dart';
 
 import '../helpers/pref_defaults.dart';
 
@@ -135,9 +136,10 @@ void main() {
     });
 
     test('caret 注入带守卫：未定义的 fushiCaret 不得中止整条注入串', () {
-      final String src = File(
-        'lib/src/reader/reader_caret_scripts.dart',
-      ).readAsStringSync();
+      final String src = readReaderSources(
+        dart: const <String>['lib/src/reader/reader_caret_scripts.dart'],
+        engine: const <String>['caret'],
+      );
       expect(
         src,
         contains(

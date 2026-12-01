@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// BUG-2556：VN 模式下宿主 `fushiProgressDetails` 的分母必须是**章级**字数。
 ///
@@ -13,12 +14,34 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 /// < 0.001 不落库」把每一次翻屏都当没动，charOffset 一次也进不了库；渐显未完成时
 /// walker 还会剔掉未揭示节点让 total 归 0、整段返空串。
 ///
+/// 章级总数现在是宿主契约 `chapterCharTotal()`：VN 回答 initialize 时按整章源文本算好的
+/// `totalChapterChars`，分页回答分页度量的 `totalChars`；宿主只在 mode 给不出（0）时才
+/// 在 document 上现数。
+///
 /// 与 `reader_production_js_behavior_test.dart` 同一范式：从生产引擎源码切出
 /// `window.fushiProgressDetails` 原文，node 真跑，喂一个 VN 形态的替身 reader。
 void main() {
-  test('VN 形态 reader（无 paginationMetrics、有 totalChapterChars）分母取章级字数', () {
+  test('各 mode 的 chapterCharTotal 回答章级字数（VN 不数当前屏）', () {
+    String norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ');
+    expect(
+      norm(ReaderEngineAssets.file('mode_vn')),
+      contains(
+        'chapterCharTotal: function() { '
+        'return this.totalChapterChars > 0 ? this.totalChapterChars : 0; }',
+      ),
+    );
+    expect(
+      norm(ReaderEngineAssets.file('mode_paginated')),
+      contains(
+        'chapterCharTotal: function() { var m = this.paginationMetrics; '
+        'return (m && m.totalChars) ? m.totalChars : 0; }',
+      ),
+    );
+  });
+
+  test('VN 形态 reader（chapterCharTotal = 章级字数）分母取章级字数', () {
     final String payload = jsonEncode(<String, String>{
-      'engine': readerFushiEngineSourceUncompacted(vnMode: true),
+      'engine': ReaderEngineBundle.assemble(ReaderViewMode.vn),
     });
     final Directory temp = Directory.systemTemp.createTempSync(
       'fushi-vn-progress-total-',
@@ -72,7 +95,8 @@ function screenWalker(chars) {
   };
 }
 const vn = {
-  totalChapterChars: 648,
+  chapterCharTotal: () => 648,
+  heldReadingAnchorCharOffset: () => -1,
   calculateProgress: () => 0.25,
   createWalker: () => screenWalker(54),
   countChars: (text) => text.length,
@@ -100,19 +124,24 @@ assert(win.fushiProgressDetails() === '648,648,600,648',
   'VN terminal screen must clamp to the chapter total: got '
     + win.fushiProgressDetails());
 
-// 分页 shell 契约不变：paginationMetrics.totalChars 仍优先于 totalChapterChars。
+// mode 回答的章级总数优先于现数（现数只走 document 里的节点）。
 win.fushiReader = {
-  paginationMetrics: {totalChars: 100},
-  totalChapterChars: 999,
+  chapterCharTotal: () => 100,
+  heldReadingAnchorCharOffset: () => -1,
+  createWalker: () => screenWalker(999),
+  countChars: (text) => text.length,
   calculateProgress: () => 0.9,
   getFirstVisibleCharOffset: () => 7,
+  getLastVisibleCharOffset: () => 19,
   isAtEnd: () => false
 };
-assert(win.fushiProgressDetails() === '90,100,7',
-  'paginationMetrics must keep precedence: got ' + win.fushiProgressDetails());
+assert(win.fushiProgressDetails() === '90,100,7,19',
+  'chapterCharTotal must keep precedence: got ' + win.fushiProgressDetails());
 
-// 真没有章级计数的 shell（纯图片章）：仍走 walker → 空串 / 合成终态。
+// mode 给不出章级计数（0，纯图片章）：仍走 walker → 空串 / 合成终态。
 win.fushiReader = {
+  chapterCharTotal: () => 0,
+  heldReadingAnchorCharOffset: () => -1,
   calculateProgress: () => 0.5,
   createWalker: () => screenWalker(0),
   countChars: (text) => text.length,

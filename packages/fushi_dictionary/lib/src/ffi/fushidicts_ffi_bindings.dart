@@ -1,112 +1,48 @@
 import 'dart:ffi';
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
-import 'package:fushi_core/fushi_core.dart' show InvariantError;
+import 'package:fushi_ffi_view/native_library.dart';
+
+export 'package:fushi_ffi_view/native_library.dart'
+    show NativeLibraryUnavailableError;
 
 /// 环境变量：显式指定 fushidicts 原生库的绝对路径（测试 / CI / 手工部署）。登记表
 /// `native/crates.json` 里 fushidicts 的 `env_prefix`（`FUSHI_DICTS`）加 `_LIB`：CI 的
 /// `.github/actions/host-test-libs` 用它把测试指向按登记表编出的那份库。
 const String kFushiDictsLibEnv = 'FUSHI_DICTS_LIB';
 
-/// 打开 fushidicts 原生库。打不开一律抛（`DynamicLibrary.open` 的 [ArgumentError]）：下面几个
-/// 「按需解析」的可选导出只把**这份库没有那个符号**当成 null（`providesSymbol` 探），库本身加载
-/// 不了不是「不支持」，不并进去。
-///
-/// 定位顺序（与 `FushiP2p` / `FushiFsrs` 等原生库同一口径）：
-/// 1. [FushidictsFfiBindings.libraryPathOverride]（宿主点名的文件）；
-/// 2. 环境变量 [kFushiDictsLibEnv]；
-/// 3. 仅测试宿主（`dart` / `flutter_tester`）：从当前目录向上找到的本仓
-///    `native/fushidicts/prebuilt/<平台>/<库名>`（`tool/native_libs.ps1` / `tool/bootstrap.sh` /
-///    dist worker 按登记表编出的主机测试库）；
-/// 4. 各平台随包位置 / 裸名。
-///
-/// 1、2 点名了文件就只认它：找错库时宁可在这里抛出，也不悄悄退回裸名加载一份别处的旧库。
-DynamicLibrary _openNativeLib() {
-  final String? override = FushidictsFfiBindings.libraryPathOverride;
-  if (override != null && override.isNotEmpty) {
-    return DynamicLibrary.open(override);
-  }
-  final String? fromEnv = Platform.environment[kFushiDictsLibEnv]?.trim();
-  if (fromEnv != null && fromEnv.isNotEmpty) {
-    return DynamicLibrary.open(fromEnv);
-  }
-  if (Platform.isIOS) return DynamicLibrary.process();
-  final String name = fushiDictsLibraryFileName();
-  final String? prebuilt = _isTestHost(Platform.resolvedExecutable)
-      ? _findRepoPrebuilt(Directory.current.path, name)
-      : null;
-  if (prebuilt != null) return DynamicLibrary.open(prebuilt);
-  if (Platform.isLinux) return _openLinuxBundled(name);
-  return DynamicLibrary.open(name);
-}
+/// fushidicts 原生库（C++ 模块）的 spec（登记表 `native/crates.json`；加载规则见
+/// [NativeLibraryLoader]）。硬依赖：加载失败抛 [NativeLibraryUnavailableError]。iOS 由 Xcode 工程
+/// 静态链进主二进制。
+const NativeLibrarySpec kFushiDictsSpec = NativeLibrarySpec(
+  name: 'fushidicts',
+  envVar: kFushiDictsLibEnv,
+  windows: 'fushidicts_ffi.dll',
+  macos: 'libfushidicts_ffi.dylib',
+  linux: 'libfushidicts_ffi.so',
+  android: 'libfushidicts_ffi.so',
+  check: _checkBindings,
+  buildHint:
+      'build it with native/fushidicts/build_*.{ps1,sh} (tool/native_libs.ps1 / tool/bootstrap.sh run them)',
+);
 
-/// 本平台 fushidicts 原生库的文件名。
-///
-/// 文件名的真相源是登记表 `native/crates.json`（fushidicts 的 `platforms.<平台>.artifact`）：构建
-/// 脚本、CMake、打包与 CI 的出包核对都从那里取。Dart 运行时读不到登记表，这里只能把名字再写一遍，
-/// 由 `python tool/native_crates.py check` 逐平台核对这里的字面量就是登记表的那个（改名只改一边
-/// 即红）。Dart 侧也只写这一处：服务端定位随包库（`resolveFushiDictsLibraryPath`）调本函数，不另抄。
-String fushiDictsLibraryFileName() {
-  if (Platform.isWindows) return 'fushidicts_ffi.dll';
-  if (Platform.isMacOS) return 'libfushidicts_ffi.dylib';
-  if (Platform.isAndroid || Platform.isLinux) return 'libfushidicts_ffi.so';
-  // iOS 静态链接不走文件名；其余目标平台之外没有宿主：走到这里是平台门控写错了。
-  throw InvariantError(
-    'fushidicts: unsupported platform ${Platform.operatingSystem}',
-  );
-}
-
-/// 进程是不是测试宿主（`dart test` / `flutter test` / `dart run`）。只有它才去仓库里找
-/// prebuilt：正式 app 与服务端不能从当前目录的上级加载库（DLL 投毒面）。
-bool _isTestHost(String executablePath) {
-  final String base = executablePath.split(RegExp(r'[\\/]')).last.toLowerCase();
-  return base == 'dart' ||
-      base == 'dart.exe' ||
-      base == 'flutter_tester' ||
-      base == 'flutter_tester.exe';
-}
-
-String? _findRepoPrebuilt(String start, String name) {
-  final String? platformDir = Platform.isWindows
-      ? 'windows-x64'
-      : Platform.isMacOS
-      ? 'macos'
-      : Platform.isLinux
-      ? 'linux-x64'
-      : null;
-  if (platformDir == null) return null;
-  final String sep = Platform.pathSeparator;
-  Directory dir = Directory(start).absolute;
-  for (int depth = 0; depth < 8; depth++) {
-    final File candidate = File(
-      '${dir.path}${sep}native${sep}fushidicts${sep}prebuilt'
-      '$sep$platformDir$sep$name',
-    );
-    if (candidate.existsSync()) return candidate.path;
-    // 找到仓库根（worktree 的 `.git` 是文件）为止：本仓 worktree 嵌在主 checkout 里，
-    // 再往上找会悄悄加载主 checkout 用别的分支编出的库，掩盖「本 worktree 缺库」。
-    if (FileSystemEntity.typeSync('${dir.path}$sep.git') !=
-        FileSystemEntityType.notFound) {
-      break;
-    }
-    final Directory parent = dir.parent;
-    if (parent.path == dir.path) break;
-    dir = parent;
-  }
+/// 核心符号表能整份构造（C++ 模块没有 ABI 握手；缺符号抛 [ArgumentError]，加载器记成这个候选的失败
+/// 原因、统一转成 [NativeLibraryUnavailableError]）。
+String? _checkBindings(DynamicLibrary lib) {
+  FushidictsFfiBindings._of(lib);
   return null;
 }
 
-/// Linux bundle 把随包 .so 装在 `<exe 目录>/lib/`。runner 的 RUNPATH
-/// (`$ORIGIN/lib`) 只作用于 exe 自己的直接依赖，**不**作用于 Dart VM（在
-/// libflutter_linux_gtk.so 里）发起的 `dlopen`，所以裸名加载找不到它——
-/// pdfium_dart 在 Linux 上同样按这个绝对路径加载。exe 旁没有（flutter test /
-/// 纯 Dart 宿主）时退回裸名，交给 LD_LIBRARY_PATH / 系统路径。
-DynamicLibrary _openLinuxBundled(String name) {
-  final String bundled =
-      '${File(Platform.resolvedExecutable).parent.path}/lib/$name';
-  if (File(bundled).existsSync()) return DynamicLibrary.open(bundled);
-  return DynamicLibrary.open(name);
+/// 打开 fushidicts 原生库：[FushidictsFfiBindings.libraryPathOverride] 点名了文件就只认它，否则按
+/// [NativeLibraryLoader] 的默认候选（本 isolate 缓存）。打不开一律抛 [NativeLibraryUnavailableError]：
+/// 下面几个「按需解析」的可选导出只把**这份库没有那个符号**当成 null（`providesSymbol` 探），库本身
+/// 加载不了不是「不支持」，不并进去。
+DynamicLibrary _openNativeLib() {
+  final String? override = FushidictsFfiBindings.libraryPathOverride;
+  return (override != null && override.isNotEmpty
+          ? NativeLibraryLoader.load(kFushiDictsSpec, libraryPath: override)
+          : NativeLibraryLoader.instance(kFushiDictsSpec))
+      .library;
 }
 
 // ── C struct mirrors ────────────────────────────────────────────────
@@ -439,9 +375,16 @@ class FushidictsFfiBindings {
   /// 一旦创建就缓存，之后改它不会换库。
   static String? libraryPathOverride;
 
-  FushidictsFfiBindings() {
-    _lib = _openNativeLib();
+  /// 打开库并解析全部核心符号；库加载不了、或缺核心符号（库比绑定旧，加载时 [kFushiDictsSpec] 的
+  /// `check` 就判掉了）都抛 [NativeLibraryUnavailableError]。
+  FushidictsFfiBindings() : this._of(_openNativeLib());
 
+  FushidictsFfiBindings._of(DynamicLibrary lib) {
+    _lib = lib;
+    _bindSymbols();
+  }
+
+  void _bindSymbols() {
     import_ = _lib
         .lookupFunction<
           FfiImportResult Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>),
@@ -640,6 +583,7 @@ class FushidictsFfiBindings {
       'fushidicts_match_length',
     );
   }
+
   late final DynamicLibrary _lib;
 
   late final _ImportDart import_;

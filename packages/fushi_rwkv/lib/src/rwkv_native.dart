@@ -7,6 +7,7 @@ import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import 'fushi_rwkv_library.dart';
 import 'rwkv_rows.dart';
+import 'package:fushi_ffi_view/native_call.dart' show FfiStatus;
 
 /// 哪个网络（`frwkv_model_kind`）。
 enum RwkvModelKind {
@@ -38,13 +39,14 @@ enum RwkvPrecision {
 class RwkvNativeException implements Exception {
   const RwkvNativeException(this.code, this.message);
 
-  /// -1 参数、-2 输入行、-3 数据、-4 panic、-5 poisoned、-6 模型不支持（见 README.md）。
+  /// [FfiStatus]：调用错误 invalidArgument、输入行 badInput、panic、rwkvData / rwkvPoisoned /
+  /// rwkvUnsupported（见 README.md）。
   final int code;
   final String message;
 
-  bool get isInput => code == -2;
-  bool get isPoisoned => code == -5;
-  bool get isUnsupported => code == -6;
+  bool get isInput => code == FfiStatus.badInput;
+  bool get isPoisoned => code == FfiStatus.rwkvPoisoned;
+  bool get isUnsupported => code == FfiStatus.rwkvUnsupported;
 
   @override
   String toString() => 'RwkvNativeException($code): $message';
@@ -357,7 +359,7 @@ class RwkvNativeModel implements Finalizable {
     try {
       buffer.asTypedListOutOfLine(weights.length).setAll(0, weights);
       final Pointer<Void> handle = b.modelLoad(buffer, weights.length);
-      if (handle == nullptr) throw b.error(-3);
+      if (handle == nullptr) throw b.error(FfiStatus.rwkvData);
       final int kindCode = b.modelKind(handle);
       final RwkvNativeModel model = RwkvNativeModel._(
         b,

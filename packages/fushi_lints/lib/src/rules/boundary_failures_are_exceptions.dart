@@ -68,7 +68,7 @@ const String sourcesOutEnvVar = 'FUSHI_LINTS_SOURCES_OUT';
 ///
 /// 改法（不是放宽）：下游表达运行期状态的 `StateError` / `ArgumentError` 改抛领域
 /// `Exception`；确属编程错误的改抛 `InvariantError` / `ContractError`；原生调用的失败状态码经
-/// 各原生库的单一映射（如 fushi_compute 的 `throwFfcStatus`）翻成失败类型；不可信数据经一层类型化解析，形状不符抛 `FormatException`（范式：
+/// 全库唯一的定性 `NativeCalls.classify`（fushi_ffi_view）翻成失败类型；不可信数据经一层类型化解析，形状不符抛 `FormatException`（范式：
 /// `packages/fushi_engine/lib/srs/srs_remote_store.dart` 的 `guard`、
 /// `fushi/lib/src/srs/srs_write_relay_channel.dart` 的 `decodeSrsWriteRelayMessage`）。
 ///

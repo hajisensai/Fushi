@@ -160,7 +160,7 @@ enum FfcArchiveFailure {
 
 /// [ffcArchiveExtractSync] / [ffcArchiveProbeSync] 的业务失败。
 final class FfcArchiveException implements Exception {
-  const FfcArchiveException(this.failure, this.path, this.status);
+  const FfcArchiveException(this.failure, this.path, this.status, [this.error]);
 
   final FfcArchiveFailure failure;
   final String path;
@@ -168,8 +168,14 @@ final class FfcArchiveException implements Exception {
   /// 原生返回码（排查用）。
   final int status;
 
+  /// 原生库记下的原因（`ffc_last_error`：zip / 7z 给的错误原文、IO 错误）；没有时为 null。
+  final NativeError? error;
+
   @override
-  String toString() => 'FfcArchiveException: ${failure.name} ($status) $path';
+  String toString() {
+    final String reason = error == null ? '' : ': $error';
+    return 'FfcArchiveException: ${failure.name} ($status) $path$reason';
+  }
 }
 
 /// [ffcArchiveExtractSync] 的统计。
@@ -180,34 +186,33 @@ final class FfcArchiveExtractStats {
   final int bytes;
 }
 
-/// 归档域码（native/fushi_compute/src/archive.rs）→ 失败种类。
-FfcArchiveFailure? _domainFailureOf(int status) => switch (status) {
-  -20 => FfcArchiveFailure.passwordRequired,
-  -21 => FfcArchiveFailure.wrongPassword,
-  -22 => FfcArchiveFailure.unsafeEntry,
-  -23 => FfcArchiveFailure.tooLarge,
-  -24 => FfcArchiveFailure.unsupported,
-  -25 => FfcArchiveFailure.missingVolume,
-  _ => null,
-};
+/// 归档调用的失败 → 失败类型：归档域码与 `badInput`（包坏了）→ [FfcArchiveException]（带
+/// `ffc_last_error` 的原因）；`ioError`（[NativeIoFailure]，是 `FileSystemException`）与经
+/// [FfcCancelFlag] 取消（[NativeCallCancelled]）按 [NativeCalls.classify] 的通用定性原样抛——通用码在
+/// 任何域里都是同一种失败，不再塞进 [FfcArchiveFailure]。
+Exception _archiveFailure(String path, NativeCallException failed) =>
+    switch (_failureOf(failed)) {
+      final FfcArchiveFailure f => FfcArchiveException(
+        f,
+        path,
+        failed.status,
+        failed.error,
+      ),
+      null => failed,
+    };
 
-/// 非 ok 的 [status] 经 [throwFfcStatus] 翻成失败类型：域码与 `badInput`（包坏了）→
-/// [FfcArchiveException]；`ioError` → `FileSystemException`、`cancelled` → [FfcCallCancelled]
-/// （通用码在任何域里都是同一种失败）；其余 → 编程错误。
-void _check(int status, String path) {
-  if (status == FfcStatus.ok) return;
-  throwFfcStatus(
-    'ffc_archive_*',
-    status,
-    path: path,
-    inputFailure: (int s) =>
-        FfcArchiveException(FfcArchiveFailure.corrupt, path, s),
-    domainFailure: (int s) => switch (_domainFailureOf(s)) {
-      final FfcArchiveFailure f => FfcArchiveException(f, path, s),
-      null => null,
-    },
-  );
-}
+FfcArchiveFailure? _failureOf(NativeCallException failed) =>
+    switch (failed.status) {
+      FfiStatus.computeArchivePasswordRequired =>
+        FfcArchiveFailure.passwordRequired,
+      FfiStatus.computeArchiveWrongPassword => FfcArchiveFailure.wrongPassword,
+      FfiStatus.computeArchiveUnsafeEntry => FfcArchiveFailure.unsafeEntry,
+      FfiStatus.computeArchiveTooLarge => FfcArchiveFailure.tooLarge,
+      FfiStatus.computeArchiveUnsupported => FfcArchiveFailure.unsupported,
+      FfiStatus.computeArchiveMissingVolume => FfcArchiveFailure.missingVolume,
+      FfiStatus.badInput => FfcArchiveFailure.corrupt,
+      _ => null,
+    };
 
 Pointer<Uint8> _utf8(Arena arena, String value, void Function(int) len) {
   final Uint8List bytes = utf8.encode(value);
@@ -220,11 +225,10 @@ Pointer<Uint8> _utf8(Arena arena, String value, void Function(int) len) {
 /// 探测归档（同步、读头尾各 1 MiB + 条目表；只该在后台 isolate 里调）。
 ///
 /// RAR / 不认识的格式不抛，[FfcArchiveInfo.format] 说明；读不了 / 条目表坏抛
-/// [FfcArchiveException]；库不可用抛 [FushiComputeUnavailableError]。
+/// [FfcArchiveException]；库不可用抛 [NativeLibraryUnavailableError]。
 FfcArchiveInfo ffcArchiveProbeSync(String path, {FushiCompute? library}) {
-  final _ArchiveBindings b = _ArchiveBindings.of(
-    library ?? FushiCompute.require(),
-  );
+  final FushiCompute compute = library ?? FushiCompute.require();
+  final _ArchiveBindings b = _ArchiveBindings.of(compute);
   return using((Arena arena) {
     int pathLen = 0;
     final Pointer<Uint8> p = _utf8(arena, path, (int n) => pathLen = n);
@@ -233,8 +237,12 @@ FfcArchiveInfo ffcArchiveProbeSync(String path, {FushiCompute? library}) {
     final Pointer<Uint64> count = arena<Uint64>();
     final Pointer<Uint64> size = arena<Uint64>();
     final Pointer<Uint8> fp = arena<Uint8>(32);
-    final int status = b.probe(p, pathLen, format, encryption, count, size, fp);
-    _check(status, path);
+    final NativeCallException? failed = compute.calls.failure(
+      'ffc_archive_probe',
+      b.probe(p, pathLen, format, encryption, count, size, fp),
+      path: path,
+    );
+    if (failed != null) throw _archiveFailure(path, failed);
     final Uint8List digest = fp.asTypedListOutOfLine(32);
     return FfcArchiveInfo(
       format: FfcArchiveFormat.values[format.value],
@@ -253,7 +261,7 @@ FfcArchiveInfo ffcArchiveProbeSync(String path, {FushiCompute? library}) {
 ///
 /// [password] 为 null / 空 = 不给口令；[includeExtensions]（小写带点）非空时只解这些扩展名；
 /// [maxTotalBytes] / [maxEntries] 按实际写出量强制，0 = 不限。失败抛 [FfcArchiveException]
-/// （读写失败抛 `FileSystemException`、经 [cancel] 取消抛 [FfcCallCancelled]），已写出的
+/// （读写失败抛 [NativeIoFailure]（`FileSystemException`）、经 [cancel] 取消抛 [NativeCallCancelled]），已写出的
 /// 文件不回滚（调用方给的应是自己建、失败就删的暂存目录）。
 FfcArchiveExtractStats ffcArchiveExtractSync(
   String archivePath,
@@ -265,9 +273,8 @@ FfcArchiveExtractStats ffcArchiveExtractSync(
   FfcCancelFlag? cancel,
   FushiCompute? library,
 }) {
-  final _ArchiveBindings b = _ArchiveBindings.of(
-    library ?? FushiCompute.require(),
-  );
+  final FushiCompute compute = library ?? FushiCompute.require();
+  final _ArchiveBindings b = _ArchiveBindings.of(compute);
   return using((Arena arena) {
     int pathLen = 0, destLen = 0, pwLen = 0, includeLen = 0;
     final Pointer<Uint8> p = _utf8(arena, archivePath, (int n) => pathLen = n);
@@ -299,7 +306,12 @@ FfcArchiveExtractStats ffcArchiveExtractSync(
       files,
       bytes,
     );
-    _check(status, archivePath);
+    final NativeCallException? failed = compute.calls.failure(
+      'ffc_archive_extract',
+      status,
+      path: archivePath,
+    );
+    if (failed != null) throw _archiveFailure(archivePath, failed);
     return FfcArchiveExtractStats(files: files.value, bytes: bytes.value);
   });
 }

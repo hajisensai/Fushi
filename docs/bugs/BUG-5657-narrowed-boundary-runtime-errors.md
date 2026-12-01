@@ -45,10 +45,13 @@
     名字认）同步回调成员（`map` / `where` / `fold` / `forEach` / `sort` / `List.generate` / `Map.update` 等，
     `not_loaded_throws.dart` `syncCallbackMembers`）的闭包体并入调用点所在的体，函数 / 构造 tear-off 算一次访问，往外找
     `try`、支配性校验、局部变量的写都穿过它；异步 / 生成器闭包与交给异步 API 的回调不算。
-  - **原生状态码**：各原生库只有一处映射（fushi_compute 的 `throwFfcStatus`：badInput → `FormatException`、ioError →
-    `FileSystemException`、cancelled → `FfcCallCancelled`、invalidArgument → `ContractError`、域码经 `domainFailure`
-    回调、其余 → `InvariantError`），守卫 `packages/fushi_compute/test/ffc_status_single_mapping_guard_test.dart`
-    按 AST 查「判过状态码（或调过状态码映射函数）之后自己抛」。
+  - **原生状态码**：所有原生库只有一处定性——fushi_ffi_view 的 `NativeCalls.classify`（合入 develop 的统一返回码
+    通道后，fushi_compute 自己的 `FfcStatus` / `throwFfcStatus` 已删）：badInput 与调用方经 `inputStatuses:` 声明的
+    码 → `NativeInputRejected`（`FormatException`）、ioError → `NativeIoFailure`（`FileSystemException`）、cancelled →
+    `NativeCallCancelled`、nullArgument / invalidArgument / bufferTooSmall → 抛 `ContractError`、crate 自己的码段
+    （≤ -200）→ 交给绑定翻成域失败、其余 → 抛 `InvariantError`。守卫并进 develop 的
+    `fushi/test/build/ffi_guard_first_guard_test.dart`（`raw_status_branch_scan.dart`）：按 AST 查「判过原始码之后
+    自己抛、或调返回 `Never` 的 helper」。
   - **失败出口 `@failureOutlet`**（fushi_core）：唯一允许的 catch-all 形状，子句体只有一句对出口的调用、`try` 是返回
     `void` / `Future<void>` 的具名函数体的最后一条语句；现存唯一出口 `AppModel._recordInitFailure`。计数归
     `fushi_preferences_via_prefs_core` 的 ready-check：这样的 `try` 按调用方各计一处，出口声明本身不计。
@@ -64,7 +67,8 @@
   判过型的强转与判过长度的 JSON 列表不报；`*UnavailableError` 按名字不进白名单；catch-all 与内层 try 接住不报；
   async 只在 await 时报、嵌套只计最内层；跨库派生本仓库包、不派生第三方包；生成库不派生、冒名的手写 `*.g.dart`
   照样派生。账本由门（`packages/fushi_lints/tool/gate.dart`）与 analyze 的 `_stale_allowance` 守着与现状相等；
-  `ffc_status_single_mapping_guard_test.dart`（自检 + 全 `lib/` 扫描）；引擎单测
+  `fushi/test/build/ffi_guard_first_guard_test.dart`（含「判码后调返回 `Never` 的 helper」坏例）与
+  `packages/fushi_ffi_view/test/native_call_test.dart`「classify」组；引擎单测
   `packages/fushi_engine/test/srs/ankiconnect/srs_ankiconnect_handler_test.dart`「复习库不可用」组。
 - **备注**：第 9 轮在三处初始化总出口留下了「先 `on PrefsNotLoadedError { rethrow; }`、再 catch-all」的写法，
   PR #4738 已删掉。原因是重抛的 `PrefsNotLoadedError` 没有人接（main 早已 runApp），只会停在启动画面。三条入口

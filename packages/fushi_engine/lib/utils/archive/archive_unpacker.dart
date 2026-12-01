@@ -321,8 +321,9 @@ class ArchiveUnpacker {
             ),
           };
         } on FileSystemException catch (e) {
-          // 原生解包读写失败（ioError 经 throwFfcStatus 固定成 FileSystemException）：对用户
-          // 仍是「解压失败」，原因带进 detail。本入口不传取消旗标，不会有 FfcCallCancelled。
+          // 原生解包读写失败（ioError 经 NativeCalls.classify 定性成 NativeIoFailure，是
+          // FileSystemException）：对用户仍是「解压失败」，原因带进 detail。本入口不传取消旗标，
+          // 不会有 NativeCallCancelled。
           throw ArchiveUnpackException(
             ArchiveUnpackFailure.corrupt,
             archivePath,

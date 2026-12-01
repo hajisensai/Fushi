@@ -40,22 +40,6 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     );
   }
 
-  /// `onSeamlessChapterActivated` 的入口。args = [to, from, seq]。
-  void _handleSeamlessChapterActivated(List<dynamic> args) {
-    final int? to = args.isNotEmpty ? (args[0] as num?)?.toInt() : null;
-    final int? from = args.length > 1 ? (args[1] as num?)?.toInt() : null;
-    final int? seq = args.length > 2 ? (args[2] as num?)?.toInt() : null;
-    if (to == null || from == null || seq == null) {
-      ErrorLogService.instance.log(
-        'ReaderFushi.seamlessActivated',
-        StateError('invalid args: $args'),
-        StackTrace.current,
-      );
-      return;
-    }
-    unawaited(_onSeamlessChapterActivated(to: to, from: from, seq: seq));
-  }
-
   Future<void> _onSeamlessChapterActivated({
     required int to,
     required int from,
@@ -119,33 +103,43 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
       if (stale()) return;
 
       // ── 按章重新下发章内数据（与 [_onChapterLoadComplete] 的章内部分同一套）──
-      if (_audiobookController != null) {
-        final String? cuesJson = await _prepareSentenceAudioCuesJson();
-        if (stale()) return;
-        if (cuesJson != null) {
-          await controller.evaluateJavascript(
-            source:
-                'window.fushiReader && window.fushiReader.applySentenceAudioCues($cuesJson)',
-          );
-          if (stale()) return;
-        }
-        await _injectAudiobookBridge();
-        if (stale()) return;
-      }
-      await _applyChapterHighlights();
+      // ack 是代次握手（JS 侧从此用新代次上报），单独先发；其余章内数据先查齐，再拼成
+      // 一次 evaluateJavascript（每段独立失败域，见 [ReaderInjectionBatch]）。
+      final String? cuesJson = _audiobookController != null
+          ? await _prepareSentenceAudioCuesJson()
+          : null;
+      final ({String script, void Function() commit})? audiobookBridge =
+          _audiobookController != null ? await _prepareAudiobookBridge() : null;
+      final List<FavoriteSentence> chapterFavs =
+          await _favoriteSentencesForSection(to);
       if (stale()) return;
+      final ReaderInjectionResult injected = ReaderInjectionResult.parse(
+        await controller.evaluateJavascript(
+          source: ReaderInjectionBatch(<ReaderInjectionSegment, String>{
+            if (cuesJson != null)
+              ReaderInjectionSegment.sentenceAudioCues:
+                  'window.fushiReader && '
+                  'window.fushiReader.applySentenceAudioCues($cuesJson);',
+            if (audiobookBridge != null)
+              ReaderInjectionSegment.audiobookBridge: audiobookBridge.script,
+            ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(
+              chapterFavs,
+            ),
+            ReaderInjectionSegment.resetImagePauseAnchor:
+                AudiobookBridge.resetImagePauseAnchorInvocation,
+            if (_caretOnReader)
+              ReaderInjectionSegment.caretReanchor: readerCaretReanchorScript(
+                to > from ? 'forward' : 'backward',
+              ),
+          }).script,
+        ),
+      );
+      if (stale()) return;
+      if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {
+        audiobookBridge?.commit();
+      }
       await _applyJumpTargetMark();
       if (stale()) return;
-      await AudiobookBridge.resetImagePauseAnchor(controller);
-      if (stale()) return;
-      if (_caretOnReader) {
-        await _caretReanchor(
-          to > from
-              ? ReaderNavigationDirection.forward
-              : ReaderNavigationDirection.backward,
-        );
-        if (stale()) return;
-      }
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.seamlessActivated', e, stack);
       return;

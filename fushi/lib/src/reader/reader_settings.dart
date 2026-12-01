@@ -19,6 +19,7 @@ import 'package:fushi/src/reader/reader_chrome_floating.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/epub/reader_resource_host.dart' as engine_host;
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// The independent font targets a user can configure (TODO-049 / TODO-864):
 /// 软件系统字体 ([appUi]) / 小说正文字体 ([body]) / 词典字体 ([dictionary]) /
@@ -483,19 +484,22 @@ class ReaderSettings {
   String? get bookSpreadDirectionOverride =>
       followBookLayout ? activeBookLayout?.spreadDirection : null;
 
-  String get viewMode => _get<String>('view_mode', 'paginated');
-  Future<void> setViewMode(String v) => _set<String>('view_mode', v);
+  /// 偏好 `view_mode` 存冻结字符串（'paginated' / 'continuous' / 'vn'），编解码见
+  /// [ReaderViewMode.readPreference]。
+  ReaderViewMode get viewMode => ReaderViewMode.readPreference(_get<String>);
+  Future<void> setViewMode(ReaderViewMode v) =>
+      ReaderViewMode.writePreference(v, _set<String>);
 
   /// `true` only in the legacy native-scroll (连续) mode. VN mode is a
   /// distinct page-flip stage, NOT continuous — keep this strict so the
   /// continuous-only reanchor/scroll-zero guards (chrome/navigation parts) do
   /// NOT fire for VN. TODO-909.
-  bool get isContinuousMode => viewMode == 'continuous';
+  bool get isContinuousMode => viewMode == ReaderViewMode.continuous;
 
   /// TODO-909: VN (Visual-Novel) is the third book view-mode, alongside
   /// `'paginated'` / `'continuous'`. It detaches the chapter and renders one
   /// Block/sentence screen at a time on its own stage.
-  bool get isVnMode => viewMode == 'vn';
+  bool get isVnMode => viewMode == ReaderViewMode.vn;
 
   // ── VN (Visual-Novel) settings (TODO-909) ──────────────────────────────
   // Defaults copied from hoshi a ReaderSettings.kt (🔒③). per-Profile global,

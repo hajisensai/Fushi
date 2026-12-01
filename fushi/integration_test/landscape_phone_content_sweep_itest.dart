@@ -19,6 +19,7 @@ import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
     show filteredVideoBookUidsProvider;
 import 'package:fushi/src/pages/implementations/video_work_detail_page.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -94,7 +95,7 @@ void main() {
     final ReaderSettings readerSettings =
         ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
     final _DetailArt art = await _writeDetailArt();
-    final String viewModeBefore = readerSettings.viewMode;
+    final ReaderViewMode viewModeBefore = readerSettings.viewMode;
     final String designBefore = appModel.themeNotifier.designSystem;
     final FocusDriver driver = FocusDriver(tester);
     try {
@@ -198,7 +199,7 @@ void main() {
         await _leaveRoute(tester);
 
         for (final String mode in <String>['paginated', 'continuous', 'vn']) {
-          await readerSettings.setViewMode(mode);
+          await readerSettings.setViewMode(ReaderViewMode.fromStored(mode));
           await openBookViaProductionPath(tester, bookKey);
           for (int i = 0; i < 40; i++) {
             if (ReaderFushiPage.debugCaptureWebView != null) break;
@@ -275,7 +276,7 @@ Future<List<String>> _seedVideos(WidgetTester tester, AppModel appModel) async {
     final File file = File('${dir.path}/$title.mp4');
     await file.writeAsBytes(h264TestClipBytes(), flush: true);
     final String uid = singleVideoBookUid(file.path);
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(title),

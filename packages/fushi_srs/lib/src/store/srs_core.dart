@@ -1,8 +1,8 @@
 /// srs.db 的 Dart 句柄（docs/specs/2026-10-23-srs-rust-store.md）。连接由 Rust 独占
 /// （native/fushi_fsrs/src/store），这里只发粗粒度命令。
 ///
-/// 原生库是硬依赖：加载失败抛 [FushiFsrsUnavailableError]，库里缺 `ffsrs_store_*` 符号抛
-/// [SrsCoreUnavailableError]，没有 Drift 回退。
+/// 原生库是硬依赖：加载失败、库里缺 `ffsrs_store_*` 符号都抛 [NativeLibraryUnavailableError]，没有
+/// Drift 回退。
 library;
 
 import 'dart:convert';
@@ -11,26 +11,14 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
-import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:fushi_failures/fushi_failures.dart';
+import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_library.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../ffi/fushi_fsrs_library.dart';
 import 'srs_kernel_ops.g.dart';
 import 'srs_rows.dart';
-
-/// 加载到的 fushi_fsrs 缺 `ffsrs_store_*` 符号（库比绑定旧）。
-final class SrsCoreUnavailableError extends NativeLibraryUnavailableError {
-  SrsCoreUnavailableError(String detail)
-    : message =
-          'srs store (fushi_fsrs ffsrs_store_*) is not available: $detail; '
-          'build native/fushi_fsrs (tool/native_libs.ps1) or set FUSHI_FSRS_LIB';
-
-  final String message;
-
-  @override
-  String toString() => 'SrsCoreUnavailableError: $message';
-}
 
 /// Rust 侧命令失败（SQL 错误、坏数据、状态不对）。
 final class SrsCoreException implements Exception {
@@ -631,7 +619,7 @@ final class SrsCoreBindings {
   static SrsCoreBindings? _instance;
 
   /// 按 [FushiFsrs] 的定位规则加载（[libraryPath] 只试这一个）。库加载不了抛
-  /// [FushiFsrsUnavailableError]，缺符号抛 [SrsCoreUnavailableError]。
+  /// [NativeLibraryUnavailableError]，缺 `ffsrs_store_*` 符号（库比绑定旧）同样抛它。
   static SrsCoreBindings load({String? libraryPath}) {
     if (libraryPath == null && _instance != null) return _instance!;
     final FushiFsrs lib = libraryPath == null
@@ -641,7 +629,7 @@ final class SrsCoreBindings {
     try {
       b = SrsCoreBindings._(lib, _reopen(lib.libraryPath));
     } on ArgumentError catch (e) {
-      throw SrsCoreUnavailableError('missing symbol: ${e.message}');
+      throw lib.missingSymbols('srs store', e.message ?? e);
     }
     if (libraryPath == null) _instance = b;
     return b;
@@ -649,10 +637,9 @@ final class SrsCoreBindings {
 
   /// 按 [FushiFsrs.libraryPath] 取回同一个已加载的库（null = iOS 进程内静态链接）。
   /// [FushiFsrs] 自己不持有 `DynamicLibrary`：它要能随闭包发进 `Isolate.run`，而
-  /// `DynamicLibrary` 不可跨 isolate 发送。
-  static ffi.DynamicLibrary _reopen(String? path) => path == null
-      ? ffi.DynamicLibrary.process()
-      : ffi.DynamicLibrary.open(path);
+  /// `DynamicLibrary` 不可跨 isolate 发送。对已加载的库再加载只加引用计数。
+  static ffi.DynamicLibrary _reopen(String? path) =>
+      NativeLibraryLoader.load(kFushiFsrsSpec, libraryPath: path).library;
 
   /// 实际加载的库路径（后台 isolate 重新加载同一个库用）。
   String? get libraryPath => _fsrs.libraryPath;

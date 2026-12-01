@@ -12,7 +12,7 @@ export 'package:fushi_p2p/fushi_p2p.dart'
         FushiP2pException,
         FushiP2pInfo,
         FushiP2pPathKind,
-        FushiP2pUnavailableError;
+        NativeLibraryUnavailableError;
 
 /// 互联 P2P 隧道（iroh，dumbpipe 形态）的进程级运行时
 /// （docs/specs/2026-09-28-interconnect-remote-reach.md §5 / §6）。
@@ -295,7 +295,7 @@ class InterconnectP2pRuntime {
   void debugInstall(InterconnectP2pNode? node) => _node = node;
 
   /// 确保端点已启动；启动失败 → null（已留痕）。原生库加载不了不算「启动失败」：
-  /// fushi_p2p 是硬依赖，那是部署缺陷，[FushiP2pUnavailableError] 原样抛给调用方。
+  /// fushi_p2p 是硬依赖，那是部署缺陷，[NativeLibraryUnavailableError] 原样抛给调用方。
   Future<InterconnectP2pNode?> ensure() {
     final InterconnectP2pNode? node = _node;
     if (node != null) return Future<InterconnectP2pNode?>.value(node);
@@ -322,7 +322,7 @@ class InterconnectP2pRuntime {
       );
       _node = node;
       return node;
-    } on FushiP2pUnavailableError {
+    } on NativeLibraryUnavailableError {
       // 同上：哪一步触发的加载都不并进「启动失败 → null」。
       rethrow;
     } on Object catch (e, st) {

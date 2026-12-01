@@ -188,11 +188,11 @@ class FushiComputeOcr {
 
   static FushiComputeOcr? _instance;
 
-  /// 默认库上的 OCR 域绑定；库不可用或缺符号抛 [FushiComputeUnavailableError]。
+  /// 默认库上的 OCR 域绑定；库不可用或缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeOcr get instance =>
       _instance ??= bind(FushiCompute.require());
 
-  /// 在指定库上绑定（测试用）。缺符号抛 [FushiComputeUnavailableError]。
+  /// 在指定库上绑定（测试用）。缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeOcr bind(FushiCompute lib) {
     try {
       return FushiComputeOcr._(lib);
@@ -205,9 +205,7 @@ class FushiComputeOcr {
   static const int _detFields = 6;
 
   void _check(String symbol, int status) {
-    if (status != FfcStatus.ok) {
-      throwFfcStatus(symbol, status);
-    }
+    FushiCompute.require().calls.check(symbol, status);
   }
 
   static Pointer<Float> _floatsIn(NativeScratch scratch, Float32List v) {
@@ -245,7 +243,7 @@ class FushiComputeOcr {
         cap,
         count,
       );
-      if (status == FfcStatus.badInput) return null;
+      if (status == FfiStatus.badInput) return null;
       _check('ffc_ocr_ctc_greedy', status);
       final Float64List v = out.asTypedListOutOfLine(count.value * _ctcFields);
       return <FfcCtcRun>[

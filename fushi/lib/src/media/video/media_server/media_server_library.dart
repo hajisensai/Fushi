@@ -27,6 +27,7 @@ import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -221,27 +222,36 @@ class MediaServerVideoLibrary {
       final RemoteVideoInfo info = browser.toRemoteVideoInfo(leaf);
       infos.add(info);
       rows.add((item: leaf, bookUid: info.id));
-      if (await repository.getByBookUid(info.id) == null) {
-        await repository.saveVideoBook(
-          VideoBooksCompanion(
-            bookUid: Value<String>(info.id),
-            title: Value<String>(info.title),
-            videoPath: Value<String>(
-              mediaServerVideoPath(itemId: info.id, label: info.title),
+    }
+    // 身份是服务器条目 id：已在库原样复用，缺的建（入库单一入口）。
+    final List<VideoAdmissionOutcome> outcomes =
+        await VideoLibraryIntake(
+          database,
+        ).admitRemoteReferences(<RemoteVideoReferenceAdmission>[
+          for (final RemoteVideoInfo info in infos)
+            RemoteVideoReferenceAdmission(
+              path: mediaServerVideoPath(itemId: info.id, label: info.title),
+              identity: VideoUidIdentity(info.id),
+              prepare: videoRowDraft(
+                VideoRowDraft(
+                  title: info.title,
+                  fields: VideoBooksCompanion(
+                    streamSpecJson: Value<String?>(
+                      MediaServerBookSpec(
+                        serverId: browser.serverId,
+                        info: info,
+                        workId: work.id,
+                      ).encode(),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            streamSpecJson: Value<String?>(
-              MediaServerBookSpec(
-                serverId: browser.serverId,
-                info: info,
-                workId: work.id,
-              ).encode(),
-            ),
-            importedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
-          ),
-        );
-        added.add(info.id);
-        addedInfos.add(info);
-      }
+        ], atomicity: VideoAdmissionAtomicity.allOrNothing);
+    for (int i = 0; i < infos.length; i++) {
+      if (!outcomes[i].admittedOrThrow.isNew) continue;
+      added.add(infos[i].id);
+      addedInfos.add(infos[i]);
     }
     // 已在库的集也重新收养一次：合集被用户删掉后重新加入能回到合集里；整部作品
     // 一起收养，整理记录只读一次（BUG-5518）。

@@ -45,7 +45,8 @@ typedef FfcTsPacket = ({int pts90k, Uint8List data});
 /// native/fushi_compute TS 字幕解复用域（`ffc_ts_*`）的绑定。
 class FushiComputeTs {
   FushiComputeTs._(FushiCompute lib)
-    : _new = lib.library.lookupFunction<_NewC, _NewDart>('ffc_ts_demux_new'),
+    : _calls = lib.calls,
+      _new = lib.library.lookupFunction<_NewC, _NewDart>('ffc_ts_demux_new'),
       _free = lib.library.lookupFunction<_FreeC, _FreeDart>(
         'ffc_ts_demux_free',
       ),
@@ -62,6 +63,7 @@ class FushiComputeTs {
         'ffc_ts_demux_feed',
       );
 
+  final NativeCalls _calls;
   final _NewDart _new;
   final _FreeDart _free;
   final Pointer<NativeFunction<_FreeC>> _freePtr;
@@ -71,11 +73,11 @@ class FushiComputeTs {
 
   static FushiComputeTs? _instance;
 
-  /// 默认库上的绑定；库不可用或缺符号抛 [FushiComputeUnavailableError]。
+  /// 默认库上的绑定；库不可用或缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeTs get instance =>
       _instance ??= bind(FushiCompute.require());
 
-  /// 在指定库上绑定（测试用）。缺符号抛 [FushiComputeUnavailableError]。
+  /// 在指定库上绑定（测试用）。缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeTs bind(FushiCompute lib) {
     try {
       return FushiComputeTs._(lib);
@@ -86,10 +88,7 @@ class FushiComputeTs {
 
   /// 新建解复用器句柄（原生内存，地址可以跨 isolate 传；用完 [close]）。
   int open() {
-    final Pointer<Void> h = _new();
-    if (h == nullptr)
-      throw InvariantError('fushi_compute ffc_ts_demux_new failed');
-    return h.address;
+    return _calls.handle('ffc_ts_demux_new', _new()).address;
   }
 
   /// 释放 [open] 的句柄。
@@ -127,9 +126,7 @@ class FushiComputeTs {
         cap,
         outLen,
       );
-      if (status != FfcStatus.ok) {
-        throwFfcStatus('ffc_ts_demux_feed', status);
-      }
+      _calls.check('ffc_ts_demux_feed', status);
       final int n = outLen.value;
       // 一次拷回 Dart 堆，各包取它的视图（不逐包分配）。
       final Uint8List bytes = Uint8List.fromList(out.asTypedListOutOfLine(n));

@@ -3,7 +3,7 @@ resolution: workspace
 description: >-
   native/fushi_compute（Rust 计算内核：哈希 / 图像 / 文本匹配）的 FFI 绑定与库定位。
   纯 Dart，不依赖 Flutter / 插件；app、fushi_engine 与无头服务端共用。硬依赖：没有 Dart
-  回退实现，库加载失败抛带原因的 FushiComputeUnavailableError。
+  回退实现，库加载失败抛带原因的 NativeLibraryUnavailableError。
 publish_to: none
 
 environment:
@@ -19,7 +19,5 @@ dependencies:
     path: ../fushi_ffi_view
 
 dev_dependencies:
-  # test/ffc_status_single_mapping_guard_test.dart 按 AST 认「判状态码 → 抛」（随工作区解出的版本，drift_dev 钉在 13）。
-  analyzer: ^13.0.0
   crypto: ^3.0.0
   test: ^1.24.0

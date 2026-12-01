@@ -147,7 +147,7 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
   for (final Map<String, Object?> v in videos.reversed) {
     final String path = abs(v['file']);
     final String uid = singleVideoBookUid(path);
-    await videoRepo.saveVideoBook(
+    await videoRepo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(v['title']! as String),

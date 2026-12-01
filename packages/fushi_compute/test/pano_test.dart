@@ -63,7 +63,7 @@ void main() {
     );
     expect(
       () => FfcPanorama.create(bad),
-      // invalidArgument 经 throwFfcStatus 定型成 ContractError（表是本进程造的）。
+      // invalidArgument 经 NativeCalls.classify 定性成 ContractError（表是本进程造的）。
       throwsA(isA<ContractError>()),
     );
   });

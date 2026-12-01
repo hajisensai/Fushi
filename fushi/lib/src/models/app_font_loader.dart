@@ -9,7 +9,7 @@ import 'package:fushi/src/models/font_face_weight.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show ReaderCustomFontCss;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_compute/fushi_compute.dart'
-    show FushiComputeUnavailableError, FushiFont;
+    show NativeLibraryUnavailableError, FushiFont;
 import 'package:path/path.dart' as p;
 
 /// Registers a user-imported custom font with the Flutter engine so it can be
@@ -257,7 +257,7 @@ class AppFontLoader {
         bytes,
         aliases: <String>[family],
       );
-    } on FushiComputeUnavailableError {
+    } on NativeLibraryUnavailableError {
       // fushi_compute 是硬依赖：加载不了是部署缺陷，不并进「这份字体装不上 → null」。
       rethrow;
     } catch (e, stack) {

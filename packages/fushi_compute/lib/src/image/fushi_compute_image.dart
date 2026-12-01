@@ -564,12 +564,12 @@ class FushiComputeImage {
 
   static FushiComputeImage? _instance;
 
-  /// 默认库上的图像域绑定。库不可用或缺图像域符号抛 [FushiComputeUnavailableError]
+  /// 默认库上的图像域绑定。库不可用或缺图像域符号抛 [NativeLibraryUnavailableError]
   /// （图像内核没有 Dart 回退）。
   static FushiComputeImage get instance =>
       _instance ??= bind(FushiCompute.require());
 
-  /// 在指定库上绑定图像域（测试用）。缺符号抛 [FushiComputeUnavailableError]。
+  /// 在指定库上绑定图像域（测试用）。缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeImage bind(FushiCompute lib) {
     try {
       return FushiComputeImage._(lib);
@@ -578,11 +578,20 @@ class FushiComputeImage {
     }
   }
 
+  /// `ffc_image_ai_crops*` 的失败：坐标换算后非有限（invalidArgument）抛与旧 `floor()` / `ceil()` 逐字
+  /// 一致的 [UnsupportedError]（调用方按这条文案认「整份作废」，所以不拼原生原因）；其余原样抛 [failed]。
+  /// AI 裁剪的失败：框来自检测模型的输出（运行期），坐标是 Infinity / NaN 时内核按输入拒收
+  /// （调用时声明 `invalidArgument` 为输入码）→ [FormatException]；其余原样抛。
+  static Never _throwAiCropsFailure(NativeCallException failed) {
+    if (failed is NativeInputRejected) {
+      throw FormatException(failed.explain('ai crop box is Infinity or NaN'));
+    }
+    throw failed;
+  }
+
   /// 非 0 状态码：参数已在 Dart 侧校验，走到这里是调用方传了自相矛盾的尺寸 / 缓冲区。
   void _check(String symbol, int status) {
-    if (status != FfcStatus.ok) {
-      throwFfcStatus(symbol, status);
-    }
+    FushiCompute.require().calls.check(symbol, status);
   }
 
   /// 把输入拷进本 isolate 的输入暂存区（[NativeScratch.input]，不需要释放）。
@@ -963,7 +972,7 @@ class FushiComputeImage {
         outLen,
         meta,
       );
-      if (status == FfcStatus.badInput) return null;
+      if (status == FfiStatus.badInput) return null;
       _check('ffc_image_decode', status);
       return (
         pixels: _takeBytes(outPtr, outLen),
@@ -988,7 +997,7 @@ class FushiComputeImage {
     final Pointer<Uint32> meta = malloc<Uint32>(3);
     try {
       final int status = _probe(src, bytes.length, orient ? 1 : 0, meta);
-      if (status == FfcStatus.badInput) return null;
+      if (status == FfiStatus.badInput) return null;
       _check('ffc_image_probe', status);
       return (
         width: meta[0],
@@ -1010,7 +1019,7 @@ class FushiComputeImage {
     final Pointer<Size> outLen = malloc<Size>();
     try {
       final int status = _toJpeg(src, bytes.length, quality, outPtr, outLen);
-      if (status == FfcStatus.badInput) return null;
+      if (status == FfiStatus.badInput) return null;
       _check('ffc_image_to_jpeg', status);
       return _takeBytes(outPtr, outLen);
     } finally {
@@ -1028,7 +1037,7 @@ class FushiComputeImage {
     final Pointer<Size> outLen = malloc<Size>();
     try {
       final int status = toPng(src, bytes.length, outPtr, outLen);
-      if (status == FfcStatus.badInput) return null;
+      if (status == FfiStatus.badInput) return null;
       _check('ffc_image_to_png', status);
       return _takeBytes(outPtr, outLen);
     } finally {
@@ -1063,7 +1072,7 @@ class FushiComputeImage {
         outPtr,
         outLen,
       );
-      if (status == FfcStatus.badInput || status == FfcStatus.invalidArgument) {
+      if (status == FfiStatus.badInput || status == FfiStatus.invalidArgument) {
         return null;
       }
       _check('ffc_image_fit_jpeg', status);
@@ -1125,7 +1134,7 @@ class FushiComputeImage {
         outPtr,
         outLen,
       );
-      if (status == FfcStatus.badInput || status == FfcStatus.invalidArgument) {
+      if (status == FfiStatus.badInput || status == FfiStatus.invalidArgument) {
         return null;
       }
       _check('ffc_image_fit_jpeg_hq', status);
@@ -1256,7 +1265,7 @@ class FushiComputeImage {
         outPtr,
         outLen,
       );
-      if (status == FfcStatus.badInput || status == FfcStatus.invalidArgument) {
+      if (status == FfiStatus.badInput || status == FfiStatus.invalidArgument) {
         return null;
       }
       _check('ffc_image_composite_rgba_jpeg', status);
@@ -1294,7 +1303,7 @@ class FushiComputeImage {
         sampleHeight,
         out,
       );
-      if (status == FfcStatus.badInput) return null;
+      if (status == FfiStatus.badInput) return null;
       _check('ffc_image_edge_similarity', status);
       return out.value;
     } finally {
@@ -1374,7 +1383,7 @@ class FushiComputeImage {
     final Pointer<Uint32> meta = malloc<Uint32>(3);
     try {
       final int status = _decodePng(src, bytes.length, outPtr, outLen, meta);
-      if (status == FfcStatus.badInput) return null;
+      if (status == FfiStatus.badInput) return null;
       _check('ffc_image_decode_png', status);
       return (
         pixels: _takeBytes(outPtr, outLen),
@@ -1399,7 +1408,7 @@ class FushiComputeImage {
     final Pointer<Double> out = malloc<Double>(coverGrid * coverGrid);
     try {
       final int status = _coverSig(src, bytes.length, out);
-      if (status == FfcStatus.badInput) return null;
+      if (status == FfiStatus.badInput) return null;
       _check('ffc_image_cover_signature', status);
       return Float64List.fromList(
         out.asTypedListOutOfLine(coverGrid * coverGrid),
@@ -1469,16 +1478,14 @@ class FushiComputeImage {
         outPtr,
         outLen,
       );
-      if (status == FfcStatus.badInput) return null;
-      if (status < 0) {
-        // 框来自检测模型的输出（运行期），坐标是 Infinity / NaN 时内核按输入拒收。
-        throwFfcStatus(
-          'ffc_image_ai_crops',
-          status,
-          inputStatuses: const <int>{FfcStatus.invalidArgument},
-          inputFailure: (_) =>
-              const FormatException('ai crop box is Infinity or NaN'),
-        );
+      final NativeCallException? failed = _lib.calls.failure(
+        'ffc_image_ai_crops',
+        status,
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        _throwAiCropsFailure(failed);
       }
       final Uint8List blob = _takeBytes(outPtr, outLen);
       final ByteData view = ByteData.sublistView(blob);
@@ -1556,16 +1563,12 @@ class FushiComputeImage {
         outPtr,
         outLen,
       );
-      if (status < 0) {
-        // 同 ffc_image_ai_crops：框来自检测模型的输出。
-        throwFfcStatus(
-          'ffc_image_ai_crops_rgba',
-          status,
-          inputStatuses: const <int>{FfcStatus.invalidArgument},
-          inputFailure: (_) =>
-              const FormatException('ai crop box is Infinity or NaN'),
-        );
-      }
+      final NativeCallException? failed = _lib.calls.failure(
+        'ffc_image_ai_crops_rgba',
+        status,
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
+      );
+      if (failed != null) _throwAiCropsFailure(failed);
       final Uint8List blob = _takeBytes(outPtr, outLen);
       final ByteData view = ByteData.sublistView(blob);
       final List<Uint8List?> crops = <Uint8List?>[];

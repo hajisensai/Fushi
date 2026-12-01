@@ -9,26 +9,6 @@ import 'package:fushi_compute/src/native_scratch.dart';
 import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
-/// `ffc_crypto_*` 的本域状态码（native/fushi_compute/src/crypto.rs）。
-abstract final class FfcCryptoStatus {
-  /// 未加密单元的 TS 同步字节不对：数据损坏（全零单元落在这里）或不是 M2TS，与密钥无关。
-  static const int aacsClearUnitInvalid = -20;
-
-  /// 所有 unit key 都解不出合法 TS，且还没有证据表明 key 是对的：密钥不符、不支持的保护，
-  /// 或首个加密单元就坏了。
-  static const int aacsNoMatchingKey = -21;
-
-  /// 所有 unit key 都解不出合法 TS，但这个解码器此前已用这批 key 解开过加密单元，或单元里
-  /// 有整扇区（2048 字节）全零：数据损坏，不是密钥问题。
-  static const int aacsUnitCorrupt = -23;
-
-  /// ECDSA 验签不通过。
-  static const int p256SignatureInvalid = -22;
-
-  /// 云同步文件混淆 / 还原时读写文件失败。
-  static const int syncIoError = -30;
-}
-
 typedef _CbcEncryptC =
     Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Pointer<Uint8>, Size);
 typedef _CbcEncryptDart =
@@ -74,7 +54,7 @@ typedef _CbcPkcs7Dart =
 
 /// fushi_compute 的加密域（AES / AACS / 云同步混淆 / P-256 ECDSA）。
 ///
-/// 原生库是硬依赖：库或本域符号缺失时 [instance] 抛 [FushiComputeUnavailableError]，
+/// 原生库是硬依赖：库或本域符号缺失时 [instance] 抛 [NativeLibraryUnavailableError]，
 /// 没有 Dart 回退。
 /// 数据经本 isolate 一块复用的原生暂存区进出（拷入 → 原地解 → 拷出，一次 memcpy 往返，
 /// 实测相对 AES 可忽略）：`TypedData.address` 零拷贝只对 `@Native` 静态绑定可用，而本包
@@ -84,7 +64,8 @@ typedef _CbcPkcs7Dart =
 /// finalizer 释放，不留下外部分配（HBK-AUDIT-004）。
 final class FushiComputeCrypto implements Finalizable {
   FushiComputeCrypto._(FushiCompute lib)
-    : _aacsOpen = lib.library.lookupFunction<_AacsOpenC, _AacsOpenDart>(
+    : _calls = lib.calls,
+      _aacsOpen = lib.library.lookupFunction<_AacsOpenC, _AacsOpenDart>(
         'ffc_crypto_aacs_open',
       ),
       _aacsClose = NativeFinalizer(
@@ -134,6 +115,9 @@ final class FushiComputeCrypto implements Finalizable {
         'ffc_crypto_p256_verify_sha256',
         isLeaf: true,
       );
+
+  /// `ffc_last_error` 与状态码检查（失败抛带原因的 [NativeCallException]）。
+  final NativeCalls _calls;
 
   final _AacsOpenDart _aacsOpen;
   final NativeFinalizer _aacsClose;
@@ -205,9 +189,7 @@ final class FushiComputeCrypto implements Finalizable {
       ..setAll(0, data);
     final int code = op(_keyBuf, buf, data.length);
     _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code != FfcStatus.ok) {
-      throwFfcStatus(symbol, code);
-    }
+    _calls.check(symbol, code);
     data.setAll(0, view);
   }
 
@@ -247,13 +229,16 @@ final class FushiComputeCrypto implements Finalizable {
       _outLen,
     );
     _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code != FfcStatus.ok) {
-      throwFfcStatus(
-        'ffc_crypto_aes_cbc_pkcs7_decrypt',
-        code,
-        inputFailure: (_) =>
-            const FormatException('Invalid or corrupted pad block'),
-      );
+    final NativeCallException? failed = _calls.failure(
+      'ffc_crypto_aes_cbc_pkcs7_decrypt',
+      code,
+    );
+    if (failed != null) {
+      if (failed is NativeInputRejected) {
+        // 消息与 pointycastle 逐字一致（crypto_vectors.json 钉住），不拼原生原因。
+        throw const FormatException('Invalid or corrupted pad block');
+      }
+      throw failed;
     }
     return Uint8List.fromList(Uint8List.sublistView(view, 0, _outLen.value));
   }
@@ -279,9 +264,7 @@ final class FushiComputeCrypto implements Finalizable {
       ..setAll(0, data);
     final int code = _cbcEncrypt(_keyBuf, key.length, _ivBuf, buf, data.length);
     _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code != FfcStatus.ok) {
-      throwFfcStatus('ffc_crypto_aes_cbc_encrypt', code);
-    }
+    _calls.check('ffc_crypto_aes_cbc_encrypt', code);
     return Uint8List.fromList(view);
   }
 
@@ -314,17 +297,12 @@ final class FushiComputeCrypto implements Finalizable {
       buf.asTypedListOutOfLine(src.length + dst.length)
         ..setAll(0, src)
         ..setAll(src.length, dst);
-      final int code = fn(buf, src.length, buf + src.length, dst.length);
-      if (code != FfcStatus.ok) {
-        throwFfcStatus(
-          'ffc_crypto_sync_${op}_file',
-          code,
-          path: '$source -> $destination',
-          domainFailure: (int s) => s == FfcCryptoStatus.syncIoError
-              ? FileSystemException('sync $op failed', '$source -> $destination')
-              : null,
-        );
-      }
+      // 读写失败是 [NativeIoFailure]（`FileSystemException`，带两端路径与原生原因）。
+      _calls.check(
+        'ffc_crypto_sync_${op}_file',
+        fn(buf, src.length, buf + src.length, dst.length),
+        path: '$source -> $destination',
+      );
     } finally {
       malloc.free(buf);
     }
@@ -337,10 +315,8 @@ final class FushiComputeCrypto implements Finalizable {
     _loadScalar(privateKey);
     final int code = _p256PublicKey(_scalarBuf, _pointBuf);
     _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code != FfcStatus.ok) {
-      // invalidArgument = 标量不在 [1, n-1]：调用方违约 → ContractError（见 throwFfcStatus）。
-      throwFfcStatus('ffc_crypto_p256_public_key', code);
-    }
+    // invalidArgument = 标量不在 [1, n-1]：调用方违约，[NativeCalls.check] 抛 ContractError。
+    _calls.check('ffc_crypto_p256_public_key', code);
     return Uint8List.fromList(_pointBuf.asTypedListOutOfLine(65));
   }
 
@@ -353,10 +329,8 @@ final class FushiComputeCrypto implements Finalizable {
       msg.asTypedListOutOfLine(message.length).setAll(0, message);
     final int code = _p256Sign(_scalarBuf, msg, message.length, _sigBuf);
     _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code != FfcStatus.ok) {
-      // invalidArgument = 标量不在 [1, n-1]：调用方违约 → ContractError（见 throwFfcStatus）。
-      throwFfcStatus('ffc_crypto_p256_sign_sha256', code);
-    }
+    // invalidArgument = 标量不在 [1, n-1]：调用方违约，[NativeCalls.check] 抛 ContractError。
+    _calls.check('ffc_crypto_p256_sign_sha256', code);
     return Uint8List.fromList(_sigBuf.asTypedListOutOfLine(64));
   }
 
@@ -374,12 +348,12 @@ final class FushiComputeCrypto implements Finalizable {
     if (message.isNotEmpty)
       msg.asTypedListOutOfLine(message.length).setAll(0, message);
     final int code = _p256Verify(_pointBuf, msg, message.length, _sigBuf);
-    if (code == FfcStatus.ok) return true;
-    if (code == FfcCryptoStatus.p256SignatureInvalid ||
-        code == FfcStatus.badInput) {
+    if (code == FfiStatus.computeP256SignatureInvalid ||
+        code == FfiStatus.badInput) {
       return false;
     }
-    throwFfcStatus('ffc_crypto_p256_verify_sha256', code);
+    _calls.check('ffc_crypto_p256_verify_sha256', code);
+    return true;
   }
 
   void _loadScalar(Uint8List privateKey) {
@@ -410,7 +384,7 @@ final class FushiComputeCrypto implements Finalizable {
     try {
       keys.asTypedListOutOfLine(packed.length).setAll(0, packed);
       final int code = _aacsOpen(keys, unitKeys.length, handle);
-      if (code != FfcStatus.ok) throwFfcStatus('ffc_crypto_aacs_open', code);
+      _calls.check('ffc_crypto_aacs_open', code);
       return AacsNativeDecoder._(this, handle.value);
     } finally {
       keys.asTypedListOutOfLine(packed.length).fillRange(0, packed.length, 0);
@@ -422,30 +396,42 @@ final class FushiComputeCrypto implements Finalizable {
 }
 
 /// 一批 AACS 单元解到哪儿停下（[AacsNativeDecoder.decryptUnits] 的结局）。域码只在本库里认，
-/// 调用方拿的是这个枚举，不碰原生状态码。
+/// 调用方按这个枚举分支，不碰原生返回码。
 enum AacsUnitOutcome {
   /// 全部解完。
   ok,
 
-  /// 未加密单元的 TS 同步字节不对（[FfcCryptoStatus.aacsClearUnitInvalid]）：数据损坏或不是
+  /// 未加密单元的 TS 同步字节不对（`FfiStatus.computeAacsClearUnitInvalid`）：数据损坏或不是
   /// M2TS，与密钥无关。
   clearUnitInvalid,
 
-  /// 密钥不符、不支持的保护，或首个加密单元就坏了（[FfcCryptoStatus.aacsNoMatchingKey]）。
+  /// 密钥不符、不支持的保护，或首个加密单元就坏了（`FfiStatus.computeAacsNoMatchingKey`）。
   noMatchingKey,
 
-  /// 数据损坏、不是密钥问题（[FfcCryptoStatus.aacsUnitCorrupt]）。
-  unitCorrupt,
+  /// 数据损坏、不是密钥问题（`FfiStatus.computeAacsUnitCorrupt`）。
+  unitCorrupt;
+
+  /// 「这个单元没解开」的域失败 → 结局；不是这三种域失败时为 null（调用方原样抛）。
+  static AacsUnitOutcome? ofFailure(NativeCallException failed) =>
+      switch (failed.status) {
+        FfiStatus.computeAacsClearUnitInvalid => clearUnitInvalid,
+        FfiStatus.computeAacsNoMatchingKey => noMatchingKey,
+        FfiStatus.computeAacsUnitCorrupt => unitCorrupt,
+        _ => null,
+      };
 }
 
 /// [AacsNativeDecoder.decryptUnits] 的结果。
 final class AacsUnitsResult {
-  const AacsUnitsResult(this.outcome, this.unitsDone);
+  const AacsUnitsResult(this.outcome, this.unitsDone, [this.failure]);
 
   final AacsUnitOutcome outcome;
 
   /// 成功解完的单元数；失败时等于失败单元的下标（该单元及其后保持原样）。
   final int unitsDone;
+
+  /// 某个单元没解开时的原生失败（带 `ffc_last_error` 的原因，日志 / 诊断用）；全部解完时为 null。
+  final NativeCallException? failure;
 
   bool get ok => outcome == AacsUnitOutcome.ok;
 }
@@ -474,17 +460,17 @@ final class AacsNativeDecoder implements Finalizable {
     final Uint8List view = buf.asTypedListOutOfLine(units.length)
       ..setAll(0, units);
     final Pointer<Size> doneOut = _done.pointer.cast<Size>();
-    final int code = _crypto._aacsDecrypt(_handle, buf, units.length, doneOut);
-    final AacsUnitOutcome outcome = switch (code) {
-      FfcStatus.ok => AacsUnitOutcome.ok,
-      FfcCryptoStatus.aacsClearUnitInvalid => AacsUnitOutcome.clearUnitInvalid,
-      FfcCryptoStatus.aacsNoMatchingKey => AacsUnitOutcome.noMatchingKey,
-      FfcCryptoStatus.aacsUnitCorrupt => AacsUnitOutcome.unitCorrupt,
-      _ => throwFfcStatus('ffc_crypto_aacs_decrypt_units', code),
-    };
+    final NativeCallException? failed = _crypto._calls.failure(
+      'ffc_crypto_aacs_decrypt_units',
+      _crypto._aacsDecrypt(_handle, buf, units.length, doneOut),
+    );
+    // 「这个单元没解开」的三种域失败经 [AacsUnitsResult] 交回；其余失败直接抛。
+    final AacsUnitOutcome outcome = failed == null
+        ? AacsUnitOutcome.ok
+        : AacsUnitOutcome.ofFailure(failed) ?? (throw failed);
     final int done = doneOut.value;
     // 只拷回成功的单元：失败单元及其后保持调用方原样。
     if (done > 0) units.setRange(0, done * unitLength, view);
-    return AacsUnitsResult(outcome, done);
+    return AacsUnitsResult(outcome, done, failed);
   }
 }

@@ -36,6 +36,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_floati
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_lyrics_model.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_rail.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_tuning.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 注册项。背景是共享背景「莫奈」（folia 里莫奈样式也是配这个背景），译文由样式自己画。
@@ -652,7 +653,7 @@ class _MonetStageState extends State<_MonetStage> {
               child: AnimatedOpacity(
                 opacity: visible ? 1 : 0,
                 duration: motion
-                    ? const Duration(milliseconds: 200)
+                    ? fushiMotionDuration(context, Durations.short4)
                     : Duration.zero,
                 // `backdrop-blur-md`：胶囊后面的画面模糊 12px（只裁胶囊这一小块）。
                 child: _MonetFrostedBox(

@@ -167,7 +167,7 @@ final class FfcOcrLineTracker implements Finalizable {
     _b.finalizer.attach(this, _handle, detach: this);
   }
 
-  /// 新建 tracker。原生库缺失或缺符号抛 [FushiComputeUnavailableError]。
+  /// 新建 tracker。原生库缺失或缺符号抛 [NativeLibraryUnavailableError]。
   factory FfcOcrLineTracker() {
     final _OcrLineBindings b = _OcrLineBindings.instance;
     final Pointer<Pointer<Void>> out = malloc<Pointer<Void>>();
@@ -236,18 +236,25 @@ final class FfcOcrLineTracker implements Finalizable {
         outLen,
         meta,
       );
-      if (status < 0) {
-        // 帧是截图、识别区是用户框的（运行期）：不是 PNG、识别区和帧不相交都是输入被拒收。
-        throwFfcStatus(
-          'ffc_ocrline_feed_png',
-          status,
-          inputStatuses: const <int>{FfcStatus.invalidArgument},
-          inputFailure: (int s) => FormatException(
-            s == FfcStatus.badInput
-                ? 'ffc_ocrline_feed_png: not a PNG'
-                : 'OCR region does not intersect the frame',
-          ),
-        );
+      // 帧是截图、识别区是用户框的（运行期）：不是 PNG、识别区和帧不相交（invalidArgument）都是
+      // 输入被拒收，不是绑定契约被破坏。
+      final NativeCallException? failed = FushiCompute.require().calls.failure(
+        'ffc_ocrline_feed_png',
+        status,
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) {
+          throw FormatException(
+            failed.explain('ffc_ocrline_feed_png: undecodable PNG'),
+          );
+        }
+        if (failed is NativeInputRejected) {
+          throw FormatException(
+            failed.explain('OCR region does not intersect the frame'),
+          );
+        }
+        throw failed;
       }
       final FfcOcrLineFrameAction action =
           FfcOcrLineFrameAction.values[meta[0]];
@@ -342,8 +349,6 @@ final class FfcOcrLineTracker implements Finalizable {
   }
 
   static void _check(String symbol, int status) {
-    if (status != FfcStatus.ok) {
-      throwFfcStatus(symbol, status);
-    }
+    FushiCompute.require().calls.check(symbol, status);
   }
 }

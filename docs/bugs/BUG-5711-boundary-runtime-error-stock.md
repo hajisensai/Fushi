@@ -23,8 +23,8 @@
     不进白名单。
   - **偏好类型化读取**：`PrefStore.getPref` 返回 `Object?`，读取一律 `prefOf<T>` / `prefOrNull<T>`（`PrefCodec.typed`：
     类型不符落默认值），约 490 处 `getPref(...) as T` 改写，`AppModel._getPref` 删除。
-  - **原生状态码单一映射**：fushi_compute 各域经 `throwFfcStatus`（badInput → `FormatException`、ioError →
-    `FileSystemException`、cancelled → `FfcCallCancelled`、其余 → `InvariantError`）。
+  - **原生状态码单一映射**：当时是 fushi_compute 自己的 `throwFfcStatus`；第四次返工合入 develop 后改由全库共用的
+    `NativeCalls.classify`（fushi_ffi_view）定性，见 BUG-5657。
   - 显式抛出逐个定性（生命周期 / 参数契约 / 内核输出畸形 → 编程错误类型；文件 / 源数据 / 运行时状态 → 领域
     `Exception`），连带把「拿 `StateError` 当信号再翻译」的调用方（AACS 中继、TS 解复用、排行榜私钥）改成直接抛 /
     接领域异常。
@@ -35,15 +35,15 @@
     `List<dynamic>` / `List<Object?>` 的下标与 `first` / `last` / `single`）。规则文档写明了。
   - **不可信数据的单一形状边界**：fushi_failures 的 `parseUntrusted`（回调里的取值失败 → `FormatException`），
     develop 的 `parseRemoteJson` 改为委托它，同步 JSON 与其它外部 JSON 是同一个边界。
-  - **fushi_compute 单一映射收口**：所有非 ok 状态码只经 `throwFfcStatus`（域输入失败走 `inputFailure` /
-    `inputStatuses`，invalidArgument → `ContractError`），取消只剩 `FfcCallCancelled`，守卫
-    `packages/fushi_compute/test/ffc_status_single_mapping_guard_test.dart` 禁止别处按 `FfcStatus` 自抛。
+  - **fushi_compute 单一映射收口**：所有非 ok 状态码只经一处映射（invalidArgument → `ContractError`），取消只剩
+    一种类型（当时的 `throwFfcStatus` / `FfcCallCancelled`，第四次返工并进 `NativeCalls.classify` /
+    `NativeCallCancelled`，守卫并进 `ffi_guard_first_guard_test.dart`）。
   - 显式抛出：有声书定位越界 → `AudiobookLocatorOutOfRange`（领域 Exception）；下载重试次数 → `ContractError`；
     排行榜标量补零 / Fushi Card 模板缺脚本 → `InvariantError`；下载设备未选 → `VideoDownloadBackendUnavailable`。
 - **进展（PR #4738 第二次返工，2026-12-02）**：集成方按 BUG-5657 方案 a 拍板「本 PR 一次清完、账本归零再关」。本轮做了
   机制侧的复审项，账本数字未动：
   - fushi_compute：通用状态码在任何域都是同一种失败（archive 的 ioError / cancelled 不再映射成自己的失败枚举；域码经
-    `throwFfcStatus` 的 `domainFailure`；crypto 的 syncIoError 走同一入口；AACS 解码结局改成 `AacsUnitOutcome`），
+    单一映射的域失败回调（现为 `NativeCalls.classify` 交回绑定的 crate 码）；crypto 的 syncIoError 走同一入口；AACS 解码结局改成 `AacsUnitOutcome`），
     单一映射守卫改按 AST。
   - 规则的局部变量按指代认（`LocalFacts`）：`split` 来源跟全部取值、守卫按元素认且判后被再写的作废。这会让存量里
     「被再赋值的 split 局部」「被再写的守卫」新算成来源，账本按下一次 app 全量 analyze 重盘。

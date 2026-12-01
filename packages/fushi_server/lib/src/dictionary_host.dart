@@ -26,36 +26,8 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
-import 'package:fushi_server/src/native_libs.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_server/src/server_language.dart';
-
-/// fushidicts 原生库加载不了（文件缺失 / 架构不符 / 缺导出）。
-///
-/// fushidicts 是**硬依赖**（native/crates.json：`required: always`，服务端 bundle 随包）：走到
-/// 这里说明部署坏了，所以服务端启动失败并点名库与修法，而不是带着「查词不可用」照常起服务
-/// （拍板 design-arch-b1-native-no-fallback-rest）。
-///
-/// 是 [Error] 而不是 [Exception]：部署缺陷，调用方不该当业务失败接住重试。
-final class ServerDictionaryEngineLoadError
-    extends NativeLibraryUnavailableError {
-  ServerDictionaryEngineLoadError(this.libraryPath, this.cause);
-
-  /// 点名加载的路径；null = 按加载器的默认顺序找（[kFushiDictsLibEnv]、随包位置、裸名）。
-  final String? libraryPath;
-
-  /// 加载器抛出的原始错误（`DynamicLibrary.open` / 符号查找的 [ArgumentError]）。
-  final Object cause;
-
-  @override
-  String toString() => tr(
-    'fushidicts 原生库加载失败（${libraryPath ?? 'libfushidicts_ffi 裸名'}）：$cause\n'
-        '把 libfushidicts_ffi 放到 bin/../lib/，或设 $kFushiDictsLibEnv 指向它',
-    'Failed to load the fushidicts native library '
-        '(${libraryPath ?? 'libfushidicts_ffi bare name'}): $cause\n'
-        'Put libfushidicts_ffi in bin/../lib/, or set $kFushiDictsLibEnv to point to it',
-  );
-}
 
 /// 变形表目录（含 `manifest.json` + `<lang>.json`）的环境变量覆盖。
 const String kFushiTransformsDirEnv = 'FUSHI_TRANSFORMS_DIR';
@@ -254,7 +226,7 @@ class ServerDictionaryHost {
     this.indexCacheDirectory,
     String? libraryPath,
     Directory? transformsDir,
-  }) : _libraryPath = libraryPath ?? resolveFushiDictsLibraryPath(),
+  }) : _libraryPath = libraryPath,
        _transformsDir = transformsDir ?? resolveTransformsDirectory();
 
   final FushiDatabase db;
@@ -276,7 +248,7 @@ class ServerDictionaryHost {
   /// 当前装进引擎的词典数（四桶合计，不去重）。
   int get loadedCount => _loadedCount;
 
-  /// 实际使用的原生库路径（null = 按平台默认裸名加载）。
+  /// 点名的原生库路径（null = 加载器的默认候选：`FUSHI_DICTS_LIB`、可执行文件旁、bundle 的 `lib/`、裸名）。
   String? get libraryPath => _libraryPath;
 
   /// 去屈折变形表目录（null = 没找到，查词只匹配原形）。
@@ -285,20 +257,13 @@ class ServerDictionaryHost {
   /// 变形表是否已预载进引擎（给 WebUI 状态行：没装时「食べた」查不到「食べる」）。
   bool get transformsLoaded => _transformsLoaded;
 
-  /// 加载原生库、预载变形表、按 DB 装载词典。原生库加载不了抛
-  /// [ServerDictionaryEngineLoadError]：服务端启动失败，不带着查不了词的引擎起服务。
+  /// 加载原生库、预载变形表、按 DB 装载词典。原生库加载不了抛 [NativeLibraryUnavailableError]
+  /// （点名库、逐个候选的原因与修法）：服务端启动失败，不带着查不了词的引擎起服务。
   Future<void> start() async {
     FushiDicts.nativeLibraryPath = _libraryPath;
     FushiDicts.unionFilterCacheDirectory = indexCacheDirectory?.path;
-    try {
-      // 空引擎探一次原生库：dlopen / 符号缺失在这里暴露，而不是在第一次查词时。
-      FushiDicts.initializeTyped();
-    } on ArgumentError catch (e, st) {
-      Error.throwWithStackTrace(
-        ServerDictionaryEngineLoadError(_libraryPath, e),
-        st,
-      );
-    }
+    // 空引擎探一次原生库：dlopen / 符号缺失在这里暴露，而不是在第一次查词时。
+    FushiDicts.initializeTyped();
     await _preloadTransforms();
     await upgradeDictionaryFormats();
     await refresh();
@@ -870,19 +835,6 @@ class ServerRemoteHistoryService implements FushiRemoteHistoryService {
       return null;
     }
   }
-}
-
-/// 原生库路径：`FUSHI_DICTS_LIB` > bundle 布局（`bin/../lib/` 等）> null（裸名）。
-String? resolveFushiDictsLibraryPath({
-  Map<String, String>? environment,
-  String? executablePath,
-}) {
-  final String? env = (environment ?? Platform.environment)[kFushiDictsLibEnv];
-  if (env != null && env.trim().isNotEmpty) return env.trim();
-  return locateBundledLibrary(
-    fushiDictsLibraryFileName(),
-    executablePath: executablePath,
-  );
 }
 
 /// 变形表目录：`FUSHI_TRANSFORMS_DIR` > bundle 里的 `share/fushi/transforms` >

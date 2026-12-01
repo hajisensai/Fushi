@@ -57,7 +57,7 @@ void main() {
       outPath: '${dir.path}${Platform.pathSeparator}coverage_probe.mp4',
       duration: const Duration(seconds: 30),
     );
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value(_kBookUid),
         title: const Value('watch coverage probe'),

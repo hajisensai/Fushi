@@ -1079,7 +1079,7 @@ class FushiSyncServerController extends ChangeNotifier {
   ///
   /// 失败不影响 host 本身，但必须让用户看得到：设置页把它显示在 P2P 开关下面，
   /// [setP2pEnabled] / [setP2pRelayUrls] 的调用方操作完也读它报一次。原生库 fushi_p2p 加载
-  /// 不了（`FushiP2pUnavailableError`，带库名与试过的每条路径）走的就是这里——那是部署缺陷，
+  /// 不了（`NativeLibraryUnavailableError`，带库名与试过的每条路径）走的就是这里——那是部署缺陷，
   /// 不能只进日志、界面上开关照常显示已开。
   String? get p2pLastError => _runtime.p2pLastError;
 

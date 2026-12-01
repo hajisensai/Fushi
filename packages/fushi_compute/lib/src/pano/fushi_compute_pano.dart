@@ -261,7 +261,7 @@ final class FfcPanorama implements Finalizable {
     });
   }
 
-  /// 建图（一次 FFI 交完所有表）。失败状态码经 [throwFfcStatus] 翻成失败类型（表是本进程造的，参数不合法是编程错误）。
+  /// 建图（一次 FFI 交完所有表）。失败状态码经 `NativeCalls.check` 定性（表是本进程造的，参数不合法是编程错误）。
   factory FfcPanorama.create(FfcPanoScene scene) {
     final _PanoBindings b = _PanoBindings.instance;
     final Pointer<Float> rects = _copyF32(scene.cellRects);
@@ -394,7 +394,9 @@ final class FfcPanorama implements Finalizable {
   }
 
   static void _check(String op, int rc) {
-    if (rc != FfcStatus.ok) throwFfcStatus(op, rc);
+    // 参数表不合法（invalidArgument）是调用方违约、panic 是不变式被破坏：都由
+    // [NativeCalls.check] 抛编程错误（ContractError / InvariantError），不是运行期失败。
+    _PanoBindings.instance.calls.check('ffc_pano_$op', rc);
   }
 
   static Pointer<Float> _copyF32(Float32List src) {
@@ -412,7 +414,8 @@ final class FfcPanorama implements Finalizable {
 
 final class _PanoBindings {
   _PanoBindings._(FushiCompute lib)
-    : create = lib.library.lookupFunction<_NewC, _NewDart>('ffc_pano_new'),
+    : calls = lib.calls,
+      create = lib.library.lookupFunction<_NewC, _NewDart>('ffc_pano_new'),
       buffers = lib.library.lookupFunction<_BuffersC, _BuffersDart>(
         'ffc_pano_buffers',
       ),
@@ -435,6 +438,7 @@ final class _PanoBindings {
             void Function(Pointer<Void>)
           >('ffc_pano_free');
 
+  final NativeCalls calls;
   final _NewDart create;
   final _BuffersDart buffers;
   final _SetModeDart setMode;

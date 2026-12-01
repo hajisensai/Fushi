@@ -285,7 +285,9 @@ void main() {
         'AacsStreamRelay: Corrupt Blu-ray stream data in fixture.m2ts at byte '
             '12288 (aligned unit 2): earlier units of this stream decrypted '
             'with the disc key but this one does not decode; the disc or its '
-            'copy is damaged',
+            'copy is damaged (native: aacs_unit_corrupt: no unit key yields '
+            'valid TS although the keys are proven (or a sector is '
+            'zero-filled): damaged data)',
       ]);
     },
   );

@@ -9,8 +9,6 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
-import 'package:fushi/src/pages/implementations/video_download_subscription_edit_dialog.dart'
-    show editVideoSubscriptionFilterJson, videoSubscriptionFilterValues;
 
 /// 在线源 / 下载域撤销往返（spec §11）：真实描述 + 真实目录装配，路由 handler 换成
 /// 内存替身（同 METHOD + pattern），验证「执行 → 撤销 → 回到执行前」与
@@ -86,15 +84,6 @@ class _World {
       <String, Map<String, Object?>>{};
   final Map<String, Map<String, Object?>> episodes =
       <String, Map<String, Object?>>{};
-  Map<String, Object?> subscription = <String, Object?>{
-    'subscriptionId': 's1',
-    'searchQuery': 'frieren',
-    'startAfterEpisode': null,
-    'subtitlePolicy': 'auto',
-    'targetSourceId': 3,
-    'enabled': true,
-    'filterJson': '{"releaseGroup":["SubsPlease"]}',
-  };
   Map<String, Object?> playback = <String, Object?>{
     'active': true,
     'kind': 'video',
@@ -283,48 +272,6 @@ class _World {
       if (task['status'] != 'paused') throw const CtlFailure.conflict('no');
       task['status'] = 'running';
       return task;
-    },
-    'GET /api/admin/subscriptions/:id': (CtlCall c) async =>
-        c.params['id'] == 's1' ? subscription : _missing('sub'),
-    'POST /api/admin/subscriptions/:id/enable': (CtlCall c) async {
-      subscription = <String, Object?>{
-        ...subscription,
-        'enabled': c.optBool('enabled'),
-      };
-      return subscription;
-    },
-    'PUT /api/admin/subscriptions/:id': (CtlCall c) async {
-      final Map<String, Object?> next = <String, Object?>{...subscription};
-      for (final String key in <String>['searchQuery', 'subtitlePolicy']) {
-        if (c.body.containsKey(key)) next[key] = c.body[key];
-      }
-      if (c.body.containsKey('startAfterEpisode')) {
-        next['startAfterEpisode'] = c.optInt('startAfterEpisode');
-      }
-      if (c.body.containsKey('source')) {
-        next['targetSourceId'] = c.optInt('source');
-      }
-      const List<String> rules = <String>[
-        'releaseGroups',
-        'resolutions',
-        'titleIncludes',
-        'titleExcludes',
-      ];
-      if (rules.any(c.body.containsKey)) {
-        final String old = '${subscription['filterJson']}';
-        List<String> rule(String body, String key) => c.body.containsKey(body)
-            ? c.stringList(body)
-            : videoSubscriptionFilterValues(old, key);
-        next['filterJson'] = editVideoSubscriptionFilterJson(
-          old,
-          releaseGroups: rule('releaseGroups', 'releaseGroup'),
-          resolutions: rule('resolutions', 'resolution'),
-          titleIncludes: rule('titleIncludes', 'titleInclude'),
-          titleExcludes: rule('titleExcludes', 'titleExclude'),
-        );
-      }
-      subscription = next;
-      return subscription;
     },
     'GET /api/admin/playback': (CtlCall c) async => playback,
     'POST /api/admin/playback/seek': (CtlCall c) async {
@@ -824,86 +771,6 @@ void main() {
         OpUndoStatus.done,
       );
       expect(world.episodes['e']!['status'], 'paused');
-    });
-  });
-
-  group('订阅', () {
-    test('启停 → 撤销恢复；被手动改过 → superseded', () async {
-      OpUndoRecord r = await run(
-        'downloads.subscription.set-enabled',
-        <String, Object?>{'id': 's1', 'enabled': false},
-      );
-      expect(world.subscription['enabled'], isFalse);
-      expect(
-        (await revert('downloads.subscription.set-enabled', r)).status,
-        OpUndoStatus.done,
-      );
-      expect(world.subscription['enabled'], isTrue);
-
-      r = await run('downloads.subscription.set-enabled', <String, Object?>{
-        'id': 's1',
-        'enabled': false,
-      });
-      world.subscription = <String, Object?>{
-        ...world.subscription,
-        'enabled': true,
-      };
-      expect(
-        (await revert('downloads.subscription.set-enabled', r)).status,
-        OpUndoStatus.superseded,
-      );
-      expect(world.subscription['enabled'], isTrue);
-    });
-
-    test('编辑查询词与字幕组 → 撤销只写回改过的列', () async {
-      final Map<String, Object?> before = <String, Object?>{
-        ...world.subscription,
-      };
-      final OpUndoRecord r = await run(
-        'downloads.subscription.edit',
-        <String, Object?>{
-          'id': 's1',
-          'searchQuery': 'sousou no frieren',
-          'releaseGroups': <String>['Erai'],
-        },
-      );
-      expect(world.subscription['searchQuery'], 'sousou no frieren');
-      expect(
-        videoSubscriptionFilterValues(
-          '${world.subscription['filterJson']}',
-          'releaseGroup',
-        ),
-        <String>['Erai'],
-      );
-      expect(
-        (await revert('downloads.subscription.edit', r)).status,
-        OpUndoStatus.done,
-      );
-      expect(world.subscription['searchQuery'], before['searchQuery']);
-      expect(
-        videoSubscriptionFilterValues(
-          '${world.subscription['filterJson']}',
-          'releaseGroup',
-        ),
-        <String>['SubsPlease'],
-      );
-      expect(world.subscription['subtitlePolicy'], before['subtitlePolicy']);
-    });
-
-    test('编辑后用户又改了查询词 → superseded 不覆盖', () async {
-      final OpUndoRecord r = await run(
-        'downloads.subscription.edit',
-        <String, Object?>{'id': 's1', 'searchQuery': 'a'},
-      );
-      world.subscription = <String, Object?>{
-        ...world.subscription,
-        'searchQuery': 'b',
-      };
-      expect(
-        (await revert('downloads.subscription.edit', r)).status,
-        OpUndoStatus.superseded,
-      );
-      expect(world.subscription['searchQuery'], 'b');
     });
   });
 
