@@ -3060,27 +3060,36 @@ class SyncRepository {
           policy: PrefPolicy.local,
           kind: PrefKind.state,
         ),
-    // 每轮同步都会写的按通道游标 / 目录缓存（[_perChannelSyncStateBases]）：只把类别登记
+    // 每轮同步都会写的按通道游标 / 目录缓存（[_perChannelRawSyncStateBases]）：只把类别登记
     // 成状态（写入不抬 `prefs_version`，同步一轮不让弹窗进程整表重载），策略照登记前的
     // 生效策略（未登记起算 + `sync_` 形状兜底 = profileUnsynced），各通道判定不变。
-    // 三者都经 [_setString] / [_getStringOrNull] 按裸字符串读写，登记成 [PrefKey.raw]。
-    for (final String base in _perChannelSyncStateBases)
+    // 这三者都经 [_setString] / [_getStringOrNull] 按裸字符串读写，登记成 [PrefKey.raw]。
+    for (final String base in _perChannelRawSyncStateBases)
       for (final SyncChannelScope scope in SyncChannelScope.all)
         PrefKey.raw(
           scope.key(base),
           policy: PrefPolicy.profileUnsynced,
           kind: PrefKind.state,
         ),
+    // 聚合快照的上次上传哈希：引擎 `AggregateSyncService` 每轮上传后写，类别与策略同上，
+    // 但它经 `getPrefTyped<String>` / `setPrefTyped<String>` 读写（库里是带类型标签的
+    // 编码），所以按真实编码登记成默认 tagged codec 的 `PrefKey<String>`。
+    for (final SyncChannelScope scope in SyncChannelScope.all)
+      PrefKey<String>(
+        scope.key(kAggregateLastPushedHashPrefBase),
+        defaultValue: '',
+        policy: PrefPolicy.profileUnsynced,
+        kind: PrefKind.state,
+      ),
   ];
 
-  /// 按通道分槽、每轮同步都写、但不在设备本地清单里的状态键基名（见 [prefKeyDefs]
-  /// 末尾）：冷却戳（解耦前就随备份恢复，见 [_perChannelDeviceLocalBases]）、云盘目录
-  /// 缓存、聚合快照的上次上传哈希（引擎 `AggregateSyncService` 每轮上传后写）。
-  static const List<String> _perChannelSyncStateBases = <String>[
+  /// 按通道分槽、每轮同步都写、但不在设备本地清单里、按裸字符串读写的状态键基名（见
+  /// [prefKeyDefs] 末尾）：冷却戳（解耦前就随备份恢复，见 [_perChannelDeviceLocalBases]）、
+  /// 云盘目录缓存。聚合快照的上次上传哈希按带类型标签编码读写，不在这里，单独登记。
+  static const List<String> _perChannelRawSyncStateBases = <String>[
     _keyLastSyncMs,
     _keyRootFolderId,
     _keyFolderCache,
-    kAggregateLastPushedHashPrefBase,
   ];
 
   /// 全部按通道分槽（`SyncChannelScope.key`）的偏好键基名：每个基名 ×
@@ -3088,7 +3097,8 @@ class SyncRepository {
   /// 每一处 `scope.key(...)` 的基名对照本清单，新增通道游标漏登即红。
   static const List<String> perChannelPrefBases = <String>[
     ..._perChannelDeviceLocalBases,
-    ..._perChannelSyncStateBases,
+    ..._perChannelRawSyncStateBases,
+    kAggregateLastPushedHashPrefBase,
   ];
 
   // ── Helpers ───────────────────────────────────────────────────────

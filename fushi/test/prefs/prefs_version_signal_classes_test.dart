@@ -6,6 +6,8 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 
 /// 架构重构 F5 第一步在 app 登记表上的落点：写偏好抬不抬跨进程水位 `prefs_version` 按
 /// 键类别（`PrefKeyRegistry.signalsOtherProcesses`）。别的进程（`:popup`、悬浮词典、
@@ -62,9 +64,22 @@ void main() {
       bases.difference(SyncRepository.perChannelPrefBases.toSet()),
       isEmpty,
       reason:
-          '新增的按通道偏好键要加进 SyncRepository 的 _perChannelDeviceLocalBases '
-          '或 _perChannelSyncStateBases（登记类别与策略）',
+          '新增的按通道偏好键要在 SyncRepository.prefKeyDefs 登记（类别、策略与真实编码）'
+          '并计入 perChannelPrefBases',
     );
+  });
+
+  test('聚合快照上次上传哈希：登记的编码与引擎实际读写（getPrefTyped<String>）一致', () {
+    for (final SyncChannelScope scope in SyncChannelScope.all) {
+      final String key = scope.key(kAggregateLastPushedHashPrefBase);
+      final PrefKeyDef? def = kFushiPrefRegistry.lookup(key);
+      expect(def, isA<PrefKey<String>>(), reason: key);
+      final PrefKey<String> typed = def! as PrefKey<String>;
+      // 引擎经 setPrefTyped<String> 写 = PrefCodec.encode；登记表按同一编码读回。
+      expect(typed.encode('h1'), PrefCodec.encode('h1'), reason: key);
+      expect(typed.decode(PrefCodec.encode('h1')), 'h1', reason: key);
+      expect(typed.decode(null), '', reason: key);
+    }
   });
 
   test('用户设置与未登记的键：写入抬水位', () {
