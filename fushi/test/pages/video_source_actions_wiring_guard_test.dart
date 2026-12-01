@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:test/test.dart';
 
 import '../helpers/source_guard.dart';
@@ -93,24 +94,20 @@ void main() {
     ).readAsStringSync();
     expect(source, contains('showImportChoiceDialog<_AddSourceChoice>'));
     expect(source, contains('await addLocalFolder();'));
-    // 传输集只在 import_surface_spec.dart 定义一次（BUG-4858 / IM10），来源视图委托它。
-    final String spec = File(
-      'lib/src/media/import/import_surface_spec.dart',
-    ).readAsStringSync();
+    // 传输集只在种类登记（fushi_core SourceLibraryKind.networkTransports）定义一次
+    // （BUG-4858 / IM10），来源视图委托它。
     expect(source, contains('widget.kind.networkTransports'));
-    expect(
-      spec,
-      // 音乐网络来源与视频同一套可流播 transport（逐曲远程播放同样要按偏移读）。
-      contains(
-        "'video' || 'music' => const <String>['sftp', 'webdav', 'alist']",
-      ),
-      reason: '视频 / 音乐网络 transport 必须收窄到可原地流播的 sftp + webdav + alist',
-    );
-    expect(
-      spec,
-      isNot(contains(RegExp(r"'video'[^=\n]*=> const <String>\[[^\]]*'ftp'"))),
-      reason: 'ftp 不能按偏移读、拖不了进度条，不得进视频域',
-    );
+    // 音乐网络来源与视频同一套可流播 transport（逐曲远程播放同样要按偏移读）。
+    for (final SourceLibraryKind kind in <SourceLibraryKind>[
+      SourceLibraryKind.video,
+      SourceLibraryKind.music,
+    ]) {
+      expect(kind.networkTransports, <String>[
+        'sftp',
+        'webdav',
+        'alist',
+      ], reason: 'ftp 不能按偏移读、拖不了进度条，不得进${kind.dbValue}域');
+    }
     expect(source, contains('onLibraryChanged?.call();'));
   });
 
