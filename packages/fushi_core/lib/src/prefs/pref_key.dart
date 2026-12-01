@@ -495,11 +495,13 @@ final class PrefKeyFamily<T> extends PrefKeyDef {
 
   /// 已退役的键族（第 3 批 F5 第二步）：这族的值已由 v183 迁移段搬进专用表 [movedTo]。
   ///
-  /// 只允许 v183 段读；任何写入口遇到它都是编程错误（F5 写入口抛）；设置同步、Profile
-  /// 快照导入、备份合并收到这些键一律丢弃（旧版对端仍会发）。v183 的 `z99/verify` 断言
-  /// 它们在 `preferences` 与 `profile_settings` 里零行。策略按设备本地登记：从此不出境。
+  /// 只允许 v183 段读。退役判定只认 fushi_core 的 `kV183RetiredPrefKeyFamilies`
+  /// （`v183RetiredPrefFamilyOf`），各消费点见那个文件的库文档：库的偏好写入口写它抛
+  /// [StateError]；Profile 设置项准入丢弃；设置同步与备份合并的可移植判定按本族的
+  /// [PrefPolicy.local] 不收；v183 的 `z99/verify` 断言它们在 `preferences` 与
+  /// `profile_settings` 里零行。策略按设备本地登记：从此不出境。
   ///
-  /// 声明放在 fushi_core `kV183RetiredPrefKeyFamilies`（app 与服务端登记表共用），
+  /// 声明放在 fushi_core `kV183RetiredPrefKeyFamilies`（app 与服务端登记表都展开它），
   /// 并删掉该族原来的声明。
   static PrefKeyFamily<Object?> retired({
     String prefix = '',

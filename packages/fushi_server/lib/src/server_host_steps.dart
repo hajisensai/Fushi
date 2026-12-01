@@ -15,8 +15,20 @@ const List<HostStep> kServerHostSteps = <HostStep>[
 ];
 
 /// 跑服务端的宿主文件步骤。
-Future<HostStepReport> runServerHostSteps(FushiDatabase db) => HostStepRunner(
-  db: db,
-  side: HostStepSide.server,
-  steps: kServerHostSteps,
-).run();
+///
+/// 服务端没有按步骤重试的消费端（app 的 LNReader 面那样），步骤没完成就不该带着旧布局
+/// 起服务：步骤默认的 [HostStepFailurePolicy.abortStartup] 本来就让失败原样抛出；万一
+/// 有步骤声明了 [HostStepFailurePolicy.retryByConsumer]，这里也把 [HostStepReport.failed]
+/// 的第一条原样抛出、中止启动（下次启动整步重做），不让它在服务端被悄悄隔离掉。
+Future<HostStepReport> runServerHostSteps(FushiDatabase db) async {
+  final HostStepReport report = await HostStepRunner(
+    db: db,
+    side: HostStepSide.server,
+    steps: kServerHostSteps,
+  ).run();
+  if (report.failed.isNotEmpty) {
+    final HostStepFailure first = report.failed.first;
+    Error.throwWithStackTrace(first.error, first.stackTrace);
+  }
+  return report;
+}

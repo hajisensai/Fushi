@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_core/src/database/migrations/v183/z99_verify.dart'
+    show verifyV183RetiredPrefsGone;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import 'package:test/test.dart';
@@ -407,34 +409,46 @@ void main() {
     await reopened.close();
   });
 
-  test('z99/verify：退役键族还有残留行时拒绝前移 user_version', () async {
+  test('z99/verify：退役键族的断言直接取唯一来源，不经开库上下文的登记表', () async {
+    // 测试库默认空登记表；z99 仍跑 kV183RetiredPrefKeyFamilies 的断言（P0 时为空，
+    // 照样前移）。族由各项 PR 追加后，这条升级自然覆盖它们。
     await writeV182ShapedDb();
-    // 182 库直接用 sqlite 插种子行（不经 drift，不触发迁移）。
-    final sqlite3.Database raw = sqlite3.sqlite3.open(dbPath());
-    raw.execute(
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(tmp.path);
+    expect(await userVersion(db), 183);
+    await db.close();
+  });
+
+  test('z99/verify：退役键族在 preferences / profile_settings 还有残留行就拒绝', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final List<PrefKeyFamily<Object?>> families = <PrefKeyFamily<Object?>>[
+      PrefKeyFamily.retired(prefix: 'zz_retired_family_', movedTo: 'nowhere'),
+    ];
+    await verifyV183RetiredPrefsGone(db, families: families);
+    await db.customStatement(
       "INSERT INTO preferences (key, value, updated_at) "
       "VALUES ('zz_retired_family_1', 's:x', 0)",
     );
-    raw.close();
-
-    final PrefKeyRegistry registry = PrefKeyRegistry(<PrefKeyDef>[
-      PrefKeyFamily.retired(prefix: 'zz_retired_family_', movedTo: 'nowhere'),
-    ]);
-    final FushiDatabase db = FushiDatabase.forTestingDirectory(
-      tmp.path,
-      hostContext: DatabaseHostContext.forTests(prefRegistry: registry),
+    await db.customStatement(
+      "INSERT INTO profiles (name, created_at, updated_at) VALUES ('p', 0, 0)",
+    );
+    await db.customStatement(
+      'INSERT INTO profile_settings (profile_id, category, "key", "value") '
+      "SELECT id, 'pref', 'zz_retired_family_2', 's:y' FROM profiles",
     );
     await expectLater(
-      db.customSelect('SELECT 1').get(),
+      verifyV183RetiredPrefsGone(db, families: families),
       throwsA(
         isA<V183VerificationError>().having(
           (V183VerificationError e) => e.message,
           'message',
-          contains('zz_retired_family_1'),
+          allOf(
+            contains('preferences:zz_retired_family_1'),
+            contains('profile_settings:zz_retired_family_2'),
+          ),
         ),
       ),
     );
-    await db.close();
   });
 
   test('受管文件触发器：属主删除删引用，最后一条引用删除后文件置 pending_delete', () async {

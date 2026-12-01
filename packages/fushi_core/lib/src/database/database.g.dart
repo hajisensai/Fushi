@@ -94688,6 +94688,21 @@ class $LnreaderPluginsTable extends LnreaderPlugins
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _mergeLineBreaksMeta = const VerificationMeta(
+    'mergeLineBreaks',
+  );
+  @override
+  late final GeneratedColumn<bool> mergeLineBreaks = GeneratedColumn<bool>(
+    'merge_line_breaks',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("merge_line_breaks" IN (0, 1))',
+    ),
+    defaultValue: const Constant<bool>(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     pluginId,
@@ -94702,6 +94717,7 @@ class $LnreaderPluginsTable extends LnreaderPlugins
     pinned,
     sortOrder,
     installedAt,
+    mergeLineBreaks,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -94814,6 +94830,15 @@ class $LnreaderPluginsTable extends LnreaderPlugins
     } else if (isInserting) {
       context.missing(_installedAtMeta);
     }
+    if (data.containsKey('merge_line_breaks')) {
+      context.handle(
+        _mergeLineBreaksMeta,
+        mergeLineBreaks.isAcceptableOrUnknown(
+          data['merge_line_breaks']!,
+          _mergeLineBreaksMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -94871,6 +94896,10 @@ class $LnreaderPluginsTable extends LnreaderPlugins
         DriftSqlType.int,
         data['${effectivePrefix}installed_at'],
       )!,
+      mergeLineBreaks: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}merge_line_breaks'],
+      )!,
     );
   }
 
@@ -94917,6 +94946,10 @@ class LnreaderPluginRow extends DataClass
 
   /// 安装时刻（毫秒）。
   final int installedAt;
+
+  /// 源级开关「合并段内换行」（拍板台 zCkIxtnwcV；v182 `state.json` 的
+  /// `mergeLineBreaks`）。
+  final bool mergeLineBreaks;
   const LnreaderPluginRow({
     required this.pluginId,
     required this.name,
@@ -94930,6 +94963,7 @@ class LnreaderPluginRow extends DataClass
     required this.pinned,
     required this.sortOrder,
     required this.installedAt,
+    required this.mergeLineBreaks,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -94946,6 +94980,7 @@ class LnreaderPluginRow extends DataClass
     map['pinned'] = Variable<bool>(pinned);
     map['sort_order'] = Variable<int>(sortOrder);
     map['installed_at'] = Variable<int>(installedAt);
+    map['merge_line_breaks'] = Variable<bool>(mergeLineBreaks);
     return map;
   }
 
@@ -94963,6 +94998,7 @@ class LnreaderPluginRow extends DataClass
       pinned: Value(pinned),
       sortOrder: Value(sortOrder),
       installedAt: Value(installedAt),
+      mergeLineBreaks: Value(mergeLineBreaks),
     );
   }
 
@@ -94984,6 +95020,7 @@ class LnreaderPluginRow extends DataClass
       pinned: serializer.fromJson<bool>(json['pinned']),
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
       installedAt: serializer.fromJson<int>(json['installedAt']),
+      mergeLineBreaks: serializer.fromJson<bool>(json['mergeLineBreaks']),
     );
   }
   @override
@@ -95002,6 +95039,7 @@ class LnreaderPluginRow extends DataClass
       'pinned': serializer.toJson<bool>(pinned),
       'sortOrder': serializer.toJson<int>(sortOrder),
       'installedAt': serializer.toJson<int>(installedAt),
+      'mergeLineBreaks': serializer.toJson<bool>(mergeLineBreaks),
     };
   }
 
@@ -95018,6 +95056,7 @@ class LnreaderPluginRow extends DataClass
     bool? pinned,
     int? sortOrder,
     int? installedAt,
+    bool? mergeLineBreaks,
   }) => LnreaderPluginRow(
     pluginId: pluginId ?? this.pluginId,
     name: name ?? this.name,
@@ -95031,6 +95070,7 @@ class LnreaderPluginRow extends DataClass
     pinned: pinned ?? this.pinned,
     sortOrder: sortOrder ?? this.sortOrder,
     installedAt: installedAt ?? this.installedAt,
+    mergeLineBreaks: mergeLineBreaks ?? this.mergeLineBreaks,
   );
   LnreaderPluginRow copyWithCompanion(LnreaderPluginsCompanion data) {
     return LnreaderPluginRow(
@@ -95048,6 +95088,9 @@ class LnreaderPluginRow extends DataClass
       installedAt: data.installedAt.present
           ? data.installedAt.value
           : this.installedAt,
+      mergeLineBreaks: data.mergeLineBreaks.present
+          ? data.mergeLineBreaks.value
+          : this.mergeLineBreaks,
     );
   }
 
@@ -95065,7 +95108,8 @@ class LnreaderPluginRow extends DataClass
           ..write('enabled: $enabled, ')
           ..write('pinned: $pinned, ')
           ..write('sortOrder: $sortOrder, ')
-          ..write('installedAt: $installedAt')
+          ..write('installedAt: $installedAt, ')
+          ..write('mergeLineBreaks: $mergeLineBreaks')
           ..write(')'))
         .toString();
   }
@@ -95084,6 +95128,7 @@ class LnreaderPluginRow extends DataClass
     pinned,
     sortOrder,
     installedAt,
+    mergeLineBreaks,
   );
   @override
   bool operator ==(Object other) =>
@@ -95100,7 +95145,8 @@ class LnreaderPluginRow extends DataClass
           other.enabled == this.enabled &&
           other.pinned == this.pinned &&
           other.sortOrder == this.sortOrder &&
-          other.installedAt == this.installedAt);
+          other.installedAt == this.installedAt &&
+          other.mergeLineBreaks == this.mergeLineBreaks);
 }
 
 class LnreaderPluginsCompanion extends UpdateCompanion<LnreaderPluginRow> {
@@ -95116,6 +95162,7 @@ class LnreaderPluginsCompanion extends UpdateCompanion<LnreaderPluginRow> {
   final Value<bool> pinned;
   final Value<int> sortOrder;
   final Value<int> installedAt;
+  final Value<bool> mergeLineBreaks;
   final Value<int> rowid;
   const LnreaderPluginsCompanion({
     this.pluginId = const Value.absent(),
@@ -95130,6 +95177,7 @@ class LnreaderPluginsCompanion extends UpdateCompanion<LnreaderPluginRow> {
     this.pinned = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.installedAt = const Value.absent(),
+    this.mergeLineBreaks = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   LnreaderPluginsCompanion.insert({
@@ -95145,6 +95193,7 @@ class LnreaderPluginsCompanion extends UpdateCompanion<LnreaderPluginRow> {
     required bool pinned,
     required int sortOrder,
     required int installedAt,
+    this.mergeLineBreaks = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : pluginId = Value(pluginId),
        name = Value(name),
@@ -95171,6 +95220,7 @@ class LnreaderPluginsCompanion extends UpdateCompanion<LnreaderPluginRow> {
     Expression<bool>? pinned,
     Expression<int>? sortOrder,
     Expression<int>? installedAt,
+    Expression<bool>? mergeLineBreaks,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -95186,6 +95236,7 @@ class LnreaderPluginsCompanion extends UpdateCompanion<LnreaderPluginRow> {
       if (pinned != null) 'pinned': pinned,
       if (sortOrder != null) 'sort_order': sortOrder,
       if (installedAt != null) 'installed_at': installedAt,
+      if (mergeLineBreaks != null) 'merge_line_breaks': mergeLineBreaks,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -95203,6 +95254,7 @@ class LnreaderPluginsCompanion extends UpdateCompanion<LnreaderPluginRow> {
     Value<bool>? pinned,
     Value<int>? sortOrder,
     Value<int>? installedAt,
+    Value<bool>? mergeLineBreaks,
     Value<int>? rowid,
   }) {
     return LnreaderPluginsCompanion(
@@ -95218,6 +95270,7 @@ class LnreaderPluginsCompanion extends UpdateCompanion<LnreaderPluginRow> {
       pinned: pinned ?? this.pinned,
       sortOrder: sortOrder ?? this.sortOrder,
       installedAt: installedAt ?? this.installedAt,
+      mergeLineBreaks: mergeLineBreaks ?? this.mergeLineBreaks,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -95261,6 +95314,9 @@ class LnreaderPluginsCompanion extends UpdateCompanion<LnreaderPluginRow> {
     if (installedAt.present) {
       map['installed_at'] = Variable<int>(installedAt.value);
     }
+    if (mergeLineBreaks.present) {
+      map['merge_line_breaks'] = Variable<bool>(mergeLineBreaks.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -95282,6 +95338,7 @@ class LnreaderPluginsCompanion extends UpdateCompanion<LnreaderPluginRow> {
           ..write('pinned: $pinned, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('installedAt: $installedAt, ')
+          ..write('mergeLineBreaks: $mergeLineBreaks, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -95304,9 +95361,6 @@ class $LnreaderPluginStorageTable extends LnreaderPluginStorage
     false,
     type: DriftSqlType.string,
     requiredDuringInsert: true,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'REFERENCES lnreader_plugins (plugin_id) ON DELETE CASCADE',
-    ),
   );
   static const VerificationMeta _storageKeyMeta = const VerificationMeta(
     'storageKey',
@@ -95431,7 +95485,7 @@ class $LnreaderPluginStorageTable extends LnreaderPluginStorage
 
 class LnreaderPluginStorageRow extends DataClass
     implements Insertable<LnreaderPluginStorageRow> {
-  /// → `lnreader_plugins.plugin_id`。
+  /// 插件 id（与 `lnreader_plugins.plugin_id` 同值，不是外键，见类文档）。
   final String pluginId;
 
   /// 存储键。
@@ -100019,13 +100073,6 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('source_entries', kind: UpdateKind.delete)],
-    ),
-    WritePropagation(
-      on: TableUpdateQuery.onTableName(
-        'lnreader_plugins',
-        limitUpdateKind: UpdateKind.delete,
-      ),
-      result: [TableUpdate('lnreader_plugin_storage', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -160765,6 +160812,7 @@ typedef $$LnreaderPluginsTableCreateCompanionBuilder =
       required bool pinned,
       required int sortOrder,
       required int installedAt,
+      Value<bool> mergeLineBreaks,
       Value<int> rowid,
     });
 typedef $$LnreaderPluginsTableUpdateCompanionBuilder =
@@ -160781,52 +160829,9 @@ typedef $$LnreaderPluginsTableUpdateCompanionBuilder =
       Value<bool> pinned,
       Value<int> sortOrder,
       Value<int> installedAt,
+      Value<bool> mergeLineBreaks,
       Value<int> rowid,
     });
-
-final class $$LnreaderPluginsTableReferences
-    extends
-        BaseReferences<
-          _$FushiDatabase,
-          $LnreaderPluginsTable,
-          LnreaderPluginRow
-        > {
-  $$LnreaderPluginsTableReferences(
-    super.$_db,
-    super.$_table,
-    super.$_typedResult,
-  );
-
-  static MultiTypedResultKey<
-    $LnreaderPluginStorageTable,
-    List<LnreaderPluginStorageRow>
-  >
-  _lnreaderPluginStorageRefsTable(_$FushiDatabase db) =>
-      MultiTypedResultKey.fromTable(
-        db.lnreaderPluginStorage,
-        aliasName:
-            'lnreader_plugins__plugin_id__lnreader_plugin_storage__plugin_id',
-      );
-
-  $$LnreaderPluginStorageTableProcessedTableManager
-  get lnreaderPluginStorageRefs {
-    final manager =
-        $$LnreaderPluginStorageTableTableManager(
-          $_db,
-          $_db.lnreaderPluginStorage,
-        ).filter(
-          (f) =>
-              f.pluginId.pluginId.sqlEquals($_itemColumn<String>('plugin_id')!),
-        );
-
-    final cache = $_typedResult.readTableOrNull(
-      _lnreaderPluginStorageRefsTable($_db),
-    );
-    return ProcessedTableManager(
-      manager.$state.copyWith(prefetchedData: cache),
-    );
-  }
-}
 
 class $$LnreaderPluginsTableFilterComposer
     extends Composer<_$FushiDatabase, $LnreaderPluginsTable> {
@@ -160897,31 +160902,10 @@ class $$LnreaderPluginsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  Expression<bool> lnreaderPluginStorageRefs(
-    Expression<bool> Function($$LnreaderPluginStorageTableFilterComposer f) f,
-  ) {
-    final $$LnreaderPluginStorageTableFilterComposer composer =
-        $composerBuilder(
-          composer: this,
-          getCurrentColumn: (t) => t.pluginId,
-          referencedTable: $db.lnreaderPluginStorage,
-          getReferencedColumn: (t) => t.pluginId,
-          builder:
-              (
-                joinBuilder, {
-                $addJoinBuilderToRootComposer,
-                $removeJoinBuilderFromRootComposer,
-              }) => $$LnreaderPluginStorageTableFilterComposer(
-                $db: $db,
-                $table: $db.lnreaderPluginStorage,
-                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-                joinBuilder: joinBuilder,
-                $removeJoinBuilderFromRootComposer:
-                    $removeJoinBuilderFromRootComposer,
-              ),
-        );
-    return f(composer);
-  }
+  ColumnFilters<bool> get mergeLineBreaks => $composableBuilder(
+    column: $table.mergeLineBreaks,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
 class $$LnreaderPluginsTableOrderingComposer
@@ -160992,6 +160976,11 @@ class $$LnreaderPluginsTableOrderingComposer
     column: $table.installedAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get mergeLineBreaks => $composableBuilder(
+    column: $table.mergeLineBreaks,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$LnreaderPluginsTableAnnotationComposer
@@ -161041,31 +161030,10 @@ class $$LnreaderPluginsTableAnnotationComposer
     builder: (column) => column,
   );
 
-  Expression<T> lnreaderPluginStorageRefs<T extends Object>(
-    Expression<T> Function($$LnreaderPluginStorageTableAnnotationComposer a) f,
-  ) {
-    final $$LnreaderPluginStorageTableAnnotationComposer composer =
-        $composerBuilder(
-          composer: this,
-          getCurrentColumn: (t) => t.pluginId,
-          referencedTable: $db.lnreaderPluginStorage,
-          getReferencedColumn: (t) => t.pluginId,
-          builder:
-              (
-                joinBuilder, {
-                $addJoinBuilderToRootComposer,
-                $removeJoinBuilderFromRootComposer,
-              }) => $$LnreaderPluginStorageTableAnnotationComposer(
-                $db: $db,
-                $table: $db.lnreaderPluginStorage,
-                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-                joinBuilder: joinBuilder,
-                $removeJoinBuilderFromRootComposer:
-                    $removeJoinBuilderFromRootComposer,
-              ),
-        );
-    return f(composer);
-  }
+  GeneratedColumn<bool> get mergeLineBreaks => $composableBuilder(
+    column: $table.mergeLineBreaks,
+    builder: (column) => column,
+  );
 }
 
 class $$LnreaderPluginsTableTableManager
@@ -161079,9 +161047,16 @@ class $$LnreaderPluginsTableTableManager
           $$LnreaderPluginsTableAnnotationComposer,
           $$LnreaderPluginsTableCreateCompanionBuilder,
           $$LnreaderPluginsTableUpdateCompanionBuilder,
-          (LnreaderPluginRow, $$LnreaderPluginsTableReferences),
+          (
+            LnreaderPluginRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $LnreaderPluginsTable,
+              LnreaderPluginRow
+            >,
+          ),
           LnreaderPluginRow,
-          PrefetchHooks Function({bool lnreaderPluginStorageRefs})
+          PrefetchHooks Function()
         > {
   $$LnreaderPluginsTableTableManager(
     _$FushiDatabase db,
@@ -161110,6 +161085,7 @@ class $$LnreaderPluginsTableTableManager
                 Value<bool> pinned = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 Value<int> installedAt = const Value.absent(),
+                Value<bool> mergeLineBreaks = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => LnreaderPluginsCompanion(
                 pluginId: pluginId,
@@ -161124,6 +161100,7 @@ class $$LnreaderPluginsTableTableManager
                 pinned: pinned,
                 sortOrder: sortOrder,
                 installedAt: installedAt,
+                mergeLineBreaks: mergeLineBreaks,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -161140,6 +161117,7 @@ class $$LnreaderPluginsTableTableManager
                 required bool pinned,
                 required int sortOrder,
                 required int installedAt,
+                Value<bool> mergeLineBreaks = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => LnreaderPluginsCompanion.insert(
                 pluginId: pluginId,
@@ -161154,50 +161132,13 @@ class $$LnreaderPluginsTableTableManager
                 pinned: pinned,
                 sortOrder: sortOrder,
                 installedAt: installedAt,
+                mergeLineBreaks: mergeLineBreaks,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable(table),
-                  $$LnreaderPluginsTableReferences(db, table, e),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
-          prefetchHooksCallback: ({lnreaderPluginStorageRefs = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [
-                if (lnreaderPluginStorageRefs) db.lnreaderPluginStorage,
-              ],
-              addJoins: null,
-              getPrefetchedDataCallback: (items) async {
-                return [
-                  if (lnreaderPluginStorageRefs)
-                    await $_getPrefetchedData<
-                      LnreaderPluginRow,
-                      $LnreaderPluginsTable,
-                      LnreaderPluginStorageRow
-                    >(
-                      currentTable: table,
-                      referencedTable: $$LnreaderPluginsTableReferences
-                          ._lnreaderPluginStorageRefsTable(db),
-                      managerFromTypedResult: (p0) =>
-                          $$LnreaderPluginsTableReferences(
-                            db,
-                            table,
-                            p0,
-                          ).lnreaderPluginStorageRefs,
-                      referencedItemsForCurrentItem: (item, referencedItems) =>
-                          referencedItems.where(
-                            (e) => e.pluginId == item.pluginId,
-                          ),
-                      typedResults: items,
-                    ),
-                ];
-              },
-            );
-          },
+          prefetchHooksCallback: null,
         ),
       );
 }
@@ -161212,9 +161153,16 @@ typedef $$LnreaderPluginsTableProcessedTableManager =
       $$LnreaderPluginsTableAnnotationComposer,
       $$LnreaderPluginsTableCreateCompanionBuilder,
       $$LnreaderPluginsTableUpdateCompanionBuilder,
-      (LnreaderPluginRow, $$LnreaderPluginsTableReferences),
+      (
+        LnreaderPluginRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $LnreaderPluginsTable,
+          LnreaderPluginRow
+        >,
+      ),
       LnreaderPluginRow,
-      PrefetchHooks Function({bool lnreaderPluginStorageRefs})
+      PrefetchHooks Function()
     >;
 typedef $$LnreaderPluginStorageTableCreateCompanionBuilder =
     LnreaderPluginStorageCompanion Function({
@@ -161233,39 +161181,6 @@ typedef $$LnreaderPluginStorageTableUpdateCompanionBuilder =
       Value<int> rowid,
     });
 
-final class $$LnreaderPluginStorageTableReferences
-    extends
-        BaseReferences<
-          _$FushiDatabase,
-          $LnreaderPluginStorageTable,
-          LnreaderPluginStorageRow
-        > {
-  $$LnreaderPluginStorageTableReferences(
-    super.$_db,
-    super.$_table,
-    super.$_typedResult,
-  );
-
-  static $LnreaderPluginsTable _pluginIdTable(_$FushiDatabase db) =>
-      db.lnreaderPlugins.createAlias(
-        'lnreader_plugin_storage__plugin_id__lnreader_plugins__plugin_id',
-      );
-
-  $$LnreaderPluginsTableProcessedTableManager get pluginId {
-    final $_column = $_itemColumn<String>('plugin_id')!;
-
-    final manager = $$LnreaderPluginsTableTableManager(
-      $_db,
-      $_db.lnreaderPlugins,
-    ).filter((f) => f.pluginId.sqlEquals($_column));
-    final item = $_typedResult.readTableOrNull(_pluginIdTable($_db));
-    if (item == null) return manager;
-    return ProcessedTableManager(
-      manager.$state.copyWith(prefetchedData: [item]),
-    );
-  }
-}
-
 class $$LnreaderPluginStorageTableFilterComposer
     extends Composer<_$FushiDatabase, $LnreaderPluginStorageTable> {
   $$LnreaderPluginStorageTableFilterComposer({
@@ -161275,6 +161190,11 @@ class $$LnreaderPluginStorageTableFilterComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnFilters<String> get pluginId => $composableBuilder(
+    column: $table.pluginId,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get storageKey => $composableBuilder(
     column: $table.storageKey,
     builder: (column) => ColumnFilters(column),
@@ -161289,29 +161209,6 @@ class $$LnreaderPluginStorageTableFilterComposer
     column: $table.updatedAt,
     builder: (column) => ColumnFilters(column),
   );
-
-  $$LnreaderPluginsTableFilterComposer get pluginId {
-    final $$LnreaderPluginsTableFilterComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.pluginId,
-      referencedTable: $db.lnreaderPlugins,
-      getReferencedColumn: (t) => t.pluginId,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$LnreaderPluginsTableFilterComposer(
-            $db: $db,
-            $table: $db.lnreaderPlugins,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return composer;
-  }
 }
 
 class $$LnreaderPluginStorageTableOrderingComposer
@@ -161323,6 +161220,11 @@ class $$LnreaderPluginStorageTableOrderingComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnOrderings<String> get pluginId => $composableBuilder(
+    column: $table.pluginId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get storageKey => $composableBuilder(
     column: $table.storageKey,
     builder: (column) => ColumnOrderings(column),
@@ -161337,29 +161239,6 @@ class $$LnreaderPluginStorageTableOrderingComposer
     column: $table.updatedAt,
     builder: (column) => ColumnOrderings(column),
   );
-
-  $$LnreaderPluginsTableOrderingComposer get pluginId {
-    final $$LnreaderPluginsTableOrderingComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.pluginId,
-      referencedTable: $db.lnreaderPlugins,
-      getReferencedColumn: (t) => t.pluginId,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$LnreaderPluginsTableOrderingComposer(
-            $db: $db,
-            $table: $db.lnreaderPlugins,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return composer;
-  }
 }
 
 class $$LnreaderPluginStorageTableAnnotationComposer
@@ -161371,6 +161250,9 @@ class $$LnreaderPluginStorageTableAnnotationComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  GeneratedColumn<String> get pluginId =>
+      $composableBuilder(column: $table.pluginId, builder: (column) => column);
+
   GeneratedColumn<String> get storageKey => $composableBuilder(
     column: $table.storageKey,
     builder: (column) => column,
@@ -161381,29 +161263,6 @@ class $$LnreaderPluginStorageTableAnnotationComposer
 
   GeneratedColumn<int> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
-
-  $$LnreaderPluginsTableAnnotationComposer get pluginId {
-    final $$LnreaderPluginsTableAnnotationComposer composer = $composerBuilder(
-      composer: this,
-      getCurrentColumn: (t) => t.pluginId,
-      referencedTable: $db.lnreaderPlugins,
-      getReferencedColumn: (t) => t.pluginId,
-      builder:
-          (
-            joinBuilder, {
-            $addJoinBuilderToRootComposer,
-            $removeJoinBuilderFromRootComposer,
-          }) => $$LnreaderPluginsTableAnnotationComposer(
-            $db: $db,
-            $table: $db.lnreaderPlugins,
-            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
-            joinBuilder: joinBuilder,
-            $removeJoinBuilderFromRootComposer:
-                $removeJoinBuilderFromRootComposer,
-          ),
-    );
-    return composer;
-  }
 }
 
 class $$LnreaderPluginStorageTableTableManager
@@ -161417,9 +161276,16 @@ class $$LnreaderPluginStorageTableTableManager
           $$LnreaderPluginStorageTableAnnotationComposer,
           $$LnreaderPluginStorageTableCreateCompanionBuilder,
           $$LnreaderPluginStorageTableUpdateCompanionBuilder,
-          (LnreaderPluginStorageRow, $$LnreaderPluginStorageTableReferences),
+          (
+            LnreaderPluginStorageRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $LnreaderPluginStorageTable,
+              LnreaderPluginStorageRow
+            >,
+          ),
           LnreaderPluginStorageRow,
-          PrefetchHooks Function({bool pluginId})
+          PrefetchHooks Function()
         > {
   $$LnreaderPluginStorageTableTableManager(
     _$FushiDatabase db,
@@ -161472,56 +161338,9 @@ class $$LnreaderPluginStorageTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map(
-                (e) => (
-                  e.readTable(table),
-                  $$LnreaderPluginStorageTableReferences(db, table, e),
-                ),
-              )
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
               .toList(),
-          prefetchHooksCallback: ({pluginId = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [],
-              addJoins:
-                  <
-                    T extends TableManagerState<
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic,
-                      dynamic
-                    >
-                  >(state) {
-                    if (pluginId) {
-                      state =
-                          state.withJoin(
-                                currentTable: table,
-                                currentColumn: table.pluginId,
-                                referencedTable:
-                                    $$LnreaderPluginStorageTableReferences
-                                        ._pluginIdTable(db),
-                                referencedColumn:
-                                    $$LnreaderPluginStorageTableReferences
-                                        ._pluginIdTable(db)
-                                        .pluginId,
-                              )
-                              as T;
-                    }
-
-                    return state;
-                  },
-              getPrefetchedDataCallback: (items) async {
-                return [];
-              },
-            );
-          },
+          prefetchHooksCallback: null,
         ),
       );
 }
@@ -161536,9 +161355,16 @@ typedef $$LnreaderPluginStorageTableProcessedTableManager =
       $$LnreaderPluginStorageTableAnnotationComposer,
       $$LnreaderPluginStorageTableCreateCompanionBuilder,
       $$LnreaderPluginStorageTableUpdateCompanionBuilder,
-      (LnreaderPluginStorageRow, $$LnreaderPluginStorageTableReferences),
+      (
+        LnreaderPluginStorageRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $LnreaderPluginStorageTable,
+          LnreaderPluginStorageRow
+        >,
+      ),
       LnreaderPluginStorageRow,
-      PrefetchHooks Function({bool pluginId})
+      PrefetchHooks Function()
     >;
 typedef $$VideoPlaybackSettingsTableCreateCompanionBuilder =
     VideoPlaybackSettingsCompanion Function({
