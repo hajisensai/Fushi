@@ -63,6 +63,16 @@ enum _Change {
   /// [FushiOp.run] 在模块门之后判，不再像 develop 那样写在处理器里、先于模块门回 400
   /// 「需要确认」，于是模块门在「模块全关」「两者同时」下露出来；「只读」不变。
   moduleBeforeConfirm,
+
+  /// ④ 迁到 OpSpec 的下载任务（C3）带必填参数的操作（新建要 `target`、改优先级要
+  /// `priority`）：HTTP 直连先按声明解析参数（[CtlRoute] 唯一入口在直连面上的顺序：
+  /// 先 prepare 再判可用性），本用例不带这些参数，于是三种状态都回同一个 400、与基准
+  /// 无差；develop 的手写处理器先判模块门。参数带齐时模块门照旧（下载契约测试管）。
+  paramsBeforeModule,
+
+  /// ⑤ 分支新增的路由（develop 上没有，基线里自然没有它）：与同组路由一样挂模块门，
+  /// 「模块全关」「两者同时」回模块关闭，「只读」与基准无差。
+  newRoute,
 }
 
 const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
@@ -102,6 +112,9 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
       _Change.readonlyBeforeLookup,
   'PUT /api/admin/tts/manga/:key/lines/:line': _Change.readonlyBeforeLookup,
   'DELETE /api/admin/subscriptions/:id': _Change.moduleBeforeConfirm,
+  'POST /api/admin/downloads': _Change.paramsBeforeModule,
+  'POST /api/admin/downloads/:id/priority': _Change.paramsBeforeModule,
+  'GET /api/admin/downloads/:id/subtitles': _Change.newRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。
@@ -146,6 +159,14 @@ String? _shapeMismatch(
         }
       }
       if (branch['readonly'] != readonlyReply) return '只读状态下没回只读';
+    case _Change.paramsBeforeModule:
+      if (branch.isNotEmpty) return '分支上仍有门的回包（参数没有先于门）';
+      if (develop['readonly'] != null) return 'develop 在只读状态下也有回包';
+      if (!isModuleOff(develop['modulesOff']) ||
+          develop['both'] != develop['modulesOff']) {
+        return 'develop 在模块全关 / 两者同时下不是同一句模块关闭';
+      }
+    case _Change.newRoute:
     case _Change.moduleBeforeConfirm:
       if (develop.isNotEmpty) return 'develop 已有门的回包';
       if (branch['readonly'] != null) return '只读状态的回包也变了';

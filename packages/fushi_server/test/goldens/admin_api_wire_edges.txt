@@ -432,291 +432,291 @@
 
 > POST /api/admin/downloads/a/b/cancel
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > POST /api/admin/downloads/a/b/cancel {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads/a/b/cancel [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/downloads/a%2Fb/cancel
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > POST /api/admin/downloads/a%2Fb/cancel {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads/a%2Fb/cancel [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/downloads/%zz/cancel
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > POST /api/admin/downloads/%zz/cancel {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads/%zz/cancel [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/downloads/x%25y/cancel
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > POST /api/admin/downloads/x%25y/cancel {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads/x%25y/cancel [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/downloads//cancel
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"id 缺失","reason":"bad_request"}
 
 > POST /api/admin/downloads//cancel {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads//cancel [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/downloads/a//cancel
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/","reason":"bad_request"}
 
 > POST /api/admin/downloads/a//cancel {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads/a//cancel [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/downloads/a/b/retry
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > POST /api/admin/downloads/a/b/retry {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads/a/b/retry [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/downloads/a%2Fb/retry
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > POST /api/admin/downloads/a%2Fb/retry {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads/a%2Fb/retry [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/downloads/%zz/retry
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > POST /api/admin/downloads/%zz/retry {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads/%zz/retry [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/downloads/x%25y/retry
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > POST /api/admin/downloads/x%25y/retry {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads/x%25y/retry [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/downloads//retry
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"id 缺失","reason":"bad_request"}
 
 > POST /api/admin/downloads//retry {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads//retry [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/downloads/a//retry
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/","reason":"bad_request"}
 
 > POST /api/admin/downloads/a//retry {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/downloads/a//retry [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"JSON object body required"}
 
 > GET /api/admin/downloads/a/b/subtitles
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > GET /api/admin/downloads/a/b/subtitles {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > GET /api/admin/downloads/a/b/subtitles [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > GET /api/admin/downloads/a%2Fb/subtitles
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > GET /api/admin/downloads/a%2Fb/subtitles {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > GET /api/admin/downloads/a%2Fb/subtitles [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > GET /api/admin/downloads/%zz/subtitles
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > GET /api/admin/downloads/%zz/subtitles {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > GET /api/admin/downloads/%zz/subtitles [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > GET /api/admin/downloads/x%25y/subtitles
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > GET /api/admin/downloads/x%25y/subtitles {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > GET /api/admin/downloads/x%25y/subtitles [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > GET /api/admin/downloads//subtitles
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"id 缺失","reason":"bad_request"}
 
 > GET /api/admin/downloads//subtitles {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"id 缺失","reason":"bad_request"}
 
 > GET /api/admin/downloads//subtitles [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"id 缺失","reason":"bad_request"}
 
 > GET /api/admin/downloads/a//subtitles
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/","reason":"bad_request"}
 
 > GET /api/admin/downloads/a//subtitles {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/","reason":"bad_request"}
 
 > GET /api/admin/downloads/a//subtitles [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/","reason":"bad_request"}
 
 > DELETE /api/admin/downloads/a/b
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > DELETE /api/admin/downloads/a/b {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > DELETE /api/admin/downloads/a/b [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/b","reason":"bad_request"}
 
 > DELETE /api/admin/downloads/a%2Fb
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > DELETE /api/admin/downloads/a%2Fb {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > DELETE /api/admin/downloads/a%2Fb [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > DELETE /api/admin/downloads/%zz
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > DELETE /api/admin/downloads/%zz {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > DELETE /api/admin/downloads/%zz [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > DELETE /api/admin/downloads/x%25y
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > DELETE /api/admin/downloads/x%25y {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > DELETE /api/admin/downloads/x%25y [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"downloads not available","reason":"unsupported"}
 
 > DELETE /api/admin/downloads/
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"id 缺失","reason":"bad_request"}
 
 > DELETE /api/admin/downloads/ {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"id 缺失","reason":"bad_request"}
 
 > DELETE /api/admin/downloads/ [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"id 缺失","reason":"bad_request"}
 
 > DELETE /api/admin/downloads/a/
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/","reason":"bad_request"}
 
 > DELETE /api/admin/downloads/a/ {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/","reason":"bad_request"}
 
 > DELETE /api/admin/downloads/a/ [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"downloads not available"}
+{"error":"bad download job id: a/","reason":"bad_request"}
 
 > POST /api/admin/subscriptions/a/b/enable
 < 404 content-type: application/json; charset=utf-8

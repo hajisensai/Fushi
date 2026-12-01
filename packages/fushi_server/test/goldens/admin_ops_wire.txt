@@ -31,48 +31,51 @@
 > server.anki.sync [model stringly] {}
 < CtlFailure 400 bad_request the interconnect host is not running
 
-# server.download.add POST /api/admin/downloads risk=write long=true confirm=false undo=true params=magnet:string!,title:string!,mediaKind:string,year:integer,metadataProvider:string,externalId:string,subtitlePolicy:string
-> server.download.add [user+gates] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1"}
-< CtlFailure 400 bad_request downloads not available
+# server.download.add POST /api/admin/downloads risk=write long=true confirm=false undo=true params=magnet:string,torrent:string,title:string,mediaKind:string,discoveryKind:string,files:stringList,year:integer,metadataProvider:string,externalId:string,subtitlePolicy:string
+> server.download.add [user+gates] {}
+< CtlFailure 400 unsupported downloads not available
 
-> server.download.add [user+gates all] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","mediaKind":"movie","year":1,"metadataProvider":"anidb","externalId":"x1","subtitlePolicy":"none"}
-< CtlFailure 400 bad_request downloads not available
+> server.download.add [user+gates all] {"magnet":"magnet:?xt=urn:btih:abc","torrent":"x1","title":"x1","mediaKind":"movie","discoveryKind":"x1","files":["x1"],"year":1,"metadataProvider":"x1","externalId":"x1","subtitlePolicy":"none"}
+< CtlFailure 400 unsupported downloads not available
 
-> server.download.add [model unknown] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","nope":1}
+> server.download.add [model unknown] {"nope":1}
 < CtlFailure 400 bad_request 未知参数：nope
 
-> server.download.add [model stringly] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","mediaKind":"movie","year":"1","metadataProvider":"anidb","externalId":"x1","subtitlePolicy":"none"}
-< CtlFailure 400 bad_request downloads not available
+> server.download.add [model stringly] {"magnet":"magnet:?xt=urn:btih:abc","torrent":"x1","title":"x1","mediaKind":"movie","discoveryKind":"x1","files":["x1"],"year":"1","metadataProvider":"x1","externalId":"x1","subtitlePolicy":"none"}
+< CtlFailure 422 rejected torrent_upload_not_for_model: give a magnet link instead
 
-# server.download.add-with-trackers POST /api/admin/downloads risk=write long=true confirm=true undo=true params=magnet:string!,title:string!,mediaKind:string,year:integer,metadataProvider:string,externalId:string,subtitlePolicy:string,trustMagnetAddresses:boolean?gate
-> server.download.add-with-trackers [user+gates] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1"}
-< CtlFailure 400 bad_request downloads not available
+# server.download.add-with-trackers POST /api/admin/downloads risk=write long=true confirm=true undo=true params=magnet:string!,torrent:string,title:string,mediaKind:string,discoveryKind:string,files:stringList,year:integer,metadataProvider:string,externalId:string,subtitlePolicy:string,trustMagnetAddresses:boolean?gate
+> server.download.add-with-trackers [user+gates] {"magnet":"magnet:?xt=urn:btih:abc"}
+< CtlFailure 400 unsupported downloads not available
 
-> server.download.add-with-trackers [user+gates all] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","mediaKind":"movie","year":1,"metadataProvider":"anidb","externalId":"x1","subtitlePolicy":"none"}
-< CtlFailure 400 bad_request downloads not available
+> server.download.add-with-trackers [user+gates all] {"magnet":"magnet:?xt=urn:btih:abc","torrent":"x1","title":"x1","mediaKind":"movie","discoveryKind":"x1","files":["x1"],"year":1,"metadataProvider":"x1","externalId":"x1","subtitlePolicy":"none"}
+< CtlFailure 400 unsupported downloads not available
 
-> server.download.add-with-trackers [model no gates] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1"}
-< CtlFailure 400 bad_request downloads not available
+> server.download.add-with-trackers [model no gates] {"magnet":"magnet:?xt=urn:btih:abc"}
+< CtlFailure 400 unsupported downloads not available
 
-> server.download.add-with-trackers [model unknown] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","nope":1}
+> server.download.add-with-trackers [model unknown] {"magnet":"magnet:?xt=urn:btih:abc","nope":1}
 < CtlFailure 400 bad_request 未知参数：nope
 
-> server.download.add-with-trackers [model stringly] {"magnet":"magnet:?xt=urn:btih:abc","title":"x1","mediaKind":"movie","year":"1","metadataProvider":"anidb","externalId":"x1","subtitlePolicy":"none"}
-< CtlFailure 400 bad_request downloads not available
+> server.download.add-with-trackers [model stringly] {"magnet":"magnet:?xt=urn:btih:abc","torrent":"x1","title":"x1","mediaKind":"movie","discoveryKind":"x1","files":["x1"],"year":"1","metadataProvider":"x1","externalId":"x1","subtitlePolicy":"none"}
+< CtlFailure 422 rejected torrent_upload_not_for_model: give a magnet link instead
 
 # server.download.cancel POST /api/admin/downloads/:id/cancel risk=write long=false confirm=false undo=true params=id:string!@path
 > server.download.cancel [user+gates] {"id":"x1"}
-< CtlFailure 400 bad_request downloads not available
+< CtlFailure 400 unsupported downloads not available
 
 > server.download.cancel [model unknown] {"id":"x1","nope":1}
 < CtlFailure 400 bad_request 未知参数：nope
 
 > server.download.cancel [model stringly] {"id":"x1"}
-< CtlFailure 400 bad_request downloads not available
+< CtlFailure 400 unsupported downloads not available
 
-# server.download.delete DELETE /api/admin/downloads/:id risk=irreversible long=false confirm=false undo=false params=id:string!@path,confirm:boolean?gate
+# server.download.delete DELETE /api/admin/downloads/:id risk=irreversible long=false confirm=false undo=false params=id:string!@path,deleteFiles:boolean,confirm:boolean?gate
 > server.download.delete [user+gates] {"id":"x1"}
-< CtlFailure 400 bad_request downloads not available
+< CtlFailure 400 unsupported downloads not available
+
+> server.download.delete [user+gates all] {"id":"x1","deleteFiles":true}
+< CtlFailure 400 unsupported downloads not available
 
 > server.download.delete [model no gates] {"id":"x1"}
 < CtlFailure 422 rejected confirmation_required
@@ -80,8 +83,28 @@
 > server.download.delete [model unknown] {"id":"x1","nope":1}
 < CtlFailure 400 bad_request 未知参数：nope
 
-> server.download.delete [model stringly] {"id":"x1"}
-< CtlFailure 400 bad_request downloads not available
+> server.download.delete [model stringly] {"id":"x1","deleteFiles":"true"}
+< CtlFailure 400 unsupported downloads not available
+
+# server.download.details GET /api/admin/downloads/:id/details risk=read long=false confirm=false undo=false params=id:string!@path
+> server.download.details [user+gates] {"id":"x1"}
+< CtlFailure 400 unsupported downloads not available
+
+> server.download.details [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.download.details [model stringly] {"id":"x1"}
+< CtlFailure 400 unsupported downloads not available
+
+# server.download.get GET /api/admin/downloads/:id risk=read long=false confirm=false undo=false params=id:string!@path
+> server.download.get [user+gates] {"id":"x1"}
+< CtlFailure 400 unsupported downloads not available
+
+> server.download.get [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.download.get [model stringly] {"id":"x1"}
+< CtlFailure 400 unsupported downloads not available
 
 # server.download.list GET /api/admin/downloads risk=read long=false confirm=false undo=false params=
 > server.download.list [user+gates] {}
@@ -93,25 +116,45 @@
 > server.download.list [model stringly] {}
 < ok {"supported":false,"jobs":[]}
 
+# server.download.priority POST /api/admin/downloads/:id/priority risk=write long=false confirm=false undo=true params=id:string!@path,priority:integer!
+> server.download.priority [user+gates] {"id":"x1","priority":1}
+< CtlFailure 400 unsupported downloads not available
+
+> server.download.priority [model unknown] {"id":"x1","priority":1,"nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.download.priority [model stringly] {"id":"x1","priority":"1"}
+< CtlFailure 400 unsupported downloads not available
+
+# server.download.resume POST /api/admin/downloads/:id/resume risk=write long=false confirm=false undo=true params=id:string!@path
+> server.download.resume [user+gates] {"id":"x1"}
+< CtlFailure 400 unsupported downloads not available
+
+> server.download.resume [model unknown] {"id":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.download.resume [model stringly] {"id":"x1"}
+< CtlFailure 400 unsupported downloads not available
+
 # server.download.retry POST /api/admin/downloads/:id/retry risk=write long=false confirm=false undo=true params=id:string!@path
 > server.download.retry [user+gates] {"id":"x1"}
-< CtlFailure 404 not_found unknown download job x1
+< CtlFailure 400 unsupported downloads not available
 
 > server.download.retry [model unknown] {"id":"x1","nope":1}
 < CtlFailure 400 bad_request 未知参数：nope
 
 > server.download.retry [model stringly] {"id":"x1"}
-< CtlFailure 404 not_found unknown download job x1
+< CtlFailure 400 unsupported downloads not available
 
 # server.download.subtitles GET /api/admin/downloads/:id/subtitles risk=read long=false confirm=false undo=false params=id:string!@path
 > server.download.subtitles [user+gates] {"id":"x1"}
-< CtlFailure 400 bad_request downloads not available
+< CtlFailure 400 unsupported downloads not available
 
 > server.download.subtitles [model unknown] {"id":"x1","nope":1}
 < CtlFailure 400 bad_request 未知参数：nope
 
 > server.download.subtitles [model stringly] {"id":"x1"}
-< CtlFailure 400 bad_request downloads not available
+< CtlFailure 400 unsupported downloads not available
 
 # server.job.delete DELETE /api/admin/jobs/:id risk=irreversible long=false confirm=false undo=false params=id:string!@path,confirm:boolean?gate
 > server.job.delete [user+gates] {"id":"x1"}
@@ -142,16 +185,16 @@
   undo payload={"id":"<LIBID>"} before=null after=<TMP>/oplib
   revert done null
 
-> server.library.add [user+gates all] {"path":"<TMP>/oplib","kind":"video","id":"x1"}
-< ok {"libraries":[{"id":"x1","path":"<TMP>/oplib","kind":"video","enabled":true,"exists":true}]}
+> server.library.add [user+gates all] {"path":"<TMP>/oplib","kind":"book","id":"x1"}
+< ok {"libraries":[{"id":"x1","path":"<TMP>/oplib","kind":"book","enabled":true,"exists":true}]}
   undo payload={"id":"x1"} before=null after=<TMP>/oplib
   revert done null
 
 > server.library.add [model unknown] {"path":"<TMP>/oplib","nope":1}
 < CtlFailure 400 bad_request 未知参数：nope
 
-> server.library.add [model stringly] {"path":"<TMP>/oplib","kind":"video","id":"x1"}
-< ok {"libraries":[{"id":"x1","path":"<TMP>/oplib","kind":"video","enabled":true,"exists":true}]}
+> server.library.add [model stringly] {"path":"<TMP>/oplib","kind":"book","id":"x1"}
+< ok {"libraries":[{"id":"x1","path":"<TMP>/oplib","kind":"book","enabled":true,"exists":true}]}
   undo payload={"id":"x1"} before=null after=<TMP>/oplib
   revert done null
 
@@ -548,16 +591,16 @@
 < CtlFailure 422 rejected magnet_has_addresses: the magnet carries tracker / web seed addresses; use server.download.add-with-trackers (the user confirms the link)
 
 > server.download.add [user tracked] {"magnet":"magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Ft.example%3A1337","title":"t"}
-< CtlFailure 400 bad_request downloads not available
+< CtlFailure 400 unsupported downloads not available
 
 > server.download.add-with-trackers [model tracked no gate] {"magnet":"magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Ft.example%3A1337","title":"t"}
 < CtlFailure 422 rejected magnet_has_addresses: the magnet carries tracker / web seed addresses; use server.download.add-with-trackers (the user confirms the link)
 
 > server.download.add-with-trackers [model tracked gate] {"magnet":"magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Ft.example%3A1337","title":"t"}
-< CtlFailure 400 bad_request downloads not available
+< CtlFailure 400 unsupported downloads not available
 
 > server.download.add-with-trackers [user tracked no gate] {"magnet":"magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Ft.example%3A1337","title":"t"}
-< CtlFailure 400 bad_request downloads not available
+< CtlFailure 400 unsupported downloads not available
 
 > server.srs.mining-deck.set [empty deck] {"profile":"x1","deck":""}
 < CtlFailure 404 not_found profile_not_served: x1
@@ -571,4 +614,4 @@
 < CtlFailure 404 not_found task "nope" not found (the server restarted since it was started, or it finished long ago)
 
 > server.download.add taskStatus(nope)
-< CtlFailure 404 not_found download job nope no longer exists
+< CtlFailure 400 unsupported downloads not available

@@ -172,16 +172,6 @@
     "POST /api/admin/backups/restore",
     "GET /api/admin/sync",
     "POST /api/admin/sync/run",
-    "GET /api/admin/downloads",
-    "GET /api/admin/downloads/:id",
-    "POST /api/admin/downloads",
-    "POST /api/admin/downloads/:id/cancel",
-    "POST /api/admin/downloads/:id/retry",
-    "POST /api/admin/downloads/:id/resume",
-    "POST /api/admin/downloads/:id/priority",
-    "GET /api/admin/downloads/:id/details",
-    "GET /api/admin/download-targets",
-    "DELETE /api/admin/downloads/:id",
     "GET /api/admin/media-servers",
     "GET /api/admin/media-servers/:id/items",
     "GET /api/admin/media-servers/:id/search",
@@ -198,6 +188,17 @@
     "GET /api/admin/storage/migrate",
     "GET /api/admin/storage/root",
     "GET /api/admin/storage/usage",
+    "GET /api/admin/downloads",
+    "GET /api/admin/download-targets",
+    "GET /api/admin/downloads/:id/details",
+    "GET /api/admin/downloads/:id/subtitles",
+    "GET /api/admin/downloads/:id",
+    "POST /api/admin/downloads",
+    "POST /api/admin/downloads/:id/cancel",
+    "POST /api/admin/downloads/:id/retry",
+    "POST /api/admin/downloads/:id/resume",
+    "POST /api/admin/downloads/:id/priority",
+    "DELETE /api/admin/downloads/:id",
     "GET /api/admin/subscriptions",
     "GET /api/admin/subscriptions/:id",
     "GET /api/admin/subscriptions/:id/items",
@@ -2823,7 +2824,7 @@
     "downloads.job.add": {
       "describe": {
         "id": "downloads.job.add",
-        "summary": "Queue a download: magnet link, absolute .torrent path, or http(s) direct link (needs mediaKind). Finished files are imported into the library. Undo cancels the job and deletes its downloaded files.",
+        "summary": "Queue a download: magnet link, absolute .torrent path, or http(s) direct link (needs mediaKind). Finished files are imported into the library. Undo cancels the job and deletes its partial data (a finished download is kept).",
         "method": "POST",
         "path": "/api/admin/downloads",
         "risk": "write",
@@ -2844,7 +2845,7 @@
           {
             "name": "title",
             "type": "string",
-            "description": "Job title (default from link)."
+            "description": "Job / work title (used for organizing and scraping; default: the magnet's dn or the torrent's name)."
           },
           {
             "name": "device",
@@ -2859,7 +2860,12 @@
           {
             "name": "subtitlePolicy",
             "type": "string",
-            "description": "Subtitle handling for video torrents."
+            "description": "Subtitle fetching policy for video tasks.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
           },
           {
             "name": "files",
@@ -2874,17 +2880,17 @@
           {
             "name": "year",
             "type": "integer",
-            "description": "Work year (identity hint)."
+            "description": "Work year (identity hint for video tasks)."
           },
           {
             "name": "metadataProvider",
             "type": "string",
-            "description": "Metadata provider of externalId (tmdb, anidb…)."
+            "description": "Identity provider of externalId (anidb, mal, tmdb; case-insensitive), given together with externalId."
           },
           {
             "name": "externalId",
             "type": "string",
-            "description": "Work id at metadataProvider."
+            "description": "Positive integer id at metadataProvider."
           }
         ]
       },
@@ -2901,7 +2907,7 @@
           },
           "title": {
             "type": "string",
-            "description": "Job title (default from link)."
+            "description": "Job / work title (used for organizing and scraping; default: the magnet's dn or the torrent's name)."
           },
           "device": {
             "type": "string",
@@ -2913,7 +2919,12 @@
           },
           "subtitlePolicy": {
             "type": "string",
-            "description": "Subtitle handling for video torrents."
+            "description": "Subtitle fetching policy for video tasks.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
           },
           "files": {
             "type": "array",
@@ -2928,15 +2939,15 @@
           },
           "year": {
             "type": "integer",
-            "description": "Work year (identity hint)."
+            "description": "Work year (identity hint for video tasks)."
           },
           "metadataProvider": {
             "type": "string",
-            "description": "Metadata provider of externalId (tmdb, anidb…)."
+            "description": "Identity provider of externalId (anidb, mal, tmdb; case-insensitive), given together with externalId."
           },
           "externalId": {
             "type": "string",
-            "description": "Work id at metadataProvider."
+            "description": "Positive integer id at metadataProvider."
           }
         },
         "required": [
@@ -2957,7 +2968,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -2973,7 +2984,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",
@@ -2989,7 +3000,7 @@
     "downloads.job.detail": {
       "describe": {
         "id": "downloads.job.detail",
-        "summary": "Torrent details of a local job: files, torrent snapshot and where it is saved.",
+        "summary": "Torrent details of a job: files, torrent snapshot and where it is saved.",
         "method": "GET",
         "path": "/api/admin/downloads/:id/details",
         "risk": "read",
@@ -2997,9 +3008,14 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
+          },
+          {
+            "name": "device",
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
           }
         ]
       },
@@ -3008,7 +3024,11 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
+          },
+          "device": {
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
           }
         },
         "required": [
@@ -3028,7 +3048,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -3044,7 +3064,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",
@@ -3060,7 +3080,7 @@
     "downloads.job.list": {
       "describe": {
         "id": "downloads.job.list",
-        "summary": "List download center jobs (magnet / torrent / http direct links) with progress, or the jobs of an interconnect host.",
+        "summary": "List download jobs (magnet / torrent; on the app also http direct links) with lifecycle, stage and progress, plus whether this host can download.",
         "method": "GET",
         "path": "/api/admin/downloads",
         "risk": "read",
@@ -3087,7 +3107,7 @@
     "downloads.job.priority": {
       "describe": {
         "id": "downloads.job.priority",
-        "summary": "Change the queue priority of a queued / running local torrent job. Undo restores the old priority.",
+        "summary": "Change the queue priority of a queued / running torrent job. Undo restores the old priority.",
         "method": "POST",
         "path": "/api/admin/downloads/:id/priority",
         "risk": "write",
@@ -3096,15 +3116,20 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
           {
             "name": "priority",
             "type": "integer",
-            "description": "1 high, 0 normal, -1 low.",
+            "description": "Queue priority: 1 high, 0 normal, -1 low.",
             "required": true
+          },
+          {
+            "name": "device",
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
           }
         ]
       },
@@ -3113,11 +3138,15 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
           },
           "priority": {
             "type": "integer",
-            "description": "1 high, 0 normal, -1 low."
+            "description": "Queue priority: 1 high, 0 normal, -1 low."
+          },
+          "device": {
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
           }
         },
         "required": [
@@ -3138,7 +3167,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -3150,12 +3179,12 @@
           {
             "name": "deleteFiles",
             "type": "boolean",
-            "description": "Also delete the downloaded files (default keep)."
+            "description": "Also delete the downloaded files (default: the host keeps them on the app, deletes them on the headless server)."
           },
           {
             "name": "confirm",
             "type": "boolean",
-            "description": "User confirmed removing the job.",
+            "description": "The user confirmed this irreversible operation in the app.",
             "userGate": true
           }
         ]
@@ -3165,7 +3194,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",
@@ -3173,7 +3202,7 @@
           },
           "deleteFiles": {
             "type": "boolean",
-            "description": "Also delete the downloaded files (default keep)."
+            "description": "Also delete the downloaded files (default: the host keeps them on the app, deletes them on the headless server)."
           }
         },
         "required": [
@@ -3185,7 +3214,7 @@
     "downloads.job.resume": {
       "describe": {
         "id": "downloads.job.resume",
-        "summary": "Resume a paused local torrent job. Undo pauses it again.",
+        "summary": "Resume a paused torrent job. Undo pauses it again.",
         "method": "POST",
         "path": "/api/admin/downloads/:id/resume",
         "risk": "write",
@@ -3194,39 +3223,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
-            "required": true,
-            "inPath": true
-          }
-        ]
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "needsConfirmation": false
-    },
-    "downloads.job.retry": {
-      "describe": {
-        "id": "downloads.job.retry",
-        "summary": "Retry a failed (or cancelled direct-link) job. Undo cancels it again.",
-        "method": "POST",
-        "path": "/api/admin/downloads/:id/retry",
-        "risk": "write",
-        "undoable": true,
-        "params": [
-          {
-            "name": "id",
-            "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -3242,7 +3239,88 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
+          },
+          "device": {
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "downloads.job.retry": {
+      "describe": {
+        "id": "downloads.job.retry",
+        "summary": "Retry a failed job (or a cancelled app direct-link job). Undo cancels it again.",
+        "method": "POST",
+        "path": "/api/admin/downloads/:id/retry",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "device",
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
+          },
+          "device": {
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "downloads.job.subtitles": {
+      "describe": {
+        "id": "downloads.job.subtitles",
+        "summary": "List the subtitle files fetched for one download job.",
+        "method": "GET",
+        "path": "/api/admin/downloads/:id/subtitles",
+        "risk": "read",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "device",
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",

@@ -63,6 +63,17 @@ class _TtsTestModel extends AppModel {
 
   @override
   bool moduleEnabled(ModuleId module) => !disabled.contains(module);
+
+  /// 路由的模块门（`OpGates`）读的是可见性，不是 [moduleEnabled]；AppModel 的实现
+  /// 还要读偏好里的模块顺序，替身没装载偏好，这里只按开关与平台推出可见性。
+  @override
+  ModuleVisibility get moduleVisibility => ModuleVisibility.resolve(
+    prefOf: moduleEnabled,
+    isWindows: platformServices.isWindows,
+    isDesktop: platformServices.isDesktop,
+    isIOS: platformServices.isIOS,
+    isAndroid: platformServices.isAndroid,
+  );
 }
 
 class _Ref implements WidgetRef {
