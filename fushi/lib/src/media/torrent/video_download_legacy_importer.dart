@@ -3,8 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart' show Value;
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
-import 'package:fushi/src/media/torrent/anime_download_subscription.dart';
+import 'package:fushi/src/media/torrent/legacy_download_records.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -71,7 +70,7 @@ class LegacySubscriptionBackendBinding {
 
 typedef LegacySubscriptionBackendResolver =
     Future<LegacySubscriptionBackendBinding?> Function(
-      AnimeDownloadSubscription subscription,
+      LegacyDownloadSubscription subscription,
     );
 
 enum LegacyImportIssueKind {
@@ -116,7 +115,13 @@ class LegacyVideoDownloadImportReport {
   bool get hasIssues => issues.isNotEmpty;
 }
 
-/// One-time, crash-safe importer for the JSON stores used before schema v78.
+/// 宿主步骤 id（设计 2026-12-01 batch3 §2.5 H4 / §3.11）：旧版留下的 JSON 计划 /
+/// 订阅最后导入一次。写这两种文件的代码已全部删除，导入器只为 v182 → v183 这一跳
+/// 存在，下一个正式版连同 `legacy_download_records.dart` 一起删除。
+const String kLegacyPlansFinalHostStepId = 'n1/legacy_plans_final';
+
+/// One-time, crash-safe importer for the legacy JSON plan / subscription stores
+/// (body of host step [kLegacyPlansFinalHostStepId]).
 ///
 /// Every source file is committed in one Drift transaction and is archived
 /// only after that transaction returns. If the process dies between those two
@@ -275,9 +280,9 @@ class VideoDownloadLegacyImporter {
     _MutableLegacyImportReport report,
   ) async {
     final Map<dynamic, dynamic>? raw = await _readJsonMap(file);
-    final AnimeDownloadPlan? plan = raw == null
+    final LegacyDownloadPlan? plan = raw == null
         ? null
-        : decodeAnimeDownloadPlan(raw);
+        : decodeLegacyDownloadPlan(raw);
     if (plan == null || !_validPlan(plan)) {
       report.issues.add(
         LegacyImportIssue(
@@ -294,9 +299,9 @@ class VideoDownloadLegacyImporter {
     // `auto` is ambiguous (mixed books/videos and some manga sources used it),
     // so only explicit non-video kinds can be routed to discovery import.
     final String? discoveryKind = switch (plan.contentKind) {
-      AnimeDownloadPlan.kindBook => 'novel',
-      AnimeDownloadPlan.kindAudiobook => 'audiobook',
-      AnimeDownloadPlan.kindGame => 'game',
+      LegacyDownloadPlan.kindBook => 'novel',
+      LegacyDownloadPlan.kindAudiobook => 'audiobook',
+      LegacyDownloadPlan.kindGame => 'game',
       _ => null,
     };
     final LegacyTorrentBinding? binding = await _confirmedBinding(plan);
@@ -332,10 +337,10 @@ class VideoDownloadLegacyImporter {
         ),
       );
     }
-    if (plan.status == AnimeDownloadPlan.statusFailed) {
+    if (plan.status == LegacyDownloadPlan.statusFailed) {
       attentionReasons.add('legacy task previously failed');
     }
-    if (plan.subtitleStatus == AnimeDownloadPlan.subtitleUnavailable) {
+    if (plan.subtitleStatus == LegacyDownloadPlan.subtitleUnavailable) {
       attentionReasons.add('legacy subtitle selection was unavailable');
     }
 
@@ -395,7 +400,7 @@ class VideoDownloadLegacyImporter {
             ),
             subtitlePolicy: Value<String>(
               discoveryKind != null ||
-                      plan.subtitleStatus == AnimeDownloadPlan.subtitleNone
+                      plan.subtitleStatus == LegacyDownloadPlan.subtitleNone
                   ? 'none'
                   : 'bestEffort',
             ),
@@ -405,7 +410,7 @@ class VideoDownloadLegacyImporter {
             lifecycle: Value<String>(lifecycle),
             stage: Value<String>(stage),
             stageProgress: Value<double>(
-              plan.status == AnimeDownloadPlan.statusImported ? 1.0 : 0.0,
+              plan.status == LegacyDownloadPlan.statusImported ? 1.0 : 0.0,
             ),
             lastError: Value<String?>(
               attentionReasons.isEmpty ? null : attentionReasons.join('; '),
@@ -413,14 +418,14 @@ class VideoDownloadLegacyImporter {
             createdAt: importedAt,
             updatedAt: importedAt,
             completedAt:
-                plan.status == AnimeDownloadPlan.statusImported &&
+                plan.status == LegacyDownloadPlan.statusImported &&
                     lifecycle == VideoDownloadJobLifecycle.completed
                 ? Value<int?>(importedAt)
                 : const Value<int?>.absent(),
           ),
         );
         for (int index = 0; index < plan.subtitles.length; index++) {
-          final PlanSubtitle subtitle = plan.subtitles[index];
+          final LegacyPlanSubtitle subtitle = plan.subtitles[index];
           await database.upsertVideoDownloadJobSubtitle(
             VideoDownloadJobSubtitlesCompanion.insert(
               subtitleId: _legacySubtitleId(jobId, index, subtitle),
@@ -467,9 +472,9 @@ class VideoDownloadLegacyImporter {
     _MutableLegacyImportReport report,
   ) async {
     final Map<dynamic, dynamic>? raw = await _readJsonMap(file);
-    final AnimeDownloadSubscription? subscription = raw == null
+    final LegacyDownloadSubscription? subscription = raw == null
         ? null
-        : decodeAnimeDownloadSubscription(raw);
+        : decodeLegacyDownloadSubscription(raw);
     if (subscription == null) {
       report.issues.add(
         LegacyImportIssue(
@@ -608,7 +613,7 @@ class VideoDownloadLegacyImporter {
   }
 
   Future<LegacyTorrentBinding?> _confirmedBinding(
-    AnimeDownloadPlan plan,
+    LegacyDownloadPlan plan,
   ) async {
     final LegacyTorrentMatcher? matcher = torrentMatcher;
     if (matcher == null) return null;
@@ -679,13 +684,13 @@ class VideoDownloadLegacyImporter {
     }
   }
 
-  static bool _validPlan(AnimeDownloadPlan plan) =>
+  static bool _validPlan(LegacyDownloadPlan plan) =>
       plan.id.trim().isNotEmpty &&
       plan.seriesTitle.trim().isNotEmpty &&
       plan.torrentTitle.trim().isNotEmpty;
 
-  static String _legacyPlanStage(AnimeDownloadPlan plan) {
-    if (plan.status == AnimeDownloadPlan.statusImported) {
+  static String _legacyPlanStage(LegacyDownloadPlan plan) {
+    if (plan.status == LegacyDownloadPlan.statusImported) {
       return VideoDownloadJobStage.scrape;
     }
     // 旧 JSON 的 importInProgress 可能恰好停在“DB 尚未提交”的崩溃窗口，v78
@@ -694,11 +699,11 @@ class VideoDownloadLegacyImporter {
     return VideoDownloadJobStage.download;
   }
 
-  static String _legacyPlanLifecycle(AnimeDownloadPlan plan) {
+  static String _legacyPlanLifecycle(LegacyDownloadPlan plan) {
     switch (plan.status) {
-      case AnimeDownloadPlan.statusImported:
+      case LegacyDownloadPlan.statusImported:
         return VideoDownloadJobLifecycle.completed;
-      case AnimeDownloadPlan.statusFailed:
+      case LegacyDownloadPlan.statusFailed:
         return VideoDownloadJobLifecycle.failed;
       default:
         return VideoDownloadJobLifecycle.active;
@@ -723,7 +728,7 @@ class VideoDownloadLegacyImporter {
   static String _legacySubtitleId(
     String jobId,
     int index,
-    PlanSubtitle subtitle,
+    LegacyPlanSubtitle subtitle,
   ) =>
       'legacy-subtitle:${sha256.convert(utf8.encode('$jobId|$index|${subtitle.fileName}|${subtitle.stagedPath}'))}';
 

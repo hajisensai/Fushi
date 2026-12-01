@@ -45,8 +45,6 @@ import 'package:fushi/src/media/discovery/discovery_download_tasks_section.dart'
 import 'package:fushi/src/media/downloads/download_task_share.dart';
 import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart'
     show MangaDownloadTaskSources, mangaDownloadTaskSnapshot;
-import 'package:fushi/src/pages/implementations/anime_download_dialog.dart'
-    show animeDownloadTaskSnapshot;
 import 'package:fushi/src/pages/implementations/download_task_sources.dart'
     show DownloadTaskSource, collectDownloadTaskSnapshot;
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_section.dart'
@@ -1032,7 +1030,6 @@ Future<List<DownloadTaskEntry>> loadDownloadTaskSnapshot({
         null => const <DownloadTaskEntry>[],
         final queue => AudiobookTranscribeTasksSection.entriesOf(queue),
       },
-    DownloadTaskSource.legacy => animeDownloadTaskSnapshot(appModel),
     DownloadTaskSource.direct => switch (DiscoveryDownloadTasksSection.appQueue(
       appModel,
     )) {

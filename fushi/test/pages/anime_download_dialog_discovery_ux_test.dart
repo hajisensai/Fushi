@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,9 +10,10 @@ import 'package:http/testing.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
-import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
+import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart';
@@ -76,77 +76,44 @@ final String _kSortHtml = nyaaSearchHtml(<NyaaHtmlRow>[
   NyaaHtmlRow(title: 'middle', infoHash: 'c' * 40, seeders: 100, size: '5 GiB'),
 ]);
 
-/// 纯内存计划存储（widget 测试不碰真实文件）。字幕暂存目录落到临时目录，
-/// 避免推送流程往仓库工作区写字幕文件。
-class _MemPlanStore extends AnimeDownloadPlanStore {
-  _MemPlanStore() : super(baseDir: Directory('unused-mem-store'));
-
-  final Directory tempRoot = Directory.systemTemp.createTempSync(
-    'fushi-subs-test',
-  );
+/// 记下交给下载管线的入队请求（选种推送的唯一出口）；其余方法本文件用不到。
+class _RecordingPipeline implements VideoDownloadPipelineService {
+  final List<VideoDownloadEnqueueRequest> enqueued =
+      <VideoDownloadEnqueueRequest>[];
 
   @override
-  Future<List<AnimeDownloadPlan>> loadAll() async =>
-      const <AnimeDownloadPlan>[];
-
-  /// 推送真正落盘的计划（断言「计划里记了什么」用）。
-  final List<AnimeDownloadPlan> saved = <AnimeDownloadPlan>[];
-
-  @override
-  Future<bool> save(AnimeDownloadPlan plan) async {
-    saved.add(plan);
-    return true;
+  Future<String> enqueue(VideoDownloadEnqueueRequest request) async {
+    enqueued.add(request);
+    return 'job-${enqueued.length}';
   }
 
   @override
-  Future<void> delete(String id) async {}
-
-  @override
-  Directory subsDirFor(String planId) =>
-      Directory('${tempRoot.path}${Platform.pathSeparator}$planId');
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-/// 推送必成功的假后端（真 qb 在 widget 测试里连不上，会在 snack 之前就早退）。
-class _FakeTorrentBackend implements TorrentBackend {
-  @override
-  Future<bool> addTorrent(
-    String magnetOrUrl, {
-    String? category,
-    bool sequential = false,
-    bool firstLastPiecePrio = false,
-    String? savePath,
-  }) async => true;
+const MediaSourceRow _kVideoSource = MediaSourceRow(
+  videoGroupingMode: 'series',
+  isPrivate: false,
+  autoScan: false,
+  id: 1,
+  label: 'videos',
+  mediaKind: 'video',
+  transport: 'local',
+  rootPath: r'D:\media',
+  mediaCount: 0,
+  recursive: true,
+  sortOrder: 0,
+  createdAt: 1,
+);
 
-  @override
-  Future<bool> prepareCategory(String category) async => true;
-
-  @override
-  Future<String?> probeConnection() async => null;
-
-  @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
-      const <TorrentSnapshot>[];
-
-  @override
-  Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
-      const <TorrentFileEntry>[];
-
-  @override
-  Future<TorrentStorageResult> renameFile(
-    String torrentId,
-    int fileIndex,
-    String newPath,
-  ) async => const TorrentStorageResult(ok: true);
-
-  @override
-  Future<TorrentStorageResult> moveStorage(
-    String torrentId,
-    String newSavePath,
-  ) async => const TorrentStorageResult(ok: true);
-
-  @override
-  void close() {}
-}
+const VideoDownloadBackendTarget _kTarget = VideoDownloadBackendTarget(
+  identity: VideoDownloadBackendIdentity(
+    kind: 'qbittorrent',
+    profileId: 'qb',
+    fingerprint: 'test',
+  ),
+  category: 'fushi-video',
+);
 
 class _FakeAppModel extends AppModel {
   _FakeAppModel(this._httpHandler) : super(testPlatformServices());
@@ -164,11 +131,17 @@ class _FakeAppModel extends AppModel {
   ];
 
   final Future<http.Response> Function(http.Request request) _httpHandler;
-  final _MemPlanStore store = _MemPlanStore();
+  final _RecordingPipeline pipeline = _RecordingPipeline();
 
   @override
-  TorrentBackend createTorrentBackend(QbConnectionConfig config) =>
-      _FakeTorrentBackend();
+  VideoDownloadPipelineService? get videoDownloadPipelineService => pipeline;
+
+  @override
+  Future<MediaSourceRow?> defaultVideoDownloadSource() async => _kVideoSource;
+
+  @override
+  Future<VideoDownloadBackendTarget>
+  currentVideoDownloadBackendTarget() async => _kTarget;
 
   @override
   String get jimakuApiKey => 'key';
@@ -185,9 +158,6 @@ class _FakeAppModel extends AppModel {
   // BT 前的 P2P 说明不在这些用例的范围里。
   @override
   bool get p2pDownloadNoticeDismissed => true;
-
-  @override
-  AnimeDownloadPlanStore? get animeDownloadPlanStore => store;
 
   @override
   Future<http.Client> createDownloadHttpClient() async =>
@@ -212,19 +182,29 @@ void main() {
     _FakeAppModel appModel, {
     NyaaTorrent? torrent,
   }) async {
+    final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
         child: TranslationProvider(
           child: MaterialApp(
-            home: Scaffold(
-              body: AnimeDownloadDialog(
-                embedded: true,
-                debugInitialMedia: _kMedia,
-                debugInitialTorrent: torrent,
-                // 节流按真实时钟记在静态表里，连跑多条搜索用例会越排越远。
-                debugNyaaMinRequestInterval: Duration.zero,
-              ),
+            navigatorKey: navigator,
+            home: const Scaffold(body: SizedBox.shrink()),
+          ),
+        ),
+      ),
+    );
+    // 选种页压在一条路由上（生产经弹层打开）：推送成功后它会 pop 自己。
+    unawaited(
+      navigator.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (BuildContext context) => Scaffold(
+            body: AnimeDownloadDialog(
+              sheet: true,
+              debugInitialMedia: _kMedia,
+              debugInitialTorrent: torrent,
+              // 节流按真实时钟记在静态表里，连跑多条搜索用例会越排越远。
+              debugNyaaMinRequestInterval: Duration.zero,
             ),
           ),
         ),
@@ -699,9 +679,9 @@ void main() {
   });
 
   // BUG-1206：推送这一刻手上只有 Nyaa 标题，包里到底有哪些文件还不知道，照标题
-  // 猜集号会静默配错季。所以字幕**不再在推送时下载**，计划只记「取哪个 Jimaku
-  // 条目」，真正的反查放到下载完成后按包内真实文件名做。
-  testWidgets('BUG-1206 推送：不预下字幕，计划落 pending 并说明时序', (
+  // 猜集号会静默配错季。所以字幕**不在推送时下载**：选种交给下载管线、字幕策略
+  // best-effort，管线的字幕阶段按包内真实文件名逐集反查。
+  testWidgets('BUG-1206 推送：不预下字幕，按 best-effort 交给下载管线并说明时序', (
     WidgetTester tester,
   ) async {
     final List<String> requested = <String>[];
@@ -756,8 +736,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Test Anime - 02.ja.srt'), findsOneWidget);
 
-    // 推送会把字幕真写盘（计划暂存目录），真实 IO 只在 runAsync 里才会完成；
-    // 推送期间按钮还是无限旋转的进度指示器，pumpAndSettle 也永远等不到静止。
+    // 推送期间按钮是无限旋转的进度指示器，pumpAndSettle 永远等不到静止。
     await tester.runAsync(() async {
       await tester.tap(find.text(t.anime_download_push));
       for (int i = 0; i < 200; i++) {
@@ -774,11 +753,16 @@ void main() {
       isEmpty,
       reason: '推送时不得再预下字幕：那时还不知道包里有哪些文件',
     );
-    // ② 计划记的是**意图**（条目 id + pending），不是结论。
-    final AnimeDownloadPlan plan = appModel.store.saved.single;
-    expect(plan.jimakuEntryId, 7);
-    expect(plan.subtitleStatus, AnimeDownloadPlan.subtitlePending);
-    expect(plan.subtitles, isEmpty, reason: '结论要等包内真实文件名，推送时不该有任何已配字幕');
+    // ② 交给管线的是**意图**（这颗种子 + 这部番 + 字幕尽力配），不是结论。
+    final VideoDownloadEnqueueRequest request =
+        appModel.pipeline.enqueued.single;
+    expect(request.resource.title, rangePack.title);
+    expect(request.resource.infoHash, rangePack.infoHash);
+    expect(request.media.providerId, 'anilist');
+    expect(request.media.mediaId, '${_kMedia.id}');
+    expect(request.subtitlePolicy, VideoDownloadSubtitlePolicy.bestEffort);
+    expect(request.targetSourceId, _kVideoSource.id);
+    expect(request.backendTarget, same(_kTarget));
     // ③ 用户得知道字幕还在后头，不能以为字幕功能没了。
     expect(
       find.textContaining(t.anime_download_subs_deferred),
@@ -1093,7 +1077,7 @@ void main() {
         startsWith('magnet:?xt=urn:btih:${'c' * 40}&dn=middle'),
       );
       expect(find.text(t.anime_download_push), findsNothing, reason: '复制不是选种');
-      expect(appModel.store.saved, isEmpty, reason: '复制不落计划、不推后端');
+      expect(appModel.pipeline.enqueued, isEmpty, reason: '复制不入队');
     });
 
     testWidgets('确认阶段：标题行的复制按钮给选中种子的磁力', (WidgetTester tester) async {
@@ -1110,7 +1094,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(clips, <String>[_kTorrent.magnet]);
-      expect(appModel.store.saved, isEmpty);
+      expect(appModel.pipeline.enqueued, isEmpty);
     });
   });
 }

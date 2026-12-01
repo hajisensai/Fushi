@@ -212,7 +212,7 @@ Future<void> _pumpDialog(WidgetTester tester, String language) async {
         child: MaterialApp(
           home: Scaffold(
             body: AnimeDownloadDialog(
-              embedded: true,
+              sheet: true,
               debugInitialMedia: _kMedia,
               debugInitialTorrent: _kTorrent,
             ),

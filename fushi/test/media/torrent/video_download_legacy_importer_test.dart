@@ -3,11 +3,72 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
-import 'package:fushi/src/media/torrent/anime_download_subscription.dart';
+import 'package:fushi/src/media/torrent/legacy_download_records.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+/// v182 落盘的旧计划 JSON 形状（写它的代码已删除；字段名按旧版逐字冻结，作为
+/// 宿主步骤 `n1/legacy_plans_final` 的输入 fixture）。
+Map<String, Object?> _v182PlanJson(LegacyDownloadPlan plan) =>
+    <String, Object?>{
+      'id': plan.id,
+      'createdAtMs': plan.createdAtMs,
+      'anilistId': plan.anilistId,
+      'seriesTitle': plan.seriesTitle,
+      'coverUrl': plan.coverUrl,
+      'torrentTitle': plan.torrentTitle,
+      'magnet': plan.magnet,
+      'qbCategory': plan.qbCategory,
+      'subtitles': <Map<String, Object?>>[
+        for (final LegacyPlanSubtitle s in plan.subtitles)
+          <String, Object?>{
+            'episode': s.episode,
+            'fileName': s.fileName,
+            'stagedPath': s.stagedPath,
+            'language': s.language,
+          },
+      ],
+      'status': plan.status,
+      'failReason': null,
+      'collectionId': plan.collectionId,
+      'importedEarly': false,
+      'importInProgress': false,
+      'contentKind': plan.contentKind,
+      'jimakuEntryId': plan.jimakuEntryId,
+      'jimakuEntryName': null,
+      'jimakuLanguage': null,
+      'subtitleStatus': plan.subtitleStatus,
+      'subtitleNote': null,
+      'subtitleAttempts': 0,
+      'subtitleLastAttemptAtMs': null,
+      'subtitleAlignPending': false,
+    };
+
+/// v182 落盘的旧订阅 JSON 形状（同上，逐字冻结）。
+Map<String, Object?> _v182SubscriptionJson(
+  LegacyDownloadSubscription subscription,
+) => <String, Object?>{
+  'id': subscription.id,
+  'createdAtMs': subscription.createdAtMs,
+  'anilistId': subscription.anilistId,
+  'seriesTitle': subscription.seriesTitle,
+  'coverUrl': subscription.coverUrl,
+  'nyaaQuery': subscription.nyaaQuery,
+  'category': subscription.category,
+  'trustedOnly': subscription.trustedOnly,
+  'releaseGroup': subscription.releaseGroup,
+  'resolution': subscription.resolution,
+  'jimakuEntryId': subscription.jimakuEntryId,
+  'jimakuEntryName': subscription.jimakuEntryName,
+  'jimakuLanguage': subscription.jimakuLanguage,
+  'startAfterEpisode': subscription.startAfterEpisode,
+  'processedEpisodes': subscription.processedEpisodes.toList()..sort(),
+  'enabled': subscription.enabled,
+  'lastCheckedAtMs': subscription.lastCheckedAtMs,
+  'lastMatchedAtMs': subscription.lastMatchedAtMs,
+  'lastError': subscription.lastError,
+};
 
 void main() {
   late Directory root;
@@ -23,30 +84,30 @@ void main() {
     if (root.existsSync()) await root.delete(recursive: true);
   });
 
-  Future<File> writePlan(AnimeDownloadPlan plan) async {
+  Future<File> writePlan(LegacyDownloadPlan plan) async {
     final Directory directory = Directory(p.join(root.path, 'plans'));
     await directory.create(recursive: true);
     final File file = File(p.join(directory.path, '${plan.id}.json'));
-    await file.writeAsString(jsonEncode(encodeAnimeDownloadPlan(plan)));
+    await file.writeAsString(jsonEncode(_v182PlanJson(plan)));
     return file;
   }
 
-  Future<File> writeSubscription(AnimeDownloadSubscription subscription) async {
+  Future<File> writeSubscription(
+    LegacyDownloadSubscription subscription,
+  ) async {
     final Directory directory = Directory(p.join(root.path, 'subscriptions'));
     await directory.create(recursive: true);
     final File file = File(p.join(directory.path, '${subscription.id}.json'));
-    await file.writeAsString(
-      jsonEncode(encodeAnimeDownloadSubscription(subscription)),
-    );
+    await file.writeAsString(jsonEncode(_v182SubscriptionJson(subscription)));
     return file;
   }
 
-  AnimeDownloadPlan plan({
-    String status = AnimeDownloadPlan.statusDownloading,
-    String contentKind = AnimeDownloadPlan.kindVideo,
+  LegacyDownloadPlan plan({
+    String status = LegacyDownloadPlan.statusDownloading,
+    String contentKind = LegacyDownloadPlan.kindVideo,
     int? collectionId,
-    List<PlanSubtitle> subtitles = const <PlanSubtitle>[],
-  }) => AnimeDownloadPlan(
+    List<LegacyPlanSubtitle> subtitles = const <LegacyPlanSubtitle>[],
+  }) => LegacyDownloadPlan(
     id: '0123456789abcdef0123456789abcdef01234567',
     createdAtMs: 1234,
     anilistId: 42,
@@ -60,13 +121,12 @@ void main() {
     contentKind: contentKind,
     collectionId: collectionId,
     jimakuEntryId: 77,
-    jimakuEntryName: 'Example Show',
     subtitleStatus: subtitles.isEmpty
-        ? AnimeDownloadPlan.subtitleNone
-        : AnimeDownloadPlan.subtitleResolved,
+        ? LegacyDownloadPlan.subtitleNone
+        : LegacyDownloadPlan.subtitleResolved,
   );
 
-  LegacyTorrentBinding matchingBinding(AnimeDownloadPlan value) =>
+  LegacyTorrentBinding matchingBinding(LegacyDownloadPlan value) =>
       LegacyTorrentBinding(
         torrentHash: value.id.toUpperCase(),
         title: value.torrentTitle,
@@ -86,9 +146,9 @@ void main() {
       await staging.create(recursive: true);
       final File subtitleFile = File(p.join(staging.path, 'episode-02.zh.ass'));
       await subtitleFile.writeAsString('subtitle bytes');
-      final AnimeDownloadPlan legacy = plan(
-        subtitles: <PlanSubtitle>[
-          PlanSubtitle(
+      final LegacyDownloadPlan legacy = plan(
+        subtitles: <LegacyPlanSubtitle>[
+          LegacyPlanSubtitle(
             episode: 2,
             fileName: 'episode-02.zh.ass',
             stagedPath: subtitleFile.path,
@@ -141,13 +201,13 @@ void main() {
   );
 
   for (final (String, String) kinds in <(String, String)>[
-    (AnimeDownloadPlan.kindBook, 'novel'),
-    (AnimeDownloadPlan.kindAudiobook, 'audiobook'),
-    (AnimeDownloadPlan.kindGame, 'game'),
-    (AnimeDownloadPlan.kindAuto, 'tv'),
+    (LegacyDownloadPlan.kindBook, 'novel'),
+    (LegacyDownloadPlan.kindAudiobook, 'audiobook'),
+    (LegacyDownloadPlan.kindGame, 'game'),
+    (LegacyDownloadPlan.kindAuto, 'tv'),
   ]) {
     test('preserves the domain and backend of legacy ${kinds.$1}', () async {
-      final AnimeDownloadPlan legacy = plan(contentKind: kinds.$1);
+      final LegacyDownloadPlan legacy = plan(contentKind: kinds.$1);
       await writePlan(legacy);
       final LegacyVideoDownloadImportReport report =
           await VideoDownloadLegacyImporter(
@@ -160,7 +220,7 @@ void main() {
       expect(report.importedPlans, 1);
       final VideoDownloadJobRow job =
           (await database.getVideoDownloadJobs()).single;
-      final bool isAuto = kinds.$1 == AnimeDownloadPlan.kindAuto;
+      final bool isAuto = kinds.$1 == LegacyDownloadPlan.kindAuto;
       expect(job.mediaKind, kinds.$2);
       expect(job.discoveryCategory, isAuto ? 'anime' : null);
       expect(job.resourceProvider, isAuto ? 'nyaa' : 'legacy');
@@ -182,7 +242,7 @@ void main() {
   test(
     'requires hash, title, and category before binding a legacy backend',
     () async {
-      final AnimeDownloadPlan legacy = plan();
+      final LegacyDownloadPlan legacy = plan();
       await writePlan(legacy);
       final VideoDownloadLegacyImporter importer = VideoDownloadLegacyImporter(
         database: database,
@@ -212,7 +272,7 @@ void main() {
   );
 
   test('missing legacy collection is nulled and made actionable', () async {
-    final AnimeDownloadPlan legacy = plan(collectionId: 999);
+    final LegacyDownloadPlan legacy = plan(collectionId: 999);
     await writePlan(legacy);
     final VideoDownloadLegacyImporter importer = VideoDownloadLegacyImporter(
       database: database,
@@ -236,7 +296,7 @@ void main() {
   test(
     'replaying a committed file is idempotent and only finishes archive',
     () async {
-      final AnimeDownloadPlan legacy = plan();
+      final LegacyDownloadPlan legacy = plan();
       final File original = await writePlan(legacy);
       final VideoDownloadLegacyImporter importer = VideoDownloadLegacyImporter(
         database: database,
@@ -268,24 +328,25 @@ void main() {
   test(
     'imports processed episodes and quarantines corrupt neighbours',
     () async {
-      final AnimeDownloadSubscription subscription = AnimeDownloadSubscription(
-        id: 'legacy-subscription-id',
-        createdAtMs: 2000,
-        anilistId: 84,
-        seriesTitle: 'Subscribed Show',
-        nyaaQuery: 'Subscribed Show',
-        category: '1_2',
-        trustedOnly: true,
-        releaseGroup: 'Group',
-        resolution: '1080p',
-        jimakuEntryId: 99,
-        jimakuEntryName: 'Subscribed Show',
-        jimakuLanguage: 'ja',
-        startAfterEpisode: 1,
-        processedEpisodes: const <int>{2, 4},
-        lastCheckedAtMs: 2100,
-        lastMatchedAtMs: 2200,
-      );
+      final LegacyDownloadSubscription subscription =
+          LegacyDownloadSubscription(
+            id: 'legacy-subscription-id',
+            createdAtMs: 2000,
+            anilistId: 84,
+            seriesTitle: 'Subscribed Show',
+            nyaaQuery: 'Subscribed Show',
+            category: '1_2',
+            trustedOnly: true,
+            releaseGroup: 'Group',
+            resolution: '1080p',
+            jimakuEntryId: 99,
+            jimakuEntryName: 'Subscribed Show',
+            jimakuLanguage: 'ja',
+            startAfterEpisode: 1,
+            processedEpisodes: const <int>{2, 4},
+            lastCheckedAtMs: 2100,
+            lastMatchedAtMs: 2200,
+          );
       await writeSubscription(subscription);
       final Directory subscriptionDirectory = Directory(
         p.join(root.path, 'subscriptions'),
@@ -295,7 +356,7 @@ void main() {
       final VideoDownloadLegacyImporter importer = VideoDownloadLegacyImporter(
         database: database,
         baseDirectory: root,
-        subscriptionBackendResolver: (AnimeDownloadSubscription _) async =>
+        subscriptionBackendResolver: (LegacyDownloadSubscription _) async =>
             const LegacySubscriptionBackendBinding(
               backendKind: 'embedded',
               fingerprint: 'embedded:install-id',
@@ -352,7 +413,7 @@ void main() {
   );
 
   test('keeps an unbound legacy subscription visible but disabled', () async {
-    final AnimeDownloadSubscription subscription = AnimeDownloadSubscription(
+    final LegacyDownloadSubscription subscription = LegacyDownloadSubscription(
       id: 'unbound',
       createdAtMs: 100,
       anilistId: 12,
@@ -380,4 +441,72 @@ void main() {
       contains(LegacyImportIssueKind.backendUnconfirmed),
     );
   });
+
+  // 设计 batch3 §3.11：Jimaku 意图（字幕待反查 / 待对时间轴）与非视频内容种类
+  // 已能映射进任务表，不需要加列。这里用 v182 真实落盘的原样 JSON（含旧版才有的
+  // `subtitleAlignPending` 等字段）钉住这条映射。
+  test(
+    'v182 raw plan JSON: pending Jimaku intent, align-pending stage and non-video kind',
+    () async {
+      final Directory plans = Directory(p.join(root.path, 'plans'));
+      await plans.create(recursive: true);
+      const String videoHash = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      const String audiobookHash = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      await File(p.join(plans.path, '$videoHash.json')).writeAsString(
+        jsonEncode(<String, Object?>{
+          'id': videoHash,
+          'createdAtMs': 10,
+          'anilistId': 7,
+          'seriesTitle': 'Pending Show',
+          'torrentTitle': '[G] Pending Show - 01',
+          'magnet': 'magnet:?xt=urn:btih:$videoHash',
+          'qbCategory': 'fushi',
+          'subtitles': <Object?>[],
+          'status': 'downloading',
+          'contentKind': 'video',
+          'jimakuEntryId': 5,
+          'jimakuEntryName': 'Pending Show',
+          'jimakuLanguage': 'ja',
+          'subtitleStatus': 'pending',
+          'subtitleAttempts': 1,
+          'subtitleAlignPending': true,
+        }),
+      );
+      await File(p.join(plans.path, '$audiobookHash.json')).writeAsString(
+        jsonEncode(<String, Object?>{
+          'id': audiobookHash,
+          'createdAtMs': 20,
+          'seriesTitle': 'Some Audiobook',
+          'torrentTitle': 'Some Audiobook [m4b]',
+          'magnet': 'magnet:?xt=urn:btih:$audiobookHash',
+          'qbCategory': 'fushi',
+          'status': 'downloading',
+          'contentKind': 'audiobook',
+        }),
+      );
+
+      final LegacyVideoDownloadImportReport report =
+          await VideoDownloadLegacyImporter(
+            database: database,
+            baseDirectory: root,
+          ).importAll();
+
+      expect(report.importedPlans, 2);
+      expect(report.quarantinedFiles, isEmpty);
+      final Map<String, VideoDownloadJobRow> jobs =
+          <String, VideoDownloadJobRow>{
+            for (final VideoDownloadJobRow job
+                in await database.getVideoDownloadJobs())
+              job.torrentHash!: job,
+          };
+      final VideoDownloadJobRow video = jobs[videoHash]!;
+      expect(video.mediaKind, 'tv');
+      expect(video.subtitlePolicy, 'bestEffort');
+      expect(video.externalId, '7');
+      final VideoDownloadJobRow audiobook = jobs[audiobookHash]!;
+      expect(audiobook.mediaKind, 'audiobook');
+      expect(audiobook.organizationPolicy, 'discovery-audiobook');
+      expect(audiobook.subtitlePolicy, 'none');
+    },
+  );
 }

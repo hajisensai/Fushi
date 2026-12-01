@@ -1,7 +1,7 @@
 /// 服务端的代下载：用引擎的 `VideoDownloadPipelineService` + 内置 libtorrent 引擎
 /// 或外接 qBittorrent。
 ///
-/// 与 app 的 `AppModel.startAnimeDownloadService` 同一条管线、同一张
+/// 与 app 的 `AppModel.startDownloadCenter` 同一条管线、同一张
 /// `video_download_jobs` 表；区别只在装配：后端按 `torrent.engine` 三态解析
 /// （auto：找得到 libfushi_torrent_ffi 就内置，否则配了 qBittorrent 就外接）、
 /// 目标视频源固定为 `<documents>/downloads`（首次启动自动建 media_sources 行）。

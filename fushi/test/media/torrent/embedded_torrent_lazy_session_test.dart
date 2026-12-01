@@ -49,14 +49,14 @@ void main() {
       );
     });
 
-    test('startAnimeDownloadService 不得创建 libtorrent session', () {
+    test('startDownloadCenter 不得创建 libtorrent session', () {
       // 窗口=方法体（花括号配对）。原 `_memberBody` 是「找下一个 `\n  }`，找不到就退
       // 定长 2500」：`\n  }` 这半赌的是方法体里不出现同样 2 空格缩进的闭合行，退定长
       // 那半更是假绿温床——本方法体实测 3605 字符，一旦 `\n  }` 匹配失败，下面这条
       // isFalse 断言就只扫前 2500 字符、后面 1100 字符里出现 open() 也照样绿。
       final String body = methodBody(
         appModel,
-        'Future<void> startAnimeDownloadService()',
+        'Future<void> startDownloadCenter()',
       );
       expect(
         body.contains('EmbeddedTorrentHostClient.open('),

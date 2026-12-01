@@ -1,7 +1,6 @@
 import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 
-import 'package:fushi/src/media/torrent/anime_download_subscription.dart';
 import 'package:fushi/src/media/video/airing_calendar_cache.dart';
 import 'package:fushi/src/media/video/airing_discovery_mapping.dart'
     show anilistIdOfVideoDownloadSubscription;
@@ -78,9 +77,6 @@ class AiringCalendarSnapshot {
 abstract interface class AiringCalendarHost {
   FushiDatabase get database;
 
-  /// 旧版番剧订阅（null = 还没装好）。
-  AnimeDownloadSubscriptionStore? get animeDownloadSubscriptionStore;
-
   PreferencesRepository get prefsRepo;
 
   /// 全应用统一代理出口的 HTTP 客户端。
@@ -99,22 +95,15 @@ Future<AiringCalendarSnapshot> loadAiringCalendarWeek(
 ) async {
   final List<MediaCollectionRow> collections = await host.database
       .getAllMediaCollections();
-  final AnimeDownloadSubscriptionStore? store =
-      host.animeDownloadSubscriptionStore;
-  final List<AnimeDownloadSubscription> subscriptions = store == null
-      ? const <AnimeDownloadSubscription>[]
-      : await store.loadAll();
   final Set<int> libraryIds = <int>{
     for (final MediaCollectionRow c in collections)
       if (c.anilistId != null) c.anilistId!,
   };
-  // 订阅有两套存储：旧版番剧订阅 + 发现页订阅表（从日历点进详情页订阅写的是后者）。
-  // 只认前者 = 刚订阅的番照样不显示「订阅中」。
+  // 订阅只有一张表（旧版番剧订阅已由宿主步骤 `n1/legacy_plans_final` 并入）。
   final List<VideoDownloadSubscriptionRow> discoverySubscriptions = await host
       .database
       .getVideoDownloadSubscriptions();
   final Set<int> subscribedIds = <int>{
-    for (final AnimeDownloadSubscription s in subscriptions) s.anilistId,
     for (final VideoDownloadSubscriptionRow row in discoverySubscriptions)
       ?anilistIdOfVideoDownloadSubscription(row),
   };

@@ -22,7 +22,6 @@ import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/ops/ctl_music_import_routes.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
 import 'package:fushi/src/ops/ctl_feedback_routes.dart';
-import 'package:fushi/src/ops/ctl_anime_download_routes.dart';
 import 'package:fushi/src/ops/ctl_leaderboard_routes.dart';
 import 'package:fushi/src/ops/ctl_dictionary_routes.dart';
 import 'package:fushi/src/ops/ctl_game_routes.dart';
@@ -116,7 +115,6 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildWebSearchOps(kit)),
     ...buildFeedbackCtlRoutes(context),
     ..._routesOf(buildLeaderboardOps(kit)),
-    ..._routesOf(buildAnimeDownloadOps(kit)),
     ...buildAiAgentCtlRoutes(context),
   ];
   kit.attach(routes);

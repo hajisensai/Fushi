@@ -471,8 +471,6 @@
     "POST /api/admin/feedback",
     "GET /api/admin/leaderboard",
     "POST /api/admin/leaderboard/recovery-code",
-    "GET /api/admin/anime-downloads",
-    "POST /api/admin/anime-downloads/:id/import-now",
     "POST /api/admin/ai/agent/ask",
     "GET /api/admin/ai/agent/sessions/:id",
     "POST /api/admin/ai/agent/sessions/:id/answer",
@@ -484,53 +482,6 @@
     "POST /api/admin/ops/call"
   ],
   "ops": {
-    "anime.plan.import-now": {
-      "describe": {
-        "id": "anime.plan.import-now",
-        "summary": "Add a still-downloading anime plan to the video library now (\"Play while downloading\"): episodes not downloaded yet show as missing until the download fills them in.",
-        "method": "POST",
-        "path": "/api/admin/anime-downloads/:id/import-now",
-        "risk": "irreversible",
-        "params": [
-          {
-            "name": "id",
-            "type": "string",
-            "description": "Plan id from anime.plan.list.",
-            "required": true,
-            "inPath": true
-          }
-        ]
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Plan id from anime.plan.list."
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "needsConfirmation": true
-    },
-    "anime.plan.list": {
-      "describe": {
-        "id": "anime.plan.list",
-        "summary": "Anime download plans (series, torrent, status, imported early, failure reason).",
-        "method": "GET",
-        "path": "/api/admin/anime-downloads",
-        "risk": "read",
-        "params": []
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {},
-        "required": []
-      },
-      "needsConfirmation": false
-    },
     "anki.deck.list": {
       "describe": {
         "id": "anki.deck.list",

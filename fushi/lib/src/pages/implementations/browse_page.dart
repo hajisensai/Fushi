@@ -30,7 +30,6 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart'
     show AiMediaAcquisitionDomain;
-import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/discovery_ai_acquire_action.dart';
 import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart';
@@ -1002,13 +1001,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       wrap: (DownloadTaskSource source, DownloadTasksBuilder tasks) =>
           switch (source) {
             DownloadTaskSource.transcribe => AudiobookTranscribeTasksSection(
-              tasksBuilder: tasks,
-            ),
-            DownloadTaskSource.legacy => AnimeDownloadDialog(
-              embedded: true,
-              tasksOnly: true,
-              showTasks: false,
-              onOpenSettings: _openDownloadSettings,
               tasksBuilder: tasks,
             ),
             DownloadTaskSource.direct => DiscoveryDownloadTasksSection(

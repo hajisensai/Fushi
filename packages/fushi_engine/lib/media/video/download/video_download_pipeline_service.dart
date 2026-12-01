@@ -4664,6 +4664,10 @@ class VideoDownloadPipelineService {
   /// This mirrors the pre-v78 workflow: a video that already has any sidecar
   /// is left untouched, because that sidecar may have been placed or edited by
   /// the user outside Fushi.
+  ///
+  /// 暂存件是字幕原稿：旧版在视频真正下完那一轮才对轴（计划的
+  /// `subtitleAlignPending`），所以这里与管线自己下的字幕同一条规则——装了对齐器
+  /// 就按视频对轴再落盘（[_sidecarBytes]）。
   Future<void> _installLegacyStagedSubtitles(VideoDownloadJobRow job) async {
     final VideoDownloadSubtitlePolicy policy =
         VideoDownloadSubtitlePolicy.values.asNameMap()[job.subtitlePolicy] ??
@@ -4727,7 +4731,7 @@ class VideoDownloadPipelineService {
       final String videoPath = video.finalAbsolutePath!;
       final String? existingSidecar = await _firstSidecarPath(videoPath);
       if (existingSidecar != null) {
-        final bool sameContent = await _filesHaveSameContent(
+        final bool sameContent = await _isSidecarOfStaged(
           staged,
           File(existingSidecar),
         );
@@ -4780,7 +4784,14 @@ class VideoDownloadPipelineService {
       final File temp = File(tempPath);
       if (await temp.exists()) await temp.delete();
       await target.parent.create(recursive: true);
-      await staged.copy(temp.path);
+      await temp.writeAsBytes(
+        await _sidecarBytes(
+          await staged.readAsBytes(),
+          videoPath: videoPath,
+          initialTarget: targetPath,
+        ),
+        flush: true,
+      );
       _ensureLeaseHeld();
       if (await target.exists()) {
         await temp.delete();
@@ -4870,6 +4881,19 @@ class VideoDownloadPipelineService {
       names,
     );
     return sidecars.isEmpty ? null : p.join(directory.path, sidecars.first);
+  }
+
+  /// [existing] 是不是由暂存件 [staged] 落成的 sidecar：内容相同，或它是对过轴的
+  /// 那份（经对齐备份能反查到的原稿就是 [staged]）。续跑时上一轮已落盘的产物据此
+  /// 认领，不被当成用户自己放的字幕。
+  static Future<bool> _isSidecarOfStaged(File staged, File existing) async {
+    if (await _filesHaveSameContent(staged, existing)) return true;
+    if (!await staged.exists() || !await existing.exists()) return false;
+    final Uint8List? original = await findSubtitleAlignmentOriginal(
+      await existing.readAsBytes(),
+    );
+    return original != null &&
+        sha256.convert(original) == sha256.convert(await staged.readAsBytes());
   }
 
   static Future<bool> _filesHaveSameContent(File left, File right) async {

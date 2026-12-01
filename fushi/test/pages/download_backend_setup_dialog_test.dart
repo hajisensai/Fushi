@@ -79,7 +79,7 @@ class _TestAppModel extends AppModel {
   bool get isEmbeddedTorrentRuntimeAvailable => embeddedRuntime;
 
   @override
-  Future<void> ensureAnimeDownloadServiceRunning() async {
+  Future<void> ensureDownloadCenterRunning() async {
     serviceStartRequests++;
     final Completer<void>? pending = serviceStart;
     if (pending != null) await pending.future;

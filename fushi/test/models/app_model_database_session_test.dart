@@ -211,7 +211,6 @@ void main() {
         model.databaseSessionForTesting!.debugOwnedLabels;
     expect(left.withSession, isEmpty);
     expect(left.withConnection, isEmpty);
-    expect(model.animeDownloadService, isNull);
   });
 
   test('重试开库后拿到的是新一代的资源，旧一代的连接只关一次', () async {

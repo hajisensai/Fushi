@@ -1887,10 +1887,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   void _downloadRelation(CollectionRelationRow relation) {
     showAppDialog<void>(
       context: context,
-      builder: (_) => AnimeDownloadDialog(
-        showTasks: false,
-        initialSearchQuery: relation.title,
-      ),
+      builder: (_) => AnimeDownloadDialog(initialSearchQuery: relation.title),
     );
   }
 
@@ -1966,7 +1963,6 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     showAppDialog<void>(
       context: context,
       builder: (_) => AnimeDownloadDialog(
-        showTasks: false,
         initialMedia: anilistId == null
             ? null
             : AniListMedia(id: anilistId, romaji: collection.name),

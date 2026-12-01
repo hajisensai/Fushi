@@ -158,12 +158,6 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
         'VideoStorage.coversDir），落盘一律经 MediaCoverService.applyCoverBytes，'
         '本文件不裸写。',
   ),
-  'lib/src/media/torrent/anime_download_importer.dart': (
-    CoverDeriverRole.derivesPathOnly,
-    'BUG-1394 那条跨文件洞的派生半边：它算出目的地后交给 video_cover_extractor '
-        '落盘，自己一个字节都不写。当年正因为「派生在这、裸写在那」，逐文件判据两边'
-        '都不命中；现在这半边由本注册表钉住，写盘那半边由 writesViaService 钉住。',
-  ),
   'lib/src/media/video/scraper/cover_scraper_service.dart': (
     CoverDeriverRole.writesViaService,
     '本地 sidecar 封面复制走 applyCoverFile。',

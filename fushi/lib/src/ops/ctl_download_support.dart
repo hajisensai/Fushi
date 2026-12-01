@@ -289,13 +289,7 @@ Future<Map<String, Object?>> _addLocal({
       }
       targetSourceId = sourceId;
     } else {
-      // 与对话框默认值同一规则：用户选的默认来源，没选就第一个可用的。
-      final int? preferred = appModel.prefsRepo.videoDownloadTargetSourceId;
-      targetSourceId =
-          sources.any((MediaSourceRow s) => s.id == preferred) &&
-              preferred != null
-          ? preferred
-          : sources.firstOrNull?.id;
+      targetSourceId = (await appModel.defaultVideoDownloadSource())?.id;
     }
     if (targetSourceId == null) {
       throw const CtlFailure.rejected('没有可用的受管视频来源（先在视频库添加本地来源）');
@@ -399,11 +393,7 @@ Future<Map<String, Object?>> ctlDownloadTargets(AppModel appModel) async {
   final List<FushiClientUrl> paired = await repo.getFushiClientUrls();
   final List<MediaSourceRow> sources = await appModel
       .getManagedVideoDownloadSources();
-  final int? preferred = appModel.prefsRepo.videoDownloadTargetSourceId;
-  final int? defaultId =
-      preferred != null && sources.any((MediaSourceRow s) => s.id == preferred)
-      ? preferred
-      : sources.firstOrNull?.id;
+  final int? defaultId = (await appModel.defaultVideoDownloadSource())?.id;
   final String executionUrl = appModel.prefsRepo.downloadExecutionHostUrl;
   final InterconnectDownloadClient client = InterconnectDownloadClient(
     repo: repo,

@@ -28,7 +28,7 @@ class _RuntimeAppModel extends AppModel {
   /// 替身：本次安装的 DLL 能否加载（测试机上没有原生库）。
   final bool dllLoads;
 
-  /// [startAnimeDownloadService] 被调了几次（替身不碰文件系统与计划仓库）。
+  /// [startDownloadCenter] 被调了几次（替身不碰文件系统与计划仓库）。
   int serviceStarts = 0;
 
   /// 非 null 时下一次启动抛这个错（模拟启动失败）。
@@ -43,11 +43,11 @@ class _RuntimeAppModel extends AppModel {
   @override
   bool probeEmbeddedTorrentRuntime() => dllLoads;
 
-  /// 启动已成功落地（镜像真实实现的 `_animeDownloadService != null` 幂等短路）。
+  /// 启动已成功落地（镜像真实实现的 `_embeddedTorrentMaintenanceSlot` 已登记的幂等短路）。
   bool _started = false;
 
   @override
-  Future<void> startAnimeDownloadService() async {
+  Future<void> startDownloadCenter() async {
     // 与真实实现一样幂等：模块开关发出的那次启动可能在测试再调入口之前就已落地、
     // 在飞 future 已清空，此时再调必须是 no-op，否则计数取决于 microtask 次序。
     if (_started) return;
@@ -121,7 +121,7 @@ void main() {
       expect(appModel.moduleVisibility.isEnabled(ModuleId.browse), isFalse);
 
       await appModel.setModuleEnabled(ModuleId.browse, true);
-      await appModel.ensureAnimeDownloadServiceRunning();
+      await appModel.ensureDownloadCenterRunning();
 
       expect(
         appModel.serviceStarts,
@@ -134,7 +134,7 @@ void main() {
       final _RuntimeAppModel appModel = await prefsBacked(browseEnabled: true);
 
       await appModel.setModuleEnabled(ModuleId.browse, false);
-      await appModel.ensureAnimeDownloadServiceRunning();
+      await appModel.ensureDownloadCenterRunning();
 
       expect(appModel.serviceStarts, 0);
     });
@@ -144,8 +144,8 @@ void main() {
       final Completer<void> gate = Completer<void>();
       appModel.gate = gate;
 
-      final Future<void> first = appModel.ensureAnimeDownloadServiceRunning();
-      final Future<void> second = appModel.ensureAnimeDownloadServiceRunning();
+      final Future<void> first = appModel.ensureDownloadCenterRunning();
+      final Future<void> second = appModel.ensureDownloadCenterRunning();
       await appModel.setModuleEnabled(ModuleId.browse, true);
       gate.complete();
       await Future.wait(<Future<void>>[first, second]);
@@ -157,10 +157,10 @@ void main() {
       final _RuntimeAppModel appModel = await prefsBacked(browseEnabled: true);
       appModel.nextStartError = StateError('boom');
 
-      await appModel.ensureAnimeDownloadServiceRunning();
+      await appModel.ensureDownloadCenterRunning();
       expect(appModel.serviceStarts, 1);
 
-      await appModel.ensureAnimeDownloadServiceRunning();
+      await appModel.ensureDownloadCenterRunning();
       expect(
         appModel.serviceStarts,
         2,

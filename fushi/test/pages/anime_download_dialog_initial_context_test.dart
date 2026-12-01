@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,7 +6,6 @@ import 'package:http/testing.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
@@ -74,8 +71,7 @@ void main() {
           child: MaterialApp(
             home: Scaffold(
               body: AnimeDownloadDialog(
-                embedded: true,
-                showTasks: false,
+                sheet: true,
                 initialMedia: initialMedia,
                 initialEpisode: initialEpisode,
                 initialSearchQuery: initialSearchQuery,
@@ -151,21 +147,6 @@ void main() {
   });
 }
 
-/// 纯内存计划存储（widget 测试不碰真实文件）。
-class _MemPlanStore extends AnimeDownloadPlanStore {
-  _MemPlanStore() : super(baseDir: Directory('unused-mem-store'));
-
-  @override
-  Future<List<AnimeDownloadPlan>> loadAll() async =>
-      const <AnimeDownloadPlan>[];
-
-  @override
-  Future<bool> save(AnimeDownloadPlan plan) async => true;
-
-  @override
-  Future<void> delete(String id) async {}
-}
-
 class _FakeAppModel extends AppModel {
   _FakeAppModel(this._httpHandler) : super(testPlatformServices());
 
@@ -182,7 +163,6 @@ class _FakeAppModel extends AppModel {
   ];
 
   final Future<http.Response> Function(http.Request request) _httpHandler;
-  final _MemPlanStore store = _MemPlanStore();
 
   @override
   String get jimakuApiKey => 'key';
@@ -199,9 +179,6 @@ class _FakeAppModel extends AppModel {
   // BT 前的 P2P 说明不在这些用例的范围里。
   @override
   bool get p2pDownloadNoticeDismissed => true;
-
-  @override
-  AnimeDownloadPlanStore? get animeDownloadPlanStore => store;
 
   @override
   Future<http.Client> createDownloadHttpClient() async =>

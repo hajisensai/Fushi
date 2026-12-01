@@ -356,7 +356,6 @@ import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_auto_disable.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
-import 'package:fushi/src/media/torrent/anime_download_importer.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart'
     show AudiobookshelfApi;
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart'
@@ -382,10 +381,6 @@ import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.da
 import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
 import 'package:fushi/src/media/discovery/sources/opds_discovery_source.dart';
 import 'package:fushi/src/media/discovery/sources/shinnku_discovery_source.dart';
-import 'package:fushi/src/media/torrent/anime_download_plan.dart';
-import 'package:fushi/src/media/torrent/anime_download_service.dart';
-import 'package:fushi/src/media/torrent/anime_download_subtitle_resolver.dart';
-import 'package:fushi/src/media/torrent/anime_download_subscription.dart';
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
 import 'package:fushi/src/media/video/dandanplay_client.dart';
 import 'package:fushi/src/media/video/video_lua_capability.dart';
@@ -6990,19 +6985,17 @@ class AppModel
           );
         }
       }());
-      // 番剧下载：启动 qb 完成监听 + 自动入库（fire-and-forget；未配置 qb 时每
-      // tick 直接返回，无网络开销，绝不阻塞/中断 init）。
-      // 模块门（downloads）：番剧下载完成监听是「下载中心」专属后台（计划仓储 +
-      // 完成轮询 + 自动入库）。关掉 downloads 后不再自启，代价是已推给 qb / 内置引擎
-      // 的种子下完后不会被自动识别入库（种子本身照常下完，重开模块后下一 tick 补上）。
+      // 下载中心：落盘根 / resume 目录 / 续传恢复 / 下载管线（fire-and-forget，绝不
+      // 阻塞/中断 init）。模块门（downloads）：关掉后不再自启，管线不跑，已交给后端的
+      // 种子下完后等重开模块时由管线对账入库。
       //
-      // 门只加在调用点：[startAnimeDownloadService] 函数体内部顺序敏感（懒建 session、
+      // 门只加在调用点：[startDownloadCenter] 函数体内部顺序敏感（懒建 session、
       // resume 剪枝哨兵），守卫测试按源码顺序扫它，绝不能把判断插进函数中段。
       //
       // BUG（反馈 cliIUL82nf）：启动与「功能模块」开关走同一个入口
-      // [ensureAnimeDownloadServiceRunning]，模块门也只在那里判一次——以前只有
+      // [ensureDownloadCenterRunning]，模块门也只在那里判一次——以前只有
       // 这里起服务，会话中途打开「浏览」不补跑，内置引擎就一直被判成未就绪。
-      unawaited(ensureAnimeDownloadServiceRunning());
+      unawaited(ensureDownloadCenterRunning());
       // 推荐包（9.5 GB zip）的包目录进场收尾：删掉「已导入」的残包、搬改名前的旧
       // 半截文件，再把下载阶段对齐磁盘。
       //
@@ -8691,28 +8684,6 @@ class AppModel
     _applyEmbeddedTorrentProxy();
   }
 
-  /// 番剧下载：计划存储（选种对话框写计划/暂存字幕，与完成监听服务共用同一实例）。
-  AnimeDownloadPlanStore? _animeDownloadPlanStore;
-  AnimeDownloadPlanStore? get animeDownloadPlanStore => _animeDownloadPlanStore;
-
-  /// 番剧下载：qb 完成监听 + 自动入库服务（app 生命周期常驻；未配置时每 tick 空转）。
-  ///
-  /// 服务的 tick 会写这一代的库、导入器握着这一代的连接：随这一代停下并丢弃，下一代的
-  /// [startAnimeDownloadService] 重新建（重试开库之后下载中心照常启动）。
-  late final OwnedSlot<AnimeDownloadService> _animeDownloadServiceSlot =
-      OwnedSlot<AnimeDownloadService>(
-        'animeDownloadService',
-        (AnimeDownloadService service) => service.stop(),
-      );
-  AnimeDownloadService? get _animeDownloadService =>
-      _animeDownloadServiceSlot.valueOrNull;
-  AnimeDownloadService? get animeDownloadService => _animeDownloadService;
-
-  AnimeDownloadSubscriptionStore? _animeDownloadSubscriptionStore;
-  @override
-  AnimeDownloadSubscriptionStore? get animeDownloadSubscriptionStore =>
-      _animeDownloadSubscriptionStore;
-
   /// 漫画下载服务（懒建，app 生命周期常驻；设计稿 2026-09-12 §4）：在线章节 +
   /// mokuro.moe 整卷共用一张任务表、一个 worker。
   ///
@@ -9168,17 +9139,6 @@ class AppModel
   Directory get aidokuLibraryRoot =>
       Directory(AppStorageArea.aidoku.pathUnder(databaseDirectory.path));
 
-  late final OwnedSlot<AnimeDownloadSubscriptionService>
-  _animeDownloadSubscriptionServiceSlot =
-      OwnedSlot<AnimeDownloadSubscriptionService>(
-        'animeDownloadSubscriptionService',
-        (AnimeDownloadSubscriptionService service) => service.stop(),
-      );
-  AnimeDownloadSubscriptionService? get _animeDownloadSubscriptionService =>
-      _animeDownloadSubscriptionServiceSlot.valueOrNull;
-  AnimeDownloadSubscriptionService? get animeDownloadSubscriptionService =>
-      _animeDownloadSubscriptionService;
-
   /// schema v78 的通用视频下载闭环的整套运行时（流水线 / 订阅 / 保活 / 刮削协调 / 补字幕 /
   /// 来源注册表 / 后端 / 缺字幕重试，见 [VideoDownloadPipelineRuntime]）。旧 JSON service
   /// 仅继续兼容本次启动后由旧对话框新写入的计划；启动前已有 JSON 会先迁入这里并归档。
@@ -9201,7 +9161,7 @@ class AppModel
   /// [reloadVideoDownloadPipelineRuntime] 曾拿 `_videoDownloadPipelineService
   /// == null` 当门闩，把「还没到启动时机」和「重启中途失败死掉」混成一态：一旦启动抛出，
   /// service 永久留 null，此后所有设置变更都在门闩上原地返回，管线再也救不回来。意图与
-  /// 结果分开存：[startAnimeDownloadService] 走到该起运行时那一步时把这一项登记在它那一代
+  /// 结果分开存：[startDownloadCenter] 走到该起运行时那一步时把这一项登记在它那一代
   /// 上（意图），运行时本身在 [_videoDownloadPipelineRuntimeSlot]（结果，可能因启动失败
   /// 而空着，下一次设置变更再建）。这一代关闭时两者都清空；这一项的收尾等在飞的启动 /
   /// 重建落地（它们停在各自的 await 上，见 [DatabaseSession.whileOpen]）。
@@ -9233,7 +9193,7 @@ class AppModel
   /// 扩展的查字幕桥共用这一个入口。
   ///
   /// 优先复用下载管线那一套（同一批 provider 实例、同一份 AJATT 目录缓存）。但
-  /// 管线只在**浏览（下载）模块开着**、且 [startAnimeDownloadService] 跑完前面的
+  /// 管线只在**浏览（下载）模块开着**、且 [startDownloadCenter] 跑完前面的
   /// 旧任务迁移 / torrent 会话恢复之后才启动，而「给一个视频找字幕」跟下不下载种子
   /// 毫无关系。BUG-3000：字幕工作台曾直接读 [videoSubtitleRegistry]，管线没起来
   /// （模块关着 / 启动途中 / 启动抛错）时拿到 null，合集页就报「请先填写 Jimaku
@@ -9326,7 +9286,7 @@ class AppModel
   /// （见 [_ensureEmbeddedTorrentHost]）；DLL 缺失/加载失败为 null，服务回退外接
   /// qb。app 释放时 dispose。
   ///
-  /// BUG-1053：以前是在 [startAnimeDownloadService] 里对**所有桌面用户无条件**
+  /// BUG-1053：以前是在 [startDownloadCenter] 里对**所有桌面用户无条件**
   /// 创建——而创建 = 起一个 libtorrent session（绑 6881 TCP+UDP + 默认开 DHT）。
   /// 于是没有任何下载任务的用户，只要 Fushi 开着就一直在跑全球 DHT，路由器
   /// NAT/conntrack 被小包撑爆 → 整机网络周期性高延迟，关掉 Fushi 即恢复。
@@ -9375,7 +9335,7 @@ class AppModel
     );
   }
 
-  /// 内置下载根集合（懒建 host 时需要）。[startAnimeDownloadService] 里算好存下，
+  /// 内置下载根集合（懒建 host 时需要）。[startDownloadCenter] 里算好存下，
   /// 避免懒建路径再去 await 一次目录解析。TODO-1961：活动根 = 用户配置目录（未配置
   /// 或不可用时 = 默认根），历史根让改过目录的旧任务在下载页仍然可见。
   TorrentSaveRoots? _embeddedTorrentSaveRoots;
@@ -9401,34 +9361,33 @@ class AppModel
   /// 返回时 session 已关、文件句柄已放（在途的懒建也等它落地后一并关掉）。
   Future<void> releaseEmbeddedTorrentForDataRootMove() async {
     _embeddedTorrentReleasedForDataRootMove = true;
-    _animeDownloadService?.stop();
     _stopTorrentNetworkMonitor();
     final Future<EmbeddedTorrentHostClient?> releasing =
         _embeddedTorrentHostSlot.take();
     _unregisterEmbeddedTorrentExitFlush();
     final EmbeddedTorrentHostClient? host = await releasing;
-    await host?.dispose(keepIds: _animeDownloadPlanIds);
+    await host?.dispose(keepIds: _embeddedTorrentKeepIds);
   }
 
-  /// 当前仍存在的计划 id 集合（= infohash）。resume 剪枝的真相源：不在这个集合
-  /// 里的 `.resume` 文件一律删，否则用户删掉的任务会在下次启动复活成一个 UI 里
-  /// 看不见、却在后台做种的种子。每轮 tick 与启动时刷新。
+  /// 内置引擎该保留的种子集合（= infohash：下载管线里的内置引擎任务 + 远程租约）。
+  /// resume 剪枝的真相源：不在这个集合里的 `.resume` 文件一律删，否则用户删掉的任务
+  /// 会在下次启动复活成一个 UI 里看不见、却在后台做种的种子。每个维护节拍与启动时刷新。
   ///
-  /// **null = 尚未从计划仓库加载过**，绝不能退化成空集合：空集合是「用户真的
-  /// 一个计划都没有」的合法取值，会让剪枝删光所有 `.resume`。两者混为一谈时，
+  /// **null = 尚未从任务表加载过**，绝不能退化成空集合：空集合是「用户真的
+  /// 一个任务都没有」的合法取值，会让剪枝删光所有 `.resume`。两者混为一谈时，
   /// 启动竞态里一次早到的剪枝就会把用户全部下载/做种任务永久蒸发
-  /// （见 [pruneResumeFiles] 的哨兵与 [startAnimeDownloadService] 的顺序注释）。
-  Set<String>? _animeDownloadPlanIds;
+  /// （见 [pruneResumeFiles] 的哨兵与 [startDownloadCenter] 的顺序注释）。
+  Set<String>? _embeddedTorrentKeepIds;
 
-  /// [_animeDownloadPlanIds] 的只读快照（null = 还没加载过）。
+  /// [_embeddedTorrentKeepIds] 的只读快照（null = 还没加载过）。
   @visibleForTesting
-  Set<String>? get animeDownloadKeepIdsForTesting {
-    final Set<String>? ids = _animeDownloadPlanIds;
+  Set<String>? get embeddedTorrentKeepIdsForTesting {
+    final Set<String>? ids = _embeddedTorrentKeepIds;
     return ids == null ? null : Set<String>.unmodifiable(ids);
   }
 
   /// 已配对设备借本机引擎下载时登记的种子（`/api/torrent-engine`）。下载中心起来、
-  /// 数据根定下来后才建；并进 [_animeDownloadPlanIds]，否则 resume 剪枝会删掉
+  /// 数据根定下来后才建；并进 [_embeddedTorrentKeepIds]，否则 resume 剪枝会删掉
   /// 远程任务、重启后也不续传。
   PeerTorrentLeaseStore? _peerTorrentLeases;
 
@@ -9465,7 +9424,7 @@ class AppModel
             baseSavePath: roots.active,
             legacySavePaths: roots.legacy.toList(growable: false),
             resumeDir: resumeDir,
-            restoreIds: _animeDownloadPlanIds,
+            restoreIds: _embeddedTorrentKeepIds,
             // 恢复阶段先保持 DHT 静默；host 读完 torrent 状态后再按实际下载/
             // 允许做种工作恢复用户配置，避免仅有历史 resume 时启动即广播。
             enableDht: false,
@@ -9510,7 +9469,7 @@ class AppModel
   /// 桌面退出走 flush 后快杀、不经 [dispose]，没有这一步，「退出前最后一次保存」
   /// 根本不会发生，只剩最多一分钟前的周期保存。
   Future<void> _flushEmbeddedTorrentForExit() async {
-    await _embeddedTorrentHost?.flushResumeForExit(_animeDownloadPlanIds);
+    await _embeddedTorrentHost?.flushResumeForExit(_embeddedTorrentKeepIds);
   }
 
   void _unregisterEmbeddedTorrentExitFlush() {
@@ -9640,7 +9599,7 @@ class AppModel
 
   /// 解析并记下默认下载根 `<documents>/anime_downloads/content`。幂等。
   ///
-  /// 与下载中心（[startAnimeDownloadService]）解耦：那条服务只在「浏览」模块启用时
+  /// 与下载中心（[startDownloadCenter]）解耦：那条服务只在「浏览」模块启用时
   /// 才起（iOS 上恒不可用），而 iOS 照样能从用户自配服务器「下载到本机」，
   /// 落点不能依赖它有没有跑过（[discoveryDownloadDirFor]）。
   Future<String> _resolveDownloadDefaultSaveRoot() async {
@@ -9817,10 +9776,10 @@ class AppModel
     notifyListeners();
   }
 
-  /// 在飞的 [startAnimeDownloadService]（并发去重用；落地后清空）。
-  Future<void>? _animeDownloadServiceStarting;
+  /// 在飞的 [startDownloadCenter]（并发去重用；落地后清空）。
+  Future<void>? _downloadCenterStarting;
 
-  /// 下载中心（番剧下载完成监听 + 内置引擎落盘路径）的**唯一**启动入口：启动时
+  /// 下载中心（内置引擎落盘路径 + 续传恢复 + 下载管线）的**唯一**启动入口：启动时
   /// 与「功能模块」开关打开「浏览」时都走这里，模块门也只在这里判。
   ///
   /// 反馈 cliIUL82nf：以前只有 init 在「浏览」开着时起一次服务，会话中途从
@@ -9828,15 +9787,15 @@ class AppModel
   /// 内置引擎被判未就绪，下载后端引导还把它说成「缺少运行库」。
   ///
   /// 并发调用共享同一个在飞 future（init 与模块开关可能撞在一起），完成后清空，
-  /// 下次调用由 [startAnimeDownloadService] 自身的幂等判断兜住。失败只记日志、
+  /// 下次调用由 [startDownloadCenter] 自身的幂等判断兜住。失败只记日志、
   /// 不抛：调用方都是 fire-and-forget，或（下载后端引导）随后按就绪判据重读状态。
-  Future<void> ensureAnimeDownloadServiceRunning() {
+  Future<void> ensureDownloadCenterRunning() {
     // 在飞的启动只对它所属的那一代算数：上一代一开始关闭，它的启动就停在当时那个 await 上
     // （[DatabaseSession.whileOpen]），不能让新一代的调用搭它的车。
     final DatabaseSession? session = _session;
-    final Future<void>? inFlight = _animeDownloadServiceStarting;
+    final Future<void>? inFlight = _downloadCenterStarting;
     if (inFlight != null &&
-        identical(_animeDownloadServiceStartingSession, session)) {
+        identical(_downloadCenterStartingSession, session)) {
       return inFlight;
     }
     if (!moduleVisibility.isEnabled(ModuleId.browse)) {
@@ -9845,7 +9804,7 @@ class AppModel
     late final Future<void> starting;
     starting = () async {
       try {
-        await startAnimeDownloadService();
+        await startDownloadCenter();
       } catch (e, s) {
         // 启动所属的那一代在途中开始关闭：启动按设计停在那一步，不是失败，不记错误日志
         // （与 DatabaseWorkCancelledException 同一口径）。其余一律照记。
@@ -9854,32 +9813,28 @@ class AppModel
             session != null &&
             !session.isOpen;
         if (!endedWithItsSession) {
-          ErrorLogService.instance.log(
-            'AppModel.startAnimeDownloadService',
-            e,
-            s,
-          );
+          ErrorLogService.instance.log('AppModel.startDownloadCenter', e, s);
         }
       } finally {
-        if (identical(_animeDownloadServiceStarting, starting)) {
-          _animeDownloadServiceStarting = null;
-          _animeDownloadServiceStartingSession = null;
+        if (identical(_downloadCenterStarting, starting)) {
+          _downloadCenterStarting = null;
+          _downloadCenterStartingSession = null;
         }
       }
       // 就绪判据（[isEmbeddedTorrentReady]）随服务启动而变：让读它的 UI 重算。
       notifyListeners();
     }();
-    _animeDownloadServiceStartingSession = session;
-    return _animeDownloadServiceStarting = starting;
+    _downloadCenterStartingSession = session;
+    return _downloadCenterStarting = starting;
   }
 
-  /// [_animeDownloadServiceStarting] 是替哪一代启动的。
-  DatabaseSession? _animeDownloadServiceStartingSession;
+  /// [_downloadCenterStarting] 是替哪一代启动的。
+  DatabaseSession? _downloadCenterStartingSession;
 
-  /// 启动番剧下载完成监听。幂等（重复调用不重建）；失败由调用方记日志，不破坏 init。
-  /// 生产代码不要直接调：走 [ensureAnimeDownloadServiceRunning]（模块门 + 并发去重）。
-  Future<void> startAnimeDownloadService() async {
-    if (_animeDownloadService != null) return;
+  /// 启动下载中心。幂等（这一代已起过就不重起）；失败由调用方记日志，不破坏 init。
+  /// 生产代码不要直接调：走 [ensureDownloadCenterRunning]（模块门 + 并发去重）。
+  Future<void> startDownloadCenter() async {
+    if (_embeddedTorrentMaintenanceSlot.valueOrNull != null) return;
     // 整个启动只认它开始时的这一代：连接只取 `session.database`，偏好仓库只用这里取的
     // 这一份，每个 await 都经 `session.whileOpen`——这一代一开始关闭，启动就停在当时那个
     // await 上，后面的步骤（旧任务迁移、写进程级字段、建服务）不会跑到下一代的库上。已
@@ -9890,18 +9845,14 @@ class AppModel
     final Directory baseDir = await session.whileOpen(
       AppPaths.areaDirectory(AppStorageArea.animeDownloads),
     );
-    final AnimeDownloadPlanStore store = AnimeDownloadPlanStore(
-      baseDir: baseDir,
-    );
-    _animeDownloadPlanStore = store;
 
-    // 内置引擎宿主：桌面 + Android（iOS 无内置引擎）。默认下载根就在计划目录旁的
+    // 内置引擎宿主：桌面 + Android（iOS 无内置引擎）。默认下载根就在下载数据根下的
     // `content/` 子目录（分类再往下分）；TODO-1961 起用户可在设置里改成任意目录。
     //
     // BUG-1053：这里**只记路径，不建 session**。真正的 libtorrent session 会绑
     // 6881 并起 DHT，对没有下载任务的用户是纯粹的网络噪声（整机延迟）。改由
-    // [_ensureEmbeddedTorrentHost] 在第一次真要用后端时懒建；`_tickOnce` 本就
-    // 「没有等待中的计划就不建连接」，所以空闲用户永远不会走到那一步。
+    // [_ensureEmbeddedTorrentHost] 在第一次真要用后端时懒建；管线没有任务就不
+    // 取后端，所以空闲用户永远不会走到那一步。
     //
     // TODO-1961：配置目录不可写/建不出时**回退默认根并记下原因**（设置页显示警告），
     // 绝不静默把下载丢进一个写不进去的目录。默认根本身不预检——它是既有行为，
@@ -9931,7 +9882,7 @@ class AppModel
       ),
     )).path;
     // 租约跟 resume 同在下载数据根下（数据根迁移时一起搬）；必须在下面第一次
-    // 刷新计划 id 之前建好，那次刷新的保留集合才含远程任务。
+    // 刷新保留集合之前建好，那次刷新的保留集合才含远程任务。
     final String leaseFile = path.join(baseDir.path, kPeerTorrentLeaseFileName);
     if (_peerTorrentLeases?.file.path != leaseFile) {
       _peerTorrentLeases = PeerTorrentLeaseStore(
@@ -9940,93 +9891,62 @@ class AppModel
       );
     }
 
-    // schema v78 cut-over 必须先于两个 JSON service 的首次 tick。每个 JSON 文件
-    // 事务提交后才归档；崩溃重放依靠稳定 legacy id 幂等，不移动字幕 staging。
+    // 宿主步骤 `n1/legacy_plans_final`：旧版留下的 JSON 计划 / 订阅最后导入一次
+    // （写这两种文件的代码已删光，导入后此处再无 JSON 来源）。必须先于下面第一次
+    // 刷新保留集合：导入的内置引擎任务要进集合，否则它们的 `.resume` 会被剪掉。
     await session.whileOpen(
       _importLegacyVideoDownloads(session, prefs, baseDir),
     );
 
-    // 🔴 顺序不可调换：下面两个 service 的 `..start()` 会**立刻** tick →
-    // `_torrentBackendFor` → `_ensureEmbeddedTorrentHost()` → `open()` →
-    // `restoreFromResume(restoreIds)` → 剪枝。计划 id 还没加载时那次剪枝的
-    // keepIds 会是「空集合」，于是把用户**所有** `.resume` 删光 —— 目标功能
-    // （重启后续传/继续做种）被反向实现成一次静默的数据销毁。
-    // 兜底见 [pruneResumeFiles] 的 null 哨兵：真被后来的重构调乱顺序，剪枝会
-    // 拒绝执行而不是删光；但正确顺序才是第一道防线，别指望兜底。
-    await session.whileOpen(_refreshAnimeDownloadPlanIds(store, session));
+    // 🔴 顺序不可调换：保留集合必须先于维护节拍与续传恢复加载。节拍 / 恢复都会
+    // `restoreFromResume(restoreIds)` → 剪枝；集合还没加载时那次剪枝的 keepIds
+    // 会是「空集合」，于是把用户**所有** `.resume` 删光 —— 目标功能（重启后续传 /
+    // 继续做种）被反向实现成一次静默的数据销毁。兜底见 [pruneResumeFiles] 的
+    // null 哨兵：真被后来的重构调乱顺序，剪枝会拒绝执行而不是删光；但正确顺序
+    // 才是第一道防线，别指望兜底。
+    await session.whileOpen(_refreshEmbeddedTorrentKeepIds(session));
 
-    _animeDownloadServiceSlot.obtain(
+    // 内置引擎维护节拍（上传 / 做种策略与反吸血只能靠周期扫描兑现，resume 周期
+    // 落盘；与无头服务端 `ServerDownloadHost._maintenanceTick` 同一节拍）。登记在
+    // 这一代上：这一代关闭即停，下一代的启动重新登记。也是本方法幂等的标记。
+    _embeddedTorrentMaintenanceSlot.obtain(
       session,
-      () => AnimeDownloadService(
-        store: store,
-        configProvider: () => effectiveTorrentConfig(prefs.qbConnectionConfig),
-        importer: buildAnimeDownloadImporter(session.database),
-        // BUG-5387 审查遗留：下载完成后的入库都是后台写手，一律登记成这一代库的后台工作
-        // ——换库时关库等它们停稳，它们的 SQL / 网络 / 抽帧随关库中断。
-        bookImporter: (AnimeDownloadPlan plan, List<String> paths) =>
-            session.database.runBackgroundWork<int?>(
-              'torrent.bookImport',
-              (DatabaseWorkToken _) => _importDownloadedBooks(plan, paths),
-            ),
-        // 发现页新内容类型（有声书/游戏）：整包直通发现导入执行器。
-        discoveryImporter: (AnimeDownloadPlan plan, List<String> paths) =>
-            session.database.runBackgroundWork<DiscoveryImportOutcome?>(
-              'torrent.discoveryImport',
-              (DatabaseWorkToken _) => _importDiscoveryDownload(plan, paths),
-            ),
-        // BUG-1206：字幕在下载完成时按包内真实文件名反查补取，不在选种时预下。
-        subtitleResolver: JimakuPlanSubtitleResolver(
-          apiKeyProvider: () => prefs.jimakuApiKey,
-          httpClientFactory: createDownloadHttpClient,
-          stagingDirFor: store.subsDirFor,
-          defaultContentLanguageProvider: () => prefs.defaultContentLanguage,
-        ).resolve,
-        // 对时间轴在视频真正下完后做（边下边播那一轮视频还残缺）。
-        subtitleAligner: alignDownloadedSubtitle,
-        backendFactory: _torrentBackendFor,
-        onTick: () {
-          // BUG-3577：两轮扫描在工作 isolate 里按序执行，这里只投递。
-          final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
-          host?.postMaintenanceSweep();
-          session.postResourceCallback(
-            'torrent.resumeTick',
-            _saveEmbeddedTorrentResume,
-          );
-        },
-      )..start(),
-    );
-    final AnimeDownloadSubscriptionStore subscriptionStore =
-        AnimeDownloadSubscriptionStore(baseDir: baseDir);
-    _animeDownloadSubscriptionStore = subscriptionStore;
-    _animeDownloadSubscriptionServiceSlot.obtain(
-      session,
-      () => AnimeDownloadSubscriptionService(
-        store: subscriptionStore,
-        planStore: store,
-        configProvider: () => effectiveTorrentConfig(prefs.qbConnectionConfig),
-        backendFactory: _torrentBackendFor,
-        jimakuApiKeyProvider: () => prefs.jimakuApiKey,
-        httpClientFactory: createDownloadHttpClient,
-        animeSiteProvider: () => prefs.btSites
-            .where(
-              (BtSiteConfig site) =>
-                  site.enabled &&
-                  site.format == BtSiteFormat.nyaa &&
-                  site.effectiveDomains.contains(BtSiteDomain.anime),
-            )
-            .firstOrNull,
-      )..start(),
+      () => Timer.periodic(kEmbeddedTorrentMaintenanceInterval, (_) {
+        // 引擎没起时什么也不做，不为维护拉起 session（BUG-1053）。
+        final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
+        if (host == null) return;
+        // BUG-3577：两轮扫描在工作 isolate 里按序执行，这里只投递。
+        host.postMaintenanceSweep();
+        session.postResourceCallback(
+          'torrent.resumeTick',
+          _saveEmbeddedTorrentResume,
+        );
+      }),
     );
 
     // TODO-1961-a：上次会话留下的种子在这里接回来（续传 + 继续做种）。
     //
     // BUG-1053 的边界必须守住：**只有真的有种子要恢复时才建 session**。
-    // 判据是「resume 目录里有属于现存计划的 .resume 文件」——从没下载过东西的
+    // 判据是「resume 目录里有属于保留集合的 .resume 文件」——从没下载过东西的
     // 用户永远没有这种文件，于是永远不建 session、不绑端口、不起 DHT，与
     // BUG-1053 修复后的行为逐字节一致。
-    await session.whileOpen(_restoreEmbeddedTorrentSession(store, session));
+    await session.whileOpen(_restoreEmbeddedTorrentSession(session));
     await session.whileOpen(_launchVideoDownloadPipeline(session, prefs));
   }
+
+  /// 内置引擎维护节拍的间隔（与服务端 `ServerDownloadHost.maintenanceInterval`
+  /// 默认值相同）。
+  static const Duration kEmbeddedTorrentMaintenanceInterval = Duration(
+    seconds: 20,
+  );
+
+  /// 内置引擎维护节拍：下载中心随某一代启动时登记（[startDownloadCenter]），
+  /// 那一代关闭即取消。
+  late final OwnedSlot<Timer> _embeddedTorrentMaintenanceSlot =
+      OwnedSlot<Timer>(
+        'embeddedTorrentMaintenance',
+        (Timer timer) => timer.cancel(),
+      );
 
   /// [session] 这一代要下载流水线运行时：先把意图登记在这一代上（见
   /// [_videoDownloadPipelineLaunchSlot]），再经它的队列起第一套。
@@ -10044,7 +9964,7 @@ class AppModel
   Future<void> launchVideoDownloadPipelineForTesting() =>
       _launchVideoDownloadPipeline(_requireSession(), prefsRepo);
 
-  /// schema v78 cut-over：旧 JSON 任务迁进 [session] 这一代的库。
+  /// 宿主步骤 [kLegacyPlansFinalHostStepId]：旧 JSON 计划 / 订阅迁进 [session] 这一代的库。
   Future<void> _importLegacyVideoDownloads(
     DatabaseSession session,
     PreferencesRepository prefs,
@@ -10198,17 +10118,20 @@ class AppModel
     subscriptionService: () => _videoDownloadSubscriptionService,
   );
 
-  /// 对端代下载的视频落地来源：用户选的默认受管来源，没选就取第一个可用的
-  /// （与手动添加任务对话框的默认值同一规则）；一个都没有 → null。
-  Future<int?> _defaultVideoDownloadSourceId() async {
+  /// 视频下载默认落地的受管来源：用户选的默认来源（还可用时），否则第一个可用的；
+  /// 一个都没有 → null。对端代下载、番剧选种、`dl` 命令共用这一条规则。
+  Future<MediaSourceRow?> defaultVideoDownloadSource() async {
     final List<MediaSourceRow> sources = await getManagedVideoDownloadSources();
     final int? preferred = prefsRepo.videoDownloadTargetSourceId;
-    if (preferred != null &&
-        sources.any((MediaSourceRow s) => s.id == preferred)) {
-      return preferred;
+    for (final MediaSourceRow source in sources) {
+      if (source.id == preferred) return source;
     }
-    return sources.firstOrNull?.id;
+    return sources.firstOrNull;
   }
+
+  /// [defaultVideoDownloadSource] 的 id（对端代下载 / 订阅面要的形态）。
+  Future<int?> _defaultVideoDownloadSourceId() async =>
+      (await defaultVideoDownloadSource())?.id;
 
   /// `/api/jobs` ASR / 字幕任务的 `videoId`（+ 播放列表集下标 [episodeIndex]）→ 本机
   /// 视频文件（host 库）。按集取文件与播放端点同一判据（[videoBookEpisodePath]）。
@@ -10639,7 +10562,7 @@ class AppModel
       try {
         await _startVideoDownloadPipelineRuntime(launch);
       } catch (e, stack) {
-        // 这一代在重建途中开始关闭：不是失败（见 [ensureAnimeDownloadServiceRunning]）。
+        // 这一代在重建途中开始关闭：不是失败（见 [ensureDownloadCenterRunning]）。
         if (e is DatabaseSessionClosedException && !session.isOpen) return;
         ErrorLogService.instance.log(
           'AppModel.reloadVideoDownloadPipelineRuntime',
@@ -10768,77 +10691,65 @@ class AppModel
     profileId,
   );
 
-  /// 算出 resume 的保留集合（计划 + [db] 里未完成的内置引擎任务 + 远程租约）。只读、不写
-  /// 任何字段：写 [_animeDownloadPlanIds] 的是两类调用方各自的那一层——启动流程的
-  /// [_refreshAnimeDownloadPlanIds]、资源回调的 [_refreshAnimeDownloadPlanIdsInCallback]。
+  /// 算出 resume 的保留集合（[db] 里的内置引擎任务 + 远程租约）。只读、不写
+  /// 任何字段：写 [_embeddedTorrentKeepIds] 的是两类调用方各自的那一层——启动流程的
+  /// [_refreshEmbeddedTorrentKeepIds]、资源回调的 [_refreshEmbeddedTorrentKeepIdsInCallback]。
   /// [db] 由调用方按自己握的那一代给，这里不读「当前的库」。
-  Future<Set<String>> _loadAnimeDownloadKeepIds(
-    AnimeDownloadPlanStore store,
-    FushiDatabase db,
-  ) async {
-    final List<AnimeDownloadPlan> plans = await store.loadAll();
+  Future<Set<String>> _loadEmbeddedTorrentKeepIds(FushiDatabase db) async {
     final PeerTorrentLeaseStore? leases = _peerTorrentLeases;
     final Set<String> resumeIds = await loadEmbeddedTorrentResumeIds(db);
     final Set<String> leased = leases == null
         ? const <String>{}
         : await leases.hashes();
-    return <String>{
-      for (final AnimeDownloadPlan plan in plans) plan.id.toLowerCase(),
-      ...resumeIds,
-      ...leased,
-    };
+    return <String>{...resumeIds, ...leased};
   }
 
-  /// 启动 / 恢复流程里刷新 [_animeDownloadPlanIds]（resume 剪枝的真相源）并返回它。
+  /// 启动 / 恢复流程里刷新 [_embeddedTorrentKeepIds]（resume 剪枝的真相源）并返回它。
   /// 返回值非空：调用过一次之后哨兵就不再是 null。
   ///
   /// [session] 这一代在读的途中开始关闭就抛 [DatabaseSessionClosedException]、不写字段
   /// ——上一代读到一半的集合不会晚到一步盖掉下一代刚算好的那份（盖掉 = 下一次剪枝按旧
   /// 集合删 resume）。
-  Future<Set<String>> _refreshAnimeDownloadPlanIds(
-    AnimeDownloadPlanStore store,
+  Future<Set<String>> _refreshEmbeddedTorrentKeepIds(
     DatabaseSession session,
   ) async {
     final Set<String> ids = await session.whileOpen(
-      _loadAnimeDownloadKeepIds(store, session.database),
+      _loadEmbeddedTorrentKeepIds(session.database),
     );
-    _animeDownloadPlanIds = ids;
+    _embeddedTorrentKeepIds = ids;
     return ids;
   }
 
-  /// 这一代的资源在存活期内发出的回调里刷新 [_animeDownloadPlanIds] 并返回它：读
+  /// 这一代的资源在存活期内发出的回调里刷新 [_embeddedTorrentKeepIds] 并返回它：读
   /// [callback] 那一代的库、跑到底，这一代关闭途中也照常提交——紧接着的数据根迁移 / 退出
   /// 落盘按这份集合剪枝，少刷一次就会把刚投递的任务的 resume 剪掉。那一代的关闭等它落地
   /// 之后才算关完，下一代在那之后才打开，所以不会盖掉下一代的集合；万一那一代已经关完
   /// （排空超过了退出上限），只返回、不写字段。
-  Future<Set<String>> _refreshAnimeDownloadPlanIdsInCallback(
-    AnimeDownloadPlanStore store,
+  Future<Set<String>> _refreshEmbeddedTorrentKeepIdsInCallback(
     SessionCallback callback,
   ) async {
-    final Set<String> ids = await _loadAnimeDownloadKeepIds(
-      store,
+    final Set<String> ids = await _loadEmbeddedTorrentKeepIds(
       callback.database,
     );
-    if (!callback.sessionClosed) _animeDownloadPlanIds = ids;
+    if (!callback.sessionClosed) _embeddedTorrentKeepIds = ids;
     return ids;
   }
 
   /// 租约一变就并进保留集合（新租约同步并入，不等下一轮 tick 的刷新——其间的
   /// 周期 resume 快照会把刚交来的远程任务剪掉）；撤销的租约随后台刷新移出。
   void _onPeerTorrentLeasesChanged(Set<String> hashes) {
-    final Set<String>? ids = _animeDownloadPlanIds;
+    final Set<String>? ids = _embeddedTorrentKeepIds;
     // null 是「还没加载过」的哨兵，不能被局部集合顶掉（见字段注释）。
-    if (ids != null) _animeDownloadPlanIds = <String>{...ids, ...hashes};
-    final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
+    if (ids != null) _embeddedTorrentKeepIds = <String>{...ids, ...hashes};
     // 租约表是进程级的，变更可能落在两代之间：没有开着的一代就没有可读的任务表，下一代
     // 启动时会整份重算。有开着的一代时，这次刷新是它名下的回调：中途这一代开始关闭也跑完，
     // 出错进这一代的错误出口。
     final DatabaseSession? session = _session;
-    if (store != null && session != null && session.isOpen) {
+    if (session != null && session.isOpen) {
       session.postResourceCallback(
         'torrent.leaseKeepIds',
         (SessionCallback callback) =>
-            _refreshAnimeDownloadPlanIdsInCallback(store, callback),
+            _refreshEmbeddedTorrentKeepIdsInCallback(callback),
       );
     }
   }
@@ -10900,23 +10811,6 @@ class AppModel
           in await getManagedVideoDownloadSources())
         source.rootPath,
     ];
-  }
-
-  /// 发现页新内容类型（有声书/游戏）种子完成后的入库回调：整包路径交给
-  /// [DiscoveryImportExecutor]（分类 → 解压 → 复用各域既有导入原语）。
-  /// 返回入库结果（条目数 / 移交转录）；分类不出/解压失败抛 [DiscoveryImportBlockedException]，
-  /// service 侧收进 failReason 展示。
-  Future<DiscoveryImportOutcome?> _importDiscoveryDownload(
-    AnimeDownloadPlan plan,
-    List<String> absolutePaths,
-  ) async {
-    final DiscoveryMediaKind? kind = switch (plan.contentKind) {
-      AnimeDownloadPlan.kindAudiobook => DiscoveryMediaKind.audiobook,
-      AnimeDownloadPlan.kindGame => DiscoveryMediaKind.game,
-      _ => null,
-    };
-    if (kind == null) return null;
-    return discoveryImportExecutor.importPaths(kind, absolutePaths);
   }
 
   /// 发现页自动导入执行器（懒建；域导入器全接生产原语）。
@@ -11358,20 +11252,6 @@ class AppModel
         ),
       );
     }
-    // 旧番剧订阅（JSON 存储、走 Nyaa 式站点）同样会因缺站停在「没有可用的 BT 站」。
-    final AnimeDownloadSubscriptionService? animeSubscriptions =
-        _animeDownloadSubscriptionService;
-    if (animeSubscriptions != null) {
-      unawaited(
-        animeSubscriptions.wakeBtSiteMissingSubscriptions().catchError(
-          (Object error, StackTrace stack) => ErrorLogService.instance.log(
-            'AppModel.setBtSites.wakeAnime',
-            error,
-            stack,
-          ),
-        ),
-      );
-    }
     notifyListeners();
   }
 
@@ -11537,10 +11417,8 @@ class AppModel
     final EmbeddedResumeSnapshotSaver? save = embeddedResumeSnapshotSaver;
     if (save == null) return;
     try {
-      final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
-      final Set<String> keepIds = store == null
-          ? await loadEmbeddedTorrentResumeIds(callback.database)
-          : await _refreshAnimeDownloadPlanIdsInCallback(store, callback);
+      final Set<String> keepIds =
+          await _refreshEmbeddedTorrentKeepIdsInCallback(callback);
       await save(keepIds, force: true);
     } catch (e) {
       debugPrint('[torrent] post-enqueue resume checkpoint failed: $e');
@@ -11552,14 +11430,11 @@ class AppModel
   ///
   /// 保留集合读自 [session] 这一代的库；这一代在途中开始关闭就停下（见
   /// [DatabaseSession.whileOpen]），不拿上一代的集合去恢复 / 剪枝。
-  Future<void> _restoreEmbeddedTorrentSession(
-    AnimeDownloadPlanStore store,
-    DatabaseSession session,
-  ) async {
+  Future<void> _restoreEmbeddedTorrentSession(DatabaseSession session) async {
     final String? resumeDir = _embeddedTorrentResumeDir;
     if (resumeDir == null || !_supportsEmbeddedTorrent()) return;
     final Set<String> planIds = await session.whileOpen(
-      _refreshAnimeDownloadPlanIds(store, session),
+      _refreshEmbeddedTorrentKeepIds(session),
     );
     if (planIds.isEmpty) return;
     bool hasRestorable = false;
@@ -11586,7 +11461,7 @@ class AppModel
     final EmbeddedTorrentHostClient? host = await session.whileOpen(
       _ensureEmbeddedTorrentHost(),
     );
-    // host 已经被别处（下载服务 tick）先建出来时，那次 open 可能因为计划 id
+    // host 已经被别处（下载管线）先建出来时，那次 open 可能因为保留集合
     // 还没加载而跳过了恢复（[EmbeddedTorrentHost.hasRestored] = false）。
     // 真相源到位了就在这里补做一次，别让「本次启动不续传」变成常态。
     if (host != null && !host.hasRestored) {
@@ -11598,50 +11473,21 @@ class AppModel
   }
 
   /// TODO-1961-a：周期性把 resume data 落盘（host 内部按
-  /// [EmbeddedTorrentHost.resumeSaveInterval] 节流，这里每 tick 调是安全的）。
-  /// [callback] 指向发起这一 tick 的下载服务所属的那一代（资源回调：那一代关闭途中在飞
-  /// 的这一 tick 照常存完）。
+  /// [EmbeddedTorrentHost.resumeSaveInterval] 节流，这里每拍调是安全的）。
+  /// [callback] 指向登记这一维护节拍的那一代（资源回调：那一代关闭途中在飞的这一拍
+  /// 照常存完）。
   Future<void> _saveEmbeddedTorrentResume(SessionCallback callback) async {
     final EmbeddedResumeSnapshotSaver? save = embeddedResumeSnapshotSaver;
-    final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
-    if (save == null || store == null) return;
+    if (save == null) return;
     try {
-      final Set<String> keepIds = await _refreshAnimeDownloadPlanIdsInCallback(
-        store,
-        callback,
-      );
+      final Set<String> keepIds =
+          await _refreshEmbeddedTorrentKeepIdsInCallback(callback);
       await save(keepIds);
     } catch (e) {
       // 保存失败不打断下载轮询（下轮再试），但必须留痕：resume 长期写不进去
       // 等于「重启后所有下载蒸发」，静默吞掉用户和开发者都看不见。
       debugPrint('[torrent] resume snapshot tick failed: $e');
     }
-  }
-
-  /// 下载完成的书籍（epub）入库回调：逐个走 [EpubImporter] 进阅读库
-  /// （DuplicatePolicy.skip()，重复导入不报错），返回成功入库的书本数。单本失败跳过。
-  Future<int?> _importDownloadedBooks(
-    AnimeDownloadPlan plan,
-    List<String> bookAbsolutePaths,
-  ) async {
-    int imported = 0;
-    for (final String filePath in bookAbsolutePaths) {
-      try {
-        await EpubImporter.importFromPath(
-          db: database,
-          filePath: filePath,
-          fileName: path.basename(filePath),
-          policy: const DuplicatePolicy.skip(),
-        );
-        imported++;
-      } on DatabaseWorkCancelledException {
-        // 换库 / 关库中断（BUG-5387 审查遗留）不是单本失败：整批停下，计划留待重放。
-        rethrow;
-      } catch (_) {
-        // 单本导入失败跳过，不影响其它书与计划状态（有成功即算入库）。
-      }
-    }
-    return imported;
   }
 
   /// 本次安装的内置引擎运行库能否加载（本平台支持 + DLL 能加载）。**只看运行库**，
@@ -13825,7 +13671,7 @@ class AppModel
     // 关掉时沿用既有规则——不在会话中途停服务（已推给引擎的种子照常下完），只是
     // 下次启动不再拉起。
     if (module == ModuleId.browse && value) {
-      unawaited(ensureAnimeDownloadServiceRunning());
+      unawaited(ensureDownloadCenterRunning());
     }
     // Media tracking back on: the first sync catches up what happened while it
     // was off (reconcile watermarks did not move); the screens re-read status.
@@ -14082,12 +13928,12 @@ class AppModel
     _remoteLookupHttpClient?.close();
     _remoteLookupHttpClient = null;
     // TODO-1961-a：退出前强制存一次 resume（下次启动据此续传/继续做种）。
-    // 用最近一次 tick 缓存的计划 id 集合剪枝 —— dispose 是同步的，不能在这里
-    // await 一次 `store.loadAll()`；缓存最多落后一个 tick（20s），代价只是某个
-    // 刚删掉的计划多留一轮 resume 文件，下次启动的剪枝会立刻清掉它。
+    // 用最近一拍缓存的保留集合剪枝 —— dispose 是同步的，不能在这里 await 一次
+    // 任务表查询；缓存最多落后一拍（20s），代价只是某个刚删掉的任务多留一轮
+    // resume 文件，下次启动的剪枝会立刻清掉它。
     _stopTorrentNetworkMonitor();
     _unregisterEmbeddedTorrentExitFlush();
-    final Set<String>? keepIds = _animeDownloadPlanIds;
+    final Set<String>? keepIds = _embeddedTorrentKeepIds;
     // dispose 是同步的：关宿主（存 resume + 关 session + 退工作 isolate）只能
     // 投递出去。生产桌面退出不经这里（见 [_flushEmbeddedTorrentForExit]）。
     unawaited(
