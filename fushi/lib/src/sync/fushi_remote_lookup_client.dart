@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
 import 'package:fushi/src/sync/remote_dictionary_reachability.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -56,7 +56,7 @@ class FushiRemoteLookupClient {
     Duration audioTransferTimeout = kInterconnectAssetTransferTimeout,
     bool trackDictionaryStyles = false,
     bool Function(String hostId)? skipDictionaryHost,
-  }) : _transport = InterconnectPostTransport(
+  }) : _transport = InterconnectHostFanout(
          repo: repo,
          httpClient: httpClient,
          pinnedClientFactory: pinnedClientFactory,
@@ -70,9 +70,13 @@ class FushiRemoteLookupClient {
            pinnedAudioCacheDirectoryProvider ??
            _defaultPinnedAudioCacheDirectory;
 
-  /// 候选轮询 / 鉴权 / 指纹钉扎 / socket 回收统一由 [InterconnectPostTransport]
+  /// 候选轮询 / 鉴权 / 指纹钉扎 / socket 回收统一由 [InterconnectHostFanout]
   /// 承担——本类只管端点、超时与响应体的语义解析。
-  final InterconnectPostTransport _transport;
+  final InterconnectHostFanout _transport;
+
+  /// 立即收尾在途的查词 / 取音频请求（调用方不再要这些结果：页面退到后台、销毁）。
+  /// 之后的请求照常发。
+  void cancelPending() => _transport.cancelPending();
 
   /// 绑定会话（游戏串流 / 视频遥控）的那台 host：被查的内容在它上面播放，查词必须由它
   /// 回答。这类客户端不做「词典来源」选择，所以 [FushiClientUrl.lookupEnabled] 与
@@ -482,6 +486,8 @@ class FushiRemoteLookupClient {
       body: body,
       timeout: timeout ?? _timeout,
       authErrorMessage: 'Fushi server rejected remote lookup token',
+      // 查词 / 查音频 / 取样式与媒体都是只读查询。
+      idempotent: true,
       onlyCandidate: _onlyCandidate,
       bodyFor: bodyFor,
       candidateFilter: dictionaryLookup && _onlyCandidate == null

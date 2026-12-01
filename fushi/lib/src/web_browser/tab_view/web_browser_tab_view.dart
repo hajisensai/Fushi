@@ -316,7 +316,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   bool _readFullscreenTakeover() {
     try {
       return webBrowserFullscreenTakeover(_prefs);
-    } on Object {
+    } on Exception {
       return kWebBrowserFullscreenTakeoverDefault;
     }
   }
@@ -329,7 +329,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   bool _readForceDark() {
     try {
       return webBrowserForceDark(_prefs);
-    } on Object {
+    } on Exception {
       return false;
     }
   }
@@ -1100,7 +1100,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
         bytes,
         language: _prefs.screenOcrLanguage,
       );
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('WebBrowserTabView.ocr', error, stack);
       FushiToast.show(
         msg: t.floating_ball_ocr_failed,

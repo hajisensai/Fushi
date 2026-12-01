@@ -29,6 +29,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 
 /// 目录端点。
 const String kInterconnectSourceSharePath = '/api/interconnect/source-share';
@@ -45,9 +46,9 @@ const int kInterconnectSourceSharePackageMaxBytes = 16 * 1024 * 1024;
 
 /// 一条可共享的来源。
 ///
-/// - 服务器来源：[config] 是这条配置的规范化 JSON（含凭据），[digest] 是它的
-///   [sourceShareConfigDigest]；
-/// - 插件：[config] 为 null，包另走 [kInterconnectSourceSharePackagePath]；[digest] 是
+/// - 服务器来源：[configJson] 是这条配置的规范 JSON 文本（键排序，含凭据；
+///   [sourceShareConfigJson]），[digest] 是它的 [sourceShareConfigDigest]；
+/// - 插件：[configJson] 为 null，包另走 [kInterconnectSourceSharePackagePath]；[digest] 是
 ///   插件包摘要（`files.json` 的 sha256，安装确认时用户确认的就是它），[signer] 是
 ///   签名公钥（未签名为 null）。
 class InterconnectSharedSource {
@@ -56,7 +57,7 @@ class InterconnectSharedSource {
     required this.id,
     required this.label,
     required this.digest,
-    this.config,
+    this.configJson,
     this.signer,
     this.unavailable = false,
   });
@@ -68,7 +69,7 @@ class InterconnectSharedSource {
     required this.id,
     required this.label,
   }) : digest = '',
-       config = null,
+       configJson = null,
        signer = null,
        unavailable = true;
 
@@ -82,7 +83,11 @@ class InterconnectSharedSource {
   final String label;
 
   final String digest;
-  final Map<String, Object?>? config;
+
+  /// 服务器配置的规范 JSON 文本。对目录层是不透明载荷（各种类在本机按自己的解码
+  /// 规范化），不以原始 JSON `Map` 带出形状边界（fushi_lints
+  /// `fushi_remote_json_parse`）；wire 仍是对象 `'config'`。
+  final String? configJson;
   final String? signer;
   final bool unavailable;
 
@@ -94,7 +99,7 @@ class InterconnectSharedSource {
     'id': id,
     'label': label,
     'digest': digest,
-    'config': ?config,
+    if (configJson case final String c) 'config': jsonDecode(c),
     'signer': ?signer,
     if (unavailable) 'unavailable': true,
   };
@@ -125,7 +130,7 @@ class InterconnectSharedSource {
       id: id,
       label: label is String ? label : id,
       digest: digest,
-      config: config is Map ? config.cast<String, Object?>() : null,
+      configJson: config is Map ? _canonicalJson(config) : null,
       signer: signer as String?,
     );
   }
@@ -155,6 +160,7 @@ class InterconnectSourceShareCatalog {
   };
 
   /// 版本不认识抛 [FormatException]；同一 `kind/id` 重复时后来者丢弃。
+  @remoteJsonParser
   factory InterconnectSourceShareCatalog.fromJson(Map<String, Object?> json) {
     final Object? raw = json['sources'];
     if (json['schemaVersion'] != schemaVersion || raw is! List) {
@@ -193,7 +199,11 @@ abstract interface class InterconnectSourceShareHost {
   Future<Uint8List?> sourceSharePackage(String kind, String id);
 }
 
-/// 服务器配置的摘要：键排序后的规范 JSON 的 sha256（两端对同一份配置算出同一个值）。
+/// 服务器配置的规范 JSON 文本：键排序（两端对同一份配置得到逐字节相同的文本）。
+String sourceShareConfigJson(Map<String, Object?> config) =>
+    _canonicalJson(config);
+
+/// 服务器配置的摘要：[sourceShareConfigJson] 的 sha256（两端对同一份配置算出同一个值）。
 String sourceShareConfigDigest(Map<String, Object?> config) =>
     sha256.convert(utf8.encode(_canonicalJson(config))).toString();
 

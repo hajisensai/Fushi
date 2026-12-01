@@ -70,9 +70,8 @@ SettingsDestination buildStudyGoalsDestination() {
               ))
                 studyGoalGroupTitle(group),
             ],
-            rowsBuilder: (SettingsContext c) => c.appModel.isPreferencesReady
-                ? buildStudyGoalRows(c.context, c.appModel, c.refresh)
-                : const <Widget>[],
+            rowsBuilder: (SettingsContext c) =>
+                buildStudyGoalRows(c.context, c.appModel, c.refresh),
           ),
         ],
       ),

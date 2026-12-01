@@ -185,7 +185,7 @@ List<MusicPlayItem> musicServerPlayItems(
 }) {
   final AppModel app = ref.read(appProvider);
   final int? limit = musicServerBitrateLimit(
-    app.isPreferencesReady ? app.prefsRepo.musicServerMaxBitrate : 0,
+    app.prefsRepo.musicServerMaxBitrate,
   );
   final String? cover = album == null
       ? null

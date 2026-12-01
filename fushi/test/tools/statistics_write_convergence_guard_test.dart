@@ -127,9 +127,9 @@ const List<String> kStatPages = <String>[
   'lib/src/second_screen/companion/companion_main_services.dart',
   // 目标编辑面板：「近 7 天日均」提示按 StatWindow.lastDayKeys 取窗口，与目标分子同口径。
   'lib/src/pages/implementations/study_goal_edit_sheet.dart',
-  // 「周从哪天开始」偏好写进 StatWindow.weekStartDay（与 statDayResetHour 同一个
-  // apply 入口），不自己切窗口。
-  'lib/src/models/app_model.dart',
+  // 「周从哪天开始」偏好写进 StatWindow.weekStartDay（与 statDayResetHour 同一条
+  // PrefMirror `stats.dayBoundary`，由偏好仓库登记），不自己切窗口。
+  'lib/src/models/preferences_repository.dart',
   // 统计范围条的周桶按 StatWindow.weekStartOf 取周起点（跟「周从哪天开始」）。
   'lib/src/pages/implementations/stat_range_bar.dart',
   // 设置「你的目标」行首进度环：缓存键带 StatWindow.weekStartDay，分子同目标口径。

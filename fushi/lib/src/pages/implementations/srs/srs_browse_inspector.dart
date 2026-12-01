@@ -195,7 +195,7 @@ class _SrsBrowseInspectorState extends ConsumerState<SrsBrowseInspector> {
       final SrsCollection? store = await readSrsCollection(ref);
       if (store == null) return;
       detail = await store.cardDetail(widget.row.cardId);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowseInspector.load', e, stack);
       if (_landable(seq)) {
         setState(() {
@@ -893,7 +893,7 @@ class _HistoryTabState extends ConsumerState<_HistoryTab> {
   Future<void> _load() async {
     try {
       await _read();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('SrsBrowseInspector.history', e, stack);
       if (mounted) setState(() => _loadError = e);
     }

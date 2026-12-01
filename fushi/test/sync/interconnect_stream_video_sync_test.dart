@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
@@ -117,7 +118,7 @@ Future<InterconnectSyncBackend> _clientBackend(
 
 SyncOrchestrator _orchestrator(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
   Directory tmp,
 ) => SyncOrchestrator(
   db: db,
@@ -125,13 +126,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: tmp,
   audioDatabaseRoot: tmp,
   tempDir: tmp,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncVideoFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites},
 );
 
 void main() {
@@ -271,7 +266,7 @@ void main() {
       local,
       backend,
       work,
-    ).syncVideoProgressLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
     expect(report.errors, isEmpty, reason: report.errors.join('\n'));
     expect(backend.pushes, 0);
     expect(report.streamVideosPushed, 0);
@@ -298,7 +293,7 @@ void main() {
       local,
       backend,
       work,
-    ).syncVideoProgressLiveForTest(report, backend);
+    ).runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
     expect(report.errors, isEmpty, reason: report.errors.join('\n'));
     // 删掉的那条不发，还在的那条照常注册。
     expect(backend.pushes, 1);

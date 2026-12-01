@@ -19,6 +19,8 @@ import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart'
     show probeSynchronizedClipSupport;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart';
+import 'package:fushi_core/fushi_core.dart' show PrefsSnapshotCause;
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/profile/work_profile_anki_settings_store.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
@@ -749,9 +751,16 @@ class LapisSetupResult {
 ///   主机的挖词目标 / 手机选的「保存到」决定落进主机的 Anki 还是复习（§4.8）；后台制卡同理不适用
 ///   （主机要给确定结果）。
 final ankiRepositoryProvider = Provider<BaseAnkiRepository>((ref) {
+  // 全局偏好表被整体换过（切 Profile、设置同步导入、别的进程改过、备份恢复）：Anki 设置
+  // 与后端选择都可能换了一份，仓库装饰链连同 watch 它的视图模型一起重建（fiwDIpFep7）。
+  for (final PrefsSnapshotCause cause in PrefsSnapshotCause.baseReplacing) {
+    ref.watch(prefsSnapshotEpochProvider(cause));
+  }
   // 反馈 kEFPY4cuKZ：本机制卡的牌组 / 笔记类型 / 字段映射跟着打开作品的作品级配置走
   // （[WorkScopedAnkiSettingsStore]）。替对端 / 浏览器扩展制卡（[hostMiningAnkiRepositoryProvider]
   // 等）走自己的设置来源，不叠本机作品会话。
+  // 偏好装载后才会有人读它（制卡目标读「制卡到已配对设备」等偏好）：入站的 AnkiMobile 回跳
+  // 在初始化完成前只入队（main.dart），没装载就读抛。
   return buildMiningChain(
     destination: ref.watch(miningDestinationProvider),
     role: MiningChainRole.local,
@@ -986,7 +995,7 @@ Future<SrsMiner?> _readSrsMiner(
           ? app.srsMiningDestination
           : app.hostSrsMiningDestination,
     );
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     // 库在换代途中不是「打不开」：原样交给 [SrsMiningAnkiRepository]，制卡失败据它提示去复习页完成升级
     // （BUG-5085，[SrsMinerResolver] 的契约）。
     if (isSrsGenerationBlocked(e)) rethrow;

@@ -39,7 +39,7 @@ abstract final class FushiToast {
       _toastNavigatorKey = key;
 
   /// 制卡结果通知的用户开关（[mineToastShown] 的接线点）。各 entry point 在拿到
-  /// `AppModel` 后装上读偏好的闭包（`AppModel.mineNoticeShown`）；没装时一律弹
+  /// `AppModel` 后装上读偏好的闭包（`AppModel.mineNoticeFilter`）；没装时一律弹
   /// （存量行为）。闭包每次现读偏好，设置页改完立即生效。
   ///
   /// 真值住在 [MineNotices.filter]——toast 之外还有弹窗就地提示与视频 OSD 两个出口，

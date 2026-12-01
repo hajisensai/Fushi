@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdateQuery;
+import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
@@ -298,25 +297,18 @@ final Provider<CompanionBridge> companionBridgeProvider =
         subscriptions
           ..add(
             db
-                .tableUpdates(
-                  TableUpdateQuery.onAllTables(
-                    <ResultSetImplementation<dynamic, dynamic>>[
-                      db.preferences,
-                      db.dictionaryMetadata,
-                    ],
-                  ),
+                .watchPrefRowsOrTablesChanged(
+                  <ResultSetImplementation<dynamic, dynamic>>[
+                    db.dictionaryMetadata,
+                  ],
                 )
                 .listen((_) => bridge.notifyPrefsChanged()),
           )
           ..add(
             // Settings values live in preferences: the Settings tab reloads.
-            db
-                .tableUpdates(
-                  TableUpdateQuery.onAllTables(
-                    <ResultSetImplementation<dynamic, dynamic>>[db.preferences],
-                  ),
-                )
-                .listen((_) => bridge.notifySettingsChanged()),
+            db.watchPrefRowsChanged().listen(
+              (_) => bridge.notifySettingsChanged(),
+            ),
           )
           ..add(
             db.watchDashboardDataChanges().listen(

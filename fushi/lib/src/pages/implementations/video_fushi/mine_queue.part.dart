@@ -135,7 +135,7 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
     final BaseAnkiRepository repo;
     try {
       repo = _providerContainer.read(ankiRepositoryProvider);
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       // 不静默：这里失败 = 这批待制卡本次没写（行还在，下次进页可写）。dispose 不能
       // 因此中断，所以记日志后返回。
       ErrorLogService.instance.log('mineVideoCard.flushStaged', error, stack);

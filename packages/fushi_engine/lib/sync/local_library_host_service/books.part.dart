@@ -190,7 +190,9 @@ final class LocalBookLibraryHost extends _LibraryHostModule
           (probe.hasMangaChapterDirs ||
               _servesOnlineMangaChapters(_onlineMangaReader, r)),
       mangaReadingMode: r.mangaReadingMode,
-      mangaReaderOverrides: _readerOverrideMap(readerOverridesByUid[r.uid]),
+      mangaReaderOverridesJson: _readerOverridesJson(
+        readerOverridesByUid[r.uid],
+      ),
       mangaReaderOverrideUpdatedAt: readerOverridesByUid[r.uid]?.updatedAt ?? 0,
       mangaReaderOverrideDeleted: readerOverridesByUid[r.uid]?.deleted ?? false,
       hasEmbeddedCover: coverPath != null,
@@ -229,19 +231,13 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     );
   }
 
-  Map<String, Object?> _readerOverrideMap(MangaReaderOverrideRow? row) {
-    if (row == null || row.deleted || row.overridesJson.isEmpty) {
-      return const <String, Object?>{};
-    }
+  /// 库行覆写文本 → 书目下发的规范化 JSON 对象文本（墓碑 / 空 / 坏文本 = `'{}'`）。
+  String _readerOverridesJson(MangaReaderOverrideRow? row) {
+    if (row == null || row.deleted || row.overridesJson.isEmpty) return '{}';
     try {
-      final Object? decoded = jsonDecode(row.overridesJson);
-      if (decoded is! Map) return const <String, Object?>{};
-      return <String, Object?>{
-        for (final MapEntry<Object?, Object?> e in decoded.entries)
-          e.key.toString(): e.value,
-      };
-    } catch (_) {
-      return const <String, Object?>{};
+      return canonicalMangaReaderOverridesJson(jsonDecode(row.overridesJson));
+    } on FormatException {
+      return '{}';
     }
   }
 

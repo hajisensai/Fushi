@@ -26,7 +26,6 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
-import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -273,7 +272,6 @@ class _FontStyleMemoSlot {
 
 final _FontStyleMemoSlot _fontStyleMemoInline = _FontStyleMemoSlot();
 final _FontStyleMemoSlot _fontStyleMemoUrl = _FontStyleMemoSlot();
-final Object _noSettingsFontStyleToken = Object();
 
 /// 测试用：清空两个字体 memo 槽，避免用例之间互相污染。
 @visibleForTesting
@@ -314,29 +312,21 @@ _DictionaryFontInputs _resolveDictionaryFontInputs(
   // 与词典语言一样必须进 memo 键。
   final String defaultContentLanguage = view != null
       ? view.prefs.defaultContentLanguage
-      : appModel.isDatabaseReady
-      ? appModel.prefsRepo.defaultContentLanguage
-      : '';
+      : appModel.prefsRepo.defaultContentLanguage;
   // 内容语言字体链：词典名 -> 释义语言。memo 键必须带上它，否则用户在词典设置里
-  // 改了语言、字体列表没变 -> 命中旧 memo -> 改了不生效。
-  // `dictRepo` 是 late 字段，且 `_databaseOpened` 先于它置位，所以这里不能只看
-  // settings 判空——初始化早期 / 测试 seam 会命中「DB 就绪但词典仓库还
-  // 没建」的窗口，直接读会抛 LateInitializationError。
-  // 未就绪时退化成空列表：只出兜底链，不做 per-dictionary 分流，不崩。
-  final List<Dictionary>? dictionaries = view != null
+  // 改了语言、字体列表没变 -> 命中旧 memo -> 改了不生效。词典仓库没装载就抛
+  // （BUG-5637），不退化成「没有词典」的兜底链。
+  final List<Dictionary> dictionaries = view != null
       ? view.dictionaries
-      : appModel.isDictionaryRepoReady
-      ? appModel.dictionaries
-      : null;
-  final List<DictionaryLanguageEntry> dictionaryLanguages = dictionaries != null
-      ? <DictionaryLanguageEntry>[
-          for (final Dictionary d in dictionaries)
-            DictionaryLanguageEntry(
-              name: d.name,
-              glossaryLanguage: d.effectiveTargetLanguage,
-            ),
-        ]
-      : const <DictionaryLanguageEntry>[];
+      : appModel.dictionaries;
+  final List<DictionaryLanguageEntry> dictionaryLanguages =
+      <DictionaryLanguageEntry>[
+        for (final Dictionary d in dictionaries)
+          DictionaryLanguageEntry(
+            name: d.name,
+            glossaryLanguage: d.effectiveTargetLanguage,
+          ),
+      ];
   final String languageFingerprint = dictionaryLanguages
       .map((DictionaryLanguageEntry e) => '${e.name}=${e.glossaryLanguage}')
       .join('|');
@@ -369,18 +359,15 @@ typedef ExtensionDictionaryFont = ({
 ///   * 兜底链挂在 `#entries-container` 而不是 `html, body`（shadow root 里没有后两者）。
 ///
 /// 按指纹 memo：它挂在每次查词都会调用的 provider 上。
-ExtensionDictionaryFont browserExtensionDictionaryFont(AppModel appModel) {
-  ReaderSettings? settings;
-  try {
-    settings = ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-  } catch (_) {
-    // 早期 / 测试 seam 里 AppModel 的 late 字段可能还没赋值：与「没配字体」同义。
-  }
-  if (settings == null) return _kNoExtensionDictionaryFont;
-  return _extensionDictionaryFontFrom(
-    _resolveDictionaryFontInputs(appModel, settings),
-  );
-}
+///
+/// 偏好没装载就抛（扩展端点只在初始化完成后起），不当成「没配字体」。
+ExtensionDictionaryFont browserExtensionDictionaryFont(AppModel appModel) =>
+    _extensionDictionaryFontFrom(
+      _resolveDictionaryFontInputs(
+        appModel,
+        ReaderFushiSource.resolveEffectiveReaderSettings(appModel),
+      ),
+    );
 
 /// 反馈 biLEesNqWb：[browserExtensionDictionaryFont] 按浏览器扩展所选的**非激活**配置
 /// 算——词典字体列表取 [view] 合成的阅读器设置，语言分流取 [view] 的词典与默认内容
@@ -390,8 +377,7 @@ ExtensionDictionaryFont browserExtensionDictionaryFontForView(
   AppModel appModel,
   ProfileSettingsView view,
 ) {
-  if (!appModel.isDatabaseReady) return _kNoExtensionDictionaryFont;
-  final ReaderSettings settings = ReaderSettings(appModel.database)
+  final ReaderSettings settings = ReaderSettings.onCore(appModel.prefsRepo.core)
     ..applyPrefsSnapshot(view.prefsMap);
   appModel.extensionProfileViewDictionaryFontPaths.addAll(
     enabledDictionaryFontPaths(settings.dictionaryFonts),
@@ -469,12 +455,6 @@ typedef _ExtensionDictionaryFont = ({
 
 _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
 
-const ExtensionDictionaryFont _kNoExtensionDictionaryFont = (
-  faces: <Map<String, String>>[],
-  css: '',
-  languages: <String, String>{},
-);
-
 ({String cacheKey, Object cacheToken, String js}) _dictionaryFontStyleJsMemo(
   AppModel appModel, {
   String Function(String safePath)? fontUrlBuilder,
@@ -494,19 +474,10 @@ const ExtensionDictionaryFont _kNoExtensionDictionaryFont = (
   // 的白名单（configuredDictionaryFontPaths）必须解析出与这里同一份设置，两边分叉
   // 就是「CSS 里引了某个字体、拦截器却回 403」的哑失败。所以取值统一走
   // [ReaderFushiSource.resolveEffectiveReaderSettings]，不要在这里重新拼一次。
-  // 拿不到（DB / prefs 仓库未就绪）时退回不注入字体，与修复前一致。
-  final ReaderSettings? settings =
-      ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-  if (settings == null) {
-    return (
-      cacheKey: 'no-settings',
-      cacheToken: _noSettingsFontStyleToken,
-      js: '',
-    );
-  }
+  // 偏好没装载就抛（查词界面只在初始化完成后出现），不退回「不注入字体」。
   final _DictionaryFontInputs inputs = _resolveDictionaryFontInputs(
     appModel,
-    settings,
+    ReaderFushiSource.resolveEffectiveReaderSettings(appModel),
   );
   final List<Map<String, dynamic>> fonts = inputs.fonts;
   final List<String> allowedDirectories = inputs.allowedDirectories;
@@ -877,19 +848,12 @@ ${_popupEntriesMetaJs(result, pending: pending, idle: idle)}
 /// `dir` 取 `WheelEvent.deltaY` 的符号，`mods` 是必须**恰好**按下的修饰键集合
 /// （popup.js 侧全等比对，Alt+滚轮绝不会被 Ctrl+Alt+滚轮误触）。绑定为空时发空表，
 /// popup.js 据此关掉该方向（而不是回退到默认，否则用户清空绑定等于没清）。
-String popupEntryWheelBindingsJson(
-  FushiShortcutRegistry registry,
-  TargetPlatform platform,
-) {
-  // 注册表还没装载时（弹窗进程的精简初始化早于 loadShortcutRegistry，或测试里的
-  // 裸 registry）每个动作都读到空绑定 —— 而空表在 popup.js 那边的语义是「用户关掉
-  // 了这个方向」，直接下发会让 Alt+滚轮静默失效。这种情况下回落到平台默认表。
-  final Map<ShortcutAction, ShortcutBindingSet>? fallback = registry.isLoaded
-      ? null
-      : ShortcutDefaults.forPlatform(platform);
-  List<WheelBinding> bindingsOf(ShortcutAction action) => fallback == null
-      ? registry.bindingsFor(action).wheelBindings
-      : (fallback[action]?.wheelBindings ?? const <WheelBinding>[]);
+String popupEntryWheelBindingsJson(FushiShortcutRegistry registry) {
+  // 注册表与偏好一起装载（主进程 / 弹窗进程初始化里 loadShortcutRegistry 紧跟偏好装载），
+  // 装载前读直接抛 PrefsNotLoadedError：空表在 popup.js 那边是「用户关掉了这个方向」，
+  // 回落平台默认又是拿出厂值冒充用户设置，两样都不下发。
+  List<WheelBinding> bindingsOf(ShortcutAction action) =>
+      registry.bindingsFor(action).wheelBindings;
   List<Map<String, Object>> encode(ShortcutAction action) =>
       <Map<String, Object>>[
         for (final WheelBinding b in bindingsOf(action))
@@ -936,17 +900,10 @@ String _webKeyName(LogicalKeyboardKey key) {
 ///
 /// `mods` 是必须**恰好**按下的修饰键集合（popup.js 侧全等比对，Ctrl+Enter 绝不会被
 /// Ctrl+Shift+Enter 误触）。空表 = 未绑/用户清空 → popup.js 关掉该动作的键盘触发（而不是
-/// 回退默认，否则「清空」等于没清）。注册表未装载时回落平台默认，理由同滚轮那条。
-String popupKeyBindingsJson(
-  FushiShortcutRegistry registry,
-  TargetPlatform platform,
-) {
-  final Map<ShortcutAction, ShortcutBindingSet>? fallback = registry.isLoaded
-      ? null
-      : ShortcutDefaults.forPlatform(platform);
-  List<InputBinding> bindingsOf(ShortcutAction action) => fallback == null
-      ? registry.bindingsFor(action).keyboardBindings
-      : (fallback[action]?.keyboardBindings ?? const <InputBinding>[]);
+/// 回退默认，否则「清空」等于没清）。注册表装载前读抛，理由同滚轮那条。
+String popupKeyBindingsJson(FushiShortcutRegistry registry) {
+  List<InputBinding> bindingsOf(ShortcutAction action) =>
+      registry.bindingsFor(action).keyboardBindings;
   List<Map<String, Object>> encode(ShortcutAction action) =>
       <Map<String, Object>>[
         for (final InputBinding b in bindingsOf(action))
@@ -972,17 +929,14 @@ String popupKeyBindingsJson(
 
 /// 「＋」按钮的制卡快捷键提示整句（如 `Create card (Ctrl+Enter)`）。[action] 为 null
 /// 或该动作没有键盘绑定（用户清空 / 移动端）时返回空串，popup.js 据此不提示。取第一条
-/// 键盘绑定；注册表未装载时回落平台默认，与 [popupKeyBindingsJson] 同口径。
+/// 键盘绑定；注册表装载前读抛，与 [popupKeyBindingsJson] 同口径。
 String popupMineShortcutHint(
   FushiShortcutRegistry registry,
   TargetPlatform platform,
   ShortcutAction? action,
 ) {
   if (action == null) return '';
-  final List<InputBinding> keys = registry.isLoaded
-      ? registry.bindingsFor(action).keyboardBindings
-      : (ShortcutDefaults.forPlatform(platform)[action]?.keyboardBindings ??
-            const <InputBinding>[]);
+  final List<InputBinding> keys = registry.bindingsFor(action).keyboardBindings;
   if (keys.isEmpty) return '';
   return t.popup_mine_shortcut_hint(
     shortcut: joinShortcutDisplayParts(
@@ -1141,13 +1095,12 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       _dictionaryFontStyleJsMemo(appModel, fontUrlBuilder: fontUrlBuilder);
   final String wheelBindingsJson = popupEntryWheelBindingsJson(
     appModel.shortcutRegistry,
-    theme.platform,
   );
   // 弹窗键盘绑定只对 **app 外**的裸 WebView2 表面（全局查词窗 / 剪贴板面板）下发真值。
   // in-app 宿主显式收 `null` 关掉 JS 侧判定，键盘由 Flutter 的单一消费者派发。
   // 两边同时启用会让同一次按键跨 WebView/Flutter 边界重复制卡。
   final String popupKeyBindings = options.globalLookup
-      ? popupKeyBindingsJson(appModel.shortcutRegistry, theme.platform)
+      ? popupKeyBindingsJson(appModel.shortcutRegistry)
       : 'null';
   final String mineShortcutHint = popupMineShortcutHint(
     appModel.shortcutRegistry,

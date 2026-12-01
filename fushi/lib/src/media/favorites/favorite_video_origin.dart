@@ -34,7 +34,7 @@ import 'package:fushi/src/sync/remote_library_cache.dart';
 import 'package:fushi/src/sync/remote_library_source.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart'
-    show SyncBackend, SyncBackendType, resolveSyncBackend;
+    show SyncRemote, SyncBackendType, resolveSyncBackend;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -123,7 +123,7 @@ final class FavoriteVideoOriginSources {
             cloudRemoteLibrarySourceId(type.name) != sourceId) {
           return null;
         }
-        final SyncBackend backend = resolveSyncBackend(type);
+        final SyncRemote backend = resolveSyncBackend(type);
         if (!await backend.restoreAuth(syncRepo)) return null;
         final CloudRemoteVideoClient cloud = CloudRemoteVideoClient(
           backend: backend,

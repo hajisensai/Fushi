@@ -522,7 +522,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
             isDesktop: isDesktop,
           );
       if (_s.mounted) toastAudiobookClipDelivery(delivered);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaReadAloud.exportClip', error, stack);
       if (_s.mounted) {
         FushiToast.show(
@@ -716,7 +716,7 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
       }
       c.start(fromPage: _s._currentPage);
       _rebuild();
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaFushiPage.readAloud', error, stack);
       FushiToast.show(
         msg: t.audiobook_tts_start_failed,
