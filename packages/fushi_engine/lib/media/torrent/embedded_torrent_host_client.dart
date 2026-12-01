@@ -110,6 +110,20 @@ class EmbeddedTorrentHostClient {
     return restored;
   }
 
+  /// 把一份新的保留登记推给这个宿主（app 与服务端共用这一处）：登记第一次完整、宿主
+  /// 之前因登记不完整跳过了恢复时，宿主顺带补做；补回了种子就立刻重开 discovery，
+  /// 不等下一次维护时钟。宿主已关 / 推送途中被关（换库 / 数据根迁移 / 工作 isolate
+  /// 退出）时什么也不做：它关前已按上一份登记存过 resume，下一次打开按当时的登记恢复。
+  Future<void> publishRetention(TorrentRetention retention) async {
+    if (isClosed) return;
+    try {
+      final int restored = await updateRetention(retention);
+      if (restored > 0) await reconcileNetworkDiscoveryState();
+    } on EmbeddedTorrentWorkerClosed {
+      // 见上：关闭与推送竞发。
+    }
+  }
+
   /// 见 [EmbeddedTorrentHost.saveResumeSnapshot]（按宿主持有的保留集合剪枝）。
   Future<int?> saveResumeSnapshot({bool force = false}) =>
       _worker.run(_saveResumeSnapshot(force));

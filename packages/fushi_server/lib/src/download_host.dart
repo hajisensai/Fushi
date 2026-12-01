@@ -28,7 +28,6 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
     show
         EmbeddedTorrentHostFactory,
         EmbeddedTorrentHostOpenArgs,
-        EmbeddedTorrentWorkerClosed,
         openEmbeddedTorrentHost;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend_selection.dart';
@@ -127,9 +126,6 @@ class ServerDownloadHost implements HostDownloadHost {
   /// 内置引擎宿主自己的维护时钟周期（反吸血 + 上传 / 做种策略扫描 + resume 落盘，
   /// 见 [EmbeddedTorrentHost.runMaintenance]；生产 20 秒，测试缩短）。
   final Duration maintenanceInterval;
-
-  /// 任务表变更 → 重报 downloadJobs 这一类持有者（[start] 解析到内置引擎时订阅）。
-  StreamSubscription<List<VideoDownloadJobRow>>? _jobsRetention;
 
   /// 保留登记推给宿主的串行队列（任务表与租约的变更可能挨着来）。
   Future<void> _retentionPublishes = Future<void>.value();
@@ -375,14 +371,9 @@ class ServerDownloadHost implements HostDownloadHost {
   Future<void> _publishTorrentRetention() {
     final Future<void> next = _retentionPublishes.then((_) async {
       final EmbeddedTorrentHostClient? host = _embedded.current;
-      if (host == null || host.isClosed) return;
+      if (host == null) return;
       try {
-        final int restored = await host.updateRetention(
-          await _refreshTorrentRetention(),
-        );
-        if (restored > 0) await host.reconcileNetworkDiscoveryState();
-      } on EmbeddedTorrentWorkerClosed {
-        // 推送途中宿主被关：它关前已按上一份登记存过 resume。
+        await host.publishRetention(await _refreshTorrentRetention());
       } on Object catch (e, st) {
         engineLog.log('ServerDownloadHost.publishTorrentRetention', e, st);
       }
@@ -419,11 +410,6 @@ class ServerDownloadHost implements HostDownloadHost {
     // 资源索引器：与 app 同一份用户 BT 站清单 + 同一个 Torznab 偏好键（同一张
     // preferences 表）。订阅服务的在场校验看它，客户端搜到的 provider id 才对得上。
     _startPipeline(_buildRegistry());
-    if (_resolvedBackend == ServerConfig.torrentEngineEmbedded) {
-      _jobsRetention ??= db.watchVideoDownloadJobs().listen(
-        (List<VideoDownloadJobRow> _) => unawaited(_publishTorrentRetention()),
-      );
-    }
     // 有远程租约就立刻起内置引擎：已配对设备交来的种子随本机启动续传，而不是等
     // 对端下一次轮询才把 session 拉起来。
     if (_resolvedBackend == ServerConfig.torrentEngineEmbedded &&
@@ -497,6 +483,9 @@ class ServerDownloadHost implements HostDownloadHost {
     defaultTargetSourceId: () async => _sourceId,
     embeddedCheckpoint: HostProvided<DownloadEmbeddedCheckpoint>(
       _checkpointEmbedded,
+    ),
+    retentionRefresh: HostProvided<DownloadRetentionRefresh>(
+      _publishTorrentRetention,
     ),
     downloadOnlyCompleted: const HostNotYetWired<DownloadOnlyCompletedHandler>(
       '有声书「只下载」完成后的转录后入库队列：服务端没有转录队列'
@@ -710,8 +699,6 @@ class ServerDownloadHost implements HostDownloadHost {
   Future<void> stop() async {
     // 等在途的索引器重载落地，否则它会在 stop 之后再起一套没人关的管线。
     await _reloadOps;
-    await _jobsRetention?.cancel();
-    _jobsRetention = null;
     final DownloadRuntime? runtime = _runtime;
     _runtime = null;
     _subscriptions = null;

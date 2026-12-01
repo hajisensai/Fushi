@@ -10450,6 +10450,12 @@ class AppModel
                 _checkpointEmbeddedVideoDownload(job, callback),
           ),
         ),
+        // 任务表一变就重报保留登记（引擎运行时订阅任务表，与服务端同一个信号源）。
+        retentionRefresh: HostProvided<DownloadRetentionRefresh>(
+          () => session.runResourceCallback<void>(
+            _refreshEmbeddedTorrentRetentionTick,
+          ),
+        ),
         // 「只下载」有声书（CoreAudio/TMW 合集单卷）下完：同样交执行器分类——
         // 只有音频 → 转录后入库队列（开关关 / 本机无 ASR 时什么也不做，任务
         // 面板的「配对」入口照旧）。
@@ -10759,20 +10765,10 @@ class AppModel
     return retention;
   }
 
-  /// 保留集合推给在跑的宿主。登记第一次完整、宿主之前因登记不完整跳过了恢复时，
-  /// 宿主顺带补做；补回了种子就立刻重开 discovery，不等下一次维护 tick。
-  /// 没有宿主 / 宿主正在关：没有要推的对象，下一次打开按当时的登记恢复。
-  Future<void> _publishTorrentRetention(TorrentRetention retention) async {
-    final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
-    if (host == null || host.isClosed) return;
-    try {
-      final int restored = await host.updateRetention(retention);
-      if (restored > 0) await host.reconcileNetworkDiscoveryState();
-    } on EmbeddedTorrentWorkerClosed {
-      // 推送途中宿主被关（换库 / 数据根迁移 / 工作 isolate 退出）：它关前已按
-      // 上一份登记存过 resume，下一次打开按当时的登记恢复。
-    }
-  }
+  /// 保留集合推给在跑的宿主（[EmbeddedTorrentHostClient.publishRetention]，与服务端
+  /// 同一处）。没有宿主：没有要推的对象，下一次打开按当时的登记恢复。
+  Future<void> _publishTorrentRetention(TorrentRetention retention) async =>
+      _embeddedTorrentHost?.publishRetention(retention);
 
   /// 启动 / 恢复流程里刷新登记并返回保留集合。
   ///
@@ -11541,17 +11537,20 @@ class AppModel
     await session.whileOpen(_ensureEmbeddedTorrentHost());
   }
 
-  /// 旧下载服务每 tick 把保留登记刷到宿主：宿主自己的维护时钟按它剪枝 resume
-  /// （[EmbeddedTorrentHost.runMaintenance]），登记跟不上就会剪掉刚投递的任务。没有
-  /// 会话时不为此读库。[callback] 指向发起这一 tick 的下载服务所属的那一代（资源回调：
-  /// 那一代关闭途中在飞的这一 tick 照常刷完）。
+  /// 把保留登记刷到宿主：宿主自己的维护时钟按它剪枝 resume
+  /// （[EmbeddedTorrentHost.runMaintenance]），登记跟不上就会剪掉刚投递的任务。两个来路：
+  /// 下载运行时的任务表观察（任务行变了）与旧下载服务的 tick（旧计划没有别的变更信号）。
+  /// 没有会话时不为此读库。[callback] 指向发起它的资源所属的那一代（资源回调：那一代
+  /// 关闭途中在飞的这一次照常刷完）。
   Future<void> _refreshEmbeddedTorrentRetentionTick(
     SessionCallback callback,
   ) async {
-    final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
-    if (_embeddedTorrentHost == null || store == null) return;
+    if (_embeddedTorrentHost == null) return;
     try {
-      await _refreshTorrentRetentionInCallback(store, callback);
+      await _refreshTorrentRetentionInCallback(
+        _animeDownloadPlanStore,
+        callback,
+      );
     } catch (e) {
       // 刷新失败不打断下载轮询（下轮再试），但必须留痕：登记长期跟不上等于剪枝
       // 按旧集合删 resume，静默吞掉用户和开发者都看不见。

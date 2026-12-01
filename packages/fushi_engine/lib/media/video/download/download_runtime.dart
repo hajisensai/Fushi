@@ -14,9 +14,11 @@
 /// （`packages/fushi_engine/test/media/video/download/download_runtime_assembly_guard_test.dart`）。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/host_slot.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart'
@@ -39,6 +41,10 @@ import 'package:fushi_engine/updates/update_feed_port.dart';
 /// 内置引擎接到一个新任务之后的 resume checkpoint（保留集合按库刷新 + 强制落盘）。
 typedef DownloadEmbeddedCheckpoint =
     Future<void> Function(VideoDownloadJobRow job);
+
+/// 任务表变了：内置引擎保留登记里 downloadJobs 这一类持有者重报全量并推给宿主（宿主
+/// 自己的维护时钟按登记剪枝 resume，登记跟不上就会剪掉刚投递 / 刚删掉的任务）。
+typedef DownloadRetentionRefresh = Future<void> Function();
 
 /// 「只下载」任务完成后的后续（有声书：排进转录后入库队列）。
 typedef DownloadOnlyCompletedHandler =
@@ -72,6 +78,7 @@ final class DownloadRuntimeAssembly {
     required this.manualTorrentDirectory,
     required this.defaultTargetSourceId,
     required this.embeddedCheckpoint,
+    required this.retentionRefresh,
     required this.downloadOnlyCompleted,
     required this.updateFeed,
     required this.discArtwork,
@@ -123,6 +130,7 @@ final class DownloadRuntimeAssembly {
   final Future<int?> Function() defaultTargetSourceId;
 
   final HostSlot<DownloadEmbeddedCheckpoint> embeddedCheckpoint;
+  final HostSlot<DownloadRetentionRefresh> retentionRefresh;
   final HostSlot<DownloadOnlyCompletedHandler> downloadOnlyCompleted;
   final HostSlot<UpdateFeedPublisher> updateFeed;
   final HostSlot<DiscCollectionReadyHook> discArtwork;
@@ -132,6 +140,7 @@ final class DownloadRuntimeAssembly {
   /// 可以不接的那几项（`server-parity-gaps.md` 的下载运行时钩子表由它生成）。
   List<HostSlotEntry> get slots => <HostSlotEntry>[
     HostSlotEntry('embeddedCheckpoint', embeddedCheckpoint),
+    HostSlotEntry('retentionRefresh', retentionRefresh),
     HostSlotEntry('downloadOnlyCompleted', downloadOnlyCompleted),
     HostSlotEntry('updateFeed', updateFeed),
     HostSlotEntry('discArtwork', discArtwork),
@@ -142,7 +151,7 @@ final class DownloadRuntimeAssembly {
 
 /// 一套在跑的下载运行时：管线 + 订阅，整体起、整体停。
 final class DownloadRuntime {
-  DownloadRuntime._(this.pipeline, this.subscriptions);
+  DownloadRuntime._(this.pipeline, this.subscriptions, this._jobsWatch);
 
   /// 按 [assembly] 建好管线与订阅并起跑。
   factory DownloadRuntime.start(DownloadRuntimeAssembly assembly) {
@@ -188,15 +197,31 @@ final class DownloadRuntime {
       pipeline.dispose().ignore();
       rethrow;
     }
-    return DownloadRuntime._(pipeline, subscriptions);
+    // 任务表一变就让宿主重报保留登记（app 与服务端同一个信号源，不再各靠一个定时器）。
+    final DownloadRetentionRefresh? refresh =
+        assembly.retentionRefresh.valueOrNull;
+    final StreamSubscription<List<VideoDownloadJobRow>>? jobsWatch =
+        refresh == null
+        ? null
+        : assembly.database.watchVideoDownloadJobs().listen(
+            (List<VideoDownloadJobRow> _) => unawaited(
+              refresh().catchError(
+                (Object e, StackTrace st) =>
+                    engineLog.log('DownloadRuntime.retentionRefresh', e, st),
+              ),
+            ),
+          );
+    return DownloadRuntime._(pipeline, subscriptions, jobsWatch);
   }
 
   final VideoDownloadPipelineService pipeline;
   final VideoDownloadSubscriptionService subscriptions;
+  final StreamSubscription<List<VideoDownloadJobRow>>? _jobsWatch;
 
-  /// 先停进料（订阅），再排空管线。[drainTimeout] 见
+  /// 先停进料（任务表观察、订阅），再排空管线。[drainTimeout] 见
   /// [VideoDownloadPipelineService.dispose]。
   Future<void> dispose({Duration? drainTimeout}) async {
+    await _jobsWatch?.cancel();
     await subscriptions.dispose();
     await pipeline.dispose(drainTimeout: drainTimeout);
   }
