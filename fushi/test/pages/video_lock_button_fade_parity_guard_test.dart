@@ -45,13 +45,26 @@ void main() {
       isTrue,
       reason: '仍按桌面 / 移动派生时长',
     );
+    // 两档时长是带文档的具名常量（动画时长不写裸 Duration 字面量，见
+    // motion_type_token_guard_test.dart），getter 按桌面 / 移动在两者之间选。
     expect(
-      src.contains('? const Duration(milliseconds: 150)'),
+      RegExp(
+        r'\?\s*_kDesktopVideoControlsFade\s*:\s*_kMobileVideoControlsFade',
+      ).hasMatch(src),
+      isTrue,
+      reason: 'getter 应按桌面 / 移动在两档具名常量之间选',
+    );
+    expect(
+      src.contains(
+        'const Duration _kDesktopVideoControlsFade = Duration(milliseconds: 150);',
+      ),
       isTrue,
       reason: '桌面应为 150ms（对齐 media_kit 桌面默认）',
     );
     expect(
-      src.contains(': const Duration(milliseconds: 300)'),
+      src.contains(
+        'const Duration _kMobileVideoControlsFade = Duration(milliseconds: 300);',
+      ),
       isTrue,
       reason: '移动应为 300ms（对齐 media_kit 移动默认）',
     );

@@ -16,8 +16,9 @@ import '../helpers/source_guard.dart';
 ///    `PageFocusOwnership.reclaim` 在判据放行后与 Flutter 焦点一起恢复；
 /// 2. 持有 `PageFocusOwnership` 的页面模块——页面库连同它的 part，以及 part
 ///    所在目录（页面的私有模块目录，如 `video_fushi/`、`reader_fushi/`、
-///    `manga/reader/`）下的全部库——不得绕过它裸调 `requestFocus`；页面内两个
-///    Flutter 节点之间的搬运按**接收者节点 + 处数**逐个登记
+///    `manga_fushi/`，以及登记在 [_ownerOwnDirModules] 的 `manga/reader/`）
+///    下的全部库——不得绕过它裸调 `requestFocus`；页面内两个 Flutter 节点之间
+///    的搬运按**接收者节点 + 处数**逐个登记
 ///    （[_intraPageFocusTransfer]），不整份文件豁免；
 /// 3. 原生表面宿主按**传递闭包**推导：直接构造原生表面的类，以及（经登记的原生
 ///    表面组件 [_surfaceComponents]）构造 / 混入 / 继承 / 引用它们的类，一路推到
@@ -105,7 +106,10 @@ void main() {
   });
 
   test('持焦页面不得绕过 PageFocusOwnership 裸调 requestFocus', () {
-    final _Model model = _Model(sources);
+    final _Model model = _Model(
+      sources,
+      registeredModuleDirs: _ownerOwnDirModules.keys.toSet(),
+    );
     expect(
       model.ownerLibraries,
       containsAll(_requiredOwners),
@@ -125,7 +129,7 @@ void main() {
       containsAll(<String>[
         'lib/src/pages/implementations/video_fushi',
         'lib/src/pages/implementations/reader_fushi',
-        'lib/src/media/manga/reader',
+        'lib/src/media/manga/reader/manga_fushi',
       ]),
       reason: '持焦页面的模块目录（part 所在目录）必须纳入扫描',
     );
@@ -137,6 +141,19 @@ void main() {
           reason: '模块目录 $dir 是持焦库 $owner 所在（或上级）目录，会把整个共享目录当成页面模块',
         );
       }
+    }
+    for (final String dir in _ownerOwnDirModules.keys) {
+      final List<String> owners = <String>[
+        for (final String owner in model.ownerLibraries)
+          if (_dirOf(owner) == dir) owner,
+      ];
+      expect(
+        owners,
+        hasLength(1),
+        reason:
+            '_ownerOwnDirModules 登记的 $dir 必须正好直接含一个持焦库'
+            '（实际 $owners：0 个是登记过期，2 个以上是共享目录）',
+      );
     }
     for (final _Source s in sources) {
       if (!model.inOwnerModule(s)) continue;
@@ -282,6 +299,16 @@ const Set<String> _requiredOwners = <String>{
   'lib/src/pages/implementations/web_video_fushi_page.dart',
   'lib/src/pages/implementations/srs/srs_review_page.dart',
   'lib/src/pages/implementations/srs/srs_browse_page.dart',
+};
+
+/// 持焦库**自己所在**、整个目录都属于这一个页面的模块目录（目录 → 理由）。part 的
+/// 专属子目录由 [_Model.ownerModuleDirs] 自动推导；持焦库所在目录一般是共享目录
+/// （`pages/implementations/`），推导规则不收，确属页面私有的在这里登记。登记的
+/// 目录必须正好直接含一个持焦库（含两个以上即共享目录，一个都没有即过期）。
+const Map<String, String> _ownerOwnDirModules = <String, String>{
+  'lib/src/media/manga/reader':
+      '漫画阅读器的私有组件（manga_reader_chrome、页网格、设置面板、朗读条等）'
+      '与页面库 manga_fushi_page.dart 同在此目录，整目录只服务漫画阅读器',
 };
 
 /// 持焦页面模块里允许裸 `<接收者>.requestFocus()` 的**节点**（按文件 → 接收者 →
@@ -519,11 +546,14 @@ final RegExp _topLevelName = RegExp(
 );
 
 class _Model {
-  _Model(this.sources)
+  _Model(this.sources, {this.registeredModuleDirs = const <String>{}})
     : byPath = <String, _Source>{for (final _Source s in sources) s.path: s};
 
   final List<_Source> sources;
   final Map<String, _Source> byPath;
+
+  /// 登记的、持焦库自己所在的模块目录（[_ownerOwnDirModules]）。
+  final Set<String> registeredModuleDirs;
 
   /// 构造 PageFocusOwnership 的库（类本身所在文件除外）。
   late final Set<String> ownerLibraries = <String>{
@@ -533,9 +563,9 @@ class _Model {
         s.library,
   };
 
-  /// 持焦页面的模块目录：它的 part 文件所在的**专属子目录**。目录下的独立库（如
-  /// `manga_reader_chrome.dart`、`video_fushi/` 里的非 part 组件）是页面的私有
-  /// 组成部分，同样不得绕过所有者裸调 requestFocus。part 与持焦库同目录（或在它
+  /// 持焦页面的模块目录：它的 part 文件所在的**专属子目录**（`video_fushi/`、
+  /// `reader_fushi/`、`manga_fushi/`）。目录下的独立库（如 `video_fushi/` 里的非
+  /// part 组件）是页面的私有组成部分，同样不得绕过所有者裸调 requestFocus。part 与持焦库同目录（或在它
   /// 的上级目录）时那是共享目录、不是页面模块，不算——否则整个
   /// `pages/implementations/` 都会被当成页面模块扫描。
   late final Set<String> ownerModuleDirs = <String>{
@@ -549,7 +579,10 @@ class _Model {
   /// [s] 属于某个持焦页面模块：本身是持焦库（或其 part），或位于模块目录下。
   bool inOwnerModule(_Source s) =>
       ownerLibraries.contains(s.library) ||
-      ownerModuleDirs.any((String d) => s.path.startsWith('$d/'));
+      <String>{
+        ...ownerModuleDirs,
+        ...registeredModuleDirs,
+      }.any((String d) => s.path.startsWith('$d/'));
 
   late final List<_Unit> units = <_Unit>[
     for (final _Source s in sources) ..._unitsOf(s),
