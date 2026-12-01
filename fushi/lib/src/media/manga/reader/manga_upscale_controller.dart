@@ -420,6 +420,7 @@ class MangaUpscaleModelAsset extends ModelAsset {
   /// 取消订阅即取消：下载器是 `async*`，取消在下一块数据处生效并在 `finally` 里
   /// 关连接，订阅的 `cancel()` 等它跑完才返回。
   @override
+  @visibleForOverriding
   Stream<ModelAssetItemProgress> install() =>
       _download(dir, <MangaUpscaleModelFile>[file])
           .where((ModelDownloadEvent e) => !e.done)

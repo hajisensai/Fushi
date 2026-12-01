@@ -19,6 +19,7 @@ import 'package:fushi/src/asr_host/asr_host.dart'
 import 'package:fushi/src/asr_host/gpu_acceleration.dart'
     show GpuRuntimeAsset, gpuRuntimeToDownloadForUi;
 import 'package:fushi/src/asr_host/gpu_runtime_pack.dart' show GpuRuntimeStore;
+import 'package:meta/meta.dart' show visibleForOverriding;
 
 /// 识别模型包的单飞键：一个包一份目录（同包不同变体共享 `vocab` 等文件，也不能
 /// 并发写）。
@@ -124,6 +125,7 @@ class AsrPackAsset extends ModelAsset {
   Future<ModelAssetReadiness> readiness() async => _readiness(await _status());
 
   @override
+  @visibleForOverriding
   Stream<ModelAssetItemProgress> install() =>
       _download().where((ModelDownloadEvent e) => !e.done).map(_item);
 
@@ -186,6 +188,7 @@ class AsrSongAsset extends ModelAsset {
   }
 
   @override
+  @visibleForOverriding
   Stream<ModelAssetItemProgress> install() async* {
     final AsrTranscribePlan mix = await mixedService.plan(
       language: language,

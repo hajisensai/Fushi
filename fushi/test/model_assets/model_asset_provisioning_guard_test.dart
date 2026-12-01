@@ -21,8 +21,11 @@
 //    下载只能从 provider 的 `install` 走到：其余每个能从外面调的入口（公开顶层声明、
 //    别的类、provider 里 `install` 以外的公开成员含 static）连同它经私有名可达的
 //    全部声明一起判，下载到盘就红——公开包装转调私有下载流、provider 里另开公开
-//    static 下载、别的公开成员调构造接线进私有字段的下载流，都算绕过 `install`
-//    （provider 的构造只接线、不算入口）；
+//    static 下载、别的公开成员调构造接线进私有字段的下载流、同文件里直接调
+//    `.install`，都算绕过 `install`。provider 的构造只免检初始化列表（那是给私有
+//    字段接线），构造体与 factory 照样是入口。跨库直调 `install` 由语言层拦：
+//    `ModelAsset.install` 与每个 provider 的覆写都标 `@visibleForOverriding`（本守卫
+//    核对覆写带着它），库外一调用就是 analyzer warning；
 // 2. [_wrappedPrimitives]：只定义下载流，由登记的 provider 文件包成 `ModelAsset`
 //    （守卫核对 provider 确实 `extends ModelAsset` 且经登记的库拿到它）；
 // 3. [_pending]：还没收编的模型下载，写明 BUG 号（BUG 文件须存在）；
@@ -392,8 +395,14 @@ String? _declarationName(String header) {
     r'(?:class|mixin|enum|typedef|extension(?:\s+type)?)\s+(\w+)',
   ).firstMatch(header);
   if (type != null) return type.group(1);
-  final int stop = header.indexOf(RegExp(r'[(={;]'));
-  final String prefix = stop < 0 ? header : header.substring(0, stop);
+  // 返回 / 参数类型里的函数类型 `T Function(...)` 先抹成一个类型名，免得把它的
+  // 参数表当成声明名后面那个 `(`（`Stream<X> Function() tearOff() => ...`）。
+  final String flat = header.replaceAll(
+    RegExp(r'\bFunction\s*(?:<[^<>]*>)?\s*\((?:[^()]|\([^()]*\))*\)\??'),
+    'Fn',
+  );
+  final int stop = flat.indexOf(RegExp(r'[(={;]'));
+  final String prefix = stop < 0 ? flat : flat.substring(0, stop);
   return RegExp(r'(\w+)\s*(?:<[^<>]*>)?\s*$').firstMatch(prefix)?.group(1);
 }
 
@@ -416,14 +425,17 @@ bool _isConstructor(String className, _TopLevel member) => RegExp(
   '^(?:const\\s+|factory\\s+|external\\s+)*$className(?:\\.\\w+)?\\s*\\(',
 ).hasMatch(member.header);
 
-/// 构造函数初始化列表里给私有字段赋的值，各算一个以字段名命名的声明——私有字段
-/// 的「定义」就是这些赋值：别的成员调 `_download(...)` 时，可达闭包里要带上构造里
-/// 塞给它的下载流。
-List<_TopLevel> _fieldInitializers(_TopLevel ctor) {
+/// 把构造函数拆成两半：
+/// - `fields`：初始化列表里给私有字段赋的值，各算一个以字段名命名的声明——私有字段
+///   的「定义」就是这些赋值：别的成员调 `_download(...)` 时，可达闭包里要带上构造里
+///   塞给它的下载流；
+/// - `entry`：去掉初始化列表后剩下的部分（参数表 + 构造体；factory / 无初始化列表
+///   的构造就是整段）。它在构造时就执行，按入口判。
+({List<_TopLevel> fields, String entry}) _splitConstructor(_TopLevel ctor) {
   final String code = ctor.code;
   final String skel = _DartScrubber(code, blankStrings: true).run();
   final int open = skel.indexOf('(');
-  if (open < 0) return const <_TopLevel>[];
+  if (open < 0) return (fields: const <_TopLevel>[], entry: code);
   int depth = 0;
   int i = open;
   for (; i < skel.length; i++) {
@@ -435,7 +447,9 @@ List<_TopLevel> _fieldInitializers(_TopLevel ctor) {
     }
   }
   final int colon = skel.indexOf(RegExp(r'\S'), i + 1);
-  if (colon < 0 || skel[colon] != ':') return const <_TopLevel>[];
+  if (colon < 0 || skel[colon] != ':') {
+    return (fields: const <_TopLevel>[], entry: code);
+  }
   // 初始化列表到构造体 `{` / 结尾 `;` 为止，按深度 0 的逗号切段。深度 0 的 `{` 前
   // 若是闭包参数表 `(...)`（左括号前不是标识符）或 `async` / `sync*`，算闭包体。
   bool closureBody(int brace) {
@@ -472,12 +486,17 @@ List<_TopLevel> _fieldInitializers(_TopLevel ctor) {
     start = end + 1;
   }
 
+  ({List<_TopLevel> fields, String entry}) done(int bodyStart) => (
+    fields: out,
+    entry: code.substring(0, colon) + code.substring(bodyStart),
+  );
+
   depth = 0;
   for (int k = colon + 1; k < skel.length; k++) {
     final String c = skel[k];
     if (c == '{' && depth == 0 && !closureBody(k)) {
       cut(k);
-      return out;
+      return done(k);
     }
     if (c == '(' || c == '[' || c == '{') {
       depth++;
@@ -485,12 +504,24 @@ List<_TopLevel> _fieldInitializers(_TopLevel ctor) {
       depth--;
     } else if (depth == 0 && (c == ',' || c == ';')) {
       cut(k);
-      if (c == ';') return out;
+      if (c == ';') return done(k);
     }
   }
   cut(skel.length);
-  return out;
+  return done(skel.length);
 }
+
+/// 构造的显示名：`Class` / `Class.named`。
+String _constructorName(String className, _TopLevel ctor) =>
+    RegExp(
+      '^(?:const\\s+|factory\\s+|external\\s+)*($className(?:\\.\\w+)?)',
+    ).firstMatch(ctor.header)?.group(1) ??
+    className;
+
+/// provider 的 `install` 覆写带不带 `@visibleForOverriding`（库外直调靠它报警）。
+bool _installMarkedVisibleForOverriding(_TopLevel member) => RegExp(
+  r'@visibleForOverriding\b[^;{]*?\binstall\s*\(',
+).hasMatch(member.code);
 
 /// provider 文件里绕过 `install` 的下载入口：返回下载到盘的入口名。
 ///
@@ -504,6 +535,10 @@ List<_TopLevel> _fieldInitializers(_TopLevel ctor) {
 List<String> _bypassDownloads(String source) {
   final List<_TopLevel> units = <_TopLevel>[];
   final Set<_TopLevel> roots = <_TopLevel>{};
+  final List<_TopLevel> installs = <_TopLevel>[];
+  // 构造体 / factory：构造时就执行，不论公开私有都按入口判（私有构造由同文件的
+  // 公开入口调到，而 `Class._(` 不是 `_name` 形式，闭包走不到它）。
+  final List<_TopLevel> constructorEntries = <_TopLevel>[];
   for (final _TopLevel d in _topLevelDeclarations(source)) {
     if (d.name == null) continue;
     if (!_providerClass.hasMatch(d.header)) {
@@ -511,12 +546,21 @@ List<String> _bypassDownloads(String source) {
       continue;
     }
     for (final _TopLevel m in _classMembers(d)) {
-      units.add(m);
       if (_isConstructor(d.name!, m)) {
+        final ({List<_TopLevel> fields, String entry}) parts =
+            _splitConstructor(m);
+        units.addAll(parts.fields);
+        constructorEntries.add((
+          name: _constructorName(d.name!, m),
+          code: parts.entry,
+          header: m.header,
+        ));
+        continue;
+      }
+      units.add(m);
+      if (m.name == 'install' && !m.header.startsWith('static')) {
         roots.add(m);
-        units.addAll(_fieldInitializers(m));
-      } else if (m.name == 'install' && !m.header.startsWith('static')) {
-        roots.add(m);
+        installs.add(m);
       }
     }
   }
@@ -526,6 +570,9 @@ List<String> _bypassDownloads(String source) {
       (privates[u.name!] ??= <_TopLevel>[]).add(u);
     }
   }
+  // 同文件里直接调（或撕下）`.install`：install 是公开名，按私有名展开走不到它，
+  // 这里显式接上 provider 的 install。
+  final RegExp installCall = RegExp(r'\.install\b');
   String closure(_TopLevel entry) {
     final Set<_TopLevel> reached = <_TopLevel>{entry};
     final List<_TopLevel> frontier = <_TopLevel>[entry];
@@ -537,11 +584,18 @@ List<String> _bypassDownloads(String source) {
           if (reached.add(target)) frontier.add(target);
         }
       }
+      if (installCall.hasMatch(d.code)) {
+        for (final _TopLevel target in installs) {
+          if (reached.add(target)) frontier.add(target);
+        }
+      }
     }
     return reached.map((_TopLevel d) => d.code).join('\n');
   }
 
   return <String>[
+    for (final _TopLevel c in constructorEntries)
+      if (_downloadsToDisk(closure(c))) c.name!,
     for (final _TopLevel u in units)
       if (!u.name!.startsWith('_') &&
           !roots.contains(u) &&
@@ -550,11 +604,23 @@ List<String> _bypassDownloads(String source) {
   ];
 }
 
+/// provider 文件里没标 `@visibleForOverriding` 的 `install` 覆写：返回类名。
+List<String> _installsNotVisibleForOverriding(String source) => <String>[
+  for (final _TopLevel d in _topLevelDeclarations(source))
+    if (d.name != null && _providerClass.hasMatch(d.header))
+      for (final _TopLevel m in _classMembers(d))
+        if (m.name == 'install' &&
+            !m.header.startsWith('static') &&
+            !_installMarkedVisibleForOverriding(m))
+          d.name!,
+];
+
 void main() {
   test('下载到盘的文件都分了类：provider / 包着的原语 / 待收编 / 非模型', () {
     expect(Directory('lib/src/model_assets').existsSync(), isTrue);
     final List<String> offenders = <String>[];
     final List<String> providerLeaks = <String>[];
+    final List<String> installsCallable = <String>[];
     final List<String> providersStillRegistered = <String>[];
     final Set<String> seen = <String>{};
     for (final String root in _libRoots()) {
@@ -570,8 +636,13 @@ void main() {
         if (_isProvider(code)) {
           if (registered) providersStillRegistered.add(path);
           final List<String> bypass = _bypassDownloads(source);
-          if (bypass.isNotEmpty)
+          if (bypass.isNotEmpty) {
             providerLeaks.add('$path ${bypass.join(', ')}');
+          }
+          final List<String> open = _installsNotVisibleForOverriding(source);
+          if (open.isNotEmpty) {
+            installsCallable.add('$path ${open.join(', ')}');
+          }
           continue;
         }
         if (!registered) offenders.add(path);
@@ -591,8 +662,16 @@ void main() {
       isEmpty,
       reason:
           'provider 文件里有不经 install 的下载入口：下载只能从 `extends ModelAsset` '
-          '类的 install 走到；公开函数 / 别的类 / provider 里别的公开成员（含 static）'
-          '自己下载或转调 install 用的私有下载流，都绕过了管理器',
+          '类的 install 走到；公开函数 / 别的类 / provider 里别的公开成员（含 static）/'
+          '构造体 / factory 自己下载、转调 install 用的私有下载流或直接调 .install，'
+          '都绕过了管理器',
+    );
+    expect(
+      installsCallable,
+      isEmpty,
+      reason:
+          'provider 的 install 覆写要标 `@visibleForOverriding`：analyzer 只看被调用'
+          '的那个元素自己的注解，覆写不标的话库外拿具体类型直调 install 不报警',
     );
     expect(
       providersStillRegistered,
@@ -779,6 +858,87 @@ Stream<int> _downloadOnce(HttpClient c, String dir) async* {
           ),
         ),
         <String>['warm'],
+      );
+      // 构造体在构造时就跑：体里自己起下载即绕过（初始化列表照旧免检）。
+      expect(
+        _bypassDownloads(
+          wired.replaceFirst(
+            "      _label = 'x';",
+            "      _label = 'x' {\n"
+                '    unawaited(_downloadOnce(HttpClient(), dir).drain());\n'
+                '  }',
+          ),
+        ),
+        <String>['UpscaleAsset'],
+      );
+      // 构造体经私有字段调到初始化列表接进来的下载流，同样算。
+      expect(
+        _bypassDownloads(
+          wired.replaceFirst(
+            "      _label = 'x';",
+            "      _label = 'x' {\n    _fetch(dir).drain();\n  }",
+          ),
+        ),
+        <String>['UpscaleAsset'],
+      );
+      // factory 自己下载。
+      expect(
+        _bypassDownloads(
+          wired.replaceFirst('  final String dir;', '''
+  factory UpscaleAsset.eager(String d) {
+    unawaited(_downloadOnce(HttpClient(), d).drain());
+    return UpscaleAsset(dir: d);
+  }
+  final String dir;'''),
+        ),
+        <String>['UpscaleAsset.eager'],
+      );
+      // 私有构造体下载也算（`Class._(` 不是 `_name`，闭包走不到它，构造一律按入口）。
+      expect(
+        _bypassDownloads(
+          wired.replaceFirst('  final String dir;', '''
+  UpscaleAsset._eager(this.dir) : _fetch = _noop, _label = '' {
+    _downloadOnce(HttpClient(), dir).drain();
+  }
+  final String dir;'''),
+        ),
+        <String>['UpscaleAsset._eager'],
+      );
+    });
+
+    test('同文件里直接调 install 绕过管理器', () {
+      const String owned = '''
+class PanelAsset extends ModelAsset {
+  @override
+  @visibleForOverriding
+  Stream<ModelAssetItemProgress> install() => _downloadOnce(HttpClient());
+}
+Stream<int> _downloadOnce(HttpClient c) async* {
+  final r = await (await c.getUrl(u)).close();
+  await r.pipe(File('m.part').openWrite());
+}
+''';
+      expect(_bypassDownloads(owned), isEmpty);
+      expect(
+        _bypassDownloads('''
+$owned
+Future<void> quick() => PanelAsset().install().drain<void>();
+'''),
+        <String>['quick'],
+      );
+      expect(
+        _bypassDownloads('''
+$owned
+Stream<ModelAssetItemProgress> Function() tearOff() => PanelAsset().install;
+'''),
+        <String>['tearOff'],
+      );
+      expect(_installsNotVisibleForOverriding(owned), isEmpty);
+      expect(
+        _installsNotVisibleForOverriding(
+          owned.replaceFirst('  @visibleForOverriding\n', ''),
+        ),
+        <String>['PanelAsset'],
       );
     });
   });

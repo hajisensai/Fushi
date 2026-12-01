@@ -36,6 +36,7 @@ import 'package:fushi/src/asr_host/asr_host.dart'
 import 'package:fushi/src/asr_host/asr_model_assets.dart'
     show asrAssetIdFor, asrModelAssetFor;
 import 'package:fushi/src/model_assets/app_model_assets.dart';
+import 'package:meta/meta.dart' show visibleForOverriding;
 
 /// 生成字幕用的识别模型（按 [VideoSubtitleLanguage] 与素材）：是否已下载 + 下载。
 ///
@@ -191,6 +192,7 @@ class MossModelAsset extends ModelAsset {
   }
 
   @override
+  @visibleForOverriding
   Stream<ModelAssetItemProgress> install() => appEnsureMossProvisioned(backend)
       .where((ModelDownloadEvent e) => !e.done)
       .map(

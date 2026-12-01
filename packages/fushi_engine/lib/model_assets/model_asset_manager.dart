@@ -90,6 +90,12 @@ abstract class ModelAsset {
   /// 把缺的成员装上；流结束 = 装完（之后由管理器复核 [readiness]），以错误结束 =
   /// 失败。取消订阅 = 取消：实现方在 `finally` 里收尾（关连接、留 `.part` 续传），
   /// 管理器等这一步真正返回后才放出单飞键。
+  ///
+  /// 只由管理器调用（单飞 / 进度 / 取消都在管理器里）：标 `@visibleForOverriding`，
+  /// 库外拿 [ModelAsset] 直调就是 analyzer warning；各 provider 的覆写也要标（analyzer
+  /// 只看被调用的那个元素自己的注解），app 侧守卫
+  /// `model_asset_provisioning_guard_test.dart` 核对。
+  @visibleForOverriding
   Stream<ModelAssetItemProgress> install();
 }
 

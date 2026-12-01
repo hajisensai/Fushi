@@ -133,11 +133,12 @@ void main() {
         expectedBytes: body.length,
         sha256: ffcSha256Bytes(body),
       );
-      await MangaUpscaleModelAsset(
-        dir: dir,
-        file: file,
-        urlCandidates: local,
-      ).install().drain<void>().timeout(const Duration(seconds: 30));
+      await ModelAssetManager()
+          .ensure(
+            MangaUpscaleModelAsset(dir: dir, file: file, urlCandidates: local),
+          )
+          .drain<void>()
+          .timeout(const Duration(seconds: 30));
       expect(File(p.join(dir.path, 'm.onnx')).lengthSync(), body.length);
     });
 
@@ -148,11 +149,16 @@ void main() {
         sha256: '0' * 64,
       );
       await expectLater(
-        MangaUpscaleModelAsset(
-          dir: dir,
-          file: file,
-          urlCandidates: local,
-        ).install().drain<void>().timeout(const Duration(seconds: 30)),
+        ModelAssetManager()
+            .ensure(
+              MangaUpscaleModelAsset(
+                dir: dir,
+                file: file,
+                urlCandidates: local,
+              ),
+            )
+            .drain<void>()
+            .timeout(const Duration(seconds: 30)),
         throwsStateError,
       );
       expect(File(p.join(dir.path, 'm.onnx')).existsSync(), isFalse);

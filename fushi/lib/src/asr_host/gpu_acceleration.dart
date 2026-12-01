@@ -281,6 +281,7 @@ class GpuRuntimeAsset extends ModelAsset {
   /// 安装失败只以错误结束，**不**调 [onGpuRuntimeInstalled]：`yield*` 把内层错误
   /// 当事件转发、生成器照常往下走，不记下失败的话一次失败的安装也会去激活环境。
   @override
+  @visibleForOverriding
   Stream<ModelAssetItemProgress> install() async* {
     bool failed = false;
     yield* store

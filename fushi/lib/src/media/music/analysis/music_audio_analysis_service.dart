@@ -1027,6 +1027,7 @@ class MusicAnalysisModelsAsset extends ModelAsset {
   /// 取消订阅即取消下载：[downloadMusicAnalysisModels] 的取消要等下载体关掉连接
   /// 才返回，管理器据此等旧写者退出后再放出单飞键。
   @override
+  @visibleForOverriding
   Stream<ModelAssetItemProgress> install() => download(dir, files)
       .where((ModelDownloadEvent e) => !e.done)
       .map(

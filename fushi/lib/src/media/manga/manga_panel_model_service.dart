@@ -12,6 +12,7 @@ import 'package:fushi_engine/ocr/ocr_host_bindings.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:meta/meta.dart' show visibleForOverriding;
 
 class MangaPanelModelStatus {
   const MangaPanelModelStatus({
@@ -139,6 +140,7 @@ class MangaPanelModelAsset extends ModelAsset {
   /// 那次的清理删掉暂存文件）。async* 的取消只在下一次 yield 时生效，单靠
   /// cancel 要等到下一块数据或停顿超时。
   @override
+  @visibleForOverriding
   Stream<ModelAssetItemProgress> install() {
     late final StreamController<ModelAssetItemProgress> out;
     HttpClient? client;

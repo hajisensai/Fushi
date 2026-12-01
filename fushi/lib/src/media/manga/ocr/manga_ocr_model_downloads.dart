@@ -4,6 +4,7 @@ import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 
 import 'package:fushi/src/model_assets/app_model_assets.dart';
+import 'package:meta/meta.dart' show visibleForOverriding;
 
 /// 一个本机 OCR 模型在 [ModelAssetManager] 上的 provider：就绪判据是服务的
 /// [MangaOcrModelStatus.allReady]（当前一代的检测 + 识别文件齐全），安装是
@@ -33,6 +34,7 @@ class MangaOcrModelAsset extends ModelAsset {
   }
 
   @override
+  @visibleForOverriding
   Stream<ModelAssetItemProgress> install() => service
       .downloadModels()
       .where((MangaOcrDownloadEvent e) => !e.done)
