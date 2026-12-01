@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -37,7 +38,7 @@ void main() {
     // 但因为语料已掩码，这两个标记不可能锚到注释里的同名文本上。
     setupScript = _between(
       source,
-      r'var fushiContinuousMode = C.continuousMode;',
+      'function _fushiSwipeTurnsPage() {',
       'window.fushiProgressDetails = function()',
     );
   });
@@ -45,7 +46,7 @@ void main() {
   group('BUG-368 paged mouse drag over text converts to page swipe', () {
     test('pointermove native-text branch resolves a paged page direction', () {
       final String pointerMove = _listenerBody(setupScript, 'pointermove');
-      // 转换发生在 native-text-start 分支内，且仅分页模式（!fushiContinuousMode）。
+      // 转换发生在 native-text-start 分支内，且仅横滑翻页的 mode（_fushiSwipeTurnsPage()）。
       // 窗口取该 `if` 的**块本体**（花括号配对）：旧写法 `substring(nativeBranch)` 一路
       // 吃到 listener 末尾，把 if 之后的通用拖动分支也算进窗口——那里有同名的
       // `_fushiReaderMouseDragClaimed = true` / `_fushiReaderClearMouseSelection()`，
@@ -56,7 +57,7 @@ void main() {
         lexicon: SourceLexicon.js,
       );
       expect(
-        containsCodeLine(branch, '!fushiContinuousMode'),
+        containsCodeLine(branch, 'var ntDir = _fushiSwipeTurnsPage()'),
         isTrue,
         reason: '正文拖动转翻页只在分页模式，连续模式仍是拖动滚动',
       );
@@ -93,7 +94,7 @@ void main() {
       () {
         final String pointerMove = _listenerBody(setupScript, 'pointermove');
         expect(
-          containsCodeLine(pointerMove, "callHandler('onSwipe'"),
+          containsCodeLine(pointerMove, "fushiBridge.emit('onSwipe'"),
           isFalse,
           reason:
               '方向在 move 决定，onSwipe 仍只从 pointerup/_finishFushiReaderMouseDrag 发一次',
@@ -222,7 +223,7 @@ void main() {
       // 里同名的 `Math.abs(e.deltaY) >= Math.abs(e.deltaX)`（基底就存在，与本守卫要守的
       // 分页侧无关）；把分页侧改回旧裸符号判据时 21 条 wheel 守卫全绿 = 零覆盖。
       // PR#912：`_handlePagedWheelTick` / `_isTrackpadWheel` 已提成
-      // `kPagedWheelGestureHelperJs` 常量（正文引擎与 spread 双页文档拼同一份），
+      // `readerEngineFile('wheel_paged')` 常量（正文引擎与 spread 双页文档拼同一份），
       // 于是它不再落在 `setupScript` 这个 `_between` 窗口里 —— 窗口改成整份掩码语料，
       // 由 [methodBody] 的花括号配对给出真实边界。
       final String tick = methodBody(
@@ -231,7 +232,7 @@ void main() {
         lexicon: SourceLexicon.js,
       );
       expect(
-        containsCodeLine(tick, "callHandler('onWheelPaginate'"),
+        containsCodeLine(tick, "fushiBridge.emit('onWheelPaginate'"),
         isTrue,
         reason: '分页滚轮翻页改走 onWheelPaginate（产语义意图 forward/backward）',
       );
@@ -282,7 +283,7 @@ void main() {
         reason: '旧的 deltaY<0=forward 裸符号（方向矛盾根因）必须移除',
       );
       expect(
-        containsCodeLine(wheel, "callHandler('onSwipe'"),
+        containsCodeLine(wheel, "fushiBridge.emit('onSwipe'"),
         isFalse,
         reason: 'wheel 块不得再回传 onSwipe（onSwipe 专属触摸/鼠标拖动）',
       );
@@ -316,20 +317,18 @@ void main() {
         // test/reader/reader_wheel_page_turn_direction_test.dart 锁定。Dart handler 在合并
         // 语料的 webview.part.dart 段，setupScript 切片不含它，故读整源 [source]。
         //
-        // 窗口由 `controller.addJavaScriptHandler(...)` 的**圆括号配对**给出。旧写法是
-        // `substring(handlerName 处, 下一个 addJavaScriptHandler 处)`：既依赖「下一个
-        // handler 恰好存在」，又把两个 handler 之间的注释块一并读进窗口——那正是
-        // `canTurnPage: ...` 这条断言差一点被注释顶包的地方。
-        final EnclosingCall handler = enclosingCallOf(
-          source,
-          "handlerName: 'onWheelPaginate'",
-        );
+        // onWheelPaginate 在正文 router 的事件 switch 里落地（G3），处理体是
+        // `_onBodyWheelPaginate`；窗口由方法体的**花括号配对**给出（methodBody），不读进
+        // 相邻注释——那正是 `canTurnPage: ...` 这条断言差一点被注释顶包的地方。
         expect(
-          handler.name,
-          endsWith('addJavaScriptHandler'),
-          reason: 'onWheelPaginate 必须仍以 addJavaScriptHandler 的具名实参注册',
+          containsCodeLine(source, '_onBodyWheelPaginate(event);'),
+          isTrue,
+          reason: 'case ReaderWheelPaginate() 必须交给 _onBodyWheelPaginate',
         );
-        final String body = handler.text;
+        final String body = methodBody(
+          source,
+          'void _onBodyWheelPaginate(ReaderWheelPaginate event)',
+        );
         expect(
           containsCodeLine(body, 'readerWheelTickIsForward('),
           isTrue,

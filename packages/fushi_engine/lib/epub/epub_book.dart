@@ -257,7 +257,7 @@ class EpubBook {
   /// 首个。
   ///
   /// 口径为什么要是 `countStudyChars`：阅读器 WebView 回报的章内位置 `charOffset`
-  /// 与落库的 `char_offset` 都是这个口径（`reader_study_unit_script.dart`，有
+  /// 与落库的 `char_offset` 都是这个口径（`fushi/assets/reader_engine/study_unit.js`，有
   /// node 对拍守卫），所以这里算出的锚点偏移可以直接与运行时位置比较——「一个
   /// xhtml 装整卷、目录靠 `#anchor` 分节」的书，当前读到哪一节全靠这个比较。
   Map<String, int> chapterAnchorCharOffsets(

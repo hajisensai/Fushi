@@ -23,7 +23,7 @@ void main() {
       expect(js, contains('e.preventDefault()'));
       expect(js, contains("document.addEventListener('touchstart'"));
       expect(js, contains('setTimeout'));
-      expect(js, contains("callHandler('onImageLongPress'"));
+      expect(js, contains("fushiBridge.emit('onImageLongPress'"));
       expect(js, contains('clearImageLongPressTimer'));
       expect(js, contains('imageLongPressConsumed'));
       expect(js, contains('_fushiBlockImageUrl(e.target'));
@@ -57,8 +57,8 @@ void main() {
   test('reader exposes desktop copy and mobile image action handlers', () {
     final String source = readReaderPageSource();
 
-    expect(source, contains("handlerName: 'onImageContextMenu'"));
-    expect(source, contains("handlerName: 'onImageLongPress'"));
+    expect(source, contains('case ReaderImageContextMenu():'));
+    expect(source, contains('case ReaderImageLongPress():'));
     expect(source, contains('Future<void> _showReaderImageContextMenu('));
     expect(
       source,
@@ -66,10 +66,7 @@ void main() {
     );
     expect(source, contains('Future<void> _copyReaderImageToClipboard('));
     // 长按图片：全局图片动作面板（保存 / 分享），阅读器只解析文件再委派。
-    expect(
-      source,
-      contains('await _showReaderImageActions(args[0] as String);'),
-    );
+    expect(source, contains('return _showReaderImageActions(event.url);'));
     expect(
       source,
       contains('await showImageActionsSheet(context, file: file);'),

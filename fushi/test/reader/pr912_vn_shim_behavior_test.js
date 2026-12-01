@@ -6,21 +6,14 @@
 // - CSS.highlights.set('fushi-search', new Highlight(range));     （搜索高亮）
 // - await this.ensureReady();                （highlightSelectorCue 的就绪等待）
 // - this.screenIndexForProgress(this.totalChapterChars           （restore 兜底）
-const { readPayload, compileScript } = require('./reader_harness_support.js');
+const { readPayload, compileScript, vnHostContractScript } = require('./reader_harness_support.js');
 const data = readPayload();
 function assert(value, message) {
   if (!value) throw new Error(message);
 }
 
-// 抠出 host-compat shim 的 IIFE（生成物里 (function() { / })(); 各只有一处、都在行首）。
-const shell = data.shell;
-const startMarker = '\n(function() {\n  var vn = window.fushiReader;';
-const endMarker = '\n})();';
-const start = shell.indexOf(startMarker);
-assert(start >= 0, 'host-compat shim IIFE not found in the generated VN shell');
-const end = shell.indexOf(endMarker, start);
-assert(end > start, 'host-compat shim IIFE has no terminator');
-const shim = shell.slice(start + 1, end + endMarker.length);
+// VN 组合的最后一段（宿主契约实现）原样合进替身对象。
+const shim = vnHostContractScript(data.shell);
 
 // ── minimal DOM doubles ───────────────────────────────────────────────
 function textNode(text) {

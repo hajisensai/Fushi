@@ -30,6 +30,7 @@ void main() {
 
   test('lyrics setCue gates auto-scroll on a scroll flag', () {
     final String html = LyricsModeHtml.generate(
+      documentId: 1,
       cues: <AudioCue>[cue(0), cue(1), cue(2)],
       currentIndex: 0,
       backgroundColor: 'rgba(255,255,255,1.00)',
@@ -56,6 +57,7 @@ void main() {
     'lyrics scroll targets the real overflow container, not window (BUG-784)',
     () {
       final String html = LyricsModeHtml.generate(
+        documentId: 1,
         cues: <AudioCue>[cue(0), cue(1), cue(2)],
         currentIndex: 1,
         backgroundColor: 'rgba(255,255,255,1.00)',
@@ -157,6 +159,7 @@ void main() {
     // 生成 HTML 断言：lyrics mode must wire a non-left mouse button to
     // onLyricsPointerSeek using the cue element's data-cue-index）。
     final String html = LyricsModeHtml.generate(
+      documentId: 1,
       cues: <AudioCue>[cue(0), cue(1), cue(2)],
       currentIndex: 0,
       backgroundColor: 'rgba(255,255,255,1.00)',
@@ -166,7 +169,7 @@ void main() {
     );
 
     expect(html, contains("_lc.addEventListener('mousedown'"));
-    expect(html, contains("callHandler('onLyricsPointerSeek'"));
+    expect(html, contains("fushiBridge.emit('onLyricsPointerSeek'"));
     expect(html, contains('data-cue-index'));
   });
 }

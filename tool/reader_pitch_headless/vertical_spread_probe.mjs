@@ -31,7 +31,7 @@ const CSS = `html,body{margin:0;padding:0;}html{overflow:hidden;}
 async function open() {
   const engine = fs.readFileSync(path.join(os.tmpdir(), 'fushi_engine_paginated.html'), 'utf8');
   const CONFIG = {
-    vnMode: false, continuousMode: false, perfTraceEnabled: false,
+    viewMode: 'paginated', perfTraceEnabled: false,
     chromeTopInset: 0, chromeBottomInset: 0, dartPageWidth: W, dartPageHeight: H,
     initialFragment: null, initialCharOffset: -1, initialProgress: 0, sentenceAudioCues: null,
   };
