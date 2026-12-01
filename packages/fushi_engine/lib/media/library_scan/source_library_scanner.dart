@@ -855,16 +855,189 @@ class SourceScanSummary {
 void _log(String message) =>
     engineLog.logDiagnostic('SourceLibraryScanner', message);
 
-/// 本引擎自己扫的种类；其余种类（音乐 / 游戏）由宿主经 [LibraryScanHost.delegatedScanner]
-/// 扫。每个宿主上登记为可扫（[SourceLibraryKind.isHostedOn]）的种类都必须落在两者之一
-/// （对齐守卫：app `source_kind_registry_alignment_test.dart`、服务端
-/// `library_scan_single_impl_guard_test.dart`）。
-const Set<SourceLibraryKind> kEngineScannedSourceKinds = <SourceLibraryKind>{
-  SourceLibraryKind.book,
-  SourceLibraryKind.video,
-  SourceLibraryKind.manga,
-  SourceLibraryKind.audiobook,
+/// 一个由引擎扫的种类：整次扫描（入库 + 缺失对账）与只对账（[SourceLibraryScanner.purgeMissing]）
+/// 两条入口。
+class _EngineKindScanner {
+  const _EngineKindScanner({required this.scan, required this.purge});
+
+  final Future<void> Function(
+    SourceLibraryScanner scanner,
+    _KindScanRun run,
+    _KindScanOutcome out,
+  )
+  scan;
+
+  final Future<LibraryPruneReport> Function(
+    SourceLibraryScanner scanner,
+    _PurgeRun run,
+  )
+  purge;
+}
+
+/// 「种类 → 引擎扫描器」的唯一分派表：[SourceLibraryScanner.scan] 与
+/// [SourceLibraryScanner.purgeMissing] 都只按它分派，[kEngineScannedSourceKinds] 由它派生。
+/// 不在表里的种类（音乐 / 游戏）只能由宿主经 [LibraryScanHost.delegatedScanner] 扫；
+/// 两边都没有的已接种类在扫描时如实报「no scanner was provided」。
+const Map<SourceLibraryKind, _EngineKindScanner> _kEngineKindScanners =
+    <SourceLibraryKind, _EngineKindScanner>{
+      SourceLibraryKind.book: _EngineKindScanner(
+        scan: _scanBookKind,
+        purge: _purgeBookKind,
+      ),
+      SourceLibraryKind.video: _EngineKindScanner(
+        scan: _scanVideoKind,
+        purge: _purgeVideoKind,
+      ),
+      SourceLibraryKind.manga: _EngineKindScanner(
+        scan: _scanMangaKind,
+        purge: _purgeMangaKind,
+      ),
+      SourceLibraryKind.audiobook: _EngineKindScanner(
+        scan: _scanAudiobookKind,
+        purge: _purgeAudiobookKind,
+      ),
+    };
+
+Future<void> _scanBookKind(
+  SourceLibraryScanner s,
+  _KindScanRun run,
+  _KindScanOutcome out,
+) => s._scanBookKind(run, out);
+Future<void> _scanVideoKind(
+  SourceLibraryScanner s,
+  _KindScanRun run,
+  _KindScanOutcome out,
+) => s._scanVideoKind(run, out);
+Future<void> _scanMangaKind(
+  SourceLibraryScanner s,
+  _KindScanRun run,
+  _KindScanOutcome out,
+) => s._scanMangaKind(run, out);
+Future<void> _scanAudiobookKind(
+  SourceLibraryScanner s,
+  _KindScanRun run,
+  _KindScanOutcome out,
+) => s._scanAudiobookKind(run, out);
+Future<LibraryPruneReport> _purgeBookKind(
+  SourceLibraryScanner s,
+  _PurgeRun run,
+) => s._purgeBookKind(run);
+Future<LibraryPruneReport> _purgeVideoKind(
+  SourceLibraryScanner s,
+  _PurgeRun run,
+) => s._purgeVideoKind(run);
+Future<LibraryPruneReport> _purgeMangaKind(
+  SourceLibraryScanner s,
+  _PurgeRun run,
+) => s._purgeMangaKind(run);
+Future<LibraryPruneReport> _purgeAudiobookKind(
+  SourceLibraryScanner s,
+  _PurgeRun run,
+) => s._purgeAudiobookKind(run);
+
+/// 本引擎自己扫的种类（由分派表 [_kEngineKindScanners] 派生，不手写）；其余种类由宿主经
+/// [LibraryScanHost.delegatedScanner] 扫。每个宿主上登记为可扫（[SourceLibraryKind.isHostedOn]）
+/// 的种类都必须落在两者之一（对齐守卫：app `source_kind_registry_alignment_test.dart`、
+/// 服务端 `library_scan_single_impl_guard_test.dart`）。
+final Set<SourceLibraryKind> kEngineScannedSourceKinds =
+    Set<SourceLibraryKind>.unmodifiable(_kEngineKindScanners.keys);
+
+/// 视频缺失对账的「磁盘上现存」集合：与导入同一份计划（归一化后的视频路径）。对账函数
+/// 不自己列目录（BUG-5658），现存集合一律由扫描计划给出。
+Set<String> scanPlanVideoFoundPaths(ScanPlan plan) => <String>{
+  for (final ScanVideoItem item in plan.videos)
+    normalizeVideoPath(item.videoPath),
 };
+
+/// 书来源的「磁盘上现存」集合（相对 [rootPath]），与导入同一份计划。
+Set<String> scanPlanBookFoundRelPaths(String rootPath, ScanPlan plan) =>
+    <String>{
+      for (final ScanBookItem item in plan.books)
+        bookSourceRelPath(rootPath, item.bookPath),
+    };
+
+/// 漫画来源的「磁盘上现存」集合（相对 [rootPath]）：`.mokuro`、单文件卷、散图卷目录，
+/// 与导入同一份卷归组。
+Set<String> scanPlanMangaFoundRelPaths(String rootPath, ScanPlan plan) =>
+    <String>{
+      for (final ScanMangaItem item in plan.mangas)
+        bookSourceRelPath(rootPath, item.mokuroPath),
+      for (final ScanMangaArchiveItem item in plan.mangaArchives)
+        bookSourceRelPath(rootPath, item.archivePath),
+      for (final ScanMangaFolderItem item in plan.mangaFolders)
+        bookSourceRelPath(rootPath, item.folderPath),
+    };
+
+/// 一次按种类分派的扫描的输入（列目录 + 归类之后）。
+class _KindScanRun {
+  const _KindScanRun({
+    required this.source,
+    required this.kind,
+    required this.files,
+    required this.scanRoot,
+    required this.entries,
+    required this.plan,
+    required this.prune,
+    required this.restoreDissolvedGroups,
+    required this.oneShot,
+  });
+
+  final SourceLibraryRow source;
+  final SourceLibraryKind kind;
+  final SourceFileSystem files;
+  final String scanRoot;
+  final List<SourceFileEntry> entries;
+  final ScanPlan plan;
+
+  /// 本轮做缺失对账（种类在本宿主上是 prune、宿主没关、来源是本地）。
+  final bool prune;
+  final bool restoreDissolvedGroups;
+  final bool oneShot;
+}
+
+/// 一次按种类分派的扫描的产出，收尾时汇成 [SourceScanSummary]。
+class _KindScanOutcome {
+  int mediaCount = 0;
+
+  /// 逐文件失败的汇总（BUG-2570）。扫描本身跑完了，只是其中几个文件没进得去——
+  /// 比「整次扫描中断」轻一级，所以只有在整次扫描没抛时才顶上去。
+  String? partialError;
+  void notePartial(String note) =>
+      partialError = partialError == null ? note : '$partialError; $note';
+  List<String> discoveredPaths = const <String>[];
+  _BookImportTally? bookTally;
+  _MangaVolumeTally? mangaTally;
+  AudiobookSourceTally? audiobookTally;
+  List<String> newVideoUids = const <String>[];
+  LibraryPruneReport? pruneReport;
+  VideoFolderGroupSummary grouping = (
+    createdVideoUids: const <String>[],
+    reusedVideoUids: const <String>[],
+    createdCollectionIds: const <int>[],
+    updatedCollectionIds: const <int>[],
+  );
+}
+
+/// 只对账（[SourceLibraryScanner.purgeMissing]）的输入：与扫描同一份列目录 + 归类结果。
+class _PurgeRun {
+  const _PurgeRun({
+    required this.kind,
+    required this.root,
+    required this.sourceId,
+    required this.entries,
+    required this.plan,
+    required this.force,
+  });
+
+  final SourceLibraryKind kind;
+  final Directory root;
+
+  /// 该根登记的来源行；null = 从没扫描过（只有按根路径认行的视频还有可清理的）。
+  final int? sourceId;
+  final List<SourceFileEntry> entries;
+  final ScanPlan plan;
+  final bool force;
+}
 
 /// Extension of an entry name (lowercase, no leading dot).
 String _extOf(String name) =>
@@ -1208,6 +1381,45 @@ classifySourceListingInBackground(
     ),
   );
 }, debugName: 'source-scan-classify');
+
+/// 本地目录 [rootPath] 按与来源扫描同一份判据列出的条目（同一个列目录器、同一份垃圾 /
+/// 暂存目录过滤），不归类。命令行导入目录的路由与附带文件（`manga.json`）用它。
+Future<List<SourceFileEntry>> listLocalSourceEntries(
+  String rootPath, {
+  bool recursive = true,
+}) async {
+  if (!await Directory(rootPath).exists()) return const <SourceFileEntry>[];
+  return excludeSourceJunkEntries(
+    excludeSourceIncomingEntries(
+      await LocalSourceFileSystem().listFiles(rootPath, recursive: recursive),
+      sourceRoot: rootPath,
+      isLocal: true,
+    ),
+    scanRoot: rootPath,
+  );
+}
+
+/// 本地目录 [rootPath] 按与来源扫描同一份判据列出并归类：同一个列目录器
+/// （[LocalSourceFileSystem]）、同一份垃圾 / 暂存目录过滤、同一份归类
+/// （[classifySourceListingInBackground]）。只对账（[SourceLibraryScanner.purgeMissing]）
+/// 与命令行导入目录（服务端 `import <dir>`）用它，不另写「什么算一个源」的判据
+/// （BUG-5658）。目录不存在时返回空计划。
+Future<({List<SourceFileEntry> entries, ScanPlan plan})>
+classifyLocalSourceDirectory(
+  String rootPath, {
+  required SourceLibraryKind kind,
+  required bool includePdf,
+  bool recursive = true,
+}) async => classifySourceListingInBackground(
+  await Directory(rootPath).exists()
+      ? await LocalSourceFileSystem().listFiles(rootPath, recursive: recursive)
+      : const <SourceFileEntry>[],
+  sourceRoot: rootPath,
+  scanRoot: rootPath,
+  isLocal: true,
+  mangaRootPath: kind == SourceLibraryKind.manga ? rootPath : null,
+  includePdf: includePdf,
+);
 
 /// 书籍来源一次扫描的导入结局（[SourceLibraryScanner._importBooks]）。
 class _BookImportTally {
@@ -1781,26 +1993,8 @@ class SourceLibraryScanner {
     // 列目录时读不了的子目录（本地来源）：跳过它继续扫，收尾时记进部分失败汇总。
     final List<String> unreadableDirs = <String>[];
     OpenedSourceFileSystem? opened;
-    int mediaCount = 0;
     String? scanError;
-
-    /// 逐文件失败的汇总（BUG-2570）。扫描本身跑完了，只是其中几个文件没进得去——
-    /// 比「整次扫描中断」轻一级，所以只有在 [scanError] 为空时才顶上去。
-    String? partialError;
-    void notePartial(String note) =>
-        partialError = partialError == null ? note : '$partialError; $note';
-    List<String> discoveredPaths = const <String>[];
-    _BookImportTally? bookTally;
-    _MangaVolumeTally? mangaTally;
-    AudiobookSourceTally? audiobookTally;
-    List<String> newVideoUids = const <String>[];
-    LibraryPruneReport? pruneReport;
-    VideoFolderGroupSummary grouping = (
-      createdVideoUids: const <String>[],
-      reusedVideoUids: const <String>[],
-      createdCollectionIds: const <int>[],
-      updatedCollectionIds: const <int>[],
-    );
+    final _KindScanOutcome out = _KindScanOutcome();
     try {
       if (kind == null || !kind.isHostedOn(_host.host)) {
         throw ArgumentError.value(
@@ -1840,7 +2034,7 @@ class SourceLibraryScanner {
             dir,
       ];
       if (skippedDirs.isNotEmpty) {
-        notePartial(
+        out.notePartial(
           '${skippedDirs.length} folder(s) could not be read and were '
           'skipped. First: ${skippedDirs.first}',
         );
@@ -1866,7 +2060,7 @@ class SourceLibraryScanner {
           );
       final List<SourceFileEntry> entries = classified.entries;
       final ScanPlan plan = classified.plan;
-      discoveredPaths = <String>[
+      out.discoveredPaths = <String>[
         for (final ScanBookItem item in plan.books) item.bookPath,
         for (final ScanVideoItem item in plan.videos) item.videoPath,
         for (final ScanPlaylistItem item in plan.playlists) item.playlistPath,
@@ -1890,272 +2084,32 @@ class SourceLibraryScanner {
             plan.mangaArchives.length +
             plan.mangaFolders.length,
       );
-      final bool prune =
-          kind.missingPolicyOn(_host.host) == SourceMissingPolicy.prune &&
-          _host.prune.enabled &&
-          files.isLocal;
-
-      switch (kind) {
-        case SourceLibraryKind.book:
-          final _BookImportTally books = await _importBooks(
-            plan,
-            source,
-            files,
-            entries: entries,
-            subtitlePaths: <String>[
-              for (final SourceFileEntry e in entries)
-                if (!e.isDirectory &&
-                    defaultSubtitleExts.contains(_extOf(e.name)))
-                  e.path,
-            ],
-          );
-          mediaCount = books.imported;
-          bookTally = books;
-          // 与视频（BUG-2570）/ 漫画同语义：一本书失败不作废其余的书。
-          if (books.failedPaths.isNotEmpty) {
-            notePartial(
-              'Imported ${books.imported} book(s); '
-              '${books.failedPaths.length} failed. First failure: '
-              '${p.basename(books.failedPaths.first)} — '
-              '${books.firstError}',
-            );
-          }
-          // BUG-5569：受管内容丢了、按原条目从一份**变过的**原件重建的书：进度 / 对齐
-          // 留在原条目上不重置，但可能对不上新内容，必须让用户看得见。
-          if (books.repairedFromChangedPaths.isNotEmpty) {
-            notePartial(
-              'Rebuilt missing content of '
-              '${books.repairedFromChangedPaths.length} book(s) from a source '
-              'file that changed since import; saved reading positions may '
-              'not match. First: '
-              '${p.basename(books.repairedFromChangedPaths.first)}',
-            );
-          }
-          if (prune && books.claims != null) {
-            pruneReport = await _pruneBookClaims(source, kind, books.claims!);
-          }
-          // 与视频分支对称：入库后把分卷按系列持久归组（BUG-3441）。不留到书架页
-          // 打开才归——本机作为互联 host / 合集云同步源时，对端拿到的归属来自这里。
-          await BookSeriesGrouper(_db).groupAll();
-        case SourceLibraryKind.video:
-          // 导入前就在库里的行：对账只在它们上面判失效（本轮新导入的行文件必然在，
-          // 算进分母会让整库搬家刚好卡在比例阈值上放行）。
-          final Set<String>? baselineVideoUids = prune
-              ? <String>{
-                  for (final VideoBookRow r in await _videoRepo.listAll())
-                    r.bookUid,
-                }
-              : null;
-          // Video source imports both single videos and m3u8/m3u playlists
-          // (TODO-1237).
-          final ({
-            List<String> createdPaths,
-            List<String> createdUids,
-            List<String> failedPaths,
-            Object? firstError,
-          })
-          imported = await _importVideos(plan, source.id, files);
-          final List<String> createdVideoPaths = imported.createdPaths;
-          newVideoUids = imported.createdUids;
-          mediaCount = createdVideoPaths.length;
-          // BUG-2570：部分文件失败不再作废整批。把「几个失败 / 第一个是谁 / 为什么」
-          // 汇总成一条能照着查的错误，成功的条目照常计数入库。真正中断扫描的异常
-          // 仍走下面的总 catch 覆盖它（那是整次扫描没跑完，比部分失败更严重）。
-          if (imported.failedPaths.isNotEmpty) {
-            notePartial(
-              'Imported ${createdVideoPaths.length} video(s); '
-              '${imported.failedPaths.length} failed. First failure: '
-              '${p.basename(imported.failedPaths.first)} — '
-              '${imported.firstError}',
-            );
-          }
-          if (baselineVideoUids != null) {
-            pruneReport = await pruneMissingVideoRows(
-              repository: _videoRepo,
-              root: Directory(source.rootPath),
-              foundPaths: <String>{
-                for (final ScanVideoItem item in plan.videos)
-                  normalizeVideoPath(item.videoPath),
-              },
-              baselineBookUids: baselineVideoUids,
-              threshold: _host.prune.threshold,
-              force: _host.prune.force,
-            );
-          }
-          // 来源扫描与旧「导入视频文件夹」共用同一套作品/季/集解析规则：散片
-          // 保持独立，多集整理为 playlist 合集。先完成逐文件入库，字幕 cue / 封面
-          // 的既有增强不变；再只做归组，重扫复用已有成员且不删除缺失文件。
-          // 网络（WebDAV）来源同样归组：文件名解析统一走解码 basename
-          // （sourceEntryBasename）。来源库条目路径进到这里已是解码态（见该函数
-          // 文档），所以取末段即可，不能再解一次。
-          grouping =
-              await VideoFolderGroupCoordinator(
-                database: _db,
-                repository: _videoRepo,
-              ).groupPaths(
-                videoPaths: <String>[
-                  for (final ScanVideoItem item in plan.videos)
-                    if (source.videoGroupingMode == 'folder' ||
-                        classifyLocalVideoExtra(item.videoPath) == null)
-                      item.videoPath,
-                ],
-                createdVideoPaths: createdVideoPaths,
-                sourceId: source.id,
-                groupingMode: source.videoGroupingMode,
-                sourceRoot: scanRoot,
-                restoreDissolvedGroups: restoreDissolvedGroups,
-              );
-          // 归组之后的入库后增强（AI 排序、AI 整理）由宿主排，不阻塞扫描。
-          _host.onVideoGrouped(<int>[
-            ...grouping.createdCollectionIds,
-            ...grouping.updatedCollectionIds,
-          ]);
-          mediaCount += await _importPlaylists(
-            plan,
-            source.id,
-            files,
-            restoreDissolvedGroups: restoreDissolvedGroups,
-          );
-          mediaCount += await _importBlurayDiscs(
-            plan,
-            source.id,
-            restoreDissolvedGroups: restoreDissolvedGroups,
-          );
-          final ({int imported, List<String> failed}) dvd =
-              await _importDvdDiscs(
-                plan,
-                source.id,
-                restoreDissolvedGroups: restoreDissolvedGroups,
-              );
-          mediaCount += dvd.imported;
-          // IFO 损坏的盘明确报出来（与 BUG-2570 部分失败同语义：其余盘照常入库）。
-          if (dvd.failed.isNotEmpty) {
-            notePartial(
-              '${dvd.failed.length} DVD(s) unreadable. '
-              'First: ${dvd.failed.first}',
-            );
-          }
-          if (source.videoGroupingMode != 'folder') {
-            await VideoSourceMetadataIndexer(_db).index(source);
-          }
-          // 纯音频交给音乐库（反馈 QAondMh4M5）：本地登记本地音乐来源，网络来源登记同一台
-          // 服务器上的网络音乐来源（条目与视频行同一命名空间，路径按 `p.url` 语义）。登记
-          // 失败（根不可读等）记进本来源的部分失败，视频照常。
-          // 本地来源每次扫完都要交接——哪怕这次一个纯音频都没有：最后一个音频目录被删、
-          // 或里面放进了视频时，正是要撤掉以前自动登记的音乐来源的时候。只有扫描完整
-          // 成功（没有部分失败）才对账撤销；部分失败时只登记、不撤。网络来源不对账，
-          // 没有纯音频就不用交接。
-          final PureAudioHandoffPort? pureAudio = _host.pureAudio;
-          if (pureAudio != null &&
-              (files.isLocal || plan.pureAudioPaths.isNotEmpty)) {
-            final p.Context ctx = files.isLocal ? p.context : p.url;
-            final List<String> videoMediaDirs = <String>[
-              for (final ScanVideoItem item in plan.videos)
-                ctx.dirname(item.videoPath),
-              for (final ScanPlaylistItem item in plan.playlists)
-                ctx.dirname(item.playlistPath),
-              for (final ScanBlurayDiscItem item in plan.blurayDiscs)
-                item.discRootPath,
-              // DVD 盘根是目录；`.iso` 镜像是文件，算它所在目录。
-              for (final ScanDvdDiscItem item in plan.dvdDiscs)
-                ctx.extension(item.discRootPath).toLowerCase() == '.iso'
-                    ? ctx.dirname(item.discRootPath)
-                    : item.discRootPath,
-            ];
-            final List<String> videoFilePaths = <String>[
-              for (final ScanVideoItem item in plan.videos) item.videoPath,
-            ];
-            final List<String> musicErrors = files.isLocal
-                ? await pureAudio.adoptLocal(
-                    owner: source,
-                    reconcile: partialError == null,
-                    oneShot: oneShot,
-                    audioPaths: plan.pureAudioPaths,
-                    videoMediaDirs: videoMediaDirs,
-                    videoFilePaths: videoFilePaths,
-                  )
-                : await pureAudio.adoptRemote(
-                    videoSource: source,
-                    scanRoot: scanRoot,
-                    audioPaths: plan.pureAudioPaths,
-                    videoMediaDirs: videoMediaDirs,
-                    videoFilePaths: videoFilePaths,
-                  );
-            if (musicErrors.isNotEmpty) {
-              notePartial(
-                'Music library could not scan ${musicErrors.length} '
-                'audio folder(s). First: ${musicErrors.first}',
-              );
-            }
-          }
-        case SourceLibraryKind.manga:
-          final _MangaVolumeTally manga = await _importManga(
-            plan,
-            source,
-            files,
-            entries,
-          );
-          mediaCount = manga.imported;
-          mangaTally = manga;
-          // 与视频分支同语义（BUG-2570）：部分卷失败不作废整批。
-          if (manga.failedPaths.isNotEmpty) {
-            notePartial(
-              'Imported ${manga.imported} manga volume(s); '
-              '${manga.failedPaths.length} failed. First failure: '
-              '${p.basename(manga.failedPaths.first)} — '
-              '${manga.firstError}',
-            );
-          }
-          // BUG-5569：同书籍分支，页数变了的就地重建要让用户看得见。
-          if (manga.repairedFromChangedPaths.isNotEmpty) {
-            notePartial(
-              'Rebuilt missing content of '
-              '${manga.repairedFromChangedPaths.length} manga volume(s) from '
-              'a source whose page count changed since import; saved reading '
-              'positions may not match. First: '
-              '${p.basename(manga.repairedFromChangedPaths.first)}',
-            );
-          }
-          if (prune && manga.claims != null) {
-            pruneReport = await _pruneBookClaims(source, kind, manga.claims!);
-          }
-          await BookSeriesGrouper(_db).groupAll();
-        case SourceLibraryKind.audiobook:
-          final AudiobookSourceTally audiobooks = await _importAudiobooks(
-            source,
-            entries,
-          );
-          audiobookTally = audiobooks;
-          mediaCount = audiobooks.added;
-          discoveredPaths = audiobooks.discovered;
-          if (audiobooks.failedPaths.isNotEmpty) {
-            notePartial(
-              'Imported ${audiobooks.added} audiobook(s); '
-              '${audiobooks.failedPaths.length} failed. First failure: '
-              '${p.basename(audiobooks.failedPaths.first)} — '
-              '${audiobooks.firstError}',
-            );
-          }
-          if (prune) {
-            pruneReport = await pruneAudiobookSourceRows(
-              db: _db,
-              sourceId: source.id,
-              root: Directory(source.rootPath),
-              index: audiobooks.claims.index,
-              foundRelPaths: audiobooks.claims.found,
-              baselineBookUids: audiobooks.claims.baseline,
-              threshold: _host.prune.threshold,
-              force: _host.prune.force,
-            );
-          }
-        case SourceLibraryKind.music:
-        case SourceLibraryKind.game:
-          // 本宿主没给委托扫描器（上面 [_scanDelegated] 没接走）却登记成已接：宿主装配缺口。
-          throw StateError(
-            '${kind.dbValue} sources are hosted on ${_host.host.name} but no '
-            'scanner was provided',
-          );
+      final _EngineKindScanner? engineScan = _kEngineKindScanners[kind];
+      if (engineScan == null) {
+        // 本宿主登记成已接、却既没有引擎扫描器也没给委托扫描器：宿主装配缺口。
+        throw StateError(
+          '${kind.dbValue} sources are hosted on ${_host.host.name} but no '
+          'scanner was provided',
+        );
       }
+      await engineScan.scan(
+        this,
+        _KindScanRun(
+          source: source,
+          kind: kind,
+          files: files,
+          scanRoot: scanRoot,
+          entries: entries,
+          plan: plan,
+          prune:
+              kind.missingPolicyOn(_host.host) == SourceMissingPolicy.prune &&
+              _host.prune.enabled &&
+              files.isLocal,
+          restoreDissolvedGroups: restoreDissolvedGroups,
+          oneShot: oneShot,
+        ),
+        out,
+      );
     } catch (e, stack) {
       // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
       if (e is DatabaseWorkCancelledException) rethrow;
@@ -2169,36 +2123,302 @@ class SourceLibraryScanner {
     }
 
     // 整次扫描中断的异常优先；没有它时，逐文件失败的汇总才是本次要报的错。
-    scanError ??= partialError;
+    scanError ??= out.partialError;
     await _db.updateMediaSourceScanResult(
       id: source.id,
-      mediaCount: mediaCount,
+      mediaCount: out.mediaCount,
       lastScannedAt: DateTime.now(),
       lastScanError: scanError,
     );
+    final _BookImportTally? bookTally = out.bookTally;
     return SourceScanSummary(
       sourceId: source.id,
       mediaKind: source.mediaKind,
-      discoveredPaths: List<String>.unmodifiable(discoveredPaths),
-      importedMediaCount: mediaCount,
-      createdVideoUids: grouping.createdVideoUids,
-      reusedVideoUids: grouping.reusedVideoUids,
-      createdCollectionIds: grouping.createdCollectionIds,
-      updatedCollectionIds: grouping.updatedCollectionIds,
-      newVideoUids: List<String>.unmodifiable(newVideoUids),
+      discoveredPaths: List<String>.unmodifiable(out.discoveredPaths),
+      importedMediaCount: out.mediaCount,
+      createdVideoUids: out.grouping.createdVideoUids,
+      reusedVideoUids: out.grouping.reusedVideoUids,
+      createdCollectionIds: out.grouping.createdCollectionIds,
+      updatedCollectionIds: out.grouping.updatedCollectionIds,
+      newVideoUids: List<String>.unmodifiable(out.newVideoUids),
       attachedAudiobookCount: bookTally?.attached ?? 0,
       audiobookMissingSubtitleCount:
           (bookTally?.missingSubtitle ?? 0) +
-          (audiobookTally?.needSubtitle ?? 0),
+          (out.audiobookTally?.needSubtitle ?? 0),
       audiobookTranscribeQueuedCount: bookTally?.transcribeQueued ?? 0,
-      audiobookUpdatedCount: audiobookTally?.updated ?? 0,
-      retiredMangaSeriesCount: mangaTally?.retired ?? 0,
+      audiobookUpdatedCount: out.audiobookTally?.updated ?? 0,
+      retiredMangaSeriesCount: out.mangaTally?.retired ?? 0,
       ambiguousAudiobookBookPaths: bookTally == null
           ? const <String>[]
           : List<String>.unmodifiable(bookTally.ambiguous),
-      prune: pruneReport,
+      prune: out.pruneReport,
       error: scanError,
     );
+  }
+
+  Future<void> _scanBookKind(_KindScanRun run, _KindScanOutcome out) async {
+    final _BookImportTally books = await _importBooks(
+      run.plan,
+      run.source,
+      run.files,
+      entries: run.entries,
+      subtitlePaths: <String>[
+        for (final SourceFileEntry e in run.entries)
+          if (!e.isDirectory && defaultSubtitleExts.contains(_extOf(e.name)))
+            e.path,
+      ],
+    );
+    out.mediaCount = books.imported;
+    out.bookTally = books;
+    // 与视频（BUG-2570）/ 漫画同语义：一本书失败不作废其余的书。
+    if (books.failedPaths.isNotEmpty) {
+      out.notePartial(
+        'Imported ${books.imported} book(s); '
+        '${books.failedPaths.length} failed. First failure: '
+        '${p.basename(books.failedPaths.first)} — '
+        '${books.firstError}',
+      );
+    }
+    // BUG-5569：受管内容丢了、按原条目从一份**变过的**原件重建的书：进度 / 对齐
+    // 留在原条目上不重置，但可能对不上新内容，必须让用户看得见。
+    if (books.repairedFromChangedPaths.isNotEmpty) {
+      out.notePartial(
+        'Rebuilt missing content of '
+        '${books.repairedFromChangedPaths.length} book(s) from a source '
+        'file that changed since import; saved reading positions may '
+        'not match. First: '
+        '${p.basename(books.repairedFromChangedPaths.first)}',
+      );
+    }
+    if (run.prune && books.claims != null) {
+      out.pruneReport = await _pruneBookClaims(
+        run.source,
+        run.kind,
+        books.claims!,
+      );
+    }
+    // 与视频分支对称：入库后把分卷按系列持久归组（BUG-3441）。不留到书架页
+    // 打开才归——本机作为互联 host / 合集云同步源时，对端拿到的归属来自这里。
+    await BookSeriesGrouper(_db).groupAll();
+  }
+
+  Future<void> _scanVideoKind(_KindScanRun run, _KindScanOutcome out) async {
+    // 导入前就在库里的行：对账只在它们上面判失效（本轮新导入的行文件必然在，
+    // 算进分母会让整库搬家刚好卡在比例阈值上放行）。
+    final Set<String>? baselineVideoUids = run.prune
+        ? <String>{
+            for (final VideoBookRow r in await _videoRepo.listAll()) r.bookUid,
+          }
+        : null;
+    // Video source imports both single videos and m3u8/m3u playlists
+    // (TODO-1237).
+    final ({
+      List<String> createdPaths,
+      List<String> createdUids,
+      List<String> failedPaths,
+      Object? firstError,
+    })
+    imported = await _importVideos(run.plan, run.source.id, run.files);
+    final List<String> createdVideoPaths = imported.createdPaths;
+    out.newVideoUids = imported.createdUids;
+    out.mediaCount = createdVideoPaths.length;
+    // BUG-2570：部分文件失败不再作废整批。把「几个失败 / 第一个是谁 / 为什么」
+    // 汇总成一条能照着查的错误，成功的条目照常计数入库。真正中断扫描的异常
+    // 仍走下面的总 catch 覆盖它（那是整次扫描没跑完，比部分失败更严重）。
+    if (imported.failedPaths.isNotEmpty) {
+      out.notePartial(
+        'Imported ${createdVideoPaths.length} video(s); '
+        '${imported.failedPaths.length} failed. First failure: '
+        '${p.basename(imported.failedPaths.first)} — '
+        '${imported.firstError}',
+      );
+    }
+    if (baselineVideoUids != null) {
+      out.pruneReport = await pruneMissingVideoRows(
+        repository: _videoRepo,
+        root: Directory(run.source.rootPath),
+        foundPaths: scanPlanVideoFoundPaths(run.plan),
+        baselineBookUids: baselineVideoUids,
+        threshold: _host.prune.threshold,
+        force: _host.prune.force,
+      );
+    }
+    // 来源扫描与旧「导入视频文件夹」共用同一套作品/季/集解析规则：散片
+    // 保持独立，多集整理为 playlist 合集。先完成逐文件入库，字幕 cue / 封面
+    // 的既有增强不变；再只做归组，重扫复用已有成员且不删除缺失文件。
+    // 网络（WebDAV）来源同样归组：文件名解析统一走解码 basename
+    // （sourceEntryBasename）。来源库条目路径进到这里已是解码态（见该函数
+    // 文档），所以取末段即可，不能再解一次。
+    out.grouping =
+        await VideoFolderGroupCoordinator(
+          database: _db,
+          repository: _videoRepo,
+        ).groupPaths(
+          videoPaths: <String>[
+            for (final ScanVideoItem item in run.plan.videos)
+              if (run.source.videoGroupingMode == 'folder' ||
+                  classifyLocalVideoExtra(item.videoPath) == null)
+                item.videoPath,
+          ],
+          createdVideoPaths: createdVideoPaths,
+          sourceId: run.source.id,
+          groupingMode: run.source.videoGroupingMode,
+          sourceRoot: run.scanRoot,
+          restoreDissolvedGroups: run.restoreDissolvedGroups,
+        );
+    // 归组之后的入库后增强（AI 排序、AI 整理）由宿主排，不阻塞扫描。
+    _host.onVideoGrouped(<int>[
+      ...out.grouping.createdCollectionIds,
+      ...out.grouping.updatedCollectionIds,
+    ]);
+    out.mediaCount += await _importPlaylists(
+      run.plan,
+      run.source.id,
+      run.files,
+      restoreDissolvedGroups: run.restoreDissolvedGroups,
+    );
+    out.mediaCount += await _importBlurayDiscs(
+      run.plan,
+      run.source.id,
+      restoreDissolvedGroups: run.restoreDissolvedGroups,
+    );
+    final ({int imported, List<String> failed}) dvd = await _importDvdDiscs(
+      run.plan,
+      run.source.id,
+      restoreDissolvedGroups: run.restoreDissolvedGroups,
+    );
+    out.mediaCount += dvd.imported;
+    // IFO 损坏的盘明确报出来（与 BUG-2570 部分失败同语义：其余盘照常入库）。
+    if (dvd.failed.isNotEmpty) {
+      out.notePartial(
+        '${dvd.failed.length} DVD(s) unreadable. '
+        'First: ${dvd.failed.first}',
+      );
+    }
+    if (run.source.videoGroupingMode != 'folder') {
+      await VideoSourceMetadataIndexer(_db).index(run.source);
+    }
+    // 纯音频交给音乐库（反馈 QAondMh4M5）：本地登记本地音乐来源，网络来源登记同一台
+    // 服务器上的网络音乐来源（条目与视频行同一命名空间，路径按 `p.url` 语义）。登记
+    // 失败（根不可读等）记进本来源的部分失败，视频照常。
+    // 本地来源每次扫完都要交接——哪怕这次一个纯音频都没有：最后一个音频目录被删、
+    // 或里面放进了视频时，正是要撤掉以前自动登记的音乐来源的时候。只有扫描完整
+    // 成功（没有部分失败）才对账撤销；部分失败时只登记、不撤。网络来源不对账，
+    // 没有纯音频就不用交接。
+    final PureAudioHandoffPort? pureAudio = _host.pureAudio;
+    if (pureAudio != null &&
+        (run.files.isLocal || run.plan.pureAudioPaths.isNotEmpty)) {
+      final p.Context ctx = run.files.isLocal ? p.context : p.url;
+      final List<String> videoMediaDirs = <String>[
+        for (final ScanVideoItem item in run.plan.videos)
+          ctx.dirname(item.videoPath),
+        for (final ScanPlaylistItem item in run.plan.playlists)
+          ctx.dirname(item.playlistPath),
+        for (final ScanBlurayDiscItem item in run.plan.blurayDiscs)
+          item.discRootPath,
+        // DVD 盘根是目录；`.iso` 镜像是文件，算它所在目录。
+        for (final ScanDvdDiscItem item in run.plan.dvdDiscs)
+          ctx.extension(item.discRootPath).toLowerCase() == '.iso'
+              ? ctx.dirname(item.discRootPath)
+              : item.discRootPath,
+      ];
+      final List<String> videoFilePaths = <String>[
+        for (final ScanVideoItem item in run.plan.videos) item.videoPath,
+      ];
+      final List<String> musicErrors = run.files.isLocal
+          ? await pureAudio.adoptLocal(
+              owner: run.source,
+              reconcile: out.partialError == null,
+              oneShot: run.oneShot,
+              audioPaths: run.plan.pureAudioPaths,
+              videoMediaDirs: videoMediaDirs,
+              videoFilePaths: videoFilePaths,
+            )
+          : await pureAudio.adoptRemote(
+              videoSource: run.source,
+              scanRoot: run.scanRoot,
+              audioPaths: run.plan.pureAudioPaths,
+              videoMediaDirs: videoMediaDirs,
+              videoFilePaths: videoFilePaths,
+            );
+      if (musicErrors.isNotEmpty) {
+        out.notePartial(
+          'Music library could not scan ${musicErrors.length} '
+          'audio folder(s). First: ${musicErrors.first}',
+        );
+      }
+    }
+  }
+
+  Future<void> _scanMangaKind(_KindScanRun run, _KindScanOutcome out) async {
+    final _MangaVolumeTally manga = await _importManga(
+      run.plan,
+      run.source,
+      run.files,
+      run.entries,
+    );
+    out.mediaCount = manga.imported;
+    out.mangaTally = manga;
+    // 与视频分支同语义（BUG-2570）：部分卷失败不作废整批。
+    if (manga.failedPaths.isNotEmpty) {
+      out.notePartial(
+        'Imported ${manga.imported} manga volume(s); '
+        '${manga.failedPaths.length} failed. First failure: '
+        '${p.basename(manga.failedPaths.first)} — '
+        '${manga.firstError}',
+      );
+    }
+    // BUG-5569：同书籍分支，页数变了的就地重建要让用户看得见。
+    if (manga.repairedFromChangedPaths.isNotEmpty) {
+      out.notePartial(
+        'Rebuilt missing content of '
+        '${manga.repairedFromChangedPaths.length} manga volume(s) from '
+        'a source whose page count changed since import; saved reading '
+        'positions may not match. First: '
+        '${p.basename(manga.repairedFromChangedPaths.first)}',
+      );
+    }
+    if (run.prune && manga.claims != null) {
+      out.pruneReport = await _pruneBookClaims(
+        run.source,
+        run.kind,
+        manga.claims!,
+      );
+    }
+    await BookSeriesGrouper(_db).groupAll();
+  }
+
+  Future<void> _scanAudiobookKind(
+    _KindScanRun run,
+    _KindScanOutcome out,
+  ) async {
+    final AudiobookSourceTally audiobooks = await _importAudiobooks(
+      run.source,
+      run.entries,
+    );
+    out.audiobookTally = audiobooks;
+    out.mediaCount = audiobooks.added;
+    out.discoveredPaths = audiobooks.discovered;
+    if (audiobooks.failedPaths.isNotEmpty) {
+      out.notePartial(
+        'Imported ${audiobooks.added} audiobook(s); '
+        '${audiobooks.failedPaths.length} failed. First failure: '
+        '${p.basename(audiobooks.failedPaths.first)} — '
+        '${audiobooks.firstError}',
+      );
+    }
+    if (run.prune) {
+      out.pruneReport = await pruneAudiobookSourceRows(
+        db: _db,
+        sourceId: run.source.id,
+        root: Directory(run.source.rootPath),
+        index: audiobooks.claims.index,
+        foundRelPaths: audiobooks.claims.found,
+        baselineBookUids: audiobooks.claims.baseline,
+        threshold: _host.prune.threshold,
+        force: _host.prune.force,
+      );
+    }
   }
 
   /// 有声书来源：按本轮列目录划书、入库 / 就地更新（[importAudiobookSource]）。
@@ -2268,90 +2488,80 @@ class SourceLibraryScanner {
     bool recursive,
     bool force,
   ) async {
-    const LibraryPruneReport nothing = LibraryPruneReport(
-      considered: 0,
-      missing: 0,
-      deleted: 0,
-    );
-    if (sourceId == null && kind != SourceLibraryKind.video) return nothing;
-    final Directory root = Directory(rootPath);
+    final _EngineKindScanner? engine = _kEngineKindScanners[kind];
+    if (engine == null) {
+      throw StateError('${kind.dbValue} sources are not reconciled here');
+    }
+    // 书 / 漫画 / 有声书只认来源索引认领的书：没有来源行就没有可清理的条目，不必列目录。
+    if (sourceId == null && kind != SourceLibraryKind.video) {
+      return const LibraryPruneReport(considered: 0, missing: 0, deleted: 0);
+    }
     // 与扫描同一条后台归类入口（过滤 + 归类在后台 isolate，不在调用方直接规划）。
     final ({List<SourceFileEntry> entries, ScanPlan plan}) classified =
-        await classifySourceListingInBackground(
-          await root.exists()
-              ? await LocalSourceFileSystem().listFiles(
-                  rootPath,
-                  recursive: recursive,
-                )
-              : const <SourceFileEntry>[],
-          sourceRoot: rootPath,
-          scanRoot: rootPath,
-          isLocal: true,
-          mangaRootPath: kind == SourceLibraryKind.manga ? rootPath : null,
+        await classifyLocalSourceDirectory(
+          rootPath,
+          kind: kind,
           includePdf: _host.pdf != null,
+          recursive: recursive,
         );
-    final List<SourceFileEntry> entries = classified.entries;
-    final ScanPlan plan = classified.plan;
-    String rel(String path) => bookSourceRelPath(rootPath, path);
-    switch (kind) {
-      case SourceLibraryKind.video:
-        return pruneMissingVideoRows(
-          repository: _videoRepo,
-          root: root,
-          foundPaths: <String>{
-            for (final ScanVideoItem item in plan.videos)
-              normalizeVideoPath(item.videoPath),
-          },
-          force: force,
-        );
-      case SourceLibraryKind.book:
-        return pruneMissingBookRows(
-          db: _db,
-          sourceId: sourceId!,
-          root: root,
-          kind: kind,
-          foundRelPaths: <String>{
-            for (final ScanBookItem item in plan.books) rel(item.bookPath),
-          },
-          force: force,
-        );
-      case SourceLibraryKind.manga:
-        return pruneMissingBookRows(
-          db: _db,
-          sourceId: sourceId!,
-          root: root,
-          kind: kind,
-          foundRelPaths: <String>{
-            for (final ScanMangaItem item in plan.mangas) rel(item.mokuroPath),
-            for (final ScanMangaArchiveItem item in plan.mangaArchives)
-              rel(item.archivePath),
-            for (final ScanMangaFolderItem item in plan.mangaFolders)
-              rel(item.folderPath),
-          },
-          force: force,
-        );
-      case SourceLibraryKind.audiobook:
-        return pruneAudiobookSourceRows(
-          db: _db,
-          sourceId: sourceId!,
-          root: root,
-          foundRelPaths: <String>{
-            for (final AudiobookFolder folder in planAudiobookFolders(
-              rootPath: rootPath,
-              files: <String>[
-                for (final SourceFileEntry e in entries)
-                  if (!e.isDirectory) e.path,
-              ],
-            ))
-              rel(folder.path),
-          },
-          force: force,
-        );
-      case SourceLibraryKind.music:
-      case SourceLibraryKind.game:
-        throw StateError('${kind.dbValue} sources are not reconciled here');
-    }
+    return engine.purge(
+      this,
+      _PurgeRun(
+        kind: kind,
+        root: Directory(rootPath),
+        sourceId: sourceId,
+        entries: classified.entries,
+        plan: classified.plan,
+        force: force,
+      ),
+    );
   }
+
+  Future<LibraryPruneReport> _purgeVideoKind(_PurgeRun run) =>
+      pruneMissingVideoRows(
+        repository: _videoRepo,
+        root: run.root,
+        foundPaths: scanPlanVideoFoundPaths(run.plan),
+        force: run.force,
+      );
+
+  Future<LibraryPruneReport> _purgeBookKind(_PurgeRun run) =>
+      pruneMissingBookRows(
+        db: _db,
+        sourceId: run.sourceId!,
+        root: run.root,
+        kind: run.kind,
+        foundRelPaths: scanPlanBookFoundRelPaths(run.root.path, run.plan),
+        force: run.force,
+      );
+
+  Future<LibraryPruneReport> _purgeMangaKind(_PurgeRun run) =>
+      pruneMissingBookRows(
+        db: _db,
+        sourceId: run.sourceId!,
+        root: run.root,
+        kind: run.kind,
+        foundRelPaths: scanPlanMangaFoundRelPaths(run.root.path, run.plan),
+        force: run.force,
+      );
+
+  Future<LibraryPruneReport> _purgeAudiobookKind(_PurgeRun run) =>
+      pruneAudiobookSourceRows(
+        db: _db,
+        sourceId: run.sourceId!,
+        root: run.root,
+        foundRelPaths: <String>{
+          for (final AudiobookFolder folder in planAudiobookFolders(
+            rootPath: run.root.path,
+            files: <String>[
+              for (final SourceFileEntry e in run.entries)
+                if (!e.isDirectory) e.path,
+            ],
+          ))
+            bookSourceRelPath(run.root.path, folder.path),
+        },
+        force: run.force,
+      );
 
   /// Imports every EPUB in the plan; returns the count successfully inserted.
   ///
