@@ -123,8 +123,9 @@ void main() {
   // 按类收口：「全角 ASCII 平移」以前在 17 处各手写一份（有的连全角空格一起折、有的不折，
   // 有的只折数字：`unit - 0xFF10 + 0x30`），完整 NFKC 也曾整张表写进 Dart 源码。现在宽度折叠只在
   // fushi_compute 的 jp_codepoint_fold.dart，完整 NFKC 只在同包的 UnicodeNormalizer（Rust）。
-  // 判据按语义而不是按字面量 0xFEE0：任何「拿全角 ASCII 区间（U+FF01..U+FF5E）里的码点或
-  // 0xFEE0 当加减操作数」的写法都是在手写这个平移，换常量、换写法都逃不掉。
+  // 判据按语义（见 [fullwidthShiftOperand]）：平移量 0xFEE0 出现在任何位置、全角 ASCII 区间
+  // （U+FF01..U+FF5E）的码点或全角字符字面量的码点当加减操作数、0xFF00 基址配 ±0x20 / 0x21，
+  // 都是在手写这个平移；复合赋值、具名常量、换基址都逃不掉。
   test('Dart 源码里不再手写全角 ASCII 平移（对 U+FF01..U+FF5E / 0xFEE0 做加减）', () {
     // WebView 里跑的 JS 调不到 Dart 原语，只能自带一份。
     const Set<String> jsCopies = <String>{
@@ -166,33 +167,77 @@ void main() {
   });
 
   test('平移判据认得各种写法、不误报区间比较', () {
+    // 平移量 0xFEE0（65248）：不管是不是加减操作数、是不是复合赋值 / 具名常量。
     expect(fullwidthShiftOperand('c - 0xFEE0'), isNotNull);
     expect(fullwidthShiftOperand('c + 0xfee0'), isNotNull);
+    expect(fullwidthShiftOperand('c -= 0xFEE0;'), isNotNull);
+    expect(fullwidthShiftOperand('c += 65248;'), isNotNull);
+    expect(fullwidthShiftOperand('const int _k = 0xFEE0;'), isNotNull);
+    expect(fullwidthShiftOperand('code - 65248'), isNotNull);
+    // 全角 ASCII 区间的码点当加减操作数。
     expect(fullwidthShiftOperand('unit - 0xFF10 + 0x30'), isNotNull);
     expect(fullwidthShiftOperand('0xFF21 + (c - 0x41)'), isNotNull);
-    expect(fullwidthShiftOperand('code - 65248'), isNotNull);
+    expect(fullwidthShiftOperand('c -= 0xFF01;'), isNotNull);
+    // 基址写法：0xFF00 配 ±0x20 / 0x21。
+    expect(fullwidthShiftOperand('c - 0xFF00 + 0x20'), isNotNull);
+    expect(fullwidthShiftOperand('c + 0x21 - 0xff00'), isNotNull);
+    expect(fullwidthShiftOperand('c - 65280 + 32'), isNotNull);
+    // 拿全角字符字面量的码点当基址。
+    expect(fullwidthShiftOperand("c - '！'.codeUnitAt(0) + 0x21"), isNotNull);
+    expect(fullwidthShiftOperand('c - "Ａ".runes.first + 0x41'), isNotNull);
+    expect(fullwidthShiftOperand("'０'.codeUnitAt(0) + d"), isNotNull);
+
     expect(fullwidthShiftOperand('if (c >= 0xFF01 && c <= 0xFF5E) {'), isNull);
+    expect(fullwidthShiftOperand("if (c == '！'.codeUnitAt(0)) {"), isNull);
     // 半角片假名区（U+FF61..）不是本类。
     expect(fullwidthShiftOperand('c - 0xFF61 + 0x30A1'), isNull);
     expect(fullwidthShiftOperand('x - 0x10'), isNull);
+    expect(fullwidthShiftOperand('mask & 0xFF00'), isNull);
+    expect(fullwidthShiftOperand('hi = c - 0xFF00;'), isNull);
   });
 }
 
-/// [line] 里拿全角 ASCII 区间（U+FF01..U+FF5E）的码点或平移量 0xFEE0（十进制 65248）当加减
-/// 操作数时，返回那个操作数；否则 null。
+final RegExp _numericLiteral = RegExp(r'\b(0[xX][0-9a-fA-F]+|\d+)\b');
+
+/// 加减操作数位置上的数值字面量：`- 0x..` / `-= 0x..` / `0x.. +`（排除 `++` / `--` / `+=` 的
+/// 左操作数）。
+final RegExp _additiveOperand = RegExp(
+  r'(?:[-+]=?\s*(0[xX][0-9a-fA-F]+|\d+)\b)|'
+  r'(?:\b(0[xX][0-9a-fA-F]+|\d+)\s*[-+](?![-+=]))',
+);
+
+/// 全角 ASCII 字符字面量取码点（`'！'.codeUnitAt(0)` / `"Ａ".runes.first` / `.codeUnits`）并与
+/// 加减相邻。
+final RegExp _fullwidthCharCodeOperand = RegExp(
+  r'''(?:[-+]=?\s*['"][！-～]['"]\s*\.\s*(?:codeUnitAt|codeUnits|runes))|'''
+  r'''(?:['"][！-～]['"]\s*\.\s*(?:codeUnitAt\s*\([^)]*\)|codeUnits\S*|runes\.\w+)\s*[-+](?![-+=]))''',
+);
+
+int? _literalValue(String literal) => literal.startsWith(RegExp('0[xX]'))
+    ? int.tryParse(literal.substring(2), radix: 16)
+    : int.tryParse(literal);
+
+/// [line] 里手写「全角 ASCII ↔ 半角」平移时返回命中的片段，否则 null。认四种写法：
+/// - 平移量 0xFEE0（65248）出现在任何位置（这个常量没有别的正当用途：具名常量、复合赋值都算）；
+/// - 全角 ASCII 区间（U+FF01..U+FF5E）的码点当加减操作数（含 `-=` / `+=`）；
+/// - 基址写法：0xFF00（65280）当加减操作数，同一行再有 ±0x20 / ±0x21；
+/// - 全角字符字面量取码点（`'！'.codeUnitAt(0)` 等）当加减操作数。
 String? fullwidthShiftOperand(String line) {
-  final RegExp operand = RegExp(
-    r'(?:[-+]\s*(0[xX][0-9a-fA-F]+|\d+)\b)|(?:\b(0[xX][0-9a-fA-F]+|\d+)\s*[-+](?![-+=]))',
-  );
-  for (final RegExpMatch m in operand.allMatches(line)) {
-    final String literal = (m.group(1) ?? m.group(2))!;
-    final int? value = literal.startsWith(RegExp('0[xX]'))
-        ? int.tryParse(literal.substring(2), radix: 16)
-        : int.tryParse(literal);
-    if (value == null) continue;
-    if (value == 0xFEE0 || (value >= 0xFF01 && value <= 0xFF5E)) {
-      return literal;
-    }
+  for (final RegExpMatch m in _numericLiteral.allMatches(line)) {
+    if (_literalValue(m.group(1)!) == 0xFEE0) return m.group(1);
   }
+  bool hasBase = false;
+  bool hasSmallShift = false;
+  for (final RegExpMatch m in _additiveOperand.allMatches(line)) {
+    final String literal = (m.group(1) ?? m.group(2))!;
+    final int? value = _literalValue(literal);
+    if (value == null) continue;
+    if (value >= 0xFF01 && value <= 0xFF5E) return literal;
+    if (value == 0xFF00) hasBase = true;
+    if (value == 0x20 || value == 0x21) hasSmallShift = true;
+  }
+  if (hasBase && hasSmallShift) return '0xFF00';
+  final RegExpMatch? charCode = _fullwidthCharCodeOperand.firstMatch(line);
+  if (charCode != null) return charCode.group(0);
   return null;
 }

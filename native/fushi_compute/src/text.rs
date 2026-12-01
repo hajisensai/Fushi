@@ -1196,52 +1196,12 @@ pub unsafe extern "C" fn ffc_text_legacy_decode(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    *out_ptr = std::ptr::null_mut();
-    *out_len = 0;
-    if count == 0 {
-        return status::OK;
-    }
-    if offsets.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    guard(|| {
-        let off = std::slice::from_raw_parts(offsets, count + 1);
-        let total = off[count] as usize;
-        let all: &[u8] = if total == 0 {
-            &[]
-        } else if bytes.is_null() {
-            return status::NULL_ARGUMENT;
-        } else {
-            std::slice::from_raw_parts(bytes, total)
+    crate::byte_batch::run_byte_batch(bytes, offsets, count, out_ptr, out_len, |items| {
+        let Some((enc, decoded)) = crate::legacy_text::decode_batch(items) else {
+            return Ok(None);
         };
-        let mut items: Vec<&[u8]> = Vec::with_capacity(count);
-        for k in 0..count {
-            let (a, b) = (off[k] as usize, off[k + 1] as usize);
-            if a > b || b > total {
-                return status::INVALID_ARGUMENT;
-            }
-            items.push(&all[a..b]);
-        }
-        let Some((enc, decoded)) = crate::legacy_text::decode_batch(&items) else {
-            return status::OK;
-        };
-        let utf8_len: usize = decoded.iter().map(String::len).sum();
-        let mut out = Vec::with_capacity(4 + 4 * (count + 1) + utf8_len);
-        out.extend_from_slice(&legacy_encoding_code(enc).to_le_bytes());
-        let mut cursor = 0u32;
-        out.extend_from_slice(&cursor.to_le_bytes());
-        for s in &decoded {
-            cursor += s.len() as u32;
-            out.extend_from_slice(&cursor.to_le_bytes());
-        }
-        for s in &decoded {
-            out.extend_from_slice(s.as_bytes());
-        }
-        crate::hand_over_bytes(out, out_ptr, out_len);
-        status::OK
+        let header = legacy_encoding_code(enc).to_le_bytes();
+        Ok(Some(crate::byte_batch::pack_utf8_batch(&header, &decoded)))
     })
 }
 

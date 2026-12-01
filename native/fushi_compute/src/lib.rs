@@ -26,6 +26,7 @@ const _: Option<&str> = option_env!("FUSHI_WORKTREE_ROOT");
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub mod archive;
+mod byte_batch;
 pub mod crypto;
 pub mod dart;
 pub mod dart_port;

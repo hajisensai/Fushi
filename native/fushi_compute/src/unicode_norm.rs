@@ -3,14 +3,15 @@
 //! Dart 标准库没有 `String.normalize`，以前需要 NFKC 的地方要么把整张标量映射表写进 Dart
 //! 源码（galgame 校准 OCR 的 4937 行常量表），要么各写一份「近似 NFKC」小映射。完整 NFKC
 //! 一律调这里；刻意只要子集（全角 ASCII → 半角等，键已落库、口径不能变）的折叠在
-//! `packages/fushi_core/lib/src/utils/jp_codepoint_fold.dart`，那里写明了与 NFKC 的差异。
+//! `packages/fushi_compute/lib/src/text/jp_codepoint_fold.dart`，那里写明了与 NFKC 的差异。
 //!
 //! Unicode 版本由 `unicode-normalization` 的版本钉死（见 Cargo.toml 与
 //! `tests::unicode_version_is_pinned`）。
 //!
 //! 一次调用处理一整批字符串（如一行 OCR 的全部字符单元），不逐项跨 FFI。
 
-use crate::{guard, hand_over_bytes, status};
+use crate::byte_batch::{pack_utf8_batch, run_byte_batch};
+use crate::status;
 use unicode_normalization::UnicodeNormalization;
 
 /// 本模块正规化所依据的 Unicode 版本（`unicode-normalization` 钉死的版本）。
@@ -41,51 +42,15 @@ pub unsafe extern "C" fn ffc_text_nfkc_batch(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    *out_ptr = std::ptr::null_mut();
-    *out_len = 0;
-    if count == 0 {
-        return status::OK;
-    }
-    if offsets.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    guard(|| {
-        let off = std::slice::from_raw_parts(offsets, count + 1);
-        let total = off[count] as usize;
-        let all: &[u8] = if total == 0 {
-            &[]
-        } else if utf8.is_null() {
-            return status::NULL_ARGUMENT;
-        } else {
-            std::slice::from_raw_parts(utf8, total)
-        };
-        let mut items: Vec<String> = Vec::with_capacity(count);
-        for k in 0..count {
-            let (a, b) = (off[k] as usize, off[k + 1] as usize);
-            if a > b || b > total {
-                return status::INVALID_ARGUMENT;
-            }
-            let Ok(s) = std::str::from_utf8(&all[a..b]) else {
-                return status::BAD_INPUT;
+    run_byte_batch(utf8, offsets, count, out_ptr, out_len, |items| {
+        let mut normalized: Vec<String> = Vec::with_capacity(items.len());
+        for item in items {
+            let Ok(s) = std::str::from_utf8(item) else {
+                return Err(status::BAD_INPUT);
             };
-            items.push(nfkc(s));
+            normalized.push(nfkc(s));
         }
-        let utf8_len: usize = items.iter().map(String::len).sum();
-        let mut out = Vec::with_capacity(4 * (count + 1) + utf8_len);
-        let mut cursor = 0u32;
-        out.extend_from_slice(&cursor.to_le_bytes());
-        for s in &items {
-            cursor += s.len() as u32;
-            out.extend_from_slice(&cursor.to_le_bytes());
-        }
-        for s in &items {
-            out.extend_from_slice(s.as_bytes());
-        }
-        hand_over_bytes(out, out_ptr, out_len);
-        status::OK
+        Ok(Some(pack_utf8_batch(&[], &normalized)))
     })
 }
 
