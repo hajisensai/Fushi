@@ -513,6 +513,162 @@ void f(BuildContext context, AnimationController c) {
     },
   );
 
+  test(
+    'animation gate scanner: pattern bindings shadow outer gated names (2026-12 复审变异)',
+    () {
+      // P1–P4：模式变量（记录解构、if-case、for-in 模式、switch case）是声明，
+      // 遮蔽外层同名的已门控 getter；来源不追踪，一律未门控。
+      const String patterns = r'''
+class _S extends State<W> {
+  Duration get d => fushiMotionDuration(context, FushiMotion.long);
+  Widget a(BuildContext context) {
+    final (Duration d, int n) = (FushiMotion.long, 0);
+    return AnimatedOpacity(duration: d);
+  }
+  Widget b(Object x) {
+    if (x case final Duration d) return AnimatedOpacity(duration: d);
+    return AnimatedOpacity(duration: d);
+  }
+  Widget c() {
+    for (final (d, _) in <(Duration, int)>[(FushiMotion.long, 0)]) {
+      return AnimatedOpacity(duration: d);
+    }
+    return const SizedBox();
+  }
+  Widget e(Object x) {
+    switch (x) {
+      case final Duration d:
+        return AnimatedOpacity(duration: d);
+    }
+    return const SizedBox();
+  }
+  Widget f(Object x) => switch (x) {
+    final Duration d => AnimatedOpacity(duration: d),
+    _ => AnimatedOpacity(duration: d),
+  };
+  List<Widget> g(Object x) => <Widget>[
+    if (x case final Duration d) AnimatedOpacity(duration: d)
+    else AnimatedOpacity(duration: d),
+  ];
+  Widget h(Object x) {
+    for (var (Duration d, int i) = (FushiMotion.long, 0); i < 1; i++) {
+      return AnimatedOpacity(duration: d);
+    }
+    return const SizedBox();
+  }
+  Widget i(Object x) {
+    switch (x) {
+      case (final Duration d, 0):
+      case (0, final Duration d):
+        return AnimatedOpacity(duration: d);
+    }
+    return const SizedBox();
+  }
+  Widget j(Object x) {
+    if (x case final FushiMotionScheme d) {
+      return AnimatedOpacity(duration: d.spatialFast.duration);
+    }
+    return const SizedBox();
+  }
+}
+''';
+      expect(
+        ungatedMotionArgs(patterns).map((UngatedMotionArg h) => h.line),
+        // b / f / g 的 else 分支读的是外层已门控 getter，j 的模式变量声明类型是
+        // FushiMotionScheme（按类型信任），都不报。
+        <int>[5, 8, 13, 20, 25, 29, 34, 42],
+      );
+      // P5：模式赋值改写字段；for-in 循环改写已有变量。
+      const String rewrites = r'''
+class _S extends State<W> {
+  Duration _d = Duration.zero;
+  void didChangeDependencies() {
+    (_d, _) = (FushiMotion.long, 0);
+  }
+  Widget build(BuildContext context) => AnimatedOpacity(duration: _d);
+}
+Widget k(BuildContext context) {
+  Duration d = fushiMotionDuration(context, FushiMotion.short);
+  for (d in <Duration>[FushiMotion.long]) {}
+  return AnimatedOpacity(duration: d);
+}
+''';
+      expect(
+        ungatedMotionArgs(rewrites).map((UngatedMotionArg h) => h.why),
+        <String>['_d ← _d 经模式赋值改写（来源未追踪）', 'd ← d 被 for-in 循环改写（来源未追踪）'],
+      );
+      // P6：容器元素可被下标赋值 / add 改写，list / set / map 一律未门控。
+      const String containers = r'''
+class _S extends State<W> {
+  final List<Duration> _ds = <Duration>[Duration.zero];
+  final List<Duration> _es = <Duration>[];
+  final Map<int, Duration> _m = <int, Duration>{0: Duration.zero};
+  void didChangeDependencies() {
+    _ds[0] = FushiMotion.long;
+    _es.add(FushiMotion.long);
+  }
+  Widget build(BuildContext context) => Column(children: <Widget>[
+    AnimatedOpacity(duration: _ds[0]),
+    AnimatedOpacity(duration: _es.first),
+    AnimatedOpacity(duration: _m[0]!),
+  ]);
+}
+''';
+      expect(
+        ungatedMotionArgs(containers).map((UngatedMotionArg h) => h.line),
+        <int>[10, 11, 12],
+      );
+    },
+  );
+
+  test(
+    'animation gate scanner: gated chains only continue through built-in motion members (2026-12 复审 nit)',
+    () {
+      // P8 / P9：已门控根上接扩展成员，扩展可以返回任何时长。
+      const String chains = r'''
+extension on Duration { Duration get slow => FushiMotion.long; }
+extension on FushiMotionScheme { Duration get fade => FushiMotion.long; }
+class _S extends State<W> {
+  final FushiMotionScheme s = FushiMotionScheme.of(context);
+  Widget build(BuildContext context) {
+    final m = context.fushiMotion;
+    final Duration g = fushiMotionDuration(context, FushiMotion.short);
+    return Column(children: <Widget>[
+      AnimatedOpacity(duration: fushiMotionDuration(context, FushiMotion.short).slow),
+      AnimatedOpacity(duration: context.fushiMotion.fade),
+      AnimatedOpacity(duration: s.fade),
+      AnimatedOpacity(duration: g.slow),
+      AnimatedOpacity(duration: context.fushiMotion.spatialDefault.duration),
+      AnimatedOpacity(duration: FushiMotionScheme.of(context).reduced.effectsFast.duration),
+      AnimatedOpacity(duration: m.spatialSlow.duration),
+      AnimatedOpacity(duration: s.effectsSlow.duration),
+      AnimatedOpacity(duration: g.abs()),
+    ]);
+  }
+}
+''';
+      expect(
+        ungatedMotionArgs(chains).map((UngatedMotionArg h) => h.line),
+        <int>[9, 10, 11, 12],
+      );
+    },
+  );
+
+  test('门控链的内建成员表与 fushi_motion_tokens.dart 一致', () {
+    final String tokens = File(_motionTokenSource).readAsStringSync();
+    for (final String type in <String>[
+      'FushiMotionScheme',
+      'FushiSpringSpec',
+    ]) {
+      expect(
+        motionBuiltinMembers[type]!.keys.toSet(),
+        publicInstanceMembers(tokens, type),
+        reason:
+            '$type 增删了公开实例成员：同步 motion_gate_scan.dart 的 motionBuiltinMembers',
+      );
+    }
+  });
+
   test('lib/ 动画时长实参一律经 fushiMotionDuration 门控', () {
     final Map<String, List<String>> hits = <String, List<String>>{};
     for (final Map<String, String> library in _libraries().values) {

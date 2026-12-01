@@ -2,9 +2,10 @@
 ///
 /// 纯 Dart，不 import flutter_test，守卫与临时脚本共用同一份判据。源码用
 /// `package:analyzer` 的 [parseString] 解析成**未解析 AST**，标识符按词法作用域
-/// 找声明（块内局部变量 → 外层函数 / 方法 / 构造形参 → 类成员（含库内父类、
-/// mixin、extension 的 on 类型）→ 库顶层，part 之间共享顶层与类型），不按文本
-/// 里「最近一条同名声明」或「同库任意同名赋值」猜。
+/// 找声明（模式变量（解构、if-case、switch case、for 模式，见 `_patternScopes`）与
+/// 块内局部变量 → 外层函数 / 方法 / 构造形参 → 类成员（含库内父类、mixin、
+/// extension 的 on 类型）→ 库顶层，part 之间共享顶层与类型），不按文本里「最近
+/// 一条同名声明」或「同库任意同名赋值」猜。
 ///
 /// 判定方向是**白名单**：动画时长的值只有能证明「随墨水屏 / 减弱动态效果归零」
 /// 才算门控——
@@ -22,9 +23,14 @@
 ///   `this.name` 一律算未门控（调用方传什么都行）；getter / 返回 Duration 的函数 =
 ///   全部 return 值。
 ///
+/// 门控之后的成员链（`context.fushiMotion.spatialDefault.duration`）每一段都得是
+/// [motionBuiltinMembers] 里的内建成员；扩展成员不随门控归零，一律未门控。
+///
 /// 一律算未门控：形参（门控放在消费处）、`widget.x`、原始 token（`FushiMotion.*` /
 /// `Durations.*` / `FushiSprings.*` / `fushiMd3StateDuration`）、`Duration(` 字面量、
-/// 别的文件里的常量、循环变量、解析不出来源的值。三元 / `??` / `+` / `-` / switch
+/// 别的文件里的常量、循环变量、模式变量（声明类型是 `FushiMotionScheme` 的除外）、
+/// 经模式赋值 / `for (x in …)` 改写过的变量、集合字面量与从容器里取的元素、
+/// 解析不出来源的值。三元 / `??` / `+` / `-` / switch
 /// 表达式的每个分支、赋值右侧、return 值都是时长来源，**每一个**都要能证明已门控
 /// （任一来源解析不出就整体未门控，不被已门控的兄弟分支吞掉）；`*` `/` `~/` 的右
 /// 操作数是倍数，不算时长来源。
@@ -258,11 +264,21 @@ class _Library {
             break;
         }
       }
-      u.unit.accept(_AssignmentCollector(assignments));
+      u.unit.accept(_AssignmentCollector(assignments, untrackedWrites));
+      u.unit.accept(_PatternScopeCollector(patternScopes));
     }
   }
 
   final List<_Unit> units;
+
+  /// 作用域节点 → 在它里面可见的模式变量（[_patternScopes]）。
+  final Map<AstNode, List<DeclaredVariablePattern>> patternScopes =
+      <AstNode, List<DeclaredVariablePattern>>{};
+
+  /// 不经 [AssignmentExpression] 改写已有变量的写入点，变量名 → 写入节点：模式赋值
+  /// `(a, _) = …` 的 [AssignedVariablePattern]、`for (a in …)` 的循环标识符。
+  /// 右侧拆不到单个变量上，命中即判未门控。
+  final Map<String, List<AstNode>> untrackedWrites = <String, List<AstNode>>{};
 
   /// 顶层变量 / 函数 / getter（库内全部 unit 共享）。
   final Map<String, List<AstNode>> topLevel = <String, List<AstNode>>{};
@@ -277,9 +293,10 @@ class _Library {
 }
 
 class _AssignmentCollector extends RecursiveAstVisitor<void> {
-  _AssignmentCollector(this.out);
+  _AssignmentCollector(this.out, this.untracked);
 
   final Map<String, List<AssignmentExpression>> out;
+  final Map<String, List<AstNode>> untracked;
 
   @override
   void visitAssignmentExpression(AssignmentExpression node) {
@@ -287,10 +304,91 @@ class _AssignmentCollector extends RecursiveAstVisitor<void> {
     if (name != null) (out[name] ??= <AssignmentExpression>[]).add(node);
     super.visitAssignmentExpression(node);
   }
+
+  @override
+  void visitAssignedVariablePattern(AssignedVariablePattern node) {
+    (untracked[node.name.lexeme] ??= <AstNode>[]).add(node);
+    super.visitAssignedVariablePattern(node);
+  }
+
+  @override
+  void visitForEachPartsWithIdentifier(ForEachPartsWithIdentifier node) {
+    (untracked[node.identifier.name] ??= <AstNode>[]).add(node.identifier);
+    super.visitForEachPartsWithIdentifier(node);
+  }
+}
+
+/// 收集每个模式变量的作用域（[_Library.patternScopes]）。
+class _PatternScopeCollector extends RecursiveAstVisitor<void> {
+  _PatternScopeCollector(this.out);
+
+  final Map<AstNode, List<DeclaredVariablePattern>> out;
+
+  @override
+  void visitDeclaredVariablePattern(DeclaredVariablePattern node) {
+    for (final AstNode scope in _patternScopes(node)) {
+      (out[scope] ??= <DeclaredVariablePattern>[]).add(node);
+    }
+    super.visitDeclaredVariablePattern(node);
+  }
+}
+
+/// 模式变量 [p] 的作用域节点：标识符从这些节点往里都能看见 [p]。按 Dart 3 语法
+/// 模式变量只有这几种绑定处——模式声明语句（所在块 / switch 分支的语句表）、
+/// `for (var (…) = …; …)` 与 `for (var (…) in …)`（整个循环）、if-case 语句 /
+/// 元素（then 分支与 case 子句的 when 守卫，不含 else）、switch 语句的 case（本分支
+/// 与贴着它的空体 case 共用的那段语句）、switch 表达式的 case；对不上任何一种就
+/// 抛错，不静默跳过（语法再长出新的绑定处时守卫当场红，而不是把它当外层同名声明）。
+List<AstNode> _patternScopes(DeclaredVariablePattern p) {
+  for (AstNode? n = p.parent; n != null; n = n.parent) {
+    switch (n) {
+      case PatternVariableDeclaration():
+        final AstNode? owner = n.parent;
+        if (owner is PatternVariableDeclarationStatement ||
+            owner is ForPartsWithPattern) {
+          return <AstNode>[owner!.parent!];
+        }
+      case ForEachPartsWithPattern():
+        return <AstNode>[n.parent!];
+      case GuardedPattern():
+        final AstNode? owner = n.parent;
+        switch (owner) {
+          case CaseClause(:final AstNode? parent):
+            if (parent is IfStatement) {
+              return <AstNode>[parent.thenStatement, owner];
+            }
+            if (parent is IfElement) {
+              return <AstNode>[parent.thenElement, owner];
+            }
+          case SwitchPatternCase(:final AstNode? parent)
+              when parent is SwitchStatement:
+            // `case A(:var x): case B(:var x): 语句…`：前面空体的 case 与后面
+            // 第一个有语句的 case 共用一段语句。
+            final List<SwitchMember> members = parent.members;
+            final List<AstNode> scopes = <AstNode>[];
+            for (int i = members.indexOf(owner); i < members.length; i++) {
+              scopes.add(members[i]);
+              if (members[i].statements.isNotEmpty) break;
+            }
+            return scopes;
+          case SwitchExpressionCase():
+            return <AstNode>[owner];
+          default:
+            break;
+        }
+      default:
+        continue;
+    }
+    break;
+  }
+  throw StateError(
+    '模式变量 ${p.name.lexeme} 的绑定形式未覆盖（${p.parent?.runtimeType}）：'
+    '补进 _patternScopes',
+  );
 }
 
 /// 赋值目标的成员名：`name =`、`this.name =`、`<别的对象>.name =`、`..name =`；
-/// 下标赋值等返回 null。
+/// 下标赋值返回 null（容器的元素不追踪：读容器元素的时长一律未门控）。
 String? _assignedName(Expression lhs) => switch (lhs) {
   SimpleIdentifier() => lhs.name,
   PropertyAccess() => lhs.propertyName.name,
@@ -531,45 +629,120 @@ class _Resolver {
         return _unproven;
       case NullLiteral():
         return allowNull ? null : 'null';
-      case ListLiteral():
-        return _all(<Expression>[
-          for (final CollectionElement x in v.elements)
-            if (x is Expression) x,
-        ]);
+      case TypedLiteral():
+        // 集合字面量不是时长；读容器元素（`_ds[0]` / `_ds.first`）时元素可能已被
+        // 下标赋值、`add` 等改写，来源追不全，一律未门控（list / set / map 同一口径）。
+        return '集合字面量（元素可被改写，来源未追踪）';
       case DotShorthandPropertyAccess():
         return v.propertyName.name == 'zero' ? null : _unproven;
       default:
         break;
     }
-    if (_isGate(v)) return null;
-    if (v is PrefixedIdentifier &&
-        v.prefix.name == 'Duration' &&
-        v.identifier.name == 'zero') {
-      return null;
-    }
+    if (_isZero(v)) return null;
     if (_isDurationLiteral(v)) return 'Duration 字面量';
-    final Expression root = _chainRoot(v);
-    if (root is PrefixedIdentifier &&
-        _rawTokenOwners.contains(root.prefix.name)) {
-      return root.toSource();
+    final _Chain chain = _chainOf(v);
+    final ({int at, String type})? gate = _gatePoint(chain);
+    if (gate != null) {
+      return _builtinChain(gate.type, chain.members.skip(gate.at + 1));
     }
-    if (root is SimpleIdentifier && _rawTokenNames.contains(root.name)) {
-      return root.name;
+    final Expression base = chain.base;
+    final List<String> members = chain.members;
+    if (base is SimpleIdentifier &&
+        members.isNotEmpty &&
+        _rawTokenOwners.contains(base.name)) {
+      return '${base.name}.${members.first}';
     }
-    if (root is SimpleIdentifier &&
-        root.name == 'widget' &&
-        !identical(root, v)) {
+    if (base is SimpleIdentifier && _rawTokenNames.contains(base.name)) {
+      return base.name;
+    }
+    if (base is MethodInvocation &&
+        _rawTokenNames.contains(base.methodName.name)) {
+      return base.methodName.name;
+    }
+    if (base is SimpleIdentifier &&
+        base.name == 'widget' &&
+        members.isNotEmpty) {
       return 'widget.x 转手（门控要放在消费处）';
     }
-    if (root is PrefixedIdentifier && root.prefix.name == 'widget') {
-      return 'widget.x 转手（门控要放在消费处）';
+    final String? why = switch (base) {
+      MethodInvocation() => _function(base.methodName),
+      SimpleIdentifier() => _identifier(base),
+      _ when !identical(base, v) => expr(base),
+      _ => _unproven,
+    };
+    if (why != null || members.isEmpty) return why;
+    return _builtinChain(_typeOf(base), members);
+  }
+
+  /// 已门控的值 [type] 上依次取 [members]：每一段都得是动效类型的内建成员
+  /// （[motionBuiltinMembers]）。扩展成员（`extension on Duration { get slow => … }`）
+  /// 可以返回任何时长，不随门控归零。
+  String? _builtinChain(String? type, Iterable<String> members) {
+    String? t = type;
+    for (final String m in members) {
+      final String? next = t == null ? null : motionBuiltinMembers[t]?[m];
+      if (next == null) {
+        return t == null
+            ? '链上成员 .$m 的接收者类型不明'
+            : '链上成员 .$m 不是 $t 的内建成员（扩展成员不随门控归零）';
+      }
+      t = next;
     }
-    if (root is MethodInvocation && root.target == null) {
-      return _function(root.methodName);
+    return null;
+  }
+
+  final Set<AstNode> _typing = <AstNode>{};
+
+  /// [e] 的静态类型名（只认得出动效相关的：声明类型、门控入口、内建成员链）；
+  /// 认不出 → null。
+  String? _typeOf(Expression e) {
+    final Expression v = _unwrap(e);
+    if (_isZero(v) || _isDurationLiteral(v)) return 'Duration';
+    switch (v) {
+      case ConditionalExpression():
+        return _typeOf(v.thenExpression);
+      case BinaryExpression():
+        return _typeOf(v.leftOperand);
+      default:
+        break;
     }
-    if (root is PrefixedIdentifier) return _identifier(root.prefix);
-    if (root is SimpleIdentifier) return _identifier(root);
-    return _unproven;
+    final _Chain chain = _chainOf(v);
+    final ({int at, String type})? gate = _gatePoint(chain);
+    String? t;
+    Iterable<String> rest = chain.members;
+    if (gate != null) {
+      t = gate.type;
+      rest = chain.members.skip(gate.at + 1);
+    } else {
+      final Expression base = chain.base;
+      final SimpleIdentifier? id = switch (base) {
+        SimpleIdentifier() => base,
+        MethodInvocation() => base.methodName,
+        _ => null,
+      };
+      if (id == null) return null;
+      final AstNode? decl = _declarationOf(id.name, id);
+      if (decl == null || !_typing.add(decl)) return null;
+      try {
+        t = _typeOfDecl(decl);
+      } finally {
+        _typing.remove(decl);
+      }
+    }
+    for (final String m in rest) {
+      t = t == null ? null : motionBuiltinMembers[t]?[m];
+    }
+    return t;
+  }
+
+  String? _typeOfDecl(AstNode decl) {
+    final TypeAnnotation? t = _declaredType(decl);
+    if (t is NamedType) return t.name.lexeme;
+    if (t == null && decl is VariableDeclaration) {
+      final Expression? init = decl.initializer;
+      return init == null ? null : _typeOf(init);
+    }
+    return null;
   }
 
   /// 每个来源都是时长，都要能证明已门控：任一来源未门控（含解析不出来源）即
@@ -636,6 +809,8 @@ class _Resolver {
         return '循环变量 $name';
       case CatchClauseParameter():
         return 'catch 变量 $name';
+      case DeclaredVariablePattern():
+        return '模式变量 $name（来源未追踪）';
       case FunctionDeclaration():
         if (!decl.isGetter) return '函数 $name 不是时长';
         return _all(_returnValues(decl.functionExpression.body));
@@ -643,6 +818,14 @@ class _Resolver {
         if (!decl.isGetter) return '方法 $name 不是时长';
         return _all(_returnValues(decl.body));
       case VariableDeclaration():
+        for (final AstNode w
+            in lib.untrackedWrites[name] ?? const <AstNode>[]) {
+          if (identical(_declarationOf(name, w), decl)) {
+            return w is AssignedVariablePattern
+                ? '$name 经模式赋值改写（来源未追踪）'
+                : '$name 被 for-in 循环改写（来源未追踪）';
+          }
+        }
         final List<Expression> sources = <Expression>[
           if (decl.initializer case final Expression init) init,
           for (final AssignmentExpression a
@@ -694,10 +877,15 @@ class _Resolver {
     return decl is VariableDeclaration && _fieldOwner(decl) != null;
   }
 
-  /// 从 [use] 往外逐层找 [name] 的声明。
+  /// 从 [use] 往外逐层找 [name] 的声明：每层先看在这一层可见的模式变量
+  /// （[_Library.patternScopes]），再看这一层的普通声明。
   AstNode? _declarationOf(String name, AstNode use) {
     AstNode? child = use;
     for (AstNode? n = use.parent; n != null; child = n, n = n.parent) {
+      for (final DeclaredVariablePattern p
+          in lib.patternScopes[n] ?? const <DeclaredVariablePattern>[]) {
+        if (p.name.lexeme == name) return p;
+      }
       switch (n) {
         case Block():
           final AstNode? d = _inStatements(n.statements, name);
@@ -845,6 +1033,7 @@ TypeAnnotation? _declaredType(AstNode decl) => switch (decl) {
   VariableDeclaration(:final AstNode? parent) =>
     parent is VariableDeclarationList ? parent.type : null,
   FormalParameter() => decl.type,
+  DeclaredVariablePattern() => decl.type,
   MethodDeclaration() => decl.returnType,
   FunctionDeclaration() => decl.returnType,
   _ => null,
@@ -872,50 +1061,139 @@ Expression _unwrap(Expression e) {
   }
 }
 
-/// 链的根：`a.b.c` → `a`（`Foo.bar` 这种两段停在 [PrefixedIdentifier]），
-/// `f().x` → `f()`，`x[i]` → `x`。
-Expression _chainRoot(Expression e) {
-  Expression v = _unwrap(e);
-  while (true) {
-    final Expression? next = switch (v) {
-      PropertyAccess() => v.realTarget,
-      MethodInvocation() => v.realTarget,
-      IndexExpression() => v.realTarget,
-      CascadeExpression() => v.target,
-      _ => null,
+/// 动效类型的内建成员 → 成员的类型名（`fushi_motion_tokens.dart` 的
+/// `FushiMotionScheme` / `FushiSpringSpec` 与 `dart:core` 的 [Duration]）。门控后的
+/// 链只许经这些成员往下取：内建成员不能被扩展成员遮蔽，扩展成员（库内外都算）
+/// 一律未门控。守卫自测把前两张表与 token 源文件的公开实例成员逐一比对。
+const Map<String, Map<String, String>> motionBuiltinMembers =
+    <String, Map<String, String>>{
+      'FushiMotionScheme': <String, String>{
+        'spatialFast': 'FushiSpringSpec',
+        'spatialDefault': 'FushiSpringSpec',
+        'spatialSlow': 'FushiSpringSpec',
+        'effectsFast': 'FushiSpringSpec',
+        'effectsDefault': 'FushiSpringSpec',
+        'effectsSlow': 'FushiSpringSpec',
+        'enabled': 'bool',
+        'reduced': 'FushiMotionScheme',
+      },
+      'FushiSpringSpec': <String, String>{
+        'dampingRatio': 'double',
+        'stiffness': 'double',
+        'enabled': 'bool',
+        'description': 'SpringDescription',
+        'simulation': 'SpringSimulation',
+        'duration': 'Duration',
+        'curve': 'Curve',
+        'reduced': 'FushiSpringSpec',
+      },
+      'Duration': <String, String>{
+        'abs': 'Duration',
+        'compareTo': 'int',
+        'inDays': 'int',
+        'inHours': 'int',
+        'inMinutes': 'int',
+        'inSeconds': 'int',
+        'inMilliseconds': 'int',
+        'inMicroseconds': 'int',
+        'isNegative': 'bool',
+      },
     };
-    if (next == null) return v;
-    v = _unwrap(next);
+
+/// [source] 里类 [className] 的公开实例成员名（字段 / getter / 方法，不含构造、
+/// 静态成员与 `==` / `hashCode` / `toString` 这类 Object 重写）。守卫拿它核对
+/// [motionBuiltinMembers]。
+Set<String> publicInstanceMembers(String source, String className) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  const Set<String> objectMembers = <String>{
+    '==',
+    'hashCode',
+    'toString',
+    'runtimeType',
+    'noSuchMethod',
+  };
+  final Set<String> out = <String>{};
+  for (final CompilationUnitMember m in unit.declarations) {
+    if (m is! ClassDeclaration || m.namePart.typeName.lexeme != className) {
+      continue;
+    }
+    for (final ClassMember c in m.body.members) {
+      if (c is FieldDeclaration && !c.isStatic) {
+        for (final VariableDeclaration v in c.fields.variables) {
+          out.add(v.name.lexeme);
+        }
+      } else if (c is MethodDeclaration && !c.isStatic && !c.isSetter) {
+        out.add(c.name.lexeme);
+      }
+    }
   }
+  return out
+    ..removeWhere((String n) => n.startsWith('_') || objectMembers.contains(n));
 }
 
-/// 门控形式：`fushiMotionDuration(…)`、链上带 `.fushiMotion`、`FushiMotionScheme.of(…)`。
-bool _isGate(Expression e) {
+bool _isZero(Expression v) =>
+    v is PrefixedIdentifier &&
+    v.prefix.name == 'Duration' &&
+    v.identifier.name == 'zero';
+
+/// 成员链 `base.m1.m2[i]…`：最里层的 [base]（标识符 / 无接收者调用 / 别的表达式）
+/// 与其后由里到外的各段（下标记 `[]`）。级联取被级联的对象本身。
+class _Chain {
+  _Chain(this.base, this.members);
+
+  final Expression base;
+  final List<String> members;
+}
+
+_Chain _chainOf(Expression e) {
+  final List<String> outerFirst = <String>[];
   Expression v = _unwrap(e);
   while (true) {
     switch (v) {
-      case MethodInvocation():
-        final String m = v.methodName.name;
-        final Expression? t = v.realTarget;
-        if (t == null && _gateFunctions.contains(m)) return true;
-        if (m == 'of' &&
-            t is SimpleIdentifier &&
-            t.name == 'FushiMotionScheme') {
-          return true;
-        }
-        if (t == null) return false;
-        v = _unwrap(t);
       case PropertyAccess():
-        if (v.propertyName.name == 'fushiMotion') return true;
+        outerFirst.add(v.propertyName.name);
         v = _unwrap(v.realTarget);
-      case PrefixedIdentifier():
-        return v.identifier.name == 'fushiMotion';
+      case MethodInvocation(:final Expression realTarget?):
+        outerFirst.add(v.methodName.name);
+        v = _unwrap(realTarget);
       case IndexExpression():
+        outerFirst.add('[]');
         v = _unwrap(v.realTarget);
+      case CascadeExpression():
+        v = _unwrap(v.target);
+      case PrefixedIdentifier():
+        outerFirst.add(v.identifier.name);
+        v = v.prefix;
       default:
-        return false;
+        return _Chain(v, outerFirst.reversed.toList());
     }
   }
+}
+
+/// 链上最外层的门控处：`fushiMotionDuration(…)` / `fushiRouteMotionDuration(…)`
+/// 作基（[at] = -1，得 Duration），`.fushiMotion` / `FushiMotionScheme.of(…)` 这一段
+/// （得 FushiMotionScheme）。门控处之后的段由 [_Resolver._builtinChain] 核对。
+({int at, String type})? _gatePoint(_Chain c) {
+  for (int i = c.members.length - 1; i >= 0; i--) {
+    final String m = c.members[i];
+    if (m == 'fushiMotion') return (at: i, type: 'FushiMotionScheme');
+    if (i == 0 &&
+        m == 'of' &&
+        c.base is SimpleIdentifier &&
+        (c.base as SimpleIdentifier).name == 'FushiMotionScheme') {
+      return (at: 0, type: 'FushiMotionScheme');
+    }
+  }
+  final Expression base = c.base;
+  if (base is MethodInvocation &&
+      base.realTarget == null &&
+      _gateFunctions.contains(base.methodName.name)) {
+    return (at: -1, type: 'Duration');
+  }
+  return null;
 }
 
 /// `fushiMotionEnabled(ctx) ? … : Duration.zero` / `!fushiMotionEnabled(ctx) ?
