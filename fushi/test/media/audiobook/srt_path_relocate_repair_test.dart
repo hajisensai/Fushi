@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart'
+    show BatchedStatements, QueryExecutor, QueryInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -331,6 +332,30 @@ void main() {
       ]);
     });
 
+    test('BUG-5705: listAll issues no write statement, even when rows point '
+        'at an abandoned data root', () async {
+      writeFile(p.join(root.path, 'u1', 'sub.srt'), 'S');
+      writeFile(p.join(root.path, 'u1', '01.mp3'), 'A');
+      const String old = '/data/user/0/app.hibiki.reader/files/audiobooks/u1';
+      final _WriteRecorder writes = _WriteRecorder();
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory().interceptWith(writes),
+      );
+      addTearDown(db.close);
+      await insertBook(
+        db,
+        uid: 'srtbook_1',
+        srtPath: '$old/sub.srt',
+        audioPaths: <String>['$old/01.mp3'],
+      );
+
+      writes.statements.clear();
+      final List<SrtBook> books = await SrtBookRepository(db).listAll();
+
+      expect(books.single.srtPath, '$old/sub.srt');
+      expect(writes.statements, isEmpty, reason: '列书是纯读：断链自愈只在 healPaths 里写库');
+    });
+
     test('missingAudioUids: only files-mode audio still broken after the '
         'repair counts', () async {
       writeFile(p.join(root.path, 'u1', '01.mp3'), 'A');
@@ -374,4 +399,58 @@ void main() {
       expect(health.missingAudioUids, <String>{'srtbook_broken'});
     });
   });
+}
+
+/// 记下经过执行器的每一条写语句（插入 / 更新 / 删除 / 批量 / 自定义语句）。
+class _WriteRecorder extends QueryInterceptor {
+  final List<String> statements = <String>[];
+
+  @override
+  Future<int> runInsert(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runInsert(executor, statement, args);
+  }
+
+  @override
+  Future<int> runUpdate(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runUpdate(executor, statement, args);
+  }
+
+  @override
+  Future<int> runDelete(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runDelete(executor, statement, args);
+  }
+
+  @override
+  Future<void> runBatched(
+    QueryExecutor executor,
+    BatchedStatements statements,
+  ) {
+    this.statements.addAll(statements.statements);
+    return super.runBatched(executor, statements);
+  }
+
+  @override
+  Future<void> runCustom(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return super.runCustom(executor, statement, args);
+  }
 }
