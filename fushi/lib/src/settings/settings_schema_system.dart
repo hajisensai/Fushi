@@ -20,7 +20,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
     show openFeedbackCenter;
 import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_tab.dart'
@@ -43,6 +43,8 @@ import 'package:fushi/src/updates/app_update_cli.dart'
     show checkAppUpdateForCli;
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/usage_heartbeat.dart';
+import 'package:fushi_engine/updates/release_model.dart'
+    show canonicalReleaseVersion, releaseVersionBase;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/crash_dump_locator.dart';
@@ -481,9 +483,8 @@ SettingsDestination buildSystemDestination() {
             icon: FushiIcons.sync,
             defaultValue: false,
             visible: (_) =>
-                MihonRuntimeFactory.isSupported &&
-                (StoreRestrictedCapability.onlineMangaSource.isAvailable ||
-                    StoreRestrictedCapability.onlineVideoSource.isAvailable),
+                OnlineSourceKind.manga.isAvailable ||
+                OnlineSourceKind.anime.isAvailable,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.mihonExtensionAutoUpdate,
             onChanged: (SettingsContext settingsContext, bool value) async {
@@ -1313,16 +1314,9 @@ String formatAppVersionDisplay(
 /// 坏了」告警。真出这种跨通道半更新态时，更新检查侧（[resolveCurrentAppVersion] 吃
 /// 代码版本）仍会照常提示新版本，用户不会被困住。
 bool _isSameBuildVersion(String codeVersion, String executableVersion) {
-  final String code = _normalizedVersion(codeVersion);
-  final String executable = _normalizedVersion(executableVersion);
+  final String code = canonicalReleaseVersion(codeVersion);
+  final String executable = canonicalReleaseVersion(executableVersion);
   if (code == executable) return true;
-  return executable == _withoutPrerelease(code);
+  // 原生版本字段只收数字段的平台上，版本资源里落地的是基版本段。
+  return executable == releaseVersionBase(code);
 }
-
-String _normalizedVersion(String version) =>
-    version.trim().replaceFirst(RegExp('^[vV]'), '').split('+').first;
-
-/// 剥掉 semver 预发布段（`2.2.1-beta.30` → `2.2.1`）——原生版本字段只收数字段的
-/// 平台上，版本资源里落地的就是这个值。
-String _withoutPrerelease(String normalizedVersion) =>
-    normalizedVersion.split('-').first;

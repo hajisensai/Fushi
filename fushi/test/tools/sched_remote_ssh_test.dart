@@ -575,26 +575,103 @@ void main() {
     });
 
     test(
-      'analyze sends its paths on stdin; unsafe ones are not sent',
+      'analyze sends its analyzer, directory and paths on stdin; unsafe ones '
+      'are not sent',
       () async {
         final SchedRemoteResult ok = await run(
           (_Call c) => _ok('No issues found!\n'),
           work: const SchedAnalyzeWork(
+            tool: 'dart',
+            dir: 'fushi',
             options: <String>['--fatal-infos'],
-            paths: <String>[],
+            paths: <String>[
+              'fushi/lib/main.dart',
+              'packages/fushi_engine/lib/sync',
+            ],
           ),
-          units: <String>['lib/src', 'tool'],
+          units: <String>[
+            'fushi/lib/main.dart',
+            'packages/fushi_engine/lib/sync',
+          ],
         );
         expect(ok.exitCode, 0);
         expect(t.where('analyze').single.remote, 'analyze 1 --fatal-infos');
-        expect(t.where('analyze').single.stdin, 'lib/src\ntool\n');
-        final SchedRemoteResult bad = await run(
-          (_Call c) => _ok(),
-          work: const SchedAnalyzeWork(options: <String>[], paths: <String>[]),
-          units: <String>['../etc'],
+        expect(
+          t.where('analyze').single.stdin,
+          'dart fushi\nfushi/lib/main.dart\npackages/fushi_engine/lib/sync\n',
         );
-        expect(bad.infra, contains('unsafe'));
+        for (final SchedAnalyzeWork bad in <SchedAnalyzeWork>[
+          const SchedAnalyzeWork(
+            options: <String>[],
+            paths: <String>['../etc'],
+          ),
+          const SchedAnalyzeWork(options: <String>[], paths: <String>['tool']),
+          const SchedAnalyzeWork(
+            options: <String>[],
+            paths: <String>['fushi/lib/../../x'],
+          ),
+          const SchedAnalyzeWork(
+            options: <String>['--write=x'],
+            paths: <String>[],
+          ),
+          const SchedAnalyzeWork(
+            tool: 'bash',
+            options: <String>[],
+            paths: <String>[],
+          ),
+          const SchedAnalyzeWork(
+            dir: 'fushi/android',
+            options: <String>[],
+            paths: <String>[],
+          ),
+        ]) {
+          final SchedRemoteResult r = await run(
+            (_Call c) => _ok(),
+            work: bad,
+            units: bad.paths,
+          );
+          expect(
+            r.infra,
+            contains('refusing'),
+            reason: bad.toJson().toString(),
+          );
+        }
         expect(t.where('analyze'), hasLength(1));
+      },
+    );
+
+    test(
+      'a generation-11 client\'s analyze goes out in its old form',
+      () async {
+        final SchedWork legacy = SchedWork.fromJson(<String, Object?>{
+          'type': 'analyze',
+          'options': <String>['--no-fatal-infos'],
+          'paths': <String>['lib/src', 'tool'],
+        });
+        expect(legacy, isA<SchedAnalyzeWork>());
+        final SchedAnalyzeWork w = legacy as SchedAnalyzeWork;
+        expect(w.legacy, isTrue);
+        expect((w.tool, w.dir), ('flutter', 'fushi'));
+        expect(w.paths, <String>['fushi/lib/src', 'fushi/tool']);
+        expect(w.toJson(), <String, Object?>{
+          'type': 'analyze',
+          'options': <String>['--no-fatal-infos'],
+          'paths': <String>['lib/src', 'tool'],
+        });
+        await run((_Call c) => _ok(), work: w, units: w.paths);
+        expect(t.where('analyze').single.stdin, 'lib/src\ntool\n');
+
+        final SchedWork now = SchedWork.fromJson(
+          const SchedAnalyzeWork(
+            tool: 'dart',
+            dir: 'packages/fushi_engine',
+            options: <String>[],
+            paths: <String>['packages/fushi_engine/lib'],
+          ).toJson(),
+        );
+        expect((now as SchedAnalyzeWork).legacy, isFalse);
+        expect((now.tool, now.dir), ('dart', 'packages/fushi_engine'));
+        expect(now.paths, <String>['packages/fushi_engine/lib']);
       },
     );
   });

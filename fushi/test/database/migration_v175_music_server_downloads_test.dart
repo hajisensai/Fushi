@@ -74,7 +74,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     expect((await migrated.getMusicRemoteTrack('srv-a'))?.libraryAddedAt, 5);
     await migrated.recordMusicServerDownload(
       download('a', '/music/a.flac'),

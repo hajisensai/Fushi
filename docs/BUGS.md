@@ -36,24 +36,60 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4909 条。点号进各自文件。
+> 共 4945 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5740](bugs/BUG-5740-pref-key-forwarder-scan-gap.md) | 🚧 | 🚧 | 偏好键守卫看不见带键形参的转发包装与 containsKey 的字面量键 |
+| [BUG-5737](bugs/BUG-5737-sched-legacy-analyze-compat.md) | 🚧 | ✅ | 调度器代数 11 analyze 旧格式兼容层（SchedAnalyzeWork.legacy）待清理 |
 | [BUG-5711](bugs/BUG-5711-boundary-runtime-error-stock.md) | 🚧 | 🚧 | fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → app 153 + 包 7） |
 | [BUG-5710](bugs/BUG-5710-implicit-downcast-invisible-to-boundary-guard.md) | 🚧 | 🚧 | 收窄边界守卫看不见没写 as 的隐式下转型（需 strict-casts） |
+| [BUG-5708](bugs/BUG-5708-srt-path-heal-only-on-shelf.md) | 🚧 | 🚧 | srt-path-heal-only-on-shelf |
+| [BUG-5707](bugs/BUG-5707-remote-music-scan-refetch-unchanged-cue.md) | 🚧 | 🚧 | remote-music-scan-refetch-unchanged-cue |
+| [BUG-5705](bugs/BUG-5705-srt-listall-read-path-writes.md) | ✅ | ✅ | srt-listall-read-path-writes |
+| [BUG-5704](bugs/BUG-5704-server-video-library-maintenance-missing.md) | 🚧 | 🚧 | server-video-library-maintenance-missing |
+| [BUG-5703](bugs/BUG-5703-video-library-maintenance-ui-isolate.md) | 🚧 | 🚧 | video-library-maintenance-ui-isolate |
+| [BUG-5702](bugs/BUG-5702-video-remote-positions-prefix-scan.md) | 🚧 | 🚧 | video-remote-positions-prefix-scan |
+| [BUG-5701](bugs/BUG-5701-video-library-page-derived-map-subscriptions.md) | 🚧 | 🚧 | video-library-page-derived-map-subscriptions |
+| [BUG-5698](bugs/BUG-5698-cloud-tags-legacy-carriers.md) | 🚧 | 🚧 | 云通道标签三份载体双写双读，旧载体待退役 |
+| [BUG-5697](bugs/BUG-5697-sync-kind-register-shape-column.md) | 🚧 | 🚧 | 同步种类描述表没有标注进度类种类的寄存器形态 |
+| [BUG-5692](bugs/BUG-5692-torrent-retention-per-tick-full-rederive.md) | 🚧 | 🚧 | torrent-retention-per-tick-full-rederive |
+| [BUG-5690](bugs/BUG-5690-host-manifest-object-path-dual-track.md) | 🚧 | 🚧 | host-manifest-object-path-dual-track |
+| [BUG-5689](bugs/BUG-5689-subtitle-slot-controller-pairs.md) | 🚧 | 🚧 | 字幕主/副两槽的挂载链按「槽 × 后端」成对复制（SubtitleSlotController 未落地） |
+| [BUG-5688](bugs/BUG-5688-migration-tests-partial-fixture-guards.md) | 🚧 | 🚧 | 迁移测试手搭局部表，生产迁移台阶反过来为夹具写存在性守卫（v182 的 9 个 _tableExists） |
+| [BUG-5687](bugs/BUG-5687-fushi-db-read-pool-unmeasured.md) | 🚧 | 🚧 | fushi.db 只有一条连接，长读（统计聚合、库管家扫描）与 UI 短读、写事务同一条队列排队；读池接不接待实测 |
+| [BUG-5685](bugs/BUG-5685-previous-exit-log-platform-split.md) | 🚧 | 🚧 | previous-exit-log-platform-split |
+| [BUG-5684](bugs/BUG-5684-ai-protocol-cli-literal-copies.md) | 🚧 | 🚧 | ai-protocol-cli-literal-copies |
+| [BUG-5679](bugs/BUG-5679-online-source-session-detail-chapters.md) | 🚧 | 🚧 | OnlineSourceSession 未收编详情 / 章节取数与错误归一（ops getWork/addWork/downloadWork 仍按 kind switch，错误仍由各调用方各自归一） |
+| [BUG-5678](bugs/BUG-5678-web-browser-page-shell-split.md) | 🚧 | 🚧 | fushi_web_browser_page.dart 3000 行外壳未拆分，actionsChanged / 地址栏焦点仍整壳重建 |
+| [BUG-5677](bugs/BUG-5677-mihon-sidecar-per-extension-unload.md) | 🚧 | 🚧 | Mihon 侧车卸载单个扩展仍要整体重启侧车（架构 M3 sidecar-session-state 第②步未做） |
+| [BUG-5676](bugs/BUG-5676-legacy-plan-progress-own-poll.md) | 🚧 | 🚧 | legacy-plan-progress-own-poll |
+| [BUG-5675](bugs/BUG-5675-torrent-detail-dialog-own-poll.md) | 🚧 | 🚧 | torrent-detail-dialog-own-poll |
+| [BUG-5674](bugs/BUG-5674-sha256-hex-validators-scattered.md) | ✅ | ✅ | sha256-hex-validators-scattered |
+| [BUG-5673](bugs/BUG-5673-update-race-not-in-engine-ledger.md) | ✅ | ✅ | update-race-not-in-engine-ledger |
+| [BUG-5664](bugs/BUG-5664-settings-body-pages-dual-declaration.md) | 🚧 | ✅ | settings-body-pages-dual-declaration |
+| [BUG-5660](bugs/BUG-5660-audiobook-kind-app-surface.md) | 🚧 | 🚧 | audiobook-kind-app-surface |
+| [BUG-5659](bugs/BUG-5659-drag-playlist-ext-duplicate.md) | ✅ | ✅ | drag-playlist-ext-duplicate |
+| [BUG-5658](bugs/BUG-5658-prune-fallback-enumeration-fork.md) | ✅ | ✅ | prune-fallback-enumeration-fork |
 | [BUG-5657](bugs/BUG-5657-narrowed-boundary-runtime-errors.md) | 🚧 | 🚧 | 收窄成 on Exception 的错误边界下游仍有以 Error 抛出的运行期失败 |
+| [BUG-5656](bugs/BUG-5656-reader-restore-watchdog-fallback.md) | 🚧 | 🚧 | 恢复看门狗 8s 仍是 JS 永不回报时的兜底，缺「引擎活着却不回执」的根因信号 |
+| [BUG-5655](bugs/BUG-5655-reader-position-db-writers-not-unified.md) | 🚧 | 🚧 | reader_positions 的 DB 层写者（同步 / 互联 / Kavita / 重置 / 导入）各写各的，没有单一进度仓 |
+| [BUG-5654](bugs/BUG-5654-reader-settle-window-needs-reanchor-seq.md) | 🚧 | 🚧 | 阅读器 settle 时间窗仍是 250ms 时钟判据，待 G3 信封带 reanchorSeq 后改为序号判据 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
 | [BUG-5648](bugs/BUG-5648-sched-compat-layer-cleanup.md) | 🚧 | 🚧 | 调度器过渡兼容层（旧 heavy.dart 文件锁）待清理 |
 | [BUG-5644](bugs/BUG-5644-shortcut-scope-absent-falls-back-to-defaults.md) | ✅ | ✅ | 快捷键注册表宿主（ShortcutBindingScope）缺席时回落平台默认 / 硬绑键：宿主缺席的问法兼作测试 seam |
+| [BUG-5642](bugs/BUG-5642-web-video-poll-deadline-loops.md) | 🚧 | 🚧 | 网页播放页等站点状态用「截止时刻 + 定时轮询」：切音轨等 3 秒、制卡导航等 30 秒 |
+| [BUG-5641](bugs/BUG-5641-audiobook-two-hold-sets-one-player.md) | 🚧 | 🚧 | 有声书主播放器被两套 PlaybackHoldSet 各自按住：插图停留到点续播会顶掉查词弹窗的暂停 |
 | [BUG-5639](bugs/BUG-5639-dist-plan-platform-text-pin.md) | 🚧 | 🚧 | dist 排布器按源码文本判平台：用例文件里出现一次 `Platform.isWindows` 就整个钉到 Windows，逐用例的 `testOn:` 不看 |
 | [BUG-5638](bugs/BUG-5638-ui-dbready-gates-as-test-seams.md) | 🚧 | 🚧 | 页面 / 任务区里的 `isDatabaseReady` 门兼作测试 seam（生产代码里的测试退回） |
 | [BUG-5637](bugs/BUG-5637-dictrepo-ready-load-state.md) | ✅ | ✅ | 词典仓库「就绪了没有」是没标记的第二个装载状态来源，读成值给默认值 |
 | [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |
 | [BUG-5634](bugs/BUG-5634-server-data-lock-file-unlink.md) | 🚧 | 🚧 | fushi_server 数据目录锁绑在锁文件上：POSIX 下锁文件被删后第二个进程能同时打开同一个数据库 |
 | [BUG-5632](bugs/BUG-5632-galhook-prefs-before-start.md) | 🚧 | 🚧 | galgame 台词浮窗控制器未启动时偏好读写退回默认值 / 静默丢弃 |
+| [BUG-5631](bugs/BUG-5631-wavy-seekbar-landing-guess.md) | 🚧 | 🚧 | 共用进度条 FushiWavySeekBar 松手后按位置差 / 时间寿命猜 seek 落地 |
+| [BUG-5630](bugs/BUG-5630-audiobook-seek-tracker-migration.md) | ✅ | ✅ | 有声书显式 seek 仍按位置猜落地，未收编进 SeekTracker |
+| [BUG-5629](bugs/BUG-5629-music-plugin-ops-listed-without-runtime.md) | ✅ | ✅ | 音乐插件操作在无插件运行时的构建上进了 AI 可用操作清单 |
 | [BUG-5628](bugs/BUG-5628-torrent-local-seeder-metadata-stall.md) | ✅ | ✅ | 本地 rig 拿不到元数据：做种端 UDP 被挪走后，重复 connect_peer 撤销 uTP→TCP 回退 |
 | [BUG-5627](bugs/BUG-5627-ios-umbrella-check-sigpipe-guard-gap.md) | ✅ | ✅ | iOS 伞形库检查 SIGPIPE 假红（BUG-2804 同一机制重演）：pipefail + `\| grep -q` 守卫只扫 workflow |
 | [BUG-5626](bugs/BUG-5626-torrent-upload-gate-swallowed-requests-stall.md) | ✅ | ✅ | 单种子停上传闸静默吞请求：截停期间被 unchoke 的连接，解除后下载卡满一分钟 |

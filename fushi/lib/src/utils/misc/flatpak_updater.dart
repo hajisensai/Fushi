@@ -20,6 +20,7 @@
 /// is installed, so following the setting would offer versions it cannot install.
 library;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -28,6 +29,7 @@ import 'package:dbus/dbus.dart';
 import 'package:flutter/foundation.dart';
 
 import 'package:fushi/src/platform/desktop/desktop_lifecycle_service.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -105,16 +107,11 @@ UpdateChannel? flatpakBranchChannel(String branch) => switch (branch) {
   _ => null,
 };
 
-/// **Pure**: whether [name] is the Flatpak bundle for [channel]. Debug versions
-/// carry `-debug.<seq>`, the same rule as the Windows / macOS assets.
-bool flatpakAssetMatchesChannel(String name, UpdateChannel channel) {
-  if (!name.endsWith(kFlatpakAssetSuffix)) return false;
-  final bool debug = name.contains('-debug.');
-  return switch (channel) {
-    UpdateChannel.debug => debug,
-    UpdateChannel.stable || UpdateChannel.beta => !debug,
-  };
-}
+/// **Pure**: whether [name] is the Flatpak bundle for [channel]. The track
+/// rule lives in the release model ([assetMatchesChannel]); this platform only
+/// contributes the suffix.
+bool flatpakAssetMatchesChannel(String name, UpdateChannel channel) =>
+    name.endsWith(kFlatpakAssetSuffix) && assetMatchesChannel(name, channel);
 
 /// Status values of `UpdateMonitor.Progress` (`status` key).
 enum FlatpakUpdateStatus { running, empty, done, error }
@@ -415,6 +412,12 @@ class FlatpakUpdater extends PackageManagedUpdater {
   /// Only a branch the release CI publishes can be updated through the portal.
   @override
   bool get supportsInAppInstall => installation.channel != null;
+
+  @override
+  bool get restartsAfterInstall => true;
+
+  @override
+  AppStorageArea get updateDownloadsArea => AppStorageArea.updateDownloadsCache;
 
   @override
   UpdateChannel? get installedChannel => installation.channel;

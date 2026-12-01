@@ -49,7 +49,7 @@ void main() {
         ),
       );
       expect(
-        body.contains('_remoteStreamIsOriginalContainer'),
+        body.contains('.remoteStreamIsOriginalContainer'),
         isTrue,
         reason: '转码 HLS 不带容器内字幕轨',
       );
@@ -94,7 +94,7 @@ void main() {
 
     test('起播恢复 embedded:<n>：下载失败回落', () {
       final String body = maskComments(
-        methodBody(readVideoFushiSource(), 'Future<void> _loadRemoteEpisode('),
+        methodBody(readVideoFushiSource(), 'Future<void> _loadRemoteStream('),
       );
       expect(
         body.contains('playerRenderedTrack = track'),
@@ -112,9 +112,12 @@ void main() {
         reason: '恢复路径：内嵌轨只在原始容器上回落，不能按流号去选容器里不相干的轨',
       );
       expect(body.contains('_showRemoteEmbeddedTrackViaPlayer('), isTrue);
+      // 按去空白比：写进那一程的 `seq.state.` 后 dart format 会把赋值折成两行。
       expect(
-        body.contains(
-          '_remoteStreamIsOriginalContainer = urls.streamIsOriginalContainer',
+        compactCode(body).contains(
+          compactCode(
+            '.remoteStreamIsOriginalContainer = urls.streamIsOriginalContainer',
+          ),
         ),
         isTrue,
       );
@@ -136,7 +139,7 @@ void main() {
         reason: '手选路径 onEmptyCues 要交本地文件：\n$manual',
       );
       final String restore = maskComments(
-        methodBody(readVideoFushiSource(), 'Future<void> _loadRemoteEpisode('),
+        methodBody(readVideoFushiSource(), 'Future<void> _loadRemoteStream('),
       );
       expect(
         restore.contains(
@@ -180,7 +183,7 @@ void main() {
           'Future<bool> _showRemoteEmbeddedSecondaryTrackViaPlayer(',
         ),
       );
-      expect(body.contains('_remoteStreamIsOriginalContainer'), isTrue);
+      expect(body.contains('.remoteStreamIsOriginalContainer'), isTrue);
       expect(body.contains('track.isExternalFile'), isTrue);
       expect(
         body.contains('track.containerTrackOrdinal ?? track.streamIndex'),
@@ -216,7 +219,7 @@ void main() {
         isTrue,
         reason: '恢复路径的下载失败不能再静默落回无副字幕',
       );
-      expect(body.contains('_remoteStreamIsOriginalContainer'), isTrue);
+      expect(body.contains('.remoteStreamIsOriginalContainer'), isTrue);
       expect(body.contains('track.isExternalFile'), isTrue);
     });
 

@@ -19,10 +19,9 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/sync/collection_manifest.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
-import 'package:fushi_engine/sync/media_link_sync.dart';
-import 'package:fushi_engine/sync/tag_sync.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
@@ -37,14 +36,14 @@ class _ThrowingInterconnect extends InterconnectSyncBackend {
 
   final Exception error;
 
+  /// 合集端点不存在（老 host），标签 / 作品图谱一调就抛。
   @override
-  Future<CollectionManifest?> getRemoteCollectionManifest() async => null;
-
-  @override
-  Future<TagManifest?> getRemoteTagManifest() async => throw error;
-
-  @override
-  Future<MediaLinkManifest?> getRemoteMediaLinkManifest() async => throw error;
+  Future<List<M>?> getLiveManifests<M extends CanonicalJsonManifest>(
+    ManifestKind<M> kind,
+  ) async => switch (kind) {
+    CollectionsManifestKind() => null,
+    _ => throw error,
+  };
 }
 
 /// 云后端：合集命名空间（合集 + 作品图谱云阶段的第一次后端触点）一碰就抛 [error]。

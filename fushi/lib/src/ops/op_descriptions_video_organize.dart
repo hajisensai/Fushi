@@ -20,10 +20,7 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// - 设置合集分栏 = 每个文件的手动分栏恢复成执行前
 ///   （[restoreVideoCollectionSections]）；之后又被改过的文件保留现状，报 partial /
 ///   superseded。
-List<OpDescription> describeVideoOrganizeOps(
-  OpDescribeKit kit,
-  OpAvailability Function() video,
-) {
+List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
   OpUndo moveUndo() => opCustomUndo(
     payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
         <String, Object?>{
@@ -68,7 +65,6 @@ List<OpDescription> describeVideoOrganizeOps(
           'library root), duration and the episode(s) it is bound to. Use it '
           'to check whether a "season 0" really holds specials: a 90-minute '
           'file bound to S00E01 is usually a movie filed under the wrong work.',
-      availability: video,
       params: const <OpParam>[
         _workIdParam,
         OpParam.boolean(
@@ -91,7 +87,6 @@ List<OpDescription> describeVideoOrganizeOps(
           'clear=true removes the pin so the next scrape links it '
           'automatically again.',
       risk: OpRisk.write,
-      availability: video,
       params: const <OpParam>[
         _fileUidParam,
         OpParam.integer('season', description: 'Season number (0 = specials).'),
@@ -152,7 +147,6 @@ List<OpDescription> describeVideoOrganizeOps(
           'the scrape recognised as extras (NCOP etc.); the page lists them in '
           'a separate extras row, not in a section. Use it after merging or '
           're-scraping to verify the result.',
-      availability: video,
       params: const <OpParam>[_workIdParam],
     ),
     OpDescription(
@@ -171,7 +165,6 @@ List<OpDescription> describeVideoOrganizeOps(
           'Answers each file\'s resulting section; check the whole work with '
           'video.section.list.',
       risk: OpRisk.write,
-      availability: video,
       params: const <OpParam>[
         OpParam.stringList(
           'items',
@@ -228,7 +221,6 @@ List<OpDescription> describeVideoOrganizeOps(
           '"Title (Year).ext"), optionally also moving them into '
           '"Title (Year)/Season 01/". Read-only; shows each old → new path '
           'and why items would be skipped.',
-      availability: video,
       params: _organizeParams,
     ),
     OpDescription(
@@ -244,7 +236,6 @@ List<OpDescription> describeVideoOrganizeOps(
           'video.episode.pin): the names come from that data. Undo moves the '
           'files back.',
       risk: OpRisk.write,
-      availability: video,
       params: const <OpParam>[
         ..._organizeParams,
         OpParam.userGate(
@@ -269,7 +260,6 @@ List<OpDescription> describeVideoOrganizeOps(
           'not change which work it belongs to: use video.work.regroup for '
           'that. Never overwrites an existing file. Undo moves it back.',
       risk: OpRisk.write,
-      availability: video,
       params: const <OpParam>[
         _fileUidParam,
         OpParam.string(
@@ -307,7 +297,6 @@ List<OpDescription> describeVideoOrganizeOps(
           'episode, minMinutes=60 the feature-length files, q a substring of '
           'the path or work title. Columnar: rows[] follow columns[]; work '
           'titles are given once in works{}. Page with nextOffset.',
-      availability: video,
       params: const <OpParam>[
         OpParam.string(
           'work',
@@ -359,7 +348,6 @@ List<OpDescription> describeVideoOrganizeOps(
           'file bound to season 0 or bound to no episode at all (path, '
           'minutes, the special it is bound to and that special\'s title / '
           'length) so you can judge each one yourself.',
-      availability: video,
       params: const <OpParam>[
         OpParam.boolean(
           'detail',
@@ -392,7 +380,6 @@ List<OpDescription> describeVideoOrganizeOps(
           'added to the collection by hand are skipped. Refuses to move every '
           'member out of a work.',
       risk: OpRisk.write,
-      availability: video,
       params: const <OpParam>[
         OpParam.stringList(
           'items',

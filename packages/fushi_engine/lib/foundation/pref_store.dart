@@ -11,11 +11,13 @@
 /// 不在它上面 `as`（形状不符就是穿过错误边界的 `TypeError`，BUG-5657）。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show PrefCodec;
+import 'package:fushi_core/fushi_core.dart' show PrefCodec, rawPrefAccess;
 
 abstract interface class PrefStore {
   /// 原始读：编码层解码后的值，没存 = [defaultValue]（无标签旧值按 [defaultValue] 的类型
-  /// 解析）。不做类型担保，读具体类型走 [TypedPrefRead]。
+  /// 解析）。不做类型担保，读具体类型走 [TypedPrefRead]。键由调用方给，任何状态都能读到
+  /// （[rawPrefAccess]）。
+  @rawPrefAccess
   Object? getPref(String key, {Object? defaultValue});
 
   Future<void> setPref(String key, Object? value);
@@ -25,6 +27,7 @@ abstract interface class PrefStore {
 /// `PrefCodec.decode` 的契约）。
 extension TypedPrefRead on PrefStore {
   /// [key] 的值按 [T] 读；没存 / 存的是显式 null / 形状不符 = [defaultValue]。
+  @rawPrefAccess
   T prefOf<T extends Object>(String key, T defaultValue) => PrefCodec.typed<T>(
     getPref(key, defaultValue: defaultValue),
     defaultValue,
@@ -32,6 +35,7 @@ extension TypedPrefRead on PrefStore {
 
   /// [key] 的值按 [T] 读，可空：没存 = [defaultValue]，存的是显式 null = null，形状不符 =
   /// [defaultValue]。
+  @rawPrefAccess
   T? prefOrNull<T extends Object>(String key, {T? defaultValue}) =>
       PrefCodec.typedOrNull<T>(
         getPref(key, defaultValue: defaultValue),

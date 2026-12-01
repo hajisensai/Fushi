@@ -824,6 +824,7 @@ class MediaTrackingService {
   bool _isRegistered(TrackingProvider provider) =>
       identical(_registry.byId(provider.id), provider);
 
+  @rawPrefAccess
   bool _boolPref(String key, {required bool defaultValue}) {
     final Object? stored = _preferences.getPref(
       key,
@@ -1225,11 +1226,13 @@ class MediaTrackingService {
         ),
   ];
 
+  @rawPrefAccess
   String _stringPref(String key) {
     final Object? stored = _preferences.getPref(key, defaultValue: '');
     return stored is String ? stored.trim() : '';
   }
 
+  @rawPrefAccess
   int _intPref(String key) {
     final Object? stored = _preferences.getPref(key, defaultValue: 0);
     return stored is int ? stored : int.tryParse('$stored') ?? 0;
@@ -4584,6 +4587,7 @@ class MediaTrackingService {
         '${mapping.mediaType}:${mapping.mediaKey}': mapping,
   };
 
+  @rawPrefAccess
   int _watermark(String key) {
     final Object? stored = _preferences.getPref(key, defaultValue: 0);
     return stored is int ? stored : int.tryParse('$stored') ?? 0;

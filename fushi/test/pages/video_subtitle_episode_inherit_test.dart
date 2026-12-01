@@ -209,12 +209,12 @@ void main() {
   testWidgets('兄弟集关了字幕：本集关着起播，不退 sidecar 探测', (WidgetTester tester) async {
     final int id = await seedSeries(
       tester,
-      ep1Subtitle: SubtitleSource.offSentinel,
+      ep1Subtitle: const SubtitleTrackOff().persisted,
       ep1PlayedAt: 1000,
       files: <String, String>{sidecar('ep2', '.ja.srt'): _srt},
     );
     final ({String? source, int cueCount}) loaded = await openEp2(tester, id);
-    expect(loaded.source, SubtitleSource.offSentinel);
+    expect(loaded.source, const SubtitleTrackOff().persisted);
     expect(loaded.cueCount, 0);
     expect(await ep2RowSubtitle(tester), isNull);
   });
@@ -257,10 +257,10 @@ void main() {
   testWidgets('兄弟集的选择没有播放时刻：不沿用（无从判断新旧）', (WidgetTester tester) async {
     final int id = await seedSeries(
       tester,
-      ep1Subtitle: SubtitleSource.offSentinel,
+      ep1Subtitle: const SubtitleTrackOff().persisted,
       files: <String, String>{sidecar('ep2', '.ja.srt'): _srt},
     );
     final ({String? source, int cueCount}) loaded = await openEp2(tester, id);
-    expect(loaded.source, isNot(SubtitleSource.offSentinel));
+    expect(loaded.source, isNot(const SubtitleTrackOff().persisted));
   });
 }

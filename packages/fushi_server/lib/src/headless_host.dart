@@ -264,7 +264,7 @@ class HeadlessHost {
 
   /// 进程内调 admin API 的入口（`serve` 建好 admin API 后接上）。远端 AI 助手会话的
   /// 工具集就是服务端描述的 admin 操作，没接上时能力位报 `not_ready`。
-  AdminDispatch? adminDispatch;
+  AdminInvoke? adminInvoke;
   LanAdvertiser? _advertiser;
   MangaOcrServiceImpl? _ocrService;
   Map<String, MangaOcrServiceImpl> _ocrModelServices =
@@ -629,7 +629,7 @@ class HeadlessHost {
           kHostAssistantFeatureAgent: createServerAgentAssistantHost(
             config: () => config,
             db: db,
-            dispatch: () => adminDispatch,
+            invoke: () => adminInvoke,
             srs: () => _srs,
           ),
         }),

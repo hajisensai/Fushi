@@ -8,8 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:drift/drift.dart' show QueryRow, Variable;
 
 import 'package:fushi_engine/media/media_pref_keys.dart' show dbSourcePrefKey;
-import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show SubtitleSource;
+import 'package:fushi_cli/subtitle_track_ref.dart';
 import 'package:fushi/src/models/local_audio_manager.dart'
     show LocalAudioManager;
 import 'package:fushi/src/profile/profile_keys.dart' show ProfileKeys;
@@ -26,6 +25,12 @@ import 'package:fushi/src/sync/backup_path_rebase.dart'
         rebaseFontListJson,
         rebasePath,
         splitPrefTag;
+
+/// 搬数据目录时改写路径的那一次开库不归存储只读门（`fushi_storage_write_access` 账本
+/// 登记）：搬家流程独占已关的库，在新位置上改写路径，是迁移的临时库。
+const StorageWriteAccess _migrationAccess = StorageWriteAccess.exempt(
+  '数据目录搬家：独占已关的库改写路径',
+);
 
 /// TODO-935 E1：把应用「数据存储位置」整目录迁到新 dataRoot 的引擎（仅桌面）。
 ///
@@ -1214,7 +1219,10 @@ class DataRootMigrator {
     required String newSupportRoot,
     required Set<String>? documentsScopeEntries,
   }) async {
-    final FushiDatabase db = FushiDatabase(dbDirectory);
+    final FushiDatabase db = FushiDatabase.open(
+      dbDirectory,
+      access: _migrationAccess,
+    );
     try {
       await rebaseOpenDatabasePaths(
         db: db,
@@ -2105,13 +2113,17 @@ class DocumentsPathRebaser {
 /// 改写一个 `subtitleSource` 四态编码值（`video_books.subtitle_source` /
 /// `secondary_subtitle_source` 列，以及 `video_remote_subtitle` pref map 的 value）。
 ///
-/// 只有「外挂绝对路径」态参与改写；`embedded:<n>` 与 `off:` 两个哨兵**显式**判掉。
+/// 只有「外挂绝对路径」态（[SubtitleTrackFile]）参与改写；其余分支**显式**判掉。
 /// 它们本来也不以旧根开头（作用域谓词天然跳过），但那是巧合——显式判掉才是契约。
 String? rebaseSubtitleSource(String? stored, DocumentsPathRebaser docs) {
-  if (stored == null || stored.isEmpty) return stored;
-  if (SubtitleSource.isOff(stored)) return stored;
-  if (SubtitleSource.isEmbeddedPersisted(stored)) return stored;
-  return docs.rebase(stored);
+  return switch (SubtitleTrackRef.parse(stored)) {
+    SubtitleTrackFile() => docs.rebase(stored!),
+    SubtitleTrackOff() ||
+    SubtitleTrackEmbedded() ||
+    SubtitleTrackHostSidecar() ||
+    SubtitleTrackUnrecognized() ||
+    null => stored,
+  };
 }
 
 /// 改写一个「JSON 字符串数组」里每个绝对路径。非 JSON 列表原样返回（一个坏值不该中断

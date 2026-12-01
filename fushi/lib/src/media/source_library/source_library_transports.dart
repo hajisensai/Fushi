@@ -6,16 +6,18 @@
 /// （`test/build/import_cycle_guard_test.dart`）。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
+
 import 'package:fushi/src/media/source_library/source_file_system.dart';
 
 /// 视频域允许的网络传输：条目可原地流播（WebDAV / AList 条目就是 http(s) URL；
 /// SFTP 条目入库为 `sftp://` 稳定地址、起播时经回环中继按偏移读，见
 /// sftp_stream_source.dart）。FTP 不在其中：读不了区间，拖不了进度条。
-const Set<String> kStreamableVideoSourceTransports = <String>{
-  'sftp',
-  'webdav',
-  'alist',
-};
+///
+/// 取自种类登记（fushi_core [SourceLibraryKind.networkTransports]），不另抄一份。
+final Set<String> kStreamableVideoSourceTransports = Set<String>.unmodifiable(
+  SourceLibraryKind.video.networkTransports,
+);
 
 /// 纯构造：把 transport + 连接参数 + 凭据组装成 [SourceFileSystem]（无 I/O）。
 /// 扫描与 SFTP 视频的播放期解析器（source_stream_headers.dart）共用这一处，测试也

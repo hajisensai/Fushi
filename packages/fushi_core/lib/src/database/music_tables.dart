@@ -17,6 +17,13 @@ import 'package:drift/drift.dart';
 
 /// 一首曲目（普通文件一行；整轨 + CUE / 内嵌 CUESHEET 拆出的虚拟曲目各一行）。
 @DataClassName('MusicTrackRow')
+@TableIndex(
+  name: 'idx_music_tracks_album',
+  columns: {#albumUid, #discNo, #trackNo},
+)
+@TableIndex(name: 'idx_music_tracks_path', columns: {#path})
+@TableIndex(name: 'idx_music_tracks_path_key', columns: {#pathKey})
+@TableIndex(name: 'idx_music_tracks_source', columns: {#sourceId})
 class MusicTracks extends Table {
   TextColumn get trackUid => text()();
 
@@ -175,6 +182,10 @@ class MusicArtists extends Table {
 
 /// 曲目署名（一首歌多个艺人 / 多种角色）。
 @DataClassName('MusicTrackCreditRow')
+@TableIndex(
+  name: 'idx_music_track_credits_artist',
+  columns: {#artistUid, #role},
+)
 class MusicTrackCredits extends Table {
   TextColumn get trackUid => text()();
   TextColumn get artistUid => text()();
@@ -276,6 +287,10 @@ class MusicPlaylists extends Table {
 }
 
 @DataClassName('MusicPlaylistEntryRow')
+@TableIndex(
+  name: 'idx_music_playlist_entries_playlist',
+  columns: {#playlistUid, #position},
+)
 class MusicPlaylistEntries extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get playlistUid => text().references(
@@ -514,6 +529,11 @@ class MusicResumePoints extends Table {
 
 /// 最近播放流（history 唯一含义）：一次播放一行。
 @DataClassName('MusicPlayEventRow')
+@TableIndex(name: 'idx_music_play_events_started', columns: {#startedAt})
+@TableIndex(
+  name: 'idx_music_play_events_track',
+  columns: {#trackUid, #startedAt},
+)
 class MusicPlayEvents extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get trackUid => text()();
