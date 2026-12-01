@@ -1128,7 +1128,7 @@ class _FeedbackDevLogPageState extends ConsumerState<FeedbackDevLogPage> {
     try {
       final Uint8List bytes = await client.devFeedbackAttachment(
         widget.feedbackId,
-        'log',
+        FeedbackLimits.logSlot,
         asText: true,
       );
       final String text = utf8.decode(bytes, allowMalformed: true);

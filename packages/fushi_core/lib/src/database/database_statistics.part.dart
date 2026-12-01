@@ -1208,14 +1208,14 @@ mixin _FushiDbStatistics
   }
 
   /// 首页仪表盘的「数据变了」信号：activity_events / reading_statistics /
-  /// video_watch_statistics / video_books 任一表变更即 emit（不带数据，消费方自行
+  /// video_watch_statistics 等表任一变更即 emit（视频库行见下方表集注释）（不带数据，消费方自行
   /// 重查聚合）。首页据此在阅读/观看/导入落库后**自动刷新**热力图 + 时长 + 活动
   /// 时间轴——否则首页在 pushed 阅读器路由下不重建，读完回来仍是旧数据（用户报
   /// 「打开一本书 Activity 还是空的」）。
   ///
   /// 用手动 [StreamController] + [tableUpdates]，**不用** drift keyed `.watch()`：
   /// 后者取消订阅会遗留缓存保留 `Timer.run`，触发 flutter_test `!timersPending`
-  /// 让 flutter_tester 永不退出（BUG-834，见 [watchVideoBookUids] 详注）。
+  /// 让 flutter_tester 永不退出（BUG-834）。
   /// tableUpdates 流取消时不安排该 Timer，widget 测试可正常收敛。
   Stream<void> watchDashboardDataChanges() {
     late final StreamController<void> controller;
@@ -1233,7 +1233,15 @@ mixin _FushiDbStatistics
                   // 活动流全部从它派生。
                   studySegments,
                   galgameSessions,
-                  videoBooks,
+                  // 视频库行不在这里：`video_books` 的表级监听只许书库行读缓存
+                  // （fushi_engine `VideoLibraryProjection`）一家挂，app 的首页信号
+                  // 在 `watchHomeDataChanges` 里把读缓存的展示变化并进来。
+                  // 合集归属与合集封面（「继续」的合并卡 / 封面）。从前靠各写入方
+                  // 写完合集后手动 `notifyVideoLibraryChanged` 借 video_books 的表级
+                  // 信号带动首页；现在按数据订阅，写入方不用记得通知谁。合集写入
+                  // 都是低频的整理动作。
+                  mediaCollections,
+                  mediaCollectionItems,
                   // 阅读位置是首页「继续」的数据源（MediaItem.position 与最近阅读时刻
                   // 均派生自它）。此前不在表集里：互联/云同步把更远的对端进度写回
                   // reader_positions 后，首页「继续」不刷新、要重启 app 才生效——

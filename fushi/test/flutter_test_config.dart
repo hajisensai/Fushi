@@ -11,7 +11,7 @@ import 'helpers/fake_inappwebview_platform.dart';
 import 'helpers/fake_video_specs_probe.dart';
 import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
-import 'package:fushi/src/media/video/cover_backfill_ledger.dart'
+import 'package:fushi_engine/media/video/library/cover_backfill_ledger.dart'
     show debugVideoCoverBackfillEnabled;
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
@@ -173,14 +173,13 @@ void installNoCoverSeedLoadTimeout() {
   coverColorSchemeCache.loadTimeout = null;
 }
 
-/// 视频库页的缺封面后台抽帧回填（[debugVideoCoverBackfillEnabled]）在整个
-/// `test/` 套件里默认**不起**。
+/// 书库后台维护（`VideoLibraryMaintenance`）的缺封面抽帧回填
+/// （[debugVideoCoverBackfillEnabled]）在整个 `test/` 套件里默认**不起**。
 ///
 /// 回填登记成库上的后台工作，关库（`FushiDatabase.close()`）要等它退出（BUG-5387）；
 /// 它逐行做真实文件 I/O 与 ffmpeg，这些回调落在组件测试的 FakeAsync 里，用例体结束后
-/// 没人再推，tearDown 的 `db.close()` 就永远等下去（BUG-5422 修好 debug 下回填被断言
-/// 掀掉之后，几十个挂载视频库页的测试会成片挂到超时）。测回填本身的用例显式打开、
-/// 用例体内卸页并推进到关库完成（`home_video_floating_toolbar_test.dart`）。
+/// 没人再推，tearDown 的 `db.close()` 就永远等下去。测回填本身的用例在纯 Dart 测试里
+/// 显式打开（`packages/fushi_engine/test/media/video/library/`）。
 void installNoVideoCoverBackfill() {
   debugVideoCoverBackfillEnabled = false;
 }

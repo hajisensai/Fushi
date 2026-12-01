@@ -21,6 +21,8 @@ import 'package:fushi/src/sync/sync_baseline_scope.dart'
 import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/paged_book_sync_position.dart';
 import 'package:fushi/src/sync/sync_progress_resolver.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart'
+    show RegisterSyncAction;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
@@ -864,16 +866,21 @@ class SyncManager {
       // silently last-write-wins clobbering one side.
       final int? base = progressDimension == null
           ? null
-          : await _db.getSyncBaseline(assetKey, progressDimension);
+          : await fileBoxProgressBaselines(
+              _db,
+              progressDimension,
+            ).read(assetKey);
       autoBase = base;
-      ProgressResolution res = resolveProgressSync(
+      final RegisterSyncAction res = decideFileBoxProgress(
         local: localPosition?.updatedAt,
         remote: remoteTimestamp,
         base: base,
       );
       final SyncRemoteIdentityUnavailableError? unidentified =
           _identityUnavailable;
-      if (res.isConflict && progressDimension == null && unidentified != null) {
+      if (res == RegisterSyncAction.conflict &&
+          progressDimension == null &&
+          unidentified != null) {
         // 两端都有戳且不同，判不了谁动过（不知道该读哪个远端的共同祖先）：这本书
         // 本轮跳过，不报冲突（基线槽找到后可能根本不是冲突），不落地。
         return SyncBookResult(
@@ -882,7 +889,7 @@ class SyncManager {
           error: unidentified.message,
         );
       }
-      if (res.isConflict) {
+      if (res == RegisterSyncAction.conflict) {
         return SyncBookResult(
           direction: SyncResult.conflict,
           title: book.title,
@@ -897,7 +904,7 @@ class SyncManager {
       // when both timestamps are equal it returns `synced`, so fall back to
       // the content-aware tie-break for the genuine same-ms collision.
       syncDir =
-          res.direction == SyncDirection.synced &&
+          res == RegisterSyncAction.synced &&
               localPosition?.updatedAt != null &&
               remoteTimestamp != null
           ? _determineSyncDirection(
@@ -906,7 +913,7 @@ class SyncManager {
               remoteProgressFile: syncFiles.progress,
               chapters: chapters,
             )
-          : res.direction;
+          : fileBoxDirectionOf(res);
     }
 
     if (syncDir == SyncDirection.synced) {
@@ -921,7 +928,7 @@ class SyncManager {
       if (agreed != null &&
           storage != null &&
           (direction != null || autoBase != agreed)) {
-        await _db.setSyncBaseline(assetKey, storage, agreed);
+        await fileBoxProgressBaselines(_db, storage).record(assetKey, agreed);
       }
       return SyncBookResult(direction: SyncResult.synced, title: book.title);
     }
@@ -1155,12 +1162,17 @@ class SyncManager {
     // （host PUT 只持同步状态窄锁，不再排在整轮同步锁后），本机阅读器也可能刚存过
     // 进度。本地时间戳一变，这次导入的决策就作废：放弃落地、不记基线，下一轮按
     // 新的本地事实重新判定——绝不能用远端旧值盖掉它。
+    // BUG-3367：远端文件名里的戳截到未来余量内再落本端（毒戳不进本端）。
+    final int landedStamp = landedFileBoxProgressStamp(
+      remoteProgress.lastBookmarkModified,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
     final bool landed = await _db.upsertReaderPositionIfUnchanged(
       ReaderPositionsCompanion(
         bookUid: Value(book.uid),
         sectionIndex: Value(pos.sectionIndex),
         normCharOffset: Value(pos.normCharOffset),
-        updatedAt: Value(remoteProgress.lastBookmarkModified),
+        updatedAt: Value(landedStamp),
       ),
       expectedUpdatedAt: expectedLocalUpdatedAt,
     );
@@ -1169,9 +1181,11 @@ class SyncManager {
     }
 
     // BUG-201: the authoritative progress transfer is the upsert above — after
-    // it, local.updatedAt == remoteProgress.lastBookmarkModified == the remote
-    // progress filename timestamp, so both sides agree on that value and it is
-    // the new common ancestor. Record the baseline NOW, before the (network)
+    // it both sides agree on the remote progress filename timestamp, so that
+    // value is the new common ancestor. (BUG-3367: when the remote stamp was a
+    // poisoned future stamp the local copy is capped; the baseline still
+    // records the remote value so the next round pushes the capped stamp back
+    // and heals the remote — see [landedFileBoxProgressStamp].) Record the baseline NOW, before the (network)
     // stats/audio imports below, so a process kill in those trailing transfers
     // can never leave a stale baseline that a later sweep reads as a fork
     // (false "本地远端冲突" on app re-open). Two consecutive local Drift writes
@@ -1180,11 +1194,10 @@ class SyncManager {
     // the auto path and the manual (compare useRemote→import) path so a
     // user-resolved conflict's new ancestor is also persisted here.
     if (storage != null) {
-      await _db.setSyncBaseline(
-        assetKey,
+      await fileBoxProgressBaselines(
+        _db,
         storage,
-        remoteProgress.lastBookmarkModified,
-      );
+      ).record(assetKey, remoteProgress.lastBookmarkModified);
     }
 
     // Import statistics
@@ -1287,7 +1300,10 @@ class SyncManager {
       // new ancestor is also recorded.
       final String? storage = await _progressBaselineIfKnown();
       if (storage != null) {
-        await _db.setSyncBaseline(assetKey, storage, timestampMs);
+        await fileBoxProgressBaselines(
+          _db,
+          storage,
+        ).record(assetKey, timestampMs);
       }
 
       // Export statistics

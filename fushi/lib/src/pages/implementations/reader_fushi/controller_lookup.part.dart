@@ -27,7 +27,7 @@ part of '../reader_fushi_page.dart';
 ///   换词。[enterResult]（默认 A）才把光标交给页内弹窗光标，此后 [routerOwnsInput] 为
 ///   false，按键回到页面既有的弹窗光标处理（`decideGamepad`），B 关弹窗后光标回正文。
 class _ReaderControllerLookupTarget extends ControllerLookupTarget {
-  _ReaderControllerLookupTarget(this._s, {required super.readPref});
+  _ReaderControllerLookupTarget(this._s, {required super.prefs});
 
   final _ReaderFushiPageState _s;
 
@@ -461,7 +461,7 @@ extension _ReaderControllerLookup on _ReaderFushiPageState {
   void _attachControllerLookup() {
     final _ReaderControllerLookupTarget target = _ReaderControllerLookupTarget(
       this,
-      readPref: (String key) => appModelNoUpdate.prefsRepo.getPref(key),
+      prefs: appModelNoUpdate.prefsRepo,
     );
     _controllerLookupTarget = target;
     ControllerLookupMode.instance.attach(target);

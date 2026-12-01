@@ -9,7 +9,10 @@ import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/audiobook/linear_shuffle_order.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/range_playback.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
@@ -117,6 +120,10 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 新请求并入即可；发出之后只有播放器仍在播才算满足新请求——已经停了（收尾还在
   /// 途）的话新请求必须另起一次。
   bool _outstandingActivationIssued = false;
+
+  /// 被暂停撤回的那次激活：它还没发出 `play()`（在等载入 / 恢复点落地）时用户按了
+  /// 暂停，它就不再起播。按身份比，并入它的新 play 请求把撤回取消（最新意图为准）。
+  Future<void>? _withdrawnActivation;
 
   /// 位置写入串行尾。周期写、后台 flush、最终 stop flush 共用一条队列，确保旧写入
   /// 不会在最终位置之后完成并反向覆盖数据库/缓存。
@@ -248,8 +255,18 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// / [globalPosition] 显示用。空 = 无对齐数据，回退到 just_audio。
   List<int> _fileDurationsMs = const <int>[];
 
-  /// clip 播放前主播放器是否正在播放，clip 结束后恢复。
-  bool _resumeMainAfterClip = false;
+  /// 控制器自己临时按住主播放器的记账（插图停留 [PlaybackHoldReason.illustrationStay]、
+  /// 单句试听 [PlaybackHoldReason.clipPreview]）。「停了要不要续」只在
+  /// [PlaybackHoldSet.release] 判一次：按住之前本来就停着的不续；两种同时按着时最后
+  /// 一个放手的才续；用户期间自己按播放 / 暂停（[play] / [pause]）就销账。换书 / 停止 /
+  /// 销毁（[_invalidateReaderTransition]）整份作废。
+  late final PlaybackHoldSet _mainHolds = PlaybackHoldSet(
+    _AudiobookMainHoldTarget(this),
+  );
+
+  /// [_AudiobookMainHoldTarget.pause] 发出的那次暂停：需要等主播放器真停下再往下走的
+  /// 入口（跨章插图停留、单句试听）在 acquire 返回 true 后等它。
+  Future<void> _holdPause = Future<void>.value();
 
   // ── 对外暴露的状态 ─────────────────────────────────────────────────────────
 
@@ -595,39 +612,39 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// immediately cross-chapter back and undo a TOC/link/page-turn jump.
   AudioCue? _manualReaderOverrideCue;
 
-  /// 显式 seek（skipToCue / playCueOnce）进行中：`preload:false` 下跨文件
-  /// `seek(index:)` 会触发目标文件异步加载，加载期 positionStream 先吐瞬态
-  /// 位置（0 / 旧文件章首），逐 tick 触发 _maybeEmitCrossChapter / reveal，
-  /// 造成「音频开头 → 章节开头 → 正确位置」三段跳（BUG-061）。
-  /// 立旗后 [_updateCurrentCue] 顶部抑制瞬态 tick，直到 player 切到目标音频
-  /// 文件且位置到达目标（见 [reachedExplicitSeekTargetForTesting]）才放行。
-  bool _explicitSeekInFlight = false;
-  int _explicitSeekTargetFileIndex = -1;
-  int _explicitSeekTargetMs = 0;
-
-  /// 显式 seek 的目标句（[skipToCue] 才有；按位置 seek 为 null）。抑制窗期间它是
-  /// 「音频要去哪一句」的权威值——[notifySectionRestoreCompleted] 在平台 seek 尚未
-  /// 返回时据它判跨章，而不是拿 seek 前的旧位置重算（BUG-3798）。
-  AudioCue? _explicitSeekTargetCue;
-
-  /// 当前显式 seek 的平台操作（已下发、平台尚未返回）的编号；null = 没有在途操作。
-  /// 期间 `_player.position` / `currentIndex` 仍可能是 seek 前的值（just_audio 只
-  /// 乐观更新位置、不更新文件下标；桌面后端连位置都可能晚到），任何「按当前位置
-  /// 重算 cue」都会解析出旧句（BUG-3798）。
+  /// 「这次 seek 落地了没有」的唯一记账处（架构重构 H4，与视频同一个 [SeekTracker]）。
   ///
-  /// 用编号而不是计数：窗口只属于**最新**那次显式 seek。平台的 seek 回执可能永远
-  /// 不来——just_audio 0.9.42 Android 端 `AudioPlayer.java` 只在进入 STATE_READY
-  /// （`completeSeek`）或下一次 seek（`abortSeek`）时回 seek 结果，`dispose()` 不回，
-  /// 落到 STATE_ENDED 也不回。计数会被这样一次挂起的 seek 永久卡在 >0；编号则由
-  /// 更新的意图（下一次显式 seek、手动 seek / 翻页、换 cue 列表、换书、销毁）取代。
-  int? _explicitSeekPlatformOp;
-  int _explicitSeekPlatformOpSeq = 0;
+  /// 有声书的每一次 seek——点句 / 上下句（[skipToCue]、[playCueOnce]）、拖进度 /
+  /// 快进快退（[seekMs] / [seekGlobalMs] / [seekRelative]）、按文件偏移恢复、换声音
+  /// 换源、单句试听后回到原处、首次激活平台时的「恢复上次位置」——都经 [_seekTo] /
+  /// [_beginActivationRestore] 登记一条记录。在途期间 `_player.position` /
+  /// `currentIndex` 是 seek 之前（或平台载入窗口里从 0 起播）的值：`preload:false`
+  /// 下跨文件 `seek(index:)` 要先异步载入目标文件，桌面后端载入时先从 0 报位置
+  /// （BUG-061 / 3496 / 3798）。[_updateCurrentCue] 在途时一律不按位置推进；
+  /// [_effectiveFilePosition] 对外报目标。
+  ///
+  /// 落地只认平台的回报——just_audio 的 seek / load Future 恰在落地时完成
+  /// （[SeekTracker.awaitCommand] 的契约），不从位置去猜「到没到」。平台不会再回这次
+  /// seek 的情形（整本播完、播放出错）由 [_failUnansweredSeek] 收场；换书 / stop /
+  /// 销毁清空。
+  final SeekTracker _seekTracker = SeekTracker();
 
-  bool get _explicitSeekPlatformPending => _explicitSeekPlatformOp != null;
+  /// 在途记录附带的目标（文件下标、文件内毫秒、目标句）。只在它的 [SeekRequest]
+  /// 仍是 [_seekTracker] 的在途记录时有效，读一律经 [_pendingSeek]。
+  _PendingSeek? _pendingSeekRecord;
 
+  /// 在途的 seek 及其目标；没有在途 seek 为 null。
+  _PendingSeek? get _pendingSeek {
+    final _PendingSeek? record = _pendingSeekRecord;
+    if (record == null || !identical(_seekTracker.inFlight, record.request)) {
+      return null;
+    }
+    return record;
+  }
+
+  /// 测试钩子：在途 seek 的种类（[SeekKind.restore] = 首次激活的恢复点）；没有为 null。
   @visibleForTesting
-  bool get explicitSeekPlatformPendingForTesting =>
-      _explicitSeekPlatformPending;
+  SeekKind? get pendingSeekKindForTesting => _pendingSeek?.request.kind;
 
   /// 调用方已宣布「音频马上由我 [skipToCue] 定位、reader 也由我跳章」（有声书面板
   /// 「章节」tab），在那次 seek 发出前不得按旧位置发自动跨章（BUG-3798）。
@@ -637,43 +654,6 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 由守卫所属导航的落地回执（[notifySectionRestoreCompleted]）补判一次。旧实现靠
   /// 跳句时无条件清守卫来「立刻判」，代价是提前放掉 reader 在飞导航的守卫（BUG-3798）。
   bool _crossChapterDeferredToReceipt = false;
-
-  /// 落定容差（毫秒）：位置到达 `targetMs - 容差` 即视为 seek 落定，
-  /// 取约两个 125ms tick 的量级，吸收 just_audio 加载完成后的首帧抖动。
-  static const int _kExplicitSeekToleranceMs = 300;
-
-  /// 首次激活平台时待落定的恢复位置（BUG-3496）。
-  ///
-  /// [load] 用 `preload: false` 设源，随后的「恢复上次播放位置」seek 只是记在
-  /// just_audio 的空闲播放器上：平台真正载入发生在**第一次 play**，由
-  /// `_setPlatformActive` 把这个位置当 `initialPosition` 交给平台。Windows / Linux
-  /// 的 just_audio_media_kit 载入时先把位置清零、按已挂起的播放请求从 0 起播，等
-  /// mpv 报出时长后才 seek 到 initialPosition——这段时间 positionStream 一路吐 0，
-  /// 当前句解析成全书第一句（「小学館eBooks」），按过播放、跟随开着，于是请求
-  /// 跨章、正文被拽到第 1 章，播放器随后落到真实位置也不再跨回（落点常是未匹配
-  /// 句，邻居判定保位）。BUG-3430 的 `_loadReady` 门挡不住它：门等的那次 seek
-  /// 根本没到平台。
-  ///
-  /// 激活前若播放器仍空闲且挂着非零位置，就记下这个落点；落定前 [_updateCurrentCue]
-  /// 不推进 cue、不跨章、不落库，对外的 [position] / [globalPosition] 报落点本身。
-  ///
-  /// 「落定」不能只看位置：media_kit 的 `load()` 在 `open()` 返回、mpv 真正 seek
-  /// **之前**就先上报一帧位置恰为 initialPosition 的事件（状态仍 loading），之后 mpv
-  /// 的 time-pos 又从 0 报上来。判据（[classifyActivationTickForTesting]）因此是：
-  /// 平台已离开 loading、已报出时长（media_kit 正是在时长到达时才下发 seek）、位置
-  /// 不低于落点−容差（或已到更后面的文件）。满足的 tick 照常处理，但守卫不在这一刻
-  /// 解除：时长到达那一帧事件里的位置可能仍是回显值，mpv 的 seek 生效前还会再报
-  /// 一帧旧的 0 附近位置。所以低于落点−容差的回退一直挡到平台**从落点往后真的
-  /// 播出 [_kActivationSettleProgressMs]**（或进到后面的文件）为止——这是按播放
-  /// 进度判的，不是计时。显式 seek / 真正下发的拖进度是新的用户意图，取代它。
-  ({int fileIndex, int positionMs})? _activationRestoreTarget;
-
-  /// 见 [_activationRestoreTarget]：从落点往后真实播出这么多才解除回退挡板。
-  static const int _kActivationSettleProgressMs = 1000;
-
-  void _clearActivationRestore() {
-    _activationRestoreTarget = null;
-  }
 
   /// Follow audio 开关变化时的持久化回调。Reader 页面 attach audiobook 时
   /// 装入这个字段（一般是 `(v) => repo.updateFollowAudio(bookKey, v)`），
@@ -767,7 +747,16 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// **所有** cancel [_imagePauseTimer] 的位置都必须走本方法（或
   /// [_invalidateReaderTransition]），不得再出现裸 `_imagePauseTimer?.cancel()`；
   /// 守卫见 `test/media/audiobook/image_chapter_pause_cancel_test.dart`。
-  void _invalidateImageChapterPause() {
+  ///
+  /// 作废的停留同时放开 [PlaybackHoldReason.illustrationStay]，但**不续播**：取消
+  /// 停留的都是用户 / 生命周期动作（按播放 / 暂停、换书、退出），续不续由它们自己定。
+  /// 要「结束停留并接着播」的（到点、变不可见）走 [_endIllustrationStay]。
+  ///
+  /// [handOverHold] = 被新一轮停留顶掉（[triggerImagePause] / [awaitImageChapterPause]
+  /// 自身重入）：只作废上一轮的计时器与续体，按住连同欠的续播原样交给新一轮——新一轮
+  /// 进来时播放已被上一轮停住，再按一次按住不会重新记账，若在这里销账，新一轮到点后
+  /// 就不续播，播放永远停在插图上。
+  void _invalidateImageChapterPause({bool handOverHold = false}) {
     _imageChapterPauseEpoch++;
     _imagePauseTimer?.cancel();
     _imagePauseTimer = null;
@@ -776,15 +765,24 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (pending != null && !pending.isCompleted) {
       pending.complete();
     }
+    if (handOverHold) return;
+    _mainHolds.release(PlaybackHoldReason.illustrationStay, resume: false);
   }
+
+  /// 插图停留正常结束（到点 / 阅读器变不可见）：放开
+  /// [PlaybackHoldReason.illustrationStay]，由 [PlaybackHoldSet] 判要不要续播（停留
+  /// 开始时本来就停着、单句试听还按着、用户期间接管过都不续）。返回这次有没有续播。
+  bool _endIllustrationStay() =>
+      _mainHolds.release(PlaybackHoldReason.illustrationStay);
 
   /// reader 级作废：换书 / 停止播放 / 销毁控制器。控制器是进程级会话对象，
   /// 可被相邻两个 reader State 复用，此处递增 reader epoch 让上一个 owner 的
-  /// 在途停留续体彻底失效。
+  /// 在途停留续体彻底失效；控制器自己的按住记账整份作废（不续播）。
   void _invalidateReaderTransition() {
     _readerTransitionEpoch++;
     _invalidateImageChapterPause();
     _readerMovedDuringImagePause = false;
+    _mainHolds.clear();
   }
 
   /// BUG-890：图片等待（自动暂停）窗口内用户是否手动翻页离开了插图那句。
@@ -839,11 +837,12 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (_readerVisible == visible) return;
     _readerVisible = visible;
     if (visible || !isImagePaused) return;
-    // 在途停留（同 DOM 插图 / 整章插图两种）成对作废：整章停留的 await 续体只收尾
-    // 返回（reader 的跨章序列照常走完 finally），恢复播放由这里统一发起。
+    // 在途停留（同 DOM 插图 / 整章插图两种）结束：先放开按住（停留暂停过的才续播），
+    // 再成对作废计时器与整章停留的 await 续体（续体只收尾返回，reader 的跨章序列照常
+    // 走完 finally）。
+    _endIllustrationStay();
     _invalidateImageChapterPause();
     _readerMovedDuringImagePause = false;
-    if (!_player.playing) unawaited(_activateMainPlayer());
     notifyListeners();
   }
 
@@ -852,18 +851,17 @@ class AudiobookPlayerController extends ChangeNotifier {
     final int sec = imagePauseSec.value;
     if (sec <= 0 || !_player.playing) return;
     if (!_readerVisible) return;
-    // TODO-2389：成对作废（cancel Timer + complete 在途 Completer）。
-    _invalidateImageChapterPause();
+    // TODO-2389：成对作废（cancel Timer + complete 在途 Completer）；按住交给这一轮。
+    _invalidateImageChapterPause(handOverHold: true);
     // BUG-890：新一轮图片等待开始，复位“窗口内是否手动翻页”标志。
     _readerMovedDuringImagePause = false;
-    unawaited(_player.pause());
+    _mainHolds.acquire(PlaybackHoldReason.illustrationStay);
     _imagePauseTimer = Timer(Duration(seconds: sec), () {
       _imagePauseTimer = null;
       // BUG-890：消费并复位标志（无论下面是否恢复都清，防泄漏到下一轮）。
       final bool readerMoved = _readerMovedDuringImagePause;
       _readerMovedDuringImagePause = false;
-      if (!_player.playing) {
-        unawaited(_activateMainPlayer());
+      if (_endIllustrationStay()) {
         // 暂停时视口停在插图上；恢复后把视口拉回当前 cue（插图后那句），
         // 让 reader 的 _onCueChanged 以 forceReveal 续上 audio-follow（snapReaderToAudio
         // 内部会 notifyListeners）。
@@ -912,17 +910,17 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (sec <= 0) return;
     // BUG-3777 D：后台看不见插图，不停留（见 [setReaderVisible]）。
     if (!_readerVisible) return;
-    // 自身重入：上一轮停留成对作废，本轮拿新 epoch。
-    _invalidateImageChapterPause();
+    // 自身重入：上一轮停留成对作废，本轮拿新 epoch；按住与欠的续播交给本轮。
+    _invalidateImageChapterPause(handOverHold: true);
     final int readerTransitionEpoch = _readerTransitionEpoch;
     final int imageChapterPauseEpoch = _imageChapterPauseEpoch;
     final Completer<void> done = Completer<void>();
     _imageChapterPauseCompleter = done;
 
-    if (_player.playing) {
-      // `_player.pause()` 要等平台确认；本轮若在这段窗口里被作废（用户按暂停 /
-      // 退出阅读器 / 换书），done 已被完成，这里不再干等平台。
-      await Future.any<void>(<Future<void>>[_player.pause(), done.future]);
+    if (_mainHolds.acquire(PlaybackHoldReason.illustrationStay)) {
+      // 暂停要等平台确认；本轮若在这段窗口里被作废（用户按暂停 / 退出阅读器 / 换书），
+      // done 已被完成，这里不再干等平台。
+      await Future.any<void>(<Future<void>>[_holdPause, done.future]);
     }
     if (!_ownsImageChapterPause(
       readerTransitionEpoch: readerTransitionEpoch,
@@ -953,18 +951,14 @@ class AudiobookPlayerController extends ChangeNotifier {
     }
     // 停留结束恢复播放，让 cue 推进继续把文字带到下一章。reader 侧在跨章序列收尾
     // 时统一 notify / reanchor，这里只负责恢复播放时钟。
-    if (!_player.playing) {
-      // TODO-2369：不能 await。本方法的契约是「这一张整章插图停留结束」，不是
-      // 「播放已重新建立」；把二者绑在一起就把 reader 的跨章 finally 押在了播放
-      // 激活上。just_audio 的 `play()` Future 在若干寻常路径上**永远不会完成**：
-      // 音频会话激活被拒（来电/音频焦点被抢）时走 else 分支，playCompleter 从不
-      // complete 而末尾仍 `await playCompleter.future`；`_sendPlayRequest` 也会在
-      // `playing` 已翻回 false 时 defensive-return 丢掉 completer。一旦挂住，
-      // `setImageChapterPauseActive(false)` 永不执行，跨章推进永久失效。
-      // 仍然走 [_activateMainPlayer]（不得退回裸 `_player.play()`），保留
-      // `_stopRequested` 门与 `_playActivationTail` 串行化（BUG-1240）。
-      unawaited(_activateMainPlayer());
-    }
+    //
+    // TODO-2369：续播不能 await。本方法的契约是「这一张整章插图停留结束」，不是
+    // 「播放已重新建立」；把二者绑在一起就把 reader 的跨章 finally 押在了播放激活上。
+    // just_audio 的 `play()` Future 在若干寻常路径上**永远不会完成**（音频会话激活被拒、
+    // `_sendPlayRequest` defensive-return 丢掉 completer）。续播经
+    // [_AudiobookMainHoldTarget.resume] 发起、不等它，仍走 [_activateMainPlayer]
+    // （`_stopRequested` 门与 `_playActivationTail` 串行化，BUG-1240）。
+    _endIllustrationStay();
     notifyListeners();
   }
 
@@ -1203,9 +1197,9 @@ class AudiobookPlayerController extends ChangeNotifier {
       await _seekWithinFile(target.offsetMs);
       return;
     }
-    _clearExplicitSeekSuppression();
-    _beginExplicitSeek(target.fileIndex, target.offsetMs);
-    await _seekPlatformForExplicitSeek(target.fileIndex, target.offsetMs);
+    _pausedAtPageEnd = false;
+    _resetTextLeadsCrossing();
+    await _seekTo(SeekKind.plain, target.fileIndex, target.offsetMs);
     notifyListeners();
   }
 
@@ -1367,8 +1361,8 @@ class AudiobookPlayerController extends ChangeNotifier {
       _chapterTransition = false;
       _crossChapterHeldForCallerSeek = false;
       _crossChapterDeferredToReceipt = false;
-      _explicitSeekPlatformOp = null;
-      _clearActivationRestore();
+      // 换书：上一本书的在途 seek（含首次激活的恢复点）作废。
+      _seekTracker.clear();
       _imageChapterPauseActive = false;
 
       await _player.stop();
@@ -1603,11 +1597,10 @@ class AudiobookPlayerController extends ChangeNotifier {
     // 否则 _updateCurrentCue 被 guard 挡住，_currentCue 卡 null，
     // 守卫放下后第一次 tick 会匹配到 cue[0] 导致进度清零。
     // 守卫放下后 notifySectionRestoreCompleted 会负责恢复。
-    // 显式 seek 的平台操作在途：位置仍是 seek 前的，不得清抑制窗、不得按位置重算
-    // （否则重算出 seek 前那一句并据此跨章——面板跳章时新章文档载入正是在这个窗口里
-    // 重灌 cue，BUG-3798）。与守卫期间同样只换列表、保住当前句；seek 返回后由
-    // [skipToCue] 写入目标句、由 seek 之后的位置落定。
-    if (_chapterTransition || _explicitSeekPlatformPending) {
+    // seek 在途：位置仍是 seek 前的，不得按位置重算（否则重算出 seek 前那一句并据此
+    // 跨章——面板跳章时新章文档载入正是在这个窗口里重灌 cue，BUG-3798）。与守卫期间
+    // 同样只换列表、保住当前句；落地后由 [skipToCue] 写入目标句、由落地后的位置推进。
+    if (_chapterTransition || _pendingSeek != null) {
       // 当前句保留，但它的下标必须指向**新**列表：下标仍指旧列表时，落地回执的
       // 重算会把新列表里同下标的那句判成「cue 未变」而早退，高亮停在旧章那一句
       // （PR #2544 的「换 cue 列表后高亮冻结」场景）。
@@ -1617,9 +1610,6 @@ class AudiobookPlayerController extends ChangeNotifier {
           : _chapterCues.indexWhere((AudioCue c) => _isSameCue(c, kept));
       return;
     }
-    // 换 cue 列表是上下文边界：任何挂起的显式 seek 抑制窗都失效，必须复位，
-    // 否则下面的 _updateCurrentCue 重算会被旗挡住、_currentCue 卡 null（W-2）。
-    _clearExplicitSeekSuppression();
     // BUG-2781：换 cue 列表不是音频推进。旧列表里的当前句若仍在新列表里，就保住它的
     // 身份（只换下标）；否则按位置重算出的**同一句**会被 [_updateCurrentCue] 判成
     // 「cue 变了」，走变更分支——清掉手动翻页护栏、无视暂停直接发跨章。reader 每章
@@ -1721,6 +1711,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 停止路径现在是同步采样位置 → stop → 落库，不再 await 任何激活 Future；
   /// BUG-1240 要求的「落库值取自 stop 归零之前」由同步采样满足。
   /// 这段文档此前写的正好相反，是当初把死锁写进来的直接来源，别再改回去。
+  @startsPlayback
   Future<void> play() async {
     // 对齐 Sasayaki：首次 play 之后才允许跨章自动翻页。打开书 / 恢复
     // 位置阶段 cue 与 reader 当前章不一致是常态，不应在用户没按播放时
@@ -1743,6 +1734,8 @@ class AudiobookPlayerController extends ChangeNotifier {
       _readerMovedDuringImagePause = false;
       snapReaderToAudio();
     }
+    // 用户显式播放＝接管：控制器自己的按住（单句试听还在放之类）之后放手不再替用户续。
+    _mainHolds.surrender();
     await _activateMainPlayer();
     // BUG-3430：开书落在阅读存档，有声书位置在按播放这一刻接管（对齐 Hoshi 的
     // togglePlayback → displayCue(reveal)）。当前句往往没变（暂停在句 X、重开后按播放
@@ -1758,6 +1751,9 @@ class AudiobookPlayerController extends ChangeNotifier {
     final Future<void>? outstanding = _outstandingActivation;
     if (outstanding != null &&
         (!_outstandingActivationIssued || _player.playing)) {
+      if (identical(_withdrawnActivation, outstanding)) {
+        _withdrawnActivation = null;
+      }
       return outstanding;
     }
     late final Future<void> operation;
@@ -1767,7 +1763,24 @@ class AudiobookPlayerController extends ChangeNotifier {
       // （含恢复 seek）完成再起播，与 [seekMs] 同一道门；从未载入时它本就已完成。
       await _loadReady.future;
       if (_stopRequested) return;
-      _armActivationRestoreGuard();
+      // 平台还没激活、挂着恢复点：先 load 激活平台，它的 Future 在恢复点落地时完成
+      // （见 [_beginActivationRestore]），落地后再 play——平台只收到一条 play，且发出
+      // 时位置已是恢复点。不能 play 与 load 并发：just_audio 的 play 先等音频会话再看
+      // 平台是否激活，期间 load 已把平台激活（激活时见「要播」就起播），play 回来又发
+      // 一条；load 若晚于激活则会整段重载。
+      final SeekRequest? restore = _beginActivationRestore();
+      if (restore != null) {
+        try {
+          await _seekTracker.awaitCommand(restore, _player.load);
+        } catch (e, stack) {
+          ErrorLogService.instance.log(
+            'AudiobookController.activationLoad',
+            '$e',
+            stack,
+          );
+        }
+      }
+      if (_stopRequested || identical(_withdrawnActivation, operation)) return;
       if (identical(_outstandingActivation, operation)) {
         _outstandingActivationIssued = true;
       }
@@ -1780,6 +1793,9 @@ class AudiobookPlayerController extends ChangeNotifier {
         _outstandingActivation = null;
         _outstandingActivationIssued = false;
       }
+      if (identical(_withdrawnActivation, operation)) {
+        _withdrawnActivation = null;
+      }
     }
 
     _playActivationTail = operation.then<void>(
@@ -1789,56 +1805,88 @@ class AudiobookPlayerController extends ChangeNotifier {
     return operation;
   }
 
-  /// 见 [_activationRestoreTarget]：只在播放器还没激活过平台（`idle`）、且挂着
-  /// 非零起播位置时武装；已载入的平台上 play 不经过载入，没有清零窗口。
-  void _armActivationRestoreGuard() {
+  /// 首次激活平台时的「恢复上次位置」登记成一条 [SeekKind.restore] 记录（BUG-3496）。
+  ///
+  /// [load] 用 `preload: false` 设源，随后的恢复 seek 只记在 just_audio 的空闲播放器
+  /// 上：平台真正载入发生在第一次 play，这个位置作为 `initialPosition` 交给平台。
+  /// Windows / Linux 的 just_audio_media_kit 载入时先把位置清零、从 0 起播，等 mpv 报出
+  /// 时长后才 seek 过去（中间还会回显一帧 initialPosition、再报一帧旧的 0 附近位置）；
+  /// 这段时间按位置解析出的是全书第一句（「小学館eBooks」），跟随开着就请求跨章、把
+  /// 正文拽到第 1 章。
+  ///
+  /// 落地只认平台：激活走 `AudioPlayer.load()`，它的 Future 在恢复点落地时完成
+  /// （桌面补丁等 libmpv 报这条 seek 收场；Android 在 STATE_READY）。在途期间
+  /// [_updateCurrentCue] 不推进、不跨章、不落库，[_effectiveFilePosition] 报恢复点。
+  /// 只在播放器还没激活过平台（`idle`）、且挂着非零起播位置或非首个文件时登记；
+  /// 已载入的平台上 play 不经过载入，没有这段窗口。显式 seek / 拖进度是新的用户意图，
+  /// 由 [SeekTracker.begin] 顶替它。
+  SeekRequest? _beginActivationRestore() {
     if (_player.processingState != ProcessingState.idle ||
         _player.audioSource == null) {
-      return;
+      return null;
     }
     final int positionMs = _player.position.inMilliseconds;
-    _clearActivationRestore();
-    if (positionMs <= 0) return;
-    _activationRestoreTarget = (
-      fileIndex: _player.currentIndex ?? 0,
+    final int fileIndex = _player.currentIndex ?? 0;
+    if (positionMs <= 0 && fileIndex <= 0) return null;
+    return _beginSeek(SeekKind.restore, fileIndex, positionMs);
+  }
+
+  /// 登记一条在途 seek（顶替上一条），附上目标文件 / 句。必须在把命令交给平台**之前**调。
+  SeekRequest _beginSeek(
+    SeekKind kind,
+    int fileIndex,
+    int positionMs, {
+    AudioCue? cue,
+  }) {
+    final SeekRequest request = _seekTracker.begin(
+      kind: kind,
+      targetMs: positionMs,
+      fromMs: _player.position.inMilliseconds,
+    );
+    _pendingSeekRecord = (
+      request: request,
+      fileIndex: fileIndex,
       positionMs: positionMs,
+      cue: cue,
+    );
+    return request;
+  }
+
+  /// 播放位置的唯一读口（文件下标 + 文件内毫秒）。按位置的 seek（[SeekKind.plain]）
+  /// 与首次激活的恢复点（[SeekKind.restore]）在途时，播放器报的是 seek 之前 / 平台
+  /// 载入窗口里的值，一律以目标代替——悬浮字幕、歌词入场锚定、跳句起点、进度条、
+  /// 落库都从这里取，不各读各的。跳句（[SeekKind.cue]）在途时原样报（当前句由
+  /// [skipToCue] 落地后写入，与 [SeekTracker.reconcile] 同一口径）。
+  ({int fileIndex, int positionMs}) get _effectiveFilePosition {
+    final _PendingSeek? pending = _pendingSeek;
+    if (pending != null && pending.request.kind != SeekKind.cue) {
+      return (fileIndex: pending.fileIndex, positionMs: pending.positionMs);
+    }
+    return (
+      fileIndex: _player.currentIndex ?? 0,
+      positionMs: _player.position.inMilliseconds,
     );
   }
-
-  /// 播放位置的唯一读口（文件下标 + 文件内毫秒）。首次激活的落点没落定时，播放器
-  /// 报的是平台载入的瞬态（0 / 还在前一个文件），一律以落点本身代替——悬浮字幕、
-  /// 歌词入场锚定、跳句起点、进度条、落库都从这里取，不各读各的。
-  ({int fileIndex, int positionMs}) get _effectiveFilePosition {
-    final int rawIndex = _player.currentIndex ?? 0;
-    final int rawMs = _player.position.inMilliseconds;
-    final ({int fileIndex, int positionMs})? target = _activationRestoreTarget;
-    if (target != null &&
-        (rawIndex < target.fileIndex ||
-            (rawIndex == target.fileIndex &&
-                rawMs < target.positionMs - _kExplicitSeekToleranceMs))) {
-      return target;
-    }
-    return (fileIndex: rawIndex, positionMs: rawMs);
-  }
-
-  /// 测试钩子：激活落点是否仍挂起。
-  @visibleForTesting
-  bool get activationRestorePendingForTesting =>
-      _activationRestoreTarget != null;
 
   Future<void> pause() async {
     // TODO-2389：用户在插图停留期按暂停——成对作废，让 awaitImageChapterPause
     // 的 await 立刻返回（且续体因 epoch 不匹配不会把播放又恢复回去）。
     _invalidateImageChapterPause();
     _readerMovedDuringImagePause = false;
-    _resumeMainAfterClip = false;
+    _mainHolds.surrender();
     // 用户自己暂停：不再算「停在屏末等续播」，翻屏只挪音频位置不起播。
     _pausedAtPageEnd = false;
     _cancelPageStopTimer();
+    // 还没发出 play 的激活（在等载入 / 恢复点落地）不再起播。
+    final Future<void>? outstanding = _outstandingActivation;
+    if (outstanding != null && !_outstandingActivationIssued) {
+      _withdrawnActivation = outstanding;
+    }
     await _player.pause();
     _maybeSavePosition(force: true);
   }
 
+  @startsPlayback
   Future<void> togglePlayPause() async {
     _stopAtPositionMs = null;
     _returnToPosition = null;
@@ -1871,33 +1919,22 @@ class AudiobookPlayerController extends ChangeNotifier {
     _pausedAtPageEnd = false;
     _resetTextLeadsCrossing();
     await _loadReady.future;
-    // 手动 seek（拖进度条 / 快进快退，seekRelative 也经此）是一个全新的、取代
-    // 任何 in-flight 显式 seek（skipToCue / playCueOnce）的用户意图：**无条件**先
-    // 复位抑制窗——放在 duration 守卫之前，即便 duration 尚未就绪、物理 seek 因
-    // 守卫早退而没下发，用户「离开旧目标」的意图也已成立。守卫只决定物理 seek
-    // 能否下发，不该门控意图取消；否则暂停态下 [_updateCurrentCue] 会以旧目标
-    // 持续抑制新位置的 tick，cue/高亮卡在旧句直到到达旧目标（BUG-903）。
-    _clearExplicitSeekSuppression();
-    // 手动改音频位置同样取代上一次显式 seek 的平台在途窗口（那次 seek 的回执可能
-    // 永远不来，见 [_explicitSeekPlatformOp]）；本次 seek 不登记窗口（BUG-903 语义）。
-    _explicitSeekPlatformOp = null;
-    // 同理按意图登记跳转（歌词「弹出停留」的连续播放判据）：宁可多认一次跳转少弹一张
+    // 按意图登记跳转（歌词「弹出停留」的连续播放判据）：宁可多认一次跳转少弹一张
     // 插图，也不让一次真的 seek 被当成顺着播过去。
     _notePlaybackJump();
+    // duration 未就绪时不下发（just_audio 会把位置重置到 0）。在途的 seek（含首次
+    // 激活的恢复点）照旧等平台落地：它只活到平台回报为止，不会卡住后续 tick（BUG-903）。
     final Duration? dur = _player.duration;
     if (dur == null || dur.inMilliseconds <= 0) return;
     final int clampedMs = positionMs.clamp(0, dur.inMilliseconds);
-    // BUG-3496：首次激活的落点没落定时用户拖了进度。just_audio 在 loading 期的
-    // seek 直接丢弃（`AudioPlayer.seek` 的 loading 分支），平台照旧去旧落点，落点
-    // 不改；平台已载入时 seek 真会下发，落点改成用户要的位置（瞬态照旧挡住）。
-    if (_activationRestoreTarget != null &&
-        _player.processingState != ProcessingState.loading) {
-      _activationRestoreTarget = (
-        fileIndex: _player.currentIndex ?? 0,
-        positionMs: clampedMs,
-      );
-    }
-    await _player.seek(Duration(milliseconds: clampedMs));
+    // 手动 seek（拖进度条 / 快进快退）是取代在途 seek（跳句 / 首次激活恢复点）的新
+    // 意图：登记新记录即顶替旧记录（BUG-903 / 3496）。
+    await _seekTo(
+      SeekKind.plain,
+      _player.currentIndex ?? 0,
+      clampedMs,
+      sameFile: true,
+    );
     notifyListeners();
   }
 
@@ -1937,16 +1974,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     // BUG-3798：不清跨章守卫——它属于 reader 侧在飞的导航（见 [skipToCue]）。
     _currentCue = null;
     _currentCueIndex = -1;
-    _beginExplicitSeek(fileIndex, positionMs);
-    try {
-      await _seekPlatformForExplicitSeek(fileIndex, positionMs);
-    } catch (_) {
-      if (_explicitSeekTargetFileIndex == fileIndex &&
-          _explicitSeekTargetMs == positionMs) {
-        _clearExplicitSeekSuppression();
-      }
-      rethrow;
-    }
+    _resetTextLeadsCrossing();
+    await _seekTo(SeekKind.plain, fileIndex, positionMs);
     notifyListeners();
   }
 
@@ -1955,6 +1984,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   ///
   /// 必须整列重设而不是只 seek：just_audio 已经向旧源要过、预读过的音频（当前句与
   /// 下一句）留在播放器里，不换源就会先播完旧声音。数量必须与现有文件列表一致。
+  @startsPlayback
   Future<void> replaceStreamSources({
     required List<File> audioFiles,
     required List<AudioSource> audioSources,
@@ -1985,25 +2015,23 @@ class AudiobookPlayerController extends ChangeNotifier {
     // BUG-3798：不清跨章守卫——它属于 reader 侧在飞的导航（见 [skipToCue]）。
     _currentCue = null;
     _currentCueIndex = -1;
-    _beginExplicitSeek(fileIndex, 0);
-    try {
-      await _awaitPlatformForExplicitSeek<Duration?>(
-        () => _player
-            .setAudioSource(
-              concatenateAudiobookSources(audioSources),
-              initialIndex: fileIndex,
-              initialPosition: Duration.zero,
-              preload: false,
-            )
-            .timeout(const Duration(seconds: 60)),
-      );
-    } catch (_) {
-      if (_explicitSeekTargetFileIndex == fileIndex &&
-          _explicitSeekTargetMs == 0) {
-        _clearExplicitSeekSuppression();
-      }
-      rethrow;
-    }
+    _resetTextLeadsCrossing();
+    _notePlaybackJump();
+    // 整列换源也是一次 seek（落到第 [fileIndex] 句句首）：`setAudioSource` 返回即
+    // 新源已就位（`preload: false`，平台的真正载入在随后的 play，见
+    // [_beginActivationRestore]）。
+    final SeekRequest request = _beginSeek(SeekKind.plain, fileIndex, 0);
+    await _seekTracker.awaitCommand(
+      request,
+      () => _player
+          .setAudioSource(
+            concatenateAudiobookSources(audioSources),
+            initialIndex: fileIndex,
+            initialPosition: Duration.zero,
+            preload: false,
+          )
+          .timeout(const Duration(seconds: 60)),
+    );
     if (_stopRequested) return;
     notifyListeners();
     if (play) await this.play();
@@ -2027,70 +2055,59 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// [_updateCurrentCue]：暂停态下 positionStream 不发事件，必须显式；
   /// 播放态下 positionStream 稍后 tick 到新位置，_updateCurrentCue 判断
   /// cue 已变化就不再 notify，天然幂等。
-  /// 立起显式 seek 抑制窗：记录目标音频文件与位置，[_updateCurrentCue]
-  /// 据此在加载期抑制瞬态 tick，直到真实位置落定（BUG-061）。
-  void _beginExplicitSeek(
-    int targetFileIndex,
-    int targetMs, {
-    AudioCue? targetCue,
-  }) {
-    // 新的显式目标取代首次激活的恢复点（它自带同一判据的抑制窗）。
-    _clearActivationRestore();
-    _resetTextLeadsCrossing();
-    _explicitSeekInFlight = true;
-    _explicitSeekTargetFileIndex = targetFileIndex;
-    _explicitSeekTargetMs = targetMs;
-    _explicitSeekTargetCue = targetCue;
-  }
-
-  /// 下发显式 seek 并登记「平台尚未返回」窗口（见 [_explicitSeekPlatformPending]）。
-  Future<void> _seekPlatformForExplicitSeek(int fileIndex, int positionMs) =>
-      _awaitPlatformForExplicitSeek<void>(
-        () =>
-            _player.seek(Duration(milliseconds: positionMs), index: fileIndex),
-      );
-
-  /// 显式 seek 的平台操作（seek / 整列换源）一律经这里：窗口期间产生的位置都是
-  /// 操作之前的，不能作为「已到位」的证据（见 [_updateCurrentCue]）。
-  Future<T> _awaitPlatformForExplicitSeek<T>(Future<T> Function() op) async {
-    _notePlaybackJump();
-    final int id = ++_explicitSeekPlatformOpSeq;
-    _explicitSeekPlatformOp = id;
-    try {
-      return await op();
-    } finally {
-      // 抛错同样关窗；已被更新的意图取代的旧操作不得关掉新操作的窗口。
-      if (_explicitSeekPlatformOp == id) _explicitSeekPlatformOp = null;
-    }
-  }
-
-  /// 复位显式 seek 抑制窗（[_beginExplicitSeek] 的逆操作）。上下文边界
-  /// （换 cue 列表 / 章节恢复完成）或**手动改位置**（拖进度条 / 快进快退 /
-  /// TOC 翻页）时调用：一个全新的用户意图取代了 in-flight 的 explicit seek，
-  /// 必须连 stale 目标字段一起清掉，否则暂停态下 [_updateCurrentCue] 会继续
-  /// 以过期目标判据抑制新位置的瞬态 tick，cue/高亮卡在旧句直到到达旧目标
-  /// （BUG-903）。清零目标维持「flag=false ⟺ 目标为 sentinel」不变式。
-  void _clearExplicitSeekSuppression() {
-    _explicitSeekInFlight = false;
-    _explicitSeekTargetFileIndex = -1;
-    _explicitSeekTargetMs = 0;
-    _explicitSeekTargetCue = null;
-  }
-
-  /// 平台已进入「不会再回这次 seek」的状态（播放终态 completed / 播放出错 / stop）：
-  /// 关掉平台在途窗口与显式 seek 抑制窗，之后的位置 tick 照常驱动 cue 跟随。
+  /// 有声书的 seek 一律经这里：登记在途记录（顶替上一条），把命令交给平台，平台的
+  /// seek Future 完成即落地（[SeekTracker.awaitCommand]）。[sameFile] 为真时不带文件
+  /// 下标（同文件内拖进度 / 快进快退）。返回这次 seek 自己是否落地：false 表示等待
+  /// 期间被更新的意图顶替，调用方不得再按这次的目标写当前句、起播或发跨章。
   ///
-  /// 窗口的关闭条件因此全部是结构性信号，不靠超时：just_audio 0.9.42 Android
+  /// just_audio 在 `loading` 期把 seek 直接丢弃、立即返回（`AudioPlayer.seek` 的
+  /// loading 分支）——那个返回不是落地。所以平台还在载入（首次激活 / 换源后的载入）
+  /// 时先等它离开 `loading` 再下发；等的期间被更新的意图顶替就不再下发。
+  Future<bool> _seekTo(
+    SeekKind kind,
+    int fileIndex,
+    int positionMs, {
+    AudioCue? cue,
+    bool sameFile = false,
+  }) async {
+    _notePlaybackJump();
+    final SeekRequest request = _beginSeek(
+      kind,
+      fileIndex,
+      positionMs,
+      cue: cue,
+    );
+    Future<void> send() async {
+      if (_player.processingState == ProcessingState.loading) {
+        // 播放器被释放时流关闭：按「不再载入」继续，下面的身份检查随即放手。
+        await _player.processingStateStream.firstWhere(
+          (ProcessingState s) => s != ProcessingState.loading,
+          orElse: () => ProcessingState.idle,
+        );
+        if (!identical(_seekTracker.inFlight, request)) return;
+      }
+      await _player.seek(
+        Duration(milliseconds: positionMs),
+        index: sameFile ? null : fileIndex,
+      );
+    }
+
+    return _seekTracker.awaitCommand(request, send);
+  }
+
+  /// 平台已进入「不会再回这次 seek」的状态（播放终态 completed / 播放出错）：在途
+  /// seek 按失败收场，之后的位置 tick 照常驱动 cue 跟随。
+  ///
+  /// 收场条件全部是平台的结构性信号，不靠超时：just_audio 0.9.42 Android
   /// `AudioPlayer.java` 只在 STATE_READY（`completeSeek`）或下一次 seek
   /// （`abortSeek`）时回 seek 结果；不回的情形只有 STATE_ENDED、`onPlayerError`、
   /// stop / dispose——前两种在这里由 playbackEvent 接住，stop / 换书 / dispose 由
-  /// 各自路径关窗，「更新的意图」由新的 seek / 翻页 / 换 cue 列表取代。暂停**不**关：
-  /// 暂停态 ExoPlayer 仍会进 READY 并回执，此刻提前关窗会让暂停期的章节落地回执按
-  /// seek 前的文件下标重算（BUG-3798）。
-  void _abandonUnansweredExplicitSeek() {
-    if (!_explicitSeekPlatformPending && !_explicitSeekInFlight) return;
-    _explicitSeekPlatformOp = null;
-    _clearExplicitSeekSuppression();
+  /// 各自路径清空，更新的意图由 [SeekTracker.begin] 顶替。暂停**不**收场：暂停态
+  /// ExoPlayer 仍会进 READY 并回执，提前收场会让暂停期的章节落地回执按 seek 前的
+  /// 文件下标重算（BUG-3798）。
+  void _failUnansweredSeek() {
+    final SeekRequest? request = _seekTracker.inFlight;
+    if (request != null) _seekTracker.abandon(request);
   }
 
   /// BUG-3798：「跳章 + 定音频」组合操作（有声书面板「章节」tab）的第一步。
@@ -2107,10 +2124,6 @@ class AudiobookPlayerController extends ChangeNotifier {
   @visibleForTesting
   bool get crossChapterHeldForCallerSeekForTesting =>
       _crossChapterHeldForCallerSeek;
-
-  /// 测试钩子：暴露显式 seek 抑制窗当前是否挂起，用于验证手动 seek 复位它。
-  @visibleForTesting
-  bool get explicitSeekInFlightForTesting => _explicitSeekInFlight;
 
   /// [callerPositionsReader]：调用方自己负责把 reader 导航到这一句所在章（有声书面板
   /// 「章节」tab：先 seek 音频、再手动跳章）。此时本次 seek 不得再替它发一次自动跨章，
@@ -2152,15 +2165,15 @@ class AudiobookPlayerController extends ChangeNotifier {
     // cue（跳过的段落不算已读）。放在物理 seek 之前，保证水位在任何后续进度回调
     // （seek 落地触发的 WebView 跟随滚动 → _refreshProgress）之前就位。
     onExplicitCueJump?.call(cue);
-    _beginExplicitSeek(
+    _resetTextLeadsCrossing();
+    final bool landed = await _seekTo(
+      SeekKind.cue,
       mappedPosition.audioFileIndex,
       positionMs,
-      targetCue: cue,
+      cue: cue,
     );
-    await _seekPlatformForExplicitSeek(
-      mappedPosition.audioFileIndex,
-      positionMs,
-    );
+    // 被更新的意图顶替：当前句、跨章、揭示都归新意图，这次什么都不写。
+    if (!landed) return;
     // BUG-3798：这里**不碰**跨章守卫。守卫属于 reader 侧仍在飞的那次导航，只能由它的
     // 落地回执 / 中止信号释放；旧实现在此无条件清掉，跨章导航还没落地就恢复了 cue
     // 推进与跨章判定。守卫持住时下面的 _maybeEmitCrossChapter 早退，落地回执
@@ -2174,8 +2187,7 @@ class AudiobookPlayerController extends ChangeNotifier {
         revealReader && !callerPositionsReader && _effectiveFollowAudio;
     final int idx = _chapterCues.indexWhere((AudioCue c) => _isSameCue(c, cue));
     if (idx >= 0) {
-      // 权威写入目标 cue（不依赖瞬态 position）；保持 _explicitSeekInFlight=true，
-      // 由 _updateCurrentCue 在位置落定后清旗，期间抑制加载期瞬态 tick。
+      // seek 已落地：权威写入目标 cue（不依赖此刻的 position 事件有没有跟上）。
       _currentCueIndex = idx;
       _currentCue = cue;
       if (navigationReveal) _explicitNavigationRevealCue = cue;
@@ -2185,8 +2197,7 @@ class AudiobookPlayerController extends ChangeNotifier {
       _maybeEmitCrossChapter(cue, bypassPlayGuard: navigationReveal);
       notifyListeners();
     } else {
-      // 非 sasayaki 路径维持原有「按当前位置即时定位」语义，不抑制。
-      _explicitSeekInFlight = false;
+      // 非 sasayaki 路径维持原有「按当前位置即时定位」语义。
       if (navigationReveal) _explicitNavigationRevealCue = cue;
       _updateCurrentCue(_player.position.inMilliseconds);
       // 目标句与当前句相同时 _updateCurrentCue 不通知；补一次，让登记当场被消费，
@@ -2199,6 +2210,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   ///
   /// 对齐 Hoshi `playCue(cue, stop: true)`：从 cue.startMs 播放到
   /// cue.endMs 自动暂停，恢复主播放器位置到调用前。
+  @startsPlayback
   Future<void> playCueOnce(AudioCue cue) async {
     await _loadReady.future;
     final ({int audioFileIndex, int positionMs})? startPosition =
@@ -2214,8 +2226,15 @@ class AudiobookPlayerController extends ChangeNotifier {
     _stopAtPositionMs = _audioMsForCueMs(cue.endMs);
 
     final int targetMs = _clampToKnownDuration(startPosition.positionMs);
-    _beginExplicitSeek(startPosition.audioFileIndex, targetMs);
-    await _seekPlatformForExplicitSeek(startPosition.audioFileIndex, targetMs);
+    _resetTextLeadsCrossing();
+    // 单句试听不带目标句：在途期间的章节落地回执不替它发跨章（与 [skipToCue] 不同）。
+    final bool landed = await _seekTo(
+      SeekKind.cue,
+      startPosition.audioFileIndex,
+      targetMs,
+    );
+    // 被更新的意图顶替（拖进度 / 别的跳句）：不写目标句、不起播。
+    if (!landed) return;
     // BUG-3798：单句试听同样不得放掉 reader 在飞跨章导航的守卫（见 [skipToCue]）。
     // 按身份而不是对象引用找目标句：seek 在途期间 reader 可能重灌了一份新对象的
     // cue 列表（新章文档载入），引用比较找不到就会退回「按当前位置重算」，而 seek
@@ -2233,6 +2252,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   ///
   /// 对齐 Hoshi `playCue(cue, stop: false)`：seek 到 cue.startMs
   /// 然后持续播放，不设 endMs 限制。
+  @startsPlayback
   Future<void> playCueAndContinue(AudioCue cue) async {
     _stopAtPositionMs = null;
     _returnToPosition = null;
@@ -2289,6 +2309,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 「当前句」就是高亮的那句——句间静音里 [_updateCurrentCue] 保留上一句，所以在
   /// 两句之间按下重播的是刚听完的那句，而不是下一句。还没定位到任何句时按播放器
   /// 位置解析，与 [skipByCues] 同一起点（[_cueIndexAtFilePosition]）。
+  @startsPlayback
   Future<void> replayCurrentCue() async {
     final int target = _replayCueIndex(
       cues: _chapterCues,
@@ -2420,14 +2441,14 @@ class AudiobookPlayerController extends ChangeNotifier {
     _playbackErrorSub = _player.playbackEventStream.listen(
       (PlaybackEvent event) {
         // 播放**进入**终态（整本播完）：Android 端这次 seek 的回执永远不来（见
-        // [_explicitSeekPlatformOp]），而终态的位置就是平台的真实位置。只认进入
-        // 那一刻：已在终态时再发 seek，just_audio 的乐观事件仍带着旧的 completed，
-        // 不能拿它关掉新 seek 的窗口。
+        // [_failUnansweredSeek]），而终态的位置就是平台的真实位置。只认进入那一刻：
+        // 已在终态时再发 seek，just_audio 的乐观事件仍带着旧的 completed，不能拿它
+        // 收掉新 seek。
         final ProcessingState previous = lastProcessingState;
         lastProcessingState = event.processingState;
         if (event.processingState == ProcessingState.completed &&
             previous != ProcessingState.completed) {
-          _abandonUnansweredExplicitSeek();
+          _failUnansweredSeek();
         }
       },
       onError: (Object e, StackTrace stack) {
@@ -2441,68 +2462,16 @@ class AudiobookPlayerController extends ChangeNotifier {
         );
         // 播放出错：平台不会再回这次 seek（Android `onPlayerError` 不回 seekResult，
         // 还会自行跳到下一个文件开头），目标已不可能按原样到达。
-        _abandonUnansweredExplicitSeek();
+        _failUnansweredSeek();
       },
     );
   }
 
   void _updateCurrentCue(int posMs, {bool forceNotify = false}) {
-    // 显式 seek（skipToCue/playCueOnce）加载期：抑制瞬态 tick 驱动位置保存 /
-    // cue 推进 / 跨章 / reveal，直到真实位置到达目标（BUG-061）。落定的那一
-    // tick 清旗后继续往下按正常逻辑处理。
-    if (_explicitSeekInFlight) {
-      // 暂停态：skipToCue/playCueOnce 已把目标 cue 作为权威值写入 _currentCue，
-      // 但 `seek(index:)` 仍会吐瞬态位置（旧位置 / 0 / 旧章首）。此时没有真实
-      // 播放推进，而 reached 判据（posMs >= target-容差）会被两种瞬态误判为
-      // 「落定」：① 前向 seek 时停在本句末尾、旧位置已落进 target-容差窗内；
-      // ② 后向 seek（上一句）时旧位置本就高于 target。一旦误判清旗，就会用瞬态
-      // 旧位置 findCueIndex 重解析，把权威 cue 覆盖回旧句——表现为「暂停后点
-      // 下一句又跳回当前句 / 上一句乱跳」。暂停时一律抑制瞬态、保留权威 cue、
-      // 不清旗；待用户按播放、首帧真实到达 target 后再走下面的正常落定逻辑。
-      if (!_player.playing) return;
-      // BUG-3798：只认 seek **之后**产生的位置。平台操作返回前的 tick 报的是 seek 前
-      // 的旧位置——向后 seek 时旧位置本就高于目标，「位置 ≥ 目标 − 容差」会把它误判成
-      // 已到位，清旗后按旧位置重算，把权威目标句覆盖回 seek 前那一句（跨文件时连旧章
-      // 一起，触发跨章回弹）。
-      if (_explicitSeekPlatformPending) return;
-      if (reachedExplicitSeekTargetForTesting(
-        currentFileIndex: _player.currentIndex ?? 0,
-        posMs: posMs,
-        targetFileIndex: _explicitSeekTargetFileIndex,
-        targetMs: _explicitSeekTargetMs,
-      )) {
-        _explicitSeekInFlight = false;
-      } else {
-        return;
-      }
-    }
-    // BUG-3496：首次激活平台的载入窗口（见 [_activationRestoreTarget]）。平台还在从
-    // 0 起播、没 seek 到恢复点之前，位置全是瞬态：不推进 cue、不跨章、不落库，
-    // 当前句保持载入时按恢复点解析出的那一句。
-    final ({int fileIndex, int positionMs})? activation =
-        _activationRestoreTarget;
-    if (activation != null) {
-      switch (classifyActivationTickForTesting(
-        platformLoading: _player.processingState == ProcessingState.loading,
-        durationMs: _player.duration?.inMilliseconds,
-        currentFileIndex: _player.currentIndex ?? 0,
-        posMs: posMs,
-        targetFileIndex: activation.fileIndex,
-        targetMs: activation.positionMs,
-      )) {
-        case ActivationRestoreTick.transient:
-          return;
-        case ActivationRestoreTick.unreachable:
-          // HBK-AUDIT-036：load() 不再按 cue 估算夹末文件；越界存档由平台按刚报出的
-          // 真实时长落到文件末尾，这里只解除挡板。
-          _clearActivationRestore();
-        case ActivationRestoreTick.landed:
-          if ((_player.currentIndex ?? 0) > activation.fileIndex ||
-              posMs >= activation.positionMs + _kActivationSettleProgressMs) {
-            _clearActivationRestore();
-          }
-      }
-    }
+    // seek 在途（跳句 / 拖进度 / 换源 / 首次激活的恢复点）：此刻的位置是 seek 之前、
+    // 或平台载入窗口里从 0 起播的值（BUG-061 / 3496 / 3798）。不落库、不推进 cue、
+    // 不跨章、不 reveal；平台报落地后的 tick 照常处理（见 [_seekTracker]）。
+    if (_pendingSeek != null) return;
     // 位置持久化挪到 chapterTransition guard 之前，对齐 Sasayaki tick 的
     // 结构：位置保存在 tick() 主体，updateCue() 的 guard 不影响保存节奏。
     // 跨章 await 几秒内，如果 guard 把 save 一起卡住，用户此时杀进程会
@@ -2517,12 +2486,8 @@ class AudiobookPlayerController extends ChangeNotifier {
       _returnToPosition = null;
       unawaited(_player.pause());
       if (returnTo != null) {
-        _notePlaybackJump();
         unawaited(
-          _player.seek(
-            Duration(milliseconds: returnTo.positionMs),
-            index: returnTo.audioFileIndex,
-          ),
+          _seekTo(SeekKind.plain, returnTo.audioFileIndex, returnTo.positionMs),
         );
       }
       notifyListeners();
@@ -2799,18 +2764,17 @@ class AudiobookPlayerController extends ChangeNotifier {
     // BUG-3798：显式 seek 已下发、平台还没返回时，`_player.position` /
     // `currentIndex` 仍可能是 seek 前的值。此刻按位置重算会解析出 seek 前那一句，
     // 再拿它判跨章 = 把刚落到新章的 reader 拽回旧章（面板「章节」tab 跳章回弹）。
-    // 抑制窗保留到 seek 自己落定；跨章只按本次 seek 的目标句判。
+    // 在途记录保留到 seek 自己落地；跨章只按本次 seek 的目标句判。
     final bool deferredCrossChapter = _crossChapterDeferredToReceipt;
     _crossChapterDeferredToReceipt = false;
-    if (_explicitSeekPlatformPending) {
-      final AudioCue? target = _explicitSeekTargetCue;
+    final _PendingSeek? pending = _pendingSeek;
+    if (pending != null) {
+      final AudioCue? target = pending.cue;
       if (target != null) _maybeEmitCrossChapter(target);
       if (success) notifyListeners();
       return;
     }
-    // 平台 seek 已返回：位置可信。章节恢复完成是上下文边界：复位显式 seek 抑制窗，
-    // 避免暂停态下旧旗挡住重算（W-2）。
-    _clearExplicitSeekSuppression();
+    // 没有在途 seek：位置可信。
     _updateCurrentCue(_player.position.inMilliseconds, forceNotify: success);
     // 守卫期间的跳句被挡下的那次跨章判定在这里补上（暂停态 _updateCurrentCue 不会
     // 对未变的当前句补判）。
@@ -2852,10 +2816,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     _crossChapterDeferredToReceipt = false;
     _manualReaderOverrideCue = _currentCue;
     _explicitNavigationRevealCue = null;
-    // BUG-903：手动翻页（TOC / 链接 / 搜索 / 书签 / 翻页）同样是取代 in-flight
-    // 显式 seek 的新意图。复位抑制窗，否则暂停态下旧目标会继续抑制后续 tick，
-    // 使 cue/高亮无法跟随新位置。
-    _clearExplicitSeekSuppression();
+    // BUG-903：手动翻页不动音频，不碰在途 seek——在途记录只活到平台报落地，不会像
+    // 旧的「位置到目标才放行」那样在暂停态卡住后续 tick。
     // BUG-890：图片等待自动暂停窗口内的手动翻页 → 标记为“用户已离开插图那句”，
     // 图片等待到点恢复时据此不强制 snap 回音频位（见 triggerImagePause）。
     if (isImagePaused) {
@@ -2947,7 +2909,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   bool _textLeadsAudioLeftPage(AudioCue? cue) {
     final TextLeadsPageBounds? bounds = _pageBounds;
     if (bounds == null) return true;
-    if (_explicitSeekInFlight || cue == null) return false;
+    if (_pendingSeek != null || cue == null) return false;
     return !textLeadsCueOnPage(cue: cue, bounds: bounds);
   }
 
@@ -2957,6 +2919,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// [adoptOnly]：只登记范围、不做翻屏决策（[onTextLeadsActivated] 那次补报——
   /// 屏幕不是用户翻到的）。音频若不在这一屏且正在播，通知一次让 reader 按
   /// [shouldRevealCurrentCue] 把正文带到音频所在屏，而不是把音频拽到这一屏。
+  @startsPlayback
   Future<void> onReaderPageBounds(
     TextLeadsPageBounds? bounds, {
     bool adoptOnly = false,
@@ -3391,53 +3354,6 @@ class AudiobookPlayerController extends ChangeNotifier {
     return a.textFragmentId.isNotEmpty && a.textFragmentId == b.textFragmentId;
   }
 
-  /// 显式 seek 是否「落定」：player 已切到目标音频文件、且当前位置到达
-  /// `targetMs - toleranceMs`。未落定（仍在加载期 / index 未切 / 位置仍为
-  /// 瞬态 0）时返回 false，调用方应抑制该 tick（BUG-061）。纯函数，可单测。
-  @visibleForTesting
-  static bool reachedExplicitSeekTargetForTesting({
-    required int currentFileIndex,
-    required int posMs,
-    required int targetFileIndex,
-    required int targetMs,
-    int toleranceMs = _kExplicitSeekToleranceMs,
-  }) {
-    return currentFileIndex == targetFileIndex &&
-        posMs >= targetMs - toleranceMs;
-  }
-
-  /// 首次激活载入窗口里一个 tick 的分类（BUG-3496）。纯函数，可单测。
-  ///
-  /// * [ActivationRestoreTick.transient]：平台仍在 loading（media_kit 在 `open()`
-  ///   后、mpv 真 seek 前会回显一帧「恰为 initialPosition」的位置，不能信）、还没
-  ///   报出时长（media_kit 在时长到达时才下发 seek），或位置低于落点−容差 / 还在
-  ///   更前的文件——挡住。
-  /// * [ActivationRestoreTick.unreachable]：同一文件、时长已知且落点超出时长，
-  ///   平台永远到不了它（音频被换短 / 存档越界），放行并解除，免得当前句冻住。
-  /// * [ActivationRestoreTick.landed]：平台已载入、位置到了落点（或已进到后面的
-  ///   文件：多文件书恢复点贴近文件末尾时平台很快切到下一文件）。
-  @visibleForTesting
-  static ActivationRestoreTick classifyActivationTickForTesting({
-    required bool platformLoading,
-    required int? durationMs,
-    required int currentFileIndex,
-    required int posMs,
-    required int targetFileIndex,
-    required int targetMs,
-    int toleranceMs = _kExplicitSeekToleranceMs,
-  }) {
-    if (platformLoading || durationMs == null || durationMs <= 0) {
-      return ActivationRestoreTick.transient;
-    }
-    if (currentFileIndex > targetFileIndex) return ActivationRestoreTick.landed;
-    if (currentFileIndex < targetFileIndex) {
-      return ActivationRestoreTick.transient;
-    }
-    if (targetMs > durationMs) return ActivationRestoreTick.unreachable;
-    if (posMs >= targetMs - toleranceMs) return ActivationRestoreTick.landed;
-    return ActivationRestoreTick.transient;
-  }
-
   /// 测试钩子：直接以指定位置驱动一次 [_updateCurrentCue]，模拟 positionStream
   /// 的一帧 tick（含显式 seek 加载期的瞬态位置）。生产代码不调用。
   @visibleForTesting
@@ -3553,7 +3469,6 @@ class AudiobookPlayerController extends ChangeNotifier {
     // TODO-2389：退出阅读器是 reader 级作废（`_stopRequested` 已同步立起，续体
     // 即便被唤醒也不得恢复播放）。
     _invalidateReaderTransition();
-    _resumeMainAfterClip = false;
     _pausedAtPageEnd = false;
     _resetTextLeadsCrossing();
     final AudioPlayer? clip = _clipPlayer;
@@ -3598,9 +3513,9 @@ class AudiobookPlayerController extends ChangeNotifier {
       pendingWrite = _enqueuePositionWrite(uid, sampledPosMs);
     }
 
-    // stop 之后平台不会再回在途的显式 seek（Android 只在 READY / 下一次 seek 回执），
-    // 窗口在这里关，不留给 dispose。
-    _abandonUnansweredExplicitSeek();
+    // stop 之后平台不会再回在途的 seek（Android 只在 READY / 下一次 seek 回执），
+    // 在这里清空，不留给 dispose。
+    _seekTracker.clear();
     // 即使持久层失败，也必须尽力停掉两个播放器；错误在资源收束后再抛。
     try {
       final Future<void> Function()? stopForTesting =
@@ -3750,7 +3665,7 @@ class AudiobookPlayerController extends ChangeNotifier {
     // TODO-2389：销毁是 reader 级作废；只 cancel Timer 会让在途
     // awaitImageChapterPause 永久挂起（且它的续体绝不能在 dispose 后 notify）。
     _invalidateReaderTransition();
-    _explicitSeekPlatformOp = null;
+    _seekTracker.dispose();
     _positionSub?.cancel();
     _playingSub?.cancel();
     _playbackErrorSub?.cancel();
@@ -3772,6 +3687,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 注意本方法 `await clip.play()`，而 just_audio 的 `play()` 要到播完 / 暂停 / 停止才
   /// 返回——所以调用方拿到句柄时它多半已经结束；调用方的状态一律跟句柄走，不要拿「本
   /// 方法返回了」当「开始播了」。
+  @startsPlayback
   Future<RangePlayback?> playRange(AudioPlaybackRange range) async {
     if (range.audioFileIndex < 0 ||
         range.audioFileIndex >= _audioFiles.length) {
@@ -3780,12 +3696,10 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (range.endMs <= range.startMs) {
       return null;
     }
-    final bool shouldResumeMain = _resumeMainAfterClip || _player.playing;
-    await stopClip(resumeMain: false);
-
-    _resumeMainAfterClip = shouldResumeMain;
-    if (_player.playing) {
-      await _player.pause();
+    // 上一段试听（若有）只收掉片段播放器，按住不放：这一段放完才轮到「续不续主音频」。
+    await _closeClipPlayer(RangePlaybackEnd.interrupted);
+    if (_mainHolds.acquire(PlaybackHoldReason.clipPreview)) {
+      await _holdPause;
     }
 
     final AudioPlayer clip = AudioPlayer();
@@ -3793,48 +3707,67 @@ class AudiobookPlayerController extends ChangeNotifier {
     final RangePlayback playback = RangePlayback();
     _clipPlayback = playback;
 
-    final AudiobookRemotePlayback? remote = _remotePlayback;
-    if (remote == null) {
-      await clip.setAudioSource(
-        ClippingAudioSource(
-          child: AudioSource.file(_audioFiles[range.audioFileIndex].path),
-          start: Duration(milliseconds: range.startMs),
-          end: Duration(milliseconds: range.endMs),
-        ),
-      );
-    } else {
-      // 流式源不能交给 ClippingAudioSource（它只认 UriAudioSource）：整轨装进临时播放
-      // 器，seek 到句首，再盯着位置在句尾停下。
-      await clip.setAudioSource(remote.buildTrackSource(range.audioFileIndex));
-      await clip.seek(Duration(milliseconds: range.startMs));
-    }
-    await clip.setSpeed(_player.speed);
-
-    _clipStateSub?.cancel();
-    _clipStateSub = clip.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed) {
-        stopClip(reason: RangePlaybackEnd.reachedEnd);
+    try {
+      final AudiobookRemotePlayback? remote = _remotePlayback;
+      if (remote == null) {
+        await clip.setAudioSource(
+          ClippingAudioSource(
+            child: AudioSource.file(_audioFiles[range.audioFileIndex].path),
+            start: Duration(milliseconds: range.startMs),
+            end: Duration(milliseconds: range.endMs),
+          ),
+        );
+      } else {
+        // 流式源不能交给 ClippingAudioSource（它只认 UriAudioSource）：整轨装进临时播放
+        // 器，seek 到句首，再盯着位置在句尾停下。
+        await clip.setAudioSource(
+          remote.buildTrackSource(range.audioFileIndex),
+        );
+        await clip.seek(Duration(milliseconds: range.startMs));
       }
-    });
-    _clipPositionSub?.cancel();
-    _clipPositionSub = null;
-    if (remote != null) {
-      final Duration end = Duration(milliseconds: range.endMs);
-      _clipPositionSub = clip.positionStream.listen((Duration position) {
-        if (position >= end) stopClip(reason: RangePlaybackEnd.reachedEnd);
-      });
-    }
+      await clip.setSpeed(_player.speed);
 
-    await clip.play();
+      _clipStateSub?.cancel();
+      _clipStateSub = clip.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed) {
+          stopClip(reason: RangePlaybackEnd.reachedEnd);
+        }
+      });
+      _clipPositionSub?.cancel();
+      _clipPositionSub = null;
+      if (remote != null) {
+        final Duration end = Duration(milliseconds: range.endMs);
+        _clipPositionSub = clip.positionStream.listen((Duration position) {
+          if (position >= end) stopClip(reason: RangePlaybackEnd.reachedEnd);
+        });
+      }
+
+      await clip.play();
+    } catch (_) {
+      // 片段没起来：放开试听的按住（主音频原先在播就接着播），不让 clipPreview 一直按着
+      // 挡住之后插图停留等别的续播。
+      if (identical(_clipPlayer, clip)) await stopClip();
+      rethrow;
+    }
     return playback;
   }
 
   /// 停掉 [playRange] 起的片段；[reason] 是交给调用方句柄的结局（片段自己播到终点时
   /// 由监听方传 [RangePlaybackEnd.reachedEnd]，其余一律算打断）。
+  ///
+  /// 试听放开 [PlaybackHoldReason.clipPreview]：[resumeMain] 为 true 时由
+  /// [PlaybackHoldSet] 判要不要续主音频（试听暂停过正在播的主音频、插图停留没在按、
+  /// 用户期间没接管才续）；为 false 只销账、主音频保持暂停（制卡对话框里的试听）。
   Future<void> stopClip({
     bool resumeMain = true,
     RangePlaybackEnd reason = RangePlaybackEnd.interrupted,
   }) async {
+    await _closeClipPlayer(reason);
+    _mainHolds.release(PlaybackHoldReason.clipPreview, resume: resumeMain);
+  }
+
+  /// 收掉片段播放器（不碰按住记账）：[stopClip] 与换下一段试听（[playRange]）共用。
+  Future<void> _closeClipPlayer(RangePlaybackEnd reason) async {
     _finishClipPlayback(reason);
     _clipStateSub?.cancel();
     _clipStateSub = null;
@@ -3846,10 +3779,6 @@ class AudiobookPlayerController extends ChangeNotifier {
       await old.stop();
       old.dispose();
     }
-    if (resumeMain && _resumeMainAfterClip) {
-      _resumeMainAfterClip = false;
-      unawaited(_activateMainPlayer());
-    }
   }
 
   /// [playRange] 句柄的唯一收尾点。
@@ -3860,8 +3789,39 @@ class AudiobookPlayerController extends ChangeNotifier {
   }
 }
 
-/// [AudiobookPlayerController.classifyActivationTickForTesting] 的结论。
-enum ActivationRestoreTick { transient, unreachable, landed }
+/// [AudiobookPlayerController._mainHolds] 按住的主播放器：暂停不等平台（等的入口取
+/// [AudiobookPlayerController._holdPause]），续播走控制器唯一的激活链。
+class _AudiobookMainHoldTarget implements PlaybackHoldTarget {
+  _AudiobookMainHoldTarget(this._c);
+
+  final AudiobookPlayerController _c;
+
+  @override
+  bool get isPlaying => _c._player.playing;
+
+  @override
+  bool get isAtNaturalEnd =>
+      _c._player.processingState == ProcessingState.completed;
+
+  @override
+  void pause() {
+    _c._holdPause = _c._player.pause();
+  }
+
+  @override
+  @startsPlayback
+  void resume() {
+    unawaited(_c._activateMainPlayer());
+  }
+}
+
+/// 在途 seek 的记录与目标（见 [AudiobookPlayerController._seekTracker]）。
+typedef _PendingSeek = ({
+  SeekRequest request,
+  int fileIndex,
+  int positionMs,
+  AudioCue? cue,
+});
 
 /// [AudiobookPlayerController.displayCueChanged] 的发信器（[ChangeNotifier] 的
 /// notify 是 protected，包一层只露一个 [fire]）。

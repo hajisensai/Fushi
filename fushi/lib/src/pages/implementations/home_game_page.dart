@@ -565,7 +565,7 @@ class _HomeGamePageState extends State<HomeGamePage> {
     if (builder != null) return builder(context, _sourcesKey);
     return MediaSourcesView(
       key: _sourcesKey,
-      mediaKind: SourceLibraryKind.game.dbValue,
+      kind: SourceLibraryKind.game,
       presentation: MediaSourcesPresentation.blocks,
       // 0 引导首块 → 1..2 方式块 → 3 区头 → 来源块。
       entranceIndexOffset: 4,

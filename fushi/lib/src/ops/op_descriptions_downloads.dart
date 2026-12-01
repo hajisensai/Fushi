@@ -4,8 +4,6 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
     show kVideoSubscriptionTitleExcludeKey, kVideoSubscriptionTitleIncludeKey;
 
-import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/pages/implementations/video_download_subscription_edit_dialog.dart'
     show videoSubscriptionFilterValues;
@@ -20,20 +18,6 @@ import 'package:fushi/src/pages/implementations/video_download_subscription_edit
 ///
 /// 下载中心本体（磁链 / 直链任务表，`/api/admin/downloads`）归 data 域描述。
 List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
-  final OpAvailability Function() manga = kit.whenStoreAllows(
-    StoreRestrictedCapability.onlineMangaSource,
-  );
-  final OpAvailability Function() novel = kit.whenStoreAllows(
-    StoreRestrictedCapability.onlineNovelSource,
-  );
-  final OpAvailability Function() downloads = kit.whenStoreAllows(
-    StoreRestrictedCapability.downloads,
-  );
-  // 与路由的 requireCtlDownloadCenter 同一判据：合规门 +「浏览」模块。
-  final OpAvailability Function() center = kit.all(<OpAvailability Function()>[
-    downloads,
-    kit.whenModule(ModuleId.browse),
-  ]);
   return <OpDescription>[
     // ── CLI 发起的小说整本下载任务 ────────────────────────────────────────
     OpDescription(
@@ -43,7 +27,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
       summary:
           'List whole-book novel download tasks started by online.source.download '
           'or an AI download session (status, done / total chapters, resultKey).',
-      availability: novel,
     ),
     OpDescription(
       id: 'online.task.get',
@@ -51,7 +34,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
       pattern: '/api/admin/online/tasks/:id',
       summary: 'Progress of one novel download task.',
       params: const <OpParam>[_taskId],
-      availability: novel,
     ),
     OpDescription(
       id: 'online.task.cancel',
@@ -62,7 +44,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'cancelled download cannot be resumed, so the user confirms.',
       risk: OpRisk.irreversible,
       params: const <OpParam>[_taskId],
-      availability: novel,
     ),
     // ── 漫画章节下载队列 ──────────────────────────────────────────────────
     OpDescription(
@@ -83,7 +64,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           description: 'Only jobs of this bookKey (from online.source.add).',
         ),
       ],
-      availability: manga,
     ),
     OpDescription(
       id: 'online.manga-download.clear',
@@ -102,7 +82,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
         ),
         OpParam.userGate('confirm', description: 'Destructive-action consent.'),
       ],
-      availability: manga,
     ),
     OpDescription(
       id: 'online.manga-download.cancel',
@@ -113,7 +92,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'pages are discarded). Undo re-queues it (retry).',
       risk: OpRisk.write,
       params: const <OpParam>[_mangaJobId],
-      availability: manga,
       undo: _inverseUndo(
         kit,
         method: 'POST',
@@ -130,7 +108,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'again while it has not finished.',
       risk: OpRisk.write,
       params: const <OpParam>[_mangaJobId],
-      availability: manga,
       undo: _inverseUndo(
         kit,
         method: 'POST',
@@ -147,7 +124,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'are kept and the job stays paused across restarts. Undo resumes it.',
       risk: OpRisk.write,
       params: const <OpParam>[_mangaJobId],
-      availability: manga,
       undo: _inverseUndo(
         kit,
         method: 'POST',
@@ -164,7 +140,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'already on disk. Undo pauses it again.',
       risk: OpRisk.write,
       params: const <OpParam>[_mangaJobId],
-      availability: manga,
       undo: _inverseUndo(
         kit,
         method: 'POST',
@@ -185,7 +160,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
         _mangaJobId,
         OpParam.userGate('confirm', description: 'Destructive-action consent.'),
       ],
-      availability: manga,
     ),
     // ── 视频源剧集下载 ────────────────────────────────────────────────────
     OpDescription(
@@ -201,7 +175,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           description: 'Include downloads from paired devices / media servers.',
         ),
       ],
-      availability: downloads,
     ),
     OpDescription(
       id: 'online.episode-download.get',
@@ -209,7 +182,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
       pattern: '/api/admin/online/episode-downloads/:id',
       summary: 'One episode download task.',
       params: const <OpParam>[_episodeTaskId],
-      availability: downloads,
     ),
     OpDescription(
       id: 'online.episode-download.pause',
@@ -219,7 +191,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'Pause an episode download (keeps the partial file). Undo resumes it.',
       risk: OpRisk.write,
       params: const <OpParam>[_episodeTaskId],
-      availability: downloads,
       undo: _inverseUndo(
         kit,
         method: 'POST',
@@ -236,7 +207,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'again while it is still running.',
       risk: OpRisk.write,
       params: const <OpParam>[_episodeTaskId],
-      availability: downloads,
       undo: _inverseUndo(
         kit,
         method: 'POST',
@@ -262,7 +232,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
         ),
         OpParam.userGate('confirm', description: 'Destructive-action consent.'),
       ],
-      availability: downloads,
     ),
     // ── 视频下载订阅 ──────────────────────────────────────────────────────
     OpDescription(
@@ -272,7 +241,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
       summary:
           'List video download subscriptions (query, enabled, next check, per-'
           'episode counts) and whether the download backend supports them.',
-      availability: center,
     ),
     OpDescription(
       id: 'downloads.subscription.get',
@@ -280,7 +248,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
       pattern: '/api/admin/subscriptions/:id',
       summary: 'One video download subscription with its rules.',
       params: const <OpParam>[_subscriptionId],
-      availability: center,
     ),
     OpDescription(
       id: 'downloads.subscription.items',
@@ -289,7 +256,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
       summary:
           'Per-episode history of a subscription (status, download job id, error).',
       params: const <OpParam>[_subscriptionId],
-      availability: center,
     ),
     OpDescription(
       id: 'downloads.subscription.check-all',
@@ -300,7 +266,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'as downloads (torrents announce to peers). The queued jobs are not '
           'reported, so this cannot be undone and the user confirms.',
       risk: OpRisk.irreversible,
-      availability: center,
     ),
     OpDescription(
       id: 'downloads.subscription.check',
@@ -311,7 +276,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'downloads. Cannot be undone, so the user confirms.',
       risk: OpRisk.irreversible,
       params: const <OpParam>[_subscriptionId],
-      availability: center,
     ),
     OpDescription(
       id: 'downloads.subscription.set-enabled',
@@ -324,7 +288,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
         _subscriptionId,
         OpParam.boolean('enabled', description: 'true = on.', required: true),
       ],
-      availability: center,
       undo: kit.readBackUndo(
         readMethod: 'GET',
         readPattern: '/api/admin/subscriptions/:id',
@@ -373,7 +336,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           description: 'Title must contain none of these (replaces the list).',
         ),
       ],
-      availability: center,
       undo: _subscriptionEditUndo(kit),
     ),
     OpDescription(
@@ -388,7 +350,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
         _subscriptionId,
         OpParam.userGate('confirm', description: 'Destructive-action consent.'),
       ],
-      availability: center,
     ),
     // ── 「AI 下载」会话 ───────────────────────────────────────────────────
     OpDescription(
@@ -396,7 +357,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
       method: 'GET',
       pattern: '/api/admin/ai-download/sessions',
       summary: 'List open AI download sessions (id, domain, stage).',
-      availability: downloads,
     ),
     OpDescription(
       id: 'downloads.ai-session.start',
@@ -420,7 +380,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
         ),
         _wait,
       ],
-      availability: downloads,
     ),
     OpDescription(
       id: 'downloads.ai-session.get',
@@ -430,7 +389,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'Current view of an AI download session: stage, pending question with '
           'options, candidates, statuses.',
       params: const <OpParam>[_sessionId, _wait],
-      availability: downloads,
     ),
     OpDescription(
       id: 'downloads.ai-session.close',
@@ -438,7 +396,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
       pattern: '/api/admin/ai-download/sessions/:id',
       summary: 'Close an AI download session (started downloads keep running).',
       params: const <OpParam>[_sessionId],
-      availability: downloads,
     ),
     OpDescription(
       id: 'downloads.ai-session.say',
@@ -454,7 +411,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
         OpParam.string('text', description: 'The reply.', required: true),
         _wait,
       ],
-      availability: downloads,
     ),
     OpDescription(
       id: 'downloads.ai-session.choose',
@@ -475,7 +431,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
         ),
         _wait,
       ],
-      availability: downloads,
     ),
     OpDescription(
       id: 'downloads.ai-session.confirm',
@@ -488,7 +443,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
       risk: OpRisk.irreversible,
       needsUi: true,
       params: const <OpParam>[_sessionId, _wait],
-      availability: downloads,
     ),
     OpDescription(
       id: 'downloads.ai-session.cancel',
@@ -499,7 +453,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'started (they cannot be resumed), so the user confirms.',
       risk: OpRisk.irreversible,
       params: const <OpParam>[_sessionId],
-      availability: downloads,
     ),
     OpDescription(
       id: 'downloads.ai-session.restart',
@@ -509,7 +462,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           'Reset the session to the start (forgets the current search; started '
           'downloads are not touched).',
       params: const <OpParam>[_sessionId],
-      availability: downloads,
     ),
     OpDescription(
       id: 'downloads.ai-session.franchise-toggle',
@@ -526,7 +478,6 @@ List<OpDescription> describeDownloadOps(OpDescribeKit kit) {
           required: true,
         ),
       ],
-      availability: downloads,
     ),
   ];
 }

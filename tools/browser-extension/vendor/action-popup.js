@@ -58,10 +58,15 @@ function fushiQueueItemContext(q) {
   return sent.length > 60 ? sent.slice(0, 60) + '…' : sent;
 }
 
+// 开关的缺省值只在 settings-manifest.js（与设置页同一份；页面先于本文件装入，Node 测试经
+// require 取），本文件读开关一律经它的 toggle，不写字面回落（架构重构 M3）。
+const FUSHI_AP_SETTINGS_MANIFEST = globalThis.FUSHI_SETTINGS_MANIFEST ||
+  (typeof require === 'function' ? require('../settings-manifest.js') : null);
+
 // 兼容既有 netflixSubtitlePanel 设置的严格读值函数。原生侧边栏入口会把它设为 true；
 // options.js 与字幕控制器继续用同一判据，避免历史字符串值误启用网页内能力。
 function fushiReadPanelEnabled(stored) {
-  return !!(stored && stored.netflixSubtitlePanel === true);
+  return FUSHI_AP_SETTINGS_MANIFEST.toggle(stored, 'netflixSubtitlePanel');
 }
 
 // TODO-1881：队列项能跳回的视频页 URL（Netflix 生成必须在 netflix.com 页面、YouTube 生成要有
@@ -159,12 +164,13 @@ function fushiUpdateNotice(stale) {
 // 「Fushi 字幕」开关的显示状态（纯函数，供 node 测试）。读 chrome.storage.local 的
 // subtitleOverlayEnabled——subtitle-panel.js 自绘覆盖层的总开关（外挂轨 / 替代原生 / 全轨覆盖层
 // 都经它出画），与 options 页「在视频上显示外挂字幕」同一个键。判据与
-// subtitle-panel.js applySubtitlePreferences 同型：只有显式 false 才算关，缺省 = 开。
+// subtitle-panel.js applySubtitlePreferences 同一判据（settings-manifest.js 的 toggle）：显式布尔优先，缺省取描述表。
 // BUG-3145：「开」还必须字幕能力总门 netflixSubtitlePanel 已开（fushiReadPanelEnabled）——
 // 总门关着时 subtitle-panel.js 整体 teardown，覆盖层一个字都不画；开关却显示「开」，用户导入
 // 字幕后什么都看不到，只能把开关拨关再拨开（那一下 fushiOverlayToggleWrite 顺带写开总门）。
 function fushiOverlayToggleState(stored) {
-  const on = !(stored && stored.subtitleOverlayEnabled === false) && fushiReadPanelEnabled(stored);
+  const on = FUSHI_AP_SETTINGS_MANIFEST.toggle(stored, 'subtitleOverlayEnabled') &&
+    fushiReadPanelEnabled(stored);
   return {
     on,
     state: fushiApT(on ? 'ap_toggle_on' : 'ap_toggle_off'),
@@ -182,14 +188,12 @@ function fushiOverlayToggleWrite(currentlyOn) {
 }
 
 // 工具栏菜单的其余快捷开关（只放最高频的几个；其余设置一律进设置页）：直接读写设置页同一把
-// 存储键，缺省值与 options.js settingDefaults 逐项一致（守卫 action-popup.test.js 交叉比对）。
-const FUSHI_AP_QUICK_DEFAULTS = Object.freeze({ subtitleHidden: false, shiftHoverLookup: true });
+// 存储键。
+const FUSHI_AP_QUICK_KEYS = Object.freeze(['subtitleHidden', 'shiftHoverLookup']);
 
 // 某个快捷开关当前是否开（纯函数）：只认显式布尔，缺省回落到设置页同一个默认值。
 function fushiQuickToggleOn(key, stored) {
-  const v = stored ? stored[key] : undefined;
-  if (typeof v === 'boolean') return v;
-  return FUSHI_AP_QUICK_DEFAULTS[key] === true;
+  return FUSHI_AP_SETTINGS_MANIFEST.toggle(stored, key);
 }
 
 // 词典字号步进（纯函数）：current = 存储里的覆盖（null/缺省 = 跟随 Fushi），delta = ±1。
@@ -209,7 +213,7 @@ if (typeof module !== 'undefined' && module.exports) {
     fushiFilterQueue, fushiSplitQueue, fushiQueueItemLabel, fushiQueueItemContext, fushiReadPanelEnabled,
     fushiQueueItemUrl, fushiTabSite, fushiGenButtonState, fushiUpdateNotice,
     fushiOverlayToggleState, fushiOverlayToggleWrite, fushiQuickToggleOn,
-    FUSHI_AP_QUICK_DEFAULTS, fushiFontSizeStep,
+    FUSHI_AP_QUICK_KEYS, fushiFontSizeStep,
   };
 }
 
@@ -699,7 +703,7 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   function renderQuick(stored) {
     for (const el of quickEls) {
       const key = el.dataset.key;
-      if (!(key in FUSHI_AP_QUICK_DEFAULTS)) continue;
+      if (!FUSHI_AP_QUICK_KEYS.includes(key)) continue;
       if (stored && !(key in stored) && key in quickState) continue;
       const on = fushiQuickToggleOn(key, stored);
       quickState[key] = on;
@@ -709,12 +713,12 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   }
   if (quickEls.length) {
     try {
-      chrome.storage.local.get(Object.keys(FUSHI_AP_QUICK_DEFAULTS), (r) => renderQuick(r || {}));
+      chrome.storage.local.get([...FUSHI_AP_QUICK_KEYS], (r) => renderQuick(r || {}));
     } catch (_) { renderQuick({}); }
     for (const el of quickEls) {
       el.addEventListener('click', () => {
         const key = el.dataset.key;
-        if (!(key in FUSHI_AP_QUICK_DEFAULTS)) return;
+        if (!FUSHI_AP_QUICK_KEYS.includes(key)) return;
         const patch = { [key]: !quickState[key] };
         renderQuick(patch);
         try { chrome.storage.local.set(patch); } catch (_) {}
@@ -724,7 +728,7 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area !== 'local') return;
         const patch = {};
-        for (const key of Object.keys(FUSHI_AP_QUICK_DEFAULTS)) {
+        for (const key of FUSHI_AP_QUICK_KEYS) {
           if (changes[key]) patch[key] = changes[key].newValue;
         }
         if (Object.keys(patch).length) renderQuick(patch);

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart' show SeekKind;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 
@@ -165,91 +166,92 @@ void main() {
     });
   });
 
-  group('⑧ 平台 seek 在途窗口的生命周期', () {
-    test('平台 seek 抛错：finally 关窗', () async {
+  group('⑧ 在途 seek 的生命周期（SeekTracker 记录只活到平台回报）', () {
+    bool pending(_Harness h) => h.controller.pendingSeekKindForTesting != null;
+
+    test('平台 seek 抛错：在途记录按失败收场', () async {
       final _Harness h = await _Harness.create(bookCues());
       h.platform.player!.throwNextSeek();
       await expectLater(
         h.controller.skipToCue(h.cue(file: 0, startMs: 0)),
         throwsA(isA<PlatformException>()),
       );
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isFalse);
+      expect(pending(h), isFalse);
     });
 
-    test('一次永不返回的 seek 被下一次显式 seek 取代：窗口跟着最新那次关', () async {
+    test('一次永不返回的 seek 被下一次 seek 顶替：记录跟着最新那次收场', () async {
       final _Harness h = await _Harness.create(bookCues());
       await h.controller.play();
       // 第一次 seek 的回执永远不来（Android just_audio：dispose / 落 STATE_ENDED 都不回）。
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 0, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(pending(h), isTrue);
 
       final AudioCue next = h.cue(file: 0, startMs: 2000);
       await h.controller.skipToCue(next);
       await pumpEventQueue();
       expect(
-        h.controller.explicitSeekPlatformPendingForTesting,
+        pending(h),
         isFalse,
         reason: '计数实现会被挂起的那次 seek 永久卡在 >0，cue 从此不再跟随',
       );
       h.controller.debugUpdateCueForPosition(2100);
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
       expect(h.controller.currentCue, same(next));
+      // 旧的那次迟到回执：已被顶替，什么都不收。
       h.platform.player!.releaseSeeks();
+      await pumpEventQueue();
+      expect(pending(h), isFalse);
     });
 
-    test('永不返回的 seek + 播放落到终态 completed：窗口关闭、cue 照常跟随位置', () async {
+    test('永不返回的 seek + 播放落到终态 completed：记录收场、cue 照常跟随位置', () async {
       final _Harness h = await _Harness.create(bookCues());
       await h.controller.play();
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 1, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(pending(h), isTrue);
       // Android just_audio：seek 落进 STATE_ENDED 时 seekResult 永远不回，之后也没有
       // 新的 seek 意图。
       h.platform.player!.emitCompleted(index: 1, ms: 1500);
       await pumpEventQueue();
       expect(
-        h.controller.explicitSeekPlatformPendingForTesting,
+        pending(h),
         isFalse,
-        reason: '只靠 seek future 关窗时，这里会永久挂着，cue 跟随被一直压住',
+        reason: '只靠 seek future 收场时，这里会永久挂着，cue 跟随被一直压住',
       );
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
       h.controller.debugUpdateCueForPosition(1500);
       expect(h.controller.currentCue?.audioFileIndex, 1);
       expect(h.controller.currentCue?.startMs, 1000);
       h.platform.player!.releaseSeeks();
     });
 
-    test('永不返回的 seek + 平台播放出错：窗口关闭', () async {
+    test('永不返回的 seek + 平台播放出错：记录收场', () async {
       final _Harness h = await _Harness.create(bookCues());
       await h.controller.play();
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 1, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(pending(h), isTrue);
       h.platform.player!.emitError();
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isFalse);
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
+      expect(pending(h), isFalse);
       h.platform.player!.releaseSeeks();
     });
 
-    test('永不返回的 seek + stopPlayback：窗口关闭', () async {
+    test('永不返回的 seek + stopPlayback：记录清空', () async {
       final _Harness h = await _Harness.create(bookCues());
       await h.controller.play();
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 1, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(pending(h), isTrue);
       await h.controller.stopPlayback();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isFalse);
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
+      expect(pending(h), isFalse);
       h.platform.player!.releaseSeeks();
     });
 
-    test('暂停不关窗：暂停态平台仍会回执，提前关窗会让落地回执按 seek 前位置重算', () async {
+    test('暂停不收场：暂停态平台仍会回执，提前收场会让落地回执按 seek 前位置重算', () async {
       final _Harness h = await _Harness.create(bookCues());
       await h.controller.play();
       h.platform.player!.holdSeeks();
@@ -259,13 +261,13 @@ void main() {
       await pumpEventQueue();
       await h.controller.pause();
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(pending(h), isTrue);
       h.platform.player!.releaseSeeks();
       await skip;
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isFalse);
+      expect(pending(h), isFalse);
     });
 
-    test('已在终态再发 seek：乐观事件里沿用的 completed 不得关掉新 seek 的窗口', () async {
+    test('已在终态再发 seek：乐观事件里沿用的 completed 不得收掉新 seek', () async {
       final _Harness h = await _Harness.create(bookCues());
       await h.controller.play();
       h.platform.player!.emitCompleted(index: 1, ms: 2000);
@@ -273,20 +275,21 @@ void main() {
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 0, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
-      expect(h.controller.explicitSeekInFlightForTesting, isTrue);
+      expect(pending(h), isTrue);
       h.platform.player!.releaseSeeks();
     });
 
-    test('seekMs（手动改位置）取代挂起的显式 seek 窗口', () async {
+    test('seekMs（手动改位置）顶替挂起的跳句', () async {
       final _Harness h = await _Harness.create(bookCues());
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 0, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(h.controller.pendingSeekKindForTesting, SeekKind.cue);
       await h.controller.seekMs(2500);
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isFalse);
+      expect(pending(h), isFalse);
       h.platform.player!.releaseSeeks();
+      await pumpEventQueue();
+      expect(pending(h), isFalse);
     });
 
     test('seek 窗口内 reader 重灌 cue：不按 seek 前位置重算、不发旧章跨章', () async {
@@ -316,18 +319,12 @@ void main() {
     });
   });
 
-  // ⑦ 断言的是「seek 返回后、seek 之后的位置到来之前仍未到位」。控制器的位置流
-  // （just_audio `createPositionStream`）在 seek 返回后有两路会推来 seek 之后的
-  // 真位置（目标处），控制器按设计判到位清旗：
-  //   1. 墙钟周期计时器：seek 返回后只要过了一个周期就推一次——用例与机器快慢赛跑；
-  //   2. 平台 seek 完成的 playbackEvent：位置流按 `DateTime.now()` 外推后过
-  //      `.distinct()`，与 seek 开头那次乐观事件的外推值同一微秒时被去重丢掉、否则
-  //      送达——Windows 时钟粒度粗多半相等（本机绿），Linux 微秒精度多半不等（CI 红）。
-  // 所以这组把周期调到远超用例耗时、并让假平台 seek 完成时不回报位置，「seek 之后的
-  // 位置」只来自测试自己喂的 tick；最后一条对照用生产配置证明真位置照常判到位。
+  // ⑦ 「已到位」只认平台回报：seek Future 返回前产生的位置一律不算，返回后（落地）
+  // 写入目标句，之后的位置照常跟随。周期计时器调到远超用例耗时、假平台 seek 完成时
+  // 不回报位置，「seek 之后的位置」只来自测试自己喂的 tick；最后一条对照用生产配置。
   const Duration noWallClockTicks = Duration(hours: 1);
-  group('⑦ 显式 seek「已到位」只认 seek 之后产生的位置', () {
-    test('向后 seek：平台返回前回报的旧位置不算到位，返回后到目标才算', () async {
+  group('⑦ seek「已到位」只认平台回报', () {
+    test('向后 seek：平台返回前回报的旧位置不推进 cue，返回后写入目标句', () async {
       final _Harness h = await _Harness.create(
         bookCues(),
         positionPollPeriod: noWallClockTicks,
@@ -342,33 +339,29 @@ void main() {
       h.platform.player!.holdSeeks();
       final Future<void> skip = h.controller.skipToCue(target);
       await pumpEventQueue();
-      // 平台还没执行 seek，tick 报的仍是 seek 前的位置：2500 ≥ 0 − 容差。
+      // 平台还没执行 seek，tick 报的仍是 seek 前的位置。
       h.controller.debugUpdateCueForPosition(2500);
-      expect(
-        h.controller.explicitSeekInFlightForTesting,
-        isTrue,
-        reason: 'seek 前产生的位置不是到位证据（旧判据只看数值，会在这里误判）',
-      );
+      expect(h.controller.pendingSeekKindForTesting, SeekKind.cue);
+      expect(h.controller.currentCue?.startMs, 2000);
 
       h.platform.player!.releaseSeeks();
       await skip;
       await pumpEventQueue();
+      expect(h.controller.pendingSeekKindForTesting, isNull);
       expect(
         h.controller.currentCue,
         same(target),
         reason: '向后 seek 期间的旧位置不得把权威目标句覆盖回 seek 前那一句',
       );
-      expect(h.controller.explicitSeekInFlightForTesting, isTrue);
 
-      // seek 之后平台报到目标附近：判到位、清旗、cue 照常跟随。
+      // 落地之后的位置照常跟随。
       h.controller.debugUpdateCueForPosition(50);
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
       expect(h.controller.currentCue, same(target));
       h.controller.debugUpdateCueForPosition(1200);
       expect(h.controller.currentCue?.startMs, 1000);
     });
 
-    test('前向 seek：原行为不变（返回后未到目标不放、到目标即放）', () async {
+    test('前向 seek：返回即落地，落地后的位置照常跟随', () async {
       final _Harness h = await _Harness.create(
         bookCues(),
         positionPollPeriod: noWallClockTicks,
@@ -380,30 +373,22 @@ void main() {
 
       await h.controller.skipToCue(target);
       await pumpEventQueue();
-      h.controller.debugUpdateCueForPosition(100);
-      expect(h.controller.explicitSeekInFlightForTesting, isTrue);
+      expect(h.controller.pendingSeekKindForTesting, isNull);
       expect(h.controller.currentCue, same(target));
 
-      h.controller.debugUpdateCueForPosition(1800);
-      expect(
-        h.controller.explicitSeekInFlightForTesting,
-        isFalse,
-        reason: '目标 − 容差以内即到位（BUG-061 原判据）',
-      );
-      expect(h.controller.currentCue?.startMs, 1000);
+      h.controller.debugUpdateCueForPosition(2100);
+      expect(h.controller.currentCue, same(target));
     });
 
-    test('对照：生产配置下，seek 之后推来的真位置照常判到位', () async {
+    test('对照：生产配置下，落地后推来的真位置让 cue 停在目标句', () async {
       final _Harness h = await _Harness.create(bookCues());
       await h.controller.play();
       h.controller.debugUpdateCueForPosition(100);
       final AudioCue target = h.cue(file: 0, startMs: 2000);
 
       await h.controller.skipToCue(target);
-      // 不喂测试 tick，等过几个 125 ms 周期：平台完成事件 / 计时器推的都是 seek
-      // 之后的真位置（目标处），必须判到位清旗、cue 停在目标句。
       await Future<void>.delayed(const Duration(milliseconds: 400));
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
+      expect(h.controller.pendingSeekKindForTesting, isNull);
       expect(h.controller.currentCue, same(target));
     });
   });

@@ -12,8 +12,6 @@ import 'package:fushi_engine/media/video/strm_file.dart'
         kNetworkStreamSchemes,
         kSourceLibrarySftpScheme;
 import 'package:fushi_engine/sync/aggregate_merge_service.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show capFutureSyncStampSql, trustedStoredSyncStampSql;
 import 'package:fushi/src/models/preference_keys.dart'
     show kProfileFallbackIdPrefKey, kWorkProfileSessionPrefKey;
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -28,6 +26,7 @@ import 'package:fushi_engine/srs/srs_backup_merge.dart'
         mergeSrsFromBackup,
         srsLocalProfilesOf;
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
+import 'package:fushi_engine/sync/register/register_stamp.dart';
 
 /// ATTACH-then-upsert merge engine for backup "merge" import (TODO-888).
 ///
@@ -135,7 +134,7 @@ class BackupMergeEngine {
   /// [targetStamp]（两者都是 SQL 列表达式）。两侧都按同步侧的
   /// [trustedStoredSyncStampSql] 看——超出未来余量的毒戳（时钟走快的设备写下的）按 0
   /// 比较：备份里的毒戳不会压住本机真实的较新值，本机已有的毒戳也会被备份里的正常
-  /// 值盖掉（自愈）。与同步侧 `mangaChapterStateReplaces` 同一口径；平局保留本机。
+  /// 值盖掉（自愈）。与同步侧 `registerLwwReplaces` 同一口径；平局保留本机。
   String _srcStampNewer(String srcStamp, String targetStamp) =>
       '${trustedStoredSyncStampSql(srcStamp, nowMs: _nowMs)} > '
       '${trustedStoredSyncStampSql(targetStamp, nowMs: _nowMs)}';

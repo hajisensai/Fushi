@@ -169,6 +169,7 @@ function loadContentAndFireShift(options) {
   };
   sandbox.window.window = sandbox.window;
 
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   loadFushiDictMedia(sandbox);
   vm.runInContext(src, sandbox, { filename: 'content.js' });
@@ -710,8 +711,8 @@ test('side-panel.js 的触发键判定副本与 content.js 逐例同义', () => 
   const panelSrc = fs.readFileSync(path.join(__dirname, 'side-panel.js'), 'utf8');
   assert.match(contentSrc, /const FUSHI_SCAN_MODIFIER_KEYS = Object\.freeze\(\{ shift: 'Shift', ctrl: 'Control', alt: 'Alt', meta: 'Meta' \}\);/);
   assert.match(panelSrc, /var FUSHI_SCAN_MODIFIER_KEYS = \{ shift: 'Shift', ctrl: 'Control', alt: 'Alt', meta: 'Meta' \};/);
-  const a = vm.createContext({});
-  const b = vm.createContext({});
+  const a = vm.createContext({ FUSHI_SETTINGS_MANIFEST: require('./settings-manifest.js') });
+  const b = vm.createContext({ FUSHI_SETTINGS_MANIFEST: require('./settings-manifest.js') });
   vm.runInContext(table + names.map((n) => extract(contentSrc, n)).join('\n'), a);
   vm.runInContext(table + names.map((n) => extract(panelSrc, n)).join('\n'), b);
   const mods = ['shift', 'ctrl', 'alt', 'meta', 'none', 'bogus', undefined];
@@ -817,9 +818,9 @@ test('scanDelay 归一：非数 / 负数 → 0，超上限夹到 2000；side-pan
   const nestedSrc = fs.readFileSync(path.join(__dirname, 'nested-popup.js'), 'utf8');
   assert.match(nestedSrc, /var FUSHI_SCAN_DELAY_MAX_MS = 2000;/);
   assert.match(nestedSrc, /var FUSHI_SCAN_MODIFIER_KEYS = \{ shift: 'Shift', ctrl: 'Control', alt: 'Alt', meta: 'Meta' \};/);
-  const a = vm.createContext({});
-  const b = vm.createContext({});
-  const c = vm.createContext({});
+  const a = vm.createContext({ FUSHI_SETTINGS_MANIFEST: require('./settings-manifest.js') });
+  const b = vm.createContext({ FUSHI_SETTINGS_MANIFEST: require('./settings-manifest.js') });
+  const c = vm.createContext({ FUSHI_SETTINGS_MANIFEST: require('./settings-manifest.js') });
   const nestedNames = names.concat(['fushiScanModifierHeld']);
   vm.runInContext(table + nestedNames.map((n) => extract(contentSrc, n)).join('\n'), a);
   vm.runInContext(table + names.map((n) => extract(panelSrc, n)).join('\n'), b);

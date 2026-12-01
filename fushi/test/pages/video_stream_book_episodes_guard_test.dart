@@ -25,10 +25,12 @@ void main() {
 
   test('远端键：每集一本书的列表恒用本书自己的 (bookUid, 0)', () {
     final String body = bodyOf(
-      '(String uid, int episodeIndex) _remotePositionKeyForIndex(int index) {',
+      'EpisodeIdentity _remoteEpisodeIdentity(int index) {',
     );
-    final int streamBook = body.indexOf(
-      'if (_streamBookEpisodes) return (_activeBookUid, 0);',
+    final int streamBook = body.indexOf('if (_streamBookEpisodes) {');
+    expect(
+      body.indexOf('progressKey: EpisodeProgressKey(_activeBookUid, 0),'),
+      greaterThan(streamBook),
     );
     expect(streamBook, greaterThan(-1));
     expect(
@@ -84,13 +86,10 @@ void main() {
       reason: '制卡排队 / 覆盖 / 重试的换集判据走 _playingEpisodeScope',
     );
     expect(src.contains("'\$_activeBookUid#\$_currentEpisode'"), isFalse);
-    expect(
-      bodyOf(
-        'Future<bool> _reloadRemoteEpisodeInSession(',
-      ).contains('_playingEpisodeIndex'),
-      isTrue,
-      reason: '换档 / 换线路重载的是本书自己的流，不是选集位置那一集',
-    );
+    // 换档 / 换线路重载的是发起时那一程的身份（本书自己的流），不现读选集位置。
+    final String reload = bodyOf('Future<bool> _reloadRemoteEpisode(');
+    expect(reload, contains('_episodeSlot.reload('));
+    expect(reload, isNot(contains('_currentEpisode')));
   });
 
   test('列表在网页档 / 内置网页播放器 / 内核播放分流之前建', () {

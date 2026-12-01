@@ -20,6 +20,7 @@ import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/feedback/feedback_log_redaction.dart';
 import 'package:fushi/src/feedback/feedback_video_diag_log.dart';
 import 'package:fushi/src/floating_ball/floating_ball_channel.dart';
+import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -315,57 +316,96 @@ Future<Map<String, Object?>> _deviceModel() async {
 /// 闪退自动报告传 `includeDebugLog: false`（[FeedbackDraft.includeDebugLog]）：用户只
 /// 同意了发错误日志与退出摘要，调试日志是整段 `debugPrint` 原文，不随之发出。
 String collectFeedbackLogText({required bool includeDebugLog}) {
-  final StringBuffer buf = StringBuffer()
-    ..writeln('==== error log ====')
-    ..writeln(ErrorLogService.instance.getFullLog(includeDataLocation: false));
-  if (includeDebugLog && DebugLogService.instance.enabled) {
+  final StringBuffer buf = StringBuffer();
+  for (final FeedbackLogSection section in kFeedbackLogSections) {
+    if (section.debugOptIn && !includeDebugLog) continue;
+    final String? body = section.body();
+    if (body == null || body.isEmpty) continue;
+    if (buf.isNotEmpty) buf.writeln();
     buf
-      ..writeln()
-      ..writeln('==== debug log ====')
-      ..writeln(DebugLogService.instance.getFullLog());
-  }
-  // 游戏内查词的状态时间线只写在 hibiki_glookup.log（Windows 才有游戏 Hook）。与调试
-  // 日志同一道用户开关；闪退报告不带。
-  final List<String> galLines = includeDebugLog && galLookupLogSupported()
-      ? readGalLookupDiagnosticLines()
-      : const <String>[];
-  if (galLines.isNotEmpty) {
-    buf
-      ..writeln()
-      ..writeln('==== game lookup diagnostics ====')
-      ..writeAll(galLines, '\n')
-      ..writeln();
-  }
-  // 视频性能诊断（反馈 MReV894ote）：上屏 / 丢帧 / 帧耗时只写在 video_diag_log.txt，
-  // 不摘进来开发者在反馈里就看不到。与调试日志同一道用户开关；闪退报告不带。只在
-  // 用户开过视频诊断（文件里有内容）时才有这一节，开关状态写在节头，关着时附上的是
-  // 关之前记下的那段。
-  final List<String> videoLines = includeDebugLog
-      ? readVideoDiagFeedbackLines()
-      : const <String>[];
-  if (videoLines.isNotEmpty) {
-    buf
-      ..writeln()
-      ..writeln('==== video diagnostics ====')
-      ..writeln(
-        'video-diagnostics-enabled: ${VideoDiagLog.instance.enabled} '
-        'msg-level: ${VideoDiagLog.instance.msgLevel}',
-      )
-      ..writeAll(videoLines, '\n')
-      ..writeln();
-  }
-  // BUG-5490：数据位置取证环（书库根判定 / 重定位 / 迁移 / 词典文件缺失，跨运行保留）
-  // 放在最末尾：超出上传上限时 [buildFeedbackLogGzip] 只留尾部，它最后才被丢。闪退报告
-  // 同样带上——它就是错误日志的一部分，不受调试日志开关管。
-  final String dataLocation = ErrorLogService.instance.dataLocationLogText();
-  if (dataLocation.isNotEmpty) {
-    buf
-      ..writeln()
-      ..writeln('==== data location diagnostics ====')
-      ..write(dataLocation);
+      ..writeln('==== ${section.title} ====')
+      ..write(body);
   }
   return redactFeedbackLog(buf.toString());
 }
+
+/// 反馈 / 闪退报告日志里的一节。
+@immutable
+class FeedbackLogSection {
+  const FeedbackLogSection({
+    required this.title,
+    required this.debugOptIn,
+    required this.body,
+  });
+
+  /// 节头 `==== <title> ====`（开发者端按它分节，改名要两边一起改）。
+  final String title;
+
+  /// true = 与调试日志同一道用户开关（提交页「附调试日志」），闪退报告不带。
+  final bool debugOptIn;
+
+  /// 本节正文（自带结尾换行）；null / 空 = 本次没有这一节。同步：在汇总点里调用。
+  final String? Function() body;
+}
+
+/// 反馈日志的全部分节，按出现顺序。新增一种随反馈上传的诊断日志只在这里加一项。
+///
+/// 原生证据文件（WGC / present 楔死 / 看门狗 / 代码完整性，`diag_channels.dart`）与存储
+/// 占用（`storage_footprint_log.dart`）启动时已折进错误日志，随「error log」一节带走，不另立节。
+final List<FeedbackLogSection> kFeedbackLogSections = <FeedbackLogSection>[
+  FeedbackLogSection(
+    title: 'error log',
+    debugOptIn: false,
+    body: () =>
+        '${ErrorLogService.instance.getFullLog(includeDataLocation: false)}\n',
+  ),
+  FeedbackLogSection(
+    title: 'debug log',
+    debugOptIn: true,
+    body: () => DebugLogService.instance.enabled
+        ? '${DebugLogService.instance.getFullLog()}\n'
+        : null,
+  ),
+  // 游戏内查词的状态时间线只写在 hibiki_glookup.log（Windows 才有游戏 Hook）。
+  FeedbackLogSection(
+    title: 'game lookup diagnostics',
+    debugOptIn: true,
+    body: () {
+      if (!galLookupLogSupported()) return null;
+      final List<String> lines = readGalLookupDiagnosticLines();
+      return lines.isEmpty ? null : '${lines.join('\n')}\n';
+    },
+  ),
+  // 视频性能诊断（反馈 MReV894ote）：上屏 / 丢帧 / 帧耗时只写在 video_diag_log.txt，
+  // 不摘进来开发者在反馈里就看不到。只在用户开过视频诊断（文件里有内容）时才有这一节，
+  // 开关状态写在节头，关着时附上的是关之前记下的那段。
+  FeedbackLogSection(
+    title: 'video diagnostics',
+    debugOptIn: true,
+    body: () {
+      final List<String> lines = readVideoDiagFeedbackLines();
+      if (lines.isEmpty) return null;
+      return 'video-diagnostics-enabled: ${VideoDiagLog.instance.enabled} '
+          'msg-level: ${VideoDiagLog.instance.msgLevel}\n'
+          '${lines.join('\n')}\n';
+    },
+  ),
+  // 学习统计诊断流水（study_diag_log.txt：段开 / 封、入账 / 撤回、位置恢复……）里有书名，
+  // 与调试日志同一道用户开关（提交页「附调试日志」），闪退报告不带；出口同样过脱敏。
+  FeedbackLogSection(
+    title: 'study diagnostics',
+    debugOptIn: true,
+    body: () => StudyDiagLog.instance.readFeedbackTailSync(),
+  ),
+  // BUG-5490：数据位置取证环（书库根判定 / 重定位 / 迁移 / 词典文件缺失，跨运行保留）
+  // 放在最末尾：超出上传上限时 [buildFeedbackLogGzip] 只留尾部，它最后才被丢。闪退报告
+  // 同样带上——它就是错误日志的一部分，不受调试日志开关管。
+  FeedbackLogSection(
+    title: 'data location diagnostics',
+    debugOptIn: false,
+    body: () => ErrorLogService.instance.dataLocationLogText(),
+  ),
+];
 
 /// 游戏 Hook / 游戏内查词只做 Windows。
 bool galLookupLogSupported() => Platform.isWindows;

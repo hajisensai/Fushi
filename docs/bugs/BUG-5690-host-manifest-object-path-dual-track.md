@@ -1,0 +1,6 @@
+## BUG-5690 · host-manifest-object-path-dual-track
+- **报告**：2026-12-01（架构重构 B2 清单内核落地时盘出，审计 interconnect-client.md · manifest-kind-kernel 方案修正 (c)）
+- **真实性**：✅ 真问题（双轨，非用户可见 bug）。host 的并集清单端点（合集 / 标签 / 作品图谱）有两条实现：字节进字节出的后台现算路径（`HostManifestBodyHost`，`packages/fushi_engine/lib/sync/host_manifest_bodies.dart`）与对象接口路径（`FushiLibraryHostService.getCollectionManifest` / `mergeCollectionManifest`，`packages/fushi_engine/lib/sync/fushi_library_host_service.dart:3966`；`TagSyncHost` / `MediaLinkSyncHost` 的 get/merge，同文件 :4056 起）。生产里唯一的 host 服务 `LocalLibraryHostService` 两条都装（`local_library_host_service.dart:517-519`），`fushi_sync_server/sync_state.part.dart` 的 `_handleLibraryManifest` 只在没装 `HostManifestBodyHost` 时走对象接口——实际只有测试替身走得到。两条路径的合并语义各写一遍（对象接口的合集合并在调用方 isolate，后台路径分两步在所有者 isolate），改一处要记得改另一处。
+- **[ ] ① 未修复** — 根本方案：并集清单端点只留后台现算一条路径；对象接口从 `FushiLibraryHostService` / `TagSyncHost` / `MediaLinkSyncHost` 删掉，能力位改由 `HostManifestBodyHost` 槽位是否装配派生，测试替身改用真实 `LocalLibrarySyncStateHost`（或只实现 `HostManifestBodyHost`）。波及 host 能力位派生与十余个 host 测试替身，B2 PR（#4737）只把两条路径收成按同一个 `ManifestKind` 描述编解码、三份逐种处理合成一份，没删对象接口。
+- **[ ] ② 未加自动化测试** — 删掉对象接口后由编译期保证（没有第二条路径可走），外加 `sync_kind_registry_test.dart` 断言每个并集清单种类的端点只经 `HostManifestBodyHost`。
+- **备注**：不动 wire（GET / POST 报文与 400 文案两条路径本就相同）。
