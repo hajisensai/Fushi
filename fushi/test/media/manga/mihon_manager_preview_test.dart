@@ -167,6 +167,87 @@ void main() {
     expect(await File(proposal.tempPath).exists(), isFalse);
   });
 
+  // 复审：keep 之后用户在签名确认框点取消（或 commit 失败），作用域收尾只删了
+  // tmp——Android 私有目录里那份已经落地的扩展没人卸，keep 时又清了标记，下次
+  // 启动也认不出来。现在预览的收尾跟着提案走：标记留到结清，丢弃按放弃预览删。
+  // （卸私有目录那一步只在 Android 上跑，这里守平台无关的部分：标记 / 槽位 /
+  // 运行时失效 / 暂存包。）
+  test('预览 → 决定装 → 没 commit 就结束作用域：按放弃预览收尾', () async {
+    final File apk = File('${root.path}${Platform.pathSeparator}fixture.apk');
+    await apk.writeAsBytes(<int>[1, 2, 3], flush: true);
+    late MihonInstallProposal kept;
+
+    await manager.withLocalInstallProposal(apk.path, (
+      MihonInstallProposal proposal,
+    ) async {
+      kept = proposal;
+      final bool install = await manager.previewInstallProposal(
+        proposal,
+        (MihonPreviewSession session) async => true,
+      );
+      expect(install, isTrue);
+      // 还没结清：崩在这里时下次启动要能认出私有目录里的孤儿。
+      expect(await _previewMarker(root).exists(), isTrue);
+      expect(await File(proposal.tempPath).exists(), isTrue);
+      // 预览槽位也还占着。
+      await expectLater(
+        manager.beginPreview(proposal),
+        throwsA(
+          isA<MihonRuntimeException>().having(
+            (MihonRuntimeException error) => error.code,
+            'code',
+            'PREVIEW_IN_PROGRESS',
+          ),
+        ),
+      );
+      runtime.invalidatedPackages.clear();
+      // 用户在签名确认框点了取消：不 commit。
+    });
+
+    expect(await _previewMarker(root).exists(), isFalse);
+    expect(await File(kept.tempPath).exists(), isFalse);
+    expect(runtime.invalidatedPackages, <String>['org.example.fixture']);
+    expect(manager.isExtensionBusy('org.example.fixture'), isFalse);
+    expect(await database.getMangaExtensions(), isEmpty);
+    // 槽位已放开：可以再开一次预览。
+    final MihonPreviewSession again = await manager.beginPreview(
+      await prepare(<int>[1, 2, 3]),
+    );
+    await manager.endPreview(again, keep: false);
+  });
+
+  test('预览 → 决定装 → commit 失败：同样按放弃预览收尾', () async {
+    final MihonInstallProposal proposal = await prepare(<int>[1, 2, 3]);
+    final MihonPreviewSession session = await manager.beginPreview(proposal);
+    await manager.endPreview(session, keep: true);
+
+    // 签名没被信任、也没勾信任：commit 抛 SIGNER_NOT_TRUSTED。
+    await expectLater(
+      manager.commitInstall(proposal, trustSigner: false),
+      throwsA(isA<MihonRuntimeException>()),
+    );
+
+    expect(await _previewMarker(root).exists(), isFalse);
+    expect(await File(proposal.tempPath).exists(), isFalse);
+    expect(manager.isExtensionBusy('org.example.fixture'), isFalse);
+    final MihonPreviewSession again = await manager.beginPreview(
+      await prepare(<int>[1, 2, 3]),
+    );
+    await manager.endPreview(again, keep: false);
+  });
+
+  test('预览 → 决定装 → commit 成功：清掉崩溃恢复标记', () async {
+    final MihonInstallProposal proposal = await prepare(<int>[1, 2, 3]);
+    final MihonPreviewSession session = await manager.beginPreview(proposal);
+    await manager.endPreview(session, keep: true);
+    expect(await _previewMarker(root).exists(), isTrue);
+
+    await manager.commitInstall(proposal, trustSigner: true);
+
+    expect(await _previewMarker(root).exists(), isFalse);
+    expect(manager.installed, hasLength(1));
+  });
+
   test('上次进程在预览中途被杀，下次启动清掉标记和半成品', () async {
     // 直接伪造崩溃现场：标记还在、staged APK 还在、库里没有对应记录。
     manager.dispose();

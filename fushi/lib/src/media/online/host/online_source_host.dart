@@ -385,6 +385,9 @@ abstract class VerifiedInstallSourceHost<
 /// `implements VerifiedInstallSourceHost` 接契约（它们另有父类），拿不到抽象类
 /// 里的具体方法，于是放进混入。
 mixin VerifiedInstallProposalScope<C, P extends VerifiedInstallProposal> {
+  /// 见 [VerifiedInstallSourceHost.prepareStoreInstall]：生产代码只经
+  /// [withStoreInstallProposal] 拿提案（同库内的作用域调用不受此标注限制）。
+  @visibleForTesting
   Future<P> prepareStoreInstall(C entry);
 
   Future<void> discardProposal(P proposal);

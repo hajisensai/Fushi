@@ -118,6 +118,17 @@ class MihonManager extends ChangeNotifier
   final Set<String> _extensionActionPackages = <String>{};
   String? _activePreviewPackage;
 
+  /// 以预览形式落过地、用户看完决定装、但还没结清的提案（[endPreview] keep）。
+  ///
+  /// 预览在 Android 上已经把扩展放进私有目录（[beginPreview]），这份文件没有 DB
+  /// 行，只有提案知道它。所以预览的收尾跟着提案走，不在 keep 那一刻结束：预览
+  /// 槽位（[_activePreviewPackage]）与崩溃恢复标记一直留到提案结清——commit 成功
+  /// 才清标记；commit 失败或被丢弃（签名确认框点取消、作用域收尾）按放弃预览删干净
+  /// （[_settleKeptPreview]）。以前 keep 当场清标记、丢弃只删 tmp，私有目录里就
+  /// 留下一个下次启动也认不出来的孤儿扩展。
+  final Set<MihonInstallProposal> _keptPreviews =
+      Set<MihonInstallProposal>.identity();
+
   @override
   bool isExtensionBusy(String id) => _extensionActionPackages.contains(id);
 
@@ -886,16 +897,19 @@ class MihonManager extends ChangeNotifier
     required bool trustSigner,
     bool invalidateRuntime = true,
   }) async {
+    bool committed = false;
     try {
       await _commitInstall(
         proposal,
         trustSigner: trustSigner,
         invalidateRuntime: invalidateRuntime,
       );
+      committed = true;
     } catch (_) {
       await _deleteStagedApk(proposal);
       rethrow;
     } finally {
+      await _settleKeptPreview(proposal, installed: committed);
       _releaseProposal(proposal);
     }
   }
@@ -1284,7 +1298,8 @@ class MihonManager extends ChangeNotifier
   ///
   /// 同时释放提案占着的扩展（删文件失败也放）。只对还没结清的提案（还占着包名
   /// 的）生效；已经 commit / 丢弃 / 放弃预览过的提案上是空操作——作用域结束时
-  /// 统一调它，不能误删同一份字节之后新提案落在同一路径上的暂存包。
+  /// 统一调它，不能误删同一份字节之后新提案落在同一路径上的暂存包。以预览形式
+  /// 落过地的提案（[endPreview] keep）同时按放弃预览收尾（见 [_keptPreviews]）。
   @override
   Future<void> discardProposal(MihonInstallProposal proposal) async {
     if (!_proposalClaims.containsKey(proposal)) return;
@@ -1292,15 +1307,43 @@ class MihonManager extends ChangeNotifier
       final File temp = File(proposal.tempPath);
       if (await temp.exists()) await temp.delete();
     } finally {
+      await _settleKeptPreview(proposal, installed: false);
       _releaseProposal(proposal);
     }
   }
 
+  /// 结清一个以预览形式落过地的提案（不是的话空操作）：[installed] 为 true 时
+  /// 扩展已正式落库，只清崩溃恢复标记；否则按放弃预览删干净（运行时失效、Android
+  /// 卸掉私有目录里的那份、删暂存包、清标记）。两种都放开预览槽位。不抛：收不
+  /// 干净不盖住调用方手上的结果 / 错误，标记还在时下次启动的
+  /// [_recoverAbandonedPreview] 兜底。
+  Future<void> _settleKeptPreview(
+    MihonInstallProposal proposal, {
+    required bool installed,
+  }) async {
+    if (!_keptPreviews.remove(proposal)) return;
+    final String packageName = proposal.inspection.packageName;
+    try {
+      if (installed) {
+        await _clearPreviewMarker();
+      } else {
+        await _discardPreview(packageName, tempPath: proposal.tempPath);
+      }
+    } on Object {
+      // 见上。
+    } finally {
+      if (_activePreviewPackage == packageName) _activePreviewPackage = null;
+    }
+  }
+
   /// 预览作用域：对提案开试用预览（[beginPreview]），交给 [decide] 让用户看完
-  /// 决定装不装，按结果 [endPreview]（装 = keep，暂存包留给 commit 复用；不装 =
-  /// 删干净、提案作废）；[decide] 抛出时一律按放弃收尾。返回用户是否决定安装。
+  /// 决定装不装，按结果 [endPreview]（装 = keep，落地的文件留给 commit 复用，
+  /// 预览的收尾随提案结清；不装 = 删干净、提案作废）；[decide] 抛出时一律按放弃
+  /// 收尾。返回用户是否决定安装。
   ///
   /// 「开了预览就必须收尾」不靠调用方自觉：收尾漏了，预览槽位与暂存包就一直留着。
+  /// keep 之后没走到 commit（签名确认框点取消、commit 失败）的，由提案作用域的
+  /// [discardProposal] / [commitInstall] 按放弃预览收尾（见 [_keptPreviews]）。
   Future<bool> previewInstallProposal(
     MihonInstallProposal proposal,
     Future<bool> Function(MihonPreviewSession session) decide,
@@ -1399,31 +1442,29 @@ class MihonManager extends ChangeNotifier
   ///
   /// [keep] 为 true 表示用户看完决定装：落地的文件留给 [commitInstall] 复用
   /// （Android 上它已经在 `exts/` 里，桌面上 temp 文件还等着被 rename 过去），
-  /// 这里只清运行时的已加载缓存，让安装后重新加载到同一份文件。
-  /// 为 false 则把预览留下的一切删干净。
+  /// 这里只清运行时的已加载缓存，让安装后重新加载到同一份文件。预览本身没有在
+  /// 这里结束：槽位与崩溃恢复标记跟着提案留到结清（见 [_keptPreviews]）。
+  /// 为 false（或提案已经结清，没有 commit 可等）则把预览留下的一切删干净。
   @visibleForTesting
   Future<void> endPreview(
     MihonPreviewSession session, {
     required bool keep,
   }) async {
-    final String packageName = session.proposal.inspection.packageName;
+    final MihonInstallProposal proposal = session.proposal;
+    final String packageName = proposal.inspection.packageName;
+    if (keep && _proposalClaims.containsKey(proposal)) {
+      // 先登记再失效：失效抛了，提案作用域的丢弃照样按放弃预览收尾。
+      _keptPreviews.add(proposal);
+      await runtime.invalidateExtension(packageName);
+      return;
+    }
     try {
-      if (keep) {
-        await runtime.invalidateExtension(packageName);
-        await _clearPreviewMarker();
-        return;
-      }
-      try {
-        await _guarded(
-          () =>
-              _discardPreview(packageName, tempPath: session.proposal.tempPath),
-        );
-      } finally {
-        // 放弃 = 提案作废（文件已删），释放它占着的扩展；keep 时提案还要去
-        // commit，占用留给 commit / discard 放。
-        _releaseProposal(session.proposal);
-      }
+      await _guarded(
+        () => _discardPreview(packageName, tempPath: proposal.tempPath),
+      );
     } finally {
+      // 放弃 = 提案作废（文件已删），释放它占着的扩展与预览槽位。
+      _releaseProposal(proposal);
       if (_activePreviewPackage == packageName) {
         _activePreviewPackage = null;
       }
