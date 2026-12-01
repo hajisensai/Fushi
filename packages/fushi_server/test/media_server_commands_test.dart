@@ -17,6 +17,8 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'command_harness.dart';
+
 void main() {
   late Directory tmp;
   late File configFile;
@@ -169,20 +171,12 @@ void main() {
       httpClient: () => MockClient(handler),
       delay: (Duration _) async {},
     );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    final ArgResults command = parser.parse(<String>[
-      'media-server',
-      ...args,
-    ]).command!;
-    return module.run(
-      'media-server',
-      command,
-      CliContext(
-        configFile: configFile,
-        verbose: false,
-        io: CommandIo.forCommand(command, out: out, err: err),
-      ),
+    return runCliModule(
+      module,
+      <String>['media-server', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 

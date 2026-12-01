@@ -676,12 +676,16 @@ sync peers [--json] | sync forget <url>''',
           final bool removed = await SyncPeerCredentialStore.under(
             rt.paths.support,
           ).remove(url.toString());
-          (removed ? io.out : io.err).writeln(
-            removed
-                ? tr('已删除 $url 的凭据', 'Deleted the credentials for $url')
-                : tr('没有 $url 的凭据', 'No credentials for $url'),
+          if (!removed) {
+            return io.fail(
+              kExitFailure,
+              tr('没有 $url 的凭据', 'No credentials for $url'),
+            );
+          }
+          io.out.writeln(
+            tr('已删除 $url 的凭据', 'Deleted the credentials for $url'),
           );
-          return removed ? kExitOk : kExitFailure;
+          return kExitOk;
         });
     }
     return io.fail(

@@ -18,6 +18,8 @@ import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'command_harness.dart';
+
 class _FakeBangumi implements BangumiTrackingApi {
   _FakeBangumi(this.token, this.calls);
 
@@ -72,20 +74,12 @@ void main() {
       env: env,
       apiFactory: (String token) => _FakeBangumi(token, calls),
     );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    final ArgResults command = parser.parse(<String>[
-      'tracking',
-      ...args,
-    ]).command!;
-    return module.run(
-      'tracking',
-      command,
-      CliContext(
-        configFile: configFile,
-        verbose: false,
-        io: CommandIo.forCommand(command, out: out, err: err),
-      ),
+    return runCliModule(
+      module,
+      <String>['tracking', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 

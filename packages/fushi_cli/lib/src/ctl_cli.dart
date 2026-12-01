@@ -151,8 +151,12 @@ Future<int> runFushiCli(
   try {
     results = parser.parse(args);
   } on FormatException catch (e) {
-    // 参数没解析出来，认不出 `--json`：只给 stderr。
-    return CommandIo(out: stdoutSink, err: stderrSink).fail(
+    // 参数没解析出来：`--json` 位看原始参数，失败照样经 fail（--json 时 stdout 有 JSON）。
+    return CommandIo.forUnparsedArgs(
+      args,
+      out: stdoutSink,
+      err: stderrSink,
+    ).fail(
       kExitUsage,
       '${e.message}\n'
       '${_rendered((StringSink sink) => _usage(parser, groups, sink))}',

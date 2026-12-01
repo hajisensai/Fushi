@@ -20,6 +20,8 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'command_harness.dart';
+
 /// 一次被假服务收下的请求。
 class _Req {
   _Req(this.method, this.path, this.headers, this.body);
@@ -215,20 +217,12 @@ void main() {
       readSecret: stdinSecret ?? (String _) async => null,
       httpClientFactory: () async => http.Client(),
     );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    final ArgResults command = parser.parse(<String>[
-      'leaderboard',
-      ...args,
-    ]).command!;
-    return module.run(
-      'leaderboard',
-      command,
-      CliContext(
-        configFile: configFile,
-        verbose: false,
-        io: CommandIo.forCommand(command, out: out, err: err),
-      ),
+    return runCliModule(
+      module,
+      <String>['leaderboard', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 

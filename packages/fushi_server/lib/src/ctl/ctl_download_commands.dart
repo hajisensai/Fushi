@@ -226,11 +226,11 @@ Future<int> runCtlDownloadAdd(
   try {
     response = await client.post('/api/admin/downloads', body: body);
   } on AdminApiException catch (ex) {
-    io.err.writeln(tr('POST downloads 失败: $ex', 'POST downloads failed: $ex'));
-    if (io.json && ex.body != null) {
-      io.writeJson(ex.body);
-    }
-    return exitCodeFor(ex);
+    return io.fail(
+      exitCodeFor(ex),
+      tr('POST downloads 失败: $ex', 'POST downloads failed: $ex'),
+      extra: <String, Object?>{if (ex.body != null) 'response': ex.body},
+    );
   }
   if (io.json) {
     io.writeJson(response);

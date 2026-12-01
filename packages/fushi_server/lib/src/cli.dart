@@ -219,11 +219,11 @@ Future<int> runFushiServerCli(List<String> args) async {
   try {
     results = parser.parse(args);
   } on FormatException catch (e) {
-    // 参数没解析出来，认不出 `--json`：只给 stderr（原因 + 完整用法）。
-    return const CommandIo().fail(
-      kExitUsage,
-      '${e.message}\n\n${_usageText(parser)}',
-    );
+    // 参数没解析出来：`--json` 位看原始参数，失败照样经 fail（stderr 给原因 + 完整用法，
+    // --json 时 stdout 另有 `{"ok":false,…}`）。
+    return CommandIo.forUnparsedArgs(
+      args,
+    ).fail(kExitUsage, '${e.message}\n\n${_usageText(parser)}');
   }
   final ArgResults? command = results.command;
   final bool helpRequested = results['help'] as bool;
@@ -236,17 +236,18 @@ Future<int> runFushiServerCli(List<String> args) async {
       stdout.write(_usageText(parser));
       return kExitOk;
     }
-    return const CommandIo().fail(kExitUsage, _usageText(parser).trimRight());
+    return CommandIo.forCommand(
+      results,
+    ).fail(kExitUsage, _usageText(parser).trimRight());
   }
   final File configFile = File(p.absolute(results['config'] as String));
   final bool verbose = results['verbose'] as bool;
   // 这次调用唯一的输出端：`--json` 位从整条命令链定一次，内建命令、ctl 与各模块
   // （经 [CliContext.io]）都用它，失败统一经 [CommandIo.fail]（BUG-5646）。
-  final CliContext ctx = CliContext(
+  final CliContext ctx = CliContext.forCommand(
+    command,
     configFile: configFile,
     verbose: verbose,
-    io: CommandIo.forCommand(command),
-    commandLabel: _commandLabel(command),
   );
   try {
     // --json：stdout 只留给最终 JSON，后台 isolate / 原生库的打印整体改道 stderr。
@@ -261,18 +262,6 @@ Future<int> runFushiServerCli(List<String> args) async {
     // 报出点名库与修法的错误并以 69（EX_UNAVAILABLE）退出，不带着查不了词的引擎继续。
     return ctx.io.fail(kExitUnavailable, '$e');
   }
-}
-
-/// 命令链摘要（`audiobook align`），写进数据目录锁文件。
-String _commandLabel(ArgResults command) {
-  final List<String> names = <String>[];
-  ArgResults? level = command;
-  while (level != null) {
-    final String? name = level.name;
-    if (name != null) names.add(name);
-    level = level.command;
-  }
-  return names.join(' ');
 }
 
 Future<int> _dispatch(

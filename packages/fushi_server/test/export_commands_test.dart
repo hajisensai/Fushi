@@ -21,6 +21,8 @@ import 'package:fushi_server/src/server_prefs.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'command_harness.dart';
+
 void main() {
   late Directory tmp;
   late File configFile;
@@ -77,20 +79,12 @@ void main() {
 
   Future<int> export(List<String> args) {
     final ExportModule module = ExportModule();
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    final ArgResults command = parser.parse(<String>[
-      'export',
-      ...args,
-    ]).command!;
-    return module.run(
-      'export',
-      command,
-      CliContext(
-        configFile: configFile,
-        verbose: false,
-        io: CommandIo.forCommand(command, out: out, err: err),
-      ),
+    return runCliModule(
+      module,
+      <String>['export', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 

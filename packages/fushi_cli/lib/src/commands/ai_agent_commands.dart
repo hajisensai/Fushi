@@ -1,7 +1,8 @@
 import 'package:args/args.dart';
 
 import '../agent_ask.dart';
-import '../cli_output.dart' show kExitFailure, kExitOk, kExitProtocol, jsonLine;
+import '../cli_output.dart'
+    show kExitFailure, kExitOk, kExitProtocol, kExitTempFail, jsonLine;
 import '../ctl_commands.dart';
 
 /// 终端版 AI 助手（spec `docs/specs/2026-10-26-ai-operations-agent-design.md` §8 P2），
@@ -9,7 +10,8 @@ import '../ctl_commands.dart';
 /// - `fushi_cli ai ask <一句话…>`：AI 在 app 里执行；可逆操作直接执行并打印撤销
 ///   命令，不可逆操作与装扩展在终端里 y/N 确认（模型代答不了）；候选让你按序号选。
 ///   这句话没进对话（还没轮到它就被停止、会话关掉了、上一句没跑完、准备出错）时
-///   说明原因并以 [kAiAskExitNotDelivered] 退出，不当成功。
+///   说明原因并以 [kExitTempFail]（75，可以再说一遍）退出，不当成功；与「进了对话、
+///   那一轮里有步骤失败」的 1 分开，脚本能区分「没问成」和「问了没办成」。
 /// - `fushi_cli ai undo <id>`：按操作记录撤销一条（过了会话也行）。
 /// - `fushi_cli ai log`：最近的 AI 操作记录。
 const List<CtlCommandSpec> aiAgentCommands = <CtlCommandSpec>[
@@ -155,8 +157,9 @@ Future<int> _followAsk(CtlFollowContext c, Object? first) async {
         ? null
         : _notDeliveredReason(ask);
     if (notDelivered != null) {
+      // 没送达按暂时失败（EX_TEMPFAIL）：可以原样再说一遍。
       return c.io.fail(
-        kAiAskExitNotDelivered,
+        kExitTempFail,
         '这句话没有送到（没进对话）：$notDelivered。'
         '再说一遍：fushi_cli ai ask --session $sessionId …',
       );

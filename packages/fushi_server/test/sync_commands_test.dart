@@ -22,6 +22,8 @@ import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'command_harness.dart';
+
 const String _fp = 'aa:bb:cc:dd';
 
 class _MemoryRemote implements AggregateRemote {
@@ -113,17 +115,12 @@ void main() {
       env: env,
       remoteFactory: (SyncTarget _) => remote,
     );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    final ArgResults command = parser.parse(<String>['sync', ...args]).command!;
-    return module.run(
-      'sync',
-      command,
-      CliContext(
-        configFile: configFile,
-        verbose: false,
-        io: CommandIo.forCommand(command, out: out, err: err),
-      ),
+    return runCliModule(
+      module,
+      <String>['sync', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 

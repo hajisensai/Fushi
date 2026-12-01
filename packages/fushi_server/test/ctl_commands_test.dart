@@ -18,6 +18,8 @@ import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:test/test.dart';
 
+import 'command_harness.dart';
+
 class _Seen {
   _Seen(this.method, this.path, this.query, this.auth, this.body, this.raw);
 
@@ -100,12 +102,16 @@ void main() {
   });
 
   String? secret;
-  Future<int> ctl(List<String> args) => runCtlAction(
-    client,
+  Future<int> ctl(List<String> args) => _jsonChecked(
     buildCtlParser().parse(args),
-    out: out,
-    err: err,
-    readSecret: (String _) => secret,
+    out,
+    (ArgResults command) => runCtlAction(
+      client,
+      command,
+      out: out,
+      err: err,
+      readSecret: (String _) => secret,
+    ),
   );
 
   group('动词 → 请求', () {
@@ -1010,12 +1016,16 @@ void main() {
       await tmp.delete(recursive: true);
     });
 
-    Future<int> upload(List<String> args) => runCtlAction(
-      upClient,
+    Future<int> upload(List<String> args) => _jsonChecked(
       buildCtlParser().parse(args),
-      out: out,
-      err: err,
-      uploadChunkBytes: 4,
+      out,
+      (ArgResults command) => runCtlAction(
+        upClient,
+        command,
+        out: out,
+        err: err,
+        uploadChunkBytes: 4,
+      ),
     );
 
     test('分块上传，字节与 Content-Range 正确', () async {
@@ -1145,12 +1155,16 @@ void main() {
     tearDown(() => ic.close());
 
     Future<int> ictl(List<String> args, {CtlTorrentFetcher? fetch}) =>
-        runCtlAction(
-          ic,
+        _jsonChecked(
           buildCtlParser().parse(args),
-          out: out,
-          err: err,
-          fetchTorrent: fetch,
+          out,
+          (ArgResults command) => runCtlAction(
+            ic,
+            command,
+            out: out,
+            err: err,
+            fetchTorrent: fetch,
+          ),
         );
 
     test('admin 路径翻成互联路径；fushi_server 独有的接口本地拒绝', () {
@@ -1358,13 +1372,42 @@ void main() {
     tearDown(() => dir.delete(recursive: true));
 
     Future<int> add(List<String> args, {CtlTorrentFetcher? fetch}) =>
-        runCtlAction(
-          client,
+        _jsonChecked(
           buildCtlParser().parse(<String>['downloads', 'add', ...args]),
-          out: out,
-          err: err,
-          fetchTorrent: fetch,
+          out,
+          (ArgResults command) => runCtlAction(
+            client,
+            command,
+            out: out,
+            err: err,
+            fetchTorrent: fetch,
+          ),
         );
+
+    test('--json 失败（连不上）：stdout 是 {ok:false,exitCode:69}（BUG-5646）', () async {
+      await admin.close();
+      expect(await add(<String>['magnet:?xt=x', '--title', 't', '--json']), 69);
+      expect(jsonDecode(out.toString()), <String, Object?>{
+        'ok': false,
+        'exitCode': 69,
+        'error': contains('POST downloads failed'),
+      });
+      expect(err.toString(), contains('POST downloads failed'));
+    });
+
+    test('--json 失败（服务端回 4xx）：服务端 body 进 response，不原样顶替结果', () async {
+      admin
+        ..nextStatus = 400
+        ..nextBody = <String, Object?>{'error': 'magnet and title required'};
+      expect(await add(<String>['magnet:?xt=x', '--title', 't', '--json']), 1);
+      final Map<Object?, Object?> doc =
+          jsonDecode(out.toString()) as Map<Object?, Object?>;
+      expect(doc['ok'], false);
+      expect(doc['exitCode'], 1);
+      expect(doc['response'], <String, Object?>{
+        'error': 'magnet and title required',
+      });
+    });
 
     test('--list-files 只列清单，不发请求', () async {
       expect(await add(<String>['--torrent', torrent.path, '--list-files']), 0);
@@ -1610,4 +1653,21 @@ List<int> _doraemonPack() {
     '${file('[Fabre-RAW] Doraemon Movie 11 (1990) [1080p].mkv', 3)}'
     'e4:name${str('Doraemon Movies')}12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee',
   );
+}
+
+/// 跑一条 ctl 动作，顺带验 BUG-5646 的约定：`--json` 且非 0 时这次写出的 stdout 必须是
+/// 一份 JSON 对象（[expectJsonFailureDocument]，与模块夹具同一条判据）。
+Future<int> _jsonChecked(
+  ArgResults command,
+  StringBuffer out,
+  Future<int> Function(ArgResults command) run,
+) async {
+  final int start = out.length;
+  final int code = await run(command);
+  expectJsonFailureDocument(
+    json: commandChainWantsJson(command),
+    code: code,
+    out: out.toString().substring(start),
+  );
+  return code;
 }

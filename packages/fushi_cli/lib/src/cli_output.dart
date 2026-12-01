@@ -113,7 +113,7 @@ String jsonLine(Object? value) => jsonEncode(value);
 ///
 /// [json] 是这次调用要不要机器可读输出；[fail] 在 `--json` 时额外给 stdout 一份
 /// `{"ok":false,...}`。CLI 的 lib/ 与 bin/ 里只有分发处建它（[CommandIo.forCommand]，
-/// 外加「参数还没解析出来」那种认不出 `--json` 的出口），命令拿传进来的那一个，不自己建、
+/// 外加参数还没解析出来的出口 [CommandIo.forUnparsedArgs]），命令拿传进来的那一个，不自己建、
 /// 不换 json 位——守卫按构造点账本钉住。直接给 [json] 的构造留给测试注入。
 class CommandIo {
   const CommandIo({StringSink? out, StringSink? err, this.json = false})
@@ -126,6 +126,17 @@ class CommandIo {
     : _out = out,
       _err = err,
       json = commandChainWantsJson(results);
+
+  /// 参数表解析失败（[FormatException]）时的输出端：没有解析结果可走命令链，`--json`
+  /// 位就看原始参数里（`--` 之前）有没有 `--json`，失败照样经 [fail] 给 stdout 一份
+  /// `{"ok":false,…}`。只给分发处的解析失败出口用。
+  CommandIo.forUnparsedArgs(
+    List<String> args, {
+    StringSink? out,
+    StringSink? err,
+  }) : _out = out,
+       _err = err,
+       json = args.takeWhile((String a) => a != '--').contains('--json');
 
   final StringSink? _out;
   final StringSink? _err;

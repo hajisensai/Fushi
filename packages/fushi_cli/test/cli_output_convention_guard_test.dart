@@ -11,14 +11,18 @@
 ///    `fushi_server` 的参数表由它自己的 `cli_output_convention_guard_test.dart` 走
 ///    （本包不能反向依赖服务端）。
 /// 2. 源码层（补判据）：扫 `packages/` 下**每一个带 `bin/` 的包**（即每个 CLI 包）的
-///    `lib/` 与 `bin/`：除 cli_output.dart 外不许另立退出码常量 / 输出通道类 / `--json`
-///    登记或读取函数，不许内联 `addFlag('json'` / `['json']`，退出码不许写 0 / 1 以外的
-///    数字字面量（含 `? 0 : 1` 这类三元，0 / 1 也写常量），失败不许写成「`…err.writeln(…)`
-///    再 `return kExit…`」（要 `return io.fail(…)` / `io.usage(…)`，`--json` 时 stdout 才有
-///    `{"ok":false,…}`），不许把原始编码器的结果直接写到输出流；命令层文件（import 了
+///    `lib/` 与 `bin/`：除 cli_output.dart 外不许另立退出码常量（含取表里值的别名）/ 输出
+///    通道类 / `--json` 登记或读取函数，不许内联 `addFlag('json'` / `['json']`，退出码不许写
+///    0 / 1 以外的数字字面量（三元任一分支也不行；`? 0 : 1` 的 0 / 1 也写常量），失败不许
+///    写成「`…err.writeln(…)` 再 `return` 退出码」——写 stderr 后第一条 return 只能是
+///    `io.fail(…)` / `io.usage(…)` / `kExitOk` / `0` / `null`（`--json` 时 stdout 才有
+///    `{"ok":false,…}`；已写出整份 JSON 结果文档再按成败返回码的，点名进
+///    [_kResultDocReturnLedger]），不许把原始编码器的结果直接写到输出流；命令层文件（import 了
 ///    `package:args` 的）里的 `jsonEncode` / `JsonEncoder` 只允许 [_kEncoderLedger] 登记的
-///    落盘 / 线上格式用途，计数必须与现状相等（新增一处或删掉一处都要改账本）。
-/// 3. 输出端构造点（[_kIoLedger]）：`CommandIo(` / `CommandIo.forCommand(` 只出现在 CLI 的
+///    落盘 / 线上格式用途，计数必须与现状相等（新增一处或删掉一处都要改账本）。退出码与失败
+///    出口两条是结构判据：在去掉注释与字符串内容的代码上判，括号配平，字符串里的 `;` 不截断。
+/// 3. 输出端构造点（[_kIoLedger]）：`CommandIo(` / `CommandIo.forCommand(` /
+///    `CommandIo.forUnparsedArgs(` 只出现在 CLI 的
 ///    分发处，计数与账本相等。命令模块拿分发处传进来的那一个（BUG-5646：json 位要每个模块
 ///    自己接，漏一个就有一个模块 `--json` 失败时 stdout 是空的）。
 ///
@@ -43,16 +47,8 @@ final Map<String, RegExp> _kSourceRules = <String, RegExp>{
   '另立 --json 登记函数': RegExp(r'\bArgParser\s+\w*[Jj]son\w*\s*\(\s*ArgParser\b'),
   '另立 --json 读取函数': RegExp(r'\bbool\s+\w*[Jj]son\w*\s*\(\s*ArgResults\b'),
   '另立输出通道类': RegExp(r'\bclass\s+\w*Io\b'),
-  '另立退出码常量': RegExp(r'\bconst\s+int\s+\w*[Ee]xit\w*\s*=\s*\d'),
-  '退出码数字字面量': RegExp(
-    r'\breturn\s+(?:[2-9]|\d{2,})\s*;'
-    r'|\breturn\s+[^;?]*\?\s*\d+\s*:\s*\d+\s*;'
-    r'|\b(?:fail|usage)\(\s*\d',
-  ),
-  '失败绕过 CommandIo.fail': RegExp(
-    r'\b\w*[eE]rr\w*\s*\.\s*write(?:ln)?\([^;]*?\);\s*(?:\}\s*)?'
-    r'return\s+kExit(?!Ok\b)\w+\s*;',
-  ),
+  // 表外任何退出码名都算另立，值取自表里的别名也不行（`const int kFooExit = kExitTempFail;`）。
+  '另立退出码常量': RegExp(r'\bconst\s+int\s+\w*[Ee]xit\w*\s*='),
   '原始编码器直接写输出流': RegExp(
     r'\b(?:stdout|stderr|out|err|o|e|sink|io\.out|io\.err)\s*\.\s*write(?:ln)?\(\s*'
     r'(?:jsonEncode\b|(?:const\s+)?JsonEncoder\b)',
@@ -80,24 +76,241 @@ const Map<String, int> _kEncoderLedger = <String, int>{
 
 final RegExp _kEncoder = RegExp(r'\bjsonEncode\(|\bJsonEncoder\b');
 
-/// CLI 的 lib/ 与 bin/ 里建输出端的地方（相对 `packages/`，值是 `CommandIo(` 与
-/// `CommandIo.forCommand(` 的出现次数）。全是分发处：命令模块与 ctl 动作都拿传进来的。
+/// CLI 的 lib/ 与 bin/ 里建输出端的地方（相对 `packages/`，值是 `CommandIo(` /
+/// `CommandIo.forCommand(` / `CommandIo.forUnparsedArgs(` 的出现次数）。全是分发处：命令
+/// 模块与 ctl 动作都拿传进来的。
 const Map<String, int> _kIoLedger = <String, int>{
-  // fushi_cli 入口：参数解析失败（认不出 --json）一处 + 解析后按命令链建一处。
+  // fushi_cli 入口：参数解析失败（forUnparsedArgs）一处 + 解析后按命令链建一处。
   'fushi_cli/lib/src/ctl_cli.dart': 2,
-  // fushi_server 入口：解析失败、没给命令各一处（认不出 --json）+ 按命令链建一处。
-  'fushi_server/lib/src/cli.dart': 3,
+  // fushi_server 入口：解析失败（forUnparsedArgs）、没给命令各一处。
+  'fushi_server/lib/src/cli.dart': 2,
+  // fushi_server 分发处与测试夹具共用的 CliContext.forCommand（按命令链建一处）。
+  'fushi_server/lib/src/commands/cli_module.dart': 1,
   // `ctl` 动作自己的入口 runCtlAction（测试与 runCtl 都从这里进），同样按命令建。
   'fushi_server/lib/src/ctl/ctl_commands.dart': 1,
 };
 
-final RegExp _kIoConstruction = RegExp(r'\bCommandIo(?:\.forCommand)?\(');
+final RegExp _kIoConstruction = RegExp(
+  r'\bCommandIo(?:\.forCommand|\.forUnparsedArgs)?\(',
+);
 
-/// 一段源码命中了哪些源码层判据。
-List<String> _sourceViolations(String source) => <String>[
-  for (final MapEntry<String, RegExp> rule in _kSourceRules.entries)
-    if (rule.value.hasMatch(source)) rule.key,
-];
+/// 「写 stderr 再 return 退出码」但**不是**失败出口绕过 fail 的位置：命令已经把整份
+/// JSON 结果文档（含逐项成败）写进 stdout，再按整体成败返回码。键是相对 `packages/`
+/// 的路径，值是 [_failureBypassCount] 的命中次数，与现状相等（新增一处或删掉一处都要改）。
+const Map<String, int> _kResultDocReturnLedger = <String, int>{
+  // subsSearch：结果（含 failures）已整份写出，再逐个 provider 的失败写 stderr、按整体返回码；
+  // subsSync：--json 时 {ok,exitCode,…,message} 已写出，人读模式按成败选 stdout / stderr；
+  // subsCheck：自检报告（含 exitCode）已写出，补一句探测不到时长的诊断。
+  'fushi_server/lib/src/commands/subs_commands.dart': 3,
+  // videoIdentify：逐文件报告（含 exitCode）已写出，人读模式补每个失败的原因。
+  'fushi_server/lib/src/commands/video_commands.dart': 1,
+};
+
+const String _kNumericRule = '退出码数字字面量';
+const String _kBypassRule = '失败绕过 CommandIo.fail';
+
+/// 一段源码命中了哪些源码层判据。正则判据看原文；退出码字面量与失败出口两条是结构判据，
+/// 看去掉注释与字符串内容后的代码（[_codeOnly]）。
+List<String> _sourceViolations(String source) {
+  final String code = _codeOnly(source);
+  return <String>[
+    for (final MapEntry<String, RegExp> rule in _kSourceRules.entries)
+      if (rule.value.hasMatch(source)) rule.key,
+    if (_hasNumericExit(code)) _kNumericRule,
+    if (_failureBypassCount(code) > 0) _kBypassRule,
+  ];
+}
+
+/// 退出码数字字面量：`return 64;`、`fail(66, …)` / `usage(64, …)`，以及 return 里的三元
+/// 表达式任一分支是 0 / 1 以外的数字、或两支都是数字（`? 1 : 0` 的 0 / 1 也写常量）。
+/// 负数分支（比较器的 `-1`）不是退出码，不算。
+final RegExp _kNumericExit = RegExp(
+  r'\breturn\s+(?:[2-9]|\d{2,})\s*;|\b(?:fail|usage)\(\s*\d',
+);
+final RegExp _kReturnStatement = RegExp(r'\breturn\b([^;]*);');
+final RegExp _kTernaryNumericBranch = RegExp(
+  r'[?:]\s*(?:[2-9]|\d{2,})\s*(?=:|$)|\?\s*\d+\s*:\s*\d+\s*$',
+);
+
+bool _hasNumericExit(String code) =>
+    _kNumericExit.hasMatch(code) ||
+    _kReturnStatement
+        .allMatches(code)
+        .map((RegExpMatch m) => _topLevel(m.group(1)!.trim()))
+        .any(
+          (String e) => e.contains('?') && _kTernaryNumericBranch.hasMatch(e),
+        );
+
+final RegExp _kInnermostGroup = RegExp(
+  r'\([^()\[\]{}]+\)|\[[^()\[\]{}]+\]|\{[^()\[\]{}]+\}',
+);
+
+/// 表达式的顶层：括号 / 方括号 / 花括号里的内容全部折掉（`_err(a ? 404 : 409)` →
+/// `_err()`），三元与「名字带 exit / code 的调用」只在顶层判，调用参数里的三元不算。
+String _topLevel(String expression) {
+  String e = expression;
+  for (;;) {
+    final String next = e.replaceAllMapped(_kInnermostGroup, (Match m) {
+      final String g = m[0]!;
+      return '${g[0]}${g[g.length - 1]}';
+    });
+    if (next == e) return e;
+    e = next;
+  }
+}
+
+/// 写 stderr 的调用：`io.err.writeln(`、`c.err.write(`、`stderr.writeln(`、`stderrSink.writeln(`…
+final RegExp _kErrWrite = RegExp(
+  r'\b\w*[eE]rr\w*\s*\)?\s*\.\s*write(?:ln|All)?\s*\(',
+);
+
+/// 写完 stderr 之后可以直接 return 的东西：经 fail / usage 的出口、成功、空 / null / 布尔
+/// （void 函数、用法打印器、判定函数）。
+final RegExp _kAllowedReturnAfterErr = RegExp(
+  r'^(?:|null|0|true|false|kExitOk|(?:await\s+)?(?:[\w.]+\.)?(?:fail|usage)\([\s\S]*)$',
+);
+
+/// 写完 stderr 之后 return 的是不是一个退出码值：数字、裸标识符 / 常量（`kExitUsage`、
+/// `code`）、三元表达式、或名字里带 exit / code 的调用（`exitCodeFor(ex)`）。转交给另一个
+/// 命令函数（`return _writeResult(…)`，stderr 那行是进度）与返回别的值（记录、集合、
+/// 构造）不是失败出口，不算——那个被转交的函数自己的出口照样受本判据管。
+final RegExp _kExitCodeReturn = RegExp(
+  r'^(?:-?\d+|[\w.$]+|[\s\S]*\?\s[\s\S]*:[\s\S]*'
+  r'|(?:await\s+)?[\w.]*(?:[Ee]xit|[Cc]ode)\w*\s*\([\s\S]*)$',
+);
+
+/// 「失败绕过 CommandIo.fail」的命中次数：写 stderr（参数按括号配平；[code] 已去掉字符串
+/// 内容，字符串里的 `;` / 括号不算）之后，往下 12 行内第一条 return 返回的是退出码值
+/// （[_kExitCodeReturn]）而不是 [_kAllowedReturnAfterErr] 里的东西。中间可以隔着别的语句、可以先退出外层块
+/// （`for (…) { err.writeln(…); } return code;`）；退出块后又进了别的块（`} else {`、
+/// `} catch (e) {`、下一个函数）就不再是同一个出口。
+int _failureBypassCount(String code) {
+  int hits = 0;
+  for (final RegExpMatch m in _kErrWrite.allMatches(code)) {
+    int k = _closingParen(code, m.end - 1);
+    if (k < 0) continue;
+    int depth = 0;
+    int lines = 0;
+    for (; k < code.length; k++) {
+      final String c = code[k];
+      if (c == '\n' && ++lines > 12) break;
+      if (c == '{') {
+        if (depth < 0) break;
+        depth++;
+      } else if (c == '}') {
+        depth--;
+      } else if (_isWordAt(code, k, 'return')) {
+        final int end = code.indexOf(';', k);
+        final String value = code
+            .substring(k + 'return'.length, end < 0 ? code.length : end)
+            .trim();
+        if (!_kAllowedReturnAfterErr.hasMatch(value) &&
+            _kExitCodeReturn.hasMatch(_topLevel(value))) {
+          hits++;
+        }
+        break;
+      }
+    }
+  }
+  return hits;
+}
+
+final RegExp _kIdentChar = RegExp(r'[\w$]');
+
+bool _isIdent(String c) => _kIdentChar.hasMatch(c);
+
+/// [code] 的 [k] 处是不是独立的单词 [word]（前后都不是标识符字符）。
+bool _isWordAt(String code, int k, String word) {
+  if (!code.startsWith(word, k)) return false;
+  final int after = k + word.length;
+  return (k == 0 || !_isIdent(code[k - 1])) &&
+      (after >= code.length || !_isIdent(code[after]));
+}
+
+/// [open] 处的 `(` 配平后的 `)` 之后的位置；配不平返回 -1。
+int _closingParen(String code, int open) {
+  int depth = 0;
+  for (int i = open; i < code.length; i++) {
+    if (code[i] == '(') depth++;
+    if (code[i] == ')' && --depth == 0) return i + 1;
+  }
+  return -1;
+}
+
+/// 去掉注释、把字符串字面量（含插值）整个换成 `''`、保留换行：结构判据只看代码。
+String _codeOnly(String s) {
+  final StringBuffer b = StringBuffer();
+  int i = 0;
+  while (i < s.length) {
+    if (s.startsWith('//', i)) {
+      while (i < s.length && s[i] != '\n') {
+        i++;
+      }
+      continue;
+    }
+    if (s.startsWith('/*', i)) {
+      final int close = s.indexOf('*/', i + 2);
+      final int stop = close < 0 ? s.length : close + 2;
+      b.write(_newlinesIn(s, i, stop));
+      i = stop;
+      continue;
+    }
+    final int? end = _stringEnd(s, i);
+    if (end != null) {
+      b
+        ..write("'")
+        ..write(_newlinesIn(s, i, end))
+        ..write("'");
+      i = end;
+      continue;
+    }
+    b.write(s[i]);
+    i++;
+  }
+  return '$b';
+}
+
+String _newlinesIn(String s, int start, int end) =>
+    '\n' * '\n'.allMatches(s.substring(start, end)).length;
+
+/// [i] 处若是字符串字面量的开头（含 `r` 前缀与三引号），返回它结束后的位置，否则 null。
+int? _stringEnd(String s, int i) {
+  if (i > 0 && _isIdent(s[i - 1])) return null;
+  int j = i;
+  final bool raw = s[j] == 'r' && j + 1 < s.length;
+  if (raw) j++;
+  if (s[j] != "'" && s[j] != '"') return null;
+  final String q = s[j];
+  final String delim = s.startsWith('$q$q$q', j) ? '$q$q$q' : q;
+  j += delim.length;
+  while (j < s.length) {
+    if (s.startsWith(delim, j)) return j + delim.length;
+    if (!raw && s[j] == r'\') {
+      j += 2;
+    } else if (!raw && s.startsWith(r'${', j)) {
+      j = _interpolationEnd(s, j + 2);
+    } else {
+      j++;
+    }
+  }
+  return s.length;
+}
+
+/// `${` 之后（[j]）的插值表达式结束位置：配平花括号，跳过其中的字符串。
+int _interpolationEnd(String s, int j) {
+  int depth = 1;
+  while (j < s.length) {
+    final int? end = _stringEnd(s, j);
+    if (end != null) {
+      j = end;
+      continue;
+    }
+    if (s[j] == '{') depth++;
+    if (s[j] == '}' && --depth == 0) return j + 1;
+    j++;
+  }
+  return j;
+}
 
 /// `packages/` 目录：按包解析，不依赖测试从哪个目录起跑。
 Future<Directory> _packagesDir() async {
@@ -150,6 +363,7 @@ void main() {
     expect(names, containsAll(<String>['fushi_cli', 'fushi_server']));
 
     final List<String> violations = <String>[];
+    final Map<String, int> bypasses = <String, int>{};
     final Map<String, int> encoders = <String, int>{};
     final Map<String, int> ioSites = <String, int>{};
     int scanned = 0;
@@ -166,8 +380,10 @@ void main() {
               .relative(f.path, from: packages.path)
               .replaceAll(r'\', '/');
           for (final String rule in _sourceViolations(source)) {
-            violations.add('$rel: $rule');
+            if (rule != _kBypassRule) violations.add('$rel: $rule');
           }
+          final int bypass = _failureBypassCount(_codeOnly(source));
+          if (bypass > 0) bypasses[rel] = bypass;
           if (source.contains('package:args/args.dart')) {
             final int n = _kEncoder.allMatches(source).length;
             if (n > 0) encoders[rel] = n;
@@ -179,6 +395,14 @@ void main() {
     }
     expect(scanned, greaterThanOrEqualTo(150), reason: '实测两包合计 200 左右');
     expect(violations, isEmpty);
+    expect(
+      bypasses,
+      equals(_kResultDocReturnLedger),
+      reason:
+          '写 stderr 后返回了退出码却没经 io.fail / io.usage：失败改成 '
+          '`return io.fail(码, 原因)`（--json 时 stdout 才有 {"ok":false,…}）；确属已写出'
+          '整份 JSON 结果文档再按成败返回码的，才进 _kResultDocReturnLedger',
+    );
     expect(
       encoders,
       equals(_kEncoderLedger),
@@ -285,6 +509,18 @@ void main() {
       "stderrSink.writeln('--timeout 必须是正整数秒');\n    return kExitUsage;":
           '失败绕过 CommandIo.fail',
       'stderr.writeln(e);\n    return kExitUnavailable;': '失败绕过 CommandIo.fail',
+      // 第十轮复审实测漏网的五种写法 + 表外别名。
+      "c.err.writeln('x'); return 1;": '失败绕过 CommandIo.fail',
+      "io.err.writeln('x');\nreturn exitCodeFor(ex);": '失败绕过 CommandIo.fail',
+      "io.err.writeln(tr('a; b', 'see; also (x'));\nreturn kExitUsage;":
+          '失败绕过 CommandIo.fail',
+      "io.err.writeln('x');\nawait c.close();\nreturn kExitUnavailable;":
+          '失败绕过 CommandIo.fail',
+      "io.err.writeln('! \$provider');\n}\nreturn code;": '失败绕过 CommandIo.fail',
+      'return failed ? kExitFailure : 3;': '退出码数字字面量',
+      'return ok ? 75 : kExitOk;': '退出码数字字面量',
+      'return code ?? 69;': '退出码数字字面量',
+      'const int kAiAskExitNotDelivered = kExitTempFail;': '另立退出码常量',
       'out.writeln(jsonEncode(value));': '原始编码器直接写输出流',
       'stdout.writeln(\n  const JsonEncoder.withIndent("  ").convert(v),\n);':
           '原始编码器直接写输出流',
@@ -309,11 +545,15 @@ void main() {
           'return failed ? kExitFailure : kExitOk;\n'
           'return a.dir ? -1 : 1;\n'
           'io.err.writeln(progress);\nreturn kExitOk;\n'
-          "io.err.writeln('! \$provider');\n}\nreturn code;\n"
           'err.writeln(kCtlUsage);\n  return null;\n'
+          "io.err.writeln('x; return 3;');\nreturn c.io.fail(kExitUsage, m);\n"
+          "stderr.writeln('warn');\nreturn;\n"
+          "if (a) {\n  io.err.writeln('w');\n} else {\n  return code;\n}\n"
+          "// io.err.writeln('x'); return code;\n"
+          "io.out.writeln('return 3;');\n"
           'io.out.writeln(jsonLine(event));\n'
           'request.write(jsonEncode(body));\n'
-          'const int kAiAskExitNotDelivered = kExitTempFail;',
+          'final int exitCode = kExitTempFail;',
         ),
         isEmpty,
       );

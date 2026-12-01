@@ -40,30 +40,16 @@ class CommandHarness {
   }
 
   /// 像 `fushi_server <args>` 那样把 [args] 交给 [module]（只登记这一个模块）。
-  /// 输出端与 `cli.dart` 分发处同一种建法：`--json` 位从命令链定（[CommandIo.forCommand]）。
-  Future<int> run(CliModule module, List<String> args) async {
+  Future<int> run(CliModule module, List<String> args) {
     out.clear();
     err.clear();
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    final ArgResults results = parser.parse(args);
-    final ArgResults command = results.command!;
-    final CommandIo io = CommandIo.forCommand(command, out: out, err: err);
-    final int code = await module.run(
-      command.name!,
-      command,
-      CliContext(configFile: configFile, verbose: false, io: io),
+    return runCliModule(
+      module,
+      args,
+      configFile: configFile,
+      out: out,
+      err: err,
     );
-    // 约定（BUG-5646）：`--json` 时不论成败，stdout 都是一份 JSON 文档——失败经
-    // CommandIo.fail 给 `{"ok":false,…}`，带部分失败的结果自己带 JSON。经本夹具跑的
-    // 每一条模块用例都顺带验这一条，失败出口绕过 fail（stdout 为空）就在这里红。
-    if (io.json && code != kExitOk) {
-      final Object? doc = jsonDecode(out.toString());
-      if (doc is! Map) {
-        throw StateError('--json 失败时 stdout 不是 JSON 对象：$out');
-      }
-    }
-    return code;
   }
 
   /// `--json` 输出解析回 map。
@@ -79,6 +65,52 @@ class CommandHarness {
     try {
       await tmp.delete(recursive: true);
     } catch (_) {}
+  }
+}
+
+/// 像 `fushi_server <args>` 那样把 [args] 交给 [module]（只登记这一个模块）：上下文用
+/// `cli.dart` 分发处同一个工厂 [CliContext.forCommand] 建（`--json` 位、命令链摘要都跟着
+/// 分发处走），跑完顺带验 [expectJsonFailureDocument]。全部模块测试都从这里进。
+Future<int> runCliModule(
+  CliModule module,
+  List<String> args, {
+  required File configFile,
+  required StringSink out,
+  required StringSink err,
+}) async {
+  final ArgParser parser = ArgParser();
+  module.register(parser);
+  final ArgResults command = parser.parse(args).command!;
+  final CliContext ctx = CliContext.forCommand(
+    command,
+    configFile: configFile,
+    verbose: false,
+    out: out,
+    err: err,
+  );
+  final int code = await module.run(command.name!, command, ctx);
+  expectJsonFailureDocument(json: ctx.io.json, code: code, out: '$out');
+  return code;
+}
+
+/// 约定（BUG-5646）：`--json` 时不论成败，stdout 都是一份 JSON 文档——失败经
+/// CommandIo.fail 给 `{"ok":false,…}`，带部分失败的结果自己带 JSON。模块夹具与 ctl
+/// 用例跑完都顺带验这一条，失败出口绕过 fail（stdout 为空 / 是服务端原样 body 以外的
+/// 非对象）就在这里红。
+void expectJsonFailureDocument({
+  required bool json,
+  required int code,
+  required String out,
+}) {
+  if (!json || code == kExitOk) return;
+  final Object? doc;
+  try {
+    doc = jsonDecode(out);
+  } on FormatException {
+    throw StateError('--json 失败（退出码 $code）时 stdout 不是 JSON：$out');
+  }
+  if (doc is! Map) {
+    throw StateError('--json 失败（退出码 $code）时 stdout 不是 JSON 对象：$out');
   }
 }
 

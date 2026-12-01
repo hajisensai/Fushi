@@ -17,6 +17,8 @@ import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'command_harness.dart';
+
 /// 固定「现在」= 2026-10-04 15:30 本地时间（日界 0 点）。
 final DateTime _now = DateTime(2026, 10, 4, 15, 30);
 
@@ -131,18 +133,12 @@ void main() {
 
   Future<int> stats(List<String> args, {File? config}) {
     final StatsModule module = StatsModule(clock: () => _now);
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    final ArgResults results = parser.parse(<String>['stats', ...args]);
-    final ArgResults command = results.command!;
-    return module.run(
-      'stats',
-      command,
-      CliContext(
-        configFile: config ?? configFile,
-        verbose: false,
-        io: CommandIo.forCommand(command, out: out, err: err),
-      ),
+    return runCliModule(
+      module,
+      <String>['stats', ...args],
+      configFile: config ?? configFile,
+      out: out,
+      err: err,
     );
   }
 

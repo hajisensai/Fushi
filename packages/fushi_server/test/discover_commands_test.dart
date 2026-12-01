@@ -17,6 +17,8 @@ import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'command_harness.dart';
+
 VideoDiscoveryItem _item(String id, String title, {int? year}) =>
     VideoDiscoveryItem(
       reference: VideoMediaReference(
@@ -75,20 +77,12 @@ void main() {
         release: () => released = true,
       ),
     );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    final ArgResults command = parser.parse(<String>[
-      'discover',
-      ...args,
-    ]).command!;
-    return module.run(
-      'discover',
-      command,
-      CliContext(
-        configFile: configFile,
-        verbose: false,
-        io: CommandIo.forCommand(command, out: out, err: err),
-      ),
+    return runCliModule(
+      module,
+      <String>['discover', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 
@@ -173,6 +167,15 @@ void main() {
   test('非视频域 = 69（发现源在 app 里）', () async {
     expect(await discover(<String>['search', 'x', '--domain', 'manga']), 69);
     expect(requests, isEmpty);
+  });
+
+  test('非视频域 --json：stdout 是 {ok:false,exitCode:69}（BUG-5646）', () async {
+    expect(
+      await discover(<String>['search', 'x', '--domain', 'manga', '--json']),
+      69,
+    );
+    expect(jsonDecode(out.toString()), containsPair('exitCode', 69));
+    expect(jsonDecode(out.toString()), containsPair('ok', false));
   });
 
   test('用法错误 = 64', () async {

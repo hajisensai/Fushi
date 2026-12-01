@@ -168,7 +168,7 @@ void main() {
       ],
     };
 
-    test('没进对话：说明原因，退出码 $kAiAskExitNotDelivered（不是 0，也不是「办了没办成」的 1）', () async {
+    test('没进对话：说明原因，退出码 $kExitTempFail（不是 0，也不是「办了没办成」的 1）', () async {
       for (final (String wire, String reason) in <(String, String)>[
         ('cancelled', '被停止'),
         ('disposed', '已经关掉'),
@@ -178,7 +178,7 @@ void main() {
         final (int code, String out, String err, _) = await follow(
           <Map<String, Object?>>[state(wire)],
         );
-        expect(code, kAiAskExitNotDelivered, reason: wire);
+        expect(code, kExitTempFail, reason: wire);
         expect(err, contains('这句话没有送到'), reason: wire);
         expect(err, contains(reason), reason: wire);
         expect(err, contains('fushi_cli ai ask --session ai1'));
@@ -197,7 +197,7 @@ void main() {
         state('queued', running: true),
         state('cancelled'),
       ]);
-      expect(code, kAiAskExitNotDelivered);
+      expect(code, kExitTempFail);
       expect(err, contains('被停止'));
       expect(app.requests, hasLength(3));
     });
@@ -229,7 +229,7 @@ void main() {
       final (int code, _, String err, _) = await follow(<Map<String, Object?>>[
         state(null),
       ]);
-      expect(code, kAiAskExitNotDelivered);
+      expect(code, kExitTempFail);
       expect(err, contains('这场对话已经不在了'));
     });
 

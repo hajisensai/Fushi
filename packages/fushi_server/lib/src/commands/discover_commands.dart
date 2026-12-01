@@ -145,15 +145,16 @@ discover search <query> [--category movie|tv|anime] [--year Y] [--page N] [--siz
     }
     final String domain = sub['domain'] as String;
     if (domain != 'video') {
-      io.err.writeln(
+      // 桌面 app 有的域（book / manga / game）是「这里不可用」，别的是用法错误。
+      return io.fail(
+        domain == 'book' || domain == 'manga' || domain == 'game'
+            ? kExitUnavailable
+            : kExitUsage,
         tr(
           '服务端只有视频发现（--domain video）；$domain 域的发现源在桌面 app 里',
           'The server only supports video discovery (--domain video); discovery sources for the $domain domain live in the desktop app',
         ),
       );
-      return domain == 'book' || domain == 'manga' || domain == 'game'
-          ? kExitUnavailable
-          : kExitUsage;
     }
     VideoDiscoveryCategory? category;
     final String? rawCategory = sub['category'] as String?;

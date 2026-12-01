@@ -19,6 +19,21 @@ class CliContext {
     this.commandLabel,
   });
 
+  /// 分发处与测试夹具共用的唯一建法：输出端按 [CommandIo.forCommand] 从命令链定 `--json`
+  /// 位，[commandLabel] 取命令链摘要。[out] / [err] 只给测试注入（缺省进程的 stdout / stderr）。
+  factory CliContext.forCommand(
+    ArgResults command, {
+    required File configFile,
+    required bool verbose,
+    StringSink? out,
+    StringSink? err,
+  }) => CliContext(
+    configFile: configFile,
+    verbose: verbose,
+    io: CommandIo.forCommand(command, out: out, err: err),
+    commandLabel: commandChainLabel(command),
+  );
+
   final File configFile;
   final bool verbose;
 
@@ -59,4 +74,16 @@ abstract class CliModule {
 
   /// 执行 [name] 命令。返回进程退出码。
   Future<int> run(String name, ArgResults command, CliContext ctx);
+}
+
+/// 命令链摘要（`audiobook align`），写进数据目录锁文件。
+String commandChainLabel(ArgResults command) {
+  final List<String> names = <String>[];
+  ArgResults? level = command;
+  while (level != null) {
+    final String? name = level.name;
+    if (name != null) names.add(name);
+    level = level.command;
+  }
+  return names.join(' ');
 }
