@@ -745,27 +745,27 @@ class VideoLibraryIntake {
       final VideoBookRow? row = s.byUid[known.bookUid];
       if (row == null || !isVideoContentFingerprintCandidate(row)) continue;
       if (!await _sameContent(known, row, item.path)) continue;
-      switch (await videoRowFilePresence(row.videoPath)) {
-        case VideoRowFilePresence.present:
-          if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
-            s.claimIfUnowned(row.bookUid);
-          }
-          return _Plan.reuse(
-            item,
-            row.bookUid,
-            row.videoPath,
-            // 行上那份文件在别处还在：这次交来的临时副本多余。路径对得上（行存的就是
-            // 这个副本）时副本就是行的文件，不能删——那种行在 [_resolveByPath] 已改指。
-            discardsTransientCopy:
-                item.transientCopy != null &&
-                normalizeVideoPath(row.videoPath) !=
-                    normalizeVideoPath(item.path),
-          );
-        case VideoRowFilePresence.missing:
-          return _planMove(item, s, row);
-        case VideoRowFilePresence.storageOffline:
-          continue;
+      final VideoRowFilePresence presence = await videoRowFilePresence(
+        row.videoPath,
+      );
+      // 存储不在线：不认这一行，看下一行。
+      if (presence == VideoRowFilePresence.storageOffline) continue;
+      if (presence == VideoRowFilePresence.missing) {
+        return _planMove(item, s, row);
       }
+      if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
+        s.claimIfUnowned(row.bookUid);
+      }
+      return _Plan.reuse(
+        item,
+        row.bookUid,
+        row.videoPath,
+        // 行上那份文件在别处还在：这次交来的临时副本多余。路径对得上（行存的就是
+        // 这个副本）时副本就是行的文件，不能删——那种行在 [_resolveByPath] 已改指。
+        discardsTransientCopy:
+            item.transientCopy != null &&
+            normalizeVideoPath(row.videoPath) != normalizeVideoPath(item.path),
+      );
     }
     return null;
   }
