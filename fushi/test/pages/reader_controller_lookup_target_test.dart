@@ -473,7 +473,9 @@ void main() {
         File('lib/src/reader/reader_js_event.dart').readAsStringSync(),
       );
       expect(
-        "controllerLookup: payload['controllerLookup']".allMatches(events).length,
+        "controllerLookup: payload['controllerLookup']"
+            .allMatches(events)
+            .length,
         1,
       );
       expect(

@@ -245,7 +245,9 @@ void main() {
       final String nav = readMasked(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       );
-      final int i = nav.indexOf('void _onRestoreComplete({required bool revealed})');
+      final int i = nav.indexOf(
+        'void _onRestoreComplete({required bool revealed})',
+      );
       expect(i, greaterThanOrEqualTo(0));
       final int end = nav.indexOf('\n  void ', i + 10);
       final String body = nav.substring(i, end > i ? end : i + 4000);
