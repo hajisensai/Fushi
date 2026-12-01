@@ -52,7 +52,7 @@ void main() {
       expect(
         containsCodeLine(
           payloadBody,
-          '_buildAndCacheChapterHtml(filePath, data)',
+          '_buildAndCacheChapterHtml(resolved, data)',
         ),
         isTrue,
         reason:
@@ -63,9 +63,9 @@ void main() {
       // novel-17d：缓存命中不读盘。两份按路径键控的缓存（章节 HTML LRU、样式表净化
       // 缓存）必须在 `readAsBytes` **之前**查；旧实现先整章读盘再查缓存，命中时字节白读。
       final int htmlLookup = payloadBody.indexOf(
-        '_cachedChapterHtml(filePath)',
+        '_cachedChapterHtml(resolved)',
       );
-      final int cssLookup = payloadBody.indexOf('_sanitizedCssCache[filePath]');
+      final int cssLookup = payloadBody.indexOf('_sanitizedCssCache[resolved]');
       final int read = payloadBody.indexOf('await file.readAsBytes()');
       expect(htmlLookup, greaterThanOrEqualTo(0), reason: 'HTML 缓存查找缺失');
       expect(cssLookup, greaterThanOrEqualTo(0), reason: 'CSS 缓存查找缺失');

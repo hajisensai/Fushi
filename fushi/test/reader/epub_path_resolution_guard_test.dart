@@ -32,7 +32,9 @@ void main() {
         '`bookDirWithinLibrary` 判书目录是否在书库根下，不是书内 href 解析',
   };
 
-  final RegExp handWritten = RegExp(r'isWithin\(\s*(?:p\.)?canonicalize\(');
+  // 同一条语句里 isWithin 的实参带 canonicalize（含先把根 canonicalize 存进字段 /
+  // 变量、只对被测路径现场 canonicalize 的写法）。
+  final RegExp handWritten = RegExp(r'isWithin\([^;]*canonicalize\(');
 
   List<File> dartFiles(String root) {
     final FileSystemEntityType type = FileSystemEntity.typeSync(root);
