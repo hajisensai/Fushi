@@ -78,6 +78,66 @@ void main() {
     );
   });
 
+  group('额外状态（升级前快照这类「只做一次」的副本）纳入比较', () {
+    // 玩具快照：升级开始前把整库导出抄进 snap.txt。正确写法是「已存在就不重做」——上次
+    // 中途崩溃时它已经是升级前的唯一可信副本；错误写法每次都重做，重开时会把迁移了一半的
+    // 库抄成「快照」。
+    String snapshotState(Directory dir) =>
+        File(p.join(dir.path, 'snap.txt')).readAsStringSync();
+
+    void upgradeWithSnapshot(
+      Directory dir,
+      _ToyPoint? crashAt, {
+      required bool redoSnapshot,
+    }) {
+      final File snap = File(p.join(dir.path, 'snap.txt'));
+      if (redoSnapshot || !snap.existsSync()) {
+        snap.writeAsStringSync(
+          dumpDatabaseFile(
+            p.join(dir.path, fushiDatabaseFileName),
+            volatileColumns: const <String>{},
+          ),
+        );
+      }
+      _toyUpgrade(dir, crashAt, useLedger: true);
+    }
+
+    test('快照已存在就不重做：判定通过', () async {
+      await expectCrashReentrant<_ToyPoint>(
+        fixture: ReleaseFixture.v182,
+        workDir: tmp,
+        faultPoints: _ToyPoint.all,
+        volatileColumns: const <String>{'toy_migration_segments.completed_at'},
+        extraState: <String, String Function(Directory dbDir)>{
+          'snapshot': snapshotState,
+        },
+        upgrade: (Directory dir, _ToyPoint? crashAt) async =>
+            upgradeWithSnapshot(dir, crashAt, redoSnapshot: false),
+      );
+    });
+
+    test('重开时重做快照：判定失败', () async {
+      await expectLater(
+        expectCrashReentrant<_ToyPoint>(
+          fixture: ReleaseFixture.v182,
+          workDir: tmp,
+          faultPoints: const <_ToyPoint>[
+            _ToyPoint(_ToySegment.rewrite, _ToyPhase.afterCommit),
+          ],
+          volatileColumns: const <String>{
+            'toy_migration_segments.completed_at',
+          },
+          extraState: <String, String Function(Directory dbDir)>{
+            'snapshot': snapshotState,
+          },
+          upgrade: (Directory dir, _ToyPoint? crashAt) async =>
+              upgradeWithSnapshot(dir, crashAt, redoSnapshot: true),
+        ),
+        throwsA(isA<TestFailure>()),
+      );
+    });
+  });
+
   group('宿主文件步骤（文件树纳入比较）', () {
     // 玩具宿主步骤：把 <dir>/src.txt 搬进 <dir>/dst/，库里记一条完成。
     // 正确写法（设计 §2.5）：复制成暂存件 → 库里记完成 → 提交暂存件、删源。

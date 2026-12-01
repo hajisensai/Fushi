@@ -48,6 +48,10 @@ final class InjectedMigrationCrash extends Error {
 /// 读墙钟（否则「两次结果相同」无从谈起）。[fileTree] 给出时，比较时把它返回的文件树摘要
 /// 一并比（宿主文件步骤）；[prepare] 在 fixture 还原后、第一次升级前往目录里铺宿主文件
 /// （旧版留下的 `state.json`、`local_audio_*.db` 等）。
+///
+/// [extraState] 是库与文件树之外、也要与基线逐字节相同的状态（键是小节名，值读出该状态；
+/// 读取函数里可以顺带断言该状态自身的不变量，它在基线、重开与每个注入点之后都会被调用）。
+/// 例：v183 的升级前快照——崩溃后重开不得重做，快照必须始终是升级前那份库的原样。
 Future<void> expectCrashReentrant<P extends Object>({
   required ReleaseFixture fixture,
   required Directory workDir,
@@ -55,6 +59,8 @@ Future<void> expectCrashReentrant<P extends Object>({
   required Future<void> Function(Directory dbDir, P? crashAt) upgrade,
   Set<String> volatileColumns = kMigrationVolatileColumns,
   String Function(Directory dbDir)? fileTree,
+  Map<String, String Function(Directory dbDir)> extraState =
+      const <String, String Function(Directory dbDir)>{},
   void Function(Directory dbDir)? prepare,
 }) async {
   Directory newDbDir(String name) =>
@@ -67,7 +73,12 @@ Future<void> expectCrashReentrant<P extends Object>({
       volatileColumns: volatileColumns,
     );
     final String files = fileTree == null ? '' : fileTree(dir);
-    return '$dump\n-- files --\n$files';
+    final StringBuffer state = StringBuffer('$dump\n-- files --\n$files');
+    for (final MapEntry<String, String Function(Directory dbDir)> e
+        in extraState.entries) {
+      state.write('\n-- ${e.key} --\n${e.value(dir)}');
+    }
+    return state.toString();
   }
 
   final Directory baselineDir = newDbDir('baseline');

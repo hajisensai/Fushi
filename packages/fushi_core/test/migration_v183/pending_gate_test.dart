@@ -32,7 +32,7 @@ void main() {
 
         if (pendingV183Segments().isEmpty) {
           await open;
-          expect(readUserVersion(dbPath), 183);
+          expect(readUserVersion(dbPath), kFushiDbSchemaVersion);
           return;
         }
         // 只认真实类型：开库夹具不拆包，生产开库拦截器没把它从 `DriftRemoteException`
