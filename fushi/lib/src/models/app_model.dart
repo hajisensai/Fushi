@@ -6215,7 +6215,23 @@ class AppModel
         ),
       );
       // v183 宿主文件步骤：主库升级之后、任何媒体服务读写文件之前（设计 §2.5）。
-      await runAppHostSteps(session.database);
+      // 不受功能模块开关控制：旧 JSON 下载计划在「浏览」关着时也要导入（N1）。
+      await runAppHostSteps(
+        session.database,
+        steps: appHostSteps(
+          animeDownloadsDirectory: await AppPaths.areaDirectory(
+            AppStorageArea.animeDownloads,
+          ),
+          resolveLegacyDownloadBackend: () =>
+              _legacyDownloadBackend(session.database),
+          onLegacyImportIssue: (LegacyImportIssue issue) =>
+              ErrorLogService.instance.log(
+                'AppModel.videoDownloadLegacyImport.${issue.kind.name}',
+                '${issue.fileName}: ${issue.message}',
+                StackTrace.current,
+              ),
+        ),
+      );
       _installMediaServerRouteFailover(session);
       // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
       // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。
@@ -9903,13 +9919,6 @@ class AppModel
       );
     }
 
-    // 宿主步骤 `n1/legacy_plans_final`：旧版留下的 JSON 计划 / 订阅最后导入一次
-    // （写这两种文件的代码已删光，导入后此处再无 JSON 来源）。必须先于下面第一次
-    // 刷新保留集合：导入的内置引擎任务要进集合，否则它们的 `.resume` 会被剪掉。
-    await session.whileOpen(
-      _importLegacyVideoDownloads(session, prefs, baseDir),
-    );
-
     // 🔴 顺序不可调换：保留集合必须先于维护节拍与续传恢复加载。节拍 / 恢复都会
     // `restoreFromResume(restoreIds)` → 剪枝；集合还没加载时那次剪枝的 keepIds
     // 会是「空集合」，于是把用户**所有** `.resume` 删光 —— 目标功能（重启后续传 /
@@ -9970,84 +9979,69 @@ class AppModel
   Future<void> launchVideoDownloadPipelineForTesting() =>
       _launchVideoDownloadPipeline(_requireSession(), prefsRepo);
 
-  /// 宿主步骤 [kLegacyPlansFinalHostStepId]：旧 JSON 计划 / 订阅迁进 [session] 这一代的库。
-  Future<void> _importLegacyVideoDownloads(
-    DatabaseSession session,
-    PreferencesRepository prefs,
-    Directory baseDir,
-  ) async {
+  /// 宿主步骤 `n1/legacy_plans_final` 这一跳的下载后端（[db] 是刚升级完的主库）。
+  ///
+  /// 这一刻偏好仓库还没加载：下载配置直接从库里读（只读）。内置引擎不现连核对——引擎
+  /// 宿主此刻还没起，懒建出来的宿主会跳过恢复、什么都列不出（旧计划因此全部绑不上，
+  /// 随后 resume 被剪掉）；旧计划的 id 就是 infohash，按安装身份直接绑定。外接后端
+  /// （qBittorrent / 下载设备）按 hash + 标题 + 分类现连核对。
+  Future<LegacyDownloadBackend> _legacyDownloadBackend(FushiDatabase db) async {
+    final String? raw = await db.getPref(kQbConnectionConfigPrefKey);
     final QbConnectionConfig config = effectiveTorrentConfig(
-      prefs.qbConnectionConfig,
+      decodeQbConnectionConfig(
+        raw == null ? '' : PrefCodec.decode<String>(raw, ''),
+      ),
     );
-    VideoDownloadBackendIdentity? identity;
+    final String resolved = config.resolveBackend(
+      embeddedSupported: _supportsEmbeddedTorrent(),
+    );
+    if (resolved == QbConnectionConfig.backendEmbedded) {
+      return LegacyEmbeddedDownloadBackend(config: config);
+    }
+    final VideoDownloadBackendIdentity identity;
     try {
-      identity = await session.whileOpen(
-        _currentVideoDownloadBackendIdentity(config, prefs),
+      identity = buildVideoDownloadBackendIdentity(
+        config: config,
+        resolvedBackend: resolved,
+        // 外接后端的身份不含安装 id。
+        embeddedInstallationId: '',
       );
-    } on VideoDownloadBackendUnavailable {
-      // Release 包缺少内置引擎时也必须完成迁移并继续启动；新旧任务会在
-      // pipeline 中得到可操作的 needsAttention 原因。
-      identity = null;
     } on ArgumentError {
-      // 未配置可用后端时仍要完成 JSON→Drift 的幂等迁移；任务会保留为
-      // needsAttention，而不是让整个下载 runtime 因身份无法构造而启动失败。
-      identity = null;
+      // 没配可用的外接后端（地址空 / 没选下载设备）：旧计划与订阅照样导入，标
+      // needsAttention，等用户配好后端后在面板里处理。
+      return const LegacyUnavailableDownloadBackend();
     }
-    // 被放弃的那一次（这一代在迁移途中开始关闭）只可能继续写它自己这一代的连接：连接是
-    // 上面按 session 取的。它没有登记成库的后台工作（不在取消令牌的 Zone 里），关库不等
-    // 它；[FushiDatabase.close] 一开始就封口，此后它的下一条 SQL 抛
-    // [DatabaseWorkCancelledException]（不论出自哪里），所在事务没有提交。JSON 在
-    // 事务提交之后才归档、迁移按稳定 legacy id 幂等，下一代重跑一遍即可。
-    final LegacyVideoDownloadImportReport report = await session.whileOpen(
-      VideoDownloadLegacyImporter(
-        database: session.database,
-        baseDirectory: baseDir,
-        torrentMatcher: (LegacyTorrentProbe probe) async {
-          final VideoDownloadBackendIdentity? confirmedIdentity = identity;
-          if (confirmedIdentity == null) return null;
-          // 旧记录自己的分类就是它的事实：拿它去后端核对 hash+title 即可。
-          // 不能再要求它等于**当前配置**的分类——用户改一次分类（或升级后默认
-          // 分类漂移）会让全部旧任务无法被认领（BUG-1879）。
-          final TorrentBackend? backend = _createExactTorrentBackend(config);
-          if (backend == null) return null;
-          try {
-            final List<TorrentSnapshot> snapshots = await session.whileOpen(
-              backend.listTorrents(category: probe.category),
-            );
-            for (final TorrentSnapshot snapshot in snapshots) {
-              if (snapshot.hash.toLowerCase() ==
-                      probe.torrentHash.toLowerCase() &&
-                  snapshot.name.trim() == probe.title.trim()) {
-                return LegacyTorrentBinding(
-                  torrentHash: snapshot.hash.toLowerCase(),
-                  title: snapshot.name,
-                  category: probe.category,
-                  backendKind: confirmedIdentity.kind,
-                  backendProfileId: confirmedIdentity.profileId,
-                  fingerprint: confirmedIdentity.fingerprint,
-                  backendTaskId: snapshot.hash.toLowerCase(),
-                  observedSavePath: snapshot.savePath,
-                );
-              }
+    return LegacyExternalDownloadBackend(
+      config: config,
+      identity: identity,
+      matcher: (LegacyTorrentProbe probe) async {
+        final TorrentBackend? backend = _createExactTorrentBackend(config);
+        if (backend == null) return null;
+        try {
+          for (final TorrentSnapshot snapshot in await backend.listTorrents(
+            category: probe.category,
+          )) {
+            if (snapshot.hash.toLowerCase() ==
+                    probe.torrentHash.toLowerCase() &&
+                snapshot.name.trim() == probe.title.trim()) {
+              return LegacyTorrentBinding(
+                torrentHash: snapshot.hash.toLowerCase(),
+                title: snapshot.name,
+                category: probe.category,
+                backendKind: identity.kind,
+                backendProfileId: identity.profileId,
+                fingerprint: identity.fingerprint,
+                backendTaskId: snapshot.hash.toLowerCase(),
+                observedSavePath: snapshot.savePath,
+              );
             }
-            return null;
-          } finally {
-            backend.close();
           }
-        },
-        // 旧版留下的订阅 JSON 没有可同时核对的 torrent hash/title/category，不能
-        // 仅因“当前恰好配置了一个后端”就把它接管。导入器会保留记录、禁用并标成
-        // needsAttention，等待用户明确重新确认实例与严格版本规则。
-        subscriptionBackendResolver: null,
-      ).importAll(),
+          return null;
+        } finally {
+          backend.close();
+        }
+      },
     );
-    for (final LegacyImportIssue issue in report.issues) {
-      ErrorLogService.instance.log(
-        'AppModel.videoDownloadLegacyImport.${issue.kind.name}',
-        '${issue.fileName}: ${issue.message}',
-        StackTrace.current,
-      );
-    }
   }
 
   Future<VideoDownloadBackendIdentity> _currentVideoDownloadBackendIdentity(
@@ -10673,7 +10667,7 @@ class AppModel
     profileId,
   );
 
-  /// 算出 resume 的保留集合（[db] 里的内置引擎任务 + 远程租约）。只读、不写
+  /// 算出 resume 的保留集合（[db] 里的内置引擎任务 + 远程租约 + 还没导入的旧 JSON 计划）。只读、不写
   /// 任何字段：写 [_embeddedTorrentKeepIds] 的是两类调用方各自的那一层——启动流程的
   /// [_refreshEmbeddedTorrentKeepIds]、资源回调的 [_refreshEmbeddedTorrentKeepIdsInCallback]。
   /// [db] 由调用方按自己握的那一代给，这里不读「当前的库」。
@@ -10683,7 +10677,12 @@ class AppModel
     final Set<String> leased = leases == null
         ? const <String>{}
         : await leases.hashes();
-    return <String>{...resumeIds, ...leased};
+    // 宿主步骤 `n1/legacy_plans_final` 还没提交时（导入失败，下次启动重做），`plans/`
+    // 里的旧计划仍是它们种子的所有者。
+    final Set<String> pendingLegacy = await pendingLegacyPlanTorrentIds(
+      await AppPaths.areaDirectory(AppStorageArea.animeDownloads),
+    );
+    return <String>{...resumeIds, ...leased, ...pendingLegacy};
   }
 
   /// 启动 / 恢复流程里刷新 [_embeddedTorrentKeepIds]（resume 剪枝的真相源）并返回它。

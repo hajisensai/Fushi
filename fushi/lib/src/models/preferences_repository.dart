@@ -2737,12 +2737,12 @@ class PreferencesRepository extends ChangeNotifier
   /// qBittorrent WebUI 连接配置（地址/账密/分类，JSON；见 [QbConnectionConfig]）。
   /// 番剧下载走外部 qb 实例，本配置为空视为功能未启用。
   QbConnectionConfig? get qbConnectionConfig => decodeQbConnectionConfig(
-    getPref('qb_connection_config', defaultValue: '') as String,
+    getPref(kQbConnectionConfigPrefKey, defaultValue: '') as String,
   );
 
   Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
     await setPref(
-      'qb_connection_config',
+      kQbConnectionConfigPrefKey,
       config == null ? '' : encodeQbConnectionConfig(config),
     );
     notifyListeners();
@@ -3097,11 +3097,11 @@ class PreferencesRepository extends ChangeNotifier
   /// 判断是否仍由同一个内置实例管理，不能被另一台机器的引擎隐式接管。
   Future<String> ensureVideoDownloadEmbeddedInstallationId() async {
     final String existing =
-        getPref('video_download_embedded_installation_id', defaultValue: '')
+        getPref(kVideoDownloadEmbeddedInstallationIdPrefKey, defaultValue: '')
             as String;
     if (existing.trim().isNotEmpty) return existing.trim();
     final String created = generateVideoDownloadInstallationId();
-    await setPref('video_download_embedded_installation_id', created);
+    await setPref(kVideoDownloadEmbeddedInstallationIdPrefKey, created);
     return created;
   }
 

@@ -36,7 +36,6 @@ import '../helpers/source_guard.dart';
 const List<String> _startupFlows = <String>[
   'Future<void> startDownloadCenter()',
   'Future<void> _launchVideoDownloadPipeline(',
-  'Future<void> _importLegacyVideoDownloads(',
   'Future<Set<String>> _refreshEmbeddedTorrentKeepIds(',
   'Future<void> _restoreEmbeddedTorrentSession(',
   'Future<void> _startVideoDownloadPipelineRuntime(',

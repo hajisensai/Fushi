@@ -190,6 +190,41 @@ void main() {
       );
     });
 
+    test('旧 JSON 计划由宿主步骤导入，未导入前其种子仍在保留集合里', () {
+      // 设计 batch3 §2.5 H4 / §3.11：导入是开库后、媒体服务启动前的宿主步骤（不挂在
+      // 下载中心、不受「浏览」模块门控制），完成写账本；下载中心不再自己导入。
+      final String hostSteps = _read('lib/src/storage/app_host_steps.dart');
+      expect(
+        hostSteps.contains('VideoDownloadLegacyImportStep('),
+        isTrue,
+        reason: 'n1/legacy_plans_final 必须登记成真实的 FileHostStep',
+      );
+      expect(
+        hostSteps.contains('PendingHostStep(V183HostStepId.n1LegacyPlansFinal'),
+        isFalse,
+        reason: 'N1 已实现，不能再是 PendingHostStep',
+      );
+      final String startBody = methodBody(
+        appModel,
+        'Future<void> startDownloadCenter()',
+      );
+      expect(
+        startBody.contains('Legacy'),
+        isFalse,
+        reason: '下载中心启动路径不再导入旧计划（宿主步骤已在开库后做完）',
+      );
+      expect(
+        methodBody(
+          appModel,
+          'Future<Set<String>> _loadEmbeddedTorrentKeepIds(',
+        ).contains('pendingLegacyPlanTorrentIds('),
+        isTrue,
+        reason:
+            '宿主步骤没提交前（导入失败、下次重做），plans/ 里的旧计划仍拥有它们的种子；'
+            '漏算 = 内置引擎恢复时把这些 .resume 剪掉',
+      );
+    });
+
     test('剪枝/恢复/保存的 keepIds 一律可空（哨兵能穿到底）', () {
       expect(host.contains('required Set<String>? keepIds,'), isTrue);
       expect(

@@ -1,11 +1,19 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/torrent/legacy_download_records.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_engine/media/torrent/anime_download_config.dart';
+import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart'
+    show pruneResumeFiles;
+import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
+    show loadEmbeddedTorrentResumeIds;
 import 'package:path/path.dart' as p;
 
 /// v182 落盘的旧计划 JSON 形状（写它的代码已删除；字段名按旧版逐字冻结，作为
@@ -70,13 +78,30 @@ Map<String, Object?> _v182SubscriptionJson(
   'lastError': subscription.lastError,
 };
 
+/// 外接 qBittorrent 后端（身份固定，便于断言）。
+const VideoDownloadBackendIdentity _qbIdentity = VideoDownloadBackendIdentity(
+  kind: 'qbittorrent',
+  profileId: 'default',
+  fingerprint: 'qb:local-instance',
+);
+
+const QbConnectionConfig _qbConfig = QbConnectionConfig(
+  backend: QbConnectionConfig.backendQbittorrent,
+  baseUrl: 'http://127.0.0.1:8080',
+  category: 'hibiki',
+);
+
+/// 宿主步骤 `n1/legacy_plans_final`（设计 batch3 §2.5 H4 / §3.11）：经 app 宿主步骤
+/// 执行器跑，导入与账本同一事务，完成后只补归档。
 void main() {
   late Directory root;
   late FushiDatabase database;
+  late List<LegacyImportIssue> issues;
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('fushi-legacy-v78-');
     database = FushiDatabase.forTesting(NativeDatabase.memory());
+    issues = <LegacyImportIssue>[];
   });
 
   tearDown(() async {
@@ -131,74 +156,100 @@ void main() {
         torrentHash: value.id.toUpperCase(),
         title: value.torrentTitle,
         category: value.qbCategory,
-        backendKind: 'qbittorrent',
+        backendKind: _qbIdentity.kind,
         backendTaskId: value.id,
-        backendProfileId: 'default',
-        fingerprint: 'qb:local-instance',
+        backendProfileId: _qbIdentity.profileId,
+        fingerprint: _qbIdentity.fingerprint,
         observedSavePath: r'Z:\downloads\Example Show',
       );
 
-  test(
-    'imports a confirmed plan atomically, archives JSON, and leaves subtitle '
-    'staging untouched',
-    () async {
-      final Directory staging = Directory(p.join(root.path, 'subs', 'plan'));
-      await staging.create(recursive: true);
-      final File subtitleFile = File(p.join(staging.path, 'episode-02.zh.ass'));
-      await subtitleFile.writeAsString('subtitle bytes');
-      final LegacyDownloadPlan legacy = plan(
-        subtitles: <LegacyPlanSubtitle>[
-          LegacyPlanSubtitle(
-            episode: 2,
-            fileName: 'episode-02.zh.ass',
-            stagedPath: subtitleFile.path,
-            language: 'zh',
-          ),
-        ],
+  LegacyDownloadBackend qbBackend(LegacyTorrentMatcher matcher) =>
+      LegacyExternalDownloadBackend(
+        config: _qbConfig,
+        identity: _qbIdentity,
+        matcher: matcher,
       );
-      final File source = await writePlan(legacy);
-      final VideoDownloadLegacyImporter importer = VideoDownloadLegacyImporter(
-        database: database,
+
+  /// app 宿主步骤执行器（D2-app / M2b 仍是占位），只跑本步骤。
+  Future<HostStepReport> runStep(
+    LegacyDownloadBackend backend, {
+    MigrationFaultInjector? faults,
+  }) => HostStepRunner(
+    db: database,
+    side: HostStepSide.app,
+    faults: faults,
+    steps: <HostStep>[
+      const PendingHostStep(V183HostStepId.d2LayoutApp, owner: 'D2-app'),
+      const PendingHostStep(V183HostStepId.m2LnreaderImport, owner: 'M2b'),
+      VideoDownloadLegacyImportStep(
         baseDirectory: root,
-        torrentMatcher: (LegacyTorrentProbe _) async => matchingBinding(legacy),
-      );
+        resolveBackend: () async => backend,
+        onIssue: issues.add,
+        now: () => DateTime.fromMillisecondsSinceEpoch(3000),
+      ),
+    ],
+  ).run();
 
-      final LegacyVideoDownloadImportReport report = await importer.importAll();
+  Future<String?> ledgerKind() async =>
+      (await database
+              .customSelect(
+                'SELECT kind FROM schema_migration_segments WHERE segment_id = ?',
+                variables: <Variable<Object>>[
+                  Variable<String>(V183HostStepId.n1LegacyPlansFinal.id),
+                ],
+              )
+              .getSingleOrNull())
+          ?.read<String>('kind');
 
-      expect(report.importedPlans, 1);
-      expect(report.quarantinedFiles, isEmpty);
-      expect(source.existsSync(), isFalse);
-      expect(
-        File(
-          p.join(
-            root.path,
-            'legacy_import_archive',
-            'plans',
-            p.basename(source.path),
-          ),
-        ).existsSync(),
-        isTrue,
-      );
-      expect(subtitleFile.readAsStringSync(), 'subtitle bytes');
+  File archived(String kind, String name) =>
+      File(p.join(root.path, 'legacy_import_archive', kind, name));
 
-      final VideoDownloadJobRow job =
-          (await database.getVideoDownloadJobs()).single;
-      expect(job.lifecycle, VideoDownloadJobLifecycle.active);
-      expect(job.stage, VideoDownloadJobStage.download);
-      expect(job.organizationPolicy, 'legacy');
-      expect(job.backendKind, 'qbittorrent');
-      expect(job.backendProfileId, 'default');
-      expect(job.fingerprint, 'qb:local-instance');
-      expect(job.torrentHash, legacy.id);
-      expect(job.observedSavePath, r'Z:\downloads\Example Show');
+  test('imports a confirmed plan in the ledger transaction, archives JSON, and '
+      'leaves subtitle staging untouched', () async {
+    final Directory staging = Directory(p.join(root.path, 'subs', 'plan'));
+    await staging.create(recursive: true);
+    final File subtitleFile = File(p.join(staging.path, 'episode-02.zh.ass'));
+    await subtitleFile.writeAsString('subtitle bytes');
+    final LegacyDownloadPlan legacy = plan(
+      subtitles: <LegacyPlanSubtitle>[
+        LegacyPlanSubtitle(
+          episode: 2,
+          fileName: 'episode-02.zh.ass',
+          stagedPath: subtitleFile.path,
+          language: 'zh',
+        ),
+      ],
+    );
+    final File source = await writePlan(legacy);
 
-      final VideoDownloadJobSubtitleRow subtitle =
-          (await database.getVideoDownloadJobSubtitles(job.jobId)).single;
-      expect(subtitle.status, VideoDownloadJobSubtitleStatus.staged);
-      expect(subtitle.stagedPath, subtitleFile.path);
-      expect(subtitle.finalPath, isNull);
-    },
-  );
+    final HostStepReport report = await runStep(
+      qbBackend((LegacyTorrentProbe _) async => matchingBinding(legacy)),
+    );
+
+    expect(report.applied, <V183HostStepId>[V183HostStepId.n1LegacyPlansFinal]);
+    expect(await ledgerKind(), 'host');
+    expect(issues, isEmpty);
+    expect(source.existsSync(), isFalse);
+    expect(archived('plans', p.basename(source.path)).existsSync(), isTrue);
+    expect(subtitleFile.readAsStringSync(), 'subtitle bytes');
+
+    final VideoDownloadJobRow job =
+        (await database.getVideoDownloadJobs()).single;
+    expect(job.lifecycle, VideoDownloadJobLifecycle.active);
+    expect(job.stage, VideoDownloadJobStage.download);
+    expect(job.organizationPolicy, 'legacy');
+    expect(job.backendKind, 'qbittorrent');
+    expect(job.backendProfileId, 'default');
+    expect(job.fingerprint, 'qb:local-instance');
+    expect(job.torrentHash, legacy.id);
+    expect(job.observedSavePath, r'Z:\downloads\Example Show');
+
+    final VideoDownloadJobSubtitleRow subtitle =
+        (await database.getVideoDownloadJobSubtitles(job.jobId)).single;
+    expect(subtitle.status, VideoDownloadJobSubtitleStatus.staged);
+    expect(subtitle.stagedPath, subtitleFile.path);
+    expect(subtitle.finalPath, isNull);
+  });
 
   for (final (String, String) kinds in <(String, String)>[
     (LegacyDownloadPlan.kindBook, 'novel'),
@@ -209,15 +260,10 @@ void main() {
     test('preserves the domain and backend of legacy ${kinds.$1}', () async {
       final LegacyDownloadPlan legacy = plan(contentKind: kinds.$1);
       await writePlan(legacy);
-      final LegacyVideoDownloadImportReport report =
-          await VideoDownloadLegacyImporter(
-            database: database,
-            baseDirectory: root,
-            torrentMatcher: (LegacyTorrentProbe _) async =>
-                matchingBinding(legacy),
-          ).importAll();
+      await runStep(
+        qbBackend((LegacyTorrentProbe _) async => matchingBinding(legacy)),
+      );
 
-      expect(report.importedPlans, 1);
       final VideoDownloadJobRow job =
           (await database.getVideoDownloadJobs()).single;
       final bool isAuto = kinds.$1 == LegacyDownloadPlan.kindAuto;
@@ -240,23 +286,21 @@ void main() {
   }
 
   test(
-    'requires hash, title, and category before binding a legacy backend',
+    'external backend: requires hash, title, and category before binding',
     () async {
       final LegacyDownloadPlan legacy = plan();
       await writePlan(legacy);
-      final VideoDownloadLegacyImporter importer = VideoDownloadLegacyImporter(
-        database: database,
-        baseDirectory: root,
-        torrentMatcher: (LegacyTorrentProbe _) async => LegacyTorrentBinding(
-          torrentHash: legacy.id,
-          title: '${legacy.torrentTitle} mismatch',
-          category: legacy.qbCategory,
-          backendKind: 'qbittorrent',
-          fingerprint: 'qb:must-not-bind',
+      await runStep(
+        qbBackend(
+          (LegacyTorrentProbe _) async => LegacyTorrentBinding(
+            torrentHash: legacy.id,
+            title: '${legacy.torrentTitle} mismatch',
+            category: legacy.qbCategory,
+            backendKind: 'qbittorrent',
+            fingerprint: 'qb:must-not-bind',
+          ),
         ),
       );
-
-      final LegacyVideoDownloadImportReport report = await importer.importAll();
       final VideoDownloadJobRow job =
           (await database.getVideoDownloadJobs()).single;
 
@@ -265,22 +309,34 @@ void main() {
       expect(job.fingerprint, startsWith('legacy-unbound:'));
       expect(job.lastError, contains('hash, title, and category'));
       expect(
-        report.issues.map((LegacyImportIssue issue) => issue.kind),
+        issues.map((LegacyImportIssue issue) => issue.kind),
         contains(LegacyImportIssueKind.backendUnconfirmed),
       );
     },
   );
 
+  test('external backend unreachable: plan is kept and actionable', () async {
+    final LegacyDownloadPlan legacy = plan();
+    await writePlan(legacy);
+    await runStep(
+      qbBackend(
+        (LegacyTorrentProbe _) async =>
+            throw const SocketException('connection refused'),
+      ),
+    );
+    final VideoDownloadJobRow job =
+        (await database.getVideoDownloadJobs()).single;
+    expect(job.lifecycle, VideoDownloadJobLifecycle.needsAttention);
+    expect(job.backendKind, 'legacy');
+    expect(await ledgerKind(), 'host');
+  });
+
   test('missing legacy collection is nulled and made actionable', () async {
     final LegacyDownloadPlan legacy = plan(collectionId: 999);
     await writePlan(legacy);
-    final VideoDownloadLegacyImporter importer = VideoDownloadLegacyImporter(
-      database: database,
-      baseDirectory: root,
-      torrentMatcher: (LegacyTorrentProbe _) async => matchingBinding(legacy),
+    await runStep(
+      qbBackend((LegacyTorrentProbe _) async => matchingBinding(legacy)),
     );
-
-    final LegacyVideoDownloadImportReport report = await importer.importAll();
     final VideoDownloadJobRow job =
         (await database.getVideoDownloadJobs()).single;
 
@@ -288,159 +344,246 @@ void main() {
     expect(job.lifecycle, VideoDownloadJobLifecycle.needsAttention);
     expect(job.lastError, contains('collection is unavailable'));
     expect(
-      report.issues.map((LegacyImportIssue issue) => issue.kind),
+      issues.map((LegacyImportIssue issue) => issue.kind),
       contains(LegacyImportIssueKind.missingReference),
     );
   });
 
   test(
-    'replaying a committed file is idempotent and only finishes archive',
+    'embedded engine: binds by installation identity + infohash without '
+    'contacting the engine, and the .resume survives the next prune',
     () async {
       final LegacyDownloadPlan legacy = plan();
-      final File original = await writePlan(legacy);
-      final VideoDownloadLegacyImporter importer = VideoDownloadLegacyImporter(
-        database: database,
-        baseDirectory: root,
-        torrentMatcher: (LegacyTorrentProbe _) async => matchingBinding(legacy),
+      await writePlan(legacy);
+      final Directory resumeDir = Directory(p.join(root.path, 'resume'));
+      await resumeDir.create(recursive: true);
+      final File resume = File(p.join(resumeDir.path, '${legacy.id}.resume'));
+      await resume.writeAsString('resume bytes');
+
+      // 导入前（宿主步骤还没提交）：plans/ 里的计划仍拥有它的种子。
+      expect(await pendingLegacyPlanTorrentIds(root), <String>{legacy.id});
+
+      await runStep(
+        const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
       );
-      await importer.importAll();
 
-      final File archived = File(
-        p.join(
-          root.path,
-          'legacy_import_archive',
-          'plans',
-          p.basename(original.path),
-        ),
+      final String installationId = PrefCodec.decode<String>(
+        (await database.getPref(kVideoDownloadEmbeddedInstallationIdPrefKey))!,
+        '',
       );
-      await Directory(p.dirname(original.path)).create(recursive: true);
-      await original.writeAsBytes(await archived.readAsBytes());
+      expect(installationId, isNotEmpty);
+      final VideoDownloadBackendIdentity identity =
+          buildVideoDownloadBackendIdentity(
+            config: const QbConnectionConfig(),
+            resolvedBackend: QbConnectionConfig.backendEmbedded,
+            embeddedInstallationId: installationId,
+          );
+      final VideoDownloadJobRow job =
+          (await database.getVideoDownloadJobs()).single;
+      expect(job.backendKind, 'embedded');
+      expect(job.fingerprint, identity.fingerprint);
+      expect(job.backendProfileId, identity.profileId);
+      expect(job.backendTaskId, legacy.id);
+      expect(job.torrentHash, legacy.id);
+      expect(job.lifecycle, VideoDownloadJobLifecycle.active);
+      expect(issues, isEmpty);
 
-      final LegacyVideoDownloadImportReport second = await importer.importAll();
-
-      expect(second.importedPlans, 0);
-      expect(second.alreadyImportedFiles, 1);
-      expect(await database.getVideoDownloadJobs(), hasLength(1));
-      expect(original.existsSync(), isFalse);
+      // 导入后：JSON 已归档，保留集合改由任务行给出，resume 不被剪。
+      expect(await pendingLegacyPlanTorrentIds(root), isEmpty);
+      final Set<String> keepIds = await loadEmbeddedTorrentResumeIds(database);
+      expect(keepIds, contains(legacy.id));
+      expect(pruneResumeFiles(resumeDir: resumeDir.path, keepIds: keepIds), 0);
+      expect(resume.readAsStringSync(), 'resume bytes');
     },
   );
 
   test(
-    'imports processed episodes and quarantines corrupt neighbours',
+    'embedded engine: reuses an existing installation id instead of minting one',
     () async {
-      final LegacyDownloadSubscription subscription =
-          LegacyDownloadSubscription(
-            id: 'legacy-subscription-id',
-            createdAtMs: 2000,
-            anilistId: 84,
-            seriesTitle: 'Subscribed Show',
-            nyaaQuery: 'Subscribed Show',
-            category: '1_2',
-            trustedOnly: true,
-            releaseGroup: 'Group',
-            resolution: '1080p',
-            jimakuEntryId: 99,
-            jimakuEntryName: 'Subscribed Show',
-            jimakuLanguage: 'ja',
-            startAfterEpisode: 1,
-            processedEpisodes: const <int>{2, 4},
-            lastCheckedAtMs: 2100,
-            lastMatchedAtMs: 2200,
-          );
-      await writeSubscription(subscription);
-      final Directory subscriptionDirectory = Directory(
-        p.join(root.path, 'subscriptions'),
+      await database.setPref(
+        kVideoDownloadEmbeddedInstallationIdPrefKey,
+        PrefCodec.encode('install-1'),
       );
-      final File corrupt = File(p.join(subscriptionDirectory.path, 'bad.json'));
-      await corrupt.writeAsString('{not-json');
-      final VideoDownloadLegacyImporter importer = VideoDownloadLegacyImporter(
-        database: database,
-        baseDirectory: root,
-        subscriptionBackendResolver: (LegacyDownloadSubscription _) async =>
-            const LegacySubscriptionBackendBinding(
-              backendKind: 'embedded',
-              fingerprint: 'embedded:install-id',
-              category: 'hibiki',
-            ),
-        now: () => DateTime.fromMillisecondsSinceEpoch(3000),
+      await writePlan(plan());
+      await runStep(
+        const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
       );
-
-      final LegacyVideoDownloadImportReport report = await importer.importAll();
-
-      expect(report.importedSubscriptions, 1);
-      expect(report.importedSubscriptionItems, 2);
-      expect(report.quarantinedFiles, <String>['bad.json']);
+      final VideoDownloadJobRow job =
+          (await database.getVideoDownloadJobs()).single;
       expect(
-        File(
-          p.join(
-            root.path,
-            'legacy_import_quarantine',
-            'subscriptions',
-            'bad.json',
-          ),
-        ).existsSync(),
-        isTrue,
-      );
-      final VideoDownloadSubscriptionRow row =
-          (await database.getVideoDownloadSubscriptions()).single;
-      expect(row.enabled, isTrue);
-      expect(row.organizationPolicy, 'legacy');
-      expect(row.subtitlePolicy, 'required');
-      expect(row.nextCheckAt, 3000);
-      final Map<String, dynamic> filters =
-          jsonDecode(row.filterJson) as Map<String, dynamic>;
-      expect(filters['strict'], isTrue);
-      expect(filters['releaseGroup'], 'Group');
-      expect(filters['resolution'], '1080p');
-      expect(filters['trustedOnly'], isTrue);
-
-      final List<VideoDownloadSubscriptionItemRow> items = await database
-          .getVideoDownloadSubscriptionItems(row.subscriptionId);
-      expect(
-        items.map(
-          (VideoDownloadSubscriptionItemRow item) => item.logicalItemKey,
-        ),
-        <String>['S01E02', 'S01E04'],
-      );
-      expect(
-        items.every(
-          (VideoDownloadSubscriptionItemRow item) =>
-              item.status == VideoDownloadSubscriptionItemStatus.processed,
-        ),
-        isTrue,
+        job.fingerprint,
+        buildVideoDownloadBackendIdentity(
+          config: const QbConnectionConfig(),
+          resolvedBackend: QbConnectionConfig.backendEmbedded,
+          embeddedInstallationId: 'install-1',
+        ).fingerprint,
       );
     },
   );
 
-  test('keeps an unbound legacy subscription visible but disabled', () async {
+  test('crash before the ledger transaction: nothing recorded, JSON stays and '
+      'still owns its torrent; the next launch imports it', () async {
+    final LegacyDownloadPlan legacy = plan();
+    final File source = await writePlan(legacy);
+    await expectLater(
+      runStep(
+        const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+        faults: _CrashAt(MigrationFaultPoint.hostStepAfterPrepare),
+      ),
+      throwsStateError,
+    );
+    expect(await ledgerKind(), isNull);
+    expect(await database.getVideoDownloadJobs(), isEmpty);
+    expect(source.existsSync(), isTrue);
+    expect(await pendingLegacyPlanTorrentIds(root), <String>{legacy.id});
+
+    await runStep(
+      const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+    );
+    expect(await ledgerKind(), 'host');
+    expect(await database.getVideoDownloadJobs(), hasLength(1));
+    expect(source.existsSync(), isFalse);
+  });
+
+  test(
+    'crash after commit, before archive: the next launch only archives',
+    () async {
+      final LegacyDownloadPlan legacy = plan();
+      final File source = await writePlan(legacy);
+      await expectLater(
+        runStep(
+          const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+          faults: _CrashAt(MigrationFaultPoint.hostStepAfterCommit),
+        ),
+        throwsStateError,
+      );
+      expect(await ledgerKind(), 'host');
+      expect(source.existsSync(), isTrue);
+
+      final HostStepReport second = await runStep(
+        const LegacyUnavailableDownloadBackend(),
+      );
+      expect(second.alreadyDone, <V183HostStepId>[
+        V183HostStepId.n1LegacyPlansFinal,
+      ]);
+      expect(source.existsSync(), isFalse);
+      expect(archived('plans', p.basename(source.path)).existsSync(), isTrue);
+      final VideoDownloadJobRow job =
+          (await database.getVideoDownloadJobs()).single;
+      expect(job.backendKind, 'embedded', reason: '已完成的步骤不再改库');
+    },
+  );
+
+  test('binds subscriptions to the configured backend and quarantines corrupt '
+      'neighbours with a visible report row', () async {
     final LegacyDownloadSubscription subscription = LegacyDownloadSubscription(
-      id: 'unbound',
-      createdAtMs: 100,
-      anilistId: 12,
-      seriesTitle: 'Unbound Show',
-      nyaaQuery: 'Unbound Show',
-      category: '1_0',
+      id: 'legacy-subscription-id',
+      createdAtMs: 2000,
+      anilistId: 84,
+      seriesTitle: 'Subscribed Show',
+      nyaaQuery: 'Subscribed Show',
+      category: '1_2',
+      trustedOnly: true,
       releaseGroup: 'Group',
-      startAfterEpisode: 0,
+      resolution: '1080p',
+      jimakuEntryId: 99,
+      jimakuEntryName: 'Subscribed Show',
+      jimakuLanguage: 'ja',
+      startAfterEpisode: 1,
+      processedEpisodes: const <int>{2, 4},
+      lastCheckedAtMs: 2100,
+      lastMatchedAtMs: 2200,
     );
     await writeSubscription(subscription);
+    final File corrupt = File(p.join(root.path, 'subscriptions', 'bad.json'));
+    await corrupt.writeAsString('{not-json');
 
-    final LegacyVideoDownloadImportReport report =
-        await VideoDownloadLegacyImporter(
-          database: database,
-          baseDirectory: root,
-        ).importAll();
+    final HostStepReport report = await runStep(
+      qbBackend((LegacyTorrentProbe _) async => null),
+    );
+
+    expect(report.applied, <V183HostStepId>[V183HostStepId.n1LegacyPlansFinal]);
+    expect(
+      File(
+        p.join(
+          root.path,
+          'legacy_import_quarantine',
+          'subscriptions',
+          'bad.json',
+        ),
+      ).existsSync(),
+      isTrue,
+    );
+    expect(corrupt.existsSync(), isFalse);
+    expect(
+      issues.map((LegacyImportIssue issue) => issue.kind),
+      contains(LegacyImportIssueKind.corruptFile),
+    );
+    final VideoDownloadJobRow reportRow =
+        (await database.getVideoDownloadJobs()).single;
+    expect(reportRow.resourceProvider, 'legacy-import-report');
+    expect(reportRow.lifecycle, VideoDownloadJobLifecycle.needsAttention);
+
     final VideoDownloadSubscriptionRow row =
         (await database.getVideoDownloadSubscriptions()).single;
+    expect(row.enabled, isTrue);
+    expect(row.backendKind, _qbIdentity.kind);
+    expect(row.fingerprint, _qbIdentity.fingerprint);
+    expect(row.category, _qbConfig.category);
+    expect(row.organizationPolicy, 'legacy');
+    expect(row.subtitlePolicy, 'required');
+    expect(row.nextCheckAt, 3000);
+    final Map<String, dynamic> filters =
+        jsonDecode(row.filterJson) as Map<String, dynamic>;
+    expect(filters['strict'], isTrue);
+    expect(filters['releaseGroup'], 'Group');
+    expect(filters['resolution'], '1080p');
+    expect(filters['trustedOnly'], isTrue);
 
-    expect(row.enabled, isFalse);
-    expect(row.backendKind, 'legacy');
-    expect(row.lastError, startsWith('needsAttention:'));
+    final List<VideoDownloadSubscriptionItemRow> items = await database
+        .getVideoDownloadSubscriptionItems(row.subscriptionId);
     expect(
-      report.issues.map((LegacyImportIssue issue) => issue.kind),
-      contains(LegacyImportIssueKind.backendUnconfirmed),
+      items.map((VideoDownloadSubscriptionItemRow item) => item.logicalItemKey),
+      <String>['S01E02', 'S01E04'],
+    );
+    expect(
+      items.every(
+        (VideoDownloadSubscriptionItemRow item) =>
+            item.status == VideoDownloadSubscriptionItemStatus.processed,
+      ),
+      isTrue,
     );
   });
+
+  test(
+    'without a usable backend a subscription stays visible but disabled',
+    () async {
+      await writeSubscription(
+        LegacyDownloadSubscription(
+          id: 'unbound',
+          createdAtMs: 100,
+          anilistId: 12,
+          seriesTitle: 'Unbound Show',
+          nyaaQuery: 'Unbound Show',
+          category: '1_0',
+          releaseGroup: 'Group',
+          startAfterEpisode: 0,
+        ),
+      );
+
+      await runStep(const LegacyUnavailableDownloadBackend());
+      final VideoDownloadSubscriptionRow row =
+          (await database.getVideoDownloadSubscriptions()).single;
+
+      expect(row.enabled, isFalse);
+      expect(row.backendKind, 'legacy');
+      expect(row.lastError, startsWith('needsAttention:'));
+      expect(
+        issues.map((LegacyImportIssue issue) => issue.kind),
+        contains(LegacyImportIssueKind.backendUnconfirmed),
+      );
+    },
+  );
 
   // 设计 batch3 §3.11：Jimaku 意图（字幕待反查 / 待对时间轴）与非视频内容种类
   // 已能映射进任务表，不需要加列。这里用 v182 真实落盘的原样 JSON（含旧版才有的
@@ -485,28 +628,38 @@ void main() {
         }),
       );
 
-      final LegacyVideoDownloadImportReport report =
-          await VideoDownloadLegacyImporter(
-            database: database,
-            baseDirectory: root,
-          ).importAll();
+      await runStep(
+        const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+      );
 
-      expect(report.importedPlans, 2);
-      expect(report.quarantinedFiles, isEmpty);
       final Map<String, VideoDownloadJobRow> jobs =
           <String, VideoDownloadJobRow>{
             for (final VideoDownloadJobRow job
                 in await database.getVideoDownloadJobs())
               job.torrentHash!: job,
           };
+      expect(jobs, hasLength(2));
       final VideoDownloadJobRow video = jobs[videoHash]!;
       expect(video.mediaKind, 'tv');
       expect(video.subtitlePolicy, 'bestEffort');
       expect(video.externalId, '7');
+      expect(video.backendKind, 'embedded');
       final VideoDownloadJobRow audiobook = jobs[audiobookHash]!;
       expect(audiobook.mediaKind, 'audiobook');
       expect(audiobook.organizationPolicy, 'discovery-audiobook');
       expect(audiobook.subtitlePolicy, 'none');
     },
   );
+}
+
+/// 到达 [point] 时抛 [StateError]（模拟进程在该处崩溃）。
+final class _CrashAt implements MigrationFaultInjector {
+  _CrashAt(this.point);
+
+  final MigrationFaultPoint point;
+
+  @override
+  void reached(MigrationFaultPoint reached, String stepId, {String? label}) {
+    if (reached == point) throw StateError('crash at ${point.name}');
+  }
 }
