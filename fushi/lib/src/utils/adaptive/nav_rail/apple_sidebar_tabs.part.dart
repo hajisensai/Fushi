@@ -156,10 +156,7 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
       widget.libraryHost?.addListener(_onLibraryRows);
     }
     if (oldWidget.tabBar != widget.tabBar) {
-      _t.animateTo(
-        widget.tabBar ? 1 : 0,
-        animate: fushiExpressiveMotionEnabled(context),
-      );
+      _t.animateTo(widget.tabBar ? 1 : 0, animate: fushiMotionEnabled(context));
     }
   }
 
@@ -1189,7 +1186,7 @@ class _AppleMorphDestinationState extends State<_AppleMorphDestination> {
                   behavior: HitTestBehavior.opaque,
                   onTap: widget.onSelect,
                   child: AnimatedContainer(
-                    duration: widget.fillDuration,
+                    duration: fushiMotionDuration(context, widget.fillDuration),
                     curve: FushiMotion.standard,
                     decoration: BoxDecoration(
                       color: background,

@@ -329,7 +329,6 @@ class _FushiMineNoticeStackState extends State<FushiMineNoticeStack> {
     final List<MineNoticeEntry> entries = _c.entries;
     if (entries.isEmpty) return const SizedBox.shrink();
     final bool expanded = entries.length > 1 && (_hovering || _pinnedOpen);
-    final bool motion = fushiMotionEnabled(context);
     final Widget content = expanded
         ? _buildList(context, entries)
         : _buildCollapsed(context, entries);
@@ -352,7 +351,7 @@ class _FushiMineNoticeStackState extends State<FushiMineNoticeStack> {
           _syncPause();
         },
         child: FushiAnimatedSize(
-          duration: motion ? FushiMotion.medium : Duration.zero,
+          duration: fushiMotionDuration(context, FushiMotion.medium),
           curve: FushiMotion.standard,
           // 卡片贴在起始侧（左下 / 视频左上，RTL 镜像）：展开 / 收起时起始边不动
           // （反馈 RZpvO4Dl3y）。
@@ -371,9 +370,8 @@ class _FushiMineNoticeStackState extends State<FushiMineNoticeStack> {
     final bool bottom = widget.anchor == MineNoticeStackAnchor.bottom;
     final bool dark = Theme.of(context).brightness == Brightness.dark;
     final bool eink = isEinkTheme(context);
-    final bool motion = fushiMotionEnabled(context);
     final Widget frontCard = AnimatedSwitcher(
-      duration: motion ? FushiMotion.medium : Duration.zero,
+      duration: fushiMotionDuration(context, FushiMotion.medium),
       switchInCurve: FushiMotion.enter,
       switchOutCurve: FushiMotion.exit,
       layoutBuilder: (Widget? current, List<Widget> previous) => Stack(

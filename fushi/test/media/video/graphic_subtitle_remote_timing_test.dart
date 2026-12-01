@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Rect, Size;
@@ -754,7 +755,7 @@ void main() {
             videoId: 'video/show ep',
             track: pgs,
             containerOrdinal: 1,
-            episodeIndex: 3,
+            episodeIndex: HostEpisodeIndex(3),
             tempDirectory: () async => tmp,
           );
       expect(input, isA<GraphicSubtitleTimingHostTrack>());
@@ -780,7 +781,7 @@ void main() {
                     videoId: 'v',
                     track: pgs,
                     containerOrdinal: 1,
-                    episodeIndex: 0,
+                    episodeIndex: HostEpisodeIndex.single,
                     tempDirectory: () async => tmp,
                   )!
                   as GraphicSubtitleTimingHostTrack)
@@ -799,7 +800,7 @@ void main() {
                   videoId: 'v',
                   track: pgs,
                   containerOrdinal: 1,
-                  episodeIndex: 0,
+                  episodeIndex: HostEpisodeIndex.single,
                   tempDirectory: () async => tmp,
                 )!
                 as GraphicSubtitleTimingHostTrack)
@@ -815,7 +816,7 @@ void main() {
           videoId: 'v',
           track: pgs,
           containerOrdinal: 1,
-          episodeIndex: 0,
+          episodeIndex: HostEpisodeIndex.single,
           tempDirectory: () async => Directory.systemTemp,
         ),
         isNull,
@@ -842,7 +843,7 @@ class _FakeInterconnectClient extends _FakePlainClient
     String id,
     File dest, {
     required int embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     calls.add('track $id s$embeddedStreamIndex e$episodeIndex');
     if (trackFails) throw const HttpException('404');
@@ -854,7 +855,7 @@ class _FakeInterconnectClient extends _FakePlainClient
     String id,
     File dest, {
     required int embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     calls.add('header $id s$embeddedStreamIndex e$episodeIndex');
     if (headerFails) throw const HttpException('404');

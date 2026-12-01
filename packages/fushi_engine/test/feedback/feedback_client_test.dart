@@ -541,4 +541,79 @@ void main() {
       throwsStateError,
     );
   });
+  test('槽位校验只认生成的线协议常量：契约里的槽位全放行，越界的 s{n} / f{n} 本机就拒', () async {
+    final h = _harness(
+      (http.Request r) async => r.method == 'GET'
+          ? http.Response.bytes(<int>[1, 2, 3], 200)
+          : _json(<String, dynamic>{'slot': r.url.pathSegments.last}, 201),
+      identity: _id,
+    );
+    final Uint8List bytes = Uint8List.fromList(<int>[0x1f, 0x8b, 0]);
+    for (final String slot in <String>[
+      FeedbackLimits.logSlot,
+      ...FeedbackLimits.screenshotSlots,
+    ]) {
+      await h.client.uploadFeedbackAttachment('abcdefghij', 'tk', slot, bytes);
+      expect(h.requests.last.url.pathSegments.last, slot);
+    }
+    for (final String slot in FeedbackLimits.screenshotSlots) {
+      expect(await h.client.feedbackScreenshot('abcdefghij', 'tk', slot), <int>[
+        1,
+        2,
+        3,
+      ]);
+      expect(h.requests.last.url.pathSegments.last, slot);
+    }
+    for (final String slot in FeedbackLimits.fileSlots) {
+      await h.client.uploadFeedbackFile(
+        'abcdefghij',
+        'tk',
+        slot: slot,
+        name: 'a.md',
+        body: Stream<List<int>>.value(<int>[0x61]),
+        length: 1,
+      );
+      expect(h.requests.last.url.pathSegments.last, slot);
+    }
+    final int sent = h.requests.length;
+
+    final String sOver = 's${FeedbackLimits.screenshots}';
+    final String fOver = 'f${FeedbackLimits.files}';
+    for (final String bad in <String>[sOver, fOver, FeedbackLimits.videoSlot]) {
+      expect(
+        () => h.client.uploadFeedbackAttachment('abcdefghij', 'tk', bad, bytes),
+        throwsArgumentError,
+        reason: bad,
+      );
+    }
+    for (final String bad in <String>[
+      sOver,
+      FeedbackLimits.logSlot,
+      FeedbackLimits.fileSlot(0),
+    ]) {
+      expect(
+        () => h.client.feedbackScreenshot('abcdefghij', 'tk', bad),
+        throwsArgumentError,
+        reason: bad,
+      );
+    }
+    for (final String bad in <String>[
+      fOver,
+      FeedbackLimits.screenshotSlot(0),
+    ]) {
+      expect(
+        () => h.client.uploadFeedbackFile(
+          'abcdefghij',
+          'tk',
+          slot: bad,
+          name: 'a.md',
+          body: const Stream<List<int>>.empty(),
+          length: 1,
+        ),
+        throwsArgumentError,
+        reason: bad,
+      );
+    }
+    expect(h.requests.length, sent, reason: '越界槽位不该发出请求');
+  });
 }

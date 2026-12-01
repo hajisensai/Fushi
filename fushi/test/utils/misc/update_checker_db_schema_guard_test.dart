@@ -1,3 +1,4 @@
+import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:convert';
 import 'dart:io';
 

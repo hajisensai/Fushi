@@ -100,7 +100,48 @@ const int kSchedProtocol = 1;
 /// single job whose remote copy failed waited for it forever); a daemon
 /// takes its `.alive` lock under admission.lock, where the scan that
 /// deletes unheld `.alive` files runs.
-const int kSchedGeneration = 11;
+///
+/// 12: an analyze job is the analyzer as typed (`flutter analyze` or `dart
+/// analyze`) run from its package directory (fushi/ or packages/<name>/)
+/// over checkout-relative paths in any dist package (SchedAnalyzeWork
+/// tool / dir; worker_analyze.sh reads `<tool> <dir>` and then the paths on
+/// stdin); a generation-11 client's analyze still goes out in its old form
+/// (SchedAnalyzeWork.legacy).
+///
+/// 13: remote nodes have a memory budget (defaultHeavyBudgetMb of the RAM
+/// their probe reports as `mem_total_mb`) and a remote task books its job's
+/// memory against it, as a local one does; before, remote tasks booked 0 MB
+/// and self-linux (16 GB, no swap, 2 slots) OOM-killed the analysis server
+/// of a full analyze that ran next to a test batch (exit 247).
+///
+/// 14: an analyze on another machine books by that machine's OS
+/// (schedAnalyzeBookMbOn), not the number its client measured here.
+///
+/// 15: remote workers report the peak memory of their work's process group
+/// and end it past DIST_MEM_CAP_MB; a remote batch books the p90 of what its
+/// kind measured on that node (else the kind's ceiling) instead of a table
+/// per OS; a prepare the machine itself refuses (untrusted mount point)
+/// leaves the node unhealthy for hours.
+///
+/// 16: a kind not yet measured on a remote node books its ceiling held to
+/// the node's budget (schedUnmeasuredBookMb), so a slot someone else holds
+/// no longer keeps every batch of it off the node.
+///
+/// 17: 16 withdrawn -- an unmeasured kind books its ceiling again (beside a
+/// slot someone else holds an analyze held to the budget is the OOM 13
+/// fixed); this number only retires a running 16.
+///
+/// 18: remote workers on trusted Linux / macOS admit each batch by the
+/// machine's available memory (DIST_MEM_NEED_MB / DIST_MEM_FLOOR_MB, a
+/// reservation per admitted batch); there a slot someone else holds no
+/// longer ends a node's idleness, and a refusal rests the node
+/// (SchedRemoteFailureKind.memory).
+///
+/// 19: the admission by memory counts only for a job whose snapshot's
+/// worker_proc.sh admits (SchedJob.workerAdmitsMemory, read from the
+/// snapshot): an older snapshot keeps the older rule beside a slot someone
+/// else holds. Worker scripts wait for their children through wp_wait.
+const int kSchedGeneration = 19;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

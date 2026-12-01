@@ -533,4 +533,113 @@ void main() {
       expect(distLastProgressLine(''), 'no output at all');
     });
   });
+
+  test('a worker\'s memory lines: its peak and passing its ceiling; '
+      'anything else is output', () {
+    expect(distWorkerMemoryLine('$kDistPeakMarker 9876'), (
+      peakMb: 9876,
+      overCap: null,
+      memShort: null,
+    ));
+    expect(distWorkerMemoryLine('$kDistOverCapMarker 13928 14100'), (
+      peakMb: null,
+      overCap: (capMb: 13928, seenMb: 14100),
+      memShort: null,
+    ));
+    expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908 1000 1024'), (
+      peakMb: null,
+      overCap: null,
+      memShort: (needMb: 9040, availMb: 9908, heldMb: 1000, floorMb: 1024),
+    ));
+    expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908'), isNull);
+    expect(distWorkerMemoryLine('$kDistPeakMarker lots'), isNull);
+    expect(distWorkerMemoryLine('No issues found!'), isNull);
+    // The markers are worker_proc.sh's.
+    final String proc = File(
+      'tool/dist_test/worker_proc.sh',
+    ).readAsStringSync();
+    expect(proc, contains("WP_PEAK='$kDistPeakMarker'"));
+    expect(proc, contains("WP_OVER_CAP='$kDistOverCapMarker'"));
+    expect(proc, contains("WP_MEM_SHORT='$kDistMemShortMarker'"));
+    expect(proc, contains('WP_MEM_SHORT_EXIT=$kDistMemShortExit'));
+  });
+
+  test('a snapshot\'s worker scripts are known to admit by the machine\'s '
+      'memory by the copy in that snapshot, not by this tool', () async {
+    final String proc = File(
+      kDistWorkerProcPath.substring('fushi/'.length),
+    ).readAsStringSync();
+    expect(distWorkerProcAdmitsMemory(proc), isTrue);
+    expect(
+      distWorkerProcAdmitsMemory(
+        proc.replaceAll(RegExp(r'^WP_MEM_SHORT=.*$', multiLine: true), ''),
+      ),
+      isFalse,
+    );
+
+    final Directory repo = Directory.systemTemp.createTempSync('snap_adm_');
+    addTearDown(() => repo.deleteSync(recursive: true));
+    Future<String> git(List<String> args) async {
+      final ProcessResult r = await Process.run('git', <String>[
+        '-C',
+        repo.path,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@t',
+        ...args,
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      return '${r.stdout}'.trim();
+    }
+
+    await git(<String>['init', '-q']);
+    final File f = File('${repo.path}/$kDistWorkerProcPath')
+      ..createSync(recursive: true)
+      ..writeAsStringSync("WP_ALIVE='$kDistAliveMarker'\n");
+    await git(<String>['add', '.']);
+    await git(<String>['commit', '-q', '-m', 'old']);
+    final String old = await git(<String>['rev-parse', 'HEAD']);
+    f.writeAsStringSync(proc);
+    await git(<String>['add', '.']);
+    await git(<String>['commit', '-q', '-m', 'new']);
+    final String fresh = await git(<String>['rev-parse', 'HEAD']);
+    expect(
+      await distSnapshotAdmitsMemory(repoRoot: repo.path, commit: old),
+      isFalse,
+    );
+    expect(
+      await distSnapshotAdmitsMemory(repoRoot: repo.path, commit: fresh),
+      isTrue,
+    );
+    await expectLater(
+      distSnapshotAdmitsMemory(repoRoot: repo.path, commit: '0' * 40),
+      throwsA(isA<DistWorkerError>()),
+    );
+  });
+
+  test('a prepare the machine itself refuses is told apart from one the '
+      'snapshot failed (2026-12-02: wight-win, errno 448 in pub get)', () {
+    const String wightWin =
+        'Resolving dependencies in `C:\\Users\\fushitest\\.fushi-worker\\work`...\n'
+        "Exists failed, path = 'C:\\Users\\fushitest\\.fushi-worker\\work\\.dart_tool"
+        "\\fushi_patched\\fushi-subtitles\\packages\\asr_subtitles' (OS Error: "
+        '无法遍历该路径，因为它包含不受信任的装入点。, errno = 448)\n'
+        'Failed to update packages.\n';
+    expect(distMachineFailureLine(wightWin), startsWith('Exists failed'));
+    expect(
+      distMachineFailureLine(
+        'The path cannot be traversed because it contains an untrusted '
+        'mount point.',
+      ),
+      isNotNull,
+    );
+    expect(
+      distMachineFailureLine(
+        'Because fushi depends on foo ^2.0.0 which doesn\'t match any '
+        'versions, version solving failed.\nFailed to update packages.',
+      ),
+      isNull,
+    );
+  });
 }

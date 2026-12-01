@@ -66,7 +66,7 @@ void main() {
         isA<FfcPanoException>().having(
           (FfcPanoException e) => e.status,
           'status',
-          FfcStatus.invalidArgument,
+          FfiStatus.invalidArgument,
         ),
       ),
     );

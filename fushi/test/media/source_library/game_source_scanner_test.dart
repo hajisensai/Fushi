@@ -323,6 +323,42 @@ void main() {
       expect(await db.getAllGalgames(), hasLength(2));
     });
 
+    test('装配钩子在来源行扫描结果写回之后触发（E1 前的顺序）', () async {
+      touch('ATRI/atri.exe');
+      final int sourceId = await insertGameSource();
+      Future<MediaSourceRow?>? rowAtHook;
+      onGameSourceScanned = (List<String> _) =>
+          rowAtHook = db.getMediaSourceById(sourceId);
+
+      await SourceLibraryScanner(
+        db,
+        transcribeAudiobook: null,
+      ).scan((await db.getMediaSourceById(sourceId))!);
+
+      // 钩子里发出的读取排在写回之后：读到的是写回后的来源行。
+      final MediaSourceRow row = (await rowAtHook)!;
+      expect(row.lastScannedAt, isNotNull);
+      expect(row.mediaCount, 1);
+    });
+
+    test('网络游戏来源：钩子照样在写回之后触发（游戏库缓存要重载）', () async {
+      final int sourceId = await insertGameSource(transport: 'sftp');
+      Future<MediaSourceRow?>? rowAtHook;
+      List<String>? hooked;
+      onGameSourceScanned = (List<String> created) {
+        hooked = created;
+        rowAtHook = db.getMediaSourceById(sourceId);
+      };
+
+      await SourceLibraryScanner(
+        db,
+        transcribeAudiobook: null,
+      ).scan((await db.getMediaSourceById(sourceId))!);
+
+      expect(hooked, isEmpty);
+      expect((await rowAtHook)!.lastScanError, contains('local folders only'));
+    });
+
     test('网络游戏来源：如实报错，不建任何游戏', () async {
       touch('ATRI/atri.exe');
       final int sourceId = await insertGameSource(transport: 'sftp');

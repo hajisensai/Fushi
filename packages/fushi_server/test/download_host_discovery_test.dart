@@ -64,7 +64,8 @@ void main() {
         hash: hash,
         name: 'Pack',
         progress: 1,
-        state: 'uploading',
+        phase: TorrentPhase.seeding,
+        rawState: 'uploading',
         savePath: saveRoot.path,
         contentPath: p.join(saveRoot.path, p.split(files.first.$1).first),
         amountLeft: 0,
@@ -360,7 +361,9 @@ void main() {
 }
 
 /// 永远「已下载完成」的假后端：文件已经在 [TorrentSnapshot.savePath] 下。
-class _CompletedTorrentBackend implements TorrentBackend {
+class _CompletedTorrentBackend
+    with TorrentBackendWithoutOptionalOps
+    implements TorrentBackend {
   _CompletedTorrentBackend({required this.snapshot, required this.files});
 
   final TorrentSnapshot snapshot;
@@ -380,7 +383,10 @@ class _CompletedTorrentBackend implements TorrentBackend {
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) async =>
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async =>
       addCalls == 0 ? const <TorrentSnapshot>[] : <TorrentSnapshot>[snapshot];
 
   @override
@@ -390,7 +396,8 @@ class _CompletedTorrentBackend implements TorrentBackend {
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<TorrentStorageResult> renameFile(

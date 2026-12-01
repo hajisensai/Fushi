@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:drift/native.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,7 +72,7 @@ void main() {
       await settings.refreshFromDb();
 
       // 固定成分页模式；给宽页边距带（8vh/8vw）方便采样；已知字号。
-      await settings.setViewMode('paginated');
+      await settings.setViewMode(ReaderViewMode.paginated);
       await settings.setFontSize(22);
       await settings.setMarginTop(8);
       await settings.setMarginBottom(8);

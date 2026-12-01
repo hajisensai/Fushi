@@ -7,6 +7,7 @@ import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/engine_bindings.dart';
+import 'package:fushi/src/startup/top_level_error_hooks.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart'
     show buildFushiFallbackTheme;
@@ -14,6 +15,7 @@ import 'package:fushi/src/pages/implementations/floating_dict_page.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_loading_view.dart';
 import 'package:fushi/src/startup/startup_splash_mark.dart' show DelayedReveal;
 import 'package:fushi/src/platform/platform_services.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
     show withoutFushiPageBackdrop;
@@ -26,8 +28,14 @@ void floatingDictMain() {
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();
+      installTopLevelErrorHooks(
+        onFlutterError: FlutterError.presentError,
+        onPlatformError: (Object error, StackTrace stack) => false,
+      );
       // 不跑 main() 的 entry point 自己装宿主装配（BUG-4940）。
       installEntryPointHostBindings();
+      // 查词弹窗的 WebView 同步读阅读器 JS 引擎源码（选区 / 光标脚本），runApp 前装好。
+      await ReaderEngineAssets.preload();
 
       final platformServices = PlatformServices.forCurrentPlatform();
       final container = ProviderContainer(
@@ -46,9 +54,9 @@ void floatingDictMain() {
 
       unawaited(appModel.initialiseForDictionaryPopup());
     },
-    (exception, stack) {
+    topLevelZoneErrorHandler((Object exception, StackTrace stack) {
       debugPrint('[Fushi-floatingDict] uncaught: $exception\n$stack');
-    },
+    }),
   );
 }
 

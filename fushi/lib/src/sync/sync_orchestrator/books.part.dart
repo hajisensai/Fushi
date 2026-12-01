@@ -294,7 +294,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
   /// 遍历本地 `epub_books`，对每本书：GET host 真相源进度（[RemoteBookClient
   /// .remoteBookProgress]，host 直读自己的 `reader_positions`）+ 读本地
   /// `reader_positions` + 读上次两端达成一致的**位置基线**，用
-  /// [resolveBookProgressThreeWay] 判定：只一端偏离基线 → 那端胜出并落到另一端；
+  /// [RegisterSyncKernel.decide] 判定：只一端偏离基线 → 那端胜出并落到另一端；
   /// 两端位置一致 → 只对齐时间戳；**两端都偏离且互不相同 → 冲突**，谁都不覆盖，
   /// 记进 [report.conflicts] 交冲突弹窗（[SyncCompareDialog]）让用户选。
   ///
@@ -386,7 +386,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
             syncResourceLocks.generationOf(lockKey) != lockGeneration;
         final RemoteBookProgress remote;
         if (touched) {
-          remote = await sync.remoteProgress(book);
+          remote = await sync.remoteValue(book);
         } else {
           final RemoteBookProgressRead read = await listed;
           final Object? readError = read.error;
@@ -395,28 +395,41 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           }
           remote = read.progress!;
         }
-        final BookProgressSyncStep step = await sync.syncOne(
+        // 两端已收敛的书在内存里判定后跳过（快照只用来跳过，从不用来写）；被单本同步
+        // 动过的书不信快照。
+        if (!touched &&
+            sync.isSettled(
+              book,
+              local: InterconnectBookProgressSync.localProgressFromSnapshot(
+                book,
+                snapshot,
+              ),
+              remote: remote,
+              snapshot: snapshot.registers,
+            )) {
+          return;
+        }
+        final RegisterSyncStep<RemoteBookProgress> step = await sync.syncOne(
           book,
           remote: remote,
-          snapshot: touched ? null : snapshot,
         );
         if (step.localChanged) report.localBookProgressPulled++;
         // 摘要计数（BUG-4302）只数位置真的挪动了的：落地了 host 的进度 / host 确认
         // 采纳了本机的进度（BUG-4431）。只对齐时间戳（synced）不算变化。
-        if (step.action == BookProgressSyncAction.applyRemote &&
+        if (step.action == RegisterSyncAction.applyRemote &&
             step.localChanged) {
           report.bookProgressReceived++;
-        } else if (step.pushed) {
+        } else if (step.push == LivePushStatus.confirmed) {
           report.bookProgressSent++;
         }
-        if (step.action == BookProgressSyncAction.conflict) {
+        if (step.action == RegisterSyncAction.conflict) {
           report.conflicts.add(
             SyncConflict(
               assetKey: book.bookKey,
               dimension: kInterconnectBookProgressDimension,
               title: book.title,
-              localVersion: step.localUpdatedAtMs,
-              remoteVersion: step.remoteUpdatedAtMs,
+              localVersion: step.local.updatedAtMs,
+              remoteVersion: step.remote.updatedAtMs,
             ),
           );
         }
@@ -494,7 +507,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
   /// 两条 sweep 只差「哪种条目」与「host 位置从哪读」，读写与基线都在
   /// [InterconnectPlaybackPositionSync]。对 [localKeys] ∩ [hostKeys] 里的每个键：
   /// 读本地位置、[readHost] 取 host 位置、读位置基线，用
-  /// [resolvePlaybackPositionThreeWay] 判定（BUG-3367，此前是纯「取较新时间戳」
+  /// [RegisterSyncKernel.decide] 判定（BUG-3367，此前是纯「取较新时间戳」
   /// LWW，两端各自看过时后同步的一端被静默盖掉）：
   /// - 只一端偏离基线 → 那端胜出并落到另一端；
   /// - 两端位置一致 → 只对齐时间戳、记基线；
@@ -528,7 +541,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     // 偏好快照里取（零查询）。两端已收敛的条目在内存里判定后直接跳过，不再逐条
     // 读 3 次、写 2 次；其余条目照旧逐条重读、判定、落地（快照只用来跳过，从不
     // 用来写）。基线落本轮绑定的 host 的作用域（BUG-4434）。
-    final PlaybackBaselineSnapshot baselines = await sync
+    final RegisterBaselineSnapshot baselines = await sync
         .loadBaselineSnapshot();
     final List<String> keys = <String>[
       for (final String key in localKeys)
@@ -570,7 +583,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     required Future<PlaybackPosition> Function(String key) readHost,
     required String Function(String key) titleOf,
     required PlaybackPosition Function(String key) localFromSnapshot,
-    required PlaybackBaselineSnapshot baselines,
+    required RegisterBaselineSnapshot baselines,
   }) async {
     // 任务面板要能说出「在同步哪个视频 / 哪本有声书」（反馈 kM-Gb_Xnu-）。
     _emit(
@@ -582,11 +595,11 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     );
     try {
       final PlaybackPosition listed = await readHost(key);
-      if (InterconnectPlaybackPositionSync.isSettled(
+      if (sync.isSettled(
+        key,
         local: localFromSnapshot(key),
         remote: listed,
         snapshot: baselines,
-        key: key,
       )) {
         return;
       }
@@ -594,19 +607,19 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
       await syncResourceLocks.withResources(<String>{lockKey}, () async {
         // 判定与落地与播放页开播共用同一份（BUG-4436）；前置条件 = 本次判定读到
         // 的 host 位置（BUG-4432）。
-        final PlaybackPositionSyncStep step = await sync.syncOne(
+        final RegisterSyncStep<PlaybackPosition> step = await sync.syncOne(
           key,
-          remote: await sync.remotePosition(key),
+          remote: await sync.remoteValue(key),
         );
         // 摘要计数（BUG-4302）：落地了 host 的位置（判定后本端被改写则未落地，
         // BUG-3537）/ host 确认采纳了本机的位置（BUG-4431）。
-        if (step.action == BookProgressSyncAction.applyRemote &&
+        if (step.action == RegisterSyncAction.applyRemote &&
             step.localChanged) {
           report.notePlaybackPositionMoved(sync.kind, received: true);
         } else if (step.push == LivePushStatus.confirmed) {
           report.notePlaybackPositionMoved(sync.kind, received: false);
         }
-        if (step.action == BookProgressSyncAction.conflict) {
+        if (step.action == RegisterSyncAction.conflict) {
           report.conflicts.add(
             SyncConflict(
               assetKey: key,

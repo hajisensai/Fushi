@@ -95,7 +95,7 @@ const int _recordWords = 4;
 /// Bilibili XML / 弹弹play JSON 弹幕解析的原生实现（`ffc_parse_danmaku_*`）。
 ///
 /// 这是弹幕解析**唯一**的运行时实现：没有 Dart 回退。原生库或符号缺失时 [instance]
-/// 抛 [FushiComputeUnavailableError]。结果与旧 Dart 实现（`package:xml` / `jsonDecode`
+/// 抛 [NativeLibraryUnavailableError]。结果与旧 Dart 实现（`package:xml` / `jsonDecode`
 /// + 逐条转换 + `List.sort`）逐条、逐字段一致，见
 /// `packages/fushi_compute/test/danmaku_parity_test.dart`。
 final class DanmakuNative {
@@ -202,9 +202,7 @@ final class DanmakuNative {
         }
       }
       final int status = call(input, length, outPtr, outLen);
-      if (status != FfcStatus.ok) {
-        throw StateError('ffc_parse_danmaku_* failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_parse_danmaku_*', status);
       final Pointer<Uint8> out = outPtr.value;
       final int outLength = outLen.value;
       try {

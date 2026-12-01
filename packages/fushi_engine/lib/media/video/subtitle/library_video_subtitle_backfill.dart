@@ -22,8 +22,7 @@ import 'package:fushi_engine/media/video/download/download_confirmed_identity.da
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind;
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
-import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show SubtitleSource;
+import 'package:fushi_cli/subtitle_track_ref.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoSubtitleBackfillReport;
 import 'package:path/path.dart' as p;
@@ -282,12 +281,14 @@ bool subtitleSourceBlocksBackfill(
   String? subtitleSource, {
   bool embeddedSelectionBlocks = true,
 }) {
-  final String source = subtitleSource?.trim() ?? '';
-  if (source.isEmpty) return false;
-  if (SubtitleSource.isEmbeddedPersisted(source)) {
-    return embeddedSelectionBlocks;
-  }
-  return true;
+  return switch (SubtitleTrackRef.parse(subtitleSource)) {
+    null => false,
+    SubtitleTrackEmbedded() => embeddedSelectionBlocks,
+    SubtitleTrackOff() ||
+    SubtitleTrackFile() ||
+    SubtitleTrackHostSidecar() ||
+    SubtitleTrackUnrecognized() => true,
+  };
 }
 
 /// 作品的 provider 身份行 → `externalIds`（provider 归一成小写）。同一 provider

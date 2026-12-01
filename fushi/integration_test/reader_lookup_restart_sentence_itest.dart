@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -201,7 +202,7 @@ Future<void> _runRound(
 }) async {
   final String label = '$viewMode-${restart ? 'on' : 'off'}';
   final ReaderFushiSource source = ReaderFushiSource.instance;
-  await source.setReaderViewMode(viewMode);
+  await source.setReaderViewMode(ReaderViewMode.fromStored(viewMode));
   await source.setPauseOnLookup(value: true);
   await source.setRestartSentenceAfterLookup(value: restart);
 
@@ -360,7 +361,7 @@ void main() {
           await enableFocusNavigation(tester);
           expect(await seedDictionary(tester), isTrue);
           final ReaderFushiSource source = ReaderFushiSource.instance;
-          final String oldViewMode = source.readerViewMode;
+          final ReaderViewMode oldViewMode = source.readerViewMode;
           final bool oldPause = source.pauseOnLookup;
           final bool oldRestart = source.restartSentenceAfterLookup;
           final int oldRevealSpeed = source.readerVisualNovelRevealSpeed;

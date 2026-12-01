@@ -292,7 +292,7 @@ test('快捷键：Ctrl+Shift+F = favorite-cue（需有字幕轨；可在设置�
   assert.match(html, /data-shortcut-action="favorite-cue"/);
   assert.match(html, /id="videoShortcutFavoriteCue"/);
   const opts = fs.readFileSync(path.join(__dirname, 'options.js'), 'utf8');
-  assert.match(opts, /videoShortcutFavoriteCue: true/);
+  assert.strictEqual(require('./settings-manifest.js').toggles.videoShortcutFavoriteCue.default, true);
 });
 
 function loadPanel(favoriteCalls) {
@@ -332,6 +332,8 @@ function loadPanel(favoriteCalls) {
     },
   };
   vm.createContext(sandbox);
+  // manifest.json 首个装入 settings-manifest.js：开关缺省值只在那里（subtitle-panel.js 经它读开关）。
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'settings-manifest.js'), 'utf8'), sandbox, { filename: 'settings-manifest.js' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'subtitle-adapters.js'), 'utf8'), sandbox, { filename: 'subtitle-adapters.js' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'subtitle-panel.js'), 'utf8'), sandbox);
   return {

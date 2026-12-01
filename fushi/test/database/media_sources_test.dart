@@ -162,7 +162,7 @@ void main() {
       await insertEpub(db, 'B2', sourceId: id);
       await insertEpub(db, 'B3', sourceId: id);
 
-      expect(await db.countMediaBySourceId(id, 'book'), 3);
+      expect(await db.countMediaBySourceId(id, SourceLibraryKind.book), 3);
     });
 
     test('isolates by source_id (other source not counted)', () async {
@@ -179,8 +179,8 @@ void main() {
       await insertEpub(db, 'Other', sourceId: other);
       await insertEpub(db, 'Manual');
 
-      expect(await db.countMediaBySourceId(id, 'book'), 3);
-      expect(await db.countMediaBySourceId(other, 'book'), 1);
+      expect(await db.countMediaBySourceId(id, SourceLibraryKind.book), 3);
+      expect(await db.countMediaBySourceId(other, SourceLibraryKind.book), 1);
     });
 
     test('counts video_books for video kind', () async {
@@ -190,7 +190,7 @@ void main() {
       await insertVideo(db, 'video/v1', sourceId: id);
       await insertVideo(db, 'video/v2', sourceId: id);
 
-      expect(await db.countMediaBySourceId(id, 'video'), 2);
+      expect(await db.countMediaBySourceId(id, SourceLibraryKind.video), 2);
     });
 
     test(
@@ -220,22 +220,27 @@ void main() {
         await track('t3', id, deletedAt: 5);
         await track('t4', other);
 
-        expect(await db.countMediaBySourceId(id, 'music'), 2);
-        expect(await db.countMediaBySourceId(other, 'music'), 1);
+        expect(await db.countMediaBySourceId(id, SourceLibraryKind.music), 2);
+        expect(
+          await db.countMediaBySourceId(other, SourceLibraryKind.music),
+          1,
+        );
       },
     );
 
     test('returns 0 for a source with no media', () async {
       final db = await _openDb();
       final id = await db.insertMediaSource(_source());
-      expect(await db.countMediaBySourceId(id, 'book'), 0);
+      expect(await db.countMediaBySourceId(id, SourceLibraryKind.book), 0);
     });
 
-    test('unknown mediaKind returns 0', () async {
+    test('game sources are counted from the source index, not here', () async {
       final db = await _openDb();
       final id = await db.insertMediaSource(_source());
-      await insertEpub(db, 'B1', sourceId: id);
-      expect(await db.countMediaBySourceId(id, 'audio'), 0);
+      await expectLater(
+        db.countMediaBySourceId(id, SourceLibraryKind.game),
+        throwsArgumentError,
+      );
     });
   });
 }

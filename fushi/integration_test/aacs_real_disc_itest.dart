@@ -45,7 +45,7 @@ void main() {
       ).read(appProvider);
       final VideoBookRepository repo = VideoBookRepository(model.database);
       const String uid = 'video/itest-real-aacs';
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(uid),
           title: const Value('AACS test'),

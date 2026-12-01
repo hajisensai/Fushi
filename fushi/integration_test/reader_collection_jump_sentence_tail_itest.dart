@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -37,7 +38,7 @@ import 'test_helpers.dart';
 /// 只加测试，不改产品代码）：
 ///   1. 播种标准日文 EPUB（含长段落），焦点驱动打开它，等 `fushi_content_ready`。
 ///   2. 强制横排（`setReaderWritingMode('horizontal-tb')`，BUG-461 句尾对齐只在横排
-///      生效）+「连续滚动」模式（`setReaderViewMode('continuous')`，报告里的精确场景），
+///      生效）+「连续滚动」模式（`setReaderViewMode(ReaderViewMode.continuous)`，报告里的精确场景），
 ///      经 onLayoutReloadLive 整章重排（产品改结构性布局键的同一路径）。
 ///   3. 注入非零的阅读底栏内边距 `--chrome-bottom-inset`（模拟底栏遮挡），按章内
 ///      可匹配字符计数选出一条**故意够长、句首贴顶后句尾会溢出可见区底沿**的句子
@@ -161,7 +162,9 @@ void main() {
           await ReaderFushiSource.instance.setReaderWritingMode(
             'horizontal-tb',
           );
-          await ReaderFushiSource.instance.setReaderViewMode('continuous');
+          await ReaderFushiSource.instance.setReaderViewMode(
+            ReaderViewMode.continuous,
+          );
           // 设一个非零顶部正文边距：连续模式横排里 paddingTop = marginTop·vh +
           // chromeTopInset，而 BUG-461 的可见区上沿 bandTop = chromeTopInset。只有
           // paddingTop > bandTop（即 marginTop·vh > 0）时，句首贴内容顶后才可能比

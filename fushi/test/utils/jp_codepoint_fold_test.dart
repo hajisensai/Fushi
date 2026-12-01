@@ -7,9 +7,9 @@ import 'package:fushi_compute/fushi_compute.dart'
         halfwidthKatakanaToFullwidth,
         kHalfwidthKatakanaToFullwidth,
         katakanaToHiragana;
-import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
 import 'package:test/test.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 
 /// G7：日文归一化码点原语（`fushi_compute` `jp_codepoint_fold.dart`）。
@@ -19,7 +19,7 @@ import '../helpers/source_guard.dart';
 /// 各自策略层行为由各自既有测试锁定。本文件锁两件事：
 /// ① 原语本身的码点变换逐字节冻结（参与搜索归一化与 sasayaki 匹配坐标系，
 ///    输出一变即改变既有匹配/高亮行为）；
-/// ② 运行期 reader JS 持有的半角片假名查表副本（`kSentenceAudioRelocationJs` 的
+/// ② 运行期 reader JS 持有的半角片假名查表副本（`readerEngineFile('sentence_audio_relocation')` 的
 ///    `HW_KATA_TO_FW`，跨语言无法引用 Dart 常量）与共享 Dart 表逐项一致（跨语言
 ///    parity 锁）。
 void main() {
@@ -74,13 +74,13 @@ void main() {
     });
   });
 
-  // 运行期 JS 副本住在 `kSentenceAudioRelocationJs`（三种 view mode 共用的句子音频
+  // 运行期 JS 副本住在 `readerEngineFile('sentence_audio_relocation')`（三种 view mode 共用的句子音频
   // 重定位脚本，`foldCodePoint` 的唯一出处；以前是 reader_pagination_scripts.dart 里
   // 的 `hwKataToFw` 对象属性）。直接读生产常量，而不是按文件路径抠源码：脚本换文件
   // 不会让这把锁失效，副本被删也会当场红。
   group('reader JS 半角片假名查表副本 parity（跨语言锁）', () {
     test('JS 查表与共享 Dart 表逐项一致、基址 0xFF66、foldCodePoint 经它折叠', () {
-      const String src = kSentenceAudioRelocationJs;
+      final String src = readerEngineFile('sentence_audio_relocation');
       expect(
         RegExp(r'var HW_KATA_BASE = 0xFF66;').hasMatch(src),
         isTrue,
@@ -127,10 +127,8 @@ void main() {
   // （U+FF01..U+FF5E）的码点或全角字符字面量的码点当加减操作数、0xFF00 基址配 ±0x20 / 0x21，
   // 都是在手写这个平移；复合赋值、具名常量、换基址都逃不掉。
   test('Dart 源码里不再手写全角 ASCII 平移（对 U+FF01..U+FF5E / 0xFEE0 做加减）', () {
-    // WebView 里跑的 JS 调不到 Dart 原语，只能自带一份。
-    const Set<String> jsCopies = <String>{
-      'fushi/lib/src/reader/reader_sentence_audio_relocation_script.dart',
-    };
+    // WebView 里跑的 JS 调不到 Dart 原语，只能自带一份：它住在 `assets/reader_engine/*.js`
+    // （不在本扫描范围），与 Dart 表的逐项一致由上面的 parity 锁钉住。
     const String owner =
         'packages/fushi_compute/lib/src/text/jp_codepoint_fold.dart';
     final List<Directory> scanRoots = <Directory>[
@@ -144,7 +142,7 @@ void main() {
       for (final FileSystemEntity f in dir.listSync(recursive: true)) {
         if (f is! File || !f.path.endsWith('.dart')) continue;
         final String rel = f.path.replaceAll(r'\', '/').substring(3);
-        if (rel == owner || jsCopies.contains(rel)) continue;
+        if (rel == owner) continue;
         if (rel.endsWith('.g.dart')) continue;
         final List<String> lines = maskComments(
           f.readAsStringSync(),

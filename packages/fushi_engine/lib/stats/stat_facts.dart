@@ -2,7 +2,6 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
-import 'package:drift/isolate.dart' show DriftIsolate;
 import 'package:fushi_engine/srs/srs_reads.dart';
 import 'package:fushi_engine/stats/stat_derive.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
@@ -484,7 +483,7 @@ final class _StatLoad {
 /// 起一次性后台 isolate 跑 [_loadStatFactsHere]。闭包只捕获本函数的两个参数（都可发送），
 /// 不碰调用方的库对象。
 Future<StatFacts> _loadStatFactsInBackground(
-  DriftIsolate connection,
+  FushiSharedConnection connection,
   _StatLoad request,
 ) => Isolate.run<StatFacts>(
   () => _loadStatFactsOnConnection(connection, request),
@@ -492,10 +491,10 @@ Future<StatFacts> _loadStatFactsInBackground(
 );
 
 Future<StatFacts> _loadStatFactsOnConnection(
-  DriftIsolate connection,
+  FushiSharedConnection connection,
   _StatLoad request,
 ) async {
-  final FushiDatabase db = FushiDatabase.shared(await connection.connect());
+  final FushiDatabase db = await connection.open();
   try {
     return await _loadStatFactsHere(db, request);
   } finally {

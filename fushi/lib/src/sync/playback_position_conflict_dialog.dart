@@ -20,7 +20,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 /// 一条待用户裁决的播放位置冲突（BUG-3367）：弹窗展示用的两端**此刻**位置。
 class PlaybackPositionConflictView {
@@ -69,14 +70,14 @@ Future<List<PlaybackPositionConflictView>> loadPlaybackPositionConflicts({
     final InterconnectPlaybackPositionSync sync = syncs[kind] ??=
         InterconnectPlaybackPositionSync(db: db, backend: host, kind: kind);
     try {
-      final PlaybackPosition local = await sync.localPosition(c.assetKey);
-      final PlaybackPosition remote = await sync.remotePosition(c.assetKey);
-      final BookProgressSyncAction action = await sync.decide(
+      final PlaybackPosition local = await sync.localValue(c.assetKey);
+      final PlaybackPosition remote = await sync.remoteValue(c.assetKey);
+      final RegisterSyncAction action = await sync.decide(
         c.assetKey,
         local: local,
         remote: remote,
       );
-      if (action != BookProgressSyncAction.conflict) continue;
+      if (action != RegisterSyncAction.conflict) continue;
       views.add(
         PlaybackPositionConflictView(
           conflict: c,
@@ -133,18 +134,18 @@ Future<bool> _applyPlaybackPositionDecision(
   final String key = v.conflict.assetKey;
   switch (choice) {
     case SyncChoice.useLocal:
-      final PlaybackPosition localNow = await v.sync.localPosition(key);
+      final PlaybackPosition localNow = await v.sync.localValue(key);
       final ({LivePushStatus status, PlaybackPosition agreed}) pushed = await v
           .sync
           .pushLocal(
             key,
             local: localNow,
             remote: v.remote,
-            expectedRemotePositions: <int>[v.remote.positionMs],
+            expected: <int>[v.remote.positionMs],
           );
       return pushed.status == LivePushStatus.confirmed;
     case SyncChoice.useRemote:
-      final PlaybackPosition remoteNow = await v.sync.remotePosition(key);
+      final PlaybackPosition remoteNow = await v.sync.remoteValue(key);
       if (remoteNow.positionMs != v.remote.positionMs ||
           remoteNow.updatedAtMs != v.remote.updatedAtMs) {
         return false;

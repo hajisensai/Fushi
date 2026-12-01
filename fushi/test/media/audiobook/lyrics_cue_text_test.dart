@@ -38,6 +38,7 @@ AudioCue _cue(int start, int end, {int section = 0, String text = 'ASR'}) =>
       ..audioFileIndex = 2;
 
 String _html(List<AudioCue> cues, {EpubBook? book}) => LyricsModeHtml.generate(
+  documentId: 1,
   cues: cues,
   book: book,
   currentIndex: 0,
@@ -493,6 +494,7 @@ void main() {
       ]);
       final html_dom.Document doc = html_parser.parse(
         LyricsModeHtml.generate(
+          documentId: 1,
           cues: <AudioCue>[_cue(0, 2), _cue(2, 4)],
           book: book,
           currentIndex: 0,
@@ -545,6 +547,7 @@ void main() {
       int current = 0,
       bool show = true,
     }) => LyricsModeHtml.generate(
+      documentId: 1,
       cues: cues,
       book: book,
       currentIndex: current,

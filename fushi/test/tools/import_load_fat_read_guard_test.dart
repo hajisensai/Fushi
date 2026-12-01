@@ -24,7 +24,7 @@ void main() {
       '../packages/fushi_engine/lib/pdf/pdf_importer.dart',
       '../packages/fushi_engine/lib/media/manga/manga_importer.dart',
       '../packages/fushi_engine/lib/epub/book_content_restore.dart',
-      'lib/src/media/source_library/source_library_scanner.dart',
+      '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
       '../packages/fushi_engine/lib/stats/stat_facts.dart',
       'lib/src/pages/implementations/reader_fushi_history_page.dart',
       'lib/src/pages/implementations/reader_history/books.part.dart',
@@ -38,7 +38,7 @@ void main() {
     // 613d85abc6 起按「标题 + 来源路径」认身份、去重不再枚举书库，强求它出现
     // getEpubBookMetas() 等于逼它为了过守卫把整表读回来。
     const Set<String> noLibraryEnumeration = <String>{
-      'lib/src/media/source_library/source_library_scanner.dart',
+      '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
     };
     // 判重 / 目录归属的书库快照交给共用编排去取的调用方 → 必须出现的委托调用。
     // 漫画导入自 BUG-4840 起走 EpubImporter.placeUnderResolvedTitle（锁外定书名、
@@ -147,7 +147,7 @@ void main() {
 
     test('local source listing does not stat every file', () {
       final String src = read(
-        'lib/src/media/source_library/source_file_system.dart',
+        '../packages/fushi_engine/lib/media/library_scan/source_file_system.dart',
       );
       final int start = src.indexOf('class LocalSourceFileSystem');
       final int end = src.indexOf('listSiblingNames', start);

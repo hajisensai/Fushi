@@ -68,8 +68,6 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         fushiMastheadPageColor,
         fushiMastheadProgressOf,
         kFushiMastheadTrackedOffset;
-import 'package:fushi/src/utils/components/glass/fushi_expressive.dart'
-    show fushiExpressiveMotionEnabled;
 import 'package:fushi/src/utils/system_transparency.dart'
     show SystemTransparency;
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -2740,7 +2738,7 @@ class _PinnedQueryEdge extends StatelessWidget {
                     builder: (BuildContext context, double value, Widget? _) {
                       final double progress = fushiMastheadProgressOf(
                         compact: fushiMastheadCompact(context),
-                        motionEnabled: fushiExpressiveMotionEnabled(context),
+                        motionEnabled: fushiMotionEnabled(context),
                         offset: value.clamp(0.0, kFushiMastheadTrackedOffset),
                       );
                       if (progress <= 0) return const SizedBox.shrink();

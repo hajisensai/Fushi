@@ -1288,6 +1288,7 @@ dependencies = [
  "crc32fast",
  "encoding_rs",
  "fushi_asr_cue_post",
+ "fushi_ffi_core",
  "image",
  "jpeg-encoder",
  "libloading",
@@ -1306,6 +1307,13 @@ dependencies = [
 
 [[package]]
 name = "fushi_corpus"
+version = "0.1.0"
+dependencies = [
+ "fushi_ffi_core",
+]
+
+[[package]]
+name = "fushi_ffi_core"
 version = "0.1.0"
 
 [[package]]
@@ -1350,6 +1358,7 @@ dependencies = [
  "data-encoding",
  "encoding_rs",
  "flate2",
+ "fushi_ffi_core",
  "lofty",
  "quick-xml",
  "rusty-chromaprint",
@@ -1372,6 +1381,7 @@ dependencies = [
 name = "fushi_rwkv"
 version = "0.1.0"
 dependencies = [
+ "fushi_ffi_core",
  "half",
  "rayon",
 ]

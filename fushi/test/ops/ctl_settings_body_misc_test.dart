@@ -10,10 +10,10 @@ import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/browser_extension_setup.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/ops/ctl_settings_body_browser_extension.dart';
-import 'package:fushi/src/ops/ctl_settings_body_dict_style.dart';
-import 'package:fushi/src/ops/ctl_settings_body_items.dart';
-import 'package:fushi/src/ops/ctl_settings_body_misc.dart';
+import 'package:fushi/src/ops/settings_flow_ops_browser_extension.dart';
+import 'package:fushi/src/ops/settings_flow_ops_dialogs.dart';
+import 'package:fushi/src/ops/settings_flow_ops_dict_style.dart';
+import 'package:fushi/src/pages/implementations/miscellaneous_settings_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart';
@@ -40,11 +40,8 @@ void main() {
   late AppModel appModel;
   late SettingsContext sc;
 
-  T itemOf<T extends SettingsItem>(List<CtlBodyPage> pages, String id) =>
-      pages
-              .expand((CtlBodyPage p) => p.items)
-              .singleWhere((SettingsItem i) => i.id == id)
-          as T;
+  T itemOf<T extends SettingsItem>(List<SettingsItem> items, String id) =>
+      items.singleWhere((SettingsItem i) => i.id == id) as T;
 
   setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -89,11 +86,10 @@ void main() {
       WidgetTester tester,
     ) async {
       await pumpContext(tester);
-      final List<CtlBodyPage> pages = buildCtlMiscBodyPages();
-      final SettingsCustomItem icon = itemOf<SettingsCustomItem>(
-        pages,
-        '${kCtlAppIconIdPrefix}icon',
-      );
+      final SettingsCustomItem icon =
+          buildAppIconSettingsDestination().sections.single.items.single
+              as SettingsCustomItem;
+      expect(icon.id, '${kAppIconIdPrefix}icon');
       expect(icon.cliValue!.read(sc), currentAppIconSelection.value.presetKey);
       expect(icon.cliValue!.options!(sc), presetIconAssets.keys.toList());
       await expectLater(
@@ -102,8 +98,8 @@ void main() {
       );
 
       final SettingsActionItem custom = itemOf<SettingsActionItem>(
-        pages,
-        '${kCtlAppIconIdPrefix}set_custom',
+        appIconFlowOps(),
+        '${kAppIconIdPrefix}set_custom',
       );
       final SettingsCliAction cli = custom.cli!;
       expect(cli.params.single.path, isTrue);
@@ -191,7 +187,7 @@ void main() {
         expect(injected!.port, appModel.fushiApiPort);
 
         final SettingsActionItem verify = itemOf<SettingsActionItem>(
-          buildCtlBrowserExtensionBodyPages(),
+          browserExtensionFlowOps(),
           '${kCtlBrowserExtensionIdPrefix}verify',
         );
         await expectLater(
@@ -204,7 +200,7 @@ void main() {
         expect(verified['connected'], isFalse);
 
         final SettingsActionItem open = itemOf<SettingsActionItem>(
-          buildCtlBrowserExtensionBodyPages(),
+          browserExtensionFlowOps(),
           '${kCtlBrowserExtensionIdPrefix}open_extensions_page',
         );
         await expectLater(
@@ -219,7 +215,7 @@ void main() {
     testWidgets('add / set / rm 真写穿规则表与 CSS 编译缓存', (WidgetTester tester) async {
       await pumpContext(tester);
       final SettingsCliList cli = itemOf<SettingsCustomItem>(
-        buildCtlDictStyleBodyPages(),
+        dictStyleFlowOps(),
         kCtlDictStyleRulesId,
       ).cliList!;
       await tester.runAsync(() async {

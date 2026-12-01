@@ -503,45 +503,36 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
         await _syncPortableSettings(s.report);
       },
     ),
-    SyncStageId.onlineLibraryLive => _SyncStageSpec(
-      label: 'online library live sync',
-      timing: 'collections+tags+metadata',
+    // 清单类种类（在线源条目 / 合集 / 标签 / 作品图谱）：两条通道同一个清单内核
+    // （manifest_sync.part.dart）。在线源条目先于合集，合集先于标签 / 作品图谱（登记表的
+    // dependsOn）；这一组最先跑的在线源条目公布「合集」阶段名。
+    SyncStageId.onlineLibraryLive => _manifestStageSpec(
+      SyncKindId.onlineLibrary,
+      live: true,
       phase: SyncPhase.collections,
-      body: (_StageRun s) => _syncOnlineLibraryLive(s.report, _liveHost),
     ),
-    SyncStageId.onlineLibraryCloud => _SyncStageSpec(
-      label: 'online library cloud sync',
-      timing: 'collections+tags+metadata',
+    SyncStageId.onlineLibraryCloud => _manifestStageSpec(
+      SyncKindId.onlineLibrary,
+      live: false,
       phase: SyncPhase.collections,
-      body: (_StageRun s) => _syncOnlineLibraryCloud(s.report),
     ),
-    // 合集双向同步（多端库联合视图 §2.3）：互联走 host API `/api/library/collections`，
-    // 云后端走 sync 根下 `__collections__/` 的 per-device 清单。两条通道调用同一
-    // CollectionSyncEngine.merge / applyCollectionLocalChanges，仅通道不同。
-    SyncStageId.collectionsLive => _SyncStageSpec(
-      label: 'collections live sync',
-      timing: 'collections+tags+metadata',
-      body: (_StageRun s) => _syncCollectionsLive(s.report, _liveHost),
+    SyncStageId.collectionsLive => _manifestStageSpec(
+      SyncKindId.collections,
+      live: true,
     ),
-    SyncStageId.collectionsCloud => _SyncStageSpec(
-      label: 'collections sync',
-      timing: 'collections+tags+metadata',
-      body: (_StageRun s) => syncCollections(s.report),
+    SyncStageId.collectionsCloud => _manifestStageSpec(
+      SyncKindId.collections,
+      live: false,
     ),
-    SyncStageId.tagsLive => _SyncStageSpec(
-      label: 'tags live sync',
-      timing: 'collections+tags+metadata',
-      body: (_StageRun s) => _syncTagsLive(s.report, _liveHost),
+    SyncStageId.tagsLive => _manifestStageSpec(SyncKindId.tags, live: true),
+    SyncStageId.tagsCloud => _manifestStageSpec(SyncKindId.tags, live: false),
+    SyncStageId.mediaLinksLive => _manifestStageSpec(
+      SyncKindId.mediaLinks,
+      live: true,
     ),
-    SyncStageId.mediaLinksLive => _SyncStageSpec(
-      label: 'media links live sync',
-      timing: 'collections+tags+metadata',
-      body: (_StageRun s) => _syncMediaLinksLive(s.report, _liveHost),
-    ),
-    SyncStageId.mediaLinksCloud => _SyncStageSpec(
-      label: 'media links cloud sync',
-      timing: 'collections+tags+metadata',
-      body: (_StageRun s) => _syncMediaLinksCloud(s.report),
+    SyncStageId.mediaLinksCloud => _manifestStageSpec(
+      SyncKindId.mediaLinks,
+      live: false,
     ),
     SyncStageId.videoMetadataLive => _SyncStageSpec(
       label: 'video metadata live sync',

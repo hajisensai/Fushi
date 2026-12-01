@@ -114,6 +114,10 @@ bool get hostOwnsWebViewHoverLookup => isMacOSPlatform;
 ///
 /// [installMouseListeners] 为 true 时额外装 `mousedown`/`auxclick`/`contextmenu`
 /// 监听。默认 false：只用键盘的宿主生成的脚本里完全不含鼠标块（零行为变化）。
+///
+/// [viaEventBridge] 为 true 时命中经 `window.fushiBridge.emit` 发回（阅读器的三种文档：
+/// 事件带文档信封，由 `ReaderJsRouter` 丢弃过期文档的按键，见
+/// `webViewEventBridgeScript`）；默认 false：直接 `callHandler`，与既有宿主逐字一致。
 /// 注意它与 [mouseButtons] 是否为空**无关**——弹窗要在「用户当前没绑鼠标键、之后
 /// 才绑上」时也能生效，listener 必须恒装、只让表变。
 ///
@@ -135,6 +139,7 @@ String webViewKeyBridgeScript({
   bool stopPropagation = false,
   bool listenOnWindow = false,
   bool yieldActivationToKeyboardFocus = false,
+  bool viaEventBridge = false,
 }) {
   // 空键表 + 不装鼠标监听**是合法的**：脚本每次注入都覆盖 window 上的 token 表，
   // 宿主靠「注入空 spec」来清掉热槽 WebView 上残留的旧表（弹窗跨查词长期存活）。
@@ -159,6 +164,16 @@ String webViewKeyBridgeScript({
     '__fushiKeyBridgeButtons_$handlerName',
   );
   final String repeatArg = reportRepeats ? ', !!e.repeat' : '';
+  // 发送：经事件发送口（自带宿主可用性判断、永不同步抛错）或直接 callHandler。
+  String send(String args) => viaEventBridge
+      ? 'window.fushiBridge.emit($args)'
+      : 'window.flutter_inappwebview.callHandler($args)';
+  // [tail] 紧跟在发送语句之后、与它同一个可用性分支里（鼠标按住连发的启动）。
+  String guardedSend(String args, {String tail = ''}) => viaEventBridge
+      ? '    ${send(args)};$tail'
+      : '    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {\n'
+            '      ${send(args)};$tail\n'
+            '    }';
   final String repeatGuard = forwardRepeats
       ? ''
       : '\n    if (e.repeat) return;';
@@ -197,7 +212,7 @@ String webViewKeyBridgeScript({
       ? '''
       var _b = e.button;
       window.__fushiMouseHold.start(_b, function() {
-        return window.flutter_inappwebview.callHandler('$handlerName', 'Mouse' + _b, true);
+        return ${send("'$handlerName', 'Mouse' + _b, true")};
       });'''
       : '';
   final String mouseHoldInstall = repeatMouseHold
@@ -209,9 +224,7 @@ String webViewKeyBridgeScript({
     if (!e || e.button === 0) return;$popupModalGuard
     if ((window[$buttonsVar] || []).indexOf(e.button) === -1) return;
     e.preventDefault();$propagationGuard
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler('$handlerName', 'Mouse' + e.button);$mouseHoldStart
-    }
+${guardedSend("'$handlerName', 'Mouse' + e.button", tail: mouseHoldStart)}
   }, {capture: true});
   document.addEventListener('auxclick', function(e) {
     if (!e) return;$popupModalGuard
@@ -258,9 +271,7 @@ String webViewKeyBridgeScript({
     }
     if (_hit === null) return;
     e.preventDefault();$propagationGuard
-    if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-      window.flutter_inappwebview.callHandler('$handlerName', _hit$repeatArg);
-    }
+${guardedSend("'$handlerName', _hit$repeatArg")}
   }, {capture: true});
 $mouseListeners  })();''';
 }

@@ -27,14 +27,14 @@ import 'package:fushi_engine/media/book_archive/book_archive_import.dart'
     show isBookArchiveContainerPath, looksLikeBookArchive;
 import 'package:fushi/src/media/import/book_archive_import_dialog.dart';
 import 'package:fushi/src/media/import/audiobook_health_summary.dart';
-import 'package:fushi/src/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi/src/media/import/import_dialog_blocks.dart';
 import 'package:fushi/src/media/import/import_dialog_frame.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/import/import_flow_mixin.dart';
 import 'package:fushi/src/media/import/import_progress_card.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
-import 'package:fushi/src/media/import/sidecar_finder.dart';
+import 'package:fushi_engine/media/import/sidecar_finder.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi_engine/media/cover_file_writer.dart'
     show CoverImageInvalidException;

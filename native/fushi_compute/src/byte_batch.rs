@@ -17,6 +17,8 @@ use crate::{guard, hand_over_bytes, status};
 ///
 /// [body] 返回 `Ok(Some(输出))` 时交出输出；`Ok(None)` 表示「没有结果」（OK 且输出为 NULL）；
 /// `Err(code)` 原样作为状态码返回。panic 收成 [status::PANIC]。
+/// 函数体第一句就是 [guard]，指针校验也在里面：guard 进门清本线程旧错误、失败时记下这一次的原因
+/// （fushi_ffi_core；守卫 `fushi/test/build/ffi_guard_first_guard_test.dart`）。
 ///
 /// # Safety
 /// `count > 0` 时 `offsets` 指向 `count + 1` 个 `u32`、`bytes` 至少 `offsets[count]` 字节可读；
@@ -29,18 +31,18 @@ pub(crate) unsafe fn run_byte_batch(
     out_len: *mut usize,
     body: impl FnOnce(&[&[u8]]) -> Result<Option<Vec<u8>>, i32>,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    *out_ptr = std::ptr::null_mut();
-    *out_len = 0;
-    if count == 0 {
-        return status::OK;
-    }
-    if offsets.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        *out_ptr = std::ptr::null_mut();
+        *out_len = 0;
+        if count == 0 {
+            return status::OK;
+        }
+        if offsets.is_null() {
+            return status::NULL_ARGUMENT;
+        }
         let off = std::slice::from_raw_parts(offsets, count + 1);
         let total = off[count] as usize;
         let all: &[u8] = if total == 0 {

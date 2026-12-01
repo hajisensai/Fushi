@@ -53,7 +53,7 @@ void main() {
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final String uid =
           'video/itest-dvd-menu-${DateTime.now().microsecondsSinceEpoch}';
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: const Value('DVD menu integration fixture'),

@@ -415,12 +415,16 @@ Map<String, Object?> resolveCtlVideoChoice(
   };
 }
 
+/// 「AI 下载」在本平台构建 / 模块开关下不提供时的既有文案（会话协议的 `disabled` 与开会话
+/// 路由上声明的门同一句）。
+const String kCtlAiDownloadDisabledMessage = '本平台构建 / 模块开关不提供这项 AI 下载';
+
 /// 把会话表的「开不了」统一成控制通道失败。
 CtlFailure ctlAiDownloadUnavailable(HostAssistantUnavailable error) =>
     CtlFailure.rejected(switch (error.reason) {
       'no_provider' => '没有给「AI 下载」指派 LLM 提供商（设置 › 模型 › LLM）',
       'not_ready' => '下载后端未就绪或没有受管的视频来源（设置 › 下载）',
-      'disabled' => '本平台构建 / 模块开关不提供这项 AI 下载',
+      'disabled' => kCtlAiDownloadDisabledMessage,
       _ => 'AI 下载不可用：${error.reason}',
     });
 

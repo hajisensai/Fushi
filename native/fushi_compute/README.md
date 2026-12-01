@@ -8,7 +8,7 @@ Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 
 
 - 五个平台 app 与无头服务端的构建都必须产出并随包本库，缺产物**构建失败**（CMake /
   Gradle / Xcode 构建阶段都会报出要先跑哪个脚本），不是静默跳过；
-- Dart 侧加载失败抛 `FushiComputeUnavailableError`（逐个候选路径的失败原因：不存在 / 打不开 /
+- Dart 侧加载失败抛 `NativeLibraryUnavailableError`（逐个候选路径的失败原因：不存在 / 打不开 /
   ABI 不符 / 缺公共符号），某个域的符号缺失（库比绑定旧）同样抛；不返回 null；
 - 从 Dart 迁过来的内核，删 Dart 实现之前先用旧实现冻结「确定性输入 → 输出」向量做回归测试。
 

@@ -360,7 +360,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await c.pause();
       expect(plat.player!.loadedPositionMs, 150000);
-      expect(c.activationRestorePendingForTesting, isFalse);
+      expect(c.pendingSeekKindForTesting, isNull);
       expect(c.currentFilePosition.fileIndex, 1);
       expect(
         c.currentFilePosition.positionMs,

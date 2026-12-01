@@ -49,7 +49,7 @@ void main() {
       // _onRestoreComplete：初始首屏 content-ready 的权威路径，postFrame 会调 _syncPageSize。
       final String restore = _functionSource(
         src,
-        '  void _onRestoreComplete()',
+        '  void _onRestoreComplete({required bool revealed})',
         '  bool ',
       );
       expect(

@@ -14,7 +14,7 @@ import 'utf8_batch.dart';
 // EUC-KR / 单字节编码，中日编码交给 legacy_text）。
 //
 // 唯一的运行时实现：没有 Dart 回退（Dart 本身也没有 Shift_JIS / GBK 解码器）。原生库或
-// 符号缺失时首次使用抛 [FushiComputeUnavailableError]。
+// 符号缺失时首次使用抛 [NativeLibraryUnavailableError]。
 
 typedef _LegacyDecodeDocumentC =
     Int32 Function(
@@ -87,9 +87,7 @@ abstract final class LegacyTextDecoder {
     try {
       input.asTypedListOutOfLine(length).setAll(0, bytes);
       final int status = decode(input, length, outPtr, outLen);
-      if (status != FfcStatus.ok) {
-        throw StateError('ffc_text_decode_document failed with status $status');
-      }
+      FushiCompute.require().calls.check('ffc_text_decode_document', status);
       final Pointer<Uint8> out = outPtr.value;
       final int len = outLen.value;
       if (out == nullptr) return null;
