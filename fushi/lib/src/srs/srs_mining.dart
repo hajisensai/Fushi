@@ -209,9 +209,12 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     _backgroundQueue = SerialJobQueue();
   }
 
-  /// 本仓库读到过的「出处 → 复习笔记」（[readSourceNote] 命中复习时记下），
-  /// [prepareSourceNoteFields] 据此决定按哪条笔记的类型渲染。
-  final Map<String, String> _srsSourceNotes = <String, String>{};
+  /// 每条出处上一次 [readSourceNote] 定下的位置：值是复习笔记 id，null 表示交给 [inner]
+  /// （Anki 或已配对设备）；没有键表示本仓库还没读过。读定位置、写跟着读：
+  /// [prepareSourceNoteFields] 按它选渲染的笔记类型，[patchSourceNote] 按它选写到哪一边，
+  /// 写前重读只做乐观并发比对、不重新选位置（预览打开期间复习库经同步新出现同出处的笔记，
+  /// 也不会把写入改投到另一台设备）。
+  final Map<String, String?> _sourceLocations = <String, String?>{};
 
   static const String _unavailable = 'Fushi review is not available.';
 
@@ -593,13 +596,11 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   /// 设备的转发）回答。
   @override
   String? sourcePeerUrl(String sourceId) =>
-      _srsSourceNotes.containsKey(sourceId)
-      ? null
-      : inner.sourcePeerUrl(sourceId);
+      _sourceLocations[sourceId] != null ? null : inner.sourcePeerUrl(sourceId);
 
   @override
   String? sourcePeerIdentity(String sourceId) =>
-      _srsSourceNotes.containsKey(sourceId)
+      _sourceLocations[sourceId] != null
       ? null
       : inner.sourcePeerIdentity(sourceId);
 
@@ -621,14 +622,15 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
       if (carries) matches[id] = fields;
     }
     if (matches.isEmpty) {
-      _srsSourceNotes.remove(sourceId);
+      _sourceLocations[sourceId] = null;
       return inner.readSourceNote(sourceId);
     }
     if (matches.length != 1) {
+      _sourceLocations.remove(sourceId);
       throw StateError('Card source identity is not unique');
     }
     final MapEntry<String, Map<String, String>> match = matches.entries.single;
-    _srsSourceNotes[sourceId] = match.key;
+    _sourceLocations[sourceId] = match.key;
     return AnkiSourceNote(
       sourceId: sourceId,
       noteId: SrsIds.ankiNumericId(match.key),
@@ -636,17 +638,27 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     );
   }
 
-  /// 乐观并发检查同 Anki（写前重读比对、写后复核）；原卡在 Anki 时交给 Anki。
+  /// 写到上一次读定的位置（见 [_sourceLocations]）：原卡在 Anki / 已配对设备时交给 [inner]
+  /// （由它自己做写前比对）；在复习里时乐观并发检查同 Anki（写前重读比对、写后复核），
+  /// 重读换了位置就不写。本仓库没读过这条出处（主机重启后直接收到转发来的写入）时先读一次
+  /// 定下位置。
   @override
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
   }) async {
     if (fields.isEmpty) return;
-    final AnkiSourceNote? current = await readSourceNote(original.sourceId);
-    final String? srsId = _srsSourceNotes[original.sourceId];
+    final String sourceId = original.sourceId;
+    if (!_sourceLocations.containsKey(sourceId)) {
+      await readSourceNote(sourceId);
+    }
+    final String? srsId = _sourceLocations[sourceId];
     if (srsId == null) {
       return inner.patchSourceNote(original: original, fields: fields);
+    }
+    final AnkiSourceNote? current = await readSourceNote(sourceId);
+    if (_sourceLocations[sourceId] != srsId) {
+      throw StateError('Source note location changed');
     }
     if (current == null || current.noteId != original.noteId) {
       throw StateError('Source note identity changed');
@@ -659,8 +671,10 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
       }
     }
     await _writer.writeFieldsByName(await _requireMiner(), srsId, fields);
-    final AnkiSourceNote? verified = await readSourceNote(original.sourceId);
-    if (verified == null || verified.noteId != current.noteId) {
+    final AnkiSourceNote? verified = await readSourceNote(sourceId);
+    if (_sourceLocations[sourceId] != srsId ||
+        verified == null ||
+        verified.noteId != current.noteId) {
       throw StateError('Source note identity changed after writing');
     }
     for (final MapEntry<String, String> entry in fields.entries) {
@@ -679,7 +693,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     required AnkiMiningContext context,
   }) async {
     final String? sourceId = context.sourceLink?.sourceId;
-    final String? srsId = sourceId == null ? null : _srsSourceNotes[sourceId];
+    final String? srsId = sourceId == null ? null : _sourceLocations[sourceId];
     if (srsId == null) {
       return inner.prepareSourceNoteFields(
         rawPayloadJson: rawPayloadJson,

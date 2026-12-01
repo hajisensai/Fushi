@@ -41,17 +41,25 @@ class _UncalledSourceSender
 
 /// 已配对设备上读得到出处笔记，但任何写入都不该发生。
 class _ServingSourceSender implements RemoteMineSender, RemoteSourceNoteSender {
+  static const int noteId = 17;
+  static const Map<String, String> fields = <String, String>{'Sentence': 'old'};
+
+  int prepares = 0;
   int patches = 0;
   bool served = false;
 
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
     served = true;
-    return AnkiSourceNote(
-      sourceId: sourceId,
-      noteId: 17,
-      fields: const <String, String>{'Sentence': 'old'},
-    );
+    return AnkiSourceNote(sourceId: sourceId, noteId: noteId, fields: fields);
+  }
+
+  @override
+  Future<Map<String, String>> prepareForwardedSourceNote(
+    ForwardedMinePayload payload,
+  ) async {
+    prepares++;
+    return const <String, String>{'Sentence': 'prepared on desktop'};
   }
 
   @override
@@ -364,16 +372,19 @@ void main() {
     },
   );
 
-  test('local draft is never written through a chain that read the note on a '
-      'paired device', () async {
+  testWidgets('local draft is never written through a chain that read the note '
+      'on a paired device', (WidgetTester tester) async {
+    // 对端读回的原卡与草稿原卡同号同字段：拦住写入的只能是设备校验，不是换卡 / 冲突校验。
     final AnkiSourceNote original = AnkiSourceNote(
       sourceId: _sourceId,
-      noteId: 17,
-      fields: <String, String>{'Sentence': 'old'},
+      noteId: _ServingSourceSender.noteId,
+      fields: Map<String, String>.of(_ServingSourceSender.fields),
     );
-    await store.savePatch(
-      original: original,
-      fields: <String, String>{'Sentence': 'saved draft'},
+    await tester.runAsync(
+      () => store.savePatch(
+        original: original,
+        fields: <String, String>{'Sentence': 'saved draft'},
+      ),
     );
     final _ServingSourceSender sender = _ServingSourceSender();
     session.dispose();
@@ -386,13 +397,26 @@ void main() {
       ),
       draftStore: store,
     );
-    await session.resumeDraft();
+    await mount(tester);
+    final Future<void> pending = session.resumeDraft();
+    await _until(tester, () => !session.busy);
+    await pending;
     expect(sender.served, isTrue);
-    expect(sender.patches, 0);
     expect(
-      (await store.read(_sourceId))!.patch!.fields['Sentence'],
-      'saved draft',
+      find.byKey(const ValueKey<String>('anki-source-change-Sentence')),
+      findsNothing,
     );
+    expect(sender.prepares, 0);
+    expect(sender.patches, 0);
+    expect(session.hasDraft, isTrue);
+    final SourceReviewDraft draft = (await tester.runAsync<SourceReviewDraft?>(
+      () => store.read(_sourceId),
+    ))!;
+    expect(draft.patch!.fields['Sentence'], 'saved draft');
+    expect(draft.patch!.original.noteId, _ServingSourceSender.noteId);
+    expect(draft.peerUrl, isNull);
+    expect(draft.peerIdentity, isNull);
+    await tester.pumpWidget(const SizedBox());
   });
 
   group('paired-device draft resumed through the review + forward chain', () {

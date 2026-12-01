@@ -77,11 +77,22 @@ class _FakeAnki extends BaseAnkiRepository {
   /// 出处不在复习里时才会问到 Anki。
   int sourceLookups = 0;
 
+  /// Anki 里的出处笔记（null = 没有）；[patchSourceNote] 落到这里时记进 [sourcePatches]。
+  AnkiSourceNote? sourceNote;
+  final List<Map<String, String>> sourcePatches = <Map<String, String>>[];
+
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
     sourceLookups++;
-    return null;
+    final AnkiSourceNote? note = sourceNote;
+    return note == null || note.sourceId != sourceId ? null : note;
   }
+
+  @override
+  Future<void> patchSourceNote({
+    required AnkiSourceNote original,
+    required Map<String, String> fields,
+  }) async => sourcePatches.add(fields);
 
   @override
   Future<AnkiFetchResult> fetchConfiguration() async =>
@@ -875,6 +886,61 @@ void main() {
 
       expect(await repo.readSourceNote(CardSourceLink.newSourceId()), isNull);
       expect(inner.sourceLookups, 1, reason: '复习里没有 → 交给 Anki（切换前的卡）');
+    });
+
+    test('回到出处改卡：写到上一次读定的位置，预览期间复习里新出现同出处同句柄的笔记也不改投', () async {
+      final AnkiMiningContext ctx = bookContext();
+      final String sourceId = ctx.sourceLink!.sourceId;
+      inner.sourceNote = AnkiSourceNote(
+        sourceId: sourceId,
+        noteId: 4242,
+        fields: const <String, String>{'Sentence': 'in Anki'},
+      );
+      expect((await repo.readSourceNote(sourceId))!.noteId, 4242);
+
+      // 读定在 Anki 之后，复习库（经同步）出现了同出处的笔记。
+      final MineOutcome out = await repo.mineEntry(
+        rawPayloadJson: _payload('雪', 'ゆき'),
+        context: ctx,
+      );
+      final String reviewSentence = (await noteOf(
+        '雪',
+        'ゆき',
+      )).field(fid('Sentence'));
+      expect(reviewSentence, isNotEmpty);
+      // 最坏情况：原卡句柄与字段都和复习里那条一致，写前重读的比对拦不住，只能靠「写跟着读」。
+      await repo.patchSourceNote(
+        original: AnkiSourceNote(
+          sourceId: sourceId,
+          noteId: out.noteId!,
+          fields: <String, String>{'Sentence': reviewSentence},
+        ),
+        fields: const <String, String>{'Sentence': 'edited'},
+      );
+      expect(inner.sourcePatches, <Map<String, String>>[
+        <String, String>{'Sentence': 'edited'},
+      ]);
+      expect((await noteOf('雪', 'ゆき')).field(fid('Sentence')), reviewSentence);
+    });
+
+    test('回到出处改卡：本仓库没读过的出处（主机重启后收到转发的写入）先读一次再写', () async {
+      final AnkiMiningContext ctx = bookContext();
+      await repo.mineEntry(rawPayloadJson: _payload('雪', 'ゆき'), context: ctx);
+      final String sourceId = ctx.sourceLink!.sourceId;
+      final AnkiSourceNote original = (await repo.readSourceNote(sourceId))!;
+
+      final SrsMiningAnkiRepository restarted = SrsMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
+        inner: inner,
+        miner: () async => SrsMiner(store: store, media: media),
+      );
+      await restarted.patchSourceNote(
+        original: original,
+        fields: const <String, String>{'Sentence': '雪が止む。'},
+      );
+      expect((await noteOf('雪', 'ゆき')).field(fid('Sentence')), '雪が止む。');
+      expect(inner.sourcePatches, isEmpty);
+      expect(inner.sourceLookups, 0);
     });
 
     test('Anki 专属能力在复习模式下关闭（新卡重排除外：走复习）', () async {
