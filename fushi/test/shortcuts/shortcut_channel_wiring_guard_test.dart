@@ -37,8 +37,12 @@ void main() {
           'resolveDictionaryPopupInputToken(',
           '.keyboardBindings',
         ],
+        // 页面手柄处理器走 `gamepad_service.dart` 的共享入口
+        // `resolveSurfaceGamepadButton`（按界面分派计划解析，含查词弹窗覆盖层），
+        // 不在页面里自己构造 GamepadShortcutInput。
         ShortcutChannel.gamepad: <String>[
           'GamepadShortcutInput(',
+          'resolveSurfaceGamepadButton(',
           '.gamepadBindings',
         ],
         // 鼠标多两种写法：页面不各自折按钮号，而是走 `mouse_binding_dispatch.dart` 的
