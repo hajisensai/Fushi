@@ -216,14 +216,6 @@ class EmbeddedTorrentHostClient {
     post('setUploadPolicy', setUploadPolicy(config));
   }
 
-  /// 维护 tick：反吸血封禁 + 上传 / 做种策略各扫一轮（做种时长 / 分享率上限
-  /// 只能靠周期扫描兑现）。持有方每个维护周期调一次；两轮扫描在工作 isolate
-  /// 里按序执行，这里只投递。
-  void postMaintenanceSweep() {
-    post('sweepAntiLeech', sweepAntiLeech());
-    post('sweepUploadPolicy', sweepUploadPolicy());
-  }
-
   /// 见 [EmbeddedTorrentHost.setActiveSaveRoot]。
   Future<void> setActiveSaveRoot(String newActiveRoot) =>
       _worker.run(_setActiveSaveRoot(newActiveRoot));

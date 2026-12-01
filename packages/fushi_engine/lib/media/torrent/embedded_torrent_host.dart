@@ -74,6 +74,9 @@ class EmbeddedTorrentHost {
   /// 启动时的文件校验补回来（校验只读盘，不重下）。
   static const Duration resumeSaveInterval = Duration(minutes: 1);
 
+  /// 维护时钟的周期（反吸血 + 上传 / 做种策略扫描 + resume 周期落盘）。
+  static const Duration maintenanceInterval = Duration(seconds: 20);
+
   /// 周期保存时给 native 的等待预算（毫秒）。
   ///
   /// BUG-3577 起宿主整体跑在专用工作 isolate（`embedded_torrent_worker.dart`），
@@ -918,6 +921,20 @@ class EmbeddedTorrentHost {
   /// 下载页不会因为改目录而丢任务。
   void setActiveSaveRoot(String newActiveRoot) {
     _saveRoots = _saveRoots.withActive(newActiveRoot);
+  }
+
+  /// 维护时钟的一拍（工作 isolate 按 [maintenanceInterval] 自己打拍，见
+  /// `embedded_torrent_worker.dart`）：反吸血封禁、上传 / 做种策略各扫一轮（做种时长 /
+  /// 分享率上限只能靠周期扫描兑现），再按保留集合周期落一次 resume（自身按
+  /// [resumeSaveInterval] 节流，进程被强杀也不丢续传进度）。
+  ///
+  /// 时钟由宿主自己持有，不挂在 app 或服务端的任何服务上：以前 app 由旧下载服务的
+  /// tick 驱动、服务端另起一个定时器（BUG-5160 之前服务端根本没有），两份时钟各自
+  /// 漏一样就是一类分叉 bug。三步各自兜错，一步失败不连累另两步。
+  void runMaintenance() {
+    sweepAntiLeech();
+    sweepUploadPolicy();
+    saveResumeSnapshot();
   }
 
   /// 反吸血扫描：遍历所有种子的 peer，喂进 [AntiLeechEngine] 判定，

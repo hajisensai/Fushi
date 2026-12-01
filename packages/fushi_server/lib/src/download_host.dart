@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
     show
         EmbeddedTorrentHostFactory,
         EmbeddedTorrentHostOpenArgs,
+        EmbeddedTorrentWorkerClosed,
         openEmbeddedTorrentHost;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend_selection.dart';
@@ -123,12 +124,15 @@ class ServerDownloadHost implements HostDownloadHost {
   /// 管线轮询间隔（测试缩短；生产 5 秒，与 app 同）。
   final Duration pollInterval;
 
-  /// 内置引擎维护周期（反吸血 + 上传 / 做种策略扫描 + resume 落盘；生产 20 秒，
-  /// 与 app 的下载服务 tick 同）。
+  /// 内置引擎宿主自己的维护时钟周期（反吸血 + 上传 / 做种策略扫描 + resume 落盘，
+  /// 见 [EmbeddedTorrentHost.runMaintenance]；生产 20 秒，测试缩短）。
   final Duration maintenanceInterval;
 
-  /// 内置引擎维护定时器（[start] 解析到内置引擎时起，[stop] 停）。
-  Timer? _maintenanceTimer;
+  /// 任务表变更 → 重报 downloadJobs 这一类持有者（[start] 解析到内置引擎时订阅）。
+  StreamSubscription<List<VideoDownloadJobRow>>? _jobsRetention;
+
+  /// 保留登记推给宿主的串行队列（任务表与租约的变更可能挨着来）。
+  Future<void> _retentionPublishes = Future<void>.value();
 
   /// 配置里的字幕语言（`subtitle_language`，每轮字幕阶段现读：WebUI 改完下一个任务生效）。
   final String Function() _subtitleLanguage;
@@ -191,6 +195,8 @@ class ServerDownloadHost implements HostDownloadHost {
   /// resume 保留集合 = 本机任务行 ∪ 这些租约，否则重启剪枝会删掉远程任务。
   late final PeerTorrentLeaseStore peerTorrentLeases = PeerTorrentLeaseStore(
     File(p.join(paths.torrentResume.parent.path, kPeerTorrentLeaseFileName)),
+    // 租约一变就重报全量并推给宿主：宿主自己的维护时钟按登记剪枝，不能等下一轮。
+    onChanged: (Set<String> _) => _publishTorrentRetention(),
   );
 
   /// 远程任务允许落盘的根：本机下载根 + `torrent.peer_roots`（典型：挂载进来的
@@ -363,20 +369,26 @@ class ServerDownloadHost implements HostDownloadHost {
     return true;
   }
 
-  /// 维护 tick（BUG-5160）：上传 / 做种策略只能靠周期扫描兑现（做种时长、分享
-  /// 率上限，以及新加进来的已完成种子按「关上传」暂停），反吸血同理；resume
-  /// 周期落盘（宿主内部按 resumeSaveInterval 节流），进程被强杀也不丢续传进度。
-  /// 引擎没起时什么也不做，不为维护拉起 session。
-  Future<void> _maintenanceTick() async {
-    final EmbeddedTorrentHostClient? host = _embedded.current;
-    if (host == null) return;
-    host.postMaintenanceSweep();
-    try {
-      await host.updateRetention(await _refreshTorrentRetention());
-      await host.saveResumeSnapshot();
-    } on Object catch (e, st) {
-      engineLog.log('ServerDownloadHost.saveResumeSnapshot', e, st);
-    }
+  /// 两类持有者重报全量并推给在跑的宿主（没有会话时什么也不做，不为此拉起引擎；
+  /// 下次打开按当时的登记恢复）。维护扫描与 resume 周期落盘是宿主自己的时钟
+  /// （[EmbeddedTorrentHost.runMaintenance]），这里只负责登记跟上变更。
+  Future<void> _publishTorrentRetention() {
+    final Future<void> next = _retentionPublishes.then((_) async {
+      final EmbeddedTorrentHostClient? host = _embedded.current;
+      if (host == null || host.isClosed) return;
+      try {
+        final int restored = await host.updateRetention(
+          await _refreshTorrentRetention(),
+        );
+        if (restored > 0) await host.reconcileNetworkDiscoveryState();
+      } on EmbeddedTorrentWorkerClosed {
+        // 推送途中宿主被关：它关前已按上一份登记存过 resume。
+      } on Object catch (e, st) {
+        engineLog.log('ServerDownloadHost.publishTorrentRetention', e, st);
+      }
+    });
+    _retentionPublishes = next;
+    return next;
   }
 
   /// `torrent.engine` 三态 → 实际后端：与 app 的就绪判据同一条规则
@@ -408,9 +420,8 @@ class ServerDownloadHost implements HostDownloadHost {
     // preferences 表）。订阅服务的在场校验看它，客户端搜到的 provider id 才对得上。
     _startPipeline(_buildRegistry());
     if (_resolvedBackend == ServerConfig.torrentEngineEmbedded) {
-      _maintenanceTimer ??= Timer.periodic(
-        maintenanceInterval,
-        (_) => unawaited(_maintenanceTick()),
+      _jobsRetention ??= db.watchVideoDownloadJobs().listen(
+        (List<VideoDownloadJobRow> _) => unawaited(_publishTorrentRetention()),
       );
     }
     // 有远程租约就立刻起内置引擎：已配对设备交来的种子随本机启动续传，而不是等
@@ -514,7 +525,7 @@ class ServerDownloadHost implements HostDownloadHost {
     final EmbeddedTorrentHostClient? host = _embedded.current;
     if (host == null) return;
     try {
-      await host.updateRetention(await _refreshTorrentRetention());
+      await _publishTorrentRetention();
       await host.saveResumeSnapshot(force: true);
     } on Object catch (e, st) {
       engineLog.log('ServerDownloadHost.checkpointEmbedded', e, st);
@@ -605,6 +616,7 @@ class ServerDownloadHost implements HostDownloadHost {
             resumeDir: paths.torrentResume.path,
             retention: retention,
             listenInterfaces: config.torrentListen,
+            maintenanceInterval: maintenanceInterval,
           ),
           factory: _embeddedHostFactory,
         );
@@ -698,8 +710,8 @@ class ServerDownloadHost implements HostDownloadHost {
   Future<void> stop() async {
     // 等在途的索引器重载落地，否则它会在 stop 之后再起一套没人关的管线。
     await _reloadOps;
-    _maintenanceTimer?.cancel();
-    _maintenanceTimer = null;
+    await _jobsRetention?.cancel();
+    _jobsRetention = null;
     final DownloadRuntime? runtime = _runtime;
     _runtime = null;
     _subscriptions = null;

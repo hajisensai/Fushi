@@ -9958,15 +9958,13 @@ class AppModel
         // 对时间轴在视频真正下完后做（边下边播那一轮视频还残缺）。
         subtitleAligner: alignDownloadedSubtitle,
         backendFactory: _torrentBackends.forEnqueue,
-        onTick: () {
-          // BUG-3577：两轮扫描在工作 isolate 里按序执行，这里只投递。
-          final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
-          host?.postMaintenanceSweep();
-          session.postResourceCallback(
-            'torrent.resumeTick',
-            _saveEmbeddedTorrentResume,
-          );
-        },
+        // 维护扫描与 resume 周期落盘是内置引擎宿主自己的时钟
+        // （EmbeddedTorrentHost.runMaintenance），这里只把旧计划这一类持有者的
+        // 保留登记跟上（旧计划没有别的变更信号）。
+        onTick: () => session.postResourceCallback(
+          'torrent.retentionTick',
+          _refreshEmbeddedTorrentRetentionTick,
+        ),
       )..start(),
     );
     final AnimeDownloadSubscriptionStore subscriptionStore =
@@ -11543,21 +11541,21 @@ class AppModel
     await session.whileOpen(_ensureEmbeddedTorrentHost());
   }
 
-  /// TODO-1961-a：周期性把 resume data 落盘（host 内部按
-  /// [EmbeddedTorrentHost.resumeSaveInterval] 节流，这里每 tick 调是安全的）。
-  /// [callback] 指向发起这一 tick 的下载服务所属的那一代（资源回调：那一代关闭途中在飞
-  /// 的这一 tick 照常存完）。
-  Future<void> _saveEmbeddedTorrentResume(SessionCallback callback) async {
-    final EmbeddedResumeSnapshotSaver? save = embeddedResumeSnapshotSaver;
+  /// 旧下载服务每 tick 把保留登记刷到宿主：宿主自己的维护时钟按它剪枝 resume
+  /// （[EmbeddedTorrentHost.runMaintenance]），登记跟不上就会剪掉刚投递的任务。没有
+  /// 会话时不为此读库。[callback] 指向发起这一 tick 的下载服务所属的那一代（资源回调：
+  /// 那一代关闭途中在飞的这一 tick 照常刷完）。
+  Future<void> _refreshEmbeddedTorrentRetentionTick(
+    SessionCallback callback,
+  ) async {
     final AnimeDownloadPlanStore? store = _animeDownloadPlanStore;
-    if (save == null || store == null) return;
+    if (_embeddedTorrentHost == null || store == null) return;
     try {
       await _refreshTorrentRetentionInCallback(store, callback);
-      await save();
     } catch (e) {
-      // 保存失败不打断下载轮询（下轮再试），但必须留痕：resume 长期写不进去
-      // 等于「重启后所有下载蒸发」，静默吞掉用户和开发者都看不见。
-      debugPrint('[torrent] resume snapshot tick failed: $e');
+      // 刷新失败不打断下载轮询（下轮再试），但必须留痕：登记长期跟不上等于剪枝
+      // 按旧集合删 resume，静默吞掉用户和开发者都看不见。
+      debugPrint('[torrent] retention refresh tick failed: $e');
     }
   }
 
