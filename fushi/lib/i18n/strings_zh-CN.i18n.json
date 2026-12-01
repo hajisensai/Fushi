@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "还没有跟踪到任何发布",
   "subscription_items_empty_ongoing_hint": "追更订阅只处理新发布的单集。如果这部作品已完结，或你是从合集资源建的订阅，请改用一次性下载整包。",
   "subscription_last_matched": "最近命中：$time",
-  "subscription_legacy_badge": "旧版订阅",
-  "subscription_legacy_hint": "由旧版本导入，不参与自动检查。",
   "subscription_mode_one_shot": "单次",
   "subscription_mode_ongoing": "追更",
   "subscription_next_check": "下次检查：$time",

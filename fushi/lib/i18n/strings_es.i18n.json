@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "Aún no hay lanzamientos rastreados",
   "subscription_items_empty_ongoing_hint": "Las suscripciones en emisión solo ponen en cola los nuevos lanzamientos de episodios individuales. Si este título ya terminó de emitirse, o te suscribiste desde un lote, descarga el lote una vez.",
   "subscription_last_matched": "Última coincidencia: $time",
-  "subscription_legacy_badge": "Heredado",
-  "subscription_legacy_hint": "Importado del sistema heredado; las verificaciones automáticas no se aplican.",
   "subscription_mode_one_shot": "Una vez",
   "subscription_mode_ongoing": "Continuo",
   "subscription_next_check": "Próxima verificación: $time",

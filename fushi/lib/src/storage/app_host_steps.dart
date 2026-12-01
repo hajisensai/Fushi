@@ -17,10 +17,13 @@ import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 ///
 /// [animeDownloadsDirectory] 是下载数据根（`AppStorageArea.animeDownloads`，旧 JSON 计划
 /// 在它的 `plans/` / `subscriptions/` 下）；[resolveLegacyDownloadBackend] 解析这一跳的
-/// 下载后端与订阅落地来源；[onLegacyImportIssue] 收旧计划导入的问题（宿主记日志）。
+/// 下载后端，[resolveLegacySubscriptionTargetSourceId] 解析旧订阅并入新订阅服务时的落地
+/// 来源；[onLegacyImportIssue] 收旧计划导入的问题（宿主记日志）。
 List<HostStep> appHostSteps({
   required Directory animeDownloadsDirectory,
   required LegacyDownloadBackendResolver resolveLegacyDownloadBackend,
+  required LegacySubscriptionTargetResolver
+  resolveLegacySubscriptionTargetSourceId,
   void Function(LegacyImportIssue issue)? onLegacyImportIssue,
 }) => <HostStep>[
   const PendingHostStep(V183HostStepId.d2LayoutApp),
@@ -28,6 +31,7 @@ List<HostStep> appHostSteps({
   VideoDownloadLegacyImportStep(
     baseDirectory: animeDownloadsDirectory,
     resolveBackend: resolveLegacyDownloadBackend,
+    resolveSubscriptionTargetSourceId: resolveLegacySubscriptionTargetSourceId,
     onIssue: onLegacyImportIssue,
   ),
 ];

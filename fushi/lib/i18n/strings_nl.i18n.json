@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "Nog geen releases bijgehouden",
   "subscription_items_empty_ongoing_hint": "Lopende abonnementen zetten alleen nieuwe releases van losse afleveringen in de wachtrij. Als deze titel is uitgezonden, of je je hebt geabonneerd vanaf een batchrelease, download dan de batch eenmalig.",
   "subscription_last_matched": "Laatste match: $time",
-  "subscription_legacy_badge": "Verouderd",
-  "subscription_legacy_hint": "Geïmporteerd uit het legacy-systeem; automatische controles gelden niet.",
   "subscription_mode_one_shot": "Eenmalig",
   "subscription_mode_ongoing": "Doorlopend",
   "subscription_next_check": "Volgende controle: $time",

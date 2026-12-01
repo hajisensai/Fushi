@@ -821,7 +821,10 @@ String videoDownloadSubscriptionErrorLabel(String lastError) {
   }
   return switch (VideoDownloadSubscriptionConfigIssue.fromLastError(raw)) {
     null => raw,
+    // 旧版（legacy 整理策略）订阅已由宿主步骤 `n1/legacy_plans_final` 全部并入
+    // `library` 形态；还报这一类说明行被写坏了。
     VideoDownloadSubscriptionConfigIssue.invalidMode ||
+    VideoDownloadSubscriptionConfigIssue.legacyOrganization ||
     VideoDownloadSubscriptionConfigIssue.invalidMediaKind ||
     VideoDownloadSubscriptionConfigIssue.invalidSubtitlePolicy =>
       t.download_subscription_error_corrupted,
@@ -829,8 +832,6 @@ String videoDownloadSubscriptionErrorLabel(String lastError) {
       t.download_subscription_error_target_source,
     VideoDownloadSubscriptionConfigIssue.backendBindingIncomplete =>
       t.download_subscription_error_backend,
-    VideoDownloadSubscriptionConfigIssue.legacyOrganization =>
-      t.subscription_legacy_hint,
     VideoDownloadSubscriptionConfigIssue.providerNotConfigured =>
       t.download_subscription_error_provider,
     VideoDownloadSubscriptionConfigIssue.invalidVersionFilter ||
@@ -936,8 +937,6 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
   final bool expanded;
   final VideoDownloadSubscriptionItemsWatcher? itemsWatcher;
   final VoidCallback? onToggleExpanded;
-
-  bool get _isLegacy => subscription.organizationPolicy == 'legacy';
 
   /// 过去的时刻（上次检查 / 最近命中）用相对时间：一眼看出「多久没动了」。
   static String _pastTime(int? milliseconds, DateTime now) {
@@ -1087,13 +1086,6 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
 
   /// 状态行：legacy 说明 / BT 站缺失（带入口）/ 其它错误（本地化 + 原文 tooltip）。
   Widget? _buildStatus(BuildContext context) {
-    if (_isLegacy) {
-      return _SubscriptionStatusLine(
-        tone: FushiStatusTone.warning,
-        icon: FushiIcons.info,
-        message: t.subscription_legacy_hint,
-      );
-    }
     final String lastError = subscription.lastError?.trim() ?? '';
     if (lastError.isEmpty) return null;
     if (isVideoSubscriptionBtSiteMissingError(lastError)) {
@@ -1249,10 +1241,7 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
               ),
             ],
           ),
-          if (strictParts.isNotEmpty ||
-              _isLegacy ||
-              fulfilled ||
-              stale) ...<Widget>[
+          if (strictParts.isNotEmpty || fulfilled || stale) ...<Widget>[
             const SizedBox(height: 8),
             Semantics(
               container: true,
@@ -1278,13 +1267,6 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
                             ),
                       ),
                       tone: FushiCardTone.error,
-                    ),
-                  if (_isLegacy)
-                    FushiTagChip(
-                      label: t.subscription_legacy_badge,
-                      color: cs.tertiary,
-                      selected: true,
-                      tone: FushiTagChipTone.surface,
                     ),
                   for (final String part in strictParts)
                     FushiTagChip(label: part, tone: FushiTagChipTone.surface),
@@ -1350,7 +1332,7 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
                     onTap: onToggleExpanded,
                   ),
                 ),
-              if (onEdit != null && !_isLegacy)
+              if (onEdit != null)
                 FushiIconButton(
                   key: ValueKey<String>(
                     'video-subscription-edit-${subscription.subscriptionId}',
@@ -1359,17 +1341,14 @@ class _VideoDownloadSubscriptionCard extends StatelessWidget {
                   icon: FushiIcons.edit,
                   onTap: busy ? null : onEdit,
                 ),
-              // legacy 行不给「立即检查」：新调度器对它恒报配置错误，按钮只会
-              // 制造一条新的红字。
-              if (!_isLegacy)
-                FushiIconButton(
-                  key: ValueKey<String>(
-                    'video-subscription-check-${subscription.subscriptionId}',
-                  ),
-                  tooltip: t.download_subscription_check_now,
-                  icon: FushiIcons.refresh,
-                  onTap: busy ? null : onCheck,
+              FushiIconButton(
+                key: ValueKey<String>(
+                  'video-subscription-check-${subscription.subscriptionId}',
                 ),
+                tooltip: t.download_subscription_check_now,
+                icon: FushiIcons.refresh,
+                onTap: busy ? null : onCheck,
+              ),
               FushiIconButton(
                 key: ValueKey<String>(
                   'video-subscription-delete-${subscription.subscriptionId}',

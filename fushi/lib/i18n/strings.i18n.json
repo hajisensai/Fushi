@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "No releases tracked yet",
   "subscription_items_empty_ongoing_hint": "Ongoing subscriptions only queue new single-episode releases. If this title has finished airing, or you subscribed from a batch release, download the batch once instead.",
   "subscription_last_matched": "Last match: $time",
-  "subscription_legacy_badge": "Legacy",
-  "subscription_legacy_hint": "Imported from the legacy system; automatic checks do not apply.",
   "subscription_mode_one_shot": "One-shot",
   "subscription_mode_ongoing": "Ongoing",
   "subscription_next_check": "Next check: $time",

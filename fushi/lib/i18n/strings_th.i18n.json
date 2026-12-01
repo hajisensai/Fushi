@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "ยังไม่มีรีลีสที่ติดตาม",
   "subscription_items_empty_ongoing_hint": "การสมัครรับแบบกำลังออกอากาศจะจัดคิวเฉพาะตอนเดี่ยวที่ออกใหม่ หากเรื่องนี้ออกอากาศจบแล้ว หรือคุณสมัครรับจากชุดรวม ให้ดาวน์โหลดชุดรวมหนึ่งครั้งแทน",
   "subscription_last_matched": "จับคู่ครั้งล่าสุด: $time",
-  "subscription_legacy_badge": "เดิม",
-  "subscription_legacy_hint": "นำเข้าจากระบบเดิม การตรวจสอบอัตโนมัติไม่มีผล",
   "subscription_mode_one_shot": "ครั้งเดียว",
   "subscription_mode_ongoing": "ต่อเนื่อง",
   "subscription_next_check": "ตรวจสอบครั้งถัดไป: $time",

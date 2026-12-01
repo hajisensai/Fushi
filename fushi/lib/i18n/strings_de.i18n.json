@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "Noch keine Veröffentlichungen verfolgt",
   "subscription_items_empty_ongoing_hint": "Laufende Abonnements reihen nur neue Einzelfolgen-Releases ein. Wenn dieser Titel fertig ausgestrahlt ist oder du über ein Paket-Release abonniert hast, lade stattdessen das Paket einmal herunter.",
   "subscription_last_matched": "Letzter Treffer: $time",
-  "subscription_legacy_badge": "Altbestand",
-  "subscription_legacy_hint": "Aus dem alten System importiert; automatische Prüfungen gelten nicht.",
   "subscription_mode_one_shot": "Einmalig",
   "subscription_mode_ongoing": "Fortlaufend",
   "subscription_next_check": "Nächste Prüfung: $time",

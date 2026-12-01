@@ -355,6 +355,7 @@ import 'package:fushi_engine/media/torrent/nyaa_client.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_auto_disable.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
+import 'package:fushi/src/media/video/download/video_download_target_source.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart'
     show AudiobookshelfApi;
@@ -6223,6 +6224,8 @@ class AppModel
           ),
           resolveLegacyDownloadBackend: () =>
               _legacyDownloadBackend(session.database),
+          resolveLegacySubscriptionTargetSourceId:
+              _legacySubscriptionTargetSourceId,
           onLegacyImportIssue: (LegacyImportIssue issue) =>
               ErrorLogService.instance.log(
                 'AppModel.videoDownloadLegacyImport.${issue.kind.name}',
@@ -9939,7 +9942,8 @@ class AppModel
   /// 这一刻偏好仓库还没加载：下载配置直接从库里读（只读）。内置引擎不现连核对——引擎
   /// 宿主此刻还没起，懒建出来的宿主会跳过恢复、什么都列不出（旧计划因此全部绑不上，
   /// 随后 resume 被剪掉）；旧计划的 id 就是 infohash，按安装身份直接绑定。外接后端
-  /// （qBittorrent / 下载设备）按 hash + 标题 + 分类现连核对。
+  /// （qBittorrent / 下载设备）建**一个**后端实例、每个分类列一次种子，所有旧计划在这
+  /// 份快照里核对（总时长由步骤封顶，见 [kLegacyExternalSnapshotTimeout]）。
   Future<LegacyDownloadBackend> _legacyDownloadBackend(FushiDatabase db) async {
     final String? raw = await db.getPref(kQbConnectionConfigPrefKey);
     final QbConnectionConfig config = effectiveTorrentConfig(
@@ -9969,34 +9973,42 @@ class AppModel
     return LegacyExternalDownloadBackend(
       config: config,
       identity: identity,
-      matcher: (LegacyTorrentProbe probe) async {
+      listTorrents: (Set<String> categories) async {
         final TorrentBackend? backend = _createExactTorrentBackend(config);
-        if (backend == null) return null;
+        if (backend == null)
+          return const <String, List<LegacyBackendTorrent>>{};
         try {
-          for (final TorrentSnapshot snapshot in await backend.listTorrents(
-            category: probe.category,
-          )) {
-            if (snapshot.hash.toLowerCase() ==
-                    probe.torrentHash.toLowerCase() &&
-                snapshot.name.trim() == probe.title.trim()) {
-              return LegacyTorrentBinding(
-                torrentHash: snapshot.hash.toLowerCase(),
-                title: snapshot.name,
-                category: probe.category,
-                backendKind: identity.kind,
-                backendProfileId: identity.profileId,
-                fingerprint: identity.fingerprint,
-                backendTaskId: snapshot.hash.toLowerCase(),
-                observedSavePath: snapshot.savePath,
-              );
-            }
-          }
-          return null;
+          return <String, List<LegacyBackendTorrent>>{
+            for (final String category in categories)
+              category: <LegacyBackendTorrent>[
+                for (final TorrentSnapshot snapshot
+                    in await backend.listTorrents(category: category))
+                  LegacyBackendTorrent(
+                    hash: snapshot.hash,
+                    name: snapshot.name,
+                    savePath: snapshot.savePath,
+                  ),
+              ],
+          };
         } finally {
           backend.close();
         }
       },
     );
+  }
+
+  /// 宿主步骤 `n1/legacy_plans_final` 里旧订阅的落地来源：与新建订阅同一条规则
+  /// （[pickDefaultVideoDownloadSource]）。这一刻偏好仓库还没加载，默认来源偏好直接从
+  /// [db] 读。
+  static Future<int?> _legacySubscriptionTargetSourceId(
+    FushiDatabase db,
+  ) async {
+    final String? raw = await db.getPref(kVideoDownloadTargetSourceIdPrefKey);
+    final int preferred = raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
+    return pickDefaultVideoDownloadSource(
+      await managedVideoDownloadSourcesIn(db),
+      preferred: preferred > 0 ? preferred : null,
+    )?.id;
   }
 
   Future<VideoDownloadBackendIdentity> _currentVideoDownloadBackendIdentity(
@@ -10075,14 +10087,11 @@ class AppModel
 
   /// 视频下载默认落地的受管来源：用户选的默认来源（还可用时），否则第一个可用的；
   /// 一个都没有 → null。对端代下载、番剧选种、`dl` 命令共用这一条规则。
-  Future<MediaSourceRow?> defaultVideoDownloadSource() async {
-    final List<MediaSourceRow> sources = await getManagedVideoDownloadSources();
-    final int? preferred = prefsRepo.videoDownloadTargetSourceId;
-    for (final MediaSourceRow source in sources) {
-      if (source.id == preferred) return source;
-    }
-    return sources.firstOrNull;
-  }
+  Future<MediaSourceRow?> defaultVideoDownloadSource() async =>
+      pickDefaultVideoDownloadSource(
+        await getManagedVideoDownloadSources(),
+        preferred: prefsRepo.videoDownloadTargetSourceId,
+      );
 
   /// [defaultVideoDownloadSource] 的 id（对端代下载 / 订阅面要的形态）。
   Future<int?> _defaultVideoDownloadSourceId() async =>
@@ -10128,19 +10137,8 @@ class AppModel
   }
 
   /// 只暴露当前设备可访问的本地受管视频来源，供发现页新任务/订阅选择。
-  Future<List<MediaSourceRow>> getManagedVideoDownloadSources() async {
-    final List<MediaSourceRow> sources = await database.getMediaSourcesByKind(
-      'video',
-    );
-    return sources
-        .where(
-          (MediaSourceRow source) =>
-              source.transport == 'local' &&
-              path.isAbsolute(source.rootPath) &&
-              Directory(source.rootPath).existsSync(),
-        )
-        .toList(growable: false);
-  }
+  Future<List<MediaSourceRow>> getManagedVideoDownloadSources() =>
+      managedVideoDownloadSourcesIn(database);
 
   TorrentBackend? _createExactTorrentBackend(QbConnectionConfig config) {
     final String resolved = config.resolveBackend(

@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "Henüz takip edilen sürüm yok",
   "subscription_items_empty_ongoing_hint": "Devam eden abonelikler yalnızca yeni tek bölümlük sürümleri sıraya alır. Bu yapımın yayını bittiyse veya bir paket sürümünden abone olduysanız, bunun yerine paketi bir kez indirin.",
   "subscription_last_matched": "Son eşleşme: $time",
-  "subscription_legacy_badge": "Eski",
-  "subscription_legacy_hint": "Eski sistemden içe aktarıldı; otomatik kontroller uygulanmaz.",
   "subscription_mode_one_shot": "Tek seferlik",
   "subscription_mode_ongoing": "Devam eden",
   "subscription_next_check": "Sonraki kontrol: $time",

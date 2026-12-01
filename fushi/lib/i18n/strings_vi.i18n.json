@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "Chưa có bản phát hành nào được theo dõi",
   "subscription_items_empty_ongoing_hint": "Đăng ký đang phát chỉ xếp hàng các bản phát hành đơn tập mới. Nếu tựa này đã phát sóng xong, hoặc bạn đăng ký từ một bản phát hành theo lô, hãy tải lô một lần.",
   "subscription_last_matched": "Kết quả cuối: $time",
-  "subscription_legacy_badge": "Cũ",
-  "subscription_legacy_hint": "Nhập từ hệ thống cũ; kiểm tra tự động không áp dụng.",
   "subscription_mode_one_shot": "Một lần",
   "subscription_mode_ongoing": "Liên tục",
   "subscription_next_check": "Lần kiểm tra tiếp: $time",

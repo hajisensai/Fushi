@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "Aucune sortie suivie",
   "subscription_items_empty_ongoing_hint": "Les abonnements en cours ne mettent en file que les nouvelles sorties d'épisodes uniques. Si ce titre a fini d'être diffusé, ou si vous vous êtes abonné depuis une sortie en lot, téléchargez plutôt le lot une fois.",
   "subscription_last_matched": "Dernière correspondance : $time",
-  "subscription_legacy_badge": "Hérité",
-  "subscription_legacy_hint": "Importé de l'ancien système ; les vérifications automatiques ne s'appliquent pas.",
   "subscription_mode_one_shot": "Unique",
   "subscription_mode_ongoing": "En cours",
   "subscription_next_check": "Prochaine vérification : $time",

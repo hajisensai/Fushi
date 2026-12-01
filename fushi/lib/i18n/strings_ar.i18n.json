@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "لا توجد إصدارات متتبّعة بعد",
   "subscription_items_empty_ongoing_hint": "الاشتراكات الجارية تضع في قائمة الانتظار الإصدارات الجديدة ذات الحلقة الواحدة فقط. إذا انتهى بث هذا العمل، أو اشتركت من إصدار دفعة، فنزّل الدفعة مرة واحدة بدلًا من ذلك.",
   "subscription_last_matched": "آخر تطابق: $time",
-  "subscription_legacy_badge": "قديم",
-  "subscription_legacy_hint": "مستورد من النظام القديم؛ الفحص التلقائي لا ينطبق.",
   "subscription_mode_one_shot": "مرة واحدة",
   "subscription_mode_ongoing": "مستمر",
   "subscription_next_check": "الفحص التالي: $time",

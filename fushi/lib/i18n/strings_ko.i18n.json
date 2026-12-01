@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "아직 추적 중인 릴리스 없음",
   "subscription_items_empty_ongoing_hint": "방영 중 구독은 새 단일 에피소드 릴리스만 대기열에 추가합니다. 이 작품의 방영이 끝났거나 묶음 릴리스에서 구독했다면 묶음을 한 번 다운로드하세요.",
   "subscription_last_matched": "마지막 일치: $time",
-  "subscription_legacy_badge": "레거시",
-  "subscription_legacy_hint": "이전 시스템에서 가져옴; 자동 확인이 적용되지 않습니다.",
   "subscription_mode_one_shot": "일회성",
   "subscription_mode_ongoing": "계속 진행",
   "subscription_next_check": "다음 확인: $time",

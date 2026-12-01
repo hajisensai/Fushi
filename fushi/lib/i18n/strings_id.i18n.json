@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "Belum ada rilis yang dilacak",
   "subscription_items_empty_ongoing_hint": "Langganan berkelanjutan hanya mengantrekan rilis episode tunggal baru. Jika judul ini sudah selesai tayang, atau Anda berlangganan dari rilis batch, unduh batch sekali saja.",
   "subscription_last_matched": "Kecocokan terakhir: $time",
-  "subscription_legacy_badge": "Lama",
-  "subscription_legacy_hint": "Diimpor dari sistem lama; pemeriksaan otomatis tidak berlaku.",
   "subscription_mode_one_shot": "Sekali saja",
   "subscription_mode_ongoing": "Berlangsung",
   "subscription_next_check": "Pemeriksaan berikutnya: $time",

@@ -1,19 +1,26 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Variable;
+import 'package:drift/drift.dart' show Value, Variable;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/torrent/legacy_download_records.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart'
     show pruneResumeFiles;
+import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
+import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show loadEmbeddedTorrentResumeIds;
+    show VideoDownloadEnqueueRequest, loadEmbeddedTorrentResumeIds;
+import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
+import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:path/path.dart' as p;
 
 /// v182 落盘的旧计划 JSON 形状（写它的代码已删除；字段名按旧版逐字冻结，作为
@@ -97,11 +104,13 @@ void main() {
   late Directory root;
   late FushiDatabase database;
   late List<LegacyImportIssue> issues;
+  int? targetSourceId;
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('fushi-legacy-v78-');
     database = FushiDatabase.forTesting(NativeDatabase.memory());
     issues = <LegacyImportIssue>[];
+    targetSourceId = null;
   });
 
   tearDown(() async {
@@ -151,29 +160,41 @@ void main() {
         : LegacyDownloadPlan.subtitleResolved,
   );
 
-  LegacyTorrentBinding matchingBinding(LegacyDownloadPlan value) =>
-      LegacyTorrentBinding(
-        torrentHash: value.id.toUpperCase(),
-        title: value.torrentTitle,
-        category: value.qbCategory,
-        backendKind: _qbIdentity.kind,
-        backendTaskId: value.id,
-        backendProfileId: _qbIdentity.profileId,
-        fingerprint: _qbIdentity.fingerprint,
-        observedSavePath: r'Z:\downloads\Example Show',
+  /// 后端上这颗旧计划的种子（hash 大小写与旧记录不同也认）。
+  LegacyBackendTorrent seededTorrent(LegacyDownloadPlan value) =>
+      LegacyBackendTorrent(
+        hash: value.id.toUpperCase(),
+        name: value.torrentTitle,
+        savePath: r'Z:\downloads\Example Show',
       );
 
-  LegacyDownloadBackend qbBackend(LegacyTorrentMatcher matcher) =>
+  /// 外接后端：快照按分类给出 [torrents]。
+  LegacyDownloadBackend qbBackend(LegacyBackendTorrentLister listTorrents) =>
       LegacyExternalDownloadBackend(
         config: _qbConfig,
         identity: _qbIdentity,
-        matcher: matcher,
+        listTorrents: listTorrents,
       );
+
+  LegacyBackendTorrentLister snapshot(List<LegacyBackendTorrent> torrents) =>
+      (Set<String> categories) async => <String, List<LegacyBackendTorrent>>{
+        for (final String category in categories) category: torrents,
+      };
+
+  Future<int> insertVideoSource() => database.insertMediaSource(
+    MediaSourcesCompanion.insert(
+      label: 'Managed videos',
+      mediaKind: 'video',
+      rootPath: p.join(root.path, 'videos'),
+      createdAt: 1,
+    ),
+  );
 
   /// app 宿主步骤执行器（D2-app / M2b 仍是占位），只跑本步骤。
   Future<HostStepReport> runStep(
     LegacyDownloadBackend backend, {
     MigrationFaultInjector? faults,
+    Duration externalSnapshotTimeout = kLegacyExternalSnapshotTimeout,
   }) => HostStepRunner(
     db: database,
     side: HostStepSide.app,
@@ -184,11 +205,32 @@ void main() {
       VideoDownloadLegacyImportStep(
         baseDirectory: root,
         resolveBackend: () async => backend,
+        resolveSubscriptionTargetSourceId: (FushiDatabase _) async =>
+            targetSourceId,
         onIssue: issues.add,
+        externalSnapshotTimeout: externalSnapshotTimeout,
         now: () => DateTime.fromMillisecondsSinceEpoch(3000),
       ),
     ],
   ).run();
+
+  Future<Map<String, dynamic>> ledgerDetail() async =>
+      jsonDecode(
+            (await database
+                    .customSelect(
+                      'SELECT detail_json FROM schema_migration_segments '
+                      'WHERE segment_id = ?',
+                      variables: <Variable<Object>>[
+                        Variable<String>(V183HostStepId.n1LegacyPlansFinal.id),
+                      ],
+                    )
+                    .getSingle())
+                .read<String>('detail_json'),
+          )
+          as Map<String, dynamic>;
+
+  Iterable<LegacyImportIssueKind> issueKinds() =>
+      issues.map((LegacyImportIssue issue) => issue.kind);
 
   Future<String?> ledgerKind() async =>
       (await database
@@ -223,7 +265,7 @@ void main() {
     final File source = await writePlan(legacy);
 
     final HostStepReport report = await runStep(
-      qbBackend((LegacyTorrentProbe _) async => matchingBinding(legacy)),
+      qbBackend(snapshot(<LegacyBackendTorrent>[seededTorrent(legacy)])),
     );
 
     expect(report.applied, <V183HostStepId>[V183HostStepId.n1LegacyPlansFinal]);
@@ -261,7 +303,7 @@ void main() {
       final LegacyDownloadPlan legacy = plan(contentKind: kinds.$1);
       await writePlan(legacy);
       await runStep(
-        qbBackend((LegacyTorrentProbe _) async => matchingBinding(legacy)),
+        qbBackend(snapshot(<LegacyBackendTorrent>[seededTorrent(legacy)])),
       );
 
       final VideoDownloadJobRow job =
@@ -285,57 +327,120 @@ void main() {
     });
   }
 
-  test(
-    'external backend: requires hash, title, and category before binding',
-    () async {
-      final LegacyDownloadPlan legacy = plan();
-      await writePlan(legacy);
-      await runStep(
-        qbBackend(
-          (LegacyTorrentProbe _) async => LegacyTorrentBinding(
-            torrentHash: legacy.id,
-            title: '${legacy.torrentTitle} mismatch',
-            category: legacy.qbCategory,
-            backendKind: 'qbittorrent',
-            fingerprint: 'qb:must-not-bind',
-          ),
-        ),
-      );
-      final VideoDownloadJobRow job =
-          (await database.getVideoDownloadJobs()).single;
-
-      expect(job.lifecycle, VideoDownloadJobLifecycle.needsAttention);
-      expect(job.backendKind, 'legacy');
-      expect(job.fingerprint, startsWith('legacy-unbound:'));
-      expect(job.lastError, contains('hash, title, and category'));
-      expect(
-        issues.map((LegacyImportIssue issue) => issue.kind),
-        contains(LegacyImportIssueKind.backendUnconfirmed),
-      );
-    },
-  );
-
-  test('external backend unreachable: plan is kept and actionable', () async {
+  test('external backend: requires hash and title before binding', () async {
     final LegacyDownloadPlan legacy = plan();
     await writePlan(legacy);
     await runStep(
       qbBackend(
-        (LegacyTorrentProbe _) async =>
-            throw const SocketException('connection refused'),
+        snapshot(<LegacyBackendTorrent>[
+          LegacyBackendTorrent(
+            hash: legacy.id,
+            name: '${legacy.torrentTitle} mismatch',
+            savePath: r'Z:\other',
+          ),
+        ]),
+      ),
+    );
+    final VideoDownloadJobRow job =
+        (await database.getVideoDownloadJobs()).single;
+
+    expect(job.lifecycle, VideoDownloadJobLifecycle.needsAttention);
+    expect(job.backendKind, 'legacy');
+    expect(job.fingerprint, startsWith('legacy-unbound:'));
+    expect(job.lastError, contains('hash, title, and category'));
+    expect(issueKinds(), <LegacyImportIssueKind>[
+      LegacyImportIssueKind.backendUnconfirmed,
+    ]);
+  });
+
+  test('external backend: one snapshot per category for all plans, no matter '
+      'how many plans there are', () async {
+    final List<LegacyDownloadPlan> plans = <LegacyDownloadPlan>[
+      for (int index = 0; index < 5; index++)
+        LegacyDownloadPlan(
+          id: index.toRadixString(16).padLeft(40, 'a'),
+          createdAtMs: 1,
+          seriesTitle: 'Show $index',
+          torrentTitle: '[G] Show $index',
+          magnet: '',
+          qbCategory: index.isEven ? 'even' : 'odd',
+        ),
+    ];
+    for (final LegacyDownloadPlan value in plans) {
+      await writePlan(value);
+    }
+    final List<Set<String>> calls = <Set<String>>[];
+    await runStep(
+      qbBackend((Set<String> categories) async {
+        calls.add(categories);
+        return <String, List<LegacyBackendTorrent>>{
+          for (final String category in categories)
+            category: <LegacyBackendTorrent>[
+              for (final LegacyDownloadPlan value in plans)
+                if (value.qbCategory == category) seededTorrent(value),
+            ],
+        };
+      }),
+    );
+
+    expect(calls, <Set<String>>[
+      <String>{'even', 'odd'},
+    ]);
+    expect(
+      (await database.getVideoDownloadJobs()).map(
+        (VideoDownloadJobRow job) => job.backendKind,
+      ),
+      everyElement('qbittorrent'),
+    );
+    expect(issues, isEmpty);
+  });
+
+  test('external backend unreachable: every plan is kept, actionable, and the '
+      'issue says why (type + redacted message), Errors included', () async {
+    final LegacyDownloadPlan legacy = plan();
+    await writePlan(legacy);
+    await runStep(
+      qbBackend(
+        (Set<String> _) async => throw StateError(
+          'login failed for http://admin:hunter2@qb.local/api?password=hunter2',
+        ),
       ),
     );
     final VideoDownloadJobRow job =
         (await database.getVideoDownloadJobs()).single;
     expect(job.lifecycle, VideoDownloadJobLifecycle.needsAttention);
     expect(job.backendKind, 'legacy');
+    expect(job.lastError, contains('unreachable'));
     expect(await ledgerKind(), 'host');
+    final LegacyImportIssue issue = issues.single;
+    expect(issue.kind, LegacyImportIssueKind.backendUnreachable);
+    expect(issue.message, contains('StateError'));
+    expect(issue.message, contains('login failed'));
+    expect(issue.message, isNot(contains('hunter2')));
+  });
+
+  test('external backend that never answers is capped by the snapshot timeout '
+      'instead of holding startup', () async {
+    await writePlan(plan());
+    final Completer<Map<String, List<LegacyBackendTorrent>>> never =
+        Completer<Map<String, List<LegacyBackendTorrent>>>();
+    await runStep(
+      qbBackend((Set<String> _) => never.future),
+      externalSnapshotTimeout: const Duration(milliseconds: 50),
+    );
+    expect(
+      (await database.getVideoDownloadJobs()).single.lifecycle,
+      VideoDownloadJobLifecycle.needsAttention,
+    );
+    expect(issues.single.kind, LegacyImportIssueKind.backendUnreachable);
+    expect(issues.single.message, contains('TimeoutException'));
   });
 
   test('missing legacy collection is nulled and made actionable', () async {
     final LegacyDownloadPlan legacy = plan(collectionId: 999);
     await writePlan(legacy);
     await runStep(
-      qbBackend((LegacyTorrentProbe _) async => matchingBinding(legacy)),
+      qbBackend(snapshot(<LegacyBackendTorrent>[seededTorrent(legacy)])),
     );
     final VideoDownloadJobRow job =
         (await database.getVideoDownloadJobs()).single;
@@ -474,182 +579,406 @@ void main() {
     },
   );
 
-  test('binds subscriptions to the configured backend and quarantines corrupt '
-      'neighbours with a visible report row', () async {
-    final LegacyDownloadSubscription subscription = LegacyDownloadSubscription(
-      id: 'legacy-subscription-id',
-      createdAtMs: 2000,
-      anilistId: 84,
-      seriesTitle: 'Subscribed Show',
-      nyaaQuery: 'Subscribed Show',
-      category: '1_2',
-      trustedOnly: true,
-      releaseGroup: 'Group',
-      resolution: '1080p',
-      jimakuEntryId: 99,
-      jimakuEntryName: 'Subscribed Show',
-      jimakuLanguage: 'ja',
-      startAfterEpisode: 1,
-      processedEpisodes: const <int>{2, 4},
-      lastCheckedAtMs: 2100,
-      lastMatchedAtMs: 2200,
-    );
-    await writeSubscription(subscription);
-    final File corrupt = File(p.join(root.path, 'subscriptions', 'bad.json'));
-    await corrupt.writeAsString('{not-json');
+  LegacyDownloadSubscription legacySubscription({
+    String? resolution = '1080p',
+    int? jimakuEntryId = 99,
+  }) => LegacyDownloadSubscription(
+    id: 'legacy-subscription-id',
+    createdAtMs: 2000,
+    anilistId: 84,
+    seriesTitle: 'Subscribed Show',
+    nyaaQuery: 'Subscribed Show',
+    category: '1_2',
+    trustedOnly: true,
+    releaseGroup: 'Group',
+    resolution: resolution,
+    jimakuEntryId: jimakuEntryId,
+    jimakuEntryName: 'Subscribed Show',
+    jimakuLanguage: 'ja',
+    startAfterEpisode: 1,
+    processedEpisodes: const <int>{2, 4},
+    lastCheckedAtMs: 2100,
+    lastMatchedAtMs: 2200,
+  );
 
-    final HostStepReport report = await runStep(
-      qbBackend((LegacyTorrentProbe _) async => null),
-    );
-
-    expect(report.applied, <V183HostStepId>[V183HostStepId.n1LegacyPlansFinal]);
-    expect(
-      File(
-        p.join(
-          root.path,
-          'legacy_import_quarantine',
-          'subscriptions',
-          'bad.json',
-        ),
-      ).existsSync(),
-      isTrue,
-    );
-    expect(corrupt.existsSync(), isFalse);
-    expect(
-      issues.map((LegacyImportIssue issue) => issue.kind),
-      contains(LegacyImportIssueKind.corruptFile),
-    );
-    final VideoDownloadJobRow reportRow =
-        (await database.getVideoDownloadJobs()).single;
-    expect(reportRow.resourceProvider, 'legacy-import-report');
-    expect(reportRow.lifecycle, VideoDownloadJobLifecycle.needsAttention);
-
-    final VideoDownloadSubscriptionRow row =
-        (await database.getVideoDownloadSubscriptions()).single;
-    expect(row.enabled, isTrue);
-    expect(row.backendKind, _qbIdentity.kind);
-    expect(row.fingerprint, _qbIdentity.fingerprint);
-    expect(row.category, _qbConfig.category);
-    expect(row.organizationPolicy, 'legacy');
-    expect(row.subtitlePolicy, 'required');
-    expect(row.nextCheckAt, 3000);
-    final Map<String, dynamic> filters =
-        jsonDecode(row.filterJson) as Map<String, dynamic>;
-    expect(filters['strict'], isTrue);
-    expect(filters['releaseGroup'], 'Group');
-    expect(filters['resolution'], '1080p');
-    expect(filters['trustedOnly'], isTrue);
-
-    final List<VideoDownloadSubscriptionItemRow> items = await database
-        .getVideoDownloadSubscriptionItems(row.subscriptionId);
-    expect(
-      items.map((VideoDownloadSubscriptionItemRow item) => item.logicalItemKey),
-      <String>['S01E02', 'S01E04'],
-    );
-    expect(
-      items.every(
-        (VideoDownloadSubscriptionItemRow item) =>
-            item.status == VideoDownloadSubscriptionItemStatus.processed,
-      ),
-      isTrue,
-    );
-  });
+  /// 订阅服务（真实实现）跑一次检查：Nyaa 站给出 [episodes] 这几集的发布。
+  Future<List<VideoDownloadEnqueueRequest>> checkOnce(
+    List<int> episodes,
+  ) async {
+    final List<VideoDownloadEnqueueRequest> enqueued =
+        <VideoDownloadEnqueueRequest>[];
+    final VideoDownloadSubscriptionService service =
+        VideoDownloadSubscriptionService(
+          database: database,
+          resourceRegistry: VideoResourceRegistry(<VideoResourceProvider>[
+            _NyaaSite(<VideoResourceCandidate>[
+              for (final int episode in episodes) _NyaaRelease(episode),
+            ]),
+          ]),
+          enqueue: (VideoDownloadEnqueueRequest request) async {
+            enqueued.add(request);
+            final String jobId = 'job-${request.resource.remoteId}';
+            await database.upsertVideoDownloadJob(
+              VideoDownloadJobsCompanion.insert(
+                jobId: jobId,
+                resourceProvider: request.resource.providerId,
+                selectedResourceId: request.resource.remoteId,
+                torrentHash: Value<String?>(request.resource.infoHash),
+                mediaKind: 'tv',
+                title: request.media.title,
+                backendKind: request.backendTarget.kind,
+                fingerprint: request.backendTarget.fingerprint,
+                targetSourceId: Value<int?>(request.targetSourceId),
+                createdAt: 3000,
+                updatedAt: 3000,
+              ),
+            );
+            return jobId;
+          },
+          workerId: 'legacy-import-test',
+          now: () => DateTime.fromMillisecondsSinceEpoch(3000),
+        );
+    addTearDown(service.dispose);
+    await service.checkNow();
+    return enqueued;
+  }
 
   test(
-    'without a usable backend a subscription stays visible but disabled',
+    'a legacy subscription is merged into the subscription service and '
+    'actually runs: new episodes after the old anchor are enqueued',
     () async {
-      await writeSubscription(
-        LegacyDownloadSubscription(
-          id: 'unbound',
-          createdAtMs: 100,
-          anilistId: 12,
-          seriesTitle: 'Unbound Show',
-          nyaaQuery: 'Unbound Show',
-          category: '1_0',
-          releaseGroup: 'Group',
-          startAfterEpisode: 0,
-        ),
+      targetSourceId = await insertVideoSource();
+      await writeSubscription(legacySubscription());
+      final File corrupt = File(p.join(root.path, 'subscriptions', 'bad.json'));
+      await corrupt.writeAsString('{not-json');
+
+      final HostStepReport report = await runStep(
+        qbBackend(snapshot(const <LegacyBackendTorrent>[])),
       );
 
-      await runStep(const LegacyUnavailableDownloadBackend());
+      expect(report.applied, <V183HostStepId>[
+        V183HostStepId.n1LegacyPlansFinal,
+      ]);
+      expect(
+        File(
+          p.join(
+            root.path,
+            'legacy_import_quarantine',
+            'subscriptions',
+            'bad.json',
+          ),
+        ).existsSync(),
+        isTrue,
+      );
+      expect(corrupt.existsSync(), isFalse);
+      final VideoDownloadJobRow reportRow =
+          (await database.getVideoDownloadJobs()).single;
+      expect(reportRow.resourceProvider, 'legacy-import-report');
+      expect(reportRow.lifecycle, VideoDownloadJobLifecycle.needsAttention);
+
+      final VideoDownloadSubscriptionRow row =
+          (await database.getVideoDownloadSubscriptions()).single;
+      expect(videoDownloadSubscriptionConfigIssue(row), isNull);
+      expect(row.enabled, isTrue);
+      expect(row.lastError, isNull);
+      expect(row.organizationPolicy, 'library');
+      expect(row.targetSourceId, targetSourceId);
+      expect(row.backendKind, _qbIdentity.kind);
+      expect(row.fingerprint, _qbIdentity.fingerprint);
+      expect(row.category, _qbConfig.category);
+      expect(row.startAfterEpisode, 2, reason: '旧版「第 1 集之后」= 新版「从第 2 集起」');
+      expect(row.subtitlePolicy, 'bestEffort');
+      expect(row.nextCheckAt, 3000);
+      final Map<String, dynamic> filters =
+          jsonDecode(row.filterJson) as Map<String, dynamic>;
+      expect(filters, <String, Object>{
+        'strict': true,
+        'releaseGroup': 'Group',
+        'resolution': '1080p',
+        'trustedOnly': true,
+        'category': '1_2',
+      });
+      expect(
+        (await database.getVideoDownloadSubscriptionItems(
+          row.subscriptionId,
+        )).map((VideoDownloadSubscriptionItemRow item) => item.logicalItemKey),
+        <String>['S01E02', 'S01E04'],
+      );
+
+      // 订阅服务真的检查一次：第 1 集在起点之前、第 2 / 4 集已处理，只派第 3 / 5 集。
+      final List<VideoDownloadEnqueueRequest> enqueued = await checkOnce(<int>[
+        1,
+        2,
+        3,
+        4,
+        5,
+      ]);
+      expect(
+        enqueued.map((VideoDownloadEnqueueRequest r) => r.resource.remoteId),
+        unorderedEquals(<String>['ep-3', 'ep-5']),
+      );
+      expect(
+        enqueued.every(
+          (VideoDownloadEnqueueRequest r) => r.targetSourceId == targetSourceId,
+        ),
+        isTrue,
+      );
+      final VideoDownloadSubscriptionRow after = (await database
+          .getVideoDownloadSubscription(row.subscriptionId))!;
+      expect(after.lastError, isNull);
+      expect(after.retryCount, 0);
+
+      // 钉选的 Jimaku 条目带不过来：记进账本与 issue，测试名与实现一致。
+      expect((await ledgerDetail())['droppedJimakuPins'], 1);
+      expect(issueKinds(), contains(LegacyImportIssueKind.subtitlePinDropped));
+    },
+  );
+
+  test(
+    "old 'any resolution' cannot be expressed as a strict Nyaa rule: the "
+    'subscription is imported disabled with the service\'s own reason',
+    () async {
+      targetSourceId = await insertVideoSource();
+      await writeSubscription(
+        legacySubscription(resolution: null, jimakuEntryId: null),
+      );
+
+      await runStep(qbBackend(snapshot(const <LegacyBackendTorrent>[])));
       final VideoDownloadSubscriptionRow row =
           (await database.getVideoDownloadSubscriptions()).single;
 
       expect(row.enabled, isFalse);
-      expect(row.backendKind, 'legacy');
-      expect(row.lastError, startsWith('needsAttention:'));
+      expect(row.nextCheckAt, isNull);
       expect(
-        issues.map((LegacyImportIssue issue) => issue.kind),
-        contains(LegacyImportIssueKind.backendUnconfirmed),
+        row.lastError,
+        VideoDownloadSubscriptionConfigIssue.nyaaRulesIncomplete.message,
       );
+      expect(
+        videoDownloadSubscriptionConfigIssue(row),
+        VideoDownloadSubscriptionConfigIssue.nyaaRulesIncomplete,
+      );
+      expect(row.subtitlePolicy, 'none');
+      expect(issueKinds(), <LegacyImportIssueKind>[
+        LegacyImportIssueKind.subscriptionDisabled,
+      ]);
+      // 停用的订阅不被检查。
+      expect(await checkOnce(<int>[3]), isEmpty);
+      expect((await ledgerDetail())['disabledSubscriptions'], 1);
     },
   );
 
-  // 设计 batch3 §3.11：Jimaku 意图（字幕待反查 / 待对时间轴）与非视频内容种类
-  // 已能映射进任务表，不需要加列。这里用 v182 真实落盘的原样 JSON（含旧版才有的
-  // `subtitleAlignPending` 等字段）钉住这条映射。
+  test('without a usable backend a subscription stays visible but disabled, '
+      'with the reason the subscription service would report', () async {
+    targetSourceId = await insertVideoSource();
+    await writeSubscription(legacySubscription(jimakuEntryId: null));
+
+    await runStep(const LegacyUnavailableDownloadBackend());
+    final VideoDownloadSubscriptionRow row =
+        (await database.getVideoDownloadSubscriptions()).single;
+
+    expect(row.enabled, isFalse);
+    expect(row.backendKind, 'legacy');
+    expect(
+      row.lastError,
+      VideoDownloadSubscriptionConfigIssue.backendBindingIncomplete.message,
+    );
+  });
+
+  test('without a managed video source a subscription is disabled with the '
+      'target-source reason', () async {
+    await writeSubscription(legacySubscription(jimakuEntryId: null));
+
+    await runStep(qbBackend(snapshot(const <LegacyBackendTorrent>[])));
+    final VideoDownloadSubscriptionRow row =
+        (await database.getVideoDownloadSubscriptions()).single;
+
+    expect(row.enabled, isFalse);
+    expect(
+      row.lastError,
+      VideoDownloadSubscriptionConfigIssue.targetSourceUnavailable.message,
+    );
+  });
+
   test(
-    'v182 raw plan JSON: pending Jimaku intent, align-pending stage and non-video kind',
+    'legacy-organization rows left by the v182 importer are converted in '
+    'place (kept disabled) so the subscription service can run them',
     () async {
-      final Directory plans = Directory(p.join(root.path, 'plans'));
-      await plans.create(recursive: true);
-      const String videoHash = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
-      const String audiobookHash = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-      await File(p.join(plans.path, '$videoHash.json')).writeAsString(
-        jsonEncode(<String, Object?>{
-          'id': videoHash,
-          'createdAtMs': 10,
-          'anilistId': 7,
-          'seriesTitle': 'Pending Show',
-          'torrentTitle': '[G] Pending Show - 01',
-          'magnet': 'magnet:?xt=urn:btih:$videoHash',
-          'qbCategory': 'fushi',
-          'subtitles': <Object?>[],
-          'status': 'downloading',
-          'contentKind': 'video',
-          'jimakuEntryId': 5,
-          'jimakuEntryName': 'Pending Show',
-          'jimakuLanguage': 'ja',
-          'subtitleStatus': 'pending',
-          'subtitleAttempts': 1,
-          'subtitleAlignPending': true,
-        }),
-      );
-      await File(p.join(plans.path, '$audiobookHash.json')).writeAsString(
-        jsonEncode(<String, Object?>{
-          'id': audiobookHash,
-          'createdAtMs': 20,
-          'seriesTitle': 'Some Audiobook',
-          'torrentTitle': 'Some Audiobook [m4b]',
-          'magnet': 'magnet:?xt=urn:btih:$audiobookHash',
-          'qbCategory': 'fushi',
-          'status': 'downloading',
-          'contentKind': 'audiobook',
-        }),
+      targetSourceId = await insertVideoSource();
+      // v182 导入器写的形状：organizationPolicy = legacy、停用、后端没绑、旧版字段原样
+      // 进 filterJson、起点是旧语义。JSON 早已归档，本步骤看不到文件。
+      await database.upsertVideoDownloadSubscription(
+        VideoDownloadSubscriptionsCompanion.insert(
+          subscriptionId: 'legacy-sub:old',
+          resourceProvider: 'nyaa',
+          metadataProvider: const Value<String?>('anilist'),
+          externalId: const Value<String?>('84'),
+          mediaKind: 'tv',
+          discoveryCategory: const Value<String?>('anime'),
+          title: 'Subscribed Show',
+          searchQuery: 'Subscribed Show',
+          filterJson: Value<String>(
+            jsonEncode(<String, Object?>{
+              'strict': true,
+              'releaseGroup': 'Group',
+              'resolution': '1080p',
+              'trustedOnly': true,
+              'nyaaCategory': '1_0',
+              'jimakuEntryId': 99,
+              'jimakuEntryName': 'Subscribed Show',
+              'jimakuLanguage': 'ja',
+            }),
+          ),
+          mode: const Value<String>('ongoing'),
+          startAfterEpisode: const Value<int?>(1),
+          backendKind: 'legacy',
+          fingerprint: 'legacy-unbound:x',
+          organizationPolicy: const Value<String>('legacy'),
+          subtitlePolicy: const Value<String>('required'),
+          enabled: const Value<bool>(false),
+          lastError: const Value<String?>(
+            'needsAttention: legacy subscription backend is unbound',
+          ),
+          createdAt: 10,
+          updatedAt: 10,
+        ),
       );
 
-      await runStep(
-        const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+      final HostStepReport report = await runStep(
+        qbBackend(snapshot(const <LegacyBackendTorrent>[])),
       );
+      expect(report.applied, <V183HostStepId>[
+        V183HostStepId.n1LegacyPlansFinal,
+      ]);
 
-      final Map<String, VideoDownloadJobRow> jobs =
-          <String, VideoDownloadJobRow>{
-            for (final VideoDownloadJobRow job
-                in await database.getVideoDownloadJobs())
-              job.torrentHash!: job,
-          };
-      expect(jobs, hasLength(2));
-      final VideoDownloadJobRow video = jobs[videoHash]!;
-      expect(video.mediaKind, 'tv');
-      expect(video.subtitlePolicy, 'bestEffort');
-      expect(video.externalId, '7');
-      expect(video.backendKind, 'embedded');
-      final VideoDownloadJobRow audiobook = jobs[audiobookHash]!;
-      expect(audiobook.mediaKind, 'audiobook');
-      expect(audiobook.organizationPolicy, 'discovery-audiobook');
-      expect(audiobook.subtitlePolicy, 'none');
+      final VideoDownloadSubscriptionRow row = (await database
+          .getVideoDownloadSubscription('legacy-sub:old'))!;
+      expect(row.organizationPolicy, 'library');
+      expect(row.enabled, isFalse, reason: '旧导入器一律导成停用，用户原意无从知道');
+      expect(row.lastError, isNull);
+      expect(videoDownloadSubscriptionConfigIssue(row), isNull);
+      expect(row.backendKind, _qbIdentity.kind);
+      expect(row.targetSourceId, targetSourceId);
+      expect(row.startAfterEpisode, 2);
+      expect(row.subtitlePolicy, 'bestEffort');
+      expect(jsonDecode(row.filterJson), <String, Object>{
+        'strict': true,
+        'releaseGroup': 'Group',
+        'resolution': '1080p',
+        'trustedOnly': true,
+      }, reason: '`1_0`（整个动画大类）是搜索范围，不是候选的精确分类');
+      final Map<String, dynamic> detail = await ledgerDetail();
+      expect(detail['convertedLegacySubscriptionRows'], 1);
+      expect(detail['droppedJimakuPins'], 1);
+
+      // 用户在面板里启用后，订阅服务能跑。
+      await database.updateVideoDownloadSubscription(
+        'legacy-sub:old',
+        const VideoDownloadSubscriptionsCompanion(
+          enabled: Value<bool>(true),
+          nextCheckAt: Value<int?>(3000),
+        ),
+      );
+      expect(
+        (await checkOnce(<int>[
+          3,
+        ])).map((VideoDownloadEnqueueRequest r) => r.resource.remoteId),
+        <String>['ep-3'],
+      );
     },
   );
+
+  test('no legacy data at all: the step completes without minting an '
+      'installation id', () async {
+    await runStep(
+      const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+    );
+    expect(await ledgerKind(), 'host');
+    expect(
+      await database.getPref(kVideoDownloadEmbeddedInstallationIdPrefKey),
+      isNull,
+    );
+  });
+
+  // 设计 batch3 §3.11 说 Jimaku 意图已映射进任务表——实际只有**已下好**的字幕（暂存行，
+  // 条目 id 在 selectedSubtitleId 里）带得过来；`pending` 计划钉的条目，新管线没有「钉选
+  // 条目」可落（拍板台 design-b3-n1-jimaku-pin），如实记进账本 droppedJimakuPins 与
+  // issue，原 JSON 留在 legacy_import_archive/。非视频内容种类照常映射。用 v182 真实落盘的
+  // 原样 JSON（含旧版才有的 `subtitleAlignPending` 等字段）钉住。
+  test('v182 raw plan JSON: pending Jimaku pin is dropped and counted in the '
+      'ledger; non-video kind is mapped', () async {
+    final Directory plans = Directory(p.join(root.path, 'plans'));
+    await plans.create(recursive: true);
+    const String videoHash = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const String audiobookHash = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    await File(p.join(plans.path, '$videoHash.json')).writeAsString(
+      jsonEncode(<String, Object?>{
+        'id': videoHash,
+        'createdAtMs': 10,
+        'anilistId': 7,
+        'seriesTitle': 'Pending Show',
+        'torrentTitle': '[G] Pending Show - 01',
+        'magnet': 'magnet:?xt=urn:btih:$videoHash',
+        'qbCategory': 'fushi',
+        'subtitles': <Object?>[],
+        'status': 'downloading',
+        'contentKind': 'video',
+        'jimakuEntryId': 5,
+        'jimakuEntryName': 'Pending Show',
+        'jimakuLanguage': 'ja',
+        'subtitleStatus': 'pending',
+        'subtitleAttempts': 1,
+        'subtitleAlignPending': true,
+      }),
+    );
+    await File(p.join(plans.path, '$audiobookHash.json')).writeAsString(
+      jsonEncode(<String, Object?>{
+        'id': audiobookHash,
+        'createdAtMs': 20,
+        'seriesTitle': 'Some Audiobook',
+        'torrentTitle': 'Some Audiobook [m4b]',
+        'magnet': 'magnet:?xt=urn:btih:$audiobookHash',
+        'qbCategory': 'fushi',
+        'status': 'downloading',
+        'contentKind': 'audiobook',
+      }),
+    );
+
+    await runStep(
+      const LegacyEmbeddedDownloadBackend(config: QbConnectionConfig()),
+    );
+
+    final Map<String, VideoDownloadJobRow> jobs = <String, VideoDownloadJobRow>{
+      for (final VideoDownloadJobRow job
+          in await database.getVideoDownloadJobs())
+        job.torrentHash!: job,
+    };
+    expect(jobs, hasLength(2));
+    final VideoDownloadJobRow video = jobs[videoHash]!;
+    expect(video.mediaKind, 'tv');
+    expect(video.subtitlePolicy, 'bestEffort');
+    expect(video.externalId, '7');
+    expect(video.backendKind, 'embedded');
+    expect(
+      await database.getVideoDownloadJobSubtitles(video.jobId),
+      isEmpty,
+      reason: '没有暂存件的钉选不伪造成一条永远装不上的字幕行',
+    );
+    expect((await ledgerDetail())['droppedJimakuPins'], 1);
+    expect(
+      issues
+          .where(
+            (LegacyImportIssue issue) =>
+                issue.kind == LegacyImportIssueKind.subtitlePinDropped,
+          )
+          .single
+          .fileName,
+      '$videoHash.json',
+    );
+    final VideoDownloadJobRow audiobook = jobs[audiobookHash]!;
+    expect(audiobook.mediaKind, 'audiobook');
+    expect(audiobook.organizationPolicy, 'discovery-audiobook');
+    expect(audiobook.subtitlePolicy, 'none');
+  });
 }
 
 /// 到达 [point] 时抛 [StateError]（模拟进程在该处崩溃）。
@@ -662,4 +991,59 @@ final class _CrashAt implements MigrationFaultInjector {
   void reached(MigrationFaultPoint reached, String stepId, {String? label}) {
     if (reached == point) throw StateError('crash at ${point.name}');
   }
+}
+
+/// 用户的 Nyaa 站（订阅行存的是旧写法 `nyaa`，注册表解析到它）。
+final class _NyaaSite implements VideoResourceProvider {
+  _NyaaSite(this.candidates);
+
+  final List<VideoResourceCandidate> candidates;
+
+  @override
+  String get id => 'nyaa:site';
+
+  @override
+  Set<VideoDiscoveryCategory> get categories =>
+      const <VideoDiscoveryCategory>{};
+
+  @override
+  int get priority => 10;
+
+  @override
+  Future<ProviderBatchResult<VideoResourceCandidate>> search(
+    VideoResourceSearchRequest request,
+  ) async => request.page <= 1
+      ? ProviderBatchResult<VideoResourceCandidate>.success(candidates)
+      : ProviderBatchResult<VideoResourceCandidate>.success(
+          const <VideoResourceCandidate>[],
+        );
+
+  @override
+  Future<TorrentAddPayload> resolve(VideoResourceCandidate candidate) async =>
+      TorrentMagnetPayload(
+        magnetUri: 'magnet:?xt=urn:btih:${candidate.infoHash}',
+        torrentId: candidate.infoHash,
+      );
+
+  @override
+  void close() {}
+}
+
+/// 「Group」组 1080p 受信任的一集（与旧订阅规则相符）。
+final class _NyaaRelease extends VideoResourceCandidate {
+  _NyaaRelease(int episode)
+    : super(
+        providerId: 'nyaa',
+        providerInstanceId: 'site',
+        remoteId: 'ep-$episode',
+        title:
+            '[Group] Subscribed Show - ${episode.toString().padLeft(2, '0')} [1080p]',
+        providerPriority: 10,
+        infoHash: episode.toRadixString(16).padLeft(40, 'c'),
+        seeders: 10,
+        category: '1_2',
+        resolution: '1080p',
+        releaseGroup: 'Group',
+        trusted: true,
+      );
 }

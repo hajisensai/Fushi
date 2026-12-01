@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "Отслеживаемых релизов пока нет",
   "subscription_items_empty_ongoing_hint": "Подписки на выходящие сериалы ставят в очередь только новые одиночные релизы серий. Если показ этого тайтла завершён или вы подписались с пакетного релиза, скачайте пакет один раз.",
   "subscription_last_matched": "Последнее совпадение: $time",
-  "subscription_legacy_badge": "Устаревшая",
-  "subscription_legacy_hint": "Импортировано из старой системы; автоматические проверки не применяются.",
   "subscription_mode_one_shot": "Разовая",
   "subscription_mode_ongoing": "Постоянная",
   "subscription_next_check": "Следующая проверка: $time",

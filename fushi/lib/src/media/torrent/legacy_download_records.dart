@@ -3,7 +3,7 @@
 ///
 /// 写这两种文件的代码（计划仓库、完成监听服务、旧订阅服务、选种对话框的落计划）
 /// 已全部删除；这里只剩宿主步骤 `n1/legacy_plans_final`
-/// （[VideoDownloadLegacyImporter]）最后导入一次所需的字段。字段名与容错规则
+/// （[VideoDownloadLegacyImportStep]）最后导入一次所需的字段。字段名与容错规则
 /// 与旧版落盘格式逐字段对应，不要改；下一个正式版连同导入器一起删除。
 library;
 

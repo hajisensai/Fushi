@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "還沒有跟蹤到任何發布",
   "subscription_items_empty_ongoing_hint": "追更訂閱只處理新發布的單集。如果這部作品已完結，或你是從合集資源建的訂閱，請改用一次性下載整包。",
   "subscription_last_matched": "最近命中：$time",
-  "subscription_legacy_badge": "舊版訂閱",
-  "subscription_legacy_hint": "由舊版本導入，不參與自動檢查。",
   "subscription_mode_one_shot": "單次",
   "subscription_mode_ongoing": "追更",
   "subscription_next_check": "下次檢查：$time",

@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "Nessuna uscita monitorata",
   "subscription_items_empty_ongoing_hint": "Le iscrizioni a serie in corso mettono in coda solo le nuove uscite di singoli episodi. Se questo titolo ha finito di andare in onda, o ti sei iscritto da un lotto, scarica invece il lotto una volta.",
   "subscription_last_matched": "Ultima corrispondenza: $time",
-  "subscription_legacy_badge": "Legacy",
-  "subscription_legacy_hint": "Importato dal sistema legacy; i controlli automatici non si applicano.",
   "subscription_mode_one_shot": "Una tantum",
   "subscription_mode_ongoing": "Continuo",
   "subscription_next_check": "Prossimo controllo: $time",

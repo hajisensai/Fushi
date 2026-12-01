@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "追跡中のリリースはまだありません",
   "subscription_items_empty_ongoing_hint": "継続購読は、新しく公開された単話のみをキューに入れます。この作品が放送終了している場合や、バッチリリースから購読した場合は、代わりにバッチを一度にダウンロードしてください。",
   "subscription_last_matched": "最終一致: $time",
-  "subscription_legacy_badge": "レガシー",
-  "subscription_legacy_hint": "旧システムからインポートされたもの。自動チェックは適用されません。",
   "subscription_mode_one_shot": "単発",
   "subscription_mode_ongoing": "継続",
   "subscription_next_check": "次回チェック: $time",

@@ -1,6 +1,8 @@
 /// 宿主步骤 `n1/legacy_plans_final`（设计 2026-12-01 batch3 §2.5 H4 / §3.11）：
 /// 旧版（v182 及以前）留在 `<下载数据根>/plans/*.json` 与 `subscriptions/*.json` 里的
-/// 番剧下载计划 / 订阅最后导入一次，进 `video_download_jobs` / `video_download_subscriptions`。
+/// 番剧下载计划 / 订阅最后导入一次，进 `video_download_jobs` / `video_download_subscriptions`；
+/// 旧订阅（含 v182 导入器早先导成 `organizationPolicy = 'legacy'` 的订阅行）一律并入
+/// [VideoDownloadSubscriptionService] 能跑的 `library` 形态，跑不起来的停用并写明原因。
 ///
 /// 写这两种文件的代码已全部删除，本步骤只为 v182 → v183 这一跳存在：由 app 的宿主步骤
 /// 执行器在开库之后、任何媒体服务启动之前无条件执行（不受「浏览」模块门控制），完成后
@@ -9,7 +11,8 @@
 ///
 /// 崩溃纪律（[FileHostStep]）：
 ///
-/// 1. [prepare]：只读——解码全部 JSON，外接后端的计划现连后端核对 hash / 标题 / 分类。
+/// 1. [prepare]：只读——解码全部 JSON；外接后端的计划按分类各列一次种子快照，在快照里
+///    核对 hash / 标题（网络往返次数与计划条数无关，总时长有上限：它挡在启动路径上）。
 /// 2. [apply]：在执行器开的账本事务里写全部任务 / 订阅 / 损坏文件报告（一个事务，全有或
 ///    全无；任务 id 由旧 id 派生，重做时已有的行跳过）。
 /// 3. [finish]：把 JSON 挪进 `legacy_import_archive/`，损坏的挪进 `legacy_import_quarantine/`。
@@ -28,49 +31,45 @@ import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/media/torrent/legacy_download_records.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
+    show
+        VideoDownloadSubscriptionConfigIssue,
+        videoDownloadSubscriptionConfigIssue;
+import 'package:fushi_engine/media/video/download/video_library_presence.dart'
+    show videoEpisodeKey;
 import 'package:path/path.dart' as p;
 
-/// 外接后端（qBittorrent / 下载设备）上核对到的旧计划种子。只含可持久化的非机密身份。
-class LegacyTorrentBinding {
-  const LegacyTorrentBinding({
-    required this.torrentHash,
-    required this.title,
-    required this.category,
-    required this.backendKind,
-    required this.fingerprint,
-    this.backendTaskId,
-    this.backendProfileId,
-    this.observedSavePath,
+/// 外接后端上列出的一颗种子（只含核对旧计划需要的字段）。
+class LegacyBackendTorrent {
+  const LegacyBackendTorrent({
+    required this.hash,
+    required this.name,
+    required this.savePath,
   });
 
-  final String torrentHash;
-  final String title;
-  final String category;
-  final String backendKind;
-  final String fingerprint;
-  final String? backendTaskId;
-  final String? backendProfileId;
-  final String? observedSavePath;
+  final String hash;
+  final String name;
+  final String savePath;
 }
 
-/// 拿去外接后端核对的旧计划身份（hash = 旧计划 id）。
-class LegacyTorrentProbe {
-  const LegacyTorrentProbe({
-    required this.torrentHash,
-    required this.title,
-    required this.category,
-  });
+/// 外接后端的种子快照：[categories] 里每个分类各列一次（同一个后端实例、同一次登录），
+/// 返回「分类 → 该分类下的种子」。抛出或超时都按「后端连不上」处理，整批旧计划按
+/// 「未确认」导入。
+typedef LegacyBackendTorrentLister =
+    Future<Map<String, List<LegacyBackendTorrent>>> Function(
+      Set<String> categories,
+    );
 
-  final String torrentHash;
-  final String title;
-  final String category;
-}
+/// 旧订阅并入新订阅服务时的落地来源（默认受管视频来源，与新建订阅同一条规则）；
+/// null = 本机没有可用的受管视频来源。[db] 是步骤事务里的库。
+typedef LegacySubscriptionTargetResolver =
+    Future<int?> Function(FushiDatabase db);
 
-/// 外接后端的现连核对：在后端上按 [LegacyTorrentProbe] 找种子，找不到返回 null。
-typedef LegacyTorrentMatcher =
-    Future<LegacyTorrentBinding?> Function(LegacyTorrentProbe probe);
+/// 外接后端种子快照的总时长上限：步骤挡在启动路径上，后端黑洞地址不能把首启拖住。
+const Duration kLegacyExternalSnapshotTimeout = Duration(seconds: 15);
 
 /// 这一跳时本机配置的下载后端，也就是 v182 旧计划 / 旧订阅交给的那一个：升级不改
 /// 下载设置，旧版的计划服务与订阅服务一直按「当前配置」取后端。
@@ -87,12 +86,12 @@ final class LegacyEmbeddedDownloadBackend extends LegacyDownloadBackend {
   final QbConnectionConfig config;
 }
 
-/// 外接后端（qBittorrent / 下载设备）：实例身份由配置算出，旧计划逐条现连核对。
+/// 外接后端（qBittorrent / 下载设备）：实例身份由配置算出，旧计划在一份种子快照里核对。
 final class LegacyExternalDownloadBackend extends LegacyDownloadBackend {
   const LegacyExternalDownloadBackend({
     required this.config,
     required this.identity,
-    required this.matcher,
+    required this.listTorrents,
   });
 
   /// 当前下载配置（订阅的投放分类取它的 `category`）。
@@ -101,8 +100,8 @@ final class LegacyExternalDownloadBackend extends LegacyDownloadBackend {
   /// 配置对应的后端实例身份。
   final VideoDownloadBackendIdentity identity;
 
-  /// 现连核对（[LegacyExternalDownloadBackend] 只在 [VideoDownloadLegacyImportStep.prepare] 里用）。
-  final LegacyTorrentMatcher matcher;
+  /// 种子快照（只在 [VideoDownloadLegacyImportStep.prepare] 里调一次）。
+  final LegacyBackendTorrentLister listTorrents;
 }
 
 /// 没有可用的下载后端（没配 / 配置残缺）：旧计划与订阅照样导入，标 needsAttention。
@@ -116,8 +115,20 @@ typedef LegacyDownloadBackendResolver =
 
 enum LegacyImportIssueKind {
   corruptFile,
+
+  /// 后端连上了，但上面没有 hash + 标题 + 分类都对得上的种子。
   backendUnconfirmed,
+
+  /// 外接后端连不上（列种子抛出或超时）：消息带异常类型与脱敏后的原文。
+  backendUnreachable,
   missingReference,
+
+  /// 旧版钉选的 Jimaku 条目没有带过来：新管线没有「钉选条目」这个概念（拍板台
+  /// `design-b3-n1-jimaku-pin`），原文件留在 `legacy_import_archive/`。
+  subtitlePinDropped,
+
+  /// 导进来的订阅过不了订阅服务的配置校验，已停用（消息是校验分类）。
+  subscriptionDisabled,
   archiveFailure,
 }
 
@@ -163,8 +174,11 @@ final class _PreparedLegacyFile {
   final LegacyDownloadPlan? plan;
   final LegacyDownloadSubscription? subscription;
 
-  /// 外接后端核对到的绑定（内置引擎 / 无后端时为 null）。
-  LegacyTorrentBinding? externalBinding;
+  /// 外接后端核对到的绑定（内置引擎 / 无后端 / 没核对上时为 null）。
+  _LegacyTorrentBinding? externalBinding;
+
+  /// 外接后端连不上时的原因（脱敏），对应计划按 [LegacyImportIssueKind.backendUnreachable] 报。
+  String? externalFailure;
 
   bool get corrupt => plan == null && subscription == null;
 }
@@ -182,7 +196,9 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
   VideoDownloadLegacyImportStep({
     required this.baseDirectory,
     required this.resolveBackend,
+    required this.resolveSubscriptionTargetSourceId,
     this.onIssue,
+    this.externalSnapshotTimeout = kLegacyExternalSnapshotTimeout,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now,
        super(V183HostStepId.n1LegacyPlansFinal);
@@ -192,6 +208,12 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
 
   /// 这一跳的下载后端（[prepare] 里解析一次）。
   final LegacyDownloadBackendResolver resolveBackend;
+
+  /// 旧订阅并入新订阅服务时的落地来源（[apply] 里解析一次）。
+  final LegacySubscriptionTargetResolver resolveSubscriptionTargetSourceId;
+
+  /// 外接后端种子快照的总时长上限（见 [kLegacyExternalSnapshotTimeout]）。
+  final Duration externalSnapshotTimeout;
 
   /// 导入过程中发现的问题（损坏文件、绑不上后端、引用丢失、归档失败）。宿主记日志；
   /// 需要用户处理的那几类同时以 needsAttention 任务 / 订阅留在面板里。
@@ -207,25 +229,52 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
       for (final _LegacyFileKind kind in _LegacyFileKind.values)
         ...await _readDirectory(kind),
     ];
-    if (files.isEmpty) {
-      _prepared = const _PreparedLegacyImport(
-        files: <_PreparedLegacyFile>[],
-        backend: LegacyUnavailableDownloadBackend(),
-      );
-      return;
-    }
+    // 没有 JSON 也要解析后端：v182 导入器留下的 legacy 订阅行（[apply] 末段）同样按它
+    // 绑定。解析只读库里的下载配置；外接后端的网络核对只在有旧计划时发生。
     final LegacyDownloadBackend backend = await resolveBackend();
     if (backend is LegacyExternalDownloadBackend) {
-      for (final _PreparedLegacyFile file in files) {
-        final LegacyDownloadPlan? plan = file.plan;
-        if (plan == null) continue;
-        file.externalBinding = await _confirmExternalBinding(
-          plan,
-          backend.matcher,
-        );
-      }
+      await _confirmExternalBindings(files, backend);
     }
     _prepared = _PreparedLegacyImport(files: files, backend: backend);
+  }
+
+  /// 外接后端：按旧计划用到的分类各列一次种子（一个后端实例、一份快照），所有计划在
+  /// 快照里核对。连不上 / 超时只发生一次，整批按「未确认」导入并带上原因。
+  Future<void> _confirmExternalBindings(
+    List<_PreparedLegacyFile> files,
+    LegacyExternalDownloadBackend backend,
+  ) async {
+    final List<_PreparedLegacyFile> plans = <_PreparedLegacyFile>[
+      for (final _PreparedLegacyFile file in files)
+        if (file.plan != null) file,
+    ];
+    if (plans.isEmpty) return;
+    final Set<String> categories = <String>{
+      for (final _PreparedLegacyFile file in plans)
+        file.plan!.qbCategory.trim(),
+    };
+    final Map<String, List<LegacyBackendTorrent>> snapshot;
+    try {
+      snapshot = await backend
+          .listTorrents(categories)
+          .timeout(externalSnapshotTimeout);
+    } on Object catch (error) {
+      // 连不上的原因带进 issue（类型 + 脱敏原文），不吞：每条计划都标 needsAttention，
+      // 宿主日志里分得清「后端没这颗种子」与「后端连不上」。
+      final String reason = _describeExternalFailure(error);
+      for (final _PreparedLegacyFile file in plans) {
+        file.externalFailure = reason;
+      }
+      return;
+    }
+    for (final _PreparedLegacyFile file in plans) {
+      file.externalBinding = _matchExternalBinding(
+        file.plan!,
+        snapshot[file.plan!.qbCategory.trim()] ??
+            const <LegacyBackendTorrent>[],
+        backend.identity,
+      );
+    }
   }
 
   @override
@@ -240,34 +289,73 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
           LegacyImportIssue(kind: kind, fileName: fileName, message: message),
         );
 
+    // v182 的导入器早先把旧订阅导成了 `organizationPolicy = 'legacy'` 的停用行（JSON 已归档，
+    // 下面的文件循环看不到它们）。新订阅服务只跑 `library`，这些行同样并入。
+    final List<VideoDownloadSubscriptionRow> legacyRows =
+        <VideoDownloadSubscriptionRow>[
+          for (final VideoDownloadSubscriptionRow row
+              in await db.getVideoDownloadSubscriptions())
+            if (row.organizationPolicy == 'legacy') row,
+        ];
+    if (prepared.files.isEmpty && legacyRows.isEmpty) {
+      // 没有旧数据（新装、或旧版从没用过番剧下载）：不落安装身份、不解析来源。
+      return const <String, Object?>{'legacyData': false};
+    }
     final _LegacyBackendBinding backend = await _bindBackend(
       db,
       prepared.backend,
     );
+    final int? targetSourceId = await resolveSubscriptionTargetSourceId(db);
     int importedPlans = 0;
     int importedSubscriptions = 0;
     int importedSubscriptionItems = 0;
     int alreadyImported = 0;
     int quarantined = 0;
+    int droppedJimakuPins = 0;
+    int disabledSubscriptions = 0;
     for (final _PreparedLegacyFile file in prepared.files) {
       final LegacyDownloadPlan? plan = file.plan;
       final LegacyDownloadSubscription? subscription = file.subscription;
       if (plan != null) {
         final bool inserted = await _importPlan(db, file, plan, backend, issue);
         inserted ? importedPlans++ : alreadyImported++;
+        if (inserted && _dropsJimakuPin(plan)) {
+          droppedJimakuPins++;
+          issue(
+            LegacyImportIssueKind.subtitlePinDropped,
+            file.fileName,
+            'pinned Jimaku entry ${plan.jimakuEntryId} was not carried over',
+          );
+        }
       } else if (subscription != null) {
-        final int? items = await _importSubscription(
+        final _LegacySubscriptionImport? imported = await _importSubscription(
           db,
-          file,
           subscription,
           backend,
-          issue,
+          targetSourceId,
         );
-        if (items == null) {
+        if (imported == null) {
           alreadyImported++;
-        } else {
-          importedSubscriptions++;
-          importedSubscriptionItems += items;
+          continue;
+        }
+        importedSubscriptions++;
+        importedSubscriptionItems += imported.items;
+        if (subscription.jimakuEntryId != null) {
+          droppedJimakuPins++;
+          issue(
+            LegacyImportIssueKind.subtitlePinDropped,
+            file.fileName,
+            'pinned Jimaku entry ${subscription.jimakuEntryId} was not carried over',
+          );
+        }
+        final VideoDownloadSubscriptionConfigIssue? disabled = imported.issue;
+        if (disabled != null) {
+          disabledSubscriptions++;
+          issue(
+            LegacyImportIssueKind.subscriptionDisabled,
+            file.fileName,
+            disabled.message,
+          );
         }
       } else {
         issue(
@@ -279,12 +367,46 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         quarantined++;
       }
     }
+    int convertedLegacyRows = 0;
+    for (final VideoDownloadSubscriptionRow row in legacyRows) {
+      final _LegacySubscriptionRules rules =
+          _LegacySubscriptionRules.fromLegacyRow(row);
+      final VideoDownloadSubscriptionConfigIssue? disabled =
+          await _convertLegacySubscriptionRow(
+            db,
+            row,
+            rules,
+            backend,
+            targetSourceId,
+          );
+      convertedLegacyRows++;
+      if (rules.jimakuPinned) {
+        droppedJimakuPins++;
+        issue(
+          LegacyImportIssueKind.subtitlePinDropped,
+          row.subscriptionId,
+          'pinned Jimaku entry was not carried over',
+        );
+      }
+      if (disabled != null) {
+        disabledSubscriptions++;
+        issue(
+          LegacyImportIssueKind.subscriptionDisabled,
+          row.subscriptionId,
+          disabled.message,
+        );
+      }
+    }
     issues.forEach(_report);
     return <String, Object?>{
       'backend': backend.label,
+      'subscriptionTargetSourceId': targetSourceId,
       'importedPlans': importedPlans,
       'importedSubscriptions': importedSubscriptions,
       'importedSubscriptionItems': importedSubscriptionItems,
+      'convertedLegacySubscriptionRows': convertedLegacyRows,
+      'disabledSubscriptions': disabledSubscriptions,
+      'droppedJimakuPins': droppedJimakuPins,
       'alreadyImported': alreadyImported,
       'quarantined': quarantined,
       if (issues.isNotEmpty)
@@ -450,28 +572,45 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
       LegacyDownloadPlan.kindGame => 'game',
       _ => null,
     };
-    final LegacyTorrentBinding? binding = backend.bindsPlansDirectly
-        ? LegacyTorrentBinding(
-            torrentHash: hash,
-            title: plan.torrentTitle.trim(),
-            category: plan.qbCategory,
-            backendKind: backend.identity!.kind,
-            backendProfileId: backend.identity!.profileId,
-            fingerprint: backend.identity!.fingerprint,
+    final _LegacyTorrentBinding? binding = backend.bindsPlansDirectly
+        ? _LegacyTorrentBinding(
+            identity: backend.identity!,
             backendTaskId: hash,
           )
         : file.externalBinding;
     final List<String> attentionReasons = <String>[];
     if (binding == null) {
-      attentionReasons.add(
-        'needsAttention: backend torrent was not confirmed by hash, title, '
-        'and category',
-      );
-      issue(
-        LegacyImportIssueKind.backendUnconfirmed,
-        file.fileName,
-        'legacy backend binding requires matching hash/title/category',
-      );
+      final String? unreachable = file.externalFailure;
+      if (unreachable != null) {
+        attentionReasons.add(
+          'needsAttention: the download backend was unreachable during the '
+          'final legacy import',
+        );
+        issue(
+          LegacyImportIssueKind.backendUnreachable,
+          file.fileName,
+          'download backend unreachable: $unreachable',
+        );
+      } else if (backend.identity == null) {
+        attentionReasons.add(
+          'needsAttention: no download backend is configured on this device',
+        );
+        issue(
+          LegacyImportIssueKind.backendUnconfirmed,
+          file.fileName,
+          'no download backend is configured to bind the legacy torrent',
+        );
+      } else {
+        attentionReasons.add(
+          'needsAttention: backend torrent was not confirmed by hash, title, '
+          'and category',
+        );
+        issue(
+          LegacyImportIssueKind.backendUnconfirmed,
+          file.fileName,
+          'the backend has no torrent matching the legacy hash/title/category',
+        );
+      }
     }
 
     int? collectionId = plan.collectionId;
@@ -525,17 +664,22 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         ),
         title: plan.seriesTitle.trim(),
         coverUrl: Value<String?>(_nonEmpty(plan.coverUrl)),
-        backendKind: _nonEmpty(binding?.backendKind) ?? 'legacy',
+        backendKind: binding?.identity.kind ?? 'legacy',
         backendTaskId: Value<String?>(_nonEmpty(binding?.backendTaskId)),
-        backendProfileId: Value<String?>(_nonEmpty(binding?.backendProfileId)),
+        backendProfileId: Value<String?>(
+          _nonEmpty(binding?.identity.profileId),
+        ),
         fingerprint:
-            _nonEmpty(binding?.fingerprint) ??
+            binding?.identity.fingerprint ??
             _stableFingerprint('plan|${plan.id}|${plan.qbCategory}'),
         category: Value<String?>(_nonEmpty(plan.qbCategory)),
         collectionId: Value<int?>(collectionId),
         organizationPolicy: Value<String>(
           discoveryKind == null ? 'legacy' : 'discovery-$discoveryKind',
         ),
+        // legacy 整理策略的字幕阶段只安装导入的暂存行（管线 `_installLegacyStagedSubtitles`），
+        // 不再去搜：`pending`（钉了条目、还没下）的计划没有暂存行，钉选按
+        // [_dropsJimakuPin] 记进账本，字幕阶段直接放行。
         subtitlePolicy: Value<String>(
           discoveryKind != null ||
                   plan.subtitleStatus == LegacyDownloadPlan.subtitleNone
@@ -583,45 +727,29 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     return true;
   }
 
-  /// 写一条旧订阅与它处理过的集；已有同 id 的订阅返回 null，否则返回写入的集数。
+  /// 写一条旧订阅与它处理过的集，并入 [VideoDownloadSubscriptionService] 的 `library`
+  /// 形态；已有同 id 的订阅（上次提交过）返回 null。
   ///
-  /// 旧订阅从不绑定某个后端实例：旧版每次检查都按「当前配置」取后端与投放分类。
-  /// 这一跳的当前配置就是它下一次检查会用的那一个，所以按它绑定是原样保留；没有可用
-  /// 后端时保留为停用 + needsAttention。
-  Future<int?> _importSubscription(
+  /// 旧订阅从不绑定某个后端实例：旧版每次检查都按「当前配置」取后端与投放分类，这一跳
+  /// 的当前配置就是它下一次检查会用的那一个，所以按它绑定。落地来源取默认受管视频来源
+  /// （与新建订阅同一条规则）。能不能跑只认订阅服务自己的校验
+  /// （[videoDownloadSubscriptionConfigIssue]）：过不了的（没后端、没来源、旧版「任意
+  /// 分辨率」在 Nyaa 严格规则里表达不了……）导成停用，`lastError` 写校验分类，面板据此
+  /// 给本地化原因，用户补齐后在面板里启用。
+  Future<_LegacySubscriptionImport?> _importSubscription(
     FushiDatabase db,
-    _PreparedLegacyFile file,
     LegacyDownloadSubscription subscription,
     _LegacyBackendBinding backend,
-    void Function(LegacyImportIssueKind, String, String) issue,
+    int? targetSourceId,
   ) async {
     final String subscriptionId = 'legacy-sub:${subscription.id}';
     if (await db.getVideoDownloadSubscription(subscriptionId) != null) {
       return null;
     }
-    final String? category = _nonEmpty(backend.category);
-    final VideoDownloadBackendIdentity? identity = category == null
-        ? null
-        : backend.identity;
-    if (identity == null) {
-      issue(
-        LegacyImportIssueKind.backendUnconfirmed,
-        file.fileName,
-        'legacy subscription needs a configured backend binding',
-      );
-    }
+    final _LegacySubscriptionRules rules = _LegacySubscriptionRules.fromRecord(
+      subscription,
+    );
     final int createdAt = _nonNegativeTimestamp(subscription.createdAtMs);
-    final bool enabled = subscription.enabled && identity != null;
-    final Map<String, Object?> filters = <String, Object?>{
-      'strict': true,
-      'releaseGroup': subscription.releaseGroup,
-      'resolution': subscription.resolution,
-      'trustedOnly': subscription.trustedOnly,
-      'nyaaCategory': subscription.category,
-      'jimakuEntryId': subscription.jimakuEntryId,
-      'jimakuEntryName': subscription.jimakuEntryName,
-      'jimakuLanguage': subscription.jimakuLanguage,
-    };
     await db.upsertVideoDownloadSubscription(
       VideoDownloadSubscriptionsCompanion.insert(
         subscriptionId: subscriptionId,
@@ -633,37 +761,28 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         title: subscription.seriesTitle.trim(),
         coverUrl: Value<String?>(_nonEmpty(subscription.coverUrl)),
         searchQuery: subscription.nyaaQuery.trim(),
-        filterJson: Value<String>(jsonEncode(filters)),
+        filterJson: Value<String>(rules.filterJson),
         mode: const Value<String>('ongoing'),
-        startAfterEpisode: Value<int?>(subscription.startAfterEpisode),
-        backendKind: identity?.kind ?? 'legacy',
-        backendProfileId: Value<String?>(identity?.profileId),
+        startAfterEpisode: Value<int?>(rules.libraryStartEpisode),
+        backendKind: backend.identity?.kind ?? 'legacy',
+        backendProfileId: Value<String?>(backend.identity?.profileId),
         fingerprint:
-            identity?.fingerprint ??
+            backend.identity?.fingerprint ??
             _stableFingerprint('subscription|${subscription.id}'),
-        category: Value<String?>(identity == null ? null : category),
-        organizationPolicy: const Value<String>('legacy'),
-        subtitlePolicy: Value<String>(
-          subscription.jimakuEntryId == null ? 'none' : 'required',
-        ),
-        enabled: Value<bool>(enabled),
-        nextCheckAt: enabled
-            ? Value<int?>(_now().millisecondsSinceEpoch)
-            : const Value<int?>(null),
+        category: Value<String?>(backend.subscriptionCategory),
+        targetSourceId: Value<int?>(targetSourceId),
+        organizationPolicy: const Value<String>('library'),
+        subtitlePolicy: Value<String>(rules.subtitlePolicy),
+        enabled: const Value<bool>(false),
         lastCheckedAt: Value<int?>(subscription.lastCheckedAtMs),
         lastMatchedAt: Value<int?>(subscription.lastMatchedAtMs),
-        lastError: Value<String?>(
-          identity == null
-              ? 'needsAttention: legacy subscription backend is unbound'
-              : _safeLegacySubscriptionError(subscription.lastError),
-        ),
         createdAt: createdAt,
         updatedAt: createdAt,
       ),
     );
     final List<int> episodes = subscription.processedEpisodes.toList()..sort();
     for (final int episode in episodes) {
-      final String logicalItemKey = _episodeKey(episode);
+      final String logicalItemKey = videoEpisodeKey(1, episode);
       await db.upsertVideoDownloadSubscriptionItem(
         VideoDownloadSubscriptionItemsCompanion.insert(
           subscriptionId: subscriptionId,
@@ -681,7 +800,76 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
         ),
       );
     }
-    return episodes.length;
+    return _LegacySubscriptionImport(
+      items: episodes.length,
+      issue: await _settleSubscription(
+        db,
+        subscriptionId,
+        wantsEnabled: subscription.enabled,
+      ),
+    );
+  }
+
+  /// v182 导入器留下的 `organizationPolicy = 'legacy'` 订阅行就地并入 `library` 形态
+  /// （规则同 [_importSubscription]）。旧导入器把它们一律导成了停用，用户原本开没开已经
+  /// 无从知道，所以保持停用，由用户在面板里启用。返回停用原因（能跑时为 null）。
+  Future<VideoDownloadSubscriptionConfigIssue?> _convertLegacySubscriptionRow(
+    FushiDatabase db,
+    VideoDownloadSubscriptionRow row,
+    _LegacySubscriptionRules rules,
+    _LegacyBackendBinding backend,
+    int? targetSourceId,
+  ) async {
+    await db.updateVideoDownloadSubscription(
+      row.subscriptionId,
+      VideoDownloadSubscriptionsCompanion(
+        filterJson: Value<String>(rules.filterJson),
+        startAfterEpisode: Value<int?>(rules.libraryStartEpisode),
+        backendKind: Value<String>(backend.identity?.kind ?? row.backendKind),
+        backendProfileId: Value<String?>(backend.identity?.profileId),
+        fingerprint: Value<String>(
+          backend.identity?.fingerprint ?? row.fingerprint,
+        ),
+        category: Value<String?>(backend.subscriptionCategory),
+        targetSourceId: Value<int?>(targetSourceId),
+        organizationPolicy: const Value<String>('library'),
+        subtitlePolicy: Value<String>(rules.subtitlePolicy),
+        claimedBy: const Value<String?>(null),
+        claimExpiresAt: const Value<int?>(null),
+        retryCount: const Value<int>(0),
+        updatedAt: Value<int>(_now().millisecondsSinceEpoch),
+      ),
+    );
+    return _settleSubscription(
+      db,
+      row.subscriptionId,
+      wantsEnabled: row.enabled,
+    );
+  }
+
+  /// 按订阅服务的配置校验定启用态：能跑且用户要开 → 启用并立刻到期；跑不起来 → 停用，
+  /// `lastError` 写校验分类（面板认得、给本地化原因）。返回停用原因。
+  Future<VideoDownloadSubscriptionConfigIssue?> _settleSubscription(
+    FushiDatabase db,
+    String subscriptionId, {
+    required bool wantsEnabled,
+  }) async {
+    final VideoDownloadSubscriptionRow row = (await db
+        .getVideoDownloadSubscription(subscriptionId))!;
+    final VideoDownloadSubscriptionConfigIssue? configIssue =
+        videoDownloadSubscriptionConfigIssue(row);
+    final bool enabled = wantsEnabled && configIssue == null;
+    await db.updateVideoDownloadSubscription(
+      subscriptionId,
+      VideoDownloadSubscriptionsCompanion(
+        enabled: Value<bool>(enabled),
+        nextCheckAt: Value<int?>(
+          enabled ? _now().millisecondsSinceEpoch : null,
+        ),
+        lastError: Value<String?>(configIssue?.message),
+      ),
+    );
+    return configIssue;
   }
 
   /// 五张 v78 表没有单独的迁移报告表。把损坏的 JSON 记成不可调度的 needsAttention
@@ -721,36 +909,42 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     );
   }
 
-  /// 外接后端上核对旧计划：hash、标题、分类三者都对上才绑定。旧记录自己的分类就是它的
-  /// 事实，不要求它等于**当前配置**的分类（BUG-1879）。核对失败（连不上、没找到）按
-  /// 「没绑上」导入，任务标 needsAttention。
-  static Future<LegacyTorrentBinding?> _confirmExternalBinding(
+  /// 在外接后端的种子快照（[torrents] 已是该计划分类下的种子）里核对旧计划：hash 与标题
+  /// 都对上才绑定。旧记录自己的分类就是它的事实，不要求它等于**当前配置**的分类
+  /// （BUG-1879）。没对上按「没绑上」导入，任务标 needsAttention。
+  static _LegacyTorrentBinding? _matchExternalBinding(
     LegacyDownloadPlan plan,
-    LegacyTorrentMatcher matcher,
-  ) async {
-    final LegacyTorrentBinding? candidate;
-    try {
-      candidate = await matcher(
-        LegacyTorrentProbe(
-          torrentHash: plan.id,
-          title: plan.torrentTitle,
-          category: plan.qbCategory,
-        ),
-      );
-    } on Exception {
-      return null;
+    List<LegacyBackendTorrent> torrents,
+    VideoDownloadBackendIdentity identity,
+  ) {
+    final String hash = plan.id.trim().toLowerCase();
+    for (final LegacyBackendTorrent torrent in torrents) {
+      if (torrent.hash.trim().toLowerCase() == hash &&
+          torrent.name.trim() == plan.torrentTitle.trim()) {
+        return _LegacyTorrentBinding(
+          identity: identity,
+          backendTaskId: hash,
+          observedSavePath: torrent.savePath,
+        );
+      }
     }
-    if (candidate == null ||
-        candidate.backendKind.trim().isEmpty ||
-        candidate.fingerprint.trim().isEmpty ||
-        candidate.torrentHash.trim().toLowerCase() !=
-            plan.id.trim().toLowerCase() ||
-        candidate.title.trim() != plan.torrentTitle.trim() ||
-        candidate.category.trim() != plan.qbCategory.trim()) {
-      return null;
-    }
-    return candidate;
+    return null;
   }
+
+  /// 外接后端连不上的原因：异常类型 + 脱敏后的原文（URL query 凭据、`user:pass@`）。
+  static String _describeExternalFailure(Object error) {
+    final String text = redactCredentialsInText(
+      error.toString(),
+    ).replaceAll(RegExp(r'://[^/\s@]+@'), '://<redacted>@');
+    return '${error.runtimeType}: $text';
+  }
+
+  /// 旧计划钉了 Jimaku 条目、字幕还没下（`pending`）：条目钉选带不过来（新管线没有
+  /// 「钉选条目」，拍板台 `design-b3-n1-jimaku-pin`）。已下好的字幕作为暂存行导入，条目
+  /// id 留在 `selectedSubtitleId` 里，不算丢。
+  static bool _dropsJimakuPin(LegacyDownloadPlan plan) =>
+      plan.jimakuEntryId != null &&
+      plan.subtitleStatus == LegacyDownloadPlan.subtitlePending;
 
   static Future<Map<dynamic, dynamic>?> _readJsonMap(File file) async {
     try {
@@ -822,11 +1016,6 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
-  static String? _safeLegacySubscriptionError(String? value) =>
-      value == null || value.trim().isEmpty
-      ? null
-      : 'legacy subscription previously reported an error';
-
   static String _stableFingerprint(String input) =>
       'legacy-unbound:${sha256.convert(utf8.encode(input))}';
 
@@ -837,9 +1026,6 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
   ) =>
       'legacy-subtitle:${sha256.convert(utf8.encode('$jobId|$index|${subtitle.fileName}|${subtitle.stagedPath}'))}';
 
-  static String _episodeKey(int episode) =>
-      'S01E${episode.toString().padLeft(2, '0')}';
-
   static bool _sameBytes(List<int> a, List<int> b) {
     if (a.length != b.length) return false;
     for (int index = 0; index < a.length; index++) {
@@ -847,6 +1033,19 @@ final class VideoDownloadLegacyImportStep extends FileHostStep {
     }
     return true;
   }
+}
+
+/// 一条旧计划落定的后端绑定（后端实例身份 + 种子 id + 外接后端报告的保存目录）。
+final class _LegacyTorrentBinding {
+  const _LegacyTorrentBinding({
+    required this.identity,
+    required this.backendTaskId,
+    this.observedSavePath,
+  });
+
+  final VideoDownloadBackendIdentity identity;
+  final String backendTaskId;
+  final String? observedSavePath;
 }
 
 /// [VideoDownloadLegacyImportStep.apply] 里落定的后端绑定。
@@ -864,11 +1063,123 @@ final class _LegacyBackendBinding {
   /// 后端实例身份（没有可用后端时为 null）。
   final VideoDownloadBackendIdentity? identity;
 
-  /// 订阅的投放分类（当前配置）。
+  /// 当前配置的投放分类。
   final String category;
+
+  /// 订阅的投放分类：有后端身份且分类非空才有（否则订阅服务判绑定不完整）。
+  String? get subscriptionCategory {
+    final String trimmed = category.trim();
+    return identity == null || trimmed.isEmpty ? null : trimmed;
+  }
 
   /// 内置引擎：旧计划按安装身份 + infohash 直接绑定，不现连核对。
   final bool bindsPlansDirectly;
+}
+
+/// 一条旧订阅的版本规则（来自旧 JSON，或 v182 导入器写进 `filterJson` 的同一批字段），
+/// 换算成新订阅服务的形态。
+final class _LegacySubscriptionRules {
+  const _LegacySubscriptionRules({
+    required this.releaseGroup,
+    required this.resolution,
+    required this.trustedOnly,
+    required this.nyaaCategory,
+    required this.jimakuPinned,
+    required this.startAfterEpisode,
+  });
+
+  factory _LegacySubscriptionRules.fromRecord(
+    LegacyDownloadSubscription subscription,
+  ) => _LegacySubscriptionRules(
+    releaseGroup: subscription.releaseGroup,
+    resolution: subscription.resolution,
+    trustedOnly: subscription.trustedOnly,
+    nyaaCategory: subscription.category,
+    jimakuPinned: subscription.jimakuEntryId != null,
+    startAfterEpisode: subscription.startAfterEpisode,
+  );
+
+  /// v182 导入器的 `filterJson`：`releaseGroup` / `resolution` / `trustedOnly` /
+  /// `nyaaCategory` / `jimakuEntryId`（逐字段对应旧 JSON）。读不出的字段按缺失处理，
+  /// 由订阅服务的校验判出来、停用并写明原因。
+  factory _LegacySubscriptionRules.fromLegacyRow(
+    VideoDownloadSubscriptionRow row,
+  ) {
+    Map<dynamic, dynamic> raw = const <String, Object?>{};
+    try {
+      final Object? decoded = jsonDecode(row.filterJson);
+      if (decoded is Map) raw = decoded;
+    } on FormatException {
+      // 坏 JSON：下面的字段全按缺失处理。
+    }
+    String? text(String key) {
+      final Object? value = raw[key];
+      return value is String && value.trim().isNotEmpty ? value.trim() : null;
+    }
+
+    return _LegacySubscriptionRules(
+      releaseGroup: text('releaseGroup') ?? '',
+      resolution: text('resolution'),
+      trustedOnly: raw['trustedOnly'] == true,
+      nyaaCategory: text('nyaaCategory') ?? '',
+      jimakuPinned: raw['jimakuEntryId'] is int,
+      startAfterEpisode: row.startAfterEpisode,
+    );
+  }
+
+  final String releaseGroup;
+
+  /// null = 旧版的「任意分辨率」。
+  final String? resolution;
+  final bool trustedOnly;
+
+  /// 旧版投给 Nyaa 搜索的分类参数（`1_0` 之类）。
+  final String nyaaCategory;
+  final bool jimakuPinned;
+
+  /// 旧版语义：只要**这一集之后**的集（`episode <= anchor` 跳过）。
+  final int? startAfterEpisode;
+
+  /// 新订阅服务的版本规则 JSON。旧版的「任意分辨率」在 Nyaa 严格规则里表达不了
+  /// （订阅服务要求分辨率或画质），不写、由校验判 `nyaaRulesIncomplete`。旧版的分类是
+  /// 搜索范围：`<大类>_0`（整个大类）不是对候选的精确约束，不写；具体子类按候选的
+  /// 分类精确匹配，与新建订阅写 `category` 同一形态。
+  String get filterJson {
+    final String group = releaseGroup.trim();
+    final String? res = resolution?.trim();
+    final String category = nyaaCategory.trim();
+    return jsonEncode(<String, Object>{
+      'strict': true,
+      if (group.isNotEmpty) 'releaseGroup': group,
+      if (res != null && res.isNotEmpty) 'resolution': res,
+      'trustedOnly': trustedOnly,
+      if (category.isNotEmpty && !RegExp(r'^\d+_0$').hasMatch(category))
+        'category': category,
+    });
+  }
+
+  /// `library` 订阅按「从这一集开始」解释（`episode < start` 跳过），旧版是「这一集之后」：
+  /// 换算 +1，命中范围不变。
+  int? get libraryStartEpisode {
+    final int? anchor = startAfterEpisode;
+    return anchor == null ? null : anchor + 1;
+  }
+
+  /// 旧版钉了 Jimaku 条目 = 要字幕；钉选本身带不过来（见
+  /// [LegacyImportIssueKind.subtitlePinDropped]），按新管线的「尽力」字幕下载。没钉就
+  /// 不下字幕，与旧版一致。
+  String get subtitlePolicy => jimakuPinned ? 'bestEffort' : 'none';
+}
+
+/// 一条旧订阅的导入结果。
+final class _LegacySubscriptionImport {
+  const _LegacySubscriptionImport({required this.items, required this.issue});
+
+  /// 写入的已处理集数。
+  final int items;
+
+  /// 停用原因（能跑时为 null）。
+  final VideoDownloadSubscriptionConfigIssue? issue;
 }
 
 /// `plans/` 里还没导入的旧计划的种子 hash（旧计划 id 就是 infohash，小写）。

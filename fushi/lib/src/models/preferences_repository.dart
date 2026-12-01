@@ -59,6 +59,8 @@ import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
+import 'package:fushi/src/media/video/download/video_download_target_source.dart'
+    show kVideoDownloadTargetSourceIdPrefKey;
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/listening_reminder.dart'
@@ -3098,12 +3100,12 @@ class PreferencesRepository extends ChangeNotifier
   /// 新任务默认使用的本机受管视频来源；0 表示尚未选择。
   int? get videoDownloadTargetSourceId {
     final int value =
-        getPref('video_download_target_source_id', defaultValue: 0) as int;
+        getPref(kVideoDownloadTargetSourceIdPrefKey, defaultValue: 0) as int;
     return value > 0 ? value : null;
   }
 
   Future<void> setVideoDownloadTargetSourceId(int? sourceId) async {
-    await setPref('video_download_target_source_id', sourceId ?? 0);
+    await setPref(kVideoDownloadTargetSourceIdPrefKey, sourceId ?? 0);
     notifyListeners();
   }
 

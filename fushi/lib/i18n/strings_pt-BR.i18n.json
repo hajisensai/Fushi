@@ -12839,8 +12839,6 @@
   "subscription_items_empty": "Nenhum lançamento rastreado ainda",
   "subscription_items_empty_ongoing_hint": "Assinaturas de séries em exibição só enfileiram novos lançamentos de episódio único. Se este título já terminou de ser exibido, ou você assinou a partir de um lote, baixe o lote uma vez.",
   "subscription_last_matched": "Última correspondência: $time",
-  "subscription_legacy_badge": "Legado",
-  "subscription_legacy_hint": "Importado do sistema legado; verificações automáticas não se aplicam.",
   "subscription_mode_one_shot": "Único",
   "subscription_mode_ongoing": "Contínuo",
   "subscription_next_check": "Próxima verificação: $time",
