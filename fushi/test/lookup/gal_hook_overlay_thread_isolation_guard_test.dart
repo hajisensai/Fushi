@@ -6,11 +6,10 @@ import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 
-import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-1315 的**另一个方向**：放开无线程身份的行时不能连带放开「已选线程」这一支。
 ///
@@ -53,6 +52,8 @@ class _IsolationTestEngine extends EngineHookGalAudioSource {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
 
   const MethodChannel channel = MethodChannel('app.fushi.reader/gal_hook_text');
@@ -124,7 +125,7 @@ void main() {
   }
 
   test('已选定引擎线程后，WebSocket 无身份行不得混进浮窗与正式消费面', () async {
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await session.startAttachedCapture(
       const ExternalWindowInfo(hwnd: 77, pid: 1234, title: 'Game'),
     );
@@ -164,7 +165,7 @@ void main() {
   });
 
   test('未选定任何线程时，WebSocket 无身份行仍然发布（BUG-1315 正方向不被本守卫削弱）', () async {
-    await controller.start(appModel: AppModel(testPlatformServices()));
+    await controller.start(appModel: await memoryPrefsAppModel());
     await session.startAttachedCapture(
       const ExternalWindowInfo(hwnd: 77, pid: 1234, title: 'Game'),
     );

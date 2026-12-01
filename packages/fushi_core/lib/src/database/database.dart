@@ -35,6 +35,8 @@ import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';
 import 'music_video_match_cache_tables.dart';
+import '../prefs/pref_key.dart';
+import '../prefs/prefs_core.dart';
 import 'pref_codec.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
@@ -1291,13 +1293,20 @@ class FushiDatabase extends _$FushiDatabase
   /// the default `true` (it may physically delete a poisoned `-wal`/`-shm`),
   /// while the separate `:popup` process passes `false` so it backs off on an
   /// IOERR instead of racing the main process to delete the same sidecar.
-  FushiDatabase(String dbDirectory, {bool isMainProcess = true})
-    : this._opened(
-        dbDirectory,
-        isMainProcess,
-        _OpenedExecutorRef(),
-        DatabaseBackgroundWork(),
-      );
+  ///
+  /// [prefRegistry]：偏好键登记表，偏好写库入口按键类别决定抬不抬 `prefs_version`
+  /// （见 [prefRegistry]）。
+  FushiDatabase(
+    String dbDirectory, {
+    bool isMainProcess = true,
+    PrefKeyRegistry? prefRegistry,
+  }) : this._opened(
+         dbDirectory,
+         isMainProcess,
+         _OpenedExecutorRef(),
+         DatabaseBackgroundWork(),
+         prefRegistry,
+       );
 
   // 每个库实例自带一份 [DatabaseBackgroundWork]，拦截器绑在它上面：库封口（[close]）后
   // 发给**这个**实例的 SQL 一律被拦下，不分登记与否（BUG-5387 审查遗留）。
@@ -1306,6 +1315,7 @@ class FushiDatabase extends _$FushiDatabase
     bool isMainProcess,
     _OpenedExecutorRef ref,
     this.backgroundWork,
+    this.prefRegistry,
   ) : _isMainProcess = isMainProcess,
       _openedRef = ref,
       super(
@@ -1319,20 +1329,25 @@ class FushiDatabase extends _$FushiDatabase
   /// Opens a specific `.db` FILE (not a directory). Backup MERGE import
   /// (TODO-888) uses this to migrate an extracted backup DB to the current
   /// schema before merging it into the live DB.
-  FushiDatabase.atFile(String dbFilePath, {bool isMainProcess = true})
-    : this._intercepted(
-        _openDbFile(dbFilePath, isMainProcess: isMainProcess),
-        isMainProcess,
-        DatabaseBackgroundWork(),
-      );
+  FushiDatabase.atFile(
+    String dbFilePath, {
+    bool isMainProcess = true,
+    PrefKeyRegistry? prefRegistry,
+  }) : this._intercepted(
+         _openDbFile(dbFilePath, isMainProcess: isMainProcess),
+         isMainProcess,
+         DatabaseBackgroundWork(),
+         prefRegistry,
+       );
 
-  FushiDatabase.forTesting(QueryExecutor e)
-    : this._intercepted(e, true, DatabaseBackgroundWork());
+  FushiDatabase.forTesting(QueryExecutor e, {PrefKeyRegistry? prefRegistry})
+    : this._intercepted(e, true, DatabaseBackgroundWork(), prefRegistry);
 
   FushiDatabase._intercepted(
     QueryExecutor executor,
     bool isMainProcess,
     this.backgroundWork,
+    this.prefRegistry,
   ) : _isMainProcess = isMainProcess,
       _openedRef = null,
       super(executor.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
@@ -1341,15 +1356,26 @@ class FushiDatabase extends _$FushiDatabase
   /// [backgroundConnection]（`DriftIsolate.connect()`）。语句与事务都经同一个 drift
   /// 服务端串行（与本库原连接同一把 sqlite 连接，不另开库），写入的表更新会通知回
   /// 其它连接上的 stream 查询。库早已由原连接开好、迁移跑完，这里不会再跑迁移。
-  FushiDatabase.shared(DatabaseConnection connection)
-    : this._sharedWith(connection, DatabaseBackgroundWork());
+  FushiDatabase.shared(
+    DatabaseConnection connection, {
+    PrefKeyRegistry? prefRegistry,
+  }) : this._sharedWith(connection, DatabaseBackgroundWork(), prefRegistry);
 
-  FushiDatabase._sharedWith(DatabaseConnection connection, this.backgroundWork)
-    : _isMainProcess = false,
+  FushiDatabase._sharedWith(
+    DatabaseConnection connection,
+    this.backgroundWork,
+    this.prefRegistry,
+  ) : _isMainProcess = false,
       _openedRef = null,
       super(connection.interceptWith(DatabaseWorkInterceptor(backgroundWork)));
 
   final bool _isMainProcess;
+
+  /// 偏好键登记表：偏好写库入口按键类别（[PrefKeyRegistry.signalsOtherProcesses]）决定
+  /// 这次写要不要抬跨进程水位 [prefsVersionKey]（架构重构 F5 第一步）。null = 本库的
+  /// 开库方没有登记表（无头服务端、测试、只读打开的包内库）：每个键都按未登记处理，即按
+  /// 设置抬——保守，别的进程最多多重载一次。
+  final PrefKeyRegistry? prefRegistry;
 
   /// 本库实例上的后台写库工作（换库的生命周期边界，见 [DatabaseBackgroundWork]）。
   ///
@@ -1380,6 +1406,7 @@ class FushiDatabase extends _$FushiDatabase
   /// 网络请求同时被中断），最后关连接。
   @override
   Future<void> close() async {
+    _prefsCore?.dispose();
     backgroundWork.seal();
     await quiesceBackgroundWork();
     await super.close();

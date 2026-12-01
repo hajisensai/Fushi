@@ -44,7 +44,7 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
         return;
       }
       _kavitaSync = session;
-    } on Object catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi._attachKavitaSync', e, stack);
     }
   }
