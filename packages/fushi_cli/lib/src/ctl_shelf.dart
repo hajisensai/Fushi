@@ -55,6 +55,7 @@ class CtlShelfDispatcher {
     required List<CtlRoute> Function() routes,
     required this.presenter,
     bool Function()? ready,
+    this.peerWire = false,
   }) : _routes = routes,
        _ready = ready ?? _alwaysReady;
 
@@ -62,6 +63,11 @@ class CtlShelfDispatcher {
   final List<CtlRoute> Function() _routes;
   final CtlShelfPresenter presenter;
   final bool Function() _ready;
+
+  /// 这一面是不同版本的对端之间的 wire（互联 host）：每次调用都带 [CtlCall.peerWire]，
+  /// 顶层未声明的键忽略。宽松是挂载面的属性，写在分发器上，不逐条写在操作声明里
+  /// （互联模块一律经 engine 的 `interconnectOpDispatcher` 建分发器）。
+  final bool peerWire;
 
   static bool _alwaysReady() => true;
 
@@ -115,6 +121,7 @@ class CtlShelfDispatcher {
           params: params,
           query: request.url.queryParameters,
           body: await presenter.readBody(request, route, params),
+          peerWire: peerWire,
         ),
         ready: ready,
       ),

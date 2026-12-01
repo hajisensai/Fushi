@@ -432,6 +432,16 @@ void main() {
       expect((d.method, d.path), ('GET', '/api/admin/downloads/j%2F1/details'));
       final CtlRequestSpec t = build('dl', 'targets', <String>[]);
       expect((t.method, t.path), ('GET', '/api/admin/download-targets'));
+      final CtlRequestSpec sub = build('dl', 'subtitles', <String>[
+        'j/1',
+        '--device',
+        'h1',
+      ]);
+      expect(
+        (sub.method, sub.path),
+        ('GET', '/api/admin/downloads/j%2F1/subtitles'),
+      );
+      expect(sub.query, <String, String>{'device': 'h1'});
     });
 
     test('rm 必须 --yes；--delete-files 透传', () {

@@ -31,6 +31,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/interconnect_op_dispatcher.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart'
     show readBoundedBodyString;
 import 'package:shelf/shelf.dart' as shelf;
@@ -85,7 +86,7 @@ class HostJobsInterconnectModule extends InterconnectHostModule {
     ...buildHostJobRawRoutes(HostJobOpHost(jobs: () => jobs)),
   ];
 
-  late final CtlShelfDispatcher _dispatcher = CtlShelfDispatcher(
+  late final CtlShelfDispatcher _dispatcher = interconnectOpDispatcher(
     routes: () => _routes,
     presenter: const _InterconnectHostJobPresenter(),
   );

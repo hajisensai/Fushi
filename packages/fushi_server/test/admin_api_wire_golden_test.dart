@@ -641,6 +641,8 @@ void main() {
     // 门面为 null）。
     final OpCatalog catalog = buildServerAdminOpCatalog(
       () => api.invoke,
+      downloads: () => api.ctx.host.downloads,
+      jobs: () => api.ctx.host.jobs,
       subscriptions: () => api.ctx.host.subscriptions,
     );
     final OpInvoker invoker = OpInvoker(catalog);

@@ -33,7 +33,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show SourceScrapeReport;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart';
-import 'package:fushi_engine/sync/downloads/host_download_host.dart';
+import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
@@ -178,6 +178,15 @@ class AdminApi {
     srs.register(t);
     srsCtl.register(t);
     registerAdminSubscriptions(t, () => ctx.host.subscriptions);
+    // 下载任务：与 app 控制通道、互联 `/api/downloads` 同一份 engine 实现
+    // （download_ops.dart）。收窄视图（add-with-trackers）只进操作目录，不另挂路由。
+    t.engineOps(
+      buildDownloadOps(
+        DownloadOpMount.server,
+        DownloadOpHost.single(() => ctx.host.downloads),
+        views: false,
+      ),
+    );
     // 宿主任务：与互联 `/api/jobs` 同一份 engine 实现（host_job_ops.dart）。
     t.engineOps(
       buildHostJobOps(
@@ -259,29 +268,6 @@ class AdminApi {
           );
         }
         return _json(task.toJson());
-      })
-      // ── 下载 ──
-      ..json(ServerOps.downloadList, none, (CtlCall c) => _downloads())
-      ..json(ServerOps.downloadAdd, object, (CtlCall c) => _addDownload(c.body))
-      ..json(ServerOps.downloadCancel, none, (CtlCall c) async {
-        await _downloadsHost().cancelJob(id(c));
-        return _ok;
-      })
-      ..json(ServerOps.downloadRetry, none, (CtlCall c) async {
-        await _downloadsHost().retryJob(id(c));
-        return _ok;
-      })
-      ..json(ServerOps.downloadSubtitles, none, (CtlCall c) async {
-        final List<VideoDownloadJobSubtitleRow>? subtitles =
-            await _downloadsHost().listJobSubtitles(id(c));
-        if (subtitles == null) return _err(404, 'unknown download job');
-        return _json(<String, Object?>{
-          'subtitles': subtitles.map(videoDownloadJobSubtitleToWire).toList(),
-        });
-      })
-      ..json(ServerOps.downloadDelete, none, (CtlCall c) async {
-        await _downloadsHost().deleteJob(id(c));
-        return _ok;
       })
       // ── 资源索引器 ──
       ..json(
@@ -530,12 +516,6 @@ class AdminApi {
         body: request.read(),
       ),
     );
-  }
-
-  HostDownloadHost _downloadsHost() {
-    final HostDownloadHost? d = ctx.host.downloads;
-    if (d == null) throw const FormatException('downloads not available');
-    return d;
   }
 
   // ── 状态 ─────────────────────────────────────────────────────────────
@@ -954,32 +934,6 @@ class AdminApi {
       'scanning': true,
       'taskId': scan.task.id.value,
     });
-  }
-
-  // ── 任务 / 下载 ─────────────────────────────────────────────────────
-
-  Future<CtlReply> _downloads() async {
-    final HostDownloadHost? d = ctx.host.downloads;
-    if (d == null) {
-      return _json(const <String, Object?>{
-        'supported': false,
-        'jobs': <Object?>[],
-      });
-    }
-    final Map<String, Object?> cap = await d.capability();
-    return _json(<String, Object?>{
-      ...cap,
-      'jobs': (await d.listJobs()).map(videoDownloadJobToWire).toList(),
-    });
-  }
-
-  /// 与互联 `POST /api/downloads` 同一份请求解析（[HostDownloadAddRequest.fromJson]）：
-  /// 磁链 / .torrent（base64）+ 文件选择 + 年份 + 作品身份 + 字幕策略。
-  Future<CtlReply> _addDownload(Map<String, dynamic> body) async {
-    final String jobId = await _downloadsHost().add(
-      HostDownloadAddRequest.fromJson(body),
-    );
-    return _json(<String, Object?>{'jobId': jobId});
   }
 
   // ── 资源索引器（用户 BT 站 + Torznab）──────────────────────────────

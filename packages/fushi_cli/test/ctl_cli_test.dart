@@ -279,11 +279,15 @@ void main() {
     expect(err.toString(), contains('没有这本书'));
   });
 
-  test('域命令：命中组的错误提示 → 终端显示提示，退出码按短码', () async {
+  test('域命令：命中组的错误提示 → 终端先显示提示、下一行仍带原始消息，退出码按短码', () async {
     await startApp();
     expect(await run(<String>['hinted', 'rm', 'zzz']), kCliExitFailed);
     expect(err.toString(), contains('换成终端提示'));
-    expect(err.toString(), isNot(contains('没有这本书')));
+    expect(err.toString(), contains('没有这本书'));
+    expect(
+      err.toString().indexOf('换成终端提示'),
+      lessThan(err.toString().indexOf('没有这本书')),
+    );
   });
 
   test('域命令：缺位置参数 → 64，且不拉起 app', () async {

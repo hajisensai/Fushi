@@ -14,6 +14,7 @@
 /// 三个面一致。声明都是 `const`：CLI 命令按对象引用（`CtlCommandSpec.op`）。
 library;
 
+import '../../ctl_routes.dart' show CtlCall;
 import '../fushi_op.dart';
 import '../op_spec.dart';
 
@@ -563,9 +564,10 @@ abstract final class ServerSubscriptionOps {
 
 /// 互联 host 上的订阅操作（已配对设备；不进任何操作目录）。
 ///
-/// 这一面是不同版本的已配对设备之间的 wire：新版客户端多带的字段，老 host 照旧忽略
-/// （[OpSpec.ignoreUnknownParams]），不因为一个没见过的键整条拒掉——与迁移前
-/// `HostSubscriptionCreateRequest.fromJson` 直接解析时的口径一致。
+/// 这一面是不同版本的已配对设备之间的 wire：新版客户端多带的字段，老 host 照旧忽略，
+/// 不因为一个没见过的键整条拒掉——与迁移前 `HostSubscriptionCreateRequest.fromJson`
+/// 直接解析时的口径一致。宽松是互联这一面的属性（互联模块的分发器带
+/// [CtlCall.peerWire]），不写在单条声明上。
 abstract final class InterconnectSubscriptionOps {
   static const String _root = SubscriptionOps.interconnectRoot;
 
@@ -573,7 +575,6 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.list',
     method: 'GET',
     pattern: _root,
-    ignoreUnknownParams: true,
     summary: _Shape.listSummary,
   );
 
@@ -581,7 +582,6 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.create',
     method: 'POST',
     pattern: _root,
-    ignoreUnknownParams: true,
     summary: _Shape.createSummary,
     risk: OpRisk.write,
     params: _Shape.createParams,
@@ -591,7 +591,6 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.check-all',
     method: 'POST',
     pattern: '$_root/check',
-    ignoreUnknownParams: true,
     summary: _Shape.checkAllSummary,
     risk: OpRisk.irreversible,
     params: _Shape.checkAllParams,
@@ -601,7 +600,6 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.check',
     method: 'POST',
     pattern: '$_root/:id/check',
-    ignoreUnknownParams: true,
     summary: _Shape.checkSummary,
     risk: OpRisk.irreversible,
     params: _Shape.byIdConfirmed,
@@ -611,7 +609,6 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.set-enabled',
     method: 'POST',
     pattern: '$_root/:id/enable',
-    ignoreUnknownParams: true,
     summary: _Shape.setEnabledSummary,
     risk: OpRisk.write,
     params: _Shape.setEnabledParams,
@@ -621,7 +618,6 @@ abstract final class InterconnectSubscriptionOps {
     id: 'interconnect.subscription.remove',
     method: 'DELETE',
     pattern: '$_root/:id',
-    ignoreUnknownParams: true,
     summary: _Shape.deleteSummary,
     risk: OpRisk.irreversible,
     params: _Shape.byIdConfirmed,

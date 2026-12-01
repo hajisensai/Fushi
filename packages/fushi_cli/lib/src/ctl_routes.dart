@@ -92,10 +92,17 @@ class CtlCall {
     this.query = const <String, String>{},
     this.body = const <String, Object?>{},
     this.fromModel = false,
+    this.peerWire = false,
   });
 
   final String method;
   final String path;
+
+  /// 这次调用来自「不同版本的对端之间的 wire」（互联 host 的端点）：顶层未声明的键忽略，
+  /// 而不是回 400 `未知参数：x`（[OpArgs.parse]）——新版客户端多带的字段，老 host 照旧
+  /// 忽略。由分发这一面决定（[CtlShelfDispatcher.peerWire]），不是参数、也不写在单条
+  /// 操作声明上：同一条操作挂在本机控制通道 / admin 上时照样严格校验。
+  final bool peerWire;
 
   /// 这次调用是模型发起的（AI 助手经 [OpInvoker] 以 `OpCaller.model` 调用）。HTTP /
   /// CLI / 设置页 / 撤销都是 false。由调用器设置，**不是参数**——模型填不出来，路由

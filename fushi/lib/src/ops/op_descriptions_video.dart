@@ -485,10 +485,9 @@ List<OpDescription> _describeDiscoveryOps(OpDescribeKit kit) => <OpDescription>[
         'jobId': '${_map(result)['jobId']}',
         'title': _map(result)['title'],
       },
-      inverse: (Map<String, Object?> payload) => kit.callRoute(
-        'POST',
-        '/api/admin/downloads/:id/cancel',
-        params: <String, String>{'id': '${payload['jobId']}'},
+      inverse: (Map<String, Object?> payload) => kit.invoke(
+        AppDownloadOps.cancel,
+        pathArgs: <String, String>{DownloadOps.id.name: '${payload['jobId']}'},
       ),
       describe: (Map<String, Object?> p) => 'download ${p['jobId']}',
     ),

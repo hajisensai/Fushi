@@ -22,6 +22,8 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
+import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart'
+    show VideoDownloadPathMapping;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
@@ -88,6 +90,7 @@ void main() {
     resourceRegistry: () => null,
     subscriptionService: () => null,
     isManagedVideoSource: (int id) async => id == sourceId,
+    pathMappings: (String? profileId) => const <VideoDownloadPathMapping>[],
   );
 
   Future<FushiSyncServer> startHost(AppDownloadHost downloads) async {
@@ -442,6 +445,7 @@ void main() {
         resourceRegistry: () => null,
         subscriptionService: () => null,
         isManagedVideoSource: (int id) async => id == sourceId,
+    pathMappings: (String? profileId) => const <VideoDownloadPathMapping>[],
       ),
     );
     final HttpClient http = HttpClient();

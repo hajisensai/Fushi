@@ -14,7 +14,7 @@
 /// [HostJobOps.resultNamed]）。
 library;
 
-import '../../ctl_routes.dart' show CtlPathStyle, CtlRoute;
+import '../../ctl_routes.dart' show CtlCall, CtlPathStyle, CtlRoute;
 import '../fushi_op.dart';
 import '../op_spec.dart';
 
@@ -188,7 +188,7 @@ abstract final class HostJobOps {
 
 abstract final class _Shape {
   static const String listSummary =
-      'List background jobs (ASR / OCR / subtitle) on the server.';
+      'List background jobs (ASR / OCR / subtitle) on this host.';
   static const String createSummary =
       'Register a job (kind + params); inputs are uploaded separately, then '
       'the job is started. Undo deletes it.';
@@ -239,7 +239,8 @@ abstract final class ServerHostJobOps {
 }
 
 /// 互联 host 上的任务操作（已配对设备；不进任何操作目录）。不同版本的对端之间的 wire：
-/// 新版客户端多带的字段，老 host 照旧忽略（[OpSpec.ignoreUnknownParams]）。
+/// 新版客户端多带的字段，老 host 照旧忽略——宽松是互联这一面的属性（互联模块的分发器
+/// 带 [CtlCall.peerWire]），不写在单条声明上。
 abstract final class InterconnectHostJobOps {
   static const String _root = HostJobOps.interconnectRoot;
 
@@ -247,7 +248,6 @@ abstract final class InterconnectHostJobOps {
     id: 'interconnect.job.list',
     method: 'GET',
     pattern: _root,
-    ignoreUnknownParams: true,
     summary: _Shape.listSummary,
   );
 
@@ -255,7 +255,6 @@ abstract final class InterconnectHostJobOps {
     id: 'interconnect.job.create',
     method: 'POST',
     pattern: _root,
-    ignoreUnknownParams: true,
     summary: _Shape.createSummary,
     risk: OpRisk.write,
     params: _Shape.createParams,
@@ -265,7 +264,6 @@ abstract final class InterconnectHostJobOps {
     id: 'interconnect.job.get',
     method: 'GET',
     pattern: '$_root/:id',
-    ignoreUnknownParams: true,
     summary: _Shape.getSummary,
     params: _Shape.byId,
   );
@@ -274,7 +272,6 @@ abstract final class InterconnectHostJobOps {
     id: 'interconnect.job.match',
     method: 'POST',
     pattern: '$_root/:id/inputs/match',
-    ignoreUnknownParams: true,
     summary: _Shape.matchSummary,
     params: _Shape.matchParams,
   );
@@ -284,7 +281,6 @@ abstract final class InterconnectHostJobOps {
     id: 'interconnect.job.start',
     method: 'POST',
     pattern: '$_root/:id/start',
-    ignoreUnknownParams: true,
     summary: _Shape.startSummary,
     risk: OpRisk.irreversible,
     params: _Shape.byId,
@@ -294,7 +290,6 @@ abstract final class InterconnectHostJobOps {
     id: 'interconnect.job.delete',
     method: 'DELETE',
     pattern: '$_root/:id',
-    ignoreUnknownParams: true,
     summary: _Shape.deleteSummary,
     risk: OpRisk.irreversible,
     params: _Shape.deleteParams,

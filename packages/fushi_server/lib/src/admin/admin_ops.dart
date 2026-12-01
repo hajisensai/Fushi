@@ -42,6 +42,9 @@ import 'package:fushi_engine/sync/subscriptions/subscription_ops.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart'
     show HostJobManager;
 import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
+import 'package:fushi_engine/sync/downloads/download_ops.dart';
+import 'package:fushi_engine/sync/downloads/host_download_host.dart'
+    show HostDownloadHost;
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
@@ -49,13 +52,7 @@ import 'package:fushi_server/src/admin/admin_wire.dart';
 import 'package:fushi_server/src/server_srs.dart';
 
 export 'package:fushi_server/src/admin/admin_endpoints.dart'
-    show
-        ServerOps,
-        kMagnetAddressParams,
-        kServerAgentSettingKeys,
-        kServerOpConfirmGate,
-        kServerOpTrustMagnetAddressesGate,
-        magnetHasAddressParams;
+    show ServerOps, kServerAgentSettingKeys, kServerOpConfirmGate;
 export 'package:fushi_server/src/admin/admin_wire.dart' show AdminInvoke;
 
 Future<Map<String, Object?>> _getMap(
@@ -67,50 +64,6 @@ Future<Map<String, Object?>> _getMap(
   return result is Map
       ? Map<String, Object?>.from(result)
       : <String, Object?>{};
-}
-
-Future<Map<String, Object?>?> _downloadJob(
-  AdminInvoke invoke,
-  String id,
-) async {
-  final Object? jobs = (await _getMap(invoke, ServerOps.downloadList))['jobs'];
-  if (jobs is! List) return null;
-  for (final Object? job in jobs) {
-    if (job is Map && job['jobId'] == id) return Map<String, Object?>.from(job);
-  }
-  return null;
-}
-
-/// 下载任务的状态读数（`server.download.add` 的 [FushiOp.taskStatus]）：读一次现有的
-/// `GET /api/admin/downloads`，按 `lifecycle`（`VideoDownloadJobLifecycle`：active /
-/// needsAttention / completed / failed / cancelled，与 app 下载中心同一套值）映射。
-/// `needsAttention` = 流水线停下等人处理，不会自己再推进，对轮询而言是终点。任务记录
-/// 已不在了回 404（轮询方当失败结束）。
-Future<OpTaskStatus> serverDownloadTaskStatus(
-  AdminInvoke invoke,
-  String jobId,
-) async {
-  final Map<String, Object?>? job = await _downloadJob(invoke, jobId);
-  if (job == null) {
-    throw CtlFailure.notFound('download job $jobId no longer exists');
-  }
-  final String lifecycle = '${job['lifecycle']}';
-  final String label = 'download ${job['title'] ?? jobId} $lifecycle';
-  final Object? error = job['lastError'];
-  return switch (lifecycle) {
-    'completed' => OpTaskStatus(
-      terminal: true,
-      succeeded: true,
-      summary: label,
-      data: job,
-    ),
-    'needsAttention' || 'failed' || 'cancelled' => OpTaskStatus(
-      terminal: true,
-      summary: error == null ? label : '$label: $error',
-      data: job,
-    ),
-    _ => OpTaskStatus(terminal: false, summary: label, data: job),
-  };
 }
 
 /// 后台动作任务的状态读数（`server.scan` / `server.scrape.sweep` /
@@ -283,8 +236,6 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   expose(ServerOps.status);
   expose(ServerOps.storageUsage);
   expose(ServerOps.libraryList);
-  expose(ServerOps.downloadList);
-  expose(ServerOps.downloadSubtitles);
   expose(ServerOps.scrapePending);
   expose(ServerOps.settingsGet);
   expose(ServerOps.modelList);
@@ -367,129 +318,6 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
             'path': payload['path'],
             'kind': payload['kind'],
           },
-        );
-        return const OpUndoOutcome.done();
-      },
-    ),
-  );
-  final OpUndo downloadAddUndo = OpUndo(
-    record: (OpArgs call, Map<String, Object?> before, Object? result) =>
-        OpUndoRecord(
-          payload: <String, Object?>{
-            'jobId': result is Map ? result['jobId'] : null,
-          },
-          after: '${call.declaredValues['title']}',
-        ),
-    revert: (Map<String, Object?> payload) async {
-      final Object? id = payload['jobId'];
-      final Map<String, Object?>? job = id == null
-          ? null
-          : await _downloadJob(invoke(), '$id');
-      if (job == null) {
-        return const OpUndoOutcome.failed('download job no longer exists');
-      }
-      switch (job['lifecycle']) {
-        case 'completed':
-          return const OpUndoOutcome.superseded(
-            'download already finished; files are kept',
-          );
-        case 'cancelled':
-          return const OpUndoOutcome.done();
-      }
-      await invoke()(
-        ServerOps.downloadCancel,
-        pathArgs: <String, String>{'id': '$id'},
-      );
-      return const OpUndoOutcome.done();
-    },
-  );
-  // 「模型发起的只收不带地址参数的磁力」写在参数声明上（magnetWithoutAddressesForModel），
-  // 这里没有特例分支。
-  expose(
-    ServerOps.downloadAdd,
-    undo: downloadAddUndo,
-    taskStatus: (String jobId) => serverDownloadTaskStatus(invoke(), jobId),
-  );
-  // 同一条端点的收窄视图：磁力带地址，用户在确认卡片上看过完整链接才投递。这道表态
-  // 只约束模型，且只在链接真的带地址时才需要。
-  expose(
-    ServerOps.downloadAddWithTrackers,
-    endpoint: ServerOps.downloadAdd,
-    undo: downloadAddUndo,
-    taskStatus: (String jobId) => serverDownloadTaskStatus(invoke(), jobId),
-    gates: <OpParam, OpGateRule>{
-      serverOpTrustMagnetAddressesParam: OpGateRule(
-        modelOnly: true,
-        neededFor: (OpArgs args) => magnetHasAddressParams(
-          args.rawText(serverOpMagnetWithAddressesParam) ?? '',
-        ),
-        refusal: () => magnetWithoutAddressesForModel('magnet:?tr=')!,
-      ),
-    },
-  );
-  expose(
-    ServerOps.downloadCancel,
-    undo: OpUndo(
-      record: (OpArgs call, Map<String, Object?> before, Object? result) =>
-          OpUndoRecord(payload: <String, Object?>{'jobId': call.params['id']}),
-      revert: (Map<String, Object?> payload) async {
-        final Map<String, Object?>? job = await _downloadJob(
-          invoke(),
-          '${payload['jobId']}',
-        );
-        if (job == null) {
-          return const OpUndoOutcome.failed('download job no longer exists');
-        }
-        if (job['lifecycle'] != 'cancelled') {
-          return const OpUndoOutcome.superseded();
-        }
-        await invoke()(
-          ServerOps.downloadRetry,
-          pathArgs: <String, String>{'id': '${payload['jobId']}'},
-        );
-        return const OpUndoOutcome.done();
-      },
-    ),
-  );
-  expose(
-    ServerOps.downloadRetry,
-    undo: OpUndo(
-      capture: (OpArgs call) async {
-        final Map<String, Object?>? job = await _downloadJob(
-          invoke(),
-          call.params['id'] ?? '',
-        );
-        if (job == null) {
-          throw CtlFailure.notFound(
-            'unknown download job ${call.params['id']}',
-          );
-        }
-        return <String, Object?>{
-          'jobId': job['jobId'],
-          'lifecycle': job['lifecycle'],
-        };
-      },
-      record: (OpArgs call, Map<String, Object?> before, Object? result) =>
-          OpUndoRecord(payload: before, before: '${before['lifecycle']}'),
-      revert: (Map<String, Object?> payload) async {
-        final Map<String, Object?>? job = await _downloadJob(
-          invoke(),
-          '${payload['jobId']}',
-        );
-        if (job == null) {
-          return const OpUndoOutcome.failed('download job no longer exists');
-        }
-        if (job['lifecycle'] == 'completed') {
-          return const OpUndoOutcome.superseded(
-            'download already finished; files are kept',
-          );
-        }
-        if (job['lifecycle'] == 'cancelled') {
-          return const OpUndoOutcome.done();
-        }
-        await invoke()(
-          ServerOps.downloadCancel,
-          pathArgs: <String, String>{'id': '${payload['jobId']}'},
         );
         return const OpUndoOutcome.done();
       },
@@ -686,7 +514,6 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   expose(ServerOps.scan);
   expose(ServerOps.scrapeSweep);
   expose(ServerOps.scrapeAiIdentify);
-  expose(ServerOps.downloadDelete);
   expose(ServerOps.ankiSync);
   expose(ServerOps.srsSync, view: srsAgentView);
   expose(ServerOps.srsMigrationStart);
@@ -699,22 +526,26 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
 /// 服务端操作目录（远端 AI 助手的工具集）。[srs]：现取复习库，给了才带复习库内容的
 /// 操作（与 app 同一份 engine 路由 / 描述 / 撤销，见 admin_srs_ctl.dart）。
 /// [subscriptions]：现取订阅门面，给了才带订阅操作（同理，见 engine `subscription_ops.dart`）。
-/// [jobs]：现取宿主任务管理器；任务操作一直在目录里（与 admin 端点、互联 `/api/jobs` 同一份
-/// engine 实现，见 `host_job_ops.dart`），没给 = 这台机器没有任务能力（列表为空）。
+/// [downloads] / [jobs]：现取下载 host / 宿主任务管理器。这两组操作一直在目录里（与 admin
+/// 端点、互联 `/api/downloads`、`/api/jobs` 同一份 engine 实现，见 `download_ops.dart`、
+/// `host_job_ops.dart`），没有这项能力的宿主显式传 `() => null`（下载列表回
+/// `supported: false`，任务列表为空）——必填，漏传编不过，不会静默退成空能力。
 OpCatalog buildServerAdminOpCatalog(
   AdminInvoke Function() invoke, {
+  required HostDownloadHost? Function() downloads,
+  required HostJobManager? Function() jobs,
   ServerSrs? Function()? srs,
   HostSubscriptionHost? Function()? subscriptions,
-  HostJobManager? Function()? jobs,
 }) {
   final List<FushiOp> ops = <FushiOp>[
     ...buildServerAdminOps(invoke),
-    ...buildHostJobOps(
-      HostJobOpMount.server,
-      HostJobOpHost(jobs: jobs ?? () => null),
+    // 下载与订阅：与 admin 端点、app、互联同一份 engine 实现，进程内直接调门面，不经
+    // admin API 转一道。
+    ...buildDownloadOps(
+      DownloadOpMount.server,
+      DownloadOpHost.single(downloads),
     ),
-    // 订阅：与 admin 端点、app、互联同一份 engine 实现（subscription_ops.dart），进程内
-    // 直接调订阅门面，不经 admin API 转一道。
+    ...buildHostJobOps(HostJobOpMount.server, HostJobOpHost(jobs: jobs)),
     if (subscriptions != null)
       ...buildSubscriptionOps(
         SubscriptionOpMount.server,

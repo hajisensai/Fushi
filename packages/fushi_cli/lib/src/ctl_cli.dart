@@ -340,7 +340,16 @@ class _Cli {
     } on CtlException catch (error) {
       final String? hint = group.errorHints[error.code];
       if (hint == null) rethrow;
-      throw _CliFailure(_exitCodeOf(error), hint);
+      // 提示在前、宿主的原始消息在后：同一短码可能有不止一种原因（缺后端 / 这台
+      // host 不支持），只给提示会把真正的原因藏起来。
+      final String? detail = error.message;
+      throw _CliFailure(
+        _exitCodeOf(error),
+        detail == null || detail.isEmpty || detail == hint
+            ? hint
+            : '$hint
+$detail',
+      );
     }
     final Future<int> Function(CtlFollowContext, Object?)? follow = spec.follow;
     if (follow != null) {

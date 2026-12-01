@@ -348,7 +348,7 @@ void main() {
     );
     for (final (OpSpec spec, String path) in <(OpSpec, String)>[
       (ServerHostJobOps.delete, '/api/admin/jobs/a%20b'),
-      (ServerOps.downloadDelete, '/api/admin/downloads/a%20b'),
+      (ServerDownloadOps.delete, '/api/admin/downloads/a%20b'),
     ]) {
       expect(spec.paths, CtlPathStyle.spanRaw, reason: spec.id);
       expect(routeOf(spec).match(path), <String, String>{

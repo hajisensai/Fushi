@@ -104,6 +104,8 @@ void main() {
           }
           return api.handle(r);
         }),
+        downloads: () => null,
+        jobs: () => null,
       ),
     );
   });

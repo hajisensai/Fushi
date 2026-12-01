@@ -63,7 +63,7 @@ import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
-class ServerDownloadHost implements HostDownloadHost {
+class ServerDownloadHost with PipelineHostDownloadJobs {
   ServerDownloadHost({
     required this.config,
     required this.paths,
@@ -720,7 +720,10 @@ class ServerDownloadHost implements HostDownloadHost {
   };
 
   @override
-  Future<List<VideoDownloadJobRow>> listJobs() => db.getVideoDownloadJobs();
+  FushiDatabase get jobsDatabase => db;
+
+  @override
+  VideoDownloadPipelineService? get jobsPipeline => _pipeline;
 
   @override
   Future<String> add(HostDownloadAddRequest request) async {
@@ -736,6 +739,11 @@ class ServerDownloadHost implements HostDownloadHost {
     }
     final VideoDownloadPipelineService? pipeline = _pipeline;
     final int? sourceId = _sourceId;
+    // 服务端只有一个受管视频来源（`<documents>/downloads`），没有目标库可选。
+    final int? requested = request.targetSourceId;
+    if (requested != null && (kind != null || requested != sourceId)) {
+      throw ArgumentError('this host has no video library $requested');
+    }
     if (pipeline == null || sourceId == null) {
       throw const VideoDownloadPipelineActionRequired(
         'downloads are not configured on this host',
@@ -755,30 +763,13 @@ class ServerDownloadHost implements HostDownloadHost {
   }
 
   @override
-  Future<List<VideoDownloadJobSubtitleRow>?> listJobSubtitles(
-    String jobId,
-  ) async {
-    if (await db.getVideoDownloadJob(jobId) == null) return null;
-    return db.getVideoDownloadJobSubtitles(jobId);
+  Future<bool> deleteJob(String jobId, {bool? deleteFiles}) async {
+    // [deleteFiles] 是对端的显式选择（BUG-3437），按字面执行；缺省（旧客户端 /
+    // admin WebUI 不带参数）保持历史行为：整台机器为对端服务，连下载数据一起删。
+    final bool effective = deleteFiles ?? true;
+    await requireJobsPipeline.deleteJob(jobId, deleteFiles: effective);
+    return effective;
   }
-
-  VideoDownloadPipelineService get _requirePipeline =>
-      _pipeline ??
-      (throw const VideoDownloadPipelineActionRequired(
-        'downloads are not configured on this host',
-      ));
-
-  @override
-  Future<void> cancelJob(String jobId) => _requirePipeline.cancelJob(jobId);
-
-  @override
-  Future<void> retryJob(String jobId) => _requirePipeline.retryJob(jobId);
-
-  @override
-  Future<void> deleteJob(String jobId, {bool? deleteFiles}) =>
-      // [deleteFiles] 是对端的显式选择（BUG-3437），按字面执行；缺省（旧客户端 /
-      // admin WebUI 不带参数）保持历史行为：整台机器为对端服务，连下载数据一起删。
-      _requirePipeline.deleteJob(jobId, deleteFiles: deleteFiles ?? true);
 }
 
 /// 见 [ServerDownloadHost.subscriptions]：每次调用转给当前那一份订阅面。

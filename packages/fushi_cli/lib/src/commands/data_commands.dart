@@ -3,6 +3,7 @@ import 'package:path/path.dart' as p;
 
 import '../ctl_commands.dart';
 import '../ops/fushi_op.dart' show OpParam;
+import '../ops/specs/download_ops.dart';
 import '../ops/specs/subscription_ops.dart';
 import 'settings_ops_commands.dart' show plexLoginCommands, syncCompareCommands;
 
@@ -80,7 +81,8 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         name: 'ls',
         summary: '列出下载任务（--device <host> 列互联 host 上的代下载任务）',
         configure: _configureDlDevice,
-        build: _dlLs,
+        op: AppDownloadOps.list,
+        call: _callDlDevice,
         render: _renderDlLs,
       ),
       CtlCommandSpec(
@@ -88,19 +90,31 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         summary: '查看一个下载任务',
         usage: '<jobId>',
         configure: _configureDlDevice,
-        build: _dlGet,
+        op: AppDownloadOps.getOne,
+        call: _callDlJob,
       ),
       CtlCommandSpec(
         name: 'detail',
-        summary: '任务详情：种子状态、速度、文件清单与落盘位置',
+        summary: '任务详情：种子状态、速度、文件清单与落盘位置（只对本机任务）',
         usage: '<jobId>',
-        build: _dlDetail,
+        configure: _configureDlDevice,
+        op: AppDownloadOps.details,
+        call: _callDlJob,
         render: _renderDlDetail,
+      ),
+      CtlCommandSpec(
+        name: 'subtitles',
+        summary: '任务配到的字幕（含互联 host 上的任务）',
+        usage: '<jobId>',
+        configure: _configureDlDevice,
+        op: AppDownloadOps.subtitles,
+        call: _callDlJob,
       ),
       CtlCommandSpec(
         name: 'targets',
         summary: '可选的目标库（--source）与执行设备（--device）',
-        build: _dlTargets,
+        op: AppDownloadOps.targets,
+        call: _callNoArgs,
         render: _renderDlTargets,
       ),
       CtlCommandSpec(
@@ -110,7 +124,8 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
             '或 http 直链',
         usage: '<magnet|file.torrent|url>',
         configure: _configureDlAdd,
-        build: _dlAdd,
+        op: AppDownloadOps.add,
+        call: _callDlAdd,
         render: _renderDlAdd,
       ),
       CtlCommandSpec(
@@ -118,20 +133,24 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         summary: '暂停下载任务（已下数据保留，dl resume 续传）',
         usage: '<jobId>',
         configure: _configureDlDevice,
-        build: _dlCancel,
+        op: AppDownloadOps.cancel,
+        call: _callDlJob,
       ),
       CtlCommandSpec(
         name: 'cancel',
         summary: '取消下载任务（同 pause：已下数据保留，直链任务保留 .part）',
         usage: '<jobId>',
         configure: _configureDlDevice,
-        build: _dlCancel,
+        op: AppDownloadOps.cancel,
+        call: _callDlJob,
       ),
       CtlCommandSpec(
         name: 'resume',
-        summary: '继续已暂停的下载任务',
+        summary: '继续已暂停的下载任务（只对本机任务）',
         usage: '<jobId>',
-        build: _dlResume,
+        configure: _configureDlDevice,
+        op: AppDownloadOps.resume,
+        call: _callDlJob,
         render: _renderDlJob,
       ),
       CtlCommandSpec(
@@ -139,13 +158,16 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         summary: '重试失败 / 需要处理的下载任务',
         usage: '<jobId>',
         configure: _configureDlDevice,
-        build: _dlRetry,
+        op: AppDownloadOps.retry,
+        call: _callDlJob,
       ),
       CtlCommandSpec(
         name: 'priority',
-        summary: '调整排队优先级（high / normal / low 或整数，越大越先下）',
+        summary: '调整排队优先级（high / normal / low 或整数，越大越先下；只对本机任务）',
         usage: '<jobId> <high|normal|low|N>',
-        build: _dlPriority,
+        configure: _configureDlDevice,
+        op: AppDownloadOps.priority,
+        call: _callDlPriority,
         render: _renderDlJob,
       ),
       CtlCommandSpec(
@@ -155,7 +177,8 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
             '老 host 不支持时文件去留由它决定）',
         usage: '<jobId>',
         configure: _configureDlRm,
-        build: _dlRm,
+        op: AppDownloadOps.delete,
+        call: _callDlRm,
         render: _renderMessage,
       ),
     ],
@@ -663,7 +686,7 @@ String _renderSyncRun(Object? data) {
 // ── dl ───────────────────────────────────────────────────────────────
 
 /// 任务操作的执行设备：缺省本机；给了 host 就操作它上面的代下载任务
-/// （与下载页「远端任务」段同一协议：只有 ls / get / cancel / retry / rm）。
+/// （与下载页「远端任务」段同一协议：只有 ls / get / subtitles / cancel / retry / rm）。
 void _configureDlDevice(ArgParser parser) {
   parser.addOption(
     'device',
@@ -671,16 +694,21 @@ void _configureDlDevice(ArgParser parser) {
   );
 }
 
-Map<String, String> _deviceQuery(CtlCommandContext c) => <String, String>{
-  if (c.option('device') != null) 'device': c.option('device')!,
+/// 给了 `--device` 才发（缺省 = 本机；新建任务缺省按执行设备偏好）。
+Map<String, Object?> _dlDeviceArgs(CtlCommandContext c) => <String, Object?>{
+  if (c.option('device') != null) DownloadOps.device.name: c.option('device'),
 };
 
-Map<String, Object?> _deviceBody(CtlCommandContext c) => <String, Object?>{
-  if (c.option('device') != null) 'device': c.option('device'),
+CtlOpCall _callDlDevice(CtlCommandContext c) =>
+    CtlOpCall(args: _dlDeviceArgs(c));
+
+/// 任务 id 路径参数（路径由声明代入并逐段编码）。
+Map<String, String> _dlPath(CtlCommandContext c) => <String, String>{
+  DownloadOps.id.name: c.positional(0, 'jobId').trim(),
 };
 
-CtlRequestSpec _dlLs(CtlCommandContext c) =>
-    CtlRequestSpec.get('/api/admin/downloads', query: _deviceQuery(c));
+CtlOpCall _callDlJob(CtlCommandContext c) =>
+    CtlOpCall(pathArgs: _dlPath(c), args: _dlDeviceArgs(c));
 
 String _renderDlLs(Object? data) {
   if (data is Map && data['remote'] == true) {
@@ -701,11 +729,6 @@ const List<(String, String)> _dlColumns = <(String, String)>[
   ('阶段', 'stage'),
   ('进度', 'stageProgress'),
 ];
-
-CtlRequestSpec _dlGet(CtlCommandContext c) => CtlRequestSpec.get(
-  '/api/admin/downloads/${_seg(c.positional(0, 'jobId'))}',
-  query: _deviceQuery(c),
-);
 
 /// 磁链 / 种子任务的视频类型（决定刮削方式）。
 const List<String> _dlVideoKinds = <String>['movie', 'tv'];
@@ -762,7 +785,7 @@ int _parsePriority(String raw) => switch (raw.trim()) {
         (throw CtlUsageError('优先级只认 high / normal / low 或整数：$raw')),
 };
 
-CtlRequestSpec _dlAdd(CtlCommandContext c) {
+CtlOpCall _callDlAdd(CtlCommandContext c) {
   final String raw = c.positional(0, 'magnet|file.torrent|url');
   final bool magnet = raw.toLowerCase().startsWith('magnet:');
   final bool url = RegExp(r'^https?://', caseSensitive: false).hasMatch(raw);
@@ -804,21 +827,23 @@ CtlRequestSpec _dlAdd(CtlCommandContext c) {
       '--source / --year / --provider 只用于视频任务（--kind movie / tv）',
     );
   }
-  return CtlRequestSpec.post(
-    '/api/admin/downloads',
-    body: <String, Object?>{
-      'target': (magnet || url) ? raw : ctlAbsolutePath(raw),
-      if (c.option('title') != null) 'title': c.option('title'),
-      'mediaKind': kind ?? 'movie',
-      if (c.intOption('source') != null) 'source': c.intOption('source'),
+  return CtlOpCall(
+    args: <String, Object?>{
+      DownloadOps.target.name: (magnet || url) ? raw : ctlAbsolutePath(raw),
+      if (c.option('title') != null) DownloadOps.title.name: c.option('title'),
+      DownloadOps.appMediaKind.name: kind ?? 'movie',
+      if (c.intOption('source') != null)
+        DownloadOps.source.name: c.intOption('source'),
       if (c.option('subtitles') != null)
-        'subtitlePolicy': c.option('subtitles'),
-      if (files.isNotEmpty) 'files': files,
-      if (c.intOption('year') != null) 'year': c.intOption('year'),
-      if (provider != null) 'metadataProvider': provider,
-      if (externalId != null) 'externalId': externalId,
-      if (c.option('device') != null) 'device': c.option('device'),
-      if (priority != null) 'priority': _parsePriority(priority),
+        DownloadOps.subtitlePolicy.name: c.option('subtitles'),
+      if (files.isNotEmpty) DownloadOps.files.name: files,
+      if (c.intOption('year') != null)
+        DownloadOps.year.name: c.intOption('year'),
+      if (provider != null) DownloadOps.metadataProvider.name: provider,
+      if (externalId != null) DownloadOps.externalId.name: externalId,
+      ..._dlDeviceArgs(c),
+      if (priority != null)
+        DownloadOps.addPriority.name: _parsePriority(priority),
     },
   );
 }
@@ -832,38 +857,21 @@ String _renderDlAdd(Object? data) {
   return _renderMessage(data);
 }
 
-CtlRequestSpec _dlCancel(CtlCommandContext c) => CtlRequestSpec.post(
-  '/api/admin/downloads/${_seg(c.positional(0, 'jobId'))}/cancel',
-  body: _deviceBody(c),
+CtlOpCall _callDlPriority(CtlCommandContext c) => CtlOpCall(
+  pathArgs: _dlPath(c),
+  args: <String, Object?>{
+    DownloadOps.priority.name: _parsePriority(
+      c.positional(1, 'high|normal|low|N'),
+    ),
+    ..._dlDeviceArgs(c),
+  },
 );
-
-CtlRequestSpec _dlRetry(CtlCommandContext c) => CtlRequestSpec.post(
-  '/api/admin/downloads/${_seg(c.positional(0, 'jobId'))}/retry',
-  body: _deviceBody(c),
-);
-
-CtlRequestSpec _dlResume(CtlCommandContext c) => CtlRequestSpec.post(
-  '/api/admin/downloads/${_seg(c.positional(0, 'jobId'))}/resume',
-);
-
-CtlRequestSpec _dlPriority(CtlCommandContext c) {
-  final String id = c.positional(0, 'jobId');
-  final int priority = _parsePriority(c.positional(1, 'high|normal|low|N'));
-  return CtlRequestSpec.post(
-    '/api/admin/downloads/${_seg(id)}/priority',
-    body: <String, Object?>{'priority': priority},
-  );
-}
 
 String _renderDlJob(Object? data) {
   if (data is! Map) return renderCtlJson(data);
   return '${data['jobId']}（${data['title']}）：${data['lifecycle']} / '
       '${data['stage']}${data['priority'] != null ? '  优先级 ${data['priority']}' : ''}';
 }
-
-CtlRequestSpec _dlDetail(CtlCommandContext c) => CtlRequestSpec.get(
-  '/api/admin/downloads/${_seg(c.positional(0, 'jobId'))}/details',
-);
 
 String _renderDlDetail(Object? data) {
   if (data is! Map) return renderCtlJson(data);
@@ -895,9 +903,6 @@ String _renderDlDetail(Object? data) {
     ], empty: '（没有文件清单）'),
   ].join('\n');
 }
-
-CtlRequestSpec _dlTargets(CtlCommandContext c) =>
-    const CtlRequestSpec.get('/api/admin/download-targets');
 
 String _renderDlTargets(Object? data) {
   if (data is! Map) return renderCtlJson(data);
@@ -933,15 +938,15 @@ void _configureDlRm(ArgParser parser) {
   );
 }
 
-CtlRequestSpec _dlRm(CtlCommandContext c) {
-  final String id = c.positional(0, 'jobId');
+CtlOpCall _callDlRm(CtlCommandContext c) {
+  final Map<String, String> path = _dlPath(c);
   _requireYes(c, '删除下载任务');
-  return CtlRequestSpec.delete(
-    '/api/admin/downloads/${_seg(id)}',
-    query: <String, String>{
-      'confirm': 'true',
-      if (c.flag('delete-files')) 'deleteFiles': 'true',
-      ..._deviceQuery(c),
+  return CtlOpCall(
+    pathArgs: path,
+    args: <String, Object?>{
+      DownloadOps.confirm.name: true,
+      if (c.flag('delete-files')) DownloadOps.deleteFiles.name: true,
+      ..._dlDeviceArgs(c),
     },
   );
 }
