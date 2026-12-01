@@ -1,91 +1,148 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'support/concurrent_open.dart';
 import 'support/fixture_db.dart';
 
-/// 两个开库方同时升级同一个旧库（设计 §7.4「主进程 + `:popup`」）。
+/// 两个**进程**同时升级同一个旧库（设计 §7.4「主进程 + `:popup`」）。
 ///
-/// 两个开库方各在自己的 isolate 里、各用自己的 [FushiDatabase]（各自的后台连接，主进程
-/// `isMainProcess: true`、`:popup` 为 false）同时打开同一个 v182 fixture 副本。判据：
+/// 生产上真实的并发开库是跨进程的：Android 主进程与 `:popup` 进程各开各的连接。同一进程
+/// 里不存在两个开库方并发升级同一个库的路径——主进程里无界面的复习写入引擎
+/// （`AppModel.initialiseForSrsWriteHost`）在主界面开主库之前先交出主库
+/// （`AppModel` 的 `closeForSrsWriteHost` 与主库开库处的注释），是串行的。所以这里起两个
+/// 真实子进程（`support/open_db_process.dart`，`dart run` 经 build hook 拿到原生 sqlite3，
+/// 与 fixture 工具的 runner 同一条路），不用同进程两个 isolate：POSIX 的 `fcntl` 锁按进程判，
+/// 同进程两个 isolate 的结果不代表生产。
+///
+/// 判据：
 /// - 每一方要么开库成功，要么失败为 [isTypedConcurrentUpgradeFailure] 认的类型化失败
 ///   （「主程序正在升级数据」），不得出现未分类的 `SQLITE_BUSY` 等异常；
 /// - 至少一方成功；
 /// - 事后整库导出与单个开库方跑完的结果相同。
-///
-/// 为什么是 isolate 而不是子进程：`sqlite3` 3.x 的原生库经 build hook 交付，测试里起的
-/// 裸 `dart` 子进程拿不到它（`No available native assets`）。SQLite 的锁语义是按连接
-/// （文件句柄 + 进程内 inode 锁表）判的，两个独立连接与两个进程在写锁 / busy 上的行为
-/// 相同；`FushiDatabase` 里「主进程 / `:popup`」的分支由 `isMainProcess` 区分，这里两种都开。
 void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_v183_conc_'));
   tearDown(() => deleteTempDir(tmp));
 
-  Future<String> openInIsolate(String dir, {required bool isMainProcess}) =>
-      Isolate.run(() async {
-        try {
-          await openWithCurrentCode(
-            Directory(dir),
-            isMainProcess: isMainProcess,
-          );
-          return kOpened;
-        } on Object catch (e) {
-          return isTypedConcurrentUpgradeFailure(e)
-              ? kUpgradeBusy
-              : 'error ${e.runtimeType}: $e';
-        }
-      });
-
-  test('主进程与 :popup 同时升级同一个 v182 库', () async {
-    final Directory single = Directory(p.join(tmp.path, 'single'))
-      ..createSync();
-    materializeFixture(ReleaseFixture.v182, single);
-    await openWithCurrentCode(single);
-    final String expected = dumpDatabaseFile(
-      p.join(single.path, fushiDatabaseFileName),
-    );
-
-    for (int round = 0; round < 3; round++) {
-      final Directory dir = Directory(p.join(tmp.path, 'round_$round'))
+  test(
+    '主进程与 :popup 两个进程同时升级同一个 v182 库',
+    () async {
+      final Directory single = Directory(p.join(tmp.path, 'single'))
         ..createSync();
-      materializeFixture(ReleaseFixture.v182, dir);
-
-      final List<String> outcomes = await Future.wait(<Future<String>>[
-        openInIsolate(dir.path, isMainProcess: true),
-        openInIsolate(dir.path, isMainProcess: false),
-      ]);
-      for (final String outcome in outcomes) {
-        expect(
-          outcome == kOpened || outcome == kUpgradeBusy,
-          isTrue,
-          reason: '第 $round 轮：并发升级出现未分类的失败：$outcome',
-        );
-      }
-      expect(outcomes, contains(kOpened), reason: '第 $round 轮两方都没开成：$outcomes');
-
-      // 失败的那一方（若有）下次启动照常开库：再开一次，确认库已是终态。
-      await openWithCurrentCode(dir);
-      expect(
-        dumpDatabaseFile(p.join(dir.path, fushiDatabaseFileName)),
-        expected,
-        reason: '第 $round 轮：并发升级后的库与单方升级的结果不同',
+      materializeFixture(ReleaseFixture.v182, single);
+      await openWithCurrentCode(single);
+      final String expected = dumpDatabaseFile(
+        p.join(single.path, fushiDatabaseFileName),
       );
-    }
-  });
+
+      final List<_OpenProcess> processes = await Future.wait(
+        <Future<_OpenProcess>>[
+          _OpenProcess.start(OpenRole.main),
+          _OpenProcess.start(OpenRole.popup),
+        ],
+      );
+      try {
+        for (int round = 0; round < 3; round++) {
+          final Directory dir = Directory(p.join(tmp.path, 'round_$round'))
+            ..createSync();
+          materializeFixture(ReleaseFixture.v182, dir);
+
+          final List<String> outcomes = await Future.wait(<Future<String>>[
+            for (final _OpenProcess process in processes) process.open(dir),
+          ]);
+          for (final String outcome in outcomes) {
+            expect(
+              outcome == kOpened || outcome == kUpgradeBusy,
+              isTrue,
+              reason: '第 $round 轮：并发升级出现未分类的失败：$outcome',
+            );
+          }
+          expect(
+            outcomes,
+            contains(kOpened),
+            reason: '第 $round 轮两方都没开成：$outcomes',
+          );
+
+          // 失败的那一方（若有）下次启动照常开库：再开一次，确认库已是终态。
+          await openWithCurrentCode(dir);
+          expect(
+            dumpDatabaseFile(p.join(dir.path, fushiDatabaseFileName)),
+            expected,
+            reason: '第 $round 轮：并发升级后的库与单方升级的结果不同',
+          );
+        }
+      } finally {
+        await Future.wait(<Future<void>>[
+          for (final _OpenProcess process in processes) process.close(),
+        ]);
+      }
+    },
+    // 两个子进程各要编译一次当前 fushi_core（并跑 build hook）。
+    timeout: const Timeout(Duration(minutes: 5)),
+  );
 }
 
-/// 一方开库成功。
-const String kOpened = 'ok';
+/// 一个开库子进程（协议见 `support/open_db_process.dart`）。
+final class _OpenProcess {
+  _OpenProcess._(this.role, this._process, this._lines, this._stderr);
 
-/// 一方得到「主程序正在升级数据」的类型化失败。
-const String kUpgradeBusy = 'upgrade-busy';
+  static Future<_OpenProcess> start(OpenRole role) async {
+    final Process process = await Process.start(
+      Platform.resolvedExecutable,
+      <String>['run', openProcessEntry, role.name],
+      workingDirectory: p.dirname(fushiCoreTestDirectory),
+    );
+    final StringBuffer stderrText = StringBuffer();
+    process.stderr.transform(utf8.decoder).listen(stderrText.write);
+    final StreamIterator<String> lines = StreamIterator<String>(
+      process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+    );
+    final _OpenProcess open = _OpenProcess._(role, process, lines, stderrText);
+    await open._expectLine(
+      (String line) => line == kOpenProcessReady,
+      '就绪行 $kOpenProcessReady',
+    );
+    return open;
+  }
 
-/// 并发升级时后到一方允许得到的类型化失败：按**真实类型**判，不按类型名或消息字符串——
-/// 后者会把包着它的 `DriftRemoteException`（或任何消息里恰好带这个词的异常）一起放过。
-/// 开库方拿到的异常就是生产调用方拿到的那个（[openWithCurrentCode] 不拆包），所以生产
-/// 开库拦截器没把它还原成类型时这里照样红。P0 落地该异常类型前没有允许的失败。
-bool isTypedConcurrentUpgradeFailure(Object e) => false;
+  final OpenRole role;
+  final Process _process;
+  final StreamIterator<String> _lines;
+  final StringBuffer _stderr;
+
+  /// 让子进程按自己的角色开一次 [dir] 里的库，返回结果行。
+  Future<String> open(Directory dir) async {
+    _process.stdin.writeln(dir.path);
+    await _process.stdin.flush();
+    final String line = await _expectLine(
+      (String line) => line.startsWith(kOpenOutcomePrefix),
+      '结果行 $kOpenOutcomePrefix…',
+    );
+    return line.substring(kOpenOutcomePrefix.length);
+  }
+
+  /// 读到第一条满足 [accept] 的行（之前的行是 `dart run` 的构建输出，忽略）。
+  Future<String> _expectLine(bool Function(String) accept, String what) async {
+    while (await _lines.moveNext()) {
+      if (accept(_lines.current)) return _lines.current;
+    }
+    final int code = await _process.exitCode;
+    fail('${role.name} 子进程没给出$what就退出了（exit $code）：\n$_stderr');
+  }
+
+  Future<void> close() async {
+    await _process.stdin.close();
+    await _process.exitCode.timeout(
+      const Duration(seconds: 30),
+      onTimeout: () {
+        _process.kill();
+        return -1;
+      },
+    );
+  }
+}

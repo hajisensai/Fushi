@@ -25,7 +25,12 @@ import 'fixture_sql.dart';
 
 /// 测试注入的「崩溃」。迁移代码在注入点抛它；它穿过后台 isolate 时类型可能被包一层，
 /// 所以判定按 [marker] 认，不按类型认。
-final class InjectedMigrationCrash implements Exception {
+///
+/// 是 [Error] 而不是 [Exception]：设计 §2.5 的执行器失败契约是「`Exception` 按步骤的
+/// 失败策略处理（`retryByConsumer` 的步骤隔离进 `report.failed`），`Error`（编程错误、
+/// 模拟崩溃）不论策略一律原样上抛」。注入的崩溃若是 `Exception`，在 `retryByConsumer`
+/// 步骤里会被当成普通失败隔离掉、不再是崩溃，重入判定就失真了。
+final class InjectedMigrationCrash extends Error {
   InjectedMigrationCrash(this.point);
 
   /// 出现在 [toString] 里的固定标记。

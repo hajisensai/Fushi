@@ -35,6 +35,19 @@ void main() {
     );
   });
 
+  test('按 §2.5 失败契约隔离 Exception 的步骤：注入的崩溃照样上抛、判定通过', () async {
+    // 执行器对 retryByConsumer 的步骤把 Exception 隔离进 report.failed、接着跑下一段；
+    // 注入的崩溃是 Error，必须穿过这层隔离，否则它会被当成普通失败吞掉、不再是崩溃。
+    await expectCrashReentrant<_ToyPoint>(
+      fixture: ReleaseFixture.v182,
+      workDir: tmp,
+      faultPoints: _ToyPoint.all,
+      volatileColumns: const <String>{'toy_migration_segments.completed_at'},
+      upgrade: (Directory dir, _ToyPoint? crashAt) async =>
+          _toyUpgrade(dir, crashAt, useLedger: true, isolateExceptions: true),
+    );
+  });
+
   test('不记账本的迁移：判定失败（第二段被做两次）', () async {
     await expectLater(
       expectCrashReentrant<_ToyPoint>(
@@ -168,7 +181,15 @@ final class _ToyPoint {
 }
 
 /// 三段玩具迁移：插入一个键 → 给它的值追加 `+`（不幂等）→ 删掉另一个键。
-void _toyUpgrade(Directory dir, _ToyPoint? crashAt, {required bool useLedger}) {
+///
+/// [isolateExceptions] 模拟执行器对 `retryByConsumer` 步骤的失败策略：段里抛的
+/// [Exception] 记成失败、接着跑下一段；[Error]（含注入的崩溃）原样上抛。
+void _toyUpgrade(
+  Directory dir,
+  _ToyPoint? crashAt, {
+  required bool useLedger,
+  bool isolateExceptions = false,
+}) {
   final sqlite3.Database db = sqlite3.sqlite3.open(
     p.join(dir.path, fushiDatabaseFileName),
   );
@@ -177,7 +198,7 @@ void _toyUpgrade(Directory dir, _ToyPoint? crashAt, {required bool useLedger}) {
       'CREATE TABLE IF NOT EXISTS toy_migration_segments ('
       'segment_id TEXT NOT NULL PRIMARY KEY, completed_at INTEGER NOT NULL)',
     );
-    for (final _ToySegment segment in _ToySegment.values) {
+    void runSegment(_ToySegment segment) {
       db.execute('BEGIN IMMEDIATE');
       try {
         if (useLedger) {
@@ -187,7 +208,7 @@ void _toyUpgrade(Directory dir, _ToyPoint? crashAt, {required bool useLedger}) {
           );
           if (db.updatedRows == 0) {
             db.execute('COMMIT');
-            continue;
+            return;
           }
         }
         switch (segment) {
@@ -219,6 +240,15 @@ void _toyUpgrade(Directory dir, _ToyPoint? crashAt, {required bool useLedger}) {
       if (crashAt?.segment == segment &&
           crashAt?.phase == _ToyPhase.afterCommit) {
         throw InjectedMigrationCrash(crashAt!);
+      }
+    }
+
+    for (final _ToySegment segment in _ToySegment.values) {
+      try {
+        runSegment(segment);
+      } on Exception {
+        if (!isolateExceptions) rethrow;
+        // 隔离进「失败」、接着跑下一段（注入的崩溃是 Error，不会走到这里）。
       }
     }
   } finally {

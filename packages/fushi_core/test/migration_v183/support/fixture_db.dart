@@ -5,6 +5,7 @@
 // 开库只在 [openWithCurrentCode] 一处：P0 给 `FushiDatabase` 加上必填的开库上下文
 // （`DatabaseHostContext`）后，只改这一处。
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -28,9 +29,23 @@ enum ReleaseFixture {
   final int schemaVersion;
   final String releaseTag;
 
-  /// fixture 文件（`dart test` 的工作目录是包根）。
-  File get file => File(p.join('test', 'fixtures', fileName));
+  /// fixture 文件。按 `fushi_core` 包的位置定位、不按工作目录：宿主文件步骤的重入用例在
+  /// `fushi_server` / `fushi` 的测试里用同一批 fixture（`dart test` / `flutter test` 的
+  /// 工作目录是各自的包根）。
+  File get file => File(p.join(fushiCoreTestDirectory, 'fixtures', fileName));
 }
+
+/// `packages/fushi_core/test` 的绝对路径（由 `package:fushi_core` 的解析位置推出）。
+final String fushiCoreTestDirectory = p.join(
+  p.dirname(
+    p.dirname(
+      Isolate.resolvePackageUriSync(
+        Uri.parse('package:fushi_core/fushi_core.dart'),
+      )!.toFilePath(),
+    ),
+  ),
+  'test',
+);
 
 /// v182 fixture 种子（`tool/db_fixture/seeds/v182_release_seed.sql`）里三种「设备」的根。
 ///
