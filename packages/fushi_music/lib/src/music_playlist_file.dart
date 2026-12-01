@@ -73,7 +73,7 @@ MusicPlaylistFile parseMusicPlaylistFile(Uint8List bytes, {String? baseDir}) {
       outPtr,
       outLen,
     );
-    if (rc != FfmStatus.ok) {
+    if (rc != FfiStatus.ok) {
       throw MusicScanWireError('ffm_playlist_parse failed (status $rc)');
     }
     final int len = outLen.value;

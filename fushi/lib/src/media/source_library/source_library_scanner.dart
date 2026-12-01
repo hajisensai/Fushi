@@ -44,7 +44,7 @@ import 'package:fushi/src/media/source_library/source_scan_activity.dart'
 import 'package:fushi/src/media/music/music_audio_intake.dart';
 import 'package:fushi/src/media/music/music_library_scanner.dart';
 import 'package:fushi_music/fushi_music.dart'
-    show FushiMusicUnavailableError, MusicScanRootError;
+    show NativeLibraryUnavailableError, MusicScanRootError;
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -1761,7 +1761,7 @@ class SourceLibraryScanner {
             );
         mediaCount = summary.trackCount;
         scanError = summary.errorSummary;
-      } on FushiMusicUnavailableError {
+      } on NativeLibraryUnavailableError {
         rethrow;
       } catch (e, stack) {
         // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。

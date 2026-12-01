@@ -254,10 +254,10 @@ abstract final class FushiLyrics {
         len,
       ),
     );
-    if (r.status == FfmStatus.badInput) {
+    if (r.status == FfiStatus.badInput) {
       throw LyricsParseException(utf8.decode(r.bytes, allowMalformed: true));
     }
-    if (r.status != FfmStatus.ok) {
+    if (r.status != FfiStatus.ok) {
       throw StateError('ffm_lyrics_parse failed with status ${r.status}');
     }
     return decodeLyricTimeline(r.bytes);
@@ -271,10 +271,10 @@ abstract final class FushiLyrics {
       (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
           b.embedded(_copyIn(p, a), p.length, durationMs ?? -1, out, len),
     );
-    if (r.status == FfmStatus.badInput) {
+    if (r.status == FfiStatus.badInput) {
       throw LyricsParseException(utf8.decode(r.bytes, allowMalformed: true));
     }
-    if (r.status != FfmStatus.ok) {
+    if (r.status != FfiStatus.ok) {
       throw StateError('ffm_lyrics_embedded failed with status ${r.status}');
     }
     final ByteData v = ByteData.sublistView(r.bytes);
@@ -326,7 +326,7 @@ abstract final class FushiLyrics {
         len,
       ),
     );
-    if (r.status != FfmStatus.ok) {
+    if (r.status != FfiStatus.ok) {
       throw StateError('ffm_lyrics_merge failed with status ${r.status}');
     }
     return decodeLyricTimeline(r.bytes);
@@ -341,7 +341,7 @@ abstract final class FushiLyrics {
       (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
           b.export(_copyIn(t, a), t.length, _copyIn(f, a), f.length, out, len),
     );
-    if (r.status != FfmStatus.ok) {
+    if (r.status != FfiStatus.ok) {
       throw StateError('ffm_lyrics_export($format) failed: ${r.status}');
     }
     return r.bytes;
@@ -356,7 +356,7 @@ abstract final class FushiLyrics {
       (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
           b.slice(_copyIn(t, a), t.length, startMs, endMs ?? -1, out, len),
     );
-    if (r.status != FfmStatus.ok) {
+    if (r.status != FfiStatus.ok) {
       throw StateError('ffm_lyrics_slice failed with status ${r.status}');
     }
     return decodeLyricTimeline(r.bytes);
@@ -370,7 +370,7 @@ AssRawScript prepareAssRawScript(Uint8List bytes) {
     (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
         b.assRaw(_copyIn(bytes, a), bytes.length, out, len),
   );
-  if (r.status != FfmStatus.ok || r.bytes.length < 8) {
+  if (r.status != FfiStatus.ok || r.bytes.length < 8) {
     throw StateError('ffm_lyrics_ass_raw failed with status ${r.status}');
   }
   final ByteData v = ByteData.sublistView(r.bytes);

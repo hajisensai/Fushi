@@ -53,7 +53,7 @@ final class SubtitleTimingNative implements Finalizable {
     }
     final Pointer<Int64> out = _out.pointer.cast<Int64>();
     final int status = _summarize(buffer, length, out);
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       throw StateError(
         'ffc_parse_subtiming_summarize failed with status $status',
       );

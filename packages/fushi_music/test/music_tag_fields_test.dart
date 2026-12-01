@@ -76,7 +76,7 @@ void main() {
         isA<MusicTagWriteException>().having(
           (MusicTagWriteException e) => e.status,
           'status',
-          FfmStatus.invalidArgument,
+          FfiStatus.invalidArgument,
         ),
       ),
     );
@@ -90,7 +90,7 @@ void main() {
         isA<MusicTagWriteException>().having(
           (MusicTagWriteException e) => e.status,
           'status',
-          FfmStatus.badInput,
+          FfiStatus.badInput,
         ),
       ),
     );

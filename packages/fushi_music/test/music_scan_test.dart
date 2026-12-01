@@ -4,7 +4,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:test/test.dart';
 
 /// 经真原生库扫 native/fushi_music/tests/fixtures/library（与 Rust 侧 golden 同一份样本）。
-/// 原生库是硬依赖：找不到库这里判红（FushiMusicUnavailableError），不 skip。
+/// 原生库是硬依赖：找不到库这里判红（NativeLibraryUnavailableError），不 skip。
 String _fixtureRoot() {
   Directory dir = Directory.current.absolute;
   for (int i = 0; i < 6; i++) {

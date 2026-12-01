@@ -117,7 +117,7 @@ final class Utf16BatchBuffer implements Finalizable {
 
 /// 视频文件名 / 目录名解析的原生实现（`native/fushi_compute/src/parse/media_name.rs` 的
 /// `ffc_parse_filename_*`）。这是规则引擎**唯一**的运行时实现：没有 Dart 回退，库或符号
-/// 缺失时 [instance] 抛 [FushiComputeUnavailableError]。
+/// 缺失时 [instance] 抛 [NativeLibraryUnavailableError]。
 ///
 /// 接口一律批量：一次 FFI 调用解析一组字符串，结果是定长记录 + UTF-16 池一次交回。
 final class MediaNameNative implements Finalizable {
@@ -209,7 +209,7 @@ final class MediaNameNative implements Finalizable {
       _input.count,
       seasonOut,
     );
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       throw StateError(
         'ffc_parse_filename_trailing_season_batch failed with status $status',
       );
@@ -253,7 +253,7 @@ final class MediaNameNative implements Finalizable {
       _outPtr,
       _outLen,
     );
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       throw StateError('$symbol failed with status $status');
     }
     final Pointer<Uint8> ptr = _outPtr.value;

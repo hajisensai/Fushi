@@ -242,7 +242,7 @@ class FushiComputeUpscale {
 
   static FushiComputeUpscale? _instance;
 
-  /// 默认库上的绑定。库不可用或缺符号抛 [FushiComputeUnavailableError]。
+  /// 默认库上的绑定。库不可用或缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeUpscale get instance =>
       _instance ??= _bind(FushiCompute.require());
 
@@ -271,7 +271,7 @@ class FushiComputeUpscale {
   }
 
   /// 启动（或更新）引擎。[ortPath] 是本进程那份 onnxruntime 动态库；null = 从本进程符号找（Apple）。
-  /// 返回原生状态码：[FfcStatus.ok]、[FfcUpscaleStatus.runtimeUnavailable]（ORT 接不上）等。
+  /// 返回原生状态码：[FfiStatus.ok]、[FfcUpscaleStatus.runtimeUnavailable]（ORT 接不上）等。
   int start({
     required String? ortPath,
     required String cacheDir,
@@ -351,7 +351,7 @@ class FushiComputeUpscale {
         ),
       );
       return switch (status) {
-        FfcStatus.ok => FfcUpscaleSubmit.queued,
+        FfiStatus.ok => FfcUpscaleSubmit.queued,
         FfcUpscaleStatus.alreadyCached => FfcUpscaleSubmit.alreadyCached,
         FfcUpscaleStatus.notReady => FfcUpscaleSubmit.notReady,
         FfcUpscaleStatus.inProgress => FfcUpscaleSubmit.inProgress,
@@ -395,7 +395,7 @@ class FushiComputeUpscale {
         (Arena arena) =>
             _cached(key.toNativeUtf8(allocator: arena), outPtr, outLen),
       );
-      if (status != FfcStatus.ok) return null;
+      if (status != FfiStatus.ok) return null;
       final Pointer<Uint8> data = outPtr.value;
       final int n = outLen.value;
       try {
@@ -414,7 +414,7 @@ class FushiComputeUpscale {
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      if (_lastError(outPtr, outLen) != FfcStatus.ok) return null;
+      if (_lastError(outPtr, outLen) != FfiStatus.ok) return null;
       final Pointer<Uint8> data = outPtr.value;
       final int n = outLen.value;
       try {

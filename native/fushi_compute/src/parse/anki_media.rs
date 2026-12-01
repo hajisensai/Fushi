@@ -587,7 +587,7 @@ mod tests {
             .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect();
         assert_eq!(words, vec![0, 2, 2, 3, 1, 0, 1]);
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
         let bad = [0u64, 5];
         let rc = unsafe {
             ffc_parse_anki_names_in(

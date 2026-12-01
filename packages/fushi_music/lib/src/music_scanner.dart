@@ -47,7 +47,7 @@ final class MusicScanRootError implements Exception {
   final int status;
 
   @override
-  String toString() => status == FfmStatus.notFound
+  String toString() => status == FfiStatus.musicNotFound
       ? 'MusicScanRootError: $root is not a directory'
       : 'MusicScanRootError: cannot scan $root (status $status)';
 }
@@ -115,7 +115,7 @@ final class MusicScanSession {
         recursive ? 1 : 0,
         out,
       );
-      if (rc != FfmStatus.ok) throw MusicScanRootError(root, rc);
+      if (rc != FfiStatus.ok) throw MusicScanRootError(root, rc);
       final MusicScanSession session = MusicScanSession._(b, out.value);
       if (known.isNotEmpty) {
         final Uint8List knownBytes = encodeMusicKnownFiles(known);
@@ -124,7 +124,7 @@ final class MusicScanSession {
           _copyIn(knownBytes, arena),
           knownBytes.length,
         );
-        if (krc != FfmStatus.ok) {
+        if (krc != FfiStatus.ok) {
           session.close();
           throw StateError('ffm_scan_set_known failed with status $krc');
         }
@@ -143,7 +143,7 @@ final class MusicScanSession {
       final Pointer<Pointer<Uint8>> outPtr = arena<Pointer<Uint8>>();
       final Pointer<Size> outLen = arena<Size>();
       final int rc = _b.next(_handle, maxRecords, outPtr, outLen);
-      if (rc != FfmStatus.ok) {
+      if (rc != FfiStatus.ok) {
         throw StateError('ffm_scan_next failed with status $rc');
       }
       final int len = outLen.value;
@@ -183,7 +183,7 @@ Uint8List? readMusicEmbeddedCover(String path) {
       outPtr,
       outLen,
     );
-    if (rc != FfmStatus.ok) return null;
+    if (rc != FfiStatus.ok) return null;
     final int len = outLen.value;
     if (len == 0) return null;
     final Uint8List copy = Uint8List.fromList(
@@ -195,7 +195,7 @@ Uint8List? readMusicEmbeddedCover(String path) {
 }
 
 /// 在后台 isolate 里跑一整次扫描，按批交回结果。根不可扫时流以 [MusicScanRootError]
-/// 结束；原生库缺失以 [FushiMusicUnavailableError] 结束（硬依赖，不吞）。取消订阅即停扫。
+/// 结束；原生库缺失以 [NativeLibraryUnavailableError] 结束（硬依赖，不吞）。取消订阅即停扫。
 Stream<MusicScanBatch> scanMusicRoot(
   String root, {
   bool recursive = true,
@@ -236,7 +236,10 @@ Stream<MusicScanBatch> scanMusicRoot(
         final String kind = message[0] as String;
         final String text = message[1] as String;
         controller.addError(switch (kind) {
-          'unavailable' => FushiMusicUnavailableError(text),
+          'unavailable' => NativeLibraryUnavailableError(
+            kFushiMusicSpec.name,
+            text,
+          ),
           'root' => MusicScanRootError(root, int.parse(text)),
           _ => StateError(text),
         });
@@ -296,7 +299,7 @@ Future<void> _scanIsolateMain(_ScanRequest req) async {
       recursive: req.recursive,
       known: req.known,
     );
-  } on FushiMusicUnavailableError catch (e) {
+  } on NativeLibraryUnavailableError catch (e) {
     req.reply.send(<String>['unavailable', e.toString()]);
     control.close();
     return;
@@ -382,7 +385,7 @@ final class MusicRemoteScanSession {
     return using((Arena arena) {
       final Pointer<Pointer<Void>> out = arena<Pointer<Void>>();
       final int rc = b.open(_copyIn(listing, arena), listing.length, out);
-      if (rc != FfmStatus.ok) {
+      if (rc != FfiStatus.ok) {
         throw StateError('ffm_remote_scan_open failed with status $rc');
       }
       final MusicRemoteScanSession session = MusicRemoteScanSession._(
@@ -396,7 +399,7 @@ final class MusicRemoteScanSession {
           _copyIn(knownBytes, arena),
           knownBytes.length,
         );
-        if (krc != FfmStatus.ok) {
+        if (krc != FfiStatus.ok) {
           session.close();
           throw StateError('ffm_remote_scan_set_known failed with status $krc');
         }
@@ -416,7 +419,7 @@ final class MusicRemoteScanSession {
       final Pointer<Pointer<Uint8>> outPtr = arena<Pointer<Uint8>>();
       final Pointer<Size> outLen = arena<Size>();
       final int rc = _b.step(_handle, maxRecords, outPtr, outLen);
-      if (rc != FfmStatus.ok) {
+      if (rc != FfiStatus.ok) {
         throw StateError('ffm_remote_scan_step failed with status $rc');
       }
       final int len = outLen.value;
@@ -443,7 +446,7 @@ final class MusicRemoteScanSession {
         _copyIn(bytes, arena),
         bytes.length,
       );
-      if (rc != FfmStatus.ok) {
+      if (rc != FfiStatus.ok) {
         throw StateError('ffm_remote_scan_feed failed with status $rc');
       }
     });
@@ -463,7 +466,7 @@ typedef MusicRangeFetcher =
     Future<Uint8List> Function(String path, int offset, int length);
 
 /// 在后台 isolate 里跑一整次远程扫描（标签解析不占 UI isolate），按批交回结果。原生库
-/// 缺失以 [FushiMusicUnavailableError] 结束；[fetch] 抛错以该错误结束。取消订阅即停扫。
+/// 缺失以 [NativeLibraryUnavailableError] 结束；[fetch] 抛错以该错误结束。取消订阅即停扫。
 Stream<MusicScanBatch> scanMusicListing({
   required String root,
   required List<MusicListedFile> files,
@@ -548,7 +551,10 @@ Stream<MusicScanBatch> scanMusicListing({
         final String kind = message[0] as String;
         final String text = message[1] as String;
         controller.addError(switch (kind) {
-          'unavailable' => FushiMusicUnavailableError(text),
+          'unavailable' => NativeLibraryUnavailableError(
+            kFushiMusicSpec.name,
+            text,
+          ),
           _ => StateError(text),
         });
         finish();
@@ -609,7 +615,7 @@ Future<void> _remoteScanIsolateMain(_RemoteScanRequest req) async {
       req.listing.materialize().asUint8List(),
       known: req.known,
     );
-  } on FushiMusicUnavailableError catch (e) {
+  } on NativeLibraryUnavailableError catch (e) {
     req.reply.send(<String>['unavailable', e.toString()]);
     control.close();
     return;

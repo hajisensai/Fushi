@@ -53,7 +53,7 @@ typedef _FoldStudyUtf16Dart =
 /// 半角片假名→全角、片假名→平假名。上层语义入口是 fushi_audio 的 `AudioTextNormalizer`。
 ///
 /// 这是该口径**唯一**的 Dart 侧运行时实现：没有 Dart 回退。原生库或符号缺失时
-/// [instance] 抛 [FushiComputeUnavailableError]。
+/// [instance] 抛 [NativeLibraryUnavailableError]。
 ///
 /// 每个 isolate 各持一份实例与一组复用的原生暂存区（[NativeScratch]：随 isolate 存活，
 /// isolate 退出时由 finalizer 释放——字幕重匹配、TTS 等短命 worker 不留下外部分配）。
@@ -133,7 +133,7 @@ final class AudioTextFoldNative implements Finalizable {
       _capacity,
       _outLen,
     );
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       throw StateError('ffc_parse_fold_audio_utf16 failed with status $status');
     }
     return _outLen.value;
@@ -182,7 +182,7 @@ final class AudioTextFoldNative implements Finalizable {
       _outLen,
       _total,
     );
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       throw StateError(
         'ffc_parse_fold_audio_study_utf16 failed with status $status',
       );
@@ -229,7 +229,7 @@ final class AudioTextFoldNative implements Finalizable {
       _capacity,
       _outLen,
     );
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       throw StateError('ffc_parse_fold_audio_utf16 failed with status $status');
     }
     final int n = _outLen.value;

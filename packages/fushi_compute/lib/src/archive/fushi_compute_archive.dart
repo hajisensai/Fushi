@@ -187,16 +187,16 @@ final class FfcArchiveExtractStats {
 }
 
 FfcArchiveFailure? _failureOf(int status) => switch (status) {
-  FfcStatus.ok => null,
+  FfiStatus.ok => null,
   -20 => FfcArchiveFailure.passwordRequired,
   -21 => FfcArchiveFailure.wrongPassword,
   -22 => FfcArchiveFailure.unsafeEntry,
   -23 => FfcArchiveFailure.tooLarge,
   -24 => FfcArchiveFailure.unsupported,
   -25 => FfcArchiveFailure.missingVolume,
-  FfcStatus.badInput => FfcArchiveFailure.corrupt,
-  FfcStatus.ioError => FfcArchiveFailure.io,
-  FfcStatus.cancelled => FfcArchiveFailure.cancelled,
+  FfiStatus.badInput => FfcArchiveFailure.corrupt,
+  FfiStatus.ioError => FfcArchiveFailure.io,
+  FfiStatus.cancelled => FfcArchiveFailure.cancelled,
   _ => throw StateError('ffc_archive_* returned $status'),
 };
 
@@ -211,7 +211,7 @@ Pointer<Uint8> _utf8(Arena arena, String value, void Function(int) len) {
 /// 探测归档（同步、读头尾各 1 MiB + 条目表；只该在后台 isolate 里调）。
 ///
 /// RAR / 不认识的格式不抛，[FfcArchiveInfo.format] 说明；读不了 / 条目表坏抛
-/// [FfcArchiveException]；库不可用抛 [FushiComputeUnavailableError]。
+/// [FfcArchiveException]；库不可用抛 [NativeLibraryUnavailableError]。
 FfcArchiveInfo ffcArchiveProbeSync(String path, {FushiCompute? library}) {
   final _ArchiveBindings b = _ArchiveBindings.of(
     library ?? FushiCompute.require(),

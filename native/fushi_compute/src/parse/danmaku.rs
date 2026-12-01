@@ -627,7 +627,7 @@ mod tests {
             u16::from_ne_bytes(bytes[40..42].try_into().unwrap()),
             b'x' as u16
         );
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
         let rc = unsafe {
             ffc_parse_danmaku_dandanplay_json(std::ptr::null(), 1, 0, 0, &mut ptr, &mut len)
         };

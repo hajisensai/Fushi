@@ -521,7 +521,7 @@ class MusicLibraryScanner {
     return imported;
   }
 
-  /// 扫一个音乐来源（本地目录）。原生库缺失（[FushiMusicUnavailableError]）与根不可读
+  /// 扫一个音乐来源（本地目录）。原生库缺失（[NativeLibraryUnavailableError]）与根不可读
   /// （[MusicScanRootError]）照常抛给调用方：前者是部署缺陷，后者由来源行记录错误。
   Future<MusicScanSummary> scanSource({
     required int sourceId,

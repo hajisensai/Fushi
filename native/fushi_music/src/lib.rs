@@ -43,58 +43,31 @@ pub mod wire;
 
 /// C ABI 版本。Dart 侧加载时比对，不一致抛带原因的加载异常。
 /// 批次二进制格式（[wire::BATCH_FORMAT_VERSION]）变化也必须升这里。
-pub const ABI_VERSION: i32 = 3;
-
-/// 各导出函数共用的返回码。
-pub mod status {
-    pub const OK: i32 = 0;
-    /// 必需的指针为空。
-    pub const NULL_ARGUMENT: i32 = -1;
-    /// 参数取值非法（路径不是 UTF-8、句柄已关闭）。
-    pub const INVALID_ARGUMENT: i32 = -2;
-    /// 输入数据无法解析（已知文件清单格式不对）。
-    pub const BAD_INPUT: i32 = -3;
-    /// 扫描根不存在或不是目录。
-    pub const NOT_FOUND: i32 = -5;
-    /// 写文件失败（只读 / 被占用 / 格式不支持写标签）。
-    pub const WRITE_FAILED: i32 = -6;
-    /// 设备读失败（光驱打不开 / 没有盘 / 不是音频 CD）。
-    pub const IO_FAILED: i32 = -7;
-    /// 本平台不支持（移动端读物理光驱）。
-    pub const UNSUPPORTED: i32 = -8;
-    /// Rust 侧 panic（已接住）。
-    pub const PANIC: i32 = -100;
-}
-
-pub(crate) fn guard(body: impl FnOnce() -> i32) -> i32 {
-    catch_unwind(AssertUnwindSafe(body)).unwrap_or(status::PANIC)
-}
-
-/// 把 Rust 分配的字节交给调用方：写 `out_ptr` / `out_len`，之后用 [ffm_free_bytes] 释放。
 ///
-/// # Safety
-/// `out_ptr` / `out_len` 必须非空且可写。
-pub(crate) unsafe fn hand_over_bytes(bytes: Vec<u8>, out_ptr: *mut *mut u8, out_len: *mut usize) {
-    let boxed = bytes.into_boxed_slice();
-    *out_len = boxed.len();
-    *out_ptr = Box::into_raw(boxed) as *mut u8;
+/// 4：状态码并进全库同一套（fushi_ffi_core）：本库专属码挪进 `-200..=-299` 号段，设备读失败改用公共的
+/// `IO_ERROR`（-5）。
+pub const ABI_VERSION: i32 = 4;
+
+/// 各导出函数共用的返回码：公共段全库同一套（fushi_ffi_core），本库专属码在 `-200..=-299` 号段
+/// （`fushi_ffi_core::ranges::MUSIC`）。设备读失败（光驱打不开 / 没有盘 / 不是音频 CD）= 公共的 `IO_ERROR`。
+pub mod status {
+    pub use fushi_ffi_core::status::*;
+    /// 扫描根不存在或不是目录。
+    pub const NOT_FOUND: i32 = -200;
+    /// 写文件失败（只读 / 被占用 / 格式不支持写标签）。
+    pub const WRITE_FAILED: i32 = -201;
+    /// 本平台不支持（移动端读物理光驱）。
+    pub const UNSUPPORTED: i32 = -202;
 }
 
-/// # Safety
-/// `ptr` 为空或指向至少 `len` 字节的可读内存。
-pub(crate) unsafe fn slice_arg<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
-    if ptr.is_null() {
-        if len == 0 {
-            return Some(&[]);
-        }
-        return None;
-    }
-    Some(std::slice::from_raw_parts(ptr, len))
-}
+#[allow(unused_imports)]
+pub(crate) use fushi_ffi_core::{guard, hand_over_bytes, slice_arg};
 
-#[no_mangle]
-pub extern "C" fn ffm_abi_version() -> i32 {
-    ABI_VERSION
+fushi_ffi_core::ffi_exports! {
+    abi_version: ffm_abi_version = ABI_VERSION;
+    free_bytes: ffm_free_bytes;
+    free_string: ffm_free_string;
+    last_error: ffm_last_error;
 }
 
 /// 扫描解析修订号（[scan::PARSER_REVISION]）。调用方按来源记下上次全量解析时的值，变了就
@@ -102,14 +75,6 @@ pub extern "C" fn ffm_abi_version() -> i32 {
 #[no_mangle]
 pub extern "C" fn ffm_scan_parser_revision() -> i32 {
     scan::PARSER_REVISION
-}
-
-/// 释放本库分配并交给调用方的缓冲区（长度必须与交出时一致）。
-#[no_mangle]
-pub extern "C" fn ffm_free_bytes(ptr: *mut u8, len: usize) {
-    if !ptr.is_null() {
-        unsafe { drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len))) };
-    }
 }
 
 /// 打开一个扫描游标：`root` 是 UTF-8 绝对路径——目录（来源扫描）或单个音频文件（单文件
@@ -503,7 +468,7 @@ pub unsafe extern "C" fn ffm_cd_info_from_raw(
 
 /// 音频 CD：读物理光驱（`device` = Windows 盘符 `E:` / Linux `/dev/srN` / macOS `/dev/rdiskN`）的
 /// TOC 与 CD-TEXT，一次返回盘信息（Disc ID 已算好）。打不开 / 没有盘 / 不是音频 CD 返回
-/// [status::IO_FAILED]，移动端返回 [status::UNSUPPORTED]。可能阻塞数百毫秒（光驱转起来），
+/// [status::IO_ERROR]，移动端返回 [status::UNSUPPORTED]。可能阻塞数百毫秒（光驱转起来），
 /// 调用方放后台 isolate。
 ///
 /// # Safety
@@ -526,7 +491,7 @@ pub unsafe extern "C" fn ffm_cd_read(
         let (toc, text) = match cd::device::read(device) {
             Ok(raw) => raw,
             Err(cd::DeviceError::Unsupported) => return status::UNSUPPORTED,
-            Err(cd::DeviceError::Io(_)) => return status::IO_FAILED,
+            Err(cd::DeviceError::Io(_)) => return status::IO_ERROR,
         };
         match cd::info_from_raw(&toc, &text) {
             Some(info) => {
@@ -534,7 +499,7 @@ pub unsafe extern "C" fn ffm_cd_read(
                 status::OK
             }
             // 读到了 TOC 但不像音频盘（全是数据轨 / 地址不单调）。
-            None => status::IO_FAILED,
+            None => status::IO_ERROR,
         }
     })
 }

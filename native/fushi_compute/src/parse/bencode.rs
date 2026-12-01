@@ -818,7 +818,7 @@ mod tests {
         };
         assert_eq!(rc, status::OK);
         let out = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
         let word = |at: usize| u32::from_le_bytes(out[at..at + 4].try_into().unwrap());
         assert_eq!(word(0), 0);
         assert_eq!(word(4), 1 | 4);
@@ -835,7 +835,7 @@ mod tests {
         };
         assert_eq!(rc, status::OK);
         let out = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
         let word = |at: usize| u32::from_le_bytes(out[at..at + 4].try_into().unwrap());
         assert_eq!(word(4), 1 | 4 | 8);
         assert_eq!((word(72), word(76)), (0, 2));

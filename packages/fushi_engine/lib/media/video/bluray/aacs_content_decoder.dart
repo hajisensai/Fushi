@@ -98,7 +98,7 @@ final class AacsUnitDecryptException extends FormatException {
 /// The cipher work (unit key derivation, CBC, TS sync check, CPI clearing and
 /// the multi-key retry) runs in native/fushi_compute (`ffc_crypto_aacs_*`),
 /// one FFI call per batch of units. The native library is required: without it
-/// construction throws [FushiComputeUnavailableError]. Keep each instance in the
+/// construction throws [NativeLibraryUnavailableError]. Keep each instance in the
 /// isolate that created it; decrypted keys are never logged.
 final class AacsContentDecoder {
   AacsContentDecoder._(this._native);

@@ -696,12 +696,12 @@ mod tests {
         let pool_units = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
         assert_eq!(16 + data_len.div_ceil(8) * 8 + pool_units * 2, len);
         assert_eq!(u32::from_le_bytes(bytes[16..20].try_into().unwrap()), 1);
-        ffc_free_bytes(ptr, len);
+        unsafe { ffc_free_bytes(ptr, len) };
         let rc = unsafe { ffc_parse_subtitle_srt(std::ptr::null(), 3, &mut ptr, &mut len) };
         assert_eq!(rc, status::NULL_ARGUMENT);
         let rc = unsafe { ffc_parse_subtitle_vtt(std::ptr::null(), 0, &mut ptr, &mut len) };
         assert_eq!(rc, status::OK);
-        ffc_free_bytes(ptr, len);
+        unsafe { ffc_free_bytes(ptr, len) };
     }
 
     /// 结果字节块数据区里的第 `k` 个字符串引用（池偏移 + 长度）。
@@ -756,7 +756,7 @@ mod tests {
         };
         assert_eq!(rc, status::OK);
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        ffc_free_bytes(ptr, len);
+        unsafe { ffc_free_bytes(ptr, len) };
         assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 0);
         for (k, item) in items.iter().enumerate() {
             assert_eq!(
@@ -813,6 +813,6 @@ mod tests {
             )
         };
         assert_eq!(rc, status::OK);
-        ffc_free_bytes(ptr, len);
+        unsafe { ffc_free_bytes(ptr, len) };
     }
 }

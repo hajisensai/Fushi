@@ -181,7 +181,7 @@ class _PluginBindings {
         ? Uint8List(0)
         : Uint8List.fromList(out.value.asTypedListOutOfLine(len.value));
     if (out.value != nullptr) _lib.freeBytes(out.value, len.value);
-    if (rc != FfmStatus.ok) {
+    if (rc != FfiStatus.ok) {
       throw StateError('$what failed with status $rc');
     }
     return (jsonDecode(utf8.decode(bytes)) as Map<Object?, Object?>)
@@ -200,7 +200,7 @@ Pointer<Uint8> _copyIn(Uint8List bytes, Allocator alloc) {
 abstract final class MusicPluginNative {
   /// 本平台的原生库是否带插件运行时：iOS 伞形库按 App Store 合规不编 `plugin` 特性
   /// （native/fushi_ios_umbrella/Cargo.toml），库里没有 `ffm_plugin_*`。只问「这份已加载的库导没导出
-  /// 插件符号」；库本身加载不了不是「不支持」，[FushiMusicUnavailableError] 原样抛。
+  /// 插件符号」；库本身加载不了不是「不支持」，[NativeLibraryUnavailableError] 原样抛。
   static bool get isSupported =>
       FushiMusic.instance.library.providesSymbol('ffm_plugin_api_version');
 
@@ -294,7 +294,7 @@ abstract final class MusicPluginNative {
         out,
         len,
       );
-      if (rc != FfmStatus.ok || out.value == nullptr) {
+      if (rc != FfiStatus.ok || out.value == nullptr) {
         if (out.value != nullptr) b._lib.freeBytes(out.value, len.value);
         throw StateError('ffm_plugin_step failed with status $rc');
       }

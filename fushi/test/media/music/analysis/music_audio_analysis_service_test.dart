@@ -7,7 +7,7 @@ import 'package:fushi/src/media/music/analysis/music_audio_analysis.dart';
 import 'package:fushi/src/media/music/analysis/music_audio_analysis_models.dart';
 import 'package:fushi/src/media/music/analysis/music_audio_analysis_service.dart';
 import 'package:fushi_compute/fushi_compute.dart'
-    show FfcManaEvent, FfcManaEventKind, FfcManaSubmitFlags, FfcStatus;
+    show FfcManaEvent, FfcManaEventKind, FfcManaSubmitFlags, FfiStatus;
 import 'package:path/path.dart' as p;
 
 /// Rust 写出的夹具（见 music_audio_analysis_test.dart），flags = 拍点模型 | 鼓轨模型。
@@ -37,14 +37,14 @@ class _FakeEngine implements MusicAudioAnalysisEngine {
   final List<(String?, String?, String?)> configs =
       <(String?, String?, String?)>[];
   final List<int> backends = <int>[];
-  int configureStatus = FfcStatus.ok;
+  int configureStatus = FfiStatus.ok;
 
   @override
   Stream<FfcManaEvent> get events => controller.stream;
   @override
   int get pipelineVersion => 3;
   @override
-  int start() => FfcStatus.ok;
+  int start() => FfiStatus.ok;
   @override
   int configure({
     required String? ortPath,
@@ -56,7 +56,7 @@ class _FakeEngine implements MusicAudioAnalysisEngine {
     configs.add((ortPath, beatThisModel, htdemucsModel));
     backends.add(backend);
     return beatThisModel == null && htdemucsModel == null
-        ? FfcStatus.ok
+        ? FfiStatus.ok
         : configureStatus;
   }
 
@@ -68,13 +68,13 @@ class _FakeEngine implements MusicAudioAnalysisEngine {
     int flags = 0,
   }) {
     submits.add(_Submit(token, pcmPath, outPath, flags));
-    return FfcStatus.ok;
+    return FfiStatus.ok;
   }
 
   @override
   int cancel(int token) {
     cancels.add(token);
-    return FfcStatus.ok;
+    return FfiStatus.ok;
   }
 
   @override

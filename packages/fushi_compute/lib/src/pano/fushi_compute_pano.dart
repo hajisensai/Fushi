@@ -404,7 +404,7 @@ final class FfcPanorama implements Finalizable {
   }
 
   static void _check(String op, int rc) {
-    if (rc != FfcStatus.ok) throw FfcPanoException(op, rc);
+    if (rc != FfiStatus.ok) throw FfcPanoException(op, rc);
   }
 
   static Pointer<Float> _copyF32(Float32List src) {

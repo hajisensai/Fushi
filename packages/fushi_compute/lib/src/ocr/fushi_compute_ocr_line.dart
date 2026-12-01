@@ -166,7 +166,7 @@ final class FfcOcrLineTracker implements Finalizable {
     _b.finalizer.attach(this, _handle, detach: this);
   }
 
-  /// 新建 tracker。原生库缺失或缺符号抛 [FushiComputeUnavailableError]。
+  /// 新建 tracker。原生库缺失或缺符号抛 [NativeLibraryUnavailableError]。
   factory FfcOcrLineTracker() {
     final _OcrLineBindings b = _OcrLineBindings.instance;
     final Pointer<Pointer<Void>> out = malloc<Pointer<Void>>();
@@ -235,10 +235,10 @@ final class FfcOcrLineTracker implements Finalizable {
         outLen,
         meta,
       );
-      if (status == FfcStatus.badInput) {
+      if (status == FfiStatus.badInput) {
         throw const FormatException('ffc_ocrline_feed_png: not a PNG');
       }
-      if (status == FfcStatus.invalidArgument) {
+      if (status == FfiStatus.invalidArgument) {
         throw ArgumentError('OCR region does not intersect the frame');
       }
       _check('ffc_ocrline_feed_png', status);
@@ -335,7 +335,7 @@ final class FfcOcrLineTracker implements Finalizable {
   }
 
   static void _check(String symbol, int status) {
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       throw StateError('fushi_compute $symbol failed: $status');
     }
   }

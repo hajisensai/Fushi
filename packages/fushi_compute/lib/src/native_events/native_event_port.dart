@@ -10,7 +10,7 @@ typedef PostCObjectNative = Int8 Function(Int64, Pointer<Dart_CObject>);
 typedef PortWakeupNative = Void Function(Pointer<Void>);
 
 /// 原生线程把事件发回本 isolate 的通道：一个 [ReceivePort]，原生侧拿它的
-/// [SendPort.nativePort] 与 `NativeApi.postCObject` 发消息（`native/fushi_compute/src/dart_port.rs`）。
+/// [SendPort.nativePort] 与 `NativeApi.postCObject` 发消息（`native/fushi_ffi_core/src/dart_port.rs`）。
 ///
 /// 取代 `NativeCallable.listener`（BUG-5413，反馈 Wgbo462Sfc）：listener 归属创建它的 isolate，
 /// isolate 一销毁 VM 就删掉它，进程级的原生工作线程之后再调，VM 直接 abort 整个进程（Android 上
@@ -40,7 +40,7 @@ final class NativeEventPort {
 /// media_kit 补丁里的 `PortWakeupData`），每次被调就把 `value` 作为一个 `int` 发到 `port`。
 /// 接收的 isolate 没了也安全。
 ///
-/// 库缺这个符号（比绑定旧）抛 [FushiComputeUnavailableError]。
+/// 库缺这个符号（比绑定旧）抛 [NativeLibraryUnavailableError]。
 Pointer<NativeFunction<PortWakeupNative>> fushiComputePortWakeup([
   FushiCompute? lib,
 ]) {

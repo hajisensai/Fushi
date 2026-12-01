@@ -237,7 +237,7 @@ class MangaUpscaleService {
       cacheDir: cache.path,
       cacheBytes: kMangaUpscaleCacheBytes,
     );
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       ErrorLogService.instance.log(
         'MangaUpscaleService.start',
         'ffc_upscale_start status $status (ort ${runtime.ortPath}): '
@@ -303,7 +303,7 @@ class MangaUpscaleService {
         insideModel: inside == null ? null : p.join(dir.path, inside.fileName),
         outsideModel: p.join(dir.path, outside.fileName),
       );
-      if (status != FfcStatus.ok) {
+      if (status != FfiStatus.ok) {
         ErrorLogService.instance.log(
           'MangaUpscaleService.configure',
           'ffc_upscale_configure status $status ($tier / $backend)',
@@ -317,7 +317,7 @@ class MangaUpscaleService {
         downgraded: tier != requested,
         generation: generation,
       );
-    } on FushiComputeUnavailableError {
+    } on NativeLibraryUnavailableError {
       // fushi_compute 是硬依赖：加载不了是部署缺陷，不并进「这一档起不来 → null」。
       rethrow;
     } on Object catch (error, stackTrace) {

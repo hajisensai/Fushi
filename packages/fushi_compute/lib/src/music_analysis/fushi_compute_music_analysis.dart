@@ -197,7 +197,7 @@ class FushiComputeMusicAnalysis {
 
   static FushiComputeMusicAnalysis? _instance;
 
-  /// 默认库上的绑定。库不可用或缺符号抛 [FushiComputeUnavailableError]。
+  /// 默认库上的绑定。库不可用或缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeMusicAnalysis get instance =>
       _instance ??= _bind(FushiCompute.require());
 
@@ -300,7 +300,7 @@ class FushiComputeMusicAnalysis {
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      if (_lastError(outPtr, outLen) != FfcStatus.ok) return null;
+      if (_lastError(outPtr, outLen) != FfiStatus.ok) return null;
       final Pointer<Uint8> data = outPtr.value;
       final int n = outLen.value;
       try {

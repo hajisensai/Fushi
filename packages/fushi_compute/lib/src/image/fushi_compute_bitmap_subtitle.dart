@@ -119,7 +119,7 @@ typedef _ComposeDart =
 
 /// 位图字幕的 DVB 像素串（测量 / 区域渲染，`ffc_image_dvb_*`）与黑底合成
 /// （`ffc_image_compose_indexed`）。只有原生这一份实现；库或符号缺失抛
-/// [FushiComputeUnavailableError]。PGS / VobSub 的 RLE 解码也在这里（单份实现）。
+/// [NativeLibraryUnavailableError]。PGS / VobSub 的 RLE 解码也在这里（单份实现）。
 ///
 /// 输出写进 arena 缓冲后拷回 Dart 堆：渲染跑在 `Isolate.run` 里、结果经 `Isolate.exit`
 /// 移交，挂 finalizer 的原生内存会在工作 isolate 退出时被释放（见 `FushiComputeImage`）。
@@ -149,11 +149,11 @@ class FushiComputeBitmapSubtitle {
 
   static FushiComputeBitmapSubtitle? _instance;
 
-  /// 默认库上的绑定；库不可用或缺本域符号抛 [FushiComputeUnavailableError]。
+  /// 默认库上的绑定；库不可用或缺本域符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeBitmapSubtitle get instance =>
       _instance ??= bind(FushiCompute.require());
 
-  /// 在指定库上绑定（测试用）。缺符号抛 [FushiComputeUnavailableError]。
+  /// 在指定库上绑定（测试用）。缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeBitmapSubtitle bind(FushiCompute lib) {
     try {
       return FushiComputeBitmapSubtitle._(lib);
@@ -163,7 +163,7 @@ class FushiComputeBitmapSubtitle {
   }
 
   static void _check(String symbol, int status) {
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       throw StateError('fushi_compute $symbol failed: status $status');
     }
   }

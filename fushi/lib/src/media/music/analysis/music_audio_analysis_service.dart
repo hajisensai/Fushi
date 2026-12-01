@@ -669,10 +669,10 @@ class MusicAudioAnalysisService {
 
   Future<bool> _ensureStarted() => _started ??= () async {
     // fushi_compute 是硬依赖：库加载不了 / 缺 music_analysis 符号是部署缺陷，
-    // `FushiComputeUnavailableError` 原样抛，不并进「引擎没起来 → false」。
+    // `NativeLibraryUnavailableError` 原样抛，不并进「引擎没起来 → false」。
     final MusicAudioAnalysisEngine engine = _engineFactory();
     final int status = engine.start();
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       _log('start', 'ffc_mana_start status $status');
       return false;
     }
@@ -724,7 +724,7 @@ class MusicAudioAnalysisService {
       threads: _threads,
       backend: backend,
     );
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       _log(
         'configure',
         'ffc_mana_configure status $status (ort $ort): ${engine.takeLastError()}',
@@ -776,7 +776,7 @@ class MusicAudioAnalysisService {
             FfcManaSubmitFlags.deleteInput |
             (req.urgent ? FfcManaSubmitFlags.urgent : 0),
       );
-      if (status != FfcStatus.ok) {
+      if (status != FfiStatus.ok) {
         _deleteQuietly(pcm);
         _fail(req, 'ffc_mana_submit status $status');
       }

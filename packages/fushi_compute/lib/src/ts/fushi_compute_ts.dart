@@ -70,11 +70,11 @@ class FushiComputeTs {
 
   static FushiComputeTs? _instance;
 
-  /// 默认库上的绑定；库不可用或缺符号抛 [FushiComputeUnavailableError]。
+  /// 默认库上的绑定；库不可用或缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeTs get instance =>
       _instance ??= bind(FushiCompute.require());
 
-  /// 在指定库上绑定（测试用）。缺符号抛 [FushiComputeUnavailableError]。
+  /// 在指定库上绑定（测试用）。缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeTs bind(FushiCompute lib) {
     try {
       return FushiComputeTs._(lib);
@@ -125,7 +125,7 @@ class FushiComputeTs {
         cap,
         outLen,
       );
-      if (status != FfcStatus.ok) {
+      if (status != FfiStatus.ok) {
         throw StateError(
           'fushi_compute ffc_ts_demux_feed failed: status $status',
         );

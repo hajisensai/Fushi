@@ -97,12 +97,12 @@ void main() {
         htdemucsModel: null,
         threads: 1,
       ),
-      FfcStatus.ok,
+      FfiStatus.ok,
     );
     final String pcm = synthPcm('sync', 12);
     final String out = '${dir.path}/sync.fma';
     final int status = engine.analyzeFileSync(pcmPath: pcm, outPath: out);
-    expect(status, FfcStatus.ok, reason: engine.takeLastError());
+    expect(status, FfiStatus.ok, reason: engine.takeLastError());
     final r = readResult(out);
     expect(r.flags, 0);
     expect(r.frames, closeTo(12 * 22050 / 256, 2));
@@ -112,7 +112,7 @@ void main() {
   });
 
   test('queued analysis reports started, updated and done', () async {
-    expect(engine.start(), FfcStatus.ok);
+    expect(engine.start(), FfiStatus.ok);
     final String pcm = synthPcm('queued', 8);
     final String out = '${dir.path}/queued.fma';
     final List<FfcManaEventKind> kinds = <FfcManaEventKind>[];
@@ -135,7 +135,7 @@ void main() {
         outPath: out,
         flags: FfcManaSubmitFlags.deleteInput | FfcManaSubmitFlags.urgent,
       ),
-      FfcStatus.ok,
+      FfiStatus.ok,
     );
     final FfcManaEvent last = await done.future.timeout(
       const Duration(seconds: 60),
@@ -163,7 +163,7 @@ void main() {
         deadPcm,
         deadOut,
       ]);
-      expect(await reply.first, FfcStatus.ok);
+      expect(await reply.first, FfiStatus.ok);
       // 子 isolate 已退出；等工作线程做出第一步结果（STARTED / PROGRESS 已经发往已关端口）。
       final Stopwatch waited = Stopwatch()..start();
       while (!File(deadOut).existsSync()) {
@@ -171,7 +171,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       // 进程还活着；本 isolate 重新登记后照常收到下一首的事件。
-      expect(engine.start(), FfcStatus.ok);
+      expect(engine.start(), FfiStatus.ok);
       final String pcm = synthPcm('after_dead_isolate', 4);
       final Completer<FfcManaEvent> done = Completer<FfcManaEvent>();
       final StreamSubscription<FfcManaEvent> sub = engine.events.listen((
@@ -191,7 +191,7 @@ void main() {
           pcmPath: pcm,
           outPath: '${dir.path}/after_dead_isolate.fma',
         ),
-        FfcStatus.ok,
+        FfiStatus.ok,
       );
       final FfcManaEvent last = await done.future.timeout(
         const Duration(seconds: 60),
@@ -206,7 +206,7 @@ void _submitFromShortLivedIsolate(List<Object> args) {
   final SendPort reply = args[0] as SendPort;
   final FushiComputeMusicAnalysis child = FushiComputeMusicAnalysis.instance;
   int status = child.start();
-  if (status == FfcStatus.ok) {
+  if (status == FfiStatus.ok) {
     status = child.submit(
       token: 5150,
       pcmPath: args[1] as String,

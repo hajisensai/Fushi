@@ -127,7 +127,7 @@ final class _SignalBindings {
 
   static final Expando<_SignalBindings> _cache = Expando<_SignalBindings>();
 
-  /// 缺信号域符号（库比绑定旧）抛 [FushiComputeUnavailableError]。
+  /// 缺信号域符号（库比绑定旧）抛 [NativeLibraryUnavailableError]。
   static _SignalBindings of(FushiCompute? library) {
     final FushiCompute compute = library ?? FushiCompute.require();
     final _SignalBindings? cached = _cache[compute];
@@ -141,8 +141,8 @@ final class _SignalBindings {
 }
 
 void _check(int status, String what) {
-  if (status == FfcStatus.ok) return;
-  if (status == FfcStatus.invalidArgument) {
+  if (status == FfiStatus.ok) return;
+  if (status == FfiStatus.invalidArgument) {
     throw ArgumentError('fushi_compute $what: invalid argument');
   }
   throw StateError('fushi_compute $what failed: status $status');
@@ -160,7 +160,7 @@ Pointer<Double> _doublesIn(Arena arena, List<double> values) {
 /// 重叠最大的平移（格数，正 = 字幕延后；平手取 |shift| 小者）与归一化置信度（0..1）。
 ///
 /// 输入不足（[binMs] <= 0、任一序列为空或没有 > 0 的格、[maxShiftMs] < 0）返回 null。
-/// 库不可用抛 [FushiComputeUnavailableError]。
+/// 库不可用抛 [NativeLibraryUnavailableError]。
 ({int shiftBins, double confidence})? ffcXcorrBestShift(
   List<double> audio,
   List<double> cue, {
@@ -194,7 +194,7 @@ Pointer<Double> _doublesIn(Arena arena, List<double> values) {
 
 /// 裸 PCM（小端；16 / 32 位整型或 32 位 float）按 [windowMs] 切窗，逐窗 RMS 转 dBFS
 /// （夹到 [[silenceDb], 0]）。格式不支持 / 参数非正 / 不足一帧时返回空列表。
-/// 库不可用抛 [FushiComputeUnavailableError]。
+/// 库不可用抛 [NativeLibraryUnavailableError]。
 Float64List ffcPcmRmsDb(
   Uint8List pcm, {
   required int sampleRate,
@@ -224,8 +224,8 @@ Float64List ffcPcmRmsDb(
       need,
     );
     final int first = call(nullptr, 0);
-    if (first == FfcStatus.ok && need.value == 0) return Float64List(0);
-    if (first != FfcStatus.bufferTooSmall) {
+    if (first == FfiStatus.ok && need.value == 0) return Float64List(0);
+    if (first != FfiStatus.bufferTooSmall) {
       _check(first, 'ffc_signal_pcm_rms_db');
     }
     final int count = need.value;
@@ -239,7 +239,7 @@ Float64List ffcPcmRmsDb(
 /// `lavfi.astats.Overall.RMS_level` 的值，`-inf` / `inf` / 非有限值记成 [silenceDb]。
 ///
 /// [utf8Bytes] 不是合法 UTF-8 抛 [FormatException]（与 `File.readAsStringSync` 同）。
-/// 库不可用抛 [FushiComputeUnavailableError]。
+/// 库不可用抛 [NativeLibraryUnavailableError]。
 Float64List ffcParseRmsLog(
   Uint8List utf8Bytes, {
   double silenceDb = -120.0,
@@ -263,7 +263,7 @@ Float64List ffcParseRmsLog(
       outPtr,
       outLen,
     );
-    if (status == FfcStatus.badInput) {
+    if (status == FfiStatus.badInput) {
       throw const FormatException('ffmpeg RMS log is not valid UTF-8');
     }
     _check(status, 'ffc_signal_parse_rms_log');
@@ -289,7 +289,7 @@ Float64List ffcParseRmsLog(
 final class FfcEnergyEnvelope implements Finalizable {
   FfcEnergyEnvelope._(this._b, this._amp, this.length);
 
-  /// 由 dB 序列（越大越响）建包络。库不可用抛 [FushiComputeUnavailableError]。
+  /// 由 dB 序列（越大越响）建包络。库不可用抛 [NativeLibraryUnavailableError]。
   factory FfcEnergyEnvelope.fromDb(List<double> db, {FushiCompute? library}) {
     final _SignalBindings b = _SignalBindings.of(library);
     final int n = db.length;

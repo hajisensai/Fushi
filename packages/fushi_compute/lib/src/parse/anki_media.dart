@@ -131,7 +131,7 @@ final class _Utf16Batch {
 /// `toLowerCase` 折叠后的朴素子串，不判文件名边界；命中顺序与原 Dart `MediaNameMatcher`
 /// 相同（见 Rust 模块注释）。
 ///
-/// 这是唯一实现，没有 Dart 回退；库不可用抛 [FushiComputeUnavailableError]。原生匹配器随
+/// 这是唯一实现，没有 Dart 回退；库不可用抛 [NativeLibraryUnavailableError]。原生匹配器随
 /// 本对象被回收时释放（[NativeFinalizer]），也可以提前 [close]。
 final class FfcMediaNameMatcher implements Finalizable {
   FfcMediaNameMatcher._(this._compute, this._bindings, this._handle);
@@ -150,7 +150,7 @@ final class FfcMediaNameMatcher implements Finalizable {
         names.length,
         out,
       );
-      if (status != FfcStatus.ok) {
+      if (status != FfiStatus.ok) {
         throw StateError(
           'ffc_parse_anki_matcher_new failed with status $status',
         );
@@ -201,7 +201,7 @@ final class FfcMediaNameMatcher implements Finalizable {
         outPtr,
         outLen,
       );
-      if (status != FfcStatus.ok) {
+      if (status != FfiStatus.ok) {
         throw StateError('ffc_parse_anki_names_in failed with status $status');
       }
       final Pointer<Uint8> out = outPtr.value;
@@ -253,7 +253,7 @@ final class FfcMediaNameMatcher implements Finalizable {
         buffer[i] = text.codeUnitAt(i);
       }
       final int status = bindings.lower(buffer, text.length);
-      if (status != FfcStatus.ok) {
+      if (status != FfiStatus.ok) {
         throw StateError(
           'ffc_parse_anki_lower_utf16 failed with status $status',
         );

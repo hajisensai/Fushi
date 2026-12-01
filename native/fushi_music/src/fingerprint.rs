@@ -676,7 +676,7 @@ mod tests {
             };
             assert_eq!(rc, status::OK);
             let bytes = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-            crate::ffm_free_bytes(ptr, len);
+            unsafe { crate::ffm_free_bytes(ptr, len) };
             bytes
                 .chunks_exact(4)
                 .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))

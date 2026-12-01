@@ -27,7 +27,7 @@ typedef _PrefixesDart =
 /// `ffc_parse_study_char_class` / `ffc_parse_study_chars_utf16`）。
 ///
 /// 这是该口径**唯一**的运行时实现：没有 Dart 回退。原生库或符号缺失时 [instance]
-/// 抛 [FushiComputeUnavailableError]（说明缺什么、怎么指定库），不返回 null、不静默算出别的数。
+/// 抛 [NativeLibraryUnavailableError]（说明缺什么、怎么指定库），不返回 null、不静默算出别的数。
 ///
 /// 每个 isolate 各持一份实例与一块复用的原生暂存区（[NativeScratch]：随 isolate 存活，
 /// 退出时由 finalizer 释放）。
@@ -91,7 +91,7 @@ final class StudyCharsNative implements Finalizable {
     countSlot.value = count;
     inWordSlot.value = inWord ? 1 : 0;
     final int status = _countUtf16(buffer, length, countSlot, inWordSlot);
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       throw StateError(
         'ffc_parse_study_chars_utf16 failed with status $status',
       );
@@ -121,7 +121,7 @@ final class StudyCharsNative implements Finalizable {
     final Pointer<Uint64> outPtr = (base + textBytes + offsetBytes)
         .cast<Uint64>();
     final int status = _prefixes(unitsPtr, length, offsetsPtr, n, outPtr);
-    if (status != FfcStatus.ok) {
+    if (status != FfiStatus.ok) {
       throw StateError(
         'ffc_parse_study_char_prefixes failed with status $status',
       );

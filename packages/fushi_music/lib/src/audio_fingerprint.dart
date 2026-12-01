@@ -182,7 +182,7 @@ class AudioFingerprinter {
 
   static AudioFingerprinter? _instance;
 
-  /// 按默认规则加载的绑定（每个 isolate 一份）。库缺失抛 [FushiMusicUnavailableError]。
+  /// 按默认规则加载的绑定（每个 isolate 一份）。库缺失抛 [NativeLibraryUnavailableError]。
   static AudioFingerprinter get instance =>
       _instance ??= AudioFingerprinter._(FushiMusic.instance);
 
@@ -217,7 +217,7 @@ class AudioFingerprinter {
         outPtr,
         outLen,
       );
-      if (rc != FfmStatus.ok) throw AudioFingerprintFormatError(rc);
+      if (rc != FfiStatus.ok) throw AudioFingerprintFormatError(rc);
       final int len = outLen.value;
       final Pointer<Uint8> bytes = outPtr.value;
       if (len == 0 || bytes == nullptr) return Uint32List(0);
@@ -253,7 +253,7 @@ class AudioFingerprinter {
         input.asTypedListOutOfLine(fingerprint.length).setAll(0, fingerprint);
       }
       final int rc = _encode(input, fingerprint.length, outPtr, outLen);
-      if (rc != FfmStatus.ok) throw AudioFingerprintFormatError(rc);
+      if (rc != FfiStatus.ok) throw AudioFingerprintFormatError(rc);
       final int len = outLen.value;
       final Pointer<Uint8> bytes = outPtr.value;
       if (len == 0 || bytes == nullptr) return '';
@@ -311,7 +311,7 @@ class AudioFingerprinter {
         minItems,
         out,
       );
-      if (rc != FfmStatus.ok) throw AudioFingerprintFormatError(rc);
+      if (rc != FfiStatus.ok) throw AudioFingerprintFormatError(rc);
       final _FfmFpMatch m = out.ref;
       if (m.found == 0) return null;
       return AudioFingerprintMatch(

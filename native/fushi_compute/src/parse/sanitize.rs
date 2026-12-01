@@ -864,7 +864,7 @@ mod tests {
         };
         assert_eq!(rc, status::OK);
         assert_eq!(unsafe { std::slice::from_raw_parts(ptr, len) }, b"<a></a>");
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
         let rc = unsafe {
             ffc_parse_sanitize_chapter(
                 input.as_ptr(),
@@ -900,6 +900,6 @@ mod tests {
         let rc = unsafe { ffc_parse_sanitize_css(std::ptr::null(), 0, 0, &mut ptr, &mut len) };
         assert_eq!(rc, status::OK);
         assert_eq!(len, 0);
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
     }
 }

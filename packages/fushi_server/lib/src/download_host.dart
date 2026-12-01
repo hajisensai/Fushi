@@ -54,7 +54,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/config/server_torrent_session_config.dart';
 import 'package:fushi_server/src/discovery_import_host.dart';
-import 'package:fushi_server/src/native_libs.dart';
+import 'package:fushi_torrent/fushi_torrent.dart' show kFushiTorrentSpec;
 import 'package:fushi_server/src/server_identity.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
@@ -167,13 +167,14 @@ class ServerDownloadHost implements HostDownloadHost {
   bool get configured => _resolvedBackend != null;
   bool get _qbConfigured => (config.qbittorrentUrl ?? '').trim().isNotEmpty;
 
-  /// 内置引擎库：配置显式路径 > bundle/lib 随包 > 系统搜索路径（null = 裸名）。
+  /// 内置引擎库：配置显式路径（只试这一个）；null = 加载器的默认候选（`FUSHI_TORRENT_LIB`、
+  /// 可执行文件旁、bundle 的 `lib/`、裸名，见 `NativeLibraryLoader`）。
   String? get _torrentLibraryPath {
     final String? configured = config.torrentLibraryPath;
     if (configured != null && configured.trim().isNotEmpty) {
       return configured.trim();
     }
-    return locateBundledLibrary(torrentLibraryName());
+    return null;
   }
 
   Directory get downloadRoot =>
@@ -359,7 +360,7 @@ class ServerDownloadHost implements HostDownloadHost {
       engineLog.logDiagnostic(
         'ServerDownloadHost',
         'no torrent backend: engine=${config.torrentEngine}, '
-            'embedded lib=${_torrentLibraryPath ?? torrentLibraryName()} unavailable, '
+            'embedded lib=${_torrentLibraryPath ?? kFushiTorrentSpec.fileName} unavailable, '
             'qbittorrent ${_qbConfigured ? 'configured' : 'not configured'}',
       );
       return;

@@ -168,9 +168,10 @@ CRATE_KEYS = frozenset(
     }
 )
 PLATFORM_KEYS = frozenset({"artifact", "required", "bundled_by", "fallback", "via", "abis"})
-# Rust crates with a Dart binding package but no ABI handshake symbol yet. Only shrinks: a new crate
-# gets a `<prefix>_abi_version` export (the iOS pre-compile check and a stale-library mismatch need it).
-NO_ABI_HANDSHAKE = ("fushi_web_core", "fushi_p2p")
+# Rust crates with a Dart binding package but no ABI handshake symbol yet. Empty and stays empty: every
+# crate exports `<prefix>_abi_version` through native/fushi_ffi_core's `ffi_exports!` (the iOS pre-compile
+# check and a stale-library mismatch need it).
+NO_ABI_HANDSHAKE: tuple = ()
 WIRING_BASELINE = "native/crates_wiring_baseline.json"
 
 
@@ -330,8 +331,35 @@ def aggregate_members(crates: Sequence[Crate], aggregate: Crate) -> List[Crate]:
     ]
 
 
+_PATH_DEP = re.compile(r'path\s*=\s*"\.\./([A-Za-z0-9_]+)"')
+
+
+def native_path_deps(crate: Crate, root: Optional[Path] = None) -> List[str]:
+    """`native/<x>` dirs this Rust crate links as Cargo path dependencies (e.g. fushi_ffi_core).
+
+    They are not libraries of their own (no artifact, not registered) -- their source is part of
+    every dependent crate's source key, so editing them rebuilds those libraries. Derived from
+    Cargo.toml, never listed by hand. Transitive path deps are followed.
+    """
+    base = root or repo_root()
+    seen: List[str] = []
+    todo: List[str] = [crate.dir]
+    while todo:
+        manifest = base / todo.pop() / "Cargo.toml"
+        if not manifest.is_file():
+            continue
+        for name in _PATH_DEP.findall(manifest.read_text(encoding="utf-8")):
+            dep = f"native/{name}"
+            if dep != crate.dir and dep not in seen and (base / dep / "Cargo.toml").is_file():
+                seen.append(dep)
+                todo.append(dep)
+    return seen
+
+
 def source_paths(crates: Sequence[Crate], crate: Crate) -> List[str]:
     paths: List[str] = [crate.dir, *crate.external_sources, *crate.key_extra_inputs]
+    if crate.language == "rust":
+        paths.extend(native_path_deps(crate))
     if crate.aggregate:
         for member in aggregate_members(crates, crate):
             paths.extend(source_paths(crates, member))
@@ -709,7 +737,13 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
         for p in (root / "native").iterdir()
         if p.is_dir() and p.name != "third_party_licenses" and not p.name.startswith(".")
     )
-    for missing in sorted(set(on_disk) - names):
+    linked = {
+        dep.split("/", 1)[1]
+        for c in crates
+        if c.language == "rust" and (root / c.dir).is_dir()
+        for dep in native_path_deps(c, root)
+    }
+    for missing in sorted(set(on_disk) - names - linked):
         problems.append(f"native/{missing} is not registered in native/crates.json")
     for c in crates:
         if not (root / c.dir).is_dir():
@@ -860,8 +894,18 @@ def _check_build_contract(root: Path, c: Crate) -> List[str]:
         pkg = root / c.dart_package / "lib"
         if pkg.is_dir():
             code = "\n".join(_dart_code(f) for f in sorted(pkg.rglob("*.dart")))
+            # A Rust crate's spec (`NativeLibrarySpec.rust(name: '<crate>', ...)`) derives the cargo cdylib
+            # names (`<crate>.dll` / `lib<crate>.dylib` / `lib<crate>.so`) instead of repeating them;
+            # fushi/test/build/native_library_spec_registry_guard_test.dart compares the derived names
+            # with the registry entry for entry.
+            rust_spec = c.language == "rust" and re.search(
+                r"NativeLibrarySpec\.rust\(\s*name:\s*'" + re.escape(c.name) + "'", code
+            )
+            derived = {f"{c.name}.dll", f"lib{c.name}.dylib", f"lib{c.name}.so"} if rust_spec else set()
             for platform in sorted(c.platforms):
                 artifact = c.platforms[platform].artifact
+                if artifact in derived:
+                    continue
                 if artifact and f"'{artifact}'" not in code and f'"{artifact}"' not in code:
                     problems.append(
                         f"{c.name}.platforms.{platform}.artifact: {c.dart_package}/lib never names '{artifact}' "

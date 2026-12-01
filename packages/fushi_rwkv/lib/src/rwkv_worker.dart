@@ -26,7 +26,7 @@ class RwkvWorker {
   }
 
   /// 启动 worker，加载 [libraryPath]（null = 默认定位规则）与 [modelPath] 的权重，建 runtime。
-  /// 加载失败抛 [FushiRwkvUnavailableError] / [RwkvNativeException] / [FileSystemException]。
+  /// 加载失败抛 [NativeLibraryUnavailableError] / [RwkvNativeException] / [FileSystemException]。
   static Future<RwkvWorker> spawn({
     required String modelPath,
     RwkvPrecision precision = RwkvPrecision.recommended,
@@ -319,7 +319,7 @@ class _Failure {
       code,
       message,
     ),
-    FushiRwkvUnavailableError() => _Failure(1, 0, error.toString()),
+    NativeLibraryUnavailableError() => _Failure(1, 0, error.toString()),
     FileSystemException() => _Failure(2, 0, error.toString()),
     _ => _Failure(3, 0, error.toString()),
   };
@@ -330,7 +330,7 @@ class _Failure {
 
   Object rebuild() => switch (kind) {
     0 => RwkvNativeException(code, message),
-    1 => FushiRwkvUnavailableError(message),
+    1 => NativeLibraryUnavailableError(kFushiRwkvSpec.name, message),
     2 => FileSystemException(message),
     _ => StateError(message),
   };

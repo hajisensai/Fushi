@@ -11,7 +11,7 @@ import '../native_scratch.dart';
 // 与 AniDB 标题目录 / anime XML 解析（`ffc_parse_anidb_*`，src/parse/anidb.rs）的绑定。
 //
 // 这是这些算法**唯一**的运行时实现：没有 Dart 回退。原生库或符号缺失时首次使用抛
-// [FushiComputeUnavailableError]。每个 isolate 各持一份符号表与一块复用的原生暂存区。
+// [NativeLibraryUnavailableError]。每个 isolate 各持一份符号表与一块复用的原生暂存区。
 
 typedef _NormalizeC =
     Int32 Function(Pointer<Uint16>, Size, Pointer<Uint16>, Size, Pointer<Size>);
@@ -299,7 +299,7 @@ final class _AniDbNative implements Finalizable {
 }
 
 void _check(int status, String symbol) {
-  if (status != FfcStatus.ok) {
+  if (status != FfiStatus.ok) {
     throw StateError('$symbol failed with status $status');
   }
 }
@@ -334,7 +334,7 @@ abstract final class TitleScoreNative {
     for (;;) {
       final Pointer<Uint16> out = n.output(capacity);
       final int status = n.normalize(input, length, out, capacity, n.sizeOut);
-      if (status == FfcStatus.bufferTooSmall) {
+      if (status == FfiStatus.bufferTooSmall) {
         capacity = n.sizeOut.value;
         continue;
       }
@@ -570,7 +570,7 @@ final class AniDbCatalogBuilderNative implements Finalizable {
   }
 
   void _status(int status, String symbol) {
-    if (status == FfcStatus.badInput) throw _error();
+    if (status == FfiStatus.badInput) throw _error();
     _check(status, symbol);
   }
 
@@ -1038,7 +1038,7 @@ FfcXmlElement parseAniDbAnimeXml(String xml) {
   final Pointer<Uint16> input = n.units(xml.length);
   _AniDbNative.write(input, 0, xml);
   final int status = n.animeXml(input, xml.length, n.bytesOut, n.sizeOut);
-  if (status == FfcStatus.badInput) {
+  if (status == FfiStatus.badInput) {
     final Uint8List bytes = n.takeBytes();
     final ByteData data = ByteData.sublistView(bytes);
     final List<String> items = _decodeStringList(bytes, 8);

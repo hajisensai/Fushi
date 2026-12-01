@@ -36,7 +36,7 @@ enum MusicTagField {
   }
 }
 
-/// 读 / 写标签失败。[status] 是 `FfmStatus` 码：`badInput` = 文件读不了，
+/// 读 / 写标签失败。[status] 是 `FfiStatus` 码：`badInput` = 文件读不了，
 /// `invalidArgument` = 字段值非法（文件没动），`writeFailed` = 写盘失败。
 final class MusicTagWriteException implements Exception {
   const MusicTagWriteException(this.path, this.status);
@@ -128,7 +128,7 @@ class MusicTagFieldsIo {
 
   static MusicTagFieldsIo? _instance;
 
-  /// 按默认规则加载的绑定。库缺失抛 [FushiMusicUnavailableError]。
+  /// 按默认规则加载的绑定。库缺失抛 [NativeLibraryUnavailableError]。
   static MusicTagFieldsIo get instance =>
       _instance ??= MusicTagFieldsIo._(FushiMusic.instance);
 
@@ -145,7 +145,7 @@ class MusicTagFieldsIo {
     try {
       pathPtr.asTypedListOutOfLine(p.length).setAll(0, p);
       final int rc = _read(pathPtr, p.length, outPtr, outLen);
-      if (rc != FfmStatus.ok) throw MusicTagWriteException(path, rc);
+      if (rc != FfiStatus.ok) throw MusicTagWriteException(path, rc);
       final int len = outLen.value;
       final Pointer<Uint8> bytes = outPtr.value;
       if (len == 0 || bytes == nullptr) return <MusicTagField, String>{};
@@ -173,7 +173,7 @@ class MusicTagFieldsIo {
       pathPtr.asTypedListOutOfLine(p.length).setAll(0, p);
       kvPtr.asTypedListOutOfLine(kv.length).setAll(0, kv);
       final int rc = _write(pathPtr, p.length, kvPtr, kv.length);
-      if (rc != FfmStatus.ok) throw MusicTagWriteException(path, rc);
+      if (rc != FfiStatus.ok) throw MusicTagWriteException(path, rc);
     } finally {
       malloc.free(pathPtr);
       malloc.free(kvPtr);

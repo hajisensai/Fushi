@@ -13,7 +13,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart'
-    show FushiP2pUnavailableError, kInterconnectP2pEnabledPref;
+    show NativeLibraryUnavailableError, kInterconnectP2pEnabledPref;
 import '../support/app_host_test_assembly.dart';
 
 /// app 端 P2P 挂载生命周期（H8）：挂载、卸载、启动回滚都必须走互联 host 运行时
@@ -263,7 +263,7 @@ void main() {
   // 守卫 native_always_no_fallback_guard_test 看不见「把起端点当回调传进串行队列再统一兜底」
   // 这条调用链，靠这里钉住：加载失败必须出现在界面读得到的地方，不能只进日志。
   group('原生库加载失败', () {
-    FushiP2pUnavailableError broken() => FushiP2pUnavailableError(
+    NativeLibraryUnavailableError broken() => NativeLibraryUnavailableError(
       'cannot load fushi_p2p',
       const <String>['fushi_p2p.dll: not found'],
     );

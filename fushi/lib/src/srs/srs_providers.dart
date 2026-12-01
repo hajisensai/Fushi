@@ -3,7 +3,7 @@
 /// - [srsModuleEnabledProvider]：复习模块（[ModuleId.srs]，默认关）此刻是否可见。
 ///   **模块关着时一切 SRS 状态都不建**：[srsStoreProvider] 直接给 null，不碰数据库。
 /// - [srsEngineProvider]：FSRS 原生内核（fushi_fsrs 是硬依赖：加载不了直接抛
-///   `FushiFsrsUnavailableError`，没有「排程内核不可用」这种运行状态）。测试里覆写成假引擎。
+///   `NativeLibraryUnavailableError`，没有「排程内核不可用」这种运行状态）。测试里覆写成假引擎。
 /// - [srsStorageProvider]：进程级 SRS 存储（`srs.db`，[AppModel.srsStorage]）；模块关着时为 null，
 ///   不打开文件。非主进程在主进程完成首次搬迁之前也为 null（见 `SrsStorageHost`）。
 /// - [srsStoreProvider]：按当前 profile 打开的 [SrsDbStore]；切 profile 时随
@@ -241,7 +241,7 @@ final FutureProvider<SrsMiningChoices?> srsMiningChoicesProvider =
       );
     });
 
-/// FSRS 排程内核。原生库加载不了抛 `FushiFsrsUnavailableError`（带库名与试过的路径）。
+/// FSRS 排程内核。原生库加载不了抛 `NativeLibraryUnavailableError`（带库名与试过的路径）。
 final Provider<FsrsEngine> srsEngineProvider = Provider<FsrsEngine>(
   (Ref ref) => FfiFsrsEngine.create(),
 );

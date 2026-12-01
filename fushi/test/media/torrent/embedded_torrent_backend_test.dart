@@ -40,11 +40,7 @@ void main() {
 
   EmbeddedTorrentEngine? tryOpen() {
     if (libPath == null) return null;
-    try {
-      return EmbeddedTorrentEngine.open(libraryPath: libPath);
-    } on ArgumentError {
-      return null;
-    }
+    return EmbeddedTorrentEngine.tryOpen(libraryPath: libPath);
   }
 
   final EmbeddedTorrentEngine? engine = tryOpen();

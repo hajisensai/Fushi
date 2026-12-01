@@ -180,11 +180,11 @@ class FushiComputeGal {
 
   static FushiComputeGal? _instance;
 
-  /// 默认库上的绑定；库不可用或缺符号抛 [FushiComputeUnavailableError]。
+  /// 默认库上的绑定；库不可用或缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeGal get instance =>
       _instance ??= bind(FushiCompute.require());
 
-  /// 在指定库上绑定（测试用）。缺符号抛 [FushiComputeUnavailableError]。
+  /// 在指定库上绑定（测试用）。缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeGal bind(FushiCompute lib) {
     try {
       return FushiComputeGal._(lib);
@@ -238,7 +238,7 @@ class FushiComputeGal {
         outPtr,
         outLen,
       );
-      if (status == FfcStatus.invalidArgument) {
+      if (status == FfiStatus.invalidArgument) {
         throw RangeError('calibration search rect lies outside the capture');
       }
       _check('ffc_gal_measure_ink', status);

@@ -159,7 +159,7 @@ void main() {
     reopened.close();
   });
 
-  test('词元句数对不上：原生拒收并抛 FushiCorpusException', () {
+  test('词元句数对不上：原生拒收并抛 NativeCallException', () {
     final FushiCorpusIndex index = FushiCorpusIndex.open(dir.path);
     expect(
       () => index.put(
@@ -169,7 +169,7 @@ void main() {
         ]),
         terms(<List<(int, int, String)>>[<(int, int, String)>[]]),
       ),
-      throwsA(isA<FushiCorpusException>()),
+      throwsA(isA<NativeCallException>()),
     );
     index.close();
   });

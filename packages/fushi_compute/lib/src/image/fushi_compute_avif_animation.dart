@@ -97,7 +97,7 @@ final class FfcAvifAnimation implements Finalizable {
 
   /// 打开 [bytes]（AVIF 文件全部字节；原生侧自己拷一份）。[maxWidth] > 0 时输出宽度不超过它
   /// （物理像素，只缩不放、等比）。不是 AVIF / 容器或首帧解不开返回 null。
-  /// 原生库缺失或缺符号抛 [FushiComputeUnavailableError]。
+  /// 原生库缺失或缺符号抛 [NativeLibraryUnavailableError]。
   static FfcAvifAnimation? open(Uint8List bytes, {int maxWidth = 0}) {
     if (maxWidth < 0) {
       throw ArgumentError.value(maxWidth, 'maxWidth', 'must be >= 0');
@@ -111,8 +111,8 @@ final class FfcAvifAnimation implements Finalizable {
       slots.pointer.address + 8,
     );
     final int status = b.open(src, bytes.length, maxWidth, handleOut, info);
-    if (status == FfcStatus.badInput) return null;
-    if (status != FfcStatus.ok) {
+    if (status == FfiStatus.badInput) return null;
+    if (status != FfiStatus.ok) {
       throw StateError(
         'fushi_compute ffc_image_avif_anim_open failed: $status',
       );
@@ -163,8 +163,8 @@ final class FfcAvifAnimation implements Finalizable {
     final Pointer<Uint8> out = _out.pointer;
     final Pointer<Uint32> meta = _meta.pointer.cast();
     final int status = _b.next(_handle, out, len, meta);
-    if (status == FfcStatus.badInput) return null;
-    if (status != FfcStatus.ok) {
+    if (status == FfiStatus.badInput) return null;
+    if (status != FfiStatus.ok) {
       throw StateError(
         'fushi_compute ffc_image_avif_anim_next failed: $status',
       );

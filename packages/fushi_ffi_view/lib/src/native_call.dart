@@ -1,0 +1,226 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+import '../fushi_ffi_view.dart';
+
+/// 第一方 Rust 原生库的返回码：全库同一套（`native/fushi_ffi_core/src/lib.rs` 的 `status` 模块，
+/// crate 专属码只能落在 `ranges` 给它分的号段里）。逐项由守卫
+/// `fushi/test/build/ffi_status_parity_guard_test.dart` 对着 Rust 源码核对，不各包再抄一份。
+abstract final class FfiStatus {
+  /// 成功。
+  static const int ok = 0;
+
+  /// 必需的指针为空。
+  static const int nullArgument = -1;
+
+  /// 参数取值非法（长度、尺寸、取值范围、路径不是 UTF-8、句柄已关闭）。
+  static const int invalidArgument = -2;
+
+  /// 输入数据无法解析（坏图、截断的流、线格式不对）。
+  static const int badInput = -3;
+
+  /// 调用方给的输出缓冲区不够大。
+  static const int bufferTooSmall = -4;
+
+  /// 读写文件 / 设备失败。
+  static const int ioError = -5;
+
+  /// 调用方经取消标志取消。
+  static const int cancelled = -6;
+
+  /// Rust 侧 panic（已接住）。
+  static const int panic = -100;
+
+  /// fushi_music：扫描根不存在或不是目录（号段 `-200..=-299`）。
+  static const int musicNotFound = -200;
+
+  /// fushi_music：写文件失败（只读 / 被占用 / 格式不支持写标签）。
+  static const int musicWriteFailed = -201;
+
+  /// fushi_music：本平台不支持（移动端读物理光驱）。
+  static const int musicUnsupported = -202;
+
+  /// fushi_rwkv：快照 / 权重字节损坏或不匹配（号段 `-300..=-399`）。
+  static const int rwkvData = -300;
+
+  /// fushi_rwkv：runtime 在之前的 panic 后不可用，只接受 reset / restore / free。
+  static const int rwkvPoisoned = -301;
+
+  /// fushi_rwkv：这个模型不支持该操作。
+  static const int rwkvUnsupported = -302;
+
+  /// 公共段码的名字（日志 / 异常消息用）；专属码与未知码原样给数字。
+  static String describe(int status) => switch (status) {
+    ok => 'ok',
+    nullArgument => 'null argument',
+    invalidArgument => 'invalid argument',
+    badInput => 'bad input',
+    bufferTooSmall => 'buffer too small',
+    ioError => 'I/O error',
+    cancelled => 'cancelled',
+    panic => 'native panic',
+    musicNotFound => 'not found',
+    musicWriteFailed => 'write failed',
+    musicUnsupported => 'unsupported on this platform',
+    rwkvData => 'corrupt or mismatched data',
+    rwkvPoisoned => 'runtime poisoned',
+    rwkvUnsupported => 'unsupported by this model',
+    _ => 'status $status',
+  };
+}
+
+/// 原生库报告的一次失败：`<p>_last_error` 的 `{"kind": ..., "message": ...}`，或 JSON 命令型接口
+/// 错误信封 `{"error": "<message>", "kind": "<kind>"}`（`fushi_ffi_core::error_envelope`）。
+final class NativeError {
+  const NativeError({required this.kind, required this.message});
+
+  /// 稳定的机器可读类别（`snake_case`）；老库没给 kind 时为 null。调用方按它分支，不匹配 [message]。
+  final String? kind;
+
+  /// 给人看的原因。
+  final String message;
+
+  /// 解析 `<p>_last_error` 的 JSON；不是该形状时返回 null。
+  static NativeError? fromLastErrorJson(String json) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(json);
+    } on FormatException {
+      return null;
+    }
+    if (decoded is! Map<String, Object?>) return null;
+    final Object? message = decoded['message'];
+    if (message is! String) return null;
+    final Object? kind = decoded['kind'];
+    return NativeError(kind: kind is String ? kind : null, message: message);
+  }
+
+  /// 从 JSON 命令型接口的回复里取错误信封；回复不是错误时返回 null。`error` 恒为字符串。
+  static NativeError? fromEnvelope(Map<String, Object?> reply) {
+    final Object? error = reply['error'];
+    if (error is! String) return null;
+    final Object? kind = reply['kind'];
+    return NativeError(kind: kind is String ? kind : null, message: error);
+  }
+
+  @override
+  String toString() => kind == null ? message : '$kind: $message';
+}
+
+typedef _LastErrorDart = Pointer<Utf8> Function();
+typedef _LastErrorC = Pointer<Utf8> Function();
+typedef _FreeStringDart = void Function(Pointer<Utf8>);
+typedef _FreeStringC = Void Function(Pointer<Utf8>);
+typedef _FreeBytesDart = void Function(Pointer<Uint8>, int);
+typedef _FreeBytesC = Void Function(Pointer<Uint8>, Size);
+
+/// 一个 Rust 原生库的公共导出（`fushi_ffi_core::ffi_exports!` 生成的 `<p>_free_bytes` /
+/// `<p>_free_string` / `<p>_last_error`）与「交出字节」调用约定的唯一 Dart 实现。
+///
+/// 「交出字节」：函数签名以 `(…, *mut *mut u8 out_ptr, *mut usize out_len) -> i32` 结尾，成功时 Rust
+/// 分配缓冲区、调用方读完用 `<p>_free_bytes` 还回去。各绑定不再自己 `calloc` 出参、读、释放、再
+/// `free` 出参：交给 [callBytes] / [callJson]。
+///
+/// 只适合小 / 中等输出（一次调用一次分配）；热路径上的大输入 / 大输出继续用各包自己的 `NativeScratch`
+/// 复用缓冲（按需选用，不是默认）。
+final class NativeCalls {
+  NativeCalls(DynamicLibrary library, String prefix)
+    : _freeBytes = library.lookupFunction<_FreeBytesC, _FreeBytesDart>(
+        '${prefix}_free_bytes',
+      ),
+      _freeString = library.providesSymbol('${prefix}_free_string')
+          ? library.lookupFunction<_FreeStringC, _FreeStringDart>(
+              '${prefix}_free_string',
+            )
+          : null,
+      _lastError = library.providesSymbol('${prefix}_last_error')
+          ? library.lookupFunction<_LastErrorC, _LastErrorDart>(
+              '${prefix}_last_error',
+            )
+          : null;
+
+  final _FreeBytesDart _freeBytes;
+  final _FreeStringDart? _freeString;
+  final _LastErrorDart? _lastError;
+
+  /// 释放原生库交出的缓冲区。
+  void freeBytes(Pointer<Uint8> ptr, int len) => _freeBytes(ptr, len);
+
+  /// 本线程最近一次失败（`<p>_last_error`）；没有或库不导出时为 null。
+  NativeError? lastError() {
+    final _LastErrorDart? lastError = _lastError;
+    final _FreeStringDart? freeString = _freeString;
+    if (lastError == null || freeString == null) return null;
+    final Pointer<Utf8> raw = lastError();
+    if (raw == nullptr) return null;
+    try {
+      return NativeError.fromLastErrorJson(raw.toDartString());
+    } finally {
+      freeString(raw);
+    }
+  }
+
+  /// 跑一次「交出字节」调用：[call] 收到两个出参指针并返回状态码。成功返回拷贝到 Dart 堆的字节
+  /// （原生缓冲区已释放）；失败抛 [NativeCallException]（带状态码与 [lastError]）。
+  Uint8List callBytes(
+    String operation,
+    int Function(Pointer<Pointer<Uint8>> outPtr, Pointer<Size> outLen) call,
+  ) {
+    final Pointer<Pointer<Uint8>> outPtr = calloc<Pointer<Uint8>>();
+    final Pointer<Size> outLen = calloc<Size>();
+    try {
+      final int status = call(outPtr, outLen);
+      final Pointer<Uint8> ptr = outPtr.value;
+      final int len = outLen.value;
+      if (status != FfiStatus.ok) {
+        if (ptr != nullptr) _freeBytes(ptr, len);
+        throw NativeCallException(operation, status, lastError());
+      }
+      if (ptr == nullptr || len == 0) {
+        if (ptr != nullptr) _freeBytes(ptr, len);
+        return Uint8List(0);
+      }
+      try {
+        return Uint8List.fromList(ptr.asTypedListOutOfLine(len));
+      } finally {
+        _freeBytes(ptr, len);
+      }
+    } finally {
+      calloc
+        ..free(outPtr)
+        ..free(outLen);
+    }
+  }
+
+  /// 同 [callBytes]，输出按 UTF-8 JSON 解码。
+  Object? callJson(
+    String operation,
+    int Function(Pointer<Pointer<Uint8>> outPtr, Pointer<Size> outLen) call,
+  ) {
+    final Uint8List bytes = callBytes(operation, call);
+    return jsonDecode(utf8.decode(bytes));
+  }
+}
+
+/// 原生调用返回了非 0 状态码。
+final class NativeCallException implements Exception {
+  const NativeCallException(this.operation, this.status, [this.error]);
+
+  /// 哪个调用（日志用）。
+  final String operation;
+
+  /// 原生返回码（[FfiStatus]）。
+  final int status;
+
+  /// 原生库记下的原因（`<p>_last_error`）；库没记时为 null。
+  final NativeError? error;
+
+  @override
+  String toString() {
+    final String reason = error == null ? '' : ': $error';
+    return 'NativeCallException($operation): ${FfiStatus.describe(status)}$reason';
+  }
+}

@@ -59,7 +59,7 @@ void main() {
       outsideModel: 'binding_test_light.onnx',
     );
     final ({int status, int generation}) first = light();
-    expect(first.status, FfcStatus.ok);
+    expect(first.status, FfiStatus.ok);
     expect(first.generation, greaterThan(0));
     expect(light().generation, first.generation);
     final ({int status, int generation}) other = engine.configure(
@@ -68,7 +68,7 @@ void main() {
       insideModel: null,
       outsideModel: 'binding_test_other.onnx',
     );
-    expect(other.status, FfcStatus.ok);
+    expect(other.status, FfiStatus.ok);
     expect(other.generation, first.generation + 1);
     expect(
       engine

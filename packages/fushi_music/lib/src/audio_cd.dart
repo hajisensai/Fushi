@@ -108,7 +108,7 @@ final class AudioCdReadException implements Exception {
   final int status;
 
   /// 本平台不支持读物理光驱（Android / iOS）。
-  bool get unsupported => status == FfmStatus.unsupported;
+  bool get unsupported => status == FfiStatus.musicUnsupported;
 
   @override
   String toString() => 'AudioCdReadException($device, status $status)';
@@ -243,7 +243,7 @@ class AudioCdReader {
     final Pointer<Size> outLen = calloc<Size>();
     try {
       final int rc = _list(outPtr, outLen);
-      if (rc != FfmStatus.ok) return const <String>[];
+      if (rc != FfiStatus.ok) return const <String>[];
       final Uint8List bytes = _take(outPtr, outLen);
       final ByteData v = ByteData.sublistView(bytes);
       int at = 0;
@@ -272,7 +272,7 @@ class AudioCdReader {
     try {
       input.asTypedListOutOfLine(path.length).setAll(0, path);
       final int rc = _read(input, path.length, outPtr, outLen);
-      if (rc != FfmStatus.ok) throw AudioCdReadException(device, rc);
+      if (rc != FfiStatus.ok) throw AudioCdReadException(device, rc);
       return decodeAudioCdInfo(_take(outPtr, outLen));
     } finally {
       malloc.free(input);
@@ -293,7 +293,7 @@ class AudioCdReader {
       a.asTypedListOutOfLine(toc.length).setAll(0, toc);
       b.asTypedListOutOfLine(text.length).setAll(0, text);
       final int rc = _fromRaw(a, toc.length, b, text.length, outPtr, outLen);
-      if (rc != FfmStatus.ok) {
+      if (rc != FfiStatus.ok) {
         throw FormatException('not a valid CD TOC (status $rc)');
       }
       return decodeAudioCdInfo(_take(outPtr, outLen));

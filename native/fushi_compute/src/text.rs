@@ -1325,7 +1325,7 @@ mod tests {
             return None;
         }
         let out = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
         let word = |i: usize| u32::from_le_bytes(out[i * 4..i * 4 + 4].try_into().unwrap());
         let code = word(0);
         let base = 4 * (names.len() + 2);
@@ -1380,7 +1380,7 @@ mod tests {
             return None;
         }
         let out = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
         let name_len = u32::from_le_bytes(out[..4].try_into().unwrap()) as usize;
         let name = String::from_utf8(out[4..4 + name_len].to_vec()).unwrap();
         Some((
