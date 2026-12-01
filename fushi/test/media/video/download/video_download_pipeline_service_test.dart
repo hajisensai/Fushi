@@ -3361,7 +3361,11 @@ void main() {
           .loadJobDetails(jobId);
 
       expect(details.liveDataAbsence, VideoDownloadLiveDataAbsence.none);
-      expect(details.backend, same(backend));
+      // 交出的是任务自己那台后端（经快照总线包了一层：详情页的写操作同样作废
+      // 观测），调用落到同一个实例上。
+      final int listFilesBefore = backend.listFilesCalls;
+      await details.backend!.listFiles(_torrentHash);
+      expect(backend.listFilesCalls, listFilesBefore + 1);
       expect(details.snapshot.upRateBps, 32 * 1024);
     });
   });
