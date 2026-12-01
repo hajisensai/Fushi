@@ -50,6 +50,8 @@ SchedNode _remote(
   Set<int> busySlots = const <int>{},
   int? memBudgetMb,
   Map<SchedJobKind, int> measuredMb = const <SchedJobKind, int>{},
+  bool checksMemory = false,
+  String? memShortWhy,
 }) => SchedNode(
   name: name,
   platform: platform,
@@ -64,6 +66,8 @@ SchedNode _remote(
   cannotPrepare: cannotPrepare,
   warm: warm,
   busySlots: busySlots,
+  checksMemory: checksMemory,
+  memShortWhy: memShortWhy,
 );
 
 SchedUnit _u(
@@ -543,6 +547,97 @@ void main() {
         'L',
         reason: 'RAM unknown (no budget): slots only',
       );
+    });
+
+    test('where the worker admits by the machine\'s memory, a slot someone '
+        'else holds does not end idleness: the worker judges what it '
+        'leaves (2026-12-02: self-mac / self-linux took nothing for 40 min '
+        'beside another coordinator\'s slot)', () {
+      final int budget = defaultHeavyBudgetMb(15917);
+      SchedNode linux({bool checks = true, String? short}) => _remote(
+        'L',
+        memBudgetMb: budget,
+        busySlots: <int>{0},
+        checksMemory: checks,
+        memShortWhy: short,
+      );
+      final SchedJob unmeasured = _job(
+        'T',
+        pending: <SchedUnit>[_u(1, 1000), _u(2, 1000)],
+        localAllowed: false,
+        remoteAllowed: true,
+        memMb: 5632,
+        capMb: 12288,
+      );
+      final SchedPlacement p = schedPlace(
+        _world(<SchedNode>[_local(), linux()], <SchedJob>[unmeasured]),
+      ).single;
+      expect((p.node, p.slot, p.memMb), ('L', 1, 12288));
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local(), linux(checks: false)],
+            <SchedJob>[unmeasured],
+          ),
+        ),
+        isEmpty,
+        reason: 'no worker to judge (a shim, Windows): the unknown stays',
+      );
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[_local(), linux(short: 'short')],
+            <SchedJob>[unmeasured],
+          ),
+        ),
+        isEmpty,
+        reason: 'its worker just found the machine short: it rests',
+      );
+      expect(
+        schedUnitOutlet(unmeasured, _u(1, 1000), <SchedNode>[
+          _local(),
+          linux(short: 'short'),
+        ]).stalled,
+        isNotNull,
+        reason: 'waits, does not give up',
+      );
+      expect(
+        schedPlace(
+          _world(
+            <SchedNode>[
+              _local(),
+              _remote(
+                'L',
+                memBudgetMb: budget,
+                slots: 3,
+                busySlots: <int>{0},
+                checksMemory: true,
+              ),
+            ],
+            <SchedJob>[unmeasured],
+            running: <SchedRunning>[
+              _run('t', 'T', 'L', 1, memMb: 12288, estMs: 600000),
+            ],
+          ),
+        ),
+        isEmpty,
+        reason: 'one of its own running: its own booking counts as ever',
+      );
+      expect(
+        schedRemoteNeedMb(measuredMb: null, memMb: 5632, capMb: 12288),
+        5632,
+      );
+      expect(
+        schedRemoteNeedMb(measuredMb: 7936, memMb: 5632, capMb: 12288),
+        7936,
+      );
+      expect(
+        schedRemoteNeedMb(measuredMb: null, memMb: 16384, capMb: 12288),
+        12288,
+      );
+      expect(schedRemoteReserveMb(16384), 2048);
+      expect(schedRemoteReserveMb(4096), 1024);
+      expect(schedRemoteReserveMb(null), 1024);
     });
 
     test('an idle node always admits one task, even over budget', () {

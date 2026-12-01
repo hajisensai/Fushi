@@ -16,6 +16,7 @@
 
 import '../test_flow/dist_plan.dart' show DistPlatform;
 import 'sched_work.dart';
+import 'sched_worker_config.dart' show DistMemShort;
 
 /// Let a remote slot's checkout lock go after this long with nothing to run.
 const Duration kSchedRemoteIdleRelease = Duration(minutes: 10);
@@ -95,6 +96,11 @@ enum SchedRemoteFailureKind {
   /// dist_test, a retiring daemon): try that slot again later.
   busy,
 
+  /// The worker found the machine's available memory short of the batch's
+  /// estimate (worker_proc.sh wp_mem_admit, kDistMemShortMarker): not a
+  /// failure of the units; the node takes nothing for a backoff.
+  memory,
+
   /// ssh did not connect / dropped: the node is unhealthy until a probe
   /// succeeds.
   unreachable,
@@ -120,6 +126,7 @@ class SchedRemoteResult {
     this.infra,
     this.peakMb,
     this.overCap,
+    this.memShort,
   });
 
   /// The worker's exit code (distRemoteExitCode applied).
@@ -137,6 +144,32 @@ class SchedRemoteResult {
 
   /// Non-null: the worker ended the batch for passing its ceiling.
   final ({int capMb, int seenMb})? overCap;
+
+  /// Non-null: the machine could not admit the batch; nothing ran ([infra]
+  /// says so too).
+  final DistMemShort? memShort;
+}
+
+/// What one remote batch may take on its node (worker_proc.sh).
+class SchedRemoteMemory {
+  const SchedRemoteMemory({
+    required this.capMb,
+    required this.needMb,
+    required this.floorMb,
+  });
+
+  /// DIST_MEM_CAP_MB: past this the worker ends it ([schedRemoteCapMb]).
+  final int capMb;
+
+  /// DIST_MEM_NEED_MB: what it is estimated to take ([schedRemoteNeedMb]);
+  /// the worker admits it only when the machine has that available beside
+  /// what other admitted works hold back, and ends it past this once the
+  /// machine runs short.
+  final int needMb;
+
+  /// DIST_MEM_FLOOR_MB: what is to stay free on the machine
+  /// ([schedRemoteReserveMb]).
+  final int floorMb;
 }
 
 abstract class SchedRemote {
@@ -152,6 +185,12 @@ abstract class SchedRemote {
 
   /// Whether the node can run itest batches (trusted macOS with `itest`).
   bool get runsItests;
+
+  /// Whether its worker admits each batch by the machine's available memory
+  /// ([SchedRemoteMemory], worker_proc.sh wp_mem_admit): a trusted Linux or
+  /// macOS node. A shim runs what its installed scripts do with no
+  /// environment from here, and Git Bash cannot read Windows memory.
+  bool get checksMemory;
 
   /// The commit slot [slot] holds checked out and prepared, if any.
   String? warmCommit(int slot);
@@ -204,7 +243,7 @@ abstract class SchedRemote {
     required Duration timeout,
     required void Function(String line) onLine,
     required void Function(String line) log,
-    int? memCapMb,
+    SchedRemoteMemory? memory,
   });
 
   /// Kills whatever runs on [slot] now (run() then returns infra 'killed'),

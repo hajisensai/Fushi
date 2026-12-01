@@ -25,6 +25,11 @@ WP_ALIVE='::fushi-dist alive::'
 # kDistOverCapMarker), written to stderr as the work ends.
 WP_PEAK='::fushi-dist peak-mb::'
 WP_OVER_CAP='::fushi-dist over-cap::'
+# The machine cannot give the work what it needs now (kDistMemShortMarker):
+# `<marker> <need> <available> <held> <floor>`, and the script exits
+# WP_MEM_SHORT_EXIT before it starts anything (wp_mem_admit).
+WP_MEM_SHORT='::fushi-dist mem-short::'
+WP_MEM_SHORT_EXIT=77
 
 wp_now() { date +%s; }
 
@@ -130,26 +135,149 @@ wp_group_rss_mb() {
   esac
 }
 
+# Memory the machine can give now, in MB: Linux MemAvailable; macOS the
+# free, inactive and speculative pages of vm_stat (what it hands out without
+# swapping). Empty where it cannot be read (Git Bash).
+wp_mem_avail_mb() {
+  case "$(uname -s)" in
+    Linux)
+      awk '/^MemAvailable:/ { printf "%d\n", $2 / 1024; exit }' \
+        /proc/meminfo 2>/dev/null ;;
+    Darwin)
+      vm_stat 2>/dev/null | awk '
+        /page size of/ { for (i = 1; i < NF; i++) if ($i == "of") ps = $(i + 1) }
+        /^Pages (free|inactive|speculative):/ { v = $NF; sub(/\.$/, "", v); n += v }
+        END { if (ps > 0) printf "%d\n", n * ps / 1048576 }' ;;
+  esac
+}
+
+# Machine-wide memory admission. Every work that a scheduler gave an estimate
+# (DIST_MEM_NEED_MB, sched_model.dart schedRemoteNeedMb) is admitted only
+# when what the machine has available now, less what admitted works still
+# hold back, keeps DIST_MEM_FLOOR_MB free after it -- the one place that sees
+# every session's work on the machine, other schedulers' and other accounts'
+# included, which no scheduler's own booking does (2026-12-02: self-mac and
+# self-linux took no batch for 40 minutes while another coordinator held a
+# slot, since nobody could tell what that slot used).
+#
+# An admitted work leaves a reservation in the machine's directory
+# (DIST_MEM_DIR, /tmp/fushi-dist-mem): `<pid> <start> <need> <taken>
+# <until>`. Until its processes have taken the memory, MemAvailable does not
+# show it, so a second admission right after would count it twice as free;
+# the reservation holds back need - taken, where taken is what its sampler
+# last measured (wp_mem_watch), so once the work has grown into its estimate
+# the measurement takes over. It lasts while its script lives and keeps
+# renewing it (sampler, heartbeat) within DIST_MEM_TTL seconds (120); a dead
+# owner's or a stale one is dropped by the next admission. Admissions take
+# the directory's lock, so two never count the same memory.
+wp_mem_dir() { echo "${DIST_MEM_DIR:-/tmp/fushi-dist-mem}"; }
+
+wp_mem_lock() {
+  until mkdir "$1/lock" 2>/dev/null; do
+    # An admission takes milliseconds: a lock a minute old is a dead one's.
+    if [ -n "$(find "$1/lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+      rmdir "$1/lock" 2>/dev/null
+      continue
+    fi
+    sleep 1
+  done
+}
+
+# What the live reservations in $1 still hold back, in MB; drops the dead.
+wp_mem_held() {
+  local f pid start need taken until now held=0
+  now=$(wp_now)
+  for f in "$1"/res.*; do
+    [ -f "$f" ] || continue
+    read -r pid start need taken until < "$f" 2>/dev/null || continue
+    case "$need$taken$until" in ''|*[!0-9]*) rm -f "$f" 2>/dev/null; continue ;; esac
+    if [ "$until" -lt "$now" ] || ! wp_alive_as "$pid" "$start"; then
+      rm -f "$f" 2>/dev/null
+      continue
+    fi
+    [ "$need" -gt "$taken" ] && held=$((held + need - taken))
+  done
+  echo "$held"
+}
+
+# Writes this work's reservation: it still needs its estimate, has taken $1
+# MB (empty: as last written), renewed for DIST_MEM_TTL seconds.
+wp_mem_renew() {
+  local taken=${1:-} p
+  [ -n "${wp_mem_res:-}" ] || return 0
+  if [ -z "$taken" ]; then
+    read -r _ _ _ taken _ < "$wp_mem_res" 2>/dev/null || taken=0
+  fi
+  p="$wp_mem_res.$RANDOM"
+  printf '%s %s %s %s %s\n' "$$" "$wp_mem_start" "$wp_mem_need" \
+    "${taken:-0}" "$(( $(wp_now) + ${DIST_MEM_TTL:-120} ))" > "$p" 2>/dev/null &&
+    mv -f "$p" "$wp_mem_res" 2>/dev/null
+}
+
+# Admits this work by DIST_MEM_NEED_MB (none given, or the machine's memory
+# unreadable: admitted, the scheduler's own booking stands), or says on
+# stderr why not and returns 1.
+wp_mem_admit() {
+  local need=${DIST_MEM_NEED_MB:-0} floor=${DIST_MEM_FLOOR_MB:-1024} d avail held
+  case "$need" in ''|*[!0-9]*) need=0 ;; esac
+  case "$floor" in ''|*[!0-9]*) floor=1024 ;; esac
+  wp_mem_res=
+  wp_mem_need=0
+  [ "$need" -gt 0 ] || return 0
+  [ -n "$(wp_mem_avail_mb)" ] || return 0
+  d=$(wp_mem_dir)
+  if [ ! -d "$d" ]; then
+    mkdir -p "$d" 2>/dev/null && chmod 1777 "$d" 2>/dev/null
+  fi
+  wp_mem_lock "$d"
+  avail=$(wp_mem_avail_mb)
+  held=$(wp_mem_held "$d")
+  if [ $((avail - held - floor)) -lt "$need" ]; then
+    rmdir "$d/lock" 2>/dev/null
+    echo "$WP_MEM_SHORT $need $avail $held $floor" >&2
+    return 1
+  fi
+  wp_mem_res="$d/res.$$"
+  wp_mem_start=$(wp_start $$)
+  wp_mem_need=$need
+  wp_mem_renew 0
+  rmdir "$d/lock" 2>/dev/null
+  return 0
+}
+
 # The work's memory sampler (started by wp_spawn for a script that called
 # wp_work_begin): every DIST_MEM_EVERY seconds (2) while the process group $1
-# lives, keeps the most it took in $wp_peak_file; past DIST_MEM_CAP_MB (the
-# ceiling the scheduler sets, sched_model.dart schedRemoteCapMb) it says so
-# in $wp_peak_file.over and ends the group -- the work is reported as over
-# its ceiling instead of the kernel's OOM killer taking it, or whatever else
-# runs on the machine (2026-12-02: self-linux, 16 GB without swap, killed 36
-# of 64 full analyzes that way).
+# lives, keeps the most it took in $wp_peak_file and in the work's
+# reservation (wp_mem_admit). It ends the group, saying so in
+# $wp_peak_file.over, past DIST_MEM_CAP_MB (the ceiling the scheduler sets,
+# sched_model.dart schedRemoteCapMb), and past its estimate once the machine
+# has less than half of DIST_MEM_FLOOR_MB left: the work that took more than
+# it was admitted for goes, not the kernel's OOM killer's pick of whatever
+# runs there (2026-12-02: self-linux, 16 GB without swap, killed 36 of 64
+# full analyzes that way).
 wp_mem_watch() {
-  local g=$1 rss peak cap=${DIST_MEM_CAP_MB:-0}
+  local g=$1 rss peak avail cap=${DIST_MEM_CAP_MB:-0} floor=${DIST_MEM_FLOOR_MB:-1024}
+  local need=${wp_mem_need:-0}
   case "$cap" in ''|*[!0-9]*) cap=0 ;; esac
+  case "$floor" in ''|*[!0-9]*) floor=1024 ;; esac
   while wp_group_alive "$g"; do
     rss=$(wp_group_rss_mb "$g")
     [ -n "$rss" ] || return 0
     peak=$(cat "$wp_peak_file" 2>/dev/null || true)
     [ "$rss" -gt "${peak:-0}" ] && echo "$rss" > "$wp_peak_file"
+    wp_mem_renew "$rss"
     if [ "$cap" -gt 0 ] && [ "$rss" -gt "$cap" ]; then
       echo "$cap $rss" > "$wp_peak_file.over"
       wp_kill "$g"
       return 0
+    fi
+    if [ "$need" -gt 0 ] && [ "$rss" -gt "$need" ]; then
+      avail=$(wp_mem_avail_mb)
+      if [ -n "$avail" ] && [ $((avail * 2)) -lt "$floor" ]; then
+        echo "$need $rss" > "$wp_peak_file.over"
+        wp_kill "$g"
+        return 0
+      fi
     fi
     sleep "${DIST_MEM_EVERY:-2}"
   done
@@ -278,6 +406,8 @@ wp_holder_clear() {
 # pipes is gone -- every batch would come back up to DIST_ALIVE_EVERY late.
 wp_work_begin() {
   local state=$1 main=$$
+  # The machine's memory first: refused, nothing has started yet.
+  wp_mem_admit || exit "$WP_MEM_SHORT_EXIT"
   wp_peak_file="$state/peak.$$"
   # One work per checkout at a time: any other peak file is a killed one's.
   rm -f "$state"/peak.*
@@ -288,6 +418,7 @@ wp_work_begin() {
     while sleep "${DIST_ALIVE_EVERY:-30}" 2> /dev/null; do
       kill -0 "$main" 2>/dev/null || exit 0
       touch -c "$state/lock" 2>/dev/null
+      wp_mem_renew
       if ! echo "$WP_ALIVE" >&2 2> /dev/null; then
         kill -HUP "$main" 2>/dev/null
         exit 0
@@ -319,5 +450,7 @@ wp_work_end() {
     [ -z "$peak" ] || echo "$WP_PEAK $peak" >&2 2> /dev/null
     rm -f "$wp_peak_file" "$wp_peak_file.over"
   fi
+  [ -z "${wp_mem_res:-}" ] || rm -f "$wp_mem_res"
+  wp_mem_res=
   wp_holder_clear "$1"
 }

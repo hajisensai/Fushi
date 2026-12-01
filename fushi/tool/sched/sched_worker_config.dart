@@ -474,26 +474,64 @@ const String kDistPeakMarker = '::fushi-dist peak-mb::';
 /// `WP_OVER_CAP`): `<marker> <cap MB> <seen MB>`.
 const String kDistOverCapMarker = '::fushi-dist over-cap::';
 
-/// What a worker's memory lines in [line] say: its peak, or that it passed
-/// its ceiling; null for any other line.
-({int? peakMb, ({int capMb, int seenMb})? overCap})? distWorkerMemoryLine(
-  String line,
-) {
+/// The line a worker script writes to stderr when the machine cannot give
+/// its work the memory the scheduler estimated (worker_proc.sh
+/// `WP_MEM_SHORT`, wp_mem_admit): `<marker> <need> <available> <held>
+/// <floor>` in MB -- what the machine had available, what other admitted
+/// works still hold back, and what is to stay free. The script then exits
+/// [kDistMemShortExit] without starting anything.
+const String kDistMemShortMarker = '::fushi-dist mem-short::';
+const int kDistMemShortExit = 77;
+
+/// What a worker said about the machine's memory when it refused a work
+/// ([kDistMemShortMarker]), in MB.
+typedef DistMemShort = ({int needMb, int availMb, int heldMb, int floorMb});
+
+/// What a worker's memory lines say ([distWorkerMemoryLine]).
+typedef DistWorkerMemory = ({
+  int? peakMb,
+  ({int capMb, int seenMb})? overCap,
+  DistMemShort? memShort,
+});
+
+/// What a worker's memory lines in [line] say: its peak, that it passed
+/// its ceiling, or that the machine could not admit it; null for any other
+/// line.
+DistWorkerMemory? distWorkerMemoryLine(String line) {
   final String l = line.trim();
-  if (l.startsWith('$kDistPeakMarker ')) {
-    final int? mb = int.tryParse(l.substring(kDistPeakMarker.length).trim());
-    return mb == null ? null : (peakMb: mb, overCap: null);
+  List<int>? numbers(String marker, int count) {
+    if (!l.startsWith('$marker ')) return null;
+    final List<int?> w = <int?>[
+      for (final String s
+          in l.substring(marker.length).trim().split(RegExp(r'\s+')))
+        int.tryParse(s),
+    ];
+    if (w.length != count || w.contains(null)) return null;
+    return <int>[for (final int? n in w) n!];
   }
-  if (l.startsWith('$kDistOverCapMarker ')) {
-    final List<String> w = l
-        .substring(kDistOverCapMarker.length)
-        .trim()
-        .split(RegExp(r'\s+'));
-    if (w.length != 2) return null;
-    final int? cap = int.tryParse(w[0]);
-    final int? seen = int.tryParse(w[1]);
-    if (cap == null || seen == null) return null;
-    return (peakMb: null, overCap: (capMb: cap, seenMb: seen));
+
+  final List<int>? peak = numbers(kDistPeakMarker, 1);
+  if (peak != null) return (peakMb: peak[0], overCap: null, memShort: null);
+  final List<int>? over = numbers(kDistOverCapMarker, 2);
+  if (over != null) {
+    return (
+      peakMb: null,
+      overCap: (capMb: over[0], seenMb: over[1]),
+      memShort: null,
+    );
+  }
+  final List<int>? short = numbers(kDistMemShortMarker, 4);
+  if (short != null) {
+    return (
+      peakMb: null,
+      overCap: null,
+      memShort: (
+        needMb: short[0],
+        availMb: short[1],
+        heldMb: short[2],
+        floorMb: short[3],
+      ),
+    );
   }
   return null;
 }

@@ -424,6 +424,101 @@ wp_work_end "\$state"
       timeout: const Timeout(Duration(minutes: 2)),
     );
 
+    group('memory admission (worker_proc.sh wp_mem_admit; 2026-12-02: '
+        'self-mac / self-linux took nothing for 40 min beside another '
+        'coordinator\'s slot)', () {
+      // The machine's available memory, as the test says it is: the rule is
+      // the same on every OS, only the reading differs (wp_mem_avail_mb).
+      String runner(String body) =>
+          '''
+. "$tool/worker_proc.sh"
+wp_mem_avail_mb() { echo "\$FAKE_AVAIL"; }
+$body
+''';
+      Map<String, String> env(int availMb, int needMb) => <String, String>{
+        'DIST_ALIVE_EVERY': '60',
+        'DIST_MEM_DIR': '$checkout/.mem',
+        'FAKE_AVAIL': '$availMb',
+        'DIST_MEM_NEED_MB': '$needMb',
+        'DIST_MEM_FLOOR_MB': '1000',
+      };
+
+      test('an admitted work holds back what it has not taken yet, so a '
+          'second admission cannot count that memory as free', () async {
+        File(
+          '$checkout/second.sh',
+        ).writeAsStringSync(runner('wp_mem_admit; echo "second=\$?"'));
+        File('$checkout/runner.sh').writeAsStringSync(
+          runner('''
+wp_work_begin "\$1" run
+echo admitted
+DIST_MEM_NEED_MB=5000 bash "$checkout/second.sh"
+DIST_MEM_NEED_MB=4000 bash "$checkout/second.sh"
+wp_work_end "\$1"
+ls "\$DIST_MEM_DIR" | grep -c '^res' || true
+'''),
+        );
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+          state,
+        ], environment: env(8000, 3000));
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        final List<String> out = '${r.stdout}'.trim().split('\n');
+        // 8000 available, 3000 held by the first, 1000 kept free.
+        expect(out, <String>['admitted', 'second=1', 'second=0', '1']);
+        expect(
+          '${r.stderr}',
+          contains('$kDistMemShortMarker 5000 8000 3000 1000'),
+        );
+      }, timeout: const Timeout(Duration(minutes: 2)));
+
+      test('a work the machine cannot give its estimate exits before it '
+          'starts anything, and says why', () async {
+        File('$checkout/runner.sh').writeAsStringSync(
+          runner('''
+wp_work_begin "\$1" run
+echo started
+'''),
+        );
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+          state,
+        ], environment: env(8000, 7500));
+        expect(r.exitCode, kDistMemShortExit);
+        expect('${r.stdout}', isNot(contains('started')));
+        expect('${r.stderr}'.trim(), '$kDistMemShortMarker 7500 8000 0 1000');
+        expect(File('$state/holder').existsSync(), isFalse);
+      }, timeout: const Timeout(Duration(minutes: 2)));
+
+      test('a reservation whose owner is gone, or that nobody renewed, '
+          'holds nothing back', () async {
+        Directory('$checkout/.mem').createSync(recursive: true);
+        final ProcessResult gone = await Process.run(bash, <String>[
+          '-c',
+          'echo \$\$',
+        ]);
+        final String dead = '${gone.stdout}'.trim();
+        File(
+          '$checkout/.mem/res.$dead',
+        ).writeAsStringSync('$dead 1 6000 0 9999999999\n');
+        File('$checkout/runner.sh').writeAsStringSync(
+          runner('''
+start=\$(wp_start \$\$)
+echo "\$\$ \$start 6000 0 1" > "\$DIST_MEM_DIR/res.stale"
+wp_mem_admit; echo "rc=\$?"
+ls "\$DIST_MEM_DIR" | grep '^res' || true
+'''),
+        );
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+          state,
+        ], environment: env(8000, 6000));
+        final List<String> out = '${r.stdout}'.trim().split('\n');
+        expect(out.first, 'rc=0', reason: '${r.stderr}');
+        expect(out.skip(1), hasLength(1), reason: 'only its own: $out');
+      }, timeout: const Timeout(Duration(minutes: 2)));
+    });
+
     test('the probe line is the one the coordinator drops', () {
       expect(
         File('$_scripts/worker_proc.sh').readAsStringSync(),
