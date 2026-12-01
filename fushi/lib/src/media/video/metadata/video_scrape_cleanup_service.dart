@@ -13,6 +13,8 @@ import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/source_library/source_kind_ui.dart'
+    show sourceKindUiOfDbValue;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
@@ -423,7 +425,7 @@ class VideoScrapeCleanupService {
           ? null
           : sources[sourceId];
       if (source == null ||
-          source.mediaKind != 'video' ||
+          sourceKindUiOfDbValue(source.mediaKind)?.videoScrape != true ||
           source.transport != 'local' ||
           !_isSupportedArtifactPath(artifact.artifactKind, target) ||
           protectedMediaPathKeys.contains(pathKey) ||

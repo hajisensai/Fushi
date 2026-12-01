@@ -1,0 +1,64 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:path/path.dart' as p;
+
+/// 来源种类只有一份登记（[SourceLibraryKind]，架构重构 E2）：代码里判「这个来源是什么种类
+/// / 能做什么」走登记（`SourceLibraryKind.tryParse` / `.dbValue`）或 app 能力表
+/// （`sourceKindUiOfDbValue(...)?.videoScrape` 等），不拿落库串和字面量比。
+///
+/// 边界：源码文本守卫，只认 `mediaKind ==/!= '<种类串>'`（含左右颠倒）这一种写法；
+/// 经中间变量转手的比较认不出——能力判断的行为由各能力面的测试兜底
+/// （`source_kind_registry_alignment_test.dart`）。
+RegExp _forward(String kinds) =>
+    RegExp(r"\bmediaKind\s*(==|!=)\s*'(" + kinds + r")'");
+
+RegExp _backward(String kinds) =>
+    RegExp(r"'(" + kinds + r")'\s*(==|!=)\s*[\w.?!]*\bmediaKind\b");
+
+void main() {
+  test('lib 里不按落库串字面量比较来源种类', () {
+    final String kinds = <String>[
+      for (final SourceLibraryKind k in SourceLibraryKind.values) k.dbValue,
+    ].join('|');
+    final RegExp forward = _forward(kinds);
+    final RegExp backward = _backward(kinds);
+    final List<String> roots = <String>[
+      'lib',
+      for (final FileSystemEntity e in Directory('../packages').listSync())
+        if (e is Directory && Directory(p.join(e.path, 'lib')).existsSync())
+          p.join(e.path, 'lib'),
+    ];
+    final List<String> hits = <String>[];
+    for (final String root in roots) {
+      for (final FileSystemEntity f in Directory(
+        root,
+      ).listSync(recursive: true, followLinks: false)) {
+        if (f is! File || !f.path.endsWith('.dart')) continue;
+        if (f.path.endsWith('.g.dart')) continue;
+        final List<String> lines = f.readAsLinesSync();
+        for (int i = 0; i < lines.length; i++) {
+          final String line = lines[i];
+          final int comment = line.indexOf('//');
+          final String code = comment < 0 ? line : line.substring(0, comment);
+          if (forward.hasMatch(code) || backward.hasMatch(code)) {
+            hits.add('${f.path}:${i + 1}: ${line.trim()}');
+          }
+        }
+      }
+    }
+    expect(hits, isEmpty, reason: '按种类登记 / 能力表判断，不比落库串：\n${hits.join('\n')}');
+  });
+
+  test('守卫抓得到两种写法（自检）', () {
+    final RegExp forward = _forward('video|book');
+    final RegExp backward = _backward('video|book');
+    expect(forward.hasMatch("if (source.mediaKind != 'video') {"), isTrue);
+    expect(backward.hasMatch("'book' == row.mediaKind"), isTrue);
+    expect(
+      forward.hasMatch('source.mediaKind != SourceLibraryKind.video.dbValue'),
+      isFalse,
+    );
+  });
+}
