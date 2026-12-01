@@ -1398,18 +1398,19 @@ class MihonManager extends ChangeNotifier {
         persisted: persisted,
       ),
     };
-    for (final MihonPreference item in updated) {
-      await database.upsertMangaSourcePreference(
-        MangaSourcePreferencesCompanion.insert(
-          extensionPackage: source.extensionPackage,
-          sourceId: source.sourceId,
-          preferenceKey: item.key,
-          preferenceType: item.kind.name,
-          valueJson: item.encodeValue(),
-          updatedAt: DateTime.now().millisecondsSinceEpoch,
-        ),
-      );
-    }
+    final int updatedAt = DateTime.now().millisecondsSinceEpoch;
+    await database
+        .upsertMangaSourcePreferences(<MangaSourcePreferencesCompanion>[
+          for (final MihonPreference item in updated)
+            MangaSourcePreferencesCompanion.insert(
+              extensionPackage: source.extensionPackage,
+              sourceId: source.sourceId,
+              preferenceKey: item.key,
+              preferenceType: item.kind.name,
+              valueJson: item.encodeValue(),
+              updatedAt: updatedAt,
+            ),
+        ]);
     return updated;
   }
 
@@ -1478,27 +1479,36 @@ class MihonManager extends ChangeNotifier {
     return p.normalize(p.join(rootDirectory.path, extension.apkPath));
   }
 
+  /// 解码结果挂在库返回的那份快照对象上：库在 `manga_source_preferences` 没变时
+  /// 返回同一个不可变列表（见 [FushiDatabase.getMangaSourcePreferences]），热路径
+  /// （逐张页图、列表、搜索）就既不查库也不重复解码；库一变就换新列表，旧解码随之失效。
+  static final Expando<List<MihonPreference>> _decodedPreferences =
+      Expando<List<MihonPreference>>('mihonDecodedPreferences');
+
   Future<List<MihonPreference>> _readPersistedPreferences(
     MangaOnlineSourceRow source,
   ) async {
     final List<MangaSourcePreferenceRow> rows = await database
         .getMangaSourcePreferences(source.extensionPackage, source.sourceId);
-    return rows
-        .map((MangaSourcePreferenceRow row) {
-          final MihonPreferenceKind kind = MihonPreferenceKind.values
-              .firstWhere(
-                (MihonPreferenceKind value) => value.name == row.preferenceType,
-                orElse: () => MihonPreferenceKind.unsupported,
-              );
-          return MihonPreference(
-            key: row.preferenceKey,
-            kind: kind,
-            title: row.preferenceKey,
-            value: jsonDecode(row.valueJson),
-          );
-        })
-        .toList(growable: false);
+    return _decodedPreferences[rows] ??= _decodePreferences(rows);
   }
+
+  static List<MihonPreference> _decodePreferences(
+    List<MangaSourcePreferenceRow> rows,
+  ) => List<MihonPreference>.unmodifiable(
+    rows.map((MangaSourcePreferenceRow row) {
+      final MihonPreferenceKind kind = MihonPreferenceKind.values.firstWhere(
+        (MihonPreferenceKind value) => value.name == row.preferenceType,
+        orElse: () => MihonPreferenceKind.unsupported,
+      );
+      return MihonPreference(
+        key: row.preferenceKey,
+        kind: kind,
+        title: row.preferenceKey,
+        value: jsonDecode(row.valueJson),
+      );
+    }),
+  );
 
   /// 给一批可安装扩展附上公开下载量。
   ///

@@ -403,17 +403,19 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
           .write(MangaExtensionsCompanion(enabled: Value(enabled)));
 
   Future<void> deleteMangaExtension(String packageName) =>
-      transaction(() async {
-        await (delete(
-          mangaSourcePreferences,
-        )..where((t) => t.extensionPackage.equals(packageName))).go();
-        await (delete(
-          mangaOnlineSources,
-        )..where((t) => t.extensionPackage.equals(packageName))).go();
-        await (delete(
-          mangaExtensions,
-        )..where((t) => t.packageName.equals(packageName))).go();
-      });
+      _writeMangaSourcePreferences(
+        () => transaction(() async {
+          await (delete(
+            mangaSourcePreferences,
+          )..where((t) => t.extensionPackage.equals(packageName))).go();
+          await (delete(
+            mangaOnlineSources,
+          )..where((t) => t.extensionPackage.equals(packageName))).go();
+          await (delete(
+            mangaExtensions,
+          )..where((t) => t.packageName.equals(packageName))).go();
+        }),
+      );
 
   Future<List<MangaOnlineSourceRow>> getMangaOnlineSources({
     String? mediaKind,
@@ -485,33 +487,91 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
             ),
           );
 
+  // ── manga_source_preferences：唯一真值 + 本连接的读缓存 ──────────────
+  // 本表是 Mihon / Aniyomi 源偏好的唯一真值；扩展宿主（桌面 sidecar、Android
+  // 原生宿主）的 SharedPreferences 只是按台账（`HostPreferenceSnapshot`）同步的
+  // 缓存。每次桥调用（列表、搜索、取流、逐张页图）都要带上整份快照，所以读路径
+  // 走本连接内的内存快照，不再每次查库。
+  //
+  // 失效只挂在下面这一个写闸门上：本表的写入一律经 [_writeMangaSourcePreferences]
+  // （守卫 `manga_source_preferences_cache_guard_test.dart` 钉住，新写法绕过闸门
+  // 即红）。还原备份覆盖的是库文件、恢复后换一代连接，本连接的缓存随连接一起丢，
+  // 不需要也不能在这里失效。
+
+  /// `(extensionPackage, sourceId)` → 按 preferenceKey 排好序的不可变快照。
+  final Map<(String, String), List<MangaSourcePreferenceRow>>
+  _mangaSourcePreferenceCache =
+      <(String, String), List<MangaSourcePreferenceRow>>{};
+
+  /// 每次写闸门开 / 关都加一：读在查库期间若跨过了一次写，结果可能是写之前的
+  /// 旧值，这时只返回、不进缓存。
+  int _mangaSourcePreferenceGeneration = 0;
+
+  Future<T> _writeMangaSourcePreferences<T>(Future<T> Function() write) async {
+    _invalidateMangaSourcePreferenceCache();
+    try {
+      return await write();
+    } finally {
+      _invalidateMangaSourcePreferenceCache();
+    }
+  }
+
+  void _invalidateMangaSourcePreferenceCache() {
+    _mangaSourcePreferenceGeneration++;
+    _mangaSourcePreferenceCache.clear();
+  }
+
+  /// 一个源的偏好快照（按 preferenceKey 排序、不可变）。同一连接上重复读命中内存。
   Future<List<MangaSourcePreferenceRow>> getMangaSourcePreferences(
     String extensionPackage,
     String sourceId,
-  ) =>
-      (select(mangaSourcePreferences)
-            ..where(
-              (t) =>
-                  t.extensionPackage.equals(extensionPackage) &
-                  t.sourceId.equals(sourceId),
-            )
-            ..orderBy([(t) => OrderingTerm(expression: t.preferenceKey)]))
-          .get();
+  ) async {
+    final (String, String) key = (extensionPackage, sourceId);
+    final List<MangaSourcePreferenceRow>? cached =
+        _mangaSourcePreferenceCache[key];
+    if (cached != null) return cached;
+    final int generation = _mangaSourcePreferenceGeneration;
+    final List<MangaSourcePreferenceRow> rows =
+        List<MangaSourcePreferenceRow>.unmodifiable(
+          await (select(mangaSourcePreferences)
+                ..where(
+                  (t) =>
+                      t.extensionPackage.equals(extensionPackage) &
+                      t.sourceId.equals(sourceId),
+                )
+                ..orderBy([(t) => OrderingTerm(expression: t.preferenceKey)]))
+              .get(),
+        );
+    if (generation == _mangaSourcePreferenceGeneration) {
+      _mangaSourcePreferenceCache[key] = rows;
+    }
+    return rows;
+  }
 
-  Future<void> upsertMangaSourcePreference(
-    MangaSourcePreferencesCompanion preference,
-  ) => into(mangaSourcePreferences).insertOnConflictUpdate(preference);
+  /// 一次偏好回读的全部值在一个事务里落库：读者要么看到改之前、要么看到改之后的
+  /// 整份快照，不会读到一半新一半旧。
+  Future<void> upsertMangaSourcePreferences(
+    List<MangaSourcePreferencesCompanion> preferences,
+  ) => _writeMangaSourcePreferences(
+    () => transaction(() async {
+      for (final MangaSourcePreferencesCompanion preference in preferences) {
+        await into(mangaSourcePreferences).insertOnConflictUpdate(preference);
+      }
+    }),
+  );
 
   Future<void> clearMangaSourcePreferences(
     String extensionPackage,
     String sourceId,
-  ) =>
-      (delete(mangaSourcePreferences)..where(
-            (t) =>
-                t.extensionPackage.equals(extensionPackage) &
-                t.sourceId.equals(sourceId),
-          ))
-          .go();
+  ) => _writeMangaSourcePreferences(
+    () =>
+        (delete(mangaSourcePreferences)..where(
+              (t) =>
+                  t.extensionPackage.equals(extensionPackage) &
+                  t.sourceId.equals(sourceId),
+            ))
+            .go(),
+  );
 
   Future<List<MangaTrustedSignerRow>> getMangaTrustedSigners() =>
       select(mangaTrustedSigners).get();
