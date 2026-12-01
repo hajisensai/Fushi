@@ -6416,6 +6416,7 @@
   "manga_reader_bubble_zoom_hover_dwell": "Hover to zoom",
   "manga_reader_bubble_zoom_hover_off": "Off",
   "manga_reader_bubble_zoom_scale": "Zoom level",
+  "manga_reader_chapter_not_listed": "This chapter is no longer in the chapter list",
   "manga_reader_color_filter_color": "Filter color",
   "manga_reader_color_filter_opacity": "Filter opacity",
   "manga_reader_contrast": "Contrast",

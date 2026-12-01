@@ -6416,6 +6416,7 @@
   "manga_reader_bubble_zoom_hover_dwell": "호버하면 확대",
   "manga_reader_bubble_zoom_hover_off": "끄기",
   "manga_reader_bubble_zoom_scale": "확대 배율",
+  "manga_reader_chapter_not_listed": "This chapter is no longer in the chapter list",
   "manga_reader_color_filter_color": "필터 색상",
   "manga_reader_color_filter_opacity": "필터 불투명도",
   "manga_reader_contrast": "대비",
