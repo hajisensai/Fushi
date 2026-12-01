@@ -113,7 +113,10 @@ VideoDownloadBackendIdentity buildVideoDownloadBackendIdentity({
   }
   final String address = normalizeQbBackendAddress(config.baseUrl);
   if (address.isEmpty) {
-    throw ArgumentError('qBittorrent address must not be empty');
+    // 设置里还没填 qBittorrent 地址：用户配置的运行期状态，不是调用方违约。
+    throw const VideoDownloadBackendUnavailable(
+      'Set the qBittorrent address in download settings.',
+    );
   }
   final String identity = _sha256(
     'qbittorrent|$address|${config.username.trim()}',
