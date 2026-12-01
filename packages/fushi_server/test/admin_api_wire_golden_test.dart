@@ -86,6 +86,11 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     configFile = File(p.join(tmp.path, 'fushi_server.yaml'));
     EpubStorage.debugBaseDirectoryOverride = null;
+    // 存储占用把「本进程的会话临时目录」算进缓存类目。那个目录按进程唯一，同一进程里并发
+    // 跑的别的测试文件也往里写，基线不能随它们变：换成这个测试自己的临时根（只在本 isolate
+    // 生效）。
+    debugScratchRootOverride = Directory(p.join(tmp.path, 'scratch'))
+      ..createSync();
   });
 
   tearDown(() async {
@@ -94,6 +99,7 @@ void main() {
     EpubStorage.debugBaseDirectoryOverride = null;
     enginePaths = const UninstalledEnginePaths();
     AudiobookStorage.documentsRootResolver = null;
+    debugScratchRootOverride = null;
     try {
       await tmp.delete(recursive: true);
     } catch (_) {}

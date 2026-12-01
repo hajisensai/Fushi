@@ -318,6 +318,11 @@ class SyncRepository {
   // 行为开关，随备份恢复（与上面两个自动同步开关同类）。
   static const _keySrsAutoSync = 'srs_sync_auto';
   static const _keyLastSyncMs = 'sync_last_sync_ms';
+  // 已废弃的 "SMB"（实为 WebDAV 网关）后端的存量键：只有一次性迁移
+  // [migrateSmbToWebDav] 读它们、读完删掉。键名冻结，不得被别的功能复用。
+  static const _keyLegacySmbUrl = 'sync_smb_webdav_url';
+  static const _keyLegacySmbUsername = 'sync_smb_username';
+  static const _keyLegacySmbPassword = 'sync_smb_password';
   static const _keyCollectionsBaselineMs = 'sync_collections_baseline_ms';
   // 删除墓碑消费的因果基线：描述「本设备见过远端删除标记到什么时刻」。远端墓碑
   // deletedAt 晚于它才是「新闻」（弹逐条确认），早于它视为本设备已处理过、不再反复弹。
@@ -857,13 +862,9 @@ class SyncRepository {
   /// `sync_smb_*` 死键。仅当对应 WebDAV 字段为空时才搬运，绝不覆盖用户已有的
   /// WebDAV 配置。幂等：无 SMB 数据时是 no-op。
   ///
-  /// 用原始 key 字符串而非常量，因为 SMB 的 key 常量已随后端一并删除；迁移代码
-  /// 必须独立于已删除的符号。
+  /// 键名是迁移自己的存量常量（[_keyLegacySmbUrl] 等），与已随后端删除的 SMB 符号
+  /// 无关。
   Future<void> migrateSmbToWebDav() async {
-    const String kSmbUrl = 'sync_smb_webdav_url';
-    const String kSmbUser = 'sync_smb_username';
-    const String kSmbPass = 'sync_smb_password';
-
     final String? backend = await _db.getPref(_keyBackendType);
     if (backend == 'smb') {
       // All-or-nothing: only seed WebDAV from SMB when there's no existing
@@ -871,10 +872,10 @@ class SyncRepository {
       // from the other) when the user had configured both.
       final bool hasWebDav = (await _db.getPref(_keyWebDavUrl)) != null;
       if (!hasWebDav) {
-        final String? smbUrl = await _db.getPref(kSmbUrl);
-        final String? smbUser = await _db.getPref(kSmbUser);
+        final String? smbUrl = await _db.getPref(_keyLegacySmbUrl);
+        final String? smbUser = await _db.getPref(_keyLegacySmbUsername);
         // 密码以 base64 存储，原样搬运（不解码再编码，避免双重编码）。
-        final String? smbPass = await _db.getPref(kSmbPass);
+        final String? smbPass = await _db.getPref(_keyLegacySmbPassword);
         if (smbUrl != null) await _setString(_keyWebDavUrl, smbUrl);
         if (smbUser != null) await _setString(_keyWebDavUsername, smbUser);
         if (smbPass != null) await _setString(_keyWebDavPassword, smbPass);
@@ -883,9 +884,9 @@ class SyncRepository {
     }
 
     for (final String k in const <String>[
-      kSmbUrl,
-      kSmbUser,
-      kSmbPass,
+      _keyLegacySmbUrl,
+      _keyLegacySmbUsername,
+      _keyLegacySmbPassword,
       'sync_smb_host',
       'sync_smb_share',
       'sync_smb_domain',
@@ -2038,6 +2039,32 @@ class SyncRepository {
   /// （[_perChannelDeviceLocalBases] × [SyncChannelScope.all]）。漏登的后果不是编译错误
   /// 而是静默泄漏——基线会随备份跨设备携带。
   static final List<PrefKeyDef> prefKeyDefs = <PrefKeyDef>[
+    // 不分槽的旧冷却戳：拆成按通道分槽的键后只作 [getLastSyncMs] 的读回退，不再写。
+    // 策略与拆键前一致：不在设备本地清单里（冷却戳随备份恢复），名字是 `sync_` 通道
+    // 配置的形状，不跨设备同步。
+    PrefKey.raw(
+      _keyLastSyncMs,
+      policy: PrefPolicy.profileUnsynced,
+      kind: PrefKind.state,
+    ),
+    // 已废弃 SMB 后端的存量键（见 [migrateSmbToWebDav]）：迁移读完即删。策略是它们
+    // 未登记时按名字形状得到的那一份（`sync_` 不同步；密码按凭据不出境），登记不改变
+    // 任何通道的行为。
+    PrefKey.raw(
+      _keyLegacySmbUrl,
+      policy: PrefPolicy.profileUnsynced,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.raw(
+      _keyLegacySmbUsername,
+      policy: PrefPolicy.profileUnsynced,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.raw(
+      _keyLegacySmbPassword,
+      policy: PrefPolicy.credentialOnly,
+      kind: PrefKind.setting,
+    ),
     // 楽天ブックス书籍检索凭据：用户自己注册的应用凭据，只留在这台设备。
     // 楽天ブックス书籍检索凭据：键名没有 api_key / token 形状，必须点名。也在
     // deviceLocalPrefKeys 中。

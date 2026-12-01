@@ -3834,12 +3834,24 @@ class AppModel
   /// 有界面的入口（主界面 [initialise]；查词弹窗 / 悬浮词典 / 第二块屏共用的
   /// [initialiseForDictionaryPopup]）开主库时用的判据：再把判据上的每一次写入拒绝接到
   /// 「已迁移只读」提示（[showStorageReadonlyRejections]）。无界面的复习写入引擎不接。
+  ///
+  /// 提示的订阅是进程级常驻的（不握某一代连接、换库不重建）：登记在 [_processLifetime]
+  /// 上，[dispose] 统一收尾。
   StorageReadonlyAuthority get _storageReadonlyWithNotices {
-    _storageReadonlyNotices ??= showStorageReadonlyRejections(storageReadonly);
+    _storageReadonlyNoticesSlot.obtain(
+      _processLifetime,
+      () => showStorageReadonlyRejections(storageReadonly),
+    );
     return _installedStorageReadonly;
   }
 
-  StreamSubscription<StorageReadonlyException>? _storageReadonlyNotices;
+  late final OwnedSlot<StreamSubscription<StorageReadonlyException>>
+  _storageReadonlyNoticesSlot =
+      OwnedSlot<StreamSubscription<StorageReadonlyException>>(
+        'storageReadonlyNotices',
+        (StreamSubscription<StorageReadonlyException> notices) =>
+            notices.cancel(),
+      );
 
   /// 已迁移只读态的偏好（Fushi 迁移 P1-4，见 [MigrationReadonlyPref]）。只给
   /// [storageReadonly] 与初始化收尾（那时判据的「初始化完成」一项还没置位）读；
@@ -14073,7 +14085,6 @@ class AppModel
     // （这里就是空操作），测试 seam 接的连接归测试。下面只剩进程级的常驻服务。
     unawaited(_session?.detach());
     unawaited(_processLifetime.close());
-    unawaited(_storageReadonlyNotices?.cancel());
     // BUG-913：对称释放 initialise() 起的 4 个 app-wide 常驻子系统。dispose 是同步的、
     // 这些 stop 多为 Future → fire-and-forget（unawaited）；先停常驻服务，再走现有
     // notifier/repo dispose，最后 super.dispose()。
