@@ -1,8 +1,7 @@
 import 'dart:async';
 
 import 'package:fushi_engine/media/video/host_episode_index.dart';
-import 'package:drift/drift.dart' show TableUpdateQuery;
-import 'package:flutter/foundation.dart' show debugPrint, mapEquals;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_remote_channel.dart';

@@ -143,6 +143,12 @@ abstract final class OpsGateReads {
       1,
       '视频设置回显：外部发现源可不可用',
     ),
+    Allowance(
+      'fushi/lib/src/ops/settings_flow_ops_dialogs.dart',
+      platform,
+      2,
+      '自定义图标的回包按平台选提示文案（Android 建快捷方式 / 桌面换窗口图标，不拒绝调用）',
+    ),
     // ALLOWANCES-END
   ];
 

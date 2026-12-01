@@ -116,7 +116,7 @@ void main() {
     // 每次 build 都是一套新宿主：引擎装配一个 isolate 只许装一次，换装配先复位。
     resetEngineBindings();
     installServerHostBindings(config: config, paths: paths, log: log);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final HeadlessHost host = HeadlessHost(
       srsRwkvHttpClient: noNetworkHttpClient,

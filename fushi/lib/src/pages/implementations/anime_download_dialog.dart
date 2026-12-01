@@ -200,7 +200,7 @@ DownloadTaskEntry animeDownloadTaskEntry({
     AnimeDownloadPlan.kindAudiobook => DownloadTaskKind.audiobook,
     _ => DownloadTaskKind.video,
   };
-  final TorrentPhase? observed = stats == null ? null : stats.phase;
+  final TorrentPhase? observed = stats?.phase;
   final DownloadTaskStatus status = switch (plan.status) {
     AnimeDownloadPlan.statusImported => DownloadTaskStatus.completed,
     AnimeDownloadPlan.statusFailed => DownloadTaskStatus.attention,
@@ -2887,7 +2887,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     final AppModel appModel = ref.read(appProvider);
     final bool imported = plan.status == AnimeDownloadPlan.statusImported;
     final bool failed = plan.status == AnimeDownloadPlan.statusFailed;
-    final TorrentPhase? observed = stats == null ? null : stats.phase;
+    final TorrentPhase? observed = stats?.phase;
     final bool paused = observed == TorrentPhase.paused;
     // 后端不支持暂停控制时两个槽位都留 null——摆出来点了没反应比没有更糟。
     final bool pauseCapable = _pauseCapable;
@@ -3124,7 +3124,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     // BUG-1296：百分比只依赖 progress；观测值缺席就只渲染百分比，不整条消失。
     // TODO-2481：再补状态文本 / ETA / 分享率 —— 三者都是增强位，算不出
     // （未知词 / 零速度 / 零分母）就整段不渲染，绝不把百分比一起吞掉。
-    final TorrentPhase? displayStatus = stats == null ? null : stats.phase;
+    final TorrentPhase? displayStatus = stats?.phase;
     final String? statusLabel = displayStatus == null
         ? null
         : _torrentStatusLabel(displayStatus);

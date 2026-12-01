@@ -32,13 +32,16 @@ import 'dart:async';
 import 'package:fushi_core/src/database/pref_codec.dart';
 import 'package:fushi_core/src/prefs/load_state.dart';
 import 'package:fushi_core/src/prefs/pref_key.dart';
+import 'package:fushi_core/src/prefs/raw_pref_access.dart';
 
 /// [PrefsCore] 的持久层：`preferences` 表的整表读与按键写。
 abstract interface class PrefsBacking {
   /// 整表（键 → 原始编码值）。
+  @rawPrefAccess
   Future<Map<String, String>> readAllPrefs();
 
   /// 单行现读（跨进程水位用）。
+  @rawPrefAccess
   Future<String?> readPref(String key);
 
   /// 写一组键（一个逻辑设置的多个键必须同事务落盘）。[ticket] 是这次乐观写的在途凭据：
