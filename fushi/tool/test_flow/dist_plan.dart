@@ -5,6 +5,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'test_entry.dart';
 
@@ -18,6 +19,13 @@ import 'test_entry.dart';
 /// suites, analyze and Android compile checks.
 enum DistPlatform { windows, macos, linux }
 
+/// The platform of the machine this runs on: this machine's node.
+DistPlatform distHostPlatform() => Platform.isWindows
+    ? DistPlatform.windows
+    : Platform.isMacOS
+    ? DistPlatform.macos
+    : DistPlatform.linux;
+
 /// Platforms a manual pin (dist_affinity.json) or an integration test
 /// (dist_itests.json) may name: a Linux pin would strand its suite in every
 /// config without a Linux worker, and integration tests have no Linux path.
@@ -26,13 +34,143 @@ const Set<DistPlatform> kDistPinnablePlatforms = <DistPlatform>{
   DistPlatform.macos,
 };
 
-/// Tags whose suites need a worker that declared the matching capability
-/// (see fushi/dart_test.yaml: they need real local fixtures or tools).
-const Set<String> kDistCapabilityTags = <String>{
+/// Capabilities only a worker's owner can vouch for (real local fixtures,
+/// the golden reference platform, a device for integration tests): a test
+/// asks for them with a tag, a node has them when its workers.local.json
+/// entry lists them.
+const Set<String> kDistConfiguredCapabilities = <String>{
   'golden',
   'realdata',
-  'ffmpeg',
-  'chrome',
+  kDistItestCapability,
+};
+
+/// How a node finds out it has a host executable (the scheduler daemon's
+/// probe: sched_daemon.dart for this machine, worker_slot.sh `exes` for a
+/// remote one).
+enum DistExeProbe {
+  /// One of [DistHostExecutable.programs] is a command on PATH.
+  onPath,
+
+  /// A Chrome of [kDistChromeCandidates] (or CHROME_PATH) that really
+  /// renders headless: installed is not enough, on a Mac reached over ssh
+  /// without a graphical session it crashes at start (2026-11, wight-mac).
+  headlessChrome,
+}
+
+/// Where a headless Chrome is looked for: the same list as the browser
+/// harness (tool/reader_pitch_headless/cdp_client.mjs resolveChrome) and
+/// worker_slot.sh `exes` (dist_host_exe_guard_test.dart keeps them equal).
+const List<String> kDistChromeCandidates = <String>[
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+];
+
+/// A program on the host that some tests start and not every worker has.
+/// A test file needs [capability] when its code starts the program (see
+/// [distHostExecutablesNeeded]); a node has it when its probe found it.
+class DistHostExecutable {
+  const DistHostExecutable({
+    required this.capability,
+    required this.programs,
+    this.probe = DistExeProbe.onPath,
+    this.helpers = const <String>{},
+    this.markers = const <List<String>>[],
+  });
+
+  /// The capability (and test tag) name.
+  final String capability;
+
+  /// The program names as a test writes them in code (string literals):
+  /// together with a process launch in the same file they mean the file
+  /// starts it. [DistExeProbe.onPath]: the node has the capability when
+  /// any of them is a command on its PATH.
+  final Set<String> programs;
+
+  final DistExeProbe probe;
+
+  /// Test helper libraries (import paths, matched at the end of an import
+  /// URI) that start the program for whoever imports them.
+  final Set<String> helpers;
+
+  /// Other code that starts it by an indirect route, each a token sequence:
+  /// `'text'` is a string literal with that text, anything else a word or
+  /// punctuation character.
+  final List<List<String>> markers;
+}
+
+/// Every host executable a test may need. The class of tests this keeps
+/// right: a suite that starts one is sent only to nodes whose probe found
+/// it (2026-11-30: a node script test started node on wight-mac, which has
+/// none, and failed there only). dist_host_exe_guard_test.dart keeps the
+/// registry complete: every program a test starts by name is either here or
+/// in [kDistBaselinePrograms].
+const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
+  DistHostExecutable(
+    capability: 'node',
+    programs: <String>{'node', 'node.exe', 'nodejs'},
+    helpers: <String>{'helpers/node_runtime.dart'},
+  ),
+  DistHostExecutable(
+    capability: 'ffmpeg',
+    programs: <String>{'ffmpeg', 'ffmpeg.exe', 'ffprobe', 'ffprobe.exe'},
+    helpers: <String>{'helpers/unified_ffmpeg.dart'},
+  ),
+  DistHostExecutable(
+    capability: 'python',
+    programs: <String>{'python', 'python3', 'python.exe'},
+    helpers: <String>{'helpers/native_registry.dart'},
+  ),
+  DistHostExecutable(
+    capability: 'chrome',
+    programs: <String>{'chrome', 'chrome.exe', 'chromium', 'google-chrome'},
+    probe: DistExeProbe.headlessChrome,
+    markers: <List<String>>[
+      <String>["'CHROME_EXECUTABLE'"],
+      <String>['chromeAvailableVia'],
+      <String>['needsChrome', ':', 'true'],
+    ],
+  ),
+];
+
+/// Programs tests start by name that every worker of the platform the test
+/// runs them on has (the toolchain and the OS's own tools): no capability.
+const Set<String> kDistBaselinePrograms = <String>{
+  'attrib',
+  'bash',
+  'chmod',
+  'cmd',
+  'cmd.exe',
+  'conhost.exe',
+  'dart',
+  'explorer',
+  'flutter',
+  'git',
+  'grep',
+  'kill',
+  'pgrep',
+  'pkill',
+  'powershell',
+  'powershell.exe',
+  'sh',
+  'tar',
+  'taskkill',
+  'taskkill.exe',
+  'tasklist',
+  'where',
+  'which',
+};
+
+/// The capability tags a test can carry: the configured ones and one per
+/// host executable (a tag is still honoured for a launch the scan cannot
+/// see).
+final Set<String> kDistCapabilityTags = <String>{
+  ...kDistConfiguredCapabilities,
+  for (final DistHostExecutable e in kDistHostExecutables) e.capability,
 };
 
 /// Where one suite has to run, derived from its source text.
@@ -50,31 +188,49 @@ class SuiteRequirement {
   final Set<String> capabilities;
 }
 
-final RegExp _platformCheck = RegExp(r'Platform\.is(Windows|MacOS)\b');
-final RegExp _testOn = RegExp(r'''@TestOn\(\s*['"]([^'"]*)['"]''');
-final RegExp _tagsAnnotation = RegExp(r'@Tags\(([^)]*)\)');
-final RegExp _tagsNamedArg = RegExp(
-  r'''\btags:\s*(?:const\s+)?(?:<String>\s*)?(\[[^\]]*\]|'[^']*'|"[^"]*")''',
-);
-final RegExp _quoted = RegExp(r'''['"]([A-Za-z0-9_-]+)['"]''');
-
 /// Reads the platform gates and capability tags out of a test file.
 ///
-/// Static and file-level on purpose: one `Platform.isWindows` anywhere pins
-/// the whole file to Windows, which over-pins a little but never lets a
-/// Windows-only branch be silently skipped on a Mac.
+/// Static and file-level on purpose: one `Platform.isWindows` anywhere in
+/// the code pins the whole file to Windows, which over-pins a little but
+/// never lets a Windows-only branch be silently skipped on a Mac.
+///
+/// Only code counts, never the text of a string or a comment (2026-11-30:
+/// sched_dist_job_test writes a fixture file containing a Linux test-on
+/// annotation and was pinned to Linux by it): the source is tokenized
+/// ([_dartTokens]); `@TestOn` / `@Tags` count only as the file's leading
+/// annotations (the library's, where package:test reads them), `tags:` and
+/// `testOn:` only as named arguments in code, `Platform.isX` only as code
+/// (an interpolation inside a string is code). A test's own `testOn:` gates
+/// like a platform check: it pins to the Windows / macOS its selector
+/// admits when it does not admit every platform.
 SuiteRequirement scanSuiteRequirement(String source) {
+  final List<_Tok> toks = _dartTokens(source);
   final Set<DistPlatform> platforms = <DistPlatform>{};
-  for (final RegExpMatch m in _platformCheck.allMatches(source)) {
-    platforms.add(
-      m.group(1) == 'Windows' ? DistPlatform.windows : DistPlatform.macos,
-    );
+  for (int i = 0; i + 2 < toks.length; i++) {
+    if (toks[i].isWord('Platform') && toks[i + 1].isPunct('.')) {
+      final _Tok what = toks[i + 2];
+      if (what.isWord('isWindows')) platforms.add(DistPlatform.windows);
+      if (what.isWord('isMacOS')) platforms.add(DistPlatform.macos);
+    }
   }
+  for (int i = 0; i + 2 < toks.length; i++) {
+    final String? selector = toks[i + 2].string;
+    if (!toks[i].isWord('testOn') ||
+        !toks[i + 1].isPunct(':') ||
+        selector == null) {
+      continue;
+    }
+    final Set<DistPlatform> one = platformsAdmittedBy(selector);
+    if (one.length < DistPlatform.values.length) {
+      platforms.addAll(one.where(kDistPinnablePlatforms.contains));
+    }
+  }
+  final List<(String, List<_Tok>)> annotations = _leadingAnnotations(toks);
   // Every selector has to admit the platform (a file carries one, on its
   // library): where one does not, nothing of the file is loaded.
   Set<DistPlatform>? admitted;
-  for (final RegExpMatch m in _testOn.allMatches(source)) {
-    final Set<DistPlatform> one = platformsAdmittedBy(m.group(1)!);
+  for (final String selector in _testOnSelectors(annotations)) {
+    final Set<DistPlatform> one = platformsAdmittedBy(selector);
     admitted = admitted == null ? one : admitted.intersection(one);
   }
   if (admitted != null &&
@@ -88,15 +244,359 @@ SuiteRequirement scanSuiteRequirement(String source) {
       ..addAll(narrowed.isEmpty ? admitted : narrowed);
   }
   final Set<String> capabilities = <String>{};
-  for (final RegExp pattern in <RegExp>[_tagsAnnotation, _tagsNamedArg]) {
-    for (final RegExpMatch m in pattern.allMatches(source)) {
-      for (final RegExpMatch q in _quoted.allMatches(m.group(1)!)) {
-        final String tag = q.group(1)!;
-        if (kDistCapabilityTags.contains(tag)) capabilities.add(tag);
+  void addTags(Iterable<_Tok> value) {
+    for (final _Tok t in value) {
+      final String? tag = t.string;
+      if (tag != null && kDistCapabilityTags.contains(tag)) {
+        capabilities.add(tag);
       }
     }
   }
+
+  for (final (String name, List<_Tok> args) in annotations) {
+    if (name == 'Tags') addTags(args);
+  }
+  for (int i = 0; i + 2 < toks.length; i++) {
+    if (!toks[i].isWord('tags') || !toks[i + 1].isPunct(':')) continue;
+    // `tags: 'x'`, `tags: ['x', 'y']`, `tags: const <String>['x']`.
+    int j = i + 2;
+    if (toks[j].isWord('const')) j++;
+    if (j < toks.length && toks[j].isPunct('<')) {
+      while (j < toks.length && !toks[j].isPunct('>')) {
+        j++;
+      }
+      j++;
+    }
+    if (j >= toks.length) continue;
+    if (toks[j].string != null) {
+      addTags(<_Tok>[toks[j]]);
+    } else if (toks[j].isPunct('[')) {
+      final List<_Tok> list = <_Tok>[];
+      for (j++; j < toks.length && !toks[j].isPunct(']'); j++) {
+        list.add(toks[j]);
+      }
+      addTags(list);
+    }
+  }
+  capabilities.addAll(_hostExecutablesStarted(toks));
   return SuiteRequirement(platforms: platforms, capabilities: capabilities);
+}
+
+/// The host executables ([kDistHostExecutables], by capability) the code
+/// of a Dart file starts: a program name of one as a string literal in a
+/// file that starts processes (`Process.start` / `run` / `runSync`), an
+/// import of one of its [DistHostExecutable.helpers], or one of its
+/// [DistHostExecutable.markers]. Only code counts, as in
+/// [scanSuiteRequirement] (which adds these to a suite's requirement): a
+/// name in a comment or inside a longer string does not.
+///
+/// By name rather than by the first argument of the call on purpose: tests
+/// pick the program into a variable first (`for (name in ['node.exe',
+/// 'node'])`, `nodeExe = ...`), and a requirement that is not seen sends the
+/// suite to a node without the program, where it fails or skips there only.
+Set<String> distHostExecutablesStarted(String source) =>
+    _hostExecutablesStarted(_dartTokens(source));
+
+/// Like [distHostExecutablesStarted], by program name only (no helper
+/// import, no marker): what a helper library must be registered for in
+/// [DistHostExecutable.helpers] (dist_host_exe_guard_test.dart).
+Set<String> distHostExecutablesNamed(String source) =>
+    _hostExecutablesStarted(_dartTokens(source), byNameOnly: true);
+
+/// The programs [source]'s code starts by a string literal written as the
+/// first argument of `Process.start` / `run` / `runSync` (the last path
+/// segment of it): what dist_host_exe_guard_test.dart checks against
+/// [kDistHostExecutables] and [kDistBaselinePrograms].
+Set<String> distProgramsStartedByName(String source) {
+  final List<_Tok> toks = _dartTokens(source);
+  final Set<String> out = <String>{};
+  for (int i = 0; i + 4 < toks.length; i++) {
+    if (!_isProcessLaunch(toks, i)) continue;
+    final String? program = toks[i + 4].string;
+    if (program == null || program.isEmpty) continue;
+    out.add(program.split(RegExp(r'[/\\]')).last);
+  }
+  return out;
+}
+
+/// `Process . start|run|runSync (` at [i].
+bool _isProcessLaunch(List<_Tok> toks, int i) =>
+    i + 3 < toks.length &&
+    toks[i].isWord('Process') &&
+    toks[i + 1].isPunct('.') &&
+    (toks[i + 2].isWord('start') ||
+        toks[i + 2].isWord('run') ||
+        toks[i + 2].isWord('runSync')) &&
+    toks[i + 3].isPunct('(');
+
+/// Words after which `[` opens a list literal rather than an index.
+const Set<String> _kListAfter = <String>{
+  'await',
+  'case',
+  'const',
+  'else',
+  'final',
+  'in',
+  'return',
+  'var',
+  'yield',
+};
+
+/// The string literal at [i] is a key, not a value that could name a
+/// program: a map key (`{'node': ...}`, `, 'node': ...`), a switch case
+/// (`case 'node':`) or an index (`row['node']`). (2026-11-30:
+/// sched_dist_job_test reads `batch['node']` and starts git.)
+bool _isLookupKey(List<_Tok> toks, int i) {
+  final _Tok? before = i > 0 ? toks[i - 1] : null;
+  final _Tok? after = i + 1 < toks.length ? toks[i + 1] : null;
+  if (after != null && after.isPunct(':')) {
+    return before != null &&
+        (before.isPunct('{') || before.isPunct(',') || before.isWord('case'));
+  }
+  if (before != null &&
+      before.isPunct('[') &&
+      after != null &&
+      after.isPunct(']') &&
+      i > 1) {
+    final _Tok owner = toks[i - 2];
+    return owner.isPunct(')') ||
+        owner.isPunct(']') ||
+        owner.isPunct('!') ||
+        (owner.string == null &&
+            !owner.punct &&
+            !_kListAfter.contains(owner.text));
+  }
+  return false;
+}
+
+Set<String> _hostExecutablesStarted(
+  List<_Tok> toks, {
+  bool byNameOnly = false,
+}) {
+  bool launches = false;
+  final Set<String> strings = <String>{};
+  final List<String> imports = <String>[];
+  for (int i = 0; i < toks.length; i++) {
+    final _Tok t = toks[i];
+    if (_isProcessLaunch(toks, i)) launches = true;
+    final String? s = t.string;
+    if (s != null && !_isLookupKey(toks, i)) strings.add(s);
+    if ((t.isWord('import') || t.isWord('export')) &&
+        i + 1 < toks.length &&
+        toks[i + 1].string != null) {
+      imports.add(toks[i + 1].string!);
+    }
+  }
+  bool matches(List<String> marker) {
+    for (int i = 0; i + marker.length <= toks.length; i++) {
+      bool all = true;
+      for (int k = 0; k < marker.length && all; k++) {
+        final String m = marker[k];
+        final _Tok t = toks[i + k];
+        all = m.length >= 2 && m.startsWith("'") && m.endsWith("'")
+            ? t.string == m.substring(1, m.length - 1)
+            : t.string == null && t.text == m;
+      }
+      if (all) return true;
+    }
+    return false;
+  }
+
+  return <String>{
+    for (final DistHostExecutable e in kDistHostExecutables)
+      if ((launches && e.programs.any(strings.contains)) ||
+          (!byNameOnly &&
+              (imports.any((String uri) => e.helpers.any(uri.endsWith)) ||
+                  e.markers.any(matches))))
+        e.capability,
+  };
+}
+
+/// The `@TestOn` selectors of a test file: those of its leading (library)
+/// annotations, never text in a string or a comment.
+List<String> distSuiteTestOn(String source) =>
+    _testOnSelectors(_leadingAnnotations(_dartTokens(source)));
+
+List<String> _testOnSelectors(List<(String, List<_Tok>)> annotations) =>
+    <String>[
+      for (final (String name, List<_Tok> args) in annotations)
+        if (name == 'TestOn' && args.isNotEmpty && args.first.string != null)
+          args.first.string!,
+    ];
+
+/// One token of Dart source: a word (identifier, keyword, number), a
+/// punctuation character, or a string literal ([string]: its text without
+/// the interpolations, adjacent literals joined; the interpolations' code
+/// is tokenized like the rest).
+class _Tok {
+  const _Tok.word(this.text) : string = null, punct = false;
+  const _Tok.punct(this.text) : string = null, punct = true;
+  const _Tok.string(String this.string) : text = '', punct = false;
+
+  final String text;
+  final String? string;
+  final bool punct;
+
+  bool isWord(String name) => string == null && !punct && text == name;
+  bool isPunct(String c) => punct && text == c;
+}
+
+/// The file's leading annotations (before anything else: the library's):
+/// name and the tokens of its arguments, outermost parentheses removed.
+List<(String, List<_Tok>)> _leadingAnnotations(List<_Tok> toks) {
+  final List<(String, List<_Tok>)> out = <(String, List<_Tok>)>[];
+  int i = 0;
+  while (i + 1 < toks.length &&
+      toks[i].isPunct('@') &&
+      toks[i + 1].string == null &&
+      !toks[i + 1].punct) {
+    String name = toks[i + 1].text;
+    i += 2;
+    while (i + 1 < toks.length && toks[i].isPunct('.')) {
+      name = toks[i + 1].text;
+      i += 2;
+    }
+    final List<_Tok> args = <_Tok>[];
+    if (i < toks.length && toks[i].isPunct('(')) {
+      int depth = 0;
+      for (; i < toks.length; i++) {
+        final _Tok t = toks[i];
+        if (t.isPunct('(')) depth++;
+        if (t.isPunct(')')) depth--;
+        if (depth == 0) {
+          i++;
+          break;
+        }
+        if (!(depth == 1 && t.isPunct('('))) args.add(t);
+      }
+    }
+    out.add((name, args));
+  }
+  return out;
+}
+
+bool _isWordStart(int c) =>
+    (c >= 0x41 && c <= 0x5a) ||
+    (c >= 0x61 && c <= 0x7a) ||
+    c == 0x5f ||
+    c == 0x24;
+
+bool _isWordPart(int c) => _isWordStart(c) || (c >= 0x30 && c <= 0x39);
+
+/// Tokenizes Dart source well enough to tell code from strings and
+/// comments: `//` and nested `/* */` comments are dropped; string literals
+/// (raw or not, single or triple quoted) become one [_Tok.string] each,
+/// their `$name` / `${...}` interpolations tokenized as code.
+List<_Tok> _dartTokens(String src) {
+  final List<_Tok> out = <_Tok>[];
+  _lexInto(src, 0, out, untilBrace: false);
+  final List<_Tok> joined = <_Tok>[];
+  for (final _Tok t in out) {
+    final String? s = t.string;
+    final String? last = joined.isEmpty ? null : joined.last.string;
+    if (s != null && last != null) {
+      joined.last = _Tok.string(last + s);
+    } else {
+      joined.add(t);
+    }
+  }
+  return joined;
+}
+
+/// Lexes [s] from [start] into [out]; with [untilBrace], stops after the
+/// `}` that closes an interpolation. Returns the index after what it read.
+int _lexInto(String s, int start, List<_Tok> out, {required bool untilBrace}) {
+  int i = start;
+  int depth = 0;
+  final int n = s.length;
+  while (i < n) {
+    final int c = s.codeUnitAt(i);
+    final int next = i + 1 < n ? s.codeUnitAt(i + 1) : -1;
+    if (c == 0x20 || c == 0x09 || c == 0x0a || c == 0x0d) {
+      i++;
+    } else if (c == 0x2f && next == 0x2f) {
+      final int eol = s.indexOf('\n', i);
+      i = eol < 0 ? n : eol + 1;
+    } else if (c == 0x2f && next == 0x2a) {
+      int nest = 0;
+      while (i < n) {
+        if (s.startsWith('/*', i)) {
+          nest++;
+          i += 2;
+        } else if (s.startsWith('*/', i)) {
+          nest--;
+          i += 2;
+          if (nest == 0) break;
+        } else {
+          i++;
+        }
+      }
+    } else if (c == 0x27 || c == 0x22) {
+      i = _lexString(s, i, raw: false, out: out);
+    } else if ((c == 0x72 || c == 0x52) &&
+        (next == 0x27 || next == 0x22) &&
+        (i == 0 || !_isWordPart(s.codeUnitAt(i - 1)))) {
+      i = _lexString(s, i + 1, raw: true, out: out);
+    } else if (_isWordPart(c)) {
+      final int from = i;
+      while (i < n && _isWordPart(s.codeUnitAt(i))) {
+        i++;
+      }
+      out.add(_Tok.word(s.substring(from, i)));
+    } else {
+      if (untilBrace) {
+        if (c == 0x7b) depth++;
+        if (c == 0x7d) {
+          if (depth == 0) return i + 1;
+          depth--;
+        }
+      }
+      out.add(_Tok.punct(String.fromCharCode(c)));
+      i++;
+    }
+  }
+  return i;
+}
+
+/// Lexes the string literal whose opening quote is at [q] into [out]: its
+/// text, then the tokens of its interpolations. Returns the index after the
+/// closing quote (the line end for an unterminated single-line literal).
+int _lexString(String s, int q, {required bool raw, required List<_Tok> out}) {
+  final String quote = s[q];
+  final String close = s.startsWith(quote * 3, q) ? quote * 3 : quote;
+  final bool triple = close.length == 3;
+  int i = q + close.length;
+  final StringBuffer text = StringBuffer();
+  final List<_Tok> code = <_Tok>[];
+  final int n = s.length;
+  while (i < n) {
+    if (s.startsWith(close, i)) {
+      i += close.length;
+      break;
+    }
+    final int c = s.codeUnitAt(i);
+    final int next = i + 1 < n ? s.codeUnitAt(i + 1) : -1;
+    if (!triple && c == 0x0a) break;
+    if (!raw && c == 0x5c && next >= 0) {
+      text.write(s.substring(i, i + 2));
+      i += 2;
+    } else if (!raw && c == 0x24 && next == 0x7b) {
+      i = _lexInto(s, i + 2, code, untilBrace: true);
+    } else if (!raw && c == 0x24 && _isWordStart(next) && next != 0x24) {
+      final int from = i + 1;
+      i = from;
+      while (i < n && _isWordPart(s.codeUnitAt(i)) && s.codeUnitAt(i) != 0x24) {
+        i++;
+      }
+      code.add(_Tok.word(s.substring(from, i)));
+    } else {
+      text.writeCharCode(c);
+      i++;
+    }
+  }
+  out.add(_Tok.string(text.toString()));
+  out.addAll(code);
+  return i;
 }
 
 final RegExp _selectorToken = RegExp(r'[A-Za-z][A-Za-z0-9-]*|&&|\|\||[!()?:]');
@@ -208,6 +708,21 @@ class _SelectorEval {
 class DistNoWorker {
   const DistNoWorker(this.unit, {required this.leftToCi});
 
+  /// The one rule of what becomes of [unit] when nothing runs it:
+  /// [noConfiguredNode] says the config has no node with the unit's own
+  /// platform / capabilities at all (sched_policy.dart
+  /// schedNoConfiguredNode), and only then is a Linux suite left to CI. A
+  /// node that exists but was unavailable to the run (left out by
+  /// `--workers`, no snapshot for remote nodes, another Flutter, failed it)
+  /// makes the suite not run.
+  factory DistNoWorker.forUnit(
+    DistUnit unit, {
+    required bool noConfiguredNode,
+  }) => DistNoWorker(
+    unit,
+    leftToCi: noConfiguredNode && unit.platform == DistPlatform.linux,
+  );
+
   final DistUnit unit;
 
   /// It needs a Linux host and the config has none: CI runs every suite on
@@ -231,32 +746,11 @@ List<DistNoWorker> distNoWorker(
 }) => <DistNoWorker>[
   for (final DistUnit u in units)
     if (!anyEligible(u))
-      DistNoWorker(
+      DistNoWorker.forUnit(
         u,
-        leftToCi:
-            u.platform == DistPlatform.linux &&
-            !configPlatforms.contains(DistPlatform.linux),
+        noConfiguredNode:
+            u.platform != null && !configPlatforms.contains(u.platform),
       ),
-];
-
-/// The [noWorker] placements that make an offloaded run hand the whole
-/// command back to its caller (tool/heavy.dart, which then runs it here as
-/// typed): the ones nobody runs when this machine has no worker in the run
-/// ([localInRun] false: `--no-local`, the attempts heavy.dart makes while it
-/// already queues here).
-///
-/// Without this such a run went ahead on the other machines, the caller left
-/// its queue here, and the suites only this machine's platform can load were
-/// reported as never run -- red for a command that is green when run here
-/// (2026-11-29: four suites pinned to Windows, the other Windows worker
-/// out of disk). Placements left to CI are not this machine's either way.
-List<DistNoWorker> distOffloadHandsBack(
-  List<DistNoWorker> noWorker, {
-  required bool localInRun,
-}) => <DistNoWorker>[
-  if (!localInRun)
-    for (final DistNoWorker n in noWorker)
-      if (!n.leftToCi) n,
 ];
 
 /// The checked-in manual pins, relative to `fushi/`: suites whose host
@@ -597,47 +1091,6 @@ const List<String> kDistAnalyzeOptions = <String>[
 /// A remote `flutter analyze` taking longer is killed (a full one takes a
 /// few minutes).
 const Duration kDistAnalyzeTimeout = Duration(minutes: 30);
-
-/// `dist_test.dart --offload` / `--analyze` / `--build`: no other machine took
-/// any of the work (none configured, reachable, free or allowed to run it).
-/// Nothing ran; tool/heavy.dart runs the command on this machine instead.
-const int kDistOffloadDeclined = 75;
-
-/// `dist_test.dart --no-local`: no worker on this machine, not even as the
-/// offloaded run's peer. tool/heavy.dart passes it to the attempts it makes
-/// while the run already queues here (heavy_offload.dart
-/// heavyOffloadQueuedArgs): that queue is this machine's bid already.
-const String kDistNoLocalFlag = '--no-local';
-
-/// Whether dist_test still waits for a worker whose prepare is under way
-/// (a remote one locking / pushing, the local one queueing for a heavy slot
-/// here). Not once the caller's machine took the run ([claimLost]), nor
-/// once nothing it may run is left and no batch in flight could requeue
-/// some. And not for this machine's worker driven as the others' peer
-/// ([localPeer]) once no other machine is preparing or working
-/// ([othersAtIt]) while nothing ran anywhere yet ([anyResults]): the run
-/// then declines, and heavy.dart queues here and keeps asking them better
-/// than a dist_test that waits. Once something ran the run cannot decline,
-/// so the peer keeps its place in the heavy queue for what is left.
-bool distWantedWhilePreparing({
-  required bool claimLost,
-  required bool batchesInFlight,
-  required bool workLeftForIt,
-  required bool localPeer,
-  required bool othersAtIt,
-  required bool anyResults,
-}) =>
-    !claimLost &&
-    (batchesInFlight || workLeftForIt) &&
-    !(localPeer && !othersAtIt && !anyResults);
-
-/// Like [kDistOffloadDeclined], but only because the other machines were
-/// busy for now: every one of them was locked by another run, paused,
-/// unreachable or short of memory (shim exit 75) before it began the work,
-/// and none failed after taking it. Only with `--offload-claim=<file>`
-/// (tool/heavy.dart while the run queues here, test_flow/
-/// heavy_offload_rival.dart): asking again later may find one free.
-const int kDistOffloadBusy = 76;
 
 /// The directory (relative to the repo root) whose test/ a run covers: the
 /// app, or a workspace package (`dist_test.dart --package=packages/<name>`).

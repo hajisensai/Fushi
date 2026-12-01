@@ -221,6 +221,17 @@ void main() {
     expect('${r.stderr}', contains('low memory'));
   });
 
+  test('hello with arguments hands them to slot.sh exes; without, or with '
+      'no slot.sh, there is no exes line', () {
+    expect('${shim('hello git=git').stdout}', isNot(contains('exes=')));
+    File('tool/dist_test/worker_slot.sh').copySync('${home.path}/slot.sh');
+    expect('${shim('hello').stdout}', isNot(contains('exes=')));
+    expect(
+      '${shim('hello tool=git gone=no-such-program-y').stdout}',
+      contains('exes=tool\n'),
+    );
+  });
+
   test('hello reads free memory without WMI or PowerShell', () {
     // A standard account under sshd is denied WMI: with nothing but Git's
     // own tools on PATH the shim must still see the machine's memory.

@@ -1,0 +1,211 @@
+// A remote node as the daemon drives it: one per worker in workers.local.json
+// (a worker with `slots: 2` is one node with two slots).
+//
+// The daemon is the only caller, so a slot's checkout lock is taken once and
+// KEPT across batches and jobs (no per-run lock, no worker-side queue, no
+// yield): ready() pushes the job's snapshot only when the slot does not have
+// it yet and re-prepares only when the slot is not warm with it. The lock is
+// let go by release() when the daemon has had nothing for the node for a
+// while (kSchedRemoteIdleRelease) or exits; which slots are locked is the
+// node's own record (heldSlots), never a guess of the daemon's.
+//
+// Implementation: SshSchedRemote in sched_remote_ssh.dart, reusing the ssh
+// plumbing of sched_worker_config.dart (ssh options, shim requests,
+// trusted script delivery, push, worker_prepare / worker_run / worker_analyze
+// / worker_build / worker_kill, exit-code decoding).
+
+import '../test_flow/dist_plan.dart' show DistPlatform;
+import 'sched_work.dart';
+
+/// Let a remote slot's checkout lock go after this long with nothing to run.
+const Duration kSchedRemoteIdleRelease = Duration(minutes: 10);
+
+/// How often the daemon probes every node's health while it has clients.
+const Duration kSchedProbeEvery = Duration(seconds: 60);
+
+/// What a probe found.
+class SchedProbe {
+  const SchedProbe({
+    required this.reachable,
+    this.flutterVersion,
+    this.paused = false,
+    this.freeDiskGb,
+    this.minFreeDiskGb,
+    this.setupWhy,
+    this.why,
+    this.executables,
+  });
+
+  /// ssh answered.
+  final bool reachable;
+  final String? flutterVersion;
+
+  /// The owner paused it (worker_shim pause).
+  final bool paused;
+  final int? freeDiskGb;
+  final int? minFreeDiskGb;
+
+  /// Non-null: the worker's installed shim is too old for what the daemon
+  /// needs (the owner must rerun worker_setup); the text says what.
+  final String? setupWhy;
+
+  /// Free text when not healthy (ssh error tail ...).
+  final String? why;
+
+  /// The host executables (dist_plan.dart kDistHostExecutables, by
+  /// capability) the node found when the probe asked for them, null when
+  /// not asked or when the node could not say (a shim / slot.sh older than
+  /// the `exes` probe: it has none of them until its owner reruns
+  /// worker_setup).
+  final Set<String>? executables;
+
+  /// The reason this node takes no work, or null when it may.
+  String? get unhealthyWhy {
+    if (!reachable) return 'unreachable${why == null ? '' : ': $why'}';
+    if (setupWhy != null) return 'needs worker_setup: $setupWhy';
+    if (paused) return 'paused by its owner';
+    final int? free = freeDiskGb;
+    final int? min = minFreeDiskGb;
+    if (free != null && min != null && free < min) {
+      return 'only $free GB free disk (needs $min)';
+    }
+    if (flutterVersion == null) return 'Flutter version unknown';
+    return null;
+  }
+}
+
+/// ready() could not bring the slot to the snapshot.
+class SchedRemoteFailure implements Exception {
+  const SchedRemoteFailure(this.kind, this.message);
+
+  final SchedRemoteFailureKind kind;
+  final String message;
+
+  @override
+  String toString() => '${kind.name}: $message';
+}
+
+enum SchedRemoteFailureKind {
+  /// The slot's lock is held by someone else (an older checkout's
+  /// dist_test, a retiring daemon): try that slot again later.
+  busy,
+
+  /// ssh did not connect / dropped: the node is unhealthy until a probe
+  /// succeeds.
+  unreachable,
+
+  /// worker_prepare failed for this snapshot's dependencies (pub get could
+  /// not fetch, Flutter mismatch, native build): jobs with the same
+  /// prepareKey avoid this node for a while.
+  prepare,
+
+  /// Anything else (push failed, disk full ...): the batch goes elsewhere.
+  other,
+}
+
+/// What one remote batch came to.
+class SchedRemoteResult {
+  const SchedRemoteResult({
+    required this.exitCode,
+    required this.ran,
+    this.infra,
+  });
+
+  /// The worker's exit code (distRemoteExitCode applied).
+  final int exitCode;
+  final Duration ran;
+
+  /// Non-null: not a verdict but an infrastructure failure (ssh dropped,
+  /// stalled, busy at run time, refused by the shim, toolchain missing);
+  /// the daemon gives the units another node.
+  final String? infra;
+}
+
+abstract class SchedRemote {
+  String get name;
+  DistPlatform get platform;
+  Set<String> get capabilities;
+
+  /// Every `slot` argument below is 0-based (0 .. slots - 1).
+  int get slots;
+
+  /// Owner cap on test processes per batch (workers.local.json concurrency).
+  int? get concurrency;
+
+  /// Whether the node can run itest batches (trusted macOS with `itest`).
+  bool get runsItests;
+
+  /// The commit slot [slot] holds checked out and prepared, if any.
+  String? warmCommit(int slot);
+
+  /// The slots whose checkout lock this node holds now: taken by [ready] or
+  /// [prefetch], let go by [release] or found lost. The one record of the
+  /// remote locks -- whoever takes a lock records it here, where it is
+  /// taken -- and what the daemon's idle release and status go by.
+  /// (2026-11-30: the daemon kept its own set, added to only when a task
+  /// started, so slots locked by a prefetch alone were never let go and a
+  /// successor daemon met them busy for 15 minutes.)
+  ///
+  /// Only locks already held: a take still in flight (in [ready] or
+  /// [prefetch]) is not here yet. Letting every lock go for good, in-flight
+  /// takes included (config reload, retire, exit), is [close], which does
+  /// not go by this set.
+  Set<int> get heldSlots;
+
+  /// Health, and with [executables] also which host executables the node
+  /// has ([SchedProbe.executables]; slower, a headless Chrome is started).
+  Future<SchedProbe> probe({bool executables = false});
+
+  /// Brings [slot] to [snapshot]: takes the slot's lock if not held,
+  /// pushes the commit if the slot does not have it, checks it out and runs
+  /// worker_prepare unless already warm with it. Throws [SchedRemoteFailure].
+  Future<void> ready(
+    int slot,
+    SchedSnapshot snapshot, {
+    required void Function(String line) log,
+  });
+
+  /// Pushes [snapshot] to every slot that lacks it, without preparing
+  /// (called on submission so a placement finds the commit there).
+  /// Failures are logged, not thrown.
+  Future<void> prefetch(
+    SchedSnapshot snapshot, {
+    required void Function(String line) log,
+  });
+
+  /// Runs one batch on [slot] (already ready() for the job's snapshot):
+  /// [units] are suite / itest paths for test work, analyze paths for
+  /// analyze work (empty = whole package), ignored for build work. Every
+  /// stdout line goes to [onLine] as it comes (test work: flutter test JSON
+  /// events, fushiCoverage / fushiItest lines). [timeout] kills it remotely
+  /// and reports infra.
+  Future<SchedRemoteResult> run(
+    int slot,
+    SchedWork work,
+    List<String> units, {
+    required Duration timeout,
+    required void Function(String line) onLine,
+    required void Function(String line) log,
+  });
+
+  /// Kills whatever runs on [slot] now (run() then returns infra 'killed'),
+  /// a run() whose process has not started yet included: it then does not
+  /// start it, or kills it as soon as it has.
+  Future<void> kill(int slot);
+
+  /// Lets the slot's lock go (worker finish / drop). The daemon calls it
+  /// after kSchedRemoteIdleRelease idle.
+  Future<void> release(int slot);
+
+  /// Ends the node's life (daemon exit, a config reload dropping this
+  /// object): from the call on, no [ready] or [prefetch] takes a lock
+  /// (ready throws [SchedRemoteFailure] `other`, prefetch does nothing), and
+  /// every slot is released after whatever is already queued on it -- so a
+  /// take in flight right now is let go as soon as it lands. Completes when
+  /// every slot has been released. Idempotent.
+  ///
+  /// (2026-11-30: the daemon released only [heldSlots] on reload / exit; a
+  /// take in flight then locked the slot afterwards with nobody left to let
+  /// it go, and a successor met the slot busy for 15 minutes.)
+  Future<void> close();
+}

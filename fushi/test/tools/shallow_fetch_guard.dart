@@ -399,6 +399,14 @@ final List<Reviewed> reviewedLines = <Reviewed>[
     },
   ),
   ...reviewedIn(
+    'fushi/tool/patched_pub.dart',
+    ReviewedKind.ownRepository,
+    'gitTree() 取补丁包上游提交：先 `git init --bare` 一个工具自建的临时仓库（OwnedTemp，'
+        '<store>/.tmp/<包>-git-<pid>-<时间>），这一行的 fetch 带 --git-dir 指向它，只取那一个提交，'
+        '用完整个目录删掉；不碰开发者的 .git',
+    <String, int>{r"'-¦-depth',": 1},
+  ),
+  ...reviewedIn(
     'native/fushi_anki_sync/build.ps1',
     ReviewedKind.newDirectory,
     r'build.sh 那一行的 PowerShell 版：克隆进 .anki-src（$Src，:27），只在它的 .git 不存在时',
@@ -617,7 +625,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
 /// 就减掉。它不是配额，也不拦新增——用处是让登记的每一次增减在 diff 里多出一处
 /// 显眼的数字（登记本身可能埋在几百行的表中间），评审据此看到「这条 PR 新开 /
 /// 收掉了几处例外」。
-const int reviewedTotal = 52;
+const int reviewedTotal = 53;
 
 /// 守卫红了之后作者该做什么。失败输出与文件头只有这一份说法。
 const String howToResolve =

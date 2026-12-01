@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi/src/startup/test_environment.dart';
+import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
 import 'package:fushi_engine/utils/process/system_command.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
