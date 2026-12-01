@@ -564,6 +564,60 @@ void main() {
     expect(proc, contains('WP_MEM_SHORT_EXIT=$kDistMemShortExit'));
   });
 
+  test('a snapshot\'s worker scripts are known to admit by the machine\'s '
+      'memory by the copy in that snapshot, not by this tool', () async {
+    final String proc = File(
+      kDistWorkerProcPath.substring('fushi/'.length),
+    ).readAsStringSync();
+    expect(distWorkerProcAdmitsMemory(proc), isTrue);
+    expect(
+      distWorkerProcAdmitsMemory(
+        proc.replaceAll(RegExp(r'^WP_MEM_SHORT=.*$', multiLine: true), ''),
+      ),
+      isFalse,
+    );
+
+    final Directory repo = Directory.systemTemp.createTempSync('snap_adm_');
+    addTearDown(() => repo.deleteSync(recursive: true));
+    Future<String> git(List<String> args) async {
+      final ProcessResult r = await Process.run('git', <String>[
+        '-C',
+        repo.path,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@t',
+        ...args,
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      return '${r.stdout}'.trim();
+    }
+
+    await git(<String>['init', '-q']);
+    final File f = File('${repo.path}/$kDistWorkerProcPath')
+      ..createSync(recursive: true)
+      ..writeAsStringSync("WP_ALIVE='$kDistAliveMarker'\n");
+    await git(<String>['add', '.']);
+    await git(<String>['commit', '-q', '-m', 'old']);
+    final String old = await git(<String>['rev-parse', 'HEAD']);
+    f.writeAsStringSync(proc);
+    await git(<String>['add', '.']);
+    await git(<String>['commit', '-q', '-m', 'new']);
+    final String fresh = await git(<String>['rev-parse', 'HEAD']);
+    expect(
+      await distSnapshotAdmitsMemory(repoRoot: repo.path, commit: old),
+      isFalse,
+    );
+    expect(
+      await distSnapshotAdmitsMemory(repoRoot: repo.path, commit: fresh),
+      isTrue,
+    );
+    await expectLater(
+      distSnapshotAdmitsMemory(repoRoot: repo.path, commit: '0' * 40),
+      throwsA(isA<DistWorkerError>()),
+    );
+  });
+
   test('a prepare the machine itself refuses is told apart from one the '
       'snapshot failed (2026-12-02: wight-win, errno 448 in pub get)', () {
     const String wightWin =
