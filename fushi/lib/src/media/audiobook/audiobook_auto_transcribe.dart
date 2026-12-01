@@ -92,7 +92,7 @@ class AppAudiobookTranscriber implements AudiobookTranscriber {
     );
     if (finished != null) return finished;
 
-    final AsrTranscribePlan plan = await service.plan(
+    AsrTranscribePlan plan = await service.plan(
       language: language,
       preference: _preference,
     );
@@ -103,6 +103,16 @@ class AppAudiobookTranscriber implements AudiobookTranscriber {
         service.ensureMemoryFor(language, plan.variant);
       }
       await _downloadModel(service, plan, onProgress, cancel);
+      if (cancel.isCancelled) throw const AudiobookTranscribeCancelled();
+      // 装完重新 plan（同转录弹层 onDone → _refreshPlan）：同一个包可能是设置页
+      // 按别的变体在装、本任务挂上去的，start 用的变体以盘上此刻可用的为准，
+      // 不沿用下载前那份 plan。
+      plan = await service.plan(language: language, preference: _preference);
+      if (!plan.modelReady) {
+        throw StateError(
+          'ASR model for ${language.tag} is still incomplete after download',
+        );
+      }
     }
     if (cancel.isCancelled) throw const AudiobookTranscribeCancelled();
 

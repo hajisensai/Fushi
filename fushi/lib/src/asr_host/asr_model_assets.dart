@@ -197,8 +197,14 @@ class AsrSongAsset extends ModelAsset {
   }
 }
 
+/// 不随行装 GPU 运行时（见 [asrModelAssetFor]）。
+Future<GpuRuntimeStore?> _noGpuRuntime() async => null;
+
 /// [language] 在 [profile] 素材下要装的那份资产（歌曲档是 [AsrSongAsset]，其余是
 /// 按服务取的 [AsrPackAsset]）。[serviceFor] 按素材建服务（缺省生产装配）。
+///
+/// 视频字幕 / 音乐歌词的入口：**只装识别模型，不随行装 GPU 运行时**（与收编前
+/// 这两条入口的行为一致；GPU 运行时由转录弹层 / 设置页的 GPU 卡片负责）。
 ModelAsset asrModelAssetFor({
   required AsrLanguage language,
   required AsrAudioProfile profile,
@@ -208,13 +214,21 @@ ModelAsset asrModelAssetFor({
       serviceFor ??
       ((AsrAudioProfile p) => createAsrTranscriptionService(audioProfile: p));
   if (!profile.separatesVocals) {
-    return AsrPackAsset.forService(make(profile), language: language);
+    return AsrPackAsset.forService(
+      make(profile),
+      language: language,
+      gpuRuntime: _noGpuRuntime,
+    );
   }
   final AsrTranscriptionService mixedService = make(AsrAudioProfile.mixedAudio);
   return AsrSongAsset(
     service: make(profile),
     mixedService: mixedService,
     language: language,
-    mixed: AsrPackAsset.forService(mixedService, language: language),
+    mixed: AsrPackAsset.forService(
+      mixedService,
+      language: language,
+      gpuRuntime: _noGpuRuntime,
+    ),
   );
 }
