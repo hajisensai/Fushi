@@ -16,12 +16,29 @@ import 'package:fushi_core/src/database/pref_codec.dart';
 /// 键的类别：用户选的设置，还是 app 自己写的状态（进度、标记、缓存、基线、迁移结论）。
 ///
 /// 必填、没有默认值——「忘了归类」写不出来。
+///
+/// 类别同时决定写这个键要不要抬跨进程水位 `prefs_version`（架构重构 F5 第一步，
+/// [signalsOtherProcesses]）：水位是别的进程（Android `:popup`、同进程的悬浮词典
+/// engine、第二块屏面板）判断「偏好缓存要不要整表重载」的唯一信号。用户改设置它们
+/// 必须看到；播放进度、同步游标这类高频状态它们不读缓存值，每写一次就让它们整表重读
+/// 是白付的代价。
 enum PrefKind {
-  /// 用户的设置。
+  /// 用户的设置。写入抬 `prefs_version`。
   setting,
 
-  /// app 写的状态。
+  /// app 写的状态。写入**不**抬 `prefs_version`：别的进程不从自己的偏好缓存读它
+  /// （要读就直接读库，或像 `popupWrittenKeys` 那样按行重读）。
   state,
+
+  /// app 写的状态，但别的进程从**自己的偏好缓存**读它、靠 `prefs_version` 看到变化
+  /// （主进程发布给 `:popup` 镜像的作品会话）。写入抬 `prefs_version`。
+  crossProcessState;
+
+  /// 写这一类键要不要抬 `prefs_version`。
+  bool get signalsOtherProcesses => switch (this) {
+    PrefKind.setting || PrefKind.crossProcessState => true,
+    PrefKind.state => false,
+  };
 }
 
 /// 键在备份里归哪一类（勾选导出类别时跟着谁走）。进不进备份是另一个正交字段
@@ -786,6 +803,26 @@ final class PrefKeyRegistry {
     }
     final PrefPolicy policy = merged ?? fallbackPolicy;
     return declared ? policy : _withShapesOf(key, policy);
+  }
+
+  /// 写 [key] 要不要抬跨进程水位 `prefs_version`（[PrefKind.signalsOtherProcesses]）。
+  ///
+  /// 命中的固定键声明与键族（开放命名空间不算：成员还没逐个声明）里**只要有一条**要抬就
+  /// 抬；一条声明都没命中的键按设置处理（保守：宁可让别的进程多重载一次，也不让它拿着
+  /// 过期的设置）。偏好写库入口按它决定，不由调用方挑。
+  bool signalsOtherProcesses(String key) {
+    bool declared = false;
+    final PrefKey<Object?>? exact = _keys[key];
+    if (exact != null) {
+      if (exact.kind.signalsOtherProcesses) return true;
+      declared = true;
+    }
+    for (final PrefKeyFamily<Object?> family in _families) {
+      if (family.isOpenNamespace || !family.matches(key)) continue;
+      if (family.kind.signalsOtherProcesses) return true;
+      declared = true;
+    }
+    return !declared;
   }
 
   /// [key] 有没有**声明**：是一个固定键，或落在某个键族里（开放命名空间不算，见

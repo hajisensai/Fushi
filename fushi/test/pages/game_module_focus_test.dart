@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 巡检 PR-1 焦点接线守卫：
 /// 1. 游戏卡走 FushiCard 注册 `game-card-<id>` 焦点站点，可被 requestById 聚焦、
@@ -233,6 +234,7 @@ void main() {
   testWidgets(
     'texthooker thread selector and section tabs register focus ids',
     (WidgetTester tester) async {
+      final MemoryHost host = await openMemoryHost(tester: tester);
       TexthookerService.instance.appendLine(
         'テスト台詞',
         textThreadKey: 'luna:clean',
@@ -242,6 +244,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: <Override>[
+            memoryHostAppOverride(host),
             platformServicesProvider.overrideWithValue(testPlatformServices()),
           ],
           child: TranslationProvider(

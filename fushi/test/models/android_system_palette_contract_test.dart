@@ -17,6 +17,7 @@ import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -72,6 +73,8 @@ void main() {
       ..themeNotifier = notifier
       ..wireDatabaseForTesting(database)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: scratch);
+    // 初始化完成的形态：词典仓库随会话建好并装载（弹窗显示偏好读词典列表，装载前读抛）。
+    await model.dictRepo.loadFromDb();
   });
 
   tearDown(() async {

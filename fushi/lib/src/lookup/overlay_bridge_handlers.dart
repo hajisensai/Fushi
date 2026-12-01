@@ -379,7 +379,7 @@ Future<void> _handleAudioBridge(
               matched: matched,
             );
     }
-  } catch (e, st) {
+  } on Exception catch (e, st) {
     glog('audio: EXCEPTION $e\n$st');
     reply = null;
   }
@@ -413,7 +413,7 @@ Future<void> _handleAudioListBridge(
         matched: matched,
       );
     }
-  } catch (e, st) {
+  } on Exception catch (e, st) {
     glog('audio list: EXCEPTION $e $st');
   }
   if (id != null) unawaited(resolveBridge(id, reply));

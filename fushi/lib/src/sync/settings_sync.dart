@@ -200,7 +200,7 @@ Map<String, PortableSettingValue> settingsToAdopt({
 Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
   FushiDatabase db,
 ) async {
-  final List<PreferenceRow> rows = await db.select(db.preferences).get();
+  final List<PreferenceRow> rows = await db.getAllPrefRows();
   return <String, PortableSettingValue>{
     for (final PreferenceRow r in rows)
       if (PortableSettingsPolicy.isPortable(r.key))

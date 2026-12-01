@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' show TableUpdateQuery;
-import 'package:flutter/foundation.dart' show debugPrint, mapEquals;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
@@ -173,53 +172,7 @@ RemoteVideoInfo _withLocalPosition(
 /// 数据层信号重读（[withLocalRemoteVideoPositions]），不靠每个写者各自记得通知
 /// （BUG-4303）。
 ///
-/// 订阅偏好表的表级更新，比较这组键的快照，变了才发；别的偏好写入不发。首次查询
-/// 只登记基线。查询在途时到达的通知合并成一次重查（播放中每秒落一次断点，不排长队）。
-/// 用 [FushiDatabase.tableUpdates] + 手动 [StreamController]，不用 drift keyed
-/// `.watch()`（BUG-834）。
-Stream<void> watchLocalRemoteVideoPositionsChanged(FushiDatabase db) {
-  late final StreamController<void> controller;
-  StreamSubscription<void>? updatesSub;
-  Map<String, String>? last;
-  bool running = false;
-  bool rerun = false;
-
-  Future<void> check() async {
-    if (running) {
-      rerun = true;
-      return;
-    }
-    running = true;
-    try {
-      do {
-        rerun = false;
-        final Map<String, String> snapshot = await db.getPrefsByPrefix(
-          videoRemotePositionPrefKeys.positionPrefix,
-        );
-        if (controller.isClosed) return;
-        final Map<String, String>? previous = last;
-        last = snapshot;
-        if (previous != null && !mapEquals(previous, snapshot)) {
-          controller.add(null);
-        }
-      } while (rerun && !controller.isClosed);
-    } catch (error, stack) {
-      if (!controller.isClosed) controller.addError(error, stack);
-    } finally {
-      running = false;
-    }
-  }
-
-  controller = StreamController<void>(
-    onListen: () {
-      unawaited(check());
-      updatesSub = db
-          .tableUpdates(TableUpdateQuery.onTable(db.preferences))
-          .listen((_) => unawaited(check()));
-    },
-    onCancel: () async {
-      await updatesSub?.cancel();
-    },
-  );
-  return controller.stream;
-}
+/// 「这族键变了才发、别的偏好写入不发、在途重查合并」由偏好入口
+/// [FushiDatabase.watchPrefsByPrefixChanged] 统一实现（表级订阅只在那里）。
+Stream<void> watchLocalRemoteVideoPositionsChanged(FushiDatabase db) =>
+    db.watchPrefsByPrefixChanged(videoRemotePositionPrefKeys.positionPrefix);

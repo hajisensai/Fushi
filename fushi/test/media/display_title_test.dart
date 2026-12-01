@@ -8,6 +8,7 @@ import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
 
 /// P4 display-title 门面纯函数单测：三通道（item / bookKey / srtUid）分派、
 /// `canEdit:false` 静默失效坑、game/stat-row 回退语义。
@@ -16,6 +17,8 @@ import 'package:fushi_core/fushi_core.dart';
 /// override_identity_test 同款 setup：写 override 用与编辑弹窗同一入口
 /// [MediaSource.setOverrideTitleFromMediaItem]，teardown 清除防串号。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
 
   final ReaderFushiSource source = ReaderFushiSource.instance;

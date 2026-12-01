@@ -9,6 +9,8 @@ import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 /// TODO-376 返工回归守卫：桌面悬浮字幕点词 / 深链在词典页挂载前排入的 pending
 /// 必须在挂载时被消费。
@@ -19,9 +21,14 @@ import '../helpers/test_platform_services.dart';
 /// addListener 之前），故必须在**挂载时无条件消费一次已存在的 pending**，否则查词
 /// 静默丢失。撤掉 initState 的无条件消费即红。
 class _PendingOnMountAppModel extends AppModel {
-  _PendingOnMountAppModel() : super(testPlatformServices());
+  _PendingOnMountAppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   final List<String> searchedTerms = <String>[];
+
+  @override
+  double get appUiScale => 1.0;
 
   @override
   List<DictionarySearchResult> get dictionaryHistory =>
@@ -59,7 +66,10 @@ class _PendingOnMountAppModel extends AppModel {
 
 Widget _wrap(_PendingOnMountAppModel appModel) {
   return ProviderScope(
-    overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
+    overrides: <Override>[
+      appProvider.overrideWith((ref) => appModel),
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
+    ],
     child: TranslationProvider(
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
@@ -71,7 +81,12 @@ Widget _wrap(_PendingOnMountAppModel appModel) {
   );
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {

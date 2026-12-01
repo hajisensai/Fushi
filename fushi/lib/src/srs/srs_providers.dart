@@ -911,8 +911,6 @@ srsDeckListProvider = FutureProvider<SrsDeckListData?>((Ref ref) async {
 final StateProvider<bool> srsLapisMigrationReminderProvider =
     StateProvider<bool>((Ref ref) {
       final AppModel app = ref.read(appProvider);
-      // 偏好还没装好（启动早期 / 未初始化的测试 AppModel）：按缺省提醒。
-      if (!app.isPreferencesReady) return true;
       return app.prefsRepo.getPref(
             kSrsLapisMigrationReminderPrefKey,
             defaultValue: true,
@@ -924,7 +922,6 @@ final StateProvider<bool> srsLapisMigrationReminderProvider =
 Future<void> dismissSrsLapisMigrationReminder(WidgetRef ref) async {
   ref.read(srsLapisMigrationReminderProvider.notifier).state = false;
   final AppModel app = ref.read(appProvider);
-  if (!app.isPreferencesReady) return;
   await app.prefsRepo.setPref(kSrsLapisMigrationReminderPrefKey, false);
 }
 
@@ -1090,6 +1087,33 @@ Future<SrsDbStore?> readSrsStore(WidgetRef ref) =>
 /// 等复习会话的库就绪（复习会话可达的页面用；远程复习的作用域里是主机的库）。null / 抛错的含义同 [readSrsStore]。
 Future<SrsCollection?> readSrsCollection(WidgetRef ref) =>
     ref.read(srsCollectionProvider.future);
+
+/// 复习页载入 / 动作的**预期**失败：这里没有复习库（[readSrsStore] 给 null 的那两种情形），或要的牌组 / 笔记 /
+/// 类型 / 模板 / 卡片已经不在（例如刚被同步删掉）。是运行期数据状态，不是编程错误，所以是 [Exception]：页面的
+/// `on Exception` 错误边界接住它进错误态 / 失败 toast；编程错误（[Error]）照常上抛。
+final class SrsUnavailableException implements Exception {
+  const SrsUnavailableException(this.message);
+
+  /// 没有复习库：模块关着，或存储此刻不可用。
+  const SrsUnavailableException.noStore() : message = 'srs store unavailable';
+
+  /// [what] 已经不在复习库里。
+  SrsUnavailableException.missing(String what) : message = '$what not found';
+
+  final String message;
+
+  @override
+  String toString() => 'SrsUnavailableException: $message';
+}
+
+/// [readSrsStore]，没有复习库就抛 [SrsUnavailableException.noStore]（页面动作 / 载入里用，交给错误边界）。
+Future<SrsDbStore> requireSrsStore(WidgetRef ref) async =>
+    await readSrsStore(ref) ?? (throw const SrsUnavailableException.noStore());
+
+/// [readSrsCollection]，没有复习库就抛 [SrsUnavailableException.noStore]。
+Future<SrsCollection> requireSrsCollection(WidgetRef ref) async =>
+    await readSrsCollection(ref) ??
+    (throw const SrsUnavailableException.noStore());
 
 /// 错误态「重试」前调：上次打开失败时 [srsStoreProvider]（及它等的 [srsStorageProvider]）缓存着那个错误，
 /// 不作废的话之后的 [readSrsStore] 只会原样拿回同一个失败。只作废失败了的那一层；已经打开好的库不动
