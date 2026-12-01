@@ -6,7 +6,6 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi_engine/sync/sync_channel_scope.dart';
 
 /// 架构重构 F5 第一步在 app 登记表上的落点：写偏好抬不抬跨进程水位 `prefs_version` 按
 /// 键类别（`PrefKeyRegistry.signalsOtherProcesses`）。别的进程（`:popup`、悬浮词典、
