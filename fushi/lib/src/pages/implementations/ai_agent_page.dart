@@ -374,7 +374,7 @@ Future<RemoteAiAgentSession?> _openRemoteAiAgent(
   if (existing != null &&
       existing.isUsable &&
       existing.target.hostRef ==
-          interconnectHostRefForUrl(await repo.getFushiClientUrls(), url)) {
+          interconnectHostRefForUrl(await repo.getHostIdentityBook(), url)) {
     return existing;
   }
   existing?.dispose();

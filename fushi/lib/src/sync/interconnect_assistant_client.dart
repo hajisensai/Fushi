@@ -215,7 +215,7 @@ class InterconnectAssistantClient {
     String url,
   ) async {
     final InterconnectHostRef? host = interconnectHostRefForUrl(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
       url,
     );
     if (host == null) {

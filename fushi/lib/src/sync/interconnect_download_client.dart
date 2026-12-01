@@ -197,7 +197,7 @@ class InterconnectDownloadClient {
   /// 由通道在组内选路。
   Future<HostDownloadTarget?> probeUrl(String baseUrl) async {
     final InterconnectHostRef? host = interconnectHostRefForUrl(
-      await _repo.getFushiClientUrls(),
+      await _repo.getHostIdentityBook(),
       baseUrl,
     );
     if (host == null) return null;
