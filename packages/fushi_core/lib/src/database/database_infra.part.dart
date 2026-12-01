@@ -357,7 +357,7 @@ mixin _FushiDbInfra on _$FushiDatabase {
     // WHERE 的等值前缀排：
     // - 段：`profile_id = ? AND media_kind = ? AND media_key = ?`，legacy 无身份段
     //   再加 `media_key = '' AND title = ?`（getStudySegments 拆成两支各自全等值命中；
-    //   getStudySegmentsForMedia / 删段 / 每媒体最后一段也走这条前缀）；
+    //   getStudySegmentsForMedia / 删段也走这条前缀）；
     // - 计数：`book_key = ?` 与 `book_key = '' AND title = ?`（MULTI-INDEX OR 两支）；
     // - 视频 legacy 行：身份支走 (book_uid, date_key) 唯一索引，无身份支按 `title = ?`；
     // - 书表：`book_key = ?` 走主键，同名判定 `title IN (…) / title = ?` 走 title。

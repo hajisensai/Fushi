@@ -1486,7 +1486,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     };
 
     // 每个视频的最近观看时刻（首页速览用同一份派生）。
-    final Map<String, int> watchAt = homeContinueVideoWatchAtByUid(watch);
+    final Map<String, int> watchAt = statRecencyOf(watch).byKey;
 
     final MediaTrackingHomeSnapshot tracking = await trackingF;
 

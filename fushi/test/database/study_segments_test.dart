@@ -119,7 +119,7 @@ void main() {
       );
     });
 
-    test('零行不是「最近看过」：getLatestStudyEndAtByMedia 排除', () async {
+    test('零行不是「最近看过」：loadStatRecency 排除', () async {
       final FushiDatabase db = await _openDb();
       await db.upsertStudySegment(
         _seg(
@@ -146,7 +146,7 @@ void main() {
         mediaKey: 'v1',
         dateKeys: <String>{'2026-09-02'},
       );
-      expect((await db.getLatestStudyEndAtByMedia('video'))['v1'], 100);
+      expect((await loadStatRecency(db, 'video')).byKey['v1'], 100);
     });
 
     test(
@@ -544,7 +544,7 @@ void main() {
     });
   });
 
-  test('getLatestStudyEndAtByMedia 每身份取最大 end_at', () async {
+  test('loadStatRecency 每身份取最大 end_at、只看本域', () async {
     final FushiDatabase db = await _openDb();
     await db.upsertStudySegment(
       _seg('a', kind: kActivityMediaVideo, key: 'v1', endAt: 5000),
@@ -557,7 +557,7 @@ void main() {
     );
     await db.upsertStudySegment(_seg('d', kind: kActivityMediaBook, endAt: 99));
     expect(
-      await db.getLatestStudyEndAtByMedia(kActivityMediaVideo),
+      (await loadStatRecency(db, kActivityMediaVideo)).byKey,
       <String, int>{'v1': 9000, 'v2': 7000},
     );
   });

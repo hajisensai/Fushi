@@ -62,6 +62,59 @@ void main() {
   Future<StatFacts> load({StatFactsScope scope = StatFactsScope.all}) =>
       loadStatFacts(db, activityLimit: 0, profileId: _profile, scope: scope);
 
+  test('releaseCached 放掉缓存：之后同一请求重读', () async {
+    final StatFacts first = await load();
+    expect(identical(await load(), first), isTrue);
+    StatFactsService.of(db).releaseCached();
+    final StatFacts again = await load();
+    expect(identical(again, first), isFalse);
+    expect(_chars(again), 100);
+    expect(identical(await load(), again), isTrue);
+  });
+
+  test('loadStatRecency：每身份最近时刻、legacy 无身份行按标题', () async {
+    await _addSegment(
+      db,
+      chars: 5,
+      mediaKind: kActivityMediaVideo,
+      mediaKey: 'v1',
+    );
+    await _addSegment(
+      db,
+      chars: 5,
+      mediaKind: kActivityMediaVideo,
+      mediaKey: 'v1',
+    );
+    await db
+        .into(db.videoWatchStatistics)
+        .insert(
+          VideoWatchStatisticsCompanion.insert(
+            title: 'Old EP',
+            dateKey: '2026-07-04',
+            subtitleChars: 0,
+            watchTimeMs: 60000,
+            lastModified: 300,
+          ),
+        );
+    final List<StudySegmentRow> segs = await db.getStudySegments(
+      profileId: _profile,
+      mediaKind: kActivityMediaVideo,
+    );
+    final int lastEnd = segs
+        .map((StudySegmentRow r) => r.endAt)
+        .reduce((int a, int b) => a > b ? a : b);
+    // loadStatRecency 取当前激活 Profile：库里唯一（最早建）的那个就是 [_profile]。
+    expect(
+      await db.insertProfile(
+        ProfilesCompanion.insert(name: 'A', createdAt: 1, updatedAt: 1),
+      ),
+      _profile,
+    );
+    final StatRecency r = await loadStatRecency(db, kActivityMediaVideo);
+    expect(r.byKey, <String, int>{'v1': lastEnd});
+    expect(r.legacyByTitle, <String, int>{'Old EP': 300});
+  });
+
   test('库没变时同一请求共用同一份结果；并发的同一请求只算一次', () async {
     final List<StatFacts> concurrent = await Future.wait(<Future<StatFacts>>[
       load(),

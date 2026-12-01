@@ -790,27 +790,6 @@ mixin _FushiDbStatistics
   Future<List<StudySegmentTombstoneRow>> getStudySegmentTombstones() =>
       select(studySegmentTombstones).get();
 
-  /// 某媒体种类每个 media_key 的最后一段 end_at（书架 / 视频页「最近阅读 / 观看」
-  /// 时刻；legacy 行的 lastModified 由调用方另并）。被用户删成零值的段
-  /// （[zeroStudySegmentsOnDays]）不算「最近看过」。
-  /// v105：只看当前激活 Profile 的段（B Profile 没看过的，在 B 的书架上就不算
-  /// 「最近看过」）。
-  Future<Map<String, int>> getLatestStudyEndAtByMedia(String mediaKind) async {
-    final int profileId = await resolveActiveProfileId();
-    final List<QueryRow> rows = await customSelect(
-      'SELECT media_key, MAX(end_at) AS last_end FROM study_segments '
-      'WHERE profile_id = ? AND media_kind = ? '
-      'AND (duration_ms > 0 OR chars > 0 OR pages > 0) '
-      'GROUP BY media_key',
-      variables: [Variable.withInt(profileId), Variable.withString(mediaKind)],
-      readsFrom: {studySegments},
-    ).get();
-    return <String, int>{
-      for (final QueryRow row in rows)
-        row.read<String>('media_key'): row.read<int>('last_end'),
-    };
-  }
-
   /// v178：段内查词（`study_segments.lookups`）按（媒体种类, 媒体, 统计日）聚合成与
   /// `lookup_mining_counters` **同形**的行（拍板台 4KOWK3c2mn）。
   ///

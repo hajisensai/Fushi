@@ -224,6 +224,48 @@ Set<String> ambiguousBookTitles(Iterable<EpubBookMeta> rows) => <String>{
     if (e.value.length >= 2) e.key,
 };
 
+/// 「最近阅读 / 观看 / 游玩」时刻的**唯一**投影（每个媒体最后活跃的那一刻）：书架 /
+/// 视频页 / 继续观看 / 首页速览 / 伴屏排序都吃它，不再各自读 legacy 表、各自取
+/// `MAX(end_at)`。
+///
+/// 口径随事实面：只看该 Profile 的段（v105）、legacy 行只对归属 Profile 露出
+/// （[FushiDatabase.legacyStatsVisibleTo]）、写零的段不算看过（不进事实面）。
+/// [byKey] 按身份（书 bookKey / 视频 bookUid / 游戏 id）；legacy 无身份行（视频 v39 前
+/// NULL-uid 行等）进 [legacyByTitle]，按标题回退匹配。值是 epoch 毫秒，同键取最大，
+/// 非正时刻不进。
+typedef StatRecency = ({
+  Map<String, int> byKey,
+  Map<String, int> legacyByTitle,
+});
+
+/// 从事实（一般是 [StatFacts.daily] 的某个域切片）投影出 [StatRecency]。
+StatRecency statRecencyOf(Iterable<StatFact> facts) {
+  final Map<String, int> byKey = <String, int>{};
+  final Map<String, int> legacyByTitle = <String, int>{};
+  for (final StatFact f in facts) {
+    final int at = f.lastActiveMs;
+    if (at <= 0) continue;
+    final bool identified = f.mediaKey.isNotEmpty;
+    final String key = identified ? f.mediaKey : f.title;
+    if (key.isEmpty) continue;
+    final Map<String, int> into = identified ? byKey : legacyByTitle;
+    if (at > (into[key] ?? 0)) into[key] = at;
+  }
+  return (byKey: byKey, legacyByTitle: legacyByTitle);
+}
+
+/// [mediaKind] 这个域的 [StatRecency]（当前激活 Profile）。经共享事实面读
+/// （[loadStatFacts] 的域范围，与首页 / 速览同一份缓存条目）。
+Future<StatRecency> loadStatRecency(FushiDatabase db, String mediaKind) async {
+  final StatFacts facts = await loadStatFacts(
+    db,
+    scope: StatFactsScope.domain(mediaKind),
+  );
+  return statRecencyOf(
+    facts.daily.where((StatFact f) => f.mediaKind == mediaKind),
+  );
+}
+
 /// 一次加载得到的全部统计事实，分**两面**：
 ///  * [daily]：日总量 / per-media / 热力图 / 趋势用——legacy 日汇总行 + 全部段；
 ///  * [hourly]：今日按小时图用——legacy 小时行 + 全部段。
@@ -492,12 +534,25 @@ final class StatFactsService {
 
   /// 同一个库戳下最多留多少份不同请求的结果（统计页三个 tab + 单书 / 单视频浮层 +
   /// 首页 / 小组件 / 伴屏的几种组合，远小于此）。
+  ///
+  /// **常驻上限**：库空闲（没有写入）时缓存不会自己作废，最多这么多份事实面一直
+  /// 留着，其中可能有全域全历史的组合（`activityLimit: 0` 的段 / 会话 / 日面）和
+  /// 大 `activityLimit` 的整份活动行——量级等于「同时打开这么多统计视图」各自持有
+  /// 的那一份，没有共享时它们也会各自常驻。系统要内存时由宿主调 [releaseCached]
+  /// 整份放掉（app：根 widget 的 `didHaveMemoryPressure`），下一次取用重读。
   static const int maxEntries = 16;
 
   final FushiDatabase _db;
   StatFactsChangeStamp? _stamp;
   final Map<_StatFactsKey, _StatFactsEntry> _entries =
       <_StatFactsKey, _StatFactsEntry>{};
+
+  /// 放掉缓存的全部事实面（内存压力时调；在途的请求照常交给已在等的调用方）。之后
+  /// 每个请求重读一次。
+  void releaseCached() {
+    _entries.clear();
+    _stamp = null;
+  }
 
   /// 见 [loadStatFacts]。
   Future<StatFacts> load({

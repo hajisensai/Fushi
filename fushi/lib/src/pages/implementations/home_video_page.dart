@@ -1913,26 +1913,16 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     unawaited(_loadWatchRecency());
   }
 
-  /// [_refreshAfterPlayback] 的映射侧：只重读喂「最近观看」的那两张表。
+  /// [_refreshAfterPlayback] 的映射侧：只重取「最近观看」投影。
   ///
   /// 与 [_loadLibraryMapsInner] 各自记代（generation），互不取消：全量重载在途时
   /// 发起窄重载不会把前者的结果丢掉（那会让其余十几个映射永远停在旧值）。两条路径
-  /// 读的是同一批行、经同一个 [buildVideoWatchRecency] 聚合，后落地者覆盖前者是等价的。
+  /// 取的是同一个 [loadVideoWatchRecency]（共享事实面上的唯一投影），后落地者覆盖
+  /// 前者是等价的。
   Future<void> _loadWatchRecency() async {
     final int requestGeneration = ++_watchRecencyRequestGeneration;
-    final FushiDatabase db = ref.read(appProvider).database;
-    final Future<List<VideoWatchStatisticRow>> watchRowsF = db
-        .getAllVideoWatchStatistics();
-    final Future<Map<String, int>> segmentEndAtByUidF = db
-        .getLatestStudyEndAtByMedia(kActivityMediaVideo);
-    // 先挂上监听再逐个 await：某个查询失败时另一个的错误不会成为无人接的异常。
-    await Future.wait<Object?>(<Future<Object?>>[
-      watchRowsF,
-      segmentEndAtByUidF,
-    ]);
-    final VideoWatchRecency recency = buildVideoWatchRecency(
-      await watchRowsF,
-      await segmentEndAtByUidF,
+    final VideoWatchRecency recency = await loadVideoWatchRecency(
+      ref.read(appProvider).database,
     );
     if (!mounted || requestGeneration != _watchRecencyRequestGeneration) return;
     setState(() {
@@ -1969,10 +1959,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       (List<VideoBookRow> books) =>
           loadVideoLibraryMembership(db, books: books),
     );
-    final Future<List<VideoWatchStatisticRow>> watchRowsF = db
-        .getAllVideoWatchStatistics();
-    final Future<Map<String, int>> segmentEndAtByUidF = db
-        .getLatestStudyEndAtByMedia(kActivityMediaVideo);
+    final Future<VideoWatchRecency> recencyF = loadVideoWatchRecency(db);
     // 刮削展示映射（八张表）：同批发出，聚合与增量共用 [VideoLibraryScrapeMaps]。
     final Future<VideoLibraryScrapeMaps> scrapeMapsF =
         VideoLibraryScrapeMaps.load(db);
@@ -1981,8 +1968,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       folderBooksF,
       folderSourcesF,
       membershipF,
-      watchRowsF,
-      segmentEndAtByUidF,
+      recencyF,
       scrapeMapsF,
     ]);
     final List<MediaCollectionRow> collections = await collectionsF;
@@ -1992,15 +1978,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final VideoLibraryMembership membership = await membershipF;
     final Map<String, int> primaryMap = membership.primary;
     final Map<String, int> memberSortIndex = membership.memberSortIndex;
-    // UI v2 Phase B / v39：watch-stats 全量行 → 最近观看时间（内存聚合）。
-    // v39 新行按 bookUid 键控；迁移遗留 NULL-uid 行按 title 建回退映射。
-    // v92 起 `video_watch_statistics` 冻结为 legacy 只读（历史数据还在），新的
-    // 观看只写 `study_segments`：两处的 (uid, 时刻) 一起喂 latestWatchAtByKey，
-    // 同 uid 取最大，任一来源缺席都不影响另一来源。
-    final VideoWatchRecency recency = buildVideoWatchRecency(
-      await watchRowsF,
-      await segmentEndAtByUidF,
-    );
+    // 最近观看：共享事实面上的唯一投影（Profile 隔离、legacy 可见性、v39 前
+    // NULL-uid 行按标题回退都在投影里），与窄重载 / 速览 / 首页同一份。
+    final VideoWatchRecency recency = await recencyF;
     final Map<String, DateTime> watchByUid = recency.byUid;
     final Map<String, DateTime> legacyByTitle = recency.legacyByTitle;
     final Set<int> subscribedCollectionIds = await _loadSubscribedCollectionIds(
