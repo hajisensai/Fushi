@@ -36,6 +36,7 @@ class ExtensionStoreEntry {
     required this.name,
     this.lastError,
     this.enabled = true,
+    this.lastSyncAt,
   });
 
   /// 仓库索引地址，也是仓库身份。
@@ -49,6 +50,9 @@ class ExtensionStoreEntry {
 
   /// 仓库是否启用（LNReader 仓库没有停用态，恒为 true）。
   final bool enabled;
+
+  /// 最近一次成功同步的时间（毫秒时间戳）；宿主不记录或还没同步过时为 null。
+  final int? lastSyncAt;
 }
 
 /// 仓库目录里的一个可装扩展。[raw] 是宿主自己的条目对象，宿主专属的 UI
@@ -69,6 +73,7 @@ class ExtensionCatalogEntry<C> {
     this.nsfw = false,
     this.downloadCount,
     this.versionCode,
+    this.libVersion,
   });
 
   final C raw;
@@ -108,6 +113,10 @@ class ExtensionCatalogEntry<C> {
 
   /// 公开下载量；null = 仓库没有公开计数。
   final int? downloadCount;
+
+  /// 扩展所依赖的宿主 API 版本（Mihon 的 extensions-lib 版本）；宿主没有这一
+  /// 概念时为 null。
+  final String? libVersion;
 }
 
 /// 一个已装扩展（宿主无关的只读视图）。
@@ -124,6 +133,7 @@ class InstalledExtensionEntry<I> {
     this.iconUrl = '',
     this.site = '',
     this.storeUrl,
+    this.libVersion,
   });
 
   final I raw;
@@ -143,6 +153,9 @@ class InstalledExtensionEntry<I> {
 
   /// 来源仓库；本地导入的扩展为 null。
   final String? storeUrl;
+
+  /// 与 [ExtensionCatalogEntry.libVersion] 同一值域。
+  final String? libVersion;
 }
 
 /// 一次批量安装 / 更新的结果。三档互斥，加起来等于试过的条数（被取消时会少——
@@ -217,6 +230,10 @@ sealed class OnlineSourceHost<C, I> implements Listenable {
 
   /// 仓库刷新 / 仓库改动进行中。
   bool get loading;
+
+  /// 最近一次宿主操作失败的消息（只记下、不抛给调用方的那类失败，扩展页顶部
+  /// 显示）；null = 没有。失败一律直接抛给调用方的宿主恒为 null。
+  String? get error;
 
   List<ExtensionStoreEntry> get extensionStores;
 
@@ -328,18 +345,79 @@ abstract interface class VerifiedInstallProposal {
 /// 跨两步：[prepareStoreInstall] 在入口原子地占住这个扩展（已被占着时立即抛
 /// [ExtensionBusyException]，什么都不下），提案活着期间一直占着（含中间的签名
 /// 确认框 / 试用预览），[commitInstall]（无论成败）或 [discardProposal] 释放。
-/// 调用方不另外占用，但拿到提案后必须走到二者之一。
+/// 调用方不另外占用。
+///
+/// 「拿到提案后必须走到 commit 或 discard 之一」不靠调用方自觉：生产代码只经
+/// 作用域入口 [withStoreInstallProposal] 拿提案，作用域结束时没结清的提案一律
+/// 丢弃（复审：ops 在拿到提案、进入 commit / discard 之前解析参数抛了 400，
+/// 提案就一直占着包名，之后对这个扩展的安装 / 卸载全是 409，要重启才恢复）。
+/// [prepareStoreInstall] 因此只给作用域与单测用。
 abstract class VerifiedInstallSourceHost<
   C,
   I,
   P extends VerifiedInstallProposal
 >
     extends OnlineSourceHost<C, I> {
+  /// 下载并校验 [entry]，产出提案并占住这个扩展。生产代码改走
+  /// [withStoreInstallProposal]。
+  @visibleForTesting
   Future<P> prepareStoreInstall(C entry);
 
+  /// 落地提案。无论成败都结清它（释放占用；失败时删掉暂存的包）：失败后提案
+  /// 作废，要重试得重新拿提案。
   Future<void> commitInstall(P proposal, {required bool trustSigner});
 
+  /// 放弃一个还没结清的提案（删暂存包、释放占用）；已结清的提案上是空操作。
   Future<void> discardProposal(P proposal);
+
+  /// 提案作用域：[prepareStoreInstall] 拿到提案后交给 [body]（看指纹、确认、
+  /// [commitInstall]……），[body] 结束（返回或抛出）时提案若还没结清就
+  /// [discardProposal]。准备阶段抛出（含扩展正被占着的 [ExtensionBusyException]）
+  /// 时 [body] 不会被调用。宿主混入 [VerifiedInstallProposalScope] 取得唯一实现，
+  /// 不各写一份。
+  Future<R> withStoreInstallProposal<R>(
+    C entry,
+    Future<R> Function(P proposal) body,
+  );
+}
+
+/// [VerifiedInstallSourceHost.withStoreInstallProposal] 的唯一实现。宿主以
+/// `implements VerifiedInstallSourceHost` 接契约（它们另有父类），拿不到抽象类
+/// 里的具体方法，于是放进混入。
+mixin VerifiedInstallProposalScope<C, P extends VerifiedInstallProposal> {
+  Future<P> prepareStoreInstall(C entry);
+
+  Future<void> discardProposal(P proposal);
+
+  Future<R> withStoreInstallProposal<R>(
+    C entry,
+    Future<R> Function(P proposal) body,
+  ) => settleInstallProposal(prepareStoreInstall(entry), body, discardProposal);
+}
+
+/// 提案作用域的实现（[VerifiedInstallSourceHost.withStoreInstallProposal] 与宿主
+/// 自己的其它提案来源共用）：等 [prepared] 拿到提案，交给 [body]，结束时
+/// [discard]（对已结清的提案是空操作）。[body] 抛出时丢弃失败不盖住原始错误：
+/// 暂存包删不掉只是留个残骸，宿主下次启动会清。
+Future<R> settleInstallProposal<P, R>(
+  Future<P> prepared,
+  Future<R> Function(P proposal) body,
+  Future<void> Function(P proposal) discard,
+) async {
+  final P proposal = await prepared;
+  final R result;
+  try {
+    result = await body(proposal);
+  } catch (_) {
+    try {
+      await discard(proposal);
+    } on Object {
+      // 见上：原始错误优先。
+    }
+    rethrow;
+  }
+  await discard(proposal);
+  return result;
 }
 
 /// 把宿主自己的列表映射成契约视图并按源列表身份缓存：源列表不变（同一个

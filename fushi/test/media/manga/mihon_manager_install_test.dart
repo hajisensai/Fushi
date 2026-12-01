@@ -142,6 +142,69 @@ void main() {
     expect(manager.installed.single.packageName, packageName);
   });
 
+  // 第 3 轮复审：ops 拿到提案后、进入 commit / discard 之前解析参数抛了 400，提案
+  // 就一直占着包名（之后安装 / 卸载全是 409，要重启）。现在提案只经作用域拿：
+  // 作用域里抛什么，提案都会被结清——占用放掉、暂存包删掉。
+  test('提案作用域：body 在 commit 之前抛出时提案被丢弃，占用放掉、暂存包删掉', () async {
+    runtime.inspection = _inspection(versionCode: 1, signer: 'AA:BB');
+    final File apk = await _fixtureApk(root, 'scope.apk', <int>[8, 8, 1]);
+    MihonInstallProposal? seen;
+    final Object failure = StateError('trustSigner 不是布尔值');
+
+    await expectLater(
+      manager.withLocalInstallProposal(apk.path, (
+        MihonInstallProposal proposal,
+      ) async {
+        seen = proposal;
+        expect(
+          manager.isExtensionBusy(proposal.inspection.packageName),
+          isTrue,
+        );
+        throw failure;
+      }),
+      throwsA(same(failure)),
+    );
+
+    expect(manager.isExtensionBusy(seen!.inspection.packageName), isFalse);
+    expect(File(seen!.tempPath).existsSync(), isFalse);
+    expect(manager.installed, isEmpty);
+  });
+
+  test('提案作用域：commit 失败即结清（暂存包当场删），作用域收尾的丢弃是空操作', () async {
+    runtime.inspection = _inspection(versionCode: 1, signer: 'AA:BB');
+    final File apk = await _fixtureApk(root, 'scope-commit.apk', <int>[
+      8,
+      8,
+      2,
+    ]);
+    MihonInstallProposal? seen;
+
+    await expectLater(
+      manager.withLocalInstallProposal(apk.path, (
+        MihonInstallProposal proposal,
+      ) async {
+        seen = proposal;
+        // 签名没信任又不给 trustSigner：commit 失败。
+        await manager.commitInstall(proposal, trustSigner: false);
+      }),
+      throwsA(isA<MihonRuntimeException>()),
+    );
+    expect(manager.isExtensionBusy(seen!.inspection.packageName), isFalse);
+    expect(File(seen!.tempPath).existsSync(), isFalse);
+
+    // 已结清的提案上丢弃是空操作：同一份字节的新提案落在同一个暂存路径上，
+    // 旧提案的丢弃不能把它删掉、也不能放掉它的占用。
+    final MihonInstallProposal next = await manager.prepareLocalInstall(
+      apk.path,
+    );
+    expect(next.tempPath, seen!.tempPath);
+    await manager.discardProposal(seen!);
+    expect(File(next.tempPath).existsSync(), isTrue);
+    expect(manager.isExtensionBusy(next.inspection.packageName), isTrue);
+    await manager.discardProposal(next);
+    expect(manager.isExtensionBusy(next.inspection.packageName), isFalse);
+  });
+
   test(
     'cold start restores an embedded repository catalogue without stale validators',
     () async {

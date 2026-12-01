@@ -234,6 +234,11 @@ class LnReaderManager extends ChangeNotifier
   @override
   bool get loading => _loading;
 
+  /// LNReader 的操作失败一律直接抛给调用方（仓库刷新的失败落在各仓库的
+  /// [ExtensionStoreEntry.lastError]），没有「只记下不抛」的宿主级错误。
+  @override
+  String? get error => null;
+
   /// 测试直接给目录（widget 测试里 HttpClient 是恒 400 的模拟实现，刷不了仓库）。
   @visibleForTesting
   void debugSetAvailable(List<LnReaderRepoPlugin> plugins) {

@@ -132,10 +132,7 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
     );
     if (!mounted || path == null) return;
     try {
-      final MihonInstallProposal proposal = await _manager!.prepareLocalInstall(
-        path,
-      );
-      await _confirmAndInstall(proposal);
+      await _manager!.withLocalInstallProposal(path, _confirmAndInstall);
     } catch (error) {
       if (mounted) {
         unawaited(
@@ -149,15 +146,13 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
     }
   }
 
-  /// 占用由 [MihonManager.prepareStoreInstall] 在入口原子地拿、提案走到 commit /
-  /// discard 才放（跨页面重建与导航，签名确认框期间也一直占着）；这里不另外占。
-  /// 连点时第二下撞上占用（[ExtensionBusyException]）静默忽略：第一下的流程还在走。
+  /// 提案经作用域拿（[VerifiedInstallSourceHost.withStoreInstallProposal]）：占用
+  /// 在入口原子地拿，作用域结束时提案一定结清（跨页面重建与导航，签名确认框期间
+  /// 也一直占着）；这里不另外占、也不手动丢弃。连点时第二下撞上占用
+  /// （[ExtensionBusyException]）静默忽略：第一下的流程还在走。
   Future<void> _install(MihonAvailableExtension extension) async {
     try {
-      final MihonInstallProposal proposal = await _manager!.prepareStoreInstall(
-        extension,
-      );
-      await _confirmAndInstall(proposal);
+      await _manager!.withStoreInstallProposal(extension, _confirmAndInstall);
     } on ExtensionBusyException {
       return;
     } catch (error) {
@@ -176,48 +171,29 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
   /// 「装之前先看看这个源有什么漫画」。
   ///
   /// 与 [_install] 共用同一个 proposal——下载、校验签名指纹、比对仓库元数据都已经
-  /// 做完了，差别只在拿到 proposal 之后走 [MihonManager.beginPreview] 而不是直接
+  /// 做完了，差别只在拿到 proposal 之后走 [MihonManager.previewInstallProposal] 而不是直接
   /// commit：扩展代码会真跑起来（它是代码不是配置，不跑就没有任何内容可看），但
   /// **不写库、不进受信任签名表**。用户看完在预览页底部二选一：放弃（删干净）
   /// 或安装（走与直接安装完全相同的签名确认框）。
   Future<void> _preview(MihonAvailableExtension extension) async {
-    MihonPreviewSession? session;
-    MihonInstallProposal? proposal;
     try {
-      proposal = await _manager!.prepareStoreInstall(extension);
-      final MihonPreviewSession started = await _manager!.beginPreview(
-        proposal,
-      );
-      session = started;
-      final MihonSource? source = await _pickPreviewSource(started);
-      if (source == null) {
-        session = null;
-        await _manager!.endPreview(started, keep: false);
-        return;
-      }
-      final bool install = await _openPreviewBrowse(started, source);
-      session = null;
-      // keep 时落地的文件留给 commitInstall 复用，只清运行时缓存与崩溃标记。
-      await _manager!.endPreview(started, keep: install);
-      if (install) await _confirmAndInstall(started.proposal);
+      await _manager!.withStoreInstallProposal(extension, (
+        MihonInstallProposal proposal,
+      ) async {
+        // 预览的开与收尾都在 [MihonManager.previewInstallProposal] 里：决定装时
+        // 暂存包留给 commit，放弃 / 出错时删干净。
+        final bool install = await _manager!.previewInstallProposal(proposal, (
+          MihonPreviewSession session,
+        ) async {
+          final MihonSource? source = await _pickPreviewSource(session);
+          return source != null && await _openPreviewBrowse(session, source);
+        });
+        if (install) await _confirmAndInstall(proposal);
+      });
     } on ExtensionBusyException {
       // 同 [_install]：连点撞上占用，第一下的流程还在走。
       return;
     } catch (error) {
-      final MihonPreviewSession? pending = session;
-      if (pending != null) {
-        try {
-          await _manager!.endPreview(pending, keep: false);
-        } on Object {
-          // 清理失败不能掩盖真正的错误，继续把原始错误报给用户。
-        }
-      } else if (proposal != null) {
-        try {
-          await _manager!.discardProposal(proposal);
-        } on Object {
-          // 同上：保留原始预览错误；残留 staging 会在下次启动清理。
-        }
-      }
       if (mounted) {
         unawaited(
           showErrorDetails(
@@ -294,12 +270,10 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
 
   /// 签名确认 + 落地安装。返回**是否真的装上了**。
   ///
-  /// 用户点取消时把已下载的 APK 一并丢掉：走到这一步文件已经在 `tmp/` 里躺着了。
+  /// 只在提案作用域里调：用户点取消 / 页面已卸载时直接返回，作用域结束时把已经
+  /// 躺在 `tmp/` 里的 APK 一并丢掉、放掉占用。
   Future<bool> _confirmAndInstall(MihonInstallProposal proposal) async {
-    if (!mounted) {
-      await _manager!.discardProposal(proposal);
-      return false;
-    }
+    if (!mounted) return false;
     final bool? confirmed = await showAppDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => FushiAlertDialog(
@@ -330,20 +304,12 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage> {
         ],
       ),
     );
-    if (confirmed != true) {
-      await _manager!.discardProposal(proposal);
-      return false;
-    }
+    if (confirmed != true) return false;
     try {
       await _manager!.commitInstall(proposal, trustSigner: true);
       return true;
     } catch (error) {
-      // commit 失败提案就作废了（占用已由 commit 放掉），`tmp/` 里的包当场删。
-      try {
-        await _manager!.discardProposal(proposal);
-      } on Object {
-        // 删不掉只是留个残骸，下次启动会清；别盖住真正的错误。
-      }
+      // commit 失败即结清（占用已放、`tmp/` 里的包已删），只报错。
       if (mounted) {
         unawaited(
           showErrorDetails(

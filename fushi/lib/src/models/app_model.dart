@@ -2488,7 +2488,7 @@ class AppModel
   /// 中心即可（见 home_page 的 onUpdateAvailable），再排一个定时器只会重复请求。
   ///
   /// 扩展两个 probe（漫画 / 视频）在「后台自动更新扩展」开着时，没建 manager 也会
-  /// 为已装扩展建一个（见 [_mihonManagerForAutoUpdate]）；其余情况与下面同理。
+  /// 为已装扩展建一个（见 [_shouldCreateMihonForUpdateCheck]）；其余情况与下面同理。
   ///
   /// 漫画两个 probe 都**不主动拉起 Mihon runtime**：`mihonManager` 是懒建的，为了
   /// 后台检查而在启动时拉起一个 sidecar 进程，对没用过在线漫画的用户是纯亏。没起
@@ -2521,17 +2521,24 @@ class AppModel
           database: database,
           feed: feed,
           loadMediaServers: SyncRepository(database).getMediaServers,
-          // 不为后台检查拉起 Mihon 宿主（与漫画探针同理）；平台 / 合规门外
-          // 恒为 null。
+          // 不为后台检查拉起 Mihon 宿主（与漫画探针同理）、也不标在用；平台 /
+          // 合规门外恒为 null。
           animeManager: isVideoOnlineSourcesAvailable
-              ? _animeMihonManager
+              ? _animeMihonManagerSlot.peekUnmarked
               : null,
         ),
         UpdateFeedKind.mangaChapter: () async {
-          if (_mihonManager == null) return;
+          // 只用已建的那份、不标在用：经 [onlineMangaLibraryService] 会走用户侧
+          // 入口 [mihonManager]，后台追更就把 Mihon 运行时判成「在用」，扩展
+          // 自动更新被它自己的探针推迟（扩展探针在启动时为自动更新建过宿主时）。
+          final MihonManager? manager = _mihonManagerSlot.peekUnmarked;
+          if (manager == null) return;
           await runOnlineMangaUpdateProbe(
             database: database,
-            serviceFor: onlineMangaLibraryService,
+            serviceFor: (OnlineMangaRuntimeKind runtime) =>
+                runtime == OnlineMangaRuntimeKind.mihon
+                ? _mihonLibraryService(manager)
+                : onlineMangaLibraryService(runtime),
           );
         },
         // 扩展域按宿主登记表派生（[_extensionHostsForUpdateCheck]）：新宿主
@@ -8834,43 +8841,32 @@ class AppModel
   /// manager 握着这一代的连接（三张扩展表的读写全走它）：随这一代销毁，下一代按新连接
   /// 懒建；共用的运行时（[_sharedMihonRuntime]）是进程级的，不跟着换。
   late final OnlineHostSlot<MihonManager> _mihonManagerSlot =
-      OnlineHostSlot<MihonManager>(
-        label: 'mihonManager',
-        runtime: OnlineHostRuntime.mihon,
-        usage: _onlineHostUsage,
-        close: (MihonManager manager) => manager.dispose(),
-      );
-  MihonManager? get _mihonManager => _mihonManagerSlot.valueOrNull;
-  MihonManager get mihonManager => _mihonManagerOf(
-    MihonMediaKind.manga,
-    access: OnlineHostAccess.userFacing,
-  );
+      _mihonManagerSlotFor(MihonMediaKind.manga, label: 'mihonManager');
 
-  /// [kind] 这个生态的 manager：没有就在当前这一代上建一个并登记。[access] 见
-  /// [OnlineHostAccess]：用户侧取即标 Mihon 运行时在用。
-  MihonManager _mihonManagerOf(
+  /// 用户侧取漫画扩展宿主（取即标 Mihon 运行时在用，见 [OnlineHostSlot.obtain]）。
+  MihonManager get mihonManager => _mihonManagerSlot.obtain();
+
+  /// [kind] 这个生态的宿主槽位：在当前这一代上懒建（manager 握着这一代的连接）。
+  OnlineHostSlot<MihonManager> _mihonManagerSlotFor(
     MihonMediaKind kind, {
-    required OnlineHostAccess access,
-  }) => switch (kind) {
-    MihonMediaKind.manga => _mihonManagerSlot,
-    MihonMediaKind.anime => _animeMihonManagerSlot,
-  }.obtain(_ownerScope, () => _createMihonManager(kind), access: access);
+    required String label,
+  }) => OnlineHostSlot<MihonManager>(
+    label: label,
+    runtime: OnlineHostRuntime.mihon,
+    usage: _onlineHostUsage,
+    scope: () => _ownerScope,
+    create: () => _createMihonManager(kind),
+    close: (MihonManager manager) => manager.dispose(),
+  );
 
   /// 视频（Aniyomi）扩展的 manager：与 [mihonManager] 共用同一个运行时，只是
   /// 三张扩展表按 `media_kind` 分片、默认仓库不同、根目录不同（`mihon_anime/`，
   /// 扩展 APK / 暂存 / 封面缓存各自独立，删一边的缓存不波及另一边）。
   late final OnlineHostSlot<MihonManager> _animeMihonManagerSlot =
-      OnlineHostSlot<MihonManager>(
-        label: 'animeMihonManager',
-        runtime: OnlineHostRuntime.mihon,
-        usage: _onlineHostUsage,
-        close: (MihonManager manager) => manager.dispose(),
-      );
-  MihonManager? get _animeMihonManager => _animeMihonManagerSlot.valueOrNull;
-  MihonManager get animeMihonManager => _mihonManagerOf(
-    MihonMediaKind.anime,
-    access: OnlineHostAccess.userFacing,
-  );
+      _mihonManagerSlotFor(MihonMediaKind.anime, label: 'animeMihonManager');
+
+  /// 用户侧取视频扩展宿主（取即标 Mihon 运行时在用）。
+  MihonManager get animeMihonManager => _animeMihonManagerSlot.obtain();
 
   /// 视频收藏「跳回原处」解析器（`resolveFavoriteVideoOrigin`）的真实来源：收藏夹 /
   /// 首页「收藏句子」与手机遥控跳收藏（原生 / 网页播放页）共用这一处装配。在线源的
@@ -8891,10 +8887,10 @@ class AppModel
 
   /// 扩展后台自动更新的「在用」判据，按宿主运行时登记（见 [OnlineHostUsage]）。
   ///
-  /// 宿主都装在 [OnlineHostSlot] 里，取宿主必须带 [OnlineHostAccess]：公开 getter
-  /// （[mihonManager] / [animeMihonManager] / [lnReaderManager]，只在在线源相关的
-  /// 地方被取）带 `userFacing`，取即标在用；登记表的 `obtainForUpdateCheck` 带
-  /// `updateCheck`，后台检查不会把自己判成「在用」。
+  /// 宿主都装在 [OnlineHostSlot] 里：用户侧只有 [OnlineHostSlot.obtain]（公开
+  /// getter [mihonManager] / [animeMihonManager] / [lnReaderManager]，取即标在用）；
+  /// 后台检查的取法由槽位自己产出（[_extensionHostsForUpdateCheck]），AppModel 里
+  /// 没有「返回宿主但不标在用」的成员。
   final OnlineHostUsage _onlineHostUsage = OnlineHostUsage();
 
   /// 「后台自动更新扩展」开关（漫画与视频扩展共用，默认关）。
@@ -8905,74 +8901,60 @@ class AppModel
   Future<void> setMihonExtensionAutoUpdate(bool value) =>
       prefsRepo.setPref(kMihonExtensionAutoUpdatePref, value);
 
-  /// 后台扩展检查要用的 manager：已建就用；没建时只有自动更新开着、平台与合规
-  /// 门都过、且库里确有这个生态的已装扩展，才为它建一个（建 manager 不起
-  /// sidecar，sidecar 要等真去装时才起）。其余情况返回 null，这一轮跳过——与
-  /// 自动更新关着时「没用过在线源就不查」的既有行为一致。
-  Future<MihonManager?> _mihonManagerForAutoUpdate(MihonMediaKind kind) async {
-    final MihonManager? existing = switch (kind) {
-      MihonMediaKind.manga => _mihonManager,
-      MihonMediaKind.anime => _animeMihonManager,
-    };
-    if (existing != null) return existing;
+  /// 没建 Mihon 宿主时，这一轮值不值得为后台扩展检查建一个：只有自动更新开着、
+  /// 平台与合规门都过、且库里确有这个生态的已装扩展（建 manager 不起 sidecar，
+  /// sidecar 要等真去装时才起）。否则这一轮跳过——与自动更新关着时「没用过在线源
+  /// 就不查」的既有行为一致。
+  Future<bool> _shouldCreateMihonForUpdateCheck(MihonMediaKind kind) async {
     if (!mihonExtensionAutoUpdate || !MihonRuntimeFactory.isSupported) {
-      return null;
+      return false;
     }
     final StoreRestrictedCapability capability = switch (kind) {
       MihonMediaKind.manga => StoreRestrictedCapability.onlineMangaSource,
       MihonMediaKind.anime => StoreRestrictedCapability.onlineVideoSource,
     };
-    if (!capability.isAvailable) return null;
+    if (!capability.isAvailable) return false;
     final List<MangaExtensionRow> installed = await database.getMangaExtensions(
       mediaKind: kind.dbValue,
     );
-    if (installed.isEmpty) return null;
-    final MihonManager manager = _mihonManagerOf(
-      kind,
-      access: OnlineHostAccess.updateCheck,
-    );
-    // 构造时已经起了 initialise（读库 + 拉索引）；等它完成再比版本，否则
-    // installed 还是空表。
+    return installed.isNotEmpty;
+  }
+
+  /// 为后台检查新建的 Mihon 宿主：构造时已经起了 initialise（读库 + 拉索引），
+  /// 等它完成再比版本，否则 installed 还是空表。
+  static Future<bool> _prepareMihonForUpdateCheck(MihonManager manager) async {
     await manager.initialise();
-    return manager;
+    return true;
   }
 
   /// 扩展宿主登记表：更新域 → 后台检查怎么拿宿主 + 宿主跑在哪个运行时上
-  /// （「在用」判据按运行时取）。新增一个在线源宿主只在这里登记一行。
+  /// （「在用」判据按运行时取）。新增一个在线源宿主只在这里登记一行；每行由
+  /// 宿主槽位产出（[OnlineHostSlot.updateCheckRegistration]），取宿主的路径是
+  /// 槽位私有的，这里只给「没建时要不要为后台检查建」的条件。
   Map<UpdateFeedKind, OnlineHostRegistration>
   get _extensionHostsForUpdateCheck => <UpdateFeedKind, OnlineHostRegistration>{
-    UpdateFeedKind.mangaExtension: OnlineHostRegistration(
-      runtime: OnlineHostRuntime.mihon,
-      obtainForUpdateCheck: () =>
-          _mihonManagerForAutoUpdate(MihonMediaKind.manga),
+    UpdateFeedKind.mangaExtension: _mihonManagerSlot.updateCheckRegistration(
+      shouldCreate: () =>
+          _shouldCreateMihonForUpdateCheck(MihonMediaKind.manga),
+      prepareCreated: _prepareMihonForUpdateCheck,
     ),
-    UpdateFeedKind.animeExtension: OnlineHostRegistration(
-      runtime: OnlineHostRuntime.mihon,
-      obtainForUpdateCheck: () =>
-          _mihonManagerForAutoUpdate(MihonMediaKind.anime),
-    ),
-    UpdateFeedKind.novelExtension: OnlineHostRegistration(
-      runtime: OnlineHostRuntime.lnReader,
-      obtainForUpdateCheck: _lnReaderManagerForUpdateCheck,
+    UpdateFeedKind.animeExtension: _animeMihonManagerSlot
+        .updateCheckRegistration(
+          shouldCreate: () =>
+              _shouldCreateMihonForUpdateCheck(MihonMediaKind.anime),
+          prepareCreated: _prepareMihonForUpdateCheck,
+        ),
+    // 小说插件：与 Mihon 同一口径（建 manager 不起插件运行时），建好后确有已装
+    // 插件才查。
+    UpdateFeedKind.novelExtension: _lnReaderManagerSlot.updateCheckRegistration(
+      shouldCreate: () async =>
+          mihonExtensionAutoUpdate && isNovelOnlineSourcesAvailable,
+      prepareCreated: (LnReaderManager manager) async {
+        await manager.initialise();
+        return manager.installed.isNotEmpty;
+      },
     ),
   };
-
-  /// 小说插件后台检查要用的宿主：已建就用；没建时只有自动更新开着、平台与合规
-  /// 门都过、且确有已装插件才用（与 [_mihonManagerForAutoUpdate] 同一口径；建
-  /// manager 不起插件运行时）。
-  Future<LnReaderManager?> _lnReaderManagerForUpdateCheck() async {
-    final LnReaderManager? existing = _lnReaderManagerSlot.valueOrNull;
-    if (existing != null) return existing;
-    if (!mihonExtensionAutoUpdate || !isNovelOnlineSourcesAvailable) {
-      return null;
-    }
-    // 后台检查不能把自己判成「在用」。
-    final LnReaderManager manager = _obtainLnReaderManager(
-      access: OnlineHostAccess.updateCheck,
-    );
-    await manager.initialise();
-    return manager.installed.isEmpty ? null : manager;
-  }
 
   /// 一个扩展域的后台检查（三个扩展域同构，走宿主契约）。
   Future<void> _runExtensionProbe(
@@ -8987,7 +8969,7 @@ class AppModel
       host: host,
       autoUpdate: mihonExtensionAutoUpdate
           ? ExtensionAutoUpdater(
-              isIdle: () => _onlineHostUsage.isIdle(registration.runtime),
+              isIdle: registration.isIdle,
               install: (Set<String> ids, bool Function() isCancelled) {
                 // 探针登记成库的后台工作（[_probesAsDatabaseWork]）：换库 / 关库时
                 // 和「用户开始用在线源」一样在下一条之前停下，不让关库等整批
@@ -9067,18 +9049,13 @@ class AppModel
         label: 'lnReaderManager',
         runtime: OnlineHostRuntime.lnReader,
         usage: _onlineHostUsage,
+        scope: () => _processLifetime,
+        create: _createLnReaderManager,
         close: (LnReaderManager manager) => manager.dispose(),
       );
-  LnReaderManager get lnReaderManager =>
-      _obtainLnReaderManager(access: OnlineHostAccess.userFacing);
 
-  /// [access] 见 [OnlineHostAccess]：用户侧取即标 LNReader 运行时在用。
-  LnReaderManager _obtainLnReaderManager({required OnlineHostAccess access}) =>
-      _lnReaderManagerSlot.obtain(
-        _processLifetime,
-        _createLnReaderManager,
-        access: access,
-      );
+  /// 用户侧取小说插件宿主（取即标 LNReader 运行时在用）。
+  LnReaderManager get lnReaderManager => _lnReaderManagerSlot.obtain();
 
   LnReaderManager _createLnReaderManager() {
     late final LnReaderManager manager;
@@ -9110,6 +9087,17 @@ class AppModel
     return manager;
   }
 
+  /// 在 [manager] 上的 Mihon 书架服务。用户侧经 [onlineMangaLibraryService] 取
+  /// （取宿主即标在用）；后台追更探针传已建的那份（不标在用）。
+  OnlineMangaLibraryService _mihonLibraryService(MihonManager manager) =>
+      OnlineMangaLibraryService(
+        database: manager.database,
+        rootDirectory: manager.rootDirectory,
+        adapter: MihonLibraryAdapter(manager),
+        updateFeed: updateFeedService,
+        autoDownload: _enqueueSubscribedMangaChapters,
+      );
+
   /// 按 runtime 分派在线漫画书架服务。
   ///
   /// 书架条目和作品页手上只有 `bookKey` + 描述符里的 runtime，不知道该找哪个
@@ -9124,14 +9112,7 @@ class AppModel
   ) {
     switch (runtime) {
       case OnlineMangaRuntimeKind.mihon:
-        final MihonManager manager = mihonManager;
-        return OnlineMangaLibraryService(
-          database: manager.database,
-          rootDirectory: manager.rootDirectory,
-          adapter: MihonLibraryAdapter(manager),
-          updateFeed: updateFeedService,
-          autoDownload: _enqueueSubscribedMangaChapters,
-        );
+        return _mihonLibraryService(mihonManager);
       case OnlineMangaRuntimeKind.aidoku:
         return OnlineMangaLibraryService(
           database: database,
@@ -16736,12 +16717,16 @@ class AppModel
   int get mangaCoverCacheMaxAgeDays => prefsRepo.mangaCoverCacheMaxAgeDays;
   Future<void> setMangaCoverCacheMaxAgeDays(int value) async {
     await prefsRepo.setMangaCoverCacheMaxAgeDays(value);
-    _mihonManager?.coverCache.maxAge = Duration(
-      days: prefsRepo.mangaCoverCacheMaxAgeDays,
-    );
-    _animeMihonManager?.coverCache.maxAge = Duration(
-      days: prefsRepo.mangaCoverCacheMaxAgeDays,
-    );
+    // 只改已建的实例、不建不标在用（改偏好不算在用在线源）。
+    for (final OnlineHostSlot<MihonManager> slot
+        in <OnlineHostSlot<MihonManager>>[
+          _mihonManagerSlot,
+          _animeMihonManagerSlot,
+        ]) {
+      slot.peekUnmarked?.coverCache.maxAge = Duration(
+        days: prefsRepo.mangaCoverCacheMaxAgeDays,
+      );
+    }
   }
 
   int get mangaZoomSensitivity => prefsRepo.mangaZoomSensitivity;

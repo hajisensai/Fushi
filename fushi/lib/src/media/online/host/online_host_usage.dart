@@ -7,12 +7,17 @@
 ///
 /// 以前这是 `AppModel` 里一个只有 Mihon 两个 getter 会写的全局布尔：用户只在读
 /// 在线小说时它恒为 false，周期探针照样把正在用的 LNReader 插件卸掉重装。之后
-/// 改成每个公开 getter 自己调 `markInUse`，但「取宿主」与「标在用」仍是两步，
-/// 新长一个入口忘了标就又漏（复审实测：加一个不标记的 getter，守卫照绿）。
+/// 改成每个公开 getter 自己调 `markInUse`，再改成取宿主时带一个「用户侧 / 后台」
+/// 参数——两次都还留着「AppModel 里有个成员能不标在用地拿到宿主」，新长一个用户
+/// 侧入口去调它，守卫照绿（复审两次实测）。
 ///
-/// 现在宿主只能装在 [OnlineHostSlot] 里：槽位本体是这里的私有字段，取宿主的唯一
-/// 入口 [OnlineHostSlot.obtain] 必须显式说明是用户侧还是后台检查
-/// （[OnlineHostAccess]），用户侧就在同一步标在用——结构上没有「取了却没标」的写法。
+/// 现在宿主只能装在 [OnlineHostSlot] 里，三种取法都由槽位自己提供，AppModel 里
+/// 不再有「返回宿主但不标在用」的成员：
+/// - [OnlineHostSlot.obtain]：用户侧唯一入口，取即标在用，没有参数可选；
+/// - [OnlineHostSlot.updateCheckRegistration]：后台更新检查的登记行，由槽位用
+///   私有路径取宿主，调用方只给「这一轮要不要为后台检查建」的条件，拿不到取法；
+/// - [OnlineHostSlot.peekUnmarked]：只读已建的、不建不标，只许在少数后台 / 配置
+///   成员里用（守卫 `online_source_host_guard_test.dart` 按成员白名单查）。
 library;
 
 import 'package:flutter/foundation.dart';
@@ -23,18 +28,6 @@ import 'package:fushi/src/startup/database_session.dart';
 /// 宿主运行时。漫画与视频扩展共用一个 Mihon 运行时（桌面一个 sidecar JVM），
 /// 任一边在用都不能重启它，所以它们是同一个值。
 enum OnlineHostRuntime { mihon, lnReader }
-
-/// 取宿主的一方是谁。
-enum OnlineHostAccess {
-  /// 用户侧入口（在线源页、扩展页、在线阅读 / 播放 / 章节下载、全局搜索、ctl
-  /// 在线路由…）：取宿主即标记它的运行时在用。
-  userFacing,
-
-  /// 宿主登记表的后台更新检查（[OnlineHostRegistration.obtainForUpdateCheck]）：
-  /// 不标在用，否则后台检查会把自己判成「在用」、永远不自动装。只许出现在登记表
-  /// 引用的那几个实现里（守卫 `online_source_host_guard_test.dart` 查）。
-  updateCheck,
-}
 
 /// 「哪些运行时在本进程里被用户侧碰过」。
 class OnlineHostUsage {
@@ -50,51 +43,86 @@ class OnlineHostUsage {
 }
 
 /// 一个在线源宿主的槽位：把 [OwnedSlot]（生命周期）、宿主跑在哪个运行时上、
-/// 「在用」登记收成一个对象，取宿主与标在用是同一步。
+/// 怎么建、「在用」登记收成一个对象。
 ///
-/// 槽位本体是私有的，持有方拿不到 `OwnedSlot.obtain`，只能经 [obtain] 并显式给出
-/// [OnlineHostAccess]。
+/// 槽位本体与建宿主的方式都是私有的：用户侧只能经 [obtain]（取即标在用），后台
+/// 更新检查只能经 [updateCheckRegistration] 产出的登记行。
 final class OnlineHostSlot<H extends OnlineSourceHost<Object?, Object?>> {
   OnlineHostSlot({
     required String label,
     required this.runtime,
     required OnlineHostUsage usage,
+    required ResourceScope Function() scope,
+    required H Function() create,
     required ResourceClose<H> close,
   }) : _usage = usage,
+       _scope = scope,
+       _create = create,
        _slot = OwnedSlot<H>(label, close);
 
   /// 这个宿主跑在哪个运行时上（「在用」判据按它取）。
   final OnlineHostRuntime runtime;
   final OnlineHostUsage _usage;
+  final ResourceScope Function() _scope;
+  final H Function() _create;
   final OwnedSlot<H> _slot;
 
-  /// 已建的宿主；没建过、或所属的那一代已经把它收掉时为 null。只读不建，不算
-  /// 「取宿主」：拿它去跑用户侧功能要改走 [obtain]。
-  H? get valueOrNull => _slot.valueOrNull;
+  /// 宿主已经建了（判空用，不交出宿主）。
+  bool get isBuilt => _slot.valueOrNull != null;
 
-  /// 取属于 [scope] 的宿主（没有就用 [create] 建，语义同 [OwnedSlot.obtain]）。
-  /// [access] 为 [OnlineHostAccess.userFacing] 时同一步标记 [runtime] 在用。
-  H obtain(
-    ResourceScope scope,
-    H Function() create, {
-    required OnlineHostAccess access,
-  }) {
-    if (access == OnlineHostAccess.userFacing) _usage._inUse.add(runtime);
-    return _slot.obtain(scope, create);
+  /// 已建的宿主，不建、不标在用；没建过、或所属的那一代已经把它收掉时为 null。
+  ///
+  /// 只给不该把运行时判成「在用」的后台 / 配置代码（后台探针、把偏好同步到已建
+  /// 实例）。拿它跑用户侧功能就是又开了一个「取了却没标」的入口——守卫只许它
+  /// 出现在 AppModel 的白名单成员里。
+  H? get peekUnmarked => _slot.valueOrNull;
+
+  /// 用户侧取宿主（没有就在当前生命周期上建），同一步标记 [runtime] 在用。
+  H obtain() {
+    _usage._inUse.add(runtime);
+    return _slot.obtain(_scope(), _create);
   }
+
+  /// 后台更新检查的登记行：已建就用已建的；没建时先问 [shouldCreate]（这一轮
+  /// 值不值得为后台检查建一个：自动更新开着、平台门过、库里确有已装扩展……），
+  /// 是才建，再经 [prepareCreated]（初始化、判这一轮查不查）决定用不用。取宿主
+  /// 走槽位的私有路径、不标在用：后台检查不能把自己判成「在用」。
+  OnlineHostRegistration updateCheckRegistration({
+    required Future<bool> Function() shouldCreate,
+    required Future<bool> Function(H created) prepareCreated,
+  }) => OnlineHostRegistration._(
+    runtime: runtime,
+    usage: _usage,
+    obtain: () async {
+      final H? existing = _slot.valueOrNull;
+      if (existing != null) return existing;
+      if (!await shouldCreate()) return null;
+      final H created = _slot.obtain(_scope(), _create);
+      return await prepareCreated(created) ? created : null;
+    },
+  );
 }
 
-/// 宿主登记表的一行：后台更新检查怎么拿到宿主，以及它跑在哪个运行时上。
-class OnlineHostRegistration {
-  const OnlineHostRegistration({
+/// 宿主登记表的一行：后台更新检查怎么拿到宿主，以及此刻能不能自动装。只由
+/// [OnlineHostSlot.updateCheckRegistration] 产出。
+final class OnlineHostRegistration {
+  const OnlineHostRegistration._({
     required this.runtime,
-    required this.obtainForUpdateCheck,
-  });
+    required OnlineHostUsage usage,
+    required Future<OnlineSourceHost<Object?, Object?>?> Function() obtain,
+  }) : _usage = usage,
+       _obtain = obtain;
 
+  /// 宿主跑在哪个运行时上。
   final OnlineHostRuntime runtime;
+  final OnlineHostUsage _usage;
+  final Future<OnlineSourceHost<Object?, Object?>?> Function() _obtain;
 
-  /// 后台检查要用的宿主（null = 这一轮跳过）。取宿主一律带
-  /// [OnlineHostAccess.updateCheck]，否则后台检查会把自己判成「在用」。
-  final Future<OnlineSourceHost<Object?, Object?>?> Function()
-  obtainForUpdateCheck;
+  /// 此刻能不能为这个运行时自动装更新（用户侧没碰过它）。
+  bool isIdle() => _usage.isIdle(runtime);
+
+  /// 后台检查要用的宿主（null = 这一轮跳过）。不标在用；只许后台探针调（守卫
+  /// 查调用点）。
+  Future<OnlineSourceHost<Object?, Object?>?> obtainForUpdateCheck() =>
+      _obtain();
 }

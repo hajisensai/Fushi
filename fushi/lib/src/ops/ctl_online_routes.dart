@@ -279,24 +279,17 @@ class _OnlineCtl {
   Future<Object?> listRepos(CtlCall call) async {
     final OnlineCtlKind kind = _kind(call);
     final OnlineSourceHost<Object?, Object?> host = await _host(kind);
-    final MihonManager? mihon = host is MihonManager ? host : null;
-    final Map<String, MangaExtensionStoreRow> mihonRows =
-        <String, MangaExtensionStoreRow>{
-          for (final MangaExtensionStoreRow row
-              in mihon?.stores ?? const <MangaExtensionStoreRow>[])
-            row.indexUrl: row,
-        };
+    // 只经宿主契约（宿主错误、同步时间都是契约视图的字段，不认具体宿主类型）。
     return <String, Object?>{
       'kind': kind.name,
-      if (mihon != null) 'error': mihon.error,
+      'error': host.error,
       'repos': <Map<String, Object?>>[
         for (final ExtensionStoreEntry store in host.extensionStores)
           <String, Object?>{
             'url': store.indexUrl,
             'name': store.name,
             'enabled': store.enabled,
-            if (mihonRows[store.indexUrl] case final MangaExtensionStoreRow row)
-              'lastSyncAt': row.lastSyncAt,
+            'lastSyncAt': store.lastSyncAt,
             'lastError': store.lastError,
           },
       ],
@@ -364,7 +357,7 @@ class _OnlineCtl {
     // 只经宿主契约：installed / available / hasUpdate 一律由 installedExtensions、
     // extensionCatalog、extensionUpdates 派生——「有更新」与扩展页角标、一键更新、
     // 更新提醒同一判据，契约改了这里跟着变。宿主专属的字段（Mihon 的 lib 版本、
-    // 仓库错误）从条目的 raw / 宿主能力补，wire 只增不改。
+    // 宿主错误）也是契约视图的可空字段，不认具体宿主 / 条目类型；wire 只增不改。
     final OnlineSourceHost<Object?, Object?> host = await _host(kind);
     final Map<String, ExtensionCatalogEntry<Object?>> updates =
         <String, ExtensionCatalogEntry<Object?>>{
@@ -377,7 +370,7 @@ class _OnlineCtl {
     };
     return <String, Object?>{
       'kind': kind.name,
-      if (host case MihonManager(:final String? error)) 'error': error,
+      'error': host.error,
       'installed': <Map<String, Object?>>[
         for (final InstalledExtensionEntry<Object?> e
             in host.installedExtensions)
@@ -388,8 +381,7 @@ class _OnlineCtl {
               'version': e.version,
               'lang': e.language,
               'site': e.site,
-              if (e.raw case MangaExtensionRow(:final String libVersion))
-                'lib': libVersion,
+              if (e.libVersion case final String lib) 'lib': lib,
               'enabled': e.enabled,
               'hasUpdate': updates.containsKey(e.id),
               if (updates[e.id] case final ExtensionCatalogEntry<Object?> u)
@@ -406,10 +398,7 @@ class _OnlineCtl {
                 'version': e.version,
                 'lang': e.language,
                 'site': e.site,
-                if (e.raw case MihonAvailableExtension(
-                  :final String libVersion,
-                ))
-                  'lib': libVersion,
+                if (e.libVersion case final String lib) 'lib': lib,
                 'nsfw': e.nsfw,
                 'repo': e.storeUrl,
                 'installed': installedIds.contains(e.id),
@@ -422,6 +411,8 @@ class _OnlineCtl {
   Future<Object?> installExtension(CtlCall call) async {
     final OnlineCtlKind kind = _kind(call);
     final String id = call.requireString('id');
+    // 请求参数在拿提案之前全部解析完：解析失败（400）时还什么都没占。
+    final bool trustSigner = call.optBool('trustSigner') ?? false;
     final OnlineSourceHost<Object?, Object?> host = await _host(kind);
     final ExtensionCatalogEntry<Object?>? target = host.installCandidate(id);
     if (target == null) {
@@ -445,32 +436,27 @@ class _OnlineCtl {
         VerifiedInstallProposal
       >():
         // 与扩展页 `_install` 同一条：下载 + 校验 → 签名确认 → commit。签名确认在
-        // CLI 上是显式的 `trustSigner`：没信任过的签名不替用户点「信任」。
-        final VerifiedInstallProposal proposal = await _hostErrors(
-          () => host.prepareStoreInstall(target.raw),
+        // CLI 上是显式的 `trustSigner`：没信任过的签名不替用户点「信任」。提案经
+        // 作用域拿，作用域里抛什么（拒绝、commit 失败）提案都会被结清。
+        return _hostErrors(
+          () => host.withStoreInstallProposal(target.raw, (
+            VerifiedInstallProposal proposal,
+          ) async {
+            if (!proposal.signerTrusted && !trustSigner) {
+              throw CtlFailure.rejected(
+                '签名者尚未受信任（${proposal.extensionName}，SHA-256 '
+                '${proposal.signerSha256}）；核对后加 --trust-signer 重试',
+              );
+            }
+            await host.commitInstall(proposal, trustSigner: trustSigner);
+            return <String, Object?>{
+              'kind': kind.name,
+              'id': id,
+              'version': proposal.version,
+              'signer': proposal.signerSha256,
+            };
+          }),
         );
-        final bool trust = call.optBool('trustSigner') ?? false;
-        if (!proposal.signerTrusted && !trust) {
-          await host.discardProposal(proposal);
-          throw CtlFailure.rejected(
-            '签名者尚未受信任（${proposal.extensionName}，SHA-256 '
-            '${proposal.signerSha256}）；核对后加 --trust-signer 重试',
-          );
-        }
-        try {
-          await _hostErrors(
-            () => host.commitInstall(proposal, trustSigner: trust),
-          );
-        } on Object {
-          await host.discardProposal(proposal);
-          rethrow;
-        }
-        return <String, Object?>{
-          'kind': kind.name,
-          'id': id,
-          'version': proposal.version,
-          'signer': proposal.signerSha256,
-        };
     }
   }
 
