@@ -171,29 +171,33 @@ final class DownloadRuntime {
       pipeline.dispose().ignore();
       rethrow;
     }
-    // 保留集合本身变了才通知宿主（app 与服务端同一个信号源）：下载中任务每轮的进度 /
-    // 租约写入不改变集合，不会一路传到宿主去重推登记（BUG-5692）。
+    return DownloadRuntime._(
+      pipeline,
+      subscriptions,
+      _watchDownloadJobRetention(assembly),
+    );
+  }
+
+  /// 保留集合本身变了才通知宿主（app 与服务端同一个信号源）：下载中任务每轮的进度 /
+  /// 租约写入不改变集合，不会一路传到宿主去重推登记（BUG-5692）。宿主没接
+  /// [DownloadRuntimeAssembly.downloadJobRetention] 时不观察。返回的订阅归
+  /// [DownloadRuntime] 持有，在 [dispose] 里取消。
+  static StreamSubscription<Set<String>>? _watchDownloadJobRetention(
+    DownloadRuntimeAssembly assembly,
+  ) {
     final DownloadJobRetentionReport? report =
         assembly.downloadJobRetention.valueOrNull;
-    final StreamSubscription<Set<String>>? retentionWatch = report == null
-        ? null
-        : watchEmbeddedTorrentResumeIds(assembly.database).listen(
-            (Set<String> hashes) => unawaited(
-              report(hashes).catchError(
-                (Object e, StackTrace st) => engineLog.log(
-                  'DownloadRuntime.downloadJobRetention',
-                  e,
-                  st,
-                ),
-              ),
-            ),
-            onError: (Object e, StackTrace st) => engineLog.log(
-              'DownloadRuntime.watchEmbeddedTorrentResumeIds',
-              e,
-              st,
-            ),
-          );
-    return DownloadRuntime._(pipeline, subscriptions, retentionWatch);
+    if (report == null) return null;
+    return watchEmbeddedTorrentResumeIds(assembly.database).listen(
+      (Set<String> hashes) => unawaited(
+        report(hashes).catchError(
+          (Object e, StackTrace st) =>
+              engineLog.log('DownloadRuntime.downloadJobRetention', e, st),
+        ),
+      ),
+      onError: (Object e, StackTrace st) =>
+          engineLog.log('DownloadRuntime.watchEmbeddedTorrentResumeIds', e, st),
+    );
   }
 
   final VideoDownloadPipelineService pipeline;
