@@ -52,6 +52,56 @@ abstract final class FfiStatus {
   /// fushi_rwkv：这个模型不支持该操作。
   static const int rwkvUnsupported = -302;
 
+  /// fushi_compute 归档：包加密了、调用方没给口令（号段 `-400..=-499`）。
+  static const int computeArchivePasswordRequired = -400;
+
+  /// fushi_compute 归档：口令不对（或加密数据损坏）。
+  static const int computeArchiveWrongPassword = -401;
+
+  /// fushi_compute 归档：条目路径不安全（zip-slip 等），整包拒绝。
+  static const int computeArchiveUnsafeEntry = -402;
+
+  /// fushi_compute 归档：解出的总字节数或文件数超过上限。
+  static const int computeArchiveTooLarge = -403;
+
+  /// fushi_compute 归档：格式或压缩方法不支持（含 RAR）。
+  static const int computeArchiveUnsupported = -404;
+
+  /// fushi_compute 归档：分卷包拼不全（不是第一卷，或缺卷）。
+  static const int computeArchiveMissingVolume = -405;
+
+  /// fushi_compute AACS：未加密单元的 TS 同步字节不对（数据损坏或不是 M2TS），与密钥无关。
+  static const int computeAacsClearUnitInvalid = -410;
+
+  /// fushi_compute AACS：所有 unit key 都解不出合法 TS，且还没有证据表明 key 是对的：密钥不符、
+  /// 不支持的保护，或首个加密单元就坏了。
+  static const int computeAacsNoMatchingKey = -411;
+
+  /// fushi_compute AACS：所有 unit key 都解不出合法 TS，但此前已用这批 key 解开过加密单元，或单元里
+  /// 有整扇区全零：数据损坏，不是密钥问题。
+  static const int computeAacsUnitCorrupt = -412;
+
+  /// fushi_compute：ECDSA P-256 验签不通过。
+  static const int computeP256SignatureInvalid = -413;
+
+  /// fushi_compute 音乐分析：ORT 接不上（模型被禁用，只剩 DSP）。
+  static const int computeManaRuntimeUnavailable = -420;
+
+  /// fushi_compute 音乐分析：引擎没启动。
+  static const int computeManaNotStarted = -421;
+
+  /// fushi_compute 超分：ORT 运行时接不上（库不在 / 版本太旧）。
+  static const int computeUpscaleRuntimeUnavailable = -430;
+
+  /// fushi_compute 超分：引擎还没启动 / 没配置档位。
+  static const int computeUpscaleNotReady = -431;
+
+  /// fushi_compute 超分：缓存里没有。
+  static const int computeUpscaleNotCached = -432;
+
+  /// fushi_compute 超分：这个后端跑不了这一档。
+  static const int computeUpscaleUnsupported = -433;
+
   /// 公共段码的名字（日志 / 异常消息用）；专属码与未知码原样给数字。
   static String describe(int status) => switch (status) {
     ok => 'ok',
@@ -68,6 +118,22 @@ abstract final class FfiStatus {
     rwkvData => 'corrupt or mismatched data',
     rwkvPoisoned => 'runtime poisoned',
     rwkvUnsupported => 'unsupported by this model',
+    computeArchivePasswordRequired => 'archive password required',
+    computeArchiveWrongPassword => 'wrong archive password',
+    computeArchiveUnsafeEntry => 'unsafe archive entry',
+    computeArchiveTooLarge => 'archive too large',
+    computeArchiveUnsupported => 'unsupported archive',
+    computeArchiveMissingVolume => 'missing archive volume',
+    computeAacsClearUnitInvalid => 'invalid clear AACS unit',
+    computeAacsNoMatchingKey => 'no matching AACS key',
+    computeAacsUnitCorrupt => 'corrupt AACS unit',
+    computeP256SignatureInvalid => 'invalid P-256 signature',
+    computeManaRuntimeUnavailable => 'music analysis runtime unavailable',
+    computeManaNotStarted => 'music analysis not started',
+    computeUpscaleRuntimeUnavailable => 'upscale runtime unavailable',
+    computeUpscaleNotReady => 'upscale not ready',
+    computeUpscaleNotCached => 'upscale result not cached',
+    computeUpscaleUnsupported => 'upscale tier unsupported',
     _ => 'status $status',
   };
 }

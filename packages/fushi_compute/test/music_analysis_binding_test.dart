@@ -145,7 +145,7 @@ void main() {
     expect(kinds, contains(FfcManaEventKind.updated));
     expect(File(pcm).existsSync(), isFalse, reason: 'deleteInput');
     expect(readResult(out).beats, greaterThanOrEqualTo(10));
-    expect(engine.cancel(987654), FfcManaStatus.unknownToken);
+    expect(engine.cancel(987654), FfcManaCancelResult.unknownToken);
   });
 
   // BUG-5413（反馈 Wgbo462Sfc）：引擎是进程级的，登记事件出口的 isolate 却可能先没（Android 上

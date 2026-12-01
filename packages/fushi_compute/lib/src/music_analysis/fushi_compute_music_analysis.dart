@@ -4,9 +4,10 @@ import 'dart:ffi';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_call.dart'
+    show NativeEventPort, PostCObjectNative;
 
 import '../fushi_compute_library.dart';
-import '../native_events/native_event_port.dart';
 
 /// 分析引擎事件种类（与 native/fushi_compute/src/music_analysis.rs 的 `EVENT_*` 一致）。
 enum FfcManaEventKind {
@@ -100,14 +101,8 @@ abstract final class FfcManaSubmitFlags {
   static const int dspOnly = 4;
 }
 
-/// 原生返回码（本域）。
-abstract final class FfcManaStatus {
-  /// ORT 接不上：模型被禁用，只剩 DSP。
-  static const int runtimeUnavailable = -20;
-
-  /// 引擎没启动。
-  static const int notStarted = -21;
-
+/// `ffc_mana_cancel` 的非错误结果（错误码见 `FfiStatus.computeMana*`）。
+abstract final class FfcManaCancelResult {
   /// 取消：令牌不认识（已做完 / 从没提交）。
   static const int unknownToken = 1;
 }
@@ -238,7 +233,7 @@ class FushiComputeMusicAnalysis {
   }
 
   /// 配置可选模型（null = 不用）。有模型时接上 [ortPath] 那份 onnxruntime（null = 从本进程符号找，Apple）；
-  /// 接不上返回 [FfcManaStatus.runtimeUnavailable]，引擎只跑 DSP。
+  /// 接不上返回 [FfiStatus.computeManaRuntimeUnavailable]，引擎只跑 DSP。
   ///
   /// [backend] 与超分同一套代码（`FfcUpscaleBackend.code`：0 CPU / 1 DirectML / 2 CoreML / 3 XNNPACK）：
   /// 这份 ORT 里没有就静默用 CPU；建会话或跑模型失败就退回 CPU 并发一次 [FfcManaEventKind.backendFallback]。
@@ -279,7 +274,7 @@ class FushiComputeMusicAnalysis {
   );
 
   /// 取消（排队的立即发 cancelled；在跑的到下一个检查点停）。不认识的令牌返回
-  /// [FfcManaStatus.unknownToken]。
+  /// [FfcManaCancelResult.unknownToken]。
   int cancel(int token) => _cancel(token);
 
   /// 同步分析（不进队列、不发事件，用当前模型配置）：后台 isolate / 无头 / 测试用。返回原生状态码。

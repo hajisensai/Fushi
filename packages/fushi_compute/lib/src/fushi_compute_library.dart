@@ -13,7 +13,7 @@ export 'package:fushi_ffi_view/native_call.dart'
 const String kFushiComputeLibEnv = 'FUSHI_COMPUTE_LIB';
 
 /// Dart 绑定期望的 C ABI 版本，与 native/fushi_compute/src/lib.rs 的 `ABI_VERSION` 一致。
-const int kFushiComputeAbiVersion = 4;
+const int kFushiComputeAbiVersion = 5;
 
 /// fushi_compute 原生库的 spec（登记表 `native/crates.json`；加载规则见 [NativeLibraryLoader]）。
 ///

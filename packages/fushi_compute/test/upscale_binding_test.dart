@@ -79,7 +79,7 @@ void main() {
             outsideModel: 'b.onnx',
           )
           .status,
-      FfcUpscaleStatus.unsupported,
+      FfiStatus.computeUpscaleUnsupported,
     );
   });
 }

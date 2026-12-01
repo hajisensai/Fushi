@@ -188,12 +188,13 @@ final class FfcArchiveExtractStats {
 
 FfcArchiveFailure? _failureOf(int status) => switch (status) {
   FfiStatus.ok => null,
-  -20 => FfcArchiveFailure.passwordRequired,
-  -21 => FfcArchiveFailure.wrongPassword,
-  -22 => FfcArchiveFailure.unsafeEntry,
-  -23 => FfcArchiveFailure.tooLarge,
-  -24 => FfcArchiveFailure.unsupported,
-  -25 => FfcArchiveFailure.missingVolume,
+  FfiStatus.computeArchivePasswordRequired =>
+    FfcArchiveFailure.passwordRequired,
+  FfiStatus.computeArchiveWrongPassword => FfcArchiveFailure.wrongPassword,
+  FfiStatus.computeArchiveUnsafeEntry => FfcArchiveFailure.unsafeEntry,
+  FfiStatus.computeArchiveTooLarge => FfcArchiveFailure.tooLarge,
+  FfiStatus.computeArchiveUnsupported => FfcArchiveFailure.unsupported,
+  FfiStatus.computeArchiveMissingVolume => FfcArchiveFailure.missingVolume,
   FfiStatus.badInput => FfcArchiveFailure.corrupt,
   FfiStatus.ioError => FfcArchiveFailure.io,
   FfiStatus.cancelled => FfcArchiveFailure.cancelled,

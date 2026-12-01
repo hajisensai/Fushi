@@ -11,11 +11,61 @@ import 'package:path/path.dart' as p;
 /// - Dart 侧只有 `packages/fushi_ffi_view/lib/src/native_call.dart` 的 `FfiStatus` 一份，逐项与 Rust 对齐：
 ///   公共码同名（`NULL_ARGUMENT` ↔ `nullArgument`），专属码带 crate 前缀（fushi_music 的 `NOT_FOUND` ↔
 ///   `musicNotFound`）。
+/// - 状态码不靠「模块名叫 status」才被看见：Rust 侧 `native/*/src` 里任何 `const X: i32 = -N` 都必须定义在
+///   `pub mod status` 里（落在本 crate 号段内），Dart 侧 `packages/*/lib`、`fushi/lib` 里任何
+///   `static const int x = -N` 都必须是 `FfiStatus` 的项；不是返回码的负数哨兵与还没并进来的旧码只许出现在
+///   下面两份白名单里，白名单只减不增（审计 rust-ffi-core-crate 复审：compute 的 `-20` 一码四义）。
 void main() {
   final String repo = p.normalize(p.absolute('..'));
   String read(String rel) => File(p.join(repo, rel)).readAsStringSync();
 
-  final RegExp rustConst = RegExp(r'pub const ([A-Z_]+): i32 = (-?\d+);');
+  final RegExp rustConst = RegExp(r'pub const ([A-Z_0-9]+): i32 = (-?\d+);');
+  final RegExp anyRustNegative = RegExp(
+    r'\bconst ([A-Z_0-9]+)\s*:\s*i32\s*=\s*-\s*(?:\d|0x)',
+  );
+  final RegExp anyDartNegative = RegExp(
+    r'static\s+const\s+int\s+(\w+)\s*=\s*-\s*(?:\d|0x)',
+  );
+
+  /// 不是返回码的负数常量（哨兵 / 输入取值），与还没并进号段的旧返回码（各带 BUG 号）。只减不增。
+  const Map<String, String> rustAllowlist = <String, String>{
+    'native/fushi_compute/src/pano.rs:TARGET_PAGE': '批次表里的页号哨兵，不是返回码',
+    'native/fushi_rwkv/src/lib.rs:FRWKV_PRECISION_DEFAULT':
+        '精度参数的「用默认」取值，不是返回码',
+    'native/fushi_fsrs/src/store/ffi.rs:STORE_ERROR': 'BUG-5680',
+    'native/fushi_fsrs/src/store/ffi.rs:STORE_BAD_ARGUMENT': 'BUG-5680',
+    'native/fushi_fsrs/src/store/ffi.rs:STORE_NO_SPACE': 'BUG-5680',
+    'native/fushi_fsrs/src/store/ffi.rs:STORE_NOT_MIGRATED': 'BUG-5680',
+    'native/fushi_fsrs/src/store/ffi.rs:STORE_MIGRATING': 'BUG-5680',
+    'native/fushi_fsrs/src/store/ffi.rs:STORE_LEGACY_UNMIGRATED': 'BUG-5680',
+    'native/fushi_fsrs/src/store/ffi.rs:STORE_PANIC': 'BUG-5680',
+    'native/fushi_web_core/src/adblock/mod.rs:CHECK_ERROR': 'BUG-5681',
+  };
+  const Map<String, String> dartAllowlist = <String, String>{
+    'packages/fushi_compute/lib/src/pano/fushi_compute_pano.dart:targetPage':
+        '页号哨兵（对应 Rust TARGET_PAGE）',
+    'packages/fushi_core/lib/src/utils/process_directory_lock.dart:_invalidHandle':
+        'Win32 INVALID_HANDLE_VALUE',
+    'packages/fushi_engine/lib/media/torrent/anime_download_config.dart:activeLimitUnlimited':
+        '配置取值：不限',
+    'packages/fushi_engine/lib/media/torrent/anti_leech.dart:_permanentBan':
+        '封禁时长哨兵',
+    'packages/fushi_engine/lib/platform/desktop/windows_process_query.dart:_invalidHandleValue':
+        'Win32 INVALID_HANDLE_VALUE',
+    'packages/fushi_srs/lib/src/store/srs_core.dart:statusCode':
+        'BUG-5680（STORE_*）',
+    'packages/fushi_srs/lib/src/store/srs_core.dart:_noneI64': 'i64 的「无」哨兵',
+    'fushi/lib/src/media/manga/reader/manga_read_aloud_controller.dart:_kLastOfPage':
+        '页内位置哨兵',
+    'fushi/lib/src/media/video/video_asbplayer_config.dart:kDoubleTapSubtitle':
+        '配置取值',
+    'fushi/lib/src/mining/advanced_mining/advanced_mining_controller.dart:kWordAudioOmitted':
+        '取值哨兵',
+    'fushi/lib/src/mining/galgame_play_tracker.dart:_invalidHandleValue':
+        'Win32 INVALID_HANDLE_VALUE',
+    'fushi/lib/src/models/preferences_repository.dart:floatingLyricColorFollowTheme':
+        '偏好取值：跟随主题',
+  };
   final RegExp dartConst = RegExp(r'static const int (\w+) = (-?\d+);');
 
   String camel(String screaming) {
@@ -111,6 +161,91 @@ void main() {
       dart.keys.toSet(),
       expectedDart,
       reason: 'FfiStatus 的项要么是公共码，要么对应某个 crate 的专属码（多出来的删掉）',
+    );
+  });
+
+  test('Rust：负数 i32 常量只在 status 模块里（白名单除外，只减不增）', () {
+    final List<String> stray = <String>[];
+    final Set<String> seen = <String>{};
+    for (final Directory dir in Directory(
+      p.join(repo, 'native'),
+    ).listSync().whereType<Directory>()) {
+      final Directory src = Directory(p.join(dir.path, 'src'));
+      if (!src.existsSync()) continue;
+      for (final File f in src.listSync(recursive: true).whereType<File>()) {
+        if (!f.path.endsWith('.rs')) continue;
+        final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
+        String text = f.readAsStringSync();
+        // status 模块里的常量由上面两条测试核对；先挖掉，剩下的都不该是负数 i32。
+        for (
+          String? m = module(text, 'status');
+          m != null;
+          m = module(text, 'status')
+        ) {
+          text = text.replaceFirst(m, '');
+        }
+        for (final RegExpMatch m in anyRustNegative.allMatches(text)) {
+          final String key = '$rel:${m[1]}';
+          if (rustAllowlist.containsKey(key)) {
+            seen.add(key);
+          } else {
+            stray.add(key);
+          }
+        }
+      }
+    }
+    expect(
+      stray,
+      isEmpty,
+      reason:
+          '负数 i32 常量要么是返回码（挪进本 crate 的 `pub mod status`、取自己号段，Dart 并进 FfiStatus），'
+          '要么不是返回码（确实是哨兵时登记进 rustAllowlist 并写明）',
+    );
+    expect(
+      rustAllowlist.keys.toSet().difference(seen),
+      isEmpty,
+      reason: '白名单里的项已经不存在了，删掉（只减不增）',
+    );
+  });
+
+  test('Dart：负数 static const int 只在 FfiStatus 里（白名单除外，只减不增）', () {
+    final List<String> stray = <String>[];
+    final Set<String> seen = <String>{};
+    final List<Directory> roots = <Directory>[
+      Directory(p.join(repo, 'fushi', 'lib')),
+      for (final Directory pkg in Directory(
+        p.join(repo, 'packages'),
+      ).listSync().whereType<Directory>())
+        Directory(p.join(pkg.path, 'lib')),
+    ];
+    for (final Directory root in roots) {
+      if (!root.existsSync()) continue;
+      for (final File f in root.listSync(recursive: true).whereType<File>()) {
+        if (!f.path.endsWith('.dart') || f.path.endsWith('.g.dart')) continue;
+        final String rel = p.relative(f.path, from: repo).replaceAll(r'\', '/');
+        if (rel == 'packages/fushi_ffi_view/lib/src/native_call.dart') continue;
+        for (final RegExpMatch m in anyDartNegative.allMatches(
+          f.readAsStringSync(),
+        )) {
+          final String key = '$rel:${m[1]}';
+          if (dartAllowlist.containsKey(key)) {
+            seen.add(key);
+          } else {
+            stray.add(key);
+          }
+        }
+      }
+    }
+    expect(
+      stray,
+      isEmpty,
+      reason:
+          '原生返回码统一用 FfiStatus（专属码加 crate 前缀）；确实不是返回码的哨兵登记进 dartAllowlist 并写明',
+    );
+    expect(
+      dartAllowlist.keys.toSet().difference(seen),
+      isEmpty,
+      reason: '白名单里的项已经不存在了，删掉（只减不增）',
     );
   });
 

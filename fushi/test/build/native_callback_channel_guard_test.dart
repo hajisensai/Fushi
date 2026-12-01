@@ -9,14 +9,15 @@ import 'package:path/path.dart' as p;
 ///   定义一份，各 crate 经 `fushi_ffi_core::dart_port` 用它，不再各抄一份（审计 ffi-async-per-call-isolate）；
 /// - Dart 侧：第一方代码不建 `NativeCallable` / `Pointer.fromFunction` 回调（BUG-5413：listener 的
 ///   函数指针随 isolate 销毁，进程级原生线程再调就 abort），`NativeApi.postCObject` 只在
-///   `packages/fushi_compute/lib/src/native_events/native_event_port.dart` 交给原生库。
+///   `packages/fushi_ffi_view/lib/src/native_event_port.dart` 交给原生库（与 `native_call.dart` 并列，
+///   任何长驻、带回调的原生库都从这里取，不反向依赖某个绑定包）。
 ///
 /// 系统 API 的同步回调（如 Win32 `EnumWindows`，回调在调用返回前跑完）列在 [_syncSystemCallbacks]，只减不增。
 void main() {
   final String repo = p.normalize(p.absolute('..'));
   const String rustChannel = 'native/fushi_ffi_core/src/dart_port.rs';
   const String dartChannel =
-      'packages/fushi_compute/lib/src/native_events/native_event_port.dart';
+      'packages/fushi_ffi_view/lib/src/native_event_port.dart';
 
   String strip(String text) => text
       .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')

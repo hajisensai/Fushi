@@ -308,7 +308,7 @@ unsafe fn hash_file(
             status::OK
         }
         Ok(None) => status::CANCELLED,
-        Err(_) => status::IO_ERROR,
+        Err(e) => fushi_ffi_core::FfiError::io(&format!("hash {path}"), e).report(),
     }
 }
 

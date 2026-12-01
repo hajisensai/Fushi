@@ -9,14 +9,14 @@
 //! RFC 6979 确定性 k）。
 //!
 //! 返回码在 [crate::status] 之外另有本域的：
-//! - [AACS_CLEAR_UNIT_INVALID]：未加密单元（首字节高两位为 0）的 TS 同步字节不对——与密钥
+//! - [status::AACS_CLEAR_UNIT_INVALID]：未加密单元（首字节高两位为 0）的 TS 同步字节不对——与密钥
 //!   无关，只可能是数据损坏（读盘错误填零的镜像整单元全零就落在这里）或根本不是 M2TS；
-//! - [AACS_NO_MATCHING_KEY]：所有 unit key 都解不出合法 TS，且**没有**证据表明 key 是对的
+//! - [status::AACS_NO_MATCHING_KEY]：所有 unit key 都解不出合法 TS，且**没有**证据表明 key 是对的
 //!   （本解码器还没成功解过任何加密单元）：盘密钥不符、不支持的保护，或首个加密单元就坏了；
-//! - [AACS_UNIT_CORRUPT]：所有 unit key 都解不出合法 TS，但 key 已被证明是对的（本解码器此前
+//! - [status::AACS_UNIT_CORRUPT]：所有 unit key 都解不出合法 TS，但 key 已被证明是对的（本解码器此前
 //!   用这批 key 解开过加密单元），或单元里有整扇区（2048 字节）全零（AES-CBC 密文全零的概率
 //!   为 2^-16384，只能是读盘错误填零）：数据损坏，不是密钥问题；
-//! - [ecdsa::P256_SIGNATURE_INVALID]：验签不通过。
+//! - [status::P256_SIGNATURE_INVALID]：验签不通过。
 
 pub mod ecdsa;
 pub mod sync_xor;
@@ -32,10 +32,6 @@ use crate::{guard, status};
 /// AACS 对齐单元长度（32 个 192 字节源包）。
 pub const AACS_UNIT_LEN: usize = 6144;
 const SOURCE_PACKET_LEN: usize = 192;
-
-pub const AACS_CLEAR_UNIT_INVALID: i32 = -20;
-pub const AACS_NO_MATCHING_KEY: i32 = -21;
-pub const AACS_UNIT_CORRUPT: i32 = -23;
 
 /// 光盘扇区长度：一个 aligned unit = 3 个扇区，读盘错误按扇区填零。
 const SECTOR_LEN: usize = 2048;
@@ -84,7 +80,7 @@ impl AacsDecoder {
             return if valid_transport(unit) {
                 status::OK
             } else {
-                AACS_CLEAR_UNIT_INVALID
+                status::AACS_CLEAR_UNIT_INVALID
             };
         }
         let count = self.keys.len();
@@ -113,9 +109,9 @@ impl AacsDecoder {
             return status::OK;
         }
         if self.decrypted_any || has_zero_sector(unit) {
-            AACS_UNIT_CORRUPT
+            status::AACS_UNIT_CORRUPT
         } else {
-            AACS_NO_MATCHING_KEY
+            status::AACS_NO_MATCHING_KEY
         }
     }
 }
@@ -443,7 +439,7 @@ mod tests {
         let mut unit = encrypt_unit(&[9u8; 16], &plain);
         let original = unit.clone();
         let mut dec = AacsDecoder::new(&[[1u8; 16]]);
-        assert_eq!(dec.decrypt_unit(&mut unit), AACS_NO_MATCHING_KEY);
+        assert_eq!(dec.decrypt_unit(&mut unit), status::AACS_NO_MATCHING_KEY);
         assert_eq!(unit, original);
     }
 
@@ -451,7 +447,7 @@ mod tests {
     fn zero_filled_unit_is_corrupt_clear_unit() {
         let mut unit = vec![0u8; AACS_UNIT_LEN];
         let mut dec = AacsDecoder::new(&[[1u8; 16]]);
-        assert_eq!(dec.decrypt_unit(&mut unit), AACS_CLEAR_UNIT_INVALID);
+        assert_eq!(dec.decrypt_unit(&mut unit), status::AACS_CLEAR_UNIT_INVALID);
     }
 
     #[test]
@@ -460,7 +456,7 @@ mod tests {
         unit[SECTOR_LEN..2 * SECTOR_LEN].fill(0);
         let original = unit.clone();
         let mut dec = AacsDecoder::new(&[[1u8; 16]]);
-        assert_eq!(dec.decrypt_unit(&mut unit), AACS_UNIT_CORRUPT);
+        assert_eq!(dec.decrypt_unit(&mut unit), status::AACS_UNIT_CORRUPT);
         assert_eq!(unit, original);
     }
 
@@ -472,7 +468,7 @@ mod tests {
         assert_eq!(dec.decrypt_unit(&mut good), status::OK);
         let mut bad = encrypt_unit(&key, &plain_unit(6));
         bad[192 + 4 - 16] ^= 0x01;
-        assert_eq!(dec.decrypt_unit(&mut bad), AACS_UNIT_CORRUPT);
+        assert_eq!(dec.decrypt_unit(&mut bad), status::AACS_UNIT_CORRUPT);
         // 明文单元成功不算 key 被证明：新解码器上明文 + 盘外 key 加密单元仍判 key 不符。
         let mut fresh = AacsDecoder::new(&[key]);
         let mut clear = plain_unit(7);
@@ -481,7 +477,10 @@ mod tests {
         }
         assert_eq!(fresh.decrypt_unit(&mut clear), status::OK);
         let mut foreign = encrypt_unit(&[9u8; 16], &plain_unit(8));
-        assert_eq!(fresh.decrypt_unit(&mut foreign), AACS_NO_MATCHING_KEY);
+        assert_eq!(
+            fresh.decrypt_unit(&mut foreign),
+            status::AACS_NO_MATCHING_KEY
+        );
     }
 
     #[test]

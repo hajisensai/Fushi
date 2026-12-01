@@ -5,9 +5,10 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_call.dart'
+    show NativeEventPort, PostCObjectNative;
 
 import '../fushi_compute_library.dart';
-import '../native_events/native_event_port.dart';
 
 /// 超分档（与 native/fushi_compute/src/upscale/pipeline.rs 的 `Tier` 一致）。
 enum FfcUpscaleTier {
@@ -93,12 +94,8 @@ enum FfcUpscaleSubmit {
   notReady,
 }
 
-/// 原生返回码（upscale 域专用）。
-abstract final class FfcUpscaleStatus {
-  static const int runtimeUnavailable = -20;
-  static const int notReady = -21;
-  static const int notCached = -22;
-  static const int unsupported = -23;
+/// `ffc_upscale_submit` 的非错误结果（错误码见 `FfiStatus.computeUpscale*`）。
+abstract final class FfcUpscaleSubmitResult {
   static const int alreadyCached = 1;
   static const int inProgress = 2;
   static const int settled = 3;
@@ -271,7 +268,7 @@ class FushiComputeUpscale {
   }
 
   /// 启动（或更新）引擎。[ortPath] 是本进程那份 onnxruntime 动态库；null = 从本进程符号找（Apple）。
-  /// 返回原生状态码：[FfiStatus.ok]、[FfcUpscaleStatus.runtimeUnavailable]（ORT 接不上）等。
+  /// 返回原生状态码：[FfiStatus.ok]、[FfiStatus.computeUpscaleRuntimeUnavailable]（ORT 接不上）等。
   int start({
     required String? ortPath,
     required String cacheDir,
@@ -352,10 +349,10 @@ class FushiComputeUpscale {
       );
       return switch (status) {
         FfiStatus.ok => FfcUpscaleSubmit.queued,
-        FfcUpscaleStatus.alreadyCached => FfcUpscaleSubmit.alreadyCached,
-        FfcUpscaleStatus.notReady => FfcUpscaleSubmit.notReady,
-        FfcUpscaleStatus.inProgress => FfcUpscaleSubmit.inProgress,
-        FfcUpscaleStatus.settled => FfcUpscaleSubmit.settled,
+        FfcUpscaleSubmitResult.alreadyCached => FfcUpscaleSubmit.alreadyCached,
+        FfiStatus.computeUpscaleNotReady => FfcUpscaleSubmit.notReady,
+        FfcUpscaleSubmitResult.inProgress => FfcUpscaleSubmit.inProgress,
+        FfcUpscaleSubmitResult.settled => FfcUpscaleSubmit.settled,
         _ => throw StateError('ffc_upscale_submit failed: status $status'),
       };
     } finally {
@@ -375,7 +372,7 @@ class FushiComputeUpscale {
       2 => FfcUpscaleKeyState.pending,
       3 => FfcUpscaleKeyState.skipped,
       4 => FfcUpscaleKeyState.failed,
-      FfcUpscaleStatus.notReady => FfcUpscaleKeyState.notReady,
+      FfiStatus.computeUpscaleNotReady => FfcUpscaleKeyState.notReady,
       _ => throw StateError('ffc_upscale_query failed: status $status'),
     };
   }

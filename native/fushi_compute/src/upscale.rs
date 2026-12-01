@@ -39,14 +39,6 @@ pub const EVENT_CANCELLED: i32 = 4;
 /// 自己启用时拿到的代际才按「不可用」处理：换档后旧代迟到的失败不能关掉新档。
 pub const EVENT_MODELS_FAILED: i32 = 5;
 
-/// 返回码：ORT 运行时接不上（库不在 / 版本太旧）。
-pub const UPSCALE_RUNTIME_UNAVAILABLE: i32 = -20;
-/// 返回码：引擎还没 [ffc_upscale_start] / 没配置档位。
-pub const UPSCALE_NOT_READY: i32 = -21;
-/// 返回码：缓存里没有。
-pub const UPSCALE_NOT_CACHED: i32 = -22;
-/// 返回码：这个后端跑不了这一档（[tier_supported]）。
-pub const UPSCALE_UNSUPPORTED: i32 = -23;
 /// [ffc_upscale_submit] 的返回值：缓存里已经有了，不入队（也不发事件）。
 pub const UPSCALE_ALREADY_CACHED: i32 = 1;
 /// [ffc_upscale_submit] 的返回值：同键任务正在算，不重复入队（事件带的是先前那次提交的令牌）。
@@ -151,10 +143,10 @@ impl State {
     }
 
     /// 引擎对 `key` 的认知（[QUERY_UNKNOWN] 等）；没启动 / 没配置 / 这代模型加载失败返回
-    /// [UPSCALE_NOT_READY]。
+    /// [status::UPSCALE_NOT_READY]。
     fn query(&self, key: &str) -> i32 {
         if !self.ready() {
-            return UPSCALE_NOT_READY;
+            return status::UPSCALE_NOT_READY;
         }
         if self.cache.as_ref().is_some_and(|c| c.contains(key)) {
             return QUERY_CACHED;
@@ -394,7 +386,7 @@ impl Engine {
     fn submit(&self, job: Job) -> i32 {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         match state.query(&job.key) {
-            UPSCALE_NOT_READY => return UPSCALE_NOT_READY,
+            status::UPSCALE_NOT_READY => return status::UPSCALE_NOT_READY,
             QUERY_CACHED => return UPSCALE_ALREADY_CACHED,
             QUERY_SKIPPED | QUERY_FAILED => return UPSCALE_SETTLED,
             QUERY_PENDING if state.running.as_deref() == Some(job.key.as_str()) => {
@@ -415,9 +407,9 @@ impl Engine {
         let path = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(cache) = state.cache.as_mut() else {
-                return Err(UPSCALE_NOT_READY);
+                return Err(status::UPSCALE_NOT_READY);
             };
-            cache.touch(key).ok_or(UPSCALE_NOT_CACHED)?
+            cache.touch(key).ok_or(status::UPSCALE_NOT_CACHED)?
         };
         if !cache::refresh_file(&path) {
             // 文件被外部删了：条目作废。
@@ -425,7 +417,7 @@ impl Engine {
             if let Some(cache) = state.cache.as_mut() {
                 cache.forget(key);
             }
-            return Err(UPSCALE_NOT_CACHED);
+            return Err(status::UPSCALE_NOT_CACHED);
         }
         Ok(path)
     }
@@ -486,7 +478,7 @@ pub unsafe extern "C" fn ffc_upscale_start(
         };
         if let Err(e) = runtime::ensure_loaded(ort_path) {
             log_error(&e);
-            return UPSCALE_RUNTIME_UNAVAILABLE;
+            return status::UPSCALE_RUNTIME_UNAVAILABLE;
         }
         let engine = engine();
         // 扫缓存目录（磁盘 I/O）在状态锁外；只有第一次启动要开。
@@ -577,7 +569,7 @@ pub unsafe extern "C" fn ffc_upscale_configure(
             return status::NULL_ARGUMENT;
         }
         if !tier_supported(tier, backend) {
-            return UPSCALE_UNSUPPORTED;
+            return status::UPSCALE_UNSUPPORTED;
         }
         let config = Config {
             tier,
@@ -640,7 +632,7 @@ pub unsafe extern "C" fn ffc_upscale_submit(
 }
 
 /// 引擎对一个缓存键的认知：[QUERY_UNKNOWN] / [QUERY_CACHED] / [QUERY_PENDING] / [QUERY_SKIPPED] /
-/// [QUERY_FAILED]；没启动 / 没配置返回 [UPSCALE_NOT_READY]。调用方据此决定要不要读原图来提交。
+/// [QUERY_FAILED]；没启动 / 没配置返回 [status::UPSCALE_NOT_READY]。调用方据此决定要不要读原图来提交。
 ///
 /// # Safety
 /// `key` 为 NUL 结尾 UTF-8。
@@ -686,7 +678,7 @@ pub extern "C" fn ffc_upscale_clear() -> i32 {
     })
 }
 
-/// 取走最近一条错误（UTF-8，[crate::ffc_free_bytes] 释放）；没有返回 [UPSCALE_NOT_CACHED]。
+/// 取走最近一条错误（UTF-8，[crate::ffc_free_bytes] 释放）；没有返回 [status::UPSCALE_NOT_CACHED]。
 ///
 /// # Safety
 /// 输出指针可写。
@@ -701,7 +693,7 @@ pub unsafe extern "C" fn ffc_upscale_last_error(out_ptr: *mut *mut u8, out_len: 
                 hand_over_bytes(message.into_bytes(), out_ptr, out_len);
                 status::OK
             }
-            None => UPSCALE_NOT_CACHED,
+            None => status::UPSCALE_NOT_CACHED,
         }
     })
 }
@@ -1043,7 +1035,7 @@ mod tests {
             unsafe {
                 ffc_upscale_configure(2, 2, c"a".as_ptr(), c"b".as_ptr(), std::ptr::null_mut())
             },
-            UPSCALE_UNSUPPORTED
+            status::UPSCALE_UNSUPPORTED
         );
     }
 
@@ -1052,7 +1044,7 @@ mod tests {
     fn state_query_tracks_pending_running_and_settled_keys() {
         let dir = std::env::temp_dir().join(format!("fushi_upscale_state_{}", std::process::id()));
         let mut state = State::new();
-        assert_eq!(state.query("a"), UPSCALE_NOT_READY);
+        assert_eq!(state.query("a"), status::UPSCALE_NOT_READY);
         state.cache = Some(DiskCache::open(&dir, 1 << 20).unwrap());
         state.config = Some(Config {
             tier: Tier::Light,
@@ -1083,8 +1075,8 @@ mod tests {
         // 这代模型加载失败：不收提交、不给工作线程派活；换一代就恢复。
         state.models_failed = Some(state.generation);
         assert!(!state.ready());
-        assert_eq!(state.query("c"), UPSCALE_NOT_READY);
-        assert_eq!(state.query("z"), UPSCALE_NOT_READY);
+        assert_eq!(state.query("c"), status::UPSCALE_NOT_READY);
+        assert_eq!(state.query("z"), status::UPSCALE_NOT_READY);
         state.generation += 1;
         assert!(state.ready());
         assert_eq!(state.query("c"), QUERY_CACHED);
@@ -1314,7 +1306,7 @@ mod tests {
         let path = engine.cached_path("k").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"jpeg");
         std::fs::remove_file(&path).unwrap();
-        assert_eq!(engine.cached_path("k"), Err(UPSCALE_NOT_CACHED));
+        assert_eq!(engine.cached_path("k"), Err(status::UPSCALE_NOT_CACHED));
         assert_eq!(engine.state.lock().unwrap().query("k"), QUERY_UNKNOWN);
         let _ = std::fs::remove_dir_all(&dir);
     }
