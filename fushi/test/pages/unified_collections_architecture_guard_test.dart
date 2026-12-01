@@ -10,7 +10,9 @@ import '../helpers/source_guard.dart';
 /// 集导入即拆成独立 VideoBooks 行 + 一个 playlist 合集）。撤任一接线即转红，防日后回退到
 /// 旧 Series 系统或 playlistJson 整本模型。
 void main() {
-  final File mergeEngine = File('lib/src/sync/backup_merge_engine.dart');
+  final File mergeEngine = File(
+    'lib/src/sync/backup_merge/backup_merge_engine.dart',
+  );
   final File importDialog = File(
     'lib/src/media/video/video_import_dialog.dart',
   );

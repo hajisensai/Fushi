@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -21,7 +21,7 @@ import 'temp_dir_cleanup.dart';
 /// [_insertMissingEpubBooks] 必须重生成而不是让 partial 唯一索引炸掉整个事务。
 ///
 /// 变异实测（2026-08-10，临时破坏 lib 后确认转红、已还原，零 lib 残留）：
-///  - fushi/lib/src/sync/backup_merge_engine.dart 的 `_srcBookUidRekey` 改成
+///  - fushi/lib/src/sync/backup_merge/backup_merge_engine.dart 的 `_srcBookUidRekey` 改成
 ///    裸 `'s.book_uid'`（模拟换键 JOIN 断掉）→ 两用例齐红：换键用例在
 ///    「reader_positions 不得留下 src uid 孤儿行」处 expected 0 actual 1、
 ///    撞库用例的进度未命中 book-b 新 uid（getReaderPosition 返回 null）；

@@ -17,7 +17,7 @@ void main() {
     'lib/src/sync/backup_service.dart',
     'lib/src/sync/backup_service/restore.part.dart',
     'lib/src/sync/backup_service/srs_restore.part.dart',
-    'lib/src/sync/backup_merge_engine.dart',
+    'lib/src/sync/backup_merge/backup_merge_engine.dart',
     '../packages/fushi_server/lib/src/backup/server_backup.dart',
     '../packages/fushi_engine/lib/srs/srs_backup_bundle.dart',
     '../packages/fushi_engine/lib/srs/srs_backup_merge.dart',

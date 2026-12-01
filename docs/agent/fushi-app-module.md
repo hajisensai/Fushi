@@ -121,7 +121,7 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 ### 10. 互联/同步 (`lib/src/sync/`)
 
 - `interconnect_*.dart` -- 局域网互联（设备配对、远程书库/视频、远程查词）。
-- `aggregate_sync_service.dart` / `backup_merge_engine.dart` -- 聚合同步与备份合并引擎。
+- `aggregate_sync_service.dart` / `backup_merge/backup_merge_engine.dart` -- 聚合同步与备份合并引擎。
 - `cloud_remote_book_client.dart` -- 云端远程书籍客户端；另有 Google Drive / WebDAV / Dropbox / FTP 等 backend。
 - DB 侧配对设备表 `FushiPairedPeers`（定义在 `fushi_core`）。
 

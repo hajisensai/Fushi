@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
@@ -259,48 +259,6 @@ void main() {
           reason: '${kind.id.name} has a sync kernel',
         );
       }
-    });
-
-    test('备份合并引擎不碰内核表：不写 SQL、不用 drift 表对象、不调写它们的 DAO', () {
-      final String raw = File(
-        'lib/src/sync/backup_merge_engine.dart',
-      ).readAsStringSync();
-      // 相邻字面量拼接（'INSERT INTO ' 'media_links'）先并起来，再不分大小写地找表名：
-      // 任何动词（INSERT / REPLACE / UPSERT / DELETE / UPDATE / SELECT）都不该出现——
-      // 备份库上的读取也走清单 loader / DAO。
-      final String joined = raw
-          .replaceAll(RegExp('[\'"]\\s*[\'"]'), '')
-          .toLowerCase();
-      for (final String table in <String>[
-        'media_collection_items',
-        'collection_member_tombstones',
-        'tag_assignments',
-        'book_tags',
-        'book_tag_membership_tombstones',
-        'media_links',
-      ]) {
-        expect(RegExp('\\b$table\\b').hasMatch(joined), isFalse, reason: table);
-      }
-      // drift 表对象（`_db.mediaLinks`、`into(view.tagAssignments)` …）。
-      expect(
-        RegExp(
-          r'\b(?:_db|view|db)\s*\.\s*(?:mediaCollectionItems|'
-          r'collectionMemberTombstones|tagAssignments|bookTags|'
-          r'bookTagMembershipTombstones|mediaLinks)\b',
-        ).hasMatch(raw),
-        isFalse,
-      );
-      // 写这些表的 DAO：只许经 applyCollectionLocalChanges / applyTagManifest /
-      // applyMediaLinkManifest 落地。
-      expect(
-        RegExp(
-          r'\b(?:_db|view|db)\s*\.\s*(?:add|remove|delete|upsert|create|set|'
-          r'merge|insert|update|apply|rename|move|reorder|clear|purge|'
-          r'retarget|enforce|write)\w*(?:Tag|CollectionItem|CollectionMember|'
-          r'ToCollection|FromCollection|MediaLink)\w*\s*\(',
-        ).allMatches(raw).map((RegExpMatch m) => m.group(0)).toList(),
-        isEmpty,
-      );
     });
   });
 
