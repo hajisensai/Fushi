@@ -705,6 +705,39 @@ def select(
     return out
 
 
+SERVER_BUNDLE_WORKFLOW = ".github/workflows/build-multiplatform.yml"
+SERVER_BUNDLE_BIN = "build/fushi_server_linux/bundle/bin"
+_SERVER_HELPER_INSTALL = re.compile(
+    r"native/([A-Za-z0-9_]+)/\S+[^\n]*--install-dir\s+[\"']?" + re.escape(SERVER_BUNDLE_BIN) + r"\b"
+)
+
+
+def _check_server_helpers(root: Path, crates: Sequence[Crate]) -> List[str]:
+    """The crates the server bundle job installs into bundle/bin must be exactly the server_helper ones.
+
+    `server_helper` feeds the server PR path filter; the bundle step that actually builds the helpers is a
+    hand-written workflow line. Reconcile the two so a new helper cannot ship without its path filter (or
+    be flagged without being built).
+    """
+    path = root / SERVER_BUNDLE_WORKFLOW
+    if not path.is_file():
+        return [f"{SERVER_BUNDLE_WORKFLOW} does not exist (server_helper reconciliation reads it)"]
+    installed = set(_SERVER_HELPER_INSTALL.findall(_read(path)))
+    flagged = {c.dir.split("/", 1)[-1] for c in crates if c.server_helper}
+    problems: List[str] = []
+    for name in sorted(installed - flagged):
+        problems.append(
+            f"native/{name} is installed into {SERVER_BUNDLE_BIN} by {SERVER_BUNDLE_WORKFLOW} "
+            "but is not server_helper=true in native/crates.json (the server path filter would miss it)"
+        )
+    for name in sorted(flagged - installed):
+        problems.append(
+            f"native/{name} is server_helper=true but {SERVER_BUNDLE_WORKFLOW} never installs it into "
+            f"{SERVER_BUNDLE_BIN}"
+        )
+    return problems
+
+
 def check(root: Path, crates: Sequence[Crate]) -> List[str]:
     problems: List[str] = []
     names = {c.name for c in crates}
@@ -765,6 +798,8 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
             problems.append(f"{c.name}: server (bundled library) and server_helper (bundled executable) are exclusive")
         if c.server_helper and "linux" not in c.build:
             problems.append(f"{c.name}: server_helper=true needs build.linux (the server bundle ships it)")
+    problems.extend(_check_server_helpers(root, crates))
+    for c in crates:
         if c.server:
             linux = c.platforms.get("linux")
             if linux is None or not linux.artifact or "linux" not in c.build:
