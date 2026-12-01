@@ -828,6 +828,114 @@ class _S extends State<X> {
     );
   });
 
+  test('FushiMotionScheme 是 final class、token 库里没有它的子类型（按类型信任的前提）', () {
+    final String tokens = File(_motionTokenSource).readAsStringSync();
+    expect(
+      closedClassLeaks(tokens, 'FushiMotionScheme'),
+      isEmpty,
+      reason:
+          '门控扫描信任声明类型是 FushiMotionScheme 的值：类不是 final / sealed 时，'
+          '别的库写 `class _Raw implements FushiMotionScheme` 就能造出不经 of 降级的'
+          '实例；token 库里的子类型同理。',
+    );
+    // 判定式自检：不封口的类、库内 implements / extends / with 都报。
+    expect(
+      closedClassLeaks('class FushiMotionScheme {}', 'FushiMotionScheme'),
+      hasLength(1),
+    );
+    expect(
+      closedClassLeaks(
+        'final class FushiMotionScheme {}\n'
+            'class _Raw implements FushiMotionScheme {}\n'
+            'class _Sub extends FushiMotionScheme {}\n'
+            'mixin _M on FushiMotionScheme {}',
+        'FushiMotionScheme',
+      ),
+      hasLength(3),
+    );
+    expect(
+      closedClassLeaks('class Other {}', 'FushiMotionScheme'),
+      hasLength(1),
+    );
+    expect(
+      closedClassLeaks(
+        'sealed class FushiMotionScheme {}',
+        'FushiMotionScheme',
+      ),
+      isEmpty,
+    );
+  });
+
+  test(
+    'animation gate scanner: record named fields shadow the gate name; `.fushiMotion` '
+    'needs a BuildContext receiver (2026-12 复审 nit)',
+    () {
+      // R1：记录类型 / 记录字面量的命名字段引入了同名名字。
+      const String recordType = r'''
+final ({Duration fushiMotion}) _r = (fushiMotion: FushiMotion.long);
+Widget f(BuildContext context) =>
+    AnimatedOpacity(duration: _r.fushiMotion, opacity: 1);
+''';
+      const String recordLiteral = r'''
+final _r = (fushiMotion: FushiMotion.long);
+Widget f(BuildContext context) =>
+    AnimatedOpacity(duration: _r.fushiMotion, opacity: 1);
+''';
+      // R3：接收者不是 BuildContext（dynamic / 无类型 / 别的类型），本库也没有同名声明。
+      const String dynamicReceiver = r'''
+Widget f(BuildContext context, dynamic cfg) => AnimatedOpacity(
+    duration: cfg.fushiMotion.spatialDefault.duration, opacity: 1);
+''';
+      const String untypedReceiver = r'''
+Widget f(BuildContext context) {
+  final cfg = load();
+  return AnimatedOpacity(duration: cfg.fushiMotion.spatialDefault.duration, opacity: 1);
+}
+''';
+      const String objectReceiver = r'''
+Widget f(BuildContext context, Object cfg) => AnimatedOpacity(
+    duration: (cfg as dynamic).fushiMotion.spatialDefault.duration, opacity: 1);
+''';
+      const String chainedReceiver = r'''
+Widget f(BuildContext context) => AnimatedOpacity(
+    duration: holder.cfg.fushiMotion.spatialDefault.duration, opacity: 1);
+''';
+      for (final String code in <String>[
+        recordType,
+        recordLiteral,
+        dynamicReceiver,
+        untypedReceiver,
+        objectReceiver,
+        chainedReceiver,
+      ]) {
+        expect(ungatedMotionArgs(code), hasLength(1), reason: code);
+      }
+      expect(
+        motionGateNameDeclarations(recordType),
+        <({int line, String name})>[
+          (line: 1, name: 'fushiMotion'),
+          (line: 1, name: 'fushiMotion'),
+        ],
+      );
+      expect(
+        motionGateNameDeclarations('typedef Cfg = ({Duration fushiMotion});'),
+        <({int line, String name})>[(line: 1, name: 'fushiMotion')],
+      );
+      // BuildContext 形参（含闭包）与 State 继承来的 context 照常是门控。
+      const String real = r'''
+Widget f(BuildContext context) => Builder(
+  builder: (BuildContext ctx) => AnimatedOpacity(
+      duration: ctx.fushiMotion.spatialDefault.duration, opacity: 1),
+);
+class _S extends State<X> {
+  Widget build(BuildContext c) => AnimatedOpacity(
+      duration: context.fushiMotion.effectsFast.duration, opacity: 1);
+}
+''';
+      expect(ungatedMotionArgs(real), isEmpty);
+    },
+  );
+
   test('lib/ 动画时长实参一律经 fushiMotionDuration 门控', () {
     final Map<String, List<String>> hits = <String, List<String>>{};
     for (final Map<String, String> library in _libraries().values) {

@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/raw_status_branch_scan.dart';
 import '../helpers/source_mask.dart';
 
 /// 守卫：第一方 Rust 原生库的报错通道两头都接上（审计 rust-ffi-core-crate 复审）。
@@ -18,9 +20,11 @@ import '../helpers/source_mask.dart';
 /// - Dart：这些库的绑定（spec 带 `exportsPrefix` 的包）里，返回码的成败只经 `NativeCalls.check` / `failure` /
 ///   `handle` / `callBytes` 判断。按语句查（`dartStatements`，`dart format` 折行的条件照样拼回一段），
 ///   不按文件豁免——不拿返回码和 `FfiStatus.ok` / `0` 比较（任一侧、任一比较运算符、switch 模式、`.isNegative`），不抛只带返回码的
-///   `StateError`，不按原始返回码分流后直接抛（`if (status == FfiStatus.badInput) throw ...`、`r.status`
-///   这种原生调用返回的记录字段同样算，if / else / switch / 三元都查；读不到原因，要先 `calls.failure`、
-///   按 `failed.status` 分流）；`fushi/lib` 里不拿 `FfiStatus.ok` 比较。
+///   `StateError`，不按原始返回码分流后抛：这一条按 AST 的作用单元查（`raw_status_branch_scan.dart`），
+///   同一个函数 / 成员里既有拿不出自 `NativeCallException` 的值对 `FfiStatus.<x>` 的比较 / 匹配 / 引用，
+///   又有不带 `NativeCallException` 的 throw 就红，控制流形状（if / else / guard-clause / 条件抛 / switch /
+///   三元 / 闭包）与别名写法（赋值、记录解构）都不影响判定；读不到原因，要先 `calls.failure`、按
+///   `failed.status` 分流）；`fushi/lib` 里不拿 `FfiStatus.ok` 比较。
 ///   判定式自身的覆盖面由「判定式自检」用例钉住。
 /// - Dart：`NativeCallException(` 只许在 `NativeCalls` 内部构造（`fushi_ffi_view/lib/src/native_call.dart`），
 ///   绑定一律经 `NativeCalls` 抛，异常里总带着 `<p>_last_error` 的原因。
@@ -231,13 +235,21 @@ void main() {
     }
   });
 
-  /// 整段源码按语句切开后，任一条被判中（扫描时用的就是这一路）。
-  bool flagged(String source) =>
-      dartStatements(source).any(
-        (SourceStatement s) =>
-            _selfJudgesStatus(s.code) || _throwsBareStatus(s.text),
-      ) ||
-      _rawStatusThrowLines(source).isNotEmpty;
+  /// 整段源码按语句切开后，任一条被判中，或按语法树判出「按原始返回码分流后抛」
+  /// （扫描时用的就是这两路）。语句片段先包进一个函数再解析。
+  bool flagged(String source) {
+    final bool unit = parseString(
+      content: source,
+      throwIfDiagnostics: false,
+    ).errors.isEmpty;
+    return dartStatements(source).any(
+          (SourceStatement s) =>
+              _selfJudgesStatus(s.code) || _throwsBareStatus(s.text),
+        ) ||
+        rawStatusThrowLines(
+          unit ? source : 'void probe() {\n$source\n}',
+        ).isNotEmpty;
+  }
 
   test('Dart 判定式自检：dart format 折行后的写法同样认得出，按原始返回码分流后直接抛也认得出', () {
     const List<String> bad = <String>[
@@ -274,6 +286,21 @@ void main() {
       // 记录模式按 status 字段匹配。
       'if (r case (status: FfiStatus.ioError, bytes: _)) throw X();',
       'switch (r) {\n  case (status: FfiStatus.badInput, bytes: _):\n    throw X();\n}',
+      // 2026-12 复审变异：guard-clause 之后是条件抛、记录解构取别名（判据按作用单元算，
+      // 控制流怎么拐、别名怎么取都一样）。
+      'if (r.status != FfiStatus.badInput) return 0;\nif (r.bytes.isNotEmpty) throw X();',
+      'if (status == FfiStatus.badInput) {\n  return null;\n}\nif (x) throw y;',
+      'final (status: int s, bytes: _) = r;\nif (s == FfiStatus.badInput) throw X();',
+      'var (status: s, bytes: b) = r;\nswitch (s) {\n  case FfiStatus.badInput:\n    throw X();\n}',
+      // 失败码存进别的名字 / 集合、抛在闭包里、带 import 前缀。
+      'const int bad = FfiStatus.badInput;\nif (s == bad) throw X();',
+      'final bool bad = r.status == FfiStatus.badInput;\nif (bad) throw X();',
+      'const int _bad = FfiStatus.badInput;\nint f(int s) {\n  if (s != _bad) return 0;\n  throw X();\n}',
+      'for (final r in rs) {\n  {\n    if (r.status != FfiStatus.ioError) continue;\n  }\n  log(r);\n  throw X();\n}',
+      'if (<int>{FfiStatus.badInput, FfiStatus.ioError}.contains(r.status)) throw X();',
+      'if (r.status == FfiStatus.badInput) {\n  return () => throw X();\n}',
+      'if (r.status == ffi.FfiStatus.badInput) throw X();',
+      "int g(({int status, Uint8List bytes}) r) {\n  if (r.status == FfiStatus.ok) return 0;\n  throw StateError('g');\n}",
     ];
     const List<String> fine = <String>[
       'final NativeCallException? failed = calls.failure(op, status);\nif (failed == null) return v;\nif (status == FfiStatus.badInput) return null;\nthrow failed;',
@@ -284,8 +311,15 @@ void main() {
       'final NativeCallException? failed = FushiCompute.require().calls.failure(\n  op,\n  status,\n);\nif (failed != null) {\n  if (failed.status == FfiStatus.badInput) throw X();\n  throw failed;\n}',
       'try {\n  f();\n} on NativeCallException catch (e) {\n  if (e.status == FfiStatus.ioError) throw X(e.error);\n  rethrow;\n}',
       'void g(NativeCallException failed) {\n  switch (failed.status) {\n    case FfiStatus.badInput:\n      throw X();\n  }\n}',
-      'final int v = status == FfiStatus.badInput ? 1 : 0;\nthrow failed;',
-      'if (status == FfiStatus.badInput) {\n  return null;\n}\nif (x) throw y;',
+      'final NativeCallException failed = f();\nfinal int v = status == FfiStatus.badInput ? 1 : 0;\nthrow failed;',
+      // 「badInput 当作没有」：先 return，再交给 NativeCalls；之前的参数校验、之后成功路径上的
+      // throw 都不在分流后的区域里。
+      "if (q < 1) throw ArgumentError.value(q);\nfinal int status = f();\nif (status == FfiStatus.badInput) return null;\n_check('op', status);\nif (out.isEmpty) throw StateError('empty');\nreturn out;",
+      "if (status == FfiStatus.computeUpscaleNotReady) {\n  return null;\n}\nfinal int result = _lib.calls.check('op', status);\nreturn switch (result) {\n  1 => A.queued,\n  _ => throw StateError('unknown'),\n};",
+      // 分流与不带原因的 throw 在不同作用单元里。
+      'int a(int status) => status == FfiStatus.badInput ? 1 : 0;\nvoid b() => throw X();',
+      'try {\n  f();\n} on NativeCallException catch (e) {\n  switch (e) {\n    case NativeCallException(status: FfiStatus.badInput):\n      throw X(e.error);\n  }\n}',
+      'final NativeCallException failed = f();\nif (failed.status case FfiStatus.badInput) throw StateError(\'x\');',
       'switch (kind) {\n  case 1:\n    throw X();\n}',
       // calls.check 的返回值是成功结果，不是返回码。
       "final int result = _lib.calls.check('op', status);\nreturn switch (result) {\n  1 => A.queued,\n  _ => throw StateError('unknown \$result'),\n};",
@@ -358,7 +392,7 @@ void main() {
           if (bad) stray.add('$rel:${s.line}: ${s.text}');
         }
         if (bindings) {
-          for (final int line in _rawStatusThrowLines(source)) {
+          for (final int line in rawStatusThrowLines(source)) {
             stray.add('$rel:$line: 按原始返回码分流后抛');
           }
         }
@@ -439,284 +473,6 @@ final RegExp _statusVsZero = RegExp(
     '$_statusName\\s*\\.\\s*isNegative\\b',
   ].join('|'),
 );
-
-/// 按原始返回码分流后抛的分流点所在行（从 1 起）：`<p>_last_error` 的原因没人读，丢了。要分流先
-/// `calls.failure(op, status)`，按 `failed.status` 分支，异常里带上 `failed.error`。
-///
-/// 原始返回码是 `status` / `rc` / `krc` / `code` / `ret` / `result` 变量本身，或任意 `<x>.status` 字段
-/// （例如原生调用返回的记录 `r.status`）；只有本文件里确实是 [NativeCallException] 的变量（见
-/// [_failureNames]）的 `.status` 除外，那上面已经带着原因；由 `calls.check(` 赋值的变量（[_checkedNames]，
-/// 成功时的非负结果）也不是返回码。分流点认三类（条件 / 分支体怎么折行都算）：
-/// - `if (<码> ==/!= FfiStatus.x)` / `if (<码> case FfiStatus.x)` / `if (<x> case (status: FfiStatus.x, …))`：
-///   then 分支或 else 分支（含 else-if 链）里有 `throw`；没有 else、then 分支以 `return` / `continue` /
-///   `break` 收尾时，同一块里后续的同层 `throw …;` 与 else 等价，也算（抛的东西带着 [_failureNames]
-///   里的变量的除外，那上面已经有原因）；
-/// - `switch (<码>)`（语句与表达式），或 case 里按 `status:` 字段匹配的 `switch (<记录>)`：整个 switch 体里有 `throw`；
-/// - `<码> ==/!= FfiStatus.x ? a : b`：两个分支里有 `throw`。
-/// 由原始码赋值的别名变量（[_rawAliases]）同样是原始码。分支里只 `return` / `continue`、后面也不抛的
-/// 分流（「这种失败当作没有」）不算。
-List<int> _rawStatusThrowLines(String source) {
-  final String code = maskCommentsAndStrings(source);
-  final Set<String> failureNames = _failureNames(code);
-  final String raw = _rawStatusPattern(
-    failureNames,
-    _checkedNames(code),
-    _rawAliases(code, failureNames, _checkedNames(code)),
-  );
-  final String compared =
-      '(?:$raw\\s*(?:==|!=)\\s*FfiStatus\\.\\w+'
-      '|FfiStatus\\.\\w+\\s*(?:==|!=)\\s*$raw)';
-  final RegExp condition = RegExp('$compared|$raw\\s+case\\s+FfiStatus\\.\\w+');
-  final RegExp throws = RegExp(r'\bthrow\b');
-  bool throwsIn(int start, int end) =>
-      end >= start && throws.hasMatch(code.substring(start, end + 1));
-  final Set<int> at = <int>{};
-
-  for (final RegExpMatch m in RegExp(r'\bif\s*\(').allMatches(code)) {
-    final int condEnd = _closing(code, m.end - 1, '(', ')');
-    if (condEnd < 0) continue;
-    final String cond = code.substring(m.end, condEnd);
-    if (!condition.hasMatch(cond) &&
-        !_casesOnRecordStatus(cond, failureNames)) {
-      continue;
-    }
-    final int thenEnd = _statementEnd(code, condEnd + 1);
-    if (thenEnd < 0) continue;
-    final (int, int)? orElse = _elseBranch(code, thenEnd + 1);
-    if (throwsIn(condEnd + 1, thenEnd) ||
-        (orElse != null && throwsIn(orElse.$1, orElse.$2)) ||
-        (orElse == null &&
-            _exits(code, condEnd + 1, thenEnd) &&
-            _fallsThroughToThrow(code, thenEnd + 1, failureNames))) {
-      at.add(m.start);
-    }
-  }
-
-  final RegExp subject = RegExp('^\\s*$raw\\s*\$');
-  for (final RegExpMatch m in RegExp(r'\bswitch\s*\(').allMatches(code)) {
-    final int subjectEnd = _closing(code, m.end - 1, '(', ')');
-    if (subjectEnd < 0) continue;
-    final int bodyStart = code.indexOf('{', subjectEnd);
-    if (bodyStart < 0) continue;
-    final int bodyEnd = _closing(code, bodyStart, '{', '}');
-    final bool rawSubject = subject.hasMatch(code.substring(m.end, subjectEnd));
-    final bool recordCases =
-        bodyEnd > bodyStart &&
-        !failureNames.contains(code.substring(m.end, subjectEnd).trim()) &&
-        _recordStatusPattern.hasMatch(code.substring(bodyStart, bodyEnd));
-    if (!rawSubject && !recordCases) continue;
-    if (throwsIn(bodyStart, bodyEnd)) {
-      at.add(m.start);
-    }
-  }
-
-  for (final RegExpMatch m in RegExp(
-    '$compared[\\s)]*\\?(?![?.\\[])',
-  ).allMatches(code)) {
-    if (throwsIn(m.end, _expressionEnd(code, m.end))) at.add(m.start);
-  }
-
-  return <int>[
-    for (final int i in at.toList()..sort())
-      '\n'.allMatches(code.substring(0, i)).length + 1,
-  ];
-}
-
-/// 本文件里确实是 [NativeCallException] 的变量名：由 `….failure(` 赋值、类型写成
-/// `NativeCallException` / `NativeCallException?`（局部变量、参数、字段），或由
-/// `on NativeCallException catch (x)` 绑定。
-Set<String> _failureNames(String code) => <String>{
-  for (final RegExpMatch m in RegExp(
-    r'\b([A-Za-z_]\w*)\s*=\s*(?:[A-Za-z_]\w*(?:\([^()]*\))?\??\.)*failure\s*\(',
-  ).allMatches(code))
-    m[1]!,
-  for (final RegExpMatch m in RegExp(
-    r'\bNativeCallException\??\s+([A-Za-z_]\w*)',
-  ).allMatches(code))
-    m[1]!,
-  for (final RegExpMatch m in RegExp(
-    r'\bon\s+NativeCallException\s+catch\s*\(\s*([A-Za-z_]\w*)',
-  ).allMatches(code))
-    m[1]!,
-};
-
-/// 本文件里由 `….check(` 赋值的变量名：已经过 `NativeCalls.check` 判过成败，是成功时的非负结果，不是返回码。
-Set<String> _checkedNames(String code) => <String>{
-  for (final RegExpMatch m in RegExp(
-    r'\b([A-Za-z_]\w*)\s*=\s*(?:[A-Za-z_]\w*(?:\([^()]*\))?\??\.)*check\s*\(',
-  ).allMatches(code))
-    m[1]!,
-};
-
-/// 原始返回码的正则片段：不属于 [checkedNames] 的返回码变量本身（习惯名或 [aliases]），或不属于
-/// [failureNames] 的任意 `<x>.status`（`a.b.status`、`r?.status` 同样算）。名字按文件收集，不分作用域。
-String _rawStatusPattern(
-  Set<String> failureNames,
-  Set<String> checkedNames, [
-  Set<String> aliases = const <String>{},
-]) {
-  String not(Set<String> names, String suffix) => names.isEmpty
-      ? ''
-      : '(?!(?:${names.map(RegExp.escape).join('|')})$suffix)';
-  final String names = <String>[
-    'status',
-    'rc',
-    'krc',
-    'code',
-    'ret',
-    'result',
-    ...aliases.map(RegExp.escape),
-  ].join('|');
-  return '(?:(?<![.\\w])${not(checkedNames, r'\b')}'
-      '(?:$names)\\b'
-      '|(?<![.\\w])${not(failureNames, r'\??\.status\b')}'
-      '[A-Za-z_]\\w*(?:\\??\\.[A-Za-z_]\\w*)*\\??\\.status\\b)';
-}
-
-/// 本文件里由原始返回码赋值的别名变量（`final int st = r.status;`，链式别名同样收），换个名字照样是原始码。
-Set<String> _rawAliases(
-  String code,
-  Set<String> failureNames,
-  Set<String> checkedNames,
-) {
-  final Set<String> aliases = <String>{};
-  while (true) {
-    final String raw = _rawStatusPattern(failureNames, checkedNames, aliases);
-    final Set<String> found = <String>{
-      for (final RegExpMatch m in RegExp(
-        '\\b([A-Za-z_]\\w*)\\s*=(?!=)\\s*$raw\\s*;',
-      ).allMatches(code))
-        m[1]!,
-    }..removeAll(<String>{...aliases, ...failureNames, ...checkedNames});
-    if (found.isEmpty) return aliases;
-    aliases.addAll(found);
-  }
-}
-
-/// 记录 / 对象模式里按 `status:` 字段匹配失败码（`case (status: FfiStatus.x, …)`）。
-final RegExp _recordStatusPattern = RegExp(r'\bstatus\s*:\s*FfiStatus\.\w+');
-
-/// `if (<x> case (status: FfiStatus.x, …))`：按记录的原始码字段分流；[failureNames] 里的变量或
-/// `NativeCallException(…)` 对象模式除外。
-bool _casesOnRecordStatus(String condition, Set<String> failureNames) {
-  final Match? m = RegExp(
-    r'^\s*([A-Za-z_][\w.?]*)\s+case\b',
-  ).matchAsPrefix(condition);
-  if (m == null) return false;
-  final String rest = condition.substring(m.end);
-  if (!_recordStatusPattern.hasMatch(rest)) return false;
-  if (RegExp(r'\bNativeCallException\s*\(').hasMatch(rest)) return false;
-  return !failureNames.contains(m[1]!.split(RegExp(r'\??\.')).last);
-}
-
-/// [start]..[end]（含）这条语句（单句或 `{…}` 块）以 `return` / `continue` / `break` 收尾：不往下走。
-bool _exits(String code, int start, int end) {
-  int i = start;
-  while (i <= end && code[i].trim().isEmpty) {
-    i++;
-  }
-  if (i > end) return false;
-  String last = code.substring(i, end + 1);
-  if (code[i] == '{') {
-    last = '';
-    int pos = i + 1;
-    while (true) {
-      while (pos < end && code[pos].trim().isEmpty) {
-        pos++;
-      }
-      if (pos >= end) break;
-      final int e = _statementEnd(code, pos);
-      if (e < 0 || e >= end) break;
-      last = code.substring(pos, e + 1);
-      pos = e + 1;
-    }
-  }
-  return RegExp(r'^\s*(?:return|continue|break)\b').hasMatch(last);
-}
-
-/// 从 [from] 起、同一块里（到闭合外层的 `}` 为止）后续的同层语句有 `throw …;`，且抛的东西不带
-/// [failureNames] 里的变量（带着的已经有 `<p>_last_error` 的原因）。
-bool _fallsThroughToThrow(String code, int from, Set<String> failureNames) {
-  final RegExp carriesReason = failureNames.isEmpty
-      ? RegExp(r'(?!)')
-      : RegExp('\\b(?:${failureNames.map(RegExp.escape).join('|')})\\b');
-  int pos = from;
-  while (true) {
-    while (pos < code.length && code[pos].trim().isEmpty) {
-      pos++;
-    }
-    if (pos >= code.length || code[pos] == '}') return false;
-    final int e = _statementEnd(code, pos);
-    if (e < 0) return false;
-    final String statement = code.substring(pos, e + 1);
-    if (RegExp(r'^throw\b').hasMatch(statement) &&
-        !carriesReason.hasMatch(statement)) {
-      return true;
-    }
-    pos = e + 1;
-  }
-}
-
-/// [code]（注释、字符串已掩掉）里从 [start] 起的那一条语句的末下标（含）：`{…}` 块、带 else 链的
-/// `if`、或到深度 0 的分号为止的单条语句；找不到返回 -1。
-int _statementEnd(String code, int start) {
-  int i = start;
-  while (i < code.length && code[i].trim().isEmpty) {
-    i++;
-  }
-  if (i >= code.length) return -1;
-  if (code[i] == '{') return _closing(code, i, '{', '}');
-  final Match? ifHead = RegExp(r'if\s*\(').matchAsPrefix(code, i);
-  if (ifHead != null) {
-    final int condEnd = _closing(code, ifHead.end - 1, '(', ')');
-    if (condEnd < 0) return -1;
-    final int thenEnd = _statementEnd(code, condEnd + 1);
-    if (thenEnd < 0) return -1;
-    return _elseBranch(code, thenEnd + 1)?.$2 ?? thenEnd;
-  }
-  int depth = 0;
-  for (int j = i; j < code.length; j++) {
-    final String c = code[j];
-    if (c == '(' || c == '[' || c == '{') depth++;
-    if (c == ')' || c == ']' || c == '}') depth--;
-    if (c == ';' && depth == 0) return j;
-  }
-  return -1;
-}
-
-/// [from] 之后紧跟 `else` 时，else 分支语句的 `(起, 末)` 下标（含）；没有 else 返回 null。
-(int, int)? _elseBranch(String code, int from) {
-  final Match? head = RegExp(r'\s*else\b').matchAsPrefix(code, from);
-  if (head == null) return null;
-  final int end = _statementEnd(code, head.end);
-  return end < 0 ? null : (head.end, end);
-}
-
-/// 三元表达式 `?` 之后（[start]）到整个表达式结束的末下标（含）：深度 0 的 `;` / `,`，或闭合了外层括号的
-/// `)` / `]` / `}` 之前。
-int _expressionEnd(String code, int start) {
-  int depth = 0;
-  for (int j = start; j < code.length; j++) {
-    final String c = code[j];
-    if (c == '(' || c == '[' || c == '{') depth++;
-    if (c == ')' || c == ']' || c == '}') {
-      if (depth == 0) return j - 1;
-      depth--;
-    }
-    if ((c == ';' || c == ',') && depth == 0) return j - 1;
-  }
-  return code.length - 1;
-}
-
-/// [code]（注释、字符串已掩掉）里 [open] 处的开括号配对的闭括号下标；找不到返回 -1。
-int _closing(String code, int open, String o, String c) {
-  int depth = 0;
-  for (int i = open; i < code.length; i++) {
-    if (code[i] == o) depth++;
-    if (code[i] == c && --depth == 0) return i;
-  }
-  return -1;
-}
 
 /// 抛只带返回码、不带原生原因的异常（`StateError('… $status')`）。
 bool _throwsBareStatus(String line) => RegExp(

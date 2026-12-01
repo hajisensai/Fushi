@@ -80,10 +80,6 @@ final class ReaderSanitizeNative implements Finalizable {
   /// 正文的一部分、不当 BOM 去掉（磁盘字节按 `utf8.decode` 的规则去掉开头一个 BOM）。
   static const int inputIsText = 0x100;
 
-  /// 原生侧返回 `badInput`：`</head>` 出现在 `<head…>` 结束之前。旧 Dart 实现在这里的
-  /// `substring` 抛 [RangeError]，保持同一失败形态。
-  static const int _statusHeadOrder = FfiStatus.badInput;
-
   final _ChapterDart _chapter;
   final _CssDart _css;
   final void Function(Pointer<Uint8>, int) _freeBytes;
@@ -161,10 +157,22 @@ final class ReaderSanitizeNative implements Finalizable {
       _outPtr,
       _outLen,
     );
-    if (status == _statusHeadOrder) {
-      throw RangeError('</head> precedes the end of the <head> open tag');
+    const String op = 'ffc_parse_sanitize_chapter';
+    final NativeCallException? failed = FushiCompute.require().calls.failure(
+      op,
+      status,
+    );
+    if (failed != null) {
+      // 原生侧返回 `badInput`：`</head>` 出现在 `<head…>` 结束之前。旧 Dart 实现在这里的
+      // `substring` 抛 [RangeError]，保持同一失败形态（带上原生给的原因）。
+      if (failed.status == FfiStatus.badInput) {
+        throw RangeError(
+          failed.explain('</head> precedes the end of the <head> open tag'),
+        );
+      }
+      throw failed;
     }
-    return _takeOutput(status, 'ffc_parse_sanitize_chapter');
+    return _takeOutput(status, op);
   }
 
   /// 书内 CSS 链：宽松解码后改写 `-epub-*` 前缀属性。[flags] 只认 [inputIsText]。
