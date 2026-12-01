@@ -34,6 +34,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../helpers/test_platform_services.dart';
 import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
 import '../../../helpers/shell_layout.dart';
+import '../../../helpers/memory_prefs.dart';
 
 const JellyfinServerConfig _config = JellyfinServerConfig(
   serverUrl: 'http://nas:8096',
@@ -141,6 +142,8 @@ class _FakeBrowser implements MusicServerBrowser {
 
 Future<void> _pump(WidgetTester tester, AppModel app, Widget home) async {
   LocaleSettings.setLocale(AppLocale.en);
+  // 页面只在初始化完成后可达：偏好由测试显式注入（没接的接一份装载好的内存偏好）。
+  await ensureMemoryPrefs(app, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [appProvider.overrideWith((Ref ref) => app)],
@@ -411,7 +414,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  test('混排开关与码率偏好：读写往返；偏好没装好时不抛', () async {
+  test('混排开关与码率偏好：读写往返；偏好没装载就读抛（不按「没配服务器」算）', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final PreferencesRepository prefs = PreferencesRepository(db);
@@ -426,9 +429,9 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireDatabaseForTesting(db)
       ..wireMusicPluginManagerForTesting(_noPlugins());
-    expect(app.isPreferencesReady, isFalse);
-    expect(await loadMusicServerBrowsers(app), isEmpty);
-    expect(await loadMixedServerAlbums(app), isEmpty);
+    expect(() => app.prefsRepo, throwsStateError);
+    await expectLater(loadMusicServerBrowsers(app), throwsStateError);
+    await expectLater(loadMixedServerAlbums(app), throwsStateError);
   });
 
   test('Apple Music：默认关、storefront 归一化往返；不参与混排', () async {
@@ -529,7 +532,7 @@ void main() {
         ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir)
         ..wireDatabaseForTesting(db)
         ..wireMusicPluginManagerForTesting(_noPlugins());
-      expect(app.isPreferencesReady, isTrue);
+      expect(identical(app.prefsRepo, prefs), isTrue);
 
       expect(
         (await loadMusicServerBrowsers(

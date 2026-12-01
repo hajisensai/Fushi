@@ -8,6 +8,7 @@ import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import '../../helpers/shortcut_scope.dart';
 import 'package:flutter/gestures.dart' show kSecondaryButton;
 
 /// 章节列表被**两个**界面共用（作品页正文 + 阅读器里的章节弹层）。两处对
@@ -65,16 +66,18 @@ void main() {
     void Function(OnlineMangaChapter)? onChapterTap,
   }) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: MangaChapterList(
-              entry: entry,
-              states: states,
-              newestFirst: newestFirst,
-              unreadOnly: unreadOnly,
-              currentChapterKey: currentChapterKey,
-              onChapterTap: onChapterTap ?? (OnlineMangaChapter _) {},
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: MangaChapterList(
+                entry: entry,
+                states: states,
+                newestFirst: newestFirst,
+                unreadOnly: unreadOnly,
+                currentChapterKey: currentChapterKey,
+                onChapterTap: onChapterTap ?? (OnlineMangaChapter _) {},
+              ),
             ),
           ),
         ),
@@ -272,21 +275,23 @@ void main() {
     final List<String> revealed = <String>[];
     Future<void> pumpOne({required bool downloaded}) async {
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: MangaChapterList(
-                entry: entryWith(const <OnlineMangaChapter>[middle]),
-                states: const <String, MangaChapterStateRow>{},
-                newestFirst: true,
-                unreadOnly: false,
-                onChapterTap: (OnlineMangaChapter _) {},
-                downloadedChapterKeys: downloaded
-                    ? <String>{middle.key}
-                    : const <String>{},
-                onDownload: (OnlineMangaChapter _) {},
-                onRevealDownload: (OnlineMangaChapter chapter) =>
-                    revealed.add(chapter.key),
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: MangaChapterList(
+                  entry: entryWith(const <OnlineMangaChapter>[middle]),
+                  states: const <String, MangaChapterStateRow>{},
+                  newestFirst: true,
+                  unreadOnly: false,
+                  onChapterTap: (OnlineMangaChapter _) {},
+                  downloadedChapterKeys: downloaded
+                      ? <String>{middle.key}
+                      : const <String>{},
+                  onDownload: (OnlineMangaChapter _) {},
+                  onRevealDownload: (OnlineMangaChapter chapter) =>
+                      revealed.add(chapter.key),
+                ),
               ),
             ),
           ),
@@ -316,19 +321,21 @@ void main() {
   // 行尾每枚状态图标都有 tooltip。
   testWidgets('已读行降透明度；状态图标带 tooltip，已下载不再是主题色', (WidgetTester tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: MangaChapterList(
-              entry: entryWith(chapters),
-              states: <String, MangaChapterStateRow>{
-                '/c/3': _state(chapterKey: '/c/3', readAt: 1),
-              },
-              newestFirst: true,
-              unreadOnly: false,
-              downloadedChapterKeys: const <String>{'/c/2'},
-              ocrCompletedChapterKeys: const <String>{'/c/2'},
-              onChapterTap: (OnlineMangaChapter _) {},
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: MangaChapterList(
+                entry: entryWith(chapters),
+                states: <String, MangaChapterStateRow>{
+                  '/c/3': _state(chapterKey: '/c/3', readAt: 1),
+                },
+                newestFirst: true,
+                unreadOnly: false,
+                downloadedChapterKeys: const <String>{'/c/2'},
+                ocrCompletedChapterKeys: const <String>{'/c/2'},
+                onChapterTap: (OnlineMangaChapter _) {},
+              ),
             ),
           ),
         ),
@@ -380,18 +387,20 @@ void main() {
 
   testWidgets('正在识别的章不挂「已识别」标识', (WidgetTester tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SingleChildScrollView(
-            child: MangaChapterList(
-              entry: entryWith(chapters),
-              states: const <String, MangaChapterStateRow>{},
-              newestFirst: true,
-              unreadOnly: false,
-              downloadedChapterKeys: const <String>{'/c/2'},
-              ocrCompletedChapterKeys: const <String>{'/c/2'},
-              ocrRunningChapterKey: '/c/2',
-              onChapterTap: (OnlineMangaChapter _) {},
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: MangaChapterList(
+                entry: entryWith(chapters),
+                states: const <String, MangaChapterStateRow>{},
+                newestFirst: true,
+                unreadOnly: false,
+                downloadedChapterKeys: const <String>{'/c/2'},
+                ocrCompletedChapterKeys: const <String>{'/c/2'},
+                ocrRunningChapterKey: '/c/2',
+                onChapterTap: (OnlineMangaChapter _) {},
+              ),
             ),
           ),
         ),
@@ -408,19 +417,21 @@ void main() {
     final List<String> gestures = <String>[];
     Future<void> pump({Set<String>? selected}) async {
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: MangaChapterList(
-                entry: entryWith(chapters),
-                states: const <String, MangaChapterStateRow>{},
-                newestFirst: true,
-                unreadOnly: false,
-                selectedChapterKeys: selected,
-                onChapterSelectGesture: (OnlineMangaChapter c) =>
-                    gestures.add(c.key),
-                onToggleRead: (OnlineMangaChapter _) {},
-                onChapterTap: (OnlineMangaChapter _) {},
+        withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: MangaChapterList(
+                  entry: entryWith(chapters),
+                  states: const <String, MangaChapterStateRow>{},
+                  newestFirst: true,
+                  unreadOnly: false,
+                  selectedChapterKeys: selected,
+                  onChapterSelectGesture: (OnlineMangaChapter c) =>
+                      gestures.add(c.key),
+                  onToggleRead: (OnlineMangaChapter _) {},
+                  onChapterTap: (OnlineMangaChapter _) {},
+                ),
               ),
             ),
           ),

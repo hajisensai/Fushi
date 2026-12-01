@@ -442,63 +442,40 @@ class SyncRepository {
   // 故读写一律带 [SyncChannelScope]。
 
   Future<String?> getRootFolderId(SyncChannelScope scope) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyRootFolderId))))
-            .getSingleOrNull();
-    return row?.value;
+    return _db.getPref(scope.key(_keyRootFolderId));
   }
 
   Future<void> setRootFolderId(SyncChannelScope scope, String? id) async {
     final String key = scope.key(_keyRootFolderId);
     if (id == null) {
-      await (_db.delete(_db.preferences)..where((t) => t.key.equals(key))).go();
+      await _db.deletePrefStateRows(<String>[key]);
       return;
     }
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(key: key, value: id),
-        );
+    await _db.putPrefStateRow(key, id);
   }
 
   Future<Map<String, String>> getFolderCache(SyncChannelScope scope) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyFolderCache))))
-            .getSingleOrNull();
-    if (row == null) return {};
-    return Map<String, String>.from(
-      jsonDecode(row.value) as Map<String, dynamic>,
-    );
+    final String? raw = await _db.getPref(scope.key(_keyFolderCache));
+    if (raw == null) return {};
+    return Map<String, String>.from(jsonDecode(raw) as Map<String, dynamic>);
   }
 
   Future<void> setFolderCache(
     SyncChannelScope scope,
     Map<String, String> cache,
   ) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(
-            key: scope.key(_keyFolderCache),
-            value: jsonEncode(cache),
-          ),
-        );
+    await _db.putPrefStateRow(scope.key(_keyFolderCache), jsonEncode(cache));
   }
 
   /// [scope] 通道的云盘内容判型缓存（`CloudLegacyMangaSniffer`）；没有或损坏返回空表。
   Future<Map<String, Object?>> getContentSniffCache(
     SyncChannelScope scope,
   ) async {
-    final row =
-        await (_db.select(_db.preferences)
-              ..where((t) => t.key.equals(scope.key(_keyContentSniffCache))))
-            .getSingleOrNull();
-    if (row == null) return <String, Object?>{};
+    final String? raw = await _db.getPref(scope.key(_keyContentSniffCache));
+    if (raw == null) return <String, Object?>{};
     final Object? decoded;
     try {
-      decoded = jsonDecode(row.value);
+      decoded = jsonDecode(raw);
     } on FormatException {
       // 缓存行坏了就当没有缓存：最坏是重新嗅探一遍，不影响任何用户数据。
       return <String, Object?>{};
@@ -512,24 +489,17 @@ class SyncRepository {
     SyncChannelScope scope,
     Map<String, Object?> entries,
   ) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(
-            key: scope.key(_keyContentSniffCache),
-            value: jsonEncode(entries),
-          ),
-        );
+    await _db.putPrefStateRow(
+      scope.key(_keyContentSniffCache),
+      jsonEncode(entries),
+    );
   }
 
   Future<void> clearFolderCache(SyncChannelScope scope) async {
-    await (_db.delete(_db.preferences)..where(
-          (t) => t.key.isIn(<String>[
-            scope.key(_keyRootFolderId),
-            scope.key(_keyFolderCache),
-          ]),
-        ))
-        .go();
+    await _db.deletePrefStateRows(<String>[
+      scope.key(_keyRootFolderId),
+      scope.key(_keyFolderCache),
+    ]);
   }
 
   /// 清掉**所有**通道的 folder 缓存（含解耦前的旧全局键）。
@@ -546,7 +516,7 @@ class SyncRepository {
         scope.key(_keyFolderCache),
       ],
     ];
-    await (_db.delete(_db.preferences)..where((t) => t.key.isIn(keys))).go();
+    await _db.deletePrefStateRows(keys);
   }
 
   /// 一次性清理解耦前的**全局** folder 缓存键（BUG-1576 迁移）。
@@ -560,10 +530,7 @@ class SyncRepository {
   ///
   /// 幂等：键已不存在时是 no-op。
   Future<void> migrateFolderCacheToPerChannel() async {
-    await (_db.delete(_db.preferences)..where(
-          (t) => t.key.isIn(<String>[_keyRootFolderId, _keyFolderCache]),
-        ))
-        .go();
+    await _db.deletePrefStateRows(<String>[_keyRootFolderId, _keyFolderCache]);
   }
 
   // ── Sync settings ─────────────────────────────────────────────────
@@ -781,18 +748,14 @@ class SyncRepository {
 
   Future<void> setDesktopCredentials(String? json) async {
     if (json == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyDesktopCredentials))).go();
+      await _deleteKey(_keyDesktopCredentials);
       return;
     }
     await _setString(_keyDesktopCredentials, _encodeSecret(json));
   }
 
   Future<void> clearDesktopSession() async {
-    await (_db.delete(
-      _db.preferences,
-    )..where((t) => t.key.equals(_keyDesktopCredentials))).go();
+    await _deleteKey(_keyDesktopCredentials);
   }
 
   // ── Backend type ───────────────────────────────────────────────────
@@ -1187,9 +1150,7 @@ class SyncRepository {
   Future<String?> getWebDavUrl() => _getStringOrNull(_keyWebDavUrl);
   Future<void> setWebDavUrl(String? url) async {
     if (url == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavUrl))).go();
+      await _deleteKey(_keyWebDavUrl);
       return;
     }
     await _setString(_keyWebDavUrl, url);
@@ -1198,9 +1159,7 @@ class SyncRepository {
   Future<String?> getWebDavUsername() => _getStringOrNull(_keyWebDavUsername);
   Future<void> setWebDavUsername(String? username) async {
     if (username == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavUsername))).go();
+      await _deleteKey(_keyWebDavUsername);
       return;
     }
     await _setString(_keyWebDavUsername, username);
@@ -1213,9 +1172,7 @@ class SyncRepository {
 
   Future<void> setWebDavPassword(String? password) async {
     if (password == null) {
-      await (_db.delete(
-        _db.preferences,
-      )..where((t) => t.key.equals(_keyWebDavPassword))).go();
+      await _deleteKey(_keyWebDavPassword);
       return;
     }
     await _setString(_keyWebDavPassword, _encodeSecret(password));
@@ -3101,21 +3058,12 @@ class SyncRepository {
   }
 
   Future<void> _deleteKey(String key) async {
-    await (_db.delete(_db.preferences)..where((t) => t.key.equals(key))).go();
+    await _db.deletePrefStateRows(<String>[key]);
   }
 
-  Future<String?> _getStringOrNull(String key) async {
-    final row = await (_db.select(
-      _db.preferences,
-    )..where((t) => t.key.equals(key))).getSingleOrNull();
-    return row?.value;
-  }
+  Future<String?> _getStringOrNull(String key) => _db.getPref(key);
 
   Future<void> _setString(String key, String value) async {
-    await _db
-        .into(_db.preferences)
-        .insertOnConflictUpdate(
-          PreferencesCompanion.insert(key: key, value: value),
-        );
+    await _db.putPrefStateRow(key, value);
   }
 }

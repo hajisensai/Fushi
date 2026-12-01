@@ -8,6 +8,11 @@ import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// 把视频文件拖进合集详情页 = 导入并直接归入本合集（此前只能在视频库首页拖入，
 /// 再手动「加入合集」）。
@@ -15,6 +20,7 @@ import 'package:fushi_core/fushi_core.dart';
 /// 驱动的是页面上真实挂着的 [FushiFileDropTarget]（经 `runDrop`，与 desktop_drop
 /// 落地后走的是同一个咽喉），断言落在 DB 的合集成员表上，而不是某个回调被调用。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FushiDatabase db;
@@ -72,27 +78,30 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      TranslationProvider(
-        child: MaterialApp(
-          home: MediaCollectionDetailPage(
-            database: db,
-            collection: MediaCollectionRow(
-              origin: 'user',
-              organizeAliases: '',
-              id: collectionId,
-              name: 'Show',
-              collectionType: 'playlist',
-              coverSource: null,
-              sortOrder: 0,
-              createdAt: 0,
-              orderUpdatedAt: 0,
+      memoryHostScope(
+        _testHost,
+        TranslationProvider(
+          child: MaterialApp(
+            home: MediaCollectionDetailPage(
+              database: db,
+              collection: MediaCollectionRow(
+                origin: 'user',
+                organizeAliases: '',
+                id: collectionId,
+                name: 'Show',
+                collectionType: 'playlist',
+                coverSource: null,
+                sortOrder: 0,
+                createdAt: 0,
+                orderUpdatedAt: 0,
+              ),
+              loadEpisodes: () async => <CollectionEpisodeSlot>[
+                for (final VideoBookRow row in await loadMembers())
+                  CollectionEpisodeSlot.local(row),
+              ],
+              onOpenEpisode: (VideoBookRow _) {},
+              onChanged: () => changedCalls++,
             ),
-            loadEpisodes: () async => <CollectionEpisodeSlot>[
-              for (final VideoBookRow row in await loadMembers())
-                CollectionEpisodeSlot.local(row),
-            ],
-            onOpenEpisode: (VideoBookRow _) {},
-            onChanged: () => changedCalls++,
           ),
         ),
       ),

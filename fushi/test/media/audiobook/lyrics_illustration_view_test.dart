@@ -12,6 +12,7 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustration_view
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/reader/image_actions_sheet.dart';
+import '../../helpers/shortcut_scope.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
     show MouseBindingDispatch;
 
@@ -59,18 +60,20 @@ const Key _coverKey = ValueKey<String>('design_cover');
 const Key _cardKey = ValueKey<String>('lyrics_illustration_card');
 
 Widget _slotApp(LyricsIllustrationController c, {ValueChanged<int>? onOpen}) =>
-    MaterialApp(
-      home: Scaffold(
-        body: Center(
-          child: LyricsIllustrationArtworkSlot(
-            controller: c,
-            side: 300,
-            borderRadius: BorderRadius.circular(28),
-            onOpen: onOpen,
-            cover: const SizedBox.square(
-              key: _coverKey,
-              dimension: 300,
-              child: ColoredBox(color: Colors.teal),
+    withShortcutScope(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: LyricsIllustrationArtworkSlot(
+              controller: c,
+              side: 300,
+              borderRadius: BorderRadius.circular(28),
+              onOpen: onOpen,
+              cover: const SizedBox.square(
+                key: _coverKey,
+                dimension: 300,
+                child: ColoredBox(color: Colors.teal),
+              ),
             ),
           ),
         ),
@@ -146,16 +149,18 @@ void main() {
     final List<int> opened = <int>[];
     final List<ImageProvider?> drawn = <ImageProvider?>[];
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Center(
-            child: LyricsIllustrationCompactArtwork(
-              controller: c,
-              onOpen: opened.add,
-              builder: (BuildContext context, ImageProvider? illustration) {
-                drawn.add(illustration);
-                return const SizedBox.square(dimension: 44);
-              },
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: LyricsIllustrationCompactArtwork(
+                controller: c,
+                onOpen: opened.add,
+                builder: (BuildContext context, ImageProvider? illustration) {
+                  drawn.add(illustration);
+                  return const SizedBox.square(dimension: 44);
+                },
+              ),
             ),
           ),
         ),
@@ -201,24 +206,26 @@ void main() {
       ..autoOpenCard = false;
     late BuildContext hostContext;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (BuildContext context) {
-              hostContext = context;
-              return Center(
-                child: LyricsIllustrationCompactArtwork(
-                  controller: c,
-                  onOpen: (int index) => showLyricsIllustrationViewer(
-                    hostContext,
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (BuildContext context) {
+                hostContext = context;
+                return Center(
+                  child: LyricsIllustrationCompactArtwork(
                     controller: c,
-                    index: index,
+                    onOpen: (int index) => showLyricsIllustrationViewer(
+                      hostContext,
+                      controller: c,
+                      index: index,
+                    ),
+                    builder: (BuildContext context, ImageProvider? _) =>
+                        const SizedBox.square(dimension: 44),
                   ),
-                  builder: (BuildContext context, ImageProvider? _) =>
-                      const SizedBox.square(dimension: 44),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -261,12 +268,14 @@ void main() {
     _playPastTwo(c);
     late BuildContext hostContext;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (BuildContext context) {
-            hostContext = context;
-            return const SizedBox.expand();
-          },
+      withShortcutScope(
+        MaterialApp(
+          home: Builder(
+            builder: (BuildContext context) {
+              hostContext = context;
+              return const SizedBox.expand();
+            },
+          ),
         ),
       ),
     );
@@ -323,12 +332,14 @@ void main() {
     _playPastTwo(c);
     late BuildContext hostContext;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (BuildContext context) {
-            hostContext = context;
-            return const SizedBox.expand();
-          },
+      withShortcutScope(
+        MaterialApp(
+          home: Builder(
+            builder: (BuildContext context) {
+              hostContext = context;
+              return const SizedBox.expand();
+            },
+          ),
         ),
       ),
     );
@@ -358,12 +369,14 @@ void main() {
     final LyricsIllustrationController c = _controller();
     late BuildContext hostContext;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (BuildContext context) {
-            hostContext = context;
-            return const SizedBox.expand();
-          },
+      withShortcutScope(
+        MaterialApp(
+          home: Builder(
+            builder: (BuildContext context) {
+              hostContext = context;
+              return const SizedBox.expand();
+            },
+          ),
         ),
       ),
     );
@@ -474,12 +487,14 @@ void main() {
     // 插图大图浏览。
     late BuildContext hostContext;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (BuildContext context) {
-            hostContext = context;
-            return const SizedBox.expand();
-          },
+      withShortcutScope(
+        MaterialApp(
+          home: Builder(
+            builder: (BuildContext context) {
+              hostContext = context;
+              return const SizedBox.expand();
+            },
+          ),
         ),
       ),
     );

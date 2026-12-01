@@ -62,7 +62,7 @@ Future<int> runOnlineMangaUpdateProbe({
         row.entry.runtime,
       ).refreshFromSource(bookKey: row.book.bookKey, entry: row.entry);
       refreshed++;
-    } on Object catch (error) {
+    } on Exception catch (error) {
       onError?.call(error, row.book.bookKey);
     }
   }

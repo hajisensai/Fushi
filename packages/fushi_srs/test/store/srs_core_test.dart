@@ -250,13 +250,18 @@ void main() {
         libraryPath: libraryPath,
       ).debugQuery('SELECT 1'),
       throwsA(
-        isA<SrsCoreException>().having(
+        isA<SrsCoreClosedException>().having(
           (SrsCoreException e) => e.message,
           'message',
-          contains('srs store is closed'),
+          kSrsCoreClosed,
         ),
       ),
       reason: 'calls by handle number are refused before the close finishes',
+    );
+    // 本对象已关（Dart 侧拦下、不进内核）报同一个类型：关库是运行期状态（Exception），不是 StateError。
+    expect(
+      () => core.debugQuery('SELECT 1'),
+      throwsA(isA<SrsCoreClosedException>()),
     );
     await closed;
     File(gen4File()).deleteSync();

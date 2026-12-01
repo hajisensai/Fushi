@@ -233,7 +233,7 @@ Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent({
     return GenericPushOutcome.ok;
   } on VideoDownloadAlreadyQueued {
     return GenericPushOutcome.alreadyQueued;
-  } on Object catch (error, stack) {
+  } on Exception catch (error, stack) {
     ErrorLogService.instance.log('DiscoveryTorrent.enqueue', error, stack);
     return GenericPushOutcome.pushFailed;
   }
@@ -380,7 +380,7 @@ Future<DownloadStartResult> startDiscoveryItemDownload({
             ),
           ],
         );
-      } on Object catch (error, stack) {
+      } on Exception catch (error, stack) {
         ErrorLogService.instance.log(
           'DiscoveryTorrent.${resolving ? 'resolve' : 'enqueue'}.${item.sourceId}',
           error,

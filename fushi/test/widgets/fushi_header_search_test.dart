@@ -14,6 +14,8 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/shortcut_scope.dart';
+
 /// 库页「可展开搜索的单行页头」（2026-10-14 用户定案）的交互契约：
 /// 🔍 展开整行搜索栏、← 清空并收起、Esc 两段（先清空再收起）、库页搜索快捷键
 /// （[ShortcutAction.librarySearch]）读用户绑定、裸 `/` 在输入框里不触发。
@@ -82,8 +84,9 @@ void main() {
     );
   }
 
+  /// 默认挂平台默认键的快捷键宿主（app 根部恒有，BUG-5644）；[wrap] 给了就用它（自带宿主）。
   Future<void> pumpPage(WidgetTester tester, {Widget? wrap}) async {
-    await tester.pumpWidget(wrap ?? page());
+    await tester.pumpWidget(wrap ?? withShortcutScope(page()));
     await tester.pump();
     await tester.pump();
   }
@@ -183,7 +186,7 @@ void main() {
     expect(search.expanded, isFalse);
   });
 
-  testWidgets('默认绑定（无注册表回落平台默认）：Ctrl+F 与 `/` 都展开', (WidgetTester tester) async {
+  testWidgets('默认绑定（宿主挂平台默认键）：Ctrl+F 与 `/` 都展开', (WidgetTester tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     await pumpPage(tester);
@@ -260,6 +263,31 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('没有快捷键宿主：按键即报宿主缺席，不回落平台默认键（BUG-5644）', (
+    WidgetTester tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await pumpPage(tester, wrap: page());
+
+    await parkFocus(tester);
+    // 每个按下事件都读宿主、各报一次：只发一个按下事件取异常（合按 Ctrl+F 会攒成「多个异常」）。
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyF);
+    await tester.pump();
+    expect(
+      tester.takeException(),
+      isA<FlutterError>().having(
+        (FlutterError e) => e.toString(),
+        'message',
+        contains('no ShortcutBindingScope ancestor'),
+      ),
+    );
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyF);
+    await tester.pump();
+    expect(search.expanded, isFalse);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('resolve 返回 null（当前视图没有搜索）时全部放行', (WidgetTester tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -267,15 +295,17 @@ void main() {
     final FocusNode inner = FocusNode(debugLabel: 'inner');
     addTearDown(inner.dispose);
     await tester.pumpWidget(
-      MaterialApp(
-        home: Focus(
-          onKeyEvent: (FocusNode _, KeyEvent event) {
-            if (event is KeyDownEvent) bubbled.add(event.logicalKey);
-            return KeyEventResult.ignored;
-          },
-          child: FushiHeaderSearchKeys(
-            resolve: () => null,
-            child: Focus(focusNode: inner, child: const SizedBox()),
+      withShortcutScope(
+        MaterialApp(
+          home: Focus(
+            onKeyEvent: (FocusNode _, KeyEvent event) {
+              if (event is KeyDownEvent) bubbled.add(event.logicalKey);
+              return KeyEventResult.ignored;
+            },
+            child: FushiHeaderSearchKeys(
+              resolve: () => null,
+              child: Focus(focusNode: inner, child: const SizedBox()),
+            ),
           ),
         ),
       ),
