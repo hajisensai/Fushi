@@ -17,13 +17,15 @@ import 'package:test/test.dart';
 
 /// 引用了这些 API 的文件就算「触碰逐页缓存」：逐页缓存的目录 / 文件推导、两种缓存
 /// 格式、整卷编排 [MangaOcrVolume]，以及能拿到缓存身份的入口——引擎签名
-/// （`resolveEngineSignature`，拼上 `mangaOcrPageCacheDirectory` 就是缓存目录）与
+/// （`resolveEngineSignature` / 宿主统一入口 `resolveMangaOcrEngineSignature`，拼上
+/// `mangaOcrPageCacheDirectory` 就是缓存目录）与
 /// 页会话的 `ocrPage`（会写逐页缓存）。页级接口本身不交出缓存路径（`ocrPage` 只回
 /// 页结果），这里把入口也列上，免得新宿主拿签名自己拼路径再删。
 final RegExp _pageCacheApi = RegExp(
-  r'mangaOcrPageCacheDirectory|kMangaOcrPagesCacheDirName|'
+  r'mangaOcrPageCache(Directory|Root)|kMangaOcrPagesCacheDirName|'
   r'MangaOcrFilePageCache|MangaOcrImagePageCache|MangaOcrPageCacheStore|'
-  r'MangaOcrVolume\b|resolveEngineSignature|\.ocrPage\(|\.pageFile\(',
+  r'MangaOcrVolume\b|resolve(MangaOcr)?EngineSignature|\.ocrPage\(|'
+  r'\.pageFile\(',
 );
 
 final RegExp _delete = RegExp(r'\.delete(Sync)?\(');
@@ -36,6 +38,9 @@ const Map<String, int> _unrelatedDeletes = <String, int>{
   '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart': 1,
   // `ocr models rm` 删模型文件，不是逐页缓存。
   '../packages/fushi_server/lib/src/commands/ocr_commands.dart': 1,
+  // 互联 host 只拿签名做内容去重（MangaOcrContentCache）；删的是上传暂存文件、
+  // 任务卷目录里的页图、过期任务目录与孤儿卷目录，都是 host 自己的临时目录。
+  '../packages/fushi_engine/lib/sync/fushi_manga_ocr_host.dart': 4,
 };
 
 /// 入口本身（及逐页缓存的格式定义）可以删。
@@ -57,8 +62,10 @@ void main() {
     for (final String source in <String>[
       "await session.ocrPage('p1.png');",
       'final String sig = await service.resolveEngineSignature();',
+      'await resolveMangaOcrEngineSignature(service)',
       'MangaOcrVolume.open(engine: e, imageDirPath: d, engineSignature: s)',
       'mangaOcrPageCacheDirectory(dir, sig)',
+      'mangaOcrPageCacheRoot(dir)',
     ]) {
       expect(_pageCacheApi.hasMatch(source), isTrue, reason: source);
     }

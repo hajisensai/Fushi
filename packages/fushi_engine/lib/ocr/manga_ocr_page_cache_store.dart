@@ -30,16 +30,15 @@ import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 /// 单页缓存文件的大小上限（读写都校验）：防一份损坏 / 异常的缓存把内存撑爆。
 const int kMangaOcrImagePageCacheMaxBytes = 32 * 1024 * 1024;
 
+/// `<imageDirPath>/manga_ocr_out/_pages` 目录：各引擎签名的逐页缓存都在它下面，
+/// 每个签名一个子目录（[mangaOcrPageCacheDirectory]）。逐页缓存路径只在这两处推导。
+Directory mangaOcrPageCacheRoot(String imageDirPath) => Directory(
+  p.join(imageDirPath, kMangaOcrOutDirName, kMangaOcrPagesCacheDirName),
+);
+
 /// `<imageDirPath>/manga_ocr_out/_pages/<signature>` 目录。
 Directory mangaOcrPageCacheDirectory(String imageDirPath, String signature) =>
-    Directory(
-      p.join(
-        imageDirPath,
-        kMangaOcrOutDirName,
-        kMangaOcrPagesCacheDirName,
-        signature,
-      ),
-    );
+    Directory(p.join(mangaOcrPageCacheRoot(imageDirPath).path, signature));
 
 /// 一页的缓存身份：页名 + 大小 + 修改时间（异步 stat，不在调用 isolate 上同步 IO）。
 ///

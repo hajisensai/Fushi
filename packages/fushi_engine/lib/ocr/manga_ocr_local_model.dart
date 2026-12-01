@@ -27,8 +27,6 @@ import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart'
     show kLocalOnnxSignaturePrefix;
 import 'package:fushi_engine/ocr/manga_ocr_model_manifest.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
-import 'package:fushi_engine/ocr/manga_ocr_custom_model.dart'
-    show resolveCustomMangaOcrEngineSignature;
 import 'package:fushi_engine/ocr/manga_ocr_model_fingerprint.dart' as model_fp;
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart'
     show PpOcrCharacterDictFormat;
@@ -279,38 +277,6 @@ MangaOcrModelGeneration? mangaOcrGenerationForRecFile(String recFileName) {
     }
   }
   return null;
-}
-
-/// 按 [model] 的模型目录 / 清单 / 缓存签名解析本机已安装模型的逐页缓存签名
-/// （只读缓存的消费方：向导探测 / 重开恢复；BUG-1173）。
-///
-/// 数据根解析在没有 platform channel 的纯 Dart 测试环境会抛，这里退回该模型的
-/// 基线签名 [MangaOcrLocalModel.cacheSignature]——含义明确：「拿不到已安装模型
-/// 身份」，此时只会命中修复前的旧缓存目录，绝不会把新旧模型的结果混起来。
-Future<String> resolveInstalledLocalMangaOcrEngineSignature({
-  MangaOcrLocalModel model = kDefaultMangaOcrLocalModel,
-}) async {
-  try {
-    final Directory dir = await model.modelsDirectory();
-    if (model.isUserImported) {
-      return await resolveCustomMangaOcrEngineSignature(dir);
-    }
-    // 当前一代没下齐而上一代还在时，实际在读（也在写缓存）的是上一代。
-    final MangaOcrModelGeneration generation =
-        installedMangaOcrGeneration(
-          dir,
-          current: model.generation,
-          superseded: model.supersededGeneration,
-        ) ??
-        model.generation;
-    return await model_fp.resolveLocalMangaOcrEngineSignature(
-      dir,
-      manifest: generation.manifest,
-      baseSignature: generation.cacheSignature,
-    );
-  } catch (_) {
-    return model.cacheSignature;
-  }
 }
 
 /// 已删除模型留在 `<support>/ocr_models/` 下的兄弟目录名。

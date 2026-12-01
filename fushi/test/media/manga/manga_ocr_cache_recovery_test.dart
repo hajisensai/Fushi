@@ -89,6 +89,34 @@ void main() {
     },
   );
 
+  // 本地服务报不出签名时，本地逐页缓存不参与恢复：不再按默认模型猜一个签名
+  // （猜出的签名漏了读法开关 / 自定义模型，会把别的模型的结果冒充当前模型的）。
+  // 按语言定签名的引擎照常恢复。
+  test(
+    'without a local engine signature only language caches recover',
+    () async {
+      final MangaOcrFilePageCache local = _localCache(temporary, pages);
+      await local.write(0, _localResult(pageIndex: 0, text: '本地'));
+      final MangaOcrImagePageCache lens = _lensCache(temporary);
+      await lens.write(1, _page(pages[1].relativeUrl, 'Lens'));
+
+      final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
+        managedDirectory: temporary.path,
+        mangaJsonPath: _mangaJson(temporary),
+        basePayload: MokuroPayload(
+          images: <MokuroImage>[
+            for (final MangaOcrPageFile page in pages)
+              _page(page.relativeUrl, ''),
+          ],
+        ),
+      );
+
+      expect(recovery.recoveredPageIndices, <int>[1]);
+      expect(recovery.payload.images[0].blocks, isEmpty);
+      expect(recovery.payload.images[1].blocks.single.lines, <String>['Lens']);
+    },
+  );
+
   // BUG-1173：本地缓存目录名带模型内容指纹。换模型后签名变，旧模型产出的页缓存
   // 不得再被恢复回来冒充当前模型的结果。
   test(

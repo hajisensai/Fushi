@@ -5,7 +5,6 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
-import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 
 /// A non-network reconstruction of the pages already completed by incremental
@@ -50,9 +49,11 @@ bool isMangaOcrCacheEligibleForRecovery({
   return formalAt != null && cachedAt.isAfter(formalAt);
 }
 
-/// [localEngineSignature] 是本地 ONNX 引擎的缓存子目录名。默认按本机**已安装模型**
-/// 解析（含内容指纹），只恢复与当前模型同源的页；测试可直接传入固定签名
-/// （BUG-1173）。
+/// [localEngineSignature] 是本地 ONNX 引擎的缓存子目录名，由调用方从本地服务取
+/// （`resolveMangaOcrEngineSignature`，含已选模型的内容指纹与读法开关），只恢复
+/// 与当前模型同源的页（BUG-1173）。为 null 表示本地服务报不出签名：本地逐页
+/// 缓存不参与恢复，不按默认模型去猜——猜出的签名与服务真实签名口径不同（漏了
+/// 读法开关 / 自定义模型），会把别的模型的结果冒充当前模型的。
 ///
 /// [mangaJsonPath] 是 [basePayload] 所在的 manga.json：整卷元数据没记落盘时刻
 /// （[MangaOcrMetadata.completedAt] 之前写的旧卷）时，退回用它的修改时间当整卷
@@ -73,26 +74,22 @@ Future<MangaOcrCacheRecovery> recoverCachedMangaOcr({
     );
   }
 
-  final Directory cacheRoot = Directory(
-    p.join(managedDirectory, kMangaOcrOutDirName, kMangaOcrPagesCacheDirName),
-  );
-  // 生产调用方（阅读器重开）在本地服务是 MangaOcrPageService 时总会传入按已选
-  // 模型解析的签名；只有拿不到服务签名时才走这里，此处没有已选模型可用，按默认
-  // 模型解析。
-  final String localSignature =
-      localEngineSignature ??
-      await resolveInstalledLocalMangaOcrEngineSignature();
+  final Directory cacheRoot = mangaOcrPageCacheRoot(managedDirectory);
   // 候选缓存目录按引擎登记源（[MangaOcrEngineId]）认领，不再手维护前缀表
   // （BUG-4827）：本地 ONNX 只认当前已安装模型的签名；按语言定签名的引擎认领其
   // 带版本前缀的所有语言目录（换签名作废的旧版本目录不会被收回来）。本地缓存排
   // 第一个，mtime 打平时保留它（维持旧行为）。
   final List<MangaOcrPageCacheStore<Object>> stores =
       <MangaOcrPageCacheStore<Object>>[
-        MangaOcrPageCacheStore.open(
-          MangaOcrEngineId.localOnnx,
-          directory: Directory(p.join(cacheRoot.path, localSignature)),
-          pages: pages,
-        ),
+        if (localEngineSignature != null)
+          MangaOcrPageCacheStore.open(
+            MangaOcrEngineId.localOnnx,
+            directory: mangaOcrPageCacheDirectory(
+              managedDirectory,
+              localEngineSignature,
+            ),
+            pages: pages,
+          ),
         if (cacheRoot.existsSync())
           for (final Directory directory
               in cacheRoot.listSync().whereType<Directory>())

@@ -40,6 +40,8 @@ import 'package:fushi/src/media/manga/manga_ocr_settings_section.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
+import 'package:fushi_engine/ocr/manga_ocr_selected_service.dart'
+    show resolveMangaOcrEngineSignature;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show isMangaOcrRelayoutCandidate, isMangaOcrRelayoutPending;
@@ -3287,10 +3289,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 能排出一次用户没要求的整卷重认。
   Future<bool> _localEngineCanRelayout(String directory) async {
     try {
-      final MangaOcrService local = ref.read(mangaOcrServiceProvider);
-      if (local is! MangaOcrPageService) return false;
-      final String signature = await (local as MangaOcrPageService)
-          .resolveEngineSignature();
+      final String? signature = await resolveMangaOcrEngineSignature(
+        ref.read(mangaOcrServiceProvider),
+      );
+      if (signature == null) return false;
       return isMangaOcrRelayoutPending(
         _payload?.ocr,
         localEngineSignature: signature,
@@ -3311,10 +3313,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     MokuroPayload loadedPayload,
   ) async {
     try {
-      final MangaOcrService localService = ref.read(mangaOcrServiceProvider);
-      final String? localSignature = localService is MangaOcrPageService
-          ? await (localService as MangaOcrPageService).resolveEngineSignature()
-          : null;
+      final String? localSignature = await resolveMangaOcrEngineSignature(
+        ref.read(mangaOcrServiceProvider),
+      );
       final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
         managedDirectory: managedDirectory,
         basePayload: loadedPayload,

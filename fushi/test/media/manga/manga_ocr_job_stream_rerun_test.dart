@@ -174,7 +174,7 @@ void main() {
   });
 
   test('本地 ONNX 重新识别连「只缺行几何」的旧版缓存一起作废（BUG-2813）', () async {
-    final String signature = '$kLocalMangaOcrEngineSignature-0123456789ab';
+    const String signature = '$kLocalMangaOcrEngineSignature-0123456789ab';
     final MangaOcrVolume volume = MangaOcrVolume.open(
       engine: MangaOcrEngineId.localOnnx,
       imageDirPath: tmp.path,
@@ -191,5 +191,25 @@ void main() {
     for (final Directory dir in legacy) {
       expect(dir.existsSync(), isFalse);
     }
+  });
+
+  // 本地 ONNX 的签名只有一个来源：执行任务的服务自己报（与会话 isolate 读写缓存同
+  // 口径）。报不出就报错，不按默认模型去猜——猜出的签名漏了读法开关 / 自定义模型。
+  test('本地 ONNX：服务报不出引擎签名时直接报错，不按默认模型猜', () async {
+    final MangaOcrJobSpec spec = MangaOcrJobSpec(
+      engine: MangaOcrEngineId.localOnnx,
+      engines: MangaOcrWizardEngines(service: _NoService()),
+      imageDirPath: tmp.path,
+      lensLanguage: 'ja',
+    );
+
+    await expectLater(
+      mangaOcrBackgroundEvents(spec).toList(),
+      throwsA(isA<StateError>()),
+    );
+    expect(
+      Directory(p.join(tmp.path, kMangaOcrOutDirName)).existsSync(),
+      isFalse,
+    );
   });
 }

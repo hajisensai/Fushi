@@ -25,6 +25,8 @@ import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/ocr/manga_ocr_selected_service.dart'
+    show resolveMangaOcrEngineSignature;
 import 'package:fushi_engine/ocr/manga_ocr_pipeline.dart'
     show mangaOcrPageOrder;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
@@ -218,19 +220,22 @@ Stream<MangaOcrBackgroundEvent> mangaOcrPerPageEvents(
 
 /// 本次任务在 [MangaOcrJobSpec.engine] 下的逐页缓存签名。
 ///
-/// 本地 ONNX 的签名按已选 / 已安装模型解析，「整卷已缓存」的探测必须与真实任务用同
-/// 一个签名，否则换模型后会拿旧模型的缓存冒充新结果（BUG-1173）；Lens / 系统 OCR
-/// 的签名是带版本前缀 + 识别语言。
+/// 本地 ONNX 的签名只由执行任务的服务自己给出（[resolveMangaOcrEngineSignature]，
+/// 与会话 isolate 读写缓存同一个口径），「整卷已缓存」的探测必须与真实任务用同一
+/// 个签名，否则换模型后会拿旧模型的缓存冒充新结果（BUG-1173）。服务报不出签名就
+/// 直接报错，不按默认模型去猜。Lens / 系统 OCR 的签名是带版本前缀 + 识别语言。
 Future<String> _engineSignature(MangaOcrJobSpec spec) async {
   switch (spec.engine) {
     case MangaOcrEngineId.localOnnx:
       final MangaOcrService service = spec.engines.service;
-      if (service is MangaOcrPageService) {
-        return (service as MangaOcrPageService).resolveEngineSignature();
+      final String? signature = await resolveMangaOcrEngineSignature(service);
+      if (signature == null) {
+        throw StateError(
+          '${service.runtimeType} reports no engine signature; '
+          'local ONNX jobs need a MangaOcrEngineSignatureSource',
+        );
       }
-      return resolveInstalledLocalMangaOcrEngineSignature(
-        model: spec.engines.localModel ?? kDefaultMangaOcrLocalModel,
-      );
+      return signature;
     case MangaOcrEngineId.systemOcr:
     case MangaOcrEngineId.googleLens:
       return spec.engine.languageSignature(spec.lensLanguage);
