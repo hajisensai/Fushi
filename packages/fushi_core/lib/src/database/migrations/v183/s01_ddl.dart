@@ -37,16 +37,18 @@ List<TableInfo<Table, Object?>> batch3NewTables(FushiDatabase db) =>
       db.galgameLookupSurfaces,
     ];
 
-/// 本批新索引的名字（定义在表类的 `@TableIndex` 上，drift 生成 [Index]）。
-const Set<String> kBatch3IndexNames = <String>{
-  'idx_managed_files_state',
-  'idx_managed_files_area',
-  'idx_managed_file_refs_owner',
-  'idx_source_entries_media',
-  'idx_source_entries_source_state',
-  'idx_audiobooks_audiobook_id',
-  'idx_srt_books_audiobook_id',
-};
+/// 本批新索引（定义在表类的 `@TableIndex` 上，drift 生成具名的 [Index] 访问器）。按访问器
+/// 点名，不遍历 `allSchemaEntities` 按名字筛：漏改名、删索引在编译期就暴露，也不会顺手
+/// 摸到 `preferences` 等无关表。
+List<Index> batch3NewIndexes(FushiDatabase db) => <Index>[
+  db.idxManagedFilesState,
+  db.idxManagedFilesArea,
+  db.idxManagedFileRefsOwner,
+  db.idxSourceEntriesMedia,
+  db.idxSourceEntriesSourceState,
+  db.idxAudiobooksAudiobookId,
+  db.idxSrtBooksAudiobookId,
+];
 
 /// `s01/ddl` 的段体。
 Future<void> runS01Ddl(V183SegmentContext ctx) async {
@@ -60,17 +62,7 @@ Future<void> runS01Ddl(V183SegmentContext ctx) async {
   await m.addColumn(db.srtBooks, db.srtBooks.audiobookId);
   await m.addColumn(db.srtBooks, db.srtBooks.audioMissingDismissedPathsJson);
   await m.addColumn(db.srtBooks, db.srtBooks.detachedAudioPathsJson);
-  final List<Index> indexes = <Index>[
-    for (final Index index in db.allSchemaEntities.whereType<Index>())
-      if (kBatch3IndexNames.contains(index.entityName)) index,
-  ];
-  if (indexes.length != kBatch3IndexNames.length) {
-    throw StateError(
-      's01/ddl: expected indexes $kBatch3IndexNames, generated schema has '
-      '${indexes.map((Index i) => i.entityName).toList()}',
-    );
-  }
-  for (final Index index in indexes) {
+  for (final Index index in batch3NewIndexes(db)) {
     await m.createIndex(index);
   }
   await createManagedFileTriggers(db, m);
