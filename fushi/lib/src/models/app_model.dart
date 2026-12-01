@@ -34,6 +34,7 @@ import 'package:fushi/src/updates/app_update_check.dart';
 import 'package:fushi/src/updates/usage_heartbeat.dart';
 import 'package:fushi_engine/media/metadata/books/rakuten_books.dart'
     show RakutenBooksCredentials;
+import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
@@ -204,6 +205,7 @@ import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/library_content_audit.dart';
 import 'package:fushi/src/storage/library_sentinel.dart';
+import 'package:fushi/src/storage/app_host_steps.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/books_directory.dart';
 import 'package:fushi/src/storage/download_layout.dart';
@@ -291,6 +293,7 @@ import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
+import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_online_manga_host_reader.dart';
@@ -2081,6 +2084,43 @@ class AppModel
   ResourceScope get _ownerScope {
     final DatabaseSession? session = _session;
     return session == null || session.isClosed ? _processLifetime : session;
+  }
+
+  /// 本代主库的 v183 宿主文件步骤执行器（[_runHostSteps] 建，本代关闭时随之清空）。
+  /// 只有主进程的开库路径建它：弹窗 / 悬浮词典进程不跑宿主步骤。执行器只持有库引用，
+  /// 收尾无事可做。
+  final OwnedSlot<HostStepRunner> _hostStepRunnerSlot =
+      OwnedSlot<HostStepRunner>('hostSteps', (HostStepRunner _) {});
+
+  /// 建本代的宿主步骤执行器并按序跑一遍。单步失败不拖住其它步骤、也不拖住启动
+  /// （[HostStepRunner.run] 隔离失败）：记错误日志，该步骤的消费端按「步骤没完成」
+  /// 显示类型化的失败并经 [_runHostStep] 重跑。
+  Future<void> _runHostSteps(DatabaseSession session) async {
+    final HostStepRunner runner = _hostStepRunnerSlot.obtain(
+      session,
+      () => buildAppHostStepRunner(
+        database: session.database,
+        databaseDirectory: _databaseDirectory.path,
+      ),
+    );
+    final HostStepReport report = await session.whileOpen(runner.run());
+    for (final HostStepFailure failure in report.failed) {
+      ErrorLogService.instance.log(
+        'AppModel.hostStep.${failure.step.id}',
+        failure.error,
+        failure.stackTrace,
+      );
+    }
+  }
+
+  /// 单步重跑入口（各步骤消费端的「重试」）：已完成时只补收尾，失败原样抛。本进程
+  /// 没有执行器（非主进程 / 测试 seam）时抛 [StateError]。
+  Future<void> _runHostStep(V183HostStepId id) async {
+    final HostStepRunner? runner = _hostStepRunnerSlot.valueOrNull;
+    if (runner == null) {
+      throw StateError('no host step runner in this process (${id.id})');
+    }
+    await runner.runStep(id);
   }
 
   /// 当前这一代（初始化路径上登记用）。没开过库时抛，与读 [_database] 同语义。
@@ -6214,6 +6254,10 @@ class AppModel
         ),
       );
       _installMediaServerRouteFailover(session);
+      // v183 宿主文件步骤（第 3 批设计 §2.5）：开库成功后、任何媒体服务启动前跑一遍。
+      // 执行器跟着这一代库走；同一个实例也是各步骤消费端的重试入口（LNReader 面的
+      // 「状态读取失败 → 重试」），见 [_runHostStep]。
+      await _runHostSteps(session);
       // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
       // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。
       session.own<MusicServerDownloadIndex>(
@@ -9037,8 +9081,11 @@ class AppModel
         'lnReaderManager',
         (LnReaderManager manager) => manager.dispose(),
       );
+
+  /// 状态在主库的 `lnreader_*` 表里（第 3 批 M2b），所以与 [mihonManager] 一样跟着
+  /// 库的这一代走（[_ownerScope]），换代后按新库重建。
   LnReaderManager get lnReaderManager =>
-      _lnReaderManagerSlot.obtain(_processLifetime, _createLnReaderManager);
+      _lnReaderManagerSlot.obtain(_ownerScope, _createLnReaderManager);
 
   LnReaderManager _createLnReaderManager() {
     late final LnReaderManager manager;
@@ -9059,6 +9106,9 @@ class AppModel
     );
     manager = LnReaderManager(
       rootDirectory: root,
+      store: LnReaderStateStore(database),
+      // v182 旧状态导入走本代的宿主步骤执行器（与启动表同一个实例、同一份崩溃纪律）。
+      ensureImported: () => _runHostStep(V183HostStepId.m2LnreaderImport),
       runtime: runtime,
       cloudflare: cloudflare,
       httpClientFactory: createAppHttpClient,

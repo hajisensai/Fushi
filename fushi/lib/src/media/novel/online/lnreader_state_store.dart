@@ -189,7 +189,32 @@ class LnReaderStateStore {
             ),
           ),
         );
+    await _claimLegacyStemStorage(metadata.id);
   });
+
+  /// 重装接回 v182 卸载时保留的登录态：v182 的存储只按安全文件名
+  /// （[lnReaderPluginFileStem]）落盘，导入时没有插件登记可反查，那些行的
+  /// plugin_id 是安全名。新装的插件自己还没有存储行、安全名与 id 不同、且安全名
+  /// 不是另一个已装插件的 id 时，把安全名下的行认领到 [pluginId] 下（与 v182
+  /// 「同安全名即同一份存储」的读写口径一致）。
+  Future<void> _claimLegacyStemStorage(String pluginId) async {
+    final String stem = lnReaderPluginFileStem(pluginId);
+    if (stem == pluginId) return;
+    if (await plugin(stem) != null) return;
+    final LnreaderPluginStorageRow? own =
+        await (_db.select(_db.lnreaderPluginStorage)
+              ..where(
+                ($LnreaderPluginStorageTable t) => t.pluginId.equals(pluginId),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+    if (own != null) return;
+    await (_db.update(
+      _db.lnreaderPluginStorage,
+    )..where(($LnreaderPluginStorageTable t) => t.pluginId.equals(stem))).write(
+      LnreaderPluginStorageCompanion(pluginId: Value<String>(pluginId)),
+    );
+  }
 
   /// 删插件登记；[clearStorage] 时同一个事务里连存储一起删。
   Future<void> deletePlugin(String pluginId, {required bool clearStorage}) =>
@@ -298,7 +323,8 @@ class LnReaderStateStore {
 
   /// 把旧文件快照写进三张表。调用方（宿主步骤 `m2/lnreader_import`）负责把它和
   /// 账本行放在同一个事务里。已有的行不覆盖（`INSERT OR IGNORE`）：步骤只在账本
-  /// 没记完成时跑，而写入口在导入完成前一律被拒，正常不会有已有行。
+  /// 没记完成时跑，而写入口在导入完成前一律被拒，正常不会有已有行。存储表没有
+  /// 外键，已卸载插件保留下来的存储照常导入。
   Future<void> importLegacy(
     LnReaderLegacySnapshot snapshot, {
     required int importedAt,

@@ -61,18 +61,12 @@ class _LnReaderInstalledSourcesSectionState
   /// 拖拽落点后、回写完成前的乐观顺序（插件 id）；null = 用 manager 的。
   List<String>? _pendingOrder;
 
-  /// 读盘完成前列表恒空，显示骨架而不是「还没有小说源」。
-  bool _ready = false;
-
   @override
   void initState() {
     super.initState();
     widget.manager.addListener(_changed);
-    unawaited(
-      widget.manager.initialise().whenComplete(() {
-        if (mounted) setState(() => _ready = true);
-      }),
-    );
+    // 状态变化（加载 → 就绪 / 失败）经监听者重建，见 [LnReaderManager.state]。
+    unawaited(widget.manager.initialise());
   }
 
   @override
@@ -147,8 +141,9 @@ class _LnReaderInstalledSourcesSectionState
   }
 
   /// 当前显示用的完整顺序（见 [_pendingOrder]）。
-  List<LnReaderInstalledPlugin> _orderedPlugins() {
-    final List<LnReaderInstalledPlugin> plugins = widget.manager.installed;
+  List<LnReaderInstalledPlugin> _orderedPlugins(
+    List<LnReaderInstalledPlugin> plugins,
+  ) {
     final List<String>? pending = _pendingOrder;
     if (pending == null) return plugins;
     final Map<String, LnReaderInstalledPlugin> byId =
@@ -170,8 +165,12 @@ class _LnReaderInstalledSourcesSectionState
     List<LnReaderInstalledPlugin> group, {
     required bool pinned,
   }) async {
+    final LnReaderState state = widget.manager.state;
+    if (state is! LnReaderReady) return;
     final List<LnReaderInstalledPlugin> otherGroup = <LnReaderInstalledPlugin>[
-      for (final LnReaderInstalledPlugin plugin in _orderedPlugins())
+      for (final LnReaderInstalledPlugin plugin in _orderedPlugins(
+        state.installed,
+      ))
         if (plugin.pinned != pinned) plugin,
     ];
     final List<String> ids = <String>[
@@ -252,7 +251,13 @@ class _LnReaderInstalledSourcesSectionState
 
   @override
   Widget build(BuildContext context) {
-    final List<LnReaderInstalledPlugin> all = _orderedPlugins();
+    // 列表只在就绪态上：加载中 / 读取失败时没有列表可画（下面按状态分支）。
+    final LnReaderState state = widget.manager.state;
+    final List<LnReaderInstalledPlugin> all = switch (state) {
+      final LnReaderReady ready => _orderedPlugins(ready.installed),
+      LnReaderLoading() ||
+      LnReaderLoadFailed() => const <LnReaderInstalledPlugin>[],
+    };
     final bool narrowed = _narrowed;
     final List<LnReaderInstalledPlugin> pinnedAll = <LnReaderInstalledPlugin>[
       for (final LnReaderInstalledPlugin plugin in all)
@@ -273,7 +278,7 @@ class _LnReaderInstalledSourcesSectionState
       all.map((LnReaderInstalledPlugin plugin) => plugin.lang),
     );
     return FushiEntranceScope(
-      replayKey: '${_status.name}|$_language|$_ready',
+      replayKey: '${_status.name}|$_language|${state is LnReaderReady}',
       child: SliverMainAxisGroup(
         slivers: <Widget>[
           SliverToBoxAdapter(
@@ -301,10 +306,10 @@ class _LnReaderInstalledSourcesSectionState
               ],
             ),
           ),
-          if (all.isEmpty && !_ready)
+          if (state is LnReaderLoading)
             const SliverToBoxAdapter(child: InstalledSourcesSkeleton())
-          else if (widget.manager.loadError != null)
-            // 旧状态没导入：列表是空占位，不是「还没有小说源」（见 [LnReaderStateErrorNotice]）。
+          else if (state is LnReaderLoadFailed)
+            // 旧状态没导入：没有列表，不是「还没有小说源」（见 [LnReaderStateErrorNotice]）。
             SliverToBoxAdapter(
               child: LnReaderStateErrorNotice(manager: widget.manager),
             )

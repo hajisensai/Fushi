@@ -7,8 +7,11 @@ import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
+import 'package:fushi/src/ops/ctl_online_routes.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/host_steps.dart';
 
 import 'fake_lnreader_runtime.dart';
 import 'lnreader_test_store.dart';
@@ -292,8 +295,30 @@ void main() {
     );
   });
 
+  /// 与 app 同形的宿主步骤执行器（只有 LNReader 一步是实现）。
+  HostStepRunner hostSteps() => HostStepRunner(
+    db: db,
+    side: HostStepSide.app,
+    steps: <HostStep>[
+      const PendingHostStep(V183HostStepId.d2LayoutApp, owner: 'test'),
+      LnReaderLegacyImportStep(root: root, clock: () => 99),
+      const PendingHostStep(V183HostStepId.n1LegacyPlansFinal, owner: 'test'),
+    ],
+  );
+
+  Future<void> Function() importVia(HostStepRunner runner) =>
+      () => runner.runStep(V183HostStepId.m2LnreaderImport);
+
+  Matcher unavailableBecause(Matcher cause) => throwsA(
+    isA<LnReaderStateUnavailable>().having(
+      (LnReaderStateUnavailable e) => e.cause,
+      'cause',
+      cause,
+    ),
+  );
+
   group('旧状态导入没完成（m2/lnreader_import 失败）', () {
-    test('不当空：loadError 非空、写入口与查已装都抛导入错误；重试成功后恢复', () async {
+    test('不当空：状态是 LnReaderLoadFailed，写入口、查已装、ctl 都拿到类型化错误；重试成功后恢复', () async {
       bool failing = true;
       int attempts = 0;
       Future<void> ensureImported() async {
@@ -309,7 +334,7 @@ void main() {
       );
       await m.initialise();
       expect(m.loadError, isA<FileSystemException>());
-      expect(m.installed, isEmpty, reason: '没导入，列表只是空占位。');
+      expect(m.state, isA<LnReaderLoadFailed>(), reason: '没导入就没有列表可取（不是空列表）。');
       expect(
         ErrorLogService.instance.entries.map((ErrorLogEntry e) => e.source),
         contains('LnReaderManager.initialise'),
@@ -317,16 +342,33 @@ void main() {
 
       await expectLater(
         m.addStore('$base/plugins.min.json'),
-        throwsA(isA<FileSystemException>()),
+        unavailableBecause(isA<FileSystemException>()),
       );
       await expectLater(
         m.findInstalled('yomou.syosetu'),
-        throwsA(isA<FileSystemException>()),
+        unavailableBecause(isA<FileSystemException>()),
         reason: '不能把「没导入」报成「插件没装」',
       );
       await expectLater(
         m.persistStorage('yomou.syosetu', <String, Object?>{'k': 1}),
-        throwsA(isA<FileSystemException>()),
+        unavailableBecause(isA<FileSystemException>()),
+      );
+      await expectLater(
+        m.requireReady(),
+        unavailableBecause(isA<FileSystemException>()),
+      );
+      // ctl（online.list novel 等）回 503，而不是「没有已装源」的空列表。
+      await expectLater(
+        lnReaderReadyForCtl(m),
+        throwsA(
+          isA<CtlFailure>()
+              .having((CtlFailure f) => f.status, 'status', 503)
+              .having(
+                (CtlFailure f) => f.code,
+                'code',
+                'lnreader_state_unavailable',
+              ),
+        ),
       );
       expect(await store.readStores(), isEmpty, reason: '被拒的写没进库');
       expect(await store.readStorage('yomou.syosetu'), isEmpty);
@@ -335,9 +377,43 @@ void main() {
       failing = false;
       await m.initialise();
       expect(m.loadError, isNull);
+      expect(m.state, isA<LnReaderReady>());
       await m.addStore('$base/plugins.min.json');
       expect(m.stores, hasLength(1));
       expect(attempts, greaterThanOrEqualTo(2));
+    });
+
+    test('启动表上失败的步骤：其它步骤照跑，manager 经同一个执行器重试成功', () async {
+      // state.json 是个目录：读它 IO 失败（模拟占用 / 权限），步骤不完成。
+      await Directory('${root.path}/state.json').create();
+      final HostStepRunner runner = hostSteps();
+      final HostStepReport report = await runner.run();
+      expect(report.failed.map((HostStepFailure f) => f.step), <V183HostStepId>[
+        V183HostStepId.m2LnreaderImport,
+      ]);
+      expect(report.pending, <V183HostStepId>[
+        V183HostStepId.d2LayoutApp,
+        V183HostStepId.n1LegacyPlansFinal,
+      ], reason: '一步失败不中断其它步骤');
+      expect(
+        await MigrationSegmentLedger.isRecorded(db, 'm2/lnreader_import'),
+        isFalse,
+      );
+
+      final LnReaderManager m = manager(
+        FakeLnReaderRuntime(),
+        ensureImported: importVia(runner),
+      );
+      await m.initialise();
+      expect(m.state, isA<LnReaderLoadFailed>());
+
+      await Directory('${root.path}/state.json').delete();
+      await m.initialise();
+      expect(m.state, isA<LnReaderReady>());
+      expect(
+        await MigrationSegmentLedger.isRecorded(db, 'm2/lnreader_import'),
+        isTrue,
+      );
     });
   });
 
@@ -377,18 +453,25 @@ void main() {
       '${root.path}/plugins/yomou.syosetu.js',
     ).writeAsString('exports.default = {};');
 
-    final LnReaderLegacyImportStep step = LnReaderLegacyImportStep(
-      root: root,
-      store: store,
-      clock: () => 99,
-    );
-    final LnReaderLegacySnapshot snapshot = await step.read();
-    await db.transaction(() => step.write(snapshot));
-    await step.retire();
+    // 卸载后保留下来的存储（卸载默认留登录态）：没有对应的插件行，照样导入。
+    await File(
+      '${root.path}/storage/kakuyomu.json',
+    ).writeAsString(jsonEncode(<String, Object?>{'session': 'k'}));
+
+    final HostStepRunner runner = hostSteps();
+    final HostStepReport report = await runner.run();
+    expect(report.applied, <V183HostStepId>[V183HostStepId.m2LnreaderImport]);
+    expect(report.failed, isEmpty);
 
     final FakeLnReaderRuntime runtime = FakeLnReaderRuntime();
-    final LnReaderManager m = manager(runtime);
+    final LnReaderManager m = manager(
+      runtime,
+      ensureImported: importVia(runner),
+    );
     await m.initialise();
+    expect(await store.readStorage('kakuyomu'), <String, Object?>{
+      'session': 'k',
+    }, reason: '存储表不挂外键：已卸载插件的存储也能导入');
     expect(m.stores.single.indexUrl, repo);
     final LnReaderInstalledPlugin plugin = m.installed.single;
     expect(plugin.enabled, isFalse);
@@ -406,6 +489,48 @@ void main() {
       isTrue,
     );
     expect(Directory('${root.path}/storage').existsSync(), isFalse);
+
+    // 已完成的步骤再跑：只补收尾，不重导。
+    expect(
+      await runner.runStep(V183HostStepId.m2LnreaderImport),
+      HostStepOutcome.alreadyDone,
+    );
+  });
+
+  test('重装接回 v182 按安全名落盘的已卸载插件存储', () async {
+    index.add(<String, Object?>{
+      'id': 'weird/id',
+      'name': 'Weird',
+      'site': 'https://weird.example/',
+      'lang': '日本語',
+      'version': '1.0.0',
+      'url': '$base/Weird.js',
+      'iconUrl': '',
+    });
+    scripts['/Weird.js'] = 'exports.default = {};';
+    await Directory('${root.path}/storage').create();
+    await File(
+      '${root.path}/storage/${lnReaderPluginFileStem('weird/id')}.json',
+    ).writeAsString(jsonEncode(<String, Object?>{'token': 'w'}));
+    final HostStepRunner runner = hostSteps();
+    expect((await runner.run()).failed, isEmpty);
+
+    final FakeLnReaderRuntime runtime = FakeLnReaderRuntime();
+    final LnReaderManager m = manager(
+      runtime,
+      ensureImported: importVia(runner),
+    );
+    await m.initialise();
+    await m.addStore('$base/plugins.min.json');
+    await m.install(
+      m.available.firstWhere((LnReaderRepoPlugin p) => p.id == 'weird/id'),
+    );
+    await m.load(m.installedById('weird/id')!);
+    expect(runtime.loadedStorage['weird/id'], <String, Object?>{'token': 'w'});
+    expect(
+      await store.readStorage(lnReaderPluginFileStem('weird/id')),
+      isEmpty,
+    );
   });
 
   test('索引解析：不是数组直接报错（填成仓库主页地址的常见错误）', () {

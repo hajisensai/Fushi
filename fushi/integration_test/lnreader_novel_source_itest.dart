@@ -132,10 +132,10 @@ void main() {
 
     // ② 内置官方仓库真刷新出目录。
     final LnReaderManager manager = appModel.lnReaderManager;
-    await settle(tester, manager.initialise());
+    final LnReaderReady ready = await settle(tester, manager.requireReady());
     await settle(tester, manager.refreshStores());
     debugPrint(
-      '[lnreader-itest] stores=${manager.stores.map((LnReaderStore s) => '${s.indexUrl} err=${s.lastError}').toList()} '
+      '[lnreader-itest] stores=${ready.stores.map((LnReaderStore s) => '${s.indexUrl} err=${s.lastError}').toList()} '
       'available=${manager.available.length}',
     );
     final LnReaderRepoPlugin syosetu = manager.available.firstWhere(
@@ -169,7 +169,7 @@ void main() {
 
     // ③ 安装真插件。
     await settle(tester, manager.install(syosetu));
-    final LnReaderInstalledPlugin installed = manager.installedById(
+    final LnReaderInstalledPlugin installed = ready.installedById(
       'yomou.syosetu',
     )!;
     await push(

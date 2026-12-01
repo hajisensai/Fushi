@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
@@ -69,6 +71,7 @@ class LnReaderLegacySnapshot {
     required this.plugins,
     required this.storage,
     required this.unreadable,
+    this.storageWithoutPlugin = const <String>[],
   });
 
   /// 仓库，按旧文件里的顺序（导入时顺序号即下标）；已按 indexUrl 去重。
@@ -84,6 +87,11 @@ class LnReaderLegacySnapshot {
   /// 失败）不在这里：那会让整步失败、下次启动重跑。这些文件随改名留底保留。
   final List<String> unreadable;
 
+  /// [storage] 里没有对应已装插件的条目（卸载后保留的登录态）。v182 只按安全文件名
+  /// 落盘，这些条目的 plugin_id 是安全名；重装时由
+  /// [LnReaderStateStore.upsertPlugin] 认领到真实 id 下。只进账本诊断。
+  final List<String> storageWithoutPlugin;
+
   bool get isEmpty => stores.isEmpty && plugins.isEmpty && storage.isEmpty;
 
   /// 写进账本 `detail_json` 的计数（只写不读）。
@@ -96,6 +104,8 @@ class LnReaderLegacySnapshot {
       (int sum, Map<String, Object?> entries) => sum + entries.length,
     ),
     if (unreadable.isNotEmpty) 'unreadable': unreadable,
+    if (storageWithoutPlugin.isNotEmpty)
+      'storageWithoutPlugin': storageWithoutPlugin,
   };
 }
 
@@ -158,6 +168,7 @@ Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
   };
   final Map<String, Map<String, Object?>> storage =
       <String, Map<String, Object?>>{};
+  final List<String> storageWithoutPlugin = <String>[];
   final Directory storageDir = _storageDirectory(root);
   if (await storageDir.exists()) {
     final List<File> files = <File>[
@@ -177,7 +188,9 @@ Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
       }
       if (decoded.isEmpty) continue;
       final String stem = p.basenameWithoutExtension(name);
-      storage[idByStem[stem] ?? stem] = decoded;
+      final String? id = idByStem[stem];
+      if (id == null) storageWithoutPlugin.add(stem);
+      storage[id ?? stem] = decoded;
     }
   }
 
@@ -186,6 +199,7 @@ Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
     plugins: List<LnReaderInstalledPlugin>.unmodifiable(plugins),
     storage: Map<String, Map<String, Object?>>.unmodifiable(storage),
     unreadable: List<String>.unmodifiable(unreadable),
+    storageWithoutPlugin: List<String>.unmodifiable(storageWithoutPlugin),
   );
 }
 
@@ -220,41 +234,52 @@ Future<void> retireLnReaderLegacyFiles(Directory root) async {
   }
 }
 
-/// 宿主步骤 `m2/lnreader_import` 的三段（第 3 批设计 §2.5 文件步骤的崩溃纪律）：
+/// 宿主步骤 `m2/lnreader_import`（第 3 批设计 §2.5 文件步骤的崩溃纪律，由
+/// [HostStepRunner] 执行——启动表与 LNReader 面的重试走同一个执行器）：
 ///
-/// 1. [read]：库事务之外读旧文件（IO 失败抛，步骤不完成）；
-/// 2. [write]：在执行器开的、带账本行的**同一个库事务**里写三张表；
-/// 3. [retire]：事务提交之后把旧文件改名留底。
+/// 1. [prepare]：库事务之外读旧文件（IO 失败抛，步骤不完成）；
+/// 2. [apply]：在执行器开的、带账本行的**同一个库事务**里写三张表；
+/// 3. [finish]：事务提交之后把旧文件改名留底（幂等：已改过名就什么都不做）。
 ///
-/// 中途崩溃：1、2 之间或 2 回滚——账本没写、旧文件原样，下次启动整步重做；2 提交
-/// 之后、3 之前——账本已完成，旧文件原名留在盘上，此后没有代码再读它们。
-final class LnReaderLegacyImportStep {
-  LnReaderLegacyImportStep({
-    required this.root,
-    required this.store,
-    int Function()? clock,
-  }) : _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch);
-
-  /// 段账本里的步骤 id。
-  static const String stepId = 'm2/lnreader_import';
+/// 中途崩溃：1、2 之间或 2 回滚——账本没写、旧文件原样，下次整步重做；2 提交之后、
+/// 3 之前——账本已完成，下次启动执行器补调 [finish]。
+final class LnReaderLegacyImportStep extends FileHostStep {
+  LnReaderLegacyImportStep({required this.root, int Function()? clock})
+    : _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
+      super(V183HostStepId.m2LnreaderImport);
 
   /// `<support>/lnreader`。
   final Directory root;
-  final LnReaderStateStore store;
   final int Function() _clock;
 
-  Future<LnReaderLegacySnapshot> read() => readLnReaderLegacyState(root);
+  /// [prepare] 读出的快照，[apply] 用完即弃。
+  LnReaderLegacySnapshot? _snapshot;
 
-  Future<void> write(LnReaderLegacySnapshot snapshot) =>
-      store.importLegacy(snapshot, importedAt: _clock());
+  @override
+  Future<void> prepare() async {
+    _snapshot = await readLnReaderLegacyState(root);
+  }
 
-  /// 改名失败只记日志：数据已在库里，账本已完成。
-  Future<void> retire() async {
+  @override
+  Future<Map<String, Object?>> apply(FushiDatabase db) async {
+    final LnReaderLegacySnapshot? snapshot = _snapshot;
+    if (snapshot == null) {
+      throw StateError('LnReaderLegacyImportStep.apply before prepare');
+    }
+    await LnReaderStateStore(db).importLegacy(snapshot, importedAt: _clock());
+    return snapshot.toDetail();
+  }
+
+  /// 改名失败只记日志：数据已在库里，账本已完成，此后没有代码再读旧文件；下次启动
+  /// 执行器会再调一次。
+  @override
+  Future<void> finish() async {
+    _snapshot = null;
     try {
       await retireLnReaderLegacyFiles(root);
     } on FileSystemException catch (error, stack) {
       ErrorLogService.instance.log(
-        'LnReaderLegacyImportStep.retire',
+        'LnReaderLegacyImportStep.finish',
         error,
         stack,
       );

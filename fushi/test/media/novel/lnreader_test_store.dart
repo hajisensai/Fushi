@@ -1,5 +1,6 @@
 import 'package:drift/native.dart';
 import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
+import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -9,6 +10,30 @@ import 'package:fushi_core/fushi_core.dart';
 ({FushiDatabase db, LnReaderStateStore store}) newLnReaderTestStore() {
   final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
   return (db: db, store: LnReaderStateStore(db));
+}
+
+/// 单测读 manager 列表的捷径：生产代码只能从 [LnReaderReady] 上取列表，单测里
+/// 「此刻应当已就绪」是断言的一部分——没就绪就抛，不会把空占位当真相。
+extension LnReaderManagerTestView on LnReaderManager {
+  LnReaderReady get readyView => switch (state) {
+    final LnReaderReady ready => ready,
+    final LnReaderState other => throw StateError('LNReader not ready: $other'),
+  };
+
+  List<LnReaderInstalledPlugin> get installed => readyView.installed;
+
+  List<LnReaderStore> get stores => readyView.stores;
+
+  LnReaderInstalledPlugin? installedById(String id) =>
+      readyView.installedById(id);
+
+  bool hasUpdate(LnReaderRepoPlugin plugin) => readyView.hasUpdate(plugin);
+
+  /// 导入失败的原始错误；没失败为 null。
+  Object? get loadError => switch (state) {
+    LnReaderLoadFailed(:final LnReaderStateUnavailable error) => error.cause,
+    _ => null,
+  };
 }
 
 /// 旧状态已导入（或没有旧状态）的宿主步骤替身。

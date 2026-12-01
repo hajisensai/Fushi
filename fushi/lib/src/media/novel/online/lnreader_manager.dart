@@ -21,15 +21,17 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 /// 管线。
 ///
 /// 状态在 Drift（第 3 批 M2b）：仓库、已装插件、插件的 `@libs/storage` 三张
-/// `lnreader_*` 表，读写只经 [LnReaderStateStore]。[stores] / [installed] 是表的
-/// 内存副本、每次写后从表重读，改动是逐行 SQL——不再整份快照写盘，所以没有「没读到真相就不许写」
-/// 这一类问题。插件源码仍落 `plugins/<安全名>.js`，Cloudflare / 登录 cookie 落
-/// `cookies.json`（都在 [rootDirectory] 下）。
+/// `lnreader_*` 表，读写只经 [LnReaderStateStore]。仓库 / 已装插件列表是表的内存
+/// 副本、每次写后从表重读，改动是逐行 SQL——不再整份快照写盘。插件源码仍落
+/// `plugins/<安全名>.js`，Cloudflare / 登录 cookie 落 `cookies.json`（都在
+/// [rootDirectory] 下）。
 ///
 /// v182 留下的 `state.json` / `storage/*.json` 由宿主步骤 `m2/lnreader_import`
-/// 导入一次（[ensureImported]）。它没完成（读旧文件 IO 失败）时 [loadError] 非空：
-/// 列表不是真相，页面画「状态读取失败」+ 重试，所有写入口与插件装载都抛同一个
-/// 错误——否则导入重跑时会和这期间的改动打架。
+/// 导入一次（`ensureImported`，app 里接 `HostStepRunner.runStep`——与启动表同一个
+/// 执行器）。列表**只能**从 [LnReaderReady] 上取（[state] / [requireReady]）：导入
+/// 没完成时根本拿不到列表，不可能把「没读出来」当成「没有源」——UI 按 [state]
+/// 画加载 / 「状态读取失败」/ 列表，非 UI 调用方（ctl、获取后端）经 [requireReady]
+/// 拿到类型化的 [LnReaderStateUnavailable]。写入口与插件装载同样先过这道闸。
 class LnReaderManager extends ChangeNotifier {
   LnReaderManager({
     required this.rootDirectory,
@@ -95,22 +97,40 @@ class LnReaderManager extends ChangeNotifier {
   Object? _loadError;
   StackTrace? _loadErrorStack;
 
-  /// 旧状态导入（`m2/lnreader_import`）失败的原因；null = 已导入，或还没跑过。
-  /// 非空时 [installed] / [stores] 是空占位而不是真相。
-  Object? get loadError => _loadError;
+  bool _ready = false;
+  late final LnReaderReady _readyView = LnReaderReady._(this);
 
-  /// 已登记的仓库（按登记顺序），带最近一次刷新的错误。
-  List<LnReaderStore> get stores => <LnReaderStore>[
-    for (final LnReaderStore store in _storeRows)
-      store.withError(_storeErrors[store.indexUrl]),
-  ];
+  /// 当前状态：还在导入 / 读表、导入失败、已就绪。一旦就绪就一直就绪（导入只做
+  /// 一次，此后只有本 manager 写表）。
+  LnReaderState get state {
+    if (_ready) return _readyView;
+    final Object? error = _loadError;
+    if (error != null) {
+      return LnReaderLoadFailed._(
+        LnReaderStateUnavailable(error),
+        _loadErrorStack ?? StackTrace.empty,
+      );
+    }
+    return const LnReaderLoading._();
+  }
+
+  /// 非 UI 调用方（ctl、获取后端、写入口）的唯一入口：等导入与首次读表完成，
+  /// 返回就绪视图；导入失败抛 [LnReaderStateUnavailable]（带原始栈）。每次调用
+  /// 都会在失败后重跑导入（[initialise] 不缓存失败）。
+  Future<LnReaderReady> requireReady() async {
+    await initialise();
+    return switch (state) {
+      final LnReaderReady ready => ready,
+      LnReaderLoadFailed(:final LnReaderStateUnavailable error, :final stack) =>
+        Error.throwWithStackTrace(error, stack),
+      // initialise() 返回时不是就绪就是失败。
+      LnReaderLoading() => throw StateError('LnReaderManager not initialised'),
+    };
+  }
 
   /// 各仓库目录合并后的可装插件（同 id 后面的仓库覆盖前面，与上游 app 同口径）。
-  /// 纯内存，进程重启后要刷新仓库才有。
+  /// 纯内存，进程重启后要刷新仓库才有；没就绪时恒空（刷新要先就绪）。
   List<LnReaderRepoPlugin> get available => _available;
-
-  /// 已装插件 = 在线源，按「置顶在前，其余按 sortOrder」排好。
-  List<LnReaderInstalledPlugin> get installed => _installed;
 
   bool get loading => _loading;
 
@@ -152,6 +172,7 @@ class LnReaderManager extends ChangeNotifier {
     }
     _loadError = null;
     _loadErrorStack = null;
+    _ready = true;
     _notify();
     if (refreshOnInitialise) unawaited(refreshStores());
   }
@@ -167,17 +188,11 @@ class LnReaderManager extends ChangeNotifier {
     _notify();
   }
 
-  /// 写入口与插件装载的唯一闸：旧状态没导入就把导入错误原样抛给调用方。
-  Future<void> _requireImported() async {
-    await initialise();
-    final Object? error = _loadError;
-    if (error != null) {
-      Error.throwWithStackTrace(error, _loadErrorStack ?? StackTrace.current);
-    }
-  }
+  /// 写入口与插件装载的唯一闸：旧状态没导入就抛 [LnReaderStateUnavailable]。
+  Future<void> _requireImported() => requireReady();
 
-  /// 已装插件（按 id，直接查表）；没装返回 null。旧状态没导入时抛导入错误——
-  /// 不能把「没读到」报成「插件没装」。
+  /// 已装插件（按 id，直接查表）；没装返回 null。旧状态没导入时抛
+  /// [LnReaderStateUnavailable]——不能把「没读到」报成「插件没装」。
   Future<LnReaderInstalledPlugin?> findInstalled(String pluginId) async {
     await _requireImported();
     return store.plugin(pluginId);
@@ -238,8 +253,10 @@ class LnReaderManager extends ChangeNotifier {
   }
 
   /// 重新拉取所有仓库索引。单个仓库失败只记在该仓库上，不影响其它仓库。
+  /// 没就绪时是空操作：仓库列表还不是真相（UI 那时显示的是加载 / 读取失败，
+  /// ctl 在 [requireReady] 就已经拿到错误）。
   Future<void> refreshStores() async {
-    if (_loading) return;
+    if (!_ready || _loading) return;
     _loading = true;
     _notify();
     try {
@@ -261,7 +278,7 @@ class LnReaderManager extends ChangeNotifier {
       for (final LnReaderRepoPlugin plugin in merged) {
         // 已装插件只认它来源仓库的条目：否则任意第三方仓库发一个同 id、版本号
         // 更高的条目就会顶掉它，「全部更新」静默把官方插件换成第三方代码。
-        final LnReaderInstalledPlugin? installed = installedById(plugin.id);
+        final LnReaderInstalledPlugin? installed = _installedById(plugin.id);
         final LnReaderRepoPlugin? kept = byId[plugin.id];
         if (installed != null &&
             kept != null &&
@@ -334,20 +351,11 @@ class LnReaderManager extends ChangeNotifier {
 
   // ── 安装 ────────────────────────────────────────────────────────────────
 
-  LnReaderInstalledPlugin? installedById(String pluginId) {
+  LnReaderInstalledPlugin? _installedById(String pluginId) {
     for (final LnReaderInstalledPlugin plugin in _installed) {
       if (plugin.id == pluginId) return plugin;
     }
     return null;
-  }
-
-  /// 目录里的版本比已装的新，且来自已装插件的来源仓库——别的仓库里同 id 的
-  /// 条目不是它的更新（插件没有签名，来源仓库是唯一的身份绑定）。
-  bool hasUpdate(LnReaderRepoPlugin plugin) {
-    final LnReaderInstalledPlugin? installed = installedById(plugin.id);
-    return installed != null &&
-        plugin.storeUrl == installed.storeUrl &&
-        compareLnReaderVersions(plugin.version, installed.version) > 0;
   }
 
   /// 安装或更新：下载 JS → 原子落盘 → 登记（更新保留已有的启停 / 排序 / 置顶 /
@@ -473,6 +481,68 @@ class LnReaderManager extends ChangeNotifier {
     _disposed = true;
     unawaited(runtime.dispose());
     super.dispose();
+  }
+}
+
+/// LNReader 状态读不出来（旧状态导入 `m2/lnreader_import` 没完成）：类型化的
+/// 「状态读取失败」，不是空态。[cause] 是导入抛出的原始错误。
+final class LnReaderStateUnavailable implements Exception {
+  const LnReaderStateUnavailable(this.cause);
+
+  final Object cause;
+
+  @override
+  String toString() => 'LNReader state unavailable: $cause';
+}
+
+/// [LnReaderManager.state] 的三种形态。仓库 / 已装插件列表只在 [LnReaderReady]
+/// 上，从类型上杜绝「导入没完成却把空列表当真相」。
+sealed class LnReaderState {
+  const LnReaderState();
+}
+
+/// 还在导入 / 首次读表。
+final class LnReaderLoading extends LnReaderState {
+  const LnReaderLoading._();
+}
+
+/// 导入失败；页面画「状态读取失败」+ 重试（[LnReaderManager.initialise] 重跑）。
+final class LnReaderLoadFailed extends LnReaderState {
+  const LnReaderLoadFailed._(this.error, this.stack);
+
+  final LnReaderStateUnavailable error;
+  final StackTrace stack;
+}
+
+/// 已就绪：列表是表的当前内容（活视图，随 manager 的每次写更新；就绪后不会再
+/// 退回别的状态）。
+final class LnReaderReady extends LnReaderState {
+  LnReaderReady._(this._manager);
+
+  final LnReaderManager _manager;
+
+  /// 产出本视图的 manager（写入口、装载、目录都在它上面）。
+  LnReaderManager get manager => _manager;
+
+  /// 已登记的仓库（按登记顺序），带最近一次刷新的错误。
+  List<LnReaderStore> get stores => <LnReaderStore>[
+    for (final LnReaderStore store in _manager._storeRows)
+      store.withError(_manager._storeErrors[store.indexUrl]),
+  ];
+
+  /// 已装插件 = 在线源，按「置顶在前，其余按 sortOrder」排好。
+  List<LnReaderInstalledPlugin> get installed => _manager._installed;
+
+  LnReaderInstalledPlugin? installedById(String pluginId) =>
+      _manager._installedById(pluginId);
+
+  /// 目录里的版本比已装的新，且来自已装插件的来源仓库——别的仓库里同 id 的
+  /// 条目不是它的更新（插件没有签名，来源仓库是唯一的身份绑定）。
+  bool hasUpdate(LnReaderRepoPlugin plugin) {
+    final LnReaderInstalledPlugin? installed = installedById(plugin.id);
+    return installed != null &&
+        plugin.storeUrl == installed.storeUrl &&
+        compareLnReaderVersions(plugin.version, installed.version) > 0;
   }
 }
 
