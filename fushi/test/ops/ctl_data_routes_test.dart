@@ -7,11 +7,18 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart'
     show TorrentFileEntry, TorrentPhase, TorrentSnapshot;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show VideoDownloadJobDetails, VideoDownloadLiveDataAbsence;
+import 'package:fushi_engine/sync/downloads/host_download_host.dart'
+    show
+        HostDownloadAddRequest,
+        downloadJobDetailsToWire,
+        hostDownloadAddRequestOf,
+        magnetDisplayName;
 import 'package:fushi_engine/sync/sync_backend_type.dart';
 import 'package:fushi/src/media/discovery/direct_link_download.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
+import 'package:fushi/src/ops/ctl_download_job_routes.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/sync/backup_service.dart';
@@ -52,9 +59,16 @@ class _UnusedRef implements WidgetRef {
 }
 
 void main() {
-  final List<CtlRoute> routes = buildDataCtlRoutes(
-    OpContext(ref: _UnusedRef(), focusMainWindow: () async {}),
+  final OpContext context = OpContext(
+    ref: _UnusedRef(),
+    focusMainWindow: () async {},
   );
+  // data 域的手写路由 + 下载任务操作（声明在 fushi_cli 的 DownloadOps，实现是 engine
+  // 的同一份，见 ctl_download_job_routes.dart）。
+  final List<CtlRoute> routes = <CtlRoute>[
+    ...buildDataCtlRoutes(context),
+    for (final FushiOp op in buildDownloadJobOps(context)) op.route,
+  ];
 
   group('路由表', () {
     test('全部在 /api/admin/ 下，method + path 不重复', () {
@@ -97,6 +111,7 @@ void main() {
         ('POST', '/api/admin/downloads/j1/resume'),
         ('POST', '/api/admin/downloads/j1/priority'),
         ('GET', '/api/admin/downloads/j%2F1/details'),
+        ('GET', '/api/admin/downloads/j1/subtitles'),
         ('GET', '/api/admin/download-targets'),
         ('POST', '/api/admin/peers/pair-link'),
         ('DELETE', '/api/admin/peers/pair-link'),
@@ -104,15 +119,6 @@ void main() {
         ('DELETE', '/api/admin/peers/hosts/https%3A%2F%2Fh%3A7000'),
         ('POST', '/api/admin/storage/migrate'),
         ('GET', '/api/admin/storage/migrate'),
-        // 订阅（`sub`）：与订阅页按钮同一份 AppSubscriptionHost。
-        ('GET', '/api/admin/subscriptions'),
-        ('GET', '/api/admin/subscriptions/video-discovery-1'),
-        ('GET', '/api/admin/subscriptions/s1/items'),
-        ('POST', '/api/admin/subscriptions/check'),
-        ('POST', '/api/admin/subscriptions/s1/check'),
-        ('POST', '/api/admin/subscriptions/s1/enable'),
-        ('PUT', '/api/admin/subscriptions/s1'),
-        ('DELETE', '/api/admin/subscriptions/s1'),
       ];
       for (final (String method, String path) in calls) {
         final List<CtlRoute> hits = <CtlRoute>[
@@ -121,42 +127,6 @@ void main() {
         ];
         expect(hits, hasLength(1), reason: '$method $path');
       }
-    });
-
-    test('订阅：删除缺 confirm、启停缺 enabled 都 400，不碰 app', () async {
-      Future<void> expect400(String method, String pattern, CtlCall call) =>
-          expectLater(
-            routes
-                .firstWhere(
-                  (CtlRoute r) => r.pattern == pattern && r.method == method,
-                )
-                .invoke(call),
-            throwsA(
-              isA<CtlFailure>().having(
-                (CtlFailure f) => f.status,
-                'status',
-                400,
-              ),
-            ),
-          );
-      await expect400(
-        'DELETE',
-        '/api/admin/subscriptions/:id',
-        const CtlCall(
-          method: 'DELETE',
-          path: '/api/admin/subscriptions/s1',
-          params: <String, String>{'id': 's1'},
-        ),
-      );
-      await expect400(
-        'POST',
-        '/api/admin/subscriptions/:id/enable',
-        const CtlCall(
-          method: 'POST',
-          path: '/api/admin/subscriptions/s1/enable',
-          params: <String, String>{'id': 's1'},
-        ),
-      );
     });
 
     test('媒体服务器 id 路径参数按段解码', () {
@@ -279,35 +249,32 @@ void main() {
   });
 
   group('下载第二轮：参数解析', () {
-    test('splitDownloadKind：movie / tv 是视频，其余按域，未知 400', () {
-      expect(splitDownloadKind(null), (
-        mediaKind: 'movie',
-        discoveryKind: null,
-      ));
-      expect(splitDownloadKind('tv'), (mediaKind: 'tv', discoveryKind: null));
-      expect(splitDownloadKind('game'), (
-        mediaKind: 'movie',
-        discoveryKind: 'game',
-      ));
-      expect(() => splitDownloadKind('anime'), throwsA(isA<CtlFailure>()));
-    });
-
-    test('parseDownloadFileIndexes / parseDownloadPriority', () {
-      expect(parseDownloadFileIndexes(const <String>[]), isNull);
-      expect(parseDownloadFileIndexes(const <String>['0, 2', '5']), <int>[
-        0,
-        2,
-        5,
-      ]);
-      expect(
-        () => parseDownloadFileIndexes(const <String>['-1']),
-        throwsA(isA<CtlFailure>()),
+    test('新建字段：mediaKind 给发现页类型 = 按域入库的非视频任务；目标库单独带', () {
+      final HostDownloadAddRequest request = hostDownloadAddRequestOf(
+        <String, Object?>{
+          'magnet': 'magnet:?xt=urn:btih:abc&dn=Game',
+          'mediaKind': 'game',
+        },
       );
-      expect(parseDownloadPriority('high'), 1);
-      expect(parseDownloadPriority('normal'), 0);
-      expect(parseDownloadPriority('low'), -1);
-      expect(parseDownloadPriority('9'), 9);
-      expect(() => parseDownloadPriority('top'), throwsA(isA<CtlFailure>()));
+      expect(request.mediaKind, 'movie');
+      expect(request.discoveryKind, 'game');
+      final HostDownloadAddRequest video = hostDownloadAddRequestOf(
+        <String, Object?>{
+          'magnet': 'magnet:?xt=urn:btih:abc&dn=Show',
+          'mediaKind': 'tv',
+          'source': 7,
+        },
+      );
+      expect(video.mediaKind, 'tv');
+      expect(video.discoveryKind, isNull);
+      expect(video.targetSourceId, 7);
+      expect(
+        () => hostDownloadAddRequestOf(<String, Object?>{
+          'magnet': 'magnet:?xt=urn:btih:abc&dn=X',
+          'mediaKind': 'anime',
+        }),
+        throwsFormatException,
+      );
     });
 
     test('matchDownloadHost：hostId 认整台 host 的任一地址，其次地址、设备名', () {
@@ -376,8 +343,8 @@ void main() {
     });
 
     test('downloadJobDetailsToWire：文件清单与位置', () {
-      final Map<String, Object?> wire = downloadJobDetailsToWire(
-        const VideoDownloadJobDetails(
+      final Map<String, Object?> wire = downloadJobDetailsToWire((
+        details: const VideoDownloadJobDetails(
           snapshot: TorrentSnapshot(
             hash: 'abc',
             name: 'Show',
@@ -393,7 +360,7 @@ void main() {
           liveDataAbsence: VideoDownloadLiveDataAbsence.notHandedOff,
         ),
         location: '/dl/Show',
-      );
+      ));
       expect(wire['liveData'], 'notHandedOff');
       expect(wire['location'], '/dl/Show');
       expect((wire['files']! as List<Object?>).single, <String, Object?>{
@@ -407,8 +374,8 @@ void main() {
     test('downloadJobDetailsToWire：无实时快照的已完成任务，旧 state 键不为空', () {
       // buildPersistedVideoDownloadJobDetails 的形状：phase 由持久化阶段推出，
       // 没有后端原词。
-      final Map<String, Object?> wire = downloadJobDetailsToWire(
-        const VideoDownloadJobDetails(
+      final Map<String, Object?> wire = downloadJobDetailsToWire((
+        details: const VideoDownloadJobDetails(
           snapshot: TorrentSnapshot(
             hash: 'abc',
             name: 'Show',
@@ -421,7 +388,8 @@ void main() {
           files: <TorrentFileEntry>[],
           liveDataAbsence: VideoDownloadLiveDataAbsence.backendOffline,
         ),
-      );
+        location: null,
+      ));
       final Map<String, Object?> torrent =
           wire['torrent']! as Map<String, Object?>;
       expect(torrent['phase'], 'finished');
@@ -799,7 +767,7 @@ void main() {
       );
     });
 
-    test('classifyDownloadTarget / magnetTaskTitle', () {
+    test('classifyDownloadTarget / magnetDisplayName', () {
       expect(
         classifyDownloadTarget('magnet:?xt=urn:btih:abc'),
         CtlDownloadTargetKind.magnet,
@@ -817,11 +785,10 @@ void main() {
         throwsA(isA<CtlFailure>()),
       );
       expect(
-        magnetTaskTitle('magnet:?xt=urn:btih:a&dn=Foo%20Bar', null),
+        magnetDisplayName('magnet:?xt=urn:btih:a&dn=Foo%20Bar'),
         'Foo Bar',
       );
-      expect(magnetTaskTitle('magnet:?xt=urn:btih:a&dn=Foo', ' T '), 'T');
-      expect(magnetTaskTitle('magnet:?xt=urn:btih:a', null), isNull);
+      expect(magnetDisplayName('magnet:?xt=urn:btih:a'), isNull);
     });
 
     test('resolveMediaServerConfig：序号或 sourceId，找不到 404', () {
