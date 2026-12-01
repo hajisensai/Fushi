@@ -101,8 +101,8 @@ final Map<RegExp, Map<String, String>> _storageWrites =
       // 读改写只经 PreferencesRepository._updateSrsLocation（互联位置经
       // _srsLocationIdIn 收 HostKeyedScope 规范化）。
       RegExp(
-        r"\bkSrsDisabledLocationsPrefKey\b|\bkSrsLocationKeysPrefKey\b|"
-        r"\bsrsDisabledLocationsKey\b|\bsrsLocationKeysKey\b|"
+        r'\bkSrsDisabledLocationsPrefKey\b|\bkSrsLocationKeysPrefKey\b|'
+        r'\bsrsDisabledLocationsKey\b|\bsrsLocationKeysKey\b|'
         r"'srs_sync2_disabled_locations'|'srs_sync2_location_keys'",
       ): <String, String>{
         'fushi/lib/src/models/preferences_repository.dart':
