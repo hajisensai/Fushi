@@ -27,10 +27,13 @@
     步数原先会一步一步再撞同一个失败、再弹一次错。
   - 下载表驱动的自动装载（`_reloadIfCurrentChapterArrived`）同一章同一种失败只提示一次
     （`MangaNavigationNoticeOnce`），日志每次照记。
-  - 源码守卫 `fushi/test/media/manga/manga_chapter_navigation_boundary_guard_test.dart`：选章 / 开章 / 换章原语
-    （`selectChapter`、`_openShelfChapter`、`_switchToChapter`）在 `lib/` 里的每一处使用都要落在边界里（导航边界
-    实参、`...Unguarded` 方法且其引用只经边界、带 `on Exception` 的 `try`、或逐条写明理由的例外），局限写在文件头。
-    守卫一上来就抓到两处漏网入口：伴屏点章 `_companionGoToChapter`（`unawaited`）与跳转历史跨章
-    `_restoreMangaJumpPoint`，都已包进边界。
+  - 「原语离不开边界」做成 lint：`packages/fushi_lints/lib/src/rules/manga_chapter_navigation_boundary.dart`
+    （`fushi_manga_chapter_navigation_boundary`，账 `lib/src/ledger/manga_chapter_navigation_boundary.dart`）。按解析出的元素认
+    `OnlineMangaLibraryService.selectChapter` 与阅读器状态类的 `_openShelfChapter` / `_switchToChapter`，调用与 tear-off
+    都要落在边界里（`guardMangaChapterNavigation` 实参、`...Unguarded` 成员且其引用只经边界、带接住 `Exception` 子句的
+    `try`）；例外只走账本（`outside_boundary:goToChapter`，远程跳章），局限写在规则文档里。第一版文本守卫先抓到了
+    两处漏网入口：伴屏点章 `_companionGoToChapter`（`unawaited`）与跳转历史跨章 `_restoreMangaJumpPoint`，都已包进
+    边界；文本守卫随后删掉。
+  - 自动装载的失败去重在这一章装上之后清掉（`MangaNavigationNoticeOnce.forget`），以后再失败照常提示。
   - 测试：`fushi/test/media/manga/manga_chapter_navigation_guard_test.dart`（队列清空、页面接线源码断言、
-    同章同失败只提示一次）。
+    同章同失败只提示一次、装上后重新计）；规则测试 `packages/fushi_lints/test/manga_chapter_navigation_boundary_test.dart`。

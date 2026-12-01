@@ -2,7 +2,6 @@ import 'package:fushi/src/media/manga/library/online_manga_failure_text.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/utils/misc/toast_severity.dart';
 
 /// 漫画阅读器「选章 / 换章 / 开章 / 跳章」这一类导航的唯一错误边界（BUG-5729）。
 ///
@@ -42,12 +41,16 @@ Future<void> guardMangaChapterNavigation(
   }
 }
 
-/// 同一件事（[claim] 的 `scope`，如章 key）的同一种失败只提示一次。
+/// 同一件事（[claim] 的 `scope`，如章 key）的同一种失败只提示一次；这件事成功过一次（[forget]）就重新计。
 class MangaNavigationNoticeOnce {
-  final Set<String> _shown = <String>{};
+  final Map<String, Set<String>> _shown = <String, Set<String>>{};
 
   /// 第一次见到（[scope], [text]）返回 true（该提示），之后都返回 false。
-  bool claim(String scope, String text) => _shown.add('$scope\u0000$text');
+  bool claim(String scope, String text) =>
+      _shown.putIfAbsent(scope, () => <String>{}).add(text);
+
+  /// [scope] 这件事成功了：之后它再失败照常提示。
+  void forget(String scope) => _shown.remove(scope);
 }
 
 /// [guardMangaChapterNavigation] 接住失败后的呈现：记日志，页面还在就弹错误提示。自带收尾逻辑的

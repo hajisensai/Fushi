@@ -1,6 +1,6 @@
 // 漫画章节导航错误边界（guardMangaChapterNavigation）的两条收尾契约（BUG-5729 审查）：
 // - 翻页撞章边界失败时清空翻页队列，长按攒下的步数不再一步一步撞同一个失败；
-// - 下载表每变一次就重试装载的入口，同一章同一种失败只提示一次。
+// - 下载表每变一次就重试装载的入口，同一章同一种失败只提示一次；这一章装上过就重新计。
 import 'dart:async';
 import 'dart:io';
 
@@ -107,5 +107,25 @@ void main() {
     await tester.pump();
     expect(find.text(t.manga_reader_chapter_not_listed), findsOneWidget);
     await dismiss();
+
+    // /c/1 装上过一次（页面在装载成功后 forget）：之后再失败照常提示。
+    notice.forget('/c/1');
+    await attempt('/c/1');
+    await tester.pump();
+    expect(find.text(t.manga_reader_chapter_not_listed), findsOneWidget);
+    await dismiss();
+  });
+
+  test('页面的自动装载在这一章装上后清掉它的失败记录', () {
+    final String body = methodBody(
+      File(
+        'lib/src/media/manga/reader/manga_fushi_page.dart',
+      ).readAsStringSync(),
+      'Future<void> _reloadIfCurrentChapterArrivedUnguarded()',
+    );
+    final int open = body.indexOf('_openShelfChapter(');
+    final int forget = body.indexOf('_arrivedReloadNotice.forget(chapterKey)');
+    expect(open, greaterThanOrEqualTo(0));
+    expect(forget, greaterThan(open), reason: '装载成功之后才清');
   });
 }
