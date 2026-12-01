@@ -13,11 +13,12 @@ import 'package:drift/drift.dart';
 // DriftRemoteException 送回，还原 SQLITE_BUSY 要靠它（同 database.dart）。
 // ignore: experimental_member_use
 import 'package:drift/remote.dart' show DriftRemoteException;
+import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show SqliteException;
 
 import '../../database.dart';
 import '../../database_host_context.dart';
-import '../../db_disk_space.dart';
 import 'ledger.dart';
 import 'managed_file_triggers.dart';
 import 'segment.dart';
@@ -27,8 +28,18 @@ import 'segments.dart';
 /// 正式版，由那一版的启动步骤删除。
 const String kV183SnapshotSuffix = '.pre-v183';
 
+/// 升级前快照的跨进程锁文件后缀：`fushi.db.pre-v183.lock`（与快照同寿，下一个正式版
+/// 的启动步骤一起删）。
+const String kV183SnapshotLockSuffix = '.pre-v183.lock';
+
+/// 快照这一步在 [V183UpgradeBusyException.segmentId] 里的名字（不是段，不进账本）。
+const String kV183SnapshotStepId = 'snapshot';
+
 /// SQLite 主结果码 `SQLITE_BUSY`。
 const int _kSqliteBusy = 5;
+
+/// SQLite 主结果码 `SQLITE_FULL`。
+const int _kSqliteFull = 13;
 
 /// 升级前置门：还有 [PendingSegment] 时拒绝升级真实旧库（测试上下文可放行）。
 ///
@@ -39,19 +50,31 @@ void checkV183Implemented(DatabaseHostContext host) {
   if (pending.isNotEmpty) throw Batch3IncompleteError(pending);
 }
 
-/// 跑 v183 台阶：快照 → `s00/ledger` → 登记表里的各段（按序）。
+/// v183 台阶的前置步：[checkV183Implemented] → 升级前快照（设计 §2.2、§2.4）。
 ///
-/// [dbFilePath] 是库文件路径（按文件开的库）；内存库为 null，不做快照。
-Future<void> runV183Upgrade({
+/// 必须在 `onUpgrade` 开头（降级 / 最低版本两道门之后、**任何**迁移语句之前，含 182 以前
+/// 的旧阶梯）调用：这样快照就是用户原库的原样副本（含它原本的 `user_version`），按设计
+/// §9 回滚时旧版照常从它自己的版本起跑。[dbFilePath] 是库文件路径（按文件开的库）；内存库
+/// 为 null，不做快照。
+Future<void> prepareV183Upgrade({
   required FushiDatabase db,
-  required Migrator migrator,
   required DatabaseHostContext host,
   required String? dbFilePath,
 }) async {
   checkV183Implemented(host);
   if (host.snapshotBeforeV183 && dbFilePath != null) {
-    await _snapshotBeforeV183(db, dbFilePath);
+    await _snapshotBeforeV183(db, dbFilePath, host);
   }
+}
+
+/// 跑 v183 台阶：`s00/ledger` → 登记表里的各段（按序）。快照已由 [prepareV183Upgrade]
+/// 在旧阶梯之前做完。
+Future<void> runV183Upgrade({
+  required FushiDatabase db,
+  required Migrator migrator,
+  required DatabaseHostContext host,
+}) async {
+  checkV183Implemented(host);
   await _runSegment(
     db: db,
     migrator: migrator,
@@ -168,24 +191,129 @@ bool _isSqliteBusy(Object error) {
   return cause is SqliteException && (cause.resultCode & 0xff) == _kSqliteBusy;
 }
 
-/// `VACUUM INTO '<库>.pre-v183'`：先写暂存件、成功后改名，所以「快照已存在」只可能是
-/// 完整的快照——上次升级中途崩溃时它是 182 形态的唯一可信副本，不重做。写失败且卷已满
-/// 抛 [V183SnapshotNoSpaceException]（拒绝升级，不跳过快照）。
-Future<void> _snapshotBeforeV183(FushiDatabase db, String dbFilePath) async {
+/// `VACUUM INTO '<库>.pre-v183'`：先拿跨进程排他锁（[V183SnapshotLock]），锁内再查
+/// 「快照是否已存在」并写——主进程与 `:popup` 同时升级同一个旧库时只有一方写快照，另一方
+/// 得到类型化的 [V183UpgradeBusyException]（设计 §7.4、§9），不会两边往同一个名字写。
+///
+/// 暂存件名带 pid、成功后改名，所以「快照已存在」只可能是完整的快照——上次升级中途
+/// 崩溃时它是升级前的唯一可信副本，不重做。写失败时按 `VACUUM INTO` **自身**的错误分类：
+/// `SQLITE_FULL` 就是卷写满了，抛 [V183SnapshotNoSpaceException]（拒绝升级，不跳过快照，
+/// §10 Q7）。不能先删暂存件再探测卷：库比剩余空间大时，删掉写了一半的暂存件空间就回来了，
+/// 探测必然判「没满」。
+Future<void> _snapshotBeforeV183(
+  FushiDatabase db,
+  String dbFilePath,
+  DatabaseHostContext host,
+) async {
   final String snapshotPath = '$dbFilePath$kV183SnapshotSuffix';
-  if (File(snapshotPath).existsSync()) return;
-  final File staging = File('$snapshotPath.tmp');
-  if (staging.existsSync()) staging.deleteSync();
-  try {
-    await db.customStatement(
-      "VACUUM INTO '${staging.path.replaceAll("'", "''")}'",
-    );
-  } on Object {
-    if (staging.existsSync()) staging.deleteSync();
-    if (dbVolumeIsOutOfSpace(File(dbFilePath).parent.path)) {
-      throw V183SnapshotNoSpaceException(snapshotPath);
-    }
-    rethrow;
+  final V183SnapshotLock? lock = V183SnapshotLock.tryAcquire(dbFilePath);
+  if (lock == null) {
+    throw const V183UpgradeBusyException(kV183SnapshotStepId);
   }
-  staging.renameSync(snapshotPath);
+  try {
+    if (File(snapshotPath).existsSync()) return;
+    _deleteStaleSnapshotStaging(snapshotPath);
+    final File staging = File('$snapshotPath.$pid.tmp');
+    try {
+      host.faults?.reached(
+        MigrationFaultPoint.beforeSnapshotWrite,
+        kV183SnapshotStepId,
+      );
+      await db.customStatement(
+        "VACUUM INTO '${staging.path.replaceAll("'", "''")}'",
+      );
+    } on Object catch (error) {
+      _deleteQuietly(staging);
+      if (_isSqliteFull(error)) {
+        throw V183SnapshotNoSpaceException(snapshotPath);
+      }
+      rethrow;
+    }
+    staging.renameSync(snapshotPath);
+  } finally {
+    lock.release();
+  }
+}
+
+/// 删掉上次崩溃留下的暂存件（`<快照>.<pid>.tmp`）。只在持有 [V183SnapshotLock] 时调用：
+/// 锁在手里就不可能有别的升级方正在写暂存件，名下剩下的都是已死进程的残骸（它们和库
+/// 一样大，留着会把卷占满）。
+void _deleteStaleSnapshotStaging(String snapshotPath) {
+  final Directory dir = File(snapshotPath).parent;
+  if (!dir.existsSync()) return;
+  final String prefix = '${p.basename(snapshotPath)}.';
+  for (final FileSystemEntity entity in dir.listSync(followLinks: false)) {
+    final String name = p.basename(entity.path);
+    if (entity is File && name.startsWith(prefix) && name.endsWith('.tmp')) {
+      _deleteQuietly(entity);
+    }
+  }
+}
+
+void _deleteQuietly(File file) {
+  try {
+    if (file.existsSync()) file.deleteSync();
+  } on FileSystemException {
+    // 删不掉的暂存件留给下次持锁时再清；不影响本次结论。
+  }
+}
+
+/// `VACUUM INTO` 的写失败是不是「卷写满」：SQLite 的 VFS 把写入时的 `ENOSPC`（unix
+/// `unixWrite`）与 `ERROR_DISK_FULL` / `ERROR_HANDLE_DISK_FULL`（`winWrite`）都报成主结果码
+/// `SQLITE_FULL`，别的 I/O 失败才是 `SQLITE_IOERR_*`。后台 isolate 连接上的错误包在
+/// [DriftRemoteException] 里。
+bool _isSqliteFull(Object error) {
+  final Object cause = error is DriftRemoteException
+      ? error.remoteCause
+      : error;
+  return cause is SqliteException && cause.resultCode == _kSqliteFull;
+}
+
+/// v183 升级前快照的跨进程排他锁（`<库>.pre-v183.lock`）。
+///
+/// 两层：本 isolate 内按锁文件规范路径登记（同一 isolate 里两条连接互斥），跨进程靠
+/// [RandomAccessFile.lockSync]（Windows `LockFileEx` 按句柄互斥；POSIX `fcntl` 按进程互斥，
+/// 进程死了锁自动释放，崩溃不会留下死锁）。锁文件本身不删：删锁文件会让「先打开旧 inode
+/// 的一方」和「新建文件的一方」各拿一把锁。
+final class V183SnapshotLock {
+  V183SnapshotLock._(this._key, this._file);
+
+  static final Set<String> _heldInIsolate = <String>{};
+
+  final String _key;
+  final RandomAccessFile _file;
+
+  /// 非阻塞地拿 [dbFilePath] 的快照锁；别人持有时返回 null（调用方报「正在升级」，
+  /// 不原地重试）。锁文件打不开（目录不存在、无权限）照常抛。
+  @visibleForTesting
+  static V183SnapshotLock? tryAcquire(String dbFilePath) {
+    final String lockPath = '$dbFilePath$kV183SnapshotLockSuffix';
+    final String key = p.canonicalize(lockPath);
+    if (!_heldInIsolate.add(key)) return null;
+    final RandomAccessFile file;
+    try {
+      file = File(lockPath).openSync(mode: FileMode.append);
+    } on Object {
+      _heldInIsolate.remove(key);
+      rethrow;
+    }
+    try {
+      file.lockSync(FileLock.exclusive);
+    } on FileSystemException {
+      file.closeSync();
+      _heldInIsolate.remove(key);
+      return null;
+    }
+    return V183SnapshotLock._(key, file);
+  }
+
+  /// 放锁（关句柄即释放文件锁）。
+  void release() {
+    try {
+      _file.unlockSync();
+    } finally {
+      _file.closeSync();
+      _heldInIsolate.remove(_key);
+    }
+  }
 }

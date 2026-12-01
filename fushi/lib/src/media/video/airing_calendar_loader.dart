@@ -77,6 +77,7 @@ class AiringCalendarSnapshot {
 abstract interface class AiringCalendarHost {
   FushiDatabase get database;
 
+  @throwsUntilLoaded
   PreferencesRepository get prefsRepo;
 
   /// 全应用统一代理出口的 HTTP 客户端。

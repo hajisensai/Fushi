@@ -8,6 +8,7 @@ import 'package:fushi_engine/epub/epub_book.dart'
     show EpubImageRef, kEpubCoverChapterIndex;
 import 'package:fushi/src/reader/reader_gallery_page.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import '../helpers/shortcut_scope.dart';
 import 'package:image/image.dart' as img;
 
 /// n 张图，每章两张：img0/img1 → 第 1 章，img2/img3 → 第 2 章……
@@ -21,7 +22,7 @@ List<EpubImageRef> _images(int n) => <EpubImageRef>[
     ),
 ];
 
-Widget _host(Widget child) => MaterialApp(home: child);
+Widget _host(Widget child) => withShortcutScope(MaterialApp(home: child));
 
 /// 结构类用例用高窗：sliver 里滚出可见区（哪怕在 cacheExtent 内）的子项对
 /// finder 是 offstage，三节全摆开需要比默认 600 高的视口。
@@ -552,14 +553,16 @@ void main() {
   // 桌面保留按钮但不压在图上；关闭 / 跳转在右上角。
   testWidgets('触屏查看器：没有左右按钮，横滑切到下一张 / 上一张', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(platform: TargetPlatform.iOS),
-        home: ReaderGalleryPage(
-          images: _images(6),
-          currentChapter: 1,
-          fileForRef: (_) => null,
-          onOpenImage: (_) {},
-          onJumpTo: (_) {},
+      withShortcutScope(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.iOS),
+          home: ReaderGalleryPage(
+            images: _images(6),
+            currentChapter: 1,
+            fileForRef: (_) => null,
+            onOpenImage: (_) {},
+            onJumpTo: (_) {},
+          ),
         ),
       ),
     );
@@ -594,14 +597,16 @@ void main() {
 
   testWidgets('触屏查看器：放大后单指拖动只平移不翻页，双击复原后才横滑切图', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(platform: TargetPlatform.iOS),
-        home: ReaderGalleryPage(
-          images: _images(6),
-          currentChapter: 1,
-          fileForRef: (_) => null,
-          onOpenImage: (_) {},
-          onJumpTo: (_) {},
+      withShortcutScope(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.iOS),
+          home: ReaderGalleryPage(
+            images: _images(6),
+            currentChapter: 1,
+            fileForRef: (_) => null,
+            onOpenImage: (_) {},
+            onJumpTo: (_) {},
+          ),
         ),
       ),
     );
@@ -651,14 +656,16 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(platform: TargetPlatform.windows),
-        home: ReaderGalleryPage(
-          images: _images(6),
-          currentChapter: 1,
-          fileForRef: (_) => null,
-          onOpenImage: (_) {},
-          onJumpTo: (_) {},
+      withShortcutScope(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.windows),
+          home: ReaderGalleryPage(
+            images: _images(6),
+            currentChapter: 1,
+            fileForRef: (_) => null,
+            onOpenImage: (_) {},
+            onJumpTo: (_) {},
+          ),
         ),
       ),
     );
@@ -703,23 +710,25 @@ void main() {
   testWidgets('网格键盘：方向键移焦、Enter 打开焦点卡、Esc 关页面', (tester) async {
     final List<EpubImageRef> opened = <EpubImageRef>[];
     await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (BuildContext context) => Scaffold(
-            body: Center(
-              child: ElevatedButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ReaderGalleryPage(
-                      images: _images(6),
-                      currentChapter: 1,
-                      fileForRef: (_) => null,
-                      onOpenImage: opened.add,
-                      onJumpTo: (_) {},
+      withShortcutScope(
+        MaterialApp(
+          home: Builder(
+            builder: (BuildContext context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ReaderGalleryPage(
+                        images: _images(6),
+                        currentChapter: 1,
+                        fileForRef: (_) => null,
+                        onOpenImage: opened.add,
+                        onJumpTo: (_) {},
+                      ),
                     ),
                   ),
+                  child: const Text('open'),
                 ),
-                child: const Text('open'),
               ),
             ),
           ),

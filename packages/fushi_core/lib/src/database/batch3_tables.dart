@@ -424,6 +424,21 @@ class LnreaderPluginStorage extends Table {
 }
 
 // ── F5b：状态键族搬出偏好表（§10.1 第 3 条拍板） ────────────────────────
+//
+// 各键族搬表后的 Profile / 同步 / 备份语义（§10.1 第 3 条只拍了「搬表」，其余由集成方按
+// 用户授权代拍，记在 #4752 正文「F5b 语义」与拍板台，用户可推翻）：
+//
+// - **不随 Profile**：这些都是「这条内容 / 这台设备」的状态（播放到哪条音轨、朗读停在
+//   哪句、这首歌哪段已计过时长），不是某个人设的偏好；旧键族随 Profile 只是没登记时的默认
+//   策略（`app_pref_keys.dart` 里多处注释写明「按现状默认策略登记」）。与 §10.1 第 2 条
+//   视频进度不随 Profile 同理，主键不带 Profile 维度。迁移时当前 Profile 的值优先，其余
+//   Profile 快照里的值只补空缺（F5b 段实现）。
+// - **同步**：跨设备可达性不收窄——互联 LWW 字段（调轴 / 音轨 / 副字幕 / 副字幕调轴）
+//   带逐字段戳列，其余可同步的族由 F5b 接进设置同步或互联通道；galgame 两族键是本机 exe
+//   路径，与旧策略一样不同步。
+// - **备份**：凡旧键族进过备份的，搬表后仍进备份（`table_rules.part.dart`），只按语义改了
+//   类别：TTS 断点归「进度」、学习时长覆盖窗归「统计」（与它去重的计数表同进同出）；更新
+//   流检查时刻与 `update_feed_entries` 同为设备本地；两种可重算的纯缓存不随包。
 /// 每条视频（`video_books.book_uid` / 远端 `RemoteVideoInfo.id`）的播放状态：取代
 /// `video_remote_delay_` / `video_remote_audio_track_` / `video_remote_secondary_subtitle_`
 /// / `video_remote_secondary_delay_`（各带 `_at_` 戳孪生键）、`video_volume_<uid>`、
@@ -610,7 +625,7 @@ class EpubSpreadCache extends Table {
 }
 
 /// 每个游戏的捕获选择记忆（`GalCaptureMemory` JSON）：取代 `gal_capture_memory::<exe>`。
-/// 键是本机 exe 路径（小写），设备本地。
+/// 键是本机 exe 路径（小写）：不跨设备同步，但随备份「设置」类别走（同机重装后恢复找回）。
 @DataClassName('GalgameCaptureMemoryRow')
 class GalgameCaptureMemories extends Table {
   /// exe 路径（`_captureMemoryKeyForGame` 的口径）。
@@ -627,7 +642,8 @@ class GalgameCaptureMemories extends Table {
 }
 
 /// 每个游戏的查词浮层方案（`GalLookupSurfaceProfileV1` JSON）：取代
-/// `gal_lookup_surface_v1::<exe>`。键是规范化的本机 exe 路径，设备本地。
+/// `gal_lookup_surface_v1::<exe>`。键是规范化的本机 exe 路径：不跨设备同步，但随备份
+/// 「设置」类别走。
 @DataClassName('GalgameLookupSurfaceRow')
 class GalgameLookupSurfaces extends Table {
   /// exe 路径（`GalLookupSurfaceProfileV1.normalizeExePath` 的口径）。

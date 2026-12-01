@@ -28,6 +28,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/series_scrape_seed.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 反馈 1120 #i10：Windows 视频页「系列」墙右键合集卡，菜单弹出的同时页面自己
 /// 往下滚了一大段，大标题 / 筛选条 / 星级分组条跟着收起。
@@ -122,19 +123,21 @@ void main() {
             appProvider.overrideWith((ref) => appModel),
           ],
           child: TranslationProvider(
-            child: MaterialApp(
-              // 与 main.dart 同形：焦点根包住整个 Navigator（卡片据此挂
-              // FushiFocusTarget，桌面鼠标按下把方向导航焦点带到卡上）。
-              builder: (BuildContext context, Widget? child) =>
-                  FushiFocusRoot(child: child!),
-              home: Scaffold(
-                body: FushiFloatingChromeScope(
-                  controller: chrome,
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: chrome.handleScrollNotification,
-                    child: HomeVideoPage(
-                      repo: VideoBookRepository(db),
-                      section: VideoLibrarySection.series,
+            child: withShortcutScope(
+              MaterialApp(
+                // 与 main.dart 同形：焦点根包住整个 Navigator（卡片据此挂
+                // FushiFocusTarget，桌面鼠标按下把方向导航焦点带到卡上）。
+                builder: (BuildContext context, Widget? child) =>
+                    FushiFocusRoot(child: child!),
+                home: Scaffold(
+                  body: FushiFloatingChromeScope(
+                    controller: chrome,
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: chrome.handleScrollNotification,
+                      child: HomeVideoPage(
+                        repo: VideoBookRepository(db),
+                        section: VideoLibrarySection.series,
+                      ),
                     ),
                   ),
                 ),

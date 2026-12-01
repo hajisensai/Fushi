@@ -21,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 /// 「在线服务」「漫画」两页沿用 AI 页（#2042）的折叠形态：默认折叠状态、分组头
 /// 摘要计数、以及设置搜索命中被折叠的项时自动展开并定位到该行。

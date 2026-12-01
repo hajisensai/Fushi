@@ -34,6 +34,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -136,15 +137,17 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: ThemeData(
-          extensions: <ThemeExtension<dynamic>>[
-            FushiShellTheme(contentLayout: shelfLayout),
-          ],
+      child: withShortcutScope(
+        MaterialApp(
+          theme: ThemeData(
+            extensions: <ThemeExtension<dynamic>>[
+              FushiShellTheme(contentLayout: shelfLayout),
+            ],
+          ),
+          builder: (BuildContext context, Widget? child) =>
+              child ?? const SizedBox.shrink(),
+          home: Scaffold(body: body),
         ),
-        builder: (BuildContext context, Widget? child) =>
-            child ?? const SizedBox.shrink(),
-        home: Scaffold(body: body),
       ),
     ),
   );
@@ -1320,10 +1323,12 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
-            builder: (BuildContext context, Widget? child) =>
-                child ?? const SizedBox.shrink(),
-            home: Scaffold(body: buildPage()),
+          child: withShortcutScope(
+            MaterialApp(
+              builder: (BuildContext context, Widget? child) =>
+                  child ?? const SizedBox.shrink(),
+              home: Scaffold(body: buildPage()),
+            ),
           ),
         ),
       ),
@@ -1447,10 +1452,12 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
-            builder: (BuildContext context, Widget? child) =>
-                child ?? const SizedBox.shrink(),
-            home: Scaffold(body: buildPage()),
+          child: withShortcutScope(
+            MaterialApp(
+              builder: (BuildContext context, Widget? child) =>
+                  child ?? const SizedBox.shrink(),
+              home: Scaffold(body: buildPage()),
+            ),
           ),
         ),
       ),
@@ -1524,10 +1531,12 @@ void main() {
           ),
         ],
         child: TranslationProvider(
-          child: MaterialApp(
-            builder: (BuildContext context, Widget? child) =>
-                child ?? const SizedBox.shrink(),
-            home: Scaffold(body: buildPage()),
+          child: withShortcutScope(
+            MaterialApp(
+              builder: (BuildContext context, Widget? child) =>
+                  child ?? const SizedBox.shrink(),
+              home: Scaffold(body: buildPage()),
+            ),
           ),
         ),
       ),

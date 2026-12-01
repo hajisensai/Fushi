@@ -11,7 +11,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';
-import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase, MediaSourceRow;
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart'
@@ -29,6 +29,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 番剧下载「发现」流 UX 回归：
 /// - Nyaa 搜索网络故障不再吞成「无结果」/统一文案：错误态展示真实异常串 +
@@ -181,6 +182,10 @@ class _SubscribingAppModel extends _FakeAppModel {
   @override
   VideoDownloadSubscriptionService? get videoDownloadSubscriptionService =>
       _PresentSubscriptionService();
+
+  // 订阅写库这一步失败（入队已成功之后）。
+  @override
+  FushiDatabase get database => throw Exception('library unavailable');
 }
 
 /// 用户还没添加任何 BT 站。
@@ -201,6 +206,7 @@ void main() {
     _FakeAppModel appModel, {
     NyaaTorrent? torrent,
   }) async {
+    await ensureMemoryPrefs(appModel, tester: tester);
     final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
       ProviderScope(

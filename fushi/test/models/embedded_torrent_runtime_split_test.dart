@@ -155,7 +155,7 @@ void main() {
 
     test('启动失败不抛给调用方，之后再调用可重试', () async {
       final _RuntimeAppModel appModel = await prefsBacked(browseEnabled: true);
-      appModel.nextStartError = StateError('boom');
+      appModel.nextStartError = const FileSystemException('boom');
 
       await appModel.ensureDownloadCenterRunning();
       expect(appModel.serviceStarts, 1);

@@ -59,6 +59,8 @@ void main() {
           (MethodCall call) async => p.join(root.path, call.method),
         );
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 偏好（来源偏好 + 测试 AppModel 的偏好仓库）都读这份库：先装载。
+    await db.prefsCore.load();
     MediaSource.setDatabase(db);
     runtime = FakeLnReaderRuntime(
       novelResult: const LnReaderNovel(

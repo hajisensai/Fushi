@@ -10,6 +10,7 @@ import 'package:drift/isolate.dart' show DriftIsolate, ComputeWithDriftIsolate;
 // 抛错的唯一载体，开库时要靠它还原类型化异常（见 _TypedOpenErrorInterceptor）。
 // ignore: experimental_member_use
 import 'package:drift/remote.dart' show DriftRemoteException;
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
@@ -39,6 +40,8 @@ import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';
 import 'music_video_match_cache_tables.dart';
+import '../prefs/pref_key.dart';
+import '../prefs/prefs_core.dart';
 import 'pref_codec.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
@@ -1334,12 +1337,16 @@ class FushiDatabase extends _$FushiDatabase
 
   /// 测试按目录开库：[hostContext] 缺省为 [DatabaseHostContext.forTests]。生产代码用
   /// [FushiDatabase.new]（上下文必填）。
+  @visibleForTesting
   FushiDatabase.forTestingDirectory(
     String dbDirectory, {
     DatabaseHostContext? hostContext,
     bool isMainProcess = true,
   }) : this(
          dbDirectory,
+         // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
+         // 测试开放。
+         // ignore: invalid_use_of_visible_for_testing_member
          hostContext: hostContext ?? DatabaseHostContext.forTests(),
          isMainProcess: isMainProcess,
        );
@@ -1382,22 +1389,29 @@ class FushiDatabase extends _$FushiDatabase
        );
 
   /// 测试按文件开库：[hostContext] 缺省为 [DatabaseHostContext.forTests]。
+  @visibleForTesting
   FushiDatabase.forTestingFile(
     String dbFilePath, {
     DatabaseHostContext? hostContext,
     bool isMainProcess = true,
   }) : this.atFile(
          dbFilePath,
+         // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
+         // 测试开放。
+         // ignore: invalid_use_of_visible_for_testing_member
          hostContext: hostContext ?? DatabaseHostContext.forTests(),
          isMainProcess: isMainProcess,
        );
 
   /// 测试用任意执行器开库（内存库等）：[hostContext] 缺省为
   /// [DatabaseHostContext.forTests]。没有库文件，不做升级前快照。
+  @visibleForTesting
   FushiDatabase.forTesting(QueryExecutor e, {DatabaseHostContext? hostContext})
     : this._intercepted(
         e,
         true,
+        // 同上：默认测试上下文只经本测试构造器取得。
+        // ignore: invalid_use_of_visible_for_testing_member
         hostContext ?? DatabaseHostContext.forTests(),
         null,
         DatabaseBackgroundWork(),
@@ -1438,6 +1452,14 @@ class FushiDatabase extends _$FushiDatabase
   /// 开库宿主给的上下文（见 [DatabaseHostContext]）。
   final DatabaseHostContext hostContext;
 
+  /// 偏好键登记表：偏好写库入口按键类别（[PrefKeyRegistry.signalsOtherProcesses]）决定
+  /// 这次写要不要抬跨进程水位 [prefsVersionKey]（架构重构 F5 第一步）。唯一来源是开库
+  /// 上下文（设计 §3.5「类别从 `DatabaseHostContext.prefRegistry` 读」），不另设构造参数：
+  /// 没有登记表的开库方（无头服务端、测试、包内库）给的是空登记表，每个键都按未登记的设置
+  /// 抬——保守，别的进程最多多重载一次。
+  @override
+  PrefKeyRegistry get prefRegistry => hostContext.prefRegistry;
+
   /// 库文件路径（v183 升级前快照用）；内存库 / 共享连接为 null。
   final String? _dbFilePath;
 
@@ -1470,6 +1492,7 @@ class FushiDatabase extends _$FushiDatabase
   /// 网络请求同时被中断），最后关连接。
   @override
   Future<void> close() async {
+    _prefsCore?.dispose();
     backgroundWork.seal();
     await quiesceBackgroundWork();
     await super.close();
@@ -1753,9 +1776,16 @@ class FushiDatabase extends _$FushiDatabase
       if (from < kMinSupportedSchemaVersion) {
         throw UnsupportedLegacySchemaException(dbVersion: from);
       }
-      // 第 3 批（v183）：还有没实现的段时拒绝升级真实旧库（第 3 批设计 §2.2）。
-      // 与上面两道门同理，在任何迁移语句（含 182 以前的旧阶梯）之前抛，库原样不动。
-      if (from < kBatch3SchemaVersion) checkV183Implemented(hostContext);
+      // 第 3 批（v183）：还有没实现的段时拒绝升级真实旧库（第 3 批设计 §2.2）；随后做
+      // 升级前快照（§2.4）。与上面两道门同理，在任何迁移语句（含 182 以前的旧阶梯）之前
+      // 做：被拒时库原样不动，快照是用户原库的原样副本（带它原本的 user_version）。
+      if (from < kBatch3SchemaVersion) {
+        await prepareV183Upgrade(
+          db: this,
+          host: hostContext,
+          dbFilePath: _dbFilePath,
+        );
+      }
       // v84（BUG-1502）：给 preferences 一列 updated_at，让「是内容的偏好行」
       // （书改名的 `override_title://` 覆盖行）能跨端 last-write-wins。
       //
@@ -4013,13 +4043,9 @@ class FushiDatabase extends _$FushiDatabase
       }
       if (from < kBatch3SchemaVersion) {
         // v183（第 3 批，一级迁移）：段账本 + 每段一个事务，见
-        // migrations/v183/runner.dart。只假设输入是 182 的形状，不写存在性守卫。
-        await runV183Upgrade(
-          db: this,
-          migrator: m,
-          host: hostContext,
-          dbFilePath: _dbFilePath,
-        );
+        // migrations/v183/runner.dart。只假设输入是 182 的形状，不写存在性守卫。快照已在
+        // onUpgrade 开头做完（prepareV183Upgrade）。
+        await runV183Upgrade(db: this, migrator: m, host: hostContext);
       }
       // 阶梯之后（列已齐）补统计分区索引：v105 后新装的库 onCreate 曾漏建
       // （video-36i），每次升 schema 都幂等补一次。

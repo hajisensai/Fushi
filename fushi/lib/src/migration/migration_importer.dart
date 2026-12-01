@@ -200,9 +200,10 @@ class MigrationImporter {
   /// closed!」。用户机器上就是这样：合并成功、行数校验也过了，最后写完成标志时炸掉，
   /// 掉进 catch 谎报「校验未通过，已保留待重传」——而中转文件在上一步就已经被删了。
   ///
-  /// 语义与 [FushiDatabase.setPref] 对齐：同一事务里 upsert 业务键 + 抬 `prefs_version`
-  /// 跨进程变更信号（只抬一次，且不为版本键自身抬）。[dbPath] 必须是**未被占用**的
-  /// 落地库文件——调用点此时 drift 连接已关，正好满足。
+  /// 同一事务里 upsert 完成标志 + 无条件抬一次 `prefs_version`：这一步紧跟在整库合并
+  /// 导入之后，偏好表已被整体换过，与 [FushiDatabase.signalPrefsSnapshotReplaced] 同义
+  /// （不按键类别——完成标志本身是状态键，但别的进程要对账的是整张表）。[dbPath] 必须是
+  /// **未被占用**的落地库文件——调用点此时 drift 连接已关，正好满足。
   static void writeCompletionPrefs({
     required String dbPath,
     required Map<String, String> encodedValues,

@@ -42,7 +42,7 @@ void main() {
           torrentEngine: ServerConfig.torrentEngineQbittorrent,
           qbittorrentUrl: 'http://127.0.0.1:9',
         );
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final HeadlessHost host = HeadlessHost(
       srsRwkvHttpClient: noNetworkHttpClient,
       config: config,

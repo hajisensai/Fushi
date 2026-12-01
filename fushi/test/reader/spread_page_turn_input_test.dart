@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart' show PrefsNotLoadedError;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show
         buildSpreadPageHtml,
@@ -129,8 +130,11 @@ void main() {
   });
 
   group('键桥 token 表按注册表当前绑定导出 (BUG-1426)', () {
-    test('未装载的注册表给空表（与「用户清空绑定」同等对待）', () {
-      expect(spreadKeyBridgeTokens(FushiShortcutRegistry()), isEmpty);
+    test('未装载的注册表读就抛（空表与「用户清空绑定」分不开，不下发）', () {
+      expect(
+        () => spreadKeyBridgeTokens(FushiShortcutRegistry()),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
     });
 
     test('导出翻页/唤栏/退出的当前绑定，且恒排除裸 Space', () {
