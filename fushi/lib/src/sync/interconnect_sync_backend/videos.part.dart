@@ -815,7 +815,8 @@ mixin _VideoEndpoints on _InterconnectSession
         ).replace(
           queryParameters: <String, String>{
             kVideoSidecarSubtitleQueryParam: fileName,
-            if (episodeIndex.isPlaylistEpisode) 'episode': '${episodeIndex.value}',
+            if (episodeIndex.isPlaylistEpisode)
+              'episode': '${episodeIndex.value}',
           },
         );
     await downloadContentFile(
@@ -873,7 +874,8 @@ mixin _VideoEndpoints on _InterconnectSession
         ).replace(
           queryParameters: <String, String>{
             'embeddedStreamIndex': '$embeddedStreamIndex',
-            if (episodeIndex.isPlaylistEpisode) 'episode': '${episodeIndex.value}',
+            if (episodeIndex.isPlaylistEpisode)
+              'episode': '${episodeIndex.value}',
             if (header) 'part': 'header',
           },
         );
@@ -1265,7 +1267,9 @@ mixin _VideoEndpoints on _InterconnectSession
     HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     await _resolvedForLive();
-    final String query = episodeIndex.isPlaylistEpisode ? '?episode=${episodeIndex.value}' : '';
+    final String query = episodeIndex.isPlaylistEpisode
+        ? '?episode=${episodeIndex.value}'
+        : '';
     final _HostRequest req = _request(
       'GET',
       '$_apiBase/api/library/videos/${_encodeVideoId(id)}/position$query',
@@ -1293,7 +1297,9 @@ mixin _VideoEndpoints on _InterconnectSession
     HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     await _resolvedForLive();
-    final String query = episodeIndex.isPlaylistEpisode ? '?episode=${episodeIndex.value}' : '';
+    final String query = episodeIndex.isPlaylistEpisode
+        ? '?episode=${episodeIndex.value}'
+        : '';
     final _HostRequest req = _request(
       'PUT',
       '$_apiBase/api/library/videos/${_encodeVideoId(id)}/position$query',

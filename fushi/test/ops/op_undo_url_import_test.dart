@@ -28,7 +28,6 @@ class _TestAppModel extends AppModel {
 
   @override
   FushiDatabase get database => _db;
-
 }
 
 class _Ref implements WidgetRef {

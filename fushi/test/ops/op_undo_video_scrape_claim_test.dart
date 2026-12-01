@@ -45,7 +45,6 @@ class _TestAppModel extends AppModel {
   @override
   FushiDatabase get database => _db;
 
-
   @override
   Directory get thumbnailsDirectory => _thumbs;
 }

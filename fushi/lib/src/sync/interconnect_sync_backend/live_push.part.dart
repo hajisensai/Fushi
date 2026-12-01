@@ -105,7 +105,9 @@ mixin _LivePushEndpoints
     required List<int> expectedPositionsMs,
     InterconnectHostPin? pin,
   }) {
-    final String query = episodeIndex.isPlaylistEpisode ? '?episode=${episodeIndex.value}' : '';
+    final String query = episodeIndex.isPlaylistEpisode
+        ? '?episode=${episodeIndex.value}'
+        : '';
     return _pinned(
       pin,
       () => _putLive<LivePosition>(
