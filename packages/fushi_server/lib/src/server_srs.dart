@@ -33,6 +33,7 @@ import 'package:fushi_engine/srs/srs_rwkv_models.dart';
 import 'package:fushi_engine/srs/srs_rwkv_service.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
@@ -483,7 +484,9 @@ class ServerSrsProfile {
   /// 所以单有这个入口：不写库只存媒体的调用方（AnkiConnect 的 `storeMediaFile`）走它，别的设备才收得到文件。
   Future<String> storeMedia(String filename, Uint8List bytes) async {
     final SrsMediaStore? m = media;
-    if (m == null) throw StateError('Fushi review is not available');
+    if (m == null) {
+      throw const SrsUnavailableException('srs media store unavailable');
+    }
     final String stored = await m.store(filename, bytes);
     scheduleSync();
     return stored;
