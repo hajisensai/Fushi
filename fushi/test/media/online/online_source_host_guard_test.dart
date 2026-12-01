@@ -706,13 +706,20 @@ class _OnlineCtl {
       isEmpty,
     );
     // 扩展路由（/api/admin/extensions 下）的处理函数一个都不在源层白名单里。
+    // 处理函数后面可以跟命名参数（门声明）；每条扩展路由都必须认出处理函数——
+    // 路由写法变了认不出时按数量对不上判红，不静默少查。
     final List<String> extensionHandlers = <String>[
       for (final Match m in RegExp(
-        r"CtlRoute\.\w+\(\s*'/api/admin/extensions[^']*',\s*ctl\.(\w+)\s*,?\s*\)",
+        r"CtlRoute\.\w+\(\s*'/api/admin/extensions[^']*',\s*ctl\.(\w+)\b",
       ).allMatches(routes))
         m.group(1)!,
     ];
     expect(extensionHandlers, isNotEmpty, reason: '扩展路由不见了');
+    expect(
+      extensionHandlers,
+      hasLength(RegExp("'/api/admin/extensions").allMatches(routes).length),
+      reason: '有扩展路由的处理函数没认出来（路由写法变了？）',
+    );
     expect(extensionHandlers.where(bug5694SourceLayer.contains), isEmpty);
   });
 }
