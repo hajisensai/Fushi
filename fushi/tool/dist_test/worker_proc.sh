@@ -175,8 +175,10 @@ wp_mem_dir() { echo "${DIST_MEM_DIR:-/tmp/fushi-dist-mem}"; }
 wp_mem_lock() {
   until mkdir "$1/lock" 2>/dev/null; do
     # An admission takes milliseconds: a lock a minute old is a dead one's.
-    if [ -n "$(find "$1/lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
-      rmdir "$1/lock" 2>/dev/null
+    # (Another account's cannot be removed here -- the directory is sticky
+    # -- and is waited out like a live one.)
+    if [ -n "$(find "$1/lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] &&
+      rmdir "$1/lock" 2>/dev/null; then
       continue
     fi
     sleep 1
@@ -428,12 +430,22 @@ wp_work_begin() {
   wp_heartbeat=$!
 }
 
+# Waits for the background child $1 (the work's child from wp_spawn, or a
+# helper) and returns its exit status. bash 3.2 (macOS) reports a background
+# child that a signal ended from inside `wait` itself, on the shell's stderr
+# -- "<script>: line N: <pid> Terminated: 15  <command>" -- and the shell's
+# stderr is the work's stderr, which the coordinator reads as the step's
+# output; bash 4 and later report it for foreground jobs only. The builtin
+# writes nothing else there, and the child's own stderr is not the
+# builtin's, so the report is all this drops.
+wp_wait() { wait "$1" 2>/dev/null; }
+
 # Ends this script's background helper $1 (heartbeat, sampler) and waits
-# for it, so bash 3.2 (macOS) prints no "Terminated" line for it.
+# for it (wp_wait).
 wp_stop() {
   [ -n "${1:-}" ] || return 0
   kill "$1" 2>/dev/null
-  wait "$1" 2>/dev/null
+  wp_wait "$1"
   return 0
 }
 

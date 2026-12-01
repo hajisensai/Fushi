@@ -15,7 +15,8 @@
 //    memBudgetMb: booked (running + foreignBookedMb) + memMb <= budget,
 //    except that an idle node (nothing running, nothing foreign, no busy
 //    remote slot -- a busy slot does not count on a node whose worker
-//    admits by the machine's memory, checksMemory) always admits one task;
+//    admits by the machine's memory, checksMemory, for a job whose
+//    snapshot's scripts do, workerAdmitsMemory) always admits one task;
 //    a remote node whose worker found the machine short of memory
 //    (memShortWhy) takes nothing until its backoff ends; worktreeExclusive local tasks of the same worktree
 //    never overlap.
@@ -498,13 +499,15 @@ _Slot? _slotFor(
     // Slots someone else holds (local foreign, remote busy) carry memory
     // nobody here booked: the node is not idle while one is taken -- unless
     // its worker admits by what the machine really has free
-    // (SchedNode.checksMemory), which counts them.
+    // (SchedNode.checksMemory), which counts them, and the job's snapshot
+    // carries the scripts that do (SchedJob.workerAdmitsMemory).
     final bool idle =
         count == 0 &&
         node.foreignSlots == 0 &&
         node.foreignLanes.isEmpty &&
         node.foreignBookedMb == 0 &&
-        (node.busySlots.isEmpty || node.checksMemory);
+        (node.busySlots.isEmpty ||
+            (node.checksMemory && job.workerAdmitsMemory));
     final bool fits =
         booked + node.foreignBookedMb + job.memMbOn(node) <=
         budget - reservedMb;
@@ -936,6 +939,7 @@ SchedJob _jobWith(
   prepareKey: j.prepareKey,
   blockedSinceUs: j.blockedSinceUs,
   runningUnits: runningUnits,
+  workerAdmitsMemory: j.workerAdmitsMemory,
 );
 
 SchedJob _jobStarted(SchedJob j, SchedPlacement p) {

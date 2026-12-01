@@ -68,7 +68,8 @@ import 'sched_policy.dart';
 import 'sched_protocol.dart';
 import 'sched_remote.dart';
 import 'sched_remote_ssh.dart' show createSchedRemotes;
-import 'sched_worker_config.dart' show kSchedMachineFailureFor;
+import 'sched_worker_config.dart'
+    show distSnapshotAdmitsMemory, kSchedMachineFailureFor;
 import 'sched_stats.dart'
     show
         SchedTaskOutcome,
@@ -279,6 +280,9 @@ class _Job {
   bool started = false;
   bool ended = false;
   bool doneSent = false;
+
+  /// SchedJob.workerAdmitsMemory, once its snapshot has been read.
+  bool workerAdmitsMemory = false;
   int moreSeq = 0;
   String? lastQueuedKey;
   Timer? waitTimer;
@@ -483,6 +487,7 @@ class SchedDaemon {
     this.scanEvery = kSchedForeignScanEvery,
     this.busyBackoff = kSchedBusyBackoff,
     this.stalledFor = kSchedStalledFor,
+    this.snapshotAdmitsMemory = _snapshotAdmitsMemory,
     this.onLog,
   }) : heavyDir = heavyDir ?? stateDir.parent,
        env = environment ?? Platform.environment,
@@ -506,6 +511,13 @@ class SchedDaemon {
   final Directory heavyDir;
   final Map<String, String> env;
   final SchedPlaceFn place;
+
+  /// Whether a job's snapshot carries worker scripts that admit by the
+  /// machine's memory (SchedJob.workerAdmitsMemory); asked once per
+  /// submission with a snapshot.
+  final Future<bool> Function(SchedSnapshot snapshot) snapshotAdmitsMemory;
+  static Future<bool> _snapshotAdmitsMemory(SchedSnapshot s) =>
+      distSnapshotAdmitsMemory(repoRoot: s.repoRoot, commit: s.commit);
   final SchedEtaFn eta;
   final SchedRemotesFn remotes;
 
@@ -1071,6 +1083,7 @@ class SchedDaemon {
     _admit(s, j);
     final SchedSnapshot? snap = r.snapshot;
     if (snap != null) {
+      unawaited(_learnAdmission(j, snap));
       // Ahead of placement, only to the nodes the policy would give this
       // job (schedFeasibleNodes: the same feasibility as placement), not
       // every friend's machine on every submission.
@@ -1087,6 +1100,21 @@ class SchedDaemon {
         );
       }
     }
+  }
+
+  /// Reads whether [snap]'s worker scripts admit by the machine's memory
+  /// into [j] (false until then, and when git cannot say: the older rule).
+  Future<void> _learnAdmission(_Job j, SchedSnapshot snap) async {
+    try {
+      j.workerAdmitsMemory = await snapshotAdmitsMemory(snap);
+    } on Object catch (e) {
+      _log('${j.key}: its worker scripts\' memory admission unknown: $e');
+      return;
+    }
+    if (!j.workerAdmitsMemory) {
+      _log('${j.key}: its snapshot\'s worker scripts admit by no memory');
+    }
+    _guard('admission learnt', _kick);
   }
 
   void _admit(_Session s, _Job j) {
@@ -1543,6 +1571,7 @@ class SchedDaemon {
       flutterVersion: j.flutterVersion,
       prepareKey: j.prepareKey,
       blockedSinceUs: j.blockedSinceUs,
+      workerAdmitsMemory: j.workerAdmitsMemory,
     );
   }
 
@@ -2214,7 +2243,9 @@ class SchedDaemon {
     }.length;
     if (taken >= n.remote.slots) return null;
     // Idle as the policy has it (sched_policy.dart _slotFor).
-    if (mine.isEmpty && (n.busyUntilUs.isEmpty || n.remote.checksMemory)) {
+    if (mine.isEmpty &&
+        (n.busyUntilUs.isEmpty ||
+            (n.remote.checksMemory && j.workerAdmitsMemory))) {
       return null;
     }
     final int booked = mine.fold<int>(0, (int s, _Task t) => s + t.memMb);

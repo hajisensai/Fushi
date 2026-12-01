@@ -519,6 +519,52 @@ ls "\$DIST_MEM_DIR" | grep '^res' || true
       }, timeout: const Timeout(Duration(minutes: 2)));
     });
 
+    test('a work child a signal ended leaves no shell report on the work\'s '
+        'stderr, only its exit status (2026-12-02: bash 3.2 on self-mac '
+        'wrote "Terminated: 15" lines into it)', () async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+. "$tool/worker_proc.sh"
+wp_spawn sleep 60 < /dev/null
+pid=\$wp_child
+( sleep 1; kill -TERM -- -\$pid 2>/dev/null || kill -TERM \$pid ) &
+killer=\$!
+wp_wait "\$pid"
+echo "rc=\$?"
+wp_wait "\$killer"
+wp_reap "\$pid"
+''');
+      final ProcessResult r = await Process.run(bash, <String>[
+        '$checkout/runner.sh',
+      ]);
+      expect('${r.stdout}'.trim(), isNot('rc=0'));
+      expect('${r.stderr}'.trim(), isEmpty);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('every script waits for its children through wp_wait (or the same '
+        'redirect where it does not source worker_proc.sh)', () {
+      final RegExp bare = RegExp(r'^\s*(\{\s*)?(kill [^;]*;\s*)?wait\s');
+      final List<String> found = <String>[];
+      for (final FileSystemEntity e in Directory(_scripts).listSync()) {
+        if (!e.path.endsWith('.sh')) continue;
+        final List<String> lines = File(e.path).readAsLinesSync();
+        for (int i = 0; i < lines.length; i++) {
+          final String l = lines[i];
+          if (!l.contains(RegExp(r'\bwait\b')) ||
+              l.trimLeft().startsWith('#')) {
+            continue;
+          }
+          if (!bare.hasMatch(l)) continue;
+          if (l.contains('wait "\$1" 2>/dev/null') ||
+              l.contains('2>/dev/null') ||
+              l.contains('> /dev/null 2>&1')) {
+            continue;
+          }
+          found.add('${e.uri.pathSegments.last}:${i + 1}: ${l.trim()}');
+        }
+      }
+      expect(found, isEmpty);
+    });
+
     test('the probe line is the one the coordinator drops', () {
       expect(
         File('$_scripts/worker_proc.sh').readAsStringSync(),
