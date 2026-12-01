@@ -23,18 +23,24 @@ import '../ratchet.dart';
 /// - 按类型判别（[StateErrorReceivers.isKind]）：`is` / `is!`；Dart 3 模式里的对象模式
 ///   `StateError()`、声明变量模式 `StateError e`、通配模式 `StateError _`（`switch` 语句 / 表达式、
 ///   `if (x case …)` 都走这三种模式）；类型字面量 `StateError`（`runtimeType == StateError`、
-///   `case StateError:` 常量模式）；泛型调用 / 构造 / 构造 tear-off / 点简写构造 / `extends` 父类 /
-///   扩展覆盖的类型实参是 `StateError`、且对应的类型形参在被调方**声明签名**上处于接收方位置——出现在
-///   回调的参数位置（`future.onError((StateError e, st) => …)`、`guard(() => 1, (StateError e) => 0)`），
-///   或不出现在任何值形参里（`whereType<StateError>()`、`const Filter<StateError>()`、
-///   `Filter<StateError>.new`）。显式写出的与推断得出的一样算。
+///   `case StateError:` 常量模式）；泛型调用 / 构造 / 构造 tear-off / 点简写构造 / `extends` / `with` /
+///   `implements` 父类型 / 扩展覆盖的类型实参是 `StateError`、且对应的类型形参在被调方**声明签名**上处于
+///   接收方位置——只出现在回调的参数位置（`future.onError((StateError e, st) => …)`、
+///   `guard(() => 1, (StateError e) => 0)`），或根本不当值出现（`whereType<StateError>()`、
+///   `const Filter<StateError>()`、`Filter<StateError>.new`）。泛型类按整个类的签名判（构造形参、实例方法
+///   形参、实例字段）。显式写出的与推断得出的一样算。
 ///
-/// 不算：构造 / 抛出（`throw StateError(…)`）；类型形参直接作为值形参类型的泛型使用（生产方：
-/// `Box(StateError('x'))`、`Future.value(StateError('x'))`、`List.filled(1, StateError('x'))`），或只
-/// 出现在回调返回位置（`xs.map((x) => StateError('$x'))`）——它们拿进 / 造出一个 StateError 值，不按类型
+/// 不算：构造 / 抛出（`throw StateError(…)`）；类型形参当值出现的泛型使用（生产方：
+/// `Box(StateError('x'))`、`Future.value(StateError('x'))`、`List.filled(1, StateError('x'))`、
+/// `xs.map((x) => StateError('$x'))`、`xs.fold<StateError>(StateError('a'), (acc, e) => acc)`、
+/// `Completer<StateError>()`、`List<StateError>.from(…)`）——它们拿进 / 造出一个 StateError 值，不按类型
 /// 挑失败；子类声明（`extends StateError`）、变量 / 字段 / 参数 /
 /// 返回值的类型标注（`Catcher<StateError> c;`、`Iterable<StateError> f()`——标注本身不挑失败，真正按
 /// 类型挑的那次调用 / 构造另算）、集合字面量的类型实参——这些不按类型挑出失败。
+///
+/// 只看签名的固有局限：类型形参在签名里当值出现、实际却只用来过滤的（`Guard<StateError>(null)`，
+/// `this.fallback` 是 `E?`；`extends` 一个构造收 `E` 值的父类）判成生产方而漏报；类按自己声明的成员判，
+/// 继承来的成员不看；函数体里怎么用类型形参（`e is E`）不看。
 ///
 /// 边界：规则管的是「新增接收方」，不能跨库读被调方的函数体，所以判不了「这个 try 体里到底会不会抛
 /// StateError」。存量接收方记在账里（`lib/src/ledger/no_state_error_receiver.dart`，每条写明它接的是谁
@@ -225,23 +231,35 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   @override
   void visitExtendsClause(ExtendsClause node) {
-    // `class F extends Filter<StateError>`：按父类构造的形参判（父类把 E 当值收进来就是生产方）。
-    final NamedType superclass = node.superclass;
-    final DartType? type = superclass.type;
-    final Element? element = superclass.element;
+    // `class F extends Filter<StateError>`：按父类的签名判（见 [_classValueTypes]）。
+    _supertype(node.superclass);
+    super.visitExtendsClause(node);
+  }
+
+  @override
+  void visitWithClause(WithClause node) {
+    node.mixinTypes.forEach(_supertype);
+    super.visitWithClause(node);
+  }
+
+  @override
+  void visitImplementsClause(ImplementsClause node) {
+    node.interfaces.forEach(_supertype);
+    super.visitImplementsClause(node);
+  }
+
+  void _supertype(NamedType supertype) {
+    final DartType? type = supertype.type;
+    final Element? element = supertype.element;
     if (type is InterfaceType && element is InterfaceElement) {
       _judge(
         element.typeParameters,
-        <DartType>[
-          for (final ConstructorElement c in element.constructors)
-            for (final FormalParameterElement p in c.formalParameters) p.type,
-        ],
+        _classValueTypes(element, null),
         type.typeArguments,
-        superclass.typeArguments,
-        superclass,
+        supertype.typeArguments,
+        supertype,
       );
     }
-    super.visitExtendsClause(node);
   }
 
   @override
@@ -288,7 +306,7 @@ class _Collector extends RecursiveAstVisitor<void> {
     _judge(formals, params, actuals, explicit, inferredAt);
   }
 
-  /// 泛型类的一次构造 / 构造 tear-off：类型形参是类的，值形参是这个构造的。
+  /// 泛型类的一次构造 / 构造 tear-off：类型形参是类的，「值形参」按整个类的签名算（见 [_classValueTypes]）。
   void _construction(
     ConstructorElement? constructor,
     DartType? created,
@@ -297,23 +315,41 @@ class _Collector extends RecursiveAstVisitor<void> {
   ) {
     if (constructor == null || created is! InterfaceType) return;
     final ConstructorElement declared = constructor.baseElement;
+    final InterfaceElement owner = declared.enclosingElement;
     _judge(
-      declared.enclosingElement.typeParameters,
-      <DartType>[
-        for (final FormalParameterElement p in declared.formalParameters)
-          p.type,
-      ],
+      owner.typeParameters,
+      _classValueTypes(owner, declared),
       created.typeArguments,
       explicit,
       inferredAt,
     );
   }
 
+  /// 泛型类的类型形参「当值收进来」的全部位置：这次用到的构造（[constructor] 为 null 时是全部构造）的
+  /// 形参、实例方法的形参、实例字段的类型。`Completer<T>`（`complete(FutureOr<T>?)`）、`List<E>`（`add(E)`）、
+  /// `Box<T>`（`final T v`）由此判成生产方；`Filter<E>`（签名里不收 E）、`Pred<E>`（只在回调输入里）是接收方。
+  static List<DartType> _classValueTypes(
+    InterfaceElement element,
+    ConstructorElement? constructor,
+  ) => <DartType>[
+    for (final ConstructorElement c
+        in constructor == null
+            ? element.constructors
+            : <ConstructorElement>[constructor])
+      for (final FormalParameterElement p in c.formalParameters) p.type,
+    for (final MethodElement m in element.methods)
+      if (!m.isStatic)
+        for (final FormalParameterElement p in m.formalParameters) p.type,
+    for (final FieldElement f in element.fields)
+      if (!f.isStatic) f.type,
+  ];
+
   /// 实参是 `StateError` 的那几个类型形参里，有一个在声明签名上是「接收方位置」就报：
-  /// - 出现在某个函数类型值形参的**参数**位置（回调的输入：`onError<E>(… Function(E, StackTrace))`）；
-  /// - 或不出现在任何值形参里（纯按类型过滤：`whereType<T>()`、`const Filter<E>()`）。
-  /// 直接作为值形参的类型（`T x`、`FutureOr<T>`、`E fill`、`this.v`）、只出现在回调返回位置
-  /// （`map<T>(T Function(E))`）是**生产方**：拿进 / 造出一个 StateError 值，不按类型挑失败。
+  /// 类型形参**只**出现在回调的参数位置（`onError<E>(… Function(E, StackTrace))`），或根本不出现在值形参里
+  /// （纯按类型过滤：`whereType<T>()`、`const Filter<E>()`）。只要它在任何一处当值出现——直接作为值形参类型
+  /// （`T x`、`FutureOr<T>`、`E fill`、`this.v`）、回调的返回位置（`map<T>(T Function(E))`）——就是**生产方**：
+  /// 拿进 / 造出一个 StateError 值，不按类型挑失败；同时出现在两处（`fold<T>(T initial, T combine(T, E))`）
+  /// 也按生产方。
   void _judge(
     List<TypeParameterElement> formals,
     List<DartType> params,
@@ -325,9 +361,7 @@ class _Collector extends RecursiveAstVisitor<void> {
     for (int i = 0; i < formals.length; i++) {
       if (!_isStateError(actuals[i])) continue;
       final TypeParameterElement formal = formals[i];
-      final bool receives =
-          params.any((DartType t) => _inCallbackInput(t, formal)) ||
-          !params.any((DartType t) => _occurs(t, formal));
+      final bool receives = !params.any((DartType t) => _asValue(t, formal));
       if (!receives) continue;
       final List<TypeAnnotation>? written = explicit?.arguments;
       if (written != null && i < written.length) {
@@ -348,40 +382,27 @@ class _Collector extends RecursiveAstVisitor<void> {
   static bool _sameFormal(TypeParameterElement a, TypeParameterElement b) =>
       a.baseElement == b.baseElement;
 
-  /// [formal] 是否出现在 [type] 里。
-  static bool _occurs(DartType type, TypeParameterElement formal) =>
+  /// [formal] 是否在 [type] 里「当值」出现：函数类型的参数位置（回调的输入）不算，返回位置（回调的输出）算。
+  static bool _asValue(DartType type, TypeParameterElement formal) =>
       switch (type) {
         TypeParameterType(:final TypeParameterElement element) => _sameFormal(
           element,
           formal,
         ),
         InterfaceType(:final List<DartType> typeArguments) => typeArguments.any(
-          (DartType t) => _occurs(t, formal),
+          (DartType t) => _asValue(t, formal),
         ),
-        FunctionType() =>
-          _occurs(type.returnType, formal) ||
-              type.formalParameters.any(
-                (FormalParameterElement p) => _occurs(p.type, formal),
-              ),
+        FunctionType(:final DartType returnType) => _asValue(
+          returnType,
+          formal,
+        ),
         RecordType() =>
           type.positionalFields.any(
-                (RecordTypePositionalField f) => _occurs(f.type, formal),
+                (RecordTypePositionalField f) => _asValue(f.type, formal),
               ) ||
               type.namedFields.any(
-                (RecordTypeNamedField f) => _occurs(f.type, formal),
+                (RecordTypeNamedField f) => _asValue(f.type, formal),
               ),
-        _ => false,
-      };
-
-  /// [formal] 是否出现在 [type] 里某个函数类型的参数位置（回调的输入）。
-  static bool _inCallbackInput(DartType type, TypeParameterElement formal) =>
-      switch (type) {
-        FunctionType() => type.formalParameters.any(
-          (FormalParameterElement p) => _occurs(p.type, formal),
-        ),
-        InterfaceType(:final List<DartType> typeArguments) => typeArguments.any(
-          (DartType t) => _inCallbackInput(t, formal),
-        ),
         _ => false,
       };
 

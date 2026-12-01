@@ -260,6 +260,48 @@ Iterable<StateError> Function() b(List<Object> xs) => xs.whereType;
               t.lintAt(src, 'xs.whereType'),
             ]);
           },
+      'producerClassesAndFold_clean': (NoStateErrorReceiverTest t) async {
+        // 类型形参同时在值位置与回调参数位置（fold）、类把它当值收（Completer.complete / Bag.add）：生产方。
+        await t.assertNoDiagnostics('''
+import 'dart:async';
+
+T fold<T>(List<int> xs, T initial, T Function(T acc, int e) combine) =>
+    initial;
+
+class Bag<T> {
+  void add(T v) {}
+}
+
+Object a(List<int> xs) =>
+    fold<StateError>(xs, StateError('a'), (StateError acc, int e) => acc);
+
+Completer<StateError> b() => Completer<StateError>();
+
+Bag<StateError> c() => Bag();
+''');
+      },
+      'withAndImplements_reported': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+mixin FilterMixin<E extends Object> {
+  bool test(Object e) => e is E;
+}
+
+abstract class Filter<E extends Object> {
+  bool test(Object e);
+}
+
+class A with FilterMixin<StateError> {}
+
+class B implements Filter<StateError> {
+  @override
+  bool test(Object e) => false;
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'StateError'),
+          t.lintAt(src, 'StateError', occurrence: 1),
+        ]);
+      },
       'typedException_subclass_and_throw_clean':
           (NoStateErrorReceiverTest t) async {
             // 接具体异常、接 StateError 的具名子类（带名字的契约）、抛 StateError、同名的别的类都不算。
