@@ -16,11 +16,24 @@ import '../ratchet.dart';
 ///
 /// - 调用 / tear-off fushi_core `FushiDatabase.upsertVideoBook`（按解析出的方法元素判：
 ///   声明在 `package:fushi_core/` 里名叫 `upsertVideoBook` 的实例方法）；
-/// - 把视频条目表交给 `into(...)`（按实参的静态类型判：fushi_core 生成的
-///   `$VideoBooksTable`）；
+/// - 对视频条目表的 drift 新建 / 整行覆盖写入（按已解析的方法元素 + 静态类型判，
+///   不看方法名形状之外的写法）：方法声明在 `package:drift/` 里、名字是 `into` 或以
+///   `insert` / `replace` 开头，且接收者或任一实参的静态类型「指向视频条目表」——即
+///   fushi_core 生成的 `$VideoBooksTable`（含其子类型），或类型实参里带它的 drift
+///   类型（`TableInfo<$VideoBooksTable, …>`、`UpdateStatement<$VideoBooksTable, …>`）。
+///   覆盖 `into(videoBooks)`、Batch 的 `insert / insertAll /
+///   insertAllOnConflictUpdate / replace / replaceAll`、`TableStatements` 扩展的
+///   `insert / insertOne / insertOnConflictUpdate / insertReturning* / replaceOne`、
+///   `update(videoBooks).replace(row)`。`InsertStatement` 上的方法不另计：拿到它
+///   只能经 `into(...)` / `table.insert()`，那一步已经计过；
 /// - 字符串字面量里的 `INSERT … INTO video_books` 裸 SQL。
 ///
-/// 改已在库的行的某几列（进度、封面、字幕选择）走各自的 `update`，不归这条规则管。
+/// 改已在库的行的某几列（进度、封面、字幕选择）走 `update(videoBooks).write`，删行走
+/// `delete`，都不是新建 / 整行覆盖，不归这条规则管。
+///
+/// 静态分析的边界：drift 写入 API 的 tear-off（`final f = batch.insert; f(videoBooks,
+/// …)`）与把表先擦成 `Object` / `dynamic` 再传，判不出来；这两种写法仓库里没有，
+/// 入口的身份语义由 `video_library_intake_test.dart` 的行为测试兜底。
 class VideoRowsViaIntakeRule extends RatchetedRule {
   VideoRowsViaIntakeRule()
     : super(VideoRowsViaIntake.ledger, description: '视频条目只经入库单一入口写入');
@@ -99,18 +112,38 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (node.methodName.name == 'into' &&
-        node.argumentList.arguments.length == 1 &&
-        _isVideoBooksTable(
-          node.argumentList.arguments.single.argumentExpression.staticType,
-        )) {
+    if (_isVideoRowDriftWrite(node)) {
       _add(
         node,
         VideoRowsViaIntake.tableInsertKind,
-        'only the single write primitive inserts into the video row table.',
+        'only the single write primitive inserts into / replaces rows of the '
+        'video row table.',
       );
     }
     super.visitMethodInvocation(node);
+  }
+
+  /// drift 的新建 / 整行覆盖写入，且对象是视频条目表。
+  static bool _isVideoRowDriftWrite(MethodInvocation node) {
+    final Element? method = node.methodName.element;
+    if (method is! ExecutableElement || !_inPackage(method.library, 'drift')) {
+      return false;
+    }
+    final String name = node.methodName.name;
+    if (name != 'into' &&
+        !name.startsWith('insert') &&
+        !name.startsWith('replace')) {
+      return false;
+    }
+    final DartType? receiver = node.realTarget?.staticType;
+    if (_isInsertStatement(receiver)) return false;
+    if (_refersToVideoBooks(receiver)) return true;
+    for (final Argument argument in node.argumentList.arguments) {
+      if (_refersToVideoBooks(argument.argumentExpression.staticType)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @override
@@ -138,18 +171,34 @@ class _Collector extends RecursiveAstVisitor<void> {
     );
   }
 
-  static bool _inFushiCore(LibraryElement? library) {
+  static bool _inFushiCore(LibraryElement? library) =>
+      _inPackage(library, 'fushi_core');
+
+  static bool _inPackage(LibraryElement? library, String package) {
     final Uri? uri = library?.uri;
     return uri != null &&
         uri.isScheme('package') &&
         uri.pathSegments.isNotEmpty &&
-        uri.pathSegments.first == 'fushi_core';
+        uri.pathSegments.first == package;
   }
 
   static bool _isVideoBooksTable(DartType? type) {
-    final Element? element = type?.element;
-    return element is InterfaceElement &&
-        element.name == r'$VideoBooksTable' &&
-        _inFushiCore(element.library);
+    if (type is! InterfaceType) return false;
+    return <InterfaceType>[type, ...type.element.allSupertypes].any(
+      (InterfaceType t) =>
+          t.element.name == r'$VideoBooksTable' &&
+          _inFushiCore(t.element.library),
+    );
   }
+
+  /// 本身是视频条目表，或类型实参里带视频条目表的类型（`TableInfo<$VideoBooksTable,
+  /// …>`、`UpdateStatement<$VideoBooksTable, …>`）。
+  static bool _refersToVideoBooks(DartType? type) =>
+      _isVideoBooksTable(type) ||
+      (type is InterfaceType && type.typeArguments.any(_isVideoBooksTable));
+
+  static bool _isInsertStatement(DartType? type) =>
+      type is InterfaceType &&
+      type.element.name == 'InsertStatement' &&
+      _inPackage(type.element.library, 'drift');
 }

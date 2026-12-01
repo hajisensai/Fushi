@@ -8,14 +8,15 @@ import 'ledger.dart';
 ///
 /// - [upsertKind]：调用 / tear-off fushi_core `FushiDatabase.upsertVideoBook`——只许
 ///   入口本身（[intakeFile]）；
-/// - [tableInsertKind]：`into(videoBooks)` 一类对视频条目表的 drift 插入——只许那一个
+/// - [tableInsertKind]：对视频条目表的 drift 新建 / 整行覆盖（`into(videoBooks)`、Batch
+///   与 `TableStatements` 的 `insert*` / `replace*`、`update(videoBooks).replace`）——只许那一个
 ///   写入原语的定义处（[primitiveFile]）；
 /// - [sqlInsertKind]：字符串里写 `INSERT … INTO video_books` 的裸 SQL。
 abstract final class VideoRowsViaIntake {
   static const String ruleName = 'fushi_video_rows_via_intake';
 
   static const String upsertKind = 'upsertVideoBook';
-  static const String tableInsertKind = 'into(videoBooks)';
+  static const String tableInsertKind = 'drift insert/replace on videoBooks';
   static const String sqlInsertKind = 'INSERT INTO video_books';
 
   /// 入库单一入口。

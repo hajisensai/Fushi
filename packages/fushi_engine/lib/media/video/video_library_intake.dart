@@ -6,8 +6,9 @@
 /// 一个入口上，别的入口照样带着旧的身份缺陷。
 ///
 /// 现在 `video_books` 的新建 / 覆盖只经这里（fushi_lints 规则
-/// `fushi_video_rows_via_intake` 守着：`upsertVideoBook` 只许本文件调，`into(videoBooks)`
-/// 只许 fushi_core 的那一个写入原语用）。按身份类别分三个准入，共用一套身份解析与
+/// `fushi_video_rows_via_intake` 守着：`upsertVideoBook` 只许本文件调，对视频条目表的
+/// drift 新建 / 整行覆盖——`into(videoBooks)`、Batch / `TableStatements` 的 `insert*` /
+/// `replace*`——只许 fushi_core 的那一个写入原语用）。按身份类别分三个准入，共用一套身份解析与
 /// 同一个事务落库实现：
 ///
 /// - [VideoLibraryIntake.admitLocalFiles]：本机文件。身份是归一后的路径，认搬家
