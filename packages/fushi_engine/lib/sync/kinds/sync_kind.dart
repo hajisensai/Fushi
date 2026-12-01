@@ -544,7 +544,7 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
     ),
     // 云通道按设备各写一份 `tags-<deviceId>.json`（拍板 cloud-tags：做）。书文件夹里的
     // 标签 sidecar 与视频清单条目上的标签时钟是同一套 LWW 知识的旧载体，照旧写读（老版本
-    // 对端只认它们），并入幂等、不冲突。
+    // 对端只认它们），并入幂等、不冲突；退役的影响范围、清理条件与要删的代码见 BUG-5698。
     fileStore: SyncBound(SyncStageId.tagsCloud),
   ),
   // 作品图谱按合集自然键 / 书 / 游戏身份解析端点，同样要在合集落地之后。

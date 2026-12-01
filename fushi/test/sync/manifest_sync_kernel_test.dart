@@ -1,8 +1,10 @@
 /// 清单类种类同步内核的契约（架构重构 B2，`sync_orchestrator/manifest_sync.part.dart`）。
 ///
 /// 对登记表里**每个**清单类种类（`kManifestKinds`）跑同一组用例：空库不建空文件、别的设备
-/// 的坏清单跳过并记一条、本端的坏清单自愈重写、读清单时凭据失效冲出本轮（通道级鉴权失败）不记报告行、
-/// 老 host 没有端点记「对端版本过旧」且不推。新增一个清单类种类自动被这里覆盖。
+/// 的坏清单跳过并记一条且本轮不推进基线、本端的坏清单自愈重写、读清单时凭据失效冲出本轮（通道级
+/// 鉴权失败）不记报告行、逐文件循环头的取消、老 host 没有端点记「对端版本过旧」且不推、两台设备
+/// 收敛后再同步一轮本端文件零写入 / 互联零推送。新增一个清单类种类自动被这里覆盖（按种类的
+/// 造数与基线探针对 sealed 的 `ManifestKind` 穷举，漏写编不过）。
 ///
 /// 外加云通道标签同步的端到端（拍板 cloud-tags：云盘通道同步标签）。
 library;
@@ -13,28 +15,61 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/sync/sync_module_gate.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/aggregate_peer_snapshot_cache.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
+import 'package:path/path.dart' as p;
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
 
-/// 读 JSON 资产时按需抛错的云后端。
-class _FailingReadBackend extends FakeSyncBackend {
-  _FailingReadBackend(super.store);
+/// 记账的云后端：按文件名记本种类清单的写入 / 读取次数；读 JSON 资产时可按需抛错，或在
+/// 第 [cancelAfterReads] 次读之后翻转取消信号。
+class _CountingBackend extends FakeSyncBackend {
+  _CountingBackend(super.store);
 
   Exception? readError;
+  final List<String> writes = <String>[];
+  final List<String> reads = <String>[];
+  _Flag? cancelOnRead;
+
+  static String _nameOf(String assetId) =>
+      assetId.substring(assetId.lastIndexOf('/') + 1);
 
   @override
-  Future<Object?> getJsonAsset(String assetId) {
+  Future<Object?> getJsonAsset(String assetId) async {
     final Exception? error = readError;
     if (error != null) throw error;
-    return super.getJsonAsset(assetId);
+    reads.add(_nameOf(assetId));
+    final Object? json = await super.getJsonAsset(assetId);
+    cancelOnRead?.cancelled = true;
+    return json;
+  }
+
+  @override
+  Future<void> putJsonAsset(String namespaceId, String name, Object? json) {
+    writes.add(name);
+    return super.putJsonAsset(namespaceId, name, json);
+  }
+}
+
+/// 可在任意时刻翻转的取消信号。
+class _Flag implements SyncCancellation {
+  bool cancelled = false;
+
+  @override
+  bool get isCancelled => cancelled;
+
+  @override
+  void throwIfCancelled() {
+    if (cancelled) throw const SyncCancelledException();
   }
 }
 
@@ -60,12 +95,119 @@ class _LegacyHost extends InterconnectSyncBackend {
       HostCapabilities.legacyHost;
 }
 
-SyncPeerGapDimension _peerGapOf(SyncKindId id) => switch (id) {
-  SyncKindId.collections => SyncPeerGapDimension.collections,
-  SyncKindId.tags => SyncPeerGapDimension.tags,
-  SyncKindId.mediaLinks => SyncPeerGapDimension.mediaLinks,
-  SyncKindId.onlineLibrary => SyncPeerGapDimension.onlineLibrary,
-  _ => throw ArgumentError.value(id),
+/// 一台只存不算的 host：并集种类存最后一次 POST 的那份（初始 = 空库的本机清单），按设备分份
+/// 的种类按设备存 PUT 的那份。记推送次数。
+class _HostState {
+  _HostState(this.emptyDb);
+
+  final FushiDatabase emptyDb;
+  final Map<SyncKindId, CanonicalJsonManifest> union =
+      <SyncKindId, CanonicalJsonManifest>{};
+  final Map<SyncKindId, Map<String, CanonicalJsonManifest>> perDevice =
+      <SyncKindId, Map<String, CanonicalJsonManifest>>{};
+  int pushes = 0;
+}
+
+class _MemoryHost extends InterconnectSyncBackend {
+  _MemoryHost(this.state) : super.withProbe((String u, String t) async => true);
+
+  final _HostState state;
+
+  @override
+  Future<List<M>?> getLiveManifests<M extends CanonicalJsonManifest>(
+    ManifestKind<M> kind,
+  ) async => switch (kind) {
+    final HostedManifestKind<M> hosted => <M>[
+      (state.union[kind.id] as M?) ?? await hosted.loadLocal(state.emptyDb),
+    ],
+    PerDeviceManifestKind<M>() => <M>[
+      for (final CanonicalJsonManifest m
+          in state.perDevice[kind.id]?.values ??
+              const <CanonicalJsonManifest>[])
+        m as M,
+    ],
+  };
+
+  @override
+  Future<void> pushLiveManifest<M extends CanonicalJsonManifest>(
+    ManifestKind<M> kind,
+    M manifest,
+  ) async {
+    state.pushes++;
+    switch (kind) {
+      case HostedManifestKind<M>():
+        state.union[kind.id] = manifest;
+      case final PerDeviceManifestKind<M> perDevice:
+        (state.perDevice[kind.id] ??=
+                <String, CanonicalJsonManifest>{})[perDevice.deviceOf(
+              manifest,
+            )] =
+            manifest;
+    }
+  }
+
+  @override
+  Future<HostCapabilities> hostCapabilities() async =>
+      HostCapabilities.legacyHost;
+}
+
+/// 合集 / 标签共用的造数：一个挂了成员的合集（零成员合集在清单调和里按「移空自删」处理）。
+Future<int> _seedCollection(FushiDatabase db) async {
+  final int c = await db.createMediaCollection('系列A');
+  await db.addToCollection(c, MediaKind.video, 'ep1');
+  return c;
+}
+
+/// 让 [kind] 在设备 [a] 上有一份非空清单（[b] 是另一台设备，有的种类要两边都有宿主对象）。
+Future<void> _seed(
+  ManifestKind<CanonicalJsonManifest> kind,
+  FushiDatabase a,
+  FushiDatabase b,
+) async {
+  switch (kind) {
+    case CollectionsManifestKind():
+      await _seedCollection(a);
+    case TagsManifestKind():
+      await _seedCollection(b);
+      await a.addTagToCollection(
+        await _seedCollection(a),
+        await a.getOrCreateTagByName('追番'),
+      );
+    case MediaLinksManifestKind():
+      await a.upsertManualMediaLink(
+        relation: MediaLinkRelation.adaptation,
+        from: (kind: MediaLinkKind.book, key: 'novel'),
+        to: (kind: MediaLinkKind.videoEpisode, key: 'video/movie'),
+        at: 10,
+      );
+    case OnlineLibraryManifestKind():
+      await a.addMusicRemoteTrackToLibrary(
+        MusicRemoteTracksCompanion.insert(
+          trackUid: 't1',
+          kind: 'plugin',
+          sourceKey: 'demo-plugin',
+          itemId: 'track-t1',
+          title: 'Song t1',
+          createdAt: 1000,
+          updatedAt: 1000,
+        ),
+        at: 1000,
+      );
+  }
+}
+
+/// [kind] 的同步基线（只在整轮读全时推进）；LWW / 在线源条目没有基线，为 null。
+Future<int>? _baselineOf(
+  ManifestKind<CanonicalJsonManifest> kind,
+  FushiDatabase db,
+  SyncRemote backend,
+) => switch (kind) {
+  CollectionsManifestKind() => SyncRepository(
+    db,
+  ).getCollectionsSyncBaselineMs(syncChannelScopeOf(backend)),
+  TagsManifestKind() ||
+  MediaLinksManifestKind() ||
+  OnlineLibraryManifestKind() => null,
 };
 
 void main() {
@@ -79,16 +221,25 @@ void main() {
     return db;
   }
 
-  SyncOrchestrator orch(FushiDatabase db, SyncRemote backend, String id) =>
-      SyncOrchestrator(
-        db: db,
-        backend: backend,
-        dictionaryResourceRoot: work,
-        audioDatabaseRoot: work,
-        tempDir: work,
-        deviceId: id,
-        enabled: const <SyncToggle>{SyncToggle.favorites},
-      );
+  SyncOrchestrator orch(
+    FushiDatabase db,
+    SyncRemote backend,
+    String id, {
+    SyncCancellation cancellation = SyncCancellation.never,
+  }) => SyncOrchestrator(
+    db: db,
+    backend: backend,
+    dictionaryResourceRoot: work,
+    audioDatabaseRoot: work,
+    tempDir: work,
+    deviceId: id,
+    enabled: const <SyncToggle>{SyncToggle.favorites},
+    cancellation: cancellation,
+    // 每台设备各自的清单镜像（默认镜像在全局支持目录下，设备之间会串）。
+    remoteManifestMirror: DirectoryAggregatePeerSnapshotCache(
+      () async => Directory(p.join(work.path, 'mirror-$id')),
+    ),
+  );
 
   Future<SyncRunReport> run(
     FushiDatabase db,
@@ -150,18 +301,18 @@ void main() {
         expect(await filesOf(kind), isEmpty);
       });
 
-      test('文件箱：别的设备的坏清单跳过、记一条，本轮照常跑完', () async {
+      test('文件箱：别的设备的坏清单跳过、记一条、不推进基线，本轮照常跑完', () async {
         await store.putJsonAsset(
           kSyncCollectionsNamespace,
           kind.fileNameFor('devZ'),
           'not a manifest',
         );
-        final SyncRunReport report = await run(
-          memDb(),
-          FakeSyncBackend(store),
-          'devA',
-          only,
-        );
+        final FushiDatabase db = memDb();
+        final FakeSyncBackend backend = FakeSyncBackend(store);
+        final int? baselineBefore = await _baselineOf(kind, db, backend);
+        final SyncRunReport report = await run(db, backend, 'devA', only);
+        // 没读全（跳过了那份的墓碑）：基线不动，下轮那份读得出时其中的墓碑仍当新闻。
+        expect(await _baselineOf(kind, db, backend), baselineBefore);
         expect(report.errors, hasLength(1), reason: report.errors.join(' | '));
         expect(
           report.errors.single,
@@ -209,7 +360,7 @@ void main() {
           'Credentials rejected (401)',
           kind: SyncAuthFailureKind.credentials,
         );
-        final _FailingReadBackend backend = _FailingReadBackend(store)
+        final _CountingBackend backend = _CountingBackend(store)
           ..readError = refused;
         final SyncRunReport report = SyncRunReport();
         await expectLater(
@@ -222,7 +373,92 @@ void main() {
       test('互联：老 host 没有端点记「对端版本过旧」，不推', () async {
         final _LegacyHost host = _LegacyHost();
         final SyncRunReport report = await run(memDb(), host, 'devA', only);
-        expect(report.hasPeerGap(_peerGapOf(kind.id)), isTrue);
+        expect(report.hasPeerGap(kind.peerGap), isTrue);
+        expect(host.pushes, 0);
+      });
+
+      test('文件箱：两台设备收敛后再同步一轮，基线照常推进（对照组）', () async {
+        final FushiDatabase db = memDb();
+        final FakeSyncBackend backend = FakeSyncBackend(store);
+        final int? before = await _baselineOf(kind, db, backend);
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        await run(db, backend, 'devA', only);
+        if (before != null) {
+          expect(await _baselineOf(kind, db, backend), greaterThan(before));
+        }
+      });
+
+      test('文件箱：逐文件循环头过检查点——读完第一份就取消，不读第二份、不留报告行', () async {
+        final FushiDatabase y = memDb();
+        final FushiDatabase z = memDb();
+        await _seed(kind, y, z);
+        await run(y, FakeSyncBackend(store), 'devY', only);
+        await run(z, FakeSyncBackend(store), 'devZ', only);
+        expect(
+          await filesOf(kind),
+          hasLength(2),
+          reason: '要有两份别的设备的文件才验得到「第二份没读」',
+        );
+        final _Flag flag = _Flag();
+        final _CountingBackend backend = _CountingBackend(store)
+          ..cancelOnRead = flag;
+        final SyncRunReport report = SyncRunReport();
+        await expectLater(
+          orch(
+            memDb(),
+            backend,
+            'devA',
+            cancellation: flag,
+          ).runKinds(report, only),
+          throwsA(isA<SyncCancelledException>()),
+        );
+        expect(backend.reads.where(kind.isFileName), hasLength(1));
+        expect(backend.writes.where(kind.isFileName), isEmpty);
+        expect(report.errors, isEmpty);
+      });
+
+      test('文件箱：两台设备收敛后再同步一轮，本端文件零写入', () async {
+        final FushiDatabase a = memDb();
+        final FushiDatabase b = memDb();
+        await _seed(kind, a, b);
+        final _CountingBackend backendA = _CountingBackend(store);
+        final _CountingBackend backendB = _CountingBackend(store);
+        for (int i = 0; i < 2; i++) {
+          final SyncRunReport ra = await run(a, backendA, 'devA', only);
+          expect(ra.errors, isEmpty, reason: ra.errors.join(' | '));
+          final SyncRunReport rb = await run(b, backendB, 'devB', only);
+          expect(rb.errors, isEmpty, reason: rb.errors.join(' | '));
+        }
+        expect(
+          backendA.writes.where(kind.isFileName),
+          isNotEmpty,
+          reason: '造数要真发布出去，零写入的断言才有意义',
+        );
+        backendA.writes.clear();
+        backendB.writes.clear();
+        await run(a, backendA, 'devA', only);
+        await run(b, backendB, 'devB', only);
+        expect(backendA.writes.where(kind.isFileName), isEmpty);
+        expect(backendB.writes.where(kind.isFileName), isEmpty);
+      });
+
+      test('互联：两台设备收敛后再同步一轮，零推送', () async {
+        final FushiDatabase a = memDb();
+        final FushiDatabase b = memDb();
+        await _seed(kind, a, b);
+        final _HostState host = _HostState(memDb());
+        final _MemoryHost hostA = _MemoryHost(host);
+        final _MemoryHost hostB = _MemoryHost(host);
+        for (int i = 0; i < 2; i++) {
+          final SyncRunReport ra = await run(a, hostA, 'devA', only);
+          expect(ra.errors, isEmpty, reason: ra.errors.join(' | '));
+          final SyncRunReport rb = await run(b, hostB, 'devB', only);
+          expect(rb.errors, isEmpty, reason: rb.errors.join(' | '));
+        }
+        expect(host.pushes, greaterThan(0), reason: '造数要真推出去，零推送的断言才有意义');
+        host.pushes = 0;
+        await run(a, hostA, 'devA', only);
+        await run(b, hostB, 'devB', only);
         expect(host.pushes, 0);
       });
     });
@@ -289,27 +525,13 @@ void main() {
       await run(b, backendB, 'devB', collectionsAndTags);
       expect(await tagsOf(b, '系列A'), isEmpty);
 
-      // 收敛后再同步：两端都不再写。
-      final List<int> before = <int>[
-        for (final String name in await filesOf(kTagsManifestKind))
-          (await store.getBytesAsset(
-            '$kSyncCollectionsNamespace/$name',
-          ))!.length,
-      ];
-      expect(
-        (await run(a, backendA, 'devA', collectionsAndTags)).tagsUpdated,
-        0,
-      );
-      expect(
-        (await run(b, backendB, 'devB', collectionsAndTags)).tagsUpdated,
-        0,
-      );
-      expect(<int>[
-        for (final String name in await filesOf(kTagsManifestKind))
-          (await store.getBytesAsset(
-            '$kSyncCollectionsNamespace/$name',
-          ))!.length,
-      ], before);
+      // 收敛后再同步：两端都不再写（按写入次数断言，内容相同的重写也算写）。
+      final _CountingBackend countA = _CountingBackend(store);
+      final _CountingBackend countB = _CountingBackend(store);
+      expect((await run(a, countA, 'devA', collectionsAndTags)).tagsUpdated, 0);
+      expect((await run(b, countB, 'devB', collectionsAndTags)).tagsUpdated, 0);
+      expect(countA.writes.where(kTagsManifestKind.isFileName), isEmpty);
+      expect(countB.writes.where(kTagsManifestKind.isFileName), isEmpty);
     });
   });
 }

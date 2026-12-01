@@ -379,8 +379,9 @@ void main() {
         2,
         reason: '云通道 sync() 与互联 syncOverClient() 两处都要接锁',
       );
-      // 清单内核（manifest_sync.part.dart）：种类的并入（含合集落库）只在
-      // _mergeManifestLocked 的窄锁里调，锁内没有网络调用；合集落库只在合集轮次的并入里。
+      // 清单内核（manifest_sync.part.dart）：种类的并入（含合集落库）只在 _mergeManifest
+      // 的窄锁里调；锁里跑的是各轮次（_ManifestRound 子类）的 mergeLocked，轮次整个类里
+      // 都不得持有编排器 / 同步后端（类型上够不到网络）。
       final String manifest = File(
         'lib/src/sync/sync_orchestrator/manifest_sync.part.dart',
       ).readAsStringSync();
@@ -394,10 +395,41 @@ void main() {
       );
       expect(lockAt, greaterThan(0), reason: '清单并入未持窄锁');
       expect(
-        manifest.substring(lockAt, merges.single.start),
-        isNot(contains('backend')),
-        reason: '窄锁内不得有网络调用',
+        '\n'.allMatches(manifest.substring(lockAt, merges.single.start)).length,
+        lessThanOrEqualTo(1),
+        reason: '并入必须直接写在窄锁闭包里',
       );
+      final List<RegExpMatch> rounds = RegExp(
+        r'class (\w+)(?:<[^>]*>)?\s+extends _ManifestRound<',
+      ).allMatches(manifest).toList();
+      expect(rounds, hasLength(3), reason: 'LWW / 合集 / 在线源条目三种轮次');
+      for (final RegExpMatch round in rounds) {
+        final int open = manifest.indexOf('{', round.end);
+        int depth = 0;
+        int close = open;
+        for (; close < manifest.length; close++) {
+          final String c = manifest[close];
+          if (c == '{') depth++;
+          if (c == '}' && --depth == 0) break;
+        }
+        final String body = manifest.substring(open, close);
+        for (final Pattern banned in <Pattern>[
+          'SyncOrchestrator',
+          RegExp('backend', caseSensitive: false),
+          '_liveHost',
+          '_fileStore',
+          'SyncRemote',
+          'SyncAssetStore',
+        ]) {
+          expect(
+            body.contains(banned),
+            isFalse,
+            reason:
+                '${round.group(1)} 在锁内并入，不得持有 / 调用 $banned'
+                '（锁内只做本地读-改-写）',
+          );
+        }
+      }
       expect(
         RegExp(r'applyCollectionLocalChanges\(').allMatches(manifest).length,
         1,

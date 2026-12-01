@@ -505,14 +505,16 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
     ),
     // 清单类种类（在线源条目 / 合集 / 标签 / 作品图谱）：两条通道同一个清单内核
     // （manifest_sync.part.dart）。在线源条目先于合集，合集先于标签 / 作品图谱（登记表的
-    // dependsOn）。
+    // dependsOn）；这一组最先跑的在线源条目公布「合集」阶段名。
     SyncStageId.onlineLibraryLive => _manifestStageSpec(
       SyncKindId.onlineLibrary,
       live: true,
+      phase: SyncPhase.collections,
     ),
     SyncStageId.onlineLibraryCloud => _manifestStageSpec(
       SyncKindId.onlineLibrary,
       live: false,
+      phase: SyncPhase.collections,
     ),
     SyncStageId.collectionsLive => _manifestStageSpec(
       SyncKindId.collections,

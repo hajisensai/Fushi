@@ -136,7 +136,9 @@ mixin _ManifestEndpoints on _InterconnectSession {
   /// GET 清单类种类 [kind] 在 host 上的那一份（[ManifestLiveShape.union]）或各设备的那几份
   /// （[ManifestLiveShape.perDevice]，含 host 自己的；单份坏清单只丢那一份）。老 host 无该
   /// 端点（404）→ null，调用方记「对端版本过旧」后跳过这个种类。host 带 ETag 时经条件请求
-  /// 复用上一次的结果（[_getManifestConditional]）。
+  /// 复用上一次的结果（[_getManifestConditional]）：client 侧对每个种类都支持，但目前只有
+  /// 并集种类的 host 端点发 ETag；在线源条目（`online-items`）的 host 端点暂不发，那条路径
+  /// 每轮整份下载。
   Future<List<M>?> getLiveManifests<M extends CanonicalJsonManifest>(
     ManifestKind<M> kind,
   ) => _getManifestConditional<List<M>>(

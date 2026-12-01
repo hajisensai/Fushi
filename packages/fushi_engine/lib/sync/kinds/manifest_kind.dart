@@ -61,20 +61,18 @@ sealed class ManifestKind<M extends CanonicalJsonManifest> {
   /// 读到旧单文件（[singleFileName]，别的设备写的）后，本端 per-device 文件落地时删掉它。
   bool get absorbsLegacySingleFile => false;
 
-  /// host 上存的形状。
-  ManifestLiveShape get liveShape => ManifestLiveShape.union;
+  /// host 上存的形状，由类层级决定：[HostedManifestKind] 是并集，[PerDeviceManifestKind]
+  /// 按设备各存一份（形状与「能不能整份读本机清单 / 一份属于哪台设备」在类型上绑在一起）。
+  ManifestLiveShape get liveShape => switch (this) {
+    HostedManifestKind<M>() => ManifestLiveShape.union,
+    PerDeviceManifestKind<M>() => ManifestLiveShape.perDevice,
+  };
 
-  /// [ManifestLiveShape.perDevice] 时一份清单属于哪台设备；并集种类恒 null。
-  String? deviceOf(M manifest) => null;
+  /// 同步报告里本种类互联阶段的维度名。
+  String get liveStageLabel;
 
-  /// [ManifestLiveShape.perDevice] 的 host GET 体：`{"manifests": [...]}`（解码见
-  /// [ManifestKindCodec.decodeLiveBody]）。
-  Map<String, Object?> perDeviceLiveBody(Iterable<M> manifests) =>
-      <String, Object?>{
-        _kPerDeviceManifestsKey: <Map<String, dynamic>>[
-          for (final M m in manifests) m.toJson(),
-        ],
-      };
+  /// 同步报告里本种类文件箱阶段的维度名。
+  String get cloudStageLabel;
 
   /// 清单里没有任何内容（本端从没发布过时不为它建空文件）。
   bool isEmpty(M manifest);
@@ -110,6 +108,27 @@ sealed class HostedManifestKind<M extends CanonicalJsonManifest>
   bool hostNeedsPush(M host, M local);
 }
 
+/// host 按设备各存一份的清单类种类（[ManifestLiveShape.perDevice]）：清单自带设备 id，
+/// 没有设备 id 就认不出哪份是自己的（没有单文件退路）。
+sealed class PerDeviceManifestKind<M extends CanonicalJsonManifest>
+    extends ManifestKind<M> {
+  const PerDeviceManifestKind();
+
+  /// 一份清单属于哪台设备。
+  String deviceOf(M manifest);
+
+  @override
+  String? get singleFileName => null;
+
+  /// host 的 GET 体：`{"manifests": [...]}`（解码见 [ManifestKindCodec.decodeLiveBody]）。
+  Map<String, Object?> perDeviceLiveBody(Iterable<M> manifests) =>
+      <String, Object?>{
+        _kPerDeviceManifestsKey: <Map<String, dynamic>>[
+          for (final M m in manifests) m.toJson(),
+        ],
+      };
+}
+
 /// LWW 清单：并入与应用顺序无关、重放幂等，不需要因果基线；中途失败下轮原样重来。
 sealed class LwwManifestKind<M extends CanonicalJsonManifest>
     extends HostedManifestKind<M> {
@@ -135,6 +154,12 @@ final class TagsManifestKind extends LwwManifestKind<TagManifest> {
 
   @override
   String get fileStem => 'tags';
+
+  @override
+  String get liveStageLabel => 'tags live sync';
+
+  @override
+  String get cloudStageLabel => 'tags cloud sync';
 
   @override
   bool isEmpty(TagManifest manifest) =>
@@ -165,6 +190,12 @@ final class MediaLinksManifestKind extends LwwManifestKind<MediaLinkManifest> {
   String get fileStem => 'media-links';
 
   @override
+  String get liveStageLabel => 'media links live sync';
+
+  @override
+  String get cloudStageLabel => 'media links cloud sync';
+
+  @override
   bool isEmpty(MediaLinkManifest manifest) => manifest.links.isEmpty;
 
   @override
@@ -193,6 +224,12 @@ final class CollectionsManifestKind
   String get fileStem => 'collections';
 
   @override
+  String get liveStageLabel => 'collections live sync';
+
+  @override
+  String get cloudStageLabel => 'collections sync';
+
+  @override
   bool get absorbsLegacySingleFile => true;
 
   @override
@@ -211,7 +248,7 @@ final class CollectionsManifestKind
 /// 在线源条目（`online_library_sync.dart`，拍板台 mY5VWg1nD-）：每台设备一份「我从在线源
 /// 加进库的条目」，只传条目不传内容。并入要联网收尾（封面），由 app 的应用器做。
 final class OnlineLibraryManifestKind
-    extends ManifestKind<OnlineLibraryManifest> {
+    extends PerDeviceManifestKind<OnlineLibraryManifest> {
   const OnlineLibraryManifestKind();
 
   @override
@@ -221,13 +258,13 @@ final class OnlineLibraryManifestKind
   String get fileStem => 'online-library';
 
   @override
-  String? get singleFileName => null;
+  String get liveStageLabel => 'online library live sync';
 
   @override
-  ManifestLiveShape get liveShape => ManifestLiveShape.perDevice;
+  String get cloudStageLabel => 'online library cloud sync';
 
   @override
-  String? deviceOf(OnlineLibraryManifest manifest) => manifest.deviceId;
+  String deviceOf(OnlineLibraryManifest manifest) => manifest.deviceId;
 
   @override
   bool isEmpty(OnlineLibraryManifest manifest) => manifest.items.isEmpty;

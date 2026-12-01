@@ -321,7 +321,7 @@ void main() {
       expect(again.collectionsUpdated, 0, reason: '收敛：再同步不写库');
     });
 
-    test('互联 live 通道 _syncCollectionsLive', () async {
+    test('互联 live 通道（清单内核的合集轮次）', () async {
       final (:device, :stale) = await healedDevice();
       final _FakeLiveHost host = _FakeLiveHost(stale);
       SyncOrchestrator orch() => SyncOrchestrator(
