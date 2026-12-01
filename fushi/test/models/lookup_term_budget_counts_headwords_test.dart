@@ -79,7 +79,7 @@ void main() {
   Set<String> readingsOf(List<DictionaryEntry> entries) =>
       entries.map((DictionaryEntry e) => e.reading).toSet();
 
-  group('buildResultFromLookup：预算按词头计，不按 glossary 行计（BUG-1472）', () {
+  group('buildLookupDocument：预算按词头计，不按 glossary 行计（BUG-1472）', () {
     test('高频读音的十几条注释不得吃掉其它读音的名额', () {
       // 默认上限就是 10（preferences_repository.dart），而 えいえん 一个词头带 12 条
       // 注释——按行计预算时第 10 行就 break outer，とわ / とこしえ 一次都轮不到。
@@ -135,7 +135,7 @@ void main() {
     });
   });
 
-  group('buildPopupJsonFromLookup：同一处预算语义（BUG-1472）', () {
+  group('popupJson 投影：同一处预算语义（BUG-1472）', () {
     List<Map<String, dynamic>> groups(
       List<FushiLookupResult> results,
       int maximumTerms,

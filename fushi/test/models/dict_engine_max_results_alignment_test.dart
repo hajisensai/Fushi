@@ -14,8 +14,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 /// 白解压 20 倍。
 ///
 /// 本文件三组断言各守一件事：
-/// 1. **输出不变性**：把结果集截到词头预算长度，`buildResultFromLookup` /
-///    `buildPopupJsonFromLookup` 的输出（含 `bestLength`）逐字不变——这是「可以
+/// 1. **输出不变性**：把结果集截到词头预算长度，`buildLookupDocument` 的
+///    投影（`entries` / `popupJson`，含 `bestLength`）逐字不变——这是「可以
 ///    降上限」的全部依据。
 /// 2. **load-more 不被缓存击穿**：引擎原始结果缓存的键必须带上限。
 /// 3. **接线守卫**：`app_model.dart` 真的把 `effectiveMaxTerms` 传给了引擎
