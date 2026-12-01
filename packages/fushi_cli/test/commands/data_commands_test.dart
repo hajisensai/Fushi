@@ -378,7 +378,8 @@ void main() {
     test('--device：远端任务的 ls / get / cancel / retry / rm', () {
       final CtlRequestSpec ls = build('dl', 'ls', <String>['--device', 'h1']);
       expect(ls.query, <String, String>{'device': 'h1'});
-      expect(build('dl', 'ls', <String>[]).query, isEmpty);
+      // `CtlRequestSpec.op`：没有参数就不带 query / body（与手写 `.get(path)` 一样）。
+      expect(build('dl', 'ls', <String>[]).query, isNull);
       expect(
         build('dl', 'get', <String>['j1', '--device', 'PC']).query,
         <String, String>{'device': 'PC'},
@@ -389,7 +390,7 @@ void main() {
           <String, Object?>{'device': 'h1'},
           reason: cmd,
         );
-        expect(build('dl', cmd, <String>['j1']).body, isEmpty, reason: cmd);
+        expect(build('dl', cmd, <String>['j1']).body, isNull, reason: cmd);
       }
       expect(
         build('dl', 'rm', <String>['j1', '-y', '--device', 'h1']).query,

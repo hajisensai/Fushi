@@ -230,7 +230,7 @@ void main() {
         method: 'POST',
         pattern: '/api/admin/things/add',
         summary: 'Add a thing.',
-        risk: OpRisk.write,
+        risk: OpRisk.irreversible,
         params: <OpParam>[renamed],
       );
       final FushiOp op = spec.bind(
