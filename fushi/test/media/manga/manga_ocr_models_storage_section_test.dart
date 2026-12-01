@@ -35,7 +35,11 @@ class _FakeService implements MangaOcrService {
 
   @override
   Stream<MangaOcrDownloadEvent> downloadModels() async* {
-    yield* events.stream;
+    // 逐个转发，不用 `yield*`：FakeAsync 里 `yield*` 转来的错误到不了带 cancelOnError
+    // 的订阅方（管理器），见 model_assets_test_support.dart。
+    await for (final MangaOcrDownloadEvent e in events.stream) {
+      yield e;
+    }
     ready = true;
     diskBytes = 4096;
   }
@@ -58,7 +62,7 @@ class _FakeService implements MangaOcrService {
 }
 
 void main() {
-  cancelModelAssetsAfterEachTest();
+  expectModelAssetsIdleAfterEachTest();
   late ProviderContainer container;
   late Map<MangaOcrLocalModel, _FakeService> services;
 
