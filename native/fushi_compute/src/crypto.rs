@@ -201,12 +201,32 @@ pub unsafe extern "C" fn ffc_crypto_aacs_decrypt_units(
             let code = decoder.decrypt_unit(unit);
             if code != status::OK {
                 *out_done = index;
-                return code;
+                return fushi_ffi_core::FfiError::new(
+                    code,
+                    format!("aligned unit {index}: {}", aacs_failure_reason(code)),
+                )
+                .report();
             }
         }
         *out_done = len / AACS_UNIT_LEN;
         status::OK
     })
+}
+
+/// [AacsDecoder::decrypt_unit] 失败码的原因（写进 `ffc_last_error`，Dart 的异常文案带上它）。
+fn aacs_failure_reason(code: i32) -> &'static str {
+    match code {
+        status::AACS_CLEAR_UNIT_INVALID => {
+            "marked unencrypted but its TS sync bytes are wrong (damaged data, not a key problem)"
+        }
+        status::AACS_UNIT_CORRUPT => {
+            "no unit key yields valid TS although the keys are proven (or a sector is zero-filled): damaged data"
+        }
+        status::AACS_NO_MATCHING_KEY => {
+            "no unit key yields valid TS and none is proven yet: key mismatch, unsupported protection, or damaged data"
+        }
+        _ => "decryption failed",
+    }
 }
 
 /// AES-128 ECB 原地解 `len` 字节（16 的倍数）。AACS unit key 表解密用。
@@ -442,6 +462,35 @@ mod tests {
         let mut dec = AacsDecoder::new(&[[1u8; 16]]);
         assert_eq!(dec.decrypt_unit(&mut unit), status::AACS_NO_MATCHING_KEY);
         assert_eq!(unit, original);
+    }
+
+    /// 批量解在第几个单元失败、为什么，写进 `ffc_last_error`（Dart 的 AacsUnitDecryptException 文案带上它）。
+    #[test]
+    fn decrypt_units_reports_failed_unit_and_reason_via_last_error() {
+        let key = [1u8; 16];
+        let mut buf = [
+            encrypt_unit(&key, &plain_unit(1)),
+            encrypt_unit(&[9u8; 16], &plain_unit(2)),
+        ]
+        .concat();
+        let handle = Box::into_raw(Box::new(AacsDecoder::new(&[key])));
+        let mut done = 0usize;
+        let code = unsafe {
+            ffc_crypto_aacs_decrypt_units(handle, buf.as_mut_ptr(), buf.len(), &mut done)
+        };
+        assert_eq!(code, status::AACS_UNIT_CORRUPT);
+        assert_eq!(done, 1);
+        let raw = crate::ffc_last_error();
+        assert!(!raw.is_null(), "failure must record ffc_last_error");
+        let json = unsafe { std::ffi::CStr::from_ptr(raw) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { crate::ffc_free_string(raw) };
+        assert!(
+            json.contains("\"message\":\"aligned unit 1: no unit key"),
+            "{json}"
+        );
+        unsafe { ffc_crypto_aacs_close(handle) };
     }
 
     #[test]
