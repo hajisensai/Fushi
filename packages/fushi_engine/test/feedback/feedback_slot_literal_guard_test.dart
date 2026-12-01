@@ -6,10 +6,10 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// 手写槽位个数的正则（`s[0-2]` / `f[0-2]`），任何一行出现都算。
+/// 手写槽位个数的正则（`s[0-2]` / `f[0-2]`），任何一行出现都算。只认单个数字区间
+/// `[0-<d>]`，`f[0-9a-f]` 这类十六进制字符类不算。
 final List<RegExp> _slotRegExps = <RegExp>[
-  RegExp(r'''[\^(|]s\[0-'''),
-  RegExp(r'''[\^(|]f\[0-'''),
+  RegExp(r'''[\^(|][sf]\[0-[0-9]\]'''),
 ];
 
 /// 槽位字面量（`'s0'` / `'f0'` / `'v0'`、`slot == 'log'`），只在提到 slot 的行里算
