@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/illustrations_viewer_page.dart';
+import '../helpers/shortcut_scope.dart';
 import 'package:fushi_audio/fushi_audio.dart' show ReaderPositionRepository;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/epub/epub_book.dart' show EpubImageRef;
@@ -112,23 +113,25 @@ void main() {
   /// 画廊页从一个空壳首页 push 出去（与书架一致），「跳转」要能真 pop 回来。
   Widget buildApp() {
     return TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (BuildContext context) => TextButton(
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => IllustrationsViewerPage(
-                    bookTitle: 'Book',
-                    extractDir: extractDir.path,
-                    bookUid: bookUid,
-                    database: db,
-                    onJumpTo: (EpubImageRef ref) async => jumped.add(ref),
+      child: withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (BuildContext context) => TextButton(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => IllustrationsViewerPage(
+                      bookTitle: 'Book',
+                      extractDir: extractDir.path,
+                      bookUid: bookUid,
+                      database: db,
+                      onJumpTo: (EpubImageRef ref) async => jumped.add(ref),
+                    ),
                   ),
                 ),
+                child: const Text('open'),
               ),
-              child: const Text('open'),
             ),
           ),
         ),

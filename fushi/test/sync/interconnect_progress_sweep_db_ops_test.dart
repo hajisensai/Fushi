@@ -23,6 +23,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/interconnect_legacy_host_scope.dart';
@@ -214,12 +215,7 @@ void main() {
       dictionaryResourceRoot: tmp,
       audioDatabaseRoot: tmp,
       tempDir: tmp,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
   });
 
@@ -269,7 +265,7 @@ void main() {
     final SyncRunReport report = SyncRunReport();
     counter.reset();
     counter.recording = true;
-    await orch.syncVideoProgressLiveForTest(report, backend);
+    await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
     counter.recording = false;
     expect(report.errors, isEmpty, reason: '${report.errors}');
     return report;
@@ -434,7 +430,9 @@ void main() {
       final SyncRunReport report = SyncRunReport();
       counter.reset();
       counter.recording = true;
-      await orch.syncAudiobookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{
+        SyncKindId.audiobookProgress,
+      });
       counter.recording = false;
       expect(report.errors, isEmpty, reason: '${report.errors}');
       return report;
@@ -522,7 +520,7 @@ void main() {
       final SyncRunReport report = SyncRunReport();
       counter.reset();
       counter.recording = true;
-      await orch.syncBookProgressLiveForTest(report, backend);
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookProgress});
       counter.recording = false;
       expect(report.errors, isEmpty, reason: '${report.errors}');
       return report;

@@ -26,6 +26,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
@@ -225,24 +226,20 @@ void main() {
       dictionaryResourceRoot: work,
       audioDatabaseRoot: work,
       tempDir: work,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
     final SyncRunReport report = SyncRunReport();
-    await orch.syncVideoProgressLiveForTest(report, backend);
+    await orch.runKinds(report, const <SyncKindId>{SyncKindId.videoProgress});
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.conflicts, isEmpty);
     expect(await readLocalRemoteVideoPosition(db, _uid), (
       positionMs: 50000,
       updatedAtMs: _t2,
     ), reason: 'sweep 已把 host 的新断点落进本机库');
-    // 根因现场：sweep 只写库，偏好仓库的内存缓存仍是本机自己写的旧断点。读缓存
-    // 再与旧清单快照做 LWW，正是修复前的开播判定——得出 20 s。
-    expect(prefs.getPref(videoRemotePositionPrefKey(_uid)), 20000);
+    // 修复前的根因现场是「sweep 只写库，偏好仓库的内存缓存仍是本机自己写的旧断点」。
+    // 偏好缓存现在跟着本连接的提交走（PrefsCore 的提交报告），sweep 落库后缓存也是新断点；
+    // 开播判定照旧读库，不依赖这一点。下面那次 LWW 是修复前拿旧断点算出的 20 s。
+    expect(prefs.getPref(videoRemotePositionPrefKey(_uid)), 50000);
     expect(
       resolvePositionLww(
         localPositionMs: 20000,
@@ -301,14 +298,11 @@ void main() {
       dictionaryResourceRoot: work,
       audioDatabaseRoot: work,
       tempDir: work,
-      syncStats: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{SyncToggle.favorites},
     );
-    await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
+    await orch.runKinds(SyncRunReport(), const <SyncKindId>{
+      SyncKindId.videoProgress,
+    });
 
     final int resumeMs = await resolveRemoteVideoResumeMs(
       db: db,

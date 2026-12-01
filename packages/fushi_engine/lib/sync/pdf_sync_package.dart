@@ -110,12 +110,3 @@ bool containsPdfMagic(List<int> head) {
   }
   return false;
 }
-
-/// 从 `/api/capabilities` 解码结果读 host 能否接收推来的 PDF 书
-/// （`liveLibrary.pdfBooks`）。老 host / 无头服务端 / 形状不对一律 false。
-bool interconnectHostAcceptsPdfBooks(Object? capabilities) {
-  if (capabilities is! Map) return false;
-  final Object? live = capabilities['liveLibrary'];
-  if (live is! Map) return false;
-  return live[kLiveLibraryPdfBooksCapability] == true;
-}

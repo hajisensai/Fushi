@@ -21,6 +21,7 @@ import 'package:fushi/src/ops/ctl_library_manage_routes.dart'
 import 'package:fushi/src/ops/ctl_library_shelf.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
+import '../helpers/memory_prefs.dart';
 
 class _NoAi implements AiSettingsSource {
   @override
@@ -56,6 +57,8 @@ Matcher _status(int status) => throwsA(
 );
 
 void main() {
+  // 来源偏好（覆盖书名等）只读写接了库的 PrefsCore：整份文件接一份装载好的内存库。
+  declareMemoryMediaSourceDb();
   late FushiDatabase db;
   late LibraryCtlShelf shelf;
   late List<CtlRoute> routes;

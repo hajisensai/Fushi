@@ -320,7 +320,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
             : sections;
         _planning = false;
       });
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.buildPlan', e, stack);
       if (!mounted || generation != _planGeneration) return;
       setState(() {
@@ -642,7 +642,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
     } on TtsCastAnnotateFailure catch (failure) {
       _annotateFailureCode = failure.code;
       _annotateFailureText = ttsCastAnnotateFailureText(failure);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.annotate', e, stack);
       _annotateFailureCode = 'internal';
       _annotateFailureText = t.audiobook_studio_cast_failed(
@@ -962,7 +962,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
             ? t.audiobook_studio_no_voice
             : ttsRenderFailureText(e.code),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.backfill', e, stack);
       FushiToast.show(msg: t.audiobook_studio_failure_internal);
     }
@@ -1207,7 +1207,7 @@ class _TtsStudioPageState extends State<TtsStudioPage> {
       if (failure.code != TtsFailureCode.cancelled) {
         FushiToast.show(msg: ttsFailureText(failure));
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.preview', e, stack);
       FushiToast.show(msg: t.audiobook_studio_failure_internal);
     } finally {

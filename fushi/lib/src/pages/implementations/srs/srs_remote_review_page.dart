@@ -57,17 +57,13 @@ class SrsRemoteHostConnector {
   /// 本机的排程内核（[SrsRemoteStore.engine]：评分在主机上算，本机这份只给在本机算的展示用）。
   final FsrsEngine engine;
 
-  /// 互联配置在 app 库里；库还没开（启动早期 / 测试替身）时没有可用主机。
-  SyncRepository? get repository =>
-      app.isDatabaseOpen ? SyncRepository(app.database) : null;
+  /// 互联配置在 app 库里。远程复习只在初始化完成后的界面里用，库开着（测试同样接库）。
+  SyncRepository get repository => SyncRepository(app.database);
 
   /// 本机互联配置此刻允许连的已配对主机（只读本地库，不走网络：总开关、服务端模式、启用且有凭据的条目）。
   /// 缓存了主机列表的调用方每次复用前用它对账。
-  Future<List<InterconnectHostTarget>> configured() async {
-    final SyncRepository? repo = repository;
-    if (repo == null) return const <InterconnectHostTarget>[];
-    return configuredInterconnectHostTargets(repo);
-  }
+  Future<List<InterconnectHostTarget>> configured() =>
+      configuredInterconnectHostTargets(repository);
 
   /// 探一台主机远程复习的代（默认走网络探 `/api/capabilities`，[probeSrsRemoteGeneration]）。测试替身换掉它，
   /// 「代 → 能不能接上 → 留哪些」的映射仍走真实的 [probeSrsRemoteHosts]。
@@ -78,16 +74,12 @@ class SrsRemoteHostConnector {
   Future<Map<String, SrsRemoteHostCompat>> probeHosts(
     List<InterconnectHostTarget> candidates,
   ) async {
-    final SyncRepository? repo = repository;
-    if (repo == null || candidates.isEmpty) {
-      return const <String, SrsRemoteHostCompat>{};
-    }
-    return probeSrsRemoteHosts(repo, candidates, probe: generationProbe);
+    if (candidates.isEmpty) return const <String, SrsRemoteHostCompat>{};
+    return probeSrsRemoteHosts(repository, candidates, probe: generationProbe);
   }
 
-  /// 复习首页「已配对设备」的落盘缓存（[kSrsHomePairedCachePrefKey]）；库还没开时 null（之后再读）。
-  String? readHomeCache() {
-    if (!app.isDatabaseOpen) return null;
+  /// 复习首页「已配对设备」的落盘缓存（[kSrsHomePairedCachePrefKey]）；没装载就读抛。
+  String readHomeCache() {
     final Object? raw = app.prefsRepo.getPref(
       kSrsHomePairedCachePrefKey,
       defaultValue: '',
@@ -95,9 +87,8 @@ class SrsRemoteHostConnector {
     return raw is String ? raw : '';
   }
 
-  /// 写回 [readHomeCache] 读的那份；空串 = 没有缓存。库没开时不写。
+  /// 写回 [readHomeCache] 读的那份；空串 = 没有缓存。
   Future<void> writeHomeCache(String value) async {
-    if (!app.isDatabaseOpen) return;
     await app.prefsRepo.setPref(kSrsHomePairedCachePrefKey, value);
   }
 
@@ -106,7 +97,6 @@ class SrsRemoteHostConnector {
 
   /// 本机当前配置的 profile uid：主机提供几份 profile 时直接打开同一份（见 [SrsRemoteStore.connect]）。
   Future<String?> _localProfileUid() async {
-    if (!app.isDatabaseOpen) return null;
     try {
       return await app.database.profileUidOf(
         await app.database.resolveActiveProfileId(),
@@ -123,10 +113,6 @@ class SrsRemoteHostConnector {
     InterconnectHostTarget target, {
     SrsRemoteProfileChooser? chooseProfile,
   }) async {
-    final SyncRepository? repository = this.repository;
-    if (repository == null) {
-      throw StateError('app database is closed');
-    }
     final SrsRemoteHostClient client = SrsRemoteHostClient(
       repository: repository,
       peer: target.peer,

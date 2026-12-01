@@ -15,6 +15,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/memory_prefs.dart';
 
 /// TODO-831 行为守卫：关「退出后续播」(audiobookBackgroundPlay=false) 退出有声书时，
 /// 书架 [NowListeningMiniBar] 不得「先显一帧播放条再收起」。
@@ -103,6 +104,7 @@ void main() {
     (tester) async {
       installPlatform();
       final _MiniBarAppModel appModel = _MiniBarAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       // ProviderScope 拥有该 appModel 的生命周期，scope 拆除时会 dispose 它；这里
       // 不再额外 addTearDown(dispose)，否则二次 dispose 触发 ChangeNotifier 断言。
 
@@ -181,6 +183,7 @@ void main() {
     (tester) async {
       installPlatform();
       final _MiniBarAppModel appModel = _MiniBarAppModel();
+      await ensureMemoryPrefs(appModel, tester: tester);
       final AudiobookSession session = appModel.audiobookSession;
       await session.start(
         info: SessionBookInfo(
@@ -233,6 +236,7 @@ void main() {
   ) async {
     installPlatform();
     final _MiniBarAppModel appModel = _MiniBarAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final AudiobookSession session = appModel.audiobookSession;
     await session.start(
       info: SessionBookInfo(

@@ -14,6 +14,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(this._config) : super(testPlatformServices());
@@ -41,7 +43,11 @@ const QbConnectionConfig _explicitEmbedded = QbConnectionConfig(
   backend: QbConnectionConfig.backendEmbedded,
 );
 
-Widget _harness(TorrentSettingsScope scope, {bool embeddedSupported = true}) {
+Future<Widget> _harness(
+  WidgetTester tester,
+  TorrentSettingsScope scope, {
+  bool embeddedSupported = true,
+}) async {
   final FushiDatabase db = FushiDatabase.forTesting(
     DatabaseConnection(NativeDatabase.memory()),
   );
@@ -54,6 +60,8 @@ Widget _harness(TorrentSettingsScope scope, {bool embeddedSupported = true}) {
     });
   final AppModel appModel = _TestAppModel(_explicitEmbedded)
     ..themeNotifier = themeNotifier;
+  // 页面读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  await wireMemoryPrefs(appModel, tester: tester, db: db);
   addTearDown(() async {
     themeNotifier.dispose();
     await db.close();
@@ -87,7 +95,7 @@ void main() {
     testWidgets('${scope.name} disposal does not initialize hidden fields', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(_harness(scope));
+      await tester.pumpWidget(await _harness(tester, scope));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
@@ -102,7 +110,9 @@ void main() {
   testWidgets('common controls remain visible without advanced forms', (
     WidgetTester tester,
   ) async {
-    await tester.pumpWidget(_harness(TorrentSettingsScope.common));
+    await tester.pumpWidget(
+      await _harness(tester, TorrentSettingsScope.common),
+    );
     await tester.pumpAndSettle();
     // 下载根搬到了通用的「下载位置」分组（DownloadLocationSection，BUG-4702），
     // torrent 区不再重复一份。
@@ -121,7 +131,9 @@ void main() {
   testWidgets(
     'advanced page exposes real field search targets without common duplicates',
     (WidgetTester tester) async {
-      await tester.pumpWidget(_harness(TorrentSettingsScope.advanced));
+      await tester.pumpWidget(
+        await _harness(tester, TorrentSettingsScope.advanced),
+      );
       await tester.pumpAndSettle();
       expect(find.text(t.video_setting_torrent_memory_limit), findsOneWidget);
       expect(find.text(t.video_setting_qb_category), findsOneWidget);
@@ -140,7 +152,11 @@ void main() {
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(
-      _harness(TorrentSettingsScope.connection, embeddedSupported: false),
+      await _harness(
+        tester,
+        TorrentSettingsScope.connection,
+        embeddedSupported: false,
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.text(t.video_setting_qb_url), findsOneWidget);

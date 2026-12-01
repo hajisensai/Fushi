@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart' show PrefCodec;
+import 'package:fushi_core/fushi_core.dart' show PrefCodec, PrefsOverlay;
 import 'package:fushi_engine/media/media_pref_keys.dart'
     show
         dbSourcePrefKey,
@@ -227,13 +227,17 @@ class WorkProfileSession {
 /// 进程内唯一的作品级配置覆盖层登记处（见 [WorkProfileSession]）。
 ///
 /// 多个作品同时「打开」时（阅读器开着又启动了游戏），**最近进入**的会话生效；任一持有者
-/// 离开只撤掉自己那一层。读侧（`PreferencesRepository` / `MediaSource` / `ReaderSettings` /
-/// `ThemeNotifier` / 制卡用的 Anki 设置存储 / 本机查词）在没有会话时与引入覆盖层之前逐字节
-/// 一致。
+/// 离开只撤掉自己那一层。
+///
+/// 偏好这一半是 [PrefsCore] 的叠加层（[PrefsOverlay]）：作品级键的读先看会话、写改道进会话，
+/// 装上 / 撤下时由 [PrefsCore] 按键 diff 发信号并发「偏好快照替换」事件。偏好的读写一律经
+/// `appPrefsCore`，**不要**在别处直接问本类「这个键归不归会话管」再自己分流——那正是以前
+/// 四份镜像缓存各写一遍、漏一处就读写错层的写法。本类另外承载的（查词视图、Anki 字段）
+/// 照旧直接读。
 ///
 /// 进程（isolate）级状态：Android `:popup` 进程 / 悬浮词典 engine 各有一份，主进程经
 /// [kWorkProfileSessionPrefKey] 发布当前会话，弹窗侧镜像进同一套覆盖层。
-class WorkProfileScope extends ChangeNotifier {
+class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
   WorkProfileScope._();
 
   /// 进程唯一实例（与 `ReaderFushiSource.readerSettings` 同为进程级状态）。
@@ -314,23 +318,25 @@ class WorkProfileScope extends ChangeNotifier {
   /// 本机查词应按哪份配置的视图过滤词典；null = App 当前生效的词典设置。
   ProfileSettingsView? get lookupView => active?.view;
 
-  /// 会话是否接管 [key]：有会话且 [key] 是作品级键。
-  bool overrides(String key) => active != null && isWorkScopedPrefKey(key);
+  // ── PrefsOverlay ────────────────────────────────────────────────
 
-  /// 会话里 [key] 的原始编码值（调用方先确认 [overrides]）；null = 绑定配置里没有这个键
-  /// （按默认值，与切到该配置后的行为一致）。
-  String? scopedRaw(String key) => active?.prefs[key];
+  @override
+  bool get isActive => active != null;
 
-  /// 全局偏好 [global] 叠上当前会话后的整份偏好：作品级键整体换成会话里的那一份。没有会话
-  /// 时原样返回 [global]（同一个对象）。
-  Map<String, String> effectivePrefs(Map<String, String> global) {
+  @override
+  bool covers(String key) => isWorkScopedPrefKey(key);
+
+  /// 会话里 [key] 的原始编码值；null = 没有会话，或绑定配置里没有这个键（按默认值，与切到
+  /// 该配置后的行为一致）。
+  @override
+  String? overlayRaw(String key) => active?.prefs[key];
+
+  @override
+  Map<String, String> overlaySnapshot() {
     final WorkProfileSession? session = active;
-    if (session == null) return global;
-    return <String, String>{
-      for (final MapEntry<String, String> e in global.entries)
-        if (!isWorkScopedPrefKey(e.key)) e.key: e.value,
-      ...session.prefs,
-    };
+    return session == null
+        ? const <String, String>{}
+        : Map<String, String>.of(session.prefs);
   }
 
   /// 会话内写入次数（每次 [write] / [writeAnki] 递增）。装上 / 撤下会话走 [notifyListeners]，
@@ -338,7 +344,8 @@ class WorkProfileScope extends ChangeNotifier {
   final ValueNotifier<int> writeRevision = ValueNotifier<int>(0);
 
   /// 会话内写入作品级键 [key]（[raw] 为 null = 删除）：内存同步改、绑定配置的持久层异步写。
-  /// 调用方先确认 [overrides]。
+  /// 只由 [PrefsCore] 在确认会话接管这个键之后调用。
+  @override
   Future<void> write(String key, String? raw) async {
     final WorkProfileSession? session = active;
     if (session == null) return;
