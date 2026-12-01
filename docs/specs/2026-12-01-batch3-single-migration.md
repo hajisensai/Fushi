@@ -19,7 +19,7 @@
 | L1 漫画进度单表 | 不加表；本地卷进度搬进 `manga_chapter_states`，`reader_positions` 里的漫画行删除 | `l1/manga` | 无 |
 | M2 源偏好 / LNReader 入库 | 源偏好不改 schema；LNReader 新表 `lnreader_stores`、`lnreader_plugins`、`lnreader_plugin_storage` | 无（DDL 在 `s01`） | `m2/lnreader_import` |
 | N1 删旧 JSON 计划系统 | 不改 schema | 无 | `n1/legacy_plans_final` |
-| B5 host 身份 | 不改 schema，不做批量迁移；连上 host 拿到真实 hostId 时运行期单事务补行 | 无 | 无 |
+| B5 host 身份 | 不改 schema，不做批量迁移；连上 host 拿到真实 hostId 时运行期单事务补行（落地为启动归并 + 写口归并，见 §3.12 末「落地偏离」） | 无 | 无 |
 
 结论先行：
 
@@ -480,6 +480,16 @@ Jimaku 意图、非视频内容种类已被导入器映射进 `video_download_jo
 - `HostIdentity`（`fushi_engine` 纯 Dart）：sealed，`HostIdentity.hostId(id)` / `HostIdentity.credentialScope(tag)`；`HostIdentity.of(FushiClientUrl, candidates)` 是唯一的身份口径。删除 `remoteDictionaryHostIdOf` 的 URL 分支（`sync_repository.dart:182-194`）、`video_remote_client.dart:73` 与 `remote_book_source_host.dart:37` 的自造口径、`InterconnectHostRef.legacyUrl`；守卫禁止 `hostId ??` 与 `.hostId == null` 出现在 `HostIdentity` 之外。
 - 领养事务 `adoptRealHostId(url, hostId)`：在一个库事务里补 `FushiClientUrl.hostId`（偏好 JSON）、把 `remote_dictionary_metadata.host_id` 从 URL 伪 id 改为真实 id、改 profile 键（`profile_repository.dart` `remoteDictionaryHostIdOfProfileKey`）、把 `sync_baselines` 的凭据作用域槽并入 hostId 槽（沿用现有 `predecessorTags` 语义，`interconnect_sync_backend.dart:629-650`）。重复调用是空操作。
 - 「按 host 显式绑定会话、多 host 逐台同步」是用户可见的范围扩大，修正版已要求单列拍板，不在本批。
+
+**落地偏离（B5 实现 PR #4751 回写，复审 nit）**：实现与上面两处不同，都比原设计更彻底，仍不自造 id。
+
+- **规范键的选法**：按 host 记账的键只有一个规范键 `HostIdentity.key`。hostId 身份取 hostId；凭据作用域的 key 不是 `credentialScope(tag)` 的标签，而是同一份凭据、认不出 hostId 的老地址里**地址伪 id 字典序最小**的那一条（与列表顺序无关；只有一条老地址的 host 升级前后键不变，存量最多的形态零变化）。凭据标签只进基线槽（`baselineTag`）。
+- **归并时机：启动归并 + 写口归并，不做「读时归一」**。旧口径「每条地址各自的伪 id」落库的键是这台 host 的别名（`HostIdentityBook.legacyKeysOf`）。两个时机把别名、前任键在一个库事务里并进规范键（`hostKeyMerges` → `host_keyed_state.dart` 的 `mergeHostKeyedState`），读侧只认规范键，不在每个读点各做一遍归一：
+  - **写口**：配对事实唯一写路径 `SyncRepository._updatePairing` 在写配对列表的同一事务里按写入前后两本账归并（学到 / 认领到 hostId、换凭据、规范键随老地址增删而变）。原设计的 `adoptRealHostId` 就是这条写口的一个特例，不另设入口。
+  - **启动**：`AppModel` 在仓库装载后、按 host 记账的服务启动前调一次 `SyncRepository.settleHostKeys()`，收编升级前就存在、不会经历任何一次写入的别名（被认领的老地址、同一凭据下的多条老地址）。幂等。
+  - **会话跟随**：`InterconnectSyncBackend` 单例跟随配对写入广播（`fushiClientUrlsRevision`）重读账本、重算已选候选的身份；身份变了自增作用域序号，在途钉住调用放弃，之后的写入落到新键。
+- **启动归并失败的降级**：`settleHostKeys` 失败只记日志、不挡启动（捕获后继续运行，有意为之）。代价是别名名下的状态在下次启动归并成功前读不到（数据还在别名键下，没有被删；归并时同一行在规范键下已存在则以规范键为准），下次启动重来。挡启动换来的是整个 app 打不开，比暂时读不到几条按 host 记账的偏好更糟。
+- **残留**：复习库（SRS）的同步目录键在 SRS store 里，够不到配对库的事务，登记为 BUG-5720（升级当下就会对两类用户触发一次整库重传，见该文件）。
 
 ## 4. 备份格式与兼容
 
