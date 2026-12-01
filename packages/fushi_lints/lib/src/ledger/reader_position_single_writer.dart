@@ -5,9 +5,10 @@ import 'ledger.dart';
 ///
 /// 两层不变式：
 /// - **库层**（全 app 作用域）：`reader_positions` 只经单一进度仓 `ReaderProgressStore`
-///   （`fushi_audio`）写入；进度仓内部通往落库的引用也逐个登记（[kernelKind]）。数据库写入 API、表对象、companion、manager API 在进度仓之外
-///   一处都没有（BUG-5655 收口后存量为 0）；手写 SQL 改这张表只有备份导出清空副本里的
-///   进度一处（[sqlKind]）。
+///   （`fushi_audio`）写入。数据库写入 API、表对象、companion、manager API 在进度仓之外
+///   一处都没有（BUG-5655 收口后存量为 0）；进度仓里通往落库的引用只能出现在打了
+///   `@progressWriter` 的写口里（[unmarkedKind]，额度恒为 0）；手写 SQL 改这张表只有
+///   备份导出清空副本里的进度一处（[sqlKind]）。
 /// - **页面层**（[pagePrefixes]）：阅读器页面只有一个位置所有者，没有位置的镜像字段
 ///   （架构重构 G1）。
 ///
@@ -41,12 +42,18 @@ abstract final class ReaderPositionWriters {
   /// （`ReaderProgressStore.commit` / `commitAll`、`ReaderProgressSession.commit`）。
   static const String commitKind = 'progressCommit';
 
-  /// 进度仓内部通往落库的引用（只在 [storeEntry] 里判）：调私有落库内核
-  /// （`_commit` / `_commitInTransaction`，也打 `@progressWriter`）、调数据库写入 API、
-  /// 碰表对象或 manager API。公开写口能不能被 [commitKind] 认出来取决于定义处记不记得
-  /// 打注解；这一类按进度仓里一定会经过的地方计数，新加一个公开写口（打没打注解都
-  /// 一样）都会让进度仓的计数超额。
-  static const String kernelKind = 'progressKernel';
+  /// 进度仓里不在写口里的落库引用（只在 [storeEntry] 里判，额度恒为 0）：调数据库写入
+  /// API、碰表对象或 manager API、引用打了 `@progressWriter` 的成员（含私有落库内核
+  /// `_commit` / `_commitInTransaction`），所在的成员却不是打了 `@progressWriter` 的
+  /// 方法 / getter / setter / 顶层函数（没打注解的这些成员、字段或顶层变量的初始化式、
+  /// 构造函数）。
+  ///
+  /// [commitKind] 按注解认写口，这一类保证注解不靠定义处自愿：进度仓里一个成员只要
+  /// 碰到落库路径（直接碰，或委托给别的写口 / 拿它的 tear-off），它自己就必须是打了
+  /// 注解的写口，外部对它的每个引用于是都进 [commitKind] 的账。字段 / 构造函数持有
+  /// 落库路径（`_k = _commitInTransaction`）一律报：字段上的注解不跟到它的隐式 getter，
+  /// 外部引用认不出来，所以写口只能是方法 / getter / setter / 顶层函数。
+  static const String unmarkedKind = 'progressUnmarkedWriter';
 
   /// 位置机的唯一持有者：驱动器自己新建它。
   static const String driverEntry =
@@ -143,14 +150,6 @@ abstract final class ReaderPositionWriters {
       '备份合并导入：src 库的阅读位置整批经进度仓 commitAll（来源更新 / 只补缺才落）',
     ),
     Allowance(
-      storeEntry,
-      kernelKind,
-      5,
-      '进度仓内部通往落库的引用：commit 与会话 commit 调 _commit（2）、_commit 与 '
-      'commitAll 调 _commitInTransaction（2）、_commitInTransaction 调 '
-      'upsertReaderPosition（1）',
-    ),
-    Allowance(
       'fushi/lib/src/sync/backup_service.dart',
       sqlKind,
       1,
@@ -176,13 +175,13 @@ abstract final class ReaderPositionWriters {
       ownerKind,
       mirrorKind,
       commitKind,
-      kernelKind,
+      unmarkedKind,
     },
     allowances: exemptions,
     uncounted: <String, List<String>>{
       ownerKind: <String>[driverEntry],
-      // 进度仓里的数据库写入与表对象算 [kernelKind]；companion 是裁决拼整行的正常写法，
-      // 不计。
+      // 进度仓里写口内的数据库写入与表对象不报、写口外的算 [unmarkedKind]；companion
+      // 是裁决拼整行的正常写法，不计。
       tableKind: <String>[storeEntry],
     },
   );

@@ -148,6 +148,23 @@ Future<void> f(FushiDatabase db) async {
             t.lintAt(src, 'commitAll', occurrence: 2),
           ]);
         },
+    // 写口不只是类上的方法：打了注解的 getter（交出 tear-off）与顶层函数同样认。
+    'markedGetterAndTopLevel_reported': (ReaderPositionWriterTest t) async {
+      const String src = '''
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart';
+
+Future<void> f(FushiDatabase db) async {
+  await adoptProgress(const ReaderProgressWrite());
+  await ReaderProgressStore(db).adopter(const ReaderProgressWrite());
+}
+''';
+      final String path = t.writePackageFile(_otherPage, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'adoptProgress'),
+        t.lintAt(src, 'adopter'),
+      ]);
+    },
     'commitAll_overrideInSubclass_reported':
         (ReaderPositionWriterTest t) async {
           const String src = '''
@@ -396,22 +413,24 @@ class PageState {
     },
   });
 
-  // 复审变异（BUG-5655 第 4 轮）：公开写口靠 `@progressWriter` 认，可注解是定义处自愿
-  // 加的。进度仓里新加一个公开写口、不打注解、直接调私有内核（或直接写库 / 拿表对象
-  // 写），它的调用方就不进 commitKind。现在进度仓文件里每个通往落库的引用都登记，
-  // 新写口不管打没打注解都会让计数超额。
-  defineRuleTests<ReaderProgressKernelTest>(
-    ReaderProgressKernelTest.new,
-    <String, RuleCase<ReaderProgressKernelTest>>{
-      'kernel_exactAllowance_clean': (ReaderProgressKernelTest t) async {
+  // 复审变异（BUG-5655 第 4、5 轮）：公开写口靠 `@progressWriter` 认，注解要是定义处
+  // 自愿加的，进度仓里新加一个不打注解的写口（直接调内核、直接写库、委托给已有写口、
+  // 拿内核的 tear-off），它的调用方就不进 commitKind。第 4 轮按「进度仓里通往落库的
+  // 引用总数」守，第 5 轮复审证伪：新写口接手一处已有引用（批量写口改成委托给单条写口、
+  // 内核 tear-off 存进字段）总数不变。现在按结构守：碰到落库路径的成员自己必须是打了
+  // 注解的方法，否则当场报 progressUnmarkedWriter（额度恒为 0）。
+  defineRuleTests<ReaderProgressStoreFileTest>(
+    ReaderProgressStoreFileTest.new,
+    <String, RuleCase<ReaderProgressStoreFileTest>>{
+      'store_allWritersMarked_clean': (ReaderProgressStoreFileTest t) async {
         final String path = t.writePackageFile(
-          ReaderProgressKernelTest.storeInPackage,
+          ReaderProgressStoreFileTest.storeInPackage,
           _store(),
         );
         await t.assertNoDiagnosticsInFile(path);
       },
-      'kernel_unmarkedWriterCallingKernel_reported':
-          (ReaderProgressKernelTest t) async {
+      'store_unmarkedWriterCallingKernel_reported':
+          (ReaderProgressStoreFileTest t) async {
             final String src = _store(
               extra: '''
 
@@ -419,27 +438,20 @@ class PageState {
 ''',
             );
             final String path = t.writePackageFile(
-              ReaderProgressKernelTest.storeInPackage,
+              ReaderProgressStoreFileTest.storeInPackage,
               src,
             );
-            await t.assertDiagnosticsInFile(
-              path,
-              _kernelSites(
-                t,
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(
                 src,
-                extra: <ExpectedDiagnostic>[
-                  t.lintAt(
-                    src,
-                    '_commitInTransaction(w)',
-                    occurrence: 2,
-                    length: 20,
-                  ),
-                ],
+                '_commitInTransaction(w)',
+                occurrence: 2,
+                length: '_commitInTransaction'.length,
               ),
-            );
+            ]);
           },
-      'kernel_unmarkedWriterViaDriftTable_reported':
-          (ReaderProgressKernelTest t) async {
+      'store_unmarkedWriterViaDriftTable_reported':
+          (ReaderProgressStoreFileTest t) async {
             final String src = _store(
               extra: '''
 
@@ -448,27 +460,113 @@ class PageState {
 ''',
             );
             final String path = t.writePackageFile(
-              ReaderProgressKernelTest.storeInPackage,
+              ReaderProgressStoreFileTest.storeInPackage,
               src,
             );
-            await t.assertDiagnosticsInFile(
-              path,
-              _kernelSites(
-                t,
-                src,
-                extra: <ExpectedDiagnostic>[t.lintAt(src, 'readerPositions')],
-              ),
-            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, 'readerPositions'),
+            ]);
           },
-      'kernel_removedPath_isStale': (ReaderProgressKernelTest t) async {
-        final String path = t.writePackageFile(
-          ReaderProgressKernelTest.storeInPackage,
-          _store().replaceFirst('_commit(w);', 'Future<void>.value();'),
-        );
-        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-          t.staleAllowance(),
-        ]);
-      },
+      // 第 5 轮变异 (a)：批量写口改成委托给新加的、没打注解的单条写口，进度仓里对内核
+      // 的引用总数不变。
+      'store_delegateToUnmarkedWriter_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src =
+                _store(
+                  extra: '''
+
+  Future<void> adoptOne(ReaderProgressWrite w) => _commitInTransaction(w);
+''',
+                ).replaceFirst(
+                  'await _commitInTransaction(w);',
+                  'await adoptOne(w);',
+                );
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(
+                src,
+                '_commitInTransaction(w)',
+                occurrence: 1,
+                length: '_commitInTransaction'.length,
+              ),
+            ]);
+          },
+      // 第 5 轮变异 (b)：内核的 tear-off 存进字段，批量写口和新写口都调字段。
+      'store_fieldHoldsKernelTearOff_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  late final Future<void> Function(ReaderProgressWrite) _k =
+      _commitInTransaction;
+
+  Future<void> adopt(ReaderProgressWrite w) => _k(w);
+''',
+            ).replaceFirst('await _commitInTransaction(w);', 'await _k(w);');
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(
+                src,
+                '_commitInTransaction;',
+                length: '_commitInTransaction'.length,
+              ),
+            ]);
+          },
+      // 委托给已有的公开写口也是碰到落库路径；getter 交出 tear-off 同样要打注解。
+      'store_unmarkedDelegateAndGetter_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  Future<void> commitLater(ReaderProgressWrite w) => commit(w);
+
+  Future<void> Function(ReaderProgressWrite) get adopter => commit;
+
+  @progressWriter
+  Future<void> Function(ReaderProgressWrite) get markedAdopter => commit;
+''',
+            );
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lint(src.indexOf('=> commit(w);') + 3, 'commit'.length),
+              t.lint(src.indexOf('=> commit;') + 3, 'commit'.length),
+            ]);
+          },
+      // 写口里的闭包、局部函数算在写口里；构造函数持有落库路径照报。
+      'store_closureInWriter_clean_constructorReported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src =
+                _store(
+                  extra: '''
+
+  @progressWriter
+  Future<void> commitEach(List<ReaderProgressWrite> ws) async {
+    Future<void> one(ReaderProgressWrite w) => _commit(w);
+    await Future.wait(ws.map((ReaderProgressWrite w) => _commit(w)));
+    await one(const ReaderProgressWrite());
+  }
+''',
+                ).replaceFirst(
+                  'Store(this._db);',
+                  'Store(this._db) {\n    _commit.hashCode;\n  }',
+                );
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, '_commit.hashCode', length: '_commit'.length),
+            ]);
+          },
     },
   );
 
@@ -509,8 +607,8 @@ class PageState {
       ReaderPositionWriters.ledger.uncounted[ReaderPositionWriters.ownerKind],
       <String>[ReaderPositionWriters.driverEntry],
     );
-    // 进度仓里的数据库写入不再整文件不计数，而是按通往落库的引用逐个登记
-    // （kernelKind）；只有 companion（tableKind）在进度仓里不计。
+    // 进度仓里的数据库写入与表对象只许在 @progressWriter 写口里（写口外算
+    // unmarkedKind，额度恒为 0）；只有 companion（tableKind）在进度仓里不计。
     expect(
       ReaderPositionWriters.ledger.uncounted[ReaderPositionWriters.writeKind],
       null,
@@ -520,12 +618,11 @@ class PageState {
       <String>[ReaderPositionWriters.storeEntry],
     );
     expect(
-      <String>[
-        for (final Allowance a in ReaderPositionWriters.exemptions)
-          if (a.kind == ReaderPositionWriters.kernelKind)
-            '${a.path}:${a.count}',
-      ],
-      <String>['${ReaderPositionWriters.storeEntry}:5'],
+      ReaderPositionWriters.exemptions.where(
+        (Allowance a) => a.kind == ReaderPositionWriters.unmarkedKind,
+      ),
+      <Allowance>[],
+      reason: '进度仓里碰到落库路径的成员一律是 @progressWriter 写口',
     );
     expect(
       ReaderPositionWriters.ledger.appliesTo('fushi/lib/src/sync/x.dart'),
@@ -535,7 +632,8 @@ class PageState {
 }
 
 /// 进度仓文件本身（测试包放在 `packages/fushi_audio`，仓库相对路径与账本的
-/// storeEntry 相同）。结构照抄真实进度仓：两个公开写口与会话写口经私有内核落库。
+/// storeEntry 相同）。结构照抄真实进度仓：两个公开写口与会话写口经私有内核落库，碰到
+/// 落库路径的成员都打了 `@progressWriter`。
 String _store({String extra = ''}) =>
     '''
 import 'package:fushi_audio/fushi_audio.dart';
@@ -574,20 +672,6 @@ class Session {
 }
 ''';
 
-/// [src] 里进度仓现有的 5 个通往落库的引用（按源码顺序，[extra] 插在第 4 个之后）。
-List<ExpectedDiagnostic> _kernelSites(
-  ReaderProgressKernelTest t,
-  String src, {
-  List<ExpectedDiagnostic> extra = const <ExpectedDiagnostic>[],
-}) => <ExpectedDiagnostic>[
-  t.lintAt(src, '_commit(w)', length: '_commit'.length),
-  t.lintAt(src, '_commitInTransaction(w)', length: 20),
-  t.lintAt(src, '_commitInTransaction(w)', occurrence: 1, length: 20),
-  t.lintAt(src, 'upsertReaderPosition'),
-  ...extra,
-  t.lintAt(src, '_commit(w)', occurrence: 1, length: '_commit'.length),
-];
-
 const String _navigation =
     'lib/src/pages/implementations/reader_fushi/navigation.part.dart';
 const String _shell = 'lib/src/pages/implementations/reader_fushi_page.dart';
@@ -602,8 +686,8 @@ class ReadingPositionDriver {
 }
 ''';
 
-/// 进度仓文件里的规则用例（[ReaderPositionWriters.kernelKind]）。
-class ReaderProgressKernelTest extends ReaderPositionWriterTest {
+/// 进度仓文件里的规则用例（[ReaderPositionWriters.unmarkedKind]）。
+class ReaderProgressStoreFileTest extends ReaderPositionWriterTest {
   @override
   String get packageDir => 'packages/fushi_audio';
 
@@ -691,8 +775,13 @@ class ReaderProgressStore {
   );
   @progressWriter
   Future<int> commitAll(List<ReaderProgressWrite> writes) async => 0;
+  @progressWriter
+  Future<void> Function(ReaderProgressWrite) get adopter => commit;
   Future<int> countLandings(List<ReaderProgressWrite> writes) async => 0;
 }
+
+@progressWriter
+Future<void> adoptProgress(ReaderProgressWrite write) async {}
 ''');
     newPackage('fushi_engine')
         .addFile('lib/epub/reading_position_machine.dart', '''

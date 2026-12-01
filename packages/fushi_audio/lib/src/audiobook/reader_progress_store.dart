@@ -279,10 +279,11 @@ final class ReaderProgressStore {
 /// （不按方法名写死）：每个引用打了它的成员（含子类覆写、tear-off、级联）的地方都要在
 /// 账本里登记。进度仓 / 会话新增会落库的公开成员一律打上它。
 ///
-/// 私有的落库内核（[ReaderProgressStore._commit] / `_commitInTransaction`）也打：规则
-/// 把进度仓文件里对内核、数据库写入 API、表对象的每个引用算作 `progressKernel`，账本
-/// 按现有的确切次数登记。新加的公开写口就算忘了打注解，也一定要经过这些地方之一，
-/// 进度仓的计数随之超额——守口不靠定义处记得加注解。
+/// 私有的落库内核（[ReaderProgressStore._commit] / `_commitInTransaction`）也打。规则
+/// 要求本文件里碰到落库路径的成员（调数据库写入 API、碰表对象、引用打了本注解的成员，
+/// 含委托给已有写口和拿它们的 tear-off）自己就是打了本注解的方法 / getter / setter / 顶层
+/// 函数，否则报 `progressUnmarkedWriter`（额度恒为 0）；字段 / 构造函数持有落库路径一律
+/// 报。所以新写口忘了打注解写不出来，打了注解，外部对它的引用就进 `progressCommit` 的账。
 final class ProgressWriter {
   const ProgressWriter._();
 }
