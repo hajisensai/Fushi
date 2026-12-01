@@ -7,8 +7,10 @@
 /// 重认。现判据收进 `manga_ocr_volume_runner.dart`；凡触碰逐页缓存的宿主文件
 /// （引用了逐页缓存 API 的文件）不得自己 `.delete(`。
 ///
-/// 账本只记与逐页缓存无关、但同文件里确有的删除（键 = 文件，值 = 次数，附理由）；
-/// 数目必须与现状相等，新增删除要么改走入口，要么在这里写明理由。
+/// 账本只记与逐页缓存无关、但同文件里确有的删除（键 = 文件，值 = 每处删除的接收者
+/// 表达式，按出现顺序，附理由）；必须与现状逐项相等。只记次数时，把一处允许的删除
+/// 换成删缓存目录、次数不变就查不出来，所以记到接收者：新增删除或换了删的对象都会
+/// 红，要么改走入口，要么在这里写明理由。
 library;
 
 import 'dart:io';
@@ -28,19 +30,32 @@ final RegExp _pageCacheApi = RegExp(
   r'\.pageFile\(',
 );
 
-final RegExp _delete = RegExp(r'\.delete(Sync)?\(');
+/// 删除调用及其接收者（`dir.delete(` → `dir`，`job.dir.deleteSync(` → `job.dir`）。
+final RegExp _delete = RegExp(
+  r'([A-Za-z_\$][\w\$]*(?:\.[A-Za-z_\$][\w\$]*)*)?\.delete(Sync)?\(',
+);
 
-/// 与逐页缓存无关的删除（文件 → 次数）。
-const Map<String, int> _unrelatedDeletes = <String, int>{
-  // 制卡裁图的临时目录（createScratchTemp），与 OCR 缓存无关。
-  'lib/src/media/manga/reader/manga_fushi_page.dart': 1,
+/// 与逐页缓存无关的删除（文件 → 各处删除的接收者，按出现顺序）。
+const Map<String, List<String>> _unrelatedDeletes = <String, List<String>>{
+  // 制卡裁图的临时目录（createScratchTemp → `_deleteTempDir(dir)`），与 OCR 缓存无关。
+  'lib/src/media/manga/reader/manga_fushi_page.dart': <String>['dir'],
   // 删本地 OCR 模型目录（deleteModels），不是逐页缓存。
-  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart': 1,
-  // `ocr models rm` 删模型文件，不是逐页缓存。
-  '../packages/fushi_server/lib/src/commands/ocr_commands.dart': 1,
-  // 互联 host 只拿签名做内容去重（MangaOcrContentCache）；删的是上传暂存文件、
-  // 任务卷目录里的页图、过期任务目录与孤儿卷目录，都是 host 自己的临时目录。
-  '../packages/fushi_engine/lib/sync/fushi_manga_ocr_host.dart': 4,
+  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart': <String>[
+    'dir',
+  ],
+  // `ocr models rm` / status 校验不过时删模型文件，不是逐页缓存。
+  '../packages/fushi_server/lib/src/commands/ocr_commands.dart': <String>[
+    'model',
+  ],
+  // 互联 host 只拿签名做内容去重（MangaOcrContentCache）；删的依次是上传暂存文件
+  // （`_deleteQuietly(file)`）、任务卷目录里的页图、过期任务目录与孤儿卷目录，都是
+  // host 自己的临时目录。
+  '../packages/fushi_engine/lib/sync/fushi_manga_ocr_host.dart': <String>[
+    'file',
+    'entity',
+    'job.dir',
+    'entity',
+  ],
 };
 
 /// 入口本身（及逐页缓存的格式定义）可以删。
@@ -76,8 +91,26 @@ void main() {
     );
   });
 
+  test('删除按接收者记账：换了删的对象次数不变也认得出来', () {
+    List<String> receivers(String source) => <String>[
+      for (final RegExpMatch m in _delete.allMatches(source))
+        m.group(1) ?? '<expr>',
+    ];
+    expect(
+      receivers('if (await dir.exists()) await dir.delete(recursive: true);'),
+      <String>['dir'],
+    );
+    expect(receivers('job.dir.deleteSync(recursive: true);'), <String>[
+      'job.dir',
+    ]);
+    expect(receivers('await cacheRoot.delete(recursive: true);'), <String>[
+      'cacheRoot',
+    ]);
+    expect(receivers('(await open()).delete();'), <String>['<expr>']);
+  });
+
   test('触碰逐页缓存的宿主文件不手写删除，只经 MangaOcrVolume 的作废入口', () {
-    final Map<String, int> found = <String, int>{};
+    final Map<String, List<String>> found = <String, List<String>>{};
     for (final String root in <String>[
       'lib',
       '../packages/fushi_engine/lib',
@@ -92,8 +125,11 @@ void main() {
             .where((String line) => !line.trimLeft().startsWith('//'))
             .join('\n');
         if (!_pageCacheApi.hasMatch(source)) continue;
-        final int deletes = _delete.allMatches(source).length;
-        if (deletes > 0) found[key] = deletes;
+        final List<String> deletes = <String>[
+          for (final RegExpMatch m in _delete.allMatches(source))
+            m.group(1) ?? '<expr>',
+        ];
+        if (deletes.isNotEmpty) found[key] = deletes;
       }
     }
     expect(
