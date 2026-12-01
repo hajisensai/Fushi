@@ -1,7 +1,7 @@
 /// 清单类种类同步内核的契约（架构重构 B2，`sync_orchestrator/manifest_sync.part.dart`）。
 ///
 /// 对登记表里**每个**清单类种类（`kManifestKinds`）跑同一组用例：空库不建空文件、别的设备
-/// 的坏清单跳过并记一条、本端的坏清单自愈重写、读清单时凭据失效冲出本轮不记报告行、
+/// 的坏清单跳过并记一条、本端的坏清单自愈重写、读清单时凭据失效冲出本轮（通道级鉴权失败）不记报告行、
 /// 老 host 没有端点记「对端版本过旧」且不推。新增一个清单类种类自动被这里覆盖。
 ///
 /// 外加云通道标签同步的端到端（拍板 cloud-tags：云盘通道同步标签）。
@@ -199,15 +199,15 @@ void main() {
         expect(again.errors, isEmpty, reason: again.errors.join(' | '));
       });
 
-      test('文件箱：读清单时凭据失效冲出本轮，不记成报告行', () async {
+      test('文件箱：读清单时凭据失效冲出本轮（通道级鉴权失败），不记成报告行', () async {
         await store.putJsonAsset(
           kSyncCollectionsNamespace,
           kind.fileNameFor('devZ'),
           'not a manifest',
         );
         final SyncAuthError refused = SyncAuthError(
-          'Server refused (403)',
-          kind: SyncAuthFailureKind.forbidden,
+          'Credentials rejected (401)',
+          kind: SyncAuthFailureKind.credentials,
         );
         final _FailingReadBackend backend = _FailingReadBackend(store)
           ..readError = refused;

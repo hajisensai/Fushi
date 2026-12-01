@@ -179,7 +179,7 @@ extension _SyncOrchestratorManifests on SyncOrchestrator {
           report,
           isOwn
               ? 'own ${kind.fileStem} manifest "${e.name}" unreadable; '
-                    'republishing from local'
+                    'republishing from local (self-heal)'
               : 'peer ${kind.fileStem} manifest "${e.name}" unreadable; '
                     'skipped this run',
           err,
