@@ -654,6 +654,16 @@ void main() {
     expect(source.existsSync(), isFalse);
   });
 
+  test('the step aborts startup on failure (default policy): no consumer can '
+      'retry it in place, the next launch redoes it whole', () {
+    final VideoDownloadLegacyImportStep step = VideoDownloadLegacyImportStep(
+      baseDirectory: root,
+      resolveBackend: () async => const LegacyUnavailableDownloadBackend(),
+      resolveSubscriptionTargetSourceId: (FushiDatabase _) async => null,
+    );
+    expect(step.failurePolicy, HostStepFailurePolicy.abortStartup);
+  });
+
   test('a plan that cannot be read on the first launch (IO, e.g. a scanner '
       'holding it) is not mistaken for a corrupt one: the step stays undone, '
       'and the next launch imports it into the job table', () async {
