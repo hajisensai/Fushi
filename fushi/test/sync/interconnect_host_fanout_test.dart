@@ -11,6 +11,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../helpers/refuse_connect_client.dart';
+
 /// [InterconnectHostFanout] 直接守卫。
 ///
 /// 这套「已启用候选按序 fallback + Basic 鉴权 + https 带指纹强制钉扎 + 每候选独立回收」
@@ -39,6 +41,7 @@ Future<InterconnectPostOutcome> _post(InterconnectHostFanout transport) =>
       body: const <String, dynamic>{'k': 'v'},
       timeout: const Duration(seconds: 3),
       authErrorMessage: 'rejected',
+      idempotent: false,
     );
 
 void main() {
@@ -66,6 +69,58 @@ void main() {
     expect(hosts, <String>['lan', 'wan']);
     expect(outcome.json?['ok'], isTrue);
     expect(outcome.allUnreachable, isFalse);
+  });
+
+  test('同一台 host 的一条地址回 5xx：幂等的换这台的下一条地址，不幂等的原样收场、绝不重发', () async {
+    final FushiDatabase db = _testDb();
+    addTearDown(db.close);
+    final SyncRepository repo = await _repo(
+      db: db,
+      urls: const <FushiClientUrl>[
+        FushiClientUrl(url: 'http://wan:8765', hostId: 'A'),
+        FushiClientUrl(url: 'http://lan:8765', hostId: 'A', learned: true),
+      ],
+    );
+    addTearDown(resetInterconnectRaceCache);
+    Future<(List<String>, InterconnectPostOutcome)> postOnce({
+      required bool idempotent,
+    }) async {
+      // 两次各从头选路：不让上一次的胜者（lan）排到前面。
+      resetInterconnectRaceCache();
+      final List<String> hosts = <String>[];
+      final InterconnectPostOutcome outcome =
+          await InterconnectHostFanout(
+            repo: repo,
+            httpClient: MockClient((http.Request request) async {
+              hosts.add(request.url.host);
+              if (request.url.host == 'wan') return http.Response('down', 503);
+              return http.Response(
+                jsonEncode(<String, dynamic>{'ok': true}),
+                200,
+              );
+            }),
+            probe: (FushiClientUrl candidate, String? hostId) async =>
+                hostId == 'A',
+          ).post(
+            path: '/api/probe',
+            body: const <String, dynamic>{},
+            timeout: const Duration(seconds: 3),
+            authErrorMessage: 'rejected',
+            idempotent: idempotent,
+          );
+      return (hosts, outcome);
+    }
+
+    final (List<String> readHosts, InterconnectPostOutcome read) =
+        await postOnce(idempotent: true);
+    expect(readHosts, <String>['wan', 'lan']);
+    expect(read.json?['ok'], isTrue);
+
+    final (List<String> writeHosts, InterconnectPostOutcome write) =
+        await postOnce(idempotent: false);
+    expect(writeHosts, <String>['wan'], reason: '5xx 说明不了 host 有没有执行过');
+    expect(write.json, isNull);
+    expect(write.mayHaveDelivered, isTrue);
   });
 
   test('disabled 候选被跳过', () async {
@@ -459,6 +514,7 @@ void main() {
         body: const <String, dynamic>{},
         timeout: timeout,
         authErrorMessage: 'rejected',
+        idempotent: false,
       );
     }
 
@@ -467,7 +523,7 @@ void main() {
       // 处理器，模拟不了这一点，所以用一个 send 里直接抛的 client。
       final InterconnectPostOutcome o = await postWith(
         (_) async => throw StateError('unused'),
-        client: _RefusingClient(),
+        client: RefuseConnectClient(null),
       );
       expect(o.json, isNull);
       expect(o.allUnreachable, isTrue);
@@ -514,13 +570,6 @@ void main() {
       expect(o.mayHaveDelivered, isTrue);
     });
   });
-}
-
-/// 建连就被拒的 client：不读请求体，直接抛。
-class _RefusingClient extends http.BaseClient {
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
-      throw http.ClientException('Connection refused', request.url);
 }
 
 /// [MockClient] 不暴露「是否被 close」，而 socket 回收正是本传输层的安全约束之一，

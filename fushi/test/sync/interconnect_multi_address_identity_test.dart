@@ -87,6 +87,9 @@ void main() {
       body: const <String, dynamic>{},
       timeout: const Duration(seconds: 3),
       authErrorMessage: 'rejected',
+      // 幂等请求：同一台 host 的一条地址回 5xx 才会换这台的下一条地址（不幂等的
+      // 原样收场，见 interconnect_host_fanout_test）。
+      idempotent: true,
       onlyCandidate: const FushiClientUrl(
         url: 'http://127.0.0.1:1',
         token: 'tok',

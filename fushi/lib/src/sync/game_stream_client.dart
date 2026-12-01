@@ -97,6 +97,8 @@ class InterconnectGameStreamTransport implements GameStreamTransport {
       body: body,
       timeout: timeout,
       authErrorMessage: 'Fushi server rejected game-stream token',
+      // 串流的加入 / 信令 / 启停都改主机状态，不在同一台主机的另一条地址上重发。
+      idempotent: false,
       onlyCandidate: _boundPeer,
       onRejectedResponse: (int status, Map<String, dynamic>? json) {
         const Set<String> codes = <String>{

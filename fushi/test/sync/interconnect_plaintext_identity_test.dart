@@ -64,6 +64,7 @@ void main() {
           body: const <String, dynamic>{'term': '猫'},
           timeout: const Duration(seconds: 3),
           authErrorMessage: 'rejected',
+          idempotent: true,
         );
 
     expect(

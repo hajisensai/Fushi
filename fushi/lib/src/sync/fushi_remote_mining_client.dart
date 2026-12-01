@@ -296,6 +296,7 @@ class FushiRemoteMiningClient
       path: '/api/anki/source/read',
       body: <String, dynamic>{'sourceId': sourceId},
       timeout: _noteTypeTimeout,
+      idempotent: true,
       authErrorMessage:
           'The Fushi Interconnect server rejected source editing.',
       onlyCandidate: _sourcePeers[sourceId],
@@ -371,6 +372,8 @@ class FushiRemoteMiningClient
         path: path,
         body: body,
         timeout: _mineTimeout,
+        // prepare 会在主机上备好媒体、patch 改写已有卡：都不重发。
+        idempotent: false,
         authErrorMessage:
             'The Fushi Interconnect server rejected source editing.',
         onlyCandidate: peer,
@@ -425,6 +428,8 @@ class FushiRemoteMiningClient
       path: '/api/mine/forward',
       body: body,
       timeout: _mineTimeout,
+      // 重发 = 重复卡。
+      idempotent: false,
       authErrorMessage: 'Fushi server rejected remote mining token',
       bodyFor: await _targetedBody(body),
       onRejectedResponse: (int status, Map<String, dynamic>? _) {
@@ -475,6 +480,7 @@ class FushiRemoteMiningClient
         path: '/api/duplicate',
         body: body,
         timeout: _duplicateTimeout,
+        idempotent: true,
         authErrorMessage: 'Fushi server rejected remote mining token',
         bodyFor: await _targetedBody(body),
       )).json;
@@ -528,6 +534,7 @@ class FushiRemoteMiningClient
       path: '/api/mine/targets',
       body: const <String, dynamic>{},
       timeout: _noteTypeTimeout,
+      idempotent: true,
       authErrorMessage: 'Fushi server rejected remote mining token',
       onlyCandidate: only,
     );
@@ -551,6 +558,7 @@ class FushiRemoteMiningClient
   ) async {
     final Map<String, dynamic>? json = await _postNoteType(
       path: '/api/anki/note-type/read',
+      idempotent: true,
       body: <String, dynamic>{'modelName': modelName},
     );
     final Object? noteType = json?['noteType'];
@@ -562,6 +570,7 @@ class FushiRemoteMiningClient
   Future<bool> updateNoteTypeStyling(String modelName, String css) async {
     final Map<String, dynamic>? json = await _postNoteType(
       path: '/api/anki/note-type/styling',
+      idempotent: true,
       body: <String, dynamic>{'modelName': modelName, 'css': css},
     );
     return json?['ok'] == true;
@@ -574,6 +583,7 @@ class FushiRemoteMiningClient
   ) async {
     final Map<String, dynamic>? json = await _postNoteType(
       path: '/api/anki/note-type/templates',
+      idempotent: true,
       body: <String, dynamic>{
         'modelName': modelName,
         'templates': templates.map((AnkiCardTemplate t) => t.toJson()).toList(),
@@ -586,6 +596,7 @@ class FushiRemoteMiningClient
   Future<bool> probeMediaMaintenance() async {
     final Map<String, dynamic>? json = await _postNoteType(
       path: '/api/anki/media/dedup/probe',
+      idempotent: true,
       body: const <String, dynamic>{},
     );
     return json?['available'] == true;
@@ -596,6 +607,8 @@ class FushiRemoteMiningClient
     final Map<String, dynamic>? json = await _postNoteType(
       path: '/api/anki/media/dedup/run',
       body: <String, dynamic>{'dryRun': dryRun},
+      // 试运行只读；真跑会删媒体，分钟级，不重发。
+      idempotent: dryRun,
       // 去重要扫全库媒体 + 逐字节比对，几万个文件时分钟级；套用模板读写的
       // 15 秒会把一次正常运行截成「主机不可达」。
       timeout: _mediaDedupTimeout,
@@ -610,6 +623,7 @@ class FushiRemoteMiningClient
   Future<Map<String, dynamic>?> _postNoteType({
     required String path,
     required Map<String, dynamic> body,
+    required bool idempotent,
     Duration? timeout,
   }) async {
     final InterconnectPostOutcome outcome = await _transport.post(
@@ -617,6 +631,7 @@ class FushiRemoteMiningClient
       body: body,
       timeout: timeout ?? _noteTypeTimeout,
       authErrorMessage: 'Fushi server rejected remote mining token',
+      idempotent: idempotent,
     );
     if (outcome.json == null && outcome.allUnreachable) {
       throw StateError(

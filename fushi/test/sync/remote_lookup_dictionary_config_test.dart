@@ -141,6 +141,7 @@ void main() {
           body: const <String, dynamic>{},
           timeout: const Duration(seconds: 1),
           authErrorMessage: 'x',
+          idempotent: true,
           candidateFilter: (FushiClientUrl c) => c.hostId == 'hb',
         );
     expect(sent.map((s) => s.host), <String>['b']);
@@ -154,6 +155,7 @@ void main() {
           body: const <String, dynamic>{},
           timeout: const Duration(seconds: 1),
           authErrorMessage: 'x',
+          idempotent: true,
           candidateFilter: (FushiClientUrl c) => false,
         );
     expect(sent, isEmpty);

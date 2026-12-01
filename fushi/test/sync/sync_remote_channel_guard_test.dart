@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_plan.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 架构重构 B1 / B4 / B6 的结构守卫。
 ///
 /// 1. 编排器（`sync_orchestrator.dart` 及其 part）不再自己判「这是不是互联后端」：按通道
@@ -35,15 +37,10 @@ void main() {
     r'|\bwhereType<InterconnectSyncBackend>',
   );
 
-  int countIn(File file) {
-    int n = 0;
-    for (final String line in file.readAsLinesSync()) {
-      final String trimmed = line.trimLeft();
-      if (trimmed.startsWith('//')) continue;
-      n += typeTest.allMatches(line).length;
-    }
-    return n;
-  }
+  /// 掩掉注释（行注释、块注释、文档注释）后的源码（守卫只看代码）。
+  String codeOf(File file) => maskComments(file.readAsStringSync());
+
+  int countIn(File file) => typeTest.allMatches(codeOf(file)).length;
 
   List<File> dartFilesUnder(String dir) => <File>[
     for (final FileSystemEntity e in Directory(dir).listSync(recursive: true))
@@ -51,12 +48,6 @@ void main() {
   ];
 
   String rel(File f) => f.path.replaceAll(r'\', '/');
-
-  /// 去掉注释行后的源码（守卫只看代码）。
-  String codeOf(File file) => file
-      .readAsLinesSync()
-      .where((String line) => !line.trimLeft().startsWith('//'))
-      .join('\n');
 
   test('类型判定的正则认得每一种写法', () {
     for (final String hit in <String>[

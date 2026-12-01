@@ -486,6 +486,8 @@ class FushiRemoteLookupClient {
       body: body,
       timeout: timeout ?? _timeout,
       authErrorMessage: 'Fushi server rejected remote lookup token',
+      // 查词 / 查音频 / 取样式与媒体都是只读查询。
+      idempotent: true,
       onlyCandidate: _onlyCandidate,
       bodyFor: bodyFor,
       candidateFilter: dictionaryLookup && _onlyCandidate == null

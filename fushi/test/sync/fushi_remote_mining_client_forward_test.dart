@@ -10,19 +10,26 @@ import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../helpers/refuse_connect_client.dart';
+
 /// `mineForward` 的失败分类：null 在契约里只表示「确定没送到」——调用方
 /// （RemoteMiningAnkiRepository → 待发制卡队列）据此把卡入队重发。主机可能已经落卡
 /// 的情形必须抛 [RemoteMineOutcomeUnknown]，否则重发会造出重复卡。
 Future<FushiRemoteMiningClient> _client(
   FushiDatabase db,
   Future<http.Response> Function(http.Request) handler,
+) => _clientOver(db, MockClient(handler));
+
+Future<FushiRemoteMiningClient> _clientOver(
+  FushiDatabase db,
+  http.Client httpClient,
 ) async {
   final SyncRepository repo = SyncRepository(db);
   await repo.setFushiClientUrls(const <FushiClientUrl>[
     FushiClientUrl(url: 'http://host:8765'),
   ]);
   await repo.setFushiClientToken('tok');
-  return FushiRemoteMiningClient(repo: repo, httpClient: MockClient(handler));
+  return FushiRemoteMiningClient(repo: repo, httpClient: httpClient);
 }
 
 const ForwardedMinePayload _payload = ForwardedMinePayload(
@@ -40,11 +47,24 @@ void main() {
   tearDown(() => db.close());
 
   test('主机连不上 → null（可入队重发）', () async {
-    final FushiRemoteMiningClient client = await _client(
+    // 建连失败时请求体一个字节都没写出（RefuseConnectClient 不读请求体就抛）。
+    final FushiRemoteMiningClient client = await _clientOver(
       db,
-      (_) async => throw http.ClientException('Connection refused'),
+      RefuseConnectClient(null),
     );
     expect(await client.mineForward(_payload), isNull);
+  });
+
+  test('请求体写出后连接断开 → 结果未知，抛 RemoteMineOutcomeUnknown（不可重发）', () async {
+    // MockClient 先读完请求体再调处理器：在通道看来请求已发出，host 可能已落卡。
+    final FushiRemoteMiningClient client = await _client(
+      db,
+      (_) async => throw http.ClientException('Connection reset by peer'),
+    );
+    expect(
+      () => client.mineForward(_payload),
+      throwsA(isA<RemoteMineOutcomeUnknown>()),
+    );
   });
 
   test('主机回了非 2xx → 结果未知，抛 RemoteMineOutcomeUnknown', () async {

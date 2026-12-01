@@ -150,6 +150,8 @@ class LeaderboardPairedLogin {
           // host 还要再打一次排行榜服务（自身 30 秒超时）。
           timeout: const Duration(seconds: 45),
           authErrorMessage: 'Paired device login rejected',
+          // host 替本机向排行榜服务签发登录：不重发。
+          idempotent: false,
           onRejectedResponse: (int status, Map<String, dynamic>? json) {
             final Object? code = json?['error'];
             rejections.add(code is String ? code : 'http_$status');

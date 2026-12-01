@@ -39,17 +39,22 @@ void main() {
     final String load = _flat(
       region('Future<void> _loadRemoteEpisode(', '\n  }\n'),
     );
-    expect(load, contains('.startPositionFor('));
-    expect(load, contains('isInterconnectSyncBackend'));
-    // 显式起点（换画质 / 换线路回到当前位置、卡片回看）不经三方判定：判据只在纯
-    // 函数 remoteEpisodeStartUsesThreeWay 一处，行为由
+    // 互联 host 只经 interconnectHostOf 认（sync_remote_channel_guard_test 钉住全仓
+    // 只此一处类型判定）。显式起点（换画质 / 换线路回到当前位置、卡片回看）不经三方
+    // 判定：判据只在纯函数 remoteEpisodeStartUsesThreeWay 一处，行为由
     // test/sync/interconnect_remote_playback_session_test.dart 钉住（评审 tests-2）。
     expect(
       load,
       contains(
-        'isInterconnectSyncBackend&&remoteEpisodeStartUsesThreeWay('
+        'InterconnectSyncBackend?startHost=remoteEpisodeStartUsesThreeWay('
         'episodeIndex:startEp,intent:startIntent,'
-        'sourceReviewActive:_sourceReviewActive)?await_remoteSessionFor(',
+        'sourceReviewActive:_sourceReviewActive)?interconnectHostOf(client):null;',
+      ),
+    );
+    expect(
+      load,
+      contains(
+        'startHost!=null?await_remoteSessionFor(startHost).startPositionFor(',
       ),
     );
   });
@@ -61,6 +66,7 @@ void main() {
         'Future<void> _persistRemotePositionAndReportPlaybackStopped',
       ),
     );
-    expect(persist, contains('_remoteSessionFor(client).report('));
+    expect(persist, contains('?interconnectHostOf(client):null;'));
+    expect(persist, contains('_remoteSessionFor(reportHost).report('));
   });
 }

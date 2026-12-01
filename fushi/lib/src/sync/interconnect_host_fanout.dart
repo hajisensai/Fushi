@@ -133,11 +133,18 @@ class InterconnectHostFanout {
   /// 那台 host 的代表行；返回 null 用 [body]。
   /// [candidateFilter] 在「已启用」之外再筛一道地址行（远端词典查词只发给开着
   /// [FushiClientUrl.lookupEnabled] 的 host）。
+  ///
+  /// [idempotent]：这次 POST 重发一遍是否无害（查词、读模板、设成某个值这类）。HTTP
+  /// 方法说明不了这件事，所以每个调用方都得明说。幂等的请求在同一台 host 的某条地址
+  /// 回 5xx、或请求体写出后断开时换这台 host 的下一条地址（反代 / 隧道地址挂了，局域网
+  /// 地址往往照常可达）；不幂等的（制卡、发起串流…）原样收场，绝不重发（见
+  /// [InterconnectHostChannel.send]）。
   Future<InterconnectPostOutcome> post({
     required String path,
     required Map<String, dynamic> body,
     required Duration timeout,
     required String authErrorMessage,
+    required bool idempotent,
     FushiClientUrl? onlyCandidate,
     Map<String, dynamic>? Function(FushiClientUrl candidate)? bodyFor,
     bool Function(FushiClientUrl candidate)? candidateFilter,
@@ -146,6 +153,7 @@ class InterconnectHostFanout {
   }) async {
     final _FanoutExchange exchange = await _exchange(
       method: 'POST',
+      idempotent: idempotent,
       path: path,
       timeout: timeout,
       authErrorMessage: authErrorMessage,
@@ -174,6 +182,7 @@ class InterconnectHostFanout {
   }) async {
     final _FanoutExchange exchange = await _exchange(
       method: 'GET',
+      idempotent: true,
       path: path,
       timeout: timeout,
       authErrorMessage: authErrorMessage,
@@ -190,6 +199,7 @@ class InterconnectHostFanout {
 
   Future<_FanoutExchange> _exchange({
     required String method,
+    required bool idempotent,
     required String path,
     required Duration timeout,
     required String authErrorMessage,
@@ -239,6 +249,7 @@ class InterconnectHostFanout {
           path,
           body: bodyOf(host),
           timeout: timeout,
+          idempotent: idempotent,
         );
       } on InterconnectChannelException catch (e) {
         switch (e.kind) {

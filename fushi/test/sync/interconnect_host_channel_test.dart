@@ -14,6 +14,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import '../helpers/refuse_connect_client.dart';
+
 const String _fp =
     'aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99:'
     'aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99';
@@ -30,25 +32,6 @@ class _TrackedClient extends http.BaseClient {
   void close() {
     closed = true;
     inner.close();
-  }
-}
-
-/// [refused] 里的主机像「连接被拒」一样失败：不读请求体就抛（真实 IOClient 在
-/// openUrl 建连失败时也还没开始写请求体）；其余主机交给 [inner]。
-class _RefuseConnectClient extends http.BaseClient {
-  _RefuseConnectClient(this.refused, this.inner);
-  final Set<String> refused;
-  final http.Client inner;
-  final Map<String, int> refusedHits = <String, int>{};
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    if (refused.contains(request.url.host)) {
-      refusedHits.update(request.url.host, (int n) => n + 1, ifAbsent: () => 1);
-      return Future<http.StreamedResponse>.error(
-        http.ClientException('Connection refused', request.url),
-      );
-    }
-    return inner.send(request);
   }
 }
 
@@ -200,7 +183,7 @@ void main() {
         final InterconnectHostRef host = await twoAddressHost();
         int probes = 0;
         final Map<String, int> hits = <String, int>{};
-        final _RefuseConnectClient plain = _RefuseConnectClient(
+        final RefuseConnectClient plain = RefuseConnectClient(
           <String>{'10.0.0.1'},
           MockClient((http.Request req) async {
             hits.update(req.url.host, (int n) => n + 1, ifAbsent: () => 1);
@@ -368,7 +351,7 @@ void main() {
       final InterconnectHostRef host = await twoAddressHost();
       int opened = 0;
       final List<int> received = <int>[];
-      final _RefuseConnectClient plain = _RefuseConnectClient(
+      final RefuseConnectClient plain = RefuseConnectClient(
         <String>{'10.0.0.1'},
         MockClient.streaming((
           http.BaseRequest req,
@@ -1196,7 +1179,7 @@ void main() {
 
     test('在途失败一起失败；失败 / 非 200 后缓存作废，下一次整份请求', () async {
       final InterconnectHostRef host = await oneHost();
-      final _RefuseConnectClient dead = _RefuseConnectClient(<String>{
+      final RefuseConnectClient dead = RefuseConnectClient(<String>{
         '10.0.0.1',
       }, capsHost());
       final List<Future<InterconnectChannelResponse>> calls =

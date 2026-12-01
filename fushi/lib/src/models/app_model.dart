@@ -14070,8 +14070,6 @@ class AppModel
     _remoteDictionaryReachability.dispose();
     _remoteDictionaryCatalogLifecycle?.dispose();
     _remoteDictionaryCatalogLifecycle = null;
-    _remoteAudioHttpClient?.close();
-    _remoteAudioHttpClient = null;
     // TODO-1961-a：退出前强制存一次 resume（下次启动据此续传/继续做种）。
     // 用最近一次 tick 缓存的计划 id 集合剪枝 —— dispose 是同步的，不能在这里
     // await 一次 `store.loadAll()`；缓存最多落后一个 tick（20s），代价只是某个
@@ -15368,9 +15366,16 @@ class AppModel
   // 下载远程发音源字节（Forvo / jpod / 远端查词解析出的 http(s) URL）用的 keep-alive
   // client：app 的普通出站 client（代理裁决与其余流量同一份）。互联请求不经它——
   // 查词 / 制卡 / 词典目录走互联通道，明文连接由通道层的共享 client 复用（TODO-744）。
-  http.Client? _remoteAudioHttpClient;
-  http.Client get _remoteAudioClient => _remoteAudioHttpClient ??=
-      createAppHttpIoClient(connectionTimeout: kInterconnectConnectTimeout);
+  // 进程级常驻：随 [_processLifetime] 收尾（dispose 里不再手写 close）。
+  late final OwnedSlot<http.Client> _remoteAudioHttpClientSlot =
+      OwnedSlot<http.Client>(
+        'remoteAudioHttpClient',
+        (http.Client client) => client.close(),
+      );
+  http.Client get _remoteAudioClient => _remoteAudioHttpClientSlot.obtain(
+    _processLifetime,
+    () => createAppHttpIoClient(connectionTimeout: kInterconnectConnectTimeout),
+  );
 
   Future<String?> lookupRemoteAudio(String expression, String reading) async {
     // 远端音频是否查询由「管理音频来源」对话框里的 fushiRemote 源 enabled 决定

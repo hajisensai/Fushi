@@ -1631,8 +1631,12 @@ class InterconnectSyncBackend extends _InterconnectSession
   ///
   /// 实例不共享、用完即弃（调用方负责 [dispose]）；它与单例在同一把互联通道锁下
   /// 跑（[syncChannelScopeOf] 按类型给槽位）。
-  InterconnectSyncBackend.scopedToHost(String hostId)
+  ///
+  /// [probe] 是可达性探测的测试缝（与 [InterconnectSyncBackend.withProbe] 同一个），
+  /// 生产调用不传。
+  InterconnectSyncBackend.scopedToHost(String hostId, {FushiProbe? probe})
     : super(
+        probe: probe,
         candidateFilter: (FushiClientUrl candidate) =>
             remoteDictionaryHostIdOf(candidate) == hostId,
       );
