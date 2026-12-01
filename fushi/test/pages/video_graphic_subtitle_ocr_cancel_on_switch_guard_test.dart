@@ -1,5 +1,7 @@
+import 'package:analyzer/dart/ast/ast.dart' show FunctionBody, MethodInvocation;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/control_dependence_scan.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -42,35 +44,29 @@ void main() {
     // 取流起播；同一集重载（换线路 / 换档）经 _reloadRemoteEpisode 换一程后也进同一个
     // _loadRemoteStream。取消钉在这个唯一的取流入口里、第一个 await 之前——旧流的抽轨
     // 在新流开始取之前就被强杀，两条开程路径都覆盖到。
-    final String load = methodBody(src, 'Future<void> _loadRemoteStream(');
-    final String loadCode = maskCommentsAndStrings(load);
-    final int cancelAt =
-        identifierCall(
-          '_cancelGraphicSubtitleOcr',
-          allowNamedConstructor: false,
-        ).firstMatch(loadCode)?.start ??
-        -1;
-    final int firstAwait =
-        RegExp(
-          r'(?<![A-Za-z0-9_$])await(?![A-Za-z0-9_$])',
-        ).firstMatch(loadCode)?.start ??
-        loadCode.length;
-    expect(cancelAt, isNonNegative, reason: '远端换集：取流入口必须取消在途的整轨转文字');
-    expect(cancelAt, lessThan(firstAwait), reason: '远端换集：取消必须在取流的第一个 await 之前');
-    expect(
-      enclosingIfConditions(load, cancelAt),
-      isEmpty,
-      reason: '远端换集：取消是无条件的，不挂在任何分支里',
+    //
+    // 「无条件、在第一个 await 之前」按 AST 判（[controlDependencesOf]）：调用点往上到
+    // 方法体的每一层都必须是透明结构，then / else / catch / finally / 循环 / switch /
+    // 闭包（延后执行）/ 三元 / && / ?. 任何一层、或调用之前一条能 return / throw 的
+    // 兄弟语句，都会让取消变成有条件的，判红。
+    final FunctionBody load = functionBodyInFiles(
+      videoFushiPageFiles(),
+      '_loadRemoteStream',
+    )!;
+    final List<MethodInvocation> cancels = invocationsNamed(
+      load,
+      '_cancelGraphicSubtitleOcr',
     );
-    // 表达式级的条件（`c ? _cancel() : null;`、`c && _cancel();`）不是 if 门，另判：
-    // 取消调用必须自成一条语句——前一个有效字符是上一条语句 / 块的边界。
-    final String beforeCancel = loadCode.substring(0, cancelAt).trimRight();
+    expect(cancels, hasLength(1), reason: '远端换集：取流入口必须取消在途的整轨转文字（恰好一处）');
     expect(
-      <String>[';', '{', '}'],
-      contains(
-        beforeCancel.isEmpty ? '' : beforeCancel[beforeCancel.length - 1],
-      ),
-      reason: '远端换集：取消必须自成一条语句，不挂在表达式条件里',
+      controlDependencesOf(cancels.single, within: load),
+      isEmpty,
+      reason: '远端换集：取消是无条件的，不挂在任何分支 / 循环 / 闭包里，之前也没有早退',
+    );
+    expect(
+      suspensionsBefore(cancels.single, within: load),
+      isEmpty,
+      reason: '远端换集：取消必须在取流的第一个 await 之前',
     );
     // 远端开新一程的入口都把那一程交给 _loadRemoteStream（没有绕开它直接起播的远端开程）。
     for (final String opener in <String>[

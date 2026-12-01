@@ -8,13 +8,110 @@
 //
 // 判据按结构取：从 lib 里找出「State 继承 BaseModuleTabPageState<W>、并覆写
 // `HomeTab get shellTab => HomeTab.X`」的页 W（X 不是 notifier 初值），再在 test 里
-// 找出代码（注释 / 字符串之外）里构造了 W 的文件，要求它调用了
-// `showShellTabForTest(HomeTab.X)`。新增这类页或这类测试都自动纳入。
+// 按 AST 找出每一处构造 W 的地方，要求**这一处**被 `showShellTabForTest(HomeTab.X)`
+// 覆盖：从构造点往外，经过的某一层回调体（main / group / test / 辅助闭包）顶层有一句
+// 无条件的 `setUp(() => showShellTabForTest(HomeTab.X))`（或 setUp 块体顶层的一句），
+// 或者同一层顶层、排在构造点之前有一句无条件的 `showShellTabForTest(HomeTab.X)`。
+// 构造写在 main 之外的辅助函数里时，调用它的测试在哪个作用域看不出来，按最严的要求：
+// main 顶层的 setUp 必须覆盖。按文件判会漏掉「只放进某个 group 的 setUp、另一个
+// group 照样直接 pump」。新增这类页或这类测试都自动纳入。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/control_dependence_scan.dart';
 import '../helpers/source_guard.dart';
+
+/// [node] 是不是一句（可带 await 的）`showShellTabForTest(HomeTab.<tab>)`。
+bool _isShowCall(Expression node, String tab) {
+  final Expression e = node is AwaitExpression ? node.expression : node;
+  return e is MethodInvocation &&
+      e.target == null &&
+      e.methodName.name == 'showShellTabForTest' &&
+      e.argumentList.arguments.length == 1 &&
+      e.argumentList.arguments.single.toSource() == 'HomeTab.$tab';
+}
+
+/// 回调体 [body] 里一句无条件的 `showShellTabForTest(HomeTab.<tab>)`：表达式体就是它，
+/// 或块体顶层的一条语句；[before] 非 null 时只认整条排在它之前的。
+bool _bodyShows(FunctionBody body, String tab, {int? before}) {
+  if (body is ExpressionFunctionBody) {
+    return before == null && _isShowCall(body.expression, tab);
+  }
+  if (body is! BlockFunctionBody) return false;
+  for (final Statement s in body.block.statements) {
+    if (before != null && s.end > before) break;
+    if (s is ExpressionStatement &&
+        _isShowCall(s.expression, tab) &&
+        controlDependencesOf(s.expression, within: body).isEmpty) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// 回调体 [scope] 顶层有一句 `setUp(<回调>)`，回调里无条件切到 [tab]。
+bool _scopeSetsUp(FunctionBody scope, String tab) {
+  if (scope is! BlockFunctionBody) return false;
+  for (final Statement s in scope.block.statements) {
+    if (s is! ExpressionStatement) continue;
+    final Expression e = s.expression;
+    if (e is! MethodInvocation ||
+        e.target != null ||
+        e.methodName.name != 'setUp' ||
+        e.argumentList.arguments.isEmpty) {
+      continue;
+    }
+    final Argument arg = e.argumentList.arguments.first;
+    if (arg is FunctionExpression && _bodyShows(arg.body, tab)) return true;
+  }
+  return false;
+}
+
+/// [node] 是不是构造了 [widget]（`W(…)`、`W.named(…)`、`const W(…)`、`new W(…)`）。
+bool _constructs(AstNode node, String widget) => switch (node) {
+  InstanceCreationExpression(:final ConstructorName constructorName) =>
+    constructorName.type.name.lexeme == widget,
+  MethodInvocation(target: null, :final SimpleIdentifier methodName) =>
+    methodName.name == widget,
+  MethodInvocation(target: SimpleIdentifier(:final String name)) =>
+    name == widget,
+  _ => false,
+};
+
+class _ConstructionFinder extends RecursiveAstVisitor<void> {
+  _ConstructionFinder(this.widget);
+
+  final String widget;
+  final List<AstNode> found = <AstNode>[];
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (_constructs(node, widget)) found.add(node);
+    super.visitInstanceCreationExpression(node);
+  }
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (_constructs(node, widget)) found.add(node);
+    super.visitMethodInvocation(node);
+  }
+}
+
+/// 构造点 [site] 有没有被切到 [tab] 覆盖（见文件头）。
+bool _covered(AstNode site, String tab, FunctionBody? mainBody) {
+  bool insideMain = false;
+  for (AstNode? n = site.parent; n != null; n = n.parent) {
+    if (n is! FunctionBody) continue;
+    if (identical(n, mainBody)) insideMain = true;
+    if (_scopeSetsUp(n, tab) || _bodyShows(n, tab, before: site.offset)) {
+      return true;
+    }
+  }
+  return !insideMain && mainBody != null && _scopeSetsUp(mainBody, tab);
+}
 
 void main() {
   /// [homeShellTabNotifier] 的初值（`HomeTab.<名>` 里的名）。
@@ -72,19 +169,20 @@ void main() {
       'test',
     ).listSync(recursive: true)) {
       if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String code = maskCommentsAndStrings(
-        e.readAsStringSync().replaceAll('\r\n', '\n'),
-      );
+      final String text = e.readAsStringSync();
+      if (!pages.keys.any(text.contains)) continue;
+      final CompilationUnit unit = parseDartUnit(text);
+      final FunctionBody? mainBody = functionBodyNamed(unit, 'main');
       for (final MapEntry<String, String> page in pages.entries) {
-        if (!identifierCall(page.key).hasMatch(code)) continue;
-        covered++;
-        final bool shows = RegExp(
-          r'(?<![A-Za-z0-9_$])showShellTabForTest\s*\(\s*HomeTab\.' +
-              RegExp.escape(page.value) +
-              r'\s*\)',
-        ).hasMatch(code);
-        if (!shows) {
-          (missing[page.key] ??= <String>[]).add(e.path.replaceAll(r'\', '/'));
+        final _ConstructionFinder finder = _ConstructionFinder(page.key);
+        unit.accept(finder);
+        for (final AstNode site in finder.found) {
+          covered++;
+          if (_covered(site, page.value, mainBody)) continue;
+          final int line = unit.lineInfo.getLocation(site.offset).lineNumber;
+          (missing[page.key] ??= <String>[]).add(
+            '${e.path.replaceAll(r'\', '/')}:$line',
+          );
         }
       }
     }
@@ -93,7 +191,7 @@ void main() {
       missing,
       isEmpty,
       reason:
-          '这些测试单独 pump 了顶层 tab 页却没先 showShellTabForTest 切到它的 tab'
+          '这些构造点所在的作用域没有先 showShellTabForTest 切到被测页的 tab'
           '（被测页永远「不在眼前」，首帧之后的库写入不上墙）',
     );
   });

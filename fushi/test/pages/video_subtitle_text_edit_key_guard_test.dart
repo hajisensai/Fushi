@@ -4,54 +4,15 @@
 //
 // 源码守卫：编辑流程挂在整页 State 的 part 上，起整页做 widget 测试要带播放器与库，
 // 这里钉住「键先于任何 await 取、保存只用传进来的键」这两条结构性质。窗口按花括号
-// 配对取（[methodBody]），门按外层 if 块结构取（[enclosingIfConditions]）。
+// 配对取（[methodBody]），重读的门按 AST 的控制依赖取（[controlDependencesOf]）。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, FunctionBody, IfStatement, MethodInvocation, TryStatement;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/control_dependence_scan.dart';
 import '../helpers/source_guard.dart';
-
-/// 紧凑条件 [gate]（[compactCode] 之后）按顶层 `&&` 切出的各项；去掉包住整项的冗余
-/// 括号。顶层出现 `||` 时不是合取式，返回 null；其余结构（`?:` 等）留在项里由调用方比对。
-List<String>? topLevelConjuncts(String gate) {
-  String strip(String term) {
-    String t = term;
-    while (t.startsWith('(') && t.endsWith(')')) {
-      int depth = 0;
-      bool wraps = true;
-      for (int i = 0; i < t.length; i++) {
-        if (t[i] == '(') depth++;
-        if (t[i] == ')') depth--;
-        if (depth == 0 && i < t.length - 1) {
-          wraps = false;
-          break;
-        }
-      }
-      if (!wraps) break;
-      t = t.substring(1, t.length - 1);
-    }
-    return t;
-  }
-
-  final String whole = strip(gate);
-  final List<String> terms = <String>[];
-  int depth = 0;
-  int from = 0;
-  for (int i = 0; i < whole.length; i++) {
-    final String c = whole[i];
-    if (c == '(' || c == '[' || c == '{') depth++;
-    if (c == ')' || c == ']' || c == '}') depth--;
-    if (depth != 0) continue;
-    if (whole.startsWith('||', i)) return null;
-    if (whole.startsWith('&&', i)) {
-      terms.add(strip(whole.substring(from, i)));
-      from = i + 2;
-      i++;
-    }
-  }
-  terms.add(strip(whole.substring(from)));
-  return terms;
-}
 
 void main() {
   final String source = File(
@@ -101,21 +62,41 @@ void main() {
     // 写完时当前层已经换了就不重读（当前层没有变化）。「当前层」要么现读
     // [_subtitleTextOverrideKeys]，要么按写库前捕获的那一程现算
     // （`_subtitleTextOverrideKeysOf(session)`，H2 起 await 之后经捕获的那一程读写）。
-    final Iterable<Match> reloads = identifierCall(
+    //
+    // 按 AST 的控制依赖判（[controlDependencesOf]）：重读到方法体之间恰好一道 if 门，
+    // 且就是这条门（then 分支）；门里再套门、挂进 else / catch / 循环 / 闭包、三元 /
+    // && 都判红。门之前允许的早退只有两种：保存失败的 catch 分支（try 体本身不跳出）
+    // 与 `if (!mounted) return;`——别的早退会让「保存成功、仍是当前层」时也不重读。
+    final FunctionBody saveBody = functionBodyNamed(
+      parseDartUnit(source),
+      '_saveCueTextOverride',
+    )!;
+    final List<MethodInvocation> reloads = invocationsNamed(
+      saveBody,
       '_reloadSubtitleTextOverrides',
-    ).allMatches(maskCommentsAndStrings(save));
+    );
     expect(reloads, hasLength(1), reason: '保存后的重读只有一处');
-    final List<String> gates = enclosingIfConditions(
-      save,
-      reloads.single.start,
-    ).map(compactCode).toList();
-    // 判据按条件的顶层 `&&` 项（括号配对切分）判，不按子串：`!session.isCurrent`、
+    final List<ControlDependence> deps = controlDependencesOf(
+      reloads.single,
+      within: saveBody,
+    );
+    final List<ControlDependence> gateDeps = <ControlDependence>[
+      for (final ControlDependence d in deps)
+        if (d.kind != ControlDependenceKind.earlyExit) d,
+    ];
+    final List<String> gates = <String>[
+      for (final ControlDependence d in gateDeps) d.toString(),
+    ];
+    // 门按条件的顶层 `&&` 项判（[conjunctsOf]），不按子串：`!session.isCurrent`、
     // 把 `&&` 换成 `||`、再多挂一个合取项都不是这条门。门只能是两种形态之一——
     //   旧形态：`keys == _subtitleTextOverrideKeys`；
     //   H2 形态：`session.isCurrent && keys == _subtitleTextOverrideKeysOf(session)`（项序不限）。
-    final bool comparesKeysWithCurrentLayer = gates.any((String gate) {
-      final List<String>? terms = topLevelConjuncts(gate);
-      if (terms == null) return false;
+    bool isKeysGate(ControlDependence d) {
+      if (d.kind != ControlDependenceKind.ifThen) return false;
+      final List<String> terms = <String>[
+        for (final Expression e in conjunctsOf(d.condition!))
+          compactCode(e.toSource()),
+      ];
       final Set<String> set = terms.toSet();
       if (set.length != terms.length) return false;
       return (set.length == 1 &&
@@ -123,12 +104,25 @@ void main() {
           (set.length == 2 &&
               set.contains('session.isCurrent') &&
               set.contains('keys==_subtitleTextOverrideKeysOf(session)'));
-    });
+    }
+
     expect(
-      comparesKeysWithCurrentLayer,
+      gateDeps.length == 1 && isKeysGate(gateDeps.single),
       isTrue,
-      reason: '重读必须落在「保存的键 == 此刻当前层的键」的门内；外层门：$gates',
+      reason: '重读必须恰好落在「保存的键 == 此刻当前层的键」这一道门内；外层控制依赖：$gates',
     );
+    for (final ControlDependence d in deps) {
+      if (d.kind != ControlDependenceKind.earlyExit) continue;
+      final bool allowed = switch (d.node) {
+        TryStatement(:final body, finallyBlock: null) => !statementCanExit(
+          body,
+        ),
+        IfStatement() =>
+          compactCode(d.node.toSource()) == 'if(!mounted)return;',
+        _ => false,
+      };
+      expect(allowed, isTrue, reason: '重读之前不许有别的早退：${d.node.toSource()}');
+    }
     if (gates.any((String g) => g.contains('_subtitleTextOverrideKeysOf('))) {
       // 按捕获的那一程现算：那一程必须在第一个 await 之前取（取的是发起保存时的当前程）。
       final int captured = code.indexOf(
