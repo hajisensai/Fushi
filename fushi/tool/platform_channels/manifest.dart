@@ -4,7 +4,7 @@
 /// 一次：名字、种类、哪些平台有原生实现、Android 上注册到哪些引擎、（已声明时）方法名。
 /// `dart tool/gen_platform_channels.dart` 据此生成：
 ///
-/// - Dart `lib/src/utils/misc/channel_constants.dart`（`FushiChannels` / `FushiPlatformViews`
+/// - Dart `packages/fushi_platform/lib/src/channels/channel_constants.dart`（`FushiChannels` / `FushiPlatformViews`
 ///   与已声明方法的 `Fushi<X>Methods`）；
 /// - Java `constants/ChannelNames.java`（只含 Android 实现的通道）与
 ///   `constants/FushiEngineChannels.java`（每种引擎一个绑定接口：引擎上该有的通道缺实现

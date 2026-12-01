@@ -202,7 +202,9 @@ void main() {
   );
 
   test('Windows runner registers a native image clipboard channel', () {
-    final String constants = read('lib/src/utils/misc/channel_constants.dart');
+    final String constants = read(
+      '../packages/fushi_platform/lib/src/channels/channel_constants.dart',
+    );
     final String header = read('windows/runner/flutter_window.h');
     final String runner = read('windows/runner/flutter_window.cpp');
 

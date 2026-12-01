@@ -1453,7 +1453,7 @@ void main() {
       problems(
         'A.java',
         'void a(Context c) { FlutterEngine e = new FlutterEngine(c); '
-            'FushiEngineChannels.bindPopupEngine(e, x); }',
+            'FushiEngineChannels.startPopupEngine(e, x); }',
       ),
       isEmpty,
     );
@@ -1470,7 +1470,7 @@ void main() {
       problems(
         'A.java',
         'void a(Context c) { FlutterEngine e = new FlutterEngine(c); '
-            'FushiEngineChannels.bindPopupEngine(e, x); '
+            'FushiEngineChannels.startPopupEngine(e, x); '
             'FlutterEngine f = new FlutterEngine(c); }',
       ),
       hasLength(1),
@@ -1480,7 +1480,7 @@ void main() {
       problems(
         'A.kt',
         'fun a(c: Context) { val e = FlutterEngine(c)\n'
-            'FushiEngineChannels.bindPopupEngine(e, x)\n}\n'
+            'FushiEngineChannels.startPopupEngine(e, x)\n}\n'
             'fun b(c: Context) { val e = FlutterEngine(c) }',
       ),
       hasLength(1),
