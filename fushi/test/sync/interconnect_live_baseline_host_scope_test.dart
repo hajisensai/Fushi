@@ -25,6 +25,8 @@ import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
@@ -308,7 +310,7 @@ void main() {
 
     backend.debugSwitchHostScope('b');
     await expectLater(
-      sync.remotePosition('video/p'),
+      sync.remoteValue('video/p'),
       throwsA(isA<InterconnectHostChangedException>()),
     );
     await expectLater(
@@ -515,7 +517,7 @@ void main() {
     await backend.probeHostReachability();
     expect(backend.resolvedHostBaseUrl, legacyB.base);
     await expectLater(
-      onA.remoteProgress((await localDb.getEpubBook('BookW'))!),
+      onA.remoteValue((await localDb.getEpubBook('BookW'))!),
       throwsA(isA<InterconnectHostChangedException>()),
       reason: '钉在 A 的实例不得读 B',
     );
@@ -677,11 +679,11 @@ void main() {
         backend: backend,
       );
       final EpubBookRow book = (await db.getEpubBook('BookM'))!;
-      final BookProgressSyncStep step = await books.syncOne(
+      final RegisterSyncStep<RemoteBookProgress> step = await books.syncOne(
         book,
-        remote: await books.remoteProgress(book),
+        remote: await books.remoteValue(book),
       );
-      expect(step.action, BookProgressSyncAction.conflict);
+      expect(step.action, RegisterSyncAction.conflict);
       expect((await _positionOf(db, 'BookM'))!.sectionIndex, 2);
     });
 

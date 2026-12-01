@@ -21,6 +21,8 @@ import 'package:fushi/src/sync/sync_baseline_scope.dart'
 import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/paged_book_sync_position.dart';
 import 'package:fushi/src/sync/sync_progress_resolver.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart'
+    show RegisterSyncAction;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
@@ -866,14 +868,16 @@ class SyncManager {
           ? null
           : await _db.getSyncBaseline(assetKey, progressDimension);
       autoBase = base;
-      ProgressResolution res = resolveProgressSync(
+      final RegisterSyncAction res = decideFileBoxProgress(
         local: localPosition?.updatedAt,
         remote: remoteTimestamp,
         base: base,
       );
       final SyncRemoteIdentityUnavailableError? unidentified =
           _identityUnavailable;
-      if (res.isConflict && progressDimension == null && unidentified != null) {
+      if (res == RegisterSyncAction.conflict &&
+          progressDimension == null &&
+          unidentified != null) {
         // 两端都有戳且不同，判不了谁动过（不知道该读哪个远端的共同祖先）：这本书
         // 本轮跳过，不报冲突（基线槽找到后可能根本不是冲突），不落地。
         return SyncBookResult(
@@ -882,7 +886,7 @@ class SyncManager {
           error: unidentified.message,
         );
       }
-      if (res.isConflict) {
+      if (res == RegisterSyncAction.conflict) {
         return SyncBookResult(
           direction: SyncResult.conflict,
           title: book.title,
@@ -897,7 +901,7 @@ class SyncManager {
       // when both timestamps are equal it returns `synced`, so fall back to
       // the content-aware tie-break for the genuine same-ms collision.
       syncDir =
-          res.direction == SyncDirection.synced &&
+          res == RegisterSyncAction.synced &&
               localPosition?.updatedAt != null &&
               remoteTimestamp != null
           ? _determineSyncDirection(
@@ -906,7 +910,7 @@ class SyncManager {
               remoteProgressFile: syncFiles.progress,
               chapters: chapters,
             )
-          : res.direction;
+          : fileBoxDirectionOf(res);
     }
 
     if (syncDir == SyncDirection.synced) {

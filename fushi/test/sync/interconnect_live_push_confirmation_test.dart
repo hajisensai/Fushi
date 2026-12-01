@@ -20,6 +20,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
@@ -222,7 +223,7 @@ void main() {
       kInterconnectBookProgressDimension,
       base.encode(),
     );
-    final RemoteBookProgress staleRemote = await sync.remoteProgress(book);
+    final RemoteBookProgress staleRemote = await sync.remoteValue(book);
     // 判定之后第三台设备把 host 推到 section 2。
     await host.putBookProgress(
       _bookKey,

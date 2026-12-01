@@ -7,6 +7,8 @@ import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/sync/sync_progress_resolver.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart'
+    show RegisterSyncAction;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
@@ -367,7 +369,7 @@ void main() {
   // BUG-201: 退出书触发的 fire-and-forget 同步先把本地进度上传到远端，再写
   // baseline。若 baseline 写在尾部 stats/audio/content 传输之后，进程在「远端进度
   // 已落地 but baseline 未写」之间被杀 → baseline 停在旧值，下次开 app 全量 sweep
-  // 看到 local 与 remote 都偏离旧 baseline → resolveProgressSync 判 isConflict →
+  // 看到 local 与 remote 都偏离旧 baseline → decideFileBoxProgress 判 conflict →
   // 假「本地远端冲突」。修复后 baseline 紧贴权威进度传输（updateProgressFile 返回
   // 后立即写），尾部传输崩溃也不会留下陈旧 baseline。
   test('BUG-201: progress baseline lands with the progress upload, even when a '
@@ -428,11 +430,11 @@ void main() {
 
     // Prove the simulated "next app-open sweep" does NOT see a conflict:
     // local==120, remote==120 (what we just uploaded), base==120.
-    final ProgressResolution reopen = resolveProgressSync(
+    final RegisterSyncAction reopen = decideFileBoxProgress(
       local: 120,
       remote: 120,
       base: await db.getSyncBaseline(assetKey, 'progress'),
     );
-    expect(reopen.isConflict, isFalse);
+    expect(reopen, RegisterSyncAction.synced);
   });
 }

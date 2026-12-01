@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/register/register_stamp.dart';
 import '../support/app_host_test_assembly.dart';
 
 /// host-apply 测试（TODO-767 / BUG-417）：互联书籍进度 live 端点必须真读写 host

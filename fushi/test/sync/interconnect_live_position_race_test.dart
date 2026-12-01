@@ -22,6 +22,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>
@@ -187,7 +188,7 @@ void main() {
     await sync.recordBaseline(_videoUid, 10000);
     await setLocal(20000, now - 5000);
     // 判定时读到的 host（旧快照）。
-    final PlaybackPosition staleRemote = await sync.remotePosition(_videoUid);
+    final PlaybackPosition staleRemote = await sync.remoteValue(_videoUid);
 
     expect(
       await sync.reportLive(_videoUid, _pos(30000, now)),
@@ -200,7 +201,7 @@ void main() {
           _videoUid,
           local: _pos(20000, now - 5000),
           remote: staleRemote,
-          expectedRemotePositions: <int>[staleRemote.positionMs],
+          expected: <int>[staleRemote.positionMs],
         );
 
     expect(pushed.status, LivePushStatus.superseded);
@@ -223,7 +224,7 @@ void main() {
       enabled: const <SyncToggle>{SyncToggle.favorites},
     );
     // 先让 client 学到 host 能力（新 host 直接 PUT，不先 GET），PUT 计数只看写。
-    await sync.remotePosition(_videoUid);
+    await sync.remoteValue(_videoUid);
     host
       ..puts = 0
       ..gate = Completer<void>();
@@ -253,7 +254,7 @@ void main() {
     await host.putVideoPosition(_videoUid, 10000, now - 10000);
     final InterconnectPlaybackPositionSync sync = videoSync();
     await sync.recordBaseline(_videoUid, 10000);
-    await sync.remotePosition(_videoUid);
+    await sync.remoteValue(_videoUid);
     host
       ..puts = 0
       ..gate = Completer<void>();
