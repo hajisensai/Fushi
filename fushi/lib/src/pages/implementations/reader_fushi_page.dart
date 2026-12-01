@@ -3984,8 +3984,23 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     final EpubBookRow? row = await db.getEpubBook(bookKey);
     if (row == null) return null;
 
-    final List<dynamic> rawChapters =
-        jsonDecode(row.chaptersJson) as List<dynamic>;
+    // chaptersJson / tocJson 是库里存的（可能是旧版本写的）：解码经 [parseUntrusted]，形状不符抛
+    // FormatException，由打开书的错误边界接住。
+    final List<({String id, String href, String mediaType})> rawChapters =
+        parseUntrusted(
+          'epub chaptersJson',
+          jsonDecode(row.chaptersJson),
+          (Object? json) => <({String id, String href, String mediaType})>[
+            for (final (int i, Object? c) in (json! as List<Object?>).indexed)
+              switch (c! as Map<String, Object?>) {
+                final Map<String, Object?> ch => (
+                  id: ch['id'] as String? ?? 'section-$i',
+                  href: ch['href']! as String,
+                  mediaType: ch['mediaType'] as String? ?? 'text/html',
+                ),
+              },
+          ],
+        );
     if (rawChapters.isEmpty) return null;
 
     final List<EpubChapter> chapters = <EpubChapter>[];
@@ -3997,14 +4012,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     final Map<String, EpubResource> resources = <String, EpubResource>{};
     final String normExtractDir = p.normalize(extractDir);
     for (int i = 0; i < rawChapters.length; i++) {
-      final Map<String, dynamic> ch = rawChapters[i] as Map<String, dynamic>;
-      final String href = ch['href'] as String;
+      final ({String id, String href, String mediaType}) ch = rawChapters[i];
+      final String href = ch.href;
       final File file = File(p.join(extractDir, href));
       final String html = file.existsSync() ? file.readAsStringSync() : '';
-      final String mediaType = ch['mediaType'] as String? ?? 'text/html';
+      final String mediaType = ch.mediaType;
       chapters.add(
         EpubChapter(
-          id: ch['id'] as String? ?? 'section-$i',
+          id: ch.id,
           href: href,
           mediaType: mediaType,
           html: html,
@@ -4034,14 +4049,19 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
     List<EpubTocItem> toc = const <EpubTocItem>[];
     if (row.tocJson != null) {
-      final List<dynamic> rawToc = jsonDecode(row.tocJson!) as List<dynamic>;
-      toc = rawToc.map((dynamic e) {
-        final Map<String, dynamic> item = e as Map<String, dynamic>;
-        return EpubTocItem(
-          label: item['title'] as String? ?? '',
-          href: item['href'] as String?,
-        );
-      }).toList();
+      toc = parseUntrusted(
+        'epub tocJson',
+        jsonDecode(row.tocJson!),
+        (Object? json) => <EpubTocItem>[
+          for (final Object? e in json! as List<Object?>)
+            switch (e! as Map<String, Object?>) {
+              final Map<String, Object?> item => EpubTocItem(
+                label: item['title'] as String? ?? '',
+                href: item['href'] as String?,
+              ),
+            },
+        ],
+      );
     }
 
     debugPrint(

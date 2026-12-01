@@ -38,7 +38,13 @@
     `m['k'] as String`）。判据里的变量按**指代**认（`LocalFacts`：已解析元素 / 词法声明），内层块里同名的新变量不算
     被校验；函数里被再赋值过的局部 / 形参，校验作废。
   - **不可信数据的形状边界**：fushi_failures 的 `parseUntrusted`（回调里的取值失败 → `FormatException`）；远端同步
-    JSON 的 `parseRemoteJson` 委托它，是同一个边界。规则不进闭包体，所以写在解码回调里的 `as` / 下标不计来源。
+    JSON 的 `parseRemoteJson` 委托它，是同一个边界。**契约数据的形状边界**（PR #4738 第三次返工）：同一 fushi_failures
+    的 `parseContract`（同一进程里原生内核的 FFI 回包按协议解码，取值失败 → `InvariantError`，编程错误照常穿过边界），
+    SRS 的 `ffsrs_store_sync2` / 物化 / ids 回包一律经它。两者的解码回调交给本仓库函数，不并入调用方的体（见下）。
+  - **闭包按是否在调用处同步执行派生**（PR #4738 第三次返工）：交给 SDK（`dart:core` / `dart:collection`，按声明库 +
+    名字认）同步回调成员（`map` / `where` / `fold` / `forEach` / `sort` / `List.generate` / `Map.update` 等，
+    `not_loaded_throws.dart` `syncCallbackMembers`）的闭包体并入调用点所在的体，函数 / 构造 tear-off 算一次访问，往外找
+    `try`、支配性校验、局部变量的写都穿过它；异步 / 生成器闭包与交给异步 API 的回调不算。
   - **原生状态码**：各原生库只有一处映射（fushi_compute 的 `throwFfcStatus`：badInput → `FormatException`、ioError →
     `FileSystemException`、cancelled → `FfcCallCancelled`、invalidArgument → `ContractError`、域码经 `domainFailure`
     回调、其余 → `InvariantError`），守卫 `packages/fushi_compute/test/ffc_status_single_mapping_guard_test.dart`
@@ -47,9 +53,10 @@
     `void` / `Future<void>` 的具名函数体的最后一条语句；现存唯一出口 `AppModel._recordInitFailure`。计数归
     `fushi_preferences_via_prefs_core` 的 ready-check：这样的 `try` 按调用方各计一处，出口声明本身不计。
   - **账本**（只减不增）：`packages/fushi_lints/lib/src/ledger/boundary_failures_are_exceptions.dart`，纳入时 457 处 /
-    105 文件，现 app 153 + 包 7（BUG-5711 记逐批进展与按类剩余）。
+    105 文件（BUG-5711 记逐批进展与按类剩余）。
   - **管不到的**：没写 `as` 的隐式下转型（已解析 AST 里没有节点，要靠 `strict-casts`，BUG-5710）；解析树世界没有
-    静态类型；虚分派只按静态目标派生；闭包体不算。
+    静态类型；虚分派只按静态目标派生；交给**本仓库**函数、由被调方同步调用的闭包还不派生（BUG-5748，修完之前本条
+    不关）。
 - **[ ] ② 自动化测试（机制已有，随账本归零一起关）** — 规则单测
   `packages/fushi_lints/test/boundary_failures_are_exceptions_test.dart`（13 条）：下游 `StateError` 报在边界访问上；
   直接 throw / 强转；白名单与有类型担保的强转不报；不可信形状操作报、有类型的不变式不报；写法变体（`var`、保形链、
