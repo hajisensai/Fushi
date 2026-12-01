@@ -4,7 +4,8 @@
 /// （CJK / 假名都是 `\p{L}`，保留）。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show fullwidthAsciiToHalfwidth;
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
 
 final RegExp _keep = RegExp(r'[\p{L}\p{N}]', unicode: true);
 

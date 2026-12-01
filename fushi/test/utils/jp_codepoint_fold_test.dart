@@ -1,8 +1,16 @@
 import 'dart:io';
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show
+        foldWidthCodePoint,
+        fullwidthAsciiToHalfwidth,
+        halfwidthKatakanaToFullwidth,
+        kHalfwidthKatakanaToFullwidth,
+        katakanaToHiragana;
 import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// G7：日文归一化码点原语（`hibiki_core` `jp_codepoint_fold.dart`）。
 ///
@@ -112,23 +120,24 @@ void main() {
     });
   });
 
-  // 按类收口：「全角 ASCII 平移 0xFEE0」以前在 17 处各手写一份（有的连全角空格一起折、有的
-  // 不折），完整 NFKC 也曾整张表写进 Dart 源码。现在宽度折叠只在 jp_codepoint_fold.dart，
-  // 完整 NFKC 只在 fushi_compute 的 UnicodeNormalizer（Rust）。新代码再手写平移就红。
-  test('Dart 源码里不再手写全角 ASCII 平移（0xFEE0）', () {
+  // 按类收口：「全角 ASCII 平移」以前在 17 处各手写一份（有的连全角空格一起折、有的不折，
+  // 有的只折数字：`unit - 0xFF10 + 0x30`），完整 NFKC 也曾整张表写进 Dart 源码。现在宽度折叠只在
+  // fushi_compute 的 jp_codepoint_fold.dart，完整 NFKC 只在同包的 UnicodeNormalizer（Rust）。
+  // 判据按语义而不是按字面量 0xFEE0：任何「拿全角 ASCII 区间（U+FF01..U+FF5E）里的码点或
+  // 0xFEE0 当加减操作数」的写法都是在手写这个平移，换常量、换写法都逃不掉。
+  test('Dart 源码里不再手写全角 ASCII 平移（对 U+FF01..U+FF5E / 0xFEE0 做加减）', () {
     // WebView 里跑的 JS 调不到 Dart 原语，只能自带一份。
     const Set<String> jsCopies = <String>{
       'fushi/lib/src/reader/reader_sentence_audio_relocation_script.dart',
     };
     const String owner =
-        'packages/fushi_core/lib/src/utils/jp_codepoint_fold.dart';
+        'packages/fushi_compute/lib/src/text/jp_codepoint_fold.dart';
     final List<Directory> scanRoots = <Directory>[
       Directory('../fushi/lib'),
       for (final FileSystemEntity pkg in Directory('../packages').listSync())
         if (pkg is Directory && Directory('${pkg.path}/lib').existsSync())
           Directory('${pkg.path}/lib'),
     ];
-    final RegExp shift = RegExp(r'0x[fF][eE][eE]0\b');
     final List<String> offenders = <String>[];
     for (final Directory dir in scanRoots) {
       for (final FileSystemEntity f in dir.listSync(recursive: true)) {
@@ -136,9 +145,13 @@ void main() {
         final String rel = f.path.replaceAll(r'\', '/').substring(3);
         if (rel == owner || jsCopies.contains(rel)) continue;
         if (rel.endsWith('.g.dart')) continue;
-        final List<String> lines = f.readAsLinesSync();
+        final List<String> lines = maskComments(
+          f.readAsStringSync(),
+        ).split('\n');
         for (int i = 0; i < lines.length; i++) {
-          if (shift.hasMatch(lines[i])) offenders.add('$rel:${i + 1}');
+          if (fullwidthShiftOperand(lines[i]) != null) {
+            offenders.add('$rel:${i + 1}');
+          }
         }
       }
     }
@@ -147,8 +160,39 @@ void main() {
       offenders,
       isEmpty,
       reason:
-          '全角 ASCII 折半角调 fushi_core 的 fullwidthAsciiToHalfwidth / '
+          '全角 ASCII 折半角调 fushi_compute 的 fullwidthAsciiToHalfwidth / '
           'foldWidthCodePoint；要完整 NFKC 调 fushi_compute 的 UnicodeNormalizer。',
     );
   });
+
+  test('平移判据认得各种写法、不误报区间比较', () {
+    expect(fullwidthShiftOperand('c - 0xFEE0'), isNotNull);
+    expect(fullwidthShiftOperand('c + 0xfee0'), isNotNull);
+    expect(fullwidthShiftOperand('unit - 0xFF10 + 0x30'), isNotNull);
+    expect(fullwidthShiftOperand('0xFF21 + (c - 0x41)'), isNotNull);
+    expect(fullwidthShiftOperand('code - 65248'), isNotNull);
+    expect(fullwidthShiftOperand('if (c >= 0xFF01 && c <= 0xFF5E) {'), isNull);
+    // 半角片假名区（U+FF61..）不是本类。
+    expect(fullwidthShiftOperand('c - 0xFF61 + 0x30A1'), isNull);
+    expect(fullwidthShiftOperand('x - 0x10'), isNull);
+  });
+}
+
+/// [line] 里拿全角 ASCII 区间（U+FF01..U+FF5E）的码点或平移量 0xFEE0（十进制 65248）当加减
+/// 操作数时，返回那个操作数；否则 null。
+String? fullwidthShiftOperand(String line) {
+  final RegExp operand = RegExp(
+    r'(?:[-+]\s*(0[xX][0-9a-fA-F]+|\d+)\b)|(?:\b(0[xX][0-9a-fA-F]+|\d+)\s*[-+](?![-+=]))',
+  );
+  for (final RegExpMatch m in operand.allMatches(line)) {
+    final String literal = (m.group(1) ?? m.group(2))!;
+    final int? value = literal.startsWith(RegExp('0[xX]'))
+        ? int.tryParse(literal.substring(2), radix: 16)
+        : int.tryParse(literal);
+    if (value == null) continue;
+    if (value == 0xFEE0 || (value >= 0xFF01 && value <= 0xFF5E)) {
+      return literal;
+    }
+  }
+  return null;
 }

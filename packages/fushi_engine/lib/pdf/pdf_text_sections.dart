@@ -28,8 +28,7 @@ String pdfPageSectionHref(int pageIndex) => 'pdf-page-${pageIndex + 1}';
 /// 漏掉一页会让其后所有页的高亮错位一页。扫描图 PDF（无文本层）得到全空 section，
 /// 匹配器 0 命中，有声书照常能播、只是没有正文高亮。
 Future<List<EpubSection>> loadPdfTextSections(EpubBookRow row) async {
-  await ensurePdfium();
-  final PdfDocument document = await PdfDocument.openFile(pdfBookFilePath(row));
+  final PdfDocument document = await openPdfDocument(pdfBookFilePath(row));
   try {
     final List<PdfPage> pages = document.pages;
     final List<EpubSection> sections = <EpubSection>[];

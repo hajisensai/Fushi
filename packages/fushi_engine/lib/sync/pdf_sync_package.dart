@@ -14,7 +14,7 @@ import 'package:path/path.dart' as p;
 /// 向后兼容：清单里 PDF 的 `hasContent` 仍恒 false（旧 client 不认 PDF，看不到就
 /// 不会拿 EpubImporter 去吃它），新 additive 字段 `hasPdfContent` 只有新 client 消费；
 /// client → host 推 PDF 只在 host 于 `/api/capabilities` 显式声明能收时才发
-/// （[kLiveLibraryPdfBooksCapability]）——无头服务端没有 PDF 渲染引擎、收不了。
+/// （[kLiveLibraryPdfBooksCapability]）——宿主装配里没有 PDF 导入能力（`pdfBooks` 模块不在）就不宣称、收不了。
 const String kLiveLibraryPdfBooksCapability = 'pdfBooks';
 
 /// PDF 文件头魔数。规范允许头部前有少量垃圾字节（在前 1024 字节内出现即可），

@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:file_picker/file_picker.dart';
-import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/storage/app_paths.dart';

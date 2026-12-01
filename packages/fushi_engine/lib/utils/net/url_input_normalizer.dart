@@ -1,4 +1,5 @@
-import 'package:fushi_core/fushi_core.dart' show fullwidthAsciiToHalfwidth;
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
 
 /// 把用户手输/粘贴来的 URL 里的全角字符折回半角。
 ///

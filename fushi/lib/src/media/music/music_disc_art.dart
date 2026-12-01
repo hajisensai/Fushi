@@ -28,9 +28,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:flutter/foundation.dart'
     show SynchronousFuture, ValueNotifier, immutable, visibleForTesting;
-import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/music/music_disc_art_store.dart';

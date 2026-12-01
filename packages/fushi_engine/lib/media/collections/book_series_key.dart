@@ -22,7 +22,7 @@
 /// 5 卷起「～ふたりの秘密は一つ屋根の下～」），带着副标题比就永远凑不成一组。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
 import 'package:fushi_engine/media/collections/store_series_annotation.dart';

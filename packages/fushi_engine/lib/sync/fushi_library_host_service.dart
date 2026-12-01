@@ -254,7 +254,7 @@ const String kLiveLibraryVideoDeletionCapability = 'videoDeletion';
 /// 同步维度在 host 上走不通（端点 404 / 能力位不是 true）时，靠它区分两种情形：
 /// - [undeclared]：host 根本不认识这一位（或连 `/api/capabilities` 都没有）——它的
 ///   Fushi 比这个能力旧，升级对端就能同步；
-/// - [declaredOff]：host 认识这一位但说不支持（例如无头服务端没有 PDF 引擎）——升级
+/// - [declaredOff]：host 认识这一位但说不支持（例如它的装配里没有 PDF 导入模块）——升级
 ///   解决不了，是那台设备的能力边界。
 enum LiveLibraryCapabilityState { supported, declaredOff, undeclared }
 
@@ -4059,8 +4059,8 @@ abstract interface class TagSyncHost {
 /// host 端「能否收下对端推来的 PDF 书」的**可选**能力（反馈 Jq1_ujHa4t）。
 ///
 /// PDF 原件与 EPUB / 漫画包走同一个 books 端点推来，服务器按内容嗅探：是 PDF 就交给这个模块，
-/// [BookLibraryHost.importBook] 不碰 PDF。模块自己持有 PDF 导入器（app 里是 pdfrx 量页数 / 渲染封面），
-/// 无头服务端没有 PDF 引擎——装配期依赖不齐就**没有这个模块**（`LibraryHostModules.pdfBooks`），
+/// [BookLibraryHost.importBook] 不碰 PDF。模块自己持有 PDF 导入器（引擎的 `PdfImporter.importPushed`，
+/// PDFium 由宿主的 `pdfium` 钩子加载）。宿主装配没给 PDF 导入器就**没有这个模块**（`LibraryHostModules.pdfBooks`），
 /// 能力位 `liveLibrary.pdfBooks` 就是模块在不在，推来的 PDF 由服务器当场 415 拒收，没有「模块在、
 /// 却收不下」的中间态。client 只在能力位为 true 时才推 PDF，否则 PDF 留在本机。
 abstract interface class PdfBookImportHost {

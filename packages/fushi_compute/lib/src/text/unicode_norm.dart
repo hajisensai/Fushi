@@ -11,7 +11,7 @@ import '../fushi_compute_library.dart';
 //
 // 全仓唯一的完整 NFKC：Dart 标准库没有 `String.normalize`，需要完整 NFKC 的一律调这里，
 // 不再在 Dart 源码里放映射表。刻意只要子集的折叠（全角 ASCII → 半角、半角片假名 → 全角，
-// 已落库的键靠它们，口径不能变）在 `package:fushi_core` 的 `jp_codepoint_fold.dart`。
+// 已落库的键靠它们，口径不能变）在同包的 `text/jp_codepoint_fold.dart`。
 //
 // 唯一的运行时实现：没有 Dart 回退。原生库或符号缺失时首次使用抛
 // [FushiComputeUnavailableError]。

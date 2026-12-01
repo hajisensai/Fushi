@@ -15,7 +15,7 @@
 /// 「正则替换」加 AI 辅助生成规则来覆盖。
 library;
 
-import 'package:fushi_core/fushi_core.dart'
+import 'package:fushi_compute/fushi_compute.dart'
     show foldWidthCodePoint, halfwidthKatakanaToFullwidth;
 
 /// 一个处理步骤的种类。

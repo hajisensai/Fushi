@@ -1,6 +1,11 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show
+        fullwidthAsciiToHalfwidth,
+        halfwidthKatakanaToFullwidth,
+        katakanaToHiragana;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
@@ -12,11 +17,6 @@ import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
 import 'package:fushi/src/reader/reader_sentence_audio_ruby_gap_script.dart';
 import 'package:fushi/src/reader/reader_study_unit_script.dart';
 import 'package:fushi/src/reader/reader_visual_novel_scripts.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show
-        fullwidthAsciiToHalfwidth,
-        halfwidthKatakanaToFullwidth,
-        katakanaToHiragana;
 
 enum ReaderNavigationDirection {
   forward('forward'),

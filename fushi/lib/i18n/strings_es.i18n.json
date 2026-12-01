@@ -3248,6 +3248,7 @@
   "download_task_import_blocked_audiobook_no_audio": "No se encontraron archivos de audio en la descarga del audiolibro",
   "download_task_import_blocked_audiobook_no_subtitle": "No hay archivo de subtítulos en la descarga del audiolibro, por lo que no se puede alinear el audio con el texto",
   "download_task_import_blocked_audiobook_no_text": "No se encontró ningún EPUB ni texto en la descarga del audiolibro",
+  "download_task_import_blocked_document_unreadable": "The file couldn't be opened (damaged, encrypted, or has no pages). Retrying won't help.",
   "download_task_import_blocked_game_no_exe": "No se encontró ningún ejecutable en la descarga del juego",
   "download_task_import_blocked_host_unsupported": "Este dispositivo no puede importar este tipo de archivo (por ejemplo PDF o juegos en el servidor sin interfaz). Descárgalo en un dispositivo que ejecute la app Fushi.",
   "download_task_import_blocked_unknown_type": "No se pudieron reconocer los archivos descargados para este tipo de contenido",

@@ -48,6 +48,8 @@ import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/pdf/pdf_raster.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdfium_runtime.dart'
+    show PdfDocumentUnreadableException;
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
 /// 把 [pdfPath] 的每一页栅格化成页图落进 [staging]，返回页数（真实实现是引擎的
@@ -341,6 +343,8 @@ abstract final class BookFormatRebuild {
         staging,
         onProgress: onProgress,
       );
+    } on PdfDocumentUnreadableException catch (e) {
+      throw MangaImportException(e.reason);
     } on StateError catch (e) {
       throw MangaImportException(e.message);
     }

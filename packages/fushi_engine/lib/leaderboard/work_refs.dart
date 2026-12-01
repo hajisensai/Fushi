@@ -6,7 +6,7 @@
 //
 // ISBN 规范化只有一份（`fushi_engine/epub/isbn.dart`），这里 re-export 给调用方。
 
-import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:fushi_engine/epub/isbn.dart';
 
 export 'package:fushi_engine/epub/isbn.dart' show normalizeIsbn13;

@@ -449,7 +449,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
   /// 书（EPUB）、阅读进度。
   late final LocalBookLibraryHost books;
 
-  /// 收下对端推来的 PDF 书；没接 PDF 导入器（无头服务端没有 PDF 引擎）就没有这个模块。
+  /// 收下对端推来的 PDF 书；宿主装配没接 PDF 导入器就没有这个模块。
   late final HostSlot<PdfBookImportHost> pdfBooks;
 
   /// 漫画书架与章级进度。
@@ -774,8 +774,8 @@ final class LocalLivePositionWriteHost implements LivePositionWriteHost {
   }) => _books.putBookProgressChecked(bookKey, progress, expected: expected);
 }
 
-/// 收下对端推来的 PDF 书（反馈 Jq1_ujHa4t）。只有接了 PDF 导入器的宿主才构造得出这个模块（app 有
-/// pdfrx，无头服务端没有 PDF 引擎）。
+/// 收下对端推来的 PDF 书（反馈 Jq1_ujHa4t）。只有接了 PDF 导入器的宿主才构造得出这个模块（app 与
+/// 无头服务端都接引擎的 `PdfImporter.importPushed`）。
 @hostAssembly
 final class LocalPdfBookImportHost implements PdfBookImportHost {
   LocalPdfBookImportHost({

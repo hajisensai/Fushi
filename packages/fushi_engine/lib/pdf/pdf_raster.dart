@@ -21,6 +21,7 @@ import 'package:fushi_compute/fushi_compute.dart'
     show FfcBgraEncoding, FushiComputeImage;
 import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
 import 'package:fushi_engine/pdf/pdfium_runtime.dart';
+import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:pdfrx_engine/pdfrx_engine.dart';
 
@@ -59,10 +60,9 @@ Future<Uint8List?> renderPdfPage(
   }
 }
 
-/// [pdfPath] 的页数。
+/// [pdfPath] 的页数（打不开 / 没有页抛 [PdfDocumentUnreadableException]）。
 Future<int> pdfPageCount(String pdfPath) async {
-  await ensurePdfium();
-  final PdfDocument document = await PdfDocument.openFile(pdfPath);
+  final PdfDocument document = await openPdfDocument(pdfPath);
   try {
     return document.pages.length;
   } finally {
@@ -71,8 +71,9 @@ Future<int> pdfPageCount(String pdfPath) async {
 }
 
 /// 把 [pdfPath] 的每一页栅格化成 JPEG（宽 [targetWidth]）写进 [outDir]（[pdfPageImageName]），
-/// 返回页数。任何一页渲染 / 编码失败即整体抛错（半本漫画比转化失败更糟）；没有页抛
-/// [StateError]。[onProgress] 按页落盘的完成数回报。
+/// 返回页数。任何一页渲染 / 编码失败即整体抛错（半本漫画比转化失败更糟）；打不开 / 没有页抛
+/// [PdfDocumentUnreadableException]。[onProgress] 按页落盘的完成数回报。返回或抛出时没有任何后台编码还在写
+/// [outDir]（见 [runPdfRasterPipeline]）。
 Future<int> rasterizeDocumentToJpegs(
   String pdfPath,
   Directory outDir, {
@@ -81,30 +82,54 @@ Future<int> rasterizeDocumentToJpegs(
   int maxInFlight = kPdfRasterMaxInFlight,
   void Function(int done, int total)? onProgress,
 }) async {
-  await ensurePdfium();
-  final PdfDocument document = await PdfDocument.openFile(pdfPath);
+  final PdfDocument document = await openPdfDocument(pdfPath);
   try {
     final int total = document.pages.length;
-    if (total <= 0) {
-      throw StateError('PDF has no pages: $pdfPath');
-    }
-    final int limit = math.max(1, maxInFlight);
-    final Set<Future<void>> inFlight = <Future<void>>{};
-    final List<Object> failures = <Object>[];
-    int done = 0;
+    await runPdfRasterPipeline<_RenderedPixels>(
+      total: total,
+      maxInFlight: maxInFlight,
+      render: (int i) => _renderBgra(document.pages[i], targetWidth),
+      write: (_RenderedPixels pixels, int i) => _encodeFileInBackground(
+        pixels,
+        quality,
+        p.join(outDir.path, pdfPageImageName(i)),
+      ),
+      onProgress: onProgress,
+    );
+    return total;
+  } finally {
+    await document.dispose();
+  }
+}
+
+/// 整本栅格化的流水线：在调用方 isolate 里逐页 [render]，把每页交给 [write]（后台编码 + 落盘），
+/// 最多 [maxInFlight] 页同时在写。
+///
+/// 不变式：**不论从哪条路径退出**（[render] 返回 null、[render] 直接抛、某页 [write] 失败），
+/// 返回 / 抛出之前都先排空在途的 [write]。调用方失败后会立刻清掉输出目录（`BookFormatRebuild`
+/// 清 staging）：还有 isolate 在写的话，Windows 上文件被占删不掉、留下 `.tmp-*` 残留，别的平台
+/// 上 isolate 会在目录删掉之后才写进去。[render] 的异常原样抛出；其余失败抛 [StateError]。
+@visibleForTesting
+Future<void> runPdfRasterPipeline<P extends Object>({
+  required int total,
+  required int maxInFlight,
+  required Future<P?> Function(int pageIndex) render,
+  required Future<void> Function(P pixels, int pageIndex) write,
+  void Function(int done, int total)? onProgress,
+}) async {
+  final int limit = math.max(1, maxInFlight);
+  final Set<Future<void>> inFlight = <Future<void>>{};
+  final List<Object> failures = <Object>[];
+  int done = 0;
+  try {
     for (int i = 0; i < total && failures.isEmpty; i++) {
-      final _RenderedPixels? pixels = await _renderBgra(
-        document.pages[i],
-        targetWidth,
-      );
+      final P? pixels = await render(i);
       if (pixels == null) {
-        // 不当场抛：先等已在后台编码的页落完，免得调用方清目录时还有 isolate 在写。
         failures.add('render failed on page ${i + 1}');
         break;
       }
-      final String dest = p.join(outDir.path, pdfPageImageName(i));
       late final Future<void> job;
-      job = _encodeFileInBackground(pixels, quality, dest)
+      job = write(pixels, i)
           .then(
             (_) => onProgress?.call(++done, total),
             onError: (Object e, StackTrace stack) {
@@ -118,13 +143,12 @@ Future<int> rasterizeDocumentToJpegs(
         await Future.any(inFlight);
       }
     }
-    await Future.wait(inFlight.toList());
-    if (failures.isNotEmpty) {
-      throw StateError('Could not rasterise PDF: ${failures.first}');
-    }
-    return total;
   } finally {
-    await document.dispose();
+    // 每个 job 自己吞掉 write 的错误（记进 failures），这里的 wait 不会抛，不会盖掉 render 的异常。
+    await Future.wait(inFlight.toList());
+  }
+  if (failures.isNotEmpty) {
+    throw StateError('Could not rasterise PDF: ${failures.first}');
   }
 }
 

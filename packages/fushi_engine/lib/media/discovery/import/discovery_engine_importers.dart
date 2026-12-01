@@ -29,6 +29,8 @@ import 'package:fushi_engine/media/audiobook/text_to_epub.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdfium_runtime.dart'
+    show PdfDocumentUnreadableException, PdfiumUnavailableException;
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
 /// EPUB：`EpubImporter.importFromPath`。
@@ -65,6 +67,12 @@ Future<String?> importDiscoveryText(FushiDatabase db, String filePath) async {
 }
 
 /// PDF：`PdfImporter.importFromPath`，同名已在库跳过（返回 null）。
+///
+/// 确定性失败在这里分类成 [DiscoveryImportBlockedException]（下载管线据此落终态、不进退避重试）：
+/// - 本宿主没有 PDFium（钩子不适用 / 动态库加载失败）→ [DiscoveryImportBlocker.unsupportedOnThisHost]；
+/// - PDF 本身打不开（损坏 / 加密 / 没有页，[PdfDocumentUnreadableException]）→
+///   [DiscoveryImportBlocker.documentUnreadable]。
+/// 其余异常（磁盘写满、数据库忙）原样抛，由调用方按可重试处理。
 Future<String?> importDiscoveryPdf(FushiDatabase db, String filePath) async {
   try {
     return await PdfImporter.importFromPath(
@@ -76,6 +84,16 @@ Future<String?> importDiscoveryPdf(FushiDatabase db, String filePath) async {
     );
   } on DuplicateImportCancelledException {
     return null;
+  } on PdfiumUnavailableException catch (e) {
+    throw DiscoveryImportBlockedException(
+      DiscoveryImportBlocker.unsupportedOnThisHost,
+      e.reason,
+    );
+  } on PdfDocumentUnreadableException catch (e) {
+    throw DiscoveryImportBlockedException(
+      DiscoveryImportBlocker.documentUnreadable,
+      e.reason,
+    );
   }
 }
 

@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
 import 'package:crypto/crypto.dart';
-import 'package:fushi_core/fushi_core.dart' show fullwidthAsciiToHalfwidth;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';

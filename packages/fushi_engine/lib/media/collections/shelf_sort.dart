@@ -4,7 +4,7 @@
 /// （书架=最近阅读=历史序，视频=最近观看=watch-stats）。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 
 /// 库页排序方式。`.name` 即偏好持久化值（shelf_sort_mode / video_sort_mode）。
 enum ShelfSortMode {

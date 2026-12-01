@@ -1,7 +1,7 @@
 /// 库服务的功能模块表（架构重构 A3，审计 interconnect-host 的「能力位即模块存在」）。
 ///
 /// 以前服务器对着一个 [FushiLibraryHostService] 做 `is` 探测：实现了哪个可选接口就算装了哪个功能。接口
-/// 实现了、装配期依赖却没给的（无头端没有 PDF 引擎），只能再加一个运行时 getter（`acceptsPdfBooks`）或者
+/// 实现了、装配期依赖却没给的（例如宿主没接 PDF 导入器），只能再加一个运行时 getter（`acceptsPdfBooks`）或者
 /// 到调用时抛 `UnsupportedError`。现在装配方交出一张 [LibraryHostModules]：每个可选模块一个 required 的
 /// [HostSlot]，**依赖不齐就不给模块**，服务器只读这张表（路由的门、能力位、handler 的二级分发读的是同一个
 /// 槽位），不再做类型探测。

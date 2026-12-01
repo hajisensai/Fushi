@@ -3248,6 +3248,7 @@
   "download_task_import_blocked_audiobook_no_audio": "오디오북 다운로드에서 오디오 파일을 찾지 못했습니다",
   "download_task_import_blocked_audiobook_no_subtitle": "오디오북 다운로드에 자막 파일이 없어 오디오를 텍스트에 정렬할 수 없습니다",
   "download_task_import_blocked_audiobook_no_text": "오디오북 다운로드에서 EPUB 또는 텍스트를 찾지 못했습니다",
+  "download_task_import_blocked_document_unreadable": "The file couldn't be opened (damaged, encrypted, or has no pages). Retrying won't help.",
   "download_task_import_blocked_game_no_exe": "게임 다운로드에서 실행 파일을 찾지 못했습니다",
   "download_task_import_blocked_host_unsupported": "이 기기는 이 파일 형식(예: 헤드리스 서버의 PDF 또는 게임)을 가져올 수 없습니다. 대신 Fushi 앱이 실행되는 기기에서 다운로드하세요.",
   "download_task_import_blocked_unknown_type": "이 콘텐츠 유형에 맞는 다운로드 파일을 인식할 수 없었습니다",

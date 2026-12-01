@@ -10,7 +10,7 @@
 /// - 分卷归组（[parseBookSeriesKey]）：尖括号里的就是系列名，正文末尾是卷号。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 
 /// 末尾的 `<系列名>`（可再跟一个 `(文库名)`）。半角 / 全角括号都认。
 final RegExp _kTrailingStoreSeries = RegExp(

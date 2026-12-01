@@ -384,8 +384,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       // 原来的 `svc.importBook` tear-off 逐字同行为，故不必动
       // [_serveAssetPackage] 的四域共用签名。
       // 反馈 Jq1_ujHa4t：PDF 原件与 EPUB / 漫画包同端点推来，按内容嗅探分流（tmp 文件名恒
-      // `<URL 书名>.epub`，扩展名不可信）。PDF 归 `pdfBooks` 模块收；本 host 没装这个模块（无头
-      // 服务端没有 PDF 引擎）就在这里拒收——能力位也没宣称，新 client 不会推，走到这里只能是协议外
+      // `<URL 书名>.epub`，扩展名不可信）。PDF 归 `pdfBooks` 模块收；本 host 没装这个模块（装配
+      // 没接 PDF 导入器）就在这里拒收——能力位也没宣称，新 client 不会推，走到这里只能是协议外
       // 的调用。
       refuseUploaded: (File bookFile) async =>
           pdfBooks == null && await isPdfFile(bookFile)

@@ -10,9 +10,8 @@
 
 import 'dart:convert';
 
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:path/path.dart' as p;
-
-import '../utils/jp_codepoint_fold.dart';
 
 /// 归一化来源根路径：
 /// - 本地（transport=='local'）：统一正斜杠分隔符、去掉末尾斜杠（盘符根如 `C:/` 保留）。

@@ -3248,6 +3248,7 @@
   "download_task_import_blocked_audiobook_no_audio": "Tidak ada file audio ditemukan dalam unduhan buku audio",
   "download_task_import_blocked_audiobook_no_subtitle": "Tidak ada file subtitel dalam unduhan buku audio, sehingga audio tidak dapat diselaraskan dengan teks",
   "download_task_import_blocked_audiobook_no_text": "Tidak ada EPUB atau teks ditemukan dalam unduhan buku audio",
+  "download_task_import_blocked_document_unreadable": "The file couldn't be opened (damaged, encrypted, or has no pages). Retrying won't help.",
   "download_task_import_blocked_game_no_exe": "Tidak ada file eksekusi ditemukan dalam unduhan game",
   "download_task_import_blocked_host_unsupported": "Perangkat ini tidak dapat mengimpor jenis file ini (misalnya PDF atau game di server headless). Unduh di perangkat yang menjalankan aplikasi Fushi.",
   "download_task_import_blocked_unknown_type": "Tidak dapat mengenali file yang diunduh untuk jenis konten ini",

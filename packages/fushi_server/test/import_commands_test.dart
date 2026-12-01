@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'command_harness.dart';
+import 'minimal_pdf.dart';
 
 void main() {
   late CommandHarness h;
@@ -281,7 +282,7 @@ void main() {
     });
 
     test(
-      'PDF 在服务端走引擎 PdfImporter：坏 PDF 如实报错，不再按 unsupportedOnThisHost 挡',
+      '坏 PDF 在服务端如实报 documentUnreadable（文档打不开），不按 unsupportedOnThisHost 挡',
       () async {
         final File pdf = File(p.join(h.tmp.path, 'a.pdf'))
           ..writeAsStringSync('%PDF-1.4');
@@ -292,10 +293,21 @@ void main() {
         final Map<Object?, Object?> item =
             (h.json()['items']! as List<Object?>).single!
                 as Map<Object?, Object?>;
-        expect(item['error'], isNotNull);
-        expect(item['error'], isNot(startsWith('unsupportedOnThisHost')));
+        expect(item['error'], startsWith('documentUnreadable'));
       },
     );
+
+    test('真 PDF 在服务端经引擎 PdfImporter 入库（format=pdf）', () async {
+      final File pdf = File(p.join(h.tmp.path, 'scan.pdf'))
+        ..writeAsBytesSync(minimalOnePagePdf());
+      expect(
+        await h.run(module, <String>['import', 'auto', pdf.path, '--json']),
+        0,
+      );
+      final List<EpubBookRow> rows = await books();
+      expect(rows, hasLength(1));
+      expect(rows.single.format, BookFormat.pdf.dbValue);
+    });
   });
 
   group('routeAutoImport', () {

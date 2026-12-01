@@ -4,7 +4,8 @@
 /// 改为「词形 + 读音」两段：查询时有读音就精确匹配两段，没有读音（或笔记没填读音）才按词形匹配。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show fullwidthAsciiToHalfwidth;
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
 
 import 'review_log.dart';
 

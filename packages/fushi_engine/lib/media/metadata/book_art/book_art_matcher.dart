@@ -16,7 +16,7 @@
 /// 单卷最多到待确认。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:fushi_engine/media/metadata/books/book_search_query.dart'
     show splitBookTitleScripts;
 

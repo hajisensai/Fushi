@@ -19,9 +19,10 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth, katakanaToHiragana;
 import 'package:crypto/crypto.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show fullwidthAsciiToHalfwidth, fushiDebugPrint, katakanaToHiragana;
+import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatCompletion;
 import 'package:fushi_engine/ai/web_search.dart';
 import 'package:fushi_engine/media/music/lrclib_client.dart';

@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcBgraEncoding;
@@ -85,18 +84,13 @@ class PdfImporter {
       policy: policy,
     );
 
-    await ensurePdfium();
-
     // 先探测页数并栅格化首页当封面（打开一次 PDF 文档）。渲染在 bookKey 解析前完成，
-    // 失败即整体失败、不落任何行/目录。
+    // 失败即整体失败、不落任何行/目录（打不开 / 没有页抛 [PdfDocumentUnreadableException]）。
     final int pageCount;
     Uint8List? coverPng;
-    final PdfDocument document = await PdfDocument.openFile(filePath);
+    final PdfDocument document = await openPdfDocument(filePath);
     try {
       pageCount = document.pages.length;
-      if (pageCount <= 0) {
-        throw StateError('PDF 无任何页：$filePath');
-      }
       coverPng = await _renderCoverPng(document.pages.first);
     } finally {
       await document.dispose();
@@ -287,15 +281,11 @@ class PdfImporter {
     required String filePath,
     required String extractDir,
   }) async {
-    await ensurePdfium();
     final int pageCount;
     Uint8List? coverPng;
-    final PdfDocument document = await PdfDocument.openFile(filePath);
+    final PdfDocument document = await openPdfDocument(filePath);
     try {
       pageCount = document.pages.length;
-      if (pageCount <= 0) {
-        throw StateError('PDF 无任何页：$filePath');
-      }
       coverPng = await _renderCoverPng(document.pages.first);
     } finally {
       await document.dispose();
@@ -386,8 +376,7 @@ class PdfImporter {
     required String title,
     required String bookDir,
   }) async {
-    await ensurePdfium();
-    final PdfDocument document = await PdfDocument.openFile(
+    final PdfDocument document = await openPdfDocument(
       p.join(bookDir, kPdfFileName),
     );
     final int pageCount;
@@ -395,9 +384,6 @@ class PdfImporter {
       pageCount = document.pages.length;
     } finally {
       await document.dispose();
-    }
-    if (pageCount <= 0) {
-      throw StateError('PDF 无任何页：$bookDir');
     }
     return db.insertEpubBook(
       bookRowFor(

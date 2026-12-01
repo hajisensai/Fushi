@@ -11,8 +11,9 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
 import 'package:crypto/crypto.dart';
-import 'package:fushi_core/fushi_core.dart' show fullwidthAsciiToHalfwidth;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_ass_style_transfer.dart';
 
 /// 证据的来源种类。

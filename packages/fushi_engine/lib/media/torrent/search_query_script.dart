@@ -7,7 +7,7 @@
 /// 「非拉丁 = 不可搜」的反向假设误伤。**正向判「有没有拉丁词」没有这些洞。**
 library;
 
-import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 
 final RegExp _latinWord = RegExp(r'[A-Za-z]{2,}');
 final RegExp _nonAscii = RegExp(r'[^\x00-\x7F]');

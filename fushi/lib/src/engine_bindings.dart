@@ -37,7 +37,6 @@ import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/audio/flac_encoder.dart';
-import 'package:fushi_engine/media/audiobook/book_text_sections.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider_display_name.dart';
 import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dart';

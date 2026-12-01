@@ -17,7 +17,7 @@
 /// 留在 Dart（CLAUDE.md「Rust 胖核心」只管计算型子系统）。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 
 /// 外部 id 的 scheme（落库在节点串里，冻结）。
 abstract final class PersonIdScheme {

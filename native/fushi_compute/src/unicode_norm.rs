@@ -122,7 +122,13 @@ mod tests {
         let mut out_ptr: *mut u8 = std::ptr::null_mut();
         let mut out_len = 0usize;
         let code = unsafe {
-            ffc_text_nfkc_batch(utf8.as_ptr(), offsets.as_ptr(), items.len(), &mut out_ptr, &mut out_len)
+            ffc_text_nfkc_batch(
+                utf8.as_ptr(),
+                offsets.as_ptr(),
+                items.len(),
+                &mut out_ptr,
+                &mut out_len,
+            )
         };
         if out_ptr.is_null() {
             return (code, Vec::new());
@@ -130,7 +136,8 @@ mod tests {
         let bytes = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
         crate::ffc_free_bytes(out_ptr, out_len);
         let n = items.len();
-        let off = |i: usize| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()) as usize;
+        let off =
+            |i: usize| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()) as usize;
         let base = 4 * (n + 1);
         let texts = (0..n)
             .map(|i| String::from_utf8(bytes[base + off(i)..base + off(i + 1)].to_vec()).unwrap())
@@ -151,8 +158,15 @@ mod tests {
         let offsets = [0u32, 2];
         let mut out_ptr: *mut u8 = std::ptr::null_mut();
         let mut out_len = 0usize;
-        let code =
-            unsafe { ffc_text_nfkc_batch(utf8.as_ptr(), offsets.as_ptr(), 1, &mut out_ptr, &mut out_len) };
+        let code = unsafe {
+            ffc_text_nfkc_batch(
+                utf8.as_ptr(),
+                offsets.as_ptr(),
+                1,
+                &mut out_ptr,
+                &mut out_len,
+            )
+        };
         assert_eq!(code, status::BAD_INPUT);
         assert!(out_ptr.is_null());
     }
@@ -162,7 +176,13 @@ mod tests {
         let mut out_ptr: *mut u8 = std::ptr::null_mut();
         let mut out_len = 0usize;
         let code = unsafe {
-            ffc_text_nfkc_batch(std::ptr::null(), std::ptr::null(), 0, &mut out_ptr, &mut out_len)
+            ffc_text_nfkc_batch(
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                &mut out_ptr,
+                &mut out_len,
+            )
         };
         assert_eq!(code, status::OK);
         assert!(out_ptr.is_null());
@@ -177,7 +197,9 @@ mod tests {
         };
         let mut lines = String::new();
         for cp in 0u32..=0x10ffff {
-            let Some(c) = char::from_u32(cp) else { continue };
+            let Some(c) = char::from_u32(cp) else {
+                continue;
+            };
             let s = c.to_string();
             let n = nfkc(&s);
             if n != s {

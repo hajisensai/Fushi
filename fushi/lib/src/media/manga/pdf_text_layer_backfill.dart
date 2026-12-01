@@ -1,10 +1,8 @@
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:ui' show Rect, Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
-import 'package:pdfrx/pdfrx.dart';
 
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
@@ -12,12 +10,13 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
-import 'package:fushi_engine/pdf/pdfium_runtime.dart' show ensurePdfium;
+import 'package:fushi_engine/pdf/pdf_text_layer.dart';
 
 /// 读 [pdfPath] 每一页的文字层，按 [pageSizes]（对应页图的像素尺寸）换算成页图坐标。
 ///
 /// 返回的外层列表与 PDF 页序一致（长度 = PDF 页数，可能与 [pageSizes] 不等，由
-/// [applyPdfTextLayer] 判对齐）。可注入：PDFium 在 `flutter test` 里拉不起来。
+/// [applyPdfTextLayer] 判对齐）。默认是引擎的 [loadPdfTextLayerGlyphs]；可注入：PDFium 在
+/// `flutter test` 里拉不起来。
 typedef PdfTextLayerGlyphLoader =
     Future<List<List<PdfTextLayerGlyph>>> Function(
       String pdfPath,
@@ -51,7 +50,7 @@ abstract final class MangaPdfTextLayer {
           return null;
         }
         final PdfTextLayerGlyphLoader loader =
-            debugGlyphLoader ?? _loadGlyphsWithPdfium;
+            debugGlyphLoader ?? loadPdfTextLayerGlyphs;
         final List<List<PdfTextLayerGlyph>> pages = await loader(
           pdf.path,
           <MokuroSize>[
@@ -78,46 +77,4 @@ abstract final class MangaPdfTextLayer {
     MokuroPayload payload,
     List<List<PdfTextLayerGlyph>> pages,
   ) => Isolate.run<MokuroPayload>(() => applyPdfTextLayer(payload, pages));
-
-  static Future<List<List<PdfTextLayerGlyph>>> _loadGlyphsWithPdfium(
-    String pdfPath,
-    List<MokuroSize> pageSizes,
-  ) async {
-    await ensurePdfium();
-    final PdfDocument document = await PdfDocument.openFile(pdfPath);
-    try {
-      final List<PdfPage> pages = document.pages;
-      if (pages.length != pageSizes.length) {
-        // 页数对不上：交给 applyPdfTextLayer 记版本、不套块。
-        return <List<PdfTextLayerGlyph>>[
-          for (int i = 0; i < pages.length; i++) const <PdfTextLayerGlyph>[],
-        ];
-      }
-      final List<List<PdfTextLayerGlyph>> result = <List<PdfTextLayerGlyph>>[];
-      for (int i = 0; i < pages.length; i++) {
-        final PdfPage page = pages[i];
-        final PdfPageRawText? raw = await page.loadText();
-        final MokuroSize size = pageSizes[i];
-        if (raw == null || size.isEmpty) {
-          result.add(const <PdfTextLayerGlyph>[]);
-          continue;
-        }
-        // toRect 处理了 /Rotate 与 PDF 左下原点 → 页图左上原点；页图是按页面比例
-        // 等比栅格化的（引擎 pdf_raster.dart），按页图尺寸缩放即与像素对齐。
-        final Size scaled = Size(size.width, size.height);
-        result.add(
-          pdfTextLayerGlyphs(raw.fullText, <MokuroRect>[
-            for (final PdfRect rect in raw.charRects)
-              _toMokuro(rect.toRect(page: page, scaledPageSize: scaled)),
-          ]),
-        );
-      }
-      return result;
-    } finally {
-      await document.dispose();
-    }
-  }
-
-  static MokuroRect _toMokuro(Rect rect) =>
-      MokuroRect.fromLTRB(rect.left, rect.top, rect.right, rect.bottom);
 }
