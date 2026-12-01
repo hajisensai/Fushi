@@ -13,7 +13,7 @@
 //! - Rust 分配的输出缓冲区用 [fcorp_free_bytes] 释放。
 //! - 返回 `i32` 状态码：0 = 成功，负数 = 失败（见 [status]）；panic 一律接住转成
 //!   [status::PANIC]，不越过 FFI 边界。
-//! - **硬依赖、无 Dart 回退**：Dart 侧加载失败抛带原因的 `FushiCorpusUnavailableError`。
+//! - **硬依赖、无 Dart 回退**：Dart 侧加载失败抛带原因的 `NativeLibraryUnavailableError`。
 
 // 让 cargo 的新鲜度指纹带上「这是哪个 worktree」：多个 worktree 共用一个 CARGO_TARGET_DIR 时，没有它会把别的
 // worktree 编出的产物当成本 worktree 的直接用（假绿 / 假红）。值来自仓库根 .cargo/config.toml 的 [env]，不进产物。
@@ -38,7 +38,7 @@ pub const ABI_VERSION: i32 = 2;
 /// 各导出函数共用的返回码：全库同一套（fushi_ffi_core），本库没有专属码。读写语料目录失败 = `IO_ERROR`。
 pub use fushi_ffi_core::status;
 
-use fushi_ffi_core::{guard, hand_over_bytes, slice_arg};
+use fushi_ffi_core::{FfiError, guard, hand_over_bytes, slice_arg};
 
 /// # Safety
 /// 同 [slice_arg]。
@@ -80,7 +80,7 @@ pub unsafe extern "C" fn fcorp_open(dir: *const u8, dir_len: usize, out: *mut *m
                 *out = Box::into_raw(Box::new(corpus));
                 status::OK
             }
-            Err(_) => status::IO_ERROR,
+            Err(e) => FfiError::io(&format!("open corpus {dir}"), e).report(),
         }
     })
 }
@@ -118,8 +118,8 @@ pub unsafe extern "C" fn fcorp_put(
         };
         match corpus.put(doc, terms) {
             Ok(()) => status::OK,
-            Err(PutError::BadInput(_)) => status::BAD_INPUT,
-            Err(PutError::Io(_)) => status::IO_ERROR,
+            Err(PutError::BadInput(e)) => FfiError::bad_input(format!("put: {}", e.0)).report(),
+            Err(PutError::Io(e)) => FfiError::io("put", e).report(),
         }
     })
 }
@@ -230,7 +230,7 @@ pub unsafe extern "C" fn fcorp_export(
                 hand_over_bytes(bytes.unwrap_or_default(), out, out_len);
                 status::OK
             }
-            Err(_) => status::IO_ERROR,
+            Err(e) => FfiError::io(&format!("export {key}"), e).report(),
         }
     })
 }
@@ -284,7 +284,7 @@ pub unsafe extern "C" fn fcorp_query(
                 hand_over_bytes(json.into_bytes(), out, out_len);
                 status::OK
             }
-            Err(_) => status::BAD_INPUT,
+            Err(e) => FfiError::bad_input(format!("query: {}", e.0)).report(),
         }
     })
 }

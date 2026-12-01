@@ -341,7 +341,7 @@ pub unsafe extern "C" fn ffm_fp_compute(
                 hand_over_bytes(bytes, out_ptr, out_len);
                 status::OK
             }
-            Err(_) => status::INVALID_ARGUMENT,
+            Err(e) => crate::FfiError::invalid_argument(format!("fingerprint: {e:?}")).report(),
         }
     })
 }

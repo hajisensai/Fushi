@@ -9,7 +9,7 @@
 //! - Rust 分配的输出缓冲区用 [ffm_free_bytes] 释放。
 //! - 返回 `i32` 状态码：0 = 成功，负数 = 失败（见 [status]）；panic 一律接住转成
 //!   [status::PANIC]，不越过 FFI 边界。
-//! - **硬依赖、无 Dart 回退**：Dart 侧加载失败抛带原因的 `FushiMusicUnavailableError`。
+//! - **硬依赖、无 Dart 回退**：Dart 侧加载失败抛带原因的 `NativeLibraryUnavailableError`。
 
 // 让 cargo 的新鲜度指纹带上「这是哪个 worktree」：多个 worktree 共用一个 CARGO_TARGET_DIR 时，没有它会把别的
 // worktree 编出的产物当成本 worktree 的直接用（假绿 / 假红）。值来自仓库根 .cargo/config.toml 的 [env]，不进产物。
@@ -61,7 +61,7 @@ pub mod status {
 }
 
 #[allow(unused_imports)]
-pub(crate) use fushi_ffi_core::{guard, hand_over_bytes, slice_arg};
+pub(crate) use fushi_ffi_core::{FfiError, guard, hand_over_bytes, slice_arg};
 
 fushi_ffi_core::ffi_exports! {
     abi_version: ffm_abi_version = ABI_VERSION;
@@ -357,7 +357,7 @@ pub unsafe extern "C" fn ffm_tags_embedded_cover(
                 *out_len = 0;
                 status::OK
             }
-            Err(_) => status::BAD_INPUT,
+            Err(e) => FfiError::bad_input(format!("embedded cover of {path}: {e}")).report(),
         }
     })
 }
@@ -394,7 +394,7 @@ pub unsafe extern "C" fn ffm_tags_read_fields(
                 hand_over_bytes(tag_write::encode_kv(&pairs), out_ptr, out_len);
                 status::OK
             }
-            Err(_) => status::BAD_INPUT,
+            Err(e) => FfiError::bad_input(format!("read tags of {path}: {e:?}")).report(),
         }
     })
 }
@@ -425,9 +425,16 @@ pub unsafe extern "C" fn ffm_tags_write_fields(
         };
         match tag_write::write_fields(std::path::Path::new(path), &pairs) {
             Ok(()) => status::OK,
-            Err(tag_write::TagWriteError::BadInput(_)) => status::INVALID_ARGUMENT,
-            Err(tag_write::TagWriteError::Unreadable(_)) => status::BAD_INPUT,
-            Err(tag_write::TagWriteError::WriteFailed(_)) => status::WRITE_FAILED,
+            Err(tag_write::TagWriteError::BadInput(m)) => FfiError::invalid_argument(m).report(),
+            Err(tag_write::TagWriteError::Unreadable(m)) => {
+                FfiError::bad_input(format!("read tags of {path}: {m}")).report()
+            }
+            Err(tag_write::TagWriteError::WriteFailed(m)) => FfiError::new(
+                status::WRITE_FAILED,
+                "write_failed",
+                format!("write tags of {path}: {m}"),
+            )
+            .report(),
         }
     })
 }
@@ -491,7 +498,9 @@ pub unsafe extern "C" fn ffm_cd_read(
         let (toc, text) = match cd::device::read(device) {
             Ok(raw) => raw,
             Err(cd::DeviceError::Unsupported) => return status::UNSUPPORTED,
-            Err(cd::DeviceError::Io(_)) => return status::IO_ERROR,
+            Err(cd::DeviceError::Io(m)) => {
+                return FfiError::io(&format!("read {device}"), m).report();
+            }
         };
         match cd::info_from_raw(&toc, &text) {
             Some(info) => {
@@ -499,7 +508,7 @@ pub unsafe extern "C" fn ffm_cd_read(
                 status::OK
             }
             // 读到了 TOC 但不像音频盘（全是数据轨 / 地址不单调）。
-            None => status::IO_ERROR,
+            None => FfiError::io(&format!("read {device}"), "not an audio CD").report(),
         }
     })
 }
