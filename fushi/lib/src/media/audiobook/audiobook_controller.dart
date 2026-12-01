@@ -2034,14 +2034,20 @@ class AudiobookPlayerController extends ChangeNotifier {
     }
     // 片段是主播放器之外的第二个占有者：进入片段试听阶段（主播放器在播就由状态机暂停、
     // 片段结束后恢复；在途插图停留按用户暂停作废），再收掉上一段片段——上一段的收尾
-    // 不结束阶段，恢复意图沿用到这一段。
-    _coord.beginClipPreview();
+    // 不结束阶段，恢复意图沿用到这一段。阶段必须先于收尾进入：收尾要 await 旧播放器
+    // 停下，这段窗口里的 [stopClip] / 停播结束的是这一段的阶段，本次起播据此作罢。
+    final int token = _coord.beginClipPreview();
     await _teardownClipPlayer(RangePlaybackEnd.interrupted);
+    if (!_isCurrentClipPreview(token)) return null;
 
     final AudioPlayer clip = AudioPlayer();
     _clipPlayer = clip;
     final RangePlayback playback = RangePlayback();
     _clipPlayback = playback;
+    // 这一段还归本次调用：装源要 await，途中可能被 [stopClip] / 下一段 / 停播收掉——
+    // 那时句柄已由收尾方完成，本次只能退出，不得再起播或再收一次尾。
+    bool stillOurs() =>
+        identical(_clipPlayer, clip) && _isCurrentClipPreview(token);
 
     final AudiobookRemotePlayback? remote = _remotePlayback;
     try {
@@ -2065,9 +2071,12 @@ class AudiobookPlayerController extends ChangeNotifier {
     } on Object {
       // 片段没起来：照常收尾（句柄以 interrupted 结束、片段试听阶段结束并按意图恢复
       // 主播放器），不让阶段卡在「片段在播」把之后的恢复全部挂起；错误照抛给调用方。
-      if (identical(_clipPlayer, clip)) await stopClip();
+      // 装源途中片段已被收掉时，这是被收掉的播放器上的错误，不算这次调用失败。
+      if (!stillOurs()) return playback;
+      await stopClip();
       rethrow;
     }
+    if (!stillOurs()) return playback;
 
     _clipStateSub?.cancel();
     _clipStateSub = clip.playerStateStream.listen((state) {
@@ -2103,6 +2112,12 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (phase is ClipPreview) {
       _coord.endClipPreview(phase.token, resumeMain: resumeMain);
     }
+  }
+
+  /// 编号为 [token] 的片段试听阶段仍是当前阶段（没被停、没被新片段取代、没停播）。
+  bool _isCurrentClipPreview(int token) {
+    final ClipPreviewPhase phase = _coord.clipPreview;
+    return phase is ClipPreview && phase.token == token;
   }
 
   /// 收掉片段播放器与它的监听、完成句柄；不动片段试听阶段（[playRange] 换片段时用）。

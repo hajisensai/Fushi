@@ -1075,6 +1075,114 @@ void main() {
           ResumeMainPlayer(),
         ],
       ),
+      _Case(
+        '片段期间同 DOM 插图停留到点：恢复与拉回正文一起推迟到片段结束',
+        arrange: (_H h) {
+          h.coord.beginClipPreview();
+          h.inlineDwellPausedOnCue1();
+        },
+        act: (_H h) {
+          h.coord.onImageDwellTimerFired(1);
+          expect(
+            h.coord.clipPreview,
+            _clip(resumeAfter: true, snapAfter: true),
+            reason: '主播放器没续播，正文不能先被拉回当前句',
+          );
+          h.coord.endClipPreview(1, resumeMain: true);
+        },
+        commands: const <PlaybackCommand>[
+          ResumeMainPlayer(),
+          NotifyCueListeners(ForceReveal()),
+        ],
+        check: (_H h) => expect(h.coord.clipPreview, isA<NoClipPreview>()),
+      ),
+      _Case(
+        '片段期间推迟的拉回让位给用户手翻：片段结束只恢复、不拉回（BUG-890 同语义）',
+        arrange: (_H h) {
+          h.coord.beginClipPreview();
+          h.inlineDwellPausedOnCue1();
+          h.coord.onImageDwellTimerFired(1);
+        },
+        act: (_H h) {
+          h.coord.noteManualReaderNavigation();
+          expect(
+            h.coord.clipPreview,
+            _clip(resumeAfter: true, snapAfter: false),
+          );
+          h.coord.endClipPreview(1, resumeMain: true);
+        },
+        commands: const <PlaybackCommand>[ResumeMainPlayer()],
+      ),
+      _Case(
+        '片段换片段：推迟的拉回沿用到新片段',
+        arrange: (_H h) {
+          h.coord.beginClipPreview();
+          h.inlineDwellPausedOnCue1();
+          h.coord.onImageDwellTimerFired(1);
+        },
+        act: (_H h) => expect(h.coord.beginClipPreview(), 2),
+        commands: const <PlaybackCommand>[],
+        check: (_H h) => expect(
+          h.coord.clipPreview,
+          _clip(resumeAfter: true, snapAfter: true),
+        ),
+      ),
+      _Case(
+        '片段期间用户暂停：推迟的恢复与拉回一起作废',
+        arrange: (_H h) {
+          h.coord.beginClipPreview();
+          h.inlineDwellPausedOnCue1();
+          h.coord.onImageDwellTimerFired(1);
+        },
+        act: (_H h) {
+          h.coord.onUserPause();
+          h.coord.endClipPreview(1, resumeMain: true);
+        },
+        commands: const <PlaybackCommand>[],
+      ),
+      _Case(
+        '停在屏末 × 片段在播 × 翻到音频所在的下一屏：不压着片段续播，片段结束再恢复',
+        arrange: (_H h) {
+          h.armPageStopTimer();
+          h.coord.onPageStopTimerFired(h.page01);
+          h.facts.positionMs = 2000;
+          h.playing = false;
+          h.coord.beginClipPreview();
+        },
+        act: (_H h) {
+          expect(
+            h.coord.onReaderPageBounds(
+              TextLeadsPageBounds(first: h.cues[2], last: h.cues[2]),
+            ),
+            isNull,
+            reason: '控制器不得当场起播',
+          );
+          expect(h.coord.clipPreview, _clip(resumeAfter: true));
+          h.coord.endClipPreview(1, resumeMain: true);
+        },
+        commands: const <PlaybackCommand>[ResumeMainPlayer()],
+        check: (_H h) =>
+            expect(h.coord.textLeadsPhase, isA<TextLeadsFollowing>()),
+      ),
+      _Case(
+        '停在屏末 × 片段在播 × 翻到音频不在的屏：照挪到屏首，起播记成片段后恢复',
+        arrange: (_H h) {
+          h.armPageStopTimer();
+          h.coord.onPageStopTimerFired(h.page01);
+          h.playing = false;
+          h.coord.beginClipPreview();
+        },
+        act: (_H h) {
+          expect(
+            h.coord.onReaderPageBounds(
+              TextLeadsPageBounds(first: h.cues[3], last: h.cues[4]),
+            ),
+            const TextLeadsPageDecision(TextLeadsPageAction.seekToPageStart),
+          );
+          expect(h.coord.clipPreview, _clip(resumeAfter: true));
+        },
+        commands: const <PlaybackCommand>[],
+      ),
     ]) {
       test(c.name, () => c.run());
     }
@@ -1290,11 +1398,18 @@ class _H {
   }
 }
 
-Matcher _clip({required bool resumeAfter}) => isA<ClipPreview>().having(
-  (ClipPreview p) => p.resumeMainAfter,
-  'resumeMainAfter',
-  resumeAfter,
-);
+Matcher _clip({required bool resumeAfter, bool snapAfter = false}) =>
+    isA<ClipPreview>()
+        .having(
+          (ClipPreview p) => p.resumeMainAfter,
+          'resumeMainAfter',
+          resumeAfter,
+        )
+        .having(
+          (ClipPreview p) => p.snapReaderAfter,
+          'snapReaderAfter',
+          snapAfter,
+        );
 
 Matcher _imageSequence(Matcher matcher) => isA<CrossChapterPending>().having(
   (CrossChapterPending p) => p.imageSequence,

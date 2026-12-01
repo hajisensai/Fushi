@@ -653,8 +653,10 @@ final class CueOncePreview {
 
 /// 片段试听（`playRange`：制卡 / 查词里点句子音频）这一主播放器之外的第二个占有者
 /// 的阶段（审计 ClipPreview(returnTo)）。片段在播期间状态机不直接恢复主播放器：
-/// 凡是要恢复主播放器的转移（插图停留到点、变不可见、整章插图停留到点）都只记成
-/// 「片段结束后恢复」，片段结束时按 [ClipPreview.resumeMainAfter] 一次决定。
+/// 凡是状态机自己要恢复主播放器的转移（插图停留到点、变不可见、整章插图停留到点、
+/// 文字领读翻屏续播）都只记成「片段结束后恢复」，片段结束时按
+/// [ClipPreview.resumeMainAfter] 一次决定。用户直接下的起播（播放键、单句试听、从本句
+/// 连续播放）是用户意图，不受这一阶段约束。
 sealed class ClipPreviewPhase {
   const ClipPreviewPhase();
 }
@@ -669,16 +671,23 @@ final class NoClipPreview extends ClipPreviewPhase {
 
 /// 片段在播。[token] 标识这一段（片段换片段沿用上一段的恢复意图、换新编号），控制器
 /// 收尾时带回，编号对不上（收尾途中又起了新片段 / 已停播）就不结束；
-/// [resumeMainAfter]：片段结束后要不要恢复主播放器。
+/// [resumeMainAfter]：片段结束后要不要恢复主播放器；[snapReaderAfter]：恢复的同时
+/// 把正文拉回当前句（被推迟的同 DOM 插图停留到点要做的那一步，只跟着真正的恢复做）。
 final class ClipPreview extends ClipPreviewPhase {
-  const ClipPreview({required this.token, required this.resumeMainAfter});
+  const ClipPreview({
+    required this.token,
+    required this.resumeMainAfter,
+    this.snapReaderAfter = false,
+  });
 
   final int token;
   final bool resumeMainAfter;
+  final bool snapReaderAfter;
 
   @override
   String toString() =>
-      'ClipPreview(#$token, resumeMainAfter: $resumeMainAfter)';
+      'ClipPreview(#$token, resumeMainAfter: $resumeMainAfter, '
+      'snapReaderAfter: $snapReaderAfter)';
 }
 
 /// [classifyActivationTick] 的结论。
@@ -1584,6 +1593,14 @@ class AudiobookPlaybackCoordinator {
     if (dwell is InlineImageDwell) {
       _dwell = InlineImageDwell(token: dwell.token, readerMovedAway: true);
     }
+    // 片段期间推迟的「恢复时拉回正文」同样让位给用户手翻（与 BUG-890 同一语义）。
+    final ClipPreviewPhase clip = _clip;
+    if (clip is ClipPreview && clip.snapReaderAfter) {
+      _clip = ClipPreview(
+        token: clip.token,
+        resumeMainAfter: clip.resumeMainAfter,
+      );
+    }
     _clearExplicitSeekSuppression();
   }
 
@@ -1729,10 +1746,10 @@ class AudiobookPlaybackCoordinator {
           when t == token:
         _dwell = const NoImageDwell();
         if (_facts.playing) return;
-        _resumeMainPlayer();
         // 暂停时视口停在插图上；恢复后把正文拉回当前句（插图后那句）。用户在窗口内
         // 已手动翻走（BUG-890）就不拽——手动导航护栏让跟随在音频换句时自然接管。
-        if (!readerMovedAway) snapReaderToAudio();
+        // 拉回跟着真正的恢复走：片段在播时两步一起推迟到片段结束。
+        _resumeMainPlayer(snapReader: !readerMovedAway);
       case ImageChapterDwell(token: final int t) when t == token:
         _dwell = const NoImageDwell();
         _emit(const ReleaseImageChapterDwell());
@@ -1763,13 +1780,19 @@ class AudiobookPlaybackCoordinator {
   }
 
   /// 状态机恢复主播放器的唯一出口：片段在播时不压着片段起播，只记成「片段结束后
-  /// 恢复」；否则主播放器没在播就发 [ResumeMainPlayer]。
-  void _resumeMainPlayer() {
+  /// 恢复」（[snapReader] 一并推迟）；否则主播放器没在播就发 [ResumeMainPlayer]，
+  /// [snapReader] 时随即把正文拉回当前句。
+  void _resumeMainPlayer({bool snapReader = false}) {
     switch (_clip) {
-      case ClipPreview(:final int token):
-        _clip = ClipPreview(token: token, resumeMainAfter: true);
+      case ClipPreview(:final int token, :final bool snapReaderAfter):
+        _clip = ClipPreview(
+          token: token,
+          resumeMainAfter: true,
+          snapReaderAfter: snapReaderAfter || snapReader,
+        );
       case NoClipPreview():
         if (!_facts.playing) _emit(const ResumeMainPlayer());
+        if (snapReader) snapReaderToAudio();
     }
   }
 
@@ -1783,9 +1806,14 @@ class AudiobookPlaybackCoordinator {
     final ClipPreviewPhase previous = _clip;
     final bool resumeAfter =
         _facts.playing || (previous is ClipPreview && previous.resumeMainAfter);
+    final bool snapAfter = previous is ClipPreview && previous.snapReaderAfter;
     _endImageDwell();
     final int token = ++_clipSeq;
-    _clip = ClipPreview(token: token, resumeMainAfter: resumeAfter);
+    _clip = ClipPreview(
+      token: token,
+      resumeMainAfter: resumeAfter,
+      snapReaderAfter: snapAfter,
+    );
     if (_facts.playing) _emit(const PauseMainPlayer());
     return token;
   }
@@ -1797,7 +1825,9 @@ class AudiobookPlaybackCoordinator {
     final ClipPreviewPhase clip = _clip;
     if (clip is! ClipPreview || clip.token != token) return;
     _clip = const NoClipPreview();
-    if (resumeMain && clip.resumeMainAfter) _resumeMainPlayer();
+    if (resumeMain && clip.resumeMainAfter) {
+      _resumeMainPlayer(snapReader: clip.snapReaderAfter);
+    }
   }
 
   // ── 文字领读 ────────────────────────────────────────────────────────────────
@@ -1917,8 +1947,21 @@ class AudiobookPlaybackCoordinator {
       case TextLeadsPageAction.resumeHere:
         _setTextLeads(TextLeadsFollowing(bounds));
         _hasPlayedOnce = true;
+        // 翻屏续播是状态机替用户起播，同样走恢复出口：片段在播时只记成片段后恢复。
+        if (_clip is ClipPreview) {
+          _resumeMainPlayer();
+          return null;
+        }
       case TextLeadsPageAction.seekToPageStart:
         _setTextLeads(TextLeadsFollowing(bounds));
+        if (decision.play && _clip is ClipPreview) {
+          // 位置照挪到屏首，起播记成片段后恢复。
+          _hasPlayedOnce = true;
+          _resumeMainPlayer();
+          return const TextLeadsPageDecision(
+            TextLeadsPageAction.seekToPageStart,
+          );
+        }
     }
     return decision;
   }
