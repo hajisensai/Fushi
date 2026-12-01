@@ -35,6 +35,8 @@ final PrefKeyRegistry kFushiPrefRegistry = PrefKeyRegistry(
     ...kPageBackdropPrefKeyDefs,
     ...backupContentPrefKeyDefs,
     ...kAppPrefKeyDefs,
+    // 第 3 批搬出偏好表的键族（fushi_core，服务端登记表同样展开）。
+    ...kV183RetiredPrefKeyFamilies,
   ],
   shapeRules: const <PrefShapeRule>[
     PrefKeyRegistry.credentialShapeRule,

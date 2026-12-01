@@ -19,7 +19,10 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('organize_v124');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     final int folder = await db.createMediaCollection('Folder');
     await db.customStatement(
       "UPDATE media_collections SET source_folder_path = '/x' WHERE id = $folder",
@@ -46,7 +49,7 @@ void main() {
     raw.execute('PRAGMA user_version = 123');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
@@ -75,7 +78,7 @@ void main() {
     );
     probe.execute('PRAGMA user_version = 123');
     probe.dispose();
-    final FushiDatabase reopened = FushiDatabase.atFile(
+    final FushiDatabase reopened = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );

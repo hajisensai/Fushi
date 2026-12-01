@@ -69,7 +69,7 @@ void main() {
       )) {
         throw StateError('推荐包导出必须使用数据库副本，不能净化用户活库');
       }
-      final FushiDatabase db = FushiDatabase(dbCopyDir);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(dbCopyDir);
       addTearDown(db.close);
       if (db.schemaVersion > baseline.schemaVersion) {
         throw StateError(

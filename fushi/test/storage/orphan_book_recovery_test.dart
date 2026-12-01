@@ -24,7 +24,7 @@ void main() {
     booksRoot = p.join(tmp.path, 'fushi_books');
     Directory(booksRoot).createSync();
     final Directory dbDir = Directory(p.join(tmp.path, 'db'))..createSync();
-    db = FushiDatabase(dbDir.path);
+    db = FushiDatabase.forTestingDirectory(dbDir.path);
   });
 
   tearDown(() async {

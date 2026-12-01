@@ -113,7 +113,7 @@ void main() {
     File(
       p.join(dir.path, 'fushi.db'),
     ).writeAsBytesSync(archive.findFile('fushi.db')!.content as List<int>);
-    return FushiDatabase(dir.path);
+    return FushiDatabase.forTestingDirectory(dir.path);
   }
 
   test('every schema table has exactly one backup rule', () async {
@@ -222,7 +222,7 @@ void main() {
 
     final String curDir = p.join(work.path, 'cur', 'support');
     Directory(curDir).createSync(recursive: true);
-    final FushiDatabase cur0 = FushiDatabase(curDir);
+    final FushiDatabase cur0 = FushiDatabase.forTestingDirectory(curDir);
     await insertMarkedRow(cur0, 'anki_mappings', 'MINE');
     await insertMarkedRow(cur0, 'clipboard_history', 'MINE');
     await cur0.close();
@@ -233,7 +233,7 @@ void main() {
       importSettings: true,
       categories: BackupCategory.values.toSet(),
     );
-    final FushiDatabase cur = FushiDatabase(curDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDir);
     addTearDown(cur.close);
     final mappings = await cur
         .customSelect('SELECT label FROM anki_mappings')

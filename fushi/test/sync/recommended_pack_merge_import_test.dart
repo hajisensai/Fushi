@@ -41,7 +41,7 @@ void main() {
     File(srcLadb).writeAsStringSync('PACK_AUDIO');
     final String srcLadbJson = srcLadb.replaceAll(r'\', r'\\');
 
-    final FushiDatabase src = FushiDatabase(srcDbDir);
+    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDbDir);
     await src.upsertDictionaryMeta(
       DictionaryMetadataCompanion.insert(
         name: 'JMdict',
@@ -91,7 +91,7 @@ void main() {
     final String ownLadb = p.join(curDbDir, 'local_audio_999.db');
     File(ownLadb).writeAsStringSync('OWN_AUDIO');
     final String ownLadbJson = ownLadb.replaceAll(r'\', r'\\');
-    final FushiDatabase seed = FushiDatabase(curDbDir);
+    final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDbDir);
     await seed.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'MyNovel',
@@ -135,7 +135,7 @@ void main() {
       dictionaryResourceDirectory: curDictDir,
     );
 
-    final FushiDatabase cur = FushiDatabase(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
 
     // 书库行与进度：原样保留，bookKey → uid 不变（卡片来源靠它连回书）。
     final List<QueryRow> books = await cur
@@ -200,7 +200,7 @@ void main() {
       categories: backupImportPresetCategories(packDefault, summary),
       dictionaryResourceDirectory: curDictDir,
     );
-    final FushiDatabase again = FushiDatabase(curDbDir);
+    final FushiDatabase again = FushiDatabase.forTestingDirectory(curDbDir);
     addTearDown(again.close);
     expect(
       'local_audio_123.db'.allMatches(

@@ -46,7 +46,7 @@ void main() {
         );
     final Directory dbDir = Directory(p.join(tmp.path, 'db'))
       ..createSync(recursive: true);
-    db = FushiDatabase(dbDir.path);
+    db = FushiDatabase.forTestingDirectory(dbDir.path);
   });
 
   tearDown(() async {

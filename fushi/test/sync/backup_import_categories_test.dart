@@ -223,7 +223,9 @@ void main() {
         );
 
         // The DB library index still restored the book row wholesale.
-        final FushiDatabase restored = FushiDatabase(dstDbDir);
+        final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+          dstDbDir,
+        );
         try {
           expect((await restored.getAllEpubBooks()).length, 1);
         } finally {

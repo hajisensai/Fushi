@@ -35,7 +35,7 @@ void main() {
   Future<Uint8List> currentDbBytes() async {
     final String srcDir = p.join(tmp.path, 'src');
     Directory(srcDir).createSync();
-    final FushiDatabase db = FushiDatabase(srcDir);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(srcDir);
     schemaVersion = db.schemaVersion;
     await db.setPref('backup_sentinel', 'restored');
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');

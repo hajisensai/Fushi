@@ -149,7 +149,7 @@ void main() {
     File(
       p.join(dir.path, 'fushi.db'),
     ).writeAsBytesSync(dbFile.content as List<int>);
-    return FushiDatabase(dir.path);
+    return FushiDatabase.forTestingDirectory(dir.path);
   }
 
   Future<int> countRows(FushiDatabase db, String table) async {
@@ -375,7 +375,9 @@ void main() {
         videosRootDirectory: dstVideos,
       );
 
-      final FushiDatabase restored = FushiDatabase(dstDbDir);
+      final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+        dstDbDir,
+      );
       try {
         final VideoBookRow? row = await restored.getVideoBookByBookUid(
           'video/film',
@@ -595,7 +597,7 @@ void main() {
       'LA2',
     );
 
-    final FushiDatabase restored = FushiDatabase(dstDbDir);
+    final FushiDatabase restored = FushiDatabase.forTestingDirectory(dstDbDir);
     try {
       final Map<String, String> prefs = await restored.getAllPrefs();
       final List<dynamic> dbs =
@@ -693,7 +695,7 @@ void main() {
       dbDirectory: dstDbDir,
       zipPath: zip,
     );
-    final FushiDatabase restored = FushiDatabase(dstDbDir);
+    final FushiDatabase restored = FushiDatabase.forTestingDirectory(dstDbDir);
     try {
       expect(
         await restored.getAllEpubBooks(),
@@ -952,7 +954,7 @@ void main() {
 
       final String dstDbDir = p.join(dst.path, 'db');
       Directory(dstDbDir).createSync(recursive: true);
-      final FushiDatabase local = FushiDatabase(dstDbDir);
+      final FushiDatabase local = FushiDatabase.forTestingDirectory(dstDbDir);
       await local.setPref('theme_mode', 'local_dark');
       await local.insertProfile(
         ProfilesCompanion.insert(
@@ -968,7 +970,9 @@ void main() {
         zipPath: zip,
       );
 
-      final FushiDatabase restored = FushiDatabase(dstDbDir);
+      final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+        dstDbDir,
+      );
       try {
         expect(
           (await restored.getAllEpubBooks()).map((b) => b.bookKey).toSet(),
@@ -1000,7 +1004,7 @@ void main() {
 
     final String dstDbDir = p.join(dst.path, 'db');
     Directory(dstDbDir).createSync(recursive: true);
-    final FushiDatabase local = FushiDatabase(dstDbDir);
+    final FushiDatabase local = FushiDatabase.forTestingDirectory(dstDbDir);
     await local.setPref('theme_mode', 'local_dark');
     await local.close();
 
@@ -1009,7 +1013,7 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase restored = FushiDatabase(dstDbDir);
+    final FushiDatabase restored = FushiDatabase.forTestingDirectory(dstDbDir);
     try {
       final Map<String, String> prefs = await restored.getAllPrefs();
       expect(

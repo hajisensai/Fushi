@@ -75,7 +75,7 @@ void main() {
   Future<String> legacyBackupZip() async {
     final String dbDir = p.join(src.path, 'support');
     Directory(dbDir).createSync(recursive: true);
-    final FushiDatabase db = FushiDatabase(dbDir);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
     await addGame(db, 'G1', exePath: r'D:\games\g1\g1.exe');
     final String fresh = p.join(src.path, 'fresh.zip');
     await BackupService(
@@ -141,7 +141,7 @@ void main() {
       zipPath: zip,
     );
 
-    final FushiDatabase cur = FushiDatabase(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     try {
       expect(await cur.getGalgame('G1'), isNotNull);
       final int version =
@@ -160,7 +160,7 @@ void main() {
     // 目标设备：同一部游戏（bgm:100）装在别处。
     final String curDbDir = p.join(dst.path, 'support');
     Directory(curDbDir).createSync(recursive: true);
-    final FushiDatabase seedDb = FushiDatabase(curDbDir);
+    final FushiDatabase seedDb = FushiDatabase.forTestingDirectory(curDbDir);
     await addGame(seedDb, 'T1', exePath: r'E:\gal\one.exe');
     await seedDb.close();
 
@@ -171,7 +171,7 @@ void main() {
       );
     }
 
-    final FushiDatabase cur = FushiDatabase(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
     try {
       expect(await cur.getGalgame('T1'), isNotNull);
       expect(

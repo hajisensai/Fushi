@@ -1,12 +1,22 @@
 library fushi_core;
 
 export 'src/database/activity_event_types.dart';
+export 'src/database/batch3_tables.dart';
 export 'src/database/book_format.dart';
 export 'src/database/collection_order.dart';
 export 'src/database/collection_organize.dart';
 export 'src/database/collection_book_identity.dart';
 export 'src/database/database.dart';
 export 'src/database/database_background_work.dart';
+export 'src/database/database_host_context.dart';
+export 'src/database/migrations/v183/ledger.dart';
+export 'src/database/migrations/v183/managed_file_triggers.dart'
+    show ManagedFileOwnerKind, kManagedFileReleaseTriggerName;
+export 'src/database/migrations/v183/retired_pref_families.dart';
+export 'src/database/migrations/v183/runner.dart' show kV183SnapshotSuffix;
+export 'src/database/migrations/v183/segment.dart';
+export 'src/database/migrations/v183/segments.dart'
+    show kV183Steps, kV183LedgerSegmentId, pendingV183Segments;
 export 'src/database/db_disk_space.dart';
 export 'src/database/db_schema_version.dart';
 export 'src/database/database_check.dart';
@@ -36,6 +46,8 @@ export 'src/database/srs_rows.dart';
 export 'src/database/tables.dart';
 export 'src/database/tag_host_kind.dart';
 export 'src/prefs/pref_key.dart';
+export 'src/storage/storage_root_id.dart';
+export 'src/storage/stored_path.dart';
 export 'src/utils/fushi_debug_print.dart';
 export 'src/utils/jp_codepoint_fold.dart';
 export 'src/utils/latin1_mojibake.dart';

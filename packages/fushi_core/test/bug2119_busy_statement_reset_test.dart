@@ -38,7 +38,7 @@ void main() {
 
   test('写语句撞 SQLITE_BUSY 之后，同连接后续事务仍能 COMMIT 并跨连接可见', () async {
     final String path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.atFile(path);
+    final FushiDatabase db = FushiDatabase.forTestingFile(path);
     // 先真正开库（schema 建好、WAL 生效），再让外部连接抢写锁。
     await db.setPref('bug2119.warmup', '1');
 

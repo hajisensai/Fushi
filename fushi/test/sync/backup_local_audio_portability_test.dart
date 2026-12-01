@@ -154,7 +154,9 @@ void main() {
 
       expect(File(p.join(dstDbDir, 'local_audio_111.db')).existsSync(), isTrue);
 
-      final FushiDatabase restored = FushiDatabase(dstDbDir);
+      final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+        dstDbDir,
+      );
       try {
         final Map<String, String> prefs = await restored.getAllPrefs();
         expect(prefs['local_audio_dbs']!, startsWith('s:'));
@@ -229,7 +231,9 @@ void main() {
         zipPath: zip,
       );
 
-      final FushiDatabase restored = FushiDatabase(dstDbDir);
+      final FushiDatabase restored = FushiDatabase.forTestingDirectory(
+        dstDbDir,
+      );
       try {
         final Map<String, String> prefs = await restored.getAllPrefs();
         expect(

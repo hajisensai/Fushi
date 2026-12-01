@@ -33,7 +33,7 @@ void main() {
     Future<void> Function(FushiDatabase db) seed,
   ) async {
     final String dbDir = dir.path;
-    final FushiDatabase db = FushiDatabase(dbDir);
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDir);
     await seed(db);
     final BackupContentSummary summary = await BackupService(
       db: db,

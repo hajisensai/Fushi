@@ -125,7 +125,7 @@ void main() {
     });
 
     Future<void> seedDb(Directory documentsRoot) async {
-      final FushiDatabase db = FushiDatabase(support.path);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
       try {
         await db.insertEpubBook(
           EpubBooksCompanion.insert(
@@ -147,7 +147,7 @@ void main() {
     }
 
     Future<String> extractDirInDb() async {
-      final FushiDatabase db = FushiDatabase(support.path);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
       try {
         return (await db.getAllEpubBooks()).single.extractDir;
       } finally {

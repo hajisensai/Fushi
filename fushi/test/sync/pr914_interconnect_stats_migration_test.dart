@@ -31,7 +31,7 @@ void main() {
     tmp = await Directory.systemTemp.createTemp('pr914_ic_stats_');
     final String dbDir = '${tmp.path}${Platform.pathSeparator}db';
     Directory(dbDir).createSync(recursive: true);
-    db = FushiDatabase(dbDir);
+    db = FushiDatabase.forTestingDirectory(dbDir);
     repo = SyncRepository(db);
   });
 

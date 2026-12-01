@@ -17,7 +17,10 @@ void main() {
     );
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = FushiDatabase.forTestingFile(
+      path,
+      isMainProcess: false,
+    );
     await db.upsertVideoBook(
       const VideoBooksCompanion(
         bookUid: Value<String>('video/live'),
@@ -80,7 +83,7 @@ void main() {
     raw.execute('PRAGMA user_version = 181');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
+    final FushiDatabase migrated = FushiDatabase.forTestingFile(
       path,
       isMainProcess: false,
     );
