@@ -1001,8 +1001,13 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
           _of(
             _syncPath(SyncKindId.tags),
             f.tags,
-            (InterconnectRequest r, TagSyncHost host) =>
-                _handleLibraryTags(r.raw, r.upperMethod, host),
+            (InterconnectRequest r, TagSyncHost host) => _handleLibraryManifest(
+              r.raw,
+              r.upperMethod,
+              kTagsManifestKind,
+              read: host.getTagManifest,
+              merge: host.mergeTagManifest,
+            ),
           ),
         ],
       ),
@@ -1016,7 +1021,13 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             _syncPath(SyncKindId.mediaLinks),
             f.mediaLinks,
             (InterconnectRequest r, MediaLinkSyncHost host) =>
-                _handleLibraryMediaLinks(r.raw, r.upperMethod, host),
+                _handleLibraryManifest(
+                  r.raw,
+                  r.upperMethod,
+                  kMediaLinksManifestKind,
+                  read: host.getMediaLinkManifest,
+                  merge: host.mergeMediaLinkManifest,
+                ),
           ),
         ],
       ),
@@ -1076,7 +1087,13 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             _syncPath(SyncKindId.collections),
             f.library,
             (InterconnectRequest r, FushiLibraryHostService svc) =>
-                _handleLibraryCollections(r.raw, r.upperMethod, r.path, svc),
+                _handleLibraryManifest(
+                  r.raw,
+                  r.upperMethod,
+                  kCollectionsManifestKind,
+                  read: svc.getCollectionManifest,
+                  merge: svc.mergeCollectionManifest,
+                ),
           ),
         ],
       ),
