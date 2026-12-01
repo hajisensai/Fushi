@@ -51,7 +51,7 @@ abstract final class PreferencesViaPrefsCore {
       '迁移导入：drift 连接关闭后用 sqlite3 直写库文件，导入完成后重启',
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       sql,
       16,
       '合并导入：恢复期另开的连接（活连接已关）上与 ATTACH 的源库按行合并，完事重启',
