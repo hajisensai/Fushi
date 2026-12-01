@@ -34,7 +34,7 @@ void main() {
   group('1. 引擎源码与导航状态无关', () {
     test('引擎构造器是 static，参数表只有 view-mode 开关', () {
       // 这是本改动的地基：static 让编译器保证引擎源码不可能掺进 _settings /
-      // _initialProgress / MediaQuery 这类每次导航才知道的值。
+      // 恢复目标 / MediaQuery 这类每次导航才知道的值。
       // static 保证读不到实例状态；参数表只许有 view-mode 两个开关——多一个
       // per-nav 参数，引擎就会随导航变化，memoize 立刻失效。
       final int declIdx = webview.indexOf(
@@ -294,16 +294,21 @@ void main() {
       final String navigation = File(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
+      // 代际判据在阅读位置机里（RestoreCompleted 的 reportedGeneration 不是当前一代
+      // 就忽略，机测「旧代的回执被忽略」）；这里钉 shell 回报的代次原样交给它。
       final int gate = navigation.indexOf('void _acceptRestoreComplete({');
-      final int effects = navigation.indexOf(
-        "ReaderChapterPerfTrace.mark('jsInitRestore')",
-        gate,
-      );
       expect(gate, isNonNegative);
-      expect(effects, greaterThan(gate));
-      final String guarded = navigation.substring(gate, effects);
-      expect(guarded, contains('isCurrentReaderRestoreCompletion('));
+      final String guarded = navigation.substring(
+        gate,
+        navigation.indexOf('\n  }\n', gate),
+      );
+      expect(guarded, contains('RestoreCompleted('));
       expect(guarded, contains('reportedGeneration: reportedGeneration,'));
+      expect(
+        guarded.contains("ReaderChapterPerfTrace.mark('jsInitRestore')"),
+        isFalse,
+        reason: '收尾只在位置机确认是当前一代之后（RestoreSucceeded）才做',
+      );
       expect(webview, contains('navigationGeneration: gen,'));
       // BUG-3798：代际解析收敛到 readerReportedNavigationGeneration（spreadReady 共用）。
       expect(webview, contains('readerReportedNavigationGeneration(args, 1)'));

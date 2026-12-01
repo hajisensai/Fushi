@@ -181,19 +181,24 @@ void main() {
       final String nav = read(
         'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
       );
-      final String web = read(
-        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      );
-      expect(
-        nav.contains('_focusOwnership.reclaim(FocusReclaimCause.contentReady)'),
-        isTrue,
-        reason: 'navigation.part 内容就绪点应落焦',
-      );
-      expect(
-        web.contains('_focusOwnership.reclaim(FocusReclaimCause.contentReady)'),
-        isTrue,
-        reason: 'webview.part spreadReady 应落焦',
-      );
+      // 三落点：正文恢复完成、图片双页（spread）就绪、恢复失败撤遮罩——都是阅读
+      // 位置机的结局效果，在 navigation.part 各有一个处理方法。
+      for (final String handler in <String>[
+        'void _onRestoreComplete({required bool revealed}) {',
+        'void _onSpreadReady() {',
+        'void _onRestoreFailed(RestoreFailed failure) {',
+      ]) {
+        final int start = nav.indexOf(handler);
+        expect(start, isNonNegative, reason: '找不到 $handler');
+        final String body = nav.substring(start, nav.indexOf('\n  }\n', start));
+        expect(
+          body.contains(
+            '_focusOwnership.reclaim(FocusReclaimCause.contentReady)',
+          ),
+          isTrue,
+          reason: '$handler 内容就绪点应落焦',
+        );
+      }
     });
   });
 

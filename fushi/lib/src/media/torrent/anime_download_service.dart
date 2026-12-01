@@ -43,7 +43,7 @@ class DownloadTaskStats {
     required this.downloadedBytes,
     required this.uploadedBytes,
     required this.numPeers,
-    required this.state,
+    required this.phase,
     required this.amountLeft,
   });
 
@@ -56,7 +56,7 @@ class DownloadTaskStats {
       downloadedBytes: info.downloadedBytes,
       uploadedBytes: info.uploadedBytes,
       numPeers: info.numPeers,
-      state: info.state,
+      phase: info.phase,
       amountLeft: info.amountLeft,
     );
   }
@@ -79,9 +79,8 @@ class DownloadTaskStats {
   /// 当前连接的 peer 数。
   final int numPeers;
 
-  /// 后端状态字符串（TODO-2481：此前投影时被丢弃。qb 与内置引擎词汇不同，
-  /// UI 一律经 `torrent_task_display.dart` 的纯函数映射，不裸比较）。
-  final String state;
+  /// 任务阶段（TODO-2481：此前投影时被丢弃；后端词汇已由适配器规范化）。
+  final TorrentPhase phase;
 
   /// 剩余待下载字节；-1 = 未知（TODO-2481：ETA 分子，此前投影时被丢弃）。
   final int amountLeft;
@@ -95,7 +94,7 @@ class DownloadTaskStats {
         other.downloadedBytes == downloadedBytes &&
         other.uploadedBytes == uploadedBytes &&
         other.numPeers == numPeers &&
-        other.state == state &&
+        other.phase == phase &&
         other.amountLeft == amountLeft;
   }
 
@@ -107,7 +106,7 @@ class DownloadTaskStats {
     downloadedBytes,
     uploadedBytes,
     numPeers,
-    state,
+    phase,
     amountLeft,
   );
 }
@@ -515,16 +514,11 @@ class AnimeDownloadService {
     if (plan == null) return false;
     final TorrentBackend client = _backendFactory(config);
     try {
-      final List<TorrentSnapshot> torrents = await client.listTorrents(
-        category: config.category.isEmpty ? null : config.category,
+      final TorrentSnapshot? info = await findTorrentByHash(
+        client,
+        plan.id,
+        category: config.category,
       );
-      TorrentSnapshot? info;
-      for (final TorrentSnapshot t in torrents) {
-        if (t.hash.toLowerCase() == plan.id.toLowerCase()) {
-          info = t;
-          break;
-        }
-      }
       if (info == null) return false;
       // 预检：元数据未解析（文件列表还空）时不入库、不动计划状态。
       final List<TorrentFileEntry> files = await client.listFiles(info.hash);
@@ -596,7 +590,7 @@ class AnimeDownloadService {
         if (deleteFiles) {
           deletedVideos = await _resolvePlanVideoPaths(backend, planId);
         }
-        if (backend is TorrentRemovalBackend) {
+        if (backend.capabilities.has(TorrentEngineFeature.removal)) {
           backendUnavailable = false;
           final bool removed = await backend.removeTorrent(
             planId,
@@ -640,9 +634,8 @@ class AnimeDownloadService {
         }
       }
       if (plan == null) return const <String>[];
-      final List<TorrentSnapshot> torrents = await backend.listTorrents();
-      for (final TorrentSnapshot info in torrents) {
-        if (info.hash.toLowerCase() != planId.toLowerCase()) continue;
+      final TorrentSnapshot? info = await findTorrentByHash(backend, planId);
+      if (info != null) {
         final List<TorrentFileEntry> files = await backend.listFiles(info.hash);
         final (List<String> videos, _) = _classifyContent(plan, info, files);
         return videos;
@@ -707,8 +700,16 @@ class AnimeDownloadService {
 
     final TorrentBackend client = _backendFactory(config);
     try {
+      // 只向后端要本轮关心的这几颗（等待中 + 待补字幕），不列全量。
       final List<TorrentSnapshot> torrents = await client.listTorrents(
         category: config.category.isEmpty ? null : config.category,
+        hashes: <String>{
+          for (final AnimeDownloadPlan plan in <AnimeDownloadPlan>[
+            ...pending,
+            ...subtitleRetries,
+          ])
+            plan.id.toLowerCase(),
+        },
       );
       final Map<String, TorrentSnapshot> byHash = <String, TorrentSnapshot>{
         for (final TorrentSnapshot t in torrents) t.hash.toLowerCase(): t,
@@ -755,7 +756,7 @@ class AnimeDownloadService {
             await store.save(
               current.copyWith(
                 status: AnimeDownloadPlan.statusFailed,
-                failReason: 'torrent backend state: ${info.state}',
+                failReason: 'torrent backend state: ${info.rawState}',
                 importInProgress: false,
               ),
             );

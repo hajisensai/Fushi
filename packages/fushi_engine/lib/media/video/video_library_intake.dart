@@ -161,18 +161,19 @@ sealed class VideoAdmission {
   final VideoRowPreparer prepare;
 }
 
-/// 本机文件。[subtitlePath] 是新位置上的 sidecar 字幕：认出搬家、旧字幕已失效时跟着换。
+/// 本机文件。[subtitle] 给出新位置上的 sidecar 字幕：认出搬家、旧字幕已失效时跟着换；
+/// 按需解析（挑字幕可能要读候选正文），只在真要换的时候才调。
 /// [transientCopy] 非空 = [path] 是会被系统清掉的临时副本，见 [TransientVideoCopy]。
 final class LocalVideoFileAdmission extends VideoAdmission {
   const LocalVideoFileAdmission({
     required super.path,
     required super.prepare,
     super.identity,
-    this.subtitlePath,
+    this.subtitle,
     this.transientCopy,
   });
 
-  final String? subtitlePath;
+  final Future<String?> Function()? subtitle;
   final TransientVideoCopy? transientCopy;
 }
 
@@ -891,11 +892,13 @@ class VideoLibraryIntake {
   ) async {
     s.moveCandidates.remove(candidate.bookUid);
     final String stored = await _settledPath(item, candidate.bookUid);
-    final String? newSubtitle = item.subtitlePath;
     s.moves[candidate.videoPath] = stored;
-    if (newSubtitle != null &&
+    final Future<String?> Function()? subtitle = item.subtitle;
+    if (subtitle != null &&
         await isDeadLocalVideoCompanion(candidate.subtitleSource)) {
-      s.moves[candidate.subtitleSource!] = newSubtitle;
+      if (await subtitle() case final String newSubtitle) {
+        s.moves[candidate.subtitleSource!] = newSubtitle;
+      }
     }
     s.moves.addAll(
       await movedVideoCompanionFiles(

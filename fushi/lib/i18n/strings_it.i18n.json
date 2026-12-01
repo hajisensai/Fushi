@@ -2980,6 +2980,7 @@
   "discovery_seeders_leechers": "In seed ${seeders} / in download ${leechers}",
   "discovery_source_action_browse": "Sfoglia",
   "discovery_source_add_hint_extensions": "Installa da Estensioni",
+  "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Collega un server",
   "discovery_source_add_title": "Aggiungi fonte",
   "discovery_source_capability_browsable": "Sfoglia cartelle o cerca",

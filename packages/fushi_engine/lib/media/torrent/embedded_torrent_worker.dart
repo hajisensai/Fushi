@@ -6,6 +6,7 @@ import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
+import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:meta/meta.dart';
 
 /// 内置 libtorrent 的专用工作 isolate（BUG-3577）。
@@ -37,7 +38,7 @@ class EmbeddedTorrentHostOpenArgs {
     required this.baseSavePath,
     this.legacySavePaths = const <String>[],
     required this.resumeDir,
-    this.restoreIds,
+    this.retention = TorrentRetention.incomplete,
     this.listenInterfaces = '0.0.0.0:6881,[::]:6881',
     this.enableDht = true,
   });
@@ -46,7 +47,9 @@ class EmbeddedTorrentHostOpenArgs {
   final String baseSavePath;
   final List<String> legacySavePaths;
   final String resumeDir;
-  final Set<String>? restoreIds;
+
+  /// 打开时所有者登记派生的保留集合（不完整 = 先不恢复，等 updateRetention）。
+  final TorrentRetention retention;
   final String listenInterfaces;
   final bool enableDht;
 }
@@ -58,7 +61,7 @@ EmbeddedTorrentHost? openEmbeddedTorrentHost(EmbeddedTorrentHostOpenArgs args) {
     baseSavePath: args.baseSavePath,
     legacySavePaths: args.legacySavePaths,
     resumeDir: args.resumeDir,
-    restoreIds: args.restoreIds,
+    retention: args.retention,
     listenInterfaces: args.listenInterfaces,
     enableDht: args.enableDht,
   );
@@ -86,7 +89,7 @@ abstract interface class EmbeddedTorrentWorkerState {
 
   /// 关宿主（强制存 resume + 关 session），幂等。关闭命令与工作 isolate 退出
   /// 前的兜底都走这里，同一个 session 只关一次。
-  void disposeHost({Set<String>? keepIds});
+  void disposeHost();
 }
 
 class _EmbeddedTorrentWorkerState implements EmbeddedTorrentWorkerState {
@@ -123,10 +126,10 @@ class _EmbeddedTorrentWorkerState implements EmbeddedTorrentWorkerState {
   bool _hostDisposed = false;
 
   @override
-  void disposeHost({Set<String>? keepIds}) {
+  void disposeHost() {
     if (_hostDisposed) return;
     _hostDisposed = true;
-    host.dispose(keepIds: keepIds);
+    host.dispose();
   }
 }
 

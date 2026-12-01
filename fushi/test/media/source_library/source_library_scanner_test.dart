@@ -224,21 +224,36 @@ void main() {
       expect(plan.videos.single.subtitlePath, '/lib/movie.srt');
     });
 
-    test('video sidecar keeps the exact-name rule (no audiobook language '
-        'splitting): Movie.Eng.mkv picks Movie.Eng.srt, x.ja.srt is not '
-        'attached', () {
-      final ScanPlan plan = planScanFromFileList(<SourceFileEntry>[
+    test('video sidecar uses the player rule (pickSidecar) ranked by the '
+        'host subtitle language: Movie.Eng.mkv owns Movie.Eng.srt, '
+        'clip.ja.srt attaches unless another language is preferred', () {
+      final List<SourceFileEntry> files = <SourceFileEntry>[
         _file('/lib/Movie.Eng.mkv'),
         _file('/lib/Movie.Eng.srt'),
         _file('/lib/Movie.srt'),
         _file('/lib/clip.mkv'),
         _file('/lib/clip.ja.srt'),
-      ]);
-      final Map<String, String?> byVideo = <String, String?>{
-        for (final ScanVideoItem v in plan.videos) v.videoPath: v.subtitlePath,
+      ];
+      Map<String, String?> byVideo(String language) => <String, String?>{
+        for (final ScanVideoItem v in planScanFromFileList(
+          files,
+          subtitleLanguage: language,
+        ).videos)
+          v.videoPath: v.subtitlePath,
       };
-      expect(byVideo['/lib/Movie.Eng.mkv'], '/lib/Movie.Eng.srt');
-      expect(byVideo['/lib/clip.mkv'], isNull);
+      for (final String language in <String>['', 'ja']) {
+        expect(
+          byVideo(language)['/lib/Movie.Eng.mkv'],
+          '/lib/Movie.Eng.srt',
+          reason: language,
+        );
+        expect(
+          byVideo(language)['/lib/clip.mkv'],
+          '/lib/clip.ja.srt',
+          reason: language,
+        );
+      }
+      expect(byVideo('en')['/lib/clip.mkv'], isNull);
     });
 
     test('video source: pure audio is collected for the music library, '
@@ -1741,7 +1756,7 @@ sub_b/ep2.mp4
   // edit can't silently drop it and re-introduce X (2) folder-scan duplicates.
   test('source guard: _importBooks requests DuplicatePolicy.skip (BUG-443)', () {
     final String src = File(
-      'lib/src/media/source_library/source_library_scanner.dart',
+      '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
     ).readAsStringSync();
     // 旧锚点是 `skipIfExists: true`；三态收敛成单参 DuplicatePolicy 后换成
     // `DuplicatePolicy.skip()`。守的仍是同一件事：批量扫描必须向导入器要「静默跳过」，
@@ -1805,25 +1820,22 @@ sub_b/ep2.mp4
   // TODO-1284: the duplicate-skip branch must still attach a sidecar srt+audio
   // added after first import. Guard the attach helper wiring so a future edit
   // can't collapse the catch back to a bare skip that drops the new subtitle.
-  test(
-    'source guard: duplicate-skip attaches sidecar audiobook (TODO-1284)',
-    () {
-      final String src = File(
-        'lib/src/media/source_library/source_library_scanner.dart',
-      ).readAsStringSync();
-      // 新导入与重复跳过两条分支共用同一个挂载 helper（z398R0ndAw 起不再各写一份）。
-      expect(
-        src.contains('_attachAudiobook('),
-        isTrue,
-        reason: 'the duplicate-skip branch must call the sidecar-attach helper',
-      );
-      expect(
-        src.contains('alignAndPersistAudiobook'),
-        isTrue,
-        reason: 'the attach helper must align+persist the newly-added sidecar',
-      );
-    },
-  );
+  test('source guard: duplicate-skip attaches sidecar audiobook (TODO-1284)', () {
+    final String src = File(
+      '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
+    ).readAsStringSync();
+    // 新导入与重复跳过两条分支共用同一个挂载 helper（z398R0ndAw 起不再各写一份）。
+    expect(
+      src.contains('_attachAudiobook('),
+      isTrue,
+      reason: 'the duplicate-skip branch must call the sidecar-attach helper',
+    );
+    expect(
+      src.contains('alignAndPersistAudiobook'),
+      isTrue,
+      reason: 'the attach helper must align+persist the newly-added sidecar',
+    );
+  });
 
   // ── TODO-817 M1c T5: subtitle charset detection via copyToLocal ────────────
   // A real Shift-JIS .srt (Japanese cue) must decode correctly. These bytes
@@ -2616,7 +2628,7 @@ sub_b/ep2.mp4
         expect(after.lastScanError, isNull);
 
         // DAO 计数分支：manga 源按 epub_books(format='manga') 反向 COUNT。
-        expect(await db.countMediaBySourceId(sid, 'manga'), 1);
+        expect(await db.countMediaBySourceId(sid, SourceLibraryKind.manga), 1);
       },
     );
 
@@ -3223,10 +3235,12 @@ Attributes = A
       final String src = maskComments(
         File(
           p.join(
+            '..',
+            'packages',
+            'fushi_engine',
             'lib',
-            'src',
             'media',
-            'source_library',
+            'library_scan',
             'source_library_scanner.dart',
           ),
         ).readAsStringSync(),
@@ -3465,7 +3479,7 @@ Attributes = A
   // 保证后台重扫不产生重复副本。
   test('source guard: manga scan reuses importers with silent dedup', () {
     final String src = File(
-      'lib/src/media/source_library/source_library_scanner.dart',
+      '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
     ).readAsStringSync();
     expect(
       src.contains('MangaImporter.importFromMokuroPath'),

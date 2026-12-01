@@ -59,8 +59,11 @@ void main() {
     } catch (_) {}
   });
 
-  LibraryRootConfig root() =>
-      LibraryRootConfig(id: 'anime', path: libraryRoot.path, kind: 'video');
+  LibraryRootConfig root() => LibraryRootConfig(
+    id: 'anime',
+    path: libraryRoot.path,
+    kind: SourceLibraryKind.video,
+  );
 
   Future<ScanSummary> scan() => LibraryScanner(
     db: db,

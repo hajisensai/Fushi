@@ -178,6 +178,15 @@ import 'package:test/test.dart';
 /// `appRemoteVideoSubtitleService` 只用库，改收 `FushiDatabase`，服务与远端字幕面板出环。最大环
 /// 降到 617，上限随之下调。
 ///
+/// 2026-12-02 合入 15 条架构重构 PR 后实测 620（+3），不调上限，拆三条反向边：路由门声明
+/// `op_gates`（#4668）只为现取判据 import AppModel——改收窄接口 `OpGatesHost`（AppModel
+/// 实现）；内容语言的控制通道写法 `content_language_cli`（#4734）只为拼 `SettingsCliValue`
+/// import 设置 schema 类型（经 `SettingsContext` 连 AppModel）——写法收成记录形状的
+/// `SettingsCliCodec`，由 `SettingsCliValue.coded` 在 schema 一侧套上；原盘盘面图
+/// `bluray_disc_collection_artwork`（#4714）只为一个写盘函数 import 用户选图收口
+/// `MediaCoverService`（书的 override 要 AppModel）——这个只有扫描 / 下载入库用的写盘函数
+/// 挪进本文件，直接经引擎封面 writer 落盘。三件出环，回到 617。
+///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
 const int kMaxCycleFiles = 617;
@@ -238,6 +247,11 @@ const List<String> kLeafEntries = <String>[
   'lib/src/media/video/airing_calendar_loader.dart',
   'lib/src/media/video/subtitle/remote_video_subtitle_service.dart',
   'lib/src/media/video/subtitle/remote_video_subtitle_sheet.dart',
+  // 2026-12-02 拆出大环的三件（见 [kMaxCycleFiles] 文档）：路由门只经 OpGatesHost 取判据、
+  // 内容语言写法不碰设置 schema 类型、盘面图写盘不经 MediaCoverService。
+  'lib/src/ops/op_gates.dart',
+  'lib/src/settings/content_language_cli.dart',
+  'lib/src/media/video/bluray_disc_collection_artwork.dart',
 ];
 
 const List<String> kBarrels = <String>[

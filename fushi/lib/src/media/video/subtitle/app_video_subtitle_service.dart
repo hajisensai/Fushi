@@ -58,7 +58,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_frame_r
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_song_lyrics.dart'
     show SubtitleLyricsFinder, buildSubtitleLyricsFinder;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show isImportedExternalSubtitlePath;
+    show SubtitleTrackFile, SubtitleTrackFileFormat, SubtitleTrackRef;
 import 'package:fushi_asr_core/asr_core.dart' show AsrAudioProfile;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/moss_video_subtitle_recognizer.dart'
     show kMossSongVideoSubtitleRecognizerId;
@@ -206,10 +206,11 @@ class VideoBookSubtitleSink implements AppSubtitleOutputSink {
     final String? bookUid = episode.bookUid;
     if (bookUid == null) return const <String>[];
     final VideoBookRow? row = await database.getVideoBookByBookUid(bookUid);
-    final String? source = row?.subtitleSource;
-    return source != null && isImportedExternalSubtitlePath(source)
-        ? <String>[source]
-        : const <String>[];
+    return switch (SubtitleTrackRef.parse(row?.subtitleSource)) {
+      SubtitleTrackFile(:final String path, hasParseableExtension: true) =>
+        <String>[path],
+      _ => const <String>[],
+    };
   }
 
   @override

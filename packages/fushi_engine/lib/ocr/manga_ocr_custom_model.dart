@@ -30,6 +30,7 @@
 /// and no path to the user's download is kept.
 library;
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -163,10 +164,9 @@ class MangaOcrCustomModelInfo {
             'custom OCR model metadata: unknown dict format "$formatName"',
           ),
         );
-    final RegExp hex = RegExp(r'^[0-9a-f]{64}$');
     final String modelSha = field<String>('model_sha256');
     final String dictSha = field<String>('dict_sha256');
-    if (!hex.hasMatch(modelSha) || !hex.hasMatch(dictSha)) {
+    if (!isSha256Hex(modelSha) || !isSha256Hex(dictSha)) {
       throw const FormatException('custom OCR model metadata: bad sha256');
     }
     return MangaOcrCustomModelInfo(

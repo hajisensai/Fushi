@@ -73,7 +73,7 @@ class SettingsSchemaSection extends StatelessWidget {
 
   Widget _buildSection(BuildContext context, SettingsSection section) {
     if (section.items.isEmpty) return const SizedBox.shrink();
-    final String? footerText = section.footer;
+    final String? footerText = section.resolveFooter(settingsContext);
     final bool hasFooter = footerText != null && footerText.isNotEmpty;
     // macOS 27 grouped form：组尾说明贴在卡下 6、再隔组间距到下一组（由分组
     // 排间距）；其余形态仍排在整个分组之后。

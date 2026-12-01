@@ -8,7 +8,7 @@ import '../../pages/reader_fushi_page_source_corpus.dart';
 
 /// BUG-3798：有声书跨章守卫 `_chapterTransition` 只能由「这次导航的结局」释放——
 /// 落地回执（`_onRestoreComplete` → `notifySectionRestoreCompleted`）或明确的
-/// 中止 / 取消信号（`_failNavigation` → `abortChapterTransition`、
+/// 中止 / 取消信号（位置机的 `RestoreFailed` → `_unwindNavigation` → `abortChapterTransition`、
 /// `cancelChapterTransition`）。本文件钉住此前三条**结局不发信号**的路径：
 ///
 /// 1. `_navigateToChapter` 被拒（页面卸载 / 书或 WebView 未就绪 / 越界 / 被动导航
@@ -60,7 +60,10 @@ void main() {
       final String rest = nav.substring(begin);
       expect(containsCodeLine(rest, 'return true;'), isTrue);
       expect(
-        containsIdentifierCall(rest, '_failNavigation'),
+        containsCodeLine(
+          rest,
+          '_abandonNavigation(RestoreAbandonCause.documentLoadFailed);',
+        ),
         isTrue,
         reason: '装载抛错仍经统一中止收尾（BUG-2529）',
       );
@@ -96,7 +99,7 @@ void main() {
   });
 
   group('② / ③ 导航失败一律走统一中止收尾', () {
-    test('onReceivedError：只认当前导航文档，失败走 _failNavigation', () {
+    test('onReceivedError：只认当前导航文档，失败走统一失败收尾', () {
       final String source = maskComments(corpus);
       final int start = source.indexOf(
         'onReceivedError: (controller, request, error) async {',
@@ -106,17 +109,19 @@ void main() {
       final int correlate = handler.indexOf(
         '_isCurrentChapterDocumentUrl(request.url.toString())',
       );
-      final int fail = handler.indexOf('_failNavigation();');
+      final int fail = handler.indexOf(
+        '_abandonNavigation(RestoreAbandonCause.documentLoadFailed);',
+      );
       expect(correlate, isNonNegative, reason: '被顶掉的旧加载报错不是当前导航的结局');
       expect(fail, greaterThan(correlate));
       expect(
         handler.contains('_restoreInFlight = false;'),
         isFalse,
-        reason: '手写收尾会绕过跨章守卫解除，必须收敛到 _failNavigation',
+        reason: '手写收尾会绕过跨章守卫解除，必须收敛到位置机的失败收尾',
       );
     });
 
-    test('_reloadWithCurrentSettings 装载失败走 _failNavigation', () {
+    test('_reloadWithCurrentSettings 装载失败走统一失败收尾', () {
       final String body = maskComments(
         methodBody(corpus, 'Future<void> _reloadWithCurrentSettings() async'),
       );
@@ -125,7 +130,13 @@ void main() {
       );
       expect(load, isNonNegative);
       final String afterLoad = body.substring(load);
-      expect(containsIdentifierCall(afterLoad, '_failNavigation'), isTrue);
+      expect(
+        containsCodeLine(
+          afterLoad,
+          '_abandonNavigation(RestoreAbandonCause.documentLoadFailed);',
+        ),
+        isTrue,
+      );
       expect(afterLoad.contains('_restoreInFlight = false;'), isFalse);
     });
   });
@@ -154,18 +165,11 @@ void main() {
         isNull,
       );
       expect(readerReportedNavigationGeneration(<dynamic>[null, 3], 1), 3);
-      // 旧文档代际 3、当前导航代际 4：不是当前导航的回执。
-      expect(
-        isCurrentReaderRestoreCompletion(
-          reportedGeneration: 3,
-          currentGeneration: 4,
-          expectedGeneration: 4,
-        ),
-        isFalse,
-      );
+      // 旧文档代际晚到的回执由位置机忽略：fushi_engine
+      // test/epub/reading_position_machine_test.dart「旧代的回执被忽略」。
     });
 
-    test('spreadReady 处理器先核代际再收尾，并把落地通知有声书控制器', () {
+    test('spreadReady 处理器把带代际的回执交给位置机，落地通知有声书控制器', () {
       final String source = maskComments(corpus);
       final int start = source.indexOf("handlerName: 'spreadReady',");
       expect(start, isNonNegative);
@@ -174,14 +178,31 @@ void main() {
       final int parse = handler.indexOf(
         'readerReportedNavigationGeneration(args, 0)',
       );
-      final int gate = handler.indexOf('isCurrentReaderRestoreCompletion(');
-      final int unwind = handler.indexOf('_restoreInFlight = false;');
+      final int receipt = handler.indexOf('RestoreCompleted(');
       expect(parse, isNonNegative);
-      expect(gate, greaterThan(parse));
-      expect(unwind, greaterThan(gate), reason: '核过代际才能结束当前导航');
+      expect(receipt, greaterThan(parse), reason: '代际判据在位置机里，回执必须带代际');
       expect(
-        handler.indexOf('notifySectionRestoreCompleted('),
-        greaterThan(unwind),
+        compactCode(handler.substring(receipt)),
+        contains(compactCode('surface: RestoreSurface.spread,')),
+      );
+      expect(
+        handler.contains('_restoreInFlight = false;'),
+        isFalse,
+        reason: '恢复态只由位置机改',
+      );
+      final String succeeded = maskComments(
+        methodBody(corpus, 'void _onRestoreSucceeded('),
+      );
+      expect(
+        compactCode(succeeded),
+        contains(compactCode('case RestoreSurface.spread: _onSpreadReady();')),
+      );
+      expect(
+        containsIdentifierCall(
+          maskComments(methodBody(corpus, 'void _onSpreadReady(')),
+          'notifySectionRestoreCompleted',
+        ),
+        isTrue,
         reason: 'spread 就绪是这次导航的落地回执，必须解除跨章守卫',
       );
     });

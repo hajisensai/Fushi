@@ -13,6 +13,7 @@
 ///   本页只接线。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'dart:async' show unawaited;
 
 import 'package:material_ui/material_ui.dart';
@@ -98,7 +99,7 @@ ImportSurfaceSpec buildVideoImportSpec({
         icon: FushiIcons.folderOpen,
         label: t.media_import_inbox,
         description: importInboxHintText(
-          folder: ImportInbox.folderNameFor('video') ?? '',
+          folder: ImportInbox.folderNameFor(SourceLibraryKind.video) ?? '',
         ),
         destination: ImportDestination.dialog,
         enabled: !busy,
@@ -119,7 +120,7 @@ ImportSurfaceSpec buildVideoImportSpec({
       icon: FushiIcons.cloud,
       label: t.media_source_add_network,
       description: t.import_method_video_network_desc(
-        transports: importNetworkTransportsSummary('video'),
+        transports: importNetworkTransportsSummary(SourceLibraryKind.video),
       ),
       destination: ImportDestination.source,
       enabled: !busy,
@@ -340,7 +341,7 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage> {
               addSourceEnabled: !busy,
               sources: MediaSourcesView(
                 key: _viewKey,
-                mediaKind: 'video',
+                kind: SourceLibraryKind.video,
                 presentation: MediaSourcesPresentation.blocks,
                 entranceIndexOffset: spec.sourceEntranceIndex,
                 onScrapeSource: widget.onScrapeSource,

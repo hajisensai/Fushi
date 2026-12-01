@@ -17,7 +17,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart';
 
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
 import 'package:fushi/src/media/acquisition/media_acquisition_backends.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -53,7 +53,7 @@ List<MediaAcquisitionBackend> mediaAcquisitionBackendsFor({
       LnReaderNovelAcquisitionBackend(appModel: appModel),
   ],
   AiMediaAcquisitionDomain.manga => <MediaAcquisitionBackend>[
-    if (includeOnlineSources && MihonRuntimeFactory.isSupported)
+    if (includeOnlineSources && OnlineSourceKind.manga.isAvailable)
       MihonMangaAcquisitionBackend(appModel: appModel),
     DiscoveryAcquisitionBackend(
       appModel: appModel,
