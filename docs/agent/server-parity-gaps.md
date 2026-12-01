@@ -4,9 +4,11 @@ Developer-facing list of what the headless server (`packages/fushi_server`) stil
 not do compared with the app acting as host. Keep it short and current: when a gap closes,
 delete its line in the same PR.
 
-Library root kinds the server scans today: `video`, `book`, `manga`, `audiobook`
-(`kServerLibraryRootKinds` in `packages/fushi_server/lib/src/config/server_config.dart`;
-yaml loading, the admin API and the WebUI all use that list).
+Library root kinds the server scans today: `book`, `video`, `manga`, `audiobook`, in the
+order of the kind registry (`SourceLibraryKind` in `packages/fushi_core`). `kServerLibraryRootKinds`
+(`packages/fushi_server/lib/src/config/server_config.dart`) and the WebUI kind picker
+(`webUiLibraryKinds` in `admin/web_ui.dart`) both derive from that registry; yaml loading and the
+admin API use the same list (guard: `packages/fushi_server/test/web_ui_library_kinds_test.dart`).
 
 ## Host hooks: app vs server
 
