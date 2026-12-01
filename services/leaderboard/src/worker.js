@@ -37,6 +37,7 @@
 //   /v1/decisions/**                      [Bearer 开发者个人密钥 fdk_…] 拍板台 JSON API（decisions_api.js 文件头）
 //   /v1/agent/feedback/**                 [Bearer 反馈密钥 ffk_…，开发者 / 协查] 只读反馈 + 内部批改（feedback_api.js 文件头）
 //   POST /v1/ci/usage                     [Bearer USAGE_UPLOAD_TOKEN] 上传 AI 额度消耗日汇总（ai_usage.js；没配 token 则 404）
+//   POST /v1/ci/usage/detail              [Bearer USAGE_UPLOAD_TOKEN] 上传一台机器若干天的用量明细（ai_usage_detail.js；处理台 /dev/usage）
 //   POST /v1/notices                       {v, p, c, l, id, h, k} 按构建信息取服务端下发的公告（notices.js）
 //   GET  /v1/musickit/token                                Apple Music API developer token（musickit.js；没配 MUSICKIT_* 则 503）
 //   GET  /musickit/  /musickit/bridge.js                   MusicKit JS 托管页 + 桥接脚本（musickit_page.js；Windows/Android 网页桥）
@@ -83,6 +84,7 @@ import { DECISION_SHARE_PATH, sharedFileResponse } from './decisions.js';
 import { purgeInstallStats, recordPing, refreshInstallStatsSnapshot } from './installs.js';
 import { refreshProjectStats } from './project_stats.js';
 import { USAGE_LIMITS, recordAiUsage } from './ai_usage.js';
+import { DETAIL_LIMITS, recordUsageDetail } from './ai_usage_detail.js';
 import { NOTICE_LIMITS, handleNotices, purgeNoticeSeen } from './notices.js';
 import { isSrsDonationPath, routeSrsDonations } from './srs_donations.js';
 
@@ -219,6 +221,12 @@ async function route(request, env, now, ctx) {
     await bindingLimit(env.AUTH_LIMITER, request);
     const bytes = await readBodyBytes(request, USAGE_LIMITS.maxBodyBytes);
     return json(await recordAiUsage(env, request, parseJsonBytes(bytes), now));
+  }
+  // 明细（处理台 /dev/usage；ai_usage_detail.js）：同一个 token，一次一台机器若干天。
+  if (method === 'POST' && path === '/v1/ci/usage/detail') {
+    await bindingLimit(env.AUTH_LIMITER, request);
+    const bytes = await readBodyBytes(request, DETAIL_LIMITS.maxBodyBytes);
+    return json(await recordUsageDetail(env, request, parseJsonBytes(bytes), now));
   }
 
   // ---- Apple Music developer token（musickit.js）：无账户，按 IP 过 READ_LIMITER；不进边缘缓存 ----

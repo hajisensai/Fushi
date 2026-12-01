@@ -2,7 +2,11 @@
 // 把本机 Claude Code 的额度消耗按「UTC 日 × 模型」汇总，上传到 rank.fushi.moe/usage 展示。
 // 只发计数（请求数 / input / output / 缓存读 / 缓存写），不发项目名、提示词或会话内容。
 //
-//   node tool/claude_usage_upload.mjs [--days 3] [--dry-run] [--projects <dir>]
+//   node tool/claude_usage_upload.mjs [--days 3] [--dry-run] [--projects <dir>] [--codex <dir>] [--no-detail]
+//
+// 另外把明细（harness × 模型 × 项目 × 主会话 / 子任务、冷启动、会话榜、模型单价）传给处理台 /dev/usage：
+// 汇总在 tool/agent_usage_detail.mjs，这部分会带上项目目录名与会话 id 前 12 位（只有开发者会话能看）；--no-detail 关掉。
+// 内容没变的日子不重传（~/.fushi/usage-detail-state.json 记每天上次传的内容哈希）。
 //
 // 配置（环境变量优先，其次 ~/.fushi/usage-upload.json）：
 //   FUSHI_USAGE_TOKEN / token   服务端 secret USAGE_UPLOAD_TOKEN 的同值
@@ -14,9 +18,11 @@
 // 只扫 mtime 在最近 --days 天内的日志：一天的数据只会在当天或之后修改过的文件里。
 // 调度见 tool/install_claude_usage_upload.ps1。
 
-import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
+import { aggregateDetail, loadPriceIndex, resolvePrices } from './agent_usage_detail.mjs';
 
 const DAY_MS = 86400 * 1000;
 const MAX_ROWS = 400;
@@ -26,14 +32,20 @@ export const MODEL_RE = /^[A-Za-z0-9._:@/-]{1,128}$/;
 
 /**
  * @param {string[]} argv
- * @returns {{days: number, dryRun: boolean, projects: string}}
+ * @returns {{days: number, dryRun: boolean, projects: string, codex: string, detail: boolean}}
  */
 export function parseArgs(argv) {
-  const out = { days: 3, dryRun: false, projects: join(homedir(), '.claude', 'projects') };
+  const out = {
+    days: 3, dryRun: false, detail: true,
+    projects: join(homedir(), '.claude', 'projects'),
+    codex: join(homedir(), '.codex', 'sessions'),
+  };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--days') out.days = Math.max(1, Math.min(60, Number(argv[++i]) || 3));
+    if (argv[i] === '--days') out.days = Math.max(1, Math.min(400, Number(argv[++i]) || 3));
     else if (argv[i] === '--dry-run') out.dryRun = true;
     else if (argv[i] === '--projects') out.projects = argv[++i];
+    else if (argv[i] === '--codex') out.codex = argv[++i];
+    else if (argv[i] === '--no-detail') out.detail = false;
     else throw new Error(`unknown argument: ${argv[i]}`);
   }
   return out;
@@ -116,6 +128,67 @@ function loadConfig() {
   };
 }
 
+/** 明细一个请求体的目标上限（服务端收 1.5 MB）；平时几天的量远小于它，只有回补几十天才会拆成几个请求。 */
+const DETAIL_BATCH_BYTES = 1000 * 1000;
+
+/**
+ * 上传明细：内容哈希和上次一样的日子跳过，其余的攒成尽量少的请求一起传（每天仍是整天覆盖）。
+ * @param {{days: number, dryRun: boolean, projects: string, codex: string}} args
+ * @param {{token?: string, url: string, source: string}} cfg
+ * @returns {Promise<void>}
+ */
+async function uploadDetail(args, cfg) {
+  const days = aggregateDetail({ claude: args.projects, codex: args.codex }, args.days);
+  const index = await loadPriceIndex();
+  const prices = index ? resolvePrices(index, [...new Set(days.flatMap((d) => d.rows.map((r) => r.model)))]) : [];
+  const stateFile = join(homedir(), '.fushi', 'usage-detail-state.json');
+  let state = {};
+  try {
+    state = JSON.parse(readFileSync(stateFile, 'utf8'));
+  } catch {
+    state = {};
+  }
+  if (state.url !== cfg.url || state.source !== cfg.source) state = { url: cfg.url, source: cfg.source, days: {} };
+  const pending = [];
+  for (const d of days) {
+    const json = JSON.stringify(d);
+    const hash = createHash('sha256').update(json).digest('hex');
+    if (args.dryRun) console.log(`detail ${d.day} rows=${d.rows.length} sessions=${d.sessions.length} bytes=${json.length}`);
+    else if (state.days[d.day] !== hash) pending.push({ d, hash, bytes: json.length });
+  }
+  if (args.dryRun) return;
+  const batches = [[]];
+  let size = 0;
+  for (const p of pending) {
+    if (batches.at(-1).length && size + p.bytes > DETAIL_BATCH_BYTES) {
+      batches.push([]);
+      size = 0;
+    }
+    batches.at(-1).push(p);
+    size += p.bytes;
+  }
+  for (const batch of batches) {
+    if (!batch.length) continue;
+    const res = await fetch(`${cfg.url}/v1/ci/usage/detail`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.token}` },
+      body: JSON.stringify({ source: cfg.source, days: batch.map((p) => p.d), prices }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!res.ok) throw new Error(`detail upload failed: HTTP ${res.status} ${await res.text()}`);
+    for (const p of batch) state.days[p.d.day] = p.hash;
+    // 传成一批记一批：后面的批失败了，重跑不用从头再传。
+    mkdirSync(join(homedir(), '.fushi'), { recursive: true });
+    writeFileSync(stateFile, JSON.stringify({ ...state }));
+  }
+  // 只留还在窗口里的日子。
+  const keep = new Set(days.map((d) => d.day));
+  for (const k of Object.keys(state.days)) if (!keep.has(k)) delete state.days[k];
+  mkdirSync(join(homedir(), '.fushi'), { recursive: true });
+  writeFileSync(stateFile, JSON.stringify(state));
+  console.log(`detail days=${days.length} uploaded=${pending.length} requests=${batches.filter((b) => b.length).length}`);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const rows = aggregate(args.projects, args.days);
@@ -123,10 +196,10 @@ async function main() {
   console.log(`rows=${rows.length} source=${cfg.source} days=${args.days}`);
   if (args.dryRun) {
     for (const r of rows) console.log(JSON.stringify(r));
+    if (args.detail) await uploadDetail(args, cfg);
     return;
   }
   if (!cfg.token) throw new Error('missing token: set FUSHI_USAGE_TOKEN or ~/.fushi/usage-upload.json');
-  if (!rows.length) return;
   for (let i = 0; i < rows.length; i += MAX_ROWS) {
     const res = await fetch(`${cfg.url}/v1/ci/usage`, {
       method: 'POST',
@@ -137,6 +210,7 @@ async function main() {
     if (!res.ok) throw new Error(`upload failed: HTTP ${res.status} ${await res.text()}`);
     console.log(`uploaded ${Math.min(MAX_ROWS, rows.length - i)} rows`);
   }
+  if (args.detail) await uploadDetail(args, cfg);
 }
 
 if (import.meta.url === new URL(process.argv[1], 'file://').href || process.argv[1]?.endsWith('claude_usage_upload.mjs')) {
