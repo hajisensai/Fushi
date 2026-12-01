@@ -182,8 +182,12 @@ function fushiOverlayToggleWrite(currentlyOn) {
 }
 
 // 工具栏菜单的其余快捷开关（只放最高频的几个；其余设置一律进设置页）：直接读写设置页同一把
-// 存储键，缺省值与 options.js settingDefaults 逐项一致（守卫 action-popup.test.js 交叉比对）。
-const FUSHI_AP_QUICK_DEFAULTS = Object.freeze({ subtitleHidden: false, shiftHoverLookup: true });
+// 存储键，缺省值取 settings-manifest.js（与设置页同一份；页面先于本文件装入，Node 测试经 require 取）。
+const FUSHI_AP_SETTINGS_MANIFEST = globalThis.FUSHI_SETTINGS_MANIFEST ||
+  (typeof require === 'function' ? require('../settings-manifest.js') : null);
+const FUSHI_AP_QUICK_DEFAULTS = Object.freeze(Object.fromEntries(
+  ['subtitleHidden', 'shiftHoverLookup'].map((key) => [key, FUSHI_AP_SETTINGS_MANIFEST.toggles[key].default]),
+));
 
 // 某个快捷开关当前是否开（纯函数）：只认显式布尔，缺省回落到设置页同一个默认值。
 function fushiQuickToggleOn(key, stored) {

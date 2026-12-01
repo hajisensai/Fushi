@@ -245,6 +245,7 @@ test('Shift+H 真链：keydown 经 subtitle-panel 转发到 content 并持久化
     h.sandbox,
     { filename: 'subtitle-panel.js' },
   );
+  h.sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.runInContext(
     fs.readFileSync(SHORTCUTS, 'utf8'),
     h.sandbox,

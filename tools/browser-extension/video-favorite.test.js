@@ -292,7 +292,7 @@ test('快捷键：Ctrl+Shift+F = favorite-cue（需有字幕轨；可在设置�
   assert.match(html, /data-shortcut-action="favorite-cue"/);
   assert.match(html, /id="videoShortcutFavoriteCue"/);
   const opts = fs.readFileSync(path.join(__dirname, 'options.js'), 'utf8');
-  assert.match(opts, /videoShortcutFavoriteCue: true/);
+  assert.strictEqual(require('./settings-manifest.js').toggles.videoShortcutFavoriteCue.default, true);
 });
 
 function loadPanel(favoriteCalls) {
