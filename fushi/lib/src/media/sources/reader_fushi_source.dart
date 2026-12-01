@@ -2666,12 +2666,17 @@ class ReaderFushiSource extends ReaderMediaSource {
 
   ReaderViewMode get readerViewMode =>
       readerSettings?.viewMode ??
-      ReaderViewMode.fromStored(
-        getPreference<String>(key: 'view_mode', defaultValue: 'paginated'),
+      ReaderViewMode.readPreference(
+        (String key, String defaultValue) =>
+            getPreference<String>(key: key, defaultValue: defaultValue),
       );
   Future<void> setReaderViewMode(ReaderViewMode v) async {
     await (readerSettings?.setViewMode(v) ??
-        setPreference<String>(key: 'view_mode', value: v.storedName));
+        ReaderViewMode.writePreference(
+          v,
+          (String key, String value) =>
+              setPreference<String>(key: key, value: value),
+        ));
     onSettingsChangedLive?.call();
   }
 

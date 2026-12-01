@@ -498,12 +498,11 @@ class ReaderSettings {
   String? get bookSpreadDirectionOverride =>
       followBookLayout ? activeBookLayout?.spreadDirection : null;
 
-  /// 偏好 `view_mode` 存冻结字符串（'paginated' / 'continuous' / 'vn'），只在这里与
-  /// [ReaderViewMode] 互转。
-  ReaderViewMode get viewMode =>
-      ReaderViewMode.fromStored(_get<String>('view_mode', 'paginated'));
+  /// 偏好 `view_mode` 存冻结字符串（'paginated' / 'continuous' / 'vn'），编解码见
+  /// [ReaderViewMode.readPreference]。
+  ReaderViewMode get viewMode => ReaderViewMode.readPreference(_get<String>);
   Future<void> setViewMode(ReaderViewMode v) =>
-      _set<String>('view_mode', v.storedName);
+      ReaderViewMode.writePreference(v, _set<String>);
 
   /// `true` only in the legacy native-scroll (连续) mode. VN mode is a
   /// distinct page-flip stage, NOT continuous — keep this strict so the
