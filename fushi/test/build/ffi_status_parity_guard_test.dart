@@ -423,17 +423,13 @@ const String _comparison =
 
 /// 拿负数字面量比较（比较运算符任一侧）或做模式（`-4 =>`、`-4 ||`、`case -4`）。左侧只认一元负号
 /// （前面是行首、括号、逗号、运算符或 `return`），`a - 6 == b` 这种减法不算。
-bool _usesNegativeLiteral(String line) => RegExp(
-  _comparison +
-      r'\s*' +
-      _negativeLiteral +
-      r'|(?:^|[(\[{,;:?!&|=]|\breturn\b)\s*' +
-      _negativeLiteral +
-      r'\s*' +
-      _comparison +
-      r'|^\s*' +
-      _negativeLiteral +
-      r'\s*(?:=>|\|\||&&|:)'
-          r'|\bcase\s+' +
-      _negativeLiteral,
-).hasMatch(line);
+bool _usesNegativeLiteral(String line) => _negativeLiteralUse.hasMatch(line);
+
+final RegExp _negativeLiteralUse = RegExp(
+  <String>[
+    '$_comparison\\s*$_negativeLiteral',
+    '(?:^|[(\\[{,;:?!&|=]|\\breturn\\b)\\s*$_negativeLiteral\\s*$_comparison',
+    '^\\s*$_negativeLiteral\\s*(?:=>|\\|\\||&&|:)',
+    '\\bcase\\s+$_negativeLiteral',
+  ].join('|'),
+);
