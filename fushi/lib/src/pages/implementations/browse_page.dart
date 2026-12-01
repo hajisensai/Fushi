@@ -540,17 +540,6 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     controller.animateTo(target);
   }
 
-  /// 「补对齐文件」：把已下完的孤立音频直接喂进统一导入对话框。
-  ///
-  /// 本仓有声书是字幕对齐驱动的，`download-only-audiobook` 任务落地的只有音频
-  /// （CoreAudio/TMW 单卷 m4b），自动导入链路进不去。这里把该任务真实落盘的音频
-  /// 预填进 [BookImportDialog]，用户只需再给一个字幕就能成书。
-  ///
-  /// 取不到音频路径（文件被手动删掉/移走）时照常开框、只是不预填——把死路留成
-  /// 用户仍可自选文件的活路，好过弹一句错误后什么也做不了。
-  ///
-  /// 素材库里配得到字幕/正文时一并预填：身份键取任务记的 [externalId]（发现页
-  /// 下载时写的作品主键），没有就退到音频文件名里的键。
   /// 下载任务「改名 / 移动」（TODO-1961-c+d）：从任务绑定的后端现取保存位置与
   /// 文件列表 → 用户在对话框里选 → 交给管线 [VideoDownloadPipelineService.relocateJob]
   /// （引擎先动、成了再迁库）。三种结局分开提示：引擎失败什么都没变；库失败是
@@ -598,6 +587,17 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     }
   }
 
+  /// 「补对齐文件」：把已下完的孤立音频直接喂进统一导入对话框。
+  ///
+  /// 本仓有声书是字幕对齐驱动的，`download-only-audiobook` 任务落地的只有音频
+  /// （CoreAudio/TMW 单卷 m4b），自动导入链路进不去。这里把该任务真实落盘的音频
+  /// 预填进 [BookImportDialog]，用户只需再给一个字幕就能成书。
+  ///
+  /// 取不到音频路径（文件被手动删掉/移走）时照常开框、只是不预填——把死路留成
+  /// 用户仍可自选文件的活路，好过弹一句错误后什么也做不了。
+  ///
+  /// 素材库里配得到字幕/正文时一并预填：身份键取任务记的 [externalId]（发现页
+  /// 下载时写的作品主键），没有就退到音频文件名里的键。
   void _showDownloadSnack(String message) {
     ScaffoldMessenger.of(
       context,

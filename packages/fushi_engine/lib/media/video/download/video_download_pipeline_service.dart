@@ -2084,9 +2084,6 @@ class VideoDownloadPipelineService {
     return null;
   }
 
-  /// Loads details for a durable job. Live data is preferred when the exact
-  /// recorded backend is available; otherwise the database snapshot remains
-  /// viewable instead of blocking the entire dialog on backend startup.
   /// 改名 / 移动这条任务下好的内容（TODO-1961-c+d）：引擎侧改（做种不断），成了
   /// 再把库与任务表的路径一并迁过去（[VideoBookRepository.applyDownloadRelocation]，
   /// 一个事务）。引擎失败则库不动；两步的成对纪律见 [DownloadRelocateService]。
@@ -2165,6 +2162,9 @@ class VideoDownloadPipelineService {
     }
   }
 
+  /// Loads details for a durable job. Live data is preferred when the exact
+  /// recorded backend is available; otherwise the database snapshot remains
+  /// viewable instead of blocking the entire dialog on backend startup.
   Future<VideoDownloadJobDetails> loadJobDetails(String jobId) async {
     final VideoDownloadJobRow? job = await database.getVideoDownloadJob(jobId);
     if (job == null) {

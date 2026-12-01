@@ -906,7 +906,7 @@ String _renderDlTargets(Object? data) {
 
 void _configureDlRelocate(ArgParser parser) {
   parser
-    ..addOption('to', help: '移动：本机目标目录（绝对路径）')
+    ..addOption('to', help: '移动：目标目录（app 那台设备上的绝对路径，原样交给 app）')
     ..addOption('file', help: '改名：种子内文件下标（dl detail 里看）')
     ..addOption('name', help: '改名：该文件在种子内的新路径（/ 分隔）');
 }
@@ -923,12 +923,15 @@ CtlOpCall _callDlRelocate(CtlCommandContext c) {
     throw CtlUsageError('--file 要非负整数：$file');
   }
   if (to == null && name == null) throw CtlUsageError('改名要同时给 --name');
+  // --to 是 app 那台设备上的目录：CLI 可能连着另一台 host，不能按 CLI 的工作目录解析，
+  // 原样交过去，由 app 按它自己的平台判是不是绝对路径。
+  if (to != null && to.trim().isEmpty) throw CtlUsageError('--to 不能为空');
   return CtlOpCall(
     pathArgs: <String, String>{
       DownloadJobOps.id.name: c.positional(0, 'jobId').trim(),
     },
     args: <String, Object?>{
-      if (to != null) DownloadJobOps.moveTo.name: p.normalize(p.absolute(to)),
+      if (to != null) DownloadJobOps.moveTo.name: to.trim(),
       DownloadJobOps.fileIndex.name: ?index,
       DownloadJobOps.name.name: ?name,
     },

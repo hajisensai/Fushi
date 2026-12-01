@@ -214,15 +214,18 @@ void main() {
       final CtlRequestSpec move = build('dl', 'relocate', <String>[
         'j 1',
         '--to',
-        'dest',
+        '/srv/media/anime',
       ]);
       expect(
         (move.method, move.path),
         ('POST', '/api/admin/downloads/j%201/relocate'),
       );
-      expect(move.body, <String, Object?>{
-        'moveTo': p.normalize(p.absolute('dest')),
-      });
+      // 目标目录属于 app 那台设备：原样交过去，不按 CLI 的工作目录解析。
+      expect(move.body, <String, Object?>{'moveTo': '/srv/media/anime'});
+      expect(
+        build('dl', 'relocate', <String>['j1', '--to', 'dest']).body,
+        <String, Object?>{'moveTo': 'dest'},
+      );
       final CtlRequestSpec rename = build('dl', 'relocate', <String>[
         'j1',
         '--file',

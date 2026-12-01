@@ -1,4 +1,5 @@
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/torrent/download_relocate_service.dart'
     show RelocateOutcome, RelocateStatus;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
@@ -79,7 +80,14 @@ VideoDownloadJobRelocation _relocationOf(OpArgs args) {
       '要么给 moveTo（移动），要么给 fileIndex + name（改名）',
     );
   }
-  if (moveTo != null) return VideoDownloadJobMove(moveTo);
+  if (moveTo != null) {
+    // 目标目录由调用方原样给出（CLI 可能连着另一台设备，不替这台设备解析相对路径）：
+    // 只认这台设备上的绝对路径。
+    if (!p.isAbsolute(moveTo)) {
+      throw CtlFailure.badRequest('moveTo 要是这台设备上的绝对路径：$moveTo');
+    }
+    return VideoDownloadJobMove(p.normalize(moveTo));
+  }
   if (fileIndex == null || name == null) {
     throw const CtlFailure.badRequest('改名要同时给 fileIndex 与 name');
   }
