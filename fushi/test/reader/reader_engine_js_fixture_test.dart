@@ -20,7 +20,7 @@ void main() {
         ..parent.createSync(recursive: true)
         ..writeAsStringSync(expected);
     }
-    expect(file.existsSync(), isTrue, reason: '$kReaderEngineJsFixturePath');
+    expect(file.existsSync(), isTrue, reason: kReaderEngineJsFixturePath);
     expect(
       file.readAsStringSync().replaceAll('\r\n', '\n'),
       expected,

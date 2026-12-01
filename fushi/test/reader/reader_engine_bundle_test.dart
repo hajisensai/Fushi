@@ -4,8 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
-import '../helpers/reader_engine_sources.dart';
-
 /// 引擎 JS 搬成 `assets/reader_engine/*.js` 之后的装配契约（G2）。
 void main() {
   final ReaderEngineManifest manifest = ReaderEngineAssets.manifest;
