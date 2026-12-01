@@ -41,8 +41,12 @@ class TorrentEngineCapability {
     final Object? roots = raw['allowedRoots'];
     final bool? pause = _optionalBool(raw['pauseControlAvailable']);
     final bool? detail = _optionalBool(raw['detailAvailable']);
-    final Map<String, TorrentEngineFeature> byName = TorrentEngineFeature.values
-        .asNameMap();
+    // 只认能上 wire 的能力名：本机事实（如本机会话诊断）对端说了也不算。
+    final Map<String, TorrentEngineFeature> byName =
+        <String, TorrentEngineFeature>{
+          for (final TorrentEngineFeature f in TorrentEngineFeature.values)
+            if (f.onWire) f.name: f,
+        };
     final Set<TorrentEngineFeature> declared = features is List
         ? <TorrentEngineFeature>{
             for (final Object? f in features)
@@ -95,7 +99,8 @@ class TorrentEngineCapability {
     // 没有可用引擎的 host 不宣告任何能力（与旧 wire 一致）。
     'features': <String>[
       if (supported)
-        for (final TorrentEngineFeature f in effectiveCapabilities.features)
+        for (final TorrentEngineFeature f
+            in effectiveCapabilities.onWire.features)
           f.name,
     ]..sort(),
     'pauseControlAvailable': capabilities?.has(TorrentEngineFeature.pause),

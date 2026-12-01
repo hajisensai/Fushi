@@ -1,6 +1,7 @@
 /// 种子快照总线：同一个后端绑定（kind / profile / fingerprint）只有一处在拉
 /// [TorrentBackend.listTorrents]，管线观察、任务面板、桌面小组件等观测方都从这里
-/// 读或订阅，不再各自起 Timer 去拉全量。
+/// 读或订阅，不再各自起 Timer 去拉全量。拉全量这件事本身也只在总线里（库私有的
+/// `_listEntireBackend`）：外部只交「怎么解析出这个绑定的后端」，拿不到列举函数。
 ///
 /// - [TorrentObservationHub.read]：一次性读取。比 `notBefore` 新、且在该绑定
 ///   最近一次变更**之后**才开始的结果直接复用；同一绑定同一变更代里正在拉时并入
@@ -20,9 +21,9 @@ import 'dart:async';
 
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 
-/// 列出某个绑定当前全部种子的函数（调用方负责解析出真实后端、用完关闭）。
-/// 拉全量一律经 [TorrentObservationHub.listEntireBackend]。
-typedef TorrentSnapshotLister = Future<List<TorrentSnapshot>> Function();
+/// 解析出某个绑定的真实后端（调用方负责后端的生命周期）。总线拿它列全量；
+/// 解析失败与列举失败一样向 [TorrentObservationHub.read] 的调用方抛出。
+typedef TorrentBindingResolver = Future<TorrentBackend> Function();
 
 /// 某个绑定一次观测的结果（按小写 info hash 索引）。
 final class TorrentObservation {
@@ -49,12 +50,6 @@ final class TorrentObservationHub {
   final Map<String, _Binding> _bindings = <String, _Binding>{};
   bool _disposed = false;
 
-  /// 列出 [backend] 里**全部**种子：观测方拉全量的唯一入口（按 hash 认领、
-  /// 不按分类过滤）。找一颗用 [findTorrentByHash]，持续观测订阅本总线。
-  static Future<List<TorrentSnapshot>> listEntireBackend(
-    TorrentBackend backend,
-  ) => backend.listTorrents();
-
   _Binding _binding(String key) =>
       _bindings.putIfAbsent(key, () => _Binding(key));
 
@@ -66,7 +61,7 @@ final class TorrentObservationHub {
   /// （不缓存失败）。
   Future<TorrentObservation> read(
     String key,
-    TorrentSnapshotLister list, {
+    TorrentBindingResolver resolve, {
     DateTime? notBefore,
   }) {
     if (_disposed) throw StateError('TorrentObservationHub is disposed');
@@ -78,12 +73,12 @@ final class TorrentObservationHub {
         !cached.observedAt.isBefore(notBefore)) {
       return Future<TorrentObservation>.value(cached);
     }
-    return _pull(binding, list);
+    return _pull(binding, resolve);
   }
 
   Future<TorrentObservation> _pull(
     _Binding binding,
-    TorrentSnapshotLister list,
+    TorrentBindingResolver resolve,
   ) {
     final Future<TorrentObservation>? inflight = binding.inflight;
     // 变更前就在飞的拉取看不到这次变更，不并给变更后的读者。
@@ -93,19 +88,23 @@ final class TorrentObservationHub {
     final int epoch = binding.epoch;
     final DateTime startedAt = _now();
     final Future<TorrentObservation> pull = () async {
-      final List<TorrentSnapshot> snapshots = await list();
+      final List<TorrentSnapshot> snapshots = await _listEntireBackend(
+        await resolve(),
+      );
       final TorrentObservation observation = TorrentObservation(
         byHash: <String, TorrentSnapshot>{
           for (final TorrentSnapshot s in snapshots) s.hash.toLowerCase(): s,
         },
         observedAt: startedAt,
       );
-      // 较旧变更代的拉取晚到时不覆盖较新的观测，也不向订阅者回放旧状态。
+      // 较旧变更代的拉取晚到时不覆盖较新的观测（latest 供诊断，按 >= 更新）；
+      // 只把**当前**变更代的观测推给订阅者——变更后的那次拉取还没回来时，
+      // 变更前就在飞的那次晚到也不能让面板闪回旧状态。
       if (epoch >= binding.latestEpoch) {
         binding.latest = observation;
         binding.latestEpoch = epoch;
-        binding.controller?.add(observation);
       }
+      if (epoch == binding.epoch) binding.controller?.add(observation);
       return observation;
     }();
     binding.inflight = pull;
@@ -119,11 +118,12 @@ final class TorrentObservationHub {
   }
 
   /// 订阅某个绑定的观测流。首个订阅者触发一次立即拉取并起轮询循环；拉取失败
-  /// 不向订阅者报错（观测是增强信息），下一轮再试。[list] 以最近一个订阅者给的为准。
-  Stream<TorrentObservation> watch(String key, TorrentSnapshotLister list) {
+  /// 不向订阅者报错（观测是增强信息），下一轮再试。[resolve] 以最近一个订阅者
+  /// 给的为准。
+  Stream<TorrentObservation> watch(String key, TorrentBindingResolver resolve) {
     if (_disposed) return const Stream<TorrentObservation>.empty();
     final _Binding binding = _binding(key);
-    binding.lister = list;
+    binding.resolver = resolve;
     final StreamController<TorrentObservation> controller =
         binding.controller ??= StreamController<TorrentObservation>.broadcast(
           onListen: () => _startPolling(binding),
@@ -138,9 +138,11 @@ final class TorrentObservationHub {
     if (_disposed) return;
     final _Binding binding = _binding(key);
     binding.epoch += 1;
-    final TorrentSnapshotLister? list = binding.lister;
-    if (list == null || binding.timer == null) return;
-    unawaited(_pull(binding, list).then<void>((_) {}, onError: (Object _) {}));
+    final TorrentBindingResolver? resolve = binding.resolver;
+    if (resolve == null || binding.timer == null) return;
+    unawaited(
+      _pull(binding, resolve).then<void>((_) {}, onError: (Object _) {}),
+    );
   }
 
   /// 全部绑定都按「后端变了」处理（用户动作后面板要马上看到新状态）。
@@ -157,28 +159,36 @@ final class TorrentObservationHub {
   /// 同一 ([key], [backend]) 总是拿到同一个包装（身份稳定：按后端实例去重的
   /// 调用方不会因为包装而多列一次）。
   TorrentBackend trackMutations(String key, TorrentBackend backend) {
-    if (backend is _MutationTrackingBackend &&
-        identical(backend.hub, this) &&
-        backend.key == key) {
-      return backend;
-    }
+    // 已经是本总线为同一绑定包过的：原样交回（不认类型，认登记）。
+    if (_wrapperKeys[backend] == key) return backend;
     final Expando<_MutationTrackingBackend> wrappers = _wrappers.putIfAbsent(
       key,
       () => Expando<_MutationTrackingBackend>('torrent mutation tracking'),
     );
-    return wrappers[backend] ??= _MutationTrackingBackend(this, key, backend);
+    final _MutationTrackingBackend? existing = wrappers[backend];
+    if (existing != null) return existing;
+    final _MutationTrackingBackend wrapper = _MutationTrackingBackend(
+      this,
+      key,
+      backend,
+    );
+    _wrapperKeys[wrapper] = key;
+    return wrappers[backend] = wrapper;
   }
 
   final Map<String, Expando<_MutationTrackingBackend>> _wrappers =
       <String, Expando<_MutationTrackingBackend>>{};
 
+  /// 本总线造出的包装 → 它所属的绑定键。
+  final Expando<String> _wrapperKeys = Expando<String>('torrent wrapper key');
+
   void _startPolling(_Binding binding) {
     if (_disposed || binding.timer != null) return;
     void tick() {
-      final TorrentSnapshotLister? list = binding.lister;
-      if (list == null) return;
+      final TorrentBindingResolver? resolve = binding.resolver;
+      if (resolve == null) return;
       unawaited(
-        _pull(binding, list).then<void>((_) {}, onError: (Object _) {}),
+        _pull(binding, resolve).then<void>((_) {}, onError: (Object _) {}),
       );
     }
 
@@ -217,9 +227,15 @@ final class _Binding {
   /// [inflight] 开始时的变更代。
   int inflightEpoch = -1;
   StreamController<TorrentObservation>? controller;
-  TorrentSnapshotLister? lister;
+  TorrentBindingResolver? resolver;
   Timer? timer;
 }
+
+/// 列出 [backend] 里**全部**种子（按 hash 认领、不按分类过滤）：整个仓库里观测方
+/// 拉全量的唯一一处，库私有——外部经 [TorrentObservationHub.read] /
+/// [TorrentObservationHub.watch] 取观测，找一颗用 [findTorrentByHash]。
+Future<List<TorrentSnapshot>> _listEntireBackend(TorrentBackend backend) =>
+    backend.listTorrents();
 
 /// [TorrentObservationHub.trackMutations] 的包装：读操作原样转发，写操作结束后
 /// （无论成败——失败的写也可能已改了后端一半）作废绑定的观测。
@@ -242,7 +258,7 @@ final class _MutationTrackingBackend implements TorrentBackend {
   TorrentBackendCapabilities get capabilities => inner.capabilities;
 
   @override
-  Future<String?> probeConnection() => inner.probeConnection();
+  Future<TorrentProbeOutcome> probeConnection() => inner.probeConnection();
 
   @override
   Future<bool> prepareCategory(String category) =>

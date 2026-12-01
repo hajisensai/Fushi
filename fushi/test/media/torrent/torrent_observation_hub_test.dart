@@ -33,8 +33,8 @@ void main() {
         return gate.future;
       }
 
-      final Future<TorrentObservation> a = hub.read('qb', lister);
-      final Future<TorrentObservation> b = hub.read('qb', lister);
+      final Future<TorrentObservation> a = hub.read('qb', _via(lister));
+      final Future<TorrentObservation> b = hub.read('qb', _via(lister));
       gate.complete(<TorrentSnapshot>[_snap('AAAA')]);
       final TorrentObservation first = await a;
       expect(identical(first, await b), isTrue);
@@ -53,14 +53,14 @@ void main() {
       }
 
       final DateTime roundStart = clock;
-      await hub.read('qb', lister, notBefore: roundStart);
-      await hub.read('qb', lister, notBefore: roundStart);
+      await hub.read('qb', _via(lister), notBefore: roundStart);
+      await hub.read('qb', _via(lister), notBefore: roundStart);
       expect(calls, 1, reason: '一轮 drain 里同一后端只列一次');
 
       clock = clock.add(const Duration(seconds: 5));
-      await hub.read('qb', lister, notBefore: clock);
+      await hub.read('qb', _via(lister), notBefore: clock);
       expect(calls, 2);
-      await hub.read('qb', lister);
+      await hub.read('qb', _via(lister));
       expect(calls, 3, reason: '不给 notBefore = 要最新的');
     });
 
@@ -68,25 +68,36 @@ void main() {
       final TorrentObservationHub hub = TorrentObservationHub();
       addTearDown(hub.dispose);
       int calls = 0;
-      await hub.read('qb', () async {
-        calls += 1;
-        return <TorrentSnapshot>[];
-      });
-      await hub.read('embedded', () async {
-        calls += 1;
-        return <TorrentSnapshot>[];
-      });
+      await hub.read(
+        'qb',
+        _via(() async {
+          calls += 1;
+          return <TorrentSnapshot>[];
+        }),
+      );
+      await hub.read(
+        'embedded',
+        _via(() async {
+          calls += 1;
+          return <TorrentSnapshot>[];
+        }),
+      );
       expect(calls, 2);
 
       await expectLater(
-        hub.read('broken', () async => throw StateError('offline')),
+        hub.read('broken', _via(() async => throw StateError('offline'))),
         throwsStateError,
+      );
+      await expectLater(
+        hub.read('broken', () async => throw StateError('unresolved')),
+        throwsStateError,
+        reason: '解析后端失败与列举失败同口径',
       );
       expect(hub.latest('broken'), isNull);
       expect(
         (await hub.read(
           'broken',
-          () async => <TorrentSnapshot>[_snap('b')],
+          _via(() async => <TorrentSnapshot>[_snap('b')]),
         ))['b'],
         isNotNull,
       );
@@ -105,16 +116,19 @@ void main() {
         return List<TorrentSnapshot>.of(live);
       }
 
-      expect((await hub.read('qb', lister, notBefore: clock))['b'], isNull);
+      expect(
+        (await hub.read('qb', _via(lister), notBefore: clock))['b'],
+        isNull,
+      );
       live.add(_snap('b'));
       hub.invalidate('qb');
       expect(
-        (await hub.read('qb', lister, notBefore: clock))['b'],
+        (await hub.read('qb', _via(lister), notBefore: clock))['b'],
         isNotNull,
         reason: '变更之后的读者必须看到变更',
       );
       expect(calls, 2);
-      await hub.read('qb', lister, notBefore: clock);
+      await hub.read('qb', _via(lister), notBefore: clock);
       expect(calls, 2, reason: '变更之后的观测照常复用');
     });
 
@@ -124,15 +138,21 @@ void main() {
       final Completer<List<TorrentSnapshot>> stale =
           Completer<List<TorrentSnapshot>>();
       int calls = 0;
-      final Future<TorrentObservation> before = hub.read('qb', () {
-        calls += 1;
-        return stale.future;
-      });
+      final Future<TorrentObservation> before = hub.read(
+        'qb',
+        _via(() {
+          calls += 1;
+          return stale.future;
+        }),
+      );
       hub.invalidate('qb');
-      final TorrentObservation after = await hub.read('qb', () async {
-        calls += 1;
-        return <TorrentSnapshot>[_snap('b')];
-      });
+      final TorrentObservation after = await hub.read(
+        'qb',
+        _via(() async {
+          calls += 1;
+          return <TorrentSnapshot>[_snap('b')];
+        }),
+      );
       expect(calls, 2);
       expect(after['b'], isNotNull);
       stale.complete(<TorrentSnapshot>[_snap('a')]);
@@ -154,10 +174,10 @@ void main() {
         return <TorrentSnapshot>[];
       }
 
-      await hub.read('qb', lister, notBefore: clock);
+      await hub.read('qb', _via(lister), notBefore: clock);
       await tracked.listFiles('a');
       await tracked.listTorrents(hashes: <String>{'a'});
-      await hub.read('qb', lister, notBefore: clock);
+      await hub.read('qb', _via(lister), notBefore: clock);
       expect(calls, 1, reason: '读操作不作废观测');
 
       for (final Future<Object?> Function() write
@@ -171,7 +191,7 @@ void main() {
           ]) {
         final int before = calls;
         await write();
-        await hub.read('qb', lister, notBefore: clock);
+        await hub.read('qb', _via(lister), notBefore: clock);
         expect(calls, before + 1, reason: '写操作后必须重新拉');
       }
       expect(inner.writes, 6, reason: '写操作原样转发');
@@ -190,7 +210,7 @@ void main() {
           return <TorrentSnapshot>[_snap('a')];
         }
 
-        final Stream<TorrentObservation> stream = hub.watch('qb', lister);
+        final Stream<TorrentObservation> stream = hub.watch('qb', _via(lister));
         async.elapse(const Duration(seconds: 10));
         expect(calls, 0, reason: '没有订阅者不轮询');
 
@@ -200,7 +220,7 @@ void main() {
           seenA.add,
         );
         final StreamSubscription<TorrentObservation> b = hub
-            .watch('qb', lister)
+            .watch('qb', _via(lister))
             .listen(seenB.add);
         async.flushMicrotasks();
         expect(calls, 1, reason: '首个订阅者触发一次立即拉取');
@@ -234,7 +254,7 @@ void main() {
         async.flushMicrotasks();
         expect(calls, 0);
         final StreamSubscription<TorrentObservation> sub = hub
-            .watch('qb', lister)
+            .watch('qb', _via(lister))
             .listen((_) {});
         async.flushMicrotasks();
         expect(calls, 1);
@@ -255,11 +275,14 @@ void main() {
         final List<Object> errors = <Object>[];
         final List<TorrentObservation> seen = <TorrentObservation>[];
         final StreamSubscription<TorrentObservation> sub = hub
-            .watch('qb', () async {
-              calls += 1;
-              if (calls == 1) throw StateError('offline');
-              return <TorrentSnapshot>[_snap('a')];
-            })
+            .watch(
+              'qb',
+              _via(() async {
+                calls += 1;
+                if (calls == 1) throw StateError('offline');
+                return <TorrentSnapshot>[_snap('a')];
+              }),
+            )
             .listen(seen.add, onError: errors.add);
         async.elapse(const Duration(seconds: 1));
         expect(errors, isEmpty);
@@ -270,11 +293,54 @@ void main() {
     });
   });
 
+  group('TorrentObservationHub 只推当前变更代', () {
+    test('变更前在飞的拉取晚到、变更后的拉取还没回来：不推给订阅者', () {
+      fakeAsync((FakeAsync async) {
+        final TorrentObservationHub hub = TorrentObservationHub(
+          activeInterval: const Duration(minutes: 1),
+        );
+        final List<Completer<List<TorrentSnapshot>>> pulls =
+            <Completer<List<TorrentSnapshot>>>[];
+        final List<TorrentObservation> seen = <TorrentObservation>[];
+        final StreamSubscription<TorrentObservation> sub = hub
+            .watch(
+              'qb',
+              _via(() {
+                final Completer<List<TorrentSnapshot>> c =
+                    Completer<List<TorrentSnapshot>>();
+                pulls.add(c);
+                return c.future;
+              }),
+            )
+            .listen(seen.add);
+        async.flushMicrotasks();
+        expect(pulls, hasLength(1));
+        hub.invalidate('qb');
+        async.flushMicrotasks();
+        expect(pulls, hasLength(2), reason: '变更后立刻补拉');
+
+        pulls[0].complete(<TorrentSnapshot>[_snap('stale')]);
+        async.flushMicrotasks();
+        expect(seen, isEmpty, reason: '旧变更代的观测不推给订阅者');
+        expect(hub.latest('qb')?['stale'], isNotNull, reason: 'latest 仍供诊断');
+
+        pulls[1].complete(<TorrentSnapshot>[_snap('fresh')]);
+        async.flushMicrotasks();
+        expect(seen, hasLength(1));
+        expect(seen.single['fresh'], isNotNull);
+        unawaited(sub.cancel());
+        hub.dispose();
+      });
+    });
+  });
+
   group('直接列全量的调用点只减不增', () {
-    // 「文件 → `.listTorrents(` 出现次数」基线棘轮：多于基线 = 新增了直接列全量
+    // 「文件 → 代码里 `.listTorrents` 引用次数」基线棘轮：调用与 tear-off
+    // （`final f = b.listTorrents;`）都算，注释不算。多于基线 = 新增了直接列全量
     // 的调用点（红）；少于基线或文件不再出现 = 基线没跟着下调（同样红，逼着把
     // 这里的数字改小）。新的「找一颗」一律走 findTorrentByHash，新的观测方走总线
-    // （VideoDownloadTaskSnapshotSource / TorrentObservationHub）。
+    // （VideoDownloadTaskSnapshotSource / TorrentObservationHub）；总线里拉全量
+    // 的函数库私有，外部拿不到。
     const Map<String, int> baseline = <String, int>{
       // 后端实现 / 协议两端。
       'packages/fushi_engine/lib/media/torrent/embedded_torrent_backend.dart':
@@ -286,7 +352,8 @@ void main() {
           1,
       // findTorrentByHash 本身。
       'packages/fushi_engine/lib/media/torrent/torrent_backend.dart': 1,
-      // 观测方拉全量的唯一入口 TorrentObservationHub.listEntireBackend。
+      // 总线里库私有的 _listEntireBackend（观测方拉全量的唯一一处）+ 写操作
+      // 包装对 listTorrents 的原样转发。
       'packages/fushi_engine/lib/media/torrent/torrent_observation_hub.dart': 2,
       // 一次性全量扫描（整理前核对所有种子的落盘根），不是轮询。
       'packages/fushi_engine/lib/media/video/organize/video_filename_organize_service.dart':
@@ -294,6 +361,44 @@ void main() {
       // 旧 JSON 计划轮询（N1 收编后删）：按 hash 集合过滤，不列全量。
       'fushi/lib/src/media/torrent/anime_download_service.dart': 1,
     };
+
+    test('统计口径：调用与 tear-off 都算，注释不算', () {
+      const String source = '''
+/// 文档里提到 [TorrentBackend.listTorrents] 不算。
+void a(TorrentBackend b) {
+  b.listTorrents(); // 行尾注释 b.listTorrents() 不算
+  final f = b.listTorrents;
+  /* 块注释 b.listTorrents() 不算 */
+  b
+      .listTorrents(category: 'x');
+}
+''';
+      expect(
+        _listTorrentsReferences.allMatches(_stripComments(source)).length,
+        3,
+      );
+    });
+
+    test('总线里拉全量的函数库私有，且只有总线拉取这一处在用', () {
+      final String hub = _stripComments(
+        File(
+          p.join(
+            Directory.current.parent.path,
+            'packages/fushi_engine/lib/media/torrent/torrent_observation_hub.dart',
+          ),
+        ).readAsStringSync(),
+      );
+      expect(
+        RegExp(r'\blistEntireBackend\b').hasMatch(hub),
+        isFalse,
+        reason: '不许再有公开的列全量入口',
+      );
+      expect(
+        RegExp(r'\b_listEntireBackend\b').allMatches(hub).length,
+        2,
+        reason: '定义一处 + 总线拉取（_pull）一处；不许再包一层公开函数转出去',
+      );
+    });
 
     test('lib 里 listTorrents 调用点与基线逐文件相等', () {
       final Directory repo = Directory.current.parent;
@@ -306,8 +411,8 @@ void main() {
         final Directory dir = Directory(p.join(repo.path, root));
         for (final FileSystemEntity e in dir.listSync(recursive: true)) {
           if (e is! File || !e.path.endsWith('.dart')) continue;
-          final int count = '.listTorrents('
-              .allMatches(e.readAsStringSync())
+          final int count = _listTorrentsReferences
+              .allMatches(_stripComments(e.readAsStringSync()))
               .length;
           if (count == 0) continue;
           actual[p.relative(e.path, from: repo.path).replaceAll(r'\', '/')] =
@@ -326,8 +431,32 @@ void main() {
   });
 }
 
+/// 代码里对 `listTorrents` 的成员引用（调用或 tear-off）。
+final RegExp _listTorrentsReferences = RegExp(r'\.\s*listTorrents\b');
+
+/// 去掉 `/* */` 块注释与 `//` 行注释：守卫只数代码。
+String _stripComments(String source) => source
+    .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
+    .replaceAll(RegExp(r'//[^\n]*'), '');
+
+/// 总线的后端解析：每次解析出一个 listTorrents 走 [list] 的后端。
+TorrentBindingResolver _via(Future<List<TorrentSnapshot>> Function() list) =>
+    () async => _ListingBackend(list);
+
+final class _ListingBackend extends _RecordingBackend {
+  _ListingBackend(this._list);
+
+  final Future<List<TorrentSnapshot>> Function() _list;
+
+  @override
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) => _list();
+}
+
 /// 只记写操作次数的后端（trackMutations 用例）。
-final class _RecordingBackend
+base class _RecordingBackend
     with TorrentBackendWithoutOptionalOps
     implements TorrentBackend {
   int writes = 0;
@@ -338,7 +467,8 @@ final class _RecordingBackend
   }
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<bool> prepareCategory(String category) async => true;

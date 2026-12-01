@@ -98,7 +98,8 @@ class _NoopBackend
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => 'noop';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('noop');
 }
 
 class _FakeAppModel extends AppModel {

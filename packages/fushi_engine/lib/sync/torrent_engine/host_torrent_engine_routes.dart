@@ -103,7 +103,7 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
       case 'probe':
         if (method != 'GET' || seg.length != 1) return shelf.Response(405);
         final Object? version = await engine.withBackend<String?>(
-          (TorrentBackend b) => b.probeConnection(),
+          (TorrentBackend b) async => (await b.probeConnection()).version,
         );
         return _json(<String, Object?>{'version': version});
       case 'session':

@@ -426,7 +426,8 @@ class _MovingTorrentBackend
   int moveCalls = 0;
 
   @override
-  Future<String?> probeConnection() async => 'integration';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('integration');
 
   @override
   Future<bool> prepareCategory(String category) async => true;

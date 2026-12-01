@@ -292,9 +292,13 @@ class EmbeddedTorrentBackendProxy implements TorrentBackend {
   final Future<EmbeddedTorrentHostClient?> _host;
   final EmbeddedTorrentHostCapabilities _capabilities;
 
+  /// 随包 DLL 的符号组决定的能力，再加上「这就是本机内置引擎会话」
+  /// （[TorrentEngineFeature.localSessionDiagnostics]：会话级网络诊断适用）。
+  /// 包装层（快照总线的写操作包装等）原样转发，所以判据不随包装失效。
   @override
-  TorrentBackendCapabilities get capabilities =>
-      _capabilities.backendCapabilities;
+  TorrentBackendCapabilities get capabilities => _capabilities
+      .backendCapabilities
+      .including(TorrentEngineFeature.localSessionDiagnostics);
   final TrackerSubscriptionService? _trackerSubscriptionService;
   final bool _autoAddTrackerSubscription;
   final String _trackerSubscriptionUrl;
@@ -335,8 +339,11 @@ class EmbeddedTorrentBackendProxy implements TorrentBackend {
   }
 
   @override
-  Future<String?> probeConnection() =>
-      _onView<String?>('probeConnection', null, _probeConnection);
+  Future<TorrentProbeOutcome> probeConnection() => _onView<TorrentProbeOutcome>(
+    'probeConnection',
+    const TorrentProbeOutcome.failed(),
+    _probeConnection,
+  );
 
   @override
   Future<bool> prepareCategory(String category) => _onView<bool>(
@@ -678,7 +685,7 @@ EmbeddedTorrentCommand<void> _openViewCommand(int viewId) =>
 EmbeddedTorrentCommand<void> _closeViewCommand(int viewId) =>
     (EmbeddedTorrentWorkerState s) => s.closeView(viewId);
 
-EmbeddedTorrentCommand<String?> _probeConnection(int viewId) =>
+EmbeddedTorrentCommand<TorrentProbeOutcome> _probeConnection(int viewId) =>
     (EmbeddedTorrentWorkerState s) => s.view(viewId).probeConnection();
 
 EmbeddedTorrentCommand<bool> _prepareCategory(int viewId, String category) =>

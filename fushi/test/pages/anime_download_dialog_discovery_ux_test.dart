@@ -123,7 +123,8 @@ class _FakeTorrentBackend
   Future<bool> prepareCategory(String category) async => true;
 
   @override
-  Future<String?> probeConnection() async => null;
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.failed();
 
   @override
   Future<List<TorrentSnapshot>> listTorrents({

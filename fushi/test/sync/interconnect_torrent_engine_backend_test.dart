@@ -57,7 +57,8 @@ class _FakeBackend
   TorrentBackendCapabilities get capabilities => TorrentBackendCapabilities.all;
 
   @override
-  Future<String?> probeConnection() async => 'libtorrent 2.0-test';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('libtorrent 2.0-test');
   @override
   Future<bool> prepareCategory(String category) async => true;
 
@@ -352,7 +353,10 @@ void main() {
 
   test('probe 拿到对端引擎版本，能力位进缓存', () async {
     final RemoteFushiTorrentBackend b = await client();
-    expect(await b.probeConnection(), 'Fushi embedded libtorrent 2.0-test');
+    expect(
+      (await b.probeConnection()).version,
+      'Fushi embedded libtorrent 2.0-test',
+    );
     expect(b.capability?.allowedRoots, <String>[p.normalize(allowedRoot)]);
     expect(
       b.capability?.effectiveCapabilities.has(

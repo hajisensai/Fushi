@@ -22,7 +22,8 @@ class _FakeBackend
   List<TorrentSnapshot> torrents = <TorrentSnapshot>[];
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<bool> prepareCategory(String category) async => true;

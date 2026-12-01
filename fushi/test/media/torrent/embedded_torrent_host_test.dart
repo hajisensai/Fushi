@@ -73,7 +73,10 @@ void main() {
       // backendView 是 TorrentBackend；其 close 不能销毁常驻 session。
       final TorrentBackend view1 = host.backendView();
       expect(view1, isA<EmbeddedTorrentBackend>());
-      expect(await view1.probeConnection(), startsWith('libtorrent 2.'));
+      expect(
+        (await view1.probeConnection()).version,
+        startsWith('libtorrent 2.'),
+      );
       expect(await view1.prepareCategory('hibiki-anime'), isTrue);
       expect(
         await view1.addTorrent(

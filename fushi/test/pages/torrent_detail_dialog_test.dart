@@ -12,7 +12,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/torrent/anime_download_plan.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
+import 'package:fushi_engine/media/torrent/torrent_observation_hub.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi/src/pages/implementations/torrent_detail_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -61,7 +64,8 @@ class _BaseFakeBackend
   final bool failListFiles;
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<bool> prepareCategory(String category) async => true;
@@ -214,6 +218,43 @@ class _DetailFakeBackend extends _BaseFakeBackend {
   @override
   Future<TorrentPieceStates?> pieceStates(String torrentId) async =>
       const TorrentPieceStates(states: <int>[2, 2, 1, 0]);
+}
+
+/// 宣告「本机内置引擎会话」的详情后端（BUG-2950 网络诊断适用）。
+class _LocalSessionFakeBackend extends _DetailFakeBackend {
+  @override
+  TorrentBackendCapabilities get capabilities => super.capabilities.including(
+    TorrentEngineFeature.localSessionDiagnostics,
+  );
+}
+
+/// 按下载任务页的真实路径打开详情：后端是 `loadJobDetails` 交出的、经快照
+/// 总线包过一层的句柄，网络诊断来自 AppModel。
+Future<void> _pumpJobDetails(
+  WidgetTester tester,
+  TorrentBackend backend,
+  ValueListenable<TorrentNetworkIssue> networkIssue,
+) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      child: MaterialApp(
+        home: Material(
+          child: TorrentTaskDetailDialog.task(
+            torrentId: _hash,
+            title: 'Series X',
+            torrentTitle: '[Sub] Series X - 01',
+            backendOverride: backend,
+            liveDataAbsence: VideoDownloadLiveDataAbsence.none,
+            initialSnapshot: _snapshot(),
+            initialFiles: null,
+            networkIssue: networkIssue,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 50));
 }
 
 Future<void> _pump(WidgetTester tester, TorrentBackend backend) async {
@@ -369,6 +410,50 @@ void main() {
     await _switchTab(tester, 'Files');
     expect(find.text('ep01.mkv'), findsOneWidget);
     await _dismiss(tester);
+  });
+
+  group('BUG-2950 网络诊断横幅只给本机内置引擎会话', () {
+    const Key bannerKey = ValueKey<String>(
+      'torrent-network-issue-dhtUnreachable',
+    );
+
+    testWidgets('经快照总线包装的本机内置引擎任务：横幅可见', (WidgetTester tester) async {
+      final TorrentObservationHub hub = TorrentObservationHub();
+      addTearDown(hub.dispose);
+      final ValueNotifier<TorrentNetworkIssue> issue =
+          ValueNotifier<TorrentNetworkIssue>(
+            TorrentNetworkIssue.dhtUnreachable,
+          );
+      addTearDown(issue.dispose);
+      await _pumpJobDetails(
+        tester,
+        hub.trackMutations('embedded', _LocalSessionFakeBackend()),
+        issue,
+      );
+      await _scrollUntilFound(tester, find.byKey(bannerKey));
+      expect(find.byKey(bannerKey), findsOneWidget);
+      await _dismiss(tester);
+    });
+
+    testWidgets('不是本机内置引擎会话（qB / 借来的远端引擎）：不套用', (WidgetTester tester) async {
+      final TorrentObservationHub hub = TorrentObservationHub();
+      addTearDown(hub.dispose);
+      final ValueNotifier<TorrentNetworkIssue> issue =
+          ValueNotifier<TorrentNetworkIssue>(
+            TorrentNetworkIssue.dhtUnreachable,
+          );
+      addTearDown(issue.dispose);
+      await _pumpJobDetails(
+        tester,
+        hub.trackMutations('qb', _DetailFakeBackend()),
+        issue,
+      );
+      final Finder dhtRow = find.textContaining('DHT nodes: 128');
+      await _scrollUntilFound(tester, dhtRow);
+      expect(dhtRow, findsOneWidget, reason: '前提：网络区已渲染');
+      expect(find.byKey(bannerKey), findsNothing);
+      await _dismiss(tester);
+    });
   });
 
   testWidgets('基础后端：总览渲染快照，Peers/Trackers tab 显示不支持', (

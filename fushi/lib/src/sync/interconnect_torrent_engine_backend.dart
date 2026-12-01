@@ -69,8 +69,9 @@ class RemoteFushiTorrentBackend implements TorrentBackend {
   final Duration _probeTimeout;
   bool _closed = false;
 
-  /// 最近一次 [probeConnection] 失败的原因（设置页「测试连接」原样展示）；成功后清空。
-  String? lastProbeFailure;
+  /// 最近一次 [refreshCapability] 探不到能力的原因（[probeConnection] 随失败
+  /// 结果交出，设置页「测试连接」原样展示）；成功后清空。
+  String? _capabilityFailure;
 
   /// 最近一次探到的能力；没探过 = null。
   TorrentEngineCapability? get capability => _capabilityCache[host.key];
@@ -85,7 +86,7 @@ class RemoteFushiTorrentBackend implements TorrentBackend {
   /// 上一次的值：一次网络抖动不该把能力位翻成 false）。
   Future<TorrentEngineCapability?> refreshCapability() async {
     if (_closed) return null;
-    lastProbeFailure = null;
+    _capabilityFailure = null;
     try {
       final InterconnectCapabilityOutcome<TorrentEngineCapability> outcome =
           await probeInterconnectCapability<TorrentEngineCapability>(
@@ -103,7 +104,7 @@ class RemoteFushiTorrentBackend implements TorrentBackend {
       }
       if (outcome
           is InterconnectCapabilityUnavailable<TorrentEngineCapability>) {
-        lastProbeFailure =
+        _capabilityFailure =
             outcome.failure == InterconnectHostFailure.unsupported
             ? 'this device does not lend its torrent engine '
                   '(update Fushi on it)'
@@ -164,21 +165,22 @@ class RemoteFushiTorrentBackend implements TorrentBackend {
       (await _call(method, path, body: body, query: query))?['ok'] == true;
 
   @override
-  Future<String?> probeConnection() async {
+  Future<TorrentProbeOutcome> probeConnection() async {
     final TorrentEngineCapability? cap = await refreshCapability();
-    if (cap == null) return null;
+    if (cap == null) return TorrentProbeOutcome.failed(_capabilityFailure);
     if (!cap.supported) {
-      lastProbeFailure =
-          'the device has no usable torrent engine (backend: ${cap.backend})';
-      return null;
+      return TorrentProbeOutcome.failed(
+        'the device has no usable torrent engine (backend: ${cap.backend})',
+      );
     }
     final Map<String, dynamic>? r = await _call('GET', '/probe');
     final Object? version = r?['version'];
     if (version == null) {
-      lastProbeFailure = 'the device did not answer the engine probe';
-      return null;
+      return const TorrentProbeOutcome.failed(
+        'the device did not answer the engine probe',
+      );
     }
-    return 'Fushi ${cap.backend} $version';
+    return TorrentProbeOutcome.ok('Fushi ${cap.backend} $version');
   }
 
   @override

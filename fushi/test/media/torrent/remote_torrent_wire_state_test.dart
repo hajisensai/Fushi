@@ -213,6 +213,45 @@ void main() {
       expect(cap.effectiveCapabilities, TorrentBackendCapabilities.all);
     });
 
+    test('本机会话事实不上 wire，对端说了也不认', () {
+      final TorrentEngineCapability local = TorrentEngineCapability(
+        supported: true,
+        backend: 'embedded',
+        capabilities: TorrentBackendCapabilities.probed(
+          pauseControl: true,
+          detail: true,
+        ).including(TorrentEngineFeature.localSessionDiagnostics),
+      );
+      final Map<String, Object?> json = local.toJson();
+      expect(
+        json['features'],
+        isNot(contains(TorrentEngineFeature.localSessionDiagnostics.name)),
+      );
+      final TorrentEngineCapability forged = TorrentEngineCapability.fromJson(
+        <String, Object?>{
+          ...json,
+          'features': <String>[
+            ...(json['features']! as List<String>),
+            TorrentEngineFeature.localSessionDiagnostics.name,
+          ],
+        },
+      )!;
+      expect(
+        forged.effectiveCapabilities.has(
+          TorrentEngineFeature.localSessionDiagnostics,
+        ),
+        isFalse,
+        reason: '借来的远端引擎不可能是本机会话',
+      );
+    });
+
+    test('「全部可选能力」= 全部能上 wire 的能力（新加的 wire 能力要同步进 all）', () {
+      expect(TorrentBackendCapabilities.all.features, <TorrentEngineFeature>{
+        for (final TorrentEngineFeature f in TorrentEngineFeature.values)
+          if (f.onWire) f,
+      });
+    });
+
     test('没有可用引擎的 host 不宣告能力', () {
       expect(
         const TorrentEngineCapability(

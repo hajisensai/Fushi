@@ -3370,6 +3370,47 @@ void main() {
     });
   });
 
+  // 复审回归：详情交出的后端经快照总线包过一层，详情页凭能力判断「是不是本机
+  // 内置引擎会话」（BUG-2950 网络诊断横幅），包装层必须原样转发这个判据。
+  test('job details backend keeps the local-session capability through the '
+      'snapshot-hub wrapper', () async {
+    final _LocalSessionFakeTorrentBackend backend =
+        _LocalSessionFakeTorrentBackend(
+          snapshots: const <TorrentSnapshot>[
+            TorrentSnapshot(
+              hash: _torrentHash,
+              name: 'Show',
+              progress: 0.5,
+              phase: TorrentPhase.downloading,
+              savePath: '',
+              contentPath: '',
+              amountLeft: 1,
+            ),
+          ],
+        );
+    final _PipelineEnvironment environment = await _PipelineEnvironment.create(
+      backend: backend,
+    );
+    addTearDown(environment.close);
+    const String jobId = 'local-session-details';
+    await environment.insertJob(
+      jobId: jobId,
+      stage: VideoDownloadJobStage.download,
+    );
+
+    final VideoDownloadJobDetails details = await environment.service
+        .loadJobDetails(jobId);
+
+    expect(details.backend, isNotNull);
+    expect(identical(details.backend, backend), isFalse, reason: '前提：经过包装');
+    expect(
+      details.backend!.capabilities.has(
+        TorrentEngineFeature.localSessionDiagnostics,
+      ),
+      isTrue,
+    );
+  });
+
   test(
     'cancel pauses the exact backend task and never deletes its files',
     () async {
@@ -6482,6 +6523,16 @@ class _GatewayTimeoutMalProvider implements VideoMetadataProvider {
   void close() {}
 }
 
+/// 宣告「本机内置引擎会话」的假后端（详情页网络诊断的判据）。
+class _LocalSessionFakeTorrentBackend extends _FakeTorrentBackend {
+  _LocalSessionFakeTorrentBackend({super.snapshots});
+
+  @override
+  TorrentBackendCapabilities get capabilities => super.capabilities.including(
+    TorrentEngineFeature.localSessionDiagnostics,
+  );
+}
+
 class _FakeTorrentBackend
     with TorrentBackendWithoutOptionalOps
     implements TorrentBackend {
@@ -6593,7 +6644,8 @@ class _FakeTorrentBackend
   }
 
   @override
-  Future<String?> probeConnection() async => 'fake';
+  Future<TorrentProbeOutcome> probeConnection() async =>
+      const TorrentProbeOutcome.ok('fake');
 
   @override
   Future<TorrentStorageResult> renameFile(

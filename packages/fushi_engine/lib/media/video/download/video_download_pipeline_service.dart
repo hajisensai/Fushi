@@ -1782,7 +1782,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// resource is recreated on the **same** validated backend instance; the
   /// backend identity check still refuses to act on a different downloader.
   Future<void> resumeJob(String jobId) async {
-    await _resumeJob(jobId, _BackendTorrentLookup());
+    await _resumeJob(jobId, _BackendTorrentLookup(_snapshotHub));
     wake();
   }
 
@@ -1817,7 +1817,11 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
       _validateBackendBinding(job, binding);
       final TorrentBackend backend = binding!.backend;
-      final bool backendTaskExists = await lookup.contains(backend, torrentId);
+      final bool backendTaskExists = await lookup.contains(
+        _snapshotBindingKey(job),
+        backend,
+        torrentId,
+      );
       if (backendTaskExists) {
         if (backend.capabilities.has(TorrentEngineFeature.pause)) {
           final bool resumed = await backend.resumeTorrent(torrentId);
@@ -1912,7 +1916,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 后端时拒绝，不会去另一台下载器上暂停同 hash 的种子。
   Future<void> pauseSeedingJob(String jobId) => _setCompletedJobSeedingPaused(
     jobId,
-    _BackendTorrentLookup(),
+    _BackendTorrentLookup(_snapshotHub),
     paused: true,
   );
 
@@ -1920,7 +1924,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 做种超限的种子仍会被上传策略按策略语义再停）。
   Future<void> resumeSeedingJob(String jobId) => _setCompletedJobSeedingPaused(
     jobId,
-    _BackendTorrentLookup(),
+    _BackendTorrentLookup(_snapshotHub),
     paused: false,
   );
 
@@ -1943,11 +1947,11 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
 
   /// 串行跑一批单条动作，共用同一个 [_BackendTorrentLookup]：同一后端整批只
   /// 枚举一次。串行是有意的——这些动作落到同一后端与同一张表的 CAS 上。
-  static Future<Map<String, Object>> _runJobBatch(
+  Future<Map<String, Object>> _runJobBatch(
     Iterable<String> jobIds,
     Future<void> Function(String jobId, _BackendTorrentLookup lookup) action,
   ) async {
-    final _BackendTorrentLookup lookup = _BackendTorrentLookup();
+    final _BackendTorrentLookup lookup = _BackendTorrentLookup(_snapshotHub);
     final Map<String, Object> failures = <String, Object>{};
     for (final String jobId in jobIds) {
       try {
@@ -1991,7 +1995,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         'The original download backend cannot pause or resume seeding',
       );
     }
-    if (!await lookup.contains(backend, torrentId)) {
+    if (!await lookup.contains(_snapshotBindingKey(job), backend, torrentId)) {
       throw const VideoDownloadPipelineActionRequired(
         'The torrent is no longer available in the original backend',
       );
@@ -2365,20 +2369,17 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     }
   }
 
-  /// 列出 [backend] 里**全部**种子，供按任务行记的 info hash 精确认领。
-  ///
-  /// 任务行的身份是「后端身份（[_validateBackendBinding] 已核对）+ info hash」，
-  /// 同一后端里一个 hash 只可能对应一颗种子，分类过滤对认领没有任何信息量，
-  /// 只会制造漏认：内置引擎的分类是「下载根/分类」目录（目录即真相），而整理
-  /// 阶段会把完成的受管种子 moveStorage 到来源根继续做种——挪走后它不在任何
-  /// 分类目录下，按分类列就整批「missingFromBackend」，任务页上传恒 0、「做种中」
-  /// 恒空（BUG-3700）。外接 qBittorrent 的分类是标签、setLocation 不改它，但用户
-  /// 在 qB 里改分类同样会让任务失联；按 hash 认领对两种后端一致。
-  ///
-  /// 分类只在**投递**新种子时决定落点（[TorrentBackend.addTorrent]），不参与认领。
-  static Future<List<TorrentSnapshot>> _listBackendTorrentsForJobs(
-    TorrentBackend backend,
-  ) => TorrentObservationHub.listEntireBackend(backend);
+  // 认领口径：总线列的是后端里**全部**种子，供按任务行记的 info hash 精确认领。
+  //
+  // 任务行的身份是「后端身份（_validateBackendBinding 已核对）+ info hash」，
+  // 同一后端里一个 hash 只可能对应一颗种子，分类过滤对认领没有任何信息量，
+  // 只会制造漏认：内置引擎的分类是「下载根/分类」目录（目录即真相），而整理
+  // 阶段会把完成的受管种子 moveStorage 到来源根继续做种——挪走后它不在任何
+  // 分类目录下，按分类列就整批「missingFromBackend」，任务页上传恒 0、「做种中」
+  // 恒空（BUG-3700）。外接 qBittorrent 的分类是标签、setLocation 不改它，但用户
+  // 在 qB 里改分类同样会让任务失联；按 hash 认领对两种后端一致。
+  //
+  // 分类只在**投递**新种子时决定落点（TorrentBackend.addTorrent），不参与认领。
 
   /// 任务行认领种子用的 info hash（小写；没有 = 空串）。
   static String _jobTorrentId(VideoDownloadJobRow job) =>
@@ -2406,15 +2407,15 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     return groups;
   }
 
-  /// 某个绑定的全量列举（快照总线的拉取函数）：解析出任务行记的那个后端，
-  /// 按 hash 认领、不按分类过滤（[_listBackendTorrentsForJobs]）。
-  TorrentSnapshotLister _bindingLister(VideoDownloadJobRow representative) =>
+  /// 某个绑定的后端解析（快照总线拿它列全量）：解析出任务行记的那个后端并
+  /// 核对身份，按 hash 认领、不按分类过滤（见上方认领口径）。
+  TorrentBindingResolver _bindingResolver(VideoDownloadJobRow representative) =>
       () async {
         final VideoDownloadBackendBinding? binding = await _resolveBackend(
           representative,
         );
         _validateBackendBinding(representative, binding);
-        return _listBackendTorrentsForJobs(binding!.backend);
+        return binding!.backend;
       };
 
   /// 把各绑定最近一次观测投影成「任务 id → 快照」。
@@ -2441,7 +2442,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// id 为键。已完成但仍在做种的任务也会被观察，所以任务页能继续显示上传速度、
   /// 节点与分享率。配置已切换或后端不可用的组安全降级为空，由 UI 显示未知值。
   ///
-  /// 按任务行记的 info hash 认领（[_listBackendTorrentsForJobs]），不按分类过滤：
+  /// 按任务行记的 info hash 认领（[TorrentObservationHub]），不按分类过滤：
   /// 整理后挪到来源根继续做种的种子不在任何「下载根/分类」目录下（BUG-3700）。
   Future<Map<String, TorrentSnapshot>> loadTaskSnapshots(
     Iterable<VideoDownloadJobRow> jobs,
@@ -2457,7 +2458,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       try {
         observations[group.key] = await _snapshotHub.read(
           group.key,
-          _bindingLister(group.value.first),
+          _bindingResolver(group.value.first),
           notBefore: notBefore,
         );
       } on Object {
@@ -2496,7 +2497,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
             in groups.entries) {
           subscriptions.add(
             _snapshotHub
-                .watch(group.key, _bindingLister(group.value.first))
+                .watch(group.key, _bindingResolver(group.value.first))
                 .listen((_) => emit()),
           );
         }
@@ -3188,7 +3189,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     // 的也直接复用）。
     final TorrentObservation observation = await _snapshotHub.read(
       _snapshotBindingKey(job),
-      () => _listBackendTorrentsForJobs(binding.backend),
+      () async => binding.backend,
       notBefore: _drainRoundStartedAt,
     );
     final TorrentSnapshot? snapshot = observation[hash];
@@ -6153,27 +6154,33 @@ extension on VideoMediaReference {
 
 /// 一批动作内「这颗种子还在不在这个后端」的查询表（HBK-AUDIT-025）。
 ///
-/// 每个后端实例在一批里只 `listTorrents` 一次，之后按 info hash 查集合；不跨
+/// 每个后端绑定在一批里只经快照总线列一次，之后按 info hash 查集合；不跨
 /// 批复用——批外的状态随时在变，缓存只活一次批量调用。只答「在不在」：批内
 /// 的暂停 / 恢复不增删种子，所以集合在整批里一直成立。枚举失败时这一后端的
 /// 每条都以同一个错误失败（与 [VideoDownloadPipelineService.loadTaskSnapshots]
 /// 按后端分组降级同口径），不会对同一个坏后端重试 N 次。
 final class _BackendTorrentLookup {
-  final Map<TorrentBackend, Future<Set<String>>> _hashes =
-      Map<TorrentBackend, Future<Set<String>>>.identity();
+  _BackendTorrentLookup(this._hub);
 
-  Future<bool> contains(TorrentBackend backend, String torrentId) async {
+  final TorrentObservationHub _hub;
+
+  /// 绑定键 → 该绑定在本批里的 hash 集合（经快照总线列一次）。
+  final Map<String, Future<Set<String>>> _hashes =
+      <String, Future<Set<String>>>{};
+
+  Future<bool> contains(
+    String bindingKey,
+    TorrentBackend backend,
+    String torrentId,
+  ) async {
     final String id = torrentId.trim().toLowerCase();
     if (id.isEmpty) return false;
     final Set<String> hashes = await _hashes.putIfAbsent(
-      backend,
-      () async => <String>{
-        for (final TorrentSnapshot snapshot
-            in await VideoDownloadPipelineService._listBackendTorrentsForJobs(
-              backend,
-            ))
-          snapshot.hash.toLowerCase(),
-      },
+      bindingKey,
+      () async => (await _hub.read(
+        bindingKey,
+        () async => backend,
+      )).byHash.keys.toSet(),
     );
     return hashes.contains(id);
   }

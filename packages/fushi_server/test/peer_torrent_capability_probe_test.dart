@@ -75,7 +75,15 @@ void main() {
     // 引擎没起：运行期能力未知，而不是谎报缺席把对端的暂停 / 详情锁死。
     expect(cap.capabilities, isNull);
     final Map<String, Object?> json = cap.toJson();
-    expect(json['features'], hasLength(TorrentEngineFeature.values.length));
+    expect(
+      json['features'],
+      hasLength(
+        TorrentEngineFeature.values
+            .where((TorrentEngineFeature f) => f.onWire)
+            .length,
+      ),
+      reason: '未知按全套宣告，但本机事实（onWire = false）不上 wire',
+    );
     expect(json['pauseControlAvailable'], isNull);
     expect(json['detailAvailable'], isNull);
     final TorrentEngineCapability? wire = TorrentEngineCapability.fromJson(

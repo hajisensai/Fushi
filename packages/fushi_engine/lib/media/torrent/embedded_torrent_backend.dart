@@ -87,12 +87,16 @@ class EmbeddedTorrentBackend implements TorrentBackend {
   /// 已添加但 firstLastPiecePrio 尚未应用成功（等元数据）的种子。
   final Set<String> _pendingFirstLast = <String>{};
 
-  /// 就绪测试 = 引擎版本串（如 `libtorrent 2.0.11.0`）；session 已关返回 null。
+  /// 就绪测试 = 引擎版本串（如 `libtorrent 2.0.11.0`）；session 已关 = 失败。
   @override
-  Future<String?> probeConnection() async {
-    if (_session.isClosed) return null;
+  Future<TorrentProbeOutcome> probeConnection() async {
+    if (_session.isClosed) {
+      return const TorrentProbeOutcome.failed('the torrent session is closed');
+    }
     final String version = _session.engine.libtorrentVersion();
-    return version.isEmpty ? null : 'libtorrent $version';
+    return version.isEmpty
+        ? const TorrentProbeOutcome.failed()
+        : TorrentProbeOutcome.ok('libtorrent $version');
   }
 
   /// 分类目录建好即可用（永远建在**活动**根下）。

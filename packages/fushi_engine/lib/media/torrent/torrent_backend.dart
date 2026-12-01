@@ -274,7 +274,8 @@ String torrentLegacyStateWord(TorrentSnapshot s) {
 /// 宣告），所以不用静态类型表达，只由 [TorrentBackend.capabilities] 回答。
 ///
 /// 枚举名就是远程引擎 wire（`capabilities.torrentEngine.features`）上的字面量，
-/// 改名即改 wire —— 只许加值，不许改名。
+/// 改名即改 wire —— 只许加值，不许改名。[onWire] 为 false 的值是**本机**事实，
+/// 编码时不上 wire、解码时不认（远端借来的引擎不可能是本机会话）。
 enum TorrentEngineFeature {
   /// 真实取消 / 删除种子（[TorrentBackend.removeTorrent]）。
   removal,
@@ -298,6 +299,15 @@ enum TorrentEngineFeature {
 
   /// 一次写多个文件优先级（[TorrentBackend.setFilePriorities]）。
   bulkPriority,
+
+  /// 这个后端就是**本机**内置引擎会话：会话级网络诊断（BUG-2950，
+  /// `AppModel.torrentNetworkIssue`）适用于它。本机事实，不上 wire。
+  localSessionDiagnostics(onWire: false);
+
+  const TorrentEngineFeature({this.onWire = true});
+
+  /// 是否出现在远程引擎 wire 的 `features` 里。
+  final bool onWire;
 }
 
 /// 某个后端此刻具备的可选能力（不可变值对象）。调用方只问
@@ -310,10 +320,18 @@ class TorrentBackendCapabilities {
     <TorrentEngineFeature>{},
   );
 
-  /// 全部可选能力。
-  static const TorrentBackendCapabilities all = TorrentBackendCapabilities(
-    <TorrentEngineFeature>{...TorrentEngineFeature.values},
-  );
+  /// 全部可宣告（[TorrentEngineFeature.onWire]）的可选能力：外接 qB 与对端能力
+  /// 未知时的乐观值。本机会话类事实不在其中，只由本机内置引擎代理自己加。
+  static const TorrentBackendCapabilities all =
+      TorrentBackendCapabilities(<TorrentEngineFeature>{
+        TorrentEngineFeature.removal,
+        TorrentEngineFeature.pause,
+        TorrentEngineFeature.detail,
+        TorrentEngineFeature.metainfo,
+        TorrentEngineFeature.pausedMetainfo,
+        TorrentEngineFeature.trackers,
+        TorrentEngineFeature.bulkPriority,
+      });
 
   /// 能力全齐、只有「暂停原语」与「详情原语」两组随运行期探测结果变化的后端
   /// （内置引擎：随包 DLL 缺符号组时对应能力缺席）。暂停态添加依赖暂停原语；
@@ -339,6 +357,17 @@ class TorrentBackendCapabilities {
 
   bool has(TorrentEngineFeature feature) => features.contains(feature);
 
+  /// 再加上 [feature]。
+  TorrentBackendCapabilities including(TorrentEngineFeature feature) =>
+      TorrentBackendCapabilities(<TorrentEngineFeature>{...features, feature});
+
+  /// 只留能上 wire 的能力（远程引擎宣告 / 解析用）。
+  TorrentBackendCapabilities get onWire =>
+      TorrentBackendCapabilities(<TorrentEngineFeature>{
+        for (final TorrentEngineFeature f in features)
+          if (f.onWire) f,
+      });
+
   /// [required] 全部具备。
   bool hasAll(Iterable<TorrentEngineFeature> required) =>
       required.every(features.contains);
@@ -351,6 +380,22 @@ class TorrentBackendCapabilities {
 
   @override
   int get hashCode => Object.hashAllUnordered(features);
+}
+
+/// [TorrentBackend.probeConnection] 的结果：成功 = [version] 非空；失败时
+/// [failure] 是后端给得出的可读原因（给不出 = null）。
+final class TorrentProbeOutcome {
+  const TorrentProbeOutcome.ok(String this.version) : failure = null;
+
+  const TorrentProbeOutcome.failed([this.failure]) : version = null;
+
+  /// 成功时的版本 / 标识串。
+  final String? version;
+
+  /// 失败原因；成功或原因不明时为 null。
+  final String? failure;
+
+  bool get ok => version != null;
 }
 
 /// 种子内的单个文件（后端无关）。
@@ -385,9 +430,10 @@ abstract interface class TorrentBackend {
   /// 此刻具备的可选能力。
   TorrentBackendCapabilities get capabilities;
 
-  /// 连接/就绪测试。成功返回可读的版本/标识字符串（qb = WebUI 版本号），
-  /// 失败返回 null。
-  Future<String?> probeConnection();
+  /// 连接/就绪测试。成功带可读的版本/标识字符串（qb = WebUI 版本号），失败带
+  /// 后端给得出的原因（可能为空）。原因随结果一起交出，调用方不必认后端类型去读
+  /// 某个实现专有的「上次失败原因」字段。
+  Future<TorrentProbeOutcome> probeConnection();
 
   /// 确保分类/标签可用（qb = createCategory；内置引擎将来 no-op 返 true）。
   Future<bool> prepareCategory(String category);
