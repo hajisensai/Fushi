@@ -6,6 +6,8 @@ description: >-
   错误边界收窄成 `on Exception` 后，运行期失败要是领域 Exception、编程错误要穿过边界；
   fushi_lints 的 fushi_boundary_failures_are_exceptions 按这里的类型（声明库 + 类名）
   认编程错误。所有 fushi 包都要能依赖它，所以放在最底层、零依赖。纯 Dart。
+  取用只有一条路：依赖 fushi_core 的库从 fushi_core 拿（它再导出本包），不再直接
+  import 本包（analyzer 的 unnecessary_import 判红）；fushi_core 以下的包直接依赖本包。
 publish_to: none
 
 environment:

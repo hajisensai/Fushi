@@ -19,6 +19,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/pref_defaults.dart';
+
 void main() {
   const List<String> popupCopies = <String>[
     'assets/popup/popup.js', // in-app 渲染器（真源）
@@ -173,8 +175,8 @@ void main() {
         contains("id: 'lookup.compact_glossaries',"),
       );
       expect(
-        File('lib/src/models/preferences_repository.dart').readAsStringSync(),
-        contains("getPref('popup_compact_glossaries', defaultValue: false)"),
+        emptyPrefsView().compactGlossaries,
+        isFalse,
         reason: '默认 false = 保持存量用户观感不变（Android 那边默认 true）',
       );
       expect(

@@ -144,7 +144,14 @@ jobs:
         with:
           fetch-depth: 2
           filter: blob:none
-          sparse-checkout: .github/workflows
+          # 服务端过滤从 fushi_server 的依赖派生（.github/scripts/server_path_filter.py），
+          # 要读各包 pubspec 与原生库登记，所以多取这几样（非 cone 模式按文件取）。
+          sparse-checkout: |
+            .github/workflows/
+            .github/scripts/server_path_filter.py
+            packages/*/pubspec.yaml
+            native/crates.json
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Classify changed paths
         id: classify
@@ -173,7 +180,13 @@ jobs:
           windows_only='^(fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|native/(fushi_torrent|galgame_hook|fushi_anki_sync)/|packages/fushi_torrent/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/|m_extension_server/|jogamp/|mihon_build/)|native/fushi_native_libs\.cmake$|tool/mihon/|tool/engine_overlay\.ps1$|tools/(build_magpie_slim|bundle_7za)\.ps1$|\.github/actions/(setup-fushi-anki-sync|flutter-engine-overlay)/)'
           macos_only='^(fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|native/(fushi_anki_sync|fushi_torrent)/|packages/fushi_torrent/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/|m_extension_server/|jogamp/|mihon_build/)|tool/mihon/|\.github/actions/setup-fushi-anki-sync/)'
           ios_only='^(fushi/(ios|apple)/|native/fushi_ios_umbrella/|packages/[^/]+/(ios|darwin)/|third_party/([^/]+/(ios|darwin)/|[^/]*ios[^/]*/|universal_detector2_pod/))'
-          server_only='^(pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|packages/(fushi_server|fushi_engine|fushi_core|fushi_anki|fushi_audio|fushi_dictionary|fushi_platform|fushi_torrent|fushi_p2p|fushi_srs|fushi_compute|fushi_rwkv|fushi_failures)/|native/(fushi_torrent|fushi_p2p|fushi_fsrs|fushi_compute|fushi_rwkv|fushi_anki_sync|fushidicts)/|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|native-store-names|pdfium-hook-cache|setup-fushi-anki-sync)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
+          # 服务端二进制由哪些包 / 原生库构建，从 fushi_server 的传递依赖与 native/crates.json
+          # 派生，不手抄清单（手抄的漏过 fushi_ffi_view / fushi_music 等）。整轮时不需要。
+          server_deps='packages/fushi_server/'
+          if [ "$all" != true ]; then
+            server_deps="$(python3 .github/scripts/server_path_filter.py .)"
+          fi
+          server_only='^(pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|native/fushi_anki_sync/|\.github/scripts/server_path_filter\.py$|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|native-store-names|pdfium-hook-cache|setup-fushi-anki-sync)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
 
           # 改到的测试文件里有 Windows 专属的（文件头 `@TestOn(...windows...)`）也开 Windows
           # job：它们只在那里的 run_windows_only_tests.sh 执行（BUG-5651 返修）。判据看文件

@@ -5,6 +5,7 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/pref_defaults.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// vendored media_kit_video 的三份 `VideoOutput.swift`（iOS 实际编译的是
@@ -262,14 +263,7 @@ void main() {
       expect(item.contains('visible: (_) => isMobilePlatform'), isTrue);
       expect(item.contains('defaultValue: false'), isTrue);
       expect(item.contains('setVideoBackgroundPlay('), isTrue);
-
-      final String prefs = File(
-        'lib/src/models/preferences_repository.dart',
-      ).readAsStringSync();
-      expect(
-        prefs.contains("getPref('video_background_play', defaultValue: false)"),
-        isTrue,
-      );
+      expect(emptyPrefsView().videoBackgroundPlay, isFalse);
     });
   });
 

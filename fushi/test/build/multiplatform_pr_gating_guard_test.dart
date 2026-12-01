@@ -34,7 +34,13 @@ void main() {
       : '';
   final Map<String, String> jobs = _parseJobs(workflow);
   final String changesJob = jobs['changes'] ?? '';
-  final Map<String, String> regexSources = _regexDefinitions(changesJob);
+  // 服务端路由的包 / 原生库段由 .github/scripts/server_path_filter.py 从 fushi_server 的
+  // 传递依赖与 native/crates.json 派生（workflow 里拼进 server_only），这里跑同一个脚本。
+  final String serverDeps = _derivedServerDeps();
+  final Map<String, String> regexSources = _regexDefinitions(
+    changesJob,
+    splices: <String, String>{'server_deps': serverDeps},
+  );
   final Map<String, List<String>> routeVars = _routeDefinitions(changesJob);
   final Map<String, RegExp> routes = <String, RegExp>{
     for (final MapEntry<String, List<String>> r in routeVars.entries)
@@ -58,6 +64,18 @@ void main() {
 
   test('前置：解析到 changes job、六组正则与四条路由（守卫没跑空）', () {
     expect(workflow, isNotEmpty, reason: workflowFile.absolute.path);
+    expect(
+      serverDeps,
+      allOf(contains('packages/(fushi_'), contains('|native/(')),
+      reason: '.github/scripts/server_path_filter.py 没跑出服务端依赖段（缺 Python 3.8+？）',
+    );
+    expect(
+      changesJob,
+      contains(
+        r'server_deps="$(python3 .github/scripts/server_path_filter.py .)"',
+      ),
+      reason: 'server_only 的包 / 原生库段必须由脚本派生，不手抄',
+    );
     expect(
       changesJob,
       isNotEmpty,
@@ -219,8 +237,12 @@ void main() {
         'macos',
         'server',
       },
-      // 无头服务端的 Dart 依赖闭包。
+      // 无头服务端的 Dart 依赖闭包（从 fushi_server 的 pubspec 传递依赖派生，手抄清单曾漏过
+      // fushi_ffi_view / fushi_music）。
       'packages/fushi_server/lib/src/cli.dart': <String>{'server'},
+      'packages/fushi_ffi_view/lib/fushi_ffi_view.dart': <String>{'server'},
+      'packages/fushi_failures/lib/fushi_failures.dart': <String>{'server'},
+      '.github/scripts/server_path_filter.py': <String>{'server'},
       'packages/fushi_engine/lib/sync/fushi_sync_server.dart': <String>{
         'server',
       },
@@ -588,14 +610,40 @@ List<String> _jobLevelLines(String job) => <String>[
     if (l.startsWith('    ') && !l.startsWith('     ')) l.trimRight(),
 ];
 
-/// changes job 脚本里的 `name='^...'` 正则定义。
-Map<String, String> _regexDefinitions(String job) => <String, String>{
+/// changes job 脚本里的 `name='^...'` 正则定义。单引号里拼进的 shell 变量
+/// （`'…|'"$server_deps"'|…'`）按 [splices] 换成它的值。
+Map<String, String> _regexDefinitions(
+  String job, {
+  Map<String, String> splices = const <String, String>{},
+}) => <String, String>{
   for (final RegExpMatch m in RegExp(
-    r"^\s+([a-z_]+)='(\^[^']*)'$",
+    r"""^\s+([a-z_]+)='(\^(?:[^']|'"\$\w+"')*)'$""",
     multiLine: true,
   ).allMatches(job))
-    m.group(1)!: m.group(2)!,
+    m.group(1)!: m
+        .group(2)!
+        .replaceAllMapped(
+          RegExp(r"""'"\$(\w+)"'"""),
+          (Match v) => splices[v.group(1)!] ?? '(?!)',
+        ),
 };
+
+/// 跑 `.github/scripts/server_path_filter.py`（CI 的 changes job 跑的同一个脚本）拿服务端
+/// 依赖段。Python 3.8+ 是这套构建脚本的硬依赖（tool/native_crates.py 同），缺了就红。
+String _derivedServerDeps() {
+  for (final String candidate in <String>['python3', 'python']) {
+    try {
+      final ProcessResult r = Process.runSync(candidate, <String>[
+        '.github/scripts/server_path_filter.py',
+        '.',
+      ], workingDirectory: '..');
+      if (r.exitCode == 0) return (r.stdout as String).trim();
+    } on ProcessException {
+      continue;
+    }
+  }
+  return '';
+}
 
 /// changes job 脚本里的 `route <output> <var>...` 行。
 Map<String, List<String>> _routeDefinitions(String job) =>

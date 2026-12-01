@@ -26,7 +26,6 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
-import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_server/src/native_libs.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_server/src/server_language.dart';

@@ -289,7 +289,7 @@ class PreferencesRepository extends ChangeNotifier
   /// App 当前激活的配置时，按它处理请求用。[prefs] 是「切到这个配置后会生效」的整份
   /// 偏好（由 `ProfileRepository.loadSettingsView` 从 `profile_settings` 快照合成），
   /// 全部 getter 照常可用；任何写入（[setPref] / [setPrefs] / 迁移 / 重载）一律抛
-  /// [UnsupportedError]——视图绝不能改动 App 当前生效的偏好。
+  /// [InvariantError]——视图绝不能改动 App 当前生效的偏好。
   PreferencesRepository.readOnlySnapshot(this._db, Map<String, String> prefs)
     : _readOnly = true,
       _core = PrefsCore.fixed(prefs);

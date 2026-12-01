@@ -8,6 +8,7 @@ import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 
+import '../helpers/pref_entry_points.dart';
 import '../helpers/source_guard.dart';
 
 /// `preferences` 表的**新增键必须有登记**（数据层重构 2026-08 P2 → 架构重构 F1）。
@@ -19,7 +20,8 @@ import '../helpers/source_guard.dart';
 ///  - [kKnownPreferenceKeys]：只登记了名字、还没迁进登记表的存量键（默认策略）。它只许变少：
 ///    迁一个删一个，与登记表不相交，条数有上限（下面的棘轮）。
 ///
-/// 扫描面（窄而准）：`getPref*/setPref*` 的第一参——
+/// 扫描面（窄而准）：偏好读写入口（`getPref*` / `setPref*` / 类型化读取 `prefOf` / `prefOrNull`，
+/// 唯一清单在 `test/helpers/pref_entry_points.dart`）的第一参——
 ///  - **字面量**：直接取键名；含 `$`（插值动态键）跳过，动态键族在登记表里声明；
 ///  - **命名常量**：解析回它的字符串值再查登记（同文件的 `const`，或全仓唯一取值的
 ///    `kXxx` 常量 / `Type.member` 静态常量）。只扫字面量时，`getPref(_keyFoo)` 这种写法
@@ -33,12 +35,12 @@ import '../helpers/source_guard.dart';
 /// 要等读写改成 `prefs.get(PrefKey)`（F2）才能从类型上管住。
 void main() {
   final RegExp literalCallPattern = RegExp(
-    r'(?:getPref|setPref|getPreference|setPreference)\w*(?:<[^>()]*>)?\(\s*'
-    r"""(?:'([^']*)'|"([^"]*)")""",
+    '$kPrefKeyedCall'
+    r"""\s*(?:'([^']*)'|"([^"]*)")""",
   );
   final RegExp namedCallPattern = RegExp(
-    r'(?:getPref|setPref|getPreference|setPreference)\w*(?:<[^>()]*>)?\(\s*'
-    r'([A-Za-z_][\w.]*)\s*[,)]',
+    '$kPrefKeyedCall'
+    r'\s*([A-Za-z_][\w.]*)\s*[,)]',
   );
   final RegExp constPattern = RegExp(
     r'const\s+(?:String\s+)?(\w+)\s*=\s*'
@@ -130,12 +132,22 @@ void f(Prefs p) {
   // p.getPref('commented_out_key');
   /* p.setPref('block_commented_key', 0); */
   p.getPref('dyn_\$suffix');
+  p.prefOf<bool>('typed_key_d', false);
+  p.prefOrNull<String>("typed_key_e");
+  _prefOf<int>('typed_key_f', 0);
 }
 ''';
     final List<String> keys = extractPrefKeyLiterals(sample);
     expect(
       keys,
-      containsAll(<String>['real_key_a', 'real_key_b', 'real_key_c']),
+      containsAll(<String>[
+        'real_key_a',
+        'real_key_b',
+        'real_key_c',
+        'typed_key_d',
+        'typed_key_e',
+        'typed_key_f',
+      ]),
     );
     expect(keys, isNot(contains('commented_out_key')), reason: '行注释里的键不算调用');
     expect(keys, isNot(contains('block_commented_key')), reason: '块注释里的键不算调用');
@@ -186,7 +198,7 @@ class Repo {
     ]);
   });
 
-  test('lib 全树：getPref*/setPref* 的字面量键与命名常量键必须有登记', () {
+  test('lib 全树：偏好读写入口的字面量键与命名常量键必须有登记', () {
     final List<File> files = libDartFiles();
     final Map<String, String> masked = <String, String>{
       for (final File f in files) f.path: maskComments(f.readAsStringSync()),
@@ -263,6 +275,7 @@ class Repo {
     await db.getPref('inline_$id');
     await db.setPref(fooKey(id), '1');
     await db.getPrefTyped<int>(fooEpisodeKey(id, 2), 0);
+    db.prefOf<bool>('typed_dyn_$id', false);
     await db.getPrefsByPrefix(journalPrefix(id));
     await db.deletePref(_key(id));
     final String posKey = '$kFooPrefix$id';
@@ -285,6 +298,7 @@ class Repo {
       'foo_pos_*~',
       'legacy_marks_*',
       '*_tail_suffix',
+      'typed_dyn_*',
     });
   });
 
@@ -352,9 +366,11 @@ class Repo {
     // 读写还没改成 `prefs.get(PrefKey)`（F2）之前，默认值同时写在登记表和调用点两处。
     // 这条把两处绑死：调用点的字面量默认值与登记的不一致就红，漂不开。
     final RegExp defaultCallPattern = RegExp(
-      r'getPref\w*(?:<[^>()]*>)?\(\s*'
-      r"""(?:'([^'$]*)'|"([^"$]*)"|([A-Za-z_][\w.]*))\s*,\s*"""
-      r'defaultValue:\s*'
+      '$kPrefReadCall'
+      r"""\s*(?:'([^'$]*)'|"([^"$]*)"|([A-Za-z_][\w.]*))\s*,\s*"""
+      // `getPref(k, defaultValue: v)` / `prefOrNull<T>(k, defaultValue: v)`，
+      // 以及默认值是第二个位置实参的 `prefOf<T>(k, v)` / `getPrefTyped<T>(k, v)`。
+      r'(?:defaultValue:\s*)?'
       r"""(true|false|-?\d+(?:\.\d+)?|'[^'$\\]*'|"[^"$\\]*")\s*,?\s*\)""",
     );
     final List<File> files = libDartFiles();
@@ -603,8 +619,8 @@ const int _kEnumeratedDynamicPrefKeysCeiling = 5;
 ///  - 局部变量：向上找本文件里最近的一次 `String x = …;` 声明。
 /// 解析不出任何写死部分的（参数原样转发、字段、`'${base}__$id'`）不产出模式。
 ///
-/// 只看库层的读写入口（`getPref*` / `setPref*` / `deletePref*` / `removePref*` /
-/// `watchPref*`）。来源自己的短键（`getPreference(key: …)`）落在开放命名空间 `src:` 里，
+/// 只看库层的读写入口（`getPref*` / `setPref*` / `prefOf` / `prefOrNull` / `deletePref*` /
+/// `removePref*` / `watchPref*`，清单见 `test/helpers/pref_entry_points.dart`）。来源自己的短键（`getPreference(key: …)`）落在开放命名空间 `src:` 里，
 /// 那里的成员按设计仍由名字形状兜底管着，不在这条守卫的范围内。
 final class DynamicPrefKeyScanner {
   DynamicPrefKeyScanner(this._masked) {
@@ -639,9 +655,7 @@ final class DynamicPrefKeyScanner {
       <String, Map<String, List<String>>>{};
   final Map<String, List<String>> _globalBuilders = <String, List<String>>{};
 
-  static final RegExp _callPattern = RegExp(
-    r'\b(?:get|set|delete|remove|watch)Pref(?!erence)\w*(?:<[^>()]*>)?\(',
-  );
+  static final RegExp _callPattern = RegExp(kPrefLibraryCall);
   static final RegExp _constPattern = RegExp(
     r'const\s+(?:String\s+)?(\w+)\s*=\s*'
     r"""(?:'([^'$\\]*)'|"([^"$\\]*)")\s*;""",
