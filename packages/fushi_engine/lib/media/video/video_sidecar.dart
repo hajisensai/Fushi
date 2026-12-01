@@ -1,8 +1,15 @@
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:fushi_audio/fushi_audio_core.dart' show readTextWithEncoding;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        UnicodeTextEncoding,
+        decodeTextBytes,
+        detectBomlessUtf16,
+        detectEncodingFromBom;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/media_extensions.dart'
     show kAudioExtensions, kVideoExtensions;
 import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart';
@@ -387,12 +394,13 @@ Future<String?> findSidecarSubtitle(
 
   final List<String> mine = listSidecarSubtitles(baseNameNoExt, dirFiles);
   if (mine.isEmpty) return null;
-  Future<File> localFile(String name) async => File(p.join(dir, name));
+  Future<Uint8List> readLocal(String name) =>
+      File(p.join(dir, name)).readAsBytes();
   final String? picked = await pickSidecarWithScriptSniff(
     baseNameNoExt,
     mine,
     langCode: langCode,
-    localFileOf: localFile,
+    readCandidate: readLocal,
   );
   if (picked != null) return p.normalize(p.join(dir, picked));
   if (langCode.trim().isNotEmpty || fallbackLanguage == null) return null;
@@ -402,23 +410,31 @@ Future<String?> findSidecarSubtitle(
     baseNameNoExt,
     mine,
     langCode: fallback,
-    localFileOf: localFile,
+    readCandidate: readLocal,
   );
   return byFallback == null ? null : p.normalize(p.join(dir, byFallback));
 }
 
-/// [pickSidecar] 的读盘版：[mine] 是已认给这个视频的外挂字幕原名（[listSidecarSubtitles]
+/// 远端来源判繁简只读字幕开头这么多字节（`readSourceFileHead`）：流播来源本来零下载，
+/// 不为判繁简把候选整份拉下来。256 KiB 远超常见 SRT / ASS 的对话量；把附件字体塞在
+/// 对话前面的大 ASS 读不到对话时判不出，按「书写系统未知」排（与读不出同一档）。
+const int kSubtitleScriptSniffRemoteBytes = 256 * 1024;
+
+/// [pickSidecar] 的读正文版：[mine] 是已认给这个视频的外挂字幕原名（[listSidecarSubtitles]
 /// 的结果），目标是带书写系统的中文而标记分不出繁简时，对
 /// [sidecarSubtitlesNeedingScriptSniff] 列出的那几份读正文判繁简，再交给
-/// [rankSidecarSubtitles] 排。播放器（[findSidecarSubtitle]）与来源扫描（本地 / 网络
-/// 传输，[localFileOf] 负责把候选落到本地文件）共用这一份，不各写一套。
+/// [rankSidecarSubtitles] 排。播放器（[findSidecarSubtitle]，读本地整份）与来源扫描
+/// （本地读整份、远端经 `readSourceFileHead` 只读开头一段）共用这一份，不各写一套。
 ///
-/// 读不出（[FileSystemException]）的候选按「书写系统未知」排，不让一份坏字幕拖垮挑选。
+/// [readCandidate] 交回一份候选的正文字节，可以只是开头一段（截断处的半个字符在这里
+/// 剥掉）。**一份候选从取字节到解码判定，哪一步抛 [Exception]（本地 IO、SFTP / WebDAV
+/// / 网络错误、传输不支持区间读……）都只让这一份按「书写系统未知」排并记一条诊断日志**，
+/// 不让一份读不出的字幕拖垮挑选，更不让它连累视频入库。程序错误（[Error]）照常抛。
 Future<String?> pickSidecarWithScriptSniff(
   String baseNameNoExt,
   List<String> mine, {
   required String langCode,
-  required Future<File> Function(String name) localFileOf,
+  required Future<Uint8List> Function(String name) readCandidate,
 }) async {
   final Map<String, ChineseScript> contentScripts = <String, ChineseScript>{};
   for (final String name in sidecarSubtitlesNeedingScriptSniff(
@@ -426,9 +442,20 @@ Future<String?> pickSidecarWithScriptSniff(
     mine,
     langCode: langCode,
   )) {
-    final ChineseScript? script = await _sniffChineseScript(
-      await localFileOf(name),
-    );
+    final ChineseScript? script;
+    try {
+      script = chineseScriptOfSubtitleText(
+        await decodeTextBytes(
+          trimPartialTrailingCharacter(await readCandidate(name)),
+        ),
+      );
+    } on Exception catch (e) {
+      engineLog.logDiagnostic(
+        'SidecarSubtitle',
+        'script sniff skipped for $name (ranked as unknown script): $e',
+      );
+      continue;
+    }
     if (script != null) contentScripts[name] = script;
   }
   final List<String> ranked = rankSidecarSubtitles(
@@ -440,20 +467,51 @@ Future<String?> pickSidecarWithScriptSniff(
   return ranked.isEmpty ? null : ranked.first;
 }
 
-/// 读一份字幕的正文判繁 / 简（[detectSubtitleContentLanguage]）；不是单一书写系统
-/// 的中文、或读不出时返回 null。
-Future<ChineseScript?> _sniffChineseScript(File file) async {
-  try {
-    return switch (detectSubtitleContentLanguage(
-      await readTextWithEncoding(file),
-    )) {
+/// **纯函数**：字幕正文 [text] 的中文书写系统（[detectSubtitleContentLanguage]）；不是
+/// 单一书写系统的中文时返回 null。
+ChineseScript? chineseScriptOfSubtitleText(String text) =>
+    switch (detectSubtitleContentLanguage(text)) {
       SubtitleContentLanguage.simplifiedChinese => ChineseScript.simplified,
       SubtitleContentLanguage.traditionalChinese => ChineseScript.traditional,
       _ => null,
     };
-  } on FileSystemException {
-    return null;
+
+/// **纯函数**：剥掉 [bytes] 末尾被截断的半个字符，让「只读开头一段」的字节照样能按
+/// UTF-8 严格解码（否则会掉进字符集猜测）。带 BOM / 无 BOM 的 UTF-16 对齐到 2 字节、
+/// UTF-32 对齐到 4 字节；其余按 UTF-8 剥掉末尾不完整的多字节序列。完整的文件不受影响
+/// （末尾没有半个字符时原样交回）。
+Uint8List trimPartialTrailingCharacter(Uint8List bytes) {
+  final int unit = switch (detectEncodingFromBom(bytes) ??
+      detectBomlessUtf16(bytes)) {
+    null || UnicodeTextEncoding.utf8Bom => 0,
+    UnicodeTextEncoding.utf16leBom ||
+    UnicodeTextEncoding.utf16beBom ||
+    UnicodeTextEncoding.utf16leBomless ||
+    UnicodeTextEncoding.utf16beBomless => 2,
+    UnicodeTextEncoding.utf32leBom || UnicodeTextEncoding.utf32beBom => 4,
+  };
+  if (unit > 0) {
+    final int keep = bytes.length - bytes.length % unit;
+    return keep == bytes.length ? bytes : Uint8List.sublistView(bytes, 0, keep);
   }
+  int lead = bytes.length - 1;
+  while (lead >= 0 &&
+      bytes.length - lead <= 4 &&
+      (bytes[lead] & 0xC0) == 0x80) {
+    lead--;
+  }
+  if (lead < 0 || bytes.length - lead > 4) return bytes;
+  final int b = bytes[lead];
+  final int need = b >= 0xF0
+      ? 4
+      : b >= 0xE0
+      ? 3
+      : b >= 0xC0
+      ? 2
+      : 1;
+  return bytes.length - lead < need
+      ? Uint8List.sublistView(bytes, 0, lead)
+      : bytes;
 }
 
 /// 外挂音轨的扩展名（小写、带点）：纯音频扩展名（[kAudioExtensions]，`.mka` / `.flac`

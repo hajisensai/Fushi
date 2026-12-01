@@ -45,6 +45,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show
+        kSubtitleScriptSniffRemoteBytes,
         listSidecarSubtitles,
         pickSidecar,
         pickSidecarWithScriptSniff,
@@ -4022,18 +4023,23 @@ class SourceLibraryScanner {
         subtitleTmp ??= createScratchTempSync('m1c_scan_subs_');
 
     // 视频的外挂字幕：规划按文件名挑好了；规划分不出繁简的
-    // （`ScanVideoItem.subtitleScriptSniff`）经来源传输把候选落到本地读正文，与播放器
-    // 同一份判据重挑（`pickSidecarWithScriptSniff`）。入库与搬家改绑都只认这里的结果。
+    // （`ScanVideoItem.subtitleScriptSniff`）读候选正文、与播放器同一份判据重挑
+    // （`pickSidecarWithScriptSniff`）。本地读整份；远端（流播来源，零下载）只按区间读
+    // 开头一段（`readSourceFileHead`），不落地。读不出的候选由那份契约按书写系统未知排，
+    // 不连累视频入库。入库与搬家改绑都只认这里的结果。
     Future<String?> subtitleOf(ScanVideoItem item) async {
       final ScanSubtitleScriptSniff? sniff = item.subtitleScriptSniff;
       if (sniff == null) return item.subtitlePath;
-      final Directory tmp = scratch();
       final String? picked = await pickSidecarWithScriptSniff(
         sniff.videoStem,
         sniff.candidatePaths.keys.toList(),
         langCode: sniff.langCode,
-        localFileOf: (String name) async =>
-            File(await fs.copyToLocal(sniff.candidatePaths[name]!, tmp.path)),
+        readCandidate: (String name) {
+          final String path = sniff.candidatePaths[name]!;
+          return fs.isLocal
+              ? File(path).readAsBytes()
+              : readSourceFileHead(fs, path, kSubtitleScriptSniffRemoteBytes);
+        },
       );
       return picked == null ? null : sniff.candidatePaths[picked];
     }

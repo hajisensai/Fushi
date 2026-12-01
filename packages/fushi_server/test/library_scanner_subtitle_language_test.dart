@@ -67,29 +67,32 @@ void main() {
     expect(await scannedSubtitle(''), isNull);
   });
 
-  /// 两份只标中文、分不出繁简的候选（`.zh` 是简体正文、`.chi` 是繁体正文）。
-  void writeChineseCandidates() {
+  /// 两份只标中文、分不出繁简的候选。只按文件名挑时选中的是 `.chi`，所以每条用例都把
+  /// **想要的**书写系统写进 `.zh`、相反的写进 `.chi`：只有读正文重挑才能挑对。
+  void writeChineseCandidates({required bool traditionalInZh}) {
     String srt(String line) =>
         '1\n00:00:01,000 --> 00:00:03,000\n$line\n\n'
         '2\n00:00:04,000 --> 00:00:06,000\n$line\n';
+    const String simplified = '这是简体中文的对话，我们说话时会这样写。这里还有国际电视节目。';
+    const String traditional = '這是繁體中文的對話，我們說話時會這樣寫。這裡還有國際電視節目。';
     for (final String name in <String>['movie.ja.srt', 'movie.en.srt']) {
       File(p.join(libraryRoot.path, name)).deleteSync();
     }
     File(
       p.join(libraryRoot.path, 'movie.zh.srt'),
-    ).writeAsStringSync(srt('这是简体中文的对话，我们说话时会这样写。这里还有国际电视节目。'));
+    ).writeAsStringSync(srt(traditionalInZh ? traditional : simplified));
     File(
       p.join(libraryRoot.path, 'movie.chi.srt'),
-    ).writeAsStringSync(srt('這是繁體中文的對話，我們說話時會這樣寫。這裡還有國際電視節目。'));
+    ).writeAsStringSync(srt(traditionalInZh ? simplified : traditional));
   }
 
   test('subtitle_language: zh-Hant，标记分不出繁简时读正文挑繁体', () async {
-    writeChineseCandidates();
-    expect(await scannedSubtitle('zh-Hant'), 'movie.chi.srt');
+    writeChineseCandidates(traditionalInZh: true);
+    expect(await scannedSubtitle('zh-Hant'), 'movie.zh.srt');
   });
 
-  test('subtitle_language: zh-Hans，同一组候选挑简体', () async {
-    writeChineseCandidates();
+  test('subtitle_language: zh-Hans，标记分不出繁简时读正文挑简体', () async {
+    writeChineseCandidates(traditionalInZh: false);
     expect(await scannedSubtitle('zh-Hans'), 'movie.zh.srt');
   });
 }

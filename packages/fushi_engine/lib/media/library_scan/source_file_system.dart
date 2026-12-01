@@ -111,6 +111,23 @@ abstract interface class SourceByteReader {
   Future<Uint8List> readBytes(String filePath);
 }
 
+/// [filePath] 开头至多 [maxBytes] 字节，经 [SourceByteReader.readRange] 只读这一段、
+/// 不整份下载（流播来源判字幕繁简用，保住原地流播零下载）。[fs] 不能按区间读时抛
+/// [FileSystemException]；连接 / 认证 / HTTP 失败照常抛，由调用方按自己的契约处理。
+Future<Uint8List> readSourceFileHead(
+  SourceFileSystem fs,
+  String filePath,
+  int maxBytes,
+) async {
+  if (fs case final SourceByteReader reader) {
+    return reader.readRange(filePath, 0, maxBytes);
+  }
+  throw FileSystemException(
+    '${fs.runtimeType} cannot read byte ranges',
+    filePath,
+  );
+}
+
 /// 从字节流里截出 [skip] 之后的 [take] 字节（服务器无视 `Range` 回 200 整文件时也对）。
 /// 截够就取消订阅，不把整个文件读完。
 Future<Uint8List> takeSourceByteSpan(
