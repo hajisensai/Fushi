@@ -160,14 +160,6 @@ void main() {
       expect(homeCalls, isEmpty);
       expect(videoCalls, <String>['entry:next']);
     });
-
-    test('registry 为 null（测试宿主）时安全返回 false', () {
-      DictionaryPopupGamepadRegistry.push(recordingHooks(<String>[]));
-      expect(
-        tryDictionaryPopupGamepadButton(null, GamepadButton.dpadDown),
-        isFalse,
-      );
-    });
   });
 
   group('resolveSurfaceGamepadButton（页面经分派计划解析，含弹窗覆盖层）', () {
@@ -278,20 +270,6 @@ void main() {
         isNull,
       );
       expect(calls, <String>['mine']);
-    });
-
-    test('registry 为 null（测试宿主）时返回 null、不碰弹窗', () {
-      final List<String> calls = <String>[];
-      DictionaryPopupGamepadRegistry.push(recordingHooks(calls));
-      expect(
-        resolveSurfaceGamepadButton(
-          null,
-          ShortcutSurface.reader,
-          GamepadButton.x,
-        ),
-        isNull,
-      );
-      expect(calls, isEmpty);
     });
   });
 

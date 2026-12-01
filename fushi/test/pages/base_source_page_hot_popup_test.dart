@@ -9,6 +9,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
 
 class HotPopupTestAppModel extends AppModel {
   HotPopupTestAppModel({this.lowMemory = false})
@@ -112,6 +113,8 @@ Widget buildHotPopupTestApp({
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
   });
@@ -120,6 +123,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = HotPopupTestAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<HotPopupHostPageState>();
 
     await tester.pumpWidget(
@@ -161,6 +165,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final appModel = HotPopupTestAppModel(lowMemory: true);
+    await ensureMemoryPrefs(appModel, tester: tester);
     final hostKey = GlobalKey<HotPopupHostPageState>();
 
     await tester.pumpWidget(

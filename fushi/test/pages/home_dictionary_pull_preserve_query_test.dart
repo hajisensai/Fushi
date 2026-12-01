@@ -13,9 +13,13 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 class _ClearRaceAppModel extends AppModel {
-  _ClearRaceAppModel() : super(testPlatformServices());
+  _ClearRaceAppModel() : super(testPlatformServices()) {
+    wireMemoryHost(this, _testHost);
+  }
 
   final List<String> searchedTerms = <String>[];
   final Map<String, Completer<DictionarySearchResult>> _searches =
@@ -80,7 +84,10 @@ class _ClearRaceAppModel extends AppModel {
 
 Widget _wrapHomeDictionary(_ClearRaceAppModel appModel) {
   return ProviderScope(
-    overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
+    overrides: <Override>[
+      appProvider.overrideWith((ref) => appModel),
+      platformServicesProvider.overrideWithValue(testPlatformServices()),
+    ],
     child: TranslationProvider(
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
@@ -106,7 +113,12 @@ DictionarySearchResult _resultWithEntry(String searchTerm, String word) {
   );
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(installFakeInAppWebViewPlatform);
@@ -299,6 +311,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final _ClearRaceAppModel appModel = _ClearRaceAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
     final Finder searchField = find.byKey(
       const ValueKey<String>('home_dictionary_search_field'),
     );

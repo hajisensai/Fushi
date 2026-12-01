@@ -3137,7 +3137,6 @@ class _HomePageState extends BasePageState<HomePage>
   /// 去 AI 设置指派」（用户 2026-09-26 反馈 Windows / Mac 都找不到）。缺什么改由
   /// [_openAiVideoAcquisition] 在点击时直接弹对应的配置引导。
   bool get _canAiAcquire =>
-      appModelNoUpdate.isPreferencesReady &&
       StoreRestrictedCapability.downloads.isAvailable &&
       StoreRestrictedCapability.externalDiscovery.isAvailable;
 
@@ -3322,7 +3321,7 @@ class _HomePageState extends BasePageState<HomePage>
         );
       }
       return;
-    } on Object {
+    } on Exception {
       client.dispose();
       if (context.mounted) {
         _showVideoDiscoveryMessage(

@@ -865,7 +865,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         currentSecondarySubtitleSource: _currentSecondarySubtitleSource,
         currentSecondaryCues: controller.secondaryCues,
       );
-    } catch (_) {
+    } on Exception catch (_) {
       enumerated = null;
     }
     if (!mounted ||
@@ -1011,7 +1011,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 后端默认外挂字幕的来源（行文案按它给，Xt3RCTPKhX）。
   RemoteDefaultSubtitleOrigin get _remoteDefaultSubtitleOrigin {
     final Object? client = _effectiveRemoteClient;
-    if (client is InterconnectSyncBackend) {
+    if (interconnectHostOf(client) != null) {
       return RemoteDefaultSubtitleOrigin.interconnect;
     }
     if (client is MediaServerBrowser) {
@@ -2032,9 +2032,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
   (InterconnectSyncBackend, String, int)? _remoteHostVideoTarget() {
     final RemoteVideoClient? client = _effectiveRemoteClient;
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
-    if (client is! InterconnectSyncBackend || info == null) return null;
+    final InterconnectSyncBackend? host = interconnectHostOf(client);
+    if (host == null || info == null) return null;
     return (
-      client,
+      host,
       info.id,
       _isRemoteCollection || _streamBookEpisodes ? 0 : _currentEpisode,
     );
@@ -3846,7 +3847,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       } else {
         await _importExternalSubtitle(controller, target);
       }
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'video.subtitleBilingualSplit',
         error,
@@ -3961,7 +3962,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           await _setDelayMs(0);
         }
       }
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log(
         'video.subtitleSpeechGeneration',
         error,
@@ -4846,7 +4847,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         subtitlePath,
         confirm: confirm,
       );
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       // 读写字幕文件失败（文件中途被删 / 字幕目录不可写）：说出来，不静默。
       debugPrint('[fushi-video] reference sync failed: $error\n$stack');
       if (mounted) {

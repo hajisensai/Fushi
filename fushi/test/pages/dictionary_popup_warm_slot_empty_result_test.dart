@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// BUG-2588：热槽（`keepWebViewWarm`）的 WebView 在**真实空结果**时也必须留在树上。
 ///
@@ -109,6 +110,8 @@ Widget _host(Widget layer) {
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
   });

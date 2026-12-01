@@ -6,7 +6,6 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart' show HardwareKeyboard, KeyDownEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -117,10 +116,6 @@ import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show ShortcutBindingScope;
 import 'package:fushi/src/shortcuts/input_binding.dart' show InputBinding;
 import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutAction;
-import 'package:fushi/src/shortcuts/shortcut_defaults.dart'
-    show ShortcutDefaults;
-import 'package:fushi/src/shortcuts/shortcut_registry.dart'
-    show FushiShortcutRegistry;
 import 'package:fushi/src/utils/components/fushi_focusable.dart';
 import 'package:fushi/src/utils/components/fushi_header_more_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'

@@ -1480,7 +1480,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         return MinePopupResult.mined(outcome);
       }
       return MinePopupResult.failed(outcome, message: described.message);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('MusicLyricsPage.onMineFromPopup', e, stack);
       return const MinePopupResult();
     } finally {

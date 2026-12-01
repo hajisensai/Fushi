@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'helpers/focus_driver.dart';
 import 'test_helpers.dart';
+import '../test/helpers/theme_fixture.dart';
 
 /// TODO-801 / TODO-802 acceptance gate (real Windows engine + focus-driven).
 ///

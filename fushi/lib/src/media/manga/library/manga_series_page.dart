@@ -8,7 +8,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdate, TableUpdateQuery;
+    show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
@@ -301,7 +301,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   ReaderPosition? _localPosition;
 
   /// 本地卷的库写入通知（[_watchLocalVolume]）；读取按代次只认最后一次。
-  StreamSubscription<Set<TableUpdate>>? _localVolumeChanges;
+  List<StreamSubscription<void>>? _localVolumeChanges;
   int _localVolumeGeneration = 0;
 
   /// 单本刮削资料（`item_scrape_meta` + `item_images`，没有就退到所属合集的作品
@@ -404,7 +404,10 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     _jobsWatchBookKey = null;
     unawaited(_ocrChangesWatch?.cancel());
     unawaited(_ocrEventsWatch?.cancel());
-    unawaited(_localVolumeChanges?.cancel());
+    for (final StreamSubscription<void> sub
+        in _localVolumeChanges ?? const <StreamSubscription<void>>[]) {
+      unawaited(sub.cancel());
+    }
     unawaited(_scrapeChanges?.cancel());
     _scroll.dispose();
     super.dispose();
@@ -631,7 +634,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         autoOcr: appModel.mangaDownloadAutoOcr,
       );
       if (mounted) FushiToast.show(msg: t.manga_chapter_download_queued);
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.enqueue', error, stack);
       if (mounted) {
         FushiToast.show(
@@ -869,7 +872,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           msg: t.manga_series_download_all_queued(count: pending.length),
         );
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.downloadAll', error, stack);
       if (mounted) {
         FushiToast.show(
@@ -1437,7 +1440,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
           severity: ToastSeverity.error,
         );
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.refresh', error, stack);
       if (!mounted) return;
       final OnlineMangaUnavailable wrapped = OnlineMangaUnavailable(
@@ -1470,7 +1473,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         _entry = OnlineMangaLibraryEntry.tryParse(row.sourceMetadata) ?? entry;
       });
       unawaited(_refreshDownloadState());
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.add', error, stack);
       if (mounted) {
         FushiToast.show(
@@ -1644,7 +1647,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         setState(() => _refreshError = error);
         FushiToast.show(msg: error.userMessage, severity: ToastSeverity.error);
       }
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('MangaSeriesPage.openChapter', error, stack);
       if (mounted) {
         FushiToast.show(
@@ -3248,17 +3251,21 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   void _watchLocalVolume(String bookKey) {
     if (_localVolumeChanges != null) return;
     final FushiDatabase db = _appModel.database;
-    _localVolumeChanges = db
-        .tableUpdates(
-          TableUpdateQuery.onAllTables(
-            <ResultSetImplementation<dynamic, dynamic>>[
-              db.epubBooks,
-              db.readerPositions,
-              db.preferences,
-            ],
-          ),
-        )
-        .listen((Set<TableUpdate> _) => unawaited(_syncLocalVolume(bookKey)));
+    void sync(Object? _) => unawaited(_syncLocalVolume(bookKey));
+    _localVolumeChanges = <StreamSubscription<void>>[
+      db
+          .tableUpdates(
+            TableUpdateQuery.onAllTables(
+              <ResultSetImplementation<dynamic, dynamic>>[
+                db.epubBooks,
+                db.readerPositions,
+              ],
+            ),
+          )
+          .listen(sync),
+      // 改名覆盖层在偏好里：偏好表的变化信号只经偏好入口取。
+      db.watchPrefRowsChanged().listen(sync),
+    ];
   }
 
   Future<void> _syncLocalVolume(String bookKey) async {

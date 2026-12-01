@@ -2,9 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show sha1;
-import 'package:fushi/src/sync/interconnect_sync_backend.dart'
-    show InterconnectSyncBackend;
-import 'package:fushi/src/sync/obfuscating_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_baseline_scope.dart'
     show SyncRemoteIdentityUnavailableError, progressBaselineStorageFor;
@@ -12,6 +9,7 @@ import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 
 // 云同步书阶段「只同步变了的书」（拍板 wiO0nN8aiG / issue #4332，设计见
 // docs/specs/2026-11-24-sync-book-change-manifest.md）。
@@ -53,6 +51,7 @@ class BookChangeManifest {
   final Map<String, int> books;
 
   /// 解析远端 JSON；形状不对抛 [FormatException]。
+  @remoteJsonParser
   factory BookChangeManifest.fromJson(Object? json) {
     if (json is! Map) throw const FormatException('book manifest: not a map');
     final Object? v = json['v'];
@@ -216,22 +215,17 @@ Future<bool> publishOwnBookManifest({
 /// 单本同步（退出书 / 对比弹窗）在云通道落地之后发布本机书级清单。
 ///
 /// 「这台读完马上去那台打开」是最常见的路径：只等本机下一轮整轮同步才发布，对端那一轮
-/// 会按旧清单把这本书判成未变。内容没变时只读本地库、不发请求。互联通道不走书文件夹，
-/// 不发布。发布失败不影响这次单本同步的结果，只记日志：本地哈希没更新，下一次发布
+/// 会按旧清单把这本书判成未变。内容没变时只读本地库、不发请求。发布失败不影响这次单本同步的结果，只记日志：本地哈希没更新，下一次发布
 /// （下一轮收尾或下一次单本同步）自动重发。
 Future<void> publishOwnBookManifestAfterBookSync({
   required FushiDatabase db,
   required SyncBackend backend,
 }) async {
-  final SyncBackend inner = backend is ObfuscatingSyncBackend
-      ? backend.inner
-      : backend;
-  if (inner is InterconnectSyncBackend) return;
   try {
-    final String storageDimension = (await progressBaselineStorageFor(
+    final String storageDimension = await progressBaselineStorageFor(
       db,
       backend,
-    )).storageDimension;
+    );
     await publishOwnBookManifest(
       db: db,
       backend: backend,

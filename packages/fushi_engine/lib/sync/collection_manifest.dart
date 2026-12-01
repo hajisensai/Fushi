@@ -1,5 +1,6 @@
 import 'package:fushi_core/fushi_core.dart' show MediaRef;
 
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 /// 合集同步清单（多端库联合视图 §2.3 任务3）。
@@ -52,6 +53,7 @@ class CollectionManifest implements CanonicalJsonManifest {
   /// 解码。[json] 是 `jsonDecode` 的产物（Map）。结构非法抛 [FormatException]
   /// （编排器捕获后计入 report.errors，不让一份坏清单毁掉整轮同步）。严格门
   /// （object/version/list 校验 + 版本过新拒绝）走共享 sync_manifest_codec。
+  @remoteJsonParser
   factory CollectionManifest.fromJson(Object? json) {
     const String label = 'collection manifest';
     final Map<String, dynamic> map = requireManifestObject(json, label);

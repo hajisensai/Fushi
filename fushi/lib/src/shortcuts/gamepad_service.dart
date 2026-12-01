@@ -35,7 +35,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 /// 按分派计划解析（覆盖层位置由层表决定），页面里不手写「先问弹窗再问页面」
 /// （`shortcut_surface_plan_test` 的源码守卫）。
 bool tryDictionaryPopupGamepadButton(
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   GamepadButton button,
 ) {
   final DictionaryPopupGamepadHooks? hooks =
@@ -56,10 +56,10 @@ bool tryDictionaryPopupGamepadButton(
 /// 未注册触发入口（非桌面平台 / controller 未 start）时返回 false **不吞按钮**：
 /// 功能不可用时把键吃掉会让用户以为手柄坏了，比没有这个功能更糟。
 bool tryGlobalExternalLookupGamepadButton(
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   GamepadButton button,
 ) {
-  if (registry?.resolve(
+  if (registry.resolve(
         ShortcutSurface.globalExternal,
         GamepadShortcutInput(button),
       ) !=
@@ -77,11 +77,10 @@ bool tryGlobalExternalLookupGamepadButton(
 /// 的弹窗动作就地在可见弹窗上执行，返回 `ranOnPopup: true`；命中页面层返回该动作交
 /// 页面执行；都没命中返回 null（交回 [GamepadService] 的 app 根兜底）。
 ({ShortcutAction action, bool ranOnPopup})? resolveSurfaceGamepadButton(
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   ShortcutSurface surface,
   GamepadButton button,
 ) {
-  if (registry == null) return null;
   final DictionaryPopupGamepadHooks? popup =
       DictionaryPopupGamepadRegistry.current;
   final ShortcutAction? action = registry.resolve(
@@ -102,10 +101,9 @@ bool tryGlobalExternalLookupGamepadButton(
 /// 再派发（`shortcut_surface_plan_test` 守着）。
 bool dispatchDictionaryPopupGamepadButton(
   DictionaryPopupGamepadHooks hooks,
-  FushiShortcutRegistry? registry,
+  FushiShortcutRegistry registry,
   GamepadButton button,
 ) {
-  if (registry == null) return false;
   final ShortcutAction? action = registry.resolve(
     ShortcutSurface.dictionaryPopup,
     GamepadShortcutInput(button),
@@ -362,7 +360,7 @@ final ValueNotifier<int> gamepadInputActivity = ValueNotifier<int>(0);
 class GamepadService {
   GamepadService({
     required this.navigatorKey,
-    this.registry,
+    required this.registry,
     this.focusNavigationEnabled,
   });
 
@@ -379,9 +377,9 @@ class GamepadService {
   final bool Function()? focusNavigationEnabled;
 
   /// Resolves which action a controller button is bound to, used by the global
-  /// LB/RB scroll-page fallback so a user-rebound key still works. Null in tests
-  /// that don't exercise scrolling.
-  final FushiShortcutRegistry? registry;
+  /// LB/RB scroll-page fallback so a user-rebound key still works. 必传（BUG-5644）：
+  /// 没有「注册表缺席就不解析」的第二条路径，测试也传一份装好默认键的注册表。
+  final FushiShortcutRegistry registry;
 
   /// app 根「直接做一件事」的 global 动作（窗口全屏、呼出 AI 助手、打开待发卡片）的执行面，
   /// 返回是否认领。桌面轮询的手柄按钮只经页面 Actions（[GamepadButtonIntent]）派发，
@@ -607,12 +605,10 @@ class GamepadService {
     // 页面没消费的按钮交给 app 根兜底，按分派计划 [ShortcutSurface.appRoot] 逐层
     // 解析（返回上一级 → 焦点导航 → 整页滚动 → global 命令），与键盘 wrapper 同一张
     // 表、同一个顺序。某层的执行体让路（没滚动目标、执行面没认领）就问下一层。
-    for (final ShortcutAction action
-        in registry?.resolveAll(
-              ShortcutSurface.appRoot,
-              GamepadShortcutInput(button),
-            ) ??
-            const <ShortcutAction>[]) {
+    for (final ShortcutAction action in registry.resolveAll(
+      ShortcutSurface.appRoot,
+      GamepadShortcutInput(button),
+    )) {
       if (_runAppRootAction(ctx, action)) return;
     }
 

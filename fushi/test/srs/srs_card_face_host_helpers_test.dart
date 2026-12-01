@@ -90,7 +90,7 @@ void main() {
         await play(
           tester,
           'a.mp3',
-          store: () async => throw StateError('no media store'),
+          store: () async => throw const FileSystemException('no media store'),
         ),
         isEmpty,
       );

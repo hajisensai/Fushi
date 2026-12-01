@@ -22,6 +22,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-1693 批审计 P1（BUG-1561 书侧补齐）：远端书 / 纯 SRT 有声书下载此前挂在书架页
 /// State（`_downloadingBooks`），失败反馈只有一条被 `if (!mounted) return;` 守着的
@@ -93,10 +94,12 @@ void main() {
   Widget host(Widget body) => UncontrolledProviderScope(
     container: container,
     child: TranslationProvider(
-      child: MaterialApp(
-        builder: (BuildContext context, Widget? child) =>
-            child ?? const SizedBox.shrink(),
-        home: Scaffold(body: body),
+      child: withShortcutScope(
+        MaterialApp(
+          builder: (BuildContext context, Widget? child) =>
+              child ?? const SizedBox.shrink(),
+          home: Scaffold(body: body),
+        ),
       ),
     ),
   );

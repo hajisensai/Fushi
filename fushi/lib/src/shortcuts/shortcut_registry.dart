@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
+import 'package:fushi_core/fushi_core.dart' show PrefsNotLoadedError;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
@@ -42,23 +43,33 @@ class FushiShortcutRegistry extends ChangeNotifier {
   final Map<ShortcutAction, ShortcutBindingSet> _bindings = {};
   final Map<String, dynamic> _unknownEntries = {};
 
-  ShortcutBindingSet bindingsFor(ShortcutAction action) =>
-      _bindings[action] ?? const ShortcutBindingSet();
+  /// 装过一次绑定（[loadDefaults] / [loadFromJsonString] / [resetToDefaults]）没有。
+  /// 只经 [_table] 读：不对外暴露成可分支的值（偏好派生缓存的装载状态，同
+  /// `PrefsCore.requireLoaded`）。
+  bool _loaded = false;
 
-  /// 这个注册表是否已经装过绑定（[loadDefaults] / [loadFromJsonString]）。
-  ///
-  /// 未装载时 [bindingsFor] 对**每个** action 都返回空绑定集，这与「用户把某个动作
-  /// 的绑定清空了」在数据上无法区分。绝大多数消费者跑在完成 initialise() 的主进程
-  /// 里、不必关心；但把绑定**序列化下发**给别的运行时（如注入给弹窗 WebView 的
-  /// popup.js）时必须区分：空表在那边的语义是「该动作已被用户关掉」，未装载时误发
-  /// 空表会让功能静默失效。这类调用方用本标志回落到平台默认。
-  bool get isLoaded => _bindings.isNotEmpty;
+  /// 已装载的绑定表。注册表是偏好 `shortcut_bindings_json` 派生的缓存，宿主在偏好装载后
+  /// 立即装它（主进程 / 弹窗进程的初始化、切 Profile 的 `shortcuts.registry` 镜像重放）；
+  /// 装载前读拿到的只会是空表——那与「用户清空了绑定」在数据上分不开，下发给 popup.js
+  /// 会让功能静默失效，回落平台默认又是拿出厂值冒充用户设置（BUG-207 一类）。所以装载前
+  /// 读、改都抛 [PrefsNotLoadedError]，不给空表也不给默认。
+  Map<ShortcutAction, ShortcutBindingSet> get _table {
+    if (_loaded) return _bindings;
+    throw PrefsNotLoadedError(
+      'FushiShortcutRegistry read before it was loaded: load it from '
+      'preferences first (loadShortcutRegistry / loadDefaults).',
+    );
+  }
+
+  ShortcutBindingSet bindingsFor(ShortcutAction action) =>
+      _table[action] ?? const ShortcutBindingSet();
 
   void loadDefaults(TargetPlatform platform) {
     _bindings
       ..clear()
       ..addAll(ShortcutDefaults.forPlatform(platform));
     _unknownEntries.clear();
+    _loaded = true;
   }
 
   void loadFromJson(Map<String, dynamic> json) =>
@@ -98,6 +109,7 @@ class FushiShortcutRegistry extends ChangeNotifier {
     // 解析全部成功，覆盖默认值中被显式声明的条目（保留未在 JSON 中出现的默认）。
     _bindings.addAll(parsedBindings);
     _unknownEntries.addAll(parsedUnknown);
+    _loaded = true;
     // 老快照（版本 < 当前）补回「用户没动过的 action」上新增的默认键（BUG-318）。
     // platform==null（直接 loadFromJson，无平台上下文）时跳过迁移，保持旧契约不变；
     // 真实加载路径 loadFromJsonString 永远带平台。
@@ -556,8 +568,7 @@ class FushiShortcutRegistry extends ChangeNotifier {
   Map<String, dynamic> toJson() {
     return {
       kShortcutSchemaVersionKey: kShortcutSchemaVersion,
-      for (final entry in _bindings.entries)
-        entry.key.key: entry.value.toJson(),
+      for (final entry in _table.entries) entry.key.key: entry.value.toJson(),
       ..._unknownEntries,
     };
   }
@@ -570,13 +581,15 @@ class FushiShortcutRegistry extends ChangeNotifier {
       final decoded = jsonDecode(jsonString) as Map<String, dynamic>;
       // 带平台上下文走内部加载，使老快照的「新增默认键」迁移生效（BUG-318）。
       _loadFromJson(decoded, platform: platform);
-    } catch (_) {
-      // Corrupted JSON — keep defaults.
+    } on FormatException {
+      // 损坏的 JSON（解不开）：保留默认。
+    } on TypeError {
+      // 形状不对（顶层不是对象、条目类型不符）：保留默认。
     }
   }
 
   void updateBinding(ShortcutAction action, ShortcutBindingSet bindings) {
-    _bindings[action] = bindings;
+    _table[action] = bindings;
     notifyListeners();
   }
 
@@ -619,7 +632,7 @@ class FushiShortcutRegistry extends ChangeNotifier {
             gamepad.length != oldBindings.gamepadBindings.length ||
             mouse.length != oldBindings.mouseBindings.length ||
             wheel.length != oldBindings.wheelBindings.length) {
-          _bindings[oldAction] = oldBindings.copyWith(
+          _table[oldAction] = oldBindings.copyWith(
             keyboardBindings: keyboard,
             gamepadBindings: gamepad,
             mouseBindings: mouse,
@@ -629,7 +642,7 @@ class FushiShortcutRegistry extends ChangeNotifier {
       }
     }
 
-    _bindings[action] = bindings;
+    _table[action] = bindings;
     notifyListeners();
   }
 
@@ -641,7 +654,7 @@ class FushiShortcutRegistry extends ChangeNotifier {
   void resetScopeToDefaults(ShortcutScope scope, TargetPlatform platform) {
     final defaults = ShortcutDefaults.forPlatform(platform);
     for (final action in ShortcutAction.actionsForScope(scope)) {
-      _bindings[action] = defaults[action] ?? const ShortcutBindingSet();
+      _table[action] = defaults[action] ?? const ShortcutBindingSet();
     }
     notifyListeners();
   }
@@ -700,7 +713,7 @@ class FushiShortcutRegistry extends ChangeNotifier {
         .toList(growable: false);
     for (final Object probe in input.probes) {
       for (final ShortcutAction action in actions) {
-        final ShortcutBindingSet? bindings = _bindings[action];
+        final ShortcutBindingSet? bindings = _table[action];
         if (bindings == null) continue;
         if (shortcutBindingsInChannel(
           bindings,
@@ -726,7 +739,7 @@ class FushiShortcutRegistry extends ChangeNotifier {
     final ShortcutChannel channel = shortcutBindingChannel(binding);
     for (final ShortcutAction other in ShortcutAction.values) {
       if (other == action) continue;
-      final ShortcutBindingSet? set = _bindings[other];
+      final ShortcutBindingSet? set = _table[other];
       if (set == null) continue;
       if (!shortcutBindingsInChannel(set, channel).contains(binding)) continue;
       if (shortcutBindingsConflict(action, other, binding)) return other;
