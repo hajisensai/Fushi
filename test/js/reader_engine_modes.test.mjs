@@ -252,15 +252,25 @@ export function findReaderProbes(text, methodNames) {
 }
 
 test("no source probes fushiReader methods with typeof / truthiness", async () => {
+  // 产品代码（引擎 + lib/ 里注入的 JS）：任何 mode 上的任何方法都不许探测。
   const methods = await readerMethodNames();
-  const files = [
-    ...sourceFiles(join(FUSHI, "assets", "reader_engine"), ".js"),
-    ...sourceFiles(join(FUSHI, "lib"), ".dart"),
+  // 集成测试 / 工具里的诊断脚本会读某个 mode 的内部状态（getScrollContext、renderScreen…），
+  // 那是诊断不是宿主调用；但宿主契约（R.INTERFACE）的方法三种 mode 都有，同样不许探测。
+  const { window } = await installEngine("paginated");
+  const contract = new Set(window.__fushiReaderCore.INTERFACE);
+  const scopes = [
+    [methods, sourceFiles(join(FUSHI, "assets", "reader_engine"), ".js")],
+    [methods, sourceFiles(join(FUSHI, "lib"), ".dart")],
+    [contract, sourceFiles(join(FUSHI, "integration_test"), ".dart")],
+    [contract, sourceFiles(join(FUSHI, "test_driver"), ".dart")],
+    [contract, sourceFiles(join(FUSHI, "tool"), ".dart")],
   ];
   const offenders = [];
-  for (const file of files) {
-    const hits = findReaderProbes(readFileSync(file, "utf8"), methods);
-    if (hits.length) offenders.push(`${file.slice(FUSHI.length)}: ${hits.join(" | ")}`);
+  for (const [names, files] of scopes) {
+    for (const file of files) {
+      const hits = findReaderProbes(readFileSync(file, "utf8"), names);
+      if (hits.length) offenders.push(`${file.slice(FUSHI.length)}: ${hits.join(" | ")}`);
+    }
   }
   assert.deepEqual(offenders, [], "contract methods are called directly; " +
     "a mode that does not apply answers explicitly (R.unpagedSemantics etc.)");

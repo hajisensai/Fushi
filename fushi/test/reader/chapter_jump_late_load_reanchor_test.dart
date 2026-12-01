@@ -1,8 +1,8 @@
 // 覆盖边界（勿误读）：本文件只验 reader 侧 JS 载荷的**语义**——生成函数返回的那个字符串
 // 里有什么、行为契约对不对。它证明不了这个载荷真的被拼进最终注入 WebView 的 setup 脚本。
-// 「装配完整性」（每个子载荷都被拼进去、压缩后还在）由
-// test/reader/reader_script_compactor_test.dart 的「setup 装配完整性」一组集中守——
-// 那里删掉模板中的 $caretJs / $selectionJs / $longPressDragJs 会立刻转红，本文件不会。
+// 「装配完整性」（每个引擎文件都按 manifest.json 装进该 view mode 的注入脚本）由
+// test/reader/reader_engine_bundle_test.dart 集中守——清单与磁盘不一致、某个 mode
+// 少装 / 多装一个模块都会立刻转红，本文件不会。
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
@@ -161,7 +161,7 @@ void main() {
       final String body = bodyBetween(
         paginated,
         'clearImageLateAnchor: function',
-        '_isContinuousShell:',
+        '_setRestoreCharAnchor:',
       );
       for (final String field in <String>[
         '__imgReanchorProgress',
@@ -194,30 +194,52 @@ void main() {
         'createWalker: function',
       );
       final String n = norm(body);
-      final int charIdx = n.indexOf('this.scrollToCharOffset(co)');
+      final int charIdx = n.indexOf('this._alignLateAnchorCharOffset(co,');
       final int fragIdx = n.indexOf('this.alignToFragmentTarget(');
-      final int progIdx = n.indexOf('this.scrollToProgressPaged(rctx, p)');
+      final int progIdx = n.indexOf('this._alignLateAnchorProgress(p)');
       expect(charIdx, isNonNegative);
       expect(fragIdx, greaterThan(charIdx), reason: '精确字符锚必须优先于 fragment');
       expect(progIdx, greaterThan(fragIdx), reason: '粗粒度 progress 是最后的兜底');
+      final String paged = norm(
+        bodyBetween(
+          paginated,
+          '_alignLateAnchorProgress: function',
+          'initialize: function',
+        ),
+      );
       expect(
-        n.contains('rctx.pageSize <= 0'),
+        paged.contains('rctx.pageSize <= 0'),
         isTrue,
-        reason: '重放前守卫 pageSize>0（避免未就绪 context 误锚）',
+        reason: '分页重放前守卫 pageSize>0（避免未就绪 context 误锚）',
+      );
+      expect(
+        paged.contains('this.scrollToProgressPaged(rctx, progress)'),
+        isTrue,
       );
     });
 
-    test('连续 / 分页分派用 scrollToChapterEnd 判别 shell（不能用共享方法）', () {
+    test('落法由各 mode 的 _alignLateAnchor* 回答，core 不判别 shell', () {
       final String body = bodyBetween(
         paginated,
-        '_isContinuousShell: function',
-        'reapplyImageLateAnchor:',
+        'reapplyImageLateAnchor: function',
+        'createWalker: function',
+      );
+      // scrollToProgressPaged 是两 shell 共有的：靠探测方法判别 shell 曾让连续误走分页分支。
+      expect(body.contains('typeof this.scrollTo'), isFalse);
+      expect(body.contains('scrollToProgressPaged'), isFalse);
+      expect(body.contains('scrollToChapterEnd'), isFalse);
+      final String cont = norm(
+        bodyBetween(
+          continuous,
+          '_alignLateAnchorProgress: function',
+          'firstVisibleCharOffsetByScan',
+        ),
       );
       expect(
-        body.contains("typeof this.scrollToChapterEnd === 'function'"),
+        cont.contains('this.scrollToProgressContinuous(progress)'),
         isTrue,
-        reason: 'scrollToProgressPaged 是 _sharedJs 两 shell 都有的，用它判别会让连续误走分页分支',
       );
+      expect(cont.contains('scrollToProgressPaged'), isFalse);
     });
   });
 }

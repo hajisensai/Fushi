@@ -56,6 +56,7 @@ const page = '<!doctype html><html><head><meta charset="utf-8">' +
   '  chapterTurnEpoch: function() { return 0; },' +
   '  clearImageLateAnchor: function() {},' +
   '  _setRestoreCharAnchor: function() {},' +
+  '  resetSentenceAudioCues: function() {},' +
   '  buildNodeOffsets: function() {}' +
   '};' +
   'window.__fushiReaderParts = {};' + scripts.seamless +

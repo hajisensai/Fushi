@@ -6,7 +6,6 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
-import '../helpers/reader_source_corpus.dart';
 
 /// TODO-909 源码守卫。
 ///
@@ -31,8 +30,11 @@ void main() {
     schema = File(
       'lib/src/settings/settings_schema_reading.dart',
     ).readAsStringSync();
-    webview = readReaderSourceCorpus(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
     );
     vnScripts = readerEngineFile('mode_vn');
   });
@@ -92,9 +94,11 @@ void main() {
         }
       }
       expect(
-        _stripLineComments(
-          webview,
-        ).contains('ReaderEngineBundle.source(engineConfig.viewMode)'),
+        _stripLineComments(webview).contains(
+          RegExp(
+            r'ReaderEngineBundle\.source\(\s*engineConfig\.viewMode,?\s*\)',
+          ),
+        ),
         isTrue,
         reason: 'webview must build the engine for the configured mode',
       );
@@ -220,9 +224,14 @@ void main() {
         reason: 'VN blank-tap must be routed to Dart, not paginated in JS',
       );
       expect(
-        readerEngineFile('install').contains('fushiVnClickAdvance'),
+        readerEngineFile('install').contains('.blankTapAdvances()'),
         isTrue,
-        reason: 'VN click-advance flag must be injected',
+        reason: 'VN blank-tap routing must ask the mode strategy',
+      );
+      expect(
+        readerEngineFile('mode_vn').contains('!!C.vnClickAdvance'),
+        isTrue,
+        reason: 'VN click-advance flag must be read from the injected config',
       );
     });
 

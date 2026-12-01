@@ -138,8 +138,8 @@ function makeEnv(body, opts) {
       callHandler(name, arg) { calls.handlers.push([name, arg]); },
     },
     fushiReader: {
-      // 不提供 scrollToRange（那要 document.createRange），走 revealElement 分支。
-      revealElement(el) { calls.revealed.push(el); },
+      // 宿主契约 revealNode：怎么把节点揭示到视口由 mode 回答（这里只记下目标）。
+      revealNode(el) { calls.revealed.push(el); return true; },
       cueWrappers: opts.cueWrappers || new Map(),
       highlightSentenceAudioCue(key, reveal) {
         calls.highlighted.push([key, reveal]);

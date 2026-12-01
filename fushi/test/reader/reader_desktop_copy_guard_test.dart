@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 取 [anchor] 起、到**同层分号**为止的那条声明/语句原文。
 ///
@@ -114,8 +114,9 @@ void main() {
   test(
     'reader_selection_scripts.dart：取 window.getSelection 而非 fushiSelection',
     () {
-      final String src = readReaderSourceCorpus(
-        'lib/src/reader/reader_selection_scripts.dart',
+      final String src = readReaderSources(
+        dart: const <String>['lib/src/reader/reader_selection_scripts.dart'],
+        engine: const <String>['selection', 'long_press_drag'],
       );
       final int start = src.indexOf('nativeSelectionTextInvocation');
       expect(

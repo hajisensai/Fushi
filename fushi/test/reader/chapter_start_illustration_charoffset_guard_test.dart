@@ -1,5 +1,5 @@
 import 'package:test/test.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-594 / TODO-1229（第 5 次复诉）源码/生成产物守卫：章节翻页初始正确后
 /// 异步跳过章首插图。
@@ -18,8 +18,9 @@ import '../helpers/reader_source_corpus.dart';
 /// 真实渲染层复现/验证：`tool/reader_pitch_headless/matrix_probe.mjs`（headless Chrome
 /// 注入真 shell，image fwd renavChar 修复前跳 1 页、修复后归零）；CI 跑不到真 WebView。
 void main() {
-  final String js = readReaderSourceCorpus(
-    'lib/src/reader/reader_pagination_scripts.dart',
+  final String js = readReaderSources(
+    dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+    engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
   );
 
   String norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ');

@@ -143,7 +143,13 @@ function makeFushiReader(textNodesInOrder) {
     nodeStartOffsets.set(node, base);
     base += studyUnits.count(node.textContent);
   }
-  return { nodeStartOffsets, buildNodeOffsets() {} };
+  // 整章正文在 document 里的 mode：没有屏克隆 → 源章节映射（宿主契约 sourceTextPosition）。
+  return {
+    nodeStartOffsets,
+    buildNodeOffsets() {},
+    sourceTextPosition() { return null; },
+    sourceTextOffsetForNode() { return undefined; },
+  };
 }
 
 function loadFushiSelection(document, fushiReader) {
@@ -306,7 +312,7 @@ let passed = 0;
   // ②③ walker 兜底：把 en 从 nodeStartOffsets 里拿掉，逼 getNormalizedOffset 走
   // 「从 body 起逐节点累加」的第二条路径，结果必须与快路径逐值相同 —— 两条路径
   // 用同一个判据，错位一格会在这里立刻暴露。
-  const partial = { nodeStartOffsets: new Map([[ja, 0]]), buildNodeOffsets() {} };
+  const partial = { ...makeFushiReader([]), nodeStartOffsets: new Map([[ja, 0]]) };
   const sel2 = loadFushiSelection(document, partial);
   assert.strictEqual(sel2.getNormalizedOffset(en, 0), 5, 'F: 兜底路径 跨节点头 = 5');
   assert.strictEqual(sel2.getNormalizedOffset(en, 3), 5, 'F: 兜底路径 词中前缀不加 1');

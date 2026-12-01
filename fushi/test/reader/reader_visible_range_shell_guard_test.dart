@@ -3,7 +3,6 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
-import '../helpers/reader_source_corpus.dart';
 
 /// 可见字符区间 `[start, end)` 的 shell 侧守卫（统计口径「翻走即计 + 覆盖并集」）。
 ///
@@ -32,8 +31,11 @@ void main() {
     paginated = readerEngineModeJs(ReaderViewMode.paginated);
     continuous = readerEngineModeJs(ReaderViewMode.continuous);
     vn = readerEngineModeJs(ReaderViewMode.vn);
-    webview = readReaderSourceCorpus(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
     ).replaceAll('\r\n', '\n');
   });
 

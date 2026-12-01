@@ -1,6 +1,6 @@
 import 'package:test/test.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-162 回归守卫（源码扫描，沿用 `reanchor_charoffset_guard_test.dart` 的
 /// `File(...).readAsStringSync()` + `contains` 模式）。
@@ -23,8 +23,9 @@ void main() {
   // TODO-589 batch8: fushiProgressDetails(setup 脚本) + initialCharOffset 注入
   // 已搬到 reader_fushi/webview.part.dart，改读「主壳 + 全部 part」合并语料。
   final String pageSrc = readReaderPageSource();
-  final String jsSrc = readReaderSourceCorpus(
-    'lib/src/reader/reader_pagination_scripts.dart',
+  final String jsSrc = readReaderSources(
+    dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+    engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
   );
 
   test('fushiProgressDetails 携带 getFirstVisibleCharOffset 精确偏移 (BUG-162)', () {

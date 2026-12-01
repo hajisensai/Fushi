@@ -334,7 +334,7 @@ Future<int> _pickDeepCharOffset(
   const String js = r'''
 (function () {
   var self = window.fushiReader;
-  if (!self || !self.createWalker) return -1;
+  if (!self) return -1;
   var walker = self.createWalker();
   var total = 0;
   var node;

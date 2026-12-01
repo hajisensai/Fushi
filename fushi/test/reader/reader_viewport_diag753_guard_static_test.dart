@@ -1,5 +1,5 @@
 import 'package:test/test.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-909 源码守卫：TODO-792 / 753 竖排翻页漂移取证已完成，一次性诊断探针
 /// （`[792-REVEAL]` / `[792-REVEAL-RB]` / `[792-RPITCH]` / `[792-TURN]` /
@@ -15,11 +15,15 @@ void main() {
   late String webview;
 
   setUpAll(() {
-    scripts = readReaderSourceCorpus(
-      'lib/src/reader/reader_pagination_scripts.dart',
+    scripts = readReaderSources(
+      dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
     );
-    webview = readReaderSourceCorpus(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
     );
   });
 

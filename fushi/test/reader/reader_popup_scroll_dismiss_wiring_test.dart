@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 2026-09-23 用户诉求：滚动（连续）模式下查词后继续滚动正文（横排/竖排）即关闭
 /// 查词弹窗，并做成开关（偏好 `dismiss_popup_on_scroll`）。
@@ -90,8 +90,11 @@ void main() {
   test('注入脚本真的暴露了那个补时间戳的口子', () {
     // 时间戳是 __fushiEngine.install 的函数局部变量，宿主从外部 evaluateJavascript
     // 够不着；少了这个口子，上面那条接线就是调了个 undefined、静默 no-op。
-    final String webview = readReaderSourceCorpus(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    final String webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
     ).replaceAll('\r\n', '\n');
     expect(webview, contains('window.__fushiArmWheelGesture = function()'));
     expect(

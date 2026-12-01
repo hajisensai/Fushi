@@ -844,9 +844,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // Hoshi-Reader-Android 在 3x 屏上的有效阈值，见 swipePageTurnDistThresholds。
     final ({int dist, int fastDist, int fastVelocity}) swipeThresholds =
         ReaderSettings.swipePageTurnDistThresholds(s.swipePageTurnSensitivity);
-    // BUG-239: 连续模式靠原生滚动（滚动轴 = 书写轴），章间切换走边界手势 IIFE。
-    // _gestureEnd 的 onSwipe（90% 整屏跳页）只在分页模式有意义；连续模式回传会与
-    // 原生滚动产生轴向冲突，故注入 continuousMode 标志在 _gestureEnd 内门控。
+    // 横滑是否翻页等手势差异由引擎各 mode 的策略方法回答（swipeTurnsPage 等），
+    // 这里只把 viewMode 交给引擎；continuousMode 只用于章节无缝衔接的下发判据。
     final ReaderViewMode viewMode = s.viewMode;
     final bool continuousMode = viewMode == ReaderViewMode.continuous;
     final bool vnMode = viewMode == ReaderViewMode.vn;

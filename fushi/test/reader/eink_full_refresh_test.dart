@@ -7,7 +7,7 @@ import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/reader/eink_full_refresh.dart';
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
 import 'package:material_ui/material_ui.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 class _FakeDevice implements EinkDeviceRefresher {
   _FakeDevice({required this.supported});
@@ -252,7 +252,8 @@ void main() {
   });
 
   group('接线', () {
-    String read(String path) => readReaderSourceCorpus(path);
+    String read(String path, {List<String> engine = const <String>[]}) =>
+        readReaderSources(dart: <String>[path], engine: engine);
 
     test('小说：分页 / VN 章内翻页、翻页跨章落定、连续滚过一屏各计一页', () {
       final String chrome = read(
@@ -280,10 +281,14 @@ void main() {
 
       final String webview = read(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        engine: const <String>['install', 'wheel_paged'],
       );
       expect(webview, contains("handlerName: 'onEinkScrollPage'"));
 
-      final String js = read('lib/src/reader/reader_pagination_scripts.dart');
+      final String js = read(
+        'lib/src/reader/reader_pagination_scripts.dart',
+        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+      );
       expect(js, contains('this._noteEinkScroll(previous, position);'));
       expect(js, contains("callHandler('onEinkScrollPage')"));
     });

@@ -14,8 +14,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const { paginationSources } = require('../helpers/reader_engine_js.cjs');
-const source = paginationSources();
+const { engineFiles } = require('../helpers/reader_engine_js.cjs');
+const source = engineFiles('core', 'mode_paginated', 'mode_continuous');
 
 const startMarker = '  scrollToTarget: function(target) {';
 const endMarker = '\n  revealElement: function(element) {';

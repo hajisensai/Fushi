@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/source_guard.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-1140 源码守卫：跨章提速的三个确定性结构不许被悄悄退回去。
 ///
@@ -24,10 +24,13 @@ import '../helpers/reader_source_corpus.dart';
 /// 3. 延后一帧的收尾块带 `_navigateGeneration` 代际守卫（只有 `mounted` 不够：跨章
 ///    快速连点时旧收尾会把旧章位置写进新导航）。
 void main() {
-  String read(String rel) {
+  String read(String rel, {List<String> engine = const <String>[]}) {
     final File f = File(rel);
     expect(f.existsSync(), isTrue, reason: '文件不存在：$rel');
-    return readReaderSourceCorpus(rel).replaceAll('\r\n', '\n');
+    return readReaderSources(
+      dart: <String>[rel],
+      engine: engine,
+    ).replaceAll('\r\n', '\n');
   }
 
   /// 取 `_settleAndNotify: function(` 起到下一个同层属性 `restoreProgress:` 为止的体，
@@ -51,7 +54,10 @@ void main() {
   }
 
   test('两处 _settleAndNotify 都只剩一层 setTimeout（空等不许加回来）', () {
-    final String src = read('lib/src/reader/reader_pagination_scripts.dart');
+    final String src = read(
+      'lib/src/reader/reader_pagination_scripts.dart',
+      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+    );
     final List<String> bodies = settleBodies(src);
     expect(bodies.length, 2, reason: '分页 / 连续两个 shell 各有一处 _settleAndNotify');
     for (final String body in bodies) {
@@ -66,7 +72,10 @@ void main() {
   });
 
   test('分页 shell 的 settle 是「同步写落点再通知」的顺序（program-order 保证）', () {
-    final String src = read('lib/src/reader/reader_pagination_scripts.dart');
+    final String src = read(
+      'lib/src/reader/reader_pagination_scripts.dart',
+      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+    );
     final String body = maskJsComments(settleBodies(src).first);
     final int setPos = body.indexOf('self.reapplyImageLateAnchor(');
     final int snap = body.indexOf('registerSnapScroll(');

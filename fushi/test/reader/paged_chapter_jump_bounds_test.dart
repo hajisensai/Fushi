@@ -1,13 +1,13 @@
 // 覆盖边界（勿误读）：本文件只验 reader 侧 JS 载荷的**语义**——生成函数返回的那个字符串
 // 里有什么、行为契约对不对。它证明不了这个载荷真的被拼进最终注入 WebView 的 setup 脚本。
-// 「装配完整性」（每个子载荷都被拼进去、压缩后还在）由
-// test/reader/reader_script_compactor_test.dart 的「setup 装配完整性」一组集中守——
-// 那里删掉模板中的 $caretJs / $selectionJs / $longPressDragJs 会立刻转红，本文件不会。
+// 「装配完整性」（每个引擎文件都按 manifest.json 装进该 view mode 的注入脚本）由
+// test/reader/reader_engine_bundle_test.dart 集中守——清单与磁盘不一致、某个 mode
+// 少装 / 多装一个模块都会立刻转红，本文件不会。
 // 改这里前先分清你要锁的是语义还是注入，别在本文件里重造装配断言。
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-1179「分页模式跳章时开头或末尾一两行被跳过」守卫。
 ///
@@ -276,8 +276,9 @@ void main() {
     });
 
     test('JS buildPaginationMetrics 的 lastContentScroll 同样减相位（与影子同算法）', () {
-      final String source = readReaderSourceCorpus(
-        'lib/src/reader/reader_pagination_scripts.dart',
+      final String source = readReaderSources(
+        dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
       );
       final int start = source.indexOf(
         '  buildPaginationMetrics: function() {',

@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-773 P0 源码守卫（源码扫描，沿用 `reader_paginate_js_guard_static_test.dart` 的
 /// `File(...).readAsStringSync()` + 函数切片 + `contains` 模式）。
@@ -46,8 +46,9 @@ void main() {
   late String pagedIsBeforeCode;
 
   setUpAll(() {
-    source = readReaderSourceCorpus(
-      'lib/src/reader/reader_pagination_scripts.dart',
+    source = readReaderSources(
+      dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
     );
     // 分页版 getFirstVisibleCharOffset 紧跟 paginate 之后、scrollToCharOffset(charOffset,
     // hintScroll)（带 hintScroll 形参是分页版独有）之前。
@@ -298,17 +299,35 @@ void main() {
     test(
       '连续版 firstVisibleCharOffsetByScan 仍存在且仍调 countCharsBeforeViewport（无 Paged 后缀）',
       () {
+        // 连续版扫描兜底只属连续 mode（mode_continuous.js）：走章内文本索引二分
+        // （BUG-2903），逐节点那一步仍是无后缀的 countCharsBeforeViewport。
         final String continuousScan = _functionSource(
           source,
           '  firstVisibleCharOffsetByScan: function() {',
-          '\n  // TODO-773 P0：分页版 getFirstVisibleCharOffset',
+          '\n  chapterCharTotal: function() {',
         );
         expect(
-          continuousScan.contains(
-            'this.countCharsBeforeViewport(node, vertical)',
+          continuousScan.contains('this._charsBeforeEdge(this.isVertical())'),
+          isTrue,
+        );
+        final String charsBeforeEdge = _functionSource(
+          source,
+          '  _charsBeforeEdge: function(',
+          '\n  },',
+        );
+        expect(
+          charsBeforeEdge.contains(
+            'this.countCharsBeforeViewport(nodes[k], vertical, edge)',
           ),
           isTrue,
           reason: '连续版扫描兜底必须仍调无后缀的 countCharsBeforeViewport（window 量纲），不被改写',
+        );
+        expect(
+          readerEngineFile(
+            'core',
+          ).contains('  firstVisibleCharOffsetByScan: function() {'),
+          isFalse,
+          reason: '连续版兜底不在 core：分页 mode 不得拿到 window 量纲的这一份',
         );
       },
     );
@@ -317,7 +336,7 @@ void main() {
       final String continuousIsBefore = _functionSource(
         source,
         '  isTextOffsetBeforeViewport: function(node, offset, text, vertical) {',
-        '\n  // TODO-736 A-2：getFirstVisibleCharOffset 的全文扫描兜底',
+        '\n  // TODO-773 P0：分页版 getFirstVisibleCharOffset',
       );
       expect(
         continuousIsBefore.contains(

@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-904 源码守卫：阅读器正文 WebView native 实例创建失败时可见恢复，不再永久 spinner。
 ///
@@ -23,10 +23,13 @@ import '../helpers/reader_source_corpus.dart';
 void main() {
   const String sentinel = 'FUSHI_INAPPWEBVIEW_CREATION_FAILED';
 
-  String read(String rel) {
+  String read(String rel, {List<String> engine = const <String>[]}) {
     final File f = File(rel);
     expect(f.existsSync(), isTrue, reason: '文件不存在：$rel');
-    return readReaderSourceCorpus(rel).replaceAll('\r\n', '\n');
+    return readReaderSources(
+      dart: <String>[rel],
+      engine: engine,
+    ).replaceAll('\r\n', '\n');
   }
 
   test('fork CustomPlatformView 暴露 onCreationError 且失败路径不再静默吞', () {
@@ -91,6 +94,7 @@ void main() {
   test('reader onReceivedError 命中 sentinel 走 toast + pop 恢复', () {
     final String webviewPart = read(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      engine: const <String>['install', 'wheel_paged'],
     );
     final String readerPage = read(
       'lib/src/pages/implementations/reader_fushi_page.dart',

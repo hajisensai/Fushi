@@ -9,7 +9,6 @@ import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
-import '../helpers/reader_source_corpus.dart';
 
 /// 守卫：阅读器引擎 JS 的 per-nav 参数走 [ReaderEngineConfig] 运行时读取，引擎源码本身
 /// 只依赖 view-mode 与编译期常量。
@@ -28,8 +27,11 @@ void main() {
   late String webview;
 
   setUpAll(() {
-    webview = readReaderSourceCorpus(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
     ).replaceAll('\r\n', '\n');
   });
 
@@ -41,7 +43,10 @@ void main() {
         'lib/src/reader/reader_engine_bundle.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
       expect(bundle, contains('static String source(ReaderViewMode mode) =>'));
-      expect(bundle, contains('static String assemble(ReaderViewMode mode) {'));
+      expect(
+        bundle,
+        contains('static String assemble(\n    ReaderViewMode mode, {'),
+      );
       expect(
         webview.contains('String _buildReaderSetupScript({'),
         isFalse,
@@ -296,7 +301,7 @@ void main() {
       // evalSetupScript 打点之前、同一个 _navigateGeneration 守卫下。
       final int buildIdx = webview.indexOf('final String setupScript =');
       final int evalIdx = webview.indexOf(
-        'await controller.evaluateJavascript(source: setupScript);',
+        'await controller.evaluateJavascript(source: setupScript),',
       );
       final int markIdx = webview.indexOf(
         "ReaderChapterPerfTrace.mark('evalSetupScript')",
@@ -313,24 +318,30 @@ void main() {
       );
     });
 
-    test('装章注入是一次往返：引擎 + boot + 光标 + 有声书桥 + 收藏高亮', () {
+    test('装章注入是一次往返：引擎 + boot + 光标 + 有声书桥 + 收藏高亮（各段独立失败域）', () {
       // 实测那条通道的固定往返约 7.5ms、与载荷大小几乎无关；以前这里是串行五次往返。
       final int start = webview.indexOf(
         'final ReaderEngineConfig engineConfig =',
       );
-      final int end = webview.indexOf('audiobookBridge?.commit();', start);
+      final int end = webview.indexOf(
+        'if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {',
+        start,
+      );
       expect(start, isNonNegative);
       expect(end, greaterThan(start));
       final String region = webview.substring(start, end);
       expect('evaluateJavascript('.allMatches(region).length, 1);
+      // 每段是 ReaderInjectionBatch 里的一个独立执行单元（自己的 try/catch，失败经
+      // onInjectionSegmentFailed 报回 Dart）。
+      expect(region, contains('ReaderInjectionBatch('));
       for (final String part in <String>[
-        'ReaderEngineBundle.source(engineConfig.viewMode)',
-        'ReaderEngineBundle.boot(engineConfig)',
+        'ReaderInjectionSegment.engine: ReaderEngineBundle.source(',
+        'ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig)',
         'whenInitialRestoreSettled',
         'readerCaretReanchorScript(',
-        'audiobookBridge.script',
-        'HighlightBridge.installScript',
-        '_chapterHighlightsScript(chapterFavs)',
+        'ReaderInjectionSegment.audiobookBridge: audiobookBridge.script',
+        'ReaderInjectionSegment.highlightBridge: HighlightBridge.installScript',
+        'ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(',
       ]) {
         expect(region, contains(part));
       }

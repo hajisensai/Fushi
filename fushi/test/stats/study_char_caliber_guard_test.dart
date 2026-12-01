@@ -334,7 +334,12 @@ void main() {
   //   · 某个**已被本表钉住**的计数函数名 —— 它只是转发，被转发方已在表里。
   //     转发是合法的，但转发目标必须自己也在本表内，否则等于开了后门。
   const Map<String, List<String>> countingFns = <String, List<String>>{
-    '$corePath|countChars: function(text) {': <String>['fushiStudyUnits'],
+    // 第一处是 R.textSemantics 的真实现（三种 mode 共用的唯一一份）；第二处是分页 / 连续
+    // fushiReader 上的转发。
+    '$corePath|countChars: function(text) {': <String>[
+      'fushiStudyUnits',
+      'R.textSemantics.countChars',
+    ],
     '$corePath|countCharsBeforeViewport: function(': <String>[
       'fushiStudyUnits',
     ],
@@ -361,11 +366,8 @@ void main() {
     '$selectionPath|getNormalizedOffset: function(': <String>[
       'fushiStudyUnits',
     ],
-    // 第一处是真实现；第二处是 ReaderVnContentStream 里的转发。
-    '$vnPath|countChars(text) {': <String>[
-      'fushiStudyUnits',
-      'textSemantics().countChars',
-    ],
+    // VN 内容流的转发：textSemantics() 就是 core 的 R.textSemantics（上面第一处）。
+    '$vnPath|countChars(text) {': <String>['textSemantics().countChars'],
     '$vnPath|textItems: function() {': <String>['fushiStudyUnits'],
   };
   const List<List<String>> cueMatchingFns = <List<String>>[

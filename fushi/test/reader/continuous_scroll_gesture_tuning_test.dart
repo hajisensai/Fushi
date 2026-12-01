@@ -405,7 +405,7 @@ void main() {
         ),
         isTrue,
       );
-      expect(containsCodeLine(code, 'r._isContinuousShell()'), isTrue);
+      expect(containsCodeLine(code, 'r.viewportScrollsNatively()'), isTrue);
       expect(containsCodeLine(code, 'C.continuousTurnPullPx'), isTrue);
       expect(
         containsCodeLine(code, '_cfg().continuousTurnPinMidGesture === true'),

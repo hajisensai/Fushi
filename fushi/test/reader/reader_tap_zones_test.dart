@@ -10,7 +10,7 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
 import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi_core/fushi_core.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// indZkg2A0I：小说阅读器「点击翻页区域」模板。
 ///
@@ -171,14 +171,17 @@ void main() {
   });
 
   group('宿主接线（源码切片）', () {
-    final String webview = readReaderSourceCorpus(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    final String webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
     );
     final String chrome = File(
       'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
     ).readAsStringSync();
-    final String selection = readReaderSourceCorpus(
-      'lib/src/reader/reader_selection_scripts.dart',
+    final String selection = readReaderSources(
+      engine: const <String>['selection', 'long_press_drag'],
     );
 
     String slice(String src, String start, String end) {

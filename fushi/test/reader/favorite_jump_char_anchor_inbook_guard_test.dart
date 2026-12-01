@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-1308 问题②（BUG-696）源码守卫：导航跳转落章节开头的三个根因不得回归。
 ///
@@ -31,8 +31,9 @@ void main() {
   final String nav = File(
     'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
   ).readAsStringSync();
-  final String js = readReaderSourceCorpus(
-    'lib/src/reader/reader_pagination_scripts.dart',
+  final String js = readReaderSources(
+    dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+    engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
   );
 
   String norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ');
@@ -130,10 +131,16 @@ void main() {
           'InvalidStateError → 跨章搜索停在章节开头（BUG-696 根因②）；'
           '兜底必须直接 scrollToTarget(range)',
     );
+    // 怎么把命中 Range 揭示到视口由 mode 回答（宿主契约 revealRange）：分页落到所在页，
+    // 连续直接滚 Range（getRect 原生支持 Range）。
+    expect(code.contains('this.revealRange(range);'), isTrue);
     expect(
-      code.contains('this.scrollToTarget(range);'),
+      norm(readerEngineFile('mode_continuous')).contains(
+        'revealRange: function(range) { '
+        'return this.scrollToTarget(range.cloneRange()); }',
+      ),
       isTrue,
-      reason: '连续模式搜索跳转兜底必须直接滚 Range（getRect 原生支持 Range）',
+      reason: '连续模式搜索跳转必须直接滚 Range（getRect 原生支持 Range）',
     );
   });
 }

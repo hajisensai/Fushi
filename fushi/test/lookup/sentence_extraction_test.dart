@@ -17,7 +17,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 void main() {
   group('extractSentenceAt — boundary walk', () {
@@ -144,8 +144,9 @@ void main() {
               'reader_selection_scripts.dart must exist to guard against '
               'delimiter drift',
         );
-        final String src = readReaderSourceCorpus(
-          'lib/src/reader/reader_selection_scripts.dart',
+        final String src = readReaderSources(
+          dart: const <String>['lib/src/reader/reader_selection_scripts.dart'],
+          engine: const <String>['selection', 'long_press_drag'],
         );
         // The reader stores the same two tables as JS string literals. Extract
         // them and assert byte equality with the Dart extractor's constants.

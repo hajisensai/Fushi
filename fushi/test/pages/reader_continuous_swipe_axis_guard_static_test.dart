@@ -1,47 +1,51 @@
 import 'package:test/test.dart';
 
-import 'reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
-/// BUG-239 源码守卫：阅读器统一手势 `_gestureEnd` 的 onSwipe 回传必须被连续模式
-/// 门控（连续模式不发跨轴 onSwipe）。headless WebView 不可用，门控数值正确性由
-/// continuous_swipe_axis_test.dart 纯函数影子覆盖，这里锁 JS 注入 + 门控不回退。
+/// BUG-239 源码守卫：阅读器统一手势 `_gestureEnd` 的 onSwipe 回传必须被「这个 mode 的
+/// 横滑是否翻页」门控（连续模式视口原生滚动，不发跨轴 onSwipe）。门控由 mode 的策略方法
+/// `swipeTurnsPage()` 回答，install.js 不读 viewMode。真跑三种 mode 的断言在
+/// `test/js/reader_engine_modes.test.mjs`；这里锁源码不回退。
 void main() {
-  late String source;
+  late String install;
 
   setUpAll(() {
-    // TODO-589 batch8: setup 脚本(_buildReaderSetupScript)已搬到
-    // reader_fushi/webview.part.dart，改读「主壳 + 全部 part」合并语料。
-    source = readReaderPageSource();
+    install = readerEngineFile('install');
   });
 
-  test('setup script injects the continuousMode flag from settings', () {
-    expect(
-      source.contains(
-        'final bool continuousMode = viewMode == ReaderViewMode.continuous;',
-      ),
-      isTrue,
-      reason: '必须从 ReaderSettings.isContinuousMode 注入 continuousMode 标志',
-    );
-    expect(
-      source.contains("var fushiContinuousMode = C.viewMode === 'continuous';"),
-      isTrue,
-      reason: 'setup 脚本必须把 continuousMode 注入成 JS 变量 fushiContinuousMode',
-    );
-  });
+  test(
+    'swipeTurnsPage is answered per mode (continuous does not turn pages)',
+    () {
+      expect(
+        readerEngineFile('mode_continuous'),
+        contains('swipeTurnsPage: function() { return false; },'),
+        reason: '连续模式靠原生滚动翻屏，横滑不得翻页',
+      );
+      expect(
+        readerEngineFile('mode_paginated'),
+        contains('swipeTurnsPage: function() { return true; },'),
+      );
+      expect(
+        readerEngineFile('mode_vn'),
+        contains('swipeTurnsPage: function() { return true; },'),
+      );
+    },
+  );
 
-  test('onSwipe firing in _gestureEnd is gated by !fushiContinuousMode', () {
-    // _gestureEnd 的滑动→onSwipe 分支必须以 !fushiContinuousMode 开头。
+  test('onSwipe firing in _gestureEnd is gated by swipeTurnsPage()', () {
     expect(
-      source.contains('if (!fushiContinuousMode && absDx > absDy'),
+      install.contains('if (_fushiSwipeTurnsPage() && absDx > absDy'),
       isTrue,
-      reason: '连续模式不得在 _gestureEnd 回传 onSwipe（轴向冲突），必须 !fushiContinuousMode 门控',
+      reason: '连续模式不得在 _gestureEnd 回传 onSwipe（轴向冲突），必须由 swipeTurnsPage 门控',
     );
+    expect(maskJsComments(install).contains('C.viewMode'), isFalse);
   });
 
   test('does not regress to the unconditional horizontal-only onSwipe', () {
-    // 旧实现是无条件的 `if (absDx > absDy && (...)`（无 fushiContinuousMode 门控）。
+    // 旧实现是无条件的 `if (absDx > absDy && (...)`（无门控）。
     expect(
-      source.contains('if (absDx > absDy && (absDx >='),
+      install.contains('if (absDx > absDy && (absDx >='),
       isFalse,
       reason: '旧的无门控水平滑动 onSwipe 必须移除，否则连续模式回归轴向冲突',
     );

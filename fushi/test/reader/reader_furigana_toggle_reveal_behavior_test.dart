@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 振假名三态 `toggle`（对齐 Hoshi Reader iOS FuriganaMode.toggle）的行为级守卫：
 /// 用 node 执行 `reader_furigana_toggle_reveal_behavior_test.js`，它从
@@ -49,9 +49,7 @@ void main() {
   test(
     'selectText reveals before lookup and never for hover (source guard)',
     () {
-      final String src = readReaderSourceCorpus(
-        'lib/src/reader/reader_selection_scripts.dart',
-      );
+      final String src = readReaderSources(engine: const <String>['selection']);
       final int reveal = src.indexOf(
         'var hiddenRuby = this._hiddenFuriganaRubyAt(x, y);',
       );

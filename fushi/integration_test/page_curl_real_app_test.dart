@@ -106,11 +106,11 @@ const String _positionJs = r'''
   var r = window.fushiReader;
   return JSON.stringify({
     file: (document.baseURI || '').split('/').pop(),
-    firstChar: (r && typeof r.getFirstVisibleCharOffset === 'function')
+    firstChar: r
       ? r.getFirstVisibleCharOffset() : -1,
     pagePos: (r && typeof r.getPagePosition === 'function' && typeof r.getScrollContext === 'function')
       ? r.getPagePosition(r.getScrollContext()) : null,
-    busy: !!(r && typeof r.pageTurnBusy === 'function' && r.pageTurnBusy()),
+    busy: !!(r && r.pageTurnBusy()),
     curl: !!(r && r._curl),
     pt: document.documentElement.getAttribute('data-fushi-pt'),
     bodyTransform: document.body.style.transform || '',

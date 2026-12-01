@@ -1,5 +1,5 @@
 import 'package:test/test.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 阅读器 WebView 的原生过滚回弹必须关闭，包括 BUG-2578 的 Android
 /// EdgeEffect 和 iOS WKWebView 的 UIScrollView.bounces。
@@ -12,8 +12,11 @@ import '../helpers/reader_source_corpus.dart';
 /// 这是平台原生渲染行为，Dart widget / Chromium 无法模拟 iOS 橡皮筋效果；
 /// 此处守生产构建点，设备上另验竖屏上下拖动以及连续模式正常阅读滚动。
 String _readerInitialSettings() {
-  final String src = readReaderSourceCorpus(
-    'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+  final String src = readReaderSources(
+    dart: const <String>[
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    ],
+    engine: const <String>['install', 'wheel_paged'],
   );
   // 锚在阅读器那份 initialSettings 上：它是 reader_fushi/ 下唯一的
   // InAppWebViewSettings，滚动条关闭那两行是其身份特征。

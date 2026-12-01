@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
@@ -6,6 +7,27 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 /// 引擎源码文件 `assets/reader_engine/<name>.js` 的内容（套件在
 /// `flutter_test_config.dart` 里已从磁盘装好 [ReaderEngineAssets]）。
 String readerEngineFile(String name) => ReaderEngineAssets.file(name);
+
+/// 源码守卫要断言的那几份源码：[dart] 是相对 `fushi/` 的 Dart 文件（必须存在），
+/// [engine] 是 `assets/reader_engine/<name>.js`。按给出的顺序拼接、统一 LF。
+///
+/// 守卫点名它真正断言的文件（BUG-5661）：不再按「引擎 JS 搬家前住在哪个 Dart 文件」
+/// 的别名把多份文件拼成一个旧语料——那会让负向断言的作用范围悄悄变宽或变窄。
+String readReaderSources({
+  List<String> dart = const <String>[],
+  List<String> engine = const <String>[],
+}) {
+  final StringBuffer out = StringBuffer();
+  for (final String path in dart) {
+    final File file = File(path);
+    if (!file.existsSync()) throw StateError('$path does not exist');
+    out.writeln(file.readAsStringSync());
+  }
+  for (final String name in engine) {
+    out.writeln(readerEngineFile(name));
+  }
+  return out.toString().replaceAll('\r\n', '\n');
+}
 
 /// 组成 [mode] 下 `window.fushiReader` 的全部 JS：core（共用方法与契约表）、各 mode 共用的
 /// 片段，再加该 mode 自己的模块（清单顺序）。即改动前「这个 mode 的 shell」的内容。

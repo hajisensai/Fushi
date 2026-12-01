@@ -96,15 +96,15 @@ const String _positionJs = r'''
   var r = window.fushiReader;
   return JSON.stringify({
     file: (document.baseURI || '').split('/').pop(),
-    firstChar: (r && typeof r.getFirstVisibleCharOffset === 'function')
+    firstChar: r
       ? r.getFirstVisibleCharOffset() : -1,
     vnIdx: (r && typeof r.currentScreenIndex === 'number') ? r.currentScreenIndex : -1,
-    progress: (r && typeof r.calculateProgress === 'function') ? r.calculateProgress() : -1,
+    progress: r ? r.calculateProgress() : -1,
     pagePos: (r && typeof r.getPagePosition === 'function' && typeof r.getScrollContext === 'function')
       ? r.getPagePosition(r.getScrollContext()) : null,
-    busy: !!(r && typeof r.pageTurnBusy === 'function' && r.pageTurnBusy()),
+    busy: !!(r && r.pageTurnBusy()),
     stableProgress: (r && !r._reanchorPending &&
-      !(r.pageTurnBusy && r.pageTurnBusy()) && window.fushiProgressDetails)
+      !r.pageTurnBusy() && window.fushiProgressDetails)
       ? !!window.fushiProgressDetails() : false,
     pt: document.documentElement.getAttribute('data-fushi-pt'),
     anims: document.getAnimations ? document.getAnimations().length : -1,
@@ -133,7 +133,7 @@ const String _midJs = r'''
       return (a.animationName || '') + '|' + (eff.pseudoElement || '') + '|' +
         a.playState + '@' + Math.round(Number(a.currentTime) || 0);
     }),
-    busy: !!(window.fushiReader && window.fushiReader.pageTurnBusy &&
+    busy: !!(window.fushiReader &&
       window.fushiReader.pageTurnBusy())
   });
 })()
@@ -148,7 +148,7 @@ const String _configJs = r'''
     followCfg: C.pageTurnFollowDrag, swipeLeftIsForward: C.swipeLeftIsForward,
     effect: r && r.pageTurnEffect ? r.pageTurnEffect() : null,
     supported: !!(r && r.pageTurnAnimationSupported && r.pageTurnAnimationSupported()),
-    followEnabled: !!(r && r.followDragEnabled && r.followDragEnabled()),
+    followEnabled: !!(r && r.followDragEnabled()),
     rtl: !!(r && r.pageTurnRtlProgression && r.pageTurnRtlProgression()),
     writingMode: getComputedStyle(document.body).writingMode,
     w: window.innerWidth, h: window.innerHeight

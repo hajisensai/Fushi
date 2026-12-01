@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-736 接线守卫（源码扫描）：锁住 B-1（样式重锚两阶段编排）/ B-3（settle 尾沿去抖）
 /// 这两层确实**被接进真实路径**，且 _refreshProgress 的落库门控是「无条件落库」——
@@ -18,8 +18,11 @@ void main() {
   final String page = File(
     'lib/src/pages/implementations/reader_fushi_page.dart',
   ).readAsStringSync();
-  final String webview = readReaderSourceCorpus(
-    'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+  final String webview = readReaderSources(
+    dart: const <String>[
+      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    ],
+    engine: const <String>['install', 'wheel_paged'],
   );
 
   /// 切 [src] 里名为 [name] 的方法体（从签名到下一处 `\n  }` 顶层闭合）。

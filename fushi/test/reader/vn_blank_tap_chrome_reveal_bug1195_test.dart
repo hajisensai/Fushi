@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_chrome_floating.dart';
 
 import '../helpers/source_guard.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-1195：视觉小说（VN）模式点屏幕只会翻页，控制栏（菜单）永远唤不出来。
 ///
@@ -144,8 +144,11 @@ void main() {
     late String page;
 
     setUpAll(() {
-      webview = readReaderSourceCorpus(
-        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      webview = readReaderSources(
+        dart: const <String>[
+          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        ],
+        engine: const <String>['install', 'wheel_paged'],
       );
       chrome = File(
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
@@ -259,8 +262,11 @@ void main() {
     late String chrome;
 
     setUpAll(() {
-      webview = readReaderSourceCorpus(
-        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      webview = readReaderSources(
+        dart: const <String>[
+          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        ],
+        engine: const <String>['install', 'wheel_paged'],
       );
       chrome = File(
         'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
@@ -271,19 +277,29 @@ void main() {
       final String code = _stripLineComments(webview);
       final int callAt = code.indexOf("callHandler('onVnBlankTap')");
       expect(callAt, greaterThan(0));
-      // 回传点之前最近的分支条件必须同时门控 fushiVnMode 与 fushiVnClickAdvance。
+      // 回传点之前最近的分支条件必须问 mode 的策略 blankTapAdvances()：只有 VN 且开了
+      // 「点击前进」时为真（分页 / 连续是 R.wholeDocumentSemantics 的恒 false）。
       final String before = code.substring(0, callAt);
-      final int branchAt = before.lastIndexOf('fushiVnMode');
+      final int branchAt = before.lastIndexOf('blankTapAdvances()');
       expect(
         branchAt,
         greaterThan(0),
-        reason: 'onVnBlankTap 必须落在 fushiVnMode 门控之内',
+        reason: 'onVnBlankTap 必须落在 blankTapAdvances() 门控之内',
       );
       final String guard = before.substring(branchAt);
+      final String vn = readerEngineFile('mode_vn');
       expect(
-        guard.contains('fushiVnClickAdvance'),
+        vn.contains('var vnClickAdvance = !!C.vnClickAdvance;') &&
+            vn.contains(
+              'blankTapAdvances: function() { return vnClickAdvance; }',
+            ),
         isTrue,
         reason: 'VN 点击推进关掉时也不得回传，否则等于给非 VN 语义开了后门',
+      );
+      expect(
+        readerEngineFile('core'),
+        contains('blankTapAdvances: function() { return false; },'),
+        reason: '分页 / 连续不得回传 onVnBlankTap',
       );
       expect(
         guard.contains('_fushiVnTapIsBlank('),
@@ -331,7 +347,7 @@ void main() {
       // _handleVnBlankTap 只由 onVnBlankTap handler 触发；handler 注册处不含任何
       // 非 VN 入口。这里再钉一次：决策点里没有任何「非 VN 也走这条」的分支。
       expect(
-        body.contains('fushiContinuousMode') || body.contains('paginatedMode'),
+        body.contains('continuousMode') || body.contains('paginatedMode'),
         isFalse,
         reason:
             'VN 决策点不得感知其它 view-mode——它本来就只由 VN 分支触发，'

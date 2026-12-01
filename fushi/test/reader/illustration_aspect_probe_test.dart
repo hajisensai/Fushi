@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 import 'package:fushi/src/reader/illustration_aspect_probe.dart';
 import 'package:image/image.dart' as img;
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2589：插图册横版图占两列，宽高比只读文件头拿。这里用合成头验五种格式
 /// 的解析位置，再用真 PNG / JPEG 文件验 isolate 入口（含「头部不够、整文件回读」）。
@@ -172,8 +172,9 @@ void main() {
     });
 
     test('阈值与阅读器分页脚本的 block-img 判据同一个数', () {
-      final String js = readReaderSourceCorpus(
-        'lib/src/reader/reader_pagination_scripts.dart',
+      final String js = readReaderSources(
+        dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
       );
       expect(
         js.contains(

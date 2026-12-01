@@ -94,13 +94,13 @@ const String _probeJs = r'''
     stageRect: stage ? (function(b){return [b.x,b.y,b.width,b.height];})(stage.getBoundingClientRect()) : null,
     screens: r && r.screens ? r.screens.length : null,
     idx: r ? r.currentScreenIndex : null,
-    firstChar: (r && typeof r.getFirstVisibleCharOffset === 'function') ? r.getFirstVisibleCharOffset() : null,
+    firstChar: r ? r.getFirstVisibleCharOffset() : null,
     cues: r && r.sentenceAudioCues ? r.sentenceAudioCues.length : null,
     cueWrappers: r && r.cueWrappers ? r.cueWrappers.size : null,
     cloak: !!cloak,
     bodyVisibility: bodyCs.visibility,
     bodyText: (document.body.innerText || '').slice(0, 60),
-    progress: (r && typeof r.calculateProgress === 'function') ? r.calculateProgress() : null
+    progress: r ? r.calculateProgress() : null
   };
   return JSON.stringify(out);
 })()

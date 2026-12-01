@@ -41,10 +41,11 @@ const { readPayload } = require('./reader_harness_support.js');
 const { engineFile } = require('../helpers/reader_engine_js.cjs');
 const source = engineFile('install');
 
-// Extract the self-contained handler slice: from the continuous-mode flag down
-// to (but excluding) the non-left mouse seek listener. Every function the
-// handlers call is declared inside this slice, so it runs standalone.
-const sliceStart = source.indexOf("var fushiContinuousMode = C.viewMode === 'continuous';");
+// Extract the self-contained handler slice: from the strategy-method helpers
+// (the gesture layer asks the mode, never reads C.viewMode) down to (but
+// excluding) the non-left mouse seek listener. Every function the handlers call
+// is declared inside this slice, so it runs standalone.
+const sliceStart = source.indexOf('  // 手势层不读 C.viewMode');
 assert.ok(sliceStart >= 0, 'missing handler slice start marker');
 const sliceEndMarker = '// 非左键';
 const sliceEnd = source.indexOf(sliceEndMarker, sliceStart);
@@ -142,9 +143,7 @@ function makeHarness(continuousMode, opts) {
   }
 
   const windowObj = {
-    fushiReader: opts.vnMode
-      ? { isVertical() { return false; }, paginate() {} }
-      : { isVertical() { return false; } },
+    fushiReader: readerStub(opts.vnMode ? 'vn' : (continuousMode ? 'continuous' : 'paginated'), opts),
     fushiSelection: opts.selection
       ? { selectText(x, y) { selects.push([x, y]); return true; } }
       : null,
@@ -214,6 +213,26 @@ function makeHarness(continuousMode, opts) {
   function advance(ms) { clockMs += ms; }
 
   return { dispatch, swipes, taps, advance, vnBlankTaps, selects };
+}
+
+// 手势层调到的宿主契约方法（R.INTERFACE）。输入策略按 mode 取值，与引擎三种 mode 的实现
+// 一致——那张表由 test/js/reader_engine_modes.test.mjs 在真引擎上逐 mode 断言；这里只给
+// 手势层要的那几项，拖动跟手一律关（本 harness 不测跟手）。
+function readerStub(mode, opts) {
+  return {
+    isVertical() { return false; },
+    paginate() {},
+    swipeTurnsPage() { return mode !== 'continuous'; },
+    touchDrivesPointerPan() { return mode === 'continuous'; },
+    viewportScrollsNatively() { return mode === 'continuous'; },
+    blankTapAdvances() { return mode === 'vn' && !!opts.vnClickAdvance; },
+    curlFollowDragEnabled() { return false; },
+    followDragEnabled() { return false; },
+    followDragUpdate() { return false; },
+    followDragEnd() { return null; },
+    followDragCancel() {},
+    finishPageTurnAnimation() {},
+  };
 }
 
 function pointerEvt(type, x, y, button, buttons) {

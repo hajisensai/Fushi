@@ -30,11 +30,11 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const { engineFile, engineFiles, paginationSources } = require('../helpers/reader_engine_js.cjs');
+const { engineFile, engineFiles } = require('../helpers/reader_engine_js.cjs');
 // The grouping is one shared snippet inserted into every shell's
 // `window.fushiReader` literal (BUG-2917); each shell is tested with it attached.
 const gapSource = engineFile('part_ruby_gap');
-const source = paginationSources() + '\n' + gapSource;
+const source = engineFiles('core', 'mode_paginated', 'mode_continuous') + '\n' + gapSource;
 const vnSource = engineFiles('core', 'mode_vn') + '\n' + gapSource;
 const selectionSource = engineFile('selection');
 

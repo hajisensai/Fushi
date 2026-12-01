@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import '../../helpers/reader_source_corpus.dart';
+import '../../helpers/reader_engine_sources.dart';
 
 /// BUG-682 / TODO-1367 回归守卫（源码扫描）：有声书音频跟随读过某张图时，必须真正
 /// 去掉该图的防剧透模糊遮罩（`blurred` 类），且揭开要持久（章节重载 / 布局切换不再
@@ -26,8 +26,9 @@ void main() {
   final String bridge = File(
     'lib/src/media/audiobook/audiobook_bridge.dart',
   ).readAsStringSync();
-  final String pagination = readReaderSourceCorpus(
-    'lib/src/reader/reader_pagination_scripts.dart',
+  final String pagination = readReaderSources(
+    dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+    engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
   );
 
   int slice(String src, String startMarker) {

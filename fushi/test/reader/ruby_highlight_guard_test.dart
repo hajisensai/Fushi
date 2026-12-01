@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-110 回归守卫（源码扫描；`::highlight` 在真 WebView 内的 ruby 渲染 headless
 /// 不可跑，故守结构契约）。
@@ -20,11 +20,13 @@ import '../helpers/reader_source_corpus.dart';
 /// 谁把 ruby 节点放回 `::highlight` range（删掉 rubyForNode 分流 / ruby class），
 /// 本测试红。
 void main() {
-  final String pagination = readReaderSourceCorpus(
-    'lib/src/reader/reader_pagination_scripts.dart',
+  final String pagination = readReaderSources(
+    dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+    engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
   );
-  final String selection = readReaderSourceCorpus(
-    'lib/src/reader/reader_selection_scripts.dart',
+  final String selection = readReaderSources(
+    dart: const <String>['lib/src/reader/reader_selection_scripts.dart'],
+    engine: const <String>['selection', 'long_press_drag'],
   );
   final String styles = File(
     'lib/src/reader/reader_content_styles.dart',

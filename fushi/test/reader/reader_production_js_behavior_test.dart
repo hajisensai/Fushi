@@ -180,9 +180,15 @@ assert(progressStart >= 0 && progressEnd > progressStart,
 const progressSource = data.engine.slice(progressStart, progressEnd + 5);
 const progressWindow = {};
 new Function('window', progressSource)(progressWindow);
+// 章级总数是宿主契约 chapterCharTotal；mode 给不出（0）时在 document 上现数（这里空文档）。
+let chapterTotal = 100;
 const progressReader = {
   calculateProgress: () => 0.9,
-  paginationMetrics: {totalChars: 100},
+  chapterCharTotal: () => chapterTotal,
+  // 宿主契约：没有几何持锚（-1）。
+  heldReadingAnchorCharOffset: () => -1,
+  createWalker: () => ({nextNode: () => null}),
+  countChars: () => 0,
   getFirstVisibleCharOffset: () => 7,
   getLastVisibleCharOffset: () => 19,
   isAtEnd: () => false
@@ -193,7 +199,7 @@ assert(progressWindow.fushiProgressDetails() === '90,100,7,19',
 progressReader.isAtEnd = () => true;
 assert(progressWindow.fushiProgressDetails() === '100,100,7,100',
   'physical terminal must clamp to total');
-progressReader.paginationMetrics = {totalChars: 0};
+chapterTotal = 0;
 progressReader.isAtEnd = () => false;
 assert(progressWindow.fushiProgressDetails() === '',
   'pure-image middle page must not complete');

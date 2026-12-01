@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 引擎 JS 搬成 `assets/reader_engine/*.js` 之后的装配契约（G2）。
 void main() {
@@ -59,11 +59,38 @@ void main() {
     }
   });
 
-  test('清单里的每个引擎文件都在某个源码守卫语料里（守卫不漏读搬走的 JS）', () {
-    final Set<String> homed = kReaderEngineJsHomes.values
-        .expand((List<String> names) => names)
-        .toSet();
-    expect(manifest.allFiles.toSet().difference(homed), isEmpty);
+  // BUG-5661：守卫直接读引擎文件（readerEngineFile / readReaderSources），不再经「搬家前
+  // 住在哪个 Dart 文件」的别名表。这里禁止测试 / 工具里再出现指向已不存在的
+  // lib/src/reader/*_script(s).dart 的路径字面量——照抄旧路径的新守卫会读不到 JS、
+  // 负向断言真空通过。引擎搬家时一并删掉的压缩器、别名语料及其测试也在此列：注释里
+  // 「去看 X 守着」指向不存在的文件，读者就会以为那条约束还有人守。
+  test('tests and tools never name a deleted reader engine path', () {
+    final RegExp scriptPath = RegExp(
+      r'''lib/src/reader/[a-z0-9_]+_scripts?\.dart'''
+      r'''|lib/src/reader/reader_script_compactor\.dart'''
+      r'''|test/reader/reader_script_compactor_test\.dart'''
+      r'''|test/helpers/reader_source_corpus\.dart''',
+    );
+    final List<String> offenders = <String>[];
+    for (final String root in <String>[
+      'test',
+      'integration_test',
+      'test_driver',
+      'tool',
+    ]) {
+      final Directory dir = Directory(root);
+      if (!dir.existsSync()) continue;
+      for (final FileSystemEntity e in dir.listSync(recursive: true)) {
+        if (e is! File || !e.path.endsWith('.dart')) continue;
+        final String text = e.readAsStringSync();
+        for (final RegExpMatch m in scriptPath.allMatches(text)) {
+          if (!File(m.group(0)!).existsSync()) {
+            offenders.add('${e.path}: ${m.group(0)}');
+          }
+        }
+      }
+    }
+    expect(offenders, isEmpty);
   });
 
   test('清单缺某个 view mode 的模块表直接抛错', () {

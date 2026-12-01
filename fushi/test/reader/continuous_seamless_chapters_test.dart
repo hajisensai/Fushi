@@ -192,14 +192,12 @@ void main() {
     });
 
     test('安装的第一道闸是 C.seamlessChapters !== true → return', () {
-      final List<String> lines = readerEngineFile('part_seamless_chapters')
-          .split('\n')
-          .map((String l) => l.trim())
-          .where(
-            (String l) =>
-                l.isNotEmpty && !l.startsWith('//') && !l.startsWith('/*'),
-          )
-          .toList();
+      final List<String> lines =
+          maskJsComments(readerEngineFile('part_seamless_chapters'))
+              .split('\n')
+              .map((String l) => l.trim())
+              .where((String l) => l.isNotEmpty)
+              .toList();
       expect(
         lines[0],
         'window.__fushiReaderParts.seamlessChapters = function(C) {',
@@ -292,7 +290,12 @@ void main() {
         expect(syncPart, contains(needle), reason: needle);
       }
       expect(body, contains('window.__fushiSeamless.ack(\$seq, \$generation)'));
-      expect(body, contains('_chapterHighlightsScript(chapterFavs)'));
+      expect(
+        body,
+        contains(
+          'ReaderInjectionSegment.chapterHighlights: _chapterHighlightsScript(',
+        ),
+      );
       expect(body, contains('_prepareAudiobookBridge()'));
       expect(body, contains('notifySectionRestoreCompleted('));
     });
@@ -431,7 +434,7 @@ void main() {
         what: '正文引擎 wheel 监听回调体',
       );
       final int claim = wheel.indexOf(
-        "if (r && typeof r.claimBoundaryTurn === 'function' && r.claimBoundaryTurn(wheelDir)) return;",
+        'if (r.claimBoundaryTurn(wheelDir)) return;',
       );
       final int handoff = wheel.indexOf("'onBoundarySwipe', wheelDir");
       expect(claim, isNonNegative);

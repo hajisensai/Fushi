@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2779：iOS 换 Klee One 这类 ascent/descent 大的字体后，振假名离本列远、贴上一列。
 ///
@@ -40,9 +40,7 @@ void main() {
   });
 
   test('BUG-2779: the metrics script is installed by the reader engine', () {
-    final String webview = readReaderSourceCorpus(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    );
+    final String webview = readReaderSources(engine: const <String>['install']);
     final int install = webview.indexOf('window.__fushiEngine = {');
     final int shell = webview.indexOf(
       'window.__fushiInstallShell(C);',

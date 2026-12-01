@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 String _between(String source, String start, String end) {
   final int startAt = source.indexOf(start);
@@ -120,8 +120,11 @@ void main() {
   test(
     'ordinary Android native selection menu has all four requested actions',
     () {
-      final String webview = readReaderSourceCorpus(
-        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      final String webview = readReaderSources(
+        dart: const <String>[
+          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        ],
+        engine: const <String>['install', 'wheel_paged'],
       );
       final String menu = _between(
         webview,

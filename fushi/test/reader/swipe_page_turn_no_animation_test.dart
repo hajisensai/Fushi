@@ -115,7 +115,7 @@ void main() {
 
     // 定位 wheel 监听块（从 addEventListener('wheel' 到其闭合 `}, {passive`)。
     // BUG-1426：语料里现在有两份 wheel 监听（spread 独立文档自带一份，位置更靠前），
-    // 裸 indexOf 会锚到 spread 那份 → 本守卫在实现正确时转红。按连续模式门控挑正文那份。
+    // 裸 indexOf 会锚到 spread 那份 → 本守卫在实现正确时转红。按 mode 策略分流挑正文那份。
     final int wheelStart = bodyEngineWheelListenerStart(src);
     expect(
       wheelStart,
@@ -134,7 +134,9 @@ void main() {
     // TODO-737：分页滚轮已从 onSwipe 改为新 handler onWheelPaginate（方向脱钩
     // invertSwipeDirection）。BUG-1342 后 handler 调用在跨 document helper 中，wheel
     // listener 的分页通道标记是 _handlePagedWheelTick(e)。
-    final int guardIdx = wheelBlock.indexOf('if (fushiContinuousMode)');
+    final int guardIdx = wheelBlock.indexOf(
+      'if (r && r.viewportScrollsNatively()) {',
+    );
     expect(
       guardIdx,
       greaterThanOrEqualTo(0),

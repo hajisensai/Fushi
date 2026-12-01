@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2607：iOS 触屏阅读器里查词 / 长按划选 / 收藏句 / 搜索高亮全部不画。
 ///
@@ -84,8 +84,11 @@ void main() {
     );
 
     test('阅读器 WebView 在 iOS 关掉原生文本交互（原生选区改由平台开关压）', () {
-      final String src = readReaderSourceCorpus(
-        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      final String src = readReaderSources(
+        dart: const <String>[
+          'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        ],
+        engine: const <String>['install', 'wheel_paged'],
       );
       expect(
         src,

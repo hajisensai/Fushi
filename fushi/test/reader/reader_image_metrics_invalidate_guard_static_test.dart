@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-627 / BUG-349 源码守卫：PC 阅读遇插画滚轮翻不了下一页的三处根因修复
 /// 不得回退（headless WebView 不可用，数值正确性由纯函数影子覆盖，这里只锁 JS/Dart
@@ -20,8 +20,9 @@ void main() {
   late String pageSource;
 
   setUpAll(() {
-    scriptsSource = readReaderSourceCorpus(
-      'lib/src/reader/reader_pagination_scripts.dart',
+    scriptsSource = readReaderSources(
+      dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
     );
     // TODO-589 batch8: 连续模式 wheel onBoundarySwipe 在 setup 脚本里，已搬到
     // reader_fushi/webview.part.dart，改读「主壳 + 全部 part」合并语料。

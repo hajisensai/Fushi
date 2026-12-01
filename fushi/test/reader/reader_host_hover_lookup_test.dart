@@ -7,7 +7,7 @@ import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../pages/reader_fushi_page_source_corpus.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2508：macOS 阅读器 Shift 悬停查词无反应。
 ///
@@ -181,8 +181,11 @@ void main() {
 
   group('BUG-2508 接线守卫', () {
     final String src = readReaderPageSource();
-    final String js = readReaderSourceCorpus(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    final String js = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
     ).replaceAll('\r\n', '\n');
     final String lyrics = File(
       'lib/src/media/audiobook/lyrics_mode_html.dart',

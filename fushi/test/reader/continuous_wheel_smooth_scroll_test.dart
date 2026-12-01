@@ -52,7 +52,7 @@ void main() {
         lexicon: SourceLexicon.js,
         what: '正文引擎 wheel 监听回调体',
       );
-      expect(wheel.contains('fushiContinuousMode'), isTrue);
+      expect(wheel.contains('viewportScrollsNatively()'), isTrue);
     });
 
     test('continuous engine injects the helper verbatim', () {

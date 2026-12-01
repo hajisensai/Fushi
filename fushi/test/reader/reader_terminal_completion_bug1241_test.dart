@@ -2,7 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
-import '../helpers/reader_source_corpus.dart';
 
 void main() {
   test('all reader engines expose a physical terminal predicate', () {
@@ -33,9 +32,7 @@ void main() {
   });
 
   test('host clamps only a physical terminal snapshot to total', () {
-    final String webview = readReaderSourceCorpus(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    );
+    final String webview = readReaderSources(engine: const <String>['install']);
     // isAtEnd 是宿主契约（core 的 R.INTERFACE，boot 前核对），直接调。
     expect(webview, contains('var atEnd = r.isAtEnd();'));
     expect(

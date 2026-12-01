@@ -5,7 +5,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 合并守卫：阅读器焦点系统（reader_focus_guards）。
 /// 本文件是该家族的 host：除本身的 BUG-161（焦点导航分支门控在全局开关上）外，
@@ -138,10 +138,10 @@ void main() {
   /// 必须门控：光标态 / 词典弹窗态 / 歌词态都不抢焦点（否则覆盖光标焦点）。整页
   /// autofocus 仍保留作冷启动兜底。
   group('reader_content_ready_focus', () {
-    String read(String rel) {
+    String read(String rel, {List<String> engine = const <String>[]}) {
       final File f = File(rel);
       expect(f.existsSync(), isTrue, reason: '文件不存在：$rel');
-      return readReaderSourceCorpus(rel);
+      return readReaderSources(dart: <String>[rel], engine: engine);
     }
 
     test('reader_fushi_page 定义 _canOwnReaderFocus 且正确门控内容就绪落焦', () {
@@ -184,6 +184,7 @@ void main() {
       );
       final String web = read(
         'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+        engine: const <String>['install', 'wheel_paged'],
       );
       expect(
         nav.contains('_focusOwnership.reclaim(FocusReclaimCause.contentReady)'),

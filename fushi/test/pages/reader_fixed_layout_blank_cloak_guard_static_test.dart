@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import '../helpers/reader_engine_sources.dart';
-import '../helpers/reader_source_corpus.dart';
 
 /// BUG-1017 源码守卫：固定版式 SVG 竖排 EPUB 打开一片空白。
 ///
@@ -22,10 +21,13 @@ import '../helpers/reader_source_corpus.dart';
 /// 守卫落在最强可靠可落地的源码语料层（ReaderFushiPage 过重无法在 widget test 拉起跑该 boot，
 /// 与 reader_* 一系列 *_static_test / BUG-868 守卫同纪律）。删掉任一保护即红。
 void main() {
-  String read(String rel) {
+  String read(String rel, {List<String> engine = const <String>[]}) {
     final File f = File(rel);
     expect(f.existsSync(), isTrue, reason: '文件不存在：$rel');
-    return readReaderSourceCorpus(rel).replaceAll('\r\n', '\n');
+    return readReaderSources(
+      dart: <String>[rel],
+      engine: engine,
+    ).replaceAll('\r\n', '\n');
   }
 
   test('三种 mode 共享的 boot 必须 try/catch 包 initialize()（BUG-1017 ①）', () {
@@ -78,6 +80,7 @@ void main() {
   test('reader-setup IIFE 必须无条件兜底摘 fushi-cloak（BUG-1017 ②）', () {
     final String src = read(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      engine: const <String>['install'],
     );
 
     // 顶部幂等 microtask 兜底摘 cloak：Promise.resolve().then 里 getElementById('fushi-cloak').remove()。

@@ -5,7 +5,6 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/node_runtime.dart';
 import '../helpers/reader_engine_sources.dart';
-import '../helpers/reader_source_corpus.dart';
 
 /// BUG-2907：有声书当前句高亮不含句末「。」与句首「「」。
 ///
@@ -67,8 +66,8 @@ void main() {
       collect,
       contains('window.fushiSentenceAudioOwnership.extendSegments('),
     );
-    final String vnSource = readReaderSourceCorpus(
-      'lib/src/reader/reader_visual_novel_scripts.dart',
+    final String vnSource = readReaderSources(
+      engine: const <String>['mode_vn'],
     );
     final String vnCollect = vnSource.substring(
       vnSource.indexOf('collectMatchableCueRanges: function'),

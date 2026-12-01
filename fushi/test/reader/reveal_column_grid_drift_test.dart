@@ -29,7 +29,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 void main() {
   // 真机实测几何（HiBreak 824x1648 @300dpi，DPR 1.875，字号 46）：
@@ -145,8 +145,9 @@ void main() {
   });
 
   group('源码守卫：JS 侧容差三段线（读 gap → 挂 context → 用进 floor）', () {
-    final String scripts = readReaderSourceCorpus(
-      'lib/src/reader/reader_pagination_scripts.dart',
+    final String scripts = readReaderSources(
+      dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
     );
 
     String functionBody(String startMarker, String endMarker) {

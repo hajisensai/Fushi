@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-493 (TODO-1053 Bug B) 源码守卫：重锚时序竞态致进度概率不显示——事件驱动版。
 ///
@@ -17,10 +17,14 @@ import '../helpers/reader_source_corpus.dart';
 /// 机制整体删除。本守卫盯死：清旗单点化（除 setter 外无直接赋值）、settle 通知存在、
 /// Dart handler 接线、轮询不复活、onAfterCommit 补刷仍在。
 void main() {
-  String read(String path) => readReaderSourceCorpus(path);
+  String read(String path, {List<String> engine = const <String>[]}) =>
+      readReaderSources(dart: <String>[path], engine: engine);
 
   test('JS 侧 _reanchorPending 写入单点化（唯一赋值在 _setReanchorPending 内）', () {
-    final String js = read('lib/src/reader/reader_pagination_scripts.dart');
+    final String js = read(
+      'lib/src/reader/reader_pagination_scripts.dart',
+      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+    );
     expect(
       js,
       contains('_setReanchorPending: function(value)'),
@@ -39,7 +43,10 @@ void main() {
   });
 
   test('JS 侧 true→false 转换必须 callHandler(onReanchorSettled) 通知 Dart', () {
-    final String js = read('lib/src/reader/reader_pagination_scripts.dart');
+    final String js = read(
+      'lib/src/reader/reader_pagination_scripts.dart',
+      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+    );
     final int start = js.indexOf('_setReanchorPending: function(value)');
     expect(start, greaterThan(-1));
     final int end = js.indexOf('\n  },', start);
@@ -61,6 +68,7 @@ void main() {
   test('Dart 侧注册 onReanchorSettled handler 并补刷进度', () {
     final String webview = read(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      engine: const <String>['install', 'wheel_paged'],
     );
     expect(
       webview,

@@ -12,8 +12,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const { paginationSources } = require('../helpers/reader_engine_js.cjs');
-const src = paginationSources();
+const { engineFiles } = require('../helpers/reader_engine_js.cjs');
+const src = engineFiles('core', 'mode_paginated', 'mode_continuous');
 const start = src.indexOf('  _reanchorFrame: function(fn) {');
 assert.ok(start >= 0, '_reanchorFrame not found');
 const end = src.indexOf('\n  },\n', start);

@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-712 ①（查词时延·触发段 3 跳并 1 跳）源码扫描守卫。
 ///
@@ -19,8 +19,8 @@ import '../helpers/reader_source_corpus.dart';
 ///  3. Dart 侧 `_syncTapGateJs` 存在，且 chrome 翻转点（_toggleChrome）
 ///     与设置热更新（onSettingsChangedLive）都调用它。
 void main() {
-  final String webviewPart = readReaderSourceCorpus(
-    'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+  final String webviewPart = readReaderSources(
+    engine: const <String>['install'],
   );
   final String lookupPart = File(
     'lib/src/pages/implementations/reader_fushi/lookup.part.dart',

@@ -101,10 +101,10 @@ const String _positionJs = r'''
   var se = document.scrollingElement || document.documentElement;
   return JSON.stringify({
     file: (document.baseURI || '').split('/').pop(),
-    firstChar: (r && typeof r.getFirstVisibleCharOffset === 'function')
+    firstChar: r
       ? r.getFirstVisibleCharOffset() : -1,
     vnIdx: (r && typeof r.currentScreenIndex === 'number') ? r.currentScreenIndex : -1,
-    progress: (r && typeof r.calculateProgress === 'function') ? r.calculateProgress() : -1,
+    progress: r ? r.calculateProgress() : -1,
     sx: se.scrollLeft, sy: se.scrollTop
   });
 })()

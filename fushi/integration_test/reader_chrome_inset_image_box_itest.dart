@@ -153,7 +153,7 @@ const String _probeJs = r'''
     bodyClientH: document.body.clientHeight,
     padT: parseFloat(bs.paddingTop) || 0,
     padB: parseFloat(bs.paddingBottom) || 0,
-    vertical: !!(r && r.isVertical && r.isVertical()),
+    vertical: !!(r && r.isVertical()),
     pending: !!(r && r._reanchorPending === true)
   });
 })()

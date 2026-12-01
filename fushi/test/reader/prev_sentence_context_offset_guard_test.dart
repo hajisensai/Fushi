@@ -1,5 +1,5 @@
 import 'package:test/test.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-934 源码守卫：制卡「前加一句」走 JS `getSurroundingSentences` 往前逐句采集，
 /// 必须以 `before.offset`（当前句首前一个字符，即前一句末尾分隔符）直接取前一句。
@@ -9,8 +9,9 @@ import '../helpers/reader_source_corpus.dart';
 /// 调用形，并反向禁止把偏移 `+ 1` 的回归。JS 逻辑内嵌在 Dart 字符串、无 JS 测试运行时，
 /// 源码扫描是最强可落地层。
 void main() {
-  final String src = readReaderSourceCorpus(
-    'lib/src/reader/reader_selection_scripts.dart',
+  final String src = readReaderSources(
+    dart: const <String>['lib/src/reader/reader_selection_scripts.dart'],
+    engine: const <String>['selection', 'long_press_drag'],
   );
 
   test('前加一句：往前取句用 before.offset 直接落在前一句上', () {

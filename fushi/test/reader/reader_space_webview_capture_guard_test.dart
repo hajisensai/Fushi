@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import '../helpers/reader_source_corpus.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-1078 源码守卫：桌面 Windows 阅读器裸 Space 在 WebView2 抢走 OS 键盘焦点后，
 /// 不再被 Chromium 默认 scrollByPage 吞掉，而是走「JS 捕获 → callHandler → Dart 解析」
@@ -30,8 +30,11 @@ void main() {
       isTrue,
       reason: 'webview.part.dart 不存在，路径变了须更新守卫',
     );
-    final String src = readReaderSourceCorpus(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+    final String src = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install'],
     );
     final String flat = squash(src);
 

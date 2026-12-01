@@ -19,13 +19,4 @@ function engineFiles(...names) {
   return names.map(engineFile).join('\n');
 }
 
-/**
- * 改动前 `reader_pagination_scripts.dart` 里那几段 JS 的同序拼接：共用方法（core）、
- * 分页 shell、连续 shell。按出现次序切方法的测试（如 `paginate` 第 0 个 = 分页、第 1 个
- * = 连续）沿用同一顺序。
- */
-function paginationSources() {
-  return engineFiles('core', 'mode_paginated', 'mode_continuous');
-}
-
-module.exports = { ENGINE_DIR, engineFile, engineFiles, paginationSources };
+module.exports = { ENGINE_DIR, engineFile, engineFiles };
