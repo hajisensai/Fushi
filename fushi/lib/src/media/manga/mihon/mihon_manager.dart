@@ -18,6 +18,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
+import 'package:fushi_engine/utils/net/extension_store_url.dart';
 
 /// 扩展仓库**不内置**（2026-10-09 用户口径：「扩展仓库内置仓库全部不内置」）。
 ///
@@ -99,6 +100,7 @@ class MihonManager extends ChangeNotifier
   List<MangaExtensionRow> installed = const <MangaExtensionRow>[];
   List<MangaOnlineSourceRow> sources = const <MangaOnlineSourceRow>[];
   List<MihonAvailableExtension> available = const <MihonAvailableExtension>[];
+  @override
   bool loading = false;
   String? error;
   bool _disposed = false;
@@ -362,7 +364,7 @@ class MihonManager extends ChangeNotifier
           )
           .toList(growable: false);
       try {
-        final bool insecure = Uri.parse(row.indexUrl).scheme == 'http';
+        final bool insecure = isInsecureExtensionStoreUrl(row.indexUrl);
         // Current JSON/protobuf repositories embed the complete catalogue in
         // the index response. After a process restart that catalogue is not in
         // memory, so a conditional 304 would leave the page permanently empty.
@@ -570,7 +572,7 @@ class MihonManager extends ChangeNotifier
     // `_validatedUri` 的 HTTPS 策略自我否决掉：一个 https 仓库可以在索引里塞一条
     // http 直链，用户看不到任何提示就被中间人换掉安装包。仓库地址在 addStore 时
     // 已经过 `_confirmInsecureUrl` 明示同意，继承它才是正确的信任传递。
-    final bool insecure = Uri.parse(store.indexUrl).scheme == 'http';
+    final bool insecure = isInsecureExtensionStoreUrl(store.indexUrl);
     final MihonAvailableExtension target = await _resolveInstallTarget(
       store,
       extension,
@@ -986,7 +988,7 @@ class MihonManager extends ChangeNotifier
           }
           continue;
         }
-        final bool insecure = Uri.parse(store.indexUrl).scheme == 'http';
+        final bool insecure = isInsecureExtensionStoreUrl(store.indexUrl);
         List<MihonAvailableExtension> catalogue;
         try {
           catalogue = await _resolveStoreCatalogue(
@@ -1331,6 +1333,22 @@ class MihonManager extends ChangeNotifier
   Future<void> uninstallExtension(
     MangaExtensionRow extension, {
     bool clearData = false,
+  }) async {
+    // 占用在这里原子地拿（与安装 / 预览同一把 [tryBeginExtensionAction]），不交给
+    // 调用方「先查 isExtensionBusy 再卸」：两步之间的 await 会让安装插进来。
+    if (!tryBeginExtensionAction(extension.packageName)) {
+      throw ExtensionBusyException(extension.packageName);
+    }
+    try {
+      await _uninstallExtension(extension, clearData: clearData);
+    } finally {
+      endExtensionAction(extension.packageName);
+    }
+  }
+
+  Future<void> _uninstallExtension(
+    MangaExtensionRow extension, {
+    required bool clearData,
   }) async {
     await _guarded(() async {
       await runtime.uninstallPrivateExtension(extension.packageName);

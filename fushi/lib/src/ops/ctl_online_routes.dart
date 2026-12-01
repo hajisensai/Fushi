@@ -272,6 +272,8 @@ class _OnlineCtl {
       return await _mihonErrors(action);
     } on ExtensionStoreUrlException catch (error) {
       throw CtlFailure.badRequest('$error');
+    } on ExtensionBusyException catch (error) {
+      throw CtlFailure.conflict('${error.id} 正在安装或卸载');
     }
   }
 
@@ -453,8 +455,7 @@ class _OnlineCtl {
     if (kind == OnlineCtlKind.novel) {
       final LnReaderManager manager = await _lnReader();
       final LnReaderRepoPlugin plugin = _lnReaderAvailable(manager, id);
-      if (manager.isExtensionBusy(id)) throw CtlFailure.conflict('$id 正在安装');
-      await manager.install(plugin);
+      await _hostErrors(() => manager.install(plugin));
       return <String, Object?>{
         'kind': kind.name,
         'id': id,
@@ -537,23 +538,8 @@ class _OnlineCtl {
         .firstOrNull;
     if (extension == null) throw CtlFailure.notFound('没有安装这个扩展：$id');
     // 两种宿主同一语义：默认保留登录态 / 偏好 / 插件存储，clearData=true 才删。
+    // 占用由宿主在卸载入口里原子地拿，被占时抛 ExtensionBusyException → 409。
     final bool clearData = call.optBool('clearData') ?? false;
-    if (host case final MihonManager mihon) {
-      if (!mihon.tryBeginExtensionAction(id)) {
-        throw CtlFailure.conflict('$id 正在安装或卸载');
-      }
-      try {
-        await _hostErrors(
-          () => host.uninstallExtension(extension.raw, clearData: clearData),
-        );
-      } finally {
-        mihon.endExtensionAction(id);
-      }
-      return null;
-    }
-    if (host.isExtensionBusy(id)) {
-      throw CtlFailure.conflict('$id 正在安装或卸载');
-    }
     await _hostErrors(
       () => host.uninstallExtension(extension.raw, clearData: clearData),
     );
@@ -1431,26 +1417,19 @@ class _OnlineCtl {
 
   // ── 扩展启停 / 源启停 · 置顶 · 偏好 · 筛选浏览 ───────────────────────────
 
-  /// 扩展页扩展行的启用开关：Mihon `setExtensionEnabled`；LNReader 一个插件就是
-  /// 一个源，开关落在插件上（`setEnabled`）。
+  /// 扩展页扩展行的启用开关（宿主契约 [OnlineSourceHost.setExtensionEnabled]；
+  /// LNReader 一个插件就是一个源，开关落在插件上）。
   Future<Object?> setExtensionEnabled(CtlCall call) async {
     final OnlineCtlKind kind = _kind(call);
     final String id = call.params['id']!;
     final bool? enabled = call.optBool('enabled');
     if (enabled == null) throw const CtlFailure.badRequest('enabled 缺失');
-    if (kind == OnlineCtlKind.novel) {
-      final LnReaderManager manager = await _lnReader();
-      final LnReaderInstalledPlugin? plugin = manager.installedById(id);
-      if (plugin == null) throw CtlFailure.notFound('没有安装这个插件：$id');
-      await manager.setExtensionEnabled(plugin, enabled);
-      return <String, Object?>{'kind': kind.name, 'id': id, 'enabled': enabled};
-    }
-    final MihonManager manager = await _mihon(kind);
-    final MangaExtensionRow? row = manager.installed
-        .where((MangaExtensionRow r) => r.packageName == id)
+    final OnlineSourceHost<Object?, Object?> host = await _host(kind);
+    final InstalledExtensionEntry<Object?>? extension = host.installedExtensions
+        .where((InstalledExtensionEntry<Object?> e) => e.id == id)
         .firstOrNull;
-    if (row == null) throw CtlFailure.notFound('没有安装这个扩展：$id');
-    await manager.setExtensionEnabled(row, enabled);
+    if (extension == null) throw CtlFailure.notFound('没有安装这个扩展：$id');
+    await host.setExtensionEnabled(extension.raw, enabled);
     return <String, Object?>{'kind': kind.name, 'id': id, 'enabled': enabled};
   }
 

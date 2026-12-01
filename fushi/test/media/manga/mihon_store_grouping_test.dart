@@ -58,7 +58,7 @@ ExtensionStoreEntry _store(String indexUrl, String name) =>
     ExtensionStoreEntry(indexUrl: indexUrl, name: name);
 
 /// Mihon 目录按共用的 [buildExtensionCatalogRows] 分组（页面走的就是这一份）。
-List<ExtensionCatalogRow<MihonAvailableExtension>> buildMihonGroupedRows({
+List<ExtensionCatalogListRow<MihonAvailableExtension>> buildMihonGroupedRows({
   required List<ExtensionStoreEntry> stores,
   required List<MihonAvailableExtension> extensions,
   required bool Function(String indexUrl, int count) expanded,
@@ -82,9 +82,9 @@ List<MihonAvailableExtension> sortMihonExtensionsByDownloads(
 void main() {
   group('按下载量排序', () {
     test('组内按公开下载量降序，没有数据的排在最后', () {
-      final List<ExtensionCatalogRow<MihonAvailableExtension>> rows =
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
           buildMihonGroupedRows(
-            stores: <MangaExtensionStoreRow>[_store(kStoreA, 'Repo A')],
+            stores: <ExtensionStoreEntry>[_store(kStoreA, 'Repo A')],
             extensions: <MihonAvailableExtension>[
               _ext('Cold', storeUrl: kStoreA, downloadCount: 12),
               _ext('Unknown', storeUrl: kStoreA),
@@ -138,9 +138,9 @@ void main() {
     });
 
     test('排序不动仓库分组顺序（sortOrder 仍然说了算）', () {
-      final List<ExtensionCatalogRow<MihonAvailableExtension>> rows =
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
           buildMihonGroupedRows(
-            stores: <MangaExtensionStoreRow>[
+            stores: <ExtensionStoreEntry>[
               _store(kStoreA, 'Repo A'),
               _store(kStoreB, 'Repo B'),
             ],
@@ -167,9 +167,9 @@ void main() {
 
   group('buildExtensionCatalogRows（Mihon 目录）', () {
     test('按仓库分组，顺序跟随仓库表（sortOrder 是用户排的）', () {
-      final List<ExtensionCatalogRow<MihonAvailableExtension>> rows =
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
           buildMihonGroupedRows(
-            stores: <MangaExtensionStoreRow>[
+            stores: <ExtensionStoreEntry>[
               _store(kStoreA, 'Repo A'),
               _store(kStoreB, 'Repo B'),
             ],
@@ -195,9 +195,9 @@ void main() {
     });
 
     test('收起的仓库只贡献一行表头（列表才不会被 1900 条撑爆）', () {
-      final List<ExtensionCatalogRow<MihonAvailableExtension>> rows =
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
           buildMihonGroupedRows(
-            stores: <MangaExtensionStoreRow>[_store(kStoreA, 'Repo A')],
+            stores: <ExtensionStoreEntry>[_store(kStoreA, 'Repo A')],
             extensions: <MihonAvailableExtension>[
               _ext('a1', storeUrl: kStoreA),
               _ext('a2', storeUrl: kStoreA),
@@ -213,9 +213,9 @@ void main() {
     });
 
     test('storeUrl 指向已删仓库的孤儿扩展不会凭空消失，排在最后', () {
-      final List<ExtensionCatalogRow<MihonAvailableExtension>> rows =
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
           buildMihonGroupedRows(
-            stores: <MangaExtensionStoreRow>[_store(kStoreA, 'Repo A')],
+            stores: <ExtensionStoreEntry>[_store(kStoreA, 'Repo A')],
             extensions: <MihonAvailableExtension>[
               _ext('a1', storeUrl: kStoreA),
               _ext('orphan', storeUrl: 'https://gone.example/index.json'),
@@ -241,7 +241,7 @@ void main() {
     test('展开判据拿得到条数（自适应阈值靠它）', () {
       final List<int> seen = <int>[];
       buildMihonGroupedRows(
-        stores: <MangaExtensionStoreRow>[_store(kStoreA, 'Repo A')],
+        stores: <ExtensionStoreEntry>[_store(kStoreA, 'Repo A')],
         extensions: <MihonAvailableExtension>[
           _ext('a1', storeUrl: kStoreA),
           _ext('a2', storeUrl: kStoreA),
@@ -256,9 +256,9 @@ void main() {
     });
 
     test('空分组不产表头（筛掉整仓后不该剩一个空壳）', () {
-      final List<ExtensionCatalogRow<MihonAvailableExtension>> rows =
+      final List<ExtensionCatalogListRow<MihonAvailableExtension>> rows =
           buildMihonGroupedRows(
-            stores: <MangaExtensionStoreRow>[
+            stores: <ExtensionStoreEntry>[
               _store(kStoreA, 'Repo A'),
               _store(kStoreB, 'Repo B'),
             ],

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi_engine/utils/net/extension_store_url.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 import 'fake_lnreader_runtime.dart';
@@ -98,6 +99,11 @@ void main() {
   late List<Map<String, Object?>> index;
   final Map<String, String> scripts = <String, String>{};
 
+  /// 非 null 时，请求 [gatedPath] 的响应等它完成再发（制造「进行中」窗口）。
+  Completer<void>? gate;
+  String? gatedPath;
+  late List<String> requested;
+
   setUp(() async {
     root = await Directory.systemTemp.createTemp('lnreader_manager_test');
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -115,8 +121,13 @@ void main() {
       <String, Object?>{'id': 'broken'}, // 缺字段的坏条目要被跳过
     ];
     scripts['/Syosetu.js'] = 'exports.default = {};';
+    gate = null;
+    gatedPath = null;
+    requested = <String>[];
     server.listen((HttpRequest request) async {
       final HttpResponse response = request.response;
+      requested.add(request.uri.path);
+      if (request.uri.path == gatedPath) await gate?.future;
       if (request.uri.path == '/builtin.json') {
         response.write('[]');
       } else if (request.uri.path == '/plugins.min.json') {
@@ -132,6 +143,20 @@ void main() {
               'lang': '日本語',
               'version': '9.9.9',
               'url': '$base/Evil.js',
+              'iconUrl': '',
+            },
+          ]),
+        );
+      } else if (request.uri.path == '/second.json') {
+        response.write(
+          jsonEncode(<Map<String, Object?>>[
+            <String, Object?>{
+              'id': 'second.plugin',
+              'name': 'Second',
+              'site': 'https://second.example/',
+              'lang': 'English',
+              'version': '1.0.0',
+              'url': '$base/Second.js',
               'iconUrl': '',
             },
           ]),
@@ -372,7 +397,7 @@ void main() {
     expect(m.pluginFile(plugin.id).existsSync(), isTrue);
     expect(m.hasUpdate(plugin), isFalse);
 
-    await m.setEnabled(m.installed.single, false);
+    await m.setExtensionEnabled(m.installed.single, false);
     await m.setPinned(m.installed.single, true);
     await m.setMergeLineBreaks(m.installed.single, true);
 
@@ -712,6 +737,103 @@ void main() {
       ),
       isFalse,
     );
+  });
+
+  // 复审 medium：进行中的刷新以前遍历开始那一刻的仓库表、结束时整份覆盖回去；
+  // 共享在途 future 后，addStore 末尾的 await 还会直接拿到这轮旧结果。
+  test('刷新进行中加仓库：新仓库不被冲掉，等待者拿到的目录里有它的插件', () async {
+    final LnReaderManager m = await ready();
+    gate = Completer<void>();
+    gatedPath = '/plugins.min.json';
+    requested.clear();
+    final Future<void> inFlight = m.refreshStores();
+    // 等旧那一轮真的卡在请求上。
+    while (!requested.contains('/plugins.min.json')) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    final Future<void> added = m.addStore(
+      '$base/second.json',
+      allowInsecure: true,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    gate!.complete();
+    await Future.wait(<Future<void>>[inFlight, added]);
+
+    expect(
+      m.stores.map((LnReaderStore store) => store.indexUrl),
+      containsAll(<String>['$base/plugins.min.json', '$base/second.json']),
+    );
+    expect(
+      m.available.map((LnReaderRepoPlugin p) => p.id),
+      containsAll(<String>['yomou.syosetu', 'second.plugin']),
+    );
+    // 落盘的仓库表同样有它（下一次 _writeState 不会把它丢掉）。
+    final LnReaderManager reopened = manager(FakeLnReaderRuntime());
+    await reopened.initialise();
+    expect(
+      reopened.stores.map((LnReaderStore store) => store.indexUrl),
+      contains('$base/second.json'),
+    );
+  });
+
+  // 复审 medium：明文同意只继承自来源仓库；https 仓库里列的 http 插件地址不能经
+  // 明文下载（插件 JS 没有签名，下载即执行）。
+  test('https 仓库里的 http 插件地址被拒，一个字节都不下', () async {
+    final LnReaderManager m = await ready();
+    final LnReaderRepoPlugin smuggled =
+        LnReaderRepoPlugin.tryParse(<String, Object?>{
+          'id': 'smuggled',
+          'name': 'Smuggled',
+          'site': 'https://smuggled.example/',
+          'lang': 'English',
+          'version': '1.0.0',
+          'url': '$base/Syosetu.js',
+          'iconUrl': '',
+        }, storeUrl: 'https://repo.example/plugins.min.json')!;
+    requested.clear();
+    await expectLater(
+      m.install(smuggled),
+      throwsA(
+        isA<ExtensionStoreUrlException>().having(
+          (ExtensionStoreUrlException e) => e.problem,
+          'problem',
+          ExtensionStoreUrlProblem.insecure,
+        ),
+      ),
+    );
+    expect(requested, isEmpty);
+    expect(m.installedById('smuggled'), isNull);
+    expect(m.isExtensionBusy('smuggled'), isFalse);
+  });
+
+  test('安装 / 卸载原子地占住插件：被占时抛 ExtensionBusyException，批量记跳过', () async {
+    final LnReaderManager m = await ready();
+    final LnReaderRepoPlugin plugin = m.available.firstWhere(
+      (LnReaderRepoPlugin p) => p.id == 'yomou.syosetu',
+    );
+    gate = Completer<void>();
+    gatedPath = '/Syosetu.js';
+    final Future<void> first = m.install(plugin);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(m.isExtensionBusy(plugin.id), isTrue);
+    await expectLater(
+      m.install(plugin),
+      throwsA(isA<ExtensionBusyException>()),
+    );
+    gate!.complete();
+    await first;
+    expect(m.isExtensionBusy(plugin.id), isFalse);
+
+    // 卸载同样占用：进行中的卸载期间再卸 / 再装都被拒。
+    final LnReaderInstalledPlugin installed = m.installed.single;
+    final Future<void> removing = m.uninstallExtension(installed);
+    await expectLater(
+      m.uninstallExtension(installed),
+      throwsA(isA<ExtensionBusyException>()),
+    );
+    await removing;
+    expect(m.installed, isEmpty);
+    expect(m.isExtensionBusy(plugin.id), isFalse);
   });
 
   // 审查 B3：插件连续 storage.set、用户快速连点都会并发触发整份快照写盘。共用一个

@@ -62,6 +62,35 @@ void main() {
     expect(trusted.signerTrusted, isTrue);
   });
 
+  // 复审：占用以前由调用方「先查 isExtensionBusy 再卸」，两步之间有 await；扩展页
+  // 的卸载入口根本没占。现在由 uninstallExtension 自己原子地占，被占时什么都不动。
+  test('卸载原子地占住扩展：正被安装 / 预览占着时抛 ExtensionBusyException，不碰运行时', () async {
+    final File apk = await _fixtureApk(root, 'busy.apk', <int>[4, 5, 6]);
+    runtime.inspection = _inspection(versionCode: 1, signer: 'AA:BB');
+    final MihonInstallProposal proposal = await manager.prepareLocalInstall(
+      apk.path,
+    );
+    await manager.commitInstall(proposal, trustSigner: true);
+    final MangaExtensionRow row = manager.installed.single;
+
+    expect(manager.tryBeginExtensionAction(row.packageName), isTrue);
+    // 假运行时的 uninstallPrivateExtension 没实现：真走到运行时会抛别的错。
+    await expectLater(
+      manager.uninstallExtension(row),
+      throwsA(
+        isA<ExtensionBusyException>().having(
+          (ExtensionBusyException e) => e.id,
+          'id',
+          row.packageName,
+        ),
+      ),
+    );
+    expect(manager.installed.single.packageName, row.packageName);
+    expect(manager.isExtensionBusy(row.packageName), isTrue);
+    manager.endExtensionAction(row.packageName);
+    expect(manager.isExtensionBusy(row.packageName), isFalse);
+  });
+
   test(
     'cold start restores an embedded repository catalogue without stale validators',
     () async {

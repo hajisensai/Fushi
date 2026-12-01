@@ -15,7 +15,13 @@
 /// - **LNReader 专属**（[DirectInstallSourceHost]）：插件是纯 JS、没有签名，单条
 ///   安装就是下载落盘。
 ///
-/// 新增一个宿主只需实现其中一个子类型，并在 `AppModel.onlineSourceHosts` 登记。
+/// 新增一个宿主只需实现其中一个子类型，并在 `AppModel._extensionHostsForUpdateCheck`
+/// 登记（带它跑在哪个运行时上，见 `online_host_usage.dart`）。
+///
+/// **不在本契约里的**：「已装源」这一层（源的启停 / 置顶 / 排序）。Mihon 的源
+/// 单位是扩展里的一个源（一个扩展多个源），LNReader 一个插件就是一个源，单位
+/// 不同，不能借扩展层的方法；UI 经 `InstalledSourcesSpec` 回调注入，ops 仍按宿主
+/// 分支。收成契约第二层见 BUG-5694。
 library;
 
 import 'package:flutter/foundation.dart';
@@ -159,6 +165,20 @@ class ExtensionBulkReport {
   int get attempted => installed.length + skipped.length + failed.length;
 }
 
+/// 扩展正被另一条安装 / 卸载流程占着（[OnlineSourceHost.uninstallExtension]、
+/// [DirectInstallSourceHost.install] 原子地占用，被占时抛它）。ops 映射成 409，
+/// 批量安装记进 [ExtensionBulkReport.skipped]。
+class ExtensionBusyException implements Exception {
+  const ExtensionBusyException(this.id);
+
+  /// 被占着的扩展 id。
+  final String id;
+
+  @override
+  String toString() =>
+      'ExtensionBusyException: $id is being installed or uninstalled';
+}
+
 /// 批量安装的逐条进度回调。
 typedef ExtensionBulkProgress<C> =
     void Function(int done, int total, C current);
@@ -193,7 +213,11 @@ sealed class OnlineSourceHost<C, I> implements Listenable {
   /// 更新提醒、ops 共用这一判据。
   List<ExtensionCatalogEntry<C>> get extensionUpdates;
 
-  /// 这个扩展正被某条安装 / 卸载流程占着。
+  /// 这个扩展正被某条安装 / 卸载流程占着（UI 据此转圈、禁用按钮）。
+  ///
+  /// 只用来**显示**。「检查空闲 → 动手」不能拆成两步：中间任何一个 await 都会让
+  /// 另一条流程插进来。占用由宿主的安装 / 卸载入口自己原子地拿，被占时抛
+  /// [ExtensionBusyException]。
   bool isExtensionBusy(String id);
 
   /// 加一个仓库。地址经 `checkExtensionStoreUrl` 归一化与校验；明文 http 必须由
@@ -215,6 +239,9 @@ sealed class OnlineSourceHost<C, I> implements Listenable {
 
   /// 卸载。[clearData] 为 true 时连同源的登录态 / 偏好 / 插件存储一起删
   /// （两种宿主同一语义，默认保留）。
+  ///
+  /// 整个卸载期间占住这个扩展（[isExtensionBusy] 为真）；它已被别的安装 / 卸载
+  /// 流程占着时立即抛 [ExtensionBusyException]，什么都不动。
   Future<void> uninstallExtension(I extension, {bool clearData = false});
 
   /// 逐条装 [targets]（用户已在批量确认框里点过头）。[upgrade] 为 true 时只升级
@@ -248,7 +275,8 @@ List<C> extensionUpdateTargets<C, I>(
 
 /// 单条安装无需额外确认的宿主（LNReader：纯 JS 插件、没有签名）。
 abstract class DirectInstallSourceHost<C, I> extends OnlineSourceHost<C, I> {
-  /// 装 / 升级一条。
+  /// 装 / 升级一条。整个安装期间占住这个扩展；已被占着时抛
+  /// [ExtensionBusyException]（与 [uninstallExtension] 同一语义）。
   Future<void> install(C entry);
 }
 

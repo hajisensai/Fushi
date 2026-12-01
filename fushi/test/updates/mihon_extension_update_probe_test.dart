@@ -10,6 +10,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_extension_updates.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/online/host/online_host_usage.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/updates/update_check_scheduler.dart';
@@ -179,6 +180,42 @@ void main() {
       availableId('org.example.same'),
       availableId('org.example.resigned'),
     });
+  });
+
+  test('「在用」按运行时登记：取过小说宿主后小说插件自动更新推迟，漫画扩展照装', () async {
+    // 复审 high：以前「在用」是只有 Mihon getter 会写的全局布尔，只读在线小说时
+    // 周期探针照样把正在用的 LNReader 插件卸掉重装。
+    final OnlineHostUsage usage = OnlineHostUsage();
+    ExtensionAutoUpdater updaterFor(OnlineHostRuntime runtime) =>
+        ExtensionAutoUpdater(
+          isIdle: () => usage.isIdle(runtime),
+          install: fakeInstall,
+        );
+
+    usage.markInUse(
+      OnlineHostRuntime.lnReader,
+    ); // = 取了 AppModel.lnReaderManager
+    await probe(
+      kind: UpdateFeedKind.novelExtension,
+      autoUpdate: updaterFor(OnlineHostRuntime.lnReader),
+    );
+    expect(installCalls, isEmpty, reason: '小说插件正在用，自动更新必须推迟');
+    expect(
+      (await entriesById()).keys,
+      contains(availableId('org.example.same', UpdateFeedKind.novelExtension)),
+      reason: '推迟时照旧投递「有新版」',
+    );
+
+    await probe(autoUpdate: updaterFor(OnlineHostRuntime.mihon));
+    expect(installCalls, hasLength(1), reason: 'Mihon 运行时没被碰过，照常自动装');
+
+    usage.markInUse(OnlineHostRuntime.mihon);
+    installCalls.clear();
+    await probe(
+      kind: UpdateFeedKind.animeExtension,
+      autoUpdate: updaterFor(OnlineHostRuntime.mihon),
+    );
+    expect(installCalls, isEmpty, reason: '漫画与视频共用一个 Mihon 运行时');
   });
 
   test('换签名失败过的同一版本，下一轮不再重下重撞', () async {

@@ -51,11 +51,11 @@ List<ExtensionCatalogEntry<C>> visibleExtensionCatalog<C>(
 
 /// 扩展目录按仓库分组压平后的一行：仓库表头或一个扩展（整表交给
 /// [SliverList.builder] 懒建，BUG-1441）。
-sealed class ExtensionCatalogRow<C> {
-  const ExtensionCatalogRow();
+sealed class ExtensionCatalogListRow<C> {
+  const ExtensionCatalogListRow();
 }
 
-class ExtensionCatalogHeaderRow<C> extends ExtensionCatalogRow<C> {
+class ExtensionCatalogHeaderRow<C> extends ExtensionCatalogListRow<C> {
   const ExtensionCatalogHeaderRow({
     required this.indexUrl,
     required this.label,
@@ -69,7 +69,7 @@ class ExtensionCatalogHeaderRow<C> extends ExtensionCatalogRow<C> {
   final bool expanded;
 }
 
-class ExtensionCatalogEntryRow<C> extends ExtensionCatalogRow<C> {
+class ExtensionCatalogEntryRow<C> extends ExtensionCatalogListRow<C> {
   const ExtensionCatalogEntryRow(this.entry);
 
   final ExtensionCatalogEntry<C> entry;
@@ -83,7 +83,7 @@ class ExtensionCatalogEntryRow<C> extends ExtensionCatalogRow<C> {
 ///
 /// **不要**改回「每个仓库一个 Column / ExpansionTile」：1900+ 扩展塞进 Column 会
 /// 一次性构建全部子树（BUG-1441）。纯函数，便于测试。
-List<ExtensionCatalogRow<C>> buildExtensionCatalogRows<C>({
+List<ExtensionCatalogListRow<C>> buildExtensionCatalogRows<C>({
   required List<ExtensionStoreEntry> stores,
   required List<ExtensionCatalogEntry<C>> entries,
   required bool Function(String indexUrl, int count) expanded,
@@ -95,7 +95,7 @@ List<ExtensionCatalogRow<C>> buildExtensionCatalogRows<C>({
         .putIfAbsent(entry.storeUrl, () => <ExtensionCatalogEntry<C>>[])
         .add(entry);
   }
-  final List<ExtensionCatalogRow<C>> rows = <ExtensionCatalogRow<C>>[];
+  final List<ExtensionCatalogListRow<C>> rows = <ExtensionCatalogListRow<C>>[];
   void emit(String indexUrl, String label) {
     final List<ExtensionCatalogEntry<C>>? group = byStore.remove(indexUrl);
     if (group == null || group.isEmpty) return;
@@ -836,7 +836,7 @@ class _OnlineExtensionsSectionState<C, I>
             .toList()
           ..sort();
     final List<ExtensionCatalogEntry<C>> visible = _filteredCatalog();
-    final List<ExtensionCatalogRow<C>> rows = buildExtensionCatalogRows<C>(
+    final List<ExtensionCatalogListRow<C>> rows = buildExtensionCatalogRows<C>(
       stores: _host.extensionStores,
       entries: visible,
       expanded: _storeExpanded,
@@ -899,7 +899,7 @@ class _OnlineExtensionsSectionState<C, I>
       const SliverToBoxAdapter(child: SizedBox(height: 8)),
       ExtensionCatalogSliver(
         isHeader: <bool>[
-          for (final ExtensionCatalogRow<C> row in rows)
+          for (final ExtensionCatalogListRow<C> row in rows)
             row is ExtensionCatalogHeaderRow<C>,
         ],
         itemBuilder: (BuildContext context, int index) => switch (rows[index]) {

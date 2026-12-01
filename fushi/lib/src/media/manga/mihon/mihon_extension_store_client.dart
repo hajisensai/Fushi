@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi/src/utils/net/extension_artifact_fetch.dart';
 import 'package:fushi/src/utils/net/github_mirrors.dart';
 import 'package:fushi_engine/utils/net/extension_store_url.dart';
 
@@ -492,13 +493,14 @@ class MihonExtensionStoreClient {
     bool allowInsecure = false,
     int redirectCount = 0,
   }) {
-    // 「直连权威、传输失败才换镜像」的判据全仓只有 [fetchWithGitHubMirrors] 一份；
+    // 「直连权威、传输失败才换镜像」与「每个候选都过仓库地址判据」全仓只有
+    // [fetchExtensionArtifact] 一份（与 LNReader 仓库 / 插件 JS 共用）；
     // 总闸：整次公开操作（含索引链上每一跳、全部候选、重定向嵌套）共享同一份
     // [budget]，过点即停不再换镜像。
-    return fetchWithGitHubMirrors<_Fetched<T>>(
+    return fetchExtensionArtifact<_Fetched<T>>(
       url,
       (Uri candidate) => _getOnce<T>(
-        _validatedUri(candidate.toString(), allowInsecure: allowInsecure),
+        candidate,
         parse: parse,
         budget: budget,
         maxBytes: maxBytes,
@@ -508,6 +510,8 @@ class MihonExtensionStoreClient {
         allowInsecure: allowInsecure,
         redirectCount: redirectCount,
       ),
+      allowInsecure: allowInsecure,
+      validate: _validatedUri,
       exhausted: () => budget.isExhausted,
     );
   }

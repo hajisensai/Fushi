@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 
 /// 在线源宿主（Mihon / LNReader / 以后的宿主）的扩展管理只有一套：仓库 / 目录 /
@@ -20,12 +21,59 @@ void main() {
 
   String rel(File f) => f.path.replaceAll('\\', '/');
 
+  /// 具体宿主 manager 的库（以 `lib/` 为根的相对路径）。
+  const Set<String> concreteHostLibraries = <String>{
+    'src/media/manga/mihon/mihon_manager.dart',
+    'src/media/novel/online/lnreader_manager.dart',
+  };
+
+  /// [source]（位于仓库相对路径 [path]）里每条 import / export 指令的目标库
+  /// （以 `lib/` 为根）。按指令的 URI 判，不看行尾：`show` / `hide` / `as` 与
+  /// 相对路径都算（复审：旧正则要求 `.dart';` 紧跟路径，带 show 的 import 漏判）。
+  Set<String> importedLibraries(String path, String source) {
+    final String dir = p.posix.dirname(path);
+    return <String>{
+      for (final Match m in RegExp(
+        r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''',
+        multiLine: true,
+      ).allMatches(source))
+        if (m.group(1)!.startsWith('package:fushi/'))
+          m.group(1)!.substring('package:fushi/'.length)
+        else if (!m.group(1)!.contains(':'))
+          p.posix.relative(
+            p.posix.normalize(p.posix.join(dir, m.group(1)!)),
+            from: 'lib',
+          ),
+    };
+  }
+
+  bool importsConcreteHost(String path, String source) =>
+      importedLibraries(path, source).any(concreteHostLibraries.contains);
+
+  test('守卫自测：带 show / as / hide 与相对路径的 import 都判红', () {
+    const String at = 'lib/src/media/online/host/x_section.dart';
+    for (final String source in <String>[
+      "import 'package:fushi/src/media/manga/mihon/mihon_manager.dart' show MihonManager;",
+      "import 'package:fushi/src/media/manga/mihon/mihon_manager.dart' as mihon;",
+      'import "package:fushi/src/media/novel/online/lnreader_manager.dart";',
+      "  import 'package:fushi/src/media/novel/online/lnreader_manager.dart'\n"
+          '    hide LnReaderManager;',
+      "import '../../manga/mihon/mihon_manager.dart' show MihonManager;",
+    ]) {
+      expect(importsConcreteHost(at, source), isTrue, reason: source);
+    }
+    expect(
+      importsConcreteHost(
+        at,
+        "import 'package:fushi/src/media/online/host/online_source_host.dart';",
+      ),
+      isFalse,
+    );
+  });
+
   test('通用宿主 UI 与页面层不直接 import 具体宿主的 manager', () {
     // 宿主专属目录（manga/mihon、novel/online）里的页面本就是那个宿主的；
     // 通用层（online/、pages/）只能经 OnlineSourceHost 契约说话。
-    final RegExp concrete = RegExp(
-      r'''import\s+'package:fushi/src/media/(manga/mihon/mihon_manager|novel/online/lnreader_manager)\.dart';''',
-    );
     final List<String> offenders = <String>[
       for (final Directory dir in <Directory>[
         Directory('lib/src/media/online'),
@@ -33,7 +81,7 @@ void main() {
       ])
         for (final File file in dartFiles(dir))
           if (RegExp(r'_(page|section)\.dart$').hasMatch(file.path) &&
-              concrete.hasMatch(file.readAsStringSync()))
+              importsConcreteHost(rel(file), file.readAsStringSync()))
             rel(file),
     ];
     expect(
@@ -102,6 +150,45 @@ void main() {
           reason: '${rel(file)} 的 ${match.group(1)} 没登记进宿主登记表',
         );
       }
+    }
+  });
+
+  test('宿主公开 getter 都标记自己的运行时「在用」，后台检查不经公开 getter 取宿主', () {
+    // 复审 high：「在用」以前只有 Mihon 的 getter 写，只读在线小说时自动更新照样
+    // 卸掉正在用的插件。
+    final String appModel = File(
+      'lib/src/models/app_model.dart',
+    ).readAsStringSync();
+    const Map<String, String> getters = <String, String>{
+      'MihonManager get mihonManager {': 'OnlineHostRuntime.mihon',
+      'MihonManager get animeMihonManager {': 'OnlineHostRuntime.mihon',
+      'LnReaderManager get lnReaderManager {': 'OnlineHostRuntime.lnReader',
+    };
+    for (final MapEntry<String, String> getter in getters.entries) {
+      final int at = appModel.indexOf(getter.key);
+      expect(at, isNot(-1), reason: '${getter.key} 不见了（或改成了表达式体）');
+      final String body = appModel.substring(at, appModel.indexOf('}', at));
+      expect(
+        body,
+        contains('_onlineHostUsage.markInUse(${getter.value})'),
+        reason: '${getter.key} 没标记 ${getter.value} 在用',
+      );
+    }
+    final int start = appModel.indexOf('get _extensionHostsForUpdateCheck');
+    final String registry = appModel.substring(
+      start,
+      appModel.indexOf('};', start),
+    );
+    for (final String publicGetter in <String>[
+      'mihonManager',
+      'animeMihonManager',
+      'lnReaderManager',
+    ]) {
+      expect(
+        RegExp('\\b$publicGetter\\b').hasMatch(registry),
+        isFalse,
+        reason: '登记表经公开 getter $publicGetter 取宿主，会把后台检查判成在用',
+      );
     }
   });
 }

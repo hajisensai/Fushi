@@ -291,6 +291,7 @@ import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/novel_online_sources_gate.dart';
+import 'package:fushi/src/media/online/host/online_host_usage.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
@@ -316,7 +317,6 @@ import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart'
     show GoogleLensDisclosureScene, hasGoogleLensDisclosure;
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart'
     show MangaStreamOcrSetup, prepareMangaStreamOcr;
-import 'package:fushi/src/media/manga/mihon/mihon_extension_store_client.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
@@ -2536,11 +2536,7 @@ class AppModel
         },
         // 扩展域按宿主登记表派生（[_extensionHostsForUpdateCheck]）：新宿主
         // 登记一行就有更新提醒与后台自动更新。
-        for (final MapEntry<
-              UpdateFeedKind,
-              Future<OnlineSourceHost<Object?, Object?>?> Function()
-            >
-            host
+        for (final MapEntry<UpdateFeedKind, OnlineHostRegistration> host
             in _extensionHostsForUpdateCheck.entries)
           host.key: () => _runExtensionProbe(feed, host.value),
       }),
@@ -8844,7 +8840,7 @@ class AppModel
       );
   MihonManager? get _mihonManager => _mihonManagerSlot.valueOrNull;
   MihonManager get mihonManager {
-    _onlineSourcesTouched = true;
+    _onlineHostUsage.markInUse(OnlineHostRuntime.mihon);
     return _mihonManagerOf(MihonMediaKind.manga);
   }
 
@@ -8864,7 +8860,7 @@ class AppModel
       );
   MihonManager? get _animeMihonManager => _animeMihonManagerSlot.valueOrNull;
   MihonManager get animeMihonManager {
-    _onlineSourcesTouched = true;
+    _onlineHostUsage.markInUse(OnlineHostRuntime.mihon);
     return _mihonManagerOf(MihonMediaKind.anime);
   }
 
@@ -8885,16 +8881,14 @@ class AppModel
     cache: cache,
   );
 
-  /// 本进程里有没有任何调用方取过 [mihonManager] / [animeMihonManager]。
+  /// 扩展后台自动更新的「在用」判据，按宿主运行时登记（见 [OnlineHostUsage]）。
   ///
-  /// 这是扩展后台自动更新的「空闲」判据。两个公开 getter 只在在线源相关的地方被
-  /// 取：漫画 / 视频在线源页、扩展页、在线漫画阅读与章节下载
-  /// （[onlineMangaLibraryService]）、在线视频播放、全局搜索、桌面 ctl 在线路由。
-  /// 运行时没有「此刻正有会话在用」的信号，装完要让运行时失效（桌面 = 重启
-  /// sidecar）——于是取最保守的判据：**一旦碰过就算在用**，本进程不再自动装，
-  /// 推迟到下次启动。自动更新自己建 manager 走 [_mihonManagerForAutoUpdate]，
-  /// 不经公开 getter，不会把自己判成「在用」。
-  bool _onlineSourcesTouched = false;
+  /// 宿主的公开 getter（[mihonManager] / [animeMihonManager] 标 Mihon 运行时，
+  /// [lnReaderManager] 标 LNReader 运行时）只在在线源相关的地方被取：在线源页、
+  /// 扩展页、在线阅读 / 播放 / 章节下载、全局搜索、桌面 ctl 在线路由。后台检查
+  /// 自己取宿主走登记表的 `obtainForUpdateCheck`（直接 obtain 槽位），不经公开
+  /// getter，不会把自己判成「在用」。
+  final OnlineHostUsage _onlineHostUsage = OnlineHostUsage();
 
   /// 「后台自动更新扩展」开关（漫画与视频扩展共用，默认关）。
   bool get mihonExtensionAutoUpdate =>
@@ -8933,17 +8927,25 @@ class AppModel
     return manager;
   }
 
-  /// 扩展宿主登记表：更新域 → 后台检查要用的宿主（null = 这一轮跳过）。
-  /// 新增一个在线源宿主只在这里登记一行。
-  Map<UpdateFeedKind, Future<OnlineSourceHost<Object?, Object?>?> Function()>
-  get _extensionHostsForUpdateCheck =>
-      <UpdateFeedKind, Future<OnlineSourceHost<Object?, Object?>?> Function()>{
-        UpdateFeedKind.mangaExtension: () =>
-            _mihonManagerForAutoUpdate(MihonMediaKind.manga),
-        UpdateFeedKind.animeExtension: () =>
-            _mihonManagerForAutoUpdate(MihonMediaKind.anime),
-        UpdateFeedKind.novelExtension: _lnReaderManagerForUpdateCheck,
-      };
+  /// 扩展宿主登记表：更新域 → 后台检查怎么拿宿主 + 宿主跑在哪个运行时上
+  /// （「在用」判据按运行时取）。新增一个在线源宿主只在这里登记一行。
+  Map<UpdateFeedKind, OnlineHostRegistration>
+  get _extensionHostsForUpdateCheck => <UpdateFeedKind, OnlineHostRegistration>{
+    UpdateFeedKind.mangaExtension: OnlineHostRegistration(
+      runtime: OnlineHostRuntime.mihon,
+      obtainForUpdateCheck: () =>
+          _mihonManagerForAutoUpdate(MihonMediaKind.manga),
+    ),
+    UpdateFeedKind.animeExtension: OnlineHostRegistration(
+      runtime: OnlineHostRuntime.mihon,
+      obtainForUpdateCheck: () =>
+          _mihonManagerForAutoUpdate(MihonMediaKind.anime),
+    ),
+    UpdateFeedKind.novelExtension: OnlineHostRegistration(
+      runtime: OnlineHostRuntime.lnReader,
+      obtainForUpdateCheck: _lnReaderManagerForUpdateCheck,
+    ),
+  };
 
   /// 小说插件后台检查要用的宿主：已建就用；没建时只有自动更新开着、平台与合规
   /// 门都过、且确有已装插件才用（与 [_mihonManagerForAutoUpdate] 同一口径；建
@@ -8954,7 +8956,8 @@ class AppModel
     if (!mihonExtensionAutoUpdate || !isNovelOnlineSourcesAvailable) {
       return null;
     }
-    final LnReaderManager manager = lnReaderManager;
+    // 直接 obtain 槽位，不经公开 getter：后台检查不能把自己判成「在用」。
+    final LnReaderManager manager = _obtainLnReaderManager();
     await manager.initialise();
     return manager.installed.isEmpty ? null : manager;
   }
@@ -8962,16 +8965,17 @@ class AppModel
   /// 一个扩展域的后台检查（三个扩展域同构，走宿主契约）。
   Future<void> _runExtensionProbe(
     UpdateFeedService feed,
-    Future<OnlineSourceHost<Object?, Object?>?> Function() hostFor,
+    OnlineHostRegistration registration,
   ) async {
-    final OnlineSourceHost<Object?, Object?>? host = await hostFor();
+    final OnlineSourceHost<Object?, Object?>? host = await registration
+        .obtainForUpdateCheck();
     if (host == null) return;
     await runExtensionUpdateProbe(
       feed: feed,
       host: host,
       autoUpdate: mihonExtensionAutoUpdate
           ? ExtensionAutoUpdater(
-              isIdle: () => !_onlineSourcesTouched,
+              isIdle: () => _onlineHostUsage.isIdle(registration.runtime),
               install: (Set<String> ids, bool Function() isCancelled) {
                 // 探针登记成库的后台工作（[_probesAsDatabaseWork]）：换库 / 关库时
                 // 和「用户开始用在线源」一样在下一条之前停下，不让关库等整批
@@ -9051,7 +9055,12 @@ class AppModel
         'lnReaderManager',
         (LnReaderManager manager) => manager.dispose(),
       );
-  LnReaderManager get lnReaderManager =>
+  LnReaderManager get lnReaderManager {
+    _onlineHostUsage.markInUse(OnlineHostRuntime.lnReader);
+    return _obtainLnReaderManager();
+  }
+
+  LnReaderManager _obtainLnReaderManager() =>
       _lnReaderManagerSlot.obtain(_processLifetime, _createLnReaderManager);
 
   LnReaderManager _createLnReaderManager() {

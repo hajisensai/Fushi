@@ -324,7 +324,9 @@ SettingsDestination buildSystemDestination() {
         title: t.updates_notify_section,
         items: <SettingsItem>[
           // 按枚举穷举派生：新增更新域漏了开关会编译失败，不会静默少一行。
-          for (final UpdateFeedKind kind in UpdateFeedKind.values)
+          // 展示顺序显式给（[_updateNotifyOrder]），不随枚举的追加顺序漂：
+          // 枚举只能往末尾追加（分组通知 id 用 index），「应用新版」要排最后。
+          for (final UpdateFeedKind kind in _updateNotifyKindsInDisplayOrder)
             if (_updateNotifyToggle(kind) case (
               final String title,
               final String hint,
@@ -1296,6 +1298,23 @@ String _normalizedVersion(String version) =>
 /// 平台上，版本资源里落地的就是这个值。
 String _withoutPrerelease(String normalizedVersion) =>
     normalizedVersion.split('-').first;
+
+/// 更新提醒开关的展示顺序（[UpdateFeedKind] 穷举）：内容域在前，扩展域其次，
+/// 「应用新版」最后。
+int _updateNotifyOrder(UpdateFeedKind kind) => switch (kind) {
+  UpdateFeedKind.videoEpisode => 0,
+  UpdateFeedKind.mangaChapter => 1,
+  UpdateFeedKind.mangaExtension => 2,
+  UpdateFeedKind.animeExtension => 3,
+  UpdateFeedKind.novelExtension => 4,
+  UpdateFeedKind.appRelease => 5,
+};
+
+final List<UpdateFeedKind> _updateNotifyKindsInDisplayOrder =
+    List<UpdateFeedKind>.of(UpdateFeedKind.values)..sort(
+      (UpdateFeedKind a, UpdateFeedKind b) =>
+          _updateNotifyOrder(a).compareTo(_updateNotifyOrder(b)),
+    );
 
 /// 更新提醒开关一行的文案与图标（[UpdateFeedKind] 穷举）。
 (String, String, IconData) _updateNotifyToggle(UpdateFeedKind kind) =>

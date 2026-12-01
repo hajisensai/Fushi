@@ -455,7 +455,7 @@ void main() {
       iconUrl: '',
       storeUrl: store,
     );
-    final List<ExtensionCatalogRow<LnReaderRepoPlugin>> rows =
+    final List<ExtensionCatalogListRow<LnReaderRepoPlugin>> rows =
         buildExtensionCatalogRows<LnReaderRepoPlugin>(
           stores: const <ExtensionStoreEntry>[
             ExtensionStoreEntry(indexUrl: other, name: 'Other'),
@@ -475,10 +475,17 @@ void main() {
     expect(
       rows
           .map(
-            (ExtensionCatalogRow<LnReaderRepoPlugin> row) => switch (row) {
-              ExtensionCatalogHeaderRow<LnReaderRepoPlugin>() =>
-                'H:${row.label}:${row.count}:${row.expanded}',
-              ExtensionCatalogEntryRow<LnReaderRepoPlugin>() => row.entry.id,
+            (ExtensionCatalogListRow<LnReaderRepoPlugin> row) => switch (row) {
+              ExtensionCatalogHeaderRow<LnReaderRepoPlugin>(
+                :final String label,
+                :final int count,
+                :final bool expanded,
+              ) =>
+                'H:$label:$count:$expanded',
+              ExtensionCatalogEntryRow<LnReaderRepoPlugin>(
+                :final ExtensionCatalogEntry<LnReaderRepoPlugin> entry,
+              ) =>
+                entry.id,
             },
           )
           .toList(),
