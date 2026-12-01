@@ -13,8 +13,8 @@
 /// 2. 源码层（补判据）：扫 `packages/` 下**每一个带 `bin/` 的包**（即每个 CLI 包）的
 ///    `lib/` 与 `bin/`：除 cli_output.dart 外不许另立退出码常量（含取表里值的别名）/ 输出
 ///    通道类 / `--json` 登记或读取函数，不许内联 `addFlag('json'` / `['json']`，不许伪造退出码
-///    （`ExitCode._(` / `ExitCode(` / `as ExitCode`）或绕过表直接给进程设数字退出码
-///    （`exit(3)` / `exitCode = 3`），失败不许
+///    （`as ExitCode` / `as dynamic` / `cast<ExitCode>` / 以 ExitCode 为右侧的 typedef）或绕过表
+///    直接给进程设数字退出码（`exit(3)` / `exitCode = 3`），失败不许
 ///    写成「`…err.writeln(…)` 再 `return` 退出码」（含级联 `io.err..writeln(…)`）——写 stderr 后第一条 return 只能是
 ///    `io.fail(…)` / `io.usage(…)` / `kExitOk` / `0` / `null`（`--json` 时 stdout 才有
 ///    `{"ok":false,…}`；已写出整份 JSON 结果文档再按成败返回码的，点名进
@@ -25,8 +25,11 @@
 ///
 /// 「退出码只取表里的值」不靠正则追写法，靠类型：表里的常量是 [ExitCode]（构造函数私有的
 /// extension type），[CommandIo.fail] / `usage`、各命令函数、`CliModule.run` 一路到两个 `bin/`
-/// 入口都以它为类型，`return 70;`、switch 分支 `=> 71`、`throw _CliFailure(70, …)` 直接编译不过。
-/// 本文件只钉两件事：入口的类型确实是 [ExitCode]（下面的编译期断言），以及本包以外没人伪造它。
+/// 入口都以它为类型，`return 70;`、switch 分支 `=> 71`、`throw _CliFailure(70, …)` 直接编译不过；
+/// 每个带 `bin/` 的包的 analysis_options.yaml 开着 `strict-casts`，`dynamic` 值（`70 as dynamic`、
+/// 从 jsonDecode / `Map<String, dynamic>` 取出来的）也不能隐式向下转换成 [ExitCode]——边界处
+/// 必须按类型解析。本文件钉三件事：入口的类型确实是 [ExitCode]（下面的编译期断言）、每个带
+/// `bin/` 的包都开着 strict-casts（结构断言），以及本包以外没人显式伪造它（源码判据）。
 /// 3. 输出端构造点（[_kIoLedger]）：`CommandIo(` / `CommandIo.forCommand(` /
 ///    `CommandIo.forUnparsedArgs(` 只出现在 CLI 的
 ///    分发处，计数与账本相等。命令模块拿分发处传进来的那一个（BUG-5646：json 位要每个模块
@@ -35,9 +38,6 @@
 /// 边界：源码层是文本扫描，看不到「先把 jsonEncode 的结果存进变量再写到 stdout」这种
 /// 间接写法——命令层文件里任何新的 jsonEncode 都会先撞上账本计数，所以绕不过去；
 /// 命令层以外（HTTP 客户端、MCP 协议、落盘）的 jsonEncode 是线上 / 持久化格式，不归本守卫管。
-/// [ExitCode] 的类型约束挡得住一切静态类型是 int 的值；两个包没开 `strict-casts`，`dynamic`
-/// 隐式向下转换仍能把任意值交给 [ExitCode]——命令层不从 `dynamic` 取退出码（远端回复里的
-/// 码只进 JSON 文档，不当本进程的退出码），现存代码没有这种写法。
 library;
 
 import 'dart:io';
@@ -48,6 +48,7 @@ import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 
 /// 源码层的违例判据：每条是「名字 → 正则」。
 final Map<String, RegExp> _kSourceRules = <String, RegExp>{
@@ -131,10 +132,18 @@ List<String> _sourceViolations(String source) {
   ];
 }
 
-/// 伪造退出码：在 cli_output.dart 以外把 int 变成 [ExitCode]（私有构造、`as` 强转——extension
-/// type 的 `as` 运行期不查值），或绕过表直接给进程设数字退出码。
+/// 伪造退出码：在 cli_output.dart 以外把别的值变成 [ExitCode]，或绕过表直接给进程设数字退出码。
+///
+/// 真正的屏障是类型系统：[ExitCode] 的构造函数私有（出了 cli_output.dart 编译不过，也没有公开
+/// 构造），加上 strict-casts（`dynamic` 不能隐式向下转换）。这里拦的是类型系统放行的显式写法：
+/// `as ExitCode`（extension type 的 `as` 运行期不查值）、`cast<ExitCode>()`、以 ExitCode 为右侧
+/// 的 typedef（起别名后 `70 as EC` 绕开名字判据）、`as dynamic`（把数字洗成 dynamic 再交出去；
+/// strict-casts 下编不过，这里再拦一道），以及 `exit(3)` / `exitCode = 3`。`ExitCode._(` /
+/// `ExitCode(` 两支本来就编译不过，只是双保险。
 final RegExp _kForgeExit = RegExp(
-  r'\bExitCode\s*(?:\.\s*_|\()|\bas\s+[\w<>?, ]*\bExitCode\b'
+  r'\bExitCode\s*(?:\.\s*_|\()|\bas\s+[\w<>?, ]*\bExitCode\b|\bas\s+dynamic\b'
+  r'|\bcast\s*<\s*(?:\w+\s*\.\s*)?ExitCode\b'
+  r'|\btypedef\s+\w+(?:\s*<[^>]*>)?\s*=\s*(?:\w+\s*\.\s*)?ExitCode\s*\??\s*;'
   r'|\bexit\s*\(\s*\d|\bexitCode\s*=\s*\d',
 );
 
@@ -310,6 +319,19 @@ int _interpolationEnd(String s, int j) {
   return j;
 }
 
+/// 这份 analysis_options.yaml 是否开着 `analyzer: language: strict-casts: true`（按 YAML 解析，
+/// 注释、别的层级、`false` 都不算）。
+bool _strictCastsOn(File options) {
+  if (!options.existsSync()) return false;
+  final Object? doc = loadYaml(options.readAsStringSync());
+  if (doc is! YamlMap) return false;
+  final Object? analyzer = doc['analyzer'];
+  if (analyzer is! YamlMap) return false;
+  final Object? language = analyzer['language'];
+  if (language is! YamlMap) return false;
+  return language['strict-casts'] == true;
+}
+
 /// `packages/` 目录：按包解析，不依赖测试从哪个目录起跑。
 Future<Directory> _packagesDir() async {
   final Uri lib = (await Isolate.resolvePackageUri(
@@ -435,6 +457,67 @@ void main() {
     expect(text, contains('String formatJson(Object? value)'));
   });
 
+  test('每个带 bin/ 的 Dart 包都开着 strict-casts（dynamic 不能隐式变成 ExitCode）', () async {
+    final Directory packages = await _packagesDir();
+    final Directory root = packages.parent;
+    // packages/ 下的 CLI 包与根 tool/ 下自带 pubspec 的命令行工具。
+    final List<Directory> cliPackages = <Directory>[
+      for (final Directory parent in <Directory>[
+        packages,
+        Directory(p.join(root.path, 'tool')),
+      ])
+        ...parent.listSync().whereType<Directory>().where(
+          (Directory d) =>
+              Directory(p.join(d.path, 'bin')).existsSync() &&
+              File(p.join(d.path, 'pubspec.yaml')).existsSync(),
+        ),
+    ];
+    final List<String> names = <String>[
+      for (final Directory d in cliPackages)
+        p.relative(d.path, from: root.path).replaceAll(r'\', '/'),
+    ];
+    expect(
+      names,
+      containsAll(<String>['packages/fushi_cli', 'packages/fushi_server']),
+    );
+    final List<String> missing = <String>[
+      for (final Directory d in cliPackages)
+        if (!_strictCastsOn(File(p.join(d.path, 'analysis_options.yaml'))))
+          p.relative(d.path, from: root.path).replaceAll(r'\', '/'),
+    ];
+    expect(
+      missing,
+      isEmpty,
+      reason:
+          '这些包的 analysis_options.yaml 没有 analyzer.language.strict-casts: true：'
+          'dynamic 值会隐式向下转换成 ExitCode 等具体类型，边界处要按类型解析',
+    );
+  });
+
+  test('strict-casts 判据认得出关掉 / 缺失 / 写错层级', () {
+    final Directory tmp = Directory.systemTemp.createTempSync('strict_casts_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    bool check(String yaml) {
+      final File f = File(p.join(tmp.path, 'analysis_options.yaml'))
+        ..writeAsStringSync(yaml);
+      return _strictCastsOn(f);
+    }
+
+    expect(check('analyzer:\n  language:\n    strict-casts: true\n'), isTrue);
+    expect(check('analyzer:\n  language:\n    strict-casts: false\n'), isFalse);
+    expect(
+      check('analyzer:\n  errors:\n    unused_element: warning\n'),
+      isFalse,
+    );
+    expect(check('language:\n  strict-casts: true\n'), isFalse);
+    expect(check('analyzer:\n  strict-casts: true\n'), isFalse);
+    expect(
+      check('# analyzer:\n#   language:\n#     strict-casts: true\n'),
+      isFalse,
+    );
+    expect(_strictCastsOn(File(p.join(tmp.path, 'absent.yaml'))), isFalse);
+  });
+
   test('CommandIo.fail：stderr 给原因，--json 时 stdout 另给 {"ok":false,...}', () {
     final StringBuffer out = StringBuffer();
     final StringBuffer err = StringBuffer();
@@ -514,6 +597,13 @@ void main() {
       'throw _CliFailure(ExitCode (70), m);': '伪造退出码',
       'kCtlErrorUnreachable => 69 as ExitCode,': '伪造退出码',
       'final f = code as Future<ExitCode>;': '伪造退出码',
+      // 第三轮复审：dynamic 隐式向下转换（strict-casts 挡编译，源码层再拦显式洗码）、
+      // typedef 别名与 cast<ExitCode>()。
+      'return 70 as dynamic;': '伪造退出码',
+      'kCtlErrorUnreachable => (69 as dynamic),': '伪造退出码',
+      'typedef EC = ExitCode;\nreturn 70 as EC;': '伪造退出码',
+      'typedef Exit<T> = cli.ExitCode?;': '伪造退出码',
+      'return <int>[70].cast<ExitCode>().first;': '伪造退出码',
       'exitCode = 70;': '伪造退出码',
       'exit(3);': '伪造退出码',
       // 第十二轮复审实测漏网的级联写法。
@@ -524,7 +614,7 @@ void main() {
           '失败绕过 CommandIo.fail',
       "_io.err.writeln(\n  tr('找不到: \$p', 'Not found: \$p'),\n);\nreturn kExitNoInput;":
           '失败绕过 CommandIo.fail',
-      "for (final String p in missing) {\n  io.err.writeln(p);\n}\nreturn kExitNoInput;":
+      'for (final String p in missing) {\n  io.err.writeln(p);\n}\nreturn kExitNoInput;':
           '失败绕过 CommandIo.fail',
       "stderrSink.writeln('--timeout 必须是正整数秒');\n    return kExitUsage;":
           '失败绕过 CommandIo.fail',
@@ -573,6 +663,9 @@ void main() {
           'final int exitCode = kExitTempFail;\n'
           'final ExitCode code = failed ? kExitFailure : kExitOk;\n'
           'exitCode = await runFushiCli(args);\n'
+          'typedef CliEntry = Future<ExitCode> Function(List<String> args);\n'
+          'final Map<String, dynamic> m = jsonDecode(s) as Map<String, dynamic>;\n'
+          'final List<int> codes = raw.cast<int>();\n'
           "io.err\n  ..writeln('progress')\n  ..writeln('more');\nreturn kExitOk;",
         ),
         isEmpty,
