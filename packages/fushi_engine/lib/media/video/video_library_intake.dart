@@ -12,7 +12,9 @@
 /// 同一个事务落库实现：
 ///
 /// - [VideoLibraryIntake.admitLocalFiles]：本机文件。身份是归一后的路径，认搬家
-///   （正证据，见 `intake/video_move_identity.dart`），新行记内容指纹；
+///   （正证据，见 `intake/video_move_identity.dart`），新行记内容指纹；用户手动选的单个
+///   文件（[VideoContentIdentity]）路径认不出时再按内容认已在库的同一份视频；选择器交来
+///   的临时副本（[TransientVideoCopy]）只在要落库时才收进持久目录；
 /// - [VideoLibraryIntake.admitDiscTitles]：原盘标题（蓝光 `.mpls` / DVD title 虚拟路径）。
 ///   身份是成员路径，没有文件内容可比，不认搬家、不记指纹；
 /// - [VideoLibraryIntake.admitRemoteReferences]：没有本地文件的引用（流 URL、媒体服务器、
@@ -23,12 +25,15 @@
 /// 同一个事务里落库。
 ///
 /// 身份规则只在这里改。调用方只提供「这一行长什么样」（[VideoRowDraft]，可以依赖解析
-/// 出的 uid：封面文件名、cue 归属、选择器副本目录都按 uid 起名）。
+/// 出的 uid：封面文件名、cue 归属都按 uid 起名）。
 library;
+
+import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show isDiscMemberPath;
 import 'package:fushi_engine/media/video/external_video.dart'
@@ -89,9 +94,25 @@ final class VideoUidIdentity extends VideoIdentity {
   final String uid;
 }
 
+/// 身份是文件内容：用户手动选的单个本机文件（导入对话框）。先与 [VideoPathIdentity] 一样
+/// 按路径认（含搬家）；路径认不出时，在已记内容指纹（`video_content_fingerprints`）的行里
+/// 找**同一份内容**——整文件 SHA-256 相同才算（与搬家同一道门槛，采样指纹相同不算），
+/// 找到就复用那一行（那一行的文件已不在原处、盘还在线时改指到这次的文件）；都没有才按
+/// [uidBase]（缺省按文件名派生）新建。
+///
+/// 为什么不止认路径：iOS 导入模式与安卓降级时选择器交来的是每次路径都不同的临时副本，
+/// 「又选了同一个文件」按路径永远认不出，每选一次就多一行。只服务本机文件
+/// （[LocalVideoFileAdmission]）；来源扫描仍按路径认——同一源里刻意放的两份相同文件
+/// 各是一行。
+final class VideoContentIdentity extends VideoIdentity {
+  const VideoContentIdentity({this.uidBase});
+
+  final String? uidBase;
+}
+
 /// 每次都是新身份：非复用的清单导入（导入对话框选 m3u8 播放列表，每次是一份新合集），
 /// 不与已在库的行合并；uid 由 [uidBase]（缺省按文件名派生）撞了加后缀。对话框的单文件
-/// 按路径认（[VideoPathIdentity]），URL 按流身份认（[VideoUidIdentity]），再导入都复用已有行。
+/// 按内容认（[VideoContentIdentity]），URL 按流身份认（[VideoUidIdentity]），再导入都复用已有行。
 final class FreshVideoIdentity extends VideoIdentity {
   const FreshVideoIdentity({this.uidBase});
 
@@ -105,7 +126,6 @@ final class VideoRowDraft {
     required this.title,
     this.fields = const VideoBooksCompanion(),
     this.cues = const <AudioCue>[],
-    this.storedPath,
   });
 
   final String title;
@@ -115,9 +135,6 @@ final class VideoRowDraft {
 
   /// 解析出的字幕 cue，与行同一事务落库（空 = 不写）。
   final List<AudioCue> cues;
-
-  /// 行上实际存的路径与请求路径不同时给（选择器临时副本按 uid 挪进 app 自有目录）。
-  final String? storedPath;
 }
 
 /// 拿到解析出的 uid（以及要被覆盖的旧行）后产出这一行的内容。只对要新建 / 覆盖的行
@@ -144,15 +161,31 @@ sealed class VideoAdmission {
 }
 
 /// 本机文件。[subtitlePath] 是新位置上的 sidecar 字幕：认出搬家、旧字幕已失效时跟着换。
+/// [transientCopy] 非空 = [path] 是会被系统清掉的临时副本，见 [TransientVideoCopy]。
 final class LocalVideoFileAdmission extends VideoAdmission {
   const LocalVideoFileAdmission({
     required super.path,
     required super.prepare,
     super.identity,
     this.subtitlePath,
+    this.transientCopy,
   });
 
   final String? subtitlePath;
+  final TransientVideoCopy? transientCopy;
+}
+
+/// 请求路径是选择器交来的临时副本（iOS 导入模式 / 安卓没有全文件访问时的 cache 副本，
+/// 反馈 HfXM-ECaE8）：不能原样落库（过一阵会被系统清掉）。
+///
+/// 行要指向这个文件时（新建、外部身份落点覆盖、认出搬家 / 同一份内容的旧行改指），入库
+/// 先经 [adopt] 按最终 uid 把它挪进持久目录，行上存的是 [adopt] 返回的路径；认回已在库、
+/// 文件还在的行时这份副本多余，落库成功后删掉。
+final class TransientVideoCopy {
+  const TransientVideoCopy({required this.adopt});
+
+  /// 把副本挪进 [bookUid] 的持久位置，返回新路径（挪走后原路径不再有文件）。
+  final Future<String> Function(String bookUid) adopt;
 }
 
 /// 原盘标题（蓝光 `.mpls` / DVD title）。
@@ -506,14 +539,20 @@ class VideoLibraryIntake {
         onItem?.call(item.path);
         plans.add(await _resolve(item, snapshot, sourceId, claim));
       }
-      return _db.transaction(() async {
-        final List<VideoAdmissionOutcome> outcomes = <VideoAdmissionOutcome>[
-          for (final _Plan plan in plans) await _commit(plan, sourceId),
-        ];
-        await _applyMovesAndOwnership(snapshot, sourceId);
-        if (alongside != null) await alongside(outcomes);
-        return outcomes;
-      });
+      final List<VideoAdmissionOutcome> outcomes = await _db.transaction(
+        () async {
+          final List<VideoAdmissionOutcome> outcomes = <VideoAdmissionOutcome>[
+            for (final _Plan plan in plans) await _commit(plan, sourceId),
+          ];
+          await _applyMovesAndOwnership(snapshot, sourceId);
+          if (alongside != null) await alongside(outcomes);
+          return outcomes;
+        },
+      );
+      for (final _Plan plan in plans) {
+        await _discardRedundantCopy(plan);
+      }
+      return outcomes;
     }
     // 逐条交替：一条解析完立刻在它自己的事务里落库（与旧扫描器「解析一条落一行」同），
     // 书架逐条出现，峰值内存不随批大小涨，中途崩溃 / 取消时已落成的行留着。跨条的决定
@@ -524,6 +563,7 @@ class VideoLibraryIntake {
       try {
         final _Plan plan = await _resolve(item, snapshot, sourceId, claim);
         outcomes.add(await _db.transaction(() => _commit(plan, sourceId)));
+        await _discardRedundantCopy(plan);
       } on DatabaseWorkCancelledException {
         rethrow;
       } catch (error, stack) {
@@ -555,13 +595,11 @@ class VideoLibraryIntake {
       // 指纹跟着行走：同一份内容，修改时刻按新位置刷新；认定时算过整文件哈希就记
       // 整文件哈希，不降回采样指纹。
       VideoAdmissionKind.moved => plan.withFingerprint(
-        await contentProbe.bestKnown(item.path),
+        await contentProbe.bestKnown(plan.storedPath),
       ),
       // 文件还在原处时就记下指纹：以后搬了家才认得出是同一个文件。
-      VideoAdmissionKind.created ||
-      VideoAdmissionKind.replaced => plan.withFingerprint(
-        await contentProbe.sampled(plan.draft!.storedPath ?? item.path),
-      ),
+      VideoAdmissionKind.created || VideoAdmissionKind.replaced =>
+        plan.withFingerprint(await contentProbe.sampled(plan.storedPath)),
       VideoAdmissionKind.reused => plan,
     };
   }
@@ -575,19 +613,21 @@ class VideoLibraryIntake {
   ) async {
     final String path = item.path;
     final String key = normalizeVideoPath(path);
-    final bool local = item is LocalVideoFileAdmission;
-    final bool physical = local || item is DiscTitleAdmission;
+    final bool physical =
+        item is LocalVideoFileAdmission || item is DiscTitleAdmission;
     switch (item.identity) {
       case VideoUidIdentity(:final String uid):
         final VideoBookRow? existing = s.byUid[uid];
         if (existing != null && !physical) {
           return _Plan.reuse(item, uid);
         }
+        final String stored = await _settledPath(item, uid);
         final VideoRowDraft draft = await item.prepare(uid, existing);
-        s.claimPath(normalizeVideoPath(draft.storedPath ?? path), uid);
+        s.claimPath(normalizeVideoPath(stored), uid);
         return _Plan.write(
           item,
           uid,
+          stored,
           draft,
           existing == null
               ? VideoAdmissionKind.created
@@ -596,24 +636,141 @@ class VideoLibraryIntake {
       case FreshVideoIdentity(:final String? uidBase):
         return _create(item, s, uidBase);
       case VideoPathIdentity(:final String? uidBase):
-        final String? liveUid = s.uidByPath[key];
-        if (local) {
-          final _Plan? moved = await _resolveMove(
-            item,
-            s,
-            key: key,
-            liveUid: liveUid,
+        return await _resolveByPath(item, s, key, sourceId, claim) ??
+            await _create(item, s, uidBase);
+      case VideoContentIdentity(:final String? uidBase):
+        if (item is! LocalVideoFileAdmission) {
+          throw ArgumentError.value(
+            path,
+            'item',
+            'VideoContentIdentity only identifies local video files',
           );
-          if (moved != null) return moved;
         }
-        if (liveUid != null) {
-          if (physical) s.considerReown(liveUid, path, sourceId);
-          if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
-            s.claimIfUnowned(liveUid);
-          }
-          return _Plan.reuse(item, liveUid);
+        return await _resolveByPath(item, s, key, sourceId, claim) ??
+            await _resolveByContent(item, s, sourceId, claim) ??
+            await _create(item, s, uidBase);
+    }
+  }
+
+  /// 按归一路径认（[VideoPathIdentity]，也是 [VideoContentIdentity] 的第一步）：本机文件
+  /// 先认搬家，再认同路径已在库的行；都不是为 null。
+  Future<_Plan?> _resolveByPath(
+    VideoAdmission item,
+    _Snapshot s,
+    String key,
+    int? sourceId,
+    VideoSourceClaim claim,
+  ) async {
+    final bool physical =
+        item is LocalVideoFileAdmission || item is DiscTitleAdmission;
+    final String? liveUid = s.uidByPath[key];
+    if (item is LocalVideoFileAdmission) {
+      final _Plan? moved = await _resolveMove(
+        item,
+        s,
+        key: key,
+        liveUid: liveUid,
+      );
+      if (moved != null) return moved;
+    }
+    if (liveUid == null) return null;
+    if (physical) s.considerReown(liveUid, item.path, sourceId);
+    if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
+      s.claimIfUnowned(liveUid);
+    }
+    return _Plan.reuse(item, liveUid);
+  }
+
+  /// [VideoContentIdentity] 的第二步：已记内容指纹的行里有没有与 [item] 同一份内容的
+  /// （[_sameContent]）。有且文件还在 → 复用；文件已不在、盘在线 → 改指到这次的文件
+  /// （进度 / cue / 标签 / 合集全在原 uid 上）；文件所在的盘不在线 → 不认（盘回来时旧行
+  /// 仍指着它，与搬家判据同一条「盘不在线不是搬家」）。都没有为 null。
+  Future<_Plan?> _resolveByContent(
+    LocalVideoFileAdmission item,
+    _Snapshot s,
+    int? sourceId,
+    VideoSourceClaim claim,
+  ) async {
+    final int? size = await _localFileSize(item.path);
+    if (size == null) return null;
+    for (final VideoContentFingerprintRow known in (await s.fingerprints(
+      _db,
+    )).values) {
+      if (known.fileSizeBytes != size) continue;
+      final VideoBookRow? row = s.byUid[known.bookUid];
+      if (row == null || !isVideoContentFingerprintCandidate(row)) continue;
+      if (!await _sameContent(known, row, item.path)) continue;
+      if (await File(row.videoPath).exists()) {
+        if (sourceId != null && claim == VideoSourceClaim.unownedRows) {
+          s.claimIfUnowned(row.bookUid);
         }
-        return _create(item, s, uidBase);
+        return _Plan.reuse(item, row.bookUid);
+      }
+      if (!await _rootOnline(row.videoPath)) continue;
+      return _planMove(item, s, row);
+    }
+    return null;
+  }
+
+  /// 库里记着指纹 [known] 的行 [row] 与 [path] 上的文件是不是同一份内容。只认整文件
+  /// SHA-256 相同：[known] 是整文件哈希直接比（[matchVideoContent]）；[known] 只是采样
+  /// 指纹（后台还没升级到）且采样相同时，[row] 的文件还在就两边各整份算一次再比，
+  /// 不在就不认。
+  Future<bool> _sameContent(
+    VideoContentFingerprintRow known,
+    VideoBookRow row,
+    String path,
+  ) async {
+    switch (await matchVideoContent(
+      known,
+      path,
+      sampledOf: contentProbe.sampled,
+      fullHashOf: contentProbe.full,
+    )) {
+      case VideoContentMatch.same:
+        return true;
+      case VideoContentMatch.different:
+      case VideoContentMatch.unknown:
+        return false;
+      case VideoContentMatch.unconfirmed:
+        final VideoContentFingerprint? mine = await contentProbe.full(path);
+        if (mine == null || !mine.isFullHash) return false;
+        final VideoContentFingerprint? theirs = await contentProbe.full(
+          row.videoPath,
+        );
+        return theirs != null &&
+            theirs.isFullHash &&
+            theirs.sizeBytes == mine.sizeBytes &&
+            theirs.value == mine.value;
+    }
+  }
+
+  /// 行要指向 [item] 的文件时实际存的路径：临时副本（[TransientVideoCopy]）先按 [uid]
+  /// 收进持久目录，算过的指纹跟着转过去；其余就是请求路径。
+  Future<String> _settledPath(VideoAdmission item, String uid) async {
+    final TransientVideoCopy? copy = item is LocalVideoFileAdmission
+        ? item.transientCopy
+        : null;
+    if (copy == null) return item.path;
+    final String stored = await copy.adopt(uid);
+    if (stored != item.path) await contentProbe.relocated(item.path, stored);
+    return stored;
+  }
+
+  /// 认回已在库、文件还在的行后，这次交来的临时副本（[TransientVideoCopy]）多余：删掉，
+  /// 不在选择器缓存里留一份整片视频。删不掉只记日志——行已落成，副本由系统清缓存时带走。
+  Future<void> _discardRedundantCopy(_Plan plan) async {
+    final VideoAdmission item = plan.item;
+    if (plan.kind != VideoAdmissionKind.reused ||
+        item is! LocalVideoFileAdmission ||
+        item.transientCopy == null) {
+      return;
+    }
+    try {
+      final File copy = File(item.path);
+      if (await copy.exists()) await copy.delete();
+    } on FileSystemException catch (error, stack) {
+      engineLog.log('VideoLibraryIntake.discardRedundantCopy', error, stack);
     }
   }
 
@@ -627,9 +784,10 @@ class VideoLibraryIntake {
       s.taken,
     );
     s.taken.add(uid);
+    final String stored = await _settledPath(item, uid);
     final VideoRowDraft draft = await item.prepare(uid, null);
-    s.claimPath(normalizeVideoPath(draft.storedPath ?? item.path), uid);
-    return _Plan.write(item, uid, draft, VideoAdmissionKind.created);
+    s.claimPath(normalizeVideoPath(stored), uid);
+    return _Plan.write(item, uid, stored, draft, VideoAdmissionKind.created);
   }
 
   /// BUG-2979 / BUG-4820 / BUG-5530：同文件名族的旧行文件已经不在原处，**而且有正证据**
@@ -637,7 +795,7 @@ class VideoLibraryIntake {
   /// 把旧行并进新路径上已建出的 `X (2)`（返回 null，交给路径复用）。光凭「旧文件没了」
   /// 不算：扫描不回收已删文件的行，删掉 A 剧再放进 B 剧的 `01.mkv` 时旧文件同样不在。
   Future<_Plan?> _resolveMove(
-    VideoAdmission item,
+    LocalVideoFileAdmission item,
     _Snapshot s, {
     required String key,
     required String? liveUid,
@@ -661,12 +819,21 @@ class VideoLibraryIntake {
       s.merges.add((stale: candidate, liveUid: liveUid));
       return null;
     }
-    // 首次扫到搬家后的文件：原行改指新路径，进度 / 字幕 cue / 标签 / 合集归属 / 统计全在
-    // 原 bookUid 上，原样保住。字幕 sidecar 只在旧字幕已失效、新位置有字幕时才跟着换。
-    final String? newSubtitle = item is LocalVideoFileAdmission
-        ? item.subtitlePath
-        : null;
-    s.moves[candidate.videoPath] = item.path;
+    return _planMove(item, s, candidate);
+  }
+
+  /// 原行 [candidate] 改指 [item] 的文件（搬家 / 同一份内容的旧行）：进度 / 字幕 cue /
+  /// 标签 / 合集归属 / 统计全在原 bookUid 上，原样保住。字幕 sidecar 只在旧字幕已失效、
+  /// 新位置有字幕时才跟着换。临时副本先收进 [candidate] 的持久目录再改指。
+  Future<_Plan> _planMove(
+    LocalVideoFileAdmission item,
+    _Snapshot s,
+    VideoBookRow candidate,
+  ) async {
+    s.moveCandidates.remove(candidate.bookUid);
+    final String stored = await _settledPath(item, candidate.bookUid);
+    final String? newSubtitle = item.subtitlePath;
+    s.moves[candidate.videoPath] = stored;
     if (newSubtitle != null &&
         await isDeadLocalVideoCompanion(candidate.subtitleSource)) {
       s.moves[candidate.subtitleSource!] = newSubtitle;
@@ -674,7 +841,7 @@ class VideoLibraryIntake {
     s.moves.addAll(
       await movedVideoCompanionFiles(
         oldVideoPath: candidate.videoPath,
-        newVideoPath: item.path,
+        newVideoPath: stored,
         candidates: <String?>[
           candidate.coverPath,
           candidate.secondarySubtitleSource,
@@ -683,8 +850,8 @@ class VideoLibraryIntake {
       ),
     );
     s.movedUids.add(candidate.bookUid);
-    s.claimPath(key, candidate.bookUid);
-    return _Plan.moved(item, candidate.bookUid);
+    s.claimPath(normalizeVideoPath(stored), candidate.bookUid);
+    return _Plan.moved(item, candidate.bookUid, stored);
   }
 
   /// 一条请求落库（调用方已开好事务）。
@@ -736,7 +903,7 @@ class VideoLibraryIntake {
           !draft.fields.title.present,
       'identity columns belong to VideoLibraryIntake',
     );
-    final String storedPath = draft.storedPath ?? item.path;
+    final String storedPath = plan.storedPath;
     final bool created = plan.kind == VideoAdmissionKind.created;
     await _db.upsertVideoBook(
       draft.fields.copyWith(
@@ -842,6 +1009,27 @@ class VideoLibraryIntake {
   }
 }
 
+/// [path] 的字节数；不是普通文件 / 读不到为 null。
+Future<int?> _localFileSize(String path) async {
+  try {
+    final FileStat stat = await File(path).stat();
+    return stat.type == FileSystemEntityType.file ? stat.size : null;
+  } on FileSystemException {
+    return null;
+  }
+}
+
+/// [path] 所在的盘根在线（移动硬盘没插、网络盘没挂时文件「不在」不说明什么）。
+Future<bool> _rootOnline(String path) async {
+  final String root = p.rootPrefix(path);
+  if (root.isEmpty) return false;
+  try {
+    return await Directory(root).exists();
+  } on FileSystemException {
+    return false;
+  }
+}
+
 /// 本机文件内容指纹的一次性计算缓存：搬家判据、入库记账、扫描后的补算共用。
 class VideoContentProbe {
   VideoContentProbe({
@@ -872,29 +1060,64 @@ class VideoContentProbe {
   /// 算过整文件哈希就用它，否则采样指纹（拍板台 hbk-audit-004-video-move-full-hash）。
   Future<VideoContentFingerprint?> bestKnown(String path) async =>
       _full[path] ?? await sampled(path);
+
+  /// [from] 上的文件原样挪到了 [to]（选择器临时副本收进持久目录）：内容没变，算过的
+  /// 指纹按新位置的修改时刻转过去，不重读。新位置字节数对不上（挪的途中出了岔子）就
+  /// 不转，到时按新位置重算。
+  Future<void> relocated(String from, String to) async {
+    final FileStat stat;
+    try {
+      stat = await File(to).stat();
+    } on FileSystemException {
+      return;
+    }
+    VideoContentFingerprint? moved(VideoContentFingerprint? f) =>
+        f == null || f.sizeBytes != stat.size
+        ? null
+        : VideoContentFingerprint(
+            sizeBytes: stat.size,
+            modifiedAtMs: stat.modified.millisecondsSinceEpoch,
+            value: f.value,
+          );
+    final VideoContentFingerprint? sampledThere = moved(_sampled[from]);
+    if (sampledThere != null) _sampled[to] = sampledThere;
+    final VideoContentFingerprint? fullThere = moved(_full[from]);
+    if (fullThere != null) _full[to] = fullThere;
+  }
 }
 
 /// 一条请求的解析结果。
 final class _Plan {
   _Plan.reuse(this.item, this.bookUid)
     : kind = VideoAdmissionKind.reused,
+      storedPath = item.path,
       draft = null,
       fingerprint = null;
-  _Plan.moved(this.item, this.bookUid)
+  _Plan.moved(this.item, this.bookUid, this.storedPath)
     : kind = VideoAdmissionKind.moved,
       draft = null,
       fingerprint = null;
-  _Plan.write(this.item, this.bookUid, VideoRowDraft this.draft, this.kind)
-    : fingerprint = null;
+  _Plan.write(
+    this.item,
+    this.bookUid,
+    this.storedPath,
+    VideoRowDraft this.draft,
+    this.kind,
+  ) : fingerprint = null;
   _Plan._withFingerprint(_Plan plan, this.fingerprint)
     : item = plan.item,
       bookUid = plan.bookUid,
       kind = plan.kind,
+      storedPath = plan.storedPath,
       draft = plan.draft;
 
   final VideoAdmission item;
   final String bookUid;
   final VideoAdmissionKind kind;
+
+  /// 行上存的路径：一般就是请求路径，临时副本（[TransientVideoCopy]）是收进持久目录后的
+  /// 路径。复用的行不改路径，这里只是请求路径。
+  final String storedPath;
   final VideoRowDraft? draft;
 
   /// 本机文件落库时要记的内容指纹（事务外算好，见 [VideoLibraryIntake._resolve]）。

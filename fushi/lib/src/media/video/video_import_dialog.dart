@@ -678,32 +678,39 @@ class _VideoImportDialogState extends State<VideoImportDialog>
         await _runVideoImportCoverMutation((bool allowAutoCover) async {
           CoverMetaStore? coverMetaStore;
           String? coverPath;
-          // 按路径认身份：同一文件已在库（含搬家认回的旧行）就复用那一行，不再建重复
-          // 行（TODO-079 同类）；身份与落库交给入库单一入口。
+          // 行上存的视频路径：真实路径原样；选择器临时副本由入库按最终 uid 收进持久目录
+          // 后改成新路径（反馈 HfXM-ECaE8）。
+          String videoPath = pickedVideoPath;
+          // 按内容认身份：同一路径 / 同一份内容（移动端选择器每次给的是路径不同的临时
+          // 副本）已在库就复用那一行，不再每选一次建一行；身份与落库交给入库单一入口。
           admitted =
               (await VideoLibraryIntake(widget.repo.database).admitLocalFiles(
                 <LocalVideoFileAdmission>[
                   LocalVideoFileAdmission(
                     path: pickedVideoPath,
-                    identity: const VideoPathIdentity(),
+                    identity: const VideoContentIdentity(),
+                    transientCopy: pickedIsRealPath
+                        ? null
+                        : TransientVideoCopy(
+                            adopt: (String uid) async {
+                              videoPath = await adoptPickedVideoCopy(
+                                pickedPath: pickedVideoPath,
+                                isRealPath: false,
+                                bookUid: uid,
+                                copiesRoot: await enginePaths
+                                    .pickedVideoCopiesDirectory(),
+                              );
+                              if (mounted) {
+                                // 源副本已被挪走：后续失败重试必须指向新位置。
+                                setState(() {
+                                  _videoPath = videoPath;
+                                  _videoPathIsRealPath = true;
+                                });
+                              }
+                              return videoPath;
+                            },
+                          ),
                     prepare: (String uid, VideoBookRow? existing) async {
-                      // 临时副本先挪进 app 自有持久目录，落库的是新路径（反馈
-                      // HfXM-ECaE8）。
-                      final String videoPath = await adoptPickedVideoCopy(
-                        pickedPath: pickedVideoPath,
-                        isRealPath: pickedIsRealPath,
-                        bookUid: uid,
-                        copiesRoot: await enginePaths
-                            .pickedVideoCopiesDirectory(),
-                      );
-                      if (videoPath != pickedVideoPath && mounted) {
-                        // 源副本已被挪走：后续失败重试必须指向新位置。
-                        setState(() {
-                          _videoPath = videoPath;
-                          _videoPathIsRealPath = true;
-                        });
-                      }
-
                       String? format;
                       List<AudioCue> cues = const <AudioCue>[];
                       if (subtitlePath != null) {
@@ -735,7 +742,6 @@ class _VideoImportDialogState extends State<VideoImportDialog>
                             );
                       return VideoRowDraft(
                         title: p.basenameWithoutExtension(videoPath),
-                        storedPath: videoPath,
                         cues: cues,
                         // 未选外挂字幕：标记用内嵌默认轨（track 0），不写 cue——字幕靠
                         // libmpv 画面渲染，cue 级功能（高亮/句导航）无数据（Phase 0 已知

@@ -1,5 +1,5 @@
-// 导入对话框手动导入单个本地视频按路径认身份（架构重构 E4，集成方拍板）：同一路径再导入
-// 复用已有行，不再建 `X (2)` 重复行；复用时选了外挂字幕就挂到那一行（与主页拖字幕到
+// 导入对话框手动导入单个本地视频按内容认身份（架构重构 E4，集成方拍板）：同一路径或另一
+// 路径上的同一份内容再导入都复用已有行，不再建 `X (2)` 重复行；复用时选了外挂字幕就挂到那一行（与主页拖字幕到
 // 视频卡同一条链路），不另建条目、不记「新增」活动。
 //
 // 经真实 `_doImport` 路径（对话框确认按钮），封面与 ffmpeg 只在新建时的 prepare 里跑，
@@ -78,6 +78,7 @@ void main() {
   Future<String?> importThroughDialog(
     WidgetTester tester, {
     String? subtitlePath,
+    String? pickedPath,
   }) async {
     late BuildContext hostContext;
     final _PopObserver popped = _PopObserver();
@@ -99,7 +100,7 @@ void main() {
     final MaterialPageRoute<String> route = MaterialPageRoute<String>(
       builder: (_) => VideoImportDialog(
         repo: repo,
-        initialVideoPath: videoPath,
+        initialVideoPath: pickedPath ?? videoPath,
         initialSubtitlePath: subtitlePath,
       ),
     );
@@ -141,6 +142,25 @@ void main() {
     expect(uid, existing);
     final List<VideoBookRow> rows = (await tester.runAsync(db.allVideoBooks))!;
     expect(rows.map((VideoBookRow r) => r.bookUid), <String>[existing]);
+  });
+
+  testWidgets('另一路径上的同一份内容（移动端每次选到的临时副本路径都不同）复用已有行', (
+    WidgetTester tester,
+  ) async {
+    final String existing = await seedExistingRow(tester);
+    final File copy = File(p.join(tmp.path, 'picker_cache', 'x1', 'ep01.mkv'))
+      ..createSync(recursive: true);
+    copy.writeAsBytesSync(File(videoPath).readAsBytesSync());
+
+    final String? uid = await importThroughDialog(
+      tester,
+      pickedPath: copy.path,
+    );
+
+    expect(uid, existing);
+    final List<VideoBookRow> rows = (await tester.runAsync(db.allVideoBooks))!;
+    expect(rows.map((VideoBookRow r) => r.bookUid), <String>[existing]);
+    expect(rows.single.videoPath, videoPath);
   });
 
   testWidgets('复用已有行时选了外挂字幕：挂到那一行，不另建条目', (WidgetTester tester) async {
