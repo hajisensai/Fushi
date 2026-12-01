@@ -761,7 +761,11 @@ class _EngineClient {
     await _scheduler.drain();
     // 引擎 isolate 从没起过：没有句柄可销毁，不为销毁专门拉起它。
     if (_worker == null && _starting == null) return;
-    await request<void>(const _CmdDispose());
+    try {
+      await request<void>(const _CmdDispose());
+    } on FushiBackgroundLookupException {
+      // 引擎 isolate 在释放途中没了：句柄随它一起不在了，释放已经达成，不把判死抛给调用方。
+    }
   }
 
   static Future<void> shutdown() {
