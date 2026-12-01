@@ -478,6 +478,15 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     );
   }
 
+  /// 进度仓的落库位置 → wire 面貌（无精确锚为 -1，与 [getBookProgress] 读行同口径）。
+  static RemoteBookProgress _remoteBookProgressOf(ReaderPosition p) =>
+      RemoteBookProgress(
+        sectionIndex: p.sectionIndex,
+        normCharOffset: p.normCharOffset,
+        charOffset: p.charOffset ?? -1,
+        updatedAtMs: p.updatedAt,
+      );
+
   /// 全库书籍进度一次读齐（[BookProgressBatchHost]，反馈 kM-Gb_Xnu-）。
   ///
   /// 与 [getBookProgress] 同口径：wire 键 bookKey 经 epub_books 换算成本地 uid，
@@ -555,27 +564,49 @@ final class LocalBookLibraryHost extends _LibraryHostModule
               expected: expected,
               nowMs: DateTime.now().millisecondsSinceEpoch,
             );
-        if (decision.result == LiveWriteResult.applied) {
-          final RemoteBookProgress next = decision.next;
-          // 裁决（寄存器语义）对着同一事务里刚读到的 current 做出，落地经进度仓的
-          // 比较后写入：current 就是现行行，前置条件恒成立，写入与广播走同一个写口。
-          await ReaderProgressStore(_db).commit(
-            AdoptedProgressWrite(
-              bookUid: hostBook.uid,
-              sectionIndex: next.sectionIndex,
-              normCharOffset: next.normCharOffset,
-              charAnchor: next.charOffset >= 0
-                  ? ReaderCharAnchor.exact(next.charOffset)
-                  : ReaderCharAnchor.none,
-              sourceStamp: next.updatedAtMs,
-              guard: DecidedAgainst(current.updatedAtMs),
-            ),
+        if (decision.result != LiveWriteResult.applied) {
+          outcome = LiveBookProgressWriteOutcome(
+            result: decision.result,
+            current: decision.next,
           );
+          return;
         }
-        outcome = LiveBookProgressWriteOutcome(
-          result: decision.result,
-          current: decision.next,
-        );
+        final RemoteBookProgress next = decision.next;
+        // 裁决（寄存器语义）对着同一事务里刚读到的 current 做出，落地经进度仓的
+        // 比较后写入，写入与广播走同一个写口。回给对端的是进度仓的结论：写进去了就回
+        // 落库后的那一行；被挡下（本端在判定后变了）就回前置条件不符与现行行，绝不在
+        // 没落库时告诉对端「已落地」。
+        final ReaderProgressOutcome landed = await ReaderProgressStore(_db)
+            .commit(
+              AdoptedProgressWrite(
+                bookUid: hostBook.uid,
+                sectionIndex: next.sectionIndex,
+                normCharOffset: next.normCharOffset,
+                charAnchor: next.charOffset >= 0
+                    ? ReaderCharAnchor.exact(next.charOffset)
+                    : ReaderCharAnchor.none,
+                sourceStamp: next.updatedAtMs,
+                guard: DecidedAgainst(current.updatedAtMs),
+              ),
+            );
+        outcome = switch (landed) {
+          ReaderProgressWritten(:final ReaderPosition position) =>
+            LiveBookProgressWriteOutcome(
+              result: LiveWriteResult.applied,
+              current: _remoteBookProgressOf(position),
+            ),
+          ReaderProgressKept(current: final ReaderPosition? now) =>
+            LiveBookProgressWriteOutcome(
+              result: LiveWriteResult.preconditionFailed,
+              current: now == null
+                  ? RemoteBookProgress.empty
+                  : _remoteBookProgressOf(now),
+            ),
+          // 只有会话写入会判「已在位」，外来写入不会。
+          ReaderProgressAligned() => throw StateError(
+            'adopted progress write reported aligned',
+          ),
+        };
       }),
     );
     return outcome;

@@ -36,10 +36,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4910 条。点号进各自文件。
+> 共 4911 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5735](bugs/BUG-5735-reader-progress-landing-broadcast-before-outer-commit.md) | 🚧 | 🚧 | 进度仓的落地广播在调用方的外层事务提交前就发出 |
 | [BUG-5697](bugs/BUG-5697-sync-kind-register-shape-column.md) | 🚧 | 🚧 | 同步种类描述表没有标注进度类种类的寄存器形态 |
 | [BUG-5657](bugs/BUG-5657-narrowed-boundary-runtime-errors.md) | 🚧 | 🚧 | 收窄成 on Exception 的错误边界下游仍有以 Error 抛出的运行期失败 |
 | [BUG-5656](bugs/BUG-5656-reader-restore-watchdog-fallback.md) | 🚧 | 🚧 | 恢复看门狗 8s 仍是 JS 永不回报时的兜底，缺「引擎活着却不回执」的根因信号 |

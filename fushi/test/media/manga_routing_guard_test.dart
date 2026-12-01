@@ -111,8 +111,13 @@ void main() {
     );
     // charOffset 传 null 会掉进 EPUB 专用的「跨 section 精确锚失效」启发式；
     // spread 传 0，webtoon 存页内滚动千分比。
+    // 落库与外部落地的裁决共用 _progressAnchor（同一个完整位置，BUG-5655 复审）。
     expect(
-      src.contains('charAnchor: ReaderCharAnchor.exact(isWebtoon'),
+      src.contains('charAnchor: _progressAnchor(fraction)') &&
+          src.contains(
+            'ReaderCharAnchor _progressAnchor(double fraction) => '
+            'ReaderCharAnchor.exact(',
+          ),
       isTrue,
       reason: '必须显式传精确锚（spread 0 / webtoon 千分比），不能传 unmeasured',
     );

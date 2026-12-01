@@ -137,6 +137,79 @@ Future<void> f(FushiDatabase db, ReaderPositionsCompanion row) async {
         t.lintAt(src, 'row', occurrence: 1),
       ]);
     },
+    // 复审变异（BUG-5655 返修）：drift 的 manager API 绕开表对象 / companion 也能写这张表。
+    'managers_delete_reported': (ReaderPositionWriterTest t) async {
+      const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Future<void> f(FushiDatabase db) async {
+  await db.managers.readerPositions.filter((byUid) => byUid).delete();
+}
+''';
+      final String path = t.writePackageFile('lib/src/sync/x.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'readerPositions'),
+        t.lintAt(src, 'byUid', occurrence: 1),
+      ]);
+    },
+    'managers_update_reported': (ReaderPositionWriterTest t) async {
+      const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Future<void> f(FushiDatabase db) async {
+  await db.managers.readerPositions.update((o) => o);
+}
+''';
+      final String path = t.writePackageFile('lib/src/sync/x.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'readerPositions'),
+      ]);
+    },
+    'managers_create_reported': (ReaderPositionWriterTest t) async {
+      const String src = '''
+import 'package:fushi_core/fushi_core.dart';
+
+Future<void> f(FushiDatabase db) async {
+  await db.managers.readerPositions.create((o) => o);
+}
+''';
+      final String path = t.writePackageFile('lib/src/sync/x.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'readerPositions'),
+      ]);
+    },
+    // 复审（BUG-5655 返修）：备份合并曾用手写 SQL 对这张表做 LWW、绕开进度仓。改这张表
+    // 的 SQL 每处各计一个；只读的 SELECT / JOIN、不流到执行原语的散文不算。
+    'rawSql_writes_reported_reads_clean': (ReaderPositionWriterTest t) async {
+      const String src = r'''
+import 'package:drift/drift.dart';
+
+const String _t = 'reader_positions';
+
+Future<void> f(DatabaseConnectionUser db, String src) async {
+  await db.customStatement('UPDATE reader_positions SET section_index = 1');
+  await db.customStatement('INSERT INTO "main"."reader_positions" (a) '
+      'SELECT a FROM $src.reader_positions AS s');
+  await db.customStatement('DELETE FROM ' + _t);
+  await db.customStatement('REPLACE INTO reader_positions (a) VALUES (1)');
+  db.customSelect('SELECT * FROM reader_positions');
+  db.customSelect('SELECT * FROM media JOIN reader_positions p ON p.a = 1');
+  print('DELETE FROM reader_positions');
+}
+''';
+      final String path = t.writePackageFile('lib/src/sync/x.dart', src);
+      final int insertAt = src.indexOf("'INSERT INTO");
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, "'UPDATE reader_positions SET section_index = 1'"),
+        t.lintAt(
+          src,
+          "'INSERT INTO",
+          length: src.indexOf("AS s'") + "AS s'".length - insertAt,
+        ),
+        t.lintAt(src, "'DELETE FROM ' + _t"),
+        t.lintAt(src, "'REPLACE INTO reader_positions (a) VALUES (1)'"),
+      ]);
+    },
     'sameNameElsewhere_reads_docs_clean': (ReaderPositionWriterTest t) async {
       final String path = t.writePackageFile(_otherPage, '''
 import 'package:fushi_audio/fushi_audio.dart';
@@ -293,6 +366,14 @@ class PageState {
         reason: kind,
       );
     }
+    // 手写 SQL 改这张表只有备份导出清空副本一处；备份合并经进度仓提交，不在账上。
+    expect(
+      <String>[
+        for (final Allowance a in ReaderPositionWriters.exemptions)
+          if (a.kind == ReaderPositionWriters.sqlKind) '${a.path}:${a.count}',
+      ],
+      <String>['fushi/lib/src/sync/backup_service.dart:1'],
+    );
     expect(
       ReaderPositionWriters.ledger.uncounted[ReaderPositionWriters.ownerKind],
       <String>[ReaderPositionWriters.driverEntry],
@@ -333,8 +414,30 @@ class ReaderPositionWriterTest extends FushiRuleTest {
   @override
   void setUp() {
     rule = ReaderPositionSingleWriter();
+    newPackage('drift').addFile('lib/drift.dart', '''
+class DatabaseConnectionUser {
+  Future<void> customStatement(String sql, [List<Object?>? args]) async {}
+  Object customSelect(String sql, {List<Object?> variables = const []}) => 1;
+}
+''');
     newPackage('fushi_core').addFile('lib/fushi_core.dart', r'''
 class $ReaderPositionsTable {}
+
+class $$ReaderPositionsTableFilterComposer {}
+
+class $$ReaderPositionsTableTableManager {
+  $$ReaderPositionsTableTableManager filter(
+    Object Function($$ReaderPositionsTableFilterComposer f) where,
+  ) => this;
+  Future<int> delete() async => 0;
+  Future<int> update(Object Function(Object o) set) async => 0;
+  Future<int> create(Object Function(Object o) row) async => 0;
+}
+
+class $FushiDatabaseManager {
+  $$ReaderPositionsTableTableManager get readerPositions =>
+      $$ReaderPositionsTableTableManager();
+}
 
 class ReaderPositionsCompanion {
   const ReaderPositionsCompanion.insert({required String bookUid});
@@ -348,6 +451,7 @@ mixin _FushiDbLibrary {
   $ReaderPositionsTable get readerPositions => $ReaderPositionsTable();
   InsertStatement into(Object table) => InsertStatement();
   Future<void> upsertReaderPosition(ReaderPositionsCompanion pos) async {}
+  $FushiDatabaseManager get managers => $FushiDatabaseManager();
 }
 
 class FushiDatabase with _FushiDbLibrary {}

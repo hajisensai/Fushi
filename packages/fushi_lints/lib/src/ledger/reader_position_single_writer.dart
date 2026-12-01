@@ -5,8 +5,9 @@ import 'ledger.dart';
 ///
 /// 两层不变式：
 /// - **库层**（全 app 作用域）：`reader_positions` 只经单一进度仓 `ReaderProgressStore`
-///   （`fushi_audio`）写入。数据库写入 API、表对象、companion 在进度仓之外一处都没有
-///   （BUG-5655 收口后存量为 0）。
+///   （`fushi_audio`）写入。数据库写入 API、表对象、companion、manager API 在进度仓之外
+///   一处都没有（BUG-5655 收口后存量为 0）；手写 SQL 改这张表只有备份导出清空副本里的
+///   进度一处（[sqlKind]）。
 /// - **页面层**（[pagePrefixes]）：阅读器页面只有一个位置所有者，没有位置的镜像字段
 ///   （架构重构 G1）。
 ///
@@ -22,6 +23,10 @@ abstract final class ReaderPositionWriters {
   /// 直接碰 `reader_positions` 表对象或它的 companion（drift 的 `into` / `update` /
   /// `delete` / `select`、手拼行）。读走数据层的读 API，写走进度仓。
   static const String tableKind = 'positionTable';
+
+  /// 值流到 drift / sqlite3 执行原语的手写 SQL 里改 `reader_positions` 的表引用
+  /// （`INSERT` / `REPLACE INTO`、`UPDATE`、`DELETE FROM`、DDL）。
+  static const String sqlKind = 'positionSql';
 
   /// 新建阅读位置的所有者（`ReadingPositionMachine` / `ReadingPositionDriver`）。只在
   /// [pagePrefixes] 下判。
@@ -124,6 +129,12 @@ abstract final class ReaderPositionWriters {
       1,
       '外部阅读器（Hoshi）备份导入（来源更新才落）',
     ),
+    Allowance(
+      'fushi/lib/src/sync/backup_service.dart',
+      sqlKind,
+      1,
+      '备份导出：没勾「进度」时清空导出副本里的 reader_positions（副本库，不是本库的进度写者）',
+    ),
     // ALLOWANCES-END
   ];
 
@@ -137,7 +148,14 @@ abstract final class ReaderPositionWriters {
       'packages/fushi_engine/lib/',
       'packages/fushi_server/lib/',
     ],
-    kinds: <String>{writeKind, tableKind, ownerKind, mirrorKind, commitKind},
+    kinds: <String>{
+      writeKind,
+      tableKind,
+      sqlKind,
+      ownerKind,
+      mirrorKind,
+      commitKind,
+    },
     allowances: exemptions,
     uncounted: <String, List<String>>{
       ownerKind: <String>[driverEntry],

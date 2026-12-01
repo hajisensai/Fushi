@@ -30,7 +30,12 @@ import 'package:fushi_audio/fushi_audio_core.dart'
         AudiobookStorage,
         DecidedAgainst,
         ReaderCharAnchor,
+        ReaderPosition,
+        ReaderProgressAligned,
+        ReaderProgressKept,
+        ReaderProgressOutcome,
         ReaderProgressStore,
+        ReaderProgressWritten,
         readTextWithEncoding;
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
     show isStandaloneSubtitleBook, srtBookHasGeneratedBody;
@@ -65,7 +70,6 @@ import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart
 import 'package:fushi_engine/media/source_library/source_library_row.dart'
     show SourceLibraryRow;
 import 'package:fushi_engine/sync/library_host_modules.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';

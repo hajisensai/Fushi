@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_merge_engine.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 
 import 'temp_dir_cleanup.dart';
 

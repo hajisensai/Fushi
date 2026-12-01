@@ -7,6 +7,7 @@ import 'package:analyzer/error/error.dart';
 
 import '../ledger/reader_position_single_writer.dart';
 import '../ratchet.dart';
+import 'sql_text.dart';
 
 /// `reader_positions` 只经单一进度仓写入（BUG-5655），阅读器页面里阅读位置只有一个所有者
 /// （架构重构 G1）。
@@ -20,10 +21,17 @@ import '../ratchet.dart';
 /// 判据全部按**解析出的元素与静态类型**认，不按写法：
 /// - [ReaderPositionWriters.writeKind]：引用（调用、tear-off、级联、前缀导入、子类继承来的
 ///   同一成员）解析到 fushi_core 数据库的 `upsertReaderPosition`。
-/// - [ReaderPositionWriters.tableKind]：静态类型是这张表的 drift 表对象
-///   （`$ReaderPositionsTable`）或 companion（`ReaderPositionsCompanion`）的新建或引用。
-///   drift 的 `into` / `update` / `delete` / `batch` 都要拿表对象或 companion，所以「绕开
-///   写入 API 直接写表」一定命中这一条，不用枚举 drift 的方法名。
+/// - [ReaderPositionWriters.tableKind]：静态类型是 drift 为这张表生成的类——表对象
+///   （`$ReaderPositionsTable`）、companion（`ReaderPositionsCompanion`），以及 manager API
+///   的一族（名字以 `$$ReaderPositionsTable` 开头：`TableManager` / `FilterComposer` /
+///   `OrderingComposer` 等）——的新建或引用，按声明库（fushi_core）认。drift 的 `into` /
+///   `update` / `delete` / `batch` 要拿表对象或 companion，`db.managers.readerPositions`
+///   的 `create` / `update` / `delete` 要先拿到 manager，所以「绕开写入 API 直接写表」一定
+///   命中这一条，不用枚举 drift 的方法名。
+/// - [ReaderPositionWriters.sqlKind]：值流到 drift / sqlite3 执行原语的 SQL 文本（求值后）
+///   里，会改 `reader_positions` 的表引用（`INSERT` / `REPLACE INTO`、`UPDATE`、
+///   `DELETE FROM`、DDL），每处各算一个。识别口径与 `fushi_preferences_via_prefs_core` 的
+///   sql 类共用一份（`sql_text.dart`）；只读的 `SELECT … FROM reader_positions` 不算。
 /// - [ReaderPositionWriters.commitKind]：引用解析到 fushi_audio 进度仓的
 ///   `ReaderProgressStore.commit` / `ReaderProgressSession.commit`（及子类继承的同一成员）。
 /// - [ReaderPositionWriters.ownerKind]（只在页面层）：新建 `ReadingPositionMachine` /
@@ -32,14 +40,16 @@ import '../ratchet.dart';
 ///   类型（含可空、泛型实参、record 字段）里有位置机的值类型或落库模型 `ReaderPosition`。
 ///
 /// 放行只在账本：进度仓本身不计写入与表；每个向进度仓提交的地方各一行额度；页面的位置
-/// 所有者额度 1。额度按文件计，同一文件里多出一处就整文件报。
+/// 所有者额度 1；手写 SQL 只有备份导出时清空副本里的进度（不是本库的进度写者）。额度按
+/// 文件计，同一文件里多出一处就整文件报。
 ///
 /// **边界**：账本按文件计数，小说阅读器那一处提交具体在哪个方法里由
 /// `fushi/test/reader/reading_position_single_owner_guard_test.dart` 钉（写口在
 /// `_persistPosition`、它只被位置驱动器调用）。用 `int` / `double` 存的位置镜像静态类型上
 /// 与别的数无从区分，lint 管不到；位置只经位置机流动由三种 view mode 的行为测
-/// （`reading_position_view_modes_test.dart`）兜底。`customStatement` 手写 SQL 写这张表
-/// 也看不见：作用域里只有备份恢复 / 合并（整库替换，不是进度写者）这样写。
+/// （`reading_position_view_modes_test.dart`）兜底。手写 SQL 里表名运行期才知道的
+/// （`'DELETE FROM $table'`）看不见：作用域里这样写的只有备份恢复按表复制（整库替换）。
+/// 备份合并不是整库替换，它的进度分支经进度仓逐行提交（BUG-5655 复审）。
 class ReaderPositionSingleWriter extends RatchetedRule {
   ReaderPositionSingleWriter()
     : super(
@@ -78,8 +88,15 @@ class ReaderPositionSingleWriter extends RatchetedRule {
   @override
   List<RuleSite> collect(CompilationUnit unit, RuleContext context) {
     final String path = repoRelativePath(context)!;
+    final List<CompilationUnit> units = <CompilationUnit>[
+      for (final RuleContextUnit u in context.allUnits) u.unit,
+    ];
+    final FinalInitializers finals = FinalInitializers();
+    unit.accept(finals);
     final _Collector collector = _Collector(
       pageLayer: ReaderPositionWriters.pagePrefixes.any(path.startsWith),
+      sqlText: SqlTextEvaluator(finals.map),
+      sinks: SqlSinks(units.isEmpty ? <CompilationUnit>[unit] : units),
     );
     unit.accept(collector);
     return <RuleSite>[
@@ -98,6 +115,13 @@ const Set<String> _tableTypes = <String>{
   r'$ReaderPositionsTable',
   'ReaderPositionsCompanion',
 };
+
+/// drift manager API 为这张表生成的一族类的名字前缀（`TableManager`、`FilterComposer`、
+/// `OrderingComposer`、`AnnotationComposer`、`ProcessedTableManager` 的 typedef 等）。
+const String _managerPrefix = r'$$ReaderPositionsTable';
+
+/// SQL 里的表标识符。
+const String _tableName = 'reader_positions';
 const Set<String> _ownerTypes = <String>{
   'ReadingPositionMachine',
   'ReadingPositionDriver',
@@ -113,11 +137,61 @@ const Set<String> _valueTypes = <String>{
 const String _tokenAlias = 'PositionSampleToken';
 
 class _Collector extends RecursiveAstVisitor<void> {
-  _Collector({required this.pageLayer});
+  _Collector({
+    required this.pageLayer,
+    required this.sqlText,
+    required this.sinks,
+  });
 
   /// 文件在页面层（位置所有者 / 镜像字段只在这里判）。
   final bool pageLayer;
+  final SqlTextEvaluator sqlText;
+  final SqlSinks sinks;
   final List<RuleSite> sites = <RuleSite>[];
+
+  @override
+  void visitSimpleStringLiteral(SimpleStringLiteral node) {
+    _sqlRoot(node);
+    super.visitSimpleStringLiteral(node);
+  }
+
+  @override
+  void visitAdjacentStrings(AdjacentStrings node) {
+    _sqlRoot(node);
+    super.visitAdjacentStrings(node);
+  }
+
+  @override
+  void visitStringInterpolation(StringInterpolation node) {
+    _sqlRoot(node);
+    super.visitStringInterpolation(node);
+  }
+
+  @override
+  void visitBinaryExpression(BinaryExpression node) {
+    if (SqlTextEvaluator.isConcat(node)) _sqlRoot(node);
+    super.visitBinaryExpression(node);
+  }
+
+  /// 最外层字符串表达式整串求值，流到执行原语的才算 SQL；里面每个改这张表的引用各计一处。
+  void _sqlRoot(Expression node) {
+    if (!SqlTextEvaluator.isRoot(node)) return;
+    final int n = SqlTables(
+      sqlTokens(sqlText.text(node)),
+      _tableName,
+    ).count(writesOnly: true);
+    if (n == 0 || !sinks.reaches(node)) return;
+    for (int i = 0; i < n; i++) {
+      sites.add(
+        RuleSite(
+          node,
+          ReaderPositionWriters.sqlKind,
+          'raw SQL writing reader_positions bypasses ReaderProgressStore '
+          '(its arbitration and landing broadcast).',
+        ),
+      );
+    }
+  }
 
   @override
   void visitComment(Comment node) {}
@@ -228,10 +302,13 @@ bool _isStoreCommit(Element? element) {
   return isStore(owner.thisType) || owner.thisType.allSupertypes.any(isStore);
 }
 
-bool _isTableType(DartType? type) =>
-    type is InterfaceType &&
-    _tableTypes.contains(type.element.name) &&
-    _inPackage(type.element, 'fushi_core');
+bool _isTableType(DartType? type) {
+  if (type is! InterfaceType) return false;
+  final String? name = type.element.name;
+  return name != null &&
+      (_tableTypes.contains(name) || name.startsWith(_managerPrefix)) &&
+      _inPackage(type.element, 'fushi_core');
+}
 
 bool _isOwnerType(DartType? type) =>
     type is InterfaceType &&

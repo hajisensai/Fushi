@@ -9,7 +9,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 import 'package:test/test.dart';
 import '../support/host_test_assembly.dart';
 

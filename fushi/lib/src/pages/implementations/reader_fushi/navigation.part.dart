@@ -1490,13 +1490,15 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     if (session == null || book == null || !mounted) return;
     final ReadingAnchor? here = _position.state.committed;
     if (here == null) return;
+    final ({int normCharOffset, int? charOffset}) at = readerPositionSaveArgs(
+      progress: here.progress,
+      charOffset: here.charOffset,
+    );
     final ReaderSessionVerdict verdict = session.reconcile(
       landed,
       sectionIndex: here.section,
-      normCharOffset: readerPositionSaveArgs(
-        progress: here.progress,
-        charOffset: here.charOffset,
-      ).normCharOffset,
+      normCharOffset: at.normCharOffset,
+      charAnchor: _charAnchorOf(at.charOffset),
     );
     if (verdict != ReaderSessionVerdict.keepCurrent) return;
     if (landed.sectionIndex < 0 ||
@@ -1518,6 +1520,18 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       ),
     );
   }
+
+  /// 量化后的精确偏移 [exact] 对应的精确锚（落库与外部落地的裁决用同一个完整位置）。
+  ///
+  /// BUG-162: >=0 写精确锚（char_offset 列）。null（WebView 当帧算不出精确偏移）
+  /// → unmeasured：进度仓在同 section 且位置没动时保留既有精确锚、否则失效。
+  /// BUG-285 回归：TODO-265 误改成直接传 -1，使 _refreshProgress /
+  /// _syncPositionFromWebViewProgress 在重排或竖排边缘拿到 -1 时把同 section 的
+  /// 精确锚覆盖成 -1 → 恢复/有声书跨章重锚退化成「章首分数」（章节粒度），不再
+  /// 逐句跟随。取舍语义在 readerPositionSaveArgs 纯函数里（-1 → null）。
+  static ReaderCharAnchor _charAnchorOf(int? exact) => exact == null
+      ? ReaderCharAnchor.unmeasured
+      : ReaderCharAnchor.exact(exact);
 
   /// 位置落库的唯一写口（[ReadingPositionHost.writePosition]）：[anchor] 只来自位置机
   /// （防抖的 [PersistScheduled] 或退出 flush 的 [ReadingPositionState.flushAnchor]），
@@ -1542,22 +1556,14 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     final ReaderProgressSession? session = _progressSession;
     if (session == null) return;
     try {
-      final int? exact = saveArgs.charOffset;
       final ReaderProgressOutcome outcome = await session.commit(
         sectionIndex: section,
         normCharOffset: saveArgs.normCharOffset,
-        // BUG-162: >=0 写精确锚（char_offset 列）。<0（WebView 当帧算不出精确偏移）
-        // → unmeasured：进度仓在同 section 且位置没动时保留既有精确锚、否则失效。
-        // BUG-285 回归：TODO-265 误改成直接传 -1，使 _refreshProgress /
-        // _syncPositionFromWebViewProgress 在重排或竖排边缘拿到 -1 时把同 section 的
-        // 精确锚覆盖成 -1 → 恢复/有声书跨章重锚退化成「章首分数」（章节粒度），不再
-        // 逐句跟随。取舍语义在 readerPositionSaveArgs 纯函数里（-1 → null）。
-        charAnchor: exact == null
-            ? ReaderCharAnchor.unmeasured
-            : ReaderCharAnchor.exact(exact),
+        charAnchor: _charAnchorOf(saveArgs.charOffset),
       );
-      // 被进度仓挡下（外部落地更新、本页没动过）：这次不算落库，后续动作照旧。
-      if (!outcome.written) return;
+      // 被进度仓挡下（外部落地更新、本页没动过）：这次不算落库，后续动作照旧。位置库里
+      // 本来就是（[ReaderProgressAligned]）照常往下走——位置在位。
+      if (!outcome.inPlace) return;
       // Kavita 绑定书：位置落库后转发给进度同步（防抖上报；非绑定书为 null）。
       _kavitaSync?.onPositionSaved(section);
     } catch (e, stack) {

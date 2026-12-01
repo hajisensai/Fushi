@@ -16,7 +16,14 @@ import 'package:fushi/src/models/preference_keys.dart'
     show kProfileFallbackIdPrefKey, kWorkProfileSessionPrefKey;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_audio/fushi_audio.dart'
-    show FavoriteSentence, FavoriteSentenceRepository;
+    show
+        AbsentLocally,
+        AdoptedProgressWrite,
+        FavoriteSentence,
+        FavoriteSentenceRepository,
+        ReaderCharAnchor,
+        ReaderProgressStore,
+        SourceNewer;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/srs/srs_backup_merge.dart'
@@ -26,7 +33,6 @@ import 'package:fushi_engine/srs/srs_backup_merge.dart'
         mergeSrsFromBackup,
         srsLocalProfilesOf;
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
-import 'package:fushi_engine/sync/register/register_stamp.dart';
 
 /// ATTACH-then-upsert merge engine for backup "merge" import (TODO-888).
 ///
@@ -40,10 +46,14 @@ import 'package:fushi_engine/sync/register/register_stamp.dart';
 ///
 /// Conflict resolution mirrors the existing sync semantics:
 /// - content lists (books / videos / dictionaries / audio) -> push-only UNION.
-/// - progress (reader positions) -> LWW by `updatedAt` (larger wins). Every
-///   LWW comparison uses the sync side's future-stamp rule ([_srcStampNewer] /
-///   [_landedStamp], BUG-5612): a poisoned future stamp counts as 0 and is
-///   capped when landed, so it never pins a row forever.
+/// - progress (reader positions) -> each src row is committed to the reader
+///   progress store (`ReaderProgressStore.commitAll`, `SourceNewer`; fill-only
+///   merges `AbsentLocally`) in the merge transaction: the store owns the LWW
+///   rule and its future-stamp discipline (BUG-5612 / BUG-5655), and every
+///   landing is broadcast to open readers like any other writer's.
+/// - the other LWW tables compare with the sync side's future-stamp rule
+///   ([_srcStampNewer] / [_landedStamp], BUG-5612): a poisoned future stamp
+///   counts as 0 and is capped when landed, so it never pins a row forever.
 /// - statistics (reading / video / hourly / mining / lookup+mine counters) ->
 ///   per-bucket MAX-union, so re-importing the same backup is idempotent and
 ///   never double-counts.
@@ -813,21 +823,46 @@ class BackupMergeEngine {
       'COALESCE((SELECT sb.book_key FROM $_srcAlias.epub_books AS sb '
       'WHERE sb.uid = s.book_uid), s.book_uid)';
 
-  /// Counts reader positions the merge would touch: a src book the target lacks
-  /// (new) or a src position strictly newer than the target's (LWW update).
-  /// 与 [_mergeReaderPositions] 逐字镜像（含换键表达式）。
-  Future<int> _countReaderPositionChanges() async {
-    final row = await _db
+  /// Counts reader positions the merge would touch: the progress store's own
+  /// verdict on [_srcReaderPositionWrites] against the live rows (dry run, no
+  /// writes) — the same rule [_mergeReaderPositions] commits with.
+  Future<int> _countReaderPositionChanges() async => ReaderProgressStore(
+    _db,
+  ).countLandings(await _srcReaderPositionWrites(inMerge: false));
+
+  /// src 库的阅读位置，逐行换成交给进度仓的外来写入（BUG-5655：裁决只在进度仓）。
+  ///
+  /// v82 起 book_uid 经 [_srcBookUidRekey] 双侧换键（两库随机 uid 不可直比）；墓碑书
+  /// （合并中还有 [_excludedBookKeys]，见 [_blockedBookKeysSubquery]）的位置一律不落
+  /// （TODO-1195 part B）。来源时刻是 src 行的 `updated_at`（原值交出，毒戳的比较与截断
+  /// 在进度仓）；「只补缺」合并（[_fillMissingOnly]）只落本库没有的书。
+  Future<List<AdoptedProgressWrite>> _srcReaderPositionWrites({
+    required bool inMerge,
+  }) async {
+    final String blocked = inMerge
+        ? _blockedBookKeysSubquery
+        : '(SELECT book_key FROM book_tombstones)';
+    final List<QueryRow> rows = await _db
         .customSelect(
-          'SELECT COUNT(*) AS c FROM $_srcAlias.reader_positions AS s '
-          'WHERE NOT EXISTS (SELECT 1 FROM reader_positions AS t '
-          'WHERE t.book_uid = $_srcBookUidRekey) '
-          'OR EXISTS (SELECT 1 FROM reader_positions AS t '
-          'WHERE t.book_uid = $_srcBookUidRekey '
-          'AND ${_srcStampNewer('s.updated_at', 't.updated_at')})',
+          'SELECT $_srcBookUidRekey AS book_uid, s.section_index, '
+          's.norm_char_offset, s.char_offset, s.updated_at '
+          'FROM $_srcAlias.reader_positions AS s '
+          'WHERE $_srcBookKeyForTombstone NOT IN $blocked',
         )
-        .getSingle();
-    return row.data['c'] as int;
+        .get();
+    return <AdoptedProgressWrite>[
+      for (final QueryRow r in rows)
+        AdoptedProgressWrite(
+          bookUid: r.read<String>('book_uid'),
+          sectionIndex: r.read<int>('section_index'),
+          normCharOffset: r.read<int>('norm_char_offset'),
+          charAnchor: r.read<int>('char_offset') >= 0
+              ? ReaderCharAnchor.exact(r.read<int>('char_offset'))
+              : ReaderCharAnchor.none,
+          sourceStamp: r.read<int>('updated_at'),
+          guard: _fillMissingOnly ? const AbsentLocally() : const SourceNewer(),
+        ),
+    ];
   }
 
   /// Column names of [table] excluding autoincrement `id` (so INSERT...SELECT
@@ -1344,43 +1379,14 @@ class BackupMergeEngine {
     );
   }
 
-  /// Reader positions LWW: a src row wins only when the target lacks a row for
-  /// that book(uid), or the src `updated_at` is strictly greater. v82 起
-  /// book_uid 经 [_srcBookUidRekey] 双侧换键（两库随机 uid 不可直比）。
-  /// 「更新」按 [_srcStampNewer]（毒戳按 0），落地的戳经 [_landedStamp] 截断（BUG-5612）。
+  /// Reader positions: every src row goes through the progress store in this
+  /// merge transaction ([ReaderProgressStore.commitAll], BUG-5655) — the store
+  /// decides (source strictly newer, poisoned stamps count as 0, landed stamp
+  /// capped) and broadcasts each landing; no LWW of its own here.
   Future<void> _mergeReaderPositions() async {
-    final List<String> cols = await _columnsExceptId('reader_positions');
-    final String colList = cols.join(', ');
-    String srcValue(String c) => switch (c) {
-      '"book_uid"' => _srcBookUidRekey,
-      '"updated_at"' => _landedStamp('s.$c'),
-      _ => 's.$c',
-    };
-    final String selList = cols.map(srcValue).join(', ');
-    await _db.customStatement(
-      'INSERT INTO reader_positions ($colList) '
-      'SELECT $selList FROM $_srcAlias.reader_positions AS s '
-      'WHERE NOT EXISTS (SELECT 1 FROM reader_positions AS t '
-      'WHERE t.book_uid = $_srcBookUidRekey) '
-      // TODO-1195 part B: never re-add a deleted book's reading position.
-      'AND $_srcBookKeyForTombstone NOT IN $_blockedBookKeysSubquery',
-    );
-    final String setClause = cols
-        .where((String c) => c != '"book_uid"')
-        .map(
-          (String c) =>
-              '$c = ('
-              'SELECT ${srcValue(c)} FROM $_srcAlias.reader_positions AS s '
-              'WHERE $_srcBookUidRekey = reader_positions.book_uid)',
-        )
-        .join(', ');
-    if (_fillMissingOnly) return;
-    await _db.customStatement(
-      'UPDATE reader_positions SET $setClause '
-      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.reader_positions AS s '
-      'WHERE $_srcBookUidRekey = reader_positions.book_uid '
-      'AND ${_srcStampNewer('s.updated_at', 'reader_positions.updated_at')})',
-    );
+    await ReaderProgressStore(
+      _db,
+    ).commitAll(await _srcReaderPositionWrites(inMerge: true));
   }
 
   /// ReadingStatistics MAX-union per {title, dateKey} bucket. Grouping is by

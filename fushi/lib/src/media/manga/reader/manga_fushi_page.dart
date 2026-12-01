@@ -6927,6 +6927,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       landed,
       sectionIndex: _currentPage,
       normCharOffset: 0,
+      charAnchor: _progressAnchor(_currentFraction),
     );
     if (verdict != ReaderSessionVerdict.keepCurrent) return;
     if (_shelfEntry != null) return;
@@ -6940,6 +6941,14 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _lastSavedFraction = fraction;
     unawaited(_jumpToPage(landed.sectionIndex + 1, fraction: fraction));
   }
+
+  /// 这一页上的精确锚：webtoon / 连续模式是页内滚动千分比（同一张长图里滚动只体现在
+  /// 这里，分数坐标恒 0），翻页模式恒 0。落库与外部落地的裁决用同一个完整位置。
+  ReaderCharAnchor _progressAnchor(double fraction) => ReaderCharAnchor.exact(
+    _mode.isContinuous
+        ? MangaFushiPage.webtoonFractionToCharOffset(fraction)
+        : 0,
+  );
 
   Future<void> _persistPosition(int page, double fraction) async {
     if (_sourceReviewActive) return;
@@ -6973,11 +6982,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       // 书级位置与章级进度一个事务落盘（BUG-5358）：与互联同步的落地
       // （`InterconnectBookProgressSync` 同样一个事务、先书级后章级）互斥，
       // 两张表不会一张是新页、一张被同步退回 host 旧页；任一写失败两张一起回滚。
-      // 位置被进度仓裁决挡下（外部落地更新、本页没翻过）时章级也不写。
+      // 位置被进度仓裁决挡下（外部落地更新、本页没翻过）时章级也不写；位置库里本来
+      // 就是（外部落地恰好同页，[ReaderProgressAligned]）照写——位置在位。
       await session.commit(
         sectionIndex: page,
         normCharOffset: 0,
-        charAnchor: ReaderCharAnchor.exact(isWebtoon ? webtoonOffset : 0),
+        charAnchor: _progressAnchor(fraction),
         alongside: chapterKey == null
             ? null
             : () async {

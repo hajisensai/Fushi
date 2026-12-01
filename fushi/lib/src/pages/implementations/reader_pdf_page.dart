@@ -379,6 +379,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       landed,
       sectionIndex: _currentPageIndex,
       normCharOffset: 0,
+      charAnchor: _pageAnchor,
     );
     if (verdict != ReaderSessionVerdict.keepCurrent) return;
     final int pageCount = _bookRow?.chapterCount ?? 0;
@@ -393,6 +394,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     }
   }
 
+  /// PDF 无章内字符偏移：精确锚恒 0（落库与外部落地的裁决用同一个完整位置）。
+  static const ReaderCharAnchor _pageAnchor = ReaderCharAnchor.exact(0);
+
   Future<void> _persistPosition(int pageIndex) async {
     _lastSavedPageIndex = pageIndex;
     final FushiDatabase db = appModel.database;
@@ -401,11 +405,10 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     final ReaderProgressSession? session = _progressSession;
     if (session != null) {
       try {
-        // PDF 无章内字符偏移：精确锚恒 0。
         await session.commit(
           sectionIndex: pageIndex,
           normCharOffset: 0,
-          charAnchor: const ReaderCharAnchor.exact(0),
+          charAnchor: _pageAnchor,
         );
       } catch (e, stack) {
         ErrorLogService.instance.log(

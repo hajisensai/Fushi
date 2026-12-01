@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -493,10 +495,224 @@ void main() {
         landed: landed,
         sectionIndex: section,
         normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.none,
       );
       expect(at(3), ReaderSessionVerdict.keepCurrent);
       expect(at(5), ReaderSessionVerdict.keepSession);
       expect(at(8), ReaderSessionVerdict.aligned);
+    });
+
+    // BUG-5655 复审：会话写入判 aligned 时基线也要挪到现行行（与 reconcile 同一条规则），
+    // 否则回到旧基线的位置会被当成「没动过」丢掉。
+    test(
+      'aligned commit moves the base; returning to the old place lands',
+      () async {
+        final ReaderPosition opened = await seed('s', 3, 1000);
+        final ReaderProgressSession session = repo.openSession(
+          's',
+          opened: opened,
+        );
+        await repo.commit(adopted('s', 8, 2000, const DecidedAgainst(1000)));
+        final ReaderProgressOutcome aligned = await session.commit(
+          sectionIndex: 8,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.none,
+        );
+        expect(aligned, isA<ReaderProgressAligned>());
+        expect(aligned.written, isFalse);
+        expect(aligned.inPlace, isTrue);
+        expect(session.base.updatedAt, 2000);
+        expect(session.base.sectionIndex, 8);
+        final ReaderProgressOutcome back = await session.commit(
+          sectionIndex: 3,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(7),
+        );
+        expect(back.written, isTrue, reason: '用户从外部落地的位置翻回旧处是新的动作');
+        expect((await repo.findByBookUid('s'))!.sectionIndex, 3);
+        await session.close();
+      },
+    );
+
+    test('aligned commit still runs the alongside write', () async {
+      final ReaderPosition opened = await seed('s', 3, 1000);
+      final ReaderProgressSession session = repo.openSession(
+        's',
+        opened: opened,
+      );
+      await repo.commit(adopted('s', 8, 2000, const DecidedAgainst(1000)));
+      bool ran = false;
+      final ReaderProgressOutcome outcome = await session.commit(
+        sectionIndex: 8,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.none,
+        alongside: () async => ran = true,
+      );
+      expect(outcome, isA<ReaderProgressAligned>());
+      expect(ran, isTrue, reason: '位置在位：章级进度 / 已读完照写');
+      expect(
+        (await repo.findByBookUid('s'))!.updatedAt,
+        2000,
+        reason: '同一位置不再写一遍',
+      );
+      await session.close();
+    });
+
+    // BUG-5655 复审：漫画 webtoon 的页内滚动只在精确锚上（分数恒 0）。同一张图里滚过
+    // 也是动过：不跟外部落地、写入照常胜出。
+    test(
+      'moving within one page (exact anchor only) counts as moved',
+      () async {
+        final ReaderPosition opened = await seed('w', 3, 1000);
+        final ReaderProgressSession session = repo.openSession(
+          'w',
+          opened: opened,
+        );
+        final ReaderPosition landed = ReaderPosition()
+          ..bookUid = 'w'
+          ..sectionIndex = 5
+          ..normCharOffset = 0
+          ..charOffset = 0
+          ..updatedAt = 2000;
+        expect(
+          session.reconcile(
+            landed,
+            sectionIndex: 3,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(400),
+          ),
+          ReaderSessionVerdict.keepSession,
+        );
+        expect(
+          session.reconcile(
+            landed,
+            sectionIndex: 3,
+            normCharOffset: 0,
+            charAnchor: const ReaderCharAnchor.exact(7),
+          ),
+          ReaderSessionVerdict.keepCurrent,
+          reason: '真没动过（精确锚也还在开书处）才跟过去',
+        );
+        await repo.commit(adopted('w', 5, 2000, const DecidedAgainst(1000)));
+        final ReaderProgressOutcome scrolled = await session.commit(
+          sectionIndex: 3,
+          normCharOffset: 0,
+          charAnchor: const ReaderCharAnchor.exact(400),
+        );
+        expect(scrolled.written, isTrue);
+        final ReaderPosition pos = (await repo.findByBookUid('w'))!;
+        expect(pos.sectionIndex, 3);
+        expect(pos.charOffset, 400);
+        await session.close();
+      },
+    );
+  });
+
+  // BUG-5655 复审：外来时间戳的未来截断收进进度仓（BUG-3367 / BUG-5612 同一口径）。
+  group('poisoned future stamps', () {
+    final int year = const Duration(days: 365).inMilliseconds;
+
+    Future<void> seedRaw(String uid, int section, int stamp) =>
+        db.upsertReaderPosition(
+          ReaderPositionsCompanion.insert(
+            bookUid: uid,
+            sectionIndex: section,
+            normCharOffset: 0,
+            updatedAt: stamp,
+          ),
+        );
+
+    int now() => DateTime.now().millisecondsSinceEpoch;
+
+    test('a poisoned local row counts as 0 for SourceNewer', () async {
+      await seedRaw('p', 1, now() + year);
+      final int at = now() - 1000;
+      expect(
+        (await repo.commit(adopted('p', 2, at, const SourceNewer()))).written,
+        isTrue,
+      );
+      expect((await repo.findByBookUid('p'))!.updatedAt, at);
+    });
+
+    test(
+      'a poisoned source is capped when landed and loses to a real row',
+      () async {
+        final int before = now();
+        await repo.commit(adopted('q', 1, before + year, const SourceNewer()));
+        final int landed = (await repo.findByBookUid('q'))!.updatedAt;
+        expect(landed, lessThanOrEqualTo(now() + kSyncFutureStampToleranceMs));
+        expect(landed, greaterThanOrEqualTo(before));
+
+        await seed('r', 1, before - 1000);
+        expect(
+          (await repo.commit(
+            adopted('r', 2, before + year, const SourceNewer()),
+          )).written,
+          isFalse,
+          reason: '毒戳不压本机真实的较新值',
+        );
+      },
+    );
+
+    test('local and raised writes do not stack on a poisoned row', () async {
+      await seedRaw('l', 1, now() + year);
+      final int before = now();
+      await repo.commit(
+        const LocalProgressWrite(
+          bookUid: 'l',
+          sectionIndex: 0,
+          normCharOffset: 0,
+          charAnchor: ReaderCharAnchor.none,
+        ),
+      );
+      final int local = (await repo.findByBookUid('l'))!.updatedAt;
+      expect(local, inInclusiveRange(before, now()));
+
+      await seedRaw('k', 1, now() + year);
+      final int stored = (await repo.findByBookUid('k'))!.updatedAt;
+      await repo.commit(
+        adopted('k', 2, 500, DecidedAgainst(stored), raise: true),
+      );
+      expect(
+        (await repo.findByBookUid('k'))!.updatedAt,
+        500,
+        reason: '毒戳按 0：来源时刻已新于可信本地戳，原样落，不在毒戳上 +1',
+      );
+    });
+  });
+
+  group('batch (backup merge)', () {
+    test('commitAll lands newer / missing rows and counts them', () async {
+      await seed('a', 1, 1000);
+      await seed('b', 1, 3000);
+      final List<ReaderProgressWrite> writes = <ReaderProgressWrite>[
+        adopted('a', 2, 2000, const SourceNewer()),
+        adopted('b', 2, 2000, const SourceNewer()),
+        adopted('c', 2, 2000, const SourceNewer()),
+      ];
+      expect(await repo.countLandings(writes), 2);
+      expect((await repo.findByBookUid('a'))!.sectionIndex, 1, reason: '预览不写');
+      final List<String> seen = <String>[];
+      final StreamSubscription<ReaderProgressLanding> sub = repo.landings
+          .listen((ReaderProgressLanding l) => seen.add(l.position.bookUid));
+      expect(await repo.commitAll(writes), 2);
+      await pumpEventQueue();
+      expect(seen, <String>['a', 'c']);
+      expect((await repo.findByBookUid('b'))!.sectionIndex, 1);
+      await sub.cancel();
+    });
+
+    test('AbsentLocally only fills books without a row', () async {
+      await seed('a', 1, 1000);
+      expect(
+        await repo.commitAll(<ReaderProgressWrite>[
+          adopted('a', 2, 9000, const AbsentLocally()),
+          adopted('z', 2, 9000, const AbsentLocally()),
+        ]),
+        1,
+      );
+      expect((await repo.findByBookUid('a'))!.sectionIndex, 1);
+      expect((await repo.findByBookUid('z'))!.sectionIndex, 2);
     });
   });
 }
