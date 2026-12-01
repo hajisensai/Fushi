@@ -118,10 +118,11 @@ mixin DictionaryPageMixin {
 
   /// 本页所属的功能模块：「底部停靠」按模块细分开关听哪一个
   /// （[AppModel.popupBottomDockedFor]）、「制卡后行为」听哪一行
-  /// （[afterMiningPopupAction]）。默认 `null` = 停靠听非模块宿主的开关、制卡后行为
-  /// 归查词那行（查词页 / 外部弹窗）；视频页、texthooker、悬浮歌词宿主（按请求来源）
-  /// 覆写。与 `BaseSourcePageState` 的同名钩子对称。
-  ModuleId? get lookupHostModule => null;
+  /// （[afterMiningPopupAction]）。`null` = 停靠听非模块宿主的开关、制卡后行为归查词
+  /// 那行（查词页 / 外部弹窗 / SRS 卡片查词）。抽象、没有默认值：每个宿主都要显式
+  /// 回答「我属于哪个模块」——此前默认 `null`，手机遥控页（控制的是电脑上的视频）漏写，
+  /// 制卡后行为落到了查词那一行。与 `BaseSourcePageState` 的同名钩子对称。
+  ModuleId? get lookupHostModule;
 
   /// 宿主此刻要求查词弹窗强制底部停靠（不看「底部停靠」开关）。视频页竖屏时覆写为
   /// true：屏幕只有手机宽，跟随选区的小窗会挡住当前那句字幕，改成从底部升起的半屏卡

@@ -7,6 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
     show SentenceContextSlot;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
@@ -71,6 +74,8 @@ class _RemotePageAppModel extends AppModel {
 }
 
 void main() {
+  // 「制卡后行为」读阅读器来源偏好：每条用例接一份内存库。
+  declareMemoryMediaSourceDb();
   // V-B4：明文地址拿凭据前要当场 ping 核对 hostId；这些用例的对端是 MockClient，
   // 把身份核对视为通过。
   setUp(() {
@@ -580,6 +585,30 @@ void main() {
       state.closeLookup();
       await _wait(tester, () => host.ended.length == 2);
       expect(host.endResume, <Object?>[false, null]);
+      await close(tester);
+    },
+  );
+
+  testWidgets(
+    'after-mining behaviour follows the video row, not the lookup row',
+    (WidgetTester tester) async {
+      // 遥控页控制的是电脑上的视频：「制卡后行为」与停靠都听视频那一行。两行设成
+      // 不同的值，读到的必须是视频那行（此前宿主没声明模块，落到查词那行）。
+      await tester.runAsync(() async {
+        await ReaderFushiSource.instance.setAfterMiningPopupAction(
+          ModuleId.video,
+          AfterMiningPopupAction.close,
+        );
+        await ReaderFushiSource.instance.setAfterMiningPopupAction(
+          ModuleId.lookup,
+          AfterMiningPopupAction.keepOpen,
+        );
+      });
+      await open(tester);
+      final VideoRemotePageState state = page(tester);
+      expect(state.lookupHostModule, ModuleId.video);
+      // ignore: invalid_use_of_protected_member
+      expect(state.afterMiningPopupAction, AfterMiningPopupAction.close);
       await close(tester);
     },
   );

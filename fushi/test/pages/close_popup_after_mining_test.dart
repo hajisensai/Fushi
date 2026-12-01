@@ -6,6 +6,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import '../helpers/lookup_pause_host_scan.dart';
 import '../helpers/memory_prefs.dart';
 
 /// 拍板台 8ldy3d8XFA（取代用户建议 q16Apecgbg 的全局开关）：「制卡后行为」按模块
@@ -285,26 +286,28 @@ void main() {
       // MangaLookupPause 后漏写，「关闭、不续播」照样续朗读）。这里守剩下那半：写成
       // 空实现的宿主必须是已知不按住播放的那几个——新宿主照抄空实现会红，逼着回答
       // 「查词时有没有按住播放」。
-      final RegExp hostDecl = RegExp(
-        r'with\s[^{;]*\bDictionaryPageMixin\b|extends BaseSourcePageState<',
-      );
-      // 第 1 组：`{}` = 空实现，`=>` / `{` = 有实现（先试空实现）。
-      final RegExp declared = RegExp(
-        r'@override\s+void dropLookupPauseMark\(\)\s*(\{\s*\}|=>|\{)',
-      );
+      // 宿主按类头、方法体按语法树判（test/helpers/lookup_pause_host_scan.dart）：
+      // 只写注释的空体、`=> null`、多个注解都不影响判断。
       final List<String> hosts = <String>[];
       final List<String> emptyBodied = <String>[];
       for (final FileSystemEntity entity in Directory(
         'lib',
       ).listSync(recursive: true)) {
         if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String src = entity.readAsStringSync();
-        if (!hostDecl.hasMatch(src)) continue;
+        final List<LookupPauseHost> found = scanLookupPauseHosts(
+          entity.readAsStringSync(),
+        );
+        if (found.isEmpty) continue;
         final String path = entity.path.replaceAll(r'\', '/');
         hosts.add(path);
-        final RegExpMatch? m = declared.firstMatch(src);
-        expect(m, isNotNull, reason: '$path 要在宿主类里显式覆写 dropLookupPauseMark');
-        if (m!.group(1)!.endsWith('}')) emptyBodied.add(path);
+        for (final LookupPauseHost host in found) {
+          expect(
+            host.declared,
+            isTrue,
+            reason: '$path 的 ${host.className} 要显式实现 dropLookupPauseMark',
+          );
+          if (host.empty) emptyBodied.add(path);
+        }
       }
       hosts.sort();
       emptyBodied.sort();

@@ -152,6 +152,10 @@ class PopupDictionaryPage extends ConsumerStatefulWidget {
 
 class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     with DictionaryPageMixin {
+  /// 独立查词页（外部弹窗）不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
   /// 独立查词页没有自己的播放，查词不按住任何东西，没有暂停标记可撤。
   @override
   void dropLookupPauseMark() {}

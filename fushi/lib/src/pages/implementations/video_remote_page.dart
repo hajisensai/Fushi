@@ -32,6 +32,7 @@ import 'package:fushi/src/pages/implementations/video_remote/video_remote_volume
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiPlaybackClock;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
@@ -1216,6 +1217,11 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   /// 本次查词结束时电脑别续播（[dropLookupPauseMark]：制卡后「关闭弹窗、不续播」）。
   /// 随上下文一起清（[_clearLookupContext]），只作用于眼前这次查词。
   bool _lookupKeepPaused = false;
+
+  /// 遥控页控制的是电脑上的视频播放：停靠与「制卡后行为」都听视频那一行（默认关弹窗
+  /// 并续播），不落到查词那一行。
+  @override
+  ModuleId get lookupHostModule => ModuleId.video;
 
   /// 手机查词会按住电脑上的视频（`lookupBegin` 让电脑以 remoteLookup 暂停）：制卡后
   /// 「关闭弹窗、不续播」先记下，随后关栈发的 `lookupEnd` 带 `resume: false`，电脑放手

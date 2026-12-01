@@ -62,7 +62,7 @@ void main() {
             'be true (hide unless the user explicitly turns it off)',
       );
       final Set<String> readers = RegExp(
-        r"FUSHI_CS_SETTINGS\.(toggle|toggleDefault)\(\s*(?:[^()]*?,\s*)?"
+        r'FUSHI_CS_SETTINGS\.(toggle|toggleDefault)\(\s*(?:[^()]*?,\s*)?'
         r"'netflixHideNextEpisode'",
       ).allMatches(content).map((RegExpMatch m) => m.group(1)!).toSet();
       expect(

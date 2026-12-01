@@ -88,7 +88,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// 本页所属的功能模块：「底部停靠」按模块细分开关听哪一个
   /// （[AppModel.popupBottomDockedFor]，`null` = 听非模块宿主的开关），「制卡后行为」
   /// 听哪一行（[afterMiningPopupAction]，`null` 归查词那行）。
-  ModuleId? get lookupHostModule => null;
+  ///
+  /// 抽象、没有默认值：每个宿主都要显式回答「我属于哪个模块」。此前默认 `null`，
+  /// 手机遥控页（控制的是电脑上的视频）漏写，制卡后行为落到了查词那一行。
+  ModuleId? get lookupHostModule;
 
   /// 本页查词弹窗实际是否底部停靠（[lookupHostModule] 自己的开关）。
   bool get popupBottomDocked => appModel.popupBottomDockedFor(lookupHostModule);
