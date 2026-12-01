@@ -1058,11 +1058,30 @@ class _GlassExpansionTileState extends State<_GlassExpansionTile>
       _controller.addListener(_onExpansionChanged);
     }
     if (old.expansionAnimationStyle != _c.expansionAnimationStyle) {
-      _animation.duration = _c.expansionAnimationStyle?.duration ?? _kExpand;
-      _animation.reverseDuration = _c.expansionAnimationStyle?.reverseDuration;
+      _gateDurations();
       _curved.dispose();
       _curved = _makeCurve();
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _gateDurations();
+  }
+
+  /// 展开 / 收起时长经 [fushiMotionDuration]：墨水屏与系统「减弱动态效果」下
+  /// 瞬时到位。initState 里拿不到依赖，先按原值建 controller，这里每次依赖变化
+  /// （含首帧）改写。
+  void _gateDurations() {
+    _animation.duration = fushiMotionDuration(
+      context,
+      _c.expansionAnimationStyle?.duration ?? _kExpand,
+    );
+    final Duration? reverse = _c.expansionAnimationStyle?.reverseDuration;
+    _animation.reverseDuration = reverse == null
+        ? null
+        : fushiMotionDuration(context, reverse);
   }
 
   @override

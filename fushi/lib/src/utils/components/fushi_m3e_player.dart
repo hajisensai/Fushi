@@ -1095,7 +1095,10 @@ class _FushiWavySeekBarState extends State<FushiWavySeekBar>
                     child: AnimatedScale(
                       scale: _dragFraction == null ? 0.6 : 1,
                       alignment: Alignment.bottomCenter,
-                      duration: FushiMotion.medium,
+                      duration: fushiMotionDuration(
+                        context,
+                        FushiMotion.medium,
+                      ),
                       curve: FushiSpringCurve.spatialFast,
                       child: DecoratedBox(
                         decoration: ShapeDecoration(

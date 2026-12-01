@@ -210,7 +210,6 @@ class FushiDownloadCoverOverlay extends StatelessWidget {
     );
     final bool eink = isEinkTheme(context);
     final bool glass = isGlassDesign(context);
-    final bool reduceMotion = !fushiMotionEnabled(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
     // 暗底上的前景：MD3 取 primaryFixedDim（固定色阶 80，明暗主题下都够亮，
     // 让环带上主题色）；Apple 是白色（iOS 封面上的下载环是白环，不上强调色——
@@ -240,7 +239,7 @@ class FushiDownloadCoverOverlay extends StatelessWidget {
           child: AnimatedOpacity(
             // 下满 100% 即淡出（随后的入库收尾不再压着封面）。
             opacity: v != null && v >= 1 ? 0 : 1,
-            duration: reduceMotion ? Duration.zero : FushiMotion.longReverse,
+            duration: fushiMotionDuration(context, FushiMotion.longReverse),
             curve: FushiSpringCurve.effects,
             child: SizedBox.expand(
               child: LayoutBuilder(

@@ -1660,9 +1660,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       _pendingLyricsHintOnReady = false;
       _showLyricsModeHintIfNeeded();
     }
-    // 动画开关（系统「减少动态效果」/ 墨水屏）：弹簧滚动改为直接落位。
-    final bool reduceMotion =
-        MediaQuery.disableAnimationsOf(context) || appModel.einkMode;
+    // 动画开关（系统「减弱动态效果」/ 墨水屏，判据唯一来源 fushiMotionEnabled）：
+    // 弹簧滚动改为直接落位。
+    final bool reduceMotion = !fushiMotionEnabled(context);
     final LyricsHtmlTheme? theme = _lyricsHtmlTheme;
     await controller.evaluateJavascript(
       source:

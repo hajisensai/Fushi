@@ -941,7 +941,9 @@ class _AppleIconPressableState extends State<_AppleIconPressable> {
       duration: fushiMotionDuration(context, FushiMotion.micro),
       decoration: ShapeDecoration(color: color, shape: widget.shape),
       child: AnimatedOpacity(
-        duration: _pressed ? Duration.zero : const Duration(milliseconds: 180),
+        duration: _pressed
+            ? Duration.zero
+            : fushiMotionDuration(context, _kPressReleaseFade),
         opacity: _pressed ? 0.35 : 1,
         child: widget.child,
       ),
@@ -975,3 +977,6 @@ class _AppleIconPressableState extends State<_AppleIconPressable> {
     );
   }
 }
+
+/// 按压反馈松手后的淡回时长（按下即时变暗；经 [fushiMotionDuration] 门控）。
+const Duration _kPressReleaseFade = Duration(milliseconds: 180);

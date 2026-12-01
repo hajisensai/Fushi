@@ -590,7 +590,9 @@ class _ReaderFloatingBallState extends State<ReaderFloatingBall>
         final Offset ballCenter = layout.ballCenterInBox + Offset(pad, pad);
         final bool menuLive = !dragging && t > 0;
         return AnimatedPositioned(
-          duration: _snapping && !dragging ? _snapDuration : Duration.zero,
+          duration: _snapping && !dragging
+              ? fushiMotionDuration(context, _snapDuration)
+              : Duration.zero,
           curve: FushiSpringCurve.spatial,
           onEnd: () {
             if (_snapping) setState(() => _snapping = false);

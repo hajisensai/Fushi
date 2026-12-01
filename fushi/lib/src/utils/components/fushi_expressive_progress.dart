@@ -245,9 +245,7 @@ class _FushiWavyLinearProgressState extends State<FushiWavyLinearProgress>
             tween: Tween<double>(
               end: value != null && !widget.waving ? 0 : amp,
             ),
-            duration: motion
-                ? const Duration(milliseconds: 300)
-                : Duration.zero,
+            duration: fushiMotionDuration(context, Durations.medium2),
             curve: FushiMotion.enter,
             builder: (BuildContext context, double liveAmp, Widget? _) {
               return TweenAnimationBuilder<double>(

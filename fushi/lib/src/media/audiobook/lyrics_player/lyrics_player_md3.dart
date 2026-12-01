@@ -794,12 +794,12 @@ class _CoverTileState extends State<_CoverTile> with TickerProviderStateMixin {
         child: Center(
           child: TweenAnimationBuilder<Offset>(
             tween: Tween<Offset>(end: tilt),
-            duration: FushiMotion.medium,
+            duration: fushiMotionDuration(context, FushiMotion.medium),
             curve: FushiSpringCurve.spatial,
             builder: (BuildContext context, Offset tiltValue, Widget? _) {
               return TweenAnimationBuilder<double>(
                 tween: Tween<double>(end: liftTarget),
-                duration: FushiMotion.medium,
+                duration: fushiMotionDuration(context, FushiMotion.medium),
                 curve: FushiSpringCurve.spatial,
                 builder: (BuildContext context, double lift, Widget? _) {
                   return AnimatedBuilder(

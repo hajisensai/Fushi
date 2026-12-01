@@ -292,7 +292,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
       p
           .animateTo(
             target,
-            duration: kDesktopWheelScrollDuration,
+            duration: fushiMotionDuration(context, kDesktopWheelScrollDuration),
             curve: Curves.easeOutCubic,
           )
           .whenComplete(() {

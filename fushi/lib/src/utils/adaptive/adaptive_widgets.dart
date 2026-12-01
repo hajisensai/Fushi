@@ -314,9 +314,7 @@ Future<T?> adaptiveModalSheet<T>({
         ).modalBarrierDismissLabel,
         barrierColor: Colors.black.withValues(alpha: 0.18),
         routeSettings: routeSettings,
-        transitionDuration: noMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 260),
+        transitionDuration: fushiMotionDuration(context, _kAppleDialogFade),
         pageBuilder:
             (
               BuildContext sheetContext,
@@ -498,7 +496,6 @@ class _LiquidSheetBodyState extends State<_LiquidSheetBody> {
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
     final MediaQueryData media = MediaQuery.of(context);
-    final bool noMotion = !fushiMotionEnabled(context);
     final bool solid =
         _large || glassMaterialOf(context) == FushiGlassMaterial.off;
     final double margin = _large ? 0 : _margin;
@@ -565,7 +562,7 @@ class _LiquidSheetBodyState extends State<_LiquidSheetBody> {
           );
 
     return AnimatedPadding(
-      duration: noMotion ? Duration.zero : const Duration(milliseconds: 220),
+      duration: fushiMotionDuration(context, _kPanelMarginEase),
       curve: Curves.easeOutCubic,
       padding: EdgeInsets.fromLTRB(margin, 0, margin, margin),
       child: panel,
@@ -731,3 +728,9 @@ Route<T> adaptivePageRoute<T>({
     fullscreenDialog: fullscreenDialog,
   );
 }
+
+/// macOS 浮动 sheet 的淡入时长（经 [fushiMotionDuration] 门控）。
+const Duration _kAppleDialogFade = Duration(milliseconds: 260);
+
+/// 浮动面板外边距随宽度变化的补间时长（经 [fushiMotionDuration] 门控）。
+const Duration _kPanelMarginEase = Duration(milliseconds: 220);

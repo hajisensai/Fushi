@@ -187,7 +187,9 @@ class _FushiGlassPressHighlightState extends State<FushiGlassPressHighlight> {
       onPointerUp: (_) => _set(false),
       onPointerCancel: (_) => _set(false),
       child: AnimatedContainer(
-        duration: _pressed ? Duration.zero : const Duration(milliseconds: 150),
+        duration: _pressed
+            ? Duration.zero
+            : fushiMotionDuration(context, Durations.short3),
         curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
           color: _pressed ? pressedColor : Colors.transparent,

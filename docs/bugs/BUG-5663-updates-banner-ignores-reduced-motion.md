@@ -22,3 +22,11 @@
   不许直接读减弱动态效果开关、动画时长实参不许写裸 `Duration(` 字面量。
 - **备注**：用户可见变化——系统开「减弱动态效果」后，这 23 处原先照播的动画改为瞬时；墨水屏主题下
   鼠标滚轮平滑滚动（`smooth_wheel_scroll.dart`）改为直接跳转（原先只看减弱动态效果）。
+- **返修（PR #4719 复审）**：首轮只收了 `einkSafeDuration` 那 23 处，直接吃 `FushiMotion.*` /
+  `Durations.*` token、或手写 `motion ? Duration(…) : Duration.zero` 的动画实参仍未门控（如
+  `fushi_m3e_player.dart` 的 AnimatedScale、`lyrics_player_md3.dart` 悬停倾斜、`library_filter_dropdown.dart`、
+  查词弹窗入场淡入只看墨水屏、`FushiExpansionTile` 展开动画完全不看）。改为结构约束：守卫
+  「lib/ 动画时长实参一律经 fushiMotionDuration 门控」扫 Animated* / TweenAnimationBuilder /
+  滚动动画 / 路由转场的时长实参（顺着同文件常量与局部变量追一层），AnimationController 逐文件登记
+  运行门控；`MediaQuery.disableAnimationsOf` 与 `accessibilityFeatures.*` 的直读也纳入单一判据规则
+  （`reader_fushi/lyrics.part.dart` 收编）。

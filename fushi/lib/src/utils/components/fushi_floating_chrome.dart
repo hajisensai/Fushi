@@ -1558,7 +1558,6 @@ class FushiFloatingActionsPill extends StatelessWidget {
       listenable: slot,
       builder: (BuildContext context, Widget? _) {
         final Widget? actions = slot.actions;
-        final bool motion = fushiMotionEnabled(context);
         final bool apple = isGlassDesign(context);
         final Widget pill = actions == null
             ? const SizedBox.shrink(key: ValueKey<String>('empty'))
@@ -1568,17 +1567,13 @@ class FushiFloatingActionsPill extends StatelessWidget {
               );
         if (apple) return _appleSwitcher(context, pill);
         return FushiAnimatedSize(
-          duration: motion ? const Duration(milliseconds: 420) : Duration.zero,
+          duration: fushiMotionDuration(context, _kOverflowResize),
           curve: const FushiSpringCurve(),
           alignment: AlignmentDirectional.centerEnd,
           clipBehavior: Clip.none,
           child: AnimatedSwitcher(
-            duration: motion
-                ? const Duration(milliseconds: 360)
-                : Duration.zero,
-            reverseDuration: motion
-                ? const Duration(milliseconds: 160)
-                : Duration.zero,
+            duration: fushiMotionDuration(context, _kOverflowSwitchIn),
+            reverseDuration: fushiMotionDuration(context, _kOverflowSwitchOut),
             // 曲线放进 transitionBuilder 里分属性施加（缩放 spatial、透明度
             // effects），这里交出线性进度。
             layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
@@ -3130,3 +3125,12 @@ class _FushiMastheadCollapseAwayState extends State<FushiMastheadCollapseAway> {
     );
   }
 }
+
+/// 浮动动作条换组时的尺寸补间（经 [fushiMotionDuration] 门控）。
+const Duration _kOverflowResize = Duration(milliseconds: 420);
+
+/// 浮动动作条换组时新组进场（经 [fushiMotionDuration] 门控）。
+const Duration _kOverflowSwitchIn = Duration(milliseconds: 360);
+
+/// 浮动动作条换组时旧组退场（经 [fushiMotionDuration] 门控）。
+const Duration _kOverflowSwitchOut = Duration(milliseconds: 160);

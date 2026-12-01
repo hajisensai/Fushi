@@ -156,8 +156,7 @@ class _FushiDeferredLoadingState extends State<FushiDeferredLoading> {
   @override
   Widget build(BuildContext context) {
     if (!_present) return const SizedBox.shrink();
-    final bool instant = !fushiMotionEnabled(context);
-    final Duration fade = instant ? Duration.zero : kDeferredLoadingFade;
+    final Duration fade = fushiMotionDuration(context, kDeferredLoadingFade);
     final Color? background = widget.background;
     // 延迟期内不建指示器（不跑它的动画）；露出时从 0 淡入。
     Widget content = _indicatorShown

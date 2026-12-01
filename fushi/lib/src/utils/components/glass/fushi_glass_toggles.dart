@@ -336,7 +336,9 @@ class _AppleToggleHitState extends State<_AppleToggleHit> {
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
     Widget body = AnimatedOpacity(
-      duration: _pressed ? Duration.zero : const Duration(milliseconds: 160),
+      duration: _pressed
+          ? Duration.zero
+          : fushiMotionDuration(context, _kTogglePressRelease),
       opacity: !widget.enabled ? 0.38 : (_pressed ? 0.6 : 1),
       child: widget.child,
     );
@@ -2286,7 +2288,9 @@ class _GlassToggleTileState extends State<_GlassToggleTile> {
     };
 
     final Widget decorated = AnimatedContainer(
-      duration: _pressed ? Duration.zero : const Duration(milliseconds: 150),
+      duration: _pressed
+          ? Duration.zero
+          : fushiMotionDuration(context, Durations.short3),
       curve: Curves.easeOutCubic,
       decoration: ShapeDecoration(color: fill, shape: shape),
       child: body,
@@ -4282,3 +4286,6 @@ class _RenderAppleSegmentedIntrinsics extends RenderProxyBox {
     return constraints.constrain(Size(width, _height));
   }
 }
+
+/// 玻璃开关松手后的淡回时长（按下即时变暗；经 [fushiMotionDuration] 门控）。
+const Duration _kTogglePressRelease = Duration(milliseconds: 160);

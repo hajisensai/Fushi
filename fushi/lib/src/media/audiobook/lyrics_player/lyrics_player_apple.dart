@@ -365,7 +365,6 @@ class _ArtworkState extends State<_Artwork> {
 
   @override
   Widget build(BuildContext context) {
-    final bool motion = fushiMotionEnabled(context);
     final bool playing = widget.isPlaying;
     final double size = widget.size;
     final ImageProvider? cover = widget.cover;
@@ -399,12 +398,10 @@ class _ArtworkState extends State<_Artwork> {
       child: Center(
         child: AnimatedScale(
           scale: playing ? 1 : 0.88,
-          duration: motion ? const Duration(milliseconds: 600) : Duration.zero,
+          duration: fushiMotionDuration(context, Durations.long4),
           curve: const _SpringCurve(),
           child: AnimatedContainer(
-            duration: motion
-                ? const Duration(milliseconds: 350)
-                : Duration.zero,
+            duration: fushiMotionDuration(context, Durations.medium3),
             curve: Curves.easeOut,
             width: cover == null ? size : cardW,
             height: cover == null ? size : cardH,
@@ -1050,9 +1047,7 @@ class _LyricsIconButton extends StatelessWidget {
           height: diameter,
           child: Center(
             child: AnimatedSwitcher(
-              duration: fushiMotionEnabled(context)
-                  ? const Duration(milliseconds: 200)
-                  : Duration.zero,
+              duration: fushiMotionDuration(context, Durations.short4),
               transitionBuilder: (Widget child, Animation<double> anim) =>
                   FadeTransition(
                     opacity: anim,
@@ -1573,7 +1568,6 @@ class _LyricsScrubberState extends State<_LyricsScrubber> {
         ? (shown.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
         : 0;
     final bool active = _hovered || _focused || _dragFraction != null;
-    final bool motion = fushiMotionEnabled(context);
     final Color focusColor = appleColorsOf(context).accent;
     final TextStyle timeStyle = TextStyle(
       fontSize: 11,
@@ -1634,9 +1628,7 @@ class _LyricsScrubberState extends State<_LyricsScrubber> {
                         setState(() => _dragFraction = null),
                     child: TweenAnimationBuilder<double>(
                       tween: Tween<double>(end: active ? 1 : 0),
-                      duration: motion
-                          ? const Duration(milliseconds: 160)
-                          : Duration.zero,
+                      duration: fushiMotionDuration(context, _kActiveRowEase),
                       curve: Curves.easeInOut,
                       builder: (BuildContext context, double a, Widget? child) {
                         final Widget track = CustomPaint(
@@ -1743,3 +1735,6 @@ class _TrackPainter extends CustomPainter {
       old.fillAlpha != fillAlpha ||
       old.focusColor != focusColor;
 }
+
+/// 当前行高亮的补间时长（经 [fushiMotionDuration] 门控，墨水屏 / 减弱动态效果归零）。
+const Duration _kActiveRowEase = Duration(milliseconds: 160);
