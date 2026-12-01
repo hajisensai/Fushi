@@ -150,7 +150,7 @@ class MangaReaderPreferences {
     this.readerHideThreshold = 13,
     this.einkMode = false,
     this.enhancedScaling = true,
-    this.gammaCorrectScaling = true,
+    this.gammaCorrectScaling = false,
     this.aiUpscale = 'off',
     this.lookupOnHover = false,
     this.bubbleZoom = true,
@@ -244,9 +244,10 @@ class MangaReaderPreferences {
   /// 低清源预放大，不交 WebView 双线性 / mipmap（见 `manga_page_fit.dart`）。
   final bool enhancedScaling;
 
-  /// 画质缩放的文字感知 Gamma 校正（默认开，只在 [enhancedScaling] 开着时起作用）：OCR 文字框
-  /// 之外在线性光里平均（网点明度更准），框内仍在 sRGB 里平均（细笔画不变淡）；没有 OCR 数据的
-  /// 页整页 sRGB（实测见 `manga_page_fit.dart`）。
+  /// 画质缩放的文字感知 Gamma 校正（默认关，只在 [enhancedScaling] 开着时起作用）：OCR 文字框
+  /// 之外在线性光里平均（网点明度更准），框内仍在 sRGB 里平均；没有 OCR 数据的页整页 sRGB。
+  /// 2026-12-01 起默认关：线性光平均让画面里的细黑线变淡，用户对比别的阅读器嫌糊，默认要最清楚
+  /// （实测见 `manga_page_fit.dart`）。
   final bool gammaCorrectScaling;
 
   /// 低清页 AI 超分：`off` / `light` / `high`（默认关）。只在页图显示得比原图大时才做；轻量档框外
@@ -464,7 +465,7 @@ class MangaReaderPreferences {
       readerHideThreshold: number('readerHideThreshold', 13, 0, 100),
       einkMode: flag('einkMode', false),
       enhancedScaling: flag('enhancedScaling', true),
-      gammaCorrectScaling: flag('gammaCorrectScaling', true),
+      gammaCorrectScaling: flag('gammaCorrectScaling', false),
       aiUpscale: text('aiUpscale', 'off', <String>{'off', 'light', 'high'}),
       lookupOnHover: flag('lookupOnHover', false),
       bubbleZoom: flag('bubbleZoom', true),
