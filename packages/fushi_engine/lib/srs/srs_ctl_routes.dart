@@ -105,18 +105,36 @@ Future<SrsCtlTarget> srsCtlOpen(SrsCtlHost host, CtlCall call) async =>
 /// [call] 这次调用作用的 profile（多 profile 宿主）；单库宿主、或这次调用没取过库时 null。
 String? srsCtlProfileOf(CtlCall call) => _targetByCall[call]?.profile;
 
-/// 路由表：宿主依赖按 [host] 注入。每条路由执行途中库被关（换库 / 切 profile，[SrsCoreClosedException]：Dart 侧已关与
-/// 内核报 `CLOSED` 同一个类型）一律回 409 conflict（稍后重试），不落成 500 internal，也不由个别路由按别的异常顺手接成 400。
-List<CtlRoute> srsCtlRoutes(SrsCtlHost host) => <CtlRoute>[
-  for (final CtlRoute route in _srsCtlRouteTable(host))
-    CtlRoute(
-      route.method,
-      route.pattern,
-      (CtlCall call) => _closedStoreAsConflict(route.handler, call),
-      requiresReady: route.requiresReady,
-      op: route.op,
-    ),
+/// 路由表：宿主依赖按 [host] 注入，已包关库映射（[srsCtlMapClosedStore]）。
+List<CtlRoute> srsCtlRoutes(SrsCtlHost host) =>
+    srsCtlMapClosedStore(_srsCtlRouteTable(host));
+
+/// 复习控制路由（[kSrsCtlRoot] 下）的关库映射：执行途中库被关（换库 / 切 profile，[SrsCoreClosedException]：
+/// Dart 侧已关与内核报 `CLOSED` 同一个类型）或副本已作废（[SrsStoreUnusableError]）一律回 409 conflict（稍后重试），不落成 500 internal，也不由个别
+/// 路由按别的异常顺手接成别的码。[kSrsCtlRoot] 下的每张路由表都在装配处套这一次（engine 的 [srsCtlRoutes]、
+/// app 的制卡历史导入）；装配点有守卫按 [srsCtlMapsClosedStore] 查，漏套就红。
+List<CtlRoute> srsCtlMapClosedStore(Iterable<CtlRoute> routes) => <CtlRoute>[
+  for (final CtlRoute route in routes)
+    srsCtlMapsClosedStore(route) ? route : _mapClosedStore(route),
 ];
+
+CtlRoute _mapClosedStore(CtlRoute route) {
+  final CtlRoute mapped = CtlRoute(
+    route.method,
+    route.pattern,
+    (CtlCall call) => _closedStoreAsConflict(route.handler, call),
+    requiresReady: route.requiresReady,
+    op: route.op,
+  );
+  _closedStoreMapped[mapped] = true;
+  return mapped;
+}
+
+/// [route] 是否经过 [srsCtlMapClosedStore]。
+bool srsCtlMapsClosedStore(CtlRoute route) =>
+    _closedStoreMapped[route] ?? false;
+
+final Expando<bool> _closedStoreMapped = Expando<bool>('srsCtlClosedStore');
 
 Future<Object?> _closedStoreAsConflict(
   CtlRouteHandler handler,
@@ -125,6 +143,9 @@ Future<Object?> _closedStoreAsConflict(
   try {
     return await handler(call);
   } on SrsCoreClosedException catch (e) {
+    throw CtlFailure.conflict(e.message);
+  } on SrsStoreUnusableError catch (e) {
+    // 副本已作废（被换掉 / 写失败重读也失败）：与关库同一种「稍后重试」。
     throw CtlFailure.conflict(e.message);
   }
 }
@@ -451,11 +472,13 @@ List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
       );
       report = r;
       srsCtlUndo[call] = undo;
-    } on StateError catch (e) {
-      final String message = e.message;
-      throw message.contains('not found')
-          ? CtlFailure.notFound(message)
-          : CtlFailure.badRequest(message);
+    } on SrsMergeRejected catch (e) {
+      throw switch (e.reason) {
+        SrsMergeRejectReason.noteMissing => CtlFailure.notFound(e.message),
+        SrsMergeRejectReason.differentNoteTypes => CtlFailure.badRequest(
+          e.message,
+        ),
+      };
     }
     final SrsNoteView? kept = await store.note(keep);
     return <String, Object?>{

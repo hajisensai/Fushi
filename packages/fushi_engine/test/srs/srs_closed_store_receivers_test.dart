@@ -4,6 +4,7 @@ import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
 
@@ -68,7 +69,7 @@ void main() {
   test('宿主此刻没有复习库（store 取不到）：兼容层注销静默返回', () async {
     await expectLater(
       SrsAnkiConnectHandler(
-        store: () async => throw StateError('Fushi review is not available'),
+        store: () async => throw const SrsUnavailableException.noStore(),
         instanceId: 'no-store',
       ).close(),
       completes,

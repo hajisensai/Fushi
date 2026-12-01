@@ -32,3 +32,21 @@
   `MangaDownloadPreconditionFailed`、`OnlineMangaChapterNotListed`、`MangaOpenException`、OCR 的
   `FileSystemException`、`SourceScanRejectedException`、`SrsUnavailableException`、`GameStreamStartException`）
   的接收方都是 `on Exception` / `on Object` / catch-all 或 `is MangaDownloadPreconditionFailed`，不漏。
+- **审查返修（PR #4757）**
+  - 关库映射收成公开包装 `srsCtlMapClosedStore`（`packages/fushi_engine/lib/srs/srs_ctl_routes.dart`），在 SRS ctl
+    的两个装配点各套一次：引擎的 `srsCtlRoutes` 与 app 的 `buildSrsMinedImportCtlRoutesFor`（`import-mined` 原先绕过
+    了映射，关库成 500）。包装同时把副本已作废 / 不可用（`SrsStoreUnusableError`，`SrsStoreRetiredError` 是其子类）
+    统一成 409。守卫 `fushi/test/ops/ctl_srs_closed_store_mapping_guard_test.dart`：`kSrsCtlRoot` 下任何一条路由没经
+    包装就红。
+  - 合并：`_mergeNotesCommand` 不再把内核文案转成 `StateError` 让路由层再 `contains('not found')`，而是在唯一认文案的
+    地方抛类型化的 `SrsMergeRejected`（`noteMissing` / `differentNoteTypes`），路由按类型分 404 / 400；作废 / 不可用
+    的副本走上面的统一 409。
+  - 「没有复习库」：`SrsUnavailableException` 下沉到 `packages/fushi_engine/lib/srs/srs_unavailable.dart`（app 经
+    `srs_providers.dart` 再导出），`srs_app_runtime.dart`、`server_ankiconnect.dart`、`server_srs.dart` 的
+    `StateError('Fushi review is not available')` / 媒体库不在改抛它，兼容层 `close()` 按类型接。
+  - 规则：Dart 3 模式（对象模式 `StateError()`、声明变量模式 `StateError e`、通配模式 `StateError _`）、类型字面量
+    （`runtimeType == StateError`）、过滤类型实参（`whereType<StateError>()` 及其 tear-off）都算接收方；补了前缀导入、
+    typedef 别名与各模式的逃逸形状测试。账减掉 `srs_ankiconnect_handler.dart`、`srs_ctl_routes.dart` 两行。
+  - 作用域：插件挂到全部纯 Dart 包（新挂 `fushi_cli`、`fushi_compute`、`fushi_corpus`、`fushi_ffi_view`、`fushi_p2p`、
+    `fushi_srs`、`fushi_torrent`、`fushi_web_core`），规则作用域同步加上；Flutter 插件包没挂（它们的 `lib/` 现在没有
+    StateError 接收方，挂载要另过插件包的解析）。

@@ -30,6 +30,7 @@ import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_card_gate.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 
 /// 兼容的 AnkiConnect API 版本。
 const int kSrsAnkiConnectVersion = 6;
@@ -161,6 +162,7 @@ class SrsAnkiConnectHandler {
        _resolveHost = resolveHost,
        _fetchUrl = fetchUrl;
 
+  /// 宿主此刻的复习库；没有（模块关着 / 存储不可用 / 服务端没提供这份 profile）时抛 [SrsUnavailableException]。
   final Future<SrsDbStore> Function() _store;
 
   /// 兼容层在原生浏览会话（与浏览页共用）上的持有者名。
@@ -172,7 +174,7 @@ class SrsAnkiConnectHandler {
     final SrsDbStore store;
     try {
       store = await _store();
-    } on StateError {
+    } on SrsUnavailableException {
       return;
     }
     if (store.core.isClosed) return;
