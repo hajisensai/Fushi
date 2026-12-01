@@ -44,6 +44,7 @@ pub mod signal;
 pub mod stats;
 pub mod text;
 pub mod ts;
+pub mod unicode_norm;
 pub mod upscale;
 
 #[cfg(test)]

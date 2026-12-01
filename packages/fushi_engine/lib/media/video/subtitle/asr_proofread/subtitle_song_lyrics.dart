@@ -20,7 +20,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart'
+    show fullwidthAsciiToHalfwidth, fushiDebugPrint, katakanaToHiragana;
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatCompletion;
 import 'package:fushi_engine/ai/web_search.dart';
 import 'package:fushi_engine/media/music/lrclib_client.dart';
@@ -414,9 +415,7 @@ String stripSongMark(String text) => text.replaceFirst(_songMark, '').trim();
 String normalizeLyricsForMatch(String text) {
   final StringBuffer out = StringBuffer();
   for (final int rune in text.runes) {
-    int r = rune;
-    if (r >= 0x30A1 && r <= 0x30F6) r -= 0x60; // カタカナ → ひらがな
-    if (r >= 0xFF01 && r <= 0xFF5E) r -= 0xFEE0; // 全角 → 半角
+    final int r = fullwidthAsciiToHalfwidth(katakanaToHiragana(rune));
     final String ch = String.fromCharCode(r);
     if (RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(ch)) {
       out.write(ch.toLowerCase());

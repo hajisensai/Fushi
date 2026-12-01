@@ -34,5 +34,6 @@ export 'src/signal/ffc_signal.dart';
 export 'src/stats/fushi_compute_stats.dart';
 export 'src/text/cue_match.dart';
 export 'src/text/legacy_text.dart';
+export 'src/text/unicode_norm.dart';
 export 'src/ts/fushi_compute_ts.dart';
 export 'src/upscale/fushi_compute_upscale.dart';

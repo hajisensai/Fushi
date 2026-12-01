@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -572,8 +573,8 @@ class ExportMinedSentenceGroup {
 ///
 /// 规则：①`trim()` 去首尾空白；②内部连续空白（含全角空格 `　` U+3000、`\t`、
 /// `\r\n`、`\n`）折叠为单个半角空格；③全角 ASCII（U+FF01–U+FF5E）→ 半角。
-/// **不依赖 NFKC**（Dart 标准库无 `String.normalize`），用确定的小映射即可覆盖
-/// 全角句号/标点折叠，且可单测。不做大小写折叠（日文无意义、误伤罗马字）。
+/// **刻意不用完整 NFKC**：只做宽度折叠（`foldWidthCodePoint`）加下面的 CJK 标点小映射，
+/// 不展开兼容字符（`…` 不变 `...`、丸数字不变数字），以免把不同句子误合并。不做大小写折叠（日文无意义、误伤罗马字）。
 ///
 /// 取舍：U+200B 零宽空格、NFC↔NFD 组合假名差异**不处理**——这类 codepoint 级
 /// 差异在真实收藏/制卡数据里罕见，且引入 ICU 归一是过度依赖；如出现会被判为
@@ -591,15 +592,8 @@ String _normalizeSentenceKey(String s) {
   // ③④ 全角 ASCII / 全角空格 U+3000 / CJK 标点（。、・〈〉）→ 半角 ASCII。
   final StringBuffer halfWidth = StringBuffer();
   for (final int rune in s.runes) {
-    if (rune == 0x3000) {
-      halfWidth.writeCharCode(0x20); // 全角空格 → 半角空格
-    } else if (rune >= 0xFF01 && rune <= 0xFF5E) {
-      halfWidth.writeCharCode(rune - 0xFEE0); // 全角 ASCII → 半角
-    } else if (_cjkPunctToAscii.containsKey(rune)) {
-      halfWidth.writeCharCode(_cjkPunctToAscii[rune]!); // CJK 标点 → 半角
-    } else {
-      halfWidth.writeCharCode(rune);
-    }
+    // CJK 标点 → 半角；其余做宽度折叠（全角 ASCII / 全角空格 → 半角）。
+    halfWidth.writeCharCode(_cjkPunctToAscii[rune] ?? foldWidthCodePoint(rune));
   }
   // ② 内部连续空白（此时全角空格已转半角）折叠为单个半角空格；① trim。
   return halfWidth.toString().replaceAll(RegExp(r'\s+'), ' ').trim();

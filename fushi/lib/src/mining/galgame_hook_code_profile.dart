@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show fullwidthAsciiToHalfwidth;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
@@ -72,10 +73,7 @@ String normalizeGalHookCode(String raw) {
     // 全角空格单独处理（它不在 FF01..FF5E 区间里）。
     if (unit == 0x3000) continue;
     if (unit <= 0x20 || unit == 0x7f) continue; // 半角空白/控制字符
-    // 全角 ASCII（！..～）→ 半角，偏移恒为 0xFEE0。
-    buf.writeCharCode(
-      (unit >= 0xff01 && unit <= 0xff5e) ? unit - 0xfee0 : unit,
-    );
+    buf.writeCharCode(fullwidthAsciiToHalfwidth(unit)); // 全角 ASCII → 半角
   }
   return buf.toString();
 }

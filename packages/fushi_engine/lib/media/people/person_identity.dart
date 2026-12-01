@@ -17,6 +17,8 @@
 /// 留在 Dart（CLAUDE.md「Rust 胖核心」只管计算型子系统）。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
+
 /// 外部 id 的 scheme（落库在节点串里，冻结）。
 abstract final class PersonIdScheme {
   static const String anidb = 'anidb';
@@ -232,13 +234,7 @@ class PersonSuggestion {
 Set<String> personNameKeys(String raw) {
   final StringBuffer half = StringBuffer();
   for (final int rune in raw.runes) {
-    if (rune >= 0xFF01 && rune <= 0xFF5E) {
-      half.writeCharCode(rune - 0xFEE0);
-    } else if (rune == 0x3000) {
-      half.write(' ');
-    } else {
-      half.writeCharCode(rune);
-    }
+    half.writeCharCode(foldWidthCodePoint(rune));
   }
   final String lower = half.toString().toLowerCase().trim();
   final List<String> tokens = lower

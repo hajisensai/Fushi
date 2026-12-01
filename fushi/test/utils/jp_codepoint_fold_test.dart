@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:fushi/src/reader/reader_sentence_audio_relocation_script.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
@@ -98,5 +100,55 @@ void main() {
         reason: 'JS 半角片假名查表必须与 kHalfwidthKatakanaToFullwidth 逐项一致',
       );
     });
+  });
+
+  group('foldWidthCodePoint', () {
+    test('全角 ASCII → 半角，全角空格 → 半角空格，其余原样', () {
+      expect(foldWidthCodePoint('Ａ'.runes.single), 0x41);
+      expect(foldWidthCodePoint(0x3000), 0x20);
+      expect(foldWidthCodePoint(0xFF76), 0xFF76); // 半角片假名不在宽度折叠里
+      expect(foldWidthCodePoint('①'.runes.single), '①'.runes.single); // 不是 NFKC
+      expect(foldWidthCodePoint(0x41), 0x41);
+    });
+  });
+
+  // 按类收口：「全角 ASCII 平移 0xFEE0」以前在 17 处各手写一份（有的连全角空格一起折、有的
+  // 不折），完整 NFKC 也曾整张表写进 Dart 源码。现在宽度折叠只在 jp_codepoint_fold.dart，
+  // 完整 NFKC 只在 fushi_compute 的 UnicodeNormalizer（Rust）。新代码再手写平移就红。
+  test('Dart 源码里不再手写全角 ASCII 平移（0xFEE0）', () {
+    // WebView 里跑的 JS 调不到 Dart 原语，只能自带一份。
+    const Set<String> jsCopies = <String>{
+      'fushi/lib/src/reader/reader_sentence_audio_relocation_script.dart',
+    };
+    const String owner =
+        'packages/fushi_core/lib/src/utils/jp_codepoint_fold.dart';
+    final List<Directory> scanRoots = <Directory>[
+      Directory('../fushi/lib'),
+      for (final FileSystemEntity pkg in Directory('../packages').listSync())
+        if (pkg is Directory && Directory('${pkg.path}/lib').existsSync())
+          Directory('${pkg.path}/lib'),
+    ];
+    final RegExp shift = RegExp(r'0x[fF][eE][eE]0\b');
+    final List<String> offenders = <String>[];
+    for (final Directory dir in scanRoots) {
+      for (final FileSystemEntity f in dir.listSync(recursive: true)) {
+        if (f is! File || !f.path.endsWith('.dart')) continue;
+        final String rel = f.path.replaceAll(r'\', '/').substring(3);
+        if (rel == owner || jsCopies.contains(rel)) continue;
+        if (rel.endsWith('.g.dart')) continue;
+        final List<String> lines = f.readAsLinesSync();
+        for (int i = 0; i < lines.length; i++) {
+          if (shift.hasMatch(lines[i])) offenders.add('$rel:${i + 1}');
+        }
+      }
+    }
+    expect(scanRoots.length, greaterThan(5));
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '全角 ASCII 折半角调 fushi_core 的 fullwidthAsciiToHalfwidth / '
+          'foldWidthCodePoint；要完整 NFKC 调 fushi_compute 的 UnicodeNormalizer。',
+    );
   });
 }

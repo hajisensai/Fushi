@@ -10,6 +10,8 @@
 /// - 分卷归组（[parseBookSeriesKey]）：尖括号里的就是系列名，正文末尾是卷号。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
+
 /// 末尾的 `<系列名>`（可再跟一个 `(文库名)`）。半角 / 全角括号都认。
 final RegExp _kTrailingStoreSeries = RegExp(
   r'\s*[<＜]([^<>＜＞]+)[>＞]\s*(?:[(（][^()（）]*[)）])?\s*$',
@@ -53,9 +55,7 @@ String stripStoreSeriesAnnotation(String title) {
 String _normalize(String s) {
   final StringBuffer out = StringBuffer();
   for (final int unit in s.codeUnits) {
-    int c = unit;
-    if (c >= 0xFF01 && c <= 0xFF5E) c -= 0xFEE0;
-    if (c == 0x3000) c = 0x20;
+    final int c = foldWidthCodePoint(unit);
     if (c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D) continue;
     out.writeCharCode(c);
   }

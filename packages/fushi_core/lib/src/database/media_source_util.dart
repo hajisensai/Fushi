@@ -12,6 +12,8 @@ import 'dart:convert';
 
 import 'package:path/path.dart' as p;
 
+import '../utils/jp_codepoint_fold.dart';
+
 /// 归一化来源根路径：
 /// - 本地（transport=='local'）：统一正斜杠分隔符、去掉末尾斜杠（盘符根如 `C:/` 保留）。
 /// - 网络（sftp/ftp/http）：保 scheme 原样，仅去末尾斜杠（不动 scheme 后的 `//`）。
@@ -68,12 +70,7 @@ String musicAlbumNameKey(String name) {
   final StringBuffer out = StringBuffer();
   bool pendingSpace = false;
   for (final int rune in name.trim().runes) {
-    int c = rune;
-    if (c == 0x3000) {
-      c = 0x20;
-    } else if (c >= 0xFF01 && c <= 0xFF5E) {
-      c -= 0xFEE0;
-    }
+    final int c = foldWidthCodePoint(rune);
     final String ch = String.fromCharCode(c);
     if (ch.trim().isEmpty) {
       pendingSpace = true;

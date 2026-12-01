@@ -12,6 +12,7 @@ library;
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show fullwidthAsciiToHalfwidth;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_ass_style_transfer.dart';
 
 /// 证据的来源种类。
@@ -448,8 +449,7 @@ bool isSubtitleSpellingRune(int rune) =>
 /// 比较写法时折叠：全角 ASCII → 半角、大写 → 小写。假名不折叠（平假名 / 片假名是不同
 /// 写法）。
 int foldSubtitleSpellingRune(int rune) {
-  int r = rune;
-  if (r >= 0xFF01 && r <= 0xFF5E) r -= 0xFEE0;
+  int r = fullwidthAsciiToHalfwidth(rune);
   if (r >= 0x41 && r <= 0x5A) r += 0x20;
   return r;
 }

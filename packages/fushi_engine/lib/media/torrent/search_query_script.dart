@@ -7,6 +7,8 @@
 /// 「非拉丁 = 不可搜」的反向假设误伤。**正向判「有没有拉丁词」没有这些洞。**
 library;
 
+import 'package:fushi_core/fushi_core.dart' show foldWidthCodePoint;
+
 final RegExp _latinWord = RegExp(r'[A-Za-z]{2,}');
 final RegExp _nonAscii = RegExp(r'[^\x00-\x7F]');
 
@@ -17,13 +19,7 @@ final RegExp _nonAscii = RegExp(r'[^\x00-\x7F]');
 String foldFullWidthAscii(String value) {
   final StringBuffer out = StringBuffer();
   for (final int rune in value.runes) {
-    if (rune >= 0xFF01 && rune <= 0xFF5E) {
-      out.writeCharCode(rune - 0xFEE0);
-    } else if (rune == 0x3000) {
-      out.write(' ');
-    } else {
-      out.writeCharCode(rune);
-    }
+    out.writeCharCode(foldWidthCodePoint(rune));
   }
   return out.toString();
 }
