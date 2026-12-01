@@ -1,8 +1,8 @@
 /// 旧 Lapis 变体 → Fushi 卡片（当前新模板）的识别、按语义的字段映射与「遗漏字段补迁」。
 ///
-/// **识别**（[srsDetectLapisVariant]）与 Anki 侧「这是不是 Lapis」的既有口径一致
-/// （`packages/fushi_anki/lib/src/lapis_preset.dart` 的 `LapisPreset.matches`：名字含 lapis，
-/// 或字段含 Expression + MainDefinition + Sentence），再加上内置 Lapis：
+/// **识别**（[srsDetectLapisVariant]）与 Anki 侧「这是不是 Lapis」共用同一组判据（[isLapisNamed]：
+/// 名字含 lapis；[hasLapisFieldFingerprint]：字段含 Expression + MainDefinition + Sentence），
+/// 再加上内置 Lapis：
 /// - 内置 Lapis（`builtinKey == lapis`，改过名、改过字段名也认，按内置 fieldId）；
 /// - 名字含「lapis」的非内置类型（从 .apkg / AnkiConnect 导入的 Lapis、旧版 Hibiki / Fushi
 ///   在 Anki 里建的 Lapis、Lapis 的克隆）；
@@ -11,7 +11,7 @@
 ///
 /// **字段按语义映射**（[srsLapisFieldSlot]）：每个源字段先归到一个「语义槽」= Fushi 卡片的
 /// 字段键。判据强弱：内置 fieldId（[SrsLapisFieldMatch.builtinKey]）> 归一后与字段键同名
-/// （[SrsLapisFieldMatch.exactName]）> 字段角色同义名表 [fieldRoleOfName]（[SrsLapisFieldMatch.alias]）。
+/// （[SrsLapisFieldMatch.exactName]）> 字段角色同义名表 [fieldRoleFor]（只认 [FieldRoleConsumer.lapisMigration] 的范围）（[SrsLapisFieldMatch.alias]）。
 /// 同一个槽有多个源字段时，最强的那个做主映射，其余的在主映射为空时按笔记逐条兜底
 /// （[srsPlanLapisFieldFill]）。
 ///
@@ -79,15 +79,6 @@ final RegExp _lapisWord = RegExp(r'\blapis\b', caseSensitive: false);
 /// 字段名归一（与字段角色启发表同一规则，[normalizeFieldRoleName]）。
 String srsNormalizeLapisFieldName(String name) => normalizeFieldRoleName(name);
 
-/// 旧 Lapis 迁移时，歧义名字（[FieldRoleMatch.ambiguous]）的取向：`pronunciation` 当单词音频、
-/// 裸「意思 / 释义」当主释义（Lapis 的 MainDefinition）。裸 `translation` / `english` 不认（[FieldRolePreference.undecidedWith]）
-/// ——在带 MainDefinition 的类型里既可能是释义也可能是例句翻译，宁可在预演里显示「没有对应
-/// 字段」让用户走「调整映射」。
-const FieldRolePreference kLapisMigrationRolePreference = FieldRolePreference(
-  <FushiFieldRole>[FushiFieldRole.termAudio, FushiFieldRole.mainDefinition],
-  undecidedWith: <FushiFieldRole>{FushiFieldRole.sentenceTranslation},
-);
-
 /// [t] 是不是受支持的旧 Lapis 变体（见文件头）；不是返回 null。
 SrsLapisVariantKind? srsDetectLapisVariant(SrsNoteTypeView t) {
   if (t.isCloze) return null;
@@ -96,16 +87,11 @@ SrsLapisVariantKind? srsDetectLapisVariant(SrsNoteTypeView t) {
   }
   // 内置 Fushi 卡片（以及以后别的内置类型）本身就是新模板，不是迁移来源。
   if (t.builtinKey != null) return null;
-  if (t.name.toLowerCase().contains('lapis')) {
+  if (isLapisNamed(t.name)) {
     return SrsLapisVariantKind.namedLapis;
   }
-  final Set<String> names = <String>{
-    for (final SrsFieldDef f in t.fields) srsNormalizeLapisFieldName(f.name),
-  };
-  if (names.containsAll(const <String>[
-    'expression',
-    'maindefinition',
-    'sentence',
+  if (hasLapisFieldFingerprint(<String>[
+    for (final SrsFieldDef f in t.fields) f.name,
   ])) {
     return SrsLapisVariantKind.lapisFields;
   }
@@ -153,9 +139,11 @@ SrsLapisFieldSlot? srsLapisFieldSlot(
           )
         : null;
   }
-  final FieldRoleMatch? match = fieldRoleOfName(f.name);
-  final FushiFieldRole? role = match?.pick(kLapisMigrationRolePreference);
-  if (match == null || role == null) return null;
+  final FushiFieldRole? role = fieldRoleFor(
+    f.name,
+    FieldRoleConsumer.lapisMigration,
+  );
+  if (role == null) return null;
   // 字段本来就叫某个角色的 Lapis / Fushi 卡片名（归一后）= 精确命中；查同义名表 = 别名。
   final String n = srsNormalizeLapisFieldName(f.name);
   final bool exact =

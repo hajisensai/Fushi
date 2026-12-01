@@ -34,7 +34,7 @@ class LapisNoteType {
   static const String cardName = 'Card 1';
 
   /// 字段（按顺序）与默认制卡映射：由 [FushiFieldRole] 派生（[FushiFieldRole.lapisName]、
-  /// [FushiFieldRole.defaultHandlebar]）。没有默认映射的字段（DefinitionPicture /
+  /// [FushiFieldRole.defaultValue]）。没有默认映射的字段（DefinitionPicture /
   /// SentenceFurigana / Hint / IsClickCard / IsSentenceCard / IsAudioCard）故意留空：Lapis 官方
   /// 建议 SentenceFurigana 留空，卡型选择器一次只填一个。
   static final List<String> fields = kLapisFieldNames;

@@ -262,17 +262,12 @@ Map<String, String> srsMiningFieldMappingsFor({
       : srsEffectiveFieldMappings(type, stored);
 }
 
-/// 复习制卡按字段名猜内容槽时，歧义名字的取向：`pronunciation` 当单词音频、裸「意思 / 释义 /
-/// translation / 背面」当主释义（`{glossary-first}`，与内置类型的 MainDefinition 一致）。
-const FieldRolePreference kSrsMiningGuessRolePreference = FieldRolePreference(
-  <FushiFieldRole>[FushiFieldRole.termAudio, FushiFieldRole.mainDefinition],
-);
-
-/// 按字段名猜一个制卡内容槽：经唯一的字段角色启发表（[fieldRoleOfName]，Lapis / Fushi 卡片同名
+/// 按字段名猜一个制卡内容槽：经唯一的字段角色启发表（[fieldRoleFor]，只认 [FieldRoleConsumer.reviewMiningGuess] 的范围：Lapis / Fushi 卡片同名
 /// 字段与常见同义名，大小写 / 分隔符不敏感）认出角色，取它的默认占位符。猜不到返回 null。
-String? srsGuessFieldMapping(String fieldName) => fieldRoleOfName(
+String? srsGuessFieldMapping(String fieldName) => fieldRoleFor(
   fieldName,
-)?.pick(kSrsMiningGuessRolePreference)?.defaultHandlebar;
+  FieldRoleConsumer.reviewMiningGuess,
+)?.defaultMapping;
 
 /// 必须映射的字段：第一个字段（为空时制卡被拒，与 Anki 同规则）+ 任一卡片模板
 /// **正面**直接引用的字段（`{{字段}}` / `{{kanji:字段}}`；只出现在 `{{#字段}}`

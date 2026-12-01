@@ -1199,7 +1199,7 @@ class AnkiMiningContext {
 ///
 /// [wire] 是写进用户字段映射 / 卡片模板的字面量，**冻结**（持久化数据）。按词典名展开的
 /// `{single-glossary-<名>}` / `{single-frequency-<名>}` 与任意 n 的 `{glossary-first-<n>}` 是
-/// 带参数的模式，不在表里，由渲染器按前缀 / 模式先认。
+/// 带参数的模式，不在表里：表里认不出时由渲染器按前缀 / 模式再认。
 enum AnkiHandlebar {
   expression('{expression}'),
   reading('{reading}'),
@@ -1273,40 +1273,10 @@ class AnkiHandlebarRenderer {
     AnkiMiningPayload payload,
     AnkiMiningContext context,
   ) {
-    if (handlebar.startsWith(_singleGlossaryPrefix)) {
-      final dictionary = handlebar.substring(
-        _singleGlossaryPrefix.length,
-        handlebar.length - 1,
-      );
-      return _singleGlossaryForDictionary(payload, dictionary);
-    }
-    if (handlebar.startsWith(_singleFrequencyNumberPrefix)) {
-      return _valueForDictionary(
-        payload.singleFrequencyNumbers,
-        handlebar.substring(
-          _singleFrequencyNumberPrefix.length,
-          handlebar.length - 1,
-        ),
-      );
-    }
-    if (handlebar.startsWith(_singleFrequencyPrefix)) {
-      return _valueForDictionary(
-        payload.singleFrequenciesHtml,
-        handlebar.substring(
-          _singleFrequencyPrefix.length,
-          handlebar.length - 1,
-        ),
-      );
-    }
-    final RegExpMatch? firstN = _glossaryFirstNPattern.firstMatch(handlebar);
-    if (firstN != null) {
-      // 用户手写模板里的超长数字（溢出 int64）不能让整张卡制卡失败：
-      // 解析不了就当作无效 handlebar，与未知 handlebar 同样给空串。
-      final int? count = int.tryParse(firstN.group(1)!);
-      return count == null ? '' : _firstGlossaries(payload, count);
-    }
+    // 登记表里的占位符先认（每个都有自己的分支，`switch` 在编译期逼出漏接）；带参数的模式
+    // （按词典名展开、任意 n 的 `{glossary-first-<n>}`）只处理表外的写法。
     final AnkiHandlebar? known = AnkiHandlebar.fromWire(handlebar);
-    if (known == null) return '';
+    if (known == null) return _patternValue(handlebar, payload);
     switch (known) {
       case AnkiHandlebar.expression:
         return payload.expression;
@@ -1390,12 +1360,49 @@ class AnkiHandlebarRenderer {
       // 载入期迁移一次性改写为本键，渲染器不再受理。
       case AnkiHandlebar.sentenceAudio:
         return context.sentenceAudioPath ?? '';
-      // `{glossary-first-<n>}` 已由上面的通用模式处理；这两项只是选择器里的固定候选。
+      // 选择器里的两个固定候选；其余 n 的 `{glossary-first-<n>}` 由 [_patternValue] 的通用模式处理。
       case AnkiHandlebar.glossaryFirst2:
         return _firstGlossaries(payload, 2);
       case AnkiHandlebar.glossaryFirst3:
         return _firstGlossaries(payload, 3);
     }
+  }
+
+  /// 表外的带参数占位符；都不是返回空串（未知 handlebar 不让整张卡制卡失败）。
+  static String _patternValue(String handlebar, AnkiMiningPayload payload) {
+    if (handlebar.startsWith(_singleGlossaryPrefix)) {
+      final dictionary = handlebar.substring(
+        _singleGlossaryPrefix.length,
+        handlebar.length - 1,
+      );
+      return _singleGlossaryForDictionary(payload, dictionary);
+    }
+    if (handlebar.startsWith(_singleFrequencyNumberPrefix)) {
+      return _valueForDictionary(
+        payload.singleFrequencyNumbers,
+        handlebar.substring(
+          _singleFrequencyNumberPrefix.length,
+          handlebar.length - 1,
+        ),
+      );
+    }
+    if (handlebar.startsWith(_singleFrequencyPrefix)) {
+      return _valueForDictionary(
+        payload.singleFrequenciesHtml,
+        handlebar.substring(
+          _singleFrequencyPrefix.length,
+          handlebar.length - 1,
+        ),
+      );
+    }
+    final RegExpMatch? firstN = _glossaryFirstNPattern.firstMatch(handlebar);
+    if (firstN != null) {
+      // 用户手写模板里的超长数字（溢出 int64）不能让整张卡制卡失败：
+      // 解析不了就当作无效 handlebar，与未知 handlebar 同样给空串。
+      final int? count = int.tryParse(firstN.group(1)!);
+      return count == null ? '' : _firstGlossaries(payload, count);
+    }
+    return '';
   }
 
   /// 作品标题自身作为来源链接；无定位时保留普通标题，不额外重复标题。

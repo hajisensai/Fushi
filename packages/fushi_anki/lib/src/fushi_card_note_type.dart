@@ -35,7 +35,7 @@ class FushiCardNoteType {
   static final List<String> fields = kFushiCardFieldNames;
 
   /// 字段 → 制卡占位符默认映射：与 Lapis 相同（键用 Fushi 卡片字段名；扩展字段没有对应的
-  /// 制卡内容，留空）。由 [FushiFieldRole.defaultHandlebar] 派生。
+  /// 制卡内容，留空）。由 [FushiFieldRole.defaultValue] 派生。
   static final Map<String, String> defaultFieldMappings =
       kFushiCardDefaultFieldMappings;
 

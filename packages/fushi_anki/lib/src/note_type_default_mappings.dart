@@ -8,17 +8,19 @@ import 'fushi_field_role.dart';
 /// 判据与学习语言无关：只看字段名，别名表覆盖英文 / 中文 / 日文 / 韩文常见写法。
 ///
 /// 规则：
-/// 1. 字段名经唯一的字段角色启发表（[fieldRoleOfName]）认出角色 → 该角色的默认占位符；同一标记只给第一个
-///    命中的字段，避免两个字段灌进同一份内容。
+/// 1. 字段名经唯一的字段角色启发表（[fieldRoleFor]，只在 [FieldRoleConsumer.noteTypeMapping] 认的
+///    名字范围里认）认出角色 → 该角色的默认占位符；同一标记只给第一个命中的字段，避免两个字段灌进
+///    同一份内容。
 /// 2. 首字段仍未映射 → `{expression}`（Anki 只看首字段判空，首字段必须有内容）。
 /// 3. 全表还没有释义，且第二个字段未映射 → `{glossary}`（Basic 的 Front/Back 形态）。
 Map<String, String> noteTypeDefaultMappings(AnkiNoteType noteType) {
   final Map<String, String> out = <String, String>{};
   final Set<String> used = <String>{};
   for (final String field in noteType.fields) {
-    final String? marker = fieldRoleOfName(
+    final String? marker = fieldRoleFor(
       field,
-    )?.pick(kMappingRolePreference)?.defaultHandlebar;
+      FieldRoleConsumer.noteTypeMapping,
+    )?.defaultMapping;
     if (marker == null || used.contains(marker)) continue;
     out[field] = marker;
     used.add(marker);
@@ -41,9 +43,3 @@ bool mappingsCoverNoteType(
   Map<String, String> mappings,
   AnkiNoteType noteType,
 ) => noteType.fields.any((String f) => (mappings[f] ?? '').trim().isNotEmpty);
-
-/// 给任意笔记类型猜映射时，歧义名字（[FieldRoleMatch.ambiguous]）的取向：`pronunciation`
-/// 当读音、裸「意思 / 释义 / translation」当全部释义（`{glossary}`，Basic 类型的背面）。
-const FieldRolePreference kMappingRolePreference = FieldRolePreference(
-  <FushiFieldRole>[FushiFieldRole.termReading, FushiFieldRole.glossary],
-);

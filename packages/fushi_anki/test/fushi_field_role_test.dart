@@ -76,22 +76,65 @@ void main() {
   });
 
   test('ambiguous names are declared once and resolved by each consumer', () {
-    final FieldRoleMatch pronunciation = fieldRoleOfName('Pronunciation')!;
+    final FieldRoleMatch pronunciation = fieldRoleOfName(
+      'Pronunciation',
+      FieldRoleConsumer.noteTypeMapping,
+    )!;
     expect(pronunciation.ambiguous, isTrue);
-    // 给任意笔记类型猜映射：读音。
+    // 给任意笔记类型猜映射：读音；旧 Lapis 迁移：单词音频。
     expect(
-      pronunciation.pick(kMappingRolePreference),
+      fieldRoleFor('Pronunciation', FieldRoleConsumer.noteTypeMapping),
       FushiFieldRole.termReading,
     );
-    final FieldRoleMatch meaning = fieldRoleOfName('Meaning')!;
-    expect(meaning.pick(kMappingRolePreference), FushiFieldRole.glossary);
-    // 没有取向的消费方宁可不认。
-    expect(meaning.pick(FieldRolePreference.none), isNull);
     expect(
-      fieldRoleOfName('Misc Info')?.pick(FieldRolePreference.none),
+      fieldRoleFor('Pronunciation', FieldRoleConsumer.lapisMigration),
+      FushiFieldRole.termAudio,
+    );
+    expect(
+      fieldRoleFor('Meaning', FieldRoleConsumer.noteTypeMapping),
+      FushiFieldRole.glossary,
+    );
+    expect(
+      fieldRoleFor('Meaning', FieldRoleConsumer.lapisMigration),
+      FushiFieldRole.mainDefinition,
+    );
+    // 没有取向的歧义宁可不认。
+    expect(
+      fieldRoleOfName(
+        'Meaning',
+        FieldRoleConsumer.noteTypeMapping,
+      )!.pick(FieldRolePreference.none),
+      isNull,
+    );
+    expect(
+      fieldRoleFor('Misc Info', FieldRoleConsumer.noteTypeMapping),
       FushiFieldRole.source,
     );
-    expect(fieldRoleOfName('Notes'), isNull);
+    for (final FieldRoleConsumer c in FieldRoleConsumer.values) {
+      expect(fieldRoleOfName('Notes', c), isNull, reason: c.name);
+    }
+  });
+
+  test('each consumer only recognizes the names registered for it', () {
+    // `misc` 只有旧 Lapis 迁移认；猜映射与复习猜映射都不认。
+    expect(
+      fieldRoleFor('Misc', FieldRoleConsumer.lapisMigration),
+      FushiFieldRole.source,
+    );
+    expect(fieldRoleFor('Misc', FieldRoleConsumer.noteTypeMapping), isNull);
+    expect(fieldRoleFor('Misc', FieldRoleConsumer.reviewMiningGuess), isNull);
+    // 猜映射不整体认角色自己的字段名。
+    expect(
+      fieldRoleFor('TermReading', FieldRoleConsumer.noteTypeMapping),
+      isNull,
+    );
+    expect(
+      fieldRoleFor('TermReading', FieldRoleConsumer.reviewMiningGuess),
+      FushiFieldRole.termReading,
+    );
+    for (final FieldRoleConsumer c in FieldRoleConsumer.values) {
+      expect(fieldRoleRecognizedNames(c), isNotEmpty, reason: c.name);
+    }
   });
 
   test('note type default mappings are projected from field roles', () {
@@ -146,9 +189,21 @@ void main() {
     });
     // 每个内置字段的默认映射都是登记过的占位符（或卡型开关的 'x'）。
     for (final FushiFieldRole r in FushiFieldRole.values) {
-      final String? h = r.defaultHandlebar;
-      if (h == null || h == 'x' || h == kFushiSourceDefaultMapping) continue;
-      expect(AnkiHandlebar.fromWire(h), isNotNull, reason: r.name);
+      final FushiFieldDefault? d = r.defaultValue;
+      if (d == null) continue;
+      expect(
+        d.wire,
+        d.isFlag
+            ? 'x'
+            : d.handlebars.map((AnkiHandlebar h) => h.wire).join(' '),
+        reason: r.name,
+      );
+    }
+    expect(FushiFieldRole.source.defaultMapping, kFushiSourceDefaultMapping);
+    for (final FushiFieldRole r in <FushiFieldRole>[
+      FushiFieldRole.isWordAndSentenceCard,
+    ]) {
+      expect(r.defaultValue, same(FushiFieldDefault.flagOn), reason: r.name);
     }
   });
 }
