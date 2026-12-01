@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart'
@@ -29,17 +29,34 @@ import 'package:meta/meta.dart';
 /// [applyIssuedInterconnectToken]），只有用户确认「作为新设备配对」才让这一行脱离
 /// 旧组。TOFU 指纹比对与 MITM 守卫仍按 URL 判，不看对端自报的 hostId。
 
-/// 按 host 分组，保持每组首次出现的顺序；组内保持原相对顺序。
+/// 按**行上记的 hostId** 分组（选路层）：保持每组首次出现的顺序，组内保持原相对
+/// 顺序；没有 hostId 的老条目各自单独成组。只给组内并发选路
+/// （[rankInterconnectCandidatesDetailed]）用——ping 核对的是行上记的 hostId，认领到的
+/// 身份不能拿来核对。判「是哪台 host」一律用 [interconnectHostGroups]（[HostIdentity.of]）。
 List<List<FushiClientUrl>> groupInterconnectPeers(
   Iterable<FushiClientUrl> urls,
 ) {
   final Map<String, List<FushiClientUrl>> groups =
       <String, List<FushiClientUrl>>{};
   for (final FushiClientUrl u in urls) {
-    final String? hostId = u.hostId;
-    final String key = (hostId != null && hostId.isNotEmpty)
-        ? 'host:$hostId'
-        : 'url:${u.url}';
+    final String? hostId = HostIdentity.ownHostIdOf(u);
+    final String key = hostId != null ? 'host:$hostId' : 'url:${u.url}';
+    (groups[key] ??= <FushiClientUrl>[]).add(u);
+  }
+  return groups.values.toList(growable: false);
+}
+
+/// 按 host 身份（[HostIdentity.of]，[book] 是完整配对列表）把 [rows]（默认全部行）
+/// 分组：保持每组首次出现的顺序，组内保持原相对顺序；认不出身份（没有凭据）的行
+/// 各自成组。被认领到某台 hostId 的老地址与那台 host 的地址同组。
+List<List<FushiClientUrl>> interconnectHostGroups(
+  HostIdentityBook<FushiClientUrl> book, [
+  Iterable<FushiClientUrl>? rows,
+]) {
+  final Map<Object, List<FushiClientUrl>> groups =
+      <Object, List<FushiClientUrl>>{};
+  for (final FushiClientUrl u in rows ?? book.rows) {
+    final Object key = book.identityOf(u) ?? 'url:${u.url}';
     (groups[key] ??= <FushiClientUrl>[]).add(u);
   }
   return groups.values.toList(growable: false);
@@ -49,37 +66,41 @@ List<List<FushiClientUrl>> groupInterconnectPeers(
 ///
 /// 用于「列出已配对设备」「把选中的设备存进偏好」这类场景：同一台 host 只出现
 /// 一次，且代表地址稳定——learned 条目会随 host 地址变化被自动删除，存它进偏好
-/// 会在 host 换 IP 后变成孤儿；手输条目永不被自动删改。
+/// 会在 host 换 IP 后变成孤儿；手输条目永不被自动删改。[rows] 是要列的那些行（如
+/// 只列启用的），身份按完整的 [book] 判。
 List<FushiClientUrl> interconnectPeerRepresentatives(
-  Iterable<FushiClientUrl> urls,
-) => <FushiClientUrl>[
-  for (final List<FushiClientUrl> g in groupInterconnectPeers(urls))
-    _identityOf(g),
+  HostIdentityBook<FushiClientUrl> book, [
+  Iterable<FushiClientUrl>? rows,
+]) => <FushiClientUrl>[
+  for (final List<FushiClientUrl> g in interconnectHostGroups(book, rows))
+    _representativeOf(g),
 ];
 
-FushiClientUrl _identityOf(List<FushiClientUrl> group) => group.firstWhere(
-  (FushiClientUrl u) => !u.learned,
-  orElse: () => group.first,
-);
+FushiClientUrl _representativeOf(List<FushiClientUrl> group) => group
+    .firstWhere((FushiClientUrl u) => !u.learned, orElse: () => group.first);
 
-/// [url] 所属 host 的身份代表（[url] 不在列表里 → null）。偏好里存的是某条地址
+/// [url] 所属 host 的身份代表（[url] 不在 [rows] 里 → null）。偏好里存的是某条地址
 /// 时，用它判「这台设备还在不在配对清单里」，而不是按 URL 字面精确匹配。
 FushiClientUrl? interconnectPeerRepresentativeOf(
-  Iterable<FushiClientUrl> urls,
-  String url,
-) {
-  for (final List<FushiClientUrl> g in groupInterconnectPeers(urls)) {
-    if (g.any((FushiClientUrl u) => u.url == url)) return _identityOf(g);
-  }
-  return null;
+  HostIdentityBook<FushiClientUrl> book,
+  String url, [
+  Iterable<FushiClientUrl>? rows,
+]) {
+  final List<FushiClientUrl> group = interconnectPeerAddressesOf(
+    book,
+    url,
+    rows,
+  );
+  return group.isEmpty ? null : _representativeOf(group);
 }
 
-/// [url] 所属 host 的全部地址（[url] 不在列表里 → 空）。
+/// [url] 所属 host 在 [rows]（默认全部行）里的全部地址（[url] 不在里面 → 空）。
 List<FushiClientUrl> interconnectPeerAddressesOf(
-  Iterable<FushiClientUrl> urls,
-  String url,
-) {
-  for (final List<FushiClientUrl> g in groupInterconnectPeers(urls)) {
+  HostIdentityBook<FushiClientUrl> book,
+  String url, [
+  Iterable<FushiClientUrl>? rows,
+]) {
+  for (final List<FushiClientUrl> g in interconnectHostGroups(book, rows)) {
     if (g.any((FushiClientUrl u) => u.url == url)) return g;
   }
   return const <FushiClientUrl>[];
@@ -95,18 +116,18 @@ typedef InterconnectPeerAddressSlot = ({
   bool learned,
 });
 
-/// [entry] 在 [urls] 里所属 host 的位置；这台 host 只有一条地址（含全部无 hostId 的
-/// 老条目）或 [entry] 不在列表里 → null。
+/// [entry] 在 [book] 里所属 host 的位置；这台 host 只有一条地址或 [entry] 不在列表里
+/// → null。
 ///
 /// 「已添加的设备」逐地址成行（排序 = 选路优先级、开关 / 测试结果 / 重新配对都按
 /// 地址），同一台 host 的多条地址标题都是同一个设备名；靠它给每行标出「第几条、
 /// 什么网络、是不是自动学到的」，两行才不会看起来像重复配对（BUG-4691）。
 InterconnectPeerAddressSlot? interconnectPeerAddressSlotOf(
-  List<FushiClientUrl> urls,
+  HostIdentityBook<FushiClientUrl> book,
   FushiClientUrl entry,
 ) {
   final List<FushiClientUrl> group = interconnectPeerAddressesOf(
-    urls,
+    book,
     entry.url,
   );
   if (group.length < 2) return null;
@@ -119,26 +140,37 @@ InterconnectPeerAddressSlot? interconnectPeerAddressSlotOf(
   );
 }
 
-/// 「忘记这台 host」：去掉 [url] 那一行；它带 [hostId] 时删的是**那台 host** 的全部
-/// 地址——同组其余地址都带着它的 token，只删一行等于没解绑（剩下的照常同步，被删的
-/// learned 地址 10 分钟内还会被学回来）。老条目（无 hostId）只删那一行。
-/// 设置页地址行的删除与控制通道 `peer forget` 共用。
+/// 「忘记这台 host」：去掉 [url] 那一行；它属于一台带 hostId 的 host（[HostIdentity.of]，
+/// 含被认领到它的老地址）时删的是**那台 host** 的全部地址——同组其余地址都带着它的
+/// token，只删一行等于没解绑（剩下的照常同步，被删的 learned 地址 10 分钟内还会被
+/// 学回来）。认不出 hostId 的老条目只删那一行。设置页地址行的删除与控制通道
+/// `peer forget` 共用。
 List<FushiClientUrl> withoutInterconnectHost(
-  Iterable<FushiClientUrl> urls, {
+  HostIdentityBook<FushiClientUrl> book, {
   required String url,
-  String? hostId,
-}) => <FushiClientUrl>[
-  for (final FushiClientUrl u in urls)
-    if (u.url != url && (hostId == null || u.hostId != hostId)) u,
-];
+}) {
+  HostIdentity? identity;
+  for (final FushiClientUrl u in book.rows) {
+    if (u.url == url) identity = book.identityOf(u);
+  }
+  return <FushiClientUrl>[
+    for (final FushiClientUrl u in book.rows)
+      if (u.url != url &&
+          (identity is! HostIdIdentity || book.identityOf(u) != identity))
+        u,
+  ];
+}
 
-/// 每台 host 的**连接代表**：组内并发选路后排在最前的地址（可达者优先）。用于
-/// 「对每台已配对设备各发一次请求」的场景。
+/// 每台 host（[HostIdentity.of]）的**连接代表**：组内并发选路后排在最前的地址（可达者
+/// 优先）。用于「对每台已配对设备各发一次请求」的场景。[enabled] 是要连的那些行，
+/// 身份按完整的 [book] 判。
 Future<List<FushiClientUrl>> resolveInterconnectPeerConnections(
+  HostIdentityBook<FushiClientUrl> book,
   List<FushiClientUrl> enabled, {
   InterconnectAddressProbe probe = defaultInterconnectAddressProbe,
 }) async => <FushiClientUrl>[
-  for (final List<FushiClientUrl> g in groupInterconnectPeers(
+  for (final List<FushiClientUrl> g in interconnectHostGroups(
+    book,
     await rankInterconnectCandidates(enabled, probe: probe),
   ))
     g.first,
@@ -1329,10 +1361,11 @@ class InterconnectAddressLearner {
 }
 
 /// 设置页地址行的标题用名：本行的 [FushiClientUrl.deviceName]（去品牌前缀）；本行没有（学到的
-/// 备用地址、老条目）就取同 hostId 组里第一个非空的名字。都没有 → null，由调用方
-/// 回落显示 URL。同一台 host 的多条地址因此都显示同一个设备名，URL 退到副标题区分。
+/// 备用地址、老条目）且属于一台带 hostId 的 host（[HostIdentity.of]，含被认领的老地址）
+/// 就取那台 host 第一个非空的名字。都没有 → null，由调用方回落显示 URL。同一台 host 的
+/// 多条地址因此都显示同一个设备名，URL 退到副标题区分。
 String? interconnectPeerRowName(
-  Iterable<FushiClientUrl> urls,
+  HostIdentityBook<FushiClientUrl> book,
   FushiClientUrl row,
 ) {
   String? clean(String? name) {
@@ -1344,10 +1377,9 @@ String? interconnectPeerRowName(
 
   final String? own = clean(row.deviceName);
   if (own != null) return own;
-  final String? hostId = row.hostId;
-  if (hostId == null || hostId.isEmpty) return null;
-  for (final FushiClientUrl u in urls) {
-    if (u.hostId != hostId) continue;
+  final HostIdentity? identity = book.identityOf(row);
+  if (identity is! HostIdIdentity) return null;
+  for (final FushiClientUrl u in book.membersOf(identity)) {
     final String? name = clean(u.deviceName);
     if (name != null) return name;
   }

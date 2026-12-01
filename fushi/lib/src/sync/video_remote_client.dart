@@ -5,8 +5,6 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:fushi/src/sync/interconnect_host_client.dart';
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
-import 'package:fushi/src/sync/sync_repository.dart' show FushiClientUrl;
-import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
 import 'package:http/http.dart' as http;
 
 export 'package:fushi/src/sync/interconnect_host_client.dart'
@@ -25,9 +23,13 @@ class VideoRemoteClient extends InterconnectHostClient
   VideoRemoteClient({
     required super.repository,
     required super.peer,
+    required this.hostKey,
     super.httpClient,
     super.pinnedClientFactory,
   });
+
+  /// 这台 host 的身份键（`HostIdentity.key`，由列主机 / 会话那一侧按完整配对列表判出）。
+  final String hostKey;
 
   Future<Map<String, dynamic>> call(
     String operation, [
@@ -67,19 +69,14 @@ class VideoRemoteClient extends InterconnectHostClient
     return response.bodyBytes;
   }
 
-  /// Pairing identity of the host ([HostIdentity.of]) plus the credential:
-  /// another host or a re-pairing (new token) must not reuse cached covers; a
-  /// changed address of the same host must. A content digest, not
-  /// `Object.hash` (seeded per process): the disk cache outlives restarts.
+  /// Pairing identity of the host ([hostKey], judged against the whole pairing
+  /// list) plus the credential: another host or a re-pairing (new token) must
+  /// not reuse cached covers; a changed address of the same host must. A
+  /// content digest, not `Object.hash` (seeded per process): the disk cache
+  /// outlives restarts.
   @override
   String get coverCacheNamespace {
-    // 没有身份 = 没有凭据（这条地址用不了）：命名空间只由空身份 + 空凭据定。
-    final String host =
-        HostIdentity.of(peer, <FushiClientUrl>[
-          peer,
-        ], fallbackToken: null)?.key ??
-        '';
-    final Digest digest = sha256.convert(utf8.encode('$host|${peer.token}'));
+    final Digest digest = sha256.convert(utf8.encode('$hostKey|${peer.token}'));
     return 'vr${digest.toString().substring(0, 16)}';
   }
 

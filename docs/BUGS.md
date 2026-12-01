@@ -41,8 +41,8 @@
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5720](bugs/BUG-5720-srs-interconnect-binding-not-adopted-on-hostid.md) | 🚧 | 🚧 | 老 host 学到 hostId 后复习库互联绑定 / 位置键成孤儿 |
-| [BUG-5719](bugs/BUG-5719-audiobook-revisions-not-adopted-on-hostid.md) | 🚧 | 🚧 | 老 host 学到 hostId 后有声书版本记录成孤儿 |
-| [BUG-5718](bugs/BUG-5718-hidden-remote-books-not-adopted-on-hostid.md) | 🚧 | 🚧 | 老 host 学到 hostId 后「仅从本机移除」的远端书重新出现 |
+| [BUG-5719](bugs/BUG-5719-audiobook-revisions-not-adopted-on-hostid.md) | ✅ | ✅ | 老 host 学到 hostId 后有声书版本记录成孤儿 |
+| [BUG-5718](bugs/BUG-5718-hidden-remote-books-not-adopted-on-hostid.md) | ✅ | ✅ | 老 host 学到 hostId 后「仅从本机移除」的远端书重新出现 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
 | [BUG-5648](bugs/BUG-5648-sched-compat-layer-cleanup.md) | 🚧 | 🚧 | 调度器过渡兼容层（旧 heavy.dart 文件锁）待清理 |

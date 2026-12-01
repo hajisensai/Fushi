@@ -14,7 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
-import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -97,14 +97,54 @@ Future<List<String>> refreshTorrentTrackerSubscription(
 
 /// 「下载执行设备」的候选：已配对且启用的互联地址（含同一台 host 的多条）。
 /// 库没开（测试 seam / 极早期）就是没有 host。设置页与控制通道共用。
-Future<List<FushiClientUrl>> loadDownloadExecutionHostUrls(
+Future<DownloadExecutionHosts> loadDownloadExecutionHosts(
   AppModel appModel,
 ) async {
-  if (!appModel.isDatabaseReady) return const <FushiClientUrl>[];
-  return (await SyncRepository(appModel.database).getFushiClientUrls())
-      .where((FushiClientUrl u) => u.enabled)
-      .toList(growable: false);
+  if (!appModel.isDatabaseReady) {
+    return (
+      book: HostIdentityBook<FushiClientUrl>(
+        const <FushiClientUrl>[],
+        fallbackToken: null,
+      ),
+      enabled: const <FushiClientUrl>[],
+    );
+  }
+  final HostIdentityBook<FushiClientUrl> book = await SyncRepository(
+    appModel.database,
+  ).getHostIdentityBook();
+  return (
+    book: book,
+    enabled: book.rows
+        .where((FushiClientUrl u) => u.enabled)
+        .toList(growable: false),
+  );
 }
+
+/// 能当下载执行设备的配对地址：完整的身份账（身份按全部配对行判）+ 其中启用的行。
+typedef DownloadExecutionHosts = ({
+  HostIdentityBook<FushiClientUrl> book,
+  List<FushiClientUrl> enabled,
+});
+
+/// [hosts] 里每台启用的 host 一个代表（[interconnectPeerRepresentatives]）。
+List<FushiClientUrl> downloadExecutionHostChoices(
+  DownloadExecutionHosts hosts,
+) => interconnectPeerRepresentatives(hosts.book, hosts.enabled);
+
+/// [url] 所属的那台启用的 host 的代表；不在启用的配对里 → null。
+FushiClientUrl? downloadExecutionHostOf(
+  DownloadExecutionHosts hosts,
+  String url,
+) => interconnectPeerRepresentativeOf(hosts.book, url, hosts.enabled);
+
+/// [host] 在 [hosts] 里判出的 hostId（[HostIdentity.of]）；认不出 hostId → 空串。
+String downloadExecutionHostIdOf(
+  DownloadExecutionHosts hosts,
+  FushiClientUrl host,
+) => switch (hosts.book.identityOf(host)) {
+  HostIdIdentity(:final String hostId) => hostId,
+  _ => '',
+};
 
 /// 「下载执行设备」那一行的设置项 id（搜索落点 / 跨页跳转的定位挂点）。
 ///
@@ -168,8 +208,14 @@ class _TorrentSettingsSectionState
   /// 已配对且启用的互联 host（「下载执行设备」下拉的候选）。
   List<FushiClientUrl> _pairedHosts = const <FushiClientUrl>[];
 
-  /// 全部已启用地址（含同一台 host 的多条），用于把偏好里的地址归到它的 host。
-  List<FushiClientUrl> _pairedUrls = const <FushiClientUrl>[];
+  /// 配对身份账 + 全部已启用地址（含同一台 host 的多条），用于把偏好里的地址归到它的 host。
+  DownloadExecutionHosts _paired = (
+    book: HostIdentityBook<FushiClientUrl>(
+      const <FushiClientUrl>[],
+      fallbackToken: null,
+    ),
+    enabled: const <FushiClientUrl>[],
+  );
 
   /// 分类输入框：持 controller 是为了失焦回填——清空时存储侧兜底 'fushi'，
   /// 失焦把实际生效值写回输入框，所见即所得（不再「显示空、实际 fushi」）。
@@ -193,14 +239,14 @@ class _TorrentSettingsSectionState
 
   Future<void> _loadPairedHosts() async {
     // 配对清单在 DB 的 preferences 表里；库没开（测试 seam / 极早期）就是没有 host。
-    final List<FushiClientUrl> enabled = await loadDownloadExecutionHostUrls(
+    final DownloadExecutionHosts hosts = await loadDownloadExecutionHosts(
       ref.read(appProvider),
     );
     if (mounted) {
       setState(() {
-        _pairedUrls = enabled;
+        _paired = hosts;
         // 同一台 host 的多条地址只列一次（身份代表稳定，存进偏好不会变孤儿）。
-        _pairedHosts = interconnectPeerRepresentatives(enabled);
+        _pairedHosts = downloadExecutionHostChoices(hosts);
       });
     }
   }
@@ -215,10 +261,7 @@ class _TorrentSettingsSectionState
     if (url.isEmpty) return '';
     // 按所属 host 匹配：偏好里存的那条地址可能是该 host 的另一条（旧版本存的、
     // 或 host 换过 IP），只要那台 host 还在清单里就显示它。
-    final FushiClientUrl? host = interconnectPeerRepresentativeOf(
-      _pairedUrls,
-      url,
-    );
+    final FushiClientUrl? host = downloadExecutionHostOf(_paired, url);
     if (host != null) return host.url;
     unawaited(appModel.prefsRepo.setDownloadExecutionHostUrl(''));
     return '';
@@ -593,7 +636,7 @@ class _TorrentSettingsSectionState
           unawaited(
             _commit(
               (QbConnectionConfig c) => c.copyWith(
-                remoteHostId: HostIdentity.ownHostIdOf(host) ?? '',
+                remoteHostId: downloadExecutionHostIdOf(_paired, host),
                 remoteHostUrl: host.url,
               ),
             ),

@@ -45,7 +45,7 @@ List<FushiClientUrl> interconnectIdentifiedHosts(
 ) {
   final Set<HostIdentity> seen = <HostIdentity>{};
   return <FushiClientUrl>[
-    for (final FushiClientUrl rep in interconnectPeerRepresentatives(book.rows))
+    for (final FushiClientUrl rep in interconnectPeerRepresentatives(book))
       if (book.identityOf(rep) case final HostIdentity id when seen.add(id))
         rep,
   ];
@@ -109,11 +109,11 @@ String remoteDictionaryServersSummary(HostIdentityBook<FushiClientUrl> book) {
 /// 走什么网络、是否由 host 公布自动学到——同一设备名的几行才认得出是同一台机器的
 /// 不同路径，而不是重复配对（BUG-4691）。只有一条地址 → null（不加行）。
 String? interconnectPeerAddressNote(
-  List<FushiClientUrl> urls,
+  HostIdentityBook<FushiClientUrl> book,
   FushiClientUrl peer,
 ) {
   final InterconnectPeerAddressSlot? slot = interconnectPeerAddressSlotOf(
-    urls,
+    book,
     peer,
   );
   if (slot == null) return null;

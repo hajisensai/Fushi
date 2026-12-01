@@ -262,7 +262,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     String? label;
     if (url.isNotEmpty) {
       final FushiClientUrl? paired = interconnectPeerRepresentativeOf(
-        await SyncRepository(appModel.database).getFushiClientUrls(),
+        await SyncRepository(appModel.database).getHostIdentityBook(),
         url,
       );
       if (paired != null) {

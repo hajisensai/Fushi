@@ -17,6 +17,7 @@ import 'package:fushi_engine/media/video/download/video_download_pipeline_servic
     show VideoDownloadJobDetails;
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
     show kHostDownloadDiscoveryKinds;
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart'
     show InterconnectHostAddress;
 import 'package:fushi_engine/sync/sync_backend_type.dart';
@@ -218,7 +219,7 @@ Map<String, Object?> peerHostUrlToWire(FushiClientUrl url) => <String, Object?>{
   'url': url.url,
   'enabled': url.enabled,
   if (url.deviceName != null) 'deviceName': url.deviceName,
-  if (url.hostId != null) 'hostId': url.hostId,
+  'hostId': ?HostIdentity.ownHostIdOf(url),
   if (url.addressKind != null) 'addressKind': url.addressKind,
   'learned': url.learned,
   'paired': url.token?.isNotEmpty ?? false,
@@ -393,16 +394,18 @@ List<int>? parseDownloadFileIndexes(List<String> raw) {
   return out.isEmpty ? null : out;
 }
 
-/// `dl add --device <x>` 的执行设备匹配：先按 hostId（同一台 host 的全部地址都认），
-/// 再按 host 的任一地址、设备名。找不到返回 null。
+/// `dl add --device <x>` 的执行设备匹配：先按 hostId（[HostIdentity.of]：同一台 host 的
+/// 全部地址、被认领到它的老地址都认），再按 host 的任一地址、设备名。找不到返回 null。
 HostDownloadTarget? matchDownloadHost(
   List<HostDownloadTarget> targets,
-  List<FushiClientUrl> pairedUrls,
+  HostIdentityBook<FushiClientUrl> paired,
   String selector,
 ) {
   final List<String> hostUrls = <String>[
-    for (final FushiClientUrl u in pairedUrls)
-      if (u.hostId != null && u.hostId == selector) u.url,
+    for (final FushiClientUrl u in paired.membersOf(
+      HostIdentity.hostId(selector),
+    ))
+      u.url,
   ];
   if (hostUrls.isNotEmpty) {
     for (final HostDownloadTarget target in targets) {
@@ -419,15 +422,16 @@ HostDownloadTarget? matchDownloadHost(
   return null;
 }
 
-/// 能代下载的 host（`dl targets` 的执行设备列表）；hostId 取自配对清单。
+/// 能代下载的 host（`dl targets` 的执行设备列表）；hostId 取自配对清单（[HostIdentity.of]）。
 Map<String, Object?> downloadHostToWire(
   HostDownloadTarget target,
-  List<FushiClientUrl> pairedUrls,
+  HostIdentityBook<FushiClientUrl> paired,
 ) {
   String? hostId;
-  for (final FushiClientUrl u in pairedUrls) {
-    if (u.hostId != null && target.isPeer(u.url)) {
-      hostId = u.hostId;
+  for (final FushiClientUrl u in paired.rows) {
+    if (!target.isPeer(u.url)) continue;
+    if (paired.identityOf(u) case HostIdIdentity(hostId: final String id)) {
+      hostId = id;
       break;
     }
   }
@@ -526,23 +530,27 @@ int parseDownloadPriority(String raw) => switch (raw.trim()) {
 
 // ── 互联（第二轮）───────────────────────────────────────────────────
 
-/// `peer forget <hostId|url|设备名>` → 要删的那一行 URL 与它的 hostId（有 hostId 时
-/// 整台 host 的地址一起删，见 [withoutInterconnectHost]）。按 hostId 认优先：同一台
-/// host 的地址会随它换 IP 被自动增删，URL 不是稳定身份。
+/// `peer forget <hostId|url|设备名>` → 要删的那一行 URL 与它所属 host 的 hostId
+/// （[HostIdentity.of]；是 hostId 时整台 host 的地址一起删，见
+/// [withoutInterconnectHost]）。按 hostId 认优先：同一台 host 的地址会随它换 IP 被自动
+/// 增删，URL 不是稳定身份。
 ({String url, String? hostId}) resolveForgetHost(
-  List<FushiClientUrl> urls,
+  HostIdentityBook<FushiClientUrl> book,
   String selector,
 ) {
-  for (final FushiClientUrl u in urls) {
-    if (u.hostId != null && u.hostId == selector) {
-      return (url: u.url, hostId: u.hostId);
-    }
-  }
-  for (final FushiClientUrl u in urls) {
-    if (u.url == selector) return (url: u.url, hostId: u.hostId);
+  String? hostIdOf(FushiClientUrl u) => switch (book.identityOf(u)) {
+    HostIdIdentity(:final String hostId) => hostId,
+    _ => null,
+  };
+  final List<FushiClientUrl> members = book.membersOf(
+    HostIdentity.hostId(selector),
+  );
+  if (members.isNotEmpty) return (url: members.first.url, hostId: selector);
+  for (final FushiClientUrl u in book.rows) {
+    if (u.url == selector) return (url: u.url, hostId: hostIdOf(u));
   }
   final List<FushiClientUrl> byName = <FushiClientUrl>[
-    for (final FushiClientUrl u in interconnectPeerRepresentatives(urls))
+    for (final FushiClientUrl u in interconnectPeerRepresentatives(book))
       if (u.deviceName == selector) u,
   ];
   if (byName.length > 1) {
@@ -551,7 +559,7 @@ int parseDownloadPriority(String raw) => switch (raw.trim()) {
   if (byName.isEmpty) {
     throw CtlFailure.notFound('没有这台 host：$selector（peer ls 查看）');
   }
-  return (url: byName.single.url, hostId: byName.single.hostId);
+  return (url: byName.single.url, hostId: hostIdOf(byName.single));
 }
 
 /// 配对链接里的一条地址（公开值：二维码里本来就有）。

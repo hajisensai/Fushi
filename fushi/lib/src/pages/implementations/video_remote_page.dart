@@ -87,11 +87,15 @@ class VideoRemotePage extends ConsumerStatefulWidget {
   const VideoRemotePage({
     required this.repository,
     required this.peer,
+    required this.hostKey,
     this.httpClient,
     super.key,
   });
   final SyncRepository repository;
   final FushiClientUrl peer;
+
+  /// 这台电脑的身份键（`HostIdentity.key`，列主机时按完整配对列表判出）。
+  final String hostKey;
   final http.Client? httpClient;
   @override
   ConsumerState<VideoRemotePage> createState() => VideoRemotePageState();
@@ -117,6 +121,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   late final VideoRemoteClient _client = VideoRemoteClient(
     repository: widget.repository,
     peer: widget.peer,
+    hostKey: widget.hostKey,
     httpClient: widget.httpClient,
   );
   late http.Client _dictionaryHttp = widget.httpClient ?? http.Client();
@@ -314,6 +319,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     final VideoRemoteClient cleanup = VideoRemoteClient(
       repository: widget.repository,
       peer: widget.peer,
+      hostKey: widget.hostKey,
       httpClient: widget.httpClient,
     );
     try {

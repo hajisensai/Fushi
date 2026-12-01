@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
@@ -322,10 +323,11 @@ void main() {
         deviceName: 'NAS',
         backend: 'qbittorrent',
       );
-      const List<FushiClientUrl> paired = <FushiClientUrl>[
-        FushiClientUrl(url: 'https://[fd00::2]:7000', hostId: 'h-pc'),
-        FushiClientUrl(url: 'https://10.0.0.9:7000', hostId: 'h-nas'),
-      ];
+      final HostIdentityBook<FushiClientUrl> paired =
+          HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
+            FushiClientUrl(url: 'https://[fd00::2]:7000', hostId: 'h-pc'),
+            FushiClientUrl(url: 'https://10.0.0.9:7000', hostId: 'h-nas'),
+          ], fallbackToken: null);
       final List<HostDownloadTarget> targets = <HostDownloadTarget>[pc, nas];
       expect(matchDownloadHost(targets, paired, 'h-pc'), same(pc));
       expect(matchDownloadHost(targets, paired, 'h-nas'), same(nas));
@@ -421,20 +423,22 @@ void main() {
     ];
 
     test('resolveForgetHost：hostId 优先，其次地址、设备名', () {
-      expect(resolveForgetHost(urls, 'h1'), (
+      final HostIdentityBook<FushiClientUrl> book =
+          HostIdentityBook<FushiClientUrl>(urls, fallbackToken: null);
+      expect(resolveForgetHost(book, 'h1'), (
         url: 'https://10.0.0.2:7000',
         hostId: 'h1',
       ));
-      expect(resolveForgetHost(urls, 'https://[fd00::2]:7000'), (
+      expect(resolveForgetHost(book, 'https://[fd00::2]:7000'), (
         url: 'https://[fd00::2]:7000',
         hostId: 'h1',
       ));
-      expect(resolveForgetHost(urls, 'Old'), (
+      expect(resolveForgetHost(book, 'Old'), (
         url: 'http://legacy:7000',
         hostId: null,
       ));
       expect(
-        () => resolveForgetHost(urls, 'nope'),
+        () => resolveForgetHost(book, 'nope'),
         throwsA(
           isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 404),
         ),
@@ -442,17 +446,18 @@ void main() {
     });
 
     test('withoutInterconnectHost：有 hostId 删整台 host，老条目只删一行', () {
+      final HostIdentityBook<FushiClientUrl> book =
+          HostIdentityBook<FushiClientUrl>(urls, fallbackToken: null);
       expect(
         withoutInterconnectHost(
-          urls,
+          book,
           url: 'https://[fd00::2]:7000',
-          hostId: 'h1',
         ).map((FushiClientUrl u) => u.url),
         <String>['http://legacy:7000'],
       );
       expect(
         withoutInterconnectHost(
-          urls,
+          book,
           url: 'http://legacy:7000',
         ).map((FushiClientUrl u) => u.url),
         <String>['https://10.0.0.2:7000', 'https://[fd00::2]:7000'],

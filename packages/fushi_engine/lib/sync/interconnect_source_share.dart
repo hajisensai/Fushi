@@ -32,7 +32,7 @@ import 'package:crypto/crypto.dart';
 
 /// client 侧来源共享账本的偏好键（设备本地：在 `SyncRepository.deviceLocalPrefKeys`，
 /// 不随备份 / 设置同步出境）。值是 JSON：host 身份键（`HostIdentity.key`）→ 条目。
-/// 读写在 app 的 `SourceShareLedger`；老 host 学到真实 hostId 时由领养事务改键。
+/// 读写在 app 的 `SourceShareLedger`；按 host 键分账，配对列表加载 / 写入时随键归并改键。
 const String kSourceShareLedgerPrefKey = 'interconnect_source_share_ledger';
 
 /// 目录端点。

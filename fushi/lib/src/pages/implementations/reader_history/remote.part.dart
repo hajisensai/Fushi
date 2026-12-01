@@ -621,11 +621,13 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     );
     // 写偏好即可：书架订阅了偏好变更（[_onPrefsChangedForRemoteGate]），隐藏清单
     // 一变就重取远端列表——找回列表里「恢复」也走同一条路。
-    await prefs.setHiddenRemoteBooks(<HiddenRemoteBook>[
-      for (final HiddenRemoteBook h in prefs.hiddenRemoteBooks)
-        if (h.key != hidden.key) h,
-      hidden,
-    ]);
+    await prefs.updateHiddenRemoteBooks(
+      (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
+        for (final HiddenRemoteBook h in current)
+          if (h.key != hidden.key) h,
+        hidden,
+      ],
+    );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       FushiSnackBar(
@@ -633,10 +635,12 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         action: SnackBarAction(
           label: t.undo,
           onPressed: () async {
-            await prefs.setHiddenRemoteBooks(<HiddenRemoteBook>[
-              for (final HiddenRemoteBook h in prefs.hiddenRemoteBooks)
-                if (h.key != hidden.key) h,
-            ]);
+            await prefs.updateHiddenRemoteBooks(
+              (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
+                for (final HiddenRemoteBook h in current)
+                  if (h.key != hidden.key) h,
+              ],
+            );
           },
         ),
       ),

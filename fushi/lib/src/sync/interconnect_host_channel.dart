@@ -45,10 +45,11 @@ import 'package:meta/meta.dart';
 /// host，不会因为行上的 hostId 变了就再也匹配不上。
 @immutable
 final class InterconnectHostRef {
-  /// [row] 所属 host 的定位：行上记着 hostId 就记 hostId，锚点是该行的持久 URL。
+  /// [row] 所属 host 的定位：行上记着 hostId 就记它（[HostIdentity.ownHostIdOf]），锚点
+  /// 是该行的持久 URL。行上没记（被认领的老地址）时身份在 [resolve] 里按配对列表现算。
   factory InterconnectHostRef.ofRow(FushiClientUrl row) =>
       InterconnectHostRef._(
-        _hostIdHint(row.hostId),
+        HostIdentity.ownHostIdOf(row),
         interconnectPersistedUrl(row.url),
       );
 
@@ -118,28 +119,25 @@ typedef InterconnectHostBinding = ({String? token, String? fingerprint});
 
 /// 偏好里存的某条地址 → 那台 host（不在列表 → null）。URL 在列表里唯一。
 InterconnectHostRef? interconnectHostRefForUrl(
-  Iterable<FushiClientUrl> rows,
+  HostIdentityBook<FushiClientUrl> book,
   String url,
 ) {
   final String persisted = interconnectPersistedUrl(url);
-  final FushiClientUrl? rep = interconnectPeerRepresentativeOf(rows, persisted);
+  final FushiClientUrl? rep = interconnectPeerRepresentativeOf(book, persisted);
   return rep == null ? null : InterconnectHostRef.ofRow(rep);
 }
 
-/// 每台已启用 host 一个 ref，按组首次出现的顺序；身份（[HostIdentity.of]）相同的组
-/// 只出一个（同一台 host 的老地址与带 hostId 的地址不重复列）。
+/// 每台已启用 host（[HostIdentity.of]）一个 ref，按首次出现的顺序（同一台 host 的老
+/// 地址与带 hostId 的地址不重复列）。认不出身份（没有凭据）的地址不列。
 List<InterconnectHostRef> interconnectPairedHostRefs(
   HostIdentityBook<FushiClientUrl> book,
-) {
-  final Set<HostIdentity> seen = <HostIdentity>{};
-  return <InterconnectHostRef>[
-    for (final FushiClientUrl rep in interconnectPeerRepresentatives(
-      book.rows.where((FushiClientUrl u) => u.enabled),
-    ))
-      if (book.identityOf(rep) case final HostIdentity id when seen.add(id))
-        InterconnectHostRef.ofRow(rep),
-  ];
-}
+) => <InterconnectHostRef>[
+  for (final FushiClientUrl rep in interconnectPeerRepresentatives(
+    book,
+    book.rows.where((FushiClientUrl u) => u.enabled),
+  ))
+    if (book.identityOf(rep) != null) InterconnectHostRef.ofRow(rep),
+];
 
 /// 展示名：组内第一个非空 deviceName（同 [interconnectPeerRowName] 口径），
 /// 没有 → anchorUrl。

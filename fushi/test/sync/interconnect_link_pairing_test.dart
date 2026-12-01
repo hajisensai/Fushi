@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -19,6 +20,9 @@ import 'temp_dir_cleanup.dart';
 import '../support/app_host_test_assembly.dart';
 
 /// 扫码 / 深链 / NFC 配对（docs/specs/2026-09-28-interconnect-remote-reach.md §4）。
+HostIdentityBook<FushiClientUrl> _book(List<FushiClientUrl> rows) =>
+    HostIdentityBook<FushiClientUrl>(rows, fallbackToken: null);
+
 void main() {
   group('FushiPairLink', () {
     const FushiPairLink link = FushiPairLink(
@@ -269,7 +273,7 @@ void main() {
         isNotEmpty,
       );
       expect(await repo.isInterconnectEnabled(), isTrue);
-      expect(interconnectPeerRepresentatives(urls).single.url, live);
+      expect(interconnectPeerRepresentatives(_book(urls)).single.url, live);
     });
 
     test('恶意链接冒用已配对 host 的 hostId 但指纹不符 → 不并入那一组', () async {

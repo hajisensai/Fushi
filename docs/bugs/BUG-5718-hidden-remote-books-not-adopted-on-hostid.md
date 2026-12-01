@@ -4,10 +4,9 @@
   - 清单存在 `fushi/lib/src/models/preferences_repository.dart:982` 的 `hidden_remote_books`。
   - 来源身份取自 `fushi/lib/src/sync/remote_book_source_host.dart:54`，也就是 `HostIdentity.key`。
   - 学不到 hostId 的老 host 记的是地址伪 id；这台 host 第一次报出 hostId 后，身份变成 hostId。
-  - 领养事务（`fushi/lib/src/sync/host_identity_adoption.dart` 的 `_adopters`）不搬这条偏好。原因是它走 `PreferencesRepository` 的内存缓存，在库事务里改了库，也会被缓存整表写回盖掉。
+  - 领养事务（原 `host_identity_adoption.dart` 的 `_adopters`）不搬这条偏好。原因是它走 `PreferencesRepository` 的内存缓存，在库事务里改了库，也会被缓存整表写回盖掉。
+  - 升级当下也会换键：同一份凭据的多条老地址 / 被认领的 DDNS 老地址，旧版各按自己的地址记，新口径归到一个规范键。
   - 结果：隐藏的书重新出现在书架上。
-- **[ ] ① 未修复**：根本方案有两种，二选一后把这条偏好加进 `_adopters`：
-  - 把这条偏好的写口收进 `SyncRepository` 一侧；
-  - 或者让领养在事务提交后经偏好缓存再同步写一次，并以事务结果为准。
-- **[ ] ② 未加自动化测试**：修的时候在 `fushi/test/sync/host_identity_adoption_test.dart` 加一类用例。
+- **[x] ① 已修复**（批 3 B5 复审）：按 host 记账的状态收成单一登记表 `kHostKeyedStates`（`fushi/lib/src/sync/host_keyed_state.dart`），这条偏好是其中的 `hiddenRemoteBooks`，搬键实现 `_mergeHiddenRemoteBooks`。配对列表加载 / 每次写入时由 `SyncRepository._updatePairing` / `_settleHostKeys` 在同一库事务里按 `hostKeyMerges` 归并（升级当下的别名、学到 hostId 的前任键都并）。缓存一侧：读改写改为 `PreferencesRepository.updateHiddenRemoteBooks`（从库里取当前行、事务内写回），归并后 `hostKeyedStateMergedRevision` 让 `AppModel` 按行 `reloadPrefRows`。
+- **[x] ② 已加自动化测试**：`fushi/test/sync/host_keyed_state_test.dart`（升级 (a)(b)、删规范地址、学到 hostId、偏好缓存重读）；登记守卫 `fushi/test/sync/host_keyed_state_registry_guard_test.dart`。
 - **备注**：与 BUG-5719、BUG-5720 是同一个机制：状态按 host 记账，但领养清单没覆盖到。

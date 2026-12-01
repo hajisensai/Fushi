@@ -119,29 +119,141 @@ void main() {
     });
   });
 
-  group('hostIdentityAdoptions', () {
-    test('a legacy row learning its hostId is one adoption', () {
+  group('canonical key', () {
+    test('is the smallest address key, independent of list order', () {
+      const _Row b = _Row('http://b/', token: 't');
+      const _Row a = _Row('http://a', token: 't');
+      for (final List<_Row> rows in <List<_Row>>[
+        <_Row>[b, a],
+        <_Row>[a, b],
+      ]) {
+        final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(
+          rows,
+          fallbackToken: null,
+        );
+        expect(book.identityOf(b)!.key, 'http://a');
+        expect(book.identityOf(a)!.key, 'http://a');
+      }
+    });
+
+    test('claimed rows do not take part in the scope key', () {
+      final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[
+        const _Row(
+          'https://lan',
+          hostId: 'H',
+          fingerprintSha256: 'f',
+          token: 't',
+        ),
+        const _Row('http://a-ddns', fingerprintSha256: 'f', token: 't'),
+      ], fallbackToken: null);
+      expect(book.hosts, <HostIdentity>[const HostIdentity.hostId('H')]);
+    });
+  });
+
+  group('legacyKeysOf', () {
+    test('every no-hostId member contributes its raw url and address key', () {
+      final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[
+        const _Row('https://lan', hostId: 'H', token: 't'),
+        const _Row('http://ddns/', token: 't'),
+        const _Row('http://wan', token: 't'),
+      ], fallbackToken: null);
+      expect(book.legacyKeysOf(const HostIdentity.hostId('H')), <String>{
+        'http://ddns/',
+        'http://ddns',
+        'http://wan',
+      });
+    });
+
+    test('excludes the scope key itself', () {
+      final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[
+        const _Row('http://a', token: 't'),
+        const _Row('http://b/', token: 't'),
+      ], fallbackToken: null);
+      final HostIdentity id = book.hosts.single;
+      expect(book.legacyKeysOf(id), <String>{'http://b/', 'http://b'});
+    });
+  });
+
+  group('hostKeyMerges', () {
+    test('load: aliases of a claimed legacy row merge into the hostId', () {
+      final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[
+        const _Row('https://lan', hostId: 'H', token: 't'),
+        const _Row('http://ddns', token: 't'),
+      ], fallbackToken: null);
+      final List<HostKeyMerge> got = hostKeyMerges(book);
+      expect(got, hasLength(1));
+      expect(got.single.into, const HostIdentity.hostId('H'));
+      expect(got.single.keys, <String>{'http://ddns'});
+      expect(got.single.baselineTags, <String>{
+        HostIdentity.credentialTagOf('t'),
+      });
+    });
+
+    test('load: second legacy address merges into the scope key', () {
+      final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[
+        const _Row('http://b', token: 't'),
+        const _Row('http://a', token: 't'),
+      ], fallbackToken: null);
+      final List<HostKeyMerge> got = hostKeyMerges(book);
+      expect(got.single.into.key, 'http://a');
+      expect(got.single.keys, <String>{'http://b'});
+      expect(got.single.baselineTags, isEmpty);
+    });
+
+    test('learning a hostId merges the old scope key and tag', () {
       final HostIdentityBook<_Row> before = HostIdentityBook<_Row>(<_Row>[
         const _Row('http://a/', token: 't'),
-        const _Row('http://b', token: 't'),
       ], fallbackToken: null);
       final HostIdentityBook<_Row> after = HostIdentityBook<_Row>(<_Row>[
         const _Row('http://a/', hostId: 'H', token: 't'),
-        const _Row('http://b', token: 't'),
       ], fallbackToken: null);
-      final List<({CredentialScopeIdentity from, HostIdIdentity to})> got =
-          hostIdentityAdoptions(before, after);
-      expect(got, hasLength(1));
-      expect(got.single.from.key, 'http://a');
-      expect(got.single.from.credentialTag, HostIdentity.credentialTagOf('t'));
-      expect(got.single.to.hostId, 'H');
+      final List<HostKeyMerge> got = hostKeyMerges(after, before: before);
+      expect(got.single.into, const HostIdentity.hostId('H'));
+      expect(got.single.keys, <String>{'http://a', 'http://a/'});
+      expect(got.single.baselineTags, <String>{
+        HostIdentity.credentialTagOf('t'),
+      });
     });
 
-    test('nothing changes, nothing adopted', () {
+    test('deleting the canonical address merges it into the new key', () {
+      final HostIdentityBook<_Row> before = HostIdentityBook<_Row>(<_Row>[
+        const _Row('http://a', token: 't'),
+        const _Row('http://b', token: 't'),
+      ], fallbackToken: null);
+      final HostIdentityBook<_Row> after = HostIdentityBook<_Row>(<_Row>[
+        const _Row('http://b', token: 't'),
+      ], fallbackToken: null);
+      final List<HostKeyMerge> got = hostKeyMerges(after, before: before);
+      expect(got.single.into.key, 'http://b');
+      expect(got.single.keys, <String>{'http://a'});
+    });
+
+    test('rows landing on two hosts are not merged', () {
+      final HostIdentityBook<_Row> before = HostIdentityBook<_Row>(<_Row>[
+        const _Row('http://a', token: 't'),
+        const _Row('http://b', token: 't'),
+      ], fallbackToken: null);
+      final HostIdentityBook<_Row> after = HostIdentityBook<_Row>(<_Row>[
+        const _Row('http://a', token: 'x'),
+        const _Row('http://b', token: 'y'),
+      ], fallbackToken: null);
+      expect(hostKeyMerges(after, before: before), isEmpty);
+    });
+
+    test('live keys are never merged away', () {
       final HostIdentityBook<_Row> book = HostIdentityBook<_Row>(<_Row>[
         const _Row('http://a', hostId: 'H', token: 't'),
       ], fallbackToken: null);
-      expect(hostIdentityAdoptions(book, book), isEmpty);
+      for (final List<HostKeyMerge> got in <List<HostKeyMerge>>[
+        hostKeyMerges(book, before: book),
+        hostKeyMerges(book),
+      ]) {
+        // 前任凭据槽每次都列出（归并是幂等的空操作），键不列。
+        expect(got.single.keys, isEmpty);
+        expect(got.single.baselineTags, <String>{
+          HostIdentity.credentialTagOf('t'),
+        });
+      }
     });
   });
 }

@@ -36,6 +36,7 @@ final String ownerIdentity = sourcePeerPairingIdentity(
     token: 'owner',
     fingerprintSha256: 'fp',
   ),
+  null,
 );
 
 class _Service

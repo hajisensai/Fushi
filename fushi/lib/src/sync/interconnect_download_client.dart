@@ -267,7 +267,7 @@ class InterconnectDownloadClient {
           deleteFilesParam: downloads['deleteFilesParam'] == true,
           peerUrls: <String>{
             for (final FushiClientUrl u in interconnectPeerAddressesOf(
-              rows,
+              book,
               host.anchorUrl,
             ))
               u.url,

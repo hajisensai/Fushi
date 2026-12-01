@@ -474,27 +474,29 @@ void main() {
   // 两个分组时设置壳会画分组跳转条（同名标题出现不止一次），故用 findsWidgets。
   testWidgets('找回列表：远端已不存在的书只给「清除记录」，「全部恢复」清空清单', (WidgetTester tester) async {
     final _FakeInterconnectClient client = _FakeInterconnectClient();
-    await prefs.setHiddenRemoteBooks(const <HiddenRemoteBook>[
-      HiddenRemoteBook(
-        sourceId: 'interconnect',
-        remoteId: 'Gone Book',
-        title: 'Gone Book',
-        sourceHost: _FakeInterconnectClient.baseUrl,
-        sourceLabel: 'Study-PC',
-      ),
-      HiddenRemoteBook(
-        sourceId: 'interconnect',
-        remoteId: 'Remote Book',
-        title: 'Remote Book',
-        sourceHost: _FakeInterconnectClient.baseUrl,
-        sourceLabel: 'Study-PC',
-      ),
-      HiddenRemoteBook(
-        sourceId: 'cloud:webDav',
-        remoteId: 'Cloud Book',
-        title: 'Cloud Book',
-      ),
-    ]);
+    await prefs.updateHiddenRemoteBooks(
+      (_) => const <HiddenRemoteBook>[
+        HiddenRemoteBook(
+          sourceId: 'interconnect',
+          remoteId: 'Gone Book',
+          title: 'Gone Book',
+          sourceHost: _FakeInterconnectClient.baseUrl,
+          sourceLabel: 'Study-PC',
+        ),
+        HiddenRemoteBook(
+          sourceId: 'interconnect',
+          remoteId: 'Remote Book',
+          title: 'Remote Book',
+          sourceHost: _FakeInterconnectClient.baseUrl,
+          sourceLabel: 'Study-PC',
+        ),
+        HiddenRemoteBook(
+          sourceId: 'cloud:webDav',
+          remoteId: 'Cloud Book',
+          title: 'Cloud Book',
+        ),
+      ],
+    );
     await tester.pumpWidget(buildApp(client));
     await tester.pumpAndSettle();
     expect(card, findsNothing);
@@ -545,23 +547,25 @@ void main() {
     WidgetTester tester,
   ) async {
     final _FakeInterconnectClient client = _FakeInterconnectClient();
-    await prefs.setHiddenRemoteBooks(const <HiddenRemoteBook>[
-      // 同一个 downloadId，但是在另一台 host 上隐藏的。
-      HiddenRemoteBook(
-        sourceId: 'interconnect',
-        remoteId: 'Remote Book',
-        title: 'Remote Book',
-        sourceHost: 'host-a-id',
-        sourceLabel: 'Host-A',
-      ),
-      HiddenRemoteBook(
-        sourceId: 'interconnect',
-        remoteId: 'Only On A',
-        title: 'Only On A',
-        sourceHost: 'host-a-id',
-        sourceLabel: 'Host-A',
-      ),
-    ]);
+    await prefs.updateHiddenRemoteBooks(
+      (_) => const <HiddenRemoteBook>[
+        // 同一个 downloadId，但是在另一台 host 上隐藏的。
+        HiddenRemoteBook(
+          sourceId: 'interconnect',
+          remoteId: 'Remote Book',
+          title: 'Remote Book',
+          sourceHost: 'host-a-id',
+          sourceLabel: 'Host-A',
+        ),
+        HiddenRemoteBook(
+          sourceId: 'interconnect',
+          remoteId: 'Only On A',
+          title: 'Only On A',
+          sourceHost: 'host-a-id',
+          sourceLabel: 'Host-A',
+        ),
+      ],
+    );
     await tester.pumpWidget(buildApp(client));
     await tester.pumpAndSettle();
     expect(card, findsOneWidget, reason: 'A 机上的隐藏不该牵连当前对端的同名书');

@@ -23,7 +23,7 @@ Future<FushiClientUrl?> interconnectHostPeerForHost(
   for (final FushiClientUrl u in book.rows) {
     if (!u.enabled) continue;
     if (book.identityOf(u)?.key != hostIdentity) continue;
-    return interconnectHostPeerFor(u, book.rows, book.fallbackToken);
+    return interconnectHostPeerFor(book, u);
   }
   return null;
 }

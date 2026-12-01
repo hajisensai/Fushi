@@ -3,10 +3,11 @@
 - **真实性**：✅ 真 bug。从代码路径推出，没有在真机上复现。
   - 复习库同步目录的身份是 `interconnect:<HostIdentity.key>`（`fushi/lib/src/srs/srs_directory_key.dart:67`），经 `InterconnectSyncBackend.connectedHostIdentity` 取得。
   - 老 host 学到 hostId 后，目录键从地址伪 id 变成 hostId。
-  - 复习库的位置和绑定（`via` 目录键）存在 SRS store 里，不在配对列表所在的那个 Drift 库事务内，领养事务（`fushi/lib/src/sync/host_identity_adoption.dart`）够不到。
+  - 复习库的位置和绑定（`via` 目录键）存在 SRS store 里，不在配对列表所在的那个 Drift 库事务内，配对列表的键归并（`fushi/lib/src/sync/host_keyed_state.dart` 的 `mergeHostKeyedState`）够不到。
+  - 已在登记表 `kHostKeyedStates` 里登记为 `pending` 项 `srsSyncDirectory`（登记守卫 `host_keyed_state_registry_guard_test.dart` 认它），其余五类合并型状态已随 BUG-5718 / 5719 修好。
   - 结果：被当成换了同步目录。
 - **[ ] ① 未修复**：根本方案有两种：
-  - 给 SRS store 加「目录键改名」命令，由配对列表写口在领养事务提交后调用；
+  - 给 SRS store 加「目录键改名」命令，由配对列表写口在归并事务提交后按 `HostKeyMerge` 调用（要重编五端原生库）；
   - 或者把领养做成跨存储的两阶段：先记下待领养项，各存储启动时消费。
 - **[ ] ② 未加自动化测试**：修的时候在 SRS 目录键测试里加一类「地址伪 id → hostId」的用例。
 - **备注**：与 BUG-5718、BUG-5719 是同一个机制。

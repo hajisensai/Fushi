@@ -107,11 +107,12 @@ class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage> {
     return !live.contains(book.remoteId);
   }
 
-  Future<void> _drop(Set<String> keys) =>
-      widget.prefs.setHiddenRemoteBooks(<HiddenRemoteBook>[
-        for (final HiddenRemoteBook h in widget.prefs.hiddenRemoteBooks)
-          if (!keys.contains(h.key)) h,
-      ]);
+  Future<void> _drop(Set<String> keys) => widget.prefs.updateHiddenRemoteBooks(
+    (List<HiddenRemoteBook> current) => <HiddenRemoteBook>[
+      for (final HiddenRemoteBook h in current)
+        if (!keys.contains(h.key)) h,
+    ],
+  );
 
   String _sourceTitle(List<HiddenRemoteBook> group) {
     final HiddenRemoteBook first = group.first;
@@ -185,8 +186,8 @@ class _HiddenRemoteBooksPageState extends State<HiddenRemoteBooksPage> {
                     key: const ValueKey<String>(
                       'hidden_remote_books_restore_all_button',
                     ),
-                    onPressed: () => widget.prefs.setHiddenRemoteBooks(
-                      const <HiddenRemoteBook>[],
+                    onPressed: () => widget.prefs.updateHiddenRemoteBooks(
+                      (_) => const <HiddenRemoteBook>[],
                     ),
                     icon: const FushiIcon(FushiIcons.undo),
                     label: Text(t.remote_hidden_books_restore_all),

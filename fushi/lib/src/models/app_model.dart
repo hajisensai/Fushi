@@ -640,6 +640,8 @@ import 'package:fushi_engine/sync/remote_mining_target.dart'
         RemoteMiningTarget,
         kRemoteMiningKindAnki,
         kRemoteMiningKindReview;
+import 'package:fushi/src/sync/host_keyed_state.dart'
+    show hostKeyedCachedPrefKeys, hostKeyedStateMergedRevision;
 import 'package:fushi/src/sync/host_remote_mining_targets.dart';
 import 'package:fushi/src/anki/forwarded_mine_codec.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
@@ -12686,6 +12688,7 @@ class AppModel
       SyncRepository.fushiClientUrlsRevision.removeListener(
         _onPairedFushiClientUrlsChanged,
       );
+      hostKeyedStateMergedRevision.removeListener(_onHostKeyedStateMerged);
     },
   );
   RemoteDictionaryCatalogService? get _remoteDictionaryCatalog =>
@@ -12703,6 +12706,8 @@ class AppModel
           SyncRepository.fushiClientUrlsRevision.addListener(
             _onPairedFushiClientUrlsChanged,
           );
+          // 键归并绕开偏好缓存改了按 host 记账的偏好行：按行重读。
+          hostKeyedStateMergedRevision.addListener(_onHostKeyedStateMerged);
           unawaited(refreshPairedFushiClientUrls());
           final SyncRepository syncRepository = SyncRepository(
             session.database,
@@ -14888,6 +14893,21 @@ class AppModel
 
   void _onPairedFushiClientUrlsChanged() =>
       unawaited(refreshPairedFushiClientUrls());
+
+  /// 配对列表的键归并（`host_keyed_state.dart`）改了库里按 host 记账的偏好行：
+  /// 偏好缓存按行重读，书架隐藏清单等读缓存的地方拿到规范键。
+  void _onHostKeyedStateMerged() {
+    if (!isDatabaseReady) return;
+    unawaited(
+      prefsRepo.reloadPrefRows(hostKeyedCachedPrefKeys).catchError((
+        Object e,
+        StackTrace stack,
+      ) {
+        ErrorLogService.instance.log('AppModel.hostKeyedStateMerged', e, stack);
+        return false;
+      }),
+    );
+  }
 
   bool get fushiApiServerEnabled => prefsRepo.fushiApiServerEnabled;
   Future<void> setFushiApiServerEnabled(bool value) =>

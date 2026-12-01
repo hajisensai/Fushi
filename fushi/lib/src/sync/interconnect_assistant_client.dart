@@ -249,7 +249,7 @@ class InterconnectAssistantClient {
     final String? groupName = rawName;
     // per-peer 口令按组内代表行判定（配对时同步给全组），不看这次碰巧走的那条。
     final bool pairedToken =
-        (interconnectPeerRepresentativeOf(rows, host.anchorUrl)?.token ?? '')
+        (interconnectPeerRepresentativeOf(book, host.anchorUrl)?.token ?? '')
             .isNotEmpty;
     return probeInterconnectCapability<HostAssistantTarget>(
       _channel(host),

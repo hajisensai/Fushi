@@ -622,7 +622,7 @@ class InterconnectMangaOcrClient implements MangaOcrRemoteRunner {
           final InterconnectHostRef? host =
               target.host ??
               interconnectHostRefForUrl(
-                await _repo.getFushiClientUrls(),
+                await _repo.getHostIdentityBook(),
                 target.baseUrl,
               );
           if (host == null) throw const MangaOcrRemoteException('no_host');

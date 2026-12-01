@@ -162,12 +162,15 @@ final Set<String> _down = <String>{};
 
 Future<bool> _probe(String url, String token) async => !_down.contains(url);
 
+/// [pairingDb]：配对列表所在的库。生产里配对列表与同步基线同库，配对列表的键归并
+/// （`host_keyed_state.dart`）在那个库里并基线槽；测基线归并的用例传数据库本身。
 Future<T> _buildBackend<T extends InterconnectSyncBackend>(
   List<FushiClientUrl> candidates, {
   T Function()? create,
+  FushiDatabase? pairingDb,
 }) async {
-  final FushiDatabase db = _memDb();
-  addTearDown(db.close);
+  final FushiDatabase db = pairingDb ?? _memDb();
+  if (pairingDb == null) addTearDown(db.close);
   final SyncRepository repo = SyncRepository(db);
   await repo.setFushiClientUrls(candidates);
   await repo.setFushiClientToken(_token);
@@ -709,6 +712,7 @@ void main() {
 
     // 老条目学到 hostId（https 锚点从 /api/host/addresses 学到、或带 hostId 重新
     // 配对拿到同一份凭据）后作用域从凭据换成 hostId：凭据作用域的基线并进来，不丢。
+    // 并的时机是配对事实写入（同一库事务，`host_keyed_state.dart`），不在绑定时读时归一。
     test('老条目学到 hostId 后：同一份凭据的凭据作用域基线并入 hostId 作用域', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
@@ -717,6 +721,7 @@ void main() {
       await db.setSyncBaseline('v2', _credScoped(dim, 'someone-else'), 20);
       final InterconnectSyncBackend backend = await _buildBackend(
         <FushiClientUrl>[FushiClientUrl(url: hostA.base, hostId: 'a')],
+        pairingDb: db,
       );
       final InterconnectPlaybackPositionSync sync = videoSync(db, backend);
       await sync.bind();

@@ -76,6 +76,8 @@ import 'package:fushi/src/sync/sync_repository.dart'
     show FushiClientUrl, SyncRepository;
 import 'package:fushi/src/sync/hidden_remote_book.dart'
     show HiddenRemoteBook, decodeHiddenRemoteBooks, encodeHiddenRemoteBooks;
+import 'package:fushi/src/sync/host_keyed_state.dart'
+    show kHiddenRemoteBooksPrefKey;
 import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart'
     show
         kMangaCoverCacheDefaultMaxAgeDays,
@@ -614,9 +616,14 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 按行从库里重读 [popupWrittenKeys]（每键一次索引读），有变化才通知监听者。返回是否变过。
   /// 主进程回到前台时调用（弹窗关掉后主 Activity 会 resume）。
-  Future<bool> reloadPopupWrittenPrefs() async {
+  Future<bool> reloadPopupWrittenPrefs() => reloadPrefRows(popupWrittenKeys);
+
+  /// 按行从库里重读 [keys]（每键一次索引读），有变化才通知监听者。返回是否变过。给
+  /// 绕开本缓存直接改库的写方回填用：弹窗进程（[popupWrittenKeys]）、按 host 记账的
+  /// 状态的键归并（`hostKeyedCachedPrefKeys`）。
+  Future<bool> reloadPrefRows(Iterable<String> keys) async {
     bool changed = false;
-    for (final String key in popupWrittenKeys) {
+    for (final String key in keys) {
       final String? raw = await _db.getPref(key);
       if (raw == _prefCache[key]) continue;
       if (raw == null) {
@@ -979,12 +986,33 @@ class PreferencesRepository extends ChangeNotifier
   /// 按「来源身份 + 远端身份键」记（[HiddenRemoteBook.key]）——同名书在另一台
   /// host / 云盘上不受牵连。找回列表在 设置 › 同步 › 已从本机移除的远端书。
   /// 设备本地（`SyncRepository.deviceLocalPrefKeys`），不随备份 / 同步带到别的设备。
+  ///
+  /// 互联来源按 host 键（`HostIdentity.key`）记，属按 host 记账的状态
+  /// （`host_keyed_state.dart`）：配对列表加载 / 写入时键归并会绕开本缓存直接改库，
+  /// 所以读改写一律经 [updateHiddenRemoteBooks] 从库里取当前行，归并后的缓存由
+  /// [reloadPrefRows] 按行重读。
   List<HiddenRemoteBook> get hiddenRemoteBooks => decodeHiddenRemoteBooks(
-    getPref('hidden_remote_books', defaultValue: null) as String?,
+    getPref(kHiddenRemoteBooksPrefKey, defaultValue: null) as String?,
   );
 
-  Future<void> setHiddenRemoteBooks(List<HiddenRemoteBook> books) async {
-    await setPref('hidden_remote_books', encodeHiddenRemoteBooks(books));
+  /// 隐藏清单的读改写：[transform] 拿到的是库里的当前清单（不是可能陈旧的缓存），
+  /// 读与写在同一个库事务里，结果同时写回缓存。
+  Future<void> updateHiddenRemoteBooks(
+    List<HiddenRemoteBook> Function(List<HiddenRemoteBook> current) transform,
+  ) async {
+    _ensureWritable('updateHiddenRemoteBooks');
+    final String encoded = await _db.transaction(() async {
+      final String? raw = await _db.getPref(kHiddenRemoteBooksPrefKey);
+      final List<HiddenRemoteBook> current = decodeHiddenRemoteBooks(
+        raw == null ? null : PrefCodec.decode<String?>(raw, null),
+      );
+      final String next = PrefCodec.encode(
+        encodeHiddenRemoteBooks(transform(current)),
+      );
+      await _db.setPref(kHiddenRemoteBooksPrefKey, next);
+      return next;
+    });
+    _prefCache[kHiddenRemoteBooksPrefKey] = encoded;
     notifyListeners();
   }
 

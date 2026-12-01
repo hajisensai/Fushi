@@ -16,6 +16,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
 import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
@@ -121,7 +122,7 @@ Future<CtlDownloadDevice> _resolveCtlDownloadDeviceWith(
   if (selector == 'local') return const CtlDownloadDeviceLocal();
   final HostDownloadTarget? target = matchDownloadHost(
     await client.probeAll(),
-    await repo.getFushiClientUrls(),
+    await repo.getHostIdentityBook(),
     selector,
   );
   if (target == null) {
@@ -396,7 +397,8 @@ Future<Map<String, Object?>> _addRemote({
 /// `dl targets`：视频任务可投的目标库 + 当前执行设备偏好 + 在线且能代下载的 host。
 Future<Map<String, Object?>> ctlDownloadTargets(AppModel appModel) async {
   final SyncRepository repo = SyncRepository(appModel.database);
-  final List<FushiClientUrl> paired = await repo.getFushiClientUrls();
+  final HostIdentityBook<FushiClientUrl> paired = await repo
+      .getHostIdentityBook();
   final List<MediaSourceRow> sources = await appModel
       .getManagedVideoDownloadSources();
   final int? preferred = appModel.prefsRepo.videoDownloadTargetSourceId;

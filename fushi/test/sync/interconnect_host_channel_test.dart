@@ -1046,10 +1046,10 @@ void main() {
     ];
     final HostIdentityBook<FushiClientUrl> book =
         HostIdentityBook<FushiClientUrl>(rows, fallbackToken: 'global');
-    final InterconnectHostRef? h1 = interconnectHostRefForUrl(rows, 'http://a');
+    final InterconnectHostRef? h1 = interconnectHostRefForUrl(book, 'http://a');
     expect(h1?.key, 'host:h1');
     expect(h1?.anchorUrl, 'http://b', reason: '锚点取手输代表地址');
-    expect(interconnectHostRefForUrl(rows, 'http://zz'), isNull);
+    expect(interconnectHostRefForUrl(book, 'http://zz'), isNull);
     expect(
       interconnectPairedHostRefs(
         book,

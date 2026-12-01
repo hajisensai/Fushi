@@ -40,7 +40,7 @@ import 'package:fushi/src/sync/remote_video_list_store.dart'
 import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show kInterconnectAudiobookRevisionsPrefKey;
 import 'package:fushi/src/sync/sync_backend.dart';
-import 'package:fushi/src/sync/host_identity_adoption.dart';
+import 'package:fushi/src/sync/host_keyed_state.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
     show applyIssuedInterconnectToken, InterconnectAddressOwnerConflict;
@@ -1791,47 +1791,100 @@ class SyncRepository {
   /// （审查问题 10）。[transform] 返回同一个实例 = 不写盘。
   static Future<void> _urlsWriteChain = Future<void>.value();
 
-  ///
-  /// 领养真实 hostId（批 3 B5）：这次写入让某台老 host（凭据作用域）第一次有了真实
-  /// hostId（[hostIdentityAdoptions]）时，配对列表与按旧身份记账的状态
-  /// （[adoptRealHostIds]）在**同一个库事务**里落盘，任何一步失败都不落。
+  /// 配对列表的读-改-写口（地址列表；全局凭据另见 [setFushiClientToken]，两者同一条
+  /// 写路径 [_updatePairing]）。[transform] 返回同一个实例 = 不写盘。
   Future<List<FushiClientUrl>> updateFushiClientUrls(
     List<FushiClientUrl> Function(List<FushiClientUrl> current) transform,
-  ) {
+  ) => _updatePairing(urls: transform);
+
+  /// 配对事实（地址列表 + 全局凭据）唯一的写路径（批 3 B5）：
+  ///
+  /// - 进程级串行（[_urlsWriteChain]），查词开关继承（[inheritInterconnectLookupDisabled]）。
+  /// - 写入前后两本身份账按 [hostKeyMerges] 算出要并的键（老 host 学到 / 认领到
+  ///   真实 hostId、换了凭据、规范键随老地址增删而变），与配对事实**同一个库事务**
+  ///   落盘（[mergeHostKeyedState]），任何一步失败都不落。
+  Future<List<FushiClientUrl>> _updatePairing({
+    List<FushiClientUrl> Function(List<FushiClientUrl> current)? urls,
+    (String?,)? token,
+  }) {
     final Future<List<FushiClientUrl>> result = _urlsWriteChain.then((_) async {
       final List<FushiClientUrl> before = await getFushiClientUrls();
-      final String? fallbackToken = await getFushiClientToken();
-      final List<FushiClientUrl> after = inheritInterconnectLookupDisabled(
-        before,
-        transform(before),
-        fallbackToken: fallbackToken,
-      );
-      if (identical(after, before)) return after;
-      final List<HostIdentityAdoption> adoptions = hostIdentityAdoptions(
-        HostIdentityBook<FushiClientUrl>(before, fallbackToken: fallbackToken),
-        HostIdentityBook<FushiClientUrl>(after, fallbackToken: fallbackToken),
+      final String? beforeToken = await getFushiClientToken();
+      final String? afterToken = token == null ? beforeToken : token.$1;
+      final List<FushiClientUrl> after = urls == null
+          ? before
+          : inheritInterconnectLookupDisabled(
+              before,
+              urls(before),
+              fallbackToken: afterToken,
+            );
+      final bool urlsChanged = !identical(after, before);
+      final bool tokenChanged = token != null && afterToken != beforeToken;
+      if (!urlsChanged && !tokenChanged) return after;
+      final List<HostKeyMerge> merges = hostKeyMerges(
+        HostIdentityBook<FushiClientUrl>(after, fallbackToken: afterToken),
+        before: HostIdentityBook<FushiClientUrl>(
+          before,
+          fallbackToken: beforeToken,
+        ),
       );
       await _db.transaction(() async {
-        await _writeFushiClientUrls(after);
-        await adoptRealHostIds(_db, adoptions);
+        if (urlsChanged) await _writeFushiClientUrls(after);
+        if (tokenChanged) await _writeFushiClientToken(afterToken);
+        await mergeHostKeyedState(_db, merges);
       });
-      fushiClientUrlsRevision.value++;
+      if (urlsChanged || tokenChanged) fushiClientUrlsRevision.value++;
+      if (merges.isNotEmpty) hostKeyedStateMergedRevision.value++;
       return after;
     });
     _urlsWriteChain = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
 
+  /// 每个库在本进程里只做一次的「加载时归并」（[_settleHostKeys]）。
+  static final Expando<Future<void>> _hostKeysSettled = Expando<Future<void>>(
+    'hostKeysSettled',
+  );
+
+  /// 加载时归并：升级前就已存在的认领关系 / 同一份凭据下的多条老地址，它们按旧口径
+  /// （每条地址各自的伪 id）落库的状态不会经历任何一次「写入」，所以第一次读配对
+  /// 身份前在写链上把别名并进规范键（[hostKeyMerges]，不带 before）。之后的变化都由
+  /// [_updatePairing] 在写入事务里并掉，本进程不再重复。失败则下次读时重来。
+  Future<void> _settleHostKeys() {
+    final Future<void>? done = _hostKeysSettled[_db];
+    if (done != null) return done;
+    final Future<void> run = _urlsWriteChain.then((_) async {
+      final HostIdentityBook<FushiClientUrl> book =
+          HostIdentityBook<FushiClientUrl>(
+            await getFushiClientUrls(),
+            fallbackToken: await getFushiClientToken(),
+          );
+      final List<HostKeyMerge> merges = hostKeyMerges(book);
+      if (merges.isEmpty) return;
+      await _db.transaction(() => mergeHostKeyedState(_db, merges));
+      hostKeyedStateMergedRevision.value++;
+    });
+    _hostKeysSettled[_db] = run;
+    _urlsWriteChain = run.then<void>((_) {}, onError: (Object _) {});
+    return run.catchError((Object e, StackTrace st) {
+      _hostKeysSettled[_db] = null;
+      Error.throwWithStackTrace(e, st);
+    });
+  }
+
   /// 配对地址行 + 全局凭据的身份账本（[HostIdentityBook]）：需要「这条地址是哪台
-  /// host」的地方都从它判。
-  Future<HostIdentityBook<FushiClientUrl>> getHostIdentityBook() async =>
-      HostIdentityBook<FushiClientUrl>(
-        await getFushiClientUrls(),
-        fallbackToken: await getFushiClientToken(),
-      );
+  /// host」的地方都从它判。第一次读前先做加载时归并（[_settleHostKeys]），读侧
+  /// 拿到的按 host 记账的状态只在规范键名下。
+  Future<HostIdentityBook<FushiClientUrl>> getHostIdentityBook() async {
+    await _settleHostKeys();
+    return HostIdentityBook<FushiClientUrl>(
+      await getFushiClientUrls(),
+      fallbackToken: await getFushiClientToken(),
+    );
+  }
 
   /// 整份替换配对列表。与 [updateFushiClientUrls] 同一条写路径（串行化、查词开关继承、
-  /// 领养真实 hostId），没有绕过它的写法。
+  /// 键归并），没有绕过它的写法。
   Future<void> setFushiClientUrls(List<FushiClientUrl> urls) =>
       updateFushiClientUrls((_) => urls);
 
@@ -1919,7 +1972,11 @@ class SyncRepository {
     return encoded != null ? _decodeSecret(encoded) : null;
   }
 
-  Future<void> setFushiClientToken(String? v) async {
+  /// 全局配对凭据。改它会改变靠它鉴权的老条目的身份（凭据作用域），所以与地址列表
+  /// 走同一条写路径 [_updatePairing]（键归并同一事务）。
+  Future<void> setFushiClientToken(String? v) => _updatePairing(token: (v,));
+
+  Future<void> _writeFushiClientToken(String? v) async {
     if (v == null) {
       await _deleteKey(_keyFushiClientToken);
       return;
@@ -1949,16 +2006,16 @@ class SyncRepository {
     String? hostId,
     bool reassignOwner = false,
   }) async {
-    await updateFushiClientUrls(
-      (List<FushiClientUrl> urls) => applyIssuedInterconnectToken(
+    await _updatePairing(
+      urls: (List<FushiClientUrl> urls) => applyIssuedInterconnectToken(
         urls,
         url: url,
         token: token,
         hostId: hostId,
         reassignOwner: reassignOwner,
       ),
+      token: (token,),
     );
-    await setFushiClientToken(token);
   }
 
   /// BUG-1550：清空所有地址行上的 per-peer token，让全局键重新成为唯一凭据。

@@ -393,7 +393,7 @@ class InterconnectSubscriptionClient {
   Future<InterconnectHostRef> _hostOf(HostSubscriptionTarget target) async =>
       target.host ??
       interconnectHostRefForUrl(
-        await _repo.getFushiClientUrls(),
+        await _repo.getHostIdentityBook(),
         target.baseUrl,
       ) ??
       target.hostRef;

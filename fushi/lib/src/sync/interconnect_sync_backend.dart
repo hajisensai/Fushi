@@ -631,10 +631,10 @@ class InterconnectSyncBackend extends SyncBackend
 
   /// 先 [_ensureResolved]，再给出当前会话的基线作用域与旧无后缀基线的领养决定。
   /// 已启用候选按 [HostIdentity.of] 归到 host：只有一个身份（单 host，含只有老条目的
-  /// 单 host）→ 旧行搬给它（move）；多个 → 旧行来源不可考，删（discard）。当前身份是
-  /// hostId 时，同一台 host 各行所用凭据的凭据作用域（升级前学到 / 认领到 hostId 之前
-  /// 写的，读时归一）也并进来（[HostIdentityBook.predecessorBaselineTags]）。不发额外
-  /// 请求（只读内存里的候选与已解析会话）。测试替身可覆写。
+  /// 单 host）→ 旧行搬给它（move）；多个 → 旧行来源不可考，删（discard）。同一台 host
+  /// 学到 / 认领到 hostId 之前写在凭据作用域槽里的基线，配对列表加载 / 写入时已由键
+  /// 归并（`host_keyed_state.dart`）并进 hostId 槽，这里不再管。不发额外请求（只读内存
+  /// 里的候选与已解析会话）。测试替身可覆写。
   Future<InterconnectHostScope> liveHostScope() async {
     await _ensureResolved();
     final HostIdentity? current = _scopeIdentity;
@@ -647,9 +647,6 @@ class InterconnectSyncBackend extends SyncBackend
       adoption: hosts.length <= 1
           ? LegacyBaselineAdoption.move
           : LegacyBaselineAdoption.discard,
-      predecessorTags: current == null
-          ? const <String>[]
-          : _book.predecessorBaselineTags(current),
     );
   }
 
@@ -5013,19 +5010,10 @@ enum LegacyBaselineAdoption {
 
 /// [InterconnectSyncBackend.liveHostScope] 的结果。
 class InterconnectHostScope {
-  const InterconnectHostScope({
-    required this.pin,
-    required this.adoption,
-    this.predecessorTags = const <String>[],
-  });
+  const InterconnectHostScope({required this.pin, required this.adoption});
 
   final InterconnectHostPin pin;
   final LegacyBaselineAdoption adoption;
-
-  /// 同一台 host 先前用过的作用域标签：当前作用域是 hostId 时，这台 host 的候选
-  /// 所用凭据的凭据作用域（老条目学到 hostId / 与带 hostId 的地址归组之前写的基线）。
-  /// 绑定时逐行并入当前作用域（见 `ensureBaselinesAdopted`）。
-  final List<String> predecessorTags;
 }
 
 /// 会话在钉住之后换了 host（BUG-4434）：用旧 host 的基线对新 host 判定会把另一台

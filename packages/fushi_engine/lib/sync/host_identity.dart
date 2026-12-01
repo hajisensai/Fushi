@@ -9,14 +9,17 @@
 ///   版本），按它实际使用的配对凭据归一台：凭据是那台 host 用 `Random.secure` 签发的
 ///   随机值，另一台 host 不认。
 ///
-/// 不自造 id。已经按旧口径落库的键（词典目录行与配置快照按「地址伪 id」、基线按凭据
-/// 哈希）不重写，只在读时归一：凭据作用域的 [HostIdentity.key] 就是那台 host 第一条
-/// 老地址的地址伪 id，[HostIdentity.baselineTag] 就是凭据哈希标签；等这台 host 第一次
-/// 报出真实 hostId，由 app 的领养事务把这些键一次搬到 hostId 名下。
+/// 不自造 id。按 host 记账的状态只有一个规范键 [HostIdentity.key]：hostId，或凭据作用域
+/// 里**字典序最小**的那条老地址的地址伪 id（与列表顺序无关；只有一条老地址的 host 升级
+/// 前后键不变）。旧口径按「每条地址各自的伪 id」落库的键是这台 host 的**别名**
+/// （[HostIdentityBook.legacyKeysOf]）；配对列表每次加载 / 写入时由 app 在同一个库事务
+/// 里把别名、前任键并进规范键（[hostKeyMerges]），读侧只认规范键。
 ///
-/// 守卫（`fushi/test/sync/host_identity_guard_test.dart`）：`hostId ??`（`copyWith` 的
-/// `hostId ?? this.hostId` 除外）与 `.hostId == null` 只许出现在本文件，别处判身份一律经
-/// [HostIdentity.of]，判「这行带没带 hostId」经 [HostIdentity.ownHostIdOf]。
+/// 守卫（`fushi/test/sync/host_identity_guard_test.dart`）：配对地址行上记的 hostId
+/// （`FushiClientUrl.hostId` / [HostAddressFacts.hostId]）只许本文件、序列化与地址行
+/// 机制（选路 / 学习合并 / 地址归属闸）读来比较或判空；别处判「是哪台 host」一律经
+/// [HostIdentity.of]（[HostIdentityBook]），判「这行带没带 hostId」经
+/// [HostIdentity.ownHostIdOf]。
 library;
 
 import 'package:fushi_engine/sync/sync_channel_scope.dart' show syncRemoteTag;
@@ -62,8 +65,7 @@ sealed class HostIdentity {
   const factory HostIdentity.hostId(String hostId) = HostIdIdentity;
 
   /// 学不到 hostId 的老条目：凭据作用域。[credential] 只经哈希进内存，不存明文；
-  /// [addressKey] 是这台 host 的地址伪 id（[addressKeyOf]），旧口径落库的词典 / 配置
-  /// 键就是它。
+  /// [addressKey] 是这台 host 的规范地址伪 id（[addressKeyOf]，见 [of] 第 3 条）。
   factory HostIdentity.credentialScope({
     required String credential,
     required String addressKey,
@@ -79,8 +81,8 @@ sealed class HostIdentity {
   ///    本机已存的配对事实，不发请求：两边都钉了证书指纹 → 指纹相等才是同一台（指纹
   ///    = host 私钥），不等就不再看凭据；否则实际使用的凭据相等 → 同一台。认领到的
   ///    hostId 必须唯一，与多台都对得上（来源不可考）→ 不认领。
-  /// 3. 认不出 → 凭据作用域；它的 [key] 取同一份凭据的老地址里在 [candidates] 中排最前
-  ///    的那一条的地址伪 id（同一台 host 的多条老地址归一个键）。
+  /// 3. 认不出 → 凭据作用域；它的 [key] 取同一份凭据、同样认不出的老地址里地址伪 id
+  ///    字典序最小的那一条（同一台 host 的多条老地址归一个键，与列表顺序无关）。
   /// 4. 连凭据都没有（这条地址用不了）→ null。
   static HostIdentity? of(
     HostAddressFacts candidate,
@@ -97,17 +99,17 @@ sealed class HostIdentity {
     if (claimed != null) return HostIdentity.hostId(claimed);
     final String? credential = hostAddressCredential(candidate, fallbackToken);
     if (credential == null) return null;
-    HostAddressFacts first = candidate;
+    String key = addressKeyOf(candidate.url);
     for (final HostAddressFacts c in candidates) {
       if (_ownHostIdOf(c) != null) continue;
       if (hostAddressCredential(c, fallbackToken) != credential) continue;
       if (_claimedHostIdOf(c, candidates, fallbackToken) != null) continue;
-      first = c;
-      break;
+      final String other = addressKeyOf(c.url);
+      if (other.compareTo(key) < 0) key = other;
     }
     return HostIdentity.credentialScope(
       credential: credential,
-      addressKey: addressKeyOf(first.url),
+      addressKey: key,
     );
   }
 
@@ -119,7 +121,8 @@ sealed class HostIdentity {
   static String credentialTagOf(String credential) =>
       syncRemoteTag('fushiServer-credential\n$credential');
 
-  /// 地址伪 id：去掉首尾空白与结尾 `/` 的地址。只给 [CredentialScopeIdentity.key] 用。
+  /// 地址伪 id：去掉首尾空白与结尾 `/` 的地址。[CredentialScopeIdentity.key] 与旧口径
+  /// 别名（[HostIdentityBook.legacyKeysOf]）用。
   static String addressKeyOf(String url) {
     final String trimmed = url.trim();
     return trimmed.endsWith('/')
@@ -171,7 +174,7 @@ final class CredentialScopeIdentity extends HostIdentity {
   /// 凭据的截断哈希（[HostIdentity.credentialTagOf]）。
   final String credentialTag;
 
-  /// 这台 host 第一条老地址的地址伪 id（[HostIdentity.addressKeyOf]）。
+  /// 这台 host 的老地址里字典序最小的地址伪 id（[HostIdentity.addressKeyOf]）。
   final String addressKey;
 
   @override
@@ -252,9 +255,21 @@ final class HostIdentityBook<T extends HostAddressFacts> {
     return out.toList(growable: false);
   }
 
+  /// [identity] 名下按旧口径（每条地址各自的身份）落库过的键：每条没有 hostId 的成员
+  /// 行的地址原样与它的地址伪 id（[HostIdentity.addressKeyOf]；远端书来源 / 有声书版本
+  /// 记录当年记的是所连地址原样，词典目录 / 配置快照记的是地址伪 id）。不含 [identity]
+  /// 自己的规范键。
+  Set<String> legacyKeysOf(HostIdentity identity) => <String>{
+    for (final T row in membersOf(identity))
+      if (_ownHostIdOf(row) == null) ...<String>[
+        row.url,
+        HostIdentity.addressKeyOf(row.url),
+      ],
+  }..remove(identity.key);
+
   /// [identity] 是 hostId 时，同一台 host 的各行所用凭据的凭据作用域标签：这些行学到
-  /// hostId 之前（或认领到它之前）写下的基线就在这些槽里，读时并入 hostId 槽。
-  /// 凭据作用域本身没有前任。
+  /// hostId 之前（或认领到它之前）写下的基线就在这些槽里，由 [hostKeyMerges] 并入
+  /// hostId 槽。凭据作用域本身没有前任。
   List<String> predecessorBaselineTags(HostIdentity identity) {
     if (identity is! HostIdIdentity) return const <String>[];
     final Set<String> out = <String>{};
@@ -266,27 +281,94 @@ final class HostIdentityBook<T extends HostAddressFacts> {
   }
 }
 
-/// 一次配对列表写入里**从凭据作用域变成 hostId** 的身份：[before] / [after] 是写入前后
-/// 的两本账，按地址对齐。同一对（旧身份 → hostId）只出一次。领养事务按它搬键。
-List<({CredentialScopeIdentity from, HostIdIdentity to})> hostIdentityAdoptions(
-  HostIdentityBook<HostAddressFacts> before,
-  HostIdentityBook<HostAddressFacts> after,
-) {
-  final Map<String, HostAddressFacts> afterByUrl = <String, HostAddressFacts>{
-    for (final HostAddressFacts row in after.rows) row.url: row,
+/// 一次键归并：把 [keys]（别名 / 前任规范键）名下按 host 记账的状态并进 [into] 的
+/// 规范键，把 [baselineTags]（前任基线标签）名下的基线槽并进 [into] 的基线槽。
+@immutable
+final class HostKeyMerge {
+  const HostKeyMerge({
+    required this.into,
+    required this.keys,
+    required this.baselineTags,
+  });
+
+  final HostIdentity into;
+
+  /// 要并进 `into.key` 的旧键（不含任何一台现存 host 的规范键）。
+  final Set<String> keys;
+
+  /// 要并进 `into.baselineTag` 的旧基线标签（不含任何一台现存 host 的标签）。
+  final Set<String> baselineTags;
+
+  @override
+  String toString() => 'HostKeyMerge($into <- $keys, $baselineTags)';
+}
+
+/// 配对列表此刻（[after]）要做的全部键归并。[before] 是这次写入之前的那本账（加载时
+/// 没有写入，传 null）。幂等：旧键名下没有行时，各存储的归并是空操作。
+///
+/// - **别名**：每台 host 的老地址（没有 hostId 的行）各自的旧口径键
+///   （[HostIdentityBook.legacyKeysOf]），含被认领到某台 hostId 的老地址——升级前它们
+///   就按地址伪 id 记账，升级当下就收编，不等「学到 hostId」那一刻。
+/// - **前任基线槽**：hostId 那台 host 各行所用凭据的凭据作用域标签
+///   （[HostIdentityBook.predecessorBaselineTags]）。
+/// - **前任规范键**（只在有 [before] 时）：写入前的某个凭据作用域 B——
+///   - 写入后仍在（同一份凭据），规范键却变了（字典序最小的那条老地址被删 / 新加了更
+///     小的）→ 旧键并进新键；
+///   - 写入后不在了，它的地址行（按 URL 对齐）写入后全落在**同一台** host A 上（学到 /
+///     认领到 hostId、换了凭据）→ B 的键、别名与基线标签并进 A。落在多台上 → 来源不
+///     可考，不并。hostId 身份消失不并（地址改归另一台 host 是换了机器）。
+///
+/// 任何一台现存 host 的规范键 / 基线标签都不会被当成旧键并走。
+List<HostKeyMerge> hostKeyMerges<T extends HostAddressFacts>(
+  HostIdentityBook<T> after, {
+  HostIdentityBook<T>? before,
+}) {
+  final List<HostIdentity> hosts = after.hosts;
+  final Set<String> liveKeys = <String>{
+    for (final HostIdentity h in hosts) h.key,
   };
-  final Set<CredentialScopeIdentity> seen = <CredentialScopeIdentity>{};
-  final List<({CredentialScopeIdentity from, HostIdIdentity to})> out =
-      <({CredentialScopeIdentity from, HostIdIdentity to})>[];
-  for (final HostAddressFacts row in before.rows) {
-    final HostIdentity? was = before.identityOf(row);
-    if (was is! CredentialScopeIdentity || seen.contains(was)) continue;
-    final HostAddressFacts? now = afterByUrl[row.url];
-    if (now == null) continue;
-    final HostIdentity? becomes = after.identityOf(now);
-    if (becomes is! HostIdIdentity) continue;
-    seen.add(was);
-    out.add((from: was, to: becomes));
+  final Set<String> liveTags = <String>{
+    for (final HostIdentity h in hosts) h.baselineTag,
+  };
+  final Map<HostIdentity, Set<String>> keys = <HostIdentity, Set<String>>{
+    for (final HostIdentity h in hosts) h: after.legacyKeysOf(h),
+  };
+  final Map<HostIdentity, Set<String>> tags = <HostIdentity, Set<String>>{
+    for (final HostIdentity h in hosts)
+      h: after.predecessorBaselineTags(h).toSet(),
+  };
+  if (before != null) {
+    final Map<String, T> afterByUrl = <String, T>{
+      for (final T row in after.rows) row.url: row,
+    };
+    for (final HostIdentity was in before.hosts) {
+      if (was is! CredentialScopeIdentity) continue;
+      final Set<String> wasKeys = <String>{
+        was.key,
+        ...before.legacyKeysOf(was),
+      };
+      final Set<String>? still = keys[was];
+      if (still != null) {
+        // 同一份凭据仍在：只可能是规范键换了。
+        still.addAll(wasKeys);
+        continue;
+      }
+      final Set<HostIdentity> landed = <HostIdentity>{
+        for (final T row in before.membersOf(was))
+          if (afterByUrl[row.url] case final T now)
+            if (after.identityOf(now) case final HostIdentity id) id,
+      };
+      if (landed.length != 1) continue;
+      keys[landed.single]!.addAll(wasKeys);
+      tags[landed.single]!.add(was.baselineTag);
+    }
+  }
+  final List<HostKeyMerge> out = <HostKeyMerge>[];
+  for (final HostIdentity h in hosts) {
+    final Set<String> k = keys[h]!.difference(liveKeys);
+    final Set<String> t = tags[h]!.difference(liveTags);
+    if (k.isEmpty && t.isEmpty) continue;
+    out.add(HostKeyMerge(into: h, keys: k, baselineTags: t));
   }
   return out;
 }

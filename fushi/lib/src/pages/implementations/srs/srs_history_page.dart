@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_engine/srs/sync2/srs_fushisrs.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:material_ui/material_ui.dart';
@@ -259,11 +260,14 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage> {
     if (app.isDatabaseReady) {
       final SyncRepository repo = SyncRepository(app.database);
       ownDeviceId = await repo.getOrCreateDeviceId();
-      for (final FushiClientUrl u in await repo.getFushiClientUrls()) {
-        final String? hostId = u.hostId;
+      final HostIdentityBook<FushiClientUrl> book = await repo
+          .getHostIdentityBook();
+      for (final FushiClientUrl u in book.rows) {
         final String? name = u.deviceName?.trim();
-        if (hostId == null || name == null || name.isEmpty) continue;
-        hostNames.putIfAbsent(hostId, () => name);
+        if (name == null || name.isEmpty) continue;
+        if (book.identityOf(u) case HostIdIdentity(:final String hostId)) {
+          hostNames.putIfAbsent(hostId, () => name);
+        }
       }
     }
     if (!mounted) return;

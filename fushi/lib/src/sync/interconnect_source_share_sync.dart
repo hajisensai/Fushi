@@ -29,93 +29,15 @@
 /// 这台设备的主人自己打开了，host 才能往本机装插件。
 library;
 
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
+import 'package:fushi/src/sync/source_share_ledger.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/interconnect_source_share.dart';
 
-/// 账本里的一条：收下时的摘要；[declined] = 用户在本机删了，不再接收。
-final class SourceShareLedgerEntry {
-  const SourceShareLedgerEntry(this.digest, {this.declined = false});
-
-  final String digest;
-  final bool declined;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'd': digest,
-    if (declined) 'x': true,
-  };
-
-  static SourceShareLedgerEntry? tryFromJson(Object? json) {
-    if (json is! Map) return null;
-    final Object? d = json['d'];
-    if (d is! String) return null;
-    return SourceShareLedgerEntry(d, declined: json['x'] == true);
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is SourceShareLedgerEntry &&
-      other.digest == digest &&
-      other.declined == declined;
-
-  @override
-  int get hashCode => Object.hash(digest, declined);
-}
-
-/// 设备本地账本：hostId → (`kind/id` → 条目)。
-final class SourceShareLedger {
-  SourceShareLedger(this.hosts);
-
-  /// 偏好键（设备本地：在 `SyncRepository.deviceLocalPrefKeys`，不随备份 / 设置同步出境）。
-  static const String prefKey = kSourceShareLedgerPrefKey;
-
-  final Map<String, Map<String, SourceShareLedgerEntry>> hosts;
-
-  static Future<SourceShareLedger> load(FushiDatabase db) async {
-    final String raw = await db.getPrefTyped<String>(prefKey, '');
-    final Map<String, Map<String, SourceShareLedgerEntry>> hosts =
-        <String, Map<String, SourceShareLedgerEntry>>{};
-    if (raw.isNotEmpty) {
-      try {
-        final Object? decoded = jsonDecode(raw);
-        if (decoded is Map) {
-          for (final MapEntry<Object?, Object?> host in decoded.entries) {
-            final Object? entries = host.value;
-            if (host.key is! String || entries is! Map) continue;
-            hosts[host.key! as String] = <String, SourceShareLedgerEntry>{
-              for (final MapEntry<Object?, Object?> e in entries.entries)
-                if (e.key is String)
-                  if (SourceShareLedgerEntry.tryFromJson(e.value)
-                      case final SourceShareLedgerEntry entry)
-                    e.key! as String: entry,
-            };
-          }
-        }
-      } on FormatException {
-        // 坏账本当空：最坏是把本机已有的同一份配置重新认领一次，不丢数据。
-      }
-    }
-    return SourceShareLedger(hosts);
-  }
-
-  Future<void> save(FushiDatabase db) => db.setPrefTyped<String>(
-    prefKey,
-    jsonEncode(<String, Object?>{
-      for (final MapEntry<String, Map<String, SourceShareLedgerEntry>> h
-          in hosts.entries)
-        if (h.value.isNotEmpty)
-          h.key: <String, Object?>{
-            for (final MapEntry<String, SourceShareLedgerEntry> e
-                in h.value.entries)
-              e.key: e.value.toJson(),
-          },
-    }),
-  );
-}
+export 'package:fushi/src/sync/source_share_ledger.dart';
 
 /// 一步要做的事。
 enum SourceShareStepKind { add, update, remove }

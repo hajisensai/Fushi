@@ -117,6 +117,7 @@ void main() {
             home: VideoRemotePage(
               repository: repository,
               peer: peer,
+              hostKey: peer.hostId ?? '',
               httpClient: host.client,
             ),
           ),

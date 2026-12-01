@@ -23,6 +23,7 @@ import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show resolveInterconnectDeviceName;
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/sync_backend_type.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
@@ -1186,7 +1187,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
           if (reassignedFromHostId != null) {
             await reconcileDownloadExecutionHostAfterReassign(
               appModel.prefsRepo,
-              await repo.getFushiClientUrls(),
+              await repo.getHostIdentityBook(),
               url: baseUrl,
               previousHostId: reassignedFromHostId,
             );
@@ -1269,17 +1270,17 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
     _requireConfirm(call, '忘记 host');
     final SyncRepository repo = SyncRepository(context.appModel.database);
     final ({String url, String? hostId}) target = resolveForgetHost(
-      await repo.getFushiClientUrls(),
+      await repo.getHostIdentityBook(),
       call.params['host']!,
     );
+    final String? fallbackToken = await repo.getFushiClientToken();
     int removed = 0;
     final List<FushiClientUrl> after = await repo.updateFushiClientUrls((
       List<FushiClientUrl> current,
     ) {
       final List<FushiClientUrl> next = withoutInterconnectHost(
-        current,
+        HostIdentityBook<FushiClientUrl>(current, fallbackToken: fallbackToken),
         url: target.url,
-        hostId: target.hostId,
       );
       removed = current.length - next.length;
       return next;

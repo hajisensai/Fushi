@@ -4050,8 +4050,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       context,
       adaptivePageRoute<void>(
         context: context,
-        builder: (_) =>
-            VideoRemotePage(repository: syncRepo, peer: target.peer),
+        builder: (_) => VideoRemotePage(
+          repository: syncRepo,
+          peer: target.peer,
+          hostKey: target.hostId,
+        ),
       ),
     );
   }
@@ -11898,7 +11901,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       );
       return peer == null
           ? null
-          : VideoRemoteClient(repository: repository, peer: peer);
+          : VideoRemoteClient(
+              repository: repository,
+              peer: peer,
+              hostKey: identity,
+            );
     }
 
     final InterconnectSyncBackend? interconnect =

@@ -383,7 +383,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     });
     _syncSettings(widget.settingsContext)
       // 按 host 计数：同一台机器的多条地址（LAN / IPv6 / 组网）只算一台。
-      ..peerCount = interconnectPeerRepresentatives(urls).length
+      ..peerCount = interconnectPeerRepresentatives(_book).length
       ..setHasClientConnection(urls.isNotEmpty);
   }
 
@@ -408,9 +408,10 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
 
   /// 把某台已配对 host 的地址（不含票据）写进 NFC 贴纸。多台时让用户挑。
   Future<void> _writeNfcSticker() async {
-    final List<FushiClientUrl> hosts = interconnectPeerRepresentatives(
-      _urls,
-    ).where((FushiClientUrl u) => u.hostId != null).toList(growable: false);
+    final HostIdentityBook<FushiClientUrl> book = _book;
+    final List<FushiClientUrl> hosts = interconnectPeerRepresentatives(book)
+        .where((FushiClientUrl u) => book.identityOf(u) is HostIdIdentity)
+        .toList(growable: false);
     if (hosts.isEmpty) return;
     FushiClientUrl? host = hosts.length == 1 ? hosts.single : null;
     host ??= await showAppDialog<FushiClientUrl>(
@@ -427,7 +428,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
       ),
     );
     if (host == null || !mounted) return;
-    final FushiPairLink? link = interconnectStickerLinkFor(_urls, host);
+    final FushiPairLink? link = interconnectStickerLinkFor(book, host);
     if (link == null) return;
     await writeInterconnectPairNfcTag(context, link);
   }
@@ -532,7 +533,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     // toggle; adding one must lock it. Every URL mutation routes through here.
     // 主页「配对与设备」入口行的已配对数也从这里刷新（C2）。
     _syncSettings(widget.settingsContext)
-      ..peerCount = interconnectPeerRepresentatives(stored).length
+      ..peerCount = interconnectPeerRepresentatives(_book).length
       ..setHasClientConnection(stored.isNotEmpty);
   }
 
@@ -841,15 +842,14 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   /// 用户只会看到「删一行、整片消失」。
   Future<void> _deleteUrl(int index) async {
     final String url = _urls[index].url;
-    final String? hostId = _urls[index].hostId;
     final HostIdentity? identity = _book.identityOf(_urls[index]);
+    final String? fallbackToken = _storedToken;
     final String hostName =
         (_urls[index].deviceName?.trim().isNotEmpty ?? false)
         ? _urls[index].deviceName!.trim()
         : url;
     final int removed =
-        _urls.length -
-        withoutInterconnectHost(_urls, url: url, hostId: hostId).length;
+        _urls.length - withoutInterconnectHost(_book, url: url).length;
     if (removed > 1) {
       final bool confirmed = await showFushiConfirmDialog(
         context: context,
@@ -863,8 +863,10 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
       if (!confirmed) return;
     }
     await _mutateUrls(
-      (List<FushiClientUrl> current) =>
-          withoutInterconnectHost(current, url: url, hostId: hostId),
+      (List<FushiClientUrl> current) => withoutInterconnectHost(
+        HostIdentityBook<FushiClientUrl>(current, fallbackToken: fallbackToken),
+        url: url,
+      ),
     );
     // 这台 host 的地址删光了（真解除配对）才问服务器词典设置要不要一起忘掉。
     // 按身份（[HostIdentity] 的相等：hostId，或同一份配对凭据）判这台 host 还有没有地址。
@@ -1010,7 +1012,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                 final bool? ok = u.enabled ? _reachable[u.url] : null;
                 // 标题优先显示对端设备名（同 host 的备用地址借组内的名字），URL
                 // 退到副标题；没有名字的老条目 / 手输地址照旧以 URL 为标题。
-                final String? peerName = interconnectPeerRowName(_urls, u);
+                final String? peerName = interconnectPeerRowName(_book, u);
                 // 53NT7G_tSO：窄屏（手机竖屏 ~360dp）上一排五个控件把标题挤到 0 宽，
                 // 地址整行看不见、认不出是哪台。放不下时把次要动作挪到地址下方一行，
                 // 只有开关留在行尾；宽屏照旧平铺在行尾。
@@ -1072,7 +1074,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                           u.url,
                           ok,
                           address: peerName == null ? null : u.url,
-                          note: interconnectPeerAddressNote(_urls, u),
+                          note: interconnectPeerAddressNote(_book, u),
                         );
                         return FushiListItem(
                           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1198,7 +1200,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                 label: Text(t.sync_pair_link_paste),
               ),
               if (interconnectPairNfcWriteSupported &&
-                  _urls.any((FushiClientUrl u) => u.hostId != null))
+                  _book.hosts.any((HostIdentity h) => h is HostIdIdentity))
                 FushiTextButton.icon(
                   onPressed: _writeNfcSticker,
                   icon: const FushiIcon(FushiIcons.touch, size: 18),
@@ -1397,11 +1399,15 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
       incomingHostId: hostId,
     );
     if (owner == null) return const _AddressOwnerDecision.keep();
+    final String ownerLabel = interconnectAddressOwnerLabel(
+      await _pairRepo.getHostIdentityBook(),
+      owner,
+    );
     if (!mounted) return null;
     final bool ok = await confirmInterconnectAddressReassign(
       context,
       address: baseUrl,
-      ownerLabel: interconnectAddressOwnerLabel(rows, owner),
+      ownerLabel: ownerLabel,
     );
     if (!ok) return null;
     return _AddressOwnerDecision.reassignFrom(owner.hostId!);
@@ -1416,7 +1422,7 @@ mixin _PairingV2FlowMixin<T extends StatefulWidget> on State<T> {
     if (previous == null) return;
     await reconcileDownloadExecutionHostAfterReassign(
       _pairSettingsContext.appModel.prefsRepo,
-      await _pairRepo.getFushiClientUrls(),
+      await _pairRepo.getHostIdentityBook(),
       url: baseUrl,
       previousHostId: previous,
     );

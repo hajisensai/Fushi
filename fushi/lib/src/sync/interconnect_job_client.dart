@@ -205,8 +205,7 @@ class InterconnectJobClient {
   Future<HostJobTarget?> probeHost(String baseUrl) async {
     final HostIdentityBook<FushiClientUrl> book = await _repo
         .getHostIdentityBook();
-    final List<FushiClientUrl> rows = book.rows;
-    final InterconnectHostRef? host = _hostForUrl(rows, baseUrl);
+    final InterconnectHostRef? host = _hostForUrl(book, baseUrl);
     if (host == null) return null;
     final http.Client? plain = _plainClientFactory?.call();
     final InterconnectHostChannel channel = _channelFor(host, plain);
@@ -221,13 +220,13 @@ class InterconnectJobClient {
   /// [url]（可能是本次的 P2P 转发口、可能带结尾斜杠）所属的那台已配对 host；不在
   /// 配对清单里 → null。
   static InterconnectHostRef? _hostForUrl(
-    List<FushiClientUrl> rows,
+    HostIdentityBook<FushiClientUrl> book,
     String url,
   ) {
     final String wanted = _normalized(interconnectPersistedUrl(url));
-    for (final FushiClientUrl u in rows) {
+    for (final FushiClientUrl u in book.rows) {
       if (_normalized(u.url) == wanted) {
-        return interconnectHostRefForUrl(rows, u.url);
+        return interconnectHostRefForUrl(book, u.url);
       }
     }
     return null;
@@ -489,7 +488,7 @@ class InterconnectJobClient {
         try {
           final InterconnectHostRef? host =
               target.host ??
-              _hostForUrl(await _repo.getFushiClientUrls(), target.baseUrl);
+              _hostForUrl(await _repo.getHostIdentityBook(), target.baseUrl);
           if (host == null) throw const HostJobRemoteException('no_host');
           plain = _plainClientFactory?.call();
           final InterconnectHostChannel c = channel = _channelFor(host, plain);
