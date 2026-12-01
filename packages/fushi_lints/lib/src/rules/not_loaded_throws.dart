@@ -255,30 +255,28 @@ const Set<String> _shapePreservingCalls = <String>{
 /// 访问失败说明不变式被破坏，是编程错误，收窄的边界就该放它过去（2026-11-30 收窄的本意）；
 /// 外部数据要先经类型化解析层收成有类型的值，解析层里的失败抛 `FormatException`。
 ///
-/// [typeOf] 给表达式的静态类型（查不到 = null），[localInit] 给只赋值一次的局部变量的初始化式
-/// （不是 / 查不到 = null），[sdkMember] 判一次调用是不是落到 SDK 的成员上（仓库自己的同名
-/// 方法按体派生，不在这里认）。
+/// [typeOf] 给表达式的静态类型（查不到 = null），[locals] 回答局部变量的指代、写与取值（见
+/// [LocalFacts]），[sdkMember] 判一次调用是不是落到 SDK 的成员上（仓库自己的同名方法按体派生，
+/// 不在这里认）。
 bool isUntrustedShapeOp(
   AstNode node, {
   required DartType? Function(Expression e) typeOf,
-  required Expression? Function(SimpleIdentifier name) localInit,
+  required LocalFacts locals,
   required bool Function(MethodInvocation call) sdkMember,
 }) {
-  bool split(Expression? receiver) {
-    Expression? x = receiver?.unParenthesized;
-    for (int hops = 0; hops < 8 && x != null; hops++) {
-      if (x is SimpleIdentifier) {
-        x = localInit(x)?.unParenthesized;
-        continue;
-      }
-      if (x is MethodInvocation &&
-          _shapePreservingCalls.contains(x.methodName.name) &&
-          x.realTarget != null &&
-          sdkMember(x)) {
-        x = x.realTarget!.unParenthesized;
-        continue;
-      }
-      break;
+  /// [receiver] 的值（任一可能的取值）是不是 `split` 链：局部变量按它的**全部**取值（初始化式
+  /// 与之后每一次赋值）追，任意一次是 `split` 链就算——重新赋值不让来源消失。
+  bool split(Expression? receiver, [int hops = 0]) {
+    final Expression? x = receiver?.unParenthesized;
+    if (x == null || hops >= 8) return false;
+    if (x is SimpleIdentifier) {
+      return locals.values(x).any((Expression v) => split(v, hops + 1));
+    }
+    if (x is MethodInvocation &&
+        _shapePreservingCalls.contains(x.methodName.name) &&
+        x.realTarget != null &&
+        sdkMember(x)) {
+      return split(x.realTarget, hops + 1);
     }
     return x is MethodInvocation &&
         x.methodName.name == 'split' &&
@@ -294,14 +292,16 @@ bool isUntrustedShapeOp(
     return !(i is IntegerLiteral && i.value == 0);
   }
 
-  /// split 结果上的定位访问 [access]（下标 [index]，`.single` 时为 null）有没有被段数校验护住。
+  /// split 结果上的定位访问 [access]（下标 [index]，`.single` 时为 null）有没有被段数校验护住：
+  /// 判段数的必须是**同一个**局部变量（按指代认，不按名字：内层块里同名的新变量不算），且
+  /// 它在函数里没有被再写过（判过之后换了值，校验就作废）。
   bool guarded(AstNode access, Expression? receiver, Expression? index) {
     final Expression? r = receiver?.unParenthesized;
-    if (r is! SimpleIdentifier) return false;
+    if (r is! SimpleIdentifier || locals.written(r)) return false;
     final int? need = index == null
         ? 1
-        : _requiredLength(index.unParenthesized, r.name);
-    return need != null && _dominated(access, _lengthAtLeast(r.name, need));
+        : _requiredLength(index.unParenthesized, r, locals);
+    return need != null && _dominated(access, _lengthAtLeast(r, need, locals));
   }
 
   bool externalMap(Expression? target) {
@@ -366,32 +366,37 @@ bool isUntrustedShapeOp(
   }
 }
 
-/// 下标 [index] 在名为 [name] 的列表上要求的最小段数：字面量 `k` → `k + 1`；
+/// 下标 [index] 在局部变量 [name] 上要求的最小段数：字面量 `k` → `k + 1`；
 /// `name.length - m`（`m` 是正整数字面量）→ `m`；其余查不出 → null。
-int? _requiredLength(Expression index, String name) {
+int? _requiredLength(
+  Expression index,
+  SimpleIdentifier name,
+  LocalFacts locals,
+) {
   if (index is IntegerLiteral) {
     final int? v = index.value;
     return v == null ? null : v + 1;
   }
   if (index is BinaryExpression &&
       index.operator.type == TokenType.MINUS &&
-      _isLengthOf(index.leftOperand.unParenthesized, name)) {
+      _isLengthOf(index.leftOperand.unParenthesized, name, locals)) {
     final Expression m = index.rightOperand.unParenthesized;
     if (m is IntegerLiteral && (m.value ?? 0) > 0) return m.value;
   }
   return null;
 }
 
-/// [e] 是不是 `name.length`。
-bool _isLengthOf(Expression e, String name) => switch (e) {
-  PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier) =>
-    prefix.name == name && identifier.name == 'length',
-  PropertyAccess(:final Expression? target, :final propertyName) =>
-    target is SimpleIdentifier &&
-        target.name == name &&
-        propertyName.name == 'length',
-  _ => false,
-};
+/// [e] 是不是 `name.length`（按指代认同一个变量）。
+bool _isLengthOf(Expression e, SimpleIdentifier name, LocalFacts locals) =>
+    switch (e) {
+      PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier) =>
+        identifier.name == 'length' && locals.same(prefix, name),
+      PropertyAccess(:final Expression? target, :final propertyName) =>
+        target is SimpleIdentifier &&
+            propertyName.name == 'length' &&
+            locals.same(target, name),
+      _ => false,
+    };
 
 /// 条件里的一个原子（不是 `!` / `&&` / `||` / 括号）取值为 `holds` 时，能不能推出要的事实。
 typedef _Leaf = bool Function(Expression leaf, bool holds);
@@ -489,38 +494,62 @@ bool _implies(Expression cond, _Leaf leaf, {required bool holds}) {
 
 /// 段数原子：`name.length OP N` / `N OP name.length`、`name.isEmpty` / `name.isNotEmpty` 取值
 /// 为 [holds] 时推得出 `name.length >= need`。
-_Leaf _lengthAtLeast(String name, int need) => (Expression c, bool holds) {
-  if (c is BinaryExpression) {
-    final int? atLeast = _lengthLowerBound(c, name, holds: holds);
-    return atLeast != null && atLeast >= need;
-  }
-  final String? flag = switch (c) {
-    PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier)
-        when prefix.name == name =>
-      identifier.name,
-    PropertyAccess(:final Expression? target, :final propertyName)
-        when target is SimpleIdentifier && target.name == name =>
-      propertyName.name,
-    _ => null,
-  };
-  // isNotEmpty 为真 / isEmpty 为假 ⇒ 至少 1 段。
-  return need <= 1 &&
-      ((flag == 'isNotEmpty' && holds) || (flag == 'isEmpty' && !holds));
-};
+_Leaf _lengthAtLeast(SimpleIdentifier name, int need, LocalFacts locals) =>
+    (Expression c, bool holds) {
+      if (c is BinaryExpression) {
+        final int? atLeast = _lengthLowerBound(c, name, locals, holds: holds);
+        return atLeast != null && atLeast >= need;
+      }
+      final String? flag = switch (c) {
+        PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier)
+            when locals.same(prefix, name) =>
+          identifier.name,
+        PropertyAccess(:final Expression? target, :final propertyName)
+            when target is SimpleIdentifier && locals.same(target, name) =>
+          propertyName.name,
+        _ => null,
+      };
+      // isNotEmpty 为真 / isEmpty 为假 ⇒ 至少 1 段。
+      return need <= 1 &&
+          ((flag == 'isNotEmpty' && holds) || (flag == 'isEmpty' && !holds));
+    };
 
 /// 判型原子：`E is T`（取真）/ `E is! T`（取假）推得出 [subject] 是 [type]——`E` 与 [subject]
-/// 是同一段只读取值（局部变量 / 形参上的字面量键下标、属性链，按源码比），`T` 与 [type] 同名
-/// （忽略 `?`：`is String` 之后 `as String?` 也安全）。
-_Leaf _isA(Expression subject, TypeAnnotation type) {
+/// 是同一段只读取值（局部变量 / 形参上的字面量键下标、属性链：形状按源码比，根上的名字按
+/// 指代认同一个变量，且这个变量在函数里没被再写过），`T` 与 [type] 同名（忽略 `?`：
+/// `is String` 之后 `as String?` 也安全）。
+_Leaf _isA(Expression subject, TypeAnnotation type, LocalFacts locals) {
   final String want = _bareType(type);
   final String? what = _stableSource(subject);
-  return (Expression c, bool holds) =>
-      what != null &&
-      c is IsExpression &&
-      holds == (c.notOperator == null) &&
-      _stableSource(c.expression) == what &&
-      _bareType(c.type) == want;
+  final SimpleIdentifier? root = _rootName(subject);
+  if (what == null || (root != null && locals.written(root))) {
+    return (Expression c, bool holds) => false;
+  }
+  return (Expression c, bool holds) {
+    if (c is! IsExpression ||
+        holds != (c.notOperator == null) ||
+        _stableSource(c.expression) != what ||
+        _bareType(c.type) != want) {
+      return false;
+    }
+    final SimpleIdentifier? other = _rootName(c.expression);
+    return root == null || (other != null && locals.same(root, other));
+  };
 }
+
+/// 一段只读取值（[_stableSource]）根上的名字（`m['k'].x` 的 `m`；`this.x` 没有）。
+SimpleIdentifier? _rootName(Expression e) => switch (e.unParenthesized) {
+  final SimpleIdentifier x => x,
+  PrefixedIdentifier(:final SimpleIdentifier prefix) => prefix,
+  PropertyAccess(:final Expression? target) when target != null => _rootName(
+    target,
+  ),
+  IndexExpression(:final Expression? target) when target != null => _rootName(
+    target,
+  ),
+  PostfixExpression(:final Expression operand) => _rootName(operand),
+  _ => null,
+};
 
 String _bareType(TypeAnnotation t) {
   final String s = t.toSource();
@@ -550,18 +579,23 @@ String? _stableSource(Expression e) {
 /// 带校验的强转：[node]（`E as T`）被同一函数里的 `E is T` 判型支配（见 [_isA]）——判过型再转的
 /// 解码写法（`m['t'] is String ? m['t'] as String : null`、`if (raw is! Map || raw['n'] is!
 /// String) return null;` 之后的 `raw['n'] as String`）不会失败，不算来源。
-bool _typeChecked(AsExpression node) =>
-    _dominated(node, _isA(node.expression, node.type));
+bool _typeChecked(AsExpression node, LocalFacts locals) =>
+    _dominated(node, _isA(node.expression, node.type, locals));
 
 /// 比较 [c]（`name.length OP N` 或 `N OP name.length`）取值为 [holds] 时 `name.length` 的下界。
-int? _lengthLowerBound(BinaryExpression c, String name, {required bool holds}) {
+int? _lengthLowerBound(
+  BinaryExpression c,
+  SimpleIdentifier name,
+  LocalFacts locals, {
+  required bool holds,
+}) {
   TokenType op = c.operator.type;
   final Expression l = c.leftOperand.unParenthesized;
   final Expression r = c.rightOperand.unParenthesized;
   final int? n;
-  if (_isLengthOf(l, name) && r is IntegerLiteral) {
+  if (_isLengthOf(l, name, locals) && r is IntegerLiteral) {
     n = r.value;
-  } else if (_isLengthOf(r, name) && l is IntegerLiteral) {
+  } else if (_isLengthOf(r, name, locals) && l is IntegerLiteral) {
     n = l.value;
     // 翻成 `length OP' N`。
     op = switch (op) {
@@ -594,51 +628,129 @@ int? _lengthLowerBound(BinaryExpression c, String name, {required bool holds}) {
   };
 }
 
-/// 已解析的 [name] 若是本函数里**只赋值一次**的局部变量（`final`，或声明后再没被赋值的
-/// `var` / 带类型声明），给它的初始化式。
-Expression? resolvedLocalInit(SimpleIdentifier name) {
-  final Element? e = name.element;
-  if (e is! LocalVariableElement) return null;
-  AstNode? body = name;
-  while (body != null && body is! FunctionBody) {
-    body = body.parent;
-  }
-  if (body == null) return null;
-  Expression? found;
-  bool reassigned = false;
-  body.accept(
-    _LocalDeclarationFinder(
-      (VariableDeclaration d) {
-        if (d.declaredFragment?.element == e) found = d.initializer;
-      },
-      onWrite: (SimpleIdentifier target) {
-        if (target.element == e) reassigned = true;
-      },
-    ),
-  );
-  return reassigned ? null : found;
+/// 局部变量的事实：两处名字是不是同一个变量、变量在函数里有没有被再写过、它可能取到的全部值。
+/// 已解析的 AST 按元素认（[ResolvedLocalFacts]），只有语法树的世界按词法作用域解析到声明
+/// 节点认（[SyntacticLocalFacts]）。判据只认**指代**，不按名字字符串比：内层块里同名的新变量
+/// 不是同一个。
+abstract interface class LocalFacts {
+  /// [a] 与 [b] 指的是不是同一个变量（查不出指代的一律不是）。
+  bool same(SimpleIdentifier a, SimpleIdentifier b);
+
+  /// [x] 指的局部变量 / 形参在它所在的函数体里有没有被赋值（声明的初始化式除外）。字段、
+  /// getter、顶层变量不归这里管，给 false（它们的读是属性读取，判型守卫照旧按源码形状认）。
+  bool written(SimpleIdentifier x);
+
+  /// [x] 指的局部变量可能取到的全部值：初始化式与函数体里每一次 `=` 赋值的右边；不是局部
+  /// 变量给空。
+  Iterable<Expression> values(SimpleIdentifier x);
 }
 
-/// [d] 声明的局部变量在它所在的函数体里有没有被再赋值（按名字，语法层；解析树世界用）。
-bool localReassigned(VariableDeclaration d) {
-  final AstNode? list = d.parent;
-  if (list is VariableDeclarationList && list.isFinal) return false;
-  AstNode? body = d;
-  while (body != null && body is! FunctionBody) {
-    body = body.parent;
+/// [LocalFacts] 的已解析实现：按 [Element] 认。
+final class ResolvedLocalFacts implements LocalFacts {
+  const ResolvedLocalFacts();
+
+  @override
+  bool same(SimpleIdentifier a, SimpleIdentifier b) {
+    final Element? e = a.element;
+    return e != null && e == b.element;
   }
-  if (body == null) return true;
-  final String name = d.name.lexeme;
-  bool reassigned = false;
-  body.accept(
-    _LocalDeclarationFinder(
-      (VariableDeclaration _) {},
-      onWrite: (SimpleIdentifier target) {
-        if (target.name == name) reassigned = true;
-      },
-    ),
-  );
-  return reassigned;
+
+  @override
+  bool written(SimpleIdentifier x) {
+    final Element? e = x.element;
+    if (e is! LocalVariableElement && e is! FormalParameterElement) {
+      return false;
+    }
+    bool hit = false;
+    _bodyAround(x)?.accept(
+      _LocalDeclarationFinder(
+        (VariableDeclaration _) {},
+        onWrite: (SimpleIdentifier target, Expression? _) {
+          if (target.element == e) hit = true;
+        },
+      ),
+    );
+    return hit;
+  }
+
+  @override
+  Iterable<Expression> values(SimpleIdentifier x) {
+    final Element? e = x.element;
+    if (e is! LocalVariableElement) return const <Expression>[];
+    final List<Expression> out = <Expression>[];
+    _bodyAround(x)?.accept(
+      _LocalDeclarationFinder(
+        (VariableDeclaration d) {
+          final Expression? init = d.initializer;
+          if (init != null && d.declaredFragment?.element == e) out.add(init);
+        },
+        onWrite: (SimpleIdentifier target, Expression? value) {
+          if (value != null && target.element == e) out.add(value);
+        },
+      ),
+    );
+    return out;
+  }
+}
+
+FunctionBody? _bodyAround(AstNode node) {
+  for (AstNode? p = node; p != null; p = p.parent) {
+    if (p is FunctionBody) return p;
+  }
+  return null;
+}
+
+/// 语法树世界的 [LocalFacts]：[declarationOf] 把名字按词法作用域解析到局部声明节点。按声明
+/// 节点认同一个变量；写与取值在声明所在函数体里找、再解析回同一个声明。
+final class SyntacticLocalFacts implements LocalFacts {
+  const SyntacticLocalFacts(this.declarationOf);
+
+  /// 名字 → 它的局部声明节点（不是局部 / 查不到 = null）。
+  final AstNode? Function(SimpleIdentifier name) declarationOf;
+
+  @override
+  bool same(SimpleIdentifier a, SimpleIdentifier b) {
+    final AstNode? d = declarationOf(a);
+    return d != null && identical(d, declarationOf(b));
+  }
+
+  @override
+  bool written(SimpleIdentifier x) {
+    final AstNode? d = declarationOf(x);
+    if (d == null) return false;
+    if (d is VariableDeclaration) {
+      final AstNode? list = d.parent;
+      if (list is VariableDeclarationList && list.isFinal) return false;
+    }
+    bool hit = false;
+    _bodyAround(d)?.accept(
+      _LocalDeclarationFinder(
+        (VariableDeclaration _) {},
+        onWrite: (SimpleIdentifier target, Expression? _) {
+          if (identical(declarationOf(target), d)) hit = true;
+        },
+      ),
+    );
+    return hit;
+  }
+
+  @override
+  Iterable<Expression> values(SimpleIdentifier x) {
+    final AstNode? d = declarationOf(x);
+    if (d is! VariableDeclaration) return const <Expression>[];
+    final List<Expression> out = <Expression>[?d.initializer];
+    _bodyAround(d)?.accept(
+      _LocalDeclarationFinder(
+        (VariableDeclaration _) {},
+        onWrite: (SimpleIdentifier target, Expression? value) {
+          if (value != null && identical(declarationOf(target), d)) {
+            out.add(value);
+          }
+        },
+      ),
+    );
+    return out;
+  }
 }
 
 class _LocalDeclarationFinder extends RecursiveAstVisitor<void> {
@@ -646,8 +758,9 @@ class _LocalDeclarationFinder extends RecursiveAstVisitor<void> {
 
   final void Function(VariableDeclaration d) onDeclaration;
 
-  /// 对一个简单名字的写（赋值的左边、`++` / `--` 的操作数）。
-  final void Function(SimpleIdentifier target)? onWrite;
+  /// 对一个简单名字的写（赋值的左边、`++` / `--` 的操作数）；[value] 是普通赋值 `=` 的
+  /// 右边（复合赋值、`??=`、自增自减给 null）。
+  final void Function(SimpleIdentifier target, Expression? value)? onWrite;
 
   @override
   void visitVariableDeclaration(VariableDeclaration node) {
@@ -658,14 +771,21 @@ class _LocalDeclarationFinder extends RecursiveAstVisitor<void> {
   @override
   void visitAssignmentExpression(AssignmentExpression node) {
     final Expression lhs = node.leftHandSide;
-    if (lhs is SimpleIdentifier) onWrite?.call(lhs);
+    if (lhs is SimpleIdentifier) {
+      onWrite?.call(
+        lhs,
+        node.operator.type == TokenType.EQ ? node.rightHandSide : null,
+      );
+    }
     super.visitAssignmentExpression(node);
   }
 
   @override
   void visitPostfixExpression(PostfixExpression node) {
     final Expression x = node.operand;
-    if (x is SimpleIdentifier && node.operator.lexeme != '!') onWrite?.call(x);
+    if (x is SimpleIdentifier && node.operator.lexeme != '!') {
+      onWrite?.call(x, null);
+    }
     super.visitPostfixExpression(node);
   }
 
@@ -673,7 +793,9 @@ class _LocalDeclarationFinder extends RecursiveAstVisitor<void> {
   void visitPrefixExpression(PrefixExpression node) {
     final Expression x = node.operand;
     final String op = node.operator.lexeme;
-    if (x is SimpleIdentifier && (op == '++' || op == '--')) onWrite?.call(x);
+    if (x is SimpleIdentifier && (op == '++' || op == '--')) {
+      onWrite?.call(x, null);
+    }
     super.visitPrefixExpression(node);
   }
 }
@@ -1746,7 +1868,7 @@ class _ResolvedSites extends RecursiveAstVisitor<void> {
   void visitAsExpression(AsExpression node) {
     if (isUntypedOperand(node.expression.staticType) &&
         _narrows(node.type.type) &&
-        !_typeChecked(node)) {
+        !_typeChecked(node, const ResolvedLocalFacts())) {
       sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
     super.visitAsExpression(node);
@@ -1756,7 +1878,7 @@ class _ResolvedSites extends RecursiveAstVisitor<void> {
     if (isUntrustedShapeOp(
       node,
       typeOf: (Expression e) => e.staticType,
-      localInit: resolvedLocalInit,
+      locals: const ResolvedLocalFacts(),
       sdkMember: resolvedSdkMember,
     )) {
       sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
@@ -2356,6 +2478,12 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
   final _Scope scope;
   final List<ThrowSite> sites = <ThrowSite>[];
 
+  /// 局部变量按词法作用域解析到的声明节点认。
+  late final LocalFacts _locals = SyntacticLocalFacts((SimpleIdentifier name) {
+    final Object? ref = language.resolveName(name, scope);
+    return ref is _Local ? ref.declaration : null;
+  });
+
   void _add(AstNode node, Object? ref) {
     final Object? target = switch (ref) {
       _Local(declaration: final FunctionDeclaration f) =>
@@ -2392,7 +2520,7 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
     final DartType? type = language.typeOf(operand, scope);
     if ((isUntypedOperand(type) ||
             (type == null && operand is IndexExpression)) &&
-        !_typeChecked(node)) {
+        !_typeChecked(node, _locals)) {
       sites.add(ThrowSite(node, null, direct: DerivedFailure.runtime));
     }
     super.visitAsExpression(node);
@@ -2402,17 +2530,7 @@ class _ParsedSites extends RecursiveAstVisitor<void> {
     if (isUntrustedShapeOp(
       node,
       typeOf: (Expression e) => language.typeOf(e, scope),
-      localInit: (SimpleIdentifier name) {
-        final Object? ref = language.resolveName(name, scope);
-        if (ref is! _Local) return null;
-        final AstNode d = ref.declaration;
-        final AstNode? list = d.parent;
-        return d is VariableDeclaration &&
-                list is VariableDeclarationList &&
-                !localReassigned(d)
-            ? d.initializer
-            : null;
-      },
+      locals: _locals,
       // 解析树里查得到、落在本仓库的同名方法按体派生，不当 SDK 查找；查不到的按名字认。
       sdkMember: (MethodInvocation call) {
         final Object? invoked = language._invoked(call, scope, <AstNode>{});

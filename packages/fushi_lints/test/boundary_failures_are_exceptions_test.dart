@@ -135,7 +135,8 @@ String boundary(
           (BoundaryFailuresTest t) async {
             // 写法变体绕不过去（PR #4738 复审 nit）：只赋值一次的 `var` 局部变量与 `final` 同样追；
             // split 链上的 toList / where 透传；JSON 形状列表（List<dynamic> / List<Object?>）上的
-            // 定位访问与映射对称地算。再被赋值过的局部变量不追（查不出它此刻的来处）。
+            // 定位访问与映射对称地算。再被赋值过的局部变量按它的全部取值追：任意一次是 split
+            // 链就算（PR #4738 第二次复审 nit：重新赋值不让来源消失）。
             const String src = '''
 String boundary(String raw, List<dynamic> jl, List<Object?> ol) {
   try {
@@ -163,8 +164,46 @@ String boundary(String raw, List<dynamic> jl, List<Object?> ol) {
               ),
               t.lintAt(src, 'jl[2]'),
               t.lintAt(src, 'ol.first'),
+              t.lintAt(src, 'moved[1]'),
             ]);
           },
+      'reassignedOrShadowedGuard_reported': (BoundaryFailuresTest t) async {
+        // 段数守卫按指代认同一个变量（PR #4738 第二次复审 nit 的三种绕过写法）：退回另一个
+        // 分隔符的再赋值照样是来源；外层判过段数、内层块里同名的新变量不算被校验；判过长度
+        // 之后被再赋值的变量，校验作废。对照组：同一变量、没再写过的守卫照常放过。
+        const String src = '''
+String boundary(String raw, String other, List<dynamic> m) {
+  try {
+    var p = 'x'.split(':');
+    p = raw.split(';');
+    final String a = p[1];
+    final List<String> q = raw.split(':');
+    String b = '';
+    if (q.length >= 2) {
+      final String kept = q[1];
+      {
+        final List<String> q = other.split(':');
+        b = q[1] + kept;
+      }
+    }
+    List<dynamic> l = <dynamic>[];
+    Object? c;
+    if (l.length >= 2) {
+      l = m;
+      c = l[1];
+    }
+    return '\$a\$b\$c';
+  } on Exception {
+    return '';
+  }
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'p[1]'),
+          t.lintAt(src, 'q[1]', occurrence: 1),
+          t.lintAt(src, 'l[1]'),
+        ]);
+      },
       'lengthGuardedSplit_notReported': (BoundaryFailuresTest t) async {
         // 先判过段数、段数够这次下标的定位访问是带校验的解析，不计（PR #4738 复审：
         // `parseProcStatStartTime` 先判 `fields.length < 20` 再取 `fields[19]`）。段数校验不够

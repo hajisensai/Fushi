@@ -37,14 +37,16 @@ const String sourcesOutEnvVar = 'FUSHI_LINTS_SOURCES_OUT';
 ///   进程外映射查表结果上的 `!`、`tryParse` / `firstMatch` 结果上的 `!`、`split` 结果上可能
 ///   越界的定位访问）。有类型的集合上的一般访问（`l[i]`、`l.first`、值有类型的映射查表 `!`、
 ///   `firstWhere`）不算：它们是本进程的不变式，失败是编程错误，收窄的边界就该放它过去。
-///   `split` 结果跟着单次赋值的局部（`final` 或从不重新赋值的 `var`）与保形链
-///   （`toList` / `where` / `skip` / `take` 等）走；`List<dynamic>` / `List<Object?>` 上的定位
-///   访问（下标、`first` / `last` / `single`）同样算。
+///   `split` 结果跟着局部变量的**全部**取值（初始化式与之后每一次 `=` 赋值，任意一次是 `split`
+///   链就算——重新赋值不让来源消失）与保形链（`toList` / `where` / `skip` / `take` 等）走；
+///   `List<dynamic>` / `List<Object?>` 上的定位访问（下标、`first` / `last` / `single`）同样算。
 /// * **支配性校验不算来源**（`not_loaded_throws.dart` 的 `_dominated`）：同一函数里有条件支配
 ///   这次访问、且推得出它不会失败的——`if` 的真 / 假分支、条件表达式两支、`&&` / `||` 右操作数、
 ///   同一块里前面的 `if (不成立) return / throw / continue / break;`——不计。认两类条件：段数
 ///   （`parts.length >= 2`、`parts.isNotEmpty` 等推得出下标在界内）与判型（`m['k'] is String`
-///   之后的 `m['k'] as String`，取值须是只读的局部 / 字面量键查表 / 属性链，按源码比）。
+///   之后的 `m['k'] as String`，取值须是只读的局部 / 字面量键查表 / 属性链，形状按源码比）。
+///   判据里的变量按**指代**认（已解析元素 / 词法声明，`LocalFacts`），不按名字：内层块里同名的
+///   新变量不算被校验；函数里被再赋值过的局部 / 形参，校验作废（判过之后可能换了值）。
 ///
 /// 不可信数据的取值一律经 fushi_failures 的 `parseUntrusted`（远端同步 JSON 经委托给它的
 /// `parseRemoteJson`）：解码回调（闭包，本规则不进闭包体）里的取值失败被定型成
@@ -56,10 +58,13 @@ const String sourcesOutEnvVar = 'FUSHI_LINTS_SOURCES_OUT';
 /// 处理），就计一处；嵌套的边界只计在最内层。诊断消息带派生的证据链（`[source: …]`：经过的
 /// 可执行体与来源的位置），告诉改的人去哪里改。
 ///
-/// catch-all（`catch (e)` / `on Object`）不是收窄边界，不计：交给失败出口（fushi_core 的
-/// `@failureOutlet`，如 `AppModel._recordInitFailure`）的那几处 catch-all 体只有一句对出口的
-/// 调用，任何失败（含编程错误）都落到出口的失败屏 / 报告，`fushi_preferences_via_prefs_core`
-/// 按出口计数；本规则只管 `on Exception` 边界放过去的运行期失败。
+/// catch-all（`catch (e)` / `on Object`）不是收窄边界，不计。**失败出口**（fushi_core 的
+/// `@failureOutlet`）是这里唯一允许的 catch-all 形状：注解只标在方法 / 函数上（标在别处是
+/// 诊断），子句体只有一句对出口的调用、`try` 又是返回 `void` / `Future<void>` 的具名函数体的
+/// 最后一条语句；任何失败（含编程错误）都落到出口的失败屏 / 报告。现存唯一的出口是
+/// `AppModel._recordInitFailure`（三条初始化入口共用）。计数归 `fushi_preferences_via_prefs_core`
+/// 的 ready-check：这样的 `try` 按调用方各计一处，出口声明本身不计；本规则只管 `on Exception`
+/// 边界放过去的运行期失败。
 ///
 /// 改法（不是放宽）：下游表达运行期状态的 `StateError` / `ArgumentError` 改抛领域
 /// `Exception`；确属编程错误的改抛 `InvariantError` / `ContractError`；原生调用的失败状态码经
