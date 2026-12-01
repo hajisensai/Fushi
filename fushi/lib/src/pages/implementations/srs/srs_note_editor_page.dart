@@ -11,7 +11,6 @@
 ///   常用字段在前，其余进「更多字段」（同样按区块分组）。
 library;
 
-import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';

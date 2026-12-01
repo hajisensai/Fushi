@@ -148,10 +148,23 @@ class SrsParamSet {
       params: p is List
           ? p.whereType<num>().map((num x) => x.toDouble()).toList()
           : const <double>[],
-      algorithmRev: v['rev'] as String?,
-      optimizedAt: v['at'] as int?,
-      trainCount: (v['n'] as int?) ?? 0,
-      logLoss: (v['logLoss'] as num?)?.toDouble(),
+      // 寄存器值来自库里（可能是别的设备 / 旧版本写的）：形状不符的项当没有，与 `params` 一样容错。
+      algorithmRev: switch (v['rev']) {
+        final String rev => rev,
+        _ => null,
+      },
+      optimizedAt: switch (v['at']) {
+        final int at => at,
+        _ => null,
+      },
+      trainCount: switch (v['n']) {
+        final int n => n,
+        _ => 0,
+      },
+      logLoss: switch (v['logLoss']) {
+        final num loss => loss.toDouble(),
+        _ => null,
+      },
     );
   }
 }

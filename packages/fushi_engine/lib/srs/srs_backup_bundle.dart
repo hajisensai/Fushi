@@ -21,6 +21,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:fushi_core/fushi_core.dart' show parseContract;
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 
@@ -244,10 +245,19 @@ Future<SrsBackupBundleManifest?> srsExportBackupStreams({
           collection: u['collection']! as String,
           dir: u['dir']! as String,
           salts: (u['salts']! as List<Object?>),
-          peers: (u['peers'] as List<Object?>?) ?? const <Object?>[],
-          counts:
-              (u['counts'] as Map?)?.cast<String, Object?>() ??
-              const <String, Object?>{},
+          // 导出 isolate 交回的内核回包（契约数据）：形状不符是编程错误。
+          peers: parseContract(
+            'srs backup export peers',
+            u['peers'],
+            (Object? v) => (v as List<Object?>?) ?? const <Object?>[],
+          ),
+          counts: parseContract(
+            'srs backup export counts',
+            u['counts'],
+            (Object? v) =>
+                (v as Map?)?.cast<String, Object?>() ??
+                const <String, Object?>{},
+          ),
         ),
     ],
   );

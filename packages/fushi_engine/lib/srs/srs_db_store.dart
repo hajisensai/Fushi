@@ -699,15 +699,23 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     } on SrsCoreReadOnlyException catch (_, stack) {
       Error.throwWithStackTrace(SrsProfileIdentityPending(profileUid), stack);
     }
-    final String collection = id['collection']! as String;
-    final String dir = id['dir']! as String;
+    final (String collection, String dir, String device) = parseContract(
+      'sync2 identity',
+      id,
+      (_) => (
+        id['collection']! as String,
+        id['dir']! as String,
+        id['device']! as String,
+      ),
+    );
     // 盐集合不在 identity 回包里：补盐不换集合也不换目录，却会改别名表（规范 ID 可能变），所以绑定代号要带上它。
-    final List<String> salts =
-        ((await _sync2(SrsKernelOp.collectionInfo))['salts']! as List<Object?>)
-            .cast<String>()
-            .toList()
-          ..sort();
-    _sync2Device = id['device']! as String;
+    final Map<String, Object?> info = await _sync2(SrsKernelOp.collectionInfo);
+    final List<String> salts = parseContract(
+      'sync2 collection_info',
+      info,
+      (_) => (info['salts']! as List<Object?>).cast<String>().toList(),
+    )..sort();
+    _sync2Device = device;
     _sync2Collection = collection;
     _sync2Dir = dir;
     _bindingKey = srsBindingKey(collection: collection, dir: dir, salts: salts);
@@ -2707,13 +2715,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 测试用：非空时下一次 [_reloadBinding] 一开始就抛它（只抛一次），模拟「命令已提交、重读身份 / 根上 ID 失败」。
   @visibleForTesting
-  StateError? debugBindingReloadFailure;
+  Exception? debugBindingReloadFailure;
 
   /// 绑定变了：身份（设备号 / 集合 / 目录 / 绑定代号，[_sync2Open]）与根上 ID 的规范形（[_loadRootIds]）整份重读。
   /// 走完才清 [_bindingStale]。
   Future<void> _reloadBinding() async {
     _bindingStale = true;
-    final StateError? injected = debugBindingReloadFailure;
+    final Exception? injected = debugBindingReloadFailure;
     if (injected != null) {
       debugBindingReloadFailure = null;
       throw injected;
@@ -2941,7 +2949,11 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
             for (int k = at; k < end; k++)
               SrsEditItem.stored(j.bytes(k), st.at(k)),
           ],
-          view: (_utf8Json.convert(v.bytes(i))! as Map).cast<String, Object?>(),
+          view: parseContract(
+            'read view',
+            _utf8Json.convert(v.bytes(i)),
+            (Object? j) => (j! as Map).cast<String, Object?>(),
+          ),
         ),
       );
       at = end;
@@ -3065,7 +3077,11 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
             for (int k = at; k < end; k++)
               SrsEditItem.stored(j.bytes(k), st.at(k)),
           ],
-          view: (_utf8Json.convert(v.bytes(i))! as Map).cast<String, Object?>(),
+          view: parseContract(
+            'read view',
+            _utf8Json.convert(v.bytes(i)),
+            (Object? j) => (j! as Map).cast<String, Object?>(),
+          ),
           fields: <String, String>{
             for (int k = fAt; k < fEnd; k++) fk[k]: fs[k],
           },
@@ -5193,11 +5209,18 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     Set<String> rwkvPendingDecks = const <String>{},
     Set<String> rwkvDecks = const <String>{},
   }) {
-    final List<Object?> c = (row as List?) ?? const <Object?>[];
-    int at(int i, int fallback) =>
-        (c.length > i ? c[i] as int? : null) ?? fallback;
-    final String? reason = c.length > 7 ? c[7] as String? : null;
-    final int? minutesLeft = c.length > 8 ? c[8] as int? : null;
+    // 内核 `study` 回包 `counts` 的一行（契约数据：形状不符是编程错误）。
+    final List<Object?> c = parseContract(
+      'study counts row',
+      row,
+      (Object? r) => (r as List?) ?? const <Object?>[],
+    );
+    T? cell<T extends Object>(int i) => c.length > i
+        ? parseContract('study counts row', c[i], (Object? v) => v as T?)
+        : null;
+    int at(int i, int fallback) => cell<int>(i) ?? fallback;
+    final String? reason = cell<String>(7);
+    final int? minutesLeft = cell<int>(8);
     return SrsDeckSummary(
       deck: d,
       fullName: tree.fullName(d.id),
@@ -5225,30 +5248,30 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   /// 排队请求（[_studyRequest]）里按 RWKV-Instant 排队的牌组（[_instantInput] 的 `decks`，就绪与否都有）。
-  static Set<String> _rwkvDecks(Map<String, Object?> request) {
-    final Map<Object?, Object?>? rw = request['rwkv'] as Map<Object?, Object?>?;
-    if (rw == null) return const <String>{};
-    return <String>{
-      for (final Object? d
-          in (rw['decks'] as Map<Object?, Object?>? ??
-                  const <Object?, Object?>{})
-              .keys)
-        d! as String,
-    };
+  static Set<String> _rwkvDecks(Map<String, Object?> request) =>
+      _requestRwkvDecks(request, pendingOnly: false);
+
+  /// 本进程自己拼的排队请求（[_studyRequest] / [_instantInput]）里 `rwkv.decks` 的牌组 ID：形状由这里的代码定，
+  /// 按型取、不强转。
+  static Set<String> _requestRwkvDecks(
+    Map<String, Object?> request, {
+    required bool pendingOnly,
+  }) {
+    if (request['rwkv'] case final Map<Object?, Object?> rw) {
+      if (pendingOnly && rw['pending'] != true) return const <String>{};
+      if (rw['decks'] case final Map<Object?, Object?> decks) {
+        return <String>{
+          for (final Object? d in decks.keys)
+            if (d is String) d,
+        };
+      }
+    }
+    return const <String>{};
   }
 
   /// 排队请求（[_studyRequest]）里因 RWKV 没准备好而一张复习卡都没交的 RWKV 牌组（[_instantInput] 的 `pending`）。
-  static Set<String> _rwkvPendingDecks(Map<String, Object?> request) {
-    final Map<Object?, Object?>? rw = request['rwkv'] as Map<Object?, Object?>?;
-    if (rw == null || rw['pending'] != true) return const <String>{};
-    return <String>{
-      for (final Object? d
-          in (rw['decks'] as Map<Object?, Object?>? ??
-                  const <Object?, Object?>{})
-              .keys)
-        d! as String,
-    };
-  }
+  static Set<String> _rwkvPendingDecks(Map<String, Object?> request) =>
+      _requestRwkvDecks(request, pendingOnly: true);
 
   SrsStudyState? _studyStateOf(
     Map<String, Object?> r,
@@ -5314,9 +5337,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final Map<String, Object?> request = await _studyRequest(tree, null);
     final Set<String> pending = _rwkvPendingDecks(request);
     final Set<String> rwkvDecks = _rwkvDecks(request);
-    final Map<Object?, Object?> counts =
-        ((await _sync2(SrsKernelOp.study, request))['counts'] as Map?) ??
-        const <Object?, Object?>{};
+    final Map<String, Object?> studied = await _sync2(
+      SrsKernelOp.study,
+      request,
+    );
+    final Map<Object?, Object?> counts = parseContract(
+      'sync2 study',
+      studied,
+      (_) => (studied['counts'] as Map?) ?? const <Object?, Object?>{},
+    );
     final Map<String?, List<SrsDeckView>> children =
         <String?, List<SrsDeckView>>{};
     for (final SrsDeckView d in tree.decks) {
@@ -6848,8 +6877,10 @@ final Converter<List<int>, Object?> _utf8Json = utf8.decoder.fuse(json.decoder);
 class _RefreshPrefetch {
   static final Object zoneKey = Object();
 
-  static _RefreshPrefetch? get current =>
-      Zone.current[zoneKey] as _RefreshPrefetch?;
+  static _RefreshPrefetch? get current => switch (Zone.current[zoneKey]) {
+    final _RefreshPrefetch p => p,
+    _ => null,
+  };
 
   /// `<kind>/<entityId>` → 修改记录原文 + 服务器时刻（[SrsDbStore._prefetchEdits]）。
   final Map<String, List<SrsEditItem>> edits = <String, List<SrsEditItem>>{};

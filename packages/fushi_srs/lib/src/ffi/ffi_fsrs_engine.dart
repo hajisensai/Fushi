@@ -419,12 +419,15 @@ class FfiFsrsEngine implements FsrsBatchEngine {
 
   /// 向内核要 ID（`ids`，native/fushi_fsrs/src/gen4_ids/derive.rs）：[items] 逐项对应结果。经 [SrsKernelIds] 调。
   List<Object?> deriveIds(String? profile, List<List<Object?>> items) =>
-      _call(<String, Object?>{
-            'op': 'ids',
-            'profile': ?profile,
-            'items': items,
-          })!
-          as List<Object?>;
+      parseContract(
+        'ffsrs ids',
+        _call(<String, Object?>{
+          'op': 'ids',
+          'profile': ?profile,
+          'items': items,
+        }),
+        (Object? r) => r! as List<Object?>,
+      );
 
   /// 复习卡文本导入（CSV / TSV / TXT）的解析（`text_import_parse`，native/fushi_fsrs/src/text_import.rs）：一次调用读完
   /// 整个文件。[delimiter] / [html] 为 null 时按文件头或猜；[limit] 只回前几条（预览），`total` 仍是全部条数。阻塞到

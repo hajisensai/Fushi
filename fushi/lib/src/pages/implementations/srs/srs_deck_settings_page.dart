@@ -6,7 +6,6 @@
 /// 每打开保存一次就在同步里多一批与默认值相同的记录，还会无谓地和别的设备冲突。
 library;
 
-import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
