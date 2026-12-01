@@ -256,6 +256,9 @@ void main() {
       'pubspec.lock': all,
       'pubspec.yaml': all,
       'ci/apply-patches.sh': all,
+      // 打过补丁的第三方包在 pub get 之前由它链到按内容寻址的副本（ci/apply-patches.sh 调它）。
+      'fushi/tool/patched_pub.dart': all,
+      'ci/patches/hosted.sha256': all,
       '.github/workflows/build-multiplatform.yml': all,
       '.github/actions/native-store-names/names.sh': all,
       '.github/actions/native-artifact-store/action.yml': all,

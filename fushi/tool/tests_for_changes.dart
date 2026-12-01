@@ -43,16 +43,16 @@
 // ## 用法
 //
 //   cd fushi
-//   dart run tool/tests_for_changes.dart --base=origin/develop
-//   dart run tool/tests_for_changes.dart fushi/windows/runner/flutter_window.cpp
-//   dart run tool/tests_for_changes.dart --base=origin/develop --explain
-//   dart run tool/tests_for_changes.dart --stats
+//   dart tool/tests_for_changes.dart --base=origin/develop
+//   dart tool/tests_for_changes.dart fushi/windows/runner/flutter_window.cpp
+//   dart tool/tests_for_changes.dart --base=origin/develop --explain
+//   dart tool/tests_for_changes.dart --stats
 //
 // 输出是可直接喂给 `flutter test` 的、相对 `fushi/` 的测试路径，每行一个：
 //
-//   cd fushi && dart run tool/flutter_test_failures.dart --no-pub \
+//   cd fushi && dart tool/flutter_test_failures.dart --no-pub \
 //     --output-dir=../.codex-test/flutter-test-trigger \
-//     $(dart run tool/tests_for_changes.dart --base=origin/develop)
+//     $(dart tool/tests_for_changes.dart --base=origin/develop)
 //
 // ignore_for_file: avoid_print
 

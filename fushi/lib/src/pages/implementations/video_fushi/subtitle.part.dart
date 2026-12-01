@@ -2259,7 +2259,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final HostEpisodeIndex ep = _hostEpisodeIndexOf(session);
     final String label = _remoteEmbeddedSubtitleLabel(track);
     final String source = _remoteEmbeddedSubtitleSource(track);
-    final Directory temp = await getTemporaryDirectory();
+    final Directory temp = await AppPaths.sessionTempDirectory();
     final File subtitle = File(
       p.join(
         temp.path,
@@ -2417,7 +2417,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
               track: track,
               containerOrdinal: ordinal,
               episodeIndex: hostEpisode,
-              tempDirectory: getTemporaryDirectory,
+              tempDirectory: AppPaths.sessionTempDirectory,
             ),
     );
     if (!shown || !mounted || !seq.isCurrent) return shown;
@@ -2522,7 +2522,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     final RemoteVideoInfo? info = _effectiveRemoteInfo;
     if (client == null || info == null) return;
     final HostEpisodeIndex ep = _currentHostEpisodeIndex;
-    final Directory temp = await getTemporaryDirectory();
+    final Directory temp = await AppPaths.sessionTempDirectory();
     final File subtitle = File(
       p.join(
         temp.path,
@@ -2702,7 +2702,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       final HostEpisodeIndex ep =
           session.identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
       try {
-        final Directory temp = await getTemporaryDirectory();
+        final Directory temp = await AppPaths.sessionTempDirectory();
         final File subtitle = File(
           p.join(
             temp.path,
@@ -2935,7 +2935,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         track: track,
         containerOrdinal: ordinal,
         episodeIndex: episode,
-        tempDirectory: getTemporaryDirectory,
+        tempDirectory: AppPaths.sessionTempDirectory,
       );
     }
     return controller.graphicSubtitleTimingInputForTrack(
@@ -3109,7 +3109,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           cancel.future.then((_) => false),
         ]).whenComplete(() => extractDone = true);
       } else {
-        final Directory dir = work = await Directory.systemTemp.createTemp(
+        final Directory dir = work = await createScratchTemp(
           'fushi_graphic_sub_track_',
         );
         payloadPath = p.join(dir.path, 'track.bin');
@@ -4687,13 +4687,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
         final Future<String?> fetch = _remoteTimingAudioFetches.putIfAbsent(
           key,
           () async {
-            final Directory dir = await getTemporaryDirectory();
+            final Directory timingAudio = await AppPaths.areaDirectory(
+              AppStorageArea.timingAudioTemp,
+            );
             return extractAudioSegmentViaFfmpeg(
               inputPath: audio.path,
               startMs: 0,
               endMs: durationMs,
               outputPath: p.join(
-                AppStorageArea.timingAudioTemp.pathUnder(dir.path),
+                timingAudio.path,
                 'speech_${DateTime.now().microsecondsSinceEpoch}.aac',
               ),
               audioStreamIndex: audio.audioStreamIndex,

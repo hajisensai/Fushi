@@ -20,7 +20,11 @@ import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
+import 'package:fushi_engine/foundation/engine_paths.dart'
+    show appScratchDirectory;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:meta/meta.dart';
@@ -470,7 +474,7 @@ class GraphicSubtitleTrackExtractionHub {
       this,
       key,
       p.join(
-        Directory.systemTemp.path,
+        scratchSessionDirectory().path,
         'fushi_graphic_sub_track_${pid}_'
         '${DateTime.now().microsecondsSinceEpoch}_${_seq++}',
       ),
@@ -626,7 +630,7 @@ class FfmpegGraphicSubtitleRegionLoader implements GraphicSubtitleRegionLoader {
 
   Directory get _cacheDir =>
       _cacheDirOverride ??
-      Directory(p.join(Directory.systemTemp.path, 'fushi_graphic_sub_regions'));
+      appScratchDirectory(AppStorageArea.graphicSubRegionsTemp);
 
   @override
   Future<GraphicSubtitleRegionTrack?> load(

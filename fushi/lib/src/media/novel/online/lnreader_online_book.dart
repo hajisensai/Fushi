@@ -391,9 +391,7 @@ class LnReaderOnlineLibrary {
         ),
       ),
     );
-    final Directory temp = await Directory.systemTemp.createTemp(
-      'fushi-lnreader-',
-    );
+    final Directory temp = await createScratchTemp('fushi-lnreader-');
     try {
       final File epub = File(p.join(temp.path, 'book.epub'));
       await epub.writeAsBytes(bytes, flush: true);

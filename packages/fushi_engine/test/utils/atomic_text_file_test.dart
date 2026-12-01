@@ -146,7 +146,11 @@ void main() {
             isA<FileSystemException>().having(
               (FileSystemException e) => e.message,
               'message',
-              'rename denied',
+              // Windows 上替换不经 File.rename（POSIX 语义的改名，BUG-5651）：
+              // 替身没落盘，打开它改名就失败；要的是那次改名的错误，不是清理的。
+              Platform.isWindows
+                  ? startsWith('Cannot rename file to')
+                  : 'rename denied',
             ),
           ),
         ),
@@ -162,6 +166,20 @@ void main() {
       );
       expect(created.single.deleteAttempted, isTrue, reason: '清理要试，只是不能顶掉原错误');
     });
+  });
+
+  // 原生改名是同步调用，网络盘上会阻塞很久；只许在后台 isolate 里调，不卡调用方的
+  // 事件循环（BUG-5651 返修）。
+  test('Windows 的原生改名只在一次性的后台 isolate 里调', () {
+    final String source = File(
+      'lib/utils/misc/atomic_text_file.dart',
+    ).readAsStringSync();
+    const String callee = 'renameReplacingWithPosixSemantics(';
+    expect(callee.allMatches(source), hasLength(1));
+    final int call = source.indexOf(callee);
+    final int run = source.lastIndexOf('Isolate.run<bool>(', call);
+    expect(run, isNonNegative);
+    expect(source.substring(run, call), isNot(contains(';')));
   });
 
   // Windows 上同一目标的替换靠锁文件上的一个字节互斥（BUG-4801）：这个字节得在

@@ -717,9 +717,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     required int audioChannels,
     required String audioBitrate,
   }) async {
-    final Directory tmp = await Directory.systemTemp.createTemp(
-      'fushi_clip_audio',
-    );
+    final Directory tmp = await createScratchTemp('fushi_clip_audio');
     final String out = p.join(tmp.path, 'clip.aac');
     final String? result = await extractAudioSegmentViaFfmpeg(
       inputPath: inputPath,
@@ -758,9 +756,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     if (startMs < 0 || endMs <= startMs) return null;
     final File? file = await resolveVideoFile(id, episodeIndex: episodeIndex);
     if (file == null) return null;
-    final Directory tmp = await Directory.systemTemp.createTemp(
-      'fushi_clip_video',
-    );
+    final Directory tmp = await createScratchTemp('fushi_clip_video');
     final String? result = await exportVideoClipSourceSegmentViaFfmpeg(
       inputPath: file.path,
       startMs: startMs,

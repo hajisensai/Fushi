@@ -54,10 +54,10 @@ function Invoke-Checked([string]$what, [scriptblock]$block) {
 
 $demoDir = Join-Path $Cache "demo"
 $libraryDir = Join-Path $Cache "library"
-Invoke-Checked "抽取官网 demo 夹具" { & $dart run tool/site_previews/extract_demo_fixtures.dart --site $Site --out $demoDir }
+Invoke-Checked "抽取官网 demo 夹具" { & $dart tool/site_previews/extract_demo_fixtures.dart --site $Site --out $demoDir }
 $wantOverview = [string]::IsNullOrWhiteSpace($Only) -or ($Only -split ',' | ForEach-Object { $_.Trim() }) -contains 'overview'
 if ($wantOverview) {
-  Invoke-Checked "下载公有领域库素材" { & $dart run tool/site_previews/fetch_library_fixtures.dart --out $libraryDir --proxy $Proxy }
+  Invoke-Checked "下载公有领域库素材" { & $dart tool/site_previews/fetch_library_fixtures.dart --out $libraryDir --proxy $Proxy }
 }
 
 # 置顶停靠位：主显示器左上，按系统缩放换成物理像素（FUSHI_TEST_TOPMOST 收物理像素）。
@@ -104,5 +104,5 @@ if ($NoPublish) {
   Write-Host "原始产物：$rawDir"
   exit 0
 }
-Invoke-Checked "后期并写入官网仓" { & $dart run tool/site_previews/postprocess.dart --raw $rawDir --site $Site }
+Invoke-Checked "后期并写入官网仓" { & $dart tool/site_previews/postprocess.dart --raw $rawDir --site $Site }
 Write-Host "完成。去 $Site 看 git status / git diff，确认后提交。"

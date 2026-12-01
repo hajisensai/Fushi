@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
+
 import 'fushi_rwkv_library.dart';
 import 'rwkv_native.dart';
 import 'rwkv_rows.dart';
@@ -32,7 +34,7 @@ class RwkvWorker {
     String? libraryPath,
   }) async {
     final ReceivePort responses = ReceivePort('fushi-rwkv');
-    final Isolate isolate = await Isolate.spawn<_Boot>(
+    final Isolate isolate = await spawnOwnedIsolate<_Boot>(
       _main,
       _Boot(
         responses.sendPort,

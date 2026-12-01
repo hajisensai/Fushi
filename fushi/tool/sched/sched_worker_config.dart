@@ -1,0 +1,520 @@
+// The dist worker config (`fushi/tool/dist_test/workers.local.json`, see
+// `workers.example.json` next to it) and the plumbing every remote node of
+// the scheduler (sched_remote_ssh.dart) shares: ssh options, shim request
+// lines, decoding a worker's exit codes, the limits of its prepare steps.
+// Pure apart from reading the environment; unit-tested
+// (test/tools/sched_worker_config_test.dart).
+//
+// Connections only ever go from this machine to a worker. Every ssh / git
+// call carries [kDistSshOptions], which turn off agent, X11 and port
+// forwarding: with agent forwarding on, an admin of the worker could use this
+// machine's agent to log in elsewhere as you.
+
+import 'dart:convert';
+import 'dart:io';
+
+import '../test_flow/dist_plan.dart'
+    show DistPlatform, kDistItestCapability, kDistToolchainMissing;
+
+/// Options on every ssh connection (also used as `GIT_SSH_COMMAND` for the
+/// snapshot push).
+const List<String> kDistSshOptions = <String>[
+  '-o', 'BatchMode=yes', //
+  '-o', 'ForwardAgent=no',
+  '-o', 'ForwardX11=no',
+  '-o', 'ClearAllForwardings=yes',
+  '-o', 'PermitLocalCommand=no',
+  '-o', 'ConnectTimeout=15',
+  '-o', 'ServerAliveInterval=15',
+  '-o', 'ServerAliveCountMax=4',
+];
+
+/// The same on a remote Windows worker (worker_run.sh's `max_chars`; Git
+/// Bash starts flutter without cmd.exe, so only Windows' 32767 cap applies).
+const int kRemoteWindowsMaxCommandChars = 24000;
+
+/// The ssh client for remote commands. On Windows the system OpenSSH
+/// (native Win32 pipes): Git for Windows' msys `ssh.exe`, which PATH often
+/// finds first, emulates select() over the pipes Dart hands it and stalled a
+/// batch mid-line (the remote run had finished; the stream never arrived).
+/// `FUSHI_DIST_SSH` overrides. The snapshot push keeps git's own ssh.
+String distSshExecutable([Map<String, String>? environment]) {
+  final Map<String, String> env = environment ?? Platform.environment;
+  final String? override = env['FUSHI_DIST_SSH'];
+  if (override != null && override.isNotEmpty) return override;
+  if (Platform.isWindows) {
+    final String system =
+        '${env['SystemRoot'] ?? r'C:\Windows'}'
+        r'\System32\OpenSSH\ssh.exe';
+    if (File(system).existsSync()) return system;
+  }
+  return 'ssh';
+}
+
+/// The ssh program git uses for the snapshot push: `FUSHI_DIST_SSH` when set
+/// (so a test transport carries both), otherwise git's own `ssh`.
+String distGitSshProgram([Map<String, String>? environment]) {
+  final String? override =
+      (environment ?? Platform.environment)['FUSHI_DIST_SSH'];
+  if (override != null && override.isNotEmpty) {
+    // GIT_SSH_COMMAND goes through git's sh: forward slashes, quoted.
+    return shellQuote(override.replaceAll('\\', '/'));
+  }
+  return 'ssh';
+}
+
+/// ssh's own exit code for connection-level failures.
+const int kSshConnectionFailure = 255;
+
+/// `worker_shim.sh`: the worker refuses work for now (paused by its owner,
+/// low memory / disk). Not a failure of the batch.
+const int kDistShimBusy = 75;
+
+/// `worker_shim.sh`: the request itself is refused (unknown verb, bad
+/// argument).
+const int kDistShimRefused = 2;
+
+/// The exit code a failed remote command meant, read back from the tag the
+/// shim and the worker scripts put on the stderr line they turn work down
+/// with (`busy: ` [kDistShimBusy], `error: ` [kDistShimRefused],
+/// `toolchain: ` [kDistToolchainMissing]) when nothing came on stdout.
+/// A Windows worker's sshd runs the shim through its account's shell, which
+/// reports every failure as 1 (2026-10-30: the shim's exit 2 arrived as 1,
+/// and a busy worker read as three red batches); the tag survives that.
+int distRemoteExitCode(
+  int exitCode, {
+  required bool printedNothing,
+  required String stderr,
+}) {
+  if (exitCode == 0 || !printedNothing) return exitCode;
+  final String last = stderr.trim().split('\n').last.trim();
+  if (last.startsWith('busy: ')) return kDistShimBusy;
+  if (last.startsWith('toolchain: ')) return kDistToolchainMissing;
+  if (last.startsWith('error: ')) return kDistShimRefused;
+  return exitCode;
+}
+
+enum DistWorkerKind {
+  /// This checkout (the scheduler's local node).
+  local,
+
+  /// A machine of your own reached by ssh with a normal shell.
+  sshTrusted,
+
+  /// Someone else's machine: the key is pinned to `worker_shim.sh` there
+  /// (`restrict,command=`), so every request is one of the shim's verbs and
+  /// the coordinator never gets a shell. Paths, PATH, proxy and limits are
+  /// the owner's settings on that machine, not part of this config.
+  sshShim,
+}
+
+class DistConfigError implements Exception {
+  DistConfigError(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+class DistWorkerConfig {
+  const DistWorkerConfig({
+    required this.name,
+    required this.kind,
+    required this.platform,
+    this.host,
+    this.identity,
+    this.workdir = 'fushi-dist/work',
+    this.seedRepo,
+    this.path = const <String>[],
+    this.prepareEnv = const <String, String>{},
+    this.concurrency,
+    this.capabilities = const <String>{},
+    this.slots = 1,
+    this.nativePeer,
+    this.slotIndex = 1,
+  });
+
+  final String name;
+  final DistWorkerKind kind;
+  final DistPlatform platform;
+
+  /// `user@host` for ssh workers.
+  final String? host;
+
+  /// Private key for this worker only (`-i`, with `IdentitiesOnly=yes`).
+  final String? identity;
+
+  /// Checkout directory on the worker, relative to the remote home.
+  final String workdir;
+
+  /// Existing clone on the worker (relative to its home) whose objects seed a
+  /// fresh [workdir] through `objects/info/alternates`, so the first push only
+  /// sends what that clone lacks.
+  final String? seedRepo;
+
+  /// Entries prepended to the remote PATH (a non-interactive ssh shell does
+  /// not read the login profile). `$HOME` is expanded remotely.
+  final List<String> path;
+
+  /// Extra environment for the prepare step only (pub get / native builds /
+  /// hook downloads), e.g. a proxy. Tests run without it, as on CI.
+  final Map<String, String> prepareEnv;
+
+  /// `flutter test --concurrency`; null = flutter's default.
+  final int? concurrency;
+
+  /// As written in the config. Only the configured kinds count
+  /// (dist_plan.dart kDistConfiguredCapabilities: golden, realdata, itest);
+  /// host executables listed here (ffmpeg, chrome ... in older configs) are
+  /// ignored: the scheduler's probe finds them (sched_exes.dart).
+  final Set<String> capabilities;
+
+  /// Independent checkouts on this machine, each running its own
+  /// `flutter test`. One process compiles its suites one at a time (measured
+  /// on the M4 Mac: ~1.4 s per suite whatever `--concurrency` is), so more
+  /// processes is what uses more cores; they cannot share a checkout (they
+  /// fight over build/native_assets). ssh workers only.
+  final int slots;
+
+  /// Primary slot's checkout (relative to the remote home) a secondary slot
+  /// copies matching native libraries from instead of building them again.
+  final String? nativePeer;
+
+  /// Which of the machine's [slots] this is (1-based); the shim addresses its
+  /// checkouts by it.
+  final int slotIndex;
+
+  /// Slot [index] (2..[slots]) of this machine: its own checkout next to the
+  /// primary one, seeded from the primary's objects.
+  DistWorkerConfig slot(int index) => DistWorkerConfig(
+    name: '$name.$index',
+    kind: kind,
+    platform: platform,
+    host: host,
+    identity: identity,
+    workdir: '$workdir-$index',
+    seedRepo: workdir,
+    path: path,
+    prepareEnv: prepareEnv,
+    concurrency: concurrency,
+    capabilities: capabilities,
+    nativePeer: workdir,
+    slotIndex: index,
+  );
+
+  static final RegExp _name = RegExp(r'^[A-Za-z0-9_-]+$');
+  static final RegExp _host = RegExp(r'^[A-Za-z0-9_.-]+@[A-Za-z0-9_.:-]+$');
+  static final RegExp _relPath = RegExp(r'^[A-Za-z0-9_./-]+$');
+  static final RegExp _pathEntry = RegExp(r'^[A-Za-z0-9_./$~-]+$');
+  static final RegExp _envKey = RegExp(r'^[A-Z_][A-Z0-9_]*$');
+
+  static DistWorkerConfig fromJson(Map<String, Object?> json) {
+    String str(String key, {bool required = false}) {
+      final Object? v = json[key];
+      if (v is String) return v;
+      if (required || v != null) {
+        throw DistConfigError(
+          'worker ${json['name']}: "$key" must be a '
+          'string',
+        );
+      }
+      return '';
+    }
+
+    final String name = str('name', required: true);
+    if (!_name.hasMatch(name)) {
+      throw DistConfigError('worker name "$name": use [A-Za-z0-9_-]');
+    }
+    final DistWorkerKind kind = switch (str('kind', required: true)) {
+      'local' => DistWorkerKind.local,
+      'ssh-trusted' => DistWorkerKind.sshTrusted,
+      'ssh-shim' => DistWorkerKind.sshShim,
+      final String other => throw DistConfigError(
+        'worker $name: unknown kind "$other" (local / ssh-trusted / ssh-shim)',
+      ),
+    };
+    final DistPlatform platform = switch (str('os', required: true)) {
+      'windows' => DistPlatform.windows,
+      'macos' => DistPlatform.macos,
+      'linux' => DistPlatform.linux,
+      final String other => throw DistConfigError(
+        'worker $name: unknown os "$other" (windows / macos / linux)',
+      ),
+    };
+    if (kind == DistWorkerKind.sshShim) {
+      for (final String key in <String>[
+        'workdir',
+        'seedRepo',
+        'path',
+        'prepareEnv',
+      ]) {
+        if (json.containsKey(key)) {
+          throw DistConfigError(
+            'worker $name: "$key" is the machine owner\'s setting on an '
+            'ssh-shim worker (~/.fushi-worker), not part of this config',
+          );
+        }
+      }
+    }
+    if (kind == DistWorkerKind.sshShim &&
+        ((json['capabilities'] as List<Object?>?) ?? const <Object?>[])
+            .contains(kDistItestCapability)) {
+      // The shim runs unit tests only (worker_run.sh is reached with a
+      // numeric concurrency); integration tests build and launch the app on
+      // the machine's desktop, which is not what its owner signed up for.
+      throw DistConfigError(
+        'worker $name: "$kDistItestCapability" is for your own machines '
+        '(kind "local" or "ssh-trusted"), not an ssh-shim worker',
+      );
+    }
+    if (platform == DistPlatform.linux &&
+        ((json['capabilities'] as List<Object?>?) ?? const <Object?>[])
+            .contains(kDistItestCapability)) {
+      // Integration tests build and drive the desktop app: Windows through
+      // tool/run_windows_itest.ps1, macOS in worker_run.sh's itest mode.
+      // Neither exists for a (headless) Linux worker.
+      throw DistConfigError(
+        'worker $name: "$kDistItestCapability" runs on Windows and macOS '
+        'workers only',
+      );
+    }
+    if (kind == DistWorkerKind.sshTrusted && platform == DistPlatform.windows) {
+      throw DistConfigError(
+        'worker $name: a Windows worker is reached through the shim '
+        '(kind "ssh-shim"; Windows sshd does not give a POSIX shell)',
+      );
+    }
+    String? host;
+    if (kind != DistWorkerKind.local) {
+      host = str('host', required: true);
+      if (!_host.hasMatch(host)) {
+        throw DistConfigError('worker $name: host must be user@host');
+      }
+    }
+    final String workdir = json['workdir'] == null
+        ? 'fushi-dist/work'
+        : str('workdir');
+    final String seed = str('seedRepo');
+    for (final String p in <String>[workdir, if (seed.isNotEmpty) seed]) {
+      if (!_relPath.hasMatch(p) || p.split('/').contains('..')) {
+        throw DistConfigError(
+          'worker $name: "$p" must be a plain path '
+          'relative to the remote home',
+        );
+      }
+    }
+    final List<String> path = <String>[
+      for (final Object? e in (json['path'] as List<Object?>?) ?? <Object?>[])
+        e is String && _pathEntry.hasMatch(e)
+            ? e
+            : throw DistConfigError('worker $name: bad path entry "$e"'),
+    ];
+    final Map<String, String> prepareEnv = <String, String>{};
+    final Object? env = json['prepareEnv'];
+    if (env is Map<String, Object?>) {
+      for (final MapEntry<String, Object?> e in env.entries) {
+        if (!_envKey.hasMatch(e.key) || e.value is! String) {
+          throw DistConfigError('worker $name: bad prepareEnv "${e.key}"');
+        }
+        prepareEnv[e.key] = e.value! as String;
+      }
+    }
+    final Object? concurrency = json['concurrency'];
+    if (concurrency != null && (concurrency is! int || concurrency < 1)) {
+      throw DistConfigError('worker $name: concurrency must be >= 1');
+    }
+    final Object? slots = json['slots'];
+    if (slots != null && (slots is! int || slots < 1 || slots > 8)) {
+      throw DistConfigError('worker $name: slots must be 1..8');
+    }
+    if (kind == DistWorkerKind.local && slots != null && slots != 1) {
+      throw DistConfigError('worker $name: a local worker has one slot');
+    }
+    final String identity = str('identity');
+    return DistWorkerConfig(
+      name: name,
+      kind: kind,
+      platform: platform,
+      host: host,
+      identity: identity.isEmpty ? null : identity,
+      workdir: workdir,
+      seedRepo: seed.isEmpty ? null : seed,
+      path: path,
+      prepareEnv: prepareEnv,
+      concurrency: concurrency as int?,
+      capabilities: <String>{
+        for (final Object? c
+            in (json['capabilities'] as List<Object?>?) ?? <Object?>[])
+          if (c is String) c,
+      },
+      slots: (slots as int?) ?? 1,
+    );
+  }
+}
+
+/// Reads `{"workers": [...]}`.
+List<DistWorkerConfig> readDistWorkers(String text) {
+  final Object? decoded = jsonDecode(text);
+  final Object? workers = decoded is Map<String, Object?>
+      ? decoded['workers']
+      : null;
+  if (workers is! List<Object?>) {
+    throw DistConfigError('expected {"workers": [...]}');
+  }
+  final List<DistWorkerConfig> configs = <DistWorkerConfig>[
+    for (final Object? w in workers)
+      w is Map<String, Object?>
+          ? DistWorkerConfig.fromJson(w)
+          : throw DistConfigError('worker entries must be objects'),
+  ];
+  final Set<String> names = <String>{};
+  for (final DistWorkerConfig c in configs) {
+    if (!names.add(c.name)) throw DistConfigError('duplicate worker ${c.name}');
+  }
+  if (configs
+          .where((DistWorkerConfig c) => c.kind == DistWorkerKind.local)
+          .length >
+      1) {
+    throw DistConfigError('at most one local worker');
+  }
+  return configs;
+}
+
+/// POSIX single-quote.
+String shellQuote(String s) => "'${s.replaceAll("'", r"'\''")}'";
+
+/// worker_shim.sh's `hello` (`key=value` lines).
+Map<String, String> parseDistHello(String text) => <String, String>{
+  for (final String line in const LineSplitter().convert(text))
+    if (line.contains('='))
+      line.substring(0, line.indexOf('=')).trim(): line
+          .substring(line.indexOf('=') + 1)
+          .trim(),
+};
+
+class DistWorkerError implements Exception {
+  DistWorkerError(this.message, {this.waited = Duration.zero});
+  final String message;
+
+  /// How long the step that failed took, the worker's own wait included
+  /// (its queue): the ask began this long before the error.
+  final Duration waited;
+  @override
+  String toString() => message;
+}
+
+/// How long `git push --progress` of the snapshot may print nothing before
+/// the push is killed and the worker dropped ([DistWorkerStalled]).
+///
+/// Measured 2026-11-20 over every prepare log on this machine (~420 pushes):
+/// a successful push took at most 198 s in all (wight-mac), p99 88 s on
+/// wight-win, and git prints progress at least once a second while objects
+/// move. The failed ones went through the relay (domain.ztmy.asia) and hung
+/// silent until the far end closed the connection after 312-984 s, holding
+/// up every suite only that worker could run. ssh's ServerAlive probes do
+/// not catch it: the relay keeps answering them.
+///
+/// Silence is only a dead link because nothing silent runs inside the push:
+/// receive-pack's auto gc (after the ref report, before the push returns)
+/// is off on every worker checkout (`receive.autogc false`: the trusted
+/// init, worker_shim.sh, and worker_prepare.sh, which runs `git gc --auto`
+/// itself), and the checkouts have no hooks.
+const Duration kDistPushStall = Duration(seconds: 120);
+
+/// worker_watch.sh: a phase of the prepare made no progress (no output, no
+/// CPU time) for its stall limit or ran past its ceiling; the watch killed
+/// its process group and gave the checkout lock up. The reason is the
+/// `stalled: ` line it ends its stderr with (which also survives a Windows
+/// sshd that reports every failure as 1).
+const int kDistWorkerStalledExit = 76;
+
+/// Whether a failed prepare step ([exitCode], [stderr]) was ended by the
+/// worker's watch for making no progress.
+bool distWorkerSaidStalled(int exitCode, String stderr) =>
+    exitCode != 0 &&
+    (exitCode == kDistWorkerStalledExit ||
+        stderr.trim().split('\n').last.trim().startsWith('stalled: '));
+
+/// How long a prepare that reports as it goes (worker_watch.sh: the step's
+/// output as it comes, and a line every 30 s without any) may print nothing
+/// before the link counts as dead. Counted from its first output on: a
+/// worker behind a shim that predates the watch prints the whole log at the
+/// end and is bounded by [kDistPrepareCeiling] only.
+const Duration kDistPrepareStall = Duration(seconds: 150);
+
+/// The most a whole prepare step may take, whatever it prints. The worker's
+/// watch ends a phase long before (its ceilings add up to less than this for
+/// a first build of every crate); this bounds a worker that cannot report.
+const Duration kDistPrepareCeiling = Duration(hours: 3);
+
+/// The most `git checkout` + `git clean` of a pushed snapshot may take on a
+/// trusted worker (seconds on a warm checkout; it prints nothing while it
+/// works, so only a ceiling can bound it).
+const Duration kDistCheckoutCeiling = Duration(minutes: 15);
+
+/// How much longer than the queue wait it asked for an ask for a checkout
+/// (`lock` / `init`) may take: the connection, and worker_kill.sh ending
+/// what a run that is gone left on the checkout (TERM, 10 s, KILL).
+const Duration kDistTakeGrace = Duration(seconds: 90);
+
+/// The line a worker script writes to stderr every 30 s while a batch, an
+/// analyze or a build runs (tool/dist_test/worker_proc.sh `WP_ALIVE`): the
+/// write is how it notices that this end is gone. Not part of the step's
+/// output.
+const String kDistAliveMarker = '::fushi-dist alive::';
+
+/// [stderr] of a `--progress` git command with each `\r`-redrawn line
+/// reduced to its last state (the log keeps what was finally shown).
+String distCollapseProgress(String stderr) => stderr
+    .replaceAll('\r\n', '\n')
+    .split('\n')
+    .map(
+      (String l) =>
+          l.split('\r').lastWhere((String s) => s.isNotEmpty, orElse: () => ''),
+    )
+    .join('\n');
+
+/// The last non-empty progress state in [stderr] (`\r` or `\n` separated),
+/// or `no output at all`.
+String distLastProgressLine(String stderr) {
+  final List<String> parts = stderr
+      .split(RegExp(r'[\r\n]'))
+      .map((String s) => s.trim())
+      .where((String s) => s.isNotEmpty)
+      .toList();
+  return parts.isEmpty ? 'no output at all' : 'last: ${parts.last}';
+}
+
+/// The ref of the base commit kept on every worker checkout
+/// (sched_remote_ssh.dart schedPushRefspecs).
+const String kDistBaseRef = 'refs/dist/base';
+
+/// Name of slot [slot]'s checkout on an ssh-shim worker, as `git push`
+/// addresses it (the shim maps it under its own home).
+String shimCheckoutName(int slot) => slot == 1 ? 'work' : 'work-$slot';
+
+/// Words the shim accepts in a request: no quoting, no shell syntax, so the
+/// request reaches it unchanged through sshd / cmd.exe / bash
+/// (worker_shim.sh checks the same patterns).
+final RegExp _shimWord = RegExp(r'^[A-Za-z0-9_,.:=+-]+$');
+
+/// flutter test options the shim passes on: `--name`, `--name=value`, or a
+/// plain value after one.
+final RegExp _shimFlutterArg = RegExp(
+  r'^(--[a-z][a-z-]*(=[A-Za-z0-9_,.:+-]*)?|[A-Za-z0-9_,.:+][A-Za-z0-9_,.:+-]*)$',
+);
+
+/// One request line for `worker_shim.sh`. Throws [DistWorkerError] for an
+/// argument the shim would refuse, so the run stops here with the reason
+/// instead of on the worker.
+String shimRequest(String verb, List<String> args) {
+  for (final String a in args) {
+    if (!_shimWord.hasMatch(a) ||
+        (verb == 'run' && !_shimFlutterArg.hasMatch(a))) {
+      throw DistWorkerError(
+        'ssh-shim workers only take plain flutter test options; '
+        'cannot send "$a"',
+      );
+    }
+  }
+  return <String>[verb, ...args].join(' ');
+}
