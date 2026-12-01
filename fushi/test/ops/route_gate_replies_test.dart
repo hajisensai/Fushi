@@ -58,6 +58,17 @@ enum _Change {
   /// ② 只读门先于查库：develop 在「只读」（及「两者同时」）下先查库落成 `ERR`、不进基线，
   /// 现在回只读；「模块全关」不变。
   readonlyBeforeLookup,
+
+  /// ③ 迁到 OpSpec 的订阅操作先按声明校验参数（C3）：带未声明参数（本测试按库种类塞的
+  /// `kind` / `key` 等）的调用在任何状态下都回 400，门只对参数合法的调用生效。不带额外
+  /// 参数的那一次（`""`）与 develop 的回包逐字节相同，只是收拢形状从「各取值一样」变成
+  /// 「只有 `""` 被门拦」。
+  declaredParams,
+
+  /// ③ 的连带效果：删除订阅的表态只约束模型发起的调用，人手直连不再先回 400
+  /// 「需要确认」，于是模块门在「模块全关」「两者同时」下露出来（只有 `""` 那一次，同
+  /// ③）；「只读」不变。
+  confirmModelOnly,
 }
 
 const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
@@ -96,6 +107,13 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'PUT /api/admin/tts/manga/:key/characters/:name':
       _Change.readonlyBeforeLookup,
   'PUT /api/admin/tts/manga/:key/lines/:line': _Change.readonlyBeforeLookup,
+  'GET /api/admin/subscriptions': _Change.declaredParams,
+  'GET /api/admin/subscriptions/:id': _Change.declaredParams,
+  'GET /api/admin/subscriptions/:id/items': _Change.declaredParams,
+  'POST /api/admin/subscriptions/:id/check': _Change.declaredParams,
+  'POST /api/admin/subscriptions/check': _Change.declaredParams,
+  'PUT /api/admin/subscriptions/:id': _Change.declaredParams,
+  'DELETE /api/admin/subscriptions/:id': _Change.confirmModelOnly,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。
@@ -140,6 +158,24 @@ String? _shapeMismatch(
         }
       }
       if (branch['readonly'] != readonlyReply) return '只读状态下没回只读';
+    case _Change.declaredParams:
+      for (final String state in <String>['modulesOff', 'readonly', 'both']) {
+        final Object? d = develop[state];
+        final Object? b = branch[state];
+        if (d == null && b == null) continue;
+        if (b is! Map || b.length != 1 || b[''] != d) {
+          return '$state 不是「只有不带额外参数的那一次被门拦、回包同 develop」';
+        }
+      }
+    case _Change.confirmModelOnly:
+      if (develop.isNotEmpty) return 'develop 已有门的回包';
+      if (branch['readonly'] != null) return '只读状态的回包也变了';
+      for (final String state in <String>['modulesOff', 'both']) {
+        final Object? b = branch[state];
+        if (b is! Map || b.length != 1 || !isModuleOff(b[''])) {
+          return '$state 不是「只有不带额外参数的那一次回模块关闭」';
+        }
+      }
   }
   return null;
 }
@@ -414,7 +450,7 @@ void main() {
           : _shapeMismatch(change, d, b);
       if (mismatch != null) problems[route] = mismatch;
     }
-    expect(problems, isEmpty, reason: '相对 develop 的差异只允许登记的两组');
+    expect(problems, isEmpty, reason: '相对 develop 的差异只允许登记的那几组');
     expect(
       changed,
       _intendedVsDevelop.keys.toSet(),

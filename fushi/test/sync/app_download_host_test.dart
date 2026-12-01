@@ -87,6 +87,7 @@ void main() {
     targetSourceId: () async => sourceId,
     resourceRegistry: () => null,
     subscriptionService: () => null,
+    isManagedVideoSource: (int id) async => id == sourceId,
   );
 
   Future<FushiSyncServer> startHost(AppDownloadHost downloads) async {
@@ -440,6 +441,7 @@ void main() {
         targetSourceId: () async => sourceId,
         resourceRegistry: () => null,
         subscriptionService: () => null,
+        isManagedVideoSource: (int id) async => id == sourceId,
       ),
     );
     final HttpClient http = HttpClient();

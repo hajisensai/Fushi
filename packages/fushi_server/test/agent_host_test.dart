@@ -17,6 +17,7 @@ import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 import 'package:fushi_server/src/admin/admin_ops.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/agent_host.dart';
@@ -35,7 +36,6 @@ class _FakeAdmin {
     'scanScrape': true,
     'tmdbApiKeySet': true,
   };
-  final Map<String, bool> subscriptions = <String, bool>{'s1': true};
   final List<Map<String, Object?>> libraries = <Map<String, Object?>>[
     <String, Object?>{'id': 'lib1', 'path': '/media/a', 'kind': 'video'},
   ];
@@ -82,22 +82,6 @@ class _FakeAdmin {
           if (body.containsKey(key)) settings[key] = body[key];
         }
         return _json(settings);
-      case ('GET', '/api/admin/subscriptions'):
-        return _json(<String, Object?>{
-          'subscriptions': <Object?>[
-            for (final MapEntry<String, bool> e in subscriptions.entries)
-              <String, Object?>{'subscriptionId': e.key, 'enabled': e.value},
-          ],
-        });
-      case ('POST', _)
-          when path.startsWith('/api/admin/subscriptions/') &&
-              path.endsWith('/enable'):
-        final String id = Uri.decodeComponent(path.split('/')[4]);
-        if (!subscriptions.containsKey(id)) {
-          return _json(<String, Object?>{'error': 'unknown'}, status: 404);
-        }
-        subscriptions[id] = body['enabled'] == true;
-        return _json(const <String, Object?>{'ok': true});
       case ('GET', '/api/admin/libraries'):
         return _json(<String, Object?>{'libraries': libraries});
       case ('POST', '/api/admin/libraries'):
@@ -132,6 +116,67 @@ class _FakeAdmin {
       'error': 'unknown admin route $method $path',
     }, status: 404);
   }
+}
+
+/// 订阅门面替身：订阅操作是 engine 的同一份实现（`subscription_ops.dart`），在进程内
+/// 直接调门面，不经 admin API 转发。只实现启停用到的那几样。
+class _FakeSubscriptions implements HostSubscriptionHost {
+  final Map<String, bool> enabled = <String, bool>{'s1': true};
+
+  VideoDownloadSubscriptionRow _row(String id) => VideoDownloadSubscriptionRow(
+    subscriptionId: id,
+    resourceProvider: 'nyaa',
+    mediaKind: 'tv',
+    title: id,
+    identityJson: '{}',
+    searchQuery: id,
+    filterJson: '{}',
+    mode: 'ongoing',
+    backendKind: 'embedded',
+    backendProfileId: 'embedded',
+    fingerprint: 'fp',
+    category: 'fushi',
+    targetSourceId: 1,
+    organizationPolicy: 'library',
+    subtitlePolicy: 'none',
+    enabled: enabled[id]!,
+    retryCount: 0,
+    createdAt: 1,
+    updatedAt: 1,
+  );
+
+  @override
+  Future<List<VideoDownloadSubscriptionRow>> list() async =>
+      <VideoDownloadSubscriptionRow>[
+        for (final String id in enabled.keys) _row(id),
+      ];
+
+  @override
+  Future<Map<String, Map<String, int>>> itemCounts() async =>
+      const <String, Map<String, int>>{};
+
+  @override
+  SubscriptionProviderCatalog providerCatalog() => SubscriptionProviderCatalog(
+    options: const <Map<String, String>>[],
+    labelOf: (String persisted) => persisted,
+    resolve: (String value) => value,
+  );
+
+  @override
+  Future<void> setEnabled(String subscriptionId, bool value) async {
+    if (!enabled.containsKey(subscriptionId)) {
+      throw const HostSubscriptionRejected(
+        404,
+        'not_found',
+        'unknown subscription',
+      );
+    }
+    enabled[subscriptionId] = value;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      throw UnimplementedError('${invocation.memberName}');
 }
 
 class _StubLlm implements AgentLlm {
@@ -572,13 +617,20 @@ void main() {
   group('ServerAgentToolbox', () {
     late FushiDatabase db;
     late _FakeAdmin admin;
+    late _FakeSubscriptions subscriptions;
     late ServerAgentToolbox toolbox;
 
     setUp(() {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
       admin = _FakeAdmin();
+      subscriptions = _FakeSubscriptions();
       toolbox = ServerAgentToolbox(
-        invoker: OpInvoker(buildServerAdminOpCatalog(() => admin.invoke)),
+        invoker: OpInvoker(
+          buildServerAdminOpCatalog(
+            () => admin.invoke,
+            subscriptions: () => subscriptions,
+          ),
+        ),
         db: db,
       );
     });
@@ -633,12 +685,12 @@ void main() {
           arguments: <String, Object?>{'id': 's1', 'enabled': false},
         ),
       );
-      expect(admin.subscriptions['s1'], isFalse);
+      expect(subscriptions.enabled['s1'], isFalse);
       expect(
         (await toolbox.undo(pause.actionId!)).status,
         AgentUndoStatus.done,
       );
-      expect(admin.subscriptions['s1'], isTrue);
+      expect(subscriptions.enabled['s1'], isTrue);
 
       final AgentToolResult add = await toolbox.execute(
         const AgentToolInvocation(

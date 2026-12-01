@@ -65,8 +65,11 @@ class CtlShelfDispatcher {
 
   static bool _alwaysReady() => true;
 
-  Future<shelf.Response> handle(shelf.Request request) async {
-    final String path = '/${request.url.path}';
+  /// [path]：按哪条路径对路由，缺省是请求相对处理器挂载点的路径（`/${request.url}`）。
+  /// 宿主把这张表挂在别人的分发里（互联 host 的模块表）时传请求的完整路径
+  /// （`requestedUri.path`，未解码——按段解码由路由做）。
+  Future<shelf.Response> handle(shelf.Request request, {String? path}) async {
+    path ??= '/${request.url.path}';
     final String method = request.method.toUpperCase();
     bool pathKnown = false;
     for (final CtlRoute route in _routes()) {

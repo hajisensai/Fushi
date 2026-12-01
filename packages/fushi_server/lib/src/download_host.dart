@@ -605,15 +605,8 @@ class ServerDownloadHost implements HostDownloadHost {
 
   /// 当前 registry 里实际注册的用户 BT 站 id（启用且对至少一个视频域生效的站点；
   /// WebUI 标「生效中」用）。
-  List<String> get activeBtSiteIds {
-    final VideoResourceRegistry registry =
-        (_subscriptions ??= _buildSubscriptionHost()).registry;
-    return <String>[
-      for (final VideoResourceProvider provider in registry.providers)
-        if (isBtSiteProviderId(provider.id) && provider.id.contains(':'))
-          provider.id.substring(provider.id.indexOf(':') + 1),
-    ];
-  }
+  List<String> get activeBtSiteIds =>
+      (_subscriptions ??= _buildSubscriptionHost()).activeBtSiteIds;
 
   PipelineSubscriptionHost _buildSubscriptionHost() => PipelineSubscriptionHost(
     db: db,
@@ -819,4 +812,21 @@ class _ForwardingSubscriptionHost implements HostSubscriptionHost {
   @override
   Future<void> delete(String subscriptionId) =>
       _current().delete(subscriptionId);
+
+  @override
+  Future<List<VideoDownloadSubscriptionItemRow>> items(String subscriptionId) =>
+      _current().items(subscriptionId);
+
+  @override
+  Future<VideoDownloadSubscriptionRow> update(
+    String subscriptionId,
+    VideoDownloadSubscriptionRuleEdit edit,
+  ) => _current().update(subscriptionId, edit);
+
+  @override
+  SubscriptionProviderCatalog providerCatalog() => _current().providerCatalog();
+
+  @override
+  Future<bool> acceptsTargetSource(int sourceId) =>
+      _current().acceptsTargetSource(sourceId);
 }

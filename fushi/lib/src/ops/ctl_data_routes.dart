@@ -34,7 +34,6 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart'
     show videoDownloadJobCanResume, videoDownloadJobCanSetPriority;
 import 'package:fushi/src/ops/ctl_data_wire.dart';
-import 'package:fushi/src/ops/ctl_download_subscription_routes.dart';
 import 'package:fushi/src/ops/ctl_download_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -94,7 +93,6 @@ List<CtlRoute> buildDataCtlRoutes(OpContext context) {
     ..._backupRoutes(context, tasks),
     ..._syncRoutes(context),
     ..._downloadRoutes(context),
-    ...buildDownloadSubscriptionCtlRoutes(context),
     ..._mediaServerRoutes(context),
     ..._peerRoutes(context),
     ..._storageRoutes(context, tasks),

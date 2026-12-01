@@ -2,6 +2,8 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
 import '../ctl_commands.dart';
+import '../ops/fushi_op.dart' show OpParam;
+import '../ops/specs/subscription_ops.dart';
 import 'settings_ops_commands.dart' show plexLoginCommands, syncCompareCommands;
 
 /// data 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_data_routes.dart`）：
@@ -160,45 +162,66 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
   ),
   CtlCommandGroup(
     name: 'sub',
-    summary: '视频下载订阅（同浏览 › 下载 › 订阅；新建用 aidl 或发现页）',
+    summary: '视频下载订阅（同浏览 › 下载 › 订阅；发现页 / aidl 也能新建）',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: 'ls',
         summary: '列出订阅：启停、规则、上次检查与逐集计数',
-        build: _subLs,
+        op: AppSubscriptionOps.list,
+        call: _callNoArgs,
         render: _renderSubLs,
       ),
       CtlCommandSpec(
         name: 'get',
         summary: '查看一条订阅（含版本规则与目标库）',
         usage: '<subscriptionId>',
-        build: _subGet,
+        op: AppSubscriptionOps.getOne,
+        call: _callSubId,
       ),
       CtlCommandSpec(
         name: 'items',
         summary: '一条订阅的逐集历史（发现 / 排队 / 已处理 / 跳过 / 失败）',
         usage: '<subscriptionId>',
-        build: _subItems,
+        op: AppSubscriptionOps.items,
+        call: _callSubId,
         render: _renderSubItems,
       ),
       CtlCommandSpec(
+        name: 'add',
+        summary:
+            '新建订阅（同一作品再订阅只更新那一行；--provider 取 ls 回包的 '
+            'providerOptions）',
+        configure: _configureSubAdd,
+        op: AppSubscriptionOps.create,
+        call: _callSubAdd,
+      ),
+      CtlCommandSpec(
         name: 'check',
-        summary: '立即检查：给 id 只查这一条，不给 = 全部检查（所有启用的订阅）',
-        usage: '[<subscriptionId>]',
-        build: _subCheck,
+        summary: '立即检查这一条订阅',
+        usage: '<subscriptionId>',
+        op: AppSubscriptionOps.check,
+        call: _callSubId,
+      ),
+      CtlCommandSpec(
+        name: 'check-all',
+        summary: '立即检查所有启用的订阅',
+        op: AppSubscriptionOps.checkAll,
+        call: _callNoArgs,
       ),
       CtlCommandSpec(
         name: 'enable',
         summary: '启用订阅（立即排一轮检查）',
         usage: '<subscriptionId>',
-        build: _subEnable,
+        op: AppSubscriptionOps.setEnabled,
+        call: _callSubEnable,
         render: _renderSubOne,
       ),
       CtlCommandSpec(
         name: 'disable',
         summary: '停用订阅（不再检查新集；已派出的任务不动）',
         usage: '<subscriptionId>',
-        build: _subDisable,
+        op: AppSubscriptionOps.setEnabled,
+        call: _callSubDisable,
         render: _renderSubOne,
       ),
       CtlCommandSpec(
@@ -206,7 +229,8 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         summary: '编辑订阅（同订阅卡「编辑」：只改给出的项，逐集历史保留）',
         usage: '<subscriptionId>',
         configure: _configureSubEdit,
-        build: _subEdit,
+        op: AppSubscriptionOps.edit,
+        call: _callSubEdit,
         render: _renderSubOne,
       ),
       CtlCommandSpec(
@@ -214,7 +238,8 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
         summary: '删除订阅（只删订阅与逐集历史，已下载的任务与文件不动）',
         usage: '<subscriptionId>',
         configure: _configureYes,
-        build: _subRm,
+        op: AppSubscriptionOps.delete,
+        call: _callSubRm,
         render: _renderMessage,
       ),
     ],
@@ -918,11 +943,14 @@ CtlRequestSpec _dlRm(CtlCommandContext c) {
 
 // ── sub ──────────────────────────────────────────────────────────────
 
-CtlRequestSpec _subLs(CtlCommandContext c) =>
-    const CtlRequestSpec.get('/api/admin/subscriptions');
+CtlOpCall _callNoArgs(CtlCommandContext c) => const CtlOpCall();
 
-/// 订阅 id 路径段。路径一律在调用处写全字面量（不拼后缀），覆盖守卫才认得出每条请求。
-String _subId(CtlCommandContext c) => _seg(c.positional(0, 'subscriptionId'));
+/// 订阅 id 路径参数（路径由声明代入并逐段编码）。
+Map<String, String> _subPath(CtlCommandContext c) => <String, String>{
+  SubscriptionOps.id.name: c.positional(0, 'subscriptionId').trim(),
+};
+
+CtlOpCall _callSubId(CtlCommandContext c) => CtlOpCall(pathArgs: _subPath(c));
 
 String _renderSubLs(Object? data) {
   final Object? rows = data is Map ? data['subscriptions'] : null;
@@ -971,12 +999,6 @@ String _renderSubOne(Object? data) {
   return _renderMessage(data);
 }
 
-CtlRequestSpec _subGet(CtlCommandContext c) =>
-    CtlRequestSpec.get('/api/admin/subscriptions/${_subId(c)}');
-
-CtlRequestSpec _subItems(CtlCommandContext c) =>
-    CtlRequestSpec.get('/api/admin/subscriptions/${_subId(c)}/items');
-
 String _renderSubItems(Object? data) => renderCtlTable(
   data,
   const <(String, String)>[
@@ -990,23 +1012,77 @@ String _renderSubItems(Object? data) => renderCtlTable(
   empty: '（还没有发现过任何一集）',
 );
 
-CtlRequestSpec _subCheck(CtlCommandContext c) {
-  final String? id = c.optionalPositional(0);
-  return CtlRequestSpec.post(
-    id == null
-        ? '/api/admin/subscriptions/check'
-        : '/api/admin/subscriptions/${_seg(id)}/check',
+void _configureSubAdd(ArgParser parser) {
+  parser
+    ..addOption('title', help: '作品标题（必填）')
+    ..addOption('query', help: '发给资源来源的搜索词（必填）')
+    ..addOption('kind', allowed: <String>['movie', 'tv'], help: '电影 / 剧集（必填）')
+    ..addOption(
+      'provider',
+      help: '资源来源：ls 回包 providerOptions 的 value，或持久化 provider id（必填）',
+    )
+    ..addOption('id', help: '订阅 id（缺省按内容身份派生）')
+    ..addOption(
+      'mode',
+      allowed: <String>['oneShot', 'ongoing'],
+      help: '一次性 / 追更（缺省电影一次性、剧集追更）',
+    )
+    ..addOption(
+      'metadata-provider',
+      allowed: <String>['anidb', 'mal', 'tmdb'],
+      help: '身份来源（与 --external-id 一起给）',
+    )
+    ..addOption('external-id', help: '在身份来源上的 id')
+    ..addOption('identity', help: '发现页身份快照（JSON）')
+    ..addOption('category', help: '发现分类')
+    ..addOption('year', help: '年份')
+    ..addOption('season', help: '季')
+    ..addOption('cover', help: '封面地址（只存下来给列表显示）')
+    ..addOption('filter', help: '版本规则（JSON 对象）')
+    ..addOption('start-after', help: '只下这一集之后的（整数）')
+    ..addOption(
+      'subtitles',
+      allowed: <String>['none', 'bestEffort', 'required'],
+      help: '字幕策略',
+    );
+}
+
+CtlOpCall _callSubAdd(CtlCommandContext c) {
+  String required(String flag) =>
+      c.option(flag) ?? (throw CtlUsageError('缺少 --$flag'));
+  return CtlOpCall(
+    args: <String, Object?>{
+      SubscriptionOps.title.name: required('title'),
+      SubscriptionOps.createSearchQuery.name: required('query'),
+      SubscriptionOps.mediaKind.name: required('kind'),
+      SubscriptionOps.resourceProvider.name: required('provider'),
+      SubscriptionOps.subscriptionId.name: c.option('id'),
+      SubscriptionOps.mode.name: c.option('mode'),
+      SubscriptionOps.metadataProvider.name: c.option('metadata-provider'),
+      SubscriptionOps.externalId.name: c.option('external-id'),
+      SubscriptionOps.identityJson.name: c.option('identity'),
+      SubscriptionOps.discoveryCategory.name: c.option('category'),
+      SubscriptionOps.year.name: c.intOption('year'),
+      SubscriptionOps.season.name: c.intOption('season'),
+      SubscriptionOps.coverUrl.name: c.option('cover'),
+      SubscriptionOps.filterJson.name: c.option('filter'),
+      SubscriptionOps.createStartAfterEpisode.name: c.intOptionFor(
+        'start-after',
+        SubscriptionOps.createStartAfterEpisode,
+      ),
+      SubscriptionOps.subtitlePolicy.name: c.option('subtitles'),
+    },
   );
 }
 
-CtlRequestSpec _subEnable(CtlCommandContext c) => CtlRequestSpec.post(
-  '/api/admin/subscriptions/${_subId(c)}/enable',
-  body: const <String, Object?>{'enabled': true},
+CtlOpCall _callSubEnable(CtlCommandContext c) => CtlOpCall(
+  pathArgs: _subPath(c),
+  args: <String, Object?>{SubscriptionOps.enabled.name: true},
 );
 
-CtlRequestSpec _subDisable(CtlCommandContext c) => CtlRequestSpec.post(
-  '/api/admin/subscriptions/${_subId(c)}/enable',
-  body: const <String, Object?>{'enabled': false},
+CtlOpCall _callSubDisable(CtlCommandContext c) => CtlOpCall(
+  pathArgs: _subPath(c),
+  args: <String, Object?>{SubscriptionOps.enabled.name: false},
 );
 
 void _configureSubEdit(ArgParser parser) {
@@ -1025,51 +1101,57 @@ void _configureSubEdit(ArgParser parser) {
     ..addMultiOption('exclude', help: '标题不得包含（同上）');
 }
 
-CtlRequestSpec _subEdit(CtlCommandContext c) {
-  final Map<String, Object?> body = <String, Object?>{};
-  if (c.option('query') != null) body['searchQuery'] = c.option('query');
+CtlOpCall _callSubEdit(CtlCommandContext c) {
+  final Map<String, String> path = _subPath(c);
+  final Map<String, Object?> args = <String, Object?>{};
+  final Set<String> nulls = <String>{};
+  if (c.option('query') != null) {
+    args[SubscriptionOps.editSearchQuery.name] = c.option('query');
+  }
   final String? startAfter = c.option('start-after');
   if (startAfter != null) {
-    body['startAfterEpisode'] = startAfter.trim().toLowerCase() == 'none'
-        ? null
-        : int.tryParse(startAfter.trim()) ??
-              (throw CtlUsageError('--start-after 只认整数或 none：$startAfter'));
+    if (startAfter.trim().toLowerCase() == 'none') {
+      nulls.add(SubscriptionOps.editStartAfterEpisode.name);
+    } else {
+      args[SubscriptionOps.editStartAfterEpisode.name] =
+          int.tryParse(startAfter.trim()) ??
+          (throw CtlUsageError('--start-after 只认整数或 none：$startAfter'));
+    }
   }
   if (c.option('subtitles') != null) {
-    body['subtitlePolicy'] = c.option('subtitles');
+    args[SubscriptionOps.subtitlePolicy.name] = c.option('subtitles');
   }
-  if (c.intOption('source') != null) body['source'] = c.intOption('source');
-  for (final (String flag, String key) in const <(String, String)>[
-    ('group', 'releaseGroups'),
-    ('resolution', 'resolutions'),
-    ('include', 'titleIncludes'),
-    ('exclude', 'titleExcludes'),
+  if (c.intOption('source') != null) {
+    args[SubscriptionOps.source.name] = c.intOption('source');
+  }
+  for (final (String flag, OpParam param) in const <(String, OpParam)>[
+    ('group', SubscriptionOps.releaseGroups),
+    ('resolution', SubscriptionOps.resolutions),
+    ('include', SubscriptionOps.titleIncludes),
+    ('exclude', SubscriptionOps.titleExcludes),
   ]) {
     if (c.args.wasParsed(flag)) {
-      body[key] = <String>[
+      args[param.name] = <String>[
         for (final String v in c.multiOption(flag))
           if (v.trim().isNotEmpty) v.trim(),
       ];
     }
   }
-  if (body.isEmpty) {
+  if (args.isEmpty && nulls.isEmpty) {
     throw const CtlUsageError(
       '没有要改的项（--query / --start-after / --subtitles / --source / '
       '--group / --resolution / --include / --exclude）',
     );
   }
-  return CtlRequestSpec.put(
-    '/api/admin/subscriptions/${_subId(c)}',
-    body: body,
-  );
+  return CtlOpCall(pathArgs: path, args: args, nulls: nulls);
 }
 
-CtlRequestSpec _subRm(CtlCommandContext c) {
-  final String path = '/api/admin/subscriptions/${_subId(c)}';
+CtlOpCall _callSubRm(CtlCommandContext c) {
+  final Map<String, String> path = _subPath(c);
   _requireYes(c, '删除订阅');
-  return CtlRequestSpec.delete(
-    path,
-    query: const <String, String>{'confirm': 'true'},
+  return CtlOpCall(
+    pathArgs: path,
+    args: <String, Object?>{SubscriptionOps.confirm.name: true},
   );
 }
 

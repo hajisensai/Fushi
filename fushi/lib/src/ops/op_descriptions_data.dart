@@ -8,8 +8,8 @@ import 'package:fushi/src/ops/op_task_status.dart';
 /// 数据：备份 / 同步 / 下载中心 / 媒体服务器 / 互联 / 存储的操作描述（spec
 /// `docs/specs/2026-10-26-ai-operations-agent-design.md` §4）。
 ///
-/// 路由在 `ctl_data_routes.dart` 的 `buildDataCtlRoutes`。其中订阅
-/// （`buildDownloadSubscriptionCtlRoutes`）归 `op_descriptions_downloads.dart`，这里不写。
+/// 路由在 `ctl_data_routes.dart` 的 `buildDataCtlRoutes`。订阅已迁到 [OpSpec]
+/// （`ctl_download_subscription_routes.dart`，声明与实现一处），这里不写。
 ///
 /// 撤销口径：
 /// - 恢复备份**不在恢复前做快照**（`runBackupImportFlowForFile` 直接关库导入并重启），

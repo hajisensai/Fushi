@@ -17,11 +17,6 @@ import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
 import 'package:fushi_engine/media/torrent/bt_site_probe.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart'
-    show TorznabIndexerConfig;
-import 'package:fushi_engine/media/video/download/video_resource_prefs.dart'
-    show readTorznabIndexerConfigs;
-import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_models.dart'
     show kVideoAcquisitionSubtitleLanguageCodes;
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
@@ -43,9 +38,6 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job.dart';
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
-import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-import 'package:fushi_engine/sync/subscriptions/host_subscription_routes.dart'
-    show HostSubscriptionRejected;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_server/src/admin/admin_backups.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
@@ -54,6 +46,7 @@ import 'package:fushi_server/src/admin/pair_link_qr.dart';
 import 'package:fushi_server/src/self_update/server_release.dart';
 import 'package:fushi_server/src/admin/admin_srs.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
+import 'package:fushi_server/src/admin/admin_subscriptions.dart';
 import 'package:fushi_server/src/admin/admin_task_outcomes.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
@@ -149,12 +142,6 @@ class AdminApi {
     if (error is VideoDownloadPipelineActionRequired) {
       return _err(409, error.message);
     }
-    if (error is HostSubscriptionRejected) {
-      return _json(<String, Object?>{
-        'error': error.message,
-        'reason': error.reason,
-      }, status: error.status);
-    }
     ctx.log.log('AdminApi $method $path', error, stack);
     return _err(500, '$error');
   }
@@ -190,6 +177,7 @@ class AdminApi {
     backups.register(t);
     srs.register(t);
     srsCtl.register(t);
+    registerAdminSubscriptions(t, () => ctx.host.subscriptions);
     dictionaries.register(t);
     const AdminBody none = AdminBody.none;
     const AdminBody object = AdminBody.object;
@@ -291,29 +279,6 @@ class AdminApi {
       })
       ..json(ServerOps.downloadDelete, none, (CtlCall c) async {
         await _downloadsHost().deleteJob(id(c));
-        return _ok;
-      })
-      // ── 订阅 ──
-      ..json(ServerOps.subscriptionList, none, (CtlCall c) => _subscriptions())
-      ..json(
-        ServerOps.subscriptionCreate,
-        object,
-        (CtlCall c) => _createSubscription(c.body),
-      )
-      ..json(ServerOps.subscriptionCheck, none, (CtlCall c) async {
-        await _subscriptionsHost().checkNow(null);
-        return _ok;
-      })
-      ..json(ServerOps.subscriptionEnable, object, (CtlCall c) async {
-        await _subscriptionsHost().setEnabled(id(c), c.body['enabled'] == true);
-        return _ok;
-      })
-      ..json(ServerOps.subscriptionCheckOne, none, (CtlCall c) async {
-        await _subscriptionsHost().checkNow(id(c));
-        return _ok;
-      })
-      ..json(ServerOps.subscriptionDelete, none, (CtlCall c) async {
-        await _subscriptionsHost().delete(id(c));
         return _ok;
       })
       // ── 资源索引器 ──
@@ -1022,119 +987,6 @@ class AdminApi {
       HostDownloadAddRequest.fromJson(body),
     );
     return _json(<String, Object?>{'jobId': jobId});
-  }
-
-  // ── 订阅 ─────────────────────────────────────────────────────────────
-
-  HostSubscriptionHost _subscriptionsHost() {
-    final HostSubscriptionHost? host = ctx.host.subscriptions;
-    if (host == null) {
-      throw const FormatException('subscriptions not available');
-    }
-    return host;
-  }
-
-  Future<CtlReply> _subscriptions() async {
-    final HostSubscriptionHost? host = ctx.host.subscriptions;
-    if (host == null) {
-      return _json(const <String, Object?>{
-        'supported': false,
-        'subscriptions': <Object?>[],
-      });
-    }
-    final Map<String, Object?> cap = await host.capability();
-    final Map<String, Map<String, int>> counts = await host.itemCounts();
-    final _ProviderLabels labels = _providerLabels();
-    return _json(<String, Object?>{
-      ...cap,
-      // WebUI 用的来源下拉（显示名，不暴露 BT 站接口格式；值见 [_adminProviderValue]）。
-      'providerOptions': labels.options,
-      'subscriptions': <Object?>[
-        for (final VideoDownloadSubscriptionRow r in await host.list())
-          <String, Object?>{
-            ...videoDownloadSubscriptionToWire(
-              r,
-              itemCounts: counts[r.subscriptionId],
-            ),
-            'resourceProviderLabel': labels.labelOf(r.resourceProvider),
-          },
-      ],
-    });
-  }
-
-  Future<CtlReply> _createSubscription(Map<String, dynamic> body) async {
-    final Map<String, dynamic> request = Map<String, dynamic>.from(body);
-    final Object? provider = request['resourceProvider'];
-    if (provider is String) {
-      request['resourceProvider'] = _adminProviderValue(provider);
-    }
-    final VideoDownloadSubscriptionRow row = await _subscriptionsHost().create(
-      HostSubscriptionCreateRequest.fromJson(request),
-    );
-    return _json(<String, Object?>{
-      'subscription': videoDownloadSubscriptionToWire(row),
-    });
-  }
-
-  static const String _btSiteOptionPrefix = 'bt-site:';
-
-  /// WebUI 下拉值 → 持久化 provider id：`bt-site:<siteId>` 换成该站点的 provider id
-  /// （下拉里不带接口格式）；其它值原样（`torznab:<id>`，以及 ctl 直接传的 provider id）。
-  String _adminProviderValue(String value) {
-    if (!value.startsWith(_btSiteOptionPrefix)) return value;
-    final String siteId = value.substring(_btSiteOptionPrefix.length);
-    for (final BtSiteConfig site in readBtSiteConfigs(ctx.host.prefs)) {
-      if (site.id == siteId) return site.providerId;
-    }
-    throw const FormatException('unknown BT site');
-  }
-
-  _ProviderLabels _providerLabels() {
-    final ServerDownloadHost? downloads = ctx.host.downloads;
-    final Map<String, BtSiteConfig> sites = <String, BtSiteConfig>{
-      for (final BtSiteConfig s in readBtSiteConfigs(ctx.host.prefs)) s.id: s,
-    };
-    final Map<String, String> torznabNames = <String, String>{
-      for (final TorznabIndexerConfig c in readTorznabIndexerConfigs(
-        ctx.host.prefs,
-      ))
-        c.id: c.name,
-    };
-    final List<String> activeSites =
-        downloads?.activeBtSiteIds ?? const <String>[];
-    final VideoResourceRegistry? registry = downloads?.registry;
-    final List<Map<String, String>> options = <Map<String, String>>[
-      for (final String id in activeSites)
-        if (sites[id] case final BtSiteConfig site)
-          <String, String>{
-            'value': '$_btSiteOptionPrefix$id',
-            'label': site.displayName,
-          },
-      for (final String id
-          in downloads?.availableResourceProviderIds ?? const <String>[])
-        if (id.startsWith('torznab:'))
-          <String, String>{
-            'value': id,
-            'label':
-                'Torznab · ${torznabNames[id.substring('torznab:'.length)] ?? id.substring('torznab:'.length)}',
-          },
-    ];
-    String? labelOf(String persisted) {
-      if (isBtSiteProviderId(persisted)) {
-        // 旧内置源 id 与已删站点按同一规则解析到当前站点（与订阅调度同一处判据）。
-        final String? resolved = registry?.resolveProvider(persisted)?.id;
-        if (resolved == null || !resolved.contains(':')) return null;
-        return sites[resolved.substring(resolved.indexOf(':') + 1)]
-            ?.displayName;
-      }
-      if (persisted.startsWith('torznab:')) {
-        final String id = persisted.substring('torznab:'.length);
-        return 'Torznab · ${torznabNames[id] ?? id}';
-      }
-      return persisted;
-    }
-
-    return _ProviderLabels(options, labelOf);
   }
 
   // ── 资源索引器（用户 BT 站 + Torznab）──────────────────────────────
@@ -2187,9 +2039,3 @@ class _BtSiteNotFound implements Exception {
 }
 
 /// 订阅来源的显示名（WebUI 下拉 + 列表「源」栏）。`labelOf` 返回 null = 当前没有能接手的来源。
-class _ProviderLabels {
-  const _ProviderLabels(this.options, this.labelOf);
-
-  final List<Map<String, String>> options;
-  final String? Function(String persistedProviderId) labelOf;
-}

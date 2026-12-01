@@ -35,8 +35,10 @@ class AppDownloadHost implements HostDownloadHost {
     required Future<int?> Function() targetSourceId,
     required VideoResourceRegistry? Function() resourceRegistry,
     required VideoDownloadSubscriptionService? Function() subscriptionService,
+    required Future<bool> Function(int sourceId) isManagedVideoSource,
     this.discoveryImportSupported = true,
-  }) : _database = database,
+  }) : _isManagedVideoSource = isManagedVideoSource,
+       _database = database,
        _pipeline = pipeline,
        _backendTarget = backendTarget,
        _readyBackend = readyBackend,
@@ -58,6 +60,9 @@ class AppDownloadHost implements HostDownloadHost {
   final Future<int?> Function() _targetSourceId;
   final VideoResourceRegistry? Function() _resourceRegistry;
   final VideoDownloadSubscriptionService? Function() _subscriptionService;
+
+  /// 编辑订阅时目标库的判据：是不是一个可用的受管视频来源（与下载页目标库下拉同一份）。
+  final Future<bool> Function(int sourceId) _isManagedVideoSource;
 
   /// 本机能否把非视频域下载按域入库（有发现导入执行器）。
   final bool discoveryImportSupported;
@@ -160,8 +165,9 @@ class AppDownloadHost implements HostDownloadHost {
 /// 顶上——能力位如实报 supported=false、provider 清单为空，列表 / 启停 / 删除 /
 /// 编辑只碰 DB 照常可用。
 ///
-/// 这是本机订阅操作的**唯一入口**：订阅页（`video_download_subscriptions_panel.dart`）
-/// 与桌面控制通道（`ctl_download_subscription_routes.dart`）都只调这里，不各自写库，
+/// 这是本机订阅操作的**唯一入口**：订阅页（`video_download_subscriptions_panel.dart`）、
+/// 桌面控制通道与互联 `/api/subscriptions`（engine `subscription_ops.dart` 的同一份操作）
+/// 都只调这里，不各自写库，
 /// 语义才不会分叉（守卫 `test/ops/ctl_ui_action_facade_coverage_guard_test.dart`）。
 class AppSubscriptionHost implements HostSubscriptionHost {
   const AppSubscriptionHost._(this._owner);
@@ -188,6 +194,7 @@ class AppSubscriptionHost implements HostSubscriptionHost {
     releaseSeedsOutsideTarget: _owner
         ._pipeline()
         ?.releaseSubscriptionSeedsOutsideTarget,
+    isTargetSource: _owner._isManagedVideoSource,
   );
 
   @override
@@ -216,11 +223,18 @@ class AppSubscriptionHost implements HostSubscriptionHost {
   Future<void> delete(String subscriptionId) =>
       _delegate.delete(subscriptionId);
 
-  /// 逐集历史（本机专用，见 [PipelineSubscriptionHost.items]）。
+  @override
   Future<List<VideoDownloadSubscriptionItemRow>> items(String subscriptionId) =>
       _delegate.items(subscriptionId);
 
-  /// 编辑订阅规则（本机专用，见 [PipelineSubscriptionHost.update]）。
+  @override
+  SubscriptionProviderCatalog providerCatalog() => _delegate.providerCatalog();
+
+  @override
+  Future<bool> acceptsTargetSource(int sourceId) =>
+      _delegate.acceptsTargetSource(sourceId);
+
+  @override
   Future<VideoDownloadSubscriptionRow> update(
     String subscriptionId,
     VideoDownloadSubscriptionRuleEdit edit,

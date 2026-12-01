@@ -210,15 +210,6 @@ abstract final class ServerOps {
     params: <OpParam>[serverOpIdParam],
   );
 
-  static const OpSpec subscriptionList = OpSpec(
-    id: 'server.subscription.list',
-    method: 'GET',
-    pattern: '/api/admin/subscriptions',
-    paths: CtlPathStyle.span,
-    summary:
-        'List content subscriptions (auto-download of new episodes) with item counts.',
-  );
-
   static const OpSpec scrapePending = OpSpec(
     id: 'server.scrape.pending',
     method: 'GET',
@@ -347,76 +338,6 @@ abstract final class ServerOps {
     summary: 'Retry a failed or stuck download job. Undo cancels it again.',
     risk: OpRisk.write,
     params: <OpParam>[serverOpIdParam],
-  );
-
-  static const OpSpec subscriptionCreate = OpSpec(
-    id: 'server.subscription.create',
-    method: 'POST',
-    pattern: '/api/admin/subscriptions',
-    paths: CtlPathStyle.span,
-    summary:
-        'Create a content subscription that auto-downloads matching releases on the server. Undo deletes it.',
-    risk: OpRisk.write,
-    params: <OpParam>[
-      OpParam.string('title', description: 'Work title.', required: true),
-      OpParam.string(
-        'searchQuery',
-        description: 'Query sent to the resource provider.',
-        required: true,
-      ),
-      OpParam.string(
-        'mediaKind',
-        description: 'movie or tv.',
-        required: true,
-        enumValues: <String>['movie', 'tv'],
-      ),
-      OpParam.string(
-        'resourceProvider',
-        description:
-            'Resource provider id (see server.status subscriptions capability).',
-        required: true,
-      ),
-      OpParam.string(
-        'mode',
-        description: 'oneShot or ongoing.',
-        enumValues: <String>['oneShot', 'ongoing'],
-      ),
-      OpParam.string(
-        'metadataProvider',
-        description: 'Identity provider, given together with externalId.',
-        enumValues: <String>['anidb', 'mal', 'tmdb'],
-      ),
-      OpParam.string('externalId', description: 'Id at metadataProvider.'),
-      OpParam.integer('year', description: 'Release year.'),
-      OpParam.integer('season', description: 'Season number.'),
-      OpParam.integer(
-        'startAfterEpisode',
-        description: 'Only fetch episodes after this one.',
-      ),
-      OpParam.string(
-        'subtitlePolicy',
-        description: 'Subtitle policy.',
-        enumValues: <String>['none', 'bestEffort', 'required'],
-      ),
-    ],
-  );
-
-  static const OpSpec subscriptionEnable = OpSpec(
-    id: 'server.subscription.enable',
-    method: 'POST',
-    pattern: '/api/admin/subscriptions/:id/enable',
-    paths: CtlPathStyle.span,
-    summary:
-        'Enable or pause a subscription. Undo restores the previous state.',
-    risk: OpRisk.write,
-    params: <OpParam>[
-      serverOpIdParam,
-      OpParam.boolean(
-        'enabled',
-        description: 'true = enabled, false = paused.',
-        required: true,
-      ),
-    ],
   );
 
   static const OpSpec settingsSet = OpSpec(
@@ -599,38 +520,6 @@ abstract final class ServerOps {
       ),
       serverOpConfirmParam,
     ],
-  );
-
-  static const OpSpec subscriptionCheck = OpSpec(
-    id: 'server.subscription.check',
-    method: 'POST',
-    pattern: '/api/admin/subscriptions/check',
-    paths: CtlPathStyle.span,
-    summary:
-        'Check all subscriptions for new releases now; matches are queued as downloads.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[serverOpConfirmParam],
-  );
-
-  static const OpSpec subscriptionCheckOne = OpSpec(
-    id: 'server.subscription.check-one',
-    method: 'POST',
-    pattern: '/api/admin/subscriptions/:id/check',
-    paths: CtlPathStyle.span,
-    summary:
-        'Check one subscription for new releases now; matches are queued as downloads.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[serverOpIdParam, serverOpConfirmParam],
-  );
-
-  static const OpSpec subscriptionDelete = OpSpec(
-    id: 'server.subscription.delete',
-    method: 'DELETE',
-    pattern: '/api/admin/subscriptions/:id',
-    paths: CtlPathStyle.span,
-    summary: 'Delete a subscription and its matched-item history.',
-    risk: OpRisk.irreversible,
-    params: <OpParam>[serverOpIdParam, serverOpConfirmParam],
   );
 
   static const OpSpec downloadDelete = OpSpec(

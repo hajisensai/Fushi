@@ -719,20 +719,20 @@
 {"error":"downloads not available"}
 
 > POST /api/admin/subscriptions/a/b/enable
-< 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/subscriptions/a/b/enable"}
 
 > POST /api/admin/subscriptions/a/b/enable {bad
-< 400 content-type: application/json; charset=utf-8
-{"error":"Unexpected character"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/subscriptions/a/b/enable"}
 
 > POST /api/admin/subscriptions/a/b/enable [1]
-< 400 content-type: application/json; charset=utf-8
-{"error":"JSON object body required"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/subscriptions/a/b/enable"}
 
 > POST /api/admin/subscriptions/a%2Fb/enable
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"enabled 缺失","reason":"bad_request"}
 
 > POST /api/admin/subscriptions/a%2Fb/enable {bad
 < 400 content-type: application/json; charset=utf-8
@@ -744,7 +744,7 @@
 
 > POST /api/admin/subscriptions/%zz/enable
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"enabled 缺失","reason":"bad_request"}
 
 > POST /api/admin/subscriptions/%zz/enable {bad
 < 400 content-type: application/json; charset=utf-8
@@ -756,7 +756,7 @@
 
 > POST /api/admin/subscriptions/x%25y/enable
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"enabled 缺失","reason":"bad_request"}
 
 > POST /api/admin/subscriptions/x%25y/enable {bad
 < 400 content-type: application/json; charset=utf-8
@@ -767,20 +767,20 @@
 {"error":"JSON object body required"}
 
 > POST /api/admin/subscriptions//enable
-< 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/subscriptions//enable"}
 
 > POST /api/admin/subscriptions//enable {bad
-< 400 content-type: application/json; charset=utf-8
-{"error":"Unexpected character"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/subscriptions//enable"}
 
 > POST /api/admin/subscriptions//enable [1]
-< 400 content-type: application/json; charset=utf-8
-{"error":"JSON object body required"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/subscriptions//enable"}
 
 > POST /api/admin/subscriptions/a//enable
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"enabled 缺失","reason":"bad_request"}
 
 > POST /api/admin/subscriptions/a//enable {bad
 < 400 content-type: application/json; charset=utf-8
@@ -791,148 +791,148 @@
 {"error":"JSON object body required"}
 
 > POST /api/admin/subscriptions/a/b/check
-< 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/subscriptions/a/b/check"}
 
 > POST /api/admin/subscriptions/a/b/check {bad
-< 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/subscriptions/a/b/check"}
 
 > POST /api/admin/subscriptions/a/b/check [1]
-< 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route POST /api/admin/subscriptions/a/b/check"}
 
 > POST /api/admin/subscriptions/a%2Fb/check
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptionId must not contain \"/\" or \"..\"","reason":"bad_request"}
 
 > POST /api/admin/subscriptions/a%2Fb/check {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/subscriptions/a%2Fb/check [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/subscriptions/%zz/check
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > POST /api/admin/subscriptions/%zz/check {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/subscriptions/%zz/check [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/subscriptions/x%25y/check
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > POST /api/admin/subscriptions/x%25y/check {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/subscriptions/x%25y/check [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/subscriptions//check
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > POST /api/admin/subscriptions//check {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/subscriptions//check [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/subscriptions/a//check
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > POST /api/admin/subscriptions/a//check {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/subscriptions/a//check [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"JSON object body required"}
 
 > DELETE /api/admin/subscriptions/a/b
-< 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/subscriptions/a/b"}
 
 > DELETE /api/admin/subscriptions/a/b {bad
-< 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/subscriptions/a/b"}
 
 > DELETE /api/admin/subscriptions/a/b [1]
-< 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/subscriptions/a/b"}
 
 > DELETE /api/admin/subscriptions/a%2Fb
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptionId must not contain \"/\" or \"..\"","reason":"bad_request"}
 
 > DELETE /api/admin/subscriptions/a%2Fb {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptionId must not contain \"/\" or \"..\"","reason":"bad_request"}
 
 > DELETE /api/admin/subscriptions/a%2Fb [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptionId must not contain \"/\" or \"..\"","reason":"bad_request"}
 
 > DELETE /api/admin/subscriptions/%zz
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > DELETE /api/admin/subscriptions/%zz {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > DELETE /api/admin/subscriptions/%zz [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > DELETE /api/admin/subscriptions/x%25y
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > DELETE /api/admin/subscriptions/x%25y {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > DELETE /api/admin/subscriptions/x%25y [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > DELETE /api/admin/subscriptions/
-< 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/subscriptions/"}
 
 > DELETE /api/admin/subscriptions/ {bad
-< 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/subscriptions/"}
 
 > DELETE /api/admin/subscriptions/ [1]
-< 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+< 404 content-type: application/json; charset=utf-8
+{"error":"unknown admin route DELETE /api/admin/subscriptions/"}
 
 > DELETE /api/admin/subscriptions/a/
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > DELETE /api/admin/subscriptions/a/ {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > DELETE /api/admin/subscriptions/a/ [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"subscriptions not available","reason":"unsupported"}
 
 > POST /api/admin/resource-indexers/bt-sites/a/b/reprobe
 < 404 content-type: application/json; charset=utf-8
@@ -2104,19 +2104,19 @@
 
 > POST /api/admin/subscriptions/check {bad
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"Unexpected character"}
 
 > POST /api/admin/subscriptions/check [1]
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/subscriptions/check "x"
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"JSON object body required"}
 
 > POST /api/admin/subscriptions/check
 < 400 content-type: application/json; charset=utf-8
-{"error":"subscriptions not available"}
+{"error":"Unexpected end of input"}
 
 > POST /api/admin/pairing/link {bad
 < 409 content-type: application/json; charset=utf-8

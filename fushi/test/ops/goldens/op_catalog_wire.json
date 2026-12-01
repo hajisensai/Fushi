@@ -182,14 +182,6 @@
     "GET /api/admin/downloads/:id/details",
     "GET /api/admin/download-targets",
     "DELETE /api/admin/downloads/:id",
-    "GET /api/admin/subscriptions",
-    "GET /api/admin/subscriptions/:id",
-    "GET /api/admin/subscriptions/:id/items",
-    "POST /api/admin/subscriptions/check",
-    "POST /api/admin/subscriptions/:id/check",
-    "POST /api/admin/subscriptions/:id/enable",
-    "PUT /api/admin/subscriptions/:id",
-    "DELETE /api/admin/subscriptions/:id",
     "GET /api/admin/media-servers",
     "GET /api/admin/media-servers/:id/items",
     "GET /api/admin/media-servers/:id/search",
@@ -206,6 +198,15 @@
     "GET /api/admin/storage/migrate",
     "GET /api/admin/storage/root",
     "GET /api/admin/storage/usage",
+    "GET /api/admin/subscriptions",
+    "GET /api/admin/subscriptions/:id",
+    "GET /api/admin/subscriptions/:id/items",
+    "POST /api/admin/subscriptions",
+    "POST /api/admin/subscriptions/check",
+    "POST /api/admin/subscriptions/:id/check",
+    "POST /api/admin/subscriptions/:id/enable",
+    "PUT /api/admin/subscriptions/:id",
+    "DELETE /api/admin/subscriptions/:id",
     "GET /api/admin/extensions/repos",
     "POST /api/admin/extensions/repos",
     "DELETE /api/admin/extensions/repos",
@@ -3281,9 +3282,15 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
+          },
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "Destructive-action consent.",
+            "userGate": true
           }
         ]
       },
@@ -3292,7 +3299,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           }
         },
         "required": [
@@ -3308,7 +3315,14 @@
         "method": "POST",
         "path": "/api/admin/subscriptions/check",
         "risk": "irreversible",
-        "params": []
+        "params": [
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "Destructive-action consent.",
+            "userGate": true
+          }
+        ]
       },
       "modelSchema": {
         "type": "object",
@@ -3316,6 +3330,214 @@
         "required": []
       },
       "needsConfirmation": true
+    },
+    "downloads.subscription.create": {
+      "describe": {
+        "id": "downloads.subscription.create",
+        "summary": "Create a subscription that auto-downloads matching releases on this host (the host picks the download backend and target library). Undo deletes it.",
+        "method": "POST",
+        "path": "/api/admin/subscriptions",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Work title.",
+            "required": true
+          },
+          {
+            "name": "searchQuery",
+            "type": "string",
+            "description": "Query sent to the resource provider.",
+            "required": true
+          },
+          {
+            "name": "mediaKind",
+            "type": "string",
+            "description": "movie or tv.",
+            "required": true,
+            "enum": [
+              "movie",
+              "tv"
+            ]
+          },
+          {
+            "name": "resourceProvider",
+            "type": "string",
+            "description": "Resource provider: a persisted provider id or a value from providerOptions of the subscription list.",
+            "required": true
+          },
+          {
+            "name": "subscriptionId",
+            "type": "string",
+            "description": "Stable id for the work (same work subscribed again updates the same row); omitted = derived from the content identity."
+          },
+          {
+            "name": "mode",
+            "type": "string",
+            "description": "oneShot or ongoing (default: movie oneShot, tv ongoing).",
+            "enum": [
+              "oneShot",
+              "ongoing"
+            ]
+          },
+          {
+            "name": "identityJson",
+            "type": "string",
+            "description": "Discovery identity snapshot (JSON) for title / id matching."
+          },
+          {
+            "name": "metadataProvider",
+            "type": "string",
+            "description": "Identity provider, given together with externalId.",
+            "enum": [
+              "anidb",
+              "mal",
+              "tmdb"
+            ]
+          },
+          {
+            "name": "externalId",
+            "type": "string",
+            "description": "Id at metadataProvider."
+          },
+          {
+            "name": "discoveryCategory",
+            "type": "string",
+            "description": "Discovery category of the work."
+          },
+          {
+            "name": "year",
+            "type": "integer",
+            "description": "Release year."
+          },
+          {
+            "name": "season",
+            "type": "integer",
+            "description": "Season number."
+          },
+          {
+            "name": "coverUrl",
+            "type": "string",
+            "description": "Cover image address shown in the subscription list."
+          },
+          {
+            "name": "filterJson",
+            "type": "string",
+            "description": "Release filter rules (JSON object)."
+          },
+          {
+            "name": "startAfterEpisode",
+            "type": "integer",
+            "description": "Only fetch episodes after this one."
+          },
+          {
+            "name": "subtitlePolicy",
+            "type": "string",
+            "description": "Subtitle policy.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Work title."
+          },
+          "searchQuery": {
+            "type": "string",
+            "description": "Query sent to the resource provider."
+          },
+          "mediaKind": {
+            "type": "string",
+            "description": "movie or tv.",
+            "enum": [
+              "movie",
+              "tv"
+            ]
+          },
+          "resourceProvider": {
+            "type": "string",
+            "description": "Resource provider: a persisted provider id or a value from providerOptions of the subscription list."
+          },
+          "subscriptionId": {
+            "type": "string",
+            "description": "Stable id for the work (same work subscribed again updates the same row); omitted = derived from the content identity."
+          },
+          "mode": {
+            "type": "string",
+            "description": "oneShot or ongoing (default: movie oneShot, tv ongoing).",
+            "enum": [
+              "oneShot",
+              "ongoing"
+            ]
+          },
+          "identityJson": {
+            "type": "string",
+            "description": "Discovery identity snapshot (JSON) for title / id matching."
+          },
+          "metadataProvider": {
+            "type": "string",
+            "description": "Identity provider, given together with externalId.",
+            "enum": [
+              "anidb",
+              "mal",
+              "tmdb"
+            ]
+          },
+          "externalId": {
+            "type": "string",
+            "description": "Id at metadataProvider."
+          },
+          "discoveryCategory": {
+            "type": "string",
+            "description": "Discovery category of the work."
+          },
+          "year": {
+            "type": "integer",
+            "description": "Release year."
+          },
+          "season": {
+            "type": "integer",
+            "description": "Season number."
+          },
+          "coverUrl": {
+            "type": "string",
+            "description": "Cover image address shown in the subscription list."
+          },
+          "filterJson": {
+            "type": "string",
+            "description": "Release filter rules (JSON object)."
+          },
+          "startAfterEpisode": {
+            "type": "integer",
+            "description": "Only fetch episodes after this one."
+          },
+          "subtitlePolicy": {
+            "type": "string",
+            "description": "Subtitle policy.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "searchQuery",
+          "mediaKind",
+          "resourceProvider"
+        ]
+      },
+      "needsConfirmation": false
     },
     "downloads.subscription.edit": {
       "describe": {
@@ -3329,7 +3551,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
           },
@@ -3341,12 +3563,17 @@
           {
             "name": "startAfterEpisode",
             "type": "integer",
-            "description": "Only episodes after this number are downloaded."
+            "description": "Only episodes after this number are downloaded; null clears it."
           },
           {
             "name": "subtitlePolicy",
             "type": "string",
-            "description": "Subtitle policy token, as shown by subscription get."
+            "description": "Subtitle policy.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
           },
           {
             "name": "source",
@@ -3380,7 +3607,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           },
           "searchQuery": {
             "type": "string",
@@ -3388,11 +3615,16 @@
           },
           "startAfterEpisode": {
             "type": "integer",
-            "description": "Only episodes after this number are downloaded."
+            "description": "Only episodes after this number are downloaded; null clears it."
           },
           "subtitlePolicy": {
             "type": "string",
-            "description": "Subtitle policy token, as shown by subscription get."
+            "description": "Subtitle policy.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
           },
           "source": {
             "type": "integer",
@@ -3444,7 +3676,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
           }
@@ -3455,7 +3687,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           }
         },
         "required": [
@@ -3475,7 +3707,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
           }
@@ -3486,7 +3718,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           }
         },
         "required": [
@@ -3498,7 +3730,7 @@
     "downloads.subscription.list": {
       "describe": {
         "id": "downloads.subscription.list",
-        "summary": "List video download subscriptions (query, enabled, next check, per-episode counts) and whether the download backend supports them.",
+        "summary": "List video download subscriptions (query, enabled, next check, per-episode counts), whether this host can run them and the resource providers it offers.",
         "method": "GET",
         "path": "/api/admin/subscriptions",
         "risk": "read",
@@ -3514,7 +3746,7 @@
     "downloads.subscription.remove": {
       "describe": {
         "id": "downloads.subscription.remove",
-        "summary": "Delete a subscription and its episode history (queued downloads and files stay). There is no route to recreate it, so the user confirms.",
+        "summary": "Delete a subscription and its episode history (queued downloads and files stay). It cannot be recreated as it was, so the user confirms.",
         "method": "DELETE",
         "path": "/api/admin/subscriptions/:id",
         "risk": "irreversible",
@@ -3522,7 +3754,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
           },
@@ -3539,7 +3771,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           }
         },
         "required": [
@@ -3551,7 +3783,7 @@
     "downloads.subscription.set-enabled": {
       "describe": {
         "id": "downloads.subscription.set-enabled",
-        "summary": "Enable or disable a subscription. Undo restores the previous state.",
+        "summary": "Enable or pause a subscription. Undo restores the previous state.",
         "method": "POST",
         "path": "/api/admin/subscriptions/:id/enable",
         "risk": "write",
@@ -3560,14 +3792,14 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
           },
           {
             "name": "enabled",
             "type": "boolean",
-            "description": "true = on.",
+            "description": "true = enabled, false = paused.",
             "required": true
           }
         ]
@@ -3577,11 +3809,11 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           },
           "enabled": {
             "type": "boolean",
-            "description": "true = on."
+            "description": "true = enabled, false = paused."
           }
         },
         "required": [

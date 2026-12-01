@@ -247,8 +247,15 @@ void main() {
         for (final OpSpec spec in api.endpoints) api.table.routeOf(spec)!,
       ]);
     final Set<CtlRoute> engine = api.table.engineRoutes;
+    // engine 的两批：复习库（srsCtlRoutes）与订阅（三个宿主共用的同一份声明）。
+    final List<String> subscriptionPatterns = <String>[
+      for (final SubscriptionOpKind kind in SubscriptionOpMount.server.kinds)
+        '${SubscriptionOpMount.server[kind]!.method} '
+            '${SubscriptionOpMount.server[kind]!.pattern}',
+    ];
     final Set<String> enginePatterns = <String>{
       for (final CtlRoute r in api.srsCtl.routes) '${r.method} ${r.pattern}',
+      ...subscriptionPatterns,
     };
     for (final CtlRoute route in api.routes) {
       final bool fromEndpoint = declared.contains(route);
@@ -262,12 +269,15 @@ void main() {
         expect(
           enginePatterns,
           contains('${route.method} ${route.pattern}'),
-          reason: 'engine 入口只收 srsCtlRoutes 的那批',
+          reason: 'engine 入口只收 srsCtlRoutes 与订阅操作那两批',
         );
       }
     }
-    expect(engine, hasLength(api.srsCtl.routes.length));
-    // engine 入口只有复习库那一处调用。
+    expect(
+      engine,
+      hasLength(api.srsCtl.routes.length + subscriptionPatterns.length),
+    );
+    // engine 入口只有复习库与订阅两处调用。
     final List<String> callers = <String>[
       for (final FileSystemEntity f in Directory(
         'lib/src',
@@ -277,7 +287,10 @@ void main() {
             RegExp(r'\.engine\(').hasMatch(_maskComments(f.readAsStringSync())))
           p.basename(f.path),
     ];
-    expect(callers, <String>['admin_srs_ctl.dart']);
+    expect(callers.toSet(), <String>{
+      'admin_srs_ctl.dart',
+      'admin_subscriptions.dart',
+    });
   });
 
   test('admin 的路径按字面匹配：尾斜杠 / 连续斜杠回 404，不落到别的端点上', () async {

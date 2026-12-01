@@ -38,15 +38,22 @@ class CtlRequestSpec {
 
   /// 调一个 [OpSpec]：method 与路径取自声明（[pathArgs] 代入 `:段`），[args] 里
   /// 非 null 的值 GET / DELETE 进 query（字符串化），其余进 body。CLI 不写路径字面量。
+  /// [nulls] 是要显式发 `null` 的参数（「清掉这一项」，只有带 body 的 method 能表达；
+  /// GET / DELETE 给了抛 [ArgumentError]，是调用方的编程错误）。
   factory CtlRequestSpec.op(
     OpSpec op, {
     Map<String, String> pathArgs = const <String, String>{},
     Map<String, Object?> args = const <String, Object?>{},
+    Set<String> nulls = const <String>{},
   }) {
-    final Map<String, Object> present = <String, Object>{
+    final Map<String, Object?> present = <String, Object?>{
       for (final MapEntry<String, Object?> e in args.entries)
         if (e.value case final Object value) e.key: value,
+      for (final String key in nulls) key: null,
     };
+    if (nulls.isNotEmpty && (op.method == 'GET' || op.method == 'DELETE')) {
+      throw ArgumentError('${op.id}：${op.method} 不能显式发 null（$nulls）');
+    }
     final String path = op.fillPath(pathArgs);
     // 没有参数时与手写的 `CtlRequestSpec.get(path)` / `.post(path)` 一样不带 query / body。
     return switch (op.method) {
@@ -56,7 +63,7 @@ class CtlRequestSpec {
         query: present.isEmpty
             ? null
             : <String, String>{
-                for (final MapEntry<String, Object> e in present.entries)
+                for (final MapEntry<String, Object?> e in present.entries)
                   e.key: '${e.value}',
               },
       ),
@@ -79,10 +86,14 @@ class CtlOpCall {
   const CtlOpCall({
     this.pathArgs = const <String, String>{},
     this.args = const <String, Object?>{},
+    this.nulls = const <String>{},
   });
 
   final Map<String, String> pathArgs;
   final Map<String, Object?> args;
+
+  /// 显式发 `null` 的参数（见 [CtlRequestSpec.op]）。
+  final Set<String> nulls;
 }
 
 /// 解析后的命令参数，带取值助手。
@@ -235,6 +246,7 @@ class CtlCommandSpec {
       spec,
       pathArgs: opCall.pathArgs,
       args: opCall.args,
+      nulls: opCall.nulls,
     );
   }
 

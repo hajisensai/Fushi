@@ -54,6 +54,14 @@
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
     "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
   },
+  "DELETE /api/admin/subscriptions/:id": {
+    "modulesOff": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    },
+    "both": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    }
+  },
   "DELETE /api/admin/web/bookmarks/:id": {
     "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
@@ -303,16 +311,28 @@
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },
   "GET /api/admin/subscriptions": {
-    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
-    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    "modulesOff": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    },
+    "both": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    }
   },
   "GET /api/admin/subscriptions/:id": {
-    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
-    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    "modulesOff": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    },
+    "both": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    }
   },
   "GET /api/admin/subscriptions/:id/items": {
-    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
-    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    "modulesOff": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    },
+    "both": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    }
   },
   "GET /api/admin/tts/manga-packages/tasks/:id": {
     "modulesOff": "422 rejected 漫画模块已在设置里关闭",
@@ -827,12 +847,20 @@
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },
   "POST /api/admin/subscriptions/:id/check": {
-    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
-    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    "modulesOff": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    },
+    "both": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    }
   },
   "POST /api/admin/subscriptions/check": {
-    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
-    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    "modulesOff": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    },
+    "both": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    }
   },
   "POST /api/admin/tts/manga-packages/export": {
     "modulesOff": "422 rejected 漫画模块已在设置里关闭",
@@ -1095,8 +1123,12 @@
     "both": "422 rejected 音乐模块已在设置里关闭（music）"
   },
   "PUT /api/admin/subscriptions/:id": {
-    "modulesOff": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）",
-    "both": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    "modulesOff": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    },
+    "both": {
+      "": "422 rejected 「浏览」模块已关闭（设置 › 功能模块）"
+    }
   },
   "PUT /api/admin/tts/manga/:key/characters/:name": {
     "modulesOff": "422 rejected 漫画模块已在设置里关闭",

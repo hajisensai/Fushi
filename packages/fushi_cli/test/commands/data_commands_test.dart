@@ -612,7 +612,7 @@ void main() {
   });
 
   group('sub', () {
-    test('ls / get / items / check（单条与全部）', () {
+    test('ls / get / items / check / check-all', () {
       expect(build('sub', 'ls', <String>[]).path, '/api/admin/subscriptions');
       expect(
         build('sub', 'get', <String>['video-discovery-1']).path,
@@ -622,13 +622,14 @@ void main() {
         build('sub', 'items', <String>['a/b']).path,
         '/api/admin/subscriptions/a%2Fb/items',
       );
-      final CtlRequestSpec all = build('sub', 'check', <String>[]);
+      final CtlRequestSpec all = build('sub', 'check-all', <String>[]);
       expect(all.method, 'POST');
       expect(all.path, '/api/admin/subscriptions/check');
       expect(
         build('sub', 'check', <String>['s1']).path,
         '/api/admin/subscriptions/s1/check',
       );
+      expect(() => build('sub', 'check', <String>[]), usageError());
       expect(() => build('sub', 'get', <String>[]), usageError());
     });
 
@@ -676,6 +677,51 @@ void main() {
       expect(() => build('sub', 'edit', <String>['s1']), usageError());
       expect(
         () => build('sub', 'edit', <String>['s1', '--start-after', 'x']),
+        usageError(),
+      );
+    });
+
+    test('add 必填四项，其余只带给出的', () {
+      expect(
+        () => build('sub', 'add', <String>['--title', 'T', '--query', 'q']),
+        usageError(),
+      );
+      final CtlRequestSpec r = build('sub', 'add', <String>[
+        '--title',
+        'Frieren',
+        '--query',
+        'Sousou no Frieren',
+        '--kind',
+        'tv',
+        '--provider',
+        'bt-site:nyaa-main',
+        '--season',
+        '2',
+        '--start-after',
+        '3',
+      ]);
+      expect((r.method, r.path), ('POST', '/api/admin/subscriptions'));
+      expect(r.body, <String, Object?>{
+        'title': 'Frieren',
+        'searchQuery': 'Sousou no Frieren',
+        'mediaKind': 'tv',
+        'resourceProvider': 'bt-site:nyaa-main',
+        'season': 2,
+        'startAfterEpisode': 3,
+      });
+      expect(
+        () => build('sub', 'add', <String>[
+          '--title',
+          'T',
+          '--query',
+          'q',
+          '--kind',
+          'tv',
+          '--provider',
+          'p',
+          '--start-after',
+          '-1',
+        ]),
         usageError(),
       );
     });

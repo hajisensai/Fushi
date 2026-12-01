@@ -637,7 +637,12 @@ void main() {
 
   test('操作目录面：server.* 每条操作的结果 / 拒绝 / 撤销与改路由表之前一致', () async {
     final AdminApi api = await build();
-    final OpCatalog catalog = buildServerAdminOpCatalog(() => api.invoke);
+    // 与 headless_host 装配同形：订阅操作在进程内调同一个订阅门面（这里下载后端没起来，
+    // 门面为 null）。
+    final OpCatalog catalog = buildServerAdminOpCatalog(
+      () => api.invoke,
+      subscriptions: () => api.ctx.host.subscriptions,
+    );
     final OpInvoker invoker = OpInvoker(catalog);
     final StringBuffer out = StringBuffer();
     final String lib = p.join(tmp.path, 'oplib');

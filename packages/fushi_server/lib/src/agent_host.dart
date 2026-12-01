@@ -29,6 +29,8 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/assistant/video_acquisition_assistant_host.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
+    show HostSubscriptionHost;
 import 'package:fushi_server/src/admin/admin_ops.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -310,12 +312,13 @@ AiProviderConfig? resolveServerAgentProvider(ServerAiSettings settings) =>
 
 /// 装配服务端的 AI 助手 provider。[invoke] 现取：admin API 在 host 启动之后才建，
 /// 还没接上时报 `not_ready`。[srs] 现取复习库：给了才带复习库内容的操作
-/// （admin_srs_ctl.dart）。[llmFactory] / [clock] / [taskPollInterval] 只给测试注入。
+/// （admin_srs_ctl.dart）；[subscriptions] 现取订阅门面，给了才带订阅操作。[llmFactory] / [clock] / [taskPollInterval] 只给测试注入。
 AgentAssistantHost createServerAgentAssistantHost({
   required ServerConfig Function() config,
   required FushiDatabase db,
   required AdminInvoke? Function() invoke,
   ServerSrs? Function()? srs,
+  HostSubscriptionHost? Function()? subscriptions,
   AgentLlm Function(AiProviderConfig provider)? llmFactory,
   DateTime Function()? clock,
   Duration taskPollInterval = OpTaskWatcher.defaultPollInterval,
@@ -329,7 +332,11 @@ AgentAssistantHost createServerAgentAssistantHost({
     if (cached != null && identical(cachedFor, current)) return cached;
     cachedFor = current;
     return cached = OpInvoker(
-      buildServerAdminOpCatalog(() => current, srs: srs),
+      buildServerAdminOpCatalog(
+        () => current,
+        srs: srs,
+        subscriptions: subscriptions,
+      ),
     );
   }
 

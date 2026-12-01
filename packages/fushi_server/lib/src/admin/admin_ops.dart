@@ -36,6 +36,9 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
+    show HostSubscriptionHost;
+import 'package:fushi_engine/sync/subscriptions/subscription_ops.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
@@ -139,23 +142,6 @@ Future<OpTaskStatus> serverAdminTaskStatus(
     summary: summary,
     data: task,
   );
-}
-
-Future<Map<String, Object?>?> _subscription(
-  AdminInvoke invoke,
-  String id,
-) async {
-  final Object? subs = (await _getMap(
-    invoke,
-    ServerOps.subscriptionList,
-  ))['subscriptions'];
-  if (subs is! List) return null;
-  for (final Object? s in subs) {
-    if (s is Map && s['subscriptionId'] == id) {
-      return Map<String, Object?>.from(s);
-    }
-  }
-  return null;
 }
 
 Future<Map<String, Object?>?> _library(AdminInvoke invoke, String id) async {
@@ -297,7 +283,6 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   expose(ServerOps.jobList);
   expose(ServerOps.downloadList);
   expose(ServerOps.downloadSubtitles);
-  expose(ServerOps.subscriptionList);
   expose(ServerOps.scrapePending);
   expose(ServerOps.settingsGet);
   expose(ServerOps.modelList);
@@ -509,78 +494,6 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
     ),
   );
   expose(
-    ServerOps.subscriptionCreate,
-    undo: OpUndo(
-      record: (OpArgs call, Map<String, Object?> before, Object? result) {
-        final Object? sub = result is Map ? result['subscription'] : null;
-        return OpUndoRecord(
-          payload: <String, Object?>{
-            'id': sub is Map ? sub['subscriptionId'] : null,
-          },
-          after: '${call.declaredValues['title']}',
-        );
-      },
-      revert: (Map<String, Object?> payload) async {
-        final Object? id = payload['id'];
-        if (id == null || await _subscription(invoke(), '$id') == null) {
-          return const OpUndoOutcome.superseded('subscription already deleted');
-        }
-        await invoke()(
-          ServerOps.subscriptionDelete,
-          pathArgs: <String, String>{'id': '$id'},
-        );
-        return const OpUndoOutcome.done();
-      },
-    ),
-  );
-  expose(
-    ServerOps.subscriptionEnable,
-    undo: OpUndo(
-      capture: (OpArgs call) async {
-        final Map<String, Object?>? sub = await _subscription(
-          invoke(),
-          call.params['id'] ?? '',
-        );
-        if (sub == null) {
-          throw CtlFailure.notFound(
-            'unknown subscription ${call.params['id']}',
-          );
-        }
-        return <String, Object?>{
-          'id': sub['subscriptionId'],
-          'old': sub['enabled'] == true,
-        };
-      },
-      record: (OpArgs call, Map<String, Object?> before, Object? result) =>
-          OpUndoRecord(
-            payload: <String, Object?>{
-              ...before,
-              'new': call.declaredValues['enabled'] == true,
-            },
-            before: '${before['old']}',
-            after: '${call.declaredValues['enabled'] == true}',
-          ),
-      revert: (Map<String, Object?> payload) async {
-        final Map<String, Object?>? sub = await _subscription(
-          invoke(),
-          '${payload['id']}',
-        );
-        if (sub == null) {
-          return const OpUndoOutcome.failed('subscription no longer exists');
-        }
-        if ((sub['enabled'] == true) != (payload['new'] == true)) {
-          return const OpUndoOutcome.superseded();
-        }
-        await invoke()(
-          ServerOps.subscriptionEnable,
-          pathArgs: <String, String>{'id': '${payload['id']}'},
-          body: <String, Object?>{'enabled': payload['old'] == true},
-        );
-        return const OpUndoOutcome.done();
-      },
-    ),
-  );
-  expose(
     ServerOps.settingsSet,
     undo: OpUndo(
       capture: (OpArgs call) async {
@@ -771,9 +684,6 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   expose(ServerOps.scan);
   expose(ServerOps.scrapeSweep);
   expose(ServerOps.scrapeAiIdentify);
-  expose(ServerOps.subscriptionCheck);
-  expose(ServerOps.subscriptionCheckOne);
-  expose(ServerOps.subscriptionDelete);
   expose(ServerOps.downloadDelete);
   expose(ServerOps.jobDelete);
   expose(ServerOps.ankiSync);
@@ -787,11 +697,22 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
 
 /// 服务端操作目录（远端 AI 助手的工具集）。[srs]：现取复习库，给了才带复习库内容的
 /// 操作（与 app 同一份 engine 路由 / 描述 / 撤销，见 admin_srs_ctl.dart）。
+/// [subscriptions]：现取订阅门面，给了才带订阅操作（同理，见 engine `subscription_ops.dart`）。
 OpCatalog buildServerAdminOpCatalog(
   AdminInvoke Function() invoke, {
   ServerSrs? Function()? srs,
+  HostSubscriptionHost? Function()? subscriptions,
 }) {
-  final List<FushiOp> ops = buildServerAdminOps(invoke);
+  final List<FushiOp> ops = <FushiOp>[
+    ...buildServerAdminOps(invoke),
+    // 订阅：与 admin 端点、app、互联同一份 engine 实现（subscription_ops.dart），进程内
+    // 直接调订阅门面，不经 admin API 转一道。
+    if (subscriptions != null)
+      ...buildSubscriptionOps(
+        SubscriptionOpMount.server,
+        SubscriptionOpHost(host: subscriptions),
+      ),
+  ];
   if (srs == null) return OpCatalog(ops);
   final ({List<CtlRoute> routes, List<OpDescription> descriptions}) srsCtl =
       buildServerSrsCtlOps(srs);
