@@ -680,8 +680,9 @@ class ReaderFushiSource extends ReaderMediaSource {
     // 阅读位置一次整表取完（书 uid → 位置）。之前每本各查一次
     // `findByBookUid`：Drift 在单连接上串行执行，`Future.wait` 只能重叠 await、
     // 重叠不了 SQL，书架延迟仍随库大小线性增长（N 次往返 + N 次语句准备）。
-    final Map<String, ReaderPosition> positions =
-        await ReaderPositionRepository(db).findAllByBookUid();
+    final Map<String, ReaderPosition> positions = await ReaderProgressStore(
+      db,
+    ).findAllByBookUid();
     // 在线漫画的章状态同样一次整表取完（书 uid → 章 key → 行），进度按章
     // readAt 算（BUG-4356，[onlineMangaShelfProgress]）。
     final Map<String, Map<String, MangaChapterStateRow>> chapterStates =
@@ -719,7 +720,7 @@ class ReaderFushiSource extends ReaderMediaSource {
     // v82：位置键 = 行 uid（空 uid 视同无阅读记录）。
     final ReaderPosition? pos = book.uid.isEmpty
         ? null
-        : await ReaderPositionRepository(db).findByBookUid(book.uid);
+        : await ReaderProgressStore(db).findByBookUid(book.uid);
     return _bookToMediaItem(
       book,
       pos,

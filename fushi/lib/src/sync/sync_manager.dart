@@ -29,6 +29,13 @@ import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        AdoptedProgressWrite,
+        DecidedAgainst,
+        ReaderCharAnchor,
+        ReaderProgressOutcome,
+        ReaderProgressStore;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/sync/epub_repackage.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -1167,16 +1174,18 @@ class SyncManager {
       remoteProgress.lastBookmarkModified,
       nowMs: DateTime.now().millisecondsSinceEpoch,
     );
-    final bool landed = await _db.upsertReaderPositionIfUnchanged(
-      ReaderPositionsCompanion(
-        bookUid: Value(book.uid),
-        sectionIndex: Value(pos.sectionIndex),
-        normCharOffset: Value(pos.normCharOffset),
-        updatedAt: Value(landedStamp),
+    // 云进度文件只有分数，没有精确锚：写 -1，旧精确锚不残留（否则重开书按旧锚恢复）。
+    final ReaderProgressOutcome landed = await ReaderProgressStore(_db).commit(
+      AdoptedProgressWrite(
+        bookUid: book.uid,
+        sectionIndex: pos.sectionIndex,
+        normCharOffset: pos.normCharOffset,
+        charAnchor: ReaderCharAnchor.none,
+        sourceStamp: landedStamp,
+        guard: DecidedAgainst(expectedLocalUpdatedAt),
       ),
-      expectedUpdatedAt: expectedLocalUpdatedAt,
     );
-    if (!landed) {
+    if (!landed.written) {
       return SyncBookResult(direction: SyncResult.skipped, title: book.title);
     }
 

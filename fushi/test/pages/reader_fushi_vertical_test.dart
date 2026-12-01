@@ -8,7 +8,7 @@ void main() {
   // -1 during reflow / vertical edge sampling does NOT clobber the precise
   // same-section anchor. Clobbering it degrades restore + cross-chapter audio
   // follow back to chapter-start granularity (symptom 1: "音频跟随只能到章节").
-  // ReaderPositionRepository.save owns the same-section-keep / cross-section-clear
+  // ReaderProgressStore.save owns the same-section-keep / cross-section-clear
   // decision when charOffset is null.
   test('position save preserves the precise same-section anchor when the '
       'current char offset is unavailable (-1 → null, not raw -1)', () {

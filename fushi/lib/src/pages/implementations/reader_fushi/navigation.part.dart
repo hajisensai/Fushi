@@ -1464,6 +1464,61 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   bool get _acceptsPositionWrites =>
       !_suppressPositionPersist && _bookUid != null;
 
+  /// 开书读到存档 [opened] 后为本书开进度会话（[_bookUid] 缺失时不开，位置读写跳过）。
+  void _openProgressSession(FushiDatabase db, ReaderPosition? opened) {
+    unawaited(_progressSession?.close());
+    final String? bookUid = _bookUid;
+    if (bookUid == null) {
+      _progressSession = null;
+      return;
+    }
+    final ReaderProgressSession session = ReaderProgressStore(db).openSession(
+      bookUid,
+      opened: opened,
+      onExternalLanding: _onExternalLanding,
+    );
+    _progressSession = session;
+  }
+
+  /// 别的写者（互联 / 云同步 / Kavita）落到本书的位置。按进度仓的同一条裁决：本页
+  /// 还停在会话最后看见的位置（用户没动过）就跟过去；动过就保持，下一次落库按同一
+  /// 规则胜出。此刻位置不归视口管（有声书跟读 / 歌词模式、临时浏览、恢复在飞、正文
+  /// 没就绪）时不跳，基线也不动——没动过的位置照样不会在关书时盖掉外部落地。
+  void _onExternalLanding(ReaderPosition landed) {
+    final ReaderProgressSession? session = _progressSession;
+    final EpubBook? book = _book;
+    if (session == null || book == null || !mounted) return;
+    final ReadingAnchor? here = _position.state.committed;
+    if (here == null) return;
+    final ReaderSessionVerdict verdict = session.reconcile(
+      landed,
+      sectionIndex: here.section,
+      normCharOffset: readerPositionSaveArgs(
+        progress: here.progress,
+        charOffset: here.charOffset,
+      ).normCharOffset,
+    );
+    if (verdict != ReaderSessionVerdict.keepCurrent) return;
+    if (landed.sectionIndex < 0 ||
+        landed.sectionIndex >= book.chapters.length ||
+        _suppressPositionPersist ||
+        _lyricsMode ||
+        _cueOwnsReadingPosition ||
+        _position.state.restoreInFlight ||
+        !_readerContentReady) {
+      return;
+    }
+    session.follow(landed);
+    unawaited(
+      _navigateToChapterAndWait(
+        landed.sectionIndex,
+        manual: true,
+        progress: landed.normCharOffset / 10000.0,
+        charOffset: landed.charOffset,
+      ),
+    );
+  }
+
   /// 位置落库的唯一写口（[ReadingPositionHost.writePosition]）：[anchor] 只来自位置机
   /// （防抖的 [PersistScheduled] 或退出 flush 的 [ReadingPositionState.flushAnchor]），
   /// 由 [ReadingPositionDriver] 在 [_acceptsPositionWrites] 为真、[PersistIssued] 已告诉
@@ -1484,23 +1539,25 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       'section=$section normOffset=${saveArgs.normCharOffset} '
       'charOffset=$charOffset',
     );
-    final ReaderPositionRepository repo = ReaderPositionRepository(
-      appModel.database,
-    );
+    final ReaderProgressSession? session = _progressSession;
+    if (session == null) return;
     try {
-      await repo.save(
-        bookUid: bookUid,
+      final int? exact = saveArgs.charOffset;
+      final ReaderProgressOutcome outcome = await session.commit(
         sectionIndex: section,
         normCharOffset: saveArgs.normCharOffset,
         // BUG-162: >=0 写精确锚（char_offset 列）。<0（WebView 当帧算不出精确偏移）
-        // 传 null → ReaderPositionRepository.save 在同 section 保留既有精确锚、仅跨
-        // section 失效。BUG-285 回归：TODO-265 误改成直接传 -1，使 _refreshProgress /
+        // → unmeasured：进度仓在同 section 且位置没动时保留既有精确锚、否则失效。
+        // BUG-285 回归：TODO-265 误改成直接传 -1，使 _refreshProgress /
         // _syncPositionFromWebViewProgress 在重排或竖排边缘拿到 -1 时把同 section 的
         // 精确锚覆盖成 -1 → 恢复/有声书跨章重锚退化成「章首分数」（章节粒度），不再
-        // 逐句跟随。取舍语义在 readerPositionSaveArgs 纯函数里（-1 → null），把
-        // 同/跨 section 的保留/失效决策交回 repo.save。
-        charOffset: saveArgs.charOffset,
+        // 逐句跟随。取舍语义在 readerPositionSaveArgs 纯函数里（-1 → null）。
+        charAnchor: exact == null
+            ? ReaderCharAnchor.unmeasured
+            : ReaderCharAnchor.exact(exact),
       );
+      // 被进度仓挡下（外部落地更新、本页没动过）：这次不算落库，后续动作照旧。
+      if (!outcome.written) return;
       // Kavita 绑定书：位置落库后转发给进度同步（防抖上报；非绑定书为 null）。
       _kavitaSync?.onPositionSaved(section);
     } catch (e, stack) {

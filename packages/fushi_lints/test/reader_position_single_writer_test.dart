@@ -1,7 +1,7 @@
 import 'package:fushi_lints/src/ledger/reader_position_single_writer.dart';
 import 'package:fushi_lints/src/ratchet.dart' show Allowance;
 import 'package:fushi_lints/src/rules/reader_position_single_writer.dart';
-import 'package:test/test.dart' show expect, test;
+import 'package:test/test.dart' show expect, isTrue, test;
 
 import 'rule_test_base.dart';
 
@@ -25,14 +25,11 @@ class AppModel {
 }
 
 class Page {
+  Page(this.session);
   final AppModel appModel = AppModel();
+  final ReaderProgressSession session;
 
-  Future<void> _persistPosition() async {
-    final ReaderPositionRepository repo = ReaderPositionRepository(
-      appModel.database,
-    );
-    await repo.save(bookUid: 'b', sectionIndex: 1);
-  }
+  Future<void> _persistPosition() => session.commit(sectionIndex: 1);
 
   void _syncPositionFromCurrentCue() {
     unawaited(
@@ -44,9 +41,8 @@ class Page {
 }
 ''';
           final String path = t.writePackageFile(_navigation, src);
-          // 额度 1，命中 2：整文件的写入都报；companion 没有额度。
+          // 会话提交恰好用满额度；数据库写入与 companion 没有额度。
           await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-            t.lintAt(src, 'save'),
             t.lintAt(src, 'upsertReaderPosition'),
             t.lintAt(src, 'ReaderPositionsCompanion.insert'),
           ]);
@@ -57,9 +53,9 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 Future<void> persist(FushiDatabase db) async {
-  final ReaderPositionRepository repo = ReaderPositionRepository(db);
-  await repo.findByBookUid('b');
-  await repo.save(bookUid: 'b', sectionIndex: 1);
+  final ReaderProgressStore store = ReaderProgressStore(db);
+  await store.findByBookUid('b');
+  await store.openSession('b').commit(sectionIndex: 1);
 }
 ''');
       await t.assertNoDiagnosticsInFile(path);
@@ -72,17 +68,17 @@ void persist() {}
         t.staleAllowance(),
       ]);
     },
-    'otherPage_repositorySave_reported': (ReaderPositionWriterTest t) async {
+    'newCommitter_reported': (ReaderPositionWriterTest t) async {
       const String src = '''
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 Future<void> persist(FushiDatabase db) =>
-    ReaderPositionRepository(db).save(bookUid: 'b', sectionIndex: 1);
+    ReaderProgressStore(db).commit(const ReaderProgressWrite());
 ''';
       final String path = t.writePackageFile(_otherPage, src);
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-        t.lintAt(src, 'save'),
+        t.lintAt(src, 'commit'),
       ]);
     },
     'tearOff_cascade_prefix_reported': (ReaderPositionWriterTest t) async {
@@ -91,16 +87,17 @@ import 'package:fushi_audio/fushi_audio.dart' as audio;
 import 'package:fushi_core/fushi_core.dart' as core;
 
 void f(core.FushiDatabase db) {
-  final audio.ReaderPositionRepository repo = audio.ReaderPositionRepository(db);
-  final Future<int> Function(String) drop = db.deleteReaderPosition;
-  repo..delete('b');
-  drop('b');
+  final audio.ReaderProgressStore store = audio.ReaderProgressStore(db);
+  final Future<void> Function(core.ReaderPositionsCompanion) put =
+      db.upsertReaderPosition;
+  store..commit(const audio.ReaderProgressWrite());
+  put.hashCode;
 }
 ''';
       final String path = t.writePackageFile(_otherPage, src);
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-        t.lintAt(src, 'deleteReaderPosition'),
-        t.lintAt(src, 'delete', occurrence: 1),
+        t.lintAt(src, 'upsertReaderPosition'),
+        t.lintAt(src, 'commit'),
       ]);
     },
     'subclassOverride_reported': (ReaderPositionWriterTest t) async {
@@ -108,68 +105,81 @@ void f(core.FushiDatabase db) {
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-class MyRepo extends ReaderPositionRepository {
-  MyRepo(super.db);
+class MyStore extends ReaderProgressStore {
+  MyStore(super.db);
 
   @override
-  Future<void> save({required String bookUid, required int sectionIndex}) =>
-      super.save(bookUid: bookUid, sectionIndex: sectionIndex);
+  Future<void> commit(ReaderProgressWrite write) => super.commit(write);
 }
 
 Future<void> f(FushiDatabase db) async {
-  await MyRepo(db).save(bookUid: 'b', sectionIndex: 1);
-  await MyRepo(db).findByBookUid('b');
+  await MyStore(db).commit(const ReaderProgressWrite());
+  await MyStore(db).findByBookUid('b');
 }
 ''';
       final String path = t.writePackageFile(_otherPage, src);
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-        t.lintAt(src, 'save', occurrence: 1),
-        t.lintAt(src, 'save', occurrence: 2),
+        t.lintAt(src, 'commit', occurrence: 2),
+        t.lintAt(src, 'commit', occurrence: 3),
       ]);
     },
-    'driftTable_and_conditionalUpsert_reported':
-        (ReaderPositionWriterTest t) async {
-          const String src = '''
+    'driftTable_reported': (ReaderPositionWriterTest t) async {
+      const String src = '''
 import 'package:fushi_core/fushi_core.dart';
 
 Future<void> f(FushiDatabase db, ReaderPositionsCompanion row) async {
   await db.into(db.readerPositions).insert(row);
-  await db.upsertReaderPositionIfUnchanged(row);
 }
 ''';
-          final String path = t.writePackageFile(_otherPage, src);
-          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-            t.lintAt(src, 'readerPositions'),
-            t.lintAt(src, 'row', occurrence: 1),
-            t.lintAt(src, 'upsertReaderPositionIfUnchanged'),
-            t.lintAt(src, 'row', occurrence: 2),
-          ]);
-        },
+      final String path = t.writePackageFile(_otherPage, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'readerPositions'),
+        t.lintAt(src, 'row', occurrence: 1),
+      ]);
+    },
     'sameNameElsewhere_reads_docs_clean': (ReaderPositionWriterTest t) async {
       final String path = t.writePackageFile(_otherPage, '''
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-class Store {
-  Future<void> save({required String bookUid}) async {}
+class Journal {
+  Future<void> commit(Object write) async {}
   Future<void> upsertReaderPosition(Object row) async {}
 }
 
-/// Unlike [ReaderPositionRepository.save], this writes nothing.
-Future<void> f(FushiDatabase db, Store store) async {
-  await store.save(bookUid: 'b');
-  await store.upsertReaderPosition(0);
-  await ReaderPositionRepository(db).findByBookUid('b');
+/// Unlike [ReaderProgressStore.commit], this writes nothing.
+Future<void> f(FushiDatabase db, Journal journal) async {
+  await journal.commit(0);
+  await journal.upsertReaderPosition(0);
+  await ReaderProgressStore(db).findByBookUid('b');
 }
 ''');
       await t.assertNoDiagnosticsInFile(path);
     },
-    'outOfScope_sync_clean': (ReaderPositionWriterTest t) async {
-      final String path = t.writePackageFile('lib/src/sync/progress.dart', '''
+    // BUG-5655：作用域扩到全 app——同步 / 互联 / Kavita 等页面之外的写者同样不许绕开进度仓。
+    'appWide_syncDatabaseWrite_reported': (ReaderPositionWriterTest t) async {
+      const String src = '''
 import 'package:fushi_core/fushi_core.dart';
 
 Future<void> f(FushiDatabase db) =>
     db.upsertReaderPosition(ReaderPositionsCompanion.insert(bookUid: 'b'));
+''';
+      final String path = t.writePackageFile('lib/src/sync/progress.dart', src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, 'upsertReaderPosition'),
+        t.lintAt(src, 'ReaderPositionsCompanion.insert'),
+      ]);
+    },
+    'pageLayerKinds_outsidePages_clean': (ReaderPositionWriterTest t) async {
+      // 位置所有者 / 镜像字段是页面层的不变式，页面之外不判。
+      final String path = t.writePackageFile('lib/src/sync/progress.dart', '''
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_engine/epub/reading_position_machine.dart';
+
+class Cache {
+  ReaderPosition? last;
+  final ReadingPositionMachine machine = ReadingPositionMachine();
+}
 ''');
       await t.assertNoDiagnosticsInFile(path);
     },
@@ -266,21 +276,38 @@ class PageState {
     },
   });
 
-  test('账本：唯一写口与唯一所有者各一处，位置值字段没有额度', () {
+  test('账本：数据库写入与表在进度仓之外没有额度，页面层各一处', () {
     int allowed(String path, String kind) => ReaderPositionWriters.exemptions
         .where((Allowance a) => a.path == path && a.kind == kind)
         .fold<int>(0, (int s, Allowance a) => s + a.count);
-    expect(allowed('fushi/$_navigation', ReaderPositionWriters.writeKind), 1);
+    expect(allowed('fushi/$_navigation', ReaderPositionWriters.commitKind), 1);
     expect(allowed('fushi/$_shell', ReaderPositionWriters.ownerKind), 1);
-    expect(
-      ReaderPositionWriters.exemptions.where(
-        (Allowance a) => a.kind == ReaderPositionWriters.mirrorKind,
-      ),
-      <Allowance>[],
-    );
+    for (final String kind in <String>[
+      ReaderPositionWriters.writeKind,
+      ReaderPositionWriters.tableKind,
+      ReaderPositionWriters.mirrorKind,
+    ]) {
+      expect(
+        ReaderPositionWriters.exemptions.where((Allowance a) => a.kind == kind),
+        <Allowance>[],
+        reason: kind,
+      );
+    }
     expect(
       ReaderPositionWriters.ledger.uncounted[ReaderPositionWriters.ownerKind],
       <String>[ReaderPositionWriters.driverEntry],
+    );
+    for (final String kind in <String>[
+      ReaderPositionWriters.writeKind,
+      ReaderPositionWriters.tableKind,
+    ]) {
+      expect(ReaderPositionWriters.ledger.uncounted[kind], <String>[
+        ReaderPositionWriters.storeEntry,
+      ]);
+    }
+    expect(
+      ReaderPositionWriters.ledger.appliesTo('fushi/lib/src/sync/x.dart'),
+      isTrue,
     );
   });
 }
@@ -321,10 +348,6 @@ mixin _FushiDbLibrary {
   $ReaderPositionsTable get readerPositions => $ReaderPositionsTable();
   InsertStatement into(Object table) => InsertStatement();
   Future<void> upsertReaderPosition(ReaderPositionsCompanion pos) async {}
-  Future<bool> upsertReaderPositionIfUnchanged(
-    ReaderPositionsCompanion pos,
-  ) async => true;
-  Future<int> deleteReaderPosition(String bookUid) async => 0;
 }
 
 class FushiDatabase with _FushiDbLibrary {}
@@ -334,19 +357,27 @@ import 'package:fushi_core/fushi_core.dart';
 
 class ReaderPosition {}
 
-class ReaderPositionRepository {
-  ReaderPositionRepository(this.db);
+class ReaderProgressWrite {
+  const ReaderProgressWrite();
+}
+
+class ReaderProgressSession {
+  Future<void> commit({required int sectionIndex}) async {}
+}
+
+class ReaderProgressStore {
+  ReaderProgressStore(this.db);
   final FushiDatabase db;
   Future<ReaderPosition?> findByBookUid(String bookUid) async => null;
-  Future<void> save({required String bookUid, required int sectionIndex}) =>
-      db.upsertReaderPosition(ReaderPositionsCompanion.insert(bookUid: bookUid));
-  Future<void> delete(String bookUid) async {
-    await db.deleteReaderPosition(bookUid);
-  }
+  ReaderProgressSession openSession(String bookUid) => ReaderProgressSession();
+  Future<void> commit(ReaderProgressWrite write) => db.upsertReaderPosition(
+    const ReaderPositionsCompanion.insert(bookUid: 'b'),
+  );
 }
 ''');
-    newPackage('fushi_engine')
-        .addFile('lib/epub/reading_position_machine.dart', '''
+    newPackage('fushi_engine').addFile(
+      'lib/epub/reading_position_machine.dart',
+      '''
 class ReadingAnchor {
   const ReadingAnchor();
 }
@@ -360,7 +391,8 @@ class ReadingPositionState {}
 typedef PositionSampleToken = ({int generation, int section});
 
 class ReadingPositionMachine {}
-''');
+''',
+    );
     super.setUp();
   }
 }

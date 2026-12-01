@@ -103,7 +103,7 @@ void main() {
 
   test('页码进度落 ReaderPositions.sectionIndex，且显式传 charOffset', () {
     final String src = read('lib/src/media/manga/reader/manga_fushi_page.dart');
-    expect(src.contains('ReaderPositionRepository('), isTrue);
+    expect(src.contains('ReaderProgressStore('), isTrue);
     expect(
       src.contains('sectionIndex: page'),
       isTrue,

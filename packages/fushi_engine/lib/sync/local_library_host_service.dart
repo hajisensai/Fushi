@@ -24,7 +24,14 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_language_resolver.dart'
     show VideoSubtitleLanguageEvidence;
 import 'package:fushi_audio/fushi_audio_core.dart'
-    show AudioCue, AudiobookStorage, readTextWithEncoding;
+    show
+        AdoptedProgressWrite,
+        AudioCue,
+        AudiobookStorage,
+        DecidedAgainst,
+        ReaderCharAnchor,
+        ReaderProgressStore,
+        readTextWithEncoding;
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
     show isStandaloneSubtitleBook, srtBookHasGeneratedBody;
 import 'package:fushi_engine/media/media_pref_keys.dart';

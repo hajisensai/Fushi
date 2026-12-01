@@ -20,7 +20,7 @@ import 'package:fushi_audio/fushi_audio.dart'
         AudioCue,
         AudiobookRepository,
         ReaderPosition,
-        ReaderPositionRepository,
+        ReaderProgressStore,
         SubtitleRematchCodec;
 import 'package:fushi_core/fushi_core.dart'
     show EpubBookRow, FushiDatabase, StudySegmentsCompanion, kActivityMediaBook;
@@ -88,7 +88,7 @@ Future<void> _closeReader(WidgetTester tester) async {
 Future<ReaderPosition?> _openAndSettle(
   WidgetTester tester,
   String bookKey,
-  ReaderPositionRepository positions,
+  ReaderProgressStore positions,
   String uid,
   bool Function(ReaderPosition pos) accept,
   String label,
@@ -212,17 +212,17 @@ void main() {
           final AudiobookRepository audio = AudiobookRepository(db);
           await audio.saveCues(bookKey: bookKey, cues: cues);
           await audio.updateFollowAudio(bookKey: bookKey, value: true);
-          final ReaderPositionRepository positions = ReaderPositionRepository(
-            db,
-          );
+          final ReaderProgressStore positions = ReaderProgressStore(db);
 
           try {
             // ── A. 正文存档 5%、音频在第 90 句 → 重开书起点在音频处 ────────
-            await positions.save(
-              bookUid: uid,
-              sectionIndex: 0,
-              normCharOffset: 500,
-              charOffset: null,
+            await positions.commit(
+              LocalProgressWrite(
+                bookUid: uid,
+                sectionIndex: 0,
+                normCharOffset: 500,
+                charAnchor: ReaderCharAnchor.exact(null),
+              ),
             );
             const int audioCue = 90;
             await audio.updatePositionMs(

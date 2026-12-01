@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/illustrations_viewer_page.dart';
 import '../helpers/shortcut_scope.dart';
-import 'package:fushi_audio/fushi_audio.dart' show ReaderPositionRepository;
+import 'package:fushi_audio/fushi_audio.dart' show ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/epub/epub_book.dart' show EpubImageRef;
 import 'package:image/image.dart' as img;
@@ -170,9 +170,14 @@ void main() {
   testWidgets('blurs illustrations past the reading position, cover excluded', (
     WidgetTester tester,
   ) async {
-    await ReaderPositionRepository(
-      db,
-    ).save(bookUid: bookUid, sectionIndex: 0, normCharOffset: 0);
+    await ReaderProgressStore(db).commit(
+      LocalProgressWrite(
+        bookUid: bookUid,
+        sectionIndex: 0,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.unmeasured,
+      ),
+    );
 
     await openGallery(tester);
 
@@ -197,9 +202,14 @@ void main() {
   testWidgets('reading to the end leaves nothing blurred', (
     WidgetTester tester,
   ) async {
-    await ReaderPositionRepository(
-      db,
-    ).save(bookUid: bookUid, sectionIndex: 1, normCharOffset: 10000);
+    await ReaderProgressStore(db).commit(
+      LocalProgressWrite(
+        bookUid: bookUid,
+        sectionIndex: 1,
+        normCharOffset: 10000,
+        charAnchor: ReaderCharAnchor.unmeasured,
+      ),
+    );
 
     await openGallery(tester);
 
@@ -226,9 +236,14 @@ void main() {
   testWidgets('revealing a blurred illustration persists to revealed_images', (
     WidgetTester tester,
   ) async {
-    await ReaderPositionRepository(
-      db,
-    ).save(bookUid: bookUid, sectionIndex: 0, normCharOffset: 0);
+    await ReaderProgressStore(db).commit(
+      LocalProgressWrite(
+        bookUid: bookUid,
+        sectionIndex: 0,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.unmeasured,
+      ),
+    );
 
     await openGallery(tester);
     expect(maskedCards(), findsOneWidget);

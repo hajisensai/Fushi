@@ -8,42 +8,43 @@ import 'package:analyzer/error/error.dart';
 import '../ledger/reader_position_single_writer.dart';
 import '../ratchet.dart';
 
-/// 阅读位置只有一个所有者、`reader_positions` 只有一个写口（架构重构 G1）。
+/// `reader_positions` 只经单一进度仓写入（BUG-5655），阅读器页面里阅读位置只有一个所有者
+/// （架构重构 G1）。
 ///
-/// 被守住的那类问题：阅读器里又多出一处写位置的地方——又一个镜像字段、又一条直接写库
-/// 的旁路（「退出再进回章首」一族 BUG-210/418/587/2207/2399/2652/2744/3431 都是这么来
-/// 的）。以前的文本守卫只认 `.save(bookUid:` 这一种调用形状，换成
-/// `appModel.database.upsertReaderPosition(...)` 就漏过去了。
+/// 被守住的那类问题：又多出一个写阅读位置的地方。库层是又一个绕开进度仓直接写表的
+/// 写者——以前同步 / 互联 / Kavita / 重置 / 导入 / 远程回填 / 三个阅读器各写各的、各自判
+/// 「新旧谁赢」，阅读器开着时别的写者落进来，关书 flush 又盖回去。页面层是又一个镜像
+/// 字段、又一个位置所有者（「退出再进回章首」一族 BUG-210/418/587/2207/2399/2652/2744/
+/// 3431 都是这么来的）。
 ///
 /// 判据全部按**解析出的元素与静态类型**认，不按写法：
 /// - [ReaderPositionWriters.writeKind]：引用（调用、tear-off、级联、前缀导入、子类继承来的
-///   同一成员）解析到 `reader_positions` 的写入 API——fushi_audio 的
-///   `ReaderPositionRepository`（及其子类）的 `save` / `delete`，fushi_core 数据库的
-///   `upsertReaderPosition` / `upsertReaderPositionIfUnchanged` / `deleteReaderPosition`。
+///   同一成员）解析到 fushi_core 数据库的 `upsertReaderPosition`。
 /// - [ReaderPositionWriters.tableKind]：静态类型是这张表的 drift 表对象
 ///   （`$ReaderPositionsTable`）或 companion（`ReaderPositionsCompanion`）的新建或引用。
 ///   drift 的 `into` / `update` / `delete` / `batch` 都要拿表对象或 companion，所以「绕开
 ///   写入 API 直接写表」一定命中这一条，不用枚举 drift 的方法名。
-/// - [ReaderPositionWriters.ownerKind]：新建 `ReadingPositionMachine` /
+/// - [ReaderPositionWriters.commitKind]：引用解析到 fushi_audio 进度仓的
+///   `ReaderProgressStore.commit` / `ReaderProgressSession.commit`（及子类继承的同一成员）。
+/// - [ReaderPositionWriters.ownerKind]（只在页面层）：新建 `ReadingPositionMachine` /
 ///   `ReadingPositionDriver`（只认这两个类本身，fushi_engine / fushi app 里的定义）。
-/// - [ReaderPositionWriters.mirrorKind]：非 final 的字段 / 顶层变量，声明类型（含可空、
-///   泛型实参、record 字段）里有位置机的值类型或落库模型 `ReaderPosition`。
+/// - [ReaderPositionWriters.mirrorKind]（只在页面层）：非 final 的字段 / 顶层变量，声明
+///   类型（含可空、泛型实参、record 字段）里有位置机的值类型或落库模型 `ReaderPosition`。
 ///
-/// 放行只在账本：小说阅读器的写口 `_persistPosition` 所在文件额度 1、页面的位置所有者
-/// 额度 1；别处一处都没有。额度按文件计，同一文件里多出第二处就整文件报。
+/// 放行只在账本：进度仓本身不计写入与表；每个向进度仓提交的地方各一行额度；页面的位置
+/// 所有者额度 1。额度按文件计，同一文件里多出一处就整文件报。
 ///
-/// **边界**：账本按文件计数，额度那一处具体在哪个方法里由
+/// **边界**：账本按文件计数，小说阅读器那一处提交具体在哪个方法里由
 /// `fushi/test/reader/reading_position_single_owner_guard_test.dart` 钉（写口在
-/// `_persistPosition`、它只被位置驱动器调用）。用 `int` / `double` 存的位置镜像（例如
-/// 一个叫 `_lastProgress` 的 double）静态类型上与别的数无从区分，lint 管不到；位置只经
-/// 位置机流动由三种 view mode 的行为测（`reading_position_view_modes_test.dart`）兜底，
-/// 旧镜像字段名由同一份守卫列名禁止。`customStatement` 手写 SQL 写这张表也看不见
-/// （作用域里没有这种写法；备份恢复在作用域外）。
+/// `_persistPosition`、它只被位置驱动器调用）。用 `int` / `double` 存的位置镜像静态类型上
+/// 与别的数无从区分，lint 管不到；位置只经位置机流动由三种 view mode 的行为测
+/// （`reading_position_view_modes_test.dart`）兜底。`customStatement` 手写 SQL 写这张表
+/// 也看不见：作用域里只有备份恢复 / 合并（整库替换，不是进度写者）这样写。
 class ReaderPositionSingleWriter extends RatchetedRule {
   ReaderPositionSingleWriter()
     : super(
         ReaderPositionWriters.ledger,
-        description: '阅读位置只有一个所有者，reader_positions 只有一个写口',
+        description: 'reader_positions 只经单一进度仓写入，阅读位置只有一个所有者',
       );
 
   static const String ruleName = ReaderPositionWriters.ruleName;
@@ -52,9 +53,10 @@ class ReaderPositionSingleWriter extends RatchetedRule {
     ruleName,
     "Don't add another reading-position {0}: {1}",
     correctionMessage:
-        'Feed position changes to the reader\'s ReadingPositionDriver '
-        '(_dispatchPosition); reader_positions is written only by its '
-        'writePosition host callback.',
+        'Commit through ReaderProgressStore (readers: their progress '
+        'session, fed by the position driver); a new committer is '
+        'registered in '
+        'packages/fushi_lints/lib/src/ledger/reader_position_single_writer.dart.',
     severity: DiagnosticSeverity.WARNING,
   );
 
@@ -77,22 +79,21 @@ class ReaderPositionSingleWriter extends RatchetedRule {
   List<RuleSite> collect(CompilationUnit unit, RuleContext context) {
     final String path = repoRelativePath(context)!;
     final _Collector collector = _Collector(
-      countOwners: !ReaderPositionWriters.ledger.isUncounted(
-        path,
-        ReaderPositionWriters.ownerKind,
-      ),
+      pageLayer: ReaderPositionWriters.pagePrefixes.any(path.startsWith),
     );
     unit.accept(collector);
-    return collector.sites;
+    return <RuleSite>[
+      for (final RuleSite site in collector.sites)
+        if (!ReaderPositionWriters.ledger.isUncounted(path, site.kind)) site,
+    ];
   }
 }
 
-const Set<String> _repositoryWrites = <String>{'save', 'delete'};
-const Set<String> _databaseWrites = <String>{
-  'upsertReaderPosition',
-  'upsertReaderPositionIfUnchanged',
-  'deleteReaderPosition',
+const Set<String> _storeTypes = <String>{
+  'ReaderProgressStore',
+  'ReaderProgressSession',
 };
+const String _databaseWrite = 'upsertReaderPosition';
 const Set<String> _tableTypes = <String>{
   r'$ReaderPositionsTable',
   'ReaderPositionsCompanion',
@@ -112,9 +113,10 @@ const Set<String> _valueTypes = <String>{
 const String _tokenAlias = 'PositionSampleToken';
 
 class _Collector extends RecursiveAstVisitor<void> {
-  _Collector({required this.countOwners});
+  _Collector({required this.pageLayer});
 
-  final bool countOwners;
+  /// 文件在页面层（位置所有者 / 镜像字段只在这里判）。
+  final bool pageLayer;
   final List<RuleSite> sites = <RuleSite>[];
 
   @override
@@ -123,13 +125,21 @@ class _Collector extends RecursiveAstVisitor<void> {
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
     if (!node.inDeclarationContext()) {
-      if (_isWriteApi(node.element)) {
+      if (_isDatabaseWrite(node.element)) {
         sites.add(
           RuleSite(
             node,
             ReaderPositionWriters.writeKind,
-            'reader_positions has a single writer per reader; send the '
-            'position to the position machine instead.',
+            'reader_positions is written only by ReaderProgressStore; commit a '
+            'ReaderProgressWrite (or the reader session) instead.',
+          ),
+        );
+      } else if (_isStoreCommit(node.element)) {
+        sites.add(
+          RuleSite(
+            node,
+            ReaderPositionWriters.commitKind,
+            'every ReaderProgressStore committer is registered in the ledger.',
           ),
         );
       } else if (_isTableType(node.staticType)) {
@@ -137,7 +147,8 @@ class _Collector extends RecursiveAstVisitor<void> {
           RuleSite(
             node,
             ReaderPositionWriters.tableKind,
-            'pages reach reader_positions only through ReaderPositionRepository.',
+            'reader_positions is read through FushiDatabase read APIs and '
+            'written only by ReaderProgressStore.',
           ),
         );
       }
@@ -153,10 +164,11 @@ class _Collector extends RecursiveAstVisitor<void> {
         RuleSite(
           node.constructorName,
           ReaderPositionWriters.tableKind,
-          'pages reach reader_positions only through ReaderPositionRepository.',
+          'reader_positions is read through FushiDatabase read APIs and '
+          'written only by ReaderProgressStore.',
         ),
       );
-    } else if (countOwners && _isOwnerType(type)) {
+    } else if (pageLayer && _isOwnerType(type)) {
       sites.add(
         RuleSite(
           node.constructorName,
@@ -181,7 +193,7 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 
   void _checkVariables(VariableDeclarationList list) {
-    if (list.isFinal || list.isConst) return;
+    if (!pageLayer || list.isFinal || list.isConst) return;
     for (final VariableDeclaration v in list.variables) {
       final DartType? type = v.declaredFragment?.element.type;
       if (type != null && _mentionsValueType(type, <DartType>{})) {
@@ -198,22 +210,22 @@ class _Collector extends RecursiveAstVisitor<void> {
   }
 }
 
-/// [element] 解析到 `reader_positions` 的写入 API。
-bool _isWriteApi(Element? element) {
-  if (element is! ExecutableElement) return false;
-  final String? name = element.name;
-  if (name == null) return false;
+/// [element] 解析到 fushi_core 数据库的 `reader_positions` 写入 API。
+bool _isDatabaseWrite(Element? element) =>
+    element is ExecutableElement &&
+    element.name == _databaseWrite &&
+    _inPackage(element, 'fushi_core');
+
+/// [element] 解析到进度仓的提交（`ReaderProgressStore.commit` /
+/// `ReaderProgressSession.commit`，含子类继承的同一成员）。
+bool _isStoreCommit(Element? element) {
+  if (element is! ExecutableElement || element.name != 'commit') return false;
   final Element? owner = element.enclosingElement;
-  if (_repositoryWrites.contains(name) && owner is InterfaceElement) {
-    bool isRepository(InterfaceType t) =>
-        t.element.name == 'ReaderPositionRepository' &&
-        _inPackage(t.element, 'fushi_audio');
-    if (isRepository(owner.thisType) ||
-        owner.thisType.allSupertypes.any(isRepository)) {
-      return true;
-    }
-  }
-  return _databaseWrites.contains(name) && _inPackage(element, 'fushi_core');
+  if (owner is! InterfaceElement) return false;
+  bool isStore(InterfaceType t) =>
+      _storeTypes.contains(t.element.name) &&
+      _inPackage(t.element, 'fushi_audio');
+  return isStore(owner.thisType) || owner.thisType.allSupertypes.any(isStore);
 }
 
 bool _isTableType(DartType? type) =>

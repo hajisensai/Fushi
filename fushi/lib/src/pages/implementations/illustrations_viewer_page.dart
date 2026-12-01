@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
-    show ReaderPosition, ReaderPositionRepository;
+    show ReaderPosition, ReaderProgressStore;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/epub/epub_book.dart' show EpubBook, EpubImageRef;
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
@@ -110,9 +110,7 @@ class _IllustrationsViewerPageState extends State<IllustrationsViewerPage> {
       );
       final Future<ReaderPosition?> positionFuture = widget.bookUid.isEmpty
           ? Future<ReaderPosition?>.value(null)
-          : ReaderPositionRepository(
-              widget.database,
-            ).findByBookUid(widget.bookUid);
+          : ReaderProgressStore(widget.database).findByBookUid(widget.bookUid);
       final Future<Set<String>> revealedFuture = widget.bookUid.isEmpty
           ? Future<Set<String>>.value(<String>{})
           : widget.database.getRevealedImageKeys(widget.bookUid);

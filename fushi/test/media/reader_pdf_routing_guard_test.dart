@@ -161,7 +161,7 @@ void main() {
     final String src = read(
       'lib/src/pages/implementations/reader_pdf_page.dart',
     );
-    expect(src.contains('ReaderPositionRepository('), isTrue);
+    expect(src.contains('ReaderProgressStore('), isTrue);
     expect(
       src.contains('sectionIndex: pageIndex'),
       isTrue,

@@ -3,43 +3,55 @@ import 'ledger.dart';
 /// `fushi_reader_position_single_writer` 的账。规则说明见
 /// `lib/src/rules/reader_position_single_writer.dart`。
 ///
-/// 存量是 2026-12-01 纳入时的盘点（页面层与 `fushi/lib/src/reader/`）：小说阅读器的
-/// 唯一写口与唯一的位置所有者，加上两个别的页面各自的进度写口（单一进度仓 M6/B 之前的
-/// 存量，BUG-5655，只减不增）。
+/// 两层不变式：
+/// - **库层**（全 app 作用域）：`reader_positions` 只经单一进度仓 `ReaderProgressStore`
+///   （`fushi_audio`）写入。数据库写入 API、表对象、companion 在进度仓之外一处都没有
+///   （BUG-5655 收口后存量为 0）。
+/// - **页面层**（[pagePrefixes]）：阅读器页面只有一个位置所有者，没有位置的镜像字段
+///   （架构重构 G1）。
+///
+/// 向进度仓提交（[commitKind]）是合法写法，但每个提交点都登记在账：新加一个写者要在
+/// 这里多一行、在评审里看得见，额度只减不增。
 abstract final class ReaderPositionWriters {
   static const String ruleName = 'fushi_reader_position_single_writer';
 
-  /// 调用 / 引用 `reader_positions` 的写入 API（`ReaderPositionRepository.save` /
-  /// `delete`、`FushiDatabase.upsertReaderPosition` / `upsertReaderPositionIfUnchanged` /
-  /// `deleteReaderPosition`）。
+  /// 绕开进度仓、直接调 `reader_positions` 的数据库写入 API
+  /// （`FushiDatabase.upsertReaderPosition`）。
   static const String writeKind = 'positionWrite';
 
   /// 直接碰 `reader_positions` 表对象或它的 companion（drift 的 `into` / `update` /
-  /// `delete` / `select`、手拼行）。页面层读写一律经 `ReaderPositionRepository`。
+  /// `delete` / `select`、手拼行）。读走数据层的读 API，写走进度仓。
   static const String tableKind = 'positionTable';
 
-  /// 新建阅读位置的所有者（`ReadingPositionMachine` / `ReadingPositionDriver`）。
+  /// 新建阅读位置的所有者（`ReadingPositionMachine` / `ReadingPositionDriver`）。只在
+  /// [pagePrefixes] 下判。
   static const String ownerKind = 'positionOwner';
 
   /// 可写的位置值字段：类型是位置机的值类型（`ReadingAnchor` / `ReaderRestoreAnchor` /
   /// `ReadingPositionState` / `PositionSampleToken`）或落库模型 `ReaderPosition` 的非
-  /// final 字段 / 顶层变量——位置的镜像。
+  /// final 字段 / 顶层变量——位置的镜像。只在 [pagePrefixes] 下判。
   static const String mirrorKind = 'positionMirrorField';
+
+  /// 向进度仓提交一次写入（`ReaderProgressStore.commit` /
+  /// `ReaderProgressSession.commit`）。
+  static const String commitKind = 'progressCommit';
 
   /// 位置机的唯一持有者：驱动器自己新建它。
   static const String driverEntry =
       'fushi/lib/src/reader/reading_position_driver.dart';
 
-  static const String _bug5655 = '单一进度仓（M6/B）之前各页面自己的进度写口，BUG-5655';
+  /// 单一进度仓本身：唯一调数据库写入 API、拼 companion 的地方。
+  static const String storeEntry =
+      'packages/fushi_audio/lib/src/audiobook/reader_progress_store.dart';
+
+  /// 页面层不变式（位置所有者、位置镜像）的适用范围。
+  static const List<String> pagePrefixes = <String>[
+    'fushi/lib/src/pages/implementations/',
+    'fushi/lib/src/reader/',
+  ];
 
   static const List<Allowance> exemptions = <Allowance>[
     // ALLOWANCES-BEGIN
-    Allowance(
-      'fushi/lib/src/pages/implementations/reader_fushi/navigation.part.dart',
-      writeKind,
-      1,
-      '小说阅读器的唯一写口 _persistPosition（位置驱动器的 writePosition）',
-    ),
     Allowance(
       'fushi/lib/src/pages/implementations/reader_fushi_page.dart',
       ownerKind,
@@ -47,39 +59,90 @@ abstract final class ReaderPositionWriters {
       '阅读器页面唯一的位置所有者字段 _position（ReadingPositionDriver，G1）',
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/reader_history/remote.part.dart',
-      writeKind,
+      'fushi/lib/src/pages/implementations/reader_fushi/navigation.part.dart',
+      commitKind,
       1,
-      '远程书架下载书后回填对端进度：$_bug5655',
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/reader_history/remote.part.dart',
-      tableKind,
-      1,
-      '同上一条，手拼 ReaderPositionsCompanion：$_bug5655',
+      '小说阅读器的唯一写口 _persistPosition（位置驱动器的 writePosition，会话提交）',
     ),
     Allowance(
       'fushi/lib/src/pages/implementations/reader_pdf_page.dart',
-      writeKind,
+      commitKind,
       1,
-      'PDF 阅读器的位置写口：$_bug5655',
+      'PDF 阅读器的唯一写口 _persistPosition（会话提交）',
+    ),
+    Allowance(
+      'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
+      commitKind,
+      1,
+      '漫画阅读器的唯一写口 _persistPosition（会话提交，章级进度随同一事务）',
+    ),
+    Allowance(
+      'fushi/lib/src/pages/implementations/reader_history/remote.part.dart',
+      commitKind,
+      1,
+      '远程书架下载书后回填对端进度（来源更新才落）',
+    ),
+    Allowance(
+      'fushi/lib/src/sync/sync_manager.dart',
+      commitKind,
+      1,
+      '云同步收尾采用远端进度（比较后写入）',
+    ),
+    Allowance(
+      'fushi/lib/src/sync/interconnect_book_progress_sync.dart',
+      commitKind,
+      1,
+      '互联 client 落地对端进度（比较后写入，单卷漫画章级随同一事务）',
+    ),
+    Allowance(
+      'packages/fushi_engine/lib/sync/local_library_host_service/books.part.dart',
+      commitKind,
+      1,
+      '本机作互联 host 时对端 putBookProgress（寄存器裁决后比较后写入）',
+    ),
+    Allowance(
+      'fushi/lib/src/media/kavita/kavita_book_service.dart',
+      commitKind,
+      2,
+      'Kavita 后台对账采用服务器进度 / 服务器标已读未读后对齐本地',
+    ),
+    Allowance(
+      'fushi/lib/src/media/kavita/kavita_epub_sync.dart',
+      commitKind,
+      1,
+      'Kavita 开书对账采用服务器进度',
+    ),
+    Allowance(
+      'fushi/lib/src/media/library_progress_reset.dart',
+      commitKind,
+      1,
+      '书架「重置阅读状态」',
+    ),
+    Allowance(
+      'fushi/lib/src/sync/external_reader_import/external_reader_import_service.dart',
+      commitKind,
+      1,
+      '外部阅读器（Hoshi）备份导入（来源更新才落）',
     ),
     // ALLOWANCES-END
   ];
 
   static const RuleLedger ledger = RuleLedger(
     name: ruleName,
-    // 页面层与阅读器支撑库。数据层（fushi_core 的 DAO、fushi_audio 的
-    // ReaderPositionRepository）是写入 API 的定义处，不在作用域；同步 / 互联 / Kavita 等
-    // 非页面写者归单一进度仓（BUG-5655），由那一批把作用域扩到全 app。
+    // 全 app：Flutter app、无头引擎（本机作互联 host 的写者在那里）、服务端、进度仓
+    // 所在的 fushi_audio。fushi_core 是写入 API 的定义处（DAO、删书级联），不在作用域。
     scope: <String>[
-      'fushi/lib/src/pages/implementations/',
-      'fushi/lib/src/reader/',
+      'fushi/lib/',
+      'packages/fushi_audio/lib/',
+      'packages/fushi_engine/lib/',
+      'packages/fushi_server/lib/',
     ],
-    kinds: <String>{writeKind, tableKind, ownerKind, mirrorKind},
+    kinds: <String>{writeKind, tableKind, ownerKind, mirrorKind, commitKind},
     allowances: exemptions,
     uncounted: <String, List<String>>{
       ownerKind: <String>[driverEntry],
+      writeKind: <String>[storeEntry],
+      tableKind: <String>[storeEntry],
     },
   );
 }

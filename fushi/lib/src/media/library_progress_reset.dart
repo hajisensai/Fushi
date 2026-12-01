@@ -24,7 +24,6 @@
 /// 收藏、制卡历史、书签、高亮一律不动。
 library;
 
-import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -114,22 +113,18 @@ Future<void> resetBookReadingState({
   final EpubBookRow? book = await db.getEpubBook(bookKey);
   final String uid = book?.uid ?? '';
   if (uid.isNotEmpty) {
-    final ReaderPositionRow? existing = await db.getReaderPosition(uid);
     // 从没留过位置 = 本来就是未读，不凭空造一行（否则它会顶进「最近阅读」排序）。
-    if (existing != null) {
-      final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-      // 严格新于旧行：云通道按时间戳三方判定，同毫秒会被判成「没变」。
-      final int ts = now > existing.updatedAt ? now : existing.updatedAt + 1;
-      await db.upsertReaderPosition(
-        ReaderPositionsCompanion(
-          bookUid: Value<String>(uid),
-          sectionIndex: const Value<int>(0),
-          normCharOffset: const Value<int>(0),
-          charOffset: const Value<int>(-1),
-          updatedAt: Value<int>(ts),
-        ),
-      );
-    }
+    // 时间戳由进度仓定：现在且严格新于旧行（云通道按时间戳三方判定）。
+    await ReaderProgressStore(db).commit(
+      LocalProgressWrite(
+        bookUid: uid,
+        sectionIndex: 0,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.none,
+        onlyIfPresent: true,
+        atMs: nowMs,
+      ),
+    );
   }
   await clearBooksFinished(db: db, bookKeys: <String>[bookKey]);
   // 带有声书时首次按播放正文会跟到音频位置（BUG-3430），只回写阅读位置会被音频位置

@@ -690,7 +690,7 @@ Future<int?> showMangaPageJumpDialog(
 /// 与 EPUB 的 [ReaderFushiPage]、PDF 的 [ReaderPdfPage] 平行的「第三种书」：mokuro
 /// 页图 + 透明 OCR 覆盖层在 WebView 里渲染（文档由 [mangaWindowDocument] 生成），
 /// 汇入同一批共享设施：[BaseSourcePageState.searchDictionaryResult]（查词弹窗）、
-/// [ReaderPositionRepository]（阅读位置，sectionIndex=0-based 页码）、
+/// [ReaderProgressStore]（阅读位置，sectionIndex=0-based 页码）、
 /// [StudyClock]（时长 / OCR 字数 / 页数统计，「读过」判据见 [ReadUnitLedger]、
 /// 换算见 [mangaStatsForPages]）、[AnkiMiningContext]（制卡，
 /// 卡图=当前页图文件路径）。
@@ -1462,6 +1462,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   /// 永远 JOIN 不上的孤儿行）。null = 无持久行/旧行空 uid → 位置读写跳过。
   String? _bookUid;
 
+  /// 本书在进度仓里的写口（每次载入本地载荷时按现行行重开）。位置只经它落库；别的
+  /// 写者（互联 / 云同步）落进来时按同一条裁决决定要不要跟过去（[_onExternalLanding]）。
+  ReaderProgressSession? _progressSession;
+
   /// 书签归属的书身份（= 持久书行 uid；书行在 [_loadBook] 一拿到就定）。与
   /// [_bookUid] 分开：在线直读章不经 [_loadLocalPayload]，[_bookUid] 可能一直为
   /// null，但书架条目本身是持久行，书签照样能记。null = 不提供书签。
@@ -2204,6 +2208,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   void dispose() {
+    unawaited(_progressSession?.close());
     _pageFitter.dispose();
     _upscale?.dispose();
     _upscale = null;
@@ -2767,20 +2772,24 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     int restoredPage = 0;
     double restoredFraction = 0;
     ReaderPosition? saved;
+    // 现行行既是恢复来源，也是进度会话的基线（指定起始页时同样要读：会话得知道
+    // 库里原本是什么，才能裁决之后的写入与外部落地）。
+    final String? bookUid = _bookUid;
+    try {
+      if (bookUid != null) {
+        saved = await ReaderProgressStore(db).findByBookUid(bookUid);
+      }
+    } catch (e, stack) {
+      ErrorLogService.instance.log('MangaFushiPage.restore', e, stack);
+    }
+    if (!mounted) return;
+    _openProgressSession(db, bookUid, saved);
     if (initialPage != null) {
       restoredPage = initialPage.clamp(
         0,
         math.max(0, payload.images.length - 1),
       );
     } else {
-      try {
-        if (_bookUid != null) {
-          saved = await ReaderPositionRepository(db).findByBookUid(_bookUid!);
-        }
-      } catch (e, stack) {
-        ErrorLogService.instance.log('MangaFushiPage.restore', e, stack);
-      }
-      if (!mounted) return;
       if (saved != null &&
           saved.sectionIndex >= 0 &&
           saved.sectionIndex < payload.images.length) {
@@ -6889,6 +6898,49 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     );
   }
 
+  void _openProgressSession(
+    FushiDatabase db,
+    String? bookUid,
+    ReaderPosition? opened,
+  ) {
+    unawaited(_progressSession?.close());
+    if (bookUid == null) {
+      _progressSession = null;
+      return;
+    }
+    final ReaderProgressSession session = ReaderProgressStore(db).openSession(
+      bookUid,
+      opened: opened,
+      onExternalLanding: _onExternalLanding,
+    );
+    _progressSession = session;
+  }
+
+  /// 别的写者落到本书的位置：按进度仓的同一条裁决，没翻过（还停在会话最后看见的那
+  /// 一页）就跟过去；翻过就保持，下一次落库按同一规则胜出。书级位置只对「一个载荷就是
+  /// 整本」的本地卷有页码意义；书架在线条目的载荷只是一章，不跳（基线不动，没翻过的
+  /// 位置照样让位给外部落地）。
+  void _onExternalLanding(ReaderPosition landed) {
+    final ReaderProgressSession? session = _progressSession;
+    if (session == null || !mounted || _sourceReviewActive) return;
+    final ReaderSessionVerdict verdict = session.reconcile(
+      landed,
+      sectionIndex: _currentPage,
+      normCharOffset: 0,
+    );
+    if (verdict != ReaderSessionVerdict.keepCurrent) return;
+    if (_shelfEntry != null) return;
+    final int pageCount = _payload?.images.length ?? 0;
+    if (landed.sectionIndex < 0 || landed.sectionIndex >= pageCount) return;
+    final double fraction = _mode.isContinuous
+        ? MangaFushiPage.charOffsetToWebtoonFraction(landed.charOffset)
+        : 0;
+    session.follow(landed);
+    _lastSavedPage = landed.sectionIndex;
+    _lastSavedFraction = fraction;
+    unawaited(_jumpToPage(landed.sectionIndex + 1, fraction: fraction));
+  }
+
   Future<void> _persistPosition(int page, double fraction) async {
     if (_sourceReviewActive) return;
     _lastSavedPage = page;
@@ -6898,7 +6950,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     // v82：uid 缺失 = 库里没有这本书的持久行（内存兜底行不算），位置与「已读完」
     // 都无处可落，整段跳过——不拿 bookKey / 现造 uid 兜底写孤儿行。
     final String? bookUid = _bookUid;
-    if (bookUid == null) return;
+    final ReaderProgressSession? session = _progressSession;
+    if (bookUid == null || session == null) return;
     // 翻到最后一页 → 幂等写「已读完」（判据用总页数；双页展开看整屏，见
     // [MangaFushiPage.spreadReachesLastPage]）。
     final int pageCount = _payload?.images.length ?? 0;
@@ -6920,26 +6973,27 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       // 书级位置与章级进度一个事务落盘（BUG-5358）：与互联同步的落地
       // （`InterconnectBookProgressSync` 同样一个事务、先书级后章级）互斥，
       // 两张表不会一张是新页、一张被同步退回 host 旧页；任一写失败两张一起回滚。
-      await db.transaction(() async {
-        await ReaderPositionRepository(db).save(
-          bookUid: bookUid,
-          sectionIndex: page,
-          normCharOffset: 0,
-          // **必须显式传值**（传 null 会掉进 EPUB 专用的「跨 section 精确锚失效」
-          // 启发式）。
-          charOffset: isWebtoon ? webtoonOffset : 0,
-        );
-        if (chapterKey == null) return;
-        await db.saveMangaChapterState(
-          bookUid: bookUid,
-          chapterKey: chapterKey,
-          lastPage: page,
-          lastFraction: isWebtoon ? webtoonOffset : -1,
-          pageCount: pageCount > 0 ? pageCount : null,
-          readAt: atLastPage ? DateTime.now().millisecondsSinceEpoch : null,
-        );
-        chapterSaved = true;
-      });
+      // 位置被进度仓裁决挡下（外部落地更新、本页没翻过）时章级也不写。
+      await session.commit(
+        sectionIndex: page,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.exact(isWebtoon ? webtoonOffset : 0),
+        alongside: chapterKey == null
+            ? null
+            : () async {
+                await db.saveMangaChapterState(
+                  bookUid: bookUid,
+                  chapterKey: chapterKey,
+                  lastPage: page,
+                  lastFraction: isWebtoon ? webtoonOffset : -1,
+                  pageCount: pageCount > 0 ? pageCount : null,
+                  readAt: atLastPage
+                      ? DateTime.now().millisecondsSinceEpoch
+                      : null,
+                );
+                chapterSaved = true;
+              },
+      );
     } catch (e, stack) {
       chapterSaved = false;
       ErrorLogService.instance.log('MangaFushiPage._persistPosition', e, stack);

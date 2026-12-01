@@ -75,11 +75,11 @@ void main() {
 
   group('端到端往返（归一化 → 真 repo → 恢复端映射）', () {
     late FushiDatabase db;
-    late ReaderPositionRepository repo;
+    late ReaderProgressStore repo;
 
     setUp(() {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
-      repo = ReaderPositionRepository(db);
+      repo = ReaderProgressStore(db);
     });
 
     tearDown(() async {
@@ -94,11 +94,13 @@ void main() {
     }) async {
       final ({int normCharOffset, int? charOffset}) args =
           readerPositionSaveArgs(progress: progress, charOffset: charOffset);
-      await repo.save(
-        bookUid: bookUid,
-        sectionIndex: section,
-        normCharOffset: args.normCharOffset,
-        charOffset: args.charOffset,
+      await repo.commit(
+        LocalProgressWrite(
+          bookUid: bookUid,
+          sectionIndex: section,
+          normCharOffset: args.normCharOffset,
+          charAnchor: ReaderCharAnchor.exact(args.charOffset),
+        ),
       );
     }
 

@@ -91,7 +91,7 @@ void main() {
           reason: 'Imported book must have a stable uid (v81 backfill).',
         );
         final String bookUid = resolvedUid!;
-        final ReaderPositionRepository posRepo = ReaderPositionRepository(
+        final ReaderProgressStore posRepo = ReaderProgressStore(
           appModel.database,
         );
         await posRepo.delete(bookUid);

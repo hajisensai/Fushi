@@ -1666,7 +1666,7 @@ bool chaptersJsonCharCaliberIsCurrent(
 /// reader_position_save_args_test.dart）。
 /// - 分数进度量化为 normCharOffset ∈ [0,10000]（round 定点，恢复端 /10000 还原）。
 /// - charOffset >= 0 写精确锚；< 0（WebView 当帧算不出精确偏移的瞬态）必须映射成
-///   null——ReaderPositionRepository.save 收到 null 才会「同 section 保留既有精确
+///   null——ReaderProgressStore.save 收到 null 才会「同 section 保留既有精确
 ///   锚、仅跨 section 失效」；透传 -1 会把精确锚覆盖成 -1，恢复/有声书跨章重锚
 ///   退化到章首分数粒度（BUG-285 的回归形态）。
 ({int normCharOffset, int? charOffset}) readerPositionSaveArgs({
@@ -2042,6 +2042,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 的读写跳过，**不**拿 bookKey 兜底写入（epub 域 uid 缺失即 no-op，与
   /// resolveEpubBookUid 的契约一致）。
   String? _bookUid;
+
+  /// 本书在进度仓里的写口（开书读到存档后开，基线 = 那一行）。位置只经它落库
+  /// （[_persistPosition]）；别的写者（互联 / 云同步 / Kavita）落进来时按同一条裁决
+  /// 决定要不要跟过去（[_onExternalLanding]）。
+  ReaderProgressSession? _progressSession;
 
   /// Kavita 绑定书的进度同步会话（打开时拉取 + 阅读中推送）；非 Kavita 书恒 null。
   /// 逻辑全在 `media/kavita/kavita_epub_sync.dart`，本页只接三处线：开书恢复前
@@ -3407,19 +3412,22 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // locate 依赖——uid 本来就来自那次查询）。uid 缺失（书行不在库/旧行空 uid）
     // 视同无保存位置。ignore() 防「书不在盘上」等早退路径把它留成未处理异步错误；
     // 正常路径 await 时错误照常抛给 _initBook 的兜底。
-    final Future<ReaderPosition?> savedPositionFuture =
-        widget.initialBookmarkJump != null
-        ? Future<ReaderPosition?>.value(null)
-        : bookLocateFuture.then((_BookLocateResult located) async {
-            final String? uid = located.bookRow?.uid;
-            if (uid == null || uid.isEmpty) {
-              return null;
-            }
-            // Kavita 绑定书：恢复位置前先与服务器对账（可能改写本地位置）。
-            // 非 Kavita 书直接返回；离线 / 超时放行，永不抛错、不卡开书。
-            await _attachKavitaSync(db, located.bookRow!);
-            return ReaderPositionRepository(db).findByBookUid(uid);
-          });
+    // 书签跳转分支不拿它恢复，但照样要读：它是进度会话的基线（会话得知道库里原本
+    // 是什么，才能裁决之后的写入与外部落地）。
+    final Future<ReaderPosition?> savedPositionFuture = bookLocateFuture.then((
+      _BookLocateResult located,
+    ) async {
+      final String? uid = located.bookRow?.uid;
+      if (uid == null || uid.isEmpty) {
+        return null;
+      }
+      // Kavita 绑定书：恢复位置前先与服务器对账（可能改写本地位置）。
+      // 非 Kavita 书直接返回；离线 / 超时放行，永不抛错、不卡开书。
+      if (widget.initialBookmarkJump == null) {
+        await _attachKavitaSync(db, located.bookRow!);
+      }
+      return ReaderProgressStore(db).findByBookUid(uid);
+    });
     savedPositionFuture.ignore();
     await profileSettingsFuture;
     if (!mounted) return;
@@ -3608,6 +3616,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       if (!mounted) return;
     }
 
+    final ReaderPosition? opened = await savedPositionFuture;
+    if (!mounted) return;
+    _openProgressSession(db, opened);
+
     final Bookmark? bm = widget.initialBookmarkJump;
     if (bm != null &&
         bm.sectionIndex >= 0 &&
@@ -3646,8 +3658,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
           ? (chapter: bm.sectionIndex, start: charAnchor, end: charAnchor + len)
           : null;
     } else {
-      ReaderPosition? saved = await savedPositionFuture;
-      if (!mounted) return;
+      ReaderPosition? saved = opened;
       debugPrint(
         '[ReaderFushi] restore lookup: bookKey=${widget.bookKey} '
         'saved=$saved section=${saved?.sectionIndex} '
@@ -4116,6 +4127,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   @override
   void dispose() {
+    unawaited(_progressSession?.close());
     // 关书：排队中还没开始的取章 / 后台预取不再发起（在取的那一章照常写盘）。
     _onlineChapterLoader?.dispose();
     _onlineMissingImages?.dispose();

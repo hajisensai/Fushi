@@ -358,9 +358,14 @@ void main() {
 
   test('选章不再清零 reader_positions（换章不丢上一章进度）', () async {
     final EpubBookRow row = await service.add(entryFor(chapters: chapters));
-    await ReaderPositionRepository(
-      database,
-    ).save(bookUid: row.uid, sectionIndex: 7, normCharOffset: 0, charOffset: 0);
+    await ReaderProgressStore(database).commit(
+      LocalProgressWrite(
+        bookUid: row.uid,
+        sectionIndex: 7,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.exact(0),
+      ),
+    );
 
     final OnlineMangaLibraryEntry parsed = OnlineMangaLibraryEntry.tryParse(
       row.sourceMetadata,
@@ -372,7 +377,7 @@ void main() {
     );
     expect(selected.currentChapter?.name, 'Chapter 2');
 
-    final ReaderPosition? position = await ReaderPositionRepository(
+    final ReaderPosition? position = await ReaderProgressStore(
       database,
     ).findByBookUid(row.uid);
     expect(
