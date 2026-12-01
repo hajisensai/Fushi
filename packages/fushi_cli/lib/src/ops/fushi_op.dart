@@ -6,8 +6,8 @@
 /// 业务逻辑。纯 Dart：app、CLI、服务端都能依赖。
 library;
 
-import '../ctl_routes.dart';
-import 'op_spec.dart';
+import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 操作的风险级，决定 AI 前端怎么执行（spec §5.2）。
 enum OpRisk {

@@ -17,8 +17,8 @@
 /// （何时需要、没表态回什么、表态后做什么），[FushiOp.run] 在调实现之前执行。
 library;
 
-import '../ctl_routes.dart';
-import 'fushi_op.dart';
+import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
 
 /// handler：拿按参数表解析的 [OpArgs]（带类型取值）。返回值必须可 JSON 编码；
 /// null 视为 `{"ok": true}`。

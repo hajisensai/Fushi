@@ -12,10 +12,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../cli_output.dart' show ExitCode, kExitOk;
-import '../ctl_endpoint.dart';
-import 'mcp_http.dart';
-import 'mcp_server.dart';
+import 'package:fushi_cli/src/cli_output.dart' show ExitCode, kExitOk;
+import 'package:fushi_cli/src/ctl_endpoint.dart';
+import 'package:fushi_cli/src/mcp/mcp_http.dart';
+import 'package:fushi_cli/src/mcp/mcp_server.dart';
 
 /// 配对令牌的环境变量（MCP 客户端配置里的 `env`）。
 const String kMcpTokenEnv = 'FUSHI_MCP_TOKEN';

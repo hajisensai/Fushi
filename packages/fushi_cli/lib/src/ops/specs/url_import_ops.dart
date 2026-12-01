@@ -14,8 +14,8 @@
 ///   [OpParamRole.remoteUrl]，声明即要求先确认；导入本身照常可撤销。
 library;
 
-import '../fushi_op.dart';
-import '../op_spec.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 abstract final class UrlImportOps {
   /// 路由根。

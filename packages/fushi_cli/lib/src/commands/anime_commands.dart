@@ -1,5 +1,5 @@
-import '../ctl_commands.dart';
-import '../ops/specs/anime_download_ops.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/specs/anime_download_ops.dart';
 
 /// `fushi_cli anime …`：动画下载计划（app 侧路由见
 /// `fushi/lib/src/ops/ctl_anime_download_routes.dart`）。新建计划仍走 app 的「下载动画」

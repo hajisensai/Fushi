@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'ctl_endpoint.dart';
-import 'ctl_protocol.dart';
+import 'package:fushi_cli/src/ctl_endpoint.dart';
+import 'package:fushi_cli/src/ctl_protocol.dart';
 
 /// 控制通道请求失败。[code] 取服务端的 `error` 字段；连不上时为 [kCtlErrorUnreachable]。
 class CtlException implements Exception {

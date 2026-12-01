@@ -1,0 +1,25 @@
+include: package:lints/recommended.yaml
+
+analyzer:
+  # 退出码是构造函数私有的 extension type `ExitCode`（lib/src/cli_output.dart）：静态类型是
+  # int 的值交不进去，strict-casts 再把「dynamic 隐式向下转换」这条路堵上——从 jsonDecode /
+  # Map<String, dynamic> 取出的值必须在边界处按类型解析，不能直接当 ExitCode（或任何具体
+  # 类型）用。守卫 test/cli_output_convention_guard_test.dart 要求每个 CLI 包都开着它。
+  language:
+    strict-casts: true
+  errors:
+    unnecessary_import: warning
+    unused_element: warning
+
+linter:
+  rules:
+    always_use_package_imports: true
+    avoid_relative_lib_imports: true
+    cancel_subscriptions: true
+    eol_at_end_of_file: true
+    only_throw_errors: true
+    prefer_single_quotes: true
+    use_rethrow_when_possible: true
+
+# 不挂 packages/fushi_lints 插件：它现有规则的作用域都不含本包，挂上去门会红
+# （「挂了插件的包必须有文件在作用域内」，packages/fushi_lints/CLAUDE.md）。

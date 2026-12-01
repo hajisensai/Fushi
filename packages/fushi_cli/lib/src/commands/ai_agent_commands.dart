@@ -1,7 +1,7 @@
 import 'package:args/args.dart';
 
-import '../agent_ask.dart';
-import '../cli_output.dart'
+import 'package:fushi_cli/src/agent_ask.dart';
+import 'package:fushi_cli/src/cli_output.dart'
     show
         ExitCode,
         kExitFailure,
@@ -9,7 +9,7 @@ import '../cli_output.dart'
         kExitProtocol,
         kExitTempFail,
         jsonLine;
-import '../ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// 终端版 AI 助手（spec `docs/specs/2026-10-26-ai-operations-agent-design.md` §8 P2），
 /// 挂在 `ai` 组下：
@@ -229,9 +229,10 @@ String? _entryLine(Map<Object?, Object?> e, bool json) {
       return '${e['text']}';
     case 'toolCall':
       final String tool = '${e['toolName']}';
-      if (status == 'failed')
+      if (status == 'failed') {
         return '  ✗ $tool：${e['errorCode'] ?? ''} ${e['resultPreview'] ?? ''}'
             .trimRight();
+      }
       if (status == 'declined') return '  – $tool：未执行';
       final String change = e['before'] != null || e['after'] != null
           ? '：${e['before'] ?? '∅'} → ${e['after'] ?? '∅'}'

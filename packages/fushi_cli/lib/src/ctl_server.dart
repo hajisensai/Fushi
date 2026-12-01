@@ -5,10 +5,10 @@ import 'dart:io';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 
-import 'ctl_endpoint.dart';
-import 'ctl_protocol.dart';
-import 'ctl_routes.dart';
-import 'mcp/mcp_http.dart';
+import 'package:fushi_cli/src/ctl_endpoint.dart';
+import 'package:fushi_cli/src/ctl_protocol.dart';
+import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/mcp/mcp_http.dart';
 
 /// app 侧实现的动作面。服务端只做鉴权、解析与状态码，不懂任何 app 语义。
 abstract interface class CtlDesktopHandler {
@@ -89,8 +89,9 @@ class CtlServer {
     _server = null;
     final CtlEndpoint? endpoint = _endpoint;
     _endpoint = null;
-    if (endpoint != null)
+    if (endpoint != null) {
       await deleteCtlEndpointIfOwned(stateDir, endpoint.pid);
+    }
     await server?.close(force: true);
   }
 
@@ -179,8 +180,9 @@ class CtlServer {
 
   Future<shelf.Response> _open(shelf.Request request) async {
     final String? target = await _stringField(request, 'target');
-    if (target == null)
+    if (target == null) {
       return _error(400, kCtlErrorBadRequest, message: 'target 缺失');
+    }
     if (!handler.status().initialised) return _error(409, kCtlErrorNotReady);
     final CtlOpenResult result = await handler.open(target);
     final CtlOpenKind? kind = result.kind;
@@ -192,8 +194,9 @@ class CtlServer {
 
   Future<shelf.Response> _lookup(shelf.Request request) async {
     final String? word = await _stringField(request, 'word');
-    if (word == null)
+    if (word == null) {
       return _error(400, kCtlErrorBadRequest, message: 'word 缺失');
+    }
     if (!handler.status().initialised) return _error(409, kCtlErrorNotReady);
     await handler.lookup(word);
     return _json(200, const <String, Object?>{'ok': true});

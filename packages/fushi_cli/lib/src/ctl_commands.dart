@@ -6,9 +6,10 @@ library;
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
-import 'cli_output.dart' show CommandIo, ExitCode, formatJson;
-import 'ops/fushi_op.dart' show OpParam;
-import 'ops/op_spec.dart';
+import 'package:fushi_cli/src/cli_output.dart'
+    show CommandIo, ExitCode, formatJson;
+import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 用法错误：CLI 打印 [message] 与该命令用法，退出码 64。
 class CtlUsageError implements Exception {

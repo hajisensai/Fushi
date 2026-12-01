@@ -17,15 +17,15 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 
-import 'cli_output.dart';
-import 'ctl_client.dart';
-import 'ctl_command_registry.dart';
-import 'ctl_commands.dart';
-import 'ctl_endpoint.dart';
-import 'ctl_launcher.dart';
-import 'ctl_paths.dart';
-import 'ctl_protocol.dart';
-import 'mcp/mcp_stdio_bridge.dart';
+import 'package:fushi_cli/src/cli_output.dart';
+import 'package:fushi_cli/src/ctl_client.dart';
+import 'package:fushi_cli/src/ctl_command_registry.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_endpoint.dart';
+import 'package:fushi_cli/src/ctl_launcher.dart';
+import 'package:fushi_cli/src/ctl_paths.dart';
+import 'package:fushi_cli/src/ctl_protocol.dart';
+import 'package:fushi_cli/src/mcp/mcp_stdio_bridge.dart';
 
 const Duration _defaultTimeout = Duration(seconds: 90);
 
@@ -382,8 +382,9 @@ class _Cli {
   }
 
   Future<ExitCode> _open(List<String> rest) async {
-    if (rest.length != 1)
+    if (rest.length != 1) {
       throw const _CliFailure(kExitUsage, '用法：fushi_cli open <路径|URL>');
+    }
     final String target = ctlAbsolutePath(rest.single);
     await _ensureReady();
     final CtlOpenKind? kind = await _client!.open(target);
@@ -397,8 +398,9 @@ class _Cli {
 
   Future<ExitCode> _lookup(List<String> rest) async {
     final String word = rest.join(' ').trim();
-    if (word.isEmpty)
+    if (word.isEmpty) {
       throw const _CliFailure(kExitUsage, '用法：fushi_cli lookup <词>');
+    }
     await _ensureReady();
     await _client!.lookup(word);
     _emit(<String, Object?>{'ok': true, 'word': word}, '已弹出查词：$word');

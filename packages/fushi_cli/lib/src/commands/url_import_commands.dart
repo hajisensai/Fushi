@@ -1,8 +1,8 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import '../ops/op_spec.dart';
-import '../ops/specs/url_import_ops.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
+import 'package:fushi_cli/src/ops/specs/url_import_ops.dart';
 
 /// `fushi_cli url …`：从 URL 导入视频（YouTube 等）（app 侧路由见 `fushi/lib/src/ops/ctl_url_import_routes.dart`）。
 ///
