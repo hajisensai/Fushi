@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:fushi_engine/pdf/pdf_raster.dart';
 import 'package:test/test.dart';
 
@@ -23,7 +25,7 @@ void main() {
     return (write: write, active: active, finished: finished);
   }
 
-  test('render 直接抛：先等在途写入落完再把 render 的异常原样抛出', () async {
+  test('render 直接抛：先等在途写入落完再抛 PdfRasterException，原异常作 cause', () async {
     final w = slowWriter(const Duration(milliseconds: 80));
     await expectLater(
       runPdfRasterPipeline<int>(
@@ -35,13 +37,19 @@ void main() {
         },
         write: w.write,
       ),
-      throwsA(isA<FormatException>()),
+      throwsA(
+        isA<PdfRasterException>().having(
+          (PdfRasterException e) => e.cause,
+          'cause',
+          isA<FormatException>(),
+        ),
+      ),
     );
     expect(w.active.single, 0, reason: '返回时不能还有写入在途');
     expect(w.finished, unorderedEquals(<int>[0, 1]));
   });
 
-  test('render 返回 null：同样先排空再抛 StateError', () async {
+  test('render 返回 null：同样先排空再抛 PdfRasterException', () async {
     final w = slowWriter(const Duration(milliseconds: 80));
     await expectLater(
       runPdfRasterPipeline<int>(
@@ -50,13 +58,19 @@ void main() {
         render: (int i) async => i == 1 ? null : i,
         write: w.write,
       ),
-      throwsA(isA<StateError>()),
+      throwsA(
+        isA<PdfRasterException>().having(
+          (PdfRasterException e) => e.cause,
+          'cause',
+          isNull,
+        ),
+      ),
     );
     expect(w.active.single, 0);
     expect(w.finished, <int>[0]);
   });
 
-  test('某页写入失败：不再渲染后续页，排空后抛 StateError', () async {
+  test('某页写入失败：不再渲染后续页，排空后抛 PdfRasterException，原异常作 cause', () async {
     final List<int> rendered = <int>[];
     await expectLater(
       runPdfRasterPipeline<int>(
@@ -67,10 +81,16 @@ void main() {
           return i;
         },
         write: (int pixels, int page) async {
-          if (page == 1) throw StateError('disk full');
+          if (page == 1) throw const FileSystemException('disk full');
         },
       ),
-      throwsA(isA<StateError>()),
+      throwsA(
+        isA<PdfRasterException>().having(
+          (PdfRasterException e) => e.cause,
+          'cause',
+          isA<FileSystemException>(),
+        ),
+      ),
     );
     expect(rendered, <int>[0, 1]);
   });

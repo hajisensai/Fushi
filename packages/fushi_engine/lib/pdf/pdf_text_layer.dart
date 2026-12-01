@@ -7,7 +7,7 @@ library;
 
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
-import 'package:fushi_engine/pdf/pdfium_runtime.dart';
+import 'package:fushi_engine/pdf/src/pdf_document_open.dart';
 import 'package:pdfrx_engine/pdfrx_engine.dart';
 
 /// 读 [pdfPath] 每一页的文字层，按 [pageSizes]（对应页图的像素尺寸）换算成页图坐标。

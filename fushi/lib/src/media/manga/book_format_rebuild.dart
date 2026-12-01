@@ -343,10 +343,10 @@ abstract final class BookFormatRebuild {
         staging,
         onProgress: onProgress,
       );
-    } on PdfDocumentUnreadableException catch (e) {
-      throw MangaImportException(e.reason);
-    } on StateError catch (e) {
-      throw MangaImportException(e.message);
+    } on PdfDocumentUnreadableException catch (e, stack) {
+      Error.throwWithStackTrace(MangaImportException(e.reason), stack);
+    } on PdfRasterException catch (e, stack) {
+      Error.throwWithStackTrace(MangaImportException(e.toString()), stack);
     }
   }
 

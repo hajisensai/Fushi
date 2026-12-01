@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/cover_file_writer.dart'
     show CoverImageInvalidException, writeCoverBytesAtomically;
 import 'package:fushi_engine/pdf/pdf_raster.dart';
 import 'package:fushi_engine/pdf/pdfium_runtime.dart';
+import 'package:fushi_engine/pdf/src/pdf_document_open.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;

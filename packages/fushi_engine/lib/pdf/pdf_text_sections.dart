@@ -6,7 +6,7 @@ import 'dart:async';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
-import 'package:fushi_engine/pdf/pdfium_runtime.dart';
+import 'package:fushi_engine/pdf/src/pdf_document_open.dart';
 import 'package:fushi_engine/sync/pdf_sync_package.dart' show pdfBookFilePath;
 import 'package:pdfrx_engine/pdfrx_engine.dart';
 

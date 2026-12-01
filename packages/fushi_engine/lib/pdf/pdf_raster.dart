@@ -21,6 +21,7 @@ import 'package:fushi_compute/fushi_compute.dart'
     show FfcBgraEncoding, FushiComputeImage;
 import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
 import 'package:fushi_engine/pdf/pdfium_runtime.dart';
+import 'package:fushi_engine/pdf/src/pdf_document_open.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:pdfrx_engine/pdfrx_engine.dart';
@@ -71,7 +72,7 @@ Future<int> pdfPageCount(String pdfPath) async {
 }
 
 /// 把 [pdfPath] 的每一页栅格化成 JPEG（宽 [targetWidth]）写进 [outDir]（[pdfPageImageName]），
-/// 返回页数。任何一页渲染 / 编码失败即整体抛错（半本漫画比转化失败更糟）；打不开 / 没有页抛
+/// 返回页数。任何一页渲染 / 编码失败即整体抛 [PdfRasterException]（半本漫画比转化失败更糟）；打不开 / 没有页抛
 /// [PdfDocumentUnreadableException]。[onProgress] 按页落盘的完成数回报。返回或抛出时没有任何后台编码还在写
 /// [outDir]（见 [runPdfRasterPipeline]）。
 Future<int> rasterizeDocumentToJpegs(
@@ -108,7 +109,8 @@ Future<int> rasterizeDocumentToJpegs(
 /// 不变式：**不论从哪条路径退出**（[render] 返回 null、[render] 直接抛、某页 [write] 失败），
 /// 返回 / 抛出之前都先排空在途的 [write]。调用方失败后会立刻清掉输出目录（`BookFormatRebuild`
 /// 清 staging）：还有 isolate 在写的话，Windows 上文件被占删不掉、留下 `.tmp-*` 残留，别的平台
-/// 上 isolate 会在目录删掉之后才写进去。[render] 的异常原样抛出；其余失败抛 [StateError]。
+/// 上 isolate 会在目录删掉之后才写进去。三条失败路径（[render] 返回 null、[render] 抛出、某页
+/// [write] 失败）一律抛 [PdfRasterException]：原异常进 [PdfRasterException.cause]，抛出时带原调用栈。
 @visibleForTesting
 Future<void> runPdfRasterPipeline<P extends Object>({
   required int total,
@@ -119,21 +121,41 @@ Future<void> runPdfRasterPipeline<P extends Object>({
 }) async {
   final int limit = math.max(1, maxInFlight);
   final Set<Future<void>> inFlight = <Future<void>>{};
-  final List<Object> failures = <Object>[];
+  final List<(PdfRasterException, StackTrace)> failures =
+      <(PdfRasterException, StackTrace)>[];
   int done = 0;
   try {
     for (int i = 0; i < total && failures.isEmpty; i++) {
-      final P? pixels = await render(i);
-      if (pixels == null) {
-        failures.add('render failed on page ${i + 1}');
+      final P? pixels;
+      try {
+        pixels = await render(i);
+      } catch (e, stack) {
+        failures.add((
+          PdfRasterException('render failed on page ${i + 1}', cause: e),
+          stack,
+        ));
         break;
       }
+      if (pixels == null) {
+        failures.add((
+          PdfRasterException('render returned no image on page ${i + 1}'),
+          StackTrace.current,
+        ));
+        break;
+      }
+      final int page = i;
       late final Future<void> job;
-      job = write(pixels, i)
+      job = write(pixels, page)
           .then(
             (_) => onProgress?.call(++done, total),
             onError: (Object e, StackTrace stack) {
-              failures.add(e);
+              failures.add((
+                PdfRasterException(
+                  'encode / write failed on page ${page + 1}',
+                  cause: e,
+                ),
+                stack,
+              ));
               engineLog.log('PdfRaster.encodePage', e, stack);
             },
           )
@@ -144,12 +166,29 @@ Future<void> runPdfRasterPipeline<P extends Object>({
       }
     }
   } finally {
-    // 每个 job 自己吞掉 write 的错误（记进 failures），这里的 wait 不会抛，不会盖掉 render 的异常。
+    // 每个 job 自己吞掉 write 的错误（记进 failures），这里的 wait 不会抛。
     await Future.wait(inFlight.toList());
   }
   if (failures.isNotEmpty) {
-    throw StateError('Could not rasterise PDF: ${failures.first}');
+    final (PdfRasterException error, StackTrace stack) = failures.first;
+    Error.throwWithStackTrace(error, stack);
   }
+}
+
+/// 整本栅格化失败：某页渲染不出图、渲染抛错，或编码 / 落盘失败。调用方（`BookFormatRebuild`）只认
+/// 这个类型与 [PdfDocumentUnreadableException] 报导入失败，不拿通用的 [StateError] 兜底。
+class PdfRasterException implements Exception {
+  const PdfRasterException(this.message, {this.cause});
+
+  final String message;
+
+  /// 原异常（渲染 / 编码 / 写文件抛出的那个）；渲染返回 null 时为 null。
+  final Object? cause;
+
+  @override
+  String toString() => cause == null
+      ? 'Could not rasterise PDF: $message'
+      : 'Could not rasterise PDF: $message ($cause)';
 }
 
 /// 一页渲染结果：像素已从 PDFium 的缓冲搬进可零拷贝转交给后台 isolate 的 [bgra]。
