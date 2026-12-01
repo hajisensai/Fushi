@@ -1373,8 +1373,16 @@ class FushiDatabase extends _$FushiDatabase
 
   /// 偏好键登记表：偏好写库入口按键类别（[PrefKeyRegistry.signalsOtherProcesses]）决定
   /// 这次写要不要抬跨进程水位 [prefsVersionKey]（架构重构 F5 第一步）。null = 本库的
-  /// 开库方没有登记表（无头服务端、测试、只读打开的包内库）：每个键都按未登记处理，即按
-  /// 设置抬——保守，别的进程最多多重载一次。
+  /// 开库方没有登记表（无头服务端、备份 / 恢复临时开的库、聚合同步共享 isolate、测试）：
+  /// 每个键都按未登记处理，即按设置抬——保守，别的进程最多多重载一次，不影响正确性。
+  ///
+  /// 注意这**不等于**改前现状：改前只有 `setPref` 一系抬水位，`deletePref` /
+  /// `deletePrefs` / `putPrefRowUnstamped` / `writePrefRowsDirect` 不抬；现在不传登记表
+  /// 时这几个入口也抬（统一按键类别判，不再按入口判）。
+  ///
+  /// 过渡形态（F5a → P0）：设计里登记表由 `DatabaseHostContext.prefRegistry` 在构造时
+  /// 必填。清理条件：P0（`DatabaseHostContext`）合入后改成从宿主上下文必填取，删掉本
+  /// 可空参数与 null 分支。
   final PrefKeyRegistry? prefRegistry;
 
   /// 本库实例上的后台写库工作（换库的生命周期边界，见 [DatabaseBackgroundWork]）。
