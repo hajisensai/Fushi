@@ -456,7 +456,7 @@ void main() {
         'TITLEBODY',
         for (int i = 0; i < 7; i++) 'extra$i',
       ]);
-      expect(cache.store['nested/0'], same(results.single));
+      expect(cache.store['b/0'], same(results.single));
     });
   });
 

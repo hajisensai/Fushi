@@ -297,25 +297,26 @@ Stream<MangaOcrVolumeEvent> _perPageExecutor(
   }
 }
 
+// 外部 / 远程两条也必须 `yield*` 映射后的流、不在 async* 里 `await for`：挂在
+// await for 上时取消订阅传不到底层（要等下一个事件走到 yield 才收尾，BUG-4800），
+// 向导前台取消时 host 端清理就晚一拍甚至不发生。
 Stream<MangaOcrBackgroundEvent> mangaOcrExternalEvents(
   MangaOcrJobSpec spec,
 ) async* {
-  await for (final MokuroRunEvent event in spec.engines.externalRunner!.run(
-    spec.imageDirPath,
-  )) {
-    if (event.finished) {
-      yield MangaOcrBackgroundEvent.finished(
-        pagesTotal: event.total,
-        resultPath: event.mokuroPath!,
-        external: true,
+  yield* spec.engines.externalRunner!
+      .run(spec.imageDirPath)
+      .map(
+        (MokuroRunEvent event) => event.finished
+            ? MangaOcrBackgroundEvent.finished(
+                pagesTotal: event.total,
+                resultPath: event.mokuroPath!,
+                external: true,
+              )
+            : MangaOcrBackgroundEvent.progress(
+                pagesDone: event.done,
+                pagesTotal: event.total,
+              ),
       );
-    } else {
-      yield MangaOcrBackgroundEvent.progress(
-        pagesDone: event.done,
-        pagesTotal: event.total,
-      );
-    }
-  }
 }
 
 Stream<MangaOcrBackgroundEvent> mangaOcrRemoteEvents(
@@ -327,26 +328,27 @@ Stream<MangaOcrBackgroundEvent> mangaOcrRemoteEvents(
   }
   // 远程 finished 事件不带页数（done/total 恒 0）：用前面进度事件报过的总页数。
   int pagesTotal = 0;
-  await for (final MangaOcrRemoteEvent event in spec.engines.remoteRunner!.run(
-    target: target,
-    imageDirPath: spec.imageDirPath,
-    volumeTitle: spec.volumeTitle,
-  )) {
-    if (event.finished) {
-      yield MangaOcrBackgroundEvent.finished(
-        pagesTotal: pagesTotal,
-        resultPath: event.mangaJsonPath!,
-        external: false,
-      );
-    } else {
-      if (event.total > 0) pagesTotal = event.total;
-      // 上传与 host 识别是两段各自从 0 数到总页数的进度：阶段必须带出去，否则
-      // 消费方只看到同一条进度走完又从 0 再走一遍（BUG-3605）。
-      yield MangaOcrBackgroundEvent.progress(
-        pagesDone: event.done,
-        pagesTotal: event.total,
-        uploading: event.uploading,
-      );
-    }
-  }
+  yield* spec.engines.remoteRunner!
+      .run(
+        target: target,
+        imageDirPath: spec.imageDirPath,
+        volumeTitle: spec.volumeTitle,
+      )
+      .map((MangaOcrRemoteEvent event) {
+        if (event.finished) {
+          return MangaOcrBackgroundEvent.finished(
+            pagesTotal: pagesTotal,
+            resultPath: event.mangaJsonPath!,
+            external: false,
+          );
+        }
+        if (event.total > 0) pagesTotal = event.total;
+        // 上传与 host 识别是两段各自从 0 数到总页数的进度：阶段必须带出去，否则
+        // 消费方只看到同一条进度走完又从 0 再走一遍（BUG-3605）。
+        return MangaOcrBackgroundEvent.progress(
+          pagesDone: event.done,
+          pagesTotal: event.total,
+          uploading: event.uploading,
+        );
+      });
 }
