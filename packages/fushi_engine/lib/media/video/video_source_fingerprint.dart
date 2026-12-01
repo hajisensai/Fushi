@@ -304,7 +304,7 @@ class VideoSourceFingerprint {
         absolutePath,
         cancel: FfcCancelFlag.attach(cancelAddress),
       );
-    } on FfcCancelledException {
+    } on FfcCallCancelled {
       return null;
     }
     if (!_sameFileState(stat, await File(absolutePath).stat())) {

@@ -404,7 +404,7 @@ Future<String> ffcSha256File(String path, {FushiCompute? library}) async {
 ///
 /// 给了 [cancel] 就走可取消的 `ffc_hash_sha256_file_cancellable`：别的 isolate 对同一面
 /// 标志 [FfcCancelFlag.cancel] 后，原生侧在读下一块（1 MiB）之前停下、关文件，这里抛
-/// [FfcCancelledException]（调用前已取消则不开文件直接抛）。
+/// [FfcCallCancelled]（带 `path`）。
 ///
 /// 打不开 / 读失败抛 [FileSystemException]；库不可用抛 [FushiComputeUnavailableError]。
 String ffcSha256FileSync(
@@ -424,16 +424,6 @@ String ffcSha256FileSync(
     );
     return _hex(out.asTypedListOutOfLine(32), 0, 32);
   });
-}
-
-/// 整文件哈希被 [FfcCancelFlag] 取消（原生侧已停下、已关文件）。
-final class FfcCancelledException implements Exception {
-  const FfcCancelledException(this.path);
-
-  final String path;
-
-  @override
-  String toString() => 'FfcCancelledException: hashing cancelled ($path)';
 }
 
 /// 跨 isolate 的取消标志：原生内存里一个 4 字节对齐的 `u32`（初值 0），交给
@@ -460,7 +450,7 @@ final class FfcCancelFlag {
   /// 在另一个 isolate 里包住 [create] 出来的那面标志（同一进程，按 [address]）。不持有
   /// 内存，不能 [dispose]。
   factory FfcCancelFlag.attach(int address, {FushiCompute? library}) {
-    if (address == 0) throw ArgumentError.value(address, 'address');
+    if (address == 0) throw ContractError('FfcCancelFlag.attach: address is 0');
     return FfcCancelFlag._(
       Pointer<Uint32>.fromAddress(address),
       _HashBindings.of(library ?? FushiCompute.require()),
@@ -527,11 +517,9 @@ void _fileHashCall(
   final Pointer<Uint8> pathPtr = arena<Uint8>(max(bytes.length, 1));
   pathPtr.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
   final int status = call(pathPtr, bytes.length, arena<Uint64>());
-  if (status == FfcStatus.ioError) {
-    throw FileSystemException('Cannot read file for hashing', path);
+  if (status != FfcStatus.ok) {
+    throwFfcStatus('ffc_hash_*_file', status, path: path);
   }
-  if (status == FfcStatus.cancelled) throw FfcCancelledException(path);
-  FfcStreamingHash._checkStatus(status);
 }
 
 String _hex(Uint8List bytes, int start, int end) {

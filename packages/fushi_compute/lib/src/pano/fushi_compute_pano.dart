@@ -77,17 +77,6 @@ typedef _FrameC =
 typedef _FrameDart =
     int Function(Pointer<Void>, double, double, double, double, Pointer<Size>);
 
-/// `ffc_pano_*` 失败（参数表不合法、原生 panic）。
-final class FfcPanoException implements Exception {
-  const FfcPanoException(this.operation, this.status);
-
-  final String operation;
-  final int status;
-
-  @override
-  String toString() => 'FfcPanoException: $operation failed (status $status)';
-}
-
 /// 全景模式：首页可操作（星系开场，拉近变球幕）/ 分享用的 16 秒开场动画。
 enum FfcPanoMode {
   interactive(0),
@@ -272,7 +261,7 @@ final class FfcPanorama implements Finalizable {
     });
   }
 
-  /// 建图（一次 FFI 交完所有表）。参数不合法抛 [FfcPanoException]。
+  /// 建图（一次 FFI 交完所有表）。失败状态码经 [throwFfcStatus] 翻成失败类型（表是本进程造的，参数不合法是编程错误）。
   factory FfcPanorama.create(FfcPanoScene scene) {
     final _PanoBindings b = _PanoBindings.instance;
     final Pointer<Float> rects = _copyF32(scene.cellRects);
@@ -405,7 +394,7 @@ final class FfcPanorama implements Finalizable {
   }
 
   static void _check(String op, int rc) {
-    if (rc != FfcStatus.ok) throw FfcPanoException(op, rc);
+    if (rc != FfcStatus.ok) throwFfcStatus(op, rc);
   }
 
   static Pointer<Float> _copyF32(Float32List src) {

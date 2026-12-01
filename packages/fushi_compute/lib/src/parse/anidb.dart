@@ -571,8 +571,9 @@ final class AniDbCatalogBuilderNative implements Finalizable {
   }
 
   void _status(int status, String symbol) {
-    if (status == FfcStatus.badInput) throw _error();
-    _check(status, symbol);
+    if (status != FfcStatus.ok) {
+      throwFfcStatus(symbol, status, inputFailure: (_) => _error());
+    }
   }
 
   /// 喂一块解压后的字节。
@@ -1039,19 +1040,24 @@ FfcXmlElement parseAniDbAnimeXml(String xml) {
   final Pointer<Uint16> input = n.units(xml.length);
   _AniDbNative.write(input, 0, xml);
   final int status = n.animeXml(input, xml.length, n.bytesOut, n.sizeOut);
-  if (status == FfcStatus.badInput) {
-    final Uint8List bytes = n.takeBytes();
-    final ByteData data = ByteData.sublistView(bytes);
-    final List<String> items = _decodeStringList(bytes, 8);
-    throw FfcXmlParseError(
-      kind: data.getUint32(0, Endian.little),
-      position: data.getUint32(4, Endian.little),
-      message: items[0],
-      expectedName: items[1],
-      actualName: items[2],
+  if (status != FfcStatus.ok) {
+    throwFfcStatus(
+      'ffc_parse_anidb_anime_xml',
+      status,
+      inputFailure: (_) {
+        final Uint8List bytes = n.takeBytes();
+        final ByteData data = ByteData.sublistView(bytes);
+        final List<String> items = _decodeStringList(bytes, 8);
+        return FfcXmlParseError(
+          kind: data.getUint32(0, Endian.little),
+          position: data.getUint32(4, Endian.little),
+          message: items[0],
+          expectedName: items[1],
+          actualName: items[2],
+        );
+      },
     );
   }
-  _check(status, 'ffc_parse_anidb_anime_xml');
   final _FfcXmlDocument doc = _FfcXmlDocument(n.takeBytes());
   for (int i = 0; i < doc.parents.length; i++) {
     if (doc.parents[i] < 0) return doc.elements[i];

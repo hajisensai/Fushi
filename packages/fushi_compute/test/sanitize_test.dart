@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:test/test.dart';
 
 const String kHeadStart =
@@ -470,7 +471,7 @@ void main() {
   test('unknown step bits are rejected', () {
     expect(
       () => _native.chapterHtml(Uint8List(0), steps: 0x10),
-      throwsA(isA<StateError>()),
+      throwsA(isA<ContractError>()),
     );
   });
 }

@@ -118,7 +118,7 @@ final class FushiComputeText {
   /// 返回同序的映射，第 k 个长 `a[k].length + 1`：`map[i]` = `a[k][i]` 在 `b[k]` 里对应的
   /// 位置（删除的字符指向下一个对应位置），`map[a.length] = b.length`，单调不减。
   /// `a.length * b.length > maxCells` 的那一对退化为按比例线性映射。原生侧返回非 0
-  /// 状态码时抛 [StateError]。
+  /// 状态码时经 [throwFfcStatus] 定型（参数不合法 → `ContractError`）。
   List<Int32List> alignPositions(
     List<String> a,
     List<String> b, {
@@ -194,7 +194,8 @@ final class FushiComputeText {
   ///
   /// [base] 是归一化后的全书基底轨，[sectionStarts] 各节起点（首项 0、单调不减、
   /// 至少一节）；[cueTexts] 是归一化后的 cue 文本，[cueFlags] 同序标志位。
-  /// [intParams] 按 [CueMatchIntParam] 顺序。原生侧返回非 0 状态码时抛 [StateError]。
+  /// [intParams] 按 [CueMatchIntParam] 顺序。原生侧返回非 0 状态码时经 [throwFfcStatus] 定型
+  /// （参数不合法 → `ContractError`）。
   List<CueMatchWindowResult> match({
     required String base,
     required Int32List sectionStarts,

@@ -120,12 +120,14 @@ final class FribbNative {
         errorKind,
         errorOffset,
       );
-      if (status == FfcStatus.badInput) {
-        if (errorKind.value == 2) throw const FfcFribbNotAList();
-        throw FfcFribbInvalidJson(errorOffset.value);
-      }
       if (status != FfcStatus.ok) {
-        throwFfcStatus('ffc_parse_fribb_entries', status);
+        throwFfcStatus(
+          'ffc_parse_fribb_entries',
+          status,
+          inputFailure: (_) => errorKind.value == 2
+              ? const FfcFribbNotAList()
+              : FfcFribbInvalidJson(errorOffset.value),
+        );
       }
       final Pointer<Uint8> ptr = outPtr.value;
       final int len = outLen.value;

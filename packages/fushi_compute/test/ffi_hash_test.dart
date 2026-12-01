@@ -186,7 +186,7 @@ void main() {
       await Isolate.run(() => FfcCancelFlag.attach(address).cancel());
       expect(
         () => ffcSha256FileSync(file.path, cancel: flag),
-        throwsA(isA<FfcCancelledException>()),
+        throwsA(isA<FfcCallCancelled>()),
       );
       // 没给标志的调用不受影响。
       expect(

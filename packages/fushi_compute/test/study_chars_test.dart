@@ -6,6 +6,7 @@
 library;
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:test/test.dart';
 
 /// 旧 Dart 正则实现（Unicode 属性正则逐码点判定）对 0..0x10FFFF 每个码点的类字节做
@@ -98,7 +99,7 @@ void main() {
     );
     expect(
       () => StudyCharsNative.instance.prefixTotals(text, const <int>[5, 2]),
-      throwsStateError,
+      throwsA(isA<ContractError>()),
     );
   });
 

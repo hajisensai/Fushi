@@ -210,7 +210,7 @@ class FushiComputeGal {
 
   /// `_measure` 的像素部分：先缩到宽 ≤ 1600（最近邻），再按 6 种墨迹模式各测一次。
   /// [rect] 是搜索框归一化的 ltrb。返回按模式顺序的结果，找不到行的模式为 null。搜索框落到
-  /// 图外抛 [RangeError]（同旧 `getPixel` 越界）。
+  /// 图外抛 [FormatException]（搜索框来自校准数据，是运行期输入）。
   List<FfcGalInk?> measureInk(
     FfcGalPixels image, {
     required double left,
@@ -238,10 +238,17 @@ class FushiComputeGal {
         outPtr,
         outLen,
       );
-      if (status == FfcStatus.invalidArgument) {
-        throw RangeError('calibration search rect lies outside the capture');
+      if (status < 0) {
+        // 搜索框来自校准数据（运行期），落到图外是输入被拒收，不是绑定契约被破坏。
+        throwFfcStatus(
+          'ffc_gal_measure_ink',
+          status,
+          inputFailure: (_) => const FormatException(
+            'calibration search rect lies outside the capture',
+          ),
+          inputStatuses: const <int>{FfcStatus.invalidArgument},
+        );
       }
-      _check('ffc_gal_measure_ink', status);
       final Pointer<Uint8> blob = outPtr.value;
       final int n = outLen.value;
       try {

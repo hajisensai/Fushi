@@ -21,36 +21,58 @@ abstract final class FfcStatus {
   static const int panic = -100;
 }
 
-/// 把 fushi_compute 原生调用的失败状态码翻成失败类型。各域绑定一律经它抛，不再各自
-/// `throw StateError(...)`——`StateError` 说不清是运行期失败还是编程错误（BUG-5657）。
+/// 把 fushi_compute 原生调用的失败状态码翻成失败类型——**唯一**的映射：各域绑定的非 ok 状态
+/// 码一律经它抛，不在调用点各判各的（`test/ffc_status_single_mapping_guard_test.dart` 钉住）。
+/// 不再各自 `throw StateError(...)`——`StateError` 说不清是运行期失败还是编程错误（BUG-5657）。
 ///
 /// * [FfcStatus.badInput]：内核拒收输入数据（文件 / 源站 / 用户内容）→ [FormatException]，
-///   运行期失败；
-/// * [FfcStatus.ioError]：读写文件失败 → [FileSystemException]，运行期失败；
-/// * [FfcStatus.cancelled]：调用方取消 → [FfcCallCancelled]，运行期；
-/// * 其余（空指针 / 参数非法 / 缓冲区不够 / panic / 未知码）：Dart 绑定与内核之间的契约被
-///   破坏，是编程错误 → [InvariantError]，穿过 `on Exception` 边界进未处理异常报告。
-Never throwFfcStatus(String symbol, int status) {
+///   运行期失败；按域细化时给 [inputFailure]（按状态码造：AES 解密的「填充非法」、AniDB
+///   目录解析的错误种类），它造出的必须是 [Exception]——域的细化只在这一个参数里，不在调用点
+///   另判；
+/// * [FfcStatus.ioError]：读写文件失败 → [FileSystemException]（带 [path]），运行期失败；
+/// * [FfcStatus.cancelled]：调用方取消 → [FfcCallCancelled]，运行期——取消只有这一个类型；
+/// * [inputStatuses] 里的其余码：这个域的内核按**输入数据**拒收（例如 galcal 的搜索框落到图外
+///   返回 [FfcStatus.invalidArgument]，搜索框来自校准数据）→ 同 [FfcStatus.badInput]；
+/// * [FfcStatus.invalidArgument]（不在 [inputStatuses] 里时）：调用方交了不合法的参数，违反
+///   调用契约 → [ContractError]，编程错误；
+/// * 其余（空指针 / 缓冲区不够 / panic / 未知码）：Dart 绑定与内核之间的契约被破坏，是编程
+///   错误 → [InvariantError]。两种编程错误都穿过 `on Exception` 边界进未处理异常报告。
+Never throwFfcStatus(
+  String symbol,
+  int status, {
+  String? path,
+  Exception Function(int status)? inputFailure,
+  Set<int> inputStatuses = const <int>{},
+}) {
+  if (status == FfcStatus.badInput || inputStatuses.contains(status)) {
+    throw inputFailure?.call(status) ??
+        FormatException('$symbol rejected its input (status $status)');
+  }
   switch (status) {
-    case FfcStatus.badInput:
-      throw FormatException('$symbol rejected its input (status $status)');
+    case FfcStatus.invalidArgument:
+      throw ContractError('$symbol: invalid argument (status $status)');
     case FfcStatus.ioError:
-      throw FileSystemException('$symbol failed with an I/O error');
+      throw FileSystemException('$symbol failed with an I/O error', path);
     case FfcStatus.cancelled:
-      throw FfcCallCancelled(symbol);
+      throw FfcCallCancelled(symbol, path: path);
     default:
       throw InvariantError('$symbol failed with status $status');
   }
 }
 
-/// 原生调用被调用方取消（[FfcStatus.cancelled]）。
+/// 原生调用被调用方取消（[FfcStatus.cancelled]，例如整文件哈希的 `FfcCancelFlag` 被置位：
+/// 原生侧已停下、已关文件）。fushi_compute 里取消只有这一个类型。
 final class FfcCallCancelled implements Exception {
-  const FfcCallCancelled(this.symbol);
+  const FfcCallCancelled(this.symbol, {this.path});
 
   final String symbol;
 
+  /// 被取消的调用正在处理的文件（有的话）。
+  final String? path;
+
   @override
-  String toString() => 'FfcCallCancelled: $symbol';
+  String toString() =>
+      'FfcCallCancelled: $symbol${path == null ? '' : ' ($path)'}';
 }
 
 /// fushi_compute 原生库加载失败（或缺某个域的符号）。

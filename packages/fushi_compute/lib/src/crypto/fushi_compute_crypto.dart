@@ -213,21 +213,23 @@ final class FushiComputeCrypto implements Finalizable {
 
   /// AES-CBC + PKCS7 解密 [data]（key 16 / 24 / 32 字节，[iv] 16 字节）。
   ///
-  /// 异常形态与原 pointycastle `PaddedBlockCipherImpl` 一致：长度不是块长整数倍、
-  /// key / IV 长度非法、填充非法都抛 [ArgumentError]。
+  /// 密文、key、IV 都来自源站（HLS 分片与它的 key URI、漫画源的密文），是运行期数据：
+  /// 长度不是块长整数倍、key / IV 长度非法、填充非法都抛 [FormatException]（消息与原
+  /// pointycastle `PaddedBlockCipherImpl` 的一致），由下载 / 源的错误边界按「这一片解不了」
+  /// 处理。
   Uint8List aesCbcPkcs7Decrypt(Uint8List data, Uint8List key, Uint8List iv) {
     if (key.length != 16 && key.length != 24 && key.length != 32) {
-      throw ArgumentError('Key length not 128/192/256 bits.');
+      throw const FormatException('Key length not 128/192/256 bits.');
     }
     if (iv.length != 16) {
-      throw ArgumentError(
+      throw const FormatException(
         'Initialization vector must be the same length as block size',
       );
     }
-    // 空输入：pointycastle 在这里抛的是 RangeError（它自己的越界 bug），这里统一成
-    // ArgumentError；两者对调用方都是「这个分片解不了」。
+    // 空输入：pointycastle 在这里抛的是 RangeError（它自己的越界 bug），这里与长度不整的
+    // 情形一样；两者对调用方都是「这个分片解不了」。
     if (data.isEmpty || data.length % 16 != 0) {
-      throw ArgumentError(
+      throw const FormatException(
         "Input data length must be a multiple of cipher's block size",
       );
     }
@@ -245,11 +247,13 @@ final class FushiComputeCrypto implements Finalizable {
       _outLen,
     );
     _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code == FfcStatus.badInput) {
-      throw ArgumentError('Invalid or corrupted pad block');
-    }
     if (code != FfcStatus.ok) {
-      throwFfcStatus('ffc_crypto_aes_cbc_pkcs7_decrypt', code);
+      throwFfcStatus(
+        'ffc_crypto_aes_cbc_pkcs7_decrypt',
+        code,
+        inputFailure: (_) =>
+            const FormatException('Invalid or corrupted pad block'),
+      );
     }
     return Uint8List.fromList(Uint8List.sublistView(view, 0, _outLen.value));
   }
@@ -329,14 +333,8 @@ final class FushiComputeCrypto implements Finalizable {
     _loadScalar(privateKey);
     final int code = _p256PublicKey(_scalarBuf, _pointBuf);
     _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code == FfcStatus.invalidArgument) {
-      throw ContractError.value(
-        privateKey,
-        'privateKey',
-        'scalar out of range',
-      );
-    }
     if (code != FfcStatus.ok) {
+      // invalidArgument = 标量不在 [1, n-1]：调用方违约 → ContractError（见 throwFfcStatus）。
       throwFfcStatus('ffc_crypto_p256_public_key', code);
     }
     return Uint8List.fromList(_pointBuf.asTypedListOutOfLine(65));
@@ -351,14 +349,8 @@ final class FushiComputeCrypto implements Finalizable {
       msg.asTypedListOutOfLine(message.length).setAll(0, message);
     final int code = _p256Sign(_scalarBuf, msg, message.length, _sigBuf);
     _scalarBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
-    if (code == FfcStatus.invalidArgument) {
-      throw ArgumentError.value(
-        privateKey,
-        'privateKey',
-        'scalar out of range',
-      );
-    }
     if (code != FfcStatus.ok) {
+      // invalidArgument = 标量不在 [1, n-1]：调用方违约 → ContractError（见 throwFfcStatus）。
       throwFfcStatus('ffc_crypto_p256_sign_sha256', code);
     }
     return Uint8List.fromList(_sigBuf.asTypedListOutOfLine(64));

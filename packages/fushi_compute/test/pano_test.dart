@@ -6,6 +6,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:test/test.dart';
 
 /// n 部作品（封面格 0..n-1，页 0）+ 每部 m 个词 + u 个无主词；每词 2 字形（细 / 字心 / 描边 3 格，页 1）。
@@ -62,13 +63,8 @@ void main() {
     );
     expect(
       () => FfcPanorama.create(bad),
-      throwsA(
-        isA<FfcPanoException>().having(
-          (FfcPanoException e) => e.status,
-          'status',
-          FfcStatus.invalidArgument,
-        ),
-      ),
+      // invalidArgument 经 throwFfcStatus 定型成 ContractError（表是本进程造的）。
+      throwsA(isA<ContractError>()),
     );
   });
 

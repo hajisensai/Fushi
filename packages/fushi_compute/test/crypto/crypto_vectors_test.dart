@@ -203,11 +203,13 @@ void main() {
             input.iv,
           );
           got = <String, Object?>{'length': out.length, 'sha256': _sha(out)};
-        } on ArgumentError catch (e) {
+        } on FormatException catch (e) {
+          // 参照实现（pointycastle）抛 ArgumentError；这里的输入是源站数据，原生绑定按运行期
+          // 失败抛 FormatException，消息逐字一致（BUG-5711）。
           got = <String, Object?>{'error': 'ArgumentError: ${e.message}'};
         }
         if (input.name == 'empty_input') {
-          // pointycastle 对空输入抛 RangeError（越界 bug），原生绑定统一成 ArgumentError：
+          // pointycastle 对空输入抛 RangeError（越界 bug），原生绑定与长度不整同一种失败：
           // 两边都是「分片解不了」。
           expect(want['error'], startsWith('RangeError'));
           expect(got, <String, Object?>{

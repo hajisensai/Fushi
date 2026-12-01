@@ -1470,10 +1470,16 @@ class FushiComputeImage {
         outLen,
       );
       if (status == FfcStatus.badInput) return null;
-      if (status == FfcStatus.invalidArgument) {
-        throw UnsupportedError('Infinity or NaN toInt');
+      if (status < 0) {
+        // 框来自检测模型的输出（运行期），坐标是 Infinity / NaN 时内核按输入拒收。
+        throwFfcStatus(
+          'ffc_image_ai_crops',
+          status,
+          inputStatuses: const <int>{FfcStatus.invalidArgument},
+          inputFailure: (_) =>
+              const FormatException('ai crop box is Infinity or NaN'),
+        );
       }
-      _check('ffc_image_ai_crops', status);
       final Uint8List blob = _takeBytes(outPtr, outLen);
       final ByteData view = ByteData.sublistView(blob);
       final List<Uint8List?> crops = <Uint8List?>[];
@@ -1550,10 +1556,16 @@ class FushiComputeImage {
         outPtr,
         outLen,
       );
-      if (status == FfcStatus.invalidArgument) {
-        throw UnsupportedError('Infinity or NaN toInt');
+      if (status < 0) {
+        // 同 ffc_image_ai_crops：框来自检测模型的输出。
+        throwFfcStatus(
+          'ffc_image_ai_crops_rgba',
+          status,
+          inputStatuses: const <int>{FfcStatus.invalidArgument},
+          inputFailure: (_) =>
+              const FormatException('ai crop box is Infinity or NaN'),
+        );
       }
-      _check('ffc_image_ai_crops_rgba', status);
       final Uint8List blob = _takeBytes(outPtr, outLen);
       final ByteData view = ByteData.sublistView(blob);
       final List<Uint8List?> crops = <Uint8List?>[];

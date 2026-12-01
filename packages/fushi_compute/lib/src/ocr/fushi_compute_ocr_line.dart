@@ -206,7 +206,7 @@ final class FfcOcrLineTracker implements Finalizable {
   );
 
   /// 喂一帧整窗 PNG，区域是客户区归一化坐标（0～1）。静态、按地址调用：在后台 isolate 里跑
-  /// （那边自己 lookup 符号）。PNG 坏或区域与图没有交集抛 [FormatException] / [ArgumentError]。
+  /// （那边自己 lookup 符号）。PNG 坏或区域与图没有交集抛 [FormatException]（都是运行期数据）。
   static FfcOcrLineFrame feedPngAt(
     int address,
     Uint8List png, {
@@ -236,13 +236,19 @@ final class FfcOcrLineTracker implements Finalizable {
         outLen,
         meta,
       );
-      if (status == FfcStatus.badInput) {
-        throw const FormatException('ffc_ocrline_feed_png: not a PNG');
+      if (status < 0) {
+        // 帧是截图、识别区是用户框的（运行期）：不是 PNG、识别区和帧不相交都是输入被拒收。
+        throwFfcStatus(
+          'ffc_ocrline_feed_png',
+          status,
+          inputStatuses: const <int>{FfcStatus.invalidArgument},
+          inputFailure: (int s) => FormatException(
+            s == FfcStatus.badInput
+                ? 'ffc_ocrline_feed_png: not a PNG'
+                : 'OCR region does not intersect the frame',
+          ),
+        );
       }
-      if (status == FfcStatus.invalidArgument) {
-        throw ArgumentError('OCR region does not intersect the frame');
-      }
-      _check('ffc_ocrline_feed_png', status);
       final FfcOcrLineFrameAction action =
           FfcOcrLineFrameAction.values[meta[0]];
       if (action != FfcOcrLineFrameAction.ocr) return FfcOcrLineFrame(action);

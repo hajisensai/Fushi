@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:test/test.dart';
 
 String _libraryPath() {
@@ -164,7 +165,7 @@ void main() {
     expect(r.single.score, <double>[1]);
   });
 
-  test('非法输入返回错误码 → StateError（不崩）', () {
+  test('非法输入返回错误码 → ContractError（不崩）', () {
     expect(
       () => text.match(
         base: 'あいう',
@@ -177,7 +178,7 @@ void main() {
         threshold: 0.8,
         startMinRemainingRatio: 0.5,
       ),
-      throwsStateError,
+      throwsA(isA<ContractError>()),
     );
   });
 }

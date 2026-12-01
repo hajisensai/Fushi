@@ -142,9 +142,6 @@ final class _SignalBindings {
 
 void _check(int status, String what) {
   if (status == FfcStatus.ok) return;
-  if (status == FfcStatus.invalidArgument) {
-    throw ArgumentError('fushi_compute $what: invalid argument');
-  }
   throwFfcStatus(what, status);
 }
 
@@ -263,10 +260,14 @@ Float64List ffcParseRmsLog(
       outPtr,
       outLen,
     );
-    if (status == FfcStatus.badInput) {
-      throw const FormatException('ffmpeg RMS log is not valid UTF-8');
+    if (status != FfcStatus.ok) {
+      throwFfcStatus(
+        'ffc_signal_parse_rms_log',
+        status,
+        inputFailure: (_) =>
+            const FormatException('ffmpeg RMS log is not valid UTF-8'),
+      );
     }
-    _check(status, 'ffc_signal_parse_rms_log');
     final int bytes = outLen.value;
     if (bytes == 0) return Float64List(0);
     try {
