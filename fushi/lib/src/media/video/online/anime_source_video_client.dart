@@ -144,7 +144,7 @@ class AnimeSourceVideoClient
     );
   }
 
-  AnimeMihonRuntime get _runtime => manager.animeRuntime;
+  AnimeMihonHostRuntime get _runtime => manager.animeRuntime;
 
   @override
   String get remoteLibrarySourceId =>

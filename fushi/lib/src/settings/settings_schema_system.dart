@@ -19,7 +19,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
     show openFeedbackCenter;
 import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_tab.dart'
@@ -484,9 +484,8 @@ SettingsDestination buildSystemDestination() {
             icon: FushiIcons.sync,
             defaultValue: false,
             visible: (_) =>
-                MihonRuntimeFactory.isSupported &&
-                (StoreRestrictedCapability.onlineMangaSource.isAvailable ||
-                    StoreRestrictedCapability.onlineVideoSource.isAvailable),
+                OnlineSourceKind.manga.isAvailable ||
+                OnlineSourceKind.anime.isAvailable,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.mihonExtensionAutoUpdate,
             onChanged: (SettingsContext settingsContext, bool value) async {
