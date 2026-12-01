@@ -12663,7 +12663,6 @@ class AppModel
             session.database,
           );
           return RemoteDictionaryCatalogService(
-            db: session.database,
             syncRepository: syncRepository,
             transport: InterconnectPostTransport(
               repo: syncRepository,

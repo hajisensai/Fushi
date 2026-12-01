@@ -166,7 +166,6 @@ void main() {
   RemoteDictionaryCatalogService catalogSharingAppReachability() {
     final SyncRepository repo = SyncRepository(db);
     return RemoteDictionaryCatalogService(
-      db: db,
       syncRepository: repo,
       transport: InterconnectPostTransport(repo: repo),
       reachability: app.remoteDictionaryReachabilityForTesting,

@@ -68,7 +68,6 @@ class RemoteDictionaryCatalogDiff {
 /// 之后按再探测间隔轻量拉一次清单，拉通了查词立刻恢复。
 class RemoteDictionaryCatalogService {
   RemoteDictionaryCatalogService({
-    required FushiDatabase db,
     required SyncRepository syncRepository,
     required InterconnectPostTransport transport,
     DictionaryRepository? dictionaries,
@@ -77,8 +76,7 @@ class RemoteDictionaryCatalogService {
     Duration timeout = const Duration(seconds: 10),
     Duration probeTimeout = const Duration(seconds: 3),
     Duration resumeRefreshInterval = const Duration(minutes: 10),
-  }) : _db = db,
-       _syncRepository = syncRepository,
+  }) : _syncRepository = syncRepository,
        _transport = transport,
        _dictionaries = dictionaries,
        _reachability = reachability ?? RemoteDictionaryReachability(now: now),
@@ -91,7 +89,7 @@ class RemoteDictionaryCatalogService {
   /// 没注入追踪器时自建的那份由本服务退订（它订阅着互联全局上报点）。
   final bool _ownsReachability;
 
-  final FushiDatabase _db;
+  /// 目录行按 host 记账：对账一律经 [SyncRepository.updateHostKeyedState]，不另持库句柄。
   final SyncRepository _syncRepository;
   final InterconnectPostTransport _transport;
   final DictionaryRepository? _dictionaries;

@@ -353,7 +353,6 @@ void main() {
       await repo.setFushiClientUrls(urls);
       await repo.setFushiClientToken('tok');
       return RemoteDictionaryCatalogService(
-        db: db,
         syncRepository: repo,
         transport: InterconnectPostTransport(
           repo: repo,

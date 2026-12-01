@@ -1,0 +1,21 @@
+## BUG-5747 · 按 host 记账的写入方拿着旧键整份写回，抹掉归并结果并留下永久孤儿键
+- **报告**：2026-12-02（批 3 B5 PR #4751 复审发现，不是用户报的）
+- **真实性**：✅ 真 bug。代码路径已核实；时序能否在真机上撞上属推测，没有在真机上复现。
+  - 来源共享 `InterconnectSourceShareSync.run`（`fushi/lib/src/sync/interconnect_source_share_sync.dart:181` 起，修复前）一开头定下 host 键，`:197` 读入整本账本，随后联网下载 / 安装插件，`:236` 把整本账本写回（`SourceShareLedger.save` 整份覆盖）。
+  - 选路后 `InterconnectAddressLearner.refreshInBackground` 第一次学到 hostId 时，配对写口 `SyncRepository._updatePairing` 在自己的事务里把账本的旧键 K_old 并进 K_new。来源共享随后按读入时的旧账本整份写回：并进 K_new 的条目被抹掉，K_old 又被写回。
+  - `HostIdentityBook.legacyKeysOf`（`packages/fushi_engine/lib/sync/host_identity.dart:262`）只认没有 hostId 的行的地址为别名，下次启动 `settleHostKeys` 收不回 K_old，成为永久孤儿。下一轮会话身份已是 K_new、账本为空：用户在本机删过的来源（declined）丢失，host 还在共享就会被重新装回。
+  - 同一类：词典目录对账 `reconcileHost`（`sync_orchestrator/dictionaries.part.dart:57`、`sync_orchestrator.dart:2756`、目录服务 `_refreshHostNow`）、`adoptCatalogPlacement`（`dictionaries.part.dart:170`）、远端书隐藏清单、有声书版本记录、配置快照的服务器词典键（`ProfileRepository.snapshotCurrentSettings` 读与整份替换不在一个事务里）。
+- **[x] ① 已修复**（批 3 B5 复审，PR #4751）：
+  - `HostIdentityBook.canonicalKeyOf`：现存规范键原样；别名映射到所属 host；学到 / 认领到 hostId 之前的地址伪 id 映射到那条地址现在的身份；都对不上返回 null。
+  - `fushi/lib/src/sync/host_keyed_scope.dart`：`HostKeyedScope`（构造器私有）+ `runInHostKeyedScope`，在库事务里（与配对写口互斥）按现读的配对账本规范化键，host 已不在就放弃。唯一入口 `SyncRepository.updateHostKeyedState`。
+  - 存储按 host 新建条目的 API 只收 `HostKeyedScope`：
+    - 来源共享账本 `SourceShareLedger.entriesOf` / `updateHost` 只读改这台 host 一项，只落本轮改过的条目；整本写回只留给键归并 `mergeKeys`。
+    - `RemoteDictionaryCatalogService.reconcileHost`、`DictionaryRepository.adoptCatalogPlacement` 都改为收 `HostKeyedScope`。
+    - 远端书隐藏改走 `PreferencesRepository.hideRemoteBook`，有声书版本记录 `recordRemoteAudiobookPackageDownload` 也经入口规范化。
+  - 配置快照的服务器词典键在写入事务里按目录行重读。
+  - 守卫 `host_keyed_state_registry_guard_test.dart`：按 host 记账存储的原始写口只许在存储文件里出现，存储文件必须经 `HostKeyedScope`，`runInHostKeyedScope` 只由 `SyncRepository` 调。
+- **[x] ② 已加自动化测试**：
+  - `fushi/test/sync/interconnect_source_share_test.dart`「读写账本之间配对写口补上 hostId」：K_new 名下的 declined 还在、K_old 不回来、下一轮不装回；「这一轮期间 host 被忘记」：不写账本。
+  - `packages/fushi_engine/test/sync/host_identity_test.dart` `canonicalKeyOf` 组。
+  - 守卫同上。
+- **备注**：同步基线不走这个入口：会话 pin（`checkHostPin`）作废换了作用域的在途写，前任基线槽每次归并都列出。复习库目录键仍是 BUG-5720（pending）。
