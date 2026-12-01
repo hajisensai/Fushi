@@ -9,11 +9,14 @@ void main() {
     final String controllerSource = File(
       'lib/src/media/audiobook/audiobook_controller.dart',
     ).readAsStringSync();
+    final String coordinatorSource = File(
+      '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
+    ).readAsStringSync();
     final String readerSource = readReaderPageSource();
 
     expect(
-      controllerSource,
-      contains('AudioCue? _manualReaderOverrideCue;'),
+      coordinatorSource,
+      contains('final class UserHoldsReaderOnCue extends ReaderOwnership {'),
       reason:
           'The controller should remember the cue that was current when the reader was manually moved.',
     );
@@ -24,18 +27,19 @@ void main() {
           'Manual reader navigation needs a distinct API instead of only clearing the transition guard.',
     );
     expect(
-      controllerSource,
+      coordinatorSource,
       contains(
-        'if (!bypassPlayGuard && _isManualReaderOverrideCue(cue)) return;',
+        '    if (!bypassPlayGuard &&\n'
+        '        owner is UserHoldsReaderOnCue &&\n'
+        '        AudiobookCueIndex.isSameCue(owner.cue, cue)) {\n'
+        '      return;\n',
       ),
       reason:
           'The same cue must not immediately emit another cross-chapter request after a manual reader jump.',
     );
     expect(
-      controllerSource,
-      contains(
-        '_manualReaderOverrideCue = null;\n    _forceNextReveal = true;',
-      ),
+      coordinatorSource,
+      contains('_releaseUserHold();\n    _forceReveal = true;'),
       reason:
           'Explicit snap/follow actions should resume normal audio-follow behavior.',
     );

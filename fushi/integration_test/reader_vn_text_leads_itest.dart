@@ -310,7 +310,7 @@ void main() {
                   (AudioCue x) => x.textFragmentId == cue.textFragmentId,
                 );
           String describe() {
-            final TextLeadsPageBounds? b = c.pageBoundsForTesting;
+            final TextLeadsPageBounds? b = c.coordinator.pageBounds;
             return 'bounds=${b == null ? 'null' : '${idx(b.first)}..${idx(b.last)}'} '
                 'cue=${idx(c.currentCue)} playing=${c.isPlaying} '
                 'pausedAtEnd=${c.pausedAtPageEnd} '
@@ -318,8 +318,8 @@ void main() {
                 'section=${c.getCurrentReaderSection?.call()}';
           }
 
-          int boundsFirst() => idx(c.pageBoundsForTesting?.first);
-          int boundsLast() => idx(c.pageBoundsForTesting?.last);
+          int boundsFirst() => idx(c.coordinator.pageBounds?.first);
+          int boundsLast() => idx(c.coordinator.pageBounds?.last);
 
           /// 等音频停在屏末（最长一屏两句 ≈ 3 s，留足余量）。
           Future<bool> waitStopAtEnd() => _poll(
@@ -342,7 +342,7 @@ void main() {
             '1a reader runs in VN mode',
           );
           check(c.textLeads, '1b text leads active (${describe()})');
-          await _poll(tester, () => c.pageBoundsForTesting != null);
+          await _poll(tester, () => c.coordinator.pageBounds != null);
           debugPrint('[$_kLabel] after open: ${describe()}');
           check(
             boundsFirst() == 0 && boundsLast() == 1,

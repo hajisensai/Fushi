@@ -141,13 +141,13 @@ void main() {
     expect(seenSentences, isNot(contains(0)));
     expect(c.currentCue, same(restored));
     // 落点刚到、还没从它往后播满一秒：回退挡板仍在。
-    expect(c.activationRestorePendingForTesting, isTrue);
+    expect(c.coordinator.activationRestorePending, isTrue);
 
     // 落定后真实推进照常：平台走到下一句，当前句跟上。
     player.jumpTo(restoreMs + 5000);
     await Future<void>.delayed(const Duration(milliseconds: 400));
     expect(c.currentCue, same(next));
-    expect(c.activationRestorePendingForTesting, isFalse);
+    expect(c.coordinator.activationRestorePending, isFalse);
   });
 
   test(
@@ -177,7 +177,7 @@ void main() {
     },
   );
 
-  group('pure decision: classifyActivationTickForTesting', () {
+  group('pure decision: classifyActivationTick', () {
     ActivationRestoreTick classify({
       bool loading = false,
       int? durationMs = 20000000,
@@ -185,7 +185,7 @@ void main() {
       required int posMs,
       int targetFileIndex = 0,
       int targetMs = restoreMs,
-    }) => AudiobookPlayerController.classifyActivationTickForTesting(
+    }) => classifyActivationTick(
       platformLoading: loading,
       durationMs: durationMs,
       currentFileIndex: fileIndex,

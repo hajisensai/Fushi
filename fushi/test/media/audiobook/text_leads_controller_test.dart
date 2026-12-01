@@ -13,7 +13,7 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 /// 关掉跟随即撤销。
 ///
 /// 位置轮询周期设成 1 小时：平台位置流不会自己插进来，tick 全由
-/// [AudiobookPlayerController.textLeadsPageStopTickForTesting] 手动驱动。
+/// [AudiobookPlaybackCoordinator.textLeadsPageStopTick] 手动驱动。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -58,8 +58,8 @@ void main() {
     await c.onReaderPageBounds(page1);
     expect(c.isPlaying, isTrue, reason: '音频在本屏：不动');
 
-    expect(c.textLeadsPageStopTickForTesting(400), isFalse);
-    expect(c.textLeadsPageStopTickForTesting(1520), isTrue);
+    expect(c.coordinator.textLeadsPageStopTick(400), isFalse);
+    expect(c.coordinator.textLeadsPageStopTick(1520), isTrue);
     expect(c.isPlaying, isFalse);
     expect(c.pausedAtPageEnd, isTrue);
   });
@@ -67,7 +67,7 @@ void main() {
   test('临近屏末按剩余时长精确停播，不等下一次位置轮询', () async {
     final (AudiobookPlayerController c, _) = await setUpPlaying();
     await c.onReaderPageBounds(page1);
-    expect(c.textLeadsPageStopTickForTesting(1460), isFalse);
+    expect(c.coordinator.textLeadsPageStopTick(1460), isFalse);
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(c.isPlaying, isFalse);
     expect(c.pausedAtPageEnd, isTrue);
@@ -77,8 +77,8 @@ void main() {
     final (AudiobookPlayerController c, _HangingAudioPlayer player) =
         await setUpPlaying();
     await c.onReaderPageBounds(page1);
-    c.textLeadsPageStopTickForTesting(400);
-    c.textLeadsPageStopTickForTesting(1520);
+    c.coordinator.textLeadsPageStopTick(400);
+    c.coordinator.textLeadsPageStopTick(1520);
     // 平台位置停在上一屏句末之后、新屏首句之前的静音里。
     player.emitPosition(0, const Duration(milliseconds: 1900));
     await pumpEventQueue();
@@ -98,8 +98,8 @@ void main() {
     expect(player.seeks.last.position, const Duration(milliseconds: 2000));
     expect(c.isPlaying, isTrue);
 
-    c.textLeadsPageStopTickForTesting(2100);
-    expect(c.textLeadsPageStopTickForTesting(3600), isTrue);
+    c.coordinator.textLeadsPageStopTick(2100);
+    expect(c.coordinator.textLeadsPageStopTick(3600), isTrue);
     player.emitPosition(0, const Duration(milliseconds: 3600));
     await pumpEventQueue();
 
@@ -122,8 +122,8 @@ void main() {
     final (AudiobookPlayerController c, _HangingAudioPlayer player) =
         await setUpPlaying();
     await c.onReaderPageBounds(page1);
-    c.textLeadsPageStopTickForTesting(400);
-    c.textLeadsPageStopTickForTesting(1520);
+    c.coordinator.textLeadsPageStopTick(400);
+    c.coordinator.textLeadsPageStopTick(1520);
     final int seeksBefore = player.seeks.length;
     await c.onReaderPageBounds(
       TextLeadsPageBounds(first: cues[0], last: cues[1]),
@@ -136,9 +136,9 @@ void main() {
   test('显式跳句跳出本屏（新屏范围还没报上来）不被误判为越过屏末', () async {
     final (AudiobookPlayerController c, _) = await setUpPlaying();
     await c.onReaderPageBounds(page1);
-    c.textLeadsPageStopTickForTesting(400);
+    c.coordinator.textLeadsPageStopTick(400);
     await c.skipToCue(cues[3], revealReader: true);
-    expect(c.textLeadsPageStopTickForTesting(3100), isFalse);
+    expect(c.coordinator.textLeadsPageStopTick(3100), isFalse);
     expect(c.pausedAtPageEnd, isFalse);
   });
 
@@ -146,9 +146,9 @@ void main() {
     final (AudiobookPlayerController c, _HangingAudioPlayer player) =
         await setUpPlaying();
     await c.onReaderPageBounds(page1);
-    c.positionTickForTesting(400);
+    c.debugUpdateCueForPosition(400);
     expect(c.currentCue, same(cues[0]));
-    c.textLeadsPageStopTickForTesting(1520);
+    c.coordinator.textLeadsPageStopTick(1520);
     expect(c.pausedAtPageEnd, isTrue);
     // 平台位置停在本屏末句句末之后（与真实停播一致），先让在途事件落定。
     player.emitPosition(0, const Duration(milliseconds: 1520));
@@ -172,7 +172,7 @@ void main() {
     // 只推 tick、平台还停在 1520 的话，换屏上报时音频「仍在上一屏末」，会被拉回新屏首。
     player.emitPosition(0, const Duration(milliseconds: 2100));
     await pumpEventQueue();
-    c.positionTickForTesting(2100);
+    c.debugUpdateCueForPosition(2100);
     expect(c.isPlaying, isTrue);
     expect(c.currentCue, same(cues[2]));
     expect(c.shouldRevealCurrentCue, isTrue, reason: '音频已离开本屏：正文跟到音频所在屏');
@@ -187,12 +187,12 @@ void main() {
   test('拖进度条把音频带离本屏 → 正文跟到音频所在屏，而不是音频在别处一路播下去', () async {
     final (AudiobookPlayerController c, _) = await setUpPlaying();
     await c.onReaderPageBounds(page1);
-    c.positionTickForTesting(400);
+    c.debugUpdateCueForPosition(400);
     expect(c.shouldRevealCurrentCue, isFalse);
 
     // 假平台的文件时长是 2 s：拖到 page2 首句 2000 ms。
     await c.seekMs(2000);
-    c.positionTickForTesting(2100);
+    c.debugUpdateCueForPosition(2100);
     expect(c.isPlaying, isTrue, reason: '越过屏末判定已被 seek 复位，不误停');
     expect(c.currentCue, same(cues[2]));
     expect(c.shouldRevealCurrentCue, isTrue);
@@ -202,7 +202,7 @@ void main() {
     final (AudiobookPlayerController c, _) = await setUpPlaying();
     expect(c.shouldRevealCurrentCue, isTrue, reason: '没有屏可守');
     await c.onReaderPageBounds(page1);
-    c.positionTickForTesting(400);
+    c.debugUpdateCueForPosition(400);
     expect(c.shouldRevealCurrentCue, isFalse);
     c.setTextLeadsRequested(false);
     expect(c.shouldRevealCurrentCue, isTrue, reason: '音频领读照旧跟随');
@@ -213,24 +213,24 @@ void main() {
         await setUpPlaying();
     await c.onReaderPageBounds(page2, adoptOnly: true);
     // 音频在 page1 那句（例如打开跟随开关时正文还停在用户手翻到的 page2）。
-    c.positionTickForTesting(400);
+    c.debugUpdateCueForPosition(400);
     final int seeksBefore = player.seeks.length;
     await c.onReaderPageBounds(page1, adoptOnly: true);
     await c.onReaderPageBounds(page2, adoptOnly: true);
     expect(player.seeks.length, seeksBefore, reason: 'adopt 不 seek');
     expect(c.isPlaying, isTrue);
-    expect(c.pageBoundsForTesting, same(page2));
+    expect(c.coordinator.pageBounds, same(page2));
     expect(c.shouldRevealCurrentCue, isTrue, reason: '正文去找音频');
   });
 
   test('插图屏（无句子）上报不清掉上一屏范围：音频照旧停在那一屏屏末', () async {
     final (AudiobookPlayerController c, _) = await setUpPlaying();
     await c.onReaderPageBounds(page1);
-    c.positionTickForTesting(400);
+    c.debugUpdateCueForPosition(400);
     await c.onReaderPageBounds(null);
-    expect(c.pageBoundsForTesting, same(page1));
+    expect(c.coordinator.pageBounds, same(page1));
     expect(c.shouldRevealCurrentCue, isFalse, reason: '不把用户从插图屏拽走');
-    expect(c.textLeadsPageStopTickForTesting(1520), isTrue);
+    expect(c.coordinator.textLeadsPageStopTick(1520), isTrue);
     expect(c.pausedAtPageEnd, isTrue);
   });
 
@@ -239,13 +239,13 @@ void main() {
     int reports = 0;
     c.onTextLeadsActivated = () => reports++;
     await c.onReaderPageBounds(page1);
-    c.textLeadsPageStopTickForTesting(400);
-    c.textLeadsPageStopTickForTesting(1520);
+    c.coordinator.textLeadsPageStopTick(400);
+    c.coordinator.textLeadsPageStopTick(1520);
 
     c.setFollowAudio(false);
     expect(c.textLeads, isFalse);
     expect(c.pausedAtPageEnd, isFalse);
-    expect(c.pageBoundsForTesting, isNull);
+    expect(c.coordinator.pageBounds, isNull);
 
     c.setFollowAudio(true);
     expect(c.textLeads, isTrue);

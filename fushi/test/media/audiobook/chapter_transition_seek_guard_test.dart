@@ -88,7 +88,7 @@ void main() {
 
       await h.controller.skipToCue(target, callerPositionsReader: true);
       await pumpEventQueue();
-      expect(h.controller.crossChapterHeldForCallerSeekForTesting, isFalse);
+      expect(h.controller.coordinator.crossChapterHeldForCallerSeek, isFalse);
       expect(h.controller.currentCue, same(target));
       expect(h.crossRequests, isEmpty);
     });
@@ -112,7 +112,7 @@ void main() {
       await h.controller.skipToCue(h.cue(file: 1, startMs: 1000));
       await pumpEventQueue();
       expect(
-        h.controller.chapterTransitionHeldForTesting,
+        h.controller.coordinator.crossChapterPending,
         isTrue,
         reason: '守卫属于在飞的那次导航，跳句不得替它释放',
       );
@@ -121,7 +121,7 @@ void main() {
         currentReaderSection: 9,
         success: true,
       );
-      expect(h.controller.chapterTransitionHeldForTesting, isFalse);
+      expect(h.controller.coordinator.crossChapterPending, isFalse);
       expect(h.crossRequests, isEmpty);
     });
 
@@ -133,7 +133,7 @@ void main() {
       // 守卫期间（导航去 9）用户跳回第 5 章的句子（暂停态）。
       await h.controller.skipToCue(h.cue(file: 0, startMs: 1000));
       await pumpEventQueue();
-      expect(h.controller.chapterTransitionHeldForTesting, isTrue);
+      expect(h.controller.coordinator.crossChapterPending, isTrue);
       expect(h.crossRequests, isEmpty, reason: '导航还没落地，不得并发第二次跨章');
 
       h.controller.notifySectionRestoreCompleted(
@@ -157,7 +157,9 @@ void main() {
       ]) {
         final String body = methodBody(src, signature);
         expect(
-          containsCodeLine(body, '_chapterTransition = false;'),
+          body.contains('cancelChapterTransition()') ||
+              body.contains('abortChapterTransition()') ||
+              body.contains('notifySectionRestoreCompleted('),
           isFalse,
           reason: '$signature 不得释放 reader 侧导航持有的跨章守卫',
         );
@@ -173,7 +175,7 @@ void main() {
         h.controller.skipToCue(h.cue(file: 0, startMs: 0)),
         throwsA(isA<PlatformException>()),
       );
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isFalse);
+      expect(h.controller.coordinator.platformSeekPending, isFalse);
     });
 
     test('一次永不返回的 seek 被下一次显式 seek 取代：窗口跟着最新那次关', () async {
@@ -183,18 +185,18 @@ void main() {
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 0, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(h.controller.coordinator.platformSeekPending, isTrue);
 
       final AudioCue next = h.cue(file: 0, startMs: 2000);
       await h.controller.skipToCue(next);
       await pumpEventQueue();
       expect(
-        h.controller.explicitSeekPlatformPendingForTesting,
+        h.controller.coordinator.platformSeekPending,
         isFalse,
         reason: '计数实现会被挂起的那次 seek 永久卡在 >0，cue 从此不再跟随',
       );
       h.controller.debugUpdateCueForPosition(2100);
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
+      expect(h.controller.coordinator.explicitSeekLanding, isFalse);
       expect(h.controller.currentCue, same(next));
       h.platform.player!.releaseSeeks();
     });
@@ -205,17 +207,17 @@ void main() {
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 1, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(h.controller.coordinator.platformSeekPending, isTrue);
       // Android just_audio：seek 落进 STATE_ENDED 时 seekResult 永远不回，之后也没有
       // 新的 seek 意图。
       h.platform.player!.emitCompleted(index: 1, ms: 1500);
       await pumpEventQueue();
       expect(
-        h.controller.explicitSeekPlatformPendingForTesting,
+        h.controller.coordinator.platformSeekPending,
         isFalse,
         reason: '只靠 seek future 关窗时，这里会永久挂着，cue 跟随被一直压住',
       );
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
+      expect(h.controller.coordinator.explicitSeekLanding, isFalse);
       h.controller.debugUpdateCueForPosition(1500);
       expect(h.controller.currentCue?.audioFileIndex, 1);
       expect(h.controller.currentCue?.startMs, 1000);
@@ -228,11 +230,11 @@ void main() {
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 1, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(h.controller.coordinator.platformSeekPending, isTrue);
       h.platform.player!.emitError();
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isFalse);
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
+      expect(h.controller.coordinator.platformSeekPending, isFalse);
+      expect(h.controller.coordinator.explicitSeekLanding, isFalse);
       h.platform.player!.releaseSeeks();
     });
 
@@ -242,10 +244,10 @@ void main() {
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 1, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(h.controller.coordinator.platformSeekPending, isTrue);
       await h.controller.stopPlayback();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isFalse);
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
+      expect(h.controller.coordinator.platformSeekPending, isFalse);
+      expect(h.controller.coordinator.explicitSeekLanding, isFalse);
       h.platform.player!.releaseSeeks();
     });
 
@@ -259,10 +261,10 @@ void main() {
       await pumpEventQueue();
       await h.controller.pause();
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(h.controller.coordinator.platformSeekPending, isTrue);
       h.platform.player!.releaseSeeks();
       await skip;
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isFalse);
+      expect(h.controller.coordinator.platformSeekPending, isFalse);
     });
 
     test('已在终态再发 seek：乐观事件里沿用的 completed 不得关掉新 seek 的窗口', () async {
@@ -273,8 +275,8 @@ void main() {
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 0, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
-      expect(h.controller.explicitSeekInFlightForTesting, isTrue);
+      expect(h.controller.coordinator.platformSeekPending, isTrue);
+      expect(h.controller.coordinator.explicitSeekLanding, isTrue);
       h.platform.player!.releaseSeeks();
     });
 
@@ -283,9 +285,9 @@ void main() {
       h.platform.player!.holdSeeks();
       unawaited(h.controller.skipToCue(h.cue(file: 0, startMs: 0)));
       await pumpEventQueue();
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isTrue);
+      expect(h.controller.coordinator.platformSeekPending, isTrue);
       await h.controller.seekMs(2500);
-      expect(h.controller.explicitSeekPlatformPendingForTesting, isFalse);
+      expect(h.controller.coordinator.platformSeekPending, isFalse);
       h.platform.player!.releaseSeeks();
     });
 
@@ -345,7 +347,7 @@ void main() {
       // 平台还没执行 seek，tick 报的仍是 seek 前的位置：2500 ≥ 0 − 容差。
       h.controller.debugUpdateCueForPosition(2500);
       expect(
-        h.controller.explicitSeekInFlightForTesting,
+        h.controller.coordinator.explicitSeekLanding,
         isTrue,
         reason: 'seek 前产生的位置不是到位证据（旧判据只看数值，会在这里误判）',
       );
@@ -358,11 +360,11 @@ void main() {
         same(target),
         reason: '向后 seek 期间的旧位置不得把权威目标句覆盖回 seek 前那一句',
       );
-      expect(h.controller.explicitSeekInFlightForTesting, isTrue);
+      expect(h.controller.coordinator.explicitSeekLanding, isTrue);
 
       // seek 之后平台报到目标附近：判到位、清旗、cue 照常跟随。
       h.controller.debugUpdateCueForPosition(50);
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
+      expect(h.controller.coordinator.explicitSeekLanding, isFalse);
       expect(h.controller.currentCue, same(target));
       h.controller.debugUpdateCueForPosition(1200);
       expect(h.controller.currentCue?.startMs, 1000);
@@ -381,12 +383,12 @@ void main() {
       await h.controller.skipToCue(target);
       await pumpEventQueue();
       h.controller.debugUpdateCueForPosition(100);
-      expect(h.controller.explicitSeekInFlightForTesting, isTrue);
+      expect(h.controller.coordinator.explicitSeekLanding, isTrue);
       expect(h.controller.currentCue, same(target));
 
       h.controller.debugUpdateCueForPosition(1800);
       expect(
-        h.controller.explicitSeekInFlightForTesting,
+        h.controller.coordinator.explicitSeekLanding,
         isFalse,
         reason: '目标 − 容差以内即到位（BUG-061 原判据）',
       );
@@ -403,7 +405,7 @@ void main() {
       // 不喂测试 tick，等过几个 125 ms 周期：平台完成事件 / 计时器推的都是 seek
       // 之后的真位置（目标处），必须判到位清旗、cue 停在目标句。
       await Future<void>.delayed(const Duration(milliseconds: 400));
-      expect(h.controller.explicitSeekInFlightForTesting, isFalse);
+      expect(h.controller.coordinator.explicitSeekLanding, isFalse);
       expect(h.controller.currentCue, same(target));
     });
   });

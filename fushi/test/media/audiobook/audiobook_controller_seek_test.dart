@@ -14,7 +14,7 @@ void main() {
     test(
       'returns null for an invalid audio file index instead of falling back to the start',
       () {
-        final ms = AudiobookPlayerController.positionMsForCueForTesting(
+        final ms = AudiobookCueIndex.positionMsForCue(
           audioFileIndex: 3,
           startMs: 1250,
           audioFileCount: 1,
@@ -25,7 +25,7 @@ void main() {
     );
 
     test('uses per-file cue positions for valid multi-file cues', () {
-      final ms = AudiobookPlayerController.positionMsForCueForTesting(
+      final ms = AudiobookCueIndex.positionMsForCue(
         audioFileIndex: 1,
         startMs: 1250,
         audioFileCount: 2,
@@ -44,7 +44,7 @@ void main() {
           _cue(3000),
         ];
 
-        final int? nextIndex = AudiobookPlayerController.nextCueIndexForTesting(
+        final int? nextIndex = AudiobookCueIndex.nextCueIndex(
           cues: cues,
           currentCueIndex: 2,
           positionMs: 0,
@@ -64,7 +64,7 @@ void main() {
           _cue(3000),
         ];
 
-        final int? prev = AudiobookPlayerController.prevCueIndexForTesting(
+        final int? prev = AudiobookCueIndex.prevCueIndex(
           cues: cues,
           currentCueIndex: 2,
           currentCue: cues[2],
@@ -78,7 +78,7 @@ void main() {
     test('prev cue: at the first cue returns null (chapter boundary)', () {
       final List<AudioCue> cues = [_cue(0), _cue(1000)];
 
-      final int? prev = AudiobookPlayerController.prevCueIndexForTesting(
+      final int? prev = AudiobookCueIndex.prevCueIndex(
         cues: cues,
         currentCueIndex: 0,
         currentCue: cues[0],
@@ -94,7 +94,7 @@ void main() {
       // ([1000,1500]) and before cue 2 starts (2000), so "previous" is index 1.
       final List<AudioCue> cues = [_cue(0), _cue(1000), _cue(2000)];
 
-      final int? prev = AudiobookPlayerController.prevCueIndexForTesting(
+      final int? prev = AudiobookCueIndex.prevCueIndex(
         cues: cues,
         currentCueIndex: -1,
         currentCue: null,
@@ -107,7 +107,7 @@ void main() {
     test('prev cue: before the first cue starts jumps to the first cue', () {
       final List<AudioCue> cues = [_cue(1000), _cue(2000)];
 
-      final int? prev = AudiobookPlayerController.prevCueIndexForTesting(
+      final int? prev = AudiobookCueIndex.prevCueIndex(
         cues: cues,
         currentCueIndex: -1,
         currentCue: null,
@@ -118,7 +118,7 @@ void main() {
     });
 
     test('prev cue: empty cue list returns null', () {
-      final int? prev = AudiobookPlayerController.prevCueIndexForTesting(
+      final int? prev = AudiobookCueIndex.prevCueIndex(
         cues: const <AudioCue>[],
         currentCueIndex: -1,
         currentCue: null,
@@ -136,7 +136,7 @@ void main() {
       final List<AudioCue> cues = [_cue(0), _cue(1000), _cue(2000)];
       final AudioCue orphan = _cue(9999); // fragmentId 'cue-9999' not in cues
 
-      final int? prev = AudiobookPlayerController.prevCueIndexForTesting(
+      final int? prev = AudiobookCueIndex.prevCueIndex(
         cues: cues,
         currentCueIndex: -1,
         currentCue: orphan,
@@ -150,7 +150,7 @@ void main() {
     test('prev cue: deep into a long current cue still goes back one', () {
       final List<AudioCue> cues = [_cue(0), _cue(10000), _cue(20000)];
 
-      final int? prev = AudiobookPlayerController.prevCueIndexForTesting(
+      final int? prev = AudiobookCueIndex.prevCueIndex(
         cues: cues,
         currentCueIndex: 1,
         currentCue: cues[1],
@@ -164,7 +164,7 @@ void main() {
       // cue 1 spans [10000, 10500]; the highlight stays on it during the gap.
       final List<AudioCue> cues = [_cue(0), _cue(10000), _cue(20000)];
 
-      final int? prev = AudiobookPlayerController.prevCueIndexForTesting(
+      final int? prev = AudiobookCueIndex.prevCueIndex(
         cues: cues,
         currentCueIndex: 1,
         currentCue: cues[1],
@@ -177,7 +177,7 @@ void main() {
     test('prev cue: deep into the first cue is a chapter boundary', () {
       final List<AudioCue> cues = [_cue(0), _cue(10000)];
 
-      final int? prev = AudiobookPlayerController.prevCueIndexForTesting(
+      final int? prev = AudiobookCueIndex.prevCueIndex(
         cues: cues,
         currentCueIndex: 0,
         currentCue: cues[0],
@@ -195,7 +195,7 @@ void main() {
       ];
       final AudioCue current = _cue(1000, id: 2, fragmentId: '');
 
-      final int index = AudiobookPlayerController.allBookCueIndexForTesting(
+      final int index = AudiobookCueIndex.allBookCueIndex(
         allBookCues: cues,
         currentCue: current,
       );
@@ -303,7 +303,7 @@ void main() {
         final SeekRequest seek = platform.player!.seeks.last;
         expect(seek.index, 1);
         expect(seek.position, const Duration(seconds: 45));
-        expect(controller.explicitSeekInFlightForTesting, isTrue);
+        expect(controller.coordinator.explicitSeekLanding, isTrue);
         final int calls = platform.player!.seeks.length;
         await expectLater(
           controller.restoreToFileOffset(fileIndex: 0, positionMs: 3000),
@@ -338,7 +338,7 @@ void main() {
           controller.restoreToFileOffset(fileIndex: 0, positionMs: -1),
           throwsRangeError,
         );
-        expect(controller.explicitSeekInFlightForTesting, isFalse);
+        expect(controller.coordinator.explicitSeekLanding, isFalse);
         await controller.restoreToFileOffset(fileIndex: 0, positionMs: 55000);
         expect(
           controller.position.inMilliseconds,
@@ -346,7 +346,7 @@ void main() {
           reason:
               'unknown duration must not clamp an original file offset to zero',
         );
-        expect(controller.explicitSeekInFlightForTesting, isTrue);
+        expect(controller.coordinator.explicitSeekLanding, isTrue);
       },
     );
   });
@@ -358,7 +358,7 @@ void main() {
   group('cue navigation honours the A/V sync offset (BUG-4259)', () {
     test('cue -> audio position mapping adds the offset and clamps at 0', () {
       expect(
-        AudiobookPlayerController.positionMsForCueForTesting(
+        AudiobookCueIndex.positionMsForCue(
           audioFileIndex: 0,
           startMs: 1250,
           audioFileCount: 1,
@@ -367,7 +367,7 @@ void main() {
         2050,
       );
       expect(
-        AudiobookPlayerController.positionMsForCueForTesting(
+        AudiobookCueIndex.positionMsForCue(
           audioFileIndex: 0,
           startMs: 1250,
           audioFileCount: 1,
@@ -424,7 +424,7 @@ void main() {
         platform.player!.seeks.last.position,
         const Duration(milliseconds: 1300),
       );
-      expect(controller.stopAtPositionMsForTesting, 1800);
+      expect(controller.coordinator.cueOncePreview?.stopAtMs, 1800);
     });
 
     test('skipToPrevCue in a gap resolves the position in cue time', () async {

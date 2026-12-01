@@ -10,7 +10,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 ///
 /// 根因：`AudiobookPlayerController._maybeEmitCrossChapter` 对解不出 section 的 cue
 /// 直接 `return`，没有任何「本章已读完」的判断。修法把判据抽成纯函数
-/// [AudiobookPlayerController.unmatchedCueCrossChapterTargetForTesting]：按**播放顺序**
+/// [AudiobookCueIndex.unmatchedCueCrossChapterTarget]：按**播放顺序**
 /// 看邻居——上一条匹配 cue 属于当前章、之后再无本章匹配 cue → 目标 = 下一章。
 ///
 /// 第二组是源码守卫：reader 侧 `_handleCueCrossChapter` 必须放行未匹配 cue 的跨章
@@ -35,7 +35,7 @@ void main() {
   }
 
   int target(List<AudioCue> cues, AudioCue current, int currentSec) {
-    return AudiobookPlayerController.unmatchedCueCrossChapterTargetForTesting(
+    return AudiobookCueIndex.unmatchedCueCrossChapterTarget(
       playbackOrderedCues: cues,
       cue: current,
       currentSec: currentSec,
@@ -123,7 +123,10 @@ void main() {
 
   group('controller / reader wiring guard (BUG-2535)', () {
     final String controller = File(
-      'lib/src/media/audiobook/audiobook_controller.dart',
+      '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
+    ).readAsStringSync();
+    final String cueIndex = File(
+      '../packages/fushi_audio/lib/src/audiobook/audiobook_cue_index.dart',
     ).readAsStringSync();
     final String reader = File(
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
@@ -133,23 +136,23 @@ void main() {
       // 章 cue 与播放序视图是同一份按播放顺序排好的副本（排一次，两处共用）。
       expect(
         controller,
-        contains('..sort(playbackOrder);'),
+        contains('..sort(AudiobookCueIndex.comparePlaybackOrder);'),
         reason: '未匹配 cue 的邻居判定要的是播放顺序',
       );
       expect(
         controller,
-        contains('_playbackOrderedCues = ordered;'),
-        reason: '播放序视图必须指向排好的那份副本',
+        contains('playbackOrderedCues: _chapterCues,'),
+        reason: '邻居判定读的必须是排好的那份章 cue',
       );
       expect(
-        controller,
+        cueIndex,
         contains('a.audioFileIndex.compareTo(b.audioFileIndex)'),
         reason: '播放序先比 audioFileIndex',
       );
     });
 
-    test('_maybeEmitCrossChapter 对未匹配 cue 走章尾判据而非直接 return', () {
-      final int i = controller.indexOf('void _maybeEmitCrossChapter(');
+    test('_maybeRequestCrossChapter 对未匹配 cue 走章尾判据而非直接 return', () {
+      final int i = controller.indexOf('void _maybeRequestCrossChapter(');
       expect(i, greaterThan(-1));
       final String fn = controller.substring(i, i + 1800);
       expect(
@@ -159,7 +162,7 @@ void main() {
       );
       expect(
         fn,
-        contains('unmatchedCueCrossChapterTargetForTesting('),
+        contains('unmatchedCueCrossChapterTarget('),
         reason: '未匹配 cue 须经播放邻居判据决定是否进入下一章',
       );
     });

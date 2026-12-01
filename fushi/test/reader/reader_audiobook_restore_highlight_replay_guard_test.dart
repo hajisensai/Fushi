@@ -11,7 +11,7 @@ void main() {
   setUpAll(() {
     readerSource = readReaderPageSource();
     controllerSource = File(
-      'lib/src/media/audiobook/audiobook_controller.dart',
+      '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
     ).readAsStringSync();
   });
 
@@ -25,10 +25,7 @@ void main() {
       );
       expect(
         restore,
-        contains(
-          '_updateCurrentCue(_player.position.inMilliseconds, '
-          'forceNotify: success)',
-        ),
+        contains('tick(_facts.positionMs, forceNotify: success)'),
         reason:
             'after reader restore, the same current cue must notify again so '
             'the WebView can replay highlight after cue maps are rebuilt',
@@ -36,8 +33,8 @@ void main() {
 
       final String update = _functionSource(
         controllerSource,
-        'void _updateCurrentCue(int posMs, {bool forceNotify = false})',
-        'bool get shouldRevealCurrentCue',
+        'void tick(int posMs, {bool forceNotify = false})',
+        'bool _trackPlaybackCue(',
       );
       final int sameCueIndex = update.indexOf(
         'if (chapterIdx == _currentCueIndex)',
@@ -58,7 +55,7 @@ void main() {
       );
       expect(
         update.substring(forceNotifyIndex, returnIndex),
-        contains('notifyListeners()'),
+        contains('NotifyCueListeners()'),
       );
     },
   );

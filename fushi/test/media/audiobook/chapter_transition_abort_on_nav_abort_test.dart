@@ -29,12 +29,12 @@ void main() {
       addTearDown(controller.dispose);
 
       controller.holdChapterTransition();
-      expect(controller.chapterTransitionHeldForTesting, isTrue);
+      expect(controller.coordinator.crossChapterPending, isTrue);
 
       controller.abortChapterTransition();
 
       expect(
-        controller.chapterTransitionHeldForTesting,
+        controller.coordinator.crossChapterPending,
         isFalse,
         reason:
             '导航中止意味着 notifySectionRestoreCompleted 永远不会来，'
@@ -52,7 +52,7 @@ void main() {
       controller.abortChapterTransition();
 
       expect(
-        controller.chapterTransitionHeldForTesting,
+        controller.coordinator.crossChapterPending,
         isTrue,
         reason:
             '序列用守卫挡住中间章回执的重入（TODO-1037），'
@@ -63,7 +63,7 @@ void main() {
       controller.setImageChapterPauseActive(false);
       controller.abortChapterTransition();
 
-      expect(controller.chapterTransitionHeldForTesting, isFalse);
+      expect(controller.coordinator.crossChapterPending, isFalse);
     });
   });
 
@@ -160,15 +160,15 @@ void main() {
     });
 
     test('解除用 abortChapterTransition 而非裸 cancelChapterTransition', () {
-      final String controllerSrc = File(
-        'lib/src/media/audiobook/audiobook_controller.dart',
+      final String coordinatorSrc = File(
+        '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
       ).readAsStringSync();
       final String body = methodBody(
-        controllerSrc,
+        coordinatorSrc,
         'void abortChapterTransition() {',
       );
       expect(
-        containsCodeLine(body, 'if (_imageChapterPauseActive) return;'),
+        containsCodeLine(body, 'if (_imageChapterSequenceActive) return;'),
         isTrue,
         reason:
             'abort 与 cancel 的唯一差别就是尊重图片章停留序列，'

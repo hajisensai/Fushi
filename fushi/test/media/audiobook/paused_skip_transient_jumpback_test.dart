@@ -83,21 +83,19 @@ void main() {
   );
 
   // 源码守卫：暂停态抑制必须接在显式 seek guard 内，删掉就会让「跳两次」复发。
-  test('源码守卫：_updateCurrentCue 显式 seek 段内有暂停态抑制', () {
+  test('源码守卫：位置 tick 的显式 seek 段内有暂停态抑制', () {
     final String src = File(
-      'lib/src/media/audiobook/audiobook_controller.dart',
+      '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
     ).readAsStringSync();
-    final int guardIdx = src.indexOf('if (_explicitSeekInFlight) {');
+    final int tickIdx = src.indexOf('void tick(int posMs');
+    final int guardIdx = src.indexOf('case ExplicitSeekPending():', tickIdx);
     expect(guardIdx, greaterThanOrEqualTo(0));
-    final int reachedIdx = src.indexOf(
-      'reachedExplicitSeekTargetForTesting(',
-      guardIdx,
-    );
+    final int reachedIdx = src.indexOf('reachedExplicitSeekTarget(', guardIdx);
     final String block = src.substring(guardIdx, reachedIdx);
     expect(
-      block.contains('!_player.playing'),
+      block.contains('if (!_facts.playing) return;'),
       isTrue,
-      reason: '显式 seek guard 内、reached 判定之前必须有暂停态抑制 (!_player.playing) return;',
+      reason: '显式 seek 阶段内、reached 判定之前必须有暂停态抑制 (!playing) return;',
     );
   });
 }

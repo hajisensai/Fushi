@@ -942,7 +942,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         : null;
     // 章尾未匹配 cue（frag == null）：本章最后一句已播完、正在播的这条没匹配上正文，
     // 控制器按播放邻居判定把目标定为下一章（见
-    // AudiobookPlayerController.unmatchedCueCrossChapterTargetForTesting）。它没有
+    // AudiobookCueIndex.unmatchedCueCrossChapterTarget）。它没有
     // 字符锚可落，落到目标章章首即可（音频此刻就在那一章的开头）；只有匹配 cue 才
     // 要求解得出学习单元锚。
     final bool unmatchedChapterEnd = cue != null && frag == null;

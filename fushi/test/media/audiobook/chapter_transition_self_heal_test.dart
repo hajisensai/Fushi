@@ -36,7 +36,7 @@ void main() {
       controller.holdChapterTransition();
       controller.debugUpdateCueForPosition(1500);
       expect(
-        controller.chapterTransitionHeldForTesting,
+        controller.coordinator.crossChapterPending,
         isTrue,
         reason: '「当前章 == cue 章」在回执之前就成立，不是落地证据',
       );
@@ -46,7 +46,7 @@ void main() {
         currentReaderSection: 91,
         success: true,
       );
-      expect(controller.chapterTransitionHeldForTesting, isFalse);
+      expect(controller.coordinator.crossChapterPending, isFalse);
       controller.debugUpdateCueForPosition(1500);
       expect(
         controller.currentCue?.text,
@@ -67,7 +67,7 @@ void main() {
       controller.holdChapterTransition();
       controller.debugUpdateCueForPosition(1500);
 
-      expect(controller.chapterTransitionHeldForTesting, isTrue);
+      expect(controller.coordinator.crossChapterPending, isTrue);
       expect(
         controller.currentCue?.text,
         'a',
@@ -76,7 +76,7 @@ void main() {
 
       // reader 的导航中止（装载失败 / 兜底超时 / 加载错误）→ _failNavigation。
       controller.abortChapterTransition();
-      expect(controller.chapterTransitionHeldForTesting, isFalse);
+      expect(controller.coordinator.crossChapterPending, isFalse);
       controller.debugUpdateCueForPosition(1500);
       expect(controller.currentCue?.text, 'b');
     });
@@ -96,7 +96,7 @@ void main() {
       ]);
 
       expect(
-        controller.chapterTransitionHeldForTesting,
+        controller.coordinator.crossChapterPending,
         isTrue,
         reason: '新列表属于 reader 当前章也不是落地证据',
       );

@@ -37,7 +37,7 @@ void main() {
       // 暂停态点最后一句 → 立起显式 seek 抑制窗，权威 cue 写成 cue2。
       await controller.skipToCue(controller.chapterCuesSnapshot[2]);
       expect(
-        controller.explicitSeekInFlightForTesting,
+        controller.coordinator.explicitSeekLanding,
         isTrue,
         reason: 'skipToCue（sentenceAudioHighlight 路径）暂停态应立起抑制窗',
       );
@@ -50,7 +50,7 @@ void main() {
       // 用户拖进度条回到 cue1（1000ms）—— 全新意图，取代 in-flight explicit seek。
       await controller.seekMs(1000);
       expect(
-        controller.explicitSeekInFlightForTesting,
+        controller.coordinator.explicitSeekLanding,
         isFalse,
         reason: '手动 seek 必须复位显式 seek 抑制旗（BUG-903 根因）',
       );
@@ -73,12 +73,12 @@ void main() {
       );
 
       await controller.skipToCue(controller.chapterCuesSnapshot[2]);
-      expect(controller.explicitSeekInFlightForTesting, isTrue);
+      expect(controller.coordinator.explicitSeekLanding, isTrue);
 
       // 手动翻页（TOC / 链接 / 书签 / 翻页）同样取代 in-flight explicit seek。
       controller.noteManualReaderNavigation();
       expect(
-        controller.explicitSeekInFlightForTesting,
+        controller.coordinator.explicitSeekLanding,
         isFalse,
         reason: 'noteManualReaderNavigation 必须复位显式 seek 抑制旗',
       );
@@ -92,14 +92,14 @@ void main() {
       );
 
       await controller.skipToCue(controller.chapterCuesSnapshot[2]);
-      expect(controller.explicitSeekInFlightForTesting, isTrue);
+      expect(controller.coordinator.explicitSeekLanding, isTrue);
       expect(controller.currentCue?.startMs, 2000);
 
       // 没有手动 seek 介入：加载期旧位置瞬态 tick 既不能清旗，也不能把权威
       // cue2 覆盖回旧句——证明修复只在「手动改位置」路径复位，没过度清旗。
       controller.debugUpdateCueForPosition(800);
       expect(
-        controller.explicitSeekInFlightForTesting,
+        controller.coordinator.explicitSeekLanding,
         isTrue,
         reason: '无手动 seek 时暂停态瞬态 tick 不得复位抑制旗（不重引 BUG-061）',
       );
@@ -188,16 +188,16 @@ void main() {
       bodyOf('Future<void> _seekWithinFile(int positionMs)'),
     );
     expect(
-      seekMsBody.contains('_clearExplicitSeekSuppression()') ||
-          (seekMsBody.contains('_seekWithinFile(') &&
-              withinBody.contains('_clearExplicitSeekSuppression()')),
+      seekMsBody.contains('_seekWithinFile(') &&
+          withinBody.contains('_coord.onManualSeek()'),
       isTrue,
       reason: 'seekMs 必须复位显式 seek 抑制窗（BUG-903）',
     );
     expect(
-      withinBody.contains('_clearExplicitSeekSuppression()'),
+      withinBody.indexOf('_coord.onManualSeek()') <
+          withinBody.indexOf('final Duration? dur = _player.duration;'),
       isTrue,
-      reason: '_seekWithinFile 是同文件 seek 的唯一本体，必须复位抑制窗（BUG-903）',
+      reason: '_seekWithinFile 是同文件 seek 的唯一本体，必须在 duration 守卫之前复位抑制窗（BUG-903）',
     );
 
     final int noteStart = src.indexOf('void noteManualReaderNavigation()');
@@ -206,7 +206,7 @@ void main() {
       bodyOf('void noteManualReaderNavigation()'),
     );
     expect(
-      noteBody.contains('_clearExplicitSeekSuppression()'),
+      noteBody.contains('_coord.noteManualReaderNavigation()'),
       isTrue,
       reason: 'noteManualReaderNavigation 必须复位显式 seek 抑制窗（BUG-903）',
     );

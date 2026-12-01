@@ -201,7 +201,7 @@ void main() {
 
       // 播进第 13 章：发起跨章，正文 WebView 在后台迟迟完不成。
       c.debugUpdateCueForPosition(2500);
-      expect(c.chapterTransitionHeldForTesting, isTrue);
+      expect(c.coordinator.crossChapterPending, isTrue);
       expect(crossRequests, 1);
       expect(c.lyricsCueAllBookIdx, 2);
 
@@ -237,7 +237,7 @@ void main() {
       );
       c.debugUpdateCueForPosition(2500);
       c.debugUpdateCueForPosition(4200);
-      expect(c.chapterTransitionHeldForTesting, isTrue);
+      expect(c.coordinator.crossChapterPending, isTrue);
       expect(c.lyricsCueAllBookIdx, 4);
       expect(c.currentCue?.startMs, 2000, reason: '前提：正文跟随句冻结');
 
@@ -436,7 +436,7 @@ void main() {
       final int start = src.indexOf('void _startPositionTracking()');
       final String body = src.substring(
         start,
-        src.indexOf('void _updateCurrentCue(', start),
+        src.indexOf('bool get shouldRevealCurrentCue', start),
       );
       expect(body, contains('_player.playbackEventStream.listen('));
       expect(body, contains('onError:'));

@@ -34,7 +34,7 @@ void main() {
 
         controller.holdChapterTransition();
         controller.setImageChapterPauseActive(true);
-        expect(controller.chapterTransitionHeldForTesting, isTrue);
+        expect(controller.coordinator.crossChapterPending, isTrue);
 
         controller.notifySectionRestoreCompleted(
           currentReaderSection: 2,
@@ -47,7 +47,7 @@ void main() {
           reason: 'in-flight intermediate load must not reenter cross-chapter',
         );
         expect(
-          controller.chapterTransitionHeldForTesting,
+          controller.coordinator.crossChapterPending,
           isTrue,
           reason: 'guard stays held during the pause sequence',
         );
@@ -91,19 +91,19 @@ void main() {
       'notifySectionRestoreCompleted early-returns while sequence active',
       () {
         final String src = File(
-          'lib/src/media/audiobook/audiobook_controller.dart',
+          '../packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
         ).readAsStringSync();
         final int notifyIdx = src.indexOf(
           'void notifySectionRestoreCompleted({',
         );
         expect(notifyIdx, greaterThanOrEqualTo(0));
         final int clearIdx = src.indexOf(
-          '_chapterTransition = false;',
+          '_section = const ReaderSectionSettled();',
           notifyIdx,
         );
         final String head = src.substring(notifyIdx, clearIdx);
         expect(
-          head.contains('if (_imageChapterPauseActive) return;'),
+          head.contains('if (_imageChapterSequenceActive) return;'),
           isTrue,
           reason: 'guard must early-return before clearing _chapterTransition',
         );
