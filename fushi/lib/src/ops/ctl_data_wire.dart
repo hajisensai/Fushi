@@ -563,7 +563,10 @@ int parseDownloadPriority(String raw) => switch (raw.trim()) {
   if (byName.isEmpty) {
     throw CtlFailure.notFound('没有这台 host：$selector（peer ls 查看）');
   }
-  return (url: byName.single.url, hostId: hostIdOf(byName.single));
+  return (
+    url: byName.single.url,
+    hostId: HostIdentity.ownHostIdOf(byName.single),
+  );
 }
 
 /// 配对链接里的一条地址（公开值：二维码里本来就有）。
