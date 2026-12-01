@@ -776,9 +776,10 @@ class ServerDownloadHost implements HostDownloadHost {
       );
 
   /// 管线认领任务时取的后端：任务落在哪个后端就问哪个（引擎
-  /// [resolveTorrentBackendForClaim]，与 app 同一条规则）。`auto` 的新任务落点随内置库
-  /// 可用性在重启之间翻转时，已有任务不跟着翻；是不是同一台后端由管线按身份指纹核对。
-  /// 配置已容不下它 → null（管线报「原后端没配置」）。
+  /// [TorrentBackendFactory.claim]，与 app 同一条规则、同一处分类）。`auto` 的新任务落点
+  /// 随内置库可用性在重启之间翻转时，已有任务不跟着翻；是不是同一台后端由管线按身份
+  /// 指纹核对。这里只把认领结果映射成管线的报错：内置引擎此刻不可用 → ActionRequired；
+  /// 配置已容不下它 / 没配好 → null（管线报「原后端没配置」）。
   Future<VideoDownloadBackendBinding?> _resolveBackend(
     VideoDownloadJobRow job,
   ) async {
@@ -789,42 +790,48 @@ class ServerDownloadHost implements HostDownloadHost {
         identity: _identity(),
       );
     }
-    final String? kind = resolveTorrentBackendForClaim(
+    switch (_backends.claim(
       _torrentConfig(config.torrentEngine),
-      _backends.availability,
       job.backendKind,
-    );
-    switch (kind) {
-      case QbConnectionConfig.backendEmbedded:
-        final TorrentBackend? view = await _embeddedBackend();
-        if (view == null) {
-          throw const VideoDownloadPipelineActionRequired(
-            'embedded torrent engine unavailable on this host',
-          );
+    )) {
+      case TorrentBackendClaimEmbeddedUnavailable():
+        throw const VideoDownloadPipelineActionRequired(
+          _embeddedUnavailableOnHost,
+        );
+      case TorrentBackendClaimUnconfigured():
+        return null;
+      case TorrentBackendClaimed(:final TorrentBackendPlacement placement):
+        switch (placement.backend) {
+          case QbConnectionConfig.backendEmbedded:
+            final TorrentBackend? view = await _embeddedBackend();
+            if (view == null) {
+              throw const VideoDownloadPipelineActionRequired(
+                _embeddedUnavailableOnHost,
+              );
+            }
+            // 短命视图，共享常驻 session（与 app 的后端工厂同一份）。
+            return VideoDownloadBackendBinding(
+              backend: view,
+              identity: _identityOf(QbConnectionConfig.backendEmbedded),
+            );
+          case QbConnectionConfig.backendQbittorrent:
+            return VideoDownloadBackendBinding(
+              backend: _qbBackend(),
+              identity: _identityOf(QbConnectionConfig.backendQbittorrent),
+            );
+          default:
+            // 服务端不借别人的引擎（UnsupportedRemoteTorrentBackendSource），配置里
+            // 选不到 fushi_host。
+            throw StateError(
+              'server cannot claim a ${placement.backend} download job',
+            );
         }
-        // 短命视图，共享常驻 session（与 app 的后端工厂同一份）。
-        return VideoDownloadBackendBinding(
-          backend: view,
-          identity: _identityOf(QbConnectionConfig.backendEmbedded),
-        );
-      case QbConnectionConfig.backendQbittorrent:
-        return VideoDownloadBackendBinding(
-          backend: _qbBackend(),
-          identity: _identityOf(QbConnectionConfig.backendQbittorrent),
-        );
     }
-    if (job.backendKind == QbConnectionConfig.backendEmbedded &&
-        torrentBackendAdmits(
-          _torrentConfig(config.torrentEngine),
-          job.backendKind,
-          embeddedSupported: true,
-        )) {
-      throw const VideoDownloadPipelineActionRequired(
-        'embedded torrent engine unavailable on this host',
-      );
-    }
-    return null;
   }
+
+  /// 内置引擎此刻建不出来（库缺失 / 端口失败）时管线报给用户的原因。
+  static const String _embeddedUnavailableOnHost =
+      'embedded torrent engine unavailable on this host';
 
   @override
   Future<Map<String, Object?>> capability() async => <String, Object?>{
@@ -944,4 +951,9 @@ final class _ServerEmbeddedTorrentSource
 
   @override
   Future<EmbeddedTorrentHostClient?> ensure() => _host._ensureEmbedded();
+
+  @override
+  bool get holdsTorrents =>
+      _host._embedded.current != null ||
+      embeddedTorrentResumeDirMayHoldTorrents(_host.paths.torrentResume.path);
 }

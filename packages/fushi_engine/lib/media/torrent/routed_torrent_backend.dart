@@ -1,0 +1,325 @@
+/// 「本机已有的下载内容」的后端视图：配置容得下的**全部**后端合成一个
+/// [TorrentBackend]，列表合并、按种子所在的后端分派操作。
+///
+/// `auto` 的新任务落点会随内置引擎可用性在内置与外接 qB 之间翻转（BUG-5731），之前
+/// 落在另一台后端上的种子仍在做种。任务面板、种子详情、改名 / 移动、整理文件名这类
+/// 「对已有内容做操作」的入口以前只问当前落点那一台：翻转后另一台上的任务在面板里
+/// 消失，整理文件名列不到 qB 上的种子、把在做种的文件当成普通文件直接在磁盘上改名
+/// （做种当场断）。现在这些入口一律拿 [RoutedTorrentBackend]
+/// （[TorrentBackendFactory.routed]）：
+///
+/// - 投递新任务、探测连接、分类、能力位、会话状态问**落点**那一台（[primary]，与
+///   [TorrentBackendFactory.forEnqueue] 同一条规则），只在第一次用到时才建；
+/// - 列种子合并全部持有者（[holders]）的结果，落点那一台一旦建过也算在内；
+/// - 对单个种子的操作（文件列表、改名、移动、暂停、删除、详情……）分派到它所在的
+///   那一台（[backendOf]），哪台都不认识时交给落点那一台按它自己的契约答。
+///
+/// 持有者只是配置容得下、此刻可用且配好了的后端（[classifyTorrentBackendClaim]）；
+/// 内置引擎里一个种子都没有时不算持有者（不为列个表去建会话，BUG-1053）。配置容得
+/// 下、但此刻不可用、又可能有内容的后端列在 [unreachable] 里：要对「这些文件在不在
+/// 做种」下结论的调用方（整理文件名）据此判「说不清」，不当成没有。
+///
+/// 与设计系统无关的纯 Dart 层（引擎包，不依赖 Flutter）。
+library;
+
+import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+
+/// [RoutedTorrentBackend] 里的一台后端：具体后端名 + 第一次用到时才建的实例。
+final class RoutedTorrentBackendMember {
+  RoutedTorrentBackendMember(this.backend, TorrentBackend Function() open)
+    : _open = open;
+
+  /// 具体后端名（`embedded` / `qbittorrent` / `fushi_host`）。
+  final String backend;
+
+  final TorrentBackend Function() _open;
+  TorrentBackend? _instance;
+
+  TorrentBackend get _connection => _instance ??= _open();
+
+  void _close() {
+    _instance?.close();
+    _instance = null;
+  }
+}
+
+/// 列种子时带上它所在的后端（[RoutedTorrentBackend.listTorrentsByBackend]）。
+typedef RoutedTorrentSnapshot = ({String backend, TorrentSnapshot torrent});
+
+/// 一台持有者的连接探测结果（[RoutedTorrentBackend.probeHolders]）。
+typedef RoutedTorrentProbe = ({String backend, TorrentProbeOutcome outcome});
+
+/// 见库注释。由 [TorrentBackendFactory.routed] 构造；调用方用完 `close()`。
+final class RoutedTorrentBackend implements TorrentBackend {
+  RoutedTorrentBackend({
+    required RoutedTorrentBackendMember primary,
+    required List<RoutedTorrentBackendMember> holders,
+    required this.unreachable,
+  }) : _primary = primary,
+       _holders = holders;
+
+  /// 只有一台后端的视图（宿主只配了一台 / 测试替身）：它既是落点也是唯一的持有者。
+  factory RoutedTorrentBackend.single(
+    String backend,
+    TorrentBackend connection,
+  ) {
+    final RoutedTorrentBackendMember only = RoutedTorrentBackendMember(
+      backend,
+      () => connection,
+    );
+    return RoutedTorrentBackend(
+      primary: only,
+      holders: <RoutedTorrentBackendMember>[only],
+      unreachable: const <String>[],
+    );
+  }
+
+  final RoutedTorrentBackendMember _primary;
+  final List<RoutedTorrentBackendMember> _holders;
+
+  /// 配置容得下、可能有内容、但此刻不可用的后端（内置引擎缺运行库 / 下载服务还没
+  /// 备好路径）。它们上面的种子此刻既列不到也动不了。
+  final List<String> unreachable;
+
+  /// 种子 info hash（小写）→ 它所在的那台。
+  final Map<String, RoutedTorrentBackendMember> _owners =
+      <String, RoutedTorrentBackendMember>{};
+
+  /// 投递新任务落在哪台后端（具体后端名）。
+  String get primaryBackend => _primary.backend;
+
+  /// 持有已有内容的后端（具体后端名，落点那一台在前）。
+  List<String> get holders => <String>[
+    for (final RoutedTorrentBackendMember m in _members) m.backend,
+  ];
+
+  /// 参与列表与分派的后端：持有者，加上建过的落点那一台。
+  List<RoutedTorrentBackendMember> get _members => <RoutedTorrentBackendMember>[
+    if (_primary._instance != null &&
+        !_holders.any(
+          (RoutedTorrentBackendMember m) => m.backend == _primary.backend,
+        ))
+      _primary,
+    ..._holders,
+  ];
+
+  TorrentBackend get _enqueue {
+    for (final RoutedTorrentBackendMember m in _holders) {
+      if (m.backend == _primary.backend) return m._connection;
+    }
+    return _primary._connection;
+  }
+
+  static String _key(String torrentId) => torrentId.trim().toLowerCase();
+
+  /// [torrentId] 所在的那台后端（具体后端名）；有几台持有者却哪台都不认识 → null。
+  Future<String?> backendOf(String torrentId) async =>
+      (await _ownerOf(torrentId))?.backend;
+
+  Future<RoutedTorrentBackendMember?> _ownerOf(String torrentId) async {
+    final String id = _key(torrentId);
+    if (id.isEmpty) return null;
+    final RoutedTorrentBackendMember? known = _owners[id];
+    if (known != null) return known;
+    final List<RoutedTorrentBackendMember> members = _members;
+    // 只有一台时种子只可能在它上面，不必去问。
+    if (members.length == 1) return members.single;
+    for (final RoutedTorrentBackendMember m in members) {
+      if (await findTorrentByHash(m._connection, id) != null) {
+        return _owners[id] = m;
+      }
+    }
+    return null;
+  }
+
+  /// 单个种子的操作落到哪台：它所在的那台；哪台都不认识时落点那一台（按它自己的
+  /// 契约答「没有这颗」）。
+  Future<TorrentBackend> _routeTo(String torrentId) async =>
+      (await _ownerOf(torrentId))?._connection ?? _enqueue;
+
+  /// 列全部持有者的种子并带上所在后端；同一颗种子只记第一台（落点那一台在前）。
+  Future<List<RoutedTorrentSnapshot>> listTorrentsByBackend({
+    String? category,
+    Set<String>? hashes,
+  }) async {
+    final List<RoutedTorrentSnapshot> out = <RoutedTorrentSnapshot>[];
+    final Set<String> seen = <String>{};
+    for (final RoutedTorrentBackendMember m in _members) {
+      for (final TorrentSnapshot torrent in await m._connection.listTorrents(
+        category: category,
+        hashes: hashes,
+      )) {
+        final String id = _key(torrent.hash);
+        if (!seen.add(id)) continue;
+        _owners[id] = m;
+        out.add((backend: m.backend, torrent: torrent));
+      }
+    }
+    return out;
+  }
+
+  /// 逐台探测持有者的连接。`listTorrents` 按容错契约在连不上时返回空列表，要对
+  /// 「列表是不是完整」下结论的调用方先看这里。
+  Future<List<RoutedTorrentProbe>> probeHolders() async => <RoutedTorrentProbe>[
+    for (final RoutedTorrentBackendMember m in _members)
+      (backend: m.backend, outcome: await m._connection.probeConnection()),
+  ];
+
+  // ── 投递 / 会话级：问落点那一台 ──
+
+  /// 落点那一台的能力（投递新任务、会话级操作按它答）。
+  @override
+  TorrentBackendCapabilities get capabilities => _enqueue.capabilities;
+
+  @override
+  Future<TorrentProbeOutcome> probeConnection() => _enqueue.probeConnection();
+
+  @override
+  Future<bool> prepareCategory(String category) =>
+      _enqueue.prepareCategory(category);
+
+  @override
+  Future<bool> addTorrent(
+    String magnetOrUrl, {
+    required String category,
+    String? savePath,
+    bool sequential = false,
+    bool firstLastPiecePrio = false,
+  }) => _enqueue.addTorrent(
+    magnetOrUrl,
+    category: category,
+    savePath: savePath,
+    sequential: sequential,
+    firstLastPiecePrio: firstLastPiecePrio,
+  );
+
+  @override
+  Future<bool> addTorrentMetainfo(
+    TorrentMetainfoPayload payload, {
+    required String category,
+    String? savePath,
+    bool sequential = false,
+    bool firstLastPiecePrio = false,
+  }) => _enqueue.addTorrentMetainfo(
+    payload,
+    category: category,
+    savePath: savePath,
+    sequential: sequential,
+    firstLastPiecePrio: firstLastPiecePrio,
+  );
+
+  @override
+  Future<bool> addTorrentMetainfoPaused(
+    TorrentMetainfoPayload payload, {
+    required String category,
+    String? savePath,
+  }) => _enqueue.addTorrentMetainfoPaused(
+    payload,
+    category: category,
+    savePath: savePath,
+  );
+
+  @override
+  Future<TorrentSessionStatusInfo?> sessionStatus() => _enqueue.sessionStatus();
+
+  // ── 已有内容：合并 / 按所在后端分派 ──
+
+  @override
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async => <TorrentSnapshot>[
+    for (final RoutedTorrentSnapshot s in await listTorrentsByBackend(
+      category: category,
+      hashes: hashes,
+    ))
+      s.torrent,
+  ];
+
+  @override
+  Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
+      (await _routeTo(torrentId)).listFiles(torrentId);
+
+  @override
+  Future<TorrentStorageResult> renameFile(
+    String torrentId,
+    int fileIndex,
+    String newPath,
+  ) async =>
+      (await _routeTo(torrentId)).renameFile(torrentId, fileIndex, newPath);
+
+  @override
+  Future<TorrentStorageResult> moveStorage(
+    String torrentId,
+    String newSavePath,
+  ) async => (await _routeTo(torrentId)).moveStorage(torrentId, newSavePath);
+
+  @override
+  Future<bool> addTrackers(
+    String torrentId,
+    Iterable<String> trackerUrls,
+  ) async => (await _routeTo(torrentId)).addTrackers(torrentId, trackerUrls);
+
+  @override
+  Future<bool> removeTorrent(
+    String torrentId, {
+    bool deleteFiles = false,
+  }) async {
+    final bool ok = await (await _routeTo(
+      torrentId,
+    )).removeTorrent(torrentId, deleteFiles: deleteFiles);
+    if (ok) _owners.remove(_key(torrentId));
+    return ok;
+  }
+
+  @override
+  Future<bool> pauseTorrent(String torrentId) async =>
+      (await _routeTo(torrentId)).pauseTorrent(torrentId);
+
+  @override
+  Future<bool> resumeTorrent(String torrentId) async =>
+      (await _routeTo(torrentId)).resumeTorrent(torrentId);
+
+  @override
+  Future<List<TorrentPeerDetail>?> listPeers(String torrentId) async =>
+      (await _routeTo(torrentId)).listPeers(torrentId);
+
+  @override
+  Future<List<TorrentTrackerDetail>?> listTrackers(String torrentId) async =>
+      (await _routeTo(torrentId)).listTrackers(torrentId);
+
+  @override
+  Future<List<TorrentFilePriority>?> filePriorities(String torrentId) async =>
+      (await _routeTo(torrentId)).filePriorities(torrentId);
+
+  @override
+  Future<bool> setFilePriority(
+    String torrentId,
+    int fileIndex,
+    TorrentFilePriority priority,
+  ) async => (await _routeTo(
+    torrentId,
+  )).setFilePriority(torrentId, fileIndex, priority);
+
+  @override
+  Future<bool> setFilePriorities(
+    String torrentId,
+    Iterable<int> fileIndexes,
+    TorrentFilePriority priority,
+  ) async => (await _routeTo(
+    torrentId,
+  )).setFilePriorities(torrentId, fileIndexes, priority);
+
+  @override
+  Future<TorrentPieceStates?> pieceStates(String torrentId) async =>
+      (await _routeTo(torrentId)).pieceStates(torrentId);
+
+  @override
+  void close() {
+    _primary._close();
+    for (final RoutedTorrentBackendMember m in _holders) {
+      m._close();
+    }
+    _owners.clear();
+  }
+}

@@ -117,9 +117,12 @@ void main() {
         isTrue,
         reason: '就绪判定不再手搭能力快照，与落点规则读同一份',
       );
-      final String capabilities = methodBody(
-        appModel,
-        'EmbeddedTorrentHostCapabilities? _embeddedTorrentHostCapabilities()',
+      // 以下全部在去掉注释与字符串字面量的代码上判：注释里写一句调用名不能让断言变绿。
+      final String capabilities = maskCommentsAndStrings(
+        methodBody(
+          appModel,
+          'EmbeddedTorrentHostCapabilities? _embeddedTorrentHostCapabilities()',
+        ),
       );
       expect(
         capabilities.contains('probeEmbeddedTorrentCapabilities()'),
@@ -128,23 +131,34 @@ void main() {
       );
       // 运行库判据与能力快照同出一处探测（可覆写的那一个）：测试替换探测时两者不会
       // 一真一假。
-      final String runtime = _expressionBodyMember(
-        appModel,
-        'bool get isEmbeddedTorrentRuntimeAvailable',
+      final String runtime = maskCommentsAndStrings(
+        _expressionBodyMember(
+          appModel,
+          'bool get isEmbeddedTorrentRuntimeAvailable',
+        ),
       );
       expect(runtime.contains('probeEmbeddedTorrentCapabilities()'), isTrue);
-      final String probe = _expressionBodyMember(
-        appModel,
-        'EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities()',
+      final String probe = maskCommentsAndStrings(
+        _expressionBodyMember(
+          appModel,
+          'EmbeddedTorrentHostCapabilities? probeEmbeddedTorrentCapabilities()',
+        ),
       );
-      expect(probe.contains('EmbeddedTorrentHost.probeCapabilities()'), isTrue);
-      expect(
-        maskCommentsAndStrings(
-          capabilities,
-        ).contains('EmbeddedTorrentHost.probeCapabilities()'),
-        isFalse,
-        reason: '能力快照不得绕过可覆写的探测直接问静态宿主',
+      expect(probe.contains('EmbeddedTorrentHost.probeCapabilities('), isTrue);
+      // 带不带参数、中间有没有空白都算直接问静态宿主。
+      final RegExp staticProbe = RegExp(
+        r'EmbeddedTorrentHost\s*\.\s*probeCapabilities\s*\(',
       );
+      for (final MapEntry<String, String> body in <String, String>{
+        '_embeddedTorrentHostCapabilities': capabilities,
+        'isEmbeddedTorrentRuntimeAvailable': runtime,
+      }.entries) {
+        expect(
+          staticProbe.hasMatch(body.value),
+          isFalse,
+          reason: '${body.key} 不得绕过可覆写的探测直接问静态宿主',
+        );
+      }
     });
 
     test('运行库判据只看 DLL，不掺下载服务是否已备好路径', () {

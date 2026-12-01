@@ -1,7 +1,7 @@
 // `torrent.engine` 三态 → 新任务落在哪个后端（BUG-5731）：与 app 同一条落点规则
 // （引擎 `resolveTorrentBackendForPlacement`）。显式选的后端不可用就是不可用（不起下载后端），
 // 不会换成另一个；只有 `auto` 在内置库缺失时退到配好了的 qBittorrent。已有任务按引擎
-// `resolveTorrentBackendForClaim` 认领：落在哪个后端就问哪个，不随新任务落点翻转。
+// `TorrentBackendFactory.claim` 认领：落在哪个后端就问哪个，不随新任务落点翻转。
 import 'dart:io';
 
 import 'package:drift/native.dart';

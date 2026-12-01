@@ -8,6 +8,8 @@ import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_memory.dart';
+import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
+    show kEmbeddedTorrentFastResumeExtension;
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/torrent/torrent_upload_policy.dart';
@@ -1422,4 +1424,24 @@ class EmbeddedTorrentHostCapabilities {
   final bool supportsProxy;
   final bool supportsProxyMode;
   final bool supportsAddDhtNodes;
+}
+
+/// 内置引擎的 fast-resume 目录 [resumeDir] 里可能有种子（同步、只看文件名，不建
+/// session、不加载引擎）：目录不存在 → false；有 `.resume` 文件 → true；读不了（权限 /
+/// IO 错误）→ true，说不清就当可能有（宿主的
+/// `EmbeddedTorrentBackendSource.holdsTorrents` 用它判「要不要把内置引擎算进已有内容」，
+/// 漏算会让整理文件名把在做种的文件当普通文件改名）。
+bool embeddedTorrentResumeDirMayHoldTorrents(String resumeDir) {
+  final Directory dir = Directory(resumeDir);
+  if (!dir.existsSync()) return false;
+  try {
+    return dir
+        .listSync(followLinks: false)
+        .any(
+          (FileSystemEntity e) =>
+              e is File && e.path.endsWith(kEmbeddedTorrentFastResumeExtension),
+        );
+  } on FileSystemException {
+    return true;
+  }
 }

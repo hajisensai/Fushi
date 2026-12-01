@@ -338,8 +338,6 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
         EmbeddedTorrentWorkerError;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
-import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
-    show kEmbeddedTorrentFastResumeExtension;
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
 import 'package:fushi_engine/media/torrent/public_trackers.dart';
@@ -427,9 +425,7 @@ import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sy
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart'
-    show
-        VideoFilenameOrganizeService,
-        videoFilenameOrganizeShouldConsultBackend;
+    show VideoFilenameOrganizeService;
 import 'package:fushi_engine/media/video/video_path_migration.dart'
     show DownloadRelocation;
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
@@ -9447,6 +9443,7 @@ class AppModel
       supported: _supportsEmbeddedTorrent,
       capabilities: _embeddedTorrentHostCapabilities,
       ensure: _ensureEmbeddedTorrentHost,
+      holdsTorrents: _embeddedTorrentMayHoldTorrents,
     ),
     remote: AppRemoteTorrentBackendSource(() => SyncRepository(database)),
     trackers: _trackers,
@@ -10068,7 +10065,9 @@ class AppModel
         ).resolve,
         // 对时间轴在视频真正下完后做（边下边播那一轮视频还残缺）。
         subtitleAligner: alignDownloadedSubtitle,
-        backendFactory: _torrentBackends.forEnqueue,
+        // 旧计划的种子可能落在配置容得下的任何一台后端上（auto 落点翻转），轮询按种子
+        // 所在的那台问；新投递仍落在落点那一台。
+        backendFactory: _torrentBackends.routed,
         // 维护扫描与 resume 周期落盘是内置引擎宿主自己的时钟
         // （EmbeddedTorrentHost.runMaintenance），这里只把旧计划这一类持有者的
         // 保留登记跟上（旧计划没有别的变更信号；任务行与租约各有自己的信号）。
@@ -10087,7 +10086,7 @@ class AppModel
         store: subscriptionStore,
         planStore: store,
         configProvider: () => effectiveTorrentConfig(prefs.qbConnectionConfig),
-        backendFactory: _torrentBackends.forEnqueue,
+        backendFactory: _torrentBackends.routed,
         jimakuApiKeyProvider: () => prefs.jimakuApiKey,
         httpClientFactory: createDownloadHttpClient,
         animeSiteProvider: () => prefs.btSites
@@ -10767,22 +10766,18 @@ class AppModel
       prefs.qbConnectionConfig,
     );
     final TorrentBackendFactory backends = _torrentBackends;
-    final TorrentBackendPlacement? claimed = backends.claim(
-      config,
-      jobBackendKind,
-    );
-    if (claimed == null) {
-      if (jobBackendKind == QbConnectionConfig.backendEmbedded &&
-          torrentBackendAdmits(
-            config,
-            jobBackendKind,
-            embeddedSupported: backends.embedded.supported,
-          )) {
+    // 配置已容不下的那几种后端的连接先关掉，不留到运行时收尾。
+    cache.retainOnly(backends.admittedKinds(config));
+    final TorrentBackendPlacement claimed;
+    switch (backends.claim(config, jobBackendKind)) {
+      case TorrentBackendClaimed(:final TorrentBackendPlacement placement):
+        claimed = placement;
+      case TorrentBackendClaimEmbeddedUnavailable():
         throw const VideoDownloadPipelineActionRequired(
           videoDownloadEmbeddedBackendUnavailableMessage,
         );
-      }
-      return null;
+      case TorrentBackendClaimUnconfigured():
+        return null;
     }
     final VideoDownloadBackendIdentity identity =
         buildVideoDownloadBackendIdentity(
@@ -10811,82 +10806,65 @@ class AppModel
 
   /// TODO-1961-c+d：下载内容改名 / 移动（引擎侧动，做种不断；库路径同步迁移）。
   ///
-  /// 后端经统一工厂（[TorrentBackendFactory.forEnqueue]）取，内置引擎与外接 qb
-  /// 两条路都走得通；
+  /// 后端经统一工厂的已有内容视图（[TorrentBackendFactory.routed]）取：种子在配置
+  /// 容得下的哪台后端上就分派到哪台（`auto` 落点翻转后旧任务仍在原来那台）。
   /// 库迁移走 [VideoBookRepository.applyDownloadRelocation]。两步的原子性由
   /// [DownloadRelocateService] 保证（引擎失败则库不动）。
   ///
-  /// 后端坐标 ↔ 本机坐标走当前后端配置档的下载路径映射（BUG-3539），与下载
-  /// 流水线是同一份契约。
+  /// 后端坐标 ↔ 本机坐标走**种子所在那台**后端配置档的下载路径映射（BUG-3539，
+  /// [_downloadPathMappingsForBackend]），与下载流水线是同一份契约。
   DownloadRelocateService get downloadRelocateService =>
       DownloadRelocateService(
-        backendFactory: () => _torrentBackends.forEnqueue(
+        backendFactory: () => _torrentBackends.routed(
           effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
         ),
-        pathMappings: () async {
-          final VideoDownloadBackendIdentity identity =
-              await _currentVideoDownloadBackendIdentity(
-                effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
-                prefsRepo,
-              );
-          return downloadPathMappingsForProfile(identity.profileId);
-        },
+        pathMappings: _downloadPathMappingsForBackend,
         applyRelocation: (DownloadRelocation relocation) =>
             VideoBookRepository(database).applyDownloadRelocation(relocation),
       );
 
-  /// 视频库「整理文件名」（反馈 ZDYNkAP3Ln）：按刮削资料改文件名，做种的文件
-  /// 走同一个下载后端（[TorrentBackendFactory.forEnqueue]）在引擎侧改名，路径映射与
-  /// [downloadRelocateService] 同一份契约。确定不可能有种子时不接后端（判据见
-  /// [videoFilenameOrganizeShouldConsultBackend]：商店合规无下载中心、内置引擎
-  /// 一个种子都没有、外接 qb 没配地址）。
-  VideoFilenameOrganizeService get videoFilenameOrganizeService {
+  /// 视频库「整理文件名」（反馈 ZDYNkAP3Ln）：按刮削资料改文件名，做种的文件在
+  /// 引擎侧改名。种子可能在配置容得下的任何一台后端上（`auto` 落点翻转），所以核对
+  /// 与改名走已有内容视图（[TorrentBackendFactory.routed]）：全部持有者合并核对、每台
+  /// 按它自己配置档的路径映射换坐标、改名分派到种子所在那台；没有一台可能有种子时
+  /// 不问（内置引擎一个种子都没有时不为改名去建会话，BUG-1053）。商店合规无下载中心
+  /// 时不接后端。
+  VideoFilenameOrganizeService get videoFilenameOrganizeService =>
+      VideoFilenameOrganizeService(
+        database: database,
+        backendFactory: StoreRestrictedCapability.downloads.isAvailable
+            ? () => _torrentBackends.routed(
+                effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
+              )
+            : null,
+        pathMappings: _downloadPathMappingsForBackend,
+      );
+
+  /// 某台后端（具体后端名，配置定成它）配置档的显式下载路径映射：种子的坐标只能用
+  /// 它所在那台的映射解释，不按当前落点取。
+  Future<List<VideoDownloadPathMapping>> _downloadPathMappingsForBackend(
+    String backend,
+  ) async {
     final QbConnectionConfig config = effectiveTorrentConfig(
       prefsRepo.qbConnectionConfig,
-    );
-    final bool consult = videoFilenameOrganizeShouldConsultBackend(
-      downloadsAvailable: StoreRestrictedCapability.downloads.isAvailable,
-      embeddedSelected:
-          config.resolveBackend(
-            embeddedSupported: _supportsEmbeddedTorrent(),
-          ) ==
-          QbConnectionConfig.backendEmbedded,
-      embeddedSessionAlive: _embeddedTorrentHost != null,
-      embeddedHasResumeFiles: _embeddedTorrentHasResumeFiles(),
-      qbBaseUrl: config.baseUrl,
-      remoteHostSelected: config.backend == QbConnectionConfig.backendFushiHost,
-    );
-    return VideoFilenameOrganizeService(
-      database: database,
-      backendFactory: consult
-          ? () => _torrentBackends.forEnqueue(config)
-          : null,
-      pathMappings: () async {
-        final VideoDownloadBackendIdentity identity =
-            await _currentVideoDownloadBackendIdentity(
-              effectiveTorrentConfig(prefsRepo.qbConnectionConfig),
-              prefsRepo,
-            );
-        return downloadPathMappingsForProfile(identity.profileId);
-      },
+    ).copyWith(backend: backend);
+    return downloadPathMappingsForProfile(
+      buildVideoDownloadBackendIdentity(
+        config: config,
+        resolvedBackend: backend,
+        embeddedInstallationId: await prefsRepo
+            .ensureVideoDownloadEmbeddedInstallationId(),
+      ).profileId,
     );
   }
 
-  /// 内置引擎的 fast-resume 目录里有没有种子（同步、只看文件名，不建 session）。
-  bool _embeddedTorrentHasResumeFiles() {
+  /// 内置引擎里可能有种子（[EmbeddedTorrentBackendSource.holdsTorrents]）：会话开着、
+  /// fast-resume 目录里有种子，或下载服务还没备好 resume 目录（说不清）。
+  bool _embeddedTorrentMayHoldTorrents() {
     final String? resumeDir = _embeddedTorrentResumeDir;
-    if (resumeDir == null) return false;
-    try {
-      return Directory(resumeDir)
-          .listSync(followLinks: false)
-          .any(
-            (FileSystemEntity e) =>
-                e is File &&
-                e.path.endsWith(kEmbeddedTorrentFastResumeExtension),
-          );
-    } on FileSystemException {
-      return false;
-    }
+    return _embeddedTorrentHost != null ||
+        resumeDir == null ||
+        embeddedTorrentResumeDirMayHoldTorrents(resumeDir);
   }
 
   /// 后端配置档 [profileId]（任务行 `backendProfileId`）的显式下载路径映射。
@@ -11780,11 +11758,13 @@ class AppModel
   bool get isEmbeddedTorrentReady =>
       _torrentBackends.availability.embeddedReady;
 
-  /// 按配置解析出应使用的下载后端（下载对话框的推送按钮、任务面板与轮询服务共用
-  /// 同一选择规则，见 [TorrentBackendFactory.forEnqueue]）。调用方用完须
-  /// `close()`（内置引擎的视图 close 是 no-op，不连累常驻 session）。
+  /// 下载对话框、任务面板、种子详情、下载设置用的后端（[TorrentBackendFactory.routed]）：
+  /// 投递新任务 / 探测 / 能力位问落点那一台（[TorrentBackendFactory.forEnqueue] 同一条
+  /// 规则），列表合并配置容得下的全部后端、对单个种子的操作分派到它所在的那台
+  /// （`auto` 落点翻转后旧任务仍在原来那台，面板照样看得到、动得了）。调用方用完须
+  /// `close()`（内置引擎的视图 close 不连累常驻 session）。
   TorrentBackend createTorrentBackend(QbConnectionConfig config) =>
-      _torrentBackends.forEnqueue(config);
+      _torrentBackends.routed(config);
 
   /// 本平台是否具备内置 libtorrent 引擎。UI（后端选择器 / 配置引导）与运行时
   /// 后端解析共用同一判据，别再各处手抄一份 `Platform.isXxx` 串。

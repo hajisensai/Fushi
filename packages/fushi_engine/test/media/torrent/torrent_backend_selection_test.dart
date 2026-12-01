@@ -2,6 +2,7 @@ import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend_selection.dart';
@@ -173,7 +174,13 @@ void main() {
     });
   });
 
-  group('resolveTorrentBackendForClaim', () {
+  group('classifyTorrentBackendClaim', () {
+    const TorrentBackendClaimVerdict ok = TorrentBackendClaimVerdict.claimable;
+    const TorrentBackendClaimVerdict embeddedDown =
+        TorrentBackendClaimVerdict.embeddedUnavailable;
+    const TorrentBackendClaimVerdict unconfigured =
+        TorrentBackendClaimVerdict.unconfigured;
+
     test('auto：已有任务留在自己的后端上，不随落点翻转', () {
       final QbConnectionConfig auto = _config(
         QbConnectionConfig.backendAuto,
@@ -181,61 +188,71 @@ void main() {
       );
       // 内置变可用后新任务落到内置，运行库缺失时建的 qB 任务仍认领到 qB。
       expect(resolveTorrentBackendForPlacement(auto, _ready), _embedded);
-      expect(resolveTorrentBackendForClaim(auto, _ready, _qb), _qb);
-      expect(resolveTorrentBackendForClaim(auto, _ready, _embedded), _embedded);
-      // 运行库缺失：内置任务认领不到（不悄悄交给 qB）。
+      expect(classifyTorrentBackendClaim(auto, _ready, _qb), ok);
+      expect(classifyTorrentBackendClaim(auto, _ready, _embedded), ok);
+      // 运行库缺失：内置任务认领不到、要用户处理（不悄悄交给 qB）。
       expect(
-        resolveTorrentBackendForClaim(auto, _dllMissing, _embedded),
-        isNull,
+        classifyTorrentBackendClaim(auto, _dllMissing, _embedded),
+        embeddedDown,
       );
-      expect(resolveTorrentBackendForClaim(auto, _dllMissing, _qb), _qb);
-      expect(resolveTorrentBackendForClaim(auto, _dllMissing, _host), isNull);
+      expect(classifyTorrentBackendClaim(auto, _dllMissing, _qb), ok);
+      expect(
+        classifyTorrentBackendClaim(auto, _dllMissing, _host),
+        unconfigured,
+      );
     });
 
-    test('显式后端：只认它；qB 没配好也认领不到', () {
+    test('显式后端：只认它；qB 没配好也认领不到；配置换掉了内置引擎不算运行库不可用', () {
       expect(
-        resolveTorrentBackendForClaim(
+        classifyTorrentBackendClaim(
           _config(_embedded, baseUrl: 'http://nas:8080'),
           _ready,
           _qb,
         ),
-        isNull,
+        unconfigured,
       );
       expect(
-        resolveTorrentBackendForClaim(
+        classifyTorrentBackendClaim(
           _config(_qb, baseUrl: 'http://nas:8080'),
-          _ready,
+          _dllMissing,
           _embedded,
         ),
-        isNull,
+        unconfigured,
       );
-      expect(resolveTorrentBackendForClaim(_config(_qb), _ready, _qb), isNull);
       expect(
-        resolveTorrentBackendForClaim(
+        classifyTorrentBackendClaim(_config(_qb), _ready, _qb),
+        unconfigured,
+      );
+      expect(
+        classifyTorrentBackendClaim(_config(_embedded), _dllMissing, _embedded),
+        embeddedDown,
+      );
+      expect(
+        classifyTorrentBackendClaim(
           _config(_host, remoteHostUrl: 'http://peer:8766'),
           _ready,
           _host,
         ),
-        _host,
+        ok,
       );
     });
 
-    test('无内置引擎的平台：auto 与显式内置都规约成 qB', () {
+    test('无内置引擎的平台：auto 与显式内置都规约成 qB，内置任务算配置容不下', () {
       expect(
-        resolveTorrentBackendForClaim(
+        classifyTorrentBackendClaim(
           _config(_embedded, baseUrl: 'http://nas:8080'),
           _ios,
           _qb,
         ),
-        _qb,
+        ok,
       );
       expect(
-        resolveTorrentBackendForClaim(
+        classifyTorrentBackendClaim(
           _config(QbConnectionConfig.backendAuto, baseUrl: 'http://nas:8080'),
           _ios,
           _embedded,
         ),
-        isNull,
+        unconfigured,
       );
     });
   });
@@ -292,20 +309,88 @@ void main() {
       );
     });
 
-    test('claim：配置定成任务所在的那个后端', () {
-      final TorrentBackendPlacement? claimed = dllMissing.claim(
+    test('claim：认领得到时配置定成任务所在的那个后端；认领不到的两种原因由引擎分好', () {
+      final TorrentBackendClaim claimed = dllMissing.claim(
         _config(QbConnectionConfig.backendAuto, baseUrl: 'http://nas:8080'),
         _qb,
       );
-      expect(claimed?.backend, _qb);
-      expect(claimed?.config.backend, _qb);
+      expect(claimed, isA<TorrentBackendClaimed>());
+      final TorrentBackendPlacement placement =
+          (claimed as TorrentBackendClaimed).placement;
+      expect(placement.backend, _qb);
+      expect(placement.config.backend, _qb);
       expect(
         dllMissing.claim(
           _config(QbConnectionConfig.backendAuto, baseUrl: 'http://nas:8080'),
           _embedded,
         ),
-        isNull,
+        isA<TorrentBackendClaimEmbeddedUnavailable>(),
       );
+      expect(
+        dllMissing.claim(_config(_qb, baseUrl: 'http://nas:8080'), _embedded),
+        isA<TorrentBackendClaimUnconfigured>(),
+      );
+    });
+
+    test('claim：「能不能有内置引擎」读宿主来源的 supported，不由宿主另写', () {
+      // 宿主来源说本平台没有内置引擎：内置任务算配置容不下（不是运行库不可用）。
+      final TorrentBackendFactory noEmbeddedPlatform = TorrentBackendFactory(
+        embedded: const _NoEmbedded(supported: false),
+        remote: const UnsupportedRemoteTorrentBackendSource(),
+        trackers: TrackerSubscriptionService(
+          httpClientFactory: () async => throw UnsupportedError('no network'),
+        ),
+      );
+      expect(
+        noEmbeddedPlatform.claim(_config(_embedded), _embedded),
+        isA<TorrentBackendClaimUnconfigured>(),
+      );
+      expect(
+        dllMissing.claim(_config(_embedded), _embedded),
+        isA<TorrentBackendClaimEmbeddedUnavailable>(),
+      );
+    });
+
+    test('routed：auto 内置不可用、配了 qB——qB 是落点也是持有者，内置可能有内容就列为够不着', () {
+      final RoutedTorrentBackend routed = dllMissing.routed(
+        _config(QbConnectionConfig.backendAuto, baseUrl: 'http://nas:8080'),
+      );
+      expect(routed.primaryBackend, _qb);
+      expect(routed.holders, <String>[_qb]);
+      expect(routed.unreachable, <String>[_embedded]);
+      routed.close();
+
+      final TorrentBackendFactory emptyDll = TorrentBackendFactory(
+        embedded: const _NoEmbedded(holds: false),
+        remote: const UnsupportedRemoteTorrentBackendSource(),
+        trackers: TrackerSubscriptionService(
+          httpClientFactory: () async => throw UnsupportedError('no network'),
+        ),
+      );
+      final RoutedTorrentBackend clean = emptyDll.routed(
+        _config(QbConnectionConfig.backendAuto, baseUrl: 'http://nas:8080'),
+      );
+      expect(clean.unreachable, isEmpty, reason: '内置引擎一个种子都没有');
+      clean.close();
+    });
+
+    test('routed：显式 qB——内置引擎不在配置里，不算持有者也不算够不着', () {
+      final RoutedTorrentBackend routed = dllMissing.routed(
+        _config(_qb, baseUrl: 'http://nas:8080'),
+      );
+      expect(routed.holders, <String>[_qb]);
+      expect(routed.unreachable, isEmpty);
+      routed.close();
+    });
+
+    test('routed：显式内置不可用——落点如实报不可用，内置列为够不着', () async {
+      final RoutedTorrentBackend routed = dllMissing.routed(
+        _config(_embedded, baseUrl: 'http://nas:8080'),
+      );
+      expect(routed.holders, isEmpty);
+      expect(routed.unreachable, <String>[_embedded]);
+      expect((await routed.probeConnection()).ok, isFalse);
+      routed.close();
     });
 
     test('exactTraits：选择与能力读同一份快照', () {
@@ -320,14 +405,19 @@ void main() {
 
 /// 本平台有内置引擎、但此刻建不出来（运行库缺失）。
 final class _NoEmbedded implements EmbeddedTorrentBackendSource {
-  const _NoEmbedded();
+  const _NoEmbedded({this.supported = true, this.holds = true});
 
   @override
-  bool get supported => true;
+  final bool supported;
+
+  final bool holds;
 
   @override
   EmbeddedTorrentHostCapabilities? get capabilities => null;
 
   @override
   Future<EmbeddedTorrentHostClient?> ensure() async => null;
+
+  @override
+  bool get holdsTorrents => holds;
 }

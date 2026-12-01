@@ -17,9 +17,15 @@
 /// - [resolveTorrentBackendExact]：借给已配对设备的后端只认配置解析出的那一个，连 `auto`
 ///   也不回退（对端问的是「这台设备选的引擎」，不借一台它没选的）。
 ///
-/// - [resolveTorrentBackendForClaim]：认领**已有**任务——任务落在哪个后端就问那个后端，
+/// - [classifyTorrentBackendClaim]：认领**已有**任务——任务落在哪个后端就问那个后端，
 ///   只要配置还容得下它（选的就是它；`auto` 能落到的内置引擎与外接 qB 都算）、它此刻可用
 ///   且配好了。`auto` 的新任务落点会随内置引擎可用性在两者间翻转，已有任务不跟着翻。
+///   认领不到时分两种：配置容得下、但内置引擎此刻不可用（宿主报「运行库不可用」，要用户
+///   处理）与配置已容不下 / 没配好（宿主报「原后端没配置」）——这条分类只在这里算一次，
+///   宿主只把 [TorrentBackendClaim] 映射成自己的报错。
+/// - 对**已有内容**做操作（任务面板、种子详情、改名 / 移动、整理文件名）问
+///   [TorrentBackendFactory.routed]：配置容得下的全部后端合成一个视图，列表合并、按种子
+///   所在的后端分派（`routed_torrent_backend.dart`）。
 ///
 /// 本机「当前后端」只有一份解析结果：[TorrentBackendFactory.placement]。它按落点规则定出
 /// 具体后端、把配置定成这个具体后端（`auto` 不原样流到下游），并按同一份能力快照构造
@@ -37,6 +43,7 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
@@ -107,7 +114,7 @@ String? resolveTorrentBackendForPlacement(
   return kind != null && torrentBackendConfigured(kind, config) ? kind : null;
 }
 
-/// 认领已有任务用的后端：配置解析出的那一个，没配好 / 内置引擎不可用 → null，
+/// 借给已配对设备的后端：配置解析出的那一个，没配好 / 内置引擎不可用 → null，
 /// 不回退。
 String? resolveTorrentBackendExact(
   QbConnectionConfig config,
@@ -137,9 +144,30 @@ bool torrentBackendAdmits(
       kind == QbConnectionConfig.backendQbittorrent;
 }
 
-/// 已有任务落在 [kind] 上：配置容得下它（[torrentBackendAdmits]）、此刻可用（内置引擎
-/// 要 embeddedReady）且配好了（[torrentBackendConfigured]）→ [kind]，否则 null。
-String? resolveTorrentBackendForClaim(
+/// 具体后端名的全集（`auto` 不在其中）。
+const List<String> kTorrentBackendKinds = <String>[
+  QbConnectionConfig.backendEmbedded,
+  QbConnectionConfig.backendQbittorrent,
+  QbConnectionConfig.backendFushiHost,
+];
+
+/// 认领落在某个后端上的已有任务的判定（[classifyTorrentBackendClaim]）。
+enum TorrentBackendClaimVerdict {
+  /// 配置容得下它、此刻可用、配好了。
+  claimable,
+
+  /// 落在内置引擎上、配置仍容得下它，但内置引擎此刻不可用（运行库缺失 / 下载服务还没
+  /// 备好路径）：要用户处理，不交给别的后端。
+  embeddedUnavailable,
+
+  /// 配置已容不下它（换成了别的后端），或它没配好（qB 没有合法地址、互联设备没选定）。
+  unconfigured,
+}
+
+/// 已有任务落在 [kind] 上时认不认领得到：配置容得下它（[torrentBackendAdmits]）、此刻
+/// 可用（内置引擎要 embeddedReady）且配好了（[torrentBackendConfigured]）才
+/// [TorrentBackendClaimVerdict.claimable]；认领不到的两种原因见枚举。
+TorrentBackendClaimVerdict classifyTorrentBackendClaim(
   QbConnectionConfig config,
   TorrentBackendAvailability availability,
   String kind,
@@ -149,13 +177,15 @@ String? resolveTorrentBackendForClaim(
     kind,
     embeddedSupported: availability.embeddedSupported,
   )) {
-    return null;
+    return TorrentBackendClaimVerdict.unconfigured;
   }
   if (kind == QbConnectionConfig.backendEmbedded &&
       !availability.embeddedReady) {
-    return null;
+    return TorrentBackendClaimVerdict.embeddedUnavailable;
   }
-  return torrentBackendConfigured(kind, config) ? kind : null;
+  return torrentBackendConfigured(kind, config)
+      ? TorrentBackendClaimVerdict.claimable
+      : TorrentBackendClaimVerdict.unconfigured;
 }
 
 /// 宿主的内置引擎来源（app：懒建 + 数据根迁移门；服务端：按 `torrent.library`
@@ -170,6 +200,11 @@ abstract interface class EmbeddedTorrentBackendSource {
 
   /// 要真会话时才建（幂等、并发去重）；建不出来 → null。
   Future<EmbeddedTorrentHostClient?> ensure();
+
+  /// 内置引擎里**可能**有种子：会话开着、fast-resume 目录里有种子，或说不清（落盘路径
+  /// 还没备好）。为 false 时它一个种子都没有，[TorrentBackendFactory.routed] 不为列个表
+  /// 去建会话（BUG-1053），也不把它算成「可能有内容却够不着」。
+  bool get holdsTorrents;
 }
 
 /// 宿主借已配对设备 BT 引擎（`fushi_host`）的来源。没有这种能力的宿主（无头服务端
@@ -218,7 +253,8 @@ final class TorrentBackendFactory {
     embeddedReady: capabilities != null,
   );
 
-  /// 投递新任务 / 任务面板 / 改名移动用的后端（[resolveTorrentBackendForEnqueue]）。
+  /// 投递新任务、探测连接用的后端（[resolveTorrentBackendForEnqueue]）；对已有内容做
+  /// 操作用 [routed]。
   /// 恒有返回：没配好的 qB 也照建，它的探测与操作会如实报「没配置」；显式选的内置引擎
   /// 不可用时给 [UnavailableTorrentBackend]（探测如实报不可用，不悄悄改问 qB）。调用方
   /// 用完 `close()`（内置引擎的视图 close 不连累常驻会话）。
@@ -252,17 +288,94 @@ final class TorrentBackendFactory {
     );
   }
 
-  /// 认领落在 [kind] 上的已有任务用的后端（[resolveTorrentBackendForClaim]）；配置容不下 /
-  /// 此刻不可用 / 没配好 → null。形状与 [placement] 相同（配置定成 [kind]、同一份能力
-  /// 快照构造）。
-  TorrentBackendPlacement? claim(QbConnectionConfig config, String kind) {
+  /// 配置容得下的具体后端（[torrentBackendAdmits]，按宿主来源的 `supported`）：已有任务
+  /// 可能落在其中任何一台上；不在其中的后端的连接可以关掉。
+  Set<String> admittedKinds(QbConnectionConfig config) => <String>{
+    for (final String kind in kTorrentBackendKinds)
+      if (torrentBackendAdmits(
+        config,
+        kind,
+        embeddedSupported: embedded.supported,
+      ))
+        kind,
+  };
+
+  /// 认领落在 [kind] 上的已有任务（[classifyTorrentBackendClaim]，分类只在这里算一次，
+  /// 用与构造同一份能力快照）。认领得到时给出的落点形状与 [placement] 相同（配置定成
+  /// [kind]、同一份能力快照构造）；宿主只把另外两种结果映射成自己的报错。
+  TorrentBackendClaim claim(QbConnectionConfig config, String kind) {
     final EmbeddedTorrentHostCapabilities? capabilities = embedded.supported
         ? embedded.capabilities
         : null;
-    return _placed(
-      resolveTorrentBackendForClaim(config, _availability(capabilities), kind),
+    return switch (classifyTorrentBackendClaim(
       config,
-      capabilities,
+      _availability(capabilities),
+      kind,
+    )) {
+      TorrentBackendClaimVerdict.claimable => TorrentBackendClaimed(
+        _pin(kind, config, capabilities),
+      ),
+      TorrentBackendClaimVerdict.embeddedUnavailable =>
+        const TorrentBackendClaimEmbeddedUnavailable(),
+      TorrentBackendClaimVerdict.unconfigured =>
+        const TorrentBackendClaimUnconfigured(),
+    };
+  }
+
+  /// 对**已有内容**做操作用的后端视图（[RoutedTorrentBackend]）：落点那一台按
+  /// [forEnqueue] 的规则定（投递 / 探测 / 能力位问它，用到时才建），配置容得下、此刻
+  /// 认领得到的每一台都算持有者（内置引擎一个种子都没有时除外，见
+  /// [EmbeddedTorrentBackendSource.holdsTorrents]），列表合并、按种子所在的后端分派；
+  /// 配置容得下、可能有内容却此刻不可用的列进 [RoutedTorrentBackend.unreachable]。
+  /// 全部按同一份能力快照选择与构造。调用方用完 `close()`。
+  RoutedTorrentBackend routed(QbConnectionConfig config) {
+    final EmbeddedTorrentHostCapabilities? capabilities = embedded.supported
+        ? embedded.capabilities
+        : null;
+    final TorrentBackendAvailability availability = _availability(capabilities);
+    final String? enqueueKind = resolveTorrentBackendForEnqueue(
+      config,
+      availability,
+    );
+    final bool embeddedHolds = embedded.supported && embedded.holdsTorrents;
+    final List<RoutedTorrentBackendMember> holders =
+        <RoutedTorrentBackendMember>[];
+    final List<String> unreachable = <String>[];
+    for (final String kind in <String>[
+      ?enqueueKind,
+      ...kTorrentBackendKinds.where((String k) => k != enqueueKind),
+    ]) {
+      final bool mayHold =
+          kind != QbConnectionConfig.backendEmbedded || embeddedHolds;
+      switch (classifyTorrentBackendClaim(config, availability, kind)) {
+        case TorrentBackendClaimVerdict.claimable:
+          if (!mayHold) continue;
+          final TorrentBackendPlacement pinned = _pin(
+            kind,
+            config,
+            capabilities,
+          );
+          holders.add(RoutedTorrentBackendMember(kind, pinned.open));
+        case TorrentBackendClaimVerdict.embeddedUnavailable:
+          if (mayHold) unreachable.add(kind);
+        case TorrentBackendClaimVerdict.unconfigured:
+          break;
+      }
+    }
+    return RoutedTorrentBackend(
+      primary: enqueueKind == null
+          ? RoutedTorrentBackendMember(
+              QbConnectionConfig.backendEmbedded,
+              () => const UnavailableTorrentBackend(
+                videoDownloadEmbeddedBackendUnavailableMessage,
+              ),
+            )
+          : RoutedTorrentBackendMember(
+              enqueueKind,
+              () => _build(enqueueKind, config, capabilities),
+            ),
+      holders: holders,
+      unreachable: unreachable,
     );
   }
 
@@ -270,8 +383,14 @@ final class TorrentBackendFactory {
     String? kind,
     QbConnectionConfig config,
     EmbeddedTorrentHostCapabilities? capabilities,
+  ) => kind == null ? null : _pin(kind, config, capabilities);
+
+  /// 把 [config] 定成具体后端 [kind]，并按同一份能力快照构造。
+  TorrentBackendPlacement _pin(
+    String kind,
+    QbConnectionConfig config,
+    EmbeddedTorrentHostCapabilities? capabilities,
   ) {
-    if (kind == null) return null;
     final QbConnectionConfig pinned = config.copyWith(backend: kind);
     return TorrentBackendPlacement._(
       backend: kind,
@@ -346,6 +465,29 @@ final class TorrentBackendFactory {
         );
     }
   }
+}
+
+/// 认领已有任务的结果（[TorrentBackendFactory.claim]）。
+sealed class TorrentBackendClaim {
+  const TorrentBackendClaim();
+}
+
+/// 认领得到：[placement] 是定成任务所在后端的落点。
+final class TorrentBackendClaimed extends TorrentBackendClaim {
+  const TorrentBackendClaimed(this.placement);
+
+  final TorrentBackendPlacement placement;
+}
+
+/// 任务落在内置引擎上、配置仍容得下它，但内置引擎此刻不可用（宿主报「运行库不可用」，
+/// 要用户处理）。
+final class TorrentBackendClaimEmbeddedUnavailable extends TorrentBackendClaim {
+  const TorrentBackendClaimEmbeddedUnavailable();
+}
+
+/// 配置已容不下任务所在的后端（换了后端），或它没配好（宿主报「原后端没配置」）。
+final class TorrentBackendClaimUnconfigured extends TorrentBackendClaim {
+  const TorrentBackendClaimUnconfigured();
 }
 
 /// 定成具体后端的一次解析结果（[TorrentBackendFactory.placement] /

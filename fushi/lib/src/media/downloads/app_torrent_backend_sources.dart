@@ -23,13 +23,16 @@ final class AppEmbeddedTorrentBackendSource
     required bool Function() supported,
     required EmbeddedTorrentHostCapabilities? Function() capabilities,
     required Future<EmbeddedTorrentHostClient?> Function() ensure,
+    required bool Function() holdsTorrents,
   }) : _supported = supported,
        _capabilities = capabilities,
-       _ensure = ensure;
+       _ensure = ensure,
+       _holdsTorrents = holdsTorrents;
 
   final bool Function() _supported;
   final EmbeddedTorrentHostCapabilities? Function() _capabilities;
   final Future<EmbeddedTorrentHostClient?> Function() _ensure;
+  final bool Function() _holdsTorrents;
 
   @override
   bool get supported => _supported();
@@ -39,6 +42,9 @@ final class AppEmbeddedTorrentBackendSource
 
   @override
   Future<EmbeddedTorrentHostClient?> ensure() => _ensure();
+
+  @override
+  bool get holdsTorrents => _holdsTorrents();
 }
 
 /// app 的互联设备来源：按配置里选定的那台 host 建 [RemoteFushiTorrentBackend]。

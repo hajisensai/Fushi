@@ -30,7 +30,8 @@ final class VideoDownloadProviderSet {
 /// 流水线向后端投任务时用的后端连接：每种后端（`embedded` / `qbittorrent` / `fushi_host`）
 /// 各留一个，按配置 + 实例指纹缓存，同一种后端的配置变了就换掉它。`auto` 下已有任务各留
 /// 在自己的后端上（[TorrentBackendFactory.claim]），两种后端的任务交替认领时不来回重建
-/// 连接。属于它所在的那套运行时，随运行时关。
+/// 连接。配置已容不下的那几种（例如从互联设备换到 qB）在下一次取后端时就关掉
+/// （[retainOnly]），不等运行时收尾。属于它所在的那套运行时，随运行时关。
 final class VideoDownloadBackendCache {
   final Map<String, ({String key, TorrentBackend backend})> _byKind =
       <String, ({String key, TorrentBackend backend})>{};
@@ -50,6 +51,18 @@ final class VideoDownloadBackendCache {
     final TorrentBackend backend = create();
     _byKind[kind] = (key: cacheKey, backend: backend);
     return backend;
+  }
+
+  /// 只留 [kinds] 这几种后端的连接，其余的关掉（配置已容不下它们）。
+  void retainOnly(Set<String> kinds) {
+    _byKind.removeWhere((
+      String kind,
+      ({String key, TorrentBackend backend}) entry,
+    ) {
+      if (kinds.contains(kind)) return false;
+      entry.backend.close();
+      return true;
+    });
   }
 
   void close() {

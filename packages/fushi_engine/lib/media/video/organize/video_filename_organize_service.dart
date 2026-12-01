@@ -10,8 +10,12 @@
 /// [TorrentBackend.renameFile]，种子内相对路径可以带目录）——引擎自己知道数据换了
 /// 位置，继续从新位置读盘上传；直接改磁盘会让下一次校验判文件缺失、整个种子停掉。
 /// 引擎只能在种子保存目录**之内**改相对路径，要搬出保存目录的条目判
-/// [VideoFilenamePlanStatus.torrentOutsideSaveRoot]，不做。查不清文件是否在做种
-/// （后端连不上、后端保存位置映射不到本机）时，计划上标
+/// [VideoFilenamePlanStatus.torrentOutsideSaveRoot]，不做。种子可能在配置容得下的
+/// **任何一台**后端上（`auto` 的新任务落点会在内置引擎与外接 qB 之间翻转，旧任务仍在
+/// 原来那台做种），所以核对问的是 [RoutedTorrentBackend]：全部持有者的种子合并核对，
+/// 每台按它自己配置档的路径映射换坐标，改名分派到种子所在的那台。查不清文件是否在
+/// 做种（有持有者连不上、可能有内容的后端此刻不可用、后端保存位置映射不到本机）时，
+/// 计划上标
 /// [VideoFilenameTorrentCheck.unverified]，由 UI 明确告诉用户、让用户选，执行时
 /// 必须显式传 `allowUnverifiedTorrents`。
 ///
@@ -43,6 +47,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
     show isBlurayPlaylistPath;
@@ -62,13 +67,14 @@ import 'package:fushi_engine/media/video/video_path_migration.dart';
 
 /// 计划阶段对「这些文件是否在做种」查到了什么程度。
 enum VideoFilenameTorrentCheck {
-  /// 本平台 / 本配置没有下载后端：没有种子要保护。
+  /// 本平台没有下载中心，或配置容得下的后端里没有一台可能有种子：没有种子要保护。
   noBackend,
 
-  /// 已向后端逐个核对；属于种子的文件已标出 [VideoFilenameTorrentLink]。
+  /// 已向全部持有者逐个核对；属于种子的文件已标出 [VideoFilenameTorrentLink]。
   verified,
 
-  /// 后端连不上，或有种子的保存位置映射不到本机：说不清。
+  /// 有持有者连不上、可能有内容的后端此刻不可用，或有种子的保存位置映射不到本机：
+  /// 说不清。
   unverified,
 }
 
@@ -323,46 +329,25 @@ class VideoFilenameUnverifiedTorrentsException implements Exception {
       'torrent linkage is unverified; pass allowUnverifiedTorrents to proceed';
 }
 
-/// 整理文件名要不要去问下载后端「这些文件在不在做种」（纯函数，app 接线用）。
-///
-/// 不问 = 计划标 [VideoFilenameTorrentCheck.noBackend]，直接改磁盘。只有确定
-/// 「不可能有种子」时才不问：
-/// - 本平台没有下载中心（商店合规）；
-/// - 选的是内置引擎、session 还没建、磁盘上也没有任何 fast-resume 文件——内置
-///   引擎里一个种子都没有。此时为了改个名去建 session 会绑 6881 并起 DHT
-///   （BUG-1053），而且建出来也是空的；
-/// - 选的是外接 qBittorrent 但地址没配——连都连不上，问了只会让每次改名都弹
-///   「无法确认是否在做种」。
-bool videoFilenameOrganizeShouldConsultBackend({
-  required bool downloadsAvailable,
-  required bool embeddedSelected,
-  required bool embeddedSessionAlive,
-  required bool embeddedHasResumeFiles,
-  required String qbBaseUrl,
-  bool remoteHostSelected = false,
-}) {
-  if (!downloadsAvailable) return false;
-  // 借互联设备的引擎：种子在对端，本机无从判断有没有，一律问它。
-  if (remoteHostSelected) return true;
-  if (embeddedSelected) return embeddedSessionAlive || embeddedHasResumeFiles;
-  return qbBaseUrl.trim().isNotEmpty;
-}
-
 /// 视频库「整理文件名」服务。
 class VideoFilenameOrganizeService {
   VideoFilenameOrganizeService({
     required FushiDatabase database,
-    TorrentBackend Function()? backendFactory,
-    Future<List<VideoDownloadPathMapping>> Function()? pathMappings,
+    RoutedTorrentBackend Function()? backendFactory,
+    Future<List<VideoDownloadPathMapping>> Function(String backend)?
+    pathMappings,
   }) : _db = database,
        _backendFactory = backendFactory,
        _pathMappings = pathMappings;
 
   final FushiDatabase _db;
 
-  /// null = 本平台没有下载后端（iOS 商店合规不带下载中心）。
-  final TorrentBackend Function()? _backendFactory;
-  final Future<List<VideoDownloadPathMapping>> Function()? _pathMappings;
+  /// null = 本平台没有下载中心（iOS 商店合规）。
+  final RoutedTorrentBackend Function()? _backendFactory;
+
+  /// 某台后端（具体后端名）配置档的显式下载路径映射；种子的坐标只能用它所在那台的。
+  final Future<List<VideoDownloadPathMapping>> Function(String backend)?
+  _pathMappings;
 
   /// 为 [bookUids] 排计划（只读：不动磁盘、不动库、不动引擎）。
   ///
@@ -1117,28 +1102,47 @@ class VideoFilenameOrganizeService {
     }
   }
 
-  /// 向下载后端核对 [sources] 里哪些文件属于种子。
+  /// 向配置容得下的全部持有者核对 [sources] 里哪些文件属于种子。
   Future<_TorrentScan> _scanTorrents(List<String> sources) async {
-    final TorrentBackend Function()? factory = _backendFactory;
+    final RoutedTorrentBackend Function()? factory = _backendFactory;
     if (factory == null) {
       return const _TorrentScan(VideoFilenameTorrentCheck.noBackend);
-    }
-    if (sources.isEmpty) {
-      return const _TorrentScan(VideoFilenameTorrentCheck.verified);
     }
     final Set<String> wanted = <String>{
       for (final String source in sources) platformPathKey(source),
     };
     final Map<String, _LinkSeed> links = <String, _LinkSeed>{};
     final List<String> unmapped = <String>[];
-    TorrentBackend? backend;
+    final List<String> unreachable = <String>[];
+    final RoutedTorrentBackend backend = factory();
     try {
-      backend = factory();
-      final List<VideoDownloadPathMapping> configured =
-          await _pathMappings?.call() ?? const <VideoDownloadPathMapping>[];
-      for (final TorrentSnapshot torrent in await backend.listTorrents()) {
+      if (backend.holders.isEmpty && backend.unreachable.isEmpty) {
+        return const _TorrentScan(VideoFilenameTorrentCheck.noBackend);
+      }
+      if (sources.isEmpty) {
+        return const _TorrentScan(VideoFilenameTorrentCheck.verified);
+      }
+      unreachable.addAll(backend.unreachable);
+      // 列表按容错契约在连不上时是空的：先逐台探测，连不上的那台不能替自己作证。
+      for (final RoutedTorrentProbe probe in await backend.probeHolders()) {
+        if (!probe.outcome.ok) {
+          unreachable.add(
+            '${probe.backend}'
+            '${probe.outcome.failure == null ? '' : ' (${probe.outcome.failure})'}',
+          );
+        }
+      }
+      final Map<String, List<VideoDownloadPathMapping>> configuredFor =
+          <String, List<VideoDownloadPathMapping>>{};
+      for (final RoutedTorrentSnapshot entry
+          in await backend.listTorrentsByBackend()) {
+        final TorrentSnapshot torrent = entry.torrent;
         final String remote = torrent.savePath.trim();
         if (remote.isEmpty) continue;
+        final List<VideoDownloadPathMapping> configured =
+            configuredFor[entry.backend] ??=
+                await _pathMappings?.call(entry.backend) ??
+                const <VideoDownloadPathMapping>[];
         final String? local = videoDownloadRemoteToLocal(
           effectiveVideoDownloadPathMappings(
             configured,
@@ -1173,7 +1177,14 @@ class VideoFilenameOrganizeService {
         links: links,
       );
     } finally {
-      backend?.close();
+      backend.close();
+    }
+    if (unreachable.isNotEmpty) {
+      return _TorrentScan(
+        VideoFilenameTorrentCheck.unverified,
+        error: 'download backend unavailable: ${unreachable.join(', ')}',
+        links: links,
+      );
     }
     if (unmapped.isNotEmpty) {
       return _TorrentScan(
