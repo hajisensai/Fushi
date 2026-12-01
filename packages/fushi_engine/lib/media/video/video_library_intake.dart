@@ -89,8 +89,9 @@ final class VideoUidIdentity extends VideoIdentity {
   final String uid;
 }
 
-/// 每次都是新身份：用户明示导入一份（对话框选文件 / 粘贴 URL、非复用的清单导入），
-/// 不与已在库的行合并；uid 由 [uidBase]（缺省按文件名派生）撞了加后缀。
+/// 每次都是新身份：非复用的清单导入（导入对话框选 m3u8 播放列表，每次是一份新合集），
+/// 不与已在库的行合并；uid 由 [uidBase]（缺省按文件名派生）撞了加后缀。对话框的单文件 /
+/// URL 导入按路径认（[VideoPathIdentity]），同一路径再导入复用已有行。
 final class FreshVideoIdentity extends VideoIdentity {
   const FreshVideoIdentity({this.uidBase});
 
@@ -498,20 +499,35 @@ class VideoLibraryIntake {
       return const <VideoAdmissionOutcome>[];
     }
     final _Snapshot snapshot = await _Snapshot.load(_db);
-    final bool strict = atomicity == VideoAdmissionAtomicity.allOrNothing;
-    final List<_Plan?> plans = <_Plan?>[];
-    final List<VideoAdmissionOutcome?> early = <VideoAdmissionOutcome?>[];
+    if (atomicity == VideoAdmissionAtomicity.allOrNothing) {
+      // 整批两段：解析（含调用方 prepare 与文件 IO）全在事务外，落库一个事务。
+      final List<_Plan> plans = <_Plan>[];
+      for (final VideoAdmission item in items) {
+        onItem?.call(item.path);
+        plans.add(await _resolve(item, snapshot, sourceId, claim));
+      }
+      return _db.transaction(() async {
+        final List<VideoAdmissionOutcome> outcomes = <VideoAdmissionOutcome>[
+          for (final _Plan plan in plans) await _commit(plan, sourceId),
+        ];
+        await _applyMovesAndOwnership(snapshot, sourceId);
+        if (alongside != null) await alongside(outcomes);
+        return outcomes;
+      });
+    }
+    // 逐条交替：一条解析完立刻在它自己的事务里落库（与旧扫描器「解析一条落一行」同），
+    // 书架逐条出现，峰值内存不随批大小涨，中途崩溃 / 取消时已落成的行留着。跨条的决定
+    // （taken / uidByPath / moves / merges）照旧记在共用快照里，搬家与归属在循环后一次结算。
+    final List<VideoAdmissionOutcome> outcomes = <VideoAdmissionOutcome>[];
     for (final VideoAdmission item in items) {
       onItem?.call(item.path);
       try {
-        plans.add(await _resolve(item, snapshot, sourceId, claim));
-        early.add(null);
+        final _Plan plan = await _resolve(item, snapshot, sourceId, claim);
+        outcomes.add(await _db.transaction(() => _commit(plan, sourceId)));
       } on DatabaseWorkCancelledException {
         rethrow;
       } catch (error, stack) {
-        if (strict) rethrow;
-        plans.add(null);
-        early.add(
+        outcomes.add(
           VideoAdmissionFailed(
             requestedPath: item.path,
             error: error,
@@ -520,44 +536,38 @@ class VideoLibraryIntake {
         );
       }
     }
+    await _applyMovesAndOwnership(snapshot, sourceId);
+    if (alongside != null) await alongside(outcomes);
+    return outcomes;
+  }
 
-    Future<List<VideoAdmissionOutcome>> commitAll() async {
-      final List<VideoAdmissionOutcome> outcomes = <VideoAdmissionOutcome>[];
-      for (int i = 0; i < plans.length; i++) {
-        final _Plan? plan = plans[i];
-        if (plan == null) {
-          outcomes.add(early[i]!);
-          continue;
-        }
-        try {
-          outcomes.add(
-            strict
-                ? await _commit(plan, sourceId)
-                : await _db.transaction(() => _commit(plan, sourceId)),
-          );
-        } on DatabaseWorkCancelledException {
-          rethrow;
-        } catch (error, stack) {
-          if (strict) rethrow;
-          outcomes.add(
-            VideoAdmissionFailed(
-              requestedPath: plan.item.path,
-              error: error,
-              stackTrace: stack,
-            ),
-          );
-        }
-      }
-      await _applyMovesAndOwnership(snapshot, sourceId);
-      if (alongside != null) await alongside(outcomes);
-      return outcomes;
-    }
-
-    return strict ? _db.transaction(commitAll) : commitAll();
+  /// 一条请求的解析（不写库）：身份 + 本机文件要记的内容指纹。指纹在这里（事务外）算好，
+  /// [_commit] 只写库——库根在网络盘上时（BUG-3756）读文件首尾不占写锁。
+  Future<_Plan> _resolve(
+    VideoAdmission item,
+    _Snapshot s,
+    int? sourceId,
+    VideoSourceClaim claim,
+  ) async {
+    final _Plan plan = await _resolveIdentity(item, s, sourceId, claim);
+    if (item is! LocalVideoFileAdmission) return plan;
+    return switch (plan.kind) {
+      // 指纹跟着行走：同一份内容，修改时刻按新位置刷新；认定时算过整文件哈希就记
+      // 整文件哈希，不降回采样指纹。
+      VideoAdmissionKind.moved => plan.withFingerprint(
+        await contentProbe.bestKnown(item.path),
+      ),
+      // 文件还在原处时就记下指纹：以后搬了家才认得出是同一个文件。
+      VideoAdmissionKind.created ||
+      VideoAdmissionKind.replaced => plan.withFingerprint(
+        await contentProbe.sampled(plan.draft!.storedPath ?? item.path),
+      ),
+      VideoAdmissionKind.reused => plan,
+    };
   }
 
   /// 一条请求的身份解析（读库快照 + 文件判据 + 调用方的 prepare，不写库）。
-  Future<_Plan> _resolve(
+  Future<_Plan> _resolveIdentity(
     VideoAdmission item,
     _Snapshot s,
     int? sourceId,
@@ -689,9 +699,7 @@ class VideoLibraryIntake {
           kind: VideoAdmissionKind.reused,
         );
       case VideoAdmissionKind.moved:
-        // 指纹跟着行走：同一份内容，修改时刻按新位置刷新；认定时算过整文件哈希就记
-        // 整文件哈希，不降回采样指纹。
-        await _recordFingerprint(uid, await contentProbe.bestKnown(item.path));
+        await _recordFingerprint(uid, plan.fingerprint);
         return VideoAdmitted(
           requestedPath: item.path,
           bookUid: uid,
@@ -746,10 +754,7 @@ class VideoLibraryIntake {
     if (draft.cues.isNotEmpty) {
       await _repo.saveCues(bookUid: uid, cues: draft.cues);
     }
-    if (item is LocalVideoFileAdmission) {
-      // 文件还在原处时就记下指纹：以后搬了家才认得出是同一个文件。
-      await _recordFingerprint(uid, await contentProbe.sampled(storedPath));
-    }
+    await _recordFingerprint(uid, plan.fingerprint);
     return VideoAdmitted(
       requestedPath: item.path,
       bookUid: uid,
@@ -873,16 +878,30 @@ class VideoContentProbe {
 final class _Plan {
   _Plan.reuse(this.item, this.bookUid)
     : kind = VideoAdmissionKind.reused,
-      draft = null;
+      draft = null,
+      fingerprint = null;
   _Plan.moved(this.item, this.bookUid)
     : kind = VideoAdmissionKind.moved,
-      draft = null;
-  _Plan.write(this.item, this.bookUid, VideoRowDraft this.draft, this.kind);
+      draft = null,
+      fingerprint = null;
+  _Plan.write(this.item, this.bookUid, VideoRowDraft this.draft, this.kind)
+    : fingerprint = null;
+  _Plan._withFingerprint(_Plan plan, this.fingerprint)
+    : item = plan.item,
+      bookUid = plan.bookUid,
+      kind = plan.kind,
+      draft = plan.draft;
 
   final VideoAdmission item;
   final String bookUid;
   final VideoAdmissionKind kind;
   final VideoRowDraft? draft;
+
+  /// 本机文件落库时要记的内容指纹（事务外算好，见 [VideoLibraryIntake._resolve]）。
+  final VideoContentFingerprint? fingerprint;
+
+  _Plan withFingerprint(VideoContentFingerprint? fingerprint) =>
+      _Plan._withFingerprint(this, fingerprint);
 }
 
 /// 一批请求共用的库快照与本批累积的决定（同一批里同一路径第二次出现复用第一次）。

@@ -39,7 +39,7 @@ List<String> sortVideoPathsByEpisode(List<String> paths) {
 }
 
 /// 组装番剧下载完成后的入库回调：N 集拆行 + playlist 合集（一个事务，复用
-/// [VideoBookRepository.admitSplitPlaylist]）→ 记 added 活动事件 → 绑定
+/// [VideoLibraryIntake.admitSplitPlaylist]）→ 记 added 活动事件 → 绑定
 /// AniList id → 封面。
 ///
 /// 封面分两层、各自 best-effort（用户 2026-08-02：作品海报只归合集封面，成员条目

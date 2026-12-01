@@ -5,9 +5,10 @@
 //   `X (2)`），新行按文件名派生 uid、撞了加后缀；
 // - 外部 uid 身份：远端引用已在库原样复用，本地落点覆盖内容；
 // - 明示导入（Fresh）每次都是新行；
-// - 逐条事务下一条失败只作废这一条，整批事务下整批回滚；
+// - 逐条事务下一条失败只作废这一条、解析与落库逐条交替，整批事务下整批回滚；
 // - 复用行的来源归属按 [VideoSourceClaim]；
 // - 拆集清单与重扫对账经同一入口。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -246,6 +247,40 @@ void main() {
     expect(
       (await db.allVideoBooks()).map((VideoBookRow r) => r.bookUid),
       <String>['video/b'],
+    );
+  });
+
+  test('逐条交替：第 2 条 prepare 卡住 / 抛错时第 1 条已经在库里', () async {
+    final String a = _touch(p.join(temp.path, 'a.mkv')).path;
+    final String b = _touch(p.join(temp.path, 'b.mkv')).path;
+    final Completer<void> reached = Completer<void>();
+    final Completer<void> release = Completer<void>();
+    final Future<List<VideoAdmissionOutcome>> running = intake
+        .admitLocalFiles(<LocalVideoFileAdmission>[
+          _local(a),
+          LocalVideoFileAdmission(
+            path: b,
+            prepare: (String uid, VideoBookRow? existing) async {
+              reached.complete();
+              await release.future;
+              throw const FormatException('bad subtitle');
+            },
+          ),
+        ]);
+    await reached.future;
+    // 第 2 条还在解析，第 1 条已经落成（书架逐条出现，中途崩溃时它也留着）。
+    expect(
+      (await db.allVideoBooks()).map((VideoBookRow r) => r.bookUid),
+      <String>['video/a'],
+    );
+    expect(await db.allVideoContentFingerprints(), contains('video/a'));
+    release.complete();
+    final List<VideoAdmissionOutcome> outcomes = await running;
+    expect(outcomes[0].admittedOrThrow.isNew, isTrue);
+    expect(outcomes[1], isA<VideoAdmissionFailed>());
+    expect(
+      (await db.allVideoBooks()).map((VideoBookRow r) => r.bookUid),
+      <String>['video/a'],
     );
   });
 
