@@ -364,6 +364,14 @@ class _RemoteNode {
   int machineUntilUs = 0;
   String? machineWhyAt(int nowUs) => nowUs < machineUntilUs ? machineWhy : null;
 
+  /// Set when its worker found the machine short of memory for a batch
+  /// (SchedRemoteFailureKind.memory): what it said, and until when
+  /// (microseconds) the node takes nothing; [memShortStreak] answers in a
+  /// row double the wait like a busy slot's (reset by a batch that ran).
+  String? memShortWhy;
+  int memShortUntilUs = 0;
+  int memShortStreak = 0;
+
   int? get memBudgetMb {
     final int? total = memTotalMb;
     return total == null ? null : defaultHeavyBudgetMb(total);
@@ -1421,6 +1429,7 @@ class SchedDaemon {
     for (final _RemoteNode n in _remotes.values) {
       n.busyUntilUs.removeWhere((int _, int until) => until <= now);
       n.cannotPrepareUntilUs.removeWhere((String _, int until) => until <= now);
+      if (n.memShortUntilUs <= now) n.memShortWhy = null;
     }
   }
 
@@ -1485,6 +1494,8 @@ class SchedDaemon {
           slots: n.remote.slots,
           memBudgetMb: n.memBudgetMb,
           measuredMb: _measuredOn(n.name),
+          checksMemory: n.remote.checksMemory && n.memTotalMb != null,
+          memShortWhy: n.memShortWhy,
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
@@ -2202,7 +2213,10 @@ class SchedDaemon {
       ...n.busyUntilUs.keys,
     }.length;
     if (taken >= n.remote.slots) return null;
-    if (mine.isEmpty && n.busyUntilUs.isEmpty) return null;
+    // Idle as the policy has it (sched_policy.dart _slotFor).
+    if (mine.isEmpty && (n.busyUntilUs.isEmpty || n.remote.checksMemory)) {
+      return null;
+    }
     final int booked = mine.fold<int>(0, (int s, _Task t) => s + t.memMb);
     final int need = _measuredOn(n.name)[j.kind] ?? j.localCapMb;
     if (booked + need <= budget) return null;
@@ -2283,7 +2297,15 @@ class SchedDaemon {
         work,
         args,
         timeout: remoteTimeout(j.kind, work, _weight(j, t.units), n.name),
-        memCapMb: schedRemoteCapMb(j.localCapMb, n.memTotalMb),
+        memory: SchedRemoteMemory(
+          capMb: schedRemoteCapMb(j.localCapMb, n.memTotalMb),
+          needMb: schedRemoteNeedMb(
+            measuredMb: _measuredOn(n.name)[j.kind],
+            memMb: j.memMb,
+            capMb: j.localCapMb,
+          ),
+          floorMb: schedRemoteReserveMb(n.memTotalMb),
+        ),
         onLine: (String line) {
           if (!t.killed) {
             _send(j, 'remoteLine', <String, Object?>{
@@ -2312,6 +2334,11 @@ class SchedDaemon {
       final int? peak = r.peakMb;
       if (peak != null) _notePeak(n.name, j.kind, peak);
       final String? infra = r.infra;
+      if (r.memShort != null && infra != null) {
+        _remoteFailed(t, n, SchedRemoteFailureKind.memory, infra);
+        return;
+      }
+      n.memShortStreak = 0;
       if (infra != null) {
         _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
         return;
@@ -2382,7 +2409,9 @@ class SchedDaemon {
       t,
       infra: '${kind.name}: $message',
       peakMb: peakMb,
-      busy: kind == SchedRemoteFailureKind.busy,
+      busy:
+          kind == SchedRemoteFailureKind.busy ||
+          kind == SchedRemoteFailureKind.memory,
     );
     _sendRemoteLost(t, '${kind.name}: $message');
     final _Job? j = _jobs[t.job];
@@ -2397,6 +2426,14 @@ class SchedDaemon {
             (n.busyStreak[t.slot] ?? 0) + 1;
         n.busyUntilUs[t.slot] =
             now + busyBackoff.inMicroseconds * schedBusyBackoffFactor(streak);
+      case SchedRemoteFailureKind.memory:
+        n
+          ..memShortStreak += 1
+          ..memShortUntilUs =
+              now +
+              busyBackoff.inMicroseconds *
+                  schedBusyBackoffFactor(n.memShortStreak)
+          ..memShortWhy = message;
       case SchedRemoteFailureKind.unreachable:
         n.healthy = false;
         n.unhealthyWhy = 'unreachable: $message';
@@ -2418,7 +2455,12 @@ class SchedDaemon {
       case SchedRemoteFailureKind.other:
         (j.avoid[n.name] ??= <int>{}).addAll(t.units);
     }
-    if (kind != SchedRemoteFailureKind.busy) {
+    // Busy and memory are not failures of the units: someone else holds
+    // the slot, or the machine's memory, for now.
+    final bool noFault =
+        kind == SchedRemoteFailureKind.busy ||
+        kind == SchedRemoteFailureKind.memory;
+    if (!noFault) {
       for (final int id in t.units) {
         // Unreachable / prepare mark the node for a while; a unit that
         // meets it a second time there stops going there, so a node that
@@ -2451,6 +2493,7 @@ class SchedDaemon {
       }
     }
     if (kind != SchedRemoteFailureKind.busy) {
+      // Memory included: the client hears why its batch did not start.
       _send(j, 'note', <String, Object?>{
         'text':
             '${n.name}: ${kind.name} ($message); '
@@ -2816,7 +2859,8 @@ class SchedDaemon {
         ', caps ${_capsText(<String>{...n.remote.capabilities, ...n.exes})}'
         '${n.exesWhy == null ? '' : ' (host executables ${n.exesWhy})'}'
         '${warm.isEmpty ? '' : ', warm ${warm.join(' ')}'}'
-        '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => '#$s').join(' ')}'}',
+        '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => '#$s').join(' ')}'}'
+        '${n.memShortWhy == null ? '' : ', short of memory (${n.memShortWhy})'}',
       );
     }
     for (final _Task t in _tasks.values) {

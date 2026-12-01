@@ -539,11 +539,19 @@ void main() {
     expect(distWorkerMemoryLine('$kDistPeakMarker 9876'), (
       peakMb: 9876,
       overCap: null,
+      memShort: null,
     ));
     expect(distWorkerMemoryLine('$kDistOverCapMarker 13928 14100'), (
       peakMb: null,
       overCap: (capMb: 13928, seenMb: 14100),
+      memShort: null,
     ));
+    expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908 1000 1024'), (
+      peakMb: null,
+      overCap: null,
+      memShort: (needMb: 9040, availMb: 9908, heldMb: 1000, floorMb: 1024),
+    ));
+    expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908'), isNull);
     expect(distWorkerMemoryLine('$kDistPeakMarker lots'), isNull);
     expect(distWorkerMemoryLine('No issues found!'), isNull);
     // The markers are worker_proc.sh's.
@@ -552,6 +560,8 @@ void main() {
     ).readAsStringSync();
     expect(proc, contains("WP_PEAK='$kDistPeakMarker'"));
     expect(proc, contains("WP_OVER_CAP='$kDistOverCapMarker'"));
+    expect(proc, contains("WP_MEM_SHORT='$kDistMemShortMarker'"));
+    expect(proc, contains('WP_MEM_SHORT_EXIT=$kDistMemShortExit'));
   });
 
   test('a prepare the machine itself refuses is told apart from one the '
