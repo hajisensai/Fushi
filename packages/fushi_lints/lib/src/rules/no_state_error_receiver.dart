@@ -22,11 +22,14 @@ import '../ratchet.dart';
 /// - 按类型判别（[StateErrorReceivers.isKind]）：`is` / `is!`；Dart 3 模式里的对象模式
 ///   `StateError()`、声明变量模式 `StateError e`、通配模式 `StateError _`（`switch` 语句 / 表达式、
 ///   `if (x case …)` 都走这三种模式）；类型字面量 `StateError`（`runtimeType == StateError`、
-///   `case StateError:` 常量模式）；方法调用的类型实参 `<StateError>`（`whereType<StateError>()`、
-///   `Future.onError<StateError>(…)` 这类按类型过滤的 API，含带类型实参的 tear-off）。
+///   `case StateError:` 常量模式）；泛型调用 / 构造的类型实参是 `StateError`——显式写出的
+///   （`whereType<StateError>()`、带类型实参的 tear-off）与靠推断得出的（`future.onError((StateError e,
+///   st) => …)`、`guard(() => 1, (StateError e) => 0)`）一样算，按解析后的 `typeArgumentTypes` 判；
+///   构造调用（`const Filter<StateError>()`）按构造出来的已解析类型判。
 ///
-/// 不算：构造 / 抛出（`throw StateError(…)`）、子类声明（`extends StateError`）、变量 / 参数 / 返回值
-/// 的类型标注、集合字面量的类型实参——这些不按类型挑出失败。
+/// 不算：构造 / 抛出（`throw StateError(…)`）、子类声明（`extends StateError`）、变量 / 字段 / 参数 /
+/// 返回值的类型标注（`Catcher<StateError> c;`、`Iterable<StateError> f()`——标注本身不挑失败，真正按
+/// 类型挑的那次调用 / 构造另算）、集合字面量的类型实参——这些不按类型挑出失败。
 ///
 /// 边界：规则管的是「新增接收方」，不能跨库读被调方的函数体，所以判不了「这个 try 体里到底会不会抛
 /// StateError」。存量接收方记在账里（`lib/src/ledger/no_state_error_receiver.dart`，每条写明它接的是谁
@@ -132,25 +135,58 @@ class _Collector extends RecursiveAstVisitor<void> {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    final TypeArgumentList? args = node.typeArguments;
-    if (args != null) {
-      for (final TypeAnnotation arg in args.arguments) {
-        _typeTest(arg, 'filtering by the StateError type argument');
-      }
-    }
+    _typeArguments(node.typeArguments, node.typeArgumentTypes, node.methodName);
     super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitFunctionExpressionInvocation(FunctionExpressionInvocation node) {
+    _typeArguments(node.typeArguments, node.typeArgumentTypes, node.function);
+    super.visitFunctionExpressionInvocation(node);
   }
 
   @override
   void visitFunctionReference(FunctionReference node) {
     // `es.whereType<StateError>` 这种带类型实参的 tear-off。
-    final TypeArgumentList? args = node.typeArguments;
-    if (args != null) {
-      for (final TypeAnnotation arg in args.arguments) {
+    _typeArguments(node.typeArguments, node.typeArgumentTypes, node);
+    super.visitFunctionReference(node);
+  }
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    // `const Filter<StateError>()`、`Filter((StateError e) => …)`：按构造出来的已解析类型判。
+    final NamedType type = node.constructorName.type;
+    final DartType? created = node.staticType;
+    _typeArguments(
+      type.typeArguments,
+      created is InterfaceType ? created.typeArguments : null,
+      type,
+    );
+    super.visitInstanceCreationExpression(node);
+  }
+
+  /// 泛型调用 / 构造的类型实参：显式写出的报在那个实参上；推断出来的（`future.onError((StateError e,
+  /// st) => …)` 推出 `onError<StateError>`）报在 [inferredAt] 上。
+  void _typeArguments(
+    TypeArgumentList? explicit,
+    List<DartType>? resolved,
+    AstNode inferredAt,
+  ) {
+    if (explicit != null) {
+      for (final TypeAnnotation arg in explicit.arguments) {
         _typeTest(arg, 'filtering by the StateError type argument');
       }
+      return;
     }
-    super.visitFunctionReference(node);
+    if (resolved == null || !resolved.any(_isStateError)) return;
+    sites.add(
+      RuleSite(
+        inferredAt,
+        StateErrorReceivers.isKind,
+        'the StateError type argument (inferred here) binds the receiver to '
+        'which Error the thrower happens to use.',
+      ),
+    );
   }
 
   void _typeTest(TypeAnnotation type, String what) {

@@ -140,6 +140,64 @@ Iterable<StateError> Function() g(List<Object> es) => es.whereType<StateError>;
               t.lintAt(src, 'StateError', occurrence: 2),
             ]);
           },
+      'inferredTypeArgument_reported': (NoStateErrorReceiverTest t) async {
+        const String src = '''
+T guard<T, E extends Object>(T Function() body, T Function(E e) onError) =>
+    body();
+
+int a() => guard(() => 1, (StateError e) => 0);
+
+int b() => (guard)(() => 1, (StateError e) => 0);
+
+// 与 dart:async 的 `Future.onError` 同形（测试 SDK 没有它）。
+extension OnError<T> on Future<T> {
+  Future<T> onError<E extends Object>(T Function(E e, StackTrace st) handle) =>
+      this;
+}
+
+Future<int> c(Future<int> f) => f.onError((StateError e, StackTrace st) => 0);
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'guard', occurrence: 1),
+          t.lintAt(src, '(guard)'),
+          t.lintAt(src, 'onError', occurrence: 3),
+        ]);
+      },
+      'instanceCreationTypeArgument_reported':
+          (NoStateErrorReceiverTest t) async {
+            const String src = '''
+class Filter<E extends Object> {
+  const Filter();
+  bool test(Object e) => e is E;
+}
+
+class Pred<E extends Object> {
+  Pred(this.f);
+  final bool Function(E e) f;
+}
+
+bool a(Object e) => const Filter<StateError>().test(e);
+
+Object b() => Pred((StateError s) => true);
+''';
+            await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+              t.lintAt(src, 'StateError', occurrence: 0),
+              t.lintAt(src, 'Pred', occurrence: 2),
+            ]);
+          },
+      'typeAnnotationOnly_clean': (NoStateErrorReceiverTest t) async {
+        // 变量 / 字段 / 参数 / 返回值的类型标注不挑失败，不算接收方。
+        await t.assertNoDiagnostics('''
+class Catcher<E extends Object> {}
+
+Catcher<StateError>? field;
+
+Catcher<StateError>? f(Catcher<StateError> c) {
+  final Catcher<StateError> local = c;
+  return local;
+}
+''');
+      },
       'typedException_subclass_and_throw_clean':
           (NoStateErrorReceiverTest t) async {
             // 接具体异常、接 StateError 的具名子类（带名字的契约）、抛 StateError、同名的别的类都不算。
