@@ -19,9 +19,15 @@ enum ReleaseFixture {
   /// 上一个正式版 v3.4.2（schema 182）：第 3 批 v183 台阶的输入形状，带覆盖各迁移面的种子。
   v182('v182_release.sql', 182, 'v3.4.2'),
 
-  /// 现存最老、`fushi_core` 已是纯 Dart 的正式版 v2.7.0（schema 104），只有结构、没有种子：
-  /// 走完现有阶梯 104 → 182 再进 v183，验「最老 fixture 升级后与新装库等价」。
-  v104('v104_release.sql', 104, 'v2.7.0');
+  /// v2.7.0（schema 104）：`fushi_core` 成为纯 Dart 后的第一个正式版，只有结构、没有种子。
+  /// 它的起点是该版 `onCreate` 建的库，与「v94 走阶梯到 104」的库不一定同形，单独再比一次。
+  v104('v104_release.sql', 104, 'v2.7.0'),
+
+  /// **最老 fixture**：v2.2.4（schema 94），支持范围（`kMinSupportedSchemaVersion` = 75）内
+  /// 最老的正式版（再早的 v2.1.1 是 68，已不支持），只有结构、没有种子：走完现有阶梯
+  /// 94 → 182 再进 v183，验「最老 fixture 升级后与新装库等价」（设计 §7.2）。该版
+  /// `fushi_core` 依赖 Flutter，fixture 工具用 `flutter test` 形态的 runner 新装。
+  v94('v94_release.sql', 94, 'v2.2.4');
 
   const ReleaseFixture(this.fileName, this.schemaVersion, this.releaseTag);
 

@@ -14,7 +14,9 @@ import 'support/schema_shape.dart';
 /// 触发器、视图）。
 ///
 /// - v182（v3.4.2）：第 3 批 v183 台阶的真实输入；
-/// - v104（v2.7.0）：现存最老、能无头新装的正式版，走完现有阶梯再进 v183。
+/// - v104（v2.7.0）：`fushi_core` 成为纯 Dart 后的第一个正式版；
+/// - v94（v2.2.4）：支持范围（`kMinSupportedSchemaVersion` = 75）内最老的正式版，
+///   走完现有阶梯 94 → 182 再进 v183。
 ///
 /// 失败时把全部差异逐条列出：升级库少一列 / 多一个索引 / 默认值不同，都意味着「老用户
 /// 的库」与「新用户的库」从此是两种形状，代码只按其中一种写。
@@ -101,6 +103,10 @@ final Map<ReleaseFixture, ({String bug, Set<String> extraTables})>
 kKnownLadderResidue = <ReleaseFixture, ({String bug, Set<String> extraTables})>{
   // v117 步给从来没有 SRS 数据的老库建出 9 张协议 1 的 SRS 空表（BUG-5717）。
   ReleaseFixture.v104: (
+    bug: 'BUG-5717',
+    extraTables: kLegacySrsTableDdl.keys.toSet(),
+  ),
+  ReleaseFixture.v94: (
     bug: 'BUG-5717',
     extraTables: kLegacySrsTableDdl.keys.toSet(),
   ),
