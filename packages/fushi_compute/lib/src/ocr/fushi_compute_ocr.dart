@@ -206,7 +206,7 @@ class FushiComputeOcr {
 
   void _check(String symbol, int status) {
     if (status != FfcStatus.ok) {
-      throw StateError('fushi_compute $symbol failed: status $status');
+      throwFfcStatus(symbol, status);
     }
   }
 

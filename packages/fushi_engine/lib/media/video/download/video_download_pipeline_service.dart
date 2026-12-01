@@ -1354,7 +1354,7 @@ class VideoDownloadPipelineService {
     final String? magnet = request.magnetUri?.trim();
     final InspectedTorrentMetainfo? metainfo = request.metainfo;
     if ((magnet == null || magnet.isEmpty) == (metainfo == null)) {
-      throw ArgumentError(
+      throw ContractError(
         'exactly one of magnetUri and metainfo must be provided',
       );
     }

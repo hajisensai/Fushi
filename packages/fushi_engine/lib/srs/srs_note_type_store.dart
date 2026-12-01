@@ -550,7 +550,7 @@ extension SrsNoteTypeStoreOps on SrsDbStore {
   }) async {
     final SrsNoteTypeView t = await _requireType(noteTypeId);
     if (t.isCloze) {
-      throw StateError('cloze note types have exactly one template');
+      throw InvariantError('cloze note types have exactly one template');
     }
     final ({String id, int ankiNum}) nid = srsNewTemplateId(noteTypeId);
     final int ord = t.templates.isEmpty ? 0 : t.templates.last.ord + 1;

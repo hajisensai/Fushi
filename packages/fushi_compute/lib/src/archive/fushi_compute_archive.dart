@@ -197,7 +197,7 @@ FfcArchiveFailure? _failureOf(int status) => switch (status) {
   FfcStatus.badInput => FfcArchiveFailure.corrupt,
   FfcStatus.ioError => FfcArchiveFailure.io,
   FfcStatus.cancelled => FfcArchiveFailure.cancelled,
-  _ => throw StateError('ffc_archive_* returned $status'),
+  _ => throwFfcStatus('ffc_archive_*', status),
 };
 
 Pointer<Uint8> _utf8(Arena arena, String value, void Function(int) len) {

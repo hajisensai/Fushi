@@ -180,7 +180,7 @@ final class EpubChapterScanner implements Finalizable {
         );
       }
       if (status != FfcStatus.ok) {
-        throw StateError('ffc_parse_epub_chapter failed with status $status');
+        throwFfcStatus('ffc_parse_epub_chapter', status);
       }
       final Pointer<Uint16> out = _outPtr.value;
       final int len = _outLen.value;

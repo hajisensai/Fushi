@@ -341,7 +341,7 @@ void _addOutput(Fnv fnv, Uint8List Function() run) {
   try {
     fnv.add(run());
     fnv.mark(0x00);
-  } on RangeError {
+  } on FormatException {
     fnv.mark(0x01);
   }
 }
@@ -460,10 +460,10 @@ void main() {
     );
   });
 
-  test('</head> before the <head> open tag ends throws RangeError', () {
+  test('</head> before the <head> open tag ends throws FormatException', () {
     expect(
       () => _chain(utf8.encode('<head </head>'), 8, ''),
-      throwsA(isA<RangeError>()),
+      throwsFormatException,
     );
   });
 

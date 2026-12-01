@@ -25,8 +25,7 @@ const String kAiVideoDownloadSubtitleLanguagePref =
 /// 下载进受管视频来源时跳过特典。
 const String kVideoDownloadSkipExtrasPref = 'video_download_skip_extras';
 
-String _string(PrefStore prefs, String key) =>
-    prefs.getPref(key, defaultValue: '') as String;
+String _string(PrefStore prefs, String key) => prefs.prefOf<String>(key, '');
 
 /// 开一场会话时的默认值。[defaultSourceId] 为 0 / null = 没选默认目标来源；
 /// [locale] 是**说话那个人**的界面语言。
@@ -50,8 +49,7 @@ VideoAcquisitionDefaults readVideoAcquisitionDefaults(
   ],
   defaultSourceId: (defaultSourceId ?? 0) == 0 ? null : defaultSourceId,
   locale: locale,
-  skipExtras:
-      prefs.getPref(kVideoDownloadSkipExtrasPref, defaultValue: false) as bool,
+  skipExtras: prefs.prefOf<bool>(kVideoDownloadSkipExtrasPref, false),
 );
 
 /// 「以后默认」勾选写回的偏好键。

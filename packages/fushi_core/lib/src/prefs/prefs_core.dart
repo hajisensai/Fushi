@@ -32,6 +32,7 @@ import 'dart:async';
 import 'package:fushi_core/src/database/pref_codec.dart';
 import 'package:fushi_core/src/prefs/load_state.dart';
 import 'package:fushi_core/src/prefs/pref_key.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 
 /// [PrefsCore] 的持久层：`preferences` 表的整表读与按键写。
 abstract interface class PrefsBacking {
@@ -514,7 +515,7 @@ final class PrefsCore {
 
   void _ensureWritable(String operation) {
     if (isReadOnly) {
-      throw UnsupportedError('PrefsCore.$operation on a read-only snapshot');
+      throw InvariantError('PrefsCore.$operation on a read-only snapshot');
     }
   }
 

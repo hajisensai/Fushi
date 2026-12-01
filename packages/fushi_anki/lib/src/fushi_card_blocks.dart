@@ -9,6 +9,7 @@ library;
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 
 import 'fushi_card_template_data.dart';
 import 'fushi_card_template_history.dart';
@@ -551,7 +552,7 @@ class _SideDefaults {
   _SideDefaults(this.template, List<Enum> blocks) {
     final List<_Span> spans = _spansOf(template)!;
     if (spans.length != blocks.length) {
-      throw StateError('Fushi Card template lost a block marker');
+      throw InvariantError('Fushi Card template lost a block marker');
     }
     for (int i = 0; i < spans.length; i++) {
       if (spans[i].kind != blocks[i].name) {

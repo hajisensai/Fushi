@@ -134,7 +134,7 @@ final class AudioTextFoldNative implements Finalizable {
       _outLen,
     );
     if (status != FfcStatus.ok) {
-      throw StateError('ffc_parse_fold_audio_utf16 failed with status $status');
+      throwFfcStatus('ffc_parse_fold_audio_utf16', status);
     }
     return _outLen.value;
   }
@@ -183,9 +183,7 @@ final class AudioTextFoldNative implements Finalizable {
       _total,
     );
     if (status != FfcStatus.ok) {
-      throw StateError(
-        'ffc_parse_fold_audio_study_utf16 failed with status $status',
-      );
+      throwFfcStatus('ffc_parse_fold_audio_study_utf16', status);
     }
     final int n = _outLen.value;
     return (
@@ -230,7 +228,7 @@ final class AudioTextFoldNative implements Finalizable {
       _outLen,
     );
     if (status != FfcStatus.ok) {
-      throw StateError('ffc_parse_fold_audio_utf16 failed with status $status');
+      throwFfcStatus('ffc_parse_fold_audio_utf16', status);
     }
     final int n = _outLen.value;
     final Uint32List starts = _starts.asTypedListOutOfLine(n);

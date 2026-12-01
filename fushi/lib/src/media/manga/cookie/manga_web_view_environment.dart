@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart'
     show windowedHostingArguments;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 
 /// app 内浏览器（「浏览」标签页、漫画源登录 / Cloudflare 解题、音乐插件登录、无头抓取）与
@@ -165,13 +166,14 @@ abstract final class MangaWebViewEnvironment {
   /// 浏览器进程与 cookie 罐）。按共享环境缓存：浏览器环境因代理变化重建时它跟着重建。
   ///
   /// 共享环境建不出来时抛 [StateError]（调用方落失败态）：不退回独立目录——那正是要修掉的
-  /// 「登录态不共享」。非 Windows 抛 [UnsupportedError]（窗口宿主只有 Windows fork 有）。
+  /// 「登录态不共享」。非 Windows 调用是调用方的错（窗口宿主只有 Windows fork 有，入口按
+  /// 平台门控），抛 [InvariantError]。
   static Future<WebViewEnvironment> obtainWindowedHosting() async {
     final Future<WebViewEnvironment> Function()? injected =
         windowedHostingOverride;
     if (injected != null) return injected();
     if (!Platform.isWindows) {
-      throw UnsupportedError('windowed hosting is Windows-only');
+      throw InvariantError('windowed hosting is Windows-only');
     }
     _SharedEnvironment? shared;
     // 等待期间代理变了、共享环境被换掉的话，拿最新那份（建在旧目录 / 旧参数上会被旧浏览器

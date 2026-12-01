@@ -2805,7 +2805,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     );
     final List<String> out = (r['ids']! as List<Object?>).cast<String>();
     if (out.length != ids.length) {
-      throw StateError(
+      throw InvariantError(
         'canonical_ids answered ${out.length} ids for ${ids.length}',
       );
     }
@@ -2829,7 +2829,9 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   ({String defaultDeck, String lapis, String fushiCard}) get _roots =>
       _rootIds ??
-      (throw StateError('SrsDbStore: root ids are read when the store opens'));
+      (throw InvariantError(
+        'SrsDbStore: root ids are read when the store opens',
+      ));
 
   /// 本 profile 的根上 ID（向内核要，见 [SrsKernelIds]；规范 ID，不带盐）。绑定变了（[onBindingChanged]）作废重取。
   SrsKernelIds get kernelIds => _kernelIds ??= SrsKernelIds(profileUid);

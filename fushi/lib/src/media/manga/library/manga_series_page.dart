@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
+import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1740,11 +1741,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
   PrefKavitaMangaSyncStampStore _kavitaStamps() =>
       PrefKavitaMangaSyncStampStore(
         read: () =>
-            _appModel.prefsRepo.getPref(
-                  kKavitaMangaSyncStatePref,
-                  defaultValue: '',
-                )
-                as String,
+            _appModel.prefsRepo.prefOf<String>(kKavitaMangaSyncStatePref, ''),
         write: (String value) =>
             _appModel.prefsRepo.setPref(kKavitaMangaSyncStatePref, value),
       );

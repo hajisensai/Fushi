@@ -1,6 +1,7 @@
 import 'dart:ffi';
 import 'dart:typed_data';
 
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -113,9 +114,7 @@ final class FfcAvifAnimation implements Finalizable {
     final int status = b.open(src, bytes.length, maxWidth, handleOut, info);
     if (status == FfcStatus.badInput) return null;
     if (status != FfcStatus.ok) {
-      throw StateError(
-        'fushi_compute ffc_image_avif_anim_open failed: $status',
-      );
+      throwFfcStatus('ffc_image_avif_anim_open', status);
     }
     final FfcAvifAnimation anim = FfcAvifAnimation._(
       b,
@@ -158,16 +157,14 @@ final class FfcAvifAnimation implements Finalizable {
 
   /// 解下一帧（末帧之后回到第 0 帧）。坏样本返回 null（调用方停在已显示的帧上）。
   FfcAvifFrame? nextFrame() {
-    if (_closed) throw StateError('FfcAvifAnimation is closed');
+    if (_closed) throw InvariantError('FfcAvifAnimation is closed');
     final int len = width * height * 4;
     final Pointer<Uint8> out = _out.pointer;
     final Pointer<Uint32> meta = _meta.pointer.cast();
     final int status = _b.next(_handle, out, len, meta);
     if (status == FfcStatus.badInput) return null;
     if (status != FfcStatus.ok) {
-      throw StateError(
-        'fushi_compute ffc_image_avif_anim_next failed: $status',
-      );
+      throwFfcStatus('ffc_image_avif_anim_next', status);
     }
     return (
       index: meta[0],

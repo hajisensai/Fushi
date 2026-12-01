@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -331,12 +332,12 @@ final class FfcOcrLineTracker implements Finalizable {
   }
 
   void _ensureOpen() {
-    if (_closed) throw StateError('FfcOcrLineTracker is closed');
+    if (_closed) throw InvariantError('FfcOcrLineTracker is closed');
   }
 
   static void _check(String symbol, int status) {
     if (status != FfcStatus.ok) {
-      throw StateError('fushi_compute $symbol failed: $status');
+      throwFfcStatus(symbol, status);
     }
   }
 }

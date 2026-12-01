@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -151,9 +152,7 @@ final class FfcMediaNameMatcher implements Finalizable {
         out,
       );
       if (status != FfcStatus.ok) {
-        throw StateError(
-          'ffc_parse_anki_matcher_new failed with status $status',
-        );
+        throwFfcStatus('ffc_parse_anki_matcher_new', status);
       }
       final FfcMediaNameMatcher matcher = FfcMediaNameMatcher._(
         compute,
@@ -175,7 +174,7 @@ final class FfcMediaNameMatcher implements Finalizable {
   /// 一次扫一批组：`groups[g]` 是一组正文（例如一条笔记的全部字段），返回每组命中的名字
   /// 下标（组内并集，首次出现序；同一下标不重复）。
   List<Uint32List> scanGroups(List<List<String>> groups) {
-    if (_handle == nullptr) throw StateError('matcher already closed');
+    if (_handle == nullptr) throw InvariantError('matcher already closed');
     final List<String> texts = <String>[
       for (final List<String> group in groups) ...group,
     ];
@@ -202,7 +201,7 @@ final class FfcMediaNameMatcher implements Finalizable {
         outLen,
       );
       if (status != FfcStatus.ok) {
-        throw StateError('ffc_parse_anki_names_in failed with status $status');
+        throwFfcStatus('ffc_parse_anki_names_in', status);
       }
       final Pointer<Uint8> out = outPtr.value;
       final int length = outLen.value;
@@ -254,9 +253,7 @@ final class FfcMediaNameMatcher implements Finalizable {
       }
       final int status = bindings.lower(buffer, text.length);
       if (status != FfcStatus.ok) {
-        throw StateError(
-          'ffc_parse_anki_lower_utf16 failed with status $status',
-        );
+        throwFfcStatus('ffc_parse_anki_lower_utf16', status);
       }
       return String.fromCharCodes(buffer.asTypedListOutOfLine(text.length));
     } finally {

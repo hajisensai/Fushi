@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -203,7 +204,7 @@ final class DanmakuNative {
       }
       final int status = call(input, length, outPtr, outLen);
       if (status != FfcStatus.ok) {
-        throw StateError('ffc_parse_danmaku_* failed with status $status');
+        throwFfcStatus('ffc_parse_danmaku_*', status);
       }
       final Pointer<Uint8> out = outPtr.value;
       final int outLength = outLen.value;
@@ -227,7 +228,7 @@ final class DanmakuNative {
   ) {
     // 缓冲区来自 Rust 的 malloc（对齐 ≥ 8），按 u32 / u16 视图读。
     if (out.address % 4 != 0 || outLength < _headerWords * 4) {
-      throw StateError('ffc_parse_danmaku_* returned a malformed buffer');
+      throw InvariantError('ffc_parse_danmaku_* returned a malformed buffer');
     }
     final Uint32List header = out.cast<Uint32>().asTypedListOutOfLine(
       _headerWords,
@@ -238,7 +239,7 @@ final class DanmakuNative {
     final int recordEnd = _headerWords + _recordWords * count;
     if (outLength != recordEnd * 4 + poolLength * 2 ||
         outcome >= DanmakuParseOutcome.values.length) {
-      throw StateError('ffc_parse_danmaku_* returned a malformed buffer');
+      throw InvariantError('ffc_parse_danmaku_* returned a malformed buffer');
     }
     if (outcome != 0) {
       FormatException? formatException;

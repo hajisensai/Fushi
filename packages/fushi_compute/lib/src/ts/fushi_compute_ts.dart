@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -86,7 +87,8 @@ class FushiComputeTs {
   /// 新建解复用器句柄（原生内存，地址可以跨 isolate 传；用完 [close]）。
   int open() {
     final Pointer<Void> h = _new();
-    if (h == nullptr) throw StateError('fushi_compute ffc_ts_demux_new failed');
+    if (h == nullptr)
+      throw InvariantError('fushi_compute ffc_ts_demux_new failed');
     return h.address;
   }
 
@@ -126,9 +128,7 @@ class FushiComputeTs {
         outLen,
       );
       if (status != FfcStatus.ok) {
-        throw StateError(
-          'fushi_compute ffc_ts_demux_feed failed: status $status',
-        );
+        throwFfcStatus('ffc_ts_demux_feed', status);
       }
       final int n = outLen.value;
       // 一次拷回 Dart 堆，各包取它的视图（不逐包分配）。

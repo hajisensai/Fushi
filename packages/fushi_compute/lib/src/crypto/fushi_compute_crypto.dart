@@ -205,7 +205,7 @@ final class FushiComputeCrypto implements Finalizable {
     final int code = op(_keyBuf, buf, data.length);
     _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
     if (code != FfcStatus.ok) {
-      throw StateError('$symbol: $code');
+      throwFfcStatus(symbol, code);
     }
     data.setAll(0, view);
   }
@@ -248,7 +248,7 @@ final class FushiComputeCrypto implements Finalizable {
       throw ArgumentError('Invalid or corrupted pad block');
     }
     if (code != FfcStatus.ok) {
-      throw StateError('ffc_crypto_aes_cbc_pkcs7_decrypt: $code');
+      throwFfcStatus('ffc_crypto_aes_cbc_pkcs7_decrypt', code);
     }
     return Uint8List.fromList(Uint8List.sublistView(view, 0, _outLen.value));
   }
@@ -275,7 +275,7 @@ final class FushiComputeCrypto implements Finalizable {
     final int code = _cbcEncrypt(_keyBuf, key.length, _ivBuf, buf, data.length);
     _keyBuf.asTypedListOutOfLine(32).fillRange(0, 32, 0);
     if (code != FfcStatus.ok) {
-      throw StateError('ffc_crypto_aes_cbc_encrypt: $code');
+      throwFfcStatus('ffc_crypto_aes_cbc_encrypt', code);
     }
     return Uint8List.fromList(view);
   }
@@ -314,7 +314,7 @@ final class FushiComputeCrypto implements Finalizable {
         throw FileSystemException('sync $op failed', '$source -> $destination');
       }
       if (code != FfcStatus.ok) {
-        throw StateError('ffc_crypto_sync_${op}_file: $code');
+        throwFfcStatus('ffc_crypto_sync_${op}_file', code);
       }
     } finally {
       malloc.free(buf);
@@ -335,7 +335,7 @@ final class FushiComputeCrypto implements Finalizable {
       );
     }
     if (code != FfcStatus.ok) {
-      throw StateError('ffc_crypto_p256_public_key: $code');
+      throwFfcStatus('ffc_crypto_p256_public_key', code);
     }
     return Uint8List.fromList(_pointBuf.asTypedListOutOfLine(65));
   }
@@ -357,7 +357,7 @@ final class FushiComputeCrypto implements Finalizable {
       );
     }
     if (code != FfcStatus.ok) {
-      throw StateError('ffc_crypto_p256_sign_sha256: $code');
+      throwFfcStatus('ffc_crypto_p256_sign_sha256', code);
     }
     return Uint8List.fromList(_sigBuf.asTypedListOutOfLine(64));
   }
@@ -381,7 +381,7 @@ final class FushiComputeCrypto implements Finalizable {
         code == FfcStatus.badInput) {
       return false;
     }
-    throw StateError('ffc_crypto_p256_verify_sha256: $code');
+    throwFfcStatus('ffc_crypto_p256_verify_sha256', code);
   }
 
   void _loadScalar(Uint8List privateKey) {
@@ -412,7 +412,7 @@ final class FushiComputeCrypto implements Finalizable {
     try {
       keys.asTypedListOutOfLine(packed.length).setAll(0, packed);
       final int code = _aacsOpen(keys, unitKeys.length, handle);
-      if (code != FfcStatus.ok) throw StateError('ffc_crypto_aacs_open: $code');
+      if (code != FfcStatus.ok) throwFfcStatus('ffc_crypto_aacs_open', code);
       return AacsNativeDecoder._(this, handle.value);
     } finally {
       keys.asTypedListOutOfLine(packed.length).fillRange(0, packed.length, 0);
@@ -465,7 +465,7 @@ final class AacsNativeDecoder implements Finalizable {
         code != FfcCryptoStatus.aacsClearUnitInvalid &&
         code != FfcCryptoStatus.aacsNoMatchingKey &&
         code != FfcCryptoStatus.aacsUnitCorrupt) {
-      throw StateError('ffc_crypto_aacs_decrypt_units: $code');
+      throwFfcStatus('ffc_crypto_aacs_decrypt_units', code);
     }
     final int done = doneOut.value;
     // 只拷回成功的单元：失败单元及其后保持调用方原样。

@@ -1,6 +1,7 @@
 import 'dart:ffi';
 import 'dart:typed_data';
 
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -243,7 +244,7 @@ final class SubtitleParseNative implements Finalizable {
     if (_buffer.capacity > _retainCapacity * 2) _buffer.release();
     if (_ends.capacity > _retainCapacity * 2) _ends.release();
     if (status != FfcStatus.ok) {
-      throw StateError('ffc_parse_subtitle_* failed with status $status');
+      throwFfcStatus('ffc_parse_subtitle_*', status);
     }
     final SubtitleNativeResult result = SubtitleNativeResult._(
       _compute,
@@ -273,7 +274,7 @@ final class SubtitleParseNative implements Finalizable {
     final int status = invoke(buffer, length);
     if (_buffer.capacity > _retainCapacity * 2) _buffer.release();
     if (status != FfcStatus.ok) {
-      throw StateError('ffc_parse_subtitle_* failed with status $status');
+      throwFfcStatus('ffc_parse_subtitle_*', status);
     }
     return SubtitleNativeResult._(_compute, _outPtr.value, _outLen.value);
   }
@@ -290,7 +291,7 @@ final class SubtitleNativeResult {
     _data = all.buffer.asByteData(all.offsetInBytes + 16, dataLength);
     final int poolOffset = 16 + ((dataLength + 7) ~/ 8) * 8;
     if ((_ptr.address + poolOffset) % 2 != 0) {
-      throw StateError('fushi_compute returned a misaligned string pool');
+      throw InvariantError('fushi_compute returned a misaligned string pool');
     }
     _pool = Pointer<Uint16>.fromAddress(
       _ptr.address + poolOffset,

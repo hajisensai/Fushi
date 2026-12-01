@@ -184,9 +184,7 @@ final class TtsSplitNative {
         poolLengthPtr,
       );
       if (status != FfcStatus.ok) {
-        throw StateError(
-          'ffc_parse_tts_split_utf16 failed with status $status',
-        );
+        throwFfcStatus('ffc_parse_tts_split_utf16', status);
       }
       final int count = countPtr.value;
       final Int32List records = recordPtr.asTypedListOutOfLine(count * 4);

@@ -76,11 +76,7 @@ void main() {
   }
 
   String storedWords() =>
-      appModel.prefsRepo.getPref(
-            kVideoMetadataIdentifierWordsPref,
-            defaultValue: '',
-          )
-          as String;
+      appModel.prefsRepo.prefOf<String>(kVideoMetadataIdentifierWordsPref, '');
 
   testWidgets('saving writes the word list through to preferences', (
     WidgetTester tester,

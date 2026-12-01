@@ -356,7 +356,7 @@ class FushiComputeUpscale {
         FfcUpscaleStatus.notReady => FfcUpscaleSubmit.notReady,
         FfcUpscaleStatus.inProgress => FfcUpscaleSubmit.inProgress,
         FfcUpscaleStatus.settled => FfcUpscaleSubmit.settled,
-        _ => throw StateError('ffc_upscale_submit failed: status $status'),
+        _ => throwFfcStatus('ffc_upscale_submit', status),
       };
     } finally {
       malloc.free(dataPtr);
@@ -376,7 +376,7 @@ class FushiComputeUpscale {
       3 => FfcUpscaleKeyState.skipped,
       4 => FfcUpscaleKeyState.failed,
       FfcUpscaleStatus.notReady => FfcUpscaleKeyState.notReady,
-      _ => throw StateError('ffc_upscale_query failed: status $status'),
+      _ => throwFfcStatus('ffc_upscale_query', status),
     };
   }
 

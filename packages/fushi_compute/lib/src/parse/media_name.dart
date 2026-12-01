@@ -210,9 +210,7 @@ final class MediaNameNative implements Finalizable {
       seasonOut,
     );
     if (status != FfcStatus.ok) {
-      throw StateError(
-        'ffc_parse_filename_trailing_season_batch failed with status $status',
-      );
+      throwFfcStatus('ffc_parse_filename_trailing_season_batch', status);
     }
     final Int32List out = seasonOut.asTypedListOutOfLine(needed);
     return <FfcTrailingSeason?>[
@@ -254,7 +252,7 @@ final class MediaNameNative implements Finalizable {
       _outLen,
     );
     if (status != FfcStatus.ok) {
-      throw StateError('$symbol failed with status $status');
+      throwFfcStatus(symbol, status);
     }
     final Pointer<Uint8> ptr = _outPtr.value;
     final int len = _outLen.value;

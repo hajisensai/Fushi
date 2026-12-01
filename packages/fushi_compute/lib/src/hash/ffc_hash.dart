@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -225,13 +226,13 @@ sealed class FfcStreamingHash implements Finalizable {
   }
 
   void _checkUsable() {
-    if (_closed) throw StateError('native hasher already closed');
-    if (_finished) throw StateError('native hasher already finalized');
+    if (_closed) throw InvariantError('native hasher already closed');
+    if (_finished) throw InvariantError('native hasher already finalized');
   }
 
   static void _checkStatus(int status) {
     if (status != FfcStatus.ok) {
-      throw StateError('fushi_compute hash call failed: status $status');
+      throwFfcStatus('hash call', status);
     }
   }
 
@@ -261,7 +262,7 @@ final class FfcEd2kHasher extends FfcStreamingHash {
     final _HashBindings b = _HashBindings.of(compute);
     final Pointer<Void> ctx = b.ed2kNew();
     if (ctx == nullptr) {
-      throw StateError('ffc_hash_ed2k_new failed');
+      throw InvariantError('ffc_hash_ed2k_new failed');
     }
     return FfcEd2kHasher._(b, ctx, bufferSize);
   }
@@ -310,7 +311,7 @@ final class FfcSha256Hasher extends FfcStreamingHash {
     final _HashBindings b = _HashBindings.of(compute);
     final Pointer<Void> ctx = b.sha256New();
     if (ctx == nullptr) {
-      throw StateError('ffc_hash_sha256_new failed');
+      throw InvariantError('ffc_hash_sha256_new failed');
     }
     return FfcSha256Hasher._(b, ctx, bufferSize);
   }
@@ -486,14 +487,15 @@ final class FfcCancelFlag {
 
   /// 释放标志内存（幂等）。只有 [create] 出来的那一方能调，且须在用到它的调用都返回之后。
   void dispose() {
-    if (!_owned) throw StateError('attached cancel flag does not own memory');
+    if (!_owned)
+      throw InvariantError('attached cancel flag does not own memory');
     if (_disposed) return;
     _disposed = true;
     calloc.free(_flag);
   }
 
   void _checkAlive() {
-    if (_disposed) throw StateError('cancel flag already disposed');
+    if (_disposed) throw InvariantError('cancel flag already disposed');
   }
 }
 

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/foundation/engine_host_bindings.dart'
     show aacsDecryptionAvailable;
 import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
@@ -77,18 +78,12 @@ class AacsMediaSession {
       root,
       () => loadAacsConfiguration(root),
     );
-    if (_closed) throw StateError('Media session is closed');
-    try {
-      return await AacsStreamRelay.open(
-        streamPath: path,
-        unitKeyFile: configuration.unitKeyFile,
-        volumeUniqueKey: configuration.volumeUniqueKey,
-      );
-    } on StateError {
-      throw const AacsConfigurationException(
-        AacsConfigurationError.invalidConfiguration,
-      );
-    }
+    if (_closed) throw InvariantError('Media session is closed');
+    return AacsStreamRelay.open(
+      streamPath: path,
+      unitKeyFile: configuration.unitKeyFile,
+      volumeUniqueKey: configuration.volumeUniqueKey,
+    );
   }
 
   Future<String> playbackSource(BluraySource source) async {

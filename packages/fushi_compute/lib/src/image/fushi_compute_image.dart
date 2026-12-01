@@ -581,7 +581,7 @@ class FushiComputeImage {
   /// 非 0 状态码：参数已在 Dart 侧校验，走到这里是调用方传了自相矛盾的尺寸 / 缓冲区。
   void _check(String symbol, int status) {
     if (status != FfcStatus.ok) {
-      throw StateError('fushi_compute $symbol failed: status $status');
+      throwFfcStatus(symbol, status);
     }
   }
 

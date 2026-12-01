@@ -1961,7 +1961,7 @@ class AppModel
   FushiDatabase get _database {
     final DatabaseSession? session = _session;
     if (session == null) {
-      throw StateError('database requested before any init path opened it');
+      throw InvariantError('database requested before any init path opened it');
     }
     return session.database;
   }
@@ -2114,7 +2114,7 @@ class AppModel
   DatabaseSession _requireSession() {
     final DatabaseSession? session = _session;
     if (session == null) {
-      throw StateError('database session requested before any init path');
+      throw InvariantError('database session requested before any init path');
     }
     return session;
   }
@@ -7350,9 +7350,6 @@ class AppModel
 
   // ── sync pref helpers (delegated to PreferencesRepository) ──────────
 
-  dynamic _getPref(String key, {dynamic defaultValue}) =>
-      prefsRepo.getPref(key, defaultValue: defaultValue);
-
   Future<void> _setPref(String key, dynamic value) =>
       prefsRepo.setPref(key, value);
 
@@ -7976,18 +7973,20 @@ class AppModel
   /// Get the last selected dictionary format from persisted preferences.
   DictionaryFormat get lastSelectedDictionaryFormat {
     String firstDictionaryFormatName = dictionaryFormats.values.first.uniqueKey;
-    String lastDictionaryFormatName = _getPref(
+    String lastDictionaryFormatName = prefsRepo.prefOf<String>(
       'last_selected_dictionary_format',
-      defaultValue: firstDictionaryFormatName,
+      firstDictionaryFormatName,
     );
 
-    return dictionaryFormats[lastDictionaryFormatName]!;
+    // 存的格式名可能已不存在（旧版本写的、外部导入的设置）：退回第一个格式。
+    return dictionaryFormats[lastDictionaryFormatName] ??
+        dictionaryFormats.values.first;
   }
 
   /// Get the current app locale from persisted preferences.
   /// Defaults to system locale if supported, otherwise en-US.
   Locale get appLocale {
-    String? saved = _getPref('app_locale');
+    String? saved = prefsRepo.prefOrNull<String>('app_locale');
     if (saved != null && saved.isNotEmpty && locales.containsKey(saved)) {
       return locales[saved]!;
     }
@@ -8868,8 +8867,7 @@ class AppModel
 
   /// 「后台自动更新扩展」开关（漫画与视频扩展共用，默认关）。
   bool get mihonExtensionAutoUpdate =>
-      prefsRepo.getPref(kMihonExtensionAutoUpdatePref, defaultValue: false)
-          as bool;
+      prefsRepo.prefOf<bool>(kMihonExtensionAutoUpdatePref, false);
 
   Future<void> setMihonExtensionAutoUpdate(bool value) =>
       prefsRepo.setPref(kMihonExtensionAutoUpdatePref, value);
@@ -10388,8 +10386,10 @@ class AppModel
   ) {
     final VideoResourceRegistry resources = providers.resources;
     final VideoSubtitleRegistry subtitles = providers.subtitles;
-    final String configuredTmdbKey =
-        prefs.getPref(kVideoScraperTmdbApiKeyPref, defaultValue: '') as String;
+    final String configuredTmdbKey = prefs.prefOf<String>(
+      kVideoScraperTmdbApiKeyPref,
+      '',
+    );
     final String preferredLanguage = prefs.jimakuDefaultLanguage.trim();
     final VideoSubtitleBackfillService backfill = VideoSubtitleBackfillService(
       registry: subtitles,
@@ -13182,9 +13182,9 @@ class AppModel
   /// no persisted media source, use the first source in the list.
   MediaSource getCurrentSourceForMediaType({required MediaType mediaType}) {
     MediaSource fallbackSource = mediaSources[mediaType]!.values.first;
-    String uniqueKey = _getPref(
+    String uniqueKey = prefsRepo.prefOf<String>(
       'current_source/${mediaType.uniqueKey}',
-      defaultValue: fallbackSource.uniqueKey,
+      fallbackSource.uniqueKey,
     );
 
     return mediaSources[mediaType]![uniqueKey] ?? fallbackSource;
@@ -13209,9 +13209,9 @@ class AppModel
   /// Returns the last navigated directory the user used for picking a file for a
   /// certain media type.
   Directory? getLastPickedDirectory(MediaType type) {
-    String path = _getPref(
+    String path = prefsRepo.prefOf<String>(
       '${type.uniqueKey}/last_picked_file',
-      defaultValue: '',
+      '',
     );
     if (path.isEmpty) {
       return null;

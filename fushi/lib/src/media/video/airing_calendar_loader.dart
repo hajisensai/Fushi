@@ -143,8 +143,7 @@ Future<List<AniListAiringEpisode>> _fetchAiringWeekEpisodes(
     request: request,
     filterIds: filterIds,
     readPersisted: () =>
-        host.prefsRepo.getPref(kAiringCalendarCachePrefKey, defaultValue: '')
-            as String,
+        host.prefsRepo.prefOf<String>(kAiringCalendarCachePrefKey, ''),
     writePersisted: (String raw) =>
         host.prefsRepo.setPref(kAiringCalendarCachePrefKey, raw),
     createHttpClient: host.createDownloadHttpClient,

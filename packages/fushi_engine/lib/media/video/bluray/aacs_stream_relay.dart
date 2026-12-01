@@ -7,6 +7,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_content_decoder.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
@@ -26,7 +27,8 @@ final class AacsStreamRelay {
 
   /// Throws [AacsUnitDecryptException] when the first unit does not decrypt
   /// (its [AacsUnitDecryptException.failure] tells damaged data from a
-  /// possible key mismatch) and [StateError] for any other setup failure.
+  /// possible key mismatch) and [AacsConfigurationException] for any other
+  /// setup failure (the worker could not open the stream with these keys).
   static Future<AacsStreamRelay> open({
     required String streamPath,
     required Uint8List unitKeyFile,
@@ -61,7 +63,9 @@ final class AacsStreamRelay {
           engineLog.log('AacsStreamRelay', error.message);
           throw error;
         }
-        throw StateError('Unable to initialize AACS stream');
+        throw const AacsConfigurationException(
+          AacsConfigurationError.invalidConfiguration,
+        );
       }
       return AacsStreamRelay._(
         result[1] as String,

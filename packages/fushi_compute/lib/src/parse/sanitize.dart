@@ -162,7 +162,9 @@ final class ReaderSanitizeNative implements Finalizable {
       _outLen,
     );
     if (status == _statusHeadOrder) {
-      throw RangeError('</head> precedes the end of the <head> open tag');
+      throw const FormatException(
+        '</head> precedes the end of the <head> open tag',
+      );
     }
     return _takeOutput(status, 'ffc_parse_sanitize_chapter');
   }
@@ -177,7 +179,7 @@ final class ReaderSanitizeNative implements Finalizable {
 
   Uint8List _takeOutput(int status, String symbol) {
     if (status != FfcStatus.ok) {
-      throw StateError('$symbol failed with status $status');
+      throwFfcStatus(symbol, status);
     }
     final Pointer<Uint8> ptr = _outPtr.value;
     final int len = _outLen.value;

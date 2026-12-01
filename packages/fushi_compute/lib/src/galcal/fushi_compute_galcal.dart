@@ -198,7 +198,7 @@ class FushiComputeGal {
 
   void _check(String symbol, int status) {
     if (status < 0) {
-      throw StateError('fushi_compute $symbol failed: status $status');
+      throwFfcStatus(symbol, status);
     }
   }
 

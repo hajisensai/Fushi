@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -300,7 +301,7 @@ final class _AniDbNative implements Finalizable {
 
 void _check(int status, String symbol) {
   if (status != FfcStatus.ok) {
-    throw StateError('$symbol failed with status $status');
+    throwFfcStatus(symbol, status);
   }
 }
 
@@ -546,7 +547,7 @@ final class AniDbCatalogBuilderNative implements Finalizable {
   AniDbCatalogBuilderNative() : _n = _AniDbNative.instance {
     _handle = _n.builderNew();
     if (_handle == nullptr) {
-      throw StateError('ffc_parse_anidb_catalog_builder_new returned null');
+      throw InvariantError('ffc_parse_anidb_catalog_builder_new returned null');
     }
   }
 
@@ -671,7 +672,7 @@ final class AniDbCatalogNative implements Finalizable {
 
   Pointer<Void> _live() {
     if (_handle == nullptr) {
-      throw StateError('AniDB title catalog has been released');
+      throw InvariantError('AniDB title catalog has been released');
     }
     return _handle;
   }
@@ -825,7 +826,7 @@ final class AniDbCatalogNative implements Finalizable {
   void dispose() {
     if (_handle == nullptr) return;
     if (!_owned)
-      throw StateError('A borrowed AniDB title catalog is not owned');
+      throw InvariantError('A borrowed AniDB title catalog is not owned');
     _n.catalogFinalizer.detach(this);
     _table = null;
     _n.catalogFree(_handle);
@@ -1055,5 +1056,5 @@ FfcXmlElement parseAniDbAnimeXml(String xml) {
   for (int i = 0; i < doc.parents.length; i++) {
     if (doc.parents[i] < 0) return doc.elements[i];
   }
-  throw StateError('ffc_parse_anidb_anime_xml returned no root element');
+  throw InvariantError('ffc_parse_anidb_anime_xml returned no root element');
 }

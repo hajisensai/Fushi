@@ -145,7 +145,7 @@ void _check(int status, String what) {
   if (status == FfcStatus.invalidArgument) {
     throw ArgumentError('fushi_compute $what: invalid argument');
   }
-  throw StateError('fushi_compute $what failed: status $status');
+  throwFfcStatus(what, status);
 }
 
 /// 把 [values] 拷进 [arena] 分配的原生 f64 数组（空列表也给一个非空指针）。

@@ -134,18 +134,18 @@ void main() {
     );
   }
 
-  test('invalid private keys throw ArgumentError as before', () {
+  test('invalid private key bytes throw FormatException (key bytes are data)', () {
     expect(
       () => LeaderboardIdentity.fromPrivateKey(Uint8List(32)),
-      throwsArgumentError,
+      throwsFormatException,
     );
     expect(
       () => LeaderboardIdentity.fromPrivateKey(_be32(kP256Order)),
-      throwsArgumentError,
+      throwsFormatException,
     );
     expect(
       () => LeaderboardIdentity.fromPrivateKey(Uint8List(31)),
-      throwsArgumentError,
+      throwsFormatException,
     );
   });
 

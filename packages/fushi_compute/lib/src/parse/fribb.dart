@@ -125,7 +125,7 @@ final class FribbNative {
         throw FfcFribbInvalidJson(errorOffset.value);
       }
       if (status != FfcStatus.ok) {
-        throw StateError('ffc_parse_fribb_entries failed with status $status');
+        throwFfcStatus('ffc_parse_fribb_entries', status);
       }
       final Pointer<Uint8> ptr = outPtr.value;
       final int len = outLen.value;

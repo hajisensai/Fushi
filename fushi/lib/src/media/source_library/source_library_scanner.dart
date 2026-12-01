@@ -2228,10 +2228,10 @@ class SourceLibraryScanner {
           await BookSeriesGrouper(_db).groupAll();
         case SourceLibraryKind.music:
           // 音乐来源在进 try 之前就分流给 [_scanMusicSource]，走不到这里。
-          throw StateError('music sources are routed to _scanMusicSource');
+          throw InvariantError('music sources are routed to _scanMusicSource');
         case SourceLibraryKind.game:
           // 同上：游戏来源分流给 [_scanGameSource]。
-          throw StateError('game sources are routed to _scanGameSource');
+          throw InvariantError('game sources are routed to _scanGameSource');
       }
     } on Exception catch (e, stack) {
       // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。

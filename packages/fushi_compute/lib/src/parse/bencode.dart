@@ -100,9 +100,7 @@ FfcTorrentInspection ffcInspectTorrentMetainfo(Uint8List bytes) {
     input.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
     final int status = bindings.inspect(input, bytes.length, outPtr, outLen);
     if (status != FfcStatus.ok) {
-      throw StateError(
-        'ffc_parse_bencode_inspect_torrent failed with status $status',
-      );
+      throwFfcStatus('ffc_parse_bencode_inspect_torrent', status);
     }
     final Pointer<Uint8> out = outPtr.value;
     final int length = outLen.value;

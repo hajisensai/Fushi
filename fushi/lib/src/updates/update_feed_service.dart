@@ -8,7 +8,11 @@ import 'dart:convert' show jsonDecode, jsonEncode;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, UpdateFeedEntriesCompanion, UpdateFeedEntryRow;
+    show
+        FushiDatabase,
+        UpdateFeedEntriesCompanion,
+        UpdateFeedEntryRow,
+        ContractError;
 
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
@@ -83,7 +87,7 @@ class UpdateFeedService implements UpdateFeedPublisher {
   /// 这个域要不要提醒。默认全开——用户装了订阅功能就是想被告知，默认关等于功能
   /// 不存在。
   bool isKindEnabled(UpdateFeedKind kind) =>
-      _prefs.getPref(kind.enabledPrefKey, defaultValue: true) as bool;
+      _prefs.prefOf<bool>(kind.enabledPrefKey, true);
 
   Future<void> setKindEnabled(UpdateFeedKind kind, bool enabled) =>
       _prefs.setPref(kind.enabledPrefKey, enabled);
@@ -93,8 +97,7 @@ class UpdateFeedService implements UpdateFeedPublisher {
   /// 只是偏好的一半：真能不能发还要系统点头（[systemNotificationsGranted]）。
   /// 设置页显示 [systemNotificationsActive]，发通知也以它为准。
   bool get systemNotificationsEnabled =>
-      _prefs.getPref(kUpdateSystemNotificationsPref, defaultValue: true)
-          as bool;
+      _prefs.prefOf<bool>(kUpdateSystemNotificationsPref, true);
 
   /// 系统当前允不允许发（最近一次查询的结果；没查过按不允许）。
   bool get systemNotificationsGranted => _permissionGranted ?? false;
@@ -170,7 +173,7 @@ class UpdateFeedService implements UpdateFeedPublisher {
     final List<UpdateFeedDraft> fresh = <UpdateFeedDraft>[];
     for (final UpdateFeedDraft draft in drafts) {
       if (draft.kind != kind) {
-        throw ArgumentError.value(
+        throw ContractError.value(
           draft.kind,
           'drafts',
           'publishBatch 的 drafts 必须与 kind 同域（通知按域合并，混域会把两个域的'

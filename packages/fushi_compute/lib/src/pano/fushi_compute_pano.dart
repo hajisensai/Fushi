@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -399,7 +400,7 @@ final class FfcPanorama implements Finalizable {
 
   void _alive() {
     if (_handle == nullptr) {
-      throw StateError('FfcPanorama used after dispose');
+      throw InvariantError('FfcPanorama used after dispose');
     }
   }
 

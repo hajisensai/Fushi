@@ -88,14 +88,15 @@ class LeaderboardIdentity {
     }
   }
 
-  /// 由 32 字节大端私钥标量重建。长度不对或不在 [1, n-1] 抛 [ArgumentError]。
+  /// 由 32 字节大端私钥标量重建。私钥字节来自存储 / 恢复码 / 设备钥匙（数据，不是调用方
+  /// 违约），长度不对或不在 [1, n-1] 抛 [FormatException]。
   factory LeaderboardIdentity.fromPrivateKey(Uint8List d32) {
     if (d32.length != _scalarBytes) {
-      throw ArgumentError.value(d32.length, 'd32', 'must be 32 bytes');
+      throw FormatException('private key must be 32 bytes', d32.length);
     }
     final BigInt d = _bytesToBigInt(d32);
     if (!_validScalar(d)) {
-      throw ArgumentError.value(d32, 'd32', 'scalar out of range');
+      throw const FormatException('private key scalar out of range');
     }
     final Uint8List spki = Uint8List.fromList(<int>[
       ..._spkiPrefix,
@@ -131,7 +132,7 @@ class LeaderboardIdentity {
     }
     try {
       return LeaderboardIdentity.fromPrivateKey(d);
-    } on ArgumentError {
+    } on FormatException {
       throw const FormatException('recovery code key out of range');
     }
   }

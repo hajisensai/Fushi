@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/changelog_page.dart';
@@ -366,12 +367,10 @@ SettingsDestination buildSystemDestination() {
               title: title,
               subtitle: hint,
               icon: icon,
-              value: (SettingsContext settingsContext) =>
-                  settingsContext.appModel.prefsRepo.getPref(
-                        kind.enabledPrefKey,
-                        defaultValue: true,
-                      )
-                      as bool,
+              value: (SettingsContext settingsContext) => settingsContext
+                  .appModel
+                  .prefsRepo
+                  .prefOf<bool>(kind.enabledPrefKey, true),
               onChanged: (SettingsContext settingsContext, bool value) async {
                 await settingsContext.appModel.prefsRepo.setPref(
                   kind.enabledPrefKey,

@@ -8,7 +8,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show fushiDebugPrint, spawnOwnedIsolate;
+    show NativeLibraryUnavailableError, fushiDebugPrint, spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:meta/meta.dart';
 
@@ -888,9 +888,7 @@ class FushiDicts {
     List<String> termDictDirs,
   ) async {
     if (lookupEnsureRedirectFlag() == null) {
-      throw UnsupportedError(
-        'fushidicts_ensure_redirect_flag is not available in this build',
-      );
+      throw FushidictsSymbolMissingError('fushidicts_ensure_redirect_flag');
     }
     final String? libraryPath = FushidictsFfiBindings.libraryPathOverride;
     final Map<String, int> results = <String, int>{};
@@ -1839,4 +1837,16 @@ class _PendingDicts {
   final List<String> freqPaths;
   final List<String> pitchPaths;
   final List<String> kanjiPaths;
+}
+
+/// fushidicts 原生库缺本版绑定要用的符号：随包的库与 Dart 绑定版本不符，部署坏了
+/// （原生库是硬依赖，见 [NativeLibraryUnavailableError]）。
+final class FushidictsSymbolMissingError extends NativeLibraryUnavailableError {
+  FushidictsSymbolMissingError(this.symbol);
+
+  final String symbol;
+
+  @override
+  String toString() =>
+      'FushidictsSymbolMissingError: $symbol is not available in this build';
 }

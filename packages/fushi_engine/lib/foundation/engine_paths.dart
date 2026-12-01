@@ -12,7 +12,8 @@ library;
 
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show scratchRootDirectory, InvariantError;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
 export 'package:fushi_engine/foundation/engine_host_bindings.dart'
@@ -73,7 +74,7 @@ abstract class EnginePaths {
 
   /// 宿主专属根。默认没有：向不具备该根的宿主要它是编程错误。
   Future<Directory> hostRootDirectory(StorageRootId root) async =>
-      throw StateError('storage root ${root.name} is not available here');
+      throw InvariantError('storage root ${root.name} is not available here');
 
   /// 视频封面目录 `<documents>/video_covers`。
   Future<Directory> videoCoversDirectory() =>
