@@ -35,6 +35,9 @@
 /// 边界：源码层是文本扫描，看不到「先把 jsonEncode 的结果存进变量再写到 stdout」这种
 /// 间接写法——命令层文件里任何新的 jsonEncode 都会先撞上账本计数，所以绕不过去；
 /// 命令层以外（HTTP 客户端、MCP 协议、落盘）的 jsonEncode 是线上 / 持久化格式，不归本守卫管。
+/// [ExitCode] 的类型约束挡得住一切静态类型是 int 的值；两个包没开 `strict-casts`，`dynamic`
+/// 隐式向下转换仍能把任意值交给 [ExitCode]——命令层不从 `dynamic` 取退出码（远端回复里的
+/// 码只进 JSON 文档，不当本进程的退出码），现存代码没有这种写法。
 library;
 
 import 'dart:io';
