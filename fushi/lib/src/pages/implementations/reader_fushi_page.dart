@@ -2,6 +2,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -74,6 +75,7 @@ import 'package:fushi/src/pages/implementations/kavita/kavita_progress_conflict_
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/epub/reading_position_machine.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart'
@@ -166,15 +168,19 @@ import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_controller_word_step_scripts.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
-import 'package:fushi/src/reader/reader_ruby_metrics_script.dart';
 import 'package:fushi/src/reader/reader_audio_position.dart';
 import 'package:fushi/src/reader/reader_audio_cue_offset_index.dart';
 import 'package:fushi/src/reader/reader_chapter_path_index.dart';
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/reader/reader_injection_batch.dart';
+import 'package:fushi/src/reader/reader_js_event.dart';
+import 'package:fushi/src/reader/reader_js_router.dart';
+import 'package:fushi/src/reader/reader_chapter_install.dart';
+import 'package:fushi/src/reader/reading_position_driver.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/page_curl/page_curl.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
-import 'package:fushi/src/reader/reader_script_compactor.dart';
 import 'package:fushi/src/reader/reader_chrome_scaler.dart';
 import 'package:fushi/src/reader/reader_lyrics_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
@@ -190,7 +196,6 @@ import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/srs/srs_sync_progress.dart' show srsSyncProgress;
 import 'package:fushi/src/reader/reader_located_range_script.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_restore_anchor.dart';
 import 'package:fushi/src/reader/reader_source_locator.dart';
 import 'package:fushi/src/reader/reader_search_navigation.dart';
 import 'package:fushi/src/reader/reader_jump_history.dart';
@@ -230,6 +235,7 @@ import 'package:fushi/src/reader/ttu_toc_flatten.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/webview/parked_webview_slot.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
@@ -309,6 +315,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassContainer, LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 
 part 'reader_fushi/lyrics.part.dart';
 part 'reader_fushi/mining.part.dart';
@@ -496,33 +503,6 @@ bool readerLayoutResizeNeedsRepaginate({
     tolerancePx: tolerancePx,
   );
   return changed.width || changed.height;
-}
-
-/// BUG-438 / TODO-889：内容就绪兜底超时的 wall-clock 绝对 deadline 计算（纯函数）。
-///
-/// 根因：手柄连/断引发系统 inset 抖动 → `didChangeMetrics` 每次直连 `_syncPageSize`
-/// → 宽变判定触发 `_navigateToChapter` → `_beginNavigation` 把 `_readerContentReady`
-/// 置 false 重挂 loading 遮罩，并调 `_startContentReadyTimeout`。旧实现每次都 cancel
-/// 旧 8s timer 再起新 8s（相对 deadline）：抖动间隔 < 8s 时兜底永远被推迟、到不了点，
-/// loading 遮罩永挂 = 无限 loading（断+重连多次抖动解释「重连概率更大」）。
-///
-/// 修复 = 改 wall-clock 绝对 deadline。一次 content-not-ready 周期里第一次武装时记下
-/// `now + 8s` 的绝对截止时刻；后续抖动重复武装时**保留**仍在未来的旧 deadline（不外推），
-/// 抖动多少次兜底都在原 deadline 到点解除 loading。content 真正就绪时清空 deadline，
-/// 下一次真实导航重新拿到一个新的 8s 窗口（见 `_clearContentReadyTimeout`）。
-///
-/// 返回本次 timer 应使用的绝对 deadline：
-///   * `existingDeadline` 为 null 或已过期（<= now）→ 开新窗口 `now + timeout`；
-///   * 否则保留 `existingDeadline`（抖动不外推）。
-DateTime contentReadyTimeoutDeadline({
-  required DateTime now,
-  required DateTime? existingDeadline,
-  Duration timeout = const Duration(seconds: 8),
-}) {
-  if (existingDeadline == null || !existingDeadline.isAfter(now)) {
-    return now.add(timeout);
-  }
-  return existingDeadline;
 }
 
 /// 阅读器主题用的四个颜色角色：正文背景、正文字色、私语(振假名/sasayaki)叠色、
@@ -718,10 +698,10 @@ FushiReaderPalette? readerFollowThemePalette({
 /// 「无」时（墨水屏已由 [effectivePageTurnAnimation] 降成无）。滚动与 VN 模式的跨章
 /// 观感不变。
 bool readerChapterFadeInEnabled({
-  required String? viewMode,
+  required ReaderViewMode? viewMode,
   required PageTurnAnimation effect,
 }) =>
-    (viewMode ?? 'paginated') == 'paginated' &&
+    (viewMode ?? ReaderViewMode.paginated) == ReaderViewMode.paginated &&
     effect != PageTurnAnimation.none;
 
 /// 墨水屏下阅读器的 Dart 侧角色色：底 / 字 / 链接与正文 CSS 的墨水屏分支
@@ -921,7 +901,7 @@ bool studyClockMayRun({
 /// 闪现即消失**的根因修复。
 ///
 /// spread 页是内联 HTML（两张整页 `<img>`）。旧实现的 `<script>` 在**解析那一刻**就
-/// 同步 `callHandler('spreadReady')`——**不等图片 decode**。cf0adf642（BUG-568 v3）把
+/// 同步 `emit('spreadReady')`——**不等图片 decode**。cf0adf642（BUG-568 v3）把
 /// 当时的跨章冷却窗重锚接在 spreadReady 上，本意是「新章内容一就绪就开一个完整
 /// 450ms 窗口挡住残余滚轮」。但 spreadReady 早于图片可见，整页大图 decode 常 >450ms
 /// → 冷却窗在图片 paint 之前就过期 → 图片刚出现（闪）时残余惯性滚轮不再被拦 →
@@ -931,8 +911,8 @@ bool studyClockMayRun({
 ///
 /// 修法：让 spread HTML 也**等两张图 `load`/`error` 后再发 spreadReady**，镜像分页壳的
 /// `Promise.all(imagePromises)` 契约——`img.complete` 已就绪同步短路、`error` 也算就绪
-/// 防坏图/慢图悬空、无图则立即就绪。只把「就绪信号」挪到正确时机；Dart 侧 8s
-/// `_startContentReadyTimeout` 仍是最终兜底（与分页壳一致）。
+/// 防坏图/慢图悬空、无图则立即就绪。只把「就绪信号」挪到正确时机；位置机的恢复
+/// 看门狗（[ReadingPositionMachine.restoreWatchdog]）仍是最终兜底（与分页壳一致）。
 ///
 /// BUG-2424 后那套冷却窗已整体删除（见 [ReaderPageTurnQueue]），但**本修法与它无关、
 /// 依然必要**：spreadReady 是 spread 路径唯一的 content-ready 完成点，它决定遮罩何时
@@ -946,7 +926,7 @@ bool studyClockMayRun({
 /// `_onChapterLoadComplete` 的 spread 守卫（BUG-1280 ③）把整份正文引擎挡在门外，
 /// 而滚轮 / 横扫 / 键桥全在那份引擎里 ⇒ 进了双页页面滚轮和翻页键一起失效。三条通道
 /// 都直连**既有** Dart handler，Dart 侧不新增翻页语义：
-/// * `wheel` → `onWheelPaginate`（直接拼 [kPagedWheelGestureHelperJs]，与正文引擎
+/// * `wheel` → `onWheelPaginate`（直接拼引擎的 `wheel_paged.js`，与正文引擎
 ///   注入的是**同一份**常量：主轴取绝对值更大的那个 + 抖动余量，`delta > 0` =
 ///   forward，并回传 trackpad / mouse 供 Dart 侧的手势闸门分流）；
 /// * 单指横扫 → `onSwipe`（与正文 `touchend` 分支同款判据：横向分量占优，且位移过
@@ -961,8 +941,12 @@ String buildSpreadPageHtml({
   required int swipeDistThreshold,
   required int swipeFastDistThreshold,
   required int swipeFastVelocity,
-  // BUG-3798：本次导航的代际，随 spreadReady 回报，Dart 侧据此丢弃晚到的旧文档就绪消息。
+  // BUG-3798：本次导航的代际，随 spreadReady 回报（位置参数与信封的 gen），Dart 侧据此
+  // 丢弃晚到的旧文档就绪消息。
   required int navigationGeneration,
+  // 这份文档的 id（[ReaderJsRouter.beginDocument]），写进信封：被替换的 spread 文档晚到的
+  // 任何事件都由 router 丢弃。
+  required int documentId,
   String keyBridgeScript = '',
   // 折叠屏书本姿态：两页之间让出的铰链缝（逻辑像素，fushiHingeGutterPx）。0 = 无缝。
   double gutterPx = 0,
@@ -989,11 +973,12 @@ $gutterCss
 <div class="spread-half"><img src="$rightUrl" class="block-img"/></div>
 </div>
 <script>
+${webViewEventBridgeScript(envelope: (doc: documentId, gen: navigationGeneration))}
 (function(){
   var imgs = Array.prototype.slice.call(document.querySelectorAll('img'));
   imgs.forEach(function(img){
     img.addEventListener('click',function(){
-      window.flutter_inappwebview.callHandler('onImageTap',img.src);
+      window.fushiBridge.emit('onImageTap', img.src);
     });
   });
   // BUG-1280：spread 是第四种独立文档（继歌词 BUG-756、VN BUG-1195 之后），HTML 本身
@@ -1010,19 +995,19 @@ $gutterCss
   // 给 Dart，由 Dart 判唤出还是收起（chrome 可见性的真值只在 Dart 侧）。
   document.addEventListener('click', function(e){
     if (e && e.target && e.target.tagName === 'IMG') return;
-    window.flutter_inappwebview.callHandler('onSpreadTapEmpty');
+    window.fushiBridge.emit('onSpreadTapEmpty');
   });
   // BUG-1426：翻页输入。正文引擎（滚轮 / 横扫 / 键桥都在里面）对 spread 文档是
   // 被守卫挡住的，本文档必须自带，否则进了双页页面滚轮和翻页键一起没反应。
-  // 滚轮：直接拼 [kPagedWheelGestureHelperJs]——正文引擎注入的就是同一个常量，
+  // 滚轮：直接拼引擎的 `assets/reader_engine/wheel_paged.js`——正文引擎装的就是同一个文件，
   // 「逐字同款」由此成为**结构事实**而不再是一句注释承诺。节流 / 跨章冷却 /
   // 虚拟页翻页全在 Dart 侧那一份，这里不重复实现。
   //
   // BUG-1745：改动前这里是手抄的第二份实现（旧的「轴」判据、只传 2 个参数），
   // 于是触摸板聚合闸门只修好了正文侧，双页模式上下滑一次照样翻 3 页。
-$kPagedWheelGestureHelperJs
+${ReaderEngineAssets.file('wheel_paged')}
   document.addEventListener('wheel', function(e){
-    _handlePagedWheelTick(e);
+    window.__fushiPagedWheel.handleTick(e);
   }, {passive: false});
   // 单指横扫：判据与阈值同正文 touchend 分支（横向分量占优 + 距离/速度二选一），
   // 方向约定同样是 dx < 0 → 'left'，直送既有 onSwipe handler（那里按书写方向和
@@ -1050,7 +1035,7 @@ $kPagedWheelGestureHelperJs
         !(absDx >= $swipeFastDistThreshold && velocity >= $swipeFastVelocity)) return;
     if (e.preventDefault) e.preventDefault();
     _swipeDoneAt = Date.now();
-    window.flutter_inappwebview.callHandler('onSwipe', dx < 0 ? 'left' : 'right');
+    window.fushiBridge.emit('onSwipe', dx < 0 ? 'left' : 'right');
   }, {passive: false});
   // 横扫之后浏览器仍可能合成一次 click；不拦就会同时命中 onImageTap（弹图片查看器）
   // 或 onSpreadTapEmpty（翻底栏）。capture 阶段单点吞掉，两个消费者都碰不到它。
@@ -1066,7 +1051,7 @@ $kPagedWheelGestureHelperJs
   function signalReady(){
     if (signaled) return;
     signaled = true;
-    window.flutter_inappwebview.callHandler('spreadReady', $navigationGeneration);
+    window.fushiBridge.emit('spreadReady', $navigationGeneration);
   }
   // TODO-1229：等两张整页图 decode 完（或 error）再发 spreadReady，让跨章冷却窗
   // 重锚对齐图片真实可见时刻，避免大图 decode 期间冷却窗过早过期被残余滚轮二次跨章。
@@ -1188,40 +1173,16 @@ ShortcutAction? resolveSpreadKeyBridgeAction(
   return null;
 }
 
-/// BUG-213：章内原生滚动回传（`onReaderScroll`）到来时，是否应刷新章内进度。
-///
-/// 章内进度 UI 字段只在 `_refreshProgress()` 里写；原生滚动（连续模式 window 滚动、
-/// 分页模式触摸/trackpad/键盘箭头）此前没有任何刷新通道，进度条要等 10s 轮询或翻章才
-/// 更新。setup 脚本新增的 scroll reporter 把滚动回传给这里，但必须在以下时机一律抑制，
-/// 避免恢复期程序化滚动、歌词模式或控制器未就绪时误触发：
-/// - [restoreInFlight]：章节恢复/重载期间 WebView 正被程序化滚动到锚点；
-/// - [lyricsMode]：歌词模式不是正文阅读，无章内进度语义；
-/// - !`readerContentReady`：内容尚未就绪，`fushiProgressDetails` 可能算不出总数；
-/// - !`controllerAvailable`：WebView 控制器已释放（dispose 竞态）。
-///
-/// 纯函数，无副作用，供单测锁定门控真值表（撤销任一守卫 → 对应用例转红）。
-bool readerScrollProgressRefreshAllowed({
-  required bool readerContentReady,
-  required bool restoreInFlight,
-  required bool lyricsMode,
-  required bool controllerAvailable,
-}) {
-  return readerContentReady &&
-      !restoreInFlight &&
-      !lyricsMode &&
-      controllerAvailable;
-}
-
 /// TODO-937：连续/滚动模式下手动滚动后，是否应重定位字符级焦点环（caret）到
 /// 首个可见字符。caret 没有 JS scroll 监听，只在 Dart 显式调 _caretRefresh()
-/// 时移动；连续模式手动滚动只走 _refreshProgressFromScroll 刷进度、从不碰
+/// 时移动；连续模式手动滚动只走滚动采样（_runScrollSample）刷进度、从不碰
 /// caret，旧锚字符随内容滚出视口后焦点环钉死在屏外。该谓词决定是否在
 /// 滚动进度刷新落地的同一节流相位补一次 _caretRefresh()：
 /// - !`continuousMode`（分页模式）：翻页走 _caretReanchor 已跟随，不走此支；
 /// - !`caretActive`：纯触屏无键盘/手柄用户，caret 未激活，零开销；
 /// - !`caretOnReader`：caret 在查词弹窗/歌词表面时不动（弹窗滚动是另一套 _scrollIntoView）。
 ///
-/// 门控与 [readerScrollProgressRefreshAllowed] 正交：调用点已在进度门控通过后，
+/// 门控与位置机的滚动采样判据（[ScrollReported]）正交：调用点已在位置机判「现在采」之后，
 /// 恢复期/重锚 settle/未就绪由那里统一抑制，此谓词只管「连续模式 + caret 在正文」。
 /// 纯函数，无副作用，供单测锁定门控真值表（撤销任一守卫 → 对应用例转红）。
 bool readerScrollCaretFollowAllowed({
@@ -1230,69 +1191,6 @@ bool readerScrollCaretFollowAllowed({
   required bool caretOnReader,
 }) {
   return continuousMode && caretActive && caretOnReader;
-}
-
-/// TODO-693: appUiScale 缩放重锚（连续模式）的门控真值表纯函数。
-///
-/// 仅**连续模式**中招（裸 `window.scrollY` 无分页模式的 snap/lock 保护，缩放 reflow 把
-/// scrollY 归 0 后无机制拉回 → 弹回章首），故 `continuousMode==false`（分页）一律抑制。
-/// 其余门控对齐 [readerScrollProgressRefreshAllowed] / `_syncPageSize` / `_applyChromeInsets`：
-/// 控制器释放 / 内容未就绪 / 歌词模式 / 恢复期都不触发（这些状态下 WebView 正被程序化
-/// 操作或不可用，重锚会与之竞态或读到瞬态位置）。
-bool readerUiScaleReanchorAllowed({
-  required bool controllerAvailable,
-  required bool readerContentReady,
-  required bool lyricsMode,
-  required bool restoreInFlight,
-  required bool continuousMode,
-}) {
-  return controllerAvailable &&
-      readerContentReady &&
-      !lyricsMode &&
-      !restoreInFlight &&
-      continuousMode;
-}
-
-/// TODO-718: 退出再进的**恢复完成重锚**门控真值表纯函数（连续模式）。
-///
-/// 根因（同 TODO-693 家族，693 修「运行中改缩放」、718 修「首次进入恢复」）：连续模式
-/// 阅读位置是裸 `window.scrollY`，恢复脚本（`restoreToCharOffset`/`restoreProgress`）把
-/// 视口滚到锚点后**没有任何抗归零保护**。`_onRestoreComplete` 已置 `_restoreInFlight=false`、
-/// `_readerContentReady=true`，随后进入 WebView settle reflow 把 scrollY 瞬时归 0 → 此时
-/// `_handleReaderScroll` 门控（[readerScrollProgressRefreshAllowed]）已全放行 → `_refreshProgress`
-/// 把 progress≈0 落库 → 章首，下次进入也章首。存/读对称、恢复脚本也被调，只是被 reflow 冲掉。
-///
-/// 与 [readerUiScaleReanchorAllowed] 的差异：本门控在 `_onRestoreComplete` 内、`_restoreInFlight`
-/// **刚被置 false** 那一刻触发，是「恢复完成」语义而非「运行中」，故**不含** restoreInFlight
-/// 早返回（复用 [readerUiScaleReanchorAllowed] 会因 restoreInFlight 历史语义产生纠缠/误抑制）。
-/// 其余门控对齐：控制器释放 / 内容未就绪 / 歌词模式 / 分页模式（分页有 snap/lock 保护）都抑制。
-bool readerRestoreReanchorAllowed({
-  required bool controllerAvailable,
-  required bool readerContentReady,
-  required bool lyricsMode,
-  required bool continuousMode,
-}) {
-  return controllerAvailable &&
-      readerContentReady &&
-      !lyricsMode &&
-      continuousMode;
-}
-
-/// TODO-736 B-1: 样式变更（字号/字体/主题）两阶段重锚的门控真值表纯函数。
-///
-/// 与 [readerUiScaleReanchorAllowed] / [readerRestoreReanchorAllowed] 的差异：样式重锚
-/// **两种排版模式都要**（分页与连续切字号/主题都会 reflow 漂移），故**不含** continuousMode
-/// 限制。分页模式 begin 调到分页 shell 的 `getFirstVisibleCharOffset`（带 page-stable hint），
-/// 连续模式调连续 shell 的版本（含 A-2 全文扫描兜底）；JS `typeof` 守卫使 pagination 未就绪
-/// 时 begin 返回 -1，编排自然 no-op（裸 CSS 兜底已在 `_applyStylesLive` 先行套上）。
-/// 其余门控对齐：控制器释放 / 内容未就绪 / 歌词模式（歌词走 `_updateLyricsStyleLive` 另一路）
-/// 都抑制。不含 restoreInFlight——样式变更只在运行中由用户触发，恢复期 UI 不可达此路径。
-bool readerStyleReanchorAllowed({
-  required bool controllerAvailable,
-  required bool readerContentReady,
-  required bool lyricsMode,
-}) {
-  return controllerAvailable && readerContentReady && !lyricsMode;
 }
 
 /// 查词弹窗按竖排（当前列左 / 右侧避让）还是横排（上 / 下避让）定位。
@@ -1311,32 +1209,6 @@ bool readerPopupVerticalWriting({
   return writingMode?.startsWith('vertical') ?? false;
 }
 
-/// B-3 settle 窗（毫秒）：重锚 commit / 听书跟随滚动打点 `_reanchorClearedAt` 后，这么久
-/// 之内的 scroll 回传一律不落库（[readerScrollWithinReanchorSettle]）。听书 reveal 的补刷
-/// （`_scheduleReanchorSettleProgressRefresh`）也按它排在窗关之后。
-const int kReaderReanchorSettleMs = 250;
-
-/// TODO-736 B-3: 样式重锚 settle 尾沿去抖纯函数。
-///
-/// 样式变更（字号/字体/主题）的两阶段重锚在 commit 清旗那一刻打 [reanchorClearedAt]。
-/// 此后几帧 WebView 仍在 settle reflow，其间自发的瞬态归零 scroll 会经
-/// `_handleReaderScroll` 回传。本函数判定「现在是否仍在 commit 后的 settle 去抖窗口内」：
-/// 是 → 调用方直接 return 不落库（不把 reflow 尾沿的瞬态滚动量当真实滚动）。
-///
-/// 窗口 250ms：覆盖单帧 postFrame commit 之后的 WebView2 reflow settle 尾巴（实测改字号
-/// 的 reflow 在 commit 后约 2-4 帧内落定），又短到不吞掉用户随即的真实滚动。[reanchorClearedAt]
-/// 为 null（从未样式重锚）恒返 false。与 B-4 [readerProgressDropIsSpurious] 判据正交、
-/// 各自独立单测、禁互兜底（B-3 看时间窗、B-4 看突降+输入）。
-bool readerScrollWithinReanchorSettle({
-  required DateTime? reanchorClearedAt,
-  required DateTime now,
-  int settleMs = kReaderReanchorSettleMs,
-}) {
-  if (reanchorClearedAt == null) return false;
-  final int sinceMs = now.difference(reanchorClearedAt).inMilliseconds;
-  return sinceMs >= 0 && sinceMs < settleMs;
-}
-
 /// TODO-693 / TODO-697 / TODO-718: 连续模式两阶段重锚的编排核心（运行时序列）。
 ///
 /// 从 `_reanchorContinuousForUiScale` 抽出的可注入编排核心：把门控、阶段1 begin
@@ -1346,12 +1218,9 @@ bool readerScrollWithinReanchorSettle({
 /// `flutter_test` 下真执行（而非源码字符串扫描），锁住「先 begin 后 commit、begin<0 不
 /// commit、门控抑制不求值」的语义不被未来回归静默破坏。
 ///
-/// 门控由调用方算好布尔结果经 [gateAllowed] 注入（不再硬编码单一门控函数）：appUiScale
-/// 缩放重锚走 [readerUiScaleReanchorAllowed]（运行中、含 `!restoreInFlight` 早返回），
-/// 退出再进的恢复完成重锚（TODO-718）走 [readerRestoreReanchorAllowed]（在 `_onRestoreComplete`
-/// 已置 `_restoreInFlight=false` 之后那一刻触发，语义上 restoreInFlight 必为 false，故该门控
-/// 不含 restoreInFlight 早返回）。两条触发路径共用同一两阶段 begin→commit 序列与
-/// `_reanchorPending` 串行旗，差异只在门控真值表。
+/// 门控由调用方算好布尔结果经 [gateAllowed] 注入：真值表在位置机
+/// （[ReadingPositionState.mayReanchor]，缩放 / 恢复 / 样式三种 [ReanchorKind]）。三条触发
+/// 路径共用同一两阶段 begin→commit 序列与 `_reanchorPending` 串行旗，差异只在门控。
 ///
 /// 各回调含义：
 /// - [evalBegin]：求值 `beginUiScaleReanchorInvocation`，返回原始 JS 结果（同步采锚+置旗）。
@@ -2241,7 +2110,29 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   bool get _isRtlReading =>
       (_settings?.writingMode ?? 'vertical-rl') == 'vertical-rl';
 
-  int _currentChapter = 0;
+  /// 阅读位置的唯一所有者（架构重构 G1，见 [ReadingPositionMachine]）：文档章号、
+  /// 导航代际、恢复在飞 / 内容就绪、恢复目标、可信位置、落库去重、样本可信判据
+  /// 全在这里。本页不持有任何位置镜像字段，只经 [_dispatchPosition] 发事件；效果由
+  /// [ReadingPositionDriver] 执行（三只计时器在它那里），要页面做的事经
+  /// [_ReaderPositionHost] 转回来。
+  late final ReadingPositionDriver _position = ReadingPositionDriver(
+    _ReaderPositionHost(this),
+  );
+
+  /// WebView 里当前文档的章号（只读视图，写入只经 [_position]）。
+  int get _currentChapter => _position.state.section;
+
+  /// 导航代际（只读视图）：作废上一代的恢复回执、精确定位与章内异步续作。
+  int get _navigateGeneration => _position.state.generation;
+
+  /// 恢复在飞（只读视图）。
+  bool get _restoreInFlight => _position.state.restoreInFlight;
+
+  /// 正文可见、加载遮罩已撤（只读视图）。
+  bool get _readerContentReady => _position.state.contentReady;
+
+  /// 本次会话里内容至少就绪过一次（只读视图）。
+  bool get _hasEverLoaded => _position.state.everReady;
 
   /// 桌面控制通道遥控面（见 `reader_fushi/session_remote.part.dart`）。
   late final _ReaderPageSessionRemote _sessionRemote = _ReaderPageSessionRemote(
@@ -2265,7 +2156,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // 即作废 _ttuTocCache 让目录项带上偏移；只对 _tocAnchorOffsetsBook 那本有效。
   Map<String, int>? _tocAnchorCharOffsets;
   EpubBook? _tocAnchorOffsetsBook;
-  bool _readerContentReady = false;
   // BUG-2015：连续模式跨章前捕获旧视口，加载期间继续展示，目标章就绪后淡出。
   // 这张图只跨一次章节导航存活；不用于分页/手动跳转，也不落盘。
   MemoryImage? _chapterTransitionSnapshot;
@@ -2278,15 +2168,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   final GlobalKey _pageCurlOverlayKey = GlobalKey(
     debugLabel: 'reader_page_curl_overlay',
   );
-  bool _hasEverLoaded = false;
   bool _readerTextContextMenuActive = false;
   // BUG-1236：移动端长按拖选后的非模态选区操作条。旧 showMenu 的全屏
   // ModalBarrier 会截断 WebView 手柄触摸；OverlayEntry 只让按钮区域命中。
   OverlayEntry? _selectionActionBarEntry;
   ReaderSelectionData? _selectionActionData;
   int? _selectionActionSectionIndex;
-  bool _restoreInFlight = false;
-  bool _isNavigatingToChapter = false;
   // TODO-1037：跨章推进经过的「纯图片章逐个停留」序列在途时为真，防重入跨章导航。
   bool _imageChapterPauseInFlight = false;
   // 音频跨章驱动的到达章（-1 = 无）：落地后第一次真实 cue 高亮把文档开头当作上一句
@@ -2306,23 +2193,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     return true;
   }
 
-  double _initialProgress = 0;
-  // BUG-162: 退出再进的精确恢复锚（section 内绝对字符偏移）。-1 = 无精确锚（旧
-  // 存档 / 书签跳转）→ 走粗粒度 restoreProgress 分数。
-  int _initialCharOffset = -1;
-  // BUG-461: 收藏句跳转的句尾绝对字符偏移（_initialCharOffset + 句长）。-1 = 无（单点
-  // 句首锚，旧行为）。仅连续模式横排用它把整句对齐进可见区，句尾不被底栏切。
-  int _initialCharOffsetEnd = -1;
   // BUG-4103：带句子区间的开书跳转（卡片来源回跳 / 收藏页 / 制卡历史）的落点句，
   // 章内学习单位区间 [start, end)。每次该章恢复落定都重画标记，导航离开该章作废。
   ({int chapter, int start, int end})? _jumpTargetSpan;
-  // _refreshProgress 算得的最新精确字符偏移，供退出 flush 与 debounce 保存共用。
-  int _lastProgressCharOffset = -1;
 
-  /// 开书起点的**唯一**写入口（书签 / 存档 / 音频 cue 三条分支都经这里）：七个起点
-  /// 字段必须一次写齐——尤其是 [_initialCharOffset]：精确锚在 restoreToCharOffset 里
-  /// 压过分数，某条分支只写 progress 不决定 charOffset，就会让上一条分支残留的锚把
-  /// 视口拽回旧位置（BUG-2328 修复期实际踩到的坑）。以后给起点加字段只改这里。
+  /// 开书起点的**唯一**入口（书签 / 存档 / 音频 cue 三条分支都经这里）：恢复目标与
+  /// 可信位置由 [ResumePointChosen] 一次写齐（BUG-2328：只写一半会让上一条分支残留的
+  /// 精确锚把视口拽回旧位置）。
   void _setOpenResumePoint({
     required int chapter,
     required double progress,
@@ -2330,13 +2207,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     int charOffset = -1,
     int charOffsetEnd = -1,
   }) {
-    _currentChapter = chapter;
-    _initialProgress = progress;
-    _initialCharOffset = charOffset;
-    _initialCharOffsetEnd = charOffsetEnd;
-    _lastProgressSection = chapter;
-    _lastProgressValue = progress;
-    _lastProgressCharOffset = charOffset;
+    _dispatchPosition(
+      ResumePointChosen(
+        section: chapter,
+        progress: progress,
+        charOffset: charOffset,
+        charOffsetEnd: charOffsetEnd,
+      ),
+    );
     debugPrint(
       '[ReaderFushi] restore from $source: '
       'chapter=$chapter progress=$progress charOffset=$charOffset',
@@ -2363,7 +2241,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   void _onSourceReviewChanged() {
     if (!mounted) return;
     if (_sourceReviewWasActive && !_sourceReviewActive) {
-      _saveDebounce?.cancel();
+      _position.cancelPendingPersist();
       _readLedger.reset();
       _suppressPositionPersist = false;
       _syncStudyClockRunState();
@@ -2373,7 +2251,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     setState(() {});
   }
 
-  String? _initialFragment;
   // TODO-1309: 跨章「文本搜索跳转」落定目标章后要执行的章内精确定位（scrollToSearchMatch
   // 的 JS）+ 绑定的导航代际。旧两段式（调用方在 restore 完成微任务里抢发 scrollToSearchMatch）
   // 会被随后的 settle-reflow / 连续重锚采样冲回章首（双跳）；改为排进队列，由
@@ -2558,8 +2435,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// （用户刚换的字号/主题被预取章悄悄换回旧样式）。
   int _styleEpoch = 0;
 
-  Timer? _saveDebounce;
-
   /// 进程退出 flush 回调引用（TODO-086/BUG-191）：initState 登记到
   /// [ExitFlushRegistry]，dispose 注销。退出路径统一 await，保证未到 debounce
   /// 的阅读位置/统计在 exit(0) 前落库。
@@ -2572,17 +2447,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// **这里目前仍不重建**（`afterRebuild` 为 null），与漫画/词典弹窗/Lapis 三处
   /// 不同 —— 但理由已经换了，别照抄旧结论。
   ///
-  /// 旧理由（已失效）：恢复锚 `_initialProgress` / `_initialCharOffset` 记的是
-  /// **进入本章那一刻的快照**，章内滚动只更新 `_lastProgress*`，于是换 key 重建
-  /// 后 restore 会回到章首、再被 `_debouncedSavePosition` 如实落库，把 DB 里更靠
+  /// 旧理由（已失效）：恢复目标记的是**进入本章那一刻的快照**，章内滚动只更新
+  /// 实时位置，于是换 key 重建后 restore 会回到章首、再被防抖落库，把 DB 里更靠
   /// 后的真实进度覆盖掉。
   ///
   /// TODO-2603 已把这三处前置全部修掉：
-  /// ① 恢复锚的所有权切成两段（见 [ReaderRestoreAnchor]）：恢复在飞时归导航发起
-  ///    方，恢复落定后由实时进度采样（`_refreshProgress` /
-  ///    `_syncPositionFromWebViewProgress` → `_adoptLiveProgressAsRestoreAnchor`）
-  ///    接管。恢复锚因此**结构性地**始终等于当前阅读位置，崩溃回调不需要再临时
-  ///    拷 `_lastProgress*`；
+  /// ① 恢复目标的所有权切成两段（见 [ReadingPositionMachine]）：恢复在飞时归导航
+  ///    发起方，恢复落定后每份可信的视口样本（[ViewportSampled]）同时更新恢复目标。
+  ///    恢复目标因此**结构性地**始终等于当前阅读位置，崩溃回调不需要再临时拷贝；
   /// ② `onWebViewCreated` 的调试钩子断言改成所有者身份判据
   ///    （[ReaderFushiPage.debugHookOwner]），同一 State 重装合法、两个阅读器
   ///    同时活着仍会炸；
@@ -2600,7 +2472,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       _progressPollTimer?.cancel();
       _progressPollTimer = null;
       _controller = null;
+      // 先落盘再告诉位置机：引擎丢失会把在飞的恢复按失败收尾（撤遮罩，等同「就绪过」），
+      // 若顺序反过来，一本从没打开成的书会把开书起点当成阅读位置落库、刷新时间戳。
       await _flushPosition();
+      // 引擎丢失：在飞的恢复立刻按失败收尾（不等看门狗），之后的样本一律作废。
+      if (mounted) _dispatchPosition(const EngineLost());
     },
   );
 
@@ -2615,6 +2491,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     surface: 'reader_fushi_lyrics',
     flushBeforeRebuild: () async {
       ++_lyricsLoadGeneration;
+      _lyricsJsRouter.retireDocument();
       _lyricsReadyFinalizingGeneration = null;
       _lyricsDocumentLoadGeneration = null;
       _lyricsWebViewController = null;
@@ -2632,36 +2509,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 先关，见 [resolveReaderBackStep]）只针对用户的路由返回；面板「退出」、
   /// 重导入后正文作废这类显式退书路径不能被它截成「关弹窗」。
   bool _exitBookRequested = false;
-  // BUG-380: 滚动进度刷新的「在飞 + 待重跑」守卫。rAF 节流后滚动回传可能高频到来，
-  // 每次 _refreshProgress 都 evaluateJavascript 跑较重的 fushiProgressDetails（遍历全章
-  // TextNode + caretRangeFromPoint），未加守卫会让多次调用堆积。_scrollProgressInFlight
-  // 标记当前是否有一次滚动触发的刷新在途；在途时再来的滚动回传只置 _scrollProgressPending，
-  // 飞完后补跑一次（coalesce），既不堆积又不丢最终位置。仅作用于滚动路径，不影响 10s 轮询
-  // 与翻章恢复直接调 _refreshProgress。
-  bool _scrollProgressInFlight = false;
-  bool _scrollProgressPending = false;
-  // BUG-493 (TODO-1053 Bug B) 根因修复（事件驱动版）：恢复完成后首发 _refreshProgress()
-  // 撞上 JS 侧 _reanchorPending=true → stableProgressInvocation 返 null → 顶部进度条隐藏。
-  // 旧修复在 Dart 侧武装 120ms×8 轮询重试兜「清旗时机不可知」；现已把 JS 侧清旗收敛到
-  // 单一 setter（_sharedJs 的 _setReanchorPending），true→false 转换即 callHandler
-  // 'onReanchorSettled'（webview.part.dart 注册）→ Dart 补刷一次进度。事件覆盖所有清旗
-  // 路径（含 commit 之外的逃逸路径），轮询重试字段已整体删除。
-  // 卡死修复：滚动触发的进度重算加时间节流（对齐 hoshi 安卓 CONTINUOUS_PROGRESS_THROTTLE_MS
-  // = 50ms）。原本只有「在飞/pending」coalesce，一完成就背靠背补跑 calculateProgress（遍历整章
-  // 15 万字 DOM）→ 鼠标拖动/连续滚动每秒上百次回传把 WebView JS 线程占满 → 卡死。
-  DateTime? _lastScrollProgressAt;
-  // TODO-736 B-3：样式重锚 commit 清旗那一刻的时间戳。_handleReaderScroll 进门若距此
-  // 250ms 内（reflow settle 尾沿 scroll），直接 return 不落库——治改字号/主题 reflow 的
-  // settle 尾沿把瞬态滚动量当真实滚动落库。与 B-4 判据正交、各自独立单测、禁互兜底。
-  DateTime? _reanchorClearedAt;
-  Timer? _scrollProgressThrottleTimer;
-  Timer? _contentReadyTimer;
-  // BUG-438 / TODO-889：内容就绪兜底超时的 wall-clock 绝对截止时刻。手柄连/断
-  // inset 抖动反复触发 _beginNavigation → _startContentReadyTimeout 重复武装时，
-  // 保留这个仍在未来的 deadline（不外推），保证抖动多次后兜底仍能到点解除 loading。
-  // content 真正就绪 / dispose 时由 _clearContentReadyTimeout 清空，下次真实导航
-  // 重新拿到新窗口。null = 当前没有武装中的兜底超时。
-  DateTime? _contentReadyDeadline;
   Timer? _gamepadAHoldTimer;
   // HBK-AUDIT-120: volume-key throttle uses a last-fire timestamp instead of an
   // empty-callback Timer. The old timer-as-flag pattern obscured intent and left
@@ -2699,8 +2546,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   // BUG-2424：_replayPendingPageTurn 的重入闸。它在 await _paginate 期间可能被另一个
   // content-ready 完成点再次调用，两个循环同时消费同一个队列会让意图乱序落到不同章上。
   bool _replayingPageTurns = false;
-  int _lastSavedSection = -1;
-  double _lastSavedProgress = -1;
 
   /// BUG-4807：追踪进度上报口。只发起、不让位置落库（返回键等的那条链）等它，
   /// 同一份「完成章数 + 是否读完」只报一次；判据与失败处理见类文档。
@@ -2714,8 +2559,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
           );
         },
       );
-  int _lastProgressSection = -1;
-  double _lastProgressValue = 0;
 
   /// 「跳转回退」历史（见 jump_history.part.dart）：本次阅读会话内存态，不落库。
   final JumpHistory<ReaderJumpPoint> _jumpHistory = newReaderJumpHistory();
@@ -2874,6 +2717,17 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   final WebViewMenuDismissBridge _lyricsMenuDismiss =
       WebViewMenuDismissBridge();
 
+  /// 正文 / 歌词两个 WebView 的 JS 事件落地点（[ReaderJsRouter]：铸文档 id、剥信封、丢
+  /// 过期文档的事件、释放悬停背压）。两个 WebView 都只注册各自这一个 router。
+  late final ReaderJsRouter _bodyJsRouter = ReaderJsRouter(
+    ReaderJsSurface.body,
+    onEvent: (ReaderJsEvent event) => _onBodyJsEvent(event),
+  );
+  late final ReaderJsRouter _lyricsJsRouter = ReaderJsRouter(
+    ReaderJsSurface.lyrics,
+    onEvent: (ReaderJsEvent event) => _onLyricsJsEvent(event),
+  );
+
   /// 歌词 WebView 已经挂上过（第一次进入歌词模式之后恒真）：此后不在歌词模式时
   /// 它停在屏外，不卸载。
   bool _lyricsWebViewRetained = false;
@@ -2924,7 +2778,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   GlobalKey get _surfaceWebViewKey =>
       _lyricsMode ? _lyricsWebViewKey : _webViewKey;
 
-  bool _pausedForLookup = false;
+  /// 有声书「查词时暂停」的记账（页内弹窗与副屏查词页各是一个持有者）。
+  late final PlaybackHoldSet _lookupHolds = PlaybackHoldSet(
+    CallbackPlaybackHoldTarget(
+      isPlaying: () => _audiobookController?.isPlaying ?? false,
+      pause: () => _audiobookController?.pause(),
+      resume: _resumeAudiobookAfterLookup,
+    ),
+  );
 
   /// 关查词弹窗后的「恢复播放」还在途、播放器尚未起播（见 `_clearLookupState`）。
   bool _lookupResumeInFlight = false;
@@ -3525,7 +3386,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 错误兜底。任一抛异常（双实例共享 WAL DB 写锁超 busy_timeout 抛 SQLITE_BUSY、
     // 磁盘/解析故障等）就逃逸出这个 async 链 → _book / _audioSlotResolved 永不置好 →
     // 尾部 setState 永不执行 → _buildBody 永远返回 spinner → WebView 从不构造 →
-    // 唯一兜底超时 _startContentReadyTimeout（只在 onWebViewCreated 启动）从不触发 →
+    // 唯一兜底的恢复看门狗（只在 onWebViewCreated 武装）从不触发 →
     // 永久卡加载、无任何恢复路径。这里加 top-level try/catch：捕获任何异常后确定性归还
     // 加载态——记真实异常 + 提示打开失败 + 退回书架（复用 not-found 分支同款 toast+pop
     // 恢复机制），绝不让 spinner 永挂。这是根因修，非纯计时绕过。
@@ -3781,7 +3642,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         bm.sectionIndex >= 0 &&
         bm.sectionIndex < _book!.chapters.length) {
       // BUG-459: 收藏句 / 制卡历史跳转带 charAnchor（getNormalizedOffset 口径的章节内
-      // 绝对字符索引，与 _initialCharOffset / ReaderPosition.charOffset 同计量）→ 走精确
+      // 绝对字符索引，与恢复目标的 charOffset / ReaderPosition.charOffset 同计量）→ 走精确
       // 字符锚恢复（scrollToCharOffset），不再把绝对索引误当 0-10000 分数 /10000≈0 而
       // 恒跳章首。真实书签 charAnchor==null → 仍按 normCharOffset 分数跳（BUG-162 不变）。
       // BUG-461: 句长可用时算句尾绝对偏移（连续模式横排整句对齐进可见区，句尾不被
@@ -4325,14 +4186,15 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // Kavita 绑定书：关书时限时 flush 待推进度（不阻塞 dispose，内部吞错）。
     // 防抖里还没落库的最后一章也要带上：dispose 之后 [_persistPosition] 的转发会撞
     // 上已置空的会话，所以这里用页面缓存的最近 section 直接补报（纯内存，零 DB IO）。
-    if (_hasEverLoaded && _lastProgressSection >= 0) {
-      _kavitaSync?.onPositionSaved(_lastProgressSection);
+    final ReadingAnchor? lastAnchor = _position.state.flushAnchor;
+    if (lastAnchor != null) {
+      _kavitaSync?.onPositionSaved(lastAnchor.section);
     }
     _releaseKavitaSync();
     // Search navigation can still be awaiting restore while the route closes.
-    // Complete it as failed now (and clear its precise-locate request) instead
-    // of leaving the callback alive until the 10-second timeout.
-    _failNavigation();
+    // Complete it as failed now (and clear its precise-locate request): the
+    // watchdog timer is about to stop with the driver, nothing else would.
+    _abandonNavigation(RestoreAbandonCause.disposed);
     assert(() {
       // TODO-2603：页面走了就释放钩子所有权，下一个阅读器才能装（无条件清，与旧行为
       // 逐字一致——钩子本来就是无条件清的，这里只多清一个所有者字段）。
@@ -4373,10 +4235,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _jumpAutoHideOrNull?.dispose();
     _jumpPrefsOrNull?.dispose();
     _revealProgressRefreshTimer?.cancel();
-    _saveDebounce?.cancel();
-    _scrollProgressThrottleTimer?.cancel();
-    _contentReadyTimer?.cancel();
-    _contentReadyDeadline = null;
+    _position.dispose();
     final MemoryImage? chapterTransitionSnapshot = _chapterTransitionSnapshot;
     _chapterTransitionSnapshot = null;
     if (chapterTransitionSnapshot != null) {
@@ -4445,7 +4304,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 同步签名无法 await），它内部 `await _syncPositionFromWebViewProgress()`
   /// （读实时 WebView 进度）与 `await _flushPosition()`（DB 写）抢不过紧随的
   /// super.dispose() 拆 WebView，恢复点退回 10s 轮询/debounce 的陈旧
-  /// `_lastProgress*`，表现为退出重进落在前面好几页（分页/连续/竖排同此
+  /// 可信位置，表现为退出重进落在前面好几页（分页/连续/竖排同此
   /// dispose flush，与模式无关）。
   ///
   /// 修：基类 [BaseSourcePageState.onWillPop] 在 closeMedia / triggerAutoSync
@@ -4642,13 +4501,12 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       if (!mounted || _controller == null) return;
       final ReaderStableProgressDetails? snapshot =
           parseReaderStableProgressDetails(result);
-      final bool hasSameChapterCache = _lastProgressSection == _currentChapter;
-      final double progress =
-          snapshot?.progress ??
-          (hasSameChapterCache ? _lastProgressValue : 0.0);
-      final int? charOffset =
-          snapshot?.charOffset ??
-          (hasSameChapterCache ? _lastProgressCharOffset : null);
+      final ReadingAnchor? cached =
+          _position.state.committed?.section == _currentChapter
+          ? _position.state.committed
+          : null;
+      final double progress = snapshot?.progress ?? cached?.progress ?? 0.0;
+      final int? charOffset = snapshot?.charOffset ?? cached?.charOffset;
       await _navigateToChapter(
         _currentChapter,
         progress: progress,
@@ -5206,9 +5064,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   Widget _buildChapterTransitionOverlay(Color backgroundColor) {
     final MemoryImage? snapshot = _chapterTransitionSnapshot;
     if (snapshot == null) return ColoredBox(color: backgroundColor);
-    final Duration fadeDuration = appModel.einkMode
-        ? Duration.zero
-        : const Duration(milliseconds: 140);
+    final Duration fadeDuration = fushiMotionDuration(
+      context,
+      _kChapterTransitionFade,
+    );
     return IgnorePointer(
       child: ColoredBox(
         color: backgroundColor,
@@ -5380,7 +5239,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     final String liveConfigJs = _liveEngineConfigJs();
     final String jsonCss = _currentStyleJson();
     // 余白/主题实时不生效根因修复：CSS 换入（用户可见效果）不得被样式重锚的就绪门控
-    // [readerStyleReanchorAllowed] 挡掉。旧实现只在 `!window.fushiReader` 时裸换 CSS，
+    // （[ReanchorKind.style]）挡掉。旧实现只在 `!window.fushiReader` 时裸换 CSS，
     // 有 fushiReader 时把换 CSS 全托付给下面 gate 后的 beginStyleReanchor；一旦 gate 关闭
     // （内容未就绪 / 重排在飞 / 切章瞬态），[runUiScaleReanchorOrchestration] 在 evalBegin 前
     // 就 return，CSS 被静默丢弃 → 主题/余白改完不生效、必须退出重进重烤 _computeStyleTag
@@ -5388,11 +5247,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // beginStyleReanchor 原子「采锚→换 CSS」（保翻页保位不裁行）；重锚不会跑（gate 关）时
     // 就地裸换 CSS 并失效 paginationMetrics（让余白几何重新分栏）。二者互斥、绝不双换、
     // CSS 永不丢。
-    final bool reanchorWillRun = readerStyleReanchorAllowed(
+    final bool reanchorWillRun = _position.state.mayReanchor(
+      ReanchorKind.style,
       controllerAvailable: _controller != null,
-      readerContentReady: _readerContentReady,
-      // 覆盖层架构：正文文档永远是正文，重锚不看歌词态。
-      lyricsMode: false,
+      continuousMode: _settings?.isContinuousMode == true,
     );
     try {
       await _controller!.evaluateJavascript(
@@ -5431,7 +5289,7 @@ $liveConfigJs
     if (!mounted || _controller == null) return;
     // TODO-736 B-1/B-2（必补点2）：样式变更两阶段 settle-aware 重锚。换字号/字体/主题点经
     // 此走 begin（同步换 CSS + 精确采锚 + 置旗）→ postFrame settle → commit（滚回 + 清旗 +
-    // 打 _reanchorClearedAt）。拆掉了旧 reanchorAfterStyleChange 的 rAF-finally 自驱清旗——
+    // 开 settle 窗）。拆掉了旧 reanchorAfterStyleChange 的 rAF-finally 自驱清旗——
     // 那个在 reflow 未 settle 时就清旗，让 120ms 尾沿 scroll timer 把 reflow 归零的瞬态当真
     // 滚动落库 → 翻页多次改字号跳章首（B 现象的时序根因）。分页/连续各自的精确锚由 JS
     // `this` 解析（连续含 A-2 兜底），分页保 page-stable hint。
@@ -5484,20 +5342,20 @@ $liveConfigJs
     final List<FavoriteSentence> chapterFavs =
         await _favoriteSentencesForSection(_currentChapter);
     if (!mounted || _controller == null) return;
-    if (chapterFavs.isNotEmpty) {
-      await HighlightBridge.applyHighlights(
-        _controller!,
-        chapterFavs,
-        backgroundHex: _readerBackgroundHex,
-      );
-      if (!mounted || _controller == null) return;
-      await _controller!.evaluateJavascript(
-        source:
-            'if (!window.__fushiCssHighlightsSupported) { window.fushiReader && window.fushiReader.buildNodeOffsets(); }',
-      );
-      // HBK-AUDIT-117: theme persistence moved to _onThemeChanged — it is
-      // unrelated to highlight application and must not be gated on favorites.
-    }
+    if (chapterFavs.isEmpty) return;
+    await _controller!.evaluateJavascript(
+      source: _chapterHighlightsScript(chapterFavs),
+    );
+    // HBK-AUDIT-117: theme persistence moved to _onThemeChanged — it is
+    // unrelated to highlight application and must not be gated on favorites.
+  }
+
+  /// 把本章收藏画上去的脚本（无收藏时为空串）。装章时并进引擎注入的同一次往返；
+  /// 旧内核没有 CSS Highlight 时，画完重建字符偏移表（包裹元素改了文本节点）。
+  String _chapterHighlightsScript(List<FavoriteSentence> chapterFavs) {
+    if (chapterFavs.isEmpty) return '';
+    return '${HighlightBridge.applyHighlightsInvocation(chapterFavs, backgroundHex: _readerBackgroundHex)}\n'
+        'if (!window.__fushiCssHighlightsSupported) { window.fushiReader && window.fushiReader.buildNodeOffsets(); }';
   }
 
   /// BUG-4103：把跳转落点句（[_jumpTargetSpan]）画成 `fushi-search` 标记。
@@ -5544,8 +5402,6 @@ $liveConfigJs
   // ── Restore Complete ──────────────────────────────────────────────
 
   Completer<bool>? _restoreCompleter;
-  int _navigateGeneration = 0;
-  int _restoreExpectedGeneration = 0;
 
   // ── Audiobook Cue Wiring ──────────────────────────────────────────
 
@@ -5891,7 +5747,7 @@ $liveConfigJs
   /// 制卡后「关闭弹窗、不续播」（拍板台 8ldy3d8XFA）：撤掉有声书的查词暂停标记，
   /// 随后的 [onAllPopupsDismissed] → `_clearLookupState` 就不续播。
   @override
-  void dropLookupPauseMark() => _releaseLookupPause(resume: false);
+  void dropLookupPauseMark() => _dropLookupPauseDebt();
 
   @override
   void onAllPopupsDismissed() {
@@ -5964,8 +5820,7 @@ $liveConfigJs
     if (controller == null) return;
     final Object? raw = await _controller?.evaluateJavascript(
       source:
-          'window.fushiReader && window.fushiReader.cueIdAtPoint'
-          ' ? window.fushiReader.cueIdAtPoint($x, $y) : null',
+          'window.fushiReader ? window.fushiReader.cueIdAtPoint($x, $y) : null',
     );
     // await 期间用户可能退出有声书（_audiobookController 被置空并 dispose）。
     // 用快照同一性校验，避免对已 dispose 的旧 controller 调 playCueAndContinue。
@@ -6201,7 +6056,7 @@ $liveConfigJs
       _evaluateScrollForward(
         '(function(){var r=window.fushiReader;'
         'if(window.__fushiArmWheelGesture)window.__fushiArmWheelGesture();'
-        'var v=r&&r.isVertical&&r.isVertical();'
+        'var v=r&&r.isVertical();'
         'if(v){var s=window.getComputedStyle(document.body).writingMode'
         "==='vertical-rl'?-1:1;"
         "window.scrollBy({left:$px*s,top:0,behavior:'auto'});}"
@@ -6284,7 +6139,7 @@ $liveConfigJs
       await controller.evaluateJavascript(
         source:
             '(function(){var r=window.fushiReader;'
-            'if(r&&r.noteUserScroll)r.noteUserScroll();})();$js',
+            'if(r)r.noteUserScroll();})();$js',
       );
     } catch (e, s) {
       ErrorLogService.instance.log('ReaderFushi.scrollDismissForward', e, s);
@@ -6401,26 +6256,17 @@ $liveConfigJs
   @override
   void onCaptionBlankTap(Offset globalPosition) {
     if (!_hasEverLoaded || _lyricsOverlayShown) return;
-    _handleReaderBlankTap(const <dynamic>[], sizeIndex: 2);
+    _handleReaderBlankTap();
   }
 
   // ── Reader chrome helpers kept in the shell ─────────────────────────
-  // `_colorToCssRgba` / `_toDouble` stay here because their other call sites
+  // `_colorToCssRgba` stays here because its other call sites
   // live in the still-in-shell WebView region; the rest of the reader chrome
   // domain lives in `reader_fushi/chrome.part.dart` (TODO-589 batch7).
 
   static String? _colorToCssRgba(Color? c) {
     if (c == null) return null;
     return readerColorToCssRgba(c);
-  }
-
-  static double? _toDouble(dynamic result) {
-    if (result is double) return result;
-    if (result is int) return result.toDouble();
-    if (result is String) {
-      return double.tryParse(result.trim().replaceAll('"', ''));
-    }
-    return null;
   }
 
   @override
@@ -6572,3 +6418,7 @@ class ReaderLyricsModeHintDialog extends StatelessWidget {
     );
   }
 }
+
+/// 换章快照淡出时长（经 [fushiMotionDuration] 门控：墨水屏与系统「减弱动态效果」
+/// 下瞬时撤掉，原先只看墨水屏）。
+const Duration _kChapterTransitionFade = Duration(milliseconds: 140);

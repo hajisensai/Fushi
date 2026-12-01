@@ -9,38 +9,33 @@ library;
 /// 进 `MediaKind` 只会让那个枚举多两个没人用的成员。跨域换算不存在，也不需要。
 enum UpdateFeedKind {
   /// 订阅的番剧下载到新集。
-  videoEpisode('videoEpisode'),
+  videoEpisode('videoEpisode', 'updates_notify_video_episode'),
 
   /// 在线漫画（Mihon / Aidoku 源）出新章。
-  mangaChapter('mangaChapter'),
+  mangaChapter('mangaChapter', 'updates_notify_manga_chapter'),
 
   /// 已装漫画扩展有新版本。
-  mangaExtension('mangaExtension'),
+  mangaExtension('mangaExtension', 'updates_notify_manga_extension'),
 
   /// Fushi 自身有新发布版本。
-  appRelease('appRelease'),
+  appRelease('appRelease', 'updates_notify_app_release'),
 
   /// 已装视频（Aniyomi）扩展有新版本。与 [mangaExtension] 分开成域：两个生态的
   /// 扩展页、开关与「要不要提醒」各自独立，混成一个域就没法只关其中一边。
   ///
   /// **追加在末尾**：`updateNotificationId` 的分组 id 用 `index` 占高位，插在
   /// 中间会让既有域的分组通知 id 跨版本漂移，撤不掉上个进程发的那条。
-  animeExtension('animeExtension');
+  animeExtension('animeExtension', 'updates_notify_anime_extension');
 
-  const UpdateFeedKind(this.dbValue);
+  const UpdateFeedKind(this.dbValue, this.enabledPrefKey);
 
   /// 落 `update_feed_entries.kind` 的字面量。与枚举名同形，但**显式写死**：
   /// 枚举名是可重构的代码符号，列值是已落地的数据，两者不该被同一次改名连坐。
   final String dbValue;
 
-  /// 每个域一个「要不要提醒」的开关，落 `preferences`。
-  String get enabledPrefKey => switch (this) {
-    UpdateFeedKind.videoEpisode => 'updates_notify_video_episode',
-    UpdateFeedKind.mangaChapter => 'updates_notify_manga_chapter',
-    UpdateFeedKind.mangaExtension => 'updates_notify_manga_extension',
-    UpdateFeedKind.animeExtension => 'updates_notify_anime_extension',
-    UpdateFeedKind.appRelease => 'updates_notify_app_release',
-  };
+  /// 每个域一个「要不要提醒」的开关，落 `preferences`（键名冻结）。写成构造参数而不是
+  /// 计算型 getter：键的值域由枚举常量闭合，`fushi_raw_pref_access` 按常量值判它受限。
+  final String enabledPrefKey;
 
   /// 未登记的 [dbValue] 返回 null（旧版本写下的、本版本已删的域，读回来不该崩）。
   static UpdateFeedKind? fromDbValue(String value) {

@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -167,7 +168,7 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
             icon: FushiIcons.folderOpen,
             label: t.media_import_inbox,
             description: importInboxHintText(
-              folder: ImportInbox.folderNameFor('book') ?? '',
+              folder: ImportInbox.folderNameFor(SourceLibraryKind.book) ?? '',
             ),
             destination: ImportDestination.dialog,
             enabled: _viewKey.currentState?.isBusy != true,
@@ -196,7 +197,7 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
           kind: ImportMethodKind.network,
           icon: FushiIcons.cloud,
           label: t.media_source_add_network,
-          description: importNetworkTransportsSummary('book'),
+          description: importNetworkTransportsSummary(SourceLibraryKind.book),
           destination: ImportDestination.source,
           onTap: _addNetworkSource,
         ),
@@ -250,7 +251,7 @@ class _BookImportPageState extends ConsumerState<BookImportPage> {
               addSourceEnabled: _viewKey.currentState?.isBusy != true,
               sources: MediaSourcesView(
                 key: _viewKey,
-                mediaKind: 'book',
+                kind: SourceLibraryKind.book,
                 presentation: MediaSourcesPresentation.blocks,
                 entranceIndexOffset: spec.sourceEntranceIndex,
                 onConnectServer: () => openMediaServerSettings(context),

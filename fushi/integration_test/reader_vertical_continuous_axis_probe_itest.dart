@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -198,7 +199,9 @@ void main() {
           );
           // 用户口径：竖排 + 连续 + 上下页边距 + 大字号。开书前先写好偏好。
           await ReaderFushiSource.instance.setReaderWritingMode('vertical-rl');
-          await ReaderFushiSource.instance.setReaderViewMode('continuous');
+          await ReaderFushiSource.instance.setReaderViewMode(
+            ReaderViewMode.continuous,
+          );
           await ReaderFushiSource.instance.setReaderMarginTop(5);
           await ReaderFushiSource.instance.setReaderMarginBottom(5);
           await ReaderFushiSource.instance.setReaderFontSize(26);

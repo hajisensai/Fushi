@@ -296,40 +296,43 @@ List<PatchTarget> readTargets(String repoRoot) {
       );
     } else {
       final String sha = _baseName(git.single).substring(link.length + 1);
-      targets.add(
-        GitTarget(link, git.single, sha, gitUrlFor(repoRoot, link, sha)),
-      );
+      targets.add(GitTarget(link, git.single, sha, gitUrlFor(repoRoot, link)));
     }
   }
   return targets;
 }
 
-/// The git URL of [repo] at [sha], taken from the workspace pubspecs' `git:` blocks.
-String gitUrlFor(String repoRoot, String repo, String sha) {
-  final List<File> pubspecs = <File>[
-    File('$repoRoot/pubspec.yaml'),
-    File('$repoRoot/fushi/pubspec.yaml'),
-    ...?_listDirs(
-      '$repoRoot/packages',
-    )?.map((Directory d) => File('${d.path}/pubspec.yaml')),
-  ];
-  final RegExp url = RegExp(
-    r'''^\s+url:\s*["']?(\S+?)["']?\s*$''',
-    multiLine: true,
-  );
-  for (final File f in pubspecs) {
-    if (!f.existsSync()) continue;
-    final String text = f.readAsStringSync();
-    if (!text.contains(sha)) continue;
-    for (final RegExpMatch m in url.allMatches(text)) {
-      final String u = m.group(1)!;
-      final String base = u.split('/').last.replaceAll(RegExp(r'\.git$'), '');
-      if (base == repo) return u;
+/// `<repo>` -> upstream git URL, from ci/patches/git.urls.
+///
+/// The Dart side writes a git dependency's sha in exactly one place (the
+/// `ci/patches/git/<repo>-<sha>/` dir name) and its URL in exactly one place
+/// (this file): workspace members depend on the overridden packages with
+/// `any`, so no pubspec carries a `git:` block for them.
+Map<String, String> readGitUrls(String repoRoot) {
+  final File f = File('$repoRoot/ci/patches/git.urls');
+  if (!f.existsSync()) return <String, String>{};
+  final Map<String, String> urls = <String, String>{};
+  for (final String raw in f.readAsLinesSync()) {
+    final String line = raw.trim();
+    if (line.isEmpty || line.startsWith('#')) continue;
+    final List<String> parts = line.split(RegExp(r'\s+'));
+    if (parts.length != 2 || !parts[0].contains('://')) {
+      throw PatchedPubException('ci/patches/git.urls: bad line "$line"');
     }
+    urls[parts[1]] = parts[0];
   }
-  throw PatchedPubException(
-    'ci/patches/git/$repo-$sha/ has no matching `git: url: .../$repo.git` + `ref: $sha` in the workspace pubspecs',
-  );
+  return urls;
+}
+
+/// The git URL of [repo], from ci/patches/git.urls.
+String gitUrlFor(String repoRoot, String repo) {
+  final String? url = readGitUrls(repoRoot)[repo];
+  if (url == null) {
+    throw PatchedPubException(
+      'ci/patches/git/$repo-<sha>/ has no `<url> $repo` line in ci/patches/git.urls',
+    );
+  }
+  return url;
 }
 
 List<Directory> _dirsWithPrefix(String parent, String prefix) {
@@ -635,11 +638,12 @@ Future<void> _linkAllLocked(
   );
 }
 
-/// [path] -> [target]; replaces a link to anything else.
+/// [path] -> [target]; replaces a link to anything else, and one this
+/// process may not go through ([_traversable]).
 void ensureLink(String path, String target, void Function(String) log) {
   final Link link = Link(path);
   if (FileSystemEntity.isLinkSync(path)) {
-    if (_samePath(link.targetSync(), target)) return;
+    if (_samePath(link.targetSync(), target) && _traversable(path)) return;
     _removeLinkOrDir(path);
   } else if (FileSystemEntity.typeSync(path, followLinks: false) !=
       FileSystemEntityType.notFound) {
@@ -648,6 +652,36 @@ void ensureLink(String path, String target, void Function(String) log) {
   // On Windows a directory link is created as a junction: no privilege needed.
   link.createSync(Platform.isWindows ? target.replaceAll('/', r'\') : target);
   log('patched_pub: $kLinkDir/${_baseName(link)} -> $target');
+  if (!_traversable(path)) {
+    throw FileSystemException(
+      'Windows refuses to traverse the junction this process just made '
+      '(ERROR_UNTRUSTED_MOUNT_POINT, errno = 448: the path contains an '
+      'untrusted mount point): patched packages cannot be linked in this '
+      'session. See docs/bugs/BUG-5745-windows-ssh-untrusted-junction.md',
+      path,
+    );
+  }
+}
+
+/// Windows' ERROR_UNTRUSTED_MOUNT_POINT.
+const int _kUntrustedMountPoint = 448;
+
+/// Whether this process may go through the link at [path]. Windows
+/// (RedirectionGuard) refuses a junction to a process that opted in or runs
+/// under a restricted token when the junction was made by a less trusted
+/// one; a junction made in another session (the owner's shell) can be one
+/// an ssh session refuses, and one made again here may pass. 2026-12-02,
+/// wight-win: `pub get` failed on this in every prepare (BUG-5745).
+bool _traversable(String path) {
+  if (!Platform.isWindows) return true;
+  try {
+    Directory(path).listSync();
+    return true;
+  } on FileSystemException catch (e) {
+    // Anything else (a store entry being built, gone) is for the store
+    // checks to find, as before.
+    return e.osError?.errorCode != _kUntrustedMountPoint;
+  }
 }
 
 void _removeLinkOrDir(String path) {

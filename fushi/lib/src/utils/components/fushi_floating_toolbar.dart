@@ -2236,7 +2236,7 @@ class _FushiToolbarFabState extends State<FushiToolbarFab>
     super.didUpdateWidget(oldWidget);
     _shape.animateTo(
       widget.rounded || !widget.morphing ? 0 : 1,
-      animate: fushiExpressiveMotionEnabled(context),
+      animate: fushiMotionEnabled(context),
     );
   }
 

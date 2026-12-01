@@ -3,6 +3,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -24,7 +25,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 // ExtraLarge = 8 / 12 / 16 / 28。
 //
 // 形变 / 挤压动效沿用 fushi_expressive.dart 的弹簧（fast / default spatial），
-// 墨水屏与系统「减少动画」下一律静止（[fushiExpressiveMotionEnabled]）。Apple
+// 墨水屏与系统「减少动画」下一律静止（[fushiMotionEnabled]）。Apple
 // 设计系统下这些组件映射到同一 API 的 iOS 原生形态（`.bordered` /
 // `.borderedProminent` 胶囊、强调色玻璃圆钮、pull-down 菜单），不出现
 // Expressive 形变、尺寸档与弹簧。
@@ -406,7 +407,7 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
             ) {
               final ButtonStyle? effective = fushiStaticSquareShape(
                 style,
-                squared: spec.squared && !fushiExpressiveMotionEnabled(context),
+                squared: spec.squared && !fushiMotionEnabled(context),
                 radius: spec.squareRadius,
               );
               return icon == null
@@ -553,10 +554,7 @@ class _FushiSplitButtonState extends State<FushiSplitButton>
         c.value.contains(WidgetState.pressed) ||
         c.value.contains(WidgetState.hovered) ||
         c.value.contains(WidgetState.focused);
-    spring.animateTo(
-      active ? 1 : 0,
-      animate: fushiExpressiveMotionEnabled(context),
-    );
+    spring.animateTo(active ? 1 : 0, animate: fushiMotionEnabled(context));
   }
 
   void _setOpen(bool open) {
@@ -565,7 +563,7 @@ class _FushiSplitButtonState extends State<FushiSplitButton>
     // Apple 形态没有箭头旋转，弹簧直接落位。
     _open.animateTo(
       open ? 1 : 0,
-      animate: !isGlassDesign(context) && fushiExpressiveMotionEnabled(context),
+      animate: !isGlassDesign(context) && fushiMotionEnabled(context),
     );
   }
 
@@ -1001,7 +999,7 @@ class _FushiFabState extends State<FushiFab> with TickerProviderStateMixin {
     if (!mounted) return;
     _press.animateTo(
       pressed && widget.onPressed != null ? 1 : 0,
-      animate: fushiExpressiveMotionEnabled(context),
+      animate: fushiMotionEnabled(context),
     );
   }
 
@@ -1340,10 +1338,7 @@ class FushiFabMenuState extends State<FushiFabMenu>
       return;
     }
     setState(() => _open = value);
-    _openSpring.animateTo(
-      value ? 1 : 0,
-      animate: fushiExpressiveMotionEnabled(context),
-    );
+    _openSpring.animateTo(value ? 1 : 0, animate: fushiMotionEnabled(context));
     widget.onOpenChanged?.call(value);
     if (value) {
       // 焦点进最近（最下方）的菜单项：键盘 / 手柄打开后可以直接上下遍历。

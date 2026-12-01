@@ -29,5 +29,15 @@ void main() {
         corpus: readReaderPageSource(),
       );
     });
+
+    test('引擎 JS 源码文件全部进了语料（引擎曾是 webview.part 里的字符串）', () {
+      final List<String> engine = readerEngineAssetFiles();
+      expect(engine, isNotEmpty);
+      expect(engine, contains('assets/reader_engine/install.js'));
+      expectPartContentsInCorpus(
+        manifest: engine,
+        corpus: readReaderPageSource(),
+      );
+    });
   });
 }

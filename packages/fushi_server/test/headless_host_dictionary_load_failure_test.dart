@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart'
-    show FushiDicts, kFushiDictsLibEnv;
+    show FushiDicts, NativeLibraryUnavailableError, kFushiDictsLibEnv;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:fushi_server/src/headless_host.dart';
@@ -58,14 +58,14 @@ void main() {
     await expectLater(
       host.start(),
       throwsA(
-        isA<ServerDictionaryEngineLoadError>()
+        isA<NativeLibraryUnavailableError>()
             .having(
-              (ServerDictionaryEngineLoadError e) => e.libraryPath,
-              'libraryPath',
-              missing,
+              (NativeLibraryUnavailableError e) => e.attempts.join(' | '),
+              'attempts',
+              contains(missing),
             )
             .having(
-              (ServerDictionaryEngineLoadError e) => '$e',
+              (NativeLibraryUnavailableError e) => '$e',
               'message',
               allOf(contains(missing), contains(kFushiDictsLibEnv)),
             ),

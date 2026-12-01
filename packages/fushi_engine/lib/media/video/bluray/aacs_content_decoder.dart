@@ -30,6 +30,7 @@ final class AacsUnitDecryptException extends FormatException {
     this.markedUnencrypted = false,
     this.zeroFilled = false,
     this.zeroSector = false,
+    this.nativeFailure,
   }) : super(
          _describe(
            failure,
@@ -38,6 +39,7 @@ final class AacsUnitDecryptException extends FormatException {
            markedUnencrypted,
            zeroFilled,
            zeroSector,
+           nativeFailure,
          ),
        );
 
@@ -55,6 +57,10 @@ final class AacsUnitDecryptException extends FormatException {
   /// At least one 2048-byte sector of the unit is zero.
   final bool zeroSector;
 
+  /// The native decoder's failure (its status and the `ffc_last_error`
+  /// reason); the message ends with that reason so it is never dropped.
+  final NativeCallException? nativeFailure;
+
   static String _describe(
     AacsUnitFailure failure,
     int unitOffset,
@@ -62,11 +68,14 @@ final class AacsUnitDecryptException extends FormatException {
     bool markedUnencrypted,
     bool zeroFilled,
     bool zeroSector,
+    NativeCallException? nativeFailure,
   ) {
+    final NativeError? reason = nativeFailure?.error;
+    final String native = reason == null ? '' : ' (native: $reason)';
     final String where =
         '${streamName ?? 'the stream'} at byte $unitOffset '
         '(aligned unit ${unitOffset ~/ AacsContentDecoder.alignedUnitLength})';
-    return switch (failure) {
+    final String summary = switch (failure) {
       AacsUnitFailure.corruptData when zeroFilled =>
         'Corrupt Blu-ray stream data in $where: the unit is all zero, typically '
             'a disc read error filled with zeros; not a disc key problem',
@@ -86,6 +95,7 @@ final class AacsUnitDecryptException extends FormatException {
             '(check KEYDB.cfg), the protection is unsupported, or the data is '
             'damaged',
     };
+    return '$summary$native';
   }
 }
 
@@ -98,7 +108,7 @@ final class AacsUnitDecryptException extends FormatException {
 /// The cipher work (unit key derivation, CBC, TS sync check, CPI clearing and
 /// the multi-key retry) runs in native/fushi_compute (`ffc_crypto_aacs_*`),
 /// one FFI call per batch of units. The native library is required: without it
-/// construction throws [FushiComputeUnavailableError]. Keep each instance in the
+/// construction throws [NativeLibraryUnavailableError]. Keep each instance in the
 /// isolate that created it; decrypted keys are never logged.
 final class AacsContentDecoder {
   AacsContentDecoder._(this._native);
@@ -211,14 +221,15 @@ final class AacsContentDecoder {
       zeroFilled = zeroFilled && zero;
     }
     throw AacsUnitDecryptException(
-      failure: result.status == FfcCryptoStatus.aacsNoMatchingKey
+      failure: result.status == FfiStatus.computeAacsNoMatchingKey
           ? AacsUnitFailure.keyMismatchOrCorrupt
           : AacsUnitFailure.corruptData,
       unitOffset: streamOffset + start,
       streamName: streamName,
-      markedUnencrypted: result.status == FfcCryptoStatus.aacsClearUnitInvalid,
+      markedUnencrypted: result.status == FfiStatus.computeAacsClearUnitInvalid,
       zeroFilled: zeroFilled,
       zeroSector: zeroSector,
+      nativeFailure: result.failure,
     );
   }
 }

@@ -677,7 +677,7 @@ class _AiProviderSettingsSectionState
                 subtitle: protocolLocked ? t.ai_provider_protocol_locked : null,
                 trailing: protocolLocked
                     ? Text(
-                        _protocolLabel(draft.protocol),
+                        draft.protocol.displayName,
                         style: Theme.of(pageContext).textTheme.bodyMedium
                             ?.copyWith(
                               color: fushiNeutralSecondaryForeground(
@@ -690,7 +690,7 @@ class _AiProviderSettingsSectionState
                         labels: <String>[
                           for (final AiWireProtocol protocol
                               in AiWireProtocol.values)
-                            _protocolLabel(protocol),
+                            protocol.displayName,
                         ],
                         selectedIndex: draft.protocol.index,
                         onChanged: (int value) => _update(
@@ -1924,13 +1924,6 @@ class _AiProviderSettingsSectionState
     AiFeature.musicVisualizerTheme =>
       t.ai_feature_music_visualizer_theme_summary,
     AiFeature.agent => t.ai_feature_agent_summary,
-  };
-
-  /// 协议名是 wire 事实（各家 API 文档里的原名），不翻译。
-  String _protocolLabel(AiWireProtocol protocol) => switch (protocol) {
-    AiWireProtocol.openAiCompatible => 'OpenAI Compatible',
-    AiWireProtocol.anthropicMessages => 'Anthropic Messages',
-    AiWireProtocol.geminiGenerateContent => 'Gemini generateContent',
   };
 
   /// 非 none 的档位显示的就是**发到 wire 上的那个值**（`reasoning_effort`），

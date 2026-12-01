@@ -1,3 +1,4 @@
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -26,8 +27,6 @@ const String _profileHeaderPrefix = 'exe_sha256\t';
 /// 最少列数。多出来的列（未来 v3）按 native 的做法忽略——v1/v2/v3 互为前缀子集，
 /// 这才是「不崩」的真正来源。
 const int _profileMinColumns = 6;
-
-final RegExp _sha256Pattern = RegExp(r'^[0-9a-f]{64}$');
 
 /// BUG-1909：把用户**粘来的一串特殊码**归一成可入库的形式。
 ///
@@ -111,12 +110,11 @@ class LunaHookCodeProfile {
         'A profile needs an executable or module hash.',
       );
     }
-    if (executableSha256.isNotEmpty &&
-        !_sha256Pattern.hasMatch(executableSha256)) {
+    if (executableSha256.isNotEmpty && !isSha256Hex(executableSha256)) {
       throw const FormatException('Invalid executable SHA-256.');
     }
     if (moduleSha256.isNotEmpty &&
-        (!_sha256Pattern.hasMatch(moduleSha256) || moduleName.isEmpty)) {
+        (!isSha256Hex(moduleSha256) || moduleName.isEmpty)) {
       throw const FormatException('A module hash needs a valid hash and name.');
     }
     // v2 允许「只带 options、不带 hook code」的行（block=/prefer=/defer-ms= 这类

@@ -10,32 +10,22 @@ import 'package:fushi_core/fushi_core.dart'
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
         kMinSupportedSchemaVersion,
-        VideoBookRow,
-        VideoDownloadJobRow;
-import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
-import 'package:fushi_engine/media/discovery/discovery_models.dart';
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
+        VideoBookRow;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookRepository;
-import 'package:fushi_engine/sync/downloads/host_download_host.dart'
-    show videoDownloadJobToWire;
 import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show resolveInterconnectDeviceName;
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/sync_backend_type.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/media/downloads/download_execution_target.dart';
-import 'package:fushi/src/media/discovery/direct_link_download.dart';
+import 'package:fushi/src/media/downloads/download_execution_target.dart'
+    show reconcileDownloadExecutionHostAfterReassign;
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart'
-    show videoDownloadJobCanResume, videoDownloadJobCanSetPriority;
 import 'package:fushi/src/ops/ctl_data_wire.dart';
-import 'package:fushi/src/ops/ctl_download_subscription_routes.dart';
-import 'package:fushi/src/ops/ctl_download_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -44,8 +34,6 @@ import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/backup_archive_name.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
-import 'package:fushi/src/sync/interconnect_download_client.dart'
-    show HostDownloadJob;
 import 'package:fushi/src/sync/interconnect_link_pairing.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
     show withoutInterconnectHost;
@@ -84,17 +72,13 @@ import 'package:fushi/src/sync/sync_settings_schema.dart'
 ///
 /// 每条路由只做「门控 + 参数解析 + 调 app 既有入口 + 白名单出参」，业务都在
 /// 原服务里：备份 [BackupService] / [BackupRestoreService]、同步
-/// [runManualSyncWithFeedback]、下载 [AppModel.appDownloadHost] 与下载管线 / 直链队列
-/// [AppModel.discoveryDownloadQueue]、媒体
-/// 服务器 [MediaServerConfig.buildBrowser]、互联 [FushiSyncServerController]、存储
+/// [runManualSyncWithFeedback]、媒体服务器 [MediaServerConfig.buildBrowser]、互联 [FushiSyncServerController]、存储
 /// [StorageUsageService]。
 List<CtlRoute> buildDataCtlRoutes(OpContext context) {
   final _CtlDataTasks tasks = _CtlDataTasks();
   return <CtlRoute>[
     ..._backupRoutes(context, tasks),
     ..._syncRoutes(context),
-    ..._downloadRoutes(context),
-    ...buildDownloadSubscriptionCtlRoutes(context),
     ..._mediaServerRoutes(context),
     ..._peerRoutes(context),
     ..._storageRoutes(context, tasks),
@@ -562,451 +546,10 @@ List<CtlRoute> _syncRoutes(OpContext context) => <CtlRoute>[
   }),
 ];
 
-// ── 下载 ─────────────────────────────────────────────────────────────
-
-void _requireDownloads(AppModel appModel) => requireCtlDownloadCenter(appModel);
-
-Future<VideoDownloadJobRow> _requireJob(AppModel appModel, String id) async {
-  final VideoDownloadJobRow? job = await appModel.database.getVideoDownloadJob(
-    id,
-  );
-  if (job == null) throw CtlFailure.notFound('没有这个下载任务：$id');
-  return job;
-}
-
-/// 下载中心的直链队列（与下载页「直链下载」分区同一个实例，`AppModel` 懒建、
-/// app 生命周期常驻）。库还没开时没有队列可看。
-DiscoveryDownloadQueue? _directQueue(AppModel appModel) =>
-    appModel.isDatabaseReady ? appModel.discoveryDownloadQueue : null;
-
-DiscoveryDownloadTask _requireDirectTask(AppModel appModel, String taskId) {
-  final DiscoveryDownloadTask? task = _directQueue(appModel)?.taskById(taskId);
-  if (task != null) return task;
-  throw CtlFailure.notFound('没有这个直链任务：$kCtlDirectDownloadIdPrefix$taskId');
-}
-
-VideoDownloadPipelineService _requirePipeline(AppModel appModel) =>
-    appModel.videoDownloadPipelineService ??
-    (throw const CtlFailure.rejected('本机下载后端没有配好（浏览 › 下载 里配置）'));
-
-/// 管线拒绝 → 对应状态码；其余异常照常上抛（500）。
-Future<T> _mapPipelineErrors<T>(Future<T> Function() body) async {
-  try {
-    return await body();
-  } on VideoDownloadAlreadyQueued catch (e) {
-    throw CtlFailure.conflict(e.message);
-  } on VideoDownloadPipelineActionRequired catch (e) {
-    throw CtlFailure.rejected(e.message);
-  } on ArgumentError catch (e) {
-    throw CtlFailure.badRequest('${e.message}');
-  }
-}
-
-/// 远端代下载协议只有列表 / 取消 / 重试 / 删除（与下载页「远端任务」卡一致），
-/// 继续 / 优先级 / 详情只对本机任务成立。
-void _rejectRemoteOnlyLocal(CtlCall call) {
-  final String? device = call.optString('device');
-  if (device != null && device != 'local') {
-    throw const CtlFailure.badRequest(
-      '互联 host 上的任务只支持 ls / get / cancel / retry / rm（远端协议没有这项操作）',
-    );
-  }
-}
-
-List<CtlRoute> _downloadRoutes(OpContext context) => <CtlRoute>[
-  // 与无头服务端 `admin_api.dart` 的 GET /api/admin/downloads 同形：能力位 + 任务表。
-  // `device` = 互联 host：列它的代下载任务（与下载页「远端任务」段同一个
-  // [InterconnectDownloadClient.listJobs]）。
-  CtlRoute.get('/api/admin/downloads', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
-    final CtlDownloadDeviceRemote? remote = await resolveCtlRemoteJobDevice(
-      appModel,
-      call.optString('device'),
-    );
-    if (remote != null) {
-      try {
-        final List<HostDownloadJob> jobs = await mapCtlHostErrors(
-          remote.target,
-          () => remote.client.listJobs(remote.target),
-        );
-        return <String, Object?>{
-          'device': remote.target.label,
-          'remote': true,
-          'backend': remote.target.backend,
-          'jobs': <Map<String, Object?>>[
-            for (final HostDownloadJob job in jobs)
-              hostDownloadJobToWire(job, device: remote.target.label),
-          ],
-        };
-      } finally {
-        remote.release();
-      }
-    }
-    return <String, Object?>{
-      ...await appModel.appDownloadHost.capability(),
-      'jobs': <Map<String, Object?>>[
-        ...(await appModel.appDownloadHost.listJobs()).map(
-          videoDownloadJobToWire,
-        ),
-        // 直链队列（下载页「直链下载」分区）的任务并进同一张表，id 带 `direct:` 前缀。
-        ...?_directQueue(appModel)?.tasks.map(directDownloadTaskToWire),
-      ],
-    };
-  }),
-  CtlRoute.get('/api/admin/downloads/:id', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
-    final String id = call.params['id']!;
-    final CtlDownloadDeviceRemote? remote = await resolveCtlRemoteJobDevice(
-      appModel,
-      call.optString('device'),
-    );
-    if (remote != null) {
-      try {
-        return hostDownloadJobToWire(
-          await requireCtlHostJob(remote, id),
-          device: remote.target.label,
-        );
-      } finally {
-        remote.release();
-      }
-    }
-    final String? directId = parseDirectDownloadTaskId(id);
-    if (directId != null) {
-      return directDownloadTaskToWire(_requireDirectTask(appModel, directId));
-    }
-    return videoDownloadJobToWire(await _requireJob(appModel, id));
-  }),
-  // 磁链 / .torrent：直接入队，参数与下载页「添加任务」对话框一一对应（内容类型、
-  // 目标库、字幕策略、执行设备），外加对话框没露出但管线支持的文件选择 / 作品身份 /
-  // 优先级，见 [addCtlTorrentDownload]。http(s) 直链进直链队列。
-  CtlRoute.post('/api/admin/downloads', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
-    final String target =
-        call.optString('magnet') ?? call.requireString('target');
-    switch (classifyDownloadTarget(target)) {
-      case CtlDownloadTargetKind.magnet:
-        return addCtlTorrentDownload(
-          appModel: appModel,
-          call: call,
-          magnet: target,
-        );
-      case CtlDownloadTargetKind.torrentFile:
-        return addCtlTorrentDownload(
-          appModel: appModel,
-          call: call,
-          torrentPath: target,
-        );
-      case CtlDownloadTargetKind.url:
-        // http(s) 直链：进下载中心既有的直链队列（发现页 http 资源同一条
-        // [DiscoveryDownloadQueue]：续传、自动重试、下完按内容类型自动入库）。
-        final String? device = call.optString('device');
-        if (device != null && device != 'local') {
-          throw const CtlFailure.badRequest('http 直链只能在本机下（直链队列不经互联 host）');
-        }
-        final List<String> torrentOnly = <String>[
-          if (call.optInt('source') != null) '--source',
-          if (call.optString('subtitlePolicy') != null) '--subtitles',
-          if (call.stringList('files').isNotEmpty) '--files',
-          if (call.optInt('priority') != null) '--priority',
-          if (call.optInt('year') != null) '--year',
-          if (call.optString('metadataProvider') != null) '--provider',
-        ];
-        if (torrentOnly.isNotEmpty) {
-          throw CtlFailure.badRequest(
-            'http 直链不支持 ${torrentOnly.join('、')}（只用于磁链 / 种子任务）',
-          );
-        }
-        if (Uri.tryParse(target)?.path.toLowerCase().endsWith('.torrent') ??
-            false) {
-          throw const CtlFailure.unsupported(
-            '种子文件的 http 地址不能当直链下（会把 .torrent 当内容入库）；'
-            '先下载种子文件再 dl add 本地 .torrent',
-          );
-        }
-        final DiscoveryMediaKind kind = parseDirectDownloadKind(
-          call.optString('mediaKind'),
-        );
-        final DiscoveryResourceItem item;
-        try {
-          item = buildDirectLinkDiscoveryItem(
-            url: target,
-            kind: kind,
-            title: call.optString('title'),
-          );
-        } on FormatException catch (e) {
-          throw CtlFailure.badRequest(e.message);
-        }
-        final DiscoveryDownloadQueue queue =
-            _directQueue(appModel) ??
-            (throw const CtlFailure.conflict('数据库还没就绪，稍后再试'));
-        final bool added = queue.enqueue(
-          item,
-          destinationDir: await appModel.discoveryDownloadDirFor(kind),
-        );
-        final DiscoveryDownloadTask? task = queue.pendingTask(item);
-        final String? jobId = task == null
-            ? null
-            : '$kCtlDirectDownloadIdPrefix${task.taskId}';
-        if (!added) {
-          throw CtlFailure.conflict(
-            '同一地址已在下载队列中${jobId == null ? '' : '：$jobId'}',
-          );
-        }
-        return <String, Object?>{
-          'jobId': jobId,
-          'title': item.title,
-          'kind': kind.name,
-        };
-    }
-  }),
-  CtlRoute.post('/api/admin/downloads/:id/cancel', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
-    final String id = call.params['id']!;
-    final CtlDownloadDeviceRemote? remote = await resolveCtlRemoteJobDevice(
-      appModel,
-      call.optString('device'),
-    );
-    if (remote != null) {
-      try {
-        // 远端任务卡同一判据：只有未结束的任务有「取消」。
-        final HostDownloadJob job = await requireCtlHostJob(remote, id);
-        if (hostDownloadJobFinished(job)) {
-          throw CtlFailure.conflict('任务已结束，不能取消（当前：${job.lifecycle}）');
-        }
-        await mapCtlHostErrors(
-          remote.target,
-          () => remote.client.cancel(remote.target, id),
-        );
-        return null;
-      } finally {
-        remote.release();
-      }
-    }
-    final String? directId = parseDirectDownloadTaskId(id);
-    if (directId != null) {
-      // 与下载页直链行「取消」同一入口：`.part` 保留，重试即续传。
-      _directQueue(appModel)!.cancel(_requireDirectTask(appModel, directId));
-      return null;
-    }
-    await _requireJob(appModel, id);
-    await _mapPipelineErrors(() => _requirePipeline(appModel).cancelJob(id));
-    return null;
-  }),
-  CtlRoute.post('/api/admin/downloads/:id/retry', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
-    final String id = call.params['id']!;
-    final CtlDownloadDeviceRemote? remote = await resolveCtlRemoteJobDevice(
-      appModel,
-      call.optString('device'),
-    );
-    if (remote != null) {
-      try {
-        final HostDownloadJob job = await requireCtlHostJob(remote, id);
-        if (!hostDownloadJobRetryable(job)) {
-          throw CtlFailure.conflict('只有失败 / 需要处理的任务能重试（当前：${job.lifecycle}）');
-        }
-        await mapCtlHostErrors(
-          remote.target,
-          () => remote.client.retry(remote.target, id),
-        );
-        return null;
-      } finally {
-        remote.release();
-      }
-    }
-    final String? directId = parseDirectDownloadTaskId(id);
-    if (directId != null) {
-      final DiscoveryDownloadTask task = _requireDirectTask(appModel, directId);
-      if (task.status != DiscoveryDownloadStatus.failed &&
-          task.status != DiscoveryDownloadStatus.cancelled) {
-        throw CtlFailure.conflict('只有失败 / 已取消的任务能重试（当前：${task.status.name}）');
-      }
-      _directQueue(appModel)!.retry(task);
-      return null;
-    }
-    await _requireJob(appModel, id);
-    await _mapPipelineErrors(() => _requirePipeline(appModel).retryJob(id));
-    return null;
-  }),
-  // 恢复已暂停的任务：与下载页任务卡「继续」同一入口（`cancel` 在管线里实为暂停，
-  // 已下数据保留，恢复即续传）。判据复用任务卡同款 [videoDownloadJobCanResume]。
-  CtlRoute.post('/api/admin/downloads/:id/resume', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
-    final String id = call.params['id']!;
-    _rejectRemoteOnlyLocal(call);
-    if (parseDirectDownloadTaskId(id) != null) {
-      throw const CtlFailure.badRequest('直链任务没有暂停态：已取消的直链用 dl retry 续传');
-    }
-    final VideoDownloadJobRow job = await _requireJob(appModel, id);
-    if (!videoDownloadJobCanResume(job)) {
-      throw CtlFailure.conflict('只有已暂停的任务能继续（当前：${job.lifecycle}）');
-    }
-    await _mapPipelineErrors(() => _requirePipeline(appModel).resumeJob(id));
-    return videoDownloadJobToWire(await _requireJob(appModel, id));
-  }),
-  // 排队优先级：与任务卡「优先级」菜单同一入口（high = 1 / normal = 0 / low = -1，
-  // 数值越大越先取），可用判据同 [videoDownloadJobCanSetPriority]。
-  CtlRoute.post('/api/admin/downloads/:id/priority', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
-    final String id = call.params['id']!;
-    final int priority =
-        call.optInt('priority') ??
-        (throw const CtlFailure.badRequest('priority 缺失'));
-    _rejectRemoteOnlyLocal(call);
-    if (parseDirectDownloadTaskId(id) != null) {
-      throw const CtlFailure.badRequest('直链队列按添加顺序下载，没有优先级');
-    }
-    final VideoDownloadJobRow job = await _requireJob(appModel, id);
-    if (!videoDownloadJobCanSetPriority(job)) {
-      throw CtlFailure.conflict('只有排队中 / 进行中的任务能调优先级（当前：${job.lifecycle}）');
-    }
-    await _mapPipelineErrors(
-      () => _requirePipeline(appModel).setJobPriority(id, priority),
-    );
-    return videoDownloadJobToWire(await _requireJob(appModel, id));
-  }),
-  // 任务详情（种子快照 + 文件清单 + 落盘位置）：与任务卡「详情」对话框 / 「打开
-  // 位置」同一数据源；没有管线时退回持久化的那一半（与 browse_page 同）。
-  CtlRoute.get('/api/admin/downloads/:id/details', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
-    final String id = call.params['id']!;
-    _rejectRemoteOnlyLocal(call);
-    if (parseDirectDownloadTaskId(id) != null) {
-      throw const CtlFailure.badRequest('直链任务没有种子详情（dl get 查看进度）');
-    }
-    final VideoDownloadJobRow job = await _requireJob(appModel, id);
-    final VideoDownloadPipelineService? pipeline =
-        appModel.videoDownloadPipelineService;
-    final VideoDownloadJobDetails details = pipeline != null
-        ? await _mapPipelineErrors(() => pipeline.loadJobDetails(id))
-        : buildPersistedVideoDownloadJobDetails(
-            job,
-            await appModel.database.getVideoDownloadJobFiles(id),
-          );
-    final String? location = pipeline == null
-        ? null
-        : await _mapPipelineErrors(() => pipeline.resolveJobLocation(id));
-    return <String, Object?>{
-      ...videoDownloadJobToWire(job),
-      ...downloadJobDetailsToWire(details, location: location),
-    };
-  }),
-  // 任务落点：视频任务可投的目标库 + 执行设备（本机 / 在线的互联 host）。
-  CtlRoute.get('/api/admin/download-targets', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
-    return ctlDownloadTargets(appModel);
-  }),
-  // 与下载页任务面板「删除」同一路径（`browse_page.dart` onDelete）：有管线走
-  // [VideoDownloadPipelineService.deleteJob]，没有就只删持久化任务。
-  CtlRoute.delete('/api/admin/downloads/:id', (CtlCall call) async {
-    final AppModel appModel = context.appModel;
-    _requireDownloads(appModel);
-    _requireConfirm(call, '删除下载任务');
-    final bool deleteFiles = call.optBool('deleteFiles') ?? false;
-    final CtlDownloadDeviceRemote? remote = await resolveCtlRemoteJobDevice(
-      appModel,
-      call.optString('device'),
-    );
-    if (remote != null) {
-      try {
-        // 远端任务卡同一判据：只有已结束的任务有「删除」。host 宣告 deleteFilesParam
-        // 时 --delete-files 按字面生效（不给 = 保留文件，与下载页勾选框同义，
-        // BUG-3437）；老 host 不认这个参数，给了就明确拒绝，不给则按它的历史缺省。
-        final bool supported = remote.target.deleteFilesParam;
-        if (deleteFiles && !supported) {
-          throw CtlFailure.rejected(
-            'host「${remote.target.label}」版本较旧，不支持选择是否删除文件（--delete-files）；'
-            '不加这个参数时按它的缺省处理：Fushi app 当 host 保留文件、无头 fushi_server 连数据一起删',
-          );
-        }
-        final String id = call.params['id']!;
-        final HostDownloadJob job = await requireCtlHostJob(remote, id);
-        if (!hostDownloadJobFinished(job)) {
-          throw CtlFailure.conflict('任务还没结束，先 dl cancel（当前：${job.lifecycle}）');
-        }
-        await mapCtlHostErrors(
-          remote.target,
-          () => remote.client.delete(
-            remote.target,
-            id,
-            deleteFiles: supported ? deleteFiles : null,
-          ),
-        );
-        return <String, Object?>{
-          'ok': true,
-          'jobId': id,
-          'device': remote.target.label,
-          'remote': true,
-          // 老 host：删不删由它决定、这里分不出是哪种 → null，如实说明。
-          'deletedFiles': supported ? deleteFiles : null,
-          'message': supported
-              ? '已删除 host「${remote.target.label}」上的任务'
-                    '${deleteFiles ? '，并删除了已下载文件' : '，已下载文件保留'}'
-              : '已删除 host「${remote.target.label}」上的任务。这台 host 版本较旧，'
-                    '文件去留由它决定：Fushi app 当 host 保留文件，无头 fushi_server 连下载数据一起删除',
-        };
-      } finally {
-        remote.release();
-      }
-    }
-    final String? directId = parseDirectDownloadTaskId(call.params['id']!);
-    if (directId != null) {
-      // 与下载页直链行「删除任务」同一入口（[DiscoveryDownloadQueue.remove]）：只摘
-      // 行，`.part` 与已入库文件都不动——那边没有「连文件一起删」的语义。
-      if (deleteFiles) {
-        throw const CtlFailure.badRequest('直链任务只移除队列行，不支持 --delete-files');
-      }
-      _directQueue(appModel)!.remove(_requireDirectTask(appModel, directId));
-      return <String, Object?>{
-        'ok': true,
-        'jobId': '$kCtlDirectDownloadIdPrefix$directId',
-        'deletedFiles': false,
-      };
-    }
-    final VideoDownloadJobRow job = await _requireJob(
-      appModel,
-      call.params['id']!,
-    );
-    final VideoDownloadPipelineService? pipeline =
-        appModel.videoDownloadPipelineService;
-    await _mapPipelineErrors(() async {
-      if (pipeline != null) {
-        await pipeline.deleteJob(job.jobId, deleteFiles: deleteFiles);
-      } else {
-        await deletePersistedVideoDownloadJob(
-          database: appModel.database,
-          job: job,
-          deleteFiles: deleteFiles,
-          pathMappings: appModel.downloadPathMappingsForProfile(
-            job.backendProfileId,
-          ),
-        );
-      }
-    });
-    return <String, Object?>{
-      'ok': true,
-      'jobId': job.jobId,
-      'deletedFiles': deleteFiles,
-    };
-  }),
-];
-
 // ── 媒体服务器 ───────────────────────────────────────────────────────
 
 Future<MediaServerBrowser> _browserFor(OpContext context, String id) async {
   final AppModel appModel = context.appModel;
-  if (!appModel.moduleVisibility.isEnabled(ModuleId.video)) {
-    throw const CtlFailure.rejected('视频模块已关闭');
-  }
   final List<MediaServerConfig> configs = await SyncRepository(
     appModel.database,
   ).getMediaServers();
@@ -1064,7 +607,7 @@ List<CtlRoute> _mediaServerRoutes(OpContext context) => <CtlRoute>[
       'server': browser.displayName,
       ...mediaServerPageToWire(page),
     };
-  }),
+  }, availability: context.gates.module(ModuleId.video, '视频模块已关闭')),
   CtlRoute.get('/api/admin/media-servers/:id/search', (CtlCall call) async {
     final MediaServerBrowser browser = await _browserFor(
       context,
@@ -1083,7 +626,7 @@ List<CtlRoute> _mediaServerRoutes(OpContext context) => <CtlRoute>[
       'query': query,
       ...mediaServerPageToWire(page),
     };
-  }),
+  }, availability: context.gates.module(ModuleId.video, '视频模块已关闭')),
 ];
 
 // ── 互联 ─────────────────────────────────────────────────────────────

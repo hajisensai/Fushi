@@ -1196,18 +1196,19 @@ pub unsafe extern "C" fn ffc_text_legacy_decode(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    *out_ptr = std::ptr::null_mut();
-    *out_len = 0;
-    if count == 0 {
-        return status::OK;
-    }
-    if offsets.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        *out_ptr = std::ptr::null_mut();
+        *out_len = 0;
+        if count == 0 {
+            return status::OK;
+        }
+        if offsets.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let off = std::slice::from_raw_parts(offsets, count + 1);
         let total = off[count] as usize;
         let all: &[u8] = if total == 0 {
@@ -1266,18 +1267,19 @@ pub unsafe extern "C" fn ffc_text_decode_document(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
-    *out_ptr = std::ptr::null_mut();
-    *out_len = 0;
-    if len == 0 {
-        return status::OK;
-    }
-    if bytes.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        *out_ptr = std::ptr::null_mut();
+        *out_len = 0;
+        if len == 0 {
+            return status::OK;
+        }
+        if bytes.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let input = std::slice::from_raw_parts(bytes, len);
         let Some((enc, text)) = crate::document_charset::decode_document(input) else {
             return status::OK;
@@ -1325,7 +1327,7 @@ mod tests {
             return None;
         }
         let out = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
         let word = |i: usize| u32::from_le_bytes(out[i * 4..i * 4 + 4].try_into().unwrap());
         let code = word(0);
         let base = 4 * (names.len() + 2);
@@ -1380,7 +1382,7 @@ mod tests {
             return None;
         }
         let out = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
-        crate::ffc_free_bytes(ptr, len);
+        unsafe { crate::ffc_free_bytes(ptr, len) };
         let name_len = u32::from_le_bytes(out[..4].try_into().unwrap()) as usize;
         let name = String::from_utf8(out[4..4 + name_len].to_vec()).unwrap();
         Some((

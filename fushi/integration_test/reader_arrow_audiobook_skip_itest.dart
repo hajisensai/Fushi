@@ -1,3 +1,4 @@
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -32,7 +33,7 @@ import 'test_helpers.dart';
 ///   1. 播种一本带 cue 的有声书 EPUB（`seedAudiobook`，纯 Dart cue），焦点驱动打开它，
 ///      等到 `AudiobookSession.controller` attach 且本章 cue 就绪（== reader 的
 ///      `_hasActiveAudiobook` 为真的产品条件，audiobook.part.dart:1197）。
-///   2. 强制进入「连续滚动」阅读模式（`setViewMode('continuous')`，正是报告里的场景）。
+///   2. 强制进入「连续滚动」阅读模式（`setViewMode(ReaderViewMode.continuous)`，正是报告里的场景）。
 ///   3. 经注册表把裸 ArrowRight/ArrowLeft **真实改绑**成
 ///      `audiobookNextSentence`/`audiobookPrevSentence`（用户改键走的同一 API
 ///      `updateBindingWithReassignments`，并从翻页 action 上摘掉这两个键）。
@@ -189,7 +190,9 @@ void main() {
         );
 
         // 强制连续滚动模式（报告里的精确场景）。
-        await ReaderFushiSource.instance.setReaderViewMode('continuous');
+        await ReaderFushiSource.instance.setReaderViewMode(
+          ReaderViewMode.continuous,
+        );
         for (int i = 0; i < 6; i++) {
           await tester.pump(const Duration(milliseconds: 200));
         }

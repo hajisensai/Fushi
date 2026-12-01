@@ -191,7 +191,7 @@ void main() {
         contains(r"ValueKey<String>('manga_mihon_extensions_${section.name}')"),
       );
       // 各域是可横滑的 TabBarView 页，经 _BrowseTabKeepAlive 保活（离屏不丢状态）。
-      expect(browse, contains('_BrowseSwipeSections<OnlineSourcesDomain>('));
+      expect(browse, contains('_BrowseSwipeSections<OnlineSourceKind>('));
       // 来源 / 扩展同在「在线源」页签里，按分区各自保活。
       expect(browse, contains(r"'browse-${section.name}-${domain.name}'"));
       expect(browse, contains('bool get wantKeepAlive => true;'));
@@ -234,7 +234,7 @@ void main() {
       );
       expect(
         RegExp(
-          r'_BrowseSwipeSections<(?:OnlineSourcesDomain|_DownloadsResourceDomain|BrowseDownloadsSection)>\(',
+          r'_BrowseSwipeSections<(?:OnlineSourceKind|_DownloadsResourceDomain|BrowseDownloadsSection)>\(',
         ).allMatches(browse),
         hasLength(3),
         reason: '来源 / 扩展共用一处 + 发现 + 下载，共三处二级标签条',

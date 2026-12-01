@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/online/anime_source_detail_page.dart';
@@ -279,20 +280,20 @@ Future<List<VideoAcquisitionSearchTarget>> mihonAnimeAcquisitionTargets(
         id: 'mihon:${row.extensionPackage}:${row.sourceId}',
         name: row.name,
         search: (String query) async {
-          final MihonSourceContext context = await manager.contextForSource(
+          // 与源浏览页、AI 操作目录同一个取数会话：先取源的默认筛选再搜。
+          final MihonSourceSession session = MihonSourceSession.forRow(
+            manager,
             row,
           );
-          final MihonAnimePage page = await manager.animeRuntime.searchAnime(
-            context.extension,
-            context.source,
-            page: 1,
-            query: query,
-            preferences: context.preferences,
-          );
+          await session.prepare();
+          final MihonSourceContext context = session.context;
+          final OnlineBrowsePageResult<MihonCatalogueEntry> page = await session
+              .fetch(OnlineBrowseQuery.search(query), 1);
           return <VideoAcquisitionHit>[
-            for (final MihonAnime anime in page.items.take(
-              kVideoAcquisitionPerSourceLimit,
-            ))
+            for (final MihonAnime anime
+                in page.items.whereType<MihonAnime>().take(
+                  kVideoAcquisitionPerSourceLimit,
+                ))
               VideoAcquisitionHit(
                 id: 'mihon:${row.extensionPackage}:${row.sourceId}:${anime.url}',
                 title: anime.title,

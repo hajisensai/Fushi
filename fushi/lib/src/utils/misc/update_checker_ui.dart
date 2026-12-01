@@ -20,18 +20,6 @@ String updateLandingActionLabel(UpdateLandingKind kind) => switch (kind) {
 };
 
 @visibleForTesting
-double? updateDownloadBytesPerSecond({
-  required int startedBytes,
-  required int receivedBytes,
-  required Duration elapsed,
-}) {
-  if (elapsed <= Duration.zero) return null;
-  final int delta = receivedBytes - startedBytes;
-  if (delta <= 0) return 0;
-  return delta * Duration.microsecondsPerSecond / elapsed.inMicroseconds;
-}
-
-@visibleForTesting
 class UpdateAvailableDialog extends StatelessWidget {
   const UpdateAvailableDialog({
     required this.version,
@@ -205,35 +193,25 @@ class InstallPermissionRetryDialog extends StatelessWidget {
   }
 }
 
-class WindowsUpdateHandoffResultDialog extends StatelessWidget {
-  const WindowsUpdateHandoffResultDialog({required this.result, super.key});
+/// 跨进程安装交接的对账结果对话框（所有平台共用）：标题 / 图标按状态，正文与诊断行由
+/// 平台安装器的 [PlatformUpdater.reconcileHandoff] 写好，这里只渲染。
+class UpdateHandoffResultDialog extends StatelessWidget {
+  const UpdateHandoffResultDialog({required this.outcome, super.key});
 
-  final WindowsUpdateHandoffResult result;
+  final UpdateHandoffOutcome outcome;
 
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final WindowsUpdateHandoffRecord record = result.record;
-    final String title = switch (result.status) {
-      WindowsUpdateHandoffStatus.installed => t.update_install_success_title,
-      WindowsUpdateHandoffStatus.incomplete =>
-        t.update_install_incomplete_title,
-      WindowsUpdateHandoffStatus.launchFailed =>
-        t.update_install_launch_failed_title,
+    final String title = switch (outcome.status) {
+      UpdateHandoffStatus.installed => t.update_install_success_title,
+      UpdateHandoffStatus.incomplete => t.update_install_incomplete_title,
+      UpdateHandoffStatus.launchFailed => t.update_install_launch_failed_title,
     };
-    final String message = switch (result.status) {
-      WindowsUpdateHandoffStatus.installed => t.update_install_success_message(
-        version: record.targetVersion,
-      ),
-      WindowsUpdateHandoffStatus.incomplete =>
-        t.update_install_incomplete_message,
-      WindowsUpdateHandoffStatus.launchFailed =>
-        t.update_install_launch_failed_message(version: record.targetVersion),
-    };
-    final IconData icon = switch (result.status) {
-      WindowsUpdateHandoffStatus.installed => FushiIcons.success,
-      WindowsUpdateHandoffStatus.incomplete => FushiIcons.error,
-      WindowsUpdateHandoffStatus.launchFailed => FushiIcons.warning,
+    final IconData icon = switch (outcome.status) {
+      UpdateHandoffStatus.installed => FushiIcons.success,
+      UpdateHandoffStatus.incomplete => FushiIcons.error,
+      UpdateHandoffStatus.launchFailed => FushiIcons.warning,
     };
 
     return FushiDialogFrame(
@@ -261,179 +239,27 @@ class WindowsUpdateHandoffResultDialog extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text(message, style: tokens.type.listSubtitle),
-            if (result.status != WindowsUpdateHandoffStatus.installed) ...[
-              if (record.installerFailureSummary != null) ...[
-                SizedBox(height: tokens.spacing.gap),
-                SelectableText(
-                  t.update_install_failure_summary(
-                    summary: record.installerFailureSummary!,
-                  ),
-                  style: tokens.type.listSubtitle,
-                ),
-              ],
-              SizedBox(height: tokens.spacing.gap),
-              SelectableText(
-                t.update_install_log_path(path: record.innoLogPath),
-                style: tokens.type.listSubtitle,
+            Text(outcome.message, style: tokens.type.listSubtitle),
+            for (final UpdateHandoffNote note in outcome.notes) ...[
+              SizedBox(
+                height: note.prominent
+                    ? tokens.spacing.gap
+                    : tokens.spacing.gap / 2,
               ),
-              if (record.currentExecutablePath != null) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
+              if (note.selectable)
                 SelectableText(
-                  t.update_install_current_executable(
-                    path: record.currentExecutablePath!,
-                  ),
-                  style: tokens.type.metadata,
-                ),
-              ],
-              if (record.targetInstallDir != null) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                SelectableText(
-                  t.update_install_target_dir(path: record.targetInstallDir!),
-                  style: tokens.type.metadata,
-                ),
-              ],
-              for (final WindowsDetectedInstallLocation location
-                  in record.detectedInstallLocations)
-                if (location.path.isNotEmpty) ...[
-                  SizedBox(height: tokens.spacing.gap / 2),
-                  SelectableText(
-                    t.update_install_detected_location(
-                      source: location.source,
-                      path: location.path,
-                    ),
-                    style: tokens.type.metadata,
-                  ),
-                ],
-              if (record.pathMismatchWarning != null) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                SelectableText(
-                  t.update_install_path_mismatch(
-                    warning: record.pathMismatchWarning!,
-                  ),
-                  style: tokens.type.metadata,
-                ),
-              ],
-              for (final WindowsProcessInfo process
-                  in record.runningFushiProcesses) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                SelectableText(
-                  t.update_install_running_process(
-                    pid: process.pid,
-                    path: _windowsProcessPathLabel(process),
-                  ),
-                  style: tokens.type.metadata,
-                ),
-              ],
-              for (final WindowsProcessInfo process
-                  in record.libmpvModuleHolders) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                SelectableText(
-                  t.update_install_libmpv_holder(
-                    pid: process.pid,
-                    path: _windowsProcessPathLabel(process),
-                  ),
-                  style: tokens.type.metadata,
-                ),
-              ],
-              // 被 hook 的游戏 / `--hold` 的 injector host 正占着 helper 组件：这是
-              // 「更新装不上」里唯一需要用户去关**游戏**而不是关 Fushi 的一类，必须与
-              // 上面的 libmpv 占用者分开说（BUG-1675）。
-              for (final WindowsProcessInfo process
-                  in record.galHookModuleHolders) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                SelectableText(
-                  t.update_install_gal_hook_holder(
-                    pid: process.pid,
-                    path: _windowsProcessPathLabel(process),
-                  ),
-                  style: tokens.type.metadata,
-                ),
-              ],
-              for (final WindowsInnoDeleteFileFailure failure
-                  in record.innoLogDeleteFileFailures) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                SelectableText(
-                  t.update_install_deletefile_failure(
-                    path: failure.path,
-                    code: failure.code,
-                  ),
-                  style: tokens.type.metadata,
-                ),
-              ],
-              if (record.runningFushiProcesses.isNotEmpty ||
-                  record.libmpvModuleHolders.isNotEmpty ||
-                  record.galHookModuleHolders.isNotEmpty ||
-                  record.innoLogDeleteFileFailures.isNotEmpty) ...[
-                SizedBox(height: tokens.spacing.gap),
+                  note.text,
+                  style: note.prominent
+                      ? tokens.type.listSubtitle
+                      : tokens.type.metadata,
+                )
+              else
                 Text(
-                  t.update_install_manual_close_retry,
-                  style: tokens.type.listSubtitle,
+                  note.text,
+                  style: note.prominent
+                      ? tokens.type.listSubtitle
+                      : tokens.type.metadata,
                 ),
-              ],
-              if (record.diagnostics.hasLockEvidence) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                Text(
-                  t.update_install_restart_windows_hint,
-                  style: tokens.type.listSubtitle,
-                ),
-              ],
-              if (record.launcherPid != null) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                SelectableText(
-                  t.update_install_launcher_pid(pid: record.launcherPid!),
-                  style: tokens.type.metadata,
-                ),
-              ],
-              if (record.parentExitObserved != null) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                Text(
-                  record.parentExitObserved!
-                      ? t.update_install_parent_exit_observed
-                      : t.update_install_parent_exit_not_observed,
-                  style: tokens.type.metadata,
-                ),
-              ],
-              if (record.installerPid != null) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                SelectableText(
-                  t.update_install_installer_pid(pid: record.installerPid!),
-                  style: tokens.type.metadata,
-                ),
-              ],
-              if (record.innoLogExists != null) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                Text(
-                  record.innoLogExists!
-                      ? t.update_install_log_observed
-                      : t.update_install_log_not_observed,
-                  style: tokens.type.metadata,
-                ),
-              ],
-              // 提权安装（BUG-3567）没起来的两种可由用户处置的原因：UAC 被拒、
-              // 安装包没过 launcher 的锁定后哈希复核。字段由 update_launcher.cpp 写入。
-              if (record.extraFields['installerElevationDeclined'] == true) ...[
-                SizedBox(height: tokens.spacing.gap),
-                Text(
-                  t.update_install_elevation_declined,
-                  style: tokens.type.listSubtitle,
-                ),
-              ],
-              if (record.extraFields['installerIntegrityCheckFailed'] ==
-                  true) ...[
-                SizedBox(height: tokens.spacing.gap),
-                Text(
-                  t.update_install_integrity_failed,
-                  style: tokens.type.listSubtitle,
-                ),
-              ],
-              if (record.launchError != null) ...[
-                SizedBox(height: tokens.spacing.gap / 2),
-                SelectableText(
-                  record.launchError!,
-                  style: tokens.type.metadata,
-                ),
-              ],
             ],
           ],
         ),
@@ -442,6 +268,20 @@ class WindowsUpdateHandoffResultDialog extends StatelessWidget {
           spacing: tokens.spacing.gap,
           runSpacing: tokens.spacing.gap,
           children: <Widget>[
+            if (outcome.offersReleasePage)
+              adaptiveDialogAction(
+                context: context,
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  launchUrl(
+                    Uri.parse(
+                      'https://github.com/$kGitHubRepo/releases/latest',
+                    ),
+                    mode: LaunchMode.externalApplication,
+                  );
+                },
+                child: Text(t.update_download),
+              ),
             adaptiveDialogAction(
               context: context,
               isDefaultAction: true,
@@ -453,10 +293,6 @@ class WindowsUpdateHandoffResultDialog extends StatelessWidget {
       ),
     );
   }
-}
-
-String _windowsProcessPathLabel(WindowsProcessInfo process) {
-  return process.path ?? process.name ?? 'unknown';
 }
 
 @visibleForTesting

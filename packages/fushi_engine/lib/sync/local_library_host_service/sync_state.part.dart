@@ -111,7 +111,7 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
 
   /// 把 client 上报的合集清单并入 host DB 并返回合并后清单。
   ///
-  /// 与云后端 orchestrator [SyncOrchestrator.syncCollections] 的核心完全同构，仅
+  /// 与 client 清单内核的合集轮次（app `manifest_sync.part.dart`）核心完全同构，仅
   /// 通道不同：`CollectionSyncEngine.merge`（host 自身 `sync_collections_baseline_ms`
   /// 因果基线）→ [applyCollectionLocalChanges] 把本地变更集落 host DB → 推进 host
   /// 基线 → 返回合并后清单（client 端再拿它重跑引擎收敛，双端同一并集）。
@@ -207,22 +207,25 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
       invalidations: () => collectionManifestInvalidations(db),
       projectedUpdates: () => collectionManifestProjectedUpdates(db),
       projection: () => collectionManifestProjection(db),
-      compute: () =>
-          _encodeManifestInBackground(db, HostManifestKind.collections),
+      compute: () => _encodeManifestInBackground(db, kCollectionsManifestKind),
     ),
     retire: (HostManifestBodyCache stale) => stale.close(),
   );
 
   @override
-  Future<HostManifestBody> getManifestBody(HostManifestKind kind) =>
-      switch (kind) {
-        HostManifestKind.collections => _collectionsBodyCache.value.get(),
-        _ => _encodeManifestInBackground(_db, kind),
-      };
+  Future<HostManifestBody> getManifestBody(
+    HostedManifestKind<CanonicalJsonManifest> kind,
+  ) => switch (kind) {
+    CollectionsManifestKind() => _collectionsBodyCache.value.get(),
+    LwwManifestKind<CanonicalJsonManifest>() => _encodeManifestInBackground(
+      _db,
+      kind,
+    ),
+  };
 
   Future<HostManifestBody> _encodeManifestInBackground(
     FushiDatabase db,
-    HostManifestKind kind,
+    HostedManifestKind<CanonicalJsonManifest> kind,
   ) async {
     final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(db);
     try {
@@ -242,7 +245,7 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   /// 都在后台所有者里，本 isolate 只落合集变更集（见 [_mergeCollectionsLocked]）。
   @override
   Future<HostManifestMergeResult> mergeManifestBody(
-    HostManifestKind kind,
+    HostedManifestKind<CanonicalJsonManifest> kind,
     Uint8List body, {
     String? encodingName,
   }) async {
@@ -258,7 +261,7 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
       if (rejected != null) return HostManifestRejected(rejected);
       final TransferableTypedData merged;
       switch (kind) {
-        case HostManifestKind.collections:
+        case CollectionsManifestKind():
           merged = await _mergeCollectionsLocked(
             (int baseline) async {
               final (
@@ -273,11 +276,10 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
             needsConvergence: () =>
                 owner.run(collectionsNeedConvergenceCommand()),
           );
-        case HostManifestKind.tags:
-        case HostManifestKind.mediaLinks:
+        case final LwwManifestKind<CanonicalJsonManifest> lww:
           late TransferableTypedData bytes;
           await _runSyncStateExclusive(() async {
-            bytes = await owner.run(applyIncomingLwwManifestCommand(kind));
+            bytes = await owner.run(applyIncomingLwwManifestCommand(lww));
           });
           merged = bytes;
       }
@@ -290,37 +292,38 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   // ── 标签清单（互联标签同步，tag_sync.dart）────────────────────────────────
 
   @override
-  Future<TagManifest> getTagManifest() => loadLocalTagManifest(_db);
+  Future<TagManifest> getTagManifest() => kTagsManifestKind.loadLocal(_db);
 
   /// 把 client 上报的标签清单按 LWW 并入 host DB，返回并入后的 host 清单。按名
   /// 合并与顺序无关、重放幂等，所以不需要合集那样的因果基线；与本机出站同步的
   /// 标签落库经 [_runSyncStateExclusive] 串行，避免读-改-写交错。
   @override
-  Future<TagManifest> mergeTagManifest(TagManifest incoming) async {
-    late TagManifest merged;
-    await _runSyncStateExclusive(() async {
-      await applyTagManifest(_db, incoming);
-      merged = await loadLocalTagManifest(_db);
-    });
-    return merged;
-  }
+  Future<TagManifest> mergeTagManifest(TagManifest incoming) =>
+      _mergeLwwManifest(kTagsManifestKind, incoming);
 
   // ── 作品图谱清单（互联作品图谱同步，media_link_sync.dart）──────────────────
 
   @override
   Future<MediaLinkManifest> getMediaLinkManifest() =>
-      loadLocalMediaLinkManifest(_db);
+      kMediaLinksManifestKind.loadLocal(_db);
 
   /// 把 client 上报的作品图谱清单按整行 LWW 并入 host DB，返回并入后的 host
   /// 清单。与标签清单同一把窄锁（[_runSyncStateExclusive]）。
   @override
   Future<MediaLinkManifest> mergeMediaLinkManifest(
     MediaLinkManifest incoming,
+  ) => _mergeLwwManifest(kMediaLinksManifestKind, incoming);
+
+  /// LWW 清单（[LwwManifestKind]）并入 host DB 并读回：与本机出站同步的落库经
+  /// [_runSyncStateExclusive] 串行，避免读-改-写交错。
+  Future<M> _mergeLwwManifest<M extends CanonicalJsonManifest>(
+    LwwManifestKind<M> kind,
+    M incoming,
   ) async {
-    late MediaLinkManifest merged;
+    late M merged;
     await _runSyncStateExclusive(() async {
-      await applyMediaLinkManifest(_db, incoming);
-      merged = await loadLocalMediaLinkManifest(_db);
+      await kind.apply(_db, incoming);
+      merged = await kind.loadLocal(_db);
     });
     return merged;
   }

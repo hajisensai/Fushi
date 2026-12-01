@@ -128,7 +128,7 @@ class MatchResult {
 /// 3~4 步（算法主体）只有一份实现：native/fushi_compute 的 `ffc_text_cue_match`
 /// （Rust，`src/text.rs`），本类只做归一化 / 读音轨等数据准备与结果装配，调参常量
 /// 仍以这里的 static const 为准、按调用传过去。原生库是硬依赖，缺库时抛
-/// [FushiComputeUnavailableError]。
+/// [NativeLibraryUnavailableError]。
 class EpubSrtMatcher {
   static const int defaultSearchWindow = 200;
   static const int defaultProbeCount = 24;

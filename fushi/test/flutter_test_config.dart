@@ -10,7 +10,8 @@ import 'helpers/fake_audiobook_duration_probe.dart';
 import 'helpers/fake_inappwebview_platform.dart';
 import 'helpers/fake_video_specs_probe.dart';
 import 'package:fushi/src/engine_bindings.dart';
-import 'package:fushi/src/media/video/cover_backfill_ledger.dart'
+import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi_engine/media/video/library/cover_backfill_ledger.dart'
     show debugVideoCoverBackfillEnabled;
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
@@ -26,7 +27,6 @@ import 'package:fushi/src/media/video/video_continue_watching.dart'
 import 'package:fushi_engine/media/video/media_path_probe.dart'
     show debugOverrideMediaPathExists;
 import 'package:fushi_engine/stats/stat_facts.dart' show debugStatFactsInline;
-import 'package:fushi_web_core/testing.dart';
 
 /// Suite-wide setup for all tests under `test/`.
 ///
@@ -82,11 +82,25 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installNoCoverSeedLoadTimeout();
   installReleaseOfParkedDatabaseWork();
   installInlineMediaPathProbe();
-  // 网页内容核心（fushi_web_core）是硬依赖：指向本仓刚编好的原生库（或 FUSHI_WEB_CORE_LIB）。
-  // 找不到不在这里报错——用到它的测试第一次加载时抛 FushiWebCoreLibraryMissing，照常失败。
-  useDevFushiWebCoreLibrary();
   installPerTestInterconnectCapabilitiesCache();
+  installReaderEngineAssetsFromDisk();
   await testMain();
+}
+
+/// 阅读器 JS 引擎源码（`assets/reader_engine`）：生产在 `main()` 里经 asset bundle
+/// [ReaderEngineAssets.preload]；套件里从包根的同一批文件同步装入（`flutter test` 的工作
+/// 目录就是包根），之后各宿主的同步读取与生产一致。
+void installReaderEngineAssetsFromDisk() {
+  final Directory dir = Directory(ReaderEngineAssets.directory);
+  ReaderEngineAssets.install(
+    File(ReaderEngineAssets.manifestPath).readAsStringSync(),
+    <String, String>{
+      for (final FileSystemEntity f in dir.listSync())
+        if (f is File && f.path.endsWith('.js'))
+          f.uri.pathSegments.last.replaceFirst(RegExp(r'\.js$'), ''): f
+              .readAsStringSync(),
+    },
+  );
 }
 
 /// 互联能力表缓存（[resetInterconnectCapabilitiesCache]）是进程级的：同一个测试文件里
@@ -155,14 +169,13 @@ void installNoCoverSeedLoadTimeout() {
   coverColorSchemeCache.loadTimeout = null;
 }
 
-/// 视频库页的缺封面后台抽帧回填（[debugVideoCoverBackfillEnabled]）在整个
-/// `test/` 套件里默认**不起**。
+/// 书库后台维护（`VideoLibraryMaintenance`）的缺封面抽帧回填
+/// （[debugVideoCoverBackfillEnabled]）在整个 `test/` 套件里默认**不起**。
 ///
 /// 回填登记成库上的后台工作，关库（`FushiDatabase.close()`）要等它退出（BUG-5387）；
 /// 它逐行做真实文件 I/O 与 ffmpeg，这些回调落在组件测试的 FakeAsync 里，用例体结束后
-/// 没人再推，tearDown 的 `db.close()` 就永远等下去（BUG-5422 修好 debug 下回填被断言
-/// 掀掉之后，几十个挂载视频库页的测试会成片挂到超时）。测回填本身的用例显式打开、
-/// 用例体内卸页并推进到关库完成（`home_video_floating_toolbar_test.dart`）。
+/// 没人再推，tearDown 的 `db.close()` 就永远等下去。测回填本身的用例在纯 Dart 测试里
+/// 显式打开（`packages/fushi_engine/test/media/video/library/`）。
 void installNoVideoCoverBackfill() {
   debugVideoCoverBackfillEnabled = false;
 }

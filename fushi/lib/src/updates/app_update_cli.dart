@@ -286,7 +286,7 @@ SettingsCliTask installAppUpdateForCli(
   if (HeadlessUpdateFlow.isActive(done.version)) {
     throw StateError('${done.version} 的更新流程已在进行（app 里的对话框或下载）');
   }
-  final bool restarts = !Platform.isAndroid;
+  final bool restarts = backend.updater.restartsAfterInstall;
   return tasks.start(
     kind: kAppUpdateInstallTaskKind,
     run: (SettingsCliTask task) async {

@@ -623,3 +623,52 @@ String maskCommentsAndScriptLines(String source) {
   }
   return masked.join('\n');
 }
+
+// ---------------------------------------------------------------------------
+// 按语句切 Dart 源码：跨 `dart format` 折行的判定式用
+// ---------------------------------------------------------------------------
+
+/// 一条「语句」：[line] 是它第一个非空白字符所在的行（从 1 起）；[text] 是去掉注释、折叠空白后的
+/// 单行文本（字符串字面量原样保留，查「串里插了什么」用）；[code] 同 [text] 但字符串字面量也掩成空白
+/// （查运算符 / 比较这类代码结构用，串里写的 `status != 0` 不算）。
+typedef SourceStatement = ({int line, String text, String code});
+
+/// 把 Dart 源码在结构符 `;` / `{` / `}`（不在注释、字符串里）处切开，每段折成一行。
+///
+/// 为什么不按物理行看：`dart format` 会在二元运算符处把超过 80 列的条件拆成两行
+/// （`status !=\n    FfiStatus.ok`），按行跑的正则判定式对这种写法天然失明。切成语句
+/// 再折叠空白后，比较运算符两侧总在同一段文本里；[SourceStatement.line] 指回起始行，
+/// 报错位置照旧可读。注释先按 [maskComments] 掩掉，不会被折进语料。
+List<SourceStatement> dartStatements(String source) {
+  final String code = maskComments(source);
+  final String structural = maskCommentsAndStrings(source);
+  final RegExp space = RegExp(r'\s+');
+  final List<SourceStatement> out = <SourceStatement>[];
+  int start = 0;
+  int startLine = 1;
+  int line = 1;
+  void flush(int end) {
+    final String raw = code.substring(start, end);
+    final String text = raw.replaceAll(space, ' ').trim();
+    if (text.isEmpty) return;
+    final String lead = raw.substring(0, raw.length - raw.trimLeft().length);
+    out.add((
+      line: startLine + '\n'.allMatches(lead).length,
+      text: text,
+      code: structural.substring(start, end).replaceAll(space, ' ').trim(),
+    ));
+  }
+
+  for (int i = 0; i < structural.length; i++) {
+    final String c = structural[i];
+    if (c == ';' || c == '{' || c == '}') {
+      flush(i);
+      start = i + 1;
+      startLine = line;
+    } else if (c == '\n') {
+      line++;
+    }
+  }
+  flush(structural.length);
+  return out;
+}

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/stream_video_launch.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -73,7 +74,7 @@ void main() {
       final RemoteVideoStreamUrls a = await c.remoteVideoStreamUrls('id');
       final RemoteVideoStreamUrls b = await c.remoteVideoStreamUrls(
         'id',
-        episodeIndex: 5,
+        episodeIndex: HostEpisodeIndex(5),
       );
       expect(a.miningVideoHasAudio, b.miningVideoHasAudio);
       expect(b.miningVideoHasAudio, isTrue);

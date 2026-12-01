@@ -209,7 +209,9 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
   /// The same "pause on lookup" as the in-page popup.
   @override
   void lookupOpened() {
-    if (_state.mounted) _state._pauseForLookup();
+    if (_state.mounted) {
+      _state._pauseForLookup(PlaybackHoldReason.companionLookup);
+    }
   }
 
   @override

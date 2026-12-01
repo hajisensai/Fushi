@@ -9,9 +9,14 @@ import 'package:fushi/src/mining/tyrano_dom/tyrano_dom_feed.dart';
 import 'package:fushi/src/mining/tyrano_dom/tyrano_dom_frame.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 
-typedef GalAttachedPreferenceReader = Object? Function(String key);
-typedef GalAttachedPreferenceWriter =
-    Future<void> Function(String key, Object? value);
+/// 读一个 exe 的取词面 profile 偏好的原值（[exePath] 是规范化后的 exe 路径；键由
+/// [GalLookupSurfaceProfileV1.preferenceKeyForExePath] 在读写口里派生）。读写口只认
+/// exe、不收任意键：注入的是「这一族 profile 偏好」的读写，不是整个偏好库。
+typedef GalAttachedProfileReader = Object? Function(String exePath);
+
+/// 写一个 exe 的取词面 profile 偏好（同 [GalAttachedProfileReader]）。
+typedef GalAttachedProfileWriter =
+    Future<void> Function(String exePath, Object? value);
 typedef GalAttachedLayoutBuilder =
     GalLookupTextLayoutV1 Function(GalLookupReferenceClientV1 referenceClient);
 typedef GalAttachedLookupCallback =
@@ -288,16 +293,16 @@ class GalAttachedMethodChannelSurfacePort
 /// Child state machine fed by the app's existing single gal session listener.
 class GalAttachedTextController extends ChangeNotifier {
   GalAttachedTextController({
-    required GalAttachedPreferenceReader preferenceReader,
-    required GalAttachedPreferenceWriter preferenceWriter,
+    required GalAttachedProfileReader profileReader,
+    required GalAttachedProfileWriter profileWriter,
     GalAttachedTextSurfacePort surfacePort =
         const GalAttachedMethodChannelSurfacePort(),
     GalAttachedLayoutBuilder? layoutBuilder,
     GalAttachedBeforeActivationCallback? onBeforeAttachedActivation,
     GalAttachedLookupCallback? onLookup,
     void Function(String message) calibrationLog = glog,
-  }) : _preferenceReader = preferenceReader,
-       _preferenceWriter = preferenceWriter,
+  }) : _profileReader = profileReader,
+       _profileWriter = profileWriter,
        _surfacePort = surfacePort,
        _layoutBuilder =
            layoutBuilder ??
@@ -314,8 +319,8 @@ class GalAttachedTextController extends ChangeNotifier {
         height: 0.24,
       );
 
-  final GalAttachedPreferenceReader _preferenceReader;
-  final GalAttachedPreferenceWriter _preferenceWriter;
+  final GalAttachedProfileReader _profileReader;
+  final GalAttachedProfileWriter _profileWriter;
   final GalAttachedTextSurfacePort _surfacePort;
   final GalAttachedLayoutBuilder _layoutBuilder;
   final GalAttachedBeforeActivationCallback? _onBeforeAttachedActivation;
@@ -780,11 +785,8 @@ class GalAttachedTextController extends ChangeNotifier {
   /// 读回磁盘上这个 exe 的 profile；解析失败 / 路径不符一律当没有。
   ///
   /// `acceptUnsafeRiskAndRetry` 用它当底稿，避免用新建的空壳覆盖可解析的存量校准。
-  GalLookupSurfaceProfileV1? _readPersistedProfile(
-    String preferenceKey,
-    String exePath,
-  ) {
-    final Object? stored = _preferenceReader(preferenceKey);
+  GalLookupSurfaceProfileV1? _readPersistedProfile(String exePath) {
+    final Object? stored = _profileReader(exePath);
     if (stored == null || stored == '') return null;
     try {
       final Object? decoded = stored is String ? jsonDecode(stored) : stored;
@@ -806,9 +808,7 @@ class GalAttachedTextController extends ChangeNotifier {
     final String? exePath = _exePath;
     final String? exeSha256 = _exeSha256;
     if (exePath == null || exeSha256 == null) return;
-    final Object? stored = _preferenceReader(
-      GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
-    );
+    final Object? stored = _profileReader(exePath);
     if (stored == null || stored == '') return;
     try {
       final Object? decoded = stored is String ? jsonDecode(stored) : stored;
@@ -1733,7 +1733,7 @@ class GalAttachedTextController extends ChangeNotifier {
     // 集成测试宿主每个 RunId 换一个隔离根导致的，与本分支无关，故不记 bug。）
     final GalLookupSurfaceProfileV1 profile =
         _profile ??
-        _readPersistedProfile(preferenceKey, exePath) ??
+        _readPersistedProfile(exePath) ??
         GalLookupSurfaceProfileV1(
           exePath: exePath,
           exeSha256: exeSha256,
@@ -1745,7 +1745,7 @@ class GalAttachedTextController extends ChangeNotifier {
       exeSha256: exeSha256,
       unsafeLeftClickAccepted: true,
     );
-    final Object? previousPreferenceValue = _preferenceReader(preferenceKey);
+    final Object? previousPreferenceValue = _profileReader(exePath);
     _unsafeRiskAcceptanceCommitToken = request.token;
     final int acceptanceRevision = ++_unsafeRiskAcceptanceLifecycleRevision;
     notifyListeners();
@@ -1762,7 +1762,7 @@ class GalAttachedTextController extends ChangeNotifier {
           // Restore the previous value even when that compensating DB write
           // also fails, so a same-process reattach cannot observe consent
           // that never became durable.
-          await _writePreference(preferenceKey, previousPreferenceValue ?? '');
+          await _writeProfileValue(exePath, previousPreferenceValue ?? '');
         } catch (_) {}
       }
       if (_unsafeRiskAcceptanceCommitToken == request.token) {
@@ -1912,10 +1912,7 @@ class GalAttachedTextController extends ChangeNotifier {
       GalAttachedTextStatus.needsCalibration,
       reason: 'profile_cleared',
     );
-    final Future<void> persistence = _writePreference(
-      GalLookupSurfaceProfileV1.preferenceKeyForExePath(exePath),
-      '',
-    );
+    final Future<void> persistence = _writeProfileValue(exePath, '');
     try {
       if (target != null) await _surfacePort.detach(target);
     } finally {
@@ -2248,19 +2245,20 @@ class GalAttachedTextController extends ChangeNotifier {
   }
 
   Future<void> _persistProfile(GalLookupSurfaceProfileV1 profile) =>
-      _writePreference(
-        GalLookupSurfaceProfileV1.preferenceKeyForExePath(profile.exePath),
-        jsonEncode(profile.toJson()),
-      );
+      _writeProfileValue(profile.exePath, jsonEncode(profile.toJson()));
 
-  Future<void> _writePreference(String key, Object? value) {
+  Future<void> _writeProfileValue(String exePath, Object? value) {
     // Every mutation writes the complete profile object. Preserve invocation
     // order so a slower stale consent write cannot resurrect authorization
-    // after a later mode change or clear.
+    // after a later mode change or clear. Sequenced per preference key (the
+    // one [GalLookupSurfaceProfileV1.preferenceKeyForExePath] derives).
     final int sequence = ++_nextPreferenceWriteSequence;
-    _latestPreferenceWriteSequence[key] = sequence;
+    _latestPreferenceWriteSequence[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+          exePath,
+        )] =
+        sequence;
     final Future<void> operation = _preferenceWriteTail.then(
-      (_) => _preferenceWriter(key, value),
+      (_) => _profileWriter(exePath, value),
     );
     _preferenceWriteTail = operation.catchError((Object _, StackTrace __) {});
     return operation;

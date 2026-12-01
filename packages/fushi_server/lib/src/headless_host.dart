@@ -264,7 +264,7 @@ class HeadlessHost {
 
   /// 进程内调 admin API 的入口（`serve` 建好 admin API 后接上）。远端 AI 助手会话的
   /// 工具集就是服务端描述的 admin 操作，没接上时能力位报 `not_ready`。
-  AdminDispatch? adminDispatch;
+  AdminInvoke? adminInvoke;
   LanAdvertiser? _advertiser;
   MangaOcrServiceImpl? _ocrService;
   Map<String, MangaOcrServiceImpl> _ocrModelServices =
@@ -355,7 +355,7 @@ class HeadlessHost {
   ServerAnkiConnect? get ankiConnect => _ankiConnect;
 
   /// 词典引擎（互联查词 / 词典媒体）。[start] 之后非空：原生库加载不了时 [start] 直接抛
-  /// （[ServerDictionaryEngineLoadError]），没有「起来了但查不了词」的状态。
+  /// （`NativeLibraryUnavailableError`），没有「起来了但查不了词」的状态。
   ServerDictionaryHost? get dictionaries => _dictionaries;
 
   /// 吊销一台已配对设备（连同「我的设备」标记与设备钥匙指纹），返回是否真的删了。删后服务器
@@ -526,7 +526,7 @@ class HeadlessHost {
     await agentHistoryPruner.start();
 
     // 词典引擎：原生库随包（bin/../lib/libfushidicts_ffi.so）或 FUSHI_DICTS_LIB 指定。它是硬依赖：
-    // 加载不了 [ServerDictionaryHost.start] 抛 ServerDictionaryEngineLoadError，服务端启动失败
+    // 加载不了 [ServerDictionaryHost.start] 抛 NativeLibraryUnavailableError，服务端启动失败
     // （先收掉上面已经起来的定时任务，再把错误原样抛给调用方）。
     final ServerDictionaryHost dictionaries =
         _injectedDictionaryHost ??
@@ -629,8 +629,11 @@ class HeadlessHost {
           kHostAssistantFeatureAgent: createServerAgentAssistantHost(
             config: () => config,
             db: db,
-            dispatch: () => adminDispatch,
+            invoke: () => adminInvoke,
+            downloads: () => downloads,
+            jobs: () => _jobs,
             srs: () => _srs,
+            subscriptions: () => subscriptions,
           ),
         }),
       ),

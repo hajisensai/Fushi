@@ -17,6 +17,7 @@
 //
 // Run through geometry_reanchor_roundtrip_behavior_test.dart.
 const assert = require('node:assert/strict');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 // The chapter text index shared by both shells asks a MutationObserver whether
 // the DOM changed since it was built. The installer resolves it as a global; this
 // model has no observer, so the stub reports "changed" on every read and the
@@ -197,6 +198,7 @@ function createModel(installProductionShell, initialTop = 0,
     __fushiApplyReaderMargins() {},
     flutter_inappwebview: { callHandler(name) { events.push(name); return Promise.resolve(); } },
   };
+  installEventBridge(window);
   installProductionShell(window, document, getComputedStyle, { TEXT_NODE: 3 },
     { SHOW_TEXT: 4, FILTER_REJECT: 2, FILTER_ACCEPT: 1 },
     requestAnimationFrame, setTimeout, {}, function Highlight() {});

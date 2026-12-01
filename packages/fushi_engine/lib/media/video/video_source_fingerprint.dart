@@ -1,3 +1,4 @@
+import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
@@ -262,7 +263,7 @@ class VideoSourceFingerprint {
     String expected, {
     VideoFingerprintCancellation? cancel,
   }) async =>
-      RegExp(r'^[a-f0-9]{64}$').hasMatch(expected) &&
+      isSha256Hex(expected) &&
       await fingerprint(path, cancel: cancel) == expected;
 
   /// 默认计算：后台 isolate 里原生整文件 SHA-256，取消经原生取消标志打断读盘循环

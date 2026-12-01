@@ -232,6 +232,7 @@ function loadWorld(prefs) {
   sandbox.navigator = { clipboard: { writeText: () => Promise.resolve() } };
 
   vm.createContext(sandbox);
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.runInContext(fs.readFileSync(DICT_MEDIA, 'utf8'), sandbox, { filename: 'vendor/dict-media.js' });
   vm.runInContext(fs.readFileSync(POPUP_SIZE, 'utf8'), sandbox, { filename: 'popup-size.js' });
   vm.runInContext(fs.readFileSync(STYLE, 'utf8'), sandbox, { filename: 'subtitle-style.js' });
