@@ -1,0 +1,219 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+
+import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+
+/// v182 及以前版本留在 `<数据根>/lnreader/` 的 JSON 状态：一次性读出来，交给宿主
+/// 步骤 `m2/lnreader_import` 一个事务写进 `lnreader_*` 三张表（第 3 批设计
+/// §3.10）。此后这些文件不再被任何代码读写；本文件在下一个正式版连同改名留底的
+/// `*.imported-v183` 一起删除。
+///
+/// 只认「上一个正式版 v182」写出的形态：`state.json`（`stores` / `installed` /
+/// `legacyBuiltinStoreMigrated`）与 `storage/<插件 id 的安全文件名>.json`。
+
+/// LNReader 官方插件仓库地址。**不再内置**（2026-10-09 用户口径：「扩展仓库内置
+/// 仓库全部不内置」）。只服务存量导入：2026-09-25 ~ 2026-10-09 的版本把它当成
+/// 运行时合成、不落盘、不可删的内置项，见 [migrateLegacyBuiltinLnReaderStore]。
+const String kLnReaderLegacyOfficialStoreUrl =
+    'https://raw.githubusercontent.com/LNReader/lnreader-plugins/plugins/v3.0.0/.dist/plugins.min.json';
+
+/// 旧 `state.json` 里「旧内置仓库迁移已做过」的标记键（v182 持久化名，冻结）。
+const String kLnReaderLegacyStoreMigratedKey = 'legacyBuiltinStoreMigrated';
+
+/// 导入完成后 `state.json` / `storage/` 改成的留底名后缀（保留到下一个正式版）。
+const String kLnReaderImportedSuffix = '.imported-v183';
+
+/// 旧内置仓库的迁移判据（纯函数）：
+///
+/// - 已迁移过（[migrated]）→ 原样返回（用户迁移后自己删掉的不塞回来）；
+/// - 有已装插件的来源仓库是 [legacyUrl]、而用户仓库里还没有它 → 把它补成一条
+///   **普通的**用户仓库（排第一，与旧内置位置一致），已装插件因此继续能检查更新；
+/// - 从没装过官方插件 → 不补。
+///
+/// 只在导入时跑一次：导入之后仓库表就是唯一真相，不再需要「迁移已做」标记。
+List<LnReaderStore> migrateLegacyBuiltinLnReaderStore({
+  required List<LnReaderStore> stores,
+  required List<LnReaderInstalledPlugin> installed,
+  required String legacyUrl,
+  required bool migrated,
+}) {
+  if (migrated) return stores;
+  if (stores.any((LnReaderStore store) => store.indexUrl == legacyUrl)) {
+    return stores;
+  }
+  final bool used = installed.any(
+    (LnReaderInstalledPlugin plugin) => plugin.storeUrl == legacyUrl,
+  );
+  if (!used) return stores;
+  return <LnReaderStore>[
+    LnReaderStore(indexUrl: legacyUrl, name: 'LNReader'),
+    ...stores,
+  ];
+}
+
+/// 插件 id 落盘文件名的安全形态（只留安全字符，杜绝 `../`）。插件源码
+/// `plugins/<安全名>.js` 仍用它；旧 `storage/<安全名>.json` 靠它反查插件 id。
+String lnReaderPluginFileStem(String pluginId) =>
+    pluginId.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_').replaceAll('..', '_');
+
+/// 从旧文件读出的全部 LNReader 状态。
+@immutable
+class LnReaderLegacySnapshot {
+  const LnReaderLegacySnapshot({
+    required this.stores,
+    required this.plugins,
+    required this.storage,
+    required this.unreadable,
+  });
+
+  /// 仓库，按旧文件里的顺序（导入时顺序号即下标）；已按 indexUrl 去重。
+  final List<LnReaderStore> stores;
+
+  /// 已装插件；已按 id 去重。
+  final List<LnReaderInstalledPlugin> plugins;
+
+  /// 插件 id → 存储键 → 值（任意 JSON 值）。含已卸载但保留了存储的插件。
+  final Map<String, Map<String, Object?>> storage;
+
+  /// 内容不是 JSON 对象、因而没导入的文件名（相对 LNReader 根）。读不出来（IO
+  /// 失败）不在这里：那会让整步失败、下次启动重跑。这些文件随改名留底保留。
+  final List<String> unreadable;
+
+  bool get isEmpty => stores.isEmpty && plugins.isEmpty && storage.isEmpty;
+
+  /// 写进账本 `detail_json` 的计数（只写不读）。
+  Map<String, Object?> toDetail() => <String, Object?>{
+    'stores': stores.length,
+    'plugins': plugins.length,
+    'storagePlugins': storage.length,
+    'storageKeys': storage.values.fold<int>(
+      0,
+      (int sum, Map<String, Object?> entries) => sum + entries.length,
+    ),
+    if (unreadable.isNotEmpty) 'unreadable': unreadable,
+  };
+}
+
+File _stateFile(Directory root) => File(p.join(root.path, 'state.json'));
+
+Directory _storageDirectory(Directory root) =>
+    Directory(p.join(root.path, 'storage'));
+
+/// 读旧文件。没有任何旧文件（全新安装 / 从没用过小说源）返回空快照。
+///
+/// **读不出来（IO 失败：占用、权限、磁盘错误）就抛**：文件多半完好，步骤不完成，
+/// 下次启动从头再跑。内容不是 JSON 对象的文件（v182 的读盘会把它改名留底、按空
+/// 起）照旧不拖垮导入：记进 [LnReaderLegacySnapshot.unreadable]，原文件随
+/// [retireLnReaderLegacyFiles] 的改名留底保留。
+Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
+  Directory root, {
+  String legacyBuiltinStoreUrl = kLnReaderLegacyOfficialStoreUrl,
+}) async {
+  final List<String> unreadable = <String>[];
+  final File stateFile = _stateFile(root);
+  Map<String, Object?> state = <String, Object?>{};
+  if (await stateFile.exists()) {
+    final Map<String, Object?>? decoded = _decodeObject(
+      await stateFile.readAsBytes(),
+    );
+    if (decoded == null) {
+      unreadable.add('state.json');
+    } else {
+      state = decoded;
+    }
+  }
+
+  final Set<String> storeUrls = <String>{};
+  final List<LnReaderStore> stored = <LnReaderStore>[
+    if (state['stores'] case final List<Object?> raw)
+      for (final Object? item in raw)
+        if (LnReaderStore.tryFromJson(item) case final LnReaderStore store)
+          if (storeUrls.add(store.indexUrl)) store,
+  ];
+  final Set<String> pluginIds = <String>{};
+  final List<LnReaderInstalledPlugin> plugins = <LnReaderInstalledPlugin>[
+    if (state['installed'] case final List<Object?> raw)
+      for (final Object? item in raw)
+        if (LnReaderInstalledPlugin.tryFromJson(item)
+            case final LnReaderInstalledPlugin plugin)
+          if (pluginIds.add(plugin.id)) plugin,
+  ];
+  final List<LnReaderStore> stores = migrateLegacyBuiltinLnReaderStore(
+    stores: stored,
+    installed: plugins,
+    legacyUrl: legacyBuiltinStoreUrl,
+    migrated: state[kLnReaderLegacyStoreMigratedKey] == true,
+  );
+
+  // 安全文件名 → 插件 id：已装插件按它反查；卸载后保留下来的存储（卸载默认留
+  // 登录态）没有登记可查，安全名就是它的 id（插件 id 实际都是安全字符）。
+  final Map<String, String> idByStem = <String, String>{
+    for (final LnReaderInstalledPlugin plugin in plugins)
+      lnReaderPluginFileStem(plugin.id): plugin.id,
+  };
+  final Map<String, Map<String, Object?>> storage =
+      <String, Map<String, Object?>>{};
+  final Directory storageDir = _storageDirectory(root);
+  if (await storageDir.exists()) {
+    final List<File> files = <File>[
+      await for (final FileSystemEntity entity in storageDir.list())
+        // 只认 `<安全名>.json`：v182 的坏文件留底 `<名>.json.corrupt-<时间戳>`
+        // 与写到一半的 `.part` 都不是存储。
+        if (entity is File && p.extension(entity.path) == '.json') entity,
+    ]..sort((File a, File b) => a.path.compareTo(b.path));
+    for (final File file in files) {
+      final String name = p.basename(file.path);
+      final Map<String, Object?>? decoded = _decodeObject(
+        await file.readAsBytes(),
+      );
+      if (decoded == null) {
+        unreadable.add('storage/$name');
+        continue;
+      }
+      if (decoded.isEmpty) continue;
+      final String stem = p.basenameWithoutExtension(name);
+      storage[idByStem[stem] ?? stem] = decoded;
+    }
+  }
+
+  return LnReaderLegacySnapshot(
+    stores: List<LnReaderStore>.unmodifiable(stores),
+    plugins: List<LnReaderInstalledPlugin>.unmodifiable(plugins),
+    storage: Map<String, Map<String, Object?>>.unmodifiable(storage),
+    unreadable: List<String>.unmodifiable(unreadable),
+  );
+}
+
+/// 内容是 JSON 对象就返回它，否则（坏 UTF-8 / 坏 JSON / 不是对象）返回 null。
+Map<String, Object?>? _decodeObject(List<int> bytes) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(utf8.decode(bytes));
+  } on FormatException {
+    return null;
+  }
+  if (decoded is! Map) return null;
+  return <String, Object?>{
+    for (final MapEntry<Object?, Object?> entry in decoded.entries)
+      entry.key.toString(): entry.value,
+  };
+}
+
+/// 导入事务提交之后调：`state.json` → `state.json.imported-v183`、`storage/` →
+/// `storage.imported-v183`（保留到下一个正式版，回滚时改回原名即可）。
+///
+/// 账本已经写了「完成」，此后没有任何代码再读这些文件；改名失败（被占用）只
+/// 意味着旧文件原名留在盘上，不影响数据，所以由调用方记日志、不让步骤失败。
+Future<void> retireLnReaderLegacyFiles(Directory root) async {
+  final File stateFile = _stateFile(root);
+  if (await stateFile.exists()) {
+    await stateFile.rename('${stateFile.path}$kLnReaderImportedSuffix');
+  }
+  final Directory storageDir = _storageDirectory(root);
+  if (await storageDir.exists()) {
+    await storageDir.rename('${storageDir.path}$kLnReaderImportedSuffix');
+  }
+}
