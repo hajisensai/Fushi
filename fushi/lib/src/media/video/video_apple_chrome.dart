@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -197,7 +198,7 @@ class VideoAppleChromeBackdrop extends StatelessWidget {
         builder: (BuildContext context, bool shown, Widget? child) {
           return TweenAnimationBuilder<double>(
             tween: Tween<double>(end: shown ? 1.0 : 0.0),
-            duration: einkSafeDuration(context, duration),
+            duration: fushiMotionDuration(context, duration),
             curve: Curves.easeInOut,
             builder: (BuildContext context, double opacity, Widget? child) =>
                 fushiChromeFade(context, opacity, child!),

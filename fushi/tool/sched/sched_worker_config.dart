@@ -483,6 +483,42 @@ const String kDistOverCapMarker = '::fushi-dist over-cap::';
 const String kDistMemShortMarker = '::fushi-dist mem-short::';
 const int kDistMemShortExit = 77;
 
+/// The worker script, checkout-relative, that admits a work by the
+/// machine's memory (wp_mem_admit). A batch runs the copy in its own
+/// snapshot, not this tool's.
+const String kDistWorkerProcPath = 'fushi/tool/dist_test/worker_proc.sh';
+
+/// Whether a worker_proc.sh ([script], a snapshot's copy) admits each work
+/// by the machine's available memory: it declares the refusal marker
+/// ([kDistMemShortMarker], `WP_MEM_SHORT`) that wp_mem_admit writes. Older
+/// copies ignore DIST_MEM_NEED_MB and start whatever they are sent.
+bool distWorkerProcAdmitsMemory(String script) =>
+    script.contains("WP_MEM_SHORT='$kDistMemShortMarker'");
+
+/// Whether the worker scripts of the commit [commit] in the repository
+/// [repoRoot] (a job's snapshot) admit each work by the machine's memory
+/// ([distWorkerProcAdmitsMemory] of its [kDistWorkerProcPath]). Throws
+/// [DistWorkerError] when git cannot read it.
+Future<bool> distSnapshotAdmitsMemory({
+  required String repoRoot,
+  required String commit,
+}) async {
+  final ProcessResult r = await Process.run('git', <String>[
+    '-C',
+    repoRoot,
+    'cat-file',
+    'blob',
+    '$commit:$kDistWorkerProcPath',
+  ], stdoutEncoding: utf8);
+  if (r.exitCode != 0) {
+    throw DistWorkerError(
+      'git cat-file $commit:$kDistWorkerProcPath in $repoRoot: '
+      '${'${r.stderr}'.trim()}',
+    );
+  }
+  return distWorkerProcAdmitsMemory('${r.stdout}');
+}
+
 /// What a worker said about the machine's memory when it refused a work
 /// ([kDistMemShortMarker]), in MB.
 typedef DistMemShort = ({int needMb, int availMb, int heldMb, int floorMb});

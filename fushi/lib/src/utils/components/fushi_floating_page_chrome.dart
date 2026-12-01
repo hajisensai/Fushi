@@ -596,7 +596,7 @@ class _FushiScrollAwayChromeState extends State<FushiScrollAwayChrome>
   void _sync() {
     if (!mounted) return;
     final bool animate =
-        fushiExpressiveMotionEnabled(context) && fushiMotionEnabled(context);
+        fushiMotionEnabled(context) && fushiMotionEnabled(context);
     final double target = widget.controller.hidden ? 0 : 1;
     _shown.animateTo(target, animate: animate);
     _fade.animateTo(target, animate: animate);

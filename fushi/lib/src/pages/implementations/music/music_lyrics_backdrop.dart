@@ -14,7 +14,6 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.d
 import 'package:fushi/src/pages/implementations/music/music_cover.dart'
     show MusicEmbeddedCoverImage;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 
 // 歌词页流体背景（参照 QPlayer / Apple Music-like Lyrics 的三种背景思路，实现是
 // 本仓自写的 Canvas 版，不含上游代码）：
@@ -1097,7 +1096,7 @@ class _BackdropSceneState extends State<_BackdropScene>
     final bool motion =
         widget.animate &&
         widget.style != MusicLyricsBackdropStyle.classic &&
-        fushiExpressiveMotionEnabled(context) &&
+        fushiMotionEnabled(context) &&
         TickerMode.valuesOf(context).enabled;
     if (motion && !_driver.isActive) {
       _lastFrameMicros = null;

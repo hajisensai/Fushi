@@ -37,6 +37,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_tts_package_routes.dart'
     show kTtsMangaPackageCtlRoot;
 import 'package:fushi/src/ops/ctl_tts_routes.dart';
@@ -238,6 +239,11 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     tmp = await Directory.systemTemp.createTemp('ctl_tts_');
     model = _TtsTestModel(db, Directory(p.join(tmp.path, 'db')));
+    // 路由的模块门读 `moduleVisibility`（开关 ∧ 平台 + 用户排序），排序是偏好：
+    // 像初始化完成那样先装载偏好仓库，不另给门换判据。
+    final PreferencesRepository prefs = PreferencesRepository(db);
+    await prefs.loadFromDb();
+    model.wirePreferencesForTesting(prefs);
     final Directory volDir = Directory(p.join(tmp.path, 'vol'))
       ..createSync(recursive: true);
     File(p.join(volDir.path, 'manga.json')).writeAsStringSync(

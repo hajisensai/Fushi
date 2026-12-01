@@ -7,7 +7,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 ///
 /// 纯 Dart（无 Flutter）：app 的各后端与无头服务端的落地后端共用同一套命名，
 /// 同一份字节在哪边写进库都是同一个文件名。SHA-256 走 Rust 内核（native/fushi_compute，
-/// 硬依赖，库不可用抛 [FushiComputeUnavailableError]），本包不再自带 Dart 实现。
+/// 硬依赖，库不可用抛 [NativeLibraryUnavailableError]），本包不再自带 Dart 实现。
 String fushiAnkiMediaFilenameForBytes({
   required String prefix,
   required List<int> bytes,

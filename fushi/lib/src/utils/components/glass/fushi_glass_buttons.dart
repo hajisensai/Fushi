@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_fill_slot.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
-    show FushiMotion, fushiMotionDuration;
+    show FushiMotion, fushiMotionDuration, fushiMotionEnabled;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
@@ -937,7 +937,7 @@ Widget _md3MorphButton(
           context,
           fushiStaticSquareShape(
             morphStyle,
-            squared: spec.squared && !fushiExpressiveMotionEnabled(context),
+            squared: spec.squared && !fushiMotionEnabled(context),
             radius: spec.squareRadius,
           ),
           controller,
@@ -1656,9 +1656,7 @@ class FushiIconButtonControl extends StatelessWidget {
         // 尺寸档已经把 compact 解释成 xSmall；不再让 VisualDensity 二次缩小。
         visualDensity: constraints != null ? null : VisualDensity.standard,
         // 减弱动态效果：形状切换瞬时完成，不跑补间。
-        animationDuration: fushiExpressiveMotionEnabled(context)
-            ? null
-            : Duration.zero,
+        animationDuration: fushiMotionEnabled(context) ? null : Duration.zero,
       );
       if (_variant == _IconButtonVariant.standard) {
         variants = variants.merge(

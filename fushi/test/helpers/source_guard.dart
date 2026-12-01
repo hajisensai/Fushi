@@ -605,7 +605,7 @@ List<String> namedArgumentValues(String src, String label) {
 /// 用于「某分支必须做某事」的守卫：右边界由下一个同级标签给出，而不是数字窗口。
 /// [searchFrom] 用来把搜索限制在目标 switch 之后（例如先定位到方法签名）。
 ///
-/// 找不到 [caseLabel] 直接 `fail`；找不到后继标签时退到 [src] 末尾（switch 是最后
+/// [searchFrom] 越界（典型是锚点 `indexOf` 返回 -1）、找不到 [caseLabel] 都直接 `fail`；找不到后继标签时退到 [src] 末尾（switch 是最后
 /// 一个分支的情形），不会像 `indexOf` 返回 -1 那样让 `substring` 抛 RangeError。
 ///
 /// 标签定位跑在掩码串上：注释里写着同样的 case 标签不会把窗口锚歪。
@@ -615,6 +615,14 @@ String switchCaseBody(
   int searchFrom = 0,
   List<String> nextLabels = const <String>[],
 }) {
+  if (searchFrom < 0 || searchFrom > src.length) {
+    // 调用方多半拿 `indexOf(锚点)` 当起点：锚点改名后是 -1，直接交给
+    // `String.indexOf` 会抛 RangeError，看不出是哪个锚点丢了。
+    fail(
+      '找 case 标签 $caseLabel 的起点越界：$searchFrom'
+      '（语料长度 ${src.length}；起点锚点多半已改名或删掉）',
+    );
+  }
   final String searchable = maskComments(src);
   final int start = searchable.indexOf(caseLabel, searchFrom);
   if (start < 0) {

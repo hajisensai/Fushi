@@ -236,6 +236,12 @@ dependencies:
     path: ../packages/fushi_ffi_view
 
 dev_dependencies:
+  # native_library_spec_registry_guard_test 逐项比对各绑定包的原生库 spec 与登记表；这两个包的 spec
+  # 只经 fushi_engine 间接可达，测试直接 import 要显式声明。
+  fushi_p2p:
+    path: ../packages/fushi_p2p
+  fushi_rwkv:
+    path: ../packages/fushi_rwkv
   # BUG-3003: native hot-restart regression waits for worker IsolateExit events.
   vm_service: ^15.1.0
   build_runner: ^2.3.3
@@ -258,6 +264,10 @@ dev_dependencies:
   # 的补丁真的打上了（file 路径不得百分号编码）。flutter_local_notifications
   # 的传递依赖，声明只为测试 import。
   flutter_local_notifications_windows: ^2.0.1
+  # 动画时长门控守卫（test/helpers/motion_gate_scan.dart）用未解析 AST 按词法
+  # 作用域解析标识符（parseString）；版本跟随 workspace 里代码生成器解出的那一版，
+  # 升大版本时一起改 AST 访问（ClassNamePart / FormalParameterDefaultClause 等）。
+  analyzer: ^13.3.0
   dependency_validator: ^3.0.0
   flutter_lints: ^2.0.1
   flutter_native_splash: ^2.2.8

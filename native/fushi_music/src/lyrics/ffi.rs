@@ -4,7 +4,7 @@
 //! | 符号 | 作用 |
 //! |---|---|
 //! | `ffm_lyrics_parser_version() -> u32` | 解析器版本（缓存失效判据） |
-//! | `ffm_lyrics_parse(data, len, hint, hint_len, duration_ms, out, out_len) -> i32` | 解析；失败时 out 是 UTF-8 错误信息、返回 -3 |
+//! | `ffm_lyrics_parse(data, len, hint, hint_len, duration_ms, out, out_len) -> i32` | 解析；内容解析不了返回 `BAD_INPUT`（原因在 `ffm_last_error`） |
 //! | `ffm_lyrics_embedded(path, path_len, duration_ms, out, out_len) -> i32` | 读文件内嵌歌词（列表） |
 //! | `ffm_lyrics_merge(primary, len, secondary, len, lang, lang_len, out, out_len) -> i32` | 翻译按时间配对 |
 //! | `ffm_lyrics_export(timeline, len, format, format_len, out, out_len) -> i32` | 导出 `ttml` / `lrc` |
@@ -12,10 +12,13 @@
 //! | `ffm_lyrics_slice(timeline, len, start_ms, end_ms, out, out_len) -> i32` | 按 `[start, end)` 截取并平移（`end_ms < 0` = 到结尾） |
 //!
 //! `duration_ms < 0` = 曲长未知。
+//!
+//! 失败一律只返回状态码、原因写进 `ffm_last_error`（`FfiError::report`），出参不交缓冲区：Dart 侧
+//! 全部经 `NativeCalls.callBytes` 调用，绑定里拿不到原始返回码。
 
 use super::embedded::{self, Embedded};
 use super::wire::{self, Writer};
-use crate::{guard, hand_over_bytes, slice_arg, status};
+use crate::{FfiError, guard, hand_over_bytes, slice_arg, status};
 
 unsafe fn str_arg<'a>(ptr: *const u8, len: usize) -> Result<&'a str, i32> {
     let b = slice_arg(ptr, len).ok_or(status::NULL_ARGUMENT)?;
@@ -59,17 +62,14 @@ pub unsafe extern "C" fn ffm_lyrics_parse(
                 hand_over_bytes(wire::encode(&t), out_ptr, out_len);
                 status::OK
             }
-            Err(msg) => {
-                hand_over_bytes(msg.into_bytes(), out_ptr, out_len);
-                status::BAD_INPUT
-            }
+            Err(msg) => FfiError::bad_input(msg).report(),
         }
     })
 }
 
 /// 内嵌歌词列表：`u32 count | (str key | str format | u32 rawLen | raw | u32 tlLen | timeline)*`。
 /// `key` 是来源键（`lyrics` / `unsyncedlyrics` / `sylt`），`raw` 是可回存 DB 的原文（SYLT 导出成
-/// 增强 LRC 文本）。读不了文件返回 -3（out 为错误信息）。
+/// 增强 LRC 文本）。读不了文件返回 `BAD_INPUT`（原因在 `ffm_last_error`）。
 ///
 /// # Safety
 /// 同 [ffm_lyrics_parse]。
@@ -92,8 +92,7 @@ pub unsafe extern "C" fn ffm_lyrics_embedded(
         let items = match embedded::read(std::path::Path::new(path)) {
             Ok(v) => v,
             Err(msg) => {
-                hand_over_bytes(msg.into_bytes(), out_ptr, out_len);
-                return status::BAD_INPUT;
+                return FfiError::bad_input(format!("embedded lyrics of {path}: {msg}")).report();
             }
         };
         let mut w = Writer::new();

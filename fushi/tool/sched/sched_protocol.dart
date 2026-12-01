@@ -136,7 +136,12 @@ const int kSchedProtocol = 1;
 /// reservation per admitted batch); there a slot someone else holds no
 /// longer ends a node's idleness, and a refusal rests the node
 /// (SchedRemoteFailureKind.memory).
-const int kSchedGeneration = 18;
+///
+/// 19: the admission by memory counts only for a job whose snapshot's
+/// worker_proc.sh admits (SchedJob.workerAdmitsMemory, read from the
+/// snapshot): an older snapshot keeps the older rule beside a slot someone
+/// else holds. Worker scripts wait for their children through wp_wait.
+const int kSchedGeneration = 19;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this
