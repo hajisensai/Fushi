@@ -1000,9 +1000,9 @@ class VideoPlayerController {
         t.lintAt(src, '_resolving = true'),
       ]);
     },
-    // 核实通过的写法：false、自己的出声开关形参（打开在途的意图 `_openIntent = play`，
-    // 落定时在 finally 里回落）、`@startsPlayback` 方法体里改写意图、开关为真的分支里
-    // （`if (play) { _playing = true; }`）、确定出声之后（`await p.play(); _playing =
+    // 核实通过的写法：false、自己的出声开关形参（打开在途的意图 `_openIntent = play`）、
+    // `@startsPlayback` 方法体里改写意图、开关为真的分支里（`if (play) { _playing =
+    // true; }`）、确定出声之后（`await p.play(); _playing =
     // true;`）、播放器报的状态（后端事件流经私有处理函数 + switch pattern、media_kit
     // `stream.playing` 经闭包）；暂停时两个被标字段在同一个块里一起回落；被标 getter 由
     // 它们经 `||` 组成；带开关的 `_open` 只在开关 / 落定时的意图为真时出声。
@@ -1089,9 +1089,105 @@ class VideoPlayerController {
 ''';
       await t.assertNoDiagnosticsInFile(t.writePackageFile(_videoLib, src));
     },
-    // 复审 wave1h 变异：开关快照 `_openPlays = play` 标成播放意图、之后从不清零，原位
-    // 重开拿它当开关——用户暂停后换音质照样出声。快照必须在落定（finally）时回落。
-    'intent_gateSnapshot_notResetOnSettle_reported': (_PlayTest t) async {
+    // 播放意图只有一份、按键那一刻同步写（复审 wave1j）：打开把开关写成持续的意图
+    // （`_wantPlay = play`，不在落定时清掉——落定后它就是「在播」的意图），暂停 / 停止
+    // 写回 false。开关为真即这次调用出声，所以按开关写意图与写在 `if (play)` 分支里同一
+    // 口径，核实通过。
+    'intent_gateWrittenAsPersistentIntent_clean': (_PlayTest t) async {
+      const String src = '''
+import 'package:media_kit/media_kit.dart';
+import '../playback/starts_playback.dart';
+
+class VideoPlayerController {
+  VideoPlayerController(this.p);
+  final Player p;
+  bool _sounding = false;
+  @playIntentState
+  bool _wantPlay = false;
+  @playIntentState
+  bool get playIntent => _wantPlay;
+  @startsPlayback
+  Future<void> play() async {
+    _wantPlay = true;
+    await p.play();
+    _sounding = true;
+  }
+  Future<void> pause() async {
+    _wantPlay = false;
+    _sounding = false;
+  }
+  Future<void> _open({@playbackGate required bool play}) async {
+    _wantPlay = play;
+    await p.open(1, play: play);
+  }
+  Future<void> seek() => _open(play: false);
+  Future<void> requality() => _open(play: playIntent);
+  bool get sounding => _sounding;
+}
+''';
+      await t.assertNoDiagnosticsInFile(t.writePackageFile(_videoLib, src));
+    },
+    // 意图跟着播放器自己报的播放态走（没有命令在途时，系统控制中心暂停 / 线控）：值是
+    // 后端事件流里的字段，写在比较它与当前意图的条件分支里，仍是播放器报的状态。复审
+    // wave1j 返修时的变异：字段的文档注释引用了事件处理函数（`[_onEvent]`），值流曾把
+    // 它当成 tear-off 到别处、处理函数的形参来源判成未知而误报。
+    'intent_followsReportedInBranch_clean': (_PlayTest t) async {
+      const String src = '''
+import '../playback/starts_playback.dart';
+
+abstract interface class Backend {
+  @startsPlayback
+  Future<void> go();
+  Stream<BackendEvent> get events;
+}
+sealed class BackendEvent {}
+final class BackendPlaying extends BackendEvent {
+  BackendPlaying(this.playing);
+  final bool playing;
+}
+class VideoPlayerController {
+  VideoPlayerController(this.make);
+  final Backend Function() make;
+  Backend? _b;
+  int _inFlight = 0;
+  int _gen = 0;
+  bool _sounding = false;
+  /// 没有命令在途时跟着后端走（[_onEvent]）：文档注释里的引用不是 tear-off。
+  @playIntentState
+  bool _wantPlay = false;
+  Backend _ensure() {
+    final Backend? existing = _b;
+    if (existing != null) return existing;
+    final Backend created = make();
+    _b = created;
+    created.events.listen(_onEvent);
+    return created;
+  }
+  void pause() {
+    _wantPlay = false;
+  }
+  void _onEvent(BackendEvent event) {
+    switch (event) {
+      case BackendPlaying(:final bool playing):
+        final bool follow = _inFlight == 0 && _wantPlay != playing;
+        if (_sounding == playing && !follow) return;
+        _sounding = playing;
+        if (follow) {
+          _gen++;
+          _wantPlay = playing;
+        }
+    }
+  }
+  Backend get backend => _ensure();
+  int get gen => _gen;
+}
+''';
+      await t.assertNoDiagnosticsInFile(t.writePackageFile(_videoLib, src));
+    },
+    // 复审 wave1h 变异：开关写成的意图 `_openPlays = play` 在暂停时没回落（只清了
+    // `_playing`），原位重开拿它当开关——用户暂停后换音质照样出声。按「同一对象的被标
+    // 字段在转移点一起回落」报在暂停那一处。
+    'intent_gateIntent_notDroppedOnPause_reported': (_PlayTest t) async {
       const String src = '''
 import 'package:media_kit/media_kit.dart';
 import '../playback/starts_playback.dart';
@@ -1104,6 +1200,9 @@ class VideoPlayerController {
   @playIntentState
   bool _openPlays = false;
   Future<void> pause() async {
+    _playing = false;
+  }
+  Future<void> stop() async {
     _playing = false;
     _openPlays = false;
   }
@@ -1118,7 +1217,7 @@ class VideoPlayerController {
 ''';
       final String path = t.writePackageFile(_videoLib, src);
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-        t.lintAt(src, '_openPlays = play'),
+        t.lint(src.indexOf('_playing = false;\n  }\n  Future<void> stop'), 16),
       ]);
     },
     // 出声之后写真、却从没有一处写回 false：播完 / 暂停后它仍读作「在播」。

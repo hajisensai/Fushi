@@ -1,11 +1,11 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../flow/value_flow.dart';
 import '../ledger/seek_landing_guess.dart';
 import '../ratchet.dart';
@@ -374,7 +374,7 @@ class _ValueSources {
       });
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   _Collector(this._sources);
 
   final _ValueSources _sources;
@@ -405,9 +405,6 @@ class _Collector extends RecursiveAstVisitor<void> {
     }
     return sites;
   }
-
-  @override
-  void visitComment(Comment node) {}
 
   @override
   void visitPostfixExpression(PostfixExpression node) {
@@ -888,7 +885,7 @@ class _Collector extends RecursiveAstVisitor<void> {
 
 /// 改写跨帧存活的数（int / double / num / `Duration` / `DateTime`，可空也算）：`=`、
 /// 复合赋值、`++` / `--`。
-class _StoredNumberWrites extends RecursiveAstVisitor<void> {
+class _StoredNumberWrites extends CodeVisitor {
   bool found = false;
 
   void _write(Element? element) {

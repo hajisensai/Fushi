@@ -1,11 +1,11 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../flow/value_flow.dart';
 import '../ledger/playback_play_sites.dart';
 import '../ratchet.dart';
@@ -77,12 +77,9 @@ import '../ratchet.dart';
 /// - 或者直接写在带 `@startsPlayback` 的方法体里（不进闭包）：调它本身就是一次计数过
 ///   的出声调用点，用户的「播放」就是意图（打开在途时按播放只改写意图）。
 ///
-/// 二、**停下时回落**（快照不能一直留着）：对每个这样变真的被标字段（值全来自播放器
+/// 二、**停下时回落**（意图不能一直留着）：对每个这样变真的被标字段（值全来自播放器
 /// 报告的除外，那本来就随播放器回落）——
 /// - 至少有一处在函数体里写回 `false`（声明处的初值不算）；
-/// - 写入的值取自所在调用自己的出声开关形参（「这次打开要不要出声」的快照）时，同一
-///   函数里写入点之后必须有 `try … finally`，`finally` 里把它写回 `false`——调用落定
-///   时快照随之失效（`finally` 里套 `if` 判代次的也算：被更晚的调用顶掉时意图归那次）；
 /// - **同一个类里被标字段一起回落**：任何一处（不在 `finally` 里的）把某个被标字段写成
 ///   `false` 的地方——暂停、停止、播完、失败这些播放态转移点——别的会变真的被标字段
 ///   也要在包住它的同一个语句块（或外层语句块）里写成 `false`。播放态转移点按「写入
@@ -107,7 +104,9 @@ import '../ratchet.dart';
 /// `else` 分支不按取反的条件认。一起回落按语句块包含判，不判路径（同一块里提前
 /// `return` 越过回落写入的看不出来）；把读到的值写回（不是字面量 `false`）不算转移点，
 /// 也不算回落；带开关的函数把出声交给定时器 / 回调稍后做（闭包、tear-off）开关核实
-/// 看不到。这些由引擎的行为测试兜底。
+/// 看不到。开关写进意图（`_wantPlay = play`）按「开关为真即这次调用出声」认，调用
+/// 最终没出声（打开失败 / 被更晚的打开顶掉）时意图有没有在那条路径上回落按路径判，
+/// 规则看不到——意图是持续状态、不在调用落定时清掉。这些由引擎的行为测试兜底。
 /// 出声经闭包字段 / 回调注入（`onReady: () => _player.play()` 交给别的
 /// 对象稍后调）、经 WebView 里的 JS（`video.play()`、MusicKit）规则看不到调用链；
 /// 前者由各控制器的行为测试守，后者在 Dart 侧的入口上手标（网页播放页的 `_play`）。
@@ -377,7 +376,7 @@ class PlaybackPlaySitesRule extends RatchetedRule {
 }
 
 /// 库里每个私有方法 / 顶层私有函数的函数体。
-class _PrivateBodies extends RecursiveAstVisitor<void> {
+class _PrivateBodies extends CodeVisitor {
   _PrivateBodies(this.bodies);
 
   final Map<Element, FunctionBody> bodies;
@@ -403,7 +402,7 @@ class _PrivateBodies extends RecursiveAstVisitor<void> {
   }
 }
 
-class _StartsSound extends RecursiveAstVisitor<void> {
+class _StartsSound extends CodeVisitor {
   _StartsSound(
     this.gates,
     this.privateStarters,
@@ -458,7 +457,7 @@ bool _isTearOff(SimpleIdentifier node, Element? element) {
 }
 
 /// 闭合性检查（见 [PlaybackPlaySitesRule] 文档）。
-class _Closure extends RecursiveAstVisitor<void> {
+class _Closure extends CodeVisitor {
   _Closure(
     this.gates,
     this.privateStarters,
@@ -573,15 +572,12 @@ class _Closure extends RecursiveAstVisitor<void> {
   );
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   _Collector(this.gates, this.uncounted);
 
   final _Gates gates;
   final bool Function(String kind) uncounted;
   final List<RuleSite> sites = <RuleSite>[];
-
-  @override
-  void visitComment(Comment node) {}
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
@@ -799,7 +795,7 @@ class _Gates {
 }
 
 /// 播放意图的核实（见 [PlaybackPlaySitesRule] 文档「播放意图要核实」）。
-class _IntentCheck extends RecursiveAstVisitor<void> {
+class _IntentCheck extends CodeVisitor {
   _IntentCheck(this.gates, this.unit, this.sites) {
     final Map<PropertyInducingElement, List<FlowWrite>> safeRises =
         <PropertyInducingElement, List<FlowWrite>>{};
@@ -846,33 +842,14 @@ class _IntentCheck extends RecursiveAstVisitor<void> {
         for (final FlowWrite w in marked[field]!)
           if (_fallsInBody(w)) w,
       ];
+      if (falls.isNotEmpty) continue;
       for (final FlowWrite w in e.value) {
-        if (falls.isEmpty) {
-          _report(
-            w.site,
-            '${field.name} is marked @playIntentState and can become true '
-            'here, but nothing ever writes it back to false, so it stays true '
-            'after playback stops.',
-          );
-          continue;
-        }
-        final Set<Element> gateParams = _gateParams(w.site);
-        final Expression? value = switch (w.value) {
-          ExpressionOrigin(:final Expression expression) => expression,
-          _ => null,
-        };
-        if (value != null &&
-            gateParams.isNotEmpty &&
-            _dependsOnGate(value, gateParams) &&
-            !falls.any((FlowWrite f) => _resetInFinallyAfter(f, w))) {
-          _report(
-            w.site,
-            "${field.name} is marked @playIntentState and snapshots this call's "
-            '@playbackGate, but is not written back to false in a finally '
-            'after this write, so the snapshot outlives the call (the open '
-            'settles, the user pauses) and keeps reading as play intent.',
-          );
-        }
+        _report(
+          w.site,
+          '${field.name} is marked @playIntentState and can become true '
+          'here, but nothing ever writes it back to false, so it stays true '
+          'after playback stops.',
+        );
       }
     }
     // 同一个类里被标字段一起回落：每个转移点（不在 finally 里写 false）上，别的会变真
@@ -952,21 +929,6 @@ class _IntentCheck extends RecursiveAstVisitor<void> {
     return null;
   }
 
-  static FunctionBody? _bodyOf(AstNode site) {
-    for (AstNode? n = site.parent; n != null; n = n.parent) {
-      if (n is FunctionBody) return n;
-    }
-    return null;
-  }
-
-  /// 回落写入 [fall] 在 [write] 之后、同一函数体里某个 `try` 的 `finally` 里。
-  static bool _resetInFinallyAfter(FlowWrite fall, FlowWrite write) {
-    final TryStatement? t = _finallyOf(fall.site);
-    return t != null &&
-        t.offset >= write.site.end &&
-        identical(_bodyOf(t), _bodyOf(write.site));
-  }
-
   /// 回落写入 [fall] 是一条语句，所在语句块（`{}` / `case` 的语句列表）包住转移点
   /// [transition]（同一函数体里）。
   static bool _alongside(FlowWrite fall, FlowWrite transition) {
@@ -977,29 +939,6 @@ class _IntentCheck extends RecursiveAstVisitor<void> {
     for (AstNode? n = transition.site.parent; n != null; n = n.parent) {
       if (identical(n, container)) return true;
       if (n is FunctionBody) return false;
-    }
-    return false;
-  }
-
-  /// [e] 的值来源里有 [gateParams] 里的出声开关形参（经 `||` / `&&` 组合也算）。
-  bool _dependsOnGate(Expression e, Set<Element> gateParams) {
-    for (final FlowSource s in gates.flow.sources(
-      e,
-      keep: gateParams.contains,
-    )) {
-      if (s.origin is! ExpressionOrigin) continue;
-      final Expression x = unwrapValue(s.at);
-      if (x is SimpleIdentifier &&
-          gateParams.contains(x.element?.baseElement)) {
-        return true;
-      }
-      if (x is BinaryExpression &&
-          (x.operator.type == TokenType.BAR_BAR ||
-              x.operator.type == TokenType.AMPERSAND_AMPERSAND) &&
-          (_dependsOnGate(x.leftOperand, gateParams) ||
-              _dependsOnGate(x.rightOperand, gateParams))) {
-        return true;
-      }
     }
     return false;
   }
@@ -1190,7 +1129,7 @@ class _IntentCheck extends RecursiveAstVisitor<void> {
 }
 
 /// 一段代码里（不进闭包）有确定出声的调用（[_Gates.certainStart]）。
-class _CertainStart extends RecursiveAstVisitor<void> {
+class _CertainStart extends CodeVisitor {
   _CertainStart(this.gates);
 
   final _Gates gates;
@@ -1206,7 +1145,7 @@ class _CertainStart extends RecursiveAstVisitor<void> {
 }
 
 /// 出声开关的核实（见 [PlaybackPlaySitesRule] 文档「出声开关要核实」）。
-class _GateContract extends RecursiveAstVisitor<void> {
+class _GateContract extends CodeVisitor {
   _GateContract(this.gates, this.starters, this.sites);
 
   final _Gates gates;
@@ -1332,7 +1271,7 @@ class _GateContract extends RecursiveAstVisitor<void> {
 
 /// 一段函数体里调用时就出声的每个调用（不进闭包、不算 tear-off）：解析到会出声的
 /// 方法且开关没关（[_Gates.siteKind]），或调到 [starters] 里的私有方法且开关没关。
-class _UngatedStarts extends RecursiveAstVisitor<void> {
+class _UngatedStarts extends CodeVisitor {
   _UngatedStarts(this.gates, this.starters, this.onStart);
 
   final _Gates gates;

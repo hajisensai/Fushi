@@ -1,11 +1,11 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../flow/value_flow.dart';
 import '../ledger/episode_session_threading.dart';
 import '../ratchet.dart';
@@ -280,7 +280,7 @@ class EpisodeSessionThreadingRule extends RatchetedRule {
 
 /// 库里每个可能派生当前一程的声明的「值来源」：getter 的函数体、方法 / 函数的返回
 /// 表达式、字段 / 顶层变量的初始化与每次 `=` 赋值的右边。
-class _Declarations extends RecursiveAstVisitor<void> {
+class _Declarations extends CodeVisitor {
   _Declarations(this.library);
 
   /// 被分析的库。字段快照只认本库声明的字段：别的库的字段（`VideoEpisodeState` 的
@@ -367,7 +367,7 @@ bool _returnsValue(Element? element) {
 }
 
 /// 一个函数体自己的 `return` 表达式（不进嵌套函数）。
-class _Returns extends RecursiveAstVisitor<void> {
+class _Returns extends CodeVisitor {
   _Returns(this.out);
 
   final List<Expression> out;
@@ -382,7 +382,7 @@ class _Returns extends RecursiveAstVisitor<void> {
   void visitFunctionExpression(FunctionExpression node) {}
 }
 
-class _ReadsCurrent extends RecursiveAstVisitor<void> {
+class _ReadsCurrent extends CodeVisitor {
   _ReadsCurrent(this.readers, {this.intoClosures = true});
 
   final Set<Element> readers;
@@ -422,15 +422,12 @@ bool _isPlainWrite(SimpleIdentifier node) {
       assignment.operator.type == TokenType.EQ;
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   _Collector(this.readers, this.flow);
 
   final Set<Element> readers;
   final LibraryValueFlow flow;
   final List<RuleSite> sites = <RuleSite>[];
-
-  @override
-  void visitComment(Comment node) {}
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
@@ -663,7 +660,7 @@ bool _alwaysExits(Statement s) => switch (s) {
 };
 
 /// [body] 里属于这一层（不在嵌套闭包里）的 `await` / `await for`。
-class _Awaits extends RecursiveAstVisitor<void> {
+class _Awaits extends CodeVisitor {
   _Awaits(this.body);
 
   final FunctionBody body;
@@ -688,7 +685,7 @@ class _Awaits extends RecursiveAstVisitor<void> {
 }
 
 /// 会话库里的成员声明（返回表达式与局部变量的值来自共用的 [LibraryValueFlow]）。
-class _SessionLibraryMembers extends RecursiveAstVisitor<void> {
+class _SessionLibraryMembers extends CodeVisitor {
   final Map<ExecutableElement, AstNode> declarations =
       <ExecutableElement, AstNode>{};
 
@@ -702,7 +699,7 @@ class _SessionLibraryMembers extends RecursiveAstVisitor<void> {
 
 /// 表达式的值来自可重新赋值的会话存储，或来自已派生的成员：局部变量按它得到过的值
 /// 展开，`x = v` 只看右边（左边是写，不是读），不进闭包。
-class _DerivesCurrent extends RecursiveAstVisitor<void> {
+class _DerivesCurrent extends CodeVisitor {
   _DerivesCurrent(this.derived, this.flow);
 
   final Set<Element> derived;

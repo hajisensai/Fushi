@@ -105,8 +105,8 @@ abstract final class PlaybackPlaySites {
   /// 播放意图没核实住：带 `@playIntentState` 的状态被写进了可能在没出声时为真的值
   /// （不是 false / 自己的播放意图 / 所在调用的出声开关 / 播放器报的状态，又不在确定
   /// 出声之后、也不在 `@startsPlayback` 方法体里），或被标的 getter 由这类值组成；或
-  /// 变真之后不回落（从不写回 false、开关快照没在 finally 里清掉、播放态转移点上没和
-  /// 同对象别的被标字段一起回落）——出声开关的豁免建在它上面，信错了就是没人数的出声
+  /// 变真之后不回落（从不写回 false、播放态转移点上没和同对象别的被标字段一起
+  /// 回落）——出声开关的豁免建在它上面，信错了就是没人数的出声
   /// 调用。不吃豁免。
   static const String intentState = 'intentState';
 

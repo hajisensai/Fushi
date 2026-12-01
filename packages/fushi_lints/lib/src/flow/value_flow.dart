@@ -1,8 +1,9 @@
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/token.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
+
+import '../code_visitor.dart';
 
 /// 一个库（含各 part）里「值在表达式之间怎么传」的单一实现，各规则共用。
 ///
@@ -367,7 +368,7 @@ Expression? _listenedStream(AstNode node) {
   return target != null && _isStream(target.staticType) ? target : null;
 }
 
-class _Collect extends RecursiveAstVisitor<void> {
+class _Collect extends CodeVisitor {
   _Collect(this.flow);
 
   final LibraryValueFlow flow;
@@ -708,7 +709,7 @@ class _Collect extends RecursiveAstVisitor<void> {
 }
 
 /// 一个函数体自己的 `return` 表达式（不进嵌套函数）。
-class _Returns extends RecursiveAstVisitor<void> {
+class _Returns extends CodeVisitor {
   _Returns(this.out);
 
   final List<Expression> out;
