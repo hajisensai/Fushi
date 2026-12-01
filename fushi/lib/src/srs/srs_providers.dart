@@ -87,6 +87,23 @@ final Provider<MiningDestination> miningDestinationProvider =
       ),
     );
 
+/// 本机落卡、不转发给已配对设备时落到哪里：挖词目标与 [miningDestinationProvider] 同一份（叠
+/// 本机作品会话），只是「制卡到已配对设备」不参与（[MiningInputs.forwardToPairedHost] = false）。
+/// 手机遥控本机视频页制卡（`remoteControlAnkiRepositoryProvider`）读它——遥控的就是这台，
+/// 卡必须落在这台，再按这台的挖词目标进 Anki 或复习。
+final Provider<MiningDestination> localMiningDestinationProvider =
+    Provider<MiningDestination>(
+      (Ref ref) => resolveMiningDestination(
+        MiningInputs(
+          srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
+          target: ref.watch(
+            appProvider.select((AppModel app) => app.srsMiningTarget),
+          ),
+          forwardToPairedHost: false,
+        ),
+      ),
+    );
+
 /// 替别的设备制卡（互联转发 / 读写出处笔记 / 游戏串流接收端）此刻落到哪里：挖词目标读激活
 /// 配置的值、不叠本机作品会话，也不再转发（与 [AppModel.hostMiningDestination] 同一组输入）。
 final Provider<MiningDestination> hostMiningDestinationProvider =

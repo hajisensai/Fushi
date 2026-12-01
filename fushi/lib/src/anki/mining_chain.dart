@@ -1,7 +1,8 @@
 /// 制卡装饰链的层序声明与唯一拼装函数（架构重构 K2 修正方案 (b)）。
 ///
 /// 此前 `ankiRepositoryProvider` / `hostMiningAnkiRepositoryProvider` / `_withSrsMining` /
-/// `AppModel.hostMiningRepositoryForView` / `_hostReviewMiningRepository` 各自手拼一条链，
+/// `AppModel.hostMiningRepositoryForView` / `_hostReviewMiningRepository` / 视频页遥控制卡的
+/// `_localAutoRepositionAnkiRepository` 各自手拼一条链，
 /// 层序（复习层在待发队列外面、自动重排不套在复习层外面、离线已制卡缓存最里层）只写在注释里。
 /// 现在层序是 [MiningChainLayer] 的枚举顺序，每种 [MiningDestination] × [MiningChainRole]
 /// 该有哪几层由 [miningChainLayers] 一处给出，[assembleMiningChain] 按声明顺序从内到外包；
@@ -36,6 +37,11 @@ enum MiningChainRole {
   /// 替别的设备 / 浏览器扩展 / 游戏串流接收端制卡：裸本机后端，不套待发队列（对端有自己的
   /// 队列，主机再排一次会让「送没送到」不确定），只按目标加复习层。
   host,
+
+  /// 手机遥控本机视频页制卡：卡落在**本机**（不转发给已配对设备——遥控的就是这台），跟着本机
+  /// 作品会话、带自动重排，但不进待发队列（失败要当场报回手机），按目标加复习层。目标由
+  /// `localMiningDestinationProvider`（不转发的解析）给出，到不了 [PairedHostDestination]。
+  remoteControl,
 }
 
 /// [destination] 在 [role] 这条链上的层（从内到外）。唯一的形状来源。
@@ -67,6 +73,18 @@ List<MiningChainLayer> miningChainLayers(
     // 主机侧解析恒不转发（[MiningInputs.forwardToPairedHost] = false），PairedHost 到不了这里；
     // 万一到了按裸本机后端处理。
     AnkiDestination() || PairedHostDestination() => const <MiningChainLayer>[],
+  },
+  MiningChainRole.remoteControl => switch (destination) {
+    ReviewDestination() => const <MiningChainLayer>[
+      MiningChainLayer.minedCache,
+      MiningChainLayer.autoReposition,
+      MiningChainLayer.review,
+    ],
+    // 不转发的解析到不了 PairedHost；万一到了按本机 Anki 处理。
+    AnkiDestination() || PairedHostDestination() => const <MiningChainLayer>[
+      MiningChainLayer.minedCache,
+      MiningChainLayer.autoReposition,
+    ],
   },
 };
 

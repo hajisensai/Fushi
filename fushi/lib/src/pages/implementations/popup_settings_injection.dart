@@ -39,6 +39,7 @@ import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/dictionary_language_css.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 
 /// Call-site-specific knobs for [buildPopupSettingsJs]. Everything that must be
 /// IDENTICAL between the in-app popup and the app-outside global-lookup window
@@ -1220,7 +1221,9 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   // 「在 Anki 中打开」↗ 经 SrsMiningAnkiRepository.openWordInAnki 打开的正是复习状态
   // 标记（「新卡」/「复习中」）打开的同一张笔记编辑页——两颗按钮去同一个地方，popup.js
   // 据此只留状态标记一颗。
-  final bool srsMiningToReview = appModel.miningDestination.landsInLocalReview;
+  final bool srsMiningToReview = popupOpensReviewNote(
+    appModel.miningDestination,
+  );
 
   final String slotKey =
       '${options.globalLookup}|${options.mobileExternal}'
@@ -1524,3 +1527,9 @@ List<String> popupExpandedDictionaryNames(AppModel appModel) => appModel
     .where((d) => d.isExplicitlyExpanded(JapaneseLanguage.instance))
     .map((d) => d.name)
     .toList();
+
+/// 弹窗词条头的「在 Anki 中打开」↗ 是不是打开复习笔记（只留复习状态标记一颗）：只看卡是否真落进
+/// **本机**复习（[MiningDestination.landsInLocalReview]）。转发给已配对设备时卡在主机，↗ 仍是
+/// Anki 的那颗（经转发仓库委派本地 Anki），即便本机挖词目标是复习。
+bool popupOpensReviewNote(MiningDestination destination) =>
+    destination.landsInLocalReview;

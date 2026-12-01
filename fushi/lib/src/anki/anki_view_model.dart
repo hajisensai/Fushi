@@ -815,10 +815,32 @@ final hostMiningAnkiRepositoryProvider = Provider<BaseAnkiRepository>((
   );
 });
 
-/// [assembleMiningChain] 的层构造（Riverpod 装配的两条链共用）。
+/// 手机遥控本机视频页制卡用的仓库（[MiningChainRole.remoteControl]）：卡落在本机、跟着本机作品
+/// 会话（[WorkScopedAnkiSettingsStore]，与普通制卡落同一个作品配置的牌组，反馈 kEFPY4cuKZ），
+/// 按本机挖词目标进 Anki 或复习（[localMiningDestinationProvider]，不随「制卡到已配对设备」
+/// 改道）。不进待发队列、不接后台制卡：失败要当场报回手机。
 ///
-/// [followWorkSession]：true = 本机制卡链，挖词目标 / 落点 / 复习副本跟着本机作品会话走；
-/// false = 替对端制卡链，一律按激活配置。
+/// 自动重排的调度器挂在这个 provider 上（不挂在视频页）：遥控打开收藏会替换页面，挂在页面上
+/// 会把未到期的重排一起丢掉。
+final Provider<BaseAnkiRepository> remoteControlAnkiRepositoryProvider =
+    Provider<BaseAnkiRepository>((Ref ref) {
+      final MiningDestination destination = ref.watch(
+        localMiningDestinationProvider,
+      );
+      return assembleMiningChain(
+        ref
+            .watch(platformServicesProvider)
+            .createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore()),
+        miningChainLayers(destination, MiningChainRole.remoteControl),
+        (MiningChainLayer layer, BaseAnkiRepository inner) =>
+            _wrapMiningLayer(ref, layer, inner, followWorkSession: true),
+      );
+    });
+
+/// [assembleMiningChain] 的层构造（Riverpod 装配的各条链共用）。
+///
+/// [followWorkSession]：true = 本机制卡链（含遥控本机制卡），挖词目标 / 落点 / 复习副本跟着本机
+/// 作品会话走；false = 替对端制卡链，一律按激活配置。
 ///
 /// [background]：本机制卡链路接上「后台制卡」开关（反馈 Rl00Di264R，每次制卡现读
 /// [AppModel.srsMiningBackground]）。替别的设备制卡不接：对端要确定的结果，不能回「已入队」。
@@ -1029,27 +1051,6 @@ int pendingMineCountOf(WidgetRef ref) =>
 /// 决定包不包，provider 就得 watch 它，而它存在 Anki 仓库的设置存储（Drift `anki_settings` 行）里
 /// （不是 Riverpod 状态）watch 不到，那样改开关得重启 app 才生效。
 BaseAnkiRepository _withAutoReposition(Ref ref, BaseAnkiRepository repo) {
-  final AnkiAutoRepositionWiring wiring = withAnkiAutoReposition(
-    repo,
-    showFailure: (String message) =>
-        FushiToast.showMine(msg: message, status: MineToastStatus.failed),
-  );
-  ref.onDispose(wiring.scheduler.dispose);
-  return wiring.repository;
-}
-
-/// 自动重排包装后的仓库与它的调度器；调度器的防抖 Timer 由持有方负责 dispose。
-typedef AnkiAutoRepositionWiring = ({
-  AutoRepositionAnkiRepository repository,
-  AnkiAutoRepositionScheduler scheduler,
-});
-
-/// [_withAutoReposition] 的无 Riverpod 版本：调用方自己决定调度器的生命周期与失败提示
-/// 的出口（视频页禁用 FushiToast，走 OSD）。失败原因一律进错误日志。
-AnkiAutoRepositionWiring withAnkiAutoReposition(
-  BaseAnkiRepository repo, {
-  required void Function(String message) showFailure,
-}) {
   final AnkiAutoRepositionScheduler scheduler = AnkiAutoRepositionScheduler(
     runner: AnkiDeckRepositionRunner(
       repo,
@@ -1066,13 +1067,14 @@ AnkiAutoRepositionWiring withAnkiAutoReposition(
         error,
         stack,
       );
-      showFailure(t.anki_reposition_auto_failed(deck: deckName));
+      FushiToast.showMine(
+        msg: t.anki_reposition_auto_failed(deck: deckName),
+        status: MineToastStatus.failed,
+      );
     },
   );
-  return (
-    repository: AutoRepositionAnkiRepository(inner: repo, scheduler: scheduler),
-    scheduler: scheduler,
-  );
+  ref.onDispose(scheduler.dispose);
+  return AutoRepositionAnkiRepository(inner: repo, scheduler: scheduler);
 }
 
 final ankiViewModelProvider = StateNotifierProvider<AnkiViewModel, AnkiUiState>(

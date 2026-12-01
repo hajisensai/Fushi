@@ -622,7 +622,8 @@ class WidgetSnapshotSource {
   /// （[miningDestinationProvider]）的 [MiningDestination.reviewsInFushi]——复习在 Fushi
   /// 复习里 → `fushi`，否则 → `anki`（复习模块关着时制卡恒发 Anki）。
   Future<WidgetSrsInput> _collectSrs(AppModel appModel, DateTime now) async {
-    if (!_ref.read(miningDestinationProvider).reviewsInFushi) {
+    if (widgetSrsProviderFor(_ref.read(miningDestinationProvider)) ==
+        WidgetSrsProvider.anki) {
       return WidgetSrsInput(
         provider: WidgetSrsProvider.anki,
         label: t.widget_label_provider_anki,

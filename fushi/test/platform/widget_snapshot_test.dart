@@ -53,7 +53,7 @@ void main() {
     WidgetModulesInput modules = const WidgetModulesInput(),
     WidgetImmersionInput immersion = const WidgetImmersionInput(),
     WidgetGoalsInput goals = const WidgetGoalsInput(),
-    WidgetSrsInput srs = const WidgetSrsInput(),
+    WidgetSrsInput srs = const WidgetSrsInput(provider: WidgetSrsProvider.anki),
     List<WidgetVocabInput> vocab = const <WidgetVocabInput>[],
     WidgetNowPlayingInput? nowPlaying,
     String day = today,
@@ -1210,18 +1210,16 @@ void main() {
         ),
       );
       expect(listOf(fushi['goals']).single, containsPair('value', '#40'));
-      for (final WidgetSrsProvider p in <WidgetSrsProvider>[
-        WidgetSrsProvider.anki,
-        WidgetSrsProvider.none,
-      ]) {
-        expect(
-          build(
-            goals: goals,
-            srs: WidgetSrsInput(provider: p, reviewedToday: 40),
-          )['goals'],
-          isEmpty,
-        );
-      }
+      expect(
+        build(
+          goals: goals,
+          srs: const WidgetSrsInput(
+            provider: WidgetSrsProvider.anki,
+            reviewedToday: 40,
+          ),
+        )['goals'],
+        isEmpty,
+      );
     });
   });
 
@@ -1261,10 +1259,9 @@ void main() {
       expect(mapOf(s['week'])['reviews'], 6);
     });
 
-    test('anki and none never carry Fushi counts, even if given', () {
+    test('anki never carries Fushi counts, even if given', () {
       for (final WidgetSrsProvider p in <WidgetSrsProvider>[
         WidgetSrsProvider.anki,
-        WidgetSrsProvider.none,
       ]) {
         final Map<String, Object?> s = build(
           srs: WidgetSrsInput(
