@@ -10820,8 +10820,7 @@
    "description": {
     "en": "Applies to in-app web browsing such as web manga, web novels and source login pages. Filter lists are downloaded and refreshed automatically.",
     "zh-CN": "作用于应用内的网页浏览，例如网页漫画、网页小说和在线源登录页。过滤列表会自动下载并定期更新。"
-   },
-   "default": false
+   }
   },
   {
    "key": "system.web_adblock_list.easylist",
@@ -10838,8 +10837,7 @@
    "description": {
     "en": "easylist.to",
     "zh-CN": "easylist.to"
-   },
-   "default": false
+   }
   },
   {
    "key": "system.web_adblock_list.easyprivacy",
@@ -10856,8 +10854,7 @@
    "description": {
     "en": "easylist.to",
     "zh-CN": "easylist.to"
-   },
-   "default": false
+   }
   },
   {
    "key": "system.web_adblock_list.adguard_chinese",
@@ -10874,8 +10871,7 @@
    "description": {
     "en": "filters.adtidy.org",
     "zh-CN": "filters.adtidy.org"
-   },
-   "default": false
+   }
   },
   {
    "key": "system.web_adblock_list.adguard_japanese",
@@ -10892,8 +10888,7 @@
    "description": {
     "en": "filters.adtidy.org",
     "zh-CN": "filters.adtidy.org"
-   },
-   "default": false
+   }
   },
   {
    "key": "system.web_adblock_update_now",
@@ -10924,8 +10919,7 @@
    "description": {
     "en": "Domains separated by commas or spaces; subdomains are included",
     "zh-CN": "用逗号或空格分隔域名，包含子域名"
-   },
-   "default": ""
+   }
   },
   {
    "key": "lookup.custom_css",
@@ -15890,8 +15884,7 @@
    "description": {
     "en": "Save cards on this device first and send them to Anki together later, instead of one at a time.",
     "zh-CN": "制卡先存在本机，之后一次性发送到 Anki，而不是每张单独发送"
-   },
-   "default": false
+   }
   },
   {
    "key": "card_creation.anki.cli.queue_undelivered_mines",
@@ -15908,8 +15901,7 @@
    "description": {
     "en": "When Anki can't be reached, save the card to Pending cards and send it later instead of reporting a failure",
     "zh-CN": "连不上 Anki 时不报失败，而是把卡存进「待发卡片」稍后补发"
-   },
-   "default": false
+   }
   },
   {
    "key": "card_creation.anki.cli.pending_mine_landing",
@@ -16018,7 +16010,6 @@
     "en": "Card creation › Anki › AnkiConnect",
     "zh-CN": "制卡 › Anki › AnkiConnect"
    },
-   "default": "localhost",
    "userOnly": true
   },
   {
@@ -16032,10 +16023,7 @@
    "path": {
     "en": "Card creation › Anki › AnkiConnect",
     "zh-CN": "制卡 › Anki › AnkiConnect"
-   },
-   "min": 1,
-   "max": 65535,
-   "default": 8765
+   }
   },
   {
    "key": "card_creation.anki.cli.connect_api_key",
@@ -16114,8 +16102,7 @@
    "description": {
     "en": "If AnkiConnect on this computer isn't responding when Fushi starts, open Anki desktop automatically.",
     "zh-CN": "启动时若本机 AnkiConnect 没有响应，就自动打开 Anki 桌面版。"
-   },
-   "default": false
+   }
   },
   {
    "key": "card_creation.anki.cli.desktop_executable",
@@ -16132,8 +16119,7 @@
    "description": {
     "en": "Not set. The system's default Anki will be used.",
     "zh-CN": "未设置，将使用系统默认的 Anki。"
-   },
-   "default": ""
+   }
   },
   {
    "key": "card_creation.anki.cli.desktop_executable_detect",
@@ -16178,8 +16164,6 @@
     "en": "Card creation › Anki › Deck",
     "zh-CN": "制卡 › Anki › 牌组"
    },
-   "options": [],
-   "default": "",
    "help": "牌组名（先用 fetch 刷新牌组列表）"
   },
   {
@@ -16194,8 +16178,6 @@
     "en": "Card creation › Anki › Deck",
     "zh-CN": "制卡 › Anki › 牌组"
    },
-   "options": [],
-   "default": "",
    "help": "笔记类型名（先用 fetch 刷新列表）；换笔记类型会重置字段映射"
   },
   {
@@ -16330,8 +16312,7 @@
    "description": {
     "en": "Reposition new cards by frequency about 30 seconds after the last card is mined.",
     "zh-CN": "最后一张卡制好约 30 秒后，自动按词频重排该牌组的新卡。"
-   },
-   "default": false
+   }
   },
   {
    "key": "card_creation.anki.cli.allow_duplicates",
@@ -16348,8 +16329,7 @@
    "description": {
     "en": "Skip duplicate check when adding cards",
     "zh-CN": "添加卡片时跳过重复检查"
-   },
-   "default": false
+   }
   },
   {
    "key": "card_creation.anki.cli.duplicate_scope",
@@ -16366,31 +16346,7 @@
    "description": {
     "en": "Which decks are searched when checking whether a card already exists. AnkiConnect only; AnkiDroid always searches the whole collection.",
     "zh-CN": "查询「这个词是否已经有卡」时搜索哪些卡组。仅 AnkiConnect（桌面 Anki）生效；AnkiDroid 始终整库查重。"
-   },
-   "options": [
-    {
-     "value": "deck",
-     "label": {
-      "en": "Selected deck (and its subdecks)",
-      "zh-CN": "所选卡组（含子卡组）"
-     }
-    },
-    {
-     "value": "deckRoot",
-     "label": {
-      "en": "Root deck (all subdecks)",
-      "zh-CN": "根卡组（含全部子卡组）"
-     }
-    },
-    {
-     "value": "collection",
-     "label": {
-      "en": "Whole collection",
-      "zh-CN": "整个收藏集"
-     }
-    }
-   ],
-   "default": "deck"
+   }
   },
   {
    "key": "card_creation.anki.cli.overwrite_scope",
@@ -16407,24 +16363,7 @@
    "description": {
     "en": "Which already-made cards the green ✓ can overwrite",
     "zh-CN": "绿色 ✓ 能覆写哪些已制卡片"
-   },
-   "options": [
-    {
-     "value": "latest",
-     "label": {
-      "en": "Latest card only",
-      "zh-CN": "仅最近一张"
-     }
-    },
-    {
-     "value": "all",
-     "label": {
-      "en": "All matching cards",
-      "zh-CN": "全部匹配的卡片"
-     }
-    }
-   ],
-   "default": "latest"
+   }
   },
   {
    "key": "card_creation.anki.cli.compact_glossaries",
@@ -16441,8 +16380,7 @@
    "description": {
     "en": "Use compact format for glossary entries",
     "zh-CN": "使用紧凑格式显示释义"
-   },
-   "default": false
+   }
   },
   {
    "key": "card_creation.anki.cli.tag_char_position",
@@ -16531,8 +16469,7 @@
    "description": {
     "en": "Added to every card, whichever profile is active.",
     "zh-CN": "无论当前是哪个配置，每张卡片都会添加。"
-   },
-   "default": ""
+   }
   },
   {
    "key": "card_creation.anki.cli.tags",
@@ -16549,8 +16486,7 @@
    "description": {
     "en": "Space-separated tags added to every card",
     "zh-CN": "空格分隔，每张卡片都会添加"
-   },
-   "default": ""
+   }
   },
   {
    "key": "card_creation.anki.cli.tag_include_hibiki",
@@ -16567,8 +16503,7 @@
    "description": {
     "en": "Mark every card mined by Fushi",
     "zh-CN": "为每张 Fushi 制出的卡片打上标记"
-   },
-   "default": true
+   }
   },
   {
    "key": "card_creation.anki.cli.tag_include_category",
@@ -16585,8 +16520,7 @@
    "description": {
     "en": "Books get \"book\", videos get \"video\", games get \"game\", music gets \"music\", manga gets \"manga\"",
     "zh-CN": "书籍标「book」、视频标「video」、游戏标「game」、音乐标「music」、漫画标「manga」"
-   },
-   "default": true
+   }
   },
   {
    "key": "card_creation.anki.cli.tag_nest_title_under_category",
@@ -16603,8 +16537,7 @@
    "description": {
     "en": "Book, show and game name tags become hierarchical tags such as video::<title>, so the Anki tag tree groups them under their category",
     "zh-CN": "书名、番名、游戏名标签输出为 video::<作品名> 这类层级标签，Anki 标签树里归到对应分类下"
-   },
-   "default": false
+   }
   },
   {
    "key": "card_creation.anki.cli.tag_book_name",
@@ -16635,52 +16568,7 @@
    "description": {
     "en": "Scales every Lapis font size; takes effect via \"Apply style to Anki\".",
     "zh-CN": "整体缩放 Lapis 卡片全部字号；点「应用样式到 Anki」后生效。"
-   },
-   "options": [
-    {
-     "value": "80",
-     "label": {
-      "en": "80%",
-      "zh-CN": "80%"
-     }
-    },
-    {
-     "value": "90",
-     "label": {
-      "en": "90%",
-      "zh-CN": "90%"
-     }
-    },
-    {
-     "value": "100",
-     "label": {
-      "en": "100%",
-      "zh-CN": "100%"
-     }
-    },
-    {
-     "value": "110",
-     "label": {
-      "en": "110%",
-      "zh-CN": "110%"
-     }
-    },
-    {
-     "value": "125",
-     "label": {
-      "en": "125%",
-      "zh-CN": "125%"
-     }
-    },
-    {
-     "value": "150",
-     "label": {
-      "en": "150%",
-      "zh-CN": "150%"
-     }
-    }
-   ],
-   "default": "100"
+   }
   },
   {
    "key": "card_creation.anki.cli.lapis_custom_css",
@@ -16694,7 +16582,6 @@
     "en": "Card creation › Anki › Lapis card style",
     "zh-CN": "制卡 › Anki › Lapis 卡片样式"
    },
-   "default": "",
    "help": "自定义 CSS 文本（多行建议走 --stdin）；写入后用 lapis_apply 才会推到 Anki"
   },
   {
@@ -16709,7 +16596,6 @@
     "en": "Card creation › Anki › Lapis card style",
     "zh-CN": "制卡 › Anki › Lapis 卡片样式"
    },
-   "default": "[]",
    "help": "JSON 数组，每项 {\"id\":\"b1\",\"anchor\":\"…\",\"fields\":[\"字段\"],\"rule\":{…}}；写入后用 lapis_apply 才会推到 Anki"
   },
   {
@@ -17479,8 +17365,7 @@
    "description": {
     "en": "Off by default. When on, Fushi scans at startup (at most once a week) and shows you the list first — nothing is deleted until you confirm.",
     "zh-CN": "默认关闭。打开后 Fushi 会在启动时扫描（最多每周一次）并展示清单。"
-   },
-   "default": false
+   }
   },
   {
    "key": "card_creation.anki.cli.dedup_auto_delete",
@@ -17497,8 +17382,7 @@
    "description": {
     "en": "Skips the confirmation dialog. Only byte-identical extra copies are ever removed and nothing is re-encoded, but deletion cannot be undone.",
     "zh-CN": "跳过确认弹窗。仍然只删字节完全相同的多余副本、绝不重编码，但删除不可撤销。"
-   },
-   "default": false
+   }
   },
   {
    "key": "card_creation.anki.cli.dedup_scan",

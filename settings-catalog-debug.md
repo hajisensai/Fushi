@@ -579,11 +579,11 @@ How to read this:
 | `system.web_browser_fullscreen_takeover` | Fushi handles video full screen | 网页全屏由 Fushi 接管 | Browsing | bool |  | `true` | Full screen stays inside the browser so Fushi subtitles and lookup keep working (iPhone no longer switches to the system player). Takes effect after reloading the page. |
 | `system.web_browser_fullscreen_auto_rotate` | Rotate to landscape in full screen | 全屏时横视频自动转横屏 | Browsing | bool |  | `true` | When off, holding the phone upright shows the video on top and the subtitle list below. · *only on android, ios* |
 | `system.web_browser_restore_tabs` | Restore tabs from last time | 恢复上次的标签页 | Browsing | bool |  | `true` | Incognito tabs are never restored |
-| `system.web_adblock_enabled` | Block ads and trackers on web pages | 拦截网页广告与跟踪器 | Web ad blocking | bool |  | `false` | Applies to in-app web browsing such as web manga, web novels and source login pages. Filter lists are downloaded and refreshed automatically. |
-| `system.web_adblock_list.easylist` | EasyList | EasyList | Web ad blocking | bool |  | `false` | easylist.to |
-| `system.web_adblock_list.easyprivacy` | EasyPrivacy | EasyPrivacy | Web ad blocking | bool |  | `false` | easylist.to |
-| `system.web_adblock_list.adguard_chinese` | AdGuard Chinese | AdGuard Chinese | Web ad blocking | bool |  | `false` | filters.adtidy.org |
-| `system.web_adblock_list.adguard_japanese` | AdGuard Japanese | AdGuard Japanese | Web ad blocking | bool |  | `false` | filters.adtidy.org |
+| `system.web_adblock_enabled` | Block ads and trackers on web pages | 拦截网页广告与跟踪器 | Web ad blocking | bool |  |  | Applies to in-app web browsing such as web manga, web novels and source login pages. Filter lists are downloaded and refreshed automatically. |
+| `system.web_adblock_list.easylist` | EasyList | EasyList | Web ad blocking | bool |  |  | easylist.to |
+| `system.web_adblock_list.easyprivacy` | EasyPrivacy | EasyPrivacy | Web ad blocking | bool |  |  | easylist.to |
+| `system.web_adblock_list.adguard_chinese` | AdGuard Chinese | AdGuard Chinese | Web ad blocking | bool |  |  | filters.adtidy.org |
+| `system.web_adblock_list.adguard_japanese` | AdGuard Japanese | AdGuard Japanese | Web ad blocking | bool |  |  | filters.adtidy.org |
 | `system.web_adblock_update_now` | Update filter lists now | 立即更新过滤列表 | Web ad blocking | action |  |  |  |
 | `system.web_adblock_allowlist` | Sites not to block | 不拦截的网站 | Web ad blocking | text |  |  | Domains separated by commas or spaces; subdomains are included |
 
@@ -675,18 +675,18 @@ How to read this:
 | `models.tts_fallback_speed` | Fallback voice speed | 兜底发音倍速 | Pronunciation fallback | number | 0.25 – 3.0 | `1.0` | Playback speed of TTS word pronunciations (pitch preserved), independent of audiobook speed. |
 | `card_creation.anki.cli.fetch` | Refresh decks & note types | 刷新牌组与笔记类型 | Anki › Anki | action |  |  | After creating or renaming a deck or note type in Anki, tap here to refresh. |
 | `card_creation.anki.cli.create_lapis` | Create and use Lapis | 创建并选用 Lapis | Anki › Anki | action |  |  | Adds the Lapis note type and a Lapis deck to Anki, then selects them as the mining target. |
-| `card_creation.anki.cli.batch_mining` | Batch mining | 批量制卡 | Anki › Anki | bool |  | `false` | Save cards on this device first and send them to Anki together later, instead of one at a time. |
-| `card_creation.anki.cli.queue_undelivered_mines` | Hold cards when Anki is unreachable | 连不上 Anki 时暂存卡片 | Anki › Anki | bool |  | `false` | When Anki can't be reached, save the card to Pending cards and send it later instead of reporting a failure |
+| `card_creation.anki.cli.batch_mining` | Batch mining | 批量制卡 | Anki › Anki | bool |  |  | Save cards on this device first and send them to Anki together later, instead of one at a time. |
+| `card_creation.anki.cli.queue_undelivered_mines` | Hold cards when Anki is unreachable | 连不上 Anki 时暂存卡片 | Anki › Anki | bool |  |  | When Anki can't be reached, save the card to Pending cards and send it later instead of reporting a failure |
 | `card_creation.anki.cli.pending_mine_landing` | Receive cards from other devices | 接收其他设备的卡片 | Anki › Anki | action |  |  | Cards mined on devices without Anki are passed to this device through sync (such as Google Drive or WebDAV) and added to Anki here. Only one device receives them at a time. |
 | `card_creation.anki.cli.pending_mines` | Pending cards | 待发卡片 | Anki › Anki | action |  |  | Cards saved while Anki was unreachable or while batch mining was on |
 | `card_creation.anki.cli.srs_mining_target` | Mining target | 挖词目标 | Anki › Anki | choice | `anki`, `srs` | `anki` | Where a card goes when you mine a word |
 | `card_creation.anki.cli.srs_mining_background` | Background card creation | 后台制卡 | Anki › Anki | bool |  | `false` | Creating a card returns right away; cards are written to Fushi review one by one in the background, and a failure is reported in a notice |
-| `card_creation.anki.cli.connect_host` | Host | 主机 | Anki › AnkiConnect | text |  | `localhost` | *user only* |
-| `card_creation.anki.cli.connect_port` | Port | 端口 | Anki › AnkiConnect | number | 1 – 65535 | `8765` |  |
+| `card_creation.anki.cli.connect_host` | Host | 主机 | Anki › AnkiConnect | text |  |  | *user only* |
+| `card_creation.anki.cli.connect_port` | Port | 端口 | Anki › AnkiConnect | number |  |  |  |
 | `card_creation.anki.cli.connect_api_key` | API Key | API 密钥 | Anki › AnkiConnect | secret |  |  | Required for remote AnkiConnect; must match the key configured in the add-on · *user only* |
 | `card_creation.anki.cli.connect_port_auto_fix` | Switch to a free port | 换一个空闲端口 | Anki › AnkiConnect | action |  |  | Picks a free port and writes it to both Fushi and the AnkiConnect add-on config. Restart Anki to apply. · *only on windows, macos* |
 | `card_creation.anki.cli.connect_addon_install` | Install AnkiConnect | 安装 AnkiConnect | Anki › AnkiConnect | action |  |  | Downloads AnkiConnect from AnkiWeb and hands it to the running Anki. Anki will ask you to confirm, then advise a restart. · *only on windows* |
-| `card_creation.anki.cli.desktop_auto_launch` | Launch Anki when Fushi starts | 启动 Fushi 时自动启动 Anki | Anki › AnkiConnect | bool |  | `false` | If AnkiConnect on this computer isn't responding when Fushi starts, open Anki desktop automatically. |
+| `card_creation.anki.cli.desktop_auto_launch` | Launch Anki when Fushi starts | 启动 Fushi 时自动启动 Anki | Anki › AnkiConnect | bool |  |  | If AnkiConnect on this computer isn't responding when Fushi starts, open Anki desktop automatically. |
 | `card_creation.anki.cli.desktop_executable` | Anki program | Anki 程序路径 | Anki › AnkiConnect | text |  |  | Not set. The system's default Anki will be used. |
 | `card_creation.anki.cli.desktop_executable_detect` | Detect from running Anki | 从运行中的 Anki 检测 | Anki › AnkiConnect | action |  |  | *only on windows* |
 | `card_creation.anki.cli.desktop_launch` | Launch Anki now | 立即启动 Anki | Anki › AnkiConnect | action |  |  |  |
@@ -695,24 +695,24 @@ How to read this:
 | `card_creation.anki.cli.reposition_preview` | Reorder new cards by frequency · Preview | 按词频重排新卡 · 预览 | Anki › Deck | action |  |  | Rewrites the learning order of a deck's new cards so common words come first. Review cards are never touched. |
 | `card_creation.anki.cli.reposition` | Reorder new cards by frequency | 按词频重排新卡 | Anki › Deck | action |  |  | Rewrites the learning order of a deck's new cards so common words come first. Review cards are never touched. · *destructive* |
 | `card_creation.anki.cli.reposition_undo` | Undo last reorder | 撤销上次重排 | Anki › Deck | action |  |  | Restores the positions saved before the last reorder (). Cards studied since then are left alone. · *destructive* |
-| `card_creation.anki.cli.reposition_auto` | Auto-reposition after mining | 制卡后自动重排 | Anki › Deck | bool |  | `false` | Reposition new cards by frequency about 30 seconds after the last card is mined. |
-| `card_creation.anki.cli.allow_duplicates` | Allow duplicates | 允许重复 | Anki › Deck | bool |  | `false` | Skip duplicate check when adding cards |
-| `card_creation.anki.cli.duplicate_scope` | Duplicate check scope | 查重范围 | Anki › Deck | choice | `deck`, `deckRoot`, `collection` | `deck` | Which decks are searched when checking whether a card already exists. AnkiConnect only; AnkiDroid always searches the whole collection. |
-| `card_creation.anki.cli.overwrite_scope` | Overwrite range | 覆写范围 | Anki › Deck | choice | `latest`, `all` | `latest` | Which already-made cards the green ✓ can overwrite |
-| `card_creation.anki.cli.compact_glossaries` | Compact glossaries | 紧凑释义 | Anki › Deck | bool |  | `false` | Use compact format for glossary entries |
+| `card_creation.anki.cli.reposition_auto` | Auto-reposition after mining | 制卡后自动重排 | Anki › Deck | bool |  |  | Reposition new cards by frequency about 30 seconds after the last card is mined. |
+| `card_creation.anki.cli.allow_duplicates` | Allow duplicates | 允许重复 | Anki › Deck | bool |  |  | Skip duplicate check when adding cards |
+| `card_creation.anki.cli.duplicate_scope` | Duplicate check scope | 查重范围 | Anki › Deck | choice |  |  | Which decks are searched when checking whether a card already exists. AnkiConnect only; AnkiDroid always searches the whole collection. |
+| `card_creation.anki.cli.overwrite_scope` | Overwrite range | 覆写范围 | Anki › Deck | choice |  |  | Which already-made cards the green ✓ can overwrite |
+| `card_creation.anki.cli.compact_glossaries` | Compact glossaries | 紧凑释义 | Anki › Deck | bool |  |  | Use compact format for glossary entries |
 | `card_creation.anki.cli.tag_char_position` | Write mining position to MiscInfo | 制卡位置写入 MiscInfo | Anki › Deck | bool |  | `false` | Records how many characters into the book each card was mined in the MiscInfo field (Lapis), or in a field named MiscInfo / Source on other note types; nothing is written when there is none. Not added as a tag. |
 | `card_creation.anki.cli.notice_success` | Show mining confirmations | 制卡成功提示 | Anki › Deck | bool |  | `true` | Show a notification when a card is added, being created, or saved to pending cards. Failures and missing-audio warnings are always shown. |
 | `card_creation.anki.cli.notice_duplicate` | Show duplicate-card notices | 重复制卡提示 | Anki › Deck | bool |  | `true` | Show a notification when a card is skipped because it is already in Anki. |
 | `card_creation.anki.cli.backup_import` | Import Anki backup for duplicate check | 导入 Anki 备份用于查重 | Anki › Deck | action |  |  | 0 words imported. Export a .colpkg or .apkg backup from AnkiMobile and import it here so lookups recognize cards already in Anki. Re-import now and then to stay current. |
 | `card_creation.anki.cli.global_tags` | Tags for all profiles | 全局标签 | Anki › Default tags | text |  |  | Added to every card, whichever profile is active. |
 | `card_creation.anki.cli.tags` | Tags | 标签 | Anki › Default tags | text |  |  | Space-separated tags added to every card |
-| `card_creation.anki.cli.tag_include_hibiki` | Add "fushi" tag | 添加「fushi」标签 | Anki › Default tags | bool |  | `true` | Mark every card mined by Fushi |
-| `card_creation.anki.cli.tag_include_category` | Add source category tag | 添加来源分类标签 | Anki › Default tags | bool |  | `true` | Books get "book", videos get "video", games get "game", music gets "music", manga gets "manga" |
-| `card_creation.anki.cli.tag_nest_title_under_category` | Nest title tags under the category tag | 作品名标签挂在分类标签下 | Anki › Default tags | bool |  | `false` | Book, show and game name tags become hierarchical tags such as video::<title>, so the Anki tag tree groups them under their category |
+| `card_creation.anki.cli.tag_include_hibiki` | Add "fushi" tag | 添加「fushi」标签 | Anki › Default tags | bool |  |  | Mark every card mined by Fushi |
+| `card_creation.anki.cli.tag_include_category` | Add source category tag | 添加来源分类标签 | Anki › Default tags | bool |  |  | Books get "book", videos get "video", games get "game", music gets "music", manga gets "manga" |
+| `card_creation.anki.cli.tag_nest_title_under_category` | Nest title tags under the category tag | 作品名标签挂在分类标签下 | Anki › Default tags | bool |  |  | Book, show and game name tags become hierarchical tags such as video::<title>, so the Anki tag tree groups them under their category |
 | `card_creation.anki.cli.tag_book_name` | Auto-add work title to tags | 自动添加作品名到标签 | Anki › Default tags | bool |  | `true` |  |
-| `card_creation.anki.cli.lapis_font_scale` | Card font scale | 卡片字号缩放 | Anki › Lapis card style | choice | `80`, `90`, `100`, `110`, `125`, `150` | `100` | Scales every Lapis font size; takes effect via "Apply style to Anki". |
+| `card_creation.anki.cli.lapis_font_scale` | Card font scale | 卡片字号缩放 | Anki › Lapis card style | choice |  |  | Scales every Lapis font size; takes effect via "Apply style to Anki". |
 | `card_creation.anki.cli.lapis_custom_css` | Visual editor · CSS | 可视化编辑 · CSS | Anki › Lapis card style | text |  |  | 自定义 CSS 文本（多行建议走 --stdin）；写入后用 lapis_apply 才会推到 Anki |
-| `card_creation.anki.cli.lapis_custom_blocks` | Visual editor · blocks | 可视化编辑 · blocks | Anki › Lapis card style | text |  | `[]` | JSON 数组，每项 {"id":"b1","anchor":"…","fields":["字段"],"rule":{…}}；写入后用 lapis_apply 才会推到 Anki |
+| `card_creation.anki.cli.lapis_custom_blocks` | Visual editor · blocks | 可视化编辑 · blocks | Anki › Lapis card style | text |  |  | JSON 数组，每项 {"id":"b1","anchor":"…","fields":["字段"],"rule":{…}}；写入后用 lapis_apply 才会推到 Anki |
 | `card_creation.anki.cli.lapis_visual_editor` | Visual editor | 可视化编辑 | Anki › Lapis card style | action |  |  | Preview the Lapis card, then change each area's style, position and field mapping without writing CSS. |
 | `card_creation.anki.cli.lapis_apply` | Apply style to Anki | 应用样式到 Anki | Anki › Lapis card style | action |  |  |  |
 | `card_creation.anki.cli.lapis_backup` | Back up Lapis template | 备份 Lapis 模板 | Anki › Lapis card style | action |  |  |  |
@@ -738,8 +738,8 @@ How to read this:
 | `card_creation.anki.cli.gal_mining_still_format` | Game card screenshot format | 游戏卡片截图格式 | Anki › Card media | choice | `jpg`, `png` | `jpg` | *only on windows* |
 | `card_creation.anki.cli.gal_mining_audio_mode` | Game card sentence audio | 游戏卡片句子音频 | Anki › Card media | choice | `auto`, `maxLength`, `fixedLength`, `off` | `auto` | For games without voice acting only background music can be captured. Limit its length or skip it. The game's own voice files are never trimmed. · *only on windows* |
 | `card_creation.anki.cli.gal_mining_audio_seconds` | Game card audio length | 游戏卡片音频时长 | Anki › Card media | number | 1.0 – 60.0 | `8.0` | Used by Max length and Fixed length. Fixed length pads shorter audio with silence. · *only on windows* |
-| `card_creation.anki.cli.dedup_auto` | Automatic processing | 自动处理 | Anki › Anki media storage optimization | bool |  | `false` | Off by default. When on, Fushi scans at startup (at most once a week) and shows you the list first — nothing is deleted until you confirm. |
-| `card_creation.anki.cli.dedup_auto_delete` | Delete automatically without asking | 自动直接删除（不再询问） | Anki › Anki media storage optimization | bool |  | `false` | Skips the confirmation dialog. Only byte-identical extra copies are ever removed and nothing is re-encoded, but deletion cannot be undone. |
+| `card_creation.anki.cli.dedup_auto` | Automatic processing | 自动处理 | Anki › Anki media storage optimization | bool |  |  | Off by default. When on, Fushi scans at startup (at most once a week) and shows you the list first — nothing is deleted until you confirm. |
+| `card_creation.anki.cli.dedup_auto_delete` | Delete automatically without asking | 自动直接删除（不再询问） | Anki › Anki media storage optimization | bool |  |  | Skips the confirmation dialog. Only byte-identical extra copies are ever removed and nothing is re-encoded, but deletion cannot be undone. |
 | `card_creation.anki.cli.dedup_scan` | Scan for duplicates (no changes) | 扫描重复项（不做改动） | Anki › Anki media storage optimization | action |  |  |  |
 | `card_creation.anki.cli.dedup_run` | Deduplicate now | 立即去重 | Anki › Anki media storage optimization | action |  |  | Scans first and lists exactly what would be deleted; nothing is removed until you confirm. · *destructive* |
 | `card_creation.anki.cli.field_mappings` | Field mappings | 字段映射 | Anki › Field mappings | list |  |  |  |
