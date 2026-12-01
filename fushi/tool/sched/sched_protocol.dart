@@ -107,7 +107,16 @@ const int kSchedProtocol = 1;
 /// tool / dir; worker_analyze.sh reads `<tool> <dir>` and then the paths on
 /// stdin); a generation-11 client's analyze still goes out in its old form
 /// (SchedAnalyzeWork.legacy).
-const int kSchedGeneration = 12;
+///
+/// 13: remote nodes have a memory budget (defaultHeavyBudgetMb of the RAM
+/// their probe reports as `mem_total_mb`) and a remote task books its job's
+/// memory against it, as a local one does; before, remote tasks booked 0 MB
+/// and self-linux (16 GB, no swap, 2 slots) OOM-killed the analysis server
+/// of a full analyze that ran next to a test batch (exit 247).
+///
+/// 14: an analyze on another machine books by that machine's OS
+/// (schedAnalyzeBookMbOn), not the number its client measured here.
+const int kSchedGeneration = 14;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this

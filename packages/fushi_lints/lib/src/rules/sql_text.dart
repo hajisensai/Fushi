@@ -8,9 +8,10 @@
 library;
 
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
+
+import '../code_visitor.dart';
 
 /// 求值时代替运行期值的占位记号（源码里的 SQL 不会含 NUL）。
 const String sqlRuntimeValue = '\u0000';
@@ -385,7 +386,7 @@ final class SqlSinks {
 }
 
 /// 一个库里每个元素（归一到变量）被读 / 调用的名字节点。
-class _ReadIndex extends RecursiveAstVisitor<void> {
+class _ReadIndex extends CodeVisitor {
   final Map<Element, List<SimpleIdentifier>> reads =
       <Element, List<SimpleIdentifier>>{};
 
@@ -398,7 +399,7 @@ class _ReadIndex extends RecursiveAstVisitor<void> {
 }
 
 /// 一个编译单元里有初始化式的 final（非 late、非 const）变量 → 初始化式。
-class FinalInitializers extends RecursiveAstVisitor<void> {
+class FinalInitializers extends CodeVisitor {
   final Map<Element, Expression> map = <Element, Expression>{};
 
   @override

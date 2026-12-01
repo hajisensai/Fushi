@@ -1,10 +1,10 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/preferences_via_prefs_core.dart';
 import '../ratchet.dart';
 import 'not_loaded_throws.dart';
@@ -352,7 +352,7 @@ final class _LoadStateFlow {
 }
 
 /// 传播目标与流进它的表达式：变量的初始化式、赋值右边、函数的返回值。
-class _FlowTargets extends RecursiveAstVisitor<void> {
+class _FlowTargets extends CodeVisitor {
   final List<(Element, AstNode)> items = <(Element, AstNode)>[];
 
   void _add(Element? target, AstNode expr) {
@@ -399,7 +399,7 @@ class _FlowTargets extends RecursiveAstVisitor<void> {
 }
 
 /// 一个函数体自己的 `return e`（闭包与局部函数的不算）。
-class _Returns extends RecursiveAstVisitor<void> {
+class _Returns extends CodeVisitor {
   final List<Expression> values = <Expression>[];
 
   @override
@@ -412,7 +412,7 @@ class _Returns extends RecursiveAstVisitor<void> {
   }
 }
 
-class _Finder extends RecursiveAstVisitor<void> {
+class _Finder extends CodeVisitor {
   _Finder(this.flow);
 
   final _LoadStateFlow flow;
@@ -427,7 +427,7 @@ class _Finder extends RecursiveAstVisitor<void> {
   }
 }
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   _Collector(this.path, this.sqlText, this.flow, this.throws, this.sinks);
 
   final String path;

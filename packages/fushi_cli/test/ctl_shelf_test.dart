@@ -384,6 +384,51 @@ void main() {
       );
     });
 
+    test('各层的异常翻译并列：按接上的顺序问，第一个认得的为准；门与声明不受影响', () async {
+      Object? thrown;
+      CtlFailure? subsystem(Object error) => error is FormatException
+          ? const CtlFailure(409, 'conflict', 'store closed')
+          : null;
+      CtlFailure? host(Object error) =>
+          error is StateError || error is FormatException
+          ? const CtlFailure(422, 'rejected', 'read-only')
+          : null;
+      bool open = true;
+      final CtlRoute route =
+          CtlRoute.post(
+              '/api/admin/layered',
+              (CtlCall call) async => throw thrown!,
+              availability: () => open
+                  ? const OpAvailability.available()
+                  : const OpAvailability.unavailable(
+                      'off',
+                      'module off',
+                      'module off',
+                      (status: 403, error: 'module_off'),
+                    ),
+            )
+            ..bindFailureTranslator(subsystem)
+            ..bindFailureTranslator(host)
+            // 同一个翻译重复接只算一次。
+            ..bindFailureTranslator(subsystem);
+      expect(route.translatesWith(subsystem), isTrue);
+      expect(route.translatesWith(host), isTrue);
+      expect(route.translatesWith((Object _) => null), isFalse);
+      const CtlCall call = CtlCall(method: 'POST', path: '/api/admin/layered');
+      Matcher code(String c) => throwsA(
+        isA<CtlFailure>().having((CtlFailure f) => f.code, 'code', c),
+      );
+      thrown = const FormatException('closed');
+      await expectLater(route.invoke(call), code('conflict'));
+      thrown = StateError('readonly');
+      await expectLater(route.invoke(call), code('rejected'));
+      thrown = ArgumentError('other');
+      await expectLater(route.invoke(call), throwsA(isA<ArgumentError>()));
+      // 接翻译不重建路由：可用性门照样在。
+      open = false;
+      await expectLater(route.invoke(call), code('module_off'));
+    });
+
     test('路径怎么对由路由的 paths 声明定：span 按字面，尾斜杠、连续斜杠不等于原路径', () {
       Future<Object?> echo(CtlCall call) async => call.params['id'];
       final CtlRoute loose = CtlRoute.get('/api/admin/things', echo);

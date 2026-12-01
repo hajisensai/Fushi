@@ -1,10 +1,10 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../code_visitor.dart';
 import '../ledger/reader_position_single_writer.dart';
 import '../ratchet.dart';
 import 'sql_text.dart';
@@ -143,7 +143,7 @@ const Set<String> _valueTypes = <String>{
 /// `PositionSampleToken` 是 record typedef：认别名。
 const String _tokenAlias = 'PositionSampleToken';
 
-class _Collector extends RecursiveAstVisitor<void> {
+class _Collector extends CodeVisitor {
   _Collector({
     required this.pageLayer,
     required this.storeFile,

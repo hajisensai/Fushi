@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -5,6 +6,10 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
@@ -354,6 +359,53 @@ void main() {
     )!;
     expect(parsed.chapters, hasLength(1));
     expect(parsed.chapters.single.key, '/c/1');
+  });
+
+  // BUG-5729：来源回看结束时 `_continueSourceReading` fire-and-forget 地选章；章已被源刷新移出章表时
+  // selectChapter 抛 OnlineMangaChapterNotListed，以前没人接，成了未处理异步错误、用户什么也看不到。
+  // 现在走导航边界：不冒未处理错误、给出提示。
+  testWidgets('选的章已不在章表上：导航边界接住、提示「章节已不在列表」，不冒未处理异步错误', (
+    WidgetTester tester,
+  ) async {
+    final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
+    FushiToast.navigatorKey = navigator;
+    addTearDown(FushiToast.debugReset);
+    await tester.pumpWidget(
+      MaterialApp(navigatorKey: navigator, home: const SizedBox()),
+    );
+    await tester.runAsync(() async {
+      final EpubBookRow row = await service.add(entryFor(chapters: chapters));
+      final OnlineMangaLibraryEntry parsed = OnlineMangaLibraryEntry.tryParse(
+        row.sourceMetadata,
+      )!;
+      // 和页面一样 fire-and-forget；边界漏接的话这里就是区外的未处理异步错误，测试红。
+      final Future<void> navigation = guardMangaChapterNavigation(
+        'continueSourceReading',
+        () => service.selectChapter(
+          bookKey: row.bookKey,
+          entry: parsed,
+          chapterKey: '/chapter/removed-by-refresh',
+        ),
+        mounted: () => true,
+      );
+      unawaited(navigation);
+      await navigation;
+    });
+    await tester.pump();
+    expect(find.text(t.manga_reader_chapter_not_listed), findsOneWidget);
+    FushiToast.debugReset();
+    await tester.pumpAndSettle();
+  });
+
+  test('导航边界只接运行期失败：编程错误（Error）照常上抛', () async {
+    await expectLater(
+      guardMangaChapterNavigation(
+        'x',
+        () async => throw StateError('bug'),
+        mounted: () => false,
+      ),
+      throwsStateError,
+    );
   });
 
   test('选章不再清零 reader_positions（换章不丢上一章进度）', () async {
