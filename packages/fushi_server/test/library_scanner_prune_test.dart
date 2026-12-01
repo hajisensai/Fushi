@@ -50,7 +50,11 @@ void main() {
         extractCovers: false,
         pruneMissing: prune,
       ).scanAll(<LibraryRootConfig>[
-        LibraryRootConfig(id: 'v', path: libraryRoot.path, kind: 'video'),
+        LibraryRootConfig(
+          id: 'v',
+          path: libraryRoot.path,
+          kind: SourceLibraryKind.video,
+        ),
       ]);
 
   test('删掉视频文件后重扫：回收该行与挂在其上的刮削资料', () async {

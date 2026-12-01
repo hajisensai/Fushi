@@ -1458,7 +1458,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     // addLocalFolderAsSource 同一个函数，去重判据也同一个）。
     await claimLocalSourceRootAsManual(
       _db,
-      widget.kind.dbValue,
+      widget.kind,
       norm,
       existing
           .where((SourceLibraryRow r) => sameLocalSourceRoot(r, norm))
@@ -1557,7 +1557,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       summary = await _whileTempSourceScans(
         (void Function(int sourceId) onScanning) => importLocalFolderOnceAt(
           db: _db,
-          mediaKind: widget.kind.dbValue,
+          kind: widget.kind,
           path: path,
           videoGroupingMode: groupingMode,
           bookmark: bookmark,

@@ -230,11 +230,12 @@ class LibraryScanner {
         );
         continue;
       }
-      final SourceLibraryKind? kind = SourceLibraryKind.tryParse(root.kind);
-      if (kind == null || !kind.isHostedOn(LibraryHost.server)) {
-        // 配置加载（`LibraryRootConfig.fromYaml`）已拒绝这类 kind；这里只防手搓的配置对象。
+      final SourceLibraryKind kind = root.kind;
+      if (!kind.isHostedOn(LibraryHost.server)) {
+        // 配置加载 / admin 新增（`parseServerLibraryRootKind`）已拒绝这类 kind；这里只防
+        // 手搓的配置对象。
         summary.errors.add(
-          '${root.id}: ${unsupportedLibraryKindMessage(root.kind)}',
+          '${root.id}: ${unsupportedLibraryKindMessage(kind.dbValue)}',
         );
         continue;
       }
@@ -254,10 +255,10 @@ class LibraryScanner {
   /// [SourceLibraryScanner.purgeMissing]）。该根从没被扫描过（没有来源行）时书 / 漫画 /
   /// 有声书没有可清理的条目。
   Future<LibraryPruneReport> purgeRoot(LibraryRootConfig root) async {
-    final SourceLibraryKind? kind = SourceLibraryKind.tryParse(root.kind);
-    if (kind == null || !kind.isHostedOn(LibraryHost.server)) {
+    final SourceLibraryKind kind = root.kind;
+    if (!kind.isHostedOn(LibraryHost.server)) {
       throw FormatException(
-        'library "${root.id}": ${unsupportedLibraryKindMessage(root.kind)}',
+        'library "${root.id}": ${unsupportedLibraryKindMessage(kind.dbValue)}',
       );
     }
     final SourceLibraryRow? source = await findLocalSource(db, root.path, kind);

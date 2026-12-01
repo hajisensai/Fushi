@@ -796,10 +796,9 @@ class AdminApi {
   Future<shelf.Response> _addLibrary(Map<String, dynamic> body) async {
     final String path = (body['path'] ?? '').toString().trim();
     if (path.isEmpty) throw const FormatException('path required');
-    final String kind = (body['kind'] ?? 'video').toString();
-    if (!kServerLibraryRootKinds.contains(kind)) {
-      throw FormatException(unsupportedLibraryKindMessage(kind));
-    }
+    final SourceLibraryKind kind = parseServerLibraryRootKind(
+      (body['kind'] ?? SourceLibraryKind.video.dbValue).toString(),
+    );
     final String id = (body['id'] ?? '').toString().trim().isEmpty
         ? 'lib${DateTime.now().millisecondsSinceEpoch}'
         : body['id'].toString().trim();

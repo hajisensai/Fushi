@@ -51,6 +51,17 @@ String unsupportedLibraryKindMessage(String kind) {
   };
 }
 
+/// 配置 / admin API 里的库根种类串 → 登记里的种类：只认服务端已接的种类
+/// （[kServerLibraryRootKinds]），其余抛 [FormatException]（说明见
+/// [unsupportedLibraryKindMessage]）。`fushi_server.yaml` 加载与 admin 新增库根共用这一处。
+SourceLibraryKind parseServerLibraryRootKind(String raw) {
+  final SourceLibraryKind? kind = SourceLibraryKind.tryParse(raw);
+  if (kind == null || !kind.isHostedOn(LibraryHost.server)) {
+    throw FormatException(unsupportedLibraryKindMessage(raw));
+  }
+  return kind;
+}
+
 /// `bind` 配置值 → 互联监听范围（互联 host 与 AnkiConnect 监听的「是否只听本机」判据
 /// 都从这里出，只此一份）：
 /// - 空、`0.0.0.0`、`::` 及通配地址的其他全零写法（`::0` 等）→ [FushiListenScope.lan]
@@ -92,7 +103,7 @@ class LibraryRootConfig {
   const LibraryRootConfig({
     required this.id,
     required this.path,
-    this.kind = 'video',
+    this.kind = SourceLibraryKind.video,
     this.enabled = true,
   });
 
@@ -114,11 +125,13 @@ class LibraryRootConfig {
         ),
       );
     }
-    final String kind = raw['kind']?.toString() ?? 'video';
-    if (!kServerLibraryRootKinds.contains(kind)) {
-      throw FormatException(
-        'libraries[$index].kind: ${unsupportedLibraryKindMessage(kind)}',
+    final SourceLibraryKind kind;
+    try {
+      kind = parseServerLibraryRootKind(
+        raw['kind']?.toString() ?? SourceLibraryKind.video.dbValue,
       );
+    } on FormatException catch (e) {
+      throw FormatException('libraries[$index].kind: ${e.message}');
     }
     return LibraryRootConfig(
       id: raw['id']?.toString() ?? 'lib$index',
@@ -131,15 +144,17 @@ class LibraryRootConfig {
   final String id;
   final String path;
 
-  /// [kServerLibraryRootKinds] 之一：`video` | `book`（epub）| `manga`（mokuro 卷 / 单文件卷 /
-  /// 页图目录）| `audiobook`（含音频的目录，可带 EPUB / 字幕）。
-  final String kind;
+  /// 库根种类（登记里服务端已接的种类之一，见 [kServerLibraryRootKinds]）：`video` |
+  /// `book`（epub）| `manga`（mokuro 卷 / 单文件卷 / 页图目录）| `audiobook`（含音频的
+  /// 目录，可带 EPUB / 字幕）。带类型——判断种类走登记，不拿落库串比较；yaml / admin JSON
+  /// 里仍写 [SourceLibraryKind.dbValue]。
+  final SourceLibraryKind kind;
   final bool enabled;
 
   Map<String, Object?> toYamlMap() => <String, Object?>{
     'id': id,
     'path': path,
-    'kind': kind,
+    'kind': kind.dbValue,
     'enabled': enabled,
   };
 }
@@ -687,7 +702,7 @@ class ServerConfig {
     for (final LibraryRootConfig lib in libraries) {
       b.writeln('  - id: ${_q(lib.id)}');
       b.writeln('    path: ${_q(lib.path)}');
-      b.writeln('    kind: ${_q(lib.kind)}');
+      b.writeln('    kind: ${_q(lib.kind.dbValue)}');
       b.writeln('    enabled: ${lib.enabled}');
     }
     return b.toString();

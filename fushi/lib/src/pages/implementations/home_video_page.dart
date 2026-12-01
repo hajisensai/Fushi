@@ -3703,7 +3703,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         db: appModel.database,
         // 视频来源不扫书，没有有声书要转录。
         transcribeAudiobook: null,
-        mediaKind: SourceLibraryKind.video.dbValue,
+        kind: SourceLibraryKind.video,
         path: dir,
       );
       switch (result.outcome) {

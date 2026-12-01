@@ -503,7 +503,7 @@ class LibraryCtlImporter {
       transcribeAudiobook: sourceKindUiOf(sourceKind)?.bookAudiobooks == true
           ? _folderTranscribeAudiobook
           : null,
-      mediaKind: sourceKind.dbValue,
+      kind: sourceKind,
       path: path,
     );
     final bool added = result.outcome == AddLocalFolderOutcome.added;

@@ -105,14 +105,14 @@ void main() {
     } catch (_) {}
   });
 
-  Future<ScanSummary> scan(String kind, {bool prune = true}) =>
+  Future<ScanSummary> scan(SourceLibraryKind kind, {bool prune = true}) =>
       LibraryScanner(
         db: db,
         subtitleLanguage: 'ja',
         extractCovers: false,
         pruneMissing: prune,
       ).scanAll(<LibraryRootConfig>[
-        LibraryRootConfig(id: kind, path: libraryRoot.path, kind: kind),
+        LibraryRootConfig(id: kind.dbValue, path: libraryRoot.path, kind: kind),
       ]);
 
   Future<List<String>> titles() async =>
@@ -123,7 +123,7 @@ void main() {
     _writeEpub(p.join(libraryRoot.path, 'keep.epub'), 'Keep');
     _writeEpub(p.join(libraryRoot.path, 'sub', 'drop.epub'), 'Drop');
 
-    final ScanSummary first = await scan('book');
+    final ScanSummary first = await scan(SourceLibraryKind.book);
     expect(first.errors, isEmpty);
     expect(first.booksAdded, 2);
     final EpubBookRow drop = (await db.getEpubBook('Drop'))!;
@@ -135,13 +135,13 @@ void main() {
     );
 
     // 重扫不重新导入已认领的源。
-    final ScanSummary again = await scan('book');
+    final ScanSummary again = await scan(SourceLibraryKind.book);
     expect(again.booksAdded, 0);
     expect(again.booksSkipped, 2);
     expect(again.booksPruned, 0);
 
     Directory(p.join(libraryRoot.path, 'sub')).deleteSync(recursive: true);
-    final ScanSummary second = await scan('book');
+    final ScanSummary second = await scan(SourceLibraryKind.book);
 
     expect(second.errors, isEmpty);
     expect(second.booksPruned, 1);
@@ -157,10 +157,10 @@ void main() {
     _writeMokuro(p.join(libraryRoot.path, 'vol-a'), 'VolA');
     _writeMokuro(p.join(libraryRoot.path, 'vol-b'), 'VolB');
 
-    expect((await scan('manga')).mangaAdded, 2);
+    expect((await scan(SourceLibraryKind.manga)).mangaAdded, 2);
     Directory(p.join(libraryRoot.path, 'vol-b')).deleteSync(recursive: true);
 
-    final ScanSummary second = await scan('manga');
+    final ScanSummary second = await scan(SourceLibraryKind.manga);
 
     expect(second.errors, isEmpty);
     expect(second.mangaPruned, 1);
@@ -185,13 +185,13 @@ void main() {
     }
     expect((await db.getEpubBook('Legacy'))!.sourceId, isNull);
 
-    final ScanSummary adopt = await scan('book');
+    final ScanSummary adopt = await scan(SourceLibraryKind.book);
     expect(adopt.booksAdded, 0);
     expect(adopt.booksSkipped, 2);
     expect((await db.getEpubBook('Legacy'))!.sourceId, isNotNull);
 
     File(legacy).deleteSync();
-    final ScanSummary second = await scan('book');
+    final ScanSummary second = await scan(SourceLibraryKind.book);
 
     expect(second.booksPruned, 1);
     expect(await titles(), <String>['Keep']);
@@ -209,11 +209,11 @@ void main() {
     _writeEpub(inRoot, 'Shared');
     _writeEpub(p.join(libraryRoot.path, 'keep.epub'), 'Keep');
 
-    await scan('book');
+    await scan(SourceLibraryKind.book);
     expect((await db.getEpubBook('Shared'))!.sourceId, isNull);
     File(inRoot).deleteSync();
 
-    final ScanSummary second = await scan('book');
+    final ScanSummary second = await scan(SourceLibraryKind.book);
 
     expect(second.booksPruned, 0);
     expect(await titles(), <String>['Keep', 'Shared']);
@@ -221,10 +221,10 @@ void main() {
 
   test('用户在客户端删了书、源文件还在：重扫重新导入（不被旧索引挡住）', () async {
     _writeEpub(p.join(libraryRoot.path, 'a.epub'), 'Alpha');
-    await scan('book');
+    await scan(SourceLibraryKind.book);
     await db.deleteEpubBook('Alpha');
 
-    final ScanSummary second = await scan('book');
+    final ScanSummary second = await scan(SourceLibraryKind.book);
 
     expect(second.booksAdded, 1);
     expect(await titles(), <String>['Alpha']);
@@ -233,10 +233,10 @@ void main() {
   test('关掉对账（--no-prune）：删掉的源不回收', () async {
     _writeEpub(p.join(libraryRoot.path, 'keep.epub'), 'Keep');
     _writeEpub(p.join(libraryRoot.path, 'drop.epub'), 'Drop');
-    await scan('book');
+    await scan(SourceLibraryKind.book);
     File(p.join(libraryRoot.path, 'drop.epub')).deleteSync();
 
-    final ScanSummary second = await scan('book', prune: false);
+    final ScanSummary second = await scan(SourceLibraryKind.book, prune: false);
 
     expect(second.booksPruned, 0);
     expect(await titles(), <String>['Drop', 'Keep']);
@@ -244,10 +244,10 @@ void main() {
 
   test('护栏：书根被清空（空挂载点）→ 不回收并留说明', () async {
     _writeEpub(p.join(libraryRoot.path, 'a.epub'), 'Alpha');
-    await scan('book');
+    await scan(SourceLibraryKind.book);
     File(p.join(libraryRoot.path, 'a.epub')).deleteSync();
 
-    final ScanSummary second = await scan('book');
+    final ScanSummary second = await scan(SourceLibraryKind.book);
 
     expect(second.booksPruned, 0);
     expect(second.pruneSkipped, 1);
@@ -262,13 +262,13 @@ void main() {
     for (int i = 0; i < 12; i++) {
       _writeEpub(p.join(a.path, 'old$i.epub'), 'Old $i');
     }
-    expect((await scan('book')).booksAdded, 12);
+    expect((await scan(SourceLibraryKind.book)).booksAdded, 12);
     a.deleteSync(recursive: true);
     for (int i = 0; i < 12; i++) {
       _writeEpub(p.join(libraryRoot.path, 'B', 'new$i.epub'), 'New $i');
     }
 
-    final ScanSummary second = await scan('book');
+    final ScanSummary second = await scan(SourceLibraryKind.book);
 
     expect(second.booksAdded, 12);
     expect(second.booksPruned, 0);
@@ -283,13 +283,13 @@ void main() {
     for (int i = 0; i < 12; i++) {
       _writeMokuro(p.join(a.path, 'old$i'), 'Old $i');
     }
-    expect((await scan('manga')).mangaAdded, 12);
+    expect((await scan(SourceLibraryKind.manga)).mangaAdded, 12);
     a.deleteSync(recursive: true);
     for (int i = 0; i < 12; i++) {
       _writeMokuro(p.join(libraryRoot.path, 'B', 'new$i'), 'New $i');
     }
 
-    final ScanSummary second = await scan('manga');
+    final ScanSummary second = await scan(SourceLibraryKind.manga);
 
     expect(second.mangaAdded, 12);
     expect(second.mangaPruned, 0);

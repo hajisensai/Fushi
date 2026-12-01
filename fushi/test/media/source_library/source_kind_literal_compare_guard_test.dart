@@ -8,8 +8,13 @@ import 'package:path/path.dart' as p;
 /// / 能做什么」走登记（`SourceLibraryKind.tryParse` / `.dbValue`）或 app 能力表
 /// （`sourceKindUiOfDbValue(...)?.videoScrape` 等），不拿落库串和字面量比。
 ///
-/// 边界：源码文本守卫，只认 `mediaKind ==/!= '<种类串>'`（含左右颠倒）这一种写法；
-/// 经中间变量转手的比较认不出——能力判断的行为由各能力面的测试兜底
+/// 落库串只剩 DB 行的 `mediaKind`（持久化名冻结）；内存里的种类一律带类型
+/// （服务端 `LibraryRootConfig.kind`、`addLocalFolderAsSource` / `importLocalFolderOnceAt`
+/// / `claimLocalSourceRootAsManual` 的 `kind` 都是 [SourceLibraryKind]），拿串比较在那里
+/// 是类型错误（`unrelated_type_equality_checks`），由 analyze 拦。
+///
+/// 边界：本守卫是源码文本守卫，只认 DB 行 `mediaKind ==/!= '<种类串>'`（含左右颠倒）
+/// 这一种写法；经中间变量转手的比较认不出——能力判断的行为由各能力面的测试兜底
 /// （`source_kind_registry_alignment_test.dart`）。
 RegExp _forward(String kinds) =>
     RegExp(r"\bmediaKind\s*(==|!=)\s*'(" + kinds + r")'");

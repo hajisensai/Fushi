@@ -43,7 +43,11 @@ void main() {
       subtitleLanguage: subtitleLanguage,
       extractCovers: false,
     ).scanAll(<LibraryRootConfig>[
-      LibraryRootConfig(id: 'v', path: libraryRoot.path, kind: 'video'),
+      LibraryRootConfig(
+        id: 'v',
+        path: libraryRoot.path,
+        kind: SourceLibraryKind.video,
+      ),
     ]);
     final String? sub = (await VideoBookRepository(
       db,

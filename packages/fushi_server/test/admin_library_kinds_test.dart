@@ -122,13 +122,13 @@ void main() {
       expect(status, 200, reason: kind);
     }
     expect(
-      ctx.config.libraries.map((LibraryRootConfig l) => l.kind),
+      ctx.config.libraries.map((LibraryRootConfig l) => l.kind.dbValue),
       kServerLibraryRootKinds,
     );
     // 写回的 yaml 能原样读回（加载校验与新增校验同一份清单）。
     final ServerConfig reloaded = await ServerConfig.load(configFile);
     expect(
-      reloaded.libraries.map((LibraryRootConfig l) => l.kind),
+      reloaded.libraries.map((LibraryRootConfig l) => l.kind.dbValue),
       kServerLibraryRootKinds,
     );
   });
@@ -182,7 +182,11 @@ void main() {
     ).writeAsStringSync('1\n00:00:00,000 --> 00:00:02,000\n吾輩は猫である。\n');
     final (:AdminApi api, :AdminContext ctx) = await build(
       libraries: <LibraryRootConfig>[
-        LibraryRootConfig(id: 'ab', path: root.path, kind: 'audiobook'),
+        LibraryRootConfig(
+          id: 'ab',
+          path: root.path,
+          kind: SourceLibraryKind.audiobook,
+        ),
       ],
     );
     expect((await ctx.scanLibraries()).audiobooksAdded, 1);

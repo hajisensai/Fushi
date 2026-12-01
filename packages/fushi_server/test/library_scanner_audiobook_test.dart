@@ -81,7 +81,11 @@ void main() {
   });
 
   Future<ScanSummary> scan() => scanner.scanAll(<LibraryRootConfig>[
-    LibraryRootConfig(id: 'ab', path: root.path, kind: 'audiobook'),
+    LibraryRootConfig(
+      id: 'ab',
+      path: root.path,
+      kind: SourceLibraryKind.audiobook,
+    ),
   ]);
 
   String rel(String path) =>
@@ -233,7 +237,11 @@ void main() {
           extractCovers: false,
           pruneForce: true,
         ).scanAll(<LibraryRootConfig>[
-          LibraryRootConfig(id: 'ab', path: root.path, kind: 'audiobook'),
+          LibraryRootConfig(
+            id: 'ab',
+            path: root.path,
+            kind: SourceLibraryKind.audiobook,
+          ),
         ]);
 
     expect(summary.errors, isEmpty);
