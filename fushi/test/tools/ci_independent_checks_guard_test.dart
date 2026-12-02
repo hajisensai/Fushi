@@ -17,7 +17,9 @@
 // 4. 副作用由步骤自己在 env 里声明 FUSHI_CI_EFFECT（publish / deploy / sign / store / cache /
 //    notify / report / read / none），声明要对得上它能做的事：持写凭据的非检查步骤不许 none
 //    （凭据不只看显式引用：token 可写的 job 里，没写 persist-credentials: false 的 checkout
-//    之后的 run 步骤、免 token 名单之外的非本仓 action、toJSON(secrets) / secrets[...] 都算）；
+//    之后的 run 步骤与执行调用方脚本的 action、免 token 名单之外的非本仓 action、
+//    toJSON(secrets) / secrets[...]、前面步骤写进 $GITHUB_ENV / $GITHUB_OUTPUT / git config
+//    的凭据都算）；
 //    跑检查命令的步骤不许声明副作用；cache 只给按输入寻址的缓存入库，点名产出与校验它的检查、
 //    `!cancelled()`，产出步骤要看得出写了 path（或 FUSHI_CI_CACHE_PRODUCER 显式写明）；report 只挂 always() / !cancelled() / failure()、没有检查点名它；read 只给
 //    持写凭据只用来读的步骤。sign / report / read / diagnostic 在本文件的棘轮快照里逐条登记；
@@ -66,26 +68,27 @@ const Set<String> kDeclaredRoleSnapshot = <String>{
   'star-history.yml/update-star-history: Generate star history SVG [read]',
 };
 
-/// [kCiTokenFreeActions] 的键（棘轮）：往免 token 名单里加 action 要同时改这里，
-/// 写明它为什么不拿 job token 写东西，过审查。
-const Set<String> kTokenFreeActionSnapshot = <String>{
-  'actions/checkout@',
-  'actions/cache@',
-  'actions/cache/restore@',
-  'actions/upload-artifact@',
-  'actions/download-artifact@',
-  'actions/upload-pages-artifact@',
-  'actions/setup-java@',
-  'actions/setup-node@',
-  'actions/setup-python@',
-  'dart-lang/setup-dart@',
-  'subosito/flutter-action@',
-  'dtolnay/rust-toolchain@',
-  'Swatinem/rust-cache@',
-  'taiki-e/install-action@',
-  'msys2/setup-msys2@',
-  'reactivecircus/android-emulator-runner@',
-  'docker/login-action@',
+/// [kCiTokenFreeActions] 的键与「会不会执行调用方给的脚本」标记（棘轮）：往免 token 名单里
+/// 加 action、或改它的标记，都要同时改这里，写明理由，过审查。true = 它在工作区里跑
+/// 调用方 with 给的脚本，checkout 留下的 token 对它和 run 步骤一样可见。
+const Map<String, bool> kTokenFreeActionSnapshot = <String, bool>{
+  'actions/checkout@': false,
+  'actions/cache@': false,
+  'actions/cache/restore@': false,
+  'actions/upload-artifact@': false,
+  'actions/download-artifact@': false,
+  'actions/upload-pages-artifact@': false,
+  'actions/setup-java@': false,
+  'actions/setup-node@': false,
+  'actions/setup-python@': false,
+  'dart-lang/setup-dart@': false,
+  'subosito/flutter-action@': false,
+  'dtolnay/rust-toolchain@': false,
+  'Swatinem/rust-cache@': false,
+  'taiki-e/install-action@': false,
+  'msys2/setup-msys2@': false,
+  'reactivecircus/android-emulator-runner@': true,
+  'docker/login-action@': false,
 };
 
 void main() {
@@ -545,7 +548,7 @@ void main() {
     });
   });
 
-  group('变异 N1–N15 与 nit（第三、四轮复审）：每个都必须报违规', () {
+  group('变异 N1–N18 与 nit（第三至五轮复审）：每个都必须报违规', () {
     void red(String label, List<String> v, Matcher m) {
       expect(v, isNotEmpty, reason: label);
       expect(v, contains(m), reason: '$label\n${v.join('\n')}');
@@ -858,6 +861,89 @@ void main() {
           ),
         ),
         contains('点名的产出步骤 torrent_build 看不出写了 with.path'),
+      );
+    });
+
+    test(
+      'N16：store 步骤把 token 写进 \$GITHUB_ENV，后面 gh release upload 声明 none',
+      () {
+        red(
+          'N16',
+          violationsWith(
+            file: 'release.yml',
+            text: mutate(
+              'release.yml',
+              pulse,
+              '    - name: Export token\n'
+                  r'      if: ${{ success() }}'
+                  '\n      env:\n        FUSHI_CI_EFFECT: store\n'
+                  r'        T: ${{ github.token }}'
+                  '\n'
+                  r'      run: echo "GH_TOKEN=$T" >> "$GITHUB_ENV"'
+                  '\n    - name: Ship\n'
+                  r'      if: ${{ always() }}'
+                  '\n      env:\n        FUSHI_CI_EFFECT: none\n'
+                  '      run: gh release upload debug x.apk --clobber\n'
+                  '$pulse',
+            ),
+          ),
+          allOf(contains('「Ship」持有能写的凭据'), contains('「Export token」把它写进了')),
+        );
+      },
+    );
+
+    test('N17：checkout 留 token 时，emulator-runner 的脚本 git push 声明 none', () {
+      final String text = mutate(
+        'release.yml',
+        pulse,
+        '    - name: Emu\n'
+            r'      if: ${{ always() }}'
+            '\n      env:\n        FUSHI_CI_EFFECT: none\n'
+            '      uses: reactivecircus/android-emulator-runner@v2\n'
+            '      with:\n'
+            '        script: git push -f origin HEAD:refs/tags/debug\n'
+            '$pulse',
+      ).replaceFirst(persist, '');
+      red(
+        'N17',
+        violationsWith(file: 'release.yml', text: text),
+        allOf(contains('「Emu」持有能写的凭据'), contains('persist-credentials: false')),
+      );
+    });
+
+    test('N18：上游合取项 (a || b) 的「取反」写成 !a || b', () {
+      final CiJob tests = workflows['release.yml']!.jobs.singleWhere(
+        (CiJob j) => j.id == 'tests',
+      );
+      final String tag = ciConditionConjuncts(tests.condition!).singleWhere(
+        (String c) => c.startsWith("(github.event_name != 'release'"),
+      );
+      final String inner = tag.substring(1, tag.length - 1);
+      const String branch =
+          "(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')";
+      red(
+        'N18',
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            branch,
+            "((!$inner) && needs.tests.result == 'skipped')",
+          ),
+        ),
+        contains('证明不了 tests 红了它不跑'),
+      );
+      // 真取反 !(a || b) 是有意跳过的证明，照常放行。
+      expect(
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            branch,
+            "(!($inner) && needs.tests.result == 'skipped')",
+          ),
+        ),
+        isEmpty,
       );
     });
 
@@ -1638,6 +1724,42 @@ runs:
         ),
         isEmpty,
       );
+      // 上游合取项是 `a || b` 时，`!a || b` 不是它的取反（N18）；`!(a || b)` 才是。
+      List<String> orUpstream(String branch) => ciIndependenceViolations(
+        CiJob(
+          'publish',
+          <CiStep>[
+            run('Set it up', env: none),
+            run('Ship', condition: s, env: shipWithToken),
+          ],
+          condition:
+              "\${{ !cancelled() && (needs.tests.result == 'success' || ($branch && needs.tests.result == 'skipped')) }}",
+          needs: const <String>['tests'],
+          permissions: const <String, String>{'contents': 'write'},
+        ),
+        jobs: <String, CiJob>{
+          'tests': CiJob(
+            'tests',
+            <CiStep>[run('Test', env: none)],
+            condition:
+                r"${{ (github.event_name != 'release' || startsWith(github.ref, 'refs/tags/v')) && vars.X }}",
+          ),
+        },
+      );
+      expect(
+        orUpstream(
+          "(!github.event_name != 'release' || startsWith(github.ref, 'refs/tags/v'))",
+        ),
+        contains(contains('证明不了 tests')),
+      );
+      expect(
+        orUpstream(
+          "!(github.event_name != 'release' || startsWith(github.ref, 'refs/tags/v'))",
+        ),
+        isEmpty,
+      );
+      // 单个操作数前的 ! 照样认。
+      expect(orUpstream('!vars.X'), isEmpty);
       // 只取一半、或任意一个输入项（N14）都证明不了。
       for (final String weak in <String>[
         "github.event.inputs.skip_tests == 'true'",
@@ -1877,6 +1999,82 @@ ${checkout ? '      - uses: actions/checkout@abc\n        env:\n          FUSHI_
         ),
       );
       expect(inWriteJob(<CiStep>[notPersisted, push]), isEmpty);
+      // 执行调用方脚本的 action（名单上标 runsCallerScript）和 run 步骤一样看得到
+      // checkout 留下的 token；不跑调用方脚本的不受影响。
+      final CiStep emu = uses(
+        'reactivecircus/android-emulator-runner@v2',
+        name: 'Emu',
+        condition: s,
+        env: none,
+        inputs: const <String, String>{'script': 'git push origin HEAD'},
+      );
+      expect(
+        inWriteJob(<CiStep>[persisted, emu]),
+        contains(
+          allOf(
+            contains('「Emu」持有能写的凭据'),
+            contains('persist-credentials: false'),
+          ),
+        ),
+      );
+      expect(inWriteJob(<CiStep>[notPersisted, emu]), isEmpty);
+      expect(
+        inWriteJob(<CiStep>[
+          persisted,
+          uses('actions/setup-java@x', name: 'Java', condition: s, env: none),
+        ]),
+        isEmpty,
+      );
+      // 写进 $GITHUB_ENV / $GITHUB_OUTPUT / git config 的凭据，其后每一步都持有。
+      for (final String sink in <String>[
+        r'echo "GH_TOKEN=$T" >> "$GITHUB_ENV"',
+        r'echo "t=${T}" >> $GITHUB_OUTPUT',
+        r'"TOKEN=$env:T" | Out-File -Append $env:GITHUB_ENV',
+        r'git config --global http.extraheader "AUTHORIZATION: bearer $T"',
+        r'git remote set-url origin "https://x:${T}@github.com/o/r.git"',
+        r'echo "K=${{ secrets.DEPLOY_KEY }}" >> "$GITHUB_ENV"',
+      ]) {
+        final List<String> v = inWriteJob(<CiStep>[
+          notPersisted,
+          run(
+            'Export',
+            condition: s,
+            env: <String, String>{
+              kCiEffectEnv: 'store',
+              'T': r'${{ github.token }}',
+            },
+            script: <String>[sink],
+          ),
+          run('Later', condition: s, env: none),
+        ]);
+        expect(
+          v,
+          contains(
+            allOf(contains('「Later」持有能写的凭据'), contains('「Export」把它写进了')),
+          ),
+          reason: sink,
+        );
+      }
+      // 只用凭据、不往外写的步骤不传给后面（gh 读 GH_TOKEN，写进 output 的是别的值）。
+      expect(
+        inWriteJob(<CiStep>[
+          notPersisted,
+          run(
+            'Resolve',
+            condition: s,
+            env: <String, String>{
+              kCiEffectEnv: 'read',
+              'GH_TOKEN': r'${{ github.token }}',
+            },
+            script: const <String>[
+              r'sha="$(gh api repos/o/r/commits/HEAD --jq .sha)"',
+              r'echo "sha=$sha" >> "$GITHUB_OUTPUT"',
+            ],
+          ),
+          run('Later', condition: s, env: none),
+        ]),
+        isEmpty,
+      );
       // 只读 job 里留下的 token 写不了东西。
       expect(judge(<CiStep>[persisted, push]), isEmpty);
       // 不在免 token 名单里的 action 默认拿 job token。
@@ -1923,7 +2121,11 @@ ${checkout ? '      - uses: actions/checkout@abc\n        env:\n          FUSHI_
     });
 
     test('规则 4：免 token 的 action 名单是棘轮（加一个要改快照、过审查）', () {
-      expect(kCiTokenFreeActions.keys.toSet(), kTokenFreeActionSnapshot);
+      expect(<String, bool>{
+        for (final MapEntry<String, CiTokenFreeAction> e
+            in kCiTokenFreeActions.entries)
+          e.key: e.value.runsCallerScript,
+      }, kTokenFreeActionSnapshot);
     });
 
     test('规则 10：token 能写的 job 至少有一步拿着 token 真写', () {

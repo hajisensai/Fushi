@@ -43,11 +43,14 @@
 //      scope, or the step holds a write credential: a secret outside
 //      [kCiReadOnlySecrets], the whole secrets context or a dynamic
 //      `secrets[...]`, or the job token while it can write. The token is
-//      held when named (`github.token` / `GITHUB_TOKEN`), by every run step
-//      and local-action call after a checkout without
-//      `persist-credentials: false` (the token stays in `.git/config`), and
-//      by a call to any action not of this repo that [kCiTokenFreeActions]
-//      does not list (its token input defaults to the job token));
+//      held when named (`github.token` / `GITHUB_TOKEN`), by every step
+//      that runs code in the workspace after a checkout without
+//      `persist-credentials: false` (a run step, a local-action call, an
+//      action that runs its caller's script: the token stays in
+//      `.git/config`), and by a call to any action not of this repo that
+//      [kCiTokenFreeActions] does not list (its token input defaults to the
+//      job token). A credential a step writes into `$GITHUB_ENV` /
+//      `$GITHUB_OUTPUT` / git config is held by every step after it);
 //    - it is a step of a composite action and not a check (a composite runs
 //      with whatever its caller can write);
 //    - it runs after a failure (`always()` / `!cancelled()`) and is not a
@@ -611,49 +614,87 @@ Set<String> _outcomeRefsOf(String? condition) => <String>{
     for (final RegExpMatch m in _outcomeRef.allMatches(condition)) m.group(1)!,
 };
 
+/// An action [kCiTokenFreeActions] lists: why it does not write with the
+/// job token, and whether it runs a script its caller hands it.
+class CiTokenFreeAction {
+  const CiTokenFreeAction(this.why, {this.runsCallerScript = false});
+
+  /// Why the action itself never writes with the job token.
+  final String why;
+
+  /// It runs a script the caller hands it (`with: script:`): that script
+  /// sees the workspace like a run step does, so a token a checkout left in
+  /// `.git/config` reaches it ([_ambientTokenOf]).
+  final bool runsCallerScript;
+}
+
 /// Actions (by `uses:` prefix) known not to write with the job token they
-/// could read, each with why. A step of a job that can write which calls any
-/// other action not of this repo holds the token (an action reads
-/// `github.token` without the workflow naming it: `actions/github-script`,
+/// could read. A step of a job that can write which calls any other action
+/// not of this repo holds the token (an action reads `github.token` without
+/// the workflow naming it: `actions/github-script`,
 /// `softprops/action-gh-release`, `actions/deploy-pages` default their token
-/// input to it). The guard keeps a snapshot of the keys: adding one is a
-/// reviewed change.
-const Map<String, String> kCiTokenFreeActions = <String, String>{
-  'actions/checkout@': '只用 token 拉代码；持久化进 .git/config 的凭据按「checkout 持久化」另算',
-  'actions/cache@':
-      '读写 Actions 缓存用的是 runner 的 ACTIONS_RUNTIME_TOKEN，不是 job token',
-  'actions/cache/restore@': '同上，只读缓存',
-  'actions/upload-artifact@': '上传 run artifact 用 ACTIONS_RUNTIME_TOKEN',
-  'actions/download-artifact@': '只下载；没传 github-token 时用 ACTIONS_RUNTIME_TOKEN',
-  'actions/upload-pages-artifact@': '只打包成 run artifact，部署是 deploy-pages',
-  'actions/setup-java@': '只装工具链',
-  'actions/setup-node@': 'token 只用来读 node-versions 清单',
-  'actions/setup-python@': 'token 只用来读 python-versions 清单',
-  'dart-lang/setup-dart@': '只装 SDK',
-  'subosito/flutter-action@': '只装 SDK（不读 token）',
-  'dtolnay/rust-toolchain@': '只跑 rustup',
-  'Swatinem/rust-cache@': '走 actions/cache，用 ACTIONS_RUNTIME_TOKEN',
-  'taiki-e/install-action@': '只下载工具；token 只用来读 release',
-  'msys2/setup-msys2@': '只装 MSYS2',
-  'reactivecircus/android-emulator-runner@': '只起模拟器跑脚本',
-  'docker/login-action@': '只用 with 里显式传的凭据（显式引用另算）',
-};
+/// input to it). The guard keeps a snapshot of the keys and their
+/// [CiTokenFreeAction.runsCallerScript]: changing either is a reviewed edit.
+const Map<String, CiTokenFreeAction> kCiTokenFreeActions =
+    <String, CiTokenFreeAction>{
+      'actions/checkout@': CiTokenFreeAction(
+        '只用 token 拉代码；持久化进 .git/config 的凭据按「checkout 持久化」另算',
+      ),
+      'actions/cache@': CiTokenFreeAction(
+        '读写 Actions 缓存用的是 runner 的 ACTIONS_RUNTIME_TOKEN，不是 job token',
+      ),
+      'actions/cache/restore@': CiTokenFreeAction('同上，只读缓存'),
+      'actions/upload-artifact@': CiTokenFreeAction(
+        '上传 run artifact 用 ACTIONS_RUNTIME_TOKEN',
+      ),
+      'actions/download-artifact@': CiTokenFreeAction(
+        '只下载；没传 github-token 时用 ACTIONS_RUNTIME_TOKEN',
+      ),
+      'actions/upload-pages-artifact@': CiTokenFreeAction(
+        '只打包成 run artifact，部署是 deploy-pages',
+      ),
+      'actions/setup-java@': CiTokenFreeAction('只装工具链'),
+      'actions/setup-node@': CiTokenFreeAction('token 只用来读 node-versions 清单'),
+      'actions/setup-python@': CiTokenFreeAction(
+        'token 只用来读 python-versions 清单',
+      ),
+      'dart-lang/setup-dart@': CiTokenFreeAction('只装 SDK'),
+      'subosito/flutter-action@': CiTokenFreeAction('只装 SDK（不读 token）'),
+      'dtolnay/rust-toolchain@': CiTokenFreeAction('只跑 rustup'),
+      'Swatinem/rust-cache@': CiTokenFreeAction(
+        '走 actions/cache，用 ACTIONS_RUNTIME_TOKEN',
+      ),
+      'taiki-e/install-action@': CiTokenFreeAction('只下载工具；token 只用来读 release'),
+      'msys2/setup-msys2@': CiTokenFreeAction('只装 MSYS2'),
+      'reactivecircus/android-emulator-runner@': CiTokenFreeAction(
+        '自己不拿 token；但它在工作区里跑调用方 with.script 给的脚本',
+        runsCallerScript: true,
+      ),
+      'docker/login-action@': CiTokenFreeAction('只用 with 里显式传的凭据（显式引用另算）'),
+    };
 
 /// The token credential [step] holds through no reference of its own, or
-/// null: in a job whose token can write (a composite: its caller's), a run
-/// step or local-action call after a checkout that left the token in
-/// `.git/config` (no `persist-credentials: false`), or a call to an action
-/// not of this repo that [kCiTokenFreeActions] does not list.
+/// null, in a job whose token can write (a composite: its caller's):
+/// - a call to an action not of this repo that [kCiTokenFreeActions] does
+///   not list;
+/// - after a checkout that left the token in `.git/config` (no
+///   `persist-credentials: false`): every step that runs code in the
+///   workspace (a run step, a local-action call, a `docker://` image, a
+///   listed action that runs its caller's script).
 String? _ambientTokenOf(CiJob job, CiStep step) {
   if (!job.isComposite && !job.tokenWrites) return null;
   final String? uses = step.uses;
   if (uses != null &&
-      !uses.startsWith('./') &&
-      !uses.startsWith('docker://') &&
-      !kCiTokenFreeActions.keys.any(uses.startsWith)) {
-    return 'github.token（$uses 默认拿 job token）';
+      _localAction(step) == null &&
+      !uses.startsWith('docker://')) {
+    CiTokenFreeAction? listed;
+    for (final MapEntry<String, CiTokenFreeAction> e
+        in kCiTokenFreeActions.entries) {
+      if (uses.startsWith(e.key)) listed = e.value;
+    }
+    if (listed == null) return 'github.token（$uses 默认拿 job token）';
+    if (!listed.runsCallerScript) return null;
   }
-  if (uses != null && _localAction(step) == null) return null;
   for (final CiStep s in job.sequence) {
     if (identical(s, step)) break;
     if ((s.uses ?? '').startsWith('actions/checkout@') &&
@@ -665,30 +706,79 @@ String? _ambientTokenOf(CiJob job, CiStep step) {
   return null;
 }
 
+/// A script line that persists a value past its step: into `$GITHUB_ENV` /
+/// `$GITHUB_OUTPUT` (later steps' environment / `steps.<id>.outputs`) or
+/// `.git/config` (`git config`, `git remote add|set-url`).
+final RegExp _persistSink = RegExp(
+  r'GITHUB_ENV|GITHUB_OUTPUT|\bgit\b.*\b(config|remote\s+(add|set-url))\b',
+);
+
+/// The write credentials [text] names: write secrets, and `github.token`
+/// when the job token can write.
+List<String> _namedCredentialsOf(CiJob job, Iterable<String> text) {
+  final List<String> t = text.toList();
+  return <String>[
+    ...ciSecretsIn(t).where(
+      (String s) => s != 'GITHUB_TOKEN' && !kCiReadOnlySecrets.contains(s),
+    ),
+    if ((job.isComposite || job.tokenWrites) && t.any(_tokenRef.hasMatch))
+      'github.token',
+  ];
+}
+
+/// The write credentials [step]'s script persists for the steps after it
+/// ([_persistSink]): a sink line that names a credential itself, or names an
+/// env var of the step that holds one (`$T`, `${T}`, `$env:T`).
+List<String> _leakedCredentialsOf(CiJob job, CiStep step) {
+  final Map<String, List<String>> vars = <String, List<String>>{
+    for (final MapEntry<String, String> e in step.env.entries)
+      if (_namedCredentialsOf(job, <String>[e.value]).isNotEmpty)
+        e.key: _namedCredentialsOf(job, <String>[e.value]),
+  };
+  final Set<String> out = <String>{};
+  for (final String line in step.script) {
+    if (!_persistSink.hasMatch(line)) continue;
+    out.addAll(_namedCredentialsOf(job, <String>[line]));
+    for (final MapEntry<String, List<String>> v in vars.entries) {
+      final String n = RegExp.escape(v.key);
+      if (RegExp(r'\$\{?' + n + r'\b|\$env:' + n + r'\b').hasMatch(line)) {
+        out.addAll(v.value);
+      }
+    }
+  }
+  return out.toList();
+}
+
 /// Whether [step] holds a credential that can write: a secret outside
 /// [kCiReadOnlySecrets], or the job token when it can write (a composite's
 /// token is its caller's, so it can): named (`github.token`,
-/// `secrets.GITHUB_TOKEN`) or ambient ([_ambientTokenOf]).
+/// `secrets.GITHUB_TOKEN`), ambient ([_ambientTokenOf]), or persisted for
+/// it by an earlier step ([_leakedCredentialsOf]).
 bool ciHoldsWriteCredential(CiJob job, CiStep step) =>
     _credentialsOf(job, step).isNotEmpty;
 
 /// The write credentials [step] holds, by name (`github.token…` for the
 /// job token).
 List<String> _credentialsOf(CiJob job, CiStep step) {
+  final List<String> named = _namedCredentialsOf(job, <String>[
+    ...step.script,
+    ...step.env.values,
+    ...step.inputs.values,
+  ]);
   final String? ambient = _ambientTokenOf(job, step);
   return <String>[
     ...step.secrets.where(
       (String s) => s != 'GITHUB_TOKEN' && !kCiReadOnlySecrets.contains(s),
     ),
-    if ((job.isComposite || job.tokenWrites) &&
-        <String>[
-          ...step.script,
-          ...step.env.values,
-          ...step.inputs.values,
-        ].any(_tokenRef.hasMatch))
+    if (named.contains('github.token'))
       'github.token'
     else if (ambient != null)
       ambient,
+    for (final CiStep earlier in job.sequence.takeWhile(
+      (CiStep s) => !identical(s, step),
+    ))
+      for (final String c in _leakedCredentialsOf(job, earlier))
+        '$c（「${earlier.name}」把它写进了 \$GITHUB_ENV / \$GITHUB_OUTPUT / git config）',
   ];
 }
 
@@ -1213,20 +1303,44 @@ String _canonical(String e) =>
 /// negation flips the operator.
 final RegExp _comparison = RegExp(r"^(\S+) (==|!=) ('[^']*')$");
 
+/// Whether [e] is a single operand: no binary operator (`||`, `&&`, `==`,
+/// `!=`, `<`, `>`) outside its parentheses and quoted strings, so a `!`
+/// before it negates all of it.
+bool _isOperand(String e) {
+  int depth = 0;
+  bool quoted = false;
+  for (int i = 0; i < e.length; i++) {
+    final String ch = e[i];
+    if (ch == "'") quoted = !quoted;
+    if (quoted) continue;
+    if (ch == '(') depth++;
+    if (ch == ')') depth--;
+    if (depth != 0) continue;
+    if ('|&<>'.contains(ch)) return false;
+    if ((ch == '=' || ch == '!') && i + 1 < e.length && e[i + 1] == '=') {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// Whether the terms [rest] of a `needs.X.result == 'skipped'` branch are
 /// the negation of a top-level conjunct of [upstream]'s own `if`: then the
 /// branch holds only when X was skipped on purpose, never when X went red
 /// (an unrelated input test would let a red X through as `skipped` too).
-/// Either a single term negates the conjunct (`!C` / `!(C)` for `C`; `C`'s
-/// operand for `!(C)`; `a != 'x'` for `a == 'x'` and back), or the conjunct is `!(A && B …)` and the rest holds
-/// all of `A`, `B`, ….
+/// Either a single term negates the conjunct (`!(C)` for `C`, `!C` only for
+/// a single-operand `C` ([_isOperand]); `C`'s operand for `!(C)`;
+/// `a != 'x'` for `a == 'x'` and back), or the conjunct is `!(A && B …)`
+/// and the rest holds all of `A`, `B`, ….
 bool _provesIntendedSkip(List<String> rest, CiJob upstream) {
   final String? c = upstream.condition;
   if (c == null || rest.isEmpty) return false;
   final Set<String> mine = <String>{for (final String r in rest) _canonical(r)};
   for (final String conjunct in ciConditionConjuncts(c)) {
     final String k = _canonical(conjunct);
-    if (mine.contains(_canonical('!($k)')) || mine.contains('!$k')) {
+    // `!k` negates k only when k is one operand: `!a || b` is `(!a) || b`.
+    if (mine.contains(_canonical('!($k)')) ||
+        (_isOperand(k) && mine.contains('!$k'))) {
       return true;
     }
     final RegExpMatch? cmp = _comparison.firstMatch(k);
