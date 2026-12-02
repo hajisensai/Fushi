@@ -245,6 +245,45 @@ void main() {
     }
   });
 
+  test('日志键 / 孤儿键超过 SQLite 绑定变量上限时照样升级、键清零（deletePrefs 自己分块）', () async {
+    // v182 `BookSourceIndex.journal` 每认领一卷写一个键、整轮 save 才清：超大书库首扫中途被
+    // 杀就会留下几万个日志键；已删来源的孤儿键同理。数量取过 SQLite 默认上限 32766。
+    const int bulk = 33000;
+    final Directory big = Directory(p.join(dir.path, 'bulk'))..createSync();
+    final String bigPath = materializeFixture(ReleaseFixture.v182, big);
+    final sqlite3.Database seed = sqlite3.sqlite3.open(bigPath);
+    try {
+      for (final String prefix in <String>[
+        'media_source_scan_index_2~bulk/', // 在册来源 2 的日志键
+        'media_source_scan_index_999~bulk/', // 已删来源的孤儿键
+      ]) {
+        seed.execute(
+          'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n '
+          'WHERE i < ?) INSERT INTO preferences (key, value, updated_at) '
+          "SELECT ? || i || '.epub', 's:{}', 1764000010000 FROM n",
+          <Object?>[bulk, prefix],
+        );
+      }
+    } finally {
+      seed.close();
+    }
+    await openWithCurrentCode(big);
+
+    expect(readUserVersion(bigPath), 183);
+    expect(
+      readDatabase(
+        bigPath,
+        (sqlite3.Database db) => db
+            .select(
+              'SELECT count(*) AS n FROM preferences '
+              "WHERE key LIKE 'media_source_scan_index_%'",
+            )
+            .first['n'],
+      ),
+      0,
+    );
+  });
+
   test('写入旧键族被拒（退役登记）', () {
     expect(isV183RetiredPrefKey('media_source_scan_index_2'), isTrue);
     expect(isV183RetiredPrefKey('media_source_scan_index_2~a.epub'), isTrue);

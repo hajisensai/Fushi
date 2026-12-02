@@ -24,9 +24,6 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_core/fushi_core.dart';
 
-/// 来源整根是一卷时的 `rel_path`。
-const String kSourceEntryRootRel = '.';
-
 /// `source_entries.entry_role`。落库串冻结。
 enum SourceEntryRole {
   /// 认领了一个库条目。
@@ -68,14 +65,7 @@ String? sourceEntryRelPath({
   required bool isLocal,
 }) {
   if (path.startsWith(StoredPath.sourcePrefix)) {
-    final StoredPath parsed;
-    try {
-      parsed = StoredPath.parse(path);
-    } on FormatException {
-      return null;
-    }
-    if (parsed is! SourcePath || parsed.sourceId != sourceId) return null;
-    return parsed.rel.isEmpty ? kSourceEntryRootRel : parsed.rel;
+    return sourceEntryRelOfSourceUri(path, sourceId);
   }
   final p.Context context = isLocal ? p.context : p.url;
   final String root = context.normalize(rootPath);

@@ -28,14 +28,12 @@ import '../../../storage/stored_path.dart';
 import '../../database.dart';
 import '../../music_source_member.dart';
 import '../../pref_codec.dart';
+import '../../source_entry_rel.dart';
 import 'segment.dart';
 
 /// 来源扫描索引键族的前缀（v182 `book_library_prune.dart` 的
 /// `kBookSourceScanIndexPrefKeyPrefix`，冻结）；已退役（[kV183RetiredPrefKeyFamilies]）。
 const String kV182SourceScanIndexPrefix = 'media_source_scan_index_';
-
-/// 来源整根是一卷时的 `rel_path`（沿用 v182 `bookSourceRelPath` 的 `.`）。
-const String kSourceEntryRootRel = '.';
 
 /// `e3/backfill` 的段组展开：每个来源一段，最后一段清孤儿键。只读。
 Future<List<DbSegment>> expandE3Backfill(V183SegmentContext ctx) async {
@@ -310,14 +308,7 @@ String? _relUnderSource(
 ) {
   if (stored.isEmpty) return null;
   if (stored.startsWith(StoredPath.sourcePrefix)) {
-    final StoredPath parsed;
-    try {
-      parsed = StoredPath.parse(stored);
-    } on FormatException {
-      return null;
-    }
-    if (parsed is! SourcePath || parsed.sourceId != source.id) return null;
-    return parsed.rel.isEmpty ? kSourceEntryRootRel : parsed.rel;
+    return sourceEntryRelOfSourceUri(stored, source.id);
   }
   if (StoredPath.isFushiForm(stored) || StoredPath.looksLikeUri(stored)) {
     return null;
