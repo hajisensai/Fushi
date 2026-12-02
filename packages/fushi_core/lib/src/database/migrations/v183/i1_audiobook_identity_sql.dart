@@ -7,13 +7,22 @@
 ///   身份，不靠每个写入口各自记得。
 /// - `i1/identity` 段（`i1_identity.dart`）：对存量行按同一表达式回填。
 ///
-/// 派生规则（建行时算一次、之后不重算）：
+/// 派生规则（建行时算一次、之后不重算）——**只看本行自己的列**，与别的表此刻有没有行、
+/// 行落库的先后无关：
 /// - `audiobooks` 行 → `bk:<book_key>`。
-/// - `srt_books` 行是 EPUB / 漫画有声书的配对行 → 同一个 `bk:<book_key>`；判据与互联
-///   host 清单的 `isStandaloneSubtitleBook` 同一条：`book_key` 非空，且 uid 是配对派生
-///   形态 `srtbook_epub_<book_key>`、或该 `book_key` 已有 `audiobooks` 行。
+/// - `srt_books` 行是 EPUB / 漫画有声书的配对行 → 同一个 `bk:<book_key>`。配对的标记是
+///   写入口落下的 uid 形态：只有「我写的是某本正文书的配对行」的写入口
+///   （`writeEpubBackedSrtBook`、有声书包 srt-backed 分支）用 `srtbook_epub_` 前缀建 uid，
+///   独立字幕书的 uid 是 `srtbook_<毫秒>`。判据只认前缀、不要求后缀等于 `book_key`：
+///   v182 的 `bookKeyOverride` 下载沿用了对端的 uid（`srtbook_epub_<对端 bookKey>`），
+///   落地 `book_key` 是本机键，它同样是配对行。
 /// - 其余 `srt_books` 行（独立字幕书，含 BUG-4197 那种 `book_key` 指向生成正文的）→
 ///   `srt:<uid>`。
+///
+/// 不用「该 `book_key` 已有 `audiobooks` 行」这种跨表判据：它跟插入顺序有关——备份合并
+/// 先插 `srt_books` 后插 `audiobooks` 时触发器算出的值与源库不同，回写撞上 immutable
+/// 触发器、整次合并回滚；运行期先有独立字幕书、后补 `audiobooks` 行时，运行期结果与升级
+/// 回填也不同。只看本行的列，回填与任何顺序的运行期写入对同一行集给出同一结果。
 ///
 /// 与设计 §3.7 回填表的偏离：设计写的是「`srt_books.book_key` 非空 → `bk:`」。但独立字幕书
 /// 导入时会由 cue 生成正文 EPUB，`book_key` 指向那本正文（BUG-4197），它的进度、cue、
@@ -21,6 +30,8 @@
 /// `progress_key` 算成正文 bookKey，旧进度全部对不上，所以以代码现状为准。
 ///
 /// `progress_key`：`bk:` 取 `book_key`，`srt:` 取 uid（与 host 清单 `identity` 同公式）。
+/// 它是 UNIQUE：两本书撞同一个 `progress_key`（某本独立字幕书的 uid 恰好等于另一本书的
+/// bookKey）时，升级与运行期一律写入失败（冲突即失败），不静默丢身份行。
 library;
 
 import 'package:drift/drift.dart';
@@ -69,11 +80,17 @@ String audiobookIdForStandaloneSrt(String uid) => '$kAudiobookIdSrtPrefix$uid';
 String audiobooksRowIdSql(String row) =>
     "'$kAudiobookIdBookPrefix' || $row.book_key";
 
-/// `srt_books` 行（别名 [row]）是不是配对行（身份落在正文书上）。
+/// `srt_books` 行（别名 [row]）是不是配对行（身份落在正文书上）。只读本行的列，与
+/// [isPairedSrtBookRow] 同一判据。
 String _srtRowIsPairedSql(String row) =>
-    "($row.book_key != '' AND ($row.uid = '$kEpubBackedSrtUidPrefix' || "
-    '$row.book_key OR EXISTS (SELECT 1 FROM audiobooks ab WHERE ab.book_key = '
-    '$row.book_key)))';
+    "($row.book_key != '' AND substr($row.uid, 1, "
+    "${kEpubBackedSrtUidPrefix.length}) = '$kEpubBackedSrtUidPrefix')";
+
+/// Dart 侧的配对行判据（与 [_srtRowIsPairedSql] 同义）：`book_key` 非空、uid 带
+/// `srtbook_epub_` 前缀。「这本字幕书的正文是不是用户自己的书」「能不能补 EPUB」「能不能
+/// 按 cue 重建正文」都只认它，不再各自比 `uid == srtbook_epub_<bookKey>`。
+bool isPairedSrtBookRow({required String uid, required String bookKey}) =>
+    bookKey.isNotEmpty && uid.startsWith(kEpubBackedSrtUidPrefix);
 
 /// `srt_books` 行（别名 [row]）的身份表达式。
 String srtBooksRowIdSql(String row) =>
@@ -91,33 +108,44 @@ String _bookBindingSql(String bookKeySql) =>
 const String _identityColumns =
     'audiobook_id, text_binding, book_key, srt_uid, progress_key, created_at';
 
-/// 为 `audiobooks` 行（别名 [row]）建身份行的 `INSERT OR IGNORE … SELECT`。[createdAtSql]
-/// 是建行时刻表达式；[from] 为空时是触发器里的单行 SELECT。
+/// 建身份行语句的尾部：同一身份的行先到（身份行已在）时不做处理；`progress_key` UNIQUE
+/// 冲突**照常报错**，整条写入失败（升级与运行期同一口径：冲突即失败，不静默丢身份行）。
+/// `WHERE true` 是 SQLite 对 `INSERT … SELECT … ON CONFLICT` 的语法要求（消除 `ON` 的
+/// 联接歧义）。
+String _identityInsertTail(String from, String orderBy) =>
+    '$from WHERE true$orderBy ON CONFLICT(audiobook_id) DO NOTHING';
+
+/// 为 `audiobooks` 行（别名 [row]）建身份行的 `INSERT … SELECT`（冲突口径见
+/// [_identityInsertTail]）。[createdAtSql] 是建行时刻表达式；[from] 为空时是触发器里的
+/// 单行 SELECT；[orderBy] 是带前导空格的 ` ORDER BY …`（批量回填用）。
 String insertIdentityForAudiobooksRowSql({
   required String row,
   required String createdAtSql,
   String from = '',
+  String orderBy = '',
 }) =>
-    'INSERT OR IGNORE INTO audiobook_identities ($_identityColumns) SELECT '
+    'INSERT INTO audiobook_identities ($_identityColumns) SELECT '
     '${audiobooksRowIdSql(row)}, ${_bookBindingSql('$row.book_key')}, '
-    '$row.book_key, NULL, $row.book_key, $createdAtSql$from';
+    '$row.book_key, NULL, $row.book_key, $createdAtSql'
+    '${_identityInsertTail(from, orderBy)}';
 
-/// 为 `srt_books` 行（别名 [row]）建身份行的 `INSERT OR IGNORE … SELECT`（参数同
+/// 为 `srt_books` 行（别名 [row]）建身份行的 `INSERT … SELECT`（参数同
 /// [insertIdentityForAudiobooksRowSql]）。
 String insertIdentityForSrtBooksRowSql({
   required String row,
   required String createdAtSql,
   String from = '',
+  String orderBy = '',
 }) {
   final String paired = _srtRowIsPairedSql(row);
-  return 'INSERT OR IGNORE INTO audiobook_identities ($_identityColumns) SELECT '
+  return 'INSERT INTO audiobook_identities ($_identityColumns) SELECT '
       '${srtBooksRowIdSql(row)}, '
       'CASE WHEN $paired THEN ${_bookBindingSql('$row.book_key')} '
       "ELSE '${AudiobookTextBindingKind.standaloneSrt.sqlValue}' END, "
       'CASE WHEN $paired THEN $row.book_key ELSE NULL END, '
       'CASE WHEN $paired THEN NULL ELSE $row.uid END, '
       'CASE WHEN $paired THEN $row.book_key ELSE $row.uid END, '
-      '$createdAtSql$from';
+      '$createdAtSql${_identityInsertTail(from, orderBy)}';
 }
 
 /// 身份行已无任何 `audiobooks` / `srt_books` 行引用时删掉它（[idSql] 是身份表达式）。

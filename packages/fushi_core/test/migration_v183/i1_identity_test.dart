@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_core/src/database/migrations/v183/i1_audiobook_identity_sql.dart'
+    show audiobooksRowIdSql, srtBooksRowIdSql;
 import 'package:fushi_core/src/database/migrations/v183/i1_identity.dart'
     show decodeV182PathListPref;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
@@ -236,6 +238,251 @@ void main() {
         ),
         throwsA(isA<sqlite3.SqliteException>()),
       );
+    });
+
+    // 复审 Case A：备份合并按源库的整行列清单原样插（带着源库算好的 audiobook_id），且
+    // 先插 srt_books、后插 audiobooks。v182 `bookKeyOverride` 下载落下的配对行沿用对端
+    // uid（`srtbook_epub_<对端键>`），落地 book_key 是本机键。
+    test('合并顺序：配对行先于 audiobooks 行插入、带源库 audiobook_id，不中止', () async {
+      await db.customStatement(
+        "INSERT INTO srt_books (uid, title, srt_path, imported_at, book_key, "
+        "audiobook_id) VALUES ('srtbook_epub_HOST', 't', '/s.srt', 1, 'LOCAL', "
+        "'bk:LOCAL')",
+      );
+      await db.customStatement(
+        "INSERT INTO audiobooks (book_key, alignment_format, alignment_path, "
+        "audiobook_id) VALUES ('LOCAL', 'srt', '/a.srt', 'bk:LOCAL')",
+      );
+      expect(await srtId('srtbook_epub_HOST'), 'bk:LOCAL');
+      expect(
+        (await db.getAudiobookByBookKey('LOCAL'))!.audiobookId,
+        'bk:LOCAL',
+      );
+      expect(await identityIds(), <String>['bk:LOCAL']);
+    });
+
+    // 复审 Case B：同一组行按不同顺序写，身份逐行相同，且等于回填表达式对这组行的结果。
+    test('派生与插入顺序无关，且与回填同一结果', () async {
+      final FushiDatabase other = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(other.close);
+      Future<void> writeAll(
+        FushiDatabase target, {
+        required bool srtFirst,
+      }) async {
+        Future<void> srt() async {
+          for (final (String uid, String bookKey) in const <(String, String)>[
+            ('srtbook_1', 'GEN'),
+            ('srtbook_epub_GEN', 'GEN'),
+            ('srtbook_epub_HOST', 'LOCAL'),
+            ('srtbook_2', ''),
+          ]) {
+            await target.upsertSrtBook(
+              SrtBooksCompanion.insert(
+                uid: uid,
+                title: uid,
+                srtPath: '/s/$uid.srt',
+                importedAt: 1,
+                bookKey: Value<String>(bookKey),
+              ),
+            );
+          }
+        }
+
+        Future<void> ab() async {
+          for (final String key in const <String>['GEN', 'LOCAL']) {
+            await target.ensureAudiobookRow(key);
+          }
+        }
+
+        if (srtFirst) {
+          await srt();
+          await ab();
+        } else {
+          await ab();
+          await srt();
+        }
+      }
+
+      await writeAll(db, srtFirst: false);
+      await writeAll(other, srtFirst: true);
+
+      Future<Map<String, String>> ids(
+        FushiDatabase target,
+      ) async => <String, String>{
+        for (final QueryRow r
+            in await target
+                .customSelect(
+                  'SELECT uid AS k, audiobook_id AS id, '
+                  '${srtBooksRowIdSql('srt_books')} AS expected FROM srt_books',
+                )
+                .get())
+          () {
+            expect(r.read<String>('id'), r.read<String>('expected'));
+            return 'srt/${r.read<String>('k')}';
+          }(): r.read<String>(
+            'id',
+          ),
+        for (final QueryRow r
+            in await target
+                .customSelect(
+                  'SELECT book_key AS k, audiobook_id AS id, '
+                  '${audiobooksRowIdSql('audiobooks')} AS expected '
+                  'FROM audiobooks',
+                )
+                .get())
+          () {
+            expect(r.read<String>('id'), r.read<String>('expected'));
+            return 'ab/${r.read<String>('k')}';
+          }(): r.read<String>(
+            'id',
+          ),
+      };
+      Future<List<String>> identities(FushiDatabase target) async => <String>[
+        for (final QueryRow r
+            in await target
+                .customSelect(
+                  'SELECT audiobook_id, text_binding, book_key, srt_uid, '
+                  'progress_key FROM audiobook_identities ORDER BY audiobook_id',
+                )
+                .get())
+          r.data.values.join('|'),
+      ];
+
+      final Map<String, String> expected = <String, String>{
+        'srt/srtbook_1': 'srt:srtbook_1',
+        'srt/srtbook_epub_GEN': 'bk:GEN',
+        'srt/srtbook_epub_HOST': 'bk:LOCAL',
+        'srt/srtbook_2': 'srt:srtbook_2',
+        'ab/GEN': 'bk:GEN',
+        'ab/LOCAL': 'bk:LOCAL',
+      };
+      expect(await ids(db), expected);
+      expect(await ids(other), expected);
+      expect(await identities(other), await identities(db));
+    });
+
+    // 复审 Case C：progress_key 撞车（独立字幕书 uid 恰好等于另一本书的 bookKey）一律写入
+    // 失败，与升级回填同一口径，不静默丢身份行。
+    test('progress_key 撞车：写入失败，不留无身份的行', () async {
+      await db.ensureAudiobookRow('X');
+      await expectLater(insertSrt('X'), throwsA(anything));
+      expect(await db.getSrtBookByUid('X'), isNull);
+      expect(await identityIds(), <String>['bk:X']);
+    });
+  });
+
+  group('i1/identity 正文书绑定的命名空间收进正文 bookKey', () {
+    late Directory tmp;
+    late String dbPath;
+
+    setUpAll(() async {
+      tmp = Directory.systemTemp.createTempSync('fushi_i1_namespace_');
+      dbPath = materializeFixture(ReleaseFixture.v182, tmp);
+      final sqlite3.Database raw = sqlite3.sqlite3.open(dbPath);
+      try {
+        raw.execute('''
+INSERT INTO srt_books (uid, title, audio_paths_json, srt_path, imported_at, book_key) VALUES
+  ('srtbook_epub_P1', 'P1', '["/p1/a.mp3"]', '/p1/a.srt', 10, 'P1'),
+  ('srtbook_epub_P2', 'P2', '["/p2/a.mp3"]', '/p2/a.srt', 10, 'P2'),
+  ('srtbook_epub_P3', 'P3', '["/p3/new.mp3"]', '/p3/a.srt', 10, 'P3'),
+  ('srtbook_epub_HOST', 'P4', '["/p4/a.mp3"]', '/p4/a.srt', 10, 'P4');
+INSERT INTO audiobooks (book_key, audio_paths_json, alignment_format, alignment_path) VALUES
+  ('P2', '["/p2/a.mp3"]', 'srt', '/p2/align.srt'),
+  ('P3', '["/p3/old.mp3"]', '', ''),
+  ('P4', '["/p4/a.mp3"]', 'srt', '/p4/align.srt');
+INSERT INTO audio_cues (book_key, chapter_href, sentence_index, text_fragment_id, cue_text, start_ms, end_ms, audio_file_index) VALUES
+  ('srtbook_epub_P1', 'srt://default', 0, 'f0', 'p1 shell', 0, 10, 0),
+  ('P1', 'ch1.xhtml', 0, 'f0', 'p1 stale', 0, 10, 0),
+  ('srtbook_epub_P2', 'srt://default', 0, 'f0', 'p2 shell', 0, 10, 0),
+  ('P2', 'ch1.xhtml', 0, 'f0', 'p2 book', 0, 10, 0),
+  ('srtbook_epub_P3', 'srt://default', 0, 'f0', 'p3 shell', 0, 10, 0);
+INSERT INTO preferences (key, value, updated_at) VALUES
+  ('audiobook_pos_srtbook_epub_P1', 'i:5000', 1),
+  ('audiobook_pos_P1', 'i:1', 1),
+  ('audiobook_speed_srtbook_epub_P1', '1.5', 1),
+  ('audiobook_pos_srtbook_epub_P2', 'i:7000', 1),
+  ('audiobook_pos_P2', 'i:2', 1);
+''');
+      } finally {
+        raw.dispose();
+      }
+      await openWithCurrentCode(tmp);
+    });
+
+    tearDownAll(() => deleteTempDir(tmp));
+
+    List<String> cuesOf(String bookKey) => readDatabase(
+      dbPath,
+      (sqlite3.Database db) => <String>[
+        for (final sqlite3.Row r in db.select(
+          'SELECT cue_text FROM audio_cues WHERE book_key = ? '
+          'ORDER BY sentence_index',
+          <Object?>[bookKey],
+        ))
+          r['cue_text'] as String,
+      ],
+    );
+
+    Map<String, String> prefsLike(String pattern) => readDatabase(
+      dbPath,
+      (sqlite3.Database db) => <String, String>{
+        for (final sqlite3.Row r in db.select(
+          'SELECT key, value FROM preferences WHERE key LIKE ?',
+          <Object?>[pattern],
+        ))
+          r['key'] as String: r['value'] as String,
+      },
+    );
+
+    test('只有配对行：uid 命名空间的 cue 与状态键整体换到正文 bookKey', () {
+      expect(cuesOf('P1'), <String>['p1 shell']);
+      expect(cuesOf('srtbook_epub_P1'), isEmpty);
+      expect(prefsLike('audiobook_%P1'), <String, String>{
+        'audiobook_pos_P1': 'i:5000',
+        'audiobook_speed_P1': '1.5',
+      });
+    });
+
+    test('有带对齐的 audiobooks 行：正文 bookKey 原样，配对行 uid 命名空间删掉', () {
+      expect(cuesOf('P2'), <String>['p2 book']);
+      expect(cuesOf('srtbook_epub_P2'), isEmpty);
+      expect(prefsLike('audiobook_%P2'), <String, String>{
+        'audiobook_pos_P2': 'i:2',
+      });
+    });
+
+    test('audioOnly 脏行：cue 换成配对行的，音频登记换成配对行那组', () {
+      expect(cuesOf('P3'), <String>['p3 shell']);
+      expect(cuesOf('srtbook_epub_P3'), isEmpty);
+      final String audio = readDatabase(
+        dbPath,
+        (sqlite3.Database db) =>
+            db
+                    .select(
+                      "SELECT audio_paths_json AS a FROM audiobooks "
+                      "WHERE book_key = 'P3'",
+                    )
+                    .single['a']
+                as String,
+      );
+      expect(jsonDecode(audio), <String>['/p3/new.mp3']);
+    });
+
+    test('沿用对端 uid 的配对行与本机 audiobooks 行同一身份', () {
+      final String id = readDatabase(
+        dbPath,
+        (sqlite3.Database db) =>
+            db
+                    .select(
+                      "SELECT audiobook_id AS id FROM srt_books "
+                      "WHERE uid = 'srtbook_epub_HOST'",
+                    )
+                    .single['id']
+                as String,
+      );
+      expect(id, 'bk:P4');
     });
   });
 }

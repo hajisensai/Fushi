@@ -14,6 +14,7 @@ export 'src/database/migrations/v183/i1_audiobook_identity_sql.dart'
         AudiobookTextBindingKind,
         audiobookIdForBook,
         audiobookIdForStandaloneSrt,
+        isPairedSrtBookRow,
         kAudiobookIdBookPrefix,
         kAudiobookIdSrtPrefix,
         kEpubBackedSrtUidPrefix;
