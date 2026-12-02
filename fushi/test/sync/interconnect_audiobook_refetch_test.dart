@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/engine_storage_sandbox.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// 互联「重新拉取有声书 / 字幕」端到端：真 host（[LocalLibraryHostService] +
 /// [FushiSyncServer]）↔ 真 client（[InterconnectSyncBackend]），两端各一份内存库。
@@ -258,8 +259,8 @@ void main() {
         updatedAt: Value(1700000000000),
       ),
     );
-    await clientDb.setPrefTyped<int>(audiobookPositionPrefKey(_bookKey), 98765);
-    await clientDb.setPrefTyped<int>(audiobookDelayPrefKey(_bookKey), -250);
+    await clientDb.seedAudiobookPosition(_bookKey, 98765);
+    await clientDb.seedAudiobookDelay(_bookKey, -250);
     final AudiobookRow before = (await clientDb.getAudiobookByBookKey(
       _bookKey,
     ))!;
@@ -302,14 +303,8 @@ void main() {
     );
     expect(pos!.sectionIndex, 3);
     expect(pos.normCharOffset, 4200);
-    expect(
-      await clientDb.getPrefTyped<int>(audiobookPositionPrefKey(_bookKey), 0),
-      98765,
-    );
-    expect(
-      await clientDb.getPrefTyped<int>(audiobookDelayPrefKey(_bookKey), 0),
-      -250,
-    );
+    expect(await clientDb.audiobookPositionOr(_bookKey, 0), 98765);
+    expect(await clientDb.audiobookDelayOr(_bookKey, 0), -250);
     // 没有多出第二本 SRT 书。
     expect(await clientDb.getAllSrtBooks(), hasLength(1));
   });
@@ -373,7 +368,7 @@ void main() {
       cue(_bookKey, 0, 0, 10000),
       cue(_bookKey, 1, 1, 20000),
     ]);
-    await clientDb.setPrefTyped<int>(audiobookPositionPrefKey(_bookKey), 13000);
+    await clientDb.seedAudiobookPosition(_bookKey, 13000);
     // host 新字幕：文件 0 末句 12s。
     await hostDb.replaceCuesForBook(_bookKey, <AudioCuesCompanion>[
       cue(_bookKey, 0, 0, 12000),
@@ -382,10 +377,7 @@ void main() {
 
     await clientRefreshSubtitles();
 
-    expect(
-      await clientDb.getPrefTyped<int>(audiobookPositionPrefKey(_bookKey), 0),
-      12000 + 3000,
-    );
+    expect(await clientDb.audiobookPositionOr(_bookKey, 0), 12000 + 3000);
   });
 
   test('host 换了字幕 → 清单 contentRevision 变；不带 fresh 的普通下载也拿到新包', () async {
@@ -511,10 +503,7 @@ void main() {
     test('只更新字幕：cue / 字幕文件换新，音频与听书断点保留', () async {
       await clientDownloadStandalone();
       expect(await soloCueTexts(), <String>['一行目', '二行目']);
-      await clientDb.setPrefTyped<int>(
-        audiobookPositionPrefKey(_soloUid),
-        4321,
-      );
+      await clientDb.seedAudiobookPosition(_soloUid, 4321);
       final SrtBookRow before = (await clientDb.getSrtBookByUid(_soloUid))!;
       final List<String> audioBefore =
           (jsonDecode(before.audioPathsJson!) as List<dynamic>).cast<String>();
@@ -539,10 +528,7 @@ void main() {
       expect(File(after.srtPath).readAsStringSync(), contains('三行目'));
       expect(after.audioPathsJson, before.audioPathsJson);
       expect(File(audioBefore.single).readAsBytesSync(), audioBytes);
-      expect(
-        await clientDb.getPrefTyped<int>(audiobookPositionPrefKey(_soloUid), 0),
-        4321,
-      );
+      expect(await clientDb.audiobookPositionOr(_soloUid, 0), 4321);
       expect(
         (await clientDb.getAllSrtBooks()).where(
           (SrtBookRow r) => r.uid == _soloUid,

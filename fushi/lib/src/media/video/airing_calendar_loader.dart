@@ -6,7 +6,6 @@ import 'package:fushi/src/media/video/airing_discovery_mapping.dart'
     show anilistIdOfVideoDownloadSubscription;
 import 'package:fushi/src/media/video/airing_week.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart';
 
@@ -14,7 +13,7 @@ import 'package:fushi_engine/media/torrent/download_timeouts.dart';
 /// 「今日放送」小模块（`discovery/airing_today_shelf.dart`）都走这里，不各抓一份。
 ///
 /// 口径：本地相关性（合集绑定的 anilistId + 下载订阅的 anilistId）恒重建；放送表
-/// 按 内存缓存 → 偏好缓存 → AniList 分页拉取 取（airing_calendar_cache.dart，
+/// 按 内存缓存 → 库表缓存 → AniList 分页拉取 取（airing_calendar_cache.dart，
 /// **无 Drift schema 改动**）。HTTP 客户端经 [AiringCalendarHost.createDownloadHttpClient]
 /// 走全应用统一代理出口。
 
@@ -72,13 +71,10 @@ class AiringCalendarSnapshot {
 }
 
 /// [loadAiringCalendarWeek] 要的 app 能力（AppModel 实现）。取数层只经这个窄接口读库、订阅、
-/// 偏好缓存与下载出口；直接 import AppModel 会把本文件连同发现详情页、作品 logo 拖进 lib/ 的
+/// 缓存表与下载出口；直接 import AppModel 会把本文件连同发现详情页、作品 logo 拖进 lib/ 的
 /// import 大环（`test/build/import_cycle_guard_test.dart`，2026-11-27）。
 abstract interface class AiringCalendarHost {
   FushiDatabase get database;
-
-  @throwsUntilLoaded
-  PreferencesRepository get prefsRepo;
 
   /// 全应用统一代理出口的 HTTP 客户端。
   Future<http.Client> createDownloadHttpClient();
@@ -122,7 +118,7 @@ Future<AiringCalendarSnapshot> loadAiringCalendarWeek(
   );
 }
 
-/// 取本周窗口的放送条目：内存缓存 → 偏好缓存 → AniList 分页拉取。
+/// 取本周窗口的放送条目：内存缓存 → 库表缓存 → AniList 分页拉取。
 Future<List<AniListAiringEpisode>> _fetchAiringWeekEpisodes(
   AiringCalendarHost host, {
   required AiringCalendarRequest request,
@@ -131,18 +127,26 @@ Future<List<AniListAiringEpisode>> _fetchAiringWeekEpisodes(
   return fetchAiringScheduleEpisodes(
     request: request,
     filterIds: filterIds,
-    readPersisted: () =>
-        host.prefsRepo.getPref(kAiringCalendarCachePrefKey, defaultValue: '')
-            as String,
-    writePersisted: (String raw) =>
-        host.prefsRepo.setPref(kAiringCalendarCachePrefKey, raw),
+    readPersisted: (String signature) async {
+      final AiringCalendarCacheRow? row = await host.database
+          .getAiringCalendarCache(signature);
+      return row == null
+          ? null
+          : (fetchedAtMs: row.fetchedAt, episodesJson: row.episodesJson);
+    },
+    writePersisted: (AiringScheduleCache cache) =>
+        host.database.putAiringCalendarCache(
+          signature: cache.signature,
+          fetchedAt: cache.fetchedAtMs,
+          episodesJson: encodeAiringEpisodes(cache.episodes),
+        ),
     createHttpClient: host.createDownloadHttpClient,
   );
 }
 
 /// 放送表取数的缓存与分页口径（与 app 解耦，便于单测）。
 ///
-/// - 整周请求（`request.day == null`）：签名 `<周一>|all`，按 内存 → 偏好 → 分页拉取。
+/// - 整周请求（`request.day == null`）：签名 `<周一>|all`，按 内存 → 库表 → 分页拉取。
 /// - 单日请求：先查**整周**缓存，命中就截取当天、不发请求；未命中再查单日缓存
 ///   （签名 `day:<当日 00:00>|all`，与整周签名不会相撞），最后只拉这一天的窗口
 ///   （一天的条目通常一两页）。单日结果也写进两层缓存：它只会顶掉已经失效的整周
@@ -152,8 +156,11 @@ Future<List<AniListAiringEpisode>> _fetchAiringWeekEpisodes(
 Future<List<AniListAiringEpisode>> fetchAiringScheduleEpisodes({
   required AiringCalendarRequest request,
   required List<int>? filterIds,
-  required String Function() readPersisted,
-  required Future<void> Function(String raw) writePersisted,
+  required Future<({int fetchedAtMs, String episodesJson})?> Function(
+    String signature,
+  )
+  readPersisted,
+  required Future<void> Function(AiringScheduleCache cache) writePersisted,
   required Future<http.Client> Function() createHttpClient,
   int? nowMs,
   Duration pageInterval = kAiringCalendarPageInterval,
@@ -187,23 +194,28 @@ Future<List<AniListAiringEpisode>> fetchAiringScheduleEpisodes({
   }
   final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
   if (!request.force) {
-    final String raw = readPersisted();
-    AiringScheduleCache? lookup(String signature) {
+    Future<AiringScheduleCache?> lookup(String signature) async {
       final AiringScheduleCache? memory = AiringMemoryCache.get(
         signature,
         nowMs: now,
       );
       if (memory != null) return memory;
-      final AiringScheduleCache? persisted = decodeAiringScheduleCache(
-        raw,
-        signature: signature,
-        nowMs: now,
+      final ({int fetchedAtMs, String episodesJson})? row = await readPersisted(
+        signature,
       );
+      final AiringScheduleCache? persisted = row == null
+          ? null
+          : decodeAiringScheduleCache(
+              signature: signature,
+              fetchedAtMs: row.fetchedAtMs,
+              episodesJson: row.episodesJson,
+              nowMs: now,
+            );
       if (persisted != null) AiringMemoryCache.put(persisted);
       return persisted;
     }
 
-    final AiringScheduleCache? week = lookup(weekSignature);
+    final AiringScheduleCache? week = await lookup(weekSignature);
     if (week != null) {
       if (day == null) return week.episodes;
       return <AniListAiringEpisode>[
@@ -214,7 +226,7 @@ Future<List<AniListAiringEpisode>> fetchAiringScheduleEpisodes({
       ];
     }
     if (day != null) {
-      final AiringScheduleCache? dayCache = lookup(windowSignature);
+      final AiringScheduleCache? dayCache = await lookup(windowSignature);
       if (dayCache != null) return dayCache.episodes;
     }
   }
@@ -246,7 +258,7 @@ Future<List<AniListAiringEpisode>> fetchAiringScheduleEpisodes({
       episodes: all,
     );
     AiringMemoryCache.put(cache);
-    await writePersisted(encodeAiringScheduleCache(cache));
+    await writePersisted(cache);
     return all;
   } finally {
     client.close();

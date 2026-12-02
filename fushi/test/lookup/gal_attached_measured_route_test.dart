@@ -616,7 +616,7 @@ void main() {
           ),
         ],
       );
-      preferences[GalLookupSurfaceProfileV1.preferenceKeyForExePath(
+      preferences[GalLookupSurfaceProfileV1.storeKeyForExePath(
         profile.exePath,
       )] = jsonEncode(
         profile.toJson(),

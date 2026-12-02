@@ -110,6 +110,10 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     // listSync——500 行清单一次 ≈ 2500 次 DB 往返 + 500 次目录扫描，且封面端点每张
     // 封面重跑整份清单时按 N² 放大（见 [videoCoverPath]）。
     final Map<String, String> allPrefs = await _db.getAllPrefs();
+    final Map<String, VideoPlaybackSettingsRow> playbackRows =
+        await VideoPlaybackSettingsStore(
+          _db,
+        ).rows(<String>[for (final VideoBookRow row in rows) row.bookUid]);
     final Map<String, Map<String, int>> tagAddedAtByUid = await _db
         .allVideoTagAddedAtByName();
     final Map<String, Map<String, int>> tagTombByUid = await _db
@@ -163,6 +167,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
           collectionRow: collections
               .collectionByEntry[MediaKind.video.compositeKey(row.bookUid)],
           prefs: allPrefs,
+          playbackRow: playbackRows[row.bookUid],
           tagsAddedAt: tagAddedAtByUid[row.bookUid] ?? const <String, int>{},
           tagTombstones: tagTombByUid[row.bookUid] ?? const <String, int>{},
           sectionKey: sections[row.bookUid]?.groupKey,
@@ -261,6 +266,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     VideoBookRow row, {
     required _VideoFileFacts fileFacts,
     required Map<String, String> prefs,
+    required VideoPlaybackSettingsRow? playbackRow,
     required Map<String, int> tagsAddedAt,
     required Map<String, int> tagTombstones,
     List<String> tags = const <String>[],
@@ -278,76 +284,22 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     // [_hostVideoPositionOf]）：prefs 断点（本机/远端播放统一键）与旧
     // `VideoBooks.lastPositionMs`（戳取 importedAt）取较新——只是行已在手、prefs 已
     // 批量预取，不再逐行发查询。
-    // 系列级播放偏好（schema v52 同系列共享）：合集成员的无戳基底 = 系列级 ?? 本集
-    // row 值（与本机播放页 [effectiveSeriesDelayMs] 同一决议）。此前只读 row，host
-    // 在合集里调的轴远端永远看不到。
-    // 播放偏好带戳状态（播放偏好同步泛化批）：语义与 [getVideoPlayback] 完全一致
-    // ——无戳基底（系列级 ?? row）与带戳 prefs 逐字段严格较新者胜；prefs 已批量
-    // 预取，不逐行发查询。
-    String? nullableStr(String? raw) {
-      if (raw == null) return null;
-      final String decoded = PrefCodec.decode<String>(raw, '');
-      return decoded.isEmpty ? null : decoded;
-    }
+    // 播放设置：与本机播放、[getVideoPlayback] 同一决议
+    // （[VideoPlaybackSettingsStore.resolve]）；设置行已批量预取，不逐行发查询。
 
-    final VideoPlaybackSyncState playback = VideoPlaybackSyncState.merge(
-      VideoPlaybackSyncState(
-        delayMs: effectiveSeriesDelayMs(
-          collectionRow?.subtitleDelayMs,
-          row.delayMs,
+    final VideoPlaybackSyncState playback = VideoPlaybackSettingsStore.resolve(
+      playbackRow,
+      series: collectionRow,
+      baseCompletedAt: row.completedAt?.millisecondsSinceEpoch,
+      completedAt: _completedAtFromPref(
+        PrefCodec.decode<int>(
+          prefs[videoRemoteCompletedPrefKey(row.bookUid)] ?? '',
+          0,
         ),
-        audioTrackId: effectiveSeriesAudioTrackId(
-          collectionRow?.audioTrackId,
-          row.audioTrackId,
-        ),
-        secondarySubtitleSource: row.secondarySubtitleSource,
-        secondaryDelayMs: effectiveSeriesSecondaryDelayMs(
-          collectionRow?.secondarySubtitleDelayMs,
-          row.secondaryDelayMs,
-        ),
-        completedAt: row.completedAt?.millisecondsSinceEpoch,
       ),
-      VideoPlaybackSyncState(
-        delayMs: PrefCodec.decode<int>(
-          prefs[videoRemoteDelayPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-        delayAt: PrefCodec.decode<int>(
-          prefs[videoRemoteDelayAtPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-        audioTrackId: nullableStr(
-          prefs[videoRemoteAudioTrackPrefKey(row.bookUid)],
-        ),
-        audioTrackAt: PrefCodec.decode<int>(
-          prefs[videoRemoteAudioTrackAtPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-        secondarySubtitleSource: nullableStr(
-          prefs[videoRemoteSecondarySubtitlePrefKey(row.bookUid)],
-        ),
-        secondarySubtitleAt: PrefCodec.decode<int>(
-          prefs[videoRemoteSecondarySubtitleAtPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-        secondaryDelayMs: int.tryParse(
-          nullableStr(prefs[videoRemoteSecondaryDelayPrefKey(row.bookUid)]) ??
-              '',
-        ),
-        secondaryDelayAt: PrefCodec.decode<int>(
-          prefs[videoRemoteSecondaryDelayAtPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
-        completedAt: _completedAtFromPref(
-          PrefCodec.decode<int>(
-            prefs[videoRemoteCompletedPrefKey(row.bookUid)] ?? '',
-            0,
-          ),
-        ),
-        completedMarkedAt: PrefCodec.decode<int>(
-          prefs[videoRemoteCompletedAtPrefKey(row.bookUid)] ?? '',
-          0,
-        ),
+      completedMarkedAt: PrefCodec.decode<int>(
+        prefs[videoRemoteCompletedAtPrefKey(row.bookUid)] ?? '',
+        0,
       ),
     );
     // BUG-4430：与 [getVideoPosition] 同一个派生函数（行位置戳取 importedAt），清单、
@@ -915,64 +867,20 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     return _db.getMediaCollectionById(cid);
   }
 
-  /// prefs 里的可空字符串字段读数：缺失/空串 → null（「未设」与「显式清除」由
-  /// at 键区分：at>0 且值空 = 显式清除）。
-  Future<String?> _readNullableStringPref(String key) async {
-    final String raw = await _db.getPrefTyped<String>(key, '');
-    return raw.isEmpty ? null : raw;
-  }
-
   /// 读 host 端视频 [id] 的播放偏好带戳状态（[VideoPlaybackSyncHost]）。
   ///
-  /// 无戳基底 = 本机播放读的同一决议（系列级 ?? row，[effectiveSeriesDelayMs] 族），
-  /// 与带戳 prefs 逐字段「严格较新者胜」合并：旧数据无 prefs 时行为与本机播放完全
-  /// 一致（向后兼容）。
+  /// 与本机播放同一决议：[VideoPlaybackSettingsStore.resolve]（系列级 ?? 逐条值作无戳
+  /// 基底，与带戳字段逐字段「严格较新者胜」）。
   @override
   Future<VideoPlaybackSyncState> getVideoPlayback(String id) async {
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
     final MediaCollectionRow? col = row == null
         ? null
         : await _primaryVideoCollectionRow(id);
-    final VideoPlaybackSyncState base = VideoPlaybackSyncState(
-      delayMs: effectiveSeriesDelayMs(col?.subtitleDelayMs, row?.delayMs ?? 0),
-      audioTrackId: effectiveSeriesAudioTrackId(
-        col?.audioTrackId,
-        row?.audioTrackId,
-      ),
-      secondarySubtitleSource: row?.secondarySubtitleSource,
-      secondaryDelayMs: effectiveSeriesSecondaryDelayMs(
-        col?.secondarySubtitleDelayMs,
-        row?.secondaryDelayMs,
-      ),
-      completedAt: row?.completedAt?.millisecondsSinceEpoch,
-    );
-    final VideoPlaybackSyncState stamped = VideoPlaybackSyncState(
-      delayMs: await _db.getPrefTyped<int>(videoRemoteDelayPrefKey(id), 0),
-      delayAt: await _db.getPrefTyped<int>(videoRemoteDelayAtPrefKey(id), 0),
-      audioTrackId: await _readNullableStringPref(
-        videoRemoteAudioTrackPrefKey(id),
-      ),
-      audioTrackAt: await _db.getPrefTyped<int>(
-        videoRemoteAudioTrackAtPrefKey(id),
-        0,
-      ),
-      secondarySubtitleSource: await _readNullableStringPref(
-        videoRemoteSecondarySubtitlePrefKey(id),
-      ),
-      secondarySubtitleAt: await _db.getPrefTyped<int>(
-        videoRemoteSecondarySubtitleAtPrefKey(id),
-        0,
-      ),
-      secondaryDelayMs: int.tryParse(
-        await _db.getPrefTyped<String>(
-          videoRemoteSecondaryDelayPrefKey(id),
-          '',
-        ),
-      ),
-      secondaryDelayAt: await _db.getPrefTyped<int>(
-        videoRemoteSecondaryDelayAtPrefKey(id),
-        0,
-      ),
+    return VideoPlaybackSettingsStore.resolve(
+      await VideoPlaybackSettingsStore(_db).row(id),
+      series: col,
+      baseCompletedAt: row?.completedAt?.millisecondsSinceEpoch,
       completedAt: _completedAtFromPref(
         await _db.getPrefTyped<int>(videoRemoteCompletedPrefKey(id), 0),
       ),
@@ -981,7 +889,6 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         0,
       ),
     );
-    return VideoPlaybackSyncState.merge(base, stamped);
   }
 
   /// 把 client 上报的播放偏好合并进 host（[VideoPlaybackSyncHost]）。
@@ -989,8 +896,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 存在性闸门：host 无该 id 的 VideoBooks 行 → no-op（防任意 id 写脏 prefs，与
   /// [putVideoPosition] 同语义）。调轴类字段越界 clamp
   /// ±[kVideoSubtitleDelayLimitMs]；各字段时间戳截到 host 当前时刻 + 5 分钟时钟
-  /// 偏差余量——未来戳会永久锁死后续所有端的正常覆盖。胜出字段同时写穿
-  /// row/系列级列，使 host 本机播放立即跟随（只写 row 会被非 null 系列级值遮蔽）。
+  /// 偏差余量——未来戳会永久锁死后续所有端的正常覆盖。胜出字段写进逐条
+  /// 播放设置（本机播放读的同一张表），合集成员再写穿系列级列（不写会被非 null 系列级
+  /// 值遮蔽）。
   @override
   Future<void> putVideoPlayback(
     String id,
@@ -1025,28 +933,20 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     );
     if (merged == held) return; // host 已存更新或相等，no-op。
     final MediaCollectionRow? col = await _primaryVideoCollectionRow(id);
+    final VideoPlaybackSettingsStore playback = VideoPlaybackSettingsStore(_db);
 
     if (merged.delayAt > 0 && merged.delayAt != held.delayAt) {
-      await _db.setPrefTyped<int>(videoRemoteDelayPrefKey(id), merged.delayMs);
-      await _db.setPrefTyped<int>(
-        videoRemoteDelayAtPrefKey(id),
-        merged.delayAt,
-      );
-      await _db.updateVideoBookDelayMs(id, merged.delayMs);
+      await playback.stampDelay(id, merged.delayMs, atMs: merged.delayAt);
       if (col != null) {
         await _db.updateMediaCollectionSubtitleDelayMs(col.id, merged.delayMs);
       }
     }
     if (merged.audioTrackAt > 0 && merged.audioTrackAt != held.audioTrackAt) {
-      await _db.setPrefTyped<String>(
-        videoRemoteAudioTrackPrefKey(id),
-        merged.audioTrackId ?? '',
+      await playback.stampAudioTrack(
+        id,
+        merged.audioTrackId,
+        atMs: merged.audioTrackAt,
       );
-      await _db.setPrefTyped<int>(
-        videoRemoteAudioTrackAtPrefKey(id),
-        merged.audioTrackAt,
-      );
-      await _db.updateVideoBookAudioTrackId(id, merged.audioTrackId);
       if (col != null) {
         await _db.updateMediaCollectionAudioTrackId(
           col.id,
@@ -1056,30 +956,19 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     }
     if (merged.secondarySubtitleAt > 0 &&
         merged.secondarySubtitleAt != held.secondarySubtitleAt) {
-      await _db.setPrefTyped<String>(
-        videoRemoteSecondarySubtitlePrefKey(id),
-        merged.secondarySubtitleSource ?? '',
-      );
-      await _db.setPrefTyped<int>(
-        videoRemoteSecondarySubtitleAtPrefKey(id),
-        merged.secondarySubtitleAt,
-      );
-      await _db.updateVideoBookSecondarySubtitleSource(
+      await playback.stampSecondarySubtitle(
         id,
         merged.secondarySubtitleSource,
+        atMs: merged.secondarySubtitleAt,
       );
     }
     if (merged.secondaryDelayAt > 0 &&
         merged.secondaryDelayAt != held.secondaryDelayAt) {
-      await _db.setPrefTyped<String>(
-        videoRemoteSecondaryDelayPrefKey(id),
-        merged.secondaryDelayMs?.toString() ?? '',
+      await playback.stampSecondaryDelay(
+        id,
+        merged.secondaryDelayMs,
+        atMs: merged.secondaryDelayAt,
       );
-      await _db.setPrefTyped<int>(
-        videoRemoteSecondaryDelayAtPrefKey(id),
-        merged.secondaryDelayAt,
-      );
-      await _db.updateVideoBookSecondaryDelayMs(id, merged.secondaryDelayMs);
       if (col != null) {
         await _db.updateMediaCollectionSecondarySubtitleDelayMs(
           col.id,
@@ -1412,12 +1301,13 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         final String? own = _ownSidecarPath(row.videoPath, row.subtitleSource);
         if (own != null) toBackUp.add(own);
       }
+      final VideoPlaybackSettingsStore playback = VideoPlaybackSettingsStore(
+        _db,
+      );
       if (which.clearsSecondary) {
-        cleared['secondary'] = row.secondarySubtitleSource;
-        final String? own = _ownSidecarPath(
-          row.videoPath,
-          row.secondarySubtitleSource,
-        );
+        final String? secondary = (await playback.row(id))?.secondarySubtitle;
+        cleared['secondary'] = secondary;
+        final String? own = _ownSidecarPath(row.videoPath, secondary);
         if (own != null) toBackUp.add(own);
       }
       final String dir = p.dirname(row.videoPath);
@@ -1451,7 +1341,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
             await _db.replaceCuesForBook(id, const <AudioCuesCompanion>[]);
           }
           if (which.clearsSecondary) {
-            await _db.updateVideoBookSecondarySubtitleSource(id, null);
+            // 清副字幕是一次真实选择：带戳写，互联对端同样收敛（只清值不盖戳会被
+            // 先前更晚的带戳值盖回去）。
+            await playback.stampSecondarySubtitle(id, null);
           }
         });
       } on Object {

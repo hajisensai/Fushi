@@ -50,6 +50,7 @@ import 'pref_codec.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
 import 'source_library_kind.dart';
+import 'state_sync.dart';
 import 'sync_tombstone_kind.dart';
 import 'tables.dart';
 import 'tag_host_kind.dart';
@@ -84,6 +85,7 @@ part 'database_media_link_ai_verdicts.part.dart';
 part 'database_people.part.dart';
 part 'database_ai_agent.part.dart';
 part 'database_favorite_sentences.part.dart';
+part 'database_state_tables.part.dart';
 
 /// 开库被**按类型拒绝**的异常（降级、低于最低版本、主库坏了、v183 升级被拒……）的共同
 /// 标记。app 层按具体类型分派各自的专屏 / 提示，所以这类异常必须以原类型到达调用方：
@@ -1309,7 +1311,8 @@ class FushiDatabase extends _$FushiDatabase
         _FushiDbPeople,
         _FushiDbAiAgent,
         _FushiDbItemScrape,
-        _FushiDbFavoriteSentences {
+        _FushiDbFavoriteSentences,
+        _FushiDbStateTables {
   /// [isMainProcess] gates the TODO-905 sidecar rebuild: the main app passes
   /// the default `true` (it may physically delete a poisoned `-wal`/`-shm`),
   /// while the separate `:popup` process passes `false` so it backs off on an
@@ -2363,7 +2366,11 @@ class FushiDatabase extends _$FushiDatabase
         // _columnExists 短路 no-op）。
         if (await _tableExists('video_books') &&
             !await _columnExists('video_books', 'secondary_delay_ms')) {
-          await m.addColumn(videoBooks, videoBooks.secondaryDelayMs);
+          // 列定义已随 v183 F5b 删掉（并进 video_playback_settings）：阶梯这一步按
+          // v86 的形状写死 DDL，v183 的 `f5b/state` 段读完它再删。
+          await customStatement(
+            'ALTER TABLE video_books ADD COLUMN secondary_delay_ms INTEGER NULL',
+          );
         }
         if (await _tableExists('media_collections') &&
             !await _columnExists(

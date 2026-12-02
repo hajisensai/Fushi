@@ -1,3 +1,7 @@
+import 'package:fushi_core/fushi_core.dart'
+    show StatePrefFamilyDisposition, kV183StatePrefFamilyDispositions;
+import 'package:fushi_core/src/database/migrations/v183/f5b_state.dart'
+    show F5bStateFamily, kF5bStateFamilies;
 import 'package:test/test.dart';
 
 import 'support/v182_state_key_families.dart';
@@ -9,7 +13,25 @@ import 'support/v182_state_key_families.dart';
 /// 不够（`video_volume_` / `video_speed_` / `airing_calendar_cache` / `spread_match:` 在 v182
 /// 是裸键 / 精确键，从没登记）。所以这里以冻结的逐项展开 [kF5bDesignScopeV182Families] 为
 /// 准：设计范围每一项 → 具体键族 → 搬或写明不搬，三层逐条对上。
+///
+/// 设计范围之外、登记表里**全部** `PrefKind.state` 键族的去向（搬表退役 / 其它项搬 /
+/// 留在偏好表，[kV183StatePrefFamilyDispositions]）由 app 侧
+/// `fushi/test/prefs/state_pref_family_disposition_guard_test.dart` 核对：登记表在 app 包，
+/// 本包测试 import 不到。这里只核对去向表自身的形状。
 void main() {
+  test('去向表：理由非空，「其它项搬」与「留在偏好表」都不与 F5b 自己搬的族重叠', () {
+    final Set<String> f5b = <String>{
+      for (final F5bStateFamily f in kF5bStateFamilies) f.prefix,
+    };
+    kV183StatePrefFamilyDispositions.forEach((
+      String descriptor,
+      StatePrefFamilyDisposition d,
+    ) {
+      expect(d.reason.trim(), isNotEmpty, reason: descriptor);
+      expect(f5b, isNot(contains(descriptor)), reason: '$descriptor 已由 F5b 搬走');
+    });
+  });
+
   final Set<String> moved = <String>{
     for (final V182StateKeyFamily f in kV182StateKeyFamilies) f.prefix,
   };

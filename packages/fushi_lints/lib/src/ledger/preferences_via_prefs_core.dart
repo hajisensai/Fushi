@@ -53,11 +53,11 @@ abstract final class PreferencesViaPrefsCore {
     Allowance(
       'fushi/lib/src/sync/backup_merge_engine.dart',
       sql,
-      16,
+      13,
       '合并导入：恢复期另开的连接（活连接已关）上与 ATTACH 的源库按行合并，完事重启',
     ),
     Allowance('fushi/lib/src/sync/backup_service.dart', table, 1, _copyDb),
-    Allowance('fushi/lib/src/sync/backup_service.dart', sql, 7, _copyDb),
+    Allowance('fushi/lib/src/sync/backup_service.dart', sql, 6, _copyDb),
     Allowance(
       'fushi/lib/src/sync/backup_service/restore.part.dart',
       table,
@@ -108,6 +108,12 @@ abstract final class PreferencesViaPrefsCore {
     ),
     Allowance(
       'packages/fushi_core/lib/src/database/database_statistics.part.dart',
+      sql,
+      2,
+      _migration,
+    ),
+    Allowance(
+      'packages/fushi_core/lib/src/database/migrations/v183/i2_state.dart',
       sql,
       2,
       _migration,

@@ -77,7 +77,7 @@ const Map<BackupCategory, _Pinned> _pinned = <BackupCategory, _Pinned>{
     ],
   ),
   BackupCategory.settings: (
-    since: null,
+    since: 183,
     tables: <String>[
       'anki_mappings',
       'audiobook_playback_settings',
@@ -88,7 +88,7 @@ const Map<BackupCategory, _Pinned> _pinned = <BackupCategory, _Pinned>{
     ],
   ),
   BackupCategory.statistics: (
-    since: null,
+    since: 183,
     tables: <String>[
       'activity_events',
       'favorite_words',

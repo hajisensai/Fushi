@@ -256,6 +256,7 @@ String fooKey(String id) => '$kFooPrefix$id';
 String fooEpisodeKey(String id, int ep) =>
     ep <= 0 ? fooKey(id) : 'foo_pos_$id#ep$ep';
 String journalPrefix(String id) => '${fooKey(id)}~';
+String prefix(String kind) => 'filter_$kind';
 class Repo {
   String _key(String legacy) => 'legacy_marks_$legacy';
   String get scoped => '${base}__$id';
@@ -264,6 +265,8 @@ class Repo {
     await db.setPref(fooKey(id), '1');
     await db.getPrefTyped<int>(fooEpisodeKey(id, 2), 0);
     await db.getPrefsByPrefix(journalPrefix(id));
+    // 字段读取不是调用：不认同名函数 prefix(...)，不出 filter_*。
+    await db.getPrefRowsByPrefix(family.prefix);
     await db.deletePref(_key(id));
     final String posKey = '$kFooPrefix$id';
     await db.getPrefTyped<int>(posKey, 0);
@@ -300,14 +303,14 @@ class Repo {
       greaterThan(_kDynamicPrefKeyPatternsFloor),
       reason: '解析塌了守卫就是假绿',
     );
-    // 抽查：四种写法各有一个已知的键族必须被解析出来（插值字面量、前缀常量 + 局部变量、
-    // 私有键构造函数、跨文件的顶层键构造函数）。
+    // 抽查：三种写法各有一个已知的键族必须被解析出来（插值字面量、前缀常量 + 局部变量、
+    // 跨文件的顶层键构造函数）。私有键构造函数那一种（以前由遗留 `bookmarks_` 族的
+    // `BookmarkRepository._key` 抽查；v183 起该族并进书签表、读写方删除）由上面的扫描器
+    // 自检样例覆盖。
     expect(
       patterns.keys,
       containsAll(<String>[
-        'video_danmaku_episode/*',
-        'audiobook_pos_*',
-        'bookmarks_*',
+        'srs_day_rollover_pending::*',
         'video_duration_ms_*',
       ]),
     );
@@ -446,9 +449,13 @@ class Repo {
           'kKnownPreferenceKeys 只减不增：新键登记进偏好键登记表（PrefKey，带类型与策略）。'
           '迁走存量键后把上限同步调低到 ${kKnownPreferenceKeys.length}',
     );
+    // 退役键族（`kV183RetiredPrefKeyFamilies`）是搬表后的墓碑，不读不写，没有值类型可
+    // 声明，不算「未声明类型的登记」——否则每搬一族表都要调高这道棘轮。
     final int untyped = <PrefKeyDef>[
       ...kFushiPrefRegistry.keys,
-      ...kFushiPrefRegistry.families,
+      ...kFushiPrefRegistry.families.where(
+        (PrefKeyFamily<Object?> f) => f.retiredMovedTo == null,
+      ),
     ].where((PrefKeyDef d) => d.isUntyped).length;
     expect(
       untyped,
@@ -553,8 +560,9 @@ class Repo {
 /// 是 529。此后只减不增。
 const int _kKnownPreferenceKeysCeiling = 528;
 
-/// 未声明类型的登记条数上限（2026-11-28 现值）。
-const int _kUntypedPrefKeyDefsCeiling = 246;
+/// 未声明类型的登记条数上限（不含退役键族；2026-12-02 现值：第 3 批 F5b 搬走 17 族、
+/// 删掉它们原来的登记后）。
+const int _kUntypedPrefKeyDefsCeiling = 230;
 
 /// 作品级手写名单的条数上限（2026-11-28 现值）。
 const int _kAppLevelReaderPrefKeysCeiling = 3;
@@ -572,8 +580,10 @@ const int _kServerSubtitlePrefConstsCeiling = 8;
 /// 迁到 `prefs.get(PrefKey)` 后自然变少，届时跟着调低）。
 const int _kDefaultBindingMinChecked = 90;
 
-/// 动态键守卫至少要解析出的模式数（2026-11-28 实测 39，防解析塌掉）。
-const int _kDynamicPrefKeyPatternsFloor = 30;
+/// 动态键守卫至少要解析出的模式数（防解析塌掉）。2026-11-28 实测 39；2026-12-02 第 3 批 I2
+/// 把有声书位置 / 播放设置键族搬进表、F5b 把 17 个状态键族搬进专用表（扫描器也不再把字段
+/// 读取误认成同名函数调用）后实测 21。键族随搬表继续变少时跟着调低，下限取现值的八成。
+const int _kDynamicPrefKeyPatternsFloor = 17;
 
 /// 拼出来、却**不按键族登记**的动态键：运行时段是有限枚举或哈希，不是内容标识，名字形状
 /// 兜底在它们身上判不出别的结果（或者正是靠兜底才判对）。只减不增——新的动态键族一律登记成
@@ -596,7 +606,7 @@ const int _kEnumeratedDynamicPrefKeysCeiling = 5;
 /// 把 `preferences` 表读写调用点上的**动态键**解析成「写死的前缀 * 写死的后缀」模式。
 ///
 /// 认得的第一参形态：
-///  - 插值字面量 `'audiobook_pos_$bookKey'`；开头的插值若是字符串常量
+///  - 插值字面量 `'video_danmaku_episode/$bookUid'`；开头的插值若是字符串常量
 ///    （`'$kFooPrefix$id'`）或另一个键构造函数（`'${fooKey(id)}~'`）就继续解析下去；
 ///  - 键构造函数 / getter（`fooKey(id)`、`_key(legacy)`）：函数体是单个表达式或单条
 ///    `return`。本文件的优先，跨文件按写法收窄（见 `_buildersNamed`）；
@@ -606,6 +616,9 @@ const int _kEnumeratedDynamicPrefKeysCeiling = 5;
 /// 只看库层的读写入口（`getPref*` / `setPref*` / `deletePref*` / `removePref*` /
 /// `watchPref*`）。来源自己的短键（`getPreference(key: …)`）落在开放命名空间 `src:` 里，
 /// 那里的成员按设计仍由名字形状兜底管着，不在这条守卫的范围内。
+/// 一个返回 String 的键构造函数 / getter：函数体，以及声明里有没有参数表（getter 没有）。
+typedef _KeyBuilder = ({String body, bool takesArguments});
+
 final class DynamicPrefKeyScanner {
   DynamicPrefKeyScanner(this._masked) {
     _masked.forEach((String path, String source) {
@@ -616,14 +629,19 @@ final class DynamicPrefKeyScanner {
         _globalConsts.putIfAbsent(m.group(1)!, () => <String>{}).add(value);
       }
       _fileConsts[path] = consts;
-      final Map<String, List<String>> builders = <String, List<String>>{};
+      final Map<String, List<_KeyBuilder>> builders =
+          <String, List<_KeyBuilder>>{};
       for (final RegExp pattern in <RegExp>[_arrowBuilder, _blockBuilder]) {
         for (final RegExpMatch m in pattern.allMatches(source)) {
-          builders.putIfAbsent(m.group(1)!, () => <String>[]).add(m.group(2)!);
+          final _KeyBuilder builder = (
+            body: m.group(3)!,
+            takesArguments: m.group(2) != null,
+          );
+          builders.putIfAbsent(m.group(1)!, () => <_KeyBuilder>[]).add(builder);
           if (!m.group(1)!.startsWith('_')) {
             _globalBuilders
-                .putIfAbsent(m.group(1)!, () => <String>[])
-                .add(m.group(2)!);
+                .putIfAbsent(m.group(1)!, () => <_KeyBuilder>[])
+                .add(builder);
           }
         }
       }
@@ -635,9 +653,10 @@ final class DynamicPrefKeyScanner {
   final Map<String, Map<String, Set<String>>> _fileConsts =
       <String, Map<String, Set<String>>>{};
   final Map<String, Set<String>> _globalConsts = <String, Set<String>>{};
-  final Map<String, Map<String, List<String>>> _fileBuilders =
-      <String, Map<String, List<String>>>{};
-  final Map<String, List<String>> _globalBuilders = <String, List<String>>{};
+  final Map<String, Map<String, List<_KeyBuilder>>> _fileBuilders =
+      <String, Map<String, List<_KeyBuilder>>>{};
+  final Map<String, List<_KeyBuilder>> _globalBuilders =
+      <String, List<_KeyBuilder>>{};
 
   static final RegExp _callPattern = RegExp(
     r'\b(?:get|set|delete|remove|watch)Pref(?!erence)\w*(?:<[^>()]*>)?\(',
@@ -646,11 +665,12 @@ final class DynamicPrefKeyScanner {
     r'const\s+(?:String\s+)?(\w+)\s*=\s*'
     r"""(?:'([^'$\\]*)'|"([^"$\\]*)")\s*;""",
   );
+  // 组：1 名字、2 参数表（getter 没有）、3 函数体。
   static final RegExp _arrowBuilder = RegExp(
-    r'\bString\s+(?:get\s+)?(\w+)\s*(?:\([^)]*\))?\s*=>\s*([^;]+);',
+    r'\bString\s+(?:get\s+)?(\w+)\s*(\([^)]*\))?\s*=>\s*([^;]+);',
   );
   static final RegExp _blockBuilder = RegExp(
-    r'\bString\s+(?:get\s+)?(\w+)\s*(?:\([^)]*\))?\s*\{\s*return\s+([^;]+);\s*\}',
+    r'\bString\s+(?:get\s+)?(\w+)\s*(\([^)]*\))?\s*\{\s*return\s+([^;]+);\s*\}',
   );
   static final RegExp _interpolatedLiteral = RegExp(
     r"""(?<![\w'"])'((?:\\.|\$\{[^}]*\}|[^'\\\n])*)'"""
@@ -813,15 +833,25 @@ final class DynamicPrefKeyScanner {
   ///  - 不带接收者的**调用**（顶层函数）、接收者是类型名的（静态成员）：全仓同名的都算；
   ///  - 接收者是实例的（`keys.kindEnabled(kind)`）：全仓只有一个同名声明时才算；
   ///  - 不带接收者的裸名字：只认本文件的（别处的同名 getter 与它无关）。
+  ///
+  /// 写法还要对得上：调用（`x.foo(…)`）只认带参数表的函数，不带括号的访问（`f.prefix`）
+  /// 只认 getter。否则字段读取 `f.prefix` 会撞上别处一个叫 `prefix` 的局部函数（F5b 复审：
+  /// v183 段的 `getPrefRowsByPrefix(f.prefix)` 被解析成蓝光 ffmpeg 滤镜串）。
   List<String> _buildersNamed(
     String name, {
     required String path,
     required String? receiver,
     required bool isCall,
   }) {
-    final List<String>? local = _fileBuilders[path]?[name];
-    if (local != null) return local;
-    final List<String> global = _globalBuilders[name] ?? const <String>[];
+    List<String> bodies(List<_KeyBuilder> builders) => <String>[
+      for (final _KeyBuilder b in builders)
+        if (b.takesArguments == isCall) b.body,
+    ];
+    final List<_KeyBuilder>? local = _fileBuilders[path]?[name];
+    if (local != null) return bodies(local);
+    final List<String> global = bodies(
+      _globalBuilders[name] ?? const <_KeyBuilder>[],
+    );
     if (receiver == null) return isCall ? global : const <String>[];
     if (_typeName.hasMatch(receiver)) return global;
     return global.length == 1 ? global : const <String>[];

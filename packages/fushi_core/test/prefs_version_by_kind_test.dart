@@ -22,8 +22,8 @@ void main() {
       kind: PrefKind.state,
     ),
     PrefKeyFamily.untyped(
-      prefix: 'audiobook_pos_',
-      policy: PrefPolicy.progress,
+      prefix: 'scratch_pos_',
+      policy: PrefPolicy.unscoped,
       kind: PrefKind.state,
     ),
     // 包住一个状态族的设置族：同一个键命中两条声明，有一条要抬就抬。
@@ -50,7 +50,7 @@ void main() {
       expect(registry.signalsOtherProcesses('font_size'), isTrue);
       expect(registry.signalsOtherProcesses('work_session'), isTrue);
       expect(registry.signalsOtherProcesses('onboarding_done'), isFalse);
-      expect(registry.signalsOtherProcesses('audiobook_pos_book1'), isFalse);
+      expect(registry.signalsOtherProcesses('scratch_pos_book1'), isFalse);
     });
 
     test('未登记的键按设置处理（保守）', () {
@@ -104,21 +104,21 @@ void main() {
     tearDown(() => db.close());
 
     test('setPref：状态不抬，设置 / 跨进程状态 / 未登记抬一次', () async {
-      expect(await bumpsOf(() => db.setPref('audiobook_pos_b', 'i:5')), 0);
+      expect(await bumpsOf(() => db.setPref('scratch_pos_b', 'i:5')), 0);
       expect(await bumpsOf(() => db.setPref('onboarding_done', 'b:true')), 0);
       expect(await bumpsOf(() => db.setPref('font_size', 'i:16')), 1);
       expect(await bumpsOf(() => db.setPref('work_session', 's:3')), 1);
       expect(await bumpsOf(() => db.setPref('unregistered', 's:x')), 1);
       // 状态值照常落库。
-      expect(await db.getPref('audiobook_pos_b'), 'i:5');
+      expect(await db.getPref('scratch_pos_b'), 'i:5');
     });
 
     test('setPrefs：全是状态不抬；混了设置只抬一次', () async {
       expect(
         await bumpsOf(
           () => db.setPrefs(<String, String>{
-            'audiobook_pos_a': 'i:1',
-            'audiobook_pos_b': 'i:2',
+            'scratch_pos_a': 'i:1',
+            'scratch_pos_b': 'i:2',
           }),
         ),
         0,
@@ -126,7 +126,7 @@ void main() {
       expect(
         await bumpsOf(
           () => db.setPrefs(<String, String>{
-            'audiobook_pos_a': 'i:3',
+            'scratch_pos_a': 'i:3',
             'font_size': 'i:18',
             'work_session': 's:4',
           }),
@@ -137,29 +137,26 @@ void main() {
 
     test('删除也按类别抬（删一个设置别的进程同样要看到）', () async {
       await db.setPref('font_size', 'i:16');
-      await db.setPref('audiobook_pos_b', 'i:5');
-      expect(await bumpsOf(() => db.deletePref('audiobook_pos_b')), 0);
+      await db.setPref('scratch_pos_b', 'i:5');
+      expect(await bumpsOf(() => db.deletePref('scratch_pos_b')), 0);
       expect(await bumpsOf(() => db.deletePref('font_size')), 1);
       await db.setPref('font_size', 'i:16');
-      expect(
-        await bumpsOf(() => db.deletePrefs(<String>['audiobook_pos_a'])),
-        0,
-      );
+      expect(await bumpsOf(() => db.deletePrefs(<String>['scratch_pos_a'])), 0);
       expect(
         await bumpsOf(
-          () => db.deletePrefs(<String>['audiobook_pos_a', 'font_size']),
+          () => db.deletePrefs(<String>['scratch_pos_a', 'font_size']),
         ),
         1,
       );
     });
 
     test('条件写入口：写成了才按类别抬', () async {
-      await db.setPref('audiobook_pos_b', 'i:1');
+      await db.setPref('scratch_pos_b', 'i:1');
       await db.setPref('font_size', 'i:1');
       expect(
         await bumpsOf(
           () => db.compareAndSetPref(
-            'audiobook_pos_b',
+            'scratch_pos_b',
             expectedValue: 'i:1',
             newValue: 'i:2',
           ),
@@ -177,7 +174,7 @@ void main() {
         1,
       );
       expect(
-        await bumpsOf(() => db.insertPrefIfAbsent('audiobook_pos_new', 'i:1')),
+        await bumpsOf(() => db.insertPrefIfAbsent('scratch_pos_new', 'i:1')),
         0,
       );
       expect(
@@ -186,7 +183,7 @@ void main() {
       );
       expect(
         await bumpsOf(
-          () => db.setPrefIfNewer('audiobook_pos_c', 'i:1', updatedAt: 10),
+          () => db.setPrefIfNewer('scratch_pos_c', 'i:1', updatedAt: 10),
         ),
         0,
       );
@@ -201,7 +198,7 @@ void main() {
 
     test('不动 LWW 戳的入口与库内直写同样按类别', () async {
       expect(
-        await bumpsOf(() => db.putPrefRowUnstamped('audiobook_pos_x', 'i:1')),
+        await bumpsOf(() => db.putPrefRowUnstamped('scratch_pos_x', 'i:1')),
         0,
       );
       expect(
@@ -235,7 +232,7 @@ void main() {
   test('开库上下文的登记表为空：每个键都按未登记的设置抬', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
-    await db.setPref('audiobook_pos_b', 'i:5');
+    await db.setPref('scratch_pos_b', 'i:5');
     final String? raw = await db.getPref(FushiDatabase.prefsVersionKey);
     expect(raw == null ? 0 : PrefCodec.decode<int>(raw, 0), 1);
   });

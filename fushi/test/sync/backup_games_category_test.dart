@@ -349,7 +349,11 @@ void main() {
         reason: '旧 meta 无计数 → 窥探 DB 行数',
       );
       expect(viaPeek.countFor(BackupCategory.progress), 1);
-      expect(viaPeek.countFor(BackupCategory.statistics), 2);
+      expect(
+        viaPeek.countFor(BackupCategory.statistics),
+        5,
+        reason: '窥探与导出计数同一口径（都从规则表的「统计」表集合派生），不再只数其中几张',
+      );
       expect(viaPeek.has(BackupCategory.games), isTrue);
 
       // 纯函数面：legacy meta + 窥探值 → present。

@@ -4564,7 +4564,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     try {
       final List<Bookmark> rows = await BookmarkRepository(
         appModel.database,
-      ).getBookmarks(uid, legacyBookKey: widget.bookKey);
+      ).getBookmarks(uid);
       return readerBookmarksNewestFirst(rows);
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi._bookmarksForBook', e, stack);

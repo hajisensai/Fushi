@@ -91,11 +91,6 @@ const String kOnlineLibraryLedgerPrefKey = 'sync_online_library_known_v1';
 /// 与页签顺序同族：设备本地，不进 Profile 快照（偏好键登记表 kFushiPrefRegistry）。
 const String kLibraryManualOrderPrefKeyPrefix = 'library_manual_order::';
 
-/// 「记住每部作品的方向」（拍板台 P9AS-fvjJh）：后缀 = 视频 bookUid，值是这部作品上次
-/// 手动转到的方向（`landscape` / `portrait`，见 `VideoOrientationLock.storageValue`）。
-/// 只在 `video_remember_orientation` 开着时读写。
-const String kVideoOrientationPrefKeyPrefix = 'video_orientation::';
-
 /// 「联网搜索抓前几页网页交给 AI」的一次性确认（String：`''` 没问过 /
 /// [kAiWebSearchPageFetchAllow] / [kAiWebSearchPageFetchDeny]）。跟着 `ai_web_search`
 /// 设备本地：同意的是这台设备上配的那个后端。
@@ -149,8 +144,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'ai_web_knowledge_disabled_sites',
   // String：旧版（只有三个维基时）启用的站点 id。只读迁移用，新版不再写。
   'ai_web_knowledge_sources',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
-  'airing_calendar_cache',
   // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'anki_video_template_fallback_noticed',
   // bool：应用外快捷键总开关（OS 热键 / 鼠标侧键 / 手柄触发），默认 true。

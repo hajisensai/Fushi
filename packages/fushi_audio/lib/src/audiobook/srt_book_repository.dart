@@ -365,9 +365,9 @@ class SrtBookRepository {
     book.audioRoot = null;
     await save(book);
 
-    // BUG-1679：换了音频就作废与旧时间轴绑定的播放进度。SRT 书的进度 pref key 是
-    // `audiobook_pos_<uid>`（与 AudiobookSessionLauncher._readPrefs 的 SRT 分支
-    // 同源）。不归零则恢复 seek 落在新音频的随机处甚至 EOF——「音频不响」/
+    // BUG-1679：换了音频就作废与旧时间轴绑定的播放进度。SRT 书的进度行以 uid 为
+    // progress key（`audiobook_progress`，与 AudiobookSessionLauncher._readPrefs 的
+    // SRT 分支同源）。不归零则恢复 seek 落在新音频的随机处甚至 EOF——「音频不响」/
     // 「乱跳页」。音频集合没变（重复导入同一组）时不动进度；变了但断点所在文件及其
     // 之前的文件都没变（追加章节等）也不动（[audiobookPositionSurvivesAudioChange]，
     // 编码时长与控制器 / [saveCues] 同一条 [audiobookPositionDurationsMs]）。
@@ -434,9 +434,9 @@ class SrtBookRepository {
   /// cue 隔离：[AudiobookRepository.deleteAudiobook] 删 audio_cues 按 **bookKey**
   /// （裸 EPUB key）；SrtBook 自己的 cue key 是 **uid**（`srtbook_epub_<bookKey>`，
   /// 见 [cuesFor] 用 `t.bookKey.equals(uid)`）——不同命名空间，删脏行 cue 天然不碰
-  /// SrtBook cue。进度隔离：SrtBook 进度 pref key 为 `audiobook_pos_<uid>`，脏行
-  /// 进度为 `audiobook_pos_<bookKey>`，`deleteAudiobook` 只删表行+cue+persistDir，
-  /// 不删 pref，且 key 本就不同——删脏行不连带丢 SrtBook 进度。
+  /// SrtBook cue。进度隔离：SrtBook 的进度行以 uid 为 progress key，脏行以 bookKey
+  /// 为 key（都在 `audiobook_progress`），`deleteAudiobook` 只删表行+cue+persistDir，
+  /// 不删进度行，且 key 本就不同——删脏行不连带丢 SrtBook 进度。
   ///
   /// 目录隔离：脏行的持久目录（按 bookKey 派生）平时随行一起删；但 [keptAudio] 里
   /// 只要有一个文件落在那个目录里（重新定位 / 引用导入时用户选的正是脏行目录里的
@@ -746,7 +746,7 @@ class SrtBookRepository {
     return rows.map(AudioCue.fromRow).toList();
   }
 
-  /// 整组替换字幕书 [uid] 的 cue；进度键 `audiobook_pos_<uid>` 按真实时间位置
+  /// 整组替换字幕书 [uid] 的 cue；`audiobook_progress` 里 [uid] 那行的位置按真实时间位置
   /// 换编码（BUG-3197，同 [AudiobookRepository.saveCues]；同一事务，BUG-3251）。
   Future<void> saveCues({required String uid, required List<AudioCue> cues}) =>
       _db.transaction(() async {

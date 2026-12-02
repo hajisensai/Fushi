@@ -142,7 +142,7 @@ Future<void> _seedVideo(
     sourceType: FushiDatabase.statSourceVideo,
     dateKey: '2026-09-16',
   );
-  await db.setPref(videoWatchCoveragePrefKey(bookUid), '{}');
+  await db.setMediaPlayCoverage(kMediaPlayCoverageVideo, bookUid, '{}');
 }
 
 Future<void> _insertWatch(
@@ -193,9 +193,9 @@ Future<Map<String, List<String>>> _statsSnapshot(FushiDatabase db) async {
       ),
     ),
     'coveragePrefs': sorted(
-      (await db.select(db.preferences).get())
-          .map((PreferenceRow r) => r.key)
-          .where((String k) => k.startsWith(kVideoWatchCoveragePrefPrefix)),
+      (await db.select(db.mediaPlayCoverage).get()).map(
+        (MediaPlayCoverageRow r) => r.mediaUid,
+      ),
     ),
   };
 }
@@ -228,9 +228,9 @@ Future<FushiDatabase> _ambiguityFixture() async {
     sourceType: FushiDatabase.statSourceVideo,
     dateKey: '2026-09-16',
   );
-  await db.setPref('${videoWatchCoveragePrefKey('video/a')}#ep2', '{}');
+  await db.setMediaPlayCoverage(kMediaPlayCoverageVideo, 'video/a#ep2', '{}');
   // 邻名 uid（video/ab 不删）的按集键不能被 video/a 的前缀误伤。
-  await db.setPref('${videoWatchCoveragePrefKey('video/ab')}#ep1', '{}');
+  await db.setMediaPlayCoverage(kMediaPlayCoverageVideo, 'video/ab#ep1', '{}');
   return db;
 }
 
@@ -329,10 +329,7 @@ void main() {
         '${FushiDatabase.statSourceVideo}|A-old',
         '${FushiDatabase.statSourceVideo}|S',
       ], reason: '自身 title 恒立碑；无歧义历史 title 立碑；别人也在用的 Shared-old 不立');
-      expect(snapshot['coveragePrefs'], <String>[
-        '${videoWatchCoveragePrefKey('video/ab')}#ep1',
-        videoWatchCoveragePrefKey('video/e'),
-      ]);
+      expect(snapshot['coveragePrefs'], <String>['video/ab#ep1', 'video/e']);
       expect(
         snapshot['watch'],
         includeUnattributed
