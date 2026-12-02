@@ -6,7 +6,8 @@
   以前 bootstrap 的 pub get 一失败就把原因归到「没配代理」，而本机实际碰到的是：
     - SDK 版本缓存缺失 / 被写坏：bin/cache/flutter.version.json 不在，或自报的版本不是本仓钉定的
       （git 钩子 / 合并驱动带着 GIT_DIR 起了 Flutter 启动脚本，BUG-5749）；
-    - 启动锁被占：别的 worktree 的 flutter 命令正持有 SDK 的 bin/cache/lockfile 或在重建工具。
+    - 启动锁被占：别的 worktree 的 flutter 命令正持有 SDK 的 bin/cache/lockfile 或在重建工具
+      （只认 Flutter 自己的 'Waiting for another flutter command to release the startup lock'）。
   网络错误只在输出里真有网络错误时才这么说。
 #>
 
@@ -57,7 +58,10 @@ function Get-FlutterFailureHint {
     $cache = Get-FlutterSdkCacheProblem -SdkRoot $SdkRoot -PinnedVersion $PinnedVersion
     if ($cache) { return $cache }
 
-    if ($Output -match 'startup lock|another flutter command|being used by another process|lockfile') {
+    # 只认 Flutter 启动锁自己的输出（flutter_tools 拿不到 bin/cache/lockfile 时打印）。泛化的
+    # Windows 文件占用措辞（'being used by another process'、单独的 'lockfile'）也可能是
+    # pub cache 或任意文件被占，不归到启动锁，落到「原因见上方输出」。
+    if ($Output -match 'Waiting for another flutter command to release the startup lock') {
         $lock = Join-Path $SdkRoot 'bin/cache/lockfile'
         return @"
 Flutter SDK 的启动锁被占：另一个 flutter / dart 命令（别的 worktree 的 setup、heavy 租约里的 test / build）

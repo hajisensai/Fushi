@@ -3,6 +3,11 @@
 //
 // 起因（PR #4771 复审）：本机早已直连，pub get / apply-patches 实际失败在共用 SDK 的
 // flutter.version.json 缺失（BUG-5749 的现场残留）或启动锁被别的 worktree 占着，提示却叫人去配代理。
+//
+// 只在 Windows 跑：判据的唯一调用方 tool/bootstrap.ps1 是 Windows 的 bootstrap（POSIX 走
+// tool/bootstrap.sh），测试直接起 powershell.exe；dist 调度按 @TestOn 把它钉到 Windows worker。
+@TestOn('windows')
+library;
 
 import 'dart:convert';
 import 'dart:io';
@@ -57,7 +62,7 @@ void main() {
     expect(text, contains('版本缓存缺失'));
     expect(text, contains('--version'));
     expect(text, isNot(contains('代理')));
-  }, skip: !Platform.isWindows);
+  });
 
   test('版本缓存被写坏（自报 2.9.1）：报自报版本与钉定版本', () {
     versionJson.writeAsStringSync('{"frameworkVersion": "2.9.1"}');
@@ -66,7 +71,7 @@ void main() {
     expect(text, contains('2.9.1'));
     expect(text, contains('3.50.0'));
     expect(text, isNot(contains('代理')));
-  }, skip: !Platform.isWindows);
+  });
 
   test('缓存完好、启动锁被占：报启动锁与 lockfile，不提代理', () {
     versionJson.writeAsStringSync('{"frameworkVersion": "3.50.0"}');
@@ -78,7 +83,21 @@ void main() {
     expect(text, contains('启动锁'));
     expect(text, contains('lockfile'));
     expect(text, isNot(contains('代理')));
-  }, skip: !Platform.isWindows);
+  });
+
+  test('泛化的文件占用措辞不归到启动锁（可能是 pub cache 或任意文件被占）', () {
+    versionJson.writeAsStringSync('{"frameworkVersion": "3.50.0"}');
+    for (final String output in <String>[
+      'FileSystemException: Cannot open file, path = C:\\pub\\cache\\x.lock '
+          '(OS Error: The process cannot access the file because it is being '
+          'used by another process.)',
+      'Deleting lockfile failed: access denied',
+    ]) {
+      final String text = hint(sdk: sdk.path, output: output);
+      expect(text, isNot(contains('启动锁')), reason: output);
+      expect(text, contains('原因见上方 flutter 输出'), reason: output);
+    }
+  });
 
   test('缓存完好、输出里真有网络错误：才说网络；直连给配法，经代理点名代理', () {
     versionJson.writeAsStringSync('{"frameworkVersion": "3.50.0"}');
@@ -92,7 +111,7 @@ void main() {
     );
     expect(proxied, contains('http://127.0.0.1:7890'));
     expect(proxied, isNot(contains('PROXY-HELP')));
-  }, skip: !Platform.isWindows);
+  });
 
   test('缓存完好、输出里没有可认的原因：指向原输出，不猜代理', () {
     versionJson.writeAsStringSync('{"frameworkVersion": "3.50.0"}');
@@ -103,5 +122,5 @@ void main() {
     );
     expect(text, contains('原因见上方'));
     expect(text, isNot(contains('代理')));
-  }, skip: !Platform.isWindows);
+  });
 }
