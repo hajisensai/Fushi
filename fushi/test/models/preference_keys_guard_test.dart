@@ -39,9 +39,9 @@ import '../helpers/source_guard.dart';
 /// 凭据（BUG-5618）。解析不出写死部分的第一参（纯参数转发的包装函数、字段）不在扫描面内，
 /// 要等读写改成 `prefs.get(PrefKey)`（F2）才能从类型上管住。
 void main() {
-  /// [includeKeyRegistry]：连 `preference_keys.dart`（只登记名字的那份清单，也是一批前缀
-  /// 常量的声明处）一起给。查「键有没有登记」的扫描不能扫它自己；解析常量的扫描要它。
-  List<File> libDartFiles({bool includeKeyRegistry = false}) {
+  /// 连名字登记表 [_kNameRegistryPath] 一起给：它也是一批前缀常量的声明处，解析常量要它；
+  /// 查「键有没有登记」时调用点不扫它自己（[_scanKeyRegistration] 按完整相对路径跳过）。
+  List<File> libDartFiles() {
     final List<Directory> roots = <Directory>[
       Directory('lib'),
       ...Directory('../packages').listSync().whereType<Directory>().map(
@@ -54,8 +54,7 @@ void main() {
         for (final FileSystemEntity e in root.listSync(recursive: true))
           if (e is File &&
               e.path.endsWith('.dart') &&
-              !e.path.endsWith('.g.dart') &&
-              (includeKeyRegistry || !e.path.endsWith('preference_keys.dart')))
+              !e.path.endsWith('.g.dart'))
             e,
     ];
   }
@@ -184,6 +183,9 @@ class Repo {
       reason: '局部 final 别名指向未登记字面量，写入口和带默认值的读入口都要红',
     );
     expect(reg.namedKeys, 3, reason: '三处局部别名都解析成常量键名');
+    expect(reg.unresolved, <String, int>{
+      'lib/sample.dart|Repo.forwarded|key': 1,
+    }, reason: '参数转发解析不出键名，按调用点计数交给存量名单卡住');
     // 默认值对账：解析成常量键名、登记表里却查不到的键不静默跳过。
     expect(_scanDefaultBindings(sources).unregistered, <String>[
       '  w1p_unregistered_zz_a ← lib/sample.dart',
@@ -191,7 +193,7 @@ class Repo {
   });
 
   test('lib 全树：偏好读写入口解析出的常量键（字面量、命名常量、转一手）必须有登记', () {
-    final List<File> files = libDartFiles(includeKeyRegistry: true);
+    final List<File> files = libDartFiles();
     final _KeyRegistrationScan scan = _scanKeyRegistration(<String, String>{
       for (final File f in files)
         f.path.replaceAll(r'\', '/'): maskComments(f.readAsStringSync()),
@@ -208,6 +210,72 @@ class Repo {
           '各通道策略）。违规：\n'
           '${describe(scan.violations)}',
     );
+    final ({List<String> added, List<String> stale}) diff = _ratchetDiff(
+      scan.unresolved,
+      _kUnresolvedKeySites,
+    );
+    expect(
+      diff.added,
+      isEmpty,
+      reason:
+          '偏好读写入口的键实参解析不出键名（var / 可重新赋值的局部变量、条件表达式、下标、实例成员、'
+          '带键形参的转发……），登记守卫查不了它有没有登记。键直接写字面量 / 命名常量 / final 局部，'
+          '或做成已登记的 PrefKey 常量（BUG-5740，F2 落地时清零）：\n${diff.added.join('\n')}',
+    );
+    expect(
+      diff.stale,
+      isEmpty,
+      reason:
+          '_kUnresolvedKeySites 只减不增：已经能解析 / 已经删掉的调用点从名单里删掉'
+          '（次数调成现值，减到 0 的整条删）：\n${diff.stale.join('\n')}',
+    );
+  });
+
+  test('扫描器自检：登记守卫不放过解不出键名的调用点（var 别名、三元键、const 列表下标、var 别名无默认值读）', () {
+    const String sample = r'''
+class Repo {
+  void a(Prefs p) {
+    var k = 'w1q_probe_var_unreg';
+    p.setPref(k, 1);
+  }
+  void b(Prefs p, bool flag) => p.setPref(flag ? 'w1q_x' : 'w1q_y', 1);
+  void c(Prefs p) {
+    const List<String> ks = <String>['w1q_probe_list_unreg'];
+    p.setPref(ks[0], 1);
+  }
+  Object? d(Prefs p) {
+    var k = 'w1q_probe_var_read_unreg';
+    return p.getPref(k);
+  }
+  void e(Prefs p) {
+    final String k = 'w1q_probe_final_unreg';
+    p.setPref(k, 1);
+  }
+}
+''';
+    final _KeyRegistrationScan scan = _scanKeyRegistration(<String, String>{
+      'lib/src/zz_probe.dart': maskComments(sample),
+    });
+    expect(scan.violations.keys, <String>['w1q_probe_final_unreg']);
+    expect(_ratchetDiff(scan.unresolved, const <String, int>{}).added, <String>[
+      "'lib/src/zz_probe.dart|Repo.a|k': 1, // 名单 0",
+      "'lib/src/zz_probe.dart|Repo.b|flag ? 'w1q_x' : 'w1q_y'': 1, // 名单 0",
+      "'lib/src/zz_probe.dart|Repo.c|ks[0]': 1, // 名单 0",
+      "'lib/src/zz_probe.dart|Repo.d|k': 1, // 名单 0",
+    ], reason: '四种解析不出键名的写法都要作为名单新增报红');
+  });
+
+  test('扫描器自检：名字登记表按完整相对路径跳过，同名后缀的新文件照扫', () {
+    const String sample = r'''
+void f(Prefs p) => p.setPref('w1q_suffix_unreg', 1);
+''';
+    final _KeyRegistrationScan scan = _scanKeyRegistration(<String, String>{
+      _kNameRegistryPath: maskComments(sample),
+      'lib/src/foo/foo_preference_keys.dart': maskComments(sample),
+    });
+    expect(scan.violations, <String, List<String>>{
+      'w1q_suffix_unreg': <String>['lib/src/foo/foo_preference_keys.dart'],
+    });
   });
 
   test('扫描器自检：动态键的写死前后缀（插值字面量、键构造函数、局部变量、前缀常量）', () {
@@ -261,11 +329,12 @@ class Repo {
   });
 
   test('lib 全树：动态键（插值 / 键构造函数拼出来的）必须落在登记的键族里', () {
-    final DynamicPrefKeyScanner scanner =
-        DynamicPrefKeyScanner(<String, String>{
-          for (final File f in libDartFiles(includeKeyRegistry: true))
-            f.path: maskComments(f.readAsStringSync()),
-        });
+    final DynamicPrefKeyScanner scanner = DynamicPrefKeyScanner(
+      <String, String>{
+        for (final File f in libDartFiles())
+          f.path: maskComments(f.readAsStringSync()),
+      },
+    );
     final Map<String, Set<String>> patterns = scanner.patterns();
     expect(
       patterns.length,
@@ -503,7 +572,7 @@ class Repo {
     // （[resolvePrefKeyArgument]），不按表达式形状：解析不出键名、调用点却写了字面量默认值的
     // 一律红，存量只许出 [_kUnverifiableDefaultSites]。
     final _DefaultBindingScan scan = _scanDefaultBindings(<String, String>{
-      for (final File f in libDartFiles(includeKeyRegistry: true))
+      for (final File f in libDartFiles())
         f.path.replaceAll(r'\', '/'): maskComments(f.readAsStringSync()),
     });
     expect(
@@ -778,6 +847,181 @@ const Map<String, int> _kUnverifiableDefaultSites = <String, int>{
       1,
 };
 
+/// 名字登记表（只登记名字的存量键清单）相对 `fushi/` 的路径。
+const String _kNameRegistryPath = 'lib/src/models/preference_keys.dart';
+
+/// 偏好读写入口上键实参解析不出键名、登记守卫查不了登记的存量调用点：
+/// `<路径>|<声明路径>|<键实参原文>` → 该声明里这种调用点的处数（口径同
+/// [_kUnverifiableDefaultSites]）。来源是 [PrefKeyOrigin.opaque]（实例成员、`var` / 可重新赋值的
+/// 局部变量、下标、条件表达式、批量写的 Map 字面量……）或 [PrefKeyOrigin.parameter]（带键形参的
+/// 转发包装、存储层实现本身）。按调用点计数、双向逐项比次数（[_ratchetDiff]）：新写一处
+/// `var k = 'x'; setPref(k, …)` / `setPref(b ? 'a' : 'b', …)` / `setPref(ks[0], …)` 都是新增。
+/// 只减不增——根本解是 F2（读写只收类型化的 `PrefKey`），落地时清零，见 BUG-5740。
+const Map<String, int> _kUnresolvedKeySites = <String, int>{
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_DatabasePrefsBacking.readPref|key':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_DatabasePrefsBacking.writePrefs|entries':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.applyStampedIntPrefIfNewer|<String, String>{valueKey : PrefCodec.encode(value), stampKey : PrefCodec.encode(capFutureSyncStamp(stampMs, nowMs: now))}':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.applyStampedIntPrefIfNewer|stampKey':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.getPrefTyped|key':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.getPrefsByPrefix|prefix':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.runIfIntPrefUnchanged|stampKey':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.setPrefTyped|key':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.setPrefs|entries':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.setPref|<String, String>{key : value}':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.watchPrefChanged|key':
+      2,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.watchPrefsByPrefixChanged.check|prefix':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.writeLocalStampedIntPref|<String, String>{valueKey : PrefCodec.encode(value), stampKey : PrefCodec.encode(now > stored ? now : stored + 1)}':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.writeLocalStampedIntPref|stampKey':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.writeLocalStampedIntPref|valueKey':
+      1,
+  '../packages/fushi_core/lib/src/database/database_tags_sync.part.dart|_FushiDbTagsSync._prefValueOf|key':
+      1,
+  '../packages/fushi_engine/lib/foundation/pref_store.dart|TypedPrefRead.prefOf|key':
+      1,
+  '../packages/fushi_engine/lib/foundation/pref_store.dart|TypedPrefRead.prefOrNull|key':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._boolPref|key':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._catchUp|watermarkKey':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._intPref|key':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._stringPref|key':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._watermark|key':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService.declineSeriesMerge|TrackingProviderPrefKeys.forProvider(candidate.providerId).seriesMergeDeclined':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService.resumeAfterSignIn|TrackingProviderPrefKeys.forProvider(providerId).lastSyncUnauthorized':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService.setAccessToken|key':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService.setProviderEnabled|TrackingProviderPrefKeys.forProvider(providerId).enabled':
+      1,
+  '../packages/fushi_engine/lib/media/video/acquisition/video_acquisition_prefs.dart|_string|key':
+      1,
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_config.dart|VideoSourceScrapeGlobalConfig.fromPreferences.readLimit|key':
+      1,
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_config.dart|VideoSourceScrapeGlobalConfig.fromPreferences.read|key':
+      1,
+  '../packages/fushi_engine/lib/sync/interconnect_service_config.dart|InterconnectServiceConfigSnapshot.applyTo|key':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost._readNullableStringPref|key':
+      1,
+  '../packages/fushi_server/lib/src/server_prefs.dart|ServerPrefs.getRaw|key':
+      1,
+  '../packages/fushi_server/lib/src/server_prefs.dart|ServerPrefs.setRaw|key':
+      1,
+  '../packages/fushi_server/lib/src/server_subtitle_providers.dart|prefBool|key':
+      1,
+  '../packages/fushi_server/lib/src/server_subtitle_providers.dart|prefString|key':
+      1,
+  'lib/main.dart|main|[DeviceOrientation.portraitUp, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]':
+      1,
+  'lib/src/lookup/gal_hook_text_overlay_controller.dart|GalHookTextOverlayController._readPreference|key':
+      1,
+  'lib/src/lookup/gal_hook_text_overlay_controller.dart|GalHookTextOverlayController._writeAttachedPreference|key':
+      1,
+  'lib/src/media/media_source.dart|MediaSource._convergeLegacyOverrideTitleRow|canonicalDbKey':
+      1,
+  'lib/src/media/video/online/anime_source_library.dart|readAnimeOnlinePosition.readInt|key':
+      1,
+  'lib/src/media/video/video_settings_actions.dart|commitVideoMetadataRuntimePreference|key':
+      1,
+  'lib/src/models/app_model.dart|AppModel._setPref|key': 1,
+  'lib/src/models/app_model.dart|AppModel._settleLegacyBuiltinBtSites.stored|key':
+      1,
+  'lib/src/models/module_id.dart|ModuleVisibility.resolve|id': 1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository._galHookColor|key':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository._galHookDouble|key':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository._goal|key':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository._miningClipFormat|formatKey':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository._miningClipFormat|modeKey':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository._miningImageMode|key':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository._setGoal|key':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository._setImageModePinningClipFormat|formatKey':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository._setImageModePinningClipFormat|values':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.compareAndSetPrefs|encoded':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.removeSrsFolderLocation|<String, dynamic>{srsFolderLocationsKey : jsonEncode(<Object?>[for (final SrsFolderLocation l in folders) if (l.id != id) l.toJson()]), srsForgetPendingKey : jsonEncode((<String>{...srsPendingLocationForgets, gone.locationId}.toList()..sort()))}':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.replaceSharedSourceListPref|key':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.setFloatingBallSystemPosition|<String, dynamic>{\'floating_ball.system_dock\' : dock, \'floating_ball.system_y\' : fraction}':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.setPopupBottomDockedIn|<String, dynamic>{..._popupBottomDockedPerModuleUpgrade(), key : value}':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.setPopupBottomDocked|<String, dynamic>{..._popupBottomDockedPerModuleUpgrade(), \'popup_bottom_docked\' : value}':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.setVideoSecondarySubtitleObscureMode|<String, dynamic>{\'video_secondary_subtitle_blur\' : mode.blurFlag, \'video_secondary_subtitle_obscure_hide\' : mode.hideFlag}':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.setVideoSubtitleObscureMode|<String, dynamic>{\'video_subtitle_blur\' : mode.blurFlag, \'video_subtitle_obscure_hide\' : mode.hideFlag}':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.settleMiningImageModeInstallDefault|formatKey':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.settleMiningImageModeInstallDefault|modeKey':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.settleMiningImageModeInstallDefault|values':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.settleReaderToolbarStyleFloating|<String, dynamic>{\'reader_toolbar_style\' : \'floating\', readerToolbarStyleFloatingMigratedKey : true}':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.settleSrsMiningTargetInstallDefault.stored|key':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.settleSrsMiningTargetInstallDefault|<String, dynamic>{srsMiningTargetInstallDefaultKey : existingUser ? \'anki\' : \'srs\', if (moduleUnset && explicitSrs) ..._moduleEntry(ModuleId.srs, true) else if (moduleUnset && existingUser) ..._moduleEntry(ModuleId.srs, false)}':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.settleTrackingModuleInstallDefault.hasText|key':
+      1,
+  'lib/src/models/theme_notifier.dart|ThemeNotifier._colorPref|key': 1,
+  'lib/src/models/theme_notifier.dart|ThemeNotifier._setAppThemeKeyKeepingEffective|writes':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedSpeed|key':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedVolume|key':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readRemoteAtPref|key':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readRemoteStringPref|key':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._restoreOrientationOnExit|<DeviceOrientation>[DeviceOrientation.portraitUp, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._stampRemoteStringPref|atKey':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._stampRemoteStringPref|valueKey':
+      1,
+  'lib/src/profile/profile_repository.dart|ProfileRepository.writeWorkScopedPref|key':
+      1,
+  'lib/src/sync/backup_service.dart|BackupService._referencedFontFiles|key': 1,
+  'lib/src/sync/backup_service/path_rebase.part.dart|_normalizePrefInPlace|key':
+      1,
+  'lib/src/sync/backup_service/path_rebase.part.dart|_rebaseFontPaths|key': 1,
+  'lib/src/sync/sync_repository.dart|SyncRepository._interconnectAggregateFlag|key':
+      2,
+  'lib/src/web_browser/web_browser_prefs.dart|_readBool|key': 1,
+};
+
 /// [found]（扫描出的调用点 → 处数）与名单 [allowed] 逐项比次数：多出来的是新增，少了的是
 /// 过期。每项写成名单条目的样子（`'<身份>': <现值>, // 名单 <登记值>`），按身份排序。
 ({List<String> added, List<String> stale}) _ratchetDiff(
@@ -976,12 +1220,18 @@ typedef _KeyRegistrationScan = ({
 
   /// 查过登记的非字面量键实参（命名常量、常量别名、局部绑定转一手）处数。
   int namedKeys,
+
+  /// 键实参解析不出键名（[PrefKeyOrigin.opaque] / [PrefKeyOrigin.parameter]）的调用点：
+  /// `<路径>|<声明路径>|<键实参原文>` → 处数，与 [_kUnresolvedKeySites] 双向比对。
+  Map<String, int> unresolved,
 });
 
 /// 扫 [sources]（路径 → 去掉注释的源码）里全部偏好读写入口调用点，键实参按
-/// [resolvePrefKeyArgument] 解析成常量键名的逐个查登记（[_isRegisteredPrefKey]）。
-/// 常量从全部 [sources] 收（含名字登记表 `preference_keys.dart`，那里声明了一批前缀常量），
-/// 调用点不扫名字登记表自己。
+/// [resolvePrefKeyArgument] 解析成常量键名的逐个查登记（[_isRegisteredPrefKey]）；解析不出键名
+/// 的（opaque / parameter）按调用点计数进 `unresolved`，由 [_kUnresolvedKeySites] 卡住。动态键
+/// （[PrefKeyOrigin.dynamicKey]）归动态键守卫管（必须落在登记的键族里）。
+/// 常量从全部 [sources] 收（含名字登记表 [_kNameRegistryPath]，那里声明了一批前缀常量），
+/// 调用点不扫名字登记表自己（按完整相对路径比，不按文件名后缀）。
 _KeyRegistrationScan _scanKeyRegistration(Map<String, String> sources) {
   final Map<String, Map<String, Set<String>>> constsByFile =
       <String, Map<String, Set<String>>>{
@@ -995,16 +1245,29 @@ _KeyRegistrationScan _scanKeyRegistration(Map<String, String> sources) {
     });
   }
   final Map<String, List<String>> violations = <String, List<String>>{};
+  final Map<String, int> unresolved = <String, int>{};
   int literalKeys = 0;
   int namedKeys = 0;
   sources.forEach((String path, String source) {
-    if (path.endsWith('preference_keys.dart')) return;
+    if (path == _kNameRegistryPath) return;
     for (final PrefKeyCall call in prefKeyCalls(
       source,
       fileConsts: constsByFile[path]!,
       globalConsts: globalConsts,
     )) {
-      if (call.origin != PrefKeyOrigin.constant) continue;
+      switch (call.origin) {
+        case PrefKeyOrigin.constant:
+          break;
+        case PrefKeyOrigin.dynamicKey:
+          continue;
+        case PrefKeyOrigin.opaque || PrefKeyOrigin.parameter:
+          unresolved.update(
+            '$path|${call.declaration}|${call.keyExpression}',
+            (int n) => n + 1,
+            ifAbsent: () => 1,
+          );
+          continue;
+      }
       if (call.keyIsLiteral) {
         literalKeys++;
       } else {
@@ -1021,5 +1284,6 @@ _KeyRegistrationScan _scanKeyRegistration(Map<String, String> sources) {
     violations: violations,
     literalKeys: literalKeys,
     namedKeys: namedKeys,
+    unresolved: unresolved,
   );
 }

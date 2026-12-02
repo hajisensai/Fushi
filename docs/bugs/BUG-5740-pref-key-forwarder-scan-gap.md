@@ -25,5 +25,12 @@
   登记」）原先用另一套只认限定名的解析器，`final k = 'new_pref'; setPref(k, …)` 能绕过；现两条守卫共用
   `resolvePrefKeyArgument`（经 `prefKeyCalls`），旧解析器删掉，默认值对账里解析成常量却没登记的键也红。收口时扫出两个一直没登记的
   存量键 `dict_style_rules`、`update_check_cache`（经不带 k 前缀的常量读写），按登记前的生效策略登记进 `app_pref_keys.dart`。
+- **进展（PR #4818 第三次复审后）**：另一类缺口——**直接调用点**上解析不出键名的键，登记守卫一律放过（复审在 `lib/src/` 放探针实测：
+  `var k = '…'; setPref(k, …)`、`setPref(b ? 'a' : 'b', …)`、`const ks = ['…']; setPref(ks[0], …)`、`var k = '…'; getPref(k)`
+  四种写法全绿；默认值对账只卡写了字面量默认值的那部分）。现登记守卫与默认值对账同一口径：键实参来源是 opaque / parameter 的调用点
+  按 `路径|声明路径|键实参` 计次，收进 `preference_keys_guard_test.dart` 的 `_kUnresolvedKeySites`（现 84 条、86 处：存储层实现、带键形参的
+  转发包装、实例成员作键、批量写的 Map 字面量等），双向逐项比次数，上面四种写法都作为新增报红；dynamicKey 仍归动态键族守卫。
+  名字登记表 `lib/src/models/preference_keys.dart` 改按完整相对路径跳过，同名后缀的新文件照扫。**F2 落地时这份名单与
+  `_kUnverifiableDefaultSites` 一起清零。**
 - **备注**：在 F2 之前，新增带键形参的包装函数时，调用点改用 `prefOf` / `setPref*` 直接写键（或把包装的形参改成
   已登记的 `PrefKey` 常量），不要新增收裸字符串键的包装。
