@@ -118,7 +118,7 @@ class VideoFolderGroupCoordinator {
     final List<int> updatedCollectionIds = <int>[];
     if (groupingMode == 'folder' &&
         (sourceRoot == null || sourceRoot.isEmpty)) {
-      throw ArgumentError('Folder grouping requires a source root');
+      throw ContractError('Folder grouping requires a source root');
     }
     // BUG-2835：纯音频按**所在目录**成辑（一张专辑一个合集），与分组模式无关。
     // 曲目文件名没有系列名（`24. 悲愴.flac`），交给按系列名归组只会一首一个散片；

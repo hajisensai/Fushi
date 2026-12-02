@@ -21,6 +21,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:fushi_core/fushi_core.dart' show parseContract;
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 
@@ -233,25 +234,32 @@ Future<SrsBackupBundleManifest?> srsExportBackupStreams({
   return SrsBackupBundleManifest(
     exportedAt: nowMs,
     units: <SrsBackupUnit>[
+      // 导出 isolate 交回的内核回包是契约数据：整份在一个 parseContract 里解，形状不符是编程错误。
       for (final Map<String, Object?> u in raw)
-        SrsBackupUnit(
-          n: u['n']! as int,
-          profiles: <SrsBackupProfile>[
-            for (final (String, String) pr
-                in (u['profiles']! as List<Object?>).cast<(String, String)>())
-              SrsBackupProfile(uid: pr.$1, name: pr.$2),
-          ],
-          collection: u['collection']! as String,
-          dir: u['dir']! as String,
-          salts: (u['salts']! as List<Object?>),
-          peers: (u['peers'] as List<Object?>?) ?? const <Object?>[],
-          counts:
-              (u['counts'] as Map?)?.cast<String, Object?>() ??
-              const <String, Object?>{},
+        parseContract(
+          'srs backup export unit',
+          u,
+          (Object? reply) => _unitOf(reply! as Map<String, Object?>),
         ),
     ],
   );
 }
+
+SrsBackupUnit _unitOf(Map<String, Object?> u) => SrsBackupUnit(
+  n: u['n']! as int,
+  profiles: <SrsBackupProfile>[
+    for (final (String, String) pr
+        in (u['profiles']! as List<Object?>).cast<(String, String)>())
+      SrsBackupProfile(uid: pr.$1, name: pr.$2),
+  ],
+  collection: u['collection']! as String,
+  dir: u['dir']! as String,
+  salts: u['salts']! as List<Object?>,
+  peers: (u['peers'] as List<Object?>?) ?? const <Object?>[],
+  counts:
+      (u['counts'] as Map?)?.cast<String, Object?>() ??
+      const <String, Object?>{},
+);
 
 /// [srsExportBackupStreams] 的后台一半：同一个集合只导一次（G9-5 关联过的几个 profile 共用一个集合）。
 List<Map<String, Object?>> _exportStreams(

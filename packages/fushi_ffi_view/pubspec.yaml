@@ -14,6 +14,8 @@ environment:
 
 dependencies:
   ffi: ^2.1.3
+  fushi_failures:
+    path: ../fushi_failures
 
 dev_dependencies:
   test: ^1.24.0

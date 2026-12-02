@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -173,7 +174,7 @@ final class FfcMediaNameMatcher implements Finalizable {
   /// 一次扫一批组：`groups[g]` 是一组正文（例如一条笔记的全部字段），返回每组命中的名字
   /// 下标（组内并集，首次出现序；同一下标不重复）。
   List<Uint32List> scanGroups(List<List<String>> groups) {
-    if (_handle == nullptr) throw StateError('matcher already closed');
+    if (_handle == nullptr) throw InvariantError('matcher already closed');
     final List<String> texts = <String>[
       for (final List<String> group in groups) ...group,
     ];

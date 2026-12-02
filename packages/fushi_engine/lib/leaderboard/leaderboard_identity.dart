@@ -14,6 +14,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 
 /// P-256 SPKI DER 的固定前缀（SEQUENCE { AlgorithmIdentifier{ecPublicKey, prime256v1}, BIT STRING }）。
 /// 后面紧跟 65 字节未压缩点 `04‖x‖y`，总长 91。
@@ -53,7 +54,8 @@ BigInt _bytesToBigInt(List<int> bytes) {
   return out;
 }
 
-/// 大端补零到 [length] 字节；超长抛 [ArgumentError]。
+/// 大端补零到 [length] 字节。调用方只交本模块算出的标量 / 坐标（都小于 P-256 的阶），超长是
+/// 不变式被破坏 → [InvariantError]。
 Uint8List _bigIntToBytes(BigInt value, int length) {
   final Uint8List out = Uint8List(length);
   BigInt v = value;
@@ -62,7 +64,7 @@ Uint8List _bigIntToBytes(BigInt value, int length) {
     v = v >> 8;
   }
   if (v != BigInt.zero) {
-    throw ArgumentError.value(value, 'value', 'does not fit $length bytes');
+    throw InvariantError('$value does not fit $length bytes');
   }
   return out;
 }
@@ -88,14 +90,15 @@ class LeaderboardIdentity {
     }
   }
 
-  /// 由 32 字节大端私钥标量重建。长度不对或不在 [1, n-1] 抛 [ArgumentError]。
+  /// 由 32 字节大端私钥标量重建。私钥字节来自存储 / 恢复码 / 设备钥匙（数据，不是调用方
+  /// 违约），长度不对或不在 [1, n-1] 抛 [FormatException]。
   factory LeaderboardIdentity.fromPrivateKey(Uint8List d32) {
     if (d32.length != _scalarBytes) {
-      throw ArgumentError.value(d32.length, 'd32', 'must be 32 bytes');
+      throw FormatException('private key must be 32 bytes', d32.length);
     }
     final BigInt d = _bytesToBigInt(d32);
     if (!_validScalar(d)) {
-      throw ArgumentError.value(d32, 'd32', 'scalar out of range');
+      throw const FormatException('private key scalar out of range');
     }
     final Uint8List spki = Uint8List.fromList(<int>[
       ..._spkiPrefix,
@@ -131,7 +134,7 @@ class LeaderboardIdentity {
     }
     try {
       return LeaderboardIdentity.fromPrivateKey(d);
-    } on ArgumentError {
+    } on FormatException {
       throw const FormatException('recovery code key out of range');
     }
   }

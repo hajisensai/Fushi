@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -75,24 +76,6 @@ typedef _FrameC =
     Int32 Function(Pointer<Void>, Double, Float, Float, Float, Pointer<Size>);
 typedef _FrameDart =
     int Function(Pointer<Void>, double, double, double, double, Pointer<Size>);
-
-/// `ffc_pano_*` 失败（参数表不合法、原生 panic）。
-final class FfcPanoException implements Exception {
-  const FfcPanoException(this.operation, this.status, [this.error]);
-
-  /// 失败的导出（`ffc_pano_*` 符号名）。
-  final String operation;
-  final int status;
-
-  /// 原生库记下的原因（`ffc_last_error`）。
-  final NativeError? error;
-
-  @override
-  String toString() {
-    final String reason = error == null ? '' : ': $error';
-    return 'FfcPanoException: $operation failed (${FfiStatus.describe(status)})$reason';
-  }
-}
 
 /// 全景模式：首页可操作（星系开场，拉近变球幕）/ 分享用的 16 秒开场动画。
 enum FfcPanoMode {
@@ -278,7 +261,7 @@ final class FfcPanorama implements Finalizable {
     });
   }
 
-  /// 建图（一次 FFI 交完所有表）。参数不合法抛 [FfcPanoException]。
+  /// 建图（一次 FFI 交完所有表）。失败状态码经 `NativeCalls.check` 定性（表是本进程造的，参数不合法是编程错误）。
   factory FfcPanorama.create(FfcPanoScene scene) {
     final _PanoBindings b = _PanoBindings.instance;
     final Pointer<Float> rects = _copyF32(scene.cellRects);
@@ -406,7 +389,7 @@ final class FfcPanorama implements Finalizable {
 
   void _alive() {
     if (_handle == nullptr) {
-      throw StateError('FfcPanorama used after dispose');
+      throw InvariantError('FfcPanorama used after dispose');
     }
   }
 
@@ -414,13 +397,9 @@ final class FfcPanorama implements Finalizable {
     NativeFn<F> fn,
     int Function(F f) invoke,
   ) {
-    final NativeCallException? failed = _PanoBindings.instance.calls.failure(
-      fn,
-      invoke,
-    );
-    if (failed != null) {
-      throw FfcPanoException(failed.operation, failed.status, failed.error);
-    }
+    // 参数表不合法（invalidArgument）是调用方违约、panic 是不变式被破坏：都由
+    // [NativeCalls.check] 抛编程错误（ContractError / InvariantError），不是运行期失败。
+    _PanoBindings.instance.calls.check(fn, invoke);
   }
 
   static Pointer<Float> _copyF32(Float32List src) {

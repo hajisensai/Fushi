@@ -15,7 +15,8 @@
     "and checks before merging; any other owner is the file that compiles it from source inside the gradle build (nothing",
     "to prepare; gradle verifies it reached the merged native libs). platforms.ios.via = linked into that",
     "aggregate library (always; members with an abi_symbol are checked before compiling). server = ships in the headless",
-    "fushi_server bundle (required there). test_features / id_audit reach the build_* scripts as <CRATE>_FEATURES /",
+    "fushi_server bundle (required there); server_helper = a helper executable (not a library) the server bundle ships",
+    "next to its executable (bundle/bin, built by build.linux). Both feed the server CI path filter (server_path_filter.py). test_features / id_audit reach the build_* scripts as <CRATE>_FEATURES /",
     "<CRATE>_ID_AUDIT_VARIANT (tool/native_crates.py build-env; `check` verifies the scripts read exactly those).",
     "host_test_lib = `flutter test` / `dart test` load it on the desktop hosts: tool/native_libs.ps1, tool/bootstrap.sh, the dist",
     "workers and .github/actions/host-test-libs build it with build.<platform> into native/<crate>/prebuilt/<host dir>/ and the",
@@ -202,6 +203,7 @@
       "abi_symbol": null,
       "toolchain_file": "native/fushi_anki_sync/rust-toolchain.toml",
       "key_extra_inputs": [".github/actions/setup-fushi-anki-sync"],
+      "server_helper": true,
       "build": { "windows": "build.ps1", "linux": "build.sh", "macos": "build.sh" },
       "platforms": {}
     },

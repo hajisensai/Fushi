@@ -189,7 +189,14 @@ const int kSchedProtocol = 1;
 /// node has been probed (or [kSchedPlaceableProbeWait] passed): a whole-app
 /// analyze is split into parts only when one of them may leave this
 /// machine (heavy.dart _analyzeParts).
-const int kSchedGeneration = 23;
+///
+/// 24: the daemon reads develop's worker-files version and asks a shim
+/// worker whose owner allows it (AUTO_UPDATE=1) and that is behind to
+/// update its installed scripts (sched_worker_scripts.dart); --status
+/// shows each shim worker's version, whether it is behind and whether
+/// auto-update is on; only to a node it holds no slot of and runs nothing
+/// on, and develop is read only while some node is a shim worker.
+const int kSchedGeneration = 24;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.

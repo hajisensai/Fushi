@@ -84,7 +84,7 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
   StandaloneSubtitleBookProgress? onProgress,
 }) async {
   if (tracks.isEmpty) {
-    throw ArgumentError.value(tracks, 'tracks', 'a remote book needs audio');
+    throw ContractError.value(tracks, 'tracks', 'a remote book needs audio');
   }
   final List<AudioTrackSpan> spans = <AudioTrackSpan>[
     for (final RemoteAudioTrack t in tracks) t.span,

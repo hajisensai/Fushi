@@ -699,15 +699,23 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     } on SrsCoreReadOnlyException catch (_, stack) {
       Error.throwWithStackTrace(SrsProfileIdentityPending(profileUid), stack);
     }
-    final String collection = id['collection']! as String;
-    final String dir = id['dir']! as String;
+    final (String collection, String dir, String device) = parseContract(
+      'sync2 identity',
+      id,
+      (_) => (
+        id['collection']! as String,
+        id['dir']! as String,
+        id['device']! as String,
+      ),
+    );
     // 盐集合不在 identity 回包里：补盐不换集合也不换目录，却会改别名表（规范 ID 可能变），所以绑定代号要带上它。
-    final List<String> salts =
-        ((await _sync2(SrsKernelOp.collectionInfo))['salts']! as List<Object?>)
-            .cast<String>()
-            .toList()
-          ..sort();
-    _sync2Device = id['device']! as String;
+    final Map<String, Object?> info = await _sync2(SrsKernelOp.collectionInfo);
+    final List<String> salts = parseContract(
+      'sync2 collection_info',
+      info,
+      (_) => (info['salts']! as List<Object?>).cast<String>().toList(),
+    )..sort();
+    _sync2Device = device;
     _sync2Collection = collection;
     _sync2Dir = dir;
     _bindingKey = srsBindingKey(collection: collection, dir: dir, salts: salts);
@@ -1825,7 +1833,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         in (reply['foreign'] as List<Object?>?) ?? const <Object?>[]) {
       final int i = at! as int;
       if (i < 0 || i >= drafts.length) {
-        throw StateError(
+        throw InvariantError(
           'srs: the `apply` reply has foreign index $i outside the '
           '${drafts.length} drafts (the native core and Dart do not match)',
         );
@@ -1867,7 +1875,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       if (w.superseded) continue;
       final String? row = w.row;
       if (row == null) {
-        throw StateError(
+        throw InvariantError(
           'srs: ${w.tags ? 'the tags of ${w.entity}' : 'edit ${w.writer}/${w.seq}'} '
           'from the `apply` reply carries no stored row and is not marked '
           'superseded (the native core and Dart do not match)',
@@ -2032,7 +2040,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     if (existed != null) {
       final Object? ids = r['existed'];
       if (ids is! List) {
-        throw StateError(
+        throw InvariantError(
           'srs: `import_drafts` reply has no `existed` (the native core and '
           'Dart do not match)',
         );
@@ -2227,14 +2235,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         final List<Uint8List> back = srsIngestRequeued(rest, r['requeue']);
         if (done >= rest.length && back.isNotEmpty) {
           // 内核只在截断时交回；整片交完还交回 = 契约坏了，不原地打转。
-          throw StateError('sync2 ingest requeued without truncating: $r');
+          throw InvariantError('sync2 ingest requeued without truncating: $r');
         }
         if (done >= rest.length) {
           // 段都交完了，但收尾投等待缓冲时这一片的预算用完、还有接得上的（`drainMore`）：不带段再收一片接着投。
           // 投递片必有进展（内核只在确有一项接得上却没投时才报 drainMore）；没有就是契约坏了。
           if (r['drainMore'] != true) break;
           if (rest.isEmpty && spent == 0) {
-            throw StateError('sync2 ingest drain made no progress: $r');
+            throw InvariantError('sync2 ingest drain made no progress: $r');
           }
           rest = const <Uint8List>[];
           continue;
@@ -2242,7 +2250,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         if (done == 0 && spent == 0) {
           // 进展只认内核报的 `spent`（落库 + 新进等待缓冲的项）：依赖方的段排在前面时一片可能全停进等待缓冲、
           // `landed` 为 0，那也是进展。交完的段与新工作都是 0 = 契约坏了，不原地打转。
-          throw StateError('sync2 ingest slice made no progress: $r');
+          throw InvariantError('sync2 ingest slice made no progress: $r');
         }
         rest = <Uint8List>[...rest.sublist(done), ...back];
       }
@@ -2262,7 +2270,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         if (i is int && i >= 0 && i < slice.length)
           slice[i]
         else
-          throw StateError('sync2 ingest requeue index out of range: $i'),
+          throw InvariantError('sync2 ingest requeue index out of range: $i'),
     ];
   }
 
@@ -2360,12 +2368,18 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   });
 
   /// 冲突中心（设计 §5.3）：待用户定的破坏性并发。
-  Future<List<Map<String, Object?>>> sync2Conflicts() async =>
-      <Map<String, Object?>>[
-        for (final Object? c
-            in (await _sync2Raw(SrsKernelOp.conflicts)).json! as List<Object?>)
+  /// 内核回包是契约数据：整份经 [parseContract] 解，形状不符是编程错误（[InvariantError]）。
+  Future<List<Map<String, Object?>>> sync2Conflicts() async {
+    final Object? json = (await _sync2Raw(SrsKernelOp.conflicts)).json;
+    return parseContract(
+      'srs sync2 conflicts',
+      json,
+      (Object? list) => <Map<String, Object?>>[
+        for (final Object? c in list! as List<Object?>)
           (c! as Map).cast<String, Object?>(),
-      ];
+      ],
+    );
+  }
 
   /// 解决一项冲突：[delete] = 以删除为准，否则保留。在 [undoable] 里时把写下的删除 / 恢复记进撤销凭据。
   Future<void> sync2Resolve(String conflictId, {required bool delete}) =>
@@ -2707,13 +2721,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 测试用：非空时下一次 [_reloadBinding] 一开始就抛它（只抛一次），模拟「命令已提交、重读身份 / 根上 ID 失败」。
   @visibleForTesting
-  StateError? debugBindingReloadFailure;
+  Exception? debugBindingReloadFailure;
 
   /// 绑定变了：身份（设备号 / 集合 / 目录 / 绑定代号，[_sync2Open]）与根上 ID 的规范形（[_loadRootIds]）整份重读。
   /// 走完才清 [_bindingStale]。
   Future<void> _reloadBinding() async {
     _bindingStale = true;
-    final StateError? injected = debugBindingReloadFailure;
+    final Exception? injected = debugBindingReloadFailure;
     if (injected != null) {
       debugBindingReloadFailure = null;
       throw injected;
@@ -2834,7 +2848,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     );
     final List<String> out = (r['ids']! as List<Object?>).cast<String>();
     if (out.length != ids.length) {
-      throw StateError(
+      throw InvariantError(
         'canonical_ids answered ${out.length} ids for ${ids.length}',
       );
     }
@@ -2858,7 +2872,9 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   ({String defaultDeck, String lapis, String fushiCard}) get _roots =>
       _rootIds ??
-      (throw StateError('SrsDbStore: root ids are read when the store opens'));
+      (throw InvariantError(
+        'SrsDbStore: root ids are read when the store opens',
+      ));
 
   /// 本 profile 的根上 ID（向内核要，见 [SrsKernelIds]；规范 ID，不带盐）。绑定变了（[onBindingChanged]）作废重取。
   SrsKernelIds get kernelIds => _kernelIds ??= SrsKernelIds(profileUid);
@@ -2922,7 +2938,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final SrsReadResult res = await _read(q, args);
     final SrsColumns t = res.table;
     final SrsColumns? e = res.tables['e'];
-    if (e == null) throw StateError('$q: reply has no edit table');
+    if (e == null) throw InvariantError('$q: reply has no edit table');
     final SrsStringColumn id = t.strings('id');
     final SrsStringColumn v = t.strings('v');
     final SrsIntColumn n = t.ints('n');
@@ -2939,7 +2955,11 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
             for (int k = at; k < end; k++)
               SrsEditItem.stored(j.bytes(k), st.at(k)),
           ],
-          view: (_utf8Json.convert(v.bytes(i))! as Map).cast<String, Object?>(),
+          view: parseContract(
+            'read view',
+            _utf8Json.convert(v.bytes(i)),
+            (Object? j) => (j! as Map).cast<String, Object?>(),
+          ),
         ),
       );
       at = end;
@@ -3040,7 +3060,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final SrsColumns? e = res.tables['e'];
     final SrsColumns? f = res.tables['f'];
     if (e == null || f == null) {
-      throw StateError('note_views: reply has no edit / field table');
+      throw InvariantError('note_views: reply has no edit / field table');
     }
     final SrsStringColumn id = t.strings('id');
     final SrsStringColumn v = t.strings('v');
@@ -3063,7 +3083,11 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
             for (int k = at; k < end; k++)
               SrsEditItem.stored(j.bytes(k), st.at(k)),
           ],
-          view: (_utf8Json.convert(v.bytes(i))! as Map).cast<String, Object?>(),
+          view: parseContract(
+            'read view',
+            _utf8Json.convert(v.bytes(i)),
+            (Object? j) => (j! as Map).cast<String, Object?>(),
+          ),
           fields: <String, String>{
             for (int k = fAt; k < fEnd; k++) fk[k]: fs[k],
           },
@@ -3149,7 +3173,9 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
               min(at + kSrsEntityViewsBatchMax, wanted.length),
             ),
           })).tables['t'];
-      if (t == null) throw StateError('entity_views: reply has no view table');
+      if (t == null) {
+        throw InvariantError('entity_views: reply has no view table');
+      }
       final SrsStringColumn id = t.strings('id');
       final SrsStringColumn tag = t.strings('tag');
       final SrsStringColumn json = t.strings('v');
@@ -3301,7 +3327,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         return Hlc.decode(hlc);
       }
     }
-    throw StateError(
+    throw InvariantError(
       'srs: the `apply` reply has no HLC for the answered log $logId '
       '(the native core and Dart do not match)',
     );
@@ -3887,7 +3913,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// [srsEntityWritesByInput] 的第 [at] 项：身份记录草稿必定落一条（已有的实体也照样追加），缺了是内核与 Dart 对不上。
   static String _landedEntity(List<String?> entities, int at) =>
       entities[at] ??
-      (throw StateError(
+      (throw InvariantError(
         'srs: the `apply` reply has no entityWrites item for input $at '
         '(the native core and Dart do not match)',
       ));
@@ -5190,11 +5216,29 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     Set<String> rwkvPendingDecks = const <String>{},
     Set<String> rwkvDecks = const <String>{},
   }) {
-    final List<Object?> c = (row as List?) ?? const <Object?>[];
+    // 内核 `study` 回包 `counts` 的一行（契约数据：形状不符是编程错误）。
+    final List<Object?> c = parseContract(
+      'study counts row',
+      row,
+      (Object? r) => (r as List?) ?? const <Object?>[],
+    );
     int at(int i, int fallback) =>
-        (c.length > i ? c[i] as int? : null) ?? fallback;
-    final String? reason = c.length > 7 ? c[7] as String? : null;
-    final int? minutesLeft = c.length > 8 ? c[8] as int? : null;
+        parseContract(
+          'study counts row',
+          c,
+          (_) => c.length > i ? c[i] as int? : null,
+        ) ??
+        fallback;
+    final String? reason = parseContract(
+      'study counts row',
+      c,
+      (_) => c.length > 7 ? c[7] as String? : null,
+    );
+    final int? minutesLeft = parseContract(
+      'study counts row',
+      c,
+      (_) => c.length > 8 ? c[8] as int? : null,
+    );
     return SrsDeckSummary(
       deck: d,
       fullName: tree.fullName(d.id),
@@ -5222,30 +5266,30 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   /// 排队请求（[_studyRequest]）里按 RWKV-Instant 排队的牌组（[_instantInput] 的 `decks`，就绪与否都有）。
-  static Set<String> _rwkvDecks(Map<String, Object?> request) {
-    final Map<Object?, Object?>? rw = request['rwkv'] as Map<Object?, Object?>?;
-    if (rw == null) return const <String>{};
-    return <String>{
-      for (final Object? d
-          in (rw['decks'] as Map<Object?, Object?>? ??
-                  const <Object?, Object?>{})
-              .keys)
-        d! as String,
-    };
+  static Set<String> _rwkvDecks(Map<String, Object?> request) =>
+      _requestRwkvDecks(request, pendingOnly: false);
+
+  /// 本进程自己拼的排队请求（[_studyRequest] / [_instantInput]）里 `rwkv.decks` 的牌组 ID：形状由这里的代码定，
+  /// 按型取、不强转。
+  static Set<String> _requestRwkvDecks(
+    Map<String, Object?> request, {
+    required bool pendingOnly,
+  }) {
+    if (request['rwkv'] case final Map<Object?, Object?> rw) {
+      if (pendingOnly && rw['pending'] != true) return const <String>{};
+      if (rw['decks'] case final Map<Object?, Object?> decks) {
+        return <String>{
+          for (final Object? d in decks.keys)
+            if (d is String) d,
+        };
+      }
+    }
+    return const <String>{};
   }
 
   /// 排队请求（[_studyRequest]）里因 RWKV 没准备好而一张复习卡都没交的 RWKV 牌组（[_instantInput] 的 `pending`）。
-  static Set<String> _rwkvPendingDecks(Map<String, Object?> request) {
-    final Map<Object?, Object?>? rw = request['rwkv'] as Map<Object?, Object?>?;
-    if (rw == null || rw['pending'] != true) return const <String>{};
-    return <String>{
-      for (final Object? d
-          in (rw['decks'] as Map<Object?, Object?>? ??
-                  const <Object?, Object?>{})
-              .keys)
-        d! as String,
-    };
-  }
+  static Set<String> _rwkvPendingDecks(Map<String, Object?> request) =>
+      _requestRwkvDecks(request, pendingOnly: true);
 
   SrsStudyState? _studyStateOf(
     Map<String, Object?> r,
@@ -5311,9 +5355,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final Map<String, Object?> request = await _studyRequest(tree, null);
     final Set<String> pending = _rwkvPendingDecks(request);
     final Set<String> rwkvDecks = _rwkvDecks(request);
-    final Map<Object?, Object?> counts =
-        ((await _sync2(SrsKernelOp.study, request))['counts'] as Map?) ??
-        const <Object?, Object?>{};
+    final Map<String, Object?> studied = await _sync2(
+      SrsKernelOp.study,
+      request,
+    );
+    final Map<Object?, Object?> counts = parseContract(
+      'sync2 study',
+      studied,
+      (_) => (studied['counts'] as Map?) ?? const <Object?, Object?>{},
+    );
     final Map<String?, List<SrsDeckView>> children =
         <String?, List<SrsDeckView>>{};
     for (final SrsDeckView d in tree.decks) {
@@ -5747,7 +5797,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     if (dayEnd.length != rows.length || current.length != answered.length) {
       // 违反 [SrsRwkvScheduling] 的契约（与候选同序同长）：不是「没准备好」，当成 pending 的话复习页会一直等
       // 一个已经来过的「就绪」。
-      throw StateError(
+      throw InvariantError(
         'SrsDbStore: RWKV returned ${dayEnd.length} + ${current.length} scores '
         'for ${rows.length} + ${answered.length} cards',
       );
@@ -6493,7 +6543,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final Object? revision = r['localRevision'];
     final Object? epoch = r['localEpoch'];
     if (revision is! int || epoch is! String) {
-      throw StateError(
+      throw InvariantError(
         'srs: a projecting command reply lacks `localRevision` / `localEpoch` '
         '(the native core did not write the local state row)',
       );
@@ -6845,8 +6895,10 @@ final Converter<List<int>, Object?> _utf8Json = utf8.decoder.fuse(json.decoder);
 class _RefreshPrefetch {
   static final Object zoneKey = Object();
 
-  static _RefreshPrefetch? get current =>
-      Zone.current[zoneKey] as _RefreshPrefetch?;
+  static _RefreshPrefetch? get current => switch (Zone.current[zoneKey]) {
+    final _RefreshPrefetch p => p,
+    _ => null,
+  };
 
   /// `<kind>/<entityId>` → 修改记录原文 + 服务器时刻（[SrsDbStore._prefetchEdits]）。
   final Map<String, List<SrsEditItem>> edits = <String, List<SrsEditItem>>{};
@@ -7303,7 +7355,7 @@ List<String?> srsEntityWritesByInput(int inputs, Map<String, Object?> reply) {
     final Object? at = e[0];
     if (at == null) continue;
     if (at is! int || at < 0 || at >= inputs || out[at] != null) {
-      throw StateError(
+      throw InvariantError(
         'srs: the `apply` reply claims entity input $at twice or out of range '
         '(the native core and Dart do not match)',
       );
@@ -7348,7 +7400,7 @@ List<SrsWrittenItem?> srsWrittenByInput(
   void claim(Object? at, SrsWrittenItem item) {
     if (at == null) return;
     if (at is! int || at < 0 || at >= inputs || out[at] != null) {
-      throw StateError(
+      throw InvariantError(
         'srs: the `apply` reply claims input $at twice or out of range '
         '(the native core and Dart do not match)',
       );

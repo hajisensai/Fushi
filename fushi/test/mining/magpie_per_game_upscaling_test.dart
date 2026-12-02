@@ -21,6 +21,8 @@ import 'package:fushi/i18n/strings.g.dart';
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/pref_entry_points.dart';
+import '../helpers/source_mask.dart';
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -267,18 +269,43 @@ void main() {
 
     test('不得再有全局超分偏好读写或 UI/AppModel 入口', () async {
       const String obsoleteKey = 'galgame_magpie_upscaling_mode';
-      final String prefs = await File(
-        'lib/src/models/preferences_repository.dart',
-      ).readAsString();
-      expect(
-        prefs.contains("getPref('$obsoleteKey'"),
-        isFalse,
-        reason: '档位已落 galgames.upscaling_mode，全局偏好必须没有读取点',
+      // 扫描面跟着偏好读写入口走（唯一清单 test/helpers/pref_entry_points.dart），不跟着
+      // 某个方法名：`getPref` / `prefOf` / `prefOrNull` / `setPref` / 删除 / 监听，键写成
+      // 字面量或经引擎里的旧键常量都算。
+      final RegExp anyAccess = prefKeyCall(
+        obsoleteKey,
+        constantNames: <String>['kObsoleteGalgameUpscalingModePrefKey'],
       );
+      // 自检：扫描式认得出各种读写写法，免得它塌了以后照样绿。
+      for (final String probe in <String>[
+        "getPref('$obsoleteKey')",
+        "prefOf<String>('$obsoleteKey', '')",
+        'prefOrNull<String>(kObsoleteGalgameUpscalingModePrefKey)',
+        "setPref('$obsoleteKey', 'x')",
+      ]) {
+        expect(anyAccess.hasMatch(probe), isTrue, reason: probe);
+      }
+      final List<String> hits = <String>[
+        for (final Directory root in <Directory>[
+          Directory('lib'),
+          for (final Directory pkg in Directory(
+            '../packages',
+          ).listSync().whereType<Directory>())
+            Directory('${pkg.path}/lib'),
+        ])
+          if (root.existsSync())
+            for (final File f
+                in root.listSync(recursive: true).whereType<File>())
+              if (f.path.endsWith('.dart') &&
+                  anyAccess.hasMatch(maskComments(f.readAsStringSync())))
+                f.path,
+      ];
       expect(
-        prefs.contains("setPref('$obsoleteKey'"),
-        isFalse,
-        reason: '旧全局偏好也不得留下写入点',
+        hits,
+        isEmpty,
+        reason:
+            '档位已落 galgames.upscaling_mode，旧全局偏好不得再有任何读写入口引用'
+            '（登记表里那条 untyped / unscoped 登记只为让存量行不进 Profile）',
       );
 
       final String appModel = await File(

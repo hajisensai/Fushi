@@ -218,7 +218,7 @@ class FushiComputeGal {
 
   /// `_measure` 的像素部分：先缩到宽 ≤ 1600（最近邻），再按 6 种墨迹模式各测一次。
   /// [rect] 是搜索框归一化的 ltrb。返回按模式顺序的结果，找不到行的模式为 null。搜索框落到
-  /// 图外抛 [RangeError]（同旧 `getPixel` 越界）。
+  /// 图外抛 [FormatException]（搜索框来自校准数据，是运行期输入）。
   List<FfcGalInk?> measureInk(
     FfcGalPixels image, {
     required double left,
@@ -235,7 +235,7 @@ class FushiComputeGal {
       rect[1] = top;
       rect[2] = right;
       rect[3] = bottom;
-
+      // 搜索框来自校准数据（运行期），落到图外（invalidArgument）是输入被拒收，不是绑定契约被破坏。
       final NativeCallException? failed = _lib.calls.failure(
         _measure,
         (f) => f(
@@ -249,10 +249,11 @@ class FushiComputeGal {
           outPtr,
           outLen,
         ),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
       if (failed != null) {
-        if (failed.status == FfiStatus.invalidArgument) {
-          throw RangeError(
+        if (failed is NativeInputRejected) {
+          throw FormatException(
             failed.explain('calibration search rect lies outside the capture'),
           );
         }

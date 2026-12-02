@@ -8,7 +8,11 @@ import 'dart:convert' show jsonDecode, jsonEncode;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart'
-    show FushiDatabase, UpdateFeedEntriesCompanion, UpdateFeedEntryRow;
+    show
+        FushiDatabase,
+        UpdateFeedEntriesCompanion,
+        UpdateFeedEntryRow,
+        ContractError;
 
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
@@ -165,7 +169,7 @@ class UpdateFeedService implements UpdateFeedPublisher {
     final List<UpdateFeedDraft> fresh = <UpdateFeedDraft>[];
     for (final UpdateFeedDraft draft in drafts) {
       if (draft.kind != kind) {
-        throw ArgumentError.value(
+        throw ContractError.value(
           draft.kind,
           'drafts',
           'publishBatch 的 drafts 必须与 kind 同域（通知按域合并，混域会把两个域的'

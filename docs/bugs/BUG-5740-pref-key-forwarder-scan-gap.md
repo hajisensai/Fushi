@@ -1,0 +1,18 @@
+## BUG-5740 · 偏好键守卫看不见带键形参的转发包装与 containsKey 的字面量键
+- **报告**：2026-12-02（PR #4738 第二次复审 nit）
+- **真实性**：✅ 真问题（守卫缺口，现存键都已登记）。偏好键守卫的扫描面按入口**方法名**的正则派生
+  （`fushi/test/helpers/pref_entry_points.dart:13-35`：`getPref*` / `setPref*` / `prefOf` / `prefOrNull`）。带键形参的
+  私有包装（`fushi/lib/src/models/preferences_repository.dart` `_goal('study_goal_daily_minutes', …)` 一带、
+  `_galHookColor('gal_hook_text_color', …)`）与仓库层 `containsKey('popup_dictionary_columns')` 直接收字面量键，
+  守卫看不到；新写一个 `_goal('new_key', 10)` 就能绕过登记。
+- **[ ] ① 未修复** — 根本解是架构方案 F2：读写只收类型化的 `PrefKey`（`prefs.get(PrefKey)`），键从类型上就必须
+  先登记，包装函数的形参也只能是 `PrefKey`，扫描面问题随之消失。
+  试过的中间方案（PR #4738，没有采用）：在正则世界里派生「把 `String` 形参原样交给入口的函数」当转发入口。
+  dist 实测两处都不成立：派生出的 `_readBool` / `read` / `remove` / `stored` 一类转发里，有的会先给形参加命名空间
+  前缀（`reader_settings.dart` 的来源短键），派生出的名字又太泛，把 `reader_settings.dart` 的短键和
+  `apple_music_catalog_client.dart` 的路径串都当成了未登记的偏好键（键登记 200+ 条、动态键族 70+ 条误报）；
+  全仓不动点扫描还让 `magpie_per_game_upscaling_test` 超过 30 秒超时。按文本派生分不清「转发」和「加工后转发」，
+  只有类型能分清。
+- **[ ] ② 未加自动化测试** — F2 落地时守卫改成「读写入口的键参数类型是 `PrefKey`」（analyzer 规则），那时补测试。
+- **备注**：在 F2 之前，新增带键形参的包装函数时，调用点改用 `prefOf` / `setPref*` 直接写键（或把包装的形参改成
+  已登记的 `PrefKey` 常量），不要新增收裸字符串键的包装。

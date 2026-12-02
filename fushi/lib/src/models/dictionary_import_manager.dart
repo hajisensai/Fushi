@@ -477,7 +477,10 @@ class DictionaryImportManager {
                 .allMatches(path.relative(archive.path, from: baseWork))
                 .length >=
             _kMaxNestedBundleDepth) {
-      throw StateError('Dictionary bundle nested too deeply: ${archive.path}');
+      throw FormatException(
+        'Dictionary bundle nested too deeply',
+        archive.path,
+      );
     }
     final Directory work = nested
         ? Directory('${archive.path}.extracted')

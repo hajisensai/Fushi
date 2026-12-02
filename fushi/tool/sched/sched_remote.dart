@@ -17,6 +17,7 @@
 import '../test_flow/dist_plan.dart' show DistPlatform;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import 'sched_work.dart';
+import 'sched_worker_scripts.dart' show SchedWorkerScripts;
 import 'sched_worker_config.dart' show DistMemShort;
 
 /// Let a remote slot's checkout lock go after this long with nothing to run.
@@ -37,6 +38,7 @@ class SchedProbe {
     this.setupWhy,
     this.why,
     this.executables,
+    this.scripts,
   });
 
   /// ssh answered.
@@ -65,6 +67,10 @@ class SchedProbe {
   /// the `exes` probe: it has none of them until its owner reruns
   /// worker_setup).
   final Set<String>? executables;
+
+  /// What a shim worker said of its installed files (version, auto-update;
+  /// sched_worker_scripts.dart); null for a trusted worker.
+  final SchedWorkerScripts? scripts;
 
   /// The reason this node takes no work, or null when it may.
   String? get unhealthyWhy {
@@ -266,6 +272,12 @@ abstract class SchedRemote {
   /// a run() whose process has not started yet included: it then does not
   /// start it, or kills it as soon as it has.
   Future<void> kill(int slot);
+
+  /// Asks a shim worker to replace its installed files with the official
+  /// develop's (worker_shim.sh `update`, which takes no argument: the
+  /// source is fixed on the worker and only its owner's AUTO_UPDATE=1
+  /// allows it). Returns what came of it in one line; never throws.
+  Future<String> updateScripts();
 
   /// Lets the slot's lock go (worker finish / drop). The daemon calls it
   /// after kSchedRemoteIdleRelease idle.

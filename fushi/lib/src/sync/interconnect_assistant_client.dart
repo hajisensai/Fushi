@@ -5,7 +5,8 @@ library;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi_core/fushi_core.dart' show AiAgentSessionSummary;
+import 'package:fushi_core/fushi_core.dart'
+    show AiAgentSessionSummary, parseUntrusted;
 import 'package:fushi_engine/ai/agent/agent_session_archive.dart'
     show kAiAgentRemoteScene;
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart'
@@ -88,19 +89,22 @@ class HostAssistantEnvelope {
     required this.view,
   });
 
-  factory HostAssistantEnvelope.fromJson(Map<String, dynamic> json) {
-    final Object? view = json['view'];
-    return HostAssistantEnvelope(
-      id: '${json['id'] ?? ''}',
-      revision: (json['revision'] as num?)?.toInt() ?? 0,
-      view: view is Map
-          ? view.map(
-              (Object? key, Object? value) =>
-                  MapEntry<String, Object?>('$key', value),
-            )
-          : const <String, Object?>{},
-    );
-  }
+  /// host 的会话信封（`HostAssistant._envelope`：`id` / `revision` / `view` 三个字段恒在）。
+  /// 过网络的回包是不可信数据：整份经 [parseUntrusted] 解，缺字段或形状不符抛
+  /// [FormatException]，不拿 0 / 空视图冒充。
+  factory HostAssistantEnvelope.fromJson(Map<String, dynamic> json) =>
+      parseUntrusted(
+        'assistant envelope',
+        json,
+        (Object? _) => HostAssistantEnvelope(
+          id: json['id']! as String,
+          revision: (json['revision']! as num).toInt(),
+          view: (json['view']! as Map<Object?, Object?>).map(
+            (Object? key, Object? value) =>
+                MapEntry<String, Object?>(key! as String, value),
+          ),
+        ),
+      );
 
   final String id;
   final int revision;

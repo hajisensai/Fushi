@@ -1,6 +1,7 @@
 import 'dart:ffi';
 import 'dart:typed_data';
 
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -294,7 +295,7 @@ final class SubtitleNativeResult {
     _data = all.buffer.asByteData(all.offsetInBytes + 16, dataLength);
     final int poolOffset = 16 + ((dataLength + 7) ~/ 8) * 8;
     if ((_ptr.address + poolOffset) % 2 != 0) {
-      throw StateError('fushi_compute returned a misaligned string pool');
+      throw InvariantError('fushi_compute returned a misaligned string pool');
     }
     _pool = Pointer<Uint16>.fromAddress(
       _ptr.address + poolOffset,

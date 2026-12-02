@@ -226,9 +226,12 @@ class AudioFingerprinter {
     final Pointer<Size> outLen = calloc<Size>();
     try {
       if (pcm.isNotEmpty) input.asTypedListOutOfLine(pcm.length).setAll(0, pcm);
+      // 采样率 / 声道来自解码出的音频（运行期数据），非法（invalidArgument）是这段音频的格式不对，
+      // 不是绑定契约被破坏。
       final NativeCallException? failed = _lib.calls.failure(
         _compute,
         (f) => f(input, pcm.length, sampleRate, channels, outPtr, outLen),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
       if (failed != null) throw AudioFingerprintFormatError.of(failed);
       final int len = outLen.value;

@@ -449,7 +449,7 @@ extension SrsLegacyLapisMigrationOps on SrsDbStore {
   Future<SrsNoteTypeView> _fushiCardType() async {
     final SrsNoteTypeView? to = await noteType(fushiCardNoteTypeId);
     if (to == null || to.deletedAt != null) {
-      throw StateError('built-in Fushi card note type is missing');
+      throw const SrsBuiltinNoteTypeMissingException();
     }
     return to;
   }

@@ -73,17 +73,23 @@ class AppFontLoader {
         .where((String path) => path.isNotEmpty)
         .map(p.canonicalize)
         .toSet();
+    // 字体清单来自偏好里存的 JSON（可能是旧版本写的）：按型取，形状不符的项跳过。
     for (final Map<String, dynamic> font in fonts) {
-      if (!(font['enabled'] as bool? ?? true)) continue;
-      final String? rawName = font['name'] as String?;
+      if (font['enabled'] == false) continue;
+      final String? rawName = switch (font['name']) {
+        final String name => name,
+        _ => null,
+      };
       if (rawName == null) continue;
       final String family = ReaderCustomFontCss.normalizedFontFamilyName(
         rawName,
       );
       if (family.isEmpty) continue;
 
-      final String? rawPath = font['path'] as String?;
-      if (rawPath == null) return (family: family, path: null);
+      final Object? pathValue = font['path'];
+      if (pathValue == null) return (family: family, path: null);
+      if (pathValue is! String) continue;
+      final String rawPath = pathValue;
       if (!nativeOverlayCanUse(rawPath)) continue;
       final String? safePath = ReaderCustomFontCss.safeFontPath(
         rawPath,

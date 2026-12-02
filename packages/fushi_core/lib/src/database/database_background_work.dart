@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 
 import '../utils/fushi_debug_print.dart';
 
@@ -37,7 +38,10 @@ final class DatabaseWorkToken {
 
   /// 当前 Zone 里的工作令牌；不在任何后台工作里时为 null。
   static DatabaseWorkToken? get current =>
-      Zone.current[_databaseWorkZoneKey] as DatabaseWorkToken?;
+      switch (Zone.current[_databaseWorkZoneKey]) {
+        final DatabaseWorkToken token => token,
+        _ => null,
+      };
 
   /// 开这份工作的库是否已开始关闭。
   bool get isCancelled => _owner.isClosing;
@@ -208,7 +212,7 @@ final class DatabaseBackgroundWork {
   void _throwIfCalledFromOwnWork(String operation) {
     final DatabaseWorkToken? caller = DatabaseWorkToken.current;
     if (caller != null && identical(caller._owner, this)) {
-      throw StateError(
+      throw InvariantError(
         '$operation() called from inside background work "${caller.label}" '
         'of the same database: it would wait for itself forever',
       );
