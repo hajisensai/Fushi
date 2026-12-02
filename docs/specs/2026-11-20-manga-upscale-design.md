@@ -137,7 +137,9 @@
     页图嵌了灰度配置文件，转码丢掉它以后 WebView 按未标记 sRGB 画，暗部从 12 变成 20、整页发灰；
     BUG-4704 的标准 fit 降采样也有同样问题，一并修。
 - 标准档（关掉画质缩放）行为与 BUG-4704 完全相同。
-- 在线直读章不开 `fit=`（尺寸是占位值），画质缩放对它暂不生效；下载后的章生效。
+- 在线直读章（2026-11-28 起）同样生效：已测出真实尺寸的页（落点页、取到过的页）直接按显示宽度取图；
+  还是占位尺寸的页在文档里标 `data-fit-pending`，先挂原图，原图到了回填真实尺寸后由 `_refitPage`
+  换成画质缩放图（`OnlineMangaReaderSession.hasMeasuredDimensions` → `geometryPendingPages`）。
 
 ### 3.1 ④ 文字感知的 Gamma 校正（PR-④，叠在 PR1 上）
 
