@@ -27,6 +27,12 @@
 #                                      its log comes back, never what it built
 #   kill <slot>                        stop that slot's batch / analyze / build
 #   finish <slot> <runId>              drop the run's ref and lock
+#   update                             only with the owner's AUTO_UPDATE=1:
+#                                      fetch the installed worker files
+#                                      (worker_files.txt) from the official
+#                                      repository's develop branch (fixed
+#                                      below, never from the request) and
+#                                      replace them; see do_update
 #
 # Anything else is refused. Nothing outside $FUSHI_WORKER_HOME is written by
 # the shim itself; the tests and builds it runs are the requester's code (that
@@ -37,6 +43,8 @@
 #                                      # killed with `kill`, or just let it end)
 #   bash ~/.fushi-worker/shim resume
 #   bash ~/.fushi-worker/shim status
+#   bash ~/.fushi-worker/shim update   # fetch the official scripts now, even
+#                                      # with AUTO_UPDATE off
 #
 # Owner settings, all optional, in ~/.fushi-worker/limits (KEY=number lines):
 #   MAX_SLOTS          checkouts / parallel flutter test processes (default 1)
@@ -44,6 +52,9 @@
 #   MIN_FREE_MEM_MB    refuse a batch below this much free memory (4096)
 #   MIN_FREE_DISK_GB   refuse a run below this much free disk (20)
 #   ALLOW_BUILD        0 turns compile checks (`build`) off (default 1)
+#   AUTO_UPDATE        1 lets the requester ask for `update` (default 0:
+#                      the installed scripts change only when the owner
+#                      reruns worker_setup or runs `shim update` by hand)
 # ~/.fushi-worker/path (one directory per line: Flutter's bin, cargo's bin;
 # sshd's non-interactive shell does not read the login profile), and
 # ~/.fushi-worker/prepare.env (KEY=value lines) for the prepare and build
@@ -256,6 +267,15 @@ cmd_hello() {
   # read as none.
   if [ $# -gt 0 ] && [ -f "$W/slot.sh" ]; then
     bash "$W/slot.sh" exes "$@" 2>/dev/null
+  fi
+  # Which worker files are installed (empty: a setup older than
+  # worker_files.txt), where they came from, whether the owner allows
+  # `update`, and why the last update failed, if it did.
+  echo "scripts_version=$(scripts_version_of "$W" "$W/files.txt")"
+  echo "scripts_from=$(head -1 "$W/update/from" 2>/dev/null | tr -d '\r')"
+  echo "auto_update=$(auto_update_on && echo yes || echo no)"
+  if [ -s "$W/update/error" ]; then
+    echo "update_error=$(head -1 "$W/update/error" | tr -d '\r')"
   fi
 }
 
@@ -570,13 +590,176 @@ cmd_finish() {
   exit 0
 }
 
+# ---------------------------------------------------------------- update
+#
+# The installed worker files (worker_files.txt: this shim, slot.sh, the list
+# itself) are replaced from ONE source, fixed here: the official repository's
+# develop branch. The request carries no URL, branch or commit -- `update`
+# takes no argument -- and nothing a requester pushed (`git-receive-pack`
+# writes the checkouts: test code) is ever installed from. The owner allows
+# it with AUTO_UPDATE=1 in limits (worker_setup --auto-update); without it
+# only the owner's own `bash ~/.fushi-worker/shim update` does.
+UPDATE_URL=https://github.com/hajisensai/Fushi
+UPDATE_BRANCH=develop
+UPDATE_DIR=fushi/tool/dist_test
+UPDATE_MANIFEST=worker_files.txt
+# A request reaches the official repository at most this often.
+UPDATE_EVERY_S=600
+# An update lock older than this is a killed update's.
+UPDATE_STALE_MIN=30
+
+auto_update_on() { [ "$(limit AUTO_UPDATE 0)" = 1 ]; }
+
+# The "<source> <installed name>" lines of manifest <file>, checked: a
+# source is a worker_*.sh|txt file of fushi/tool/dist_test, an installed name
+# `shim` or a plain <name>.sh|txt -- never one of the owner's files (limits,
+# path, prepare.env, pause), never a path. Fails on anything else.
+manifest_entries() { # <file>
+  local line src dest rest
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    case "$line" in ''|'#'*) continue ;; esac
+    read -r src dest rest <<< "$line"
+    [ -z "$rest" ] || return 1
+    grep -Eq '^worker_[a-z_]+\.(sh|txt)$' <<< "$src" || return 1
+    grep -Eq '^(shim|[a-z][a-z_]*\.(sh|txt))$' <<< "$dest" || return 1
+    echo "$src $dest"
+  done < "$1"
+}
+
+# The version of the worker files in <dir> listed by <manifest>: the git
+# object id of the "<installed name> <git blob id>" lines, one per entry in
+# the manifest's order (sched_worker_scripts.dart computes the same from the
+# scheduler's own copies). Nothing when there is no manifest (a setup older
+# than it).
+scripts_version_of() { # <dir> <manifest>
+  [ -f "$2" ] || return 0
+  local entries src dest blob lines=
+  entries=$(manifest_entries "$2") || { echo invalid; return 0; }
+  while read -r src dest; do
+    [ -n "$dest" ] || continue
+    blob=$(git hash-object --no-filters "$1/$dest" 2>/dev/null) || blob=missing
+    lines+="$dest $blob"$'\n'
+  done <<< "$entries"
+  printf '%s' "$lines" | git hash-object --stdin
+}
+
+# <name> <text>: replaces $W/update/<name> whole (write, then rename).
+update_note() {
+  printf '%s\n' "$2" > "$W/update/.$1.new" && mv -f "$W/update/.$1.new" "$W/update/$1"
+}
+
+update_failed() {
+  update_note error "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"
+  echo "error: update: $*" >&2
+  exit 1
+}
+
+# Fetches develop's worker files, checks them and installs them when they
+# differ from what is installed. <force> 1 (the owner by hand) skips the
+# request throttle.
+#
+# Atomic per file: every new file is fetched and syntax-checked (bash -n)
+# first, then each is renamed over the installed one -- a process running
+# the old one (a batch's shim, slot.sh's heartbeat) keeps reading the old
+# file, nothing is killed. Any failure before the renames leaves every
+# installed file as it was and says why in hello (`update_error=`).
+do_update() { # <force>
+  local u="$W/update" now checked tmp
+  mkdir -p "$u" || die "cannot create $u"
+  if ! mkdir "$u/lock" 2>/dev/null; then
+    if [ -n "$(find "$u/lock" -maxdepth 0 -mmin +$UPDATE_STALE_MIN 2>/dev/null)" ]; then
+      rm -rf "$u/lock"
+      mkdir "$u/lock" 2>/dev/null || busy "another update is running"
+    else
+      busy "another update is running"
+    fi
+  fi
+  tmp=$(mktemp -d "$u/fetch.XXXXXX") || { rm -rf "$u/lock"; die "no temp dir"; }
+  # shellcheck disable=SC2064 # expanded now, on purpose
+  trap "rm -rf '$tmp' '$u/lock'" EXIT
+  now=$(date +%s)
+  checked=$(head -1 "$u/checked" 2>/dev/null | tr -cd '0-9')
+  if [ "$1" != 1 ] && [ -n "$checked" ] && [ $((now - checked)) -lt $UPDATE_EVERY_S ]; then
+    echo "checked $((now - checked))s ago; scripts $(scripts_version_of "$W" "$W/files.txt")"
+    return 0
+  fi
+  update_note checked "$now"
+  # The owner's prepare.env (a proxy) applies: a download like pub's.
+  load_prepare_env
+  local -a git_env=(${prep_env[@]+"${prep_env[@]}"})
+  # Only the trees of develop's tip, then the few files: a few MB. A
+  # transfer that stalls for a minute is given up (macOS has no `timeout`).
+  ugit() {
+    env ${git_env[@]+"${git_env[@]}"} git -c http.lowSpeedLimit=1000 \
+      -c http.lowSpeedTime=60 "$@" < /dev/null
+  }
+  ugit clone --quiet --bare --depth 1 --filter=blob:none --single-branch \
+    --branch "$UPDATE_BRANCH" "$UPDATE_URL" "$tmp/repo" > "$tmp/git.log" 2>&1 ||
+    update_failed "fetching $UPDATE_URL $UPDATE_BRANCH failed: $(tail -1 "$tmp/git.log" | tr -d '\r')"
+  local commit
+  commit=$(git -C "$tmp/repo" rev-parse --verify -q 'HEAD^{commit}') ||
+    update_failed "$UPDATE_BRANCH has no commit"
+  mkdir "$tmp/new" || update_failed "no temp dir"
+  ugit -C "$tmp/repo" show "$commit:$UPDATE_DIR/$UPDATE_MANIFEST" \
+    > "$tmp/manifest" 2> "$tmp/git.log" ||
+    update_failed "$UPDATE_BRANCH $commit has no $UPDATE_DIR/$UPDATE_MANIFEST"
+  local entries src dest
+  entries=$(manifest_entries "$tmp/manifest") ||
+    update_failed "$UPDATE_MANIFEST at $commit lists something that is not a worker file"
+  if ! grep -qx "worker_shim.sh shim" <<< "$entries" ||
+     ! grep -qx "$UPDATE_MANIFEST files.txt" <<< "$entries"; then
+    update_failed "$UPDATE_MANIFEST at $commit does not list the shim and itself"
+  fi
+  while read -r src dest; do
+    ugit -C "$tmp/repo" show "$commit:$UPDATE_DIR/$src" > "$tmp/new/$dest" \
+      2> "$tmp/git.log" ||
+      update_failed "$commit has no $UPDATE_DIR/$src"
+    case "$dest" in
+      shim|*.sh)
+        bash -n "$tmp/new/$dest" 2> "$tmp/syntax.log" ||
+          update_failed "$src at $commit does not parse: $(head -1 "$tmp/syntax.log" | tr -d '\r')" ;;
+    esac
+  done <<< "$entries"
+  local old new
+  old=$(scripts_version_of "$W" "$W/files.txt")
+  new=$(scripts_version_of "$tmp/new" "$tmp/new/files.txt")
+  if [ "$old" = "$new" ]; then
+    rm -f "$u/error"
+    update_note from "$commit"
+    echo "current: scripts $new ($UPDATE_BRANCH $commit)"
+    return 0
+  fi
+  # The shim last but one and the list last: a failure in between leaves
+  # the list naming the old set, so the version shows something is off.
+  local order
+  order=$(grep -v -e ' shim$' -e ' files\.txt$' <<< "$entries"
+    grep -e ' shim$' <<< "$entries"
+    grep -e ' files\.txt$' <<< "$entries")
+  while read -r src dest; do
+    [ -n "$dest" ] || continue
+    mv -f "$tmp/new/$dest" "$W/$dest" || update_failed "could not replace $W/$dest"
+  done <<< "$order"
+  rm -f "$u/error"
+  update_note from "$commit"
+  echo "updated: scripts ${old:-none} -> $new ($UPDATE_BRANCH $commit)"
+}
+
+cmd_update() {
+  [ $# -eq 0 ] || die "update takes no arguments (the source is fixed)"
+  auto_update_on ||
+    die "auto-update is off on this machine; its owner turns it on with worker_setup --auto-update"
+  do_update 0
+}
+
 if [ -z "${SSH_ORIGINAL_COMMAND+x}" ]; then
   mkdir -p "$W"
   case "${1:-}" in
     pause) touch "$W/pause"; echo "paused: new dist_test work is refused" ;;
     resume) rm -f "$W/pause"; echo "resumed" ;;
     status) cmd_hello ;;
-    *) echo "usage: bash $0 pause|resume|status" >&2; exit "$EX_REFUSED" ;;
+    update) do_update 1 ;;
+    *) echo "usage: bash $0 pause|resume|status|update" >&2; exit "$EX_REFUSED" ;;
   esac
   exit 0
 fi
@@ -600,5 +783,8 @@ case "$verb" in
   build) cmd_build ${args[@]+"${args[@]}"} ;;
   kill) cmd_kill ${args[@]+"${args[@]}"} ;;
   finish) cmd_finish ${args[@]+"${args[@]}"} ;;
+  update) cmd_update ${args[@]+"${args[@]}"} ;;
   *) die "not allowed: $verb" ;;
 esac
+# Nothing below: `update` may have replaced this file while it ran.
+exit

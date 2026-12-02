@@ -1,0 +1,12 @@
+# The dist_test worker files installed into the worker account's
+# ~/.fushi-worker: `<file in fushi/tool/dist_test> <name there>` per line.
+# worker_setup.sh / worker_setup.ps1 install exactly these, and the shim's
+# `update` (owner opt-in, worker_setup --auto-update) replaces exactly these
+# from the official repository's develop branch -- nothing else under
+# ~/.fushi-worker (the owner's limits, path, prepare.env, pause) is ever
+# written by it. Everything else a batch runs comes with the requester's
+# snapshot. Names: worker_*.sh|txt here, shim / <name>.sh|txt there
+# (worker_shim.sh manifest_entries checks them); this file lists itself.
+worker_shim.sh shim
+worker_slot.sh slot.sh
+worker_files.txt files.txt
