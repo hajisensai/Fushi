@@ -1224,11 +1224,18 @@ void main() {
       ]);
     });
 
-    test('a batch the machine has no memory for is no failure of its units: '
-        'the node rests for a backoff, then takes it (2026-12-02)', () async {
+    test('a batch the machine has no memory for only because other '
+        'admitted work holds it is no failure of its units: the node rests '
+        'for a backoff, then takes it (2026-12-02)', () async {
       final _FakeRemote r1 = _FakeRemote('r1', slots: 2)
         ..memTotalMb = 16384
-        ..shortOnce = (needMb: 1000, availMb: 2500, heldMb: 0, floorMb: 2048);
+        // 4000 - 2048 would do; 4000 - 2000 held - 2048 does not.
+        ..shortOnce = (
+          needMb: 1000,
+          availMb: 4000,
+          heldMb: 2000,
+          floorMb: 2048,
+        );
       final SchedDaemon d = await startDaemon(
         remotes: <SchedRemote>[r1],
         busyBackoff: const Duration(milliseconds: 600),
@@ -1267,6 +1274,116 @@ void main() {
           jsonDecode(l) as Map<String, Object?>,
       ];
       expect(journal.first['outcome'], 'busy', reason: 'not an infra failure');
+    });
+
+    test(
+      'a batch the machine could not have given its memory even with '
+      'nothing else admitted bars that need from the node for the job: '
+      'never sent there again, and with no other node the unit is '
+      'unplaceable at once, why per node (2026-12-02: a 7680 MB batch '
+      'went back to self-mac after every backoff, its job never ended)',
+      () async {
+        final _FakeRemote r1 = _FakeRemote('r1', slots: 2)
+          ..memTotalMb = 16384
+          ..shortAlways = (
+            needMb: 1000,
+            availMb: 2500,
+            heldMb: 0,
+            floorMb: 2048,
+          );
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[r1],
+          busyBackoff: const Duration(milliseconds: 50),
+        );
+        final SchedClient c = await connect();
+        await _until(() => d.debugWorld().nodes.last.healthy);
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
+        expect(
+          u.why,
+          contains(
+            'r1: its worker refused it for memory: 1000 MB needed, the machine '
+            'had 2500 MB available and keeps 2048 MB free',
+          ),
+        );
+        expect(u.why, contains('no node can run it'), reason: 'not "stalled"');
+        expect(u.noNode, isFalse);
+        // Long past the backoff: the node was not asked again.
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(r1.runCount, 1);
+        // What a refusal says is the job's: the next job may try the machine
+        // again (its free memory changes).
+        final List<SchedJobEvent> ev2 = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => ev2.whereType<SchedJobDone>().isNotEmpty);
+        expect(r1.runCount, 2);
+        expect(ev2.whereType<SchedUnplaceable>(), hasLength(1));
+      },
+    );
+
+    test('a node that keeps refusing for what other admitted work holds '
+        'cannot keep a unit forever: a refused batch never ran, so the stall '
+        'clock goes on across the backoffs and the unit comes back after '
+        'stalledFor', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..shortAlways = (
+          needMb: 1000,
+          availMb: 4000,
+          heldMb: 2000,
+          floorMb: 2048,
+        );
+      // Every backoff (50 ms, doubling to at most 400 ms) is shorter than
+      // stalledFor: only time summed over the backoffs reaches it.
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(milliseconds: 50),
+        stalledFor: const Duration(milliseconds: 1500),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(r1.runCount, greaterThan(1), reason: 'a transient refusal');
+      final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
+      expect(u.why, contains('short of memory'));
+      expect(u.why, contains('stalled for'));
+    });
+
+    test('a batch the machine\'s memory ended twice on the same node (OOM '
+        'killer, jetsam) stops going there like any other end without a '
+        'verdict: with no other node it is handed back', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(milliseconds: 50),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      for (int i = 0; i < 2; i++) {
+        await _until(() => r1.running.isNotEmpty);
+        r1.finish(r1.running.keys.single, exitCode: 137, killedExit: 137);
+        await _until(() => r1.running.isEmpty);
+      }
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(r1.runCount, 2);
+      expect(ev.whereType<SchedRemoteDone>(), isEmpty);
+      expect(
+        ev.whereType<SchedUnplaceable>().single.why,
+        contains('r1: avoided'),
+      );
     });
 
     test('maxRun ends the job: remote killed, local told to stop', () async {
@@ -2267,6 +2384,9 @@ class _FakeRemote implements SchedRemote {
   /// the machine's memory (then cleared).
   DistMemShort? shortOnce;
 
+  /// Set: every run() comes back so (after [shortOnce]).
+  DistMemShort? shortAlways;
+
   /// What probe() reports.
   String flutterVersion = '3.50.0';
   int? memTotalMb;
@@ -2377,7 +2497,7 @@ class _FakeRemote implements SchedRemote {
   }) {
     runCount++;
     memoryAsked.add(memory);
-    final DistMemShort? short = shortOnce;
+    final DistMemShort? short = shortOnce ?? shortAlways;
     if (short != null) {
       shortOnce = null;
       return Future<SchedRemoteResult>.value(

@@ -21,7 +21,11 @@
 //    taken); booked (running + foreignBookedMb) + memMb <= budget (less
 //    what a reserving job holds here); a remote node whose worker found the
 //    machine short of memory (memShortWhy) takes nothing until its backoff
-//    ends -- memory nobody here booked there (a slot someone else holds) is
+//    ends, and never again a job whose need there it refused when even
+//    with nothing else admitted the machine could not have given it
+//    (SchedJob.memRefused: a "cannot", so with no other node the unit is
+//    unplaceable at once, not retried after every backoff) -- memory
+//    nobody here booked there (a slot someone else holds) is
 //    the worker's to judge by what the machine has available
 //    (worker_proc.sh wp_mem_admit); worktreeExclusive local tasks of the
 //    same worktree never overlap. [schedWaits] says which of these keeps a
@@ -409,6 +413,7 @@ enum SchedWaitKind {
   excluded,
 
   /// The node can never run the job as things are: past its memory limit,
+  /// its worker refused the job's need for memory (SchedJob.memRefused),
   /// another Flutter, no platform / capability for any pending unit, every
   /// pending unit failed there.
   cannot,
@@ -511,6 +516,8 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   }
   final String? limit = _memoryLimitBar(job, node);
   if (limit != null) return limit;
+  final String? refused = job.memRefused[node.name];
+  if (refused != null) return 'its worker refused it for memory: $refused';
   final String? key = job.prepareKey;
   if (now && key != null && node.cannotPrepare.contains(key)) {
     return 'cannot prepare $key';

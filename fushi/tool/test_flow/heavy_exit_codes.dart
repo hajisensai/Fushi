@@ -46,8 +46,12 @@ const int kHeavyUnavailableExit = 71;
 /// Not run: no node may run it at all -- none with its platform /
 /// capabilities, every candidate barred for this run (left out by
 /// --workers / --no-local, no snapshot for remote nodes, another Flutter),
-/// or every candidate failed it. Not a wait that ran out: queueing it again
-/// changes nothing until the nodes or the options do.
+/// every candidate failed it or its worker refused its memory need, or
+/// every candidate stayed unavailable for kSchedStalledFor. A test job
+/// exits with it when every suite that did not run is such a one and none
+/// that ran failed (sched_dist_job.dart schedTestExitCode). Not a wait that
+/// ran out: queueing it again changes nothing until the nodes or the
+/// options do.
 const int kHeavyUnplaceableExit = 72;
 
 /// The run exited 0, but the working tree it started on had changed when
@@ -109,10 +113,13 @@ const List<HeavyExitCode> kHeavyExitCodes = <HeavyExitCode>[
   ),
   HeavyExitCode(
     kHeavyUnplaceableExit,
-    '没跑：没有节点能跑它（没有该平台 / 能力的节点，或候选节点都被本次排除：'
-        '`--workers` / `--no-local`、远端没有快照、Flutter 版本不同，或都失败过）。'
-        '**不是等不完，重排也没用**，改节点或参数才行',
-    '`DIST ...: NOT RUN - no node can run it: ...`',
+    '没跑：没有节点能跑它，逐节点写明原因（没有该平台 / 能力的节点，或候选节点都被本次排除：'
+        '`--workers` / `--no-local`、远端没有快照、Flutter 版本不同，或都失败过、'
+        '其 worker 按内存拒收过这份需求；能跑的节点都不可用累计满 10 分钟也归这里）。'
+        'test 作业：没跑的 suite 全是这种、跑了的都绿时退它，有红批次仍退 1。'
+        '**不是等不完，重排也没用**，改节点或参数（或等节点恢复）才行',
+    '`DIST ...: NOT RUN - no node can run it: ...` / '
+        '`DIST TEST VERDICT: NOT RUN - no node can run N of M suite(s) ...`',
   ),
   HeavyExitCode(
     kHeavyTreeChangedExit,

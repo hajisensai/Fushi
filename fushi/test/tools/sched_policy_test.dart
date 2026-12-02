@@ -97,6 +97,7 @@ SchedJob _job(
   bool remoteAllowed = false,
   Set<String>? nodes,
   Map<String, Set<int>> avoid = const <String, Set<int>>{},
+  Map<String, String> memRefused = const <String, String>{},
   int memMb = 2000,
   int capMb = 12288,
   bool memMeasured = false,
@@ -118,6 +119,7 @@ SchedJob _job(
   remoteAllowed: remoteAllowed,
   nodes: nodes,
   avoid: avoid,
+  memRefused: memRefused,
   memMb: memMb,
   capMb: capMb,
   memMeasured: memMeasured,
@@ -2099,6 +2101,64 @@ void main() {
           _remote('linux'),
         ]).open,
         isTrue,
+      );
+    });
+
+    test('a node whose worker refused the job\'s need for memory is a '
+        '"cannot" for the job, not a rest: never placed there again, and '
+        'with no other node the unit is never placeable at once, why per '
+        'node (2026-12-02: a 7680 MB batch went back to self-mac after '
+        'every backoff and its job never ended)', () {
+      final SchedUnit macOnly = _u(
+        1,
+        1000,
+        platforms: <DistPlatform>{DistPlatform.macos},
+      );
+      SchedJob job({Map<String, String> refused = const <String, String>{}}) =>
+          _job(
+            'J',
+            pending: <SchedUnit>[macOnly],
+            remoteAllowed: true,
+            memMb: 7680,
+            memRefused: refused,
+          );
+      final List<SchedNode> nodes = <SchedNode>[
+        _local(),
+        _remote(
+          'mac',
+          platform: DistPlatform.macos,
+          memBudgetMb: defaultHeavyBudgetMb(16384),
+        ),
+      ];
+      expect(
+        schedPlace(_world(nodes, <SchedJob>[job()])).single.node,
+        'mac',
+        reason: 'unrefused, 7680 MB fits its budget: it may try',
+      );
+      const String why =
+          '7680 MB needed, the machine had 8608 MB available and keeps '
+          '2048 MB free';
+      final SchedJob refused = job(refused: <String, String>{'mac': why});
+      expect(schedPlace(_world(nodes, <SchedJob>[refused])), isEmpty);
+      final SchedOutlet o = schedUnitOutlet(refused, macOnly, nodes);
+      expect(o.never, contains('mac: its worker refused it for memory: $why'));
+      expect(o.never, contains('local: platform windows'));
+      expect(o.noNode, isFalse, reason: 'a mac exists: not run, not CI');
+      expect(schedFeasibleNodes(refused, nodes), isEmpty);
+      final SchedNodeWait w = schedWaits(
+        _world(nodes, <SchedJob>[refused]),
+        'J',
+      ).singleWhere((SchedNodeWait w) => w.node == 'mac');
+      expect(w.kind, SchedWaitKind.cannot);
+      // Another node with the platform stays open: the unit goes there.
+      final List<SchedNode> twoMacs = <SchedNode>[
+        ...nodes,
+        _remote('mac2', platform: DistPlatform.macos),
+      ];
+      expect(schedUnitOutlet(refused, macOnly, twoMacs).open, isTrue);
+      expect(
+        schedPlace(_world(twoMacs, <SchedJob>[refused])).single.node,
+        'mac2',
       );
     });
 

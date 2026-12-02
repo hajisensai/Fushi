@@ -69,7 +69,7 @@ import 'sched_policy.dart';
 import 'sched_protocol.dart';
 import 'sched_remote.dart';
 import 'sched_remote_ssh.dart' show createSchedRemotes;
-import 'sched_worker_config.dart' show kSchedMachineFailureFor;
+import 'sched_worker_config.dart' show DistMemShort, kSchedMachineFailureFor;
 import 'sched_stats.dart'
     show
         SchedTaskOutcome,
@@ -310,6 +310,14 @@ class _Job {
   final Set<String> tasks = <String>{};
   final Map<String, Set<int>> avoid = <String, Set<int>>{};
   final Map<int, Set<String>> infraNodes = <int, Set<String>>{};
+
+  /// Remote node -> the least need (DIST_MEM_NEED_MB) of a batch of this
+  /// job its worker refused for memory the machine could not have given
+  /// even with no other admitted work there, and what it said
+  /// (SchedDaemon._remoteFailed): a batch needing as much goes there no
+  /// more (SchedJob.memRefused, SchedDaemon._memRefusedOf).
+  final Map<String, ({int needMb, String why})> memRefused =
+      <String, ({int needMb, String why})>{};
 
   /// Unit id -> how long it has been stalled since it last started running
   /// ([kSchedStalledFor]), and when the last round saw it stalled.
@@ -1758,6 +1766,40 @@ class SchedDaemon {
     ];
   }
 
+  /// The remote nodes whose worker refused what a batch of [j] needs there
+  /// now (_Job.memRefused), with why: the need is what [_remoteMemory] would
+  /// ask of the node, so a need that has since come down below the refused
+  /// one (a measurement there) may try it again.
+  Map<String, String> _memRefusedOf(_Job j) => <String, String>{
+    for (final MapEntry<String, ({int needMb, String why})> e
+        in j.memRefused.entries)
+      if (_remotes[e.key] case final _RemoteNode n?)
+        if (_remoteMemory(j, n).needMb >= e.value.needMb) e.key: e.value.why,
+  };
+
+  /// What a batch of [j] is held to and estimated to take on [n], and what
+  /// the machine keeps free (worker_proc.sh DIST_MEM_*): the one place the
+  /// numbers sent with a remote batch and the need a refusal is compared
+  /// with ([_memRefusedOf]) are made.
+  SchedRemoteMemory _remoteMemory(_Job j, _RemoteNode n) {
+    _refreshPeaks();
+    final int capMb = schedRemoteCapMb(
+      j.localCapMb,
+      n.memTotalMb,
+      share: n.remote.memBudgetShare,
+      pastCapMb: _pastCap[n.name]?[j.memKey],
+    );
+    return SchedRemoteMemory(
+      capMb: capMb,
+      needMb: schedRemoteNeedMb(
+        measuredMb: schedMeasuredOrPrior(_measuredOn(n.name), j.memKeys),
+        memMb: j.memMb,
+        capMb: capMb,
+      ),
+      floorMb: schedRemoteReserveMb(n.memTotalMb),
+    );
+  }
+
   SchedJob _jobView(_Job j) {
     int speculative = 0;
     for (final String id in j.tasks) {
@@ -1778,6 +1820,7 @@ class SchedDaemon {
         for (final MapEntry<String, Set<int>> e in j.avoid.entries)
           e.key: Set<int>.of(e.value),
       },
+      memRefused: _memRefusedOf(j),
       memMb: j.memMb,
       capMb: j.localCapMb,
       memMeasured: j.memMeasured,
@@ -2495,7 +2538,6 @@ class SchedDaemon {
       _kick();
       return;
     }
-    j.ran(t.units);
     t.announced = true;
     _send(j, 'remoteStarted', <String, Object?>{
       'task': t.id,
@@ -2510,15 +2552,6 @@ class SchedDaemon {
       SchedAnalyzeWork(:final List<String> paths) => paths,
       SchedBuildWork() => const <String>[],
     };
-    final int remoteCapMb = schedRemoteCapMb(
-      j.localCapMb,
-      n.memTotalMb,
-      share: n.remote.memBudgetShare,
-      pastCapMb: (() {
-        _refreshPeaks();
-        return _pastCap[n.name]?[j.memKey];
-      })(),
-    );
     final SchedRemoteResult r;
     try {
       r = await n.remote.run(
@@ -2526,15 +2559,7 @@ class SchedDaemon {
         work,
         args,
         timeout: remoteTimeout(j.kind, work, _weight(j, t.units), n.name),
-        memory: SchedRemoteMemory(
-          capMb: remoteCapMb,
-          needMb: schedRemoteNeedMb(
-            measuredMb: schedMeasuredOrPrior(_measuredOn(n.name), j.memKeys),
-            memMb: j.memMb,
-            capMb: remoteCapMb,
-          ),
-          floorMb: schedRemoteReserveMb(n.memTotalMb),
-        ),
+        memory: _remoteMemory(j, n),
         onLine: (String line) {
           if (!t.killed) {
             _send(j, 'remoteLine', <String, Object?>{
@@ -2547,6 +2572,7 @@ class SchedDaemon {
       );
     } on Object catch (e, st) {
       _log('${n.name}#${t.slot} run threw: $e\n$st');
+      j.ran(t.units);
       _guard(
         'remote failure',
         () => _remoteFailed(t, n, SchedRemoteFailureKind.other, '$e'),
@@ -2575,10 +2601,22 @@ class SchedDaemon {
         _refreshPeaks();
       }
       final String? infra = r.infra;
-      if (r.memShort != null && infra != null) {
-        _remoteFailed(t, n, SchedRemoteFailureKind.memory, infra);
+      final DistMemShort? short = r.memShort;
+      if (short != null && infra != null) {
+        // Refused before it started: nothing ran, so the units' stall
+        // clocks go on (_Job.ran) -- a node that keeps refusing cannot keep
+        // a unit forever by taking it now and then.
+        _remoteFailed(
+          t,
+          n,
+          SchedRemoteFailureKind.memory,
+          infra,
+          memShort: short,
+        );
         return;
       }
+      // It ran (to whatever end): the units' stall clocks start over.
+      j.ran(t.units);
       n.memShortStreak = 0;
       if (infra != null) {
         _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
@@ -2672,6 +2710,7 @@ class SchedDaemon {
     String message, {
     int? peakMb,
     int? overCapMb,
+    DistMemShort? memShort,
   }) {
     _log('${n.name}#${t.slot} ${t.id} ${kind.name}: $message');
     _finishTask(
@@ -2704,6 +2743,24 @@ class SchedDaemon {
               busyBackoff.inMicroseconds *
                   schedBusyBackoffFactor(n.memShortStreak)
           ..memShortWhy = message;
+        // What the machine had, less what it keeps free: what it could give
+        // a batch with nothing else admitted there. Short of the need even
+        // so, the job does not send that need there again
+        // (SchedJob.memRefused); short only by what other admitted works
+        // hold, it may once they end.
+        if (memShort != null &&
+            memShort.availMb - memShort.floorMb < memShort.needMb) {
+          final ({int needMb, String why})? had = j.memRefused[n.name];
+          if (had == null || memShort.needMb < had.needMb) {
+            j.memRefused[n.name] = (
+              needMb: memShort.needMb,
+              why:
+                  '${memShort.needMb} MB needed, the machine had '
+                  '${memShort.availMb} MB available and keeps '
+                  '${memShort.floorMb} MB free',
+            );
+          }
+        }
       case SchedRemoteFailureKind.unreachable:
         n.healthy = false;
         n.unhealthyWhy = 'unreachable: $message';
@@ -2725,11 +2782,15 @@ class SchedDaemon {
       case SchedRemoteFailureKind.other:
         (j.avoid[n.name] ??= <int>{}).addAll(t.units);
     }
-    // Busy and memory are not failures of the units: someone else holds
-    // the slot, or the machine's memory, for now.
+    // Busy and a memory refusal are not failures of the units: someone
+    // else holds the slot, or the machine's memory (a refusal it could
+    // never meet is in _Job.memRefused). A batch the machine's memory ended
+    // while it ran (the OOM killer, jetsam) did run there: like any other
+    // end without a verdict it counts against that node for its units, so
+    // one that keeps being killed there stops going there.
     final bool noFault =
         kind == SchedRemoteFailureKind.busy ||
-        kind == SchedRemoteFailureKind.memory;
+        (kind == SchedRemoteFailureKind.memory && memShort != null);
     if (!noFault) {
       for (final int id in t.units) {
         // Unreachable / prepare mark the node for a while; a unit that

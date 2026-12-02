@@ -317,6 +317,7 @@ class SchedJob {
     this.remoteAllowed = false,
     this.nodes,
     this.avoid = const <String, Set<int>>{},
+    this.memRefused = const <String, String>{},
     required this.memMb,
     required this.capMb,
     this.memMeasured = false,
@@ -354,6 +355,18 @@ class SchedJob {
   /// again (a rerun of a red suite on another machine; a unit that hit an
   /// infrastructure failure there).
   final Map<String, Set<int>> avoid;
+
+  /// Node name -> why: that node's worker refused a batch of this job for
+  /// lack of memory (SchedRemoteFailureKind.memory with its worker's
+  /// mem-short numbers, worker_proc.sh wp_mem_admit) when the machine could
+  /// not have given what the batch needs even with no other admitted work
+  /// holding memory there, and what one batch of the job needs there now is
+  /// no less than that refused need (sched_daemon.dart _memRefusedOf). No
+  /// unit of the job goes to such a node again: a backoff alone sent the
+  /// same need back to the same machine run after run (2026-12-02: a 7680
+  /// MB test batch refused by self-mac, 8608 MB available and 2048 MB kept
+  /// free, every few minutes while its job waited).
+  final Map<String, String> memRefused;
 
   /// What one batch of this job books on this machine (heavy_budget
   /// testBookMb / measured book / heavyNeedFor().bookedMb); on any node it

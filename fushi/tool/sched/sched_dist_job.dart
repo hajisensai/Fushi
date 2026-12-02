@@ -644,6 +644,38 @@ String _queuedLine(SchedQueued q) =>
   _ => (code: kHeavyRedExit, text: '$reason'),
 };
 
+/// The exit code of a test job by its [verdict]: green 0; red 1 when a
+/// batch failed or a suite went missing for any other reason; and
+/// [kSchedUnplaceableExit] when every suite that did not run is one no node
+/// could run ([DistRunVerdict.noWorker], not left to CI: the scheduler
+/// handed it back with why, per node -- none has its platform /
+/// capabilities, each one that does is barred for the job, failed it,
+/// refused its memory, or stayed unavailable for kSchedStalledFor) and
+/// none that ran failed. Not a red verdict on any test and not a wait that
+/// ran out: running it again changes nothing until the nodes do.
+int schedTestExitCode(DistRunVerdict verdict) {
+  if (verdict.failure == null) return kHeavyOkExit;
+  if (verdict.failedBatches.isNotEmpty || verdict.notRun.isEmpty) {
+    return kHeavyRedExit;
+  }
+  if (verdict.filtered &&
+      verdict.results.isNotEmpty &&
+      verdict.testsCompleted == 0) {
+    return kHeavyRedExit;
+  }
+  final Map<String, int> stranded = <String, int>{};
+  for (final DistNoWorker n in verdict.noWorker) {
+    if (!n.leftToCi) stranded[n.unit.path] = (stranded[n.unit.path] ?? 0) + 1;
+  }
+  if (stranded.isEmpty) return kHeavyRedExit;
+  for (final String path in verdict.notRun) {
+    final int left = stranded[path] ?? 0;
+    if (left == 0) return kHeavyRedExit;
+    stranded[path] = left - 1;
+  }
+  return kSchedUnplaceableExit;
+}
+
 /// What a job's event stream closing without a [SchedJobEnded] means: the
 /// scheduler stopped talking about the job, the same failure as a lost
 /// connection -- kSchedUnavailableExit, which the entries answer with one
@@ -827,6 +859,10 @@ class _TestJob {
   final List<String> _coverage = <String>[];
   final Map<int, int> _weightByBatch = <int, int>{};
   final List<DistNoWorker> _noWorker = <DistNoWorker>[];
+
+  /// Why the scheduler found no node for each of [_noWorker] (its
+  /// `unplaceable` why: per node, what keeps the suite off it).
+  final List<String> _noWorkerWhy = <String>[];
   final List<DistRerun> _reruns = <DistRerun>[];
   final List<DistNotRerun> _notRerun = <DistNotRerun>[];
 
@@ -1312,6 +1348,7 @@ class _TestJob {
             noConfiguredNode: e.noNode,
           );
           _noWorker.add(n);
+          if (!n.leftToCi) _noWorkerWhy.add(e.why);
           log.say('  NO WORKER CAN RUN: ${n.line} (${e.why})');
         case _Purpose.retry:
           final _Held? held = _heldByRetry.remove(id);
@@ -1511,8 +1548,16 @@ class _TestJob {
       );
     }
     final String? failure = verdict.failure;
+    final int code = schedTestExitCode(verdict);
     log.say(
-      failure == null
+      code == kSchedUnplaceableExit
+          ? 'DIST TEST VERDICT: NOT RUN - no node can run '
+                '${verdict.notRun.length} of ${verdict.requested.length} '
+                'suite(s)'
+                '${verdict.suitesRan == 0 ? '' : ' (the other ${verdict.suitesRan} passed)'}: '
+                '${_noWorkerWhy.toSet().take(3).join('; ')}'
+                '${_noWorkerWhy.toSet().length > 3 ? '; ...' : ''}'
+          : failure == null
           ? 'DIST TEST VERDICT: PASSED - ${verdict.suitesRan} of '
                 '${verdict.requested.length} suites, '
                 '${verdict.testsCompleted} tests ran on '
@@ -1523,7 +1568,7 @@ class _TestJob {
           : 'DIST TEST VERDICT: FAILED - $failure '
                 '(tests completed: ${verdict.testsCompleted})',
     );
-    _end.complete(failure == null ? kHeavyOkExit : kHeavyRedExit);
+    _end.complete(code);
   }
 
   /// Merges the batches' lcov into [to] (only `lib/` records of [package]).

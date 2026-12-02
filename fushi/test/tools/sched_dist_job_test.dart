@@ -638,7 +638,8 @@ void main() {
       expect(batches().single['outcome'], 'failed');
     });
 
-    test('unplaceable: not run (red), Linux-only with no node: CI', () async {
+    test('unplaceable: not run (exit 72, not red), Linux-only with no node: '
+        'CI', () async {
       makeRepo(linux: true);
       final FakeClient client = FakeClient((FakeHandle h) {
         final int linux = h.idOf('test/l_test.dart');
@@ -658,9 +659,12 @@ void main() {
         h.emit(const SchedJobDone());
       });
       final int code = await runTest(client, spec());
-      expect(code, 1);
-      expect(printed.last, contains('1 of 4 suite(s) never ran'));
-      expect(printed.last, contains('test/d_test.dart'));
+      expect(code, kSchedUnplaceableExit);
+      expect(
+        printed.last,
+        'DIST TEST VERDICT: NOT RUN - no node can run 1 of 4 suite(s) '
+        '(the other 3 passed): every node failed it',
+      );
       final FakeHandle h = client.handles.single;
       expect(
         h.request.units
@@ -690,10 +694,55 @@ void main() {
         ]);
         h.emit(const SchedJobDone());
       });
-      expect(await runTest(client, spec()), 1);
-      expect(printed.last, contains('never ran'));
-      expect(printed.last, contains('test/l_test.dart'));
+      expect(await runTest(client, spec()), kSchedUnplaceableExit);
+      expect(printed.last, contains('NOT RUN - no node can run 1 of'));
+      expect(printed.last, contains('linux: Flutter 3.49.0'));
+      expect(runLog(), contains('NO WORKER CAN RUN: test/l_test.dart'));
       expect(runLog(), isNot(contains('left to CI')));
+    });
+
+    test('a test job whose every suite no node can run ends at once, not '
+        'run, with why per node and its own exit code (2026-12-02: a '
+        'macOS-only suite with both macs out queued on)', () async {
+      makeRepo();
+      const String why =
+          'test/a_test.dart: no node can run it (local: platform windows; '
+          'self-mac: its worker refused it for memory: 7680 MB needed, the '
+          'machine had 8608 MB available and keeps 2048 MB free)';
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.emit(SchedUnplaceable(units: h.unitIds, why: why));
+        h.emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), kSchedUnplaceableExit);
+      expect(printed.last, startsWith('DIST TEST VERDICT: NOT RUN - no node '));
+      expect(printed.last, contains('self-mac: its worker refused it'));
+      expect(kSchedUnplaceableExit, isNot(1));
+    });
+
+    test('a red batch beside a suite no node can run is red (1): the red '
+        'verdict stands', () async {
+      makeRepo();
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          h.emit(
+            SchedUnplaceable(
+              units: <int>[for (final SchedUnit u in units) u.id],
+              why: 'no other machine',
+            ),
+          );
+        };
+        final List<int> ids = h.unitIds;
+        h.emit(SchedUnplaceable(units: <int>[ids.first], why: 'nowhere'));
+        h.remoteBatch(
+          'r1',
+          'self-mac',
+          ids.sublist(1),
+          red: <String>{h.pathOf(ids.last)},
+        );
+        h.emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), 1);
+      expect(printed.last, contains('VERDICT: FAILED'));
     });
 
     test('Linux-only suite left to CI keeps the run green', () async {
