@@ -276,6 +276,40 @@ class BackupMeta {
   /// 与 [srsNoteCount] 同一角色；老备份为 null → 导入回退 DB 窥探。
   final int? musicCount;
 
+  /// 清单记了行数、导入按行数决定是否出开关的 DB 内容类别（[currentRuleRowCount] 的定义域）。
+  static const List<BackupCategory> rowCountedCategories = <BackupCategory>[
+    BackupCategory.videos,
+    BackupCategory.audiobooks,
+    BackupCategory.games,
+    BackupCategory.progress,
+    BackupCategory.srs,
+    BackupCategory.music,
+  ];
+
+  /// 清单里 [category]（[rowCountedCategories] 之一）的行数，**仅当**它是按本版类别口径数出
+  /// 来的；字段缺失（老格式），或导出方 schema 早于该类别表集合最近一次变动
+  /// （[backupCategoryRulesSince]）时返回 null，导入回退窥探包内库按本版口径现数。
+  ///
+  /// 例：v182 导出时 `manga_chapter_states` 随「书」走，不勾「进度」的包照样带着章状态，
+  /// 而清单的 [progressCount] 不数它（= 0）。信了这个 0，覆盖导入就不出「进度」开关、把
+  /// 章状态整表剥掉。
+  int? currentRuleRowCount(BackupCategory category) {
+    if (schemaVersion < (backupCategoryRulesSince[category] ?? 0)) return null;
+    return switch (category) {
+      BackupCategory.videos => videoBookCount,
+      BackupCategory.audiobooks => audiobookCount,
+      BackupCategory.games => gameCount,
+      BackupCategory.progress => progressCount,
+      BackupCategory.srs => srsNoteCount,
+      BackupCategory.music => musicCount,
+      _ => throw ArgumentError.value(
+        category,
+        'category',
+        'not a row-counted backup category',
+      ),
+    };
+  }
+
   /// Absolute root of the extracted-books tree on the SOURCE device
   /// (`<appDoc>/hoshi_books`), captured so import can rebase stored book paths
   /// to this device's root. Null for legacy (db-only) backups → import skips

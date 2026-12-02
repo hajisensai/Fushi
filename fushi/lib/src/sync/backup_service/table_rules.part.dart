@@ -509,6 +509,23 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'lnreader_stores': BackupTableRule.deviceLocal(),
 };
 
+/// 各类别「随它走的表」（[backupTableRules] 里 follows 到它的表集合）最近一次变动所在的
+/// schema 版本；没登记的类别自有备份格式起没变过。
+///
+/// 备份清单里的行数（[BackupMeta.progressCount] 等）是导出方按**它那一版**的规则数的，
+/// 导入时决定给不给某类别的开关、不勾时剥哪些表，用的却是本版规则。清单 schema 早于这里
+/// 登记的版本时那一项行数口径对不上（[BackupMeta.currentRuleRowCount] 返回 null），导入改为
+/// 窥探包内库、按本版口径现数。否则旧包里那张换了类别的表会被数漏：类别不出开关 → 覆盖
+/// 导入当成未勾 → 整表剥掉。
+///
+/// 改某类别的表集合时必须把它登记成那一版的 schema（守卫
+/// `test/sync/backup_category_rules_epoch_guard_test.dart` 钉住各类别的表集合，变了就红）。
+const Map<BackupCategory, int> backupCategoryRulesSince = <BackupCategory, int>{
+  // v183（设计 §3.9）：manga_chapter_states 从「书」改随「进度」——漫画进度只在章状态上。
+  BackupCategory.books: 183,
+  BackupCategory.progress: 183,
+};
+
 /// 守卫测试用：各段专门剥离逻辑点名的表清单，用来核对与 [backupTableRules]
 /// 不漂移。
 @visibleForTesting

@@ -405,13 +405,13 @@ void main() {
           '本机游戏库删光；未知必须按存在处理',
     );
     expect(pure.countFor(BackupCategory.games), 0, reason: '无计数，只标存在');
-    // 新格式 meta（有计数）不受 peekFailed 影响：计数是权威。
+    // 新格式 meta（有计数、且按本版类别口径数出）不受 peekFailed 影响：计数是权威。
     final BackupContentSummary known =
         BackupRestoreService.summarizeBackupEntries(
           const <String>['fushi.db'],
           BackupMeta(
             appVersion: '1',
-            schemaVersion: 1,
+            schemaVersion: kFushiDbSchemaVersion,
             createdAt: DateTime(2026),
             bookCount: 0,
             statsCount: 0,

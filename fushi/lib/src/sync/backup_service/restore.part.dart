@@ -115,7 +115,7 @@ class BackupRestoreService {
     // backups) → dbVideoBookCount (a DB-blob peek for old backups lacking the
     // field) → packed-file fallback (legacy).
     final int videoCount =
-        meta?.videoBookCount ??
+        meta?.currentRuleRowCount(BackupCategory.videos) ??
         dbVideoBookCount ??
         (meta != null && meta.videoFiles.isNotEmpty
             ? meta.videoFiles.length
@@ -124,15 +124,25 @@ class BackupRestoreService {
     // audiobooks table rides the overwrite blob, so a files-only count would hide
     // a row-only / old backup and import ghost audiobooks un-skippably.
     final int audiobookCount =
-        meta?.audiobookCount ?? dbAudiobookCount ?? audioDirs.length;
+        meta?.currentRuleRowCount(BackupCategory.audiobooks) ??
+        dbAudiobookCount ??
+        audioDirs.length;
     // Games decided by DB rows too: the `galgames` table rides the overwrite
     // blob whether or not any cover file was packed. Same priority chain.
-    final int gameCount = meta?.gameCount ?? dbGameCount ?? gameCoverFiles;
+    final int gameCount =
+        meta?.currentRuleRowCount(BackupCategory.games) ??
+        dbGameCount ??
+        gameCoverFiles;
     // Progress / statistics are DB-ONLY categories (no archive tree at all),
     // so without a row count the dialog could never show their toggles and
     // they imported uninvited & un-skippable. meta first (new backups), else
-    // the DB-blob peek; a legacy backup with neither stays absent.
-    final int progressCount = meta?.progressCount ?? dbProgressCount ?? 0;
+    // the DB-blob peek; a legacy backup with neither stays absent. meta 只在按本版
+    // 类别口径数出时才算数（[BackupMeta.currentRuleRowCount]）：v182 包的 progressCount
+    // 不含随「书」走的章状态，信它会把章状态当成「没有进度」剥掉。
+    final int progressCount =
+        meta?.currentRuleRowCount(BackupCategory.progress) ??
+        dbProgressCount ??
+        0;
     // The peek (old backups) counts the v92 `study_segments` too; an old
     // meta's `statsCount` summed only the legacy day aggregates, so prefer the
     // peek when it ran and fall back to meta (new backups, no peek needed).
@@ -140,8 +150,10 @@ class BackupRestoreService {
     // 复习 = 用户笔记数（meta 优先，老备份窥探 DB）+ 随包媒体文件数——与导出预览
     // 同一口径。
     final int srsCount =
-        (meta?.srsNoteCount ?? dbSrsNoteCount ?? 0) + srsMediaFiles;
-    final int musicCount = meta?.musicCount ?? dbMusicCount ?? 0;
+        (meta?.currentRuleRowCount(BackupCategory.srs) ?? dbSrsNoteCount ?? 0) +
+        srsMediaFiles;
+    final int musicCount =
+        meta?.currentRuleRowCount(BackupCategory.music) ?? dbMusicCount ?? 0;
     final Map<BackupCategory, int> counts = <BackupCategory, int>{
       if (dictDirs.isNotEmpty) BackupCategory.dictionary: dictDirs.length,
       if (bookDirs.isNotEmpty) BackupCategory.books: bookDirs.length,
@@ -160,15 +172,13 @@ class BackupRestoreService {
     // a parsed meta, so for statistics "meta lacks the count" means "meta
     // predates progressCount" (the same generation that summed only the
     // legacy aggregate tables).
+    // SRS / 音乐等表同样随 DB 整体覆盖：未知若当成「没有」，覆盖导入会把包里的数据剥掉。
     final Set<BackupCategory> unknownPresent = <BackupCategory>{
-      if (peekFailed && meta?.videoBookCount == null) BackupCategory.videos,
-      if (peekFailed && meta?.audiobookCount == null) BackupCategory.audiobooks,
-      if (peekFailed && meta?.gameCount == null) BackupCategory.games,
-      if (peekFailed && meta?.progressCount == null) BackupCategory.progress,
-      if (peekFailed && meta?.progressCount == null) BackupCategory.statistics,
-      // SRS 表同样随 DB 整体覆盖：未知若当成「没有」，覆盖导入会把包里的复习数据剥掉。
-      if (peekFailed && meta?.srsNoteCount == null) BackupCategory.srs,
-      if (peekFailed && meta?.musicCount == null) BackupCategory.music,
+      if (peekFailed) ...<BackupCategory>[
+        for (final BackupCategory c in BackupMeta.rowCountedCategories)
+          if (meta?.currentRuleRowCount(c) == null) c,
+        if (meta?.progressCount == null) BackupCategory.statistics,
+      ],
     };
     return BackupContentSummary(
       counts: counts,
@@ -210,14 +220,12 @@ class BackupRestoreService {
       // in meta, so the (one-time) peek is skipped for them.
       _ContentRowCounts? peek;
       final ArchiveFile? dbEntry = _findDbEntry(archive);
+      // 清单行数缺失、或按旧版类别口径数的（[BackupMeta.currentRuleRowCount]）同样要窥探。
       final bool needPeek =
           (meta == null ||
-              meta.videoBookCount == null ||
-              meta.audiobookCount == null ||
-              meta.gameCount == null ||
-              meta.progressCount == null ||
-              meta.srsNoteCount == null ||
-              meta.musicCount == null) &&
+              BackupMeta.rowCountedCategories.any(
+                (BackupCategory c) => meta.currentRuleRowCount(c) == null,
+              )) &&
           dbEntry != null;
       if (needPeek) {
         peek = await _peekContentRowCounts(zipPath, dbEntry.name);
