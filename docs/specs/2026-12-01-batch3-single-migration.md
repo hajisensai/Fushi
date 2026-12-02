@@ -117,7 +117,7 @@ final class DatabaseHostContext {
 | 1 | `s01/ddl` | 本批全部新表、新列、新索引、触发器（§3 各节表结构）。SQLite 的 DDL 是事务性的，一个事务建完 | s00 | 一个事务 |
 | 2 | `i1/identity` | 回填 `audiobook_identities` 与两张表的 `audiobook_id`；`srt_book_*` 状态键进 `srt_books` | s01 | 一个事务 |
 | 3 | `d2/<表>` × N、`d2/preferences`、`d2/profile_settings` | 路径值改写，每张表一段 | s01 | 每段一个事务 |
-| 4 | `i2/state` | 有声书偏好键 → 两张表；删 `audiobooks.follow_audio` | i1（读 `follow_audio` 前不能删列；身份键本身不依赖 i1，见 §3.8） | 一个事务 |
+| 4 | `i2/state` | 有声书偏好键 → 两张表；删 `audiobooks.follow_audio`（死数据，不回填） | s01（不读 `follow_audio` 列，也不依赖身份键，见 §3.8） | 一个事务 |
 | 5 | `h1/progress` | 视频进度键与 `video_books` 三列 → `video_progress`；删三列 | s01 | 一个事务 |
 | 6 | `l1/manga` | 本地卷进度 → `manga_chapter_states`；删 `reader_positions` 里的漫画行 | s01 | 一个事务 |
 | 7 | `e3/backfill` | 扫描索引键 + 日志键 + 视频 / 音乐 / 游戏的来源归属 → `source_entries` | d2（视频路径已是 `fushi-src://`） | 每个来源一个事务（段 id `e3/source/<id>`） |
@@ -414,15 +414,17 @@ wire 不变：host 清单继续发 `bookKey` / `uid`，进出边界用 `audioboo
 | `delay_at` | INTEGER | NOT NULL DEFAULT 0 | 与 `delay_ms` 同行原子写，BUG-4825 那类「值与戳分两次写」从结构上消失 |
 | `speed` | REAL | NULL | |
 | `volume` | REAL | NULL | |
-| `follow_audio` | BOOLEAN | NULL | 吸收 `audiobook_follow_` 偏好与 `audiobooks.follow_audio` 列 |
+| `follow_audio` | BOOLEAN | NULL | 吸收 `audiobook_follow_` 偏好（`audiobooks.follow_audio` 列是死数据，不吸收，见下） |
 | `image_pause_sec` | INTEGER | NULL | |
 | `updated_at` | INTEGER | NOT NULL | |
 
 **I2 落地偏离（PR #4803）——健康度覆盖并回 `audiobooks`**：原表里的 `health_overlay_hidden BOOLEAN` 是把 `audiobook_health_overlay_` 的语义读错了。v182 `audiobook_repository.dart` 的 `updateHealthOverlay` 写的是一份对齐健康度 JSON `{kind,pct,reason,at}`，不是开关；读口 `resolveHealth` 的规则是「有覆盖用覆盖，否则用 `audiobooks` 行的 health 列」。所以这一族本质是 health 列的第二份真相，根本解是并回去：`i2/state` 把覆盖解码后写进对应 `audiobooks` 行的 `health_kind_raw` / `match_rate_pct` / `health_reason` / `health_measured_at`（与 v182 `_parseHealthOverlay` 读出的值一致，迁移后用户看到的健康度不变），找不到 `audiobooks` 行的覆盖丢弃并计数（`healthOrphaned`；v182 没有行就不显示健康度，同样不可见），`audiobook_playback_settings` 不设健康度列，`resolveHealth` 删掉，原先写覆盖的调用点改走 `writeHealth`。**去向变化**：健康度从此只在 `audiobooks` 行上，跟着同步资产包的有声书 manifest（`healthKindRaw` / `matchRatePct` / `healthMeasuredAt` / `healthReason`，字段原本就有）出境、按书库类别进备份；v182 时覆盖是不随 Profile / 不出境的本机偏好。健康度是对齐质量的度量，跟着对齐文件走才是对的，不另设开关。
 
-用 `progress_key` 而不是 `audiobook_id` 作键：本机没有实体的远端书也要有进度，而它们只有 wire 身份。这也让 i2 段与 i1 段在数据上互不依赖（只差「删 `follow_audio` 列之前要先读它」）。
+用 `progress_key` 而不是 `audiobook_id` 作键：本机没有实体的远端书也要有进度，而它们只有 wire 身份。这也让 i2 段与 i1 段在数据上互不依赖（i2 也不读 `follow_audio` 列，见下条回填）。
 
-回填（`i2/state`）：前缀去掉即 `progress_key`；`follow_audio` 以偏好值为准，偏好缺失时取 `audiobooks.follow_audio`；类型按 `PrefKey<T>` 声明的类型经 `PrefCodec` 解码（`pref_codec.dart`），解码失败的值丢弃并计数。随后删 `audiobooks.follow_audio` 列、删偏好键族（这些键不随 Profile，`profile_settings` 里不会有；`z99/verify` 兜底断言）。
+回填（`i2/state`）：前缀去掉即 `progress_key`；`follow_audio` 只认偏好，偏好缺失即 NULL（读出缺省 true）；类型按 `PrefKey<T>` 声明的类型经 `PrefCodec` 解码（`pref_codec.dart`），解码失败的值丢弃并计数。随后删 `audiobooks.follow_audio` 列、删偏好键族（这些键不随 Profile，`profile_settings` 里不会有；`z99/verify` 兜底断言）。
+
+**I2 落地偏离（PR #4803 复审）——`audiobooks.follow_audio` 列是死数据，直接删、不回填**：本节原写「偏好缺失时取 `audiobooks.follow_audio`」，与 §5「v182 行为只看偏好、从不读这一列」自相矛盾。v182 读口 `readFollowAudio` 是 `getPrefTyped('audiobook_follow_<k>', true)`，从不读列；列上的值出自 2026-04-18 Isar 时期的 PR8b（6c9d18b53b），次日 9695018f61 改存 KV 前缀键、缺省改为 true 后即废弃，v182 里唯一写者是同步资产包导入照抄对端陈旧值。按原文回填会把「列为 0、无偏好」的书从 v182 显示的「开」改成「关」，有损。落地：`i2/state` 不读该列，段里只 `DROP COLUMN`；布尔解码直接用 v182 同一个 `PrefCodec.decode<bool>`（带非布尔标签时回落缺省的值当读不出、不搬）。
 
 删除：`audiobook_repository.dart:304-416` 的键拼接与两次 `setPrefTyped`、`backup_service.dart`、`backup_merge_engine.dart`、`restore.part.dart`、`sync_repository.dart`、`profile_keys.dart`、`fushi_library_host_service.dart:2024-2030,2794` 的手写 `audiobook_*` 前缀与 `LIKE` 扫描（同步、host 改按主键查表）。`cueAnchor` / `fileIndex + offset` 不在本批（只是新增字段，留给以后不需要再迁移的追加列）。
 
