@@ -535,6 +535,9 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'Share ratio limit (0 = unlimited; applies when uploading is on)',
   '做种时长上限 分钟（0 = 不限；开上传时生效）':
       'Seeding time limit in minutes (0 = unlimited; applies when uploading is on)',
+  '新下载自动追加订阅的公共 Tracker（开着会联网拉取列表）':
+      'Add trackers from the subscribed public list to new downloads (fetches the list online while on)',
+  'Tracker 订阅地址': 'Tracker subscription URL',
   'qBittorrent WebUI 地址': 'qBittorrent WebUI address',
   'qBittorrent 用户名': 'qBittorrent username',
   'qBittorrent 密码': 'qBittorrent password',

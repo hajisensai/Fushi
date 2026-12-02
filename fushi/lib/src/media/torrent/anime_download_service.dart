@@ -18,6 +18,7 @@ import 'package:fushi/src/media/torrent/anime_download_plan.dart';
 import 'package:fushi/src/media/torrent/anime_download_subtitle_resolver.dart';
 import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
+import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/video/video_filename_parser.dart';
@@ -274,7 +275,7 @@ class AnimeDownloadService {
       List<String> videoAbsolutePaths,
     )
     importer,
-    TorrentBackend Function(QbConnectionConfig config)? backendFactory,
+    RoutedTorrentBackend Function(QbConnectionConfig config)? backendFactory,
     Future<int?> Function(
       AnimeDownloadPlan plan,
       List<String> bookAbsolutePaths,
@@ -307,12 +308,17 @@ class AnimeDownloadService {
   static const Duration torrentMissingTimeout = Duration(hours: 48);
 
   /// 默认后端工厂：外接 qBittorrent WebUI（AppModel 不传工厂时走这里）。
-  static TorrentBackend _defaultBackendFactory(QbConnectionConfig config) {
-    return QbTorrentBackend(
-      QBittorrentClient(
-        baseUrl: config.baseUrl,
-        username: config.username,
-        password: config.password,
+  static RoutedTorrentBackend _defaultBackendFactory(
+    QbConnectionConfig config,
+  ) {
+    return RoutedTorrentBackend.single(
+      QbConnectionConfig.backendQbittorrent,
+      QbTorrentBackend(
+        QBittorrentClient(
+          baseUrl: config.baseUrl,
+          username: config.username,
+          password: config.password,
+        ),
       ),
     );
   }
@@ -358,7 +364,10 @@ class AnimeDownloadService {
   /// （见 [AnimeDownloadPlan.subtitleAlignPending]）。
   final AutomaticSubtitleAligner? _subtitleAligner;
 
-  final TorrentBackend Function(QbConnectionConfig config) _backendFactory;
+  /// 已有内容的后端视图：单颗计划的能力判定（摘种子）按种子所在的那台答
+  /// （[RoutedTorrentBackend.capabilitiesOf]），不读落点那一台的顶层能力位。
+  final RoutedTorrentBackend Function(QbConnectionConfig config)
+  _backendFactory;
 
   /// 每 tick 起始（早于「无 pending 计划则跳过」判断）无条件跑一次的钩子；
   /// 内置引擎接反吸血扫描（种子做种期仍需封吸血 peer，不能被 pending 门控）。
@@ -585,12 +594,14 @@ class AnimeDownloadService {
     bool backendUnavailable = true;
     bool filesDeleted = false;
     if (config != null && config.isConfigured) {
-      final TorrentBackend backend = _backendFactory(config);
+      final RoutedTorrentBackend backend = _backendFactory(config);
       try {
         if (deleteFiles) {
           deletedVideos = await _resolvePlanVideoPaths(backend, planId);
         }
-        if (backend.capabilities.has(TorrentEngineFeature.removal)) {
+        if ((await backend.capabilitiesOf(
+          planId,
+        )).has(TorrentEngineFeature.removal)) {
           backendUnavailable = false;
           final bool removed = await backend.removeTorrent(
             planId,

@@ -150,9 +150,23 @@ void main() {
       matches(RegExp(r'MihonSidecarTempDir\.create\(\s*runtimeDirectory\b')),
     );
     expect(source, contains(r"'-Djava.io.tmpdir=${tempDir.directory.path}'"));
+    // 释放挂在 JVM 进程的 exitCode 上：按调用结构判（`process.exitCode.then(...)`
+    // 的实参里是 `=> tempDir.release()`），与换行 / 尾逗号 / 赋给哪个变量无关。
+    const String exitHook = 'process.exitCode.then(';
+    final List<EnclosingCall> exitHooks = <EnclosingCall>[
+      for (final Match m in exitHook.allMatches(source))
+        enclosingCall(source, m.start + exitHook.length),
+    ];
     expect(
-      source,
-      contains('process.exitCode.then((int _) => tempDir.release())'),
+      exitHooks.any(
+        (EnclosingCall call) =>
+            call.name == 'process.exitCode.then' &&
+            RegExp(
+              r'^\(\s*\(int _\)\s*=>\s*tempDir\.release\(\)\s*,?\s*\)$',
+            ).hasMatch(call.text.substring(call.name.length)),
+      ),
+      isTrue,
+      reason: '临时目录必须在 JVM 进程退出（process.exitCode）后释放',
     );
   });
 }
