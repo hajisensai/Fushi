@@ -9,7 +9,8 @@
 // 外层变量碰巧是不是同一份文档；document 传 `null`、真正的取值写在回调里（`(_) { final out =
 // b.run(lib); … }`）更是把边界的含义换成了「这段代码」。所以一律红：
 //
-// - 回调是函数字面量，参数是通配（`_`）或体里没读它；
+// - 回调是函数字面量，参数是通配（`_`）或体里没对它取值（下标 / `as` / 成员访问 / 当实参传出 / 交给
+//   `switch` 等；只写一句 `reply;`、被内层同名参数 / 局部变量遮蔽、只当成员名 `x.reply` 都不算）；
 // - document 是字面量 `null`。
 //
 // 回调不是函数字面量（tear-off、变量）时它拿到的就是 document，不查。
@@ -88,14 +89,109 @@ String? _ignoresParameter(FunctionExpression parse) {
   if (params.length != 1) return '回调不是单参数';
   final String? name = params.single.name?.lexeme;
   if (name == null || RegExp(r'^_+$').hasMatch(name)) return '回调参数是通配';
-  final bool reads = nodesOf<SimpleIdentifier>(
-    parse.body,
-  ).any((SimpleIdentifier id) => id.name == name);
-  return reads ? null : '回调体里没读参数 $name';
+  final bool reads = nodesOf<SimpleIdentifier>(parse.body).any(
+    (SimpleIdentifier id) =>
+        id.name == name &&
+        _refersToParameter(id, parse, name) &&
+        _takesValue(id),
+  );
+  return reads ? null : '回调体里没对参数 $name 取值';
+}
+
+/// [id] 是对 [parse] 的参数 [name] 的引用：不是成员名 / 实参标签，也没被 [parse] 里更内层的
+/// 同名参数、局部变量、`catch` 变量、`for` 循环变量遮蔽。
+bool _refersToParameter(
+  SimpleIdentifier id,
+  FunctionExpression parse,
+  String name,
+) {
+  final AstNode? parent = id.parent;
+  // `x.name` / `x?.name` / `x.name()` / `f(name: …)` 里的 name 是成员名或标签，不是变量。
+  if (parent is PropertyAccess && identical(parent.propertyName, id)) {
+    return false;
+  }
+  if (parent is PrefixedIdentifier && identical(parent.identifier, id)) {
+    return false;
+  }
+  if (parent is MethodInvocation && identical(parent.methodName, id)) {
+    return false;
+  }
+  if (parent is Label) return false;
+  bool declares(Iterable<String?> names) => names.contains(name);
+  for (AstNode? n = parent; n != null && !identical(n, parse); n = n.parent) {
+    switch (n) {
+      case FunctionExpression(:final FormalParameterList? parameters):
+        if (declares(<String?>[
+          for (final FormalParameter f
+              in parameters?.parameters ?? const <FormalParameter>[])
+            f.name?.lexeme,
+        ])) {
+          return false;
+        }
+      case CatchClause(
+        :final CatchClauseParameter? exceptionParameter,
+        :final CatchClauseParameter? stackTraceParameter,
+      ):
+        if (declares(<String?>[
+          exceptionParameter?.name.lexeme,
+          stackTraceParameter?.name.lexeme,
+        ])) {
+          return false;
+        }
+      case ForEachPartsWithDeclaration(:final DeclaredIdentifier loopVariable):
+        if (loopVariable.name.lexeme == name) return false;
+      case Block(:final NodeList<Statement> statements):
+        for (final Statement s in statements) {
+          if (s.offset >= id.offset) break;
+          if (s is VariableDeclarationStatement &&
+              declares(<String?>[
+                for (final VariableDeclaration v in s.variables.variables)
+                  v.name.lexeme,
+              ])) {
+            return false;
+          }
+          if (s is FunctionDeclarationStatement &&
+              s.functionDeclaration.name.lexeme == name) {
+            return false;
+          }
+        }
+      default:
+        break;
+    }
+  }
+  return true;
+}
+
+/// 对 [id] 做了取值：下标、`as` / `is`、成员访问、`!`、级联、当实参传出、交给 `switch` /
+/// 模式 / `for-in`、赋给别的变量、原样返回。只是孤零零写一句 `reply;` 不算。
+bool _takesValue(SimpleIdentifier id) {
+  final AstNode? parent = id.parent;
+  return switch (parent) {
+    IndexExpression(:final Expression? target) => identical(target, id),
+    AsExpression() || IsExpression() => true,
+    PropertyAccess(:final Expression? target) => identical(target, id),
+    PrefixedIdentifier(:final SimpleIdentifier prefix) => identical(prefix, id),
+    MethodInvocation(:final Expression? target) => identical(target, id),
+    PostfixExpression() => true,
+    final BinaryExpression b => b.operator.lexeme == '??',
+    SpreadElement() => true,
+    CascadeExpression(:final Expression target) => identical(target, id),
+    ArgumentList() || NamedArgument() => true,
+    SwitchExpression() || SwitchStatement() => true,
+    PatternVariableDeclaration() || PatternAssignment() => true,
+    IfStatement() || IfElement() => true,
+    ForEachParts() => true,
+    VariableDeclaration(:final Expression? initializer) => identical(
+      initializer,
+      id,
+    ),
+    ReturnStatement() || ExpressionFunctionBody() => true,
+    _ => false,
+  };
 }
 
 void main() {
-  test('判据自检：通配参数、没读参数、null 文档红；读参数、tear-off 不红', () {
+  test('判据自检：通配参数、没对参数取值（只碰一下 / 被同名遮蔽 / 只当成员名）、null 文档红；对参数取值、tear-off 不红', () {
     const String demo = r'''
 void f(Map<String, Object?> tags, List<Object?> c, Object? doc) {
   parseContract('a', tags, (Object? _) => tags['x']);
@@ -109,14 +205,46 @@ void f(Map<String, Object?> tags, List<Object?> c, Object? doc) {
   });
   parseUntrusted('ok3', doc, decode);
   other('x', tags, (_) => 1);
+  parseContract('f', tags, (reply) {
+    reply;
+    return tags['x'];
+  });
+  parseContract('g', tags, (reply) => c.map((reply) => reply).first);
+  parseContract('h', tags, (reply) {
+    final Object? reply2 = other.reply;
+    return tags['x'];
+  });
+  parseContract('i', tags, (reply) {
+    try {
+      return tags['x'];
+    } catch (reply) {
+      return reply;
+    }
+  });
+  parseContract('j', tags, (reply) {
+    final Object? reply = tags['x'];
+    return reply;
+  });
+  parseContract('ok4', tags, (reply) => decode(reply));
+  parseContract('ok5', tags, (reply) => (reply as Map<String, Object?>)['x']);
+  parseContract('ok6', tags, (reply) => switch (reply) {
+    {'x': final Object? x} => x,
+    _ => null,
+  });
+  parseContract('ok7', tags, (reply) => c.map((e) => reply[e]).first);
 }
 ''';
     expect(_offenders(demo), <String>[
       "2: 回调参数是通配: parseContract('a', tags, (Object? _) => tags['x'])",
-      "3: 回调体里没读参数 reply: parseContract('b', tags, (reply) => tags['x'])",
+      "3: 回调体里没对参数 reply 取值: parseContract('b', tags, (reply) => tags['x'])",
       "4: document 是 null: parseContract('c', null, (_) => run())",
       "5: 回调参数是通配: parseUntrusted('d', doc, (_) => decode(doc))",
-      "6: 回调体里没读参数 json: parseRemoteJson('e', doc, (Object? json) => decode(doc))",
+      "6: 回调体里没对参数 json 取值: parseRemoteJson('e', doc, (Object? json) => decode(doc))",
+      "13: 回调体里没对参数 reply 取值: parseContract('f', tags, (reply) {reply; return tags['x'];})",
+      "17: 回调体里没对参数 reply 取值: parseContract('g', tags, (reply) => c.map((reply) => reply).",
+      "18: 回调体里没对参数 reply 取值: parseContract('h', tags, (reply) {final Object? reply2 = oth",
+      "22: 回调体里没对参数 reply 取值: parseContract('i', tags, (reply) {try {return tags['x'];} ca",
+      "29: 回调体里没对参数 reply 取值: parseContract('j', tags, (reply) {final Object? reply = tags",
     ]);
   });
 

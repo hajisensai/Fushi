@@ -285,20 +285,30 @@ void main() {
       mutate(probeFile, end, probe).map((_Finding f) => '${f.rule} ${f.what}'),
       isEmpty,
     );
-    final List<_Finding> fresh =
-        mutateMany(<String, (Pattern, String Function(Match m))>{
-          probeFile: (end, probe),
-          'packages/fushi_srs/lib/src/store/srs_core.dart': (
-            RegExp(
-              r"throw lib\.missingSymbols\('srs store', e\.message \?\? e\);",
+    // 换不换只看 Dart 真会走的那个处理块：`on ArgumentError` 原样转抛时，后面接一个换成加载异常的
+    // `on Error` 也到不了，缺符号的 ArgumentError 照样冒出来。
+    for (final String replacement in <String>[
+      'rethrow;',
+      'rethrow;\n'
+          '    } on Error catch (e) {\n'
+          "      throw lib.missingSymbols('srs store', e);",
+    ]) {
+      final List<_Finding> fresh =
+          mutateMany(<String, (Pattern, String Function(Match m))>{
+            probeFile: (end, probe),
+            'packages/fushi_srs/lib/src/store/srs_core.dart': (
+              RegExp(
+                r"throw lib\.missingSymbols\('srs store', e\.message \?\? e\);",
+              ),
+              (Match m) => replacement,
             ),
-            (Match m) => 'rethrow;',
-          ),
-        });
-    expect(
-      fresh.map((_Finding f) => '${f.rule} ${f.file} ${f.what}'),
-      contains('4 $probeFile on ArgumentError 罩住 FushiFsrs.instance'),
-    );
+          });
+      expect(
+        fresh.map((_Finding f) => '${f.rule} ${f.file} ${f.what}'),
+        contains('4 $probeFile on ArgumentError 罩住 FushiFsrs.instance'),
+        reason: replacement,
+      );
+    }
   });
 
   test('五条规则：没登记的 finding 为零', () {
@@ -1291,23 +1301,29 @@ class FushiDemo {
   int call() => bindings.run();
 }
 ''';
-      String extraBindings({required bool converts}) =>
+      // [handlers] 是 `try { return ExtraBindings._(…); }` 后面接的处理块；null = 不包 `try`。
+      String extraBindingsCatching(String? handlers) =>
           '''
 final class ExtraBindings {
   ExtraBindings._(DynamicLibrary lib)
     : extra = lib.lookupFunction<Int32 Function(), int Function()>('fd_extra');
   final int Function() extra;
   static ExtraBindings of(FushiDemo demo) {
-${converts ? '''
+${handlers != null ? '''
     try {
       return ExtraBindings._(demo.loaded.library);
-    } on ArgumentError catch (e) {
-      throw demo.loaded.missingSymbols('extra', e.message ?? e);
-    }''' : '''
+    } $handlers''' : '''
     return ExtraBindings._(demo.loaded.library);'''}
   }
 }
 ''';
+      String extraBindings({required bool converts}) => extraBindingsCatching(
+        converts
+            ? '''on ArgumentError catch (e) {
+      throw demo.loaded.missingSymbols('extra', e.message ?? e);
+    }'''
+            : null,
+      );
       const String user = '''
 int use() {
   try {
@@ -1352,6 +1368,94 @@ int use() {
         expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
           '4 on ArgumentError 罩住 FushiDemo.instance',
         ]);
+      });
+
+      // Dart 只走第一个接得住的处理块：前面的块不换（转抛 / 吞掉）时，后面那个换成加载异常的块
+      // 到不了，查符号点不算换掉。
+      for (final (String label, String handlers) in <(String, String)>[
+        (
+          'on ArgumentError { rethrow; } on Error { throw missingSymbols }',
+          '''on ArgumentError {
+      rethrow;
+    } on Error catch (e) {
+      throw demo.loaded.missingSymbols('extra', e);
+    }''',
+        ),
+        (
+          'on ArgumentError { return null; } on Object { throw missingSymbols }',
+          '''on ArgumentError {
+      return null;
+    } on Object catch (e) {
+      throw demo.loaded.missingSymbols('extra', e);
+    }''',
+        ),
+        (
+          'catch (e) { throw e; }，外层没有 try 接',
+          '''catch (e) {
+      throw e;
+    }''',
+        ),
+      ]) {
+        test('第一个接得住的处理块不换：$label 照样算罩住入口', () {
+          final _Scan s = run(<String, String>{
+            'packages/fushi_ffi_view/lib/src/native_library.dart': loaderView,
+            'packages/fushi_demo/lib/src/demo_library.dart': sharedLibrary,
+            'packages/fushi_demo/lib/src/extra.dart': extraBindingsCatching(
+              handlers,
+            ),
+            'fushi/lib/src/demo_user.dart': user,
+          });
+          expect(
+            s.argumentErrorWide['fushi_demo'],
+            isTrue,
+            reason: '${s.argumentErrorEscapes}',
+          );
+          expect(
+            s.findings.map((_Finding f) => '${f.rule} ${f.what}'),
+            contains('4 on ArgumentError 罩住 FushiDemo.instance'),
+          );
+        });
+      }
+
+      test('前面只接子类型（on RangeError）不挡路：后面换成加载异常的块照样算换掉', () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_ffi_view/lib/src/native_library.dart': loaderView,
+          'packages/fushi_demo/lib/src/demo_library.dart': sharedLibrary,
+          'packages/fushi_demo/lib/src/extra.dart': extraBindingsCatching(
+            '''on RangeError {
+      return null;
+    } on ArgumentError catch (e) {
+      throw demo.loaded.missingSymbols('extra', e);
+    }''',
+          ),
+          'fushi/lib/src/demo_user.dart': user,
+        });
+        expect(
+          s.argumentErrorWide['fushi_demo'],
+          isFalse,
+          reason: '${s.argumentErrorEscapes}',
+        );
+      });
+
+      test('内层原样转抛、外层换成加载异常：算换掉', () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_ffi_view/lib/src/native_library.dart': loaderView,
+          'packages/fushi_demo/lib/src/demo_library.dart': sharedLibrary,
+          'packages/fushi_demo/lib/src/extra.dart':
+              extraBindingsCatching('''on ArgumentError catch (e) {
+      throw demo.loaded.missingSymbols('extra', e);
+    }''').replaceFirst('return ExtraBindings._(demo.loaded.library);', '''try {
+        return ExtraBindings._(demo.loaded.library);
+      } on ArgumentError {
+        rethrow;
+      }'''),
+          'fushi/lib/src/demo_user.dart': user,
+        });
+        expect(
+          s.argumentErrorWide['fushi_demo'],
+          isFalse,
+          reason: '${s.argumentErrorEscapes}',
+        );
       });
 
       test('库自己裸开库：on ArgumentError 照样算罩住入口', () {
@@ -4158,22 +4262,55 @@ final class _ArgumentErrorEscape {
     return false;
   }
 
-  /// [offset] 落在某个 `try` 体里，它有一个兜得住 `ArgumentError` 的处理块把失败换成加载异常再抛。
+  /// [offset] 处抛出的 `ArgumentError` 会被换成加载异常再抛。
+  ///
+  /// 照 Dart 的语义走：从最内层往外，逐个看把 [offset] 包在 `try` 体里的 `try`；每个 `try` 只有
+  /// **按出现顺序第一个**接得住 `ArgumentError` 的处理块（[_catchesArgumentError]）真的会接到它，
+  /// 后面的处理块到不了，不参与判断。这一块把失败换成加载异常（[_converts]）才算换掉；它只是原样
+  /// 转抛（`rethrow;` / `throw e;`）就交给外一层 `try` 接着判；它吞掉、返回兜底值或抛别的，都算
+  /// 没换掉。一层都接不住也算没换掉。
   bool _insideConverting(_Parsed file, int offset, Set<String> loadTypes) {
-    for (final _Try t in file.tries) {
-      if (offset < t.bodyStart || offset >= t.bodyEnd) continue;
+    final List<_Try> enclosing = <_Try>[
+      for (final _Try t in file.tries)
+        if (offset >= t.bodyStart && offset < t.bodyEnd) t,
+    ]..sort((_Try a, _Try b) => b.bodyStart.compareTo(a.bodyStart));
+    for (final _Try t in enclosing) {
+      _Handler? first;
       for (final _Handler h in t.handlers) {
-        if (_converts(file, h, loadTypes)) return true;
+        if (_catchesArgumentError(h)) {
+          first = h;
+          break;
+        }
       }
+      if (first == null) continue;
+      if (_converts(file, first, loadTypes)) return true;
+      if (_passesThrough(file, first)) continue;
+      return false;
     }
     return false;
   }
 
+  /// 处理块接得住 `ArgumentError`：裸 `catch`，或 `on` 它自己 / 它的超类型。
+  static bool _catchesArgumentError(_Handler h) =>
+      h.type == null ||
+      const <String>{
+        'ArgumentError',
+        'Error',
+        'Object',
+        'dynamic',
+      }.contains(h.type!.trim());
+
+  /// 处理块只是把接到的失败原样转抛（`rethrow;`，或 `throw e;` 抛回同一个异常变量）。
+  static bool _passesThrough(_Parsed file, _Handler h) {
+    final String body = file.code.substring(h.bodyStart, h.bodyEnd);
+    if (RegExp(r'^\s*rethrow\s*;\s*$').hasMatch(body)) return true;
+    final String? v = h.variable;
+    return v != null &&
+        RegExp('^\\s*throw\\s+${RegExp.escape(v)}\\s*;\\s*\$').hasMatch(body);
+  }
+
   bool _converts(_Parsed file, _Handler h, Set<String> loadTypes) {
-    if (h.type != null &&
-        !const <String>{'ArgumentError', 'Error', 'Object'}.contains(h.type)) {
-      return false;
-    }
+    if (!_catchesArgumentError(h)) return false;
     final String body = file.code.substring(h.bodyStart, h.bodyEnd);
     if (_rethrows.hasMatch(body)) return false;
     final List<RegExpMatch> throws = _throwKeyword.allMatches(body).toList();
