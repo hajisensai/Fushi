@@ -173,25 +173,25 @@ void main() {
       "    Directory(r'$root/.git').deleteSync(recursive: true);\n"
       '  });\n}\n',
     );
-    for (final List<String> git in <List<String>>[
-      <String>['add', '-A'],
-      <String>[
-        '-c',
-        'user.email=t@t',
-        '-c',
-        'user.name=t',
-        'commit',
-        '-qm',
-        'tests',
-      ],
-    ]) {
+    void git(List<String> args) {
       final ProcessResult g = Process.runSync(
         'git',
-        git,
+        args,
         workingDirectory: root,
       );
-      expect(g.exitCode, 0, reason: 'git ${git.join(' ')}: ${g.stderr}');
+      expect(g.exitCode, 0, reason: 'git ${args.join(' ')}: ${g.stderr}');
     }
+
+    git(<String>['add', '-A']);
+    git(<String>[
+      '-c',
+      'user.email=t@t',
+      '-c',
+      'user.name=t',
+      'commit',
+      '-qm',
+      'tests',
+    ]);
     final Directory results = Directory('${tmp.path}/heavy/results');
     int remembered() => !results.existsSync()
         ? 0

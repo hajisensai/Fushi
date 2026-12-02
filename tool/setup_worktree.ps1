@@ -109,7 +109,9 @@ function Copy-Verified {
     if (-not (Test-SameFile $Source $Destination)) { throw "备份 $Destination 与原文件不一致" }
 }
 
-function Write-GitBlob {
+function Write-IndexBlob {
+    # 名字不带 git：它不把调用点的实参原样转给 git(git 的参数在下面的 Arguments 字面量里)；
+    # 名字带 git 的命令会被 fushi/test/tools/git_entry_env_test.dart 当成 git 按参数扫。
     # 把 index 里的 blob 原样(字节)写到 $Dest。不走 PowerShell 管道：管道按行转码，会改坏
     # 内容与换行。
     param([string]$Worktree, [string]$Spec, [string]$Dest)
@@ -162,7 +164,7 @@ function Clear-LegacySkipWorktreeSecret {
                 }
             }
         }
-        Write-GitBlob -Worktree $Worktree -Spec ":$f" -Dest $file
+        Write-IndexBlob -Worktree $Worktree -Spec ":$f" -Dest $file
         $after = (& git -C $Worktree hash-object -- $f | Out-String).Trim()
         if ($after -ne $indexBlob) { throw "$Worktree : $f 写回入库内容后核对不符($after != $indexBlob)" }
         & git -C $Worktree update-index --no-skip-worktree -- $f

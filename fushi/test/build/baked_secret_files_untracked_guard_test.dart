@@ -216,7 +216,7 @@ void main() {
       expect(setup, contains("'by-worktree'"));
       // 顺序：先把工作区写回入库内容、核对，最后才清标记——任何一步失败都不会留下
       // 「没有标记 + 真值」。
-      final int restore = setup.indexOf('Write-GitBlob -Worktree');
+      final int restore = setup.indexOf('Write-IndexBlob -Worktree');
       final int clear = setup.indexOf('update-index --no-skip-worktree');
       expect(restore, greaterThan(0));
       expect(clear, greaterThan(restore));
