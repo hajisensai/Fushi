@@ -1,7 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
+
 import '../../helpers/scan_scale.dart';
+import '../../helpers/source_guard.dart' show compactCode;
 
 /// TODO-949 守卫：安卓「导入视频文件夹/选单个视频」改走**系统原生 SAF 选择器**
 /// （`pickRealDirectory` / `pickRealFile`），原生把 content URI 解析回真实绝对
@@ -96,15 +99,19 @@ void main() {
       expect(body, isNotEmpty, reason: '来源视图必须保留公开的 addSource 入口');
       expect(body, contains('showImportChoiceDialog<_AddSourceChoice>'));
       expect(body, contains('await addLocalFolder()'));
-      // 网络传输集只在 import_surface_spec.dart 定义一次（BUG-4858 / IM10）。
+      // 网络传输集只在种类登记 [SourceLibraryKind.networkTransports] 定义一次
+      // （BUG-4858 / IM10 → 架构 E2 SourceKindSpec），来源页从它派生，不另抄一份。
+      expect(SourceLibraryKind.video.networkTransports, <String>[
+        'sftp',
+        'webdav',
+        'alist',
+      ], reason: '视频网络 transport 必须收窄到可原地流播的 SFTP/WebDAV/AList');
       expect(
-        File(
-          'lib/src/media/import/import_surface_spec.dart',
-        ).readAsStringSync(),
+        compactCode(src),
         contains(
-          "'video' || 'music' => const <String>['sftp', 'webdav', 'alist']",
+          'List<String>get_networkTransports=>widget.kind.networkTransports;',
         ),
-        reason: '视频网络 transport 必须收窄到可原地流播的 SFTP/WebDAV/AList',
+        reason: '来源页的网络传输集必须从种类登记派生',
       );
     });
 
