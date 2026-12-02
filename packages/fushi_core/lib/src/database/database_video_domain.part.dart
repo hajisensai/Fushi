@@ -3745,7 +3745,7 @@ mixin _FushiDbVideoDomain
   /// 不在返回值里）。
   ///
   /// 覆盖单条删的全部清理：audio_cues、shelf_entry、标签映射、规格缓存
-  /// （v95，按主视频 + 播放列表各集路径）、**本地花絮行**、行本身；
+  /// （v95，按主视频 + 播放列表各集路径）、**本地花絮行**、逐条播放设置（v183）、行本身；
   /// [removeFromCollections] 为真时再同事务清合集成员（等价
   /// [removeEntriesFromAllCollections]，被清空的合集随之删除）。
   ///
@@ -3805,6 +3805,10 @@ mixin _FushiDbVideoDomain
         await (delete(
           videoContentFingerprints,
         )..where((t) => t.bookUid.isIn(chunk))).go();
+        // v183 F5b：逐条播放设置（`video_uid` 也承载远端 id，不挂外键）。
+        await (delete(
+          videoPlaybackSettings,
+        )..where((t) => t.videoUid.isIn(chunk))).go();
       }
       final List<String> filePaths = <String>{
         for (final VideoBookRow row in rows) ...videoBookFilePaths(row),

@@ -117,13 +117,13 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
       "substr(key, 1, ${f.prefix.length}) = '${_sqlEscape(f.prefix)}'",
   ].join(' OR ');
 
+  // `preferences` 一律经库的偏好入口读删（`fushi_preferences_via_prefs_core`）：段跑在
+  // 开库迁移里、偏好缓存还没装载，入口照样是对表的直读 / 直删，并把删掉的行登记进本段
+  // 事务的提交报告，不另开一条绕过入口的 SQL。
   final int? activeProfile = await _activeProfileId(db);
   final _Source live = _Source(null);
-  for (final QueryRow row
-      in await db
-          .customSelect('SELECT key, value FROM preferences WHERE $keyFilter')
-          .get()) {
-    live.values[row.read<String>('key')] = row.read<String>('value');
+  for (final F5bStateFamily f in kF5bStateFamilies) {
+    live.values.addAll(await db.getPrefsByPrefix(f.prefix));
   }
   final Map<int, _Source> snapshots = <int, _Source>{};
   for (final QueryRow row
@@ -378,7 +378,12 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
   }
 
   ctx.checkpoint('before-delete-keys');
-  await db.customStatement('DELETE FROM preferences WHERE $keyFilter');
+  final List<String> liveKeys = live.values.keys.toList(growable: false);
+  for (int i = 0; i < liveKeys.length; i += _kDeleteChunk) {
+    await db.deletePrefs(
+      liveKeys.sublist(i, (i + _kDeleteChunk).clamp(0, liveKeys.length)),
+    );
+  }
   await db.customStatement(
     "DELETE FROM profile_settings WHERE category = 'pref' AND ($keyFilter)",
   );
@@ -389,14 +394,12 @@ Future<void> runF5bState(V183SegmentContext ctx) async {
 
 String _sqlEscape(String s) => s.replaceAll("'", "''");
 
+/// 一次删多少个键：`deletePrefs` 按键 `IN (...)`，分块让绑定参数数与库大小无关。
+const int _kDeleteChunk = 500;
+
 Future<int?> _activeProfileId(FushiDatabase db) async {
-  final QueryRow? row = await db
-      .customSelect(
-        "SELECT value FROM preferences WHERE key = 'active_profile_id'",
-      )
-      .getSingleOrNull();
-  if (row == null) return null;
-  return _asInt(row.read<String>('value'));
+  final String? raw = await db.getPref('active_profile_id');
+  return raw == null ? null : _asInt(raw);
 }
 
 /// 解码一条偏好值（带 `PrefCodec` 标签或裸串）。

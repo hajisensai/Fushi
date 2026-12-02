@@ -80,22 +80,6 @@ mixin _FushiDbStateTables on _$FushiDatabase {
     );
   }
 
-  /// 删这些视频的逐条播放设置（视频从库里删掉时）。
-  Future<void> deleteVideoPlaybackSettings(Iterable<String> videoUids) async {
-    final List<String> uids = videoUids.toSet().toList(growable: false);
-    for (int i = 0; i < uids.length; i += _kStateTablesChunk) {
-      final List<String> chunk = uids.sublist(
-        i,
-        i + _kStateTablesChunk > uids.length
-            ? uids.length
-            : i + _kStateTablesChunk,
-      );
-      await (delete(
-        videoPlaybackSettings,
-      )..where((t) => t.videoUid.isIn(chunk))).go();
-    }
-  }
-
   // ── video_collection_playback_settings ────────────────────────────────
 
   /// 合集（系列）记住的音量 / 倍速；没有行时 null。
