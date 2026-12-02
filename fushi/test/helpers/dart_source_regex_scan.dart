@@ -3,16 +3,24 @@
 /// 纯 Dart，不 import flutter_test，守卫与临时变异 / 盘点脚本共用同一份判据。
 ///
 /// 判据认**用途**，不认 pattern 怎么写：一处 `<re>.firstMatch(s)` / `allMatches(s)` /
-/// `matchAsPrefix(s)`，
+/// `matchAsPrefix(s)`，或 `s.replaceAllMapped(<re>, …)` / `replaceFirstMapped` /
+/// `splitMapJoin`（回调拿到捕获组，正则在实参、文本在 target），
 /// - `<re>` 的 pattern 里有捕获组——pattern 按数据流追到定义：字面量、插值、相邻字符串、
-///   `+` 拼接、同文件变量 / 常量的初值、形参（追到调用点的实参）都算，`RegExp.escape(x)`
-///   与追不到的片段按「不含组」处理；整个 `<re>` 追不到 pattern 的（外部导入的正则对象）
-///   按「有组」处理；
-/// - 被匹配的文本 `s` 是 **Dart 源码**——同样按数据流追来源（变量初值、赋值、形参到调用点、
-///   for-in 的迭代对象与循环体里的过滤条件、同文件函数体，进函数时形参绑定到本调用点的
-///   实参，不串到别的调用点）：来源里有 `.dart` 路径字面量即是；只有别的文件扩展名
-///   （`.css` / `.cpp` / `.rs` / `.pbxproj` …）即不是；来源里读了文件或调了外部函数、
-///   却看不出扩展名的，保守算是；纯内存字符串（字面量、外部导入的常量）不是。
+///   `+` 拼接、同文件变量 / 常量的初值、集合字面量的元素（for-in 逐个取）、形参（追到调用点
+///   的实参）都算，`RegExp.escape(x)` 与追不到的片段按「不含组」处理；拿字符串当 Pattern
+///   的没有组；整个 `<re>` 追不到 pattern 的（外部导入的正则对象）按「有组」处理；
+/// - 被匹配的文本 `s` 是 **Dart 源码**——同样按数据流追来源（变量初值、赋值（含
+///   `this.x = …`）、形参到调用点、for-in 的迭代对象与循环体里的过滤条件、模式解构
+///   （record for-in、`final (a, b) = …`、`if (x case …)`、`switch` 分支）的被解构值、
+///   类字段经构造器（`this.x` 形参绑到本文件构造调用点的实参、初始化列表），同文件函数体，
+///   进函数时形参绑定到本调用点的实参，不串到别的调用点）：来源里有 `.dart` 路径字面量即是；
+///   只有别的文件扩展名（`.css` / `.cpp` / `.rs` / `.pbxproj` …，正则里转义过的 `\.css`
+///   不算路径）即不是；来源里读了文件、调了外部函数（含外部类型 / 对象的方法，实参里的
+///   路径照记）、或是本文件追不到调用方的入口形参 / 构造器字段，却看不出扩展名的，保守
+///   算是；纯内存字符串（字面量、外部导入的常量）不是。
+///
+/// 不带捕获组的整段匹配（`group(0)` / `stringMatch`）与存在性断言（`hasMatch`）不在判据内
+/// （守卫文件头写明口径，BUG-5766 跟踪）。
 ///
 /// 结果分两档：[RegexCapture.valueCapture] 为真的是「抠声明 / 实参的值」（锚点
 /// `=` / `=>` / `{` / `label:` 后紧跟捕获组，见 [capturesValue]），守卫要求清零；其余捕获
@@ -36,11 +44,19 @@ List<RegexCapture> dartSourceRegexCaptures(String source) {
   final _Flow flow = _Flow(unit);
   final List<RegexCapture> out = <RegexCapture>[];
   for (final MethodInvocation m in _all<MethodInvocation>(unit)) {
-    if (!_matchCalls.contains(m.methodName.name)) continue;
-    final Expression? re = m.target;
-    if (re == null || m.argumentList.arguments.isEmpty) continue;
-    final Expression subject =
-        m.argumentList.arguments.first.argumentExpression;
+    if (m.target == null || m.argumentList.arguments.isEmpty) continue;
+    final Expression first = m.argumentList.arguments.first.argumentExpression;
+    // `<re>.firstMatch(<text>)` 一类：正则是 target；`<text>.replaceAllMapped(<re>, …)`
+    // 一类：正则是第 1 个实参、文本是 target。
+    final (
+      Expression re,
+      Expression subject,
+    ) = _matchCalls.contains(m.methodName.name)
+        ? (m.target!, first)
+        : _mappedMatchCalls.contains(m.methodName.name)
+        ? (first, m.target!)
+        : (m.target!, m.target!);
+    if (identical(re, subject)) continue;
     // 正则与文本都可能是所在函数的形参：逐个调用点绑定实参分别判，不把 A 处的正则
     // 与 B 处的文本拼在一起。
     final Set<String> patterns = <String>{};
@@ -64,10 +80,19 @@ List<RegexCapture> dartSourceRegexCaptures(String source) {
   return out;
 }
 
+/// `<re>.<call>(<text>)`：正则在 target，文本是第 1 个实参。
 const Set<String> _matchCalls = <String>{
   'firstMatch',
   'allMatches',
   'matchAsPrefix',
+};
+
+/// `<text>.<call>(<re>, (m) => …)`：回调拿到每个匹配（含捕获组），正则是第 1 个实参、
+/// 文本是 target。
+const Set<String> _mappedMatchCalls = <String>{
+  'replaceAllMapped',
+  'replaceFirstMapped',
+  'splitMapJoin',
 };
 
 class _All<T extends AstNode> extends GeneralizingAstVisitor<void> {
@@ -89,7 +114,7 @@ List<T> _all<T extends AstNode>(AstNode scope) {
 /// `.dart` 路径（正则原文里转义过的 `\.dart` 不算）。
 final RegExp _dartPath = RegExp(r'(?<!\\)\.dart\b');
 final RegExp _otherPath = RegExp(
-  r'\.(?:css|s[ac]ss|js|mjs|cjs|ts|html?|h|hpp|hh|cc|cpp|cxx|c|mm|m|rs|kt|kts|'
+  r'(?<!\\)\.(?:css|s[ac]ss|js|mjs|cjs|ts|html?|h|hpp|hh|cc|cpp|cxx|c|mm|m|rs|kt|kts|'
   r'java|swift|pbxproj|xcconfig|plist|lock|podspec|gradle|yaml|yml|json|md|txt|'
   r'cmake|xml|toml|gitmodules|ps1|sh|py|arb|ini|entitlements|props|vcxproj|svg|'
   r'rc|def|manifest|iss|nsi|desktop|proto|sql|glsl|frag|vert|wgsl|metal|cs|go|'
@@ -146,13 +171,85 @@ class _Flow {
       return <AstNode>[
         ...found,
         for (final AssignmentExpression a in _all<AssignmentExpression>(p))
-          if (a.operator.lexeme == '=' &&
-              a.leftHandSide is SimpleIdentifier &&
-              (a.leftHandSide as SimpleIdentifier).name == name)
+          if (a.operator.lexeme == '=' && _assigns(a.leftHandSide, name))
             a.rightHandSide,
       ];
     }
     return const <AstNode>[];
+  }
+
+  /// `name = …` 或 `this.name = …` 的左侧。
+  static bool _assigns(Expression lhs, String name) =>
+      lhs is SimpleIdentifier && lhs.name == name ||
+      lhs is PropertyAccess &&
+          lhs.target is ThisExpression &&
+          lhs.propertyName.name == name;
+
+  /// 模式 [pattern] 里声明了变量 [name]（`final (String p, String src)`、`case Foo(:final x)`）。
+  static bool _declaresIn(AstNode? pattern, String name) =>
+      pattern != null &&
+      _all<DeclaredVariablePattern>(
+        pattern,
+      ).any((DeclaredVariablePattern v) => v.name.lexeme == name);
+
+  /// 类 [cls] 的字段 [name] 经构造器得到的来源：初始化列表里的 `name = …`；`this.name`
+  /// 形参绑到本文件构造调用点的实参（调用点没传取默认值）。本文件里一个调用点都没有的
+  /// （调用方在别的文件）留下形参本身，按「来源未知」算。构造器体 / 方法里的
+  /// `this.name = …` 由 [_definitions] 的赋值扫描收。
+  List<AstNode> _constructorSources(AstNode cls, String name) {
+    final List<AstNode> out = <AstNode>[];
+    for (final ConstructorDeclaration c in _all<ConstructorDeclaration>(cls)) {
+      for (final ConstructorInitializer i in c.initializers) {
+        if (i is ConstructorFieldInitializer && i.fieldName.name == name) {
+          out.add(i.expression);
+        }
+      }
+      final NodeList<FormalParameter> ps = c.parameters.parameters;
+      for (int i = 0; i < ps.length; i++) {
+        final FormalParameter fp = ps[i];
+        if (fp is! FieldFormalParameter || fp.name.lexeme != name) continue;
+        out.addAll(_constructorArguments(c, i, fp));
+      }
+    }
+    return out;
+  }
+
+  /// 构造器 [c] 第 [i] 个形参 [fp] 在本文件全部构造调用点的实参（`C(x)`、`new C(x)`、
+  /// `const C(x)`、`C.named(x)`）；调用点没传的取默认值；一个调用点都没有的留下形参本身
+  /// （来源未知）。
+  List<AstNode> _constructorArguments(
+    ConstructorDeclaration c,
+    int i,
+    FormalParameter fp,
+  ) {
+    final String? cls =
+        c.typeName?.name ??
+        switch (c.parent?.parent) {
+          ClassDeclaration(:final ClassNamePart namePart) =>
+            namePart.typeName.lexeme,
+          _ => null,
+        };
+    if (cls == null) return <AstNode>[fp];
+    final String? ctor = c.name?.lexeme;
+    final List<ArgumentList> sites = <ArgumentList>[
+      for (final InstanceCreationExpression e
+          in _all<InstanceCreationExpression>(unit))
+        if (e.constructorName.type.name.lexeme == cls &&
+            e.constructorName.name?.name == ctor)
+          e.argumentList,
+      for (final MethodInvocation m in _calls)
+        if (ctor == null
+            ? m.target == null && m.methodName.name == cls
+            : m.methodName.name == ctor &&
+                  m.target is SimpleIdentifier &&
+                  (m.target! as SimpleIdentifier).name == cls)
+          m.argumentList,
+    ];
+    if (sites.isEmpty) return <AstNode>[fp];
+    final Expression? fallback = fp.defaultClause?.value;
+    return <AstNode>[
+      for (final ArgumentList a in sites) ?(_argumentAt(a, i, fp) ?? fallback),
+    ];
   }
 
   /// [scope] 这一层声明了 [name] 时返回它的定义来源（没有初值的为空表），没声明返回
@@ -173,10 +270,16 @@ class _Flow {
       if (parts is ForPartsWithDeclarations) {
         parts.variables.variables.forEach(variable);
       }
+      if (parts is ForPartsWithPattern &&
+          _declaresIn(parts.variables.pattern, name)) {
+        found = <AstNode>[parts.variables.expression];
+      }
       if (parts is ForEachPartsWithDeclaration &&
-          parts.loopVariable.name.lexeme == name) {
+              parts.loopVariable.name.lexeme == name ||
+          parts is ForEachPartsWithPattern &&
+              _declaresIn(parts.pattern, name)) {
         found = <AstNode>[
-          parts.iterable,
+          (parts as ForEachParts).iterable,
           for (final AstNode c in <AstNode>[
             for (final IfStatement s in _all<IfStatement>(body)) s.expression,
             for (final IfElement e in _all<IfElement>(body)) e.expression,
@@ -195,7 +298,29 @@ class _Flow {
           if (s is VariableDeclarationStatement) {
             s.variables.variables.forEach(variable);
           }
+          if (s is PatternVariableDeclarationStatement &&
+              _declaresIn(s.declaration.pattern, name)) {
+            found = <AstNode>[s.declaration.expression];
+          }
         }
+      // `if (x case P)` / `switch (x) { case P: … }` 里模式声明的变量来自被匹配的那个
+      // 表达式（只在 then 分支与 `when` 里可见）。
+      case IfStatement(:final CaseClause caseClause)
+          when (identical(child, scope.thenStatement) ||
+                  identical(child, caseClause)) &&
+              _declaresIn(caseClause.guardedPattern.pattern, name):
+        found = <AstNode>[scope.expression];
+      case IfElement(:final CaseClause caseClause)
+          when (identical(child, scope.thenElement) ||
+                  identical(child, caseClause)) &&
+              _declaresIn(caseClause.guardedPattern.pattern, name):
+        found = <AstNode>[scope.expression];
+      case SwitchPatternCase(:final SwitchStatement parent)
+          when _declaresIn(scope.guardedPattern.pattern, name):
+        found = <AstNode>[parent.expression];
+      case SwitchExpressionCase(:final SwitchExpression parent)
+          when _declaresIn(scope.guardedPattern.pattern, name):
+        found = <AstNode>[parent.expression];
       case ForStatement():
         loop(scope.forLoopParts, scope.body);
       case ForElement():
@@ -211,7 +336,13 @@ class _Flow {
           EnumDeclaration() ||
           ExtensionDeclaration():
         for (final FieldDeclaration f in _all<FieldDeclaration>(scope)) {
-          f.fields.variables.forEach(variable);
+          for (final VariableDeclaration v in f.fields.variables) {
+            if (v.name.lexeme != name) continue;
+            found = <AstNode>[
+              ?v.initializer,
+              ..._constructorSources(scope, name),
+            ];
+          }
         }
       case CompilationUnit():
         for (final CompilationUnitMember d in scope.declarations) {
@@ -278,6 +409,7 @@ class _Flow {
 
   /// 第 [i] 个形参 [fp] 在全部调用点的实参；闭包（`xs.map((x) => …)`）的形参来自 target。
   List<AstNode> _argumentsFor(AstNode fn, int i, FormalParameter fp) {
+    if (fn is ConstructorDeclaration) return _constructorArguments(fn, i, fp);
     String? name;
     if (fn is MethodDeclaration) name = fn.name.lexeme;
     if (fn is FunctionExpression) {
@@ -369,9 +501,12 @@ class _Flow {
           continue;
         }
         final List<AstNode> local = _localFunctions(id.name);
-        if (local.isEmpty && parent.target == null) {
-          // 外部函数：实参里的路径字面量（`readRepoFile('lib/x.dart')`）照记；没有路径的
-          // 是生成文本（`buildCss(...)`），不是源码。
+        if (local.isEmpty && _isExternalReceiver(parent.target, bound)) {
+          // 外部函数 / 外部类型或对象的方法：实参里的路径字面量
+          // （`readRepoFile('lib/x.dart')`、`SourceReader.read('lib/x.dart')`）照记；没有
+          // 路径的是生成文本（`buildCss(...)`），不是源码。target 是本文件里追得到的值的
+          // （`src.replaceAll(…)`、`lines.map(…)`），结果取决于 target，target 作为标识符
+          // 另外追，实参不当路径。
           for (final Argument a in parent.argumentList.arguments) {
             _path(a.argumentExpression, bound, depth + 1, o);
           }
@@ -449,6 +584,17 @@ class _Flow {
     }
   }
 
+  /// [target] 是外部的接收者：没有 target（顶层 / 外部函数），或是本文件里追不到定义的
+  /// 名字（外部类型 `SourceReader.read`、导入的对象）。
+  bool _isExternalReceiver(
+    Expression? target,
+    Map<AstNode, ArgumentList> bound,
+  ) =>
+      target == null ||
+      target is SimpleIdentifier &&
+          _definitions(target.name, target, bound).isEmpty &&
+          _localFunctions(target.name).isEmpty;
+
   bool _isMemberName(SimpleIdentifier id) {
     final AstNode? parent = id.parent;
     return parent is PropertyAccess && identical(parent.propertyName, id) ||
@@ -484,6 +630,9 @@ class _Flow {
       if (args != null && args.arguments.isNotEmpty) {
         resolved = true;
         out.addAll(_strings(args.arguments.first.argumentExpression, bound, 0));
+      } else if (x is StringLiteral) {
+        // 拿字符串当 Pattern（`'a'.allMatches(s)`、`s.splitMapJoin(',', …)`）：没有组。
+        resolved = true;
       } else if (x is SimpleIdentifier) {
         for (final AstNode d in _definitions(x.name, x, bound)) {
           if (d is Expression) walk(d, depth + 1);
@@ -491,6 +640,18 @@ class _Flow {
       } else if (x is ConditionalExpression) {
         walk(x.thenExpression, depth + 1);
         walk(x.elseExpression, depth + 1);
+      } else if (x is TypedLiteral) {
+        // 正则装在集合里、for-in 逐个取（`for (final RegExp p in <RegExp>[_a, _b])`）：
+        // 循环变量的定义是迭代对象，元素逐个追。
+        final Iterable<CollectionElement> elements = switch (x) {
+          ListLiteral() => x.elements,
+          SetOrMapLiteral() => x.elements,
+          _ => const <CollectionElement>[],
+        };
+        for (final CollectionElement el in elements) {
+          if (el is Expression) walk(el, depth + 1);
+          if (el is MapLiteralEntry) walk(el.value, depth + 1);
+        }
       }
     }
 

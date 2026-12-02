@@ -2,12 +2,20 @@
 - **报告**：2026-12-02（来源：#4785 第四轮复审「正则取源码守卫只认 pattern 写法」，分支 fix/devreds-nits-reader-media）
 - **真实性**：✅ 测试侧缺陷，与 BUG-5760 / BUG-5762 / BUG-5764 同一类：正则扫的是带注释的原文，注释掉的代码照样被当成真实现。
   `fushi/test/build/regex_declaration_body_guard_test.dart` 改成认用途（`fushi/test/helpers/dart_source_regex_scan.dart`：
-  `<re>.firstMatch / allMatches / matchAsPrefix(<text>)`，pattern 有捕获组、text 是 Dart 源码，两头按数据流追到定义）后，
-  「抠值」档（锚点 `=` / `=>` / `{` / `label:` 后紧跟捕获组）已清零；其余捕获（拿正则结果断言名字列表、调用点、键名等）
-  盘点出 288 个文件 501 处，冻结在 `fushi/test/build/regex_dart_source_capture_ledger.dart`。
-  例：`fushi/test/models/preference_keys_guard_test.dart` 的偏好键扫描器（BUG-5762）、`fushi/test/ops/process_local_id_guard_test.dart`。
+  `<re>.firstMatch / allMatches / matchAsPrefix(<text>)` 与 `<text>.replaceAllMapped / replaceFirstMapped / splitMapJoin(<re>, …)`，
+  pattern 有捕获组、text 是 Dart 源码，两头按数据流追到定义，含构造器字段、模式解构、集合里的正则）后，「抠值」档
+  （锚点 `=` / `=>` / `{` / `label:` 后紧跟捕获组）已清零（偏好键扫描器那几处经 BUG-5762 改成 AST 后清零，不是看不见）；
+  其余捕获（拿正则结果断言名字列表、调用点、键名等）第五轮复审后按新口径重盘为 145 个文件 257 处（拿字符串当 Pattern 的
+  `'
+'.allMatches(src)` 一类不再算——字符串没有组；经构造器字段、`replaceAllMapped` 拿到的捕获新算进来），冻结在
+  `fushi/test/build/regex_dart_source_capture_ledger.dart`。例：`fushi/test/helpers/storage_derivation_scan.dart`、
+  `fushi/test/ops/process_local_id_guard_test.dart`。
+- **口径**：只认带捕获组的匹配。不带组、只拿 `group(0)` / `stringMatch` 的整段匹配，与 `hasMatch` / `contains(RegExp)`
+  存在性断言同样扫带注释的原文，但不从源码里取出东西，不在本守卫判据内；它们随本 BUG 分批改 AST 时一并换掉，
+  届时再定是否扩判据（守卫文件头写明）。
 - **[ ] ① 未修复** — 方案：按目录分批改走 `fushi/test/helpers/dart_decl_ast.dart`（`DartSource.initializer` / `body` /
   `callsNamed` / `namedArgumentOf` / `namedArgumentNodes` / `nodesOf`），改完一个文件就把账本登记数改成现状（清零删行）。
 - **[x] ② 已加自动化测试** — `regex_declaration_body_guard_test.dart` 的账本对账：新增文件或某文件登记数变多即红，变少也红
-  （要求同步改账本），自检覆盖命名实参、`+` 拼接、变量、形参传入、for-in `.dart` 过滤、CSS / 生成文本不算。
+  （要求同步改账本），自检覆盖命名实参、`+` 拼接、变量、形参传入、for-in `.dart` 过滤、构造器字段、record 解构 for-in、
+  `replaceAllMapped`、外部类型读取调用，CSS / 生成文本 / 字符串 Pattern 不算。
 - **备注**：不改产品代码。

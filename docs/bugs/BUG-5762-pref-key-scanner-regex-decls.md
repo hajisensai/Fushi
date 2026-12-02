@@ -1,17 +1,21 @@
 ## BUG-5762 · 偏好键守卫的 DynamicPrefKeyScanner 仍用正则从 Dart 源码取 String 声明的初值 / 箭头体
 - **报告**：2026-12-02（来源：#4785 复审「正则从原文取 Dart 声明初值 / 箭头体」同类盘点，分支 fix/devreds-nits-reader-media）
-- **真实性**：✅ 测试侧缺陷。`fushi/test/models/preference_keys_guard_test.dart:649`（`_arrowBuilder`：
-  `String x(...) => ([^;]+);`）、`:852`（`_localStringNamed`：`String name = ([^;]+);`）、`:659`（`_hole`：
-  `\$\{([^}]*)\}` 拆插值）是一个全库扫描器（`DynamicPrefKeyScanner`，约 250 行）按正则解析 lib 下 Dart 源码、
-  还原动态拼出的偏好键。它扫的是 `maskComments` 之后的文本（`:192,295,362,528`），注释诱饵骗不过它；剩下的风险
-  是 `[^;]+` 在初值 / 箭头体里含分号（字符串字面量、闭包）时截早，`[^}]*` 在插值里嵌套花括号时截早——
-  截早只会让某条动态键还原失败、被当成「无法静态确认」上报，不会把违规放过去，但会产生误报 / 漏报边界。
-  `fushi/test/build/regex_declaration_body_guard_test.dart` 的 `_nonDart` 表按「文件 → 正则」逐条登记前两条，
-  理由写明指向本 BUG（第三条 `\$\{` 是字符串插值、不是声明体，第三轮复审后的判据不再把它算作「抓体」，但它同属
-  这个扫描器，AST 化时一并换掉）。
-- **[ ] ① 未修复** — 方案：`DynamicPrefKeyScanner` 改为对每个文件 `parseString` 一次，按 AST 取
-  `VariableDeclaration.initializer` / `ExpressionFunctionBody.expression` / `StringInterpolation.elements`，
-  删掉这三条正则；改完从 `_nonDart` 表里删掉对应行（守卫会提示「已不再命中」）。整个扫描器要换数据结构
-  （按文本偏移 → 按 AST 节点），不是改几行，单独做。
-- **[ ] ② 未加自动化测试** — 计划：扫描器自检补「初值字符串里含分号」「插值里嵌套花括号」两个用例。
+- **真实性**：✅ 测试侧缺陷。`fushi/test/models/preference_keys_guard_test.dart` 里的 `DynamicPrefKeyScanner`（约 250 行）
+  与三个顶层提取函数按正则解析 lib 下 Dart 源码：`_arrowBuilder`（`String x(...) => ([^;]+);`）、`_blockBuilder`
+  （`{ return ([^;]+); }`）、`_localStringNamed`（`String name = ([^;]+);`）、`_hole`（`\$\{([^}]*)\}` 拆插值），以及
+  `literalCallPattern` / `namedCallPattern` / `constPattern`。`[^;]+` 在初值 / 箭头体里含分号（字符串字面量、闭包）
+  时截早，`[^}]*` 在插值里嵌套花括号时截早；文本扫描还会把字符串里的同形文本当成声明（`web_ui.dart` 内嵌 JS 的
+  `const LANG = '…'` 被当成 Dart 常量）。第四轮复审还发现：`regex_declaration_body_guard_test.dart` 的新判据看不到
+  经构造器 `this._masked` 存进字段的源码，这几处一度处在守卫看不见的状态（`_nonDart` 表删掉后既没登记也不计数）。
+- **[x] ① 已修复** — 扫描逻辑搬到 `fushi/test/helpers/pref_key_source_scan.dart`，全部按 `parseString` 的 AST 取：
+  调用点第一参、`const` 字符串声明（`VariableDeclarationList.isConst`）、键构造函数（返回类型 `String`、箭头体或
+  单条 `return` 的表达式）、局部 `String x = …` 的初值、插值字面量的 `InterpolationString` / `InterpolationExpression`，
+  删掉上述正则。对 lib 全树（5104 个文件）新旧实现逐项对比：39 个动态键模式、全部字面量键与命名常量键完全一致；
+  `const` 字符串常量只少了内嵌 JS 里的两条误认、多了一条 raw 字符串常量。扫描器构造时只留常量与键构造函数体的
+  源码，`patterns()` 逐文件重新解析，不同时持有几千个 AST。同轮修了守卫判据的构造器字段数据流
+  （`fushi/test/helpers/dart_source_regex_scan.dart`），`preference_keys_guard_test.dart` 现在对 Dart 源码的正则捕获为 0，
+  已从 `regex_dart_source_capture_ledger.dart` 删除。
+- **[x] ② 已加自动化测试** — `preference_keys_guard_test.dart` 的动态键自检补了「箭头体初值里含分号」（`semi_*_tail`）、
+  「局部变量初值里含分号」（`loc_*_x`）、「插值里嵌套花括号的闭包」（`brace_*_suffix`）三个用例，旧正则实现在这三处
+  都会截早；`regex_declaration_body_guard_test.dart` 自检补「构造器字段」正例，守卫对 `this._src` 字段的抠值判中。
 - **备注**：不改产品代码。

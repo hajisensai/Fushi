@@ -19,10 +19,19 @@ import 'regex_dart_source_capture_ledger.dart';
 /// `test/helpers/dart_decl_ast.dart`（按语法树取声明 / 初值 / 命名实参 / 调用 / 语句）。
 ///
 /// 判据认**用途**，不认 pattern 写法（`test/helpers/dart_source_regex_scan.dart`）：
-/// `<re>.firstMatch / allMatches / matchAsPrefix(<text>)`，`<re>` 的 pattern 有捕获组、
-/// `<text>` 是 Dart 源码——两头都按数据流追到定义：pattern 写成字面量、`+` 拼接、变量、
-/// 经形参传进来都一样；文本追到读文件的路径（`.dart` 才算，`.css` / `.cpp` / `.yml` …
-/// 自动不算，不用逐条豁免），形参逐个调用点绑定实参分别判。
+/// `<re>.firstMatch / allMatches / matchAsPrefix(<text>)` 与
+/// `<text>.replaceAllMapped / replaceFirstMapped / splitMapJoin(<re>, …)`，`<re>` 的 pattern
+/// 有捕获组、`<text>` 是 Dart 源码——两头都按数据流追到定义：pattern 写成字面量、`+` 拼接、
+/// 变量、集合里逐个取、经形参传进来都一样；文本追到读文件的路径（`.dart` 才算，`.css` /
+/// `.cpp` / `.yml` … 自动不算，不用逐条豁免），形参逐个调用点绑定实参分别判，经构造器
+/// `this.x` / 初始化列表存进字段的文本追到构造调用点，模式解构（record for-in、
+/// `if (x case …)`）出来的变量追到被解构的值。
+///
+/// **不在本守卫范围内**（复审 #4785 nit，口径维持「捕获组」）：不带捕获组、只拿
+/// `group(0)` / `stringMatch` 的整段匹配，以及 `hasMatch` / `contains(RegExp)` 一类存在性
+/// 断言。它们同样扫带注释的原文、同样会被注释诱饵骗，但不从源码里「取出」东西；test/ 下
+/// `hasMatch` / `stringMatch` / `group(0)` / `[0]` 的出现约 4000 处（未按来源细分），由 BUG-5766 跟踪：按目录分批改走 `dart_decl_ast.dart`
+/// 时一并换掉，届时再定是否扩判据。
 ///
 /// 两档：
 /// - **抠值**（锚点 `=` / `=>` / `{` / `label:` 后紧跟捕获组，[capturesValue]）：清零，
@@ -83,6 +92,27 @@ void main() {
   _cssOnly(css);
 }
 String _cssOnly(String s) => RegExp(r'color:\s*([^;]+)').firstMatch(s)!.group(1)!;
+class Scanner {
+  Scanner(this._src);
+  final String _src;
+  String? v() => RegExp(r'final x = ([^;]+);').firstMatch(_src)?.group(1);
+}
+void more() {
+  Scanner(File('lib/d.dart').readAsStringSync()).v();
+  for (final (String p, String s) in <(String, String)>[('lib/e.dart', File('lib/e.dart').readAsStringSync())]) {
+    RegExp(r'class (\w+)').allMatches(s);
+  }
+  _read('lib/f.dart').replaceAllMapped(RegExp(r'(\w+)\('), (Match m) => m[1]!);
+  RegExp(r'final w = ([^;]+);').firstMatch(SourceReader.read('lib/g.dart'));
+  'x'.allMatches(_read('lib/h.dart'));
+  _read('lib/i.dart').splitMapJoin(',', onMatch: (Match m) => m[0]!);
+}
+class CssScanner {
+  CssScanner(this._css);
+  final String _css;
+  String? c() => RegExp(r'color:\s*([^;]+)').firstMatch(_css)?.group(1);
+}
+void css() => CssScanner(File('assets/a.css').readAsStringSync()).c();
 """;
     final List<RegexCapture> hits = dartSourceRegexCaptures(src);
     expect(
@@ -108,6 +138,15 @@ String _cssOnly(String s) => RegExp(r'color:\s*([^;]+)').firstMatch(s)!.group(1)
         '26',
         '27',
         // 第 30 行只被传过 CSS：不算。
+        // 经构造器 `this._src` 存进字段的源码（第 37 行的调用点传 Dart）。
+        '34 value',
+        // for-in 解构 record 出来的循环变量，来源是迭代对象。
+        '39',
+        // `<text>.replaceAllMapped(<re>, …)`：正则在实参、文本在 target。
+        '41',
+        // 外部类型的读取调用（`SourceReader.read('lib/g.dart')`）：实参里的路径照记。
+        '42 value',
+        // 第 43、44 行拿字符串当 Pattern（没有组）；第 49 行字段只被传过 CSS：都不算。
       ],
     );
   });
