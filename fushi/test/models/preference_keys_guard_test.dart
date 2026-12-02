@@ -29,15 +29,17 @@ import '../helpers/source_guard.dart';
 ///  - **转一手**：常量别名、局部 `final` / `const` 绑定顺着初值解析（`final k = 'new_pref';
 ///    setPref(k, …)` 等于直接写字面量）。
 /// 键名解析只有一套（[resolvePrefKeyArgument]，经 [prefKeyCalls]），登记守卫与默认值对账
-/// 共用：两边对「这个调用点的键是谁」的判断不会分叉。
+/// 共用：两边对「这个调用点的键是谁」的判断不会分叉；「键解出来没有」也只判一次
+/// （[prefKeyVerdict]），两条守卫口径一致。
 /// 按语法树扫（`test/helpers/pref_key_source_scan.dart`），注释不是 AST 节点，注释里的示例键
 /// 不算调用。
 ///
 /// **动态键**（插值字面量、键构造函数、由它们赋值的局部变量）另有一条守卫：把键名里写死的
 /// 那段前后缀解析出来，必须落在登记表的某个键族里（[DynamicPrefKeyScanner]）。运行时段是
 /// 内容标识的键族不登记，就是「没有声明的键」，名字形状兜底会拿书名 / 视频名去猜它是不是
-/// 凭据（BUG-5618）。解析不出写死部分的第一参（纯参数转发的包装函数、字段）不在扫描面内，
-/// 要等读写改成 `prefs.get(PrefKey)`（F2）才能从类型上管住。
+/// 凭据（BUG-5618）。拆不出写死部分的第一参（纯参数转发的包装函数、字段）键族守卫管不了，
+/// 登记守卫 / 默认值对账按「解析不出」计次收进存量名单（只减不增），要等读写改成
+/// `prefs.get(PrefKey)`（F2）才能从类型上管住（BUG-5740）。
 void main() {
   /// 连名字登记表 [_kNameRegistryPath] 一起给：它也是一批前缀常量的声明处，解析常量要它；
   /// 查「键有没有登记」时调用点不扫它自己（[_scanKeyRegistration] 按完整相对路径跳过）。
@@ -263,6 +265,35 @@ class Repo {
       "'lib/src/zz_probe.dart|Repo.c|ks[0]': 1, // 名单 0",
       "'lib/src/zz_probe.dart|Repo.d|k': 1, // 名单 0",
     ], reason: '四种解析不出键名的写法都要作为名单新增报红');
+  });
+
+  test('扫描器自检：拆不出写死前后缀的动态键不放过（static final、裸实例字段、无字面量的键构造函数、字段作键的读）', () {
+    const String sample = r'''
+class Repo {
+  static final String _kW1qrStaticFinal = 'w1qr_static_final_unreg';
+  final String _field = 'w1qr_field_unreg';
+  String _keyOf(Object o) => o.toString();
+  void a(Prefs p) => p.setPref(_kW1qrStaticFinal, 1);
+  void b(Prefs p) => p.setPref(_field, 1);
+  void c(Prefs p, Object o) => p.setPref(_keyOf(o), 1);
+  Object? d(Prefs p) => p.getPref(_field);
+  void e(Prefs p, String id) => p.setPref('w1qr_family_$id', 1);
+}
+''';
+    final Map<String, String> sources = <String, String>{
+      'lib/src/zz_probe.dart': maskComments(sample),
+    };
+    final _KeyRegistrationScan scan = _scanKeyRegistration(sources);
+    expect(scan.violations, isEmpty);
+    expect(_ratchetDiff(scan.unresolved, const <String, int>{}).added, <String>[
+      "'lib/src/zz_probe.dart|Repo.a|_kW1qrStaticFinal': 1, // 名单 0",
+      "'lib/src/zz_probe.dart|Repo.b|_field': 1, // 名单 0",
+      "'lib/src/zz_probe.dart|Repo.c|_keyOf(o)': 1, // 名单 0",
+      "'lib/src/zz_probe.dart|Repo.d|_field': 1, // 名单 0",
+    ], reason: '键族守卫拆不出模式的动态键与 opaque / parameter 同一口径，都作为名单新增报红；拆得出的交给键族守卫');
+    expect(DynamicPrefKeyScanner(sources).patterns().keys, <String>[
+      'w1qr_family_*',
+    ], reason: '拆得出前后缀的那处确实交给了键族守卫');
   });
 
   test('扫描器自检：名字登记表按完整相对路径跳过，同名后缀的新文件照扫', () {
@@ -852,10 +883,13 @@ const String _kNameRegistryPath = 'lib/src/models/preference_keys.dart';
 
 /// 偏好读写入口上键实参解析不出键名、登记守卫查不了登记的存量调用点：
 /// `<路径>|<声明路径>|<键实参原文>` → 该声明里这种调用点的处数（口径同
-/// [_kUnverifiableDefaultSites]）。来源是 [PrefKeyOrigin.opaque]（实例成员、`var` / 可重新赋值的
-/// 局部变量、下标、条件表达式、批量写的 Map 字面量……）或 [PrefKeyOrigin.parameter]（带键形参的
-/// 转发包装、存储层实现本身）。按调用点计数、双向逐项比次数（[_ratchetDiff]）：新写一处
-/// `var k = 'x'; setPref(k, …)` / `setPref(b ? 'a' : 'b', …)` / `setPref(ks[0], …)` 都是新增。
+/// [_kUnverifiableDefaultSites]，同一个判定 [prefKeyVerdict]）。来源是 [PrefKeyOrigin.opaque]
+/// （`this.x`、`var` / 可重新赋值的局部变量、下标、条件表达式、批量写的 Map 字面量……）、
+/// [PrefKeyOrigin.parameter]（带键形参的转发包装、存储层实现本身），或拆不出写死前后缀的
+/// [PrefKeyOrigin.dynamicKey]（`static final` / 不带 `this.` 的实例字段作键、体里没有字面量的键
+/// 构造函数……）。按调用点计数、双向逐项比次数（[_ratchetDiff]）：新写一处
+/// `var k = 'x'; setPref(k, …)` / `setPref(b ? 'a' : 'b', …)` / `setPref(ks[0], …)` /
+/// `setPref(_field, …)` 都是新增。
 /// 只减不增——根本解是 F2（读写只收类型化的 `PrefKey`），落地时清零，见 BUG-5740。
 const Map<String, int> _kUnresolvedKeySites = <String, int>{
   '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_DatabasePrefsBacking.readPref|key':
@@ -894,11 +928,23 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   '../packages/fushi_engine/lib/foundation/pref_store.dart|TypedPrefRead.prefOrNull|key':
       1,
+  '../packages/fushi_engine/lib/media/identity/pending_identity.dart|loadPendingIdentityIgnored|domain.prefKey':
+      1,
+  '../packages/fushi_engine/lib/media/identity/pending_identity.dart|setPendingIdentityIgnored|domain.prefKey':
+      1,
   '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._boolPref|key':
       1,
   '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._catchUp|watermarkKey':
       1,
   '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._intPref|key':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._persistSyncOutcome|keys.lastSyncAt':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._persistSyncOutcome|keys.lastSyncFailed':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._persistSyncOutcome|keys.lastSyncSucceeded':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._persistSyncOutcome|keys.lastSyncUnauthorized':
       1,
   '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._stringPref|key':
       1,
@@ -910,6 +956,8 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService.setAccessToken|key':
       1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService.setKindEnabled|watermarkKey':
+      1,
   '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService.setProviderEnabled|TrackingProviderPrefKeys.forProvider(providerId).enabled':
       1,
   '../packages/fushi_engine/lib/media/video/acquisition/video_acquisition_prefs.dart|_string|key':
@@ -918,9 +966,87 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_config.dart|VideoSourceScrapeGlobalConfig.fromPreferences.read|key':
       1,
+  '../packages/fushi_engine/lib/media/video/video_book_repository.dart|VideoBookRepository._stampCollectionMemberPrefs|atKeyOf(item.entryKey)':
+      1,
+  '../packages/fushi_engine/lib/media/video/video_book_repository.dart|VideoBookRepository._stampCollectionMemberPrefs|valueKeyOf(item.entryKey)':
+      1,
+  '../packages/fushi_engine/lib/media/video/video_book_repository.dart|VideoBookRepository._stampWatchState|videoRemoteCompletedAtPrefKey(bookUid)':
+      1,
+  '../packages/fushi_engine/lib/media/video/video_book_repository.dart|VideoBookRepository._stampWatchState|videoRemoteCompletedPrefKey(bookUid)':
+      1,
+  '../packages/fushi_engine/lib/media/video/video_book_repository.dart|VideoBookRepository._stampWatchState|videoRemotePositionAtPrefKey(bookUid)':
+      1,
+  '../packages/fushi_engine/lib/media/video/video_book_repository.dart|VideoBookRepository._stampWatchState|videoRemotePositionPrefKey(bookUid)':
+      1,
+  '../packages/fushi_engine/lib/media/video/video_book_repository.dart|VideoBookRepository.updateCollectionSubtitleDelayMs|videoRemoteDelayAtPrefKey(item.entryKey)':
+      1,
+  '../packages/fushi_engine/lib/media/video/video_book_repository.dart|VideoBookRepository.updateCollectionSubtitleDelayMs|videoRemoteDelayPrefKey(item.entryKey)':
+      1,
+  '../packages/fushi_engine/lib/sync/aggregate_sync_service.dart|AggregateSyncService._syncWithOwner|_lastPushedHashKey':
+      2,
+  '../packages/fushi_engine/lib/sync/collection_sync_baseline.dart|readCollectionsSyncBaselineMs|scope.key(kCollectionsSyncBaselineMsKey)':
+      1,
+  '../packages/fushi_engine/lib/sync/interconnect_service_config.dart|InterconnectServiceConfigSnapshot.applyTo|entry.key':
+      2,
   '../packages/fushi_engine/lib/sync/interconnect_service_config.dart|InterconnectServiceConfigSnapshot.applyTo|key':
       1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|LocalAudiobookLibraryHost.getAudiobookDelay|audiobookDelayAtPrefKey(identity)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|LocalAudiobookLibraryHost.getAudiobookDelay|audiobookDelayPrefKey(identity)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|LocalAudiobookLibraryHost.getAudiobookPosition|audiobookPositionAtPrefKey(bookKey)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|LocalAudiobookLibraryHost.getAudiobookPosition|audiobookPositionPrefKey(bookKey)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|LocalAudiobookLibraryHost.putAudiobookPositionChecked|audiobookPositionAtPrefKey(bookKey)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|LocalAudiobookLibraryHost.putAudiobookPositionChecked|audiobookPositionPrefKey(bookKey)':
+      1,
   '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost._readNullableStringPref|key':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteAudioTrackAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteCompletedAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteCompletedPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteDelayAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteDelayPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteSecondaryDelayAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteSecondaryDelayPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteSecondarySubtitleAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.putVideoPlayback|videoRemoteAudioTrackAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.putVideoPlayback|videoRemoteAudioTrackPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.putVideoPlayback|videoRemoteCompletedAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.putVideoPlayback|videoRemoteCompletedPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.putVideoPlayback|videoRemoteDelayAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.putVideoPlayback|videoRemoteDelayPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.putVideoPlayback|videoRemoteSecondaryDelayAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.putVideoPlayback|videoRemoteSecondaryDelayPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.putVideoPlayback|videoRemoteSecondarySubtitleAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.putVideoPlayback|videoRemoteSecondarySubtitlePrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/tts/tts_pronunciation.dart|TtsTextRulesStore.load|kind.prefKey':
+      1,
+  '../packages/fushi_engine/lib/tts/tts_pronunciation.dart|TtsTextRulesStore.save|kind.prefKey':
+      1,
+  '../packages/fushi_server/lib/src/admin/subtitle_provider_settings.dart|SubtitleProviderSettingsUpdate.apply|e.key':
+      1,
+  '../packages/fushi_server/lib/src/assistant_host.dart|createServerAssistantHostWith|videoAcquisitionPreferenceKey(preference)':
       1,
   '../packages/fushi_server/lib/src/server_prefs.dart|ServerPrefs.getRaw|key':
       1,
@@ -936,9 +1062,21 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/lookup/gal_hook_text_overlay_controller.dart|GalHookTextOverlayController._writeAttachedPreference|key':
       1,
+  'lib/src/media/manga/mihon/mihon_manager.dart|MihonManager.getPreferences|extensionRef(extension)':
+      1,
+  'lib/src/media/manga/mihon/mihon_manager.dart|MihonManager.setPreference|extensionRef(extension)':
+      1,
+  'lib/src/media/manga/mihon/mihon_preferences_dialog.dart|_MihonPreferencesDialogState._load|widget.source':
+      1,
+  'lib/src/media/manga/mihon/mihon_preferences_dialog.dart|_MihonPreferencesDialogState._persistPreference|widget.source':
+      1,
   'lib/src/media/media_source.dart|MediaSource._convergeLegacyOverrideTitleRow|canonicalDbKey':
       1,
+  'lib/src/media/music/mpv_music_output_backend.dart|MpvMusicOutputBackend._syncPlatformFormat|rate':
+      1,
   'lib/src/media/video/online/anime_source_library.dart|readAnimeOnlinePosition.readInt|key':
+      1,
+  'lib/src/media/video/remote_video_resume.dart|withLocalRemoteVideoPositions|videoRemotePositionPrefKeys.positionPrefix':
       1,
   'lib/src/media/video/video_settings_actions.dart|commitVideoMetadataRuntimePreference|key':
       1,
@@ -958,6 +1096,8 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository._miningImageMode|key':
       1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository._moduleStored|module.prefKey':
+      1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository._setGoal|key':
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository._setImageModePinningClipFormat|formatKey':
@@ -966,19 +1106,35 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.compareAndSetPrefs|encoded':
       1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.compareAndSetPrefs|entry.key':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.floatingBallButtons|_floatingBallButtonsKey(scope)':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.floatingLyricColor|role.prefKey':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.moduleEnabled|module.prefKey':
+      2,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.popupBottomDockedIn|key':
+      2,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.removeSrsFolderLocation|<String, dynamic>{srsFolderLocationsKey : jsonEncode(<Object?>[for (final SrsFolderLocation l in folders) if (l.id != id) l.toJson()]), srsForgetPendingKey : jsonEncode((<String>{...srsPendingLocationForgets, gone.locationId}.toList()..sort()))}':
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.replaceSharedSourceListPref|key':
       1,
-  'lib/src/models/preferences_repository.dart|PreferencesRepository.setFloatingBallSystemPosition|<String, dynamic>{\'floating_ball.system_dock\' : dock, \'floating_ball.system_y\' : fraction}':
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.setFloatingBallButtons|_floatingBallButtonsKey(scope)':
+      1,
+  r"lib/src/models/preferences_repository.dart|PreferencesRepository.setFloatingBallSystemPosition|<String, dynamic>{'floating_ball.system_dock' : dock, 'floating_ball.system_y' : fraction}":
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.setFloatingLyricColor|role.prefKey':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.setModuleEnabled|module.prefKey':
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.setPopupBottomDockedIn|<String, dynamic>{..._popupBottomDockedPerModuleUpgrade(), key : value}':
       1,
-  'lib/src/models/preferences_repository.dart|PreferencesRepository.setPopupBottomDocked|<String, dynamic>{..._popupBottomDockedPerModuleUpgrade(), \'popup_bottom_docked\' : value}':
+  r"lib/src/models/preferences_repository.dart|PreferencesRepository.setPopupBottomDocked|<String, dynamic>{..._popupBottomDockedPerModuleUpgrade(), 'popup_bottom_docked' : value}":
       1,
-  'lib/src/models/preferences_repository.dart|PreferencesRepository.setVideoSecondarySubtitleObscureMode|<String, dynamic>{\'video_secondary_subtitle_blur\' : mode.blurFlag, \'video_secondary_subtitle_obscure_hide\' : mode.hideFlag}':
+  r"lib/src/models/preferences_repository.dart|PreferencesRepository.setVideoSecondarySubtitleObscureMode|<String, dynamic>{'video_secondary_subtitle_blur' : mode.blurFlag, 'video_secondary_subtitle_obscure_hide' : mode.hideFlag}":
       1,
-  'lib/src/models/preferences_repository.dart|PreferencesRepository.setVideoSubtitleObscureMode|<String, dynamic>{\'video_subtitle_blur\' : mode.blurFlag, \'video_subtitle_obscure_hide\' : mode.hideFlag}':
+  r"lib/src/models/preferences_repository.dart|PreferencesRepository.setVideoSubtitleObscureMode|<String, dynamic>{'video_subtitle_blur' : mode.blurFlag, 'video_subtitle_obscure_hide' : mode.hideFlag}":
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.settleMiningImageModeInstallDefault|formatKey':
       1,
@@ -986,16 +1142,48 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.settleMiningImageModeInstallDefault|values':
       1,
-  'lib/src/models/preferences_repository.dart|PreferencesRepository.settleReaderToolbarStyleFloating|<String, dynamic>{\'reader_toolbar_style\' : \'floating\', readerToolbarStyleFloatingMigratedKey : true}':
+  r"lib/src/models/preferences_repository.dart|PreferencesRepository.settleReaderToolbarStyleFloating|<String, dynamic>{'reader_toolbar_style' : 'floating', readerToolbarStyleFloatingMigratedKey : true}":
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.settleSrsMiningTargetInstallDefault.stored|key':
       1,
-  'lib/src/models/preferences_repository.dart|PreferencesRepository.settleSrsMiningTargetInstallDefault|<String, dynamic>{srsMiningTargetInstallDefaultKey : existingUser ? \'anki\' : \'srs\', if (moduleUnset && explicitSrs) ..._moduleEntry(ModuleId.srs, true) else if (moduleUnset && existingUser) ..._moduleEntry(ModuleId.srs, false)}':
+  r"lib/src/models/preferences_repository.dart|PreferencesRepository.settleSrsMiningTargetInstallDefault|<String, dynamic>{srsMiningTargetInstallDefaultKey : existingUser ? 'anki' : 'srs', if (moduleUnset && explicitSrs) ..._moduleEntry(ModuleId.srs, true) else if (moduleUnset && existingUser) ..._moduleEntry(ModuleId.srs, false)}":
       1,
   'lib/src/models/preferences_repository.dart|PreferencesRepository.settleTrackingModuleInstallDefault.hasText|key':
       1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.settleTrackingModuleInstallDefault|_moduleEntry(ModuleId.tracking, signedIn)':
+      1,
   'lib/src/models/theme_notifier.dart|ThemeNotifier._colorPref|key': 1,
+  'lib/src/models/theme_notifier.dart|ThemeNotifier._healStoredPageBackdropImagePaths|pref.key':
+      1,
   'lib/src/models/theme_notifier.dart|ThemeNotifier._setAppThemeKeyKeepingEffective|writes':
+      1,
+  'lib/src/ops/ctl_online_routes.dart|_OnlineCtl.listPreferences|row': 1,
+  'lib/src/ops/ctl_online_routes.dart|_OnlineCtl.setPreference|row': 2,
+  'lib/src/pages/implementations/fushi_web_browser_page.dart|FushiWebBrowserPageState._applyFullscreenDisplay|next':
+      1,
+  'lib/src/pages/implementations/fushi_web_browser_page.dart|FushiWebBrowserPageState.dispose|kWebBrowserIdleOrientations':
+      1,
+  'lib/src/pages/implementations/reader_history/remote.part.dart|backfillRemoteAudiobookPosition|audiobookPositionAtPrefKey(localKey)':
+      1,
+  'lib/src/pages/implementations/reader_history/remote.part.dart|backfillRemoteAudiobookPosition|audiobookPositionPrefKey(localKey)':
+      1,
+  'lib/src/pages/implementations/subtitle_workbench_page.dart|_SubtitleWorkbenchPageState._buildCollectionPanel|spec.seriesKey':
+      1,
+  'lib/src/pages/implementations/subtitle_workbench_page.dart|_SubtitleWorkbenchPageState._buildEpisodePanel|spec.seriesKey':
+      1,
+  'lib/src/pages/implementations/video_fushi/fullscreen.part.dart|_VideoFullscreen._enterVideoNativeFullscreen|videoDeviceOrientationsFor(_videoOrientationLock)':
+      1,
+  'lib/src/pages/implementations/video_fushi/fullscreen.part.dart|_VideoFullscreen._exitVideoNativeFullscreen|videoDeviceOrientationsFor(_videoOrientationLock)':
+      1,
+  'lib/src/pages/implementations/video_fushi/speed.part.dart|_VideoSpeed._flushPersistedVideoSpeed|_speedPrefKey':
+      1,
+  'lib/src/pages/implementations/video_fushi/volume_osd.part.dart|_VideoVolumeOsd._flushPersistedVideoVolume|_volumePrefKey':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._applyVideoOrientationLock|videoDeviceOrientationsFor(_videoOrientationLock)':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedRemoteDelayAtMs|videoRemoteDelayAtPrefKey(uid)':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedRemoteDelayMs|videoRemoteDelayPrefKey(uid)':
       1,
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedSpeed|key':
       1,
@@ -1007,18 +1195,107 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._restoreOrientationOnExit|<DeviceOrientation>[DeviceOrientation.portraitUp, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]':
       1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._setDelayMs|videoRemoteDelayAtPrefKey(bookUid)':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._setDelayMs|videoRemoteDelayAtPrefKey(uid)':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._setDelayMs|videoRemoteDelayPrefKey(bookUid)':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._setDelayMs|videoRemoteDelayPrefKey(uid)':
+      1,
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._stampRemoteStringPref|atKey':
       1,
   'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._stampRemoteStringPref|valueKey':
       1,
+  'lib/src/profile/profile_repository.dart|ProfileRepository._parkPerProfileDeviceLocalPrefs|e.key':
+      1,
+  'lib/src/profile/profile_repository.dart|ProfileRepository._parkPerProfileDeviceLocalPrefs|parkedKey':
+      2,
+  r"lib/src/profile/profile_repository.dart|ProfileRepository._restorePerProfileDeviceLocalPrefs|'${e.value}$uid'":
+      1,
+  'lib/src/profile/profile_repository.dart|ProfileRepository._restorePerProfileDeviceLocalPrefs|e.key':
+      1,
+  'lib/src/profile/profile_repository.dart|ProfileRepository.applyProfile|entry.key':
+      1,
+  r"lib/src/profile/profile_repository.dart|ProfileRepository.copyProfile|'$prefix$newUid'":
+      1,
+  r"lib/src/profile/profile_repository.dart|ProfileRepository.copyProfile|'$prefix$sourceUid'":
+      1,
   'lib/src/profile/profile_repository.dart|ProfileRepository.writeWorkScopedPref|key':
+      1,
+  r"lib/src/settings/settings_schema_video.dart|buildVideoDestination|limit.$1":
+      2,
+  'lib/src/storage/data_root_migrator.dart|DataRootMigrator._rebasePreferences|spec.key':
       1,
   'lib/src/sync/backup_service.dart|BackupService._referencedFontFiles|key': 1,
   'lib/src/sync/backup_service/path_rebase.part.dart|_normalizePrefInPlace|key':
       1,
   'lib/src/sync/backup_service/path_rebase.part.dart|_rebaseFontPaths|key': 1,
+  'lib/src/sync/backup_service/restore.part.dart|BackupRestoreService._applyPreservedConfig|entry.key':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal._writeLocal|audiobookPositionAtPrefKey(key)':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal._writeLocal|audiobookPositionPrefKey(key)':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal._writeLocal|videoRemotePositionAtPrefKey(key)':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal._writeLocal|videoRemotePositionPrefKey(key)':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal.read|audiobookPositionAtPrefKey(key)':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal.read|audiobookPositionPrefKey(key)':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal.restampIfUnchanged|_atPrefKey(key)':
+      1,
+  'lib/src/sync/interconnect_source_share_kinds.dart|SharedServerListKind.read|prefKey':
+      1,
+  'lib/src/sync/interconnect_source_share_kinds.dart|SharedServerListKind.write|prefKey':
+      2,
+  'lib/src/sync/settings_sync.dart|applyAdoptedSettings|e.key': 1,
+  'lib/src/sync/sync_baseline_scope.dart|cloudRemoteScopeOf|key': 1,
+  'lib/src/sync/sync_baseline_scope.dart|cloudRemoteScopeOf|prefKey': 3,
+  'lib/src/sync/sync_manager.dart|SyncManager._syncBookProgress|audiobookPositionAtPrefKey(book.bookKey)':
+      1,
+  'lib/src/sync/sync_orchestrator/audiobooks.part.dart|_SyncOrchestratorAudiobooks._syncAudiobookProgressLive|audiobookDelayAtPrefKey(identity)':
+      1,
+  'lib/src/sync/sync_orchestrator/audiobooks.part.dart|_SyncOrchestratorAudiobooks._syncAudiobookProgressLive|audiobookDelayPrefKey(identity)':
+      1,
+  'lib/src/sync/sync_orchestrator/videos.part.dart|_SyncOrchestratorVideos._syncVideoProgressLive|videoRemoteAudioTrackAtPrefKey(uid)':
+      1,
+  'lib/src/sync/sync_orchestrator/videos.part.dart|_SyncOrchestratorVideos._syncVideoProgressLive|videoRemoteAudioTrackPrefKey(uid)':
+      1,
+  'lib/src/sync/sync_orchestrator/videos.part.dart|_SyncOrchestratorVideos._syncVideoProgressLive|videoRemoteCompletedAtPrefKey(uid)':
+      1,
+  'lib/src/sync/sync_orchestrator/videos.part.dart|_SyncOrchestratorVideos._syncVideoProgressLive|videoRemoteCompletedPrefKey(uid)':
+      1,
+  'lib/src/sync/sync_orchestrator/videos.part.dart|_SyncOrchestratorVideos._syncVideoProgressLive|videoRemoteDelayAtPrefKey(uid)':
+      1,
+  'lib/src/sync/sync_orchestrator/videos.part.dart|_SyncOrchestratorVideos._syncVideoProgressLive|videoRemoteDelayPrefKey(uid)':
+      1,
+  'lib/src/sync/sync_orchestrator/videos.part.dart|_SyncOrchestratorVideos._syncVideoProgressLive|videoRemoteSecondaryDelayAtPrefKey(uid)':
+      1,
+  'lib/src/sync/sync_orchestrator/videos.part.dart|_SyncOrchestratorVideos._syncVideoProgressLive|videoRemoteSecondaryDelayPrefKey(uid)':
+      1,
+  'lib/src/sync/sync_orchestrator/videos.part.dart|_SyncOrchestratorVideos._syncVideoProgressLive|videoRemoteSecondarySubtitleAtPrefKey(uid)':
+      1,
+  'lib/src/sync/sync_orchestrator/videos.part.dart|_SyncOrchestratorVideos._syncVideoProgressLive|videoRemoteSecondarySubtitlePrefKey(uid)':
+      1,
   'lib/src/sync/sync_repository.dart|SyncRepository._interconnectAggregateFlag|key':
       2,
+  'lib/src/sync/sync_repository.dart|SyncRepository.getContentSniffCache|scope.key(_keyContentSniffCache)':
+      1,
+  'lib/src/sync/sync_repository.dart|SyncRepository.getDeletionTombstonesBaselineMs|scope.key(_keyDeletionTombstonesBaselineMs)':
+      1,
+  'lib/src/sync/sync_repository.dart|SyncRepository.getFolderCache|scope.key(_keyFolderCache)':
+      1,
+  'lib/src/sync/sync_repository.dart|SyncRepository.getLastSyncMs|scope.key(_keyLastSyncMs)':
+      1,
+  'lib/src/sync/sync_repository.dart|SyncRepository.getRootFolderId|scope.key(_keyRootFolderId)':
+      1,
+  'lib/src/sync/sync_repository.dart|SyncRepository.getStreamVideoPullSinceMs|scope.key(_keyStreamVideoPullSinceMs)':
+      1,
+  'lib/src/sync/sync_repository.dart|SyncRepository.getVideoMetadataSyncSinceMs|scope.key(_keyVideoMetadataSyncSinceMs)':
+      1,
   'lib/src/web_browser/web_browser_prefs.dart|_readBool|key': 1,
 };
 
@@ -1097,7 +1374,8 @@ typedef _DefaultBindingScan = ({
 /// （[resolvePrefKeyArgument]）对账：
 ///  - 常量键 → 与它的登记（固定键优先，否则落在的键族）的默认值比；只登记了名字的存量键
 ///    （[kKnownPreferenceKeys]）没有登记默认值，不比；哪都没登记的进 `unregistered`；
-///  - 动态键 → [DynamicPrefKeyScanner.readCallPatterns] 对到登记键族，与族的默认值比
+///  - 动态键、拆得出前后缀（[prefKeyVerdict] 判 family）→ 按 [DynamicPrefKeyScanner.callPatterns]
+///    对到登记键族，与族的默认值比
 ///    （未声明类型的族没有默认值，不比）；一个族都对不到就是解析不出；
 ///  - 参数转发、来源不透明 → 解析不出。
 _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
@@ -1151,7 +1429,7 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
       globalConsts: globalConsts,
     );
     if (calls.isEmpty) return;
-    final Map<int, Set<String>> patterns = scanner.readCallPatterns(path);
+    final Map<int, Set<String>> patterns = scanner.callPatterns(path);
     for (final PrefDefaultLiteral call in calls) {
       sites.add((
         path: path,
@@ -1160,8 +1438,8 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
         origin: call.origin,
         keys: call.keys,
       ));
-      switch (call.origin) {
-        case PrefKeyOrigin.constant:
+      switch (prefKeyVerdict(call.origin, patterns[call.callOffset])) {
+        case PrefKeyVerdict.named:
           for (final String key in call.keys) {
             final PrefKeyDef? def = kFushiPrefRegistry.lookup(key);
             if (def != null) {
@@ -1170,8 +1448,7 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
               unregistered.add('  $key ← $path');
             }
           }
-        case PrefKeyOrigin.dynamicKey
-            when patterns[call.callOffset]?.isNotEmpty ?? false:
+        case PrefKeyVerdict.family:
           for (final String pattern in patterns[call.callOffset]!) {
             compare(
               kFushiPrefRegistry.lookup(pattern.replaceFirst('*', 'x7')),
@@ -1180,9 +1457,7 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
               path,
             );
           }
-        case PrefKeyOrigin.dynamicKey ||
-            PrefKeyOrigin.parameter ||
-            PrefKeyOrigin.opaque:
+        case PrefKeyVerdict.unresolved:
           unverifiable.update(
             '$path|${call.declaration}|${call.keyExpression}',
             (int n) => n + 1,
@@ -1221,15 +1496,16 @@ typedef _KeyRegistrationScan = ({
   /// 查过登记的非字面量键实参（命名常量、常量别名、局部绑定转一手）处数。
   int namedKeys,
 
-  /// 键实参解析不出键名（[PrefKeyOrigin.opaque] / [PrefKeyOrigin.parameter]）的调用点：
+  /// 键实参解析不出键名（[prefKeyVerdict] 判 unresolved）的调用点：
   /// `<路径>|<声明路径>|<键实参原文>` → 处数，与 [_kUnresolvedKeySites] 双向比对。
   Map<String, int> unresolved,
 });
 
 /// 扫 [sources]（路径 → 去掉注释的源码）里全部偏好读写入口调用点，键实参按
-/// [resolvePrefKeyArgument] 解析成常量键名的逐个查登记（[_isRegisteredPrefKey]）；解析不出键名
-/// 的（opaque / parameter）按调用点计数进 `unresolved`，由 [_kUnresolvedKeySites] 卡住。动态键
-/// （[PrefKeyOrigin.dynamicKey]）归动态键守卫管（必须落在登记的键族里）。
+/// [resolvePrefKeyArgument] 解析成常量键名的逐个查登记（[_isRegisteredPrefKey]）。「解出来没有」
+/// 与默认值对账同一个判定（[prefKeyVerdict]）：拆得出写死前后缀的动态键归动态键族守卫管（必须
+/// 落在登记的键族里）；其余解析不出键名的（参数转发、来源不透明、拆不出前后缀的动态键）按调用点
+/// 计数进 `unresolved`，由 [_kUnresolvedKeySites] 卡住。
 /// 常量从全部 [sources] 收（含名字登记表 [_kNameRegistryPath]，那里声明了一批前缀常量），
 /// 调用点不扫名字登记表自己（按完整相对路径比，不按文件名后缀）。
 _KeyRegistrationScan _scanKeyRegistration(Map<String, String> sources) {
@@ -1248,19 +1524,23 @@ _KeyRegistrationScan _scanKeyRegistration(Map<String, String> sources) {
   final Map<String, int> unresolved = <String, int>{};
   int literalKeys = 0;
   int namedKeys = 0;
+  final DynamicPrefKeyScanner scanner = DynamicPrefKeyScanner(sources);
   sources.forEach((String path, String source) {
     if (path == _kNameRegistryPath) return;
-    for (final PrefKeyCall call in prefKeyCalls(
+    final List<PrefKeyCall> calls = prefKeyCalls(
       source,
       fileConsts: constsByFile[path]!,
       globalConsts: globalConsts,
-    )) {
-      switch (call.origin) {
-        case PrefKeyOrigin.constant:
+    );
+    if (calls.isEmpty) return;
+    final Map<int, Set<String>> patterns = scanner.callPatterns(path);
+    for (final PrefKeyCall call in calls) {
+      switch (prefKeyVerdict(call.origin, patterns[call.callOffset])) {
+        case PrefKeyVerdict.named:
           break;
-        case PrefKeyOrigin.dynamicKey:
+        case PrefKeyVerdict.family:
           continue;
-        case PrefKeyOrigin.opaque || PrefKeyOrigin.parameter:
+        case PrefKeyVerdict.unresolved:
           unresolved.update(
             '$path|${call.declaration}|${call.keyExpression}',
             (int n) => n + 1,

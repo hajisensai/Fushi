@@ -268,38 +268,61 @@ final class DynamicPrefKeyScanner {
   /// 嵌套解析的深度上限（键构造函数套键构造函数）。
   static const int _maxDepth = 4;
 
-  /// 模式（`前缀*后缀`）→ 出现它的文件。
+  /// 模式（`前缀*后缀`）→ 出现它的文件。由 [callPatterns] 汇总：动态键族守卫查的调用点与
+  /// 登记守卫 / 默认值对账判「交给键族守卫」的调用点是同一份索引。
   Map<String, Set<String>> patterns() {
     final Map<String, Set<String>> out = <String, Set<String>>{};
-    _sources.forEach((String path, String source) {
-      final CompilationUnit unit = _parse(source);
-      _stringLocals = <VariableDeclaration>[
-        for (final VariableDeclarationList list
-            in _all<VariableDeclarationList>(unit))
-          if (_isPlainStringType(list.type))
-            for (final VariableDeclaration v in list.variables)
-              if (v.initializer != null) v,
-      ];
-      for (final MethodInvocation m in _all<MethodInvocation>(unit)) {
-        if (!isPrefLibraryEntry(m.methodName.name)) continue;
-        final NodeList<Argument> args = m.argumentList.arguments;
-        if (args.isEmpty) continue;
-        for (final (String head, String tail) in _affixesOf(
-          args.first.argumentExpression,
-          path: path,
-          before: m.methodName.offset,
-          depth: 0,
-          // 命名实参（`key: …`）只认字面量，不按名字解析。
-          byName: args.first is! NamedArgument,
-        )) {
-          // 只有后缀时要求它够长：一两个字符的尾巴（`~`、`_`）认不出是哪个键族。
-          if (head.isEmpty && tail.length < 4) continue;
-          out.putIfAbsent('$head*$tail', () => <String>{}).add(path);
+    for (final String path in _sources.keys) {
+      for (final Set<String> found in callPatterns(path).values) {
+        for (final String pattern in found) {
+          out.putIfAbsent(pattern, () => <String>{}).add(path);
         }
       }
-    });
+    }
     return out;
   }
+
+  /// [path] 里每个库层按键入口（[isPrefLibraryEntry]：读 / 写 / 删除 / 监听）调用的键能拼出的
+  /// 模式（`前缀*后缀`），按调用的方法名偏移（[PrefKeyCall.callOffset] /
+  /// [PrefDefaultLiteral.callOffset] 同一口径）索引；拆不出写死部分的调用不在结果里。
+  /// 动态键族守卫（[patterns]）、登记守卫与默认值对账都从这一份索引取（经 [prefKeyVerdict]）。
+  Map<int, Set<String>> callPatterns(String path) =>
+      _callPatterns.putIfAbsent(path, () {
+        final String? source = _sources[path];
+        if (source == null) return const <int, Set<String>>{};
+        final CompilationUnit unit = _parse(source);
+        _stringLocals = <VariableDeclaration>[
+          for (final VariableDeclarationList list
+              in _all<VariableDeclarationList>(unit))
+            if (_isPlainStringType(list.type))
+              for (final VariableDeclaration v in list.variables)
+                if (v.initializer != null) v,
+        ];
+        final Map<int, Set<String>> out = <int, Set<String>>{};
+        for (final MethodInvocation m in _all<MethodInvocation>(unit)) {
+          if (!isPrefLibraryEntry(m.methodName.name)) continue;
+          final NodeList<Argument> args = m.argumentList.arguments;
+          if (args.isEmpty) continue;
+          for (final (String head, String tail) in _affixesOf(
+            args.first.argumentExpression,
+            path: path,
+            before: m.methodName.offset,
+            depth: 0,
+            // 命名实参（`key: …`）只认字面量，不按名字解析。
+            byName: args.first is! NamedArgument,
+          )) {
+            // 只有后缀时要求它够长：一两个字符的尾巴（`~`、`_`）认不出是哪个键族。
+            if (head.isEmpty && tail.length < 4) continue;
+            out
+                .putIfAbsent(m.methodName.offset, () => <String>{})
+                .add('$head*$tail');
+          }
+        }
+        return out;
+      });
+
+  final Map<String, Map<int, Set<String>>> _callPatterns =
+      <String, Map<int, Set<String>>>{};
 
   /// [expression] 能拼出的键的（写死前缀, 写死后缀）；解析不出就是空。
   List<(String, String)> _affixesOf(
@@ -470,41 +493,6 @@ final class DynamicPrefKeyScanner {
     }
     return found;
   }
-
-  /// [path] 里每个读入口（[isPrefReadEntry]）调用的键能拼出的模式（`前缀*后缀`），按调用的
-  /// 方法名偏移（[PrefDefaultLiteral.callOffset]）索引。默认值对账用它把动态键的调用点对到
-  /// 登记的键族上；解析不出写死部分的调用不在结果里。
-  Map<int, Set<String>> readCallPatterns(String path) {
-    final String? source = _sources[path];
-    if (source == null) return const <int, Set<String>>{};
-    final CompilationUnit unit = _parse(source);
-    _stringLocals = <VariableDeclaration>[
-      for (final VariableDeclarationList list in _all<VariableDeclarationList>(
-        unit,
-      ))
-        if (_isPlainStringType(list.type))
-          for (final VariableDeclaration v in list.variables)
-            if (v.initializer != null) v,
-    ];
-    final Map<int, Set<String>> out = <int, Set<String>>{};
-    for (final MethodInvocation m in _all<MethodInvocation>(unit)) {
-      if (!isPrefReadEntry(m.methodName.name)) continue;
-      final Expression? key = _firstPositional(m);
-      if (key == null) continue;
-      for (final (String head, String tail) in _affixesOf(
-        key,
-        path: path,
-        before: m.methodName.offset,
-        depth: 0,
-      )) {
-        if (head.isEmpty && tail.length < 4) continue;
-        out
-            .putIfAbsent(m.methodName.offset, () => <String>{})
-            .add('$head*$tail');
-      }
-    }
-    return out;
-  }
 }
 
 /// 键实参的来源（[resolvePrefKeyArgument]）。
@@ -515,14 +503,44 @@ enum PrefKeyOrigin {
   /// 外层函数的参数原样转发（包装函数）：键由调用方决定。
   parameter,
 
-  /// 运行时拼出来的（插值字面量、键构造函数调用 / getter）：要靠
-  /// [DynamicPrefKeyScanner.readCallPatterns] 对到键族上，对不上就是解析不出。
+  /// 运行时拼出来的（插值字面量、键构造函数调用 / getter），或解析不成常量的标识符 / 限定名：
+  /// 要靠 [DynamicPrefKeyScanner.callPatterns] 拆出写死的前后缀交给键族守卫，拆不出就是解析
+  /// 不出（[prefKeyVerdict]）。
   dynamicKey,
 
   /// 来源不透明：实例成员、可重新赋值的局部变量、下标、由它们转一手的局部变量……
   /// 守卫看不出键是谁。
   opaque,
 }
+
+/// 守卫对一处调用点「键解出来没有」的判定（[prefKeyVerdict]）。
+enum PrefKeyVerdict {
+  /// 解析成了常量键名：查登记 / 与登记的默认值比。
+  named,
+
+  /// 动态键、拆得出写死的前后缀：交给动态键族守卫（模式必须落在登记的键族里）。
+  family,
+
+  /// 解析不出：按调用点计次，收进存量名单卡住。
+  unresolved,
+}
+
+/// 「这个调用点的键解出来没有」的**唯一判定**，登记守卫与默认值对账共用，口径不会分叉：
+/// 动态键只有在 [DynamicPrefKeyScanner.callPatterns] 对这个调用点拆出了至少一个模式时才交给
+/// 键族守卫——拆不出来的（`static final` / 实例字段作键、键构造函数体里没有字面量……）键族守卫
+/// 不会报红，与参数转发、来源不透明一样算解析不出。[familyPatterns] 是
+/// `scanner.callPatterns(path)[call.callOffset]`。
+PrefKeyVerdict prefKeyVerdict(
+  PrefKeyOrigin origin,
+  Set<String>? familyPatterns,
+) => switch (origin) {
+  PrefKeyOrigin.constant => PrefKeyVerdict.named,
+  PrefKeyOrigin.dynamicKey when familyPatterns?.isNotEmpty ?? false =>
+    PrefKeyVerdict.family,
+  PrefKeyOrigin.dynamicKey ||
+  PrefKeyOrigin.parameter ||
+  PrefKeyOrigin.opaque => PrefKeyVerdict.unresolved,
+};
 
 /// 读入口（[isPrefReadEntry]）调用点上写死的一处字面量默认值：
 /// `getPref(<键>, defaultValue: <字面量>)`，或默认值是第二个位置实参的
@@ -537,7 +555,7 @@ class PrefDefaultLiteral {
     required this.literal,
   });
 
-  /// 读入口方法名的偏移（与 [DynamicPrefKeyScanner.readCallPatterns] 的索引同一口径）。
+  /// 读入口方法名的偏移（与 [DynamicPrefKeyScanner.callPatterns] 的索引同一口径）。
   final int callOffset;
 
   /// 调用点所在的声明路径（[enclosingDeclarationPath]，如 `Repo.load`）：与文件路径、
@@ -621,7 +639,7 @@ String? _defaultLiteralOf(MethodInvocation call) {
 ///    外层函数 / 闭包的形参 → [PrefKeyOrigin.parameter]；for-in 循环变量、模式变量、catch
 ///    参数 → [PrefKeyOrigin.opaque]；
 ///  - 插值字面量、调用、解析不成常量的标识符 / 限定名 → [PrefKeyOrigin.dynamicKey]
-///    （由 [DynamicPrefKeyScanner.readCallPatterns] 再判能不能对到键族）；
+///    （由 [prefKeyVerdict] 按 [DynamicPrefKeyScanner.callPatterns] 再判拆不拆得出键族）；
 ///  - 其余（下标、`this.x`、条件表达式……）→ [PrefKeyOrigin.opaque]。
 ({PrefKeyOrigin origin, List<String> keys}) resolvePrefKeyArgument(
   Expression keyArg, {

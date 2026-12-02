@@ -32,5 +32,13 @@
   转发包装、实例成员作键、批量写的 Map 字面量等），双向逐项比次数，上面四种写法都作为新增报红；dynamicKey 仍归动态键族守卫。
   名字登记表 `lib/src/models/preference_keys.dart` 改按完整相对路径跳过，同名后缀的新文件照扫。**F2 落地时这份名单与
   `_kUnverifiableDefaultSites` 一起清零。**
+- **进展（PR #4818 第四次复审后）**：上一段的「dynamicKey 仍归动态键族守卫」是缺口：键族守卫只查拆得出写死前后缀的调用点，拆不出的
+  不产出模式、不会报红，登记守卫却无条件放过它（复审在 `lib/src/` 放探针实测：`static final String _kX = '…'; setPref(_kX, …)`、
+  不带 `this.` 的实例字段 `setPref(_field, …)`、体里没有字面量的键构造函数 `setPref(_keyOf(o), …)`、`getPref(_field)` 四种写法全绿）。
+  现「这个调用点的键解出来没有」只判一次：`fushi/test/helpers/pref_key_source_scan.dart` 的 `prefKeyVerdict`，按
+  `DynamicPrefKeyScanner.callPatterns`（按调用偏移的唯一模式索引，键族守卫的 `patterns()` 也由它汇总）判，dynamicKey 只有拆出至少一个
+  模式才交给键族守卫，拆不出的与 opaque / parameter 一样计次；登记守卫与默认值对账都走它。存量这类调用点（经 `PositionPrefKeys` /
+  `scope.key(…)` / 实例字段 / 前后缀全是变量的插值拼的键等）补进 `_kUnresolvedKeySites`（现 208 条、220 处，新增 124 条、134 处都是
+  原本就漏过的存量，不是新代码），上面四种写法都作为名单新增报红。**这类缺口同样等 F2 落地时清零。**
 - **备注**：在 F2 之前，新增带键形参的包装函数时，调用点改用 `prefOf` / `setPref*` 直接写键（或把包装的形参改成
   已登记的 `PrefKey` 常量），不要新增收裸字符串键的包装。
