@@ -610,6 +610,59 @@ void main() {
         ),
         isEmpty,
       );
+      // 每种认得出的调用形态里，绑到被转发形参上的参数表都按 git 顶层读：里面的
+      // config / -c 照样登记（判红），干净不是因为没人读。
+      const String cfg = "'config', 'alias.x', '!dart x'";
+      const String gitN =
+          'Future<ProcessResult> gitN({required String dir, '
+          'required List<String> args}) =>\n'
+          "    Process.run('git', args, workingDirectory: dir);\n";
+      const String gitRun =
+          'fn git_run(args: &[&str]) {\n'
+          '    Command::new("git").args(args).status();\n}\n';
+      for (final String src in <String>[
+        '${gitAt}void main() { gitAt.call(<String>[$cfg]); }',
+        '${gitAt}void main() { gitAt?.call(<String>[$cfg]); }',
+        'Future<ProcessResult> gitAt<T>(List<String> args) =>\n'
+            "    Process.run('git', args);\n"
+            'void main() { gitAt<int>(<String>[$cfg]); }',
+        "${gitN}void main() { gitN(dir: '.', args: <String>[$cfg]); }",
+        "${gitN}void main() { gitN.call(args: [$cfg], dir: '.'); }",
+        '${runGit}_run_git(args=[$cfg])',
+        'def run_git(cwd, args):\n'
+            '    return subprocess.run(["git"] + args, cwd=cwd)\n\n\n'
+            "run_git(cwd='.', args=[$cfg])",
+        '${gitRun}fn main() { git_run(&[$cfg]); }',
+        '${gitRun}fn main() { git_run(vec![$cfg]); }',
+        '${gitRun}fn main() { git_run(&vec![$cfg]); }',
+        'Future<ProcessResult> gitAt3(String a, String b, List<String> args) =>'
+            "\n    Process.run('git', args);\n"
+            "void main() { gitAt3('x', 'y', <String>[$cfg]); }",
+        // 变参包装：git 的顶层从第一个变参实参起，前面隔着全局选项照样读到。
+        'def git(*args):\n    return subprocess.run(["git", *args])\n\n\n'
+            "git('-C', 'd', $cfg)",
+        "${gitAt}void main() { gitAt.call(<String>['-c', 'alias.x=!dart x', "
+            "'status']); }",
+        // 插值字符串里的括号不挡住往回找参数表的开括号。
+        "void main() { Process.runSync('git', <String>['--git-dir=\${d}', "
+            '$cfg]); }',
+      ]) {
+        expect(
+          commandsOf(src),
+          containsPair('alias.x', '!dart x'),
+          reason: src,
+        );
+      }
+      // 绑到的参数表里的展开 / 子命令变量同样按转发判（所在函数不是包装就红）。
+      for (final String src in <String>[
+        '${gitAt}void zz(List<String> a) { gitAt.call(<String>[...a]); }',
+        '${gitAt}void zz(String s) { gitAt<int>(<String>[s, "k", "v"]); }',
+        '${gitRun}fn zz(s: &str) { git_run(&[s, "k", "v"]); }',
+        "void zz(String d, List<String> a) { Process.runSync('git', "
+            "<String>['--git-dir=\${d}', ...a]); }",
+      ]) {
+        expect(problemsOf(src), isNotEmpty, reason: src);
+      }
       for (final String src in <String>[
         'from tool.helpers import run_git\n'
             "run_git(['status'])",
@@ -2507,38 +2560,43 @@ void _scanWrapperCalls(
   final Set<String> reported = <String>{};
   int size() =>
       scan.wrappers.values.fold(0, (int n, Set<GitForward> s) => n + s.length);
-  void check(_CallArg a, GitForward f, {required bool variadic}) {
+  // 绑定结果是读这一处 git 参数的唯一依据：绑到被转发形参上的参数表 / 变参
+  // 实参交给同一个读取器（[_readGitList] / [_readGitCallArgs]）按 git 顶层读，
+  // 不指望别的扫描恰好在这个位置认出它；读不出来的一律交 [_judgeOpaque]。
+  void check(_CallArg a, GitForward f, int open, {required bool variadic}) {
     if (!seen.add(a.start)) return;
     final String line = _lineAt(src, a.start);
-    if (a.splat == 0 && (f.word || variadic)) {
-      // 落到 git 子命令位置上的字符串字面量：`config` / `-c` / `--config-env`
-      // 必须正好在 [_scanArgLists] 认得出的位置上（否则键值没人读）；子命令词
-      // 不许是选项（选项后面的实参又会落到子命令位置上，调用点看不到）。
+    if (variadic) {
+      _readGitCallArgs(src, open, a.start, scan);
+      return;
+    }
+    if (f.word && a.splat == 0) {
+      // 子命令词转发：调用点上传的必须是不以 `-` 开头的字符串字面量（选项后面
+      // 的实参会落到子命令位置上，调用点看不到）；是 `config` 时后面的实参就是
+      // 它的键值，按同一个读取器读。
       final String? word = RegExp(
         r'''^r?(['"])([^'"\\$]*)\1$''',
       ).firstMatch(a.value)?.group(2);
-      if (word != null &&
-          RegExp(r'^(?:config|-c|--config-env)$').hasMatch(word) &&
-          !_atGitTopLevel(src, a.start)) {
-        scan.problems.add(
-          '调用转发 git 参数的包装时把 $word 传进 git 的子命令位置，'
-          '登记面认不出后面的键值（直接写成 git 调用的参数表）：$line',
-        );
-        return;
-      }
-      if (f.word && word != null && word.startsWith('-')) {
+      if (word != null && word.startsWith('-')) {
         scan.problems.add(
           '转发给 git 子命令位置的形参 ${f.param} 收到的是选项 $word，'
           '后面的实参会落到子命令位置上、调用点看不出来：$line',
         );
         return;
       }
-      if (f.word ? word != null : _quotedAt(src, a.start)) return;
-    } else if (a.splat == 0 &&
-        RegExp(
-          r'^(?:const\s*|&\s*|vec!\s*|&\s*vec!\s*)?(?:<String>\s*)?\[',
-        ).hasMatch(a.value)) {
-      return;
+      if (word == 'config') {
+        _readGitCallArgs(src, open, a.start, scan);
+        return;
+      }
+      if (word != null) return;
+    } else if (!f.word && a.splat == 0) {
+      final RegExpMatch? list = RegExp(
+        r'^(?:const\s*|&\s*|vec!\s*|&\s*vec!\s*)?(?:<String>\s*)?\[',
+      ).firstMatch(a.value);
+      if (list != null) {
+        _readGitList(src, a.start + list.end - 1, scan);
+        return;
+      }
     }
     final String? ident = RegExp(
       r'^(?:list\(|tuple\(|str\()?([A-Za-z_]\w*)\)?$',
@@ -2604,7 +2662,9 @@ void _scanWrapperCalls(
           if (b.problem != null && reported.add('${m.start} ${b.problem}')) {
             scan.problems.add('调用 ${w.key}(…) 时${b.problem}：$line');
           }
-          if (b.value != null) check(b.value!, f, variadic: b.variadic);
+          if (b.value != null) {
+            check(b.value!, f, open, variadic: b.variadic);
+          }
         }
         if (mismatches.length == w.value.length &&
             reported.add('${m.start} unbound')) {
@@ -2666,6 +2726,10 @@ class GitConfigScan {
 
   /// 这份源码里把自己的形参原样转给 git 的包装（[_judgeOpaque] 推出来的）。
   final GitWrappers wrappers = <String, Set<GitForward>>{};
+
+  /// 已经按 git 参数读过的参数表 / 实参表（开括号偏移，见 [_readGitList]）：
+  /// 直接交给 git 的表与绑到包装上的表走同一个读取器，同一张表只读一次。
+  final Set<int> _listsRead = <int>{};
 }
 
 /// [judgeGitConfigWrites] 的结果。
@@ -3135,6 +3199,15 @@ int _gitListOpen(String src, int at) {
   int open = -1;
   for (int i = at - 1; i >= 0 && at - i < 2000; i--) {
     final String c = src[i];
+    if (c == "'" || c == '"') {
+      // 往回整段跳过同一行里的字符串字面量：插值 `'--git-dir=${d}'` 里的括号
+      // 不是参数表的括号（否则停在 `${` 上，后面的展开 / config 没人读）。
+      final int q = src.lastIndexOf(c, i - 1);
+      if (q >= 0 && !src.substring(q, i).contains('\n')) {
+        i = q;
+        continue;
+      }
+    }
     if (c == ']' || c == ')') depth++;
     if (c == '(' && depth == 0 && i > 0 && src[i - 1] == '@') {
       final String before = src.substring(i < 201 ? 0 : i - 201, i - 1);
@@ -3184,7 +3257,19 @@ bool _isGitList(String src, int open) {
     64,
     newlineSeparates: ps,
   );
-  final bool call = src[open] == '(' && !ps;
+  return (els, _subcommandIndex(src, els, leadArg: src[open] == '(' && !ps));
+}
+
+/// git 收到的参数 [els] 里子命令位置的下标（规则见 [_gitSubcommandAt]）。
+/// [leadArg]：第一个非字符串元素是仓库 / 目录（名字带 git 的变参调用）。
+/// [visit] 收到子命令之前每个顶层元素的下标（带值的全局选项只给选项本身）：
+/// 读 `-c` / `--config-env` / 展开与算子命令位置用同一套步进，不另走一遍。
+int _subcommandIndex(
+  String src,
+  List<_Element> els, {
+  required bool leadArg,
+  void Function(int j)? visit,
+}) {
   int j = 0;
   if (els.isNotEmpty && RegExp(r'^git(?:\.exe)?$').hasMatch(els.first.text)) {
     j = 1;
@@ -3193,21 +3278,143 @@ bool _isGitList(String src, int open) {
   while (j < els.length) {
     final _Element e = els[j];
     if (e.literal) {
-      if (!e.text.startsWith('-')) return (els, j);
+      if (!e.text.startsWith('-')) return j;
+      visit?.call(j);
       j += _gitGlobalOptionsWithArg.contains(e.text) ? 2 : 1;
       continue;
     }
     final bool quoted = _quotedAt(src, e.start);
     if (RegExp(r'^(?:\*|\.\.\.)').hasMatch(e.text) ||
         (quoted && e.text.startsWith('-')) ||
-        (call && !quoted && !leadSkipped)) {
-      leadSkipped = leadSkipped || call;
+        (leadArg && !quoted && !leadSkipped)) {
+      leadSkipped = leadSkipped || leadArg;
+      visit?.call(j);
       j++;
       continue;
     }
-    return (els, j);
+    return j;
   }
-  return (els, els.length);
+  return els.length;
+}
+
+/// 读 [open] 处交给 git 的参数表（`[`、PowerShell `@(` 的 `(`、名字带 git 的
+/// 变参调用的 `(`）。直接交给 git 的表（[_scanArgLists]、
+/// [_scanOpaqueArgSources] 找到的）与绑到包装被转发形参上的表
+/// （[_scanWrapperCalls]）都只经这里读，判据只有一套；同一张表只读一次。
+/// 表没有闭合（读不出元素）判红。
+void _readGitList(String src, int open, GitConfigScan scan) {
+  if (!scan._listsRead.add(open)) return;
+  if (!_closes(src, open)) {
+    scan.problems.add('参数表没有闭合，读不出 git 收到什么：${_lineAt(src, open)}');
+    return;
+  }
+  final bool ps = _isPsArray(src, open);
+  _readGitArgs(
+    src,
+    _elementsFrom(src, open + 1, 64, newlineSeparates: ps),
+    scan,
+    leadArg: src[open] == '(' && !ps,
+  );
+}
+
+/// [open] 处的 `(` / `[` 有配对的闭括号（各种括号按嵌套配，引号里的不算）。
+bool _closes(String src, int open) {
+  int depth = 0;
+  String? quote;
+  for (int i = open; i < src.length; i++) {
+    final String c = src[i];
+    if (quote != null) {
+      if (c == r'\') {
+        i++;
+      } else if (c == quote || c == '\n') {
+        quote = null;
+      }
+      continue;
+    }
+    if (c == "'" || c == '"') {
+      quote = c;
+    } else if ('([{'.contains(c)) {
+      depth++;
+    } else if (')]}'.contains(c)) {
+      depth--;
+      if (depth == 0) return true;
+    }
+  }
+  return false;
+}
+
+/// 读包装调用 `(` 在 [open] 的实参表里、从 [from] 起的位置实参：变参包装把
+/// 它们原样排在 git 的顶层（`self.git.call('-C', d, 'config', …)`），子命令词
+/// 转发收到 `config` 时后面的实参就是它的键值。关键字 / 命名实参与 `**kw` 不是
+/// git 的参数，跳过。
+void _readGitCallArgs(String src, int open, int from, GitConfigScan scan) {
+  if (!scan._listsRead.add(open)) return;
+  final RegExp named = RegExp(r'^(?:\*\*|[A-Za-z_]\w*\s*(?::(?!:)|=(?![=>])))');
+  _readGitArgs(
+    src,
+    _elementsFrom(src, open + 1, 64)
+        .where((_Element e) => e.start >= from && !named.hasMatch(e.text))
+        .toList(),
+    scan,
+    leadArg: false,
+  );
+}
+
+/// git 收到的参数 [els]：子命令之前的 `-c 键=值` 登记、`--config-env` 判红、
+/// 展开按 [_judgeOpaque] 判；子命令是 `config` 就按 [_scanConfigElements] 读
+/// 键值，子命令是变量也按 [_judgeOpaque] 判（放行的记成子命令词转发）。
+void _readGitArgs(
+  String src,
+  List<_Element> els,
+  GitConfigScan scan, {
+  required bool leadArg,
+}) {
+  final int sub = _subcommandIndex(
+    src,
+    els,
+    leadArg: leadArg,
+    visit: (int j) {
+      final _Element e = els[j];
+      final String line = _lineAt(src, e.start);
+      final RegExpMatch? spread = RegExp(
+        r'^(?:\*|\.\.\.\??)\s*(?:list\(|tuple\()?([A-Za-z_]\w*)?',
+      ).firstMatch(e.text);
+      if (spread != null) {
+        _judgeOpaque(src, e.start, line, spread.group(1), scan);
+      } else if (e.literal && e.text == '-c') {
+        if (j + 1 >= els.length) {
+          scan.problems.add('认不出 git -c 的键名：$line');
+        } else {
+          _addInline(
+            els[j + 1].text,
+            literal: els[j + 1].literal,
+            line: line,
+            scan: scan,
+          );
+        }
+      } else if (e.text == '--config-env' ||
+          e.text.startsWith('--config-env=')) {
+        scan.problems.add('git --config-env 的值来自环境变量，看不出 git 会跑什么：$line');
+      }
+    },
+  );
+  if (sub >= els.length) return;
+  final _Element e = els[sub];
+  final String line = _lineAt(src, e.start);
+  if (!e.literal) {
+    _judgeOpaque(
+      src,
+      e.start,
+      line,
+      RegExp(
+        r'^(?:str\(|String\()?\$?([A-Za-z_]\w*)\)?$',
+      ).firstMatch(e.text)?.group(1),
+      scan,
+      word: true,
+    );
+  } else if (e.text == 'config') {
+    _scanConfigElements(els.sublist(sub + 1), line: line, scan: scan);
+  }
 }
 
 String _lineAt(String src, int at) {
@@ -3227,29 +3434,7 @@ void _scanArgLists(String src, GitConfigScan scan) {
   ).allMatches(src)) {
     final String line = _lineAt(src, m.start);
     if (line.startsWith('//') || !_atGitTopLevel(src, m.start)) continue;
-    final List<_Element> els = _elementsFrom(
-      src,
-      m.end,
-      8,
-      newlineSeparates: _isPsArray(src, _gitListOpen(src, m.start)),
-    );
-    switch (m.group(2)) {
-      case '--config-env':
-        scan.problems.add('git --config-env 的值来自环境变量，看不出 git 会跑什么：$line');
-      case '-c':
-        if (els.isEmpty) {
-          scan.problems.add('认不出 git -c 的键名：$line');
-        } else {
-          _addInline(
-            els.first.text,
-            literal: els.first.literal,
-            line: line,
-            scan: scan,
-          );
-        }
-      case 'config':
-        _scanConfigElements(els, line: line, scan: scan);
-    }
+    _readGitList(src, _gitListOpen(src, m.start), scan);
   }
 }
 
@@ -3326,8 +3511,7 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
     final String line = _lineAt(src, m.start);
     if (line.startsWith('//') || line.startsWith('#')) continue;
     if (_insideQuotes(src, m.start) || !_atGitTopLevel(src, m.start)) continue;
-    final String? name = ident.matchAsPrefix(src, m.end)?.group(1);
-    _judgeOpaque(src, m.start, line, name, scan);
+    _readGitList(src, _gitListOpen(src, m.start), scan);
   }
   // 子命令位置上是变量（`['git', sub, '-z', *args]` 的 `sub`、
   // `<String>[cmd, ...rest]`）：子命令本身看不出来（可能就是 `config`）。按同一条
@@ -3362,19 +3546,7 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
           : (paren < 80 ? 0 : paren - 80) + callee.start;
       if (_definitionAt(src, at, paren)) continue;
     }
-    final (List<_Element> els, int sub) = _gitSubcommandAt(src, open);
-    if (sub >= els.length || els[sub].literal) continue;
-    final _Element e = els[sub];
-    _judgeOpaque(
-      src,
-      e.start,
-      _lineAt(src, e.start),
-      RegExp(
-        r'^(?:str\(|String\()?\$?([A-Za-z_]\w*)\)?$',
-      ).firstMatch(e.text)?.group(1),
-      scan,
-      word: true,
-    );
+    _readGitList(src, open, scan);
   }
 }
 

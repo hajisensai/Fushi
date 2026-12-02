@@ -6,5 +6,7 @@
   - shell / PowerShell 包装不按 import 跨文件追（`_fileKey`，`:1912`）：`. ./lib.ps1` / `source lib.sh` 引入的包装，调用点只靠命令词扫描（`_commandWordCall`，`:2439`，名字带 git 才按 git 扫）。
   - 包装经对象字段间接传（`self.runner = git` 之后 `self.runner(…)`）：赋值那一处按「当成值传走」判红，但同一对象上已有的别名字段不追。
 - **[ ] ① 未修复** — 根本解是让扫描器按文件语言分词：`scanGitConfigRegistrations` 收文件路径，按扩展名选 Dart / Python / JS / Rust / shell / PowerShell 各自的注释与字符串规则（`//` 只在 C 系语言是注释、`#` 只在 Python / shell / PowerShell 是注释、Rust 的生命周期与字符字面量分开认），`_callArgs` 与 `_nonCodeMask` 共用同一个按语言的词法器；shell / PowerShell 的 `source` / 点源引入纳入 `_importKeys`。要动的是整套扫描器的入口签名与所有解析器自测（它们现在按「不知道语言」调），留待单独一轮做。
-- **[ ] ② 未加自动化测试** — 按语言分词后，解析器自测补：Python `x = a // b; zz(…)` 同行的转发判红、Rust 两个生命周期之间的包装调用判红、PowerShell 点源引入的包装调用点按转发判。
-- **备注**：这些边界都只会让包装名的个别出现「不判」，不会把已经认出的注册命令放行；BUG-5749 的钩子块自己清 git 变量（实跑 ④）兜住漏网的后果。
+- **[ ] ② 未加自动化测试** — 按语言分词后，解析器自测补：Python `x = a // b; zz(…)` 同行的转发判红、Rust 两个生命周期之间的包装调用判红、PowerShell 点源引入的包装调用点按转发判；外加下面两条实测反例作回归用例（断言 `merge.z.driver` 出现在 commands 里、判红）：
+  - Python：`def zz(a):\n    x = 7 // 2; return _run_git(a)`（`_run_git` 是 `subprocess.run(["git"] + args)` 的转发包装），再 `zz(['config', 'merge.z.driver', 'dart z'])`。
+  - Dart：`void zz(List<String> a) { final s = #sym; gitAt(a); }`（`gitAt` 是 `Process.run('git', args)` 的转发包装），再 `zz(<String>['config', 'merge.z.driver', 'dart z'])`。
+- **备注**：这些边界会让包装名的个别出现「不判」，而一处转发没被判到，外层函数就不会被推成包装，它的调用点也就不按包装扫——**调用点上的整条注册命令随之漏掉**。PR #4771 第六轮复审实测：上面两条反例里名字不带 git 的转发包装 `zz` 都没被判，`zz([...'merge.z.driver', 'dart z'])` 静默放行（0 problems，COMMANDS 为空）。全仓当前没有这种写法；BUG-5749 的钩子块自己清 git 变量（实跑 ④）只兜住「漏网的驱动跑起来时看不到 `GIT_DIR`」，不兜住登记面漏登。

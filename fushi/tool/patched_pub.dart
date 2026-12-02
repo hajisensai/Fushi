@@ -271,15 +271,15 @@ List<PatchTarget> readTargets(String repoRoot) {
       '$repoRoot/ci/patches/hosted',
       '$link-',
     );
-    final List<Directory> git = _dirsWithPrefix(
+    final List<Directory> gitDirs = _dirsWithPrefix(
       '$repoRoot/ci/patches/git',
       '$link-',
     );
-    if (hosted.length + git.length != 1) {
+    if (hosted.length + gitDirs.length != 1) {
       throw PatchedPubException(
         'pubspec.yaml overrides a package with path $kLinkDir/$link, which needs exactly one '
         'ci/patches/hosted/$link-<version>/ or ci/patches/git/$link-<sha>/ (found '
-        '${<Directory>[...hosted, ...git].map(_baseName).join(', ')})',
+        '${<Directory>[...hosted, ...gitDirs].map(_baseName).join(', ')})',
       );
     }
     if (hosted.isNotEmpty) {
@@ -295,8 +295,10 @@ List<PatchTarget> readTargets(String repoRoot) {
         HostedTarget(link, hosted.single, id.substring(link.length + 1), sha),
       );
     } else {
-      final String sha = _baseName(git.single).substring(link.length + 1);
-      targets.add(GitTarget(link, git.single, sha, gitUrlFor(repoRoot, link)));
+      final String sha = _baseName(gitDirs.single).substring(link.length + 1);
+      targets.add(
+        GitTarget(link, gitDirs.single, sha, gitUrlFor(repoRoot, link)),
+      );
     }
   }
   return targets;
