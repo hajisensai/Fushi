@@ -21,7 +21,8 @@
 >
 > 每条 bug 文件里：
 > - **是真 bug** → 记报告日期、根因 `file:line`，然后：
->   - **① 修复**（根因修，不补丁），完成后把 `[ ] ①` 改成 `[x] ①`，记提交哈希。
+>   - **① 修复**（根因修，不补丁），完成后把 `[ ] ①` 改成 `[x] ①`，记提交哈希。① 可以分几行记（已修部分 / 余项），
+>     但**只要还有一行 `[ ] ①` 就算未修**（索引与反馈同步同一口径）；余项要另开一轮做的，拆成新号。
 >   - **② 增加自动化测试**（最强可落地层：真 widget 行为 / CSS 生成器 / 源码扫描守卫；
 >     纯视觉像素只能设备截图兜底并注明），完成后把 `[ ] ②` 改成 `[x] ②`，记测试文件。
 > - **不是真 bug / 无法复现** → 也建一条，标「未复现」并说明，不勾 ① ②。
@@ -36,10 +37,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4971 条。点号进各自文件。
+> 共 4972 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5778](bugs/BUG-5778-fushi-database-subclass-overrides.md) | 🚧 | 🚧 | fushi-database-subclass-overrides |
 | [BUG-5775](bugs/BUG-5775-home-video-uid-refresh-tests-red.md) | 🚧 | 🚧 | home-video-uid-refresh-tests-red |
 | [BUG-5768](bugs/BUG-5768-fushi-database-not-final.md) | ✅ | ✅ | fushi-database-not-final |
 | [BUG-5765](bugs/BUG-5765-lints-dynamic-calls-invisible.md) | ✅ | ✅ | lints-dynamic-calls-invisible |
@@ -1519,7 +1521,7 @@
 | [BUG-3891](bugs/BUG-3891-vn-sentence-mode-image-pause.md) | ✅ | ✅ | VN 按句分屏时有声书跨插图不停留；图片停留秒数不能自定义 |
 | [BUG-3890](bugs/BUG-3890-apkg-reimport-deleted-notes-changed-notetype.md) | ✅ | ✅ | apkg-reimport-deleted-notes-changed-notetype |
 | [BUG-3889](bugs/BUG-3889-popup-headword-drag-copy.md) | ✅ | ✅ | 查词弹窗拖选词头后 Ctrl+C 复制不了 |
-| [BUG-3888](bugs/BUG-3888-video-subtitle-list-toggle-jank.md) | ✅ | ✅ | video-subtitle-list-toggle-jank |
+| [BUG-3888](bugs/BUG-3888-video-subtitle-list-toggle-jank.md) | 🚧 | ✅ | video-subtitle-list-toggle-jank |
 | [BUG-3887](bugs/BUG-3887-dictionary-download-background-keep-alive.md) | ✅ | ✅ | 推荐词典下载 / 词典自动更新切到后台就停（Android + iOS） |
 | [BUG-3886](bugs/BUG-3886-eink-highlight-line-clipped-at-ruby-emphasis.md) | ✅ | ✅ | 墨水屏跟读线在注音 / 着重号处断开、字形被切（VN） |
 | [BUG-3885](bugs/BUG-3885-music-player-no-volume-and-bar-close.md) | ✅ | ✅ | music-player-no-volume-and-bar-close |

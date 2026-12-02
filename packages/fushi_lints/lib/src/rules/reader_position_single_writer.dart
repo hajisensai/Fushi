@@ -75,7 +75,7 @@ import 'sql_text.dart';
 /// action 带一次性票据（只能跑一次、事务调用返回后作废，重放抛
 /// `ReaderProgressActionReplayed`，`reader_progress_store_test.dart` 守）。剩下的是库外
 /// 子类压掉 `@nonVirtual` 后在事务外**只跑一次** action：写入照常裁决、照常广播，丢的
-/// 只是原子性；`FushiDatabase` 改 `final` 才能编译期堵死，见 BUG-5768。
+/// 只是原子性；`FushiDatabase` 改 `final` 才能编译期堵死，见 BUG-5778。
 ///
 /// **dynamic 调用**：判据按解析出的元素认，`dynamic` 接收者上的成员访问没有元素。进度仓
 /// 文件里一律不许 dynamic 成员访问（[ReaderPositionWriters.unmarkedKind]：

@@ -57,6 +57,8 @@ describe('parseBugFile（与 tool/bug.dart statusIcons 同口径）', () => {
     expect(parseBugFile('BUG-1-a.md', bugText(1, '甲', { reality: '❌ 未复现（无日志）' })).state).toBe('dropped');
     // 勾了 ① 的即使写了 ❌ 也按 fixed。
     expect(parseBugFile('BUG-1-a.md', bugText(1, '甲', { fixed: true, reality: '❌ 非 bug' })).state).toBe('fixed');
+    // 分几行记 ①：还有一行 `[ ] ①`（余项）就仍是 open，不随已修的那行结案。
+    expect(parseBugFile('BUG-3.md', '## BUG-003 · 部分\n- **[x] ① 已修部分** — a\n- **[ ] ① 余项** — b\n').state).toBe('open');
     expect(parseBugFile('BUG-2.md', '## BUG-002 · 仅记录\n- **备注**：x\n').state).toBe('record');
     expect(parseBugFile('BUG-2.md', '没有标题\n')).toBeNull();
     const p = parseBugFile('BUG-007-x.md', '## BUG-007 · 标题\r\n- **[ ] ① 未修复** —\r\n');
