@@ -1,0 +1,11 @@
+## BUG-5750 · Anki import decodes the whole fushi-ext into the UI isolate heap even when scheduling is off
+- **报告**：2026-12-01（用户转来的第三方反馈：导入一个 2.6 GB 的 Fushi 导出包时电脑卡死 / 应用无响应）
+- **真实性**：✅ 真 bug。实测包：24,664 笔记、145,239 媒体、fushi-ext 378 MB（logs 349 MB / 663,713 条，logCards 37 MB，revlogIds 18 MB）。根因两处：
+  - `packages/fushi_engine/lib/srs/apkg/srs_anki_package.dart` `_parseFushiExt`：注释写「媒体清单 / fushi-ext 很小，一次读出」，整条 `jsonDecode(utf8.decode(raw))` 成对象图。只打开包这一步进程峰值就 3.3～4.0 GB。
+  - `packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart` `_readExt`：在 UI isolate 上把全部日志同步建成 `SrsReviewLog`（无头实测 2.3 s 不出帧），存进 `_extLogsByCard` / `_extRevlogIds` / `_extLogCards` 直到导入结束；「不含学习进度」（默认）导入根本不读这些日志，照样全建。常驻的数 GB 堆让 UI isolate 每次 GC 都变慢，导入全程卡顿；内存吃紧的机器上整机换页、应用看似卡死（同机 99% 内存占用时实测卡在 13,215 张卡、CPU 归零；内存充足时同一包 debug 版 19 分钟导完，峰值 4.1 GB，结束才回落到 1.2 GB）。
+- **[ ] ① 未修复** — 方案（本分支 `fix/apkg-import-ext-memory`）：新增 `srs_fushi_ext.dart`。打开包的后台 isolate 里把 fushi-ext 流式解到工作目录，只按字节扫 JSON 结构（`_JsonScan`），小部分（牌组设置 / 笔记出处 / 笔记创建时刻）照常解码；日志三项只有含学习进度的导入（`openFile(extLogs: options.withScheduling)`）才处理，而且不建对象图：建「Anki 卡 id → 日志字节区间」的紧凑索引（TypedData 列，约 20 B / 条），`_importCardSchedule` 导到哪张卡才 `forCard` 从文件读出那张卡的日志解码；`revlogIds` 的值集合存成有序 `Int64List` 二分判重。不要日志时解出的文件随即删除。导出格式不变（流式导出早已是 `_ExtWriter`）。
+- **[ ] ② 未加自动化测试** — `packages/fushi_engine/test/srs/apkg/srs_fushi_ext_test.dart`（不要日志时不建索引、按卡分组与原顺序、revlogId / logCards 标记、`revlogIds` 全部值判重、版本不认识、坏 JSON、文件来源、`openFile` 不含进度时删掉解出的文件）；既有往返 / 伪造包测试改为经 `fushiExtJsonOf` 读原始 JSON。
+- **备注**：
+  - 「不含学习进度」导入不再校验日志元素本身是否合法 JSON（只校验整体结构）：这些日志不导入，坏了也不影响结果；含学习进度时与以前一样，坏日志让整个包判坏。
+  - 该实测包本身不一致：所有卡都是新卡、Anki revlog 为空，fushi-ext 却带着全部 66 万条历史（现版导出不含进度时不写日志，见 `srs_apkg_export.dart` `if (asNew) continue;`，2026-10-20 起）。多半是导出后被改过或来自旧工具；正因为这样，跳过不用的日志在它身上收益最大。
+  - 笔记段 99.5% 的时间在原生 `import_drafts`（约 0.7 ms / 条修改记录），另行剖析。

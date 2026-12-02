@@ -216,7 +216,7 @@ void main() {
       });
       final Directory mediaDir = Directory('${tmp.path}/media')..createSync();
       final Directory storedMedia = Directory('${cache.path}/media');
-      Future<String> storeMedia(String name, Uint8List b) async {
+      Future<String> storeMedia(String name, Uint8List b, String _) async {
         File('${mediaDir.path}/$name').writeAsBytesSync(b);
         return name;
       }
@@ -257,7 +257,7 @@ void main() {
         await importAnkiPackageFile(
           store: s,
           file: legacy,
-          storeMedia: (String name, Uint8List b) async {
+          storeMedia: (String name, Uint8List b, String _) async {
             File('${storedMedia.path}/$name').writeAsBytesSync(b);
             return name;
           },

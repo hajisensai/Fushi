@@ -311,6 +311,15 @@ Uint8List buildLegacyCollection({
   db.execute('COMMIT');
 });
 
+/// 包里 fushi-ext 条目的原始 JSON（测试改写 / 断言导出内容用；导入端不再把它解成整张对象图，见 BUG-5750）。
+Map<String, Object?> fushiExtJsonOf(Uint8List pkg) {
+  final ArchiveFile? f = ZipDecoder().decodeBytes(pkg).findFile('fushi-ext');
+  if (f == null) throw StateError('no fushi-ext in package');
+  return (jsonDecode(utf8.decode(f.content as List<int>))
+          as Map<Object?, Object?>)
+      .cast<String, Object?>();
+}
+
 /// 打 zip。
 Uint8List zipOf(Map<String, List<int>> entries) {
   final Archive a = Archive();

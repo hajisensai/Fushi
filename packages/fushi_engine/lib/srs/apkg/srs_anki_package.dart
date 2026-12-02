@@ -17,6 +17,8 @@ import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:fushi_engine/srs/apkg/anki_collection_db.dart';
+import 'package:fushi_engine/srs/apkg/srs_fushi_ext.dart';
+import 'package:fushi_engine/srs/apkg/srs_media_source.dart';
 import 'package:fushi_engine/srs/apkg/srs_protobuf.dart';
 import 'package:fushi_engine/srs/apkg/srs_zip_file_reader.dart';
 
@@ -45,7 +47,8 @@ typedef SrsZstdFileDecoder = bool Function(String inPath, String outPath);
 
 const List<int> _zstdMagic = <int>[0x28, 0xB5, 0x2F, 0xFD];
 
-bool _isZstd(Uint8List b) =>
+/// [b] 是不是以 zstd 帧魔数开头。
+bool srsIsZstdFrame(Uint8List b) =>
     b.length >= 4 &&
     b[0] == _zstdMagic[0] &&
     b[1] == _zstdMagic[1] &&
@@ -55,19 +58,16 @@ bool _isZstd(Uint8List b) =>
 /// fushi-ext 条目名（Fushi 导出时附带的完整日志与设置）。
 const String srsFushiExtEntry = 'fushi-ext';
 
-/// 按条目名取一个原始媒体文件（没有返回 null）。异步：本机 Anki 媒体目录的文件读不能卡 UI isolate。
-typedef SrsAnkiMediaEntryLoader = Future<Uint8List?> Function(String entry);
-
 /// 解开的包。
 ///
 /// 两种来源：[open] 解 .apkg / .colpkg 压缩包；[fromCollectionFolder] 是本机 Anki
 /// 用户数据目录里的「活集合」（collection.anki2 的快照 + collection.media 平铺目录，
-/// 见 anki_collection_snapshot.dart）。导入流程只经 [mediaIndex] / [mediaBytes] /
+/// 见 anki_collection_snapshot.dart）。导入流程只经 [mediaIndex] / [mediaSource] / [mediaBytes] /
 /// [fushiExt] / [latestFormat] 读来源，两种来源走同一条导入路径。
 class SrsAnkiPackage {
   SrsAnkiPackage._(
-    this._loadEntry,
-    this._zstd,
+    this.mediaSource,
+    this.zstd,
     this.collectionBytes,
     this.latestFormat,
     this.mediaIndex,
@@ -82,9 +82,9 @@ class SrsAnkiPackage {
   /// 不把几百 MB 的集合读进内存再写回临时文件。
   factory SrsAnkiPackage.fromCollectionFolder({
     required Map<String, String> mediaIndex,
-    required SrsAnkiMediaEntryLoader loadEntry,
+    required SrsFolderMediaSource source,
   }) => SrsAnkiPackage._(
-    loadEntry,
+    source,
     _noZstd,
     Uint8List(0),
     false,
@@ -94,8 +94,11 @@ class SrsAnkiPackage {
 
   static Uint8List? _noZstd(Uint8List data) => null;
 
-  final SrsAnkiMediaEntryLoader _loadEntry;
-  final SrsZstdDecoder _zstd;
+  /// 媒体条目从哪里读（可发送，导入时交给媒体 worker，见 [SrsMediaLoader]）。
+  final SrsMediaSource mediaSource;
+
+  /// 媒体条目是 zstd 帧时用它解（[srsDecodeMediaEntry]）。可发送：顶层函数或只捕获可发送数据的闭包。
+  final SrsZstdDecoder zstd;
 
   /// 解压后的 SQLite 字节（[open] 解内存里的包时才有；[openFile] 为空，见 [collectionFile]）。
   final Uint8List collectionBytes;
@@ -109,8 +112,8 @@ class SrsAnkiPackage {
   /// 媒体名 → 包内条目名（"0"、"1"…）。
   final Map<String, String> mediaIndex;
 
-  /// fushi-ext JSON（没有为 null）。
-  final Map<String, Object?>? fushiExt;
+  /// 解析好的 fushi-ext（包里没有这个条目为 null）。日志只在打开时要了才有索引（[SrsFushiExt.logs]）。
+  final SrsFushiExt? fushiExt;
 
   static Uint8List _bytesOf(ArchiveFile f) {
     final Object? c = f.content;
@@ -120,7 +123,12 @@ class SrsAnkiPackage {
   }
 
   /// 解包。[zstd] 只在新格式时用到；它返回 null = 那段数据不是合法 zstd 帧（包坏了）。
-  static SrsAnkiPackage open(Uint8List bytes, {required SrsZstdDecoder zstd}) {
+  /// [extLogs]：要不要建 fushi-ext 的日志索引（见 [openFile]）。
+  static SrsAnkiPackage open(
+    Uint8List bytes, {
+    required SrsZstdDecoder zstd,
+    bool extLogs = true,
+  }) {
     final Archive archive;
     try {
       archive = ZipDecoder().decodeBytes(bytes);
@@ -158,7 +166,7 @@ class SrsAnkiPackage {
         'no collection.anki21b / anki21 / anki2 in package',
       );
     }
-    if (_isZstd(collection)) {
+    if (srsIsZstdFrame(collection)) {
       collection = unzstd(collection, 'collection');
     }
 
@@ -167,15 +175,16 @@ class SrsAnkiPackage {
         ? <String, String>{}
         : _parseMediaManifest(_bytesOf(m), unzstd);
     final ArchiveFile? x = find(srsFushiExtEntry);
-    final Map<String, Object?>? ext = x == null
+    final SrsFushiExt? ext = x == null
         ? null
-        : _parseFushiExt(_bytesOf(x), unzstd);
-    ArchiveFile? entryFile(String entry) => archive.findFile(entry);
+        : _parseFushiExt(_bytesOf(x), unzstd, withLogs: extLogs);
+    // 内存版只给测试与小包检查用：媒体条目一并解出来放进内存来源。
+    final Map<String, Uint8List> mediaEntries = <String, Uint8List>{
+      for (final String entry in media.values)
+        if (find(entry) case final ArchiveFile f) entry: _bytesOf(f),
+    };
     return SrsAnkiPackage._(
-      (String entry) async {
-        final ArchiveFile? f = entryFile(entry);
-        return f == null ? null : _bytesOf(f);
-      },
+      SrsMemoryMediaSource(mediaEntries),
       zstd,
       collection,
       latest,
@@ -190,7 +199,7 @@ class SrsAnkiPackage {
     Uint8List Function(Uint8List data, String what) unzstd,
   ) {
     final Map<String, String> media = <String, String>{};
-    if (_isZstd(raw)) raw = unzstd(raw, 'media manifest');
+    if (srsIsZstdFrame(raw)) raw = unzstd(raw, 'media manifest');
     final String text = utf8.decode(raw, allowMalformed: true).trimLeft();
     if (text.startsWith('{')) {
       final Object? j = jsonDecode(text);
@@ -214,13 +223,18 @@ class SrsAnkiPackage {
     return media;
   }
 
-  static Map<String, Object?>? _parseFushiExt(
+  static SrsFushiExt _parseFushiExt(
     Uint8List raw,
-    Uint8List Function(Uint8List data, String what) unzstd,
-  ) {
-    if (_isZstd(raw)) raw = unzstd(raw, srsFushiExtEntry);
-    final Object? j = jsonDecode(utf8.decode(raw));
-    return j is Map ? j.cast<String, Object?>() : null;
+    Uint8List Function(Uint8List data, String what) unzstd, {
+    required bool withLogs,
+    SrsFushiExtLogSource? logSource,
+  }) {
+    if (srsIsZstdFrame(raw)) raw = unzstd(raw, srsFushiExtEntry);
+    try {
+      return SrsFushiExt.parse(raw, withLogs: withLogs, logSource: logSource);
+    } on FormatException catch (e) {
+      throw SrsImportException(SrsImportException.corrupt, '$e');
+    }
   }
 
   static Uint8List Function(Uint8List data, String what) _unzstdOrThrow(
@@ -243,15 +257,19 @@ class SrsAnkiPackage {
   /// - 集合条目流式解压到 [workDir]（[srsExtractZipEntrySync]）；新格式（collection.anki21b）
   ///   再经 [zstdFile] 文件到文件解 zstd（排程内核 `ffsrs_zstd_decompress_file`，一次 FFI
   ///   调用流式解完；以前整段读进内存解码再写回，峰值是压缩后 + 解压后的集合大小）；
-  /// - 媒体清单 / fushi-ext 很小，一次读出；
-  /// - 媒体文件不在这里读：[mediaBytes] 按需从文件里逐个取，峰值 ≈ 单个媒体文件。
+  /// - 媒体清单很小，一次读出；
+  /// - fushi-ext 可能有几百 MB（几十万条日志）：同集合一样流式解到 [workDir]，只扫结构、解小部分（[SrsFushiExt.parse]）；
+  ///   [extLogs] 为 true（导入含学习进度）才建日志索引，之后按卡从这个文件读日志；否则日志一字节不解（BUG-5750）；
+  /// - 媒体文件不在这里读：导入时由媒体 worker 按需从文件里逐个取（[mediaSource]），峰值 ≈ 在途的几个媒体文件。
   ///
-  /// [workDir] 由调用方建、调用方删（集合用完后 [SrsAnkiCollection.openExtracted] 关闭时删）。
+  /// [workDir] 由调用方建、调用方删（集合用完后 [SrsAnkiCollection.openExtracted] 关闭时删）；要了日志索引的，
+  /// 删之前先 [SrsFushiExtLogs.close]。
   static SrsAnkiPackage openFile(
     String path, {
     required SrsZstdDecoder zstd,
     required SrsZstdFileDecoder zstdFile,
     required String workDir,
+    required bool extLogs,
   }) {
     final Map<String, SrsZipEntry> index;
     try {
@@ -274,7 +292,7 @@ class SrsAnkiPackage {
       '$workDir${Platform.pathSeparator}collection.db',
     );
     final Map<String, String> media;
-    final Map<String, Object?>? ext;
+    final SrsFushiExt? ext;
     final RandomAccessFile raf = File(path).openSync();
     try {
       final File raw = File('$workDir${Platform.pathSeparator}collection.raw');
@@ -298,7 +316,7 @@ class SrsAnkiPackage {
       final SrsZipEntry? x = index[srsFushiExtEntry];
       ext = x == null
           ? null
-          : _parseFushiExt(srsReadZipEntrySync(raf, x), unzstd);
+          : _openFushiExt(raf, x, zstdFile, workDir, extLogs);
     } on SrsImportException {
       rethrow;
     } on SrsZipFormatException catch (e) {
@@ -311,15 +329,7 @@ class SrsAnkiPackage {
       raf.closeSync();
     }
     return SrsAnkiPackage._(
-      (String entry) async {
-        final SrsZipEntry? e = index[entry];
-        if (e == null) return null;
-        try {
-          return await srsReadZipEntry(path, e);
-        } on SrsZipFormatException catch (err) {
-          throw SrsImportException(SrsImportException.corrupt, err.message);
-        }
-      },
+      SrsZipMediaSource(path, index),
       zstd,
       Uint8List(0),
       c21b != null,
@@ -329,30 +339,61 @@ class SrsAnkiPackage {
     );
   }
 
+  /// fushi-ext 条目流式解到 [workDir]（zstd 的再文件到文件解），读出来扫一遍结构（字节只在扫描期间在这个
+  /// 后台 isolate 里）。要日志时文件留着给按卡读；不要就删掉。
+  static SrsFushiExt _openFushiExt(
+    RandomAccessFile raf,
+    SrsZipEntry entry,
+    SrsZstdFileDecoder zstdFile,
+    String workDir,
+    bool extLogs,
+  ) {
+    final String sep = Platform.pathSeparator;
+    final File raw = File('$workDir${sep}fushi-ext.raw');
+    final File json = File('$workDir${sep}fushi-ext.json');
+    srsExtractZipEntrySync(raf, entry, raw);
+    if (_fileStartsWithZstd(raw)) {
+      if (!zstdFile(raw.path, json.path)) {
+        throw const SrsImportException(
+          SrsImportException.corrupt,
+          '$srsFushiExtEntry: invalid zstd data',
+        );
+      }
+      raw.deleteSync();
+    } else {
+      raw.renameSync(json.path);
+    }
+    final SrsFushiExt ext;
+    try {
+      ext = SrsFushiExt.parse(
+        json.readAsBytesSync(),
+        withLogs: extLogs,
+        logSource: SrsFushiExtLogSource.file(json.path),
+      );
+    } on FormatException catch (e) {
+      throw SrsImportException(SrsImportException.corrupt, '$e');
+    }
+    if (ext.logs == null) json.deleteSync();
+    return ext;
+  }
+
   static bool _fileStartsWithZstd(File f) {
     final RandomAccessFile r = f.openSync();
     try {
-      return _isZstd(r.readSync(4));
+      return srsIsZstdFrame(r.readSync(4));
     } finally {
       r.closeSync();
     }
   }
 
-  /// 包里的媒体文件（zstd 压缩的自动解压；没有返回 null）。
+  /// 包里的媒体文件（zstd 压缩的自动解压；没有返回 null），在调用方 isolate 上读、解。
+  ///
+  /// 只给少量小文件用（共享样式、测试检查包内容）；导入时成批的媒体走 [SrsMediaLoader]（BUG-5752）。
   Future<Uint8List?> mediaBytes(String name) async {
     final String? entry = mediaIndex[name];
     if (entry == null) return null;
-    final Uint8List? raw = await _loadEntry(entry);
-    if (raw == null) return null;
-    if (!_isZstd(raw)) return raw;
-    final Uint8List? out = _zstd(raw);
-    if (out == null) {
-      throw SrsImportException(
-        SrsImportException.corrupt,
-        'media "$name": invalid zstd data',
-      );
-    }
-    return out;
+    final Uint8List? raw = await mediaSource.read(entry);
+    return raw == null ? null : srsDecodeMediaEntry(name, raw, zstd);
   }
 }
 

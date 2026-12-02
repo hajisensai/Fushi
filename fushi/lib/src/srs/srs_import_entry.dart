@@ -20,7 +20,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -79,7 +78,7 @@ Future<SrsImportReport> runSrsAnkiImport({
 }) => importAnkiPackageFile(
   store: store,
   file: file,
-  storeMedia: (String name, Uint8List bytes) => media.store(name, bytes),
+  storeMedia: media.storeHashed,
   options: options,
   onProgress: onProgress,
   zstdDecompress: zstdDecompress,

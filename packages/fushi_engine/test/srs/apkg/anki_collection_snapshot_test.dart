@@ -363,7 +363,11 @@ void main() {
         now: () => clock,
       );
       final Set<String> stored = <String>{};
-      final SrsImportReport r = await body(s, (String name, Uint8List b) async {
+      final SrsImportReport r = await body(s, (
+        String name,
+        Uint8List b,
+        String _,
+      ) async {
         stored.add(name);
         return 'h_$name';
       });
