@@ -951,7 +951,7 @@ void main() {
       reason:
           '从根的路径后面又手拼了一段。数据根下的目录或状态文件必须先登记成区域'
           '（app_storage_areas.dart 的 AppStorageArea / fushi_engine 的 '
-          'EngineStorageArea、HostSubsystemArea，写明类目、性质与可删性），再用 '
+          'EngineStorageArea，写明类目、性质与可删性），再用 '
           'AppPaths.areaDirectory / area.pathUnder(根路径) 取路径；一次性临时文件放 '
           'createScratchTemp（专属临时根）。手拼的条目不在登记表里：'
           '存储页会把它归进「数据库 · 只读」，迁移 / 清理也不认识它。区域内部的目录别起'
@@ -1106,9 +1106,9 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   'lib/src/utils/misc/shortcut_icon_sync.dart': <String, int>{r'$name': 1},
 };
 
-/// 互联 host 基目录下按**登记过的常量名**拼的子目录：基目录由宿主给（app 是 support
-/// 根，服务端是 `<data_dir>/interconnect`），名字常量与两个宿主的落点表
-/// （`kAppHostAreas` / `kServerHostAreas`）是同一个，所以路径与登记逐字节一致。
+/// 互联 host 基目录下按**登记过的常量名**拼的子目录：基目录由宿主给（两个宿主都是
+/// support 根），名字常量与引擎登记的区域（`EngineStorageArea.interconnectTlsIdentity` 等）
+/// 是同一个，所以路径与登记逐字节一致。
 /// `sync-data`、`video_fingerprints.json` 在 `fushi_sync_server.dart` 里是同样的写法
 /// （那里的形参名字不像根，词法上看不到）。
 const DerivationCounts _hostBaseDirectoryNames = <String, Map<String, int>>{

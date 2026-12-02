@@ -188,8 +188,7 @@ class ServerDownloadHost implements HostDownloadHost {
     return locateBundledLibrary(torrentLibraryName());
   }
 
-  Directory get downloadRoot =>
-      paths.hostArea(HostSubsystemArea.downloadSaveRoot);
+  Directory get downloadRoot => paths.downloads;
 
   /// 已配对设备借本机引擎下载时登记的种子（`/api/torrent-engine`）。内置引擎的
   /// resume 保留集合 = 本机任务行 ∪ 这些租约，否则重启剪枝会删掉远程任务。
@@ -421,9 +420,7 @@ class ServerDownloadHost implements HostDownloadHost {
       subtitleAligner: serverSubtitleAligner(prefs),
       backendResolver: _resolveBackend,
       scrapeCoordinator: scrape.coordinator,
-      manualTorrentDirectory: paths.area(
-        kServerHostAreas[HostSubsystemArea.manualTorrents],
-      ),
+      manualTorrentDirectory: paths.area(EngineStorageArea.manualTorrents),
       workerId: 'fushi-server-${identity.deviceId}',
       pollInterval: pollInterval,
       // 非视频域：整包按域入库（书 / 漫画 / 有声书），见 discovery_import_host.dart。

@@ -1,0 +1,238 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_server/src/server_database_host_context.dart';
+import 'package:fushi_server/src/server_host_steps.dart';
+import 'package:fushi_server/src/server_layout_step.dart';
+import 'package:fushi_server/src/server_paths.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+/// v183 宿主步骤 `d2/layout_server`：v182 服务端的数据目录布局搬到与 app 相同的布局，库里跟着
+/// 改的只有本地音频库清单与落在被搬目录里的来源根（第 3 批 D2-server）。
+void main() {
+  late Directory tmp;
+  late ServerPaths paths;
+  late FushiDatabase db;
+
+  String data(String rel) =>
+      p.joinAll(<String>[paths.dataDir, ...rel.split('/')]);
+
+  void write(String rel, String content) {
+    File(data(rel))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(content);
+  }
+
+  String read(String rel) => File(data(rel)).readAsStringSync();
+  bool exists(String rel) =>
+      FileSystemEntity.typeSync(data(rel)) != FileSystemEntityType.notFound;
+
+  FushiDatabase open({MigrationFaultInjector? faults}) =>
+      FushiDatabase.forTestingDirectory(
+        paths.support.path,
+        hostContext: DatabaseHostContext.forTests(
+          prefRegistry: kFushiServerPrefRegistry,
+          faults: faults,
+        ),
+      );
+
+  HostStepRunner runner(FushiDatabase db, {MigrationFaultInjector? faults}) =>
+      HostStepRunner(
+        db: db,
+        side: HostStepSide.server,
+        steps: serverHostSteps(paths),
+        faults: faults,
+      );
+
+  /// v182 服务端留下的布局（各子系统一份代表性文件）。
+  Future<int> seedV182Layout() async {
+    write('interconnect/sync-data/fushi-data/x.json', 'webdav');
+    write('interconnect/sync-tls/cert.pem', 'cert');
+    write('interconnect/video_fingerprints.json', '{}');
+    write('interconnect/manga_ocr_jobs/j1/page.png', 'png');
+    write('support/dictionaries/JMdict/blobs.bin', 'dict');
+    write('support/manual_torrents/a.torrent', 'torrent');
+    write('support/torrent/resume/abc.fastresume', 'resume');
+    write('support/torrent/peer_leases.json', '[]');
+    write('documents/downloads/Show/e1.mkv', 'video');
+    write('support/local_audio_123.db', 'audio');
+    write('support/local_audio_123.db-wal', 'wal');
+    write('tmp/content_hash_cache.json', '{"h":1}');
+    write('tmp/fushidicts/filter.bin', 'cache');
+    write('tmp/graphic_sub_tracks/t.sup', 'cache');
+    write('tmp/screen_ocr/s.png', 'cache');
+    // v183 `d2/preferences` 之后的形态：内部副本已是 support 根下的逻辑路径；外部引用不动。
+    await db.putPrefRowUnstamped(
+      'local_audio_dbs',
+      PrefCodec.encode(
+        jsonEncode(<Map<String, Object?>>[
+          <String, Object?>{
+            'path': 'fushi-root://support/local_audio_123.db',
+            'displayName': 'A',
+            'enabled': true,
+          },
+          <String, Object?>{
+            'path': 'fushi-ext:/mnt/audio/other.db',
+            'displayName': 'B',
+            'enabled': true,
+          },
+        ]),
+      ),
+    );
+    return db.insertMediaSource(
+      MediaSourcesCompanion(
+        label: const Value('fushi_server downloads'),
+        mediaKind: const Value('video'),
+        transport: const Value('local'),
+        rootPath: Value(data('documents/downloads')),
+        recursive: const Value(true),
+        createdAt: Value(DateTime.now().millisecondsSinceEpoch),
+      ),
+    );
+  }
+
+  setUp(() async {
+    tmp = Directory.systemTemp.createTempSync('server_layout_step_');
+    paths = ServerPaths(p.join(tmp.path, 'data'));
+    await paths.ensureLayout();
+    rootRegistry.reset();
+    rootRegistry.registerRoots(serverStorageRoots(paths));
+    db = open();
+  });
+
+  tearDown(() async {
+    await db.close();
+    rootRegistry.reset();
+    tmp.deleteSync(recursive: true);
+  });
+
+  test('旧布局整体搬到与 app 相同的落点，库里的清单与来源根跟着改', () async {
+    final int sourceId = await seedV182Layout();
+
+    final HostStepReport report = await runner(db).run();
+    expect(report.applied, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+
+    expect(read('support/sync-data/fushi-data/x.json'), 'webdav');
+    expect(read('support/sync-tls/cert.pem'), 'cert');
+    expect(read('support/video_fingerprints.json'), '{}');
+    expect(read('support/manga_ocr_jobs/j1/page.png'), 'png');
+    expect(read('documents/dictionaryResources/JMdict/blobs.bin'), 'dict');
+    expect(read('documents/manual_torrents/a.torrent'), 'torrent');
+    expect(read('documents/anime_downloads/resume/abc.fastresume'), 'resume');
+    expect(read('documents/anime_downloads/peer_leases.json'), '[]');
+    expect(read('documents/anime_downloads/content/Show/e1.mkv'), 'video');
+    expect(read('support/local_audio/local_audio_123.db'), 'audio');
+    expect(read('support/local_audio/local_audio_123.db-wal'), 'wal');
+    expect(read('cache/content_hash_cache.json'), '{"h":1}');
+    for (final String gone in <String>[
+      'interconnect',
+      'support/dictionaries',
+      'support/manual_torrents',
+      'support/torrent',
+      'documents/downloads',
+      'support/local_audio_123.db',
+      'tmp/content_hash_cache.json',
+      'tmp/fushidicts',
+      'tmp/graphic_sub_tracks',
+      'tmp/screen_ocr',
+    ]) {
+      expect(exists(gone), isFalse, reason: gone);
+    }
+
+    // 落点与登记表逐字节一致（运行期从这里取路径）。
+    expect(
+      paths.dictionaryResources.path,
+      data('documents/dictionaryResources'),
+    );
+    expect(paths.downloads.path, data('documents/anime_downloads/content'));
+    expect(paths.syncData.path, paths.support.path);
+
+    final String raw = (await db.getPref('local_audio_dbs'))!;
+    final List<Object?> entries =
+        jsonDecode(PrefCodec.decode<Object?>(raw, null)! as String)
+            as List<Object?>;
+    expect(
+      entries.map((Object? e) => (e! as Map<String, Object?>)['path']),
+      <String>[
+        'fushi-root://support/local_audio/local_audio_123.db',
+        'fushi-ext:/mnt/audio/other.db',
+      ],
+    );
+    final MediaSourceRow source = (await db.getAllMediaSources()).singleWhere(
+      (MediaSourceRow r) => r.id == sourceId,
+    );
+    expect(source.rootPath, paths.downloads.path);
+  });
+
+  test('改库提交后、搬文件前崩溃：下次启动只补搬，库不再改', () async {
+    await seedV182Layout();
+    final FushiDatabase crashing = open();
+    await expectLater(
+      runner(crashing, faults: _CrashAfterCommit()).run(),
+      throwsA(isA<_InjectedCrash>()),
+    );
+    await crashing.close();
+    expect(read('support/dictionaries/JMdict/blobs.bin'), 'dict');
+
+    final HostStepReport report = await runner(db).run();
+    expect(report.alreadyDone, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+    expect(read('documents/dictionaryResources/JMdict/blobs.bin'), 'dict');
+    expect(read('documents/anime_downloads/content/Show/e1.mkv'), 'video');
+    expect(exists('interconnect'), isFalse);
+  });
+
+  test('新布局里已有同名的不同东西：改库之前拒绝，源与账本都不动', () async {
+    await seedV182Layout();
+    write('documents/dictionaryResources/JMdict/blobs.bin', 'other');
+
+    await expectLater(
+      runner(db).run(),
+      throwsA(isA<ServerLayoutConflictException>()),
+    );
+    expect(read('support/dictionaries/JMdict/blobs.bin'), 'dict');
+    expect(
+      await MigrationSegmentLedger.isRecorded(
+        db,
+        V183HostStepId.d2LayoutServer.id,
+      ),
+      isFalse,
+    );
+  });
+
+  test('新装（没有旧布局）：照样记账，什么也不搬', () async {
+    final HostStepReport report = await runner(db).run();
+    expect(report.applied, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+    expect(Directory(paths.dictionaryResources.path).existsSync(), isTrue);
+    expect(exists('interconnect'), isFalse);
+  });
+
+  test('迁移判根用 v182 布局：旧下载目录就是 downloads 根', () {
+    final StorageRootTable v182 = serverV182MigrationRoots(paths.dataDir);
+    expect(v182.pathOf(StorageRootId.downloads), data('documents/downloads'));
+    expect(v182.pathOf(StorageRootId.scratch), isNull);
+    final StorageRootTable windows = serverV182MigrationRoots(r'D:\fushi\data');
+    expect(
+      windows.pathOf(StorageRootId.downloads),
+      r'D:\fushi\data\documents\downloads',
+    );
+    expect(
+      serverStorageRoots(paths).pathOf(StorageRootId.downloads),
+      paths.area(EngineStorageArea.downloadSaveRoot).path,
+    );
+  });
+}
+
+final class _InjectedCrash implements Exception {}
+
+final class _CrashAfterCommit implements MigrationFaultInjector {
+  @override
+  void reached(MigrationFaultPoint point, String stepId, {String? label}) {
+    if (point == MigrationFaultPoint.hostStepAfterCommit)
+      throw _InjectedCrash();
+  }
+}

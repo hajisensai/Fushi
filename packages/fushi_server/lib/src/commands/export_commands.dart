@@ -215,7 +215,7 @@ export dictionary|audiobook|local-audio <key> -o <file> [--force] [--json]
           dictionaryResourceRoot: rt.paths.dictionaryResources,
           localAudioEntries: () => LocalAudioLibraryStore(
             prefs: rt.prefs,
-            databaseDirectory: rt.paths.support,
+            databaseDirectory: rt.paths.localAudioLibraries,
           ).entries,
         );
         written = await partial.rename(output.path);

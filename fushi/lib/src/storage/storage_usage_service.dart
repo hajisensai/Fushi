@@ -100,7 +100,7 @@ class StorageUsageService {
     _snapshots.track(<StorageArea>{
       EngineStorageArea.epubBooks,
       EngineStorageArea.audiobooks,
-      kAppHostAreas[HostSubsystemArea.dictionaryResources],
+      EngineStorageArea.dictionaryResources,
     }, db.tableUpdates());
   }
 

@@ -823,7 +823,7 @@ void main() {
     writeFile(p.join(support.path, 'fushi.db'), 1000);
     final String syncData = p.join(
       support.path,
-      kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
+      EngineStorageArea.interconnectSyncData.relativePath,
     );
     Directory(syncData).createSync(recursive: true);
     bool pruned = false;
@@ -931,10 +931,7 @@ void main() {
 
   testWidgets('BUG-4991：取消确认框不调清理原语', (WidgetTester tester) async {
     Directory(
-      p.join(
-        support.path,
-        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
-      ),
+      p.join(support.path, EngineStorageArea.interconnectSyncData.relativePath),
     ).createSync(recursive: true);
     int pruneCalls = 0;
 
@@ -980,10 +977,7 @@ void main() {
     WidgetTester tester,
   ) async {
     Directory(
-      p.join(
-        support.path,
-        kAppHostAreas[HostSubsystemArea.interconnectSyncData].relativePath,
-      ),
+      p.join(support.path, EngineStorageArea.interconnectSyncData.relativePath),
     ).createSync(recursive: true);
     // 代替 FushiSyncServerController：同为 Listenable，起停时 notify。
     final ValueNotifier<bool> running = ValueNotifier<bool>(true);

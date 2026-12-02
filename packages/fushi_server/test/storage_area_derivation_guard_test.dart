@@ -45,8 +45,8 @@ void main() {
       isEmpty,
       reason:
           '从根的路径后面又手拼了一段。先登记成区域（两个宿主都有的放引擎的 '
-          'EngineStorageArea / HostSubsystemArea，服务端独有的放 server_paths.dart 的 '
-          'ServerStorageArea），再经 ServerPaths.area / hostArea 取。'
+          'EngineStorageArea，服务端独有的放 server_paths.dart 的 '
+          'ServerStorageArea），再经 ServerPaths.area 取。'
           '_knownRootDerivations 按（文件，段文本，处数）记，只许减，不是可以往里加的'
           '基线：\n'
           '${describeRootDerivations(sources, diff.added)}',
@@ -58,10 +58,11 @@ void main() {
     );
   });
 
-  test('两个宿主都有的子系统在服务端都有落点，且落点互不相同', () {
+  test('服务端登记表 = 引擎区域 + 服务端独有区域，构造期校验通过', () {
+    // 两个宿主共有的区域只有引擎这一份声明（落点与 app 相同），服务端不另给落点。
     expect(
-      kServerHostAreas.areas.map((PlacedHostArea a) => a.declaration).toSet(),
-      HostSubsystemArea.values.toSet(),
+      kServerStorageAreas.areas.whereType<EngineStorageArea>().toSet(),
+      EngineStorageArea.values.toSet(),
     );
     // 构造期校验（重复 id / 重复落点 / 缓存根下放非缓存区域）在这里触发。
     expect(kServerStorageAreas.areas, isNotEmpty);

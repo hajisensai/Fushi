@@ -51,7 +51,10 @@ void main() {
     await res.create(recursive: true);
     await File(p.join(res.path, 'styles.css')).writeAsString('.x{}');
     // 本地音频库：登记格式与 app LocalAudioManager 同形（偏好 local_audio_dbs）。
-    final File audioDb = File(p.join(paths.support.path, 'local_audio_1.db'));
+    await paths.localAudioLibraries.create(recursive: true);
+    final File audioDb = File(
+      p.join(paths.localAudioLibraries.path, 'local_audio_1.db'),
+    );
     await audioDb.writeAsBytes(<int>[
       ...utf8.encode('SQLite format 3'),
       0,

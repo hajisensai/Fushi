@@ -1243,12 +1243,10 @@ class DataRootMigrator {
   }
 
   /// 内置 torrent 引擎的 fast-resume 目录 `<documents>/anime_downloads/resume`
-  /// （[HostSubsystemArea.torrentFastResume] 在 app 上的落点，
+  /// （[EngineStorageArea.torrentFastResume] 在 app 上的落点，
   /// `AppModel.startDownloadCenter` 取的是同一个区域）。
   static String embeddedTorrentFastResumeDirectory(String documentsRoot) =>
-      kAppHostAreas[HostSubsystemArea.torrentFastResume].pathUnder(
-        documentsRoot,
-      );
+      EngineStorageArea.torrentFastResume.pathUnder(documentsRoot);
 
   /// BUG-3541：把 [documentsRoot] 下内置引擎 fast-resume 文件里的绝对 `save_path`
   /// 按 [docs] 改写。
