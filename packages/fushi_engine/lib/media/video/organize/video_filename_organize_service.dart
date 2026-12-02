@@ -392,7 +392,8 @@ class VideoFilenameOrganizeService {
     final Map<int, String> sourceRoots = <int, String>{
       if (movesDirectories)
         for (final MediaSourceRow source in await _db.getAllMediaSources())
-          if (source.transport == 'local' && source.mediaKind == 'video')
+          if (source.transport == 'local' &&
+              source.mediaKind == SourceLibraryKind.video.dbValue)
             source.id: source.rootPath,
     };
     final Map<String, List<String>> dirListings = <String, List<String>>{};

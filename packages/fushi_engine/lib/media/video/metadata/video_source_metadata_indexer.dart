@@ -44,7 +44,7 @@ class VideoSourceMetadataIndexer {
   /// 都删一次插一次，调用方再无条件整页刷新视频库——每次打开 app 都像在重新
   /// 加载资料。
   Future<bool> index(SourceLibraryRow source) {
-    if (source.mediaKind != 'video' ||
+    if (source.mediaKind != SourceLibraryKind.video.dbValue ||
         source.transport != 'local' ||
         source.videoGroupingMode == 'folder' ||
         // 一次性导入的临时行扫完即删：在它上面建的绑定没有意义，行删掉后由无来源

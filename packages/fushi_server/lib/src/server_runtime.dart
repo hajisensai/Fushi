@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
@@ -39,7 +40,7 @@ class ServerRuntime {
     required this.prefs,
     required this.identity,
     required this.dataLock,
-  });
+  }) : enrichment = createLibraryEnrichmentWorker(db, workerId: 'server');
 
   final ServerConfig config;
   final File configFile;
@@ -49,11 +50,18 @@ class ServerRuntime {
   final ServerPrefs prefs;
   final ServerIdentity identity;
 
+  /// 入库后增强队列的 worker（设计 §3.4：服务端在 runtime 起，不在扫描循环里内联抽封面）。
+  ///
+  /// 建好不自动跑：`serve` 起动它常驻消费；一次性的 `scan` 起动它并在退出前 [LibraryEnrichmentWorker.drain]
+  /// 把本轮入列的增强做完；其余离线命令（`status` / `pair` …）不碰它。[dispose] 先停它再关库。
+  final LibraryEnrichmentWorker enrichment;
+
   /// 数据目录排他锁（见 server_data_lock.dart）；数据库关掉之后才放。
   final ServerDataLock dataLock;
 
   Future<void> dispose() async {
     try {
+      await enrichment.stop();
       await db.close();
       await log.close();
     } finally {

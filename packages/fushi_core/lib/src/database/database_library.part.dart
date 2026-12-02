@@ -170,7 +170,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       );
       if (migrateVideoDownloadsTo == id ||
           target == null ||
-          target.mediaKind != 'video') {
+          target.mediaKind != SourceLibraryKind.video.dbValue) {
         throw ArgumentError.value(
           migrateVideoDownloadsTo,
           'migrateVideoDownloadsTo',
@@ -233,7 +233,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
         await setMediaPrivate(TagHostKind.video, bookUid, true, at: nowAt);
       }
     }
-    if (source != null && source.mediaKind == 'video') {
+    if (source != null && source.mediaKind == SourceLibraryKind.video.dbValue) {
       // 来源设置可能刚改过还没重扫；FK 清空 sourceId 前保留最终组织选择。
       await (update(videoBooks)..where((t) => t.sourceId.equals(id))).write(
         VideoBooksCompanion(videoGroupingMode: Value(source.videoGroupingMode)),
@@ -266,53 +266,51 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 统计某来源当前**累计拥有**的媒体条目数（TODO-1036）。
   ///
   /// [mediaCount] 列记的是「上次扫描新增条目数」（去重跳过的已存在书不计），
-  /// 不能当总数显示。这里直接 COUNT 反向指向本来源的 epub_books / video_books
-  /// 行：[mediaKind]=='book' → epub_books，'video' → video_books，
-  /// 'manga' → epub_books 中 `format='manga'` 的漫画行（漫画与书是不同的
-  /// MediaSources 行，sourceId 天然互不污染；format 过滤只是把值域契约显式化），
-  /// 其它种类返回 0。
-  Future<int> countMediaBySourceId(int sourceId, String mediaKind) async {
+  /// 不能当总数显示。这里按种类登记的条目落点（[SourceLibraryKind.itemStore]）直接
+  /// COUNT 反向指向本来源的行；漫画是 epub_books 中 `format='manga'` 的行（漫画与书是
+  /// 不同的 MediaSources 行，sourceId 天然互不污染；format 过滤只是把值域契约显式化）。
+  /// 游戏行不带 sourceId：数 `source_entries` 里本来源认领、且仍在库的游戏。
+  Future<int> countMediaBySourceId(int sourceId, SourceLibraryKind kind) async {
     final Expression<int> cnt = countAll();
-    if (mediaKind == 'book') {
-      final TypedResult row =
-          await (selectOnly(epubBooks)
-                ..where(epubBooks.sourceId.equals(sourceId))
-                ..addColumns(<Expression<Object>>[cnt]))
-              .getSingle();
-      return row.read(cnt) ?? 0;
+    final Expression<bool> owned;
+    final ResultSetImplementation<HasResultSet, Object?> table;
+    switch (kind.itemStore) {
+      case SourceItemStore.bookRows:
+        table = epubBooks;
+        owned = epubBooks.sourceId.equals(sourceId);
+      case SourceItemStore.mangaRows:
+        table = epubBooks;
+        owned =
+            epubBooks.sourceId.equals(sourceId) &
+            epubBooks.format.equals('manga');
+      case SourceItemStore.videoRows:
+        table = videoBooks;
+        owned = videoBooks.sourceId.equals(sourceId);
+      case SourceItemStore.musicTracks:
+        // 软删的曲目（文件已不在 / 来源被移除）不算。
+        table = musicTracks;
+        owned =
+            musicTracks.sourceId.equals(sourceId) &
+            musicTracks.deletedAt.isNull();
+      case SourceItemStore.galgameEntries:
+        final QueryRow games = await customSelect(
+          'SELECT count(DISTINCT g.id) AS n FROM source_entries e '
+          'JOIN galgames g ON g.id = e.media_uid '
+          "WHERE e.source_id = ? AND e.entry_role = 'primary'",
+          variables: <Variable<Object>>[Variable<int>(sourceId)],
+          readsFrom: <ResultSetImplementation<HasResultSet, Object?>>{
+            sourceEntries,
+            galgames,
+          },
+        ).getSingle();
+        return games.read<int>('n');
     }
-    if (mediaKind == 'manga') {
-      final TypedResult row =
-          await (selectOnly(epubBooks)
-                ..where(
-                  epubBooks.sourceId.equals(sourceId) &
-                      epubBooks.format.equals('manga'),
-                )
-                ..addColumns(<Expression<Object>>[cnt]))
-              .getSingle();
-      return row.read(cnt) ?? 0;
-    }
-    if (mediaKind == 'video') {
-      final TypedResult row =
-          await (selectOnly(videoBooks)
-                ..where(videoBooks.sourceId.equals(sourceId))
-                ..addColumns(<Expression<Object>>[cnt]))
-              .getSingle();
-      return row.read(cnt) ?? 0;
-    }
-    if (mediaKind == 'music') {
-      // 软删的曲目（文件已不在 / 来源被移除）不算。
-      final TypedResult row =
-          await (selectOnly(musicTracks)
-                ..where(
-                  musicTracks.sourceId.equals(sourceId) &
-                      musicTracks.deletedAt.isNull(),
-                )
-                ..addColumns(<Expression<Object>>[cnt]))
-              .getSingle();
-      return row.read(cnt) ?? 0;
-    }
-    return 0;
+    final TypedResult row =
+        await (selectOnly(table)
+              ..where(owned)
+              ..addColumns(<Expression<Object>>[cnt]))
+            .getSingle();
+    return row.read(cnt) ?? 0;
   }
 
   /// 整列改写来源的 configJson（目前只用于 iOS 书签过期后回写新书签，见

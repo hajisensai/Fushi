@@ -16,8 +16,6 @@ import 'package:fushi_engine/media/media_pref_keys.dart'
         kLyricsModeBookPrefDbPrefix,
         kReaderSourcePersistedKey;
 import 'package:fushi_engine/media/override_title_key.dart';
-import 'package:fushi_engine/media/source_library/book_library_prune.dart'
-    show kBookSourceScanIndexPrefKeyPrefix;
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart'
     show kTrackingSeriesMergeDeclinedPrefSuffix;
 import 'package:fushi_engine/profile/profile_document.dart'
@@ -520,18 +518,6 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     prefix: 'collection_detail_sort_',
     policy: PrefPolicy.unscoped,
     kind: PrefKind.setting,
-  ),
-  // 书 / 漫画来源的扫描索引（后缀 = 本机来源 id，JSON：源相对路径 → 书 uid +
-  // 「不是本类媒体」负向表）。是扫描器的设备本地状态，不是阅读偏好：进快照的话
-  // 切 Profile 会把它剪掉或换回旧值，下一次扫描就把已导入的卷当成新卷重判。
-  // 书 / 漫画来源的扫描索引（后缀 = MediaSources.id，JSON：源相对路径 → 书 uid，
-  // 外加「不是本类媒体」的负向表 源相对路径 → 内容指纹）。无头服务端书 / 漫画根扫描
-  // （BUG-2816）与 app 漫画来源扫描（BUG-3574）共用（引擎 book_library_prune.dart）；
-  // 设备本地状态，不进 Profile 快照（偏好键登记表 kFushiPrefRegistry）。
-  PrefKeyFamily.untyped(
-    prefix: kBookSourceScanIndexPrefKeyPrefix,
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.state,
   ),
   // 每本书独立记忆的歌词模式与 audiobook_follow_ 同族：按书的阅读状态，不是
   // 阅读偏好。进快照的话切 Profile（进出歌词模式本身就会切到 lyrics 媒体类型

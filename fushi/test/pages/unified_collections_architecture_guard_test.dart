@@ -335,14 +335,18 @@ void main() {
   });
 
   test('每集独立视频各自有封面：后台补齐 + playlist 详情页渲染每集缩略图', () {
-    // 拆集/迁移拆出的非首集 cover_path 为空 → home_video_page 后台逐集抽帧补齐。
+    // 拆集/迁移拆出的非首集 cover_path 为空 → 入库后增强队列的封面 handler 逐集抽帧补齐
+    // （app 与服务端各自的 worker 都消费它，不挂页面）。
+    final String enrichmentSrc = File(
+      '../packages/fushi_engine/lib/media/library_enrichment/video_cover_enrichment.dart',
+    ).readAsStringSync();
     expect(
-      homeSrc.contains('_maybeBackfillCovers'),
+      enrichmentSrc.contains("v.cover_path IS NULL OR v.cover_path = ''"),
       isTrue,
-      reason: '视频库必须后台给缺封面的各集抽帧补封面（每集独立视频应各有封面）',
+      reason: '必须后台给缺封面的各集抽帧补封面（每集独立视频应各有封面）',
     );
     expect(
-      homeSrc.contains('extractVideoCover'),
+      enrichmentSrc.contains('extractVideoCover('),
       isTrue,
       reason: '补封面走单视频抽帧 extractVideoCover（非整本 playlist 封面）',
     );

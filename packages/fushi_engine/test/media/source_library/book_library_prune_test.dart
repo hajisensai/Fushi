@@ -5,12 +5,19 @@ import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/library_scan/source_library_scanner.dart'
+    show
+        classifyLocalSourceDirectory,
+        scanPlanBookFoundRelPaths,
+        scanPlanMangaFoundRelPaths;
 import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
+import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-/// 书 / 漫画根的扫描对账：`book_library_prune.dart` 的来源索引、存量认领与回收。
+/// 书 / 漫画根的扫描对账：`book_library_prune.dart` 的来源成员表认领、存量认领与回收；
+/// 成员工作集（`SourceEntryIndex`）的落盘与扫描轮次。
 ///
 /// 现象出处：无头服务端扫描书 / 漫画根入库后，用户删掉源 EPUB / 漫画卷，服务端仍保留
 /// 原条目——导入把正文拷进 `fushi_books/`，行里记不住源文件，此前书 / 漫画根完全不对账。
@@ -82,28 +89,51 @@ void main() {
     return (await db.getEpubBook(title))!.uid;
   }
 
-  Future<BookSourceIndex> indexOf(Map<String, String> entries) async {
-    final BookSourceIndex index = BookSourceIndex.empty(sourceId);
+  Future<SourceEntryIndex> loadIndex([int? id]) =>
+      SourceEntryIndex.load(db, id ?? sourceId, SourceLibraryKind.book);
+
+  Future<SourceEntryIndex> indexOf(Map<String, String> entries) async {
+    final SourceEntryIndex index = SourceEntryIndex.empty(
+      sourceId,
+      SourceLibraryKind.book,
+    );
     entries.forEach(index.put);
     await index.save(db);
     return index;
   }
 
+  /// 与扫描同一条路径：按扫描计划给出的现存集合收尾一轮（对账自己不列目录，BUG-5658），
+  /// 再对账。
   Future<LibraryPruneReport> prune({
     bool force = false,
     bool dryRun = false,
     Set<String>? baseline,
     LibraryPruneThreshold threshold = const LibraryPruneThreshold(),
-  }) => pruneMissingBookRows(
-    db: db,
-    sourceId: sourceId,
-    root: libraryRoot,
-    kind: SourceLibraryKind.book,
-    baselineBookUids: baseline,
-    threshold: threshold,
-    force: force,
-    dryRun: dryRun,
-  );
+  }) async {
+    final Set<String> found = libraryRoot.existsSync()
+        ? scanPlanBookFoundRelPaths(
+            libraryRoot.path,
+            (await classifyLocalSourceDirectory(
+              libraryRoot.path,
+              kind: SourceLibraryKind.book,
+              includePdf: true,
+            )).plan,
+          )
+        : <String>{};
+    final SourceEntryIndex index = await loadIndex();
+    await index.save(db, seen: found);
+    return pruneMissingBookRows(
+      db: db,
+      sourceId: sourceId,
+      root: libraryRoot,
+      kind: SourceLibraryKind.book,
+      index: index,
+      baselineBookUids: baseline,
+      threshold: threshold,
+      force: force,
+      dryRun: dryRun,
+    );
+  }
 
   test('源 EPUB 删掉 → 回收书行与正文副本；其它书、源文件、墓碑都不动', () async {
     final String keep = await addBook('keep.epub');
@@ -130,7 +160,7 @@ void main() {
       isEmpty,
       reason: '源文件没了是本机事实，不写备份墓碑',
     );
-    final BookSourceIndex after = await BookSourceIndex.load(db, sourceId);
+    final SourceEntryIndex after = await loadIndex();
     expect(after.entries, <String, String>{'keep.epub': keep});
   });
 
@@ -178,9 +208,7 @@ void main() {
 
     expect(report.deleted, 0);
     expect(await db.getEpubBook('book'), isNotNull);
-    expect((await BookSourceIndex.load(db, sourceId)).entries, <String, String>{
-      'b/book.epub': uid,
-    });
+    expect((await loadIndex()).entries, <String, String>{'b/book.epub': uid});
   });
 
   test('护栏：库根不存在 / 库根里一个源都没有 → 拒绝；force 越过', () async {
@@ -218,7 +246,7 @@ void main() {
     expect(report.unreachable, 1);
     expect(await db.getEpubBook('vol'), isNotNull);
     expect(
-      (await BookSourceIndex.load(db, sourceId)).uidOf('disk2/vol.epub'),
+      (await loadIndex()).uidOf('disk2/vol.epub'),
       uid,
       reason: '不可达的源条目要留着，挂回来还是同一本',
     );
@@ -264,9 +292,7 @@ void main() {
 
     await prune();
 
-    expect((await BookSourceIndex.load(db, sourceId)).entries.keys, <String>[
-      'keep.epub',
-    ]);
+    expect((await loadIndex()).entries.keys, <String>['keep.epub']);
   });
 
   group('adoptExistingBookForSource（存量回填）', () {
@@ -354,82 +380,129 @@ void main() {
     expect(bookSourceRelPath(libraryRoot.path, libraryRoot.path), '.');
   });
 
-  // 漫画首扫逐卷落盘此前每卷整份重写索引（N 卷 = N 次逐渐变大的 JSON，平方增长）。
-  // 逐条日志：每条一行，load 合并、save 并进快照并清空。
-  group('逐条日志（journal）', () {
-    test('只写日志不 save：重新 load 能读回认领 / 负向结果 / 签名，快照键不被重写', () async {
-      final BookSourceIndex index = BookSourceIndex.empty(sourceId)
-        ..put('base.cbz', 'uid-base');
+  // 漫画首扫逐卷落盘：只写改过的那几行（与来源大小无关），收尾时写回其余改动。
+  group('成员工作集的落盘（persist / save）', () {
+    test('persist 只写指定的脏行；重新 load 读回认领 / 负向结果 / 签名', () async {
+      final SourceEntryIndex index = SourceEntryIndex.empty(
+        sourceId,
+        SourceLibraryKind.manga,
+      )..put('base.cbz', 'uid-base');
       await index.save(db);
-      final String? snapshot = await db.getPref(
-        bookSourceScanIndexPrefKey(sourceId),
-      );
 
       index
         ..put('a.cbz', 'uid-a')
         ..putSignature('a.cbz', 'sig-a')
-        ..reject('dict.zip', 's:1|m:2');
-      await index.journal(db, 'a.cbz');
-      await index.journal(db, 'dict.zip');
+        ..reject('dict.zip', 's:1|m:2')
+        ..put('later.cbz', 'uid-later');
+      await index.persist(db, <String>['a.cbz', 'dict.zip']);
 
-      expect(
-        await db.getPref(bookSourceScanIndexPrefKey(sourceId)),
-        snapshot,
-        reason: '逐条落盘不重写整份快照',
+      final SourceEntryIndex loaded = await SourceEntryIndex.load(
+        db,
+        sourceId,
+        SourceLibraryKind.manga,
       );
-      final BookSourceIndex loaded = await BookSourceIndex.load(db, sourceId);
       expect(loaded.uidOf('base.cbz'), 'uid-base');
       expect(loaded.uidOf('a.cbz'), 'uid-a');
       expect(loaded.signatureOf('a.cbz'), 'sig-a');
       expect(loaded.isRejected('dict.zip', 's:1|m:2'), isTrue);
       expect(loaded.uidOf('dict.zip'), isNull);
-    });
-
-    test('save 把日志并进快照并清空日志；clear 连日志一起删', () async {
-      final BookSourceIndex index = BookSourceIndex.empty(sourceId)
-        ..put('a.cbz', 'uid-a');
-      await index.journal(db, 'a.cbz');
-      final String journalPrefix = bookSourceScanJournalPrefKeyPrefix(sourceId);
-      expect(await db.getPrefsByPrefix(journalPrefix), hasLength(1));
+      expect(loaded.uidOf('later.cbz'), isNull, reason: '没 persist 的改动还没落盘');
 
       await index.save(db);
-      expect(await db.getPrefsByPrefix(journalPrefix), isEmpty);
-      expect(
-        (await BookSourceIndex.load(db, sourceId)).uidOf('a.cbz'),
-        'uid-a',
-      );
-
-      index.put('b.cbz', 'uid-b');
-      await index.journal(db, 'b.cbz');
-      await BookSourceIndex.clear(db, sourceId);
-      expect(await db.getPrefsByPrefix(journalPrefix), isEmpty);
-      expect((await BookSourceIndex.load(db, sourceId)).isEmpty, isTrue);
+      expect((await loadIndex()).uidOf('later.cbz'), 'uid-later');
+      final Map<String, SourceEntryRow> rows = <String, SourceEntryRow>{
+        for (final SourceEntryRow r in await SourceEntryStore(
+          db,
+        ).entriesOf(sourceId))
+          r.relPath: r,
+      };
+      expect(rows['a.cbz']!.entryRole, SourceEntryRole.primary.dbValue);
+      expect(rows['a.cbz']!.mediaType, 'manga');
+      expect(rows['a.cbz']!.unitSignature, 'sig-a');
+      expect(rows['dict.zip']!.entryRole, SourceEntryRole.rejected.dbValue);
+      expect(rows['dict.zip']!.contentFp, 's:1|m:2');
     });
 
-    test('来源 1 的日志不串到来源 12（前缀以 ~ 收尾）', () async {
-      final BookSourceIndex one = BookSourceIndex.empty(1)..put('x.cbz', 'u1');
-      await one.journal(db, 'x.cbz');
-      final BookSourceIndex twelve = BookSourceIndex.empty(12)
-        ..put('y.cbz', 'u12');
-      await twelve.journal(db, 'y.cbz');
+    test('撤掉认领 / 负向结论的行从表里删掉；来源之间互不串', () async {
+      final int other = await db.insertMediaSource(
+        MediaSourcesCompanion(
+          label: const Value('o'),
+          mediaKind: const Value('book'),
+          rootPath: Value(p.join(tmp.path, 'other')),
+          createdAt: Value(DateTime.now().millisecondsSinceEpoch),
+        ),
+      );
+      final SourceEntryIndex mine = await indexOf(<String, String>{
+        'x.epub': 'u1',
+        'y.epub': 'u2',
+      });
+      await (SourceEntryIndex.empty(
+        other,
+        SourceLibraryKind.book,
+      )..put('x.epub', 'u9')).save(db);
 
-      final BookSourceIndex loadedOne = await BookSourceIndex.load(db, 1);
-      expect(loadedOne.entries, <String, String>{'x.cbz': 'u1'});
-      await loadedOne.save(db);
-      expect((await BookSourceIndex.load(db, 12)).entries, <String, String>{
-        'y.cbz': 'u12',
-      }, reason: '来源 1 整份保存清日志时不能顺手删掉来源 12 的');
+      mine.remove('x.epub');
+      await mine.save(db);
+
+      expect((await loadIndex()).entries, <String, String>{'y.epub': 'u2'});
+      expect((await loadIndex(other)).entries, <String, String>{
+        'x.epub': 'u9',
+      });
+    });
+
+    test('收尾一轮扫描：没见到的标缺失并记首次时刻，见到的回到在场、记轮次', () async {
+      final SourceEntryIndex index = await indexOf(<String, String>{
+        'a.epub': 'ua',
+        'b.epub': 'ub',
+      });
+      await index.save(
+        db,
+        seen: <String>{'a.epub'},
+        now: DateTime.fromMillisecondsSinceEpoch(1000),
+      );
+      expect(index.isMissing('b.epub'), isTrue);
+      expect(index.isMissing('a.epub'), isFalse);
+      expect(index.roundFoundAny, isTrue);
+
+      // 第二轮仍缺：首次缺失时刻不变；b 回来了：回到在场。
+      final SourceEntryIndex again = await loadIndex();
+      expect(again.isMissing('b.epub'), isTrue, reason: '缺失状态落盘');
+      await again.save(
+        db,
+        seen: <String>{'a.epub'},
+        now: DateTime.fromMillisecondsSinceEpoch(2000),
+      );
+      final List<SourceEntryRow> missing = await SourceEntryStore(
+        db,
+      ).missingOf(sourceId);
+      expect(missing.single.relPath, 'b.epub');
+      expect(missing.single.firstMissingAt, 1000);
+
+      final SourceEntryIndex third = await loadIndex();
+      await third.save(db, seen: <String>{'a.epub', 'b.epub'});
+      expect(await SourceEntryStore(db).missingOf(sourceId), isEmpty);
+      final MediaSourceRow source = (await (db.select(
+        db.mediaSources,
+      )..where(($MediaSourcesTable t) => t.id.equals(sourceId))).getSingle());
+      expect(source.lastScanId, 3);
+      expect(
+        (await SourceEntryStore(db).entriesOf(
+          sourceId,
+        )).map((SourceEntryRow r) => r.lastSeenScanId).toSet(),
+        <int?>{3},
+      );
     });
   });
 
   group('负向结果表（不是本类媒体的源）', () {
-    test('随索引落库读回；旧版只有 entries 的 JSON 读成空表', () async {
-      final BookSourceIndex index = BookSourceIndex.empty(sourceId)
-        ..put('a.cbz', 'uid-a')
-        ..reject('dict.zip', 's:10|m:20');
+    test('随成员表落库读回；指纹变了 / 拿不到指纹都要重判', () async {
+      final SourceEntryIndex index =
+          SourceEntryIndex.empty(sourceId, SourceLibraryKind.manga)
+            ..put('a.cbz', 'uid-a')
+            ..reject('dict.zip', 's:10|m:20');
       await index.save(db);
 
-      final BookSourceIndex loaded = await BookSourceIndex.load(db, sourceId);
+      final SourceEntryIndex loaded = await loadIndex();
       expect(loaded.uidOf('a.cbz'), 'uid-a');
       expect(loaded.isRejected('dict.zip', 's:10|m:20'), isTrue);
       expect(
@@ -443,16 +516,17 @@ void main() {
         reason: '拿不到指纹时宁可重判',
       );
 
-      await indexOf(<String, String>{'b.cbz': 'uid-b'});
-      expect((await BookSourceIndex.load(db, sourceId)).rejected, isEmpty);
+      loaded.put('dict.zip', 'uid-dict');
+      expect(loaded.rejected, isEmpty, reason: '同一个源只有一种身份：认领取代负向结论');
     });
 
     test('只有负向结果时也落库；源不在场了随之作废', () async {
-      final BookSourceIndex index = BookSourceIndex.empty(sourceId)
-        ..reject('dict.zip', 'e:"abc"')
-        ..reject('gone.zip', 'e:"def"');
+      final SourceEntryIndex index =
+          SourceEntryIndex.empty(sourceId, SourceLibraryKind.manga)
+            ..reject('dict.zip', 'e:"abc"')
+            ..reject('gone.zip', 'e:"def"');
       await index.save(db);
-      final BookSourceIndex loaded = await BookSourceIndex.load(db, sourceId);
+      final SourceEntryIndex loaded = await loadIndex();
       expect(
         loaded.rejected.keys,
         unorderedEquals(<String>['dict.zip', 'gone.zip']),
@@ -462,15 +536,17 @@ void main() {
       expect(loaded.rejected.keys, <String>['dict.zip']);
     });
 
-    test('内容签名表：随索引落库读回；条目被移除 / 书不在库时一并作废', () async {
-      final BookSourceIndex index = BookSourceIndex.empty(sourceId)
-        ..put('BookA', 'uid-a')
-        ..putSignature('BookA', 'sig-a')
-        ..put('BookB', 'uid-b')
-        ..putSignature('BookB', 'sig-b');
+    test('单元签名：随成员表落库读回；条目被移除 / 书不在库时一并作废', () async {
+      final SourceEntryIndex index =
+          SourceEntryIndex.empty(sourceId, SourceLibraryKind.book)
+            ..put('BookA', 'uid-a')
+            ..putSignature('BookA', 'sig-a')
+            ..put('BookB', 'uid-b')
+            ..putSignature('BookB', 'sig-b')
+            ..putSignature('Unclaimed', 'sig-x');
       await index.save(db);
 
-      final BookSourceIndex loaded = await BookSourceIndex.load(db, sourceId);
+      final SourceEntryIndex loaded = await loadIndex();
       expect(loaded.signatureOf('BookA'), 'sig-a');
       expect(loaded.signatureOf('BookB'), 'sig-b');
 
@@ -479,12 +555,7 @@ void main() {
       loaded.retainUids(<String>{});
       expect(loaded.signatureOf('BookB'), isNull, reason: '书没了签名也作废');
 
-      await indexOf(<String, String>{'c': 'uid-c'});
-      expect(
-        (await BookSourceIndex.load(db, sourceId)).signatureOf('c'),
-        isNull,
-        reason: '旧版没有签名表的索引读出来为空',
-      );
+      expect(loaded.signatureOf('Unclaimed'), isNull, reason: '签名只记在认领了条目的源上');
     });
 
     test('指纹：ETag 优先；大小 / 时刻能拿几样拼几样；一样都没有为 null', () {
@@ -497,7 +568,7 @@ void main() {
 
   group('isDuplicateSourceBook（重复判据 = 标题 + 来源路径）', () {
     Future<SourceDuplicateVerdict> judge(
-      BookSourceIndex index,
+      SourceEntryIndex index,
       String rel, {
       required String title,
       required Set<String> present,
@@ -517,8 +588,10 @@ void main() {
         format: 'manga',
         epubPath: 'manga.json',
       );
-      final BookSourceIndex index = BookSourceIndex.empty(sourceId)
-        ..put('SeriesA/Vol 1.cbz', uid);
+      final SourceEntryIndex index = SourceEntryIndex.empty(
+        sourceId,
+        SourceLibraryKind.book,
+      )..put('SeriesA/Vol 1.cbz', uid);
 
       final SourceDuplicateVerdict verdict = await judge(
         index,
@@ -536,8 +609,10 @@ void main() {
         format: 'manga',
         epubPath: 'manga.json',
       );
-      final BookSourceIndex moved = BookSourceIndex.empty(sourceId)
-        ..put('old/Vol 1.cbz', uid);
+      final SourceEntryIndex moved = SourceEntryIndex.empty(
+        sourceId,
+        SourceLibraryKind.book,
+      )..put('old/Vol 1.cbz', uid);
       expect(
         (await judge(
           moved,
@@ -549,7 +624,7 @@ void main() {
       );
       expect(
         (await judge(
-          BookSourceIndex.empty(sourceId),
+          SourceEntryIndex.empty(sourceId, SourceLibraryKind.book),
           'Vol 1.cbz',
           title: 'Vol 1',
           present: <String>{'Vol 1.cbz'},
@@ -562,7 +637,7 @@ void main() {
       await addBook('x.cbz', owner: sourceId + 99, format: 'manga');
       expect(
         (await judge(
-          BookSourceIndex.empty(sourceId),
+          SourceEntryIndex.empty(sourceId, SourceLibraryKind.book),
           'x.cbz',
           title: 'x',
           present: <String>{'x.cbz'},
@@ -574,7 +649,7 @@ void main() {
     test('标题没被占 → none', () async {
       expect(
         (await judge(
-          BookSourceIndex.empty(sourceId),
+          SourceEntryIndex.empty(sourceId, SourceLibraryKind.book),
           'y.cbz',
           title: 'y',
           present: <String>{'y.cbz'},
@@ -584,7 +659,7 @@ void main() {
     });
   });
 
-  test('漫画根枚举含单文件卷（与扫描器登记进索引的源同口径）', () async {
+  test('漫画根的现存集合含单文件卷（与扫描器登记进索引的源同一份计划）', () async {
     final Directory series = Directory(p.join(libraryRoot.path, 'Veil'))
       ..createSync();
     File(p.join(series.path, 'v1.cbz')).writeAsBytesSync(<int>[0]);
@@ -595,10 +670,16 @@ void main() {
       ..createSync();
     File(p.join(loose.path, '001.png')).writeAsBytesSync(<int>[0]);
 
+    // 垃圾条目（AppleDouble `._`）与扫描同样不算源。
+    File(p.join(series.path, '._v3.cbz')).writeAsBytesSync(<int>[0]);
     expect(
-      await enumerateBookSourceRelPaths(
-        libraryRoot,
-        kind: SourceLibraryKind.manga,
+      scanPlanMangaFoundRelPaths(
+        libraryRoot.path,
+        (await classifyLocalSourceDirectory(
+          libraryRoot.path,
+          kind: SourceLibraryKind.manga,
+          includePdf: true,
+        )).plan,
       ),
       <String>{'m/a.mokuro', 'Veil/v1.cbz', 'Veil/v2.zip', 'loose'},
     );

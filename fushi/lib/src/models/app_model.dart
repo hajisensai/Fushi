@@ -17,7 +17,10 @@ import 'package:fushi/src/media/library_finish_marks.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
-    show SourceLibraryScanner, applyBlurayDiscCollectionArtwork;
+    show SourceLibraryScanner, appScanSubtitleLanguagePreference;
+import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart'
+    show resolveSubtitleLanguageTarget;
+import 'package:fushi/src/media/video/bluray_disc_collection_artwork.dart';
 import 'package:fushi/src/models/app_pref_mirrors.dart';
 import 'package:fushi/src/models/asset_licenses.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
@@ -36,6 +39,7 @@ import 'package:fushi/src/updates/usage_heartbeat.dart';
 import 'package:fushi_engine/media/metadata/books/rakuten_books.dart'
     show RakutenBooksCredentials;
 import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
@@ -980,6 +984,14 @@ class _LocalDictionaryLookup {
 /// freq / pitch / ipa 词典的记录重写进去的 `blobs3.bin`（升级提交后 `blobs.bin` 被删；
 /// Windows 上删不掉时两份并存，内容是同一本词典，取哪份结论都一样）。
 const List<String> kDictRecordFileNames = <String>['blobs.bin', 'blobs3.bin'];
+
+/// 主库开库后是否起入库后增强 worker（[AppModel.libraryEnrichmentCompletions]）。生产恒为
+/// true。
+///
+/// worker 逐条做真实文件 I/O 与 ffmpeg，登记成库上的后台工作；组件测试的 FakeAsync 推不动
+/// 这些回调，tearDown 的关库会一直等。`test/flutter_test_config.dart` 在整个测试套件里把它
+/// 关掉；测 worker 本身的用例直接建 `LibraryEnrichmentWorker`。只有测试写它。
+bool debugLibraryEnrichmentWorkerEnabled = true;
 
 /// [dictDir] 里现存的记录文件（见 [kDictRecordFileNames]），都没有时为 null。
 /// 「记录文件是哪一个」只在这里判一次。
@@ -2149,6 +2161,39 @@ class AppModel
         failure.stackTrace,
       );
     }
+  }
+
+  /// 本代主库的入库后增强 worker（设计 §3.4：app 在服务装配处起，不挂页面）。只有主进程的
+  /// 开库路径建它（[_startLibraryEnrichment]）；弹窗 / 悬浮词典进程不消费队列。随本代关闭
+  /// 停下（在做的那一条是登记过的库后台工作，关库时被取消，下次起动复位成 `pending`）。
+  late final OwnedSlot<LibraryEnrichmentWorker> _libraryEnrichmentSlot =
+      OwnedSlot<LibraryEnrichmentWorker>(
+        'libraryEnrichment',
+        (LibraryEnrichmentWorker worker) => worker.stop(),
+      );
+
+  final StreamController<EnrichmentCompletion> _libraryEnrichmentCompletions =
+      StreamController<EnrichmentCompletion>.broadcast();
+
+  /// 入库后增强作业的结局（跨库换代不断流：每一代的 worker 都转发进来）。视频书架据此在
+  /// 封面落盘后重列。
+  Stream<EnrichmentCompletion> get libraryEnrichmentCompletions =>
+      _libraryEnrichmentCompletions.stream;
+
+  void _startLibraryEnrichment(DatabaseSession session) {
+    if (!debugLibraryEnrichmentWorkerEnabled) return;
+    _libraryEnrichmentSlot.obtain(session, () {
+      final LibraryEnrichmentWorker worker = createLibraryEnrichmentWorker(
+        session.database,
+        workerId: 'app',
+      );
+      worker.completions.listen((EnrichmentCompletion completion) {
+        if (!_libraryEnrichmentCompletions.isClosed) {
+          _libraryEnrichmentCompletions.add(completion);
+        }
+      });
+      return worker..start();
+    });
   }
 
   /// 单步重跑入口（各步骤消费端的「重试」）：已完成时只补收尾，失败原样抛。本进程
@@ -6292,6 +6337,7 @@ class AppModel
       // 这一代库走；同一个实例也是各步骤消费端的重试入口（LNReader 面的「状态读取失败 →
       // 重试」），见 [_runHostStep]。
       await _runHostSteps(session);
+      _startLibraryEnrichment(session);
       _installMediaServerRouteFailover(session);
       // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
       // 单例的表订阅绑的是这一代连接：本代关闭时撤掉，下一代重新 attach。
@@ -6334,6 +6380,8 @@ class AppModel
       // 游戏来源扫完 → 游戏库缓存重载 + 新游戏后台补封面（反馈 9Rm_8JEkGM）。
       onGameSourceScanned = (List<String> created) =>
           unawaited(adoptSourceScannedGames(galgameRepo, created));
+      // 来源扫描给视频 / 有声书挑外挂字幕按 app 的首选字幕语言排序。
+      appScanSubtitleLanguagePreference = () => preferredSubtitleLanguageTag;
 
       // Sync-pref maintenance, before any repository loads them or sync runs:
       // 1) recover device-local sync config if a previous backup import crashed
@@ -8630,6 +8678,16 @@ class AppModel
   /// Jimaku 默认字幕语言（`''` = 不限）。见
   /// [PreferencesRepository.jimakuDefaultLanguage]。
   String get jimakuDefaultLanguage => prefsRepo.jimakuDefaultLanguage;
+
+  /// 首选字幕语言标签（`ja` / `zh-Hant` …；`''` = 未知，不猜）：字幕工作台默认语言 >
+  /// 默认内容语言（[resolveSubtitleLanguageTarget]，与播放器挑字幕同一条链，只是没有单个
+  /// 视频的证据）。来源扫描与「导入视频」对话框自动挂同名字幕都按它排序。
+  String get preferredSubtitleLanguageTag =>
+      resolveSubtitleLanguageTarget(
+        explicitSubtitlePreference: jimakuDefaultLanguage,
+        globalDefaultContentLanguage: defaultContentLanguage,
+      )?.tag ??
+      '';
 
   /// 默认内容语言（`''` = 未设置）。见 [PreferencesRepository.defaultContentLanguage]。
   @override
@@ -13791,6 +13849,8 @@ class AppModel
     // （这里就是空操作），测试 seam 接的连接归测试。下面只剩进程级的常驻服务。
     unawaited(_session?.detach());
     unawaited(_processLifetime.close());
+    // 入库后增强的结局流跨代存活（worker 随 session 收尾），模型销毁时关掉。
+    unawaited(_libraryEnrichmentCompletions.close());
     // BUG-913：对称释放 initialise() 起的 4 个 app-wide 常驻子系统。dispose 是同步的、
     // 这些 stop 多为 Future → fire-and-forget（unawaited）；先停常驻服务，再走现有
     // notifier/repo dispose，最后 super.dispose()。
