@@ -413,10 +413,10 @@ bool _isLengthOf(Expression e, SimpleIdentifier name, LocalFacts locals) =>
     switch (e) {
       PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier) =>
         identifier.name == 'length' && locals.same(prefix, name),
-      PropertyAccess(:final Expression? target, :final propertyName) =>
-        target is SimpleIdentifier &&
+      PropertyAccess(:final Expression realTarget, :final propertyName) =>
+        realTarget is SimpleIdentifier &&
             propertyName.name == 'length' &&
-            locals.same(target, name),
+            locals.same(realTarget, name),
       _ => false,
     };
 
@@ -536,8 +536,9 @@ _Leaf _lengthAtLeast(SimpleIdentifier name, int need, LocalFacts locals) =>
         PrefixedIdentifier(:final SimpleIdentifier prefix, :final identifier)
             when locals.same(prefix, name) =>
           identifier.name,
-        PropertyAccess(:final Expression? target, :final propertyName)
-            when target is SimpleIdentifier && locals.same(target, name) =>
+        PropertyAccess(:final Expression realTarget, :final propertyName)
+            when realTarget is SimpleIdentifier &&
+                locals.same(realTarget, name) =>
           propertyName.name,
         _ => null,
       };
@@ -573,12 +574,8 @@ _Leaf _isA(Expression subject, TypeAnnotation type, LocalFacts locals) {
 SimpleIdentifier? _rootName(Expression e) => switch (e.unParenthesized) {
   final SimpleIdentifier x => x,
   PrefixedIdentifier(:final SimpleIdentifier prefix) => prefix,
-  PropertyAccess(:final Expression? target) when target != null => _rootName(
-    target,
-  ),
-  IndexExpression(:final Expression? target) when target != null => _rootName(
-    target,
-  ),
+  PropertyAccess(:final Expression realTarget) => _rootName(realTarget),
+  IndexExpression(:final Expression realTarget) => _rootName(realTarget),
   PostfixExpression(:final Expression operand) => _rootName(operand),
   _ => null,
 };
@@ -594,11 +591,9 @@ String? _stableSource(Expression e) {
   bool stable(Expression x) => switch (x.unParenthesized) {
     SimpleIdentifier() || ThisExpression() => true,
     PrefixedIdentifier() => true,
-    PropertyAccess(:final Expression? target) =>
-      target != null && stable(target),
-    IndexExpression(:final Expression? target, :final Expression index) =>
-      target != null &&
-          stable(target) &&
+    PropertyAccess(:final Expression realTarget) => stable(realTarget),
+    IndexExpression(:final Expression realTarget, :final Expression index) =>
+      stable(realTarget) &&
           (index is SimpleStringLiteral || index is IntegerLiteral),
     PostfixExpression(:final Expression operand, :final operator)
         when operator.lexeme == '!' =>
@@ -1109,8 +1104,8 @@ class _ParameterInvocations extends CodeVisitor {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (node.target == null && node.methodName.name == name ||
-        node.methodName.name == 'call' && _isParam(node.target)) {
+    if (node.realTarget == null && node.methodName.name == name ||
+        node.methodName.name == 'call' && _isParam(node.realTarget)) {
       invocations.add(_caught);
     }
     super.visitMethodInvocation(node);
@@ -1238,7 +1233,7 @@ class _RethrowScan extends CodeVisitor {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    final Expression? target = node.target;
+    final Expression? target = node.realTarget;
     final NodeList<Argument> args = node.argumentList.arguments;
     if (node.methodName.name == 'throwWithStackTrace' &&
         target is SimpleIdentifier &&
