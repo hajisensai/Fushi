@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -179,6 +180,52 @@ void main() {
       workdir: 'Z:$id',
       addedAt: DateTime(2026, 1, int.parse(id.substring(1))),
     );
+
+    test('BUG-5812：本机解析不了的路径列，经模型改别的列整行写回后原样', () async {
+      // 来源 999 本机没有登记：三个路径列读出来都是「没有」。
+      final StoredPath exe = StoredPath.inSource(999, 'Game/game.exe');
+      final StoredPath workdir = StoredPath.inSource(999, 'Game');
+      final StoredPath cover = StoredPath.inSource(999, 'Game/cover.png');
+      await db.upsertGalgame(
+        GalgamesCompanion.insert(
+          id: 'g1',
+          name: 'game',
+          exePath: exe,
+          workdir: workdir,
+          coverPath: Value<StoredPath?>(cover),
+          addedAt: 0,
+        ),
+      );
+      await repo.load();
+      expect(repo.byId('g1')!.exePath, isEmpty);
+      expect(repo.byId('g1')!.coverPath, isNull);
+
+      Future<void> expectPathsKept() async {
+        final GalgameRow row = (await db.getGalgame('g1'))!;
+        expect(row.exePath, exe);
+        expect(row.workdir, workdir);
+        expect(row.coverPath, cover);
+      }
+
+      await repo.updateEntry(repo.byId('g1')!.copyWith(name: '改名'));
+      expect(repo.byId('g1')!.name, '改名');
+      await expectPathsKept();
+
+      await repo.setGames(<GalgameEntry>[
+        repo.byId('g1')!.copyWith(launchArgs: '-w'),
+      ]);
+      await expectPathsKept();
+
+      await repo.addAll(<GalgameEntry>[repo.byId('g1')!]);
+      await expectPathsKept();
+
+      // 真改了的列照新值写。
+      await repo.updateEntry(repo.byId('g1')!.copyWith(workdir: r'Z:\other'));
+      final GalgameRow changed = (await db.getGalgame('g1'))!;
+      expect(rootRegistry.tryResolveNullable(changed.workdir), r'Z:\other');
+      expect(changed.exePath, exe);
+      expect(changed.coverPath, cover);
+    });
 
     test('setGames 整表覆写：缺失 id 视为删除', () async {
       await repo.setGames(<GalgameEntry>[newEntry('g1'), newEntry('g2')]);

@@ -53,15 +53,13 @@ GalgameEntry galgameEntryFromRow(
   return GalgameEntry(
     id: row.id,
     name: row.name,
-    exePath: rootRegistry.localPathOrEmpty(row.exePath),
-    workdir: rootRegistry.localPathOrEmpty(row.workdir),
+    exePath: _localPathOf(row.exePath),
+    workdir: _localPathOf(row.workdir),
     launchArgs: row.launchArgs,
     upscalingMode: row.upscalingMode,
     japaneseLocaleMode: row.japaneseLocaleMode,
     language: row.language,
-    coverPath: (rootRegistry.tryResolveNullable(row.coverPath)?.isEmpty ?? true)
-        ? null
-        : rootRegistry.tryResolveNullable(row.coverPath),
+    coverPath: _localCoverOf(row.coverPath),
     addedAt: DateTime.fromMillisecondsSinceEpoch(row.addedAt),
     playStatus: GalgamePlayStatus.fromValue(row.playStatus),
     primarySource: row.primarySource,
@@ -75,13 +73,41 @@ GalgameEntry galgameEntryFromRow(
   );
 }
 
+/// 路径列读成视图模型的本机路径（空串 = 没有 / 本机解析不了）。
+String _localPathOf(StoredPath? stored) =>
+    rootRegistry.localPathOrEmpty(stored);
+
+/// 封面列读成视图模型的本机路径（null = 没有 / 本机解析不了）。
+String? _localCoverOf(StoredPath? stored) {
+  final String? local = rootRegistry.tryResolveNullable(stored);
+  return (local == null || local.isEmpty) ? null : local;
+}
+
+/// 写回一个路径列：视图模型里的值与 [current] 读出来的本机值一样（没改）时原样写回
+/// [current]，不经字符串绕一圈——本机解析不了的逻辑路径读出来是「没有」，绕一圈就被抹掉
+/// （BUG-5812）；改了才按新值换算。
+StoredPath? _keepUnchanged(
+  StoredPath? current,
+  String? local, {
+  required String? Function(StoredPath? stored) read,
+}) {
+  if (current != null && read(current) == local) return current;
+  return rootRegistry.toStoredNullable(local);
+}
+
 /// 纯函数：视图模型 → 整行写入 companion。
+///
+/// [current] 是库里这一行的现值（新建为 null）：路径列没改时写回它原来的 `StoredPath`
+/// （[_keepUnchanged]）。
 ///
 /// **只写 `galgames` 自己的列**：合并后的元数据属于 `galgame_sources`，游玩聚合属于
 /// `galgame_sessions`，都不能从这里反写回去（否则一次列表覆写就把源快照抹平了）。
 /// `customDataJson` 全空时写 null 而不是 `{}`——空 map 与「没有覆盖」语义相同，
 /// 留 null 让 DB 里少一堆噪音。
-GalgamesCompanion galgamesCompanionFromEntry(GalgameEntry entry) {
+GalgamesCompanion galgamesCompanionFromEntry(
+  GalgameEntry entry, {
+  GalgameRow? current,
+}) {
   final String? customJson = entry.customData.isEmpty
       ? null
       : entry.customData.encode();
@@ -90,13 +116,21 @@ GalgamesCompanion galgamesCompanionFromEntry(GalgameEntry entry) {
     name: entry.name,
     // 空串 = 没有（仅元数据的游戏没有 exe）：列是空串哨兵（`OptionalStoredPathConverter`），
     // 写 null；`toStored` 不收空串。
-    exePath: rootRegistry.toStoredNullable(entry.exePath),
-    workdir: rootRegistry.toStoredNullable(entry.workdir),
+    exePath: _keepUnchanged(
+      current?.exePath,
+      entry.exePath,
+      read: _localPathOf,
+    ),
+    workdir: _keepUnchanged(
+      current?.workdir,
+      entry.workdir,
+      read: _localPathOf,
+    ),
     launchArgs: Value<String>(entry.launchArgs),
     upscalingMode: Value<String>(entry.upscalingMode),
     japaneseLocaleMode: Value<String>(entry.japaneseLocaleMode),
     coverPath: Value<StoredPath?>(
-      rootRegistry.toStoredNullable(entry.coverPath),
+      _keepUnchanged(current?.coverPath, entry.coverPath, read: _localCoverOf),
     ),
     addedAt: entry.addedAt.millisecondsSinceEpoch,
     playStatus: Value<int>(entry.playStatus.value),
@@ -231,7 +265,9 @@ class GalgameRepository extends ChangeNotifier {
     };
     final List<String> removed = <String>[];
     await _db.transaction(() async {
+      final Map<String, GalgameRow> current = <String, GalgameRow>{};
       for (final GalgameRow row in await _db.getAllGalgames()) {
+        current[row.id] = row;
         if (!keep.contains(row.id)) {
           await _db.deleteGalgame(
             row.id,
@@ -241,7 +277,9 @@ class GalgameRepository extends ChangeNotifier {
         }
       }
       for (final GalgameEntry game in next) {
-        await _db.upsertGalgame(galgamesCompanionFromEntry(game));
+        await _db.upsertGalgame(
+          galgamesCompanionFromEntry(game, current: current[game.id]),
+        );
       }
     });
     // 同 [remove]：合集引用是逻辑外键无 cascade，批量删除后逐条清理
@@ -259,7 +297,12 @@ class GalgameRepository extends ChangeNotifier {
     if (added.isEmpty) return;
     await _db.transaction(() async {
       for (final GalgameEntry game in added) {
-        await _db.upsertGalgame(galgamesCompanionFromEntry(game));
+        await _db.upsertGalgame(
+          galgamesCompanionFromEntry(
+            game,
+            current: await _db.getGalgame(game.id),
+          ),
+        );
       }
     });
     await load();
@@ -267,7 +310,14 @@ class GalgameRepository extends ChangeNotifier {
 
   /// 整行覆盖一条（详情页改显示名 / exe 路径 / 工作目录 / 覆盖层）。
   Future<void> updateEntry(GalgameEntry entry) async {
-    await _db.upsertGalgame(galgamesCompanionFromEntry(entry));
+    await _db.transaction(() async {
+      await _db.upsertGalgame(
+        galgamesCompanionFromEntry(
+          entry,
+          current: await _db.getGalgame(entry.id),
+        ),
+      );
+    });
     await load();
   }
 

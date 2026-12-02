@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_audio/src/audiobook/audiobook_model.dart';
@@ -147,6 +148,27 @@ void main() {
       () => repo.replaceAudio(uid: 'missing', pickedPaths: <String>[src.path]),
       throwsStateError,
     );
+  });
+
+  test('BUG-5812：换音频只写音频两列，本机解析不了的字幕 / 封面路径原样', () async {
+    final SrtBookRepository repo = SrtBookRepository(db);
+    await seedBook(repo);
+    // 来源 999 本机没有登记：读出的模型里这两列是「没有」。
+    final StoredPath srt = StoredPath.inSource(999, 'Demo/demo.srt');
+    final StoredPath cover = StoredPath.inSource(999, 'Demo/cover.jpg');
+    await db.patchSrtBook(
+      'srtbook_1',
+      SrtBooksCompanion(srtPath: Value(srt), coverPath: Value(cover)),
+    );
+    final File src = File(p.join(docsDir.path, 'n.mp3'))
+      ..writeAsStringSync('n');
+
+    await repo.replaceAudio(uid: 'srtbook_1', pickedPaths: <String>[src.path]);
+
+    final SrtBookRow row = (await db.getSrtBookByUid('srtbook_1'))!;
+    expect(row.srtPath, srt);
+    expect(row.coverPath, cover);
+    expect((await repo.findByUid('srtbook_1'))!.audioPaths, hasLength(1));
   });
 
   group('同一身份的两份音频登记一起写（v183 I1）', () {

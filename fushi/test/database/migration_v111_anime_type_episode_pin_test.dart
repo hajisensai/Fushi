@@ -78,7 +78,7 @@ void main() {
             episodeKanjiTitle: '',
             animeType: 'TV Series',
           ),
-          filePath: '/v/Bleach S17E44.mkv',
+          filePath: rootRegistry.toStored('/v/Bleach S17E44.mkv'),
           fileModifiedAt: DateTime.fromMillisecondsSinceEpoch(1000),
           resolvedAt: DateTime.fromMillisecondsSinceEpoch(2000),
         ),

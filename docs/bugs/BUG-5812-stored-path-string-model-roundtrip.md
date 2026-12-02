@@ -8,6 +8,11 @@
   - `packages/fushi_audio/lib/src/audiobook/srt_book_repository.dart` `_commitReplacedAudio`（换音频）改完音频两列后 `save(book)` 整行写回（`srt_path` / `cover_path` 跟着经字符串绕一圈）。
   D2-core 已修掉引擎侧的同类写回：`SrtBookRepository.save` 限定只给新建、改作者走 `setAuthor`、重导入字幕走 `patchByUid`（`reader_media_source.dart`、`srt_book_reimport.dart`）；`GalgameEntry` 的空 exe（仅元数据游戏）不再 `toStored('')` 抛错。
   实际触发面很窄：app 上登记了全部受管根，来源删掉时库里的值已改判（`rehomeStoredPathsOfSource`），运行期解析不了只剩「Android 落选书库根消失」与「库从别的宿主搬来、还没经 D2-backup 换根」两种。
-- **[ ] ① 未修复** — 根本解（设计 §8 D2-app「app 调用点改 `StoredPath`」）：这些模型的路径字段改成 `StoredPath`（或写口只收改动的列），读文件时才 `tryResolve`；写回传原来的 `StoredPath`，不经字符串绕一圈。归 D2-app。
-- **[ ] ② 未加自动化测试** — 修复时补：登记一个本机没有的根造行 → 经模型改一列写回 → 断言路径列原样。
-- **备注**：编码 / JSON 路径列（`PathValueConverter`，Dart 类型是 `String`）读出时解析不了的单个元素仍保留逻辑路径文本（`root_registry.dart` `resolvePathValue`），这是为了让整列写回无损；根本解是把这些列的 Dart 侧换成带 `StoredPath` 元素的类型化模型，同样归 D2-app。
+- **[x] ① 已修复**（第 3 批 D2-app，PR #4842）— 写回一律传库里原来的 `StoredPath`，不经本机路径绕一圈：
+  - `galgamesCompanionFromEntry(entry, {current})`：路径列在视图模型里没改（与 `current` 读出的本机值相同）就写回 `current` 的原值；`setGames` / `addAll` / `updateEntry` 都带上现行（`updateEntry` 读与写同一事务）。
+  - `GalgameScrapeSnapshot` 存执行前 `cover_path` 的逻辑路径（JSON 键 `cover`，本机路径 `coverPath` 由它派生），撤销原样写回；换键前持久化在 `ai_agent_actions` 里的旧载荷（`coverPath` 记本机路径）按本机路径换算读回。
+  - `AnidbFileIdentityRecord.filePath` 改成 `StoredPath?`，读出 / 补集信息写回都是库里原值。
+  - `SrtBookRepository._commitReplacedAudio` 改走 `patchByUid(audioPaths:)`，只写音频两列。
+  - `database_music.part.dart` `startMusicPlayEvent` 经核实**不是**读改写：它只插入新播放事件；回放最近播放时本机解析不了的事件路径直接不进列表（`music_history.dart` `musicPlayItemOfRecent` 里 `tryResolveNullable(e.path) == null → return null`），不会把解析不了的值写成新行，库里已有的事件行不被改写。
+- **[x] ② 已加自动化测试** — 各登记一个本机没有的来源（`StoredPath.inSource(999, …)`）造行，经模型改别的列写回，断言路径列原样：`fushi/test/mining/galgame_repository_test.dart`（`updateEntry` / `setGames` / `addAll`，外加真改的列照新值写）、`packages/fushi_engine/test/mining/metadata/galgame_scrape_snapshot_test.dart`（撤销写回原逻辑路径 + 旧载荷读回）、`packages/fushi_audio/test/audiobook/srt_book_replace_audio_test.dart`（换音频不动字幕 / 封面列）；`AnidbFileIdentityRecord` 的类型改动由 `fushi/test/media/video/anidb_hash_identity_service_test.dart` 覆盖。
+- **备注**：编码 / JSON 路径列（`PathValueConverter`，Dart 类型是 `String`）读出时解析不了的单个元素保留逻辑路径文本（`root_registry.dart` `resolvePathValue`），整列写回无损，所以不在本 bug 的数据丢失面里；把这 8 列的 Dart 侧换成元素为 `StoredPath` 的类型化模型（跨 fushi_core / fushi_engine / fushi_audio / app 全部消费者并重跑 build_runner）是独立的结构改动，第 3 批 D2-app 没做，已写进 PR #4842 的待拍板项。
