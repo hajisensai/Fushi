@@ -37,11 +37,12 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5027 条。点号进各自文件。
+> 共 5033 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5804](bugs/BUG-5804-reader-audiobook-anchor-seek-test-missing-study-offset.md) | 🚧 | 🚧 | reader-audiobook-anchor-seek-test-missing-study-offset |
+| [BUG-5803](bugs/BUG-5803-dist-macos-only-batch-admission-livelock.md) | 🚧 | 🚧 | dist-macos-only-batch-admission-livelock |
 | [BUG-5800](bugs/BUG-5800-app-icon-custom-support-notify-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notify-during-build |
 | [BUG-5799](bugs/BUG-5799-nativefn-lookup-closure-unsendable.md) | 🚧 | 🚧 | nativefn-lookup-closure-unsendable |
 | [BUG-5798](bugs/BUG-5798-wait-constant-predicate.md) | ✅ | ✅ | 测试等待交给恒值判据：() => false 必然超时、() => true 退回按轮数猜 |
@@ -52,6 +53,7 @@
 | [BUG-5787](bugs/BUG-5787-analyze-split-part-many-roots.md) | ✅ | ✅ | 拆分 analyze 的一份带几十条路径：每条路径各编一遍 fushi_lints 插件、各开一个分析驱动，空等二十多分钟后撞 16 GB 上限 |
 | [BUG-5786](bugs/BUG-5786-secret-files-tracked.md) | ✅ | ✅ | 烘进包的密钥真值经 skip-worktree 被提交进 develop |
 | [BUG-5783](bugs/BUG-5783-injected-script-guard-dataflow-edges.md) | 🚧 | 🚧 | injected-script-guard-dataflow-edges |
+| [BUG-5779](bugs/BUG-5779-torrent-dht-aggregate-test-depends-on-bootstrap-dns.md) | 🚧 | 🚧 | torrent-dht-aggregate-test-depends-on-bootstrap-dns |
 | [BUG-5778](bugs/BUG-5778-fushi-database-subclass-overrides.md) | 🚧 | 🚧 | fushi-database-subclass-overrides |
 | [BUG-5777](bugs/BUG-5777-analyze-junction-stale-lint-plugin.md) | ✅ | ✅ | 经 analyze junction 跑的 analyze 可能用别的提交编出的 fushi_lints 插件，lint 结论错 |
 | [BUG-5776](bugs/BUG-5776-ffi-error-label-detached-from-lookup.md) | ✅ | ✅ | FFI 报错标签与实际调用的绑定函数分开写，能错配成另一个真实符号 |
@@ -102,6 +104,7 @@
 | [BUG-5716](bugs/BUG-5716-audiobook-delay-poison-stamp.md) | ✅ | 🚧 | 有声书调轴延迟在线同步的推/拉判定裸比较时间戳，毒戳会每轮推送 |
 | [BUG-5715](bugs/BUG-5715-sync-empty-collection-pruned.md) | ✅ | ✅ | 合集同步内核表达不了空合集：新建未放内容的合集不会同步到对端 |
 | [BUG-5714](bugs/BUG-5714-cross-host-download-job-ops-triplicated.md) | ✅ | ✅ | 下载任务 / 宿主任务能力在 app ctl、服务端 admin、互联 host 各写一份 |
+| [BUG-5712](bugs/BUG-5712-rust-fullwidth-ascii-shift-cross-crate-copies.md) | 🚧 | ✅ | rust-fullwidth-ascii-shift-cross-crate-copies |
 | [BUG-5711](bugs/BUG-5711-boundary-runtime-error-stock.md) | 🚧 | 🚧 | fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → 0，待全量重盘确认） |
 | [BUG-5710](bugs/BUG-5710-implicit-downcast-invisible-to-boundary-guard.md) | 🚧 | 🚧 | 收窄边界守卫看不见没写 as 的隐式下转型（需 strict-casts） |
 | [BUG-5709](bugs/BUG-5709-motion-style-objects-ungated.md) | 🚧 | 🚧 | 样式对象（AnimationStyle / ButtonStyle）携带的动画时长没有统一门控，减弱动态效果下菜单 / 弹层 / 按钮状态补间照样播放 |
@@ -120,6 +123,7 @@
 | [BUG-5696](bugs/BUG-5696-model-downloads-outside-model-asset-manager.md) | 🚧 | ✅ | model-downloads-outside-model-asset-manager |
 | [BUG-5695](bugs/BUG-5695-popup-host-os-focus-not-reclaimed.md) | 🚧 | 🚧 | 非持焦的查词弹窗宿主页关掉弹窗后，OS 键盘焦点可能留在已隐藏的 WebView |
 | [BUG-5694](bugs/BUG-5694-online-source-layer-ops-twin-branches.md) | 🚧 | 🚧 | online-source-layer-ops-twin-branches |
+| [BUG-5693](bugs/BUG-5693-pdf-to-manga-orchestration-app-only.md) | 🚧 | 🚧 | pdf-to-manga-orchestration-app-only |
 | [BUG-5692](bugs/BUG-5692-torrent-retention-per-tick-full-rederive.md) | ✅ | ✅ | torrent-retention-per-tick-full-rederive |
 | [BUG-5691](bugs/BUG-5691-video-recency-profile-bypass.md) | ✅ | ✅ | video-recency-profile-bypass |
 | [BUG-5690](bugs/BUG-5690-host-manifest-object-path-dual-track.md) | 🚧 | 🚧 | host-manifest-object-path-dual-track |
@@ -140,6 +144,8 @@
 | [BUG-5675](bugs/BUG-5675-torrent-detail-dialog-own-poll.md) | 🚧 | 🚧 | torrent-detail-dialog-own-poll |
 | [BUG-5674](bugs/BUG-5674-sha256-hex-validators-scattered.md) | ✅ | ✅ | sha256-hex-validators-scattered |
 | [BUG-5673](bugs/BUG-5673-update-race-not-in-engine-ledger.md) | ✅ | ✅ | update-race-not-in-engine-ledger |
+| [BUG-5672](bugs/BUG-5672-manga-js-bridge-untyped.md) | 🚧 | 🚧 | manga-js-bridge-untyped |
+| [BUG-5671](bugs/BUG-5671-manga-page-bytes-through-plugin-channel.md) | 🚧 | 🚧 | manga-page-bytes-through-plugin-channel |
 | [BUG-5670](bugs/BUG-5670-dead-platform-channels-no-native.md) | 🚧 | 🚧 | dead-platform-channels-no-native |
 | [BUG-5669](bugs/BUG-5669-platform-channel-method-contract-remaining.md) | 🚧 | 🚧 | platform-channel-method-contract-remaining |
 | [BUG-5668](bugs/BUG-5668-manga-ocr-system-rerun-keeps-stale-cache.md) | ✅ | ✅ | 系统 OCR「重新识别」不清旧逐页缓存，中途取消后重开书旧页被当成本轮成果恢复 |

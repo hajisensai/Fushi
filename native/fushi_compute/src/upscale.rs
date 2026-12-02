@@ -1253,11 +1253,14 @@ mod tests {
         // 新 isolate 提交一页，令牌与旧 isolate 正在算的那页撞号（都是 1）。旧页的加载随后失败。
         assert_eq!(engine.submit(test_job(1, "l|p9")), status::OK);
         release_tx.send(()).unwrap();
+        // 工作线程按「代际失败 → 旧页失败 → 队列取消」的顺序逐个发；等最后一个（新 isolate 那页的
+        // 取消）到了再断言，否则只等到第一个就去比全部事件，会和后两个事件赛跑。
         let deadline = Instant::now() + wait;
-        while !received(NEW).contains(&vec![EVENT_MODELS_FAILED as i64, g as i64]) {
+        while !received(NEW).contains(&vec![EVENT_CANCELLED as i64, 1]) {
             assert!(
                 Instant::now() < deadline,
-                "generation failure never reported"
+                "generation failure never fully reported: {:?}",
+                received(NEW)
             );
             thread::yield_now();
         }

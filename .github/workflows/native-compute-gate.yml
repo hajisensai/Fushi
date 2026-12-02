@@ -31,6 +31,10 @@ on:
       - 'native/fushi_compute/**'
       # verify_abi.sh 的期望符号集（tool/native_crates.py abi-expected）取自这里的 lookup 名：绑定新增符号也要重新核对 .so。
       - 'packages/fushi_compute/**'
+      # Cargo path 依赖（native_crates.py paths fushi_compute）；verify_abi.sh 的期望集（native_crates.py
+      # abi-expected）另含公共导出名，取自 fushi_ffi_view 的 NativeCalls.commonSymbolsOf。
+      - 'native/fushi_ffi_core/**'
+      - 'packages/fushi_ffi_view/lib/src/native_call.dart'
       # subtitle-parity-arm64 的输入：Dart 侧字幕解析入口（委托 Rust）与逐位一致性测试 / 语料。
       - 'packages/fushi_audio/lib/src/parsers/**'
       - 'packages/fushi_audio/test/parsers/subtitle_native_parity_test.dart'

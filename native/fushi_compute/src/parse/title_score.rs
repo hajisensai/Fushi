@@ -22,6 +22,7 @@ use crate::{guard, hand_over_bytes, status};
 mod title_tables;
 
 use super::dart_lower::dart_lower_code_point;
+use super::fold::fullwidth_ascii_to_halfwidth;
 use title_tables::{DECORATION, TRAD_TO_SIMP, WORD_RANGES, WS_REGEX, WS_TRIM};
 
 const F_DECORATION: u8 = 1;
@@ -164,10 +165,8 @@ pub fn normalize(units: &[u16]) -> Vec<u16> {
     for_each_rune(units, |rune| {
         let r = if rune == 0x3000 {
             0x20
-        } else if (0xFF01..=0xFF5E).contains(&rune) {
-            rune - 0xFEE0
         } else {
-            rune
+            fullwidth_ascii_to_halfwidth(rune)
         };
         let ch = if r <= 0xFFFF {
             u32::from(tables.simplify[r as usize])

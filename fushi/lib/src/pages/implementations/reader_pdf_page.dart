@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_compute/fushi_compute.dart' show FfcBgraEncoding;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -31,11 +32,12 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
-import 'package:fushi/src/pdf/pdf_engine.dart';
 import 'package:fushi/src/pdf/pdf_page_ready.dart';
 import 'package:fushi/src/pdf/pdf_search_sheet.dart';
 import 'package:fushi/src/pdf/pdf_text_search.dart';
-import 'package:fushi/src/pdf/pdf_text_sections.dart';
+import 'package:fushi_engine/pdf/pdf_raster.dart' show renderPdfPage;
+import 'package:fushi_engine/pdf/pdf_text_sections.dart';
+import 'package:fushi_engine/pdf/pdfium_runtime.dart' show ensurePdfium;
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
 import 'package:fushi/src/stats/study_clock_run_gate.dart';
@@ -284,7 +286,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   // ── 加载 / 恢复 ───────────────────────────────────────────────────────
 
   Future<_PdfBookLoad?> _load() async {
-    await PdfEngine.ensureInitialized();
+    await ensurePdfium();
     final FushiDatabase db = appModel.database;
     final EpubBookRow? row = await db.getEpubBook(widget.bookKey);
     if (row == null) return null;
@@ -1330,7 +1332,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     }
   }
 
-  /// 当前页栅格化成 PNG 字节（2x 提清晰度）。纯 CPU/FFI 路径，不依赖 GPU 帧回读。
+  /// 当前页栅格化成 PNG 字节（2x 提清晰度）。PDFium 渲染 + 原生编码，不依赖 GPU 帧回读。
   Future<Uint8List?> _renderCurrentPagePng() async {
     try {
       if (!_pdfController.isReady) return null;
@@ -1339,21 +1341,12 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         return null;
       }
       final PdfPage page = pages[_currentPageIndex];
-      final PdfImage? rendered = await page.render(
-        fullWidth: page.width * 2,
-        fullHeight: page.height * 2,
-        backgroundColor: 0xFFFFFFFF,
+      // 栅格化 + 编码与导入同一条引擎路径（编码在后台 isolate）。
+      return await renderPdfPage(
+        page,
+        targetWidth: page.width * 2,
+        encoding: FfcBgraEncoding.png,
       );
-      if (rendered == null) return null;
-      try {
-        return await PdfEngine.bgraToPng(
-          rendered.pixels,
-          rendered.width,
-          rendered.height,
-        );
-      } finally {
-        rendered.dispose();
-      }
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdfPage.renderPage', e, stack);
       return null;
