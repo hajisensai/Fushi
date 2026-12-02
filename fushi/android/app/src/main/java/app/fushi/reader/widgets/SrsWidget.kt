@@ -45,6 +45,17 @@ import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.util.Locale
 
+/** Deep link that opens Fushi's own review queue. */
+private const val SRS_LINK = "fushi://widget/srs"
+
+/** English fallbacks for the snapshot labels, used before the app has pushed its i18n. */
+private const val SRS_DUE_FALLBACK = "Cards due"
+private const val SRS_DONE_FALLBACK = "All caught up"
+
+private fun WidgetSnapshot?.srsDueLabel(): String = this?.label("srsDue", SRS_DUE_FALLBACK) ?: SRS_DUE_FALLBACK
+
+private fun WidgetSnapshot?.srsDoneLabel(): String = this?.label("srsDone", SRS_DONE_FALLBACK) ?: SRS_DONE_FALLBACK
+
 // ---------------------------------------------------------------------------
 // AnkiDroid due counts, read live and natively (no Flutter involved)
 // ---------------------------------------------------------------------------
@@ -120,7 +131,7 @@ private fun ankiLaunchAction(context: Context, packageName: String): Action? {
 
 /** Action for a "review" entry given the snapshot's provider; null = no sensible action. */
 internal fun reviewAction(context: Context, s: WidgetSnapshot?): Action = when (s?.srsProvider) {
-    "fushi" -> openLink(context, "fushi://widget/srs")
+    "fushi" -> openLink(context, SRS_LINK)
     "anki" -> ankiLaunchAction(context, s.ankiPackage.ifEmpty { AnkiDroidTarget.resolve(context)?.packageName.orEmpty() })
         ?: openLink(context, "fushi://widget/settings/cards")
     else -> openLink(context, "fushi://widget/settings/cards")
@@ -214,7 +225,7 @@ private fun StatRow(label: String, value: Int, accent: Boolean = false) {
 
 @Composable
 private fun CaughtUp(s: WidgetSnapshot?) = Text(
-    s?.label("srsDone", "All caught up") ?: "All caught up",
+    s.srsDoneLabel(),
     maxLines = 2,
     style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold),
 )
@@ -266,7 +277,7 @@ private fun CompactDue(s: WidgetSnapshot, due: Int, etaShort: String, etaLong: S
             if (due > 0) {
                 val text = compactCount(due)
                 val exact = NumberFormat.getIntegerInstance().format(due.toLong())
-                val dueLabel = s.label("srsDue", "Cards due")
+                val dueLabel = s.srsDueLabel()
                 Text(
                     text,
                     maxLines = 1,
@@ -291,7 +302,7 @@ private fun CompactDue(s: WidgetSnapshot, due: Int, etaShort: String, etaLong: S
                 )
                 Gap(2)
                 Text(
-                    s.label("srsDone", "All caught up"),
+                    s.srsDoneLabel(),
                     maxLines = 2,
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurface,
@@ -383,18 +394,18 @@ private fun FushiSrs(context: Context, s: WidgetSnapshot) {
     val size = sizeClass()
     val due = s.srsDue
     if (size.compact) {
-        CompactDue(s, due, s.srsEtaShort, s.srsEtaLong, openLink(context, "fushi://widget/srs"))
+        CompactDue(s, due, s.srsEtaShort, s.srsEtaLong, openLink(context, SRS_LINK))
         return
     }
     val updated = ageText(context, s)
-    WidgetRoot(url = "fushi://widget/srs") {
+    WidgetRoot(url = SRS_LINK) {
         Row(modifier = GlanceModifier.fillMaxSize()) {
             Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
-                Label(s.withProfile(s.srsLabel.ifEmpty { s.label("srsDue", "Cards due") }), GlanceTheme.colors.primary)
+                Label(s.withProfile(s.srsLabel.ifEmpty { s.srsDueLabel() }), GlanceTheme.colors.primary)
                 Spacer(GlanceModifier.defaultWeight())
                 if (due > 0) {
                     BigNumber(due, size.large)
-                    Label(s.label("srsDue", "Cards due"), size = 11)
+                    Label(s.srsDueLabel(), size = 11)
                     if (s.srsEtaLong.isNotEmpty()) {
                         Gap(2)
                         EtaLine(s, s.srsEtaLong)
@@ -447,7 +458,7 @@ private fun AnkiSrs(context: Context, s: WidgetSnapshot, anki: AnkiDue?) {
                         Spacer(GlanceModifier.defaultWeight())
                         if (anki.total > 0) {
                             BigNumber(anki.total, size.large)
-                            Label(s.label("srsDue", "Cards due"), size = 11)
+                            Label(s.srsDueLabel(), size = 11)
                             Gap(6)
                             Chip(s.label("openAnki", context.getString(R.string.widget_anki_open)))
                         } else {
@@ -501,7 +512,7 @@ private fun NoneSrs(s: WidgetSnapshot) {
         return
     }
     MessageState(
-        s.label("srsDue", "Cards due"),
+        s.srsDueLabel(),
         s.label("srsSetup", "Choose a review app"),
         null,
         "fushi://widget/settings/cards",
