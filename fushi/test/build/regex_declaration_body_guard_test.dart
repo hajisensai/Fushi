@@ -32,6 +32,9 @@ import 'regex_dart_source_capture_ledger.dart';
 /// 自己的公开顶层函数 / static 方法的形参，到 test/ 下 import 了它（含经 export 转出）的文件里
 /// 找调用点逐个判——`test/helpers/**` 里扫 workflow YAML / shell / C++ 的 helper，调用方喂的
 /// 是 `.yml` / `.sh` / `.cpp` 就不算，不必逐条豁免；全树都找不到调用点的才按来源未知算。
+/// 调用方在 test/、integration_test/、tool/ 里找（导入方的 `part` 文件一并算）。口径
+/// fail-closed：入口被当值引用（tear-off / 函数值）、或外部调用点落在另一个有导入方的公开
+/// 入口（包装层 helper）体内且实参经它的形参流入，来源都判不了，按 Dart 算。
 ///
 /// **不在本守卫范围内**（复审 #4785 nit，口径维持「捕获组」）：不带捕获组、只拿
 /// `group(0)` / `stringMatch` 的整段匹配，以及 `hasMatch` / `contains(RegExp)` 一类存在性
@@ -443,14 +446,123 @@ void main() {
     );
   });
 
+  test('判据自检：外部调用点判不了来源的一律算 Dart（fail-closed）', () {
+    // 被扫 helper 的入口 `f` 在 a_test 只被喂了 YAML；每个场景再加一个文件，判不了来源
+    // 或确实喂 Dart 的都要让它算上。
+    const String helper =
+        "List<String> f(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\\w+):').allMatches(t)) m[1]!];\n";
+    const String yml = r"""
+import 'dart:io';
+import '../helpers/h.dart';
+void main() { f(File('.github/workflows/x.yml').readAsStringSync()); }
+""";
+    int hits(Map<String, String> more) {
+      final Map<String, String> files = <String, String>{
+        'test/a/a_test.dart': yml,
+        ...more,
+      };
+      return dartSourceRegexCaptures(
+        helper,
+        path: 'test/helpers/h.dart',
+        readFile: (String path) => files[path],
+        corpus: <String>['test/helpers/h.dart', ...files.keys],
+      ).length;
+    }
+
+    expect(hits(const <String, String>{}), 0, reason: '只喂 YAML');
+    expect(
+      hits(const <String, String>{
+        'test/b/b_test.dart': r"""
+import 'dart:io';
+import '../helpers/h.dart';
+void main() { [File('lib/a.dart').readAsStringSync()].map(f).toList(); }
+""",
+      }),
+      1,
+      reason: 'tear-off：实参追不到',
+    );
+    expect(
+      hits(const <String, String>{
+        'test/b/b_test.dart': r"""
+import 'dart:io';
+import '../helpers/h.dart';
+void main() { final List<String> Function(String) g = f; g(File('lib/a.dart').readAsStringSync()); }
+""",
+      }),
+      1,
+      reason: '函数值：实参追不到',
+    );
+    expect(
+      hits(const <String, String>{
+        'test/helpers/h2.dart': r"""
+import 'dart:io';
+import 'h.dart';
+List<String> g(String p) => f(File(p).readAsStringSync());
+List<String> ci() => g('.github/workflows/y.yml');
+""",
+        'test/b/b_test.dart': r"""
+import '../helpers/h2.dart';
+void main() { g('lib/a.dart'); }
+""",
+      }),
+      1,
+      reason: '包装层 helper 自己的调用点喂 YAML，外部调用方另有',
+    );
+    expect(
+      hits(const <String, String>{
+        'test/b/b_test.dart': r"""
+import 'dart:io';
+import '../helpers/h.dart';
+class X { void f(int a) {} }
+void main() { f(File('lib/a.dart').readAsStringSync()); }
+""",
+      }),
+      1,
+      reason: '类体外的裸调用不会被同名实例方法遮蔽',
+    );
+    expect(
+      hits(const <String, String>{
+        'test/b/b_test.dart': r"""
+import '../helpers/h.dart';
+part 'b_part.dart';
+void main() {}
+""",
+        'test/b/b_part.dart': r"""
+part of 'b_test.dart';
+void x() { f(File('lib/a.dart').readAsStringSync()); }
+""",
+      }),
+      1,
+      reason: '导入方的 part 文件里的调用点',
+    );
+    expect(
+      hits(const <String, String>{
+        'test/b/b_test.dart': r"""
+import '../helpers/h.dart';
+void main() { final List<String> Function(String) h = (String s) => <String>[]; h('x'); }
+class Y {
+  void f(String a) {}
+  void run() => f('lib/a.dart');
+}
+""",
+      }),
+      0,
+      reason: '同名局部变量与类体内的同名方法不是对它的引用',
+    );
+  });
+
   test('test/ 下不拿正则从 Dart 源码原文抠值；其余正则捕获只减不增', () {
     final Map<String, List<RegexCapture>> found =
         <String, List<RegexCapture>>{};
+    // 调用方可能在任何能相对 import test/helpers 的根里（集成测试、tool/ 脚本）。
     final List<String> corpus = <String>[
-      for (final FileSystemEntity e in Directory(
-        'test',
-      ).listSync(recursive: true))
-        if (e is File && e.path.endsWith('.dart')) e.path.replaceAll(r'\', '/'),
+      for (final String root in <String>['test', 'integration_test', 'tool'])
+        if (Directory(root).existsSync())
+          for (final FileSystemEntity e in Directory(
+            root,
+          ).listSync(recursive: true))
+            if (e is File && e.path.endsWith('.dart'))
+              e.path.replaceAll(r'\', '/'),
     ];
     // 反方向找调用点时各文件要反复读：同一次扫描里按路径缓存。
     final Map<String, String?> texts = <String, String?>{};
@@ -459,7 +571,7 @@ void main() {
       return f.existsSync() ? f.readAsStringSync() : null;
     });
     for (final String path in corpus) {
-      if (_self.contains(path)) continue;
+      if (!path.startsWith('test/') || _self.contains(path)) continue;
       final List<RegexCapture> hits = dartSourceRegexCaptures(
         read(path)!,
         path: path,

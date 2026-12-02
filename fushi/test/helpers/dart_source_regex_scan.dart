@@ -40,7 +40,11 @@
 /// `test/helpers/**` 这类 helper 时，它的入口形参追到各测试文件里的实参分别判（喂 workflow
 /// YAML 的不算、喂 `.dart` 的照算）。只有 `corpus` 里也找不到调用点的入口形参才按「来源
 /// 未知」保守算 Dart。别的文件里的调用点按那个文件的作用域认：同名的本地函数遮住了它、
-/// 或带前缀导入的是另一个文件的，都不算它的调用点。
+/// 或带前缀导入的是另一个文件的，都不算它的调用点（同名实例方法只在它自己的类体里遮蔽）；
+/// 导入方的 `part` 文件并进同一个库一起找。口径 fail-closed：任一调用点的来源判不了就按
+/// Dart 算——函数被当值引用（tear-off `xs.map(f)`、`final g = f; g(x)`）时实参追不到，形参
+/// 按来源未知；数据流经实参追进别的文件的公开入口（包装层 helper）时，那个文件只要有
+/// 导入方，它的形参同样按来源未知（外部调用方喂什么不在本次追踪里）。
 ///
 /// 不带捕获组的整段匹配（`group(0)` / `stringMatch`）与存在性断言（`hasMatch`）不在判据内
 /// （守卫文件头写明口径，BUG-5766 跟踪）。
@@ -240,6 +244,10 @@ class _Origin {
 
   /// 文本出自读文件、追不进去的函数，或追不到调用方的形参（看不出扩展名时保守算 Dart）。
   bool opaque = false;
+
+  /// 文本（或被读文件的路径）经过了来源判不了的形参（[_Flow._unknownParams]）：不管别的
+  /// 来源里有没有非 Dart 路径，都按 Dart 算（fail-closed）。
+  bool unknown = false;
 }
 
 /// 一份参与数据流的文件：被扫文件本身，或它相对 import / export 进来的文件。
@@ -249,11 +257,25 @@ class _Unit {
   final _Program program;
   final String path;
   final CompilationUnit cu;
+
+  /// `part` 文件所属的库（作用域取库的 import）；库文件自己为 null。
+  _Unit? partOf;
+
+  /// 作用域所在的库文件：`part` 文件取 [partOf]，其余是自己。
+  _Unit get scope => partOf ?? this;
+
+  /// 本库的 `part` 文件。
+  late final List<_Unit> parts = <_Unit>[
+    for (final Directive d in cu.directives)
+      if (d is PartDirective)
+        if (_load(d) case final _Unit u) u..partOf ??= this,
+  ];
   late final List<FunctionDeclaration> functions = _all<FunctionDeclaration>(
     cu,
   );
   late final List<MethodDeclaration> methods = _all<MethodDeclaration>(cu);
   late final List<MethodInvocation> calls = _all<MethodInvocation>(cu);
+  late final List<SimpleIdentifier> identifiers = _all<SimpleIdentifier>(cu);
   late final List<InstanceCreationExpression> creations =
       _all<InstanceCreationExpression>(cu);
 
@@ -349,7 +371,10 @@ class _Program {
         ...u.imports,
         ...u.prefixed.values,
       ].any((_Unit i) => i.exported.contains(target))) {
-        out.add(u);
+        // 导入方的 `part` 文件共用它的 import，调用点一起算。
+        out
+          ..add(u)
+          ..addAll(u.parts);
       }
       if (u.exported.contains(target)) {
         out.addAll(_findImporters(u, visiting));
@@ -401,6 +426,35 @@ class _Flow {
     if (identical(program.unitOf(fn), main) && _isPublicEntry(fn))
       ...program.importersOf(main),
   }.toList();
+
+  /// [fn] 是包装层入口：别的文件里对被扫文件入口的调用点就在它体内（实参经它的形参流入），
+  /// 而它自己是有导入方的文件里的公开入口——它的外部调用方不在本次追踪里，形参按来源未知
+  /// （fail-closed）。只认经调用点实参流入的这一条路：按名字追进去的返回值（接收者追不到时
+  /// 撞上的同名方法）不在此列。
+  bool _isWrappedEntry(AstNode fn) {
+    if (!_siteFunctions.contains(fn)) return false;
+    final _Unit home = program.unitOf(fn);
+    return !identical(home.scope, main.scope) &&
+        _isPublicEntry(fn) &&
+        program.importersOf(home.scope).isNotEmpty;
+  }
+
+  /// 绑定过的、别的文件里的调用点所在的具名函数 / 方法（[_isWrappedEntry]）。
+  final Set<AstNode> _siteFunctions = <AstNode>{};
+
+  /// [m] 是对 [decl] 的调用（[_calls]）；在别的文件时记下它所在的具名函数。
+  bool _callsNoting(MethodInvocation m, AstNode decl, String name) {
+    if (!_calls(m, decl, name)) return false;
+    if (_foreign(m, decl)) {
+      for (AstNode? p = m.parent; p != null; p = p.parent) {
+        if (p is FunctionDeclaration || p is MethodDeclaration) {
+          _siteFunctions.add(p);
+          break;
+        }
+      }
+    }
+    return true;
+  }
 
   /// 别的文件能调到的入口：公开顶层函数，公开类的公开 static 方法。
   bool _isPublicEntry(AstNode fn) {
@@ -661,6 +715,12 @@ class _Flow {
         ?given,
         // 调用点没传（或追不到调用点）时取默认值。
         if (given == null) ?fp.defaultClause?.value,
+        // 没从某个调用点走进来：函数被当值引用过（实参追不到），或是别的文件里有导入方的
+        // 公开入口（外部调用方不在追踪里），形参都按来源未知。
+        if (call == null &&
+            (_hasValueReference(_functionOf(scope)) ||
+                _isWrappedEntry(_functionOf(scope))))
+          _unknownParams[fp] = fp,
       ];
       // 顶层函数 / 静态方法在本文件与 import 了本文件的文件里都追不到实参（调用方在
       // corpus 之外）：留下形参本身，按「来源未知」算。闭包回调与实例方法（多是替身类覆写的
@@ -688,12 +748,85 @@ class _Flow {
       final List<_Bound> out = <_Bound>[
         for (final _Unit u in _siteUnits(p))
           for (final MethodInvocation m in u.calls)
-            if (_calls(m, p, name)) <AstNode, AstNode>{p: m.argumentList},
+            if (_callsNoting(m, p, name)) <AstNode, AstNode>{p: m.argumentList},
+        // 被当值引用（tear-off）的调用点追不到实参：给一份空绑定，形参按来源未知。
+        if (_hasValueReference(p)) const <AstNode, AstNode>{},
       ];
       return out.isEmpty ? <_Bound>[const {}] : out;
     }
     return <_Bound>[const {}];
   }
+
+  /// 具名函数 / 方法 [decl] 在它的调用点文件（[_siteUnits]）里被当值引用过：引用解析到它、
+  /// 却不是 `f(…)` 调用本身（`xs.map(f)`、`final g = f;`、`h.f` / `C.f` 不带括号）。
+  bool _hasValueReference(AstNode decl) => _valueRefs.putIfAbsent(decl, () {
+    final String? name = switch (decl) {
+      FunctionDeclaration(:final Token name) => name.lexeme,
+      MethodDeclaration(:final Token name) => name.lexeme,
+      _ => null,
+    };
+    // 只管别的文件能调到的公开入口（公开顶层函数 / static 方法）：私有函数、实例方法当
+    // 回调传出去时形参由框架 / 产品代码喂（`server.listen(_handle)` 的 HttpRequest、
+    // `blocks.where(_expectsNonZeroExit)`），与这条「外部调用方追不到」无关。
+    if (name == null || !_isPublicEntry(decl)) return false;
+    for (final _Unit u in _siteUnits(decl)) {
+      for (final SimpleIdentifier id in u.identifiers) {
+        if (id.name != name) continue;
+        final AstNode? parent = id.parent;
+        if (parent is MethodInvocation && identical(parent.methodName, id)) {
+          continue;
+        }
+        // 实参标签、`show` / `hide` 里的名字、文档注释里的 `[f]` 不是引用。
+        if (parent is Label || parent is Combinator) continue;
+        if (id.thisOrAncestorOfType<Comment>() != null) continue;
+        final Expression? target = switch (parent) {
+          PrefixedIdentifier(:final SimpleIdentifier identifier)
+              when identical(identifier, id) =>
+            parent.prefix,
+          PropertyAccess(:final SimpleIdentifier propertyName)
+              when identical(propertyName, id) =>
+            parent.realTarget,
+          _ => null,
+        };
+        if (target != null) {
+          // `x.f` 只有 x 是导入前缀（顶层函数）或类名（static 方法）时才是对它的引用；
+          // 实例方法经任意接收者的 tear-off 追不到接收者的类，不按名字撞。
+          if (target is! SimpleIdentifier) continue;
+          final bool viaPrefix = u.scope.prefixed.containsKey(target.name);
+          if (decl is FunctionDeclaration ? !viaPrefix : viaPrefix) continue;
+        } else {
+          if (parent is PrefixedIdentifier &&
+              identical(parent.prefix, id) &&
+              u.scope.prefixed.containsKey(id.name)) {
+            continue;
+          }
+          // 同名的局部变量 / 形参 / 顶层变量：引用的是它，不是函数。
+          if (_definitions(
+            id.name,
+            id,
+            const <AstNode, AstNode>{},
+          ).isNotEmpty) {
+            continue;
+          }
+        }
+        if (_functions(
+          name,
+          id,
+          target,
+        ).any((AstNode f) => identical(f, decl))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  });
+
+  final Map<AstNode, bool> _valueRefs = <AstNode, bool>{};
+
+  /// 来源判不了的形参：函数被当值引用过，或是有导入方的别的文件里的公开入口。数据流
+  /// 到它就按 Dart 算（[_Origin.unknown]）。
+  final Map<FormalParameter, FormalParameter> _unknownParams =
+      <FormalParameter, FormalParameter>{};
 
   bool _isLibraryEntry(AstNode f) =>
       f is FunctionDeclaration && f.parent is CompilationUnit ||
@@ -725,7 +858,7 @@ class _Flow {
     return <AstNode>[
       for (final _Unit u in _siteUnits(fn))
         for (final MethodInvocation m in u.calls)
-          if (_calls(m, _functionOf(fn), name))
+          if (_callsNoting(m, _functionOf(fn), name))
             ?_argumentAt(m.argumentList, i, fp),
     ];
   }
@@ -746,7 +879,7 @@ class _Flow {
     final Expression? target = receiverOf(m);
     return target == null ||
         target is SimpleIdentifier &&
-            program.unitOf(m).prefixed.containsKey(target.name);
+            program.unitOf(m).scope.prefixed.containsKey(target.name);
   }
 
   Expression? _argumentAt(ArgumentList args, int i, FormalParameter fp) {
@@ -771,14 +904,21 @@ class _Flow {
   ///   那个文件的公开顶层函数；接收者是类名（所在文件或 import 进来的）的找它的 static
   ///   方法。
   List<AstNode> _functions(String name, AstNode at, [Expression? target]) {
-    final _Unit unit = program.unitOf(at);
+    final _Unit here = program.unitOf(at);
+    final _Unit unit = here.scope;
+    final List<_Unit> library = <_Unit>{here, unit, ...unit.parts}.toList();
     final List<AstNode> own = <AstNode>[
       // 带接收者的调用（`xs.add(x)`）不是对本文件顶层 / 局部函数的调用。
       if (target == null)
-        for (final FunctionDeclaration f in unit.functions)
-          if (f.name.lexeme == name) f,
-      for (final MethodDeclaration m in unit.methods)
-        if (m.name.lexeme == name) m,
+        for (final _Unit u in library)
+          for (final FunctionDeclaration f in u.functions)
+            if (f.name.lexeme == name) f,
+      // 不带接收者时，方法只在它自己的类 / mixin / extension 体里遮蔽同名函数。
+      for (final _Unit u in library)
+        for (final MethodDeclaration m in u.methods)
+          if (m.name.lexeme == name &&
+              (target != null || _encloses(_ownerOf(m), at)))
+            m,
     ];
     if (own.isNotEmpty) return own;
     if (target is! SimpleIdentifier?) return const <AstNode>[];
@@ -797,14 +937,25 @@ class _Flow {
     ];
   }
 
-  /// [at] 处能看到的类 [name]：所在文件的，或 import 进来的公开类。
+  /// [at] 处能看到的类 [name]：所在库（含 `part`）的，或 import 进来的公开类。
   List<ClassDeclaration> _classes(String name, AstNode at) {
-    final _Unit unit = program.unitOf(at);
+    final _Unit here = program.unitOf(at);
+    final _Unit unit = here.scope;
+    final Set<_Unit> library = <_Unit>{here, unit, ...unit.parts};
     return <ClassDeclaration>[
-      for (final _Unit u in <_Unit>[unit, ...unit.visible])
-        for (final AstNode d in u.topLevel(name, public: u != unit))
+      for (final _Unit u in <_Unit>{...library, ...unit.visible})
+        for (final AstNode d in u.topLevel(name, public: !library.contains(u)))
           if (d is ClassDeclaration) d,
     ];
+  }
+
+  /// [owner]（类 / mixin / extension 声明）的体包着 [at]。
+  static bool _encloses(AstNode? owner, AstNode at) {
+    if (owner == null) return false;
+    for (AstNode? p = at; p != null; p = p.parent) {
+      if (identical(p, owner)) return true;
+    }
+    return false;
   }
 
   /// 调用 / 读取成员 [name]（接收者 [target]，在 [at] 处）能追进去的声明，各带进它时的
@@ -991,6 +1142,7 @@ class _Flow {
     final _Origin o = _Origin();
     _source(subject, bound, 0, o);
     if (o.paths.any(_dartPath.hasMatch)) return true;
+    if (o.unknown) return true;
     if (o.paths.any(_otherPath.hasMatch)) return false;
     return o.opaque;
   }
@@ -1007,7 +1159,9 @@ class _Flow {
         if (_reads.contains(id.name)) {
           o.opaque = true;
           final Expression? receiver = receiverOf(parent);
-          if (receiver != null) _path(receiver, bound, depth + 1, o);
+          if (receiver != null) {
+            _path(receiver, bound, depth + 1, o, read: true);
+          }
           continue;
         }
         final List<(AstNode, _Bound)> fns = _callees(
@@ -1060,6 +1214,7 @@ class _Flow {
       for (final AstNode d in _definitions(id.name, id, bound)) {
         if (d is FormalParameter) {
           o.opaque = true;
+          if (_unknownParams.containsKey(d)) o.unknown = true;
         } else {
           _source(d, bound, depth + 1, o);
         }
@@ -1138,7 +1293,16 @@ class _Flow {
   }
 
   /// 按「路径」追 [n]：来源里的字符串字面量都记成候选路径。
-  void _path(AstNode n, _Bound bound, int depth, _Origin o) {
+  ///
+  /// [read] 为真时追的是被读文件的路径：路径经过来源判不了的形参，读出来的内容同样判不了
+  /// （[_Origin.unknown]）。外部调用的实参（[read] 为假）只是顺带记路径，不在此列。
+  void _path(
+    AstNode n,
+    _Bound bound,
+    int depth,
+    _Origin o, {
+    bool read = false,
+  }) {
     if (depth > 12 || !o.seen.add((n, bound.length, true))) return;
     for (final StringLiteral s in _all<StringLiteral>(n)) {
       if (s is SimpleStringLiteral) o.paths.add(s.value);
@@ -1164,6 +1328,7 @@ class _Flow {
               <AstNode, AstNode>{...b, f: parent.argumentList},
               depth + 1,
               o,
+              read: read,
             );
           }
         }
@@ -1171,24 +1336,28 @@ class _Flow {
       }
       if (_memberValues(id, bound) case final List<(AstNode, _Bound)> values) {
         for (final (AstNode v, _Bound b) in values) {
-          _path(v, b, depth + 1, o);
+          _path(v, b, depth + 1, o, read: read);
         }
         continue;
       }
       if (_isMemberName(id)) continue;
       for (final AstNode d in _definitions(id.name, id, bound)) {
-        if (d is! FormalParameter) _path(d, bound, depth + 1, o);
+        if (d is! FormalParameter) {
+          _path(d, bound, depth + 1, o, read: read);
+        } else if (read && _unknownParams.containsKey(d)) {
+          o.unknown = true;
+        }
       }
       for (final AstNode f in _functions(id.name, id)) {
         if (!_isGetter(f)) continue;
         for (final AstNode r in _returnsOf(f)) {
-          _path(r, bound, depth + 1, o);
+          _path(r, bound, depth + 1, o, read: read);
         }
       }
     }
     for (final ThisExpression t in _all<ThisExpression>(n)) {
       final AstNode? receiver = _thisReceiver(t, bound);
-      if (receiver != null) _path(receiver, bound, depth + 1, o);
+      if (receiver != null) _path(receiver, bound, depth + 1, o, read: read);
     }
   }
 

@@ -1,7 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:analyzer/dart/ast/ast.dart' show AwaitExpression;
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        AwaitExpression,
+        Expression,
+        ForEachParts,
+        ForElement,
+        ForStatement;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -267,15 +274,27 @@ void main() {
       expect(body, isNot(contains('_player.play(')));
       // 只许等两样：主播放器的暂停落地（与放行竞速——停留在窗口里被作废时不干等
       // 平台），以及状态机的放行。播放激活一律不等（TODO-2369）。
-      // 按语法树取方法体里每个 await 的操作数（注释 / 字符串里的 `await` 不算）。
+      // 按语法树取方法体里每个 await 的操作数与 `await for` 的迭代对象（注释 / 字符串里的
+      // `await` 不算），源码顺序。
       final DartSource source = DartSource.file(
         'lib/src/media/audiobook/audiobook_controller.dart',
       );
       final List<String> awaited = <String>[
-        for (final AwaitExpression a in nodesOf<AwaitExpression>(
+        for (final AstNode n in nodesOf<AstNode>(
           source.body('awaitImageChapterPause'),
         ))
-          normalizeCode(source.code(a.expression)),
+          if (n case AwaitExpression(:final Expression expression))
+            normalizeCode(source.code(expression))
+          else if (n case ForStatement(
+            awaitKeyword: _?,
+            forLoopParts: ForEachParts(:final Expression iterable),
+          ))
+            'for ${normalizeCode(source.code(iterable))}'
+          else if (n case ForElement(
+            awaitKeyword: _?,
+            forLoopParts: ForEachParts(:final Expression iterable),
+          ))
+            'for ${normalizeCode(source.code(iterable))}',
       ];
       expect(awaited, <String>[
         'Future.any<void>(<Future<void>>[_holdPause,release.future])',
