@@ -3,6 +3,11 @@
 // scripts_version_of / manifest_entries), and develop's version is read
 // from the one fixed source a worker updates from.
 
+// Every test drives bash, git and a local https server; a step is a few
+// seconds on Windows with suites running side by side.
+@Timeout(Duration(minutes: 3))
+library;
+
 import 'dart:convert';
 import 'dart:io';
 

@@ -8,6 +8,11 @@
 // put into the environment, never in the middle of a run, only after the new
 // scripts parse, and never touching the owner's own files.
 
+// Every test drives bash, git and a local https server; a step is a few
+// seconds on Windows with suites running side by side.
+@Timeout(Duration(minutes: 3))
+library;
+
 import 'dart:io';
 
 import 'package:test/test.dart';
