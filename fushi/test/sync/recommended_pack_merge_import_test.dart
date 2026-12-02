@@ -10,6 +10,8 @@ import 'package:fushi/src/sync/sync_settings_schema.dart'
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 /// BUG-4698：导入推荐包后用户的漫画 / 小说全没了。
@@ -21,12 +23,28 @@ import 'temp_dir_cleanup.dart';
 /// [BackupRestoreService.mergeRestoreBackup]：书库行与进度原样保留（bookKey / uid 不变），
 /// 推荐包的词典与发音库全部装上——包括设备已经有自己的音频来源列表时，发音库也要
 /// 注册进去（以前合并只在本机列表为空时才收包里的列表，于是文件拷进来了却没登记）。
+///
+/// 第 3 批 D2-backup 起两个注册偏好里的路径存逻辑路径（`fushi-root://support/…`），打包机与
+/// 用户设备各自登记受管根，库用带 app 偏好登记表的上下文开（写入 / 读出边界按形态换算）。
 void main() {
   late Directory root;
   setUp(() async {
     root = await Directory.systemTemp.createTemp('rpack_merge_');
   });
-  tearDown(() => cleanupTempDir(root));
+  tearDown(() async {
+    restoreEmptyTestStorageRoots();
+    await cleanupTempDir(root);
+  });
+
+  /// 切到 `<root>/<device>` 这台设备（documents / support 两个受管根）。
+  void useDevice(String device) => registerTestStorageRoots(
+    documents: p.join(root.path, device, 'documents'),
+    support: p.join(root.path, device, 'support'),
+  );
+
+  /// app 读到的偏好值（读出边界按本机根换算）。
+  Future<String> prefOf(FushiDatabase db, String key) async =>
+      db.fixedPrefsCore(await db.getAllPrefs()).rawOf(key)!;
 
   /// 造一份推荐包形状的备份 zip：一本词典 + 一个本地发音库及其注册项。
   Future<String> buildPackZip() async {
@@ -41,7 +59,11 @@ void main() {
     File(srcLadb).writeAsStringSync('PACK_AUDIO');
     final String srcLadbJson = srcLadb.replaceAll(r'\', r'\\');
 
-    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDbDir);
+    useDevice('pack_src');
+    final FushiDatabase src = FushiDatabase.forTestingDirectory(
+      srcDbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     await src.upsertDictionaryMeta(
       DictionaryMetadataCompanion.insert(
         name: 'JMdict',
@@ -91,7 +113,11 @@ void main() {
     final String ownLadb = p.join(curDbDir, 'local_audio_999.db');
     File(ownLadb).writeAsStringSync('OWN_AUDIO');
     final String ownLadbJson = ownLadb.replaceAll(r'\', r'\\');
-    final FushiDatabase seed = FushiDatabase.forTestingDirectory(curDbDir);
+    useDevice('device');
+    final FushiDatabase seed = FushiDatabase.forTestingDirectory(
+      curDbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     await seed.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'MyNovel',
@@ -135,7 +161,10 @@ void main() {
       dictionaryResourceDirectory: curDictDir,
     );
 
-    final FushiDatabase cur = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase cur = FushiDatabase.forTestingDirectory(
+      curDbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
 
     // 书库行与进度：原样保留，bookKey → uid 不变（卡片来源靠它连回书）。
     final List<QueryRow> books = await cur
@@ -172,8 +201,8 @@ void main() {
       'PACK_AUDIO',
     );
     expect(File(ownLadb).readAsStringSync(), 'OWN_AUDIO');
-    final String localAudio = (await cur.getPref('local_audio_dbs'))!;
-    final String audioCfg = (await cur.getPref('audio_source_configs'))!;
+    final String localAudio = await prefOf(cur, 'local_audio_dbs');
+    final String audioCfg = await prefOf(cur, 'audio_source_configs');
     expect(localAudio, startsWith('s:'));
     expect(audioCfg, startsWith('j:'));
     expect(localAudio, contains('local_audio_999.db'));
@@ -200,18 +229,19 @@ void main() {
       categories: backupImportPresetCategories(packDefault, summary),
       dictionaryResourceDirectory: curDictDir,
     );
-    final FushiDatabase again = FushiDatabase.forTestingDirectory(curDbDir);
+    final FushiDatabase again = FushiDatabase.forTestingDirectory(
+      curDbDir,
+      hostContext: appPrefsTestHostContext(),
+    );
     addTearDown(again.close);
     expect(
       'local_audio_123.db'.allMatches(
-        (await again.getPref('audio_source_configs'))!,
+        await prefOf(again, 'audio_source_configs'),
       ),
       hasLength(1),
     );
     expect(
-      'local_audio_123.db'.allMatches(
-        (await again.getPref('local_audio_dbs'))!,
-      ),
+      'local_audio_123.db'.allMatches(await prefOf(again, 'local_audio_dbs')),
       hasLength(1),
     );
   });

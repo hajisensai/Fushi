@@ -294,7 +294,11 @@ void main() {
       await src.close();
 
       final meta = await BackupRestoreService.validateBackup(zip);
-      expect(meta!.videoFiles.keys, contains(strm.path));
+      // 格式 2：随包散文件按库内存的文本（StoredPath）记在 externalFiles。
+      expect(
+        meta!.externalFiles.keys,
+        contains(rootRegistry.toStored(strm.path).encode()),
+      );
 
       final curVideos = await _tempDir('vr_curvid_');
       addTearDown(() => cleanupTempDir(curVideos));

@@ -1,0 +1,307 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive_io.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
+import 'package:fushi/src/storage/app_database_host_context.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/sync/backup_service.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' as sqlite;
+
+import '../../../packages/fushi_core/test/migration_v183/support/fixture_sql.dart';
+import '../helpers/test_storage_roots.dart';
+import 'temp_dir_cleanup.dart';
+
+/// 第 3 批 D2-backup：上一个正式版（v182，备份格式 1）在**另一台设备**上导出的包，导进本机。
+///
+/// 包内库存的是源设备（Windows，documents = `C:\Users\fx\Documents\Fushi`）的绝对路径；
+/// 旧版靠五个 rebaser 按「源根前缀 → 本机根」改写，现在改成：包内库按清单记的源设备根做
+/// v183（路径变逻辑路径，`fushi-root://` 换设备原样解析）、随包视频只改引用它的值、
+/// `fushi-src://` 的来源 id 换成本机库的。fixture 是 `fushi_core` v183 迁移夹具同一份。
+///
+/// 第 3 批各段落齐前生产开库上下文拒绝升级真实 v182 库（`Batch3IncompleteError`），包内库
+/// 用测试开库上下文（未落地的段按空操作）开，根表与旧容器提示仍是生产的
+/// （[BackupRestoreService.debugBackupBlobHostContext]）。
+final File _v182Fixture = File(
+  p.join(
+    '..',
+    'packages',
+    'fushi_core',
+    'test',
+    'fixtures',
+    'v182_release.sql',
+  ),
+);
+
+const String _srcDocuments = r'C:\Users\fx\Documents\Fushi';
+const String _packedEpisode = r'D:\Media\Anime\Show\S01E02.mkv';
+const String _packedEpisodeRel = 'v-src-playlist/1-S01E02.mkv';
+
+void main() {
+  late Directory tmp;
+  late String dstDocuments;
+  late String dstSupport;
+  late String dstVideos;
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('fushi_backup_v1_');
+    dstDocuments = p.join(tmp.path, 'dst', 'documents');
+    dstSupport = p.join(tmp.path, 'dst', 'support');
+    dstVideos = p.join(dstDocuments, 'videos');
+    Directory(dstSupport).createSync(recursive: true);
+    Directory(dstVideos).createSync(recursive: true);
+    registerTestStorageRoots(documents: dstDocuments, support: dstSupport);
+    BackupRestoreService.debugBackupBlobHostContext =
+        (StorageRootTable roots) => DatabaseHostContext.forTests(
+          resolveRoots: () async => roots,
+          prefRegistry: kFushiPrefRegistry,
+          legacyHints: AppDatabaseHostContexts.backupBlobLegacyHints,
+        );
+  });
+
+  tearDown(() async {
+    BackupRestoreService.debugBackupBlobHostContext = null;
+    restoreEmptyTestStorageRoots();
+    await cleanupTempDir(tmp);
+  });
+
+  /// v182 发版库 + 格式 1 清单（记源设备的书库根、随包视频的源绝对路径）+ 那一集视频文件。
+  String buildFormat1Pack() {
+    final Directory srcDir = Directory(p.join(tmp.path, 'src'))..createSync();
+    final String dbPath = p.join(srcDir.path, fushiDatabaseFileName);
+    final sqlite.Database db = sqlite.sqlite3.open(dbPath);
+    try {
+      loadDump(db, _v182Fixture.readAsStringSync());
+      db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+    } finally {
+      db.close();
+    }
+    final String meta = jsonEncode(
+      BackupMeta(
+        appVersion: '3.4.2',
+        schemaVersion: 182,
+        createdAt: DateTime.utc(2026, 11, 1),
+        bookCount: 0,
+        statsCount: 0,
+        formatVersion: 1,
+        // 跨包名迁移踩过的形态：清单记的书库根是改名前的旧目录名，行里的前缀是新名。格式 1
+        // 只拿它推出 documents（父目录），行照样落到 fushi-root://documents/…。
+        booksRoot: '$_srcDocuments\\hoshi_books',
+        videoFiles: const <String, String>{_packedEpisode: _packedEpisodeRel},
+      ).toJson(),
+    );
+    final String zipPath = p.join(tmp.path, 'v182.zip');
+    final ZipFileEncoder enc = ZipFileEncoder()..create(zipPath);
+    enc.addFile(File(dbPath), fushiDatabaseFileName);
+    final List<int> metaBytes = utf8.encode(meta);
+    enc.addArchiveFile(
+      ArchiveFile('backup_meta.json', metaBytes.length, metaBytes),
+    );
+    final List<int> video = utf8.encode('EPISODE-2');
+    enc.addArchiveFile(
+      ArchiveFile('videos/$_packedEpisodeRel', video.length, video),
+    );
+    enc.close();
+    return zipPath;
+  }
+
+  /// 本机的活库（当前 schema）。[sources] 依次登记成本地来源（id 从 1 起）。
+  Future<void> createLiveDb(List<(String, String)> sources) async {
+    final FushiDatabase live = FushiDatabase.forTestingDirectory(dstSupport);
+    try {
+      // 首条语句建库（开库是惰性的）。
+      await live.customSelect('SELECT 1').get();
+      for (final (String kind, String root) in sources) {
+        await live.customStatement(
+          'INSERT INTO media_sources '
+          '(label, media_kind, transport, root_path, created_at) '
+          "VALUES (?, ?, 'local', ?, 0)",
+          <Object?>[kind, kind, root],
+        );
+      }
+    } finally {
+      await live.close();
+    }
+  }
+
+  Map<String, Object?> rawRow(String sql, [List<Object?> args = const []]) {
+    final sqlite.Database db = sqlite.sqlite3.open(
+      p.join(dstSupport, fushiDatabaseFileName),
+      mode: sqlite.OpenMode.readOnly,
+    );
+    try {
+      final sqlite.ResultSet rs = db.select(sql, args);
+      expect(rs, hasLength(1), reason: sql);
+      return Map<String, Object?>.from(rs.first);
+    } finally {
+      db.close();
+    }
+  }
+
+  String landedEpisode() => p.join(dstVideos, 'v-src-playlist', '1-S01E02.mkv');
+
+  test('合并导入：documents 下的值按源设备根落成 fushi-root（本机原样解析）；随包视频改到落点；'
+      'fushi-src 的来源 id 换成本机的', () async {
+    final String zip = buildFormat1Pack();
+    // 本机：id 1 是一个**别的**文件夹（包内库的来源 1 = D:\Media\Anime，原样搬进来就挂到它上
+    // 面），id 2 与包内库的来源 7 是同一个文件夹。
+    await createLiveDb(<(String, String)>[
+      ('book', r'D:\Books'),
+      ('video', r'D:\Media\Anime\Movies'),
+    ]);
+
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: dstSupport,
+      zipPath: zip,
+      videosRootDirectory: dstVideos,
+    );
+
+    expect(File(landedEpisode()).readAsStringSync(), 'EPISODE-2');
+    final Map<String, Object?> video = rawRow(
+      'SELECT video_path, cover_path, playlist_json FROM video_books '
+      'WHERE book_uid = ?',
+      <Object?>['v-src-playlist'],
+    );
+    final StoredPath landed = rootRegistry.toStored(landedEpisode());
+    expect(landed, isA<RootedPath>(), reason: '落点在本机 documents 下，按受管根存');
+    expect(video['video_path'], landed.encode(), reason: '随包视频改到落点');
+    expect(
+      video['cover_path'],
+      'fushi-root://documents/video_covers/v-src-playlist.jpg',
+      reason: '源设备 documents 下的值落成逻辑路径，不改写就能在本机解析',
+    );
+    expect(
+      rootRegistry.resolve(StoredPath.parse(video['cover_path']! as String)),
+      p.join(dstDocuments, 'video_covers', 'v-src-playlist.jpg'),
+    );
+
+    final List<String> episodes = <String>[
+      for (final Object? e
+          in jsonDecode(video['playlist_json']! as String) as List<Object?>)
+        (e! as Map<String, Object?>)['path']! as String,
+    ];
+    expect(episodes, <String>[
+      landed.encode(),
+      // 包内库的来源 1（D:\Media\Anime）本机没有：落 fushi-ext 原样保留绝对路径，
+      // 而不是 fushi-src://1/…（那会解析到本机来源 1 = D:\Books 下）。
+      r'fushi-ext:D:\Media\Anime\Show\S01E03.mkv',
+      // 包内库的来源 7 与本机来源 2 是同一个文件夹：换成本机 id。
+      'fushi-src://2/movie.mkv',
+    ]);
+
+    final Map<String, Object?> book = rawRow(
+      'SELECT extract_dir FROM epub_books WHERE book_key = ?',
+      <Object?>['b-win-epub'],
+    );
+    expect(
+      book['extract_dir'],
+      'fushi-root://documents/books/b-win-epub/extracted',
+    );
+  });
+
+  test('覆盖导入：包内库先按源设备根迁好再换进主库；本机回灌的设备本地行的 fushi-src 换成新库的'
+      '来源', () async {
+    final String zip = buildFormat1Pack();
+    await createLiveDb(<(String, String)>[('video', r'E:\MyVideos')]);
+    // 设备本地表（覆盖导入从 bak 回灌）：本机来源 1 下的一份探测缓存。
+    final FushiDatabase live = FushiDatabase.forTestingDirectory(dstSupport);
+    try {
+      await live.customStatement(
+        'INSERT INTO video_file_specs (file_path, file_size_bytes, '
+        'file_modified_at, probed_at, probe_version) '
+        "VALUES ('fushi-src://1/a.mkv', 1, 1, 1, 1)",
+      );
+    } finally {
+      await live.close();
+    }
+
+    await BackupRestoreService.restoreBackup(
+      dbDirectory: dstSupport,
+      zipPath: zip,
+      videosRootDirectory: dstVideos,
+    );
+
+    expect(
+      File(
+        AppStorageArea.restoreSourceDatabase.pathUnder(dstSupport),
+      ).existsSync(),
+      isFalse,
+      reason: '暂存的包内库已改名换进主库',
+    );
+    expect(File(landedEpisode()).readAsStringSync(), 'EPISODE-2');
+    final Map<String, Object?> video = rawRow(
+      'SELECT video_path, playlist_json FROM video_books WHERE book_uid = ?',
+      <Object?>['v-src-playlist'],
+    );
+    expect(
+      video['video_path'],
+      rootRegistry.toStored(landedEpisode()).encode(),
+    );
+    final List<String> episodes = <String>[
+      for (final Object? e
+          in jsonDecode(video['playlist_json']! as String) as List<Object?>)
+        (e! as Map<String, Object?>)['path']! as String,
+    ];
+    // 覆盖导入连来源表一起换成备份的：包内库的来源 id 原样有效。
+    expect(episodes.skip(1), <String>[
+      'fushi-src://1/Show/S01E03.mkv',
+      'fushi-src://7/movie.mkv',
+    ]);
+    expect(
+      rawRow('SELECT root_path FROM media_sources WHERE id = 1')['root_path'],
+      r'D:\Media\Anime',
+    );
+
+    // 本机的 E:\MyVideos 不在新库的来源里：回灌的行落 fushi-ext，而不是挂到新库的来源 1
+    // （D:\Media\Anime）下。
+    expect(
+      rawRow('SELECT file_path FROM video_file_specs')['file_path'],
+      r'fushi-ext:E:\MyVideos\a.mkv',
+    );
+  });
+
+  test('格式比本版新的包：动任何文件之前拒绝', () async {
+    final String zipPath = p.join(tmp.path, 'newer.zip');
+    final List<int> meta = utf8.encode(
+      jsonEncode(<String, Object?>{
+        'appVersion': '9.0.0',
+        'schemaVersion': kFushiDbSchemaVersion,
+        'formatVersion': kBackupFormatVersion + 1,
+        'createdAt': DateTime.utc(2027).toIso8601String(),
+      }),
+    );
+    final List<int> fakeDb = utf8.encode('not read');
+    final ZipFileEncoder enc = ZipFileEncoder()..create(zipPath);
+    enc.addArchiveFile(ArchiveFile('backup_meta.json', meta.length, meta));
+    enc.addArchiveFile(
+      ArchiveFile(fushiDatabaseFileName, fakeDb.length, fakeDb),
+    );
+    enc.close();
+    await createLiveDb(const <(String, String)>[]);
+    final List<int> before = File(
+      p.join(dstSupport, fushiDatabaseFileName),
+    ).readAsBytesSync();
+
+    await expectLater(
+      BackupRestoreService.restoreBackup(
+        dbDirectory: dstSupport,
+        zipPath: zipPath,
+      ),
+      throwsA(isA<UnsupportedBackupFormatException>()),
+    );
+    await expectLater(
+      BackupRestoreService.mergeRestoreBackup(
+        dbDirectory: dstSupport,
+        zipPath: zipPath,
+      ),
+      throwsA(isA<UnsupportedBackupFormatException>()),
+    );
+    expect(
+      File(p.join(dstSupport, fushiDatabaseFileName)).readAsBytesSync(),
+      before,
+    );
+  });
+}

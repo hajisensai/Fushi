@@ -8,6 +8,8 @@ import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/test_storage_roots.dart';
+
 import 'temp_dir_cleanup.dart';
 
 /// `BackupCategory.games`：游戏库（galgames + galgame_sources + 封面文件）成为
@@ -23,10 +25,19 @@ void main() {
     dst = await Directory.systemTemp.createTemp('bk_games_dst_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     for (final Directory d in <Directory>[src, dst]) {
       if (d.existsSync()) await cleanupTempDir(d);
     }
   });
+
+  /// 切到 [root] 这台「设备」：登记它的受管根（`<root>/documents`、`<root>/support`）。
+  /// 第 3 批 D2-backup 起库里存逻辑路径（封面 `fushi-root://documents/game_covers/…`），
+  /// 封面树落回本机同一区域，换设备不改写就解析到本机；导出前登记源设备、导入前登记本机。
+  void useDevice(Directory root) => registerTestStorageRoots(
+    documents: p.join(root.path, 'documents'),
+    support: p.join(root.path, 'support'),
+  );
 
   Future<int> countRows(
     FushiDatabase db,
@@ -64,6 +75,7 @@ void main() {
     String gameId = 'G1',
     String exePath = r'D:\games\g1\g1.exe',
   }) async {
+    useDevice(root);
     final String dbDir = p.join(root.path, 'support');
     final String covers = p.join(root.path, 'documents', 'game_covers');
     Directory(dbDir).createSync(recursive: true);
@@ -254,7 +266,7 @@ void main() {
     await s.db.close();
 
     expect(meta.gameCount, 1);
-    expect(meta.gameCoversRoot, s.coversRoot);
+    expect(meta.gameCoversRoot, isNull, reason: '格式 2 的清单不记内容根');
     expect(meta.progressCount, 1);
     expect(
       meta.statsCount,
@@ -277,7 +289,7 @@ void main() {
     final BackupMeta round = BackupMeta.fromJson(meta.toJson());
     expect(round.gameCount, 1);
     expect(round.progressCount, 1);
-    expect(round.gameCoversRoot, s.coversRoot);
+    expect(round.gameCoversRoot, isNull);
   });
 
   test('statistics 未勾：study_segments 与其墓碑真的被裁掉', () async {
@@ -462,6 +474,7 @@ void main() {
     await serviceFor(s).createBackup(zip);
     await s.db.close();
 
+    useDevice(dst);
     final String curDbDir = p.join(dst.path, 'support');
     final String curCovers = p.join(dst.path, 'documents', 'game_covers');
     Directory(curDbDir).createSync(recursive: true);
@@ -491,6 +504,7 @@ void main() {
     await serviceFor(s).createBackup(zip);
     await s.db.close();
 
+    useDevice(dst);
     final String curDbDir = p.join(dst.path, 'support');
     final String curCovers = p.join(dst.path, 'documents', 'game_covers');
     Directory(curDbDir).createSync(recursive: true);
@@ -533,6 +547,7 @@ void main() {
       expect(legacyMeta.gameCount, isNull);
       expect(legacyMeta.excludedCategories, isNot(contains('games')));
 
+      useDevice(dst);
       final String curDbDir = p.join(dst.path, 'support');
       Directory(curDbDir).createSync(recursive: true);
       await BackupRestoreService.restoreBackup(
@@ -575,6 +590,7 @@ void main() {
     await s.db.close();
 
     // target：同一部游戏 T1（bgm:100）装在别的路径、自己的封面 + 自己的会话。
+    useDevice(dst);
     final String curDbDir = p.join(dst.path, 'support');
     final String curCovers = p.join(dst.path, 'documents', 'game_covers');
     Directory(curDbDir).createSync(recursive: true);
@@ -757,6 +773,7 @@ void main() {
     await serviceFor(s).createBackup(zip);
     await s.db.close();
 
+    useDevice(dst);
     final String curDbDir = p.join(dst.path, 'support');
     Directory(curDbDir).createSync(recursive: true);
     await BackupRestoreService.mergeRestoreBackup(

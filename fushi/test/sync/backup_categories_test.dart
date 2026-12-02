@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 
 import 'sync_settings_schema_source_corpus.dart';
 import '../helpers/app_prefs_host_context.dart';
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 /// TODO-106/TODO-249: the export dialog lets the user pick which sidecar trees
@@ -286,10 +287,11 @@ void main() {
       isTrue,
     );
     expect(archive.findFile('fushi.db'), isNotNull);
-    // Meta records every packed tree's root.
-    expect(meta.booksRoot, isNotNull);
-    expect(meta.audiobooksRoot, isNotNull);
-    expect(meta.fontsRoot, isNotNull);
+    // 格式 2：库里是逻辑路径，清单不再记源设备的内容根（第 3 批 D2-backup）。
+    expect(meta.formatVersion, kBackupFormatVersion);
+    expect(meta.booksRoot, isNull);
+    expect(meta.audiobooksRoot, isNull);
+    expect(meta.fontsRoot, isNull);
   });
 
   test(
@@ -318,8 +320,8 @@ void main() {
         archive.files.any((ArchiveFile f) => f.name.startsWith('videos/')),
         isFalse,
       );
-      // Meta only records the packed tree's root; omitted trees are null.
-      expect(meta.booksRoot, isNotNull);
+      // 格式 2 的清单不记内容根。
+      expect(meta.booksRoot, isNull);
       expect(meta.audiobooksRoot, isNull);
       expect(meta.fontsRoot, isNull);
     },
@@ -542,8 +544,15 @@ void main() {
     await writeFile(p.join(dbDir, 'local_audio_222.db'), 'LA2');
     // An unrelated support file that must NOT be swept into the backup.
     await writeFile(p.join(dbDir, 'unrelated.db'), 'NOPE');
+    // 第 3 批 D2-backup：偏好里的路径存逻辑路径（`fushi-root://support/…`），两台设备各自
+    // 登记受管根，库用带 app 偏好登记表的上下文开（写入 / 读出边界按形态换算）。
+    addTearDown(restoreEmptyTestStorageRoots);
+    registerTestStorageRoots(documents: src.path, support: dbDir);
 
-    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    final FushiDatabase db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      hostContext: appPrefsTestHostContext(),
+    );
     await db.setPref(
       'local_audio_dbs',
       jsonEncode(<Map<String, Object?>>[
@@ -586,12 +595,13 @@ void main() {
       ),
       isFalse,
     );
-    expect(meta.localAudioRoot, dbDir);
+    expect(meta.localAudioRoot, isNull, reason: '格式 2 的清单不记内容根');
 
     // Restore into a fresh device with a DIFFERENT support dir → the pref must
-    // be rebased and the files must land flat alongside the new fushi.db.
+    // resolve there and the files must land flat alongside the new fushi.db.
     final String dstDbDir = p.join(dst.path, 'db');
     Directory(dstDbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: dst.path, support: dstDbDir);
     await BackupRestoreService.restoreBackup(
       dbDirectory: dstDbDir,
       zipPath: zip,

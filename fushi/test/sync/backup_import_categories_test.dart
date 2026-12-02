@@ -59,13 +59,34 @@ void main() {
       },
     );
 
-    test('videos count uses meta.videoFiles when present', () {
+    test('videos count uses meta.externalFiles (format 2) when present', () {
       final BackupMeta meta = BackupMeta(
         appVersion: '1',
         schemaVersion: 1,
         createdAt: DateTime(2020),
         bookCount: 0,
         statsCount: 0,
+        externalFiles: <String, String>{
+          'fushi-ext:/src/a.mp4': 'videos/uid1/1-a.mp4',
+          'fushi-ext:/src/b.mkv': 'videos/uid1/2-b.mkv',
+          'fushi-root://documents/manga/k': 'download_manga/k',
+        },
+      );
+      final BackupContentSummary s =
+          BackupRestoreService.summarizeBackupEntries(<String>[
+            'videos/uid1/1-a.mp4',
+          ], meta);
+      expect(s.countFor(BackupCategory.videos), 2);
+    });
+
+    test('videos count uses meta.videoFiles (format 1) when present', () {
+      final BackupMeta meta = BackupMeta(
+        appVersion: '1',
+        schemaVersion: 1,
+        createdAt: DateTime(2020),
+        bookCount: 0,
+        statsCount: 0,
+        formatVersion: 1,
         videoFiles: <String, String>{
           '/src/a.mp4': 'uid1/1-a.mp4',
           '/src/b.mkv': 'uid1/2-b.mkv',

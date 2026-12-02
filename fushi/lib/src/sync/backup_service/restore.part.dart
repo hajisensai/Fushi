@@ -504,7 +504,7 @@ class BackupRestoreService {
         if (bakSources.isNotEmpty) {
           await _rewriteSourcePaths(
             db!,
-            _sourcePathTranslator(bakSources, await _mapperOf(db!)),
+            _sourcePathTranslator(bakSources, await _mapperOf(db)),
             tables: _deviceLocalTables.toSet(),
           );
         }
@@ -1197,9 +1197,6 @@ class BackupRestoreService {
             : null;
         final String? effVideosRoot = wants(BackupCategory.videos)
             ? videosRootDirectory
-            : null;
-        final String? effLocalAudioRoot = wants(BackupCategory.localAudio)
-            ? dbDirectory
             : null;
         final String? effGameCoversRoot = wants(BackupCategory.games)
             ? gameCoversRootDirectory

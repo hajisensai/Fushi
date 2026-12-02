@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
@@ -9,6 +10,44 @@ import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'temp_dir_cleanup.dart';
+
+/// 一份真实的当前 schema 包内库（带一本书 [bookKey]）的字节。覆盖导入先把包内库解到暂存位置
+/// 开库迁到当前 schema 再换进主库（第 3 批 D2-backup），所以包里的库必须是能打开的
+/// SQLite 文件，不能拿随便一段字节冒充。
+Future<List<int>> _realBackupDbBytes(String bookKey) async {
+  final Directory dir = await Directory.systemTemp.createTemp('backup_blob_');
+  try {
+    final FushiDatabase db = FushiDatabase.forTestingDirectory(dir.path);
+    await db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: bookKey,
+        title: bookKey,
+        epubPath: '/fake/$bookKey.epub',
+        extractDir: rootRegistry.toStored('/fake/extract'),
+        chapterCount: 1,
+        chaptersJson: '[]',
+        importedAt: 0,
+      ),
+    );
+    await db.close();
+    return await File('${dir.path}/$fushiDatabaseFileName').readAsBytes();
+  } finally {
+    await cleanupTempDir(dir);
+  }
+}
+
+Future<List<String>> _bookKeysIn(String dbDirectory) async {
+  final FushiDatabase db = FushiDatabase.forTestingDirectory(dbDirectory);
+  try {
+    return <String>[
+      for (final QueryRow r
+          in await db.customSelect('SELECT book_key FROM epub_books').get())
+        r.read<String>('book_key'),
+    ];
+  } finally {
+    await db.close();
+  }
+}
 
 void main() {
   group('BackupMeta', () {
@@ -175,7 +214,7 @@ void main() {
       await File(shmPath).writeAsString('shm data');
 
       // Create a backup zip
-      final newDbContent = utf8.encode('restored db content');
+      final List<int> newDbContent = await _realBackupDbBytes('Restored');
       final meta = BackupMeta(
         appVersion: '1.0.0',
         schemaVersion: 13,
@@ -201,9 +240,10 @@ void main() {
         zipPath: zipPath,
       );
 
-      expect(await File(dbPath).readAsString(), 'restored db content');
       expect(File(walPath).existsSync(), isFalse);
       expect(File(shmPath).existsSync(), isFalse);
+      // 暂存的包内库换进主库后不留在 support 根。
+      expect(File('$dbPath.restore-src').existsSync(), isFalse);
       // The pre-restore copy and the preserve sidecar are cleaned up on a
       // successful import (no disk leak). A dummy non-DB current file cannot
       // contain device-local tables, so its crash marker is safely cleaned.
@@ -212,6 +252,7 @@ void main() {
         File('${tmpDir.path}/fushi.db.sync-preserve.json').existsSync(),
         isFalse,
       );
+      expect(await _bookKeysIn(tmpDir.path), <String>['Restored']);
     });
 
     test('createBackup produces valid zip with db and metadata', () async {
@@ -677,7 +718,7 @@ void main() {
     test(
       'restoreBackup rejects invalid dictionary resource paths safely',
       () async {
-        final dbBytes = utf8.encode('restored db content');
+        final List<int> dbBytes = await _realBackupDbBytes('Restored');
         final meta = BackupMeta(
           appVersion: '2.0.0',
           schemaVersion: 13,

@@ -11,6 +11,9 @@ void main() {
       StoredPath.external(r'D:\Media\x.mkv'),
       StoredPath.uri('content://com.android.externalstorage/tree/x'),
       StoredPath.uri('https://example.com/a?b=1'),
+      // 协议名不分大小写（RFC 3986 §3.1）：大写协议照样是原样保存的 URI。
+      StoredPath.uri('RTMP://cdn.example/live/x'),
+      StoredPath.uri('ANIME-SOURCE://pkg/42/Show - E02'),
     ];
     for (final StoredPath value in values) {
       expect(StoredPath.parse(value.encode()), value, reason: value.encode());
@@ -21,6 +24,8 @@ void main() {
     );
     expect(StoredPath.inSource(7, '').encode(), 'fushi-src://7/');
     expect(StoredPath.external('/x').encode(), 'fushi-ext:/x');
+    expect(StoredPath.parse('RTMP://cdn.example/live/x'), isA<UriPath>());
+    expect(StoredPath.looksLikeUri('Https://example.com/'), isTrue);
   });
 
   test('非法 rel 在构造期拒绝', () {
