@@ -15,9 +15,12 @@
 // index write drops it; from then on the real value is an ordinary local
 // modification that `git add -u` stages. That is how merge commit 28ddd5347e
 // (2026-12-01) committed the real log upload token
-// (docs/bugs/BUG-5786-secret-files-tracked.md). An untracked, ignored path cannot be staged by accident; the
-// guard tool/git_hooks/secret_guard.sh (pre-commit hook + history-guard.yml)
-// rejects `git add -f` and non-empty templates.
+// (docs/bugs/BUG-5786-secret-files-tracked.md). An untracked, ignored path
+// cannot be staged by accident; the guard tool/git_hooks/secret_guard.sh
+// (pre-commit / pre-merge-commit hooks, the pre-push gate and
+// history-guard.yml, over the index and every pushed commit) rejects
+// `git add -f`, non-empty templates and a non-empty value assigned to a
+// template's constant in any other file.
 //
 // Run from fushi/tool/gen_i18n.dart, which every place that analyzes, tests or
 // builds the app runs first (see its header).

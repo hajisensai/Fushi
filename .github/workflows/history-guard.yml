@@ -23,8 +23,9 @@
 # 规则、登记与红了之后怎么办都在 fushi/test/tools/shallow_fetch_guard.dart。
 #
 # 第三个 job 守烘进包里的密钥：真值文件 `*_secret.dart` 一律不入库、模板
-# `*_secret.example.dart` 只许空值、不许出现 Google OAuth client secret。同样扫全部
-# 被追踪文件，所以同样不带路径过滤。规则只有一份：tool/git_hooks/secret_guard.sh
+# `*_secret.example.dart` 只许空值、任何文件不许给模板里的密钥常量赋非空值、不许出现
+# Google OAuth client secret；查 HEAD 树，也逐提交查 BASE..HEAD。同样扫全部被追踪
+# 文件，所以同样不带路径过滤。规则只有一份：tool/git_hooks/secret_guard.sh
 # （本机由 pre-commit / pre-merge-commit 钩子跑同一个脚本的 staged 模式）。起因：
 # 「入库占位 + skip-worktree 藏真值」两次把真值提交进了 develop（5fd180a60b、
 # 28ddd5347e），见 docs/bugs/BUG-5786-secret-files-tracked.md。
@@ -67,6 +68,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # 全历史：不只看 HEAD 树，还要逐提交看 BASE..HEAD——分支中间提交带进真值、
+      # 后面再删掉，树上看不出来，真合并却会把那个提交带进公开历史。
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
       - name: Reject tracked baked-in secrets
-        run: bash tool/git_hooks/secret_guard.sh tree
+        env:
+          # PR：基线提交；push：推送前的尖端（新分支是全 0，脚本退回只查树）。
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash tool/git_hooks/secret_guard.sh ci "$BASE_SHA"

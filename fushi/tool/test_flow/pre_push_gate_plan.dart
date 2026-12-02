@@ -113,6 +113,9 @@ bool loadsHostNativeLibs(LocalGate gate) => switch (gate) {
 Set<String> providedEnvOf(LocalGate gate) => switch (gate) {
   // The pull request's base commit: locally the merge base.
   LocalGate.fushiLintsGate => const <String>{'BASE_SHA'},
+  // secret_guard.sh ci "$BASE_SHA": every commit since the merge base, so a
+  // value committed and deleted again on the branch is caught before the push.
+  LocalGate.trackedSecretsGuard => const <String>{'BASE_SHA'},
   _ => const <String>{},
 };
 

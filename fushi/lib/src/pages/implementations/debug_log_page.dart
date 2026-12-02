@@ -6,8 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/src/utils/misc/log_exporter.dart';
-import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
-    show openFeedbackWithLogs;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -16,7 +14,12 @@ import 'package:fushi/src/utils/misc/debug_log_service.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 
 class DebugLogPage extends StatefulWidget {
-  const DebugLogPage({super.key});
+  const DebugLogPage({super.key, required this.sendWithFeedback});
+
+  /// 「附带日志提交反馈」：由打开本页的一方注入（设置页传 `openFeedbackWithLogs`）。
+  /// 本页不 import 反馈页面簇——那一簇连着 app_model 的大环
+  /// （`test/build/import_cycle_guard_test.dart`），日志页是叶子页面，不能被拖进去。
+  final Future<void> Function(BuildContext context) sendWithFeedback;
 
   @override
   State<DebugLogPage> createState() => _DebugLogPageState();
@@ -76,7 +79,7 @@ class _DebugLogPageState extends State<DebugLogPage> {
         FushiIconButton(
           icon: FushiIcons.forum,
           tooltip: t.log_send_with_feedback,
-          onTap: () => openFeedbackWithLogs(context),
+          onTap: () => widget.sendWithFeedback(context),
         ),
         if (showSaveLogAction)
           FushiIconButton(
