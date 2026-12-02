@@ -1001,8 +1001,10 @@ final class _HoldingDatabase extends FushiDatabase {
   final List<Future<Object?> Function()> _held = <Future<Object?> Function()>[];
 
   // 故意造运行期截获：FushiDatabase.transaction 是 @nonVirtual，正常代码覆写它是分析错误。
-  // ignore: invalid_override_of_non_virtual_member
+  // 诊断报在成员名 token 上（analyzer 的 best_practices_verifier 用 `.at(nameToken)`），
+  // ignore 只管紧接的下一行，所以写在签名行正上方而不是 `@override` 上方。
   @override
+  // ignore: invalid_override_of_non_virtual_member
   Future<T> transaction<T>(
     Future<T> Function() action, {
     bool requireNew = false,
