@@ -222,7 +222,7 @@ void main() {
 /// 导入都经入库单一入口 `VideoLibraryIntake`，它在任何 prepare（封面 ffmpeg、字幕
 /// 解析）之前先读 `allVideoBooks()` 快照——让它抛错即可在进外部进程前确定性触发
 /// catch 路径。
-class _ThrowingSnapshotDb extends FushiDatabase {
+final class _ThrowingSnapshotDb extends FushiDatabase {
   _ThrowingSnapshotDb() : super.forTesting(NativeDatabase.memory());
 
   @override

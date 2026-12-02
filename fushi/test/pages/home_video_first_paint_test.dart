@@ -426,7 +426,7 @@ void main() {
 
 /// 卡住 [getAllMediaCollections]——它只被库页的整套映射加载读取，卡住它 = 映射
 /// 迟迟不到，而本地列表照常返回（正是真机上大库的时序）。
-class _GatedMapsDatabase extends FushiDatabase {
+final class _GatedMapsDatabase extends FushiDatabase {
   _GatedMapsDatabase() : super.forTesting(NativeDatabase.memory());
 
   Completer<void>? _gate;

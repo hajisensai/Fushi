@@ -451,7 +451,7 @@ void main() {
 }
 
 /// 在「比较后写入」之前插一段写入的数据库（模拟本机播放器恰在落地前写断点）。
-class _CasHookDb extends FushiDatabase {
+final class _CasHookDb extends FushiDatabase {
   _CasHookDb() : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
   Future<void> Function()? beforeCas;

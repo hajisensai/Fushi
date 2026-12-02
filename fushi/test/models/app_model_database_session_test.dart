@@ -14,7 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 
-class _CountingDatabase extends FushiDatabase {
+final class _CountingDatabase extends FushiDatabase {
   _CountingDatabase(QueryExecutor executor) : super.forTesting(executor);
 
   int closeCalls = 0;
