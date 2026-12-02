@@ -45,11 +45,13 @@ sort -u -o "$work/expected.txt" "$work/expected.txt"
 expected_count="$(wc -l < "$work/expected.txt" | tr -d ' ')"
 echo "ffm_* symbols looked up by the Dart bindings: $expected_count"
 # 扫描规模哨兵：正则被绑定文件的格式改写打断时，期望集会塌成 0 条，「全都导出了」恒真。
-# 下界是「已知必有」的符号数（当前 7：ffm_abi_version、ffm_free_bytes（加载器拼名，另有 free_string / last_error）、4 个 ffm_scan_*、ffm_tags_embedded_cover）；
+# 下界是「已知必有」的符号数，取实测全集（当前 42，--no-plugin 时 33：ffm_abi_version、加载器拼名的 ffm_free_bytes / free_string / last_error、各域 ffm_scan_* / ffm_tags_* 等，带 plugin 时另有 9 个 ffm_plugin_*）。下界贴着实测值，任何一组（含加载器拼名的三个）整体漏扫都会掉到下界以下；
 # 会自动进期望集、不必改这里，但下界应随之调高，免得某个域的绑定整体漏扫还判通过。
 # 真删符号是破坏性 ABI 变更（ffm_abi_version 同时要升），应当同时改这里。
-if [[ "$expected_count" -lt 7 ]]; then
-  echo "::error title=ABI symbol extraction collapsed::只从绑定里解析出 $expected_count 个 ffm_* 名（<7），正则失效或绑定被大改，不能当通过。" >&2
+min_expected=42
+[[ ${#PLUGIN_EXCLUDE[@]} -eq 0 ]] || min_expected=33
+if [[ "$expected_count" -lt "$min_expected" ]]; then
+  echo "::error title=ABI symbol extraction collapsed::只从绑定里解析出 $expected_count 个 ffm_* 名（<$min_expected），正则失效或绑定被大改，不能当通过。" >&2
   exit 1
 fi
 

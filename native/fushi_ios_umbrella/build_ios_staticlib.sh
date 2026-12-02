@@ -66,19 +66,20 @@ build_target() {
 
 # 归档必须同时导出各 Dart 绑定 lookup 的全部符号（期望集取自绑定的字面量）。
 # 每项 = 前缀:规模哨兵下界:绑定文件或目录（目录递归扫其中所有 .dart，fushi_compute 各域分文件）。
-# 下界与各 crate 自己的 verify_abi.sh 保持一致。
+# 下界取本脚本扫描范围下的实测全集（单个绑定文件的项比 crate 自己的 verify_abi.sh 扫得少；ffm 不含 plugin），
+# 任何一组（含 ffi_common_symbols 补进的三个公共导出）整体漏扫都会掉到下界以下；符号增删时同步改。
 verify_archive() {
   local archive="$1" entry prefix rest min bindings expected exported missing excl
   # nm 的退出码不作数：rustc 的 compiler_builtins 成员是 bitcode，Xcode 自带 nm 的 LLVM 比
   # rustc 的旧时读不了（"Unknown attribute kind"）、整体退出 1，pipefail 下脚本会静默挂掉。
   # 那些成员里没有 fp2p_* / ffsrs_* / ffc_*；真正的门是下面的「期望符号一个不缺」。
   exported="$({ nm -gU "$archive" 2>/dev/null || true; } | awk 'NF >= 2 { print $NF }' | sed 's/^_//' | sort -u)"
-  for entry in "fp2p:6:$SCRIPT_DIR/../../packages/fushi_p2p/lib/src/ffi/fushi_p2p_bindings.dart" \
-               "ffsrs:6:$SCRIPT_DIR/../../packages/fushi_srs/lib/src/ffi/fushi_fsrs_bindings.dart" \
-               "ffc:2:$SCRIPT_DIR/../../packages/fushi_compute/lib" \
-               "fwc:6:$SCRIPT_DIR/../../packages/fushi_web_core/lib/src/ffi/fushi_web_core_bindings.dart" \
-               "frwkv:2:$SCRIPT_DIR/../../packages/fushi_rwkv/lib" \
-               "ffm:7:$SCRIPT_DIR/../../packages/fushi_music/lib" \
+  for entry in "fp2p:13:$SCRIPT_DIR/../../packages/fushi_p2p/lib/src/ffi/fushi_p2p_bindings.dart" \
+               "ffsrs:18:$SCRIPT_DIR/../../packages/fushi_srs/lib/src/ffi/fushi_fsrs_bindings.dart" \
+               "ffc:173:$SCRIPT_DIR/../../packages/fushi_compute/lib" \
+               "fwc:28:$SCRIPT_DIR/../../packages/fushi_web_core/lib/src/ffi/fushi_web_core_bindings.dart" \
+               "frwkv:31:$SCRIPT_DIR/../../packages/fushi_rwkv/lib" \
+               "ffm:33:$SCRIPT_DIR/../../packages/fushi_music/lib" \
                "fcorp:14:$SCRIPT_DIR/../../packages/fushi_corpus/lib"; do
     prefix="${entry%%:*}"
     rest="${entry#*:}"
