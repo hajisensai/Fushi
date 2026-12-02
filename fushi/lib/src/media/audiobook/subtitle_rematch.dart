@@ -51,7 +51,7 @@ class SubtitleRematch {
     }
     // 上一次匹配留下的理由：健康度唯一真相是 audiobooks 行上的 health 列（重读，
     // [ab] 可能是打开会话时的旧快照）。
-    final Audiobook? fresh = await repo.findByBookKey(ab.bookKey);
+    final Audiobook? fresh = await repo.registrationForBook(ab.bookKey);
     if (!context.mounted) return null;
     final _MatchParams? picked = await _pickMatchParams(
       context: context,
