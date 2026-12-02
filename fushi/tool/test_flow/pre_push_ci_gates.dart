@@ -67,7 +67,7 @@ enum LocalGate {
   /// test/js (jsdom).
   jsBehaviorTests,
 
-  /// tools/browser-extension `node --test`.
+  /// tools/browser-extension `node --test` and its asset-mirror check.
   extensionJsTests,
 
   /// `flutter analyze` in fushi/.
@@ -232,6 +232,11 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
       LocalGate.jsBehaviorTests,
     ),
     'Run browser-extension JS behavior tests': GateCoverage.local(
+      LocalGate.extensionJsTests,
+    ),
+    // Same tree as the step above (tools/browser-extension): the mirror check
+    // is part of that gate's CI commands.
+    'Check browser-extension asset mirror is in sync': GateCoverage.local(
       LocalGate.extensionJsTests,
     ),
     'Decide whether the Android release verify build is needed': _setup,
