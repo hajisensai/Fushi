@@ -17,7 +17,6 @@ void main() {
           ),
           resolvedBackend: QbConnectionConfig.backendQbittorrent,
           embeddedInstallationId: 'installation-1',
-          embeddedAvailable: true,
         ),
         throwsA(isA<VideoDownloadBackendUnavailable>()),
       );

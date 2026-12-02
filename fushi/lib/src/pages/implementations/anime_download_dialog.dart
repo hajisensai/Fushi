@@ -2999,12 +2999,15 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     _pauseProbeQueued.clear();
     if (ids.isEmpty || !mounted) return;
     final AppModel appModel = ref.read(appProvider);
+    // 偏好在初始化后直接读（本页只在初始化完成后出现），不放进下面接住一切失败的 try：
+    // 那里只兜后端构造与探测本身的失败。
+    final QbConnectionConfig config = effectiveTorrentConfig(
+      appModel.qbConnectionConfig,
+    );
     RoutedTorrentBackend? backend;
     Map<String, bool> resolved;
     try {
-      backend = appModel.createTorrentBackend(
-        effectiveTorrentConfig(appModel.qbConnectionConfig),
-      );
+      backend = appModel.createTorrentBackend(config);
       resolved = await probeTorrentPauseSupport(backend, ids);
     } on Object catch (error, stack) {
       // 问不出来就按不支持记下（不摆按钮），不留成未处理的异步错误、也不在下一次

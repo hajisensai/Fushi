@@ -308,7 +308,7 @@ const String _pathCall = r'\b(?:canonicalize|normalize|absolute)\(';
 const String _rootIdent = r'(?:\w*(?:Dir|Root|Base|Norm)|dir|root|base)\b';
 final RegExp _pathPrefixComparison = RegExp(
   <String>[
-    r'\.startsWith\([^;]*(?:\bseparator\b|' + _pathCall + ')',
+    '${r'\.startsWith\([^;]*(?:\bseparator\b|'}$_pathCall)',
     _pathCall + r'[^;]*\)\.startsWith\(',
     r'''\.startsWith\(\s*['"]\$\{?''' +
         _rootIdent +
