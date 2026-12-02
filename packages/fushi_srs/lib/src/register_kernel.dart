@@ -471,6 +471,7 @@ SrsDeckView srsDeckViewOfKernel(
       desiredRetention: (v['ret']! as num).toDouble(),
       algorithmWire: v['alg'] as String? ?? srsDefaultAlgorithm.wire,
       algorithmAuto: v['aa'] == true,
+      // f6 / f7 是内核原样透传的库内寄存器（不是契约字段），fromValue 按库内数据容错读。
       fsrs6: SrsParamSet.fromValue(v['f6']),
       fsrs7: SrsParamSet.fromValue(v['f7']),
       autoOptimize: v['ao'] == true,

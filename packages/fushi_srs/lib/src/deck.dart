@@ -141,22 +141,37 @@ class SrsParamSet {
     if (logLoss != null) 'logLoss': logLoss,
   };
 
-  /// 内核物化回包里的参数寄存器（`ffsrs` deck 视图的 `f6` / `f7`）：只在
-  /// `register_kernel.dart` 的 `parseContract` 回调里解（契约数据），没有这份寄存器为 null；
-  /// 形状不符的取值由外层定型成 `InvariantError`，不在这里容错吞掉。
+  /// 牌组视图（`ffsrs` deck 视图的 `f6` / `f7`）里的参数组寄存器。
+  ///
+  /// 这两项**不是内核校验过的契约字段**：内核物化时把库里的 `fsrs6Params` /
+  /// `fsrs7Params` 寄存器原样透传（`native/fushi_fsrs/src/registers.rs` 的 `"f6"` / `"f7"`），
+  /// 值可能是别的设备、旧版本或同步对端写下的，属于库内数据。所以按库内数据容错读，与内核
+  /// 自己读同一份寄存器的口径一致（`params` 里非数字项丢弃）：不是对象 → null；`params`
+  /// 不是数组 → 空参数；`rev` / `at` / `n` / `logLoss` 类型不符 → 当没写。一份坏寄存器
+  /// 不会让整棵牌组树的物化失败。
   static SrsParamSet? fromValue(Object? v) {
-    if (v == null) return null;
-    final Map<Object?, Object?> m = v as Map<Object?, Object?>;
+    if (v is! Map) return null;
+    final Object? p = v['params'];
     return SrsParamSet(
-      params: <double>[
-        for (final Object? x
-            in (m['params'] as List<Object?>?) ?? const <Object?>[])
-          (x! as num).toDouble(),
-      ],
-      algorithmRev: m['rev'] as String?,
-      optimizedAt: m['at'] as int?,
-      trainCount: (m['n'] as int?) ?? 0,
-      logLoss: (m['logLoss'] as num?)?.toDouble(),
+      params: p is List
+          ? p.whereType<num>().map((num x) => x.toDouble()).toList()
+          : const <double>[],
+      algorithmRev: switch (v['rev']) {
+        final String rev => rev,
+        _ => null,
+      },
+      optimizedAt: switch (v['at']) {
+        final int at => at,
+        _ => null,
+      },
+      trainCount: switch (v['n']) {
+        final int n => n,
+        _ => 0,
+      },
+      logLoss: switch (v['logLoss']) {
+        final num loss => loss.toDouble(),
+        _ => null,
+      },
     );
   }
 }
