@@ -7,29 +7,14 @@ import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/audiobook/srt_book_missing_audio.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show srtBookMissingAudioUidsProvider, srtBooksProvider;
-import 'package:fushi/src/sync/settings_sync.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/foundation/pref_store.dart';
 
 /// 反馈 IHgBrvHizT：断链书卡的「不再提示」与「转成纯字幕书」都可撤销、都保留原路径。
-class _MemoryPrefs implements PrefStore {
-  final Map<String, Object?> values = <String, Object?>{};
-
-  @override
-  dynamic getPref(String key, {dynamic defaultValue}) =>
-      values.containsKey(key) ? values[key] : defaultValue;
-
-  @override
-  Future<void> setPref(String key, dynamic value) async {
-    values[key] = value;
-  }
-}
-
+/// v183（I1）起两样状态都是 `srt_books` 行上的列，不再走偏好表。
 void main() {
   late FushiDatabase db;
   late SrtBookRepository repo;
-  late _MemoryPrefs prefs;
   late Set<String> existing;
   late SrtBookMissingAudio missing;
 
@@ -49,13 +34,8 @@ void main() {
   setUp(() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     repo = SrtBookRepository(db);
-    prefs = _MemoryPrefs();
     existing = <String>{};
-    missing = SrtBookMissingAudio(
-      prefs: prefs,
-      repository: repo,
-      exists: existing.contains,
-    );
+    missing = SrtBookMissingAudio(repository: repo, exists: existing.contains);
   });
 
   tearDown(() async {
@@ -77,11 +57,13 @@ void main() {
 
     await missing.undismiss(stored);
     expect(missing.showsWarning(stored), isTrue);
+    expect(missing.showsWarning(await reload('srtbook_1')), isTrue);
   });
 
   test('a dismissal is bound to the exact path list: relocating to other '
       'paths that are also missing warns again', () async {
     final SrtBook b = book(uid: 'srtbook_2');
+    await repo.save(b);
     await missing.dismiss(b);
     expect(missing.showsWarning(b), isFalse);
     b.audioPaths = <String>['/elsewhere/c.mp3'];
@@ -139,18 +121,23 @@ void main() {
     expect(await missing.convertToSubtitleOnly(b), isFalse);
   });
 
-  test('both pref keys stay on this device (never synced as settings)', () {
+  test('both states live on the srt_books row (survive a reload), not in '
+      'preferences', () async {
+    final SrtBook b = book(uid: 'srtbook_6', bookKey: 'K6');
+    await repo.save(b);
+    await missing.dismiss(b);
+    SrtBook stored = await reload('srtbook_6');
+    expect(stored.audioMissingDismissedPaths, brokenPaths);
+    await missing.convertToSubtitleOnly(stored);
+    stored = await reload('srtbook_6');
+    expect(stored.detachedAudioPaths, brokenPaths);
     expect(
-      PortableSettingsPolicy.isPortable(
-        SrtBookMissingAudio.dismissedPrefKey('srtbook_1'),
-      ),
-      isFalse,
-    );
-    expect(
-      PortableSettingsPolicy.isPortable(
-        SrtBookMissingAudio.detachedPathsPrefKey('srtbook_1'),
-      ),
-      isFalse,
+      await db
+          .customSelect(
+            "SELECT 1 FROM preferences WHERE substr(key, 1, 9) = 'srt_book_'",
+          )
+          .get(),
+      isEmpty,
     );
   });
 
@@ -177,7 +164,6 @@ void main() {
 
     test('showsWarning 用调用方给的结论，不现场探盘', () {
       final SrtBookMissingAudio noProbe = SrtBookMissingAudio(
-        prefs: prefs,
         repository: repo,
         exists: (String path) => fail('build 路径不该同步探盘：$path'),
       );

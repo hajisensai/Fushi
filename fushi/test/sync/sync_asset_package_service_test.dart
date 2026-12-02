@@ -396,7 +396,7 @@ void main() {
       );
       await sourceDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'srt-42',
+          uid: 'srtbook_epub_ttu-42',
           title: 'Standalone',
           author: const Value('Author'),
           audioRoot: Value(sourceAudio.path),
@@ -423,7 +423,7 @@ void main() {
       final File package = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-42',
-            srtBookUid: 'srt-42',
+            srtBookUid: 'srtbook_epub_ttu-42',
             outputFile: File(p.join(temp.path, 'audio.hibiki-audio-db.zip')),
           );
 
@@ -462,7 +462,9 @@ void main() {
       expect(cues.single.chapterHref, 'chapter.xhtml');
       expect(cues.single.cueText, 'hello');
 
-      final SrtBookRow srt = (await targetDb.getSrtBookByUid('srt-42'))!;
+      final SrtBookRow srt = (await targetDb.getSrtBookByUid(
+        'srtbook_epub_ttu-42',
+      ))!;
       expect(srt.srtPath, p.join(targetAudio.path, 'ttu-42', 'align.srt'));
       expect(srt.coverPath, p.join(targetAudio.path, 'ttu-42', 'cover.jpg'));
     });
@@ -635,7 +637,7 @@ void main() {
         );
         await sourceDb.upsertSrtBook(
           SrtBooksCompanion.insert(
-            uid: 'srt-big',
+            uid: 'srtbook_epub_ttu-big',
             title: 'Big',
             audioRoot: Value(sourceAudio.path),
             audioPathsJson: Value(jsonEncode(<String>[track.path])),
@@ -660,7 +662,7 @@ void main() {
         final File package = await SyncAssetPackageService(db: sourceDb)
             .exportAudioDatabasePackage(
               bookKey: 'ttu-big',
-              srtBookUid: 'srt-big',
+              srtBookUid: 'srtbook_epub_ttu-big',
               outputFile: File(p.join(temp.path, 'big.hibiki-audio-db.zip')),
             );
 
@@ -774,7 +776,7 @@ void main() {
           );
           await sourceDb.upsertSrtBook(
             SrtBooksCompanion.insert(
-              uid: 'srt-key-ok',
+              uid: 'srtbook_epub_key-ok',
               title: 'T',
               audioRoot: Value(sourceAudio.path),
               audioPathsJson: Value(jsonEncode(<String>[track.path])),
@@ -786,7 +788,7 @@ void main() {
           final File clean = await SyncAssetPackageService(db: sourceDb)
               .exportAudioDatabasePackage(
                 bookKey: 'key-ok',
-                srtBookUid: 'srt-key-ok',
+                srtBookUid: 'srtbook_epub_key-ok',
                 outputFile: File(p.join(temp.path, 'clean.zip')),
               );
           final File evilPackage = _rewriteManifest(

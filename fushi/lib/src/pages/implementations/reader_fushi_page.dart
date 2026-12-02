@@ -2153,8 +2153,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 读配对 SrtBook 的封面列；书没配字幕书行时保持 null。
   Future<void> _loadPairedSrtCover(FushiDatabase db) async {
     try {
-      final SrtBookRow? row = await db.getSrtBookByBookKey(widget.bookKey);
-      final String? cover = row?.coverPath;
+      final AudiobookSessionRecord? record = await AudiobookRepository(
+        db,
+      ).resolveReaderBook(widget.bookKey);
+      final String? cover = record?.srtBook?.coverPath;
       if (!mounted || cover == _pairedSrtCoverPath) return;
       setState(() => _pairedSrtCoverPath = cover);
     } catch (e, stack) {

@@ -26,7 +26,8 @@ FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
 const String _bookKey = 'ttu-neko';
-const String _srtUid = 'srt-neko';
+// 配对行的 uid 一律是 `srtbook_epub_<bookKey>`（v183 I1 按这个形态派生单一身份 `bk:`）。
+const String _srtUid = 'srtbook_epub_$_bookKey';
 const String _token = 'refetch-token';
 
 String _srt(List<String> lines) {

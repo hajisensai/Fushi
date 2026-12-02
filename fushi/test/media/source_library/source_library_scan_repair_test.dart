@@ -594,7 +594,7 @@ void main() {
       await scan(tester, db, source);
       final EpubBookRow book = (await db.getAllEpubBooks()).single;
       final AudiobookRepository repo = AudiobookRepository(db);
-      final Audiobook ab = (await repo.findByBookKey(book.bookKey))!;
+      final Audiobook ab = (await repo.registrationForBook(book.bookKey))!;
       final List<String> audio = ab.audioPaths!;
       expect(audio, hasLength(1));
       final int cueCount = (await db.getCuesForBook(book.bookKey)).length;
@@ -613,7 +613,9 @@ void main() {
         File(p.join(book.extractDir, 'META-INF', 'container.xml')).existsSync(),
         true,
       );
-      final Audiobook repaired = (await repo.findByBookKey(book.bookKey))!;
+      final Audiobook repaired = (await repo.registrationForBook(
+        book.bookKey,
+      ))!;
       expect(repaired.audioPaths, audio, reason: '补回原路径，音频清单不变');
       expect(File(audio.single).readAsStringSync(), 'fake-mp3-bytes');
       expect(repaired.alignmentPath, ab.alignmentPath);
@@ -641,7 +643,7 @@ void main() {
       await scan(tester, db, source);
       final EpubBookRow book = (await db.getAllEpubBooks()).single;
       final AudiobookRepository repo = AudiobookRepository(db);
-      final Audiobook ab = (await repo.findByBookKey(book.bookKey))!;
+      final Audiobook ab = (await repo.registrationForBook(book.bookKey))!;
       final List<AudioCueRow> cues = await db.getCuesForBook(book.bookKey);
       File(ab.audioPaths!.single).deleteSync();
 
@@ -669,7 +671,7 @@ void main() {
       await scan(tester, db, source);
       final EpubBookRow book = (await db.getAllEpubBooks()).single;
       final AudiobookRepository repo = AudiobookRepository(db);
-      final Audiobook ab = (await repo.findByBookKey(book.bookKey))!;
+      final Audiobook ab = (await repo.registrationForBook(book.bookKey))!;
       // 用户后来手动换成了另一份音频（同在持久目录），之后这份副本也丢了。
       final String other = p.join(
         p.dirname(ab.audioPaths!.single),
@@ -683,9 +685,10 @@ void main() {
       await scan(tester, db, source);
 
       expect(File(other).existsSync(), false);
-      expect((await repo.findByBookKey(book.bookKey))!.audioPaths, <String>[
-        other,
-      ]);
+      expect(
+        (await repo.registrationForBook(book.bookKey))!.audioPaths,
+        <String>[other],
+      );
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;

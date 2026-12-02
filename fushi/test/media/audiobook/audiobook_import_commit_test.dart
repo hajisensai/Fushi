@@ -83,7 +83,7 @@ void main() {
     );
 
     expect(oldAudio.existsSync(), isTrue, reason: '旧音频不得在写库成功前删除');
-    final Audiobook? row = await repo.findByBookKey(bookKey);
+    final Audiobook? row = await repo.registrationForBook(bookKey);
     expect(row!.audioPaths, <String>[oldAudio.path]);
     expect(
       row.alignmentPath,

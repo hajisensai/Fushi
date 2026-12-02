@@ -18,6 +18,16 @@ import '../../../prefs/pref_key.dart';
 import 'e3_backfill.dart' show kV182SourceScanIndexPrefix;
 import 'f5b_state.dart' show F5bStateFamily, kF5bStateFamilies;
 
+/// I1（`i1/identity`）搬走的键族前缀：「对这组路径不再提示音频缺失」→
+/// `srt_books.audio_missing_dismissed_paths_json`。
+const String kSrtBookAudioMissingDismissedPrefix =
+    'srt_book_audio_missing_dismissed_';
+
+/// I1（`i1/identity`）搬走的键族前缀：转成纯字幕书时暂存的原音频路径 →
+/// `srt_books.detached_audio_paths_json`。
+const String kSrtBookDetachedAudioPathsPrefix =
+    'srt_book_detached_audio_paths_';
+
 /// H1：视频断点键族前缀（含 `_at_` 戳键与 `#ep<n>` 按集键）。
 const String kV182VideoPositionPrefix = 'video_remote_position_';
 
@@ -35,6 +45,15 @@ const String kV183VideoProgressTable = 'video_progress';
 /// F5b 的族从 `f5b/state` 段的登记 [kF5bStateFamilies] 派生（搬了就退役）。
 final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
     List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[
+      // I1：srt_book_* 两族进 srt_books 两列（设计 §3.7）。
+      PrefKeyFamily.retired(
+        prefix: kSrtBookAudioMissingDismissedPrefix,
+        movedTo: 'srt_books.audio_missing_dismissed_paths_json',
+      ),
+      PrefKeyFamily.retired(
+        prefix: kSrtBookDetachedAudioPathsPrefix,
+        movedTo: 'srt_books.detached_audio_paths_json',
+      ),
       // H1（§3.6）：视频断点 / 看完标记 / 片长 → `video_progress`。前缀含各自的
       // `_at_` 戳键（`video_remote_position_at_` / `video_remote_completed_at_`）与
       // 按集键（`#ep<n>`）。

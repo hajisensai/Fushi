@@ -59,7 +59,7 @@ INSERT INTO epub_books (book_key, uid, title, author, cover_path, epub_path, ext
   -- iOS：旧容器 UUID（升级换容器）/ 当前容器带 /private 前缀
   ('b-ios-old', 'u-b-ios-old', 'iOS Old Container', NULL, '/var/mobile/Containers/Data/Application/1A1A1A1A-0000-4000-8000-000000000001/Documents/books/b-ios-old/cover.jpg', '/var/mobile/Containers/Data/Application/1A1A1A1A-0000-4000-8000-000000000001/Documents/books/b-ios-old/book.epub', '/var/mobile/Containers/Data/Application/1A1A1A1A-0000-4000-8000-000000000001/Documents/books/b-ios-old/extracted', 1, '[]', NULL, NULL, 1764000000000, 1764000000000, 'ja', 'epub', NULL, NULL, NULL, NULL),
   ('b-ios-priv', 'u-b-ios-priv', 'iOS Private Prefix', NULL, NULL, '/private/var/mobile/Containers/Data/Application/2B2B2B2B-0000-4000-8000-000000000002/Documents/books/b-ios-priv/book.epub', '/private/var/mobile/Containers/Data/Application/2B2B2B2B-0000-4000-8000-000000000002/Documents/books/b-ios-priv/extracted', 1, '[]', NULL, NULL, 1764000000000, 1764000000000, 'ja', 'epub', NULL, NULL, NULL, NULL),
-  -- 有声书绑定的正文书：epub 一本、漫画一本（I1 text_binding = epub / manga）
+  -- 有声书绑定的正文书：epub 一本、漫画一本（I1 两本都是 text_binding = book，格式只看 epub_books.format）
   ('b-audio-epub', 'u-b-audio-epub', 'Audio Novel', NULL, NULL, 'C:\Users\fx\Documents\Fushi\books\b-audio-epub\book.epub', 'C:\Users\fx\Documents\Fushi\books\b-audio-epub\extracted', 5, '[]', NULL, NULL, 1764000000000, 1764000000000, 'ja', 'epub', NULL, NULL, NULL, NULL),
   ('m-audio-manga', 'u-m-audio-manga', 'Audio Manga', NULL, NULL, 'C:\Users\fx\Documents\Fushi\manga\m-audio-manga', 'C:\Users\fx\Documents\Fushi\manga\m-audio-manga', 1, '[]', NULL, NULL, 1764000000000, 1764000000000, 'ja', 'manga', 'rtl', NULL, NULL, NULL),
   -- L1：本地单卷（书级进度 → 章状态 fushi:volume；已读完 → read_at）

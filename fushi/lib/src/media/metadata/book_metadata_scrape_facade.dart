@@ -245,7 +245,9 @@ class BookMetadataScrapeFacade {
       item.mediaIdentifier,
     );
     if (bookKey == null) return false;
-    final AudiobookRow? audiobook = await db.getAudiobookByBookKey(bookKey);
+    final Audiobook? audiobook = await AudiobookRepository(
+      db,
+    ).registrationForBook(bookKey);
     if (audiobook == null) return false;
     return audiobook.alignmentFormat.trim().toLowerCase() == 'lrc' ||
         isLyricsSyncPath(audiobook.alignmentPath);

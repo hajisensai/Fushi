@@ -94,7 +94,11 @@ import 'package:fushi_engine/sync/online_novel_book.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/video_manifest.dart';
 import 'package:fushi_audio/fushi_audio.dart'
-    show FavoriteSentence, FavoriteSentenceRepository;
+    show
+        FavoriteSentence,
+        FavoriteSentenceRepository,
+        loadAudiobookIdentityRowsByWireIdentity,
+        ownsSrtbookTombstone;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -3108,7 +3112,10 @@ class SyncOrchestrator {
       final AudiobookRow? ab = audiobookByKey[book.bookKey];
       if (ab == null) continue;
       try {
-        final SrtBookRow? srt = await _db.getSrtBookByBookKey(book.bookKey);
+        final SrtBookRow? srt = (await loadAudiobookIdentityRowsByWireIdentity(
+          _db,
+          book.bookKey,
+        ))?.srtBook;
         if (srt == null) continue;
         if (!await audiobookAudioIsIntact(
           audioPathsJson: ab.audioPathsJson,

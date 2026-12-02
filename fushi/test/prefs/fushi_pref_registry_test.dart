@@ -144,13 +144,17 @@ void main() {
         }
       });
 
-      test('运行时段是本机路径的键族整族声明成不同步（不靠形状切出 exe）', () {
+      test('v183 I1 退役的 srt_book_* 两族：按设备本地登记、不出境', () {
         for (final String key in <String>[
           'srt_book_audio_missing_dismissed_book-1',
           'srt_book_detached_audio_paths_book-1',
         ]) {
-          final PrefPolicy p = kFushiPrefRegistry.policyOf(key);
-          expect(p, PrefPolicy.profileUnsynced, reason: key);
+          expect(isV183RetiredPrefKey(key), isTrue, reason: key);
+          expect(
+            kFushiPrefRegistry.policyOf(key),
+            PrefPolicy.local,
+            reason: key,
+          );
           expect(PortableSettingsPolicy.isPortable(key), isFalse, reason: key);
         }
       });

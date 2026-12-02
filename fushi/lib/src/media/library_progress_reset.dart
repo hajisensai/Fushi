@@ -144,7 +144,7 @@ Future<void> resetBookReadingState({
   // 带有声书时首次按播放正文会跟到音频位置（BUG-3430），只回写阅读位置会被音频位置
   // 原样拉回去、再被阅读器落库成「在读」；音频位置一并归零（带时间戳，互联 LWW 随之推送）。
   final AudiobookRepository audiobooks = AudiobookRepository(db);
-  if (await audiobooks.findByBookKey(bookKey) != null) {
+  if (await audiobooks.registrationForBook(bookKey) != null) {
     await audiobooks.updatePositionMs(bookKey: bookKey, positionMs: 0);
   }
 

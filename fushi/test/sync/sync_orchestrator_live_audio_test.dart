@@ -615,7 +615,7 @@ void main() {
       // 插入 SrtBook
       await hostDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-host-srt-1',
+          uid: 'srtbook_epub_uid-host-srt-1',
           title: 'Host Audio Book',
           srtPath: hostSrtFile.path,
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -936,7 +936,7 @@ void main() {
 
       await localDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-local-srt-1',
+          uid: 'srtbook_epub_uid-local-srt-1',
           title: 'Local Audio Book',
           srtPath: localSrtFile.path,
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1022,7 +1022,7 @@ void main() {
         ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\ntest\n');
       await localDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-local-broken',
+          uid: 'srtbook_epub_uid-local-broken',
           title: 'Host Audio Book',
           srtPath: localSrt.path,
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1092,7 +1092,7 @@ void main() {
       );
       await hostDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-host-broken',
+          uid: 'srtbook_epub_uid-host-broken',
           title: 'Heal Push Book',
           srtPath: hostBrokenSrt.path,
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1129,7 +1129,7 @@ void main() {
       );
       await localDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-local-heal',
+          uid: 'srtbook_epub_uid-local-heal',
           title: 'Heal Push Book',
           srtPath: localSrt.path,
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1217,7 +1217,7 @@ void main() {
         ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\ntest\n');
       await hostDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'uid-b2-srt-1',
+          uid: 'srtbook_epub_uid-b2-srt-1',
           title: remoteOnlyTitle,
           srtPath: hostSrt.path,
           importedAt: DateTime.now().millisecondsSinceEpoch,

@@ -141,7 +141,7 @@ Future<bool> updateMangaAudioLines(
   if (indexes.isEmpty) return true;
   final AudiobookRepository repo = AudiobookRepository(db);
   final List<AudioCue> stored = await repo.cuesForBook(bookKey);
-  final Audiobook? audiobook = await repo.findByBookKey(bookKey);
+  final Audiobook? audiobook = await repo.registrationForBook(bookKey);
   final List<String>? paths = audiobook?.audioPaths;
   if (audiobook == null ||
       audiobook.alignmentFormat != kMangaAlignmentFormat ||

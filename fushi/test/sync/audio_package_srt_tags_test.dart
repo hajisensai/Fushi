@@ -37,7 +37,7 @@ void main() {
     );
     await sourceDb.upsertSrtBook(
       SrtBooksCompanion.insert(
-        uid: 'srt-tag',
+        uid: 'srtbook_epub_ttu-tag',
         title: 'Tagged',
         audioRoot: Value(sourceAudio.path),
         audioPathsJson: Value(jsonEncode(<String>[track.path])),
@@ -48,12 +48,12 @@ void main() {
     );
     for (final String name in tagNames) {
       final int tagId = await sourceDb.getOrCreateTagByName(name);
-      await sourceDb.addTagToSrtBook('srt-tag', tagId);
+      await sourceDb.addTagToSrtBook('srtbook_epub_ttu-tag', tagId);
     }
 
     return SyncAssetPackageService(db: sourceDb).exportAudioDatabasePackage(
       bookKey: 'ttu-tag',
-      srtBookUid: 'srt-tag',
+      srtBookUid: 'srtbook_epub_ttu-tag',
       outputFile: File(p.join(temp.path, 'audio.zip')),
     );
   }
@@ -84,7 +84,7 @@ void main() {
     );
 
     final Set<String> names = (await targetDb.getTagsForSrtBook(
-      'srt-tag',
+      'srtbook_epub_ttu-tag',
     )).map((BookTagRow t) => t.name).toSet();
     expect(names, <String>{'听力', 'N2'});
   });
@@ -120,7 +120,9 @@ void main() {
     expect(all.single.id, existingId);
     expect(all.single.colorValue, 0xFF010203);
 
-    final List<BookTagRow> mapped = await targetDb.getTagsForSrtBook('srt-tag');
+    final List<BookTagRow> mapped = await targetDb.getTagsForSrtBook(
+      'srtbook_epub_ttu-tag',
+    );
     expect(mapped, hasLength(1));
     expect(mapped.single.id, existingId);
   });
@@ -172,7 +174,8 @@ void main() {
     expect(
       items.any(
         (MediaCollectionItemRow r) =>
-            r.mediaType == MediaKind.srt.dbValue && r.entryKey == 'srt-tag',
+            r.mediaType == MediaKind.srt.dbValue &&
+            r.entryKey == 'srtbook_epub_ttu-tag',
       ),
       isTrue,
     );
@@ -182,7 +185,7 @@ void main() {
       collectionName: '有声合集',
       collectionType: 'collection',
       mediaType: MediaKind.srt.dbValue,
-      entryKey: 'srt-tag',
+      entryKey: 'srtbook_epub_ttu-tag',
       deletedAt: 5000,
     );
     await SyncAssetPackageService(db: tombDb).importAudioDatabasePackage(
@@ -194,7 +197,8 @@ void main() {
     expect(
       tombItems.any(
         (MediaCollectionItemRow r) =>
-            r.mediaType == MediaKind.srt.dbValue && r.entryKey == 'srt-tag',
+            r.mediaType == MediaKind.srt.dbValue &&
+            r.entryKey == 'srtbook_epub_ttu-tag',
       ),
       isFalse,
     );

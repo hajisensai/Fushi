@@ -678,41 +678,19 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     final cueMap = <String, List<AudioCue>>{};
     final audioFileMap = <String, List<File>>{};
 
-    final audiobookByKey = await abRepo.buildBookKeyMap();
-
+    // 每本书的有声书按单一身份取（v183 I1），cue 与音频文件与会话启动器同一条口径
+    // （[AudiobookRepository.playbackMaterial]）。
     for (final bookKey in allBookKeys) {
-      // SrtBook
-      final srtBook = await srtBookRepo.findByBookKey(bookKey);
-      if (srtBook != null) {
-        final cues = await srtBookRepo.cuesFor(srtBook.uid);
-        if (cues.isNotEmpty) {
-          final audioFiles = await _resolveAudioFiles(
-            audioPaths: srtBook.audioPaths,
-            audioRoot: srtBook.audioRoot,
-          );
-          if (audioFiles.isNotEmpty) {
-            cueMap[bookKey] = cues;
-            audioFileMap[bookKey] = audioFiles;
-            continue;
-          }
-        }
-      }
-
-      // Audiobook (Sasayaki)
-      final ab = audiobookByKey[bookKey];
-      if (ab == null) continue;
-
-      final cues = await abRepo.cuesForBook(ab.bookKey);
-      if (cues.isEmpty) continue;
-
-      final audioFiles = await _resolveAudioFiles(
-        audioPaths: ab.audioPaths,
-        audioRoot: ab.audioRoot,
+      final AudiobookSessionRecord? record = await abRepo.resolveReaderBook(
+        bookKey,
       );
-      if (audioFiles.isEmpty) continue;
-
-      cueMap[bookKey] = cues;
-      audioFileMap[bookKey] = audioFiles;
+      if (record == null) continue;
+      final AudiobookPlaybackMaterial? material = await abRepo.playbackMaterial(
+        record,
+      );
+      if (material == null) continue;
+      cueMap[bookKey] = material.cues;
+      audioFileMap[bookKey] = material.audioFiles;
     }
 
     if (mounted) {
@@ -808,33 +786,6 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     source: item.source,
     rawSnapshot: item.bookTitle,
   );
-
-  Future<List<File>> _resolveAudioFiles({
-    required List<String>? audioPaths,
-    required String? audioRoot,
-  }) async {
-    if (audioPaths != null && audioPaths.isNotEmpty) {
-      final files = <File>[];
-      for (final path in audioPaths) {
-        final f = File(path);
-        if (await f.exists()) files.add(f);
-      }
-      return files;
-    }
-    if (audioRoot != null) {
-      final dir = Directory(audioRoot);
-      if (!await dir.exists()) return [];
-      final entries = await dir.list().toList();
-      final files =
-          entries
-              .whereType<File>()
-              .where((f) => AudiobookStorage.isAudioFile(f.path))
-              .toList()
-            ..sort((a, b) => compareAudioFilePath(a.path, b.path));
-      return files;
-    }
-    return [];
-  }
 
   Future<void> _playItemAudio(_CollectionItem item) async {
     final String? bookKey = item.bookKey;
