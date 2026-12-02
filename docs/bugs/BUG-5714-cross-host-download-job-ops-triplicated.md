@@ -13,7 +13,7 @@
   - 新建的撤销三面统一：没下完的连同数据一起移除，已下完的不动（以前服务端只取消、app 连已下完的也删）。
   - 下载后端要用户先处理（`ActionRequired`）：app 由 422 `rejected` 改为 409 `action_required`（与服务端 / 互联一致）。
   - app 控制通道删除任务不带 `confirm`：400 → 422 `rejected`（`confirmation_required`），与 app 删除订阅同一条表态门。
-  - 服务端新建可以给 `.torrent`（base64，模型调用不收）、磁链不再必填；app 新建的旧名 `magnet` 照收（= `target`，两个都给 400），互联的旧名 `fileIndexes` 照收（= `files`）——旧名统一由参数声明 `OpParam.legacyNames` 归一，不进 schema、模型不收。没给标题时取磁链 `dn` / 种子名。
+  - 服务端新建可以给 `.torrent`（base64，模型调用不收）、磁链不再必填；app 新建的旧名 `magnet` 照收（= `target`，两个都给 400），旧名 `fileIndexes` 照收（= `files`；`DownloadOps.files` 是三面共用的参数对象，所以不只互联，app 控制通道与服务端 admin 的新建也开始收 `fileIndexes`——这两面以前只认 `files`、给 `fileIndexes` 不生效，现在等于给了 `files`、两个都给 400，属放宽，不改代码；`magnet` 旧名只挂在 app 的 `target` 上，服务端 / 互联的 `magnet` 是各自的正式名）——旧名统一由参数声明 `OpParam.legacyNames` 归一，不进 schema、模型不收。没给标题时取磁链 `dn` / 种子名。
   - 经 HTTP 进来的调用多给未声明的参数：三个面一律告警不拒绝（总方案 C1），回包头 `x-fushi-ignored-params` 列出被忽略的键，CLI 在 stderr 告警；以前 app / admin 回 400 `未知参数`。进程内调用（AI 调用器、撤销 / 组合）照旧 400。
   - app 新建落到互联 host（「下载执行设备」偏好或给了 `device`）时，AI 长任务读数的任务 id 写成 `<设备名>/<jobId>`、按设备名回那台 host 读（以前拿远端 jobId 问本机，读数 404）；本机任务 id 不变。
   - 文件下标收数字字符串（`"2"`），以前只收 JSON 整数。
