@@ -174,7 +174,8 @@ void main() {
     await startServer(withLibrary: true);
     final EpubBookRow book = await _seedClientShelfRow(clientDb);
     expect(InterconnectMangaChapterSync.hostBookKeyOf(book), _peerKey);
-    expect(InterconnectBookProgressSync.syncsBookProgress(book), isFalse);
+    expect(InterconnectBookProgressSync.hostBookKeyOf(book), isNull);
+    expect(book.progressShape.hasBookLevel, isFalse);
     final EpubBookRow host = await _seedHostSeries(hostDb);
     expect(InterconnectMangaChapterSync.syncsChapterProgress(host), isFalse);
   });
@@ -209,8 +210,9 @@ void main() {
     expect(ch1.updatedAt, now - 9000);
 
     // 「继续阅读」按 updatedAt 选章：两端选到同一话。
-    final OnlineMangaLibraryEntry entry =
-        InterconnectBookProgressSync.interconnectMangaEntryOf(book)!;
+    final OnlineMangaLibraryEntry entry = OnlineMangaLibraryEntry.tryParse(
+      book.sourceMetadata,
+    )!;
     final OnlineMangaLibraryEntry withChapters = entry.copyWith(
       chapters: <OnlineMangaChapter>[
         const OnlineMangaChapter(

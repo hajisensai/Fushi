@@ -17,7 +17,7 @@ typedef MangaChapterProgress = ({
   String chapterKey,
   int page,
 
-  /// webtoon 页内千分比（0..1000）；-1 = 无精确偏移（spread）。
+  /// webtoon 页内千分比（0..1000）；翻页 / 双页恒 0；-1 = 「重置进度」写回的开头。
   int fraction,
 
   /// 该章总页数；没拉过页表时 null。

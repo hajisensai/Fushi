@@ -1216,14 +1216,15 @@ class SyncManager {
     // 进度。本地时间戳一变，这次导入的决策就作废：放弃落地、不记基线，下一轮按
     // 新的本地事实重新判定——绝不能用远端旧值盖掉它。
     //
-    // 远端只带 (章, 章内比例)，没有章内精确锚：`charOffset` 记 -1，恢复回退比例——留着
-    // 本地旧锚会让阅读器恢复到旧位置（锚比比例陈旧，TODO-1292 同一不变量）。
+    // 远端只带 (章, 章内比例)，没有章内精确锚：文字书 `charOffset` 记 -1，恢复回退比例——
+    // 留着本地旧锚会让阅读器恢复到旧位置（锚比比例陈旧，TODO-1292 同一不变量）。页式书
+    // 记 0（页首）：-1 在页式书上是「重置阅读状态」的标记（`isPageBasedResetPosition`）。
     final bool landed = await _db.putBookPositionIfUnchanged(
       BookPosition(
         bookUid: book.uid,
         sectionIndex: pos.sectionIndex,
         normCharOffset: pos.normCharOffset,
-        charOffset: -1,
+        charOffset: isPagedSyncBook(book) ? 0 : -1,
         updatedAt: remoteProgress.lastBookmarkModified,
       ),
       expectedUpdatedAt: expectedLocalUpdatedAt,

@@ -39,6 +39,7 @@ import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
@@ -425,13 +426,12 @@ void main() {
           format: const Value<String>('manga'),
         ),
       );
-      // 预存进度：第 2 页（0-based sectionIndex=1，charOffset 显式 0）。
-      // v82：进度键 = epub_books.uid（insertEpubBook 自动生成，取回换算）。
-      await ReaderPositionRepository(db).save(
+      // 预存进度：第 2 页（0-based page=1），落本地卷那一章的状态（设计 §3.9）。
+      await MangaProgressStore(db).save(
         bookUid: (await db.resolveEpubBookUid(bookKey))!,
-        sectionIndex: 1,
-        normCharOffset: 0,
-        charOffset: 0,
+        chapterKey: kLocalVolumeChapterKey,
+        page: 1,
+        fraction: 0,
       );
 
       await tester.pumpWidget(_harness(appModel, _item(bookKey), bookKey));
@@ -519,11 +519,11 @@ void main() {
         );
         final String uid = (await db.resolveEpubBookUid(bookKey))!;
         final ReaderPositionRepository positions = ReaderPositionRepository(db);
-        await positions.save(
+        await MangaProgressStore(db).save(
           bookUid: uid,
-          sectionIndex: 0,
-          normCharOffset: 0,
-          charOffset: 0,
+          chapterKey: kLocalVolumeChapterKey,
+          page: 0,
+          fraction: 0,
         );
         final ReaderPosition? original = await positions.findByBookUid(uid);
         await tester.pumpWidget(
@@ -1688,25 +1688,28 @@ void main() {
     });
   });
 
-  test('webtoon 进度经 ReaderPositions 写穿：charOffset 千分比往返', () async {
+  test('webtoon 进度经章状态写穿：页内千分比往返', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     await db.prefsCore.load();
     addTearDown(db.close);
     const String bookKey = 'webtoon_book';
-    final ReaderPositionRepository repo = ReaderPositionRepository(db);
+    final MangaProgressStore store = MangaProgressStore(db);
 
-    // 页面的落库口径：sectionIndex=页码、normCharOffset=0、charOffset=千分比。
-    await repo.save(
+    // 页面的落库口径：page=页码、fraction=页内千分比。
+    await store.save(
       bookUid: bookKey,
-      sectionIndex: 3,
-      normCharOffset: 0,
-      charOffset: MangaFushiPage.webtoonFractionToCharOffset(0.75),
+      chapterKey: kLocalVolumeChapterKey,
+      page: 3,
+      fraction: MangaFushiPage.webtoonFractionToCharOffset(0.75),
     );
-    final ReaderPosition? restored = await repo.findByBookUid(bookKey);
+    final MangaChapterProgress? restored = await store.chapter(
+      bookUid: bookKey,
+      chapterKey: kLocalVolumeChapterKey,
+    );
     expect(restored, isNotNull);
-    expect(restored!.sectionIndex, 3);
+    expect(restored!.page, 3);
     expect(
-      MangaFushiPage.charOffsetToWebtoonFraction(restored.charOffset),
+      MangaFushiPage.charOffsetToWebtoonFraction(restored.fraction),
       0.75,
       reason: 'webtoon 页内滚动位置必须经 charOffset 千分比写穿并无损恢复',
     );

@@ -131,6 +131,54 @@ void main() {
       expect(await db.getStudySegmentTombstones(), isEmpty);
     });
 
+    // 设计 §3.9：漫画卷的进度在本地卷那一章的状态上，重置写回那一行；章节式漫画没有
+    // 书级进度，重置不动它的章状态。
+    test('漫画卷：重置写回本地卷那一章（第 0 页 + -1），读完标记撤掉，不写 reader_positions', () async {
+      final FushiDatabase db = await _openDb();
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: 'vol',
+          title: 'Vol',
+          epubPath: 'manga.json',
+          extractDir: '/x/vol',
+          chapterCount: 20,
+          chaptersJson: '[]',
+          importedAt: 1000,
+          format: const Value<String>('manga'),
+        ),
+      );
+      final String uid = (await db.resolveEpubBookUid('vol'))!;
+      await db.saveMangaChapterState(
+        bookUid: uid,
+        chapterKey: kLocalVolumeChapterKey,
+        lastPage: 19,
+        pageCount: 20,
+        readAt: 3000,
+      );
+      final int before = (await db.getBookPosition(uid))!.updatedAt;
+
+      await resetBookReadingState(db: db, bookKey: 'vol', title: 'Vol');
+
+      final MangaChapterStateRow row = (await db.getMangaChapterState(
+        bookUid: uid,
+        chapterKey: kLocalVolumeChapterKey,
+      ))!;
+      expect(row.lastPage, 0);
+      expect(row.lastFraction, -1);
+      expect(row.readAt, isNull);
+      expect(row.pageCount, 20);
+      expect(row.updatedAt, greaterThan(before));
+      expect(await db.getReaderPosition(uid), isNull);
+      final BookPosition pos = (await db.getBookPosition(uid))!;
+      expect(
+        isPageBasedResetPosition(
+          sectionIndex: pos.sectionIndex,
+          charOffset: pos.charOffset < 0 ? null : pos.charOffset,
+        ),
+        isTrue,
+      );
+    });
+
     test('从没留过位置的书不凭空造位置行（不顶进最近阅读）', () async {
       final FushiDatabase db = await _openDb();
       final String uid = await _insertBook(db, 'fresh');

@@ -6,6 +6,9 @@
 // `parseChaptersJson(book.chaptersJson)`，在 `m['characters'] as int` 上抛 TypeError；
 // syncBook 把它收进 `SyncBookResult.error`，对比弹窗只 `developer.log`、SnackBar 只报
 // 书名就关框——用户日志里没有、界面上也没有原因。
+//
+// v183（设计 §3.9 L1）起章节式在线漫画没有书级进度（进度只在各章上，云盘的书级进度文件
+// 装不下「哪一章」），云通道对它不收不发；失败可见性改用本地卷（有书级进度）钉。
 import 'dart:convert';
 import 'dart:io';
 
@@ -80,17 +83,38 @@ Future<EpubBookRow> _insertOnlineManga(FushiDatabase db) async {
   return (await db.getEpubBook(_bookKey))!;
 }
 
+const String _volumeKey = 'local-manga-volume';
+const String _volumeTitle = 'Local Volume';
+
+/// 本地漫画卷：单章作品，书级进度是本地卷那一章状态的投影。
+Future<EpubBookRow> _insertLocalVolume(FushiDatabase db) async {
+  await db.insertEpubBook(
+    EpubBooksCompanion.insert(
+      bookKey: _volumeKey,
+      title: _volumeTitle,
+      epubPath: 'manga.json',
+      extractDir: '/nonexistent/manga/$_volumeKey',
+      chapterCount: 20,
+      chaptersJson: '[]',
+      importedAt: 1,
+      format: Value<String>(BookFormat.manga.dbValue),
+    ),
+  );
+  return (await db.getEpubBook(_volumeKey))!;
+}
+
 Future<void> _setLocalPage(
   FushiDatabase db,
   EpubBookRow book,
   int page, {
   int updatedAt = 2000,
-}) => db.upsertReaderPosition(
-  ReaderPositionsCompanion(
-    bookUid: Value<String>(book.uid),
-    sectionIndex: Value<int>(page),
-    normCharOffset: const Value<int>(0),
-    updatedAt: Value<int>(updatedAt),
+}) => db.putBookPosition(
+  BookPosition(
+    bookUid: book.uid,
+    sectionIndex: page,
+    normCharOffset: 0,
+    charOffset: 0,
+    updatedAt: updatedAt,
   ),
 );
 
@@ -217,66 +241,72 @@ void main() {
     expect(syncBookSourceKind(book), 'online-manga:mihon');
   });
 
-  test('在线扩展源漫画：用本地（Page 2 → 远端 No data）成功导出页码', () async {
+  test('章节式在线漫画：云通道不收不发书级进度，章状态原样', () async {
     final FushiDatabase db = _memDb();
     addTearDown(db.close);
     final EpubBookRow book = await _insertOnlineManga(db);
+    expect(book.progressShape.hasBookLevel, isFalse);
+    await db.saveMangaChapterState(
+      bookUid: book.uid,
+      chapterKey: _chapters.first.key,
+      lastPage: 4,
+    );
+    for (final SyncDirection? direction in <SyncDirection?>[
+      SyncDirection.exportToTtu,
+      SyncDirection.importFromTtu,
+      null,
+    ]) {
+      final _CloudBackend backend = _CloudBackend(remotePage: 7);
+      final SyncBookResult result = await _sync(db, backend, book, direction);
+      expect(result.error, isNull, reason: '$direction');
+      expect(result.direction, SyncResult.skipped, reason: '$direction');
+      expect(backend.exported, isNull, reason: '$direction');
+    }
+    expect(
+      (await db.getMangaChapterState(
+        bookUid: book.uid,
+        chapterKey: _chapters.first.key,
+      ))!.lastPage,
+      4,
+    );
+    expect(await db.getBookPosition(book.uid), isNull);
+  });
+
+  test('本地漫画卷：用本地导出页码，用远端时页码原样落地', () async {
+    final FushiDatabase db = _memDb();
+    addTearDown(db.close);
+    final EpubBookRow book = await _insertLocalVolume(db);
     await _setLocalPage(db, book, 1);
     final _CloudBackend backend = _CloudBackend();
-
-    final SyncBookResult result = await _sync(
+    final SyncBookResult exported = await _sync(
       db,
       backend,
       book,
       SyncDirection.exportToTtu,
     );
-
-    expect(result.error, isNull);
-    expect(result.direction, SyncResult.exported);
-    expect(classifySyncApply(result), SyncApplyOutcome.applied);
+    expect(exported.error, isNull);
+    expect(exported.direction, SyncResult.exported);
     expect(backend.exported!.exploredCharCount, 1);
-    // 在线漫画折算不出全书分数（chapterCount 是章数）：写 0.0，不臆造。
-    expect(backend.exported!.progress, 0.0);
-  });
 
-  test('在线扩展源漫画：自动方向（无基线、远端无文件）同样导出', () async {
-    final FushiDatabase db = _memDb();
-    addTearDown(db.close);
-    final EpubBookRow book = await _insertOnlineManga(db);
-    await _setLocalPage(db, book, 4);
-    final _CloudBackend backend = _CloudBackend();
-
-    final SyncBookResult result = await _sync(db, backend, book, null);
-
-    expect(result.error, isNull);
-    expect(result.direction, SyncResult.exported);
-    expect(backend.exported!.exploredCharCount, 4);
-  });
-
-  test('在线扩展源漫画：用远端时页码原样落地', () async {
-    final FushiDatabase db = _memDb();
-    addTearDown(db.close);
-    final EpubBookRow book = await _insertOnlineManga(db);
     await _setLocalPage(db, book, 0, updatedAt: 500);
-
-    final SyncBookResult result = await _sync(
+    final SyncBookResult imported = await _sync(
       db,
       _CloudBackend(remotePage: 7),
       book,
       SyncDirection.importFromTtu,
     );
-
-    expect(result.error, isNull);
-    expect(result.direction, SyncResult.imported);
-    expect((await db.getReaderPosition(book.uid))!.sectionIndex, 7);
+    expect(imported.error, isNull);
+    expect(imported.direction, SyncResult.imported);
+    expect((await db.getBookPosition(book.uid))!.sectionIndex, 7);
+    expect(await db.getReaderPosition(book.uid), isNull);
   });
 
   test('syncBook 失败进 app 日志：带书 key、来源类型与阶段', () async {
     final FushiDatabase db = _memDb();
     addTearDown(db.close);
-    final EpubBookRow book = await _insertOnlineManga(db);
+    final EpubBookRow book = await _insertLocalVolume(db);
     await _setLocalPage(db, book, 1);
-    final int before = _syncLogEntriesFor(_bookKey).length;
+    final int before = _syncLogEntriesFor(_volumeKey).length;
 
     final SyncBookResult result = await _sync(
       db,
@@ -288,11 +318,11 @@ void main() {
     expect(result.error, contains('progress upload refused'));
     expect(classifySyncApply(result), SyncApplyOutcome.failed);
     final List<ErrorLogEntry> logged = _syncLogEntriesFor(
-      _bookKey,
+      _volumeKey,
     ).skip(before).toList();
     expect(logged, hasLength(1));
     expect(logged.single.source, 'SyncManager.syncBook');
-    expect(logged.single.error, contains('source=online-manga:mihon'));
+    expect(logged.single.error, contains('source=manga'));
     expect(logged.single.error, contains('stage=progress'));
     expect(logged.single.error, contains('progress upload refused'));
     expect(logged.single.stackTrace, isNotNull);
@@ -301,7 +331,7 @@ void main() {
   test('applySyncCompareChoices 把失败原因带回给调用方', () async {
     final FushiDatabase db = _memDb();
     addTearDown(db.close);
-    final EpubBookRow book = await _insertOnlineManga(db);
+    final EpubBookRow book = await _insertLocalVolume(db);
     await _setLocalPage(db, book, 1);
     final _FailingUploadCompareBackend backend = _FailingUploadCompareBackend();
     final List<SyncCompareEntry> entries = await fetchCompareDataForTest(
@@ -309,21 +339,24 @@ void main() {
       backend,
     );
     final SyncCompareEntry entry = entries.singleWhere(
-      (SyncCompareEntry e) => e.title == _title,
+      (SyncCompareEntry e) => e.title == _volumeTitle,
     );
 
     final SyncCompareApplyResult result = await applySyncCompareChoices(
       db: db,
       backend: backend,
       actionable: <SyncCompareEntry>[entry],
-      choices: <String, SyncChoice>{_title: SyncChoice.useLocal},
+      choices: <String, SyncChoice>{_volumeTitle: SyncChoice.useLocal},
       tempDir: Directory.systemTemp,
     );
 
     expect(result.applied, 0);
-    expect(result.errors, <String>[_title]);
-    expect(result.failureReasons[_title], contains('progress upload refused'));
-    expect(result.describeFailures(), startsWith('$_title: '));
+    expect(result.errors, <String>[_volumeTitle]);
+    expect(
+      result.failureReasons[_volumeTitle],
+      contains('progress upload refused'),
+    );
+    expect(result.describeFailures(), startsWith('$_volumeTitle: '));
   });
 
   group('对比弹窗', () {
@@ -335,7 +368,7 @@ void main() {
       addTearDown(tester.view.reset);
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
-      final EpubBookRow book = await _insertOnlineManga(db);
+      final EpubBookRow book = await _insertLocalVolume(db);
       await _setLocalPage(db, book, 1);
 
       await tester.pumpWidget(
@@ -361,7 +394,7 @@ void main() {
       // 弹窗还在（不再「SnackBar 只报书名就关框」），失败原因显示在框里。
       expect(find.byType(SyncCompareDialog), findsOneWidget);
       expect(
-        find.textContaining('$_title: ', findRichText: true),
+        find.textContaining('$_volumeTitle: ', findRichText: true),
         findsOneWidget,
       );
       expect(

@@ -205,16 +205,21 @@ void main() {
       await SourceLibraryScanner(db, transcribeAudiobook: null).scan(fresh);
     });
 
+    // 书级写入口：文字书落 reader_positions，漫画落本地卷那一章的状态（设计 §3.9）；
+    // 第 42 页是两种形态都存得下的标记。
     Future<void> savePosition(FushiDatabase db, String uid) =>
-        db.upsertReaderPosition(
-          ReaderPositionsCompanion.insert(
+        db.putBookPosition(
+          BookPosition(
             bookUid: uid,
-            sectionIndex: 0,
-            normCharOffset: 4242,
-            charOffset: const Value<int>(7),
+            sectionIndex: 42,
+            normCharOffset: 0,
+            charOffset: 7,
             updatedAt: 1,
           ),
         );
+
+    Future<int?> savedMarker(FushiDatabase db, String uid) async =>
+        (await db.getBookPosition(uid))?.sectionIndex;
 
     testWidgets('解包目录丢了（原件未变）→ 原条目原地重建，身份与进度不变', (WidgetTester tester) async {
       final FushiDatabase db = _memDb();
@@ -250,8 +255,7 @@ void main() {
         true,
         reason: '扫描必须从可用的原件重建丢掉的解包目录',
       );
-      final ReaderPositionRow? pos = await db.getReaderPosition(row.uid);
-      expect(pos?.normCharOffset, 4242, reason: '阅读进度挂在原条目上，原样保留');
+      expect(await savedMarker(db, row.uid), 42, reason: '阅读进度挂在原条目上，原样保留');
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;
@@ -283,11 +287,7 @@ void main() {
         File(p.join(row.extractDir, 'META-INF', 'container.xml')).existsSync(),
         true,
       );
-      expect(
-        (await db.getReaderPosition(row.uid))?.normCharOffset,
-        4242,
-        reason: '不静默重置进度',
-      );
+      expect(await savedMarker(db, row.uid), 42, reason: '不静默重置进度');
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;
@@ -332,7 +332,7 @@ void main() {
         File(p.join(row.extractDir, 'META-INF', 'container.xml')).existsSync(),
         true,
       );
-      expect((await db.getReaderPosition(row.uid))?.normCharOffset, 4242);
+      expect(await savedMarker(db, row.uid), 42);
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;
@@ -394,7 +394,7 @@ void main() {
       expect(row.uid, before.uid);
       expect(row.extractDir, before.extractDir);
       expect(File(p.join(row.extractDir, row.epubPath)).existsSync(), true);
-      expect((await db.getReaderPosition(row.uid))?.normCharOffset, 4242);
+      expect(await savedMarker(db, row.uid), 42);
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;
@@ -444,7 +444,7 @@ void main() {
         File(p.join(row.extractDir, 'META-INF', 'container.xml')).existsSync(),
         true,
       );
-      expect((await db.getReaderPosition(row.uid))?.normCharOffset, 4242);
+      expect(await savedMarker(db, row.uid), 42);
     });
 
     testWidgets('导入器：同名书内容完好 → skip 照旧判重复', (WidgetTester tester) async {
@@ -716,7 +716,7 @@ void main() {
       expect(row.extractDir, before.extractDir);
       expect(row.chapterCount, 2);
       expect(File(p.join(row.extractDir, row.epubPath)).existsSync(), true);
-      expect((await db.getReaderPosition(row.uid))?.normCharOffset, 4242);
+      expect(await savedMarker(db, row.uid), 42);
       final SourceLibraryRow scanned = (await db.getMediaSourceById(
         source.id,
       ))!;
