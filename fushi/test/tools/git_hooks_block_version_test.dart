@@ -1,3 +1,4 @@
+// tests-for-changes: tool/git_hooks/*
 import 'dart:io';
 
 import 'package:test/test.dart';
