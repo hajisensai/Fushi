@@ -31,9 +31,12 @@
 // sorted as flutter analyze sorts them (file, line, column, severity,
 // message), then its summary line; exit 1 when a part found an issue that
 // fails the run (flutter analyze's own rule, under the options as typed),
-// else 0. A part that came to no verdict (it could not run, was killed, the
-// scheduler gave up) makes the whole run that part's exit code: an analyze
-// with a part missing says nothing about that part.
+// else 0. A part counts as analyzed only when it printed its analyzer's own
+// summary and that summary agrees with the issue lines it printed (or it
+// was a remembered green run); anything else -- it could not run, was
+// killed, the scheduler gave up, a red exit with no summary -- is a part
+// with no verdict, and the whole run says so and exits that part's code:
+// an analyze with a part missing says nothing about that part.
 
 import 'dart:io';
 
@@ -64,18 +67,44 @@ const Map<String, String> kHeavyAnalyzePartOf = <String, String>{
 String kHeavyAnalyzeRestPart(String entry) =>
     entry == 'test' || entry.startsWith('test/') ? 'test-rest' : 'lib-rest';
 
-/// fushi/'s top-level entries no part analyzes: what the app's
-/// analysis_options.yaml excludes as a whole (build output, the platform
-/// runners), plus hidden directories (the analyzer skips them).
-const Set<String> kHeavyAnalyzeSkipped = <String>{
-  'build',
-  'android',
-  'ios',
-  'web',
-  'windows',
-  'macos',
-  'linux',
-};
+/// The environment variable a part's heavy run gets its part's name in
+/// (heavy.dart: its label, so --status tells the parts apart).
+const String kHeavyAnalyzePartEnv = 'FUSHI_HEAVY_ANALYZE_PART';
+
+/// The top-level directories of the package at [appDir] that its
+/// analysis_options.yaml excludes as a whole (`analyzer: exclude:` entries
+/// `<name>/**`: build output, the platform runners): no part analyzes them.
+/// Read from the file the analyzer reads, so the two cannot differ; finer
+/// excludes (`**.g.dart`) the analyzer applies inside each part itself.
+Set<String> heavyAnalyzeExcludedDirs(String appDir) {
+  final File options = File('$appDir/analysis_options.yaml');
+  if (!options.existsSync()) return const <String>{};
+  final RegExp whole = RegExp(r'''^['"]?([A-Za-z0-9_.-]+)/\*\*['"]?$''');
+  final Set<String> out = <String>{};
+  bool inAnalyzer = false;
+  bool inExclude = false;
+  for (final String raw in options.readAsLinesSync()) {
+    final String line = raw.replaceFirst(RegExp(r'\s+#.*$'), '');
+    if (line.trim().isEmpty || line.trimLeft().startsWith('#')) continue;
+    final int indent = line.length - line.trimLeft().length;
+    final String t = line.trim();
+    if (indent == 0) {
+      inAnalyzer = t == 'analyzer:';
+      inExclude = false;
+      continue;
+    }
+    if (!inAnalyzer) continue;
+    if (t.endsWith(':') && !t.startsWith('-')) {
+      inExclude = t == 'exclude:';
+      continue;
+    }
+    if (inExclude && t.startsWith('-')) {
+      final RegExpMatch? m = whole.firstMatch(t.substring(1).trim());
+      if (m != null) out.add(m[1]!);
+    }
+  }
+  return out;
+}
 
 /// The parts of a whole-app analyze of the app at [appDir] (fushi/): part
 /// name -> paths relative to [appDir], every one existing. Directories
@@ -87,6 +116,7 @@ const Set<String> kHeavyAnalyzeSkipped = <String>{
 Map<String, List<String>>? heavyAnalyzeParts(String appDir) {
   final Directory app = Directory(appDir);
   if (!Directory('$appDir/lib').existsSync()) return null;
+  final Set<String> excluded = heavyAnalyzeExcludedDirs(appDir);
   final Map<String, List<String>> parts = <String, List<String>>{};
   void add(String entry) {
     final String part =
@@ -127,7 +157,7 @@ Map<String, List<String>>? heavyAnalyzeParts(String appDir) {
     final String name = e.uri.pathSegments.lastWhere(
       (String s) => s.isNotEmpty,
     );
-    if (name.startsWith('.') || kHeavyAnalyzeSkipped.contains(name)) continue;
+    if (name.startsWith('.') || excluded.contains(name)) continue;
     if (e is Directory) {
       if (name == 'lib' || name == 'test') {
         splitDir(name);
@@ -282,24 +312,55 @@ class HeavyAnalyzeVerdict {
   }
 }
 
-/// One verdict out of the parts' [results]. A part whose exit code is
-/// neither 0 nor 1 (flutter analyze's two verdicts) came to none: the first
-/// such part decides the exit code, its issues still listed. Otherwise any
+final RegExp _ansiCodes = RegExp('\x1B\\[[0-9;]*m');
+final RegExp _noIssues = RegExp(r'^\s*No issues found!');
+final RegExp _issuesFound = RegExp(r'^\s*(\d+) issues? found\.');
+
+/// Whether part [r] came to a verdict: it exited as flutter analyze does
+/// with one (0 or 1) and printed its analyzer's summary, agreeing with the
+/// [issues] lines it printed and its exit (`No issues found!` with none and
+/// 0, `N issues found.` with N), or answered from a remembered green run (heavy's
+/// `CACHED PASS`, exit 0). A 1 with no summary is no verdict: heavy's own
+/// red for a run that could not start, a tool error.
+bool heavyAnalyzePartConcluded(HeavyAnalyzePartResult r, int issues) {
+  if (r.exitCode != 0 && r.exitCode != 1) return false;
+  for (final String raw in r.lines) {
+    final String l = raw.replaceAll(_ansiCodes, '');
+    if (r.exitCode == 0 && l.contains('heavy: CACHED PASS')) return true;
+    if (_noIssues.hasMatch(l)) {
+      if (issues == 0 && r.exitCode == 0) return true;
+      continue;
+    }
+    final RegExpMatch? m = _issuesFound.firstMatch(l);
+    if (m != null && issues > 0 && int.parse(m[1]!) == issues) return true;
+  }
+  return false;
+}
+
+/// One verdict out of the parts' [results]. A part that did not come to a
+/// verdict ([heavyAnalyzePartConcluded]) leaves the run without one: the
+/// first such part decides the exit code (its own, or 1 when it exited 0
+/// without a summary), the issues found are still listed. Otherwise any
 /// part's 1 makes it 1.
 HeavyAnalyzeVerdict mergeHeavyAnalyze(List<HeavyAnalyzePartResult> results) {
   final Set<HeavyAnalyzeIssue> seen = <HeavyAnalyzeIssue>{};
+  final Map<String, int> found = <String, int>{};
   for (final HeavyAnalyzePartResult r in results) {
+    final Set<HeavyAnalyzeIssue> own = <HeavyAnalyzeIssue>{};
     for (final String l in r.lines) {
       final HeavyAnalyzeIssue? i = HeavyAnalyzeIssue.parse(l);
-      if (i != null) seen.add(i);
+      if (i != null) own.add(i);
     }
+    found[r.part] = own.length;
+    seen.addAll(own);
   }
   final List<HeavyAnalyzeIssue> issues = seen.toList()..sort();
   for (final HeavyAnalyzePartResult r in results) {
-    if (r.exitCode != 0 && r.exitCode != 1) {
+    if (!heavyAnalyzePartConcluded(r, found[r.part]!)) {
+      final int code = r.exitCode == 0 ? 1 : r.exitCode;
       return HeavyAnalyzeVerdict(
         issues: issues,
-        exitCode: r.exitCode,
+        exitCode: code,
         missing: (part: r.part, exitCode: r.exitCode),
       );
     }

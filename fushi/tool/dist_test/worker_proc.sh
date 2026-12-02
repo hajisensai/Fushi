@@ -34,6 +34,11 @@ WP_MEM_SHORT_EXIT=77
 # (sched_worker_config.dart kDistOomKillMarker): `<marker> <kills>`, written
 # to stderr as the work ends; a red result then is no verdict.
 WP_OOM_KILL='::fushi-dist oom-kill::'
+# The work ended as a SIGKILL from outside ends it -- exit 137, or 247
+# (flutter analyze when its analysis server got -9) -- and wp_mem_watch did
+# not kill it (sched_worker_config.dart kDistKilledMarker): `<marker>
+# <exit>`. The OOM killer (Linux) and jetsam (macOS) end processes so.
+WP_KILLED='::fushi-dist killed::'
 
 # How many processes the kernel's OOM killer has ended since boot (Linux
 # /proc/vmstat oom_kill); empty where the machine does not say.
@@ -460,9 +465,10 @@ wp_stop() {
   return 0
 }
 
-# The end of wp_work_begin, whichever way the work ended.
+# The end of wp_work_begin, whichever way the work ended; $2: the work's
+# exit status when it ran to an end.
 wp_work_end() {
-  local peak over oom
+  local peak over oom rc=${2:-}
   wp_stop "${wp_heartbeat:-}"
   wp_stop "${wp_mem_pid:-}"
   wp_mem_pid=
@@ -470,6 +476,9 @@ wp_work_end() {
     over=$(cat "$wp_peak_file.over" 2>/dev/null || true)
     peak=$(cat "$wp_peak_file" 2>/dev/null || true)
     [ -z "$over" ] || echo "$WP_OVER_CAP $over" >&2 2> /dev/null
+    if [ -z "$over" ] && { [ "$rc" = 137 ] || [ "$rc" = 247 ]; }; then
+      echo "$WP_KILLED $rc" >&2 2> /dev/null
+    fi
     [ -z "$peak" ] || echo "$WP_PEAK $peak" >&2 2> /dev/null
     rm -f "$wp_peak_file" "$wp_peak_file.over"
   fi

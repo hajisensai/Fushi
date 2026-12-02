@@ -109,5 +109,5 @@ wp_holder "$state" analyze "$pid"
 wp_wait "$pid"
 rc=$?
 wp_reap "$pid"
-wp_work_end "$state"
+wp_work_end "$state" "$rc"
 exit "$rc"

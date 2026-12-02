@@ -129,6 +129,7 @@ class SchedEntry {
               cwd: request.cwd,
               worktreeRoot: request.worktreeRoot,
               bookMb: request.bookMb,
+              bookMeasured: request.bookMeasured,
               capMb: request.capMb,
               light: request.light,
               worktreeExclusive: request.worktreeExclusive,

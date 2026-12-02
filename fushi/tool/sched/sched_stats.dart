@@ -97,7 +97,9 @@ class SchedTaskRecord {
     this.infra,
     this.speculative = false,
     this.peakMb,
-  });
+    String? memKey,
+    this.overCapMb,
+  }) : memKey = memKey ?? kind;
 
   final String node;
   final String kind;
@@ -117,6 +119,15 @@ class SchedTaskRecord {
   /// worker's sampler saw its process group take (worker_proc.sh
   /// wp_mem_watch). Null when nothing measured it.
   final int? peakMb;
+
+  /// What [peakMb] is a sample of (sched_model.dart schedMemKey): the
+  /// kind, or kind and scope (journal `memKey`, absent for the kind alone
+  /// and in lines before generation 21).
+  final String memKey;
+
+  /// Set when the node's worker ended the batch at this ceiling
+  /// (over-cap): [peakMb] is then what it had reached by then.
+  final int? overCapMb;
 
   Duration get ran => Duration(microseconds: endedUs - startedUs);
   Duration get waited => Duration(microseconds: startedUs - queuedUs);
@@ -159,6 +170,8 @@ class SchedTaskRecord {
       infra: why,
       speculative: speculative,
       peakMb: j['peakMb'] is int ? j['peakMb']! as int : null,
+      memKey: j['memKey'] is String ? j['memKey']! as String : null,
+      overCapMb: j['overCapMb'] is int ? j['overCapMb']! as int : null,
     );
   }
 

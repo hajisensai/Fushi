@@ -88,6 +88,7 @@ class SchedTestJobSpec {
     this.noLocal = false,
     this.remoteAllowed = false,
     required this.localBookMb,
+    this.localBookMeasured = false,
     required this.localCapMb,
     required this.label,
     this.runKey,
@@ -128,6 +129,10 @@ class SchedTestJobSpec {
   /// Other machines may run it (a snapshot is made and shipped).
   final bool remoteAllowed;
   final int localBookMb;
+
+  /// [localBookMb] is a measurement of runs on this machine
+  /// (SchedJobRequest.localBookMeasured).
+  final bool localBookMeasured;
   final int localCapMb;
   final String label;
   final String? runKey;
@@ -149,6 +154,7 @@ class SchedSingleJobSpec {
     this.remoteAllowed = false,
     this.localAllowed = true,
     required this.localBookMb,
+    this.localBookMeasured = false,
     required this.localCapMb,
     this.light = false,
     this.nodes,
@@ -171,6 +177,10 @@ class SchedSingleJobSpec {
   final bool remoteAllowed;
   final bool localAllowed;
   final int localBookMb;
+
+  /// [localBookMb] is a measurement of runs on this machine
+  /// (SchedJobRequest.localBookMeasured).
+  final bool localBookMeasured;
   final int localCapMb;
   final bool light;
   final Set<String>? nodes;
@@ -837,6 +847,7 @@ class _TestJob {
         units: first,
         work: work,
         localBookMb: spec.localBookMb,
+        localBookMeasured: spec.localBookMeasured,
         localCapMb: spec.localCapMb,
         localAllowed: !spec.noLocal,
         worktreeExclusive: schedJobWritesWorktree(_kind),
@@ -1722,6 +1733,7 @@ Future<_SingleOutcome> _singleRound(
       ],
       work: work,
       localBookMb: spec.localBookMb,
+      localBookMeasured: spec.localBookMeasured,
       localCapMb: spec.localCapMb,
       localAllowed: localAllowed,
       snapshot: source?.snapshot,

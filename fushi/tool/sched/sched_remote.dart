@@ -129,6 +129,7 @@ class SchedRemoteResult {
     this.overCap,
     this.memShort,
     this.oomKills,
+    this.killedExit,
   });
 
   /// The worker's exit code (distRemoteExitCode applied).
@@ -154,6 +155,11 @@ class SchedRemoteResult {
   /// Non-null: processes on the machine were ended by the kernel's OOM
   /// killer while the batch ran (how many, worker_proc.sh WP_OOM_KILL).
   final int? oomKills;
+
+  /// Non-null: the work ended as a SIGKILL from outside its worker ends it
+  /// (that exit code; worker_proc.sh WP_KILLED, sched_worker_config.dart
+  /// kDistKilledMarker).
+  final int? killedExit;
 }
 
 /// What one remote batch may take on its node (worker_proc.sh).

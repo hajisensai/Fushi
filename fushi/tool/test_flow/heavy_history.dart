@@ -60,6 +60,7 @@ class HeavyHistoryEntry {
     this.peakMb,
     this.cwd,
     this.via,
+    this.scope,
   });
 
   /// When the run ended.
@@ -98,6 +99,14 @@ class HeavyHistoryEntry {
   /// leaves it out).
   final String? via;
 
+  /// What part of its kind the run was, for memory: an analyze's scope
+  /// (dist_plan.dart distAnalyzeScope -- the package, or it and the paths
+  /// analyzed); null for the kind as a whole, and in lines before
+  /// 2026-12-02. Runs of different scopes are different booking classes
+  /// ([heavyMeasuredBookMb]): a part of a split analyze takes a fraction of
+  /// the whole run.
+  final String? scope;
+
   /// The booking class this run's peak is a sample of.
   int? get bookingClassMb => staticMb ?? bookMb;
 
@@ -114,6 +123,7 @@ class HeavyHistoryEntry {
     if (peakMb != null) 'peakMb': peakMb,
     if (cwd != null) 'cwd': cwd,
     if (via != null) 'via': via,
+    if (scope != null) 'scope': scope,
   };
 
   /// Null for a line that is not an entry (cut off, another format).
@@ -163,6 +173,7 @@ class HeavyHistoryEntry {
       peakMb: peak is int ? peak : null,
       cwd: dir is String ? dir : null,
       via: tool is String ? tool : null,
+      scope: j['scope'] is String ? j['scope']! as String : null,
     );
   }
 }
@@ -258,7 +269,8 @@ const Duration kHeavyMeasuredWindow = Duration(days: 14);
 /// nothing about the class.
 const Duration kHeavyMeasuredMinRun = Duration(seconds: 20);
 
-/// What a run of [kind] whose fixed booking is [staticMb] books when the
+/// What a run of [kind] and [scope] (HeavyHistoryEntry.scope) whose fixed
+/// booking is [staticMb] books when the
 /// [history] holds enough heavy.dart runs of that class on this machine
 /// (lines [HeavyHistoryEntry.via] a tool are not samples): the 95th
 /// percentile of their Job peaks plus a tenth, rounded up to 256 MB, at
@@ -268,6 +280,7 @@ const Duration kHeavyMeasuredMinRun = Duration(seconds: 20);
 int? heavyMeasuredBookMb(
   Iterable<HeavyHistoryEntry> history, {
   required String kind,
+  String? scope,
   required int staticMb,
   required int capMb,
   required DateTime now,
@@ -282,6 +295,7 @@ int? heavyMeasuredBookMb(
           e.exitCode != kHeavyCallerGoneExit &&
           e.via == null &&
           e.kind == kind &&
+          e.scope == scope &&
           e.bookingClassMb == staticMb &&
           e.peakMb != null &&
           e.ran >= kHeavyMeasuredMinRun &&

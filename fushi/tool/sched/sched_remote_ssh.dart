@@ -931,6 +931,7 @@ class SshSchedRemote implements SchedRemote {
     int? peakMb;
     ({int capMb, int seenMb})? overCap;
     int? oomKills;
+    int? killedExit;
     DistMemShort? memShort;
     final Future<void> out = p.stdout
         .transform(decoder)
@@ -960,6 +961,7 @@ class SshSchedRemote implements SchedRemote {
             peakMb = said.peakMb ?? peakMb;
             overCap = said.overCap ?? overCap;
             oomKills = said.oomKills ?? oomKills;
+            killedExit = said.killedExit ?? killedExit;
             memShort = said.memShort ?? memShort;
             log(line);
             return;
@@ -1044,6 +1046,7 @@ class SshSchedRemote implements SchedRemote {
       peakMb: peakMb,
       overCap: overCap,
       oomKills: oomKills,
+      killedExit: killedExit,
     );
   }
 

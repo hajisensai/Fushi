@@ -1109,6 +1109,25 @@ const List<String> kDistAnalyzeTools = <String>['flutter', 'dart'];
 /// paths touch (in the workspace each package is its own analysis context
 /// either way), so the output and the exit code are the ones a run here
 /// gives.
+/// The memory scope of an analyze in [dir] of [paths] (checkout-relative):
+/// [dir] for the whole package, else [dir] and a hash of the sorted paths.
+/// What an analyze takes is what the libraries its files reach take, so an
+/// analyze of a few directories is measured apart from the whole package
+/// (2026-12-02: 1.4 GB against 14 GB on self-linux) and each set of paths
+/// apart from another (sched_model.dart schedMemKey; heavy_history.dart
+/// HeavyHistoryEntry.scope). The tool does not count: flutter and dart
+/// analyze run the same analysis server.
+String distAnalyzeScope(String dir, List<String> paths) {
+  if (paths.isEmpty) return dir;
+  // FNV-1a, 32 bits: stable across runs and machines, short in a log line.
+  int h = 0x811c9dc5;
+  final List<String> sorted = List<String>.of(paths)..sort();
+  for (final int b in utf8.encode(sorted.join('\n'))) {
+    h = ((h ^ b) * 0x01000193) & 0xffffffff;
+  }
+  return '$dir:${h.toRadixString(16).padLeft(8, '0')}';
+}
+
 class DistAnalyze {
   const DistAnalyze({
     required this.tool,
@@ -1130,6 +1149,10 @@ class DistAnalyze {
   /// Relative to the checkout root ([isSafeDistAnalyzeRepoPath]); empty:
   /// [dir] itself, as a bare `analyze` there.
   final List<String> paths;
+
+  /// What its memory is measured and booked under, apart from other
+  /// analyzes ([distAnalyzeScope]).
+  String get memScope => distAnalyzeScope(dir, paths);
 
   /// [paths] as they are passed to the analyzer in [dir]
   /// ([distAnalyzeRelative]; worker_analyze.sh turns them the same way).

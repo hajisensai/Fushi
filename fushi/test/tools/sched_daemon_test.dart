@@ -872,7 +872,7 @@ void main() {
         schedRemoteCapMb(1000, 16384),
         reason: 'the ceiling a worker holds the batch to',
       );
-      expect(r1Node().measuredMb[SchedJobKind.test], 3584);
+      expect(r1Node().measuredMb['test'], 3584);
       final List<Map<String, Object?>> journal = <Map<String, Object?>>[
         for (final String l in File(
           '${tmp.path}/sched/tasks.jsonl',
@@ -887,14 +887,14 @@ void main() {
       // Its remotes come from the config a client's hello names.
       final SchedClient c2 = await connect();
       await _until(() => d2.debugWorld().nodes.last.healthy);
-      expect(d2.debugWorld().nodes.last.measuredMb[SchedJobKind.test], 3584);
+      expect(d2.debugWorld().nodes.last.measuredMb['test'], 3584);
 
       // Over its ceiling: not a verdict, and not there again.
       final List<SchedJobEvent> ev = collect(
         c2.submit(jobReq(1, localAllowed: false)),
       );
       await _until(() => r1.running.containsKey(0));
-      r1.finish(0, exitCode: 143, overCap: (capMb: 1000, seenMb: 1200));
+      r1.finish(0, exitCode: 143, overCap: (capMb: 1000, seenMb: 12500));
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
       expect(ev.whereType<SchedRemoteDone>(), isEmpty, reason: 'no verdict');
       final Map<String, Object?> last =
@@ -903,7 +903,36 @@ void main() {
               )
               as Map<String, Object?>;
       expect('${last['infra']}', contains('memory ceiling'));
-      expect(last['peakMb'], 1200);
+      expect(last['peakMb'], 12500);
+      expect(last['overCapMb'], 1000);
+
+      // Ended at its ceiling: what it reached is what the key needs there
+      // at least -- here past the node's 12288 MB budget, so it cannot run
+      // there any more, at once, not after five such runs -- and a daemon
+      // that starts later knows it.
+      expect(d2.debugWorld().nodes.last.measuredMb['test'], greaterThan(12288));
+      expect(
+        schedFeasibleNodes(
+          const SchedJob(
+            id: 'x',
+            session: 's',
+            kind: SchedJobKind.test,
+            submittedUs: 0,
+            pending: <SchedUnit>[],
+            remoteAllowed: true,
+            localAllowed: false,
+            memMb: 1000,
+            capMb: 1000,
+          ),
+          d2.debugWorld().nodes,
+        ),
+        isEmpty,
+      );
+      await d2.stop();
+      final SchedDaemon d3 = await startDaemon(remotes: <SchedRemote>[r1]);
+      await connect();
+      await _until(() => d3.debugWorld().nodes.last.healthy);
+      expect(d3.debugWorld().nodes.last.measuredMb['test'], greaterThan(12288));
     });
 
     test('a batch the machine has no memory for is no failure of its units: '
@@ -1009,6 +1038,34 @@ void main() {
       r1.finish(r1.running.keys.single, exitCode: 0, oomKills: 2);
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
       expect(ev.whereType<SchedRemoteDone>(), hasLength(1));
+    });
+
+    test('a batch a SIGKILL from outside its worker ended is no verdict on '
+        'any platform (macOS jetsam leaves no OOM counter); a 1 beside '
+        'another slot\'s OOM kill is the command\'s verdict', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 2)..memTotalMb = 16384;
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(milliseconds: 300),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => r1.running.isNotEmpty);
+      r1.finish(r1.running.keys.single, exitCode: 137, killedExit: 137);
+      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      expect(ev.whereType<SchedRemoteDone>(), isEmpty, reason: 'no verdict');
+      expect(d.debugWorld().nodes.last.memShortWhy, contains('SIGKILL'));
+      await _until(() => r1.running.isNotEmpty);
+      r1.finish(r1.running.keys.single, exitCode: 1, oomKills: 1);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(
+        ev.whereType<SchedRemoteDone>().single.exitCode,
+        1,
+        reason: 'the machine\'s counter is not this batch\'s',
+      );
     });
 
     test('a worker config\'s memBudgetShare sets that node\'s limit and '
@@ -1849,6 +1906,7 @@ class _FakeRemote implements SchedRemote {
     int? peakMb,
     ({int capMb, int seenMb})? overCap,
     int? oomKills,
+    int? killedExit,
   }) {
     running
         .remove(slot)!
@@ -1859,6 +1917,7 @@ class _FakeRemote implements SchedRemote {
             peakMb: peakMb,
             overCap: overCap,
             oomKills: oomKills,
+            killedExit: killedExit,
           ),
         );
   }

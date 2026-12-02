@@ -11,8 +11,9 @@
 //    capabilities of the unit; remote node's flutterVersion == job's;
 //    job.prepareKey not in node.cannotPrepare; unit not in job.avoid[node];
 //    on a node with a memBudgetMb, what one batch of the job books there
-//    (SchedJob.memMbOn) within that budget -- a job past a node's limit
-//    cannot run there at all: it is not queued for it, not counted in its
+//    (SchedJob.memMbOn: what it measured there, else an estimate held to
+//    the budget, so only a measurement can exceed it) within that budget
+//    -- a job past a node's limit cannot run there at all: it is not queued for it, not counted in its
 //    ETA, and every kind of job is judged by this one rule (2026-12-02: a
 //    full analyze booking 14 GB queued for the 10 GB workers as "remote
 //    slots busy" and waited 72 min); a free slot (analyze: light lane first,
@@ -624,23 +625,43 @@ typedef _Slot = ({int slot, bool light});
     return (kind: SchedWaitKind.slots, why: 'all ${node.slots} slots busy');
   }
   final int? budget = node.memBudgetMb;
-  if (budget != null) {
-    // Slots someone else holds on a remote node carry memory nobody here
-    // booked: the node's worker admits by what the machine really has
-    // (worker_proc.sh wp_mem_admit). This machine's foreign holders booked
-    // theirs (foreignBookedMb).
+  final int need = job.memMbOn(node);
+  if (budget != null &&
+      !schedBudgetFits(
+        node,
+        bookedMb: booked,
+        needMb: need,
+        reservedMb: reservedMb,
+      )) {
     final int taken = booked + node.foreignBookedMb;
-    final int need = job.memMbOn(node);
-    if (taken + need > budget - reservedMb) {
-      return (
-        kind: SchedWaitKind.memory,
-        why:
-            '$taken/$budget MB booked, needs $need MB'
-            '${reservedMb > 0 ? ' ($reservedMb MB held for a job waiting longer)' : ''}',
-      );
-    }
+    return (
+      kind: SchedWaitKind.memory,
+      why:
+          '$taken/$budget MB booked, needs $need MB'
+          '${reservedMb > 0 ? ' ($reservedMb MB held for a job waiting longer)' : ''}',
+    );
   }
   return null;
+}
+
+/// Whether a batch booking [needMb] fits [node]'s budget next to the
+/// [bookedMb] this scheduler's tasks book there, what others booked there
+/// ([SchedNode.foreignBookedMb]) and [reservedMb] held for a job waiting
+/// longer. A node without a budget (RAM unknown) always fits. The one
+/// budget rule: the policy's slot choice and the daemon's last check before
+/// starting a local task (sched_daemon.dart _fitsBudget) both ask this.
+/// Slots someone else holds on a remote node carry memory nobody here
+/// booked: the node's worker admits by what the machine really has
+/// (worker_proc.sh wp_mem_admit).
+bool schedBudgetFits(
+  SchedNode node, {
+  required int bookedMb,
+  required int needMb,
+  int reservedMb = 0,
+}) {
+  final int? budget = node.memBudgetMb;
+  return budget == null ||
+      bookedMb + node.foreignBookedMb + needMb <= budget - reservedMb;
 }
 
 /// The slot [job] would take on [node] given [runs], or null when
@@ -818,7 +839,7 @@ class _Round {
       if (!r.reserving || identical(r, s)) continue;
       if (_memoryLimitBar(r.job, local) != null) continue;
       if (s.reserving && !_blockedBefore(r.job, s.job)) continue;
-      sum += r.job.memMb;
+      sum += r.job.memMbOn(local);
     }
     return sum;
   }
@@ -1074,6 +1095,8 @@ SchedJob _jobWith(
   avoid: j.avoid,
   memMb: j.memMb,
   capMb: j.capMb,
+  memMeasured: j.memMeasured,
+  memScope: j.memScope,
   light: j.light,
   worktreeExclusive: j.worktreeExclusive,
   flutterVersion: j.flutterVersion,

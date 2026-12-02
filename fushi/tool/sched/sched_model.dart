@@ -56,7 +56,7 @@ class SchedNode {
     this.foreignSlots = 0,
     this.foreignLanes = const <int>{},
     this.busySlots = const <int>{},
-    this.measuredMb = const <SchedJobKind, int>{},
+    this.measuredMb = const <String, int>{},
     this.memShortWhy,
   });
 
@@ -124,10 +124,12 @@ class SchedNode {
   /// stayed busy, for six minutes.
   final Set<int> busySlots;
 
-  /// Remote nodes: per kind, what one batch books here by its measured
-  /// peaks (sched_stats.dart schedMeasuredBookMb); a kind without enough
-  /// of them is not in the map (it books its ceiling, [schedBookMbOn]).
-  final Map<SchedJobKind, int> measuredMb;
+  /// Remote nodes: per memory key ([schedMemKey]: the kind, and the scope
+  /// of an analyze), what one batch needs here by its measured peaks
+  /// (sched_stats.dart schedMeasuredBookMb) -- or more, when a batch of it
+  /// was ended past this node's limit (sched_daemon.dart _measuredOn). A
+  /// key without such a measurement is not in the map ([schedBookMbOn]).
+  final Map<String, int> measuredMb;
 
   /// Set while the node's worker recently found the machine short of memory
   /// for a batch (SchedRemoteFailureKind.memory): why; no task goes here
@@ -163,24 +165,50 @@ class SchedUnit {
   bool get pinned => platforms != null || capabilities.isNotEmpty;
 }
 
-/// What one batch of a [kind] job books on a node. This machine: [memMb],
-/// what its client booked here (heavy_budget's booking or its measured book
-/// of the runs here, in the Job object's terms). Another machine: what
-/// batches of that kind measured there ([SchedNode.measuredMb], p90 of the
-/// peaks its worker reported, sched_stats.dart schedMeasuredBookMb), else
-/// the kind's ceiling [capMb] until there are enough of them -- not the
-/// client's number, which says nothing about another OS: 2026-12-02 a full
-/// analyze booked at the Windows desktop's 8 GB was OOM-killed on self-linux
-/// (16 GB, no swap) in 36 of 64 runs, at 10 GB and growing. A booking past
-/// the node's budget means the job cannot run there (sched_policy.dart);
-/// memory someone else holds there is the node's worker's to judge
-/// (worker_proc.sh wp_mem_admit).
+/// What memory of a [kind] job is measured and booked under: the kind, or
+/// for a job of one [scope] (an analyze's: what it analyzes,
+/// test_flow/heavy_analyze_split.dart heavyAnalyzeScope) that kind and
+/// scope. 2026-12-02: the parts of a split whole-app analyze measured and
+/// booked as "analyze" took the whole run's 16 GB each, and their small
+/// peaks would have pulled the whole run's booking down.
+String schedMemKey(SchedJobKind kind, String? scope) =>
+    scope == null ? kind.name : '${kind.name}:$scope';
+
+/// What one batch of a job books on [node]: what it was measured to need
+/// there, else an estimate held to the node's budget.
+///
+/// Measured: this machine -- the client's booking [memMb] when it is a
+/// measurement of runs here ([memMeasured], heavy_history
+/// heavyMeasuredBookMb); another machine -- what batches of the job's
+/// memory [key] measured there ([SchedNode.measuredMb]: p90 of the peaks
+/// its worker reported, or more once one was ended past the node's limit).
+/// A measurement past the node's budget means the job cannot run there
+/// (sched_policy.dart _memoryLimitBar).
+///
+/// Not measured: this machine -- the client's booking; another machine --
+/// the kind's ceiling [capMb] (the client's number says nothing about
+/// another OS: 2026-12-02 a full analyze booked at the Windows desktop's
+/// 8 GB was OOM-killed on self-linux in 36 of 64 runs); either at most the
+/// node's budget, so an unmeasured job can always try a node: it then runs
+/// there alone, under a ceiling of that budget (schedRemoteCapMb; this
+/// machine: its Job), and what it peaks at is its measurement from then on.
+/// 2026-12-02: booked at the 16 GB ceiling, a build that only the 12-13 GB
+/// workers could take could never run anywhere and so was never measured.
 int schedBookMbOn(
-  SchedJobKind kind, {
+  String key, {
   required int memMb,
+  required bool memMeasured,
   required int capMb,
   required SchedNode node,
-}) => node.local ? memMb : node.measuredMb[kind] ?? capMb;
+}) {
+  final int? measured = node.local
+      ? (memMeasured ? memMb : null)
+      : node.measuredMb[key];
+  if (measured != null) return measured;
+  final int estimate = node.local ? memMb : capMb;
+  final int? budget = node.memBudgetMb;
+  return budget != null && budget < estimate ? budget : estimate;
+}
 
 /// The ceiling a remote worker holds one batch to (DIST_MEM_CAP_MB,
 /// worker_proc.sh wp_mem_watch): the kind's ceiling [capMb], and never more
@@ -238,6 +266,8 @@ class SchedJob {
     this.avoid = const <String, Set<int>>{},
     required this.memMb,
     required this.capMb,
+    this.memMeasured = false,
+    this.memScope,
     this.light = false,
     this.worktreeExclusive,
     this.flutterVersion,
@@ -283,9 +313,25 @@ class SchedJob {
   /// measured there, and the worker's ceiling there (DIST_MEM_CAP_MB).
   final int capMb;
 
+  /// [memMb] is what runs of this job measured on this machine (else an
+  /// estimate: the kind's fixed booking, an explicit --cap-mb).
+  final bool memMeasured;
+
+  /// What part of its kind this job is, for memory ([schedMemKey]); null:
+  /// the kind as a whole.
+  final String? memScope;
+
+  /// The key its memory is measured and booked under ([schedMemKey]).
+  String get memKey => schedMemKey(kind, memScope);
+
   /// What one batch of this job books on [node] ([schedBookMbOn]).
-  int memMbOn(SchedNode node) =>
-      schedBookMbOn(kind, memMb: memMb, capMb: capMb, node: node);
+  int memMbOn(SchedNode node) => schedBookMbOn(
+    memKey,
+    memMb: memMb,
+    memMeasured: memMeasured,
+    capMb: capMb,
+    node: node,
+  );
 
   /// Analyze: may use a light lane.
   final bool light;

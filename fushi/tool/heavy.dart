@@ -193,6 +193,20 @@ Future<void> main(List<String> args) async {
   // when enough of them are on record (heavy_history.dart
   // heavyMeasuredBookMb). An explicit --cap-mb books what it asks for.
   final int staticMb = testPlan?.bookMb ?? classified.bookedMb;
+  // An analyze books by what it analyzes (heavy_offload.dart
+  // heavyAnalyzeScope): a part of a split whole-app analyze is not the
+  // whole run.
+  final String cwdHere = Directory.current.absolute.path.replaceAll(r'\', '/');
+  final String? memScope = classified.kind == HeavyKind.analyze
+      ? heavyAnalyzeScope(
+          sdk.command,
+          where: checkout == null ? null : heavyOffloadWhere(cwdHere, checkout),
+          cwd: cwdHere,
+          exists: (String p) =>
+              FileSystemEntity.typeSync('$cwdHere/$p') !=
+              FileSystemEntityType.notFound,
+        )
+      : null;
   final List<HeavyHistoryEntry> recent = readHeavyHistory(
     heavyStateDir(),
     since: DateTime.now().subtract(kHeavyMeasuredWindow),
@@ -202,6 +216,7 @@ Future<void> main(List<String> args) async {
       : heavyMeasuredBookMb(
           recent,
           kind: classified.kind.name,
+          scope: memScope,
           staticMb: staticMb,
           capMb: classified.capMb,
           now: DateTime.now(),
@@ -224,7 +239,12 @@ Future<void> main(List<String> args) async {
 
   // A test / analyze that already went green on this exact content answers
   // from that run: no queue, no slot (test_flow/heavy_result_cache.dart).
-  final String label = command.take(3).join(' ');
+  // A part of a split analyze says which (heavy_analyze_split.dart): in
+  // --status and the scheduler's lines they are otherwise all alike.
+  final String? part = Platform.environment[kHeavyAnalyzePartEnv];
+  final String label =
+      '${command.take(3).join(' ')}'
+      '${part == null || part.isEmpty ? '' : ' [$part]'}';
   final String? cacheKey = await _resultCacheKey(
     kind: classified.kind,
     argv: sdk.command,
@@ -256,6 +276,8 @@ Future<void> main(List<String> args) async {
     staticMb: staticMb,
     capOverride: capOverride,
     need: need,
+    bookMeasured: capOverride == null && measuredMb != null,
+    memScope: memScope,
     waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,
     maxMinutes: maxMinutes,
     label: label,
@@ -263,12 +285,17 @@ Future<void> main(List<String> args) async {
     typical: heavyTypicalRuns(recent),
   );
   // A whole-app analyze goes out as its parts, each a heavy run of its own
-  // (test_flow/heavy_analyze_split.dart): this process only waits for them,
-  // so it joins no Job -- the parts' own runs here do, each under its own
-  // ceiling, not all under this one's.
+  // (test_flow/heavy_analyze_split.dart): this process only waits for them.
+  // It still joins a Job, without a memory ceiling (each part's own run
+  // joins its own, nested, under its own ceiling): if this process is
+  // ended, closing that Job ends every part with it, instead of leaving
+  // them queued and booked as orphans.
   final HeavyOffload? offload = run._offloadPlan();
   final Map<String, List<String>>? parts = run._analyzeParts(offload);
-  if (parts != null) exit(await run._splitAnalyze(parts));
+  if (parts != null) {
+    run.job = joinHeavyJob(null, log: (String l) => stderr.writeln(l));
+    exit(await run._splitAnalyze(parts));
+  }
   // Joined before anything starts: the run here, and the scheduler job's
   // local batches, live in this Job (below-normal priority, memory ceiling,
   // whatever is left killed when this process ends).
@@ -290,6 +317,8 @@ class _Heavy {
     required this.staticMb,
     required this.capOverride,
     required this.need,
+    required this.bookMeasured,
+    required this.memScope,
     required this.waitMax,
     required this.maxMinutes,
     required this.label,
@@ -315,6 +344,16 @@ class _Heavy {
   final int staticMb;
   final int? capOverride;
   final HeavyNeed need;
+
+  /// [need]'s booking is what runs of this class measured here
+  /// (heavy_history.dart heavyMeasuredBookMb), not an estimate: the
+  /// scheduler then holds it to this machine's budget (sched_model.dart
+  /// schedBookMbOn).
+  final bool bookMeasured;
+
+  /// What part of its kind this run is, for memory (heavy_offload.dart
+  /// heavyAnalyzeScope); null: the kind as a whole.
+  final String? memScope;
   final Duration? waitMax;
   final int maxMinutes;
   final String label;
@@ -438,7 +477,10 @@ class _Heavy {
       final Process p = await Process.start(
         Platform.resolvedExecutable,
         <String>[script, ...own, '--', ...sdkCommand, ...paths],
-        environment: <String, String>{'FUSHI_HEAVY_ANALYZE_SPLIT': 'off'},
+        environment: <String, String>{
+          'FUSHI_HEAVY_ANALYZE_SPLIT': 'off',
+          kHeavyAnalyzePartEnv: part,
+        },
       );
       final List<String> lines = <String>[];
       void take(String l) {
@@ -519,6 +561,7 @@ class _Heavy {
             : null,
         peakMb: peakMb,
         cwd: checkout,
+        scope: memScope,
       ),
     );
   }
@@ -607,6 +650,7 @@ class _Heavy {
           coverageOut: t.coverageOut,
           remoteAllowed: true,
           localBookMb: need.bookedMb,
+          localBookMeasured: bookMeasured,
           localCapMb: need.capMb,
           label: label,
           runKey: runKey,
@@ -653,6 +697,7 @@ class _Heavy {
           },
           remoteAllowed: true,
           localBookMb: need.bookedMb,
+          localBookMeasured: bookMeasured,
           localCapMb: need.capMb,
           light: need.light,
           runKey: runKey,
@@ -716,6 +761,7 @@ class _Heavy {
           cwd: _cwd,
           worktreeRoot: checkout,
           bookMb: need.bookedMb,
+          bookMeasured: bookMeasured,
           capMb: need.capMb,
           light: need.light,
           worktreeExclusive: need.worktreeExclusive,

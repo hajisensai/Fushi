@@ -541,24 +541,35 @@ void main() {
       overCap: null,
       memShort: null,
       oomKills: null,
+      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistOverCapMarker 13928 14100'), (
       peakMb: null,
       overCap: (capMb: 13928, seenMb: 14100),
       memShort: null,
       oomKills: null,
+      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908 1000 1024'), (
       peakMb: null,
       overCap: null,
       memShort: (needMb: 9040, availMb: 9908, heldMb: 1000, floorMb: 1024),
       oomKills: null,
+      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistOomKillMarker 2'), (
       peakMb: null,
       overCap: null,
       memShort: null,
       oomKills: 2,
+      killedExit: null,
+    ));
+    expect(distWorkerMemoryLine('$kDistKilledMarker 247'), (
+      peakMb: null,
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: 247,
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908'), isNull);
     expect(distWorkerMemoryLine('$kDistPeakMarker lots'), isNull);
@@ -572,6 +583,7 @@ void main() {
     expect(proc, contains("WP_MEM_SHORT='$kDistMemShortMarker'"));
     expect(proc, contains('WP_MEM_SHORT_EXIT=$kDistMemShortExit'));
     expect(proc, contains("WP_OOM_KILL='$kDistOomKillMarker'"));
+    expect(proc, contains("WP_KILLED='$kDistKilledMarker'"));
   });
 
   test('memBudgetShare: a fraction of the RAM per worker, 3/4 when not '

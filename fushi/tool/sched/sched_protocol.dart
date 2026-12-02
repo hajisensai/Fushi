@@ -152,7 +152,23 @@ const int kSchedProtocol = 1;
 /// batch's ceiling is the node's budget, and a red remote batch during
 /// which the kernel's OOM killer struck (worker_proc.sh WP_OOM_KILL) is a
 /// memory failure of the node, not a verdict.
-const int kSchedGeneration = 20;
+///
+/// 21: feasibility by what a job is measured to need (sched_model.dart
+/// schedBookMbOn): unmeasured, a job books the kind's ceiling held to the
+/// node's budget and may try the node alone, so only a measurement past the
+/// budget -- the p90 of its peaks, or one batch ended at the node's ceiling
+/// -- keeps it off (generation 20 judged unmeasured analyzes and builds by
+/// the 16 GB ceiling and so could never place or measure them remotely);
+/// this machine likewise, a client saying whether its booking is a
+/// measurement (`bookMeasured` / `localBookMeasured`). Memory is measured
+/// and booked per memory key (kind + analyze scope, SchedJob.memKey;
+/// journal `memKey`, `overCapMb`), so the parts of a split analyze are not
+/// booked as the whole run. A remote work ended by a SIGKILL from outside
+/// its worker (worker_proc.sh WP_KILLED: OOM killer, jetsam) is a memory
+/// failure on every platform; the machine-wide OOM counter only for a red
+/// that is not the command's 1. One budget rule (schedBudgetFits) for the
+/// policy and the daemon's last local check.
+const int kSchedGeneration = 21;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this
@@ -174,6 +190,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'cwd',
     'worktreeRoot',
     'bookMb',
+    'bookMeasured',
     'capMb',
     'light',
     'worktreeExclusive',
@@ -191,6 +208,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'units',
     'work',
     'localBookMb',
+    'localBookMeasured',
     'localCapMb',
     'localAllowed',
     'snapshot',
@@ -288,6 +306,7 @@ Map<String, Object?> schedLeaseMessage({
   required String cwd,
   required String? worktreeRoot,
   required int bookMb,
+  required bool bookMeasured,
   required int capMb,
   required bool light,
   required bool worktreeExclusive,
@@ -301,6 +320,7 @@ Map<String, Object?> schedLeaseMessage({
   'cwd': cwd,
   'worktreeRoot': worktreeRoot,
   'bookMb': bookMb,
+  'bookMeasured': bookMeasured,
   'capMb': capMb,
   'light': light,
   'worktreeExclusive': worktreeExclusive,
@@ -318,6 +338,7 @@ class SchedLeaseWire {
     required this.cwd,
     required this.worktreeRoot,
     required this.bookMb,
+    this.bookMeasured = false,
     required this.capMb,
     required this.light,
     required this.worktreeExclusive,
@@ -332,6 +353,10 @@ class SchedLeaseWire {
   final String cwd;
   final String? worktreeRoot;
   final int bookMb;
+
+  /// [bookMb] is what runs of it measured on this machine (sched_model.dart
+  /// schedBookMbOn); older clients do not say: an estimate.
+  final bool bookMeasured;
   final int capMb;
   final bool light;
   final bool worktreeExclusive;
@@ -351,6 +376,7 @@ class SchedLeaseWire {
     cwd: schedWirePath('cwd', j['cwd']! as String)!,
     worktreeRoot: schedWirePath('worktreeRoot', j['worktreeRoot'] as String?),
     bookMb: j['bookMb']! as int,
+    bookMeasured: j['bookMeasured'] == true,
     capMb: j['capMb']! as int,
     light: j['light'] == true,
     worktreeExclusive: j['worktreeExclusive'] == true,
@@ -372,6 +398,7 @@ class SchedSubmitWire {
     required this.units,
     required this.work,
     required this.localBookMb,
+    this.localBookMeasured = false,
     required this.localCapMb,
     required this.localAllowed,
     required this.snapshot,
@@ -393,6 +420,10 @@ class SchedSubmitWire {
   final List<SchedUnit> units;
   final SchedWork work;
   final int localBookMb;
+
+  /// [localBookMb] is a measurement of runs on this machine (as
+  /// [SchedLeaseWire.bookMeasured]).
+  final bool localBookMeasured;
   final int localCapMb;
   final bool localAllowed;
   final SchedSnapshot? snapshot;
@@ -420,6 +451,7 @@ class SchedSubmitWire {
     ],
     'work': work.toJson(),
     'localBookMb': localBookMb,
+    'localBookMeasured': localBookMeasured,
     'localCapMb': localCapMb,
     'localAllowed': localAllowed,
     'snapshot': snapshot?.toJson(),
@@ -449,6 +481,7 @@ class SchedSubmitWire {
       (j['work']! as Map<Object?, Object?>).cast<String, Object?>(),
     ),
     localBookMb: j['localBookMb']! as int,
+    localBookMeasured: j['localBookMeasured'] == true,
     localCapMb: j['localCapMb']! as int,
     localAllowed: j['localAllowed'] != false,
     snapshot: j['snapshot'] == null

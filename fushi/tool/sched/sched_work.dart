@@ -4,7 +4,12 @@
 // client <-> daemon connection).
 
 import '../test_flow/dist_plan.dart'
-    show DistAnalyze, DistBuild, DistToolchain, kDistAppPackage;
+    show
+        DistAnalyze,
+        DistBuild,
+        DistToolchain,
+        distAnalyzeScope,
+        kDistAppPackage;
 
 /// The snapshot a job's remote batches run: dist_snapshot.dart
 /// createDistSnapshot (HEAD + uncommitted changes, secrets as in HEAD),
@@ -158,6 +163,10 @@ class SchedAnalyzeWork extends SchedWork {
 
   DistAnalyze get analyze =>
       DistAnalyze(tool: tool, dir: dir, options: options, paths: paths);
+
+  /// What its memory is measured and booked under (dist_plan.dart
+  /// distAnalyzeScope).
+  String get memScope => distAnalyzeScope(dir, paths);
 
   /// The command as it runs, and where (logs).
   String get label => '${analyze.command.join(' ')} (in $dir/)';

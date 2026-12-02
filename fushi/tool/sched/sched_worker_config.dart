@@ -519,6 +519,16 @@ const String kDistOverCapMarker = '::fushi-dist over-cap::';
 /// analyzed, which went down as red (2026-12-02: 14 times in a day).
 const String kDistOomKillMarker = '::fushi-dist oom-kill::';
 
+/// The line a worker script writes to stderr when its work ended the way a
+/// SIGKILL from outside ends it -- exit 137 (128 + 9) or 247 (flutter
+/// analyze when its analysis server got -9) -- and its own sampler did not
+/// kill it (worker_proc.sh `WP_KILLED`): `<marker> <exit code>`. On every
+/// platform such an end is no verdict: the kernel's OOM killer (Linux) and
+/// jetsam (macOS) end processes that way, and nothing that ran to its end
+/// exits so. The OOM counter ([kDistOomKillMarker]) is the machine's, not
+/// the work's: with two slots it counts the other slot's kills too.
+const String kDistKilledMarker = '::fushi-dist killed::';
+
 /// The line a worker script writes to stderr when the machine cannot give
 /// its work the memory the scheduler estimated (worker_proc.sh
 /// `WP_MEM_SHORT`, wp_mem_admit): `<marker> <need> <available> <held>
@@ -538,6 +548,7 @@ typedef DistWorkerMemory = ({
   ({int capMb, int seenMb})? overCap,
   DistMemShort? memShort,
   int? oomKills,
+  int? killedExit,
 });
 
 /// What a worker's memory lines in [line] say: its peak, that it passed
@@ -558,7 +569,13 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
 
   final List<int>? peak = numbers(kDistPeakMarker, 1);
   if (peak != null) {
-    return (peakMb: peak[0], overCap: null, memShort: null, oomKills: null);
+    return (
+      peakMb: peak[0],
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: null,
+    );
   }
   final List<int>? over = numbers(kDistOverCapMarker, 2);
   if (over != null) {
@@ -567,6 +584,7 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
       overCap: (capMb: over[0], seenMb: over[1]),
       memShort: null,
       oomKills: null,
+      killedExit: null,
     );
   }
   final List<int>? short = numbers(kDistMemShortMarker, 4);
@@ -581,11 +599,28 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
         floorMb: short[3],
       ),
       oomKills: null,
+      killedExit: null,
     );
   }
   final List<int>? oom = numbers(kDistOomKillMarker, 1);
   if (oom != null) {
-    return (peakMb: null, overCap: null, memShort: null, oomKills: oom[0]);
+    return (
+      peakMb: null,
+      overCap: null,
+      memShort: null,
+      oomKills: oom[0],
+      killedExit: null,
+    );
+  }
+  final List<int>? killed = numbers(kDistKilledMarker, 1);
+  if (killed != null) {
+    return (
+      peakMb: null,
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: killed[0],
+    );
   }
   return null;
 }

@@ -42,6 +42,7 @@ class SchedLeaseRequest {
     required this.cwd,
     required this.worktreeRoot,
     required this.bookMb,
+    this.bookMeasured = false,
     required this.capMb,
     this.light = false,
     required this.worktreeExclusive,
@@ -55,6 +56,11 @@ class SchedLeaseRequest {
   final String cwd;
   final String? worktreeRoot;
   final int bookMb;
+
+  /// [bookMb] is what runs of it measured on this machine
+  /// (heavy_history.dart heavyMeasuredBookMb), not an estimate: past the
+  /// budget it cannot run here (sched_model.dart schedBookMbOn).
+  final bool bookMeasured;
   final int capMb;
   final bool light;
   final bool worktreeExclusive;
@@ -102,6 +108,7 @@ class SchedJobRequest {
     required this.units,
     required this.work,
     required this.localBookMb,
+    this.localBookMeasured = false,
     required this.localCapMb,
     this.localAllowed = true,
     this.snapshot,
@@ -122,6 +129,9 @@ class SchedJobRequest {
   final List<SchedUnit> units;
   final SchedWork work;
   final int localBookMb;
+
+  /// As [SchedLeaseRequest.bookMeasured].
+  final bool localBookMeasured;
   final int localCapMb;
   final bool localAllowed;
 
@@ -644,6 +654,7 @@ class _DaemonClient implements SchedClient {
         cwd: request.cwd,
         worktreeRoot: request.worktreeRoot,
         bookMb: request.bookMb,
+        bookMeasured: request.bookMeasured,
         capMb: request.capMb,
         light: request.light,
         worktreeExclusive: request.worktreeExclusive,
@@ -674,6 +685,7 @@ class _DaemonClient implements SchedClient {
         units: r.units,
         work: r.work,
         localBookMb: r.localBookMb,
+        localBookMeasured: r.localBookMeasured,
         localCapMb: r.localCapMb,
         localAllowed: r.localAllowed,
         snapshot: r.snapshot,
