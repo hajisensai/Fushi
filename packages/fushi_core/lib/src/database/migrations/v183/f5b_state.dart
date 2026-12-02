@@ -30,6 +30,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 
 import '../../database.dart';
+import '../../media_kind.dart';
 import '../../pref_codec.dart';
 import 'segment.dart';
 
@@ -610,19 +611,39 @@ const List<(String, String, String)> kF5bDroppedVideoBookColumns =
       ('secondary_delay_ms', 'secondary_delay_ms', 'secondary_delay_at'),
     ];
 
+/// 四列里有系列（合集）级同名设置的三列 → `media_collections` 上的系列列。副字幕源没有
+/// 系列级。
+const Map<String, String> _kF5bSeriesColumnOf = <String, String>{
+  'delay_ms': 'subtitle_delay_ms',
+  'audio_track_id': 'audio_track_id',
+  'secondary_delay_ms': 'secondary_subtitle_delay_ms',
+};
+
 /// 把 `video_books` 四列的行值并进 `video_playback_settings`，再删列；返回动到的表行数。
 ///
-/// 口径：以 v182 **实际生效**的值为准。有 `video_books` 行的视频，v182 本机播放只读行列
-/// （`video_fushi_page.dart` 开播时读 `row.delayMs` / `row.audioTrackId` /
-/// `row.secondarySubtitleSource` / `row.secondaryDelayMs`），所以四个值一律取行值，行上的
-/// NULL（自动音轨 / 副字幕调轴跟随主字幕 / 没有副字幕）也照搬。偏好侧的值不能胜出：v182
-/// 有几条路径只改行、不碰偏好（换数据根的 `_rebaseVideoBooks`、文件搬移 / 整理的
-/// `remapVideoBookPaths` 改写副字幕路径；切 Profile 换回别的偏好快照而行不变），偏好里留下的
-/// 是本机早已不用的旧值，让它胜出就等于把行里的正确值丢进 DROP COLUMN。
+/// 口径：逐字段取 v182 **对外生效**的那一份（本机播放、互联 host 的清单 /
+/// `GET /playback`、设置同步的 state 段），让 v183 唯一读口
+/// `VideoPlaybackSettingsStore.resolve`（「系列 ?? 表值」作无戳基底，再与表里带戳的值
+/// 「严格较新者胜」）算出与 v182 同一组值：
 ///
-/// 戳一律沿用表里的（偏好键对的 `_at_` 戳，没有就是 0）：值相同时它就是这次写入的戳；
-/// 值不同时说明行在偏好之后被本机改写过，戳照样保留（不清零，也不拿迁移时刻冒充修改
-/// 时刻），设置同步按字段 LWW 与对端比较时不会因为迁移凭空变新或变旧。
+/// * 这条视频的主合集（`media_collection_items` 里最小的 `collection_id`，与
+///   `getPrimaryCollectionIdByEntry` 同口径）在该字段的系列列非空、**且**偏好带戳（表里的
+///   `_at` > 0）：取偏好里的值。v182 的系列写入（`updateCollectionSubtitleDelayMs` /
+///   `updateCollectionAudioTrackId` / `updateCollectionSecondarySubtitleDelayMs`）只改系列列，
+///   并把（系列值, 当时时刻）镜像进每个成员的 `video_remote_*_` 键对，成员行上还是旧的逐集
+///   值；v182 本机播放读系列值，host 的 `getVideoPlayback` 让带戳偏好压过「系列 ?? 行」基底，
+///   设置同步传的也是偏好——三处都是这份镜像值。取行值会把（旧逐集值, T）当成较新的一份
+///   下发，远端丢调轴 / 音轨，且与从偏好迁来（系列值, T）的其它设备同戳不同值、永远收敛
+///   不到一起；也打破 v183 系列写入保证的「成员表值 = 系列值」。
+/// * 其余情况取行值（行上的 NULL——自动音轨 / 副字幕调轴跟随主字幕 / 没有副字幕——照搬）。
+///   这时 v182 本机播放读的就是行值（没有系列值，或偏好无戳、基底即「系列 ?? 行」）；偏好
+///   侧有几条路径不跟着改（换数据根的 `_rebaseVideoBooks`、文件搬移 / 整理的
+///   `remapVideoBookPaths` 改写副字幕路径；切 Profile 换回别的偏好快照而行不变），偏好里留下
+///   的是本机早已不用的旧值，让它胜出就等于把行里的正确值丢进 DROP COLUMN。
+///
+/// 戳一律沿用表里的（偏好键对的 `_at_` 戳，没有就是 0）：取偏好值时它就是那次写入的戳；
+/// 取行值且与偏好不同时，说明行在偏好之后被本机改写过，戳照样保留（不清零，也不拿迁移
+/// 时刻冒充修改时刻），设置同步按字段 LWW 与对端比较时不会因为迁移凭空变新或变旧。
 /// 主字幕调轴的行列缺省 0，并进表时 0 记为 NULL（读口 `?? 0`，同义）。
 Future<int> _mergeVideoBookColumns(FushiDatabase db, int nowMs) async {
   final Set<String> columns = <String>{
@@ -640,10 +661,26 @@ Future<int> _mergeVideoBookColumns(FushiDatabase db, int nowMs) async {
   String rowValue(String column) =>
       column == 'delay_ms' ? 'NULLIF(v.delay_ms, 0)' : 'v.$column';
 
-  // 已有表行：值一律取行值（v182 实际生效的值），戳列不动。
+  String fromRow(String column) =>
+      '(SELECT ${rowValue(column)} FROM video_books v '
+      'WHERE v.book_uid = video_playback_settings.video_uid)';
+  // 主合集的系列列（与 getPrimaryCollectionIdByEntry 同口径：最小 collection_id）。
+  String seriesOf(String seriesColumn) =>
+      '(SELECT c.$seriesColumn FROM media_collections c WHERE c.id = '
+      '(SELECT MIN(i.collection_id) FROM media_collection_items i '
+      "WHERE i.media_type = '${MediaKind.video.dbValue}' "
+      'AND i.entry_key = video_playback_settings.video_uid))';
+  String assignment(String column, String value, String at) {
+    final String? series = _kF5bSeriesColumnOf[column];
+    if (series == null) return '$value = ${fromRow(column)}';
+    return '$value = CASE WHEN $at > 0 AND ${seriesOf(series)} IS NOT NULL '
+        'THEN $value ELSE ${fromRow(column)} END';
+  }
+
+  // 已有表行：逐字段取 v182 对外生效的值（见上），戳列不动。
   final int updated = await db.customUpdate(
     'UPDATE video_playback_settings SET '
-    '${<String>[for (final (String col, String value, _) in present) '$value = (SELECT ${rowValue(col)} FROM video_books v WHERE v.book_uid = video_playback_settings.video_uid)'].join(', ')}, '
+    '${<String>[for (final (String col, String value, String at) in present) assignment(col, value, at)].join(', ')}, '
     'updated_at = ? '
     'WHERE video_uid IN (SELECT book_uid FROM video_books)',
     variables: <Variable<Object>>[Variable<int>(nowMs)],

@@ -47,6 +47,11 @@ String statePrefFamilyDescriptor({
 /// 删不干净、备份和同步只能按键名猜归属。按**本机 / Profile / 提供方 / 来源**这类小集合
 /// 计数的标记，条目数有上界、生命周期跟设备走，留在偏好表由登记表的策略（设备本地、凭据）
 /// 管就够；它们也都不需要 v183 迁移——不搬就没有「下一次再迁」。
+///
+/// **这条判据是 F5b 实现方提的，尚未拍板**（拍板台 `design-b3-f5b-st-*` 九条）。§10.1 第 3 条
+/// 的口径是「不发版就只有一次迁移」，所以它是 F5b 收口的阻塞项：`integration/batch3` 合入
+/// `develop` 之前必须全部拍完——拍成「搬」的族在 `f5b_state.dart` 同一段里补搬表、退役、
+/// 守卫，并从本表删掉；拍成「留」的把理由回写设计 §3.5。第 3 批合入后再补就是第二次迁移。
 const Map<String, StatePrefFamilyDisposition> kV183StatePrefFamilyDispositions =
     <String, StatePrefFamilyDisposition>{
       // ── 第 3 批其它项搬 ──

@@ -1,5 +1,6 @@
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/series_playback_prefs.dart';
 import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show VideoPlaybackSyncState;
@@ -89,6 +90,62 @@ void main() {
     await store.setDanmakuEpisodeId('v', 0);
     expect(await store.danmakuEpisodeId('v'), isNull);
     expect(await store.orientation('v'), 'portrait');
+  });
+
+  test('迁移后的合集成员：resolve 与 v182 的 getVideoPlayback 同值', () async {
+    // v182：系列写入只改系列列，把（系列值, T）镜像进成员的带戳偏好；成员行还是旧的
+    // 逐集值（调轴 0、音轨 / 副字幕调轴 NULL）。v182 host 的 getVideoPlayback =
+    // merge(「系列 ?? 行」无戳基底, 带戳偏好)。v183 f5b/state 迁移对这种成员取偏好值。
+    const int t = 1764000600000;
+    final int cid = await db.createMediaCollection('S');
+    await db.updateMediaCollectionSubtitleDelayMs(cid, 500);
+    await db.updateMediaCollectionAudioTrackId(cid, 'jpn');
+    await db.updateMediaCollectionSecondarySubtitleDelayMs(cid, -120);
+    final MediaCollectionRow series = (await db.getMediaCollectionById(cid))!;
+
+    final VideoPlaybackSyncState v182 = VideoPlaybackSyncState.merge(
+      VideoPlaybackSyncState(
+        delayMs: effectiveSeriesDelayMs(series.subtitleDelayMs, 0),
+        audioTrackId: effectiveSeriesAudioTrackId(series.audioTrackId, null),
+        secondaryDelayMs: effectiveSeriesSecondaryDelayMs(
+          series.secondarySubtitleDelayMs,
+          null,
+        ),
+      ),
+      const VideoPlaybackSyncState(
+        delayMs: 500,
+        delayAt: t,
+        audioTrackId: 'jpn',
+        audioTrackAt: t,
+        secondaryDelayMs: -120,
+        secondaryDelayAt: t,
+      ),
+    );
+
+    // 迁移出的表行：取偏好里的镜像值，戳 T。
+    await store.stampDelay('ep', 500, atMs: t);
+    await store.stampAudioTrack('ep', 'jpn', atMs: t);
+    await store.stampSecondaryDelay('ep', -120, atMs: t);
+    final VideoPlaybackSyncState v183 = VideoPlaybackSettingsStore.resolve(
+      await store.row('ep'),
+      series: series,
+    );
+    expect(v183.delayMs, v182.delayMs);
+    expect(v183.delayAt, v182.delayAt);
+    expect(v183.audioTrackId, v182.audioTrackId);
+    expect(v183.audioTrackAt, v182.audioTrackAt);
+    expect(v183.secondaryDelayMs, v182.secondaryDelayMs);
+    expect(v183.secondaryDelayAt, v182.secondaryDelayAt);
+
+    // 反例：若迁移取成员行上的旧值（0 → NULL, 戳 T），带戳那份压过系列基底，下发 0。
+    await store.stampDelay('wrong', 0, atMs: t);
+    expect(
+      VideoPlaybackSettingsStore.resolve(
+        await store.row('wrong'),
+        series: series,
+      ).delayMs,
+      isNot(v182.delayMs),
+    );
   });
 
   test('写退役的旧偏好键直接抛错（不留双轨）', () async {

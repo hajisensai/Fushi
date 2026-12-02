@@ -16,8 +16,9 @@ import 'support/v182_state_key_families.dart';
 /// `dropped` 并照删（不留半搬状态）。
 ///
 /// `video_books` 上与 `video_playback_settings` 重复的四列（调轴 / 音轨 / 副字幕源 / 副字幕
-/// 调轴）同段并进表再删列：值一律取行值（v182 本机播放只读行列，那才是实际生效的值），戳
-/// 沿用表里的。偏好里带戳的旧值（换数据根 / 搬移整理只改了行）不能胜出。
+/// 调轴）同段并进表再删列，逐字段取 v182 对外生效的那一份、戳沿用表里的：主合集该字段有
+/// 系列值且偏好带戳时取偏好（系列写入镜像进成员偏好、不改成员行）；其余取行值——偏好里
+/// 带戳的旧值（换数据根 / 搬移整理只改了行）不能胜出。
 void main() {
   late Directory dir;
   late String dbPath;
@@ -108,6 +109,29 @@ void main() {
       raw.execute(
         "UPDATE video_books SET delay_ms = -300 WHERE book_uid = 'v-src-playlist'",
       );
+      // 合集成员：v182 的系列写入（updateCollection*）只改系列列，并把（系列值, T）镜像
+      // 进每个成员的带戳偏好；成员行上还是旧的逐集值（0 / NULL）。v-src-nested 进合集 1，
+      // 三个有系列级的字段都设过系列值。
+      raw.execute(
+        "UPDATE media_collections SET subtitle_delay_ms = 500, "
+        "audio_track_id = 'jpn', secondary_subtitle_delay_ms = -120 "
+        'WHERE id = 1',
+      );
+      raw.execute('''
+        INSERT INTO media_collection_items (collection_id, media_type, entry_key,
+          sort_index, pinned_by_user) VALUES (1, 'video', 'v-src-nested', 2, 0)
+      ''');
+      raw.execute('''
+        INSERT INTO preferences (key, value, updated_at) VALUES
+          ('video_remote_delay_v-src-nested', 'i:500', 1764000600000),
+          ('video_remote_delay_at_v-src-nested', 'i:1764000600000', 1764000600000),
+          ('video_remote_audio_track_v-src-nested', 's:jpn', 1764000600000),
+          ('video_remote_audio_track_at_v-src-nested', 'i:1764000600000',
+           1764000600000),
+          ('video_remote_secondary_delay_v-src-nested', 's:-120', 1764000600000),
+          ('video_remote_secondary_delay_at_v-src-nested', 'i:1764000600000',
+           1764000600000)
+      ''');
     } finally {
       raw.close();
     }
@@ -254,6 +278,25 @@ void main() {
     );
     expect(playlist['delay_ms'], -300, reason: '没有表行但行上设过值的视频建行');
     expect(playlist['delay_at'], 0);
+    expect(
+      playlist['audio_track_id'],
+      isNull,
+      reason: '合集有系列值但偏好无戳：取行值，读口的「系列 ?? 表值」基底照样得系列值',
+    );
+
+    final Map<String, Object?> member = one(
+      "SELECT * FROM video_playback_settings WHERE video_uid = 'v-src-nested'",
+    );
+    expect(
+      member['delay_ms'],
+      500,
+      reason: '主合集有系列值且偏好带戳：取偏好（系列值的镜像），不取成员行上的旧值 0',
+    );
+    expect(member['delay_at'], 1764000600000);
+    expect(member['audio_track_id'], 'jpn');
+    expect(member['audio_track_at'], 1764000600000);
+    expect(member['secondary_delay_ms'], -120);
+    expect(member['secondary_delay_at'], 1764000600000);
 
     expect(
       one(
