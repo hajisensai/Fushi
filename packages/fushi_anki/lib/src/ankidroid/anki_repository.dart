@@ -614,9 +614,11 @@ class AnkiRepository extends BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
+    requireLocalSourceNote(original);
     await _ensurePermission();
     final AnkiSettings settings = await loadSettings();
     final AnkiMiningPayload payload = AnkiMiningPayload.fromJson(
@@ -631,6 +633,9 @@ class AnkiRepository extends BaseAnkiRepository {
     if (rendered.audioWarning != null) throw StateError(rendered.audioWarning!);
     return rendered.fields;
   }
+
+  @override
+  bool get supportsSourceNotes => true;
 
   @override
   Future<List<int>> findSourceNoteCandidates(String sourceId) async {

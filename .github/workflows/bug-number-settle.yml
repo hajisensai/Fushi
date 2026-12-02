@@ -5,7 +5,8 @@
 # **最新的 develop 尖端**上跑 `bug.dart settle`：每组同号文件里最早进入 develop 首父链
 # （`git log --first-parent --diff-filter=A`）的那份保留原号，其余依次改到下一个空号
 # （文件名 / 正文 H2 / 它进入 develop 那次合并改动里的引用一起改，范围外文件断言一字未变），
-# 再重建 docs/BUGS.md 索引（它在 .gitattributes 里是 merge=union，合并不冲突，但行序可能乱）。
+# 再重建 docs/BUGS.md 索引（本地合并走按索引行的合并驱动 fushi-bugs-index；没注册驱动的合并
+# 留下的乱序 / 重复行在这里一并理顺）。
 # 没有改动就什么都不提交。
 #
 # 判据是无状态的，不用 `github.event.before` / `github.sha`：

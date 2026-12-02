@@ -31,6 +31,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_compute/fushi_compute.dart' show StudyOffset;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
@@ -127,11 +128,12 @@ class ReaderAudiobookPanel extends StatefulWidget {
   /// 换声音可能重起会话，面板持有的控制器会失效）。
   final VoidCallback? onSwitchTtsVoice;
 
-  /// cue 音频坐标（[SubtitleRematchFragment.normCharStart]）→ 章内学习单位偏移
-  /// （与 [TtuTocEntry.anchorCharOffset] 同尺）。阅读器页给出；null / 映射不出时
-  /// 退回 cue 自身的 normCharStart。用于「同一 spine 内按锚点分节」的目录项把
-  /// 音频定位到锚点处的那句，而不是整个 spine 的首句（HBK040）。
-  final int? Function(SubtitleRematchFragment fragment)? cueStudyOffset;
+  /// cue 可匹配坐标（[SubtitleRematchFragment.normCharStart]）→ 章内学习单位偏移
+  /// （与 [TtuTocEntry.anchorCharOffset] 同尺），经阅读器的章节坐标映射表换算。阅读器页
+  /// 给出；没给时带锚点的目录项退回该 spine 首句，映射不出的 cue 不参与比较（不拿可匹配
+  /// 偏移顶替）。用于「同一 spine 内按锚点分节」的目录项把音频定位到锚点处的那句，而不是
+  /// 整个 spine 的首句（HBK040）。
+  final StudyOffset? Function(SubtitleRematchFragment fragment)? cueStudyOffset;
 
   /// 进度条刷新周期（控制器只在 cue 切换 / 播放暂停时 notify，拖动条需要秒级 tick）。
   final Duration tick;
@@ -229,10 +231,13 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
     }
     return _entryCueMemo.putIfAbsent(i, () {
       final TtuTocEntry e = widget.toc[i];
+      final StudyOffset? Function(SubtitleRematchFragment)? studyOffsetOf =
+          widget.cueStudyOffset;
+      if (studyOffsetOf == null) return ctrl.sectionFirstCue(e.index);
       return ctrl.sectionCueFrom(
         e.index,
-        e.charOffsetInChapter,
-        offsetOf: widget.cueStudyOffset,
+        StudyOffset(e.charOffsetInChapter),
+        studyOffsetOf: studyOffsetOf,
       );
     });
   }

@@ -4,9 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/floating_dict_page.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/platform/platform_providers.dart';
 import '../helpers/test_platform_services.dart';
 
 void main() {

@@ -1,6 +1,6 @@
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
@@ -33,21 +33,39 @@ enum RemoteDuplicateCheck {
 /// 「制卡到服务端」发送器的窄接口（供 [RemoteMiningAnkiRepository] 依赖，便于单测注入假实现，
 /// 不必拉起真实 HTTP + SyncRepository）。生产实现是 [FushiRemoteMiningClient]。
 abstract class RemoteSourceNoteSender {
-  String? sourcePeerUrl(String sourceId);
-  String? sourcePeerIdentity(String sourceId);
   Future<void> bindSourcePeer(
     String sourceId,
     String peerUrl, {
     required String pairingIdentity,
   });
   Future<AnkiSourceNote?> readSourceNote(String sourceId);
+
+  /// 在 [original] 读到的那台设备上渲染（见 [PairedDeviceSourceNoteLocation]）。
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  );
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  });
+
+  /// 写到 [original] 读到的那台设备。
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
   });
+}
+
+/// 出处笔记读自哪台已配对设备（[AnkiSourceNote.location]）。只在进程内随句柄走：[peer]
+/// 带生效凭据，不上 wire、不进草稿；草稿只存 [peerUrl]（安全的展示地址）与 [peerIdentity]。
+class PairedDeviceSourceNoteLocation extends AnkiSourceNoteLocation {
+  PairedDeviceSourceNoteLocation(this.peer);
+
+  /// 读到这条笔记的配对条目（含本次生效的凭据）。
+  final FushiClientUrl peer;
+
+  @override
+  String get peerUrl => peer.url;
+
+  @override
+  String get peerIdentity => sourcePeerPairingIdentity(peer);
 }
 
 /// Non-secret identity of an authenticated pairing. A reused network address
@@ -227,17 +245,12 @@ class FushiRemoteMiningClient
   _onTargetUnavailable;
   final Duration _mineTimeout;
   final Duration _duplicateTimeout;
+
+  /// 每条出处只向哪台设备读（[bindSourcePeer] 续草稿时绑定，或上一次成功读到它的设备）：
+  /// 同一出处的后续读取不改投到别的主机。写入 / 渲染不查这张表，跟着句柄上的位置走
+  /// （[PairedDeviceSourceNoteLocation]）；只有从 wire 解出、不带位置的句柄才按这里的绑定
+  /// 定位置，没有绑定就拒绝，绝不重新挑一台主机。
   final Map<String, FushiClientUrl> _sourcePeers = <String, FushiClientUrl>{};
-
-  /// Public display identity only; credentials stay in the transport snapshot.
-  @override
-  String? sourcePeerUrl(String sourceId) => _sourcePeers[sourceId]?.url;
-
-  @override
-  String? sourcePeerIdentity(String sourceId) {
-    final FushiClientUrl? peer = _sourcePeers[sourceId];
-    return peer == null ? null : sourcePeerPairingIdentity(peer);
-  }
 
   @override
   Future<void> bindSourcePeer(
@@ -311,8 +324,9 @@ class FushiRemoteMiningClient
     if (note.sourceId != sourceId || outcome.candidate == null) {
       throw const FormatException('Source note identity mismatch');
     }
-    _sourcePeers[sourceId] = await _stableSourcePeer(outcome.candidate!);
-    return note;
+    final FushiClientUrl peer = await _stableSourcePeer(outcome.candidate!);
+    _sourcePeers[sourceId] = peer;
+    return note.locatedAt(PairedDeviceSourceNoteLocation(peer));
   }
 
   /// 草稿记下的对端要稳定：取该 host 的身份代表（手输条目，永不被自动删改），
@@ -331,12 +345,14 @@ class FushiRemoteMiningClient
 
   @override
   Future<Map<String, String>> prepareForwardedSourceNote(
-    ForwardedMinePayload payload,
-  ) async {
-    final String? sourceId = payload.sourceLink?.sourceId;
-    if (sourceId == null) throw StateError('Missing source identity');
+    ForwardedMinePayload payload, {
+    required AnkiSourceNote original,
+  }) async {
+    if (payload.sourceLink?.sourceId != original.sourceId) {
+      throw StateError('Missing source identity');
+    }
     final Map<String, dynamic> json = await _postBoundSource(
-      sourceId: sourceId,
+      peer: _peerOf(original),
       path: '/api/anki/source/prepare',
       body: payload.toJson(),
     );
@@ -350,7 +366,7 @@ class FushiRemoteMiningClient
   }) async {
     if (fields.isEmpty) return;
     await _postBoundSource(
-      sourceId: original.sourceId,
+      peer: _peerOf(original),
       path: '/api/anki/source/patch',
       body: <String, dynamic>{
         'original': encodeRemoteSourceNote(original),
@@ -359,15 +375,26 @@ class FushiRemoteMiningClient
     );
   }
 
-  Future<Map<String, dynamic>> _postBoundSource({
-    required String sourceId,
-    required String path,
-    required Map<String, dynamic> body,
-  }) async {
-    final FushiClientUrl? peer = _sourcePeers[sourceId];
+  /// [original] 读到的那台设备：句柄带位置就用它；从 wire 解出、不带位置的按本客户端对这条
+  /// 出处的读取绑定（[_sourcePeers]）；都没有就拒绝。读在本机 / 复习里的句柄不经对端写。
+  FushiClientUrl _peerOf(AnkiSourceNote original) {
+    final AnkiSourceNoteLocation? location = original.location;
+    if (location is PairedDeviceSourceNoteLocation) return location.peer;
+    if (location != null) {
+      throw StateError('The source note was not read on a paired device.');
+    }
+    final FushiClientUrl? peer = _sourcePeers[original.sourceId];
     if (peer == null) {
       throw StateError('Read the source note before editing it.');
     }
+    return peer;
+  }
+
+  Future<Map<String, dynamic>> _postBoundSource({
+    required FushiClientUrl peer,
+    required String path,
+    required Map<String, dynamic> body,
+  }) async {
     return _requireSourceResponse(
       await _transport.post(
         path: path,

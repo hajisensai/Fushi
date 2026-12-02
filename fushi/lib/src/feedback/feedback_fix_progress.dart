@@ -5,9 +5,9 @@
 // 版本比较一律复用更新器的判据（channelForUpdateVersion / isUpdateVersionNewer），
 // 不另写一套：同一个版本串在「检查更新」和这里必须得出同一个先后。
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';

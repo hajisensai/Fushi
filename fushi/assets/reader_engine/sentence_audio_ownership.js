@@ -11,7 +11,8 @@
 // - 开头类（`「『（` 等）并进**后一个**字：cue 起点往前移；
 // - 中性类（`…‥—〜`）跟随前文；前文是开头类、空白或段首时跟随后文；
 // - 空白等其它字符打断归属；块级元素、`<br>`、图片等屏障两侧互不归属
-//   （下一段开头的「「」不会被并进上一句），注音 `<rt>/<rp>` 不在正文流里。
+//   （下一段开头的「「」不会被并进上一句），非正文（注音 `<rt>/<rp>/<rtc>` 等，唯一判据
+//   `fushiSelection.isNonBodyText`）不在正文流里、跳过不打断。
 //
 // 每个标点只会归属一侧，相邻两句的高亮不会重叠。cue 坐标、匹配器、学习字数
 // 一律不动——这里只放宽「cue 区间 → DOM 片段」映射出来的首尾两端。
@@ -24,7 +25,6 @@ if (!window.fushiSentenceAudioOwnership) {
     var NEUTRAL = '…‥—―–─〜～';
     var BLOCK = /^(address|article|aside|blockquote|body|dd|div|dl|dt|fieldset|figcaption|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|ul|table|thead|tbody|tfoot|tr|td|th|caption)$/;
     var BARRIER = /^(br|img|svg|image|video|audio|canvas|picture|figure|iframe|object|embed|script|style)$/;
-    var ANNOTATION = /^(rt|rp)$/;
 
     function tagOf(node) {
       return String(node && node.tagName || '').toLowerCase();
@@ -46,7 +46,7 @@ if (!window.fushiSentenceAudioOwnership) {
           if (cur.nodeType !== 1) break;
           var tag = tagOf(cur);
           if (BLOCK.test(tag) || BARRIER.test(tag)) return null;
-          if (ANNOTATION.test(tag)) break;
+          if (window.fushiSelection.isNonBodyText(cur)) break;
           var child = forward ? cur.firstChild : cur.lastChild;
           if (!child) break;
           cur = child;

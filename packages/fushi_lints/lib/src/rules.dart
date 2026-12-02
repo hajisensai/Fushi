@@ -1,6 +1,7 @@
 import 'ratchet.dart';
 import 'rules/episode_session_threading.dart';
 import 'rules/host_assembly_shape.dart';
+import 'rules/import_section_order.dart';
 import 'rules/manga_chapter_navigation_boundary.dart';
 import 'rules/no_legacy_design_import.dart';
 import 'rules/no_raw_design_controls.dart';
@@ -15,6 +16,7 @@ import 'rules/raw_pref_access.dart';
 import 'rules/reader_position_single_writer.dart';
 import 'rules/remote_json_parse.dart';
 import 'rules/seek_landing_guess.dart';
+import 'rules/stat_fact_reads_via_service.dart';
 import 'rules/storage_write_access.dart';
 import 'rules/sync_stage_error_boundary.dart';
 import 'rules/tree_bytes_via_storage_walk.dart';
@@ -32,6 +34,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   ProcessEntryClaimsScratchSession(),
   PureDartPackageImports(),
   RemoteJsonParseRule(),
+  StatFactReadsViaService(),
   SyncStageErrorBoundaryRule(),
   PlaybackPlaySitesRule(),
   EpisodeSessionThreadingRule(),
@@ -42,4 +45,5 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   ReaderPositionSingleWriter(),
   TreeBytesViaStorageWalk(),
   VideoRowsViaIntakeRule(),
+  ImportSectionOrderRule(),
 ];

@@ -34,6 +34,7 @@ import 'package:fushi/src/mining/serial_job_queue.dart';
 import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 打开 SRS 制卡所需的 store + 媒体目录（模块关着 / 打开失败时为 null）。
 ///
@@ -155,6 +156,8 @@ typedef SrsBackgroundMineReporter =
 ///   刷新入口在此模式下已隐藏）。
 class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   SrsMiningAnkiRepository({
+    // 只能经 `buildMiningChain` 构造（[MiningChainLicense]）。
+    required MiningChainLicense license,
     required super.inner,
     required SrsMinerResolver miner,
     SrsNoteOpener? openNote,
@@ -205,10 +208,6 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   static void debugResetBackgroundQueue() {
     _backgroundQueue = SerialJobQueue();
   }
-
-  /// 本仓库读到过的「出处 → 复习笔记」（[readSourceNote] 命中复习时记下），
-  /// [prepareSourceNoteFields] 据此决定按哪条笔记的类型渲染。
-  final Map<String, String> _srsSourceNotes = <String, String>{};
 
   static const String _unavailable = 'Fushi review is not available.';
 
@@ -582,7 +581,12 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
 
   // ------------------------------------------------------------ 回到出处改卡
 
-  /// 复习里带这个出处的笔记优先；复习里没有才问 Anki（切换前制进 Anki 的卡）。
+  /// 复习里的出处笔记总能读写（复习里没有时再问 Anki）。
+  @override
+  bool get supportsSourceNotes => true;
+
+  /// 复习里带这个出处的笔记优先（句柄带 [_ReviewSourceNoteLocation]）；复习里没有才问
+  /// [inner]（切换前制进 Anki 的卡，句柄带 inner 定的位置：本机 Anki 或已配对设备）。
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
     CardSourceLink.validateSourceId(sourceId);
@@ -599,34 +603,54 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
       );
       if (carries) matches[id] = fields;
     }
-    if (matches.isEmpty) {
-      _srsSourceNotes.remove(sourceId);
-      return inner.readSourceNote(sourceId);
-    }
+    if (matches.isEmpty) return inner.readSourceNote(sourceId);
     if (matches.length != 1) {
       throw StateError('Card source identity is not unique');
     }
     final MapEntry<String, Map<String, String>> match = matches.entries.single;
-    _srsSourceNotes[sourceId] = match.key;
     return AnkiSourceNote(
       sourceId: sourceId,
       noteId: SrsIds.ankiNumericId(match.key),
       fields: match.value,
+      location: _ReviewSourceNoteLocation(match.key),
     );
   }
 
-  /// 乐观并发检查同 Anki（写前重读比对、写后复核）；原卡在 Anki 时交给 Anki。
+  /// 句柄不带位置（从 wire / 草稿解出：主机重启或仓库重建后收到转发来的请求）时读一次定下
+  /// 位置。返回带位置的句柄（比对基准仍是 [original] 的字段与句柄）和这次读到的快照——后者
+  /// 给写前比对直接复用，不再重读。
+  Future<(AnkiSourceNote located, AnkiSourceNote? fresh)> _locate(
+    AnkiSourceNote original,
+  ) async {
+    if (original.location != null) return (original, null);
+    final AnkiSourceNote? fresh = await readSourceNote(original.sourceId);
+    if (fresh == null || fresh.noteId != original.noteId) {
+      throw StateError('Source note identity changed');
+    }
+    final AnkiSourceNoteLocation? at = fresh.location;
+    return (at == null ? original : original.locatedAt(at), fresh);
+  }
+
+  /// 写到 [original] 读到的位置（句柄自带，见 [AnkiSourceNoteLocation]），不看本仓库别的
+  /// 读取：原卡在 Anki / 已配对设备时交给 [inner]（由它自己做写前比对）；在复习里时乐观并发
+  /// 检查同 Anki（写前重读比对、写后复核），重读换了位置就不写。
   @override
   Future<void> patchSourceNote({
     required AnkiSourceNote original,
     required Map<String, String> fields,
   }) async {
     if (fields.isEmpty) return;
-    final AnkiSourceNote? current = await readSourceNote(original.sourceId);
-    final String? srsId = _srsSourceNotes[original.sourceId];
-    if (srsId == null) {
-      return inner.patchSourceNote(original: original, fields: fields);
+    final (AnkiSourceNote located, AnkiSourceNote? fresh) = await _locate(
+      original,
+    );
+    final AnkiSourceNoteLocation? at = located.location;
+    if (at is! _ReviewSourceNoteLocation) {
+      return inner.patchSourceNote(original: located, fields: fields);
     }
+    final String srsId = at.noteId;
+    final AnkiSourceNote? current =
+        fresh ?? await readSourceNote(original.sourceId);
+    _requireReviewNote(current, srsId);
     if (current == null || current.noteId != original.noteId) {
       throw StateError('Source note identity changed');
     }
@@ -639,6 +663,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     }
     await _writer.writeFieldsByName(await _requireMiner(), srsId, fields);
     final AnkiSourceNote? verified = await readSourceNote(original.sourceId);
+    _requireReviewNote(verified, srsId);
     if (verified == null || verified.noteId != current.noteId) {
       throw StateError('Source note identity changed after writing');
     }
@@ -651,22 +676,34 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     }
   }
 
-  /// 出处在复习里时按那条笔记自己的类型渲染（媒体进复习的媒体库）；否则交给 Anki。
+  /// 重读的快照必须还是复习里同一条笔记：位置变了（复习里没了、改由 Anki 回答，或换了一条）
+  /// 就不写，绝不把写入改投到别处。
+  static void _requireReviewNote(AnkiSourceNote? note, String srsId) {
+    if (note == null) return;
+    final AnkiSourceNoteLocation? at = note.location;
+    if (at is! _ReviewSourceNoteLocation || at.noteId != srsId) {
+      throw StateError('Source note location changed');
+    }
+  }
+
+  /// 出处在复习里时按那条笔记自己的类型渲染（媒体进复习的媒体库）；否则交给 [inner]。
   @override
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
-    final String? sourceId = context.sourceLink?.sourceId;
-    final String? srsId = sourceId == null ? null : _srsSourceNotes[sourceId];
-    if (srsId == null) {
+    final (AnkiSourceNote located, AnkiSourceNote? _) = await _locate(original);
+    final AnkiSourceNoteLocation? at = located.location;
+    if (at is! _ReviewSourceNoteLocation) {
       return inner.prepareSourceNoteFields(
+        original: located,
         rawPayloadJson: rawPayloadJson,
         context: context,
       );
     }
     return (await _requireMiner()).prepareFieldsFor(
-      noteId: srsId,
+      noteId: at.noteId,
       settings: await inner.loadSettings(),
       rawPayloadJson: rawPayloadJson,
       context: context,
@@ -865,4 +902,12 @@ Map<String, String> srsRepositionRoleFields(
     if (reading != null) 'ExpressionReading': note.field(reading),
     if (rank != null) 'FreqSort': note.field(rank),
   };
+}
+
+/// 出处笔记读自本机复习库里的 [noteId] 那条（[AnkiSourceNote.location]）：在本机，没有对端。
+class _ReviewSourceNoteLocation extends AnkiSourceNoteLocation {
+  const _ReviewSourceNoteLocation(this.noteId);
+
+  /// 复习笔记 id。
+  final String noteId;
 }

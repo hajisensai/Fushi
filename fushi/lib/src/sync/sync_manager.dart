@@ -29,6 +29,13 @@ import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        AdoptedProgressWrite,
+        DecidedAgainst,
+        ReaderCharAnchor,
+        ReaderProgressOutcome,
+        ReaderProgressStore;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/sync/epub_repackage.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -1162,21 +1169,20 @@ class SyncManager {
     // （host PUT 只持同步状态窄锁，不再排在整轮同步锁后），本机阅读器也可能刚存过
     // 进度。本地时间戳一变，这次导入的决策就作废：放弃落地、不记基线，下一轮按
     // 新的本地事实重新判定——绝不能用远端旧值盖掉它。
-    // BUG-3367：远端文件名里的戳截到未来余量内再落本端（毒戳不进本端）。
-    final int landedStamp = landedFileBoxProgressStamp(
-      remoteProgress.lastBookmarkModified,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    final bool landed = await _db.upsertReaderPositionIfUnchanged(
-      ReaderPositionsCompanion(
-        bookUid: Value(book.uid),
-        sectionIndex: Value(pos.sectionIndex),
-        normCharOffset: Value(pos.normCharOffset),
-        updatedAt: Value(landedStamp),
+    // 云进度文件只有分数，没有精确锚：写 -1，旧精确锚不残留（否则重开书按旧锚恢复）。
+    final ReaderProgressOutcome landed = await ReaderProgressStore(_db).commit(
+      AdoptedProgressWrite(
+        bookUid: book.uid,
+        sectionIndex: pos.sectionIndex,
+        normCharOffset: pos.normCharOffset,
+        charAnchor: ReaderCharAnchor.none,
+        // BUG-3367：远端文件名里的戳原样交出，进度仓截到未来余量内再落本端（毒戳不进
+        // 本端）；下面的基线照记远端原值。
+        sourceStamp: remoteProgress.lastBookmarkModified,
+        guard: DecidedAgainst(expectedLocalUpdatedAt),
       ),
-      expectedUpdatedAt: expectedLocalUpdatedAt,
     );
-    if (!landed) {
+    if (!landed.written) {
       return SyncBookResult(direction: SyncResult.skipped, title: book.title);
     }
 
@@ -1185,7 +1191,7 @@ class SyncManager {
     // value is the new common ancestor. (BUG-3367: when the remote stamp was a
     // poisoned future stamp the local copy is capped; the baseline still
     // records the remote value so the next round pushes the capped stamp back
-    // and heals the remote — see [landedFileBoxProgressStamp].) Record the baseline NOW, before the (network)
+    // and heals the remote — see [decideFileBoxProgress]'s file header.) Record the baseline NOW, before the (network)
     // stats/audio imports below, so a process kill in those trailing transfers
     // can never leave a stale baseline that a later sweep reads as a fork
     // (false "本地远端冲突" on app re-open). Two consecutive local Drift writes

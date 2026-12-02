@@ -30,25 +30,12 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const { engineFile, engineFiles } = require('../helpers/reader_engine_js.cjs');
+const { engineFile, engineFiles, installFushiSelection } = require('../helpers/reader_engine_js.cjs');
 // The grouping is one shared snippet inserted into every shell's
 // `window.fushiReader` literal (BUG-2917); each shell is tested with it attached.
 const gapSource = engineFile('part_ruby_gap');
 const source = engineFiles('core', 'mode_paginated', 'mode_continuous') + '\n' + gapSource;
 const vnSource = engineFiles('core', 'mode_vn') + '\n' + gapSource;
-const selectionSource = engineFile('selection');
-
-// 阅读器共享的切开 / 搬移保护（reader_selection_scripts.dart 的 __fushiLiveRanges 安装器），
-// 从工作区源码原样切出，与查词选区的 noteTextNodeSplit 一起装进每个 fake 阅读器。
-const liveRangesInstaller = (() => {
-  const src = selectionSource.replace(/\r/g, '');
-  const start = src.indexOf('if (!window.__fushiLiveRanges) {');
-  assert.ok(start >= 0, 'missing __fushiLiveRanges installer');
-  const endMarker = '\n  };\n}';
-  const end = src.indexOf(endMarker, start);
-  assert.ok(end > start, 'missing end of the __fushiLiveRanges installer');
-  return src.slice(start, end + endMarker.length);
-})();
 
 function extractMethod(name, from) {
   const re = new RegExp('\\n  ' + name + ': function\\([\\s\\S]*?\\n  \\},');
@@ -289,12 +276,13 @@ function baseTextNodes(root) {
   return out;
 }
 
-// 选区脚本那一侧：共享的切开 / 搬移保护 + 查词选区的拥有者（只取拆分换算入口；clearSelection
-// 照生产语义清掉「节点 + 偏移」状态——分页的 applySentenceAudioCues 包裹前先清选区）。
+// 选区脚本那一侧：selection.js 整份装进沙箱（共享的切开 / 搬移保护 __fushiLiveRanges 与查词
+// 选区的拥有者 fushiSelection 都是生产实现，经共用 helper 装，不按原文切方法）。clearSelection
+// 照生产语义只清「节点 + 偏移」状态（分页的 applySentenceAudioCues 包裹前先清选区），不碰
+// fake DOM 没有的选区高亮层。
 function installSelectionSide(sandbox) {
-  vm.runInContext(liveRangesInstaller, sandbox);
-  vm.runInContext('window.fushiSelection = {\n' + extractMethod('noteTextNodeSplit', selectionSource) +
-    ',\n  clearSelection: function() { this.selection = null; this.dragAnchor = null; }\n};', sandbox);
+  const selection = installFushiSelection(sandbox);
+  selection.clearSelection = function() { this.selection = null; this.dragAnchor = null; };
 }
 
 function makeReader(cueRoots) {

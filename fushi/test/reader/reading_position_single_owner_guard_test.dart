@@ -217,7 +217,14 @@ void main() {
       code,
       'Future<void> _persistPosition(ReadingAnchor anchor) async',
     );
-    expect(containsCodeLine(persist, 'await repo.save('), isTrue);
+    // 写库只经进度会话（单一进度仓，BUG-5655）。
+    expect(
+      containsCodeLine(
+        persist,
+        'final ReaderProgressOutcome outcome = await session.commit(',
+      ),
+      isTrue,
+    );
     expect(
       RegExp(r'_persistPosition\(').allMatches(code),
       hasLength(2),

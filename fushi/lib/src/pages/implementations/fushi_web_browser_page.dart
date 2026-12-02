@@ -24,10 +24,11 @@ import 'package:fushi/src/settings/settings_schema_web_browser.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
-    show GamepadButtonIntent, focusedEditableText;
+    show GamepadButtonIntent, focusedEditableText, resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
@@ -1589,11 +1590,13 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    final ShortcutAction? action = _appModel.shortcutRegistry.resolveKeyboard(
-      event.logicalKey,
-      modifiers: _pressedModifiers(),
-      scope: ShortcutScope.webBrowser,
-      physicalKey: focusedEditableText() == null ? event.physicalKey : null,
+    final ShortcutAction? action = _appModel.shortcutRegistry.resolve(
+      ShortcutSurface.webBrowser,
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: _pressedModifiers(),
+        physicalKey: focusedEditableText() == null ? event.physicalKey : null,
+      ),
     );
     if (action == null) return KeyEventResult.ignored;
     return runShortcut(action)
@@ -1604,17 +1607,23 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
   /// 手柄按钮（桌面轮询的 [GamepadButtonIntent]，Android 的 gameButton* 键事件经全局
   /// wrapper 汇合到同一 Intent）→ 注册表 `webBrowser` scope（反馈 wegu0vewts）。
   /// 返回 false 交回祖先 / GamepadService 的兜底（焦点导航、A 确认、B 返回上一级）。
-  /// 查词弹窗开着时一律让给弹窗的手柄兜底（词条导航 / 制卡 / 发音），与 SRS 复习页
-  /// 同义：浏览器动作（换标签、后退…）不该在弹窗盖着网页时从底下触发。
+  ///
+  /// 解析经 [resolveSurfaceGamepadButton] 按分派计划（[ShortcutSurface.webBrowser]）走，
+  /// 查词弹窗覆盖层的位置由计划决定，命中弹窗动作已在弹窗上执行完。页面层命中的
+  /// 浏览器动作在查词弹窗开着时不执行（执行体让路，与 SRS 复习页同义：换标签、后退…
+  /// 不该在弹窗盖着网页时从底下触发），返回 false 交给下一层——弹窗的手柄兜底。
   @visibleForTesting
   bool handleGamepadButton(GamepadButton button) {
+    final ({ShortcutAction action, bool ranOnPopup})? hit =
+        resolveSurfaceGamepadButton(
+          _appModel.shortcutRegistry,
+          ShortcutSurface.webBrowser,
+          button,
+        );
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
     if (_lookup.isOpen) return false;
-    final ShortcutAction? action = _appModel.shortcutRegistry.resolveGamepad(
-      button,
-      scope: ShortcutScope.webBrowser,
-    );
-    if (action == null) return false;
-    return runShortcut(action);
+    return runShortcut(hit.action);
   }
 
   /// WebView 持焦时键盘桥回传的 token → 注册表解析（与 Flutter 持焦同一条路）。
@@ -1622,10 +1631,9 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     if (!mounted || !isActive(tab)) return;
     final InputBinding? binding = InputBinding.fromBridgeToken(token);
     if (binding == null) return;
-    final ShortcutAction? action = _appModel.shortcutRegistry.resolveKeyboard(
-      binding.key,
-      modifiers: binding.modifiers,
-      scope: ShortcutScope.webBrowser,
+    final ShortcutAction? action = _appModel.shortcutRegistry.resolve(
+      ShortcutSurface.webBrowser,
+      KeyboardShortcutInput.binding(binding),
     );
     if (action != null) runShortcut(action);
   }

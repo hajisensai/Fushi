@@ -8,6 +8,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import '../../helpers/source_guard.dart';
 
@@ -45,13 +46,13 @@ void main() {
       }
     });
 
-    test('manga co-active 组内没有别的动作默认占 B，注册表解析到本动作', () {
+    test('manga 界面内没有别的动作默认占 B，注册表解析到本动作', () {
       final Map<ShortcutAction, ShortcutBindingSet> defaults =
           ShortcutDefaults.forPlatform(TargetPlatform.windows);
       final String token = const InputBinding(
         key: LogicalKeyboardKey.keyB,
       ).serialize();
-      for (final ShortcutScope scope in ShortcutScope.manga.coactiveScopes) {
+      for (final ShortcutScope scope in ShortcutSurface.manga.resolvedScopes) {
         for (final ShortcutAction action in ShortcutAction.actionsForScope(
           scope,
         )) {
@@ -68,10 +69,12 @@ void main() {
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
         ..loadDefaults(TargetPlatform.windows);
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyB,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.manga,
+        registry.resolve(
+          ShortcutSurface.manga,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyB,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.mangaToggleBookmark,
       );
@@ -130,10 +133,9 @@ void main() {
       final InputBinding? back = InputBinding.fromBridgeToken('Ctrl+KeyK');
       expect(back, isNotNull);
       expect(
-        registry.resolveKeyboard(
-          back!.key,
-          modifiers: back.modifiers,
-          scope: ShortcutScope.manga,
+        registry.resolve(
+          ShortcutSurface.manga,
+          KeyboardShortcutInput(back!.key, modifiers: back.modifiers),
         ),
         ShortcutAction.mangaToggleBookmark,
       );

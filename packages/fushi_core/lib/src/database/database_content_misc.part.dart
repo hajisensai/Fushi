@@ -863,7 +863,6 @@ mixin _FushiDbContentMisc
     int? gameSessionId,
     int? gameStartMs,
     int? gameEndMs,
-    String? gameDateKey,
   }) => transaction(() async {
     for (final StudySegmentsCompanion row in segments) {
       await (update(
@@ -875,17 +874,15 @@ mixin _FushiDbContentMisc
         studySegments,
       ).insertOnConflictUpdate(await _stampStudySegmentProfile(row));
     }
-    if (gameSessionId != null &&
-        gameStartMs != null &&
-        gameEndMs != null &&
-        gameDateKey != null) {
+    if (gameSessionId != null && gameStartMs != null && gameEndMs != null) {
       await (update(
         galgameSessions,
       )..where((t) => t.id.equals(gameSessionId))).write(
         GalgameSessionsCompanion(
           startMs: Value(gameStartMs),
           endMs: Value(gameEndMs),
-          dateKey: Value(gameDateKey),
+          // 日键随结束时刻重派生，与落库同一实现（BUG-5700）。
+          dateKey: Value(_FushiDbStatistics.galgameSessionDateKeyOf(gameEndMs)),
         ),
       );
     }
@@ -1565,7 +1562,7 @@ mixin _FushiDbContentMisc
   }
 
   /// 全部书的章状态：书 uid → (chapterKey → 行)。书架列书一次取完（同
-  /// `ReaderPositionRepository.findAllByBookUid` 的理由：逐本查是 N 次串行往返）。
+  /// `ReaderProgressStore.findAllByBookUid` 的理由：逐本查是 N 次串行往返）。
   /// 在线漫画的书架进度按章 `readAt` 算（BUG-4356），所以书架需要它。
   Future<Map<String, Map<String, MangaChapterStateRow>>>
   getAllMangaChapterStatesByBook() async {

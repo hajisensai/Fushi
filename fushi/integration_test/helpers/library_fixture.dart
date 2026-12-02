@@ -1,8 +1,8 @@
-import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
@@ -10,7 +10,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider/path_provider.dart';
-
 import 'package:fushi/main.dart' show FushiReaderApp;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi/src/media/media_item.dart' show MediaItem;

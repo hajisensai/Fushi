@@ -11,6 +11,7 @@ import 'package:fushi/src/media/manga/manga_ocr_settings_section.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_local_model_labels.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_model_downloads.dart';
+import 'package:fushi/src/model_assets/app_model_assets.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_settings_panel_kit.dart'
     show MangaPanelInfoButton;
@@ -25,6 +26,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/model_assets_test_support.dart';
 
 /// Fake 服务，模型状态与下载流可编程。
 class _FakeOcrService implements MangaOcrService {
@@ -72,7 +74,11 @@ class _FakeOcrService implements MangaOcrService {
     downloadCalls++;
     final StreamController<MangaOcrDownloadEvent>? scripted = downloadEvents;
     if (scripted != null) {
-      yield* scripted.stream;
+      // 逐个转发，不用 `yield*`：FakeAsync 里 `yield*` 转来的错误到不了带 cancelOnError
+      // 的订阅方（管理器），见 model_assets_test_support.dart。
+      await for (final MangaOcrDownloadEvent e in scripted.stream) {
+        yield e;
+      }
       ready = true;
       return;
     }
@@ -212,6 +218,7 @@ Widget _reduceMotion(BuildContext context, Widget? child) => MediaQuery(
 );
 
 void main() {
+  expectModelAssetsIdleAfterEachTest();
   Widget wrap(Widget child) {
     return ProviderScope(
       child: TranslationProvider(
@@ -714,6 +721,15 @@ void main() {
     expect(storedModel, 'manga_ctc');
     // 原模型那条下载仍挂在全局登记表上。
     expect(events.hasListener, isTrue);
+    // 换走后照样下完（也在用例体里收尾：安装跑在本用例的 FakeAsync 区里）。
+    await events.close();
+    await tester.pumpAndSettle();
+    expect(
+      modelAssets.isInstalling(
+        MangaOcrModelAsset.idOf(MangaOcrLocalModel.mangaCtc),
+      ),
+      isFalse,
+    );
   });
 
   testWidgets('download errors stop download without reporting ready', (
@@ -1169,7 +1185,6 @@ void main() {
     // 好几个 G。断言的是跨文件累计后的绝对字节数。
     final StreamController<MangaOcrDownloadEvent> events =
         StreamController<MangaOcrDownloadEvent>();
-    addTearDown(events.close);
     final _FakeOcrService service = _FakeOcrService(
       ready: false,
       downloadEvents: events,
@@ -1224,6 +1239,9 @@ void main() {
       ),
       findsOneWidget,
     );
+    // 在用例体里收尾：安装跑在本用例的 FakeAsync 区里，tearDown 里 close 等不到。
+    await events.close();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('未就绪时给出手动导入入口（下不动模型的用户唯一的出路）', (WidgetTester tester) async {

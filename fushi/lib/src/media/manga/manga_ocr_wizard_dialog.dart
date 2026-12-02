@@ -33,6 +33,8 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_run_error_text.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart'
+    show ModelAssetProgress;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -810,9 +812,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
   /// 只有一个选项的选择器是噪音；下面的下载入口照常保留。
   Widget _localModelSelector(ThemeData theme, bool busy) {
     final MangaOcrLocalModel selected = _engines.localModel!;
-    final MangaOcrModelDownloadProgress? progress = _downloads?.progressOf(
-      selected,
-    );
+    final ModelAssetProgress? progress = _downloads?.progressOf(selected);
     final List<MangaOcrLocalModel> models = platformMangaOcrLocalModels();
     return Column(
       mainAxisSize: MainAxisSize.min,

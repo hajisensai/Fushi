@@ -31,7 +31,8 @@ fushi_lints 的门：确认规则真的在跑、放行只走账本、账本只�
   2. 放行只走账本：作用域内的源文件里没有能压掉插件诊断的 ignore 注释；挂载点的
      analysis_options.yaml 没有关规则 / 改严重度 / include 仓库内文件；
   3. 规则作用域内的文件都落在挂了插件的包里，没被嵌套 analysis_options /
-     pubspec 或未登记的 exclude 挡在分析器之外；
+     pubspec 或未登记的 exclude 挡在分析器之外；声明管全部挂载点的账本
+     （coversEveryMount），作用域与真实挂载点一一对应；
   4. 只减不增：账本（lib/src/ledger/）能脱离依赖单独求值；相对 --base，豁免总额
      不变大、管的 kind 不变少、作用域不收窄、不把已有文件划成不计数；
   5. 哨兵：对每个挂载点的探针文件跑 dart analyze（一次进程），断言插件报回的
@@ -66,6 +67,7 @@ Future<void> main(List<String> args) async {
   final List<String> problems = <String>[
     ...tableProblems(repoRoot, rules, ledgers),
     ...survey.problems,
+    ...everyMountScopeProblems(survey.mounted, ledgers),
   ];
 
   final Set<String> codeNames = pluginCodeNames(rules);

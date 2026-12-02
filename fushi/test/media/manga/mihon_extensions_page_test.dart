@@ -43,7 +43,7 @@ void main() {
       rootDirectory: root,
       runtime: _PageRuntime(),
     );
-    await manager.reload();
+    await manager.ensureLocalReady();
     manager.available = <MihonAvailableExtension>[
       _extension(
         name: 'フェイト Extension',
@@ -112,7 +112,8 @@ void main() {
         runtime: _PageRuntime(),
       );
       manager = blocking;
-      await manager.reload();
+      // 本地就绪有真实文件 IO：在 fake async 里跑会挂住，交给真异步。
+      await tester.runAsync(manager.ensureLocalReady);
       manager.available = <MihonAvailableExtension>[
         _extension(
           name: 'Slow extension',
@@ -376,7 +377,7 @@ void main() {
     );
     await tester.pump();
 
-    // 300 个扩展超过 kMihonStoreAutoCollapseThreshold，仓库分组默认收起，
+    // 300 个扩展超过 kExtensionStoreAutoCollapseThreshold，仓库分组默认收起，
     // 先展开才能验证「展开后仍然是懒建的」——这才是本守卫真正要咬的东西。
     await tester.tap(
       find.byKey(
@@ -470,8 +471,10 @@ class _BlockingActionManager extends MihonManager {
   int prepareCalls = 0;
   Completer<MihonInstallProposal> _pending = Completer<MihonInstallProposal>();
 
+  // 只替换占用之后的下载 + 校验：占用仍由真实的 prepareStoreInstall 在入口拿，
+  // 连点 / 离开再进时按钮的禁用态走的是生产路径。
   @override
-  Future<MihonInstallProposal> prepareStoreInstall(
+  Future<MihonInstallProposal> stageStoreInstall(
     MihonAvailableExtension extension,
   ) {
     prepareCalls++;

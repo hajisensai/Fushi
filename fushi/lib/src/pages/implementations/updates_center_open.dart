@@ -7,19 +7,20 @@
 /// 走应用内检查 + 下载安装。这里没有 `launchUrl`——「更新」不该把人送出 app。
 library;
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async' show unawaited;
 import 'dart:io' show Platform;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:fushi_core/fushi_core.dart'
     show FushiDatabase, UpdateFeedEntryRow;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
+import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart'
+    show openOnlineSourceExtensions;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/debug_pulse_panel.dart';
 import 'package:fushi/src/pages/implementations/updates_center_page.dart';
@@ -164,6 +165,10 @@ Future<void> openUpdateFeedEntry(
               MihonExtensionsPage(manager: animeAppModel.animeMihonManager),
         ),
       );
+    case UpdateFeedKind.novelExtension:
+      // 小说插件扩展目录（与「浏览 › 扩展 › 小说」同一页）。合规 / 平台门外不开。
+      if (!OnlineSourceKind.novel.isAvailable || !context.mounted) return;
+      openOnlineSourceExtensions(context, OnlineSourceKind.novel);
     case UpdateFeedKind.appRelease:
       // app 新版本走应用内更新：检查 → 「发现新版本」对话框 → 下载 + 安装。
       // detailJson 里的 releaseUrl 只是投递时的元数据，**不是**落点——把用户丢

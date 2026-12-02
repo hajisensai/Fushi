@@ -30,15 +30,14 @@
 /// and no path to the user's download is kept.
 library;
 
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart'
     show kLocalOnnxSignaturePrefix;

@@ -41,9 +41,9 @@ void main() {
     );
     expect(helper, contains('ReaderFushiSource.kHost'));
     expect(helper, contains("uri.path.startsWith('/epub/')"));
-    expect(helper, contains('p.canonicalize(_extractDir!)'));
-    expect(helper, contains('p.isWithin'));
-    expect(helper, contains('File(filePath)'));
+    // 越界判据只在 EpubExtractRoot.resolve 里（见 epub_path_resolution_guard_test）。
+    expect(helper, contains('root.resolve(epubPath)?.file'));
+    expect(helper, isNot(contains('p.isWithin')));
     expect(helper, contains('file.existsSync()'));
 
     final String viewer = _functionSource(
