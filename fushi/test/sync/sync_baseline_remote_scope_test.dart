@@ -18,6 +18,7 @@ import 'package:fushi/src/sync/sync_baseline_scope.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 
 FushiDatabase _memDb() {
@@ -319,14 +320,17 @@ void main() {
           await progressBaselineStorageFor(db, backend);
       final String expected = remoteScopedKey(
         'progress__fushiServer',
-        InterconnectScopeIdentity.credential('scope-token').tag,
+        HostIdentity.credentialTagOf('scope-token'),
       );
       expect(got.storageDimension, expected);
       expect(got.hostPin, isNotNull);
       expect(got.hostPin!.hostId, isNull);
       expect(
         got.hostPin!.identity,
-        InterconnectScopeIdentity.credential('scope-token'),
+        HostIdentity.credentialScope(
+          credential: 'scope-token',
+          addressKey: 'http://127.0.0.1:9',
+        ),
       );
       expect(await db.getSyncBaselinesForDimension(expected), <String, int>{
         'book-1': 5,

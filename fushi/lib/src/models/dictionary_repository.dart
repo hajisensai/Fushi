@@ -10,6 +10,7 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteLookupDictionaryConfig;
 
 import 'package:fushi/src/startup/exit_flush_registry.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/sync_repository.dart'
     show SyncRepository, remoteDictionaryLookupHostIdsOf;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -441,7 +442,8 @@ class DictionaryRepository {
     return (order: nextDictionaryOrder, hiddenLanguages: const <String>[]);
   }
 
-  /// 「下载到本机」刚把 [hostId] 上的 [name] 装进本机之后：本机这一行接替那条目录行
+  /// 「下载到本机」刚把 [scope] 那台 host 上的 [name] 装进本机之后（键经
+  /// `SyncRepository.updateHostKeyedState` 规范化，与目录行同一口径）：本机这一行接替那条目录行
   /// 的 `order` 与开关（同 [placementForImport] 对文件导入的规则）。
   ///
   /// 下载走的是同步包导入（`SyncAssetPackageService.importDictionaryPackage`），包里
@@ -449,10 +451,11 @@ class DictionaryRepository {
   /// 另一个配置，照搬会让这本词典跳到管理页的随机位置。这里按本机目录行改写这两列
   /// （折叠 / 语言覆盖照原样写回），没有目录行（还没刷新过）就不动。返回是否改了。
   static Future<bool> adoptCatalogPlacement(
-    FushiDatabase db, {
-    required String hostId,
+    HostKeyedScope scope, {
     required String name,
   }) async {
+    final FushiDatabase db = scope.db;
+    final String hostId = scope.key;
     RemoteDictionaryMetaRow? catalogRow;
     for (final RemoteDictionaryMetaRow r
         in await db.getAllRemoteDictionaryMetadata()) {
@@ -734,7 +737,7 @@ class DictionaryRepository {
       await _db.getAllRemoteDictionaryMetadata(),
     )..sort(_compareRemoteRows);
     final Set<String> hosts = remoteDictionaryLookupHostIdsOf(
-      await SyncRepository(_db).getFushiClientUrls(),
+      await SyncRepository(_db).getHostIdentityBook(),
     );
     return (rows: rows, hosts: hosts);
   }
@@ -2199,7 +2202,7 @@ class RemoteDictionaryHostSource {
     required this.catalog,
   });
 
-  /// [remoteDictionaryHostIdOf] 口径的 host 身份。
+  /// [HostIdentity.key]（host 身份）。
   final String hostId;
 
   /// 展示名（配对记下的设备名，没有时用地址）。

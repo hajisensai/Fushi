@@ -33,7 +33,7 @@ import 'package:fushi_engine/sync/interconnect_source_share.dart';
 import 'package:fushi/src/sync/interconnect_source_share_sync.dart'
     show SourceShareRemote;
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
-import 'package:fushi_engine/sync/sync_channel_scope.dart' show syncRemoteTag;
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:fushi/src/sync/interconnect_package_download.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
@@ -57,6 +57,7 @@ import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
@@ -278,17 +279,75 @@ class InterconnectSyncBackend extends SyncBackend
         SourceShareRemote {
   InterconnectSyncBackend._({FushiProbe? probe})
     : _probe = probe ?? _defaultFushiProbe,
-      _candidateFilter = null;
+      _candidateFilter = null {
+    _followPairingWrites();
+  }
   static final InterconnectSyncBackend instance = InterconnectSyncBackend._();
 
-  /// Test seam: inject a fake reachability probe.
+  /// Test seam: inject a fake reachability probe. [followPairingWrites] 同单例：
+  /// 跟随配对列表写入（[_followPairingWrites]）；测试实例默认不挂，免得静态广播上
+  /// 留下指向已关库的监听者。
   @visibleForTesting
-  InterconnectSyncBackend.withProbe(FushiProbe probe)
-    : _probe = probe,
-      _candidateFilter = null;
+  InterconnectSyncBackend.withProbe(
+    FushiProbe probe, {
+    bool followPairingWrites = false,
+  }) : _probe = probe,
+       _candidateFilter = null {
+    if (followPairingWrites) _followPairingWrites();
+  }
 
-  /// 只连**一台** host 的会话（[hostId] 按 [remoteDictionaryHostIdOf] 口径：配对记下的
-  /// hostId，老条目退到地址）。
+  /// 配对列表每次落盘（[SyncRepository.fushiClientUrlsRevision]，含后台地址学习补上
+  /// hostId）都按最近一次 [_loadConfig] 的仓库重读配置：会话身份（[_activeHostIdentity]
+  /// / [_scopeIdentity]）由 [_loadConfig] 按新账本重算，不停在选路那一刻。单例与进程
+  /// 同寿，从不摘掉；一次性实例（[InterconnectSyncBackend.scopedToHost]）不挂。
+  void _followPairingWrites() {
+    void listener() {
+      final SyncRepository? repo = _learnRepo;
+      if (repo == null) return;
+      unawaited(_reloadAfterPairingWrite(repo));
+    }
+
+    _pairingWriteListener = listener;
+    SyncRepository.fushiClientUrlsRevision.addListener(listener);
+  }
+
+  /// 配对写入后重读配置；读失败不沿用旧账本上的会话身份：作废会话、记下「配置待重读」
+  /// （[_pairingReloadFailed]），下一次选路（[_resolveSession]）先重读，再读不到就让选路
+  /// 本身失败，不拿旧身份继续按 host 记账。
+  Future<void> _reloadAfterPairingWrite(SyncRepository repo) async {
+    try {
+      await _loadConfig(repo);
+    } on Exception catch (e, stack) {
+      _pairingReloadFailed = true;
+      _sessionResolved = false;
+      _resolveFlight = null;
+      sessionIdentityRevision.value++;
+      ErrorLogService.instance.log(
+        'InterconnectSyncBackend.reloadAfterPairingWrite',
+        e,
+        stack,
+      );
+    }
+  }
+
+  /// 配对写入后的重读失败过（[_reloadAfterPairingWrite]），会话身份已作废；下一次
+  /// [_loadConfig] 成功时清掉。
+  bool _pairingReloadFailed = false;
+
+  /// [_followPairingWrites] 挂上的监听者（没挂 = null）。
+  VoidCallback? _pairingWriteListener;
+
+  /// 测试收尾：摘掉 `withProbe(followPairingWrites: true)` 挂上的监听者。
+  @visibleForTesting
+  void stopFollowingPairingWrites() {
+    final VoidCallback? listener = _pairingWriteListener;
+    if (listener == null) return;
+    SyncRepository.fushiClientUrlsRevision.removeListener(listener);
+    _pairingWriteListener = null;
+  }
+
+  /// 只连**一台** host 的会话（[hostId] 是 [HostIdentity.key]：配对记下 / 认领到的
+  /// hostId，学不到 hostId 的老条目是它的地址伪 id）。
   ///
   /// [instance] 是进程级单例，选路跟着「哪台先答」走（[_ensureResolved]），所以它
   /// 回答不了「把这本词典推到**那台**服务器」。这里与 [InterconnectPostTransport]
@@ -301,8 +360,9 @@ class InterconnectSyncBackend extends SyncBackend
   /// 跑（[syncChannelScopeOf] 按类型给槽位）。
   InterconnectSyncBackend.scopedToHost(String hostId, {FushiProbe? probe})
     : _probe = probe ?? _defaultFushiProbe,
-      _candidateFilter = ((FushiClientUrl candidate) =>
-          remoteDictionaryHostIdOf(candidate) == hostId);
+      _candidateFilter =
+          ((FushiClientUrl candidate, HostIdentityBook<FushiClientUrl> book) =>
+              book.identityOf(candidate)?.key == hostId);
 
   /// How long to wait for a single address probe before treating it as
   /// unreachable and trying the next candidate. Short so LAN-first failover
@@ -411,9 +471,20 @@ class InterconnectSyncBackend extends SyncBackend
 
   /// 已启用之外再筛一道候选（[InterconnectSyncBackend.scopedToHost]）；null = 全部
   /// 已启用地址都是候选（单例）。
-  final bool Function(FushiClientUrl candidate)? _candidateFilter;
+  final bool Function(
+    FushiClientUrl candidate,
+    HostIdentityBook<FushiClientUrl> book,
+  )?
+  _candidateFilter;
   List<FushiClientUrl> _candidates = const <FushiClientUrl>[];
   String? _token;
+
+  /// 最近一次 [_loadConfig] 读到的全部配对地址（含未启用）+ 全局凭据：本会话所有
+  /// 身份判定（会话身份、基线作用域、[scopedToHost] 的筛选）都从这一本账出。
+  HostIdentityBook<FushiClientUrl> _book = HostIdentityBook<FushiClientUrl>(
+    const <FushiClientUrl>[],
+    fallbackToken: null,
+  );
   bool _sessionResolved = false;
 
   // ── 选路失败退避 ────────────────────────────────────────────────────────────
@@ -506,11 +577,11 @@ class InterconnectSyncBackend extends SyncBackend
   /// 对端活着，退避作废。
   void _onPeerReachability(FushiClientUrl candidate, bool reached) {
     if (!reached || _resolveRetryAt == null) return;
-    final String? hostId = candidate.hostId;
+    final HostIdentity? host = _book.identityOf(candidate);
     final String persisted = interconnectPersistedUrl(candidate.url);
     final bool ours = _candidates.any(
       (FushiClientUrl u) =>
-          (hostId != null && hostId.isNotEmpty && u.hostId == hostId) ||
+          (host != null && _book.identityOf(u) == host) ||
           interconnectPersistedUrl(u.url) == persisted,
     );
     if (ours) resetResolveBackoff();
@@ -581,6 +652,10 @@ class InterconnectSyncBackend extends SyncBackend
   /// 对上配对记录里的 host 展示名（反馈 nvlhtczbro）。
   String? get resolvedHostBaseUrl => _ops?.baseUrl;
 
+  /// 当前会话已选定的 host 的身份（[HostIdentity.key]，与 [connectedHostIdentity] 同
+  /// 一个值）；未解析 = null。不发请求。
+  String? get resolvedHostIdentity => _ops == null ? null : _activeHostIdentity;
+
   /// BUG-891：当前选中 host 的 TOFU 钉扎证书 SHA-256 指纹（`aa:bb:..`），供制卡把它
   /// 下发给 ffmpeg 的 `-tls_pin_sha256` 以按指纹接受自签流。http 主机 / 未解析 = null。
   String? get activeFingerprintSha256 => _activeFingerprint;
@@ -603,50 +678,34 @@ class InterconnectSyncBackend extends SyncBackend
 
   // ── 基线作用域（BUG-4434）──────────────────────────────────────────────────
 
-  /// 会话所连 host 的基线作用域（[interconnectScopeIdentityOf]）：选中候选的
-  /// hostId；老条目（无 hostId）认得出是哪台带 hostId 的 host 时取那台的，认不出时
-  /// 按它实际使用的配对凭据分槽（URL 不是 host 身份，见取舍 T6；凭据是签发它的那台
-  /// host 才认的随机值）。
-  InterconnectScopeIdentity? _scopeIdentity;
+  /// 会话所连 host 的身份（[HostIdentity.of]）：选中候选的 hostId；老条目（无
+  /// hostId）认得出是哪台带 hostId 的 host 时取那台的，认不出时按它实际使用的配对
+  /// 凭据归一台（URL 不是 host 身份，见取舍 T6；凭据是签发它的那台 host 才认的随机值）。
+  /// 基线作用域、会话身份（[connectedHostIdentity]）都是它。
+  HostIdentity? _scopeIdentity;
 
   /// [_scopeIdentity] 每变一次（含首次解析）自增。[InterconnectHostPin] 记下取 pin 时
   /// 的值：同一作用域来回切换（a → b → a）也认得出中途换过 host。
   int _hostScopeSerial = 0;
 
-  InterconnectScopeIdentity? _scopeIdentityOf(FushiClientUrl candidate) =>
-      interconnectScopeIdentityOf(
-        candidate,
-        _candidates,
-        fallbackToken: _token,
-      );
-
   /// 先 [_ensureResolved]，再给出当前会话的基线作用域与旧无后缀基线的领养决定。
-  /// 候选按 [interconnectScopeIdentityOf] 归到 host：全部候选只有一个作用域（单 host，
-  /// 含只有老条目的单 host）→ 旧行搬给它（move）；多个 → 旧行来源不可考，删（discard）。
-  /// 当前作用域是 hostId 时，同一台 host 的候选所用凭据曾经的凭据作用域（老条目学到
-  /// hostId 之前写的）也并进来（[InterconnectHostScope.predecessorTags]）。不发额外请求
-  /// （只读内存里的候选与已解析会话）。测试替身可覆写。
+  /// 已启用候选按 [HostIdentity.of] 归到 host：只有一个身份（单 host，含只有老条目的
+  /// 单 host）→ 旧行搬给它（move）；多个 → 旧行来源不可考，删（discard）。同一台 host
+  /// 学到 / 认领到 hostId 之前写在凭据作用域槽里的基线，配对列表加载 / 写入时已由键
+  /// 归并（`host_keyed_state.dart`）并进 hostId 槽，这里不再管。不发额外请求（只读内存
+  /// 里的候选与已解析会话）。测试替身可覆写。
   Future<InterconnectHostScope> liveHostScope() async {
     await _ensureResolved();
-    final InterconnectScopeIdentity? current = _scopeIdentity;
-    final Set<InterconnectScopeIdentity> hosts = <InterconnectScopeIdentity>{};
-    final Set<String> predecessors = <String>{};
-    for (final FushiClientUrl c in _candidates) {
-      final InterconnectScopeIdentity? id = _scopeIdentityOf(c);
-      if (id == null) continue;
-      hosts.add(id);
-      if (current?.hostId == null || id != current) continue;
-      final String? token = interconnectTokenFor(c, _token);
-      if (token != null) {
-        predecessors.add(InterconnectScopeIdentity.credential(token).tag);
-      }
-    }
+    final HostIdentity? current = _scopeIdentity;
+    final Set<HostIdentity> hosts = <HostIdentity>{
+      for (final FushiClientUrl c in _candidates)
+        if (_book.identityOf(c) case final HostIdentity id) id,
+    };
     return InterconnectHostScope(
       pin: InterconnectHostPin(identity: current, serial: _hostScopeSerial),
       adoption: hosts.length <= 1
           ? LegacyBaselineAdoption.move
           : LegacyBaselineAdoption.discard,
-      predecessorTags: predecessors.toList(growable: false),
     );
   }
 
@@ -680,9 +739,9 @@ class InterconnectSyncBackend extends SyncBackend
   /// 作用域不变时与真实选路一致，不算换 host。
   @visibleForTesting
   void debugSwitchHostScope(String? hostId) {
-    final InterconnectScopeIdentity? next = hostId == null
+    final HostIdentity? next = hostId == null
         ? null
-        : InterconnectScopeIdentity.host(hostId);
+        : HostIdentity.hostId(hostId);
     if (_hostScopeSerial != 0 && next == _scopeIdentity) return;
     _scopeIdentity = next;
     _hostScopeSerial++;
@@ -789,12 +848,27 @@ class InterconnectSyncBackend extends SyncBackend
   @override
   Future<String?> get currentEmail async => 'hibiki';
 
+  /// [_loadConfig] 的发起序号与已落地序号：并发的两次读取（restoreAuth 与写入广播）
+  /// 只让后发起的那次生效，先发起的晚到时不拿旧账本盖新账本。
+  int _loadSerial = 0;
+  int _appliedLoadSerial = 0;
+
   Future<void> _loadConfig(SyncRepository repo) async {
-    final bool Function(FushiClientUrl candidate)? filter = _candidateFilter;
-    final List<FushiClientUrl> candidates = (await repo.getFushiClientUrls())
-        .where((FushiClientUrl u) => u.enabled && (filter == null || filter(u)))
+    final int serial = ++_loadSerial;
+    final HostIdentityBook<FushiClientUrl> book = await repo
+        .getHostIdentityBook();
+    if (serial < _appliedLoadSerial) return;
+    _appliedLoadSerial = serial;
+    _pairingReloadFailed = false;
+    final bool Function(FushiClientUrl, HostIdentityBook<FushiClientUrl>)?
+    filter = _candidateFilter;
+    final List<FushiClientUrl> candidates = book.rows
+        .where(
+          (FushiClientUrl u) =>
+              u.enabled && (filter == null || filter(u, book)),
+        )
         .toList();
-    final String? token = await repo.getFushiClientToken();
+    final String? token = book.fallbackToken;
     // BUG-1183：这里原本无条件 `_sessionResolved = false`，而 [restoreAuth] 又是每个
     // 消费方（书架 / 视频页 / 首页 dashboard）取 client 的必经之路，且本类是**单例**。
     // 净效果：每切一次页面就把已经探明可达的地址作废一次，下一次网络操作要重跑
@@ -818,7 +892,37 @@ class InterconnectSyncBackend extends SyncBackend
     }
     _candidates = candidates;
     _token = token;
+    _book = book;
     _learnRepo = repo;
+    // 会话没作废（启用地址 / 指纹 / 凭据都没变）时，已选候选的**身份**仍可能变了：
+    // 后台地址学习给它补上了 hostId、另一行的 hostId 让它被认领、凭据作用域的规范键随
+    // 老地址增删而变。配对写口已在同一事务里把旧键名下的状态并进新键（批 3 B5），会话
+    // 身份必须跟着换到新键，否则此后按 host 记账的写入（词典目录、来源账本、复习目录）
+    // 继续落在旧键上，成为孤儿。
+    final FushiClientUrl? active = _activeCandidate;
+    if (_sessionResolved && active != null) {
+      for (final FushiClientUrl c in candidates) {
+        if (c.url == active.url) {
+          _adoptActiveCandidate(c);
+          break;
+        }
+      }
+    }
+  }
+
+  /// 会话落在 [chosen] 上：按当前账本定它的身份（[HostIdentity.of]，唯一口径——会话
+  /// 身份、词典目录 / 查词过滤、基线作用域同出一处），身份变了（含首次）自增
+  /// [_hostScopeSerial]，在途的钉住调用经 [checkHostPin] 放弃（BUG-4434）。同一台 host
+  /// 的地址之间切换（同 hostId，或同一份配对凭据的老条目）不算变。[chosen] 必有凭据，
+  /// 身份必非 null。
+  void _adoptActiveCandidate(FushiClientUrl chosen) {
+    final HostIdentity scopeId = _book.identityOf(chosen)!;
+    _activeHostIdentity = scopeId.key;
+    _activeCandidate = chosen;
+    if (_hostScopeSerial == 0 || scopeId != _scopeIdentity) {
+      _scopeIdentity = scopeId;
+      _hostScopeSerial++;
+    }
   }
 
   /// 选路成功后用来学习 host 地址集的仓库（最近一次 [_loadConfig] 的那个）。
@@ -940,6 +1044,8 @@ class InterconnectSyncBackend extends SyncBackend
   /// 调用（单飞）。
   Future<void> _resolveSession() async {
     if (_sessionResolved) return;
+    final SyncRepository? staleRepo = _pairingReloadFailed ? _learnRepo : null;
+    if (staleRepo != null) await _loadConfig(staleRepo);
     if (!_hasAnyCredential) {
       throw SyncAuthError(
         'Fushi server credentials not configured',
@@ -983,17 +1089,7 @@ class InterconnectSyncBackend extends SyncBackend
       clearCache();
     }
     _registerPinnedNativeOrigin(normalized, chosen.fingerprintSha256);
-    // 与词典目录 / 查词过滤同一口径（[remoteDictionaryHostIdOf]：空串 hostId 当没有，
-    // 退到去掉结尾 `/` 的地址），同步编排的词典阶段拿到的身份才能与目录行对上。
-    _activeHostIdentity = remoteDictionaryHostIdOf(chosen);
-    _activeCandidate = chosen;
-    // 基线作用域（BUG-4434）：选中候选的作用域变了（含首次）才算换 host。同一台
-    // host 的地址之间切换（同 hostId，或同一份配对凭据的老条目）不算。
-    final InterconnectScopeIdentity? scopeId = _scopeIdentityOf(chosen);
-    if (_hostScopeSerial == 0 || scopeId != _scopeIdentity) {
-      _scopeIdentity = scopeId;
-      _hostScopeSerial++;
-    }
+    _adoptActiveCandidate(chosen);
     _sessionResolved = true;
     final SyncRepository? repo = _learnRepo;
     if (repo != null) {
@@ -1054,6 +1150,10 @@ class InterconnectSyncBackend extends SyncBackend
     _ops = null;
     _candidates = const <FushiClientUrl>[];
     _token = null;
+    _book = HostIdentityBook<FushiClientUrl>(
+      const <FushiClientUrl>[],
+      fallbackToken: null,
+    );
     _sessionResolved = false;
     _resolveFlight = null;
     _activeCandidate = null;
@@ -4951,131 +5051,25 @@ class InterconnectSyncBackend extends SyncBackend
   }
 }
 
-/// 候选 [candidate] 的基线作用域 id（BUG-4434）：它自己的 hostId；老条目（无
-/// hostId）按「是否与某条带 hostId 的候选同一台 host」认领那台的 hostId，认不出 →
-/// null（由 [interconnectScopeIdentityOf] 退到凭据作用域）。纯函数。
-///
-/// 同一台 host 常常一条地址带 hostId（配对 / 学习的锚点）、一条没有（手输的 DDNS
-/// 等 host 不公布的名字）。只看候选自己的 hostId 会把同一台 host 的基线拆成两槽：
-/// 换网走另一条地址就拿另一槽的旧基线判定，两端都「偏离基线」而反复判冲突、实时
-/// 上报 held；两条地址之间故障切换还被当成换 host（评审 compat-1 / correctness-3）。
-///
-/// 认领判据（都只用本机已存的配对事实，不发请求）：
-/// - 两边都钉了证书指纹：相等 → 同一台（指纹 = host 私钥）；不等 → 不是同一台，
-///   不再看凭据。
-/// - 否则看实际使用的凭据（[interconnectTokenFor]，行内 token 优先、回落全局键）：
-///   相等 → 同一台。token 是 host 按设备签发的随机值，另一台 host 不认，所以会话能
-///   用这份凭据同步的老条目只可能是签发它的那台。残留：用户给两台 host 手动配了
-///   同一个 token 且都没钉指纹时，会被当成同一台。
-/// - 认领到的 hostId 必须唯一；与多台 host 都对得上（来源不可考）→ null。
-String? interconnectScopeHostIdOf(
-  FushiClientUrl candidate,
-  List<FushiClientUrl> candidates, {
-  required String? fallbackToken,
-}) {
-  String? idOf(FushiClientUrl c) {
-    final String? id = c.hostId;
-    return (id == null || id.isEmpty) ? null : id;
-  }
-
-  final String? own = idOf(candidate);
-  if (own != null) return own;
-  final String? fp = candidate.fingerprintSha256;
-  final String? token = interconnectTokenFor(candidate, fallbackToken);
-  final Set<String> matched = <String>{};
-  for (final FushiClientUrl c in candidates) {
-    final String? id = idOf(c);
-    if (id == null) continue;
-    final String? cFp = c.fingerprintSha256;
-    if (fp != null && fp.isNotEmpty && cFp != null && cFp.isNotEmpty) {
-      if (fingerprintEquals(fp, cFp)) matched.add(id);
-      continue;
-    }
-    if (token != null && interconnectTokenFor(c, fallbackToken) == token) {
-      matched.add(id);
-    }
-  }
-  return matched.length == 1 ? matched.single : null;
-}
-
-/// 候选 [candidate] 的基线作用域（BUG-4434）：[interconnectScopeHostIdOf] 认得出
-/// hostId → 那台 host；认不出（老条目：配对早于 host 公布 hostId 的版本、或明文 http
-/// 地址从不学习 hostId）→ 按它实际使用的配对凭据（[interconnectTokenFor]）分槽；连
-/// 凭据都没有（这条地址用不了）→ null。纯函数。
-///
-/// 凭据作身份的依据：token 是 host 用 `Random.secure` 生成的 256 位随机值，按设备
-/// 签发（v2）或 host 自己的接入密钥（v1），另一台 host 不认，所以会话能用这份凭据
-/// 同步的老条目只可能连着签发它的那台；同一台 host 的多条老地址（同一份凭据）落同一
-/// 槽，地址之间切换不算换 host。凭据只经 [syncRemoteTag] 截断哈希进内存与库，不存
-/// 明文。代价：重新配对换了 token 就换槽（首轮两端不同的条目判一次冲突，不丢数据）。
-/// 残留：两台 host 认同一份凭据（用户手动给两台配了同一个接入密钥、或拿一台的备份
-/// 恢复出另一台）时仍会被当成同一台。
-InterconnectScopeIdentity? interconnectScopeIdentityOf(
-  FushiClientUrl candidate,
-  List<FushiClientUrl> candidates, {
-  required String? fallbackToken,
-}) {
-  final String? hostId = interconnectScopeHostIdOf(
-    candidate,
-    candidates,
-    fallbackToken: fallbackToken,
-  );
-  if (hostId != null) return InterconnectScopeIdentity.host(hostId);
-  final String? token = interconnectTokenFor(candidate, fallbackToken);
-  return token == null ? null : InterconnectScopeIdentity.credential(token);
-}
-
-/// 一台 host 在基线表里的身份（BUG-4434）：它的 hostId，或（认不出 hostId 的老
-/// 条目）它签发的配对凭据的截断哈希。见 [interconnectScopeIdentityOf]。
-@immutable
-class InterconnectScopeIdentity {
-  const InterconnectScopeIdentity.host(String this.hostId)
-    : credentialTag = null;
-
-  InterconnectScopeIdentity.credential(String token)
-    : hostId = null,
-      credentialTag = syncRemoteTag('fushiServer-credential\n$token');
-
-  /// host 自报的稳定设备 id；凭据作用域为 null。
-  final String? hostId;
-
-  /// 凭据作用域的标签（凭据的截断哈希）；hostId 作用域为 null。
-  final String? credentialTag;
-
-  /// 基线维度的远端标签（[remoteScopedKey] 的后缀）。
-  String get tag =>
-      hostId != null ? syncRemoteTag('fushiServer\n$hostId') : credentialTag!;
-
-  @override
-  bool operator ==(Object other) =>
-      other is InterconnectScopeIdentity &&
-      other.hostId == hostId &&
-      other.credentialTag == credentialTag;
-
-  @override
-  int get hashCode => Object.hash(hostId, credentialTag);
-
-  @override
-  String toString() =>
-      hostId != null ? 'host:$hostId' : 'credential:$credentialTag';
-}
-
 /// 一个互联会话所连 host 的基线作用域（BUG-4434）。
 ///
-/// [identity] 是那台 host 的作用域（[interconnectScopeIdentityOf]）；null 只出现在
-/// 测试替身（无作用域，用无后缀维度）。[serial] 是取 pin 时会话的作用域计数，同一
-/// 作用域中途换走又换回也认得出来。
+/// [identity] 是那台 host 的身份（[HostIdentity.of]）；null 只出现在测试替身（无
+/// 作用域，用无后缀维度）。[serial] 是取 pin 时会话的作用域计数，同一作用域中途换走
+/// 又换回也认得出来。
 class InterconnectHostPin {
   const InterconnectHostPin({required this.identity, required this.serial});
 
-  final InterconnectScopeIdentity? identity;
+  final HostIdentity? identity;
   final int serial;
 
-  /// 作用域是 hostId 时的 hostId；凭据作用域 / 无作用域为 null。
-  String? get hostId => identity?.hostId;
+  /// 身份是 hostId 时的 hostId；凭据作用域 / 无作用域为 null。
+  String? get hostId => switch (identity) {
+    HostIdIdentity(:final String hostId) => hostId,
+    _ => null,
+  };
 
   /// 基线维度的远端标签；无作用域为 null（用无后缀维度）。
-  String? get tag => identity?.tag;
+  String? get tag => identity?.baselineTag;
 
   @override
   bool operator ==(Object other) =>
@@ -5104,19 +5098,10 @@ enum LegacyBaselineAdoption {
 
 /// [InterconnectSyncBackend.liveHostScope] 的结果。
 class InterconnectHostScope {
-  const InterconnectHostScope({
-    required this.pin,
-    required this.adoption,
-    this.predecessorTags = const <String>[],
-  });
+  const InterconnectHostScope({required this.pin, required this.adoption});
 
   final InterconnectHostPin pin;
   final LegacyBaselineAdoption adoption;
-
-  /// 同一台 host 先前用过的作用域标签：当前作用域是 hostId 时，这台 host 的候选
-  /// 所用凭据的凭据作用域（老条目学到 hostId / 与带 hostId 的地址归组之前写的基线）。
-  /// 绑定时逐行并入当前作用域（见 `ensureBaselinesAdopted`）。
-  final List<String> predecessorTags;
 }
 
 /// 会话在钉住之后换了 host（BUG-4434）：用旧 host 的基线对新 host 判定会把另一台
@@ -5128,7 +5113,7 @@ class InterconnectHostChangedException implements Exception {
   });
 
   final InterconnectHostPin expected;
-  final InterconnectScopeIdentity? actual;
+  final HostIdentity? actual;
 
   @override
   String toString() =>

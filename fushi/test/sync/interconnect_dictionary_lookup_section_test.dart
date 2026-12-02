@@ -6,6 +6,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/sync/interconnect_dictionary_lookup_section.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart' show RemoteDictionaryMetaRow;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 
 /// 「配对与设备」里每台 host 的「用这台服务器查词典」（设计稿 3）：开关整组写
 /// [FushiClientUrl.lookupEnabled]、摘要行、刷新；以及关掉的 host 在新增 / 改地址后
@@ -27,6 +28,27 @@ const List<FushiClientUrl> _urls = <FushiClientUrl>[
   FushiClientUrl(url: 'http://10.0.0.5:38765', hostId: 'h2', deviceName: 'NAS'),
 ];
 
+/// 全局配对凭据（没带自己令牌的地址用它；[HostIdentity.of] 按它归 host）。
+const String _g = 'g';
+
+HostIdentityBook<FushiClientUrl> _book(List<FushiClientUrl> urls) =>
+    HostIdentityBook<FushiClientUrl>(urls, fallbackToken: _g);
+
+List<FushiClientUrl> _withLookup(
+  List<FushiClientUrl> urls,
+  String hostId,
+  bool enabled,
+) =>
+    withInterconnectHostLookupEnabled(urls, hostId, enabled, fallbackToken: _g);
+
+List<FushiClientUrl> _inherit(
+  List<FushiClientUrl> before,
+  List<FushiClientUrl> after,
+) => inheritInterconnectLookupDisabled(before, after, fallbackToken: _g);
+
+String _summary(List<FushiClientUrl> urls) =>
+    remoteDictionaryServersSummary(_book(urls));
+
 void main() {
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
@@ -35,11 +57,7 @@ void main() {
   test(
     'withInterconnectHostLookupEnabled writes every address of the host',
     () {
-      final List<FushiClientUrl> off = withInterconnectHostLookupEnabled(
-        _urls,
-        'h1',
-        false,
-      );
+      final List<FushiClientUrl> off = _withLookup(_urls, 'h1', false);
       expect(off.map((FushiClientUrl u) => u.lookupEnabled).toList(), <bool>[
         false,
         false,
@@ -49,58 +67,42 @@ void main() {
       expect(off.first.fingerprintSha256, 'aa:bb');
       expect(off.first.token, 'tok');
       expect(off[1].learned, isTrue);
-      expect(interconnectHostLookupEnabled(off, 'h1'), isFalse);
-      expect(interconnectHostLookupEnabled(off, 'h2'), isTrue);
+      expect(interconnectHostLookupEnabled(_book(off), 'h1'), isFalse);
+      expect(interconnectHostLookupEnabled(_book(off), 'h2'), isTrue);
       // 没有变化时原样返回（调用方据此不落库）。
-      expect(
-        identical(withInterconnectHostLookupEnabled(off, 'h1', false), off),
-        isTrue,
-      );
+      expect(identical(_withLookup(off, 'h1', false), off), isTrue);
     },
   );
 
   test('new addresses of a host switched off inherit the off state', () {
-    final List<FushiClientUrl> before = withInterconnectHostLookupEnabled(
-      _urls,
-      'h1',
-      false,
-    );
+    final List<FushiClientUrl> before = _withLookup(_urls, 'h1', false);
     // 学到一条新地址（同一台 h1）+ 手动加一条还没归组的地址。
-    final List<FushiClientUrl> after =
-        inheritInterconnectLookupDisabled(before, <FushiClientUrl>[
-          ...before,
-          const FushiClientUrl(url: 'https://100.64.0.10:38765', hostId: 'h1'),
-          const FushiClientUrl(url: 'http://192.168.1.99:38765'),
-        ]);
+    final List<FushiClientUrl> after = _inherit(before, <FushiClientUrl>[
+      ...before,
+      const FushiClientUrl(url: 'https://100.64.0.10:38765', hostId: 'h1'),
+      const FushiClientUrl(url: 'http://192.168.1.99:38765'),
+    ]);
     expect(after[3].lookupEnabled, isFalse);
-    // 没有 hostId 的新地址不属于 h1，不跟着关。
+    // 没有 hostId、与 h1 / h2 共用全局凭据（来源不可考）的新地址不归 h1，不跟着关。
     expect(after[4].lookupEnabled, isTrue);
     // h2 开着：照常。
     expect(after[2].lookupEnabled, isTrue);
 
     // 配对后那条未归组的地址拿到 h1 的身份：同样继承关掉。
-    final List<FushiClientUrl> paired =
-        inheritInterconnectLookupDisabled(after, <FushiClientUrl>[
-          for (final FushiClientUrl u in after)
-            u.url == 'http://192.168.1.99:38765' ? u.copyWith(hostId: 'h1') : u,
-        ]);
+    final List<FushiClientUrl> paired = _inherit(after, <FushiClientUrl>[
+      for (final FushiClientUrl u in after)
+        u.url == 'http://192.168.1.99:38765' ? u.copyWith(hostId: 'h1') : u,
+    ]);
     expect(paired[4].lookupEnabled, isFalse);
 
     // 用户在设置页把整组打开：原有地址的值不被改回去。
-    final List<FushiClientUrl> reopened = withInterconnectHostLookupEnabled(
-      paired,
-      'h1',
-      true,
-    );
-    expect(
-      identical(inheritInterconnectLookupDisabled(paired, reopened), reopened),
-      isTrue,
-    );
+    final List<FushiClientUrl> reopened = _withLookup(paired, 'h1', true);
+    expect(identical(_inherit(paired, reopened), reopened), isTrue);
 
     // 只要 h1 还有一条开着，新地址保持默认开。
     final List<FushiClientUrl> mixed = <FushiClientUrl>[before.first, _urls[1]];
     expect(
-      inheritInterconnectLookupDisabled(mixed, <FushiClientUrl>[
+      _inherit(mixed, <FushiClientUrl>[
         ...mixed,
         const FushiClientUrl(url: 'https://100.64.0.10:38765', hostId: 'h1'),
       ]).last.lookupEnabled,
@@ -152,7 +154,7 @@ void main() {
                 builder: (BuildContext context, StateSetter setState) =>
                     SingleChildScrollView(
                       child: InterconnectDictionaryLookupSection(
-                        urls: urls,
+                        book: _book(urls),
                         summaries:
                             const <String, InterconnectHostDictionarySummary>{
                               'h1': InterconnectHostDictionarySummary(
@@ -163,11 +165,7 @@ void main() {
                         refreshingHosts: const <String>{},
                         onLookupChanged: (String hostId, bool enabled) =>
                             setState(
-                              () => urls = withInterconnectHostLookupEnabled(
-                                urls,
-                                hostId,
-                                enabled,
-                              ),
+                              () => urls = _withLookup(urls, hostId, enabled),
                             ),
                         onRefresh: refreshed.add,
                       ),
@@ -253,6 +251,7 @@ void main() {
         await applyInterconnectHostLookupIntent(
           hostId: hostId,
           enabled: enabled,
+          fallbackToken: _g,
           mutateUrls:
               (
                 List<FushiClientUrl> Function(List<FushiClientUrl>) transform,
@@ -264,8 +263,8 @@ void main() {
       }
 
       test('turning a host on writes only that host', () async {
-        final List<FushiClientUrl> off = withInterconnectHostLookupEnabled(
-          withInterconnectHostLookupEnabled(_urls, 'h1', false),
+        final List<FushiClientUrl> off = _withLookup(
+          _withLookup(_urls, 'h1', false),
           'h2',
           false,
         );
@@ -274,53 +273,44 @@ void main() {
           hostId: 'h1',
           enabled: true,
         );
-        expect(interconnectHostLookupEnabled(urls, 'h1'), isTrue);
-        expect(interconnectHostLookupEnabled(urls, 'h2'), isFalse);
-        expect(remoteDictionaryLookupHostIdsOf(urls), <String>{'h1'});
+        expect(interconnectHostLookupEnabled(_book(urls), 'h1'), isTrue);
+        expect(interconnectHostLookupEnabled(_book(urls), 'h2'), isFalse);
+        expect(remoteDictionaryLookupHostIdsOf(_book(urls)), <String>{'h1'});
       });
 
       test('switching the last host off leaves no lookup host', () async {
-        final List<FushiClientUrl> start = withInterconnectHostLookupEnabled(
-          _urls,
-          'h2',
-          false,
-        );
+        final List<FushiClientUrl> start = _withLookup(_urls, 'h2', false);
         final List<FushiClientUrl> urls = await run(
           start: start,
           hostId: 'h1',
           enabled: false,
         );
-        expect(remoteDictionaryLookupHostIdsOf(urls), isEmpty);
+        expect(remoteDictionaryLookupHostIdsOf(_book(urls)), isEmpty);
       });
     },
   );
 
   group('remoteDictionaryServersSummary (Lookup › Dictionary servers)', () {
     test('one host in use: its device name', () {
-      expect(
-        remoteDictionaryServersSummary(
-          withInterconnectHostLookupEnabled(_urls, 'h2', false),
-        ),
-        'Box in use',
-      );
+      expect(_summary(_withLookup(_urls, 'h2', false)), 'Box in use');
     });
 
     test('several hosts in use: a count, addresses of one host count once', () {
-      expect(remoteDictionaryServersSummary(_urls), '2 servers in use');
+      expect(_summary(_urls), '2 servers in use');
     });
 
     test('paired but none in use', () {
-      final List<FushiClientUrl> off = withInterconnectHostLookupEnabled(
-        withInterconnectHostLookupEnabled(_urls, 'h1', false),
+      final List<FushiClientUrl> off = _withLookup(
+        _withLookup(_urls, 'h1', false),
         'h2',
         false,
       );
-      expect(remoteDictionaryServersSummary(off), 'None in use');
+      expect(_summary(off), 'None in use');
     });
 
     test('a disabled address does not count as in use', () {
       expect(
-        remoteDictionaryServersSummary(const <FushiClientUrl>[
+        _summary(const <FushiClientUrl>[
           FushiClientUrl(
             url: 'http://10.0.0.5:38765',
             hostId: 'h2',
@@ -333,7 +323,7 @@ void main() {
 
     test('nothing paired: points at pairing', () {
       expect(
-        remoteDictionaryServersSummary(const <FushiClientUrl>[]),
+        _summary(const <FushiClientUrl>[]),
         'None in use · pair a Fushi server',
       );
     });
@@ -364,7 +354,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: InterconnectDictionaryLookupSection(
-                urls: _urls.take(1).toList(),
+                book: _book(_urls.take(1).toList()),
                 summaries: const <String, InterconnectHostDictionarySummary>{},
                 refreshingHosts: const <String>{},
                 onLookupChanged: (String hostId, bool enabled) {},

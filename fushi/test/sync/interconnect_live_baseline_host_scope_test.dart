@@ -21,6 +21,8 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/host_identity.dart'
+    show HostIdIdentity, HostIdentity;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:path/path.dart' as p;
@@ -38,7 +40,17 @@ String _scoped(String logical, String hostId) =>
 
 /// 老条目（认不出 hostId）按配对凭据分槽的存储维度（BUG-4434 残留①）。
 String _credScoped(String logical, String token) =>
-    remoteScopedKey(logical, InterconnectScopeIdentity.credential(token).tag);
+    remoteScopedKey(logical, HostIdentity.credentialTagOf(token));
+
+/// [HostIdentity.of] 认领到的 hostId；认不出（凭据作用域 / 无身份）= null。
+String? _claimedHostIdOf(
+  FushiClientUrl candidate,
+  List<FushiClientUrl> all, {
+  required String? fallbackToken,
+}) => switch (HostIdentity.of(candidate, all, fallbackToken: fallbackToken)) {
+  HostIdIdentity(:final String hostId) => hostId,
+  _ => null,
+};
 
 Future<void> _seedBook(FushiDatabase db, String title) => db.insertEpubBook(
   EpubBooksCompanion.insert(
@@ -150,12 +162,15 @@ final Set<String> _down = <String>{};
 
 Future<bool> _probe(String url, String token) async => !_down.contains(url);
 
+/// [pairingDb]：配对列表所在的库。生产里配对列表与同步基线同库，配对列表的键归并
+/// （`host_keyed_state.dart`）在那个库里并基线槽；测基线归并的用例传数据库本身。
 Future<T> _buildBackend<T extends InterconnectSyncBackend>(
   List<FushiClientUrl> candidates, {
   T Function()? create,
+  FushiDatabase? pairingDb,
 }) async {
-  final FushiDatabase db = _memDb();
-  addTearDown(db.close);
+  final FushiDatabase db = pairingDb ?? _memDb();
+  if (pairingDb == null) addTearDown(db.close);
   final SyncRepository repo = SyncRepository(db);
   await repo.setFushiClientUrls(candidates);
   await repo.setFushiClientToken(_token);
@@ -697,6 +712,7 @@ void main() {
 
     // 老条目学到 hostId（https 锚点从 /api/host/addresses 学到、或带 hostId 重新
     // 配对拿到同一份凭据）后作用域从凭据换成 hostId：凭据作用域的基线并进来，不丢。
+    // 并的时机是配对事实写入（同一库事务，`host_keyed_state.dart`），不在绑定时读时归一。
     test('老条目学到 hostId 后：同一份凭据的凭据作用域基线并入 hostId 作用域', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
@@ -705,6 +721,7 @@ void main() {
       await db.setSyncBaseline('v2', _credScoped(dim, 'someone-else'), 20);
       final InterconnectSyncBackend backend = await _buildBackend(
         <FushiClientUrl>[FushiClientUrl(url: hostA.base, hostId: 'a')],
+        pairingDb: db,
       );
       final InterconnectPlaybackPositionSync sync = videoSync(db, backend);
       await sync.bind();
@@ -812,7 +829,7 @@ void main() {
     });
   });
 
-  group('interconnectScopeIdentityOf', () {
+  group('HostIdentity.of', () {
     test('认得出 hostId → host；认不出 → 所用凭据；没有凭据 → null', () {
       final FushiClientUrl a = FushiClientUrl(
         url: 'http://lan',
@@ -826,36 +843,34 @@ void main() {
       );
       final List<FushiClientUrl> all = <FushiClientUrl>[a, linked, other];
       expect(
-        interconnectScopeIdentityOf(linked, all, fallbackToken: 't'),
-        const InterconnectScopeIdentity.host('a'),
+        HostIdentity.of(linked, all, fallbackToken: 't'),
+        const HostIdentity.hostId('a'),
       );
       expect(
-        interconnectScopeIdentityOf(other, all, fallbackToken: 't'),
-        InterconnectScopeIdentity.credential('u'),
+        HostIdentity.of(other, all, fallbackToken: 't'),
+        HostIdentity.credentialScope(
+          credential: 'u',
+          addressKey: 'http://other',
+        ),
       );
       expect(
-        interconnectScopeIdentityOf(linked, <FushiClientUrl>[
-          linked,
-        ], fallbackToken: null),
+        HostIdentity.of(linked, <FushiClientUrl>[linked], fallbackToken: null),
         isNull,
       );
       expect(
-        InterconnectScopeIdentity.credential('u').tag,
-        isNot(InterconnectScopeIdentity.credential('t').tag),
+        HostIdentity.credentialTagOf('u'),
+        isNot(HostIdentity.credentialTagOf('t')),
       );
     });
   });
 
-  group('interconnectScopeHostIdOf', () {
+  group('HostIdentity.of 认领 hostId', () {
     const String fpA = 'aa:bb:cc';
     const String fpB = 'dd:ee:ff';
 
     test('自带 hostId 的候选就用它', () {
       final FushiClientUrl c = FushiClientUrl(url: 'http://x', hostId: 'h');
-      expect(
-        interconnectScopeHostIdOf(c, <FushiClientUrl>[c], fallbackToken: 't'),
-        'h',
-      );
+      expect(_claimedHostIdOf(c, <FushiClientUrl>[c], fallbackToken: 't'), 'h');
     });
 
     test('老条目回落全局凭据、与带 hostId 的地址同一份 → 认领那台', () {
@@ -866,7 +881,7 @@ void main() {
       );
       final FushiClientUrl legacy = FushiClientUrl(url: 'http://ddns');
       expect(
-        interconnectScopeHostIdOf(legacy, <FushiClientUrl>[
+        _claimedHostIdOf(legacy, <FushiClientUrl>[
           a,
           legacy,
         ], fallbackToken: 't'),
@@ -885,7 +900,7 @@ void main() {
         token: 'u',
       );
       expect(
-        interconnectScopeHostIdOf(legacy, <FushiClientUrl>[
+        _claimedHostIdOf(legacy, <FushiClientUrl>[
           a,
           legacy,
         ], fallbackToken: 't'),
@@ -910,8 +925,8 @@ void main() {
         fingerprintSha256: fpA.toUpperCase(),
       );
       final List<FushiClientUrl> all = <FushiClientUrl>[a, other, same];
-      expect(interconnectScopeHostIdOf(other, all, fallbackToken: 't'), isNull);
-      expect(interconnectScopeHostIdOf(same, all, fallbackToken: 't'), 'a');
+      expect(_claimedHostIdOf(other, all, fallbackToken: 't'), isNull);
+      expect(_claimedHostIdOf(same, all, fallbackToken: 't'), 'a');
     });
 
     test('与两台 host 都对得上 → 来源不可考，认不出', () {
@@ -919,7 +934,7 @@ void main() {
       final FushiClientUrl b = FushiClientUrl(url: 'http://b', hostId: 'b');
       final FushiClientUrl legacy = FushiClientUrl(url: 'http://c');
       expect(
-        interconnectScopeHostIdOf(legacy, <FushiClientUrl>[
+        _claimedHostIdOf(legacy, <FushiClientUrl>[
           a,
           b,
           legacy,

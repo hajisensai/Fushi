@@ -10,6 +10,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart';
+import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -306,8 +307,7 @@ void main() {
       );
       expect(
         await DictionaryRepository.adoptCatalogPlacement(
-          db,
-          hostId: 'h1',
+          HostKeyedScope.forTesting(db, 'h1'),
           name: 'R',
         ),
         isTrue,
@@ -320,8 +320,7 @@ void main() {
       // 没有目录行的 host：不动。
       expect(
         await DictionaryRepository.adoptCatalogPlacement(
-          db,
-          hostId: 'h9',
+          HostKeyedScope.forTesting(db, 'h9'),
           name: 'R',
         ),
         isFalse,

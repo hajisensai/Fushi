@@ -1186,7 +1186,7 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
           if (reassignedFromHostId != null) {
             await reconcileDownloadExecutionHostAfterReassign(
               appModel.prefsRepo,
-              await repo.getFushiClientUrls(),
+              await repo.getHostIdentityBook(),
               url: baseUrl,
               previousHostId: reassignedFromHostId,
             );
@@ -1264,7 +1264,8 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   }),
   // 忘记本机作为 client 记住的一台 host：与设置页地址行「删除」同一变换
   // [withoutInterconnectHost]，经 [SyncRepository.updateFushiClientUrls] 串行写库
-  // （与后台地址学习、链接配对互斥）。按 hostId 认：同一台 host 的全部地址一起删。
+  // （与后台地址学习、链接配对互斥）。按行上记的 hostId 认：同一 hostId 的全部地址一起删；
+  // hostId 在写入前解析好显式传入，解析出的那一行在写入前被地址学习删掉也照删其余地址。
   CtlRoute.delete('/api/admin/peers/hosts/:host', (CtlCall call) async {
     _requireConfirm(call, '忘记 host');
     final SyncRepository repo = SyncRepository(context.appModel.database);

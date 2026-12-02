@@ -1478,7 +1478,7 @@ class HostDictionaryTransferNotPaired implements Exception {
 }
 
 /// 词典管理页「推送到 <服务器>」/「下载到本机」：把**一本**词典传给 / 取自**一台**
-/// 指定 host（[hostId] 按 [remoteDictionaryHostIdOf] 口径）。
+/// 指定 host（[hostId] 是 `HostIdentity.key`）。
 ///
 /// 与 [runManualAssetTransfer] 同一套锁与在飞登记：同一个 `__asset_transfer__`
 /// 忙闸（另一次资产传输在跑 → 返回 null，不排队）、整轮资源、互联通道资源（与

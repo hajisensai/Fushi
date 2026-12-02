@@ -16,6 +16,7 @@ import 'package:fushi/src/sync/sync_baseline_scope.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
@@ -185,10 +186,7 @@ class _SwitchingFileBox extends InterconnectSyncBackend {
   @override
   Future<InterconnectHostScope> liveHostScope() async =>
       const InterconnectHostScope(
-        pin: InterconnectHostPin(
-          identity: InterconnectScopeIdentity.host('a'),
-          serial: 1,
-        ),
+        pin: InterconnectHostPin(identity: HostIdentity.hostId('a'), serial: 1),
         adoption: LegacyBaselineAdoption.keep,
       );
 

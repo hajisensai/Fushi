@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -112,7 +113,7 @@ void main() {
     // 没人听的 controller 的 close() 永不完成：不等它。
     addTearDown(() => unawaited(stuck.close()));
     final InterconnectHostChannel ch = channel(
-      const InterconnectHostRef.legacyUrl('http://10.0.0.1:8080'),
+      InterconnectHostRef.anchor('http://10.0.0.1:8080'),
       plain: MockClient.streaming(
         (http.BaseRequest req, http.ByteStream body) async =>
             http.StreamedResponse(stuck.stream, 200),
@@ -404,7 +405,7 @@ void main() {
           token: 'tok',
         ),
       ]);
-      return const InterconnectHostRef.legacyUrl('https://10.0.0.1:8443');
+      return InterconnectHostRef.anchor('https://10.0.0.1:8443');
     }
 
     test('钉扎 client 本地拒绝 → certificateMismatch（permanent）', () async {
@@ -526,7 +527,7 @@ void main() {
         MockClient((http.Request req) async => http.Response('', 200)),
       );
       final InterconnectHostChannel ch = channel(
-        const InterconnectHostRef.legacyUrl('https://10.0.0.1:8443'),
+        InterconnectHostRef.anchor('https://10.0.0.1:8443'),
         plain: borrowed,
         pinned: (String fp) {
           final _TrackedClient c = _TrackedClient(
@@ -554,7 +555,7 @@ void main() {
       addTearDown(() => unawaited(stuck.close()));
       final Completer<void> headersSent = Completer<void>();
       final InterconnectHostChannel ch = channel(
-        const InterconnectHostRef.legacyUrl('http://10.0.0.1:8080'),
+        InterconnectHostRef.anchor('http://10.0.0.1:8080'),
         plain: MockClient.streaming((
           http.BaseRequest req,
           http.ByteStream body,
@@ -587,7 +588,7 @@ void main() {
     ]);
     String? auth;
     final InterconnectHostChannel ch = channel(
-      const InterconnectHostRef.legacyUrl('http://10.0.0.1:8080'),
+      InterconnectHostRef.anchor('http://10.0.0.1:8080'),
       plain: MockClient((http.Request req) async {
         auth = req.headers['Authorization'];
         return http.Response('{}', 200);
@@ -607,7 +608,7 @@ void main() {
     ]);
     int requests = 0;
     final InterconnectHostChannel ch = channel(
-      const InterconnectHostRef.legacyUrl('http://10.0.0.1:8080'),
+      InterconnectHostRef.anchor('http://10.0.0.1:8080'),
       plain: MockClient((http.Request req) async {
         requests++;
         return http.Response('{}', 200);
@@ -734,7 +735,7 @@ void main() {
       await repo.setFushiClientUrls(const <FushiClientUrl>[
         FushiClientUrl(url: 'http://10.0.0.1:8080', deviceName: 'PC'),
       ]);
-      const InterconnectHostRef host = InterconnectHostRef.legacyUrl(
+      final InterconnectHostRef host = InterconnectHostRef.anchor(
         'http://10.0.0.1:8080',
       );
       Future<InterconnectCapabilityOutcome<String>> probeWith(
@@ -1035,35 +1036,41 @@ void main() {
     });
   });
 
-  test('ref：hostId 组按 hostId 认，老条目按持久 URL 认；标签取组内设备名', () {
+  test('ref：按 host 身份认（hostId；认不出的老条目按凭据作用域）；标签取组内设备名', () {
     const List<FushiClientUrl> rows = <FushiClientUrl>[
       FushiClientUrl(url: 'http://a', hostId: 'h1', learned: true),
       FushiClientUrl(url: 'http://b', hostId: 'h1', deviceName: 'Desk PC'),
-      FushiClientUrl(url: 'http://c'),
+      FushiClientUrl(url: 'http://c', token: 'tc'),
       FushiClientUrl(url: 'http://d', enabled: false),
+      FushiClientUrl(url: 'http://e', token: 'tc'),
     ];
-    final InterconnectHostRef? h1 = interconnectHostRefForUrl(rows, 'http://a');
+    final HostIdentityBook<FushiClientUrl> book =
+        HostIdentityBook<FushiClientUrl>(rows, fallbackToken: 'global');
+    final InterconnectHostRef? h1 = interconnectHostRefForUrl(book, 'http://a');
     expect(h1?.key, 'host:h1');
     expect(h1?.anchorUrl, 'http://b', reason: '锚点取手输代表地址');
-    expect(interconnectHostRefForUrl(rows, 'http://zz'), isNull);
+    expect(interconnectHostRefForUrl(book, 'http://zz'), isNull);
     expect(
       interconnectPairedHostRefs(
-        rows,
+        book,
       ).map((InterconnectHostRef r) => r.key).toList(),
       <String>['host:h1', 'url:http://c'],
     );
-    expect(interconnectHostLabel(rows, h1!), 'Desk PC');
+    expect(interconnectHostLabel(book, h1!), 'Desk PC');
     expect(
-      interconnectHostLabel(
-        rows,
-        const InterconnectHostRef.legacyUrl('http://c'),
-      ),
+      interconnectHostLabel(book, InterconnectHostRef.anchor('http://c')),
       'http://c',
     );
-    expect(h1.matches(rows[2]), isFalse);
+    expect(h1.matches(rows[2], book), isFalse);
+    expect(h1.matches(rows[3], book), isTrue, reason: '同一份凭据认领到 h1');
     expect(
-      const InterconnectHostRef.legacyUrl('http://c').matches(rows[2]),
+      InterconnectHostRef.anchor('http://c').matches(rows[2], book),
       isTrue,
+    );
+    expect(
+      InterconnectHostRef.anchor('http://c').matches(rows[4], book),
+      isTrue,
+      reason: '同一份凭据的老地址是同一台',
     );
   });
 }

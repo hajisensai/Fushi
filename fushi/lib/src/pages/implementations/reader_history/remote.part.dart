@@ -613,31 +613,26 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         client is InterconnectSyncBackend
         ? await _describeInterconnectHost(client)
         : null;
-    final HiddenRemoteBook hidden = HiddenRemoteBook.of(
+    // 写偏好即可：书架订阅了偏好变更（[_onPrefsChangedForRemoteGate]），隐藏清单
+    // 一变就重取远端列表——找回列表里「恢复」也走同一条路。互联来源按 host 记账，
+    // [PreferencesRepository.hideRemoteBook] 在库事务里规范化 host 键再记；这台 host
+    // 刚被忘记就不记（书也不会再出现在书架上）。
+    final HiddenRemoteBook? hidden = await prefs.hideRemoteBook(
       sourceId: client.remoteLibrarySourceId,
       book: book,
-      sourceHost: host?.identity,
       sourceLabel: host?.label,
+      hostKey: host?.identity,
     );
-    // 写偏好即可：书架订阅了偏好变更（[_onPrefsChangedForRemoteGate]），隐藏清单
-    // 一变就重取远端列表——找回列表里「恢复」也走同一条路。
-    await prefs.setHiddenRemoteBooks(<HiddenRemoteBook>[
-      for (final HiddenRemoteBook h in prefs.hiddenRemoteBooks)
-        if (h.key != hidden.key) h,
-      hidden,
-    ]);
-    if (!mounted) return;
+    if (hidden == null || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       FushiSnackBar(
         content: Text(t.remote_book_hidden_message),
         action: SnackBarAction(
           label: t.undo,
-          onPressed: () async {
-            await prefs.setHiddenRemoteBooks(<HiddenRemoteBook>[
-              for (final HiddenRemoteBook h in prefs.hiddenRemoteBooks)
-                if (h.key != hidden.key) h,
-            ]);
-          },
+          // 按条目删（removeHiddenRemoteBooks 在库事务里规范化 host 键再比对）：提示
+          // 显示期间配对写口可能已把这台 host 的键并走。
+          onPressed: () =>
+              prefs.removeHiddenRemoteBooks(<HiddenRemoteBook>[hidden]),
         ),
       ),
     );
@@ -648,9 +643,12 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   Future<({String? identity, String label})> _describeInterconnectHost(
     InterconnectSyncBackend backend,
   ) async {
-    List<FushiClientUrl> urls = const <FushiClientUrl>[];
+    HostIdentityBook<FushiClientUrl> book = HostIdentityBook<FushiClientUrl>(
+      const <FushiClientUrl>[],
+      fallbackToken: null,
+    );
     try {
-      urls = await SyncRepository(appModel.database).getFushiClientUrls();
+      book = await SyncRepository(appModel.database).getHostIdentityBook();
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.interconnectHostLabel',
@@ -658,7 +656,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         stack,
       );
     }
-    return describeInterconnectHost(urls, backend.resolvedHostBaseUrl);
+    return describeInterconnectHost(book, backend);
   }
 
   /// 合集详情页成员语境下菜单末尾的「移出合集」（本地书卡 / SRT 卡 / 远端占位卡

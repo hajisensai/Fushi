@@ -26,10 +26,8 @@ import 'package:fushi/src/sync/backup_path_rebase.dart'
     show rebaseFontCatalogJson, rebaseFontListJson;
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi/src/sync/sync_repository.dart'
-    show
-        SyncRepository,
-        isRemoteDictionaryPseudoHostId,
-        remoteDictionaryLookupHostIdsOf;
+    show SyncRepository, remoteDictionaryLookupHostIdsOf;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentity;
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart'
     show kPageBackdropProfileParkedPrefKeyPrefixes;
 
@@ -144,15 +142,27 @@ class ProfileRepository {
     await _parkPerProfileDeviceLocalPrefs(profileId);
 
     final Map<SettingKey, String> current = await currentSettings();
-    await _db.replaceProfileSettings(profileId, <ProfileSettingsCompanion>[
-      for (final MapEntry<SettingKey, String> e in current.entries)
-        ProfileSettingsCompanion.insert(
-          profileId: profileId,
-          category: e.key.category,
-          key: e.key.key,
-          value: e.value,
-        ),
-    ]);
+    // 服务器词典的快照键带 host 键（`<HostIdentity.key>/<真名>`，按 host 记账，批 3 B5）：
+    // 读快照与整份替换之间配对写口若把 host 键并走（学到 hostId 等），整份替换会把刚
+    // 并好的键换回旧键、旧键成为孤儿。这一类在写入的库事务里按目录行重读（同一个库上
+    // 的事务互斥，读到的就是写入时的规范键）。
+    await _db.transaction<void>(() async {
+      current
+        ..removeWhere(
+          (SettingKey k, String _) =>
+              k.category == ProfileKeys.categoryRemoteDictionaryMeta,
+        )
+        ..addAll(await _remoteDictionaryMetaSettings());
+      await _db.replaceProfileSettings(profileId, <ProfileSettingsCompanion>[
+        for (final MapEntry<SettingKey, String> e in current.entries)
+          ProfileSettingsCompanion.insert(
+            profileId: profileId,
+            category: e.key.category,
+            key: e.key.key,
+            value: e.value,
+          ),
+      ]);
+    });
   }
 
   /// 激活配置（默认组合）此刻的全量设置，即 [snapshotCurrentSettings] 写进快照的那一份；
@@ -197,19 +207,24 @@ class ProfileRepository {
     // 全局事实，只快照配置拥有的两列；暂时没参与查词的 host（关掉 / 未连上）的行也
     // 快照，否则切回来时它们的设置就丢了。
     if (wants(ProfileKeys.categoryRemoteDictionaryMeta)) {
-      for (final RemoteDictionaryMetaRow row
-          in await _db.getAllRemoteDictionaryMetadata()) {
-        out[SettingKey(
-          ProfileKeys.categoryRemoteDictionaryMeta,
-          remoteDictionaryProfileKey(row.hostId, row.name),
-        )] = jsonEncode(<String, Object>{
-          'order': row.order,
-          'hidden': row.hidden,
-        });
-      }
+      out.addAll(await _remoteDictionaryMetaSettings());
     }
     return out;
   }
+
+  /// 服务器词典目录行里属于配置的两列（顺序 / 开关），键 `<host 键>/<真名>`。
+  Future<Map<SettingKey, String>> _remoteDictionaryMetaSettings() async =>
+      <SettingKey, String>{
+        for (final RemoteDictionaryMetaRow row
+            in await _db.getAllRemoteDictionaryMetadata())
+          SettingKey(
+            ProfileKeys.categoryRemoteDictionaryMeta,
+            remoteDictionaryProfileKey(row.hostId, row.name),
+          ): jsonEncode(<String, Object>{
+            'order': row.order,
+            'hidden': row.hidden,
+          }),
+      };
 
   Future<void> applyProfile(int profileId) async {
     // A non-positive (sentinel) id has no snapshot rows, so the prune step
@@ -665,11 +680,14 @@ class ProfileRepository {
           _isCredentialOrDeviceLocalPref(row.key)) {
         continue;
       }
-      // 服务器词典的配置行 key 是 `<hostId>/<真名>`；老配对没有 hostId 时 hostId 是
-      // 服务器地址（伪 id），导出会把地址带出本机——剔掉。真 hostId 不透明，照常导出。
+      // 服务器词典的配置行 key 是 `<host 身份键>/<真名>`；学不到 hostId 的老 host 的身份键
+      // 是服务器地址（[HostIdentity.isAddressDerivedKey]），导出会把地址带出本机——剔掉。
+      // 真 hostId 不透明，照常导出。
       if (row.category == ProfileKeys.categoryRemoteDictionaryMeta) {
         final String? hostId = remoteDictionaryHostIdOfProfileKey(row.key);
-        if (hostId == null || isRemoteDictionaryPseudoHostId(hostId)) continue;
+        if (hostId == null || HostIdentity.isAddressDerivedKey(hostId)) {
+          continue;
+        }
       }
       settings.add(
         ProfileSettingEntry(
@@ -980,7 +998,7 @@ class ProfileRepository {
         ),
     ];
     final Set<String> lookupHosts = remoteDictionaryLookupHostIdsOf(
-      await SyncRepository(_db).getFushiClientUrls(),
+      await SyncRepository(_db).getHostIdentityBook(),
     );
 
     final AnkiSettings liveAnki = await _ankiRepo.loadSettings();

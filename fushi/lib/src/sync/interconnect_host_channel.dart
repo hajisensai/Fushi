@@ -5,7 +5,7 @@
 /// 体读取不受约束）、自建的 `http.Client` 没有关闭路径、候选按存储顺序试而不选路。
 /// 这里把这些收成一份：
 ///
-/// - **成员**：按 [InterconnectHostRef]（hostId；老条目按持久 URL）筛已启用地址，
+/// - **成员**：按 [InterconnectHostRef] 解出的 host 身份（[HostIdentity]）筛已启用地址，
 ///   可再叠一层会话绑定 [InterconnectHostBinding]（凭据 / 指纹必须与会话开始时一致）。
 /// - **选路**：[rankInterconnectCandidatesDetailed]（可达者优先、未核对的明文地址扣下）。
 /// - **凭据**：per-peer token（[interconnectTokenFor]）。
@@ -30,57 +30,76 @@ import 'package:fushi/src/sync/interconnect_post_transport.dart'
     show InterconnectPostTransport, kInterconnectConnectTimeout;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:meta/meta.dart';
 
-/// 一台已配对 host 的身份。选路、凭据、钉扎都按它，不按某一条 URL。
+/// 一台已配对 host 的定位：选路、凭据、钉扎都按它所指的 host，不按某一条 URL。
+///
+/// 它只是**定位**（记下的 hostId，或一条锚点地址），身份在每次用的时候按当时的配对
+/// 列表现算（[resolve]，[HostIdentity.of] 唯一口径）：锚点那条老地址后来学到了真实
+/// hostId、或凭指纹 / 凭据被认出属于某台带 hostId 的 host，这个定位跟着指到那台
+/// host，不会因为行上的 hostId 变了就再也匹配不上。
 @immutable
 final class InterconnectHostRef {
-  /// [row] 所属 host：有 hostId 按 hostId；老条目按该行的持久 URL。
-  factory InterconnectHostRef.ofRow(FushiClientUrl row) {
-    final String anchor = interconnectPersistedUrl(row.url);
-    final String? hostId = row.hostId;
-    if (hostId == null || hostId.isEmpty) {
-      return InterconnectHostRef.legacyUrl(anchor);
-    }
-    return InterconnectHostRef._(hostId, anchor);
-  }
+  /// [row] 所属 host 的定位：行上记着 hostId 就记它（[HostIdentity.ownHostIdOf]），锚点
+  /// 是该行的持久 URL。行上没记（被认领的老地址）时身份在 [resolve] 里按配对列表现算。
+  factory InterconnectHostRef.ofRow(FushiClientUrl row) =>
+      InterconnectHostRef._(
+        HostIdentity.ownHostIdOf(row),
+        interconnectPersistedUrl(row.url),
+      );
 
   /// 从持久化的「hostId + 持久 URL」还原（偏好里存的那台 host）。[hostId] 为空 =
-  /// 老条目，按 URL 认。
+  /// 只按锚点地址定位。
   factory InterconnectHostRef.persisted({
     required String? hostId,
     required String anchorUrl,
-  }) {
-    final String anchor = interconnectPersistedUrl(anchorUrl);
-    if (hostId == null || hostId.trim().isEmpty) {
-      return InterconnectHostRef.legacyUrl(anchor);
-    }
-    return InterconnectHostRef._(hostId.trim(), anchor);
-  }
+  }) => InterconnectHostRef._(
+    _hostIdHint(hostId),
+    interconnectPersistedUrl(anchorUrl),
+  );
 
-  /// 老条目 ref（仅 URL）。
-  const InterconnectHostRef.legacyUrl(this.anchorUrl) : hostId = null;
+  /// 只知道一条地址（老 API 按 base URL 构造的 client）：定位到这条地址所属的 host。
+  factory InterconnectHostRef.anchor(String url) =>
+      InterconnectHostRef._(null, interconnectPersistedUrl(url));
 
   const InterconnectHostRef._(this.hostId, this.anchorUrl);
 
+  static String? _hostIdHint(String? raw) {
+    final String? id = raw?.trim();
+    return (id == null || id.isEmpty) ? null : id;
+  }
+
+  /// 定位时记下的 hostId；null = 只按锚点地址定位。
   final String? hostId;
 
   /// 持久 URL（`p2p://` 而非本次的本地转发口）。
   final String anchorUrl;
 
-  /// `host:<id>` | `url:<anchorUrl>`，与 [groupInterconnectPeers] 的分组键同口径。
+  /// `host:<id>` | `url:<anchorUrl>`：定位的键（缓存槽 / 去重用）。
   String get key => hostId != null ? 'host:$hostId' : 'url:$anchorUrl';
 
-  /// [row] 是否属于这台 host：hostId 相等；或都无 hostId 且持久 URL 相等。
-  bool matches(FushiClientUrl row) {
-    final String? rowHostId = row.hostId;
-    final bool rowHasId = rowHostId != null && rowHostId.isNotEmpty;
-    if (hostId != null) return rowHasId && rowHostId == hostId;
-    return !rowHasId && interconnectPersistedUrl(row.url) == anchorUrl;
+  /// 按 [book]（当时的配对列表）解出这台 host 的身份：记着 hostId → 它；否则锚点地址
+  /// 那一行的身份（[HostIdentity.of]）；锚点已不在列表里 → null（没配对）。
+  HostIdentity? resolve(HostIdentityBook<FushiClientUrl> book) {
+    final String? id = hostId;
+    if (id != null) return HostIdentity.hostId(id);
+    for (final FushiClientUrl row in book.rows) {
+      if (interconnectPersistedUrl(row.url) == anchorUrl) {
+        return book.identityOf(row);
+      }
+    }
+    return null;
+  }
+
+  /// [row] 是否属于这台 host：两者在 [book] 里的身份相同。
+  bool matches(FushiClientUrl row, HostIdentityBook<FushiClientUrl> book) {
+    final HostIdentity? identity = resolve(book);
+    return identity != null && book.identityOf(row) == identity;
   }
 
   @override
@@ -100,32 +119,34 @@ typedef InterconnectHostBinding = ({String? token, String? fingerprint});
 
 /// 偏好里存的某条地址 → 那台 host（不在列表 → null）。URL 在列表里唯一。
 InterconnectHostRef? interconnectHostRefForUrl(
-  Iterable<FushiClientUrl> rows,
+  HostIdentityBook<FushiClientUrl> book,
   String url,
 ) {
   final String persisted = interconnectPersistedUrl(url);
-  final FushiClientUrl? rep = interconnectPeerRepresentativeOf(rows, persisted);
+  final FushiClientUrl? rep = interconnectPeerRepresentativeOf(book, persisted);
   return rep == null ? null : InterconnectHostRef.ofRow(rep);
 }
 
-/// 每台已启用 host 一个 ref，按组首次出现的顺序。
+/// 每台已启用 host（[HostIdentity.of]）一个 ref，按首次出现的顺序（同一台 host 的老
+/// 地址与带 hostId 的地址不重复列）。认不出身份（没有凭据）的地址不列。
 List<InterconnectHostRef> interconnectPairedHostRefs(
-  Iterable<FushiClientUrl> rows,
+  HostIdentityBook<FushiClientUrl> book,
 ) => <InterconnectHostRef>[
   for (final FushiClientUrl rep in interconnectPeerRepresentatives(
-    rows.where((FushiClientUrl u) => u.enabled),
+    book,
+    book.rows.where((FushiClientUrl u) => u.enabled),
   ))
-    InterconnectHostRef.ofRow(rep),
+    if (book.identityOf(rep) != null) InterconnectHostRef.ofRow(rep),
 ];
 
 /// 展示名：组内第一个非空 deviceName（同 [interconnectPeerRowName] 口径），
 /// 没有 → anchorUrl。
 String interconnectHostLabel(
-  Iterable<FushiClientUrl> rows,
+  HostIdentityBook<FushiClientUrl> book,
   InterconnectHostRef host,
 ) {
-  for (final FushiClientUrl u in rows) {
-    if (!host.matches(u)) continue;
+  for (final FushiClientUrl u in book.rows) {
+    if (!host.matches(u, book)) continue;
     final String? name = u.deviceName;
     if (name == null) continue;
     final String readable = interconnectPeerDisplayName(name);
@@ -321,26 +342,27 @@ typedef InterconnectCandidateSelection = ({
 Future<InterconnectCandidateSelection> interconnectRankedCandidates(
   SyncRepository repo, {
   FushiClientUrl? onlyCandidate,
-  bool Function(FushiClientUrl row, String? fallbackToken)? member,
+  bool Function(FushiClientUrl row, HostIdentityBook<FushiClientUrl> book)?
+  member,
   InterconnectAddressProbe? probe,
 }) async {
-  final List<FushiClientUrl> rows = await repo.getFushiClientUrls();
-  final String? fallback = await repo.getFushiClientToken();
-  final String? onlyHost = onlyCandidate?.hostId;
+  final HostIdentityBook<FushiClientUrl> book = await repo
+      .getHostIdentityBook();
+  final String? fallback = book.fallbackToken;
+  final HostIdentity? onlyHost = onlyCandidate == null
+      ? null
+      : book.identityOf(onlyCandidate);
   bool keep(FushiClientUrl u) {
     if (!u.enabled) return false;
-    if (member != null && !member(u, fallback)) return false;
+    if (member != null && !member(u, book)) return false;
     if (onlyCandidate == null) return true;
-    // 带 hostId 时「只发给这台」认的是 host（凭据仍须一致）：同一台 host 的任一
-    // 地址都行，出门后不会因为当初那条 LAN 地址不通就失败。
-    final bool sameHost = onlyHost != null
-        ? u.hostId == onlyHost
-        : u.url == onlyCandidate.url &&
-              u.fingerprintSha256 == onlyCandidate.fingerprintSha256;
+    // 「只发给这台」认的是 host（[HostIdentity.of]，凭据仍须一致）：同一台 host 的
+    // 任一地址都行，出门后不会因为当初那条 LAN 地址不通就失败。
+    final bool sameHost = onlyHost != null && book.identityOf(u) == onlyHost;
     return sameHost && interconnectTokenFor(u, fallback) == onlyCandidate.token;
   }
 
-  final List<FushiClientUrl> members = rows.where(keep).toList();
+  final List<FushiClientUrl> members = book.rows.where(keep).toList();
   final InterconnectRankedCandidates ranked =
       await rankInterconnectCandidatesDetailed(
         members,
@@ -573,19 +595,19 @@ class InterconnectHostChannel {
   /// 这台 host 当前配对配置的签名：成员行的地址 / 启用 / 凭据 / 指纹 / 设备名 +
   /// 全局回落凭据。任一变化 = 取消配对 / 重新配对 / 换地址 / 换身份，能力表缓存作废。
   Future<String> _capabilitiesSignature() async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
-    final String? fallback = await _repo.getFushiClientToken();
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
     // 换行做分隔符：URL / 指纹 / token 里都不会出现裸换行，拼不出歧义签名。
-    final StringBuffer buffer = StringBuffer(fallback ?? '');
-    for (final FushiClientUrl u in rows) {
-      if (!host.matches(u)) continue;
+    final StringBuffer buffer = StringBuffer(book.fallbackToken ?? '');
+    for (final FushiClientUrl u in book.rows) {
+      if (!host.matches(u, book)) continue;
       buffer
         ..write('\n')
         ..write(u.url)
         ..write('\n')
         ..write(u.enabled)
         ..write('\n')
-        ..write(u.hostId ?? '')
+        ..write(book.identityOf(u))
         ..write('\n')
         ..write(u.token ?? '')
         ..write('\n')
@@ -619,11 +641,11 @@ class InterconnectHostChannel {
     final InterconnectCandidateSelection ranked =
         await interconnectRankedCandidates(
           _repo,
-          member: (FushiClientUrl u, String? fallback) =>
-              host.matches(u) &&
+          member: (FushiClientUrl u, HostIdentityBook<FushiClientUrl> book) =>
+              host.matches(u, book) &&
               (binding == null ||
-                  (interconnectTokenFor(u, fallback) == binding.token &&
-                      (host.hostId != null ||
+                  (book.credentialOf(u) == binding.token &&
+                      (host.resolve(book) is HostIdIdentity ||
                           u.fingerprintSha256 == binding.fingerprint))),
           probe: _probe,
         );

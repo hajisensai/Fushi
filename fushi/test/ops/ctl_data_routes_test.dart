@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
@@ -322,10 +323,11 @@ void main() {
         deviceName: 'NAS',
         backend: 'qbittorrent',
       );
-      const List<FushiClientUrl> paired = <FushiClientUrl>[
-        FushiClientUrl(url: 'https://[fd00::2]:7000', hostId: 'h-pc'),
-        FushiClientUrl(url: 'https://10.0.0.9:7000', hostId: 'h-nas'),
-      ];
+      final HostIdentityBook<FushiClientUrl> paired =
+          HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
+            FushiClientUrl(url: 'https://[fd00::2]:7000', hostId: 'h-pc'),
+            FushiClientUrl(url: 'https://10.0.0.9:7000', hostId: 'h-nas'),
+          ], fallbackToken: null);
       final List<HostDownloadTarget> targets = <HostDownloadTarget>[pc, nas];
       expect(matchDownloadHost(targets, paired, 'h-pc'), same(pc));
       expect(matchDownloadHost(targets, paired, 'h-nas'), same(nas));
@@ -446,7 +448,6 @@ void main() {
         withoutInterconnectHost(
           urls,
           url: 'https://[fd00::2]:7000',
-          hostId: 'h1',
         ).map((FushiClientUrl u) => u.url),
         <String>['http://legacy:7000'],
       );
@@ -457,6 +458,72 @@ void main() {
         ).map((FushiClientUrl u) => u.url),
         <String>['https://10.0.0.2:7000', 'https://[fd00::2]:7000'],
       );
+    });
+
+    test('withoutInterconnectHost：显式 hostId 时那一行已不在也照删同一 hostId 的其余地址', () {
+      // 控制通道先 resolveForgetHost 解析出 learned 地址那一行的 hostId，写入前那一行被
+      // 后台地址学习删掉：仍按解析出的 hostId 删整台。
+      final List<FushiClientUrl> withoutLearned = <FushiClientUrl>[
+        for (final FushiClientUrl u in urls)
+          if (u.url != 'https://[fd00::2]:7000') u,
+      ];
+      expect(
+        withoutInterconnectHost(
+          withoutLearned,
+          url: 'https://[fd00::2]:7000',
+          hostId: 'h1',
+        ).map((FushiClientUrl u) => u.url),
+        <String>['http://legacy:7000'],
+      );
+    });
+
+    // 批 3 B5 复审：删除粒度是「行上记的 hostId」，不是 [HostIdentity.of] 的认领结果。
+    // 凭同一份凭据被认领到 h1 的手输老地址（失效的 DDNS 别名）只删它自己；删 h1 的
+    // 任一行也不连带删它。
+    group('被认领的手输老地址', () {
+      const List<FushiClientUrl> claimed = <FushiClientUrl>[
+        FushiClientUrl(
+          url: 'http://10.0.0.2:7000',
+          hostId: 'h1',
+          token: 'T',
+          deviceName: 'PC',
+        ),
+        FushiClientUrl(url: 'http://dead-ddns:7000', token: 'T'),
+      ];
+
+      test('前提：老地址确实被认领到 h1', () {
+        final HostIdentityBook<FushiClientUrl> book =
+            HostIdentityBook<FushiClientUrl>(claimed, fallbackToken: null);
+        expect(book.identityOf(claimed[1]), const HostIdentity.hostId('h1'));
+      });
+
+      test('删被认领的老地址只删那一行', () {
+        expect(
+          withoutInterconnectHost(
+            claimed,
+            url: 'http://dead-ddns:7000',
+          ).map((FushiClientUrl u) => u.url),
+          <String>['http://10.0.0.2:7000'],
+        );
+        expect(resolveForgetHost(claimed, 'http://dead-ddns:7000'), (
+          url: 'http://dead-ddns:7000',
+          hostId: null,
+        ));
+      });
+
+      test('删 h1 的行不连带删被认领的老地址', () {
+        expect(
+          withoutInterconnectHost(
+            claimed,
+            url: 'http://10.0.0.2:7000',
+          ).map((FushiClientUrl u) => u.url),
+          <String>['http://dead-ddns:7000'],
+        );
+        expect(resolveForgetHost(claimed, 'h1'), (
+          url: 'http://10.0.0.2:7000',
+          hostId: 'h1',
+        ));
+      });
     });
   });
 
