@@ -35,9 +35,9 @@ void main() {
     expect(src.contains('InterconnectRemotePlaybackSession('), isTrue);
   });
 
-  test('每一集载入（_loadRemoteEpisode）的开播位置经 startPositionFor 三方判定', () {
+  test('每一集载入（_loadRemoteStream）的开播位置经 startPositionFor 三方判定', () {
     final String load = _flat(
-      region('Future<void> _loadRemoteEpisode(', '\n  }\n'),
+      region('Future<void> _loadRemoteStream(', '\n  }\n'),
     );
     expect(load, contains('.startPositionFor('));
     expect(load, contains('isInterconnectSyncBackend'));
@@ -48,7 +48,7 @@ void main() {
       load,
       contains(
         'isInterconnectSyncBackend&&remoteEpisodeStartUsesThreeWay('
-        'episodeIndex:startEp,intent:startIntent,'
+        'episodeIndex:startKey.episodeIndex,intent:startIntent,'
         'sourceReviewActive:_sourceReviewActive)?await_remoteSessionFor(',
       ),
     );
@@ -56,10 +56,7 @@ void main() {
 
   test('互联分支的实时上报经同一个远端播放会话', () {
     final String persist = _flat(
-      region(
-        'Future<void> _persistRemotePosition(String uid, int posMs) async {',
-        'Future<void> _persistRemotePositionAndReportPlaybackStopped',
-      ),
+      region('Future<void> _persistRemotePosition(', '\n  }\n'),
     );
     expect(persist, contains('_remoteSessionFor(client).report('));
   });

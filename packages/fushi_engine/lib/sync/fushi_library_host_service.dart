@@ -7,6 +7,7 @@ import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
     show collectionGroupKeyForFilename, isValidCollectionSectionKey;
 import 'package:fushi_engine/media/video/bluray/bluray_remote_title.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/media/video/dandanplay_file_key.dart'
     show DandanplayFileKey;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
@@ -2985,20 +2986,20 @@ List<RemoteVideoSidecarSubtitle> _jsonSidecarSubtitles(Object? value) =>
 class RemoteVideoEpisode {
   const RemoteVideoEpisode({required this.index, required this.title});
 
-  /// 该集在 `VideoBooks.playlistJson` 数组里的下标（= client 请求时传的 episodeIndex）。
-  final int index;
+  /// 该集在 `VideoBooks.playlistJson` 数组里的下标（= client 请求时传的 host 集序号）。
+  final HostEpisodeIndex index;
 
   /// 集标题（来自 m3u8 `#EXTINF` 解析，或回退文件名）。
   final String title;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'index': index,
+    'index': index.value,
     'title': title,
   };
 
   static RemoteVideoEpisode fromJson(Map<String, Object?> json) =>
       RemoteVideoEpisode(
-        index: _jsonInt(json['index']) ?? 0,
+        index: HostEpisodeIndex(_jsonInt(json['index']) ?? 0),
         title: json['title']?.toString() ?? '',
       );
 }
@@ -3044,7 +3045,7 @@ class RemoteVideoInfo {
     this.completedAt,
     this.completedMarkedAtMs = 0,
     this.episodes = const <RemoteVideoEpisode>[],
-    this.currentEpisode = 0,
+    this.currentEpisode = HostEpisodeIndex.single,
     this.tags = const <String>[],
     this.tagsAddedAt = const <String, int>{},
     this.tagTombstones = const <String, int>{},
@@ -3133,8 +3134,8 @@ class RemoteVideoInfo {
   /// 远端播放列表的剧集（TODO-885）。空 = 单视频（向后兼容）；length>1 = 多集播放列表。
   final List<RemoteVideoEpisode> episodes;
 
-  /// 默认起播集下标（= host 端 `VideoBooks.currentEpisode`）。单视频恒 0。
-  final int currentEpisode;
+  /// 默认起播集（= host 端 `VideoBooks.currentEpisode`，host 集序号）。单视频恒 0。
+  final HostEpisodeIndex currentEpisode;
 
   /// 该视频在 host 端的标签名列表（TODO-1165）。标签每设备本地，只传名；
   /// client 下载后 getOrCreateTagByName + addTagToVideoBook 重建映射。
@@ -3314,7 +3315,8 @@ class RemoteVideoInfo {
       'episodes': <Map<String, Object?>>[
         for (final RemoteVideoEpisode ep in episodes) ep.toJson(),
       ],
-      if (currentEpisode > 0) 'currentEpisode': currentEpisode,
+      if (currentEpisode.isPlaylistEpisode)
+        'currentEpisode': currentEpisode.value,
     },
     if (tags.isNotEmpty) 'tags': tags,
     if (tagsAddedAt.isNotEmpty) 'tagsAddedAt': tagsAddedAt,
@@ -3426,7 +3428,7 @@ class RemoteVideoInfo {
       completedMarkedAtMs: _jsonInt(json['completedMarkedAtMs']) ?? 0,
       importedAt: _jsonInt(json['importedAt']),
       episodes: _jsonVideoEpisodes(json['episodes']),
-      currentEpisode: _jsonInt(json['currentEpisode']) ?? 0,
+      currentEpisode: HostEpisodeIndex(_jsonInt(json['currentEpisode']) ?? 0),
       tags: _jsonStringList(json['tags']),
       tagsAddedAt: _jsonNameIntMap(json['tagsAddedAt']),
       tagTombstones: _jsonNameIntMap(json['tagTombstones']),

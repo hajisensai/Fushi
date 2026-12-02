@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -830,7 +831,7 @@ class InterconnectSyncBackend extends SyncBackend
   /// 钉住 [pin] 读 host 视频播放位置（内容同 [remoteVideoPosition]）。
   Future<LivePosition> getLiveVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     InterconnectHostPin? pin,
   }) => _pinned(pin, () => remoteVideoPosition(id, episodeIndex: episodeIndex));
 
@@ -3450,11 +3451,12 @@ class InterconnectSyncBackend extends SyncBackend
     String id,
     File file, {
     required String suffix,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final Map<Object?, Object?> live = await _liveLibraryCapabilities();
     if (live['videoSubtitleDefault'] != true ||
-        (episodeIndex > 0 && live['videoSubtitleDefaultEpisode'] != true)) {
+        (episodeIndex.isPlaylistEpisode &&
+            live['videoSubtitleDefaultEpisode'] != true)) {
       return RemoteSubtitleDefaultUpload.hostUnsupported;
     }
     final HttpClientResponse res = await _sendVideoSubtitle(
@@ -3490,13 +3492,13 @@ class InterconnectSyncBackend extends SyncBackend
     File file, {
     required String suffix,
     required bool asDefault,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     await _ensureResolved();
     final HttpClientRequest req = await _ops!.buildRequest(
       'PUT',
       '$_apiBase/api/library/videos/${_encodeVideoId(id)}/subtitle'
-          '${episodeIndex > 0 ? '?episode=$episodeIndex' : ''}',
+          '${episodeIndex.isPlaylistEpisode ? '?episode=${episodeIndex.value}' : ''}',
     );
     final int length = await file.length();
     req.headers.set('Content-Type', 'application/octet-stream');
@@ -3671,8 +3673,8 @@ class InterconnectSyncBackend extends SyncBackend
   /// 已解析的 host 基址（未连上时为 null，起点判据据此退回「当成公网」）。
   String? get _apiBaseOrNull => _ops?.baseUrl;
 
-  String _adaptiveScopeFor(String id, int episodeIndex) =>
-      '${_apiBaseOrNull ?? ''}#$id#$episodeIndex';
+  String _adaptiveScopeFor(String id, HostEpisodeIndex episodeIndex) =>
+      '${_apiBaseOrNull ?? ''}#$id#${episodeIndex.value}';
 
   /// 向 host 换取可直接播放的视频 stream URL。
   ///
@@ -3694,7 +3696,7 @@ class InterconnectSyncBackend extends SyncBackend
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final _PlaybackTicketSession session = _PlaybackTicketSession();
     _playbackSessions[id] = session;
@@ -3771,7 +3773,7 @@ class InterconnectSyncBackend extends SyncBackend
   Future<RemoteVideoStreamUrls> _fetchPlaybackStreamUrls(
     _PlaybackTicketSession session,
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     required MediaServerQualityPreset? preset,
   }) async {
     final String base = _apiBase;
@@ -3807,7 +3809,7 @@ class InterconnectSyncBackend extends SyncBackend
   /// host 转不了码时没有可选的：原画票原样返回、不定档（菜单不出现，自适应不跑）。
   Future<RemoteVideoStreamUrls> _startAutoQuality(
     String id, {
-    required int episodeIndex,
+    required HostEpisodeIndex episodeIndex,
     required String scope,
     required _PlaybackTicketSession session,
   }) async {
@@ -3937,7 +3939,7 @@ class InterconnectSyncBackend extends SyncBackend
   /// 不记流票（BUG-4461）：下载不是播放会话，播放停止不该作废下载正在用的票。
   Future<RemoteVideoStreamUrls> _fetchVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     required MediaServerQualityPreset? preset,
   }) async => (await _fetchVideoStreamTicket(
     id,
@@ -3949,13 +3951,13 @@ class InterconnectSyncBackend extends SyncBackend
   Future<({RemoteVideoStreamUrls urls, String? ticket})>
   _fetchVideoStreamTicket(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     required MediaServerQualityPreset? preset,
   }) async {
     await _ensureResolved();
     final String encodedId = _encodeVideoId(id);
     final Map<String, String> params = <String, String>{
-      if (episodeIndex > 0) 'episode': '$episodeIndex',
+      if (episodeIndex.isPlaylistEpisode) 'episode': '${episodeIndex.value}',
       if (preset != null) ...<String, String>{
         'maxWidth': '${preset.maxWidth}',
         'maxBitrate': '${preset.maxBitrate}',
@@ -3995,12 +3997,12 @@ class InterconnectSyncBackend extends SyncBackend
   @override
   Future<String?> fetchRemoteVideoFingerprint(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     bool wait = true,
   }) async {
     await _ensureResolved();
     final List<String> params = <String>[
-      if (episodeIndex > 0) 'episode=$episodeIndex',
+      if (episodeIndex.isPlaylistEpisode) 'episode=${episodeIndex.value}',
       if (!wait) '$kVideoFingerprintWaitQueryParam=0',
     ];
     final String query = params.isEmpty ? '' : '?${params.join('&')}';
@@ -4056,14 +4058,14 @@ class InterconnectSyncBackend extends SyncBackend
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     await _ensureResolved();
     final Map<String, String> query = <String, String>{
       if (embeddedStreamIndex != null)
         'embeddedStreamIndex': '$embeddedStreamIndex',
-      if (episodeIndex > 0) 'episode': '$episodeIndex',
+      if (episodeIndex.isPlaylistEpisode) 'episode': '${episodeIndex.value}',
     };
     final Uri uri = Uri.parse(
       '$_apiBase/api/library/videos/${_encodeVideoId(id)}/subtitle',
@@ -4084,7 +4086,7 @@ class InterconnectSyncBackend extends SyncBackend
     String id,
     File dest, {
     required String fileName,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     await _ensureResolved();
@@ -4094,7 +4096,8 @@ class InterconnectSyncBackend extends SyncBackend
         ).replace(
           queryParameters: <String, String>{
             kVideoSidecarSubtitleQueryParam: fileName,
-            if (episodeIndex > 0) 'episode': '$episodeIndex',
+            if (episodeIndex.isPlaylistEpisode)
+              'episode': '${episodeIndex.value}',
           },
         );
     await downloadContentFile(
@@ -4114,7 +4117,7 @@ class InterconnectSyncBackend extends SyncBackend
     String id,
     File dest, {
     required int embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) => _downloadGraphicSubtitlePart(
     id,
     dest,
@@ -4129,7 +4132,7 @@ class InterconnectSyncBackend extends SyncBackend
     String id,
     File dest, {
     required int embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) => _downloadGraphicSubtitlePart(
     id,
     dest,
@@ -4142,7 +4145,7 @@ class InterconnectSyncBackend extends SyncBackend
     String id,
     File dest, {
     required int embeddedStreamIndex,
-    required int episodeIndex,
+    required HostEpisodeIndex episodeIndex,
     required bool header,
   }) async {
     await _ensureResolved();
@@ -4152,7 +4155,8 @@ class InterconnectSyncBackend extends SyncBackend
         ).replace(
           queryParameters: <String, String>{
             'embeddedStreamIndex': '$embeddedStreamIndex',
-            if (episodeIndex > 0) 'episode': '$episodeIndex',
+            if (episodeIndex.isPlaylistEpisode)
+              'episode': '${episodeIndex.value}',
             if (header) 'part': 'header',
           },
         );
@@ -4181,7 +4185,7 @@ class InterconnectSyncBackend extends SyncBackend
     File dest, {
     required int startMs,
     required int endMs,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     String? discTitle,
     int? audioStreamIndex,
     int? audioStreamCount,
@@ -4191,7 +4195,7 @@ class InterconnectSyncBackend extends SyncBackend
   }) async {
     await _ensureResolved();
     if (discTitle != null) {
-      if (episodeIndex > 0) {
+      if (episodeIndex.isPlaylistEpisode) {
         throw ArgumentError('episodeIndex and discTitle are exclusive');
       }
       if (!await hostSupportsDiscTitleAudio() ||
@@ -4207,7 +4211,7 @@ class InterconnectSyncBackend extends SyncBackend
     final Map<String, String> query = <String, String>{
       'startMs': '$startMs',
       'endMs': '$endMs',
-      if (episodeIndex > 0) 'episode': '$episodeIndex',
+      if (episodeIndex.isPlaylistEpisode) 'episode': '${episodeIndex.value}',
       'discTitle': ?discTitle,
       if (audioStreamIndex != null) 'audioStreamIndex': '$audioStreamIndex',
       if (audioStreamCount != null) 'audioStreamCount': '$audioStreamCount',
@@ -4289,7 +4293,7 @@ class InterconnectSyncBackend extends SyncBackend
     File dest, {
     required int startMs,
     required int endMs,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     int? audioStreamIndex,
     int? audioStreamCount,
     void Function(double progress)? onProgress,
@@ -4300,7 +4304,7 @@ class InterconnectSyncBackend extends SyncBackend
     final Map<String, String> query = <String, String>{
       'startMs': '$startMs',
       'endMs': '$endMs',
-      if (episodeIndex > 0) 'episode': '$episodeIndex',
+      if (episodeIndex.isPlaylistEpisode) 'episode': '${episodeIndex.value}',
       if (audioStreamIndex != null) 'audioStreamIndex': '$audioStreamIndex',
       if (audioStreamCount != null) 'audioStreamCount': '$audioStreamCount',
     };
@@ -4631,10 +4635,12 @@ class InterconnectSyncBackend extends SyncBackend
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     await _resolvedForLive();
-    final String query = episodeIndex > 0 ? '?episode=$episodeIndex' : '';
+    final String query = episodeIndex.isPlaylistEpisode
+        ? '?episode=${episodeIndex.value}'
+        : '';
     final HttpClientRequest req = await _ops!.buildRequest(
       'GET',
       '$_apiBase/api/library/videos/${_encodeVideoId(id)}/position$query',
@@ -4660,10 +4666,12 @@ class InterconnectSyncBackend extends SyncBackend
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     await _resolvedForLive();
-    final String query = episodeIndex > 0 ? '?episode=$episodeIndex' : '';
+    final String query = episodeIndex.isPlaylistEpisode
+        ? '?episode=${episodeIndex.value}'
+        : '';
     final HttpClientRequest req = await _ops!.buildRequest(
       'PUT',
       '$_apiBase/api/library/videos/${_encodeVideoId(id)}/position$query',
@@ -4709,11 +4717,13 @@ class InterconnectSyncBackend extends SyncBackend
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     required List<int> expectedPositionsMs,
     InterconnectHostPin? pin,
   }) {
-    final String query = episodeIndex > 0 ? '?episode=$episodeIndex' : '';
+    final String query = episodeIndex.isPlaylistEpisode
+        ? '?episode=${episodeIndex.value}'
+        : '';
     return _pinned(
       pin,
       () => _putLive<LivePosition>(
@@ -4960,13 +4970,13 @@ class InterconnectSyncBackend extends SyncBackend
   @override
   Future<DandanplayFileKey?> remoteVideoDanmakuKey(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     await _ensureResolved();
     final HttpClientRequest req = await _ops!.buildRequest(
       'GET',
       '$_apiBase/api/library/videos/${_encodeVideoId(id)}/danmakukey'
-          '${episodeIndex > 0 ? '?episode=$episodeIndex' : ''}',
+          '${episodeIndex.isPlaylistEpisode ? '?episode=${episodeIndex.value}' : ''}',
     );
     final HttpClientResponse res = await _sendBounded(req);
     if (res.statusCode == 404) {

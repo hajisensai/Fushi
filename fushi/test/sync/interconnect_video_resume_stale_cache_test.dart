@@ -12,6 +12,7 @@
 /// [resolveRemoteVideoResumeMs]。
 library;
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -99,7 +100,7 @@ class _UnreachableHostBackend extends InterconnectSyncBackend {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     positionReads++;
     throw const SocketException('host unreachable');
@@ -260,7 +261,7 @@ void main() {
       db: db,
       client: offline,
       uid: _uid,
-      episodeIndex: 0,
+      episodeIndex: HostEpisodeIndex.single,
       listed: listed,
     );
     expect(offline.positionReads, 1);
@@ -279,7 +280,7 @@ void main() {
       db: db,
       client: backend,
       uid: _uid,
-      episodeIndex: 0,
+      episodeIndex: HostEpisodeIndex.single,
       listed: listed,
     );
     expect(resumeMs, 50000);
@@ -315,7 +316,7 @@ void main() {
       db: db,
       client: backend,
       uid: _uid,
-      episodeIndex: 0,
+      episodeIndex: HostEpisodeIndex.single,
       listed: listed,
     );
     expect(resumeMs, 50000);

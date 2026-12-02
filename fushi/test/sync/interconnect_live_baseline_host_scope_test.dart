@@ -19,6 +19,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_identity.dart'
@@ -149,7 +150,7 @@ class _SwitchingBackend extends InterconnectSyncBackend {
   @override
   Future<LivePosition> getLiveVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     InterconnectHostPin? pin,
   }) {
     if (++reads == switchOnRead) debugSwitchHostScope(switchTo);

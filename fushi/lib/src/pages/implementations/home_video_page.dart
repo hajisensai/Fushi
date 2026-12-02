@@ -7931,7 +7931,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       focusId: FushiFocusId('home-video-continue-remote-$safeKey'),
       title: video.title,
       subtitle: video.isPlaylist
-          ? '${t.video_home_continue_episode_number(n: video.currentEpisode + 1)}'
+          ? '${t.video_home_continue_episode_number(n: video.currentEpisode.value + 1)}'
                 ' · ${t.video_playlist_episodes(count: video.episodes.length)}'
           : t.video_watched_up_to(time: formatVideoPosition(video.positionMs)),
       poster: cover,
@@ -7981,7 +7981,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       onLongPress: () => _showRemoteVideoDialog(video),
       tags: _remoteTagChips(video.tags),
       secondaryText: video.isPlaylist
-          ? t.video_home_recent_episode_number(n: video.currentEpisode + 1)
+          ? t.video_home_recent_episode_number(
+              n: video.currentEpisode.value + 1,
+            )
           : t.home_recently_added,
       cloudBadge: true,
     );
@@ -9677,9 +9679,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         <String>[
           t.home_remote_source,
           if (video.isPlaylist)
-            video.currentEpisode > 0 || video.positionMs > 0
+            video.currentEpisode.isPlaylistEpisode || video.positionMs > 0
                 ? t.video_home_continue_episode_number(
-                    n: video.currentEpisode + 1,
+                    n: video.currentEpisode.value + 1,
                   )
                 : t.video_playlist_episodes(count: video.episodes.length)
           else if (video.completedAt != null)

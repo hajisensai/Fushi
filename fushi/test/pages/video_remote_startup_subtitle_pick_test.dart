@@ -230,7 +230,7 @@ void main() {
     late String load;
     setUpAll(() {
       final String src = maskComments(readVideoFushiSource());
-      final int start = src.indexOf('Future<void> _loadRemoteEpisode(');
+      final int start = src.indexOf('Future<void> _loadRemoteStream(');
       expect(start, greaterThan(-1));
       final int end = src.indexOf('\n  }\n', start);
       load = src.substring(start, end);
