@@ -105,7 +105,7 @@ Future<String?> resolveLookupAudioUrl(
       );
   if (configured != null && configured.isNotEmpty) return configured;
   if (!ttsFallback) return configured;
-  return _synthesizeLookupTtsFallback(
+  return synthesizeLookupTtsFallback(
     appModel,
     expression,
     reading,
@@ -113,6 +113,28 @@ Future<String?> resolveLookupAudioUrl(
     matched: matched,
   );
 }
+
+/// [lookupWordAudioEntries] 里代表「TTS 兜底声音」的那一项（不是可请求的 URL，
+/// 只当标记；解析一律走 [resolveLookupAudioUrl]）。
+const String kLookupTtsFallbackAudioEntry = 'fushi://tts-fallback';
+
+/// 查词表面能从哪里拿到单词音频，按 [resolveLookupAudioUrl] 的解析顺序：已启用的
+/// 音频源，然后是用户显式选过的 TTS 兜底声音（[lookupTtsFallbackVoiceOf]）。
+///
+/// 这是弹窗 `window.audioSources`（in-app 弹窗与 app 外查词窗共用的注入）和浏览器
+/// 扩展查词响应 `audioSources` 的唯一来源；popup.js / 扩展只看它非空就渲染 ♪、
+/// 触发自动朗读。BUG-5747：以前下发的只有已启用音频源——源全关、只选了兜底声音时
+/// ♪ 整颗不渲染、自动朗读不响，兜底声音在查词里永远够不着，而单击 ♪ 走的
+/// [resolveLookupAudioUrl] 明明能合成。两边从同一份「能播什么」派生，就不会再分叉。
+///
+/// [prefs]：兜底声音按哪份配置读（App 当前配置，或浏览器扩展所选配置的偏好）。
+List<String> lookupWordAudioEntries({
+  required List<String> enabledSources,
+  required PreferencesRepository prefs,
+}) => <String>[
+  ...enabledSources,
+  if (lookupTtsFallbackVoiceOf(prefs) != null) kLookupTtsFallbackAudioEntry,
+];
 
 List<AudioSourceConfig> _lookupAudioSourceConfigs(
   AppModel appModel,
@@ -125,7 +147,11 @@ List<AudioSourceConfig> _lookupAudioSourceConfigs(
 /// 替换写法时念命中原文 [matched]——与制卡兜底同一取词口径 [wordAudioTtsText]），
 /// 返回本地文件路径。没选过 / 选了「不使用」返回 null；合成
 /// 失败（服务没起、凭据缺失……）记错误日志后返回 null，调用方照常显示「暂无发音」。
-Future<String?> _synthesizeLookupTtsFallback(
+///
+/// 「选择音频源」菜单在已配置源一条都没给出时补这一项：app 内弹窗
+/// （[listWordAudioWebViewChoices]）与浏览器扩展（`/api/lookup/audio/list`）共用，
+/// 菜单不能说「暂无发音」而单击 ♪ 却能播。
+Future<String?> synthesizeLookupTtsFallback(
   AppModel appModel,
   String expression,
   String reading, {
@@ -240,7 +266,7 @@ Future<List<Map<String, String>>> listWordAudioWebViewChoices(
   if (choices.isNotEmpty) return choices;
   // 与单击 ♪ 同一兜底（[resolveLookupAudioUrl]）：菜单不能说「暂无发音」而单击却能播。
   final String? ttsUrl = await audioRefToWebViewUrl(
-    await _synthesizeLookupTtsFallback(
+    await synthesizeLookupTtsFallback(
       appModel,
       expression,
       reading,

@@ -112,7 +112,7 @@ String? resolveSystemTtsLanguageTag({
   final String? fromDictionary = _normalizedTag(dictionaryLanguage);
   if (fromDictionary != null) return fromDictionary;
 
-  final String? fromScript = _unambiguousScriptLanguage(text);
+  final String? fromScript = phoneticScriptLanguageOf(text);
   if (fromScript != null) return fromScript;
 
   final Set<String> primaries = <String>{};
@@ -135,7 +135,13 @@ String? _normalizedTag(String? raw) {
   return trimmed.isEmpty ? null : trimmed;
 }
 
-String? _unambiguousScriptLanguage(String text) {
+/// [text] 里有没有「只属于一种语言的表音文字」：含假名 = `ja`、含谚文 = `ko`，
+/// 都没有 = null。汉字（中 / 日 / 韩共用）、拉丁字母（拼音 / 粤拼 / 罗马字 / IPA
+/// 与多数语言共用）、注音符号都不算。
+///
+/// 两处共用这一个判据：系统语音选语言（[resolveSystemTtsLanguageTag] 第 2 级），与
+/// 单词音频 TTS 念读音还是词头（`wordAudioTtsText`：读音是假名 / 谚文才念读音）。
+String? phoneticScriptLanguageOf(String text) {
   for (final int rune in text.runes) {
     final bool kana =
         (rune >= 0x3041 && rune <= 0x309F) || // 平假名

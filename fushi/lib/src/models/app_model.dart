@@ -15583,9 +15583,13 @@ class AppModel
       historyService: createRemoteHistoryService(),
       // BUG-530：主题色随查词响应下发，扩展弹窗实时跟随用户主题色（改主题即生效）。
       themeColorsProvider: browserExtensionThemeColors,
-      // 单词音频（1139②）：已启用音频源随查词响应下发，扩展弹窗据此渲染 ♪ 按钮
-      // （点击 → /api/lookup/audio 解析 → HTML5 Audio 播放）。
-      audioSourcesProvider: () => enabledAudioSources,
+      // 单词音频（1139②）：能播的来源（已启用音频源 + 选过的 TTS 兜底声音，BUG-5747）
+      // 随查词响应下发，扩展弹窗据此渲染 ♪ 按钮（点击 → /api/lookup/audio 解析 →
+      // HTML5 Audio 播放）。
+      audioSourcesProvider: () => lookupWordAudioEntries(
+        enabledSources: enabledAudioSources,
+        prefs: prefsRepo,
+      ),
       // 查词后自动朗读：与 app 内弹窗/app 外浮窗/剪贴板面板同一个全局偏好（读同一个
       // ReaderFushiSource 真相源），扩展弹窗渲染后自动播首条词发音，不再只能手动点 ♪。
       autoReadOnLookupProvider: () =>
@@ -15684,11 +15688,14 @@ class AppModel
       mining: service,
       themeColorsProvider: (String? colorScheme) =>
           browserExtensionThemeColorsForView(view, colorScheme),
-      audioSourcesProvider: () => enabledAudioSourcesFrom(
-        audioSourceConfigsFrom(view.prefs.audioSourceConfigs)
-            .where((AudioSourceConfig source) => source.enabled)
-            .toList(growable: false),
-        view.prefs.audioSources,
+      audioSourcesProvider: () => lookupWordAudioEntries(
+        enabledSources: enabledAudioSourcesFrom(
+          audioSourceConfigsFrom(view.prefs.audioSourceConfigs)
+              .where((AudioSourceConfig source) => source.enabled)
+              .toList(growable: false),
+          view.prefs.audioSources,
+        ),
+        prefs: view.prefs,
       ),
       autoReadOnLookupProvider: () =>
           ReaderFushiSource.instance.autoReadOnLookupIn(view.prefsMap),
@@ -17944,11 +17951,7 @@ class _AppModelRemoteLookupService
     return remoteAudioLookupFromResolvedUrl(
       resolved,
       downloadRemote: _downloadRemoteAudioBytes,
-      loadLocalFile: (String filePath) async {
-        final File audioFile = File(filePath);
-        if (!audioFile.existsSync()) return null;
-        return audioFile.readAsBytes();
-      },
+      loadLocalFile: _readLocalAudioBytes,
     );
   }
 
@@ -17974,14 +17977,10 @@ class _AppModelRemoteLookupService
             remoteAudioLookupFromResolvedUrl(
               c.ref,
               downloadRemote: _downloadRemoteAudioBytes,
-              loadLocalFile: (String filePath) async {
-                final File audioFile = File(filePath);
-                if (!audioFile.existsSync()) return null;
-                return audioFile.readAsBytes();
-              },
+              loadLocalFile: _readLocalAudioBytes,
             ),
         ]);
-    return <RemoteAudioChoice>[
+    final List<RemoteAudioChoice> choices = <RemoteAudioChoice>[
       for (int i = 0; i < candidates.length; i++)
         if (audios[i] != null)
           RemoteAudioChoice(
@@ -17990,6 +17989,35 @@ class _AppModelRemoteLookupService
             audio: audios[i]!,
           ),
     ];
+    if (choices.isNotEmpty) return choices;
+    // 与单击 ♪（[lookupAudio] → resolveLookupAudioUrl）同一兜底：已配置源一条都没
+    // 给出时补上 TTS 兜底声音，与 app 内弹窗菜单（listWordAudioWebViewChoices）一致
+    // （BUG-5747）。
+    final RemoteAudioLookup? tts = await remoteAudioLookupFromResolvedUrl(
+      await synthesizeLookupTtsFallback(
+        _appModel,
+        expression,
+        reading,
+        profileView: _view,
+      ),
+      downloadRemote: _downloadRemoteAudioBytes,
+      loadLocalFile: _readLocalAudioBytes,
+    );
+    return <RemoteAudioChoice>[
+      if (tts != null)
+        RemoteAudioChoice(
+          name: t.models_tts_fallback_voice,
+          variant: '',
+          audio: tts,
+        ),
+    ];
+  }
+
+  /// 解析结果是本机文件路径时读出字节（文件已不在 → null，候选略过）。
+  static Future<Uint8List?> _readLocalAudioBytes(String filePath) async {
+    final File audioFile = File(filePath);
+    if (!audioFile.existsSync()) return null;
+    return audioFile.readAsBytes();
   }
 
   /// TODO-1335 ②：服务端下载远程发音源字节（Forvo/jpod/fushiRemote 解析出的 http(s)
