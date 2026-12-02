@@ -260,6 +260,74 @@ void main() {
     expect('${again.stdout}', contains('ran'));
   });
 
+  test('flutter-caches keeps the most recently used Flutter build caches '
+      'and nothing else is touched', () {
+    final String app = '$checkout/fushi';
+    final String fb = '$app/.dart_tool/flutter_build';
+    final String tc = '$app/build/test_cache/build';
+    Directory(fb).createSync(recursive: true);
+    Directory(tc).createSync(recursive: true);
+    String hash(int i) => i.toRadixString(16).padLeft(32, '0');
+    final DateTime base = DateTime(2026, 10, 1);
+    // flutter_build/<hash>/ entries 0..9: entry i last used on day i -- by
+    // a file inside it; the directory's own mtime says nothing (a rebuild
+    // rewrites files in place), so it is set backwards here.
+    for (int i = 0; i < 10; i++) {
+      final Directory e = Directory('$fb/${hash(i)}')..createSync();
+      File('${e.path}/app.dill')
+        ..writeAsStringSync('x')
+        ..setLastModifiedSync(base.add(Duration(days: i)));
+    }
+    for (int i = 0; i < 10; i++) {
+      ok(
+        Process.runSync(bash, <String>[
+          '-c',
+          r'touch -t "$1" "$2"',
+          'touch',
+          '202609${(30 - i).toString().padLeft(2, '0')}0000',
+          '$fb/${hash(i)}',
+        ]),
+      );
+    }
+    // Not an entry: Flutter's registrant next to them, however old.
+    File('$fb/dart_plugin_registrant.dart')
+      ..writeAsStringSync('x')
+      ..setLastModifiedSync(base);
+    for (int i = 0; i < 5; i++) {
+      File('$tc/${hash(i)}.cache.dill.track.dill')
+        ..writeAsStringSync('x')
+        ..setLastModifiedSync(base.add(Duration(days: i)));
+    }
+    File('$tc/other.txt')
+      ..writeAsStringSync('x')
+      ..setLastModifiedSync(base);
+
+    ok(
+      Process.runSync(bash, <String>[
+        script,
+        'flutter-caches',
+        'fushi',
+      ], workingDirectory: checkout),
+    );
+    List<String> names(String dir) =>
+        Directory(dir)
+            .listSync()
+            .map(
+              (FileSystemEntity e) =>
+                  e.path.replaceAll(r'\', '/').split('/').last,
+            )
+            .toList()
+          ..sort();
+    expect(names(fb), <String>[
+      for (int i = 4; i < 10; i++) hash(i),
+      'dart_plugin_registrant.dart',
+    ]);
+    expect(names(tc), <String>[
+      for (int i = 2; i < 5; i++) '${hash(i)}.cache.dill.track.dill',
+      'other.txt',
+    ]);
+  });
+
   test('keys and names are checked before anything is touched', () {
     for (final List<String> args in <List<String>>[
       <String>['native', state, _crate, '../x', _plat, '', 'true'],
