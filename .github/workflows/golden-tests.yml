@@ -52,6 +52,7 @@ jobs:
       # 不装 flutter-engine-overlay：它只替换 flutter_windows.dll（桌面 app 的
       # 合成器 HDR），flutter test 用的 flutter_tester 不受影响。
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ success() }}
         with:
           flutter-version: '3.50.0'
           cache: false
@@ -59,16 +60,20 @@ jobs:
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache
+        if: ${{ success() }}
         with:
           purpose: test
       - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() }}
         shell: bash
         run: bash ci/apply-patches.sh
       - name: Flutter pub get
+        if: ${{ success() }}
         working-directory: fushi
         run: flutter pub get --enforce-lockfile
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
+        if: ${{ success() }}
         id: i18n
         uses: ./.github/actions/gen-i18n
       # 只给 test/goldens 目录：裸 `--tags golden` 会让 flutter test 把 test/ 下全部
@@ -107,6 +112,8 @@ jobs:
       # 兜住将来 test/goldens 下再分子目录的情况。
       - name: Upload golden failure images
         if: failure()
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: golden-failures

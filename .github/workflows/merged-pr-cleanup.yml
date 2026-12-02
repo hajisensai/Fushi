@@ -29,13 +29,17 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env:
+          FUSHI_CI_EFFECT: none
         with:
           sparse-checkout: tool/cleanup_pr_ci.sh
           sparse-checkout-cone-mode: false
       # 「与提交关联的 PR」对 merge / squash / rebase 三种合并都认；push 的最后一个
       # 提交（after）之外再看最近 30 个提交，覆盖一次 push 里合了多个 PR 的情况。
       - name: Cancel CI and delete caches of the PRs this push merged
+        if: ${{ success() }}
         env:
+          FUSHI_CI_EFFECT: none
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           BASE_BRANCH: ${{ github.ref_name }}

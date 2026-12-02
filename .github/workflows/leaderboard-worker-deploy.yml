@@ -62,10 +62,12 @@ jobs:
           ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: ${{ success() }}
         with:
           node-version: '24'
 
       - name: Install dependencies
+        if: ${{ success() }}
         id: deps
         working-directory: services/leaderboard
         run: npm ci --no-audit --no-fund --ignore-scripts
@@ -79,6 +81,7 @@ jobs:
         id: creds
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         env:
+          FUSHI_CI_EFFECT: none
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           HAS_WORKERS_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN != '' }}
@@ -95,7 +98,9 @@ jobs:
           fi
 
       - name: Show deploy target
+        if: ${{ success() }}
         env:
+          FUSHI_CI_EFFECT: none
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           INPUT_REF: ${{ inputs.ref }}
@@ -130,6 +135,7 @@ jobs:
       - name: Apply D1 migrations
         if: ${{ success() }}
         env:
+          FUSHI_CI_EFFECT: deploy
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
@@ -143,6 +149,7 @@ jobs:
         id: deploy
         if: ${{ success() }}
         env:
+          FUSHI_CI_EFFECT: deploy
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
@@ -164,6 +171,7 @@ jobs:
       - name: Sync triggers
         if: ${{ success() }}
         env:
+          FUSHI_CI_EFFECT: deploy
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |

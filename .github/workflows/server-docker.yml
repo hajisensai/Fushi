@@ -53,6 +53,8 @@ jobs:
       - name: Build image
         id: image
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         working-directory: packages/fushi_server/docker
         run: docker build -t fushi-server:ci .
       - name: Compose files parse

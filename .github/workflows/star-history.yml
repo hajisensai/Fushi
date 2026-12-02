@@ -33,10 +33,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Generate star history SVG
+        if: ${{ success() }}
         env:
+          FUSHI_CI_EFFECT: none
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 tool/gen_star_history_svg.py \
@@ -45,6 +49,8 @@ jobs:
 
       - name: Commit refreshed chart
         if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: publish
         shell: bash
         run: |
           # `set -euo pipefail` + 先把 git status 的结果落到变量再判空。

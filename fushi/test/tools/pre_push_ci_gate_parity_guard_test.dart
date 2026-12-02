@@ -104,7 +104,8 @@ void main() {
         stepOf('main.yml/build', 'Run package tests').condition,
         contains('needs.plan.outputs.packages'),
       );
-      expect(stepOf('rust-format.yml/format', 'Check rustfmt').condition, null);
+      // 只带先后依赖（显式 success()，ci_step_independence 规则 1）= 没有选择条件。
+      expect(stepOf('rust-format.yml/format', 'Check rustfmt').selection, null);
     });
 
     test('本守卫所在的那步不因前面的主机库构建红而被跳过', () {

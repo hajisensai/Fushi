@@ -28,11 +28,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env:
+          FUSHI_CI_EFFECT: none
         with:
           sparse-checkout: tool/cancel_superseded_runs.sh
           sparse-checkout-cone-mode: false
       - name: Cancel young release runs superseded by this push
+        if: ${{ success() }}
         env:
+          FUSHI_CI_EFFECT: none
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}

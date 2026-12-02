@@ -152,6 +152,7 @@ jobs:
     # 跑，省掉每次 apt 装 mesa 的开销与对外部软件源的依赖。非 PR 事件（workflow_dispatch = 在分支上
     # 跑全量）与清单取不到 / 可能截断时一律跑（fail safe）。
     - name: Decide whether the Flutter GPU tests run
+      if: ${{ success() }}
       id: gpu
       shell: bash
       env:
@@ -188,6 +189,7 @@ jobs:
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
     - name: Build the host test libraries (native/crates.json)
+      if: ${{ success() }}
       uses: ./.github/actions/host-test-libs
       with:
         upload-artifact: host-test-libs-linux-x64
@@ -251,11 +253,13 @@ jobs:
         fetch-depth: 0
     # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
     - name: Fetch vendored binaries
+      if: ${{ success() }}
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: android
 
     - name: Resolve shared release sequence
+      if: ${{ success() }}
       shell: bash
       run: |
         set -euo pipefail
@@ -269,21 +273,25 @@ jobs:
         echo "RELEASE_SEQUENCE=$RELEASE_SEQUENCE" >> "$GITHUB_ENV"
 
     - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      if: ${{ success() }}
       with:
         distribution: 'zulu'
         java-version: '21'
 
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      if: ${{ success() }}
       with:
         flutter-version: '3.50.0'
         cache: true
     # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
     # runner; restore it so a release-asset hiccup cannot fail the build.
     - uses: ./.github/actions/pdfium-hook-cache
+      if: ${{ success() }}
       with:
         purpose: android
 
     - name: Remove local proxy from gradle.properties
+      if: ${{ success() }}
       working-directory: fushi/android
       run: |
         sed -i '/systemProp\.http\.proxyHost/d' gradle.properties
@@ -296,6 +304,7 @@ jobs:
     # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
     # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
     - name: Provide baked-in secret stubs
+      if: ${{ success() }}
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
@@ -312,6 +321,7 @@ jobs:
     # fushi/test/build/workflow_cache_quota_guard_test.dart。
     # 只读（2026-09-30）：只有 release.yml 的 push 写 Gradle 缓存，见 workflow_cache_quota_guard_test。
     - name: Cache Gradle caches
+      if: ${{ success() }}
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |
@@ -323,16 +333,19 @@ jobs:
           ${{ runner.os }}-gradle-v2-
 
     - name: Remove aliyun mirrors from gradle files
+      if: ${{ success() }}
       working-directory: fushi/android
       run: |
         sed -i "/maven.*aliyun/d" build.gradle
         sed -i "/maven.*aliyun/d" settings.gradle
 
     - name: Patched pub packages + Flutter SDK patches (before pub get)
+      if: ${{ success() }}
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
+      if: ${{ success() }}
       id: pubget
       working-directory: fushi
       run: flutter pub get
@@ -350,11 +363,15 @@ jobs:
     - name: Generate i18n
       id: i18n
       if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: ./.github/actions/gen-i18n
     # build/shaderbundles/*.shaderbundle is hook output listed in pubspec assets; analyze runs no hook.
     - name: Generate Flutter GPU shader bundles
       id: shaders
       if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: ./.github/actions/gen-shader-bundles
 
     - name: Run dart analyze
@@ -398,6 +415,8 @@ jobs:
     - name: Restore RWKV weights cache
       id: rwkv_cache
       if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: native/fushi_rwkv/model
@@ -405,6 +424,8 @@ jobs:
     - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
       id: rwkv
       if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.checkout.outcome == 'success' && steps.rwkv_cache.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
       run: bash native/fushi_rwkv/fetch_model.sh
 
     - name: Run package tests
@@ -504,6 +525,7 @@ jobs:
       if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.checkout.outcome == 'success' }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         set -euo pipefail
@@ -564,6 +586,7 @@ jobs:
         storeFile=fushi-release.jks
         EOF
       env:
+        FUSHI_CI_EFFECT: none
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     - name: Verify release build (minify/R8/proguard/native)
@@ -581,6 +604,7 @@ jobs:
       run: |
         echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > fushi/android/fushi-release.jks
       env:
+        FUSHI_CI_EFFECT: none
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     - name: Create key.properties
@@ -595,6 +619,7 @@ jobs:
         storeFile=fushi-release.jks
         EOF
       env:
+        FUSHI_CI_EFFECT: none
         HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
 
     # TODO-950: arm64-only + PR-only (see the keystore-gen comment above). This
@@ -647,22 +672,26 @@ jobs:
       id: checkout
     # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
     - name: Fetch vendored binaries
+      if: ${{ success() }}
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
 
     # 钉 commit（v2 = v2.23.0）：第三方 action 按 tag 引用时，tag 可被改指任意提交。
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      if: ${{ success() }}
       with:
         flutter-version: '3.50.0'
         cache: true
     # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
     # runner; restore it so a release-asset hiccup cannot fail the build.
     - uses: ./.github/actions/pdfium-hook-cache
+      if: ${{ success() }}
       with:
         purpose: test
 
     - name: Provide baked-in secret stubs
+      if: ${{ success() }}
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
@@ -673,15 +702,18 @@ jobs:
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
     - name: Patched pub packages + Flutter SDK patches (before pub get)
+      if: ${{ success() }}
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
+      if: ${{ success() }}
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n
+      if: ${{ success() }}
       id: i18n
       uses: ./.github/actions/gen-i18n
 
@@ -700,6 +732,7 @@ jobs:
     # flutter_tester 原生崩溃（SIGSEGV 等）时留 core dump，失败时由下面的 backtrace 步骤打
     # 全线程原生栈，看是哪个原生库。
     - name: Enable core dumps
+      if: ${{ success() }}
       run: sudo sysctl -w kernel.core_pattern=/tmp/core.%e.%p
     # --experimental-faster-testing：本片所有 suite 编成一个 dill、在同一个 flutter_tester
     # 里各起一个轻量 engine，省掉逐文件串行编译（每文件 1.4–2.3 s），单片 32–46 min → 14–17 min。
@@ -756,6 +789,8 @@ jobs:
     # tool/test_flow/suite_timings.json（--file-shard 按它均衡各片）。失败时也传，排障用。
     - name: Upload test event log
       if: always()
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: unit-test-events-${{ matrix.shard }}
@@ -831,19 +866,23 @@ jobs:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
     - name: Fetch vendored binaries
+      if: ${{ success() }}
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
 
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      if: ${{ success() }}
       with:
         flutter-version: '3.50.0'
         cache: true
     - uses: ./.github/actions/pdfium-hook-cache
+      if: ${{ success() }}
       with:
         purpose: test
 
     - name: Provide baked-in secret stubs
+      if: ${{ success() }}
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
@@ -854,14 +893,17 @@ jobs:
         acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
     - name: Patched pub packages + Flutter SDK patches (before pub get)
+      if: ${{ success() }}
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
+      if: ${{ success() }}
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
     - name: Generate i18n
+      if: ${{ success() }}
       id: i18n
       uses: ./.github/actions/gen-i18n
 
@@ -879,6 +921,7 @@ jobs:
     # 上面 fushi/ 下的 pub get 解析不到它，不先解析就 `Couldn't resolve the package
     # 'fushi_lints'`，一条受影响测试都不跑。
     - name: Resolve the standalone packages
+      if: ${{ success() }}
       id: standalone
       shell: bash
       run: bash tool/pub_get_standalone.sh --enforce-lockfile
@@ -911,6 +954,8 @@ jobs:
 
     - name: Upload test event logs
       if: failure()
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: affected-test-events

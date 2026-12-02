@@ -71,6 +71,7 @@ runs:
       id: plan
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         SERVER: ${{ inputs.server }}
         UPLOAD_ARTIFACT: ${{ inputs.upload-artifact }}
         FROM_ARTIFACT: ${{ inputs.from-artifact }}
@@ -120,9 +121,10 @@ runs:
         cut -f1 <<< "$libs" | sed 's/^/host test library: /'
     - name: Install pinned Rust toolchain
       id: rust
-      if: inputs.from-artifact == ''
+      if: ${{ success() && inputs.from-artifact == '' }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         TOOLCHAIN: ${{ steps.plan.outputs.toolchain }}
       run: |
         set -euo pipefail
@@ -130,14 +132,18 @@ runs:
         if [ "$RUNNER_OS" = macOS ]; then rustup target add --toolchain "$TOOLCHAIN" aarch64-apple-darwin; fi
         rustup run "$TOOLCHAIN" cargo --version
     - name: Install the C++ toolchain (non-Rust host test libraries, Linux)
-      if: inputs.from-artifact == '' && steps.plan.outputs.cpp != '' && runner.os == 'Linux'
+      if: ${{ success() && inputs.from-artifact == '' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
+      env:
+        FUSHI_CI_EFFECT: none
       shell: bash
       run: |
         set -euo pipefail
         sudo apt-get update
         sudo apt-get install -y ninja-build cmake gcc-14 g++-14 libstdc++-14-dev
     - name: Cache Rust build (host test libraries)
-      if: inputs.from-artifact == '' && inputs.rust-cache == 'true'
+      if: ${{ success() && inputs.from-artifact == '' && inputs.rust-cache == 'true' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ${{ steps.plan.outputs.workspaces }}
@@ -191,9 +197,10 @@ runs:
           fi
         done 3<<< "$libs"
     - name: Stage the libraries for upload
-      if: inputs.from-artifact == '' && inputs.upload-artifact != ''
+      if: ${{ success() && inputs.from-artifact == '' && inputs.upload-artifact != '' }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         PY: ${{ steps.plan.outputs.py }}
         PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
@@ -210,7 +217,9 @@ runs:
             cp "$rel" "$stage/$rel"
           done
     - name: Upload the host test libraries
-      if: inputs.from-artifact == '' && inputs.upload-artifact != ''
+      if: ${{ success() && inputs.from-artifact == '' && inputs.upload-artifact != '' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.upload-artifact }}
@@ -219,7 +228,9 @@ runs:
         retention-days: 3
     - name: Fetch the host test libraries
       id: fetch
-      if: inputs.from-artifact != ''
+      if: ${{ success() && inputs.from-artifact != '' }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
       with:
         name: ${{ inputs.from-artifact }}

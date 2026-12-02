@@ -25,6 +25,8 @@ class CiStep {
     this.condition,
     this.continueOnError = false,
     this.env = const <String, String>{},
+    this.ownEnv = const <String, String>{},
+    this.secrets = const <String>{},
     this.inputs = const <String, String>{},
   });
 
@@ -63,6 +65,14 @@ class CiStep {
   /// The environment the script sees on top of the runner's: the
   /// workflow's, the job's and the step's `env:`, the later one winning.
   final Map<String, String> env;
+
+  /// The step's own `env:` only (not what the job / workflow hands down):
+  /// where a step declares facts about itself (`FUSHI_CI_EFFECT`).
+  final Map<String, String> ownEnv;
+
+  /// The `secrets.<NAME>` the step can read: named in its own keys
+  /// (`env:`, `with:`, `run:`, `if:`) or in the job's / workflow's `env:`.
+  final Set<String> secrets;
 
   bool get isRun => uses == null;
 
@@ -136,9 +146,41 @@ class CiJob {
     this.sequence, {
     this.runsOn,
     this.inputDefaults = const <String, String>{},
+    this.condition,
+    this.needs = const <String>[],
+    this.permissions,
+    this.scopeEnv = const <String, String>{},
+    this.isComposite = false,
   });
 
   final String id;
+
+  /// The job's `if:` as written; null when it has none.
+  final String? condition;
+
+  /// The job's `needs:` (a single id or a list).
+  final List<String> needs;
+
+  /// The token permissions the job runs with: its own `permissions:`, else
+  /// the workflow's; null when neither sets them (the repository default,
+  /// which for this repository is write: `gh api
+  /// repos/<repo>/actions/permissions/workflow`). A scalar
+  /// (`read-all` / `write-all` / `{}`) is stored under the key `*`.
+  final Map<String, String>? permissions;
+
+  /// The `env:` the workflow and the job hand down to every step.
+  final Map<String, String> scopeEnv;
+
+  /// A composite action's `runs.steps`, not a workflow job.
+  final bool isComposite;
+
+  /// The job's token can write something (any `write` scope, `write-all`,
+  /// or no `permissions:` anywhere: the repository default).
+  bool get tokenWrites {
+    final Map<String, String>? p = permissions;
+    if (p == null) return true;
+    return p.values.any((String v) => v == 'write' || v == 'write-all');
+  }
 
   /// For a composite action: its `inputs.<name>.default` values.
   final Map<String, String> inputDefaults;
@@ -262,6 +304,7 @@ CiJob parseCiCompositeAction(String name, String text) {
   return CiJob(
     name,
     inputDefaults: defaults,
+    isComposite: true,
     _steps(
       <String>[lines[runs], ..._block(lines, runs)],
       const _RunScope(),
@@ -424,6 +467,30 @@ _RunScope _scopeOf(List<String> lines, int indent) {
   return _RunScope(env: env, shell: shell, workingDirectory: workingDirectory);
 }
 
+/// The `permissions:` a block's own keys (at [indent]) declare; null when
+/// it has none. A scalar value is stored under `*`.
+Map<String, String>? _permissionsOf(List<String> lines, int indent) {
+  final String key = '${' ' * indent}permissions:';
+  for (int i = 0; i < lines.length; i++) {
+    if (_blank(lines[i]) || _indent(lines[i]) != indent) continue;
+    if (!lines[i].startsWith(key)) continue;
+    final String own = _value(lines[i].substring(key.length));
+    if (own.isNotEmpty) {
+      return <String, String>{'*': own == '{}' ? 'none' : own};
+    }
+    return _map(lines, i, comments: true);
+  }
+  return null;
+}
+
+final RegExp _secretRef = RegExp(r'(?<![\w.])secrets\.([A-Za-z0-9_]+)');
+
+/// The secrets [text] reads (`secrets.<NAME>`).
+Set<String> ciSecretsIn(Iterable<String> text) => <String>{
+  for (final String line in text)
+    for (final RegExpMatch m in _secretRef.allMatches(line)) m.group(1)!,
+};
+
 /// Parses one workflow's text. Throws [FormatException] for a shape this
 /// reader does not know (a trigger whose `paths:` alias has no anchor).
 CiWorkflow parseCiWorkflow(String file, String text) {
@@ -469,6 +536,7 @@ CiWorkflow parseCiWorkflow(String file, String text) {
 
   final List<CiJob> jobs = <CiJob>[];
   final int jobsAt = lines.indexWhere((String l) => l.startsWith('jobs:'));
+  final Map<String, String>? workflowPermissions = _permissionsOf(lines, 0);
   if (jobsAt >= 0) {
     final _RunScope workflowScope = _scopeOf(lines, 0);
     final List<String> body = _block(lines, jobsAt);
@@ -481,13 +549,31 @@ CiWorkflow parseCiWorkflow(String file, String text) {
       final int runsOn = jobBody.indexWhere(
         (String l) => l.startsWith('    runs-on:'),
       );
+      final int jobIf = jobBody.indexWhere(
+        (String l) => l.startsWith('    if:'),
+      );
+      final int needs = jobBody.indexWhere(
+        (String l) => l.startsWith('    needs:'),
+      );
+      final _RunScope scope = workflowScope.over(_scopeOf(jobBody, 4));
       jobs.add(
         CiJob(
           job.group(1)!,
-          _steps(jobBody, workflowScope.over(_scopeOf(jobBody, 4))),
+          _steps(jobBody, scope),
           runsOn: runsOn < 0
               ? null
               : _unquote(jobBody[runsOn].substring('    runs-on:'.length)),
+          condition: jobIf < 0
+              ? null
+              : _unquote(jobBody[jobIf].substring('    if:'.length)),
+          needs: needs < 0
+              ? const <String>[]
+              : jobBody[needs].substring('    needs:'.length).trim().isEmpty ||
+                    jobBody[needs].contains('[')
+              ? _list(jobBody, needs)
+              : <String>[_value(jobBody[needs].substring('    needs:'.length))],
+          permissions: _permissionsOf(jobBody, 4) ?? workflowPermissions,
+          scopeEnv: scope.env,
         ),
       );
     }
@@ -570,6 +656,8 @@ List<CiStep> _steps(
     );
     out.add(
       CiStep(
+        ownEnv: env,
+        secrets: ciSecretsIn(<String>[...step, ...own.env.values]),
         name ??
             (script != null
                 ? 'run: ${script.firstOrNull ?? ''}'

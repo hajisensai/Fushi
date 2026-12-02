@@ -53,6 +53,7 @@ runs:
       if: inputs.mode == 'restore'
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         REPO_ID: ${{ github.repository_id }}
@@ -121,9 +122,10 @@ runs:
 
     - name: Stage native artifact (${{ inputs.name }})
       id: stage
-      if: inputs.mode == 'save'
+      if: ${{ success() && inputs.mode == 'save' }}
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         STORE_NAME: ${{ inputs.name }}
         STORE_PATH: ${{ inputs.path }}
         IS_TRUSTED_REF: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
@@ -156,7 +158,9 @@ runs:
         echo "retention=$retention" >> "$GITHUB_OUTPUT"
 
     - name: Upload native artifact (${{ inputs.name }})
-      if: inputs.mode == 'save'
+      if: ${{ success() && inputs.mode == 'save' }}
+      env:
+        FUSHI_CI_EFFECT: store
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.name }}

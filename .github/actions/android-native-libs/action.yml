@@ -32,6 +32,7 @@ runs:
       id: rust
       shell: bash
       env:
+        FUSHI_CI_EFFECT: none
         ANDROID_ABIS: ${{ inputs.abis }}
       run: |
         set -euo pipefail
@@ -63,10 +64,14 @@ runs:
         echo "cargo_ndk=$cargo_ndk" >> "$GITHUB_OUTPUT"
         rustup run "$toolchain" cargo --version
     - name: Install cargo-ndk
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
       uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
       with:
         tool: cargo-ndk@${{ steps.rust.outputs.cargo_ndk }}
     - name: Build the required Android .so files (native/crates.json)
+      if: ${{ success() }}
       shell: bash
       env:
         ANDROID_ABIS: ${{ inputs.abis }}

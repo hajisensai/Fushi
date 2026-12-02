@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 /// Guard: prebuilt third-party binaries stay OUT of git (2026-11-01).
 ///
 /// libmpv / ANGLE / libplacebo / FFmpegKit / bluray-menu jars / LunaHook /
@@ -436,13 +438,58 @@ void main() {
       ).readAsStringSync();
       expect(action, contains('tool/vendored_binaries.py digest'));
       expect(action, contains('uses: ./.github/actions/native-artifact-store'));
-      // Saved only from trusted refs: the store trusts develop / main entries everywhere.
-      expect(
-        action,
-        contains(
-          "github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')",
-        ),
-      );
+      // The action only restores: inside a composite `success()` sees the action's own
+      // steps only, so a save in there would run after a red check of the calling job
+      // (fushi/tool/test_flow/ci_step_independence.dart). Callers save at their end.
+      expect(action, isNot(contains('mode: save')));
+      for (final String output in <String>[
+        'store-hit:',
+        'store-name:',
+        'store-path:',
+      ]) {
+        expect(action, contains(output));
+      }
+      releaseJobs.forEach((String workflow, List<String> jobNames) {
+        final Map<String, CiWorkflow> all = readCiWorkflows(repo);
+        for (final CiJob job in all[workflow]!.jobs.where(
+          (CiJob j) => jobNames.contains(j.id),
+        )) {
+          for (final CiStep fetch in job.sequence.where(
+            (CiStep s) =>
+                s.uses == './.github/actions/fetch-vendored-binaries' &&
+                s.inputs['durable'] == 'true',
+          )) {
+            expect(fetch.id, isNotNull, reason: '$workflow:${job.id}');
+            final List<CiStep> saves = job.sequence
+                .where(
+                  (CiStep s) =>
+                      s.inputs['name'] ==
+                      '\${{ steps.${fetch.id}.outputs.store-name }}',
+                )
+                .toList();
+            expect(saves, hasLength(1), reason: '$workflow:${job.id}');
+            final CiStep save = saves.single;
+            expect(save.inputs['mode'], 'save');
+            expect(
+              save.inputs['path'],
+              '\${{ steps.${fetch.id}.outputs.store-path }}',
+            );
+            // Saved only from trusted refs (the store trusts develop / main entries
+            // everywhere), only on a miss, and only when every earlier step is green.
+            expect(
+              save.condition,
+              allOf(
+                startsWith(r'${{ success() && '),
+                contains("steps.${fetch.id}.outputs.store-hit == 'false'"),
+                contains(
+                  "github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')",
+                ),
+              ),
+              reason: '$workflow:${job.id}',
+            );
+          }
+        }
+      });
     });
 
     test(

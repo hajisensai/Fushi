@@ -70,6 +70,7 @@ jobs:
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       # 必须紧跟 checkout（vendored_binaries_manifest_guard_test 钉住）。
       - name: Fetch vendored binaries
+        if: ${{ success() }}
         id: vendored
         uses: ./.github/actions/fetch-vendored-binaries
         with:
@@ -113,6 +114,8 @@ jobs:
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         id: flutter
         if: ${{ !cancelled() }}
+        env:
+          FUSHI_CI_EFFECT: none
         with:
           flutter-version: '3.50.0'
           cache: true
@@ -121,24 +124,32 @@ jobs:
       - uses: ./.github/actions/pdfium-hook-cache
         id: pdfium
         if: ${{ !cancelled() }}
+        env:
+          FUSHI_CI_EFFECT: none
         with:
           purpose: test
       # 少数被选中的守卫会 import package:fushi 编 app 代码，需要与 main.yml 同样的补丁。
       - name: Patched pub packages + Flutter SDK patches (before pub get)
         id: patches
         if: ${{ !cancelled() }}
+        env:
+          FUSHI_CI_EFFECT: none
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
       - name: Flutter pub get
         id: pubget
         if: ${{ !cancelled() && steps.flutter.outcome == 'success' && steps.pdfium.outcome == 'success' && steps.patches.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         working-directory: fushi
         run: flutter pub get
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
         id: i18n
         if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
       - name: Run workflow / release-script guard tests
         if: ${{ !cancelled() && steps.i18n.outcome == 'success' }}

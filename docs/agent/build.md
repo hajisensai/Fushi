@@ -686,15 +686,18 @@ Linux 静态 torrent bridge。规则：
 
 ## 一个检查红了不吞别的检查，红了绝不发布（2026-12-02）
 
-步骤不写 `if:` 是隐式 `success()`：前面任何一步红就跳过。PR #4776 的 `ci-config-gate.yml` guards job 里主机库构建先红，后面的 workflow 守卫被整步跳过，没登记进 pre-push 账本的新步骤带着红 CI 合进了 develop。规则对**全部 workflow 的全部 job 与 `.github/actions/*` 的 composite action** 一视同仁，发布流水线不豁免：
+步骤不写状态函数是隐式 `success()`：前面任何一步红就跳过。PR #4776 的 `ci-config-gate.yml` guards job 里主机库构建先红，后面的 workflow 守卫被整步跳过，没登记进 pre-push 账本的新步骤带着红 CI 合进了 develop。规则对**全部 workflow 的全部 job 与 `.github/actions/*` 的 composite action** 一视同仁，发布流水线不豁免。**默认拒绝**：按名字 / 命令认「是不是检查」的表认不全（shellcheck、actionlint、新脚本），所以它不决定一步受不受管，只决定该怎么表态：
 
-- **跑两个及以上检查的 job**，每个检查步骤写 `if: ${{ !cancelled() && steps.<它真正要的步骤>.outcome == 'success' && <原来的选择条件> }}`；被检查依赖、又排在别的检查后面的准备 / 构建步骤同样写 `!cancelled() && …`（缓存命中时跳过的构建写成 `(steps.x_build.outcome == 'success' || steps.x_store.outputs.hit == 'true')`）。
-- **有副作用的步骤**（发布 / 上传 release / 部署 / push / 写持久缓存或制品库 / 交给发布 job 下载的 artifact）显式写 `if: ${{ success() && <原条件> }}`：前面任何检查红了都不跑；只在 `failure()` 跑的回滚可以。不能靠隐式 `success()`，也不许 `always()` / `!cancelled()`。
-- 失败后照跑、又不是检查的步骤，要么有后面的步骤点名依赖它，要么只是记录本次运行（上传诊断 artifact / 打印 / 摘要）。`if` 里读的 `steps.<id>` 必须是本 job 前面真有的步骤。
-- job 的最终红绿不变（任一步红 job 仍红）。条件写成单行、包 `${{ }}`。`!cancelled()` / `always()` / `success()` / `steps.<id>.outcome == 'success'` 只管 job 内先后，不算「选择条件」：pre-push 本机门与按 `if` 断言的守卫读 `CiStep.selection`，不逐字比 `if` 字面量。
-- 「是不是检查 / 副作用」按步骤实际跑的命令认（`flutter test`、`verify_abi.sh`、`-RunTests`、`gh release`、`wrangler deploy`、`git push` …；composite action 按调用传的 inputs 看里面能跑到的步骤），名字只是补充；仓库自己的发布脚本靠文件名约定（`publish_*` / `deploy_*` / `upload_*` / `notarize_*` / `bump_*`）认，新写这类脚本照这个起名。
+- **每步显式表态**：第一步之后的每一步，`if` 的顶层 `&&` 合取项里恰好一个状态函数。检查写 `${{ !cancelled() && steps.<它真正要的步骤>.outcome == 'success' && <选择条件> }}`；副作用 / 没有检查依赖它的准备步骤写 `${{ success() && <选择条件> }}`。状态函数放进 `||`、`!( )` 或写两个都红（`success() || always()` 就是 `always()`）。
+- **被检查点名的步骤不挂 success()**：检查直接或间接点名的准备 / 构建步骤，只要前面还有它没声明依赖的检查，就不许挂 `success()`（显式也不行），改成 `!cancelled() && …` 并点名它真要的步骤（缓存命中时跳过的构建写成 `(steps.x_build.outcome == 'success' || steps.x_store.outputs.hit == 'true')`）。唯一的结构化放行：声明为 `publish` / `deploy` 的步骤（部署后冒烟要部署，部署要前面全部）。
+- **副作用由步骤自己声明**：步骤自己的 `env:` 写 `FUSHI_CI_EFFECT: publish | deploy | store | notify | none`（job / workflow 级 env 不许写）。必须声明的：job 的 token 有写权限（没写 `permissions:` = 仓库默认 write）或读了能写的 secret（只读名单 `kCiReadOnlySecrets`：打进包的 API key 与签名材料）的非检查步骤；composite action 的非检查步骤（它以调用方的权限运行）；用写类 action（`upload-artifact` / `cache/save` / `action-gh-release` / `deploy-pages` …）的步骤；调用了里面有副作用的 composite 的步骤（不能声明 `none`）；`always()` / `!cancelled()` 的非检查步骤与能写的 job 里的此类检查（只能 `none`）。声明了副作用的步骤 `if` 顶层必须有 `success()`（或只在 `failure()` 跑的回滚）。交给发布 job 下载的 artifact 是 `store`。
+- **composite 里的 `success()` 只看 composite 自己的前序步骤**（actions/runner `SuccessFunction`：composite main 步骤读 `action_status`），挡不住调用方 job 里更早的红检查。所以 composite 不自己入库：`fetch-vendored-binaries` 只还原 / 取件（输出 `store-hit` / `store-name` / `store-path`），持久保存是调用方 job 末尾单独一步 `native-artifact-store mode: save` + `success()` + `FUSHI_CI_EFFECT: store`。
+- **有副作用的 job 里检查不许 `continue-on-error`**（除非本 job 每个副作用都点名它）；只报告、不挡路的步骤声明 `FUSHI_CI_ROLE: diagnostic` 并 `continue-on-error: true`，不算检查（Windows / Android Dart 符号核对）。
+- **检查不排在同 job 的副作用之后**：入库 / 上传 / 发布挪到本 job 全部检查之后；点名 `publish` / `deploy` 步骤的部署后验证除外。
+- **job 级**：有副作用、job 级 `always()` / `!cancelled()` 的 job，每个 `needs` 都写进 `if` 顶层合取项的 `needs.<job>.result` 条件。发布 job 显式依赖本平台构建与 tests：`publish-android` 需要 `build` 与 `tests` 绿（手动 `skip_tests` 时 tests 为 skipped 才放行），设置目录 artifact 只在 checks 分片 analyze + 包测试都绿后上传；桌面 `publish` 按平台分别发布，四个平台 job 的 `result` 逐个写进 `if`。
+- job 的最终红绿不变（任一步红 job 仍红）。`if` 里读的 `steps.<id>` 必须是本 job 前面真有的步骤。`!cancelled()` / `always()` / `success()` / `steps.<id>.outcome == 'success'` 只管 job 内先后，不算「选择条件」：pre-push 本机门与按 `if` 断言的守卫读 `CiStep.selection`，不逐字比 `if` 字面量。
 
-判定器与规则 `fushi/tool/test_flow/ci_step_independence.dart`（`dart tool/test_flow/ci_step_independence.dart` 秒级列违规），守卫 `fushi/test/tools/ci_independent_checks_guard_test.dart`。
+判定器与规则 `fushi/tool/test_flow/ci_step_independence.dart`（`dart tool/test_flow/ci_step_independence.dart` 秒级列违规），守卫 `fushi/test/tools/ci_independent_checks_guard_test.dart`（含对真 workflow 的变异：插一个不写 `if` 的未知检查、换名换脚本的发布、`||` 里的状态函数、composite 里藏副作用、发布 job 的 `continue-on-error` 检查、被点名的 `success()`、入库排到检查前、发布 job 漏写 `needs.<job>.result`）。
 
 ## PR 平台 job 的路径门（2026-09-30）
 

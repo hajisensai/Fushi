@@ -57,6 +57,7 @@ jobs:
       # 用 Visual Studio 生成器而不是 Ninja：不需要先 source vcvars 就能定位 MSVC。
       # 三步分开写，任一步失败即 job 红（不加 continue-on-error）。
       - name: Configure fushidicts tests (MSVC)
+        if: ${{ success() }}
         shell: pwsh
         run: |
           cmake -S native/fushidicts/tests -B "$env:RUNNER_TEMP\fushi-tests" `
@@ -64,6 +65,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "cmake configure failed ($LASTEXITCODE)" }
 
       - name: Build fushidicts tests (MSVC)
+        if: ${{ success() }}
         shell: pwsh
         run: |
           cmake --build "$env:RUNNER_TEMP\fushi-tests" --config Release
@@ -72,6 +74,7 @@ jobs:
       # --no-tests=error：ctest 默认在「一个测试都没注册」时返回 0，那正是本仓
       # 反复踩的「零测试执行伪装成通过」（BUG-1157 的 ctest 版）。显式判红。
       - name: Run fushidicts ctest (MSVC)
+        if: ${{ success() }}
         shell: pwsh
         run: |
           ctest --test-dir "$env:RUNNER_TEMP\fushi-tests" -C Release `
@@ -90,6 +93,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Install Linux build deps
+        if: ${{ success() }}
         id: deps
         run: |
           sudo apt-get update
