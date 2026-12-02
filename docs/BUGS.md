@@ -36,27 +36,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4905 条。点号进各自文件。
-> 共 4906 条。点号进各自文件。
-> 共 4950 条。点号进各自文件。
-> 共 4903 条。点号进各自文件。
-> 共 4905 条。点号进各自文件。
-
-| BUG | 修复 | 测试 | 标题 |
-|---|:--:|:--:|---|
-| [BUG-5712](bugs/BUG-5712-rust-fullwidth-ascii-shift-cross-crate-copies.md) | 🚧 | ✅ | rust-fullwidth-ascii-shift-cross-crate-copies |
-| [BUG-5693](bugs/BUG-5693-pdf-to-manga-orchestration-app-only.md) | 🚧 | 🚧 | pdf-to-manga-orchestration-app-only |
-| [BUG-5672](bugs/BUG-5672-manga-js-bridge-untyped.md) | 🚧 | 🚧 | manga-js-bridge-untyped |
-| [BUG-5671](bugs/BUG-5671-manga-page-bytes-through-plugin-channel.md) | 🚧 | 🚧 | manga-page-bytes-through-plugin-channel |
-| [BUG-5709](bugs/BUG-5709-motion-style-objects-ungated.md) | 🚧 | 🚧 | 样式对象（AnimationStyle / ButtonStyle）携带的动画时长没有统一门控，减弱动态效果下菜单 / 弹层 / 按钮状态补间照样播放 |
-| [BUG-5695](bugs/BUG-5695-popup-host-os-focus-not-reclaimed.md) | 🚧 | 🚧 | 非持焦的查词弹窗宿主页关掉弹窗后，OS 键盘焦点可能留在已隐藏的 WebView |
-| [BUG-5665](bugs/BUG-5665-native-surface-pointer-focus-handoff-unverified.md) | 🚧 | 🚧 | 原生表面指针手势后的焦点交还仍靠页面逐个 cause 触发，宿主层统一交还未经 Windows 真机核实 |
-| [BUG-5663](bugs/BUG-5663-updates-banner-ignores-reduced-motion.md) | ✅ | ✅ | 系统开了「减弱动态效果」，首页更新横幅等 23 处动画照样播放 |
-> 共 4906 条。点号进各自文件。
-> 共 4941 条。点号进各自文件。
-> 共 4907 条。点号进各自文件。
-> 共 4957 条。点号进各自文件。
-> 共 4960 条。点号进各自文件。
+> 共 4964 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -71,6 +51,7 @@
 | [BUG-5729](bugs/BUG-5729-manga-continue-reading-unawaited-chapter-error.md) | ✅ | ✅ | 漫画阅读器 fire-and-forget 的选章 / 换章入口漏接错误，章被移出章表时冒未处理异步错误 |
 | [BUG-5724](bugs/BUG-5724-typed-throw-receivers-missed.md) | ✅ | ✅ | 抛出点改成类型化异常后，靠 on StateError 接它的接收方静默漏接 |
 | [BUG-5714](bugs/BUG-5714-cross-host-download-job-ops-triplicated.md) | ✅ | ✅ | 下载任务 / 宿主任务能力在 app ctl、服务端 admin、互联 host 各写一份 |
+| [BUG-5712](bugs/BUG-5712-rust-fullwidth-ascii-shift-cross-crate-copies.md) | 🚧 | ✅ | rust-fullwidth-ascii-shift-cross-crate-copies |
 | [BUG-5709](bugs/BUG-5709-motion-style-objects-ungated.md) | 🚧 | 🚧 | 样式对象（AnimationStyle / ButtonStyle）携带的动画时长没有统一门控，减弱动态效果下菜单 / 弹层 / 按钮状态补间照样播放 |
 | [BUG-5708](bugs/BUG-5708-srt-path-heal-only-on-shelf.md) | 🚧 | 🚧 | srt-path-heal-only-on-shelf |
 | [BUG-5707](bugs/BUG-5707-remote-music-scan-refetch-unchanged-cue.md) | 🚧 | 🚧 | remote-music-scan-refetch-unchanged-cue |
@@ -82,6 +63,7 @@
 | [BUG-5698](bugs/BUG-5698-cloud-tags-legacy-carriers.md) | 🚧 | 🚧 | 云通道标签三份载体双写双读，旧载体待退役 |
 | [BUG-5697](bugs/BUG-5697-sync-kind-register-shape-column.md) | 🚧 | 🚧 | 同步种类描述表没有标注进度类种类的寄存器形态 |
 | [BUG-5695](bugs/BUG-5695-popup-host-os-focus-not-reclaimed.md) | 🚧 | 🚧 | 非持焦的查词弹窗宿主页关掉弹窗后，OS 键盘焦点可能留在已隐藏的 WebView |
+| [BUG-5693](bugs/BUG-5693-pdf-to-manga-orchestration-app-only.md) | 🚧 | 🚧 | pdf-to-manga-orchestration-app-only |
 | [BUG-5692](bugs/BUG-5692-torrent-retention-per-tick-full-rederive.md) | ✅ | ✅ | torrent-retention-per-tick-full-rederive |
 | [BUG-5690](bugs/BUG-5690-host-manifest-object-path-dual-track.md) | 🚧 | 🚧 | host-manifest-object-path-dual-track |
 | [BUG-5689](bugs/BUG-5689-subtitle-slot-controller-pairs.md) | 🚧 | 🚧 | 字幕主/副两槽的挂载链按「槽 × 后端」成对复制（SubtitleSlotController 未落地） |
@@ -98,6 +80,8 @@
 | [BUG-5675](bugs/BUG-5675-torrent-detail-dialog-own-poll.md) | 🚧 | 🚧 | torrent-detail-dialog-own-poll |
 | [BUG-5674](bugs/BUG-5674-sha256-hex-validators-scattered.md) | ✅ | ✅ | sha256-hex-validators-scattered |
 | [BUG-5673](bugs/BUG-5673-update-race-not-in-engine-ledger.md) | ✅ | ✅ | update-race-not-in-engine-ledger |
+| [BUG-5672](bugs/BUG-5672-manga-js-bridge-untyped.md) | 🚧 | 🚧 | manga-js-bridge-untyped |
+| [BUG-5671](bugs/BUG-5671-manga-page-bytes-through-plugin-channel.md) | 🚧 | 🚧 | manga-page-bytes-through-plugin-channel |
 | [BUG-5665](bugs/BUG-5665-native-surface-pointer-focus-handoff-unverified.md) | 🚧 | 🚧 | 原生表面指针手势后的焦点交还仍靠页面逐个 cause 触发，宿主层统一交还未经 Windows 真机核实 |
 | [BUG-5664](bugs/BUG-5664-settings-body-pages-dual-declaration.md) | 🚧 | ✅ | settings-body-pages-dual-declaration |
 | [BUG-5663](bugs/BUG-5663-updates-banner-ignores-reduced-motion.md) | ✅ | ✅ | 系统开了「减弱动态效果」，首页更新横幅等 23 处动画照样播放 |
