@@ -40,11 +40,13 @@
 > 共 4962 条。点号进各自文件。
 > 共 4963 条。点号进各自文件。
 > 共 4964 条。点号进各自文件。
+> 共 4965 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5767](bugs/BUG-5767-srs-write-settle-caches-per-read.md) | 🚧 | 🚧 | Anki import rebuilds the SRS cache tables for every read inside a write batch |
 | [BUG-5768](bugs/BUG-5768-srs-remapped-log-alias-rebuild.md) | 🚧 | 🚧 | 带学习进度导入他人 profile 的 fushi-ext 包：重映射日志验不上别名，每批整表重算，导入变成 O(N²) |
+| [BUG-5769](bugs/BUG-5769-srs-deleted-card-alias-rebuild.md) | ✅ | ✅ | 导入已删除 Anki 卡的 revlog：挂靠卡 ID 验不上别名，那一段每次收尾整表重算 |
 | [BUG-5768](bugs/BUG-5768-srs-remapped-log-alias-rebuild.md) | ✅ | ✅ | 带学习进度导入他人 profile 的 fushi-ext 包：重映射日志验不上别名，每批整表重算，导入变成 O(N²) |
 | [BUG-5767](bugs/BUG-5767-srs-write-settle-caches-per-read.md) | ✅ | ✅ | Anki import rebuilds the SRS cache tables for every read inside a write batch |
 | [BUG-5752](bugs/BUG-5752-apkg-media-hash-ui-isolate.md) | ✅ | ✅ | Anki import inflates and SHA-1 hashes every media file on the UI isolate |
