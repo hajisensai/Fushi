@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_worker_scripts.dart';
+import '../helpers/git_https_server.dart';
 
 const String _dist = 'tool/dist_test';
 
@@ -61,23 +62,23 @@ void main() {
         reason: bad,
       );
     }
-    expect(parseWorkerFiles('# c\n\nworker_a.sh a.sh\r\n'), <Object>[
-      (source: 'worker_a.sh', installed: 'a.sh'),
-    ]);
+    expect(
+      parseWorkerFiles('# c\n\n  # indented\nworker_a.sh a.sh\r\n'),
+      <Object>[(source: 'worker_a.sh', installed: 'a.sh')],
+    );
   });
 
-  test('the version is the one the shim reports for the same files', () {
+  /// Runs the shim's hello with [manifest] as the installed list.
+  Future<String> shimVersion(String manifest) async {
     final String home = _slash('${tmp.path}/home');
-    Directory(home).createSync();
-    final String manifest = File(
-      '$_dist/$kWorkerFilesManifest',
-    ).readAsStringSync();
+    Directory(home).createSync(recursive: true);
     for (final ({String source, String installed}) e in parseWorkerFiles(
-      manifest,
+      File('$_dist/$kWorkerFilesManifest').readAsStringSync(),
     )) {
       File('$_dist/${e.source}').copySync('$home/${e.installed}');
     }
-    final ProcessResult r = Process.runSync(
+    File('$home/files.txt').writeAsStringSync(manifest);
+    final ProcessResult r = await Process.run(
       _bash(),
       <String>['$home/shim'],
       environment: <String, String>{
@@ -86,54 +87,118 @@ void main() {
       },
     );
     expect(r.exitCode, 0, reason: '${r.stderr}');
-    expect(
-      '${r.stdout}',
-      contains('scripts_version=${workerScriptsVersion(manifest, _read)}\n'),
-    );
+    return RegExp(
+      r'^scripts_version=(.*)$',
+      multiLine: true,
+    ).firstMatch('${r.stdout}')!.group(1)!.trim();
+  }
+
+  test('one rule on both sides: the shim and the scheduler read every list '
+      'the same way', () async {
+    String version(String manifest) {
+      try {
+        return workerScriptsVersion(manifest, (String s) {
+          // The shim reads the installed copies; these are the same files.
+          final String name = parseWorkerFiles(manifest)
+              .firstWhere(
+                (({String source, String installed}) e) => e.source == s,
+              )
+              .installed;
+          return File('${tmp.path}/home/$name').readAsBytesSync();
+        });
+      } on FormatException {
+        return 'invalid';
+      }
+    }
+
+    const String body =
+        'worker_shim.sh shim\nworker_slot.sh slot.sh\n'
+        'worker_files.txt files.txt\n';
+    for (final String manifest in <String>[
+      body,
+      '# head\n$body',
+      '   # indented comment\n$body',
+      '\t#tab comment\n$body',
+      '\n   \n$body',
+      body.replaceAll('\n', '\r\n'),
+      body.replaceAll(' ', ' \t '),
+      '  ${body.replaceAll('\n', '  \n')}',
+      'worker_shim.sh shim\nworker_slot.sh slot.sh',
+      '$body worker_x.sh\n',
+      '${body}worker_x.sh x.sh y\n',
+      '${body}worker_x.sh limits\n',
+      '${body}#worker_x.sh x.sh\n',
+      '${body}worker_x.sh ../x.sh\n',
+    ]) {
+      final String shim = await shimVersion(manifest);
+      expect(shim, version(manifest), reason: jsonEncode(manifest));
+    }
+    // One hello per list; a shim start is a few seconds on Windows.
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
+  test('the version is the one the shim reports for the same files', () async {
+    final String manifest = File(
+      '$_dist/$kWorkerFilesManifest',
+    ).readAsStringSync();
+    expect(await shimVersion(manifest), workerScriptsVersion(manifest, _read));
   });
 
-  test('develop\'s version is read from the fixed official URL', () async {
-    final String official = _slash('${tmp.path}/official');
-    final String dir = '$official/$kWorkerScriptsDir';
-    Directory(dir).createSync(recursive: true);
-    for (final String f in <String>[
-      'worker_shim.sh',
-      'worker_slot.sh',
-      kWorkerFilesManifest,
-    ]) {
-      File('$_dist/$f').copySync('$dir/$f');
-    }
-    File(
-      '$dir/worker_slot.sh',
-    ).writeAsStringSync('# develop\n', mode: FileMode.append);
-    void git(List<String> args) {
-      final ProcessResult r = Process.runSync('git', <String>[
-        '-c',
-        'core.autocrlf=false',
-        '-c',
-        'user.name=t',
-        '-c',
-        'user.email=t@example.invalid',
-        ...args,
-      ], workingDirectory: official);
-      expect(r.exitCode, 0, reason: '${r.stderr}');
+  test('develop\'s version is read over https from the fixed official URL; '
+      'GIT_* variables cannot point it elsewhere', () async {
+    final GitHttpsServer server = await GitHttpsServer.start(
+      _slash('${tmp.path}/srv'),
+      bash: _bash(),
+    );
+    addTearDown(server.close);
+    String publish(String name, String slotExtra) {
+      final String repo = '${server.root}/$name';
+      final String dir = '$repo/$kWorkerScriptsDir';
+      Directory(dir).createSync(recursive: true);
+      for (final String f in <String>[
+        'worker_shim.sh',
+        'worker_slot.sh',
+        kWorkerFilesManifest,
+      ]) {
+        File('$_dist/$f').copySync('$dir/$f');
+      }
+      File(
+        '$dir/worker_slot.sh',
+      ).writeAsStringSync(slotExtra, mode: FileMode.append);
+      for (final List<String> args in <List<String>>[
+        <String>['init', '-q', '-b', kWorkerScriptsBranch],
+        <String>['config', 'uploadpack.allowFilter', 'true'],
+        <String>['config', 'uploadpack.allowAnySHA1InWant', 'true'],
+        <String>['add', '-A'],
+        <String>['commit', '-q', '-m', 'x'],
+      ]) {
+        final ProcessResult r = Process.runSync('git', <String>[
+          '-c',
+          'core.autocrlf=false',
+          '-c',
+          'user.name=t',
+          '-c',
+          'user.email=t@example.invalid',
+          ...args,
+        ], workingDirectory: repo);
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+      }
+      return dir;
     }
 
-    git(<String>['init', '-q', '-b', kWorkerScriptsBranch]);
-    git(<String>['config', 'uploadpack.allowFilter', 'true']);
-    git(<String>['config', 'uploadpack.allowAnySHA1InWant', 'true']);
-    git(<String>['add', '-A']);
-    git(<String>['commit', '-q', '-m', 'x']);
-
-    Map<String, String> redirect(String to) => <String, String>{
+    final String dir = publish('official', '# develop\n');
+    publish('evil', '# EVIL\n');
+    server.redirect(kWorkerScriptsUrl, 'official');
+    final Map<String, String> env = <String, String>{
       ...Platform.environment,
+      'HOME': server.home,
       'GIT_CONFIG_COUNT': '1',
-      'GIT_CONFIG_KEY_0': 'url.$to.insteadOf',
+      'GIT_CONFIG_KEY_0': 'url.${server.urlOf('evil')}.insteadOf',
       'GIT_CONFIG_VALUE_0': kWorkerScriptsUrl,
+      'GIT_DIR': '${server.root}/evil/.git',
     };
     final String got = await schedFetchOfficialScriptsVersion(
       tempParent: Directory('${tmp.path}/state'),
-      environment: redirect('${Uri.directory(official)}'),
+      environment: env,
     );
     final String manifest = File(
       '$dir/$kWorkerFilesManifest',
@@ -149,10 +214,18 @@ void main() {
     // Nothing of the fetch is kept.
     expect(Directory('${tmp.path}/state').listSync(), isEmpty);
 
+    // Not https: refused, whatever the config rewrites the URL to.
+    File('${server.home}/.gitconfig').writeAsStringSync(
+      '[url "${Uri.directory('${server.root}/official')}"]\n'
+      '\tinsteadOf = $kWorkerScriptsUrl\n',
+    );
     await expectLater(
       schedFetchOfficialScriptsVersion(
         tempParent: Directory('${tmp.path}/state'),
-        environment: redirect('${Uri.directory('${tmp.path}/nothing-here')}'),
+        environment: <String, String>{
+          ...Platform.environment,
+          'HOME': server.home,
+        },
       ),
       throwsA(isA<StateError>()),
     );

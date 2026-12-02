@@ -286,6 +286,7 @@ cmd_lock() {
   local wait=${3:-0}
   case "$wait" in ''|*[!0-9]*) die "bad wait '$wait'" ;; esac
   paused && busy "paused by the owner"
+  updating && busy "updating its worker scripts"
   local disk need
   disk=$(free_disk_gb)
   need=$(limit MIN_FREE_DISK_GB 20)
@@ -610,16 +611,41 @@ UPDATE_STALE_MIN=30
 
 auto_update_on() { [ "$(limit AUTO_UPDATE 0)" = 1 ]; }
 
-# The "<source> <installed name>" lines of manifest <file>, checked: a
-# source is a worker_*.sh|txt file of fushi/tool/dist_test, an installed name
-# `shim` or a plain <name>.sh|txt -- never one of the owner's files (limits,
-# path, prepare.env, pause), never a path. Fails on anything else.
+# git for `update` and the version, in a scrubbed environment: none of the
+# caller's variables (GIT_DIR, GIT_CONFIG_*, GIT_OBJECT_DIRECTORY,
+# GIT_ALTERNATE_OBJECT_DIRECTORIES ... would each let the environment pick
+# what gets installed) -- only PATH, HOME (the account's own git config),
+# what Windows needs to open a socket, and the owner's prepare.env without
+# any GIT_* entry. Only https may be fetched, whatever a config rewrites the
+# URL to; every repository is named with --git-dir, never discovered.
+sgit() {
+  local -a keep=("PATH=$PATH" "HOME=$HOME")
+  local v kv
+  for v in SYSTEMROOT WINDIR TEMP TMP; do
+    [ -n "${!v:-}" ] && keep+=("$v=${!v}")
+  done
+  load_prepare_env
+  for kv in ${prep_env[@]+"${prep_env[@]}"}; do
+    case "$kv" in GIT_*) ;; *) keep+=("$kv") ;; esac
+  done
+  env -i "${keep[@]}" git -c protocol.allow=never -c protocol.https.allow=always \
+    -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 "$@"
+}
+
+# The "<source> <installed name>" lines of manifest <file>, checked. The
+# rule (sched_worker_scripts.dart parseWorkerFiles is the same, and a test
+# holds the two together): a trailing CR goes; words are separated by
+# spaces / tabs; a line with no word, or whose first word starts with `#`,
+# is skipped; any other line is exactly two words, a source (a
+# worker_*.sh|txt file of fushi/tool/dist_test) and an installed name
+# (`shim` or a plain <name>.sh|txt) -- never one of the owner's files
+# (limits, path, prepare.env, pause), never a path. Fails on anything else.
 manifest_entries() { # <file>
   local line src dest rest
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
-    case "$line" in ''|'#'*) continue ;; esac
-    read -r src dest rest <<< "$line"
+    IFS=$' \t' read -r src dest rest <<< "$line"
+    case "$src" in ''|'#'*) continue ;; esac
     [ -z "$rest" ] || return 1
     grep -Eq '^worker_[a-z_]+\.(sh|txt)$' <<< "$src" || return 1
     grep -Eq '^(shim|[a-z][a-z_]*\.(sh|txt))$' <<< "$dest" || return 1
@@ -631,17 +657,38 @@ manifest_entries() { # <file>
 # object id of the "<installed name> <git blob id>" lines, one per entry in
 # the manifest's order (sched_worker_scripts.dart computes the same from the
 # scheduler's own copies). Nothing when there is no manifest (a setup older
-# than it).
+# than it); `invalid` when the manifest breaks the rule.
 scripts_version_of() { # <dir> <manifest>
   [ -f "$2" ] || return 0
   local entries src dest blob lines=
   entries=$(manifest_entries "$2") || { echo invalid; return 0; }
   while read -r src dest; do
     [ -n "$dest" ] || continue
-    blob=$(git hash-object --no-filters "$1/$dest" 2>/dev/null) || blob=missing
+    blob=$(sgit hash-object --no-filters "$1/$dest" 2>/dev/null < /dev/null) || blob=missing
     lines+="$dest $blob"$'\n'
   done <<< "$entries"
-  printf '%s' "$lines" | git hash-object --stdin
+  printf '%s' "$lines" | sgit hash-object --stdin
+}
+
+# A checkout lock someone holds now: its heartbeat is younger than the
+# takeover age (worker_slot.sh LOCK_STALE_MIN). A run spans several
+# connections (lock, prepare, run, finish / kill) that each start the
+# installed shim and slot.sh, so they are replaced only between runs.
+slot_locked() {
+  local d
+  for d in "$W/work" "$W"/work-*; do
+    [ -d "$d/.git/fushi-dist/lock" ] || continue
+    [ -n "$(find "$d/.git/fushi-dist/lock" -maxdepth 0 -mmin -$STALE_MIN 2>/dev/null)" ] &&
+      return 0
+  done
+  return 1
+}
+
+# An update is replacing the installed files now (cmd_lock turns a run
+# down meanwhile); one older than UPDATE_STALE_MIN was killed.
+updating() {
+  [ -d "$W/update/lock" ] &&
+    [ -n "$(find "$W/update/lock" -maxdepth 0 -mmin -$UPDATE_STALE_MIN 2>/dev/null)" ]
 }
 
 # <name> <text>: replaces $W/update/<name> whole (write, then rename).
@@ -659,25 +706,26 @@ update_failed() {
 # differ from what is installed. <force> 1 (the owner by hand) skips the
 # request throttle.
 #
-# Atomic per file: every new file is fetched and syntax-checked (bash -n)
-# first, then each is renamed over the installed one -- a process running
-# the old one (a batch's shim, slot.sh's heartbeat) keeps reading the old
-# file, nothing is killed. Any failure before the renames leaves every
+# Never while a checkout is locked (slot_locked: busy, 75), and runs are
+# turned down while it works (cmd_lock checks `updating`); the locks are
+# looked at again right before the files change. Atomic per file: every new
+# file is fetched and syntax-checked (bash -n) first, then each is renamed
+# over the installed one. Any failure before the renames leaves every
 # installed file as it was and says why in hello (`update_error=`).
 do_update() { # <force>
   local u="$W/update" now checked tmp
   mkdir -p "$u" || die "cannot create $u"
   if ! mkdir "$u/lock" 2>/dev/null; then
-    if [ -n "$(find "$u/lock" -maxdepth 0 -mmin +$UPDATE_STALE_MIN 2>/dev/null)" ]; then
-      rm -rf "$u/lock"
-      mkdir "$u/lock" 2>/dev/null || busy "another update is running"
-    else
+    if updating; then
       busy "another update is running"
     fi
+    rm -rf "$u/lock"
+    mkdir "$u/lock" 2>/dev/null || busy "another update is running"
   fi
   tmp=$(mktemp -d "$u/fetch.XXXXXX") || { rm -rf "$u/lock"; die "no temp dir"; }
   # shellcheck disable=SC2064 # expanded now, on purpose
   trap "rm -rf '$tmp' '$u/lock'" EXIT
+  slot_locked && busy "a checkout is locked by a run; the scripts change between runs"
   now=$(date +%s)
   checked=$(head -1 "$u/checked" 2>/dev/null | tr -cd '0-9')
   if [ "$1" != 1 ] && [ -n "$checked" ] && [ $((now - checked)) -lt $UPDATE_EVERY_S ]; then
@@ -685,24 +733,18 @@ do_update() { # <force>
     return 0
   fi
   update_note checked "$now"
-  # The owner's prepare.env (a proxy) applies: a download like pub's.
-  load_prepare_env
-  local -a git_env=(${prep_env[@]+"${prep_env[@]}"})
   # Only the trees of develop's tip, then the few files: a few MB. A
   # transfer that stalls for a minute is given up (macOS has no `timeout`).
-  ugit() {
-    env ${git_env[@]+"${git_env[@]}"} git -c http.lowSpeedLimit=1000 \
-      -c http.lowSpeedTime=60 "$@" < /dev/null
-  }
-  ugit clone --quiet --bare --depth 1 --filter=blob:none --single-branch \
-    --branch "$UPDATE_BRANCH" "$UPDATE_URL" "$tmp/repo" > "$tmp/git.log" 2>&1 ||
+  local repo="$tmp/repo"
+  sgit clone --quiet --bare --depth 1 --filter=blob:none --single-branch \
+    --branch "$UPDATE_BRANCH" "$UPDATE_URL" "$repo" < /dev/null > "$tmp/git.log" 2>&1 ||
     update_failed "fetching $UPDATE_URL $UPDATE_BRANCH failed: $(tail -1 "$tmp/git.log" | tr -d '\r')"
   local commit
-  commit=$(git -C "$tmp/repo" rev-parse --verify -q 'HEAD^{commit}') ||
+  commit=$(sgit --git-dir="$repo" rev-parse --verify -q 'HEAD^{commit}' < /dev/null) ||
     update_failed "$UPDATE_BRANCH has no commit"
   mkdir "$tmp/new" || update_failed "no temp dir"
-  ugit -C "$tmp/repo" show "$commit:$UPDATE_DIR/$UPDATE_MANIFEST" \
-    > "$tmp/manifest" 2> "$tmp/git.log" ||
+  sgit --git-dir="$repo" show "$commit:$UPDATE_DIR/$UPDATE_MANIFEST" \
+    > "$tmp/manifest" 2> "$tmp/git.log" < /dev/null ||
     update_failed "$UPDATE_BRANCH $commit has no $UPDATE_DIR/$UPDATE_MANIFEST"
   local entries src dest
   entries=$(manifest_entries "$tmp/manifest") ||
@@ -712,8 +754,8 @@ do_update() { # <force>
     update_failed "$UPDATE_MANIFEST at $commit does not list the shim and itself"
   fi
   while read -r src dest; do
-    ugit -C "$tmp/repo" show "$commit:$UPDATE_DIR/$src" > "$tmp/new/$dest" \
-      2> "$tmp/git.log" ||
+    sgit --git-dir="$repo" show "$commit:$UPDATE_DIR/$src" > "$tmp/new/$dest" \
+      2> "$tmp/git.log" < /dev/null ||
       update_failed "$commit has no $UPDATE_DIR/$src"
     case "$dest" in
       shim|*.sh)
@@ -730,6 +772,7 @@ do_update() { # <force>
     echo "current: scripts $new ($UPDATE_BRANCH $commit)"
     return 0
   fi
+  slot_locked && busy "a checkout was locked meanwhile; the scripts change between runs"
   # The shim last but one and the list last: a failure in between leaves
   # the list naming the old set, so the version shows something is off.
   local order
@@ -749,6 +792,7 @@ cmd_update() {
   [ $# -eq 0 ] || die "update takes no arguments (the source is fixed)"
   auto_update_on ||
     die "auto-update is off on this machine; its owner turns it on with worker_setup --auto-update"
+  paused && busy "paused by the owner"
   do_update 0
 }
 

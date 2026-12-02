@@ -328,6 +328,49 @@ void main() {
     ]);
   });
 
+  test('flutter-caches: an entry that cannot be removed now (in use) is a '
+      'warning, never a failed prepare', () {
+    final String fb = '$checkout/fushi/.dart_tool/flutter_build';
+    String hash(int i) => i.toRadixString(16).padLeft(32, '0');
+    for (int i = 0; i < 8; i++) {
+      File('$fb/${hash(i)}/app.dill')
+        ..createSync(recursive: true)
+        ..setLastModifiedSync(DateTime(2026, 10, 1).add(Duration(days: i)));
+    }
+    // An `rm` that fails on entry 0 the way Windows does when a leftover
+    // flutter_tester holds a file in it.
+    final String bin = '${home.path.replaceAll(r'\', '/')}/bin';
+    File('$bin/rm')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        '#!/bin/sh\n'
+        'case "\$*" in *${hash(0)}*) '
+        'echo "rm: cannot remove: Device or resource busy" >&2; exit 1 ;; esac\n'
+        'exec /bin/rm "\$@"\n',
+      );
+    final ProcessResult r = Process.runSync(bash, <String>[
+      '-c',
+      r'chmod +x "$1/rm"; PATH="$(cd "$1" && pwd):$PATH"; shift; exec bash "$@"',
+      'run',
+      bin,
+      script,
+      'flutter-caches',
+      'fushi',
+    ], workingDirectory: checkout);
+    expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+    expect('${r.stderr}', contains('warning: could not remove'));
+    expect(
+      Directory(fb)
+          .listSync()
+          .map(
+            (FileSystemEntity e) =>
+                e.path.replaceAll(r'\', '/').split('/').last,
+          )
+          .toSet(),
+      <String>{hash(0), for (int i = 2; i < 8; i++) hash(i)},
+    );
+  });
+
   test('keys and names are checked before anything is touched', () {
     for (final List<String> args in <List<String>>[
       <String>['native', state, _crate, '../x', _plat, '', 'true'],

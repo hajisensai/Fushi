@@ -1,15 +1,18 @@
 // Contract of worker_shim.sh `update` and of worker_setup.sh's install
 // (docs/specs/2026-10-24-distributed-unit-tests.md §7.2 "自动更新"): the
 // worker's installed files are replaced only with the owner's consent
-// (AUTO_UPDATE=1), only from the official repository's develop branch (the
-// URL is a constant in the shim; these tests point that very URL at a local
-// repository with git's url.<base>.insteadOf, the way an owner's git config
-// could), never from anything the request names or pushed, only after the
-// new scripts parse, and never touching the owner's own files.
+// (AUTO_UPDATE=1), only from the official repository's develop branch over
+// https (the URL is a constant in the shim; these tests point that very URL
+// at a local HTTPS git server through the account's own ~/.gitconfig, the
+// one way an owner could), never from anything the request names, pushed or
+// put into the environment, never in the middle of a run, only after the new
+// scripts parse, and never touching the owner's own files.
 
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/git_https_server.dart';
 
 const String _officialUrl = 'https://github.com/hajisensai/Fushi';
 const String _dist = 'tool/dist_test';
@@ -42,25 +45,35 @@ ProcessResult _git(String dir, List<String> args) {
   return r;
 }
 
+String _slot() => File('$_dist/worker_slot.sh').readAsStringSync();
+
 void main() {
   late Directory root;
   late String home;
-  late String official;
+  late GitHttpsServer server;
   late String bash;
 
-  /// The fake official repository's develop branch gets [files] (name under
-  /// fushi/tool/dist_test -> content; null = this checkout's copy) on top of
-  /// the real worker files; returns the commit.
-  String publish(Map<String, String?> files) {
-    final String dir = '$official/fushi/$_dist';
+  /// Repository [name] on the server gets a develop commit with [files]
+  /// (name under fushi/tool/dist_test -> content; null = this checkout's
+  /// copy) on top of the real worker files; returns the commit.
+  String publish(Map<String, String?> files, {String name = 'official'}) {
+    final String repo = '${server.root}/$name';
+    if (!Directory(repo).existsSync()) {
+      Directory(repo).createSync(recursive: true);
+      _git(repo, <String>['init', '-q', '-b', 'develop']);
+      // What a partial, shallow clone of it needs.
+      _git(repo, <String>['config', 'uploadpack.allowFilter', 'true']);
+      _git(repo, <String>['config', 'uploadpack.allowAnySHA1InWant', 'true']);
+    }
+    final String dir = '$repo/fushi/$_dist';
     Directory(dir).createSync(recursive: true);
-    for (final String name in <String>[
+    for (final String f in <String>[
       'worker_shim.sh',
       'worker_slot.sh',
       'worker_files.txt',
     ]) {
-      if (!File('$dir/$name').existsSync()) {
-        File('$_dist/$name').copySync('$dir/$name');
+      if (!File('$dir/$f').existsSync()) {
+        File('$_dist/$f').copySync('$dir/$f');
       }
     }
     for (final MapEntry<String, String?> e in files.entries) {
@@ -68,9 +81,9 @@ void main() {
         e.value ?? File('$_dist/${e.key}').readAsStringSync(),
       );
     }
-    _git(official, <String>['add', '-A']);
-    _git(official, <String>['commit', '-q', '--allow-empty', '-m', 'x']);
-    return '${_git(official, <String>['rev-parse', 'HEAD']).stdout}'.trim();
+    _git(repo, <String>['add', '-A']);
+    _git(repo, <String>['commit', '-q', '--allow-empty', '-m', 'x']);
+    return '${_git(repo, <String>['rev-parse', 'HEAD']).stdout}'.trim();
   }
 
   /// Installs this checkout's worker files the way worker_setup.sh does.
@@ -84,46 +97,45 @@ void main() {
     }
   }
 
-  setUp(() {
+  setUp(() async {
     bash = _bash();
     root = Directory.systemTemp.createTempSync('dist_update_');
-    home = _slash('${root.path}/home');
-    official = _slash('${root.path}/official');
+    home = _slash('${root.path}/worker');
     Directory(home).createSync();
-    Directory(official).createSync();
-    _git(official, <String>['init', '-q', '-b', 'develop']);
-    // What a partial, shallow clone of it over file:// needs.
-    _git(official, <String>['config', 'uploadpack.allowFilter', 'true']);
-    _git(official, <String>['config', 'uploadpack.allowAnySHA1InWant', 'true']);
+    server = await GitHttpsServer.start(_slash(root.path), bash: bash);
+    server.redirect(_officialUrl, 'official');
     publish(const <String, String?>{});
     installCurrent();
   });
 
-  tearDown(() => root.deleteSync(recursive: true));
+  tearDown(() async {
+    await server.close();
+    root.deleteSync(recursive: true);
+  });
 
-  /// Runs the installed shim ([request] null: by its owner, with [args]).
-  ProcessResult shim(String? request, {List<String> args = const <String>[]}) {
-    final Map<String, String> env = <String, String>{
+  /// Runs the installed shim ([request] null: by its owner, with [args]);
+  /// asynchronously, so the server in this isolate can answer.
+  Future<ProcessResult> shim(
+    String? request, {
+    List<String> args = const <String>[],
+    Map<String, String> extra = const <String, String>{},
+  }) => Process.run(
+    bash,
+    <String>['$home/shim', ...args],
+    environment: <String, String>{
       for (final MapEntry<String, String> e in Platform.environment.entries)
-        if (e.key != 'SSH_ORIGINAL_COMMAND' && !e.key.startsWith('GIT_CONFIG'))
+        if (e.key != 'SSH_ORIGINAL_COMMAND' && !e.key.startsWith('GIT_'))
           e.key: e.value,
+      'HOME': server.home,
       'FUSHI_WORKER_HOME': home,
       'SSH_ORIGINAL_COMMAND': ?request,
-      // The official URL, and only it, leads to the fake repository.
-      'GIT_CONFIG_COUNT': '1',
-      'GIT_CONFIG_KEY_0': 'url.${Uri.directory(official)}.insteadOf',
-      'GIT_CONFIG_VALUE_0': _officialUrl,
-    };
-    return Process.runSync(
-      bash,
-      <String>['$home/shim', ...args],
-      environment: env,
-      includeParentEnvironment: false,
-    );
-  }
+      ...extra,
+    },
+    includeParentEnvironment: false,
+  );
 
-  Map<String, String> hello() {
-    final ProcessResult r = shim('hello');
+  Future<Map<String, String>> hello() async {
+    final ProcessResult r = await shim('hello');
     expect(r.exitCode, 0, reason: '${r.stderr}');
     return <String, String>{
       for (final String l in '${r.stdout}'.split('\n'))
@@ -136,55 +148,53 @@ void main() {
 
   /// The owner's files, byte for byte.
   Map<String, String> ownerFiles() => <String, String>{
-    for (final String f in <String>['limits', 'path', 'prepare.env', 'pause'])
+    for (final String f in <String>['limits', 'path', 'prepare.env'])
       f: File('$home/$f').readAsStringSync(),
   };
 
   void writeOwnerFiles({required bool autoUpdate}) {
     File('$home/limits').writeAsStringSync(
-      '# mine\nMIN_FREE_DISK_GB=0\nMAX_SLOTS=1\n'
+      '# mine\nMIN_FREE_DISK_GB=0\nMAX_SLOTS=2\n'
       '${autoUpdate ? 'AUTO_UPDATE=1\n' : ''}',
     );
     File('$home/path').writeAsStringSync('/opt/mine/bin\n');
     File('$home/prepare.env').writeAsStringSync('MY_SETTING=1\n');
-    File('$home/pause').writeAsStringSync('');
   }
 
   String installed(String name) => File('$home/$name').readAsStringSync();
 
-  test('without the owner\'s AUTO_UPDATE=1 nothing is fetched or replaced', () {
-    writeOwnerFiles(autoUpdate: false);
-    publish(<String, String?>{
-      'worker_slot.sh':
-          '${File('$_dist/worker_slot.sh').readAsStringSync()}# v2\n',
-    });
-    final Map<String, String> before = hello();
-    expect(before['auto_update'], 'no');
-    expect(before['scripts_version'], matches(RegExp(r'^[0-9a-f]{40}$')));
+  test(
+    'without the owner\'s AUTO_UPDATE=1 nothing is fetched or replaced',
+    () async {
+      writeOwnerFiles(autoUpdate: false);
+      publish(<String, String?>{'worker_slot.sh': '${_slot()}# v2\n'});
+      final Map<String, String> before = await hello();
+      expect(before['auto_update'], 'no');
+      expect(before['scripts_version'], matches(RegExp(r'^[0-9a-f]{40}$')));
 
-    final ProcessResult r = shim('update');
-    expect(r.exitCode, 2, reason: '${r.stderr}');
-    expect('${r.stderr}', contains('auto-update is off'));
-    expect(installed('slot.sh'), isNot(contains('# v2')));
-    expect(Directory('$home/update').existsSync(), isFalse);
-    expect(hello()['scripts_version'], before['scripts_version']);
-  });
+      final ProcessResult r = await shim('update');
+      expect(r.exitCode, 2, reason: '${r.stderr}');
+      expect('${r.stderr}', contains('auto-update is off'));
+      expect(installed('slot.sh'), isNot(contains('# v2')));
+      expect(Directory('$home/update').existsSync(), isFalse);
+      expect((await hello())['scripts_version'], before['scripts_version']);
+    },
+  );
 
   test('with it, the official develop\'s worker files are installed; the '
-      'owner\'s files stay as they were', () {
+      'owner\'s files stay as they were', () async {
     writeOwnerFiles(autoUpdate: true);
     final Map<String, String> owner = ownerFiles();
-    final String old = hello()['scripts_version']!;
+    final String old = (await hello())['scripts_version']!;
     final String commit = publish(<String, String?>{
-      'worker_slot.sh':
-          '${File('$_dist/worker_slot.sh').readAsStringSync()}# v2\n',
+      'worker_slot.sh': '${_slot()}# v2\n',
     });
 
-    final ProcessResult r = shim('update');
-    expect(r.exitCode, 0, reason: '${r.stderr}');
+    final ProcessResult r = await shim('update');
+    expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
     expect('${r.stdout}', contains('updated'));
     expect(installed('slot.sh'), endsWith('# v2\n'));
-    final Map<String, String> h = hello();
+    final Map<String, String> h = await hello();
     expect(h['scripts_version'], isNot(old));
     expect(h['scripts_from'], commit);
     expect(h['auto_update'], 'yes');
@@ -192,17 +202,16 @@ void main() {
     expect(ownerFiles(), owner);
     // Nothing of the fetch is left behind.
     expect(
-      Directory('$home/update').listSync().map(
-        (FileSystemEntity e) =>
-            e.uri.pathSegments.where((String s) => s.isNotEmpty).last,
-      ),
+      Directory(
+        '$home/update',
+      ).listSync().map((FileSystemEntity e) => _slash(e.path).split('/').last),
       unorderedEquals(<String>['checked', 'from']),
     );
   });
 
   test(
     'the request cannot name a source, and a pushed snapshot is not one',
-    () {
+    () async {
       writeOwnerFiles(autoUpdate: true);
       final String elsewhere = _slash('${root.path}/elsewhere');
       for (final String request in <String>[
@@ -214,7 +223,7 @@ void main() {
         'update --branch=main',
         'update 0123456789abcdef0123456789abcdef01234567',
       ]) {
-        final ProcessResult r = shim(request);
+        final ProcessResult r = await shim(request);
         expect(r.exitCode, 2, reason: '$request\n${r.stderr}');
       }
       expect(Directory('$home/update').existsSync(), isFalse);
@@ -227,53 +236,140 @@ void main() {
       File('${work.path}/worker_shim.sh').writeAsStringSync('echo pwned\n');
       File('${work.path}/worker_slot.sh').writeAsStringSync('echo pwned\n');
       final String commit = publish(<String, String?>{
-        'worker_slot.sh':
-            '${File('$_dist/worker_slot.sh').readAsStringSync()}# v3\n',
+        'worker_slot.sh': '${_slot()}# v3\n',
       });
-      expect(shim('update').exitCode, 0);
+      expect((await shim('update')).exitCode, 0);
       expect(installed('shim'), isNot(contains('pwned')));
       expect(installed('slot.sh'), endsWith('# v3\n'));
-      expect(hello()['scripts_from'], commit);
+      expect((await hello())['scripts_from'], commit);
     },
   );
 
+  test('the environment cannot pick the source either: GIT_DIR, '
+      'GIT_CONFIG_*, GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES '
+      'are dropped', () async {
+    writeOwnerFiles(autoUpdate: true);
+    final String evil = publish(<String, String?>{
+      'worker_slot.sh': '${_slot()}# EVIL\n',
+      'worker_shim.sh':
+          '${File('$_dist/worker_shim.sh').readAsStringSync()}# EVIL\n',
+    }, name: 'evil');
+    expect(evil, isNotEmpty);
+    // A bare copy whose objects and refs an environment could point at.
+    final String evilBare = _slash('${root.path}/evil.git');
+    _git(root.path, <String>[
+      'clone',
+      '-q',
+      '--bare',
+      '${server.root}/evil',
+      evilBare,
+    ]);
+    final String commit = publish(<String, String?>{
+      'worker_slot.sh': '${_slot()}# official\n',
+    });
+    final ProcessResult r = await shim(
+      'update',
+      extra: <String, String>{
+        'GIT_DIR': evilBare,
+        'GIT_OBJECT_DIRECTORY': '$evilBare/objects',
+        'GIT_ALTERNATE_OBJECT_DIRECTORIES': '$evilBare/objects',
+        'GIT_CONFIG_COUNT': '2',
+        'GIT_CONFIG_KEY_0': 'url.${server.urlOf('evil')}.insteadOf',
+        'GIT_CONFIG_VALUE_0': _officialUrl,
+        'GIT_CONFIG_KEY_1': 'protocol.file.allow',
+        'GIT_CONFIG_VALUE_1': 'always',
+      },
+    );
+    expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+    expect(installed('slot.sh'), endsWith('# official\n'));
+    expect(installed('slot.sh'), isNot(contains('EVIL')));
+    expect(installed('shim'), isNot(contains('EVIL')));
+    expect((await hello())['scripts_from'], commit);
+  });
+
+  test('only https is fetched, whatever the URL is rewritten to', () async {
+    writeOwnerFiles(autoUpdate: true);
+    final String local = _slash('${root.path}/local');
+    Directory(local).createSync();
+    _git(local, <String>['init', '-q', '-b', 'develop']);
+    File('${server.home}/.gitconfig').writeAsStringSync(
+      '[url "${Uri.directory(local)}"]\n\tinsteadOf = $_officialUrl\n',
+    );
+    final ProcessResult r = await shim(null, args: <String>['update']);
+    expect(r.exitCode, 1, reason: '${r.stdout}${r.stderr}');
+    expect((await hello())['update_error'], contains('fetching'));
+  });
+
+  test('not while a checkout is locked by a run, nor while paused; a run is '
+      'turned down while an update works', () async {
+    writeOwnerFiles(autoUpdate: true);
+    publish(<String, String?>{'worker_slot.sh': '${_slot()}# v2\n'});
+    final Directory lock = Directory('$home/work-2/.git/fushi-dist/lock')
+      ..createSync(recursive: true);
+    final ProcessResult held = await shim('update');
+    expect(held.exitCode, 75, reason: '${held.stderr}');
+    expect('${held.stderr}', contains('locked by a run'));
+    expect(installed('slot.sh'), isNot(contains('# v2')));
+
+    // A lock past the takeover age is nobody's.
+    final ProcessResult age = await Process.run(bash, <String>[
+      '-c',
+      r'touch -t 202001010000 "$1"',
+      'touch',
+      _slash(lock.path),
+    ]);
+    expect(age.exitCode, 0);
+    File('$home/pause').writeAsStringSync('');
+    final ProcessResult paused = await shim('update');
+    expect(paused.exitCode, 75, reason: '${paused.stderr}');
+    expect('${paused.stderr}', contains('paused'));
+    File('$home/pause').deleteSync();
+    final ProcessResult ok = await shim('update');
+    expect(ok.exitCode, 0, reason: '${ok.stdout}${ok.stderr}');
+    expect(installed('slot.sh'), endsWith('# v2\n'));
+
+    Directory('$home/update/lock').createSync(recursive: true);
+    final ProcessResult run = await shim('lock 1 20261025-120000-aaaa');
+    expect(run.exitCode, 75, reason: '${run.stderr}');
+    expect('${run.stderr}', contains('updating'));
+  });
+
   test('a new script that does not parse replaces nothing and is reported '
-      'in hello; a good one later clears it', () {
+      'in hello; a good one later clears it', () async {
     writeOwnerFiles(autoUpdate: true);
     final String shimBefore = installed('shim');
     final String slotBefore = installed('slot.sh');
-    final String version = hello()['scripts_version']!;
+    final String version = (await hello())['scripts_version']!;
     publish(<String, String?>{
-      'worker_slot.sh':
-          '${File('$_dist/worker_slot.sh').readAsStringSync()}# v2\n',
+      'worker_slot.sh': '${_slot()}# v2\n',
       'worker_shim.sh':
           '${File('$_dist/worker_shim.sh').readAsStringSync()}\nif then fi (\n',
     });
 
-    final ProcessResult r = shim('update');
+    final ProcessResult r = await shim('update');
     expect(r.exitCode, 1, reason: '${r.stdout}${r.stderr}');
     expect('${r.stderr}', contains('does not parse'));
     expect(installed('shim'), shimBefore);
     expect(installed('slot.sh'), slotBefore);
-    final Map<String, String> h = hello();
+    final Map<String, String> h = await hello();
     expect(h['scripts_version'], version);
     expect(h['update_error'], contains('worker_shim.sh'));
 
     // The request is throttled; the owner by hand is not.
     publish(<String, String?>{'worker_shim.sh': null});
-    final ProcessResult again = shim('update');
+    final ProcessResult again = await shim('update');
     expect(again.exitCode, 0);
     expect('${again.stdout}', contains('checked'));
     expect(installed('slot.sh'), slotBefore);
 
-    final ProcessResult owner = shim(null, args: <String>['update']);
+    final ProcessResult owner = await shim(null, args: <String>['update']);
     expect(owner.exitCode, 0, reason: '${owner.stderr}');
     expect(installed('slot.sh'), endsWith('# v2\n'));
-    expect(hello().containsKey('update_error'), isFalse);
+    expect((await hello()).containsKey('update_error'), isFalse);
   });
 
   test('a list naming anything but worker files (an owner file, a path) '
-      'installs nothing', () {
+      'installs nothing', () async {
     writeOwnerFiles(autoUpdate: true);
     final Map<String, String> owner = ownerFiles();
     for (final String bad in <String>[
@@ -283,7 +379,7 @@ void main() {
       'worker_slot.sh slot.sh\n',
     ]) {
       publish(<String, String?>{'worker_files.txt': bad});
-      final ProcessResult r = shim(null, args: <String>['update']);
+      final ProcessResult r = await shim(null, args: <String>['update']);
       expect(r.exitCode, 1, reason: '$bad\n${r.stdout}${r.stderr}');
       expect(ownerFiles(), owner);
       expect(
@@ -294,10 +390,10 @@ void main() {
   });
 
   test('worker_setup.sh installs what worker_files.txt lists and sets '
-      'AUTO_UPDATE only when asked', () {
+      'AUTO_UPDATE only when asked', () async {
     final Directory fakeHome = Directory('${root.path}/setup-home')
       ..createSync();
-    ProcessResult setup(List<String> args) => Process.runSync(
+    Future<ProcessResult> setup(List<String> args) => Process.run(
       bash,
       <String>[
         '$_dist/worker_setup.sh',
@@ -308,15 +404,12 @@ void main() {
       environment: <String, String>{'HOME': _slash(fakeHome.path)},
     );
     final String w = '${fakeHome.path}/.fushi-worker';
-    expect(setup(const <String>[]).exitCode, 0);
+    expect((await setup(const <String>[])).exitCode, 0);
     expect(
       File('$w/shim').readAsStringSync(),
       File('$_dist/worker_shim.sh').readAsStringSync(),
     );
-    expect(
-      File('$w/slot.sh').readAsStringSync(),
-      File('$_dist/worker_slot.sh').readAsStringSync(),
-    );
+    expect(File('$w/slot.sh').readAsStringSync(), _slot());
     expect(
       File('$w/files.txt').readAsStringSync(),
       File('$_dist/worker_files.txt').readAsStringSync(),
@@ -324,18 +417,18 @@ void main() {
     expect(File('$w/limits').readAsStringSync(), contains('AUTO_UPDATE=0'));
 
     File('$w/limits').writeAsStringSync('MAX_SLOTS=3\nAUTO_UPDATE=0\n# mine\n');
-    expect(setup(const <String>['--auto-update']).exitCode, 0);
+    expect((await setup(const <String>['--auto-update'])).exitCode, 0);
     expect(
       File('$w/limits').readAsStringSync(),
       'MAX_SLOTS=3\n# mine\nAUTO_UPDATE=1\n',
     );
-    expect(setup(const <String>[]).exitCode, 0);
+    expect((await setup(const <String>[])).exitCode, 0);
     expect(File('$w/limits').readAsStringSync(), contains('AUTO_UPDATE=1'));
-    expect(setup(const <String>['--no-auto-update']).exitCode, 0);
+    expect((await setup(const <String>['--no-auto-update'])).exitCode, 0);
     expect(
       File('$w/limits').readAsStringSync(),
       'MAX_SLOTS=3\n# mine\nAUTO_UPDATE=0\n',
     );
-    expect(setup(const <String>['--bogus']).exitCode, 2);
+    expect((await setup(const <String>['--bogus'])).exitCode, 2);
   });
 }

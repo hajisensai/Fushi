@@ -100,13 +100,19 @@ prune_matching() { # <dir> <keep> <pattern>
   for e in $(ls -1 "$dir" | grep -E "$pattern"); do
     if [ -d "$dir/$e" ]; then
       newest=$(ls -1t "$dir/$e" | head -1)
-      [ -z "$newest" ] || touch -r "$dir/$e/$newest" "$dir/$e"
+      [ -z "$newest" ] || touch -r "$dir/$e/$newest" "$dir/$e" 2>/dev/null || true
     fi
   done
+  # One that cannot go now (Windows: a leftover flutter_tester / dart still
+  # has a file in it open) is left for the next prepare: housekeeping never
+  # fails a prepare.
   for e in $(ls -1t "$dir" | grep -E "$pattern"); do
     n=$((n + 1))
-    [ "$n" -le "$keep" ] || rm -rf "${dir:?}/$e"
+    [ "$n" -le "$keep" ] && continue
+    rm -rf "${dir:?}/$e" 2>/dev/null ||
+      echo "warning: could not remove $dir/$e now (in use?); left for the next prepare" >&2
   done
+  return 0
 }
 
 # prebuilt/<plat> already holds <key>'s set.

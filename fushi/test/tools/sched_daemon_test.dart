@@ -1115,6 +1115,50 @@ void main() {
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
     });
 
+    test('without shim nodes the scripts on develop are never read', () async {
+      int reads = 0;
+      final _FakeRemote trusted = _FakeRemote('trusted');
+      await startDaemon(
+        remotes: <SchedRemote>[trusted],
+        probeEvery: const Duration(milliseconds: 100),
+        officialScripts: () async {
+          reads++;
+          return 'b' * 40;
+        },
+      );
+      await connect();
+      await _until(() => trusted.probes >= 3);
+      expect(reads, 0);
+    });
+
+    test(
+      'a node holding a slot is asked to update only once it lets go',
+      () async {
+        const String develop = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+        int reads = 0;
+        final _FakeRemote holding = _FakeRemote('holding')
+          ..scripts = const SchedWorkerScripts(
+            version: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            autoUpdate: true,
+          )
+          ..held.add(0);
+        await startDaemon(
+          remotes: <SchedRemote>[holding],
+          probeEvery: const Duration(milliseconds: 100),
+          officialScripts: () async {
+            reads++;
+            return develop;
+          },
+        );
+        await connect();
+        await _until(() => holding.probes >= 4);
+        expect(reads, 1);
+        expect(holding.updateAsks, 0);
+        holding.held.clear();
+        await _until(() => holding.updateAsks == 1);
+      },
+    );
+
     test('a shim worker behind develop\'s scripts is asked to update only '
         'when its owner allows it; --status says which', () async {
       const String develop = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';

@@ -46,19 +46,30 @@ String gitBlobId(List<int> bytes) => sha1.convert(<int>[
   ...bytes,
 ]).toString();
 
-/// The `(source, installed)` entries of worker_files.txt [text], checked as
-/// worker_shim.sh manifest_entries does: a source is a worker_*.sh|txt file
-/// of fushi/tool/dist_test, an installed name `shim` or a plain
-/// <name>.sh|txt. Throws [FormatException] on anything else.
+/// The `(source, installed)` entries of worker_files.txt [text], by the
+/// rule worker_shim.sh manifest_entries applies (a test holds the two
+/// together): lines end at LF and a trailing CR goes; words are separated by
+/// spaces / tabs; a line with no word, or whose first word starts with `#`,
+/// is skipped; any other line is exactly two words, a source (a
+/// worker_*.sh|txt file of fushi/tool/dist_test) and an installed name
+/// (`shim` or a plain <name>.sh|txt). Throws [FormatException] on anything
+/// else.
 List<({String source, String installed})> parseWorkerFiles(String text) {
   final RegExp source = RegExp(r'^worker_[a-z_]+\.(sh|txt)$');
   final RegExp installed = RegExp(r'^(shim|[a-z][a-z_]*\.(sh|txt))$');
   final List<({String source, String installed})> out =
       <({String source, String installed})>[];
-  for (final String raw in const LineSplitter().convert(text)) {
-    final String line = raw.trim();
-    if (line.isEmpty || line.startsWith('#')) continue;
-    final List<String> words = line.split(RegExp(r'\s+'));
+  final List<String> lines = text.split('\n');
+  if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
+  for (final String raw in lines) {
+    final String line = raw.endsWith('\r')
+        ? raw.substring(0, raw.length - 1)
+        : raw;
+    final List<String> words = line
+        .split(RegExp(r'[ \t]+'))
+        .where((String w) => w.isNotEmpty)
+        .toList();
+    if (words.isEmpty || words.first.startsWith('#')) continue;
     if (words.length != 2 ||
         !source.hasMatch(words[0]) ||
         !installed.hasMatch(words[1])) {
@@ -168,10 +179,33 @@ String schedScriptsStatus(
 /// fetch it: a shallow, blob-less bare clone in a temp directory under
 /// [tempParent] (a few MB of trees, then the few files), removed
 /// afterwards. Throws [StateError] saying what failed.
+///
+/// Git runs as worker_shim.sh sgit runs it: of [environment] (this
+/// process's by default) only PATH, HOME (or Windows' profile variables)
+/// and what Windows needs to open a socket -- no GIT_* variable picks a repository, config or object store
+/// -- only https, the repository named with --git-dir.
 Future<String> schedFetchOfficialScriptsVersion({
   required Directory tempParent,
   Map<String, String>? environment,
 }) async {
+  final Map<String, String> from = environment ?? Platform.environment;
+  final Map<String, String> env = <String, String>{
+    for (final MapEntry<String, String> e in from.entries)
+      if (const <String>{
+        'PATH',
+        'HOME',
+        'SYSTEMROOT',
+        'WINDIR',
+        'TEMP',
+        'TMP',
+        // Where git looks for the account's config when HOME is unset
+        // (a daemon started on Windows).
+        'USERPROFILE',
+        'HOMEDRIVE',
+        'HOMEPATH',
+      }.contains(e.key.toUpperCase()))
+        e.key: e.value,
+  };
   tempParent.createSync(recursive: true);
   final Directory tmp = tempParent.createTempSync('worker-scripts-');
   try {
@@ -180,12 +214,17 @@ Future<String> schedFetchOfficialScriptsVersion({
       'git',
       <String>[
         '-c',
+        'protocol.allow=never',
+        '-c',
+        'protocol.https.allow=always',
+        '-c',
         'http.lowSpeedLimit=1000',
         '-c',
         'http.lowSpeedTime=60',
         ...args,
       ],
-      environment: environment,
+      environment: env,
+      includeParentEnvironment: false,
       stdoutEncoding: null,
     );
     final ProcessResult clone = await git(<String>[
@@ -209,8 +248,7 @@ Future<String> schedFetchOfficialScriptsVersion({
     }
     Future<List<int>> show(String name) async {
       final ProcessResult r = await git(<String>[
-        '-C',
-        repo,
+        '--git-dir=$repo',
         'show',
         'HEAD:$kWorkerScriptsDir/$name',
       ]);

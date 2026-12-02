@@ -2692,6 +2692,7 @@ class SchedDaemon {
               n.memTotalMb = p.memTotalMb;
               if (p.reachable) {
                 n.scripts = p.scripts;
+                _checkOfficialScripts();
                 _maybeUpdateScripts(n);
               }
               _kick();
@@ -2709,10 +2710,12 @@ class SchedDaemon {
   }
 
   /// Reads develop's worker-files version, at most every
-  /// [kSchedScriptsCheckEvery]; then asks every node behind it.
+  /// [kSchedScriptsCheckEvery] and only while some node is a shim worker
+  /// that reports its installed files; then asks every node behind it.
   void _checkOfficialScripts() {
     final SchedOfficialScriptsFn? read = officialScripts;
     if (read == null || _officialChecking) return;
+    if (!_remotes.values.any((_RemoteNode n) => n.scripts != null)) return;
     if (_officialCheckedUs != 0 &&
         _nowUs - _officialCheckedUs < kSchedScriptsCheckEvery.inMicroseconds) {
       return;
@@ -2741,10 +2744,18 @@ class SchedDaemon {
 
   /// Asks [n] to update its installed files when its owner allows it and
   /// develop's differ (at most every [kSchedScriptsUpdateEvery]); a probe
-  /// afterwards shows what it has.
+  /// afterwards shows what it has. Only between runs: a run spans several
+  /// connections to the installed shim and slot.sh (lock, prepare, run,
+  /// finish), so not while this daemon holds a slot of the node or runs
+  /// anything there (the shim itself also turns `update` down while any
+  /// checkout is locked).
   void _maybeUpdateScripts(_RemoteNode n) {
     if (_stopped || n.updatingScripts) return;
     if (!schedScriptsWantUpdate(n.scripts, _officialScripts)) return;
+    if (n.remote.heldSlots.isNotEmpty ||
+        _tasks.values.any((_Task t) => t.node == n.name)) {
+      return;
+    }
     if (n.scriptsAskedUs != 0 &&
         _nowUs - n.scriptsAskedUs < kSchedScriptsUpdateEvery.inMicroseconds) {
       return;
