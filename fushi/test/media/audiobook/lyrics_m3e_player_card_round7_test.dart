@@ -1,10 +1,10 @@
 // 歌词播放卡窄屏布局与触控目标的回归测试（Round7 审查复现迁入）。
 // HBK048：新头行在 280 宽右溢；200% 字号下顶栏 / 底卡高度写死而溢出。
 // HBK049：触控平台 ±10 秒按钮被整组 FittedBox 缩到 48 以下，偏中心点击落空。
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter_test/flutter_test.dart';
 import 'dart:convert';
 
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';

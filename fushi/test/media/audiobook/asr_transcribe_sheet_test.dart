@@ -27,9 +27,10 @@ import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsSection;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/platform/platform_providers.dart';
+
 import '../../helpers/memory_prefs.dart';
 import '../../helpers/test_platform_services.dart';
-import 'package:fushi/src/platform/platform_providers.dart';
 
 class _NoopSession implements OnnxSession {
   @override

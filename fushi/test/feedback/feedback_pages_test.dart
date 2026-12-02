@@ -1,11 +1,11 @@
 // 反馈中心 / 提交页的真实交互：空表单不发请求；填好提交后回到中心、列表出现新反馈；
 // 开发者有新回复的条目标红点；开发者账户才出现处理台入口。
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

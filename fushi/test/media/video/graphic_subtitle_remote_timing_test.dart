@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Rect, Size;
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/player_decoded_subtitle_cues.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_regions.dart';

@@ -1,12 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../../helpers/source_guard.dart';
-import '../../pages/video_fushi_page_source_corpus.dart';
 import 'package:fushi/src/media/video/video_chapter_markers.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
+
+import '../../helpers/source_guard.dart';
+import '../../pages/video_fushi_page_source_corpus.dart';
 
 void main() {
   group('chapterMarkerFractions (TODO-432)', () {

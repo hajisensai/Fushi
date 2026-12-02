@@ -12,10 +12,10 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_core/fushi_core.dart';
-
-import '../helpers/test_platform_services.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 
 /// BUG-4846：全局查词覆盖窗（查词卡 surface）不跟「查词」模块走。

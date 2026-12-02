@@ -1,5 +1,6 @@
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:convert';
+
+import 'package:fushi_engine/updates/release_model.dart';
 
 /// TODO-1024 / BUG-479：app 自更新「检查更新」的**结果缓存**。
 ///

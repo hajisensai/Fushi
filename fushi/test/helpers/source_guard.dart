@@ -305,8 +305,9 @@ String balancedBlockFrom(
   int? openSearchFrom,
   String what = '结构块',
 }) {
-  if (start < 0 || start > src.length) {
-    fail('$what 的起点下标越界：$start（语料长度 ${src.length}）');
+  _requireSearchStart(src, start, what: '$what 的起点');
+  if (openSearchFrom != null) {
+    _requireSearchStart(src, openSearchFrom, what: '$what 找左花括号的起点');
   }
   final String structural = lexicon == SourceLexicon.js
       ? maskJsCommentsAndStrings(src)
@@ -467,10 +468,8 @@ class EnclosingCall {
 /// 配对跑在掩码串上，注释与字符串里的括号不参与。方括号 / 花括号忽略不计——它们在
 /// 实参内部总是配平的，跳过后拿到的就是最近一层**调用**括号。
 EnclosingCall enclosingCall(String src, int index) {
+  _requireSearchStart(src, index, what: 'enclosingCall 的下标', allowEnd: false);
   final String structural = maskCommentsAndStrings(src);
-  if (index < 0 || index >= structural.length) {
-    fail('enclosingCall 的下标越界：$index');
-  }
   int depth = 0;
   int open = -1;
   for (int i = index - 1; i >= 0; i--) {
@@ -548,12 +547,55 @@ EnclosingCall enclosingCall(String src, int index) {
 ///
 /// [anchor] 找不到直接 `fail`，不会像 `indexOf` 返回 -1 那样把 `substring` 变成
 /// RangeError 或把窗口静默锚到文件头。
-EnclosingCall enclosingCallOf(String src, String anchor, {int searchFrom = 0}) {
-  final int index = maskComments(src).indexOf(anchor, searchFrom);
+EnclosingCall enclosingCallOf(
+  String src,
+  String anchor, {
+  int searchFrom = 0,
+}) => enclosingCall(src, anchorIndex(src, anchor, from: searchFrom));
+
+/// [anchor] 在 [src] **代码**里（注释内的同名文本不算）从 [from] 起的首个下标；找不到
+/// 直接 `fail` 并点名锚点。
+///
+/// 带起点下标的 helper（[switchCaseBody] 的 `searchFrom`、[balancedBlockFrom] 的
+/// `start`、[enclosingCall] 的 `index`……）的起点都该从这里取，而不是裸
+/// `src.indexOf(锚点)`：后者在锚点改名后返回 -1，交给 helper 只能报「下标越界」，
+/// 看不出丢的是哪个锚点。helper 自己也统一经 [_requireSearchStart] 兜底越界。
+int anchorIndex(
+  String src,
+  String anchor, {
+  int from = 0,
+  SourceLexicon lexicon = SourceLexicon.dart,
+}) {
+  _requireSearchStart(src, from, what: '找锚点 $anchor 的起点');
+  final String searchable = lexicon == SourceLexicon.js
+      ? maskJsComments(src)
+      : maskComments(src);
+  final int index = searchable.indexOf(anchor, from);
   if (index < 0) {
-    fail('源码中找不到锚点（注释内的同名文本不算）：$anchor');
+    fail('源码中找不到锚点（注释内的同名文本不算；多半已改名或删掉）：$anchor');
   }
-  return enclosingCall(src, index);
+  return index;
+}
+
+/// 带起点下标的 helper 的统一入口校验：[at] 越界（典型是调用方拿 `indexOf(锚点)` 当
+/// 起点、锚点改名后是 -1）直接 `fail`，说清是哪个起点、可能的原因。
+///
+/// 不让越界下标流进 `String.indexOf` / `substring`：那里只会抛 RangeError，看不出
+/// 是哪个锚点丢了。[allowEnd] = 下标可以等于语料长度（`String.indexOf` 的起点允许
+/// 落在末尾，只有 start > length 才抛）；按下标取字符的调用方传 false。
+void _requireSearchStart(
+  String src,
+  int at, {
+  required String what,
+  bool allowEnd = true,
+}) {
+  final int limit = allowEnd ? src.length : src.length - 1;
+  if (at < 0 || at > limit) {
+    fail(
+      '$what越界：$at（语料长度 ${src.length}）。调用方多半拿 indexOf(锚点) 当起点，'
+      '锚点已改名或删掉；改用 anchorIndex(源码, 锚点) 取起点，丢锚点时会点名',
+    );
+  }
 }
 
 /// 取 [src] 里所有以**实参身份**出现的命名参数 `label:` 的实参表达式原文。
@@ -621,14 +663,7 @@ String switchCaseBody(
   int searchFrom = 0,
   List<String> nextLabels = const <String>[],
 }) {
-  if (searchFrom < 0 || searchFrom > src.length) {
-    // 调用方多半拿 `indexOf(锚点)` 当起点：锚点改名后是 -1，直接交给
-    // `String.indexOf` 会抛 RangeError，看不出是哪个锚点丢了。
-    fail(
-      '找 case 标签 $caseLabel 的起点越界：$searchFrom'
-      '（语料长度 ${src.length}；起点锚点多半已改名或删掉）',
-    );
-  }
+  _requireSearchStart(src, searchFrom, what: '找 case 标签 $caseLabel 的起点');
   final String searchable = maskComments(src);
   final int start = searchable.indexOf(caseLabel, searchFrom);
   if (start < 0) {
