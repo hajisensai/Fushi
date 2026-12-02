@@ -403,8 +403,9 @@ final List<Reviewed> reviewedLines = <Reviewed>[
   ...reviewedIn(
     'fushi/tool/dist_test/worker_shim.sh',
     ReviewedKind.newDirectory,
-    r'worker 自动更新：git clone 进 $repo（:764，"$tmp/repo"），$tmp 只在 :751 赋值一次、取自 mktemp -d、'
-        'trap 退出即删；只取 develop 尖端的几份 worker 文件，不碰开发者的克隆',
+    r'do_update 的 git clone --bare 进 $repo（"$tmp/repo"）：$tmp 在 do_update 里只赋值一次、取自 '
+        r'mktemp -d "$u/fetch.XXXXXX"（worker 账户的 ~/.fushi-worker/update 下新建），trap 退出即删；'
+        '只取官方 develop 尖端的树与清单里几份 worker 文件，不碰任何已有仓库',
     <String, int>{
       r'sgit clone --quiet --bare -¦-depth 1 --filter=blob:none --single-branch \':
           1,
@@ -421,8 +422,9 @@ final List<Reviewed> reviewedLines = <Reviewed>[
   ...reviewedIn(
     'fushi/tool/sched/sched_worker_scripts.dart',
     ReviewedKind.newDirectory,
-    r'schedFetchOfficialScriptsVersion：git clone 进 repo（:224，${tmp.path}/repo），tmp 是 :222 '
-        'createTempSync 新建、finally 删掉的目录；clone 与这个参数同在这一行（dart format off）',
+    r'schedFetchOfficialScripts：git clone --bare 进 repo（${tmp.path}/repo），tmp 是同一函数里 '
+        'tempParent.createTempSync 新建、finally 删掉的目录；clone 与这个参数同在这一行（dart format off）；'
+        '与 worker_shim.sh do_update 同一取法（只要官方 develop 尖端的几份 worker 文件）',
     <String, int>{
       r"'clone', '--quiet', '--bare', '-¦-depth', '1', '--filter=blob:none',":
           1,
@@ -640,21 +642,6 @@ final List<Reviewed> reviewedLines = <Reviewed>[
       r'if ! git -C "$WORK" fetch -q -¦-depth=1 origin update-manifest; then':
           1,
     },
-  ),
-  ...reviewedIn(
-    'fushi/tool/dist_test/worker_shim.sh',
-    ReviewedKind.newDirectory,
-    r'do_update 的 git clone --bare 进 "$tmp/repo"：$tmp 由 mktemp -d "$u/fetch.XXXXXX" 新建（worker 账户的 ~/.fushi-worker/update 下），用完 trap 删掉；只取官方 develop 尖端的树与清单里几个文件，从不碰任何已有仓库',
-    <String, int>{
-      r'sgit clone --quiet --bare -¦-depth 1 --filter=blob:none --single-branch \':
-          1,
-    },
-  ),
-  ...reviewedIn(
-    'fushi/tool/sched/sched_worker_scripts.dart',
-    ReviewedKind.newDirectory,
-    r'schedFetchOfficialScripts 的 git clone --bare 进 tempParent.createTempSync 新建的目录，用完删掉；与 worker_shim.sh do_update 同一取法（只要官方 develop 尖端的几个文件）',
-    <String, int>{r"'-¦-depth',": 1},
   ),
 ];
 

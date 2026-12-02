@@ -30,6 +30,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/dist_plan.dart';
+import '../helpers/ast_receiver.dart' show isBareCall;
 import '../helpers/dart_decl_ast.dart' show nodesOf;
 
 /// test/ 下全部 *_test.dart（相对 fushi/，正斜杠）。
@@ -41,14 +42,15 @@ List<String> _testFiles() => <String>[
       e.path.replaceAll(r'\', '/'),
 ]..sort();
 
-/// [i] 是 `x.name` / `x?.name` / `x.name()` 里的 name（成员名），不是直接按名字引用。
+/// [i] 是 `x.name` / `x?.name` / `x.name()` / `x..name()` 里的 name（成员名），不是直接按名字引用。
+/// 调用的接收者经 helpers/ast_receiver.dart 判（级联段的 .target 是 null）。
 bool _isMember(SimpleIdentifier i) {
   final AstNode? parent = i.parent;
   return parent is PrefixedIdentifier && identical(parent.identifier, i) ||
       parent is PropertyAccess && identical(parent.propertyName, i) ||
       parent is MethodInvocation &&
           identical(parent.methodName, i) &&
-          parent.target != null ||
+          !isBareCall(parent) ||
       parent is Label;
 }
 
@@ -259,7 +261,8 @@ void main() {
     ];
     // 字段（实例 / 静态，经 `c.w` / `C.s`）、getter、经别的文件的 bool 谓词才依赖平台的变量、
     // 门里直接引用的别的文件里的名字（不论类型）：红。本文件只声明一次的变量、存进变量的
-    // 非 bool helper 结果、字符串里的词、`Platform.` 的成员、别的对象上恰好同名的成员：不红。
+    // 非 bool helper 结果、字符串里的词、`Platform.` 的成员、别的对象上恰好同名的成员（含级联段
+    // `o..skipOffWindows()`：它的 .target 是 null，接收者在级联上）：不红。
     expect(
       flagged(
         "void main() { test('a', () {}, skip: c.w ? 'no' : null);\n"
@@ -270,6 +273,7 @@ void main() {
         "test('f', () {}, skip: once ? 'w g' : null);\n"
         "test('g', () {}, skip: !${p}isWindows || x.hostIsWindows);\n"
         "test('h', () {}, skip: skipOffWindows());\n"
+        "test('j', () {}, skip: (o..skipOffWindows()).r);\n"
         "test('i', () {}, skip: why); }\n",
       ),
       <String>['w', 's', 'g', 'viaHelper', 'hostIsWindows', 'skipOffWindows'],
