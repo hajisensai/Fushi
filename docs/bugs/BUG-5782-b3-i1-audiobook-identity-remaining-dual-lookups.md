@@ -1,0 +1,14 @@
+## BUG-5782 · b3-i1-audiobook-identity-remaining-dual-lookups
+- **报告**：2026-12-02（用户：第 3 批 I1 落地时自查）
+- **真实性**：✅ 真遗留。I1（PR #4798）建了有声书单一身份（`audiobook_identities` + 触发器）并把会话启动器、互联 host 有声书段、同步推送 / 云同步收集、阅读器作品级配置改成「先换算成身份再按绑定分派」，以下读点仍按「哪张表有行 / book_key 空不空」各自判：
+  - `fushi/lib/src/ops/ctl_library_routes.dart:366`、`fushi/lib/src/ops/ctl_library_manage_routes.dart:654`（`SrtBookRepository.findByBookKey` 现场判有声书）
+  - `fushi/lib/src/media/sources/reader_fushi_source.dart:1464`
+  - `packages/fushi_server/lib/src/library_scanner.dart:1334`、`packages/fushi_server/lib/src/commands/export_commands.dart:84`（uid / bookKey 两种键各查一遍）
+  - `packages/fushi_engine/lib/sync/local_library_host_service/books.part.dart:436`、`fushi/lib/src/pages/implementations/reader_fushi_page.dart:2154`（按正文 bookKey 取「配对」srt 行，BUG-4197 的独立字幕书正文也会命中）
+  - `packages/fushi_audio/lib/src/audiobook/srt_book_repository.dart` `repairMovedPaths` 的双表修复（D2-app 删读时自愈时一并删）、`SrtBookRepository.delete` 与 `sync_orchestrator/tombstones.part.dart:42` 的 `bookKey.isEmpty` 墓碑判据（与 `book` 种类墓碑的去重约定绑定，改成按绑定判会让 BUG-4197 那类书在对端弹两条确认，要一起设计）
+  - `fushi/lib/src/sync/backup_merge_engine.dart` `_audiobookPositionBookKey`（进度键按 uid → book_key 换算，I2 搬表时改成按 `progress_key`）
+  - 播放控制器仍以 `Audiobook` 描述「在播的那本」，独立字幕书的描述由 `standaloneSrtPlaybackAudiobook` 一处构造；控制器改收身份 + 进度键后可删。
+  - 只有配对行（没有 `audiobooks` 行）的 EPUB 有声书仍由配对行在 uid 命名空间驱动（cue / 进度），与有 `audiobooks` 行时的正文 bookKey 命名空间不同——统一要搬 `audio_cues` 与进度键，属于数据迁移，见 PR #4798 needsDecision。
+- **[ ] ① 未修复** — 以上各点逐个改成 `AudiobookRepository.audiobookIdForReaderBook` / `resolveSession` / `loadAudiobookIdentityRowsByWireIdentity` 换算后按 `AudiobookTextBinding` 分派。
+- **[ ] ② 未加自动化测试** — 收尾时加守卫：`fushi/lib`、`packages/*/lib` 里 `getSrtBookByBookKey` / `SrtBookRepository.findByBookKey` 只允许出现在身份换算单点（`audiobook_identity.dart`）。
+- **备注**：第 3 批 I1 的未完成部分，交集成方排期。
