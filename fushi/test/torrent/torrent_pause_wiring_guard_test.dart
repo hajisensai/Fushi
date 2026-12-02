@@ -63,8 +63,10 @@ List<String> dialogWiringViolations(String source) {
       continue;
     }
     for (final MethodInvocation call in calls) {
-      final List<Expression> args = call.argumentList.arguments;
-      final Expression? first = args.isEmpty ? null : args.first;
+      final List<Argument> args = call.argumentList.arguments;
+      final Expression? first = args.isEmpty
+          ? null
+          : args.first.argumentExpression;
       if (first is! SimpleIdentifier ||
           !scan.routedBackends.contains(first.name)) {
         out.add(
