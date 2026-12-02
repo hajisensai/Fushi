@@ -889,7 +889,6 @@ mixin _FushiDbContentMisc
     int? gameSessionId,
     int? gameStartMs,
     int? gameEndMs,
-    String? gameDateKey,
   }) => transaction(() async {
     for (final StudySegmentsCompanion row in segments) {
       await (update(
@@ -901,17 +900,15 @@ mixin _FushiDbContentMisc
         studySegments,
       ).insertOnConflictUpdate(await _stampStudySegmentProfile(row));
     }
-    if (gameSessionId != null &&
-        gameStartMs != null &&
-        gameEndMs != null &&
-        gameDateKey != null) {
+    if (gameSessionId != null && gameStartMs != null && gameEndMs != null) {
       await (update(
         galgameSessions,
       )..where((t) => t.id.equals(gameSessionId))).write(
         GalgameSessionsCompanion(
           startMs: Value(gameStartMs),
           endMs: Value(gameEndMs),
-          dateKey: Value(gameDateKey),
+          // 日键随结束时刻重派生，与落库同一实现（BUG-5700）。
+          dateKey: Value(_FushiDbStatistics.galgameSessionDateKeyOf(gameEndMs)),
         ),
       );
     }

@@ -11,6 +11,7 @@ import 'package:fushi/src/pages/implementations/manga_fushi_page.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
 /// 逐格读（聚焦模式）+ 文字条 / 台词栏（方案 C）：跑生成文档里**真实的**脚本片段
@@ -800,10 +801,12 @@ assert.equal(fcKey,'0:3');
       final FushiShortcutRegistry registry = FushiShortcutRegistry()
         ..loadDefaults(TargetPlatform.windows);
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyZ,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.manga,
+        registry.resolve(
+          ShortcutSurface.manga,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyZ,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.mangaToggleBubbleFocus,
       );

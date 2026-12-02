@@ -7,7 +7,7 @@ import 'anki_settings_store.dart';
 import 'anki_note_type_definition.dart';
 import 'anki_synchronized_clip_template.dart';
 import 'card_source_link.dart';
-import 'fushi_card_fields.dart';
+import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
 import 'anki_note_composer.dart';
 
@@ -63,7 +63,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   static const String _miscInfoMappingWithSource =
       '{document-title} {clip-timestamp} {source-link}';
   static const String _miscInfoMappingWithLinkedTitle =
-      FushiCardFields.sourceDefaultMapping;
+      kFushiSourceDefaultMapping;
 
   /// 读原始设置 JSON 的**唯一通道**：载入期迁移（W2-2 别名改写 + MiscInfo 补片段
   /// 时间窗）都收敛在这里，改写结果经 [store] 回写——换成 Drift 存储后照样生效。
@@ -287,13 +287,51 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     );
   }
 
-  /// Prepare mapped fields/media for an explicit field-diff editor. Never adds
-  /// a note or changes an existing note. Uploaded unused media may be cleaned
-  /// by Anki's normal unused-media cleanup if the user cancels the editor.
+  /// Whether this backend can find, read and patch the note carrying a card's
+  /// source link ([readSourceNote] / [patchSourceNote] /
+  /// [prepareSourceNoteFields]). A backend that cannot (AnkiMobile only opens
+  /// the app through x-callback URLs) leaves source review to a paired device
+  /// that holds the same collection (`miningChainBase` in the app).
+  bool get supportsSourceNotes => false;
+
+  /// Whether this repository's notes live on a paired device it forwards to
+  /// rather than on this device's own backend (configuration — settings,
+  /// decks, field mappings — still reads the local backend). Decorators report
+  /// their inner repository's answer, so callers ask the whole chain instead of
+  /// checking the outermost runtime type.
+  bool get forwardsToPairedDevice => false;
+
+  /// Rebind [sourceId] to the paired device a saved draft came from. A
+  /// repository that never forwards source notes cannot honour it.
+  Future<void> bindSourcePeer(
+    String sourceId,
+    String peerUrl, {
+    required String pairingIdentity,
+  }) async => throw UnsupportedError(
+    'Source notes are not forwarded to a paired device',
+  );
+
+  /// Prepare mapped fields/media for an explicit field-diff editor, rendered
+  /// for the note [original] was read from (its [AnkiSourceNote.location]).
+  /// Never adds a note or changes an existing note. Uploaded unused media may
+  /// be cleaned by Anki's normal unused-media cleanup if the user cancels the
+  /// editor.
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async => throw UnsupportedError('Source note editing is unavailable');
+
+  /// A source note handed back to this device's own backend must have been read
+  /// here (or carry no location: decoded from the wire / a draft). A handle read
+  /// on a paired device or in review is never written through local Anki.
+  @protected
+  void requireLocalSourceNote(AnkiSourceNote original) {
+    final AnkiSourceNoteLocation? location = original.location;
+    if (location != null && location is! LocalAnkiSourceNoteLocation) {
+      throw StateError('The source note was read on another device');
+    }
+  }
 
   /// Candidate notes whose fields contain the source ID substring (see
   /// [CardSourceLink.searchQueryForSourceId]). Must propagate backend failure
@@ -347,6 +385,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
       sourceId: sourceId,
       noteId: match.key,
       fields: match.value,
+      location: const LocalAnkiSourceNoteLocation(),
     );
   }
 
@@ -359,6 +398,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     required Map<String, String> fields,
   }) async {
     if (fields.isEmpty) return;
+    requireLocalSourceNote(original);
     final Map<String, String> patch = Map<String, String>.of(fields);
     final AnkiSourceNote? current = await readSourceNote(original.sourceId);
     if (current == null || current.noteId != original.noteId) {
