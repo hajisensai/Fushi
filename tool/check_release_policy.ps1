@@ -269,10 +269,12 @@ foreach ($relativePath in $magpieBundleWorkflows.Keys) {
 # 与 release 事件一律不看它。每一处引用都必须是同一个「变量 && debug 入口」整体表达式，裸 vars.FUSHI_PAUSE_DEBUG_RELEASE 会把手动
 # beta / formal 一并停掉。release.yml 只挡 build / publish-android（tests 系 job 是 develop 唯一的
 # app 全量单测门，必须照跑）；release-desktop.yml 每个 job 都挡（publish 带 always()，不会随 needs 跳过）。
+# release.yml 第 3 处是 publish-settings-catalog 的取反 `!!(…)`：暂停时 build 被跳过，设置目录照发
+# （它 needs build 只为等全部检查 job，ci_step_independence 规则 9）。
 # Dart 侧同一不变式（逐 job 核对）：fushi/test/build/release_debug_pause_guard_test.dart。
 $debugPauseExpr = "!(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug'))"
 $debugPauseExpected = @{
-  '.github/workflows/release.yml'         = 2
+  '.github/workflows/release.yml'         = 3
   '.github/workflows/release-desktop.yml' = 7
 }
 foreach ($relativePath in $debugPauseExpected.Keys) {
@@ -323,9 +325,10 @@ if ($serverContent -notmatch '(?ms)^  docker:\s*\n.*?needs:\s*\n\s+- channel\s*\
   $failures.Add("${serverWorkflow}: the docker job must need [channel, publish] (push the image only after the release is published)")
 }
 Forbid-Pattern $serverWorkflow $serverContent '(?m)^\s+workflow_dispatch:' 'no dispatch entry in the app repo: a server release here would become the app updater''s releases/latest; dispatch from hajisensai/fushi-server'
-# Every checkout must pin the source repo; a bare `actions/checkout` in a reusable
+# Every checkout must pin the source repo (match the whole step block: `if:` / `env:` may come
+# before `with:`); a bare `actions/checkout` in a reusable
 # workflow checks out the CALLER (fushi-server), which has no source at all.
-$serverCheckouts = [regex]::Matches($serverContent, '(?m)^\s+- uses: actions/checkout@[0-9a-f]{40}[^\n]*\n(?:\s+with:\s*\n(?:\s+[a-z_-]+:.*\n)*)?')
+$serverCheckouts = [regex]::Matches($serverContent, '(?m)^(?<dash>[ ]+)- uses: actions/checkout@[0-9a-f]{40}[^\n]*\n(?:\k<dash>[ ]{2}[^\n]*\n)*')
 if ($serverCheckouts.Count -eq 0) {
   $failures.Add("${serverWorkflow}: no actions/checkout step found")
 }
