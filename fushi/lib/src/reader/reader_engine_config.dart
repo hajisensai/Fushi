@@ -71,6 +71,7 @@ class ReaderEngineConfig {
     this.seamlessChapters = false,
     this.seamlessChapterIndex = -1,
     this.seamlessChapterOrder = const <ReaderSeamlessChapterEntry>[],
+    this.textMapTotals,
   });
 
   /// Immutable token identifying the document/navigation that owns this
@@ -189,6 +190,14 @@ class ReaderEngineConfig {
   /// 阅读序里的章节（去掉被图片合并吸收的单图章）及其文档 URL。
   final List<ReaderSeamlessChapterEntry> seamlessChapterOrder;
 
+  // ── 章节坐标映射表对账 ────────────────────────────────────────────
+  /// 这份文档的章节坐标映射表（`ChapterTextMap`，Rust 清洗链产出下发 HTML 的同一次调用
+  /// 生成）的两个总数。引擎里每条自建的正文遍历（install 时的文档序列、VN 的
+  /// contentStream）建好时各重数一遍，与这里不一致就发 `onTextMapMismatch`：映射表与运行
+  /// 时 DOM 失步会让有声书 / 收藏 / 统计的坐标换算一起错，必须看得见。null = 这份文档
+  /// 没有映射表（不对账）。
+  final ({int studyUnits, int matchableLength})? textMapTotals;
+
   /// 除 [sasayakiCuesJson] 外的全部字段（它是已编码的 JSON 片段，见 [toJsLiteral]）。
   Map<String, Object?> toJson() => <String, Object?>{
     'navigationGeneration': navigationGeneration,
@@ -242,6 +251,13 @@ class ReaderEngineConfig {
       for (final ReaderSeamlessChapterEntry e in seamlessChapterOrder)
         <String, Object?>{'index': e.index, 'url': e.url},
     ],
+    'textMap': switch (textMapTotals) {
+      null => null,
+      final ({int studyUnits, int matchableLength}) t => <String, Object?>{
+        'studyUnits': t.studyUnits,
+        'matchableLength': t.matchableLength,
+      },
+    },
   };
 
   /// 运行时可**热更新**的那一小份（BUG-2471）：`window.__fushiEngine.updateLive(patch)`

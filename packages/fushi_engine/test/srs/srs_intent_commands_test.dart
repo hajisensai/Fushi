@@ -15,9 +15,9 @@ import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_engine/srs/srs_purge.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
+import 'package:fushi_engine/srs/srs_reads.dart';
 
 import 'support/srs_bulk_fixture.dart';
-import 'package:fushi_engine/srs/srs_reads.dart';
 
 const int _day = 24 * 60 * 60 * 1000;
 

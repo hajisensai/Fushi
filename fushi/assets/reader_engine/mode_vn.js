@@ -34,7 +34,6 @@ var P = window.__fushiReaderParts;
   var TEXT_NODE = 3;
   var ELEMENT_NODE = 1;
   var DOCUMENT_FRAGMENT_NODE = 11;
-  var ignoredTags = new Set(['rt', 'rp', 'script', 'style']);
   var mediaTags = new Set(['img', 'svg', 'image', 'video', 'canvas', 'audio', 'picture', 'figure', 'table', 'iframe', 'object', 'embed']);
 
   function tagName(node) {
@@ -237,13 +236,10 @@ var P = window.__fushiReaderParts;
     return mediaTags.has(tag);
   }
 
-  function isIgnoredNode(node, root) {
-    var current = node && node.nodeType === TEXT_NODE ? node.parentNode : node;
-    while (current && current !== root) {
-      if (current.nodeType === ELEMENT_NODE && ignoredTags.has(tagName(current))) return true;
-      current = current.parentNode;
-    }
-    return !!(current && current.nodeType === ELEMENT_NODE && ignoredTags.has(tagName(current)));
+  // 不进 VN 文本的节点：「哪些文本算正文」的唯一判据 selection.js 的 isNonBodyText（ruby 注释与
+  // script / style），VN 不另列标签——另列一份就是与映射表、分页 / 连续不同的第二套口径。
+  function isIgnoredNode(node) {
+    return !!node && global.fushiSelection.isNonBodyText(node);
   }
 
   function isContainerNode(node) {
@@ -272,21 +268,13 @@ var P = window.__fushiReaderParts;
     return candidate || node;
   }
 
-  function closestAncestor(node, root, targetTag) {
-    var current = node && node.nodeType === TEXT_NODE ? node.parentNode : node;
-    while (current && current !== root) {
-      if (current.nodeType === ELEMENT_NODE && tagName(current) === targetTag) return current;
-      current = current.parentNode;
-    }
-    return current && current.nodeType === ELEMENT_NODE && tagName(current) === targetTag ? current : null;
-  }
-
   function ReaderVnContentStream(root, options) {
     this.root = root;
     this.options = options || {};
     this.textEntries = [];
     this.totalStudyChars = 0;
     this.totalRawChars = 0;
+    this.totalMatchable = 0;
     this.sourceTextOffsets = new WeakMap();
     this.sourceTextRawOffsets = new WeakMap();
     this.sourceNodeStats = new WeakMap();
@@ -344,6 +332,7 @@ var P = window.__fushiReaderParts;
 
       this.totalStudyChars = count;
       this.totalRawChars = rawCount;
+      this.totalMatchable = matchableCount;
       this.mediaNodeEntries = this.collectMediaNodeEntries();
     },
 
@@ -412,7 +401,7 @@ var P = window.__fushiReaderParts;
     },
 
     walkTextNodes: function(root, visit) {
-      if (!root || isIgnoredNode(root, this.root)) return;
+      if (!root || isIgnoredNode(root)) return;
       if (root.nodeType === TEXT_NODE) {
         visit(root);
         return;
@@ -519,7 +508,7 @@ var P = window.__fushiReaderParts;
     },
 
     containsStandaloneMediaInContext: function(root, contextRoot) {
-      if (!root || isIgnoredNode(root, this.root)) return false;
+      if (!root || isIgnoredNode(root)) return false;
       if (root.nodeType === ELEMENT_NODE && isStandaloneMediaNode(root, contextRoot || root)) return true;
       return childrenOf(root).some((function(child) {
         return this.containsStandaloneMediaInContext(child, contextRoot || root);
@@ -538,7 +527,7 @@ var P = window.__fushiReaderParts;
     collectMediaNodeEntries: function() {
       var result = [];
       var visit = (function(node) {
-        if (!node || isIgnoredNode(node, this.root)) return;
+        if (!node || isIgnoredNode(node)) return;
         if (node.nodeType === ELEMENT_NODE && mediaTags.has(tagName(node))) {
           result.push({
             node: node,
@@ -573,7 +562,7 @@ var P = window.__fushiReaderParts;
     mediaUnits: function() {
       var result = [];
       var visit = (function(node) {
-        if (!node || isIgnoredNode(node, this.root)) return;
+        if (!node || isIgnoredNode(node)) return;
         if (node.nodeType === ELEMENT_NODE && isStandaloneMediaNode(node, this.root)) {
           var renderRoot = this.renderRootForMediaNode(node);
           var position = this.sourcePositionForNode(renderRoot);
@@ -641,8 +630,9 @@ var P = window.__fushiReaderParts;
       return { hasText: false, startChar: char, endChar: char, startRaw: raw, endRaw: raw };
     },
 
+    // ruby 的判据只在 selection.js 写一次（rubyForNode），这里只给出 VN 根作上界。
     rubyRootForTextNode: function(node) {
-      return closestAncestor(node, this.root, 'ruby');
+      return global.fushiSelection.rubyForNode(node, this.root);
     }
   };
 
@@ -846,16 +836,15 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     return window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   },
   isFurigana: function(node) {
-    var el = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return !!(el && el.closest('rt, rp'));
+    return R.textSemantics.isFurigana(node);
   },
+  // 非正文（ruby 注释与 script / style）：判据只在 selection.js 的 isNonBodyText。
   isIgnoredElement: function(node) {
-    var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return !!(el && el.closest('rt, rp, script, style'));
+    return !!node && R.textSemantics.isNonBodyText(node);
   },
+  // 不搬进显示副本的元素：不渲染的 script / style（ruby 注释要照常显示，不在此列）。
   isDiscardedCloneElement: function(node) {
-    var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return !!(el && el.closest('script, style'));
+    return !!node && window.fushiSelection.isUnrendered(node);
   },
   isUnrevealed: function(node) {
     var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
@@ -880,7 +869,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var root = rootNode || this.screen || document.body;
     return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode: (n) => {
-        if (this.isIgnoredElement(n) || this.isUnrevealed(n)) return NodeFilter.FILTER_REJECT;
+        if (R.textSemantics.isNonBodyText(n) || this.isUnrevealed(n)) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }
     });
@@ -1153,6 +1142,12 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     this.contentStream = contentStreamFactory(this.sourceRoot);
     this.rangeMap = rangeMapFactory(this);
     this.totalChapterChars = this.contentStream.totalStudyChars;
+    // VN 的坐标出自 contentStream 自己的正文遍历（walkTextNodes / isIgnoredNode），不是
+    // install 对账过的那条序列：建好就把它的总数接进映射表对账（见 R.reconcileTextMap）。
+    R.reconcileTextMap(C, 'vn-source', {
+      studyUnits: this.contentStream.totalStudyChars,
+      matchableLength: this.contentStream.totalMatchable
+    });
   },
   buildScreens: function() {
     var mode = String(this.screenMode || '').toLowerCase();
@@ -2729,7 +2724,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       : screenRect.bottom - (parseFloat(screenStyle.paddingBottom) || 0);
     var inkStart = Infinity;
     var inkEnd = -Infinity;
-    var walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+    var walker = window.fushiSelection.renderedTextWalker(content);
     var range = document.createRange();
     var node;
     while (node = walker.nextNode()) {
@@ -2801,7 +2796,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       // WebKit 不给直接挂在 <ruby> 下的基字文本画 ::highlight（macOS WKWebView 实测，与 BUG-3323
       // 同类），未显现的基字会提前露出。建屏时（首帧之前，此后不再动）把它就地包进无样式行内
       // 元素：节点身份不变，ruby 本身不移动（BUG-2806）。
-      if (webKit && node.parentNode && node.parentNode.localName === 'ruby') {
+      if (webKit && node.parentNode && window.fushiSelection.rubyForNode(node) === node.parentNode) {
         var wrapper = document.createElement('fushi-hl-text');
         node.parentNode.insertBefore(wrapper, node);
         wrapper.appendChild(node);
@@ -3717,9 +3712,10 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (sidEl) return JSON.stringify({ type: 'sid', id: sidEl.getAttribute('data-cue-id') });
     var cues = this.sentenceAudioCues;
     if (!cues || !cues.length) return null;
-    var annotation = el && el.closest ? el.closest('rt, rp') : null;
+    var annotation = el && this.isFurigana(el)
+      ? el.closest(window.fushiSelection.rubyAnnotationSelector) : null;
     if (annotation) {
-      var ruby = annotation.closest('ruby');
+      var ruby = window.fushiSelection.rubyForNode(annotation);
       node = ruby ? this.createWalker(ruby).nextNode() : null;
       off = 0;
     }
@@ -3887,7 +3883,9 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var needle = String(query || '');
     if (!scope || !needle) return false;
     try {
-      var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null);
+      // 与 contentStream 同口径（[createWalker]）：屏内克隆照常保留 rt，不过滤就会把注音拼进
+      // 命中串（「東<rt>とう</rt>京」拼成「東とう京」，搜「東京」找不到）。
+      var walker = this.createWalker(scope);
       var segments = [];
       var full = '';
       var node;

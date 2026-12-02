@@ -1,9 +1,9 @@
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/video/video_fingerprint_store.dart';
 import 'package:meta/meta.dart';

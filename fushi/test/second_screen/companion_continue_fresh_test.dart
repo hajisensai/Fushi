@@ -47,11 +47,14 @@ void main() {
             format: const Value<String>('manga'),
           ),
         );
-    final ReaderPositionRepository positions = ReaderPositionRepository(db);
-    await positions.save(
-      bookUid: 'uid-vol-1',
-      sectionIndex: 4,
-      normCharOffset: 0,
+    final ReaderProgressStore positions = ReaderProgressStore(db);
+    await positions.commit(
+      LocalProgressWrite(
+        bookUid: 'uid-vol-1',
+        sectionIndex: 4,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.unmeasured,
+      ),
     );
 
     final ProviderContainer container = ProviderContainer(
@@ -90,10 +93,13 @@ void main() {
 
     // Reading on top saves positions; the shelf caches stay as they were
     // until the reader's exit hook invalidates them.
-    await positions.save(
-      bookUid: 'uid-vol-1',
-      sectionIndex: 6,
-      normCharOffset: 0,
+    await positions.commit(
+      LocalProgressWrite(
+        bookUid: 'uid-vol-1',
+        sectionIndex: 6,
+        normCharOffset: 0,
+        charAnchor: ReaderCharAnchor.unmeasured,
+      ),
     );
     expect(await progress(), closeTo(0.7, 1e-9));
   });

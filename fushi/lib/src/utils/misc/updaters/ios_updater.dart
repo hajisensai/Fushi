@@ -2,9 +2,9 @@
 /// 侧载发布页。
 library;
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_landing.dart';

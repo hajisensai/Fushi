@@ -1,9 +1,9 @@
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:fushi_engine/updates/release_model.dart';
 // archive/archive_io moved to DictionaryImportManager
 // audio_service moved to AudioController
 // external_app_launcher moved to AnkiIntegration
@@ -266,8 +266,6 @@ import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/lookup_edge_punctuation.dart';
-export 'package:fushi/src/lookup/lookup_edge_punctuation.dart'
-    show leadingPunctuationStripUnits;
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
 import 'package:fushi/src/lookup/lookup_ime_language.dart';
@@ -510,10 +508,6 @@ import 'package:fushi/src/models/theme_notifier.dart'
         CustomThemeEntry,
         ThemePreset,
         ThemeAccentOverrideSource;
-// TODO-930: re-export the multi-theme value type so `fushi/models.dart`
-// consumers (theme swatch row, CustomThemePage) can name it.
-export 'package:fushi/src/models/theme_notifier.dart'
-    show CustomThemeEntry, ThemePreset, ThemeAccentOverrideSource;
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
     show MusicAssRenderPreference;
@@ -709,6 +703,13 @@ import 'package:fushi_engine/stats/study_goal_language.dart'
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/import/external_storage_access.dart';
 import 'package:fushi/src/platform/host_platform.dart';
+
+export 'package:fushi/src/lookup/lookup_edge_punctuation.dart'
+    show leadingPunctuationStripUnits;
+// TODO-930: re-export the multi-theme value type so `fushi/models.dart`
+// consumers (theme swatch row, CustomThemePage) can name it.
+export 'package:fushi/src/models/theme_notifier.dart'
+    show CustomThemeEntry, ThemePreset, ThemeAccentOverrideSource;
 export 'package:fushi/src/stats/study_goal_period.dart' show StudyGoalPeriod;
 
 export 'package:fushi/src/models/local_audio_manager.dart'

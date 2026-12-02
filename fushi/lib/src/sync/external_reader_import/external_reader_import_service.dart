@@ -1,10 +1,16 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
 import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi/src/sync/external_reader_import/hoshi_backup_archive.dart';
 import 'package:fushi/src/sync/external_reader_import/hoshi_position_mapping.dart';
 import 'package:fushi/src/sync/external_reader_import/hoshi_stat_segments.dart';
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        AdoptedProgressWrite,
+        ReaderCharAnchor,
+        ReaderProgressOutcome,
+        ReaderProgressStore,
+        SourceNewer;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
@@ -327,22 +333,22 @@ class ExternalReaderImportService {
         ? row.uid
         : (await db.resolveEpubBookUid(row.bookKey) ?? '');
     if (uid.isEmpty) return;
-    final ReaderPositionRow? existing = await db.getReaderPosition(uid);
-    if (existing != null &&
-        (sourceAt == null || existing.updatedAt >= sourceAt)) {
-      report.positionsKept++;
-      return;
-    }
-    await db.upsertReaderPosition(
-      ReaderPositionsCompanion(
-        bookUid: Value(uid),
-        sectionIndex: Value(mapped.sectionIndex),
-        normCharOffset: Value(mapped.normCharOffset),
-        charOffset: const Value(-1),
-        updatedAt: Value(sourceAt ?? 1),
+    // 来源没给时刻时按最旧（1）算：本地有行就保留本地，没有行才落。
+    final ReaderProgressOutcome outcome = await ReaderProgressStore(db).commit(
+      AdoptedProgressWrite(
+        bookUid: uid,
+        sectionIndex: mapped.sectionIndex,
+        normCharOffset: mapped.normCharOffset,
+        charAnchor: ReaderCharAnchor.none,
+        sourceStamp: sourceAt ?? 1,
+        guard: const SourceNewer(),
       ),
     );
-    report.positionsWritten++;
+    if (outcome.written) {
+      report.positionsWritten++;
+    } else {
+      report.positionsKept++;
+    }
   }
 
   Future<void> _writeStatistics({

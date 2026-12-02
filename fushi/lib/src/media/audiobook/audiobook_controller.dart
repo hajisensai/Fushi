@@ -14,6 +14,7 @@ import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_compute/fushi_compute.dart' show StudyOffset;
 import 'package:just_audio/just_audio.dart';
 
 /// 有声书播放控制器。
@@ -837,17 +838,18 @@ class AudiobookPlayerController extends ChangeNotifier {
     });
   }
 
-  /// 某章内、章内偏移 ≥ [fromOffset] 的第一句（按全书时间最早）。[fromOffset] ≤ 0
-  /// 即 [sectionFirstCue]。偏移默认取 cue 自身的 normCharStart；阅读器给出
-  /// [offsetOf]（音频坐标 → 学习单位，与目录锚点同尺）时以它为准，映射不出的 cue
-  /// 退回 normCharStart。同一 spine 内按锚点分节的目录项靠它定位（HBK040）；不缓存，
-  /// 调用方自己记忆。
+  /// 某章内、章内**学习单位**偏移 ≥ [fromOffset] 的第一句（按全书时间最早）。
+  /// [fromOffset] ≤ 0 即 [sectionFirstCue]。cue 片段是可匹配坐标，逐句经 [studyOffsetOf]
+  /// （阅读器的章节坐标映射表）换成学习单位再比；换算不出的 cue 不参与比较——拿
+  /// `normCharStart` 顶替就是跨口径比较（BUG-2333 那一类）。同一 spine 内按锚点分节的目录项
+  /// 靠它定位（HBK040）；不缓存，调用方自己记忆。
   AudioCue? sectionCueFrom(
     int sectionIndex,
-    int fromOffset, {
-    int? Function(SubtitleRematchFragment fragment)? offsetOf,
+    StudyOffset fromOffset, {
+    required StudyOffset? Function(SubtitleRematchFragment fragment)
+    studyOffsetOf,
   }) {
-    if (fromOffset <= 0) return sectionFirstCue(sectionIndex);
+    if (fromOffset.value <= 0) return sectionFirstCue(sectionIndex);
     AudioCue? best;
     int bestMs = 0;
     for (final AudioCue cue in _coord.allBookCues) {
@@ -855,8 +857,8 @@ class AudiobookPlayerController extends ChangeNotifier {
         cue.textFragmentId,
       );
       if (frag == null || frag.sectionIndex != sectionIndex) continue;
-      final int offset = offsetOf?.call(frag) ?? frag.normCharStart;
-      if (offset < fromOffset) continue;
+      final StudyOffset? offset = studyOffsetOf(frag);
+      if (offset == null || offset < fromOffset) continue;
       final int ms = globalMsOfCue(cue);
       if (best == null || ms < bestMs) {
         best = cue;

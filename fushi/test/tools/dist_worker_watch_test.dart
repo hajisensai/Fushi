@@ -64,8 +64,9 @@ void main() {
     expect(init.exitCode, 0, reason: '${init.stderr}');
     state = '$checkout/.git/fushi-dist';
     Directory(state).createSync(recursive: true);
-    // 只列本文件直接执行或 source 的脚本；它们 source 的同伴由夹具按真实引入
-    // 关系补齐（worker_slot.sh 是直接执行的，不被谁 source，所以单列）。
+    // 只列本文件自己直接执行（watch / kill / slot）或 source（proc）的脚本；
+    // 它们 source 或 `bash x.sh` 执行的同伴由夹具按真实引入关系补齐（如 slot
+    // 执行 kill、kill 再 source proc）。
     tool = '$checkout/fushi/$distWorkerScriptsDir';
     for (final String f in <String>[
       'worker_watch.sh',
