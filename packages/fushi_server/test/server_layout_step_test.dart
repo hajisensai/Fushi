@@ -232,7 +232,8 @@ final class _InjectedCrash implements Exception {}
 final class _CrashAfterCommit implements MigrationFaultInjector {
   @override
   void reached(MigrationFaultPoint point, String stepId, {String? label}) {
-    if (point == MigrationFaultPoint.hostStepAfterCommit)
+    if (point == MigrationFaultPoint.hostStepAfterCommit) {
       throw _InjectedCrash();
+    }
   }
 }
