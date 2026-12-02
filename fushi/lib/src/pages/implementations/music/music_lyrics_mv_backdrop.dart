@@ -262,9 +262,16 @@ class MusicMvBackdropController extends ChangeNotifier
   /// 对齐用的 seek：在途与否由 libmpv 的落地事件说了算（[NativeSeekEventSource]），
   /// 不拿 `player.seek()` 的命令回执当落地——回执先于新帧，按它放行会在画面还没跳过去
   /// 时按旧位置再 seek 一次。在途期间不再发新的对齐 seek，比较用的画面位置取在途目标。
-  late final SeekTracker<int?> _seeks = SeekTracker<int?>(
-    livePositionMs: () => _player?.state.position.inMilliseconds,
-  );
+  late final SeekTracker _seeks = SeekTracker(livePositionMs: _livePosition);
+
+  /// 播放器适配边界：MV 播放器的位置以 [LivePositionMs] 交给 [_seeks]。
+  LivePositionMs? _livePosition() {
+    final Player? player = _player;
+    return player == null
+        ? null
+        : LivePositionMs(player.state.position.inMilliseconds);
+  }
+
   SeekEventSource? _seekBackend;
   StreamSubscription<SeekBackendEvent>? _seekEventsSub;
 
@@ -398,8 +405,11 @@ class MusicMvBackdropController extends ChangeNotifier
       audioPosition: _clock.position,
       audioPlaying: _engine.isPlaying,
       offsetMs: src.offsetMs,
+      // 汇点：与歌曲时钟对齐的画面位置（在途时取目标），交给对齐计划。
       videoPosition: Duration(
-        milliseconds: _seeks.reconcile(player.state.position.inMilliseconds),
+        milliseconds: _seeks
+            .reconcile(LivePositionMs(player.state.position.inMilliseconds))
+            .sinkMs,
       ),
       videoDuration: player.state.duration,
     );

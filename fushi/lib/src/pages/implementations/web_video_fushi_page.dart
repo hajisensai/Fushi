@@ -1079,7 +1079,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   final WebVideoSeekDoneLog _seekDoneLog = WebVideoSeekDoneLog();
 
   int _relativeSeekBaseMs() =>
-      _controller.resumePositionMs ?? _state?.positionMs ?? 0;
+      _controller.resumePositionMs?.sinkMs ?? _state?.positionMs ?? 0;
 
   void _onSeekDone(WebVideoSeekDone? done) {
     if (done == null) return;

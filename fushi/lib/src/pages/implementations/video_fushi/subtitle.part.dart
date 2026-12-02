@@ -5766,7 +5766,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (controller == null) return null;
     final int? newDelayMs = VideoPlayerController.snapSubtitleDelayMs(
       cues: controller.cues,
-      positionMs: controller.subtitleClockMs,
+      positionMs: controller.subtitleClockMs?.sinkMs,
       currentDelayMs: _delayMs,
       next: next,
     );
@@ -6268,7 +6268,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       ),
       loadSegment: _loadSubtitleWaveformSegment,
     );
-    final int anchorMs = controller.subtitleClockMs ?? 0;
+    final int anchorMs = controller.subtitleClockMs?.sinkMs ?? 0;
     final bool ready = await segments.ensureSegmentAt(anchorMs);
     if (!mounted || !ready) {
       segments.dispose();
@@ -6330,7 +6330,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
             },
             positionListenable: controller,
             // positionMs 可空（未就绪）；与快速设置面板路径同用 -1 哨兵 = 不画播放头。
-            currentPositionMs: () => controller.subtitleClockMs ?? -1,
+            currentPositionMs: () => controller.subtitleClockMs?.sinkMs ?? -1,
           ),
         ),
       );

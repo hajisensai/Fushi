@@ -37,11 +37,12 @@ abstract final class SeekLandingGuess {
   /// `await Future.delayed(常量)` 之后在同一块里改写跨帧存活的数。
   static const String timedLifetime = 'timedLifetime';
 
-  /// 拿在途 seek 的目标（fushi_core `SeekTargetMs`）做 `==` / `!=`。目标不是 `int`：
-  /// 算术、关系比较、`compareTo`、包进 `Duration` 在编译期就写不出来；`==` 是
-  /// `Object` 的、类型挡不住（它是对象身份，与位置恒不相等），写出来就是在猜落地。
-  /// 拿目标本身的数只经 `SeekTargetMs.issuedPosition`，每一处读由不受本账作用域
-  /// 限制的 `fushi_seek_target_unwrap`（`seek_target_unwrap.dart`）登记。
+  /// 拿在途 seek 的目标或最佳已知位置（fushi_core `SeekTargetMs` /
+  /// `BestKnownPositionMs`）做 `==` / `!=`。它们不是 `int`：算术、关系比较、
+  /// `compareTo`、包进 `Duration` 在编译期就写不出来；`==` 是 `Object` 的、类型挡不住
+  /// （它是对象身份，与位置恒不相等），写出来就是在猜落地。取 `int` 只经
+  /// `BestKnownPositionMs.sinkMs`，每一处读由不受本账作用域限制的
+  /// `fushi_seek_target_unwrap`（`seek_target_unwrap.dart`）登记。
   static const String trackerTargetArithmetic = 'trackerTargetArithmetic';
 
   /// 构造 `SeekBackendEvent`：只有播放后端能宣布 seek 收场。

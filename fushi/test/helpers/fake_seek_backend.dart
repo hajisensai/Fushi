@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'best_known_position.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 
@@ -51,7 +52,9 @@ FakeSeekBackend seekBackendOf(VideoPlayerController c) => _backends[c]!;
 /// [VideoPlayerController.resumePositionMs] 就是它）。
 void landSeek(VideoPlayerController c, {int? positionMs}) {
   final SeekRequest request = c.seekRequestInFlight!;
-  seekBackendOf(c).land(request, positionMs: positionMs ?? c.resumePositionMs);
+  seekBackendOf(
+    c,
+  ).land(request, positionMs: positionMs ?? bestKnownMs(c.resumePositionMs));
 }
 
 /// 扮演播放后端：在途的那次 seek 没发生（命令被拒 / 媒体被换掉）。

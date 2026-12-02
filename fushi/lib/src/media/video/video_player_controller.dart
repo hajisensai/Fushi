@@ -313,9 +313,18 @@ class VideoPlayerController extends ChangeNotifier
   /// 落地与否由后端自己的事件说了算（[_bindSeekEvents]）：libmpv 是事件队列里的
   /// `MPV_EVENT_PLAYBACK_RESTART`，网页后端是站点 `<video>` 的 seek 回执。没有拍数配额，
   /// 也不从轮询到的位置去猜：卡在缓冲、暂停着等，都一直算在途；被拒 / 换片则立刻放手。
-  late final SeekTracker<int?> _seekTracker = SeekTracker<int?>(
-    livePositionMs: () => positionMs,
+  late final SeekTracker _seekTracker = SeekTracker(
+    livePositionMs: () => _livePosition,
   );
+
+  /// 播放器适配边界：实时位置 [positionMs] 以 [LivePositionMs] 交给 [_seekTracker]，
+  /// 对外的最佳已知位置（[resumePositionMs] / [subtitleClockMs] …）都是
+  /// [BestKnownPositionMs]，两者之间写不出比较。
+  LivePositionMs? get _livePosition {
+    final int? pos = positionMs;
+    return pos == null ? null : LivePositionMs(pos);
+  }
+
   StreamSubscription<SeekSettlement>? _seekSettledSub;
   StreamSubscription<SeekBackendEvent>? _seekEventsSub;
   Player? _seekEventsPlayer;
@@ -1025,8 +1034,11 @@ class VideoPlayerController extends ChangeNotifier
   ///   帧**画（遮蔽层同理读 [effectivePositionMs]），seek 在途时画面上还是跳转前那句，取句读
   ///   真实 [positionMs]——与 [currentGraphicSubtitleCue] 无 `sub-start` 时的按位置取句同一个
   ///   时钟，同一次操作不会出现两个「当前句」。
-  int? get miningPositionMs =>
-      _miningStreamIsGraphicTimings ? positionMs : subtitleClockMs;
+  BestKnownPositionMs? get miningPositionMs {
+    if (!_miningStreamIsGraphicTimings) return subtitleClockMs;
+    final LivePositionMs? live = _livePosition;
+    return live == null ? null : BestKnownPositionMs.live(live);
+  }
 
   /// [miningCues] 此刻是否落在图形字幕逐句时间表上（与 [miningCues] 同一判据）。
   bool get _miningStreamIsGraphicTimings =>
@@ -1175,14 +1187,14 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// 目标与实时位置二选一的最佳已知位置（[SeekTracker.bestKnownPosition]；A-B 端点、
   /// 相对 seek 的基准按它算），是位置不是目标。
-  int? get resumePositionMs => _seekTracker.bestKnownPosition();
+  BestKnownPositionMs? get resumePositionMs => _seekTracker.bestKnownPosition();
 
   /// 取一次相对 seek 基准（= [resumePositionMs]）并记下（BUG-2731 后续）。
   ///
   /// 播放页把它接给 fork 的 `relativeSeekBasePosition`：fork 在一次横滑开始时只取
   /// 一次基准（整段拖动用同一个快照，拖动中途在途目标落地 / 清掉也不跳），拖动 HUD
   /// 读 [lastRelativeSeekBaseMs] 与它对齐，而不是每帧重读会变的 [resumePositionMs]。
-  int? captureRelativeSeekBaseMs() {
+  BestKnownPositionMs? captureRelativeSeekBaseMs() {
     _relativeSeekBaseCaptureCount++;
     return _lastRelativeSeekBaseMs = resumePositionMs;
   }
@@ -1194,8 +1206,8 @@ class VideoPlayerController extends ChangeNotifier
   int _relativeSeekBaseCaptureCount = 0;
 
   /// 最近一次 [captureRelativeSeekBaseMs] 取到的基准；从未取过为 null。
-  int? get lastRelativeSeekBaseMs => _lastRelativeSeekBaseMs;
-  int? _lastRelativeSeekBaseMs;
+  BestKnownPositionMs? get lastRelativeSeekBaseMs => _lastRelativeSeekBaseMs;
+  BestKnownPositionMs? _lastRelativeSeekBaseMs;
 
   /// 最近一次发出的 seek。消费者记下它，之后问 [SeekIssue.isLatestOf] 就知道这期间有没有
   /// 再发过 seek（截帧 / 识别途中 seek 了，结果属于旧画面），不拿整数计数去比。
@@ -1410,20 +1422,27 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// 无副作用（overlay 每帧读），只镜像那两条在途判据（[SeekTracker.peek]）：seek 收场后
   /// 下一帧本 getter 自然退回真实位置。
-  int? get subtitleClockMs {
+  BestKnownPositionMs? get subtitleClockMs {
     // 与 tick 同一份调和（[SeekTracker.peek] 是 [SeekTracker.reconcile] 的无副作用版本，
     // 读的是同一个 [positionMs]）。还没有位置（未载入）时不报时钟，哪怕有预登记的在途
     // 目标。
     if (positionMs == null) return null;
-    final int? posMs = _seekTracker.peek();
-    if (posMs == null) return null;
-    return _snapClockMs(posMs) ?? posMs;
+    final BestKnownPositionMs? pos = _seekTracker.peek();
+    if (pos == null) return null;
+    // 汇点：跳句快照按字幕几何（目标句起点 / preRoll）取样，算出的时钟仍报成最佳已知
+    // 位置。
+    final int? snapped = _snapClockMs(pos.sinkMs);
+    return snapped == null ? pos : BestKnownPositionMs(snapped);
   }
 
   /// [subtitleClockMs] 的主轨调轴版本（与 controller 求主字幕活动集同一根时间轴）。
-  int? get effectiveSubtitleClockMs {
-    final int? clock = subtitleClockMs;
-    return clock == null ? null : effectiveSubtitlePositionMs(clock, _delayMs);
+  BestKnownPositionMs? get effectiveSubtitleClockMs {
+    final BestKnownPositionMs? clock = subtitleClockMs;
+    if (clock == null) return null;
+    // 汇点：扣调轴后仍报成最佳已知位置。
+    return BestKnownPositionMs(
+      effectiveSubtitlePositionMs(clock.sinkMs, _delayMs),
+    );
   }
 
   /// 跳句快照期间字幕该停在的位置（[_snapInFlightClockMs]）；没有快照返回 null，字幕
@@ -2990,10 +3009,13 @@ class VideoPlayerController extends ChangeNotifier
   /// 副字幕独立调轴后主副两条流的等效时间轴可以不同，按 cue 分流取轴
   /// （TODO-2837）。读字幕时钟 [subtitleClockMs] 而不是真实位置：seek 在途时动画必须与
   /// 活动集同一个时间点（BUG-3313）。
-  int? effectivePositionMsForCue(AudioCue cue) {
-    final int? pos = subtitleClockMs;
+  BestKnownPositionMs? effectivePositionMsForCue(AudioCue cue) {
+    final BestKnownPositionMs? pos = subtitleClockMs;
     if (pos == null) return null;
-    return effectiveSubtitlePositionMs(pos, delayMsForCue(cue));
+    // 汇点：按 cue 所属流扣调轴后仍报成最佳已知位置。
+    return BestKnownPositionMs(
+      effectiveSubtitlePositionMs(pos.sinkMs, delayMsForCue(cue)),
+    );
   }
 
   /// 设置音画延迟（毫秒），clamp 到 ±600000（±10 分钟）。
@@ -3018,7 +3040,8 @@ class VideoPlayerController extends ChangeNotifier
         buildSubtitleDelayProperty(_subtitleDelayMpvMs),
       ),
     );
-    _resyncTextSubtitleAfterDelayChange(subtitleClockMs);
+    // 汇点：按新调轴重算字幕活动集。
+    _resyncTextSubtitleAfterDelayChange(subtitleClockMs?.sinkMs);
     // 镜像 SRT 里烘着调轴，偏移变了就重挂（连拖滑条由同步合并，见调度处）。
     _scheduleLuaSubtitleMirrorSync();
   }
@@ -4848,7 +4871,10 @@ class VideoPlayerController extends ChangeNotifier
   void updateCueForPosition(int posMs) {
     // 普通 seek 在途：把 tick 读到的滞后旧 position 调和成跳转目标位置（见
     // [_seekTracker] / [SeekTracker.reconcile]），避免旧字幕被反复确认。
-    final int reconciledMs = _seekTracker.reconcile(posMs);
+    // 汇点：调和出的最佳已知位置交给播放区间终点、A-B 回绕、字幕活动集与进度落库。
+    final int reconciledMs = _seekTracker
+        .reconcile(LivePositionMs(posMs))
+        .sinkMs;
     _maybeStopAtPlayRangeEnd(reconciledMs);
     if (_maybeWrapAbLoop(reconciledMs)) return;
     _syncCueForPosition(reconciledMs, persistPosition: true);
@@ -4935,7 +4961,8 @@ class VideoPlayerController extends ChangeNotifier
   /// （它们按拍计数，不能被位置事件加速）。
   void _syncRenderActivityToClock() {
     if (isBlurayNavigationSession) return;
-    final int? clock = subtitleClockMs;
+    // 汇点：按字幕时钟重算渲染活动集。
+    final int? clock = subtitleClockMs?.sinkMs;
     if (clock == null) return;
     final int effectiveMs = effectiveSubtitlePositionMs(clock, _delayMs);
     bool changed = _syncAuxRenderActivity(clock, effectiveMs);
@@ -5467,7 +5494,8 @@ class VideoPlayerController extends ChangeNotifier
       }
       return null;
     }
-    final int? pos = miningPositionMs;
+    // 汇点：按位置取图形字幕时间表里的句。
+    final int? pos = miningPositionMs?.sinkMs;
     if (pos == null) return null;
     final int at = effectiveSubtitlePositionMs(pos, _delayMs);
     AudioCue? floor;
@@ -6424,8 +6452,9 @@ class VideoPlayerController extends ChangeNotifier
     if (_cues.isEmpty) return;
     int index = _currentCueIndex;
     if (index < 0 || index >= _cues.length) {
+      // 汇点：按位置取句。
       final int effectiveMs = effectiveSubtitlePositionMs(
-        resumePositionMs ?? 0,
+        resumePositionMs?.sinkMs ?? 0,
         _delayMs,
       );
       index = 0;
@@ -6462,7 +6491,8 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 在当前位置标 A（清掉旧 B，重新等 B）。无位置时返回 false。
   bool setAbLoopA() {
-    final int? now = resumePositionMs;
+    // 汇点：A-B 端点（播放器轴上的记下的位置）。
+    final int? now = resumePositionMs?.sinkMs;
     if (now == null) return false;
     _abLoopAMs = now;
     _abLoopBMs = null;
@@ -6474,7 +6504,8 @@ class VideoPlayerController extends ChangeNotifier
   /// 在当前位置标 B 并开始循环。没有 A、无位置或 B 不晚于 A 时返回 false。
   bool setAbLoopB() {
     final int? a = _abLoopAMs;
-    final int? now = resumePositionMs;
+    // 汇点：A-B 端点。
+    final int? now = resumePositionMs?.sinkMs;
     if (a == null || now == null || now <= a) return false;
     _abLoopBMs = now;
     // 此刻就在 [A, B) 的尾部：直接武装，下一拍越过 B 即回绕。
@@ -6689,7 +6720,8 @@ class VideoPlayerController extends ChangeNotifier
     // 基准取 [resumePositionMs]（有未落地的 seek 取其目标）而不是 [positionMs]（BUG-2731
     // 后续）：远端流上一次 seek 还在缓冲时 player 位置仍是 seek 前的旧值，按它算会让
     // 连按两次 ±10 秒只剩一次位移——第二次把第一次抹掉。
-    final int? pos = resumePositionMs;
+    // 汇点：相对 seek 的目标（发给播放器的命令）。
+    final int? pos = resumePositionMs?.sinkMs;
     if (pos == null) return;
     await seekMs(clampSeekTargetMs(pos, deltaMs, durationMs));
   }
@@ -6975,7 +7007,7 @@ class VideoPlayerController extends ChangeNotifier
     if (_cues.isEmpty) return;
     final int? next = nextCueIndexFor(
       cues: _cues,
-      positionMs: effectiveSubtitleClockMs,
+      positionMs: effectiveSubtitleClockMs?.sinkMs,
       anchorIndex: _seekTargetCueIndex,
     );
     if (next == null) return;
@@ -6994,7 +7026,7 @@ class VideoPlayerController extends ChangeNotifier
     if (_cues.isEmpty) return;
     final int? prev = prevCueIndexFor(
       cues: _cues,
-      positionMs: effectiveSubtitleClockMs,
+      positionMs: effectiveSubtitleClockMs?.sinkMs,
       anchorIndex: _seekTargetCueIndex,
     );
     if (prev == null) return;
@@ -7018,7 +7050,7 @@ class VideoPlayerController extends ChangeNotifier
     if (_cues.isEmpty) return;
     final int? prev = prevCueIndexFor(
       cues: _cues,
-      positionMs: effectiveSubtitleClockMs,
+      positionMs: effectiveSubtitleClockMs?.sinkMs,
       anchorIndex: _seekTargetCueIndex,
     );
     if (prev == null) return;
@@ -7062,7 +7094,7 @@ class VideoPlayerController extends ChangeNotifier
     }
     final int? next = nextCueIndexFor(
       cues: _cues,
-      positionMs: effectiveSubtitleClockMs,
+      positionMs: effectiveSubtitleClockMs?.sinkMs,
       anchorIndex: _seekTargetCueIndex,
     );
     // next == null：已在末句之后，无下一句 → 保持 no-op（不前进越过片尾，避免误跳到结尾）。

@@ -1,6 +1,7 @@
 // 没有 Player 的控制器（内置网页播放页：位置经 applyExternalPlaybackState 注入）的 seek
 // 在途记账。回归：这类控制器曾经照样登记在途记录，而没有任何后端能让它收场——字幕
 // 列表点一行之后高亮永远钉在被点的那句。
+import '../../helpers/best_known_position.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
@@ -77,10 +78,10 @@ void main() {
       c.notifyExternalSeek(9000);
       final int id = ledger.begin();
       _play(c, 600);
-      expect(c.resumePositionMs, 9000, reason: '连按 ←/→ 以在途目标为基准');
+      expect(bestKnownMs(c.resumePositionMs), 9000, reason: '连按 ←/→ 以在途目标为基准');
       ledger.done(id: id, ok: true);
       _play(c, 9050);
-      expect(c.resumePositionMs, 9050);
+      expect(bestKnownMs(c.resumePositionMs), 9050);
     });
 
     test('回执不会再来的情况都收场：没发出去 / 换视频或文档 / 回执失败', () {
@@ -97,7 +98,7 @@ void main() {
       ledger.done(id: ledger.begin(), ok: false);
       expect(c.seekInFlight, isFalse);
       _play(c, 700);
-      expect(c.resumePositionMs, 700, reason: 'seek 没成：回到真实位置');
+      expect(bestKnownMs(c.resumePositionMs), 700, reason: 'seek 没成：回到真实位置');
     });
 
     test('连发：只认最后一条的回执，旧序号 / 被合并掉的回执不收场新记录', () {
@@ -119,7 +120,7 @@ void main() {
         _play(c, 600 + i);
       }
       expect(c.seekInFlight, isTrue);
-      expect(c.resumePositionMs, 9000);
+      expect(bestKnownMs(c.resumePositionMs), 9000);
     });
   });
 }

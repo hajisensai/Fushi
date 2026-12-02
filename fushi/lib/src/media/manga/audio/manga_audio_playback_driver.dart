@@ -78,8 +78,9 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   /// 用户刚翻走的阅读器拉回去，落地后再翻过来（BUG-4906）。所以在途期间只刷新播放条，
   /// 不显示、不翻页、不做纯听跳过。落地只认播放器自己的回报（`seekMs` 的 Future 完成），
   /// 不拿位置去猜；先发的跳转晚完成时按请求身份对账，清不掉后发的那条。
-  late final SeekTracker<int> _seeks = SeekTracker<int>(
-    livePositionMs: () => _player.positionMs,
+  late final SeekTracker _seeks = SeekTracker(
+    // 播放器适配边界：端口报的位置以 [LivePositionMs] 交给 tracker。
+    livePositionMs: () => LivePositionMs(_player.positionMs),
   );
 
   MangaRenderManifest get manifest => plan.manifest;
@@ -98,10 +99,10 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   /// 播放条显示的位置：跳转在途时显示目标（播放器还在报旧位置）。目标与实时位置
   /// 二选一的最佳已知位置（[SeekTracker.bestKnownPosition]）：在途时它**就是**目标，
-  /// 只拿来显示、定位当前句、算下一跳的基准，不和播放器的实时位置比（本库里那样写由
-  /// `fushi_seek_target_unwrap` 的 `bestKnownVsLive` 报；播放器端口不对外公开，实时
-  /// 位置留在本库里，别的库拿不到一对可比的数）。
-  int get positionMs => _seeks.bestKnownPosition();
+  /// 只拿来显示、定位当前句、算下一跳的基准。它是 [BestKnownPositionMs]，和播放器的
+  /// 实时位置写不出比较；交给汇点时经 [BestKnownPositionMs.sinkMs]（按文件登记）。
+  /// 绑定的实时来源总有位置，所以不为 null。
+  BestKnownPositionMs get positionMs => _seeks.bestKnownPosition()!;
   int get totalMs => plan.totalMs;
   double get speed => _player.speed;
   double get volume => _player.volume;
@@ -120,12 +121,14 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   /// 页尾补齐里仍是本页那句，口径同显示（[MangaAudioPlaybackPlan.currentLineItemIndex]）。
   /// 整页无台词（页停留）为 null。「导出片段视频」导出的就是这一句。
   int? get displayedLineIndex {
-    final int index = _item >= 0 ? _item : plan.itemIndexAt(positionMs);
+    // 汇点：按位置取条目。
+    final int index = _item >= 0 ? _item : plan.itemIndexAt(positionMs.sinkMs);
     return _displayLineAt(index);
   }
 
   /// 正在播的页（页段语义）。
-  int get currentPage => currentItem?.page ?? plan.pageAt(positionMs);
+  int get currentPage =>
+      currentItem?.page ?? plan.pageAt(positionMs.sinkMs); // 汇点：按位置取页。
 
   // ── 阅读器接入 ──────────────────────────────────────────────────────
 
@@ -194,11 +197,13 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   Future<void> next() async {
     // 从 [positionMs] 算：连按时第二下接着上一下在途的目标走。
-    final int? target = plan.nextLineStartMs(positionMs);
+    // 汇点：下一跳的基准（发给播放器的命令）。
+    final int? target = plan.nextLineStartMs(positionMs.sinkMs);
     if (target != null) await _seek(target);
   }
 
-  Future<void> previous() => _seek(plan.previousLineStartMs(positionMs));
+  // 汇点：上一跳的基准（发给播放器的命令）。
+  Future<void> previous() => _seek(plan.previousLineStartMs(positionMs.sinkMs));
 
   /// 拖进度条。
   Future<void> seekTo(int ms) => _seek(ms.clamp(0, plan.totalMs));
@@ -218,7 +223,7 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   /// 当前页上、[positionMs] 处或之前最近的一句。
   int? _currentLineOnPage() {
-    final int from = plan.itemIndexAt(positionMs);
+    final int from = plan.itemIndexAt(positionMs.sinkMs); // 汇点：按位置取条目。
     if (from < 0) return null;
     final int page = plan.items[from].page;
     for (int i = from; i >= 0; i--) {

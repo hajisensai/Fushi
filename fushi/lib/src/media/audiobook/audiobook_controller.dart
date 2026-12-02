@@ -219,8 +219,12 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// （[SeekTracker.awaitCommand] 的契约），不从位置去猜「到没到」（BUG-5630）。平台不会
   /// 再回这次 seek 的情形（整本播完、播放出错）由 [_failUnansweredSeek] 收场；换书 /
   /// stop / 销毁清空。
-  late final SeekTracker<int> _seekTracker = SeekTracker<int>(
-    livePositionMs: () => _player.position.inMilliseconds,
+  late final SeekTracker _seekTracker = SeekTracker(
+    // 播放器适配边界：just_audio 的位置以 [LivePositionMs] 交给 tracker。
+    livePositionMs: () => LivePositionMs(
+      _player.position.inMilliseconds,
+      fileIndex: _player.currentIndex ?? 0,
+    ),
   );
 
   /// 在途记录附带的目标（[AudioSeekInFlight]：文件下标、文件内毫秒、目标句），在登记
@@ -630,16 +634,20 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   /// 当前位置：第几个音频文件、文件内毫秒（含激活落点的瞬态修正）。远端书的进度
   /// 同步用它换算全书真实秒数。
-  ({int fileIndex, int positionMs}) get currentFilePosition =>
-      _effectiveFilePosition;
+  ({int fileIndex, int positionMs}) get currentFilePosition {
+    final BestKnownPositionMs at = _effectiveFilePosition;
+    // 汇点：远端进度同步（wire）换算全书真实秒数。
+    return (fileIndex: at.fileIndex, positionMs: at.sinkMs);
+  }
 
   /// cue 时间域的此刻位置（音频文件下标 + 文件内毫秒，已扣音画延迟 [delayMs]），与
   /// [AudioCue.startMs] / [AudioCue.endMs] 同一量纲——播放 tick 查当前句用的就是它。
   ({int fileIndex, int cueMs}) get cueClock {
-    final ({int fileIndex, int positionMs}) at = _effectiveFilePosition;
+    final BestKnownPositionMs at = _effectiveFilePosition;
     return (
       fileIndex: at.fileIndex,
-      cueMs: (at.positionMs - delayMs.value).clamp(0, 1 << 30),
+      // 汇点：cue 时间域的位置，按位置查句用。
+      cueMs: (at.sinkMs - delayMs.value).clamp(0, 1 << 30),
     );
   }
 
@@ -669,7 +677,8 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   /// 当前全局播放位置。
   Duration get position =>
-      Duration(milliseconds: _effectiveFilePosition.positionMs);
+      // 汇点：播放条 / 媒体通知显示、落库。
+      Duration(milliseconds: _effectiveFilePosition.sinkMs);
 
   /// 当前文件时长（per-file，供 [seekRelative] / [seekMs] 钳制用）。
   Duration get duration => _player.duration ?? Duration.zero;
@@ -711,11 +720,13 @@ class AudiobookPlayerController extends ChangeNotifier {
       final int? ms = _player.duration?.inMilliseconds;
       if (ms != null && ms > 0) known = ms;
     }
-    final ({int fileIndex, int positionMs}) at = _effectiveFilePosition;
+    final BestKnownPositionMs at = _effectiveFilePosition;
+    // 汇点：末文件已知时长（显示用的总长度）。
+    final int atMs = at.sinkMs;
     if (at.fileIndex == lastIndex &&
-        at.positionMs > 0 &&
-        (known == null || at.positionMs > known)) {
-      known = at.positionMs;
+        atMs > 0 &&
+        (known == null || atMs > known)) {
+      known = atMs;
     }
     return known;
   }
@@ -739,12 +750,13 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 二者精度不同，跨文件瞬间可能轻微抖动（真实文件长常 > 末句 endMs），
   /// 仅结尾几百毫秒的视觉抖动，不影响只读进度条的正确性。
   Duration get globalPosition {
-    final ({int fileIndex, int positionMs}) at = _effectiveFilePosition;
+    final BestKnownPositionMs at = _effectiveFilePosition;
     int base = 0;
     for (int i = 0; i < at.fileIndex && i < _fileDurationsMs.length; i++) {
       base += _fileDurationsMs[i];
     }
-    return Duration(milliseconds: base + at.positionMs);
+    // 汇点：全书进度条显示。
+    return Duration(milliseconds: base + at.sinkMs);
   }
 
   /// 当前速度。
@@ -1330,8 +1342,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 播放位置的唯一读口（文件下标 + 文件内毫秒）。按位置的 seek 与首次激活的恢复点
   /// 在途时报目标（状态机 [AudiobookPlaybackCoordinator.effectivePosition]）——悬浮
   /// 字幕、歌词入场锚定、跳句起点、进度条、落库都从这里取，不各读各的。
-  ({int fileIndex, int positionMs}) get _effectiveFilePosition =>
-      _coord.effectivePosition;
+  BestKnownPositionMs get _effectiveFilePosition => _coord.effectivePosition;
 
   Future<void> pause() async {
     // 用户自己暂停：不再算「停在屏末等续播」，翻屏只挪音频位置不起播；插图停留作废
@@ -1631,7 +1642,11 @@ class AudiobookPlayerController extends ChangeNotifier {
     // 停止点与起点同在音频时基：cue 在音频里真实结束于 endMs + delay。
     _coord.beginCueOnce(
       stopAtMs: _audioMsForCueMs(cue.endMs),
-      returnTo: _effectiveFilePosition,
+      // 汇点：试听结束后回原位（发给播放器的命令）。
+      returnTo: (
+        fileIndex: _effectiveFilePosition.fileIndex,
+        positionMs: _effectiveFilePosition.sinkMs,
+      ),
     );
     final int targetMs = _clampToKnownDuration(startPosition.positionMs);
     // 单句试听不带目标句：在途期间的章节落地回执不替它发跨章（与 [skipToCue] 不同）。

@@ -1,5 +1,6 @@
 import 'package:fushi_audio/fushi_audio_core.dart';
-import 'package:fushi_core/fushi_core.dart' show SeekTargetMs;
+import 'package:fushi_core/fushi_core.dart'
+    show BestKnownPositionMs, SeekTargetMs;
 import 'package:test/test.dart';
 
 /// 有声书播放协调状态机（[AudiobookPlaybackCoordinator]）的表驱动测试。
@@ -69,8 +70,10 @@ void main() {
         },
         act: (_H h) => h.coord.tick(0),
         commands: const <PlaybackCommand>[],
-        check: (_H h) =>
-            expect(h.coord.effectivePosition, (fileIndex: 0, positionMs: 5000)),
+        check: (_H h) => expect(_reported(h.coord.effectivePosition), (
+          fileIndex: 0,
+          positionMs: 5000,
+        )),
       ),
       _Case(
         '跳句在途：对外位置原样报播放器的值（当前句由落地后写入）',
@@ -85,8 +88,10 @@ void main() {
         },
         act: (_H h) {},
         commands: const <PlaybackCommand>[],
-        check: (_H h) =>
-            expect(h.coord.effectivePosition, (fileIndex: 0, positionMs: 700)),
+        check: (_H h) => expect(_reported(h.coord.effectivePosition), (
+          fileIndex: 0,
+          positionMs: 700,
+        )),
       ),
       _Case(
         '单句试听：播到停止点 → 暂停、回原位、通知（回原位的跳转由控制器下发时登记）',
@@ -1490,3 +1495,7 @@ AudioCue _cue({required int file, required int startMs, required int section}) {
     ..endMs = startMs + 1000
     ..audioFileIndex = file;
 }
+
+/// 断言用：最佳已知位置报出的文件下标与毫秒（测试是这个出口的汇点）。
+({int fileIndex, int positionMs}) _reported(BestKnownPositionMs p) =>
+    (fileIndex: p.fileIndex, positionMs: p.sinkMs);

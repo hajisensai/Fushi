@@ -32,7 +32,8 @@
 /// 个字段，不属于胖核心规则要求搬进 Rust 的计算型子系统（逐 tick 跨 FFI 反而更贵）。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show SeekTargetMs;
+import 'package:fushi_core/fushi_core.dart'
+    show BestKnownPositionMs, LivePositionMs, SeekTargetMs;
 
 import 'audiobook_cue_index.dart';
 import 'audiobook_model.dart';
@@ -829,14 +830,20 @@ class AudiobookPlaybackCoordinator {
 
   /// 播放位置的唯一读口：按位置的 seek 与首次激活的恢复点在途时，播放器报的是 seek
   /// 之前 / 平台载入窗口里的值，一律以目标代替；跳句在途时原样报（当前句由落地后写入）。
-  ({int fileIndex, int positionMs}) get effectivePosition {
+  ///
+  /// 报的是最佳已知位置（[BestKnownPositionMs]，文件下标随意读，毫秒只经
+  /// [BestKnownPositionMs.sinkMs] 交给汇点、按文件登记）：和播放器的实时位置写不出比较。
+  BestKnownPositionMs get effectivePosition {
     final AudioSeekInFlight? pending = _facts.seekInFlight;
     if (pending != null && pending.reportsTarget) {
-      // 在途目标取数的唯一一处（`fushi_seek_target_unwrap` 的账）：报位置，不比较。
-      return pending.target.issuedPosition;
+      return BestKnownPositionMs.target(pending.target);
     }
-    return (fileIndex: _facts.fileIndex, positionMs: _facts.positionMs);
+    return BestKnownPositionMs.live(_livePosition);
   }
+
+  /// 播放器适配边界：播放器事实里的位置以 [LivePositionMs] 读出。
+  LivePositionMs get _livePosition =>
+      LivePositionMs(_facts.positionMs, fileIndex: _facts.fileIndex);
 
   int _effectiveMs(int posMs) => (posMs - _facts.delayMs).clamp(0, 1 << 30);
 
@@ -1714,11 +1721,11 @@ class AudiobookPlaybackCoordinator {
       _notifyCueListeners();
       return null;
     }
-    final ({int fileIndex, int positionMs}) at = effectivePosition;
+    final BestKnownPositionMs at = effectivePosition;
     final TextLeadsPageDecision decision = decideTextLeadsPageChange(
       audioOnPage: textLeadsAudioOnPage(
         fileIndex: at.fileIndex,
-        effectiveMs: _effectiveMs(at.positionMs),
+        effectiveMs: _effectiveMs(at.sinkMs), // 汇点：按位置判句在不在本屏。
         bounds: bounds,
       ),
       pausedAtPageEnd: pausedAtPageEnd,
@@ -1841,11 +1848,11 @@ class AudiobookPlaybackCoordinator {
   /// 按播放器位置实时重算的整书句（不依赖 tick 填的 [currentCue]，BUG-872）。
   AudioCue? cueAtCurrentPositionInBook() {
     if (_allBookCues.isEmpty) return _currentCue;
-    final ({int fileIndex, int positionMs}) at = effectivePosition;
+    final BestKnownPositionMs at = effectivePosition;
     final int idx = AudiobookCueIndex.allBookIndexAt(
       cues: _allBookCues,
       audioFileIndex: at.fileIndex,
-      effectiveMs: _effectiveMs(at.positionMs),
+      effectiveMs: _effectiveMs(at.sinkMs), // 汇点：按位置取句。
     );
     return idx >= 0 ? _allBookCues[idx] : _currentCue;
   }
@@ -1878,7 +1885,7 @@ class AudiobookPlaybackCoordinator {
   /// 显示面（悬浮字幕 / 媒体通知副标题 / 迷你条）的当前句，见
   /// [AudiobookCueIndex.displayCueFor]。无 cue 数据时回退到 [currentCue]。
   AudioCue? get displayCue {
-    final ({int fileIndex, int positionMs}) at = effectivePosition;
+    final BestKnownPositionMs at = effectivePosition;
     final List<AudioCue> fileCues = AudiobookCueIndex.cuesOfFile(
       _chapterCues,
       at.fileIndex,
@@ -1886,7 +1893,7 @@ class AudiobookPlaybackCoordinator {
     if (fileCues.isEmpty) return _currentCue;
     return AudiobookCueIndex.displayCueFor(
       cues: fileCues,
-      effectiveMs: _effectiveMs(at.positionMs),
+      effectiveMs: _effectiveMs(at.sinkMs), // 汇点：按位置取显示句。
     );
   }
 }

@@ -3,6 +3,7 @@
 // 高亮哪几块 / 翻到哪页、用户翻页重定位、纯听跳过页停留、占位句照常高亮）→
 // 后台入口（AudiobookSessionLauncher 遇到漫画格式走同一条编排）。
 // 翻页式（spread 两页一组）与条漫（spread 只有一页，isSameSpread 语义）各验一遍。
+import '../../../helpers/best_known_position.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -402,7 +403,11 @@ void main() {
         driver.onPageChanged(4);
         await Future<void>.delayed(Duration.zero);
         expect(player.seeks, <int>[plan.pageStartMs(4)]);
-        expect(driver.positionMs, plan.pageStartMs(4), reason: '播放条先显示目标');
+        expect(
+          bestKnownMs(driver.positionMs),
+          plan.pageStartMs(4),
+          reason: '播放条先显示目标',
+        );
 
         // 旧文件还在往下播，跨进第 0 页第二句。
         final int shownBefore = host.shown.length;
@@ -438,7 +443,7 @@ void main() {
         driver.onPageChanged(4);
         await Future<void>.delayed(Duration.zero);
         expect(player.seeks, <int>[plan.pageStartMs(2), plan.pageStartMs(4)]);
-        expect(driver.positionMs, plan.pageStartMs(4));
+        expect(bestKnownMs(driver.positionMs), plan.pageStartMs(4));
 
         // 先发的那次落地：用户已经在第 4 页，不显示第 2 页、不翻回去。
         final int shownBefore = host.shown.length;
@@ -447,7 +452,11 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         expect(host.shown.length, shownBefore);
         expect(host.visible, 4);
-        expect(driver.positionMs, plan.pageStartMs(4), reason: '播放条仍显示最后一次目标');
+        expect(
+          bestKnownMs(driver.positionMs),
+          plan.pageStartMs(4),
+          reason: '播放条仍显示最后一次目标',
+        );
 
         player.seekGate = null;
         second.complete();

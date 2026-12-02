@@ -265,7 +265,7 @@ extension _VideoQuality on _VideoFushiPageState {
       return;
     }
     final VideoPlayerController? controller = _controller;
-    final int posMs = controller?.resumePositionMs ?? 0;
+    final int posMs = controller?.resumePositionMs?.sinkMs ?? 0;
     final List<AudioCue> cues = controller != null
         ? List<AudioCue>.of(controller.cues)
         : const <AudioCue>[];
@@ -334,7 +334,7 @@ extension _VideoQuality on _VideoFushiPageState {
         );
       },
       reloadWithFallback: (String fallback) {
-        final int posMs = controller.resumePositionMs ?? 0;
+        final int posMs = controller.resumePositionMs?.sinkMs ?? 0;
         final List<AudioCue> cues = List<AudioCue>.of(controller.cues);
         _rebuild(() => _episode.selectedYoutubeVariantIndex = -1);
         return _applyLoad(
@@ -457,7 +457,7 @@ extension _VideoQuality on _VideoFushiPageState {
   ) async {
     _adaptiveQualitySwitching = true;
     try {
-      final int posMs = _controller?.resumePositionMs ?? 0;
+      final int posMs = _controller?.resumePositionMs?.sinkMs ?? 0;
       // 采样时的那一程：重载整程绑定它（HBK-AUDIT-005）。
       final VideoEpisodeSession session = _episodeSlot.current;
       // 写入 → 重载 → 失败回滚（BUG-4460）：取流 / 起播没立起来时，共享的
@@ -543,7 +543,7 @@ extension _VideoQuality on _VideoFushiPageState {
       _hideVideoSidePanel();
       return;
     }
-    final int posMs = _controller?.resumePositionMs ?? 0;
+    final int posMs = _controller?.resumePositionMs?.sinkMs ?? 0;
     // 选档时的那一程：写偏好期间换了集就不再拿本集位置重载（HBK-AUDIT-005）。
     final VideoEpisodeSession session = _episodeSlot.current;
     _hideVideoSidePanel();
@@ -602,7 +602,7 @@ extension _VideoQuality on _VideoFushiPageState {
       _hideVideoSidePanel();
       return;
     }
-    final int posMs = _controller?.resumePositionMs ?? 0;
+    final int posMs = _controller?.resumePositionMs?.sinkMs ?? 0;
     final VideoEpisodeSession session = _episodeSlot.current;
     final String label = variants[index].label;
     _hideVideoSidePanel();
@@ -627,7 +627,7 @@ extension _VideoQuality on _VideoFushiPageState {
     }
     final String target = index < 0 ? master : _episode.hlsVariants[index].url;
     final VideoPlayerController? controller = _controller;
-    final int posMs = controller?.resumePositionMs ?? 0;
+    final int posMs = controller?.resumePositionMs?.sinkMs ?? 0;
     final List<AudioCue> cues = controller != null
         ? List<AudioCue>.of(controller.cues)
         : const <AudioCue>[];
