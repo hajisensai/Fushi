@@ -8,6 +8,7 @@ import 'package:fushi_engine/updates/release_model.dart';
 // audio_service moved to AudioController
 // external_app_launcher moved to AnkiIntegration
 import 'package:flutter/foundation.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
@@ -223,7 +224,6 @@ import 'package:fushi/src/storage/storage_usage_service.dart'
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/startup/startup_timeline.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_details_dialog.dart';
 import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
 import 'package:fushi/src/utils/net/app_network_bindings.dart';

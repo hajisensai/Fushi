@@ -7,9 +7,9 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart'
     show InterconnectSyncBackend;
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/interconnect_p2p.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:meta/meta.dart';
 
 /// app 侧 P2P 隧道运行时的装配点（docs/specs/2026-09-28-interconnect-remote-reach.md §5）。

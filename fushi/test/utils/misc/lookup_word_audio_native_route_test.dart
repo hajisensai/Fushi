@@ -199,10 +199,7 @@ void main() {
         _read('lib/main.dart'),
         contains('TtsChannel.markHostPlaybackRegistered();'),
       );
-      for (final String entry in <String>[
-        'lib/popup_main.dart',
-        'lib/floating_dict_main.dart',
-      ]) {
+      for (final String entry in <String>['lib/popup_main.dart']) {
         expect(
           _read(entry),
           isNot(contains('markHostPlaybackRegistered')),

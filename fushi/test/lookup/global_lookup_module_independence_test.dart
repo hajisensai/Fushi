@@ -10,8 +10,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:material_ui/material_ui.dart';
 

@@ -16,8 +16,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
-import app.fushi.reader.constants.ChannelNames;
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.EventChannel;
 
 /**
@@ -46,12 +44,9 @@ public final class NetworkChangeChannel implements EventChannel.StreamHandler {
         connectivity = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
     }
 
-    public static void registerWith(@NonNull FlutterEngine flutterEngine,
-                                    @NonNull Context context) {
-        new EventChannel(
-                flutterEngine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.NETWORK_CHANGE)
-            .setStreamHandler(new NetworkChangeChannel(context.getApplicationContext()));
+    @NonNull
+    public static EventChannel.StreamHandler handler(@NonNull Context context) {
+        return new NetworkChangeChannel(context.getApplicationContext());
     }
 
     @Override

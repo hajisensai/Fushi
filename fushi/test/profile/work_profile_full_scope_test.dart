@@ -572,14 +572,7 @@ void main() {
     );
     // 制卡到主机那条链不套本机复习层（§4.8）由链形状声明保证，见
     // `test/anki/mining_chain_test.dart`（PairedHostDestination 的本机链没有 review 层）。
-    final String floating = File(
-      'lib/src/pages/implementations/floating_dict_page.dart',
-    ).readAsStringSync();
-    expect(
-      floating.contains('appModel.refreshForWarmDictionaryPopup()'),
-      isTrue,
-      reason: '悬浮词典热复用与 :popup 同一条对账（含镜像主进程作品会话）',
-    );
+    // 悬浮词典页（FloatingDictPage）已作为死代码删除（BUG-5670），不再有它的热复用对账。
     final String videoMining = File(
       'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
     ).readAsStringSync();

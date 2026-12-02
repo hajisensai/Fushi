@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../../tool/platform_channels/manifest.dart' show AndroidEngine;
+
 void main() {
   test('只读拒绝认得出；别的错误不认', () {
     const StorageReadonlyException ro = StorageReadonlyException('UPDATE x');
@@ -81,13 +83,20 @@ void main() {
     expect(absorbStorageReadonlyError(StateError('x')), isFalse);
   });
 
-  test('四个有界面的入口都装同一份顶层错误钩子', () {
-    for (final String entry in <String>[
-      'lib/main.dart',
-      'lib/popup_main.dart',
-      'lib/floating_dict_main.dart',
-      'lib/second_screen_main.dart',
-    ]) {
+  test('每个有界面的 Dart 入口都装同一份顶层错误钩子', () {
+    // 入口清单从平台通道清单（[AndroidEngine]，唯一登记 Dart 入口的地方）派生，不手抄：
+    // 新增 / 删除入口时这里自动跟上。不装钩子的入口必须在此逐个写明理由。
+    const Map<AndroidEngine, String> noUiEngines = <AndroidEngine, String>{
+      AndroidEngine.srsWriteHost:
+          '无界面的复习写入引擎：不 runApp，按 Primary 打开复习库，'
+          '没有只读拒绝可吸收',
+    };
+    final List<String> entries = <String>[
+      for (final AndroidEngine e in AndroidEngine.values)
+        if (!noUiEngines.containsKey(e)) e.dartLibrary,
+    ];
+    expect(entries, contains('lib/main.dart'));
+    for (final String entry in entries) {
       final String src = File(entry).readAsStringSync();
       expect(
         src.contains('installTopLevelErrorHooks(') &&

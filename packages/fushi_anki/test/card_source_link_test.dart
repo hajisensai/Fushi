@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -557,7 +558,7 @@ void main() {
   test(
     'AnkiDroid resolves the source ID and sends only the selected fields',
     () async {
-      const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+      const MethodChannel channel = FushiChannels.anki;
       final List<MethodCall> calls = <MethodCall>[];
       final Map<String, String> fields = <String, String>{
         'Sentence': 'original',
