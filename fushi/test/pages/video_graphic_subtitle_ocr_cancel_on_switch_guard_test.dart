@@ -2,6 +2,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/control_dependence_scan.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
@@ -102,7 +103,7 @@ String? discSwitchViolation(FunctionBody body) {
   if (cancel == null) return '取消不是恰好一处';
   final List<MethodInvocation> renews = <MethodInvocation>[
     for (final MethodInvocation m in invocationsNamed(body, 'renew'))
-      if (m.target?.toSource() == '_episodeSlot') m,
+      if (receiverOf(m)?.toSource() == '_episodeSlot') m,
   ];
   if (renews.length != 1) return '_episodeSlot.renew() 不是恰好一处';
   final MethodInvocation renew = renews.single;

@@ -25,6 +25,7 @@ import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart' show fail;
 
+import 'ast_receiver.dart';
 import 'source_mask.dart';
 
 /// 一份或一组（主壳 + `part`）解析好的 Dart 源码；每个文件**各自**解析成一个
@@ -382,7 +383,7 @@ List<Expression> callsNamed(AstNode scope, String name) => <Expression>[
 bool _isCallTo(Expression e, String name) => switch (e) {
   MethodInvocation(
     :final SimpleIdentifier methodName,
-    :final Expression? target,
+    realTarget: final Expression? target,
   ) =>
     methodName.name == name ||
         target is SimpleIdentifier && target.name == name,

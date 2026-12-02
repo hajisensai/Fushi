@@ -142,6 +142,23 @@ void main() {
       expect(kindsOf('{ _x.y.z = target(); }'), isEmpty);
     });
 
+    test('级联截断选择子链：_x?.y..z(…) 的实参照常求值，?.. 才是条件执行', () {
+      // 级联段的链上一环取 chainReceiverOf（级联段为 null），不取 receiverOf：后者给的是
+      // 级联目标 `_x?.y`，会把它的 `?.` 误当成沿链短路到 `..z(…)`。
+      expect(kindsOf('{ _x?.y..z(target()); }'), isEmpty);
+      expect(kindsOf('{ _x?.y..w..z(target()); }'), isEmpty);
+      // `?..` 只记一层（由级联记，级联段自己的 isNullAware 报的是同一个 `?..`）。
+      for (final String body in <String>[
+        '{ _x?..z(target()); }',
+        '{ _x?..y = target(); }',
+        '{ _x?..y[target()]; }',
+      ]) {
+        expect(kindsOf(body), <ControlDependenceKind>[
+          ControlDependenceKind.nullAware,
+        ], reason: body);
+      }
+    });
+
     test('late 初始化式惰性求值，算条件执行；非 late 的照常', () {
       expect(
         kindsOf('{ late final int v = target(); use(v); }'),
