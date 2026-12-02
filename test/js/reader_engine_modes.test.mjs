@@ -9,7 +9,7 @@
 // （install.js）也不许再读 C.viewMode。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DartLibraryIndex, dartStringExpressions, dartStringLiterals } from "./dart_string_literals.mjs";
@@ -298,13 +298,40 @@ function dartFilesUnder(dir, rel = "") {
 }
 
 /**
- * fushi/lib 下每个 Dart 文件：`[路径, 字符串表达式的值]`（相邻字面量、插值、`+` 拼接已按常量折叠，
- * 名字按 import / export / part 追到定义，见 dart_string_literals.mjs）。折叠不了的拼接
- * `[路径, 原文]` 收进 [unfoldable]。
+ * 仓库里别的 Dart 包（`packages/*`、`third_party/*` 里带 pubspec 与 lib/ 的）：`{ 包名: lib 目录 }`。
+ * fushi 的注入脚本可能插值引用它们的 const（`package:fushi_core/…`），名字索引要能追过去。
+ */
+function repoPackageLibs() {
+  const out = {};
+  for (const group of ["packages", "third_party"]) {
+    const root = fileURLToPath(new URL(`../../${group}/`, import.meta.url));
+    if (!existsSync(root)) continue;
+    for (const dir of readdirSync(root)) {
+      const pubspec = join(root, dir, "pubspec.yaml");
+      const lib = join(root, dir, "lib");
+      if (!existsSync(pubspec) || !existsSync(lib)) continue;
+      const name = /^name:\s*(\S+)/m.exec(readFileSync(pubspec, "utf8"))?.[1];
+      if (name !== undefined && name !== "fushi") out[name] = lib;
+    }
+  }
+  return out;
+}
+
+/**
+ * fushi/lib 下每个 Dart 文件：`[路径, 字符串表达式的值]`（相邻字面量、插值、`+` 拼接、`join`、
+ * 字符串方法、`StringBuffer` 已按常量折叠，名字按 import / export / part 追到定义——包括仓库里
+ * 别的包，见 dart_string_literals.mjs）。值位置上折叠不了的表达式 `[路径, 原文]` 收进 [unfoldable]。
  */
 function libDartLiterals(unfoldable = []) {
   const files = dartFilesUnder(FUSHI_LIB).sort();
-  const index = new DartLibraryIndex(files, (path) => readFileSync(join(FUSHI_LIB, path), "utf8"), "fushi");
+  const others = repoPackageLibs();
+  const otherFiles = Object.entries(others).flatMap(([name, lib]) => dartFilesUnder(lib).map((p) => `@${name}/${p}`));
+  const read = (path) => {
+    if (!path.startsWith("@")) return readFileSync(join(FUSHI_LIB, path), "utf8");
+    const slash = path.indexOf("/");
+    return readFileSync(join(others[path.slice(1, slash)], path.slice(slash + 1)), "utf8");
+  };
+  const index = new DartLibraryIndex([...files, ...otherFiles], read, "fushi");
   return files.map((path) => {
     const { literals, unfoldable: open } = index.expressionsOf(path);
     for (const text of open) unfoldable.push([path, text]);
@@ -381,6 +408,16 @@ test("Dart string literals are read back as the runtime text that gets injected"
     ["final k = \"n.closest('${'RT'}')\";", ["RT", "n.closest('RT')"]],
     ["const s = 'rt'; final k = \"n.closest('$s')\";", ["rt", "n.closest('rt')"]],
     ["class S { static const rt = 'r' + 't'; } final k = \"n.closest('${S.rt}')\";", ["rt", "n.closest('rt')"]],
+    // 条件表达式 / `??` 的各分支都是候选值；getter、函数返回值、已知列表的下标都追得到。
+    ["final k = \"n.closest('${c ? 'rt' : 'rp'}')\";", ["rt", "rp", "n.closest('rt')", "n.closest('rp')"]],
+    ["final k = 'a${x ?? 'b'}';", ["b", "a_", "ab"]],
+    ["String get g => 'rt'; final k = 'a${g}';", ["rt", "art"]],
+    ["String f(int i) => 'rt'; final k = 'a${f(1)}';", ["rt", "art"]],
+    ["const t = ['rt']; final k = 'a${t[0]}';", ["rt", "art"]],
+    // join、字符串方法、同一个 StringBuffer 的几次 write 按值拼起来。
+    ["final k = ['a', 'b'].join('-');", ["a-b", "a", "b", "-"]],
+    ["final k = 'aXXc'.replaceAll('XX', 'b');", ["aXXc", "abc", "XX", "b"]],
+    ["void f() { final b = StringBuffer()..write('a')..writeln('b'); b.write('c'); }", ["a", "b", "c", "ab\nc"]],
     [`final k = "n.matches('rt" + ", rp')";`, ["n.matches('rt, rp')"]],
     // 注释里的引号不开字面量；块注释可嵌套。
     ["// it's\n/* a /* 'b' */ c' */ final k = 'x';", ["x"]],
@@ -394,6 +431,31 @@ test("Dart string literals are read back as the runtime text that gets injected"
     ["'x' + f()", "o.p + 'y'", "c += 'b'", "'m' + kNope"],
   );
   assert.deepEqual(dartStringExpressions("const k = 'a'; final x = [if (c) 'b' + k];").unfoldable, []);
+  // 插值、分支、`join`、`write` 与 `+` 同一条判据：值位置上的字面量 / 可追名字折叠不了就判红；
+  // 不在值位置的字面量（下标键、任意调用的实参）与运行期值是数据。
+  const red = (src) => dartStringExpressions(src).unfoldable.length > 0;
+  const bad = "final kBad = 'r' + f();\n";
+  for (const src of [
+    `${bad}final k = '\${c ? kBad : 'rp'}';`,
+    `${bad}final k = '$kBad';`,
+    `${bad}final k = '\${kBad ?? ''}';`,
+    "String sel() => 'r' + f(); final k = '${sel()}';",
+    "final List<String> t = ['r' + f()]; final k = '${t[0]}';",
+    "final k = ['a', 'r' + f()].join();",
+    "void g() { final b = StringBuffer(); b.write('r' + f()); }",
+  ]) {
+    assert.ok(red(src), src);
+  }
+  for (const src of [
+    "final k = 'a${m['k']}b';",
+    "final k = 'a${t('x')}b';",
+    "final k = 'a${c ? x : 'y'}b';",
+    "final k = [a, b].join(', ');",
+    "void g() { final b = StringBuffer(); b.write(x); }",
+    "final double w = left + width;",
+  ]) {
+    assert.ok(!red(src), src);
+  }
 });
 
 test("names in Dart string expressions are traced through parts, imports and exports", () => {
@@ -408,6 +470,14 @@ test("names in Dart string expressions are traced through parts, imports and exp
   const { literals, unfoldable } = index.expressionsOf("b/host_part.dart");
   assert.ok(literals.includes("n.closest('rt, rp, ruby')rt"), JSON.stringify(literals));
   assert.deepEqual(unfoldable, []);
+  // 别的包（`@<包名>/<lib 相对路径>`）的 const 经 `package:<包名>/…` 追得过去。
+  const cross = {
+    "host.dart": "import 'package:fushi_core/sel.dart';\nfinal String q = \"n.closest('$kCoreRt')\";",
+    "@fushi_core/sel.dart": "export 'src/inner.dart';",
+    "@fushi_core/src/inner.dart": "const String kCoreRt = 'rt';",
+  };
+  const crossIndex = new DartLibraryIndex(Object.keys(cross), (path) => cross[path], "fushi");
+  assert.ok(crossIndex.expressionsOf("host.dart").literals.includes("n.closest('rt')"));
 });
 
 test("every Dart script injected into the reader body obeys the reader-body rules", () => {
@@ -459,6 +529,19 @@ test("the reader-body Dart guard judges the injected text, not a list of DOM spe
     dartPlus: `const String k = "if (n.matches('rt" + ", rp')) return;";`,
     interpolatedLiteral: `final String k = "if (n.closest('\${'RT'}')) return;";`,
     jsPlus: `const String k = "if (n.closest('r' + 't')) return;";`,
+    // 复审变异（PR #4796）：插值里的条件 / `??` 分支、getter、函数、已知列表下标；`+` 拼接里
+    // 带括号的条件；StringBuffer 级联与逐句 write、`join`、`replaceAll` 拼出来的注入脚本。
+    interpolatedTernary: `final String k = "if (n.closest('\${c ? 'rt' : 'rp'}')) return;";`,
+    interpolatedTernaryName: `const String kRt = 'rt';\nfinal String k = "if (n.closest('\${c ? kRt : ''}')) return;";`,
+    interpolatedIfNull: `final String k = "if (n.closest('\${kQ ?? 'rt'}')) return;";`,
+    interpolatedGetter: `class G { static String get rt => 'rt'; }\nfinal String k = "if (n.closest('\${G.rt}')) return;";`,
+    interpolatedFunction: `String rtSel() => 'rt';\nfinal String k = "if (n.closest('\${rtSel()}')) return;";`,
+    interpolatedListIndex: `const List<String> kTags = <String>['rt', 'rp'];\nfinal String k = "if (n.closest('\${kTags[0]}')) return;";`,
+    plusTernary: `final String k = "if (n.closest('" + (c ? 'rt' : 'rp') + "')) return;";`,
+    bufferCascade: `String f() => (StringBuffer()..write("if (n.closest('")..write('rt')..write("')) return;")).toString();`,
+    bufferStatements: `String f() {\n  final b = StringBuffer();\n  b.write("if (n.closest('");\n  b.write('rt');\n  b.write("')) return;");\n  return b.toString();\n}`,
+    listJoin: `final String k = ["if (n.closest('", 'rt', "')) return;"].join();`,
+    replaceAll: `final String k = "if (n.closest('XX')) return;".replaceAll('XX', 'rt');`,
   };
   const missed = Object.entries(caught).filter(
     ([, src]) => readerBodyDartScripts([[path, dartStringLiterals(src)]]).every(([, js]) => readerBodyViolations(js).length === 0),
