@@ -10,6 +10,7 @@ import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoRouteTransitionMixin;
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, visibleForTesting;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -27,7 +28,6 @@ import 'package:fushi/src/utils/components/mascot_glow.dart'
     show mascotGlowEnabled;
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart'
     show AppIconSelection, currentAppIconSelection;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/icon_seed_color.dart';
 import 'package:fushi_core/fushi_core.dart';

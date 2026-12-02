@@ -570,30 +570,30 @@ void main() {
       1,
       reason: '本机制卡链只有本地那条返回路径套本机复习层并跟着作品会话',
     );
-    expect(
-      anki.contains(
-        'return _withPendingQueue(ref, _withAutoReposition(ref, remote));',
-      ),
-      isTrue,
-      reason: '制卡到主机的返回路径不套本机复习层（§4.8）',
-    );
-    final String floating = File(
-      'lib/src/pages/implementations/floating_dict_page.dart',
-    ).readAsStringSync();
-    expect(
-      floating.contains('appModel.refreshForWarmDictionaryPopup()'),
-      isTrue,
-      reason: '悬浮词典热复用与 :popup 同一条对账（含镜像主进程作品会话）',
-    );
+    // 制卡到主机那条链不套本机复习层（§4.8）由链形状声明保证，见
+    // `test/anki/mining_chain_test.dart`（PairedHostDestination 的本机链没有 review 层）。
+    // 悬浮词典页（FloatingDictPage）已作为死代码删除（BUG-5670），不再有它的热复用对账。
     final String videoMining = File(
       'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
     ).readAsStringSync();
     expect(
-      videoMining.contains(
-        'createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore())',
-      ),
+      videoMining.contains('remoteControlAnkiRepositoryProvider'),
       isTrue,
-      reason: '视频遥控制卡与普通制卡同一份作品会话 Anki 设置',
+      reason: '视频遥控制卡读装饰链拼好的遥控仓库',
+    );
+    final int remoteChain = anki.indexOf(
+      'remoteControlAnkiRepositoryProvider =',
+    );
+    expect(remoteChain, greaterThan(0));
+    final String remoteChainSrc = anki.substring(
+      remoteChain,
+      anki.indexOf('});', remoteChain),
+    );
+    expect(
+      remoteChainSrc.contains('WorkScopedAnkiSettingsStore()') &&
+          remoteChainSrc.contains('followWorkSession: true'),
+      isTrue,
+      reason: '视频遥控制卡与普通制卡同一份作品会话 Anki 设置与复习副本',
     );
     final String vmSrc = File(
       'lib/src/profile/profile_view_model.dart',

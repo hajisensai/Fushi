@@ -455,11 +455,12 @@ String updateFeedKindLabel(UpdateFeedKind kind) => switch (kind) {
   UpdateFeedKind.mangaChapter => t.updates_kind_manga_chapter,
   UpdateFeedKind.mangaExtension => t.updates_kind_manga_extension,
   UpdateFeedKind.animeExtension => t.updates_kind_anime_extension,
+  UpdateFeedKind.novelExtension => t.updates_kind_novel_extension,
   UpdateFeedKind.appRelease => t.updates_kind_app_release,
 };
 
 /// 扩展后台自动更新结果条目的状态句（detailJson 的 `autoUpdate`，见
-/// `runMihonExtensionUpdateProbe`）；普通「有新版」条目返回 null。
+/// `runExtensionUpdateProbe`）；普通「有新版」条目返回 null。
 ///
 /// 在渲染时本地化而不是投递时写死进 subtitle：用户之后换界面语言，旧条目也跟着换。
 String? extensionAutoUpdateStatusLabel(Map<String, Object?> detail) {
@@ -484,6 +485,7 @@ IconData updateFeedKindIcon(UpdateFeedKind kind) => switch (kind) {
   UpdateFeedKind.mangaChapter => FushiIcons.manga,
   UpdateFeedKind.mangaExtension => FushiIcons.browserExtension,
   UpdateFeedKind.animeExtension => FushiIcons.browserExtension,
+  UpdateFeedKind.novelExtension => FushiIcons.browserExtension,
   UpdateFeedKind.appRelease => FushiIcons.downloading,
 };
 

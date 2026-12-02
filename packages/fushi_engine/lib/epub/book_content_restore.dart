@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
 /// 「同名书受管内容已丢 → 新导入就地恢复到原条目」的**唯一**判据（UXtYShn4Yj）。
@@ -48,7 +49,7 @@ Future<bool> bookManagedContentIntact({
 Future<bool> bookDirWithinLibrary(String extractDir) async {
   if (extractDir.isEmpty) return false;
   final String base = await EpubStorage.baseDirectory();
-  return p.isWithin(p.canonicalize(base), p.canonicalize(extractDir));
+  return PathContainment.local(base).contains(extractDir);
 }
 
 /// 书行 [row] 能否由一次 [format] 格式的新导入就地恢复：格式相同、受管内容已丢、

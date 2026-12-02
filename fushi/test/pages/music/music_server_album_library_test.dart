@@ -7,12 +7,9 @@
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:flutter/services.dart' show EventChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/music/apple_music/apple_music_native_bridge.dart'
-    show kAppleMusicNativeEventChannel;
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
 import 'package:fushi/src/media/music/server/music_server_download_index.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart'
@@ -22,6 +19,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -64,7 +62,7 @@ void main() {
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
+          FushiChannels.appleMusicEvents,
           MockStreamHandler.inline(
             onListen: (Object? _, MockStreamHandlerEventSink __) {},
           ),
@@ -72,10 +70,7 @@ void main() {
   });
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockStreamHandler(
-          const EventChannel(kAppleMusicNativeEventChannel),
-          null,
-        );
+        .setMockStreamHandler(FushiChannels.appleMusicEvents, null);
     musicServerLocalCopyLookup = null;
   });
 

@@ -3315,6 +3315,11 @@ void _playTrackerLaunchWiring() {
   }
 
   test('P4 B1：库页启动接线游玩计时，游戏进程退出自动结算落库', () async {
+    // 重置整点设成 23：除 23 点那一小时外，统计日都比日历日早一天，按日历日写的
+    // 日键会和 statDateKeyOf 对不上（BUG-5700）。
+    final int savedResetHour = FushiDatabase.statDayResetHour;
+    FushiDatabase.statDayResetHour = 23;
+    addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
     final FushiDatabase db = await openDbWithGame();
     final harness = buildHarness(db);
 
@@ -3350,8 +3355,10 @@ void _playTrackerLaunchWiring() {
     expect(session.endMs, greaterThanOrEqualTo(session.startMs));
     expect(
       session.dateKey,
-      // 与事实表 dateKey 约定同源：取 endMs 的本地日期。
-      matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')),
+      // 与学习段同一语义：endMs 所属的统计日（跟随重置整点，BUG-5700）。
+      FushiDatabase.statDateKeyOf(
+        DateTime.fromMillisecondsSinceEpoch(session.endMs),
+      ),
     );
 
     // v92：游玩时长只落 galgame_sessions 这一张事实表；首页活动流 / 热力图从它

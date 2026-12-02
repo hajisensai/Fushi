@@ -10,6 +10,8 @@ import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi_engine/media/video/library/cover_backfill_ledger.dart'
     show debugVideoCoverBackfillEnabled;
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
+import 'package:fushi_platform/fushi_channels.dart'
+    show debugNoNativeChannelHost;
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
 import 'package:fushi/src/utils/net/app_http_image.dart';
@@ -66,6 +68,9 @@ import 'helpers/fake_video_specs_probe.dart';
 ///    "does this file exist" on the calling isolate, so its timeout timer never
 ///    outlives the test; plain `test()` cases keep the production async stat.
 ///    See [installInlineMediaPathProbe].
+/// 13. Reports no native runner to the platform-channel manifest, so every
+///    manifest-derived `isSupported` answers the same on Windows and Linux hosts.
+///    See [installNoNativeChannelHost].
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 引擎（fushi_engine）的日志 / 数据根 / ffmpeg 平台后端装配点：与 main() 同一份，
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
@@ -82,9 +87,20 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installNoCoverSeedLoadTimeout();
   installReleaseOfParkedDatabaseWork();
   installInlineMediaPathProbe();
+  installNoNativeChannelHost();
   installPerTestInterconnectCapabilitiesCache();
   installReaderEngineAssetsFromDisk();
   await testMain();
+}
+
+/// `flutter test` 的进程里没有原生 runner：平台通道清单派生的 `isSupported`
+/// （`FushiChannelMethod` / `FushiContractChannel`）在整个 `test/` 套件里默认答「不支持」。
+///
+/// 否则同一条用例在 Windows 开发机上会把窗口 / 输入法守卫等调用真发出去（撞没人接的
+/// 通道），在 Linux CI 上却不发——两个宿主两种行为。测原生分流的用例用
+/// `debugFushiChannelPlatformOverride` 钉平台，优先于此默认。
+void installNoNativeChannelHost() {
+  debugNoNativeChannelHost = true;
 }
 
 /// 阅读器 JS 引擎源码（`assets/reader_engine`）：生产在 `main()` 里经 asset bundle

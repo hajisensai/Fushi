@@ -7,6 +7,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 
 /// 手柄绑定实时录键（快捷键设置重构批2）：编辑对话框的手柄通道与键盘/鼠标一致，
@@ -120,10 +121,9 @@ void main() {
           ];
       for (final (_, GamepadButton button) in keys) {
         for (;;) {
-          final ShortcutAction? owner = registry.hasGamepadConflict(
-            action.scope,
+          final ShortcutAction? owner = registry.findConflict(
+            action,
             GamepadBinding(button),
-            exclude: action,
           );
           if (owner == null) break;
           registry.updateBinding(owner, const ShortcutBindingSet());

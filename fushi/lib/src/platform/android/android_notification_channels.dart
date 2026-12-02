@@ -20,7 +20,7 @@ import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart' show AppLocale, t;
 import 'package:fushi/src/updates/local_update_notifier.dart'
     show kUpdateNotificationChannelId;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 原生 `NotificationIds.java` 里的渠道 id（**发布后不可改**，改了等于新建渠道、用户的
 /// 静音设置全部失联）。守卫测试逐个核对这里和 Java 常量一致。

@@ -24,6 +24,8 @@ import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/ast_receiver.dart';
+
 const String _dialogPath =
     'lib/src/pages/implementations/anime_download_dialog.dart';
 const String _helperPath = 'lib/src/media/torrent/torrent_pause_control.dart';
@@ -55,8 +57,7 @@ List<String> dialogWiringViolations(String source) {
     final _BodyScan scan = _BodyScan();
     method.body.accept(scan);
     final Iterable<MethodInvocation> calls = scan.calls.where(
-      (MethodInvocation c) =>
-          c.target == null && c.methodName.name == want.value,
+      (MethodInvocation c) => isBareCall(c) && c.methodName.name == want.value,
     );
     if (calls.isEmpty) {
       out.add('${want.key}：没调 ${want.value}');
@@ -140,14 +141,16 @@ final class _BodyScan extends RecursiveAstVisitor<void> {
   }
 }
 
-/// 成员调用 / tear-off 形式的 `x.pauseTorrent` / `x?.resumeTorrent`，以及
-/// `TorrentEngineFeature.pause`。
+/// 成员调用 / tear-off 形式的 `x.pauseTorrent` / `x?.resumeTorrent` / 级联
+/// `x..pauseTorrent(…)`，以及 `TorrentEngineFeature.pause`（含导入前缀
+/// `t.TorrentEngineFeature.pause`）。接收者经 [receiverOf] 取，级联段不漏。
 final class _BypassScan extends RecursiveAstVisitor<void> {
   final List<AstNode> hits = <AstNode>[];
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (node.target != null && _pauseMembers.contains(node.methodName.name)) {
+    if (receiverOf(node) != null &&
+        _pauseMembers.contains(node.methodName.name)) {
       hits.add(node);
     }
     super.visitMethodInvocation(node);
@@ -155,7 +158,14 @@ final class _BypassScan extends RecursiveAstVisitor<void> {
 
   @override
   void visitPropertyAccess(PropertyAccess node) {
-    if (_pauseMembers.contains(node.propertyName.name)) hits.add(node);
+    final String member = node.propertyName.name;
+    final Expression? receiver = receiverOf(node);
+    if (_pauseMembers.contains(member) ||
+        (member == 'pause' &&
+            receiver is PrefixedIdentifier &&
+            receiver.identifier.name == 'TorrentEngineFeature')) {
+      hits.add(node);
+    }
     super.visitPropertyAccess(node);
   }
 
@@ -244,6 +254,41 @@ void main() {
             ': TorrentPauseOutcome.rejected;',
       );
       expect(pauseBypassLines(tearOff), isNotEmpty);
+      // 级联：调用段的 `.target` 是 null，接收者在级联目标上（PR #4783 复审 nit）。
+      final String cascade = mutate(
+        'outcome = $toggleCall;',
+        'backend..pauseTorrent(plan.id); '
+            'outcome = await setTorrentPaused(backend, plan.id, pause: pause);',
+      );
+      expect(dialogWiringViolations(cascade), isEmpty);
+      expect(pauseBypassLines(cascade), isNotEmpty);
+      final String cascadeTearOff = mutate(
+        'outcome = $toggleCall;',
+        'final Object f = backend..resumeTorrent; '
+            'outcome = await setTorrentPaused(backend, plan.id, pause: pause);',
+      );
+      expect(pauseBypassLines(cascadeTearOff), isNotEmpty);
+    });
+
+    test('helper 写成别的对象的级联成员，不算接上了顶层 helper', () {
+      final String cascadeHelper = mutate(
+        'outcome = $toggleCall;',
+        '_dispatcher..setTorrentPaused(backend, plan.id, pause: pause); '
+            'outcome = TorrentPauseOutcome.done;',
+      );
+      expect(
+        dialogWiringViolations(cascadeHelper),
+        contains(startsWith('_togglePausePlan')),
+      );
+    });
+
+    test('经导入前缀读视图顶层暂停能力位', () {
+      final String prefixed = mutate(
+        'await probeTorrentPauseSupport(backend, ids)',
+        '<String, bool>{for (final String id in ids) '
+            'id: backend.capabilities.has(t.TorrentEngineFeature.pause)}',
+      );
+      expect(pauseBypassLines(prefixed), isNotEmpty);
     });
 
     test('能力探测改回读视图顶层能力位', () {

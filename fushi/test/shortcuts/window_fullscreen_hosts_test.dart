@@ -10,6 +10,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -97,6 +98,8 @@ void main() {
     late List<bool> setFullscreenCalls;
 
     setUp(() {
+      // 窗口通道按通道清单判平台（测试宿主默认「没有原生侧」），钉成 Windows。
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
       setFullscreenCalls = <bool>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_windowChannel, (MethodCall call) async {
@@ -115,6 +118,7 @@ void main() {
     });
 
     tearDown(() {
+      debugFushiChannelPlatformOverride = null;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_windowChannel, null);
     });
@@ -182,6 +186,8 @@ void main() {
     late List<bool> setFullscreenCalls;
 
     setUp(() {
+      // 窗口通道按通道清单判平台（测试宿主默认「没有原生侧」），钉成 Windows。
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
       setFullscreenCalls = <bool>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_windowChannel, (MethodCall call) async {
@@ -200,6 +206,7 @@ void main() {
     });
 
     tearDown(() {
+      debugFushiChannelPlatformOverride = null;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_windowChannel, null);
     });
@@ -467,7 +474,7 @@ void main() {
   });
 }
 
-const MethodChannel _windowChannel = MethodChannel('app.fushi/window');
+final MethodChannel _windowChannel = FushiChannels.window.debugMethodChannel;
 
 /// 往栈上推一个**整页**路由（不是弹层）：模拟「从内容页进设置页」。
 void unawaitedPush(GlobalKey<NavigatorState> navKey) {
