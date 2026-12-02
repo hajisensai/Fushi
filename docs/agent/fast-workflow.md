@@ -210,6 +210,8 @@ Get-CimInstance Win32_Process |
 | `test/utils/net/network_image_proxy_guard_test.dart` | `lib` 全树 | 远端图片必须走 `AppHttpImage`/`AppCachedHttpImage`，裸 provider 会绕过全应用代理装配（自带 `expectScanScale` 哨兵） |
 | `test/build/ui_idle_wait_guard_test.dart` | `lib` + `../packages/*/lib`（循环动画那条只扫 `lib`） | 禁调裸 `WidgetsFlutterBinding.ensureInitialized()`（所有入口用带 `FramePacedTaskScheduler` 的 binding，裸 binding 碰上常驻动画零延迟空转饿死 Windows 输入）；每个 `.repeat(` 循环动画必须表态：常驻装饰走 ambient ticker，其余写明跟着什么停（BUG-4387 / BUG-4725 / BUG-4893，两处 `expectScanScale`） |
 | `test/build/helper_isolate_lifetime_guard_test.dart` | `lib` + `../packages/*/lib` | 辅助 isolate 默认用 `spawnOwnedIsolate` 起（随所有者退出），裸 `Isolate.spawn` 只留给登记过的按任务起、任务结束自己退出的文件：常驻池与归对象 close 的 isolate 在所有者先走时漏整个 isolate 组（2026-11-30，`dart test` 单进程下 fushi_engine 全包 12 GB 封顶崩溃） |
+| `test/build/native_library_loader_guard_test.dart` | `lib` + `../packages/*/{lib,bin}`（按 AST 认 `DynamicLibrary.open/process`） | 第一方原生库只经唯一加载器 `NativeLibraryLoader` 开；字面量只许开操作系统库，算出来的路径 / `process()` 的文件登记且不写第一方产物名（2026-12-02 补入：改 `updaters/` 的 PR 选不中它，红进了 develop） |
+| `test/ops/process_local_id_guard_test.dart` | `lib` + `../packages/*/lib` | 进程内发的对外 id 只经 `ProcessLocalTable` / `ProcessLocalId`，其余命中逐条登记来源（2026-12-02 补入：改引擎 EPUB 的 PR 选不中它，红进了 develop） |
 
 一条命令跑完，**当前基线 362 tests**（2026-09-03 反向枚举复核后实测，51 条 ~62 秒；上一基线 256 / 37 条）——比争论「这条该不该跑」便宜得多，所以**不要挑，整批跑**：
 
@@ -276,7 +278,11 @@ cd fushi && dart run tool/flutter_test_failures.dart --no-pub \
   test/tools/statistics_write_convergence_guard_test.dart \
   test/tools/tests_for_changes_guard_test.dart \
   test/torrent/download_http_client_proxy_test.dart \
-  test/utils/net/network_image_proxy_guard_test.dart
+  test/utils/net/network_image_proxy_guard_test.dart \
+  test/build/ui_idle_wait_guard_test.dart \
+  test/build/helper_isolate_lifetime_guard_test.dart \
+  test/build/native_library_loader_guard_test.dart \
+  test/ops/process_local_id_guard_test.dart
 ```
 
 ### 清单会过期——怎么重新推导

@@ -1309,4 +1309,8 @@ const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
       'spine position of a fallback chapter, derived from the extracted book directory; same book -> same ids across restarts',
   'lib/src/media/manga/audio/manga_audio_package_export.dart#planMangaAudioPackageExport(length id)':
       'series ordinal inside one exported package manifest',
+  // 没有 OPF 的解包目录按文件名排序扫出来的章节：id 是排序后的序号，每次开书按同一顺序重算，
+  // 不是本进程发的号（86b036aeb7 把这段从阅读器页面搬进引擎的 OpenedEpubBook）。
+  '../packages/fushi_engine/lib/epub/opened_epub_book.dart#OpenedEpubBook._bookFromDirectoryScan(length id)':
+      'chapter ordinal of a directory-scanned book (no OPF): position in the sorted file list, recomputed identically on every open',
 };
