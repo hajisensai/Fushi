@@ -421,7 +421,7 @@ void main() {
       }
       expect(checked, greaterThan(0), reason: '扫描没命中任何构造点，守卫失效');
       expect(
-        entryBody != null && entryBody!.end > entryBody!.start,
+        entryBody != null && entryBody.end > entryBody.start,
         isTrue,
         reason:
             '没在 gamepad_service.dart 找到 resolveSurfaceGamepadButton 函数体，放行失效',

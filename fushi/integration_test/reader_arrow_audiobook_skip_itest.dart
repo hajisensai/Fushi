@@ -11,8 +11,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart'
 import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/shortcuts/input_binding.dart'
     show InputBinding, ModifierKey, ShortcutBindingSet;
-import 'package:fushi/src/shortcuts/shortcut_action.dart'
-    show ShortcutAction, ShortcutScope;
+import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutAction;
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import 'helpers/focus_driver.dart';

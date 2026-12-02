@@ -6,7 +6,6 @@ import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show
-        kLyricsBridgedActions,
         kLyricsKeyBridgeSpaceToken,
         lyricsKeyBridgeTokens,
         parseLyricsKeyBridgeToken,
