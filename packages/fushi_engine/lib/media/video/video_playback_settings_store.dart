@@ -1,0 +1,201 @@
+/// 逐条视频播放设置的唯一读写口（第 3 批 F5b，设计 §3.5、§10.1 第 3 条）。
+///
+/// 存放在 `video_playback_settings`（每条视频一行：调轴 / 音轨 / 副字幕源 / 副字幕调轴
+/// 各带 LWW 戳，外加音量 / 倍速 / 方向 / 弹幕绑定）与 `video_collection_playback_settings`
+/// （系列音量 / 倍速）。取代 v182 的 `video_remote_*_` 键对、`video_volume_` /
+/// `video_speed_`（含 `_collection_`）、`video_orientation::`、`video_danmaku_episode/`
+/// 偏好键族（已退役，写它们抛错）。
+///
+/// 值与戳同一行、同一条语句写（[FushiDatabase.patchVideoPlaybackSettings]）：值 null 且
+/// 戳 > 0 = 显式清除过，跨设备同样收敛。本机视频与远端视频（`RemoteVideoInfo.id`）共用一个
+/// 命名空间；不随 Profile。
+library;
+
+import 'package:drift/drift.dart' show Value;
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show VideoPlaybackSyncState;
+
+/// 逐条视频播放设置的读写（见库文档）。
+final class VideoPlaybackSettingsStore {
+  /// 绑定到 [_db]。
+  const VideoPlaybackSettingsStore(this._db);
+
+  final FushiDatabase _db;
+
+  int _now() => DateTime.now().millisecondsSinceEpoch;
+
+  /// [videoUid] 的整行；没有时 null。
+  Future<VideoPlaybackSettingsRow?> row(String videoUid) =>
+      _db.getVideoPlaybackSettings(videoUid);
+
+  /// 一批视频的行（没有行的不出现）。
+  Future<Map<String, VideoPlaybackSettingsRow>> rows(
+    Iterable<String> videoUids,
+  ) => _db.getVideoPlaybackSettingsFor(videoUids);
+
+  /// 行里的带戳四字段（调轴 / 音轨 / 副字幕源 / 副字幕调轴）拼成同步状态；看完标记不在
+  /// 这张表里，由调用方给。
+  static VideoPlaybackSyncState stampedOf(
+    VideoPlaybackSettingsRow? row, {
+    int? completedAt,
+    int completedMarkedAt = 0,
+  }) => VideoPlaybackSyncState(
+    delayMs: row?.delayMs ?? 0,
+    delayAt: row?.delayAt ?? 0,
+    audioTrackId: row?.audioTrackId,
+    audioTrackAt: row?.audioTrackAt ?? 0,
+    secondarySubtitleSource: row?.secondarySubtitle,
+    secondarySubtitleAt: row?.secondarySubtitleAt ?? 0,
+    secondaryDelayMs: row?.secondaryDelayMs,
+    secondaryDelayAt: row?.secondaryDelayAt ?? 0,
+    completedAt: completedAt,
+    completedMarkedAt: completedMarkedAt,
+  );
+
+  /// 写主字幕调轴与它的戳（[atMs] 缺省 = 现在）。返回盖下的戳。
+  Future<int> stampDelay(String videoUid, int delayMs, {int? atMs}) async {
+    final int at = atMs ?? _now();
+    await _db.patchVideoPlaybackSettings(
+      videoUid,
+      VideoPlaybackSettingsCompanion(
+        delayMs: Value<int?>(delayMs),
+        delayAt: Value<int>(at),
+      ),
+    );
+    return at;
+  }
+
+  /// 写音轨选择与它的戳；[audioTrackId] null = 显式清除（跟随默认轨）。返回盖下的戳。
+  Future<int> stampAudioTrack(
+    String videoUid,
+    String? audioTrackId, {
+    int? atMs,
+  }) async {
+    final int at = atMs ?? _now();
+    await _db.patchVideoPlaybackSettings(
+      videoUid,
+      VideoPlaybackSettingsCompanion(
+        audioTrackId: Value<String?>(audioTrackId),
+        audioTrackAt: Value<int>(at),
+      ),
+    );
+    return at;
+  }
+
+  /// 写副字幕来源与它的戳；[source] null = 显式清除。返回盖下的戳。
+  Future<int> stampSecondarySubtitle(
+    String videoUid,
+    String? source, {
+    int? atMs,
+  }) async {
+    final int at = atMs ?? _now();
+    await _db.patchVideoPlaybackSettings(
+      videoUid,
+      VideoPlaybackSettingsCompanion(
+        secondarySubtitle: Value<String?>(source),
+        secondarySubtitleAt: Value<int>(at),
+      ),
+    );
+    return at;
+  }
+
+  /// 写副字幕独立调轴与它的戳；[delayMs] null = 回到跟随主字幕（显式清除）。返回盖下的戳。
+  Future<int> stampSecondaryDelay(
+    String videoUid,
+    int? delayMs, {
+    int? atMs,
+  }) async {
+    final int at = atMs ?? _now();
+    await _db.patchVideoPlaybackSettings(
+      videoUid,
+      VideoPlaybackSettingsCompanion(
+        secondaryDelayMs: Value<int?>(delayMs),
+        secondaryDelayAt: Value<int>(at),
+      ),
+    );
+    return at;
+  }
+
+  /// 记住的音量：作为合集某一集打开时系列值优先，回退本条目值；都没有 null（跟随全局）。
+  Future<double?> volume({required String videoUid, int? collectionId}) async {
+    if (collectionId != null) {
+      final double? series = (await _db.getVideoCollectionPlaybackSettings(
+        collectionId,
+      ))?.volume;
+      if (series != null) return series;
+    }
+    return (await row(videoUid))?.volume;
+  }
+
+  /// 记住音量：作为合集某一集打开时写**系列**（全系列共享），单视频写本条目。
+  Future<void> setVolume({
+    required String videoUid,
+    int? collectionId,
+    required double value,
+  }) => collectionId == null
+      ? _db.patchVideoPlaybackSettings(
+          videoUid,
+          VideoPlaybackSettingsCompanion(volume: Value<double?>(value)),
+        )
+      : _db.patchVideoCollectionPlaybackSettings(
+          collectionId,
+          VideoCollectionPlaybackSettingsCompanion(
+            volume: Value<double?>(value),
+          ),
+        );
+
+  /// 记住的倍速（读取口径同 [volume]）。
+  Future<double?> speed({required String videoUid, int? collectionId}) async {
+    if (collectionId != null) {
+      final double? series = (await _db.getVideoCollectionPlaybackSettings(
+        collectionId,
+      ))?.speed;
+      if (series != null) return series;
+    }
+    return (await row(videoUid))?.speed;
+  }
+
+  /// 记住倍速（写入口径同 [setVolume]）。
+  Future<void> setSpeed({
+    required String videoUid,
+    int? collectionId,
+    required double value,
+  }) => collectionId == null
+      ? _db.patchVideoPlaybackSettings(
+          videoUid,
+          VideoPlaybackSettingsCompanion(speed: Value<double?>(value)),
+        )
+      : _db.patchVideoCollectionPlaybackSettings(
+          collectionId,
+          VideoCollectionPlaybackSettingsCompanion(
+            speed: Value<double?>(value),
+          ),
+        );
+
+  /// 「记住每部作品的方向」记下的方向（`landscape` / `portrait`）；没记过 null。
+  Future<String?> orientation(String videoUid) async =>
+      (await row(videoUid))?.orientation;
+
+  /// 记下这部作品的方向。
+  Future<void> setOrientation(String videoUid, String value) =>
+      _db.patchVideoPlaybackSettings(
+        videoUid,
+        VideoPlaybackSettingsCompanion(orientation: Value<String?>(value)),
+      );
+
+  /// 弹幕绑定的剧集 id；没绑定 null。
+  Future<int?> danmakuEpisodeId(String videoUid) async {
+    final int? id = (await row(videoUid))?.danmakuEpisodeId;
+    return id != null && id > 0 ? id : null;
+  }
+
+  /// 记下弹幕绑定的剧集 id。
+  Future<void> setDanmakuEpisodeId(String videoUid, int episodeId) =>
+      _db.patchVideoPlaybackSettings(
+        videoUid,
+        VideoPlaybackSettingsCompanion(
+          danmakuEpisodeId: Value<int?>(episodeId > 0 ? episodeId : null),
+        ),
+      );
+}

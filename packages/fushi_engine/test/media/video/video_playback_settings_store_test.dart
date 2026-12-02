@@ -1,0 +1,109 @@
+import 'package:drift/native.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show VideoPlaybackSyncState;
+import 'package:test/test.dart';
+
+/// 逐条视频播放设置（F5b 起存 `video_playback_settings` /
+/// `video_collection_playback_settings`，取代 `video_remote_*` / `video_volume_` /
+/// `video_speed_` / `video_orientation::` / `video_danmaku_episode/` 偏好键族）。
+void main() {
+  late FushiDatabase db;
+  late VideoPlaybackSettingsStore store;
+
+  setUp(() {
+    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    store = VideoPlaybackSettingsStore(db);
+  });
+
+  tearDown(() => db.close());
+
+  test('带戳四字段：值与戳同行写；null + 戳 = 显式清除', () async {
+    expect(await store.stampDelay('v', -1500, atMs: 100), 100);
+    await store.stampAudioTrack('v', '3', atMs: 200);
+    await store.stampSecondarySubtitle('v', 'embedded:2', atMs: 300);
+    await store.stampSecondaryDelay('v', 250, atMs: 400);
+    VideoPlaybackSyncState s = VideoPlaybackSettingsStore.stampedOf(
+      await store.row('v'),
+    );
+    expect(s.delayMs, -1500);
+    expect(s.delayAt, 100);
+    expect(s.audioTrackId, '3');
+    expect(s.audioTrackAt, 200);
+    expect(s.secondarySubtitleSource, 'embedded:2');
+    expect(s.secondarySubtitleAt, 300);
+    expect(s.secondaryDelayMs, 250);
+    expect(s.secondaryDelayAt, 400);
+
+    await store.stampSecondaryDelay('v', null, atMs: 500);
+    s = VideoPlaybackSettingsStore.stampedOf(await store.row('v'));
+    expect(s.secondaryDelayMs, isNull);
+    expect(s.secondaryDelayAt, 500, reason: '清除也带戳，跨设备 LWW 才收敛');
+    expect(s.delayMs, -1500, reason: '改一个字段不动别的字段');
+
+    final int stamped = await store.stampDelay('w', 10);
+    expect(stamped, greaterThan(0), reason: '缺省戳 = 现在');
+  });
+
+  test('没有行时的同步状态是全空无戳', () async {
+    final VideoPlaybackSyncState s = VideoPlaybackSettingsStore.stampedOf(
+      await store.row('none'),
+      completedAt: 7,
+      completedMarkedAt: 8,
+    );
+    expect(s.delayMs, 0);
+    expect(s.delayAt, 0);
+    expect(s.audioTrackId, isNull);
+    expect(s.secondaryDelayMs, isNull);
+    expect(s.completedAt, 7);
+    expect(s.completedMarkedAt, 8);
+  });
+
+  test('音量 / 倍速：合集里读写系列值，读时回退本集值；单视频只读本条目', () async {
+    final int cid = await db.createMediaCollection('S');
+    await store.setVolume(videoUid: 'ep1', value: 40);
+    expect(
+      await store.volume(videoUid: 'ep1', collectionId: cid),
+      40,
+      reason: '系列值缺省回退本集值',
+    );
+    await store.setVolume(videoUid: 'ep1', collectionId: cid, value: 70);
+    expect(await store.volume(videoUid: 'ep2', collectionId: cid), 70);
+    expect(await store.volume(videoUid: 'ep1'), 40, reason: '单视频不读系列值');
+    expect((await store.row('ep2'))?.volume, isNull, reason: '合集里写只写系列，不写本集');
+
+    await store.setSpeed(videoUid: 'ep1', collectionId: cid, value: 1.5);
+    expect(await store.speed(videoUid: 'ep2', collectionId: cid), 1.5);
+    expect(await store.speed(videoUid: 'ep2'), isNull);
+  });
+
+  test('方向与弹幕绑定', () async {
+    expect(await store.orientation('v'), isNull);
+    await store.setOrientation('v', 'portrait');
+    expect(await store.orientation('v'), 'portrait');
+
+    expect(await store.danmakuEpisodeId('v'), isNull);
+    await store.setDanmakuEpisodeId('v', 1234);
+    expect(await store.danmakuEpisodeId('v'), 1234);
+    await store.setDanmakuEpisodeId('v', 0);
+    expect(await store.danmakuEpisodeId('v'), isNull);
+    expect(await store.orientation('v'), 'portrait');
+  });
+
+  test('写退役的旧偏好键直接抛错（不留双轨）', () async {
+    for (final String key in <String>[
+      'video_remote_delay_v',
+      'video_volume_v',
+      'video_speed_collection_1',
+      'video_orientation::v',
+      'video_danmaku_episode/v',
+    ]) {
+      await expectLater(
+        db.setPref(key, 'i:1'),
+        throwsA(isA<StateError>()),
+        reason: key,
+      );
+    }
+  });
+}

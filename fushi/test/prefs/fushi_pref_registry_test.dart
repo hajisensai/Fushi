@@ -147,14 +147,9 @@ void main() {
             'audiobook_speed_$id',
             'audiobook_delay_$id',
             rename,
-            'video_watch_coverage_$id',
-            'video_volume_$id',
-            'video_speed_$id',
             'video_remote_position_$id',
             'video_remote_position_at_$id',
             'video_duration_ms_$id',
-            'spread_match:$id',
-            'tts_resume_$id',
             'bookmarks_$id',
           ]) {
             expect(
@@ -174,13 +169,8 @@ void main() {
       test('随 Profile 可同步的内容键族：名字里带 Windows / server / path 的那一条照样同步', () {
         for (final String id in ids) {
           for (final String key in <String>[
-            'video_watch_coverage_$id',
-            'video_volume_$id',
-            'video_speed_$id',
             'video_remote_position_$id',
             'video_duration_ms_$id',
-            'music_lyric_coverage_$id',
-            'tts_resume_$id',
           ]) {
             expect(PortableSettingsPolicy.isPortable(key), isTrue, reason: key);
           }
@@ -189,9 +179,6 @@ void main() {
 
       test('运行时段是本机路径的键族整族声明成不同步（不靠形状切出 exe）', () {
         for (final String key in <String>[
-          r'gal_capture_memory::d:\games\yurialice\yurialice.exe',
-          r'gal_capture_memory::d:\games\no extension here',
-          r'gal_lookup_surface_v1::c:\games\atri\atri.exe',
           'srt_book_audio_missing_dismissed_book-1',
           'srt_book_detached_audio_paths_book-1',
         ]) {

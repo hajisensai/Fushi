@@ -164,6 +164,11 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     // 本地字段先从 sweep 开头的偏好快照取（零查询）：两端每个字段的戳都相等（既
     // 不推也不写回）就跳过；否则照旧逐字段重读本地再判定、落地——快照只用来
     // 跳过，从不用来写（此前每个视频每轮固定 8 次偏好查询）。
+    final VideoPlaybackSettingsStore playbackStore = VideoPlaybackSettingsStore(
+      _db,
+    );
+    final Map<String, VideoPlaybackSettingsRow> playbackRows =
+        await playbackStore.rows(localUids);
     for (final String uid in localUids) {
       final RemoteVideoInfo? info = hostById[uid];
       if (info == null) continue;
@@ -172,6 +177,7 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         if (!_videoPlaybackNeedsSync(
           await _readVideoPlaybackState(
             uid,
+            playbackRows[uid],
             (String key) async => allPrefs[key],
           ),
           host,
@@ -180,6 +186,7 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
         }
         final VideoPlaybackSyncState local = await _readVideoPlaybackState(
           uid,
+          await playbackStore.row(uid),
           _db.getPref,
         );
 
@@ -203,37 +210,28 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
           host,
         );
         if (merged.delayAt != local.delayAt) {
-          await _db.setPrefTyped<int>(
-            videoRemoteDelayPrefKey(uid),
+          await playbackStore.stampDelay(
+            uid,
             merged.delayMs,
-          );
-          await _db.setPrefTyped<int>(
-            videoRemoteDelayAtPrefKey(uid),
-            merged.delayAt,
+            atMs: merged.delayAt,
           );
           if (hasRow) await _db.updateVideoBookDelayMs(uid, merged.delayMs);
         }
         if (merged.audioTrackAt != local.audioTrackAt) {
-          await _db.setPrefTyped<String>(
-            videoRemoteAudioTrackPrefKey(uid),
-            merged.audioTrackId ?? '',
-          );
-          await _db.setPrefTyped<int>(
-            videoRemoteAudioTrackAtPrefKey(uid),
-            merged.audioTrackAt,
+          await playbackStore.stampAudioTrack(
+            uid,
+            merged.audioTrackId,
+            atMs: merged.audioTrackAt,
           );
           if (hasRow) {
             await _db.updateVideoBookAudioTrackId(uid, merged.audioTrackId);
           }
         }
         if (merged.secondarySubtitleAt != local.secondarySubtitleAt) {
-          await _db.setPrefTyped<String>(
-            videoRemoteSecondarySubtitlePrefKey(uid),
-            merged.secondarySubtitleSource ?? '',
-          );
-          await _db.setPrefTyped<int>(
-            videoRemoteSecondarySubtitleAtPrefKey(uid),
-            merged.secondarySubtitleAt,
+          await playbackStore.stampSecondarySubtitle(
+            uid,
+            merged.secondarySubtitleSource,
+            atMs: merged.secondarySubtitleAt,
           );
           if (hasRow) {
             await _db.updateVideoBookSecondarySubtitleSource(
@@ -243,13 +241,10 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
           }
         }
         if (merged.secondaryDelayAt != local.secondaryDelayAt) {
-          await _db.setPrefTyped<String>(
-            videoRemoteSecondaryDelayPrefKey(uid),
-            merged.secondaryDelayMs?.toString() ?? '',
-          );
-          await _db.setPrefTyped<int>(
-            videoRemoteSecondaryDelayAtPrefKey(uid),
-            merged.secondaryDelayAt,
+          await playbackStore.stampSecondaryDelay(
+            uid,
+            merged.secondaryDelayMs,
+            atMs: merged.secondaryDelayAt,
           );
           if (hasRow) {
             await _db.updateVideoBookSecondaryDelayMs(
@@ -285,13 +280,15 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     }
   }
 
-  /// 读本端某视频的播放偏好（调轴 / 音轨 / 副字幕源 / 副字幕调轴 + 各自戳）。
+  /// 读本端某视频的播放偏好（调轴 / 音轨 / 副字幕源 / 副字幕调轴 + 各自戳，取自
+  /// [row]）与看完标记镜像。
   ///
-  /// [readRaw] 返回偏好原始串（缺失 null）：sweep 先传偏好快照的查表做「是否
-  /// 需要同步」的判定，需要时再传 [FushiDatabase.getPref] 重读。解码与
+  /// [readRaw] 返回看完标记键的偏好原始串（缺失 null）：sweep 先传偏好快照的查表做
+  /// 「是否需要同步」的判定，需要时再传 [FushiDatabase.getPref] 重读。解码与
   /// [FushiDatabase.getPrefTyped] 同口径。
   Future<VideoPlaybackSyncState> _readVideoPlaybackState(
     String uid,
+    VideoPlaybackSettingsRow? row,
     Future<String?> Function(String key) readRaw,
   ) async {
     Future<int> readInt(String key) async {
@@ -299,29 +296,8 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
       return raw == null ? 0 : PrefCodec.decode<int>(raw, 0);
     }
 
-    Future<String> readString(String key) async {
-      final String? raw = await readRaw(key);
-      return raw == null ? '' : PrefCodec.decode<String>(raw, '');
-    }
-
-    String? nullableStr(String raw) => raw.isEmpty ? null : raw;
-    return VideoPlaybackSyncState(
-      delayMs: await readInt(videoRemoteDelayPrefKey(uid)),
-      delayAt: await readInt(videoRemoteDelayAtPrefKey(uid)),
-      audioTrackId: nullableStr(
-        await readString(videoRemoteAudioTrackPrefKey(uid)),
-      ),
-      audioTrackAt: await readInt(videoRemoteAudioTrackAtPrefKey(uid)),
-      secondarySubtitleSource: nullableStr(
-        await readString(videoRemoteSecondarySubtitlePrefKey(uid)),
-      ),
-      secondarySubtitleAt: await readInt(
-        videoRemoteSecondarySubtitleAtPrefKey(uid),
-      ),
-      secondaryDelayMs: int.tryParse(
-        await readString(videoRemoteSecondaryDelayPrefKey(uid)),
-      ),
-      secondaryDelayAt: await readInt(videoRemoteSecondaryDelayAtPrefKey(uid)),
+    return VideoPlaybackSettingsStore.stampedOf(
+      row,
       completedAt: switch (await readInt(videoRemoteCompletedPrefKey(uid))) {
         final int ms when ms > 0 => ms,
         _ => null,

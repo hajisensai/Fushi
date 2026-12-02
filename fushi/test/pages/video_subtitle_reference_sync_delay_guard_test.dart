@@ -90,7 +90,7 @@ void main() {
     expect(guard, greaterThan(0));
     expect(body.indexOf('updateCollectionSubtitleDelayMs'), greaterThan(guard));
     expect(body.indexOf('updateDelayMs(bookUid'), greaterThan(guard));
-    expect(body.indexOf('videoRemoteDelayPrefKey'), greaterThan(guard));
+    expect(body.indexOf('_playbackSettings.stampDelay('), greaterThan(guard));
   });
 
   test('手动入口：登记对齐产物后导入并重算；抽轨 / 确认后换了集就不落结果', () {

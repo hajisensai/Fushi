@@ -82,6 +82,7 @@ part 'database_media_link_ai_verdicts.part.dart';
 part 'database_people.part.dart';
 part 'database_ai_agent.part.dart';
 part 'database_favorite_sentences.part.dart';
+part 'database_state_tables.part.dart';
 
 /// 开库被**按类型拒绝**的异常（降级、低于最低版本、主库坏了、v183 升级被拒……）的共同
 /// 标记。app 层按具体类型分派各自的专屏 / 提示，所以这类异常必须以原类型到达调用方：
@@ -1307,7 +1308,8 @@ class FushiDatabase extends _$FushiDatabase
         _FushiDbPeople,
         _FushiDbAiAgent,
         _FushiDbItemScrape,
-        _FushiDbFavoriteSentences {
+        _FushiDbFavoriteSentences,
+        _FushiDbStateTables {
   /// [isMainProcess] gates the TODO-905 sidecar rebuild: the main app passes
   /// the default `true` (it may physically delete a poisoned `-wal`/`-shm`),
   /// while the separate `:popup` process passes `false` so it backs off on an

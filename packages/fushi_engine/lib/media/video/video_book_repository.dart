@@ -29,16 +29,11 @@ import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show
-        videoRemoteAudioTrackAtPrefKey,
-        videoRemoteAudioTrackPrefKey,
         videoRemoteCompletedAtPrefKey,
         videoRemoteCompletedPrefKey,
-        videoRemoteDelayAtPrefKey,
-        videoRemoteDelayPrefKey,
         videoRemotePositionAtPrefKey,
-        videoRemotePositionPrefKey,
-        videoRemoteSecondaryDelayAtPrefKey,
-        videoRemoteSecondaryDelayPrefKey;
+        videoRemotePositionPrefKey;
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
@@ -148,6 +143,9 @@ class VideoBookRepository {
   const VideoBookRepository(this._db);
 
   final FushiDatabase _db;
+
+  VideoPlaybackSettingsStore get _playbackSettings =>
+      VideoPlaybackSettingsStore(_db);
 
   /// 本仓库读写的库实例。后台写手经它登记后台工作
   /// （[FushiDatabase.runBackgroundWork]，换库的生命周期边界）。
@@ -1320,47 +1318,36 @@ class VideoBookRepository {
   /// 写这里，全系列共享；null=清除（加载回退各集 per-book / libmpv 默认）。
   ///
   /// 互联 LWW 盖戳（播放偏好同步泛化批）：与 [updateCollectionSubtitleDelayMs]
-  /// 同纪律，把值 + now 镜像进每个视频成员的 `video_remote_audio_track_` 键对。
+  /// 同纪律，把值 + now 镜像进每个视频成员的逐条播放设置（`video_playback_settings` 带戳字段）。
   Future<void> updateCollectionAudioTrackId(
     int collectionId,
     String? audioTrackId,
   ) async {
     await _db.updateMediaCollectionAudioTrackId(collectionId, audioTrackId);
     if (audioTrackId == null) return;
-    await _stampCollectionMemberPrefs(
-      collectionId,
-      valueKeyOf: videoRemoteAudioTrackPrefKey,
-      atKeyOf: videoRemoteAudioTrackAtPrefKey,
-      value: audioTrackId,
-    );
-  }
-
-  /// 把系列级播放偏好的值 + now 镜像进合集全体视频成员的互联 LWW 键对（内部
-  /// 共享骨架；见 [updateCollectionSubtitleDelayMs] 的动机注释）。
-  Future<void> _stampCollectionMemberPrefs(
-    int collectionId, {
-    required String Function(String uid) valueKeyOf,
-    required String Function(String uid) atKeyOf,
-    required String value,
-  }) async {
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    for (final MediaCollectionItemRow item in await _db.getCollectionItems(
-      collectionId,
-    )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      await _db.setPrefTyped<String>(valueKeyOf(item.entryKey), value);
-      await _db.setPrefTyped<int>(atKeyOf(item.entryKey), nowMs);
+    for (final String uid in await _collectionVideoMemberUids(collectionId)) {
+      await _playbackSettings.stampAudioTrack(uid, audioTrackId, atMs: nowMs);
     }
   }
+
+  /// 合集全体视频成员的 uid（系列级播放偏好镜像进各成员的互联 LWW 字段用）。
+  Future<List<String>> _collectionVideoMemberUids(int collectionId) async =>
+      <String>[
+        for (final MediaCollectionItemRow item in await _db.getCollectionItems(
+          collectionId,
+        ))
+          if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+      ];
 
   /// 更新系列（合集）级字幕调轴（音画延迟毫秒，schema v52，同系列调轴记忆）。合集内
   /// 任一集调轴写这里，全系列共享；null=清除（加载回退各集 per-book / 0）。
   ///
   /// 互联 LWW 盖戳（BUG-1620 系列级半边）：系列级调轴对**全体成员**生效，故把
-  /// 值 + now 镜像进每个视频成员的 `video_remote_delay_` prefs 对——host 侧
+  /// 值 + now 镜像进每个视频成员的逐条播放设置（带戳字段）——host 侧
   /// getVideoDelay / 清单以带戳值参与「严格较新者胜」，否则对端上报过一次后，本机
   /// 的系列级调轴（col 无戳恒 0）对那台设备永远传不出去。null（清除）只清系列级
-  /// 列、不动 prefs（清除语义 = 回退 per-book，成员 prefs 里的历史带戳值仍是
+  /// 列、不动成员行（清除语义 = 回退 per-book，成员行里的历史带戳值仍是
   /// 「最后一次实际调轴」的事实）。
   Future<void> updateCollectionSubtitleDelayMs(
     int collectionId,
@@ -1369,18 +1356,8 @@ class VideoBookRepository {
     await _db.updateMediaCollectionSubtitleDelayMs(collectionId, delayMs);
     if (delayMs == null) return;
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    for (final MediaCollectionItemRow item in await _db.getCollectionItems(
-      collectionId,
-    )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      await _db.setPrefTyped<int>(
-        videoRemoteDelayPrefKey(item.entryKey),
-        delayMs,
-      );
-      await _db.setPrefTyped<int>(
-        videoRemoteDelayAtPrefKey(item.entryKey),
-        nowMs,
-      );
+    for (final String uid in await _collectionVideoMemberUids(collectionId)) {
+      await _playbackSettings.stampDelay(uid, delayMs, atMs: nowMs);
     }
   }
 
@@ -1397,12 +1374,10 @@ class VideoBookRepository {
       collectionId,
       delayMs,
     );
-    await _stampCollectionMemberPrefs(
-      collectionId,
-      valueKeyOf: videoRemoteSecondaryDelayPrefKey,
-      atKeyOf: videoRemoteSecondaryDelayAtPrefKey,
-      value: delayMs?.toString() ?? '',
-    );
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
+    for (final String uid in await _collectionVideoMemberUids(collectionId)) {
+      await _playbackSettings.stampSecondaryDelay(uid, delayMs, atMs: nowMs);
+    }
   }
 
   /// 更新视频封面图绝对路径（书架/视频库长按菜单手动设置封面）。

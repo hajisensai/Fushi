@@ -592,7 +592,6 @@ void main() {
       'audiobook_pos_at_token-ring',
       'audiobook_speed_Password Recovery 101',
       'src:reader_fushi:override_title://fushi://book/The Secret Garden',
-      'video_watch_coverage_video/My Secret Password - S01E01',
       'bookmarks_The Secret Garden',
     ]) {
       expect(

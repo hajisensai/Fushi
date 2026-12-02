@@ -405,8 +405,8 @@ extension _VideoWebSource on _VideoFushiPageState {
     _setLoadingPhase(_VideoLoadPhase.connecting);
     _delayMs = row.delayMs;
     _secondaryDelayMs = row.secondaryDelayMs;
-    _playbackSpeed = _readPersistedSpeed();
-    _playbackVolume = _readPersistedVolume();
+    _playbackSpeed = await _readPersistedSpeed();
+    _playbackVolume = await _readPersistedVolume();
     _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
     _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
     _controlLayoutNotifier.value = appModel.videoControlLayout;

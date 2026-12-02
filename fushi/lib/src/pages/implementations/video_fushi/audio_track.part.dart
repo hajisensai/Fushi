@@ -73,9 +73,8 @@ extension _VideoAudioTrack on _VideoFushiPageState {
     final int? collectionId = widget.playlistCollectionId;
     await _saveReviewableChoice(_ReviewChoiceKind.audioTrack, () async {
       if (remote) {
-        final int nowMs = await _stampRemoteStringPref(
-          videoRemoteAudioTrackPrefKey(uid),
-          videoRemoteAudioTrackAtPrefKey(uid),
+        final int nowMs = await _playbackSettings.stampAudioTrack(
+          uid,
           track.id,
         );
         _pushRemotePlayback(
@@ -93,11 +92,7 @@ extension _VideoAudioTrack on _VideoFushiPageState {
           await widget.repo.updateAudioTrackId(bookUid, track.id);
           // 本机镜像盖戳（互联 LWW 载体）：否则对端上报过一次后，本机选轨（row
           // 无戳恒 0）永远输给旧戳、再也传不出去。
-          await _stampRemoteStringPref(
-            videoRemoteAudioTrackPrefKey(bookUid),
-            videoRemoteAudioTrackAtPrefKey(bookUid),
-            track.id,
-          );
+          await _playbackSettings.stampAudioTrack(bookUid, track.id);
         }
       }
     });

@@ -305,7 +305,7 @@ class Repo {
     expect(
       patterns.keys,
       containsAll(<String>[
-        'video_danmaku_episode/*',
+        'srs_day_rollover_pending::*',
         'audiobook_pos_*',
         'bookmarks_*',
         'video_duration_ms_*',

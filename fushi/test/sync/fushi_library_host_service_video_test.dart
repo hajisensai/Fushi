@@ -466,12 +466,12 @@ void main() {
         const VideoPlaybackSyncState(delayMs: 1234, delayAt: 1700000000000),
       );
       expect(
-        await db.getPrefTyped<int>(videoRemoteDelayPrefKey('video/ghost'), 0),
+        ((await db.getVideoPlaybackSettings('video/ghost'))?.delayMs ?? 0),
         0,
         reason: '存在性闸门：任意 id 上报不得写出孤儿 prefs',
       );
       expect(
-        await db.getPrefTyped<int>(videoRemoteDelayAtPrefKey('video/ghost'), 0),
+        ((await db.getVideoPlaybackSettings('video/ghost'))?.delayAt ?? 0),
         0,
       );
     });

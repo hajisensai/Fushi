@@ -14,17 +14,13 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 
-import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi_core/fushi_core.dart' show DatabaseWorkCancelledException;
+import 'package:fushi_core/fushi_core.dart'
+    show DatabaseWorkCancelledException, FushiDatabase;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 
 /// 一次域检查。抛异常 = 这轮没查成（网络不通、源挂了），调度器吞掉并照常记时刻
 /// ——不记的话每个 tick 都会重试，网络一断就是一场对源站的连击。
 typedef UpdateProbe = Future<void> Function();
-
-/// 某个域上次检查完成的时刻（毫秒）落这个偏好键。
-String updateLastCheckPrefKey(UpdateFeedKind kind) =>
-    'updates_last_check_${kind.dbValue}';
 
 /// 调度器的域开关（[UpdateCheckScheduler.isKindEnabled] 的生产接线）。
 ///
@@ -42,14 +38,14 @@ bool Function(UpdateFeedKind) updateCheckKindGate({
 
 class UpdateCheckScheduler {
   UpdateCheckScheduler({
-    required PreferencesRepository prefs,
+    required FushiDatabase db,
     required Map<UpdateFeedKind, UpdateProbe> probes,
     required bool Function(UpdateFeedKind) isKindEnabled,
     this.intervals = kDefaultUpdateCheckIntervals,
     this.tick = const Duration(minutes: 30),
     Set<UpdateFeedKind> dueOnStart = const <UpdateFeedKind>{},
     DateTime Function() now = DateTime.now,
-  }) : _prefs = prefs,
+  }) : _db = db,
        _dueOnStart = <UpdateFeedKind>{...dueOnStart},
        _probes = probes,
        _isKindEnabled = isKindEnabled,
@@ -69,7 +65,8 @@ class UpdateCheckScheduler {
         UpdateFeedKind.appRelease: Duration(hours: 24),
       };
 
-  final PreferencesRepository _prefs;
+  /// 各域上次检查完成的时刻落 `update_feed_checks`（第 3 批 F5b 从偏好键搬来）。
+  final FushiDatabase _db;
   final Map<UpdateFeedKind, UpdateProbe> _probes;
   final bool Function(UpdateFeedKind) _isKindEnabled;
   final Map<UpdateFeedKind, Duration> intervals;
@@ -123,7 +120,7 @@ class UpdateCheckScheduler {
     for (final MapEntry<UpdateFeedKind, UpdateProbe> entry in _probes.entries) {
       final UpdateFeedKind kind = entry.key;
       if (!_isKindEnabled(kind)) continue;
-      if (!_dueOnStart.remove(kind) && !isDue(kind)) continue;
+      if (!_dueOnStart.remove(kind) && !await isDue(kind)) continue;
       try {
         await entry.value();
       } on DatabaseWorkCancelledException {
@@ -136,22 +133,15 @@ class UpdateCheckScheduler {
         );
       }
       // 成败都记：失败也算「这一轮问过了」，否则断网时每个 tick 都重试。
-      await _prefs.setPref(
-        updateLastCheckPrefKey(kind),
-        _now().millisecondsSinceEpoch,
-      );
+      await _recordChecked(kind);
     }
   }
 
   /// 这个域到点了吗。没有记录过 = 到点（第一次运行就该查一次）。
-  bool isDue(UpdateFeedKind kind) {
+  Future<bool> isDue(UpdateFeedKind kind) async {
     final Duration? interval = intervals[kind];
     if (interval == null) return false;
-    final Object? raw = _prefs.getPref(
-      updateLastCheckPrefKey(kind),
-      defaultValue: 0,
-    );
-    final int last = raw is int ? raw : 0;
+    final int last = await _db.getUpdateFeedLastCheckedAt(kind.dbValue) ?? 0;
     if (last <= 0) return true;
     return _now().millisecondsSinceEpoch - last >= interval.inMilliseconds;
   }
@@ -172,8 +162,6 @@ class UpdateCheckScheduler {
     await _recordChecked(kind);
   }
 
-  Future<void> _recordChecked(UpdateFeedKind kind) => _prefs.setPref(
-    updateLastCheckPrefKey(kind),
-    _now().millisecondsSinceEpoch,
-  );
+  Future<void> _recordChecked(UpdateFeedKind kind) => _db
+      .setUpdateFeedLastCheckedAt(kind.dbValue, _now().millisecondsSinceEpoch);
 }

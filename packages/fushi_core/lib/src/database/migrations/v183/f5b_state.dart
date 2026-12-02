@@ -1,0 +1,715 @@
+/// `f5b/state`：其余状态键族搬出偏好表（设计 §3.5 第二步、§10.1 第 3 条拍板）。
+///
+/// 搬哪些族、搬去哪张表由 [kF5bStateFamilies] 一处登记，退役名单
+/// （`retired_pref_families.dart`）从它派生——搬了就退役，退役的一定有段在搬。
+///
+/// 语义（集成方按用户授权代拍，记在 `batch3_tables.dart` F5b 段注释与拍板台
+/// `design-b3-f5b-backup-sync`）：新表都**不随 Profile**。来源有两处：
+/// - `preferences`：当前 Profile 的值（活值），优先；
+/// - `profile_settings`（`category = 'pref'`）里**其它** Profile 的快照：只补活值没有的
+///   空缺。带戳字段（调轴 / 音轨 / 副字幕 / 副字幕调轴）补缺时取戳最新的那份；其余按
+///   Profile id 升序取第一份。当前 Profile 自己的快照是切走时的旧副本，不参与。
+///
+/// 值按 v182 写入方的真实编码解码（带 `PrefCodec` 标签的与裸串都认）；解不出来的值丢弃
+/// 并计数（`detail_json`），不抛。最后把这些族的键从 `preferences` 与 `profile_settings`
+/// （全部 Profile）里删掉，`z99/verify` 兜底断言零残留。
+///
+/// 段排在 `d2/paths` 之前：副字幕源里的本地字幕路径（`video_playback_settings.
+/// secondary_subtitle`）由 d2 在新表里一并改写成 `StoredPath` 形态。
+library;
+
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
+
+import '../../database.dart';
+import '../../pref_codec.dart';
+import 'segment.dart';
+
+/// F5b 搬走的一个键族。
+final class F5bStateFamily {
+  const F5bStateFamily(this.prefix, this.table);
+
+  /// 键前缀（`airing_calendar_` 族在 v182 只有一个键 `airing_calendar_cache`）。
+  final String prefix;
+
+  /// 取代它的表。
+  final String table;
+}
+
+/// F5b 搬走的全部键族（唯一登记；退役名单从这里派生）。
+///
+/// 每个前缀都覆盖它的 `_at_` 戳孪生键与 `_collection_` 系列变体（同前缀开头）。
+const List<F5bStateFamily> kF5bStateFamilies = <F5bStateFamily>[
+  F5bStateFamily('video_remote_delay_', 'video_playback_settings'),
+  F5bStateFamily('video_remote_audio_track_', 'video_playback_settings'),
+  F5bStateFamily('video_remote_secondary_subtitle_', 'video_playback_settings'),
+  F5bStateFamily('video_remote_secondary_delay_', 'video_playback_settings'),
+  F5bStateFamily(
+    'video_volume_',
+    'video_playback_settings / video_collection_playback_settings',
+  ),
+  F5bStateFamily(
+    'video_speed_',
+    'video_playback_settings / video_collection_playback_settings',
+  ),
+  F5bStateFamily('video_orientation::', 'video_playback_settings'),
+  F5bStateFamily('video_danmaku_episode/', 'video_playback_settings'),
+  F5bStateFamily('video_watch_coverage_', 'media_play_coverage'),
+  F5bStateFamily('music_lyric_coverage_', 'media_play_coverage'),
+  F5bStateFamily('tts_resume_', 'tts_resume_points'),
+  F5bStateFamily('airing_calendar_', 'airing_calendar_cache'),
+  F5bStateFamily('updates_last_check_', 'update_feed_checks'),
+  F5bStateFamily('spread_match:', 'epub_spread_cache'),
+  F5bStateFamily('gal_capture_memory::', 'galgame_capture_memories'),
+  F5bStateFamily('gal_lookup_surface_v1::', 'galgame_lookup_surfaces'),
+];
+
+/// 一条偏好来源（活值或某个 Profile 的快照）。
+final class _Source {
+  _Source(this.profileId);
+
+  /// null = `preferences`（活值）。
+  final int? profileId;
+  final Map<String, String> values = <String, String>{};
+}
+
+/// 带戳字段的一份读数：[present] = 值键或戳键至少有一个（「设过 / 清过」）。
+final class _Stamped<T> {
+  const _Stamped(this.value, this.at);
+
+  final T? value;
+  final int at;
+}
+
+/// 一个来源里某条视频的读数。
+final class _VideoDraft {
+  _Stamped<int>? delay;
+  _Stamped<String>? audioTrack;
+  _Stamped<String>? secondarySubtitle;
+  _Stamped<int>? secondaryDelay;
+  double? volume;
+  double? speed;
+  String? orientation;
+  int? danmaku;
+}
+
+final class _CollectionDraft {
+  double? volume;
+  double? speed;
+}
+
+/// 段内的解码失败计数。
+final class _Counters {
+  final Map<String, int> dropped = <String, int>{};
+  final Map<String, int> moved = <String, int>{};
+
+  void drop(String family) => dropped[family] = (dropped[family] ?? 0) + 1;
+  void move(String table) => moved[table] = (moved[table] ?? 0) + 1;
+}
+
+/// `f5b/state` 的段体。
+Future<void> runF5bState(V183SegmentContext ctx) async {
+  final FushiDatabase db = ctx.db;
+  final _Counters counters = _Counters();
+  final String keyFilter = <String>[
+    for (final F5bStateFamily f in kF5bStateFamilies)
+      "substr(key, 1, ${f.prefix.length}) = '${_sqlEscape(f.prefix)}'",
+  ].join(' OR ');
+
+  final int? activeProfile = await _activeProfileId(db);
+  final _Source live = _Source(null);
+  for (final QueryRow row
+      in await db
+          .customSelect('SELECT key, value FROM preferences WHERE $keyFilter')
+          .get()) {
+    live.values[row.read<String>('key')] = row.read<String>('value');
+  }
+  final Map<int, _Source> snapshots = <int, _Source>{};
+  for (final QueryRow row
+      in await db
+          .customSelect(
+            'SELECT profile_id, key, value FROM profile_settings '
+            "WHERE category = 'pref' AND ($keyFilter) ORDER BY profile_id, id",
+          )
+          .get()) {
+    final int profileId = row.read<int>('profile_id');
+    if (profileId == activeProfile) continue;
+    snapshots.putIfAbsent(profileId, () => _Source(profileId)).values[row
+        .read<String>('key')] = row.read<String>(
+      'value',
+    );
+  }
+  // 活值在前，其余 Profile 按 id 升序（补缺的候选顺序）。
+  final List<_Source> sources = <_Source>[
+    live,
+    for (final int id in snapshots.keys.toList()..sort()) snapshots[id]!,
+  ];
+
+  final Set<int> collectionIds = <int>{
+    for (final QueryRow row
+        in await db.customSelect('SELECT id FROM media_collections').get())
+      row.read<int>('id'),
+  };
+
+  // 每个来源各自解析，之后按「活值优先、其余补缺」合并。
+  final List<Map<String, _VideoDraft>> videoBySource =
+      <Map<String, _VideoDraft>>[];
+  final List<Map<int, _CollectionDraft>> collectionBySource =
+      <Map<int, _CollectionDraft>>[];
+  final List<Map<(String, String), String>> coverageBySource =
+      <Map<(String, String), String>>[];
+  final List<Map<String, _TtsPoint>> ttsBySource = <Map<String, _TtsPoint>>[];
+  final List<_AiringRow?> airingBySource = <_AiringRow?>[];
+  final List<Map<String, int>> updatesBySource = <Map<String, int>>[];
+  final List<Map<String, String>> spreadBySource = <Map<String, String>>[];
+  final List<Map<String, String>> captureBySource = <Map<String, String>>[];
+  final List<Map<String, String>> surfaceBySource = <Map<String, String>>[];
+
+  for (final _Source source in sources) {
+    final _Parsed parsed = _parseSource(source, collectionIds, counters);
+    videoBySource.add(parsed.videos);
+    collectionBySource.add(parsed.collections);
+    coverageBySource.add(parsed.coverage);
+    ttsBySource.add(parsed.tts);
+    airingBySource.add(parsed.airing);
+    updatesBySource.add(parsed.updates);
+    spreadBySource.add(parsed.spread);
+    captureBySource.add(parsed.capture);
+    surfaceBySource.add(parsed.surface);
+  }
+
+  final int nowMs = DateTime.now().millisecondsSinceEpoch;
+
+  // ── video_playback_settings ──
+  final Set<String> videoUids = <String>{
+    for (final Map<String, _VideoDraft> m in videoBySource) ...m.keys,
+  };
+  for (final String uid in videoUids) {
+    final List<_VideoDraft> drafts = <_VideoDraft>[
+      for (final Map<String, _VideoDraft> m in videoBySource)
+        if (m[uid] case final _VideoDraft d) d,
+    ];
+    final _VideoDraft? liveDraft = videoBySource.first[uid];
+    _Stamped<T>? stamped<T>(_Stamped<T>? Function(_VideoDraft d) of) {
+      final _Stamped<T>? own = liveDraft == null ? null : of(liveDraft);
+      if (own != null) return own;
+      _Stamped<T>? best;
+      for (final _VideoDraft d in drafts) {
+        final _Stamped<T>? s = of(d);
+        if (s != null && (best == null || s.at > best.at)) best = s;
+      }
+      return best;
+    }
+
+    T? plain<T>(T? Function(_VideoDraft d) of) {
+      for (final _VideoDraft d in drafts) {
+        final T? v = of(d);
+        if (v != null) return v;
+      }
+      return null;
+    }
+
+    final _Stamped<int>? delay = stamped((d) => d.delay);
+    final _Stamped<String>? audio = stamped((d) => d.audioTrack);
+    final _Stamped<String>? secondary = stamped((d) => d.secondarySubtitle);
+    final _Stamped<int>? secondaryDelay = stamped((d) => d.secondaryDelay);
+    await db
+        .into(db.videoPlaybackSettings)
+        .insert(
+          VideoPlaybackSettingsCompanion.insert(
+            videoUid: uid,
+            delayMs: Value<int?>(delay?.value),
+            delayAt: Value<int>(delay?.at ?? 0),
+            audioTrackId: Value<String?>(audio?.value),
+            audioTrackAt: Value<int>(audio?.at ?? 0),
+            secondarySubtitle: Value<String?>(secondary?.value),
+            secondarySubtitleAt: Value<int>(secondary?.at ?? 0),
+            secondaryDelayMs: Value<int?>(secondaryDelay?.value),
+            secondaryDelayAt: Value<int>(secondaryDelay?.at ?? 0),
+            volume: Value<double?>(plain((d) => d.volume)),
+            speed: Value<double?>(plain((d) => d.speed)),
+            orientation: Value<String?>(plain((d) => d.orientation)),
+            danmakuEpisodeId: Value<int?>(plain((d) => d.danmaku)),
+            updatedAt: nowMs,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+    counters.move('video_playback_settings');
+  }
+
+  // ── video_collection_playback_settings ──
+  final Set<int> collections = <int>{
+    for (final Map<int, _CollectionDraft> m in collectionBySource) ...m.keys,
+  };
+  for (final int id in collections) {
+    double? pick(double? Function(_CollectionDraft d) of) {
+      for (final Map<int, _CollectionDraft> m in collectionBySource) {
+        final _CollectionDraft? d = m[id];
+        final double? v = d == null ? null : of(d);
+        if (v != null) return v;
+      }
+      return null;
+    }
+
+    await db
+        .into(db.videoCollectionPlaybackSettings)
+        .insert(
+          VideoCollectionPlaybackSettingsCompanion.insert(
+            collectionId: Value<int>(id),
+            volume: Value<double?>(pick((d) => d.volume)),
+            speed: Value<double?>(pick((d) => d.speed)),
+            updatedAt: nowMs,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+    counters.move('video_collection_playback_settings');
+  }
+
+  // ── 键值形态的表：活值优先，其余按来源顺序补缺 ──
+  Map<K, V> firstWins<K, V>(List<Map<K, V>> bySource) {
+    final Map<K, V> out = <K, V>{};
+    for (final Map<K, V> m in bySource) {
+      m.forEach((K k, V v) => out.putIfAbsent(k, () => v));
+    }
+    return out;
+  }
+
+  for (final MapEntry<(String, String), String> e in firstWins(
+    coverageBySource,
+  ).entries) {
+    await db
+        .into(db.mediaPlayCoverage)
+        .insert(
+          MediaPlayCoverageCompanion.insert(
+            mediaType: e.key.$1,
+            mediaUid: e.key.$2,
+            coverageJson: e.value,
+            updatedAt: nowMs,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+    counters.move('media_play_coverage');
+  }
+  for (final MapEntry<String, _TtsPoint> e in firstWins(ttsBySource).entries) {
+    await db
+        .into(db.ttsResumePoints)
+        .insert(
+          TtsResumePointsCompanion.insert(
+            bookKey: e.key,
+            section: e.value.section,
+            matchStart: e.value.matchStart,
+            offsetMs: e.value.offsetMs,
+            audioKey: e.value.audioKey,
+            updatedAt: nowMs,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+    counters.move('tts_resume_points');
+  }
+  // 放送日历缓存只留一份：活值，没有就取最先找到的快照。
+  final _AiringRow? airing = airingBySource.firstWhere(
+    (_AiringRow? r) => r != null,
+    orElse: () => null,
+  );
+  if (airing != null) {
+    await db
+        .into(db.airingCalendarCache)
+        .insert(
+          AiringCalendarCacheCompanion.insert(
+            signature: airing.signature,
+            fetchedAt: airing.fetchedAt,
+            episodesJson: airing.episodesJson,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+    counters.move('airing_calendar_cache');
+  }
+  for (final MapEntry<String, int> e in firstWins(updatesBySource).entries) {
+    await db
+        .into(db.updateFeedChecks)
+        .insert(
+          UpdateFeedChecksCompanion.insert(
+            feedKind: e.key,
+            lastCheckedAt: e.value,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+    counters.move('update_feed_checks');
+  }
+  for (final MapEntry<String, String> e in firstWins(spreadBySource).entries) {
+    await db
+        .into(db.epubSpreadCache)
+        .insert(
+          EpubSpreadCacheCompanion.insert(
+            bookId: e.key,
+            matchesJson: e.value,
+            analyzedAt: nowMs,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+    counters.move('epub_spread_cache');
+  }
+  for (final MapEntry<String, String> e in firstWins(captureBySource).entries) {
+    await db
+        .into(db.galgameCaptureMemories)
+        .insert(
+          GalgameCaptureMemoriesCompanion.insert(
+            exeKey: e.key,
+            memoryJson: e.value,
+            updatedAt: nowMs,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+    counters.move('galgame_capture_memories');
+  }
+  for (final MapEntry<String, String> e in firstWins(surfaceBySource).entries) {
+    await db
+        .into(db.galgameLookupSurfaces)
+        .insert(
+          GalgameLookupSurfacesCompanion.insert(
+            exeKey: e.key,
+            profileJson: e.value,
+            updatedAt: nowMs,
+          ),
+          mode: InsertMode.insertOrReplace,
+        );
+    counters.move('galgame_lookup_surfaces');
+  }
+
+  ctx.checkpoint('before-delete-keys');
+  await db.customStatement('DELETE FROM preferences WHERE $keyFilter');
+  await db.customStatement(
+    "DELETE FROM profile_settings WHERE category = 'pref' AND ($keyFilter)",
+  );
+
+  ctx.detail['moved'] = counters.moved;
+  if (counters.dropped.isNotEmpty) ctx.detail['dropped'] = counters.dropped;
+}
+
+String _sqlEscape(String s) => s.replaceAll("'", "''");
+
+Future<int?> _activeProfileId(FushiDatabase db) async {
+  final QueryRow? row = await db
+      .customSelect(
+        "SELECT value FROM preferences WHERE key = 'active_profile_id'",
+      )
+      .getSingleOrNull();
+  if (row == null) return null;
+  return _asInt(row.read<String>('value'));
+}
+
+/// 解码一条偏好值（带 `PrefCodec` 标签或裸串）。
+Object? _decode(String raw) => PrefCodec.decodeUntyped(raw);
+
+int? _asInt(String raw) {
+  final Object? v = _decode(raw);
+  if (v is int) return v;
+  if (v is double && v == v.truncateToDouble()) return v.toInt();
+  if (v is String) return int.tryParse(v.trim());
+  return null;
+}
+
+double? _asDouble(String raw) {
+  final Object? v = _decode(raw);
+  if (v is num) return v.toDouble();
+  if (v is String) return double.tryParse(v.trim());
+  return null;
+}
+
+/// 字符串形态的值：带 `s:` 标签的取载荷；没带标签的整串原样（不按数字猜——音轨 id
+/// `2` 这类值以前也是字符串）。
+String? _asString(String raw) {
+  if (raw.length >= 2 && raw[1] == ':') {
+    switch (raw[0]) {
+      case 's':
+        return raw.substring(2);
+      case 'z':
+        return null;
+      case 'i' || 'd' || 'b':
+        return raw.substring(2);
+      case 'j':
+        return null;
+    }
+  }
+  return raw;
+}
+
+/// JSON 文本（带 `s:` 标签或裸串）→ 解析结果；坏 JSON 返回 [_bad]。
+Object? _json(String raw) {
+  final String? text = _asString(raw);
+  if (text == null || text.isEmpty) return _bad;
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return _bad;
+  }
+}
+
+const Object _bad = Object();
+
+final class _TtsPoint {
+  const _TtsPoint(this.section, this.matchStart, this.offsetMs, this.audioKey);
+  final int section;
+  final int matchStart;
+  final int offsetMs;
+  final String audioKey;
+}
+
+final class _AiringRow {
+  const _AiringRow(this.signature, this.fetchedAt, this.episodesJson);
+  final String signature;
+  final int fetchedAt;
+  final String episodesJson;
+}
+
+final class _Parsed {
+  final Map<String, _VideoDraft> videos = <String, _VideoDraft>{};
+  final Map<int, _CollectionDraft> collections = <int, _CollectionDraft>{};
+  final Map<(String, String), String> coverage = <(String, String), String>{};
+  final Map<String, _TtsPoint> tts = <String, _TtsPoint>{};
+  _AiringRow? airing;
+  final Map<String, int> updates = <String, int>{};
+  final Map<String, String> spread = <String, String>{};
+  final Map<String, String> capture = <String, String>{};
+  final Map<String, String> surface = <String, String>{};
+}
+
+/// 带戳字段的四族：值键前缀、戳键前缀、值解码、写进草稿。
+final class _StampedFamily {
+  const _StampedFamily(this.valuePrefix, this.decode, this.assign);
+
+  final String valuePrefix;
+  String get atPrefix => '${valuePrefix}at_';
+
+  /// 解码值；返回 (ok, value)：ok=false = 坏值（丢弃并计数）；value=null = 显式清除。
+  final (bool, Object?) Function(String raw) decode;
+
+  /// 把 (值, 戳) 落进草稿（值的类型由 [decode] 保证）。
+  final void Function(_VideoDraft d, Object? value, int at) assign;
+}
+
+final List<_StampedFamily> _kStampedFamilies = <_StampedFamily>[
+  _StampedFamily(
+    'video_remote_delay_',
+    (String raw) {
+      final int? v = _asInt(raw);
+      return (v != null, v);
+    },
+    (_VideoDraft d, Object? v, int at) =>
+        d.delay = _Stamped<int>(v as int?, at),
+  ),
+  _StampedFamily(
+    'video_remote_audio_track_',
+    (String raw) {
+      final String? v = _asString(raw);
+      return (true, (v == null || v.isEmpty) ? null : v);
+    },
+    (_VideoDraft d, Object? v, int at) =>
+        d.audioTrack = _Stamped<String>(v as String?, at),
+  ),
+  _StampedFamily(
+    'video_remote_secondary_subtitle_',
+    (String raw) {
+      final String? v = _asString(raw);
+      return (true, (v == null || v.isEmpty) ? null : v);
+    },
+    (_VideoDraft d, Object? v, int at) =>
+        d.secondarySubtitle = _Stamped<String>(v as String?, at),
+  ),
+  _StampedFamily(
+    'video_remote_secondary_delay_',
+    (String raw) {
+      final String? v = _asString(raw);
+      if (v == null || v.isEmpty) return (true, null);
+      final int? parsed = int.tryParse(v.trim());
+      return (parsed != null, parsed);
+    },
+    (_VideoDraft d, Object? v, int at) =>
+        d.secondaryDelay = _Stamped<int>(v as int?, at),
+  ),
+];
+
+_Parsed _parseSource(
+  _Source source,
+  Set<int> collectionIds,
+  _Counters counters,
+) {
+  final _Parsed out = _Parsed();
+  _VideoDraft video(String uid) => out.videos.putIfAbsent(uid, _VideoDraft.new);
+
+  // 带戳四族：先收值键与戳键，再成对落草稿（有其一即「设过 / 清过」）。
+  for (final _StampedFamily family in _kStampedFamilies) {
+    final Map<String, String> values = <String, String>{};
+    final Map<String, int> ats = <String, int>{};
+    source.values.forEach((String key, String raw) {
+      if (key.startsWith(family.atPrefix)) {
+        final int? at = _asInt(raw);
+        if (at == null) {
+          counters.drop(family.atPrefix);
+        } else {
+          ats[key.substring(family.atPrefix.length)] = at < 0 ? 0 : at;
+        }
+      } else if (key.startsWith(family.valuePrefix)) {
+        values[key.substring(family.valuePrefix.length)] = raw;
+      }
+    });
+    for (final String uid in <String>{...values.keys, ...ats.keys}) {
+      final String? raw = values[uid];
+      Object? value;
+      if (raw != null) {
+        final (bool ok, Object? decoded) = family.decode(raw);
+        if (!ok) {
+          counters.drop(family.valuePrefix);
+          if (!ats.containsKey(uid)) continue;
+        } else {
+          value = decoded;
+        }
+      }
+      family.assign(video(uid), value, ats[uid] ?? 0);
+    }
+  }
+
+  source.values.forEach((String key, String raw) {
+    if (key.startsWith('video_volume_collection_') ||
+        key.startsWith('video_speed_collection_')) {
+      final bool isVolume = key.startsWith('video_volume_collection_');
+      final int? id = int.tryParse(
+        key.substring(
+          (isVolume ? 'video_volume_collection_' : 'video_speed_collection_')
+              .length,
+        ),
+      );
+      final double? v = _asDouble(raw);
+      if (id == null || !collectionIds.contains(id) || v == null) {
+        counters.drop(
+          isVolume ? 'video_volume_collection_' : 'video_speed_collection_',
+        );
+        return;
+      }
+      final _CollectionDraft d = out.collections.putIfAbsent(
+        id,
+        _CollectionDraft.new,
+      );
+      if (isVolume) {
+        d.volume = v;
+      } else {
+        d.speed = v;
+      }
+    } else if (key.startsWith('video_volume_') ||
+        key.startsWith('video_speed_')) {
+      final bool isVolume = key.startsWith('video_volume_');
+      final String uid = key.substring(
+        (isVolume ? 'video_volume_' : 'video_speed_').length,
+      );
+      final double? v = _asDouble(raw);
+      if (uid.isEmpty || v == null) {
+        counters.drop(isVolume ? 'video_volume_' : 'video_speed_');
+        return;
+      }
+      if (isVolume) {
+        video(uid).volume = v;
+      } else {
+        video(uid).speed = v;
+      }
+    } else if (key.startsWith('video_orientation::')) {
+      final String uid = key.substring('video_orientation::'.length);
+      final String? v = _asString(raw);
+      if (uid.isEmpty || (v != 'landscape' && v != 'portrait')) {
+        counters.drop('video_orientation::');
+        return;
+      }
+      video(uid).orientation = v;
+    } else if (key.startsWith('video_danmaku_episode/')) {
+      final String uid = key.substring('video_danmaku_episode/'.length);
+      final int? v = _asInt(raw);
+      // v182 读取方 > 0 才算绑定；0 = 解绑。
+      if (uid.isEmpty || v == null || v <= 0) {
+        if (v == null) counters.drop('video_danmaku_episode/');
+        return;
+      }
+      video(uid).danmaku = v;
+    } else if (key.startsWith('video_watch_coverage_') ||
+        key.startsWith('music_lyric_coverage_')) {
+      final bool isVideo = key.startsWith('video_watch_coverage_');
+      final String prefix = isVideo
+          ? 'video_watch_coverage_'
+          : 'music_lyric_coverage_';
+      final String uid = key.substring(prefix.length);
+      final Object? decoded = _json(raw);
+      if (uid.isEmpty || decoded is! List) {
+        counters.drop(prefix);
+        return;
+      }
+      out.coverage[(
+        isVideo ? kMediaPlayCoverageVideo : kMediaPlayCoverageMusic,
+        uid,
+      )] = jsonEncode(
+        decoded,
+      );
+    } else if (key.startsWith('tts_resume_')) {
+      final String bookKey = key.substring('tts_resume_'.length);
+      final Object? m = _json(raw);
+      if (bookKey.isEmpty ||
+          m is! Map ||
+          m['s'] is! int ||
+          m['m'] is! int ||
+          m['o'] is! int ||
+          m['k'] is! String) {
+        counters.drop('tts_resume_');
+        return;
+      }
+      out.tts[bookKey] = _TtsPoint(
+        m['s']! as int,
+        m['m']! as int,
+        m['o']! as int,
+        m['k']! as String,
+      );
+    } else if (key.startsWith('airing_calendar_')) {
+      final Object? m = _json(raw);
+      if (key != 'airing_calendar_cache' ||
+          m is! Map ||
+          m['signature'] is! String ||
+          m['fetchedAtMs'] is! int ||
+          m['episodes'] is! List) {
+        counters.drop('airing_calendar_');
+        return;
+      }
+      out.airing = _AiringRow(
+        m['signature']! as String,
+        m['fetchedAtMs']! as int,
+        jsonEncode(m['episodes']),
+      );
+    } else if (key.startsWith('updates_last_check_')) {
+      final String kind = key.substring('updates_last_check_'.length);
+      final int? v = _asInt(raw);
+      if (kind.isEmpty || v == null) {
+        counters.drop('updates_last_check_');
+        return;
+      }
+      out.updates[kind] = v;
+    } else if (key.startsWith('spread_match:')) {
+      final String bookId = key.substring('spread_match:'.length);
+      final Object? m = _json(raw);
+      if (bookId.isEmpty || m is! Map) {
+        counters.drop('spread_match:');
+        return;
+      }
+      out.spread[bookId] = jsonEncode(m);
+    } else if (key.startsWith('gal_capture_memory::') ||
+        key.startsWith('gal_lookup_surface_v1::')) {
+      final bool isCapture = key.startsWith('gal_capture_memory::');
+      final String prefix = isCapture
+          ? 'gal_capture_memory::'
+          : 'gal_lookup_surface_v1::';
+      final String exeKey = key.substring(prefix.length);
+      final Object? m = _json(raw);
+      if (exeKey.isEmpty || m is! Map) {
+        counters.drop(prefix);
+        return;
+      }
+      (isCapture ? out.capture : out.surface)[exeKey] = jsonEncode(m);
+    }
+  });
+  return out;
+}

@@ -1,0 +1,6 @@
+## BUG-5780 · f5b-state-tables-lost-cross-device-sync
+- **报告**：2026-12-02（第 3 批 F5b 实现方自查）
+- **真实性**：✅ 真缺口。v182 里音量 / 倍速（`video_volume_` / `video_speed_`）、方向（`video_orientation::`）、弹幕绑定（`video_danmaku_episode/`）、TTS 断点（`tts_resume_`）、学习时长覆盖窗（`video_watch_coverage_` / `music_lyric_coverage_`）是随 Profile 的偏好键，经设置同步（`fushi/lib/src/sync/settings_sync.dart`，`PortableSettingsPolicy.isPortable`）跨设备可达。F5b 把它们搬进 `video_playback_settings` / `video_collection_playback_settings` / `tts_resume_points` / `media_play_coverage`（`packages/fushi_core/lib/src/database/migrations/v183/f5b_state.dart`），设置同步只搬偏好行，这几族因此不再跨设备同步。互联 LWW 四字段（调轴 / 音轨 / 副字幕源 / 副字幕调轴）已经走 `/playback` 通道（`packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart`），不受影响；galgame 两族本来就不同步。P0 表注释（`packages/fushi_core/lib/src/database/batch3_tables.dart` F5b 段「同步」条）要求「其余可同步的族由 F5b 接进设置同步或互联通道」，F5b PR 没做到。
+- **[ ] ① 未修复** — 根本解要给设置同步加「状态表行」这一类载荷（或把这几张表接进互联 / 云同步的表级合并），属于同步线格式 / 公共契约的改动，按 CLAUDE.md 上拍板台后一次做完；不在偏好层留双写。
+- **[ ] ② 未加自动化测试** — 修复时补「两台设备各改一族，同步后收敛」的同步层测试，并加对齐守卫：`kF5bStateFamilies` 里每张可同步的表都要登记到同步通道，漏登记即红。
+- **备注**：拍板台条目 `design-b3-f5b-backup-sync` 的代拍语义是「跨设备可达性不收窄」，在这个 bug 修掉之前，第 3 批合入 develop 会让这几族暂时只留在本机（备份照常覆盖）。

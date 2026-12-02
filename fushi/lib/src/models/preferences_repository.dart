@@ -48,7 +48,6 @@ import 'package:fushi/src/models/preference_keys.dart'
         kAiWebSearchPageFetchDeny,
         kAiWebSearchPageFetchPref,
         kLibraryManualOrderPrefKeyPrefix,
-        kVideoOrientationPrefKeyPrefix,
         kWhatsNewCardDismissedVersionPrefKey,
         kWhatsNewSeenSeqPrefKey,
         kWhatsNewSeenVersionPrefKey;
@@ -3365,16 +3364,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  int? getVideoDanmakuEpisodeId(String bookUid) {
-    final int value =
-        getPref('video_danmaku_episode/$bookUid', defaultValue: 0) as int;
-    return value > 0 ? value : null;
-  }
-
-  Future<void> setVideoDanmakuEpisodeId(String bookUid, int episodeId) async {
-    await setPref('video_danmaku_episode/$bookUid', episodeId);
-  }
-
   /// 桌面视频页按视频原始比例锁定原生窗口；移动端窗口不可改尺寸，不使用此项。
   ///
   /// 默认 false（回归修复）：用户没要求时不主动把 app 窗口尺寸贴成视频宽高比，
@@ -3442,14 +3431,6 @@ class PreferencesRepository extends ChangeNotifier
     await setPref('video_remember_orientation', value);
     notifyListeners();
   }
-
-  /// 某部作品记住的方向（`landscape` / `portrait`）；没记过返回空串。
-  String videoOrientationForWork(String bookUid) =>
-      getPref('$kVideoOrientationPrefKeyPrefix$bookUid', defaultValue: '')
-          as String;
-
-  Future<void> setVideoOrientationForWork(String bookUid, String value) =>
-      setPref('$kVideoOrientationPrefKeyPrefix$bookUid', value);
 
   /// YouTube 显式画质目标高度（如 720/1080/2160）；0 = 自动（默认策略：编码优先、
   /// ≤1080p，见 pickPlaybackVideoStream）。消费方把 0 换算成 null 传解析器。

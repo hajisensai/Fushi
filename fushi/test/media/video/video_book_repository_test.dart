@@ -18,15 +18,7 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
     show isPickerImportCopyPath;
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show
-        videoRemoteAudioTrackAtPrefKey,
-        videoRemoteAudioTrackPrefKey,
-        videoRemoteDelayAtPrefKey,
-        videoRemoteDelayPrefKey,
-        videoRemotePositionAtPrefKey,
-        videoRemotePositionPrefKey,
-        videoRemoteSecondaryDelayAtPrefKey,
-        videoRemoteSecondaryDelayPrefKey;
+    show videoRemotePositionAtPrefKey, videoRemotePositionPrefKey;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -473,12 +465,12 @@ void main() {
       expect((await db.getMediaCollectionById(cid))!.subtitleDelayMs, -777);
       for (final String uid in <String>['video/m1', 'video/m2']) {
         expect(
-          await db.getPrefTyped<int>(videoRemoteDelayPrefKey(uid), 0),
+          ((await db.getVideoPlaybackSettings(uid))?.delayMs ?? 0),
           -777,
           reason: '系列级调轴对全体成员生效，须镜像进每个成员的互联 LWW 键空间',
         );
         expect(
-          await db.getPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 0),
+          ((await db.getVideoPlaybackSettings(uid))?.delayAt ?? 0),
           greaterThan(0),
           reason: '无戳（0）会让本机系列级调轴永远输给对端旧戳、传不出去',
         );
@@ -488,7 +480,7 @@ void main() {
       await repo.updateCollectionSubtitleDelayMs(cid, null);
       expect((await db.getMediaCollectionById(cid))!.subtitleDelayMs, isNull);
       expect(
-        await db.getPrefTyped<int>(videoRemoteDelayPrefKey('video/m1'), 0),
+        ((await db.getVideoPlaybackSettings('video/m1'))?.delayMs ?? 0),
         -777,
       );
 
@@ -497,35 +489,24 @@ void main() {
       await repo.updateCollectionSecondarySubtitleDelayMs(cid, 250);
       for (final String uid in <String>['video/m1', 'video/m2']) {
         expect(
-          await db.getPrefTyped<String>(videoRemoteAudioTrackPrefKey(uid), ''),
+          ((await db.getVideoPlaybackSettings(uid))?.audioTrackId ?? ''),
           '3',
         );
         expect(
-          await db.getPrefTyped<int>(videoRemoteAudioTrackAtPrefKey(uid), 0),
+          ((await db.getVideoPlaybackSettings(uid))?.audioTrackAt ?? 0),
           greaterThan(0),
         );
-        expect(
-          await db.getPrefTyped<String>(
-            videoRemoteSecondaryDelayPrefKey(uid),
-            '',
-          ),
-          '250',
-        );
+        expect((await db.getVideoPlaybackSettings(uid))?.secondaryDelayMs, 250);
       }
       // 副字幕调轴清除（回跟随）也是带戳写：值空 + at 存活 → 清除跨设备收敛。
       await repo.updateCollectionSecondarySubtitleDelayMs(cid, null);
       expect(
-        await db.getPrefTyped<String>(
-          videoRemoteSecondaryDelayPrefKey('video/m1'),
-          '',
-        ),
-        '',
+        (await db.getVideoPlaybackSettings('video/m1'))?.secondaryDelayMs,
+        isNull,
       );
       expect(
-        await db.getPrefTyped<int>(
-          videoRemoteSecondaryDelayAtPrefKey('video/m1'),
-          0,
-        ),
+        ((await db.getVideoPlaybackSettings('video/m1'))?.secondaryDelayAt ??
+            0),
         greaterThan(0),
         reason: '清除必须带戳，否则对端旧值在 LWW 里复活',
       );
