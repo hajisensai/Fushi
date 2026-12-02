@@ -281,8 +281,10 @@ abstract final class AudiobookStorage {
     final int destLen = await File(dest).length();
     if (destLen != totalBytes) {
       File(dest).deleteSync();
-      throw StateError(
+      // 落盘后的长度对不上：文件系统层面的运行期失败（盘满 / 被并发改写），不是编程错误。
+      throw FileSystemException(
         'Copy verification failed: expected $totalBytes bytes, got $destLen',
+        dest,
       );
     }
 

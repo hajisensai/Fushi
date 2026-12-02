@@ -137,10 +137,16 @@ Never throwNoVideoDownloadPlacement(
       throw const VideoDownloadBackendUnavailable(
         videoDownloadEmbeddedBackendUnavailableMessage,
       );
+    // 没选下载设备 / qB 地址不合法：用户配置的运行期状态（与 [buildVideoDownloadBackendIdentity]
+    // 同一口径），不是调用方违约。
     case QbConnectionConfig.backendFushiHost:
-      throw ArgumentError('download device must be chosen');
+      throw const VideoDownloadBackendUnavailable(
+        'download device must be chosen',
+      );
     default:
-      throw ArgumentError('qBittorrent address must be a valid http(s) URL');
+      throw const VideoDownloadBackendUnavailable(
+        'Set the qBittorrent address in download settings.',
+      );
   }
 }
 

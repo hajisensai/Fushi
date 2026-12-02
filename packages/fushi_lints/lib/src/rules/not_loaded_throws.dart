@@ -107,10 +107,16 @@ bool isContainerOf(Element? element) {
 /// * [runtime]：运行期失败以 `Error` 抛出（BUG-5657）——显式 `throw` 一个不是编程错误的
 ///   `Error`（[isRuntimeError]），或不可信数据上的强转（[isUntypedOperand]：`dynamic` /
 ///   `Object` 上的 `as`、`dynamic` 上的 `!`）。只在本仓库的库里派生（[isRepoLibrary]）。
+///
+/// * [runtimeBeyondShape]：[runtime] 里**不全是**解析层（`parseUntrusted` / `parseContract`）
+///   接得住的那几种（[shapeErrorTypes]）的部分——显式抛出的 `Error`、`.first` 的 `StateError`
+///   这类。只在判「交给只接一部分 Error 的被调方的闭包里，一次派生调用是不是已被接住」时用
+///   （[_coveredDerivedCall]），不单独报告。
 enum DerivedFailure {
   prefs,
   container,
-  runtime;
+  runtime,
+  runtimeBeyondShape;
 
   /// 「没就绪就抛」的两种（ready-check 认的）。
   static const List<DerivedFailure> notLoaded = <DerivedFailure>[
@@ -129,13 +135,17 @@ bool isRepoLibrary(Uri uri) =>
 
 /// [library] 是不是本仓库**签出里**的手写库：包名是本仓库的（[isRepoLibrary]），源码也不在 pub
 /// 缓存里。上游仓库发布、按名字也叫 `fushi_*` 的包（`fushi_asr_core` 等，经 pub / git 依赖进来，
-/// 源码在 pub 缓存）是它们自己的契约，与第三方包一样不派生——要改去上游改。
+/// 源码在 pub 缓存；或经 patched pub 链进 `.dart_tool/fushi_patched/`，实体在
+/// `%LOCALAPPDATA%/fushi/patched-pub/`）是它们自己的契约，与第三方包一样不派生——要改去上游改。
 bool isRepoSource(LibraryElement library) {
   if (!isRepoLibrary(library.uri)) return false;
   final String path = library.firstFragment.source.fullName
       .replaceAll('\\', '/')
       .toLowerCase();
-  return !path.contains('/pub/cache/') && !path.contains('/.pub-cache/');
+  return !path.contains('/pub/cache/') &&
+      !path.contains('/.pub-cache/') &&
+      !path.contains('/.dart_tool/fushi_patched/') &&
+      !path.contains('/fushi/patched-pub/');
 }
 
 /// 原生库加载失败的公共基类型 `NativeLibraryUnavailableError` 的声明库。
@@ -1269,8 +1279,25 @@ Set<String> _shapeFailureTypes(AstNode node) => switch (node) {
 /// 形状来源 [node] 在并入的同步回调闭包里、且它可能抛的失败类型全被被调方接住了（例如
 /// `parseUntrusted('…', doc, (j) => j! as Map)` 的强转：`parseUntrusted` 接 `TypeError` 翻成
 /// `FormatException`）。往外走经过的每一层并入闭包，各自被调方的 `try` 都包着它，接住的类型取并集。
-bool coveredByCallee(AstNode node) {
-  final Set<String> failures = _shapeFailureTypes(node);
+bool coveredByCallee(AstNode node) =>
+    _closureCaught(node).containsAll(_shapeFailureTypes(node));
+
+/// 解析层（`parseUntrusted` / `parseContract`）接住再翻译的失败类型：形状来源里 `as` / `!` /
+/// 定位访问 / `dynamic` 上的调用会抛的那几种。
+const Set<String> shapeErrorTypes = <String>{
+  'TypeError',
+  'NoSuchMethodError',
+  'RangeError',
+};
+
+/// 来源 [node] 失败时抛的类型：显式 `throw` 不细分（当作解析层接不住，[_allErrors]），别的是
+/// 形状来源（[_shapeFailureTypes]）。
+Set<String> _siteFailureTypes(AstNode node) => node is ThrowExpression
+    ? const <String>{_allErrors}
+    : _shapeFailureTypes(node);
+
+/// 包着 [node] 的各层并入闭包，被调方在调用点外面接住的失败类型（并集）。
+Set<String> _closureCaught(AstNode node) {
   final Set<String> caught = <String>{};
   for (AstNode? p = node.parent; p != null; p = p.parent) {
     if (p is! FunctionBody) continue;
@@ -1278,8 +1305,23 @@ bool coveredByCallee(AstNode node) {
     if (covered == null) break;
     caught.addAll(covered);
   }
-  return caught.containsAll(failures);
+  return caught;
 }
+
+/// 运行期失败的派生调用 [site]（指向 [key]）已被被调方接住：它在交给只接一部分 Error 的被调方
+/// （接得住 [shapeErrorTypes] 全部，`parseUntrusted` / `parseContract` 那样）的闭包里，且 [key]
+/// 可达的来源全是那几种（[DerivedFailure.runtimeBeyondShape] 不成立）。解码回调里调本仓库的
+/// 取值 helper（`_ints(r['x'])`、`SrsRegister.fromKernel(…)`）就是这样：helper 自己的强转失败由
+/// 外面的解析层翻成 `FormatException` / `InvariantError`。
+bool _coveredDerivedCall(
+  ThrowSite site,
+  DerivedFailure failure,
+  _World world,
+  Object key,
+) =>
+    failure == DerivedFailure.runtime &&
+    _closureCaught(site.node).containsAll(shapeErrorTypes) &&
+    !world.derives(key, DerivedFailure.runtimeBeyondShape);
 
 /// [closure] 若是同步回调（[syncCallbackArgument]、体不是 async / 生成器）就登记并返回 true。
 bool _enterInlineClosure(
@@ -1487,13 +1529,14 @@ final class _SessionCache {
   DartType failureType(DerivedFailure failure) => switch (failure) {
     DerivedFailure.prefs => _prefs ?? _state,
     DerivedFailure.container => _state,
-    DerivedFailure.runtime => _error,
+    DerivedFailure.runtime || DerivedFailure.runtimeBeyondShape => _error,
   };
 
   /// [failure] 的派生范围：运行期失败只在本仓库签出里手写的库里派生（[isRepoSource]，生成库除外：
   /// [_generated]），「没就绪就抛」按导入闭包（[inDomain]）。
   bool inDomainFor(LibraryElement library, DerivedFailure failure) =>
-      failure == DerivedFailure.runtime
+      failure == DerivedFailure.runtime ||
+          failure == DerivedFailure.runtimeBeyondShape
       ? isRepoSource(library) && !_generated(library)
       : inDomain(library);
 
@@ -1633,7 +1676,13 @@ final class _World {
 
   /// [site] 处访问的东西（不看派生）本身就是 [failure] 的来源：带标记 / 外部实例 / 直接抛。
   bool isSource(ThrowSite site, DerivedFailure failure) {
-    if (site.direct != null) return site.direct == failure;
+    if (site.direct != null) {
+      if (failure == DerivedFailure.runtimeBeyondShape) {
+        return site.direct == DerivedFailure.runtime &&
+            !shapeErrorTypes.containsAll(_siteFailureTypes(site.node));
+      }
+      return site.direct == failure;
+    }
     final Object? target = site.target;
     if (target is ProviderCreate) {
       return failure == DerivedFailure.prefs && _marked(target.variable);
@@ -1642,7 +1691,7 @@ final class _World {
     return switch (failure) {
       DerivedFailure.prefs => _marked(target),
       DerivedFailure.container => isContainerOf(target),
-      DerivedFailure.runtime => false,
+      DerivedFailure.runtime || DerivedFailure.runtimeBeyondShape => false,
     };
   }
 
@@ -1659,7 +1708,9 @@ final class _World {
     if (isSource(site, failure)) return true;
     final Object? target = site.target;
     if (target == null || !language.hasBody(target, failure)) return false;
-    return derives(_keyOf(target), failure);
+    final Object key = _keyOf(target);
+    if (_coveredDerivedCall(site, failure, this, key)) return false;
+    return derives(key, failure);
   }
 
   /// 从 [site] 往外走到接得住 [failure] 的 `try`，或到它所在那段代码的起点
@@ -1884,6 +1935,7 @@ final class _Solver {
           continue;
         }
         final Object w = _keyOf(target);
+        if (_coveredDerivedCall(site, failure, world, w)) continue;
         if (!world.language.ownsKey(w)) {
           // 别的世界（当前库 → 解析树）：那边自己求完，没有回边。
           if (world.derives(w, failure)) {
