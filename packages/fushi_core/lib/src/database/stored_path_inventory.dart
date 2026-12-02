@@ -239,6 +239,99 @@ final List<StoredPathColumn> kStoredPathColumns =
       ),
     ]);
 
+/// 名字像路径、但**不**承载文件引用的文本列（结构守卫要求每个路径形列要么在
+/// [kStoredPathColumns]，要么在这里写明理由）。
+final class NotStoredPathColumn {
+  /// 见字段。
+  const NotStoredPathColumn(this.of, this.reason);
+
+  /// 从库实例取这一列。
+  final GeneratedColumn<Object> Function(FushiDatabase db) of;
+
+  /// 为什么不是文件引用（必填：豁免一列必须给得出理由）。
+  final String reason;
+}
+
+/// 路径形但不是文件引用的列（见 [NotStoredPathColumn]）。
+final List<NotStoredPathColumn> kNotStoredPathColumns =
+    List<NotStoredPathColumn>.unmodifiable(<NotStoredPathColumn>[
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.srtBooks.audioMissingDismissedPathsJson,
+        '元素已是 StoredPath 文本形态（I1 段写入时换算），读写由 I1 的编解码器负责。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.srtBooks.detachedAudioPathsJson,
+        '同上（I1）。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.epubBooks.coverPath,
+        '相对 extract_dir 的 href / PDF 的 cover.png / 漫画的相对路径。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.epubBooks.epubPath,
+        '多语义：裸 basename / document.pdf / manga.json / 来源库扫描时的外部原件路径；'
+        '来源库成员关系归 E3 的 source_entries。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.mediaSources.rootPath,
+        '来源根的定义本身（fushi-src://<id>/ 的根），不是引用。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.musicAutoSourceDismissals.rootPath,
+        '被用户拒绝的自动来源根（与 media_sources.root_path 同语义的根定义）。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.bookCustomCss.relativePath,
+        '相对 extract_dir 的相对路径。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.videoDownloadJobs.targetRelativeRoot,
+        '相对下载根的目标子目录。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.videoDownloadJobFiles.originalRelativePath,
+        '种子 / 任务内的相对路径。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.videoDownloadJobFiles.currentRelativePath,
+        '种子 / 任务内的相对路径。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.videoDownloadJobFiles.targetRelativePath,
+        '相对下载根的目标相对路径。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.mangaExtensions.apkPath,
+        '相对 Mihon 扩展根的相对路径。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.managedFiles.relPath,
+        '根下相对路径，根由同行 root_id 给出（D3）。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.managedFileRefs.relPath,
+        '根下相对路径，根由同行 root_id 给出（D3）。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.sourceEntries.relPath,
+        '来源根下相对路径，来源由同行 source_id 给出（E3）。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.musicPlayEvents.path,
+        '播放事件快照（历史记录）：当时播放的本地路径 / 插件 URI / 流地址，不供重开。',
+      ),
+      NotStoredPathColumn(
+        (FushiDatabase db) => db.musicPlayEvents.coverPath,
+        '同上（历史快照）。',
+      ),
+    ]);
+
+/// 结构守卫用的「路径形」列名判据（SQL 名）：`path` / `dir` / `root` 结尾，或
+/// `*_path(s)_json`。宁可多要求几条声明，也不放过一个真路径列。
+final RegExp kPathShapedColumnName = RegExp(
+  r'(^|_)(path|dir|root)$|_paths?_json$',
+);
+
 /// [rows] 里本地来源的 `id → root_path`：`fushi-src://<id>/<rel>` 的根。v183 `d2/*` 段与
 /// 运行期根注册表共用这一份口径；网络来源（`transport != 'local'`）的根不是本机路径。
 Map<int, String> localMediaSourceRoots(Iterable<MediaSourceRow> rows) =>
