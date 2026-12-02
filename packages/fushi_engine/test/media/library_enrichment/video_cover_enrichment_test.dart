@@ -71,11 +71,7 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('fushi_enrichment_');
     coversDir = Directory(p.join(tmp.path, 'video_covers'))..createSync();
-    enginePaths = FixedEnginePaths(
-      documents: tmp.path,
-      support: tmp.path,
-      temp: tmp.path,
-    );
+    enginePaths = FixedEnginePaths(documents: tmp, support: tmp, temp: tmp);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     extractor = _FakeExtractor(coversDir);
     worker = LibraryEnrichmentWorker(

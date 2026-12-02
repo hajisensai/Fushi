@@ -3,7 +3,7 @@
 // 段排在 `d2/paths` 之后，输入里的 `video_path` 已是 `StoredPath` 文本形态，所以种子直接
 // 写 `fushi-root://` / `fushi-src://` / `fushi-ext:` 值（行用原始 SQL 插，不依赖列的运行期
 // 类型）。
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_core/src/database/migrations/v183/e5_seed.dart';
@@ -46,9 +46,10 @@ void main() {
   setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     await db.customStatement(
-      'INSERT INTO media_sources (id, label, media_kind, transport, root_path) '
-      "VALUES (1, 'local', 'video', 'local', 'D:/Anime'), "
-      "(2, 'nas', 'video', 'sftp', '/srv/anime')",
+      'INSERT INTO media_sources '
+      '(id, label, media_kind, transport, root_path, created_at) '
+      "VALUES (1, 'local', 'video', 'local', 'D:/Anime', 1), "
+      "(2, 'nas', 'video', 'sftp', '/srv/anime', 1)",
     );
   });
 
