@@ -1225,6 +1225,44 @@ void orWithUnknown(Object e, bool quiet) {
       expect(s.findings, isEmpty, reason: s.findings.join('\n'));
     });
 
+    test('加载异常类型在包内声明的父类型算宽类型：点名父类型兜底、按父类型分流照样红', () {
+      final _Scan s = run(<String, String>{
+        'packages/fushi_demo/lib/src/demo_library.dart': demoLibrary.replaceFirst(
+          'final class FushiDemoUnavailableError extends Error {}',
+          'abstract class DemoLoadFailure extends StateError {\n'
+              '  DemoLoadFailure() : super("load");\n'
+              '}\n'
+              'final class FushiDemoUnavailableError extends DemoLoadFailure {}',
+        ),
+        'fushi/lib/src/demo_user.dart': '''
+bool viaSuperclass() {
+  try {
+    FushiDemo.instance;
+    return true;
+  } on DemoLoadFailure {
+    return false;
+  }
+}
+bool viaSuperclassTest() {
+  try {
+    FushiDemo.instance;
+    return true;
+  } catch (e) {
+    if (e is DemoLoadFailure) return false;
+    rethrow;
+  }
+}
+''',
+      });
+      expect(s.errorTypes, contains('FushiDemoUnavailableError'));
+      // 加载失败抛的是 FushiDemoUnavailableError，它 `extends DemoLoadFailure`：`on DemoLoadFailure` 接得住
+      // 它，`e is DemoLoadFailure` 在加载失败那条路径上为真——两处都把加载失败吞成 false。
+      expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+        '4 on DemoLoadFailure 罩住 FushiDemo.instance',
+        '4 catch 罩住 FushiDemo.instance',
+      ]);
+    });
+
     test('规则 4 对「会触发加载但不是拿句柄」的入口不认降级的拼写：没传出去就红', () {
       final _Scan s = run(<String, String>{
         'packages/fushi_demo/lib/src/demo_library.dart':

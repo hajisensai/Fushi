@@ -24,4 +24,14 @@
 - **[x] ② 已加自动化测试** — `regex_declaration_body_guard_test.dart` 的账本对账：新增文件或某文件登记数变多即红，变少也红
   （要求同步改账本），自检覆盖命名实参、`+` 拼接、变量、形参传入、for-in `.dart` 过滤、构造器字段、record 解构 for-in、
   `replaceAllMapped`、外部类型读取调用，CSS / 生成文本 / 字符串 Pattern 不算。
+- **扫描器漏判（2026-12-02，#4823）**：账本数不等于真实存量。`fushi/test/build/native_always_no_fallback_guard_test.dart`
+  里还有对**掩码后的 Dart 源码**做的捕获，扫描器（`dart_source_regex_scan.dart` 的 `isDartSource` 数据流）没认出来：
+  - `_Entries.firstRef` 的 `_thenMember.matchAsPrefix(text, m.end)?.group(1)`（`text` 是 `try` 体切片，来自 `_Parsed.code`）：
+    不在账本里。实测这个守卫 import `test/helpers/dart_decl_ast.dart` 之后才判中，账本数随之 +1（8 → 9），import 撤掉又回到 8。
+    `dart_decl_ast.dart` 的 `DartSource` 也有一个 `code` 成员，所以疑似扫描器按**名字**解析 `file.code` 这类实例成员，
+    而不是按接收者的静态类型——**同一行代码判不判中，取决于 import 图**，不看真实来源。
+  - `_redeclares` 的 `_parameterList.allMatches(code)`：#4823 之前同样没判中；#4823 把规则 1 / 5 改成语法树之后（import 图
+    没变）它被判中了，现计在该文件的 8 处里。具体是哪处数据流变化触发的，没再细查。
+  根因在扫描器：实例成员要按接收者的声明类型解析，同名成员不能互相串；追不到的就按「来源未知、保守算是」处理，
+  不能静默不算。改扫描器时会重盘全仓账本（可能多判出一批），归本 BUG 的方案一并做。
 - **备注**：不改产品代码。
