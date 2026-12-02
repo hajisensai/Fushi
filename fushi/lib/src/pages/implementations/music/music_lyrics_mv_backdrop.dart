@@ -262,7 +262,9 @@ class MusicMvBackdropController extends ChangeNotifier
   /// 对齐用的 seek：在途与否由 libmpv 的落地事件说了算（[NativeSeekEventSource]），
   /// 不拿 `player.seek()` 的命令回执当落地——回执先于新帧，按它放行会在画面还没跳过去
   /// 时按旧位置再 seek 一次。在途期间不再发新的对齐 seek，比较用的画面位置取在途目标。
-  final SeekTracker _seeks = SeekTracker();
+  late final SeekTracker<int?> _seeks = SeekTracker<int?>(
+    livePositionMs: () => _player?.state.position.inMilliseconds,
+  );
   SeekEventSource? _seekBackend;
   StreamSubscription<SeekBackendEvent>? _seekEventsSub;
 
@@ -363,12 +365,7 @@ class MusicMvBackdropController extends ChangeNotifier
       player.platform! as NativePlayer,
     );
     _seekBackend = backend;
-    _seekEventsSub = backend.seekEvents.listen(
-      (SeekBackendEvent event) => _seeks.onBackendEvent(
-        event,
-        rawPositionMs: player.state.position.inMilliseconds,
-      ),
-    );
+    _seekEventsSub = backend.seekEvents.listen(_seeks.onBackendEvent);
     _video = VideoController(
       player,
       configuration: VideoControllerConfiguration(

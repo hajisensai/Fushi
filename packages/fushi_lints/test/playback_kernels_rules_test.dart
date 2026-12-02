@@ -1550,6 +1550,37 @@ class Probe {
             ),
           ]);
         },
+    // BUG-5794 只排除「两个非时钟的实测量相减」这一种步长：非常量的局部变量 / 字段 /
+    // 参数（回调传进来的帧数是典型的按拍数计）与常量一样算拍数。
+    'tickCounter_nonConstantSteps_reported': (_SeekTest t) async {
+      const String src = '''
+class Probe {
+  int _n = 0;
+  int _m = 0;
+  int _q = 0;
+  int _r = 0;
+  int _step = 2;
+  void observe(int frames) {
+    final int k = 1;
+    _n += k;
+    if (_n > 5) {}
+    _m += _step;
+    if (_m > 30) {}
+    _q += frames;
+    if (_q > 30) {}
+    _r += 1;
+    if (_r > 30) {}
+  }
+}
+''';
+      final String path = t.writePackageFile(_seekFile, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, '_n += k'),
+        t.lintAt(src, '_m += _step'),
+        t.lintAt(src, '_q += frames'),
+        t.lintAt(src, '_r += 1'),
+      ]);
+    },
     'oneSidedTolerance_reported_indexBound_clean': (_SeekTest t) async {
       const String src = '''
 const int _kToleranceMs = 300;

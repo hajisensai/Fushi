@@ -9,11 +9,13 @@ import 'package:media_kit/native_seek.dart';
 void main() {
   group('SeekTracker', () {
     test('在途：普通 / 恢复 seek 的位置调和成目标，跳句 seek 原样返回', () {
-      final SeekTracker t = SeekTracker();
+      final _Live live = _Live();
+      final SeekTracker<int> t = SeekTracker<int>(livePositionMs: live.read);
       t.begin(kind: SeekKind.plain, targetMs: 5000, fromMs: 1000);
-      expect(t.bestKnownPosition<int?>(null), 5000);
+      expect(t.bestKnownPosition(), 5000);
       expect(t.reconcile(1000), 5000);
-      expect(t.peek(1125), 5000);
+      live.ms = 1125;
+      expect(t.peek(), 5000);
 
       t.begin(kind: SeekKind.restore, targetMs: 9000, fromMs: null);
       expect(t.isInFlight(SeekKind.restore), isTrue);
@@ -23,8 +25,31 @@ void main() {
       expect(t.reconcile(300), 300, reason: '跳句的高亮由快照钉住，位置不改写');
     });
 
+    test('最佳已知位置出口只读绑定的实时来源：没有 seek 在途时报它，可空来源原样报空', () {
+      final _Live live = _Live()..ms = 700;
+      final SeekTracker<int> t = SeekTracker<int>(livePositionMs: live.read);
+      expect(t.bestKnownPosition(), 700);
+      expect(t.peek(), 700);
+      t.begin(kind: SeekKind.cue, targetMs: 1820, fromMs: 700);
+      expect(t.bestKnownPosition(), 1820, reason: '跳句在途也报目标');
+      expect(t.peek(), 700, reason: '跳句在途的字幕时钟按实时位置走（快照钉高亮）');
+
+      int? nullable;
+      final SeekTracker<int?> u = SeekTracker<int?>(
+        livePositionMs: () => nullable,
+      );
+      expect(u.bestKnownPosition(), isNull);
+      expect(u.peek(), isNull);
+      u.begin(kind: SeekKind.plain, targetMs: 4000, fromMs: null);
+      expect(u.bestKnownPosition(), 4000);
+      expect(u.peek(), 4000);
+      nullable = 10;
+      expect(u.peek(), 4000);
+    });
+
     test('没有拍数：不回报就一直在途', () {
-      final SeekTracker t = SeekTracker();
+      final _Live live = _Live();
+      final SeekTracker<int> t = SeekTracker<int>(livePositionMs: live.read);
       t.begin(kind: SeekKind.plain, targetMs: 5000, fromMs: 1000);
       for (int i = 0; i < 10000; i++) {
         expect(t.reconcile(1000 + i), 5000);
@@ -33,7 +58,8 @@ void main() {
     });
 
     test('落地：播放器位置流还没跟上时用后端报的落点顶着，跟上后原样', () {
-      final SeekTracker t = SeekTracker();
+      final _Live live = _Live();
+      final SeekTracker<int> t = SeekTracker<int>(livePositionMs: live.read);
       final List<SeekSettlement> settled = <SeekSettlement>[];
       t.settled.listen(settled.add);
       final SeekRequest r = t.begin(
@@ -41,15 +67,14 @@ void main() {
         targetMs: 1500,
         fromMs: 9000,
       );
-      t.onBackendEvent(
-        SeekBackendEvent.landed(tag: r, positionMs: 1480),
-        rawPositionMs: 9000,
-      );
+      // 落地这一刻播放器还吐着跳转前的 9000。
+      live.ms = 9000;
+      t.onBackendEvent(SeekBackendEvent.landed(tag: r, positionMs: 1480));
       expect(t.inFlight, isNull);
       expect(settled.single.outcome, SeekOutcome.landed);
       expect(settled.single.positionMs, 1480);
       // 暂停态：位置流还吐着跳转前的 9000（BUG-796 / BUG-3313）。
-      expect(t.peek(9000), 1480);
+      expect(t.peek(), 1480);
       expect(t.reconcile(9000), 1480);
       expect(t.reconcile(9000), 1480);
       // 位置流更新了：从此原样，哪怕以后又回到 9000（逐帧 / 自然播放）。
@@ -58,7 +83,8 @@ void main() {
     });
 
     test('不是在途那条请求的回报（更早一次 seek 的）被忽略', () {
-      final SeekTracker t = SeekTracker();
+      final _Live live = _Live();
+      final SeekTracker<int> t = SeekTracker<int>(livePositionMs: live.read);
       final SeekRequest first = t.begin(
         kind: SeekKind.plain,
         targetMs: 6000,
@@ -79,7 +105,8 @@ void main() {
       // 预登记 restore(5000)，这条记录没有对应命令。loadfile 让旧 seek 报失败，迟到的
       // 落地同理——目标毫秒数相同，但都不是这条记录的事件。
       final NativeSeekPipeline p = NativeSeekPipeline();
-      final SeekTracker t = SeekTracker();
+      final _Live live = _Live();
+      final SeekTracker<int> t = SeekTracker<int>(livePositionMs: live.read);
       void feed(NativeSeekEvent? e) {
         if (e == null) return;
         t.onBackendEvent(_backendEventOf(e));
@@ -110,7 +137,8 @@ void main() {
     });
 
     test('没有交给后端的记录：不带身份的事件收不了它', () {
-      final SeekTracker t = SeekTracker();
+      final _Live live = _Live();
+      final SeekTracker<int> t = SeekTracker<int>(livePositionMs: live.read);
       final SeekRequest restore = t.begin(
         kind: SeekKind.restore,
         targetMs: 5000,
@@ -125,7 +153,8 @@ void main() {
     });
 
     test('失败 / 下发抛错 / 清空：各发一项收场，被顶替的记录不能再作废新记录', () {
-      final SeekTracker t = SeekTracker();
+      final _Live live = _Live();
+      final SeekTracker<int> t = SeekTracker<int>(livePositionMs: live.read);
       final List<SeekOutcome> outcomes = <SeekOutcome>[];
       t.settled.listen((SeekSettlement s) => outcomes.add(s.outcome));
       final SeekRequest first = t.begin(
@@ -139,7 +168,7 @@ void main() {
         fromMs: 0,
       );
       t.abandon(first);
-      expect(t.bestKnownPosition<int?>(null), 2);
+      expect(t.bestKnownPosition(), 2);
       t.onBackendEvent(SeekBackendEvent.failed(tag: second));
       expect(t.inFlight, isNull);
       final SeekRequest third = t.begin(
@@ -160,7 +189,8 @@ void main() {
 
     test('awaitCommand：命令完成 = 落地并返回 true；被顶替的旧命令晚完成返回 false、收不掉新记录；'
         '命令抛错按失败收场并再抛', () async {
-      final SeekTracker t = SeekTracker();
+      final _Live live = _Live();
+      final SeekTracker<int> t = SeekTracker<int>(livePositionMs: live.read);
       final List<SeekOutcome> outcomes = <SeekOutcome>[];
       t.settled.listen((SeekSettlement s) => outcomes.add(s.outcome));
       final Completer<void> oldGate = Completer<void>();
@@ -213,7 +243,8 @@ void main() {
     test('不带身份的 seek 顶替带身份的在途记录：旧身份先收场一次（复审 must-fix）', () async {
       // 网页档上 refreshDecodeAfterResume 走 Player.seek，不带身份。
       final WebVideoSeekLedger ledger = WebVideoSeekLedger();
-      final SeekTracker t = SeekTracker();
+      final _Live live = _Live();
+      final SeekTracker<int> t = SeekTracker<int>(livePositionMs: live.read);
       final List<SeekBackendEvent> events = <SeekBackendEvent>[];
       ledger.seekEvents.listen((SeekBackendEvent e) {
         events.add(e);
@@ -225,8 +256,8 @@ void main() {
         fromMs: 0,
       );
       ledger.tagNextSeek(r);
-      final int first = ledger.begin(5000);
-      final int second = ledger.begin(1234);
+      final int first = ledger.begin();
+      final int second = ledger.begin();
       expect(events.single.outcome, SeekOutcome.superseded);
       expect(events.single.tag, same(r));
       expect(t.inFlight, isNull);
@@ -321,7 +352,8 @@ void main() {
       // 身份。libmpv 把排队的 seek 合并后只为最后一条发 RESTART：更早那条带身份的命令
       // 若不单独收场，SeekTracker 里的记录永远在途（restore 不写进度、字幕钉在目标）。
       final NativeSeekPipeline p = NativeSeekPipeline();
-      final SeekTracker t = SeekTracker();
+      final _Live live = _Live();
+      final SeekTracker<int> t = SeekTracker<int>(livePositionMs: live.read);
       final List<SeekSettlement> settled = <SeekSettlement>[];
       t.settled.listen(settled.add);
       final SeekRequest restore = t.begin(
@@ -381,3 +413,9 @@ SeekBackendEvent _backendEventOf(NativeSeekEvent e) => SeekBackendEvent(
   tag: e.tag,
   positionMs: e.positionMs,
 );
+
+/// 测试替身：播放器此刻报的位置（可改写）。
+final class _Live {
+  int ms = 0;
+  int read() => ms;
+}

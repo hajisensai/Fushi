@@ -1066,7 +1066,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     } else {
       _controller.notifyExternalSeek(ms);
     }
-    final int id = _seekLedger.begin(ms);
+    final int id = _seekLedger.begin();
     final Object? result = await _js('window.__fushiWebVideo.seek($ms, $id)');
     if (result != 'bridge' && result != 'direct') _seekLedger.notSent(id);
   }

@@ -78,7 +78,9 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   /// 用户刚翻走的阅读器拉回去，落地后再翻过来（BUG-4906）。所以在途期间只刷新播放条，
   /// 不显示、不翻页、不做纯听跳过。落地只认播放器自己的回报（`seekMs` 的 Future 完成），
   /// 不拿位置去猜；先发的跳转晚完成时按请求身份对账，清不掉后发的那条。
-  final SeekTracker _seeks = SeekTracker();
+  late final SeekTracker<int> _seeks = SeekTracker<int>(
+    livePositionMs: () => _player.positionMs,
+  );
 
   MangaRenderManifest get manifest => plan.manifest;
   MangaAudioPlayerPort get player => _player;
@@ -97,7 +99,7 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   /// 播放条显示的位置：跳转在途时显示目标（播放器还在报旧位置）。目标与实时位置
   /// 二选一的最佳已知位置（[SeekTracker.bestKnownPosition]），是位置不是目标。
-  int get positionMs => _seeks.bestKnownPosition(_player.positionMs);
+  int get positionMs => _seeks.bestKnownPosition();
   int get totalMs => plan.totalMs;
   double get speed => _player.speed;
   double get volume => _player.volume;

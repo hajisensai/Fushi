@@ -17,6 +17,12 @@ import '../ratchet.dart';
 /// 跨帧存活的数按常量步进去计寿命，也不能拿「位置 / 时间与记下的目标的差」或「记下的
 /// 目标 ± 余量」去和别的量比。
 ///
+/// 墙钟时刻（`*SinceEpoch` 毫秒、服务器的 `lastUpdate`）一律按 `DateTime` 比
+/// （`a.isBefore(b.subtract(kSkew))`），不写成 int 毫秒相减再和余量比：int 时间戳与
+/// 播放位置同为 `int`，「记下的时刻 ± 时钟偏差」在结构上就是「记下的目标 ± 余量」，
+/// 规则分不开（[SeekLandingGuess.toleranceWindow] 会报）；`DateTime` 的比较不是
+/// 关系运算，类型本身就说明了它是时刻。
+///
 /// 原先五套落地猜测（BUG-179 / 378 / 796 / 1288 / 2731 / 3313 / 3488 / 3561 /
 /// 4906 / 5630）都是同一个形状：记下目标，再按**拍数倒计时 / 时间寿命 / 位置离目标
 /// 多近**去猜。规则认这几种机制的结构（按解析出的元素与静态类型），不认名字、也不认
@@ -515,26 +521,31 @@ class _Collector extends CodeVisitor {
         ),
       );
     } else if ((op == TokenType.PLUS_PLUS || op == TokenType.PLUS_EQ) &&
-        (step == null || _isTickStep(step))) {
+        (step == null || !_isMeasuredDelta(step))) {
       (_increments[variable] ??= <AstNode>[]).add(node);
     }
   }
 
-  /// 往上数的步长是「一拍」：常量（`+= 1`、`+= _kStep`），或经过的时间（`+= now -
-  /// last`、`+= sw.elapsedMilliseconds`、读时钟）。累计后端回报的实测位置差
-  /// （`_playedMs += pos - last`，到定值才下结论）是实测进度、不是按拍数猜寿命，
-  /// 不算（BUG-5794 拍板）。
-  bool _isTickStep(Expression step) =>
-      _isConstant(step) ||
-      _sources.readsClock(step) ||
-      _sources.any(
-        step,
-        (Expression s) =>
-            _isElapsed(s) ||
-            (s is BinaryExpression &&
-                s.operator.type == TokenType.MINUS &&
-                _sources.readsClock(s.leftOperand)),
-      );
+  /// 往上数的步长是「两个非时钟的实测量相减」（`_playedMs += pos - last`：累计后端
+  /// 回报的实测位置差，到定值才下结论）：这是实测进度、不是按拍数猜寿命，不算
+  /// （BUG-5794 拍板只排除这一种）。判据是黑名单：步长的**每个**值来源都是两侧都
+  /// 不读时钟、都不是常量的减法才排除；其余一律算拍数——常量（`+= 1`、`+= _kStep`）、
+  /// 非常量的局部变量 / 字段 / 参数（`+= k`、`+= _step`、`+= frames`）、经过的时间
+  /// （`+= now - last`、`+= sw.elapsedMilliseconds`）。
+  bool _isMeasuredDelta(Expression step) {
+    final List<Expression> sources = _sources.of(step);
+    return sources.isNotEmpty &&
+        sources.every(
+          (Expression s) =>
+              s is BinaryExpression &&
+              s.operator.type == TokenType.MINUS &&
+              !_isConstant(s.leftOperand) &&
+              !_isConstant(s.rightOperand) &&
+              !_sources.readsClock(s.leftOperand) &&
+              !_sources.readsClock(s.rightOperand) &&
+              !_isElapsed(s),
+        );
+  }
 
   @override
   void visitBinaryExpression(BinaryExpression node) {
@@ -989,7 +1000,11 @@ bool _isSeekTargetClass(Element? element) =>
 ///
 /// 需要「最佳已知位置」（在途报目标、否则报实时位置）的，用 `SeekTracker` 的
 /// `reconcile` / `peek` / `bestKnownPosition`——它们是普通 `int`、是位置不是目标，
-/// 不必另开取数。
+/// 不必另开取数。`peek` / `bestKnownPosition` 的实时位置由构造时绑定的来源给，调用方
+/// 没有地方塞哨兵；唯一还收位置实参的 `reconcile`（位置流的入口）在途时不看实参、
+/// 直接报目标，所以**实参的某个值来源是编译期常量**（`reconcile(-1)`、经局部变量 /
+/// 条件流过来的常量）或把它撕下来（之后传什么看不到）也记成一次
+/// [SeekTargetUnwrap.issuedPositionRead]。
 ///
 /// 作用域是挂了插件的全部包（看得到 `SeekTargetMs` 的包都挂了），声明它的
 /// fushi_core 库自己不算。经 `dynamic` 的读（`(t as dynamic).issuedPosition`）解析不出
@@ -1004,8 +1019,9 @@ class SeekTargetUnwrapRule extends RatchetedRule {
     ruleName,
     'Reads the in-flight seek target ({0}): {1}',
     correctionMessage:
-        'Use SeekTracker.reconcile / peek / bestKnownPosition for the best '
-        'known position; whether a seek landed comes from the backend. If this '
+        'Use SeekTracker.reconcile (with a position-stream value) / peek / '
+        'bestKnownPosition for the best known position; whether a seek landed '
+        'comes from the backend. If this '
         'read only reports / issues the target, register it in '
         'packages/fushi_lints/lib/src/ledger/seek_target_unwrap.dart.',
     severity: DiagnosticSeverity.WARNING,
@@ -1031,14 +1047,34 @@ class SeekTargetUnwrapRule extends RatchetedRule {
     if (unit.declaredFragment?.source.uri.toString() == _seekTargetLibrary) {
       return const <RuleSite>[];
     }
-    final _IssuedPositionReads reads = _IssuedPositionReads();
+    final _IssuedPositionReads reads = _IssuedPositionReads(
+      _ValueSources(
+        LibraryValueFlow.of(<CompilationUnit>[
+          for (final RuleContextUnit u in context.allUnits) u.unit,
+        ]),
+      ),
+    );
     unit.accept(reads);
     return reads.sites;
   }
 }
 
 class _IssuedPositionReads extends CodeVisitor {
+  _IssuedPositionReads(this._sources);
+
+  final _ValueSources _sources;
   final List<RuleSite> sites = <RuleSite>[];
+
+  /// [element] 是 `SeekTracker.reconcile`：唯一还收位置实参的最佳已知位置出口。
+  static bool _isReconcile(Element? element) {
+    final Element? base = element?.baseElement;
+    return base is MethodElement &&
+        base.name == 'reconcile' &&
+        SeekLandingGuessRule.isTrackerType(
+          base.enclosingElement,
+          'SeekTracker',
+        );
+  }
 
   static bool _isIssuedPosition(Element? element) =>
       element is PropertyAccessorElement &&
@@ -1056,8 +1092,66 @@ class _IssuedPositionReads extends CodeVisitor {
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
     if (_isIssuedPosition(node.element)) _add(node);
+    // 撕下 `tracker.reconcile`：之后传什么实参看不到，按一次取数记。
+    final AstNode? parent = node.parent;
+    if (_isReconcile(node.element) &&
+        !(parent is MethodInvocation && identical(parent.methodName, node))) {
+      _addSentinel(node);
+    }
     super.visitSimpleIdentifier(node);
   }
+
+  /// `SeekTracker.reconcile(<常量>)`：在途时它不看实参、直接报目标，传哨兵（含经局部
+  /// 变量 / 条件流过来的常量）就是绕开类型读目标。
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    final List<Argument> args = node.argumentList.arguments;
+    if (_isReconcile(node.methodName.element) &&
+        args.length == 1 &&
+        _isSentinel(args.single.argumentExpression)) {
+      _addSentinel(node);
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  /// [arg] 可能是哨兵：某个值来源是常量（直写、const、经局部变量 / 条件的一支），
+  /// 字段 / 顶层变量的**声明初值**除外（`int _lastPos = 0;` 是「还没收到位置」，之后由
+  /// 位置流改写）；但一个跨帧变量若除初值外也只被写成常量（从没收到过位置），照样是
+  /// 哨兵。
+  bool _isSentinel(Expression arg) {
+    final List<Expression> sources = _sources.of(arg);
+    if (sources.any((Expression s) => _isConstant(s) && !_isFieldInitial(s))) {
+      return true;
+    }
+    final List<Expression> values = <Expression>[
+      for (final Expression s in sources)
+        if (readStored(s) == null) s,
+    ];
+    return values.isNotEmpty && values.every(_isConstant);
+  }
+
+  /// [s] 是字段 / 顶层变量声明上的初值。
+  static bool _isFieldInitial(Expression s) {
+    AstNode node = s;
+    AstNode? up = node.parent;
+    while (up is ParenthesizedExpression) {
+      node = up;
+      up = node.parent;
+    }
+    final AstNode? parent = up;
+    return parent is VariableDeclaration &&
+        identical(parent.initializer, node) &&
+        parent.declaredFragment?.element is PropertyInducingElement;
+  }
+
+  void _addSentinel(AstNode node) => sites.add(
+    RuleSite(
+      node,
+      SeekTargetUnwrap.issuedPositionRead,
+      'feeding SeekTracker.reconcile a sentinel instead of a position-stream '
+      'value reads the in-flight seek target.',
+    ),
+  );
 
   @override
   void visitPatternField(PatternField node) {

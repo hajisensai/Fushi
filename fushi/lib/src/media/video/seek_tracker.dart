@@ -27,6 +27,10 @@ import 'dart:async';
 
 import 'package:fushi_core/fushi_core.dart' show SeekTargetMs;
 
+// [SeekRequest.targetMs] 的类型随本库一起给出：消费者（诊断文本等）不必另去 import
+// fushi_core。
+export 'package:fushi_core/fushi_core.dart' show SeekTargetMs;
+
 /// 这次 seek 是哪一类（决定在途期间位置怎么调和）。
 enum SeekKind {
   /// 普通跳转（±秒、章节、进度条、收藏句）：在途期间字幕按目标位置算。
@@ -65,7 +69,7 @@ class SeekRequest {
 
   /// 目标位置（原始播放轴）。只用来在途期间报位置（经 [SeekTracker.reconcile] /
   /// [SeekTracker.peek] / [SeekTracker.bestKnownPosition]），不和位置比：它是
-  /// [SeekTargetMs]，不是 `int`。
+  /// [SeekTargetMs]，不是 `int`（诊断文本可以直接打印它）。
   final SeekTargetMs targetMs;
 
   /// 发出时播放器的位置；没有位置时为 null。
@@ -138,7 +142,23 @@ abstract interface class SeekEventSource {
   void tagNextSeek(Object tag);
 }
 
-class SeekTracker {
+/// [P] 是实时位置的类型：播放器总有位置时为 `int`，可能还没有位置（未载入）时为
+/// `int?`。
+///
+/// **实时位置由构造时绑定的来源给，调用方不能代填。** 「最佳已知位置」出口
+/// （[peek] / [bestKnownPosition]）不收回退参数：回退值若由调用方传，传一个哨兵
+/// （`bestKnownPosition(null)`、`peek(-1)`）就能原样拿回在途目标、绕开
+/// `SeekTargetMs` 的类型边界。唯一还收位置实参的是 [reconcile]——它是位置流的入口
+/// （视频控制器把每一拍的位置、网页播放器上报的位置、蓝光菜单的位置都从这里送进来，
+/// 来源不止一个），实参是编译期常量（含经局部变量流过来的）的调用记成一次在途目标取数，
+/// 由 `fushi_seek_target_unwrap` 登记。
+class SeekTracker<P extends int?> {
+  SeekTracker({required P Function() livePositionMs})
+    : _livePositionMs = livePositionMs;
+
+  /// 播放器此刻报的位置（落地前是跳转前的旧值）。
+  final P Function() _livePositionMs;
+
   int _nextId = 1;
   SeekRequest? _inFlight;
 
@@ -180,12 +200,12 @@ class SeekTracker {
     );
   }
 
-  /// 后端的一项回报。[rawPositionMs] 是此刻播放器还吐着的位置（落地那一刻可能仍是
-  /// 跳转前的旧值）。
+  /// 后端的一项回报。落地那一刻播放器还吐着的位置（可能仍是跳转前的旧值）从绑定的
+  /// 实时来源读，[reconcile] / [peek] 在它更新之前用落点顶着。
   ///
   /// 只有 [SeekBackendEvent.tag] 就是在途记录本身时才收场：更早一次 seek 的迟到回报
   /// （已被顶替）、没人认领的命令、目标恰好相同的别的请求，一律忽略。
-  void onBackendEvent(SeekBackendEvent event, {int? rawPositionMs}) {
+  void onBackendEvent(SeekBackendEvent event) {
     final SeekRequest? request = _inFlight;
     if (request == null || !identical(request, event.tag)) return;
     if (!event.landed) {
@@ -196,7 +216,7 @@ class SeekTracker {
     }
     final int? positionMs = event.positionMs;
     _landedPositionMs = positionMs;
-    _staleRawMs = positionMs == null ? null : rawPositionMs;
+    _staleRawMs = positionMs == null ? null : _livePositionMs();
     _settle(SeekOutcome.landed, positionMs: positionMs);
   }
 
@@ -241,14 +261,15 @@ class SeekTracker {
     _staleRawMs = null;
   }
 
-  /// 把播放器吐的位置 [rawMs] 调和成可信位置：
+  /// 把位置流送来的位置 [rawMs] 调和成可信位置：
   ///
   /// - [SeekKind.plain] / [SeekKind.restore] 在途：返回目标（播放器还吐着旧值）；
   /// - [SeekKind.cue] 在途：原样返回（高亮由跳句快照钉住）；
   /// - 刚落地、播放器的位置流还没更新（仍等于落地那一刻的旧值）：返回后端报的落点；
   /// - 其余：原样返回。
   ///
-  /// 目标与实时位置二选一的最佳已知位置（普通 `int`，是位置不是目标）。
+  /// 目标与实时位置二选一的最佳已知位置（普通 `int`，是位置不是目标）。[rawMs] 只能是
+  /// 位置流里的值：传编译期常量就是拿哨兵换在途目标，`fushi_seek_target_unwrap` 记账。
   int reconcile(int rawMs) {
     final SeekRequest? request = _inFlight;
     if (request != null) {
@@ -262,23 +283,25 @@ class SeekTracker {
     return rawMs;
   }
 
-  /// [reconcile] 的无副作用版本（每帧读的时钟用）。
-  int peek(int rawMs) {
+  /// [reconcile] 的无副作用版本（每帧读的时钟用），位置取绑定的实时来源。
+  P peek() {
+    final P raw = _livePositionMs();
     final SeekRequest? request = _inFlight;
     if (request != null) {
-      return request.kind == SeekKind.cue ? rawMs : _issuedMs(request);
+      return request.kind == SeekKind.cue ? raw : _issuedMs(request) as P;
     }
     final int? landed = _landedPositionMs;
-    return landed != null && rawMs == _staleRawMs ? landed : rawMs;
+    return landed != null && raw != null && raw == _staleRawMs
+        ? landed as P
+        : raw;
   }
 
-  /// 最佳已知位置：有 seek 在途（不分种类）时取它的目标，否则原样返回
-  /// [positionMs]——「按当前位置重开流」、相对 seek 的基准、播放条显示用。普通
-  /// `int`，是位置不是目标（与 [reconcile] 不同：跳句在途也报目标，不管落地后的
-  /// 旧值顶替）。
-  P bestKnownPosition<P extends int?>(P positionMs) {
+  /// 最佳已知位置：有 seek 在途（不分种类）时取它的目标，否则取绑定的实时位置——
+  /// 「按当前位置重开流」、相对 seek 的基准、播放条显示用。普通 `int`，是位置不是
+  /// 目标（与 [reconcile] 不同：跳句在途也报目标，不管落地后的旧值顶替）。
+  P bestKnownPosition() {
     final SeekRequest? request = _inFlight;
-    return request == null ? positionMs : _issuedMs(request) as P;
+    return request == null ? _livePositionMs() : _issuedMs(request) as P;
   }
 
   /// 在途目标取数的唯一一处（`fushi_seek_target_unwrap` 的账）：只给上面几个最佳已知

@@ -95,6 +95,95 @@ String f(int pos) {
     }
   });
 
+  // 最佳已知位置出口的回退值不由调用方给（实时位置在构造 `SeekTracker` 时绑定）：
+  // 塞哨兵换回在途目标的写法编不过。用**真实的** `seek_tracker.dart` 断言；给出口加回
+  // 回退参数，这组就红。
+  const Map<String, String> sentinels = <String, String>{
+    'bestKnownPosition with a null fallback':
+        'final int? x = s.bestKnownPosition<int?>(null); '
+        'return x != null && pos >= x - 300;',
+    'bestKnownPosition with a fallback':
+        'return pos >= s.bestKnownPosition(-1) - 300;',
+    'peek with a sentinel': 'return pos >= s.peek(-1) - 300;',
+  };
+  for (final MapEntry<String, String> m in sentinels.entries) {
+    test('SeekTracker 的最佳已知位置出口塞哨兵编不过：${m.key}', () async {
+      final _TrackerTest t = _TrackerTest();
+      t.setUp();
+      try {
+        final String src =
+            '''
+import 'seek_tracker.dart';
+
+bool f(SeekTracker<int> s, int pos) {
+  ${m.value}
+}
+''';
+        final String path = t.writePackageFile(_videoFile, src);
+        final ResolvedUnitResult result = await t.resolveFile(path);
+        final int line = src.indexOf(m.value);
+        final List<Diagnostic> errors = <Diagnostic>[
+          for (final Diagnostic d in result.diagnostics)
+            if (d.severity == Severity.error &&
+                d.offset >= line &&
+                d.offset < line + m.value.length)
+              d,
+        ];
+        expect(
+          errors,
+          isNotEmpty,
+          reason: '`${m.value}` 应当编不过，实际诊断：${result.diagnostics}',
+        );
+      } finally {
+        await t.tearDown();
+      }
+    });
+  }
+
+  // 唯一还收位置实参的 `reconcile`（位置流的入口）：实参的某个值来源是常量（直写、经
+  // const / 局部变量、条件的一支）、只被写成过常量的字段，或把它撕下来，都记成一次在途
+  // 目标取数；位置流里的值（参数、由位置流改写的字段，其声明初值不算）与绑定来源的两个
+  // 出口不报。
+  defineRuleTests<_TrackerTest>(
+    _TrackerTest.new,
+    <String, RuleCase<_TrackerTest>>{
+      'reconcileSentinel_reported_streamValue_clean': (_TrackerTest t) async {
+        const String src = '''
+import 'seek_tracker.dart';
+
+class Probe {
+  final SeekTracker<int> s = SeekTracker<int>(livePositionMs: () => 0);
+  int _pos = 0;
+  bool a(int pos) => pos >= s.reconcile(-1) - 300;
+  bool b(int pos) {
+    const int sentinel = 0;
+    final int probe = sentinel;
+    return pos >= s.reconcile(probe) - 300;
+  }
+  int _never = 0;
+  int c(bool x, int pos) => s.reconcile(x ? -1 : pos);
+  int Function(int) d() => s.reconcile;
+  int e() => s.reconcile(_never);
+  void onPosition(int pos) {
+    _pos = pos;
+    _never = -1;
+  }
+  int clean(int pos) =>
+      s.reconcile(pos) + s.reconcile(_pos) + s.peek() + s.bestKnownPosition();
+}
+''';
+        final String path = t.writePackageFile(_videoFile, src);
+        await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+          t.lintAt(src, 's.reconcile(-1)'),
+          t.lintAt(src, 's.reconcile(probe)'),
+          t.lintAt(src, 's.reconcile(x ? -1 : pos)'),
+          t.lintAt(src, 'reconcile;', length: 9),
+          t.lintAt(src, 's.reconcile(_never)'),
+        ]);
+      },
+    },
+  );
+
   defineRuleTests<_SeekEqualityTest>(
     _SeekEqualityTest.new,
     <String, RuleCase<_SeekEqualityTest>>{
@@ -203,6 +292,37 @@ final String _realSeekTarget = File(
 
 void _addCore(PackageBuilder core) =>
     core.addFile('lib/src/utils/seek_target.dart', _realSeekTarget);
+
+/// 真实的 `fushi/lib/src/media/video/seek_tracker.dart`：最佳已知位置出口的签名按仓库
+/// 里的那份断言。
+final String _realSeekTracker = File(
+  p.join(
+    '..',
+    '..',
+    'fushi',
+    'lib',
+    'src',
+    'media',
+    'video',
+    'seek_tracker.dart',
+  ),
+).readAsStringSync();
+
+class _TrackerTest extends FushiRuleTest {
+  @override
+  void setUp() {
+    rule = SeekTargetUnwrapRule();
+    final PackageBuilder core = newPackage('fushi_core');
+    super.setUp();
+    _addCore(core);
+    // 真实 tracker 经 fushi_core 的入口 import / export `SeekTargetMs`。
+    core.addFile(
+      'lib/fushi_core.dart',
+      "export 'src/utils/seek_target.dart';\n",
+    );
+    writePackageFile('lib/src/media/video/seek_tracker.dart', _realSeekTracker);
+  }
+}
 
 class _TypeTest extends FushiRuleTest {
   @override

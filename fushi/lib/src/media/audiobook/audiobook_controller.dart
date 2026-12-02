@@ -201,7 +201,9 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// （[SeekTracker.awaitCommand] 的契约），不从位置去猜「到没到」（BUG-5630）。平台不会
   /// 再回这次 seek 的情形（整本播完、播放出错）由 [_failUnansweredSeek] 收场；换书 /
   /// stop / 销毁清空。
-  final SeekTracker _seekTracker = SeekTracker();
+  late final SeekTracker<int> _seekTracker = SeekTracker<int>(
+    livePositionMs: () => _player.position.inMilliseconds,
+  );
 
   /// 在途记录附带的目标（[AudioSeekInFlight]：文件下标、文件内毫秒、目标句），在登记
   /// 时一次建好，状态机经 [AudiobookPlayerFacts.seekInFlight] 原样读这一份，不另投影。

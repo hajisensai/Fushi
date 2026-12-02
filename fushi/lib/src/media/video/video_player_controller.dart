@@ -313,7 +313,9 @@ class VideoPlayerController extends ChangeNotifier
   /// 落地与否由后端自己的事件说了算（[_bindSeekEvents]）：libmpv 是事件队列里的
   /// `MPV_EVENT_PLAYBACK_RESTART`，网页后端是站点 `<video>` 的 seek 回执。没有拍数配额，
   /// 也不从轮询到的位置去猜：卡在缓冲、暂停着等，都一直算在途；被拒 / 换片则立刻放手。
-  final SeekTracker _seekTracker = SeekTracker();
+  late final SeekTracker<int?> _seekTracker = SeekTracker<int?>(
+    livePositionMs: () => positionMs,
+  );
   StreamSubscription<SeekSettlement>? _seekSettledSub;
   StreamSubscription<SeekBackendEvent>? _seekEventsSub;
   Player? _seekEventsPlayer;
@@ -763,7 +765,7 @@ class VideoPlayerController extends ChangeNotifier
   StreamSubscription<Duration>? _durationReadySub;
 
   /// 最近一次显式 seek 的目标（毫秒，只进 EOF 诊断日志，见 [_logEndOfFile]）。
-  int? _lastSeekTargetForDiag;
+  SeekTargetMs? _lastSeekTargetForDiag;
 
   /// 本次 load 的「可达末尾」时长修正（容器时长比音视频轨长时生效，见
   /// [VideoPlayableEndCorrection]）。换集 / 销毁时 dispose，不能盖到下一集的时长上。
@@ -1173,7 +1175,7 @@ class VideoPlayerController extends ChangeNotifier
   ///
   /// 目标与实时位置二选一的最佳已知位置（[SeekTracker.bestKnownPosition]；A-B 端点、
   /// 相对 seek 的基准按它算），是位置不是目标。
-  int? get resumePositionMs => _seekTracker.bestKnownPosition(positionMs);
+  int? get resumePositionMs => _seekTracker.bestKnownPosition();
 
   /// 取一次相对 seek 基准（= [resumePositionMs]）并记下（BUG-2731 后续）。
   ///
@@ -1204,7 +1206,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 时不登记，返回 null。
   SeekRequest? _noteSeekIssued(int targetMs, SeekKind kind) {
     _latestSeekIssue = SeekIssue._();
-    _lastSeekTargetForDiag = targetMs;
+    _lastSeekTargetForDiag = SeekTargetMs(targetMs);
     // 显式 seek 撤掉「循环当前句」与 A-B 循环的武装（见 [_loopArmedCueIndex] /
     // [_abLoopArmed]）。
     _loopArmedCueIndex = null;
@@ -1316,7 +1318,7 @@ class VideoPlayerController extends ChangeNotifier
   void _onBackendSeekEvent(SeekBackendEvent event) {
     // 与 tick / [_onSeekSettled] 读的是同一个位置来源：落地这一刻它可能还是跳转前
     // 的旧值，[SeekTracker.reconcile] 据此在它更新之前用落点顶着。
-    _seekTracker.onBackendEvent(event, rawPositionMs: positionMs);
+    _seekTracker.onBackendEvent(event);
     if (event.landed && !_framePresented.isClosed) _framePresented.add(null);
   }
 
@@ -1410,8 +1412,11 @@ class VideoPlayerController extends ChangeNotifier
   /// 下一帧本 getter 自然退回真实位置。
   int? get subtitleClockMs {
     final int? raw = positionMs;
-    if (raw == null) return null;
-    return _inFlightSeekClockMs(raw) ?? raw;
+    // 与 tick 同一份调和（[SeekTracker.peek] 是 [SeekTracker.reconcile] 的无副作用版本，
+    // 读的是同一个 [positionMs]）。
+    final int? posMs = _seekTracker.peek();
+    if (raw == null || posMs == null) return null;
+    return _inFlightSeekClockMs(raw, posMs) ?? raw;
   }
 
   /// [subtitleClockMs] 的主轨调轴版本（与 controller 求主字幕活动集同一根时间轴）。
@@ -1421,9 +1426,8 @@ class VideoPlayerController extends ChangeNotifier
   }
 
   /// seek 在途时字幕该停在的位置；没有在途 seek（或真实位置已落地）返回 null。
-  int? _inFlightSeekClockMs(int rawPosMs) {
-    // 与 tick 同一份调和（[SeekTracker.peek] 是它的无副作用版本）。
-    final int posMs = _seekTracker.peek(rawPosMs);
+  /// [posMs] 是 [rawPosMs] 经 [SeekTracker.peek] 调和后的位置。
+  int? _inFlightSeekClockMs(int rawPosMs, int posMs) {
     final int? snapIndex = _seekTargetCueIndex;
     if (snapIndex != null) {
       final int? snapMs = _snapInFlightClockMs(posMs, snapIndex);
