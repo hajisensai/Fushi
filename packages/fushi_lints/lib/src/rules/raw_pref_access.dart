@@ -10,6 +10,7 @@ import 'package:analyzer/dart/element/type_system.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../code_visitor.dart';
+import '../syntactic_receiver.dart';
 import '../ledger/raw_pref_access.dart';
 import '../ratchet.dart';
 import 'ops_gate_reads.dart';
@@ -691,7 +692,7 @@ final class _KeySemantics extends CodeVisitor {
       return;
     }
     // 取值型原语（整份快照）紧跟 `[k]`：k 是确切键。
-    final Expression? target = node.target;
+    final Expression? target = node.realTarget;
     final SimpleIdentifier? name = switch (target) {
       SimpleIdentifier() => target,
       PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier,
@@ -982,7 +983,8 @@ class _Reads extends CodeVisitor {
       value = up!;
     }
     final AstNode? indexed = value.parent;
-    if (indexed is IndexExpression && identical(indexed.target, value)) {
+    if (indexed is IndexExpression &&
+        identical(syntacticReceiver(indexed), value)) {
       return _keyHandsOut(indexed.index, _KeyDomain(stateKeys, _KeyKind.exact));
     }
     final DartType? whole = node.staticType;
@@ -1146,8 +1148,8 @@ List<String>? _enumFieldValues(Expression key) {
       prefix,
       identifier,
     ),
-    PropertyAccess(:final target, :final propertyName) => (
-      target,
+    PropertyAccess(:final realTarget, :final propertyName) => (
+      realTarget,
       propertyName,
     ),
     _ => (null, null),
@@ -1333,7 +1335,7 @@ bool _viaThis(SimpleIdentifier node, Element element) {
   return _implicitThisMember(node, element) ||
       (parent is PropertyAccess &&
           identical(parent.propertyName, node) &&
-          parent.target is ThisExpression);
+          parent.realTarget is ThisExpression);
 }
 
 /// [node] 是不带显式接收者引用的实例成员（隐式 `this`）。
@@ -1350,9 +1352,9 @@ bool _implicitThisMember(SimpleIdentifier node, Element element) {
   if (isStatic) return false;
   final AstNode? parent = node.parent;
   final bool hasTarget = switch (parent) {
-    MethodInvocation(:final SimpleIdentifier methodName, :final target)
+    MethodInvocation(:final SimpleIdentifier methodName, :final realTarget)
         when identical(methodName, node) =>
-      target != null,
+      realTarget != null,
     PropertyAccess(:final SimpleIdentifier propertyName)
         when identical(propertyName, node) =>
       true,

@@ -27,6 +27,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// BUG-1202 行为守卫：换远端来源之后，视频库里出现的必须是**当前来源**的条目。
@@ -116,7 +117,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  setUp(() => homeShellTabNotifier.value = HomeTab.video);
+  setUp(() => showShellTabForTest(HomeTab.video));
 
   testWidgets('BUG-1202: 关掉互联后视频库显示云盘的片子，不是上一个来源的', (tester) async {
     tester.view.physicalSize = const Size(1280, 800);

@@ -91,13 +91,10 @@ void main() {
       ),
     );
     await db.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: gameId,
-        startMs: 1000,
-        endMs: 61000,
-        durationSeconds: 60,
-        dateKey: '2026-01-01',
-      ),
+      gameId: gameId,
+      startMs: 1000,
+      endMs: 61000,
+      durationSeconds: 60,
     );
     await db.upsertStudySegment(
       StudySegmentsCompanion.insert(
@@ -128,7 +125,6 @@ void main() {
       mediaType: kActivityMediaGame,
       title: 'Game One',
       mediaKey: gameId,
-      dateKey: '2026-01-01',
       timestampMs: 3000,
       charsDelta: 5,
     );
@@ -591,13 +587,10 @@ void main() {
       ),
     );
     await seed.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: 'T1',
-        startMs: 9000,
-        endMs: 9900,
-        durationSeconds: 1,
-        dateKey: '2026-01-02',
-      ),
+      gameId: 'T1',
+      startMs: 9000,
+      endMs: 9900,
+      durationSeconds: 1,
     );
     await seed.close();
 

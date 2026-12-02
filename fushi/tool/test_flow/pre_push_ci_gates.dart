@@ -252,6 +252,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
   },
   'main.yml/affected-tests': <String, GateCoverage>{
     'Flutter pub get': _setup,
+    'Resolve the standalone packages': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Run affected tests (guards + direct importers of the changed files)':
         GateCoverage.local(LocalGate.appTests),

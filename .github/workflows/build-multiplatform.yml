@@ -89,7 +89,8 @@ jobs:
   #
   # 判据 = 各平台 job **实际读到的输入**（下面五组正则），不是「凡 fushi/** 都算」：
   #   * native_<平台>（不手写，changes job 现场推）：该平台编的每个登记库的输入（目录、外部源、
-  #     Cargo path 依赖、iOS 伞形库的全部成员）与 Dart 绑定包，加上 names.sh 该平台持久库件的全部
+  #     Cargo path 依赖、iOS 伞形库的全部成员）与 Dart 绑定包（verify_abi.sh 经 tool/native_crates.py
+  #     abi-expected 读其中的 lookup 名与 linked_symbols 清单），加上 names.sh 该平台持久库件的全部
   #     输入（torrent / p2p / anki-sync / galgame / Mihon ……）。新库、新 path 依赖（native/fushi_ffi_core
   #     这种）自动进路由；字面量正则里不许再写 native/<库> 目录（守卫逐条查）。
   #   * app_common：三个 app 平台共用——依赖锁 / 根 pubspec 的 overrides、ci/ 补丁与
@@ -1649,10 +1650,22 @@ jobs:
         run: |
           set -euo pipefail
           bash native/fushi_ios_umbrella/build_ios_staticlib.sh device
+      # Flutter 把 Xcode 的编译 / 链接失败折叠成一段「需要选 Development Team」的提示
+      # （--no-codesign 下照样如此），真正的 `error:` 行只在 -v 输出里，CI 日志里看不到
+      # 失败原因。全量 verbose 日志落盘，失败时只摘出错误行与结尾，原因直接出现在这一步。
       - name: Build iOS (debug, no codesign)
         working-directory: fushi
-        run: >-
-          flutter build ios --debug --no-codesign
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/flutter-build-ios.log"
+          if ! flutter build ios --debug --no-codesign -v > "$log" 2>&1; then
+            grep -nE '(^|[^A-Za-z])error:|\*\* BUILD FAILED \*\*|The following build commands failed|Command [A-Za-z]+ failed' "$log" | head -n 300 || true
+            echo "::group::log tail"
+            tail -n 200 "$log"
+            echo "::endgroup::"
+            exit 1
+          fi
+          tail -n 20 "$log"
       # 静态库 + -force_load 的失败形态是「链接成功、符号被 dead-strip / strip 掉」，
       # DynamicLibrary.process().lookup 在用户手里才抛。直接查 Runner 主二进制的导出表。
       # Xcode 的 debug 构建会把 app 代码放进 Runner.debug.dylib（ENABLE_DEBUG_DYLIB），有就查它。

@@ -2,7 +2,7 @@
 /// 挑一种一起下。只有语音转录用得上它：OCR（漫画整卷 / 直读、gal 校准、分格检测）
 /// 在 Windows 上有意只走 CPU（`acceleratedProviderPreference` 对 Windows 返回
 /// 空表，BUG-2050 实测拍板），装不装 GPU 环境对它没有任何影响，所以 OCR 模型的
-/// 下载入口不接 `withGpuRuntimeDownload`、老用户补下判据也不看 OCR 模型。哪天 OCR
+/// 资产（`MangaOcrModelAsset`）不带 GPU 运行时随行、老用户补下判据也不看 OCR 模型。哪天 OCR
 /// 重新要 GPU，要先改那张偏好表，再把这两处一起接上。
 ///
 /// 随包的只有最新 ORT **CPU** core（`flutter_onnxruntime` 插件，见其 PATCHES.md
@@ -121,7 +121,7 @@ const GpuRuntimeEnvironment kCudaRuntimeEnvironment = GpuRuntimeEnvironment(
     // 影响面：只有这一个成员；cuBLAS / cuDNN（PyPI）与 DirectML（NuGet）不受影响。
     // 清理条件：官方 release 恢复（或插件 EP 上了 NuGet）且确认同一 sha256 时，
     // 换回官方 URL 与其 compressedBytes（152477385）。已发布版本仍指向官方 URL，
-    // 在恢复前装 CUDA 环境会失败并按 [withGpuRuntimeDownload] 的约定回落 CPU。
+    // 在恢复前装 CUDA 环境会失败并按随行资产（`ModelAsset.companions`）的约定回落 CPU。
     GpuRuntimeArchive(
       url:
           'https://github.com/hajisensai/Fushi/releases/download/'

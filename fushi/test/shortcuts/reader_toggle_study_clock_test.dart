@@ -6,6 +6,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 阅读统计计时的停 / 续此前只有指针入口（状态行 / 播放条内联读数里那颗
 /// `ReaderStudyClockButton`）：键盘 / 手柄用户中途离开得先唤出底栏再找按钮。
@@ -47,21 +48,23 @@ void main() {
         final FushiShortcutRegistry registry = FushiShortcutRegistry();
         registry.loadDefaults(TargetPlatform.windows);
         expect(
-          registry.resolveKeyboard(
-            LogicalKeyboardKey.keyP,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.reader,
+          registry.resolve(
+            ShortcutSurface.reader,
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.keyP,
+              modifiers: const <ModifierKey>{},
+            ),
           ),
           ShortcutAction.readerToggleStudyClock,
         );
       },
     );
 
-    test('no other reader co-active action shadows P', () {
+    test('no other reader surface action shadows P', () {
       final Map<ShortcutAction, ShortcutBindingSet> defaults =
           ShortcutDefaults.forPlatform(TargetPlatform.windows);
       const InputBinding plainP = InputBinding(key: LogicalKeyboardKey.keyP);
-      for (final ShortcutScope scope in ShortcutScope.reader.coactiveScopes) {
+      for (final ShortcutScope scope in ShortcutSurface.reader.resolvedScopes) {
         for (final ShortcutAction action in ShortcutAction.actionsForScope(
           scope,
         )) {

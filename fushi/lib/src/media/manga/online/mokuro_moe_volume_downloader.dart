@@ -35,6 +35,7 @@ import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 
 /// 两次字节进度事件之间至少累积的字节数（避免大 CBZ 每 chunk 一事件淹没 UI）。
 const int kMokuroMoeProgressInterval = 512 * 1024;
@@ -598,16 +599,14 @@ void _extractCbzWorker(_ExtractRequest request) {
 /// zip entry 名 → 安全相对路径段。含 `..` / 绝对路径 / 盘符的 entry 一律拒绝
 /// （zip 路径穿越红线）。
 List<String> _safeEntrySegments(String entryName) {
-  if (entryName.startsWith('/') ||
-      entryName.startsWith('\\') ||
-      RegExp(r'^[a-zA-Z]:').hasMatch(entryName)) {
+  if (isRootedPath(entryName)) {
     throw StateError('zip entry uses absolute path: $entryName');
   }
   final List<String> segments = entryName
       .split(RegExp(r'[\\/]+'))
       .where((String s) => s.isNotEmpty && s != '.')
       .toList();
-  if (segments.isEmpty || segments.any((String s) => s == '..')) {
+  if (segments.isEmpty || hasParentSegment(entryName)) {
     throw StateError('zip entry escapes destination: $entryName');
   }
   return segments;

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
@@ -11,7 +12,6 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
 import 'package:fushi/src/second_screen/panel/companion_panel_app.dart';
 import 'package:fushi/src/second_screen/panel/game_stream_panel_app.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 
 /// Entry point of the panel on the second display (Android
@@ -21,6 +21,8 @@ import 'package:fushi/src/reader/reader_engine_bundle.dart';
 /// stream's lookup panel, or the companion.
 @pragma('vm:entry-point')
 void secondScreenMain() {
+  // 本 isolate 跑在哪个 Android 引擎上：清单派生的 isSupported 按它回答。
+  declareFushiAndroidEngine(FushiAndroidEngine.secondScreen);
   runZonedGuarded<Future<void>>(
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();

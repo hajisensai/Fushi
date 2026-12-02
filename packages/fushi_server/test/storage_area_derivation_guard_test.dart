@@ -78,8 +78,6 @@ void main() {
 ///   （临时根整根是缓存）；`p.basename(e.path)` / `name`（两处：换进去的目标与换下来
 ///   的旧项）是恢复时把暂存目录里的顶层项逐个换进 `data_dir`（搬的是备份包里已有的
 ///   条目，不是派生新落点）。
-/// - `commands/ocr_commands.dart`：`cacheDir` 是 OCR 服务解析出来的页缓存目录（跟着图片
-///   目录走，不在任何根下），名字像根而已。
 const DerivationCounts _knownRootDerivations = <String, Map<String, int>>{
   'lib/src/server_paths.dart': <String, int>{
     'ServerPaths.documents（固定名 documents）': 1,
@@ -89,9 +87,5 @@ const DerivationCounts _knownRootDerivations = <String, Map<String, int>>{
   'lib/src/backup/server_backup.dart': <String, int>{
     'createServerBackup（拼名 backup-…）': 1,
     'restoreServerBackup（表达式）': 3,
-  },
-  'lib/src/commands/ocr_commands.dart': <String, int>{
-    'OcrCommands._screenPageMode（表达式）': 1,
-    'OcrCommands._ocrManga（表达式）': 1,
   },
 };

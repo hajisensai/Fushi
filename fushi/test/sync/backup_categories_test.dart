@@ -213,7 +213,6 @@ void main() {
       mediaType: 'book',
       title: 'Bk',
       mediaKey: 'Bk',
-      dateKey: '2026-01-01',
       timestampMs: 1000,
       durationMs: 1000,
       charsDelta: 10,
@@ -228,13 +227,10 @@ void main() {
       ),
     );
     await db.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: '111000000',
-        startMs: 1000,
-        endMs: 61000,
-        durationSeconds: 60,
-        dateKey: '2026-01-01',
-      ),
+      gameId: '111000000',
+      startMs: 1000,
+      endMs: 61000,
+      durationSeconds: 60,
     );
     await db.setPref('theme_mode', 'dark');
     await db.customStatement(
