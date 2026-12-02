@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:sqlite3/common.dart' show CommonDatabase;
+import '../../../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
 
 /// `video_discovery_submit.dart` 是从 `home_page.dart` 两处 `onSubmit` 逐字搬出
 /// 的落库形状；这里钉的是搬迁后与原实现一致的字段口径（订阅 mode / 策略 /
@@ -313,6 +314,7 @@ void main() {
       // 不影响这里断言的落点字段。
       final VideoDownloadPipelineService pipeline =
           VideoDownloadPipelineService(
+            hooks: testPipelineHooks(),
             database: database,
             resourceRegistry: resourceRegistry,
             backendResolver: (_) async => null,

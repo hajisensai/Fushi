@@ -56,7 +56,12 @@ void main() {
   });
 
   test('prefilled opener passes paths into VideoImportDialog', () {
-    expect(routerSrc.contains('initialVideoPath: initialVideoPath'), isTrue);
+    expect(
+      routerSrc.contains(
+        'PickedFilePath(path: initialVideoPath, isRealPath: true)',
+      ),
+      isTrue,
+    );
     expect(
       routerSrc.contains('initialPlaylistPath: initialPlaylistPath'),
       isTrue,
