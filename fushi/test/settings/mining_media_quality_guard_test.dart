@@ -9,6 +9,10 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show VariableDeclaration, VariableDeclarationList;
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-1650 守卫：制卡图片/GIF 清晰度 + 音频质量两滑块（替代旧「压缩」开关）。
@@ -20,6 +24,20 @@ import '../helpers/source_guard.dart';
 /// 3. 三条媒体链路调用点（video / reader 句子音频 / texthooker）都读 miningImageQuality
 ///    /miningAudioQuality 经 resolve 选档并把档喂进底层；
 /// 4. Anki 设置页有这两个滑块行，wire 到 AppModel.miningImageQuality / miningAudioQuality。
+
+/// [src] 里由 [pref] 初始化的 `final <type> x = …;` 局部变量名（按语法树取初值：注释掉的
+/// 诱饵声明不算，初值里的分号也不会把它截断）。
+Set<String> _localsDerivedFrom(String src, String type, String pref) =>
+    <String>{
+      for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+        DartSource(src).unit,
+      ))
+        if (v.parent case final VariableDeclarationList list
+            when list.isFinal &&
+                list.type?.toSource() == type &&
+                (v.initializer?.toSource().contains(pref) ?? false))
+          v.name.lexeme,
+    };
 
 FushiDatabase _testDb() {
   return FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -314,13 +332,10 @@ void main() {
         // 允许把偏好先落成局部变量再传（视频入口要传两处，本来就该只读一次）。
         // 允许集 = 偏好本身 + 所有**由该偏好初始化**的 MiningAnimatedFormat 局部变量；
         // 换成字面量、换成另一个域的偏好、换成无关局部变量都不在集里 → 红。
-        final Set<String> allowed = <String>{pref};
-        for (final RegExpMatch m in RegExp(
-          r'final MiningAnimatedFormat (\w+)\s*=\s*([^;]*);',
-          multiLine: true,
-        ).allMatches(src)) {
-          if (m.group(2)!.contains(pref)) allowed.add(m.group(1)!);
-        }
+        final Set<String> allowed = <String>{
+          pref,
+          ..._localsDerivedFrom(src, 'MiningAnimatedFormat', pref),
+        };
         for (final String param in <String>['format', 'animatedFormat']) {
           final Iterable<String> actual = RegExp(
             '\\b$param:\\s*([\\w.]+)',
@@ -358,13 +373,10 @@ void main() {
         final (String getter, String owner) = wiring;
         final String src = File(path).readAsStringSync();
         final String pref = '$owner.$getter';
-        final Set<String> allowed = <String>{pref};
-        for (final RegExpMatch m in RegExp(
-          r'final MiningStillFormat (\w+)\s*=\s*([^;]*);',
-          multiLine: true,
-        ).allMatches(src)) {
-          if (m.group(2)!.contains(pref)) allowed.add(m.group(1)!);
-        }
+        final Set<String> allowed = <String>{
+          pref,
+          ..._localsDerivedFrom(src, 'MiningStillFormat', pref),
+        };
         final Iterable<String> actual = RegExp(
           r'\bstillFormat:\s*([\w.]+)',
         ).allMatches(src).map((RegExpMatch m) => m.group(1)!);

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show kSettingsRowTitleMaxLines;
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 import '../../pages/reader_fushi_page_source_corpus.dart';
 
@@ -595,18 +596,13 @@ void main() {
       contains('ReaderTocRow('),
       reason: 'TOC 章节行应委托 ReaderTocRow 渲染标题',
     );
-    final String rowSource = File(
-      'lib/src/reader/reader_navigation_widgets.dart',
-    ).readAsStringSync();
-    final RegExpMatch? match = RegExp(
-      r'static const int titleMaxLines = (\d+);',
-    ).firstMatch(rowSource);
-    expect(
-      match,
-      isNotNull,
-      reason: 'ReaderTocRow 必须显式声明 titleMaxLines，否则回退默认 2 行截断长章节名',
+    // 按语法树取 ReaderTocRow.titleMaxLines 的初值；没声明时 initializer 直接 fail
+    // （ReaderTocRow 必须显式声明，否则回退默认 2 行截断长章节名）。
+    final int maxLines = int.parse(
+      DartSource.file(
+        'lib/src/reader/reader_navigation_widgets.dart',
+      ).initializer('titleMaxLines', owner: 'ReaderTocRow').toSource(),
     );
-    final int maxLines = int.parse(match!.group(1)!);
     expect(
       maxLines,
       greaterThan(kSettingsRowTitleMaxLines),

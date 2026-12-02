@@ -3,6 +3,10 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show ConditionalExpression, Expression;
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 浮动顶栏页面的顶部可读性只允许无硬边的柔和渐变（2026-10-06 用户：视频
 /// 详情页滚动后集卡在顶栏下沿被一条水平硬边切开，之前按页面修过多次仍复发）。
@@ -378,18 +382,25 @@ void main() {
 
       // ③ 标题行底色看不见：只能是全透明，或沉浸页 macOS 上为抢回平台视图
       // 命中而铺的 1/255 页面底色——不能退回一条实色带。
-      final Match? fillDecl = RegExp(
-        r'final Color captionFill =([^;]*);',
-      ).firstMatch(bar);
-      expect(fillDecl, isNotNull, reason: '找不到标题行底色 captionFill');
-      final String expr = fillDecl!.group(1)!;
-      expect(expr.contains('Colors.transparent'), isTrue);
-      final List<String> branches = expr
-          .split(RegExp(r'[?:]'))
-          .skip(1)
-          .map((String s) => s.trim())
-          .toList();
-      expect(branches, isNotEmpty);
+      // 按语法树取初值（注释掉的同名声明不算），把嵌套三元的每个叶子分支都拿出来。
+      final Expression fill = DartSource(
+        bar,
+      ).initializer('captionFill', owner: '_FushiDesktopTitleBarState');
+      expect(fill, isA<ConditionalExpression>(), reason: '标题行底色应按场景分支');
+      Iterable<Expression> leaves(Expression e) sync* {
+        final Expression inner = e.unParenthesized;
+        if (inner is ConditionalExpression) {
+          yield* leaves(inner.thenExpression);
+          yield* leaves(inner.elseExpression);
+        } else {
+          yield inner;
+        }
+      }
+
+      final List<String> branches = <String>[
+        for (final Expression leaf in leaves(fill)) leaf.toSource(),
+      ];
+      expect(branches, contains('Colors.transparent'));
       for (final String branch in branches) {
         expect(
           branch == 'Colors.transparent' || branch.endsWith('.withAlpha(1)'),

@@ -5,9 +5,12 @@
 // Apple 分支），组件走共享 Fushi* 原语。判据细节见文件末 [_m3eChromeHits]。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show AstNode, Expression, VariableDeclarationList;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/apple_design_sources.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_history_source_corpus.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
@@ -2174,18 +2177,21 @@ class AnotherPopupPart {
     ).readAsStringSync();
     final String code = maskComments(panel);
 
-    final RegExp declaration = RegExp(
-      r'const double kPopupHeadwordFontSize = ([0-9.]+);',
-    );
-    final RegExpMatch? declared = declaration.firstMatch(code);
+    // 按语法树取初值（注释掉的诱饵声明不算）；没有这条声明 initializer 直接 fail。
+    final Expression declared = DartSource(
+      panel,
+    ).initializer('kPopupHeadwordFontSize');
+    final AstNode? declList = declared.parent?.parent;
     expect(
-      declared,
-      isNotNull,
+      declList is VariableDeclarationList &&
+          declList.isConst &&
+          declList.type?.toSource() == 'double',
+      isTrue,
       reason:
           'the strip must name its headword size as a documented '
           'cross-boundary constant, not an inline literal',
     );
-    final double dartSize = double.parse(declared!.group(1)!);
+    final double dartSize = double.parse(declared.toSource());
 
     // popup.css 的 `.expression` 就是弹窗 headword 那一行。
     final String popupCss = File('assets/popup/popup.css').readAsStringSync();

@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show VariableDeclaration;
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 import 'video_fushi_page_source_corpus.dart';
 
@@ -26,7 +29,10 @@ void main() {
 
   late String src;
   late String mobileThemeBody;
+  // 取声明初值 / 箭头体走语法树（注释掉的诱饵不算，初值里的分号不截断）。
+  late DartSource dart;
   setUpAll(() {
+    dart = DartSource.files(videoFushiPageFiles());
     expect(page.existsSync(), isTrue, reason: '视频页源文件应存在');
     // TODO-590 batch11：_mobileControlsTheme 已搬到 controls_theme.part.dart，读「合并语料」
     // （主壳 + 全部 part）；针对的 _videoBottomSystemInset / 常量 / getter 仍在主壳故照样命中。
@@ -171,11 +177,14 @@ void main() {
           'seekBarMargin.bottom 应用单独抬高后的 seekBarBottom，'
           '而非与按钮条同基线的 bottomChromeInset',
     );
-    final RegExpMatch? m = RegExp(
-      r'final double seekBarBottom =\s*([^;]+);',
-    ).firstMatch(mobileThemeBody);
-    expect(m, isNotNull, reason: '应定义 seekBarBottom（进度条抬高基线）');
-    final String expr = m!.group(1)!;
+    final List<VariableDeclaration> decls = <VariableDeclaration>[
+      for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+        dart.body('_mobileControlsTheme'),
+      ))
+        if (v.name.lexeme == 'seekBarBottom' && v.initializer != null) v,
+    ];
+    expect(decls, hasLength(1), reason: '应定义 seekBarBottom（进度条抬高基线）');
+    final String expr = dart.code(decls.single.initializer!);
     // BUG-3062：改由与章节刻度 / 暗角 / 胶囊共用的纯函数 videoSeekBarContainerBottom
     // 算（移动端 = 离底基线 + 系统 inset + 浮动抬升 + 按钮行 + 间距），入参仍须带齐
     // 按钮条基线的三项（BUG-184 抬离系统栏）。
@@ -290,13 +299,9 @@ void main() {
       '_videoSeekBarTrackHeight',
       '_videoSeekBarButtonGap',
     ]) {
-      final RegExpMatch? m = RegExp(
-        'double get $getter =>'
-        r'\s*([^;]+);',
-      ).firstMatch(src);
-      expect(m, isNotNull, reason: '应定义 getter $getter');
+      // arrowExpression 找不到 / 不是箭头体都直接 fail（应定义 getter $getter）。
       expect(
-        m!.group(1)!.contains('_videoUiScale'),
+        dart.code(dart.arrowExpression(getter)).contains('_videoUiScale'),
         isTrue,
         reason: '$getter 必须乘 _videoUiScale，随界面大小缩放',
       );

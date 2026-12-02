@@ -13,6 +13,7 @@ import 'package:fushi_engine/ocr/ocr_inference.dart';
 import 'package:fushi_engine/ocr/ppocr_line_recognizer.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 与默认模型（逐列 CTC）清单同名同形（detector + 漫画 CTC rec 与它的字典 +
@@ -1007,18 +1008,17 @@ void main() {
       // 有守卫却测不出来，一路活到用户报障（BUG-1780）。
       //
       // 换成扫实现体：只要有人再把 `Platform.isXxx` 写回闸门里，任何宿主都当场红。
-      final String source = File(
+      // 按语法树取箭头体（注释已掩掉）：找不到 / 不是箭头体都直接 fail——改了签名要
+      // 同步改本守卫。
+      final DartSource source = DartSource.file(
         '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart',
-      ).readAsStringSync();
-      final RegExpMatch? match = RegExp(
-        r'static bool defaultPlatformSupport\(\)\s*=>([\s\S]*?);',
-      ).firstMatch(source);
-      expect(
-        match,
-        isNotNull,
-        reason: '找不到 defaultPlatformSupport 的定义；改了签名要同步改本守卫',
       );
-      final String body = match!.group(1)!;
+      final String body = source.code(
+        source.arrowExpression(
+          'defaultPlatformSupport',
+          owner: 'MangaOcrServiceImpl',
+        ),
+      );
       expect(
         body.contains('Platform.'),
         isFalse,
