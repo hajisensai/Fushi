@@ -516,8 +516,8 @@ void main() {
         flat,
         contains(
           '_appGraphicSubtitleExporter = InterconnectGraphicSubtitleExporter( '
-          'locateExportDirectory: () => AppPaths.areaDirectory( '
-          'kAppHostAreas[HostSubsystemArea.graphicSubTracks], ), )',
+          'locateExportDirectory: () => '
+          'AppPaths.areaDirectory(EngineStorageArea.graphicSubTracks), )',
         ),
       );
       expect(

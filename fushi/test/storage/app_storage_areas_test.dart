@@ -451,6 +451,11 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      // 本地音频库（两个宿主同一落点，引擎声明）。
+      'local_audio': (
+        StorageCategoryId.dictionaries,
+        StorageEntryDeletability.no,
+      ),
       // 请求在跑时占着：归缓存类目，但不进一键清缓存。
       'screen_ocr': (StorageCategoryId.cache, StorageEntryDeletability.no),
     });

@@ -1224,13 +1224,11 @@ class AppModel
   /// 同一文件不重算（见 `FileContentHashCache`）。
   ///
   /// 纯派生缓存（按绝对路径记，换设备 / 换数据位置后全部失效），落平台缓存根
-  /// （[HostSubsystemArea.contentHashCache]）：不进数据根，就不会被「更改数据位置」
+  /// （[EngineStorageArea.contentHashCache]）：不进数据根，就不会被「更改数据位置」
   /// 整树搬走，也不在备份的打包范围里；系统 / 用户清缓存只意味着下次重算。
   late final FileContentHashCache contentHashCache = FileContentHashCache(
     locateStore: () async => File(
-      (await AppPaths.areaDirectory(
-        kAppHostAreas[HostSubsystemArea.contentHashCache],
-      )).path,
+      (await AppPaths.areaDirectory(EngineStorageArea.contentHashCache)).path,
     ),
   );
 
@@ -5212,7 +5210,7 @@ class AppModel
     if (FushiDicts.unionFilterCacheDirectory != null) return;
     try {
       FushiDicts.unionFilterCacheDirectory = (await AppPaths.areaDirectory(
-        kAppHostAreas[HostSubsystemArea.dictionaryFilterCache],
+        EngineStorageArea.dictionaryFilterCache,
       )).path;
     } on Exception catch (e) {
       debugPrint(
@@ -6733,9 +6731,7 @@ class AppModel
       );
 
       _dictionaryResourceDirectory = Directory(
-        kAppHostAreas[HostSubsystemArea.dictionaryResources].pathUnder(
-          appDirectory.path,
-        ),
+        EngineStorageArea.dictionaryResources.pathUnder(appDirectory.path),
       );
 
       _dictionaryImportWorkingDirectory = Directory(
@@ -7332,9 +7328,7 @@ class AppModel
         AppStorageArea.thumbnails.pathUnder(appDirectory.path),
       );
       _dictionaryResourceDirectory = Directory(
-        kAppHostAreas[HostSubsystemArea.dictionaryResources].pathUnder(
-          appDirectory.path,
-        ),
+        EngineStorageArea.dictionaryResources.pathUnder(appDirectory.path),
       );
       _dictionaryImportWorkingDirectory = Directory(
         AppStorageArea.dictionaryImportWorking.pathUnder(appDirectory.path),
@@ -9999,9 +9993,7 @@ class AppModel
       history: decodeSaveRootHistory(prefs.downloadSaveRootHistory),
     );
     _embeddedTorrentResumeDir = (await session.whileOpen(
-      AppPaths.areaDirectory(
-        kAppHostAreas[HostSubsystemArea.torrentFastResume],
-      ),
+      AppPaths.areaDirectory(EngineStorageArea.torrentFastResume),
     )).path;
     // 租约跟 resume 同在下载数据根下（数据根迁移时一起搬）；必须在下面第一次
     // 刷新保留集合之前建好，那次刷新的保留集合才含远程任务。
@@ -10490,9 +10482,7 @@ class AppModel
       // 面板的「配对」入口照旧）。
       onDownloadOnlyCompleted: _onDownloadOnlyCompleted,
       manualTorrentDirectory: Directory(
-        kAppHostAreas[HostSubsystemArea.manualTorrents].pathUnder(
-          appDirectory.path,
-        ),
+        EngineStorageArea.manualTorrents.pathUnder(appDirectory.path),
       ),
       updateFeed: updateFeedService,
       // 目标来源被删的任务重试时改绑到默认下载来源（BUG-2755）。

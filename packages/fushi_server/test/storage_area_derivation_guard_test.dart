@@ -45,8 +45,8 @@ void main() {
       isEmpty,
       reason:
           '从根的路径后面又手拼了一段。先登记成区域（两个宿主都有的放引擎的 '
-          'EngineStorageArea / HostSubsystemArea，服务端独有的放 server_paths.dart 的 '
-          'ServerStorageArea），再经 ServerPaths.area / hostArea 取。'
+          'EngineStorageArea，服务端独有的放 server_paths.dart 的 '
+          'ServerStorageArea），再经 ServerPaths.area 取。'
           '_knownRootDerivations 按（文件，段文本，处数）记，只许减，不是可以往里加的'
           '基线：\n'
           '${describeRootDerivations(sources, diff.added)}',
@@ -58,10 +58,11 @@ void main() {
     );
   });
 
-  test('两个宿主都有的子系统在服务端都有落点，且落点互不相同', () {
+  test('服务端登记表 = 引擎区域 + 服务端独有区域，构造期校验通过', () {
+    // 两个宿主共有的区域只有引擎这一份声明（落点与 app 相同），服务端不另给落点。
     expect(
-      kServerHostAreas.areas.map((PlacedHostArea a) => a.declaration).toSet(),
-      HostSubsystemArea.values.toSet(),
+      kServerStorageAreas.areas.whereType<EngineStorageArea>().toSet(),
+      EngineStorageArea.values.toSet(),
     );
     // 构造期校验（重复 id / 重复落点 / 缓存根下放非缓存区域）在这里触发。
     expect(kServerStorageAreas.areas, isNotEmpty);
@@ -71,12 +72,13 @@ void main() {
 /// 服务端存量的「根 + 段」派生点，按（文件，段文本，处数）记（只许减：同一个文件里再写
 /// 一处段文本相同的也算新增）。
 ///
-/// - `server_paths.dart`：根自己的布局——`data_dir` 下的 `documents` / `support` / `tmp`
-///   三个根就是在这里定义的，不是根下面的区域。
+/// - `server_paths.dart`：根自己的布局——`data_dir` 下的 `documents` / `support` / `tmp` /
+///   `cache` 四个根就是在这里定义的，不是根下面的区域。
 /// - `backup/server_backup.dart`：`<tmp>/backup-<时间戳>.db` 是备份时主库的一次性快照
 ///   （临时根整根是缓存）；`p.basename(e.path)` / `name`（两处：换进去的目标与换下来
 ///   的旧项）是恢复时把暂存目录里的顶层项逐个换进 `data_dir`（搬的是备份包里已有的
-///   条目，不是派生新落点）。
+///   条目，不是派生新落点）；`...source.split(relative)` 是还原到另一个 `data_dir` 时把
+///   落在源数据目录里的来源根（库里已有的根定义）按相对位置接到本机数据目录上。
 /// - `commands/ocr_commands.dart`：`cacheDir` 是 OCR 服务解析出来的页缓存目录（跟着图片
 ///   目录走，不在任何根下），名字像根而已。
 const DerivationCounts _knownRootDerivations = <String, Map<String, int>>{
@@ -84,11 +86,13 @@ const DerivationCounts _knownRootDerivations = <String, Map<String, int>>{
     'documents': 1,
     'support': 1,
     'tmp': 1,
+    'cache': 1,
   },
   'lib/src/backup/server_backup.dart': <String, int>{
     r"'backup-${DateTime.now().microsecondsSinceEpoch}.db'": 1,
     'p.basename(e.path)': 1,
     'name': 2,
+    '...source.split(relative)': 1,
   },
   'lib/src/commands/ocr_commands.dart': <String, int>{
     'ocrPageCacheFileName(name)': 1,

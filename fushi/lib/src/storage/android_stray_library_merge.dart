@@ -3,6 +3,8 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase, StorageRootId;
+import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
+    show FastResumeRebase;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';

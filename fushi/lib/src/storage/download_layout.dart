@@ -130,9 +130,7 @@ abstract final class DownloadRoot {
   /// 也就随之落在同一个临时根下，不会去碰 path_provider。
   static Future<String> defaultRoot() async {
     final String booksBase = await EpubStorage.baseDirectory();
-    return kAppHostAreas[HostSubsystemArea.downloadSaveRoot].pathUnder(
-      p.dirname(booksBase),
-    );
+    return EngineStorageArea.downloadSaveRoot.pathUnder(p.dirname(booksBase));
   }
 
   /// 当前生效的下载布局。

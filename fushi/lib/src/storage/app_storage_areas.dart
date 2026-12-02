@@ -31,12 +31,6 @@ import 'package:fushi_core/fushi_core.dart'
         fushiDatabaseFileName,
         legacyHibikiDatabaseFileName;
 import 'package:fushi_engine/foundation/storage_area.dart';
-import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
-    show kEmbeddedTorrentFastResumeDirName;
-import 'package:fushi_engine/sync/fushi_sync_server.dart'
-    show kInterconnectSyncDataDirName, kInterconnectVideoFingerprintsFileName;
-import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart'
-    show kInterconnectTlsDirName;
 
 import 'package:fushi/src/storage/export_directory.dart'
     show kExportDirectoryName, kLegacyExportDirectoryName;
@@ -55,8 +49,7 @@ const String kLibraryContentAuditFileName = 'library_content_audit.json';
 /// 「临时文件 + 改名」整份替换时，写到一半的那份接在正式名后面的后缀。
 const String kAtomicWritePendingSuffix = '.tmp';
 
-/// app 独有的区域。两个宿主都有的在引擎：落点相同的是 [EngineStorageArea]，落点不同的是
-/// [HostSubsystemArea]（app 上的落点见 [kAppHostAreas]）。
+/// app 独有的区域。两个宿主都有的在引擎（[EngineStorageArea]，两边落点相同）。
 enum AppStorageArea implements StorageArea {
   /// 游戏库封面 `<documents>/game_covers`：手选与自动获取同名混放，还进备份包。
   gameCovers(
@@ -111,7 +104,7 @@ enum AppStorageArea implements StorageArea {
   /// 对端种子租约直接放在里面（旧版的 `plans/` / `subscriptions/` 由宿主步骤
   /// `n1/legacy_plans_final` 最后导入一次）；内置引擎的默认落盘根 `content/` 与续传目录 `resume/`
   /// 是它里面的两个子目录，两个宿主都有，声明在引擎的
-  /// [HostSubsystemArea.downloadSaveRoot] / [HostSubsystemArea.torrentFastResume]。
+  /// [EngineStorageArea.downloadSaveRoot] / [EngineStorageArea.torrentFastResume]。
   animeDownloads(
     id: 'anime_downloads',
     relativePath: 'anime_downloads',
@@ -1387,7 +1380,7 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
-  /// 本机截屏识字的工作目录（互联 host 的那份见 `HostSubsystemArea.screenOcr`） `<专属临时根>/fushi_screen_ocr`。
+  /// 本机截屏识字的工作目录（互联 host 的那份见 `EngineStorageArea.screenOcr`） `<专属临时根>/fushi_screen_ocr`。
   localScreenOcrTemp(
     id: 'local_screen_ocr_temp',
     root: StorageRootId.scratch,
@@ -1519,63 +1512,6 @@ enum AppStorageArea implements StorageArea {
   final bool staysBehindOnDataRootMove;
 }
 
-/// 两个宿主都有、落点不同的区域在 **app** 上落在哪（声明在引擎的 [HostSubsystemArea]，
-/// 这里只给落点；服务端的落点见 fushi_server `server_paths.dart`）。
-final HostStorageLayout kAppHostAreas = HostStorageLayout(
-  (HostSubsystemArea area) => switch (area) {
-    HostSubsystemArea.interconnectSyncData => const StoragePlacement(
-      StorageRootId.support,
-      kInterconnectSyncDataDirName,
-    ),
-    HostSubsystemArea.mangaOcrJobs => const StoragePlacement(
-      StorageRootId.support,
-      'manga_ocr_jobs',
-    ),
-    HostSubsystemArea.manualTorrents => const StoragePlacement(
-      StorageRootId.documents,
-      'manual_torrents',
-    ),
-    HostSubsystemArea.dictionaryResources => const StoragePlacement(
-      StorageRootId.documents,
-      'dictionaryResources',
-    ),
-    HostSubsystemArea.dictionaryFilterCache => const StoragePlacement(
-      StorageRootId.appCache,
-      'fushidicts',
-    ),
-    // app 当 host 时互联的基目录就是 support 根本身。
-    HostSubsystemArea.interconnectTlsIdentity => const StoragePlacement(
-      StorageRootId.support,
-      kInterconnectTlsDirName,
-    ),
-    HostSubsystemArea.videoFingerprints => const StoragePlacement(
-      StorageRootId.support,
-      kInterconnectVideoFingerprintsFileName,
-    ),
-    HostSubsystemArea.screenOcr => const StoragePlacement(
-      StorageRootId.support,
-      'screen_ocr',
-    ),
-    HostSubsystemArea.graphicSubTracks => const StoragePlacement(
-      StorageRootId.temp,
-      'fushi_graphic_sub_tracks',
-    ),
-    HostSubsystemArea.contentHashCache => const StoragePlacement(
-      StorageRootId.appCache,
-      'content_hash_cache.json',
-    ),
-    // 下面两个嵌在 [AppStorageArea.animeDownloads] 里面（根下那一项归它）。
-    HostSubsystemArea.downloadSaveRoot => const StoragePlacement(
-      StorageRootId.documents,
-      'anime_downloads/content',
-    ),
-    HostSubsystemArea.torrentFastResume => const StoragePlacement(
-      StorageRootId.documents,
-      'anime_downloads/$kEmbeddedTorrentFastResumeDirName',
-    ),
-  },
-);
-
 /// 备份恢复整树覆盖导入的目标区域（`BackupRestoreService.restoreBackup` 把归档里的
 /// 对应目录树换进去）。每个目标旁边会出现 [TreeImportStaging] 的两个同级暂存目录，
 /// 登记表从这张表派生它们（[TreeImportStagingArea]）。恢复的落点由备份的
@@ -1590,11 +1526,10 @@ const List<StorageArea> kTreeImportTargetAreas = <StorageArea>[
   EngineStorageArea.srsMedia,
 ];
 
-/// app 进程的区域登记表（引擎区域 + 两个宿主共有的区域在 app 上的落点 + app 区域 +
-/// 覆盖导入目标旁边的暂存目录；构造期校验唯一性与可删性约束）。
+/// app 进程的区域登记表（两个宿主共有的引擎区域 + app 区域 + 覆盖导入目标旁边的暂存
+/// 目录；构造期校验唯一性与可删性约束）。
 final StorageAreaRegistry kAppStorageAreas = StorageAreaRegistry(<StorageArea>[
   ...EngineStorageArea.values,
-  ...kAppHostAreas.areas,
   ...AppStorageArea.values,
   for (final StorageArea target in kTreeImportTargetAreas)
     ...TreeImportStagingArea.allOf(target),
