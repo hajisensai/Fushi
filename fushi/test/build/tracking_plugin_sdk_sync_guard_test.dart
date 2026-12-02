@@ -1,3 +1,5 @@
+// tests-for-changes: tools/tracking-plugin-sdk/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

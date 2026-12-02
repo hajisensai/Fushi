@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/**
+
 /// 远端视频「导入 / 重定时的字幕自动上传 host 并设为默认」+「远端视频也能对轴 /
 /// 重定时」守卫。
 ///

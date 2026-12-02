@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/android/app/src/main/java/app/fushi/reader/**
+// tests-for-changes: fushi/android/app/src/main/kotlin/app/fushi/reader/**
 // 拍板台 left3621：Android 通知渠道名跟界面语言，不再在原生里写死英文。
 import 'dart:io';
 

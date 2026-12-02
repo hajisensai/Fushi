@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // BUG-3577 守卫：生产代码只能经工作 isolate 的客户端使用内置 libtorrent。
 //
 // libtorrent 的 session 查询（`get_torrents` / `status` / 逐种子 `find_torrent`）

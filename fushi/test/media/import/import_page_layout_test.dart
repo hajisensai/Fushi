@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/media/import/apple/**
+
 import 'dart:async';
 import 'dart:io';
 

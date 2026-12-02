@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/tool/**
 // 测试运行卡在套件加载阶段：分钟级判停滞、报出套件名、只重试一次
 // （tool/test_flow/suite_load_stall.dart）。
 //

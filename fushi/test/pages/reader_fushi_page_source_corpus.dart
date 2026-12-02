@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/assets/reader_engine/**
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_fushi/**
+
 import 'dart:io';
 
 import '../helpers/part_corpus.dart';

@@ -17,7 +17,7 @@
 //
 // 扫描面是运行时由 git ls-files 算出来的，源码里没有那些脚本的路径字面量，
 // `tool/tests_for_changes.dart` 看不出改 .ps1 的 PR 该加跑本守卫——这里显式声明触发面。
-// tests-for-changes: **/*.ps1 **/*.psm1 **/*.psd1
+// tests-for-changes: :(icase)**/*.ps1 :(icase)**/*.psm1 :(icase)**/*.psd1
 
 import 'dart:convert';
 import 'dart:io';
@@ -53,7 +53,16 @@ String? _bomViolation(Uint8List bytes) {
 List<String> _trackedPowerShellFiles() {
   final ProcessResult r = Process.runSync(
     'git',
-    <String>['ls-files', '-z'],
+    // 按扩展名的 pathspec 交给 git 过滤（`:(icase)` 与 [_isPowerShellFile] 一样不分大小写）：
+    // 扫描面守卫据此认出扫的是全仓 PowerShell 脚本，与上面声明的触发面一致。
+    <String>[
+      'ls-files',
+      '-z',
+      '--',
+      ':(icase)*.ps1',
+      ':(icase)*.psm1',
+      ':(icase)*.psd1',
+    ],
     workingDirectory: '..',
     stdoutEncoding: utf8,
   );

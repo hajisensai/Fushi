@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/src/settings/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
 // BUG-1191：窗口超分从「一刀切的全局设置项」改成「每个游戏各自一档 + 游戏卡右键菜单」。
 //
 // 这组测试钉住那个改动的行为契约：

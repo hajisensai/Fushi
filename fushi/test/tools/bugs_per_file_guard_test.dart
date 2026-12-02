@@ -1,3 +1,4 @@
+// tests-for-changes: docs/bugs/**
 // 守卫：bug 跟踪「一 bug 一文件 + 生成式索引」不变式。
 //
 // 背景见 docs/BUGS.md 头部与 tool/bug.dart。旧的单文件 + 全局序号对并发 agent 有敌意

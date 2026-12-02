@@ -1,3 +1,4 @@
+// tests-for-changes: ci/patches/git/**
 // Bumps a patched git dependency (today: fushi-subtitles) to another commit.
 //
 //   dart fushi/tool/bump_git_dep.dart <repo> <sha>     # from the repo root

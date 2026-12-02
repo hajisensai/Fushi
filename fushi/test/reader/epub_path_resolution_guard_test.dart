@@ -1,3 +1,9 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/epub/**
+// tests-for-changes: packages/fushi_engine/lib/media/manga/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

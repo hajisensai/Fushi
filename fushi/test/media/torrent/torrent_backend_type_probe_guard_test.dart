@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // backend-capability-double-layer：TorrentBackend 只有一层，「这个后端能做什么 /
 // 是不是本机内置引擎会话 / 测试连接为什么失败」一律由接口本身回答
 // （capabilities、probeConnection 的结果），消费方不认具体实现类型。

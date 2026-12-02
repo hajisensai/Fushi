@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 复习库的变更流在 app 里的入口（SrsStoreChangeFeed，srs_providers.dart）。
 //
 // - 界面的重读信号（srsRevisionProvider）与互联推送信号（srsLocalWriteProvider）都由库的事件派生、只读：

@@ -1,3 +1,12 @@
+// git pathspec 的 `*` 跨目录匹配，声明按它的实际范围写。
+// tests-for-changes: **/*.mjs
+// tests-for-changes: **/*.ps1
+// tests-for-changes: **/*.py
+// tests-for-changes: **/*.sh
+// tests-for-changes: fushi/tool/**/*.dart
+// tests-for-changes: packages/**/tool/**/*.dart
+// tests-for-changes: pubspec.yaml
+// tests-for-changes: tool/**/*.dart
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
