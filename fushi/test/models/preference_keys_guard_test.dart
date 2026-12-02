@@ -366,12 +366,126 @@ class Repo {
     );
     // 判红：成员作键、局部变量转一手成员、可重新赋值、this、下标、参数转发都红；常量、
     // 常量别名、局部 final 常量、对到登记键族的动态键不红。
-    expect(
-      scan.unverifiable.map((String s) => s.split('|')[1]).toList(),
-      <String>['kind.prefKey', 'k', 'k', 'this.kind.prefKey', 'keys[0]', 'key'],
-    );
+    expect(scan.unverifiable, <String, int>{
+      'lib/sample.dart|Repo.memberKey|kind.prefKey': 1,
+      'lib/sample.dart|Repo.localMember|k': 1,
+      'lib/sample.dart|Repo.reassigned|k': 1,
+      'lib/sample.dart|Repo.thisKey|this.kind.prefKey': 1,
+      'lib/sample.dart|Repo.indexKey|keys[0]': 1,
+      'lib/sample.dart|Repo.forwarded|key': 1,
+    });
     // 对到登记键族的动态键按族的默认值对账（`video_duration_ms_*` 登记 int 0）。
     expect(scan.checkedFamilies, contains('video_duration_ms_*'));
+  });
+
+  test('扫描器自检：键实参按作用域由内向外找最近的绑定（闭包形参、for-in、模式变量、catch 遮蔽外层）', () {
+    const String sample = r'''
+const String kGoodKey = 'w1p_good_key';
+bool closureParam(List<String> xs) {
+  final String k = kGoodKey;
+  return xs.map((k) => getPref(k, defaultValue: false)).first;
+}
+bool forIn(List<String> xs) {
+  for (final kGoodKey in xs) {
+    return prefOf<bool>(kGoodKey, false);
+  }
+  return false;
+}
+bool forInIterable() {
+  for (final kGoodKey in <String>[prefOf<String>(kGoodKey, 'a')]) {}
+  return true;
+}
+bool pattern(Object o) {
+  if (o case final String kGoodKey) return prefOf<bool>(kGoodKey, false);
+  return prefOf<bool>(kGoodKey, false);
+}
+bool switchPattern(Object o) => switch (o) {
+  final String kGoodKey => prefOf<bool>(kGoodKey, false),
+  _ => false,
+};
+bool caught() {
+  try {
+    return true;
+  } catch (kGoodKey) {
+    return prefOf<bool>(kGoodKey, false);
+  }
+}
+bool innerShadowsOuter() {
+  final String k = other;
+  return () {
+    final String k = kGoodKey;
+    return prefOf<bool>(k, false);
+  }();
+}
+''';
+    final _DefaultBindingScan scan = _scanDefaultBindings(<String, String>{
+      'lib/sample.dart': maskComments(sample),
+    });
+    expect(
+      <String>[
+        for (final _DefaultBindingSite s in scan.sites)
+          '${s.declaration}:${s.origin.name}:${s.keys.join(',')}',
+      ],
+      <String>[
+        'closureParam:parameter:',
+        'forIn:opaque:',
+        'forInIterable:constant:w1p_good_key',
+        'pattern:opaque:',
+        'pattern:constant:w1p_good_key',
+        'switchPattern:opaque:',
+        'caught:opaque:',
+        'innerShadowsOuter:constant:w1p_good_key',
+      ],
+    );
+  });
+
+  test('扫描器自检：存量名单按调用点计数，同文件同名形参的新转发包装、同一声明多一处都红', () {
+    const String base = r'''
+class Repo {
+  int forwarded(String key) => prefOf<int>(key, 0);
+}
+''';
+    Map<String, int> scanOf(String sample) => _scanDefaultBindings(
+      <String, String>{'lib/sample.dart': maskComments(sample)},
+    ).unverifiable;
+    final Map<String, int> allowed = scanOf(base);
+    expect(allowed, <String, int>{'lib/sample.dart|Repo.forwarded|key': 1});
+    final ({List<String> added, List<String> stale}) same = _ratchetDiff(
+      scanOf(base),
+      allowed,
+    );
+    expect(same.added, isEmpty);
+    expect(same.stale, isEmpty);
+    // 同一文件、同名形参的第二个转发包装：按「路径|键实参」去重时它被第一个盖住。
+    expect(
+      _ratchetDiff(
+        scanOf(
+          base.replaceFirst(
+            '}\n',
+            '  bool bypass(String key) => prefOf<bool>(key, true);\n}\n',
+          ),
+        ),
+        allowed,
+      ).added,
+      <String>["'lib/sample.dart|Repo.bypass|key': 1, // 名单 0"],
+    );
+    // 同一声明里多一处同形调用。
+    expect(
+      _ratchetDiff(
+        scanOf(
+          base.replaceFirst(
+            'prefOf<int>(key, 0);',
+            'prefOf<int>(key, 0) + prefOf<int>(key, 1);',
+          ),
+        ),
+        allowed,
+      ).added,
+      <String>["'lib/sample.dart|Repo.forwarded|key': 2, // 名单 1"],
+    );
+    // 反方向：删掉一处，名单里那条就过期。
+    expect(_ratchetDiff(scanOf('class Repo {}\n'), allowed).stale, <String>[
+      "'lib/sample.dart|Repo.forwarded|key': 0, // 名单 1",
+    ]);
   });
 
   test('默认值只有一个：调用点写的字面量默认值必须等于登记表里的 defaultValue', () {
@@ -393,20 +507,25 @@ class Repo {
       isEmpty,
       reason: '登记表的 defaultValue 与调用点的默认值不一致：\n${scan.mismatches.join('\n')}',
     );
-    final Set<String> found = scan.unverifiable.toSet();
+    final ({List<String> added, List<String> stale}) diff = _ratchetDiff(
+      scan.unverifiable,
+      _kUnverifiableDefaultSites,
+    );
     expect(
-      found.difference(_kUnverifiableDefaultSites).toList()..sort(),
+      diff.added,
       isEmpty,
       reason:
           '键解析不出常量键名（实例成员、局部变量转一手成员、下标、参数转发、对不到登记键族的'
           '动态键……）、调用点却写了字面量默认值：对账核不了这种键，两处默认值会漂开。把键做成 '
           'PrefKey 挂在成员上走 prefs.get（默认值只在键上一处），或默认值也从同一成员取；'
-          '动态键登记成带类型与默认值的 PrefKeyFamily（BUG-5740）',
+          '动态键登记成带类型与默认值的 PrefKeyFamily（BUG-5740）：\n${diff.added.join('\n')}',
     );
     expect(
-      _kUnverifiableDefaultSites.difference(found).toList()..sort(),
+      diff.stale,
       isEmpty,
-      reason: '_kUnverifiableDefaultSites 只减不增：已经能对账 / 已经删掉的调用点从名单里删掉',
+      reason:
+          '_kUnverifiableDefaultSites 只减不增：已经能对账 / 已经删掉的调用点从名单里删掉'
+          '（次数调成现值，减到 0 的整条删）：\n${diff.stale.join('\n')}',
     );
   });
 
@@ -558,44 +677,110 @@ const int _kServerSubtitlePrefConstsCeiling = 8;
 /// 迁到 `prefs.get(PrefKey)` 后自然变少，届时跟着调低）。
 const int _kDefaultBindingMinChecked = 90;
 
-/// 默认值对账核不了、却在调用点写了字面量默认值的存量调用点（`<路径>|<键实参原文>`，路径相对
-/// `fushi/`）：带键形参的转发包装（参数作键），与守卫对不到登记键族的动态键（键构造函数经
-/// `PositionPrefKeys` 这类对象拼键、getter 作键）。只减不增——根本解是 F2（读写只收类型化的
-/// `PrefKey` / 带默认值的 `PrefKeyFamily`，包装的形参也只能是 `PrefKey`），见 BUG-5740。
-const Set<String> _kUnverifiableDefaultSites = <String>{
-  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|stampKey',
-  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|valueKey',
-  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|key',
-  '../packages/fushi_engine/lib/media/video/acquisition/video_acquisition_prefs.dart|key',
-  '../packages/fushi_engine/lib/sync/aggregate_sync_service.dart|_lastPushedHashKey',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|audiobookDelayAtPrefKey(identity)',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|audiobookDelayPrefKey(identity)',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|audiobookPositionAtPrefKey(bookKey)',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|audiobookPositionPrefKey(bookKey)',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|key',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteAudioTrackAtPrefKey(id)',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteCompletedAtPrefKey(id)',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteCompletedPrefKey(id)',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteDelayAtPrefKey(id)',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteDelayPrefKey(id)',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteSecondaryDelayAtPrefKey(id)',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteSecondaryDelayPrefKey(id)',
-  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|videoRemoteSecondarySubtitleAtPrefKey(id)',
-  '../packages/fushi_server/lib/src/server_subtitle_providers.dart|key',
-  'lib/src/media/video/online/anime_source_library.dart|key',
-  'lib/src/models/preferences_repository.dart|_floatingBallButtonsKey(scope)',
-  'lib/src/models/preferences_repository.dart|key',
-  'lib/src/models/theme_notifier.dart|key',
-  'lib/src/pages/implementations/video_fushi_page.dart|key',
-  'lib/src/pages/implementations/video_fushi_page.dart|videoRemoteDelayAtPrefKey(uid)',
-  'lib/src/pages/implementations/video_fushi_page.dart|videoRemoteDelayPrefKey(uid)',
-  'lib/src/sync/interconnect_playback_position_sync.dart|audiobookPositionAtPrefKey(key)',
-  'lib/src/sync/interconnect_playback_position_sync.dart|audiobookPositionPrefKey(key)',
-  'lib/src/sync/sync_manager.dart|audiobookPositionAtPrefKey(book.bookKey)',
-  'lib/src/sync/sync_orchestrator/audiobooks.part.dart|audiobookDelayAtPrefKey(identity)',
-  'lib/src/sync/sync_orchestrator/audiobooks.part.dart|audiobookDelayPrefKey(identity)',
-  'lib/src/sync/sync_repository.dart|key',
+/// 默认值对账核不了、却在调用点写了字面量默认值的存量调用点：`<路径>|<声明路径>|<键实参原文>`
+/// → 该声明里这种调用点的处数（路径相对 `fushi/`，声明路径见 `enclosingDeclarationPath`）。
+/// 带键形参的转发包装（参数作键），与守卫对不到登记键族的动态键（键构造函数经
+/// `PositionPrefKeys` 这类对象拼键、getter 作键）。按调用点计数、双向逐项比次数
+/// （[_ratchetDiff]）：同一文件里同名形参的新包装、同一声明里多写一处都是新增，删掉一处
+/// 不改名单就是过期。只减不增——根本解是 F2（读写只收类型化的 `PrefKey` / 带默认值的
+/// `PrefKeyFamily`，包装的形参也只能是 `PrefKey`），见 BUG-5740。
+const Map<String, int> _kUnverifiableDefaultSites = <String, int>{
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.applyStampedIntPrefIfNewer|stampKey':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.runIfIntPrefUnchanged|stampKey':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.writeLocalStampedIntPref|stampKey':
+      1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.writeLocalStampedIntPref|valueKey':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._intPref|key':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._stringPref|key':
+      1,
+  '../packages/fushi_engine/lib/media/tracking/media_tracking_service.dart|MediaTrackingService._watermark|key':
+      1,
+  '../packages/fushi_engine/lib/media/video/acquisition/video_acquisition_prefs.dart|_string|key':
+      1,
+  '../packages/fushi_engine/lib/sync/aggregate_sync_service.dart|AggregateSyncService._syncWithOwner|_lastPushedHashKey':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|LocalAudiobookLibraryHost.getAudiobookDelay|audiobookDelayAtPrefKey(identity)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|LocalAudiobookLibraryHost.getAudiobookDelay|audiobookDelayPrefKey(identity)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|LocalAudiobookLibraryHost.getAudiobookPosition|audiobookPositionAtPrefKey(bookKey)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart|LocalAudiobookLibraryHost.getAudiobookPosition|audiobookPositionPrefKey(bookKey)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost._readNullableStringPref|key':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteAudioTrackAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteCompletedAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteCompletedPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteDelayAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteDelayPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteSecondaryDelayAtPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteSecondaryDelayPrefKey(id)':
+      1,
+  '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart|LocalVideoLibraryHost.getVideoPlayback|videoRemoteSecondarySubtitleAtPrefKey(id)':
+      1,
+  '../packages/fushi_server/lib/src/server_subtitle_providers.dart|prefString|key':
+      1,
+  'lib/src/media/video/online/anime_source_library.dart|readAnimeOnlinePosition.readInt|key':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository._goal|key':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.floatingBallButtons|_floatingBallButtonsKey(scope)':
+      1,
+  'lib/src/models/preferences_repository.dart|PreferencesRepository.popupBottomDockedIn|key':
+      2,
+  'lib/src/models/theme_notifier.dart|ThemeNotifier._colorPref|key': 1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedRemoteDelayAtMs|videoRemoteDelayAtPrefKey(uid)':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readPersistedRemoteDelayMs|videoRemoteDelayPrefKey(uid)':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readRemoteAtPref|key':
+      1,
+  'lib/src/pages/implementations/video_fushi_page.dart|_VideoFushiPageState._readRemoteStringPref|key':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal.read|audiobookPositionAtPrefKey(key)':
+      1,
+  'lib/src/sync/interconnect_playback_position_sync.dart|_PlaybackPositionLocal.read|audiobookPositionPrefKey(key)':
+      1,
+  'lib/src/sync/sync_manager.dart|SyncManager._syncBookProgress|audiobookPositionAtPrefKey(book.bookKey)':
+      1,
+  'lib/src/sync/sync_orchestrator/audiobooks.part.dart|_SyncOrchestratorAudiobooks._syncAudiobookProgressLive|audiobookDelayAtPrefKey(identity)':
+      1,
+  'lib/src/sync/sync_orchestrator/audiobooks.part.dart|_SyncOrchestratorAudiobooks._syncAudiobookProgressLive|audiobookDelayPrefKey(identity)':
+      1,
+  'lib/src/sync/sync_repository.dart|SyncRepository._interconnectAggregateFlag|key':
+      1,
 };
+
+/// [found]（扫描出的调用点 → 处数）与名单 [allowed] 逐项比次数：多出来的是新增，少了的是
+/// 过期。每项写成名单条目的样子（`'<身份>': <现值>, // 名单 <登记值>`），按身份排序。
+({List<String> added, List<String> stale}) _ratchetDiff(
+  Map<String, int> found,
+  Map<String, int> allowed,
+) {
+  final List<String> ids = <String>{...found.keys, ...allowed.keys}.toList()
+    ..sort();
+  final List<String> added = <String>[];
+  final List<String> stale = <String>[];
+  for (final String id in ids) {
+    final int now = found[id] ?? 0;
+    final int listed = allowed[id] ?? 0;
+    final String line = "'$id': $now, // 名单 $listed";
+    if (now > listed) added.add(line);
+    if (now < listed) stale.add(line);
+  }
+  return (added: added, stale: stale);
+}
 
 /// 动态键守卫至少要解析出的模式数（2026-11-28 实测 39，防解析塌掉）。
 const int _kDynamicPrefKeyPatternsFloor = 30;
@@ -621,6 +806,7 @@ const int _kEnumeratedDynamicPrefKeysCeiling = 5;
 /// 默认值对账里的一处调用点（[_scanDefaultBindings]）。
 typedef _DefaultBindingSite = ({
   String path,
+  String declaration,
   String keyExpression,
   PrefKeyOrigin origin,
   List<String> keys,
@@ -640,8 +826,8 @@ typedef _DefaultBindingScan = ({
   /// 登记的默认值与调用点不一致。
   List<String> mismatches,
 
-  /// 解析不出键名、又对不到登记键族的调用点：`<路径>|<键实参原文>`。
-  List<String> unverifiable,
+  /// 解析不出键名、又对不到登记键族的调用点：`<路径>|<声明路径>|<键实参原文>` → 处数。
+  Map<String, int> unverifiable,
 });
 
 /// 扫 [sources]（路径 → 去掉注释的源码）里全部「读入口 + 字面量默认值」调用点，按键的来源
@@ -678,7 +864,7 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
   int checked = 0;
   final Set<String> checkedFamilies = <String>{};
   final List<String> mismatches = <String>[];
-  final List<String> unverifiable = <String>[];
+  final Map<String, int> unverifiable = <String, int>{};
   void compare(PrefKeyDef? def, String what, String literal, String path) {
     if (def == null || def.isUntyped) return;
     final Object? declared = switch (def) {
@@ -704,6 +890,7 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
     for (final PrefDefaultLiteral call in calls) {
       sites.add((
         path: path,
+        declaration: call.declaration,
         keyExpression: call.keyExpression,
         origin: call.origin,
         keys: call.keys,
@@ -726,7 +913,11 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
         case PrefKeyOrigin.dynamicKey ||
             PrefKeyOrigin.parameter ||
             PrefKeyOrigin.opaque:
-          unverifiable.add('$path|${call.keyExpression}');
+          unverifiable.update(
+            '$path|${call.declaration}|${call.keyExpression}',
+            (int n) => n + 1,
+            ifAbsent: () => 1,
+          );
       }
     }
   });

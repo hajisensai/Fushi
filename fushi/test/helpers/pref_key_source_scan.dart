@@ -11,6 +11,7 @@ library;
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
 import 'pref_entry_points.dart';
@@ -498,6 +499,7 @@ enum PrefKeyOrigin {
 class PrefDefaultLiteral {
   const PrefDefaultLiteral({
     required this.callOffset,
+    required this.declaration,
     required this.keyExpression,
     required this.origin,
     required this.keys,
@@ -506,6 +508,10 @@ class PrefDefaultLiteral {
 
   /// 读入口方法名的偏移（与 [DynamicPrefKeyScanner.readCallPatterns] 的索引同一口径）。
   final int callOffset;
+
+  /// 调用点所在的声明路径（[enclosingDeclarationPath]，如 `Repo.load`）：与文件路径、
+  /// 键实参原文一起构成调用点身份。
+  final String declaration;
 
   /// 键实参的原文。
   final String keyExpression;
@@ -542,6 +548,7 @@ List<PrefDefaultLiteral> prefDefaultLiterals(
                 case (:final PrefKeyOrigin origin, :final List<String> keys))
               PrefDefaultLiteral(
                 callOffset: call.methodName.offset,
+                declaration: enclosingDeclarationPath(call),
                 keyExpression: keyArg.toSource(),
                 origin: origin,
                 keys: keys,
@@ -577,10 +584,11 @@ String? _defaultLiteralOf(MethodInvocation call) {
 ///  - 不带插值的字符串字面量、命名常量（[resolveNamedPrefKey]；本文件的常量别名
 ///    `static const _k = kFoo;` 顺着初值解析；本文件没有同名声明的标识符按全仓唯一取值的
 ///    常量解析）→ [PrefKeyOrigin.constant]；
-///  - 局部变量：取调用点之前、作用域内最近一次声明。`final` / `const` 且有初值就顺着初值
-///    解析（`final String k = kFoo; getPref(k, …)` 等于直接写 `kFoo`；
+///  - 局部绑定（[_localBindingOf]，作用域由内向外最近的胜出）：局部变量 `final` / `const`
+///    且有初值就顺着初值解析（`final String k = kFoo; getPref(k, …)` 等于直接写 `kFoo`；
 ///    `final String k = kind.prefKey;` 等于直接写 `kind.prefKey`），否则 [PrefKeyOrigin.opaque]；
-///  - 外层函数的参数 → [PrefKeyOrigin.parameter]；
+///    外层函数 / 闭包的形参 → [PrefKeyOrigin.parameter]；for-in 循环变量、模式变量、catch
+///    参数 → [PrefKeyOrigin.opaque]；
 ///  - 插值字面量、调用、解析不成常量的标识符 / 限定名 → [PrefKeyOrigin.dynamicKey]
 ///    （由 [DynamicPrefKeyScanner.readCallPatterns] 再判能不能对到键族）；
 ///  - 其余（下标、`this.x`、条件表达式……）→ [PrefKeyOrigin.opaque]。
@@ -616,18 +624,21 @@ String? _defaultLiteralOf(MethodInvocation call) {
       case StringInterpolation() || MethodInvocation():
         return dynamicKey;
       case SimpleIdentifier(:final String name):
-        final VariableDeclaration? local = _localDeclarationBefore(e, name);
-        if (local != null) {
-          final AstNode? list = local.parent;
-          final Expression? init = local.initializer;
-          return list is VariableDeclarationList &&
-                  (list.isFinal || list.isConst) &&
-                  init != null
-              ? resolve(init)
-              : opaque;
-        }
-        if (_isParameterInScope(e, name)) {
-          return (origin: PrefKeyOrigin.parameter, keys: const <String>[]);
+        switch (_localBindingOf(e, name)) {
+          case _LocalVariable(:final VariableDeclaration declaration):
+            final AstNode? list = declaration.parent;
+            final Expression? init = declaration.initializer;
+            return list is VariableDeclarationList &&
+                    (list.isFinal || list.isConst) &&
+                    init != null
+                ? resolve(init)
+                : opaque;
+          case _Parameter():
+            return (origin: PrefKeyOrigin.parameter, keys: const <String>[]);
+          case _OtherLocal():
+            return opaque;
+          case null:
+            break;
         }
         final Set<String>? fileValues = fileConsts[name];
         if (fileValues != null) return constant(fileValues.toList());
@@ -638,10 +649,7 @@ String? _defaultLiteralOf(MethodInvocation call) {
                 for (final VariableDeclaration v in _all<VariableDeclaration>(
                   unit,
                 ))
-                  if (v.name.lexeme == name &&
-                      _scopeOf(v) == null &&
-                      v.parent is VariableDeclarationList)
-                    v,
+                  if (v.name.lexeme == name && _isMemberOrTopLevel(v)) v,
               ];
         if (sameFile.length == 1 &&
             (sameFile.single.parent! as VariableDeclarationList).isConst &&
@@ -680,60 +688,191 @@ String? _defaultLiteralOf(MethodInvocation call) {
   return resolve(keyArg);
 }
 
-/// 局部声明（函数体里的变量）的作用域节点：最近的块、for 循环或函数体；不是局部声明
-/// （顶层变量、字段）返回 null。
-AstNode? _scopeOf(VariableDeclaration v) {
-  for (AstNode? n = v.parent; n != null; n = n.parent) {
-    if (n is Block || n is ForStatement || n is FunctionBody) return n;
-    if (n is FieldDeclaration || n is TopLevelVariableDeclaration) return null;
+/// 名字在某个使用点上的最近一层局部绑定（[_localBindingOf]）。
+sealed class _LocalBinding {
+  const _LocalBinding();
+}
+
+/// 局部变量声明（块里的 / 普通 for 循环头里的）。
+final class _LocalVariable extends _LocalBinding {
+  const _LocalVariable(this.declaration);
+  final VariableDeclaration declaration;
+}
+
+/// 外层函数 / 方法 / 构造函数 / 闭包的形参。
+final class _Parameter extends _LocalBinding {
+  const _Parameter();
+}
+
+/// 其余局部绑定：for-in 循环变量、模式变量、catch 参数、局部函数名。值来自运行时，
+/// 守卫解析不出键名。
+final class _OtherLocal extends _LocalBinding {
+  const _OtherLocal();
+}
+
+/// [use] 处名为 [name] 的最近一层局部绑定：按作用域由内向外逐层找，最近的胜出——
+/// 闭包形参遮蔽外层局部变量，for-in 循环变量 / 模式变量 / catch 参数遮蔽同名常量。
+/// 没有任何局部绑定（成员、顶层、import 进来的）返回 null。
+_LocalBinding? _localBindingOf(AstNode use, String name) {
+  bool named(Token? t) => t?.lexeme == name;
+  bool patternDeclares(AstNode? pattern) =>
+      pattern != null &&
+      _all<DeclaredVariablePattern>(
+        pattern,
+      ).any((DeclaredVariablePattern p) => named(p.name));
+  bool paramsDeclare(FormalParameterList? params) =>
+      params != null &&
+      params.parameters.any((FormalParameter p) => named(p.name));
+
+  // 块 / switch 分支里直接声明的局部名（Dart 的局部作用域是整个块，先用后声明编不过）。
+  _LocalBinding? inStatements(NodeList<Statement> statements) {
+    for (final Statement st in statements) {
+      switch (st) {
+        case VariableDeclarationStatement(
+          variables: VariableDeclarationList(
+            :final NodeList<VariableDeclaration> variables,
+          ),
+        ):
+          for (final VariableDeclaration v in variables) {
+            if (named(v.name)) return _LocalVariable(v);
+          }
+        case FunctionDeclarationStatement(
+              :final FunctionDeclaration functionDeclaration,
+            )
+            when named(functionDeclaration.name):
+          return const _OtherLocal();
+        case PatternVariableDeclarationStatement(
+              :final PatternVariableDeclaration declaration,
+            )
+            when patternDeclares(declaration.pattern):
+          return const _OtherLocal();
+        default:
+          break;
+      }
+    }
+    return null;
+  }
+
+  // for 循环头声明的名字；[child] 是从使用点往上走到循环节点前的那一层。
+  _LocalBinding? inLoopParts(ForLoopParts parts, AstNode child) {
+    switch (parts) {
+      // 循环变量只在循环体里可见，被迭代的表达式里看不到。
+      case ForEachPartsWithDeclaration(:final DeclaredIdentifier loopVariable)
+          when !identical(child, parts) && named(loopVariable.name):
+        return const _OtherLocal();
+      case ForEachPartsWithPattern(:final DartPattern pattern)
+          when !identical(child, parts) && patternDeclares(pattern):
+        return const _OtherLocal();
+      case ForPartsWithDeclarations(
+        variables: VariableDeclarationList(
+          :final NodeList<VariableDeclaration> variables,
+        ),
+      ):
+        for (final VariableDeclaration v in variables) {
+          if (named(v.name)) return _LocalVariable(v);
+        }
+      case ForPartsWithPattern(:final PatternVariableDeclaration variables)
+          when patternDeclares(variables.pattern):
+        return const _OtherLocal();
+      default:
+        break;
+    }
+    return null;
+  }
+
+  AstNode child = use;
+  for (AstNode? n = use.parent; n != null; child = n, n = n.parent) {
+    final _LocalBinding? found = switch (n) {
+      Block(:final NodeList<Statement> statements) => inStatements(statements),
+      SwitchPatternCase(:final GuardedPattern guardedPattern)
+          when patternDeclares(guardedPattern.pattern) =>
+        const _OtherLocal(),
+      SwitchMember(:final NodeList<Statement> statements) => inStatements(
+        statements,
+      ),
+      SwitchExpressionCase(:final GuardedPattern guardedPattern)
+          when patternDeclares(guardedPattern.pattern) =>
+        const _OtherLocal(),
+      // `if (x case final k)`：模式变量在 guard 与 then 分支里可见，else 分支与被匹配的
+      // 表达式里不可见。
+      IfStatement(:final CaseClause? caseClause, :final Statement thenStatement)
+          when (identical(child, thenStatement) ||
+                  identical(child, caseClause)) &&
+              patternDeclares(caseClause?.guardedPattern.pattern) =>
+        const _OtherLocal(),
+      IfElement(
+        :final CaseClause? caseClause,
+        :final CollectionElement thenElement,
+      )
+          when (identical(child, thenElement) ||
+                  identical(child, caseClause)) &&
+              patternDeclares(caseClause?.guardedPattern.pattern) =>
+        const _OtherLocal(),
+      ForStatement(:final ForLoopParts forLoopParts) => inLoopParts(
+        forLoopParts,
+        child,
+      ),
+      ForElement(:final ForLoopParts forLoopParts) => inLoopParts(
+        forLoopParts,
+        child,
+      ),
+      CatchClause(
+        :final CatchClauseParameter? exceptionParameter,
+        :final CatchClauseParameter? stackTraceParameter,
+        :final Block body,
+      )
+          when identical(child, body) &&
+              (named(exceptionParameter?.name) ||
+                  named(stackTraceParameter?.name)) =>
+        const _OtherLocal(),
+      FunctionExpression(:final FormalParameterList? parameters)
+          when paramsDeclare(parameters) =>
+        const _Parameter(),
+      MethodDeclaration(:final FormalParameterList? parameters)
+          when paramsDeclare(parameters) =>
+        const _Parameter(),
+      ConstructorDeclaration(:final FormalParameterList parameters)
+          when paramsDeclare(parameters) =>
+        const _Parameter(),
+      _ => null,
+    };
+    if (found != null) return found;
   }
   return null;
 }
 
-/// 作用域里位于 [use] 之前、名为 [name] 的最近一次局部变量声明：声明的作用域必须包住
-/// [use]（兄弟块 / 内层闭包里的同名声明不算），内层遮蔽外层。
-VariableDeclaration? _localDeclarationBefore(AstNode use, String name) {
-  final FunctionBody? outermost = () {
-    FunctionBody? last;
-    for (AstNode? n = use.parent; n != null; n = n.parent) {
-      if (n is FunctionBody) last = n;
-    }
-    return last;
-  }();
-  if (outermost == null) return null;
-  VariableDeclaration? found;
-  for (final VariableDeclaration v in _all<VariableDeclaration>(outermost)) {
-    if (v.offset >= use.offset) break;
-    if (v.name.lexeme != name) continue;
-    final AstNode? scope = _scopeOf(v);
-    if (scope != null && _contains(scope, use)) found = v;
-  }
-  return found;
-}
+/// 顶层变量或成员字段（不是函数体里的局部变量）。
+bool _isMemberOrTopLevel(VariableDeclaration v) => switch (v.parent?.parent) {
+  FieldDeclaration() || TopLevelVariableDeclaration() => true,
+  _ => false,
+};
 
-bool _contains(AstNode outer, AstNode inner) {
-  for (AstNode? n = inner; n != null; n = n.parent) {
-    if (identical(n, outer)) return true;
-  }
-  return false;
-}
-
-/// [name] 是 [use] 外层某个函数 / 方法 / 构造函数的参数（参数作键：调用方传什么都行）。
-bool _isParameterInScope(AstNode use, String name) {
-  for (AstNode? n = use.parent; n != null; n = n.parent) {
-    final FormalParameterList? params = switch (n) {
-      FunctionExpression(:final FormalParameterList? parameters) => parameters,
-      MethodDeclaration(:final FormalParameterList? parameters) => parameters,
-      ConstructorDeclaration(:final FormalParameterList parameters) =>
-        parameters,
+/// [node] 所在的声明路径：外层类型名 + 由外到内各层具名函数（方法、构造函数、顶层 /
+/// 局部函数、字段 / 顶层变量初值所属的变量名），以 `.` 连接；匿名闭包不进路径。用作调用点
+/// 身份的一段，同一声明里的多处调用点由调用方按次数计。
+String enclosingDeclarationPath(AstNode node) {
+  final List<String> parts = <String>[];
+  for (AstNode? n = node.parent; n != null; n = n.parent) {
+    final String? part = switch (n) {
+      MethodDeclaration(:final Token name, :final bool isSetter) =>
+        isSetter ? '${name.lexeme}=' : name.lexeme,
+      ConstructorDeclaration(:final Token? name) => name?.lexeme ?? 'new',
+      FunctionDeclaration(:final Token name) => name.lexeme,
+      VariableDeclaration(:final Token name) when _isMemberOrTopLevel(n) =>
+        name.lexeme,
+      ClassDeclaration(:final ClassNamePart namePart) =>
+        namePart.typeName.lexeme,
+      MixinDeclaration(:final Token name) => name.lexeme,
+      EnumDeclaration(:final ClassNamePart namePart) =>
+        namePart.typeName.lexeme,
+      ExtensionTypeDeclaration(:final ClassNamePart namePart) =>
+        namePart.typeName.lexeme,
+      ExtensionDeclaration(:final Token? name) => name?.lexeme ?? 'extension',
       _ => null,
     };
-    if (params != null &&
-        params.parameters.any((FormalParameter p) => p.name?.lexeme == name)) {
-      return true;
-    }
+    if (part != null) parts.add(part);
   }
-  return false;
+  return parts.reversed.join('.');
 }
 
 /// [unit] 里有名为 [name] 的声明（顶层 / 成员变量、函数、方法、getter）。
