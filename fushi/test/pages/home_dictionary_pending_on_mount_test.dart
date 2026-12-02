@@ -7,10 +7,10 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
-import 'package:fushi/src/platform/platform_providers.dart';
 
 /// TODO-376 返工回归守卫：桌面悬浮字幕点词 / 深链在词典页挂载前排入的 pending
 /// 必须在挂载时被消费。

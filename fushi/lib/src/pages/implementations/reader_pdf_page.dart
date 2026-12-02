@@ -87,6 +87,11 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   @override
   ModuleId? get lookupHostModule => ModuleId.books;
 
+  /// 本页查词不按住有声书播放（没有接「查词时暂停」，缺口登记在 BUG-5756），没有
+  /// 暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   /// 每页结构化文本缓存（`loadStructuredText` 有解析成本，点一次查一次会卡）。
   /// key = 0-based 页索引。
   final Map<int, PdfPageText> _pageTextCache = <int, PdfPageText>{};

@@ -1,8 +1,9 @@
 /// Pure-Dart persisted plan for galgame text lookup surfaces.
 library;
 
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:math' as math;
+
+import 'package:fushi_core/sha256_digest.dart';
 
 const String kGalLookupSurfaceProfilePreferencePrefix =
     'gal_lookup_surface_v1::';

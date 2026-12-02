@@ -775,6 +775,70 @@ static const int cap = 60000;
     });
   });
 
+  // 带起点下标 / 锚点的 helper：起点多半来自调用方的 `indexOf(锚点)`，锚点改名后是
+  // -1。每个 helper 都必须给出点名的 fail（TestFailure），不许漏成 `String.indexOf` /
+  // `substring` 的 RangeError——那看不出是哪个锚点丢了。新加带起点的 helper 也补进这里。
+  group('带起点的 helper：起点越界 / 锚点丢失一律可读 fail', () {
+    const String src = '''
+switch (kind) {
+  case A:
+    a();
+  case B:
+    b();
+}
+Foo(bar: 1);
+''';
+    final Matcher readableFail = throwsA(isA<TestFailure>());
+
+    test('anchorIndex：找不到锚点时 fail 并点名锚点；注释里的不算', () {
+      expect(anchorIndex(src, 'case B:'), src.indexOf('case B:'));
+      expect(
+        () => anchorIndex('// sourceKindUiOf(\nvoid f() {}', 'sourceKindUiOf('),
+        throwsA(
+          isA<TestFailure>().having(
+            (TestFailure e) => e.message,
+            'message',
+            contains('sourceKindUiOf('),
+          ),
+        ),
+      );
+      expect(() => anchorIndex(src, 'case A:', from: -1), readableFail);
+    });
+
+    test('switchCaseBody 的 searchFrom 越界', () {
+      expect(
+        () => switchCaseBody(src, 'case B:', searchFrom: -1),
+        readableFail,
+      );
+      expect(
+        () => switchCaseBody(src, 'case B:', searchFrom: src.length + 1),
+        readableFail,
+      );
+    });
+
+    test('enclosingCallOf 的 searchFrom 越界', () {
+      expect(() => enclosingCallOf(src, 'bar:', searchFrom: -1), readableFail);
+      expect(
+        () => enclosingCallOf(src, 'bar:', searchFrom: src.length + 1),
+        readableFail,
+      );
+    });
+
+    test('enclosingCall 的下标越界', () {
+      expect(() => enclosingCall(src, -1), readableFail);
+      expect(() => enclosingCall(src, src.length), readableFail);
+    });
+
+    test('balancedBlockFrom 的 start / openSearchFrom 越界', () {
+      expect(() => balancedBlockFrom(src, -1), readableFail);
+      expect(() => balancedBlockFrom(src, 0, openSearchFrom: -1), readableFail);
+      expect(
+        () => balancedBlockFrom(src, 0, openSearchFrom: src.length + 1),
+        readableFail,
+      );
+    });
+  });
+
   group('namedArgumentValues：取实参表达式而不是拼写', () {
     test('跨换行取整段实参，顶层逗号定右边界', () {
       const String src = '''

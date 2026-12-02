@@ -9,10 +9,10 @@
 /// （`FushiSyncServer` + `LocalLibraryHostService`）、真互联后端与真 sweep。
 library;
 
-import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,6 +29,7 @@ import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
+
 import '../support/app_host_test_assembly.dart';
 
 FushiDatabase _memDb() =>

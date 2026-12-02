@@ -4,8 +4,6 @@ import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/i18n/strings.g.dart' show t;
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
     show AudiobookPlayerController;
@@ -29,6 +27,7 @@ import 'package:fushi_engine/epub/opened_epub_book.dart'
 import 'package:fushi_core/fushi_core.dart'
     show EpubBookRow, FushiDatabase, StudySegmentsCompanion, kActivityMediaBook;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart'
     show openBookViaProductionPath, readyAppModel, seedAudiobook;
 import 'helpers/media_fixtures.dart' show buildSampleCues, kFixtureChapterHref;

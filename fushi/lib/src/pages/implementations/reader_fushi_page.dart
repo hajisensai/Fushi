@@ -1,3 +1,11 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui show Image;
+import 'dart:ui' show ImageFilter;
+
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
@@ -7,13 +15,7 @@ import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'dart:async';
 import 'package:fushi/src/anki/source_review_session.dart';
-import 'dart:collection';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:math' as math;
-
 import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:fushi/src/second_screen/companion/companion_lookup_routing.dart';
 import 'package:fushi/src/second_screen/companion/companion_snapshot.dart';
@@ -24,9 +26,6 @@ import 'package:fushi/src/second_screen/companion/modules/reader_companion_schem
 import 'package:fushi/src/media/shared/controller_lookup_steps.dart';
 import 'package:fushi/src/second_screen/input/controller_lookup_mode.dart';
 import 'package:fushi/src/second_screen/input/controller_lookup_target.dart';
-import 'dart:ui' as ui show Image;
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -293,11 +292,6 @@ import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/shortcuts/reader_caret_router.dart';
 import 'package:fushi/src/shortcuts/dictionary_caret_controller.dart';
-// Re-export so existing references to `CaretSurface` via the reader page,
-// and the source-scan guards that read this file, still resolve the enum
-// after its definition moved into the shared caret controller (TODO-387).
-export 'package:fushi/src/shortcuts/dictionary_caret_controller.dart'
-    show CaretSurface;
 import 'package:fushi/src/shortcuts/directional_page_turn.dart';
 import 'package:fushi/src/shortcuts/reader_space_override.dart';
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
@@ -316,6 +310,12 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+
+// Re-export so existing references to `CaretSurface` via the reader page,
+// and the source-scan guards that read this file, still resolve the enum
+// after its definition moved into the shared caret controller (TODO-387).
+export 'package:fushi/src/shortcuts/dictionary_caret_controller.dart'
+    show CaretSurface;
 
 part 'reader_fushi/lyrics.part.dart';
 part 'reader_fushi/mining.part.dart';

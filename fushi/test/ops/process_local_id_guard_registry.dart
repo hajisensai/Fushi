@@ -196,6 +196,576 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   'lib/src/sync/texthooker_ws_client.dart#TexthookerWsClient._statuses':
       'websocket endpoint url',
 
+  // 只经传递 import 可达的（扫描面从「操作层直接 import」扩成传递闭包后补登）。
+  'lib/src/anki/ankimobile_repository.dart#_AnkiMobileMediaServer._files':
+      'served media path of the local AnkiMobile media server',
+  'lib/src/asr_host/shared_model_downloads.dart#SharedModelDownloads._flights':
+      'model pack id from the pack catalog',
+  'lib/src/diagnostics/native_attribution_probe.dart#_lastThreads':
+      'OS thread id',
+  'lib/src/diagnostics/thread_cpu_sampler.dart#_windowsNames': 'OS thread id',
+  'lib/src/diagnostics/video_diag_log.dart#VideoDiagLog._levels':
+      'diagnostic channel name',
+  'lib/src/focus/fushi_focus_controller.dart#FushiFocusController._entries':
+      'focus target id (UI layout)',
+  'lib/src/lookup/global_lookup_controller.dart#GlobalLookupController._entriesStores':
+      'lookup host key',
+  'lib/src/lookup/global_lookup_controller.dart#GlobalLookupController._frameAnchors':
+      'popup frame id within the lookup stack, in process',
+  'lib/src/lookup/global_lookup_controller.dart#GlobalLookupController._frameResults':
+      'popup frame id within the lookup stack, in process',
+  'lib/src/lookup/overlay_queued_mines.dart#OverlayQueuedMines._entries':
+      'queued mining entry key (term + reading)',
+  'lib/src/lookup/overlay_queued_mines.dart#OverlayQueuedMines._retries':
+      'in-process retry ticket token',
+  'lib/src/media/audiobook/audiobook_bridge.dart#SentenceAudioCueIndex._bySection':
+      'section index of the open book',
+  'lib/src/media/audiobook/lyrics_cue_text.dart#LyricsCueTextResolver._chapters':
+      'section index of the open book',
+  'lib/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart#_LyricsIllustrationViewerState._zoom':
+      'illustration index of the open page',
+  'lib/src/media/audiobook/remote/audiobookshelf_api_registry.dart#AudiobookshelfApiRegistry._entries':
+      'Audiobookshelf server config id (persisted setting)',
+  'lib/src/media/audiobook/tts/tts_read_along.dart#TtsReadAlong._slotVoices':
+      'voice slot name',
+  'lib/src/media/kavita/kavita_manga_sync.dart#InMemoryKavitaMangaSyncStampStore.stamps':
+      'Kavita chapter key (remote)',
+  'lib/src/media/kavita/kavita_open_books.dart#KavitaOpenBooks._books':
+      'persistent book key',
+  'lib/src/media/links/theme_song/theme_song_detector.dart#ThemeSongDetector._mvPrints':
+      'media file path',
+  'lib/src/media/links/theme_song/theme_song_detector.dart#ThemeSongDetector._songPrints':
+      'media file path',
+  'lib/src/media/links/work_graph_store.dart#WorkGraphSnapshot._seriesById':
+      'series primary key (database)',
+  'lib/src/media/manga/audio/manga_audio_render_backend.dart#AppMangaRenderBackend._batchFailures':
+      'script line key of the volume',
+  'lib/src/media/manga/audio/manga_audio_render_backend.dart#AppMangaRenderBackend._narrators':
+      'persisted voice preset id',
+  'lib/src/media/manga/audio/manga_drama_track_tasks.dart#MangaDramaTrackTasks._latest':
+      'bookKey of the volume',
+  'lib/src/media/manga/discovery/manga_discovery_page.dart#_MangaDiscoveryPageState._rowItems':
+      'discovery feed id',
+  'lib/src/media/manga/download/manga_download_page_ledger.dart#MangaDownloadPageLedgerWriter._entries':
+      'page index of the chapter',
+  'lib/src/media/manga/mihon/desktop_mihon_runtime.dart#DesktopMihonRuntime._apkCache':
+      'extension APK path',
+  'lib/src/media/manga/mihon/desktop_mihon_runtime.dart#_SidecarSession._imageClients':
+      'image request id paired with the sidecar of this run',
+  'lib/src/media/manga/mihon/mihon_cover_cache.dart#MihonCoverCache._inFlight':
+      'cover url / source key',
+  'lib/src/media/manga/mihon/online_manga_reader_session.dart#OnlineMangaReaderSession._cached':
+      'page index of the chapter',
+  'lib/src/media/manga/ocr/google_lens_ocr_service.dart#GoogleLensPageCache._memory':
+      'page image cache key',
+  'lib/src/media/manga/ocr/google_lens_protocol.dart#_ProtobufMessage._fields':
+      'protobuf field number',
+  'lib/src/media/manga/ocr/manga_ai_ocr_stream.dart#MangaAiOcrJobFollower._pageFiles':
+      'page name of the volume',
+  'lib/src/media/manga/ocr/manga_ai_ocr_stream.dart#MangaAiOcrJobFollower._records':
+      'page url of the volume',
+  'lib/src/media/manga/reader/manga_fushi/controller_lookup.part.dart#_MangaControllerLookupTarget._requests':
+      'in-process lookup request token',
+  'lib/src/media/manga/reader/manga_fushi_page.dart#_MangaFushiPageState._panelResults':
+      'page index of the open volume',
+  'lib/src/media/manga/reader/manga_read_aloud_controller.dart#MangaReadAloudController._plans':
+      'page index of the open volume',
+  'lib/src/media/manga/reader/manga_reader_stream_ocr.dart#MangaStreamPageOcr._results':
+      'page index of the open volume',
+  'lib/src/media/manga/web/web_comic_runtime_adapter.dart#WebComicLibraryAdapter._prefetched':
+      'chapter key from the web source',
+  'lib/src/media/music/analysis/music_audio_analysis_service.dart#MusicAudioAnalysisService._notifiers':
+      'track identity (path / uid)',
+  'lib/src/media/music/apple_music/apple_music_favorites.dart#AppleMusicFavorites._ratings':
+      'Apple Music song id (remote)',
+  'lib/src/media/music/asr/music_asr_subtitle_sink.dart#MusicAsrSubtitleSink._slots':
+      'track path',
+  'lib/src/media/music/lyrics/visualizer/lyric_visualizer_theme_icons.dart#LyricVisualizerThemeIcon._byName':
+      'static icon names',
+  'lib/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart#CappellaMeasureCache._metrics':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart#CappellaMeasureCache._sizes':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/cappella/cappella_scene.dart#CappellaScene._painters':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/cappella/cappella_scene.dart#CappellaScene._rows':
+      'lyric row key of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/claddagh/claddagh_scene.dart#CladdaghScene._colorCache':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/claddagh/claddagh_scene.dart#CladdaghScene._lineCache':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/claddagh/claddagh_scene.dart#CladdaghScene._translationCache':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/claddagh/claddagh_visualizer.dart#CladdaghGlyphCache._map':
+      'glyph render cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/diorama/diorama_particles.dart#_surfaceCache':
+      'render cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/diorama/diorama_scene.dart#DioramaScene._rasters':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/fume/fume_article_layout.dart#FumeArticleCache._cache':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/fume/fume_background.dart#FumeBackgroundPainter._gradients':
+      'render cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/fume/fume_background.dart#FumeBackgroundPainter._paths':
+      'render cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/fume/fume_stage.dart#FumeStage._painters':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_ambient.dart#HanabiAmbient._distant':
+      'animation slot index',
+  'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_ambient.dart#HanabiOverlay._painters':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_catalog.dart#_byKind':
+      'static effect kind names',
+  'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_collage.dart#HanabiCollageCache._cache':
+      'render cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_scene.dart#HanabiScene._rigs':
+      'lyric paragraph index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_scene.dart#_CreditsRig._painters':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_scene.dart#_ParagraphRig.beats':
+      'beat index within a lyric paragraph',
+  'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_text.dart#HanabiText._atlas':
+      'glyph atlas key',
+  'lib/src/media/music/lyrics/visualizer/modes/hanabi/hanabi_text.dart#HanabiText._rigOf':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_catalog.dart#_byKind':
+      'static effect kind names',
+  'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_scene.dart#LumiereScene._iconsByShot':
+      'shot id of the lyric scene plan',
+  'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_scene.dart#LumiereScene._randoms':
+      'glyph index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_scene.dart#LumiereScene._rigs':
+      'shot id of the lyric scene plan',
+  'lib/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_scene.dart#LumiereScene._shapes':
+      'glyph index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/luminous/luminous_scene.dart#LuminousScene._lines':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/luminous/luminous_scene.dart#_GlyphGlow.painters':
+      'glow level index',
+  'lib/src/media/music/lyrics/visualizer/modes/luminous/luminous_scene.dart#_WordRender.bodies':
+      'render cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/machi/machi_screen.dart#MachiLyricScreen._layouts':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/machi/machi_text.dart#MachiTextCache._painters':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/metaphor/metaphor_glyphs.dart#MetaphorGlyphSource._cache':
+      'glyph render cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/metaphor/metaphor_painter.dart#MetaphorRenderer._keywordColors':
+      'keyword index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/metaphor/metaphor_scene.dart#MetaphorScene._sets':
+      'lyric cue index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/mindscape/mindscape_scene.dart#MindscapeScene._paints':
+      'word id of the lyric scene plan',
+  'lib/src/media/music/lyrics/visualizer/modes/mindscape/mindscape_scene.dart#MindscapeScene._prepared':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/mindscape/mindscape_scene.dart#MindscapeScene._sources':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/mindscape/mindscape_scene.dart#MindscapeScene._states':
+      'word id of the lyric scene plan',
+  'lib/src/media/music/lyrics/visualizer/modes/monet/monet_rail.dart#MonetRailController._items':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/monet/monet_rail.dart#MonetRailController._texts':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/nebbia/nebbia_glyphs.dart#NebbiaGlyphCache._traced':
+      'glyph character',
+  'lib/src/media/music/lyrics/visualizer/modes/nebbia/nebbia_painter.dart#NebbiaController._text':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/nebbia/nebbia_window.dart#NebbiaWindow._buildings':
+      'render cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/partita/partita_line_cache.dart#PartitaLineCache._map':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/pendolo/pendolo_clockwork.dart#PendoloClockworkPaths._paths':
+      'render cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/pendolo/pendolo_visualizer.dart#_PendoloStageState._blocks':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/pendolo/pendolo_visualizer.dart#_PendoloStageState._chorus':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/sonnet/sonnet_painter.dart#SonnetDirector._scenes':
+      'lyric scene index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/tempera/tempera_ink.dart#TemperaInkLayer._hitShapes':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/tempera/tempera_ink.dart#TemperaInkLayer._stainShapes':
+      'lyric line index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/tempera/tempera_profiles.dart#_profiles':
+      'static shot profile names',
+  'lib/src/media/music/lyrics/visualizer/modes/tempera/tempera_scene.dart#TemperaEngine._scenes':
+      'lyric scene index of the open track',
+  'lib/src/media/music/lyrics/visualizer/modes/tempera/tempera_scene.dart#TemperaTextCache._painters':
+      'text layout cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/tempera/tempera_scene.dart#_ShotView._tintShaders':
+      'render cache key',
+  'lib/src/media/music/lyrics/visualizer/modes/tilt/tilt_scene.dart#TiltScene._plans':
+      'lyric line index of the open track',
+  'lib/src/media/music/mpv_music_output_backend.dart#MpvMusicOutputBackend._serverLoudness':
+      'persistent track uid (music server)',
+  'lib/src/media/music/music_disc_art.dart#MusicDiscArtIndex._byRoot':
+      'album folder path',
+  'lib/src/media/music/music_disc_art.dart#MusicDiscFaceGeometryCache._done':
+      'image file path',
+  'lib/src/media/music/music_resume_points_watch.dart#MusicResumePointsWatch._duringLoad':
+      'persistent track key',
+  'lib/src/media/music/music_resume_points_watch.dart#MusicResumePointsWatch._rows':
+      'persistent track key',
+  'lib/src/media/music/music_routing_backend.dart#MusicRoutingBackend._children':
+      'static output backend ids',
+  'lib/src/media/music/plugin/music_plugin_favorites.dart#MusicPluginFavorites._playlists':
+      'music plugin id',
+  'lib/src/media/music/plugin/music_plugin_favorites.dart#MusicPluginFavorites._plugins':
+      'music plugin id',
+  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelay._catalog':
+      'plugin id from the paired host',
+  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._channels':
+      'paired host key',
+  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._refs':
+      'paired host key',
+  'lib/src/media/music/server/interconnect_music_client.dart#InterconnectMusicHosts._browsers':
+      'paired host key',
+  'lib/src/media/music/server/music_server_download_index.dart#MusicServerDownloadIndex._loudness':
+      'downloaded file path',
+  'lib/src/media/novel/online/lnreader_cloudflare.dart#LnReaderCloudflare._challenges':
+      'LNReader plugin id',
+  'lib/src/media/novel/online/lnreader_runtime.dart#LnReaderPluginLedger._loaded':
+      'LNReader plugin id',
+  'lib/src/media/novel/online/online_novel_chapter_loader.dart#SerialOnlineNovelChapterLoader._jobs':
+      'chapter index of the open book',
+  'lib/src/media/panorama/panorama_stage.dart#_PanoramaPainter._pagePaints':
+      'page index of the open book',
+  'lib/src/media/source_library/source_scan_activity.dart#SourceScanActivity._progress':
+      'source primary key (database)',
+  'lib/src/media/tracking/book_tracking_dialog.dart#_BookTrackingDialogState._queries':
+      'tracking provider id',
+  'lib/src/media/tracking/book_tracking_dialog.dart#_BookTrackingDialogState._results':
+      'tracking provider id',
+  'lib/src/media/tracking/plugin/plugin_tracking_provider.dart#PluginTrackingProviders._byPlugin':
+      'tracking plugin id',
+  'lib/src/media/tracking/plugin/tracking_plugin_login_dialog.dart#_TrackingPluginLoginDialogState._fields':
+      'form field names from the plugin manifest',
+  'lib/src/media/video/graphic_subtitle_ocr.dart#GraphicSubtitleOcrSession._subtitleEntries':
+      'subtitle frame key of the open video',
+  'lib/src/media/video/iptv_playlist_import.dart#_activeLogoJobs':
+      'IPTV source key (persisted setting)',
+  'lib/src/media/video/stream_book_episodes.dart#YoutubePlaylistEpisodes._cache':
+      'YouTube playlist id (remote)',
+  'lib/src/media/video/subtitle/remote_video_subtitle_service.dart#RemoteVideoSubtitleService._latest':
+      'subtitle target identity + language',
+  'lib/src/media/video/subtitle/subtitle_version_language_probe.dart#SubtitleVersionLanguageProbe._cache':
+      'subtitle file cache key',
+  'lib/src/media/video/subtitle/video_stream_subtitle_audio.dart#VideoStreamSubtitleAudioStager._inflight':
+      'stream url + track key',
+  'lib/src/media/video/video_danmaku_overlay.dart#_VideoDanmakuOverlayState._texts':
+      'danmaku comment index',
+  'lib/src/media/video/video_episode_panel.dart#_VideoEpisodePanelState._railKeys':
+      'season index of the episode panel',
+  'lib/src/media/video/video_graphic_subtitle_regions.dart#FfmpegGraphicSubtitleRegionLoader._inflight':
+      'media file + track cache key',
+  'lib/src/media/video/video_graphic_subtitle_regions.dart#FfmpegGraphicSubtitleRegionLoader._memory':
+      'media file + track cache key',
+  'lib/src/media/video/video_graphic_subtitle_regions.dart#GraphicSubtitleTrackExtractionHub._jobs':
+      'media file + track cache key',
+  'lib/src/media/video/video_live_chat_panel.dart#_VideoLiveChatPanelState._keyedMessages':
+      'YouTube chat message id (remote)',
+  'lib/src/media/video/video_live_chat_panel.dart#_VideoLiveChatPanelState._textKeys':
+      'YouTube chat message id (remote)',
+  'lib/src/media/video/video_remote_touchpad_gestures.dart#VideoRemotePadGestureTracker._pointers':
+      'pointer id from the input event',
+  'lib/src/media/video/video_specs_service.dart#VideoSpecsService._cache':
+      'video file path',
+  'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._cachedEffectSpanByRaw':
+      'subtitle cue index of the open video',
+  'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._rowHitCues':
+      'subtitle cue index of the open video',
+  'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._rowKeys':
+      'subtitle cue index of the open video',
+  'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._rowTextKeys':
+      'subtitle cue index of the open video',
+  'lib/src/media/video/video_subtitle_overlay.dart#_VideoSubtitleOverlayState._charSizeCache':
+      'text layout cache key',
+  'lib/src/media/video/video_subtitle_overlay.dart#_VideoSubtitleOverlayState._groupSlots':
+      'subtitle group key of the open video',
+  'lib/src/media/video/video_thumbnail_preview_controller.dart#OffscreenVideoFrameGrabber._frames':
+      'frame position in milliseconds',
+  'lib/src/media/video/web_video_track_selection.dart#WebVideoTrackSelection.tracks':
+      'track id reported by the web page',
+  'lib/src/media/video/youtube_range_relay.dart#YoutubeRangeRelay._entries':
+      'secure-random relay token',
+  'lib/src/media/video/youtube_stream_cache.dart#YoutubeStreamCache._entries':
+      'YouTube video id (remote)',
+  'lib/src/mining/advanced_mining/advanced_mining_controller.dart#AdvancedMiningController._fieldControllers':
+      'card field names',
+  'lib/src/mining/bilibili_clip_miner.dart#BilibiliClipMiner._cache':
+      'Bilibili video key (remote)',
+  'lib/src/mining/gal_voice_dump_index.dart#GalVoiceDumpIndex._entriesByPath':
+      'voice file path',
+  'lib/src/mining/gal_voice_dump_index.dart#GalVoiceDumpIndex._oggByEvent':
+      'voice event number from the hook dump',
+  'lib/src/mining/gal_voice_dump_index.dart#GalVoiceDumpIndex._oggUnmarkedByTick':
+      'file timestamp tick',
+  'lib/src/mining/gal_voice_dump_index.dart#GalVoiceDumpIndex._voicesByModified':
+      'file modification time',
+  'lib/src/mining/gal_voice_dump_index.dart#GalVoiceDumpIndex._voicesByPath':
+      'voice file path',
+  'lib/src/mining/gal_voice_dump_index.dart#GalVoiceDumpIndex._wavByEvent':
+      'voice event number from the hook dump',
+  'lib/src/mining/gal_voice_dump_index.dart#GalVoiceDumpIndex._wavByTick':
+      'file timestamp tick',
+  'lib/src/mining/web_mine_queue_run.dart#WebMineIdleGiveUps._videos':
+      'persistent book uid',
+  'lib/src/mining/youtube_clip_miner.dart#YoutubeClipMiner._cache':
+      'YouTube video id (remote)',
+  'lib/src/models/dictionary_import_manager.dart#DictionaryImportManager._formats':
+      'static dictionary format names',
+  'lib/src/pages/implementations/ai_provider_settings_section.dart#_AiProviderSettingsSectionState._modelControllers':
+      'AI provider draft id (persisted setting)',
+  'lib/src/pages/implementations/ai_provider_settings_section.dart#_AiProviderSettingsSectionState._models':
+      'AI provider draft id (persisted setting)',
+  'lib/src/pages/implementations/ai_provider_settings_section.dart#_AiProviderSettingsSectionState._pricingControllers':
+      'AI provider draft id (persisted setting)',
+  'lib/src/pages/implementations/ai_provider_settings_section.dart#_AiProviderSettingsSectionState._probes':
+      'AI provider draft id (persisted setting)',
+  'lib/src/pages/implementations/ai_provider_settings_section.dart#_AiProviderSettingsSectionState._relayProviders':
+      'AI provider draft id (persisted setting)',
+  'lib/src/pages/implementations/alist_site_settings_section.dart#_AListSiteSettingsSectionState._probes':
+      'AList site draft id (persisted setting)',
+  'lib/src/pages/implementations/anime_download_dialog.dart#_RelocateDialogState._controllers':
+      'row index of the dialog',
+  'lib/src/pages/implementations/audiobookshelf/audiobookshelf_item_page.dart#_AudiobookshelfItemPageState._progress':
+      'Audiobookshelf item id (remote)',
+  'lib/src/pages/implementations/audiobookshelf_server_settings_section.dart#_AudiobookshelfServerSettingsSectionState._probes':
+      'server draft id (persisted setting)',
+  'lib/src/pages/implementations/book_css_editor_page.dart#_BookCssEditorPageState._textControllers':
+      'row index of the editor',
+  'lib/src/pages/implementations/collections_page.dart#_CollectionsPageState._audioFileMap':
+      'persistent book key',
+  'lib/src/pages/implementations/collections_page.dart#_CollectionsPageState._cueMap':
+      'persistent book key',
+  'lib/src/pages/implementations/collections_page.dart#_CollectionsPageState._videoRowMap':
+      'persistent book uid',
+  'lib/src/pages/implementations/dictionary_dialog_page.dart#_DictionaryDialogPageState._rowFocusNodes':
+      'dictionary name',
+  'lib/src/pages/implementations/dictionary_popup_resource_source.dart#RemoteDictionaryPopupResources._media':
+      'media url from the remote dictionary',
+  'lib/src/pages/implementations/discovery/discovery_source_block.dart#DiscoverySourceHues._pending':
+      'discovery source id',
+  'lib/src/pages/implementations/example_sentences_dialog_page.dart#_ExampleSentencesDialogPageState._valuesSelected':
+      'row index of the dialog',
+  'lib/src/pages/implementations/game_statistics_page.dart#_GameStatisticsPageState._byDay':
+      'calendar day key',
+  'lib/src/pages/implementations/game_stream_page.dart#_GameStreamPageState._heldSources':
+      'input source object (in-process identity)',
+  'lib/src/pages/implementations/home_dashboard_derived.dart#HomeDashboardVideoIndex._byCollection':
+      'collection primary key (database)',
+  'lib/src/pages/implementations/home_dashboard_derived.dart#HomeDashboardVideoIndex._sortedByCollection':
+      'collection primary key (database)',
+  'lib/src/pages/implementations/home_dashboard_page.dart#_HomeDashboardPageState._videoCoverCandidatesByEntry':
+      'library entry cache key',
+  'lib/src/pages/implementations/home_video_page.dart#_HomeVideoPageState._adoptedRemoteVideos':
+      'remote video source id (persisted setting)',
+  'lib/src/pages/implementations/home_video_page.dart#_HomeVideoPageState._lookedUpRemoteOwners':
+      'remote video id from the source',
+  'lib/src/pages/implementations/home_widget_grid.dart#_HomeWidgetGridState._focusNodes':
+      'home widget kind names',
+  'lib/src/pages/implementations/home_widget_grid.dart#_HomeWidgetGridState._tileKeys':
+      'home widget kind names',
+  'lib/src/pages/implementations/kavita/kavita_book_series_page.dart#_KavitaBookSeriesPageState._tokens':
+      'Kavita chapter id (remote)',
+  'lib/src/pages/implementations/kavita/kavita_server_settings_section.dart#_KavitaServerSettingsSectionState._probes':
+      'server draft id (persisted setting)',
+  'lib/src/pages/implementations/library_layout/library_grid_zoom.dart#_LibraryGridZoomState._pointers':
+      'pointer id from the input event',
+  'lib/src/pages/implementations/media_collection_detail_page.dart#_MediaCollectionDetailPageState._coverMetaByUid':
+      'persistent book uid',
+  'lib/src/pages/implementations/media_server/media_server_aggregate_search_view.dart#_MediaServerAggregateSearchViewState._outcomes':
+      'media server id (persisted setting)',
+  'lib/src/pages/implementations/media_server/media_server_detail_view.dart#_MediaServerDetailViewState._episodeVersions':
+      'media server item id (remote)',
+  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._libraryRows':
+      'media server library id (remote)',
+  'lib/src/pages/implementations/media_sources_view.dart#MediaSourcesViewState._latestScrapeRuns':
+      'source primary key (database)',
+  'lib/src/pages/implementations/music/music_plugin_browse_pages.dart#_browseSchemaCache':
+      'music plugin id + page key',
+  'lib/src/pages/implementations/music/music_plugin_login.dart#_MusicPluginLoginPageState._fields':
+      'form field ids from the plugin manifest',
+  'lib/src/pages/implementations/music/music_unified_search.dart#_MusicSearchOverviewState._best':
+      'music plugin id',
+  'lib/src/pages/implementations/music/music_unified_search.dart#_MusicSearchOverviewState._results':
+      'music plugin id',
+  'lib/src/pages/implementations/music/music_unified_search.dart#_MusicSearchOverviewState._serverResults':
+      'music server id (persisted setting)',
+  'lib/src/pages/implementations/music/music_unified_search.dart#_MusicSearchResultsViewState._feeds':
+      'music plugin id',
+  'lib/src/pages/implementations/music/music_unified_search.dart#_MusicSearchResultsViewState._serverFeeds':
+      'music server id (persisted setting)',
+  'lib/src/pages/implementations/opds_server_settings_section.dart#_OpdsServerSettingsSectionState._probes':
+      'server draft id (persisted setting)',
+  'lib/src/pages/implementations/popup_settings_injection.dart#_staticSettingsMemo':
+      'popup slot key',
+  'lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart#ReaderControllerLookupRequests._pending':
+      'in-process lookup request token',
+  'lib/src/pages/implementations/reader_pdf_page.dart#_ReaderPdfPageState._normalizedPageText':
+      'page index of the open PDF',
+  'lib/src/pages/implementations/reader_pdf_page.dart#_ReaderPdfPageState._pageTextCache':
+      'page index of the open PDF',
+  'lib/src/pages/implementations/reading_statistics_page.dart#_ReadingStatisticsPageState._bookItemsByKey':
+      'persistent book key',
+  'lib/src/pages/implementations/reading_statistics_page.dart#_ReadingStatisticsPageState._byDay':
+      'calendar day key',
+  'lib/src/pages/implementations/remote_download_tasks_section.dart#_RemoteDownloadTasksSectionState._hosts':
+      'paired host key',
+  'lib/src/pages/implementations/remote_subscriptions_section.dart#_RemoteSubscriptionsSectionState._byHost':
+      'paired host base url',
+  'lib/src/pages/implementations/srs/srs_browse_inspector.dart#_EditTabState._models':
+      'field id of a persisted note type',
+  'lib/src/pages/implementations/srs/srs_note_editor_page.dart#_SrsNoteEditorPageState._fields':
+      'field id of a persisted note type',
+  'lib/src/pages/implementations/statistics_center_page.dart#_StatsOverviewTabState._bookItemsByKey':
+      'persistent book key',
+  'lib/src/pages/implementations/statistics_center_page.dart#_StatsOverviewTabState._byDay':
+      'calendar day key',
+  'lib/src/pages/implementations/storage_usage_view.dart#_StorageUsageViewState._usage':
+      'static storage category id',
+  'lib/src/pages/implementations/subtitle_collection_panel.dart#_SubtitleCollectionPanelState._statusByUid':
+      'persistent book uid',
+  'lib/src/pages/implementations/subtitle_search_panel.dart#_SubtitleSearchPanelState._probedGroupLanguages':
+      'subtitle group key of the search result',
+  'lib/src/pages/implementations/text_segmentation_dialog_page.dart#_TextSegmentationDialogPage._valuesSelected':
+      'row index of the dialog',
+  'lib/src/pages/implementations/video_remote/video_remote_transcript_view.dart#_VideoRemoteTranscriptViewState._rowKeys':
+      'subtitle cue index of the transcript',
+  'lib/src/pages/implementations/video_statistics_page.dart#_VideoStatisticsPageState._byDay':
+      'calendar day key',
+  'lib/src/pages/shared/library_section_tabs.dart#_FushiSectionTabBarState._tabKeys':
+      'tab index (UI layout)',
+  'lib/src/platform/mobile/download_keep_alive_hub.dart#DownloadKeepAliveHub._active':
+      'download source name holding the keep-alive',
+  'lib/src/platform/mobile/ios_background_download.dart#IosBackgroundDownloadTransport._pending':
+      'download id is dict-<microseconds>-<seq>: time-based',
+  'lib/src/profile/work_profile_scope.dart#WorkProfileScope._endWatchers':
+      'owner object (in-process identity)',
+  'lib/src/reader/reader_audiobook_panel.dart#_ReaderAudiobookPanelState._entryCueMemo':
+      'row index of the panel',
+  'lib/src/settings/settings_kit_core.dart#_SettingsSectionJumpBarState._chipKeys':
+      'static settings section id',
+  'lib/src/shortcuts/native_global_hotkey_backend.dart#NativeGlobalHotKeyBackend._hotKeys':
+      'shortcut action id',
+  'lib/src/shortcuts/portal_global_hotkey_backend.dart#PortalGlobalHotKeyBackend._requests':
+      'shortcut action id',
+  'lib/src/shortcuts/window_fullscreen_hosts.dart#WindowFullscreenHosts._hosts':
+      'owner token object (in-process identity)',
+  'lib/src/srs/srs_card_video_channel.dart#SrsCardVideoChannel._handles':
+      'card video key of the open card',
+  'lib/src/srs/srs_device_view.dart#SrsDeviceDirectory._byKey':
+      'device key from the sync location',
+  'lib/src/srs/srs_html_card.dart#SrsHtmlCardFace._layouts':
+      'card template content key',
+  'lib/src/srs/srs_html_card.dart#_Cascade._uaMemo': 'element tag name',
+  'lib/src/srs/srs_native_template.dart#_memo': 'card template content key',
+  'lib/src/srs/srs_profile_stores.dart#SrsProfileStores._rollover':
+      'persistent profile uid',
+  'lib/src/srs/srs_starter_pack_controller.dart#SrsStarterPackController._states':
+      'starter pack id from the pack catalog',
+  'lib/src/srs/srs_starter_pack_controller.dart#SrsStarterPackController._tokens':
+      'starter pack id from the pack catalog',
+  'lib/src/srs/srs_sync_scheduler.dart#SrsSyncScheduler._roundStats':
+      'sync channel label',
+  'lib/src/srs/srs_sync_scheduler.dart#SrsSyncScheduler.locationCrypto':
+      'sync location id (persisted setting)',
+  'lib/src/sync/cloud_remote_video_client.dart#CloudStreamVideoClient._videoAssets':
+      'persistent asset uid (cloud listing)',
+  'lib/src/sync/cloud_video_stream_relay.dart#CloudVideoStreamRelay._entries':
+      'secure-random relay token',
+  'lib/src/sync/fushi_extension_api_core.dart#FushiExtensionApiCore._subtitleCandidates':
+      'candidate identity key (provider + file id)',
+  'lib/src/sync/fushi_remote_mining_client.dart#FushiRemoteMiningClient._sourcePeers':
+      'remote source id of the paired host',
+  'lib/src/sync/game_stream_mining.dart#FushiGameStreamMiningAdapter._capturing':
+      'hook line id from the hook session',
+  'lib/src/sync/game_stream_mining.dart#FushiGameStreamMiningAdapter._snapshots':
+      'hook line id from the hook session',
+  'lib/src/sync/game_stream_touch.dart#GameStreamTouchInterpreter._starts':
+      'pointer id from the input event',
+  'lib/src/sync/game_stream_touch.dart#GameStreamTouchInterpreter._touches':
+      'pointer id from the input event',
+  'lib/src/sync/interconnect_assistant_client.dart#InterconnectAssistantClient._channels':
+      'paired host key',
+  'lib/src/sync/interconnect_subscription_client.dart#InterconnectSubscriptionClient._channels':
+      'paired host key',
+  'lib/src/sync/interconnect_sync_backend/manifests.part.dart#_ManifestEndpoints._manifestSlots':
+      'manifest route name',
+  'lib/src/sync/interconnect_sync_backend/videos.part.dart#_VideoEndpoints._playbackSessions':
+      'video id on the paired host',
+  'lib/src/sync/interconnect_torrent_engine_backend.dart#_capabilityCache':
+      'paired host key',
+  'lib/src/sync/jellyfin_settings_widget.dart#_JellyfinConfigWidgetState._routeControllers':
+      'Jellyfin route id (persisted setting)',
+  'lib/src/sync/jellyfin_video_client.dart#JellyfinVideoClient._sessions':
+      'Jellyfin item id (remote)',
+  'lib/src/sync/lan_discovery_service.dart#LanDiscoveryService._discoveredDevices':
+      'device endpoint (host + port) announced on the LAN',
+  'lib/src/sync/remote_dictionary_reachability.dart#RemoteDictionaryReachability._hosts':
+      'paired host key',
+  'lib/src/sync/remote_library_cache.dart#RemoteLibraryCache._itemSlots':
+      'paired host + library slot key',
+  'lib/src/sync/remote_library_cache.dart#RemoteLibraryCache._slots':
+      'paired host + library slot key',
+  'lib/src/sync/remote_library_cache.dart#_ItemSlot.entries':
+      'item id on the paired host',
+  'lib/src/sync/remote_library_cache.dart#_ItemSlot.inFlight':
+      'item id on the paired host',
+  'lib/src/sync/sync_compare_dialog.dart#_SyncCompareDialogState._choices':
+      'book title',
+  'lib/src/sync/sync_orchestrator/stage_runner.part.dart#SyncStageRunner._outcomes':
+      'static sync stage id',
+  'lib/src/sync/sync_remote_listing.dart#RemoteListingBuilder._folders':
+      'remote folder name',
+  'lib/src/sync/texthooker_word_cache.dart#TexthookerWordCache._cache':
+      'hook line id from the hook session',
+  'lib/src/sync/video_remote_client.dart#VideoRemoteClient._subtitleCache':
+      'remote session id + subtitle version',
+  'lib/src/sync/video_remote_host.dart#VideoRemoteHost._cueMap':
+      'subtitle cue id of the open video',
+  'lib/src/utils/adaptive/adaptive_navigation.dart#_SlidingIndicatorScopeState._slots':
+      'focus target id (UI layout)',
+  'lib/src/utils/adaptive/apple_sidebar_library_host.dart#AppleSidebarLibraryHost._entries':
+      'owner object (in-process identity)',
+  'lib/src/utils/adaptive/apple_sidebar_library_host.dart#AppleSidebarLibraryHost._tagEntries':
+      'owner object (in-process identity)',
+  'lib/src/utils/adaptive/nav_rail/nav_rail_peek.part.dart#_NavRailPeekScopeState._cache':
+      'focus target id (UI layout)',
+  'lib/src/utils/components/fushi_desktop_title_bar.dart#FushiDesktopTitleBar._pageColorOwners':
+      'owner object (in-process identity)',
+  'lib/src/utils/components/settings_section_anchor.dart#SettingsSectionSpy._anchors':
+      'static settings section id',
+  'lib/src/utils/misc/update_checker_release.dart#UpdateChecker._activeDownloadSessions':
+      'release asset url',
+  'lib/src/utils/net/app_native_proxy.dart#AppNativeProxy._originClients':
+      'upstream origin (scheme + host + port)',
+  'lib/src/utils/net/app_native_proxy.dart#AppNativeProxy._pinnedClients':
+      'upstream origin + pinned certificate',
+  'lib/src/utils/net/ffmpeg_relay_route.dart#_routes': 'ffmpeg input url',
+  'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature._surfaces':
+      'browser tab id (time-based)',
+  'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature._tabs':
+      'browser tab id (time-based)',
+  'lib/src/web_browser/features/extension_host/web_browser_extension_storage.dart#WebBrowserExtensionStorage._bridged':
+      'extension storage key names',
+  'lib/src/web_browser/features/extension_host/web_browser_extension_storage.dart#WebBrowserExtensionStorage._computed':
+      'extension storage key names',
+  'lib/src/web_browser/features/extension_host/web_browser_subtitle_panel.dart#WebBrowserSubtitlePanelState._rowKeys':
+      'subtitle cue index of the panel',
+  'lib/src/web_browser/features/open_in_fushi/web_page_content.dart#WebPageContentFeature._kinds':
+      'browser tab id (time-based)',
+  'lib/src/web_browser/features/page_visibility/web_browser_page_visibility_feature.dart#WebBrowserPageVisibilityFeature._applied':
+      'browser tab id (time-based)',
+  'lib/src/web_browser/features/page_visibility/web_browser_page_visibility_feature.dart#WebBrowserPageVisibilityFeature._controllers':
+      'browser tab id (time-based)',
+  'lib/src/web_browser/features/play_in_fushi/play_in_fushi_feature.dart#PlayInFushiFeature._contexts':
+      'browser tab id (time-based)',
+  'lib/src/web_browser/features/reader_mode/web_reader_mode_feature.dart#WebBrowserReaderModeFeature._states':
+      'browser tab id (time-based)',
+  'lib/src/web_browser/features/study/web_study_feature.dart#WebBrowserStudyFeature._sessions':
+      'browser tab id (time-based)',
+
   // ── 操作层 import 得到的文件（包） ──
   '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart#_MediaUploadCoordinator._states':
       'media file name',
@@ -294,70 +864,429 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persistent SRS entity id',
   '../packages/fushi_srs/lib/src/event_store.dart#SrsEventStore.unknown':
       'persistent event id',
+  // 只经传递 import 可达的（同上）。
+  '../packages/fushi_engine/lib/ai/ai_key_rotation.dart#InMemoryAiKeyHealthStore._records':
+      'API key fingerprint',
+  '../packages/fushi_engine/lib/ai/mcp_client/mcp_client_toolbox.dart#McpClientToolbox._connections':
+      'MCP server config id (persisted setting)',
+  '../packages/fushi_engine/lib/epub/epub_book.dart#EpubBook._resources':
+      'resource path inside the EPUB',
+  '../packages/fushi_engine/lib/leaderboard/leaderboard_sync.dart#_ShelfSyncRun.byKey':
+      'shelf entry key of the persisted local shelf',
+  '../packages/fushi_engine/lib/leaderboard/local_shelf.dart#_Totals._byMedia':
+      'media type name',
+  '../packages/fushi_engine/lib/media/collections/book_series_grouper.dart#BookSeriesOrder._byMember':
+      'persistent book key',
+  '../packages/fushi_engine/lib/media/manga/manga_archive_importer.dart#_ArchiveImageIndex.exact':
+      'normalized path inside the archive',
+  '../packages/fushi_engine/lib/media/manga/manga_archive_importer.dart#_ArchiveImageIndex.folded':
+      'case-folded path inside the archive',
+  '../packages/fushi_engine/lib/media/manga/panel_detection.dart#PanelDetectionCache._entries':
+      'page image cache key (path + size)',
+  '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#_EmbeddedTorrentWorkerState._views':
+      'view id paired with the owning isolate, in process',
+  '../packages/fushi_engine/lib/media/torrent/routed_torrent_backend.dart#RoutedTorrentBackend._owners':
+      'torrent info hash (lowercased) -> backend holding it',
+  '../packages/fushi_engine/lib/media/torrent/torrent_observation_hub.dart#TorrentObservationHub._bindings':
+      'torrent info hash / binding key',
+  '../packages/fushi_engine/lib/media/torrent/tracker_subscription.dart#TrackerSubscriptionService._cache':
+      'subscription source url',
+  '../packages/fushi_engine/lib/media/video/bitmap_subtitle/dvb_subtitle_decoder.dart#_DvbState._cluts':
+      'CLUT id from the DVB stream',
+  '../packages/fushi_engine/lib/media/video/bitmap_subtitle/dvb_subtitle_decoder.dart#_DvbState._objects':
+      'object id from the DVB stream',
+  '../packages/fushi_engine/lib/media/video/bitmap_subtitle/dvb_subtitle_decoder.dart#_DvbState._regions':
+      'region id from the DVB stream',
+  '../packages/fushi_engine/lib/media/video/bitmap_subtitle/graphic_subtitle_track_extract.dart#_tsSessions':
+      'media file path',
+  '../packages/fushi_engine/lib/media/video/bitmap_subtitle/pgs_subtitle_parser.dart#_PgsState._objects':
+      'object id from the PGS stream',
+  '../packages/fushi_engine/lib/media/video/bitmap_subtitle/pgs_subtitle_parser.dart#_PgsState._palettes':
+      'palette id from the PGS stream',
+  '../packages/fushi_engine/lib/media/video/bitmap_subtitle/pgs_subtitle_parser.dart#_PgsState._pending':
+      'object id from the PGS stream',
+  '../packages/fushi_engine/lib/media/video/download/video_resource_version_groups.dart#VideoResourceVersionGroup._manifests':
+      'release key of a scraped resource',
+  '../packages/fushi_engine/lib/media/video/dvd/dvd_disc.dart#_ImageVideoTs._entries':
+      'file name inside the disc image',
+  '../packages/fushi_engine/lib/media/video/library/cover_backfill_ledger.dart#CoverBackfillLedger._failures':
+      'video file path',
+  '../packages/fushi_engine/lib/media/video/live_transcode.dart#_workGroups':
+      'transcode work key (source path + profile)',
+  '../packages/fushi_engine/lib/media/video/metadata/anidb_hash_identity_service.dart#AnidbHashIdentityService._hashes':
+      'absolute file path',
+  '../packages/fushi_engine/lib/media/video/metadata/anidb_udp_file_client.dart#AnidbUdpFileClient._cache':
+      'file size + ED2K hash',
+  '../packages/fushi_engine/lib/media/video/metadata/anidb_udp_file_client.dart#AnidbUdpFileClient._episodes':
+      'AniDB episode id (remote)',
+  '../packages/fushi_engine/lib/media/video/metadata/anidb_video_metadata_provider.dart#AniDbVideoMetadataProvider._animeCache':
+      'AniDB anime id (remote)',
+  '../packages/fushi_engine/lib/media/video/metadata/anidb_video_metadata_provider.dart#AniDbVideoMetadataProvider._sharedRequestGates':
+      'AniDB API url',
+  '../packages/fushi_engine/lib/media/video/metadata/anime_episode_relations.dart#AnimeEpisodeRelations._rulesByMalId':
+      'MAL anime id (remote)',
+  '../packages/fushi_engine/lib/media/video/metadata/tmdb_video_metadata_provider.dart#TmdbVideoMetadataProvider._byLanguage':
+      'language code',
+  '../packages/fushi_engine/lib/media/video/metadata/video_metadata_transport.dart#VideoMetadataHttpClient._cache':
+      'HTTP request cache key (url)',
+  '../packages/fushi_engine/lib/media/video/metadata/video_sidecar_artifact_store.dart#DatabaseSidecarArtifactStore._contexts':
+      'video file path',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._aiIdentityCache':
+      'scrape cache key derived from file names',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._anidbAdditionalCache':
+      'AniDB anime id cache key',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._anidbXrefCache':
+      'AniDB anime id cache key',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._episodeOverridesCache':
+      'metadata work cache key',
+  '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._preIdentified':
+      'video file path',
+  '../packages/fushi_engine/lib/media/video/scraper/cover_meta_store.dart#CoverMetaStore._states':
+      'store file path',
+  '../packages/fushi_engine/lib/media/video/video_fingerprint_store.dart#VideoFingerprintStore._entries':
+      'video file path (persisted fingerprint store)',
+  '../packages/fushi_engine/lib/media/video/video_library_intake.dart#VideoContentProbe._full':
+      'video file path',
+  '../packages/fushi_engine/lib/media/video/video_library_intake.dart#VideoContentProbe._sampled':
+      'video file path',
+  '../packages/fushi_engine/lib/media/video/video_library_intake.dart#_Snapshot._fingerprints':
+      'video file path',
+  '../packages/fushi_engine/lib/media/video/video_source_fingerprint.dart#VideoSourceFingerprint._cache':
+      'absolute file path',
+  '../packages/fushi_engine/lib/media/video/video_source_fingerprint.dart#VideoSourceFingerprint._inFlight':
+      'absolute file path',
+  '../packages/fushi_engine/lib/media/video/video_subtitle_source.dart#_embeddedExtractInFlight':
+      'media file path + stream index',
+  '../packages/fushi_engine/lib/profile/combo/settings_tree.dart#SettingsTree._nodes':
+      'static settings node id',
+  '../packages/fushi_engine/lib/srs/apkg/srs_anki_package.dart#SrsAnkiCollection.decks':
+      'deck id from the Anki package',
+  '../packages/fushi_engine/lib/srs/apkg/srs_anki_package.dart#SrsAnkiCollection.noteTypes':
+      'note type id from the Anki package',
+  '../packages/fushi_engine/lib/srs/apkg/srs_anki_package.dart#SrsAnkiCollection.presets':
+      'preset id from the Anki package',
+  '../packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart#_Importer._extLogsByCard':
+      'card id from the Anki package',
+  '../packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart#_Importer._fsrsOfPreset':
+      'preset id from the Anki package',
+  '../packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart#_Importer._nts':
+      'note type id from the Anki package',
+  '../packages/fushi_engine/lib/srs/apkg/srs_donation_export.dart#_WordFieldsCache._byType':
+      'persistent note type id',
+  '../packages/fushi_engine/lib/srs/apkg/srs_import_report.dart#SrsImportReport.fsrsDecks':
+      'deck name from the imported package',
+  '../packages/fushi_engine/lib/srs/apkg/srs_import_report.dart#SrsImportReport.fsrsPresets':
+      'preset name from the imported package',
+  '../packages/fushi_engine/lib/srs/apkg/srs_protobuf.dart#SrsProtoMessage._fields':
+      'protobuf field number',
+  '../packages/fushi_engine/lib/srs/srs_browse.dart#SrsBrowseResult._rows':
+      'row index of the browse result',
+  '../packages/fushi_engine/lib/srs/srs_collection_ops.dart#SrsCollectionOp._byWire':
+      'static op wire names',
+  '../packages/fushi_engine/lib/srs/srs_core_workers.dart#SrsCoreWorkers._inlineCores':
+      'native core address, in process',
+  '../packages/fushi_engine/lib/srs/srs_core_workers.dart#_workerCores':
+      'native core address, in process',
+  '../packages/fushi_engine/lib/srs/srs_op_ledger.dart#SrsOpLedger._inflight':
+      'in-flight op token, in process',
+  '../packages/fushi_engine/lib/srs/srs_op_ledger.dart#SrsOpLedger._window':
+      'op name',
+  '../packages/fushi_engine/lib/srs/srs_rwkv_service.dart#SrsRwkvService._backends':
+      'native backend handle, in process',
+  '../packages/fushi_engine/lib/srs/srs_rwkv_service.dart#SrsRwkvService._calls':
+      'native call id, in process',
+  '../packages/fushi_engine/lib/srs/srs_rwkv_service.dart#SrsRwkvService._nativeOps':
+      'native op id, in process',
+  '../packages/fushi_engine/lib/storage/storage_usage_snapshot.dart#StorageUsageSnapshot._roots':
+      'storage root id',
+  '../packages/fushi_engine/lib/sync/assistant/agent_assistant_host.dart#CompositeHostAssistantProvider._byFeature':
+      'static assistant feature names',
+  '../packages/fushi_engine/lib/sync/bluray_clip_relay_pool.dart#BlurayClipRelayPool._sessions':
+      'playback key of the disc being played',
+  '../packages/fushi_engine/lib/sync/disc_share_routes.dart#DiscShareTokenStore._sessions':
+      'secure-random share token',
+  '../packages/fushi_engine/lib/sync/fushi_manga_ocr_host.dart#MangaOcrHostJob.knownPages':
+      'page name of the volume',
+  '../packages/fushi_engine/lib/sync/fushi_manga_ocr_host.dart#MangaOcrHostJobManager._jobs':
+      'secure-random OCR job id',
+  '../packages/fushi_engine/lib/sync/fushi_manga_ocr_host.dart#MangaOcrHostJobManager._modelServices':
+      'OCR model name',
+  '../packages/fushi_engine/lib/sync/game_stream/game_stream_service.dart#FushiRemoteGameStreamService._inputAcks':
+      'input sequence number chosen by the peer',
+  '../packages/fushi_engine/lib/sync/game_stream/game_stream_service.dart#FushiRemoteGameStreamService._lines':
+      'hook line id from the hook session',
+  '../packages/fushi_engine/lib/sync/host_jobs/file_content_hash_cache.dart#FileContentHashCache._entries':
+      'file path',
+  '../packages/fushi_engine/lib/sync/host_jobs/host_input_matcher.dart#HostInputMatcher._warmFailedAt':
+      'file path',
+  '../packages/fushi_engine/lib/sync/host_request_observer.dart#HostRequestObserver._stats':
+      'route name',
+  '../packages/fushi_engine/lib/sync/interconnect_plugin_relay.dart#InterconnectPluginRelayTickets._tickets':
+      'secure-random relay ticket',
+  '../packages/fushi_engine/lib/sync/library_media_streams.dart#LibraryMediaStreams._grants':
+      'secure-random stream grant token',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/manga.part.dart#_MangaPayloadCache._entries':
+      'manga json file path',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/manga.part.dart#_sourcePagesCache':
+      'manga source file path',
+  '../packages/fushi_engine/lib/sync/remote_lookup_routes.dart#RemoteAudioTokenStore._tokens':
+      'secure-random audio token',
+  '../packages/fushi_engine/lib/sync/torrent_engine/host_torrent_engine.dart#PeerTorrentLeaseStore._leases':
+      'peer id + torrent hash (persisted lease file)',
+  '../packages/fushi_engine/lib/sync/video_remote_session_core.dart#VideoRemoteSessionCore._requests':
+      'peer id + request id chosen by the peer',
+  '../packages/fushi_engine/lib/tts/local/irodori_batch_worker.dart#_RunningJob.lines':
+      'line id from the batch request',
+  '../packages/fushi_engine/lib/tts/tts_synthesis_scheduler.dart#TtsSynthesisScheduler._inFlight':
+      'sentence index of the open text',
+  '../packages/fushi_engine/lib/tts/tts_synthesis_scheduler.dart#TtsSynthesisScheduler._prefetchFailed':
+      'sentence index of the open text',
+  '../packages/fushi_engine/lib/tts/tts_synthesis_scheduler.dart#TtsSynthesisScheduler._ready':
+      'sentence index of the open text',
+  '../packages/fushi_engine/lib/utils/misc/source_speed_ledger.dart#SourceSpeedLedger._stats':
+      'source url',
+  '../packages/fushi_ffi_view/lib/src/native_library.dart#NativeLibraryLoader._failed':
+      'native library name',
+  '../packages/fushi_ffi_view/lib/src/native_library.dart#NativeLibraryLoader._loaded':
+      'native library name',
 };
 
-/// 计数器（键：`<文件>#<标识符>`）：操作层的私有计数器，和扫描面里值流进字符串 /
+/// 计数器（键：`<文件>#<所在声明>:<标识符>`，按命中所在的声明认）：操作层的私有计数器，和扫描面里值流进字符串 /
 /// id 的私有计数器——它数的是什么、为什么不是进程内对象的对外 id。
 const Map<String, String> processLocalIdGuardCounters = <String, String>{
   // 搜索代次：只在进程内比较「这次回调是不是过期的」，不进任何回包。
-  'lib/src/ops/ctl_ai_download_session.dart#_generation':
+  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._cancel:_generation':
+      'stale-callback guard, never leaves the process',
+  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._startSearch:_generation':
+      'stale-callback guard, never leaves the process',
+  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession.act:_generation':
+      'stale-callback guard, never leaves the process',
+  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession.close:_generation':
       'stale-callback guard, never leaves the process',
   // 会话状态的版本号：同一个会话对象的「变没变」，不是给某个对象发的身份；
   // 会话随进程结束而关闭。
-  'lib/src/ops/ctl_ai_download_session.dart#_revision':
+  'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._changed:_revision':
       'state revision of one live session object, not an identity',
-  'lib/src/lookup/gal_attached_text_controller.dart#_textGeneration':
+  'lib/src/lookup/gal_attached_text_controller.dart#GalAttachedTextController._logCalibrationState:_textGeneration':
       'stale-callback generation, printed in a debug log line',
-  'lib/src/lookup/gal_attached_text_controller.dart#_calibrationLogCount':
+  'lib/src/lookup/gal_attached_text_controller.dart#GalAttachedTextController._logCalibrationState:_calibrationLogCount':
       'debug log line counter',
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
-  'lib/src/media/manga/library/online_manga_runtime_adapter.dart#_nextPageRequestId':
+  'lib/src/media/manga/library/online_manga_runtime_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId':
       'request id pairing page requests with the source runtime, in process',
-  'lib/src/media/novel/online/lnreader_manager.dart#_tempSeq':
+  'lib/src/media/novel/online/lnreader_manager.dart#LnReaderManager._writeFile:_tempSeq':
       'temporary file name suffix',
   // hook 事件流的序号：界面按它去重 / 排序，操作层回包不带它。
-  'lib/src/mining/gal_hook_session_controller.dart#_eventId':
+  'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._record:_eventId':
       'sequence number of in-process hook events, not on the wire',
   // 同步任务板的句柄号：只给界面按它认行，操作层 / 管理 API 都不引用任务板。
-  'lib/src/sync/sync_task_board.dart#_nextId':
+  'lib/src/sync/sync_task_board.dart#_SyncTaskBoard.begin:_nextId':
       'UI row handle on the sync task board, not reachable from ops',
-  'lib/src/sync/texthooker_service.dart#_nextId':
+  'lib/src/sync/texthooker_service.dart#TexthookerService.appendLine:_nextId':
       'line id is <microseconds>-<seq>: time-based, cannot repeat after restart',
-  '../packages/fushi_audio/lib/src/audiobook/favorite_sentence_repository.dart#_idCounter':
+  '../packages/fushi_audio/lib/src/audiobook/favorite_sentence_repository.dart#FavoriteSentence._generateFavoriteId:_idCounter':
       'persisted highlight id is hl_<microseconds>_<seq>: time-based',
-  '../packages/fushi_core/lib/src/database/database.dart#_epubBookUidCounter':
+  '../packages/fushi_core/lib/src/database/database.dart#generateEpubBookUid:_epubBookUidCounter':
       'persisted book uid is book_<microseconds>_<seq>: time-based',
-  '../packages/fushi_core/lib/src/database/db_disk_space.dart#_probeSerial':
+  '../packages/fushi_core/lib/src/database/db_disk_space.dart#dbVolumeIsOutOfSpace:_probeSerial':
       'temporary probe file name',
-  '../packages/fushi_dictionary/lib/src/engine/background_lookup.dart#_nextId':
+  '../packages/fushi_dictionary/lib/src/engine/background_lookup.dart#_BackgroundLookupClient._send:_nextId':
       'request id pairing isolate requests with replies, in process',
-  '../packages/fushi_engine/lib/media/audiobook/audiobook_transcribe_import_queue.dart#_idSeq':
+  '../packages/fushi_engine/lib/media/audiobook/audiobook_transcribe_import_queue.dart#AudiobookTranscribeImportQueue.enqueue:_idSeq':
       'persisted queue id is <milliseconds>-<seq>: time-based',
-  '../packages/fushi_engine/lib/media/cover_file_writer.dart#_temporarySerial':
+  '../packages/fushi_engine/lib/media/cover_file_writer.dart#copyCoverFileAtomically:_temporarySerial':
       'temporary file name suffix',
-  '../packages/fushi_engine/lib/media/video/metadata/video_work_claim_snapshot.dart#_next':
+  '../packages/fushi_engine/lib/media/cover_file_writer.dart#stagedCoverPath:_temporarySerial':
+      'temporary file name suffix',
+  '../packages/fushi_engine/lib/media/cover_file_writer.dart#writeCoverBytesAtomically:_temporarySerial':
+      'temporary file name suffix',
+  '../packages/fushi_engine/lib/media/video/metadata/video_work_claim_snapshot.dart#_FileJournal._stage:_next':
       'staging file name inside one snapshot directory',
-  '../packages/fushi_engine/lib/sync/fushi_sync_server.dart#_seq':
+  '../packages/fushi_engine/lib/sync/fushi_sync_server.dart#ExportPackageCache._produce:_seq':
       'temporary export file name',
-  '../packages/fushi_engine/lib/tts/render/tts_render_queue.dart#_idSeq':
+  '../packages/fushi_engine/lib/tts/render/tts_render_queue.dart#TtsRenderQueue.enqueue:_idSeq':
       'persisted render job id is <milliseconds>-<seq>: time-based',
-  '../packages/fushi_music/lib/src/plugin/plugin_ffi.dart#_next':
+  '../packages/fushi_music/lib/src/plugin/plugin_ffi.dart#MusicPluginStepWorker.step:_next':
       'request id pairing isolate requests with replies, in process',
-  '../packages/fushi_music/lib/src/plugin/plugin_instance.dart#_storageWrites':
+  '../packages/fushi_music/lib/src/plugin/plugin_instance.dart#MusicPluginInstance._storageWrite:_storageWrites':
       'temporary file name suffix',
-  '../packages/fushi_music/lib/src/plugin/plugin_manager.dart#_stateWrites':
+  '../packages/fushi_music/lib/src/plugin/plugin_manager.dart#MusicPluginManager._writeEnabled:_stateWrites':
       'temporary file name suffix',
-  '../packages/fushi_music/lib/src/scan_wire.dart#_pos':
+  '../packages/fushi_music/lib/src/scan_wire.dart#_Reader._need:_pos':
       'byte offset of a parser, printed in an error message',
   // 管理页内嵌 JS 的选路径对话框：连点目录时只认最后一次 fs/browse 请求的回包，
   // 号只在浏览器页面里比较，不发给服务端。
-  '../packages/fushi_server/lib/src/admin/web_ui.dart#seq':
+  '../packages/fushi_server/lib/src/admin/web_ui.dart#pickPath:seq':
       'stale-reply guard inside the admin page JS, never sent to the server',
+  // 只经传递 import 可达的（同上）。
+  '../packages/fushi_engine/lib/ai/mcp_client/mcp_client_session.dart#McpClientSession._message:_nextId':
+      'JSON-RPC request id within one MCP client connection, pairs replies in process',
+  '../packages/fushi_engine/lib/anki_sync/fushi_anki_sync_client.dart#FushiAnkiSyncClient._call:_nextId':
+      'request id pairing replies on one sync connection, in process',
+  '../packages/fushi_engine/lib/epub/epub_storage.dart#EpubStorage.nextStagingDirName:_stagingSeq':
+      'staging directory name suffix (<milliseconds>-<seq>)',
+  '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#EmbeddedTorrentWorker.run:_nextId':
+      'request / view id pairing isolate messages, in process',
+  '../packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart#EmbeddedTorrentWorker._requestShutdown:_nextId':
+      'request / view id pairing isolate messages, in process',
+  '../packages/fushi_engine/lib/media/video/metadata/anidb_udp_file_client.dart#AnidbUdpFileClient._request:_tag':
+      'AniDB UDP request tag pairing replies within one UDP session',
+  '../packages/fushi_engine/lib/media/video/scraper/cover_meta_store.dart#CoverMetaStore._persist:_tempSerial':
+      'temporary file name suffix',
+  '../packages/fushi_engine/lib/ocr/manga_ai_ocr_refiner.dart#MangaAiOcrCache.storeAll:_mangaAiOcrCacheTempSequence':
+      'temporary file name suffix',
+  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.ocrPage:_nextId':
+      'request id pairing isolate requests with replies, in process',
+  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.ocrPagePixels:_nextId':
+      'request id pairing isolate requests with replies, in process',
+  '../packages/fushi_engine/lib/ocr/manga_ocr_service_impl.dart#_IsolatePageSession.recognizeTextImage:_nextId':
+      'request id pairing isolate requests with replies, in process',
+  '../packages/fushi_engine/lib/srs/srs_browse.dart#SrsBrowseSession.SrsBrowseSession:_owners':
+      'browse session owner key handed to the in-process SRS kernel',
+  '../packages/fushi_engine/lib/sync/aggregate_sync_owner.dart#AggregateSyncOwner.run:_nextId':
+      'request id pairing isolate commands with replies, in process',
+  '../packages/fushi_engine/lib/sync/local_library_host_service/manga.part.dart#LocalMangaLibraryHost._fetchOnlinePage:_onlinePageStagingSeq':
+      'temporary page staging file name suffix',
+  '../packages/fushi_engine/lib/tts/local/irodori_voice_pack_provider.dart#_IrodoriVoicePackProvider.synthesizeDirected:_seq':
+      'batch job id for one request to the local TTS worker, paired in process',
+  '../packages/fushi_engine/lib/utils/misc/atomic_text_file.dart#temporaryFileForAtomicWrite:_temporarySequence':
+      'temporary file name suffix',
+  '../packages/fushi_rwkv/lib/src/rwkv_worker.dart#RwkvWorker._call:_next':
+      'request id pairing isolate requests with replies, in process',
+  'lib/src/ai/agent/remote_ai_agent_session.dart#RemoteAiAgentSession._markUnavailable:_noticeSeq':
+      'local notice entry id in this client\'s transcript, never sent to the host',
+  'lib/src/anki/ankimobile_repository.dart#_AnkiMobileMediaServer.addFile:_nextId':
+      'media slot in the URL of the local AnkiMobile media server, valid while that server runs',
+  'lib/src/lookup/gal_ingame_lookup_controller.dart#GalIngameLookupController._terminateCurrentLookup:_sessionRouteEpoch':
+      'stale-callback epoch, printed in a debug log line',
+  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._fixSection:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._ruleSection:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState._speakerSection:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/lookup/gal_line_tts_settings_page.dart#_GalLineTtsRulesPageState.build:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/lookup/gal_line_tts_voice_overrides_page.dart#_GalLineTtsVoiceOverridesPageState.build:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/lookup/global_lookup_controller.dart#GlobalLookupController._nextFrameId:_frameSeq':
+      'popup frame id within the lookup stack, in process',
+  'lib/src/media/manga/audio/manga_audio_render_backend.dart#AppMangaRenderBackend.prepare:_batchSeq':
+      'batch work directory name under the render cache',
+  'lib/src/media/manga/discovery/manga_discovery_page.dart#_MangaDiscoveryPageState._buildSelectedSource:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/media/manga/mihon/android_mihon_runtime.dart#AndroidMihonRuntime.fetchImage:_imageRequestSequence':
+      'image request id paired with the Mihon runtime, in process',
+  'lib/src/media/manga/mihon/desktop_mihon_runtime.dart#DesktopMihonRuntime.fetchImage:_imageRequestSequence':
+      'image request id paired with the Mihon sidecar of this run',
+  'lib/src/media/manga/mihon/online_manga_reader_session.dart#OnlineMangaReaderSession.open:_sessionSequence':
+      'temporary chapter cache directory name suffix',
+  'lib/src/media/manga/web/web_comic_scanner.dart#WebComicScanDriver.scan:_counter':
+      'scan request id paired with the page script in one webview',
+  'lib/src/media/novel/online/online_novel_chapter_loader.dart#writeOnlineNovelFileAtomically:_tempSeq':
+      'temporary file name suffix',
+  'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#TrackingPluginManager._writeState:_stateWrites':
+      'temporary file name suffix',
+  'lib/src/media/video/graphic_subtitle_ocr.dart#GraphicSubtitleOcrSession._recognizeOne:_frameSeq':
+      'frame name handed to the OCR engine within one session',
+  'lib/src/media/video/graphic_subtitle_ocr.dart#GraphicSubtitleOcrSession._recognizeSubtitleLocal:_frameSeq':
+      'frame name handed to the OCR engine within one session',
+  'lib/src/media/video/subtitle/remote_video_subtitle_service.dart#RemoteVideoSubtitleService._run:_seq':
+      'job id is <microseconds>_<seq>: time-based',
+  'lib/src/media/video/video_audio_output_recovery.dart#VideoAudioOutputRecovery._attempt:_attempts':
+      'retry attempt count, printed in a log line',
+  'lib/src/media/video/video_graphic_subtitle_regions.dart#GraphicSubtitleTrackExtractionHub._start:_seq':
+      'work file name is <microseconds>_<seq>: time-based',
+  'lib/src/media/video/video_player_controller.dart#VideoPlayerController._writeLuaSubtitleMirrorFile:_luaSubtitleMirrorFileSeq':
+      'temporary subtitle mirror file name suffix',
+  'lib/src/media/video/video_thumbnail_preview_controller.dart#OffscreenVideoFrameGrabber._grabViaFfmpeg:_ffmpegSeq':
+      'temporary frame file name suffix',
+  'lib/src/media/video/web_video_seek_ledger.dart#WebVideoSeekLedger.begin:_seq':
+      'in-flight seek command id, compared in process',
+  'lib/src/mining/pending_mine_overwrites.dart#PendingMineOverwrites.addStarted:_nextAddId':
+      'in-flight background write id, compared in process',
+  'lib/src/mining/tyrano_dom/tyrano_dom_cdp.dart#CdpConnection.send:_nextId':
+      'CDP message id within one DevTools connection',
+  'lib/src/pages/implementations/dictionary_popup_webview.dart#(anonymous):_renderToken':
+      'stale-render token, printed in a debug log line',
+  'lib/src/pages/implementations/kavita/kavita_books_view.dart#_KavitaBooksViewState._loadMore:_libraryIndex':
+      'index into the fetched library list; the id sent is the server library id',
+  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBlockContent:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBlockSkeleton:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBody:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildSkeleton:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildBody:_epoch':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildEmpty:_epoch':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildList:_epoch':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/media_server/media_server_server_list_view.dart#_MediaServerListViewState._buildSkeleton:_epoch':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/music/music_plugin_browse_pages.dart#_MusicPluginBrowseListPageState._buildPage:_queryRevision':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/srs/srs_browse_page.dart#_SrsBrowsePageState._refreshMeta:_revision':
+      'query revision in a UI memo key, in process',
+  'lib/src/pages/implementations/srs/srs_card_face.dart#_SrsWebCardFaceState._noteViewCreated:_liveFaces':
+      'live view count, printed in a debug log line',
+  'lib/src/pages/implementations/srs/srs_card_face.dart#_SrsWebCardFaceState._noteViewCreated:_viewsCreated':
+      'created view count, printed in a debug log line',
+  'lib/src/pages/implementations/srs/srs_field_editors.dart#_SrsFieldEditorState.build:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/srs/srs_html_card_view.dart#_Painter.block:_detailsIndex':
+      'per-build ordinal used in a ValueKey',
+  'lib/src/pages/implementations/srs/srs_visual_template_panel.dart#_SrsVisualTemplatePanelState._props:_generation':
+      'widget rebuild generation used in a ValueKey',
+  'lib/src/pages/implementations/texthooker_page.dart#_TexthookerPageState._buildLiveLinesPanel:_unreadLines':
+      'unread line count shown in the UI',
+  'lib/src/platform/mobile/ios_background_download.dart#IosBackgroundDownloadTransport.download:_sequence':
+      'download id is dict-<microseconds>-<seq>: time-based',
+  'lib/src/second_screen/second_screen_pipe.dart#SecondScreenPipe.send:_spillCount':
+      'spill file name is <microseconds>-<seq>: time-based',
+  'lib/src/shortcuts/global_shortcuts_portal.dart#DBusGlobalShortcutsPortal._nextToken:_tokenSerial':
+      'portal handle token behind a random per-process prefix',
+  'lib/src/srs/srs_import_task.dart#SrsImportController.enqueueJob:_nextId':
+      'import task row id for the in-app task bar, never leaves the process',
+  'lib/src/sync/game_stream_companion_bridge.dart#GameStreamCompanionLink.request:_nextId':
+      'request id pairing replies on one companion channel',
+  'lib/src/sync/interconnect_host_client.dart#InterconnectHostClient.requestId:_sequence':
+      'request id is <microseconds>-<seq>: time-based',
+  'lib/src/sync/sync_orchestrator.dart#SyncOrchestrator._tmpFile:_tmpCounter':
+      'temporary file name suffix',
+  'lib/src/sync/video_remote_host.dart#VideoRemoteHost._refresh:_serial':
+      'remote session id is <microseconds>_<seq>: time-based',
+  'lib/src/sync/video_remote_host.dart#VideoRemoteHost._snapshot:_subtitleVersion':
+      'subtitle list version within one remote session (session id is time-based)',
+  'lib/src/utils/animated_avif_image.dart#_AvifWorker._request:_nextRequest':
+      'decode request id pairing isolate replies, in process',
+  'lib/src/utils/misc/windows_speech_worker.dart#WindowsSpeechWorker.request:_nextId':
+      'request id pairing replies from the speech worker process of this run',
+  'lib/src/web_browser/features/extension_host/web_browser_extension_host_feature.dart#WebBrowserExtensionHostFeature.request:_requestSeq':
+      'request id paired with the extension script in one webview',
+  'lib/src/web_browser/tab_view/web_browser_incognito_profile.dart#WebBrowserIncognitoProfiles.sessionProfileName:_serial':
+      'incognito profile name is <prefix><microseconds>_<seq>: time-based',
+  'lib/src/web_browser/tabs/web_browser_tabs_controller.dart#WebBrowserTabsController._newId:_nextId':
+      'tab id is t<microseconds>_<seq>: time-based',
+  'lib/src/webview/webview_death_guard.dart#WebViewDeathGuard._handle:_deathCount':
+      'crash count, printed in a diagnostic report',
+  'lib/src/webview/webview_death_guard.dart#WebViewDeathGuard.rebuildKey:_epoch':
+      'webview rebuild generation used in a Key',
 };
 
-/// 「字母前缀 + 集合长度」形状的字符串（键：`<文件>#<字面量>`）：它是什么。
+/// 「字母前缀 + 集合长度」形状的字符串（键：`<文件>#<所在声明>(length id)`，同一个声明里
+/// 第 n 处记 `(length id #n)`；不带字面量原文与集合名）：它是什么。
 const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
   // 导出包清单里系列的序号：写进包文件，包内自洽，不是进程内对象的 id。
-  r"lib/src/media/manga/audio/manga_audio_package_export.dart#'s${series.length + 1}'":
+  '../packages/fushi_engine/lib/ai/wire/anthropic_wire_adapter.dart#AnthropicWireAdapter.parseToolCalls(length id)':
+      'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
+  '../packages/fushi_engine/lib/ai/wire/gemini_wire_adapter.dart#GeminiWireAdapter.parseToolCalls(length id)':
+      'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
+  '../packages/fushi_engine/lib/ai/wire/openai_wire_adapter.dart#OpenAiWireAdapter.parseToolCalls(length id)':
+      'fallback tool-call id when the provider omits one: index within one model response, paired only inside that response',
+  'lib/src/media/manga/audio/manga_audio_package_export.dart#planMangaAudioPackageExport(length id)':
       'series ordinal inside one exported package manifest',
 };

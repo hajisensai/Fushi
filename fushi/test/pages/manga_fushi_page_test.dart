@@ -1,9 +1,9 @@
 import 'dart:async';
-import 'package:fushi/src/media/media_source.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/media/media_source.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';

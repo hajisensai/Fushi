@@ -12,9 +12,10 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustration_view
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/reader/image_actions_sheet.dart';
-import '../../helpers/shortcut_scope.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
     show MouseBindingDispatch;
+
+import '../../helpers/shortcut_scope.dart';
 
 /// 歌词模式插图的交互（2026-10-07）：横屏封面位换图 / 点掉回封面 / 左右切换 /
 /// 点中间看大图；竖屏小封面入口；大图浏览翻页与关闭回封面。
