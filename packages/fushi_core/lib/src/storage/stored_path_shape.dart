@@ -314,6 +314,35 @@ final class ResolvingPathElements implements PathElementMapper {
   }
 }
 
+/// 库内形态之间的换算：值里每个 Fushi 自有形态的元素（`fushi-root://` / `fushi-src://` /
+/// `fushi-ext:`）解析成 [StoredPath]、经 [map] 换成另一个 [StoredPath] 再编码回去；URI 等
+/// 不是 Fushi 形态的元素、解不开的元素原样。全程不经根注册表，与此刻登记的根无关——给「换根
+/// 但库里的值要按新根表重新表达」的改写用（数据根迁移、换下载根、散书合并）。
+final class MappingStoredPathElements implements PathElementMapper {
+  /// 见 [map]。
+  const MappingStoredPathElements(this.map);
+
+  /// 单个元素的换算。
+  final StoredPath Function(StoredPath path) map;
+
+  String _mapped(String value) {
+    if (!StoredPath.isFushiForm(value)) return value;
+    final StoredPath stored;
+    try {
+      stored = StoredPath.parse(value);
+    } on FormatException {
+      return value;
+    }
+    return map(stored).encode();
+  }
+
+  @override
+  String path(String value) => _mapped(value);
+
+  @override
+  String fileUri(String value) => _mapped(value);
+}
+
 /// `file://` URI 与路径之间的换算：库 / 偏好里把本地封面存成 `file://<绝对路径>` 的值
 /// （`media_open_history.snapshot_json` 的 `imageUrl`），逻辑路径化后存 `StoredPath`
 /// 文本，读出时再还原成 `file://` URI。

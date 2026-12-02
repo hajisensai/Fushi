@@ -10,7 +10,6 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
-import 'package:fushi/src/storage/path_rebase_coverage.dart';
 import '../helpers/app_prefs_host_context.dart';
 
 /// BUG-1174：数据根迁移的**路径改写**四处存量缺陷的行为守卫。
@@ -666,6 +665,7 @@ void main() {
       oldRoot: '/home/u/Documents',
       newRoot: '/home/u/Documents/Hibiki/data',
       scopeTopLevelNames: AppPaths.fushiOwnedDocumentsEntries,
+      storedRoot: StorageRootId.documents,
     );
     expect(
       rebaser.rebase('/home/u/Documents/audiobooks/a.mp3'),
@@ -703,6 +703,7 @@ void main() {
       oldRoot: '/old/documents',
       newRoot: '/new/documents',
       scopeTopLevelNames: null,
+      storedRoot: StorageRootId.documents,
     );
     expect(
       rebaser.rebase('/old/documents/anything/deep/x'),
@@ -736,84 +737,6 @@ void main() {
           'BUG-1174 ④：改写必须在单事务里，中途失败整体回滚。逐行 UPDATE 的旧写法'
           '会留下「一半指新根、一半指旧根」的库，而外层回滚只搬文件、救不了半改的 DB',
     );
-  });
-
-  test('video_remote_subtitle_files：按集的本机字幕档列表随数据根改写，外部路径不动', () {
-    final DocumentsPathRebaser rebaser = DocumentsPathRebaser(
-      oldRoot: '/home/u/Documents',
-      newRoot: '/home/u/Documents/Hibiki/data',
-      scopeTopLevelNames: AppPaths.fushiOwnedDocumentsEntries,
-    );
-    final String raw = jsonEncode(<String, List<String>>{
-      'remote/1#ep0': <String>[
-        '/home/u/Documents/video_subtitles/a.srt',
-        '/mnt/ext/subs/b.ass',
-      ],
-      'remote/1#ep1': <String>['/home/u/Documents/video_subtitles/c.vtt'],
-    });
-    final String once = rebaseMigratedPrefValue(
-      'video_remote_subtitle_files',
-      raw,
-      documents: rebaser,
-      newSupportRoot: '/support',
-    );
-    expect(
-      jsonDecode(once),
-      equals(<String, dynamic>{
-        'remote/1#ep0': <dynamic>[
-          '/home/u/Documents/Hibiki/data/video_subtitles/a.srt',
-          '/mnt/ext/subs/b.ass',
-        ],
-        'remote/1#ep1': <dynamic>[
-          '/home/u/Documents/Hibiki/data/video_subtitles/c.vtt',
-        ],
-      }),
-    );
-    // 新根落在旧根内部：再跑一次是 no-op。
-    expect(
-      rebaseMigratedPrefValue(
-        'video_remote_subtitle_files',
-        once,
-        documents: rebaser,
-        newSupportRoot: '/support',
-      ),
-      equals(once),
-    );
-    // 坏值原样返回，不中断迁移。
-    expect(
-      rebaseMigratedPrefValue(
-        'video_remote_subtitle_files',
-        'not json',
-        documents: rebaser,
-        newSupportRoot: '/support',
-      ),
-      equals('not json'),
-    );
-  });
-
-  test('rebaseMigratedPrefValue 不动未登记的 key（profile_settings 里躺着全部 pref）', () {
-    final DocumentsPathRebaser rebaser = DocumentsPathRebaser(
-      oldRoot: '/home/u/Documents',
-      newRoot: '/home/u/Documents/Hibiki/data',
-      scopeTopLevelNames: AppPaths.fushiOwnedDocumentsEntries,
-    );
-    for (final String key in <String>[
-      'theme_mode',
-      'video_mpv_shader_dir',
-      'manga_external_mokuro_path',
-    ]) {
-      expect(
-        rebaseMigratedPrefValue(
-          key,
-          '/home/u/Documents/audiobooks/looks_like_a_path',
-          documents: rebaser,
-          newSupportRoot: '/support',
-        ),
-        equals('/home/u/Documents/audiobooks/looks_like_a_path'),
-        reason: key,
-      );
-    }
-    expect(pathRebasePrefFor('theme_mode'), isNull);
   });
 }
 

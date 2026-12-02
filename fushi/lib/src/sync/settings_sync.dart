@@ -197,6 +197,10 @@ Map<String, PortableSettingValue> settingsToAdopt({
 }
 
 /// 读本机全部可移植设置（key → 值 + 修改时刻）。
+///
+/// 值是**本机形态**：路径类键（`PrefKey.pathShape`，第 3 批 D2）在库里存逻辑路径，出境前
+/// 换回本机路径（[FushiDatabase.localPrefValue]），快照的线上形态与 v182 相同（设计 §5「设置
+/// 同步没有字段改形」）；入境经 [applyAdoptedSettings] → `setPrefIfNewer` 的写边界换回库内形态。
 Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
   FushiDatabase db,
 ) async {
@@ -204,7 +208,10 @@ Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
   return <String, PortableSettingValue>{
     for (final PreferenceRow r in rows)
       if (PortableSettingsPolicy.isPortable(r.key))
-        r.key: PortableSettingValue(r.value, r.updatedAt),
+        r.key: PortableSettingValue(
+          db.localPrefValue(r.key, r.value),
+          r.updatedAt,
+        ),
   };
 }
 

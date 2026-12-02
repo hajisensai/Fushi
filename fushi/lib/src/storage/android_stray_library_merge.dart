@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase, StorageRootId;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
@@ -141,6 +141,8 @@ class AndroidStrayLibraryMerge {
         oldRoot: strayRoot.path,
         newRoot: libraryRoot.path,
         scopeTopLevelNames: mergedTopLevelNames,
+        storedRoot: StorageRootId.androidAltDocuments,
+        newStoredRoot: StorageRootId.documents,
       );
       // ② 内置引擎 fast-resume：两个根里的都改（落选根的随后被复制过去，复制的是改写后的）。
       final List<FastResumeRebase> resumeRebases = <FastResumeRebase>[];
@@ -162,11 +164,7 @@ class AndroidStrayLibraryMerge {
           await File(p.join(strayRoot.path, rel)).copy(part.path);
         }
         // ④ 主库。
-        await DataRootMigrator.rebaseOpenDatabasePaths(
-          db: db,
-          docs: docs,
-          newSupportRoot: supportRoot,
-        );
+        await DataRootMigrator.rebaseOpenDatabasePaths(db: db, docs: docs);
       } on Object {
         for (final File part in staged) {
           try {

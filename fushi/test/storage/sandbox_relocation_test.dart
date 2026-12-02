@@ -542,6 +542,7 @@ void main() {
       oldRoot: oldRoot,
       newRoot: newRoot,
       scopeTopLevelNames: AppPaths.fushiOwnedDocumentsEntries,
+      storedRoot: StorageRootId.documents,
     );
 
     SandboxRebaseEvidence evidence(List<String> stored, Set<String> onDisk) =>

@@ -127,6 +127,37 @@ void main() {
       );
     });
 
+    test('iOS：当前容器只从宿主根认，落在旧容器里、比宿主根长的旧根别名不算', () {
+      const String now =
+          '/var/mobile/Containers/Data/Application/11111111-2222-3333-4444-555555555555';
+      const String old =
+          '/var/mobile/Containers/Data/Application/AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE';
+      final StoredPathMapper ios = StoredPathMapper(
+        roots: StorageRootTable(<StorageRootId, String>{
+          StorageRootId.documents: '$now/Documents',
+          StorageRootId.temp: '$now/tmp',
+        }),
+        legacyHints: const LegacyRootHints(
+          matchIosContainers: true,
+          aliases: <LegacyRootAlias>[
+            LegacyRootAlias(
+              StorageRootId.documents,
+              '$old/Library/Application Support/Fushi/relocated/docs',
+            ),
+          ],
+        ),
+      );
+      // 换容器 UUID 的旧值按宿主根所在的**当前**容器认根，不被旧容器里的别名带偏。
+      expect(
+        ios.classify('$old/tmp/picked.mp4'),
+        StoredPath.inRoot(StorageRootId.temp, 'picked.mp4'),
+      );
+      expect(
+        ios.classify('$old/Documents/b/x.epub'),
+        StoredPath.inRoot(StorageRootId.documents, 'b/x.epub'),
+      );
+    });
+
     test('iOS 提示关着时旧容器路径落外部路径', () {
       final StoredPathMapper noHints = StoredPathMapper(
         roots: StorageRootTable(<StorageRootId, String>{

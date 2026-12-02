@@ -297,8 +297,8 @@ Future<void> _rebaseFontPaths({
   );
   try {
     // 低层读口交库内形态；字体路径按本机形态改写，写回经 setPref（写入口换回库内形态）。
-    final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
-    final String? catalog = prefs.rawOf(_fontCatalogPrefKey);
+    final Map<String, String> prefs = await _localPrefValues(db);
+    final String? catalog = prefs[_fontCatalogPrefKey];
     if (catalog != null) {
       final String rebasedCatalog = rebaseFontCatalogJson(
         catalog,
@@ -310,7 +310,7 @@ Future<void> _rebaseFontPaths({
       }
     }
     for (final String key in _legacyFontPrefKeys) {
-      final String? raw = prefs.rawOf(key);
+      final String? raw = prefs[key];
       if (raw == null) continue;
       final String rebased = rebaseFontListJson(raw, oldFonts, newFontsRoot);
       if (rebased != raw) await db.setPref(key, rebased);
@@ -349,7 +349,7 @@ Future<void> _rebaseLocalAudioPaths({
   );
   try {
     // 低层读口交库内形态；发音库路径按本机形态改写（同上）。
-    final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
+    final Map<String, String> prefs = await _localPrefValues(db);
     await _normalizePrefInPlace(
       db,
       prefs,
@@ -362,23 +362,34 @@ Future<void> _rebaseLocalAudioPaths({
       _audioSourceConfigsPrefKey,
       (String body) => normalizeAudioSourceConfigsJson(body, newLocalAudioRoot),
     );
-    _warnLoopbackAudioSources(prefs.rawOf(_audioSourceConfigsPrefKey));
+    _warnLoopbackAudioSources(prefs[_audioSourceConfigsPrefKey]);
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
     await db.close();
   }
 }
 
+/// The imported DB's raw pref values (with their `PrefCodec` tags) in LOCAL
+/// form: path-shaped keys are stored as logical paths, and the rebasers below
+/// rewrite local paths, so each value goes through the same read-side
+/// conversion as the app's `prefsCore` ([FushiDatabase.localPrefValue]).
+/// Writes go back through [FushiDatabase.setPref], which converts back.
+Future<Map<String, String>> _localPrefValues(FushiDatabase db) async =>
+    <String, String>{
+      for (final MapEntry<String, String> e in (await db.getAllPrefs()).entries)
+        e.key: db.localPrefValue(e.key, e.value),
+    };
+
 /// Reads [key] from [prefs] (local form), runs the tag-aware [transform] on
 /// its value, and writes it back when it changed. No-op when the key is absent
 /// or the value is unchanged.
 Future<void> _normalizePrefInPlace(
   FushiDatabase db,
-  PrefsCore prefs,
+  Map<String, String> prefs,
   String key,
   String Function(String storedValue) transform,
 ) async {
-  final String? raw = prefs.rawOf(key);
+  final String? raw = prefs[key];
   if (raw == null) return;
   final String next = transform(raw);
   if (next == raw) return;

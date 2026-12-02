@@ -3,7 +3,9 @@
 ///
 /// - v183 `d2/*` 段：裸绝对路径 → 逻辑路径（`migrations/v183/d2_paths.dart`）；
 /// - 运行期删来源：`fushi-src://<被删来源>/…` → 按去掉这条来源后的根重新判根
-///   （[rehomeStoredPathsOfSource]，`FushiDatabase.deleteMediaSource` 的同一事务里）。
+///   （[rehomeStoredPathsOfSource]，`FushiDatabase.deleteMediaSource` 的同一事务里）；
+/// - 运行期换根（数据根迁移、换下载根、散书合并）：调用方给一个 `StoredPath → StoredPath`
+///   的换算（[rewriteAllStoredPaths]）。
 ///
 /// 列改写是集合 SQL（设计 §2.6）：一次读出这一列满足条件的**不同**值，在 Dart 里按形态换算，
 /// 有变化的「旧值 → 新值」按批写进带主键的临时映射表，唯一约束里的列先按清单声明的留行顺序
@@ -366,6 +368,74 @@ Future<int> rehomeStoredPathsOfSource(
     )).rewritten;
   }
   return total;
+}
+
+/// 按 [map] 改写全库的库内路径值：路径列清单（[kStoredPathColumns]）的每一列（整值与编码 /
+/// JSON 形态列，唯一键撞键按清单的留行顺序并掉）、[includePreferences] 时再加两张偏好表里的
+/// 路径类键。每个元素先解析成 [StoredPath] 再交给 [map]（[MappingStoredPathElements]），
+/// **不经根注册表**：调用方在根表即将改变时调（数据根迁移、换下载根、散书合并），此刻登记的
+/// 还是旧根，按本机路径绕一圈会把受管根值改坏。
+///
+/// 覆盖面由清单保证（结构守卫断言每个文本列都在清单里），不另列表。[afterColumns] 在列改写
+/// 完、偏好改写前调一次（故障注入用）。须在调用方的事务里调。返回改了的不同值 + 偏好行数。
+///
+/// 派生列跟着重算：`music_tracks.path_key` 是解析后本机路径的比较键
+/// （[musicTrackStoredPathKey]），列改写后同一事务里按改写后的值重算、只写有变化的行。
+Future<int> rewriteAllStoredPaths(
+  FushiDatabase db,
+  StoredPath Function(StoredPath path) map, {
+  bool includePreferences = true,
+  void Function()? afterColumns,
+}) async {
+  final PathElementMapper elements = MappingStoredPathElements(map);
+  final StoredPathColumnCounts counts = StoredPathColumnCounts();
+  for (final StoredPathColumn spec in kStoredPathColumns) {
+    final String col = storedPathColumnSql(db, spec).col;
+    await rewriteStoredPathColumn(
+      db,
+      spec,
+      where: "instr($col, 'fushi-') > 0",
+      elements: elements,
+      counts: counts,
+    );
+  }
+  await _refreshMusicTrackPathKeys(db);
+  afterColumns?.call();
+  int total = counts.distinctRewritten;
+  if (!includePreferences) return total;
+  final Map<String, PathValueShape> shapes = pathPrefShapesOf(db.prefRegistry);
+  for (final PathPrefTable table in PathPrefTable.values) {
+    total += (await rewritePathPrefRows(
+      db,
+      table,
+      shapes,
+      elementsFor: (PathValueShape _) => elements,
+      live: true,
+    )).rewritten;
+  }
+  return total;
+}
+
+/// 按当前 `path` 重算 `music_tracks.path_key`，只写有变化的行。
+Future<void> _refreshMusicTrackPathKeys(FushiDatabase db) async {
+  final List<TypedResult> rows =
+      await (db.selectOnly(db.musicTracks)..addColumns(<Expression<Object>>[
+            db.musicTracks.trackUid,
+            db.musicTracks.path,
+            db.musicTracks.pathKey,
+          ]))
+          .get();
+  for (final TypedResult row in rows) {
+    final String key = musicTrackStoredPathKey(
+      row.readWithConverter(db.musicTracks.path)!,
+    );
+    if (row.read(db.musicTracks.pathKey) == key) continue;
+    await (db.update(db.musicTracks)..where(
+          ($MusicTracksTable t) =>
+              t.trackUid.equals(row.read(db.musicTracks.trackUid)!),
+        ))
+        .write(MusicTracksCompanion(pathKey: Value<String?>(key)));
+  }
 }
 
 /// 删来源时用的两组换算器（惰性：没有值要改时不碰根注册表）。

@@ -217,14 +217,18 @@ mixin _FushiDbPrefsMedia
   /// 不动 LWW 戳的写入口（同步游标、远端目录缓存、同步后端配置这类不参与跨设备 LWW 的
   /// 行）：与 [setPref] 的区别只有新插入的行戳为 0、已有行保留原戳。抬不抬 `prefs_version`
   /// 与别的入口一样按键类别。照样进提交报告，本连接的 [prefsCore] 里不会留一份过期的行。
-  Future<void> putPrefRowUnstamped(String key, String value) =>
-      transaction(() async {
-        await into(preferences).insertOnConflictUpdate(
-          PreferencesCompanion.insert(key: key, value: value),
-        );
-        if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
-        _recordPrefWrite(<String, String?>{key: value});
-      });
+  ///
+  /// 路径类键与别的写入口同样经写边界换算（[_storedPathPref]；已是库内形态的值不变）。
+  Future<void> putPrefRowUnstamped(String key, String rawValue) async {
+    final String value = _storedPathPref(key, rawValue);
+    await transaction(() async {
+      await into(preferences).insertOnConflictUpdate(
+        PreferencesCompanion.insert(key: key, value: value),
+      );
+      if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
+      _recordPrefWrite(<String, String?>{key: value});
+    });
+  }
 
   /// 一个事务删掉一批键，按键类别抬一次 `prefs_version`；空集合不开事务。
   ///
@@ -634,11 +638,17 @@ mixin _FushiDbPrefsMedia
   /// Bumps the cross-process prefs version when it writes a key whose class
   /// asks for it, so a popup / second process re-reads instead of serving a
   /// stale cached name.
+  ///
+  /// The value is the peer's LOCAL form (settings sync publishes local paths,
+  /// `loadLocalPortableSettings`); path-shaped keys go through the same write
+  /// boundary as [setPref] ([_storedPathPref]) so a peer's absolute path never
+  /// lands in a logical-path key unconverted.
   Future<bool> setPrefIfNewer(
     String key,
-    String value, {
+    String rawValue, {
     required int updatedAt,
   }) async {
+    final String value = _storedPathPref(key, rawValue);
     return transaction(() async {
       final PreferenceRow? existing = await (select(
         preferences,

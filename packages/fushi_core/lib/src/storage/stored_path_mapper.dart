@@ -123,7 +123,7 @@ final class StoredPathMapper {
       return (a.sourceId ?? 0).compareTo(b.sourceId ?? 0);
     });
     _anchors = List<_Anchor>.unmodifiable(anchors);
-    _currentIosContainer = _findCurrentIosContainer(anchors);
+    _currentIosContainer = _findCurrentIosContainer(roots);
   }
 
   final StorageRootTable _roots;
@@ -250,11 +250,17 @@ final class StoredPathMapper {
     return null;
   }
 
-  String? _findCurrentIosContainer(List<_Anchor> anchors) {
+  /// 「现在的容器」只从**宿主根表**认：旧根别名（[LegacyRootHints.aliases]，沙盒重定位台账
+  /// 里的旧根）可能就落在旧容器里，混进来按长度排序后会把旧容器认成当前容器，把所有旧容器
+  /// 路径映射回旧容器。来源根是用户数据，同样不算。
+  String? _findCurrentIosContainer(StorageRootTable roots) {
     if (!_legacyHints.matchIosContainers) return null;
-    for (final _Anchor anchor in anchors) {
-      if (anchor.root == null) continue;
-      final RegExpMatch? m = _iosContainer.firstMatch(anchor.canonical.text);
+    final List<String> hostRoots = <String>[
+      for (final String path in roots.roots.values)
+        if (_tryCanon(path) case final _Canon canon) canon.text,
+    ]..sort((String a, String b) => b.length.compareTo(a.length));
+    for (final String root in hostRoots) {
+      final RegExpMatch? m = _iosContainer.firstMatch(root);
       if (m != null) return m.group(1);
     }
     return null;

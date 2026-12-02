@@ -1,33 +1,14 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-// 旧路径改写器的 [PathValueShape] 在 path_rebase_coverage.dart（随 D2-app 删除）。
-import 'package:fushi_core/fushi_core.dart' hide PathValueShape;
+import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:drift/drift.dart' show QueryRow, Variable;
-
-import 'package:fushi_engine/media/media_pref_keys.dart' show dbSourcePrefKey;
-import 'package:fushi_engine/media/video/video_subtitle_source.dart'
-    show SubtitleSource;
-import 'package:fushi/src/models/local_audio_manager.dart'
-    show LocalAudioManager;
-import 'package:fushi/src/profile/profile_keys.dart' show ProfileKeys;
 import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi/src/storage/path_rebase_coverage.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
-import 'package:fushi/src/sync/backup_path_rebase.dart'
-    show
-        joinPrefTag,
-        normalizeAudioSourceConfigsJson,
-        normalizeLocalAudioDbsJson,
-        rebaseFontCatalogJson,
-        rebaseFontListJson,
-        rebasePath,
-        splitPrefTag;
+import 'package:fushi/src/sync/backup_path_rebase.dart' show rebasePath;
 
 /// TODO-935 E1：把应用「数据存储位置」整目录迁到新 dataRoot 的引擎（仅桌面）。
 ///
@@ -301,11 +282,6 @@ class DataRootMigrator {
     'shared_preferences',
   ];
 
-  /// BUG-1174：所有承载路径的 pref key（含它们的值形态与改写理由）已收敛到
-  /// `path_rebase_coverage.dart` 的 [kPathRebasePrefs]，这里不再重复声明。字体 key 的
-  /// 字面值与单一真相编码器 [dbSourcePrefKey] 的一致性由
-  /// `path_rebase_coverage_guard_test.dart` 锁定（与 `backup_service.dart` 同款做法）。
-
   /// 执行迁移。成功返回新 dataRoot 派生的 (documents, support) 根。
   ///
   /// 步骤：① await 关闭运行时句柄；② 校验新 dataRoot 可建且为空（不覆盖已有数据）；
@@ -417,6 +393,7 @@ class DataRootMigrator {
           oldRoot: req.oldDocumentsRoot.path,
           newRoot: newDocs.path,
           scopeTopLevelNames: req.documentsTopLevelIncludeNames,
+          storedRoot: StorageRootId.documents,
         ),
       );
       await _rebaseDatabasePaths(
@@ -485,6 +462,7 @@ class DataRootMigrator {
             oldRoot: newDocs.path,
             newRoot: req.oldDocumentsRoot.path,
             scopeTopLevelNames: req.documentsTopLevelIncludeNames,
+            storedRoot: StorageRootId.documents,
           ),
         );
       } catch (rollbackError) {
@@ -1189,25 +1167,18 @@ class DataRootMigrator {
     return false;
   }
 
-  /// 在 [dbDirectory] 的 `fushi.db` 上把所有数据根内绝对路径从旧根 rebase 到新根。
+  /// 在 [dbDirectory] 的 `fushi.db` 上把库里的路径值按「旧 documents 根 → 新根」重新表达
+  /// （[rebaseOpenDatabasePaths]）。
   ///
-  /// 覆盖清单的**单一真相源**是 `path_rebase_coverage.dart`（[kPathRebaseColumns] /
-  /// [kPathRebasePrefs]），守卫测试 `path_rebase_coverage_guard_test.dart` 双向比对
-  /// 源码与声明——新增一列存路径而忘了这里，CI 会红。
+  /// 库里存逻辑路径（第 3 批 D2）：documents 根下的值随根表解析，搬完文件、重启后按新根
+  /// 解析，不逐行改写；只改两类值（[DocumentsPathRebaser.rebaseStored]）：首段不在搬移作用域
+  /// 里的 documents 根值（文件留在原处，落成原处的外部路径）、落在旧根作用域里的外部路径。
   ///
-  /// 三条 BUG-1174 的铁律：
-  ///  1. **作用域谓词 = 搬移作用域**（[DocumentsPathRebaser]）。判据不是「以旧根开头」
-  ///     而是「相对旧根的首段命中本次真正会被搬走的顶层项集合」。新根落在旧根内部
-  ///     （`<Documents>` → `<Documents>/Fushi/data`）时，已改写过的路径首段是
-  ///     `Fushi`（不在白名单里）→ 天然跳过，函数**本质幂等**，跑几遍结果一样。
-  ///  2. **单事务**：整段改写包在 `db.transaction()` 里，中途失败整体回滚，绝不留
-  ///     「一半指新根、一半指旧根」的半状态（外层回滚只搬文件，救不了半改的 DB）。
-  ///  3. **prefs 与 profile_settings 共用同一个改写函数**（[rebaseMigratedPrefValue]）。
-  ///     `profile_settings` 是每 Profile 的 pref 全量副本，只改 `preferences` 的话用户
-  ///     切一次 Profile 就把旧根路径整体写回来。
-  ///
-  /// `MediaSources.rootPath` / `Galgames.exePath` 等**外部**路径不改写（理由逐列写在
-  /// [kPathRebaseColumns] 里）。
+  /// BUG-1174 的两条铁律照旧：
+  ///  1. **作用域谓词 = 搬移作用域**（[DocumentsPathRebaser]）：新根落在旧根内部时改写过的
+  ///     值首段不在白名单里 → 天然跳过，函数**幂等**。
+  ///  2. **单事务**：整段改写包在 `db.transaction()` 里，中途失败整体回滚。
+  ///  `preferences` 与 `profile_settings` 用同一份换算（fushi_core [rewriteAllStoredPaths]）。
   Future<void> _rebaseDatabasePaths({
     required String dbDirectory,
     required String oldDocumentsRoot,
@@ -1226,8 +1197,8 @@ class DataRootMigrator {
           oldRoot: oldDocumentsRoot,
           newRoot: newDocumentsRoot,
           scopeTopLevelNames: documentsScopeEntries,
+          storedRoot: StorageRootId.documents,
         ),
-        newSupportRoot: newSupportRoot,
       );
       // 库里的路径此刻已指向新根：沙箱重定位台账（上次启动的根）同步记成新根，与路径
       // 「同生共死」。不记的话下次启动台账 ≠ 解析出的根，会把刚改写好的全库再按台账
@@ -1242,594 +1213,33 @@ class DataRootMigrator {
 
   /// 同一段改写，作用在**已经打开**的 [db] 上。
   ///
-  /// 抽出来是因为它有第二个调用者：启动期的沙箱重定位自愈
-  /// （`sandbox_relocation.dart`）。那条路径里 app 正握着这个库，不能像
-  /// [_rebaseDatabasePaths] 那样按目录另开一个 [FushiDatabase] 连接。
+  /// 抽出来是因为它有别的调用者：启动期的沙箱重定位自愈（`sandbox_relocation.dart`，app
+  /// 正握着这个库）、改下载根时搬已下载内容（`download_root_migrator.dart`）、Android 散书
+  /// 合并（`android_stray_library_merge.dart`）。
   ///
-  /// **两条路径必须共用这一份调用清单**——覆盖面的真相源是
-  /// `path_rebase_coverage.dart`，各自抄一份表就等于给「新增路径列」留了两个
-  /// 会漂开的登记处。
+  /// 库里存的是逻辑路径（第 3 批 D2）：改写在库内形态上做（[DocumentsPathRebaser.rebaseStored]，
+  /// 规则见那里），覆盖面是 fushi_core 的路径列清单与路径类偏好键（[rewriteAllStoredPaths]），
+  /// 不另列表。**不经根注册表**——这些调用发生时登记的还是旧根。
   ///
   /// [includePreferences]=false 只改写表、不碰 `preferences` / `profile_settings`：
-  /// 第三个调用者——改下载根时搬已下载内容（`download_root_migrator.dart`）——发生在
-  /// app 运行中，偏好仓库握着内存副本，直接改库会被下一次写偏好覆盖回去；那条路径
-  /// 搬的是下载域子目录，偏好里也没有指向它们的路径。
+  /// 改下载根发生在 app 运行中，那条路径搬的是下载域子目录，偏好里没有指向它们的路径。
   static Future<void> rebaseOpenDatabasePaths({
     required FushiDatabase db,
     required DocumentsPathRebaser docs,
-    required String newSupportRoot,
     bool includePreferences = true,
   }) async {
     await db.transaction(() async {
-      await _rebaseEpubBooks(db, docs);
-      await _rebaseAudiobooks(db, docs);
-      await _rebaseSrtBooks(db, docs);
-      await _rebaseVideoBooks(db, docs);
-      if (debugFailMidRebase) {
-        throw StateError('debugFailMidRebase');
-      }
-      await _rebaseVideoFileSpecs(db, docs);
-      await _rebaseAnidbFileIdentities(db, docs);
-      await _rebaseGalgames(db, docs);
-      await _rebaseMusicAlbums(db, docs);
-      await _rebaseMusicTracks(db, docs);
-      await _rebaseMediaCollections(db, docs);
-      await _rebaseCollectionScrapeMeta(db, docs);
-      await _rebaseCollectionRelations(db, docs);
-      await _rebaseMediaImages(db, docs);
-      await _rebaseItemImages(db, docs);
-      await _rebaseVideoMetadataExtras(db, docs);
-      await _rebaseVideoDownloadJobs(db, docs);
-      await _rebaseVideoDownloadJobFiles(db, docs);
-      await _rebaseVideoDownloadJobSubtitles(db, docs);
-      await _rebaseMediaOpenHistory(db, docs);
-      if (includePreferences) {
-        await _rebasePreferences(db, docs, newSupportRoot);
-        await _rebaseProfileSettings(db, docs, newSupportRoot);
-      }
+      await rewriteAllStoredPaths(
+        db,
+        docs.rebaseStored,
+        includePreferences: includePreferences,
+        afterColumns: () {
+          if (debugFailMidRebase) throw StateError('debugFailMidRebase');
+        },
+      );
     });
     // checkpoint 必须在事务**外**：SQLite 不允许在活动事务里 wal_checkpoint。
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
-  }
-
-  /// epub_books：epubPath / extractDir / coverPath。前者与 coverPath 按声明其实不是
-  /// 数据根内路径（裸文件名 / 相对 href），改写是防御性 no-op，保留调用与历史行为一致。
-  /// 编码 / JSON 路径列（[PathValueConverter]）的行值是**解析后**的本机形态；裸 SQL 写回前
-  /// 换回库内形态（[storeRawPathColumns]）。
-  static String? _storedJson(
-    FushiDatabase db,
-    String table,
-    String column,
-    String? value,
-  ) =>
-      storeRawPathColumns(db, table, <String, Object?>{column: value})[column]
-          as String?;
-
-  static Future<void> _rebaseEpubBooks(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final EpubBookRow b in await db.getAllEpubBooks()) {
-      await db.updateEpubBookContentPaths(
-        b.bookKey,
-        epubPath: docs.rebase(b.epubPath),
-        extractDir: docs.rebaseStoredNullable(b.extractDir),
-        coverPath: docs.rebaseNullable(b.coverPath),
-      );
-    }
-  }
-
-  /// audiobooks：audioRoot / audioPathsJson（列表）/ alignmentPath。
-  static Future<void> _rebaseAudiobooks(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final AudiobookRow a in await db.getAllAudiobooks()) {
-      await db.updateAudiobookPaths(
-        a.bookKey,
-        audioRoot: docs.rebaseStoredNullable(a.audioRoot),
-        audioPathsJson: _rebaseJsonStringList(a.audioPathsJson, docs),
-        alignmentPath: docs.rebaseStoredNullable(a.alignmentPath),
-      );
-    }
-  }
-
-  /// srt_books（独立 SRT/有声书，无 epub 背书）：四列都在 documents 根下。
-  static Future<void> _rebaseSrtBooks(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final SrtBookRow s in await db.getAllSrtBooks()) {
-      await db.customStatement(
-        'UPDATE srt_books SET '
-        'audio_root = ?, audio_paths_json = ?, srt_path = ?, cover_path = ? '
-        'WHERE id = ?',
-        <Object?>[
-          docs.rebaseStoredNullable(s.audioRoot)?.encode(),
-          _storedJson(
-            db,
-            'srt_books',
-            'audio_paths_json',
-            _rebaseJsonStringList(s.audioPathsJson, docs),
-          ),
-          docs.rebaseStoredNullable(s.srtPath)?.encode(),
-          docs.rebaseStoredNullable(s.coverPath)?.encode(),
-          s.id,
-        ],
-      );
-    }
-  }
-
-  /// video_books：video_path / playlist_json / cover_path / subtitle_source ×2。
-  ///
-  /// - cover_path 是应用自有资产（`<documents>/video_covers`），TODO-1255 补的漏项。
-  /// - **subtitle_source / secondary_subtitle_source 是 BUG-1174 补的漏项**：四态编码
-  ///   里只有「外挂绝对路径」态该改写，`embedded:<n>` / `off:` 两个哨兵显式判掉。
-  ///   `video_subtitles/` 在搬移白名单里，不改写 = 所有外挂字幕失联。
-  static Future<void> _rebaseVideoBooks(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final VideoBookRow v in await db.allVideoBooks()) {
-      final String? newVideoPath = docs
-          .rebaseStoredNullable(v.videoPath)
-          ?.encode();
-      final String? newPlaylist = _rebasePlaylistJson(v.playlistJson, docs);
-      final String? newCover = docs.rebaseStoredNullable(v.coverPath)?.encode();
-      final String? newSubtitle = rebaseSubtitleSource(v.subtitleSource, docs);
-      final String? newSecondary = rebaseSubtitleSource(
-        v.secondarySubtitleSource,
-        docs,
-      );
-      if (newVideoPath == v.videoPath?.encode() &&
-          newPlaylist == v.playlistJson &&
-          newCover == v.coverPath?.encode() &&
-          newSubtitle == v.subtitleSource &&
-          newSecondary == v.secondarySubtitleSource) {
-        continue;
-      }
-      await db.customStatement(
-        'UPDATE video_books SET video_path = ?, playlist_json = ?, '
-        'cover_path = ?, subtitle_source = ?, secondary_subtitle_source = ? '
-        'WHERE book_uid = ?',
-        <Object?>[
-          newVideoPath,
-          _storedJson(db, 'video_books', 'playlist_json', newPlaylist),
-          newCover,
-          _storedJson(db, 'video_books', 'subtitle_source', newSubtitle),
-          _storedJson(
-            db,
-            'video_books',
-            'secondary_subtitle_source',
-            newSecondary,
-          ),
-          v.bookUid,
-        ],
-      );
-    }
-  }
-
-  /// video_file_specs：file_path（v95 规格探测缓存的**主键**）。
-  ///
-  /// 这张表是可重建缓存，理论上不改写也不会丢数据——但键指向旧路径就永远命不中，用户
-  /// 换完数据位置后整个库的清晰度/HDR 角标会集体消失，然后几百个文件挨个重新 ffprobe
-  /// 才慢慢长回来。改写只是一条 UPDATE，没有理由让用户白等这一轮。
-  ///
-  /// 用 `UPDATE OR REPLACE`：主键改写理论上可能撞上一条已存在的目标行（旧根与新根
-  /// 嵌套时两条路径可能归一到同一新值），撞了就让后写的覆盖，**不让整个迁移事务因为
-  /// 一条缓存行的主键冲突而回滚**——缓存的正确性远低于迁移本身。
-  static Future<void> _rebaseVideoFileSpecs(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    final List<QueryRow> rows = await db
-        .customSelect('SELECT file_path FROM video_file_specs')
-        .get();
-    for (final QueryRow row in rows) {
-      final String oldPath = row.read<String>('file_path');
-      final String newPath = docs.rebaseStoredText(oldPath);
-      if (newPath == oldPath) continue;
-      await db.customStatement(
-        'UPDATE OR REPLACE video_file_specs SET file_path = ? '
-        'WHERE file_path = ?',
-        <Object?>[newPath, oldPath],
-      );
-    }
-  }
-
-  /// anidb_file_identities：file_path（v106 文件级 AniDB 身份的路径提示，非主键）。
-  ///
-  /// 主键是 (ed2k, file_size)，路径只服务「同路径同大小同 mtime 免重算哈希」的快路径。
-  /// 不改写不丢身份（哈希后按内容键仍命中），但数据根搬家后每个文件都要重算一遍
-  /// ED2K——几十 GB 的顺序读——才能命中；改写只是一条 UPDATE。
-  static Future<void> _rebaseAnidbFileIdentities(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    final List<QueryRow> rows = await db
-        .customSelect(
-          'SELECT ed2k, file_size, file_path FROM anidb_file_identities '
-          'WHERE file_path IS NOT NULL',
-        )
-        .get();
-    for (final QueryRow row in rows) {
-      final String oldPath = row.read<String>('file_path');
-      final String newPath = docs.rebaseStoredText(oldPath);
-      if (newPath == oldPath) continue;
-      await db.customStatement(
-        'UPDATE anidb_file_identities SET file_path = ? '
-        'WHERE ed2k = ? AND file_size = ?',
-        <Object?>[
-          newPath,
-          row.read<String>('ed2k'),
-          row.read<int>('file_size'),
-        ],
-      );
-    }
-  }
-
-  /// galgames：cover_path（`<documents>/game_covers/<id>.<ext>`）。BUG-1174 漏项，与
-  /// TODO-1255 的 video_books.cover_path 完全同型 —— 不改写 = 整个游戏库封面退化成默认
-  /// 手柄图标。exe_path / workdir / launch_args 是用户外部安装位置，**绝不**改写。
-  static Future<void> _rebaseGalgames(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final GalgameRow g in await db.getAllGalgames()) {
-      final String? newCover = docs.rebaseStoredNullable(g.coverPath)?.encode();
-      if (newCover == g.coverPath?.encode()) continue;
-      await db.customStatement(
-        'UPDATE galgames SET cover_path = ? WHERE id = ?',
-        <Object?>[newCover, g.id],
-      );
-    }
-  }
-
-  /// music_albums：cover_path。这一列混放两种路径：扫描到的目录封面（用户曲库里的
-  /// `cover.jpg`，外部路径、**绝不**改写）与刮削下载的 Cover Art Archive 封面
-  /// （`<documents>/music_covers/<发行 MBID>.jpg`，应用自有资产、必须随根改写）。
-  /// [DocumentsPathRebaser.rebaseNullable] 只改写落在旧 documents 根内的值，外部路径原样。
-  static Future<void> _rebaseMusicAlbums(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final MusicAlbumRow a in await db.listAllMusicAlbumsForPathRebase()) {
-      final String? newCover = docs.rebaseStoredNullable(a.coverPath)?.encode();
-      if (newCover == a.coverPath?.encode()) continue;
-      await db.customStatement(
-        'UPDATE music_albums SET cover_path = ? WHERE album_uid = ?',
-        <Object?>[newCover, a.albumUid],
-      );
-    }
-  }
-
-  /// music_tracks：path。曲目几乎都在用户自己的曲库目录（外部路径、**绝不**改写）；
-  /// 落在数据根内的只有音频 CD 抓轨（`<documents>/audio_cd/`，登记在搬移白名单里）——
-  /// 它们以前按「无画面视频」进 video_books、由 [_rebaseVideoBooks] 改写，纯音频改归
-  /// 音乐库（反馈 QAondMh4M5）后改由这里改写，否则换数据根后抓好的 CD 全部失联。
-  /// `track_uid` 是身份不是位置，不跟着改（歌单 / 歌词 / 播放记录都挂在它上面）。
-  static Future<void> _rebaseMusicTracks(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final MusicTrackRow t in await db.select(db.musicTracks).get()) {
-      final String newPath = docs.rebaseStored(t.path).encode();
-      if (newPath == t.path.encode()) continue;
-      // 路径键跟着改（v145）：扫描落库按它认出「库里已有的同一个文件」。
-      await db.customStatement(
-        'UPDATE music_tracks SET path = ?, path_key = ? WHERE track_uid = ?',
-        <Object?>[
-          newPath,
-          musicTrackStoredPathKey(StoredPath.parse(newPath)),
-          t.trackUid,
-        ],
-      );
-    }
-  }
-
-  /// media_collections：cover_path（`<documents>/video_covers/collections/<id>.jpg`）。
-  /// BUG-1211 合集自有封面，与 video_books.cover_path / galgames.cover_path 同型 ——
-  /// 不改写 = 换过封面的合集在换数据根后全部退回「借成员封面」，用户看到封面自己变了。
-  /// cover_source 是成员引用不是路径，绝不改写。
-  static Future<void> _rebaseMediaCollections(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final MediaCollectionRow c in await db.getAllMediaCollections()) {
-      final String? newCover = docs.rebaseStoredNullable(c.coverPath)?.encode();
-      if (newCover == c.coverPath?.encode()) continue;
-      await db.customStatement(
-        'UPDATE media_collections SET cover_path = ? WHERE id = ?',
-        <Object?>[newCover, c.id],
-      );
-    }
-  }
-
-  /// collection_scrape_meta：backdrop_path
-  /// （`<documents>/video_covers/collections/<id>_backdrop.jpg`）。BUG-1310 合集横版
-  /// 背景，与上面的 media_collections.cover_path 同目录同型 —— 不改写 = 换数据根后
-  /// 详情页 hero 背景变死链，静默退回海报模糊垫底，用户看到背景「自己没了」。
-  /// source / tags_json / infobox_json / detail_url 不是本机路径，绝不改写。
-  static Future<void> _rebaseCollectionScrapeMeta(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final MediaCollectionRow c in await db.getAllMediaCollections()) {
-      final CollectionScrapeMetaRow? meta = await db.getCollectionScrapeMeta(
-        c.id,
-      );
-      if (meta == null) continue;
-      final String? newBackdrop = docs
-          .rebaseStoredNullable(meta.backdropPath)
-          ?.encode();
-      if (newBackdrop == meta.backdropPath?.encode()) continue;
-      await db.customStatement(
-        'UPDATE collection_scrape_meta SET backdrop_path = ? '
-        'WHERE collection_id = ?',
-        <Object?>[newBackdrop, c.id],
-      );
-    }
-  }
-
-  /// media_images：path（v68 附加图组：`<documents>/video_covers/collections/`
-  /// 与 `<documents>/video_covers/images/` 两个目录族，与合集封面同型）。
-  /// 不改写 = 换数据根后 hero 背景/logo、续播横卡全部变死链，静默退回海报模糊
-  /// 垫底。kind / source_url 不是本机路径，绝不改写。
-  static Future<void> _rebaseMediaImages(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final MediaImageRow row in await db.getAllMediaImages()) {
-      final String newPath = docs.rebaseStored(row.path).encode();
-      if (newPath == row.path.encode()) continue;
-      await db.customStatement(
-        'UPDATE media_images SET path = ? WHERE id = ?',
-        <Object?>[newPath, row.id],
-      );
-    }
-  }
-
-  /// item_images：path（v161 单本书 / 字幕书 / 游戏附加图：
-  /// `<documents>/video_covers/items/`，与 media_images 同目录族）。不改写 = 换
-  /// 数据根后书架 / 游戏库系列色块的横版背景全部变死链、静默退回书封摆法。
-  /// media_type / entry_key / kind / source_url 不是本机路径，绝不改写。
-  static Future<void> _rebaseItemImages(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final ItemImageRow row in await db.getAllItemImages()) {
-      final String newPath = docs.rebaseStored(row.path).encode();
-      if (newPath == row.path.encode()) continue;
-      await db.customStatement(
-        'UPDATE item_images SET path = ? WHERE media_type = ? '
-        'AND entry_key = ? AND kind = ? AND position = ?',
-        <Object?>[newPath, row.mediaType, row.entryKey, row.kind, row.position],
-      );
-    }
-  }
-
-  /// video_metadata_extras：本地 NCOP/NCED 等附加视频的 thumbnail_path
-  /// 直接复用 VideoBook.coverPath，必须与 video_books.cover_path 同步重挂。
-  /// 在线项只有 remote_url / thumbnail_url，不参与本机路径改写。
-  static Future<void> _rebaseVideoMetadataExtras(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    final List<QueryRow> rows = await db
-        .customSelect(
-          'SELECT extra_key, thumbnail_path FROM video_metadata_extras '
-          'WHERE thumbnail_path IS NOT NULL',
-        )
-        .get();
-    for (final QueryRow row in rows) {
-      final String key = row.read<String>('extra_key');
-      final String? current = row.read<String?>('thumbnail_path');
-      final String? rebased = docs.rebaseStoredTextNullable(current);
-      if (rebased == current) continue;
-      await db.customStatement(
-        'UPDATE video_metadata_extras SET thumbnail_path = ? '
-        'WHERE extra_key = ?',
-        <Object?>[rebased, key],
-      );
-    }
-  }
-
-  /// video_download_jobs：observed_save_path（BUG-3542）。
-  ///
-  /// 后端坐标的保存根。内置引擎用默认下载根 `<documents>/anime_downloads/content`
-  /// 时它是数据根内的本机路径：文件随根搬走、引擎 resume 也被改写（BUG-3541），
-  /// 这列不改写就停在旧根——已完成任务不再刷新它，任务删除 / 打开位置的兜底与
-  /// 持久化详情都会拿着一个不存在的目录。外接远端 qBittorrent 的远端坐标与用户
-  /// 自选的外部下载根不在旧根下，[DocumentsPathRebaser] 按搬移作用域原样跳过。
-  static Future<void> _rebaseVideoDownloadJobs(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    final List<QueryRow> rows = await db
-        .customSelect(
-          'SELECT job_id, observed_save_path FROM video_download_jobs '
-          'WHERE observed_save_path IS NOT NULL',
-        )
-        .get();
-    for (final QueryRow row in rows) {
-      final String current = row.read<String>('observed_save_path');
-      final String rebased = docs.rebaseStoredText(current);
-      if (rebased == current) continue;
-      await db.customStatement(
-        'UPDATE video_download_jobs SET observed_save_path = ? '
-        'WHERE job_id = ?',
-        <Object?>[rebased, row.read<String>('job_id')],
-      );
-    }
-  }
-
-  /// video_download_job_files：final_absolute_path（下载任务与库行的唯一纽带）。
-  ///
-  /// 默认下载根是 `<documents>/anime_downloads/content`，`anime_downloads` 在搬移
-  /// 白名单里：文件随根搬走、`video_books.video_path` 也被改写，这列不改写就与库行
-  /// 对不上（下载后补抓字幕、库侧删除反查任务全部失配）。用户自选的外部下载根不在
-  /// 作用域内，[DocumentsPathRebaser] 天然跳过。
-  static Future<void> _rebaseVideoDownloadJobFiles(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    final List<QueryRow> rows = await db
-        .customSelect(
-          'SELECT id, final_absolute_path FROM video_download_job_files '
-          'WHERE final_absolute_path IS NOT NULL',
-        )
-        .get();
-    for (final QueryRow row in rows) {
-      final String current = row.read<String>('final_absolute_path');
-      final String rebased = docs.rebaseStoredText(current);
-      if (rebased == current) continue;
-      await db.customStatement(
-        'UPDATE video_download_job_files SET final_absolute_path = ? '
-        'WHERE id = ?',
-        <Object?>[rebased, row.read<int>('id')],
-      );
-    }
-  }
-
-  /// video_download_job_subtitles：staged_path / final_path。两者都与视频同目录
-  /// （sidecar），视频随数据根搬走时它们一起搬；作用域外的外部下载根原样保留。
-  static Future<void> _rebaseVideoDownloadJobSubtitles(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    final List<QueryRow> rows = await db
-        .customSelect(
-          'SELECT subtitle_id, staged_path, final_path '
-          'FROM video_download_job_subtitles '
-          'WHERE staged_path IS NOT NULL OR final_path IS NOT NULL',
-        )
-        .get();
-    for (final QueryRow row in rows) {
-      final String? staged = row.read<String?>('staged_path');
-      final String? finalPath = row.read<String?>('final_path');
-      final String? newStaged = docs.rebaseStoredTextNullable(staged);
-      final String? newFinal = docs.rebaseStoredTextNullable(finalPath);
-      if (newStaged == staged && newFinal == finalPath) continue;
-      await db.customStatement(
-        'UPDATE video_download_job_subtitles SET staged_path = ?, '
-        'final_path = ? WHERE subtitle_id = ?',
-        <Object?>[newStaged, newFinal, row.read<String>('subtitle_id')],
-      );
-    }
-  }
-
-  /// collection_relations：cover_path（关联条目封面的本地落盘位，
-  /// `<documents>/video_covers/` 目录族，与合集封面同型；schema v66 /
-  /// TODO-2484）。当前尚无写入方（封面下载归 UI 接力线程），本改写是
-  /// 前置兜底 —— 列一旦开始落值，不改写 = 换数据根后相关作品卡封面死链。
-  /// source / cover_url 不是本机路径，绝不改写。整表读：v162 起起点也可以是单视频
-  /// （散装电影），按合集逐个取会漏掉这些行。
-  static Future<void> _rebaseCollectionRelations(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final CollectionRelationRow r
-        in await db.getAllCollectionRelations()) {
-      final String? newCover = docs.rebaseStoredNullable(r.coverPath)?.encode();
-      if (newCover == r.coverPath?.encode()) continue;
-      await db.customStatement(
-        'UPDATE collection_relations SET cover_path = ? WHERE id = ?',
-        <Object?>[newCover, r.id],
-      );
-    }
-  }
-
-  /// media_items：image_url（本地书封面存 `file://<绝对路径>` URI）。BUG-1174 漏项 ——
-  /// 不改写 = 书架/首页「最近」卡片封面全空白，直到该书被重新打开刷新。远端源的
-  /// http(s) URL scheme 非 file，[DocumentsPathRebaser.rebaseFileUri] 原样返回。
-  static Future<void> _rebaseMediaOpenHistory(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-  ) async {
-    for (final MediaOpenHistoryRow m in await db.getAllMediaOpenHistory()) {
-      // v80：imageUrl 在 snapshot JSON 里，逐行解码改写（行数被 trim 钉死）。
-      Map<String, dynamic> snapshot;
-      try {
-        snapshot = jsonDecode(m.snapshotJson) as Map<String, dynamic>;
-      } catch (_) {
-        continue;
-      }
-      final Object? url = snapshot['imageUrl'];
-      if (url is! String) continue;
-      final String rebased = docs.rebaseFileUri(url);
-      if (rebased == url) continue;
-      snapshot['imageUrl'] = rebased;
-      await db.customStatement(
-        'UPDATE media_open_history SET snapshot_json = ? '
-        'WHERE media_source = ? AND media_id = ?',
-        <Object?>[jsonEncode(snapshot), m.mediaSource, m.mediaId],
-      );
-    }
-  }
-
-  /// preferences：按 [kPathRebasePrefs] 声明逐 key 改写（字体目录 / 本地发音库 /
-  /// 游戏库 legacy JSON / 远端字幕 map / 下载根与历史）。
-  ///
-  /// 低层读口交库内形态（路径类键是逻辑路径文本），改写函数只认本机路径：先经
-  /// [FushiDatabase.localPrefValue] 换成本机形态再改写，写回经 [FushiDatabase.setPref]
-  /// （写入口自己换回库内形态）。
-  static Future<void> _rebasePreferences(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-    String newSupportRoot,
-  ) async {
-    final Map<String, String> prefs = await db.getAllPrefs();
-    for (final PathRebasePref spec in kPathRebasePrefs) {
-      if (!spec.mustRebase) continue;
-      final String? stored = prefs[spec.key];
-      if (stored == null) continue;
-      final String local = db.localPrefValue(spec.key, stored);
-      final String rebased = rebaseMigratedPrefValue(
-        spec.key,
-        local,
-        documents: docs,
-        newSupportRoot: newSupportRoot,
-      );
-      if (rebased != local) await db.setPref(spec.key, rebased);
-    }
-  }
-
-  /// profile_settings：每个 Profile 的 pref 快照副本。**必须覆盖所有 Profile**，用与
-  /// [_rebasePreferences] 完全相同的改写函数。
-  ///
-  /// 为什么选「迁移时一起改」而不是「让路径 pref 不进快照」：后者会改掉 Profile 的既有
-  /// 语义（字体目录、发音库配置现在确实是**每 Profile** 的），等于为了修迁移去动一个与
-  /// 迁移无关的功能契约——爆炸半径大得多，且会破坏已按 Profile 分别配字体的用户。
-  /// 迁移时一起改是纯增量、零语义变更。
-  static Future<void> _rebaseProfileSettings(
-    FushiDatabase db,
-    DocumentsPathRebaser docs,
-    String newSupportRoot,
-  ) async {
-    final List<QueryRow> rows = await db
-        .customSelect(
-          'SELECT id, key, value FROM profile_settings WHERE category = ?',
-          variables: <Variable<Object>>[
-            Variable<String>(ProfileKeys.categoryPref),
-          ],
-        )
-        .get();
-    for (final QueryRow row in rows) {
-      final String key = row.read<String>('key');
-      // 快照行是库内形态（与 preferences 同一编码）：换成本机形态改写、再换回去裸写。
-      final String local = db.localPrefValue(key, row.read<String>('value'));
-      final String rebased = rebaseMigratedPrefValue(
-        key,
-        local,
-        documents: docs,
-        newSupportRoot: newSupportRoot,
-      );
-      if (rebased == local) continue;
-      await db.customStatement(
-        'UPDATE profile_settings SET value = ? WHERE id = ?',
-        <Object?>[db.storedPrefValue(key, rebased), row.read<int>('id')],
-      );
-    }
   }
 
   /// 内置 torrent 引擎的 fast-resume 目录 `<documents>/anime_downloads/resume`
@@ -1918,44 +1328,6 @@ class DataRootMigrator {
     newSupportRoot: newSupportRoot,
     documentsScopeEntries: documentsScopeEntries,
   );
-
-  /// rebase 一个「JSON 字符串数组」里每个绝对路径（如 audioPathsJson）。非 JSON 列表
-  /// 原样返回（一个坏行不该中断整次迁移）。
-  static String? _rebaseJsonStringList(
-    String? json,
-    DocumentsPathRebaser docs,
-  ) {
-    if (json == null) return null;
-    return rebaseJsonStringListWith(json, docs);
-  }
-
-  /// rebase 视频 playlist JSON 里每个 `path`。结构同 backup_service 的同名逻辑。
-  static String? _rebasePlaylistJson(
-    String? playlistJson,
-    DocumentsPathRebaser docs,
-  ) {
-    if (playlistJson == null || playlistJson.isEmpty) return playlistJson;
-    try {
-      final dynamic decoded = jsonDecode(playlistJson);
-      if (decoded is! List) return playlistJson;
-      bool changed = false;
-      final List<dynamic> out = decoded.map<dynamic>((dynamic entry) {
-        if (entry is! Map) return entry;
-        final Map<String, dynamic> row = Map<String, dynamic>.from(entry);
-        final Object? path = row['path'];
-        if (path is! String) return row;
-        final String rebased = docs.rebase(path);
-        if (rebased != path) {
-          row['path'] = rebased;
-          changed = true;
-        }
-        return row;
-      }).toList();
-      return changed ? jsonEncode(out) : playlistJson;
-    } catch (_) {
-      return playlistJson;
-    }
-  }
 }
 
 class _MovePlan {
@@ -2080,14 +1452,26 @@ class _FastResumeFile {
 }
 
 class DocumentsPathRebaser {
+  /// [storedRoot]：[oldRoot] 在库里是哪个受管根（数据根迁移 / 沙箱重定位是
+  /// [StorageRootId.documents]，换下载根是 [StorageRootId.downloads]，散书合并是
+  /// [StorageRootId.androidAltDocuments]）。[newStoredRoot]：搬过去之后归哪个根；不给 = 同一个
+  /// 根换了位置（只有散书合并是搬进另一个根）。
   const DocumentsPathRebaser({
     required this.oldRoot,
     required this.newRoot,
     required this.scopeTopLevelNames,
-  });
+    required this.storedRoot,
+    StorageRootId? newStoredRoot,
+  }) : newStoredRoot = newStoredRoot ?? storedRoot;
 
   final String oldRoot;
   final String newRoot;
+
+  /// [oldRoot] 在库里的根（见构造）。
+  final StorageRootId storedRoot;
+
+  /// 搬过去之后的根（见构造）。
+  final StorageRootId newStoredRoot;
 
   /// 本次搬移真正会动的顶层项基名集合；null = 整树搬移（无首段限制）。
   final Set<String>? scopeTopLevelNames;
@@ -2121,217 +1505,43 @@ class DocumentsPathRebaser {
   String rebase(String path) =>
       isInScope(path) ? rebasePath(path, oldRoot, newRoot) : path;
 
-  String? rebaseNullable(String? path) => path == null ? null : rebase(path);
+  /// 库里的路径值（[StoredPath]）在库内形态上改写，**不经根注册表**（调用时登记的还是旧根）：
+  ///
+  /// - [storedRoot] 下、首段在搬移作用域里的值：文件随根搬走，值原样（同一个根换了位置）或
+  ///   只把根改成 [newStoredRoot]（散书合并）；
+  /// - [storedRoot] 下、首段**不在**作用域里的值（共享 Documents 里不属于 Fushi 的东西）：文件
+  ///   留在原处，而这个根即将指向新位置，所以按原处的绝对路径落 `fushi-ext:`；根本身没换位置
+  ///   （散书合并）时原样；
+  /// - 落在旧根作用域里的外部路径：改写成新位置的外部路径；
+  /// - 别的根、来源、URI：原样（它们随各自的根解析）。
+  StoredPath rebaseStored(StoredPath stored) => switch (stored) {
+    RootedPath(:final StorageRootId root, :final String rel)
+        when root == storedRoot =>
+      _rebaseRooted(stored, rel),
+    ExternalPath(:final String absolute) when isInScope(absolute) =>
+      ExternalPath(rebase(absolute)),
+    _ => stored,
+  };
 
-  /// 库里的路径值（[StoredPath]）按本机形态判作用域、改写，再换回库内形态。受管根下的
-  /// 值（`fushi-root://`）解析出的是**当前**根位置，不在旧根作用域里，原样返回——它们随根
-  /// 表搬家，不必逐行改写；改写的只有落在旧根下的外部路径（`fushi-ext:`）。裸 SQL 写回
-  /// 用 `.encode()`，与库内文本逐字节一致。
-  StoredPath rebaseStored(StoredPath stored) {
-    final String local = rootRegistry.readPath(stored);
-    final String rebased = rebase(local);
-    return rebased == local ? stored : rootRegistry.toStored(rebased);
-  }
-
-  StoredPath? rebaseStoredNullable(StoredPath? stored) =>
-      stored == null ? null : rebaseStored(stored);
-
-  /// 裸 SQL 读出的路径列库内文本（`StoredPath.encode()` 的形态）的 [rebaseStored]，
-  /// 返回同一形态的文本。不能对库内文本直接做前缀替换：外部路径前面带着 `fushi-ext:`，
-  /// 受管根下的值根本不是绝对路径。
-  String rebaseStoredText(String stored) =>
-      rebaseStored(StoredPath.parse(stored)).encode();
-
-  String? rebaseStoredTextNullable(String? stored) =>
-      stored == null ? null : rebaseStoredText(stored);
-
-  /// 改写 `file://<绝对路径>` URI（`media_items.image_url`）。必须先解码成文件路径再
-  /// 改写、再重新编码：对 URI 字符串直接做前缀替换，分隔符与百分号编码都不对。
-  /// 非 `file:` scheme（远端源的 http(s) 封面）原样返回。
-  String rebaseFileUri(String value) {
-    final Uri? uri = Uri.tryParse(value);
-    if (uri == null || uri.scheme != 'file') return value;
-    final String filePath;
-    try {
-      filePath = uri.toFilePath();
-    } catch (_) {
-      return value; // 畸形 file URI：不猜、不动。
+  StoredPath _rebaseRooted(RootedPath stored, String rel) {
+    if (_relInScope(rel)) {
+      return newStoredRoot == storedRoot
+          ? stored
+          : RootedPath(newStoredRoot, rel);
     }
-    final String rebased = rebase(filePath);
-    if (rebased == filePath) return value;
-    return Uri.file(rebased).toString();
-  }
-}
-
-/// 改写一个 `subtitleSource` 四态编码值（`video_books.subtitle_source` /
-/// `secondary_subtitle_source` 列，以及 `video_remote_subtitle` pref map 的 value）。
-///
-/// 只有「外挂绝对路径」态参与改写；`embedded:<n>` 与 `off:` 两个哨兵**显式**判掉。
-/// 它们本来也不以旧根开头（作用域谓词天然跳过），但那是巧合——显式判掉才是契约。
-String? rebaseSubtitleSource(String? stored, DocumentsPathRebaser docs) {
-  if (stored == null || stored.isEmpty) return stored;
-  if (SubtitleSource.isOff(stored)) return stored;
-  if (SubtitleSource.isEmbeddedPersisted(stored)) return stored;
-  return docs.rebase(stored);
-}
-
-/// 改写一个「JSON 字符串数组」里每个绝对路径。非 JSON 列表原样返回（一个坏值不该中断
-/// 整次迁移）。
-String rebaseJsonStringListWith(String json, DocumentsPathRebaser docs) {
-  try {
-    final dynamic decoded = jsonDecode(json);
-    if (decoded is! List) return json;
-    return jsonEncode(decoded.whereType<String>().map(docs.rebase).toList());
-  } catch (_) {
-    return json;
-  }
-}
-
-/// 改写一个 `{key: subtitleSource 四态编码}` JSON map（`video_remote_subtitle`）。
-String rebaseSubtitleSourceMapJson(String json, DocumentsPathRebaser docs) {
-  try {
-    final dynamic decoded = jsonDecode(json);
-    if (decoded is! Map) return json;
-    return jsonEncode(
-      decoded.map<String, String>(
-        (dynamic k, dynamic v) => MapEntry<String, String>(
-          k.toString(),
-          rebaseSubtitleSource(v.toString(), docs)!,
-        ),
-      ),
+    if (newStoredRoot != storedRoot) return stored;
+    return ExternalPath(
+      rel.isEmpty ? oldRoot : p.joinAll(<String>[oldRoot, ...rel.split('/')]),
     );
-  } catch (_) {
-    return json;
   }
-}
 
-/// 改写一个 `{key: [绝对路径...]}` JSON map（`video_remote_subtitle_files`）里每个
-/// 路径。非 map / 非列表的 value 原样保留；整体不是 JSON map 时原样返回（一个坏值不该
-/// 中断整次迁移）。
-String rebaseStringListMapJson(String json, DocumentsPathRebaser docs) {
-  try {
-    final dynamic decoded = jsonDecode(json);
-    if (decoded is! Map) return json;
-    return jsonEncode(
-      decoded.map<String, dynamic>(
-        (dynamic k, dynamic v) => MapEntry<String, dynamic>(
-          k.toString(),
-          v is List
-              ? <dynamic>[
-                  for (final dynamic e in v) e is String ? docs.rebase(e) : e,
-                ]
-              : v,
-        ),
-      ),
-    );
-  } catch (_) {
-    return json;
+  /// 根下相对路径 [rel]（`/` 分隔）是否在搬移作用域里；判据与 [isInScope] 相同（首段大小写不
+  /// 敏感）。根本身（空 rel）只有整树搬移时才算。
+  bool _relInScope(String rel) {
+    final Set<String>? scope = scopeTopLevelNames;
+    if (scope == null) return true;
+    if (rel.isEmpty) return false;
+    final String first = rel.split('/').first.toLowerCase();
+    return scope.any((String owned) => owned.toLowerCase() == first);
   }
-}
-
-/// 改写 v55 legacy `galgame_library` JSON 里每条的 `coverPath`。
-/// 同条目的 `exePath` / `workdir` 是用户外部安装位置，**绝不**改写。
-String rebaseLegacyGalgameLibraryJson(String json, DocumentsPathRebaser docs) {
-  try {
-    final dynamic decoded = jsonDecode(json);
-    if (decoded is! List) return json;
-    bool changed = false;
-    final List<dynamic> out = decoded.map<dynamic>((dynamic entry) {
-      if (entry is! Map) return entry;
-      final Map<String, dynamic> row = Map<String, dynamic>.from(entry);
-      final Object? cover = row['coverPath'];
-      if (cover is! String) return row;
-      final String rebased = docs.rebase(cover);
-      if (rebased != cover) {
-        row['coverPath'] = rebased;
-        changed = true;
-      }
-      return row;
-    }).toList();
-    return changed ? jsonEncode(out) : json;
-  } catch (_) {
-    return json;
-  }
-}
-
-/// BUG-1174 ②：给定 (pref key, 原始值) 返回改写后的值。**纯函数**。
-///
-/// `preferences` 与 `profile_settings` 两条路都必须调它。历史教训：把改写逻辑抄两份
-/// （备份恢复侧与迁移侧）迟早漂开，`srt_books` 四列与 `video_books.cover_path` 就是这么
-/// 漂开的。这里只留一份。
-///
-/// 未登记（[pathRebasePrefFor] 返回 null）或登记为不改写的 key 一律原样返回——
-/// `profile_settings` 里躺着**全部**非排除 pref，绝不能对不认识的 key 乱动。
-String rebaseMigratedPrefValue(
-  String key,
-  String value, {
-  required DocumentsPathRebaser documents,
-  required String newSupportRoot,
-}) {
-  final PathRebasePref? spec = pathRebasePrefFor(key);
-  if (spec == null || !spec.mustRebase) return value;
-  switch (spec.shape) {
-    // 字体 JSON 复用 backup_service 的遍历器，但**必须注入作用域改写器**：那两个函数
-    // 默认走裸 rebasePath（startsWith 判据），新根落在旧根内部时会把已改写过的 path 再
-    // 改一遍 → `.../Fushi/data/Fushi/data/custom_fonts/a.ttf`。这是本次被幂等测试
-    // **真实抓到**的旁路（BUG-1174 ③）。备份恢复侧不传 rewritePath，行为逐字节不变。
-    case PathValueShape.fontCatalogJson:
-      return rebaseFontCatalogJson(
-        value,
-        documents.oldRoot,
-        documents.newRoot,
-        rewritePath: documents.rebase,
-      );
-    case PathValueShape.fontListJson:
-      return rebaseFontListJson(
-        value,
-        documents.oldRoot,
-        documents.newRoot,
-        rewritePath: documents.rebase,
-      );
-    case PathValueShape.localAudioDbsJson:
-      return normalizeLocalAudioDbsJson(value, newSupportRoot);
-    case PathValueShape.audioSourceConfigsJson:
-      return normalizeAudioSourceConfigsJson(value, newSupportRoot);
-    case PathValueShape.legacyGalgameLibraryJson:
-      return _withPrefTag(
-        value,
-        (String body) => rebaseLegacyGalgameLibraryJson(body, documents),
-      );
-    case PathValueShape.subtitleSourceMapJson:
-      return _withPrefTag(
-        value,
-        (String body) => rebaseSubtitleSourceMapJson(body, documents),
-      );
-    case PathValueShape.jsonStringList:
-      return _withPrefTag(
-        value,
-        (String body) => rebaseJsonStringListWith(body, documents),
-      );
-    case PathValueShape.stringListMapJson:
-      return _withPrefTag(
-        value,
-        (String body) => rebaseStringListMapJson(body, documents),
-      );
-    case PathValueShape.bare:
-      // support 根下的旧单库路径按**文件名**重挂（与 local_audio_dbs 同款、天然幂等）；
-      // documents 根下的裸路径走作用域改写器。
-      return _withPrefTag(
-        value,
-        (String body) => spec.kind == PathRebaseKind.supportRooted
-            ? LocalAudioManager.resolveInternalPath(body, newSupportRoot)
-            : documents.rebase(body),
-      );
-    case PathValueShape.none:
-      return value;
-  }
-}
-
-/// 剥掉 PrefCodec tag（`s:` / `j:`）改写 body 再贴回去。低层 `db.setPref` 写的裸值
-/// tag 为空，[joinPrefTag] 原样返回，两种写法都安全。空值直接返回（空串 = 未设置）。
-String _withPrefTag(String raw, String Function(String body) rewrite) {
-  if (raw.isEmpty) return raw;
-  final ({String tag, String body}) split = splitPrefTag(raw);
-  if (split.body.isEmpty) return raw;
-  return joinPrefTag(split.tag, rewrite(split.body));
 }
