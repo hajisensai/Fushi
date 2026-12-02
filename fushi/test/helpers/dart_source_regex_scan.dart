@@ -35,16 +35,23 @@
 /// 语料 helper（`readVideoFushiSource()`）自然判成 Dart，拼 CSS / 生成文本的 helper 追进去
 /// 看不到 `.dart` 路径自然不算。`package:` / `dart:` 导入追不进去，按上面「追不进去」处理。
 ///
-/// 反方向也跨文件：被扫文件自己的公开顶层函数、公开类的 static 方法的形参，调用点除了
-/// 本文件，还有 `corpus` 里 import 了它（或 import 了 export 它的文件）的文件——被扫的是
-/// `test/helpers/**` 这类 helper 时，它的入口形参追到各测试文件里的实参分别判（喂 workflow
-/// YAML 的不算、喂 `.dart` 的照算）。只有 `corpus` 里也找不到调用点的入口形参才按「来源
-/// 未知」保守算 Dart。别的文件里的调用点按那个文件的作用域认：同名的本地函数遮住了它、
-/// 或带前缀导入的是另一个文件的，都不算它的调用点（同名实例方法只在它自己的类体里遮蔽）；
-/// 导入方的 `part` 文件并进同一个库一起找。口径 fail-closed：任一调用点的来源判不了就按
-/// Dart 算——函数被当值引用（tear-off `xs.map(f)`、`final g = f; g(x)`）时实参追不到，形参
-/// 按来源未知；数据流经实参追进别的文件的公开入口（包装层 helper）时，那个文件只要有
-/// 导入方，它的形参同样按来源未知（外部调用方喂什么不在本次追踪里）。
+/// 反方向也跨文件：被扫文件自己的公开入口（公开顶层函数、公开类的 static 与实例方法）的
+/// 形参，调用点除了本文件，还有 `corpus` 里 import 了它（或 import 了 export 它的文件；导入方
+/// 的 `part` 文件并进同一个库）的文件——被扫的是 `test/helpers/**` 这类 helper 时，入口形参
+/// 追到各测试文件里的实参分别判（喂 workflow YAML 的不算、喂 `.dart` 的照算）。别的文件里的
+/// 调用点按那个文件的作用域认：同名的本地函数遮住了它、带前缀导入的是另一个文件的，都不算；
+/// 同名实例方法只在它自己的类体里遮蔽；实例方法只认接收者追得到该类构造的调用点。
+///
+/// 口径 fail-closed，判不了来源的形参（[_Origin.unknown]）压过非 Dart 路径、按 Dart 算：
+/// - 函数被当值引用：作为实参传给 `recv.m(…)` 的按闭包 `recv.m((x) => g(x))` 算（形参来自
+///   `recv`，与闭包形参同口径，不分公开 / 私有 / 局部）；传给构造器存进 `this.字段` 的，追到
+///   类体里对该字段的调用的实参；别的（存变量 / Map、字段没被调用）判不了；
+/// - 包装层：对被扫入口的外部调用点落在另一个有导入方的公开入口体内（链沿调用点与 tear-off
+///   往外传），它的形参、以及它所在公开类的字段经构造器形参取的值，外部调用方不在追踪里；
+/// - 公开类的实例方法在外部调用点的接收者追不到类；
+/// 全树找不到调用点的库级函数 / 公开入口，形参按原有口径「来源未知」：没有别的来源时算 Dart。
+/// 覆写 `package:` 接口成员的方法（替身类实现产品接口，`@override` 且超类型都不在程序里）
+/// 由产品代码经接口分派、喂数据，不当入口追。
 ///
 /// 不带捕获组的整段匹配（`group(0)` / `stringMatch`）与存在性断言（`hasMatch`）不在判据内
 /// （守卫文件头写明口径，BUG-5766 跟踪）。
@@ -74,6 +81,22 @@ const String _unknown = '\u{E000}';
 /// pattern 可能有捕获组：已知文本里有组，或含追不到的片段（[_unknown]）。
 bool _mayHaveGroup(String pattern) =>
     pattern.contains(_unknown) || hasCaptureGroup(pattern);
+
+/// 函数被当值引用的地方（[_Flow._tearOffs]）：引用本身、按闭包算时形参的来源（`recv.m(g)`
+/// 的 `recv`），以及有没有追不到去向的引用。
+typedef _TearOffs = ({
+  List<SimpleIdentifier> refs,
+  List<Expression> targets,
+  List<ArgumentList> invocations,
+  bool unknown,
+});
+
+const _TearOffs _noTearOffs = (
+  refs: <SimpleIdentifier>[],
+  targets: <Expression>[],
+  invocations: <ArgumentList>[],
+  unknown: false,
+);
 
 /// 一处「对 Dart 源码原文做正则捕获」。
 typedef RegexCapture = ({int line, List<String> patterns, bool valueCapture});
@@ -442,21 +465,41 @@ class _Flow {
   /// 绑定过的、别的文件里的调用点所在的具名函数 / 方法（[_isWrappedEntry]）。
   final Set<AstNode> _siteFunctions = <AstNode>{};
 
-  /// [m] 是对 [decl] 的调用（[_calls]）；在别的文件时记下它所在的具名函数。
+  /// [m] 是对 [decl] 的调用（[_calls]）；在别的文件、或 [decl] 本身就在经实参流入的链上
+  /// （[_siteFunctions]）时，记下调用点所在的具名函数——链沿调用点 / tear-off 往外传。
   bool _callsNoting(MethodInvocation m, AstNode decl, String name) {
     if (!_calls(m, decl, name)) return false;
-    if (_foreign(m, decl)) {
-      for (AstNode? p = m.parent; p != null; p = p.parent) {
-        if (p is FunctionDeclaration || p is MethodDeclaration) {
-          _siteFunctions.add(p);
-          break;
-        }
-      }
-    }
+    if (_foreign(m, decl) || _siteFunctions.contains(decl)) _noteSite(m);
     return true;
   }
 
-  /// 别的文件能调到的入口：公开顶层函数，公开类的公开 static 方法。
+  /// 把 [site] 所在的具名函数 / 方法记进 [_siteFunctions]。
+  void _noteSite(AstNode site) {
+    for (AstNode? p = site.parent; p != null; p = p.parent) {
+      if (p is FunctionDeclaration || p is MethodDeclaration) {
+        _siteFunctions.add(p);
+        return;
+      }
+    }
+  }
+
+  /// 有导入方的别的文件里的公开类 [cls]，它的某个方法在经实参流入的链上
+  /// （[_siteFunctions]）：字段经构造器形参取值时，外部构造调用方不在本次追踪里。
+  bool _isWrappedClass(AstNode cls) {
+    if (cls is! ClassDeclaration ||
+        cls.namePart.typeName.lexeme.startsWith('_')) {
+      return false;
+    }
+    final _Unit home = program.unitOf(cls);
+    return !identical(home.scope, main.scope) &&
+        _siteFunctions.any((AstNode f) => identical(_ownerOf(f), cls)) &&
+        program.importersOf(home.scope).isNotEmpty;
+  }
+
+  /// 外部调用点的接收者追不到类的实例方法：它的形参按来源未知。
+  final Set<AstNode> _unknownFns = <AstNode>{};
+
+  /// 别的文件能调到的入口：公开顶层函数，公开类的公开方法（static 与实例）。
   bool _isPublicEntry(AstNode fn) {
     final AstNode f = _functionOf(fn);
     final AstNode? owner = _ownerOf(f);
@@ -467,7 +510,9 @@ class _Flow {
       FunctionDeclaration(:final Token name) =>
         f.parent is CompilationUnit && !name.lexeme.startsWith('_'),
       MethodDeclaration(:final Token name) =>
-        f.isStatic && publicOwner && !name.lexeme.startsWith('_'),
+        publicOwner &&
+            !name.lexeme.startsWith('_') &&
+            (f.isStatic || !_overridesExternal(f)),
       _ => false,
     };
   }
@@ -556,6 +601,8 @@ class _Flow {
           out.add(_argumentAt(site, i, fp) ?? fp.defaultClause?.value ?? fp);
         } else {
           out.addAll(_constructorArguments(c, i, fp));
+          // 包装层类：外部构造调用方不在追踪里，形参按来源未知。
+          if (_isWrappedClass(cls)) out.add(_unknownParams[fp] = fp);
         }
       }
     }
@@ -710,24 +757,35 @@ class _Flow {
         _ => null,
       };
       final Expression? given = call == null ? null : _argumentAt(call, i, fp);
+      final AstNode fn = _functionOf(scope);
+      final _TearOffs tearOffs = call == null ? _tearOffs(fn) : _noTearOffs;
+      if (call == null && _siteFunctions.contains(fn)) {
+        tearOffs.refs.forEach(_noteSite);
+      }
       found = <AstNode>[
         if (call == null) ..._argumentsFor(scope, i, fp),
         ?given,
         // 调用点没传（或追不到调用点）时取默认值。
         if (given == null) ?fp.defaultClause?.value,
-        // 没从某个调用点走进来：函数被当值引用过（实参追不到），或是别的文件里有导入方的
-        // 公开入口（外部调用方不在追踪里），形参都按来源未知。
+        // tear-off `recv.m(g)` 按闭包 `recv.m((x) => g(x))` 算：形参来自 `recv`；传给构造器
+        // 存进字段的，按类体里对该字段的调用的实参算。
+        ...tearOffs.targets,
+        for (final ArgumentList inv in tearOffs.invocations)
+          ?_argumentAt(inv, i, fp),
+        // 没从某个调用点走进来：函数值被存起来（字段 / 变量 / Map，实参追不到）、是包装层
+        // 入口（外部调用方不在追踪里）、或外部调用点的接收者追不到类，形参都按来源未知。
         if (call == null &&
-            (_hasValueReference(_functionOf(scope)) ||
-                _isWrappedEntry(_functionOf(scope))))
+            (tearOffs.unknown ||
+                _isWrappedEntry(fn) ||
+                _unknownFns.contains(fn)))
           _unknownParams[fp] = fp,
       ];
-      // 顶层函数 / 静态方法在本文件与 import 了本文件的文件里都追不到实参（调用方在
-      // corpus 之外）：留下形参本身，按「来源未知」算。闭包回调与实例方法（多是替身类覆写的
-      // 接口方法，由产品代码喂数据）的形参不在此列。
+      // 库级函数与公开入口在本文件与 import 了本文件的文件里都追不到实参（调用方在
+      // corpus 之外）：留下形参本身，按「来源未知」算。私有类的实例方法与闭包回调（多是
+      // 替身类覆写的接口方法，由产品代码喂数据）的形参不在此列。
       if (call == null &&
           found!.isEmpty &&
-          _isLibraryEntry(_functionOf(scope))) {
+          (_isLibraryEntry(fn) || _isPublicEntry(fn))) {
         found = <AstNode>[fp];
       }
     }
@@ -749,26 +807,32 @@ class _Flow {
         for (final _Unit u in _siteUnits(p))
           for (final MethodInvocation m in u.calls)
             if (_callsNoting(m, p, name)) <AstNode, AstNode>{p: m.argumentList},
-        // 被当值引用（tear-off）的调用点追不到实参：给一份空绑定，形参按来源未知。
-        if (_hasValueReference(p)) const <AstNode, AstNode>{},
+        // 被当值引用（tear-off / 存起来）或外部调用点接收者追不到：给一份空绑定，形参按
+        // tear-off 的接收者 / 来源未知走（[_definitions]）。
+        if (_tearOffs(p).refs.isNotEmpty || _unknownFns.contains(p))
+          const <AstNode, AstNode>{},
       ];
       return out.isEmpty ? <_Bound>[const {}] : out;
     }
     return <_Bound>[const {}];
   }
 
-  /// 具名函数 / 方法 [decl] 在它的调用点文件（[_siteUnits]）里被当值引用过：引用解析到它、
-  /// 却不是 `f(…)` 调用本身（`xs.map(f)`、`final g = f;`、`h.f` / `C.f` 不带括号）。
-  bool _hasValueReference(AstNode decl) => _valueRefs.putIfAbsent(decl, () {
+  /// 具名函数 / 方法 [decl] 在它的调用点文件（[_siteUnits]）里被当值引用的地方：引用解析
+  /// 到它、却不是 `f(…)` 调用本身（`xs.map(f)`、`final g = f;`、`h.f` / `C.f` 不带括号）。
+  /// 作为实参直接传给 `recv.m(…)` 的按闭包算（[_TearOffs.targets] 取 `recv`，与闭包形参
+  /// 来自 target 同口径）；别的（存进字段 / 变量 / Map、`recv` 追不到）按来源未知。不分
+  /// 公开 / 私有：私有包装函数被 tear-off 传出去同样要追。
+  _TearOffs _tearOffs(AstNode decl) => _tearOffCache.putIfAbsent(decl, () {
+    final List<SimpleIdentifier> refs = <SimpleIdentifier>[];
+    final List<Expression> targets = <Expression>[];
+    final List<ArgumentList> invocations = <ArgumentList>[];
+    bool unknown = false;
     final String? name = switch (decl) {
       FunctionDeclaration(:final Token name) => name.lexeme,
       MethodDeclaration(:final Token name) => name.lexeme,
       _ => null,
     };
-    // 只管别的文件能调到的公开入口（公开顶层函数 / static 方法）：私有函数、实例方法当
-    // 回调传出去时形参由框架 / 产品代码喂（`server.listen(_handle)` 的 HttpRequest、
-    // `blocks.where(_expectsNonZeroExit)`），与这条「外部调用方追不到」无关。
-    if (name == null || !_isPublicEntry(decl)) return false;
+    if (name == null) return _noTearOffs;
     for (final _Unit u in _siteUnits(decl)) {
       for (final SimpleIdentifier id in u.identifiers) {
         if (id.name != name) continue;
@@ -794,6 +858,7 @@ class _Flow {
           if (target is! SimpleIdentifier) continue;
           final bool viaPrefix = u.scope.prefixed.containsKey(target.name);
           if (decl is FunctionDeclaration ? !viaPrefix : viaPrefix) continue;
+          if (decl is MethodDeclaration && !decl.isStatic) continue;
         } else {
           if (parent is PrefixedIdentifier &&
               identical(parent.prefix, id) &&
@@ -809,19 +874,135 @@ class _Flow {
             continue;
           }
         }
-        if (_functions(
+        if (!_functions(
           name,
           id,
           target,
         ).any((AstNode f) => identical(f, decl))) {
-          return true;
+          continue;
+        }
+        refs.add(id);
+        final AstNode value = target == null ? id : parent!;
+        final AstNode? args = value.parent is NamedArgument
+            ? value.parent!.parent
+            : value.parent;
+        final AstNode? call = args?.parent;
+        final Expression? recv =
+            args is ArgumentList && call is MethodInvocation
+            ? call.realTarget
+            : null;
+        if (recv != null) {
+          targets.add(recv);
+          continue;
+        }
+        // 传给构造器、存进 `this.字段` 的：追到类体里对该字段的调用 `字段(…)`，按那些调用
+        // 的实参算；字段没被调用过（还被传到别处）就判不了。
+        final List<ArgumentList>? viaField =
+            args is ArgumentList && call is Expression
+            ? _fieldInvocations(call, args, value)
+            : null;
+        if (viaField != null && viaField.isNotEmpty) {
+          invocations.addAll(viaField);
+        } else {
+          unknown = true;
         }
       }
     }
-    return false;
+    return (
+      refs: refs,
+      targets: targets,
+      invocations: invocations,
+      unknown: unknown,
+    );
   });
 
-  final Map<AstNode, bool> _valueRefs = <AstNode, bool>{};
+  final Map<AstNode, _TearOffs> _tearOffCache = <AstNode, _TearOffs>{};
+
+  /// [value]（函数值）是构造调用 [call] 的实参、落到构造器的 `this.F` 形参上时，类体里对
+  /// 字段 F 的调用（`F(…)` / `this.F(…)` / `F.call(…)`）的实参表；不是这种形状返回 null。
+  List<ArgumentList>? _fieldInvocations(
+    Expression call,
+    ArgumentList args,
+    AstNode value,
+  ) {
+    final (ClassDeclaration, ConstructorDeclaration?, ArgumentList)? built =
+        _construction(call, const <AstNode, AstNode>{}, 0);
+    if (built == null || !identical(built.$3, args)) return null;
+    final ConstructorDeclaration? ctor = built.$2;
+    if (ctor == null) return null;
+    final String? label = value.parent is NamedArgument
+        ? (value.parent! as NamedArgument).name.lexeme
+        : null;
+    final int position = label != null
+        ? -1
+        : args.arguments
+              .where((Argument a) => a is! NamedArgument)
+              .toList()
+              .indexOf(value as Argument);
+    String? field;
+    final List<FormalParameter> ps = ctor.parameters.parameters.toList();
+    final List<FormalParameter> positional = <FormalParameter>[
+      for (final FormalParameter fp in ps)
+        if (!fp.isNamed) fp,
+    ];
+    final FormalParameter? fp = label != null
+        ? ps.where((FormalParameter f) => f.name?.lexeme == label).firstOrNull
+        : (position >= 0 && position < positional.length
+              ? positional[position]
+              : null);
+    if (fp is FieldFormalParameter) field = fp.name.lexeme;
+    if (field == null) return null;
+    return <ArgumentList>[
+      for (final MethodInvocation m in _all<MethodInvocation>(built.$1))
+        if (m.methodName.name == field &&
+                (m.realTarget == null || m.realTarget is ThisExpression) ||
+            m.methodName.name == 'call' &&
+                switch (m.realTarget) {
+                  SimpleIdentifier(:final String name) => name == field,
+                  PropertyAccess(
+                    :final Expression? target,
+                    :final SimpleIdentifier propertyName,
+                  ) =>
+                    target is ThisExpression && propertyName.name == field,
+                  _ => false,
+                })
+          m.argumentList,
+      for (final FunctionExpressionInvocation f
+          in _all<FunctionExpressionInvocation>(built.$1))
+        if (switch (f.function) {
+          SimpleIdentifier(:final String name) => name == field,
+          PropertyAccess(
+            :final Expression? target,
+            :final SimpleIdentifier propertyName,
+          ) =>
+            target is ThisExpression && propertyName.name == field,
+          _ => false,
+        })
+          f.argumentList,
+    ];
+  }
+
+  /// [m] 覆写（`@override`）了程序外（`package:` 导入）的类型的成员：经接口由产品代码
+  /// 分派、由产品代码喂数据（替身类实现产品接口），不按名字 / 类去追调用点。超类型里有一个
+  /// 在程序里（测试 helper 自己定义的接口），就仍按公开入口追。
+  bool _overridesExternal(MethodDeclaration m) {
+    if (!m.metadata.any((Annotation a) => a.name.name == 'override')) {
+      return false;
+    }
+    final AstNode? owner = _ownerOf(m);
+    if (owner is! ClassDeclaration) return false;
+    final List<String> supers = <String>[
+      ?owner.extendsClause?.superclass.name.lexeme,
+      for (final NamedType t
+          in owner.withClause?.mixinTypes ?? const <NamedType>[])
+        t.name.lexeme,
+      for (final NamedType t
+          in owner.implementsClause?.interfaces ?? const <NamedType>[])
+        t.name.lexeme,
+    ];
+    return supers.isNotEmpty &&
+        supers.every((String n) => _classes(n, m).isEmpty);
+  }
 
   /// 来源判不了的形参：函数被当值引用过，或是有导入方的别的文件里的公开入口。数据流
   /// 到它就按 Dart 算（[_Origin.unknown]）。
@@ -868,6 +1049,19 @@ class _Flow {
   /// 里的调用点（[_foreign]）按那个文件的作用域解析，解析到的正是 [decl] 才算。
   bool _calls(MethodInvocation m, AstNode decl, String name) {
     if (m.methodName.name != name) return false;
+    if (_foreign(m, decl) && decl is MethodDeclaration && !decl.isStatic) {
+      // 实例方法：接收者追得到构造调用的，按那个类认；追不到的，这个外部调用点喂什么
+      // 判不了，形参按来源未知（[_unknownFns]）。
+      final Expression? target = receiverOf(m);
+      if (target == null) return false;
+      final (ClassDeclaration, ConstructorDeclaration?, ArgumentList)? recv =
+          _construction(target, const <AstNode, AstNode>{}, 0);
+      if (recv == null) {
+        _unknownFns.add(decl);
+        return false;
+      }
+      return identical(recv.$1, _ownerOf(decl));
+    }
     if (_foreign(m, decl)) {
       return _functions(
         name,

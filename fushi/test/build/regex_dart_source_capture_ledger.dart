@@ -45,7 +45,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/helpers/declaration_name.dart': 1,
   'test/helpers/design_predicate_scan.dart': 2,
   'test/helpers/fake_ai_text_completer.dart': 1,
-  'test/helpers/fake_video_subtitle.dart': 1,
   'test/helpers/motion_gate_scan.dart': 1,
   'test/helpers/reader_js_event_source.dart': 2,
   'test/helpers/scratch_root_reach.dart': 1,
@@ -68,9 +67,6 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/media/torrent/torrent_json_utf8_guard_test.dart': 1,
   'test/media/video/ffmpeg_backend_selection_test.dart': 1,
   'test/media/video/session/video_episode_session_guard_test.dart': 3,
-  'test/media/video/subtitle/asr_proofread/subtitle_frame_reference_test.dart':
-      1,
-  'test/media/video/subtitle/asr_proofread/subtitle_song_lyrics_test.dart': 1,
   'test/media/video/video_control_layout_test.dart': 1,
   'test/media/video/video_import_dialog_error_handling_test.dart': 1,
   'test/mining/gal_hook_session_controller_test.dart': 1,

@@ -33,8 +33,11 @@ import 'regex_dart_source_capture_ledger.dart';
 /// 找调用点逐个判——`test/helpers/**` 里扫 workflow YAML / shell / C++ 的 helper，调用方喂的
 /// 是 `.yml` / `.sh` / `.cpp` 就不算，不必逐条豁免；全树都找不到调用点的才按来源未知算。
 /// 调用方在 test/、integration_test/、tool/ 里找（导入方的 `part` 文件一并算）。口径
-/// fail-closed：入口被当值引用（tear-off / 函数值）、或外部调用点落在另一个有导入方的公开
-/// 入口（包装层 helper）体内且实参经它的形参流入，来源都判不了，按 Dart 算。
+/// fail-closed：函数被 tear-off 传给 `recv.m(…)` 按闭包算（形参来自 `recv`），传给构造器存进
+/// 字段的追到类体里对该字段的调用，别的值引用（存变量 / Map）判不了；外部调用点落在另一个
+/// 有导入方的公开入口体内（包装层 helper，链沿调用点 / tear-off 外传；包装层类的字段经构造器
+/// 形参取值同理）；公开类的实例方法在外部调用点接收者追不到类——这些都按 Dart 算。覆写
+/// `package:` 接口的方法（替身类实现产品接口）由产品代码分派喂数据，不当入口追。
 ///
 /// **不在本守卫范围内**（复审 #4785 nit，口径维持「捕获组」）：不带捕获组、只拿
 /// `group(0)` / `stringMatch` 的整段匹配，以及 `hasMatch` / `contains(RegExp)` 一类存在性
@@ -456,13 +459,13 @@ import 'dart:io';
 import '../helpers/h.dart';
 void main() { f(File('.github/workflows/x.yml').readAsStringSync()); }
 """;
-    int hits(Map<String, String> more) {
+    int hits(Map<String, String> more, {String source = helper}) {
       final Map<String, String> files = <String, String>{
         'test/a/a_test.dart': yml,
         ...more,
       };
       return dartSourceRegexCaptures(
-        helper,
+        source,
         path: 'test/helpers/h.dart',
         readFile: (String path) => files[path],
         corpus: <String>['test/helpers/h.dart', ...files.keys],
@@ -548,6 +551,121 @@ class Y {
       }),
       0,
       reason: '同名局部变量与类体内的同名方法不是对它的引用',
+    );
+    // tear-off 按闭包算，不分公开 / 私有 / static / 局部：形参来自 `recv`。
+    for (final String wrapper in <String>[
+      'List<String> _scan(String p) => f(File(p).readAsStringSync());\n'
+          "void main() { _scan('.github/workflows/x.yml'); "
+          "['lib/a.dart'].map(_scan).toList(); }",
+      'class _T { static List<String> scan(String p) => '
+          'f(File(p).readAsStringSync()); }\n'
+          "void main() { _T.scan('.github/workflows/x.yml'); "
+          "['lib/a.dart'].map(_T.scan).toList(); }",
+      'void main() {\n'
+          '  List<String> scan(String p) => f(File(p).readAsStringSync());\n'
+          "  scan('.github/workflows/x.yml');\n"
+          "  ['lib/a.dart'].map(scan).toList();\n"
+          '}',
+    ]) {
+      expect(
+        hits(<String, String>{
+          'test/b/b_test.dart':
+              "import 'dart:io';\nimport '../helpers/h.dart';\n$wrapper\n",
+        }),
+        1,
+        reason: wrapper,
+      );
+    }
+    expect(
+      hits(const <String, String>{
+        'test/helpers/h2.dart': r"""
+import 'dart:io';
+import 'h.dart';
+List<String> _one(String p) => f(File(p).readAsStringSync());
+List<String> g(List<String> ps) => ps.expand(_one).toList();
+List<String> ci() => _one('.github/workflows/y.yml');
+""",
+        'test/b/b_test.dart': r"""
+import '../helpers/h2.dart';
+void main() { g(<String>['lib/a.dart']); }
+""",
+      }),
+      1,
+      reason: '私有包装经公开入口 tear-off 出去：链沿 tear-off 外传到包装层入口',
+    );
+    expect(
+      hits(const <String, String>{
+        'test/helpers/h2.dart': r"""
+import 'dart:io';
+import 'h.dart';
+class W {
+  W(this.p);
+  final String p;
+  List<String> run() => f(File(p).readAsStringSync());
+}
+List<String> ci() => W('.github/workflows/y.yml').run();
+""",
+        'test/b/b_test.dart': r"""
+import '../helpers/h2.dart';
+void main() { W('lib/a.dart').run(); }
+""",
+      }),
+      1,
+      reason: '包装层类：字段经构造器形参取值，外部构造调用方追不到',
+    );
+    expect(
+      hits(const <String, String>{
+        'test/b/b_test.dart': r"""
+import 'dart:io';
+import '../helpers/h.dart';
+class Fake {
+  Fake(this.answer);
+  final List<String> Function(String) answer;
+  List<String> ask() => answer(File('ci.yml').readAsStringSync());
+}
+void main() { Fake(f).ask(); }
+""",
+      }),
+      0,
+      reason: '存进字段的函数值追到类体里对字段的调用（喂 YAML）',
+    );
+    const String instanceHelper = r"""
+class S {
+  List<String> k(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\w+):').allMatches(t)) m[1]!];
+}
+""";
+    expect(
+      hits(const <String, String>{
+        'test/b/b_test.dart': r"""
+import 'dart:io';
+import '../helpers/h.dart';
+void main() { S().k(File('ci.yml').readAsStringSync()); }
+""",
+      }, source: instanceHelper),
+      0,
+      reason: '公开类的实例方法：接收者追到构造的外部调用点逐个绑定（喂 YAML）',
+    );
+    expect(
+      hits(const <String, String>{
+        'test/b/b_test.dart': r"""
+import 'dart:io';
+import '../helpers/h.dart';
+void main() { S().k(File('lib/a.dart').readAsStringSync()); }
+""",
+      }, source: instanceHelper),
+      1,
+      reason: '公开类的实例方法：外部调用点喂 Dart',
+    );
+    expect(
+      hits(const <String, String>{
+        'test/b/b_test.dart': r"""
+import 'dart:io';
+import '../helpers/h.dart';
+void run(dynamic s) { s.k(File('ci.yml').readAsStringSync()); }
+""",
+      }, source: instanceHelper),
+      1,
+      reason: '公开类的实例方法：外部调用点的接收者追不到类，按来源未知',
     );
   });
 
