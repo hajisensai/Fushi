@@ -181,6 +181,7 @@ void main() {
           'reader_settings_panel_side': const PortableSettingValue('s:b', 300),
           'theme_tint_app_logo': const PortableSettingValue('s:v', 0),
         },
+        nowMs: 1000000,
       );
       expect(adopt.keys.toSet(), <String>{
         'custom_themes',
@@ -192,6 +193,7 @@ void main() {
       final Map<String, PortableSettingValue> adopt = settingsToAdopt(
         local: <String, PortableSettingValue>{'custom_themes': newer},
         remote: <String, PortableSettingValue>{'custom_themes': old},
+        nowMs: 1000000,
       );
       expect(adopt, isEmpty);
     });
@@ -206,11 +208,17 @@ void main() {
         entries: <String, PortableSettingValue>{'custom_themes': newer},
       );
       expect(
-        foldSettingsSnapshots(<SettingsSnapshot>[a, b])['custom_themes'],
+        foldSettingsSnapshots(<SettingsSnapshot>[
+          a,
+          b,
+        ], nowMs: 1000000)['custom_themes'],
         newer,
       );
       expect(
-        foldSettingsSnapshots(<SettingsSnapshot>[b, a])['custom_themes'],
+        foldSettingsSnapshots(<SettingsSnapshot>[
+          b,
+          a,
+        ], nowMs: 1000000)['custom_themes'],
         newer,
       );
     });

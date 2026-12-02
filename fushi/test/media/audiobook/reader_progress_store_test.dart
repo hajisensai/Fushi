@@ -945,6 +945,75 @@ void main() {
       expect((await repo.findByBookUid('z'))!.sectionIndex, 2);
     });
   });
+
+  // BUG-5655 复审：落库闭包交给数据库事务后，数据库对象就算截留了它（库外子类覆写
+  // transaction——那是 `@nonVirtual` 的分析错误，这里故意压掉来造运行期截获），也只能在那次
+  // 事务里跑一次，重放写不进库。
+  group('transaction action is single-use', () {
+    late _HoldingDatabase holding;
+    late ReaderProgressStore held;
+
+    setUp(() {
+      holding = _HoldingDatabase();
+      held = ReaderProgressStore(holding);
+    });
+
+    tearDown(() async {
+      await holding.close();
+    });
+
+    LocalProgressWrite at(int section) => LocalProgressWrite(
+      bookUid: 'held',
+      sectionIndex: section,
+      normCharOffset: 0,
+      charAnchor: ReaderCharAnchor.unmeasured,
+    );
+
+    test('a held commit action cannot replay its write', () async {
+      await held.commit(at(1));
+      await held.commit(at(2));
+      expect((await held.findByBookUid('held'))!.sectionIndex, 2);
+
+      // 截留下来的是第一次提交（section 1）的 action：重放会把位置写回 1。
+      await expectLater(
+        holding.replay(0),
+        throwsA(isA<ReaderProgressActionReplayed>()),
+      );
+      expect((await held.findByBookUid('held'))!.sectionIndex, 2);
+    });
+
+    test('a held commitAll action cannot replay its batch', () async {
+      await held.commitAll(<ReaderProgressWrite>[at(1)]);
+      await held.commit(at(2));
+      await expectLater(
+        holding.replay(0),
+        throwsA(isA<ReaderProgressActionReplayed>()),
+      );
+      expect((await held.findByBookUid('held'))!.sectionIndex, 2);
+    });
+  });
+}
+
+/// 截留每个事务 action 的库（运行期截获的样子），[replay] 在事务外重放第 [index] 个。
+final class _HoldingDatabase extends FushiDatabase {
+  _HoldingDatabase() : super.forTesting(NativeDatabase.memory());
+
+  final List<Future<Object?> Function()> _held = <Future<Object?> Function()>[];
+
+  // 故意造运行期截获：FushiDatabase.transaction 是 @nonVirtual，正常代码覆写它是分析错误。
+  // 诊断报在成员名 token 上（analyzer 的 best_practices_verifier 用 `.at(nameToken)`），
+  // ignore 只管紧接的下一行，所以写在签名行正上方而不是 `@override` 上方。
+  @override
+  // ignore: invalid_override_of_non_virtual_member
+  Future<T> transaction<T>(
+    Future<T> Function() action, {
+    bool requireNew = false,
+  }) {
+    _held.add(action);
+    return super.transaction<T>(action, requireNew: requireNew);
+  }
+
+  Future<Object?> replay(int index) async => _held[index]();
 }
 
 /// 一种阅读器的坐标：库里一行怎么换成它的锚、开书分数、没动过时它报告的锚。

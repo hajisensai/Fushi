@@ -190,7 +190,7 @@ finish() {
       (cd fushi/android && sh ./gradlew --stop) > /dev/null 2>&1
     fi
   fi
-  wp_work_end "$state"
+  wp_work_end "$state" "$1"
   cat "$log"
   exit "$1"
 }

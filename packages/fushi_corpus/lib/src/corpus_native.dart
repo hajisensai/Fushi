@@ -105,37 +105,59 @@ typedef _SplitDart =
 /// fushi_corpus 的 `fcorp_*` 绑定（每个 isolate 一份，首次访问时 lookup）。
 final class CorpusNative {
   CorpusNative._(this._lib)
-    : _open = _lib.library.lookupFunction<_OpenC, _OpenDart>('fcorp_open'),
-      _close = _lib.library.lookupFunction<_CloseC, _CloseDart>('fcorp_close'),
-      _put = _lib.library.lookupFunction<_PutC, _PutDart>('fcorp_put'),
-      _remove = _lib.library.lookupFunction<_RemoveC, _RemoveDart>(
+    : _open = NativeFn(
+        'fcorp_open',
+        (String s) => _lib.library.lookupFunction<_OpenC, _OpenDart>(s),
+      ),
+      _close = NativeFn(
+        'fcorp_close',
+        (String s) => _lib.library.lookupFunction<_CloseC, _CloseDart>(s),
+      ),
+      _put = NativeFn(
+        'fcorp_put',
+        (String s) => _lib.library.lookupFunction<_PutC, _PutDart>(s),
+      ),
+      _remove = NativeFn(
         'fcorp_remove',
+        (String s) => _lib.library.lookupFunction<_RemoveC, _RemoveDart>(s),
       ),
-      _removeKinds = _lib.library
-          .lookupFunction<_RemoveKindsC, _RemoveKindsDart>(
-            'fcorp_remove_kinds',
-          ),
-      _docs = _lib.library.lookupFunction<_DocsC, _DocsDart>('fcorp_docs'),
-      _export = _lib.library.lookupFunction<_ExportC, _ExportDart>(
+      _removeKinds = NativeFn(
+        'fcorp_remove_kinds',
+        (String s) =>
+            _lib.library.lookupFunction<_RemoveKindsC, _RemoveKindsDart>(s),
+      ),
+      _docs = NativeFn(
+        'fcorp_docs',
+        (String s) => _lib.library.lookupFunction<_DocsC, _DocsDart>(s),
+      ),
+      _export = NativeFn(
         'fcorp_export',
+        (String s) => _lib.library.lookupFunction<_ExportC, _ExportDart>(s),
       ),
-      _stats = _lib.library.lookupFunction<_BytesOutC, _BytesOutDart>(
+      _stats = NativeFn(
         'fcorp_stats',
+        (String s) => _lib.library.lookupFunction<_BytesOutC, _BytesOutDart>(s),
       ),
-      _query = _lib.library.lookupFunction<_QueryC, _QueryDart>('fcorp_query'),
-      _split = _lib.library.lookupFunction<_SplitC, _SplitDart>('fcorp_split');
+      _query = NativeFn(
+        'fcorp_query',
+        (String s) => _lib.library.lookupFunction<_QueryC, _QueryDart>(s),
+      ),
+      _split = NativeFn(
+        'fcorp_split',
+        (String s) => _lib.library.lookupFunction<_SplitC, _SplitDart>(s),
+      );
 
   final FushiCorpus _lib;
-  final _OpenDart _open;
-  final _CloseDart _close;
-  final _PutDart _put;
-  final _RemoveDart _remove;
-  final _RemoveKindsDart _removeKinds;
-  final _DocsDart _docs;
-  final _ExportDart _export;
-  final _BytesOutDart _stats;
-  final _QueryDart _query;
-  final _SplitDart _split;
+  final NativeFn<_OpenDart> _open;
+  final NativeFn<_CloseDart> _close;
+  final NativeFn<_PutDart> _put;
+  final NativeFn<_RemoveDart> _remove;
+  final NativeFn<_RemoveKindsDart> _removeKinds;
+  final NativeFn<_DocsDart> _docs;
+  final NativeFn<_ExportDart> _export;
+  final NativeFn<_BytesOutDart> _stats;
+  final NativeFn<_QueryDart> _query;
+  final NativeFn<_SplitDart> _split;
 
   static CorpusNative? _instance;
 
@@ -170,10 +192,7 @@ final class FushiCorpusIndex {
     return using((Arena arena) {
       final Pointer<Uint8> dirPtr = _copy(arena, dir);
       final Pointer<Pointer<Void>> out = arena<Pointer<Void>>();
-      native._lib.calls.check(
-        'fcorp_open($directory)',
-        native._open(dirPtr, dir.length, out),
-      );
+      native._lib.calls.check(native._open, (f) => f(dirPtr, dir.length, out));
       return FushiCorpusIndex._(native, out.value);
     });
   }
@@ -192,8 +211,8 @@ final class FushiCorpusIndex {
     final Uint8List doc = encodeCorpusDocument(document);
     using((Arena arena) {
       _native._lib.calls.check(
-        'fcorp_put(${document.kind.name}:${document.key}#${document.part})',
-        _native._put(
+        _native._put,
+        (f) => f(
           _handle,
           _copy(arena, doc),
           doc.length,
@@ -209,8 +228,8 @@ final class FushiCorpusIndex {
     final Uint8List k = utf8.encode(key);
     return using((Arena arena) {
       return _native._lib.calls.check(
-        'fcorp_remove',
-        _native._remove(
+        _native._remove,
+        (f) => f(
           _handle,
           kind.code,
           _copy(arena, k),
@@ -225,27 +244,21 @@ final class FushiCorpusIndex {
   /// 删除这些 kind 的全部文档（「重建索引」）。返回删掉的文档数。
   int removeKinds(Iterable<CorpusSourceKind> kinds) {
     return _native._lib.calls.check(
-      'fcorp_remove_kinds',
-      _native._removeKinds(_handle, CorpusSourceKind.maskOf(kinds)),
+      _native._removeKinds,
+      (f) => f(_handle, CorpusSourceKind.maskOf(kinds)),
     );
   }
 
   /// 文档清单（[kind] / [key] 过滤）。
   List<CorpusDocInfo> docs({CorpusSourceKind? kind, String? key}) {
     final Uint8List k = utf8.encode(key ?? '');
-    final String json = _bytesOut('fcorp_docs', (
+    final String json = _bytesOut(_native._docs, (
+      f,
       Pointer<Pointer<Uint8>> out,
       Pointer<Size> len,
       Arena arena,
     ) {
-      return _native._docs(
-        _handle,
-        kind?.code ?? -1,
-        _copy(arena, k),
-        k.length,
-        out,
-        len,
-      );
+      return f(_handle, kind?.code ?? -1, _copy(arena, k), k.length, out, len);
     });
     return <CorpusDocInfo>[
       for (final Object? raw in jsonDecode(json) as List<Object?>)
@@ -258,16 +271,9 @@ final class FushiCorpusIndex {
     final Uint8List k = utf8.encode(key);
     final Uint8List bytes = using(
       (Arena arena) => _native._lib.calls.callBytes(
-        'fcorp_export',
-        (Pointer<Pointer<Uint8>> out, Pointer<Size> len) => _native._export(
-          _handle,
-          kind.code,
-          _copy(arena, k),
-          k.length,
-          part,
-          out,
-          len,
-        ),
+        _native._export,
+        (f, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
+            f(_handle, kind.code, _copy(arena, k), k.length, part, out, len),
       ),
     );
     return bytes.isEmpty ? null : decodeCorpusDocument(bytes);
@@ -275,9 +281,9 @@ final class FushiCorpusIndex {
 
   CorpusStats stats() {
     final String json = _bytesOut(
-      'fcorp_stats',
-      (Pointer<Pointer<Uint8>> out, Pointer<Size> len, Arena arena) =>
-          _native._stats(_handle, out, len),
+      _native._stats,
+      (f, Pointer<Pointer<Uint8>> out, Pointer<Size> len, Arena arena) =>
+          f(_handle, out, len),
     );
     return CorpusStats.fromJson(jsonDecode(json) as Map<String, Object?>);
   }
@@ -305,26 +311,31 @@ final class FushiCorpusIndex {
     if (matchAll) w.u8(1);
     final Uint8List q = w.takeBytes();
     final String json = _bytesOut(
-      'fcorp_query',
-      (Pointer<Pointer<Uint8>> out, Pointer<Size> len, Arena arena) =>
-          _native._query(_handle, _copy(arena, q), q.length, out, len),
+      _native._query,
+      (f, Pointer<Pointer<Uint8>> out, Pointer<Size> len, Arena arena) =>
+          f(_handle, _copy(arena, q), q.length, out, len),
     );
     return CorpusQueryResult.fromJson(jsonDecode(json) as Map<String, Object?>);
   }
 
   /// 只给测试：释放句柄。调用方保证再没有任何 isolate 用它。
-  void close() => _native._close(_handle);
+  void close() => _native._close.fn(_handle);
 
-  String _bytesOut(
-    String op,
-    int Function(Pointer<Pointer<Uint8>> out, Pointer<Size> len, Arena arena)
+  String _bytesOut<F extends Object>(
+    NativeFn<F> fn,
+    int Function(
+      F f,
+      Pointer<Pointer<Uint8>> out,
+      Pointer<Size> len,
+      Arena arena,
+    )
     call,
   ) => using(
     (Arena arena) => utf8.decode(
       _native._lib.calls.callBytes(
-        op,
-        (Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
-            call(out, len, arena),
+        fn,
+        (F f, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
+            call(f, out, len, arena),
       ),
     ),
   );
@@ -341,9 +352,9 @@ List<({int start, int end})> splitCorpusSentences(
   final Uint8List bytes = utf8.encode(text);
   final Uint8List reply = using(
     (Arena arena) => native._lib.calls.callBytes(
-      'fcorp_split',
-      (Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
-          native._split(_copy(arena, bytes), bytes.length, maxUnits, out, len),
+      native._split,
+      (f, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
+          f(_copy(arena, bytes), bytes.length, maxUnits, out, len),
     ),
   );
   final ByteData data = ByteData.sublistView(reply);

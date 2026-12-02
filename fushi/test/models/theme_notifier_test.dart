@@ -23,7 +23,7 @@ FushiDatabase _testDb() {
   return FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 }
 
-class _DesignSystemMigrationRaceDatabase extends FushiDatabase {
+final class _DesignSystemMigrationRaceDatabase extends FushiDatabase {
   _DesignSystemMigrationRaceDatabase()
     : super.forTesting(DatabaseConnection(NativeDatabase.memory()));
 

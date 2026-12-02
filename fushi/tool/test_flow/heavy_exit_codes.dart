@@ -50,6 +50,16 @@ const int kHeavyUnavailableExit = 71;
 /// changes nothing until the nodes or the options do.
 const int kHeavyUnplaceableExit = 72;
 
+/// The run exited 0, but the working tree it started on had changed when
+/// it ended (or could no longer be fingerprinted): no verdict, not
+/// remembered (heavy_result_cache.dart heavySettledExit). Run it again on
+/// a tree nobody edits meanwhile.
+const int kHeavyTreeChangedExit = 73;
+
+/// The checkout the run started in (or its `.git`) was gone when it ended:
+/// failed, whatever the command said, never remembered.
+const int kHeavyTreeGoneExit = 74;
+
 /// --wait-max-min ran out, or the scheduler predicts it would (the worktree
 /// / native library lock waits included). Queue it again later.
 const int kHeavyHopelessExit = 75;
@@ -103,6 +113,18 @@ const List<HeavyExitCode> kHeavyExitCodes = <HeavyExitCode>[
         '`--workers` / `--no-local`、远端没有快照、Flutter 版本不同，或都失败过）。'
         '**不是等不完，重排也没用**，改节点或参数才行',
     '`DIST ...: NOT RUN - no node can run it: ...`',
+  ),
+  HeavyExitCode(
+    kHeavyTreeChangedExit,
+    '命令退 0，但运行结束时工作树内容与开始时不同（或已无法取指纹）：**无结论，不算绿**，'
+        '不进绿结果缓存；别人不改这棵树时重跑',
+    '`heavy: the working tree changed while <命令> ran ...`',
+  ),
+  HeavyExitCode(
+    kHeavyTreeGoneExit,
+    '运行结束时起跑的 checkout（或其 `.git`）已不在：**判失败**，'
+        '不管命令自己说了什么，不进缓存',
+    '`heavy: the checkout <路径> is gone ...`',
   ),
   HeavyExitCode(
     kHeavyHopelessExit,

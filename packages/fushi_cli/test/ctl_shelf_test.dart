@@ -77,6 +77,7 @@ const OpSpec _download = OpSpec.raw(
   method: 'GET',
   pattern: '/api/admin/things/:id/download',
   summary: 'Download a thing.',
+  params: <OpParam>[_id],
 );
 
 const OpSpec _proxy = OpSpec.raw(

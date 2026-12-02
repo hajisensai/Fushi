@@ -165,18 +165,25 @@ final class _FfmFpMatch extends Struct {
 class AudioFingerprinter {
   AudioFingerprinter._(FushiMusic lib) : _lib = lib {
     try {
-      _version = lib.library.lookupFunction<_VersionC, _VersionDart>(
+      _version = NativeFn(
         'ffm_fp_version',
+        (String s) => lib.library.lookupFunction<_VersionC, _VersionDart>(s),
       );
-      _itemMs = lib.library.lookupFunction<_ItemMsC, _ItemMsDart>(
+      _itemMs = NativeFn(
         'ffm_fp_item_ms',
+        (String s) => lib.library.lookupFunction<_ItemMsC, _ItemMsDart>(s),
       );
-      _compute = lib.library.lookupFunction<_ComputeC, _ComputeDart>(
+      _compute = NativeFn(
         'ffm_fp_compute',
+        (String s) => lib.library.lookupFunction<_ComputeC, _ComputeDart>(s),
       );
-      _align = lib.library.lookupFunction<_AlignC, _AlignDart>('ffm_fp_align');
-      _encode = lib.library.lookupFunction<_EncodeC, _EncodeDart>(
+      _align = NativeFn(
+        'ffm_fp_align',
+        (String s) => lib.library.lookupFunction<_AlignC, _AlignDart>(s),
+      );
+      _encode = NativeFn(
         'ffm_fp_acoustid_encode',
+        (String s) => lib.library.lookupFunction<_EncodeC, _EncodeDart>(s),
       );
     } on ArgumentError catch (e) {
       throw lib.missingSymbols('fingerprint', e);
@@ -184,11 +191,11 @@ class AudioFingerprinter {
   }
 
   final FushiMusic _lib;
-  late final _VersionDart _version;
-  late final _ItemMsDart _itemMs;
-  late final _ComputeDart _compute;
-  late final _AlignDart _align;
-  late final _EncodeDart _encode;
+  late final NativeFn<_VersionDart> _version;
+  late final NativeFn<_ItemMsDart> _itemMs;
+  late final NativeFn<_ComputeDart> _compute;
+  late final NativeFn<_AlignDart> _align;
+  late final NativeFn<_EncodeDart> _encode;
 
   static AudioFingerprinter? _instance;
 
@@ -201,10 +208,10 @@ class AudioFingerprinter {
       AudioFingerprinter._(lib);
 
   /// 声纹算法 / 对齐判据版本；缓存按它失效。
-  int get version => _version();
+  int get version => _version.fn();
 
   /// 一个声纹项的时长（毫秒）。
-  double get itemMs => _itemMs();
+  double get itemMs => _itemMs.fn();
 
   /// 交错 s16 PCM → 声纹（每项一个 32 位字）。
   Uint32List compute(
@@ -220,8 +227,8 @@ class AudioFingerprinter {
     try {
       if (pcm.isNotEmpty) input.asTypedListOutOfLine(pcm.length).setAll(0, pcm);
       final NativeCallException? failed = _lib.calls.failure(
-        'ffm_fp_compute',
-        _compute(input, pcm.length, sampleRate, channels, outPtr, outLen),
+        _compute,
+        (f) => f(input, pcm.length, sampleRate, channels, outPtr, outLen),
       );
       if (failed != null) throw AudioFingerprintFormatError.of(failed);
       final int len = outLen.value;
@@ -259,8 +266,8 @@ class AudioFingerprinter {
         input.asTypedListOutOfLine(fingerprint.length).setAll(0, fingerprint);
       }
       final NativeCallException? failed = _lib.calls.failure(
-        'ffm_fp_acoustid_encode',
-        _encode(input, fingerprint.length, outPtr, outLen),
+        _encode,
+        (f) => f(input, fingerprint.length, outPtr, outLen),
       );
       if (failed != null) throw AudioFingerprintFormatError.of(failed);
       final int len = outLen.value;
@@ -313,8 +320,8 @@ class AudioFingerprinter {
       }
       final int minItems = (minMatch.inMicroseconds / 1000 / itemMs).ceil();
       final NativeCallException? failed = _lib.calls.failure(
-        'ffm_fp_align',
-        _align(n, needle.length, h, haystack.length, minItems, out),
+        _align,
+        (f) => f(n, needle.length, h, haystack.length, minItems, out),
       );
       if (failed != null) throw AudioFingerprintFormatError.of(failed);
       final _FfmFpMatch m = out.ref;
