@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -20,12 +21,15 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 视频模块页头的手机遥控按钮：只在探到可遥控的已配对电脑时出现；本机做互联
 /// host 时不出现；配对清单变化时重探（不在 build 里探）。harness 与
 /// `home_video_filter_empty_test.dart` 同形。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 

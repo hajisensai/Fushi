@@ -32,6 +32,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
 
 class _TestAppModel extends AppModel {
   _TestAppModel(PlatformServices platformServices, this._db)
@@ -165,12 +166,13 @@ void main() {
     );
     final VideoFushiTestHooks hooks =
         tester.state(find.byType(VideoFushiPage)) as VideoFushiTestHooks;
-    for (int round = 0; round < 40 && !hooks.debugLoadFailed; round++) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      () => hooks.debugLoadFailed,
+      what: 'hooks.debugLoadFailed',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     final ({String? source, int cueCount})? loaded =
         hooks.debugLastLoadSubtitle;
     expect(loaded, isNotNull, reason: '载入应已越过字幕判定（_applyLoad 入口）');

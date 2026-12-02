@@ -98,7 +98,11 @@
       } else {
         chrome.storage.local.get(SETTING_KEY, fromStored);
       }
-    } catch (_) { fallback(); }
+    } catch (_) {
+      // 扩展被重载 / 更新后旧内容脚本的上下文失效，chrome.storage 同步抛
+      // 「Extension context invalidated」；此时读不到存储，按 manifest 缺省值走。
+      fallback();
+    }
   }
   function teardownAll() {
     endOverlayDrag(false);

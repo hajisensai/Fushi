@@ -1086,11 +1086,16 @@ class AggregateSyncService {
   /// each list is projected to the keyed map the fold expects, MAX-/union-ed,
   /// then flattened back to a row list. Commutative and idempotent because the
   /// underlying folds are.
+  ///
+  /// [nowMs] 是跨设备时间戳纪律（[syncStampNewer] / [capFutureSyncStamp]）的「现在」，
+  /// 缺省取墙钟；同一次折叠内所有家族同一口径。
   @visibleForTesting
   static AggregateSnapshot mergeSnapshots(
     AggregateSnapshot local,
-    AggregateSnapshot remote,
-  ) {
+    AggregateSnapshot remote, {
+    int? nowMs,
+  }) {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     // 收藏 + 删除墓碑的并集与仲裁（互联完整支持批次：取消收藏跨端传播）。
     final ({
       List<FavoriteWordRecord> favorites,
@@ -1140,10 +1145,12 @@ class AggregateSyncService {
       union: AggregateMergeService.mergeStudySegments(
         local.studySegments,
         remote.studySegments,
+        nowMs: now,
       ).values,
       tombstones: AggregateMergeService.mergeStudyTombstones(
         local.studySegmentTombstones,
         remote.studySegmentTombstones,
+        nowMs: now,
       ),
     );
     // v128 浏览器历史（url 并集）/ 书签（uid LWW）+ 各自墓碑仲裁。
@@ -1156,18 +1163,23 @@ class AggregateSyncService {
       tombstones: webTombstoneMap(<AggregateTombstoneRecord>[
         ...local.webHistoryTombstones,
         ...remote.webHistoryTombstones,
-      ]),
+      ], nowMs: now),
     );
     final ({
       List<WebBookmarkRecord> bookmarks,
       List<AggregateTombstoneRecord> tombstones,
     })
     bookmarksArb = arbitrateWebBookmarks(
-      union: mergeWebBookmarks(local.webBookmarks, remote.webBookmarks),
+      union: mergeWebBookmarks(
+        local.webBookmarks,
+        remote.webBookmarks,
+        nowMs: now,
+      ),
       tombstones: webTombstoneMap(<AggregateTombstoneRecord>[
         ...local.webBookmarkTombstones,
         ...remote.webBookmarkTombstones,
-      ]),
+      ], nowMs: now),
+      nowMs: now,
     );
     return AggregateSnapshot(
       webHistory: historyArb.entries,

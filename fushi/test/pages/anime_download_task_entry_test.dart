@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart'
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 
 class _AppModel extends AppModel {
   _AppModel(this.store) : super(testPlatformServices());
@@ -91,13 +92,7 @@ void main() {
       await pumpAdapter(tester, store, (value) => tasks = value);
 
       Future<void> awaitTasks(bool Function() ready) async {
-        for (int i = 0; i < 50 && !ready(); i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
-          );
-          await tester.pump();
-        }
-        expect(ready(), isTrue);
+        await pumpRealUntil(tester, ready, what: 'ready()');
       }
 
       await tester.runAsync(() => store.save(game));

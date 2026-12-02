@@ -27,6 +27,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/real_until.dart';
 
 // 反馈 ecNgkRQcTk：云盘同步里未下载的漫画（`<title>.manga.zip`）以「远端 · 未下载」
 // 占位卡出现在**书籍**书架而不是漫画书架。本文件走真实 [CloudRemoteBookClient]
@@ -167,15 +168,11 @@ void main() {
     InterconnectDownloadTask? finished;
     await tester.runAsync(() async {
       await tester.tap(card);
-      final Stopwatch watch = Stopwatch()..start();
-      while (watch.elapsed < const Duration(seconds: 15)) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+      await untilReal(() {
         final InterconnectDownloadTask? task = manager.tasks[taskId];
-        if (task != null && !task.isRunning) {
-          finished = task;
-          break;
-        }
-      }
+        return task != null && !task.isRunning;
+      }, what: '下载任务结束');
+      finished = manager.tasks[taskId];
     });
     await tester.pumpAndSettle();
     // 落地后的远端清单重载（去重）是真实 DB IO：先让 FakeAsync 把它排上，再给真时钟跑完。

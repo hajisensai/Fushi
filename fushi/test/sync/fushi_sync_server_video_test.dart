@@ -360,6 +360,7 @@ class _FakeLibraryService
     videoPlayback[id] = VideoPlaybackSyncState.merge(
       videoPlayback[id] ?? const VideoPlaybackSyncState(),
       incoming,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
   }
 }

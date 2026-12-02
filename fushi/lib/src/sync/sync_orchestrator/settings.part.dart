@@ -48,12 +48,18 @@ extension _SyncOrchestratorSettings on SyncOrchestrator {
       }
     }
 
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final Map<String, PortableSettingValue> adopt = settingsToAdopt(
       local: await loadLocalPortableSettings(_db),
-      remote: foldSettingsSnapshots(peers),
+      remote: foldSettingsSnapshots(peers, nowMs: nowMs),
+      nowMs: nowMs,
     );
     if (adopt.isNotEmpty) {
-      report.settingsImported += await applyAdoptedSettings(_db, adopt);
+      report.settingsImported += await applyAdoptedSettings(
+        _db,
+        adopt,
+        nowMs: nowMs,
+      );
     }
 
     // 采纳之后再拍本机快照：发出去的是合并后的结果，对端下一轮看到的就是一致的值。

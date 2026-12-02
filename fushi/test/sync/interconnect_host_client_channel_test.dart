@@ -11,6 +11,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import '../helpers/refuse_connect_client.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-4403 步骤 11：[InterconnectHostClient] 收到共享 host 通道上——GET 与 POST
 /// 共用同一套选路、per-peer 凭据、钉扎闸与 client 生命周期。
@@ -296,9 +297,7 @@ void main() {
       onError: (Object e) => e,
     );
     // 让请求真正发出去。
-    for (int i = 0; i < 20 && built.isEmpty; i++) {
-      await Future<void>.delayed(Duration.zero);
-    }
+    await untilReal(() => built.isNotEmpty, what: 'built.isNotEmpty');
     expect(built, hasLength(1));
 
     client.cancelPending();

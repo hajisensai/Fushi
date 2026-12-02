@@ -26,6 +26,7 @@ import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_transport.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/ai/web_search.dart';
+import '../../helpers/real_until.dart';
 
 class _UnusedRef implements WidgetRef {
   @override
@@ -1288,9 +1289,7 @@ void main() {
       );
       final AiAgentController c = scripted(llm, mcp: mcp);
       final Future<AiAgentSendResult> sent = c.send('你好');
-      for (int i = 0; i < 200 && connects == 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
+      await untilReal(() => connects != 0, what: 'connects != 0');
       expect((connects, c.sending, c.running), (1, true, false));
 
       c.cancel();
@@ -1333,9 +1332,7 @@ void main() {
       final _ScriptedLlm llm = _ScriptedLlm()..gate = Completer<void>();
       final AiAgentController c = scripted(llm);
       final Future<AiAgentSendResult> sent = c.send('把字幕调大');
-      for (int i = 0; i < 200 && llm.requests == 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
+      await untilReal(() => llm.requests != 0, what: 'llm.requests != 0');
       expect(llm.requests, 1);
       await db.close();
       llm.gate!.complete();
