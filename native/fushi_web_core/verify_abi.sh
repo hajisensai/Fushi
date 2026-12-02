@@ -5,8 +5,13 @@
 # 构建脚本自己只断言「文件存在」，而 FFI 的失败形态恰恰是「文件在、符号不在」：
 # iOS 上 -force_load / dead-strip / strip 任何一环不对，符号会被静默去掉，
 # `DynamicLibrary.process().lookup` 抛 ArgumentError → 运行时 NativeLibraryUnavailableError，而 CI 全绿。
-# 期望集直接取自 packages/fushi_web_core/lib/src/ffi/fushi_web_core_bindings.dart 的 lookup 名，
-# 所以 lib.rs 与绑定新增符号时这里自动跟上，不用手改清单。
+# 期望集只在一处派生、与产物导出表的求差也只在那里做：`tool/native_crates.py abi-verify fushi_web_core`（期望集同 `abi-expected`：绑定包 lib/ 下的 '<前缀>_*' 字面量
+# ∪ spec 设了 exportsPrefix 时 NativeCalls.commonSymbolsOf 用插值查的 <p>_free_bytes / _free_string / _last_error
+# ∪ 登记表 linked_symbols 的链入符号）。`python tool/native_crates.py check`（每个 PR 的 guards）拿同一个
+# 集合核对 Rust 源码（每个名字都要是本 crate 的 #[no_mangle] extern "C" fn / ffi_exports! 条目或登记的链入符号），
+# 所以「绑定点名了没导出的符号」不用等构建出产物才红。本脚本只用 nm 抽出产物的导出名交给 abi-verify，
+# 不自己扫绑定、也不自己 sort / comm（shell 的 sort 按 locale 排、期望集按码位排，macOS en_US.UTF-8 上
+# comm 曾把导出了的 ffc_crypto_aes_cbc_* 报成缺失；check 守着这两条）。
 #
 # 用法: verify_abi.sh <ELF .so | Mach-O dylib/可执行文件> [nm-binary]
 #   nm-binary 缺省 `nm`；Android 交叉产物用 NDK 的 llvm-nm 更稳。
@@ -16,37 +21,27 @@ BIN="${1:?usage: verify_abi.sh <binary> [nm-binary]}"
 NM="${2:-nm}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BINDINGS="$SCRIPT_DIR/../../packages/fushi_web_core/lib/src/ffi/fushi_web_core_bindings.dart"
 
 [[ -f "$BIN" ]] || { echo "::error::artifact not found: $BIN" >&2; exit 1; }
-[[ -f "$BINDINGS" ]] || { echo "::error::bindings not found: $BINDINGS" >&2; exit 1; }
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-grep -oE "'fwc_[a-z0-9_]+'" "$BINDINGS" | tr -d "'" | sort -u > "$work/expected.txt"
-expected_count="$(wc -l < "$work/expected.txt" | tr -d ' ')"
-echo "fwc_* symbols looked up by the Dart bindings: $expected_count"
-# 扫描规模哨兵：正则被绑定文件的格式改写打断时，期望集会塌成 0 条，「全都导出了」
-# 恒真。下界取当前 27 个（广告拦截 + 章末广告页 + 正文提取 / 连载会话）里的保守值 20；
-# 真删符号是破坏性 ABI 变更，应当同时改这里。
-if [[ "$expected_count" -lt 20 ]]; then
-  echo "::error title=ABI symbol extraction collapsed::只从绑定里解析出 $expected_count 个 fwc_* 名（<20），正则失效或绑定被大改，不能当通过。" >&2
-  exit 1
-fi
+# 期望集与求差：见文件头。abi-verify 自己判扫描塌缩（集合里没有本库的 abi_symbol 就退 1），这里不另设下界。
+PY=""
+for candidate in python3 python; do
+  if "$candidate" -c '' 2>/dev/null; then PY="$candidate"; break; fi
+done
+[[ -n "$PY" ]] || { echo "::error::python3 not found (tool/native_crates.py abi-verify checks the artifact against the expected symbol set)" >&2; exit 1; }
 
 case "$(file -b "$BIN")" in
   ELF*) "$NM" -D --defined-only "$BIN" | awk '{ print $NF }' > "$work/raw.txt" ;;
   Mach-O*) "$NM" -gU "$BIN" | awk '{ print $NF }' | sed 's/^_//' > "$work/raw.txt" ;;
   *) echo "::error::unsupported binary format: $(file -b "$BIN")" >&2; exit 1 ;;
 esac
-grep -E '^fwc_' "$work/raw.txt" | sort -u > "$work/exported.txt" || true
-
-missing="$(comm -23 "$work/expected.txt" "$work/exported.txt")"
-if [[ -n "$missing" ]]; then
-  echo "::error title=fushi_web_core C ABI symbols missing::$BIN 没有导出：$(echo "$missing" | tr '\n' ' ')" >&2
-  exit 1
-fi
+# 求差在 abi-verify 里按集合做（不靠任何排序）：缺符号时它打 ::error 并退 1（set -e 随之退出），
+# 否则打印期望集大小。
+expected_count="$("$PY" "$SCRIPT_DIR/../../tool/native_crates.py" abi-verify fushi_web_core --artifact "$BIN" < "$work/raw.txt")"
 # Mach-O LINKEDIT 对齐：按 dyld 的真实规则判（macOS 27.2 的 dyld-27102 反汇编所得，
 # mach_o::Header 的 LINKEDIT 布局校验；开源的 dyld-1378 还没有字符串表这条）：
 #   * 64 位 Mach-O 的每块非空 LINKEDIT 内容（符号表、字符串表、间接符号表、重定位、

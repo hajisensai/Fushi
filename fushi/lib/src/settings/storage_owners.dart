@@ -26,6 +26,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
     show kVideoSubtitleJobTree;
 import 'package:fushi_engine/sync/interconnect_file_box_prune.dart'
     show InterconnectSyncDataUsage, measureInterconnectSyncData;
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -1189,7 +1190,9 @@ class LocalTtsEnginesStorageOwner extends StorageAreaOwner
       for (final LocalTtsEngineRef engine in engines())
         if (engine.installDir() case final String dir
             when engine.canDeleteFiles() &&
-                roots.any((String root) => p.isWithin(root, dir)))
+                roots.any(
+                  (String root) => PathContainment.local(root).contains(dir),
+                ))
           StorageClaim(
             id: dir,
             label: engine.label,

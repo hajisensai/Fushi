@@ -36,15 +36,20 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4991 条。点号进各自文件。
+> 共 4996 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5776](bugs/BUG-5776-ffi-error-label-detached-from-lookup.md) | 🚧 | 🚧 | FFI 报错标签与实际调用的绑定函数分开写，能错配成另一个真实符号 |
+| [BUG-5774](bugs/BUG-5774-ffi-label-not-exported-native-jobs-red.md) | ✅ | ✅ | FFI 报错标签与期望符号集脱节，develop 上全线原生作业变红 |
+| [BUG-5772](bugs/BUG-5772-host-test-libs-hash-labels-not-real-exports.md) | 🚧 | 🚧 | host-test-libs：fushi_compute 校验把哈希绑定的报错标签当成缺失导出（ffc_hash_file / ffc_hash_update） |
+| [BUG-5771](bugs/BUG-5771-path-containment-duplicated-outside-book-guard.md) | 🚧 | 🚧 | 守卫范围外仍有多份手写路径包含判定（_isInside / _within / isWithinOrEqual…） |
 | [BUG-5765](bugs/BUG-5765-lints-dynamic-calls-invisible.md) | 🚧 | 🚧 | lints-dynamic-calls-invisible |
 | [BUG-5763](bugs/BUG-5763-heavy-dart-test-server-local-pub-flutter-sdk.md) | 🚧 | 🚧 | heavy-dart-test-server-local-pub-flutter-sdk |
 | [BUG-5761](bugs/BUG-5761-bug-index-concurrent-reindex-windows.md) | 🚧 | 🚧 | 并行 bug.dart new 在 Windows 上偶发读不到 docs/BUGS.md（writeIndex 与另一进程的改名覆盖交错） |
 | [BUG-5757](bugs/BUG-5757-ffi-verify-abi-error-label-literals.md) | 🚧 | 🚧 | fushi_compute verify_abi.sh 把 NativeCalls 错误标签字面量当成要导出的符号，host-test-libs / server 恒红 |
 | [BUG-5756](bugs/BUG-5756-pdf-companion-lookup-no-pause.md) | 🚧 | 🚧 | PDF 阅读器有声书伴读不接「查词时暂停」 |
+| [BUG-5755](bugs/BUG-5755-remote-disc-playback-prefs.md) | ✅ | ✅ | 远端光盘起播不读按条目记的音量 / 倍速；各起播入口各抄一段页面偏好读取、各漏一块 |
 | [BUG-5754](bugs/BUG-5754-app-icon-custom-support-notifies-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notifies-during-build |
 | [BUG-5750](bugs/BUG-5750-reader-body-walkers-bypass-non-body-rule.md) | ✅ | ✅ | 阅读器正文里还有几条文本遍历绕开「哪些文本算正文」的唯一判据：有声书句子标注把 <style> 包进 span、VN 屏内搜索高亮拼进注音 |
 | [BUG-5746](bugs/BUG-5746-sched-remote-no-measured-peaks.md) | ✅ | ✅ | 远端批次不回报内存峰值、无上限：analyze 在 16 GB Linux 上被 OOM 杀而非按实测记账 |

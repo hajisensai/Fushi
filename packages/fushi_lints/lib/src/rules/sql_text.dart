@@ -12,6 +12,7 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
 
 import '../code_visitor.dart';
+import '../syntactic_receiver.dart';
 
 /// 求值时代替运行期值的占位记号（源码里的 SQL 不会含 NUL）。
 const String sqlRuntimeValue = '\u0000';
@@ -263,7 +264,7 @@ final class SqlSinks {
       // 流到结果里。按已解析元素认：dart:core 的 `String` / `Iterable` 上返回 `String` 的
       // 实例方法。
       if (p is MethodInvocation &&
-          identical(p.target, child) &&
+          identical(syntacticReceiver(p), child) &&
           _isTextTransform(p.methodName.element)) {
         child = p;
         p = p.parent;
