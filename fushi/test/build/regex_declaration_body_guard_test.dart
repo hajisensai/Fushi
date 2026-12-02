@@ -1,3 +1,8 @@
+// 选测：扫描面是 fushi/test、fushi/integration_test、fushi/tool 下的 Dart 源码（判据的数据流
+// 只解析这三棵树），只有那里的 .dart 改动能改变结论。源码里 `lib/…`、`assets/…`、
+// `.github/workflows` 与裸 `test` 只是判据自检的合成语料 / 豁免说明里的字面量，不触发。
+// tests-for-changes: fushi/test/**.dart fushi/integration_test/**.dart fushi/tool/**.dart
+// tests-for-changes-ignore: fushi/test fushi/integration_test fushi/tool fushi/lib fushi/assets .github/workflows
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -782,6 +787,42 @@ class C extends B {
       ),
       0,
       reason: 'dynamic 调用的实参个数对不上，运行时进不了 k',
+    );
+
+    // 闭包的形参按调用点区分（上下文敏感）：`runIn` 返回的闭包在 `snapshot` 里被调两次，
+    // 只有喂给正则的那次的实参算数，另一处调用点的 `.dart` 路径不并进来
+    // （dist_snapshot_test 的 `gitIn` 就是这个形状）。
+    const String gitRunner = r'''
+import 'dart:io';
+typedef Runner = Future<ProcessResult> Function(List<String> args);
+Runner runIn(String root) =>
+    (List<String> args) => Process.run('git', args, workingDirectory: root);
+Future<String> snapshot(Runner git) async {
+  await git(<String>['add', 'lib/x.dart']);
+  return '${(await git(<String>['write-tree'])).stdout}';
+}
+''';
+    Future<int> closureHits(
+      String main,
+    ) async => (await dartSourceRegexCapturesIn(<String, String>{
+      'tool/r.dart': gitRunner,
+      'test/a/a_test.dart':
+          "import '../../tool/r.dart';\nFuture<void> main() async {\n$main\n}\n",
+    }, 'test/a/a_test.dart')).length;
+    expect(
+      await closureHits(
+        r"  RegExp(r'(\w+)').firstMatch(await snapshot(runIn('/tmp/r')));",
+      ),
+      0,
+      reason: '闭包形参只绑这一次调用的实参，别处调用点的 .dart 不并进来',
+    );
+    expect(
+      await closureHits(
+        "  final Runner git = runIn('/tmp/r');\n"
+        r"  RegExp(r'(\w+)').firstMatch('${(await git(<String>['show', 'lib/y.dart'])).stdout}');",
+      ),
+      1,
+      reason: '这一次调用的实参就是 .dart 路径',
     );
   });
 

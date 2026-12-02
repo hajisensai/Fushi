@@ -615,6 +615,11 @@ class _Flow {
       final FormalParameter fp = params!.parameters[i];
       if (fp.name?.lexeme != name) continue;
       final AstNode fn = _functionOf(scope);
+      if (identical(bound[fn], fn)) {
+        // 当值追的闭包（[_source]）：形参只取默认值。
+        found = <AstNode>[?fp.defaultClause?.value];
+        continue;
+      }
       final ArgumentList? call = switch (bound[fn]) {
         final ArgumentList a => a,
         _ => null,
@@ -1399,6 +1404,14 @@ class _Flow {
   /// 函数（本文件或 import 进来的）带着本调用点的实参走进函数体；追不进去的函数 / 方法
   /// 记为 opaque、实参里的路径照记。
   void _source(AstNode n, _Bound bound, int depth, _Origin o) {
+    // 闭包字面量当值追（没从调用点进来）：形参不在这个上下文里取值——被当场调用的由调用点
+    // 带着实参进（[_closureValues]），交给 SDK 的（`xs.map(f)`）内容随接收者走、接收者另外
+    // 追；不把它别处调用点的实参合并进来。
+    if (n is FunctionExpression &&
+        n.parent is! FunctionDeclaration &&
+        bound[n] == null) {
+      bound = <AstNode, AstNode>{...bound, n: n};
+    }
     if (depth > 12 || !o.seen.add((n, bound.length, false))) return;
     _guardPaths(n, o);
     for (final SimpleIdentifier id in _all<SimpleIdentifier>(n)) {

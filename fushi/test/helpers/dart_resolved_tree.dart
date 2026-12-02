@@ -15,9 +15,11 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
 import 'package:analyzer/dart/analysis/results.dart';
+import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/file_system/overlay_file_system.dart';
 import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:path/path.dart' as p;
@@ -112,13 +114,15 @@ class ResolvedDartTree {
   final Map<Element, List<AstNode>> _refs = <Element, List<AstNode>>{};
   final Map<String, List<SimpleIdentifier>> _unresolved =
       <String, List<SimpleIdentifier>>{};
-  final Map<String, List<String>> _candidates = <String, List<String>>{};
 
   /// 查询时缺的（还没解析的）文件。
   final Set<String> pending = <String>{};
 
   /// 树里的全部路径。
   Iterable<String> get paths => _corpus;
+
+  /// 已经解析了的文件数（量成本用）。
+  int get resolvedCount => _units.length;
 
   /// 反复跑 [query]、解析它缺的文件，直到一次跑下来不再缺文件；返回那一次的结果。
   Future<T> settle<T>(T Function() query) async {
@@ -195,21 +199,30 @@ class ResolvedDartTree {
     return _refs[c] ?? const <AstNode>[];
   }
 
-  /// 解析不到元素的成员访问（接收者是 `dynamic` 的 `x.m(…)` / `x.m`）里名字和实例成员 [e]
+  /// 接收者是 `dynamic`（或解析失败）的成员访问（`x.m(…)` / `x.m`）里名字和实例成员 [e]
   /// 相同的：它们可能调到 [e]，却不在 [referencesTo] 里。候选文件同 [referencesTo]（没解析完
   /// 时记进 [pending]）。
   List<SimpleIdentifier> unresolvedMembersNamed(Element e) {
     final Element c = canonicalElement(e);
-    for (final String path in _candidatesFor(c)) {
+    for (final String path in _candidatesFor(c, dynamic: true)) {
       if (!_units.containsKey(path)) pending.add(path);
     }
     return _unresolved[c.name] ?? const <SimpleIdentifier>[];
   }
 
-  /// 可能引用 [c] 的文件：局部元素（形参、局部变量 / 函数）只在声明它的文件；私有名字只在
-  /// 本库（含 `part`）；别的取原文里出现了它名字（构造器取类名）的文件，名字不出现在引用处
-  /// 的（隐式 `call`）取全树。
-  List<String> _candidatesFor(Element c) {
+  /// 可能引用 [c] 的文件。局部元素（形参、局部变量 / 函数）只在声明它的文件；别的，解析到
+  /// [c] 的引用要在能看到它的静态类型的地方，即它所在的库（含 `part`）与经 import / export
+  /// 传递导入了这个库的文件（[_importersOf]）；`dynamic` 接收者（[dynamic]）不靠静态类型，
+  /// 值还可能被传进这些文件 import 的文件，再加上它们传递 import 的文件（[_importsOf]）。
+  /// 都再按原文里出现了它的名字（构造器取类名）粗筛；名字不出现在引用处的（隐式 `call`）
+  /// 不筛。
+  List<String> _candidatesFor(Element c, {bool dynamic = false}) =>
+      _candidateCache[(c, dynamic)] ??= _computeCandidates(c, dynamic);
+
+  final Map<(Element, bool), List<String>> _candidateCache =
+      <(Element, bool), List<String>>{};
+
+  List<String> _computeCandidates(Element c, bool dynamic) {
     final String? rel = _relOf(c);
     if (rel == null) return const <String>[];
     if (c is LocalElement) return <String>[rel];
@@ -218,24 +231,102 @@ class ResolvedDartTree {
         enclosingElement.name,
       _ => c.name,
     };
-    if ((name ?? '').startsWith('_') || (c.name ?? '').startsWith('_')) {
-      return <String>[
-        for (final LibraryFragment f
-            in c.library?.fragments ?? const <LibraryFragment>[])
-          ?_inTree(f.source.fullName),
-      ];
+    final Set<String> library = <String>{
+      rel,
+      for (final LibraryFragment f
+          in c.library?.fragments ?? const <LibraryFragment>[])
+        ?_inTree(f.source.fullName),
+    };
+    final Set<String> reach = <String>{
+      ...library,
+      for (final String l in library) ..._importersOf(l),
+    };
+    if (dynamic) {
+      reach.addAll(<String>{
+        for (final String r in reach.toList()) ..._importsOf(r),
+      });
     }
-    if (name == null || name == 'call') return _corpus.toList();
-    return _candidates[name] ??= () {
-      final RegExp word = RegExp(
-        '(?<![A-Za-z0-9_\$])${RegExp.escape(name)}(?![A-Za-z0-9_\$])',
-      );
-      return <String>[
-        for (final String path in _corpus)
-          if (text(path).contains(name) && word.hasMatch(text(path))) path,
-      ];
-    }();
+    if (name == null || name == 'call') return reach.toList();
+    final Set<String> naming = _filesNaming[name] ?? const <String>{};
+    return <String>[
+      for (final String path in reach)
+        if (naming.contains(path)) path,
+    ];
   }
+
+  /// 词 → 原文里以整词出现它的树里文件（整词：前后都不接标识符字符）。全树只切一遍，
+  /// 粗筛候选时查表，不逐个元素逐个文件扫原文。
+  late final Map<String, Set<String>> _filesNaming = () {
+    final Map<String, Set<String>> out = <String, Set<String>>{};
+    final RegExp word = RegExp(r'[A-Za-z0-9_$]+');
+    for (final String path in _corpus) {
+      for (final Match m in word.allMatches(text(path))) {
+        (out[m[0]!] ??= <String>{}).add(path);
+      }
+    }
+    return out;
+  }();
+
+  /// [rel] 的 import / export / part / part of 指向的树里的文件（只认相对 URI：树外是
+  /// `package:` / `dart:`，树里的文件只经相对路径互相引用）。
+  Set<String> _directTargets(String rel) => _targets[rel] ??= <String>{
+    for (final Directive d in parseString(
+      content: text(rel),
+      throwIfDiagnostics: false,
+    ).unit.directives)
+      if (switch (d) {
+            UriBasedDirective(:final StringLiteral uri) => uri.stringValue,
+            PartOfDirective(:final StringLiteral? uri) => uri?.stringValue,
+            _ => null,
+          }
+          case final String uri when !uri.contains(':'))
+        if (_corpus.contains(_join(rel, uri))) _join(rel, uri),
+  };
+
+  final Map<String, Set<String>> _targets = <String, Set<String>>{};
+  final Map<String, Set<String>> _importers = <String, Set<String>>{};
+  final Map<String, Set<String>> _imports = <String, Set<String>>{};
+
+  static String _join(String from, String uri) =>
+      p.url.normalize(p.url.join(p.url.dirname(from), uri));
+
+  /// 经 import / export / part 传递指向 [rel] 的文件（原文里含 [rel] 的文件名的才解析
+  /// 指令确认）。
+  Set<String> _importersOf(String rel) => _importers[rel] ??= () {
+    final Set<String> out = <String>{};
+    final List<String> todo = <String>[rel];
+    while (todo.isNotEmpty) {
+      for (final String path
+          in _directImporters[todo.removeLast()] ?? const <String>{}) {
+        if (path != rel && out.add(path)) todo.add(path);
+      }
+    }
+    return out;
+  }();
+
+  /// 文件 → 直接 import / export / part 它的树里文件（[_directTargets] 的反向边，全树只建
+  /// 一遍）。
+  late final Map<String, Set<String>> _directImporters = () {
+    final Map<String, Set<String>> out = <String, Set<String>>{};
+    for (final String path in _corpus) {
+      for (final String target in _directTargets(path)) {
+        (out[target] ??= <String>{}).add(path);
+      }
+    }
+    return out;
+  }();
+
+  /// [rel] 经 import / export / part 传递指向的树里的文件。
+  Set<String> _importsOf(String rel) => _imports[rel] ??= () {
+    final Set<String> out = <String>{};
+    final List<String> todo = <String>[rel];
+    while (todo.isNotEmpty) {
+      for (final String t in _directTargets(todo.removeLast())) {
+        if (out.add(t)) todo.add(t);
+      }
+    }
+    return out;
+  }();
 }
 
 class _RefCollector extends RecursiveAstVisitor<void> {
@@ -259,22 +350,22 @@ class _RefCollector extends RecursiveAstVisitor<void> {
         node.thisOrAncestorOfType<Comment>() == null) {
       _add(node.element, node);
     }
-    final bool member = switch (parent) {
-      MethodInvocation(:final SimpleIdentifier methodName) => identical(
-        methodName,
-        node,
-      ),
-      PropertyAccess(:final SimpleIdentifier propertyName) => identical(
-        propertyName,
-        node,
-      ),
-      PrefixedIdentifier(:final SimpleIdentifier identifier) => identical(
-        identifier,
-        node,
-      ),
-      _ => false,
+    // 接收者静态类型是 `dynamic`（或解析失败）的成员访问：按名字动态分派，解析不到元素。
+    // 记录字段（`r.key`）等解析不出元素、但接收者类型确定的不算。
+    final Expression? receiver = switch (parent) {
+      MethodInvocation(:final SimpleIdentifier methodName)
+          when identical(methodName, node) =>
+        parent.realTarget,
+      PropertyAccess(:final SimpleIdentifier propertyName)
+          when identical(propertyName, node) =>
+        parent.realTarget,
+      PrefixedIdentifier(:final SimpleIdentifier identifier)
+          when identical(identifier, node) =>
+        parent.prefix,
+      _ => null,
     };
-    if (member && node.element == null) {
+    final DartType? type = receiver?.staticType;
+    if (node.element == null && (type is DynamicType || type is InvalidType)) {
       (unresolved[node.name] ??= <SimpleIdentifier>[]).add(node);
     }
     super.visitSimpleIdentifier(node);
