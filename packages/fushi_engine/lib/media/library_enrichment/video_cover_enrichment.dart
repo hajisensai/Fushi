@@ -305,9 +305,10 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
         await _coversDirectory(),
       );
       if (!await coverMetaStore.allowsAutoFrameWrite(bookUid)) {
+        // 准入刚在写锁内重读过来源（缓存已是最新）：签名按此刻的来源重算，复查时才对得上。
         return EnrichmentOutcome.failed(
           'protected-origin',
-          signature: signature,
+          signature: await _signature(bookUid, fileSignature),
         );
       }
       // BUG-1867：这是 best-effort 后台产线，「这文件给不出封面」（无视频流的 BDMV 音轨
