@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/*
+// tests-for-changes: packages/*/bin/**
+// tests-for-changes: packages/*/lib/**
 // 形状边界的解码回调对传进来的文档取值（PR #4679 复审）。
 //
 // `parseContract(context, document, parse)` / `parseUntrusted(…)` / `parseRemoteJson(…)`
