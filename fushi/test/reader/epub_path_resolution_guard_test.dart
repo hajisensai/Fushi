@@ -1,8 +1,12 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/source_guard.dart';
 
 /// 架构守卫（G5 `OpenedEpubBook`，审查项 epub-model-logic-in-page）：书内 href → 解压根
@@ -187,6 +191,102 @@ bool i(String href) => href.startsWith('data:');
     expect(writesContainmentCheck(literalSlashPrefix), isTrue);
     expect(writesContainmentCheck(bareCanonicalPrefix), isTrue);
     expect(writesContainmentCheck(rootVariablePrefix), isTrue);
+    // 以下按数据流认（PR #4764 复审 nit：前缀判据曾按变量名 / 同一条语句的文本猜）。
+    // `+` 拼接分隔符。
+    const String concatSlash = '''
+bool a(String root, String c) => c.startsWith(root + '/');
+''';
+    const String concatSlashExtract = r'''
+bool a(String extractDir, String c) => c.startsWith(extractDir + '\\');
+''';
+    // 分步：canonicalize 结果先进不叫 Dir / Root 的局部变量。
+    const String stepwiseLocals = '''
+bool a(String x, String y) {
+  final String ra = p.canonicalize(x);
+  final String rb = p.canonicalize(y);
+  return rb.startsWith(ra);
+}
+''';
+    const String stepwiseLocalsSlash = r'''
+bool a(String x, String c) {
+  final String ra = p.canonicalize(x);
+  return c.startsWith('$ra/');
+}
+''';
+    // 前缀先存进变量。
+    const String prefixVariable = r'''
+bool a(String x, String c) {
+  final String prefix = '${p.canonicalize(x)}/';
+  return c.startsWith(prefix);
+}
+''';
+    // 根变量不叫 Dir / Root / Base：后接分隔符就是在判目录归属。
+    const String unconventionalRootSlash = r'''
+bool a(String bookPath, String c) => c.startsWith('$bookPath/');
+bool b(String bookPath, String c) => c.indexOf(bookPath + '/') == 0;
+''';
+    // 改写进来的值、字段初值、级联接收者都追得到。
+    const String reassigned = '''
+bool a(String x, String c) {
+  var r = x;
+  r = p.normalize(r);
+  return c.startsWith(r);
+}
+''';
+    const String fieldFlow = '''
+class A {
+  A(String d) : _canon = p.canonicalize(d);
+  final String _canon;
+  bool inside(String c) => c.startsWith(_canon);
+}
+''';
+    const String cascadeReceiver = '''
+void a(String x, String c) {
+  c..startsWith(p.canonicalize(x));
+}
+''';
+    // 不是对某个根比：形参前缀、常量前缀变量、常量 + 分隔符。
+    const String nonRootPrefixes = r'''
+bool a(String n, String prefix) => n.startsWith(prefix);
+bool b(String n) {
+  const String head = 'images';
+  final String tag = 'data:';
+  return n.startsWith('$head/') || n.startsWith(tag);
+}
+bool c(String n) => n.startsWith('${Storage.kCovers}/');
+''';
+    // 归一后的路径查自己的形状（去前导 `/`、拒 `..` 段，foldEpubImageKey）：前缀是常量。
+    const String normalizedShape = '''
+String? fold(String path) {
+  String s = p.posix.normalize(path);
+  while (s.startsWith('/')) {
+    s = s.substring(1);
+  }
+  const String up = '../';
+  return s.startsWith(up) ? null : s;
+}
+''';
+    // 接收者是根、前缀是任意变量：反过来判「根在不在它下面」，同样是包含判据。
+    const String rootReceiverVariablePrefix = '''
+bool a(String x, String other) => p.canonicalize(x).startsWith(other);
+''';
+    for (final String mutant in <String>[
+      concatSlash,
+      concatSlashExtract,
+      stepwiseLocals,
+      stepwiseLocalsSlash,
+      prefixVariable,
+      unconventionalRootSlash,
+      reassigned,
+      fieldFlow,
+      cascadeReceiver,
+      rootReceiverVariablePrefix,
+    ]) {
+      expect(writesContainmentCheck(mutant), isTrue, reason: mutant);
+    }
+    expect(pathPrefixComparisons(unconventionalRootSlash), hasLength(2));
+    expect(writesContainmentCheck(nonRootPrefixes), isFalse);
+    expect(writesContainmentCheck(normalizedShape), isFalse);
     expect(writesContainmentCheck(viaResolver), isFalse);
     expect(writesContainmentCheck(keyFold), isFalse);
     expect(writesContainmentCheck(constantPrefixStrip), isFalse);
@@ -275,10 +375,7 @@ bool i(String href) => href.startsWith('data:');
 /// - 同一文件里既有 `relative(` 又出现以 `..` 起头的字符串字面量（`'..'`、`'../`、
 ///   `'..${p.separator}`）——相对化后不论用 startsWith、`==`、split 后 contains 还是
 ///   取首段比，查的都是「有没有 `..` 段」，就是不经 isWithin 的同一个判据；
-/// - 拿路径做字符串前缀比较（[_pathPrefixComparison]）：startsWith 的实参里有分隔符
-///   `separator` 或 canonicalize / normalize / absolute 的结果；接收者是这三者的结果；
-///   实参是「根变量（`…Dir` / `…Root` / `…Base` / `…Norm`）+ `/` 或分隔符」的插值；
-///   实参就是一个根变量（不带分隔符的前缀比较，还会把同前缀的兄弟目录误判成在根内）。
+/// - 拿路径做字符串前缀比较（[pathPrefixComparisons]，按语法树与数据流认）。
 ///
 /// 只拒 `..` 段而不相对化的 key 归一（`foldEpubImageKey` 那类）不在此列：它判的是一个
 /// 相对 key 自身是否越界，不是把盘上路径对某个根比；拿常量目录名剥前缀
@@ -289,7 +386,7 @@ bool writesContainmentCheck(String source) {
   if (_relativeCall.hasMatch(code) && _dotDotLiteral.hasMatch(code)) {
     return true;
   }
-  return _pathPrefixComparison.hasMatch(code);
+  return pathPrefixComparisons(source).isNotEmpty;
 }
 
 /// [source] 是否摸到书的解压树：注释外出现书解压树的标识（解压根列 `extractDir`、
@@ -301,21 +398,381 @@ final RegExp _isWithinCall = RegExp(r'\bisWithin\(');
 final RegExp _relativeCall = RegExp(r'\brelative\(');
 final RegExp _dotDotLiteral = RegExp(r'''(['"])\.\.(?:\1|[/\\$])''');
 
-/// 会产出规范化路径的调用。
-const String _pathCall = r'\b(?:canonicalize|normalize|absolute)\(';
-
-/// 装着某个根目录的变量名。
-const String _rootIdent = r'(?:\w*(?:Dir|Root|Base|Norm)|dir|root|base)\b';
-final RegExp _pathPrefixComparison = RegExp(
-  <String>[
-    r'\.startsWith\([^;]*(?:\bseparator\b|' + _pathCall + ')',
-    _pathCall + r'[^;]*\)\.startsWith\(',
-    r'''\.startsWith\(\s*['"]\$\{?''' +
-        _rootIdent +
-        r'''\}?(?:[/\\]|\$\{?\w*\.?separator)''',
-    r'\.startsWith\(\s*' + _rootIdent + r'\s*\)',
-  ].join('|'),
-);
 final RegExp _bookTreeIdentifier = RegExp(
   r'\b(?:extractDir|OEBPS|EpubBook|MangaStorage)\b',
 );
+
+/// [source] 里拿路径做字符串前缀比较的调用（`a.startsWith(b)`、`a.indexOf(b) == 0`）。
+///
+/// 按 `package:analyzer` 未解析语法树认，接收者经 [receiverOf] 取（级联段不漏）；
+/// 比较两侧的**值**沿数据流往回追（局部变量 / 形参：初值与所在函数体里的全部改写；
+/// 字段 / 顶层变量：初值、全文件的改写与构造初始化列表），不看变量叫什么、是不是同一条
+/// 语句。任一条成立就算：
+/// - 任一侧的值来自「根」：canonicalize / normalize / absolute 的结果，或名字是根的
+///   变量（`…Dir` / `…Root` / `…Base` / `…Norm` / `dir` / `root` / `base`）——经变量、
+///   拼接、插值、`.path` / `.parent`、`Directory(根)`、`join(根, …)`、大小写 / 替换等
+///   变换传下去的值同样算（`final ra = p.canonicalize(a)` 后 `rb.startsWith(ra)`、
+///   `final prefix = '${p.canonicalize(a)}/'` 后 `c.startsWith(prefix)`）；
+/// - 前缀一侧的值里出现分隔符 `separator`；
+/// - 前缀一侧的值里有「非常量的值 + `/` 或 `\`」（`'$bookPath/'`、`root + '/'`）：
+///   在任意值后接分隔符再比前缀，就是在判「是否在这个目录下」，与那个变量叫什么无关。
+///   常量（`k` 开头、全大写、本文件声明为 `const`、`类型.成员`）+ 分隔符是剥常量目录名
+///   前缀，不算。
+List<AstNode> pathPrefixComparisons(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final _PrefixScan scan = _PrefixScan(_ValueFlow(unit));
+  unit.accept(scan);
+  return scan.hits;
+}
+
+/// 会产出规范化路径的调用名。
+const Set<String> _pathCalls = <String>{
+  'canonicalize',
+  'normalize',
+  'absolute',
+};
+
+/// 值仍是那个路径（或它下面）的字符串 / 路径变换。
+const Set<String> _pathPreserving = <String>{
+  'toLowerCase',
+  'toUpperCase',
+  'replaceAll',
+  'replaceFirst',
+  'trim',
+  'toFilePath',
+  'toString',
+  'resolveSymbolicLinksSync',
+};
+
+/// 取「路径」的属性：`dir.path`、`dir.parent`、`dir.absolute`。
+const Set<String> _pathProperties = <String>{'path', 'parent', 'absolute'};
+
+/// 装着某个根目录的变量名。
+final RegExp _rootName = RegExp(r'^(?:dir|root|base)$|(?:Dir|Root|Base|Norm)$');
+
+/// 常量名：`kFoo`、`FOO_BAR`。
+final RegExp _constantName = RegExp(r'^(?:k[A-Z]\w*|[A-Z][A-Z0-9_]*)$');
+
+final class _PrefixScan extends RecursiveAstVisitor<void> {
+  _PrefixScan(this.flow);
+
+  final _ValueFlow flow;
+  final List<AstNode> hits = <AstNode>[];
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.methodName.name == 'startsWith') _check(node);
+    super.visitMethodInvocation(node);
+  }
+
+  @override
+  void visitBinaryExpression(BinaryExpression node) {
+    // `a.indexOf(b) == 0` / `0 == a.indexOf(b)`。
+    if (node.operator.lexeme == '==') {
+      for (final (Expression call, Expression zero)
+          in <(Expression, Expression)>[
+            (node.leftOperand, node.rightOperand),
+            (node.rightOperand, node.leftOperand),
+          ]) {
+        if (call is MethodInvocation &&
+            call.methodName.name == 'indexOf' &&
+            zero is IntegerLiteral &&
+            zero.value == 0) {
+          _check(call);
+        }
+      }
+    }
+    super.visitBinaryExpression(node);
+  }
+
+  void _check(MethodInvocation call) {
+    final Expression? receiver = receiverOf(call);
+    final List<Argument> args = call.argumentList.arguments;
+    if (receiver == null || args.isEmpty) return;
+    final Expression prefix = args.first.argumentExpression;
+    // 接收者是根、前缀却是常量（`p.normalize(k).startsWith('../')`）：查的是这个
+    // 路径自己的形状（key 归一拒 `..` 段、去前导 `/`），不是对某个根比。
+    if ((flow.any(receiver, _isRootish) && !flow.isConstantValue(prefix)) ||
+        flow.any(prefix, _isRootish) ||
+        flow.any(prefix, _isSeparator) ||
+        flow.any(prefix, flow.isValuePlusSeparator)) {
+      hits.add(call);
+    }
+  }
+}
+
+bool _isRootish(Expression e) => switch (e) {
+  MethodInvocation(:final SimpleIdentifier methodName) => _pathCalls.contains(
+    methodName.name,
+  ),
+  SimpleIdentifier(:final String name) => _rootName.hasMatch(name),
+  PrefixedIdentifier(:final SimpleIdentifier identifier) => _rootName.hasMatch(
+    identifier.name,
+  ),
+  PropertyAccess(:final SimpleIdentifier propertyName) => _rootName.hasMatch(
+    propertyName.name,
+  ),
+  _ => false,
+};
+
+bool _isSeparator(Expression e) => switch (e) {
+  SimpleIdentifier(:final String name) => name == 'separator',
+  PrefixedIdentifier(:final SimpleIdentifier identifier) =>
+    identifier.name == 'separator',
+  PropertyAccess(:final SimpleIdentifier propertyName) =>
+    propertyName.name == 'separator',
+  _ => false,
+};
+
+bool _startsWithSlash(String s) => s.startsWith('/') || s.startsWith(r'\');
+
+/// 一份编译单元里的值流：表达式的值可能来自哪些表达式（沿变量往回追全部来源）。
+final class _ValueFlow {
+  _ValueFlow(CompilationUnit unit) {
+    unit.accept(_DeclarationIndex(this));
+  }
+
+  /// 字段 / 顶层变量名 → 初值与全文件里对它的改写（`x = …` / `this.x = …` /
+  /// 初始化列表）。
+  final Map<String, List<Expression>> unitValues = <String, List<Expression>>{};
+
+  /// 本文件声明为 `const` 的名字。
+  final Set<String> constNames = <String>{};
+
+  /// [e] 的值（沿变量往回追的全部来源，含 [e] 自己）里有没有满足 [test] 的。
+  bool any(Expression e, bool Function(Expression) test) =>
+      _any(e, test, <AstNode>{});
+
+  bool _any(Expression e, bool Function(Expression) test, Set<AstNode> seen) {
+    if (!seen.add(e)) return false;
+    if (test(e)) return true;
+    bool sub(Expression? x) => x != null && _any(x, test, seen);
+    switch (e) {
+      case ParenthesizedExpression(:final Expression expression):
+        return sub(expression);
+      case PostfixExpression(:final Expression operand):
+        return sub(operand);
+      case AsExpression(:final Expression expression):
+        return sub(expression);
+      case AwaitExpression(:final Expression expression):
+        return sub(expression);
+      case ConditionalExpression():
+        return sub(e.thenExpression) || sub(e.elseExpression);
+      case BinaryExpression():
+        final String op = e.operator.lexeme;
+        return (op == '+' || op == '??') &&
+            (sub(e.leftOperand) || sub(e.rightOperand));
+      case StringInterpolation(:final NodeList<InterpolationElement> elements):
+        return elements.any(
+          (InterpolationElement x) =>
+              x is InterpolationExpression && sub(x.expression),
+        );
+      case AdjacentStrings(:final NodeList<StringLiteral> strings):
+        return strings.any(sub);
+      case MethodInvocation(:final SimpleIdentifier methodName):
+        if (_pathPreserving.contains(methodName.name)) {
+          return sub(receiverOf(e));
+        }
+        if (methodName.name == 'join' || methodName.name == 'joinAll') {
+          final List<Argument> args = e.argumentList.arguments;
+          return args.isNotEmpty && sub(args.first.argumentExpression);
+        }
+        // 未解析树里 `Directory(root)` 也是 MethodInvocation。
+        if (methodName.name == 'Directory' || methodName.name == 'File') {
+          final List<Argument> args = e.argumentList.arguments;
+          return args.isNotEmpty && sub(args.first.argumentExpression);
+        }
+        return false;
+      case InstanceCreationExpression():
+        final List<Argument> args = e.argumentList.arguments;
+        return args.isNotEmpty && sub(args.first.argumentExpression);
+      case PropertyAccess(:final SimpleIdentifier propertyName):
+        return _pathProperties.contains(propertyName.name) &&
+            sub(receiverOf(e));
+      case PrefixedIdentifier(:final SimpleIdentifier identifier):
+        return _pathProperties.contains(identifier.name) && sub(e.prefix);
+      case SimpleIdentifier():
+        return valuesOf(e).any(sub);
+      default:
+        return false;
+    }
+  }
+
+  /// [id] 这个名字在这里可能的取值：由内往外第一层声明了它的函数体里的局部变量 /
+  /// 形参（初值 + 那层函数体里的全部改写），都没有就是字段 / 顶层变量。
+  List<Expression> valuesOf(SimpleIdentifier id) {
+    final String name = id.name;
+    for (AstNode? n = id.parent; n != null; n = n.parent) {
+      if (n is! FunctionBody) continue;
+      final _LocalScan locals = _LocalScan(name);
+      n.visitChildren(locals);
+      if (locals.declared || _hasParameter(n, name)) return locals.values;
+    }
+    return unitValues[name] ?? const <Expression>[];
+  }
+
+  static bool _hasParameter(FunctionBody body, String name) {
+    final FormalParameterList? params = switch (body.parent) {
+      FunctionExpression(:final FormalParameterList? parameters) => parameters,
+      MethodDeclaration(:final FormalParameterList? parameters) => parameters,
+      ConstructorDeclaration(:final FormalParameterList parameters) =>
+        parameters,
+      _ => null,
+    };
+    return params != null &&
+        params.parameters.any((FormalParameter f) => f.name?.lexeme == name);
+  }
+
+  /// [e] 是「非常量的值 + `/` 或 `\`」：插值里非常量表达式后紧跟以分隔符起头的
+  /// 字面量片段，或 `值 + '/…'` 的拼接。
+  bool isValuePlusSeparator(Expression e) {
+    switch (e) {
+      case StringInterpolation(:final NodeList<InterpolationElement> elements):
+        for (int i = 0; i + 1 < elements.length; i++) {
+          final InterpolationElement a = elements[i];
+          final InterpolationElement b = elements[i + 1];
+          if (a is InterpolationExpression &&
+              !_isConstant(a.expression) &&
+              b is InterpolationString &&
+              _startsWithSlash(b.value)) {
+            return true;
+          }
+        }
+        return false;
+      case BinaryExpression() when e.operator.lexeme == '+':
+        final Expression right = e.rightOperand;
+        return right is SimpleStringLiteral &&
+            _startsWithSlash(right.value) &&
+            !_isConstant(e.leftOperand);
+      default:
+        return false;
+    }
+  }
+
+  /// [e] 的值恒是常量：字面量（插值里也全是常量）、常量名，或全部来源都是常量的变量。
+  bool isConstantValue(Expression e) => _constantValue(e, <AstNode>{});
+
+  bool _constantValue(Expression e, Set<AstNode> seen) {
+    if (!seen.add(e)) return true;
+    switch (e) {
+      case ParenthesizedExpression(:final Expression expression):
+        return _constantValue(expression, seen);
+      case StringInterpolation(:final NodeList<InterpolationElement> elements):
+        return elements.every(
+          (InterpolationElement x) =>
+              x is! InterpolationExpression ||
+              _constantValue(x.expression, seen),
+        );
+      case Literal():
+        return true;
+      case SimpleIdentifier():
+        if (_isConstant(e)) return true;
+        final List<Expression> values = valuesOf(e);
+        return values.isNotEmpty &&
+            values.every((Expression v) => _constantValue(v, seen));
+      default:
+        return _isConstant(e);
+    }
+  }
+
+  bool _isConstant(Expression e) => switch (e) {
+    Literal() => true,
+    SimpleIdentifier(:final String name) =>
+      _constantName.hasMatch(name) || constNames.contains(name),
+    // `类型.成员` / `前缀.常量`：静态常量。
+    PrefixedIdentifier(:final SimpleIdentifier prefix) =>
+      prefix.name.startsWith(RegExp('[A-Z]')) || _isConstant(e.identifier),
+    ParenthesizedExpression(:final Expression expression) => _isConstant(
+      expression,
+    ),
+    _ => false,
+  };
+}
+
+/// 一层函数体里 [name] 的局部声明与改写。
+final class _LocalScan extends RecursiveAstVisitor<void> {
+  _LocalScan(this.name);
+
+  final String name;
+  bool declared = false;
+  final List<Expression> values = <Expression>[];
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    if (node.name.lexeme == name) {
+      declared = true;
+      final Expression? init = node.initializer;
+      if (init != null) values.add(init);
+    }
+    super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitDeclaredIdentifier(DeclaredIdentifier node) {
+    if (node.name.lexeme == name) declared = true;
+    super.visitDeclaredIdentifier(node);
+  }
+
+  @override
+  void visitDeclaredVariablePattern(DeclaredVariablePattern node) {
+    if (node.name.lexeme == name) declared = true;
+    super.visitDeclaredVariablePattern(node);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    final Expression lhs = node.leftHandSide;
+    if (lhs is SimpleIdentifier && lhs.name == name) {
+      values.add(node.rightHandSide);
+    }
+    super.visitAssignmentExpression(node);
+  }
+}
+
+/// 收字段 / 顶层变量的初值与全文件对它们的改写、本文件的 `const` 名字。
+final class _DeclarationIndex extends RecursiveAstVisitor<void> {
+  _DeclarationIndex(this.flow);
+
+  final _ValueFlow flow;
+
+  void _add(String name, Expression value) =>
+      flow.unitValues.putIfAbsent(name, () => <Expression>[]).add(value);
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    final AstNode? list = node.parent;
+    if (list is VariableDeclarationList && list.isConst) {
+      flow.constNames.add(node.name.lexeme);
+    }
+    final AstNode? owner = list?.parent;
+    final Expression? init = node.initializer;
+    if (init != null &&
+        (owner is FieldDeclaration || owner is TopLevelVariableDeclaration)) {
+      _add(node.name.lexeme, init);
+    }
+    super.visitVariableDeclaration(node);
+  }
+
+  @override
+  void visitAssignmentExpression(AssignmentExpression node) {
+    final Expression lhs = node.leftHandSide;
+    final String? name = switch (lhs) {
+      SimpleIdentifier(:final String name) => name,
+      PropertyAccess(:final SimpleIdentifier propertyName)
+          when receiverOf(lhs) is ThisExpression =>
+        propertyName.name,
+      _ => null,
+    };
+    if (name != null) _add(name, node.rightHandSide);
+    super.visitAssignmentExpression(node);
+  }
+
+  @override
+  void visitConstructorFieldInitializer(ConstructorFieldInitializer node) {
+    _add(node.fieldName.name, node.expression);
+    super.visitConstructorFieldInitializer(node);
+  }
+}
