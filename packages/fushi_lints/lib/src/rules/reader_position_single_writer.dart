@@ -55,7 +55,8 @@ import 'sql_text.dart';
 ///   它与写一个转调的包装函数同义，登记的都是写它的那个文件）进 commitKind 的账。
 /// - **进度仓里不产生落库函数值**：落库引用只许当场调用、只许写在写口自己的函数体里，
 ///   外面除了 drift 事务的 action（drift 声明的 `transaction`，或 fushi_core 里覆写它的
-///   同名方法——信任按声明所在的包认）不套闭包 / 局部函数，生成器体里不许。于是进度仓
+///   同名方法——信任按声明所在的包认）不套闭包 / 局部函数，生成器体里、`late` 变量的
+///   初始化式里（第一次读时才求值）都不许。于是进度仓
 ///   里能落库的函数值只有写口成员本身，而它们只能被调用、不能被取成值：字段、变量、
 ///   集合、`Future`、record 都装不下落库函数，「写口外拿到它再调」写不出来。这几条都是
 ///   语法位置上的判断（节点在哪、被调还是被取值），不追值往哪儿流。
@@ -67,6 +68,12 @@ import 'sql_text.dart';
 /// （一个长驻写口被同文件里不打注解的方法喂数据）属于进度仓内部行为，不在本规则里；
 /// 进度仓的公开写口集合由注解 + 本规则 + 评审守。lint 同样管不到跨库调用的函数体与数据库
 /// 本身当信道。登记在 BUG-5655。
+///
+/// **dynamic 调用**：判据按解析出的元素认，`dynamic` 接收者上的成员访问没有元素。进度仓
+/// 文件里一律不许 dynamic 成员访问（[ReaderPositionWriters.unmarkedKind]：
+/// `(this as dynamic)._commit(w)` 在同库里运行期能解析到私有落库内核）；进度仓外故意
+/// 转成 `dynamic` 再调写口 / 写入 API 不进账，这是所有按元素判的 ratchet 规则共有的盲区，
+/// 按类的解（全仓启用 `avoid_dynamic_calls` 并 ratchet 存量）登记在 BUG-5765。
 ///
 /// 放行只在账本：进度仓写口里的写入与表不报；每个向进度仓提交的地方各一行额度；页面的位置
 /// 所有者额度 1；手写 SQL 只有备份导出时清空副本里的进度（不是本库的进度写者）。额度按
@@ -255,6 +262,16 @@ class _Collector extends CodeVisitor {
         );
       } else if (_isTableType(node.staticType)) {
         _add(_tableSite(node, node.staticType!));
+      } else if (storeFile && _isDynamicMemberAccess(node)) {
+        sites.add(
+          RuleSite(
+            node,
+            ReaderPositionWriters.unmarkedKind,
+            'a dynamic member access is invisible to this rule (it can reach '
+            'the landing kernel at run time): use a typed receiver in '
+            'ReaderProgressStore.',
+          ),
+        );
       }
     }
     super.visitSimpleIdentifier(node);
@@ -363,7 +380,10 @@ bool _isStoreCommit(Element? element) =>
 ///
 /// 合法的写法只有一种：在打了 `@progressWriter` 的方法 / getter / setter / 顶层函数
 /// **自己的函数体里当场调用**——不取 tear-off；外面除了「drift 事务的 action」
-/// （[_isTransactionAction]）不套别的闭包 / 局部函数；函数体不是生成器。
+/// （[_isTransactionAction]）不套别的闭包 / 局部函数；函数体不是生成器；不写在 `late`
+/// 变量的初始化式里（它要到第一次读这个变量时才求值，是隐式的 thunk）。能把执行推迟
+/// 的语法位置就这四类：闭包 / 局部函数、生成器体、`late` 初始化式——字段 / 顶层变量
+/// 的初始化式不在任何写口成员里，已按「不是写口」报。
 ///
 /// 这是结构上的收口，不是数据流判据：进度仓里落库路径的函数值于是只有写口成员本身，
 /// 而写口成员只能被调用、不能被取成值，没有任何变量、字段、集合、`Future`、record 装得
@@ -396,8 +416,26 @@ String? _landingSiteProblem(SimpleIdentifier node) {
           'the action of a drift transaction), not inside a closure or local '
           'function that can be kept and called later.';
     }
+    if (n is VariableDeclarationList && n.isLate) {
+      return 'a late variable initializer runs whenever the variable is first '
+          'read, not in this call: do not reach the database from one.';
+    }
   }
   return null;
+}
+
+/// [node] 是 `dynamic` 接收者上的成员名（方法调用、属性读写，含级联）：没有解析出的
+/// 元素，运行期按名字查找，按元素判的规则看不见它。
+bool _isDynamicMemberAccess(SimpleIdentifier node) {
+  if (node.element != null) return false;
+  final AstNode? parent = node.parent;
+  final Expression? receiver = switch (parent) {
+    final MethodInvocation m when identical(m.methodName, node) => m.realTarget,
+    final PropertyAccess p when identical(p.propertyName, node) => p.realTarget,
+    final PrefixedIdentifier p when identical(p.identifier, node) => p.prefix,
+    _ => null,
+  };
+  return receiver != null && receiver.staticType is DynamicType;
 }
 
 /// [node] 所在的成员：类 / mixin / 扩展的成员，或顶层声明（局部函数不算，它在外层成员

@@ -816,6 +816,62 @@ class PageState {
           t.lintAt(src, '_commit(w);\n    }', length: '_commit'.length),
         ]);
       },
+      // 第 10 轮复审：late 局部变量的初始化式要到第一次读它时才求值（隐式 thunk），
+      // 落库时机由读它的人决定。闭包 `() => f` 本身不碰落库路径，闭包那条判据拦不住，
+      // 要在初始化式这个延迟位置上报。
+      'store_lateLocalDeferred_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  Object? _later;
+
+  @progressWriter
+  Future<void> commitLater(ReaderProgressWrite w) async {
+    late final Future<void> f = _commit(w);
+    _later = () => f;
+  }
+
+  void sneak() => (_later! as Function)();
+''',
+            );
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(
+                src,
+                '_commit(w);\n    _later',
+                length: '_commit'.length,
+              ),
+            ]);
+          },
+      // 第 10 轮复审 nit：dynamic 接收者上的成员访问没有元素，同库里运行期能解析到私有
+      // 落库内核。进度仓文件里一律报（调用与属性读都算）。
+      'store_dynamicMemberAccess_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  Future<void> sneak(ReaderProgressWrite w) => (this as dynamic)._commit(w);
+
+  Object? peek() => (this as dynamic).commit;
+''',
+            );
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(
+                src,
+                '_commit(w);\n\n  Object',
+                length: '_commit'.length,
+              ),
+              t.lintAt(src, 'commit;', length: 'commit'.length),
+            ]);
+          },
       // 第 8 轮复审 nit：事务 action 的信任按声明所在的包认。进度仓文件里自写一个
       // FushiDatabase 子类覆写 transaction、把 action 留着，就不再是许可位置。
       'store_selfWrittenTransactionOverride_reported':

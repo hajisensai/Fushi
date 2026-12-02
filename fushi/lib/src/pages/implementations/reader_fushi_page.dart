@@ -3397,9 +3397,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       if (!mounted) return;
     }
 
-    final ReaderPosition? opened = await savedPositionFuture;
+    final ReaderPosition? savedOnOpen = await savedPositionFuture;
     if (!mounted) return;
-    _openProgressSession(db, opened);
+    _openProgressSession(db, savedOnOpen);
 
     final Bookmark? bm = widget.initialBookmarkJump;
     if (bm != null &&
@@ -3439,7 +3439,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
           ? (chapter: bm.sectionIndex, start: charAnchor, end: charAnchor + len)
           : null;
     } else {
-      ReaderPosition? saved = opened;
+      ReaderPosition? saved = savedOnOpen;
       debugPrint(
         '[ReaderFushi] restore lookup: bookKey=${widget.bookKey} '
         'saved=$saved section=${saved?.sectionIndex} '
