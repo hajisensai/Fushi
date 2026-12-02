@@ -1368,7 +1368,7 @@ void main() {
     );
 
     test(
-      'host stamped delay newer -> pull into local prefs (+ row if exists)',
+      'host stamped delay newer -> pull into local playback settings',
       () async {
         await _seedHostVideo(hostDb, work, 'video/d2', 'D2');
         // host 上有人带戳调过轴（如 host 本机播放镜像盖戳）。
@@ -1382,7 +1382,8 @@ void main() {
         );
         final FushiDatabase localDb = _memDb();
         addTearDown(localDb.close);
-        // 本地书架也有该视频（下载过），行值应被写穿。
+        // 本地书架也有该视频（下载过）：调轴只有 video_playback_settings 这一份（BUG-5781
+        // 删了 video_books 上的重复列），不再写穿行。
         await localDb.upsertVideoBook(
           VideoBooksCompanion.insert(
             bookUid: 'video/d2',
@@ -1414,7 +1415,6 @@ void main() {
           9000,
           reason: '时间戳用对端的（不冒充 now），与进度写回同纪律',
         );
-        expect((await localDb.getVideoBookByBookUid('video/d2'))!.delayMs, 800);
       },
     );
   });
