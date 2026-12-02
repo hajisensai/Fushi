@@ -62,6 +62,17 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
           ]))
           .get();
 
+  /// 全部来源 id 的变更流（来源增删时发一次）。内置引擎保留登记要它派生「来源已删的
+  /// 完成种子」（BUG-2776，`watchEmbeddedTorrentResumeIds`）。
+  Stream<Set<int>> watchMediaSourceIds() =>
+      (selectOnly(
+        mediaSources,
+      )..addColumns(<Expression<Object>>[mediaSources.id])).watch().map(
+        (List<TypedResult> rows) => <int>{
+          for (final TypedResult row in rows) row.read(mediaSources.id)!,
+        },
+      );
+
   /// 按媒体种类（'video' | 'book'）过滤，仍按 sortOrder、id 升序。
   Future<List<MediaSourceRow>> getMediaSourcesByKind(String mediaKind) =>
       (select(mediaSources)

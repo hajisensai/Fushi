@@ -318,8 +318,9 @@ class CollectionSyncEngine {
       // v124：对侧是整理器把它「并掉」、本端用户已经接手了它 ⇒ 用户胜（两端同时发生：
       // 用户在这边改它，那边的整理器还按旧状态把它当整理器合集并掉了）。用户的合集
       // 永不当败方（AI 整理库 spec §8）。
-      if (r.organizeMerged && _isUserOwned(l))
+      if (r.organizeMerged && _isUserOwned(l)) {
         return _prune(l.toEntry(), nowMs: nowMs);
+      }
       // 本端活 / 对侧死：删除是新闻 ⇒ 生效；旧闻且本端活着 ⇒ 本端重建 ⇒ 活胜。
       return _deleteIsNews(
             rDead,
@@ -337,8 +338,9 @@ class CollectionSyncEngine {
           : _prune(l.toEntry(), nowMs: nowMs);
     }
     if (lDead != null) {
-      if (l.organizeMerged && _isUserOwned(r))
+      if (l.organizeMerged && _isUserOwned(r)) {
         return _prune(r.toEntry(), nowMs: nowMs);
+      }
       // 本端死 / 对侧活：本端删除未发布(新闻) ⇒ 死胜；已发布过 ⇒ 对侧重建 ⇒ 活胜。
       return _deleteIsNews(
             lDead,
@@ -918,7 +920,6 @@ class CollectionLocalChanges {
 /// bookKey / sourceMetadata 换算书键，但它没有高频写入（阅读进度不在这张表），
 /// 而要按列收窄就得在每次写入后重读全表这三列做比对，代价与重算清单里读它的那一
 /// 步相同，省不下什么。
-@writesSyncKernelTable
 List<ResultSetImplementation<dynamic, dynamic>> collectionManifestSourceTables(
   FushiDatabase db,
 ) => <ResultSetImplementation<dynamic, dynamic>>[

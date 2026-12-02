@@ -19,6 +19,8 @@ import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/media/music/server/music_server_loudness.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../helpers/listenable_wait.dart';
+
 /// 服务器曲目离线副本（v175）：落点、凭据脱敏、下载 → 入库 + 副本行 → 播放项换成本地文件、
 /// 删除副本 / 移出曲库连带删文件、没有服务器配置时仍能放。
 void main() {
@@ -128,12 +130,12 @@ void main() {
     final List<String> transferred = <String>[];
     final List<String> measured = <String>[];
 
-    Future<void> settle(bool Function() done) async {
-      for (int i = 0; i < 200 && !done(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      expect(done(), isTrue);
-    }
+    // 等索引 / 下载中心发出变化信号再判，不按墙钟预算轮询（满载时 1 秒预算会伪红）。
+    Future<void> settle(bool Function() done, {Listenable? also}) =>
+        untilListenable(
+          Listenable.merge(<Listenable?>[index, downloads, also]),
+          done,
+        );
 
     setUp(() async {
       root = await Directory.systemTemp.createTemp('musdl');
@@ -371,7 +373,7 @@ void main() {
       final MusicServerDownloadIndex fresh = MusicServerDownloadIndex();
       addTearDown(fresh.dispose);
       fresh.attach(db);
-      await settle(() => fresh.isDownloaded(uid));
+      await settle(() => fresh.isDownloaded(uid), also: fresh);
       expect(await fresh.reconcileIntoLibrary(), 0, reason: 'attach 时已放回');
       expect(File(path).existsSync(), isTrue);
       expect((await db.getMusicRemoteTrack(uid))!.libraryAddedAt, 1000);

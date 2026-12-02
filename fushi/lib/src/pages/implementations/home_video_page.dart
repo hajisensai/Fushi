@@ -3605,7 +3605,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       context: context,
       builder: (_) => VideoImportDialog(
         repo: widget.repo,
-        initialVideoPath: videoPath,
+        // 拖入的是用户原始位置上的文件。
+        initialVideo: PickedFilePath(path: videoPath, isRealPath: true),
         initialSubtitlePath: subtitlePath,
       ),
     );

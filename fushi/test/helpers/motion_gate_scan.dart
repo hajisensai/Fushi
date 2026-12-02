@@ -12,13 +12,19 @@
 ///
 /// - `fushiMotionDuration(…)`、链上带 `.fushiMotion`、`FushiMotionScheme.of(…)`
 ///   （都经 `fushiMotionEnabled` 一处判据），声明类型是 `FushiMotionScheme` 的变量
-///   （按类型信任成立的前提：`FushiMotionScheme` 的构造与两套未降级预设都是库私有、
-///   公开静态成员只有 `of`，lib 里只能经 `FushiMotionScheme.of` /
-///   `context.fushiMotion` 拿到实例；守卫用 [publicStaticMembers] 钉住这一点）。
+///   （按类型信任成立的前提：`FushiMotionScheme` 是 `final class`，别的库既不能
+///   extends 也不能 implements；构造与两套未降级预设都是库私有、公开静态成员只有
+///   `of`，token 库里也没有它的子类型，lib 里只能经 `FushiMotionScheme.of` /
+///   `context.fushiMotion` 拿到实例；守卫用 [publicStaticMembers] 与
+///   [closedClassLeaks] 钉住这一点）。
 ///   门控入口按名字认，名字的唯一性由两层保证：本库里声明了同名的任何东西
-///   （字段、getter、变量、形参、类型、import 前缀……，名字见 [motionGateNames]）
-///   时，本库里这个名字不再当门控；跨库的同名声明由守卫用
-///   [motionGateNameDeclarations] 在整个 lib 里查，只许 token 源文件声明；
+///   （顶层 / 局部变量、字段、getter、方法、函数、形参、模式变量、catch 参数、
+///   类型 / 别名 / 枚举值 / 类型形参、import 前缀、记录类型的命名字段、记录字面量
+///   的命名字段，名字见 [motionGateNames]）时，本库里这个名字不再当门控；跨库的
+///   同名声明由守卫用 [motionGateNameDeclarations] 在整个 lib 里查，只许 token
+///   源文件声明。`.fushiMotion` 另要求接收者是 `BuildContext`：声明类型写成
+///   `BuildContext` 的变量 / 形参，或本库没声明、继承自 `State` 的 `context`
+///   （`dynamic` / 无类型 / 别的类型的接收者都不是那个扩展 getter）；
 /// - `Duration.zero`；
 /// - `fushiMotionEnabled(ctx) ? … : Duration.zero`（同一判据的手写形式，反向亦可）；
 /// - 解析到的声明的**全部来源**都已门控：局部变量 = 初值 + 作用域内全部改写；
@@ -186,6 +192,10 @@ class _GateNameCollector extends GeneralizingAstVisitor<void> {
         _add(node.name);
       case ImportDirective():
         _add(node.prefix?.token);
+      case RecordTypeAnnotationNamedField():
+        _add(node.name);
+      case RecordLiteralNamedField():
+        _add(node.name);
       default:
         break;
     }
@@ -776,7 +786,11 @@ class _Resolver {
         members.isNotEmpty) {
       return 'widget.x 转手（门控要放在消费处）';
     }
-    final ({int at, String type})? gate = _gatePoint(chain, lib.shadowedGates);
+    final ({int at, String type})? gate = _gatePoint(
+      chain,
+      lib.shadowedGates,
+      _isContextReceiver,
+    );
     if (gate != null) {
       return _builtinChain(gate.type, chain.members.skip(gate.at + 1));
     }
@@ -835,7 +849,11 @@ class _Resolver {
         break;
     }
     final _Chain chain = _chainOf(v);
-    final ({int at, String type})? gate = _gatePoint(chain, lib.shadowedGates);
+    final ({int at, String type})? gate = _gatePoint(
+      chain,
+      lib.shadowedGates,
+      _isContextReceiver,
+    );
     String? t;
     Iterable<String> rest = chain.members;
     if (gate != null) {
@@ -933,6 +951,21 @@ class _Resolver {
       return _all(_returnValues(body));
     });
     return why == null || why == _cycle ? why : '$name() ← $why';
+  }
+
+  /// `.fushiMotion` 的接收者 [receiver] 是 `BuildContext`：声明类型写成
+  /// `BuildContext` 的变量 / 形参，或本库没声明的 `context`（继承自 `State`）。
+  /// 无类型 / `dynamic` / 别的类型都不算（白名单方向：认不出就未门控）。
+  bool _isContextReceiver(Expression receiver) {
+    final Expression v = _unwrap(receiver);
+    if (v is! SimpleIdentifier) return false;
+    final AstNode? decl = _declarationOf(v.name, v);
+    if (decl == null) return v.name == 'context';
+    final TypeAnnotation? t = _declaredType(decl);
+    return t is NamedType &&
+        t.name.lexeme == 'BuildContext' &&
+        t.question == null &&
+        t.importPrefix == null;
   }
 
   /// 声明类型是 `FushiMotionScheme`，且本库没有自己声明同名类型。
@@ -1389,6 +1422,58 @@ const Map<String, Map<String, String>> motionBuiltinMembers =
       },
     };
 
+/// 类 [className] 在 [source]（它所在的库）里没有封死的地方：类声明不带
+/// `final` / `sealed`（别的库能 implements / extends 出绕过构造约束的实例），或
+/// 本库里有类型把它写进 extends / implements / with / on（库内的子类型同样能绕过）。
+/// 返回问题描述，空表示封死。守卫拿它钉住按类型信任 `FushiMotionScheme` 的前提。
+List<String> closedClassLeaks(String source, String className) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final List<String> out = <String>[];
+  bool declared = false;
+  bool names(NamedType? t) => t != null && t.name.lexeme == className;
+  for (final CompilationUnitMember m in unit.declarations) {
+    final List<NamedType> supers = switch (m) {
+      ClassDeclaration() => <NamedType>[
+        ?m.extendsClause?.superclass,
+        ...?m.withClause?.mixinTypes,
+        ...?m.implementsClause?.interfaces,
+      ],
+      MixinDeclaration() => <NamedType>[
+        ...?m.onClause?.superclassConstraints,
+        ...?m.implementsClause?.interfaces,
+      ],
+      EnumDeclaration() => <NamedType>[
+        ...?m.withClause?.mixinTypes,
+        ...?m.implementsClause?.interfaces,
+      ],
+      ExtensionTypeDeclaration() => <NamedType>[
+        ...?m.implementsClause?.interfaces,
+      ],
+      _ => const <NamedType>[],
+    };
+    if (supers.any(names)) out.add('本库的子类型 ${_declName(m)}');
+    if (m is ClassDeclaration && m.namePart.typeName.lexeme == className) {
+      declared = true;
+      if (m.finalKeyword == null && m.sealedKeyword == null) {
+        out.add('$className 不是 final / sealed class');
+      }
+    }
+  }
+  if (!declared) out.add('没找到 $className 的类声明');
+  return out;
+}
+
+String _declName(CompilationUnitMember m) => switch (m) {
+  ClassDeclaration() => m.namePart.typeName.lexeme,
+  MixinDeclaration() => m.name.lexeme,
+  EnumDeclaration() => m.namePart.typeName.lexeme,
+  ExtensionTypeDeclaration() => m.namePart.typeName.lexeme,
+  _ => '?',
+};
+
 /// [source] 里类 [className] 的公开实例成员名（字段 / getter / 方法，不含构造、
 /// 静态成员与 `==` / `hashCode` / `toString` 这类 Object 重写）。守卫拿它核对
 /// [motionBuiltinMembers]。
@@ -1467,11 +1552,19 @@ _Chain _chainOf(Expression e) {
 /// （得 FushiMotionScheme）。门控处之后的段由 [_Resolver._builtinChain] 核对。
 /// 门控名按名字认：本库声明了同名东西（[shadowed]）的名字不算——`.fushiMotion`
 /// 只有在它必然是 `BuildContext` 上的 `FushiMotionContext` 扩展 getter 时才是门控
-/// （跨库的同名声明由守卫在整个 lib 里禁掉）。
-({int at, String type})? _gatePoint(_Chain c, Set<String> shadowed) {
+/// （跨库的同名声明由守卫在整个 lib 里禁掉；接收者必须是链的基、且 [isContext]
+/// 认得出是 `BuildContext`，`dynamic cfg` 上的 `.fushiMotion` 是动态派发的任意成员）。
+({int at, String type})? _gatePoint(
+  _Chain c,
+  Set<String> shadowed,
+  bool Function(Expression receiver) isContext,
+) {
   for (int i = c.members.length - 1; i >= 0; i--) {
     final String m = c.members[i];
-    if (m == 'fushiMotion' && !shadowed.contains(m)) {
+    if (m == 'fushiMotion' &&
+        !shadowed.contains(m) &&
+        i == 0 &&
+        isContext(c.base)) {
       return (at: i, type: 'FushiMotionScheme');
     }
     if (i == 0 &&

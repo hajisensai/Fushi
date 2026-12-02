@@ -1,6 +1,8 @@
 import 'dart:async' show Completer, Timer, unawaited;
 import 'dart:io';
 import 'package:flutter/foundation.dart' show setEquals;
+import 'package:fushi/src/media/import/real_path_directory_picker.dart'
+    show PickedFilePath;
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/disc/disc_session_entry.dart';
@@ -1875,7 +1877,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           context: context,
           builder: (_) => VideoImportDialog(
             repo: repo,
-            initialVideoPath: video,
+            // 拖入的是用户原始位置上的文件。
+            initialVideo: PickedFilePath(path: video, isRealPath: true),
             initialSubtitlePath: subtitle,
           ),
         );

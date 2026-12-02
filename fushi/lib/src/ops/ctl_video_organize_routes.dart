@@ -18,6 +18,8 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 
 /// 视频库整理的控制通道（所有者 2026-11-20：「AI 能干的事太少了」——合集里的
 /// 「第 0 季」不是第 0 季、甚至是电影，AI 应该能自己处理，包括给媒体改名）。
@@ -530,8 +532,7 @@ class _VideoOrganizeCtl {
   }
 
   static String _slot(int season, int episode) =>
-      'S${season.toString().padLeft(2, '0')}'
-      'E${episode.toString().padLeft(2, '0')}';
+      videoEpisodeToken(season, episode);
 
   // ── 合集分栏 ────────────────────────────────────────────────────────────
 
@@ -1025,8 +1026,7 @@ class _VideoOrganizeCtl {
   }
 
   static String _slotLabel(int season, int episode) =>
-      'S${season.toString().padLeft(2, '0')}'
-      'E${episode.toString().padLeft(2, '0')}';
+      videoEpisodeToken(season, episode);
 
   /// `video regroup <bookUid...> --to standalone | new --name <名> | collection:<id>`。
   @writesSyncKernelTable

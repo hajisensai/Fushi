@@ -29,15 +29,18 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
         EmbeddedTorrentHostFactory,
         EmbeddedTorrentHostOpenArgs,
         openEmbeddedTorrentHost;
-import 'package:fushi_engine/media/torrent/qb_torrent_backend.dart';
-import 'package:fushi_engine/media/torrent/qbittorrent_client.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/torrent_backend_selection.dart';
+import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
+import 'package:fushi_engine/foundation/host_slot.dart';
+import 'package:fushi_engine/media/video/disc/disc_library_import.dart'
+    show DiscCollectionReadyHook;
+import 'package:fushi_engine/media/video/download/download_runtime.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
-import 'package:fushi_engine/media/video/download/video_download_subscription_auto_disable.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_prefs.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
@@ -46,6 +49,7 @@ import 'package:fushi_engine/media/video/download/video_subtitle_registry_source
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
+import 'package:fushi_engine/updates/update_feed_port.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
 import 'package:fushi_engine/sync/subscriptions/pipeline_subscription_host.dart';
@@ -78,7 +82,7 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     VideoSubtitleRegistry Function()? subtitleRegistryFactory,
     List<String> Function()? peerTorrentRoots,
     ServerTorrentSessionConfig Function()? torrentSession,
-    bool Function()? embeddedEngineProbe,
+    EmbeddedTorrentHostCapabilities? Function()? embeddedEngineProbe,
     EmbeddedTorrentHostFactory embeddedHostFactory = openEmbeddedTorrentHost,
   }) : _embeddedEngineProbe = embeddedEngineProbe,
        _embeddedHostFactory = embeddedHostFactory,
@@ -98,8 +102,9 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   /// [applyTorrentSessionSettings] 重新铺到常驻会话，不用重启）。
   final ServerTorrentSessionConfig Function() _torrentSession;
 
-  /// 内置引擎可用性探测（测试接缝；默认加载原生库判断，不建 session）。
-  final bool Function()? _embeddedEngineProbe;
+  /// 内置引擎能力探测（测试接缝；默认加载原生库读能力位，不建 session；null =
+  /// 不可用）。
+  final EmbeddedTorrentHostCapabilities? Function()? _embeddedEngineProbe;
 
   /// 工作 isolate 里建宿主的工厂（测试接缝：顶层函数，伪造 C ABI 而不加载原生库）。
   final EmbeddedTorrentHostFactory _embeddedHostFactory;
@@ -118,12 +123,12 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   /// 管线轮询间隔（测试缩短；生产 5 秒，与 app 同）。
   final Duration pollInterval;
 
-  /// 内置引擎维护周期（反吸血 + 上传 / 做种策略扫描 + resume 落盘；生产 20 秒，
-  /// 与 app 的下载服务 tick 同）。
+  /// 内置引擎宿主自己的维护时钟周期（反吸血 + 上传 / 做种策略扫描 + resume 落盘，
+  /// 见 [EmbeddedTorrentHost.runMaintenance]；生产 20 秒，测试缩短）。
   final Duration maintenanceInterval;
 
-  /// 内置引擎维护定时器（[start] 解析到内置引擎时起，[stop] 停）。
-  Timer? _maintenanceTimer;
+  /// 保留登记推给宿主的串行队列（任务表与租约的变更可能挨着来）。
+  Future<void> _retentionPublishes = Future<void>.value();
 
   /// 配置里的字幕语言（`subtitle_language`，每轮字幕阶段现读：WebUI 改完下一个任务生效）。
   final String Function() _subtitleLanguage;
@@ -134,9 +139,12 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   /// 管线；在飞的那一轮用到结束，不会被拔掉 client。测试缝：注入不联网的假来源。
   final VideoSubtitleRegistrySource _subtitleSource;
 
-  VideoDownloadPipelineService? _pipeline;
+  /// 在跑的下载运行时（管线 + 订阅，引擎 [DownloadRuntime] 组装）；后端没起来时 null。
+  DownloadRuntime? _runtime;
+  VideoDownloadPipelineService? get _pipeline => _runtime?.pipeline;
+  VideoDownloadSubscriptionService? get _subscriptionService =>
+      _runtime?.subscriptions;
   VideoResourceRegistry? _registry;
-  VideoDownloadSubscriptionService? _subscriptionService;
   PipelineSubscriptionHost? _subscriptions;
 
   /// 内容订阅面（`/api/subscriptions`）。下载后端没起来时也挂着——能力位如实报
@@ -184,6 +192,10 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   /// resume 保留集合 = 本机任务行 ∪ 这些租约，否则重启剪枝会删掉远程任务。
   late final PeerTorrentLeaseStore peerTorrentLeases = PeerTorrentLeaseStore(
     File(p.join(paths.torrentResume.parent.path, kPeerTorrentLeaseFileName)),
+    // 租约一变就把租约这一类持有者的全量记进登记并推给宿主：宿主自己的维护时钟按登记
+    // 剪枝，不能等下一轮。租约表交来的就是全量，不回头重读。
+    onChanged: (Set<String> hashes) =>
+        _reportTorrentRetention(TorrentRetentionHolder.peerLeases, hashes),
   );
 
   /// 远程任务允许落盘的根：本机下载根 + `torrent.peer_roots`（典型：挂载进来的
@@ -205,9 +217,8 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     if (override != null) return action(override);
     switch (_resolvedBackend) {
       case ServerConfig.torrentEngineEmbedded:
-        final EmbeddedTorrentHostClient? host = await _ensureEmbedded();
-        if (host == null) return null;
-        final TorrentBackend view = host.backendView();
+        final TorrentBackend? view = await _embeddedBackend();
+        if (view == null) return null;
         try {
           return await action(view);
         } finally {
@@ -252,13 +263,40 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     TorrentBackend b,
   ) => (capabilities: b.capabilities);
 
-  TorrentBackend _qbBackend() => _backend ??= QbTorrentBackend(
-    QBittorrentClient(
-      baseUrl: config.qbittorrentUrl!,
-      username: config.qbittorrentUsername ?? '',
-      password: config.qbittorrentPassword ?? '',
+  /// 下载后端的唯一构造工厂（选择规则与构造与 app 同一份，见引擎
+  /// `torrent_backend_selection.dart`）：外接 qB 与内置引擎都挂 tracker 订阅；服务端
+  /// 不借别人的引擎（[UnsupportedRemoteTorrentBackendSource]）。
+  late final TorrentBackendFactory _backends = TorrentBackendFactory(
+    embedded: _ServerEmbeddedTorrentSource(this),
+    remote: const UnsupportedRemoteTorrentBackendSource(),
+    trackers: TrackerSubscriptionService(
+      httpClientFactory: () async => createAppHttpIoClient(),
     ),
   );
+
+  /// 内置引擎此刻的能力（会话开着读它的，没开按探测）；null = 不可用。
+  EmbeddedTorrentHostCapabilities? get _embeddedCapabilities =>
+      _embedded.current?.capabilities ??
+      (_embeddedEngineProbe != null
+          ? _embeddedEngineProbe()
+          : EmbeddedTorrentHost.probeCapabilities(
+              libraryPath: _torrentLibraryPath,
+            ));
+
+  /// 外接 qB 的常驻客户端（管线与远程引擎路由共用一份）。
+  TorrentBackend _qbBackend() => _backend ??= _backends.forEnqueue(
+    _torrentConfig(QbConnectionConfig.backendQbittorrent),
+  );
+
+  /// 内置引擎的后端：先把会话建起来（建不出来 → null，调用方按自己的口径报），再经
+  /// 统一工厂取共享会话上的短命视图。
+  Future<TorrentBackend?> _embeddedBackend() async {
+    final EmbeddedTorrentHostClient? host = await _ensureEmbedded();
+    if (host == null) return null;
+    return _backends.forEnqueue(
+      _torrentConfig(QbConnectionConfig.backendEmbedded),
+    );
+  }
 
   /// 内置引擎 resume 的持有登记：本机任务行 + 远程租约（服务端没有旧 JSON 计划）。
   /// 保留集合由登记派生，宿主的剪枝 / 保存 / 关闭只读推过去的那份。
@@ -303,16 +341,23 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   Future<void> checkSubscriptionsNow() async =>
       _subscriptionService?.checkNow();
 
-  QbConnectionConfig get _qbConfig => _torrentSession().applyTo(
-    QbConnectionConfig(
-      backend: _resolvedBackend == ServerConfig.torrentEngineEmbedded
-          ? QbConnectionConfig.backendEmbedded
-          : QbConnectionConfig.backendQbittorrent,
-      baseUrl: config.qbittorrentUrl ?? '',
-      username: config.qbittorrentUsername ?? '',
-      password: config.qbittorrentPassword ?? '',
-    ),
+  QbConnectionConfig get _qbConfig => _torrentConfig(
+    _resolvedBackend == ServerConfig.torrentEngineEmbedded
+        ? QbConnectionConfig.backendEmbedded
+        : QbConnectionConfig.backendQbittorrent,
   );
+
+  /// `torrent:` 段 + qBittorrent 段折成引擎的下载配置；[backend] 是
+  /// `QbConnectionConfig` 的后端词（`torrent.engine` 的三态与它同词）。
+  QbConnectionConfig _torrentConfig(String backend) =>
+      _torrentSession().applyTo(
+        QbConnectionConfig(
+          backend: backend,
+          baseUrl: config.qbittorrentUrl ?? '',
+          username: config.qbittorrentUsername ?? '',
+          password: config.qbittorrentPassword ?? '',
+        ),
+      );
 
   /// 当前下发给下载后端的完整配置（含 `torrent:` 段会话设置；诊断与测试读映射用）。
   QbConnectionConfig get torrentBackendConfig => _qbConfig;
@@ -327,38 +372,47 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     return true;
   }
 
-  /// 维护 tick（BUG-5160）：上传 / 做种策略只能靠周期扫描兑现（做种时长、分享
-  /// 率上限，以及新加进来的已完成种子按「关上传」暂停），反吸血同理；resume
-  /// 周期落盘（宿主内部按 resumeSaveInterval 节流），进程被强杀也不丢续传进度。
-  /// 引擎没起时什么也不做，不为维护拉起 session。
-  Future<void> _maintenanceTick() async {
-    final EmbeddedTorrentHostClient? host = _embedded.current;
-    if (host == null) return;
-    host.postMaintenanceSweep();
-    try {
-      await host.updateRetention(await _refreshTorrentRetention());
-      await host.saveResumeSnapshot();
-    } on Object catch (e, st) {
-      engineLog.log('ServerDownloadHost.saveResumeSnapshot', e, st);
-    }
+  /// 一类持有者报了自己的全量（下载运行时的保留集合观察 / 租约表），记进登记并推给在跑
+  /// 的宿主。
+  Future<void> _reportTorrentRetention(
+    TorrentRetentionHolder holder,
+    Set<String> hashes,
+  ) {
+    _torrentRetention.report(holder, hashes);
+    return _publishTorrentRetention(() async => _torrentRetention.current);
   }
 
-  /// `torrent.engine` 三态 → 实际后端。探测只加载库、不建 session。
+  /// 把 [retention] 给出的保留集合按序推给在跑的宿主（没有会话时什么也不做，不为此拉起
+  /// 引擎；下次打开按当时的登记恢复）。维护扫描与 resume 周期落盘是宿主自己的时钟
+  /// （[EmbeddedTorrentHost.runMaintenance]），这里只负责登记跟上变更。默认两类持有者都
+  /// 按库重读（投递后的 checkpoint 要在强制落盘前确认登记已含新任务）。
+  Future<void> _publishTorrentRetention([
+    Future<TorrentRetention> Function()? retention,
+  ]) {
+    final Future<TorrentRetention> Function() read =
+        retention ?? _refreshTorrentRetention;
+    final Future<void> next = _retentionPublishes.then((_) async {
+      final EmbeddedTorrentHostClient? host = _embedded.current;
+      if (host == null) return;
+      try {
+        await host.publishRetention(await read());
+      } on Object catch (e, st) {
+        engineLog.log('ServerDownloadHost.publishTorrentRetention', e, st);
+      }
+    });
+    _retentionPublishes = next;
+    return next;
+  }
+
+  /// `torrent.engine` 三态 → 新任务落在哪个后端：与 app 的落点 / 就绪判据同一条规则
+  /// （[resolveTorrentBackendForPlacement]：显式选的后端不可用就是不可用，只有 `auto`
+  /// 在内置引擎不可用时退到配好了的 qB）。探测只加载库、不建 session。
   String? _resolveEngine() {
     if (backendOverride != null) return ServerConfig.torrentEngineEmbedded;
-    final String want = config.torrentEngine;
-    final bool embeddedOk =
-        _embeddedEngineProbe?.call() ??
-        EmbeddedTorrentHost.probeAvailable(libraryPath: _torrentLibraryPath);
-    switch (want) {
-      case ServerConfig.torrentEngineEmbedded:
-        return embeddedOk ? ServerConfig.torrentEngineEmbedded : null;
-      case ServerConfig.torrentEngineQbittorrent:
-        return _qbConfigured ? ServerConfig.torrentEngineQbittorrent : null;
-      default:
-        if (embeddedOk) return ServerConfig.torrentEngineEmbedded;
-        return _qbConfigured ? ServerConfig.torrentEngineQbittorrent : null;
-    }
+    return resolveTorrentBackendForPlacement(
+      _torrentConfig(config.torrentEngine),
+      _backends.availability,
+    );
   }
 
   @writesSyncKernelTable
@@ -379,12 +433,6 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     // 资源索引器：与 app 同一份用户 BT 站清单 + 同一个 Torznab 偏好键（同一张
     // preferences 表）。订阅服务的在场校验看它，客户端搜到的 provider id 才对得上。
     _startPipeline(_buildRegistry());
-    if (_resolvedBackend == ServerConfig.torrentEngineEmbedded) {
-      _maintenanceTimer ??= Timer.periodic(
-        maintenanceInterval,
-        (_) => unawaited(_maintenanceTick()),
-      );
-    }
     // 有远程租约就立刻起内置引擎：已配对设备交来的种子随本机启动续传，而不是等
     // 对端下一次轮询才把 session 拉起来。
     if (_resolvedBackend == ServerConfig.torrentEngineEmbedded &&
@@ -419,50 +467,88 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   @writesSyncKernelTable
   void _startPipeline(VideoResourceRegistry registry) {
     _registry = registry;
-    final VideoDownloadPipelineService pipeline = VideoDownloadPipelineService(
-      database: db,
-      resourceRegistry: registry,
-      // 字幕来源不跟管线起停：每轮字幕阶段现借（见 [_subtitleSource]）。一家都没配
-      // 时借不到——管线按「本机没配字幕」处理（best-effort 直接入库，required 的
-      // 任务如实报 needsAttention），而不是拿空 registry 白搜一轮。
-      subtitleRegistrySource: _subtitleSource,
-      // 全局字幕语言（配置 `subtitle_language` + 偏好 `default_content_language`）：
-      // 每轮字幕阶段开头现读，WebUI / 互联改了下一个任务即生效，在飞的那一轮不变。
-      subtitleLanguages: () => VideoDownloadSubtitleLanguages(
-        preferred: serverPreferredSubtitleLanguages(_subtitleLanguage()),
-        defaultContentLanguage: serverDefaultContentLanguage(prefs),
-      ),
-      // 按作品的字幕语言：读每系列记忆（app 写、经互联同步过来的同一个偏好键）。
-      subtitleLanguageResolver: serverDownloadSubtitleLanguageResolver(prefs),
-      // 按内嵌字幕轨对时间轴（开关每次现读，默认开）。
-      subtitleAligner: serverSubtitleAligner(prefs),
-      backendResolver: _resolveBackend,
-      scrapeCoordinator: scrape.coordinator,
-      manualTorrentDirectory: paths.area(
-        kServerHostAreas[HostSubsystemArea.manualTorrents],
-      ),
-      workerId: 'fushi-server-${identity.deviceId}',
-      pollInterval: pollInterval,
-      // 非视频域：整包按域入库（书 / 漫画 / 有声书），见 discovery_import_host.dart。
-      discoveryImporter: serverDiscoveryImporter(db),
-      // 目标来源失效的任务重试时改绑到服务端自己的下载来源（BUG-2755）。
-      defaultTargetSourceId: () async => _sourceId,
-    )..start();
-    _pipeline = pipeline;
-    // 内容订阅：host 自己抢租约、搜、投管线（与 app 同一个服务类）。
-    final VideoDownloadSubscriptionService subscriptions =
-        VideoDownloadSubscriptionService(
-          database: db,
-          resourceRegistry: registry,
-          enqueue: pipeline.enqueue,
-          workerId: 'fushi-server-sub-${identity.deviceId}',
-          // 与 app 读同一个设置：追更订阅久无新集自动停用。
-          autoDisableAfterDays: () =>
-              readVideoDownloadSubscriptionAutoDisableDays(prefs),
-        );
-    subscriptions.start();
-    _subscriptionService = subscriptions;
+    _runtime = DownloadRuntime.start(downloadRuntimeAssembly(registry));
     _subscriptions = null; // 让 getter 按新的 service 重建
+  }
+
+  /// 交给引擎下载运行时的装配（与 app 同一个 [DownloadRuntimeAssembly]）。服务端没有的
+  /// 能力逐项写明原因，`docs/agent/server-parity-gaps.md` 的下载运行时钩子表由它生成。
+  @writesSyncKernelTable
+  DownloadRuntimeAssembly downloadRuntimeAssembly(
+    VideoResourceRegistry registry,
+  ) => DownloadRuntimeAssembly(
+    database: db,
+    prefs: prefs,
+    resourceRegistry: registry,
+    pipelineWorkerId: 'fushi-server-${identity.deviceId}',
+    subscriptionWorkerId: 'fushi-server-sub-${identity.deviceId}',
+    pollInterval: pollInterval,
+    backendResolver: _resolveBackend,
+    scrapeCoordinator: scrape.coordinator,
+    // 字幕来源不跟管线起停：每轮字幕阶段现借（见 [_subtitleSource]）。一家都没配
+    // 时借不到——管线按「本机没配字幕」处理（best-effort 直接入库，required 的
+    // 任务如实报 needsAttention），而不是拿空 registry 白搜一轮。
+    subtitleSource: _subtitleSource,
+    // 全局字幕语言（配置 `subtitle_language` + 偏好 `default_content_language`）：
+    // 每轮字幕阶段开头现读，WebUI / 互联改了下一个任务即生效，在飞的那一轮不变。
+    subtitleLanguages: () => VideoDownloadSubtitleLanguages(
+      preferred: serverPreferredSubtitleLanguages(_subtitleLanguage()),
+      defaultContentLanguage: serverDefaultContentLanguage(prefs),
+    ),
+    // 按作品的字幕语言：读每系列记忆（app 写、经互联同步过来的同一个偏好键）。
+    subtitleLanguageResolver: serverDownloadSubtitleLanguageResolver(prefs),
+    // 按内嵌字幕轨对时间轴（开关每次现读，默认开）。
+    subtitleAligner: serverSubtitleAligner(prefs),
+    // 非视频域：整包按域入库（书 / 漫画 / 有声书），见 discovery_import_host.dart。
+    discoveryImporter: serverDiscoveryImporter(db),
+    manualTorrentDirectory: paths.area(
+      kServerHostAreas[HostSubsystemArea.manualTorrents],
+    ),
+    // 目标来源失效的任务重试时改绑到服务端自己的下载来源（BUG-2755）。
+    defaultTargetSourceId: () async => _sourceId,
+    pipelineHooks: VideoDownloadPipelineHooks(
+      embeddedCheckpoint: HostProvided<DownloadEmbeddedCheckpoint>(
+        _checkpointEmbedded,
+      ),
+      downloadOnlyCompleted:
+          const HostNotYetWired<DownloadOnlyCompletedHandler>(
+            '有声书「只下载」完成后的转录后入库队列：服务端没有转录队列'
+            '（server-parity-gaps.md「Download runtime」）',
+          ),
+      updateFeed: const HostNotApplicable<UpdateFeedPublisher>(
+        '更新提醒是 app 的通知 / 首页卡片；服务端没有界面可投递',
+      ),
+      discArtwork: const HostNotYetWired<DiscCollectionReadyHook>(
+        '原盘盘面图写入走 app 的 MediaCoverService（server-parity-gaps.md「Download runtime」）；'
+        '合集照常入库，回落刮削图',
+      ),
+      releaseAudio: const HostNotYetWired<DownloadReleaseAudioHandOff>(
+        '服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」）',
+      ),
+      releaseCompanionsRelocated:
+          const HostNotYetWired<DownloadReleaseCompanionsRelocated>(
+            '服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」）',
+          ),
+    ),
+    // 保留集合本身变了才报（引擎运行时从任务表 / 来源表观察派生，与 app 同一个信号源）。
+    downloadJobRetention: HostProvided<DownloadJobRetentionReport>(
+      (Set<String> hashes) =>
+          _reportTorrentRetention(TorrentRetentionHolder.downloadJobs, hashes),
+    ),
+  );
+
+  /// 内置引擎接到新任务后：保留集合按库刷新、强制落一次 resume——进程在下一次周期保存
+  /// 之前被杀，刚投递的任务也能续传（与 app 同一件事）。引擎没起时什么也不做。
+  Future<void> _checkpointEmbedded(VideoDownloadJobRow job) async {
+    if (job.backendKind != QbConnectionConfig.backendEmbedded) return;
+    final EmbeddedTorrentHostClient? host = _embedded.current;
+    if (host == null) return;
+    try {
+      await _publishTorrentRetention();
+      await host.saveResumeSnapshot(force: true);
+    } on Object catch (e, st) {
+      engineLog.log('ServerDownloadHost.checkpointEmbedded', e, st);
+    }
   }
 
   Future<void> _reloadOps = Future<void>.value();
@@ -490,10 +576,8 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   @writesSyncKernelTable
   Future<void> _reloadResourceIndexers() async {
     final VideoResourceRegistry? oldRegistry = _registry;
-    final VideoDownloadPipelineService? oldPipeline = _pipeline;
-    final VideoDownloadSubscriptionService? oldSubscriptions =
-        _subscriptionService;
-    if (oldPipeline == null) {
+    final DownloadRuntime? old = _runtime;
+    if (old == null) {
       // 后端没起来：没有管线在用 registry，只换订阅面（能力位 providers 跟着新配置）。
       _registry = null;
       _subscriptions = null;
@@ -502,14 +586,12 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     }
     // 换档期间 _registry 仍指向旧的：这段时间来的订阅请求拿旧 registry + 无 service
     // （能力位 supported=false，建订阅 409），不会顺手再造一个没人关的 registry。
-    _subscriptionService = null;
+    _runtime = null;
     _subscriptions = null;
-    if (oldSubscriptions != null) await oldSubscriptions.dispose();
-    _pipeline = null;
-    await oldPipeline.dispose(drainTimeout: const Duration(seconds: 5));
+    await old.dispose(drainTimeout: const Duration(seconds: 5));
     _startPipeline(_buildRegistry());
     unawaited(
-      oldPipeline.stop().whenComplete(() {
+      old.pipeline.stop().whenComplete(() {
         oldRegistry?.close();
       }),
     );
@@ -555,6 +637,7 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
             resumeDir: paths.torrentResume.path,
             retention: retention,
             listenInterfaces: config.torrentListen,
+            maintenanceInterval: maintenanceInterval,
           ),
           factory: _embeddedHostFactory,
         );
@@ -641,18 +724,10 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   Future<void> stop() async {
     // 等在途的索引器重载落地，否则它会在 stop 之后再起一套没人关的管线。
     await _reloadOps;
-    _maintenanceTimer?.cancel();
-    _maintenanceTimer = null;
-    final VideoDownloadSubscriptionService? subscriptions =
-        _subscriptionService;
-    _subscriptionService = null;
+    final DownloadRuntime? runtime = _runtime;
+    _runtime = null;
     _subscriptions = null;
-    if (subscriptions != null) await subscriptions.dispose();
-    final VideoDownloadPipelineService? pipeline = _pipeline;
-    _pipeline = null;
-    if (pipeline != null) {
-      await pipeline.dispose(drainTimeout: const Duration(seconds: 5));
-    }
+    await runtime?.dispose(drainTimeout: const Duration(seconds: 5));
     _registry?.close();
     _registry = null;
     _backend?.close();
@@ -684,14 +759,26 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
     );
   }
 
-  VideoDownloadBackendIdentity _identity() => buildVideoDownloadBackendIdentity(
-    config: _qbConfig,
-    resolvedBackend: _resolvedBackend == ServerConfig.torrentEngineEmbedded
+  /// 新任务的落点身份（启动时解析定的后端）。
+  VideoDownloadBackendIdentity _identity() => _identityOf(
+    _resolvedBackend == ServerConfig.torrentEngineEmbedded
         ? QbConnectionConfig.backendEmbedded
         : QbConnectionConfig.backendQbittorrent,
-    embeddedInstallationId: identity.deviceId,
   );
 
+  /// [kind] 这个具体后端的实例身份（配置定成它）。
+  VideoDownloadBackendIdentity _identityOf(String kind) =>
+      buildVideoDownloadBackendIdentity(
+        config: _torrentConfig(kind),
+        resolvedBackend: kind,
+        embeddedInstallationId: identity.deviceId,
+      );
+
+  /// 管线认领任务时取的后端：任务落在哪个后端就问哪个（引擎
+  /// [TorrentBackendFactory.claim]，与 app 同一条规则、同一处分类）。`auto` 的新任务落点
+  /// 随内置库可用性在重启之间翻转时，已有任务不跟着翻；是不是同一台后端由管线按身份
+  /// 指纹核对。这里只把认领结果映射成管线的报错：内置引擎此刻不可用 → ActionRequired；
+  /// 配置已容不下它 / 没配好 → null（管线报「原后端没配置」）。
   Future<VideoDownloadBackendBinding?> _resolveBackend(
     VideoDownloadJobRow job,
   ) async {
@@ -702,29 +789,48 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
         identity: _identity(),
       );
     }
-    switch (_resolvedBackend) {
-      case ServerConfig.torrentEngineEmbedded:
-        final EmbeddedTorrentHostClient? host = await _ensureEmbedded();
-        if (host == null) {
-          throw const VideoDownloadPipelineActionRequired(
-            'embedded torrent engine unavailable on this host',
-          );
+    switch (_backends.claim(
+      _torrentConfig(config.torrentEngine),
+      job.backendKind,
+    )) {
+      case TorrentBackendClaimEmbeddedUnavailable():
+        throw const VideoDownloadPipelineActionRequired(
+          _embeddedUnavailableOnHost,
+        );
+      case TorrentBackendClaimUnconfigured():
+        return null;
+      case TorrentBackendClaimed(:final TorrentBackendPlacement placement):
+        switch (placement.backend) {
+          case QbConnectionConfig.backendEmbedded:
+            final TorrentBackend? view = await _embeddedBackend();
+            if (view == null) {
+              throw const VideoDownloadPipelineActionRequired(
+                _embeddedUnavailableOnHost,
+              );
+            }
+            // 短命视图，共享常驻 session（与 app 的后端工厂同一份）。
+            return VideoDownloadBackendBinding(
+              backend: view,
+              identity: _identityOf(QbConnectionConfig.backendEmbedded),
+            );
+          case QbConnectionConfig.backendQbittorrent:
+            return VideoDownloadBackendBinding(
+              backend: _qbBackend(),
+              identity: _identityOf(QbConnectionConfig.backendQbittorrent),
+            );
+          default:
+            // 服务端不借别人的引擎（UnsupportedRemoteTorrentBackendSource），配置里
+            // 选不到 fushi_host。
+            throw StateError(
+              'server cannot claim a ${placement.backend} download job',
+            );
         }
-        // 短命视图，共享常驻 session（与 app 的 backendFactory 每 tick 一致）。
-        return VideoDownloadBackendBinding(
-          backend: host.backendView(),
-          identity: _identity(),
-        );
-      case ServerConfig.torrentEngineQbittorrent:
-        return VideoDownloadBackendBinding(
-          backend: _qbBackend(),
-          identity: _identity(),
-        );
     }
-    throw const VideoDownloadPipelineActionRequired(
-      'no torrent backend configured on this host',
-    );
   }
+
+  /// 内置引擎此刻建不出来（库缺失 / 端口失败）时管线报给用户的原因。
+  static const String _embeddedUnavailableOnHost =
+      'embedded torrent engine unavailable on this host';
 
   @override
   Future<Map<String, Object?>> capability() async => <String, Object?>{
@@ -836,4 +942,27 @@ class _ForwardingSubscriptionHost implements HostSubscriptionHost {
   @override
   Future<bool> acceptsTargetSource(int sourceId) =>
       _current().acceptsTargetSource(sourceId);
+}
+
+/// 服务端的内置引擎来源（[TorrentBackendFactory] 的端口）。
+final class _ServerEmbeddedTorrentSource
+    implements EmbeddedTorrentBackendSource {
+  _ServerEmbeddedTorrentSource(this._host);
+
+  final ServerDownloadHost _host;
+
+  @override
+  bool get supported => true;
+
+  @override
+  EmbeddedTorrentHostCapabilities? get capabilities =>
+      _host._embeddedCapabilities;
+
+  @override
+  Future<EmbeddedTorrentHostClient?> ensure() => _host._ensureEmbedded();
+
+  @override
+  bool get holdsTorrents =>
+      _host._embedded.current != null ||
+      embeddedTorrentResumeDirMayHoldTorrents(_host.paths.torrentResume.path);
 }

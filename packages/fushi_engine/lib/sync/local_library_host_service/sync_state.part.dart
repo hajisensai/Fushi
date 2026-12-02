@@ -203,7 +203,6 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   ///
   /// 缓存与它的两条表写入订阅都**属于建它时的那条连接**（[LibraryHostContext.bind]）：库换代后第一次
   /// 读就把旧的连同订阅一起收掉、对着新连接重建，不会回旧库的清单与 ETag，也不会挂在已关的旧连接上。
-  @writesSyncKernelTable
   late final LibraryBound<FushiDatabase, HostManifestBodyCache>
   _collectionsBodyCache = _context.bind(
     build: (FushiDatabase db) => HostManifestBodyCache(
@@ -216,7 +215,6 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   );
 
   @override
-  @writesSyncKernelTable
   Future<HostManifestBody> getManifestBody(
     HostedManifestKind<CanonicalJsonManifest> kind,
   ) => switch (kind) {

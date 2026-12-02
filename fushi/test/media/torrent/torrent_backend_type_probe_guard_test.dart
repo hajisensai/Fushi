@@ -12,15 +12,13 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../../helpers/source_guard.dart';
+
 const List<String> _roots = <String>[
   'fushi/lib',
   'packages/fushi_engine/lib',
   'packages/fushi_server/lib',
 ];
-
-String _stripComments(String source) => source
-    .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-    .replaceAll(RegExp(r'//[^\n]*'), '');
 
 Map<String, String> _libSources() {
   final Directory repo = Directory.current.parent;
@@ -31,7 +29,7 @@ Map<String, String> _libSources() {
     ).listSync(recursive: true)) {
       if (e is! File || !e.path.endsWith('.dart')) continue;
       sources[p.relative(e.path, from: repo.path).replaceAll(r'\', '/')] =
-          _stripComments(e.readAsStringSync());
+          maskComments(e.readAsStringSync());
     }
   }
   return sources;

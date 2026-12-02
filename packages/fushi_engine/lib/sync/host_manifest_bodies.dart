@@ -315,7 +315,6 @@ final class HostManifestBodyCache {
 }
 
 /// [db] 里合集清单数据源表（[collectionManifestSourceTables]）的写入流。
-@writesSyncKernelTable
 Stream<Object?> collectionManifestInvalidations(FushiDatabase db) =>
     db.tableUpdates(
       TableUpdateQuery.onAllTables(collectionManifestSourceTables(db)),

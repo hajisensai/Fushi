@@ -8,6 +8,8 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
+import 'package:fushi/src/media/import/real_path_directory_picker.dart'
+    show PickedFilePath;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_import_dialog.dart';
 import 'package:fushi/src/media/audiobook/book_import_dialog.dart';
@@ -365,7 +367,10 @@ class _ReaderShelfDropActions {
       context: context,
       builder: (_) => VideoImportDialog(
         repo: VideoBookRepository(appModel.database),
-        initialVideoPath: initialVideoPath,
+        // 拖入的是用户原始位置上的文件。
+        initialVideo: initialVideoPath == null
+            ? null
+            : PickedFilePath(path: initialVideoPath, isRealPath: true),
         initialSubtitlePath: initialSubtitlePath,
         initialPlaylistPath: initialPlaylistPath,
         initialStreamUrl: initialStreamUrl,
