@@ -4,11 +4,13 @@
 /// （宿主绑定只装一次、数据库开关成对）。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/root_registry.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
@@ -220,12 +222,17 @@ Future<int> _withInstalledRuntime(
   await primeAppProxy();
   final String? ffmpegProblem = await validateFfmpeg(config);
   if (ffmpegProblem != null) log.info(ffmpegProblem);
+  // 第 3 批 D2：库里的路径列存逻辑路径，运行期经引擎根注册表解析（与 v183 迁移同一张根表）。
+  rootRegistry.registerRoots(serverStorageRoots(paths));
   final FushiDatabase db = FushiDatabase(
     paths.support.path,
     hostContext: serverDatabaseHostContext(paths),
   );
   // v183 宿主文件步骤：开库（升级）之后、任何服务读写文件之前（设计 §2.5）。
   await runServerHostSteps(db);
+  // `fushi-src://<来源>/<rel>` 按来源表解析，跟着来源表变化（第 3 批 D2）。
+  final StreamSubscription<List<MediaSourceRow>> sourceRoots =
+      await bindMediaSourceRoots(db);
   final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
@@ -242,6 +249,7 @@ Future<int> _withInstalledRuntime(
   try {
     return await body(rt);
   } finally {
+    await sourceRoots.cancel();
     await rt.dispose();
   }
 }

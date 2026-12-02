@@ -264,3 +264,22 @@ final class StoredPathConverter extends TypeConverter<StoredPath, String> {
   @override
   String toSql(StoredPath value) => value.encode();
 }
+
+/// NOT NULL 路径列上「空串 = 没有」的转换器（清单形态 `StoredPathShape.bareOrEmpty`）：
+/// 列里空串读出为 null、null 写成空串，其余同 [StoredPathConverter]。
+///
+/// 只给沿用空串哨兵的 NOT NULL 列（`audiobooks.alignment_path` 对齐写入前的占位、
+/// `galgames.workdir` 用 exe 所在目录……）：改成可空列要重建表，而空串在这些列上本来
+/// 就是「没有」的既有约定。
+final class OptionalStoredPathConverter
+    extends TypeConverter<StoredPath?, String> {
+  /// 唯一实例形态。
+  const OptionalStoredPathConverter();
+
+  @override
+  StoredPath? fromSql(String fromDb) =>
+      fromDb.isEmpty ? null : StoredPath.parse(fromDb);
+
+  @override
+  String toSql(StoredPath? value) => value?.encode() ?? '';
+}

@@ -68,7 +68,8 @@ abstract class EnginePaths {
     StorageRootId.platformSupport ||
     StorageRootId.appCache ||
     StorageRootId.userExports ||
-    StorageRootId.hostData => hostRootDirectory(root),
+    StorageRootId.hostData ||
+    StorageRootId.androidAltDocuments => hostRootDirectory(root),
   };
 
   /// 宿主专属根。默认没有：向不具备该根的宿主要它是编程错误。

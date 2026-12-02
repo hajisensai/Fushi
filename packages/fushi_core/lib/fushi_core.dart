@@ -9,6 +9,7 @@ export 'src/database/collection_book_identity.dart';
 export 'src/database/database.dart';
 export 'src/database/database_background_work.dart';
 export 'src/database/database_host_context.dart';
+export 'src/database/stored_path_inventory.dart';
 export 'src/database/migrations/v183/ledger.dart';
 export 'src/database/migrations/v183/managed_file_triggers.dart'
     show ManagedFileOwnerKind, kManagedFileReleaseTriggerName;
@@ -60,6 +61,7 @@ export 'src/prefs/pref_key.dart';
 export 'src/prefs/prefs_core.dart';
 export 'src/storage/storage_root_id.dart';
 export 'src/storage/stored_path.dart';
+export 'src/storage/stored_path_mapper.dart';
 export 'src/utils/fushi_debug_print.dart';
 export 'src/utils/jp_codepoint_fold.dart';
 export 'src/utils/latin1_mojibake.dart';

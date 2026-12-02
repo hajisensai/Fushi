@@ -46,7 +46,13 @@ enum StorageRootId {
   userExports(migratesWithDataRoot: false, wholeRootIsCache: false),
 
   /// 无头服务端的 `data_dir` 本身（`interconnect/`、`logs/` 挂在这里）。app 没有这个根。
-  hostData(migratesWithDataRoot: false, wholeRootIsCache: false);
+  hostData(migratesWithDataRoot: false, wholeRootIsCache: false),
+
+  /// Android 上未被选为锚点的那个书库候选根（`AppPaths.androidStrayLibraryRoot`，第 3 批
+  /// D2，设计 §3.1）：落在落选根里的散书在逻辑路径里有可表达的形态
+  /// （`fushi-root://androidAltDocuments/<rel>`），散书合并 = 搬文件 + 只把这批行的根改成
+  /// [StorageRootId.documents]。只有 Android app、且确有落选根时才登记；不挂任何区域。
+  androidAltDocuments(migratesWithDataRoot: false, wholeRootIsCache: false);
 
   const StorageRootId({
     required this.migratesWithDataRoot,

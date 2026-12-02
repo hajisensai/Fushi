@@ -238,7 +238,8 @@ class ServerPaths extends EnginePaths {
     StorageRootId.hostData => Directory(dataDir),
     StorageRootId.platformSupport ||
     StorageRootId.appCache ||
-    StorageRootId.userExports => throw StateError(
+    StorageRootId.userExports ||
+    StorageRootId.androidAltDocuments => throw StateError(
       'storage root ${root.name} is not available on the headless server',
     ),
   };

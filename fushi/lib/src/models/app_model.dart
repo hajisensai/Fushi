@@ -207,6 +207,7 @@ import 'package:fushi/src/storage/android_stray_library_merge.dart';
 import 'package:fushi/src/storage/library_content_audit.dart';
 import 'package:fushi/src/storage/library_sentinel.dart';
 import 'package:fushi/src/storage/app_database_host_context.dart';
+import 'package:fushi_engine/foundation/root_registry.dart';
 import 'package:fushi/src/storage/app_host_steps.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/books_directory.dart';
@@ -1989,6 +1990,13 @@ class AppModel
       );
     }
     _ownDatabaseCloseQuiescers(session);
+    // 第 3 批 D2：`fushi-src://<来源>/<rel>` 按这一代库的来源表解析。
+    final StreamSubscription<List<MediaSourceRow>> sourceRoots =
+        await bindMediaSourceRoots(database);
+    session.onClosing(
+      () => unawaited(sourceRoots.cancel()),
+      label: 'mediaSourceRoots',
+    );
     return session;
   }
 
@@ -6188,6 +6196,9 @@ class AppModel
     _temporaryDirectory = _appPaths.tempRoot;
     _appDirectory = _appPaths.documentsRoot;
     _databaseDirectory = _appPaths.supportRoot;
+    // 第 3 批 D2：库里的路径列存逻辑路径，运行期经引擎根注册表解析；根表与 v183 迁移
+    // 用的是同一张（[AppDatabaseHostContexts.liveRoots]）。必须在开库前登记。
+    await registerAppStorageRoots();
   }
 
   /// Public entry point for app initialisation.
