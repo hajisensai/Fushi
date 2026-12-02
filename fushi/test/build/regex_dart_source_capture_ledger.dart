@@ -141,7 +141,7 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/widgets/adaptive_modal_sheet_dismissible_test.dart': 1,
   'test/widgets/glass/fushi_icon_test.dart': 1,
   'test/widgets/glass/glass_premium_own_layer_guard_test.dart': 1,
-  'test/widgets/glass/sdk_platform_dispatch_ratchet_test.dart': 3,
-  'test/widgets/glass/skin_branch_leak_ratchet_test.dart': 1,
+  'test/widgets/glass/sdk_platform_dispatch_ratchet_test.dart': 4,
+  'test/widgets/glass/skin_branch_leak_ratchet_test.dart': 2,
   'test/widgets/raw_text_input_guard_test.dart': 1,
 };

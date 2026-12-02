@@ -45,16 +45,19 @@ import 'regex_dart_source_capture_ledger.dart';
 ///
 /// [_notDartSource]：判据看不出语料是 Dart 以外（调用方在别的文件，或 Dart 文件里拼进来
 /// 的 JS 语料），按「文件 → 正则原文 → 实际语料」逐条写明。
-const Map<String, Map<String, String>> _notDartSource =
-    <String, Map<String, String>>{
-      'test/helpers/native_registry.dart': <String, String>{
-        r'^(\s*)paths:\s*(.*)$':
-            'YAML（workflowPathFilters 扫 workflow 触发器；调用方在别的测试文件）',
-      },
-      'test/lookup/sentence_extraction_test.dart': <String, String>{
-        r"\$field: '([^']*)'": 'JS（readReaderSources 拼进来的阅读器引擎脚本对象字段）',
-      },
-    };
+const Map<String, Map<String, String>>
+_notDartSource = <String, Map<String, String>>{
+  'test/helpers/native_registry.dart': <String, String>{
+    r'^(\s*)paths:\s*(.*)$':
+        'YAML（workflowPathFilters 扫 workflow 触发器；调用方在别的测试文件）',
+  },
+  'test/lookup/sentence_extraction_test.dart': <String, String>{
+    // `\$field: '([^']*)'` 的 `$field` 追到两处调用点的实参。
+    r"sentenceDelimiters: '([^']*)'": 'JS（readReaderSources 拼进来的阅读器引擎脚本对象字段）',
+    r"trailingSentenceChars: '([^']*)'":
+        'JS（readReaderSources 拼进来的阅读器引擎脚本对象字段）',
+  },
+};
 
 /// 本守卫与扫描器自身（样例都在字符串里，不是调用）。
 const Set<String> _self = <String>{
@@ -243,6 +246,110 @@ void more() {
         // 命名实参取值里的 `!(...)`。
         '18 value',
         // 第 24 行只在 `endsWith('.pbxproj')` 分支里被传 pbxproj：不算。
+      ],
+    );
+  });
+
+  test('判据自检：pattern 追不到按可能有组、集合按元素取；程序里的实例方法 / extension getter 当函数追', () {
+    // pattern 一侧：只有字面量 / `RegExp.escape` / 整数字面量算「不含组」，别的追不到的
+    // 片段与整个正则对象追不到同一口径（算有组）；集合按元素取（for-in、`m['k']`、
+    // `.entries` 的 `.value`、`forEach` 的键、`join`），正则对象的 `.pattern` 取它的 pattern。
+    // 文本一侧：import 进来的类的实例方法按接收者的类解析、字段绑到那一处构造的实参；
+    // extension getter 的 `this` 绑到接收者。
+    const Map<String, String> files = <String, String>{
+      'test/helpers/h.dart': r"""
+import 'dart:io';
+class DartDir {
+  DartDir(this.root);
+  final String root;
+  String read() => File('$root/a.dart').readAsStringSync();
+}
+class CssDir {
+  CssDir(this.root);
+  final String root;
+  String read() => File('$root/a.css').readAsStringSync();
+}
+class Reader {
+  Reader(this.path);
+  final String path;
+  String read() => File(path).readAsStringSync();
+}
+final DartDir libDir = DartDir('lib');
+extension SourceText on String {
+  String get fileText => File(this).readAsStringSync();
+}
+""",
+    };
+    const String src = r"""
+import 'dart:io';
+import '../helpers/h.dart';
+void main() {
+  final String dart = File('lib/a.dart').readAsStringSync();
+  final pats = <String>[r'final a = ([^;]+);'];
+  for (final p in pats) {
+    RegExp(p).firstMatch(dart);
+  }
+  for (final String p in <String>[r'class (\w+)']) {
+    RegExp(p).firstMatch(dart);
+  }
+  for (final String p in <String>[r'class \w+']) {
+    RegExp(p).firstMatch(dart);
+  }
+  const Map<String, String> byKey = <String, String>{'k': r'final b = ([^;]+);'};
+  RegExp(byKey['k']!).firstMatch(dart);
+  for (final MapEntry<String, String> e in byKey.entries) {
+    RegExp(e.value, multiLine: true).firstMatch(dart);
+  }
+  RegExp(r'final c = ([^;]+);'.replaceAll('c', 'd')).firstMatch(dart);
+  final RegExp r7 = RegExp(r'final e = ([^;]+);');
+  RegExp(r7.pattern).firstMatch(dart);
+  const Map<String, String> words = <String, String>{r'\bfoo\b': 'x (y)'};
+  words.forEach((String pattern, String why) {
+    RegExp(pattern).firstMatch(dart);
+  });
+  RegExp(r'\b(?:' + <String>['a', 'b'].join('|') + r')\b').firstMatch(dart);
+  RegExp('${RegExp.escape(dart)}\\(').firstMatch(dart);
+  RegExp(patternFromPackage()).firstMatch(dart);
+  RegExp(r'final f = ([^;]+);').firstMatch(DartDir('lib').read());
+  RegExp(r'final g = ([^;]+);').firstMatch(CssDir('assets').read());
+  RegExp(r'final h = ([^;]+);').firstMatch(libDir.read());
+  RegExp(r'final i = ([^;]+);').firstMatch(Reader('lib/a.dart').read());
+  RegExp(r'final j = ([^;]+);').firstMatch(Reader('assets/a.css').read());
+  RegExp(r'final k = ([^;]+);').firstMatch('lib/a.dart'.fileText);
+  RegExp(r'final l = ([^;]+);').firstMatch('assets/a.css'.fileText);
+}
+""";
+    final List<RegexCapture> hits = dartSourceRegexCaptures(
+      src,
+      path: 'test/x/m_test.dart',
+      readFile: (String path) => files[path],
+    );
+    expect(
+      <String>[
+        for (final RegexCapture c in hits)
+          '${c.line}${c.valueCapture ? ' value' : ''}',
+      ],
+      <String>[
+        // for-in：循环变量取集合变量 / 内联集合字面量的元素（第 13 行元素没有组：不算）。
+        '7 value',
+        '10',
+        // `m['k']!` 与 `.entries` 的 `.value`。
+        '16 value',
+        '18 value',
+        // 已知字符串上的 `replaceAll` 照算一遍。
+        '20 value',
+        // 正则对象的 `.pattern`。
+        '22 value',
+        // 第 25 行 `forEach` 的 pattern 是键（值里的括号不算）、第 27 行 `join` 的元素、
+        // 第 28 行 `RegExp.escape`：都没有组，不算。外部函数返回的 pattern 追不到：算。
+        '29',
+        // 程序里的实例方法：按接收者的类解析（第 31 行 `CssDir` 读 CSS：不算）。
+        '30 value',
+        '32 value',
+        // 字段绑到那一处构造（第 34 行那一处传的是 CSS：不算）。
+        '33 value',
+        // extension getter 的 `this` 绑到接收者（第 36 行接收者是 CSS：不算）。
+        '35 value',
       ],
     );
   });
