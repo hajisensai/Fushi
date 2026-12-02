@@ -490,8 +490,6 @@ jobs:
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-        log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
         dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
         dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
         tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -1964,10 +1962,10 @@ jobs:
   # skip_tests fast-release path: a manual dispatch with skip_tests:true skips
   # this entire job. Setup mirrors `build` minus the Android/Gradle/keystore bits
   # tests don't need (analyze + Dart-VM unit tests link no native/Android
-  # toolchain). Only google_oauth_secret.dart is gitignored and must be stubbed
-  # or `flutter analyze` fails to compile google_drive_auth.dart; the
-  # log_upload/dandanplay placeholders are committed, so their stubs are needed
-  # only to bake real secrets when present (kept here for parity with `build`).
+  # toolchain). The baked-in secret files (`*_secret.dart`) are untracked; the
+  # gen-i18n step writes them from their empty templates, and
+  # provide-baked-secrets bakes the real values when the secrets are present
+  # (kept here for parity with `build`).
   tests:
     # BUG-2817：`release` 事件只给应用 release（tag = v<数字>…）构建；模型 / 依赖资产
     # release（manga-panel-detector-onnx-v1、vendor-libmpv、voice-hook-helper…）被手动
@@ -2017,8 +2015,6 @@ jobs:
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-        log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
         dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
         dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
         tmdb-api-key: ${{ secrets.TMDB_API_KEY }}

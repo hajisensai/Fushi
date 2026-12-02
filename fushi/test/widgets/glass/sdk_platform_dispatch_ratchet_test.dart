@@ -97,9 +97,6 @@ const Map<String, int> _allowedSdkDispatch = <String, int>{
   // 进度环包装层的原生回落：墨水屏 / year2023 / 外部 controller / 非 M3 时
   // `FushiCircularProgressIndicator.adaptive` 仍交给 SDK 平台分派。
   'lib/src/utils/components/glass/fushi_glass_feedback.dart': 1,
-  // 日志上传隐私同意框用 `showAdaptiveDialog`：iOS / macOS 上是 Cupertino 的
-  // 对话框路由与转场。改成 showAppDialog 会改用户可见行为，待拍板。
-  'lib/src/utils/misc/log_uploader.dart': 1,
   // 文本选择工具条（长按 / 右键菜单）沿用 SDK 的平台原生工具条。
   'lib/src/pages/implementations/feedback/feedback_compose_page.dart': 1,
   'lib/src/utils/components/fushi_material_components.dart': 1,
@@ -635,7 +632,7 @@ final Widget b = Switch.adaptive(value: v, onChanged: f);
       expect(
         _offendersIn(
           'void f() {}',
-          path: 'lib/src/utils/misc/log_uploader.dart',
+          path: 'lib/src/utils/components/glass/fushi_glass_inputs.dart',
         ),
         isNotEmpty,
       );

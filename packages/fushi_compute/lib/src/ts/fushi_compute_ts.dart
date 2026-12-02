@@ -45,30 +45,38 @@ typedef FfcTsPacket = ({int pts90k, Uint8List data});
 class FushiComputeTs {
   FushiComputeTs._(FushiCompute lib)
     : _calls = lib.calls,
-      _new = lib.library.lookupFunction<_NewC, _NewDart>('ffc_ts_demux_new'),
-      _free = lib.library.lookupFunction<_FreeC, _FreeDart>(
-        'ffc_ts_demux_free',
+      _new = NativeFn(
+        'ffc_ts_demux_new',
+        (String s) => lib.library.lookupFunction<_NewC, _NewDart>(s),
       ),
-      _freePtr = lib.library.lookup<NativeFunction<_FreeC>>(
+      _free = NativeFn(
         'ffc_ts_demux_free',
+        (String s) => lib.library.lookupFunction<_FreeC, _FreeDart>(s),
       ),
-      _need = lib.library.lookupFunction<_NeedC, _NeedDart>(
+      _freePtr = NativeFn(
+        'ffc_ts_demux_free',
+        (String s) => lib.library.lookup<NativeFunction<_FreeC>>(s),
+      ),
+      _need = NativeFn(
         'ffc_ts_demux_need_offset',
+        (String s) => lib.library.lookupFunction<_NeedC, _NeedDart>(s),
       ),
-      _bound = lib.library.lookupFunction<_BoundC, _BoundDart>(
+      _bound = NativeFn(
         'ffc_ts_demux_output_bound',
+        (String s) => lib.library.lookupFunction<_BoundC, _BoundDart>(s),
       ),
-      _feed = lib.library.lookupFunction<_FeedC, _FeedDart>(
+      _feed = NativeFn(
         'ffc_ts_demux_feed',
+        (String s) => lib.library.lookupFunction<_FeedC, _FeedDart>(s),
       );
 
   final NativeCalls _calls;
-  final _NewDart _new;
-  final _FreeDart _free;
-  final Pointer<NativeFunction<_FreeC>> _freePtr;
-  final _NeedDart _need;
-  final _BoundDart _bound;
-  final _FeedDart _feed;
+  final NativeFn<_NewDart> _new;
+  final NativeFn<_FreeDart> _free;
+  final NativeFn<Pointer<NativeFunction<_FreeC>>> _freePtr;
+  final NativeFn<_NeedDart> _need;
+  final NativeFn<_BoundDart> _bound;
+  final NativeFn<_FeedDart> _feed;
 
   static FushiComputeTs? _instance;
 
@@ -87,18 +95,18 @@ class FushiComputeTs {
 
   /// 新建解复用器句柄（原生内存，地址可以跨 isolate 传；用完 [close]）。
   int open() {
-    return _calls.handle('ffc_ts_demux_new', _new()).address;
+    return _calls.handle(_new, (f) => f()).address;
   }
 
   /// 释放 [open] 的句柄。
-  void close(int handle) => _free(Pointer<Void>.fromAddress(handle));
+  void close(int handle) => _free.fn(Pointer<Void>.fromAddress(handle));
 
   /// 给 [NativeFinalizer] 用的释放函数。
   Pointer<NativeFunction<Void Function(Pointer<Void>)>> get finalizer =>
-      _freePtr;
+      _freePtr.fn;
 
   /// 下次 [feed] 的数据必须从这个文件偏移开始。
-  int needOffset(int handle) => _need(Pointer<Void>.fromAddress(handle));
+  int needOffset(int handle) => _need.fn(Pointer<Void>.fromAddress(handle));
 
   /// 喂文件从 [base]（必须等于 [needOffset]）到当前文件尾的字节，返回本次新交出的 PES。
   /// [complete] 时按文件已写完收尾，之后该句柄不再接受输入。
@@ -111,21 +119,14 @@ class FushiComputeTs {
     final Pointer<Void> h = Pointer<Void>.fromAddress(handle);
     final Pointer<Uint8> src = NativeScratch.input.reserve(data.length);
     src.asTypedListOutOfLine(data.length).setAll(0, data);
-    final int cap = _bound(h, data.length);
+    final int cap = _bound.fn(h, data.length);
     final Pointer<Uint8> out = NativeScratch.output.reserve(cap);
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      final int status = _feed(
-        h,
-        src,
-        data.length,
-        base,
-        complete ? 1 : 0,
-        out,
-        cap,
-        outLen,
+      _calls.check(
+        _feed,
+        (f) => f(h, src, data.length, base, complete ? 1 : 0, out, cap, outLen),
       );
-      _calls.check('ffc_ts_demux_feed', status);
       final int n = outLen.value;
       // 一次拷回 Dart 堆，各包取它的视图（不逐包分配）。
       final Uint8List bytes = Uint8List.fromList(out.asTypedListOutOfLine(n));

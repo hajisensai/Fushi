@@ -103,7 +103,7 @@ class _Batch {
         o[i + 1] = at;
         s[i] = _servers[i] ?? _none;
       }
-      final Pointer<Uint8> out = lib.bindings.ffsrs_materialize(
+      final Pointer<Uint8> out = lib.bindings.ffsrs_materialize.fn(
         h,
         header.length,
         text,
@@ -120,7 +120,7 @@ class _Batch {
         return jsonDecode(utf8.decode(out.asTypedListOutOfLine(len)))
             as List<Object?>;
       } finally {
-        lib.bindings.ffsrs_free_bytes(out, len);
+        lib.bindings.ffsrs_free_bytes.fn(out, len);
       }
     } finally {
       malloc
@@ -141,7 +141,7 @@ String _takeError(FushiFsrs lib, Pointer<Pointer<Char>> error) {
   try {
     return p.cast<Utf8>().toDartString();
   } finally {
-    lib.bindings.ffsrs_free_string(p);
+    lib.bindings.ffsrs_free_string.fn(p);
   }
 }
 

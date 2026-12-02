@@ -63,11 +63,12 @@ final class FfcTorrentInspection {
 
 final class _BencodeBindings {
   _BencodeBindings._(DynamicLibrary lib)
-    : inspect = lib.lookupFunction<_InspectC, _InspectDart>(
+    : inspect = NativeFn(
         'ffc_parse_bencode_inspect_torrent',
+        (String s) => lib.lookupFunction<_InspectC, _InspectDart>(s),
       );
 
-  final _InspectDart inspect;
+  final NativeFn<_InspectDart> inspect;
 
   static final Expando<_BencodeBindings> _cache = Expando<_BencodeBindings>();
 
@@ -98,10 +99,10 @@ FfcTorrentInspection ffcInspectTorrentMetainfo(Uint8List bytes) {
   final Pointer<Size> outLen = calloc<Size>();
   try {
     input.asTypedListOutOfLine(bytes.length).setAll(0, bytes);
-    final int status = bindings.inspect(input, bytes.length, outPtr, outLen);
+
     FushiCompute.require().calls.check(
-      'ffc_parse_bencode_inspect_torrent',
-      status,
+      bindings.inspect,
+      (f) => f(input, bytes.length, outPtr, outLen),
     );
     final Pointer<Uint8> out = outPtr.value;
     final int length = outLen.value;

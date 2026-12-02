@@ -154,69 +154,88 @@ typedef _SearchDart =
 final class _AniDbNative implements Finalizable {
   _AniDbNative._(this.compute) {
     final DynamicLibrary lib = compute.library;
-    // lookup 名写成字符串字面量：verify_abi.sh 从绑定源码抓期望符号集。
+    // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
-      normalize = lib.lookupFunction<_NormalizeC, _NormalizeDart>(
+      normalize = NativeFn(
         'ffc_parse_title_normalize',
-        isLeaf: true,
+        (String s) =>
+            lib.lookupFunction<_NormalizeC, _NormalizeDart>(s, isLeaf: true),
       );
-      tokens = lib.lookupFunction<_UnitsToBytesC, _UnitsToBytesDart>(
+      tokens = NativeFn(
         'ffc_parse_title_tokens',
-        isLeaf: true,
+        (String s) => lib.lookupFunction<_UnitsToBytesC, _UnitsToBytesDart>(
+          s,
+          isLeaf: true,
+        ),
       );
-      similarity = lib.lookupFunction<_PairC, _PairDart>(
+      similarity = NativeFn(
         'ffc_parse_title_similarity',
-        isLeaf: true,
+        (String s) => lib.lookupFunction<_PairC, _PairDart>(s, isLeaf: true),
       );
-      similarityNormalized = lib.lookupFunction<_PairC, _PairDart>(
+      similarityNormalized = NativeFn(
         'ffc_parse_title_similarity_normalized',
-        isLeaf: true,
+        (String s) => lib.lookupFunction<_PairC, _PairDart>(s, isLeaf: true),
       );
-      similarityBatch = lib.lookupFunction<_BatchC, _BatchDart>(
+      similarityBatch = NativeFn(
         'ffc_parse_title_similarity_normalized_batch',
+        (String s) => lib.lookupFunction<_BatchC, _BatchDart>(s),
       );
-      normalizeBatch = lib
-          .lookupFunction<_NormalizeBatchC, _NormalizeBatchDart>(
-            'ffc_parse_title_normalize_batch',
-          );
-      similarityMatrix = lib.lookupFunction<_MatrixC, _MatrixDart>(
+      normalizeBatch = NativeFn(
+        'ffc_parse_title_normalize_batch',
+        (String s) =>
+            lib.lookupFunction<_NormalizeBatchC, _NormalizeBatchDart>(s),
+      );
+      similarityMatrix = NativeFn(
         'ffc_parse_title_similarity_normalized_matrix',
+        (String s) => lib.lookupFunction<_MatrixC, _MatrixDart>(s),
       );
-      builderNew = lib.lookupFunction<_NewC, _NewC>(
+      builderNew = NativeFn(
         'ffc_parse_anidb_catalog_builder_new',
+        (String s) => lib.lookupFunction<_NewC, _NewC>(s),
       );
-      builderFeed = lib.lookupFunction<_FeedC, _FeedDart>(
+      builderFeed = NativeFn(
         'ffc_parse_anidb_catalog_builder_feed',
+        (String s) => lib.lookupFunction<_FeedC, _FeedDart>(s),
       );
-      builderClose = lib.lookupFunction<_HandleStatusC, _HandleStatusDart>(
+      builderClose = NativeFn(
         'ffc_parse_anidb_catalog_builder_close',
+        (String s) => lib.lookupFunction<_HandleStatusC, _HandleStatusDart>(s),
       );
-      builderFinish = lib.lookupFunction<_FinishC, _FinishDart>(
+      builderFinish = NativeFn(
         'ffc_parse_anidb_catalog_builder_finish',
+        (String s) => lib.lookupFunction<_FinishC, _FinishDart>(s),
       );
-      builderError = lib.lookupFunction<_ErrorC, _ErrorDart>(
+      builderError = NativeFn(
         'ffc_parse_anidb_catalog_builder_error',
-        isLeaf: true,
+        (String s) => lib.lookupFunction<_ErrorC, _ErrorDart>(s, isLeaf: true),
       );
-      builderFree = lib.lookupFunction<_FreeHandleC, _FreeHandleDart>(
+      builderFree = NativeFn(
         'ffc_parse_anidb_catalog_builder_free',
+        (String s) => lib.lookupFunction<_FreeHandleC, _FreeHandleDart>(s),
       );
-      catalogFreePointer = lib.lookup<NativeFunction<_FreeHandleC>>(
+      catalogFreePointer = NativeFn(
         'ffc_parse_anidb_catalog_free',
+        (String s) => lib.lookup<NativeFunction<_FreeHandleC>>(s),
       );
-      catalogFree = catalogFreePointer.asFunction<_FreeHandleDart>();
-      catalogIds = lib.lookupFunction<_HandleBytesC, _HandleBytesDart>(
+      catalogFree = catalogFreePointer.fn.asFunction<_FreeHandleDart>();
+      catalogIds = NativeFn(
         'ffc_parse_anidb_catalog_anime_ids',
+        (String s) => lib.lookupFunction<_HandleBytesC, _HandleBytesDart>(s),
       );
-      catalogRecordTable = lib.lookupFunction<_RecordTableC, _RecordTableDart>(
+      catalogRecordTable = NativeFn(
         'ffc_parse_anidb_catalog_record_table',
-        isLeaf: true,
+        (String s) => lib.lookupFunction<_RecordTableC, _RecordTableDart>(
+          s,
+          isLeaf: true,
+        ),
       );
-      catalogSearch = lib.lookupFunction<_SearchC, _SearchDart>(
+      catalogSearch = NativeFn(
         'ffc_parse_anidb_catalog_search',
+        (String s) => lib.lookupFunction<_SearchC, _SearchDart>(s),
       );
-      animeXml = lib.lookupFunction<_UnitsToBytesC, _UnitsToBytesDart>(
+      animeXml = NativeFn(
         'ffc_parse_anidb_anime_xml',
+        (String s) => lib.lookupFunction<_UnitsToBytesC, _UnitsToBytesDart>(s),
       );
     } on ArgumentError catch (e) {
       throw compute.missingSymbols('parse', e.message ?? e);
@@ -224,28 +243,28 @@ final class _AniDbNative implements Finalizable {
   }
 
   final FushiCompute compute;
-  late final _NormalizeDart normalize;
-  late final _UnitsToBytesDart tokens;
-  late final _PairDart similarity;
-  late final _PairDart similarityNormalized;
-  late final _BatchDart similarityBatch;
-  late final _NormalizeBatchDart normalizeBatch;
-  late final _MatrixDart similarityMatrix;
-  late final _NewC builderNew;
-  late final _FeedDart builderFeed;
-  late final _HandleStatusDart builderClose;
-  late final _FinishDart builderFinish;
-  late final _ErrorDart builderError;
-  late final _FreeHandleDart builderFree;
-  late final Pointer<NativeFunction<_FreeHandleC>> catalogFreePointer;
+  late final NativeFn<_NormalizeDart> normalize;
+  late final NativeFn<_UnitsToBytesDart> tokens;
+  late final NativeFn<_PairDart> similarity;
+  late final NativeFn<_PairDart> similarityNormalized;
+  late final NativeFn<_BatchDart> similarityBatch;
+  late final NativeFn<_NormalizeBatchDart> normalizeBatch;
+  late final NativeFn<_MatrixDart> similarityMatrix;
+  late final NativeFn<_NewC> builderNew;
+  late final NativeFn<_FeedDart> builderFeed;
+  late final NativeFn<_HandleStatusDart> builderClose;
+  late final NativeFn<_FinishDart> builderFinish;
+  late final NativeFn<_ErrorDart> builderError;
+  late final NativeFn<_FreeHandleDart> builderFree;
+  late final NativeFn<Pointer<NativeFunction<_FreeHandleC>>> catalogFreePointer;
   late final _FreeHandleDart catalogFree;
-  late final _HandleBytesDart catalogIds;
-  late final _RecordTableDart catalogRecordTable;
-  late final _SearchDart catalogSearch;
-  late final _UnitsToBytesDart animeXml;
+  late final NativeFn<_HandleBytesDart> catalogIds;
+  late final NativeFn<_RecordTableDart> catalogRecordTable;
+  late final NativeFn<_SearchDart> catalogSearch;
+  late final NativeFn<_UnitsToBytesDart> animeXml;
 
   late final NativeFinalizer catalogFinalizer = NativeFinalizer(
-    catalogFreePointer.cast(),
+    catalogFreePointer.fn.cast(),
   );
 
   /// 固定输出槽（一块定长内存按 8 字节切）：size / double / u32 / bytes 指针 / 句柄 +
@@ -299,8 +318,8 @@ final class _AniDbNative implements Finalizable {
 }
 
 /// 失败（负数状态码）时抛带 `ffc_last_error` 原因的 [NativeCallException]。
-void _check(int status, String symbol) =>
-    _AniDbNative.instance.compute.calls.check(symbol, status);
+void _check<F extends Object>(NativeFn<F> fn, int Function(F f) invoke) =>
+    _AniDbNative.instance.compute.calls.check(fn, invoke);
 
 /// Rust `encode_string_list` 的格式（`u32 count`、`count` 个 `u32` 长度、拼接的 UTF-16 码元）。
 List<String> _decodeStringList(Uint8List bytes, [int offset = 0]) {
@@ -331,12 +350,15 @@ abstract final class TitleScoreNative {
     int capacity = length * 2 + 16;
     for (;;) {
       final Pointer<Uint16> out = n.output(capacity);
-      final int status = n.normalize(input, length, out, capacity, n.sizeOut);
-      if (status == FfiStatus.bufferTooSmall) {
+      final NativeCallException? failed = n.compute.calls.failure(
+        n.normalize,
+        (f) => f(input, length, out, capacity, n.sizeOut),
+      );
+      if (failed != null) {
+        if (failed.status != FfiStatus.bufferTooSmall) throw failed;
         capacity = n.sizeOut.value;
         continue;
       }
-      _check(status, 'ffc_parse_title_normalize');
       final int written = n.sizeOut.value;
       return written == 0
           ? ''
@@ -351,14 +373,14 @@ abstract final class TitleScoreNative {
     final _PackedStrings packed = _PackedStrings(titles);
     try {
       _check(
-        n.normalizeBatch(
+        n.normalizeBatch,
+        (f) => f(
           packed.units,
           packed.offsets,
           packed.count,
           n.bytesOut,
           n.sizeOut,
         ),
-        'ffc_parse_title_normalize_batch',
       );
       return _decodeStringList(n.takeBytes());
     } finally {
@@ -381,16 +403,8 @@ abstract final class TitleScoreNative {
     final Pointer<Double> out = calloc<Double>(total);
     try {
       _check(
-        n.similarityMatrix(
-          q.units,
-          q.offsets,
-          q.count,
-          c.units,
-          c.offsets,
-          c.count,
-          out,
-        ),
-        'ffc_parse_title_similarity_normalized_matrix',
+        n.similarityMatrix,
+        (f) => f(q.units, q.offsets, q.count, c.units, c.offsets, c.count, out),
       );
       result.setAll(0, out.asTypedListOutOfLine(total));
       return result;
@@ -407,10 +421,7 @@ abstract final class TitleScoreNative {
     final _AniDbNative n = _AniDbNative.instance;
     final Pointer<Uint16> input = n.units(normalized.length);
     _AniDbNative.write(input, 0, normalized);
-    _check(
-      n.tokens(input, normalized.length, n.bytesOut, n.sizeOut),
-      'ffc_parse_title_tokens',
-    );
+    _check(n.tokens, (f) => f(input, normalized.length, n.bytesOut, n.sizeOut));
     return _decodeStringList(n.takeBytes());
   }
 
@@ -419,22 +430,10 @@ abstract final class TitleScoreNative {
     final Pointer<Uint16> input = n.units(a.length + b.length);
     _AniDbNative.write(input, 0, a);
     _AniDbNative.write(input, a.length, b);
-    final int status = normalized
-        ? n.similarityNormalized(
-            input,
-            a.length,
-            input + a.length,
-            b.length,
-            n.doubleOut,
-          )
-        : n.similarity(
-            input,
-            a.length,
-            input + a.length,
-            b.length,
-            n.doubleOut,
-          );
-    _check(status, 'ffc_parse_title_similarity');
+    _check(
+      normalized ? n.similarityNormalized : n.similarity,
+      (f) => f(input, a.length, input + a.length, b.length, n.doubleOut),
+    );
     return n.doubleOut.value;
   }
 
@@ -473,8 +472,8 @@ abstract final class TitleScoreNative {
       }
       offsets[count] = cursor;
       _check(
-        n.similarityBatch(queryUnits, query.length, units, offsets, count, out),
-        'ffc_parse_title_similarity_normalized_batch',
+        n.similarityBatch,
+        (f) => f(queryUnits, query.length, units, offsets, count, out),
       );
       result.setAll(0, out.asTypedListOutOfLine(count));
       return result;
@@ -542,10 +541,7 @@ final class AniDbCatalogNativeError implements Exception {
 /// 流式喂入解压后标题包的构建器。用完必须 [dispose]（成功 [finish] 之后也要）。
 final class AniDbCatalogBuilderNative implements Finalizable {
   AniDbCatalogBuilderNative() : _n = _AniDbNative.instance {
-    _handle = _n.compute.calls.handle(
-      'ffc_parse_anidb_catalog_builder_new',
-      _n.builderNew(),
-    );
+    _handle = _n.compute.calls.handle(_n.builderNew, (f) => f());
   }
 
   final _AniDbNative _n;
@@ -556,8 +552,8 @@ final class AniDbCatalogBuilderNative implements Finalizable {
 
   AniDbCatalogNativeError _error() {
     _check(
-      _n.builderError(_handle, _n.u32Out, _n.bytesOut, _n.sizeOut),
-      'ffc_parse_anidb_catalog_builder_error',
+      _n.builderError,
+      (f) => f(_handle, _n.u32Out, _n.bytesOut, _n.sizeOut),
     );
     final int kind = _n.u32Out.value;
     final Uint8List bytes = _n.takeBytes();
@@ -569,11 +565,8 @@ final class AniDbCatalogBuilderNative implements Finalizable {
 
   /// 失败时：badInput 是目录数据本身不合格，抛 builder 记下的结构化原因（[AniDbCatalogNativeError]，
   /// 比 `ffc_last_error` 的文字更细）；其余抛带 `ffc_last_error` 原因的 [NativeCallException]。
-  void _status(int status, String symbol) {
-    final NativeCallException? failed = _n.compute.calls.failure(
-      symbol,
-      status,
-    );
+  void _status<F extends Object>(NativeFn<F> fn, int Function(F f) invoke) {
+    final NativeCallException? failed = _n.compute.calls.failure(fn, invoke);
     if (failed == null) return;
     if (failed.status == FfiStatus.badInput) throw _error();
     throw failed;
@@ -585,30 +578,21 @@ final class AniDbCatalogBuilderNative implements Finalizable {
     if (length == 0) return;
     final Pointer<Uint8> buffer = _chunk.reserve(length);
     buffer.asTypedListOutOfLine(length).setAll(0, chunk);
-    _status(
-      _n.builderFeed(_handle, buffer, length),
-      'ffc_parse_anidb_catalog_builder_feed',
-    );
+    _status(_n.builderFeed, (f) => f(_handle, buffer, length));
   }
 
   /// 输入结束检查。
-  void close() => _status(
-    _n.builderClose(_handle),
-    'ffc_parse_anidb_catalog_builder_close',
-  );
+  void close() => _status(_n.builderClose, (f) => f(_handle));
 
   /// 汇总并建索引，返回目录句柄地址（交给 [AniDbCatalogNative.adopt]；可跨 isolate 传递）。
   int finish() {
-    _status(
-      _n.builderFinish(_handle, _n.handleOut),
-      'ffc_parse_anidb_catalog_builder_finish',
-    );
+    _status(_n.builderFinish, (f) => f(_handle, _n.handleOut));
     return _n.handleOut.value.address;
   }
 
   void dispose() {
     if (_handle != nullptr) {
-      _n.builderFree(_handle);
+      _n.builderFree.fn(_handle);
       _handle = nullptr;
     }
     _chunk.release();
@@ -683,10 +667,7 @@ final class AniDbCatalogNative implements Finalizable {
 
   /// 全部 anime id（升序）。
   List<int> animeIds() {
-    _check(
-      _n.catalogIds(_live(), _n.bytesOut, _n.sizeOut),
-      'ffc_parse_anidb_catalog_anime_ids',
-    );
+    _check(_n.catalogIds, (f) => f(_live(), _n.bytesOut, _n.sizeOut));
     final Uint8List bytes = _n.takeBytes();
     final ByteData data = ByteData.sublistView(bytes);
     return <int>[
@@ -705,10 +686,7 @@ final class AniDbCatalogNative implements Finalizable {
     final _AniDbRecordTable? cached = _table;
     if (cached != null) return cached;
     final Pointer<Size> w = _n.recordTableWords;
-    _check(
-      _n.catalogRecordTable(handle, w, _n.bytesOut, _n.sizeOut),
-      'ffc_parse_anidb_catalog_record_table',
-    );
+    _check(_n.catalogRecordTable, (f) => f(handle, w, _n.bytesOut, _n.sizeOut));
     final List<String> strings = _decodeStringList(_n.takeBytes());
     final int records = w[1];
     final int titles = w[4];
@@ -802,7 +780,8 @@ final class AniDbCatalogNative implements Finalizable {
     final Pointer<Uint16> input = _n.units(normalizedQuery.length);
     _AniDbNative.write(input, 0, normalizedQuery);
     _check(
-      _n.catalogSearch(
+      _n.catalogSearch,
+      (f) => f(
         handle,
         input,
         normalizedQuery.length,
@@ -810,7 +789,6 @@ final class AniDbCatalogNative implements Finalizable {
         _n.bytesOut,
         _n.sizeOut,
       ),
-      'ffc_parse_anidb_catalog_search',
     );
     final Uint8List bytes = _n.takeBytes();
     final ByteData data = ByteData.sublistView(bytes);
@@ -1043,8 +1021,8 @@ FfcXmlElement parseAniDbAnimeXml(String xml) {
   final Pointer<Uint16> input = n.units(xml.length);
   _AniDbNative.write(input, 0, xml);
   final NativeCallException? failed = n.compute.calls.failure(
-    'ffc_parse_anidb_anime_xml',
-    n.animeXml(input, xml.length, n.bytesOut, n.sizeOut),
+    n.animeXml,
+    (f) => f(input, xml.length, n.bytesOut, n.sizeOut),
   );
   if (failed != null) {
     // badInput 时出参里是结构化的解析错误（种类、位置、期望 / 实际元素名），比 ffc_last_error 的文字更细。

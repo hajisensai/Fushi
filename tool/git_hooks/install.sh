@@ -1,7 +1,10 @@
 #!/bin/sh
-# Installs (or refreshes) the fushi gen-i18n block in the repository's
-# post-checkout and post-merge hooks, so a branch switch or merge regenerates
-# the untracked fushi/lib/i18n/strings.g.dart (tool/git_hooks/gen_i18n.sh).
+# Installs (or refreshes) the fushi blocks in the repository's git hooks:
+#   post-checkout, post-merge     gen-i18n: a branch switch or merge regenerates
+#                                 the untracked fushi/lib/i18n/strings.g.dart and
+#                                 the baked-in secret files (tool/git_hooks/gen_i18n.sh)
+#   pre-commit, pre-merge-commit  secret guard: refuses a commit that stages a
+#                                 baked-in secret (tool/git_hooks/secret_guard.sh)
 #
 #   sh tool/git_hooks/install.sh        (tool/setup_worktree.ps1 / bootstrap.sh run it)
 #
@@ -37,32 +40,26 @@ echo "OK merge drivers registered (fushi-i18n-json, fushi-bugs-index)"
 
 hooks=$(git rev-parse --path-format=absolute --git-path hooks)
 mkdir -p "$hooks"
-begin='# >>> fushi gen-i18n (tool/git_hooks/install.sh rewrites this block) >>>'
-end='# <<< fushi gen-i18n <<<'
 
-for name in post-checkout post-merge; do
-  f="$hooks/$name"
-  block=$(cat <<EOF
-$begin
-_fushi_gen_i18n="\$(git rev-parse --show-toplevel 2>/dev/null)/tool/git_hooks/gen_i18n.sh"
-if [ -f "\$_fushi_gen_i18n" ]; then
-  sh "\$_fushi_gen_i18n" $name "\$@"
-fi
-$end
-EOF
-)
+# install_block <hook name> <label> <begin marker> <end marker> <block>
+install_block() {
+  f="$hooks/$1"
+  label=$2
+  begin=$3
+  end=$4
+  block=$5
   if [ ! -f "$f" ]; then
     printf '#!/bin/sh\n%s\n' "$block" > "$f"
     chmod +x "$f"
-    echo "OK $f: created with the fushi gen-i18n block"
-    continue
+    echo "OK $f: created with the fushi $label block"
+    return 0
   fi
   first=$(head -n 1 "$f")
   case "$first" in
     '#!'*/sh | '#!'*/sh' '* | '#!'*/bash | '#!'*/bash' '* | '#!'*'env sh'* | '#!'*'env bash'*) ;;
     *)
-      echo "WARN $f is not a sh / bash script ('$first'); not adding the fushi gen-i18n block -- call 'sh tool/git_hooks/gen_i18n.sh $name \"\$@\"' from it yourself" >&2
-      continue
+      echo "WARN $f is not a sh / bash script ('$first'); not adding the fushi $label block -- call it from the hook yourself (see tool/git_hooks/install.sh)" >&2
+      return 0
       ;;
   esac
   tmp="$f.fushi-tmp.$$"
@@ -77,11 +74,45 @@ EOF
   } > "$tmp"
   if cmp -s "$tmp" "$f"; then
     rm -f "$tmp"
-    echo "OK $f: fushi gen-i18n block up to date"
+    echo "OK $f: fushi $label block up to date"
   else
     cat "$tmp" > "$f"
     rm -f "$tmp"
     chmod +x "$f"
-    echo "OK $f: fushi gen-i18n block written (other lines kept)"
+    echo "OK $f: fushi $label block written (other lines kept)"
   fi
+}
+
+begin='# >>> fushi gen-i18n (tool/git_hooks/install.sh rewrites this block) >>>'
+end='# <<< fushi gen-i18n <<<'
+for name in post-checkout post-merge; do
+  block=$(cat <<EOF
+$begin
+_fushi_gen_i18n="\$(git rev-parse --show-toplevel 2>/dev/null)/tool/git_hooks/gen_i18n.sh"
+if [ -f "\$_fushi_gen_i18n" ]; then
+  sh "\$_fushi_gen_i18n" $name "\$@"
+fi
+$end
+EOF
+)
+  install_block "$name" gen-i18n "$begin" "$end" "$block"
+done
+
+# pre-merge-commit runs for a merge that commits by itself (no conflict); a
+# merge concluded with `git commit` runs pre-commit. Both are needed: the
+# 2026-12-01 leak (28ddd5347e) was a conflicted merge concluded by
+# `git add -u && git commit`.
+begin='# >>> fushi secret guard (tool/git_hooks/install.sh rewrites this block) >>>'
+end='# <<< fushi secret guard <<<'
+for name in pre-commit pre-merge-commit; do
+  block=$(cat <<EOF
+$begin
+_fushi_secret_guard="\$(git rev-parse --show-toplevel 2>/dev/null)/tool/git_hooks/secret_guard.sh"
+if [ -f "\$_fushi_secret_guard" ]; then
+  bash "\$_fushi_secret_guard" staged || exit 1
+fi
+$end
+EOF
+)
+  install_block "$name" "secret guard" "$begin" "$end" "$block"
 done
