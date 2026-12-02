@@ -17,11 +17,9 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show fushiDatabaseFileName;
 import 'package:path/path.dart' as p;
-import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import 'package:test/test.dart';
 
 import 'fixture_db.dart';
-import 'fixture_sql.dart';
 
 /// 测试注入的「崩溃」。迁移代码在注入点抛它；它穿过后台 isolate 时类型可能被包一层，
 /// 所以判定按 [marker] 认，不按类型认。
@@ -55,9 +53,7 @@ Future<void> expectCrashReentrant<P extends Object>({
   required Directory workDir,
   required Iterable<P> faultPoints,
   required Future<void> Function(Directory dbDir, P? crashAt) upgrade,
-  Set<String> volatileColumns = const <String>{
-    'schema_migration_segments.completed_at',
-  },
+  Set<String> volatileColumns = kMigrationVolatileColumns,
   String Function(Directory dbDir)? fileTree,
   void Function(Directory dbDir)? prepare,
 }) async {
@@ -66,7 +62,10 @@ Future<void> expectCrashReentrant<P extends Object>({
 
   String settledState(Directory dir) {
     final String dbPath = p.join(dir.path, fushiDatabaseFileName);
-    final String dump = _maskedDump(dbPath, volatileColumns);
+    final String dump = dumpSettledDatabaseFile(
+      dbPath,
+      volatileColumns: volatileColumns,
+    );
     final String files = fileTree == null ? '' : fileTree(dir);
     return '$dump\n-- files --\n$files';
   }
@@ -128,37 +127,6 @@ String fileTreeDigest(
   }
   lines.sort();
   return lines.join('\n');
-}
-
-String _maskedDump(String dbPath, Set<String> volatileColumns) {
-  final sqlite3.Database db = sqlite3.sqlite3.open(dbPath);
-  try {
-    for (final String tc in volatileColumns) {
-      final int dot = tc.indexOf('.');
-      final String table = tc.substring(0, dot);
-      final String column = tc.substring(dot + 1);
-      final bool exists = db.select(
-        'SELECT 1 FROM pragma_table_info(?) WHERE name = ?',
-        <Object?>[table, column],
-      ).isNotEmpty;
-      if (!exists) continue;
-      // 只为比较抹掉；这些库是本次测试的一次性副本。NOT NULL 列抹成 0。
-      final bool notNull =
-          (db.select(
-                'SELECT "notnull" FROM pragma_table_info(?) WHERE name = ?',
-                <Object?>[table, column],
-              ).first['notnull']
-              as int) !=
-          0;
-      db.execute(
-        'UPDATE ${quoteIdentifier(table)} SET ${quoteIdentifier(column)} = '
-        '${notNull ? '0' : 'NULL'}',
-      );
-    }
-    return dumpDatabase(db);
-  } finally {
-    db.close();
-  }
 }
 
 void _expectSameState(String actual, String expected, String reason) {

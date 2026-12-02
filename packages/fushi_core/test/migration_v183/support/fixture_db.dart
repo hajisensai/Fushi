@@ -178,8 +178,49 @@ int readUserVersion(String dbPath) => readDatabase(
       db.select('PRAGMA user_version').first.values.first! as int,
 );
 
-/// [dbPath] 的整库导出（[dumpDatabase] 口径），用于「两次结果逐字节相同」类断言。
-String dumpDatabaseFile(String dbPath) => readDatabase(dbPath, dumpDatabase);
+/// 迁移写入「当前时刻」的诊断列（`表.列`）：整库比较前一律抹掉。只放账本这类诊断列——
+/// 业务列里出现时刻，说明迁移该从上下文拿时钟而不是读墙钟（否则「两次结果相同」无从谈起）。
+const Set<String> kMigrationVolatileColumns = <String>{
+  'schema_migration_segments.completed_at',
+};
+
+/// [dbPath] 的整库导出（[dumpDatabase] 口径），用于「两次结果逐字节相同」类断言（重入、
+/// 并发升级与单方升级比较）。比较前把 [volatileColumns] 抹成 NULL（NOT NULL 列抹成 0）——
+/// **会改写** [dbPath]，只用于本次测试的一次性副本。整库比较只走这一个入口，不另写不抹
+/// 诊断列的导出（两次升级的账本时刻必然不同）。
+String dumpSettledDatabaseFile(
+  String dbPath, {
+  Set<String> volatileColumns = kMigrationVolatileColumns,
+}) {
+  final sqlite3.Database db = sqlite3.sqlite3.open(dbPath);
+  try {
+    for (final String tc in volatileColumns) {
+      final int dot = tc.indexOf('.');
+      final String table = tc.substring(0, dot);
+      final String column = tc.substring(dot + 1);
+      final bool exists = db.select(
+        'SELECT 1 FROM pragma_table_info(?) WHERE name = ?',
+        <Object?>[table, column],
+      ).isNotEmpty;
+      if (!exists) continue;
+      // 只为比较抹掉；这些库是本次测试的一次性副本。NOT NULL 列抹成 0。
+      final bool notNull =
+          (db.select(
+                'SELECT "notnull" FROM pragma_table_info(?) WHERE name = ?',
+                <Object?>[table, column],
+              ).first['notnull']
+              as int) !=
+          0;
+      db.execute(
+        'UPDATE ${quoteIdentifier(table)} SET ${quoteIdentifier(column)} = '
+        '${notNull ? '0' : 'NULL'}',
+      );
+    }
+    return dumpDatabase(db);
+  } finally {
+    db.close();
+  }
+}
 
 /// 删除临时目录；Windows 上后台 isolate 的句柄可能晚一步释放，残留无害。
 void deleteTempDir(Directory dir) {

@@ -36,7 +36,7 @@ void main() {
         ..createSync();
       materializeFixture(ReleaseFixture.v182, single);
       await openWithCurrentCode(single);
-      final String expected = dumpDatabaseFile(
+      final String expected = dumpSettledDatabaseFile(
         p.join(single.path, fushiDatabaseFileName),
       );
 
@@ -71,7 +71,7 @@ void main() {
           // 失败的那一方（若有）下次启动照常开库：再开一次，确认库已是终态。
           await openWithCurrentCode(dir);
           expect(
-            dumpDatabaseFile(p.join(dir.path, fushiDatabaseFileName)),
+            dumpSettledDatabaseFile(p.join(dir.path, fushiDatabaseFileName)),
             expected,
             reason: '第 $round 轮：并发升级后的库与单方升级的结果不同',
           );
