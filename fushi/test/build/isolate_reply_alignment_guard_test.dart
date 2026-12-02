@@ -25,7 +25,7 @@
 // 把 `int` 转过去（含 `dynamic` 隐式下转）运行期就以 `TypeError` 失败。带编号的请求消息一律是字段
 // 声明成 `IsolateRequestId` 的类，worker 按类收下（`is` / 对象模式不写编号的类型），编号原样交回。
 // 第二组用例按语法树把「对编号做类型转换 / 类型测试」整类判红：`as` / `is` / 模式 / `cast<…>()`
-// 里出现 `IsolateRequestId`（含提到它的 typedef、record 类型）一律红，不逐个枚举字面量、常量、
+// 里出现 `IsolateRequestId`（含提到它的 typedef——别的文件声明的公开 typedef 也算——与 record 类型）一律红，不逐个枚举字面量、常量、
 // `?? -1`、局部变量中转这些形态——编号只该从 open() 来、从请求类的字段里取。
 // worker 级失败走 `IsolateFailure`，单请求通道（回信端口本身就是那条请求）走
 // `IsolateSoleReply`，都不占编号。
@@ -209,8 +209,58 @@ const Set<String> _kCastingMethods = <String>{
   'retype',
 };
 
+/// 全仓提到请求编号的**公开** typedef（传递地算，跨文件：A 文件的 `typedef OwnerMsg =
+/// (IsolateRequestId, X);`、B 文件的 `typedef Wrapped = ({OwnerMsg m});` 都在内）。别的文件只写
+/// `message as OwnerMsg`、源码里不出现 `IsolateRequestId` 字样时，靠它认出来。私有 typedef 只在
+/// 声明它的文件里可见，归 [_requestIdTypeTests] 按文件解析。
+Set<String> _publicRequestIdAliases(Iterable<String> sources) {
+  // 每个文件的 typedef：名字 → 右边的类型原文。
+  final List<Map<String, String>> perFile = <Map<String, String>>[
+    for (final String source in sources)
+      if (source.contains('typedef'))
+        <String, String>{
+          for (final GenericTypeAlias alias in nodesOf<GenericTypeAlias>(
+            DartSource(source.replaceAll('\r\n', '\n')).unit,
+          ))
+            alias.name.lexeme: alias.type.toSource(),
+        },
+  ];
+  final Set<String> public = <String>{};
+  bool grew = true;
+  while (grew) {
+    grew = false;
+    for (final Map<String, String> aliases in perFile) {
+      for (final String name in _closeOver(aliases, <String>{
+        _kRequestId,
+        ...public,
+      })) {
+        if (name == _kRequestId || name.startsWith('_')) continue;
+        if (public.add(name)) grew = true;
+      }
+    }
+  }
+  return public;
+}
+
+/// [seed] 加上 [aliases]（名字 → 类型原文）里提到其中某个名字的 typedef，到不动点。
+Set<String> _closeOver(Map<String, String> aliases, Set<String> seed) {
+  final Set<String> out = <String>{...seed};
+  bool grew = true;
+  while (grew) {
+    grew = false;
+    for (final MapEntry<String, String> alias in aliases.entries) {
+      if (!out.contains(alias.key) && _mentionsAny(alias.value, out)) {
+        out.add(alias.key);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
 /// [source] 里对请求编号做类型转换 / 类型测试的地方（`行号: 原文`）：类型里提到
-/// [_kRequestId]（或本文件里提到它的 typedef，传递地算）的
+/// [_kRequestId]、别的文件里提到它的公开 typedef（[imported]，[_publicRequestIdAliases]），
+/// 或本文件里提到它们的 typedef（传递地算）的
 /// - `as` 转换、`is` / `is!` 测试；
 /// - 模式里写明的类型：变量模式（`IsolateRequestId id`）、通配（`IsolateRequestId _`）、转换模式
 ///   （`x as IsolateRequestId`）、对象模式（`IsolateRequestId()`）；
@@ -218,24 +268,22 @@ const Set<String> _kCastingMethods = <String>{
 ///
 /// 编号只该从 `PendingIsolateReplies.open()` 来、从请求类的字段里原样取，这些写法一律不需要；
 /// 出现就是在把别处来的值认成编号，被转 / 被测的是什么（字面量、`?? -1`、局部变量）不再区分。
-List<String> _requestIdTypeTests(String source) {
+List<String> _requestIdTypeTests(
+  String source, {
+  Set<String> imported = const <String>{},
+}) {
   final String text = source.replaceAll('\r\n', '\n');
   final CompilationUnit unit = DartSource(text).unit;
 
-  // 编号类型与本文件里提到它的 typedef（传递：`typedef _B = ({_A a});` 里的 `_A` 也算）。
-  final Set<String> requestTypes = <String>{_kRequestId};
-  final List<GenericTypeAlias> aliases = nodesOf<GenericTypeAlias>(unit);
-  bool grew = true;
-  while (grew) {
-    grew = false;
-    for (final GenericTypeAlias alias in aliases) {
-      if (!requestTypes.contains(alias.name.lexeme) &&
-          _mentionsAny(alias.type.toSource(), requestTypes)) {
-        requestTypes.add(alias.name.lexeme);
-        grew = true;
-      }
-    }
-  }
+  // 编号类型、别处的公开 typedef 与本文件里提到它们的 typedef（传递：`typedef _B = ({_A a});`
+  // 里的 `_A` 也算）。
+  final Set<String> requestTypes = _closeOver(
+    <String, String>{
+      for (final GenericTypeAlias alias in nodesOf<GenericTypeAlias>(unit))
+        alias.name.lexeme: alias.type.toSource(),
+    },
+    <String>{_kRequestId, ...imported},
+  );
   bool mentions(AstNode? type) =>
       type != null && _mentionsAny(type.toSource(), requestTypes);
 
@@ -499,12 +547,44 @@ void worker(SendPort reply, Object? message, List<Object?> m) {
     ]);
   });
 
+  test('判据自检：别的文件声明的公开 typedef 也认（源码里不出现 IsolateRequestId 字样）', () {
+    final Map<String, String> files = <String, String>{
+      'a.dart': r'''
+typedef OwnerMsg = (IsolateRequestId, String);
+typedef _Private = (IsolateRequestId, int);
+''',
+      'b.dart': r'''
+typedef Wrapped = ({OwnerMsg msg});
+''',
+      'c.dart': r'''
+void worker(Object? message) {
+  final (Object a, String op) = message! as OwnerMsg;
+  final Wrapped w = message as Wrapped;
+  final Object p = message as _Private;
+}
+''',
+    };
+    final Set<String> aliases = _publicRequestIdAliases(files.values);
+    expect(aliases, <String>{'OwnerMsg', 'Wrapped'});
+    expect(_requestIdTypeTests(files['c.dart']!, imported: aliases), <String>[
+      '2: message! as OwnerMsg',
+      '3: message as Wrapped',
+    ]);
+  });
+
   test('请求编号只由 PendingIsolateReplies.open 发：app 与各包里没有对编号的类型转换 / 测试', () {
     final Map<String, String> sources = _libSources();
+    final Set<String> aliases = _publicRequestIdAliases(sources.values);
+    final RegExp mentions = RegExp(
+      '\\b(?:${<String>{_kRequestId, ...aliases}.map(RegExp.escape).join('|')})\\b',
+    );
     final List<String> hits = <String>[
       for (final MapEntry<String, String> e in sources.entries)
-        if (e.key != _kRequestIdOwner && e.value.contains(_kRequestId))
-          for (final String hit in _requestIdTypeTests(e.value))
+        if (e.key != _kRequestIdOwner && mentions.hasMatch(e.value))
+          for (final String hit in _requestIdTypeTests(
+            e.value,
+            imported: aliases,
+          ))
             '${e.key}:$hit',
     ];
     expect(
