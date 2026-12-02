@@ -8,6 +8,7 @@ import 'package:ffi/ffi.dart';
 import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:fushi_ffi_view/native_call.dart' show NativeFn, FfiStatus;
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 import 'fushi_rwkv_library.dart';
 import 'rwkv_native.dart';
@@ -415,6 +416,10 @@ class RwkvSchedWorker {
       _Boot(responses.sendPort, library.libraryPath, config),
       debugName: 'fushi-rwkv-sched',
       errorsAreFatal: false,
+      // 未捕获错误：判死——杀掉 isolate，输出流以 [isolateDeath] 出错并结束（见 [_pump]）；
+      // 退出（null）= 停了。
+      onError: responses.sendPort,
+      onExit: responses.sendPort,
     );
     final StreamIterator<Object?> first = StreamIterator<Object?>(responses);
     await first.moveNext();
@@ -422,7 +427,12 @@ class RwkvSchedWorker {
     if (hello is! SendPort) {
       responses.close();
       isolate.kill(priority: Isolate.immediate);
-      throw (hello! as _Failure).rebuild();
+      // 启动失败经共享回信信封带回原错误对象（缺库仍是 NativeLibraryUnavailableError）。
+      if (hello is IsolateFailure) {
+        final (Object error, StackTrace stack) = hello.failure;
+        Error.throwWithStackTrace(error, stack);
+      }
+      throw isolateDeath(hello, 'fushi-rwkv-sched');
     }
     final RwkvSchedWorker worker = RwkvSchedWorker._(isolate, hello, bindings);
     unawaited(worker._pump(first, responses));
@@ -448,14 +458,19 @@ class RwkvSchedWorker {
     while (await responses.moveNext()) {
       final Object? message = responses.current;
       if (message == null) break;
-      if (message is _Failure) {
-        _outputs.addError(message.rebuild());
+      if (message is IsolateFailure) {
+        final (Object error, StackTrace stack) = message.failure;
+        _outputs.addError(error, stack);
         continue;
       }
-      final Uint8List output = (message as TransferableTypedData)
-          .materialize()
-          .asUint8List();
-      _outputs.add(output);
+      if (message is! TransferableTypedData) {
+        // 未捕获错误：errorsAreFatal 为 false 时 isolate 其实还活着。宿主这边已经判它死了，就让它
+        // 真的死掉，不留一个没人再喂、也没人等的 isolate。
+        _isolate.kill(priority: Isolate.immediate);
+        _outputs.addError(isolateDeath(message, 'fushi-rwkv-sched'));
+        break;
+      }
+      _outputs.add(message.materialize().asUint8List());
     }
     port.close();
     _closed = true;
@@ -506,23 +521,6 @@ class _Boot {
   final Uint8List config;
 }
 
-/// 跨 isolate 传回的错误（异常对象本身不一定能发送）。
-class _Failure {
-  const _Failure(this.unavailable, this.message);
-
-  factory _Failure.of(Object error) => _Failure(
-    error is NativeLibraryUnavailableError,
-    error is RwkvNativeException ? error.message : error.toString(),
-  );
-
-  final bool unavailable;
-  final String message;
-
-  Object rebuild() => unavailable
-      ? NativeLibraryUnavailableError(kFushiRwkvSpec.name, message)
-      : RwkvNativeException(FfiStatus.panic, message);
-}
-
 Future<void> _main(_Boot boot) async {
   final _Bindings bindings;
   final Pointer<Void> sched;
@@ -537,13 +535,17 @@ Future<void> _main(_Boot boot) async {
       config.asTypedListOutOfLine(length).setAll(0, boot.config);
       sched = bindings.create.fn(config, length);
       if (sched == nullptr) {
-        throw RwkvNativeException(-1, bindings.error('frwkv_sched_new failed'));
+        // frwkv_sched_new 只回空指针、不带返回码（BUG-5681）；它的失败来自 config 字节不合布局。
+        throw RwkvNativeException(
+          FfiStatus.badInput,
+          bindings.error('frwkv_sched_new failed'),
+        );
       }
     } finally {
       malloc.free(config);
     }
-  } catch (error) {
-    boot.reply.send(_Failure.of(error));
+  } catch (error, stack) {
+    IsolateFailure.send(boot.reply, error, stack);
     return;
   }
   final ReceivePort inputs = ReceivePort();
@@ -563,8 +565,14 @@ Future<void> _main(_Boot boot) async {
         outLength,
       );
       if (out == nullptr) {
-        boot.reply.send(
-          _Failure(false, bindings.error('frwkv_sched_step failed')),
+        IsolateFailure.send(
+          boot.reply,
+          // frwkv_sched_step 只回空指针、不带返回码（BUG-5681）：与 develop 合并前的语义一致按 panic 报。
+          RwkvNativeException(
+            FfiStatus.panic,
+            bindings.error('frwkv_sched_step failed'),
+          ),
+          StackTrace.current,
         );
         break;
       }

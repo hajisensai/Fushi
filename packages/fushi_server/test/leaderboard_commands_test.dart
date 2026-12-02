@@ -7,17 +7,17 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:args/args.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_signing.dart';
-import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/leaderboard_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'command_harness.dart';
 
 /// 一次被假服务收下的请求。
 class _Req {
@@ -210,18 +210,16 @@ void main() {
     out.clear();
     err.clear();
     final LeaderboardModule module = LeaderboardModule(
-      out: out,
-      err: err,
       env: env,
       readSecret: stdinSecret ?? (String _) async => null,
       httpClientFactory: () async => http.Client(),
     );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    return module.run(
-      'leaderboard',
-      parser.parse(<String>['leaderboard', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+    return runCliModule(
+      module,
+      <String>['leaderboard', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 

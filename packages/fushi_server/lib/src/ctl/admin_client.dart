@@ -22,7 +22,7 @@ import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/credential_http_proxy.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// admin API 返回了非 2xx。[status] 为 0 表示根本没连上（服务没起 / 端口不对）。
 class AdminApiException implements Exception {

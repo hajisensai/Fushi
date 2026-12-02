@@ -63,12 +63,6 @@ abstract final class DynamicCalls {
       '偏好读取 _get 返回 dynamic，直接取 .isEmpty',
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/dictionary_popup_webview.dart',
-      DynamicCalls.callKind,
-      8,
-      'JS 回调回来的 extraData（JSON）逐层下标',
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/video_remote_page.dart',
       DynamicCalls.callKind,
       4,

@@ -334,7 +334,8 @@ WebResourceResponse _fontDenied() => WebResourceResponse(
 /// storeMediaFile + 把字段里的 `fushi_dict_N.ext` 替换成真实媒体引用。**但此前没有
 /// 任何地方写这个缓存**（`image://` 服务只把字节喂给页面显示、不落盘），故媒体永远
 /// 读不到、外字退化成 alt 文本（明鏡义项序号显示成烂 alt「3分の2」）。本函数补上写缓存
-/// 这一环：用 [FushiDicts.getMediaFile] 取字节、按与 repo 共用的命名写盘。
+/// 这一环：用 [FushiDicts.mediaFiles]（词典引擎 isolate 的媒体命令）取字节、按与 repo
+/// 共用的命名写盘。
 ///
 /// 幂等：已存在的缓存文件跳过。FushiDicts 未初始化 / 字节取不到 / 写盘失败均跳过
 /// （该条媒体退回 alt 文本，不阻断制卡）。
@@ -355,14 +356,6 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
   }
   if (entries.isEmpty) return;
 
-  // 未初始化的判断放在「确实有媒体要写」之后：无媒体时不该产生噪音日志。
-  if (!FushiDicts.isInitialized) {
-    _logDictionaryMediaSkip(
-      'FushiDicts 未初始化，${entries.length} 条词典媒体未落盘（卡片将缺外字）',
-    );
-    return;
-  }
-
   final Directory dir = Directory(ankiDictionaryMediaCacheDirPath());
   try {
     if (!dir.existsSync()) dir.createSync(recursive: true);
@@ -371,8 +364,10 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
     return;
   }
 
-  // 取引擎放在逐条 try 之外：结算待办时会加载 fushidicts，加载不了不是「写盘失败」。
-  final FushiDicts dicts = FushiDicts.instance;
+  // 先定下要取的那几条，再用一条引擎命令取整批字节（不逐条过 isolate 边界）。
+  final List<({String dictionary, String path})> wanted =
+      <({String dictionary, String path})>[];
+  final List<String> names = <String>[];
   for (final dynamic raw in entries) {
     if (raw is! Map) continue;
     final String dict = raw['dictionary']?.toString() ?? '';
@@ -382,17 +377,25 @@ Future<void> writeDictionaryMediaCache(String dictionaryMediaJson) async {
       continue;
     }
     final String name = ankiDictionaryMediaCacheFilename(dict, path);
-    final File file = File('${dir.path}/$name');
-    if (file.existsSync()) continue; // 幂等：已缓存。
+    if (File('${dir.path}/$name').existsSync()) continue; // 幂等：已缓存。
+    wanted.add((dictionary: dict, path: path));
+    names.add(name);
+  }
+  if (wanted.isEmpty) return;
+  // 引擎命令不包进逐条 try：装不了词典不是「写盘失败」。
+  final List<Uint8List?> loaded = await FushiDicts.mediaFiles(wanted);
+  for (int i = 0; i < wanted.length; i++) {
+    final String dict = wanted[i].dictionary;
+    final String path = wanted[i].path;
     try {
-      final Uint8List? bytes = dicts.getMediaFile(dict, path);
+      final Uint8List? bytes = loaded[i];
       if (bytes == null || bytes.isEmpty) {
         // 最常见的一条：词典里取不到这个资源（分卷 MDD 未挂载、资源名对不上、
         // 词典已删除重导）。以前这里连 debugPrint 都没有。
         _logDictionaryMediaSkip('词典「$dict」取不到媒体字节: $path');
         continue;
       }
-      await writeAnkiMediaStagingFile(name, bytes: bytes, dir: dir);
+      await writeAnkiMediaStagingFile(names[i], bytes: bytes, dir: dir);
     } catch (e, stack) {
       _logDictionaryMediaSkip('写盘失败 $dict/$path: $e', stack);
     }
@@ -406,8 +409,10 @@ void _logDictionaryMediaSkip(String reason, [StackTrace? stack]) {
   ErrorLogService.instance.log('DictionaryMedia.cache', reason, stack);
 }
 
-WebResourceResponse? dictionaryMediaWebResourceResponse(Uri url) {
-  final _DictionaryMediaResponse? response = _dictionaryMediaResponse(url);
+Future<WebResourceResponse?> dictionaryMediaWebResourceResponse(Uri url) async {
+  final _DictionaryMediaResponse? response = await _dictionaryMediaResponse(
+    url,
+  );
   if (response == null) return null;
 
   return WebResourceResponse(
@@ -419,8 +424,12 @@ WebResourceResponse? dictionaryMediaWebResourceResponse(Uri url) {
   );
 }
 
-CustomSchemeResponse? dictionaryMediaCustomSchemeResponse(Uri url) {
-  final _DictionaryMediaResponse? response = _dictionaryMediaResponse(url);
+Future<CustomSchemeResponse?> dictionaryMediaCustomSchemeResponse(
+  Uri url,
+) async {
+  final _DictionaryMediaResponse? response = await _dictionaryMediaResponse(
+    url,
+  );
   if (response == null) return null;
 
   return CustomSchemeResponse(
@@ -430,7 +439,7 @@ CustomSchemeResponse? dictionaryMediaCustomSchemeResponse(Uri url) {
   );
 }
 
-_DictionaryMediaResponse? _dictionaryMediaResponse(Uri url) {
+Future<_DictionaryMediaResponse?> _dictionaryMediaResponse(Uri url) async {
   if (url.scheme == 'image') {
     final String dictName = url.queryParameters['dictionary'] ?? '';
     final String mediaPath = normalizeDictionaryMediaPath(
@@ -439,25 +448,15 @@ _DictionaryMediaResponse? _dictionaryMediaResponse(Uri url) {
     if (dictName.isEmpty || mediaPath.isEmpty) {
       return _DictionaryMediaResponse.notFound();
     }
-    if (!FushiDicts.isInitialized) return _DictionaryMediaResponse.notFound();
-
-    // 取引擎放在 try 之外（同上）：加载失败不并进「这份媒体取不到」。
-    final FushiDicts dicts = FushiDicts.instance;
-    try {
-      final Uint8List? data = dicts.getMediaFile(dictName, mediaPath);
-      if (data != null) {
-        final String mime = dictionaryMediaMimeType(mediaPath);
-        return _DictionaryMediaResponse.ok(
-          data: data,
-          contentType: mime,
-          contentEncoding: mime.startsWith('text/') ? 'utf-8' : null,
-        );
-      }
-    } catch (e) {
-      debugPrint('[DictionaryMedia] image error: $e');
-    }
-
-    return _DictionaryMediaResponse.notFound();
+    // 引擎命令的失败（装不了词典）原样抛，不并进「这份媒体取不到」。
+    final Uint8List? data = await FushiDicts.mediaFile(dictName, mediaPath);
+    if (data == null) return _DictionaryMediaResponse.notFound();
+    final String mime = dictionaryMediaMimeType(mediaPath);
+    return _DictionaryMediaResponse.ok(
+      data: data,
+      contentType: mime,
+      contentEncoding: mime.startsWith('text/') ? 'utf-8' : null,
+    );
   }
 
   if (url.scheme == 'dictmedia') {
@@ -468,12 +467,7 @@ _DictionaryMediaResponse? _dictionaryMediaResponse(Uri url) {
     if (dictName.isEmpty || mediaPath.isEmpty) {
       return _DictionaryMediaResponse.notFound();
     }
-    if (!FushiDicts.isInitialized) return _DictionaryMediaResponse.notFound();
-
-    final Uint8List? data = FushiDicts.instance.getMediaFile(
-      dictName,
-      mediaPath,
-    );
+    final Uint8List? data = await FushiDicts.mediaFile(dictName, mediaPath);
     if (data == null) return _DictionaryMediaResponse.notFound();
 
     return _DictionaryMediaResponse.ok(

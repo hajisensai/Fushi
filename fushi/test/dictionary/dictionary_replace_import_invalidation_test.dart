@@ -17,7 +17,7 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 /// 导入结束后缓存没人清 → 同一个查询串永远重放缺词典的旧结果。
 ///
 /// 用户侧表现完全对得上：视频字幕弹窗（查询串是「点中字位→句尾」的长尾串）一直查不到，
-/// 而「查词」页手打精确词能查到——两条路径共用同一个 `AppModel.searchDictionary` 与
+/// 而「查词」页手打精确词能查到——两条路径共用同一个 `AppModel.lookup` 与
 /// 同一组缓存，只是**缓存 key 不同**，被污染的只有弹窗那个 key。所谓「重新导入就好了」
 /// 也不是重导修好了词典，而是 `importFromFile` 在**开头**清了一次缓存。
 ///

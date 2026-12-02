@@ -20,7 +20,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/storage_area.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_paths.dart';
 
 export 'package:fushi_server/src/server_paths.dart' show kServerLockFileName;

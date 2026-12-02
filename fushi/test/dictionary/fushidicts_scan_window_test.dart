@@ -128,19 +128,24 @@ void main() {
   });
 
   group('接线守卫：查词请求与结果缓存键用同一个扫描窗口', () {
-    test('app_model 两条引擎入口都把同一个 scanLength 交给请求与缓存键', () {
+    test('app_model 两条引擎入口都把同一个 scanLength 交给查词管线与缓存键', () {
       final String source = File(
         'lib/src/models/app_model.dart',
       ).readAsStringSync();
-      final int requests = RegExp(
-        r'FushiLookupRequest\(',
-      ).allMatches(source).length;
-      expect(requests, 2, reason: '入口数变了就重新核对这条守卫');
+      // 引擎请求只在管线（local_lookup.dart 的 runLocalLookup）里拼；app 这边是两处
+      // 调用（本机查词、替对端 / 扩展查词）。
+      expect(
+        RegExp(r'FushiLookupRequest\(').hasMatch(source),
+        isFalse,
+        reason: 'app 不自己拼引擎请求（local_lookup_single_entry_guard_test）',
+      );
+      final int calls = RegExp(r'runLocalLookup\(').allMatches(source).length;
+      expect(calls, 2, reason: '入口数变了就重新核对这条守卫');
       expect(
         RegExp(
-          r'FushiLookupRequest\(\s*text:\s*searchTerm,\s*maxResults:\s*\w+,\s*scanLength:\s*scanLength,',
+          r'runLocalLookup\([^;]*?\bscanLength:\s*scanLength,',
         ).allMatches(source).length,
-        requests,
+        calls,
       );
       expect(
         RegExp(
@@ -153,6 +158,14 @@ void main() {
           r'final int scanLength = FushiDicts\.scanLength;',
         ).allMatches(source).length,
         2,
+      );
+      // 管线把调用方给的那个值原样交给引擎请求（不给才现取）。
+      final String pipeline = File(
+        '../packages/fushi_dictionary/lib/src/lookup/local_lookup.dart',
+      ).readAsStringSync();
+      expect(
+        pipeline,
+        contains('scanLength: scanLength ?? FushiDicts.scanLength,'),
       );
     });
 

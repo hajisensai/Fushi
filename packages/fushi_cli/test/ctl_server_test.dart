@@ -56,8 +56,9 @@ class FakeHandler implements CtlDesktopHandler {
   @override
   Future<CtlOpenResult> open(String target) async {
     opened.add(target);
-    if (target.endsWith('.mkv'))
+    if (target.endsWith('.mkv')) {
       return const CtlOpenResult.accepted(CtlOpenKind.video);
+    }
     return const CtlOpenResult.rejected('unsupported');
   }
 

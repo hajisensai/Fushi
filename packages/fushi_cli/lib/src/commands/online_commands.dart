@@ -1,8 +1,8 @@
 import 'package:args/args.dart';
 
 import '../../subtitle_track_ref.dart';
-import '../ctl_commands.dart';
-import 'ai_download_commands.dart';
+import 'package:fushi_cli/src/commands/ai_download_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// online 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_online_routes.dart`）。
 ///
@@ -341,8 +341,9 @@ void _configureKindOnly(ArgParser parser) => _addKind(parser);
 
 String _kind(CtlCommandContext context) {
   final String? kind = context.option('kind');
-  if (kind == null)
+  if (kind == null) {
     throw const CtlUsageError('缺少 --kind（manga | anime | novel）');
+  }
   return kind;
 }
 

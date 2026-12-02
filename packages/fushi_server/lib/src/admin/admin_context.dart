@@ -7,7 +7,7 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/config/server_config.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/headless_host.dart';
 import 'package:fushi_server/src/library_scanner.dart';
 import 'package:fushi_server/src/server_identity.dart';
@@ -59,7 +59,7 @@ class AdminContext {
     await next.save(configFile);
     _config = next;
     // 界面语言即时生效：之后的日志 / admin API 错误文案按新语言出。
-    serverLanguage = next.language;
+    outputLanguage = next.language;
     await host.applyConfig(next);
   }
 

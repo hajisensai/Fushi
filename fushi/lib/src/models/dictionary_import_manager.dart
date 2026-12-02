@@ -34,6 +34,21 @@ class DictionaryImportManager {
   /// 只读未加密 zip，不往里加解密 / 7z——那会在 C++ 里再造一套解包与口令流程。
   final ArchiveUnpacker _archiveUnpacker;
 
+  /// 逐本的 native 导入（fushidicts）：把一个未加密 zip 解成词典目录。直接调用（不经函数
+  /// 字段注入），守卫才能沿调用看到导入链路到原生命令；行为测试的子类覆写它，按文件抛出
+  /// 指定失败，验证批量循环的失败口径。
+  @visibleForTesting
+  @protected
+  Future<FushiImportResult> nativeImport({
+    required String zipPath,
+    required String outputDir,
+    required String breadcrumbDir,
+  }) => importDictionaryViaFushidicts(
+    zipPath: zipPath,
+    outputDir: outputDir,
+    breadcrumbDir: breadcrumbDir,
+  );
+
   /// 必须先经 [_archiveUnpacker] 解开、不能直接交 native 的词典包扩展名（小写带点）。
   static const Set<String> kUnpackFirstDictionaryExtensions = <String>{
     '.7z',
@@ -303,7 +318,7 @@ class DictionaryImportManager {
         );
         final FushiImportResult result;
         try {
-          result = await importDictionaryViaFushidicts(
+          result = await nativeImport(
             zipPath: tempZipPath,
             outputDir: tempOutputDir.path,
             breadcrumbDir: ErrorLogService.instance.importStepBreadcrumbDir,
@@ -405,13 +420,27 @@ class DictionaryImportManager {
       } finally {
         if (tempZip.existsSync()) tempZip.deleteSync();
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
+      throw _oneDictionaryFailed(
+        'DictImport(dir)',
+        e,
+        stack,
+        lowMemoryMode,
+        onMemoryError,
+      );
+    } on OutOfMemoryError catch (e, stack) {
+      throw _oneDictionaryFailed(
+        'DictImport(dir)',
+        e,
+        stack,
+        lowMemoryMode,
+        onMemoryError,
+      );
+    } on Error catch (e, stack) {
+      // 原生库加载失败 / 程序错误：只记日志后原样抛出，不包成「这一本导入失败」的业务异常
+      // （批量调用方按「只接业务异常」整批中止）。
       ErrorLogService.instance.log('DictImport(dir)', e, stack);
-      // BUG-082: do not block 3s per failure; signal the memory case once and
-      // rethrow so the caller can report the failure.
-      final bool mem = _isMemoryError(e) && !lowMemoryMode;
-      if (mem) onMemoryError?.call();
-      throw DictionaryImportException(e, isMemoryError: mem);
+      rethrow;
     }
   }
 
@@ -715,7 +744,7 @@ class DictionaryImportManager {
       ErrorLogService.instance.markImportStart('native 词典导入未返回：${file.path}');
       final FushiImportResult result;
       try {
-        result = await importDictionaryViaFushidicts(
+        result = await nativeImport(
           zipPath: file.path,
           outputDir: tempOutputDir.path,
           breadcrumbDir: ErrorLogService.instance.importStepBreadcrumbDir,
@@ -825,14 +854,26 @@ class DictionaryImportManager {
 
       progressNotifier.value = t.import_complete;
       onImportSuccess();
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
+      throw _oneDictionaryFailed(
+        'DictImport(file)',
+        e,
+        stack,
+        lowMemoryMode,
+        onMemoryError,
+      );
+    } on OutOfMemoryError catch (e, stack) {
+      throw _oneDictionaryFailed(
+        'DictImport(file)',
+        e,
+        stack,
+        lowMemoryMode,
+        onMemoryError,
+      );
+    } on Error catch (e, stack) {
+      // 同目录导入：其余 Error 只记日志后原样抛出，不包成业务异常。
       ErrorLogService.instance.log('DictImport(file)', e, stack);
-      // BUG-082: do not block 3s per failed dictionary. Signal the memory case
-      // once and rethrow a typed exception so the batch caller can collect the
-      // failure and show a single summary at the end.
-      final bool mem = _isMemoryError(e) && !lowMemoryMode;
-      if (mem) onMemoryError?.call();
-      throw DictionaryImportException(e, isMemoryError: mem);
+      rethrow;
     }
   }
 
@@ -1212,9 +1253,28 @@ class DictionaryImportManager {
     return <String, String>{...fromIndex, ...override};
   }
 
-  static bool _isMemoryError(Object e) {
-    final msg = e.toString().toLowerCase();
-    return e is OutOfMemoryError || msg.contains('out of memory');
+  /// 逐本导入失败的分类，目录导入与同目录导入共用这一份（BUG-082 逐本收集）。
+  ///
+  /// [failure] 只会是这一本的业务失败（[Exception]）或内存耗尽（[OutOfMemoryError]，
+  /// 「这一本太大」，不是原生库加载失败）：记日志后包成 [DictionaryImportException] 交批量
+  /// 调用方收集、接着导下一本；内存类（[OutOfMemoryError]，或原生层报上来的
+  /// 「out of memory」异常）在非低内存模式下提示一次。其余 [Error] 不经这里：调用点只记
+  /// 日志后原样 rethrow，批量整批中止。
+  static DictionaryImportException _oneDictionaryFailed(
+    String tag,
+    Object failure,
+    StackTrace stack,
+    bool lowMemoryMode,
+    VoidCallback? onMemoryError,
+  ) {
+    assert(failure is Exception || failure is OutOfMemoryError);
+    ErrorLogService.instance.log(tag, failure, stack);
+    final bool mem =
+        !lowMemoryMode &&
+        (failure is OutOfMemoryError ||
+            failure.toString().toLowerCase().contains('out of memory'));
+    if (mem) onMemoryError?.call();
+    return DictionaryImportException(failure, isMemoryError: mem);
   }
 
   /// 「已是最新、跳过」的提示：进度文字 + 一条 toast，**不阻塞**导入循环。

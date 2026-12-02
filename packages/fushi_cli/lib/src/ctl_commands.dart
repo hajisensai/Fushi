@@ -3,13 +3,13 @@
 /// 渲染结果。新增命令只动对应域文件，不碰 CLI 主循环。
 library;
 
-import 'dart:convert';
-
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
-import 'ops/fushi_op.dart' show OpParam;
-import 'ops/op_spec.dart';
+import 'package:fushi_cli/src/cli_output.dart'
+    show CommandIo, ExitCode, formatJson;
+import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 用法错误：CLI 打印 [message] 与该命令用法，退出码 64。
 class CtlUsageError implements Exception {
@@ -171,9 +171,7 @@ class CtlFollowContext {
   const CtlFollowContext({
     required this.command,
     required this.call,
-    required this.out,
-    required this.err,
-    required this.json,
+    required this.io,
     required this.readLine,
     required this.delay,
   });
@@ -189,9 +187,9 @@ class CtlFollowContext {
     Map<String, Object?>? body,
   })
   call;
-  final StringSink out;
-  final StringSink err;
-  final bool json;
+
+  /// 这次调用的输出端（分发处建的那一个）：结果写 [CommandIo.out]，失败 `return io.fail(…)`。
+  final CommandIo io;
 
   /// 读终端一行（stdin 关了返回 null）。
   final Future<String?> Function() readLine;
@@ -261,7 +259,8 @@ class CtlCommandSpec {
 
   /// 交互式后续：[build] 的请求回来后接管终端（轮询、提问），返回退出码。
   /// 有它时不走 [render]。
-  final Future<int> Function(CtlFollowContext context, Object? first)? follow;
+  final Future<ExitCode> Function(CtlFollowContext context, Object? first)?
+  follow;
 }
 
 /// 一个域的命令组：`fushi_cli <name> <command>`。
@@ -300,8 +299,7 @@ String ctlAbsolutePath(String raw) {
 }
 
 /// 缺省渲染：缩进 JSON。
-String renderCtlJson(Object? data) =>
-    const JsonEncoder.withIndent('  ').convert(data);
+String renderCtlJson(Object? data) => formatJson(data);
 
 /// 把 `List<Map>` 渲染成对齐的文本表；[columns] 是 `(表头, 字段名)`。
 String renderCtlTable(

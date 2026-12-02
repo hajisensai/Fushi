@@ -548,7 +548,7 @@ void main() {
     });
 
     test('句首标点被引擎剥掉时高亮右移那段长度（BUG-773 同一个坑）', () {
-      // normalizeSearchTerm 把「「」剥掉后才去匹配，bestLength 以剥离串为坐标系；
+      // normalizeLookupTerm 把「「」剥掉后才去匹配，bestLength 以剥离串为坐标系；
       // 条上显示的是原串，不右移就会左吞括号、右缺词尾。
       expect(
         resolveSourceLookupHighlight(

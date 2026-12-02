@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:fushi/src/media/shared/controller_lookup_steps.dart';
-import 'package:fushi/src/media/video/subtitle_word_sweep.dart';
 
 /// The text around the reader caret (from
 /// [ReaderControllerWordStepScripts.contextInvocation]): `text` is a window
@@ -166,17 +165,17 @@ class ReaderControllerWordStepScripts {
   /// from the block's last / first word — out of the block, onto the next
   /// block's first / the previous block's last character. Null when the block
   /// runs past the context window on that side (the caller then makes one
-  /// character step). [tokenize] is for tests only.
+  /// character step). [words] is `context.text`'s split.
   static ReaderWordStepMove? planStep(
     ReaderWordStepContext context,
     int dir, {
-    SubtitleSweepTokenizer? tokenize,
+    required List<String> words,
   }) {
     final int? target = controllerLookupWordStep(
       context.text,
       context.index,
       dir,
-      tokenize: tokenize,
+      words: words,
     );
     if (target != null) {
       return (delta: target - context.index, crossesBlock: false);
@@ -194,17 +193,18 @@ class ReaderControllerWordStepScripts {
   /// caret ([context], on the entered block's first / last character) on to
   /// that block's first / last word start ([controllerLookupBlockEntryWord],
   /// leading whitespace / punctuation skipped). Null when the caret already is
-  /// there or the block has no word on that side. [tokenize] is for tests only.
+  /// there or the block has no word on that side. [words] is `context.text`'s
+  /// split.
   static int? entryDelta(
     ReaderWordStepContext context,
     int dir, {
-    SubtitleSweepTokenizer? tokenize,
+    required List<String> words,
   }) {
     final int? land = controllerLookupBlockEntryWord(
       context.text,
       context.index,
       dir,
-      tokenize: tokenize,
+      words: words,
     );
     if (land == null || land == context.index) return null;
     return land - context.index;

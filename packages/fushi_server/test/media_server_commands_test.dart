@@ -6,8 +6,6 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:args/args.dart';
-import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/media_server_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -15,6 +13,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'command_harness.dart';
 
 void main() {
   late Directory tmp;
@@ -164,18 +164,16 @@ void main() {
     Map<String, String> env = const <String, String>{},
   }) {
     final MediaServerModule module = MediaServerModule(
-      out: out,
-      err: err,
       env: env,
       httpClient: () => MockClient(handler),
       delay: (Duration _) async {},
     );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    return module.run(
-      'media-server',
-      parser.parse(<String>['media-server', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+    return runCliModule(
+      module,
+      <String>['media-server', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 

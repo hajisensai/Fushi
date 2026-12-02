@@ -1,0 +1,7 @@
+## BUG-5813 · native-always-rule4-cross-package-exits
+- **报告**：2026-12-03（PR #4679 复审：`reader_pdf_page.dart` 的 `_renderCurrentPagePng` 裸 `catch` 罩住 `renderPdfPage`，守卫规则 4 没报）
+- **真实性**：✅ 真问题（守卫能力缺口）。`fushi/test/build/native_always_no_fallback_guard_test.dart` 规则 4 的调用方上溯（`_Scan.of` 里的 `triggerBy`，「跨库的公开转手」注释处）只在**同一个库**里求不动点；`renderPdfPage`（`packages/fushi_engine/lib/pdf/pdf_raster.dart:50`）在 fushi_engine 里经 `_encodeInBackground` 触发 `fushi_compute` 的加载、自己只接 `Exception`，app 里 import 它的调用方再包一层裸 `catch` 就把加载失败吞成「这页没图」，守卫看不见。本 PR 已把那一处改成 `on Exception`（`fushi/lib/src/pages/implementations/reader_pdf_page.dart` `_renderCurrentPagePng`），但「改回裸 catch 守卫必须红」做不到。
+- **根因**：守卫没有跨库的出口传播。实测补一跳（包 `lib/` 里已触发加载的公开顶层函数 / 公开类静态方法，按 import 解析并进调用方所在库的上溯起点）后，`reader_pdf_page` 的变异能判红，但全仓同时多出 31 处现存兜底（app 15 处、fushi_engine 11 处、fushi_server 5 处），例：`fushi/lib/src/utils/misc/card_screenshot_downsampler.dart:101`（catch 罩住 `decodeImageNative`）、`packages/fushi_engine/lib/media/manga/manga_page_crop.dart:60`（catch 罩住 `probeImageNative`）、`packages/fushi_server/lib/src/server_srs.dart:1239`（catch 罩住 `SrsStorage.open`）。这正是拍板台 `design-native-always-rule4-cross-library`（每个高层兜底是否都要给加载失败让路）的取舍，加登记项也要先过拍板台。
+- **[ ] ① 未修复** — 等 `design-native-always-rule4-cross-library` 拍板：拍「做」就把一跳传播放进守卫（实现草稿与 `(z)` 变异用例见 PR #4679 的说明），并把 31 处逐个改成只接 `Exception` / 按加载异常转交。
+- **[ ] ② 未加自动化测试** — 守卫的变异用例 `(z)`：把 `reader_pdf_page.dart` 的 `on Exception catch` 改回裸 `catch`，期望 `4 catch 罩住 renderPdfPage`。
+- **备注**：一跳传播实测找到的完整清单（31 处）随 PR #4679 说明给出。

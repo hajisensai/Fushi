@@ -5,11 +5,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_compute/fushi_compute.dart'
-    show
-        DanmakuNative,
-        DanmakuParseOutcome,
-        DanmakuParseResult,
-        NativeLibraryUnavailableError;
+    show DanmakuNative, DanmakuParseOutcome, DanmakuParseResult;
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 
 const List<String> _danmakuSidecarSuffixes = <String>[
@@ -86,10 +82,7 @@ Future<VideoDanmakuLoadResult> loadDanmakuSidecarFile(
       ext == '.json',
     ));
     return VideoDanmakuLoadResult(items: items, sourcePath: file.path);
-  } on NativeLibraryUnavailableError {
-    // fushi_compute 是硬依赖：加载不了是部署缺陷，不并进「这份弹幕读不了」。
-    rethrow;
-  } catch (e) {
+  } on Exception catch (e) {
     return VideoDanmakuLoadResult(
       items: const <VideoDanmakuItem>[],
       sourcePath: file.path,

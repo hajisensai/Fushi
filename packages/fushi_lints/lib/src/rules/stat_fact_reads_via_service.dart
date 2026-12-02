@@ -154,8 +154,8 @@ class _Collector extends CodeVisitor {
     if (node.inDeclarationContext()) return;
     final Element? element = node.element;
     if (element is! ExecutableElement) return;
-    final String? library = element.baseElement.library?.uri.toString();
-    if (library == null || !library.startsWith(_databaseDirUri)) return;
+    final String library = element.baseElement.library.uri.toString();
+    if (!library.startsWith(_databaseDirUri)) return;
     if (table != null) {
       _add(
         node,

@@ -1934,7 +1934,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final String searchTerm = floatingLyricSearchTerm(
       text: text,
       index: index,
-      word: JapaneseLanguage.instance.wordFromIndex(text: text, index: index),
+      word: await JapaneseLanguage.instance.wordFromIndex(
+        text: text,
+        index: index,
+      ),
     );
     if (searchTerm.isEmpty) return;
     if (!DesktopLookupService.isDesktop) return;

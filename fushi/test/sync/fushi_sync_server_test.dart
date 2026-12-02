@@ -406,7 +406,7 @@ void main() {
         expect(response.statusCode, 200);
         expect(json['type'], 'dictionaryResult');
         expect(json['result'], isA<Map<String, dynamic>>());
-        expect(json['popupJson'], contains('remote-popup'));
+        expect(json['popupJson'], contains('remote meaning'));
         client.close();
       },
     );
@@ -547,6 +547,15 @@ void main() {
 
 class _FakeRemoteLookupService implements FushiRemoteLookupService {
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -563,7 +572,6 @@ class _FakeRemoteLookupService implements FushiRemoteLookupService {
         ),
       ],
     );
-    result.popupJson = '{"source":"remote-popup"}';
     return result;
   }
 

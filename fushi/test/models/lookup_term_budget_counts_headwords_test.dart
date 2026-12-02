@@ -79,14 +79,13 @@ void main() {
   Set<String> readingsOf(List<DictionaryEntry> entries) =>
       entries.map((DictionaryEntry e) => e.reading).toSet();
 
-  group('buildResultFromLookup：预算按词头计，不按 glossary 行计（BUG-1472）', () {
+  group('buildLookupDocument：预算按词头计，不按 glossary 行计（BUG-1472）', () {
     test('高频读音的十几条注释不得吃掉其它读音的名额', () {
       // 默认上限就是 10（preferences_repository.dart），而 えいえん 一个词头带 12 条
       // 注释——按行计预算时第 10 行就 break outer，とわ / とこしえ 一次都轮不到。
-      final DictionarySearchResult result = buildResultFromLookup(
+      final DictionarySearchResult result = DictionarySearchResult.ofDocument(
         searchTerm: '永遠',
-        results: eienFixture(),
-        maximumTerms: 10,
+        document: buildLookupDocument(results: eienFixture(), maximumTerms: 10),
       );
       final Set<String> readings = readingsOf(result.entries);
       expect(readings, contains('えいえん'));
@@ -101,10 +100,9 @@ void main() {
     });
 
     test('上限确实还在生效：词头数超上限时截断并显式标记 truncated', () {
-      final DictionarySearchResult result = buildResultFromLookup(
+      final DictionarySearchResult result = DictionarySearchResult.ofDocument(
         searchTerm: '永遠',
-        results: eienFixture(),
-        maximumTerms: 2,
+        document: buildLookupDocument(results: eienFixture(), maximumTerms: 2),
       );
       expect(readingsOf(result.entries).length, 2);
       expect(
@@ -118,19 +116,17 @@ void main() {
     });
 
     test('没被截断时 truncated 为 false', () {
-      final DictionarySearchResult result = buildResultFromLookup(
+      final DictionarySearchResult result = DictionarySearchResult.ofDocument(
         searchTerm: '永遠',
-        results: eienFixture(),
-        maximumTerms: 10,
+        document: buildLookupDocument(results: eienFixture(), maximumTerms: 10),
       );
       expect(result.truncated, isFalse);
     });
 
     test('同一个词头的全部注释都保留，不因预算被腰斩', () {
-      final DictionarySearchResult result = buildResultFromLookup(
+      final DictionarySearchResult result = DictionarySearchResult.ofDocument(
         searchTerm: '永遠',
-        results: eienFixture(),
-        maximumTerms: 10,
+        document: buildLookupDocument(results: eienFixture(), maximumTerms: 10),
       );
       final int eienGlossaries = result.entries
           .where((DictionaryEntry e) => e.reading == 'えいえん')
@@ -139,16 +135,15 @@ void main() {
     });
   });
 
-  group('buildPopupJsonFromLookup：同一处预算语义（BUG-1472）', () {
+  group('popupJson 投影：同一处预算语义（BUG-1472）', () {
     List<Map<String, dynamic>> groups(
       List<FushiLookupResult> results,
       int maximumTerms,
     ) {
-      final String json = buildPopupJsonFromLookup(
+      final String json = buildLookupDocument(
         results: results,
         maximumTerms: maximumTerms,
-        hiddenDictionaries: const <String>{},
-      );
+      ).toPopupJson();
       return (jsonDecode(json) as List).cast<Map<String, dynamic>>();
     }
 
