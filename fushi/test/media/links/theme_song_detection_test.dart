@@ -40,7 +40,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: 'title-$uid',
-          videoPath: path,
+          videoPath: rootRegistry.toStored(path),
           playlistJson: Value<String?>(
             playlist == null
                 ? null
@@ -62,7 +62,7 @@ void main() {
       tracks: <MusicTracksCompanion>[
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: '/music/$uid.flac',
+          path: rootRegistry.toStored('/music/$uid.flac'),
           title: title ?? 'song-$uid',
           albumUid: Value<String?>(album),
           durationMs: Value<int?>(durationMs),

@@ -22,7 +22,8 @@ import 'package:fushi_audio/fushi_audio.dart'
         EpubSection,
         SubtitleRematchCodec,
         SubtitleRematchFragment;
-import 'package:fushi_core/fushi_core.dart' show EpubBookRow, FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show EpubBookRow, FushiDatabase, rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show
@@ -642,7 +643,7 @@ Future<_BookCtx> _importRealBook(AppModel appModel, _BookFiles files) async {
     'extractDir=${row.extractDir} in ${epubMs}ms',
   );
   expect(
-    _isUnder(row.extractDir, _kTestRoot),
+    _isUnder(rootRegistry.readPathOrEmpty(row.extractDir), _kTestRoot),
     isTrue,
     reason: 'EPUB 解压目录 ${row.extractDir} 必须在隔离根内',
   );
@@ -676,9 +677,12 @@ Future<_BookCtx> _importRealBook(AppModel appModel, _BookFiles files) async {
   }
 
   final List<EpubSection> sections = await loadEpubSectionsInBackground(
-    row.extractDir,
+    rootRegistry.readPathOrEmpty(row.extractDir),
   );
-  final _ImageTarget? image = _findMidChapterImage(row.extractDir, sections);
+  final _ImageTarget? image = _findMidChapterImage(
+    rootRegistry.readPathOrEmpty(row.extractDir),
+    sections,
+  );
   expect(
     image,
     isNotNull,

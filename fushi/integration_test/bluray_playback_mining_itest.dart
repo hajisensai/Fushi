@@ -53,7 +53,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value(name),
-          videoPath: Value(path),
+          videoPath: Value(rootRegistry.toStored(path)),
         ),
       );
       unawaited(

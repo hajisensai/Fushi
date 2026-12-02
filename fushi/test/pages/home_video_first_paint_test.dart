@@ -107,7 +107,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title),
-      videoPath: Value<String>('/abs/$uid.mp4'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$uid.mp4')),
       importedAt: Value<int>(DateTime(2026, 1, 4).millisecondsSinceEpoch),
     ),
   );
@@ -265,7 +265,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/fresh'),
         title: const Value<String>('新片'),
-        videoPath: const Value<String>('/abs/video/fresh.mp4'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/video/fresh.mp4'),
+        ),
         importedAt: Value<int>(DateTime.now().millisecondsSinceEpoch),
       ),
     );
@@ -323,7 +325,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/watching'),
         title: const Value<String>('在看'),
-        videoPath: const Value<String>('/abs/video/watching.mp4'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/video/watching.mp4'),
+        ),
         importedAt: Value<int>(DateTime(2026, 1, 4).millisecondsSinceEpoch),
         lastPositionMs: const Value<int>(60000),
       ),
@@ -332,7 +336,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/fresh'),
         title: const Value<String>('新片'),
-        videoPath: const Value<String>('/abs/video/fresh.mp4'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/video/fresh.mp4'),
+        ),
         importedAt: Value<int>(DateTime.now().millisecondsSinceEpoch),
       ),
     );

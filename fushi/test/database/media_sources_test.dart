@@ -133,7 +133,7 @@ void main() {
         bookKey: bookKey,
         title: bookKey,
         epubPath: '/tmp/$bookKey.epub',
-        extractDir: '/tmp/$bookKey',
+        extractDir: rootRegistry.toStored('/tmp/$bookKey'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -149,7 +149,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: '/tmp/$bookUid.mp4',
+        videoPath: rootRegistry.toStored('/tmp/$bookUid.mp4'),
         sourceId: Value(sourceId),
       ),
     );
@@ -207,7 +207,7 @@ void main() {
               MusicTracksCompanion.insert(
                 trackUid: uid,
                 sourceId: Value(sourceId),
-                path: '/srv/media/$uid.flac',
+                path: rootRegistry.toStored('/srv/media/$uid.flac'),
                 title: uid,
                 fileMtimeAt: 1,
                 fileSize: 1,

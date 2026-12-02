@@ -231,14 +231,22 @@ void main() {
     final MusicPlayEventRow row = await db
         .select(db.musicPlayEvents)
         .getSingle();
-    expect(parseMusicServerRef(row.path), (
+    expect(parseMusicServerRef(rootRegistry.readPathNullable(row.path)), (
       kind: MusicServerRefKind.track,
       id: 'Tr-1',
       serverId: jf.serverId,
       albumId: 'Al-1',
     ));
-    expect(parseMusicServerRef(row.coverPath)?.kind, MusicServerRefKind.cover);
-    expect(parseMusicServerRef(row.sourceCover)?.serverId, jf.serverId);
+    expect(
+      parseMusicServerRef(rootRegistry.readPathNullable(row.coverPath))?.kind,
+      MusicServerRefKind.cover,
+    );
+    expect(
+      parseMusicServerRef(
+        rootRegistry.readPathNullable(row.sourceCover),
+      )?.serverId,
+      jf.serverId,
+    );
 
     // token 轮换后重播：用新 token 现算，旧 token 不再出现。
     const String rotatedToken = 'JF-ROTATED-TOKEN-9';
@@ -444,13 +452,25 @@ void main() {
           in await migrated.select(migrated.musicPlayEvents).get())
         r.trackUid: r,
     };
-    expect(parseMusicServerRef(rows[jfItem.trackUid]!.path)?.id, 'Tr-1');
     expect(
-      parseMusicServerRef(rows[jfItem.trackUid]!.sourceCover)?.serverId,
+      parseMusicServerRef(
+        rootRegistry.readPathNullable(rows[jfItem.trackUid]!.path),
+      )?.id,
+      'Tr-1',
+    );
+    expect(
+      parseMusicServerRef(
+        rootRegistry.readPathNullable(rows[jfItem.trackUid]!.sourceCover),
+      )?.serverId,
       jf.serverId,
       reason: '来源 id 里带着服务器身份',
     );
-    expect(parseMusicServerRef(rows[ssItem.trackUid]!.path)?.id, 'Tr-1');
+    expect(
+      parseMusicServerRef(
+        rootRegistry.readPathNullable(rows[ssItem.trackUid]!.path),
+      )?.id,
+      'Tr-1',
+    );
     expect(rows['weird']!.path, isNull);
     expect(rows['weird']!.coverPath, 'https://img.example/plain.jpg');
     expect(rows['plg']!.path, 'fushi-music-plugin://demo/1');

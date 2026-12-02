@@ -433,7 +433,7 @@ Future<IptvPlaylistImportResult> importIptvChannels({
             VideoBooksCompanion(
               bookUid: Value(uid),
               title: Value(c.title),
-              videoPath: Value(c.url),
+              videoPath: Value(rootRegistry.toStored(c.url)),
               embeddedSubtitleTrack: const Value<int?>(0),
               importedAt: Value(nowMs),
             ),
@@ -668,8 +668,7 @@ Future<int> _applyIptvChannelLogosInWork(
       if (cancelToken?.isCancelled ?? false) break;
       final List<VideoBookRow> needing = <VideoBookRow>[
         for (final String uid in e.value)
-          if (byUid[uid] case final VideoBookRow row
-              when (row.coverPath ?? '').isEmpty)
+          if (byUid[uid] case final VideoBookRow row when row.coverPath == null)
             row,
       ];
       if (needing.isEmpty) continue;

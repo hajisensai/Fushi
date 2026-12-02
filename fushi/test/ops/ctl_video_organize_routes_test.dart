@@ -120,7 +120,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: p.basenameWithoutExtension(relativePath),
-        videoPath: file.path,
+        videoPath: rootRegistry.toStored(file.path),
       ),
     );
     return file.path;
@@ -912,7 +912,7 @@ void main() {
       final VideoBookRow row = (await db.getVideoBookByBookUid(uid))!;
       await db.upsertVideoFileSpec(
         VideoFileSpecsCompanion.insert(
-          filePath: row.videoPath,
+          filePath: row.videoPath!,
           fileSizeBytes: 1,
           fileModifiedAt: 1,
           probedAt: 1,
@@ -1092,10 +1092,10 @@ void main() {
 
     test('缺时长的第 0 季文件现探；探不出的计入 unknownDuration，不当成没问题', () async {
       // 规格缓存是懒探的：电影还没被探过。
-      final String moviePath = (await db.getVideoBookByBookUid(
-        'movie',
-      ))!.videoPath;
-      await db.deleteVideoFileSpec(moviePath);
+      final String moviePath = rootRegistry.readPathOrEmpty(
+        (await db.getVideoBookByBookUid('movie'))!.videoPath,
+      );
+      await db.deleteVideoFileSpec(rootRegistry.toStored(moviePath));
       final Map<Object?, Object?> cold =
           await call('GET', '$kVideoOrganizeCtlRoot/audit')
               as Map<Object?, Object?>;

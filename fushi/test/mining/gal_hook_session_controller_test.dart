@@ -3295,8 +3295,8 @@ void _playTrackerLaunchWiring() {
       GalgamesCompanion.insert(
         id: 'galgame-row-42',
         name: '统一后的显示名',
-        exePath: gameExe,
-        workdir: gameDir,
+        exePath: rootRegistry.toStored(gameExe),
+        workdir: rootRegistry.toStored(gameDir),
         addedAt: 0,
       ),
     );
@@ -3707,8 +3707,8 @@ void _playTrackerAttachWiring() {
         GalgamesCompanion.insert(
           id: 'galgame-attached-7',
           name: '附着的游戏',
-          exePath: gameExe,
-          workdir: gameDir,
+          exePath: rootRegistry.toStored(gameExe),
+          workdir: rootRegistry.toStored(gameDir),
           addedAt: 0,
         ),
       );
@@ -3825,8 +3825,8 @@ void _playTrackerAttachWiring() {
       GalgamesCompanion.insert(
         id: 'galgame-launched-1',
         name: '先启动的游戏',
-        exePath: p.join(gameDir, 'launched.exe'),
-        workdir: gameDir,
+        exePath: rootRegistry.toStored(p.join(gameDir, 'launched.exe')),
+        workdir: rootRegistry.toStored(gameDir),
         addedAt: 0,
       ),
     );
@@ -5814,8 +5814,8 @@ Future<FushiDatabase> _openDbWithLibraryGame() async {
     GalgamesCompanion.insert(
       id: _kLiveGameId,
       name: _kLiveGameName,
-      exePath: _kLiveGameExe,
-      workdir: r'C:\Games\Live',
+      exePath: rootRegistry.toStored(_kLiveGameExe),
+      workdir: rootRegistry.toStored(r'C:\Games\Live'),
       addedAt: 0,
     ),
   );

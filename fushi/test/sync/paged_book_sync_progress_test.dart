@@ -30,7 +30,7 @@ Future<EpubBookRow> _insertManga(FushiDatabase db) async {
       bookKey: sanitizeTtuFilename(_title),
       title: _title,
       epubPath: 'book.epub',
-      extractDir: 'x',
+      extractDir: rootRegistry.toStored('x'),
       chapterCount: _pageCount,
       chaptersJson: '[]',
       importedAt: 1,

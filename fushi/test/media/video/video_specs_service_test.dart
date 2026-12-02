@@ -78,7 +78,9 @@ void main() {
     expect(cached.video!.dynamicRange, VideoDynamicRange.hdr10);
 
     // 真落库了
-    final VideoFileSpecRow? row = await db.videoFileSpec(path);
+    final VideoFileSpecRow? row = await db.videoFileSpec(
+      rootRegistry.toStored(path),
+    );
     expect(row, isNotNull);
     expect(row!.width, 3840);
     expect(row.colorTransfer, 'smpte2084');
@@ -194,7 +196,11 @@ void main() {
     addTearDown(service.dispose);
 
     expect(await service.resolve(path), isNull);
-    expect(await db.videoFileSpec(path), isNull, reason: '空结果不该在库里留一行');
+    expect(
+      await db.videoFileSpec(rootRegistry.toStored(path)),
+      isNull,
+      reason: '空结果不该在库里留一行',
+    );
     expect(service.isResolved(path), isTrue, reason: '本次会话内不重试');
   });
 
@@ -372,12 +378,12 @@ void main() {
     addTearDown(service.dispose);
 
     await service.resolve(path);
-    expect(await db.videoFileSpec(path), isNotNull);
+    expect(await db.videoFileSpec(rootRegistry.toStored(path)), isNotNull);
 
     await service.invalidate(path);
     expect(service.specsFor(path), isNull);
     expect(service.isResolved(path), isFalse);
-    expect(await db.videoFileSpec(path), isNull);
+    expect(await db.videoFileSpec(rootRegistry.toStored(path)), isNull);
   });
 
   group('删书时回收规格缓存（表以文件路径为键、与 book 无 FK，没人清就只增不减）', () {
@@ -395,10 +401,10 @@ void main() {
           fileModifiedAt: 1,
         ),
       );
-      expect(await db.videoFileSpec(main), isNotNull);
+      expect(await db.videoFileSpec(rootRegistry.toStored(main)), isNotNull);
 
       await db.deleteVideoBook('solo');
-      expect(await db.videoFileSpec(main), isNull);
+      expect(await db.videoFileSpec(rootRegistry.toStored(main)), isNull);
     });
 
     test('播放列表：每一集的规格行都要清', () async {
@@ -428,7 +434,11 @@ void main() {
       await db.deleteVideoBook('series');
 
       for (final String path in <String>[main, ep2, ep3]) {
-        expect(await db.videoFileSpec(path), isNull, reason: '$path 该被清');
+        expect(
+          await db.videoFileSpec(rootRegistry.toStored(path)),
+          isNull,
+          reason: '$path 该被清',
+        );
       }
     });
 
@@ -452,8 +462,12 @@ void main() {
 
       await db.deleteVideoBook('mine');
 
-      expect(await db.videoFileSpec(mine), isNull);
-      expect(await db.videoFileSpec(other), isNotNull, reason: '只清这本书涉及的文件');
+      expect(await db.videoFileSpec(rootRegistry.toStored(mine)), isNull);
+      expect(
+        await db.videoFileSpec(rootRegistry.toStored(other)),
+        isNotNull,
+        reason: '只清这本书涉及的文件',
+      );
     });
 
     test('坏 playlist_json 不让删除事务回滚（只清主视频）', () async {
@@ -474,7 +488,7 @@ void main() {
 
       await db.deleteVideoBook('broken');
 
-      expect(await db.videoFileSpec(main), isNull);
+      expect(await db.videoFileSpec(rootRegistry.toStored(main)), isNull);
       expect(
         await (db.select(
           db.videoBooks,

@@ -69,7 +69,7 @@ List<String> matchMusicPlaylistEntries(
   for (final MusicTrackRow t in tracks) {
     byPath
         .putIfAbsent(
-          musicTrackPathKey(t.path, context: context),
+          musicTrackPathKey(rootRegistry.readPath(t.path), context: context),
           () => <MusicTrackRow>[],
         )
         .add(t);

@@ -151,8 +151,8 @@ Future<SitePreviewLibrary> seedSitePreviewLibrary(
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(v['title']! as String),
-        videoPath: Value(path),
-        coverPath: Value(abs(v['cover'])),
+        videoPath: Value(rootRegistry.toStored(path)),
+        coverPath: Value(rootRegistry.toStored(abs(v['cover']))),
       ),
     );
     videoUids.insert(0, uid);

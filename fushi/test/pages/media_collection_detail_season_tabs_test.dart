@@ -53,7 +53,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value(title),
-          videoPath: Value('/v/$title.mkv'),
+          videoPath: Value(rootRegistry.toStored('/v/$title.mkv')),
           completedAt: completed.contains(uid)
               ? Value(DateTime(2026))
               : const Value<DateTime?>(null),

@@ -501,7 +501,7 @@ Future<void> _sceneVideo(_Ctx c) async {
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: Value(title),
-      videoPath: Value(video.absolute.path),
+      videoPath: Value(rootRegistry.toStored(video.absolute.path)),
     ),
   );
 
@@ -814,7 +814,7 @@ Future<void> _sceneManga(_Ctx c) async {
       bookKey: bookKey,
       title: 'ドラえもん',
       epubPath: 'manga.json',
-      extractDir: dir.path,
+      extractDir: rootRegistry.toStored(dir.path),
       chapterCount: payloadPages.length,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,

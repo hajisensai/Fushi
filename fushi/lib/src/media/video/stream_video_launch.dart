@@ -32,11 +32,13 @@ import 'package:fushi_engine/media/video/media_server_video_path.dart';
 /// - 来源库 SFTP 条目（[isSourceLibrarySftpVideoPath]，`sftp://`）：起播时经来源
 ///   的播放期解析器登记进回环中继（`sftp_stream_source.dart`）。
 bool isStreamVideoBook(VideoBookRow book) =>
-    isNetworkStreamUrl(book.videoPath) ||
-    isSourceLibrarySftpVideoPath(book.videoPath) ||
-    isStrmPath(book.videoPath) ||
-    isAnimeSourceVideoPath(book.videoPath) ||
-    isMediaServerVideoPath(book.videoPath);
+    isNetworkStreamUrl(rootRegistry.readPathOrEmpty(book.videoPath)) ||
+    isSourceLibrarySftpVideoPath(
+      rootRegistry.readPathNullable(book.videoPath),
+    ) ||
+    isStrmPath(rootRegistry.readPathOrEmpty(book.videoPath)) ||
+    isAnimeSourceVideoPath(rootRegistry.readPathNullable(book.videoPath)) ||
+    isMediaServerVideoPath(rootRegistry.readPathNullable(book.videoPath));
 
 /// `.strm` 读不出可播地址的原因（起播失败文案据此分派）。
 enum StrmResolveFailure {
@@ -298,7 +300,7 @@ buildStreamVideoLaunch(
   // （[ensureStreamProtocolSupported]）；null = 当前平台。
   bool? isApplePlatform,
 }) async {
-  final String url = book.videoPath;
+  final String url = rootRegistry.readPathOrEmpty(book.videoPath);
   // 直链分支会把地址原样交给播放内核；Apple 上不放行 native 自握手的加密协议。
   ensureStreamProtocolSupported(url, isApplePlatform: isApplePlatform);
   final StreamVideoSpec spec = StreamVideoSpec.fromStorageJson(

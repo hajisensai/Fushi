@@ -101,7 +101,10 @@ MusicAcoustidFingerprinter defaultMusicAcoustidFingerprinter({
   if (durationMs == null || durationMs <= 0) return null;
   // 网络音乐来源的曲目（反馈 QAondMh4M5）：FFmpeg 拿不到 SFTP 连接 / WebDAV 认证 /
   // AList 临期直链，不解码——没有声纹，识别走标签文本检索。
-  if (isMusicRemoteSourceTrack(sourceId: track.sourceId, path: track.path)) {
+  if (isMusicRemoteSourceTrack(
+    sourceId: track.sourceId,
+    path: rootRegistry.readPath(track.path),
+  )) {
     return null;
   }
   final Directory dir = appScratchDirectory(AppStorageArea.musicAcoustidTemp);
@@ -112,7 +115,7 @@ MusicAcoustidFingerprinter defaultMusicAcoustidFingerprinter({
   );
   try {
     await decoder.decodeToRawPcm(
-      input: track.path,
+      input: rootRegistry.readPath(track.path),
       output: raw,
       startMs: track.cueStartMs,
       durationMs: durationMs < kMusicAcoustidFingerprintLength.inMilliseconds
@@ -475,7 +478,7 @@ class MusicScrapeService {
       await file.writeAsBytes(bytes, flush: true);
       await db.setMusicAlbumScrapedCover(
         albumUid: album.albumUid,
-        coverPath: file.path,
+        coverPath: rootRegistry.toStored(file.path),
         updatedAt: _clock(),
       );
     } on Exception {

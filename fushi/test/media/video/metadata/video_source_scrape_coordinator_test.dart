@@ -57,7 +57,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: const Value<String>('Same title'),
-            videoPath: Value<String>(video.path),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
             sourceId: Value<int?>(sourceId),
           ),
         );
@@ -235,7 +235,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('e1'),
         title: const Value<String>('Show S01E01'),
-        videoPath: Value<String>(episode1.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(episode1.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -243,7 +243,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('ncop'),
         title: const Value<String>('Show NCOP'),
-        videoPath: Value<String>(ncop.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(ncop.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -251,7 +251,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('e2'),
         title: const Value<String>('Show S01E02'),
-        videoPath: Value<String>(episode2.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(episode2.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -672,7 +672,9 @@ void main() {
         provider: VideoMetadataProviderKind.anidb,
       );
       final VideoBookRow book = (await db.getVideoBookByBookUid('movie-book'))!;
-      final File nfo = File(p.setExtension(book.videoPath, '.nfo'));
+      final File nfo = File(
+        p.setExtension(rootRegistry.readPathOrEmpty(book.videoPath), '.nfo'),
+      );
       await nfo.writeAsString('''
 <movie>
   <title>Movie</title>
@@ -926,7 +928,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('year-boundary-movie'),
         title: const Value<String>('Movie'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -986,7 +988,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>('himouto-${index + 8}'),
           title: Value<String>(p.basenameWithoutExtension(names[index])),
-          videoPath: Value<String>(video.path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -1064,7 +1066,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(p.basenameWithoutExtension(video.path)),
-          videoPath: Value<String>(video.path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -1083,7 +1085,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('re0-pv-1'),
         title: Value<String>(p.basenameWithoutExtension(pv.path)),
-        videoPath: Value<String>(pv.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(pv.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -1162,8 +1164,10 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>('Unknown Show E$number'),
-          videoPath: Value<String>(
-            p.join(seasonDir.path, 'Unknown Show S01E0$number.mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(
+              p.join(seasonDir.path, 'Unknown Show S01E0$number.mkv'),
+            ),
           ),
           sourceId: Value<int?>(sourceId),
         ),
@@ -1313,7 +1317,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('loose-movie'),
         title: const Value<String>('Movie'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
       ),
     );
     final VideoSourceScrapeCoordinator coordinator =
@@ -1338,7 +1342,9 @@ void main() {
     expect(await File(nfo).exists(), isTrue, reason: '${report.warnings}');
     expect(await File(nfo).readAsString(), contains('主源电影'));
     final VideoSidecarArtifactRow? artifact = await db
-        .getVideoSidecarArtifactByPath(p.normalize(p.absolute(nfo)));
+        .getVideoSidecarArtifactByPath(
+          rootRegistry.toStored(p.normalize(p.absolute(nfo))),
+        );
     expect(artifact, isNotNull);
     expect(artifact!.sourceId, isNull);
     final List<VideoSourceScrapeRunRow> runs = await db
@@ -1359,7 +1365,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('loose-movie'),
         title: const Value<String>('Movie'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
       ),
     );
     final VideoSourceScrapeCoordinator coordinator =
@@ -1434,7 +1440,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: Value<String>(p.basenameWithoutExtension(file.path)),
-            videoPath: Value<String>(file.path),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
           ),
         );
       }
@@ -1510,7 +1516,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('temp-movie'),
         title: const Value<String>('Movie'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
         sourceId: Value<int?>(tempId),
       ),
     );
@@ -1607,7 +1613,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('liz'),
         title: const Value<String>('Liz'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -2498,7 +2504,9 @@ Future<({int collectionId, SourceLibraryRow source})> _createContinuationSource(
     VideoBooksCompanion(
       bookUid: const Value<String>('s2e1'),
       title: const Value<String>('Show S02E01'),
-      videoPath: Value<String>(p.join(seasonDir.path, 'Show S02E01.mkv')),
+      videoPath: Value<StoredPath?>(
+        rootRegistry.toStored(p.join(seasonDir.path, 'Show S02E01.mkv')),
+      ),
       sourceId: Value<int?>(sourceId),
     ),
   );
@@ -2506,7 +2514,9 @@ Future<({int collectionId, SourceLibraryRow source})> _createContinuationSource(
     VideoBooksCompanion(
       bookUid: const Value<String>('s2e2'),
       title: const Value<String>('Show S02E02'),
-      videoPath: Value<String>(p.join(seasonDir.path, 'Show S02E02.mkv')),
+      videoPath: Value<StoredPath?>(
+        rootRegistry.toStored(p.join(seasonDir.path, 'Show S02E02.mkv')),
+      ),
       sourceId: Value<int?>(sourceId),
     ),
   );
@@ -2551,7 +2561,7 @@ Future<SourceLibraryRow> _createMovieSource(
     VideoBooksCompanion(
       bookUid: const Value<String>('movie-book'),
       title: const Value<String>('Movie'),
-      videoPath: Value<String>(video.path),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
       sourceId: Value<int?>(sourceId),
     ),
   );

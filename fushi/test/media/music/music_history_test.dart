@@ -95,7 +95,7 @@ void main() {
         tracks: <MusicTracksCompanion>[
           MusicTracksCompanion.insert(
             trackUid: 'cue2',
-            path: '/m/whole.flac',
+            path: rootRegistry.toStored('/m/whole.flac'),
             title: 'Track 2',
             cueStartMs: const Value<int?>(60000),
             cueEndMs: const Value<int?>(120000),

@@ -179,7 +179,7 @@ void main() {
                       bookKey: key,
                       title: key,
                       epubPath: file.path,
-                      extractDir: pathProviderDir.path,
+                      extractDir: rootRegistry.toStored(pathProviderDir.path),
                       chapterCount: 1,
                       chaptersJson: '["a"]',
                       importedAt: 0,
@@ -1006,7 +1006,7 @@ void main() {
       bookKey: sanitizeTtuFilename(remoteTitle),
       title: remoteTitle,
       epubPath: '${pathProviderDir.path}/twin.epub',
-      extractDir: pathProviderDir.path,
+      extractDir: rootRegistry.toStored(pathProviderDir.path),
       chapterCount: 1,
       chaptersJson: '["a"]',
       importedAt: 0,
@@ -1288,7 +1288,7 @@ void main() {
         bookKey: localKey,
         title: title,
         epubPath: '${pathProviderDir.path}/remote_book.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -1404,7 +1404,7 @@ void main() {
         bookKey: localKey,
         title: title,
         epubPath: '${pathProviderDir.path}/remote_book2.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -1418,10 +1418,10 @@ void main() {
     await db.upsertAudiobook(
       AudiobooksCompanion.insert(
         bookKey: localKey,
-        audioRoot: Value(pathProviderDir.path),
+        audioRoot: Value(rootRegistry.toStored(pathProviderDir.path)),
         audioPathsJson: Value(jsonEncode(<String>[localTrack.path])),
         alignmentFormat: 'srt',
-        alignmentPath: '${pathProviderDir.path}/a.srt',
+        alignmentPath: rootRegistry.toStored('${pathProviderDir.path}/a.srt'),
       ),
     );
     remoteClient = _FakeRemoteBookClient(
@@ -1487,7 +1487,7 @@ void main() {
         bookKey: localKey,
         title: title,
         epubPath: '${pathProviderDir.path}/remote_book3.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -1500,7 +1500,7 @@ void main() {
         bookKey: localKey,
         audioPathsJson: const Value('[]'),
         alignmentFormat: 'srt',
-        alignmentPath: '${pathProviderDir.path}/a.srt',
+        alignmentPath: rootRegistry.toStored('${pathProviderDir.path}/a.srt'),
       ),
     );
     remoteClient = _FakeRemoteBookClient(

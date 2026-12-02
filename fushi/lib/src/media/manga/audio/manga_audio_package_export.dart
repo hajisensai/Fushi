@@ -244,7 +244,9 @@ Future<MangaPackageExportVolume> _planVolume(
     throw MangaAudioPackageException('busy', '「${row.title}」$busyReason');
   }
   final String dir = mangaAudioPackageVolumeDir(id);
-  final File mangaJson = File(p.join(row.extractDir, row.epubPath));
+  final File mangaJson = File(
+    p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+  );
   final MokuroPayload payload;
   try {
     final String raw = await mangaJson.readAsString();
@@ -322,7 +324,9 @@ Future<MangaPackageExportVolume> _planVolume(
       );
     }
     final String active = p.normalize(
-      File(registration.alignmentPath).absolute.path,
+      File(
+        rootRegistry.readPathOrEmpty(registration.alignmentPath),
+      ).absolute.path,
     );
     final File internalAudio = mangaRenderManifestFile(host, bookKey).absolute;
     final File internalDrama = mangaDramaManifestFile(host, bookKey).absolute;

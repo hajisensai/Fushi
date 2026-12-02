@@ -229,7 +229,10 @@ void main() {
     final List<VideoMetadataImageRow> still = await database
         .getVideoMetadataImages(episodeId: e2.id);
     expect(still.single.kind, VideoMetadataImageKind.thumb.name);
-    expect(File(still.single.localPath!).existsSync(), isTrue);
+    expect(
+      File(rootRegistry.readPath(still.single.localPath!)).existsSync(),
+      isTrue,
+    );
 
     // 作品海报 / 背景 / logo 都落了本地文件；落库地址一律不带令牌。
     final List<VideoMetadataImageRow> art = await database
@@ -244,7 +247,7 @@ void main() {
       ...still,
     ]) {
       expect(row.remoteUrl, isNot(contains('SECRET')));
-      expect(File(row.localPath!).existsSync(), isTrue);
+      expect(File(rootRegistry.readPath(row.localPath!)).existsSync(), isTrue);
     }
 
     // 旧投影（合集资料行）同一份：首页 / 侧栏速览吃它。

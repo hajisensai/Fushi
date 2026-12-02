@@ -112,7 +112,7 @@ void main() {
         bookKey: key,
         title: 'Dup Book',
         epubPath: '${extractDir.path}/x.epub',
-        extractDir: extractDir.path,
+        extractDir: rootRegistry.toStored(extractDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,

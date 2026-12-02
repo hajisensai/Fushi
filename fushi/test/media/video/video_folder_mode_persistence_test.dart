@@ -31,7 +31,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'clip',
               title: 'Clip',
-              videoPath: '/lessons/clip.mp4',
+              videoPath: rootRegistry.toStored('/lessons/clip.mp4'),
               sourceId: Value(sourceId),
               videoGroupingMode: const Value('folder'),
             ),
@@ -69,7 +69,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'clip',
               title: 'Clip',
-              videoPath: path,
+              videoPath: rootRegistry.toStored(path),
             ),
           );
       Future<void> importOnce(String mode) async {

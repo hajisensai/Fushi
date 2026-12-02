@@ -48,7 +48,7 @@ void main() {
         bookKey: 'novel',
         title: '某小说',
         epubPath: '/tmp/novel.epub',
-        extractDir: '/tmp/novel',
+        extractDir: rootRegistry.toStored('/tmp/novel'),
         chapterCount: 1,
         chaptersJson: '["ch1"]',
         importedAt: 0,
@@ -323,7 +323,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'local-ep-1',
         title: '本地动画 01',
-        videoPath: '/tmp/local01.mkv',
+        videoPath: rootRegistry.toStored('/tmp/local01.mkv'),
       ),
     );
     await db.addToCollection(localId, MediaKind.video, 'local-ep-1');
@@ -474,7 +474,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'local-ep-1',
           title: '本地动画 01',
-          videoPath: '/tmp/local01.mkv',
+          videoPath: rootRegistry.toStored('/tmp/local01.mkv'),
         ),
       );
       await db.addToCollection(localId, MediaKind.video, 'local-ep-1');

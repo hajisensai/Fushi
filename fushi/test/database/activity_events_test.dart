@@ -309,7 +309,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'v-rename',
           title: '旧名',
-          videoPath: '/tmp/v.mp4',
+          videoPath: rootRegistry.toStored('/tmp/v.mp4'),
         ),
       );
       // 先插行再订阅：只验证「改名写穿 videoBooks 表 → 表级信号」这一步。

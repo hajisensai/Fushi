@@ -92,7 +92,7 @@ VideoBookRow webVideoSiteRow(WebVideoSite site) => VideoBookRow(
   bookUid:
       '$kWebVideoSiteBookUidPrefix${Uri.tryParse(site.url)?.host ?? site.url}',
   title: site.title,
-  videoPath: site.url,
+  videoPath: rootRegistry.toStored(site.url),
   lastPositionMs: 0,
   currentEpisode: 0,
   delayMs: 0,
@@ -158,15 +158,20 @@ Future<VideoBookRow> refreshWebVideoEpisodeBook(
   bool changed = false;
   if (videoTitle.isNotEmpty &&
       videoTitle != row.title &&
-      webVideoEpisodeTitleIsPlaceholder(row.title, row.videoPath)) {
+      webVideoEpisodeTitleIsPlaceholder(
+        row.title,
+        rootRegistry.readPathOrEmpty(row.videoPath),
+      )) {
     await repo.updateTitle(row.bookUid, videoTitle);
     changed = true;
   }
   final String? coverUrl = webVideoEpisodeCoverUrl(
-    row.videoPath,
+    rootRegistry.readPathOrEmpty(row.videoPath),
     pageImage: pageImage,
   );
-  if ((row.coverPath == null || row.coverPath!.isEmpty) && coverUrl != null) {
+  if ((row.coverPath == null ||
+          rootRegistry.readPath(row.coverPath!).isEmpty) &&
+      coverUrl != null) {
     final String outputPath = p.join(
       (await AppPaths.videoCoversDirectory()).path,
       videoCoverFileName(row.bookUid),
@@ -225,7 +230,7 @@ Future<VideoBookRow?> ensureWebVideoEpisodeBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),
-      videoPath: Value(episodeUrl),
+      videoPath: Value(rootRegistry.toStored(episodeUrl)),
       streamSpecJson: Value<String?>(const StreamVideoSpec().toStorageJson()),
       importedAt: Value(DateTime.now().millisecondsSinceEpoch),
     ),

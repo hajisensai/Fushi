@@ -231,8 +231,13 @@ GalgameRow? _gameInsideDirectory(
   final p.Context windows = p.Context(style: p.Style.windows);
   final String dirKey = windows.normalize(directory).toLowerCase();
   for (final GalgameRow row in rows) {
-    if (exclude.contains(row.id) || row.exePath.trim().isEmpty) continue;
-    final String exeKey = windows.normalize(row.exePath).toLowerCase();
+    if (exclude.contains(row.id) ||
+        rootRegistry.readPathOrEmpty(row.exePath).trim().isEmpty) {
+      continue;
+    }
+    final String exeKey = windows
+        .normalize(rootRegistry.readPathOrEmpty(row.exePath))
+        .toLowerCase();
     if (windows.isWithin(dirKey, exeKey)) return row;
   }
   return null;

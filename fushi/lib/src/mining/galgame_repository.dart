@@ -53,13 +53,15 @@ GalgameEntry galgameEntryFromRow(
   return GalgameEntry(
     id: row.id,
     name: row.name,
-    exePath: row.exePath,
-    workdir: row.workdir,
+    exePath: rootRegistry.readPathOrEmpty(row.exePath),
+    workdir: rootRegistry.readPathOrEmpty(row.workdir),
     launchArgs: row.launchArgs,
     upscalingMode: row.upscalingMode,
     japaneseLocaleMode: row.japaneseLocaleMode,
     language: row.language,
-    coverPath: (row.coverPath?.isEmpty ?? true) ? null : row.coverPath,
+    coverPath: (rootRegistry.readPathNullable(row.coverPath)?.isEmpty ?? true)
+        ? null
+        : rootRegistry.readPathNullable(row.coverPath),
     addedAt: DateTime.fromMillisecondsSinceEpoch(row.addedAt),
     playStatus: GalgamePlayStatus.fromValue(row.playStatus),
     primarySource: row.primarySource,
@@ -86,12 +88,14 @@ GalgamesCompanion galgamesCompanionFromEntry(GalgameEntry entry) {
   return GalgamesCompanion.insert(
     id: entry.id,
     name: entry.name,
-    exePath: entry.exePath,
-    workdir: entry.workdir,
+    exePath: rootRegistry.toStored(entry.exePath),
+    workdir: rootRegistry.toStored(entry.workdir),
     launchArgs: Value<String>(entry.launchArgs),
     upscalingMode: Value<String>(entry.upscalingMode),
     japaneseLocaleMode: Value<String>(entry.japaneseLocaleMode),
-    coverPath: Value<String?>(entry.coverPath),
+    coverPath: Value<StoredPath?>(
+      rootRegistry.toStoredNullable(entry.coverPath),
+    ),
     addedAt: entry.addedAt.millisecondsSinceEpoch,
     playStatus: Value<int>(entry.playStatus.value),
     primarySource: Value<String?>(entry.primarySource),
@@ -143,7 +147,7 @@ class GalgameRepository extends ChangeNotifier {
         gameId,
       )) {
         if (row.kind == MediaImageKind.backdrop.dbValue &&
-            await File(row.path).exists()) {
+            await File(rootRegistry.readPath(row.path)).exists()) {
           return;
         }
       }
@@ -315,7 +319,7 @@ class GalgameRepository extends ChangeNotifier {
   Future<void> setCoverPath(String id, String? path) async {
     await _db.setGalgameCoverPath(
       id,
-      (path == null || path.isEmpty) ? null : path,
+      (path == null || path.isEmpty) ? null : rootRegistry.toStored(path),
     );
     await load();
   }

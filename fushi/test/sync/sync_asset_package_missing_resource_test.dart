@@ -65,20 +65,20 @@ Future<(File, File, File)> _seedSrtBackedBook(
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: 'ttu-77',
-      audioRoot: Value(sourceAudio.path),
+      audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
       audioPathsJson: Value(jsonEncode(<String>[track.path])),
       alignmentFormat: 'srt',
-      alignmentPath: alignment.path,
+      alignmentPath: rootRegistry.toStored(alignment.path),
     ),
   );
   await db.upsertSrtBook(
     SrtBooksCompanion.insert(
       uid: 'srt-77',
       title: 'Paired',
-      audioRoot: Value(sourceAudio.path),
+      audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
       audioPathsJson: Value(jsonEncode(<String>[track.path])),
-      srtPath: alignment.path,
-      coverPath: Value(cover.path),
+      srtPath: rootRegistry.toStored(alignment.path),
+      coverPath: Value(rootRegistry.toStored(cover.path)),
       importedAt: 7,
       bookKey: const Value('ttu-77'),
     ),
@@ -206,9 +206,9 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-standalone-77',
           title: 'Standalone',
-          audioRoot: Value(sourceAudio.path),
+          audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
           audioPathsJson: Value(jsonEncode(<String>[voice.path])),
-          srtPath: subs.path,
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 9,
           bookKey: const Value(''),
         ),
@@ -264,7 +264,10 @@ void main() {
 
       final SrtBookRow srt = (await targetDb.getSrtBookByUid('srt-77'))!;
       expect(srt.coverPath, isNull, reason: '封面是装饰性资源：缺了置空，不编路径');
-      expect(File(srt.srtPath).existsSync(), isTrue);
+      expect(
+        File(rootRegistry.readPathOrEmpty(srt.srtPath)).existsSync(),
+        isTrue,
+      );
     });
 
     test('向后兼容：旧格式 manifest（无 missingResources 键）导入仍成功', () async {
@@ -321,7 +324,12 @@ void main() {
         isTrue,
         reason: '旧格式包必须照常导入，且落地路径真实存在',
       );
-      expect(File(audiobook.alignmentPath).existsSync(), isTrue);
+      expect(
+        File(
+          rootRegistry.readPathOrEmpty(audiobook.alignmentPath),
+        ).existsSync(),
+        isTrue,
+      );
     });
 
     test('向后兼容：旧格式坏包（resources 不全、无新键）也必须被拒绝', () async {
@@ -392,8 +400,8 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-folder-1',
           title: 'Folder mode',
-          audioRoot: Value(sourceAudio.path),
-          srtPath: subs.path,
+          audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 3,
           bookKey: const Value(''),
         ),
@@ -451,8 +459,8 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-folder-empty',
           title: 'Folder empty',
-          audioRoot: Value(sourceAudio.path),
-          srtPath: subs.path,
+          audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+          srtPath: rootRegistry.toStored(subs.path),
           importedAt: 4,
           bookKey: const Value(''),
         ),

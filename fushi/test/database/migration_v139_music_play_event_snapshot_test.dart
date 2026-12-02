@@ -280,7 +280,7 @@ void main() {
 MusicTracksCompanion _track(String uid, {required String album}) =>
     MusicTracksCompanion.insert(
       trackUid: uid,
-      path: '/music/$uid.flac',
+      path: rootRegistry.toStored('/music/$uid.flac'),
       title: 'title-$uid',
       albumUid: Value<String?>(album),
       fileMtimeAt: 1,

@@ -263,7 +263,7 @@ Future<List<MangaPackageLocalVolume>> _localVolumes(
       continue;
     }
     final MokuroPayload? payload = await _readPayload(
-      File(p.join(row.extractDir, row.epubPath)),
+      File(p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath)),
     );
     if (payload == null) continue;
     out.add(
@@ -551,7 +551,14 @@ Future<void> _importVolume(
       final EpubBookRow? row = await db.getEpubBook(bookKey);
       final MokuroPayload? payload = row == null
           ? null
-          : await _readPayload(File(p.join(row.extractDir, row.epubPath)));
+          : await _readPayload(
+              File(
+                p.join(
+                  rootRegistry.readPathOrEmpty(row.extractDir),
+                  row.epubPath,
+                ),
+              ),
+            );
       if (payload == null ||
           payload.images.length != volume.pageCount ||
           mangaPayloadContentSignature(payload) != volume.content) {
@@ -677,7 +684,9 @@ Future<void> _deleteCreatedBook(FushiDatabase db, String bookKey) async {
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   if (row == null) return;
   await db.deleteEpubBook(bookKey);
-  await MangaStorage.deleteBookDir(row.extractDir);
+  await MangaStorage.deleteBookDir(
+    rootRegistry.readPathOrEmpty(row.extractDir),
+  );
 }
 
 Future<void> _restoreScript(File target, File? backup) async {

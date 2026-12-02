@@ -215,7 +215,7 @@ class _CollectionRelationsSectionState
     // 候选封面的既有口径，见 scrape_cover_preview.dart）→ 占位图标。
     final ImageProvider? localCover = resolveMediaCoverImage(
       kind: MediaKind.video,
-      localPath: relation.coverPath,
+      localPath: rootRegistry.readPathNullable(relation.coverPath),
     );
     final String? coverUrl = relation.coverUrl;
     final Widget coverWidget;

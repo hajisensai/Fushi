@@ -102,7 +102,7 @@ void main() {
         bookKey: sanitizeTtuFilename(_title),
         title: _title,
         epubPath: p.join(tmp.path, 'original.epub'),
-        extractDir: opf.parent.path,
+        extractDir: rootRegistry.toStored(opf.parent.path),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,

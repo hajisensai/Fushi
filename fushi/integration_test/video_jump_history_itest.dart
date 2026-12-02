@@ -232,7 +232,7 @@ void main() {
             VideoBooksCompanion(
               bookUid: const Value(_kBookUid),
               title: const Value('itest jump history'),
-              videoPath: Value(video.absolute.path),
+              videoPath: Value(rootRegistry.toStored(video.absolute.path)),
             ),
           );
 

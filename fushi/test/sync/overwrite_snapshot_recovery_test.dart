@@ -44,7 +44,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: '$key.epub',
-        extractDir: extractDir,
+        extractDir: rootRegistry.toStored(extractDir),
         chapterCount: 3,
         chaptersJson: '[]',
         importedAt: 1,
@@ -240,14 +240,14 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/dvd',
         title: 'DVD',
-        videoPath: dvdTitle,
+        videoPath: rootRegistry.toStored(dvdTitle),
       ),
     );
     await cur.upsertVideoBook(
       VideoBooksCompanion.insert(
         bookUid: 'video/gone',
         title: 'Gone',
-        videoPath: goneVideo,
+        videoPath: rootRegistry.toStored(goneVideo),
       ),
     );
     await cur.close();
@@ -297,7 +297,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/kept',
         title: 'Kept',
-        videoPath: videoPath,
+        videoPath: rootRegistry.toStored(videoPath),
       ),
     );
     await cur.close();

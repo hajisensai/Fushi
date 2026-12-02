@@ -14,7 +14,12 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show MusicAlbumRow, MusicArtistRow, MusicPlaylistRow, MusicTrackRow;
+    show
+        MusicAlbumRow,
+        MusicArtistRow,
+        MusicPlaylistRow,
+        MusicTrackRow,
+        rootRegistry;
 import 'package:fushi_music/fushi_music.dart'
     show
         MusicPluginAlbum,
@@ -1887,11 +1892,13 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
       MusicPluginPlaylist p => p.coverUrl,
       MusicPluginAlbum a => a.coverUrl,
       MusicPluginTrack p => p.coverUrl,
-      MusicAlbumRow a => a.coverPath,
+      MusicAlbumRow a => rootRegistry.readPathNullable(a.coverPath),
       MusicTrackRow r =>
         r.albumUid == null
             ? null
-            : widget.local.albumByUid[r.albumUid!]?.coverPath,
+            : rootRegistry.readPathNullable(
+                widget.local.albumByUid[r.albumUid!]?.coverPath,
+              ),
       _ => null,
     };
     final String kind = switch (item) {

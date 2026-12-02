@@ -302,7 +302,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/test_ep'),
           title: const Value('测试视频'),
-          videoPath: const Value('/tmp/test_ep.mkv'),
+          videoPath: Value(rootRegistry.toStored('/tmp/test_ep.mkv')),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -564,8 +564,8 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/e1'),
           title: const Value('E1'),
-          videoPath: const Value('/v/e1.mkv'),
-          coverPath: const Value('/covers/e1.jpg'),
+          videoPath: Value(rootRegistry.toStored('/v/e1.mkv')),
+          coverPath: Value(rootRegistry.toStored('/covers/e1.jpg')),
         ),
       );
       await db.addToCollection(id, MediaKind.video, 'video/e1');

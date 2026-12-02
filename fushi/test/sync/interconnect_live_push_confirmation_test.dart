@@ -37,7 +37,7 @@ Future<void> _seedHostVideo(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: _videoUid,
       title: 'live push',
-      videoPath: videoFile.path,
+      videoPath: rootRegistry.toStored(videoFile.path),
     ),
   );
 }
@@ -47,7 +47,7 @@ Future<void> _seedBook(FushiDatabase db) => db.insertEpubBook(
     bookKey: _bookKey,
     title: _bookKey,
     epubPath: '/tmp/$_bookKey.epub',
-    extractDir: '/tmp/$_bookKey',
+    extractDir: rootRegistry.toStored('/tmp/$_bookKey'),
     chapterCount: 3,
     chaptersJson: '["a","b","c"]',
     importedAt: 1,

@@ -333,7 +333,8 @@ class _StandaloneVideoWorkDetailState
         : await widget.database.getVideoMetadataImages(workId: work.id);
     final Set<String> existingImagePaths = <String>{
       for (final VideoMetadataImageRow image in images)
-        if (image.localPath case final String path
+        if (rootRegistry.readPathNullable(image.localPath)
+            case final String path
             when path.isNotEmpty && await File(path).exists())
           path,
     };
@@ -413,7 +414,7 @@ class _StandaloneVideoWorkDetailState
         _image('cover') ??
         resolveMediaCoverImage(
           kind: MediaKind.video,
-          localPath: book.coverPath,
+          localPath: rootRegistry.readPathNullable(book.coverPath),
         );
     final ImageProvider? fanart = _image('backdrop');
     final String title = work?.title ?? book.title;
@@ -484,7 +485,7 @@ class _StandaloneVideoWorkDetailState
           ),
           child: VideoSpecsPanel(
             service: widget.videoSpecs,
-            filePath: book.videoPath,
+            filePath: rootRegistry.readPathNullable(book.videoPath),
           ),
         ),
       ),
@@ -750,7 +751,7 @@ class _StandaloneVideoWorkDetailState
             _image('cover') ??
             resolveMediaCoverImage(
               kind: MediaKind.video,
-              localPath: disc.book.coverPath,
+              localPath: rootRegistry.readPathNullable(disc.book.coverPath),
             ),
       ),
     );

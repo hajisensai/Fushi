@@ -107,7 +107,7 @@ class _FakeMb implements MusicRecordingProvider {
 MusicTracksCompanion _track({String? mbid, int? cueStart}) =>
     MusicTracksCompanion.insert(
       trackUid: 't1',
-      path: '/music/lemon.flac',
+      path: rootRegistry.toStored('/music/lemon.flac'),
       title: 'Lemon',
       artistCredit: const Value<String?>('米津玄師'),
       albumUid: const Value<String?>('a1'),
@@ -275,7 +275,7 @@ void main() {
           for (final String uid in <String>['t2', 't3'])
             MusicTracksCompanion.insert(
               trackUid: uid,
-              path: '/music/$uid.flac',
+              path: rootRegistry.toStored('/music/$uid.flac'),
               title: 'Lemon',
               artistCredit: const Value<String?>('米津玄師'),
               albumUid: const Value<String?>('a1'),

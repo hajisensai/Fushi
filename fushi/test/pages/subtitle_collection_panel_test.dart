@@ -136,10 +136,12 @@ void main() {
 
   Future<VideoBookRow> seedMember() async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/show-01'),
         title: Value<String>('Show - 01'),
-        videoPath: Value<String>('C:/video/Show - 01.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('C:/video/Show - 01.mkv'),
+        ),
       ),
     );
     return (await repo.getByBookUid('video/show-01'))!;
@@ -472,10 +474,12 @@ void main() {
     // 两集：只有一集时未编号的包会被当成「唯一目标的单文件」直接下载，走不到
     // 「从整季包里按集号拆」这条路。
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/show-02'),
         title: Value<String>('Show - 02'),
-        videoPath: Value<String>('C:/video/Show - 02.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('C:/video/Show - 02.mkv'),
+        ),
       ),
     );
     final VideoBookRow second = (await VideoBookRepository(
@@ -529,10 +533,12 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final VideoBookRow first = await seedMember();
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/show-02'),
         title: Value<String>('Show - 02'),
-        videoPath: Value<String>('C:/video/Show - 02.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('C:/video/Show - 02.mkv'),
+        ),
       ),
     );
     final VideoBookRow second = (await repo.getByBookUid('video/show-02'))!;
@@ -1243,12 +1249,14 @@ void main() {
     WidgetTester tester,
   ) async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/rezero-s04e18'),
         title: Value<String>('Re Zero kara Hajimeru Isekai Seikatsu S04E18'),
-        videoPath: Value<String>(
-          'C:/video/[NanakoRaws] Re Zero kara Hajimeru Isekai Seikatsu '
-          'S04E18 (AT-X TV 1080p HEVC AAC).mkv',
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored(
+            'C:/video/[NanakoRaws] Re Zero kara Hajimeru Isekai Seikatsu '
+            'S04E18 (AT-X TV 1080p HEVC AAC).mkv',
+          ),
         ),
       ),
     );
@@ -1564,7 +1572,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(bookUid),
           title: Value<String>(title),
-          videoPath: Value<String>(videoPath),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(videoPath)),
         ),
       );
       return (await repo.getByBookUid(bookUid))!;

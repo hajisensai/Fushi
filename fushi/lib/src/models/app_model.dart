@@ -1369,7 +1369,7 @@ class AppModel
             final MusicRemoteStream? s = await resolver.resolve(
               MusicPlayItem(
                 trackUid: row.trackUid,
-                path: row.path,
+                path: rootRegistry.readPath(row.path),
                 title: row.title,
                 sourceId: row.sourceId,
               ),
@@ -2924,7 +2924,12 @@ class AppModel
     final MediaTrackingService service = mediaTrackingService;
     for (final String uid in videoUids) {
       final VideoBookRow? row = await _database.getVideoBookByBookUid(uid);
-      if (row == null || !isMediaServerVideoPath(row.videoPath)) continue;
+      if (row == null ||
+          !isMediaServerVideoPath(
+            rootRegistry.readPathNullable(row.videoPath),
+          )) {
+        continue;
+      }
       try {
         final RemoteAnimeEpisode? episode = await mediaServerTrackingEpisodeOf(
           row: row,
@@ -10228,7 +10233,7 @@ class AppModel
     ).getByBookUid(videoId);
     if (row == null) return null;
     final String? path = videoBookEpisodePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.readPathOrEmpty(row.videoPath),
       playlistJson: row.playlistJson,
       episodeIndex: episodeIndex,
     );
@@ -10249,7 +10254,7 @@ class AppModel
     ).getByBookUid(videoId);
     if (row == null) return null;
     final String? path = videoBookDiscTitlePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.readPathOrEmpty(row.videoPath),
       discTitle: discTitle,
     );
     if (path == null) return null;

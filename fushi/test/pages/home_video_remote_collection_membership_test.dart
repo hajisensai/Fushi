@@ -158,10 +158,10 @@ void main() {
       collectionType: 'collection',
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-ep1'),
         title: Value('Local Ep1'),
-        videoPath: Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
     );
     await db.addToCollection(cid, MediaKind.video, 'video/local-ep1');
@@ -234,10 +234,10 @@ void main() {
       collectionType: 'collection',
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-ep1'),
         title: Value('Local Ep1'),
-        videoPath: Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
     );
     await db.addToCollection(cid, MediaKind.video, 'video/local-ep1');
@@ -326,10 +326,10 @@ void main() {
     await prefs.setVideoAllSeriesFilterName('all');
     // 本地无 'Ghost' 合集，只有一本散视频占位判定基线。
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/local-1'),
         title: Value('Local One'),
-        videoPath: Value('/abs/local-1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/local-1.mp4')),
       ),
     );
 
@@ -387,10 +387,10 @@ void main() {
 
     // 本地视频验证合集表变化被监听到后自动折进合集卡。
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/late-ep1'),
         title: Value('Late Ep1'),
-        videoPath: Value('/abs/late1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/late1.mp4')),
       ),
     );
     await seedAniDbLooseIdentity(db, 'video/late-ep1', title: 'Late Ep1');

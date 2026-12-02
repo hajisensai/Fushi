@@ -24,6 +24,8 @@ import 'package:fushi_engine/media/video/bluray/bluray_source.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart'
     show videoMemberPresencePath;
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 /// 同时在跑的 ffprobe 进程数上限。
 ///
@@ -155,7 +157,7 @@ class VideoSpecsService extends ChangeNotifier {
     // 「这批没读到」，而不是把异常抛进 zone。
     Map<String, VideoFileSpecRow> rows = const <String, VideoFileSpecRow>{};
     try {
-      rows = await _db.videoFileSpecsByPath(unknown);
+      rows = await videoFileSpecsByLocalPath(_db, unknown);
     } catch (e) {
       debugPrint('[VideoSpecsService] prime read failed: $e');
     }
@@ -193,7 +195,7 @@ class VideoSpecsService extends ChangeNotifier {
 
     VideoFileSpecRow? row;
     try {
-      row = await _db.videoFileSpec(filePath);
+      row = await _db.videoFileSpec(rootRegistry.toStored(filePath));
     } catch (e) {
       // 与 prime() 同理：db 可能已在别处被关掉，安静退化成「没缓存」去现探。
       debugPrint('[VideoSpecsService] resolve read failed for "$filePath": $e');
@@ -345,7 +347,7 @@ class VideoSpecsService extends ChangeNotifier {
     // 文件被删/被替换：连「上次没探成」的冷却一起作废，换了内容就该立刻能重探。
     _retryAfter.remove(filePath);
     try {
-      await _db.deleteVideoFileSpec(filePath);
+      await _db.deleteVideoFileSpec(rootRegistry.toStored(filePath));
     } catch (e) {
       // 与 prime()/resolve() 同理：db 可能已在别处被关掉。内存缓存已经清了，
       // 库里那行过期就过期，失效判据（大小+修改时刻+字段集版本）下次会兜住。
@@ -420,7 +422,7 @@ class VideoSpecsService extends ChangeNotifier {
   Future<bool> _rowIsFresh(VideoFileSpecRow row) async {
     if (row.probeVersion != kVideoProbeFieldSetVersion) return false;
     final FileStat stat = await FileStat.stat(
-      videoMemberPresencePath(row.filePath),
+      videoMemberPresencePath(rootRegistry.readPath(row.filePath)),
     );
     if (stat.type == FileSystemEntityType.notFound) return false;
     return stat.size == row.fileSizeBytes &&
@@ -494,7 +496,7 @@ VideoFileSpecsCompanion videoFileSpecCompanion({
 }) {
   final VideoStreamFacts? video = facts.video;
   return VideoFileSpecsCompanion.insert(
-    filePath: filePath,
+    filePath: rootRegistry.toStored(filePath),
     fileSizeBytes: fileSizeBytes,
     fileModifiedAt: fileModifiedAt,
     probedAt: (now ?? DateTime.now()).millisecondsSinceEpoch,

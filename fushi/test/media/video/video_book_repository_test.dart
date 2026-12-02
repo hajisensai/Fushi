@@ -65,10 +65,10 @@ void main() {
       final repo = VideoBookRepository(db);
 
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/1'),
           title: Value('T'),
-          videoPath: Value('/v.mp4'),
+          videoPath: Value(rootRegistry.toStored('/v.mp4')),
         ),
       );
       final cue = AudioCue()
@@ -101,10 +101,10 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/off'),
           title: Value('Off'),
-          videoPath: Value('/off.mp4'),
+          videoPath: Value(rootRegistry.toStored('/off.mp4')),
         ),
       );
       final cue = AudioCue()
@@ -132,10 +132,10 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/relocated'),
           title: Value('Relocated'),
-          videoPath: Value('/old/movie.mp4'),
+          videoPath: Value(rootRegistry.toStored('/old/movie.mp4')),
           subtitleSource: Value('/old/movie.srt'),
           lastPositionMs: Value(1234),
           delayMs: Value(250),
@@ -163,10 +163,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/relink'),
         title: Value('Relink'),
-        videoPath: Value('/cleared/cache/movie.mp4'),
+        videoPath: Value(rootRegistry.toStored('/cleared/cache/movie.mp4')),
         subtitleSource: Value('/keep/movie.srt'),
         audioTrackId: Value('aid1'),
         lastPositionMs: Value(4321),
@@ -197,10 +197,10 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/sel'),
           title: Value('Sel'),
-          videoPath: Value('/sel.mp4'),
+          videoPath: Value(rootRegistry.toStored('/sel.mp4')),
         ),
       );
       final cue = AudioCue()
@@ -241,10 +241,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/dual'),
         title: Value('Dual'),
-        videoPath: Value('/dual.mp4'),
+        videoPath: Value(rootRegistry.toStored('/dual.mp4')),
       ),
     );
 
@@ -275,7 +275,11 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     Future<void> add(String uid, String path) => db.upsertVideoBook(
-      VideoBooksCompanion.insert(bookUid: uid, title: uid, videoPath: path),
+      VideoBooksCompanion.insert(
+        bookUid: uid,
+        title: uid,
+        videoPath: rootRegistry.toStored(path),
+      ),
     );
     // 旧库行存的是未归一路径（反斜杠 / 冗余段）。
     await add('video/a', r'D:\Anime\Show\ep01.mkv');
@@ -312,17 +316,17 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/a'),
         title: Value('A'),
-        videoPath: Value('/a.mp4'),
+        videoPath: Value(rootRegistry.toStored('/a.mp4')),
       ),
     );
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/b'),
         title: Value('B'),
-        videoPath: Value('/b.mp4'),
+        videoPath: Value(rootRegistry.toStored('/b.mp4')),
       ),
     );
     final all = await repo.listAll();
@@ -335,10 +339,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/playlist/x'),
         title: Value('PL'),
-        videoPath: Value('/e0.mkv'),
+        videoPath: Value(rootRegistry.toStored('/e0.mkv')),
         playlistJson: Value('[]'),
       ),
     );
@@ -362,10 +366,10 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/playlist/p'),
           title: Value('PL'),
-          videoPath: Value('/e0.mkv'),
+          videoPath: Value(rootRegistry.toStored('/e0.mkv')),
           playlistJson: Value(
             '[{"title":"e0","path":"/e0.mkv","positionMs":0},'
             '{"title":"e1","path":"/e1.mkv","positionMs":0}]',
@@ -391,10 +395,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/ep2'),
         title: Value('EP2'),
-        videoPath: Value('/v/ep2.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/ep2.mkv')),
         currentEpisode: Value(3),
       ),
     );
@@ -431,10 +435,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/d'),
         title: Value('D'),
-        videoPath: Value('/d.mp4'),
+        videoPath: Value(rootRegistry.toStored('/d.mp4')),
       ),
     );
 
@@ -460,7 +464,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
-            videoPath: Value('/$uid.mp4'),
+            videoPath: Value(rootRegistry.toStored('/$uid.mp4')),
           ),
         );
       }
@@ -573,10 +577,10 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/del'),
           title: Value('Del'),
-          videoPath: Value('/del.mp4'),
+          videoPath: Value(rootRegistry.toStored('/del.mp4')),
         ),
       );
       final cue = AudioCue()
@@ -591,10 +595,10 @@ void main() {
       await repo.saveCues(bookUid: 'video/del', cues: [cue]);
       // A second, unrelated video's cues must NOT be collaterally deleted.
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/other'),
           title: Value('Other'),
-          videoPath: Value('/other.mp4'),
+          videoPath: Value(rootRegistry.toStored('/other.mp4')),
         ),
       );
       final otherCue = AudioCue()
@@ -631,20 +635,20 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/a'),
           title: Value('A'),
-          videoPath: Value('/a.mp4'),
-          coverPath: Value('/docs/video_covers/a.jpg'),
+          videoPath: Value(rootRegistry.toStored('/a.mp4')),
+          coverPath: Value(rootRegistry.toStored('/docs/video_covers/a.jpg')),
           subtitleSource: Value('/docs/video_subtitles/a.ass'),
         ),
       );
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/b'),
           title: Value('B'),
-          videoPath: Value('/b.mp4'),
-          coverPath: Value('/docs/video_covers/b.jpg'),
+          videoPath: Value(rootRegistry.toStored('/b.mp4')),
+          coverPath: Value(rootRegistry.toStored('/docs/video_covers/b.jpg')),
           // No subtitle source (embedded track only).
         ),
       );
@@ -671,20 +675,22 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/keep'),
           title: Value('Keep'),
-          videoPath: Value('/keep.mp4'),
-          coverPath: Value('/docs/video_covers/keep.jpg'),
+          videoPath: Value(rootRegistry.toStored('/keep.mp4')),
+          coverPath: Value(
+            rootRegistry.toStored('/docs/video_covers/keep.jpg'),
+          ),
           subtitleSource: Value('/docs/video_subtitles/keep.ass'),
         ),
       );
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/del'),
           title: Value('Del'),
-          videoPath: Value('/del.mp4'),
-          coverPath: Value('/docs/video_covers/del.jpg'),
+          videoPath: Value(rootRegistry.toStored('/del.mp4')),
+          coverPath: Value(rootRegistry.toStored('/docs/video_covers/del.jpg')),
           subtitleSource: Value('/docs/video_subtitles/del.ass'),
         ),
       );
@@ -706,10 +712,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/vac'),
         title: Value('Vac'),
-        videoPath: Value('/vac.mp4'),
+        videoPath: Value(rootRegistry.toStored('/vac.mp4')),
       ),
     );
     await repo.deleteVideoBook('video/vac');
@@ -725,10 +731,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/rename'),
         title: Value('Old Episode Filename'),
-        videoPath: Value('/e0.mkv'),
+        videoPath: Value(rootRegistry.toStored('/e0.mkv')),
       ),
     );
 
@@ -746,10 +752,10 @@ void main() {
 
     // 库内导入的身份是 video/<basename>。
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/movie.mkv'),
         title: Value('Movie'),
-        videoPath: Value('/library/movie.mkv'),
+        videoPath: Value(rootRegistry.toStored('/library/movie.mkv')),
       ),
     );
 
@@ -784,10 +790,10 @@ void main() {
 
     // 库内导入存的是 file_picker 原始路径：Windows 反斜杠分隔符。
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/bar.mp4'),
         title: Value('Bar'),
-        videoPath: Value(r'D:\Foo\bar.mp4'),
+        videoPath: Value(rootRegistry.toStored(r'D:\Foo\bar.mp4')),
       ),
     );
 
@@ -804,10 +810,10 @@ void main() {
 
     // 反向：库内存正斜杠、查询用反斜杠，同样命中（归一对称）。
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/baz.mkv'),
         title: Value('Baz'),
-        videoPath: Value('E:/Movies/baz.mkv'),
+        videoPath: Value(rootRegistry.toStored('E:/Movies/baz.mkv')),
       ),
     );
     final back = await repo.findByVideoPath(r'E:\Movies\baz.mkv');
@@ -824,10 +830,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/cover-gate'),
         title: Value('Cover gate'),
-        videoPath: Value('/cover-gate.mkv'),
+        videoPath: Value(rootRegistry.toStored('/cover-gate.mkv')),
       ),
     );
 
@@ -850,10 +856,10 @@ void main() {
     addTearDown(db.close);
     final repo = _PausingDeleteVideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/delete-gate'),
         title: Value('Delete gate'),
-        videoPath: Value('/delete-gate.mkv'),
+        videoPath: Value(rootRegistry.toStored('/delete-gate.mkv')),
       ),
     );
 
@@ -919,7 +925,9 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value('video/$ep'),
             title: Value(ep),
-            videoPath: Value(p.join(dir.path, '$ep.mkv')),
+            videoPath: Value(
+              rootRegistry.toStored(p.join(dir.path, '$ep.mkv')),
+            ),
           ),
         );
       }
@@ -954,7 +962,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/ep01'),
           title: const Value('ep01'),
-          videoPath: Value(p.join(dir.path, 'ep01.mkv')),
+          videoPath: Value(rootRegistry.toStored(p.join(dir.path, 'ep01.mkv'))),
         ),
       );
 
@@ -980,7 +988,9 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
-            videoPath: Value(p.join(dir.path, 'ep01.mkv')),
+            videoPath: Value(
+              rootRegistry.toStored(p.join(dir.path, 'ep01.mkv')),
+            ),
           ),
         );
       }
@@ -1012,7 +1022,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/ep01'),
           title: const Value('ep01'),
-          videoPath: Value(p.join(dir.path, 'ep01.mkv')),
+          videoPath: Value(rootRegistry.toStored(p.join(dir.path, 'ep01.mkv'))),
         ),
       );
       // ep02 用的是 ep01 的字幕（用户手动挂的）。
@@ -1020,7 +1030,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/ep02'),
           title: const Value('ep02'),
-          videoPath: Value(p.join(dir.path, 'ep02.mkv')),
+          videoPath: Value(rootRegistry.toStored(p.join(dir.path, 'ep02.mkv'))),
           subtitleSource: Value(p.join(dir.path, 'ep01.srt')),
         ),
       );
@@ -1054,7 +1064,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/list'),
           title: const Value('list'),
-          videoPath: Value(p.join(dir.path, 'list.m3u8')),
+          videoPath: Value(
+            rootRegistry.toStored(p.join(dir.path, 'list.m3u8')),
+          ),
           playlistJson: Value(
             jsonEncode(<Map<String, String>>[
               <String, String>{
@@ -1137,7 +1149,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
-            videoPath: Value(path),
+            videoPath: Value(rootRegistry.toStored(path)),
           ),
         );
       }
@@ -1191,14 +1203,14 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/copy'),
           title: const Value('copy'),
-          videoPath: Value(copy),
+          videoPath: Value(rootRegistry.toStored(copy)),
         ),
       );
       await repo.saveVideoBook(
         VideoBooksCompanion(
           bookUid: const Value('video/original'),
           title: const Value('original'),
-          videoPath: Value(original),
+          videoPath: Value(rootRegistry.toStored(original)),
         ),
       );
 
@@ -1224,7 +1236,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value(uid),
             title: Value(uid),
-            videoPath: Value(copy),
+            videoPath: Value(rootRegistry.toStored(copy)),
           ),
         );
       }
@@ -1245,7 +1257,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/drama'),
           title: const Value('drama'),
-          videoPath: Value(copy),
+          videoPath: Value(rootRegistry.toStored(copy)),
         ),
       );
 

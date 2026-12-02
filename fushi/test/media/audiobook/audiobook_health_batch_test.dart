@@ -23,7 +23,7 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: bookKey,
           alignmentFormat: 'lrc',
-          alignmentPath: '/tmp/$bookKey.lrc',
+          alignmentPath: rootRegistry.toStored('/tmp/$bookKey.lrc'),
           matchRatePct: Value<int?>(matchRatePct),
         ),
       );

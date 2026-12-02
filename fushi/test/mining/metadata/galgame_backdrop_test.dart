@@ -93,8 +93,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'G',
-          exePath: '/g/1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );
@@ -117,7 +117,7 @@ void main() {
         'g1',
       )).single;
       expect(row.sourceUrl, 'https://s/a.jpg');
-      expect(File(row.path).existsSync(), isTrue);
+      expect(File(rootRegistry.readPath(row.path)).existsSync(), isTrue);
 
       await repo.applyScrapedBackdrop(
         'g1',
@@ -128,7 +128,7 @@ void main() {
 
       await repo.remove('g1');
       expect(await db.getAllItemImages(), isEmpty);
-      expect(File(row.path).existsSync(), isFalse);
+      expect(File(rootRegistry.readPath(row.path)).existsSync(), isFalse);
     });
 
     test('游戏不在库：不下载', () async {

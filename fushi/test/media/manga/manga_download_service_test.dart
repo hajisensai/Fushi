@@ -375,7 +375,7 @@ void main() {
     waits = <Duration>[];
     final EpubBookRow row = await library.add(_entry());
     bookKey = row.bookKey;
-    bookDir = row.extractDir;
+    bookDir = rootRegistry.readPathOrEmpty(row.extractDir);
   });
 
   tearDown(() async {

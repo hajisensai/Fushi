@@ -1678,12 +1678,14 @@ class BackupRestoreService {
       };
       final List<String> missingVideoPaths = <String>[
         for (final VideoBookRow v in await src.allVideoBooks())
-          if (!liveVideoUids.contains(v.bookUid)) v.videoPath,
+          if (!liveVideoUids.contains(v.bookUid))
+            rootRegistry.readPathOrEmpty(v.videoPath),
       ];
       final _OverwriteSnapshotReachability reachable =
           await _overwriteSnapshotReachability(
             extractDirs: <String>[
-              for (final EpubBookMeta b in missing) b.extractDir,
+              for (final EpubBookMeta b in missing)
+                rootRegistry.readPathOrEmpty(b.extractDir),
             ],
             videoPaths: missingVideoPaths,
           );
@@ -1791,13 +1793,14 @@ class BackupRestoreService {
     try {
       final List<String> videoPaths = <String>[
         for (final VideoBookRow v in await srcMigrate.allVideoBooks())
-          v.videoPath,
+          rootRegistry.readPathOrEmpty(v.videoPath),
       ];
       final List<EpubBookMeta> books = await srcMigrate.getEpubBookMetas();
       final _OverwriteSnapshotReachability reachable =
           await _overwriteSnapshotReachability(
             extractDirs: <String>[
-              for (final EpubBookMeta b in books) b.extractDir,
+              for (final EpubBookMeta b in books)
+                rootRegistry.readPathOrEmpty(b.extractDir),
             ],
             videoPaths: videoPaths,
           );
@@ -2324,13 +2327,23 @@ class BackupRestoreService {
     );
     try {
       for (final EpubBookRow b in await db.getAllEpubBooks()) {
-        if (!DownloadLayout.isMangaBookDirectory(b.extractDir, b.bookKey)) {
+        if (!DownloadLayout.isMangaBookDirectory(
+          rootRegistry.readPathOrEmpty(b.extractDir),
+          b.bookKey,
+        )) {
           continue;
         }
-        if (Directory(b.extractDir).existsSync()) continue;
+        if (Directory(
+          rootRegistry.readPathOrEmpty(b.extractDir),
+        ).existsSync()) {
+          continue;
+        }
         final String local = p.join(mangaRoot, b.bookKey);
         if (!Directory(local).existsSync()) continue;
-        await db.updateEpubBookContentPaths(b.bookKey, extractDir: local);
+        await db.updateEpubBookContentPaths(
+          b.bookKey,
+          extractDir: rootRegistry.toStored(local),
+        );
       }
     } finally {
       await db.close();

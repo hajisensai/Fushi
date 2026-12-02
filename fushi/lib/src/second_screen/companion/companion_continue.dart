@@ -16,6 +16,8 @@ import 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
 import 'package:fushi/src/platform/widget_links.dart';
 import 'package:fushi/src/second_screen/companion/companion_covers.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 // The home dashboard's "continue" candidates in the main engine, shared by the
 // daily summary (one Continue entry, `companion_main_services.dart`) and the
@@ -167,8 +169,12 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
       watchAt[w.mediaKey] = w.lastActiveMs;
     }
   }
-  final Map<String, VideoFileSpecRow> specs = await db.videoFileSpecsByPath(
-    <String>[for (final VideoBookRow v in watching) v.videoPath],
+  final Map<String, VideoFileSpecRow> specs = await videoFileSpecsByLocalPath(
+    db,
+    <String>[
+      for (final VideoBookRow v in watching)
+        rootRegistry.readPathOrEmpty(v.videoPath),
+    ],
   );
   return <CompanionContinueCandidate>[
     for (final VideoBookRow v in watching)
@@ -193,7 +199,7 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
         resolveCover: () async =>
             await dashboardVideoCoverPath(
               collectionCovers: const <String?>[],
-              ownCover: v.coverPath,
+              ownCover: rootRegistry.readPathNullable(v.coverPath),
               exists: (String path) => File(path).exists(),
             ) ??
             '',

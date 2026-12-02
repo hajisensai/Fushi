@@ -647,7 +647,9 @@ void main() {
           language: const Value<String?>('zh'),
           episode: const Value<int?>(1),
           originalFileName: const Value<String?>('episode.zh.srt'),
-          stagedPath: Value<String?>(staged.path),
+          stagedPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(staged.path),
+          ),
           status: const Value<String>(VideoDownloadJobSubtitleStatus.staged),
           createdAt: now,
           updatedAt: now,
@@ -744,7 +746,9 @@ void main() {
         language: const Value<String?>('zh'),
         episode: const Value<int?>(1),
         originalFileName: const Value<String?>('episode.zh.srt'),
-        stagedPath: Value<String?>(staged.path),
+        stagedPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(staged.path),
+        ),
         status: const Value<String>(VideoDownloadJobSubtitleStatus.staged),
         createdAt: now,
         updatedAt: now,
@@ -873,11 +877,13 @@ void main() {
             row.id,
             VideoDownloadJobFilesCompanion(
               targetRelativePath: const Value<String?>(legacyTarget),
-              finalAbsolutePath: Value<String?>(
-                p.joinAll(<String>[
-                  environment.root.path,
-                  ...legacyTarget.split('/'),
-                ]),
+              finalAbsolutePath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(
+                  p.joinAll(<String>[
+                    environment.root.path,
+                    ...legacyTarget.split('/'),
+                  ]),
+                ),
               ),
             ),
           );
@@ -1366,7 +1372,9 @@ void main() {
           originalRelativePath: p.basename(video.path),
           currentRelativePath: p.basename(video.path),
           targetRelativePath: Value<String?>(p.basename(video.path)),
-          finalAbsolutePath: Value<String?>(video.path),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(video.path),
+          ),
           kind: const Value<String>('video'),
           season: const Value<int?>(1),
           episode: const Value<int?>(2),
@@ -1393,8 +1401,12 @@ void main() {
           season: const Value<int?>(1),
           episode: const Value<int?>(2),
           originalFileName: const Value<String?>('Show.zh.srt'),
-          stagedPath: Value<String?>('${installed.path}.$jobId.fushi.tmp'),
-          finalPath: Value<String?>(installed.path),
+          stagedPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable('${installed.path}.$jobId.fushi.tmp'),
+          ),
+          finalPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(installed.path),
+          ),
           status: const Value<String>(VideoDownloadJobSubtitleStatus.resolving),
           createdAt: now,
           updatedAt: now,
@@ -1477,7 +1489,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/relocate-e02'),
           title: const Value<String>('Show'),
-          videoPath: Value<String>(p.join(saveRoot.path, 'Show', 'E02.mkv')),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(p.join(saveRoot.path, 'Show', 'E02.mkv')),
+          ),
         ),
       );
       return (environment, backend, saveRoot.path);
@@ -1600,7 +1614,9 @@ void main() {
           originalRelativePath: p.basename(video.path),
           currentRelativePath: p.basename(video.path),
           targetRelativePath: Value<String?>(p.basename(video.path)),
-          finalAbsolutePath: Value<String?>(video.path),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(video.path),
+          ),
           kind: const Value<String>('video'),
           episode: const Value<int?>(2),
           sizeBytes: Value<int?>(await video.length()),
@@ -1617,7 +1633,9 @@ void main() {
           language: const Value<String?>('ja'),
           episode: const Value<int?>(2),
           originalFileName: const Value<String?>('Show - 02.ja.srt'),
-          stagedPath: Value<String?>(stagedFile.path),
+          stagedPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(stagedFile.path),
+          ),
           status: const Value<String>(VideoDownloadJobSubtitleStatus.staged),
           createdAt: now,
           updatedAt: now,
@@ -1711,7 +1729,9 @@ void main() {
           originalRelativePath: p.basename(video.path),
           currentRelativePath: p.basename(video.path),
           targetRelativePath: Value<String?>(p.basename(video.path)),
-          finalAbsolutePath: Value<String?>(video.path),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(video.path),
+          ),
           kind: const Value<String>('video'),
           episode: const Value<int?>(2),
           sizeBytes: Value<int?>(await video.length()),
@@ -1728,7 +1748,9 @@ void main() {
           language: const Value<String?>('ja'),
           episode: const Value<int?>(2),
           originalFileName: const Value<String?>('Show - 02.ja.srt'),
-          stagedPath: Value<String?>(stagedFile.path),
+          stagedPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(stagedFile.path),
+          ),
           status: const Value<String>(VideoDownloadJobSubtitleStatus.staged),
           createdAt: now,
           updatedAt: now,
@@ -1820,7 +1842,9 @@ void main() {
           originalRelativePath: p.basename(video.path),
           currentRelativePath: p.basename(video.path),
           targetRelativePath: Value<String?>(p.basename(video.path)),
-          finalAbsolutePath: Value<String?>(video.path),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(video.path),
+          ),
           kind: const Value<String>('video'),
           season: const Value<int?>(1),
           episode: const Value<int?>(2),
@@ -1847,8 +1871,12 @@ void main() {
           season: const Value<int?>(1),
           episode: const Value<int?>(2),
           originalFileName: const Value<String?>('Show.zh.srt'),
-          stagedPath: Value<String?>('${installed.path}.$jobId.fushi.tmp'),
-          finalPath: Value<String?>(installed.path),
+          stagedPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable('${installed.path}.$jobId.fushi.tmp'),
+          ),
+          finalPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(installed.path),
+          ),
           status: const Value<String>(VideoDownloadJobSubtitleStatus.resolving),
           createdAt: now,
           updatedAt: now,
@@ -1924,7 +1952,9 @@ void main() {
           originalRelativePath: p.basename(video.path),
           currentRelativePath: p.basename(video.path),
           targetRelativePath: Value<String?>(p.basename(video.path)),
-          finalAbsolutePath: Value<String?>(video.path),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(video.path),
+          ),
           kind: const Value<String>('video'),
           season: const Value<int?>(1),
           episode: const Value<int?>(2),
@@ -1953,8 +1983,12 @@ void main() {
           originalFileName: const Value<String?>('Show.S01E02.zh.srt'),
           // 下载前按候选名猜出的 .srt 目标已持久化（resolving），进程重启后续跑：
           // 管线复用这一行，落盘扩展名仍要按下载后的真实文件名改成 .ass。
-          stagedPath: Value<String?>('$guessedTarget.$jobId.fushi.tmp'),
-          finalPath: Value<String?>(guessedTarget),
+          stagedPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable('$guessedTarget.$jobId.fushi.tmp'),
+          ),
+          finalPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(guessedTarget),
+          ),
           status: const Value<String>(VideoDownloadJobSubtitleStatus.resolving),
           createdAt: now,
           updatedAt: now,
@@ -1979,7 +2013,10 @@ void main() {
         subtitle.finalPath,
         p.join(season.path, 'Show (2026) - S01E02.zh-cn.ass'),
       );
-      expect(await File(subtitle.finalPath!).exists(), isTrue);
+      expect(
+        await File(rootRegistry.readPath(subtitle.finalPath!)).exists(),
+        isTrue,
+      );
       expect(await File(guessedTarget).exists(), isFalse);
     },
   );
@@ -2002,7 +2039,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/unrelated-show'),
           title: const Value<String>('Show'),
-          videoPath: Value<String>(p.join(environment.root.path, 'Other.mkv')),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(p.join(environment.root.path, 'Other.mkv')),
+          ),
           sourceId: Value<int?>(environment.sourceId),
         ),
       );
@@ -2013,8 +2052,10 @@ void main() {
           backendFileIndex: const Value<int?>(0),
           originalRelativePath: 'Missing.mkv',
           currentRelativePath: 'Missing.mkv',
-          finalAbsolutePath: Value<String?>(
-            p.join(environment.root.path, 'Missing.mkv'),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(
+              p.join(environment.root.path, 'Missing.mkv'),
+            ),
           ),
           kind: const Value<String>('video'),
           status: const Value<String>(VideoDownloadJobFileStatus.imported),
@@ -2105,7 +2146,7 @@ void main() {
             VideoBooksCompanion(
               bookUid: const Value<String>('video/anidb-show'),
               title: const Value<String>('Show'),
-              videoPath: Value<String>(videoPath),
+              videoPath: Value<StoredPath?>(rootRegistry.toStored(videoPath)),
               sourceId: Value<int?>(environment.sourceId),
             ),
           );
@@ -2116,7 +2157,9 @@ void main() {
               backendFileIndex: const Value<int?>(0),
               originalRelativePath: 'Show.mkv',
               currentRelativePath: 'Show.mkv',
-              finalAbsolutePath: Value<String?>(videoPath),
+              finalAbsolutePath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(videoPath),
+              ),
               kind: const Value<String>('video'),
               status: const Value<String>(VideoDownloadJobFileStatus.imported),
               createdAt: now,
@@ -2222,7 +2265,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: 'Show S01E02.mkv',
         currentRelativePath: 'Show S01E02.mkv',
-        finalAbsolutePath: Value<String?>(videoPath),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(videoPath),
+        ),
         kind: const Value<String>('video'),
         season: const Value<int?>(1),
         episode: const Value<int?>(2),
@@ -2290,7 +2335,9 @@ void main() {
           backendFileIndex: const Value<int?>(0),
           originalRelativePath: p.basename(videoPath),
           currentRelativePath: p.basename(videoPath),
-          finalAbsolutePath: Value<String?>(videoPath),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(videoPath),
+          ),
           kind: const Value<String>('video'),
           season: const Value<int?>(1),
           episode: const Value<int?>(7),
@@ -2346,7 +2393,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/show-s01e07'),
         title: const Value<String>('Show S01E07'),
-        videoPath: Value<String>(videoPath),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(videoPath)),
         sourceId: Value<int?>(otherSourceId),
       ),
     );
@@ -2357,7 +2404,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: 'Show S01E07.mkv',
         currentRelativePath: 'Show S01E07.mkv',
-        finalAbsolutePath: Value<String?>(videoPath),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(videoPath),
+        ),
         kind: const Value<String>('video'),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
         createdAt: now,
@@ -2403,7 +2452,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/show-s01e01'),
         title: const Value<String>('Show S01E01'),
-        videoPath: Value<String>(videoPath),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(videoPath)),
         sourceId: Value<int?>(environment.sourceId),
       ),
     );
@@ -2414,7 +2463,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: 'Show S01E01.mkv',
         currentRelativePath: 'Show S01E01.mkv',
-        finalAbsolutePath: Value<String?>(videoPath),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(videoPath),
+        ),
         kind: const Value<String>('video'),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
         createdAt: now,
@@ -2472,7 +2523,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/show-s01e01'),
         title: const Value<String>('Show S01E01'),
-        videoPath: Value<String>(videoPath),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(videoPath)),
         sourceId: Value<int?>(environment.sourceId),
       ),
     );
@@ -2483,7 +2534,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: 'Show S01E01.mkv',
         currentRelativePath: 'Show S01E01.mkv',
-        finalAbsolutePath: Value<String?>(videoPath),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(videoPath),
+        ),
         kind: const Value<String>('video'),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
         createdAt: now,
@@ -2529,7 +2582,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/folder-show'),
         title: const Value<String>('Show S01E07'),
-        videoPath: Value<String>(videoPath),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(videoPath)),
         sourceId: Value<int?>(environment.sourceId),
       ),
     );
@@ -2540,7 +2593,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: 'Show S01E07.mkv',
         currentRelativePath: 'Show S01E07.mkv',
-        finalAbsolutePath: Value<String?>(videoPath),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(videoPath),
+        ),
         kind: const Value<String>('video'),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
         createdAt: now,
@@ -2592,8 +2647,10 @@ void main() {
           backendFileIndex: const Value<int?>(0),
           originalRelativePath: 'Show S01E02.mkv',
           currentRelativePath: 'Show S01E02.mkv',
-          finalAbsolutePath: Value<String?>(
-            p.join(environment.root.path, 'Show S01E02.mkv'),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(
+              p.join(environment.root.path, 'Show S01E02.mkv'),
+            ),
           ),
           kind: const Value<String>('video'),
           season: const Value<int?>(1),
@@ -2676,8 +2733,10 @@ void main() {
           backendFileIndex: Value<int?>(entry[2] as int),
           originalRelativePath: rel,
           currentRelativePath: rel,
-          finalAbsolutePath: Value<String?>(
-            p.joinAll(<String>[environment.root.path, ...rel.split('/')]),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(
+              p.joinAll(<String>[environment.root.path, ...rel.split('/')]),
+            ),
           ),
           kind: const Value<String>('video'),
           sizeBytes: Value<int?>(entry[1] as int),
@@ -2750,8 +2809,10 @@ void main() {
             backendFileIndex: Value<int?>(row[3]! as int),
             originalRelativePath: rel,
             currentRelativePath: rel,
-            finalAbsolutePath: Value<String?>(
-              p.joinAll(<String>[environment.root.path, ...rel.split('/')]),
+            finalAbsolutePath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable(
+                p.joinAll(<String>[environment.root.path, ...rel.split('/')]),
+              ),
             ),
             kind: const Value<String>('video'),
             season: Value<int?>(row[1] as int?),
@@ -2779,7 +2840,8 @@ void main() {
       expect(books, hasLength(4));
       final Map<String, String> uidByName = <String, String>{
         for (final VideoBookRow book in books)
-          p.basename(book.videoPath): book.bookUid,
+          p.basename(rootRegistry.readPathOrEmpty(book.videoPath)):
+              book.bookUid,
       };
       final Set<String> jobMembers = <String>{
         for (final MediaCollectionItemRow item
@@ -2849,7 +2911,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: 'Zoku Show.mkv',
         currentRelativePath: 'Zoku Show.mkv',
-        finalAbsolutePath: Value<String?>(sibling.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(sibling.path),
+        ),
         kind: const Value<String>('video'),
         sizeBytes: const Value<int?>(100),
         status: const Value<String>(VideoDownloadJobFileStatus.organized),
@@ -2863,7 +2927,9 @@ void main() {
         backendFileIndex: const Value<int?>(1),
         originalRelativePath: 'Show (2026).mkv',
         currentRelativePath: 'Show (2026).mkv',
-        finalAbsolutePath: Value<String?>(main.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(main.path),
+        ),
         kind: const Value<String>('video'),
         sizeBytes: const Value<int?>(400),
         status: const Value<String>(VideoDownloadJobFileStatus.organized),
@@ -2916,7 +2982,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/multi-main'),
         title: const Value<String>('Show Main'),
-        videoPath: Value<String>(mainPath),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(mainPath)),
         sourceId: Value<int?>(environment.sourceId),
       ),
     );
@@ -2924,7 +2990,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/multi-sibling'),
         title: const Value<String>('Zoku Show'),
-        videoPath: Value<String>(siblingPath),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(siblingPath)),
         sourceId: Value<int?>(environment.sourceId),
       ),
     );
@@ -2935,7 +3001,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: 'Zoku Show.mkv',
         currentRelativePath: 'Zoku Show.mkv',
-        finalAbsolutePath: Value<String?>(siblingPath),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(siblingPath),
+        ),
         kind: const Value<String>('video'),
         sizeBytes: const Value<int?>(100),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
@@ -2949,7 +3017,9 @@ void main() {
         backendFileIndex: const Value<int?>(1),
         originalRelativePath: 'Show Main.mkv',
         currentRelativePath: 'Show Main.mkv',
-        finalAbsolutePath: Value<String?>(mainPath),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(mainPath),
+        ),
         kind: const Value<String>('video'),
         sizeBytes: const Value<int?>(400),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
@@ -3484,7 +3554,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: Value<String>('Show S01E0$episode'),
-            videoPath: Value<String>(file.path),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
           ),
         );
       }
@@ -3494,7 +3564,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/other'),
           title: const Value<String>('Other'),
-          videoPath: Value<String>(unrelated.path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(unrelated.path)),
         ),
       );
 
@@ -6144,9 +6214,11 @@ void main() {
           for (final MediaCollectionItemRow item
               in await environment.database.getCollectionItems(c.id)) {
             paths.add(
-              (await environment.database.getVideoBookByBookUid(
-                item.entryKey,
-              ))!.videoPath,
+              rootRegistry.readPathOrEmpty(
+                (await environment.database.getVideoBookByBookUid(
+                  item.entryKey,
+                ))!.videoPath,
+              ),
             );
           }
           result[c.name] = paths;
@@ -6448,7 +6520,9 @@ class _PipelineEnvironment {
         targetSourceId: Value<int?>(withoutTargetSource ? null : sourceId),
         organizationPolicy: Value<String>(organizationPolicy),
         subtitlePolicy: Value<String>(subtitlePolicy.name),
-        observedSavePath: Value<String?>(observedSavePath),
+        observedSavePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(observedSavePath),
+        ),
         lifecycle: Value<String>(lifecycle),
         stage: Value<String>(stage),
         claimedBy: Value<String?>(staleClaim ? 'previous-process' : null),
@@ -6552,7 +6626,9 @@ Future<void> _seedOrganizedEpisode(
       originalRelativePath: p.basename(video.path),
       currentRelativePath: p.basename(video.path),
       targetRelativePath: Value<String?>(p.basename(video.path)),
-      finalAbsolutePath: Value<String?>(video.path),
+      finalAbsolutePath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(video.path),
+      ),
       kind: const Value<String>('video'),
       season: const Value<int?>(1),
       episode: const Value<int?>(2),

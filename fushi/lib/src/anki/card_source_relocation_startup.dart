@@ -42,7 +42,7 @@ Future<void> _run(FushiDatabase db) async {
         await AppPaths.supportRootDirectory(),
       );
   Future<String?> extractDirOfRow(EpubBookRow? row) async {
-    final String dir = row?.extractDir ?? '';
+    final String dir = rootRegistry.readPathOrEmpty(row?.extractDir);
     return dir.isNotEmpty && await EpubStorage.bookDirExists(dir) ? dir : null;
   }
 

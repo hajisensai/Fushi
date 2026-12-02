@@ -105,7 +105,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value<String>(bookUid),
         title: Value<String>(fileName),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
       ),
     );
     return (await repo.getByBookUid(bookUid))!;
@@ -116,10 +116,12 @@ void main() {
 
   test('远端路径不参与 sidecar 扫描', () async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/remote'),
         title: Value<String>('remote'),
-        videoPath: Value<String>('https://host/stream.m3u8'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('https://host/stream.m3u8'),
+        ),
       ),
     );
     final VideoBookRow book = (await repo.getByBookUid('video/remote'))!;
@@ -130,10 +132,12 @@ void main() {
   test('IPTV 直播频道（rtsp）同样不参与 sidecar 扫描', () async {
     await writePoster();
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/channel'),
         title: Value<String>('channel'),
-        videoPath: Value<String>('rtsp://10.0.0.1:554/live/1'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('rtsp://10.0.0.1:554/live/1'),
+        ),
       ),
     );
     final VideoBookRow book = (await repo.getByBookUid('video/channel'))!;

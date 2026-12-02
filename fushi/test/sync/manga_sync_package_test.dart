@@ -219,11 +219,21 @@ void main() {
       );
       expect(row.chapterCount, 3, reason: '漫画 chapterCount = 页数');
       expect(
-        File(p.join(row.extractDir, kMangaPackageMarker)).existsSync(),
+        File(
+          p.join(
+            rootRegistry.readPathOrEmpty(row.extractDir),
+            kMangaPackageMarker,
+          ),
+        ).existsSync(),
         isTrue,
       );
       expect(
-        File(p.join(row.extractDir, row.coverPath ?? '')).existsSync(),
+        File(
+          p.join(
+            rootRegistry.readPathOrEmpty(row.extractDir),
+            row.coverPath ?? '',
+          ),
+        ).existsSync(),
         isTrue,
         reason: '封面 = 首页页图相对路径，必须能解析到磁盘文件',
       );

@@ -90,18 +90,22 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'Game One',
-          exePath: p.join('E:', 'Games', 'g1', 'g1.exe'),
-          workdir: p.join('E:', 'Games', 'g1'),
+          exePath: rootRegistry.toStored(p.join('E:', 'Games', 'g1', 'g1.exe')),
+          workdir: rootRegistry.toStored(p.join('E:', 'Games', 'g1')),
           addedAt: 1,
-          coverPath: Value(docs(<String>['game_covers', 'g1.jpg'])),
+          coverPath: Value(
+            rootRegistry.toStored(docs(<String>['game_covers', 'g1.jpg'])),
+          ),
         ),
       );
       await db.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: 'video/V1',
           title: 'V1',
-          videoPath: p.join('E:', 'anime', 'V1.mkv'),
-          coverPath: Value(docs(<String>['video_covers', 'v1.jpg'])),
+          videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'V1.mkv')),
+          coverPath: Value(
+            rootRegistry.toStored(docs(<String>['video_covers', 'v1.jpg'])),
+          ),
           subtitleSource: Value(docs(<String>['video_subtitles', 'ep01.ass'])),
           secondarySubtitleSource: const Value('embedded:2'),
         ),
@@ -110,7 +114,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/V2',
           title: 'V2',
-          videoPath: p.join('E:', 'anime', 'V2.mkv'),
+          videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'V2.mkv')),
           subtitleSource: const Value('off:'),
         ),
       );
@@ -123,7 +127,9 @@ void main() {
           anidbAnimeId: const Value(2),
           anidbEpisodeId: const Value(3),
           filePath: Value(
-            docs(<String>['anime_downloads', 'content', 'ep.mkv']),
+            rootRegistry.toStored(
+              docs(<String>['anime_downloads', 'content', 'ep.mkv']),
+            ),
           ),
           resolvedAt: const Value(1),
           updatedAt: const Value(1),
@@ -133,7 +139,9 @@ void main() {
         AnidbFileIdentitiesCompanion(
           ed2k: const Value('ffffffffffffffffffffffffffffffff'),
           fileSize: const Value(2),
-          filePath: Value(p.join('E:', 'anime', 'V2.mkv')),
+          filePath: Value(
+            rootRegistry.toStored(p.join('E:', 'anime', 'V2.mkv')),
+          ),
           resolvedAt: const Value(1),
           updatedAt: const Value(1),
         ),
@@ -154,8 +162,10 @@ void main() {
           kind: 'extra',
           sourceKind: 'local',
           title: 'Local extra',
-          thumbnailPath: Value<String?>(
-            docs(<String>['video_covers', 'v1.jpg']),
+          thumbnailPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(
+              docs(<String>['video_covers', 'v1.jpg']),
+            ),
           ),
           updatedAt: 1,
         ),
@@ -246,13 +256,17 @@ void main() {
     try {
       final Map<String, String?> out = <String, String?>{};
       final GalgameRow g = (await db.getAllGalgames()).single;
-      out['galgames.coverPath'] = g.coverPath;
-      out['galgames.exePath'] = g.exePath;
+      out['galgames.coverPath'] = rootRegistry.readPathNullable(g.coverPath);
+      out['galgames.exePath'] = rootRegistry.readPathNullable(g.exePath);
       for (final VideoBookRow v in await db.allVideoBooks()) {
-        out['video.${v.bookUid}.cover'] = v.coverPath;
+        out['video.${v.bookUid}.cover'] = rootRegistry.readPathNullable(
+          v.coverPath,
+        );
         out['video.${v.bookUid}.sub'] = v.subtitleSource;
         out['video.${v.bookUid}.sub2'] = v.secondarySubtitleSource;
-        out['video.${v.bookUid}.path'] = v.videoPath;
+        out['video.${v.bookUid}.path'] = rootRegistry.readPathNullable(
+          v.videoPath,
+        );
       }
       for (final MediaOpenHistoryRow m in await db.getAllMediaOpenHistory()) {
         final Map<String, dynamic> snap =
@@ -593,7 +607,7 @@ void main() {
         tracks: <MusicTracksCompanion>[
           MusicTracksCompanion.insert(
             trackUid: 'cd1',
-            path: oldTrack,
+            path: rootRegistry.toStored(oldTrack),
             title: 'cd1',
             fileMtimeAt: 1,
             fileSize: 1,

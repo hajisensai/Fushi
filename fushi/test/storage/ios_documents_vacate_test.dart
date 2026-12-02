@@ -349,7 +349,7 @@ void main() {
           bookKey: 'book1',
           title: '言の葉の庭',
           epubPath: 'manga.json',
-          extractDir: extractDir,
+          extractDir: rootRegistry.toStored(extractDir),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -384,8 +384,16 @@ void main() {
       expect(outcome.rebased, isTrue);
       expect(outcome.source, SandboxRelocationSource.ledger);
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      expect(p.isWithin(target.path, row.extractDir), isTrue);
-      expect(File(p.join(row.extractDir, 'manga.json')).existsSync(), isTrue);
+      expect(
+        p.isWithin(target.path, rootRegistry.readPathOrEmpty(row.extractDir)),
+        isTrue,
+      );
+      expect(
+        File(
+          p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),
+        ).existsSync(),
+        isTrue,
+      );
     });
 
     test('flat 老安装、台账为空：靠磁盘证据反推旧根，照样重基', () async {
@@ -411,7 +419,12 @@ void main() {
 
       expect(outcome.rebased, isTrue);
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      expect(File(p.join(row.extractDir, 'manga.json')).existsSync(), isTrue);
+      expect(
+        File(
+          p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),
+        ).existsSync(),
+        isTrue,
+      );
     });
   });
 }

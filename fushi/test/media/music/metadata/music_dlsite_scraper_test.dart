@@ -60,7 +60,7 @@ MusicTracksCompanion _track(
   bool embeddedCover = false,
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: path,
+  path: rootRegistry.toStored(path),
   title: uid,
   albumUid: Value<String?>(album),
   hasEmbeddedCover: Value<bool>(embeddedCover),
@@ -204,7 +204,7 @@ void main() {
 
     final MusicAlbumRow? album = await db.getMusicAlbum('asmr');
     expect(album!.coverPath, endsWith('dlsite_$_rj.jpg'));
-    expect(File(album.coverPath!).existsSync(), isTrue);
+    expect(File(rootRegistry.readPath(album.coverPath!)).existsSync(), isTrue);
 
     // 再读缓存不发请求。
     requests.clear();

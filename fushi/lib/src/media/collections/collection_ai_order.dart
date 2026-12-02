@@ -398,7 +398,9 @@ Future<List<_Unit>> _loadUnits(
         _Unit(
           AiCollectionOrderMember.video(
             title: book?.title ?? titleOf(r),
-            fileName: book == null ? titleOf(r) : p.basename(book.videoPath),
+            fileName: book == null
+                ? titleOf(r)
+                : p.basename(rootRegistry.readPathOrEmpty(book.videoPath)),
             metadata: collectionAiEpisodeMetadata(episodes, seasonNumberById),
           ),
           <MediaCollectionItemRow>[r],

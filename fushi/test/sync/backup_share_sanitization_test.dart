@@ -104,7 +104,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: 'x',
-        extractDir: 'y',
+        extractDir: rootRegistry.toStored('y'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,

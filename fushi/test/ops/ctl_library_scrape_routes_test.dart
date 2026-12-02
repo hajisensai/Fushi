@@ -144,8 +144,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'g1',
         name: 'G',
-        exePath: '/g/1.exe',
-        workdir: '/g',
+        exePath: rootRegistry.toStored('/g/1.exe'),
+        workdir: rootRegistry.toStored('/g'),
         addedAt: 0,
       ),
     );

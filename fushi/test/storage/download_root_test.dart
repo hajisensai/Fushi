@@ -140,7 +140,9 @@ void main() {
       final EpubBookRow row = await serviceAt(root).add(entry('/s/1'));
       expect(row.extractDir, p.join(root, 'manga', row.bookKey));
       final OnlineMangaShelfSidecar? sidecar =
-          await OnlineMangaShelfSidecar.read(row.extractDir);
+          await OnlineMangaShelfSidecar.read(
+            rootRegistry.readPathOrEmpty(row.extractDir),
+          );
       expect(sidecar, isNotNull);
       expect(sidecar!.bookKey, row.bookKey);
       expect(sidecar.uid, row.uid);
@@ -156,14 +158,19 @@ void main() {
         added.bookKey,
       );
       Directory(legacy).parent.createSync(recursive: true);
-      Directory(added.extractDir).renameSync(legacy);
+      Directory(
+        rootRegistry.readPathOrEmpty(added.extractDir),
+      ).renameSync(legacy);
       File(p.join(legacy, 'chapters', 'x', 'page.jpg'))
         ..createSync(recursive: true)
         ..writeAsStringSync('page');
       File(
         p.join(legacy, kOnlineMangaShelfSidecarFileName),
       ).deleteSync(); // 存量目录没有侧车
-      await db.updateEpubBookContentPaths(added.bookKey, extractDir: legacy);
+      await db.updateEpubBookContentPaths(
+        added.bookKey,
+        extractDir: rootRegistry.toStored(legacy),
+      );
 
       final EpubBookRow moved = await service.ensureBookDirectory(
         (await db.getEpubBook(added.bookKey))!,
@@ -173,13 +180,21 @@ void main() {
       expect(Directory(legacy).existsSync(), isFalse);
       expect(
         File(
-          p.join(moved.extractDir, 'chapters', 'x', 'page.jpg'),
+          p.join(
+            rootRegistry.readPathOrEmpty(moved.extractDir),
+            'chapters',
+            'x',
+            'page.jpg',
+          ),
         ).readAsStringSync(),
         'page',
       );
       expect(
         File(
-          p.join(moved.extractDir, kOnlineMangaShelfSidecarFileName),
+          p.join(
+            rootRegistry.readPathOrEmpty(moved.extractDir),
+            kOnlineMangaShelfSidecarFileName,
+          ),
         ).existsSync(),
         isTrue,
         reason: '搬家时补写侧车',
@@ -194,7 +209,10 @@ void main() {
       );
       final EpubBookRow same = await newService.ensureBookDirectory(added);
       expect(same.extractDir, added.extractDir);
-      expect(Directory(added.extractDir).existsSync(), isTrue);
+      expect(
+        Directory(rootRegistry.readPathOrEmpty(added.extractDir)).existsSync(),
+        isTrue,
+      );
     });
 
     test('改根迁移中断在「已改名、库未改写」：按目录事实把行指回当前根', () async {
@@ -203,7 +221,7 @@ void main() {
       final EpubBookRow added = await serviceAt(oldRoot).add(entry('/s/4'));
       Directory(p.join(newRoot, 'manga')).createSync(recursive: true);
       Directory(
-        added.extractDir,
+        rootRegistry.readPathOrEmpty(added.extractDir),
       ).renameSync(p.join(newRoot, 'manga', added.bookKey));
       final EpubBookRow healed = await serviceAt(
         newRoot,
@@ -228,7 +246,10 @@ void main() {
       final Directory wrong = Directory(p.join(root, 'manga', 'mihon-wrong'))
         ..createSync();
       File(
-        p.join(row.extractDir, kOnlineMangaShelfSidecarFileName),
+        p.join(
+          rootRegistry.readPathOrEmpty(row.extractDir),
+          kOnlineMangaShelfSidecarFileName,
+        ),
       ).copySync(p.join(wrong.path, kOnlineMangaShelfSidecarFileName));
 
       final OnlineMangaReshelf reshelf = OnlineMangaReshelf(database: db);
@@ -316,10 +337,16 @@ void main() {
           (await reshelf.scan()).recoverable.single;
       await reshelf.reshelve(item);
       await expectLater(reshelf.discard(item), throwsStateError);
-      expect(Directory(row.extractDir).existsSync(), isTrue);
+      expect(
+        Directory(rootRegistry.readPathOrEmpty(row.extractDir)).existsSync(),
+        isTrue,
+      );
       await db.deleteEpubBook(row.bookKey);
       await reshelf.discard(item);
-      expect(Directory(row.extractDir).existsSync(), isFalse);
+      expect(
+        Directory(rootRegistry.readPathOrEmpty(row.extractDir)).existsSync(),
+        isFalse,
+      );
     });
   });
 
@@ -360,7 +387,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: 'manga.json',
-        extractDir: extractDir,
+        extractDir: rootRegistry.toStored(extractDir),
         chapterCount: 0,
         chaptersJson: '[]',
         importedAt: 0,
@@ -557,7 +584,7 @@ void main() {
         bookKey: 'mihon-k',
         title: 'Online',
         epubPath: 'manga.json',
-        extractDir: srcManga,
+        extractDir: rootRegistry.toStored(srcManga),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 0,

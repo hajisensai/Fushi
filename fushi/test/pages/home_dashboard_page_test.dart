@@ -322,10 +322,10 @@ void main() {
       charsDelta: 800,
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/keep-watching'),
         title: Value('继续看的视频'),
-        videoPath: Value('/abs/keep.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/keep.mp4')),
         lastPositionMs: Value(754000),
       ),
     );
@@ -558,7 +558,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('recent-only'),
           title: const Value('刚导入的视频'),
-          videoPath: const Value('/abs/recent-only.mp4'),
+          videoPath: Value(rootRegistry.toStored('/abs/recent-only.mp4')),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -693,7 +693,7 @@ void main() {
           bookKey: b.$1,
           title: b.$1,
           epubPath: '/abs/${b.$1}.epub',
-          extractDir: '/abs/${b.$1}',
+          extractDir: rootRegistry.toStored('/abs/${b.$1}'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - b.$2,
@@ -705,7 +705,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('fresh-video'),
         title: const Value('刚导入的视频'),
-        videoPath: const Value('/abs/fresh.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/fresh.mp4')),
         importedAt: Value(now - 1500),
         localAddedAt: Value<int?>(now - 1500),
       ),
@@ -775,7 +775,7 @@ void main() {
           bookKey: '新书${_seriesFreeSuffix(i)}',
           title: '新书${_seriesFreeSuffix(i)}',
           epubPath: '/abs/$i.epub',
-          extractDir: '/abs/$i',
+          extractDir: rootRegistry.toStored('/abs/$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           // 新书6 最新。
@@ -819,7 +819,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: '/abs/$i.epub',
-          extractDir: '/abs/$i',
+          extractDir: rootRegistry.toStored('/abs/$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - (10 - i) * 1000,
@@ -874,7 +874,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: '/abs/$i.epub',
-          extractDir: '/abs/$i',
+          extractDir: rootRegistry.toStored('/abs/$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - (10 - i) * 1000,
@@ -948,23 +948,23 @@ void main() {
     final File logo = File('${storeDir.path}/logo.png')
       ..writeAsBytesSync(_kLandscapePng);
     final int cid = await seedCollectionTwoEpisodes(
-      e1: const VideoBooksCompanion(
+      e1: VideoBooksCompanion(
         bookUid: Value('e1'),
         title: Value('S01E01'),
-        videoPath: Value('/abs/e1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         lastPositionMs: Value(60000),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
     );
     await db.replaceMediaImagesForCollection(cid, <MediaImagesCompanion>[
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(cid),
         kind: MediaImageKind.logo.dbValue,
-        path: logo.path,
+        path: rootRegistry.toStored(logo.path),
       ),
     ]);
     await tester.pumpWidget(buildApp());
@@ -1027,14 +1027,14 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         importedAt: Value(now - 2000),
         localAddedAt: Value<int?>(now - 2000),
       ),
       e2: VideoBooksCompanion(
         bookUid: const Value('e2'),
         title: const Value('S01E02'),
-        videoPath: const Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
         importedAt: Value(now - 1000),
         localAddedAt: Value<int?>(now - 1000),
       ),
@@ -1043,7 +1043,7 @@ void main() {
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(cid),
         kind: MediaImageKind.logo.dbValue,
-        path: logo.path,
+        path: rootRegistry.toStored(logo.path),
       ),
     ]);
     await tester.pumpWidget(buildApp());
@@ -1102,7 +1102,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: '/abs/v$i.epub',
-          extractDir: '/abs/v$i',
+          extractDir: rootRegistry.toStored('/abs/v$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - (10 - i) * 1000,
@@ -1153,7 +1153,7 @@ void main() {
           bookKey: '本地${_seriesFreeSuffix(i)}',
           title: '本地${_seriesFreeSuffix(i)}',
           epubPath: '/abs/local$i.epub',
-          extractDir: '/abs/local$i',
+          extractDir: rootRegistry.toStored('/abs/local$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - (10 - i) * 1000,
@@ -1175,7 +1175,7 @@ void main() {
         bookKey: '对端旧书',
         title: '对端旧书',
         epubPath: '/abs/peer.epub',
-        extractDir: '/abs/peer',
+        extractDir: rootRegistry.toStored('/abs/peer'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: yearsAgo,
@@ -1183,10 +1183,10 @@ void main() {
     );
     books.add(readingBook('对端旧书', '对端旧书', position: 0));
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('peer-video'),
         title: Value('对端旧视频'),
-        videoPath: Value('/abs/peer.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/peer.mp4')),
         importedAt: Value(yearsAgo),
       ),
     );
@@ -1215,7 +1215,7 @@ void main() {
         bookKey: '新书A',
         title: '新书A',
         epubPath: '/abs/a.epub',
-        extractDir: '/abs/a',
+        extractDir: rootRegistry.toStored('/abs/a'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: now,
@@ -1556,19 +1556,19 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('v-known'),
         title: Value('知道时长的视频'),
-        videoPath: Value('/abs/known.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/known.mp4')),
         lastPositionMs: Value(600000),
         lastPlayedAt: Value(2),
       ),
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('v-unknown'),
         title: Value('不知道时长的视频'),
-        videoPath: Value('/abs/unknown.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/unknown.mp4')),
         lastPositionMs: Value(754000),
         lastPlayedAt: Value(1),
       ),
@@ -1576,7 +1576,7 @@ void main() {
     final int now = DateTime.now().millisecondsSinceEpoch;
     await db.upsertVideoFileSpec(
       VideoFileSpecsCompanion.insert(
-        filePath: '/abs/known.mp4',
+        filePath: rootRegistry.toStored('/abs/known.mp4'),
         fileSizeBytes: 1,
         fileModifiedAt: now,
         probedAt: now,
@@ -1768,8 +1768,8 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('continue-landscape'),
         title: const Value('在看的横版视频'),
-        videoPath: const Value('/abs/continue-landscape.mp4'),
-        coverPath: Value(cover.path),
+        videoPath: Value(rootRegistry.toStored('/abs/continue-landscape.mp4')),
+        coverPath: Value(rootRegistry.toStored(cover.path)),
         lastPositionMs: const Value(60000),
       ),
     );
@@ -1850,17 +1850,20 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
-        coverPath: Value(frame.path),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
+        coverPath: Value(rootRegistry.toStored(frame.path)),
         lastPositionMs: const Value(60000),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
     );
-    await db.updateMediaCollectionCoverPath(cid, poster.path);
+    await db.updateMediaCollectionCoverPath(
+      cid,
+      rootRegistry.toStored(poster.path),
+    );
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
     await settleCoverProbes(tester);
@@ -1892,19 +1895,19 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
-        coverPath: Value(frame.path),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
+        coverPath: Value(rootRegistry.toStored(frame.path)),
         lastPositionMs: const Value(60000),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
     );
     await db.updateMediaCollectionCoverPath(
       cid,
-      '${storeDir.path}/gone/poster.png',
+      rootRegistry.toStored('${storeDir.path}/gone/poster.png'),
     );
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
@@ -1967,8 +1970,8 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('hero-landscape'),
         title: const Value('横版主角'),
-        videoPath: const Value('/abs/hero-landscape.mp4'),
-        coverPath: Value(frame.path),
+        videoPath: Value(rootRegistry.toStored('/abs/hero-landscape.mp4')),
+        coverPath: Value(rootRegistry.toStored(frame.path)),
         lastPositionMs: const Value(60000),
       ),
     );
@@ -2006,17 +2009,20 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
-        coverPath: Value(frame.path),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
+        coverPath: Value(rootRegistry.toStored(frame.path)),
         lastPositionMs: const Value(60000),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
     );
-    await db.updateMediaCollectionCoverPath(cid, poster.path);
+    await db.updateMediaCollectionCoverPath(
+      cid,
+      rootRegistry.toStored(poster.path),
+    );
     await pumpDecoded(tester, buildApp());
 
     expect(tester.takeException(), isNull);
@@ -2035,19 +2041,22 @@ void main() {
     final List<String> syncCalls = <String>[];
     final List<String> asyncProbes = <String>[];
     final int cid = await seedCollectionTwoEpisodes(
-      e1: const VideoBooksCompanion(
+      e1: VideoBooksCompanion(
         bookUid: Value('e1'),
         title: Value('S01E01'),
-        videoPath: Value('/abs/e1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         lastPositionMs: Value(60000),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
     );
-    await db.updateMediaCollectionCoverPath(cid, netPoster);
+    await db.updateMediaCollectionCoverPath(
+      cid,
+      rootRegistry.toStored(netPoster),
+    );
 
     final Zone outer = Zone.current;
     await IOOverrides.runZoned<Future<void>>(
@@ -2151,7 +2160,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value('ep$i'),
           title: Value('E$i'),
-          videoPath: Value('/abs/ep$i.mp4'),
+          videoPath: Value(rootRegistry.toStored('/abs/ep$i.mp4')),
           lastPositionMs: Value(i == 12 ? 60000 : 1400000),
           completedAt: i < 12 ? Value(DateTime.now()) : const Value(null),
         ),
@@ -2204,16 +2213,16 @@ void main() {
   ) async {
     useSize(tester, const Size(1280, 900));
     final int cid = await seedCollectionTwoEpisodes(
-      e1: const VideoBooksCompanion(
+      e1: VideoBooksCompanion(
         bookUid: Value('e1'),
         title: Value('S01E01'),
-        videoPath: Value('/abs/e1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         lastPositionMs: Value(60000),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
     );
     final List<(String, int?)> opened = <(String, int?)>[];
@@ -2281,7 +2290,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('local'),
           title: const Value('本地视频'),
-          videoPath: const Value('/abs/local.mp4'),
+          videoPath: Value(rootRegistry.toStored('/abs/local.mp4')),
           lastPositionMs: const Value(1000),
           importedAt: Value(now - 100000),
         ),
@@ -2493,10 +2502,10 @@ void main() {
       GalgamesCompanion(
         id: Value(id),
         name: Value(name),
-        exePath: Value('/abs/$id.exe'),
-        workdir: const Value('/abs'),
+        exePath: Value(rootRegistry.toStored('/abs/$id.exe')),
+        workdir: Value(rootRegistry.toStored('/abs')),
         addedAt: Value(addedAt.millisecondsSinceEpoch),
-        coverPath: Value(coverPath),
+        coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
       ),
     );
     if (playedAt != null) {
@@ -2517,10 +2526,10 @@ void main() {
     useSize(tester, const Size(1280, 900));
     final DateTime now = DateTime.now();
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('v-1'),
         title: Value('某视频'),
-        videoPath: Value('/abs/v1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/v1.mp4')),
         lastPositionMs: Value(5000),
       ),
     );
@@ -2586,14 +2595,14 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         lastPositionMs: const Value(1200000),
         completedAt: Value(DateTime.now()),
       ),
-      e2: const VideoBooksCompanion(
+      e2: VideoBooksCompanion(
         bookUid: Value('e2'),
         title: Value('S01E02'),
-        videoPath: Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
       ),
     );
 
@@ -2642,7 +2651,7 @@ void main() {
           bookKey: k,
           title: k,
           epubPath: '/abs/$k.epub',
-          extractDir: '/abs/$k',
+          extractDir: rootRegistry.toStored('/abs/$k'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - 60000,
@@ -2741,14 +2750,14 @@ void main() {
       e1: VideoBooksCompanion(
         bookUid: const Value('e1'),
         title: const Value('S01E01'),
-        videoPath: const Value('/abs/e1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
         lastPositionMs: const Value(1200000),
         completedAt: Value(DateTime.now()),
       ),
       e2: VideoBooksCompanion(
         bookUid: const Value('e2'),
         title: const Value('S01E02'),
-        videoPath: const Value('/abs/e2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
         lastPositionMs: const Value(1300000),
         completedAt: Value(DateTime.now()),
       ),
@@ -4847,10 +4856,10 @@ void main() {
     useSize(tester, const Size(1280, 900));
     await seedSampleData();
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/second'),
         title: Value('第二个在看的视频'),
-        videoPath: Value('/abs/second.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/second.mp4')),
         lastPositionMs: Value(30000),
       ),
     );
@@ -5421,7 +5430,7 @@ void main() {
                 bookKey: '新书$i',
                 title: '新书$i',
                 epubPath: '/abs/$i.epub',
-                extractDir: '/abs/$i',
+                extractDir: rootRegistry.toStored('/abs/$i'),
                 chapterCount: 1,
                 chaptersJson: '[]',
                 importedAt: now - i * 1000,
@@ -5507,7 +5516,7 @@ void main() {
           bookKey: '新书${_seriesFreeSuffix(i)}',
           title: '新书${_seriesFreeSuffix(i)}',
           epubPath: '/abs/$i.epub',
-          extractDir: '/abs/$i',
+          extractDir: rootRegistry.toStored('/abs/$i'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: now - i * 1000,

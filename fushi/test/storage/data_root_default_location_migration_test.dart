@@ -87,7 +87,9 @@ void main() {
           bookKey: 'Bk',
           title: 'Bk',
           epubPath: p.join(documentsRoot.path, 'fushi_books', 'Bk', 'o.epub'),
-          extractDir: p.join(documentsRoot.path, 'fushi_books', 'Bk'),
+          extractDir: rootRegistry.toStored(
+            p.join(documentsRoot.path, 'fushi_books', 'Bk'),
+          ),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,
@@ -100,8 +102,12 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/Bk',
           title: 'Video Bk',
-          videoPath: p.join('E:', 'anime', 'Bk.mkv'),
-          coverPath: Value(p.join(documentsRoot.path, 'video_covers', 'v.jpg')),
+          videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Bk.mkv')),
+          coverPath: Value(
+            rootRegistry.toStored(
+              p.join(documentsRoot.path, 'video_covers', 'v.jpg'),
+            ),
+          ),
         ),
       );
       await db.setPref(
@@ -127,10 +133,10 @@ void main() {
       final Map<String, String> prefs = await db.getAllPrefs();
       return <String, String?>{
         'epubPath': b.epubPath,
-        'extractDir': b.extractDir,
+        'extractDir': rootRegistry.readPathNullable(b.extractDir),
         'coverPath': b.coverPath,
-        'videoPath': v.videoPath,
-        'videoCover': v.coverPath,
+        'videoPath': rootRegistry.readPathNullable(v.videoPath),
+        'videoCover': rootRegistry.readPathNullable(v.coverPath),
         'localAudioDbs': prefs['local_audio_dbs'],
       };
     } finally {

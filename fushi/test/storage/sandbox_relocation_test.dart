@@ -127,7 +127,7 @@ void main() {
           bookKey: 'book1',
           title: '言の葉の庭',
           epubPath: 'manga.json',
-          extractDir: staleDir,
+          extractDir: rootRegistry.toStored(staleDir),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -165,12 +165,14 @@ void main() {
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
       expect(row.extractDir, isNot(staleDir));
       expect(
-        Directory(row.extractDir).existsSync(),
+        Directory(rootRegistry.readPathOrEmpty(row.extractDir)).existsSync(),
         isTrue,
         reason: '重基后的目录必须真的存在——否则等于把一种坏换成另一种坏',
       );
       expect(
-        File(p.join(row.extractDir, 'manga.json')).existsSync(),
+        File(
+          p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),
+        ).existsSync(),
         isTrue,
         reason: '书的正文文件要能沿新路径打开，这才是用户口中的「书回来了」',
       );
@@ -209,7 +211,13 @@ void main() {
       expect(second.source, SandboxRelocationSource.ledger);
       expect(second.oldDocumentsRoot, newRoot.path);
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      expect(p.isWithin(thirdRoot.path, row.extractDir), isTrue);
+      expect(
+        p.isWithin(
+          thirdRoot.path,
+          rootRegistry.readPathOrEmpty(row.extractDir),
+        ),
+        isTrue,
+      );
     });
 
     test('根没变 → 一个字节都不改，只记台账', () async {
@@ -221,7 +229,7 @@ void main() {
           bookKey: 'book1',
           title: 'stable',
           epubPath: 'manga.json',
-          extractDir: live.path,
+          extractDir: rootRegistry.toStored(live.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -270,7 +278,7 @@ void main() {
           bookKey: 'external1',
           title: 'external',
           epubPath: 'x.epub',
-          extractDir: external.path,
+          extractDir: rootRegistry.toStored(external.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -307,7 +315,7 @@ void main() {
           bookKey: 'foreign1',
           title: 'foreign',
           epubPath: 'x.epub',
-          extractDir: foreign.path,
+          extractDir: rootRegistry.toStored(foreign.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -352,7 +360,7 @@ void main() {
           bookKey: 'nested1',
           title: 'nested',
           epubPath: 'x.epub',
-          extractDir: live.path,
+          extractDir: rootRegistry.toStored(live.path),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -412,7 +420,7 @@ void main() {
           bookKey: 'norway',
           title: 'ノルウェイの森',
           epubPath: 'o.epub',
-          extractDir: dir,
+          extractDir: rootRegistry.toStored(dir),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 0,
@@ -475,7 +483,9 @@ void main() {
           );
 
       expect(outcome.rebased, isTrue);
-      final String repaired = (await db.getAllEpubBooks()).single.extractDir;
+      final String repaired = rootRegistry.readPathOrEmpty(
+        (await db.getAllEpubBooks()).single.extractDir,
+      );
       expect(
         File(p.join(repaired, 'cover.jpg')).existsSync(),
         isTrue,
@@ -504,7 +514,9 @@ void main() {
 
       expect(outcome.rebased, isTrue);
       expect(outcome.refusedEvidence, isNull);
-      final String repaired = (await db.getAllEpubBooks()).single.extractDir;
+      final String repaired = rootRegistry.readPathOrEmpty(
+        (await db.getAllEpubBooks()).single.extractDir,
+      );
       expect(p.isWithin(internal.path, repaired), isTrue);
       expect(File(p.join(repaired, 'cover.jpg')).existsSync(), isTrue);
       expect(

@@ -188,7 +188,8 @@ void registerVideoDiscoveryDownloadPipelineTests() {
       final List<VideoBookRow> books = await database.allVideoBooks();
       expect(books, hasLength(2));
       final VideoBookRow firstBook = books.firstWhere(
-        (VideoBookRow row) => row.videoPath == video.path,
+        (VideoBookRow row) =>
+            rootRegistry.readPathOrEmpty(row.videoPath) == video.path,
       );
       expect(
         books.every((VideoBookRow row) => row.sourceId == sourceId),

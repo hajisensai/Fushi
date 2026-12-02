@@ -59,10 +59,10 @@ void main() {
     SrtBooksCompanion.insert(
       uid: uid,
       title: uid,
-      audioRoot: Value(audioRoot),
+      audioRoot: Value(rootRegistry.toStoredNullable(audioRoot)),
       audioPathsJson: Value(audioPaths == null ? null : jsonEncode(audioPaths)),
-      srtPath: srtPath,
-      coverPath: Value(coverPath),
+      srtPath: rootRegistry.toStored(srtPath),
+      coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
       importedAt: 0,
     ),
   );

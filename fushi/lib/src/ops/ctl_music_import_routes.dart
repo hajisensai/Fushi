@@ -298,7 +298,9 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
 
   Future<MusicDiscInfo> readDisc(MusicDiscSourceRow disc) async {
     try {
-      return await deps.discService(deps.database()).readDisc(disc.path);
+      return await deps
+          .discService(deps.database())
+          .readDisc(rootRegistry.readPath(disc.path));
     } on MusicDiscUnreadableException {
       throw CtlFailure.rejected('读不出这张盘（不在原路径，或不是可读的 DVD / 蓝光）：${disc.path}');
     }
@@ -630,7 +632,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           : await db.getMusicAlbum(track.albumUid!);
       final MusicLyricsTrackRef ref = MusicLyricsTrackRef(
         trackUid: track.trackUid,
-        path: track.path,
+        path: rootRegistry.readPath(track.path),
         title: track.title,
         artist: track.artistCredit ?? album?.albumArtistCredit,
         album: album?.title,

@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart' show VideoBookRow, rootRegistry;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show isLocalFrameExtractableVideoSource;
@@ -101,7 +101,7 @@ void main() {
     VideoBookRow row(String videoPath) => VideoBookRow(
       bookUid: 'anime-source:$pkg:42:/ep/1',
       title: 'Episode 1',
-      videoPath: videoPath,
+      videoPath: rootRegistry.toStored(videoPath),
       lastPositionMs: 0,
       currentEpisode: 0,
       delayMs: 0,

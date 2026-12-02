@@ -183,7 +183,9 @@ void main() {
         c.id,
       )) {
         final VideoBookRow? row = await repo.getByBookUid(item.entryKey);
-        if (row != null) paths.add(p.normalize(row.videoPath));
+        if (row != null) {
+          paths.add(p.normalize(rootRegistry.readPathOrEmpty(row.videoPath)));
+        }
       }
       result[c.name] = paths;
     }
@@ -282,7 +284,7 @@ void main() {
       expect(rescan.succeeded, isTrue, reason: rescan.error ?? '');
       final List<VideoBookRow> onBonus = <VideoBookRow>[
         for (final VideoBookRow b in await VideoBookRepository(db).listAll())
-          if (p.equals(b.videoPath, bonus)) b,
+          if (p.equals(rootRegistry.readPathOrEmpty(b.videoPath), bonus)) b,
       ];
       expect(onBonus, hasLength(1));
       expect(onBonus.single.sourceId, source.id);
@@ -324,7 +326,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/other',
           title: 'other',
-          videoPath: p.join(tmp.path, 'other.mkv'),
+          videoPath: rootRegistry.toStored(p.join(tmp.path, 'other.mkv')),
           importedAt: const Value<int?>(1),
         ),
       );
@@ -572,7 +574,7 @@ void main() {
       final List<String> planned = <String>[
         for (final VideoSourceScrapeWork work in works)
           for (final VideoBookRow member in work.members)
-            p.normalize(member.videoPath),
+            p.normalize(rootRegistry.readPathOrEmpty(member.videoPath)),
       ];
       expect(planned, <String>[p.normalize(mpls(disc, '00001'))]);
     });
@@ -630,7 +632,7 @@ void main() {
         <String>[
           for (final VideoSourceScrapeWork work in works)
             for (final VideoBookRow member in work.members)
-              p.normalize(member.videoPath),
+              p.normalize(rootRegistry.readPathOrEmpty(member.videoPath)),
         ],
         <String>[p.normalize(mpls(disc, '00002'))],
       );
@@ -670,7 +672,7 @@ void main() {
           db,
         ).plan(source))
           for (final VideoBookRow member in work.members)
-            p.normalize(member.videoPath),
+            p.normalize(rootRegistry.readPathOrEmpty(member.videoPath)),
       };
       for (final String id in <String>[
         '00001',
@@ -697,7 +699,7 @@ void main() {
       final Set<String> planned = <String>{
         for (final VideoSourceScrapeWork work in works)
           for (final VideoBookRow member in work.members)
-            p.normalize(member.videoPath),
+            p.normalize(rootRegistry.readPathOrEmpty(member.videoPath)),
       };
       for (final String id in <String>['00001', '00002', '00003']) {
         expect(planned, contains(p.normalize(mpls(series, id))));
@@ -742,7 +744,7 @@ void main() {
     Future<String?> discImage(int collectionId, MediaImageKind kind) async =>
         (await db.getMediaImagesForCollection(collectionId))
             .where((MediaImageRow r) => r.kind == kind.dbValue)
-            .map((MediaImageRow r) => r.path)
+            .map((MediaImageRow r) => rootRegistry.readPath(r.path))
             .firstOrNull;
 
     Future<List<String>> ownCandidates() async =>
@@ -888,7 +890,10 @@ void main() {
 
       final String picked = p.join(tmp.path, 'picked.jpg');
       File(picked).writeAsBytesSync(jpeg(3, 5));
-      await db.updateMediaCollectionCoverPath(id, picked);
+      await db.updateMediaCollectionCoverPath(
+        id,
+        rootRegistry.toStored(picked),
+      );
       final SourceLibraryScanner scanner = SourceLibraryScanner(
         db,
         transcribeAudiobook: null,

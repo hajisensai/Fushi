@@ -223,7 +223,7 @@ VideoBookRow _row({
 }) => VideoBookRow(
   bookUid: 'video/playlist/show',
   title: 'Show',
-  videoPath: '/e1.mkv',
+  videoPath: rootRegistry.toStored('/e1.mkv'),
   lastPositionMs: 0,
   playlistJson: playlistJson,
   currentEpisode: currentEpisode,

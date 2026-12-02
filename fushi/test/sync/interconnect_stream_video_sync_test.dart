@@ -211,7 +211,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Korean Podcast 59',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
         streamSpecJson: const Value<String?>(_spec),
         importedAt: const Value<int?>(1000),
       ),
@@ -260,7 +260,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Stream',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
       ),
     );
     final _RaceBackend backend = _RaceBackend();
@@ -286,7 +286,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: uid,
-          videoPath: _streamUrl,
+          videoPath: rootRegistry.toStored(_streamUrl),
         ),
       );
     }
@@ -314,7 +314,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Korean Podcast 59',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
         streamSpecJson: const Value<String?>(_spec),
         importedAt: const Value<int?>(2000),
       ),
@@ -368,7 +368,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Stream',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
       ),
     );
     final InterconnectSyncBackend backend = await _clientBackend(base, token);
@@ -388,7 +388,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Stream',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
       ),
     );
     final FushiDatabase local = _memDb();
@@ -414,7 +414,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Stream',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
       ),
     );
     final _NoStreamCapabilityBackend backend = _NoStreamCapabilityBackend();
@@ -452,7 +452,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _streamUid,
         title: 'Host title',
-        videoPath: _streamUrl,
+        videoPath: rootRegistry.toStored(_streamUrl),
       ),
     );
     expect(

@@ -106,8 +106,11 @@ void main() {
   Future<Map<String, int?>> spsExtraWorks(FushiDatabase db) async {
     final Map<String, int?> result = <String, int?>{};
     for (final VideoBookRow book in await db.allVideoBooks()) {
-      if (p.basename(p.dirname(book.videoPath)) != 'SPs') continue;
-      result[p.basename(book.videoPath)] =
+      if (p.basename(p.dirname(rootRegistry.readPathOrEmpty(book.videoPath))) !=
+          'SPs') {
+        continue;
+      }
+      result[p.basename(rootRegistry.readPathOrEmpty(book.videoPath))] =
           (await db.getVideoMetadataExtraByBook(book.bookUid))?.workId;
     }
     return result;

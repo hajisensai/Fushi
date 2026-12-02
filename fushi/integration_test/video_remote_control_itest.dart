@@ -21,7 +21,8 @@ import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
 import 'package:fushi/src/utils/window_caption_channel.dart'
     show WindowCaptionChannel;
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
@@ -128,7 +129,7 @@ Future<String> _seedVideoWithSrt(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: const Value('remote-control'),
-      videoPath: Value(video.absolute.path),
+      videoPath: Value(rootRegistry.toStored(video.absolute.path)),
     ),
   );
   return uid;

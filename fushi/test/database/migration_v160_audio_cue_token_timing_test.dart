@@ -165,19 +165,19 @@ void main() {
     await sourceDb.upsertAudiobook(
       AudiobooksCompanion.insert(
         bookKey: 'book',
-        audioRoot: Value(audio.path),
+        audioRoot: Value(rootRegistry.toStored(audio.path)),
         audioPathsJson: Value(jsonEncode(<String>[track.path])),
         alignmentFormat: 'srt',
-        alignmentPath: alignment.path,
+        alignmentPath: rootRegistry.toStored(alignment.path),
       ),
     );
     await sourceDb.upsertSrtBook(
       SrtBooksCompanion.insert(
         uid: 'srt-book',
         title: 'Book',
-        audioRoot: Value(audio.path),
+        audioRoot: Value(rootRegistry.toStored(audio.path)),
         audioPathsJson: Value(jsonEncode(<String>[track.path])),
-        srtPath: alignment.path,
+        srtPath: rootRegistry.toStored(alignment.path),
         importedAt: 1,
         bookKey: const Value('book'),
       ),

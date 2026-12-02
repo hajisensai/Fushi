@@ -22,10 +22,10 @@ void main() {
       isMainProcess: false,
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/live'),
         title: Value<String>('live'),
-        videoPath: Value<String>('D:/live.mkv'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('D:/live.mkv')),
       ),
     );
     final int collection = await db.createMediaCollection(

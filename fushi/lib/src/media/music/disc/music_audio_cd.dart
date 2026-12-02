@@ -149,7 +149,7 @@ MusicAudioCdRows musicAudioCdRows(
       MusicTracksCompanion.insert(
         trackUid: musicCdTrackUid(discId, t.number),
         sourceId: const Value<int?>(null),
-        path: musicCddaPath(device),
+        path: rootRegistry.toStored(musicCddaPath(device)),
         cueStartMs: Value<int?>(startMs),
         // 末轨播到盘尾（与 CUE 最后一轨同理）。
         cueEndMs: Value<int?>(last ? null : startMs + t.durationMs),
@@ -201,7 +201,7 @@ MusicAudioCdRows musicAudioCdRows(
     ),
     disc: MusicDiscSourcesCompanion.insert(
       discUid: discUid,
-      path: device,
+      path: rootRegistry.toStored(device),
       kind: MusicDiscKind.cdda.wire,
       volumeId: Value<String?>(discId),
       titleMapJson: Value<String?>(

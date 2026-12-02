@@ -121,7 +121,11 @@ void main() {
       final File f = File(p.join(work.path, 'v.mp4'))
         ..writeAsBytesSync(<int>[0, 1, 2, 3]);
       await hostDb.upsertVideoBook(
-        VideoBooksCompanion.insert(bookUid: id, title: 'v', videoPath: f.path),
+        VideoBooksCompanion.insert(
+          bookUid: id,
+          title: 'v',
+          videoPath: rootRegistry.toStored(f.path),
+        ),
       );
       storedAt = _now() - const Duration(hours: 1).inMilliseconds;
       await seed(5000, storedAt);
@@ -265,7 +269,7 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: key,
           alignmentFormat: 'srt',
-          alignmentPath: '/tmp/$key.srt',
+          alignmentPath: rootRegistry.toStored('/tmp/$key.srt'),
         ),
       );
       storedAt = _now() - const Duration(hours: 1).inMilliseconds;
@@ -359,7 +363,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: '/tmp/$key.epub',
-          extractDir: '/tmp/$key',
+          extractDir: rootRegistry.toStored('/tmp/$key'),
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: _now(),

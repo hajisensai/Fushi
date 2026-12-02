@@ -48,7 +48,7 @@ Future<SessionBookMeta> loadSessionBookMeta(
     title: overrideTitle ?? row.title,
     author: row.author,
     coverPath: resolveBookCoverFilePath(
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
       coverPath: _stripLeadingSlash(row.coverPath),
     ),
     format: BookFormat.parseOrEpub(row.format),

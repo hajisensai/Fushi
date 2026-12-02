@@ -29,7 +29,7 @@ VideoBooksCompanion _video(String uid, String videoPath, {String? title}) =>
     VideoBooksCompanion.insert(
       bookUid: uid,
       title: title ?? uid,
-      videoPath: videoPath,
+      videoPath: rootRegistry.toStored(videoPath),
     );
 
 void main() {

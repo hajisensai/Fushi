@@ -125,13 +125,13 @@ void main() {
     });
 
     test('replaceItemImagesOfKind：按序落 position、返回被换掉的旧路径', () async {
-      List<String> dropped = await db.replaceItemImagesOfKind(
+      List<StoredPath> dropped = await db.replaceItemImagesOfKind(
         mediaType: MediaKind.game,
         entryKey: 'g1',
         kind: MediaImageKind.backdrop,
-        images: const <({String path, String? sourceUrl})>[
-          (path: '/a.jpg', sourceUrl: 'https://x/a'),
-          (path: '/b.jpg', sourceUrl: null),
+        images: <({StoredPath path, String? sourceUrl})>[
+          (path: rootRegistry.toStored('/a.jpg'), sourceUrl: 'https://x/a'),
+          (path: rootRegistry.toStored('/b.jpg'), sourceUrl: null),
         ],
       );
       expect(dropped, isEmpty);
@@ -147,8 +147,8 @@ void main() {
         mediaType: MediaKind.game,
         entryKey: 'g1',
         kind: MediaImageKind.backdrop,
-        images: const <({String path, String? sourceUrl})>[
-          (path: '/b.jpg', sourceUrl: null),
+        images: <({StoredPath path, String? sourceUrl})>[
+          (path: rootRegistry.toStored('/b.jpg'), sourceUrl: null),
         ],
       );
       expect(dropped, <String>['/a.jpg']);
@@ -157,9 +157,9 @@ void main() {
           mediaType: MediaKind.game,
           entryKey: 'g1',
           kind: MediaImageKind.logo,
-          images: const <({String path, String? sourceUrl})>[
-            (path: '/l1.png', sourceUrl: null),
-            (path: '/l2.png', sourceUrl: null),
+          images: <({StoredPath path, String? sourceUrl})>[
+            (path: rootRegistry.toStored('/l1.png'), sourceUrl: null),
+            (path: rootRegistry.toStored('/l2.png'), sourceUrl: null),
           ],
         ),
         throwsArgumentError,
@@ -176,8 +176,8 @@ void main() {
           mediaType: kind,
           entryKey: key,
           kind: MediaImageKind.backdrop,
-          images: <({String path, String? sourceUrl})>[
-            (path: '/img/$key.jpg', sourceUrl: null),
+          images: <({StoredPath path, String? sourceUrl})>[
+            (path: rootRegistry.toStored('/img/$key.jpg'), sourceUrl: null),
           ],
         );
 
@@ -187,7 +187,7 @@ void main() {
           bookKey: 'bk',
           title: 'B',
           epubPath: '/x/b.epub',
-          extractDir: '/x/b',
+          extractDir: rootRegistry.toStored('/x/b'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -198,7 +198,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 's1',
           title: 'S',
-          srtPath: '/abs/s.srt',
+          srtPath: rootRegistry.toStored('/abs/s.srt'),
           importedAt: 1,
         ),
       );
@@ -206,8 +206,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'G',
-          exePath: '/g/1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );

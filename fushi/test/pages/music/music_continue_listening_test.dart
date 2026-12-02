@@ -120,7 +120,7 @@ class _AppModel extends AppModel {
 
 MusicTracksCompanion _track(String uid, int no) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/m/$uid.flac',
+  path: rootRegistry.toStored('/m/$uid.flac'),
   title: 'Song $uid',
   albumUid: const Value<String?>('al'),
   artistCredit: const Value<String?>('Singer'),

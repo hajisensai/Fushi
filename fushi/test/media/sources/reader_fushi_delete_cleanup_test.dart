@@ -108,7 +108,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: '/tmp/$key.epub',
-        extractDir: '${root.path}/extract/$key',
+        extractDir: rootRegistry.toStored('${root.path}/extract/$key'),
         chapterCount: 1,
         chaptersJson: '["ch1"]',
         importedAt: 1,
@@ -164,7 +164,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt/hosted',
           title: 'Hosted',
-          srtPath: '/tmp/hosted.srt',
+          srtPath: rootRegistry.toStored('/tmp/hosted.srt'),
           importedAt: 0,
           bookKey: const Value<String>('Hosted'),
         ),
@@ -215,7 +215,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt/kept',
           title: 'HostKept',
-          srtPath: '/tmp/kept.srt',
+          srtPath: rootRegistry.toStored('/tmp/kept.srt'),
           importedAt: 0,
           bookKey: const Value<String>('HostKept'),
         ),
@@ -335,7 +335,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt/paired',
           title: 'Paired',
-          srtPath: '/tmp/paired.srt',
+          srtPath: rootRegistry.toStored('/tmp/paired.srt'),
           importedAt: 0,
           bookKey: const Value<String>('Paired'),
         ),

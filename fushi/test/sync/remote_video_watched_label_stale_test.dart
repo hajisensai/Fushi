@@ -116,7 +116,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _uid,
         title: 'host_long',
-        videoPath: file.path,
+        videoPath: rootRegistry.toStored(file.path),
       ),
     );
     await _hostWatches(hostDb, 40000, _t0);

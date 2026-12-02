@@ -48,7 +48,7 @@ EpubBooksCompanion _book(String key) => EpubBooksCompanion.insert(
   bookKey: key,
   title: key,
   epubPath: '/fake/$key.epub',
-  extractDir: '/fake/$key',
+  extractDir: rootRegistry.toStored('/fake/$key'),
   chapterCount: 1,
   chaptersJson: '[]',
   importedAt: _now(),
@@ -521,8 +521,8 @@ void main() {
         GalgamesCompanion.insert(
           id: '222000000',
           name: 'GameB',
-          exePath: r'D:\g.exe',
-          workdir: r'D:\g',
+          exePath: rootRegistry.toStored(r'D:\g.exe'),
+          workdir: rootRegistry.toStored(r'D:\g'),
           addedAt: 2,
         ),
       );
@@ -540,8 +540,8 @@ void main() {
         GalgamesCompanion.insert(
           id: '333000000',
           name: 'Bystander',
-          exePath: r'D:\g\c.exe',
-          workdir: r'D:\g',
+          exePath: rootRegistry.toStored(r'D:\g\c.exe'),
+          workdir: rootRegistry.toStored(r'D:\g'),
           addedAt: 3,
         ),
       );
@@ -557,8 +557,8 @@ void main() {
         GalgamesCompanion.insert(
           id: '111000000',
           name: 'GameA',
-          exePath: r'E:\games.exe',
-          workdir: r'E:\games',
+          exePath: rootRegistry.toStored(r'E:\games.exe'),
+          workdir: rootRegistry.toStored(r'E:\games'),
           addedAt: 1,
         ),
       );
@@ -577,8 +577,8 @@ void main() {
         GalgamesCompanion.insert(
           id: '444000000',
           name: 'Unscraped',
-          exePath: r'E:\games\d.exe',
-          workdir: r'E:\games',
+          exePath: rootRegistry.toStored(r'E:\games\d.exe'),
+          workdir: rootRegistry.toStored(r'E:\games'),
           addedAt: 4,
         ),
       );
@@ -976,8 +976,8 @@ void main() {
       GalgamesCompanion.insert(
         id: '222000000',
         name: 'LocalGame',
-        exePath: r'D:\g\g.exe',
-        workdir: r'D:\g',
+        exePath: rootRegistry.toStored(r'D:\g\g.exe'),
+        workdir: rootRegistry.toStored(r'D:\g'),
         addedAt: 2,
       ),
     );
@@ -999,8 +999,8 @@ void main() {
       GalgamesCompanion.insert(
         id: '111000000',
         name: 'RemoteGame',
-        exePath: r'E:\games\r.exe',
-        workdir: r'E:\games',
+        exePath: rootRegistry.toStored(r'E:\games\r.exe'),
+        workdir: rootRegistry.toStored(r'E:\games'),
         addedAt: 1,
       ),
     );
@@ -1394,7 +1394,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srtbook_epub_deleted-book',
         title: 'deleted-book',
-        srtPath: '/fake/deleted-book.srt',
+        srtPath: rootRegistry.toStored('/fake/deleted-book.srt'),
         importedAt: _now(),
         bookKey: const Value<String>('deleted-book'),
       ),
@@ -1754,7 +1754,9 @@ void main() {
         bookKey: 'novel',
         title: 'novel',
         epubPath: '/data/user/0/app.old.pkg/app_flutter/fushi_books/novel.epub',
-        extractDir: '/data/user/0/app.old.pkg/app_flutter/fushi_books/novel',
+        extractDir: rootRegistry.toStored(
+          '/data/user/0/app.old.pkg/app_flutter/fushi_books/novel',
+        ),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: _now(),
@@ -1818,7 +1820,9 @@ void main() {
         bookKey: 'novel',
         title: 'novel',
         epubPath: p.join(srcBooks.path, 'sub', 'novel.epub'),
-        extractDir: p.join(srcBooks.path, 'sub', 'novel'),
+        extractDir: rootRegistry.toStored(
+          p.join(srcBooks.path, 'sub', 'novel'),
+        ),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: _now(),

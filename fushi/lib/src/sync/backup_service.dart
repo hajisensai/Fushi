@@ -1724,7 +1724,9 @@ class BackupService {
       bool videoTravels(VideoBookRow v) {
         if (!includeVideos) return false;
         if (videoKeys != null && !videoKeys.contains(v.bookUid)) return false;
-        return _isStreamingVideoPath(v.videoPath) ||
+        return _isStreamingVideoPath(
+              rootRegistry.readPathOrEmpty(v.videoPath),
+            ) ||
             videoFiles.containsKey(v.videoPath);
       }
 
@@ -2430,7 +2432,7 @@ class BackupService {
       // The book's extracted directory subtree (epub + html/images/fonts +
       // in-tree cover) — the bulk of its content.
       await _collectSubtreeUnderRoot(
-        b.extractDir,
+        rootRegistry.readPathOrEmpty(b.extractDir),
         booksRootDirectory,
         rootNorm,
         into,
@@ -2467,16 +2469,27 @@ class BackupService {
     final String? rootNorm = booksRootDirectory?.replaceAll(r'\', '/');
     for (final EpubBookRow b in allBooks) {
       if (bookKeys != null && !bookKeys.contains(b.bookKey)) continue;
-      if (!DownloadLayout.isMangaBookDirectory(b.extractDir, b.bookKey)) {
+      if (!DownloadLayout.isMangaBookDirectory(
+        rootRegistry.readPathOrEmpty(b.extractDir),
+        b.bookKey,
+      )) {
         continue;
       }
-      if (rootNorm != null && _isUnderRoot(b.extractDir, rootNorm)) continue;
-      final Directory dir = Directory(b.extractDir);
+      if (rootNorm != null &&
+          _isUnderRoot(rootRegistry.readPathOrEmpty(b.extractDir), rootNorm)) {
+        continue;
+      }
+      final Directory dir = Directory(
+        rootRegistry.readPathOrEmpty(b.extractDir),
+      );
       if (!await dir.exists()) continue;
       await for (final FileSystemEntity entity in dir.list(recursive: true)) {
         if (entity is! File) continue;
         final String relative = p
-            .relative(entity.path, from: b.extractDir)
+            .relative(
+              entity.path,
+              from: rootRegistry.readPathNullable(b.extractDir),
+            )
             .replaceAll(r'\', '/');
         into[p.posix.join(_downloadMangaPrefix, b.bookKey, relative)] =
             entity.path;
@@ -2595,7 +2608,8 @@ class BackupService {
   }
 
   static Iterable<String> _videoPathsForRow(VideoBookRow row) sync* {
-    yield row.videoPath;
+    final StoredPath? videoPath = row.videoPath;
+    if (videoPath != null) yield rootRegistry.readPath(videoPath);
     final String? playlistJson = row.playlistJson;
     if (playlistJson == null || playlistJson.isEmpty) return;
     try {

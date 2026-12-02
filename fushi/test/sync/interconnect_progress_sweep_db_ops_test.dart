@@ -115,7 +115,7 @@ Future<void> _seedBook(FushiDatabase db, String title) => db.insertEpubBook(
     bookKey: title,
     title: title,
     epubPath: '/tmp/$title.epub',
-    extractDir: '/tmp/$title',
+    extractDir: rootRegistry.toStored('/tmp/$title'),
     chapterCount: 1,
     chaptersJson: '["ch1"]',
     importedAt: 1,
@@ -151,7 +151,7 @@ Future<void> _seedHostAudiobook(FushiDatabase db, String bookKey) async {
     AudiobooksCompanion.insert(
       bookKey: bookKey,
       alignmentFormat: 'srt',
-      alignmentPath: '/tmp/$bookKey.srt',
+      alignmentPath: rootRegistry.toStored('/tmp/$bookKey.srt'),
     ),
   );
   await db.upsertSrtBook(
@@ -159,7 +159,7 @@ Future<void> _seedHostAudiobook(FushiDatabase db, String bookKey) async {
       uid: 'srt-$bookKey',
       title: bookKey,
       bookKey: Value(bookKey),
-      srtPath: '/tmp/$bookKey.srt',
+      srtPath: rootRegistry.toStored('/tmp/$bookKey.srt'),
       importedAt: 0,
     ),
   );
@@ -240,7 +240,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: 'Video $i',
-          videoPath: f.path,
+          videoPath: rootRegistry.toStored(f.path),
         ),
       );
       await hostDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 60000);
@@ -252,7 +252,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: 'Video $i',
-            videoPath: '/nonexistent/$uid.mp4',
+            videoPath: rootRegistry.toStored('/nonexistent/$uid.mp4'),
             lastPositionMs: const Value(60000),
           ),
         );

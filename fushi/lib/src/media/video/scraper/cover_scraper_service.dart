@@ -20,7 +20,11 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show DatabaseWorkCancelledException, DatabaseWorkToken, VideoBookRow;
+    show
+        DatabaseWorkCancelledException,
+        DatabaseWorkToken,
+        VideoBookRow,
+        rootRegistry;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 
@@ -119,7 +123,7 @@ class CoverScraperService {
     VideoBookRow book, {
     required bool requireBatchEligibility,
   }) async {
-    final String path = book.videoPath;
+    final String path = rootRegistry.readPathOrEmpty(book.videoPath);
     if (path.isEmpty || _isRemotePath(path)) {
       return const ScrapeNotEligible('remote-or-empty-path');
     }
@@ -170,7 +174,8 @@ class CoverScraperService {
       final VideoBookRow book = books[index];
       ScrapeOutcome outcome;
       try {
-        if (book.videoPath.isEmpty || _isRemotePath(book.videoPath)) {
+        if (rootRegistry.readPathOrEmpty(book.videoPath).isEmpty ||
+            _isRemotePath(rootRegistry.readPathOrEmpty(book.videoPath))) {
           outcome = const ScrapeNotEligible('remote-or-empty-path');
         } else {
           final CoverMeta? meta = await _coverMeta.get(book.bookUid);

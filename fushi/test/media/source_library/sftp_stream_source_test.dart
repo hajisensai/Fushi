@@ -17,7 +17,7 @@ import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi/src/media/video/stream_video_launch.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/sync/cloud_video_stream_relay.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart' show VideoBookRow, rootRegistry;
 import 'package:fushi_engine/media/video/strm_file.dart';
 import 'package:path/path.dart' as p;
 
@@ -425,7 +425,7 @@ void main() {
     VideoBookRow row(String videoPath, String subtitleUrl) => VideoBookRow(
       bookUid: 'video/sftp/1',
       title: 'ep1',
-      videoPath: videoPath,
+      videoPath: rootRegistry.toStored(videoPath),
       lastPositionMs: 0,
       currentEpisode: 0,
       delayMs: 0,

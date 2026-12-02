@@ -261,7 +261,9 @@ List<({String path, double score})> listLocalMusicVideoFiles(
 }) => <({String path, double score})>[
   for (final ({MusicVideoFileStamp file, double score}) c
       in musicVideoCandidatesFor(
-        collectMusicVideoFilesNear(File(track.path).parent.path),
+        collectMusicVideoFilesNear(
+          File(rootRegistry.readPath(track.path)).parent.path,
+        ),
         title: track.title,
         artist: track.artistCredit,
         limit: limit,
@@ -437,7 +439,7 @@ class MusicVideoService {
     final MusicTrackRow? track = await database.getMusicTrack(trackUid);
     if (track == null) return const <MusicLocalVideoMatch>[];
     final List<MusicLocalVideoMatch> out = <MusicLocalVideoMatch>[];
-    final String dir = File(track.path).parent.path;
+    final String dir = File(rootRegistry.readPath(track.path)).parent.path;
     final List<MusicReleaseVideoCandidate> release = musicReleaseVideosForDir(
       dir,
       await loadMusicReleases(database),
@@ -494,7 +496,7 @@ class MusicVideoService {
     }
     await database.putMusicVideoMatchCheck(
       trackUid: track.trackUid,
-      videoPath: video.path,
+      videoPath: rootRegistry.toStored(video.path),
       fileSizeBytes: video.size,
       fileModifiedAt: video.mtimeMs,
       checkedAt: _clock(),

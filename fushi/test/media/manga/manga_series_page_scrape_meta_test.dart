@@ -114,7 +114,7 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
         bookKey: _bookKey,
         title: '鬼滅の刃 1',
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: 3,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -154,7 +154,7 @@ Future<void> _scrapeItem(WidgetTester tester, _Fixture f) =>
               mediaType: MediaKind.epub.dbValue,
               entryKey: _bookUid,
               kind: MediaImageKind.backdrop.dbValue,
-              path: f.backdropPath,
+              path: rootRegistry.toStored(f.backdropPath),
             ),
           );
     });

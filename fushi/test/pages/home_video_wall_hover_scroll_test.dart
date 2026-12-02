@@ -117,7 +117,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>('video/w$i'),
           title: Value<String>('Wall Show $i'),
-          videoPath: Value<String>('/abs/wall_$i.mp4'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('/abs/wall_$i.mp4'),
+          ),
           lastPositionMs: const Value<int>(60000),
         ),
       );

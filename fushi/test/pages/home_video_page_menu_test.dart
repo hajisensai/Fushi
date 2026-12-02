@@ -301,8 +301,8 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(bookUid),
         title: Value(title),
-        videoPath: Value(video.path),
-        coverPath: Value(cover.path),
+        videoPath: Value(rootRegistry.toStored(video.path)),
+        coverPath: Value(rootRegistry.toStored(cover.path)),
         subtitleSource: Value(subtitle.path),
       ),
     );
@@ -355,10 +355,10 @@ void main() {
 
   Future<void> seedTaggedVideo() async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/1'),
         title: Value('My Episode'),
-        videoPath: Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
     );
     final int tagId = await db.createTag('Anime', 0xFF2196F3);
@@ -367,10 +367,10 @@ void main() {
 
   Future<int> seedVideoAndLooseTag() async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/1'),
         title: Value('My Episode'),
-        videoPath: Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
     );
     return db.createTag('Anime', 0xFF2196F3);
@@ -506,7 +506,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>(uid),
         title: const Value<String>(rawTitle),
-        videoPath: const Value<String>('/abs/dora.mkv'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/dora.mkv')),
         importedAt: Value<int>(DateTime.now().millisecondsSinceEpoch),
       ),
     );
@@ -589,8 +589,8 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/1'),
         title: const Value<String>('My Episode'),
-        videoPath: const Value<String>('/abs/ep1.mp4'),
-        coverPath: Value<String>(missingCover),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/ep1.mp4')),
+        coverPath: Value<StoredPath?>(rootRegistry.toStored(missingCover)),
       ),
     );
     await tester.pumpWidget(buildApp());
@@ -703,7 +703,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>(uid),
         title: const Value<String>('Recent One'),
-        videoPath: const Value<String>('/abs/recent.mkv'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/recent.mkv')),
         importedAt: Value<int>(DateTime.now().millisecondsSinceEpoch),
       ),
     );
@@ -852,10 +852,12 @@ void main() {
     // 画出来就是一个点了必然失败的按钮。这条用例是该门控的唯一行为级判据——
     // 上一条只能证明「桌面上会出现」，证明不了「没有本地文件时不出现」。
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/stream'),
         title: Value('Stream Episode'),
-        videoPath: Value('https://example.com/live/ep1.m3u8'),
+        videoPath: Value(
+          rootRegistry.toStored('https://example.com/live/ep1.m3u8'),
+        ),
       ),
     );
     await tester.pumpWidget(buildApp());
@@ -904,7 +906,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(bookUid),
           title: const Value('Liz'),
-          videoPath: Value(video.path),
+          videoPath: Value(rootRegistry.toStored(video.path)),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -951,10 +953,12 @@ void main() {
         <String, Future<String> Function()>{
           '流媒体（URL，无来源）': () async {
             await db.upsertVideoBook(
-              const VideoBooksCompanion(
+              VideoBooksCompanion(
                 bookUid: Value('video/stream'),
                 title: Value('Stream Episode'),
-                videoPath: Value('https://example.com/live/ep1.m3u8'),
+                videoPath: Value(
+                  rootRegistry.toStored('https://example.com/live/ep1.m3u8'),
+                ),
               ),
             );
             return 'video/stream';
@@ -1106,17 +1110,19 @@ void main() {
   group('视频卡「从视频画面选取」封面', () {
     testWidgets('本地 .mkv 出入口；蓝光分集虚拟路径不出', (WidgetTester tester) async {
       await db.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/mkv'),
           title: Value('Mkv Episode'),
-          videoPath: Value('/abs/ep1.mkv'),
+          videoPath: Value(rootRegistry.toStored('/abs/ep1.mkv')),
         ),
       );
       await db.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/bdep'),
           title: Value('Disc Episode'),
-          videoPath: Value('/abs/Disc/BDMV/PLAYLIST/00001.p03.mpls'),
+          videoPath: Value(
+            rootRegistry.toStored('/abs/Disc/BDMV/PLAYLIST/00001.p03.mpls'),
+          ),
         ),
       );
       await tester.pumpWidget(buildApp());
@@ -1146,10 +1152,10 @@ void main() {
     testWidgets('点入口挑帧并确认：原尺寸帧经手选封面落盘到该视频', (WidgetTester tester) async {
       resetAppOwnedVideoAssetDirs();
       await db.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/mkv'),
           title: Value('Mkv Episode'),
-          videoPath: Value('/abs/ep1.mkv'),
+          videoPath: Value(rootRegistry.toStored('/abs/ep1.mkv')),
         ),
       );
       final _CoverRecordingVideoBookRepository repo =
@@ -1351,17 +1357,17 @@ void main() {
 
   testWidgets('选择态点视频卡勾选 → 批量删除真删视频书', (WidgetTester tester) async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/1'),
         title: Value('Episode One'),
-        videoPath: Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/2'),
         title: Value('Episode Two'),
-        videoPath: Value('/abs/ep2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep2.mp4')),
       ),
     );
     await tester.pumpWidget(buildApp());
@@ -1652,17 +1658,17 @@ void main() {
 
   testWidgets('选择态批量打标签 → 真写视频标签映射', (WidgetTester tester) async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/1'),
         title: Value('Episode One'),
-        videoPath: Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
     );
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/2'),
         title: Value('Episode Two'),
-        videoPath: Value('/abs/ep2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep2.mp4')),
       ),
     );
     final int tagId = await db.createTag('Anime', 0xFF2196F3);

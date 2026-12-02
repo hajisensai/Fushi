@@ -338,7 +338,7 @@ class DriftWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
         totalBytes: Value(download.totalBytes),
         receivedBytes: Value(download.receivedBytes),
         state: download.state.name,
-        savedPath: Value(download.savedPath),
+        savedPath: Value(rootRegistry.toStoredNullable(download.savedPath)),
         startedAt: download.startedAt.millisecondsSinceEpoch,
       ),
     );
@@ -367,8 +367,8 @@ class DriftWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
             ? const Value<String>.absent()
             : Value<String>(state.name),
         savedPath: savedPath == null
-            ? const Value<String?>.absent()
-            : Value<String?>(savedPath),
+            ? const Value<StoredPath?>.absent()
+            : Value<StoredPath?>(rootRegistry.toStored(savedPath)),
       ),
     );
     _notify();
@@ -386,7 +386,7 @@ class DriftWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
         totalBytes: r.totalBytes,
         receivedBytes: r.receivedBytes,
         state: _downloadState(r.state),
-        savedPath: r.savedPath,
+        savedPath: rootRegistry.readPathNullable(r.savedPath),
       ),
   ];
 

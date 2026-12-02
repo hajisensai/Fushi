@@ -18,7 +18,7 @@ void main() {
           bookKey: 'Bk',
           title: 'Bk',
           epubPath: '/old/fushi_books/Bk/original.epub',
-          extractDir: '/old/fushi_books/Bk',
+          extractDir: rootRegistry.toStored('/old/fushi_books/Bk'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,
@@ -29,7 +29,7 @@ void main() {
       await db.updateEpubBookContentPaths(
         'Bk',
         epubPath: '/new/fushi_books/Bk/original.epub',
-        extractDir: '/new/fushi_books/Bk',
+        extractDir: rootRegistry.toStored('/new/fushi_books/Bk'),
         coverPath: '/new/fushi_books/Bk/cover.jpg',
       );
 
@@ -47,7 +47,7 @@ void main() {
           bookKey: 'Bk',
           title: 'Bk',
           epubPath: '/old/Bk.epub',
-          extractDir: '/old/Bk',
+          extractDir: rootRegistry.toStored('/old/Bk'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,
@@ -71,17 +71,17 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: 'Bk',
           alignmentFormat: 'srt',
-          alignmentPath: '/old/audiobooks/h/align.srt',
-          audioRoot: const Value('/old/audiobooks/h'),
+          alignmentPath: rootRegistry.toStored('/old/audiobooks/h/align.srt'),
+          audioRoot: Value(rootRegistry.toStored('/old/audiobooks/h')),
           audioPathsJson: const Value('["/old/audiobooks/h/a.mp3"]'),
         ),
       );
 
       await db.updateAudiobookPaths(
         'Bk',
-        audioRoot: '/new/audiobooks/h',
+        audioRoot: rootRegistry.toStored('/new/audiobooks/h'),
         audioPathsJson: '["/new/audiobooks/h/a.mp3"]',
-        alignmentPath: '/new/audiobooks/h/align.srt',
+        alignmentPath: rootRegistry.toStored('/new/audiobooks/h/align.srt'),
       );
 
       final row = await db.getAudiobookByBookKey('Bk');

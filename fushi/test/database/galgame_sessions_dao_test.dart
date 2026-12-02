@@ -19,8 +19,8 @@ void main() {
     GalgamesCompanion.insert(
       id: id,
       name: id,
-      exePath: '/games/$id/$id.exe',
-      workdir: '/games/$id',
+      exePath: rootRegistry.toStored('/games/$id/$id.exe'),
+      workdir: rootRegistry.toStored('/games/$id'),
       addedAt: 0,
     ),
   );
@@ -434,7 +434,7 @@ void main() {
 
     await db.setGalgamePlayStatus('a', 3); // 在玩
     await db.setGalgameCustomData('a', '{"userRating":8.5}');
-    await db.setGalgameCoverPath('a', '/covers/a.png');
+    await db.setGalgameCoverPath('a', rootRegistry.toStored('/covers/a.png'));
     await db.setGalgameScrapeResult(
       'a',
       primarySource: 'bgm',

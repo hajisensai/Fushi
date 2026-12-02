@@ -138,7 +138,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('v1'),
           title: const Value<String>('v1'),
-          videoPath: const Value<String>('/abs/v1.mp4'),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/v1.mp4')),
         ),
       );
       final int col = await db.createMediaCollection('Solo');
@@ -173,8 +173,8 @@ void main() {
         GalgamesCompanion.insert(
           id: 'g1',
           name: 'G1',
-          exePath: '/g/1.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/1.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );

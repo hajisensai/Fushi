@@ -377,7 +377,7 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
     if (ab.bookKey.isEmpty) continue;
     (audioPathsByBookKey[ab.bookKey] ??= <String>[]).addAll(
       AudiobookStorage.recordedAudioPaths(
-        audioRoot: ab.audioRoot,
+        audioRoot: rootRegistry.readPathNullable(ab.audioRoot),
         audioPathsJson: ab.audioPathsJson,
       ),
     );
@@ -392,7 +392,7 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
     (srtUidsByBookKey[srt.bookKey] ??= <String>[]).add(srt.uid);
     (audioPathsByBookKey[srt.bookKey] ??= <String>[]).addAll(
       AudiobookStorage.recordedAudioPaths(
-        audioRoot: srt.audioRoot,
+        audioRoot: rootRegistry.readPathNullable(srt.audioRoot),
         audioPathsJson: srt.audioPathsJson,
       ),
     );
@@ -402,7 +402,7 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
       StorageBookRef(
         id: row.bookKey,
         title: row.title,
-        extractDir: row.extractDir,
+        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
         persistKeys: <String>[
           row.bookKey,
           ...srtUidsByBookKey[row.bookKey] ?? const <String>[],
@@ -417,7 +417,7 @@ Future<List<StorageBookRef>> loadStorageBookRefs(FushiDatabase db) async {
         extractDir: '',
         persistKeys: <String>[srt.uid],
         audioPaths: AudiobookStorage.recordedAudioPaths(
-          audioRoot: srt.audioRoot,
+          audioRoot: rootRegistry.readPathNullable(srt.audioRoot),
           audioPathsJson: srt.audioPathsJson,
         ),
         standaloneSubtitleBook: true,

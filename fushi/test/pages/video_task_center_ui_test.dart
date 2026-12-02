@@ -52,7 +52,7 @@ VideoPendingScrapeWork _pending(int index, {VideoScrapePendingNote? note}) =>
           VideoBookRow(
             bookUid: 'video-$index',
             title: 'Unmatched video $index',
-            videoPath: '/videos/video-$index.mkv',
+            videoPath: rootRegistry.toStored('/videos/video-$index.mkv'),
             lastPositionMs: 0,
             currentEpisode: 0,
             delayMs: 0,

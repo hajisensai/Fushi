@@ -1,7 +1,7 @@
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:fushi_core/fushi_core.dart' show MusicTrackRow;
+import 'package:fushi_core/fushi_core.dart' show MusicTrackRow, rootRegistry;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/music/music_unified_search.dart';
@@ -448,9 +448,9 @@ void main() {
   });
 
   group('歌曲行的菜单入口', () {
-    const MusicTrackRow localTrack = MusicTrackRow(
+    final MusicTrackRow localTrack = MusicTrackRow(
       trackUid: 'lt1',
-      path: '/m/local.flac',
+      path: rootRegistry.toStored('/m/local.flac'),
       title: 'Local Song',
       isLossless: true,
       fileMtimeAt: 1,
@@ -481,7 +481,7 @@ void main() {
     testWidgets('本地曲目：行尾「⋯」触屏可开菜单，整行右键给播放 / 曲目详情', (WidgetTester tester) async {
       await pumpSongs(
         tester,
-        local: const MusicSearchLocalItems(tracks: <MusicTrackRow>[localTrack]),
+        local: MusicSearchLocalItems(tracks: <MusicTrackRow>[localTrack]),
       );
       final Finder row = find.byKey(
         const ValueKey<String>('music-search-song-local-lt1'),

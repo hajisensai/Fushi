@@ -25,7 +25,7 @@ EpubBooksCompanion _book({
     bookKey: title,
     title: title,
     epubPath: '/tmp/$title.epub',
-    extractDir: '/tmp/$title',
+    extractDir: rootRegistry.toStored('/tmp/$title'),
     chapterCount: 3,
     chaptersJson: '[{"characters": 1000}, {"characters": 2000}]',
     tocJson: const Value('[{"title": "big toc"}]'),

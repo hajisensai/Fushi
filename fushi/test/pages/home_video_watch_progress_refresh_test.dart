@@ -134,7 +134,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title),
-      videoPath: Value<String>('/abs/$title.mp4'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
       lastPositionMs: Value<int>(positionMs),
       completedAt: Value<DateTime?>(completed ? DateTime.now() : null),
       lastPlayedAt: Value<int?>(lastPlayedAt),
@@ -250,7 +250,10 @@ void main() {
     expect(nextUpText(cid, 2), findsOneWidget);
 
     // 直接改库但只动封面列：进度信号不发，卡片维持原样（防自愈回写重刷环）。
-    await db.updateVideoBookCover('video/ps-ep2', '/abs/cover.jpg');
+    await db.updateVideoBookCover(
+      'video/ps-ep2',
+      rootRegistry.toStored('/abs/cover.jpg'),
+    );
     await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
     expect(nextUpText(cid, 2), findsOneWidget);

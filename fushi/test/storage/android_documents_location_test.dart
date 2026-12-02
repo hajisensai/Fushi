@@ -132,7 +132,9 @@ void main() {
             bookKey: 'Bk',
             title: 'Bk',
             epubPath: p.join(documentsRoot.path, 'fushi_books', 'Bk', 'o.epub'),
-            extractDir: p.join(documentsRoot.path, 'fushi_books', 'Bk'),
+            extractDir: rootRegistry.toStored(
+              p.join(documentsRoot.path, 'fushi_books', 'Bk'),
+            ),
             chapterCount: 1,
             chaptersJson: '["c"]',
             importedAt: 0,
@@ -149,7 +151,9 @@ void main() {
     Future<String> extractDirInDb() async {
       final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
       try {
-        return (await db.getAllEpubBooks()).single.extractDir;
+        return rootRegistry.readPathOrEmpty(
+          (await db.getAllEpubBooks()).single.extractDir,
+        );
       } finally {
         await db.close();
       }

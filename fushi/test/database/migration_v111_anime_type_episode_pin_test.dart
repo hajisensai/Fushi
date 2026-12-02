@@ -102,10 +102,12 @@ void main() {
       // 内存库默认不开外键；最后一段要验 FK 级联。
       await db.customStatement('PRAGMA foreign_keys = ON');
       await db.upsertVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value<String>('f'),
           title: Value<String>('Show 03'),
-          videoPath: Value<String>('D:/Show/Show 03.mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('D:/Show/Show 03.mkv'),
+          ),
         ),
       );
       final int collectionId = await db.createMediaCollection(

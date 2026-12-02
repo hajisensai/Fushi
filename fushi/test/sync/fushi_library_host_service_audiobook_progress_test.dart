@@ -24,7 +24,7 @@ Future<void> _seedHostAudiobook(FushiDatabase db, String bookKey) =>
       AudiobooksCompanion.insert(
         bookKey: bookKey,
         alignmentFormat: 'srt',
-        alignmentPath: '/tmp/$bookKey.srt',
+        alignmentPath: rootRegistry.toStored('/tmp/$bookKey.srt'),
       ),
     );
 

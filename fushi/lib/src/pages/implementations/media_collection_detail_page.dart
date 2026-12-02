@@ -677,7 +677,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     ];
     final List<String> localKeys = collectionGroupKeysForPaths(<String>[
       for (final CollectionEpisodeSlot slot in localSlots)
-        slot.local!.videoPath,
+        rootRegistry.readPathOrEmpty(slot.local!.videoPath),
     ]);
     final Map<String, String> groupKeys = <String, String>{
       for (final CollectionEpisodeSlot slot in episodeSlots)
@@ -735,9 +735,13 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           .where(
             (VideoMetadataImageRow row) =>
                 row.kind == VideoMetadataImageKind.cover.name &&
-                row.localPath?.isNotEmpty == true,
+                rootRegistry.readPathNullable(row.localPath)?.isNotEmpty ==
+                    true,
           )
-          .map((VideoMetadataImageRow row) => row.localPath!)
+          .map(
+            (VideoMetadataImageRow row) =>
+                rootRegistry.readPath(row.localPath!),
+          )
           .firstOrNull;
       _canonicalCoverRemoteUrl = canonicalImages
           .where(
@@ -750,10 +754,11 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       _backdropSources = <String>{
         for (final VideoMetadataImageRow row in canonicalImages)
           if (row.kind == VideoMetadataImageKind.backdrop.name &&
-              row.localPath?.isNotEmpty == true)
-            row.localPath!,
+              rootRegistry.readPathNullable(row.localPath)?.isNotEmpty == true)
+            rootRegistry.readPath(row.localPath!),
         for (final MediaImageRow row in imageRows)
-          if (row.kind == MediaImageKind.backdrop.dbValue) row.path,
+          if (row.kind == MediaImageKind.backdrop.dbValue)
+            rootRegistry.readPath(row.path),
         for (final VideoMetadataImageRow row in canonicalImages)
           if (row.kind == VideoMetadataImageKind.backdrop.name &&
               row.remoteUrl.isNotEmpty)
@@ -763,9 +768,13 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           .where(
             (VideoMetadataImageRow row) =>
                 row.kind == VideoMetadataImageKind.logo.name &&
-                row.localPath?.isNotEmpty == true,
+                rootRegistry.readPathNullable(row.localPath)?.isNotEmpty ==
+                    true,
           )
-          .map((VideoMetadataImageRow row) => row.localPath!)
+          .map(
+            (VideoMetadataImageRow row) =>
+                rootRegistry.readPath(row.localPath!),
+          )
           .firstOrNull;
       _logoRemoteUrl = canonicalImages
           .where(
@@ -778,8 +787,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       for (final MediaImageRow row in imageRows) {
         if (_logoPath == null &&
             row.kind == MediaImageKind.logo.dbValue &&
-            row.path.isNotEmpty) {
-          _logoPath = row.path;
+            rootRegistry.readPath(row.path).isNotEmpty) {
+          _logoPath = rootRegistry.readPath(row.path);
           break;
         }
       }
@@ -1391,8 +1400,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     if (_members.isEmpty) return null;
     for (final String? candidate in <String?>[
-      _members[_continueIndex].coverPath,
-      for (final VideoBookRow row in _members) row.coverPath,
+      rootRegistry.readPathNullable(_members[_continueIndex].coverPath),
+      for (final VideoBookRow row in _members)
+        rootRegistry.readPathNullable(row.coverPath),
     ]) {
       switch (_coverExists.lookupOptional(candidate)) {
         case null:
@@ -2701,7 +2711,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
               separatorBuilder: (_, __) => SizedBox(width: tokens.spacing.card),
               itemBuilder: (BuildContext context, int index) {
                 final VideoMetadataExtraRow extra = extras[index];
-                final String? thumb = extra.thumbnailPath ?? extra.thumbnailUrl;
+                final String? thumb =
+                    rootRegistry.readPathNullable(extra.thumbnailPath) ??
+                    extra.thumbnailUrl;
                 return SizedBox(
                   width: 300,
                   child: FushiCard(
@@ -3018,7 +3030,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     }
     return VideoSpecsInlineLine(
       service: widget.videoSpecs,
-      filePath: local?.videoPath,
+      filePath: rootRegistry.readPathNullable(local?.videoPath),
     );
   }
 
@@ -3618,7 +3630,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     if (local == null) return;
     final bool revealed = await revealFirstOf(
       localVideoFileCandidates(
-        videoPath: local.videoPath,
+        videoPath: rootRegistry.readPathOrEmpty(local.videoPath),
         playlistJson: local.playlistJson,
       ),
     );
@@ -3693,7 +3705,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 规格是**文件级**事实，所以入口挂在集上而不是作品上——同一合集里各集的分辨率、
   /// 音轨完全可以不同，作品级摆一份规格是在骗人。
   Future<void> _showEpisodeMediaInfo(CollectionEpisodeSlot episode) async {
-    final String? path = episode.local?.videoPath;
+    final String? path = rootRegistry.readPathNullable(
+      episode.local?.videoPath,
+    );
     if (path == null || path.isEmpty) return;
     await showAppDialog<void>(
       context: context,
@@ -3905,7 +3919,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           FushiIcons.imageSearch,
           t.video_cover_online_search,
         ),
-      if (_collection.coverPath?.isNotEmpty ?? false)
+      if (rootRegistry.readPathNullable(_collection.coverPath)?.isNotEmpty ??
+          false)
         action(
           _CollectionManageAction.resetCover,
           FushiIcons.undo,

@@ -75,10 +75,12 @@ void main() {
       GalgamesCompanion.insert(
         id: gameId,
         name: 'Game One',
-        exePath: exePath,
-        workdir: p.dirname(exePath),
+        exePath: rootRegistry.toStored(exePath),
+        workdir: rootRegistry.toStored(p.dirname(exePath)),
         addedAt: 1,
-        coverPath: Value<String?>(p.join(covers, '$gameId.png')),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(p.join(covers, '$gameId.png')),
+        ),
       ),
     );
     await db.upsertGalgameSource(
@@ -137,7 +139,7 @@ void main() {
         bookKey: 'Bk',
         title: 'Bk',
         epubPath: 'x',
-        extractDir: 'y',
+        extractDir: rootRegistry.toStored('y'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,
@@ -553,10 +555,12 @@ void main() {
       GalgamesCompanion.insert(
         id: 'G2',
         name: 'Game Two',
-        exePath: r'D:\games\g2\g2.exe',
-        workdir: r'D:\games\g2',
+        exePath: rootRegistry.toStored(r'D:\games\g2\g2.exe'),
+        workdir: rootRegistry.toStored(r'D:\games\g2'),
         addedAt: 2,
-        coverPath: Value<String?>(p.join(s.coversRoot, 'G2.png')),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(p.join(s.coversRoot, 'G2.png')),
+        ),
       ),
     );
     final String zip = p.join(src.path, 'merge.zip');
@@ -575,10 +579,12 @@ void main() {
       GalgamesCompanion.insert(
         id: 'T1',
         name: 'Game One (local)',
-        exePath: r'E:\gal\one\one.exe',
-        workdir: r'E:\gal\one',
+        exePath: rootRegistry.toStored(r'E:\gal\one\one.exe'),
+        workdir: rootRegistry.toStored(r'E:\gal\one'),
         addedAt: 9,
-        coverPath: Value<String?>(p.join(curCovers, 'T1.jpg')),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(p.join(curCovers, 'T1.jpg')),
+        ),
       ),
     );
     await seed.upsertGalgameSource(

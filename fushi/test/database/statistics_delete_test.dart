@@ -655,8 +655,8 @@ void main() {
         GalgamesCompanion.insert(
           id: id,
           name: id,
-          exePath: '/g/$id.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/$id.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );
@@ -751,8 +751,8 @@ void main() {
         GalgamesCompanion.insert(
           id: id,
           name: 'exe-$id',
-          exePath: '/g/$id.exe',
-          workdir: '/g',
+          exePath: rootRegistry.toStored('/g/$id.exe'),
+          workdir: rootRegistry.toStored('/g'),
           addedAt: 0,
         ),
       );

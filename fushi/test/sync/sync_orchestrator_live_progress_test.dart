@@ -41,7 +41,7 @@ Future<void> _seedBook(FushiDatabase db, String title) => db.insertEpubBook(
     bookKey: title,
     title: title,
     epubPath: '/tmp/$title.epub',
-    extractDir: '/tmp/$title',
+    extractDir: rootRegistry.toStored('/tmp/$title'),
     chapterCount: 1,
     chaptersJson: '["ch1"]',
     importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -102,7 +102,7 @@ Future<void> _seedHostVideo(
     VideoBooksCompanion.insert(
       bookUid: uid,
       title: title,
-      videoPath: videoFile.path,
+      videoPath: rootRegistry.toStored(videoFile.path),
     ),
   );
 }
@@ -114,7 +114,7 @@ Future<void> _seedHostAudiobook(FushiDatabase db, String bookKey) async {
     AudiobooksCompanion.insert(
       bookKey: bookKey,
       alignmentFormat: 'srt',
-      alignmentPath: '/tmp/$bookKey.srt',
+      alignmentPath: rootRegistry.toStored('/tmp/$bookKey.srt'),
     ),
   );
   await db.upsertSrtBook(
@@ -122,7 +122,7 @@ Future<void> _seedHostAudiobook(FushiDatabase db, String bookKey) async {
       uid: 'srt-$bookKey',
       title: bookKey,
       bookKey: Value(bookKey),
-      srtPath: '/tmp/$bookKey.srt',
+      srtPath: rootRegistry.toStored('/tmp/$bookKey.srt'),
       importedAt: 0,
     ),
   );
@@ -707,7 +707,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/v1',
             title: 'V1',
-            videoPath: '/tmp/v1.mp4',
+            videoPath: rootRegistry.toStored('/tmp/v1.mp4'),
             lastPositionMs: const Value(600000),
           ),
         );
@@ -761,7 +761,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/v2',
             title: 'V2',
-            videoPath: '/tmp/v2.mp4',
+            videoPath: rootRegistry.toStored('/tmp/v2.mp4'),
             lastPositionMs: const Value(100000),
           ),
         );
@@ -982,7 +982,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-uid-1',
           title: 'Standalone SRT',
-          srtPath: '/tmp/standalone.srt',
+          srtPath: rootRegistry.toStored('/tmp/standalone.srt'),
           importedAt: 0,
         ),
       );
@@ -1042,14 +1042,16 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: webUid,
           title: 'The Wild Robot',
-          videoPath: 'https://www.netflix.com/watch/81731212',
+          videoPath: rootRegistry.toStored(
+            'https://www.netflix.com/watch/81731212',
+          ),
         ),
       );
       await hostDb.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: strmUid,
           title: 'Live',
-          videoPath: strm.path,
+          videoPath: rootRegistry.toStored(strm.path),
         ),
       );
       for (final String uid in <String>[webUid, strmUid]) {
@@ -1066,7 +1068,9 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: webUid,
           title: 'The Wild Robot',
-          videoPath: 'https://www.netflix.com/watch/81731212',
+          videoPath: rootRegistry.toStored(
+            'https://www.netflix.com/watch/81731212',
+          ),
           lastPositionMs: const Value(100000),
         ),
       );
@@ -1074,7 +1078,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: strmUid,
           title: 'Live',
-          videoPath: '/tmp/live.strm',
+          videoPath: rootRegistry.toStored('/tmp/live.strm'),
           lastPositionMs: const Value(100000),
         ),
       );
@@ -1137,14 +1141,16 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: webUid,
           title: 'Web',
-          videoPath: 'https://www.netflix.com/watch/81731212',
+          videoPath: rootRegistry.toStored(
+            'https://www.netflix.com/watch/81731212',
+          ),
         ),
       );
       await hostDb.upsertVideoBook(
         VideoBooksCompanion.insert(
           bookUid: strmUid,
           title: 'Strm',
-          videoPath: strm.path,
+          videoPath: rootRegistry.toStored(strm.path),
         ),
       );
       final FushiDatabase localDb = _memDb();
@@ -1199,7 +1205,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/series',
           title: 'Series',
-          videoPath: ep0.path,
+          videoPath: rootRegistry.toStored(ep0.path),
           // 第 2 集在 host 本机也只是个地址：闸门只认 DB 行，不认媒体字节。
           playlistJson: Value<String?>(
             jsonEncode(<Map<String, Object?>>[
@@ -1267,7 +1273,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: 'Push',
-          videoPath: strm.path,
+          videoPath: rootRegistry.toStored(strm.path),
         ),
       );
       final FushiDatabase localDb = _memDb();
@@ -1382,7 +1388,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/d2',
             title: 'D2',
-            videoPath: '/tmp/d2.mp4',
+            videoPath: rootRegistry.toStored('/tmp/d2.mp4'),
           ),
         );
 
@@ -1602,7 +1608,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/fork',
             title: 'Fork Episode',
-            videoPath: '/tmp/fork.mp4',
+            videoPath: rootRegistry.toStored('/tmp/fork.mp4'),
             lastPositionMs: const Value(800000),
           ),
         );
@@ -1893,7 +1899,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/run',
           title: 'VRun',
-          videoPath: '/tmp/vrun.mp4',
+          videoPath: rootRegistry.toStored('/tmp/vrun.mp4'),
           lastPositionMs: const Value(450000),
         ),
       );

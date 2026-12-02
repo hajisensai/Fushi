@@ -20,7 +20,7 @@ VideoBookRow _row(
 }) => VideoBookRow(
   bookUid: uid,
   title: uid,
-  videoPath: videoPath ?? '/media/Show/$uid.mkv',
+  videoPath: rootRegistry.toStored(videoPath ?? '/media/Show/$uid.mkv'),
   subtitleSource: subtitleSource,
   lastPlayedAt: lastPlayedAt,
   lastPositionMs: 0,

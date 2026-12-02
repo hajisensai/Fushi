@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart';
+// 旧路径改写器的 [PathValueShape] 在 path_rebase_coverage.dart（随 D2-app 删除）。
+import 'package:fushi_core/fushi_core.dart' hide PathValueShape;
 import 'package:path/path.dart' as p;
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
@@ -1293,6 +1294,17 @@ class DataRootMigrator {
 
   /// epub_books：epubPath / extractDir / coverPath。前者与 coverPath 按声明其实不是
   /// 数据根内路径（裸文件名 / 相对 href），改写是防御性 no-op，保留调用与历史行为一致。
+  /// 编码 / JSON 路径列（[PathValueConverter]）的行值是**解析后**的本机形态；裸 SQL 写回前
+  /// 换回库内形态（[storeRawPathColumns]）。
+  static String? _storedJson(
+    FushiDatabase db,
+    String table,
+    String column,
+    String? value,
+  ) =>
+      storeRawPathColumns(db, table, <String, Object?>{column: value})[column]
+          as String?;
+
   static Future<void> _rebaseEpubBooks(
     FushiDatabase db,
     DocumentsPathRebaser docs,
@@ -1301,7 +1313,9 @@ class DataRootMigrator {
       await db.updateEpubBookContentPaths(
         b.bookKey,
         epubPath: docs.rebase(b.epubPath),
-        extractDir: docs.rebase(b.extractDir),
+        extractDir: rootRegistry.toStoredNullable(
+          docs.rebase(b.extractDir?.encode() ?? ''),
+        ),
         coverPath: docs.rebaseNullable(b.coverPath),
       );
     }
@@ -1315,9 +1329,13 @@ class DataRootMigrator {
     for (final AudiobookRow a in await db.getAllAudiobooks()) {
       await db.updateAudiobookPaths(
         a.bookKey,
-        audioRoot: docs.rebaseNullable(a.audioRoot),
+        audioRoot: rootRegistry.toStoredNullable(
+          docs.rebaseNullable(a.audioRoot?.encode()),
+        ),
         audioPathsJson: _rebaseJsonStringList(a.audioPathsJson, docs),
-        alignmentPath: docs.rebase(a.alignmentPath),
+        alignmentPath: rootRegistry.toStoredNullable(
+          docs.rebase(a.alignmentPath?.encode() ?? ''),
+        ),
       );
     }
   }
@@ -1333,10 +1351,15 @@ class DataRootMigrator {
         'audio_root = ?, audio_paths_json = ?, srt_path = ?, cover_path = ? '
         'WHERE id = ?',
         <Object?>[
-          docs.rebaseNullable(s.audioRoot),
-          _rebaseJsonStringList(s.audioPathsJson, docs),
-          docs.rebase(s.srtPath),
-          docs.rebaseNullable(s.coverPath),
+          docs.rebaseNullable(s.audioRoot?.encode()),
+          _storedJson(
+            db,
+            'srt_books',
+            'audio_paths_json',
+            _rebaseJsonStringList(s.audioPathsJson, docs),
+          ),
+          docs.rebase((s.srtPath?.encode() ?? '')),
+          docs.rebaseNullable(s.coverPath?.encode()),
           s.id,
         ],
       );
@@ -1354,17 +1377,17 @@ class DataRootMigrator {
     DocumentsPathRebaser docs,
   ) async {
     for (final VideoBookRow v in await db.allVideoBooks()) {
-      final String newVideoPath = docs.rebase(v.videoPath);
+      final String newVideoPath = docs.rebase((v.videoPath?.encode() ?? ''));
       final String? newPlaylist = _rebasePlaylistJson(v.playlistJson, docs);
-      final String? newCover = docs.rebaseNullable(v.coverPath);
+      final String? newCover = docs.rebaseNullable(v.coverPath?.encode());
       final String? newSubtitle = rebaseSubtitleSource(v.subtitleSource, docs);
       final String? newSecondary = rebaseSubtitleSource(
         v.secondarySubtitleSource,
         docs,
       );
-      if (newVideoPath == v.videoPath &&
+      if (newVideoPath == (v.videoPath?.encode() ?? '') &&
           newPlaylist == v.playlistJson &&
-          newCover == v.coverPath &&
+          newCover == v.coverPath?.encode() &&
           newSubtitle == v.subtitleSource &&
           newSecondary == v.secondarySubtitleSource) {
         continue;
@@ -1375,10 +1398,15 @@ class DataRootMigrator {
         'WHERE book_uid = ?',
         <Object?>[
           newVideoPath,
-          newPlaylist,
+          _storedJson(db, 'video_books', 'playlist_json', newPlaylist),
           newCover,
-          newSubtitle,
-          newSecondary,
+          _storedJson(db, 'video_books', 'subtitle_source', newSubtitle),
+          _storedJson(
+            db,
+            'video_books',
+            'secondary_subtitle_source',
+            newSecondary,
+          ),
           v.bookUid,
         ],
       );
@@ -1452,8 +1480,8 @@ class DataRootMigrator {
     DocumentsPathRebaser docs,
   ) async {
     for (final GalgameRow g in await db.getAllGalgames()) {
-      final String? newCover = docs.rebaseNullable(g.coverPath);
-      if (newCover == g.coverPath) continue;
+      final String? newCover = docs.rebaseNullable(g.coverPath?.encode());
+      if (newCover == g.coverPath?.encode()) continue;
       await db.customStatement(
         'UPDATE galgames SET cover_path = ? WHERE id = ?',
         <Object?>[newCover, g.id],
@@ -1470,8 +1498,8 @@ class DataRootMigrator {
     DocumentsPathRebaser docs,
   ) async {
     for (final MusicAlbumRow a in await db.listAllMusicAlbumsForPathRebase()) {
-      final String? newCover = docs.rebaseNullable(a.coverPath);
-      if (newCover == a.coverPath) continue;
+      final String? newCover = docs.rebaseNullable(a.coverPath?.encode());
+      if (newCover == a.coverPath?.encode()) continue;
       await db.customStatement(
         'UPDATE music_albums SET cover_path = ? WHERE album_uid = ?',
         <Object?>[newCover, a.albumUid],
@@ -1489,12 +1517,16 @@ class DataRootMigrator {
     DocumentsPathRebaser docs,
   ) async {
     for (final MusicTrackRow t in await db.select(db.musicTracks).get()) {
-      final String newPath = docs.rebase(t.path);
-      if (newPath == t.path) continue;
+      final String newPath = docs.rebase(t.path.encode());
+      if (newPath == t.path.encode()) continue;
       // 路径键跟着改（v145）：扫描落库按它认出「库里已有的同一个文件」。
       await db.customStatement(
         'UPDATE music_tracks SET path = ?, path_key = ? WHERE track_uid = ?',
-        <Object?>[newPath, musicTrackPathKey(newPath), t.trackUid],
+        <Object?>[
+          newPath,
+          musicTrackStoredPathKey(StoredPath.parse(newPath)),
+          t.trackUid,
+        ],
       );
     }
   }
@@ -1508,8 +1540,8 @@ class DataRootMigrator {
     DocumentsPathRebaser docs,
   ) async {
     for (final MediaCollectionRow c in await db.getAllMediaCollections()) {
-      final String? newCover = docs.rebaseNullable(c.coverPath);
-      if (newCover == c.coverPath) continue;
+      final String? newCover = docs.rebaseNullable(c.coverPath?.encode());
+      if (newCover == c.coverPath?.encode()) continue;
       await db.customStatement(
         'UPDATE media_collections SET cover_path = ? WHERE id = ?',
         <Object?>[newCover, c.id],
@@ -1531,8 +1563,10 @@ class DataRootMigrator {
         c.id,
       );
       if (meta == null) continue;
-      final String? newBackdrop = docs.rebaseNullable(meta.backdropPath);
-      if (newBackdrop == meta.backdropPath) continue;
+      final String? newBackdrop = docs.rebaseNullable(
+        meta.backdropPath?.encode(),
+      );
+      if (newBackdrop == meta.backdropPath?.encode()) continue;
       await db.customStatement(
         'UPDATE collection_scrape_meta SET backdrop_path = ? '
         'WHERE collection_id = ?',
@@ -1550,8 +1584,8 @@ class DataRootMigrator {
     DocumentsPathRebaser docs,
   ) async {
     for (final MediaImageRow row in await db.getAllMediaImages()) {
-      final String? newPath = docs.rebaseNullable(row.path);
-      if (newPath == null || newPath == row.path) continue;
+      final String? newPath = docs.rebaseNullable(row.path.encode());
+      if (newPath == null || newPath == row.path.encode()) continue;
       await db.customStatement(
         'UPDATE media_images SET path = ? WHERE id = ?',
         <Object?>[newPath, row.id],
@@ -1568,8 +1602,8 @@ class DataRootMigrator {
     DocumentsPathRebaser docs,
   ) async {
     for (final ItemImageRow row in await db.getAllItemImages()) {
-      final String? newPath = docs.rebaseNullable(row.path);
-      if (newPath == null || newPath == row.path) continue;
+      final String? newPath = docs.rebaseNullable(row.path.encode());
+      if (newPath == null || newPath == row.path.encode()) continue;
       await db.customStatement(
         'UPDATE item_images SET path = ? WHERE media_type = ? '
         'AND entry_key = ? AND kind = ? AND position = ?',
@@ -1700,8 +1734,8 @@ class DataRootMigrator {
   ) async {
     for (final CollectionRelationRow r
         in await db.getAllCollectionRelations()) {
-      final String? newCover = docs.rebaseNullable(r.coverPath);
-      if (newCover == r.coverPath) continue;
+      final String? newCover = docs.rebaseNullable(r.coverPath?.encode());
+      if (newCover == r.coverPath?.encode()) continue;
       await db.customStatement(
         'UPDATE collection_relations SET cover_path = ? WHERE id = ?',
         <Object?>[newCover, r.id],

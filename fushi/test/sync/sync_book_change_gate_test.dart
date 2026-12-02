@@ -137,7 +137,7 @@ class _Device {
         bookKey: title,
         title: title,
         epubPath: '$title.epub',
-        extractDir: extract.path,
+        extractDir: rootRegistry.toStored(extract.path),
         chapterCount: 1,
         chaptersJson: _chapters,
         importedAt: 1,

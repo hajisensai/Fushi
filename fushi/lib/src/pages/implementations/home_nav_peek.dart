@@ -106,7 +106,8 @@ import 'package:fushi_core/fushi_core.dart'
         VideoMetadataWorkRow,
         VideoDownloadJobRow,
         VideoFileSpecRow,
-        kActivityMediaVideo;
+        kActivityMediaVideo,
+        rootRegistry;
 import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDeckSummary;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show Dictionary, DictionarySearchResult, JapaneseLanguage;
@@ -140,6 +141,8 @@ import 'package:fushi_engine/stats/stat_facts.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:transparent_image/transparent_image.dart';
 import 'package:fushi/src/media/media_source.dart';
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 /// 速览卡最多列几个「最近」条目。
 const int _kPeekRecentCount = 4;
@@ -697,7 +700,7 @@ Future<NavPeekFeed> _loadVideos({
   }
 
   ImageProvider? localCover(VideoBookRow v) {
-    final String? cover = v.coverPath;
+    final String? cover = rootRegistry.readPathNullable(v.coverPath);
     return cover == null || cover.isEmpty || !File(cover).existsSync()
         ? null
         : resolveMediaCoverImage(kind: MediaKind.video, localPath: cover);
@@ -1255,7 +1258,7 @@ Future<ImageProvider?> _videoCollectionCover(
   for (final String kind in const <String>['cover', 'poster']) {
     for (final VideoMetadataImageRow row in images) {
       if (row.kind != kind) continue;
-      final String? local = row.localPath;
+      final String? local = rootRegistry.readPathNullable(row.localPath);
       if (local != null && local.isNotEmpty && File(local).existsSync()) {
         return resizedFileImage(File(local));
       }
@@ -1403,10 +1406,11 @@ Future<AdaptiveNavPeekData> _loadHome({
   ];
 
   // 视频进度条要总时长：只查要显示的本地文件（首页同一张探测缓存表）。
-  final Map<String, VideoFileSpecRow> specs = await db
-      .videoFileSpecsByPath(<String>[
+  final Map<String, VideoFileSpecRow> specs =
+      await videoFileSpecsByLocalPath(db, <String>[
         for (final HomeContinueUnit u in shown)
-          if (u is HomeContinueVideoUnit) u.row.videoPath,
+          if (u is HomeContinueVideoUnit)
+            rootRegistry.readPathOrEmpty(u.row.videoPath),
       ]);
   // 合集卡用合集自己的封面（与视频库合集卡同一条链），只查要显示的几个。
   final Map<int, ImageProvider> collectionCovers = <int, ImageProvider>{};
@@ -1496,7 +1500,12 @@ Future<AdaptiveNavPeekData> _loadHome({
             : collectionCovers[cid];
         return AdaptiveNavPeekEntry(
           title: unit.displayTitle,
-          cover: collectionCover ?? localCover(MediaKind.video, row.coverPath),
+          cover:
+              collectionCover ??
+              localCover(
+                MediaKind.video,
+                rootRegistry.readPathNullable(row.coverPath),
+              ),
           blurCover:
               nsfw(MediaNsfwTarget.video(row.bookUid)) ||
               (collectionCover != null &&

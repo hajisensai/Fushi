@@ -82,7 +82,7 @@ void main() {
           otherEpisodes: const Value('[[313836,50]]'),
           isDeprecated: const Value(true),
           fileState: const Value(5),
-          filePath: const Value('/v/Bleach S17E44.mkv'),
+          filePath: Value(rootRegistry.toStored('/v/Bleach S17E44.mkv')),
           resolvedAt: const Value(2000),
           updatedAt: const Value(4000),
         ),
@@ -235,13 +235,13 @@ void main() {
     );
     addTearDown(fresh.close);
     await fresh.upsertAnidbFileIdentity(
-      const AnidbFileIdentitiesCompanion(
+      AnidbFileIdentitiesCompanion(
         ed2k: Value('0123456789abcdef0123456789abcdef'),
         fileSize: Value(1),
         anidbFileId: Value(200),
         anidbAnimeId: Value(100),
         anidbEpisodeId: Value(300),
-        filePath: Value('/v/Show.mkv'),
+        filePath: Value(rootRegistry.toStored('/v/Show.mkv')),
         resolvedAt: Value(1),
         updatedAt: Value(1),
       ),

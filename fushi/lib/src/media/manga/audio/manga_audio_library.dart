@@ -187,7 +187,9 @@ Future<MangaAudioRegistration?> loadMangaAudio(
 ) async {
   final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
   if (row == null || row.alignmentFormat != kMangaAlignmentFormat) return null;
-  final File manifestFile = File(row.alignmentPath);
+  final File manifestFile = File(
+    rootRegistry.readPathOrEmpty(row.alignmentPath),
+  );
   final MangaRenderManifest? manifest = await MangaRenderManifest.load(
     manifestFile,
   );
@@ -274,7 +276,9 @@ Future<MangaAudioManifestCheck> checkMangaAudioManifest(
   int? volumePages;
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   if (row != null) {
-    final File mangaJson = File(p.join(row.extractDir, row.epubPath));
+    final File mangaJson = File(
+      p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+    );
     if (await mangaJson.exists()) {
       MokuroPayload? payload;
       try {
@@ -335,7 +339,7 @@ Future<MangaAudioImportResult> importMangaAudioManifest(
 
 /// [row] 是不是一份真的登记（`ensureAudiobookRow` 建出的空行不算）。
 bool audiobookRowHasRegistration(AudiobookRow row) =>
-    row.alignmentPath.isNotEmpty ||
+    rootRegistry.readPathOrEmpty(row.alignmentPath).isNotEmpty ||
     row.audioRoot != null ||
     (row.audioPathsJson != null && row.audioPathsJson != '[]');
 
@@ -435,10 +439,14 @@ Future<void> restoreAudiobookRegistration(
       await db.patchAudiobook(
         bookKey,
         AudiobooksCompanion(
-          audioRoot: Value<String?>(snapshot['audioRoot'] as String?),
+          audioRoot: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(snapshot['audioRoot'] as String?),
+          ),
           audioPathsJson: Value<String?>(snapshot['audioPathsJson'] as String?),
           alignmentFormat: Value<String>('${snapshot['alignmentFormat']}'),
-          alignmentPath: Value<String>('${snapshot['alignmentPath']}'),
+          alignmentPath: Value<StoredPath?>(
+            rootRegistry.toStored('${snapshot['alignmentPath']}'),
+          ),
         ),
       );
       await db.replaceCuesForBook(bookKey, cues);

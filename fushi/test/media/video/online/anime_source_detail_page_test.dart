@@ -458,7 +458,11 @@ void main() {
       ))!;
       expect(rows.length, 2);
       expect(
-        rows.every((VideoBookRow r) => isAnimeSourceVideoPath(r.videoPath)),
+        rows.every(
+          (VideoBookRow r) => isAnimeSourceVideoPath(
+            rootRegistry.readPathNullable(r.videoPath),
+          ),
+        ),
         isTrue,
       );
       expect(addButton(), findsNothing);
@@ -486,9 +490,11 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: episodeId(url),
           title: 'Episode',
-          videoPath: downloaded
-              ? '${root.path}${Platform.pathSeparator}ep.mp4'
-              : 'anime-source://fixture/42/Fixture Show - E0',
+          videoPath: rootRegistry.toStored(
+            downloaded
+                ? '${root.path}${Platform.pathSeparator}ep.mp4'
+                : 'anime-source://fixture/42/Fixture Show - E0',
+          ),
         ),
       ),
     );
@@ -498,7 +504,7 @@ void main() {
           for (final VideoBookRow row in (await tester.runAsync(
             database.allVideoBooks,
           ))!)
-            row.bookUid: row.videoPath,
+            row.bookUid: rootRegistry.readPathOrEmpty(row.videoPath),
         };
 
     testWidgets('a work with some episodes in the library and a new one '

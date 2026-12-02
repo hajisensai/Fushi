@@ -24,7 +24,7 @@ Future<void> _seedVideoWithStats(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),
-      videoPath: Value('/lib/$title.mkv'),
+      videoPath: Value(rootRegistry.toStored('/lib/$title.mkv')),
     ),
   );
   await db.upsertStudySegment(

@@ -42,7 +42,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'lesson',
               title: 'Lesson',
-              videoPath: 'D:/lessons/easy/a.mp4',
+              videoPath: rootRegistry.toStored('D:/lessons/easy/a.mp4'),
             ),
           );
       await original.close();
@@ -109,8 +109,8 @@ void main() {
       await upgraded
           .update(upgraded.mediaCollections)
           .write(
-            const MediaCollectionsCompanion(
-              sourceFolderPath: Value('D:/lessons/easy'),
+            MediaCollectionsCompanion(
+              sourceFolderPath: Value(rootRegistry.toStored('D:/lessons/easy')),
             ),
           );
       final MediaSourceRow updated = await upgraded

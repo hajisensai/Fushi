@@ -1,15 +1,15 @@
 import 'package:fushi/src/pages/implementations/home_dashboard_derived.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart' show VideoBookRow, rootRegistry;
 import 'package:test/test.dart';
 
 VideoBookRow _row(String uid, {String? cover}) => VideoBookRow(
   bookUid: uid,
   title: uid,
-  videoPath: '/v/$uid.mkv',
+  videoPath: rootRegistry.toStored('/v/$uid.mkv'),
   lastPositionMs: 0,
   currentEpisode: 0,
   delayMs: 0,
-  coverPath: cover,
+  coverPath: rootRegistry.toStoredNullable(cover),
 );
 
 void main() {

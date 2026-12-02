@@ -111,7 +111,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: const Value('BD menu integration fixture'),
-          videoPath: Value(entryPath),
+          videoPath: Value(rootRegistry.toStored(entryPath)),
           lastPositionMs: const Value(resumeSentinel),
         ),
       );
@@ -224,7 +224,12 @@ void main() {
         );
       }
       expect(
-        p.equals((await repo.getByBookUid(titleUid))!.videoPath, expectedPath),
+        p.equals(
+          rootRegistry.readPathOrEmpty(
+            (await repo.getByBookUid(titleUid))!.videoPath,
+          ),
+          expectedPath,
+        ),
         isTrue,
       );
       expect(p.equals(title.debugMiningSource!, expectedPath), isTrue);

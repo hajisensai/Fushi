@@ -4930,8 +4930,11 @@ const DuplicatePolicy _scanBookDuplicatePolicy = DuplicatePolicy.skip(
 /// 受管内容丢了的书 [row] 的书目录不在当前书库根下（旧数据根、没 rebase 的路径）时
 /// 不重建：往那里写只会把书散落到库外，抛出交给逐本 / 逐卷失败记账提示出来。
 Future<void> _throwIfOutsideLibrary(EpubBookRow row) async {
-  if (await bookDirWithinLibrary(rootRegistry.readPathOrEmpty(row.extractDir)))
+  if (await bookDirWithinLibrary(
+    rootRegistry.readPathOrEmpty(row.extractDir),
+  )) {
     return;
+  }
   final String base = await EpubStorage.baseDirectory();
   throw StateError(
     'content of "${row.title}" is missing and its book folder '

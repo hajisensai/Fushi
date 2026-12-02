@@ -95,7 +95,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
             in await appModel.database.getAllAudiobooks()) {
           if (await audiobookAudioIsIntact(
             audioPathsJson: ab.audioPathsJson,
-            audioRoot: ab.audioRoot,
+            audioRoot: rootRegistry.readPathNullable(ab.audioRoot),
           )) {
             localAudiobookKeys.add(ab.bookKey);
           }
@@ -1021,11 +1021,14 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         existingBook != null &&
         switch (BookFormat.parseOrEpub(existingBook.format)) {
           BookFormat.manga => hasExportableMangaContent(
-            existingBook.extractDir,
+            rootRegistry.readPathOrEmpty(existingBook.extractDir),
           ),
           BookFormat.pdf => hasExportablePdfContent(existingBook),
           BookFormat.epub =>
-            resolveExtractedEpubRoot(existingBook.extractDir) != null,
+            resolveExtractedEpubRoot(
+                  rootRegistry.readPathOrEmpty(existingBook.extractDir),
+                ) !=
+                null,
         };
     final String? localBookKey =
         (hasExistingContent ? existingBook.bookKey : null) ??
@@ -1752,7 +1755,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       if (local == null) continue;
       if (!await audiobookAudioIsIntact(
         audioPathsJson: local.audioPathsJson,
-        audioRoot: local.audioRoot,
+        audioRoot: rootRegistry.readPathNullable(local.audioRoot),
       )) {
         needsAudio.add(ab.identity);
       }

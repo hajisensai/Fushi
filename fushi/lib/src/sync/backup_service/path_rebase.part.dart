@@ -68,11 +68,11 @@ Future<void> _rebaseGameCoverPaths({
   );
   try {
     for (final GalgameRow g in await db.getAllGalgames()) {
-      final String? cover = g.coverPath;
+      final String? cover = rootRegistry.readPathNullable(g.coverPath);
       if (cover == null) continue;
       final String rebased = rebasePath(cover, oldRoot, newGameCoversRoot);
       if (rebased == cover) continue;
-      await db.setGalgameCoverPath(g.id, rebased);
+      await db.setGalgameCoverPath(g.id, rootRegistry.toStored(rebased));
     }
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
@@ -132,10 +132,16 @@ Future<void> _rebaseContentPaths({
         await db.updateEpubBookContentPaths(
           b.bookKey,
           epubPath: rebasePath(b.epubPath, oldBooks, newBooksRoot),
-          extractDir: _resolveExtractDirOnDevice(
-            rebasePath(b.extractDir, oldBooks, newBooksRoot),
-            b.bookKey,
-            newBooksRoot,
+          extractDir: rootRegistry.toStoredNullable(
+            _resolveExtractDirOnDevice(
+              rebasePath(
+                rootRegistry.readPathOrEmpty(b.extractDir),
+                oldBooks,
+                newBooksRoot,
+              ),
+              b.bookKey,
+              newBooksRoot,
+            ),
           ),
           coverPath: b.coverPath == null
               ? null
@@ -155,17 +161,25 @@ Future<void> _rebaseContentPaths({
           a.bookKey,
           audioRoot: a.audioRoot == null
               ? null
-              : rebasePath(a.audioRoot!, oldAudio, newAudiobooksRoot),
+              : rootRegistry.toStored(
+                  rebasePath(
+                    rootRegistry.readPath(a.audioRoot!),
+                    oldAudio,
+                    newAudiobooksRoot,
+                  ),
+                ),
           audioPathsJson: _rebaseAudioPathsJson(
             a.audioPathsJson,
             oldAudio,
             newAudiobooksRoot,
             a.bookKey,
           ),
-          alignmentPath: rebasePath(
-            a.alignmentPath,
-            oldAudio,
-            newAudiobooksRoot,
+          alignmentPath: rootRegistry.toStoredNullable(
+            rebasePath(
+              rootRegistry.readPathOrEmpty(a.alignmentPath),
+              oldAudio,
+              newAudiobooksRoot,
+            ),
           ),
         );
       }
@@ -188,22 +202,36 @@ Future<void> _rebaseContentPaths({
           srt.uid,
           audioRoot: srt.audioRoot == null
               ? null
-              : rebasePath(srt.audioRoot!, oldAudio, newAudiobooksRoot),
+              : rootRegistry.toStored(
+                  rebasePath(
+                    rootRegistry.readPath(srt.audioRoot!),
+                    oldAudio,
+                    newAudiobooksRoot,
+                  ),
+                ),
           audioPathsJson: _rebaseAudioPathsJson(
             srt.audioPathsJson,
             oldAudio,
             newAudiobooksRoot,
             srt.uid,
           ),
-          srtPath: rebasePath(srt.srtPath, oldAudio, newAudiobooksRoot),
+          srtPath: rootRegistry.toStoredNullable(
+            rebasePath(
+              rootRegistry.readPathOrEmpty(srt.srtPath),
+              oldAudio,
+              newAudiobooksRoot,
+            ),
+          ),
           coverPath: srt.coverPath == null
               ? null
-              : _rebaseEither(
-                  srt.coverPath!,
-                  oldAudio,
-                  newAudiobooksRoot,
-                  oldBooks,
-                  newBooksRoot,
+              : rootRegistry.toStored(
+                  _rebaseEither(
+                    rootRegistry.readPath(srt.coverPath!),
+                    oldAudio,
+                    newAudiobooksRoot,
+                    oldBooks,
+                    newBooksRoot,
+                  ),
                 ),
         );
       }
@@ -386,7 +414,7 @@ Future<void> _rebaseVideoPaths({
   try {
     for (final VideoBookRow row in await db.allVideoBooks()) {
       final String videoPath = _rebaseVideoPath(
-        row.videoPath,
+        rootRegistry.readPathOrEmpty(row.videoPath),
         meta.videoFiles,
         newVideosRoot,
       );
@@ -395,13 +423,23 @@ Future<void> _rebaseVideoPaths({
         meta.videoFiles,
         newVideosRoot,
       );
-      if (videoPath == row.videoPath && playlistJson == row.playlistJson) {
+      if (videoPath == rootRegistry.readPathOrEmpty(row.videoPath) &&
+          playlistJson == row.playlistJson) {
         continue;
       }
+      // 行值是解析后的本机形态；裸 SQL 写回前换回库内形态。
+      final Map<String, Object?> stored = storeRawPathColumns(
+        db,
+        'video_books',
+        <String, Object?>{
+          'video_path': videoPath,
+          'playlist_json': playlistJson,
+        },
+      );
       await db.customStatement(
         'UPDATE video_books SET video_path = ?, playlist_json = ? '
         'WHERE book_uid = ?',
-        <Object?>[videoPath, playlistJson, row.bookUid],
+        <Object?>[stored['video_path'], stored['playlist_json'], row.bookUid],
       );
     }
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');

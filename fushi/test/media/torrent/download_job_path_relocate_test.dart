@@ -71,7 +71,9 @@ Future<int> _seedJobFile(
       fingerprint: 'fp-$jobId',
       torrentHash: Value<String?>(torrentHash),
       backendTaskId: Value<String?>(torrentHash),
-      observedSavePath: Value<String?>(observedSavePath),
+      observedSavePath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(observedSavePath),
+      ),
       lifecycle: const Value<String>(VideoDownloadJobLifecycle.completed),
       stage: const Value<String>(VideoDownloadJobStage.scrape),
       createdAt: 1,
@@ -85,7 +87,9 @@ Future<int> _seedJobFile(
       originalRelativePath:
           currentRelativePath ?? p.basename(finalAbsolutePath),
       currentRelativePath: currentRelativePath ?? p.basename(finalAbsolutePath),
-      finalAbsolutePath: Value<String?>(finalAbsolutePath),
+      finalAbsolutePath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(finalAbsolutePath),
+      ),
       kind: const Value<String>('video'),
       status: const Value<String>(VideoDownloadJobFileStatus.imported),
       createdAt: 1,
@@ -96,7 +100,9 @@ Future<int> _seedJobFile(
 }
 
 Future<String?> _jobPath(FushiDatabase db, String jobId) async =>
-    (await db.getVideoDownloadJobFiles(jobId)).single.finalAbsolutePath;
+    rootRegistry.readPathNullable(
+      (await db.getVideoDownloadJobFiles(jobId)).single.finalAbsolutePath,
+    );
 
 Future<VideoBookRow> _book(FushiDatabase db, String uid) async =>
     (await db.allVideoBooks()).firstWhere((VideoBookRow r) => r.bookUid == uid);
@@ -126,7 +132,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep01',
           title: 'ep01',
-          videoPath: p.join(root, 'Show', 'ep01.mkv'),
+          videoPath: rootRegistry.toStored(p.join(root, 'Show', 'ep01.mkv')),
           // Fushi 下载后放在视频旁的字幕：不在种子里，引擎不搬。
           subtitleSource: Value<String?>(p.join(root, 'Show', 'ep01.zh.srt')),
           // 种子里自带的字幕：引擎一起搬。
@@ -343,7 +349,9 @@ void main() {
             'job-remote',
             'job-external',
           ])
-            id: (await post.getVideoDownloadJob(id))!.observedSavePath,
+            id: rootRegistry.readPathNullable(
+              (await post.getVideoDownloadJob(id))!.observedSavePath,
+            ),
           'remote': remote,
           'external': external,
         };
@@ -463,8 +471,12 @@ Future<void> _seedJobWithSubtitle(
       jobId: Value<String>(jobId),
       jobFileId: Value<int?>(fileId),
       provider: const Value<String>('auto'),
-      stagedPath: Value<String?>(subtitlePath),
-      finalPath: Value<String?>(subtitlePath),
+      stagedPath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(subtitlePath),
+      ),
+      finalPath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(subtitlePath),
+      ),
       status: const Value<String>(VideoDownloadJobSubtitleStatus.placed),
       createdAt: const Value<int>(1),
       updatedAt: const Value<int>(1),

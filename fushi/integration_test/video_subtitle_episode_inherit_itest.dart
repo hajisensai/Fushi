@@ -51,7 +51,8 @@ import 'package:fushi/src/pages/implementations/home_video_page.dart'
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage, VideoFushiTestHooks;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
-import 'package:fushi_core/fushi_core.dart' show MediaKind, VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show MediaKind, VideoBooksCompanion, rootRegistry;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:integration_test/integration_test.dart';
@@ -182,7 +183,7 @@ Future<String> _seedEpisode(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value('Series - $episode'),
-      videoPath: Value(videoPath),
+      videoPath: Value(rootRegistry.toStored(videoPath)),
     ),
   );
   return bookUid;

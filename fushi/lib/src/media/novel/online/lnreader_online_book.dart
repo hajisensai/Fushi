@@ -372,7 +372,7 @@ class LnReaderOnlineLibrary {
       await refreshDetails(plugin.id, novel);
       return;
     }
-    final String extractDir = row.extractDir;
+    final String extractDir = rootRegistry.readPathOrEmpty(row.extractDir);
     // 逐章读已取过的正文与插图、读封面、整本重新打 ZIP 都与章数 / 图量成正比
     // （几百章带图的连载是几十 MB 的同步读盘 + 压缩），整段放后台 isolate。
     final Uint8List bytes = await buildLnReaderOnlineEpubInBackground(

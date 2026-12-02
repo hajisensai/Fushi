@@ -328,7 +328,10 @@ void main() {
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      await _writeDownloadedChapter(
+        rootRegistry.readPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
         tester,

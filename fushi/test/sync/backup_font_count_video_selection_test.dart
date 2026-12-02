@@ -216,7 +216,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/$k',
             title: 'Video $k',
-            videoPath: p.join(videos, '$k.mp4'),
+            videoPath: rootRegistry.toStored(p.join(videos, '$k.mp4')),
           ),
         );
       }

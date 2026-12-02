@@ -31,7 +31,7 @@ import '../../helpers/test_platform_services.dart';
 
 MusicTrackRow _track(String uid) => MusicTrackRow(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: 'Title $uid',
   isLossless: true,
   hasEmbeddedCover: false,

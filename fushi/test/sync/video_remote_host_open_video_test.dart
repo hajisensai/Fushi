@@ -281,7 +281,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: title,
-          videoPath: '/videos/$uid.mp4',
+          videoPath: rootRegistry.toStored('/videos/$uid.mp4'),
           lastPlayedAt: Value<int?>(playedAt),
           importedAt: Value<int?>(importedAt),
           lastPositionMs: Value<int>(positionMs),

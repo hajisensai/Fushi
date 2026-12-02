@@ -127,7 +127,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: const Value('Underlay itest'),
-        videoPath: Value(_url),
+        videoPath: Value(rootRegistry.toStored(_url)),
       ),
     );
     container.invalidate(filteredVideoBookUidsProvider);

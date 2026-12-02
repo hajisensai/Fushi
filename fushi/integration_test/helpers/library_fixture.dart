@@ -26,7 +26,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
     show filteredVideoBookUidsProvider;
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, rootRegistry;
 
 import 'generate_test_epub.dart' show EpubGenerator;
 import 'media_fixtures.dart';
@@ -395,7 +396,7 @@ Future<String> seedVideo(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),
-      videoPath: Value(videoFile.absolute.path),
+      videoPath: Value(rootRegistry.toStored(videoFile.absolute.path)),
     ),
   );
 

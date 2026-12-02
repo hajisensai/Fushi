@@ -44,7 +44,7 @@ Future<void> _insertVideo(FushiDatabase db, String uid) => db.upsertVideoBook(
   VideoBooksCompanion.insert(
     bookUid: uid,
     title: uid,
-    videoPath: 'D:/Videos/$uid.mkv',
+    videoPath: rootRegistry.toStored('D:/Videos/$uid.mkv'),
   ),
 );
 

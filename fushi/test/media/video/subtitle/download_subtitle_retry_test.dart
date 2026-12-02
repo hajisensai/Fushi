@@ -73,7 +73,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: '$name.mkv',
         currentRelativePath: '$name.mkv',
-        finalAbsolutePath: Value<String?>(video.path),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(video.path),
+        ),
         kind: const Value<String>('video'),
         season: const Value<int?>(1),
         episode: const Value<int?>(3),
@@ -104,7 +106,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/$name',
           title: name,
-          videoPath: libraryVideoPath ?? video.path,
+          videoPath: rootRegistry.toStored(libraryVideoPath ?? video.path),
           subtitleSource: Value<String?>(bookSubtitleSource),
         ),
       );

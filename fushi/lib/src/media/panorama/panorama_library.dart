@@ -452,11 +452,11 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
       r.bookUid: r.updatedAt,
   };
   final List<EpubBookRow> books = await db.select(db.epubBooks).get();
-  final List<String?> bookCovers = await panoramaResolveBookCovers(
-    <(String, String?)>[
-      for (final EpubBookRow b in books) (b.extractDir, b.coverPath),
-    ],
-  );
+  final List<String?> bookCovers =
+      await panoramaResolveBookCovers(<(String, String?)>[
+        for (final EpubBookRow b in books)
+          (rootRegistry.readPathOrEmpty(b.extractDir), b.coverPath),
+      ]);
   for (int i = 0; i < books.length; i++) {
     final EpubBookRow b = books[i];
     final BookFormat format = BookFormat.parseOrEpub(b.format);
@@ -469,7 +469,9 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
         coverPath: bookCovers[i],
         memberKeys: <String>[b.bookKey, if (b.uid.isNotEmpty) b.uid],
         matchTitles: <String>[b.title],
-        extractDir: format == BookFormat.epub ? b.extractDir : null,
+        extractDir: format == BookFormat.epub
+            ? rootRegistry.readPathNullable(b.extractDir)
+            : null,
         bookUid: b.uid.isEmpty ? null : b.uid,
         lastOpenedAt: positionAt[b.uid] ?? positionAt[b.bookKey] ?? 0,
       ),
@@ -481,7 +483,7 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
       PanoramaVideoInput(
         bookUid: v.bookUid,
         title: v.title,
-        coverPath: v.coverPath,
+        coverPath: rootRegistry.readPathNullable(v.coverPath),
         lastPlayedAt: v.lastPlayedAt ?? 0,
       ),
   ];
@@ -505,7 +507,7 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
         PanoramaPlaylistInput(
           id: c.id,
           name: c.name,
-          coverPath: c.coverPath,
+          coverPath: rootRegistry.readPathNullable(c.coverPath),
           memberUids: members[c.id] ?? const <String>[],
         ),
     ]),
@@ -517,7 +519,7 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
         kind: PanoramaWorkKind.game,
         key: g.id,
         title: g.name,
-        coverPath: g.coverPath,
+        coverPath: rootRegistry.readPathNullable(g.coverPath),
         matchTitles: <String>[g.name],
       ),
     );
@@ -528,7 +530,7 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
         kind: PanoramaWorkKind.music,
         key: a.albumUid,
         title: a.title,
-        coverPath: a.coverPath,
+        coverPath: rootRegistry.readPathNullable(a.coverPath),
         matchTitles: <String>[a.title],
       ),
     );

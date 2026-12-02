@@ -617,7 +617,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     for (final MusicTrackRow t in snap.tracks) {
       final String? album = t.albumUid;
       if (album == null) continue;
-      tracksByAlbum.putIfAbsent(album, () => <String>[]).add(t.path);
+      tracksByAlbum
+          .putIfAbsent(album, () => <String>[])
+          .add(rootRegistry.readPath(t.path));
     }
     final Map<String, String> resolved = tracksByAlbum.isEmpty
         ? const <String, String>{}
@@ -679,9 +681,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     Widget coverOf(MusicTrackRow track) {
       final MusicAlbumRow? album = albumOf(track);
       return MusicCover(
-        coverPath: album?.coverPath,
+        coverPath: rootRegistry.readPathNullable(album?.coverPath),
         embeddedFromPath: album == null
-            ? track.path
+            ? rootRegistry.readPath(track.path)
             : snap.embeddedCoverPathOf(album),
       );
     }
@@ -695,16 +697,18 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage> {
     Widget blockCoverOf(MusicTrackRow track) {
       final MusicAlbumRow? album = albumOf(track);
       return MusicCover(
-        coverPath: album?.coverPath,
+        coverPath: rootRegistry.readPathNullable(album?.coverPath),
         embeddedFromPath: album == null
-            ? track.path
+            ? rootRegistry.readPath(track.path)
             : snap.embeddedCoverPathOf(album),
         borderRadius: BorderRadius.zero,
       );
     }
 
-    ImageProvider? tintOf(MusicTrackRow track) =>
-        musicCoverImageProvider(albumOf(track)?.coverPath, size: 128);
+    ImageProvider? tintOf(MusicTrackRow track) => musicCoverImageProvider(
+      rootRegistry.readPathNullable(albumOf(track)?.coverPath),
+      size: 128,
+    );
 
     // 有盘面扫描图的专辑在色块版式下画成「封面 + 唱片」（W 原型）；没有就不画。
     Widget? discOf(MusicTrackRow track) {
@@ -2068,12 +2072,12 @@ class _AlbumCard extends ConsumerWidget {
   /// 色块按标题生成封面（设计稿 M2）。
   Widget _block(FushiCoverBlockSize size, String badge, Widget? discBadge) {
     final bool hasCover = musicHasCoverSource(
-      album.coverPath,
+      rootRegistry.readPathNullable(album.coverPath),
       embeddedCoverPath,
     );
     final String? discArt = discArtPath;
     return MusicCoverTintSource(
-      coverPath: album.coverPath,
+      coverPath: rootRegistry.readPathNullable(album.coverPath),
       embeddedFromPath: embeddedCoverPath,
       builder: (BuildContext context, ImageProvider? tint) => FushiCoverBlock(
         size: size,
@@ -2083,7 +2087,7 @@ class _AlbumCard extends ConsumerWidget {
         covers: <Widget>[
           if (hasCover)
             MusicCover(
-              coverPath: album.coverPath,
+              coverPath: rootRegistry.readPathNullable(album.coverPath),
               embeddedFromPath: embeddedCoverPath,
               borderRadius: BorderRadius.zero,
               title: album.title,
@@ -2137,7 +2141,7 @@ class _AlbumCard extends ConsumerWidget {
             if (badge.isNotEmpty) badge,
             if (disc != null && tracks.isEmpty) t.music_disc_not_imported,
           ].join(' · '),
-          coverPath: album.coverPath,
+          coverPath: rootRegistry.readPathNullable(album.coverPath),
           embeddedFromPath: embeddedCoverPath,
           badges: <Widget>[?discBadge],
           onTap: () => onTap(_originOf(context)),
@@ -2167,7 +2171,9 @@ class _AlbumCard extends ConsumerWidget {
                     aspectRatio: kShelfAlbumAspectRatio,
                     child: ShelfCoverFrame(
                       child: MusicCover(
-                        coverPath: album.coverPath,
+                        coverPath: rootRegistry.readPathNullable(
+                          album.coverPath,
+                        ),
                         embeddedFromPath: embeddedCoverPath,
                         title: album.title,
                       ),
@@ -2254,7 +2260,7 @@ class _ArtistList extends StatelessWidget {
             size: size,
             title: a.name,
             subtitle: countOf(a),
-            coverPath: cover?.coverPath,
+            coverPath: rootRegistry.readPathNullable(cover?.coverPath),
             embeddedFromPath: cover == null
                 ? null
                 : snapshot.embeddedCoverPathOf(cover),
@@ -2269,7 +2275,7 @@ class _ArtistList extends StatelessWidget {
             key: keyOf(a),
             title: a.name,
             subtitle: countOf(a),
-            coverPath: cover?.coverPath,
+            coverPath: rootRegistry.readPathNullable(cover?.coverPath),
             embeddedFromPath: cover == null
                 ? null
                 : snapshot.embeddedCoverPathOf(cover),

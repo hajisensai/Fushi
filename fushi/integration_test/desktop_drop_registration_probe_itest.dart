@@ -202,7 +202,7 @@ void main() {
             VideoBooksCompanion(
               bookUid: const Value('video/itest-drop-probe'),
               title: const Value('drop probe'),
-              videoPath: Value(video.absolute.path),
+              videoPath: Value(rootRegistry.toStored(video.absolute.path)),
             ),
           );
           unawaited(

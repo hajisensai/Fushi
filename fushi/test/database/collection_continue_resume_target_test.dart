@@ -40,7 +40,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>('第 ${i + 1} 集'),
-          videoPath: Value<String>('/abs/ep$i.mkv'),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/ep$i.mkv')),
         ),
       );
       await db.upsertCollectionItemAt(

@@ -458,7 +458,9 @@ class _MediaCollectionGridDetailPageState
     final List<MediaImageRow> rows =
         images
             .where(
-              (MediaImageRow r) => r.kind == kind.dbValue && r.path.isNotEmpty,
+              (MediaImageRow r) =>
+                  r.kind == kind.dbValue &&
+                  rootRegistry.readPath(r.path).isNotEmpty,
             )
             .toList()
           ..sort(
@@ -466,7 +468,8 @@ class _MediaCollectionGridDetailPageState
                 a.position.compareTo(b.position),
           );
     for (final MediaImageRow row in rows) {
-      if (await File(row.path).exists()) return row.path;
+      final String path = rootRegistry.readPath(row.path);
+      if (await File(path).exists()) return path;
     }
     return null;
   }

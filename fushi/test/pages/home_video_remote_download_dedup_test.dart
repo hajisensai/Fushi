@@ -93,10 +93,10 @@ void main() {
   testWidgets('#6 远端与本地同 bookUid 的视频在配对区被去重隐藏', (WidgetTester tester) async {
     // 本地已有 video/dup（与远端某条同 id）。
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/dup'),
         title: Value('Local Dup'),
-        videoPath: Value('/abs/dup.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/dup.mp4')),
       ),
     );
 

@@ -71,7 +71,9 @@ void main() {
           bookKey: 'Bk',
           title: 'Bk',
           epubPath: p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
-          extractDir: p.join(oldDocsPath, 'fushi_books', 'Bk'),
+          extractDir: rootRegistry.toStored(
+            p.join(oldDocsPath, 'fushi_books', 'Bk'),
+          ),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,
@@ -84,8 +86,12 @@ void main() {
         AudiobooksCompanion.insert(
           bookKey: 'Bk',
           alignmentFormat: 'srt',
-          alignmentPath: p.join(oldDocsPath, 'audiobooks', 'Bk', 'align.srt'),
-          audioRoot: Value(p.join(oldDocsPath, 'audiobooks', 'Bk')),
+          alignmentPath: rootRegistry.toStored(
+            p.join(oldDocsPath, 'audiobooks', 'Bk', 'align.srt'),
+          ),
+          audioRoot: Value(
+            rootRegistry.toStored(p.join(oldDocsPath, 'audiobooks', 'Bk')),
+          ),
           audioPathsJson: Value(
             jsonEncode(<String>[
               p.join(oldDocsPath, 'audiobooks', 'Bk', 'a.mp3'),
@@ -98,15 +104,21 @@ void main() {
           uid: 'srtbook_1',
           title: 'SRT Only',
           author: const Value('tester'),
-          audioRoot: Value(p.join(oldDocsPath, 'audiobooks', 'SrtOnly')),
+          audioRoot: Value(
+            rootRegistry.toStored(p.join(oldDocsPath, 'audiobooks', 'SrtOnly')),
+          ),
           audioPathsJson: Value(
             jsonEncode(<String>[
               p.join(oldDocsPath, 'audiobooks', 'SrtOnly', 'line.mp3'),
             ]),
           ),
-          srtPath: p.join(oldDocsPath, 'audiobooks', 'SrtOnly', 'line.srt'),
+          srtPath: rootRegistry.toStored(
+            p.join(oldDocsPath, 'audiobooks', 'SrtOnly', 'line.srt'),
+          ),
           coverPath: Value(
-            p.join(oldDocsPath, 'audiobooks', 'SrtOnly', 'c.jpg'),
+            rootRegistry.toStored(
+              p.join(oldDocsPath, 'audiobooks', 'SrtOnly', 'c.jpg'),
+            ),
           ),
           importedAt: 1234,
           bookKey: const Value(''),
@@ -120,8 +132,12 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/Bk',
           title: 'Video Bk',
-          videoPath: p.join('E:', 'anime', 'Bk.mkv'),
-          coverPath: Value(p.join(oldDocsPath, 'video_covers', 'video_Bk.jpg')),
+          videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Bk.mkv')),
+          coverPath: Value(
+            rootRegistry.toStored(
+              p.join(oldDocsPath, 'video_covers', 'video_Bk.jpg'),
+            ),
+          ),
         ),
       );
       // local_audio_dbs pref points at the internal copy under support root.
@@ -233,7 +249,10 @@ void main() {
           // 路径未变），且封面文件随迁移搬到新根。videoPath 是外部路径，仍留原位不变。
           final VideoBookRow vb = (await db.allVideoBooks()).single;
           expect(vb.coverPath, startsWith(newDocs.path));
-          expect(File(vb.coverPath!).existsSync(), isTrue);
+          expect(
+            File(rootRegistry.readPath(vb.coverPath!)).existsSync(),
+            isTrue,
+          );
           expect(vb.videoPath, equals(p.join('E:', 'anime', 'Bk.mkv')));
 
           final Map<String, String> prefs = await db.getAllPrefs();

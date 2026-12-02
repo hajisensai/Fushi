@@ -156,7 +156,7 @@ void main() {
     await captureFlutterFrame(tester, 'jf_album_downloaded', settle: false);
     for (final String uid in uids) {
       final MusicServerDownloadRow row = index.rowOf(uid)!;
-      expect(File(row.filePath).existsSync(), isTrue);
+      expect(File(rootRegistry.readPath(row.filePath)).existsSync(), isTrue);
       expect(row.filePath, isNot(contains('api_key')));
       // ignore: avoid_print
       print('[itest] downloaded $uid -> ${row.filePath} (${row.sizeBytes} B)');
@@ -225,7 +225,9 @@ void main() {
     );
 
     // 收尾：移出曲库 → 离线副本连文件删掉（下载 ⊂ 音乐库）。
-    final String anyFile = index.rowOf(uids.first)!.filePath;
+    final String anyFile = rootRegistry.readPath(
+      index.rowOf(uids.first)!.filePath,
+    );
     await tester.runAsync(() async {
       await db.removeMusicRemoteTracksFromLibrary(uids, at: 1);
       await index.dropDownloadsOutsideLibrary(uids);

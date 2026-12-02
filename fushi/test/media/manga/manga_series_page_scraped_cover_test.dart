@@ -124,7 +124,7 @@ Future<_Fixture> _setUp(WidgetTester tester) async {
         bookKey: _bookKey,
         title: 'FUTARI BUS 1',
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,

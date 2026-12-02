@@ -180,11 +180,13 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     }
     final EpubBookRow? existingBook = widget.existingBook;
     if (existingBook != null) {
-      _imageDir = existingBook.extractDir;
-      _managedImageDir = existingBook.extractDir;
+      _imageDir = rootRegistry.readPathNullable(existingBook.extractDir);
+      _managedImageDir = rootRegistry.readPathNullable(existingBook.extractDir);
       _createdBookKey = existingBook.bookKey;
       _titleCtrl.text = existingBook.title;
-      _folderStatus = checkOcrFolder(existingBook.extractDir);
+      _folderStatus = checkOcrFolder(
+        rootRegistry.readPathOrEmpty(existingBook.extractDir),
+      );
       _stage = _folderStatus == MangaOcrFolderStatus.valid
           ? _WizardStage.configure
           : _WizardStage.pick;
@@ -432,8 +434,8 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
       throw StateError('Imported manga row was not found');
     }
     _createdBookKey = bookKey;
-    _managedImageDir = row.extractDir;
-    return row.extractDir;
+    _managedImageDir = rootRegistry.readPathNullable(row.extractDir);
+    return rootRegistry.readPathOrEmpty(row.extractDir);
   }
 
   Future<void> _importWithoutOcr() async {
@@ -835,7 +837,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
         tone: ImportTone.violet,
         icon: FushiIcons.books,
         title: book.title,
-        subtitle: p.basename(book.extractDir),
+        subtitle: p.basename(rootRegistry.readPathOrEmpty(book.extractDir)),
         selected: true,
       );
     }

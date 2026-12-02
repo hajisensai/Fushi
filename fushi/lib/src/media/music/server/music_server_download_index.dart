@@ -299,7 +299,8 @@ class MusicServerDownloadIndex extends ChangeNotifier {
         .deleteMusicServerDownloads(trackUids);
     await deleteMusicServerDownloadFiles(rows);
     forgetPaths(<String>[
-      for (final MusicServerDownloadRow r in rows) r.filePath,
+      for (final MusicServerDownloadRow r in rows)
+        rootRegistry.readPath(r.filePath),
     ]);
     return rows.length;
   }
@@ -309,13 +310,16 @@ class MusicServerDownloadIndex extends ChangeNotifier {
     final Map<String, MusicServerDownloadRow> next =
         <String, MusicServerDownloadRow>{};
     for (final MusicServerDownloadRow r in rows) {
-      final bool exists = _exists[r.filePath] ??= await _fileExists(r.filePath);
+      final bool exists = _exists[rootRegistry.readPath(r.filePath)] ??=
+          await _fileExists(rootRegistry.readPath(r.filePath));
       if (generation != _generation) return;
       if (!exists) continue;
       if (!_loudness.containsKey(r.filePath)) {
-        final MusicServerDownloadSidecar? l = await _readLoudness(r.filePath);
+        final MusicServerDownloadSidecar? l = await _readLoudness(
+          rootRegistry.readPath(r.filePath),
+        );
         if (generation != _generation) return;
-        _loudness[r.filePath] = l;
+        _loudness[rootRegistry.readPath(r.filePath)] = l;
       }
       next[r.trackUid] = r;
     }
@@ -358,8 +362,8 @@ class MusicServerDownloadIndex extends ChangeNotifier {
     final MusicServerDownloadRow? r = _rows[trackUid];
     if (r == null) return null;
     return (
-      path: r.filePath,
-      coverPath: r.coverPath,
+      path: rootRegistry.readPath(r.filePath),
+      coverPath: rootRegistry.readPathNullable(r.coverPath),
       codec: r.codec,
       serverId: r.sourceKey,
       trackId: r.itemId,
@@ -389,10 +393,10 @@ Future<void> deleteMusicServerDownloadFiles(
 ) async {
   final Set<String> dirs = <String>{};
   for (final MusicServerDownloadRow r in rows) {
-    dirs.add(p.dirname(r.filePath));
+    dirs.add(p.dirname(rootRegistry.readPath(r.filePath)));
     for (final String path in <String>[
-      r.filePath,
-      musicServerDownloadLoudnessPath(r.filePath),
+      rootRegistry.readPath(r.filePath),
+      musicServerDownloadLoudnessPath(rootRegistry.readPath(r.filePath)),
     ]) {
       try {
         final File f = File(path);

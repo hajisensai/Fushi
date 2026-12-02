@@ -82,8 +82,8 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Bk',
         title: 'Bk',
-        videoPath: p.join('E:', 'anime', 'Bk.mkv'),
-        coverPath: Value(staleCover),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Bk.mkv')),
+        coverPath: Value(rootRegistry.toStored(staleCover)),
       ),
     );
 
@@ -109,8 +109,8 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Gone',
         title: 'Gone',
-        videoPath: p.join('E:', 'anime', 'Gone.mkv'),
-        coverPath: Value(staleCover),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Gone.mkv')),
+        coverPath: Value(rootRegistry.toStored(staleCover)),
       ),
     );
 
@@ -129,8 +129,8 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Ok',
         title: 'Ok',
-        videoPath: p.join('E:', 'anime', 'Ok.mkv'),
-        coverPath: Value(good),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Ok.mkv')),
+        coverPath: Value(rootRegistry.toStored(good)),
       ),
     );
 
@@ -150,8 +150,10 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Nas',
         title: 'Nas',
-        videoPath: p.join(tmp.path, 'nas', 'Show', 'Show.mkv'),
-        coverPath: Value(sidecar),
+        videoPath: rootRegistry.toStored(
+          p.join(tmp.path, 'nas', 'Show', 'Show.mkv'),
+        ),
+        coverPath: Value(rootRegistry.toStored(sidecar)),
       ),
     );
     final _FileProbeRecorder probes = _FileProbeRecorder();
@@ -181,8 +183,8 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Nas',
         title: 'Nas',
-        videoPath: p.join(show.path, 'Show.mkv'),
-        coverPath: Value(sidecar),
+        videoPath: rootRegistry.toStored(p.join(show.path, 'Show.mkv')),
+        coverPath: Value(rootRegistry.toStored(sidecar)),
       ),
     );
 
@@ -199,7 +201,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/NoCover',
         title: 'NoCover',
-        videoPath: p.join('E:', 'anime', 'NoCover.mkv'),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'NoCover.mkv')),
       ),
     );
 

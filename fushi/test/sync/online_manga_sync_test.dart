@@ -67,7 +67,7 @@ Future<EpubBookRow> _insertOnlineManga(FushiDatabase db) async {
       bookKey: _bookKey,
       title: _title,
       epubPath: 'manga.json',
-      extractDir: '/nonexistent/online-manga/$_bookKey',
+      extractDir: rootRegistry.toStored('/nonexistent/online-manga/$_bookKey'),
       chapterCount: _chapters.length,
       chaptersJson: jsonEncode(<Map<String, Object?>>[
         for (final OnlineMangaChapter c in _chapters) c.toJson(),

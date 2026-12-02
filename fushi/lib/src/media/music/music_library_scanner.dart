@@ -88,7 +88,7 @@ MusicScanBatchWrite musicScanBatchWriteOf(
       MusicTracksCompanion.insert(
         trackUid: t.trackUid,
         sourceId: Value<int?>(sourceId),
-        path: t.path,
+        path: rootRegistry.toStored(t.path),
         cueStartMs: Value<int?>(t.cueStartMs),
         cueEndMs: Value<int?>(t.cueEndMs),
         durationMs: Value<int?>(t.durationMs),
@@ -148,8 +148,8 @@ MusicScanBatchWrite musicScanBatchWriteOf(
         coverPath: hasCover
             ? prev.coverPath
             : (cover != null
-                  ? Value<String?>(cover)
-                  : const Value<String?>.absent()),
+                  ? Value<StoredPath?>(rootRegistry.toStored(cover))
+                  : const Value<StoredPath?>.absent()),
         coverTrackUid: prev != null && prev.coverTrackUid.present
             ? prev.coverTrackUid
             : (t.hasEmbeddedCover && embeddedCoverReadable
@@ -512,7 +512,7 @@ class MusicLibraryScanner {
       final String? rel = sourceEntryRelPath(
         sourceId: sourceId,
         rootPath: rootPath,
-        path: track.path,
+        path: rootRegistry.readPath(track.path),
         isLocal: isLocal,
       );
       if (rel == null) continue;

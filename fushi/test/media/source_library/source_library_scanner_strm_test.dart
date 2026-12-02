@@ -108,7 +108,8 @@ void main() {
 
     final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
-      for (final VideoBookRow r in rows) r.videoPath: r,
+      for (final VideoBookRow r in rows)
+        rootRegistry.readPathOrEmpty(r.videoPath): r,
     };
 
     // .strm：videoPath 是 .strm 自身，标题取文件名，字幕 cue 照常解析。
@@ -119,7 +120,10 @@ void main() {
     // HLS media playlist：整份一条，分片不入库。
     expect(byPath.containsKey(p.join(tmp.path, 'live.m3u8')), isTrue);
     expect(
-      rows.where((VideoBookRow r) => r.videoPath.endsWith('.ts')),
+      rows.where(
+        (VideoBookRow r) =>
+            rootRegistry.readPathOrEmpty(r.videoPath).endsWith('.ts'),
+      ),
       isEmpty,
       reason: 'HLS 分片不是分集',
     );

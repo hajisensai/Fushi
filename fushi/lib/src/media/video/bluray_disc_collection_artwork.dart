@@ -40,7 +40,7 @@ Future<void> applyBlurayDiscCollectionArtwork(
   Future<bool> filled(MediaImageKind kind) async {
     for (final MediaImageRow row in images) {
       if (row.kind == kind.dbValue) {
-        return _existingFile(row.path);
+        return _existingFile(rootRegistry.readPath(row.path));
       }
     }
     return false;

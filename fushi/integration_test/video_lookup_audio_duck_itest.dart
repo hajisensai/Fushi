@@ -80,7 +80,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>(bookUid),
           title: const Value<String>('lookup audio duck probe'),
-          videoPath: Value<String>(video.absolute.path),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(video.absolute.path),
+          ),
         ),
       );
       final NavigatorState navigator = tester.state<NavigatorState>(

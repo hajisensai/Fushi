@@ -107,8 +107,8 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(title),
-        videoPath: Value('/abs/$uid.mp4'),
-        coverPath: Value(coverPath),
+        videoPath: Value(rootRegistry.toStored('/abs/$uid.mp4')),
+        coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
         completedAt: Value(completedAt),
         lastPositionMs: Value(lastPositionMs),
         lastPlayedAt: Value(lastPlayedAt),
@@ -267,7 +267,10 @@ void main() {
     await seedEpisode('video/ep1', '第1集', coverPath: memberCover.path);
     await seedEpisode('video/ep2', '第2集');
     final int cid = await seedCollection(<String>['video/ep1', 'video/ep2']);
-    await db.updateMediaCollectionCoverPath(cid, ownCover.path);
+    await db.updateMediaCollectionCoverPath(
+      cid,
+      rootRegistry.toStored(ownCover.path),
+    );
 
     await pumpPage(tester);
 
@@ -325,7 +328,7 @@ void main() {
     final int cid = await seedCollection(<String>['video/ep1']);
     await db.updateMediaCollectionCoverPath(
       cid,
-      '${storeDir.path}/does_not_exist.png',
+      rootRegistry.toStored('${storeDir.path}/does_not_exist.png'),
     );
 
     await pumpPage(tester);
@@ -399,7 +402,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/ep2'),
         title: const Value('第2集'),
-        videoPath: const Value('/abs/video/ep2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/video/ep2.mp4')),
         completedAt: Value(DateTime(2026, 1, 3)),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
@@ -571,7 +574,10 @@ void main() {
       ..writeAsBytesSync(onePixelPng);
     await seedEpisode('video/ep1', '第1集', coverPath: memberCover.path);
     final int cid = await seedCollection(<String>['video/ep1']);
-    await db.updateMediaCollectionCoverPath(cid, netPoster);
+    await db.updateMediaCollectionCoverPath(
+      cid,
+      rootRegistry.toStored(netPoster),
+    );
 
     final List<String> syncCalls = <String>[];
     final List<String> asyncProbes = <String>[];

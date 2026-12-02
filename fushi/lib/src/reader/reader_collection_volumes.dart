@@ -89,7 +89,7 @@ Future<ReaderVolumeContext?> loadReaderVolumeContext(
         bookKey: row.bookKey,
         uid: row.uid,
         title: row.title,
-        extractDir: row.extractDir,
+        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
         format: BookFormat.parseOrEpub(row.format),
       ),
     );

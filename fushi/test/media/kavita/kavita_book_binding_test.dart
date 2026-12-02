@@ -26,7 +26,7 @@ Future<void> _insertBook(FushiDatabase db, String key, {String? meta}) =>
         bookKey: key,
         title: key,
         epubPath: '/x/$key.epub',
-        extractDir: '/x/$key',
+        extractDir: rootRegistry.toStored('/x/$key'),
         chapterCount: 1,
         chaptersJson: '["c"]',
         importedAt: 0,

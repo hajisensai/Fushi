@@ -88,7 +88,7 @@ Future<File> _seedVideo(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: 'video/movie',
       title: 'Movie',
-      videoPath: vid.path,
+      videoPath: rootRegistry.toStored(vid.path),
     ),
   );
   return vid;
@@ -104,7 +104,7 @@ Future<(File, File)> _seedPlaylist(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: 'video/show',
       title: 'Show',
-      videoPath: ep1.path,
+      videoPath: rootRegistry.toStored(ep1.path),
       playlistJson: Value<String?>(
         jsonEncode(<Map<String, String>>[
           <String, String>{'title': 'EP1', 'path': ep1.path},

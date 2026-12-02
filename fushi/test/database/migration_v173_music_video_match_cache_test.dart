@@ -45,7 +45,7 @@ void main() {
     );
     expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.putMusicVideoPrint(
-      '/bd/00001.m2ts',
+      rootRegistry.toStored('/bd/00001.m2ts'),
       fileSizeBytes: 10,
       fileModifiedAt: 1,
       print: Uint8List.fromList(<int>[1, 0, 0, 0]),
@@ -53,7 +53,7 @@ void main() {
     );
     await migrated.putMusicVideoMatchCheck(
       trackUid: 't',
-      videoPath: '/bd/00001.m2ts',
+      videoPath: rootRegistry.toStored('/bd/00001.m2ts'),
       fileSizeBytes: 10,
       fileModifiedAt: 1,
       checkedAt: 2,
@@ -86,7 +86,7 @@ void main() {
     addTearDown(reopened.close);
     expect(
       await reopened.getMusicVideoPrint(
-        '/bd/00001.m2ts',
+        rootRegistry.toStored('/bd/00001.m2ts'),
         fileSizeBytes: 10,
         fileModifiedAt: 1,
       ),
@@ -95,7 +95,7 @@ void main() {
     );
     expect(
       await reopened.getMusicVideoPrint(
-        '/bd/00001.m2ts',
+        rootRegistry.toStored('/bd/00001.m2ts'),
         fileSizeBytes: 11,
         fileModifiedAt: 1,
       ),

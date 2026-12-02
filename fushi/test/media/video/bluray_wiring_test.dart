@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart' show VideoBookRow, rootRegistry;
 import 'package:fushi_engine/media/video/bluray/bluray_playlist.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_probe.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
@@ -18,7 +18,7 @@ SourceFileEntry _file(String path) =>
 VideoBookRow _row({required String videoPath}) => VideoBookRow(
   bookUid: 'video/x',
   title: 'x',
-  videoPath: videoPath,
+  videoPath: rootRegistry.toStored(videoPath),
   currentEpisode: 0,
   lastPositionMs: 0,
   delayMs: 0,

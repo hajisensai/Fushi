@@ -99,7 +99,7 @@ void main() {
         pl.name: <String>[
           for (final MusicPlaylistEntryRow e
               in await db.listMusicPlaylistEntries(pl.playlistUid))
-            p.basename(byUid[e.trackUid]!.path) +
+            p.basename(rootRegistry.readPath(byUid[e.trackUid]!.path)) +
                 (byUid[e.trackUid]!.cueStartMs == null
                     ? ''
                     : '@${byUid[e.trackUid]!.cueStartMs}'),

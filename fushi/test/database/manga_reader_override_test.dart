@@ -13,7 +13,7 @@ void main() {
       bookKey: 'override-book',
       title: 'Override book',
       epubPath: '/tmp/override-book',
-      extractDir: '/tmp/override-book',
+      extractDir: rootRegistry.toStored('/tmp/override-book'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 1,

@@ -36,7 +36,10 @@ class BookContentRecovery {
     final Set<String> tombstones = await _db.getBookTombstoneKeys();
     return <EpubBookRow>[
       for (final EpubBookRow book in missing)
-        if (_isManagedChild(book.extractDir, root) &&
+        if (_isManagedChild(
+              rootRegistry.readPathOrEmpty(book.extractDir),
+              root,
+            ) &&
             !tombstones.contains(book.bookKey))
           book,
     ];
@@ -60,7 +63,9 @@ class BookContentRecovery {
   }) async {
     if (!_needsRecovery(book)) return false;
     final String root = p.normalize(await EpubStorage.baseDirectory());
-    if (!_isManagedChild(book.extractDir, root)) return false;
+    if (!_isManagedChild(rootRegistry.readPathOrEmpty(book.extractDir), root)) {
+      return false;
+    }
     checkCanPlace?.call();
 
     await _tempDir.create(recursive: true);
@@ -93,7 +98,9 @@ class BookContentRecovery {
             return false;
           }
           checkCanPlace?.call();
-          final Directory target = Directory(p.normalize(current.extractDir));
+          final Directory target = Directory(
+            p.normalize(rootRegistry.readPathOrEmpty(current.extractDir)),
+          );
           if (FileSystemEntity.typeSync(target.path, followLinks: false) ==
               FileSystemEntityType.notFound) {
             // Sibling staging is on the same filesystem. Publish in one rename.
@@ -116,7 +123,11 @@ class BookContentRecovery {
   static Future<List<EpubBookRow>> _scanMissing(List<EpubBookRow> books) =>
       Isolate.run(
         () => books.where((EpubBookRow book) {
-          if (p.basename(p.dirname(p.normalize(book.extractDir))) !=
+          if (p.basename(
+                p.dirname(
+                  p.normalize(rootRegistry.readPathOrEmpty(book.extractDir)),
+                ),
+              ) !=
               EngineStorageArea.epubBooks.topLevelName) {
             return false;
           }
@@ -140,7 +151,7 @@ class BookContentRecovery {
 
   static bool _needsRecovery(EpubBookRow book) {
     final BookFormat? format = BookFormat.tryParse(book.format);
-    if (book.extractDir.isEmpty ||
+    if (rootRegistry.readPathOrEmpty(book.extractDir).isEmpty ||
         book.bookKey.isEmpty ||
         book.uid.isEmpty ||
         book.chapterCount <= 0 ||
@@ -152,7 +163,7 @@ class BookContentRecovery {
     }
 
     final FileSystemEntityType type = FileSystemEntity.typeSync(
-      book.extractDir,
+      rootRegistry.readPathOrEmpty(book.extractDir),
       followLinks: false,
     );
     if (type != FileSystemEntityType.directory &&
@@ -160,9 +171,16 @@ class BookContentRecovery {
       return false;
     }
     return switch (format) {
-      BookFormat.epub => resolveExtractedEpubRoot(book.extractDir) == null,
+      BookFormat.epub =>
+        resolveExtractedEpubRoot(
+              rootRegistry.readPathOrEmpty(book.extractDir),
+            ) ==
+            null,
       BookFormat.manga => !File(
-        p.join(book.extractDir, kMangaPackageMarker),
+        p.join(
+          rootRegistry.readPathOrEmpty(book.extractDir),
+          kMangaPackageMarker,
+        ),
       ).existsSync(),
       BookFormat.pdf =>
         _safePdfName(book.epubPath) &&

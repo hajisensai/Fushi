@@ -88,8 +88,10 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>(_bookUid),
         title: const Value<String>('Beyond Time Gaze S01E01'),
-        videoPath: Value<String>(video.path),
-        coverPath: Value<String?>(poster.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(poster.path),
+        ),
         lastPositionMs: const Value<int>(293000),
         lastPlayedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
       ),
@@ -127,7 +129,9 @@ void main() {
           provider: 'tmdb',
           kind: 'thumb',
           remoteUrl: 'https://invalid.example/still.png',
-          localPath: Value<String?>(still.path),
+          localPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(still.path),
+          ),
           updatedAt: 1,
         ),
       ],

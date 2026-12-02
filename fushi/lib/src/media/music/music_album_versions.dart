@@ -7,7 +7,7 @@
 /// 纯函数，可单测。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show MusicTrackRow;
+import 'package:fushi_core/fushi_core.dart' show MusicTrackRow, rootRegistry;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/music/music_disc_art.dart'
@@ -39,8 +39,8 @@ List<MusicAlbumVersion> musicAlbumVersions(List<MusicTrackRow> sortedTracks) {
   final Map<String, List<MusicTrackRow>> byDir =
       <String, List<MusicTrackRow>>{};
   for (final MusicTrackRow t in sortedTracks) {
-    final String key = isLocalMusicTrackPath(t.path)
-        ? musicTrackVersionDirectory(t.path)
+    final String key = isLocalMusicTrackPath(rootRegistry.readPath(t.path))
+        ? musicTrackVersionDirectory(rootRegistry.readPath(t.path))
         : '';
     byDir.putIfAbsent(key, () => <MusicTrackRow>[]).add(t);
   }

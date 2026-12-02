@@ -202,7 +202,12 @@ void main() {
       expect(summary.importedMediaCount, 2, reason: '坏文件只作废自己，好文件必须入库');
       final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
       expect(
-        rows.map((VideoBookRow r) => p.basename(r.videoPath)).toSet(),
+        rows
+            .map(
+              (VideoBookRow r) =>
+                  p.basename(rootRegistry.readPathOrEmpty(r.videoPath)),
+            )
+            .toSet(),
         <String>{'good1.mkv', 'good2.mkv'},
       );
 

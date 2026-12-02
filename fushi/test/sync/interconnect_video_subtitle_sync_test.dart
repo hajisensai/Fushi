@@ -147,7 +147,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/movie',
           title: 'Movie',
-          videoPath: vid.path,
+          videoPath: rootRegistry.toStored(vid.path),
           embeddedSubtitleTrack: const Value<int?>(0),
         ),
       );
@@ -260,7 +260,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/movie',
           title: 'Movie',
-          videoPath: vid.path,
+          videoPath: rootRegistry.toStored(vid.path),
         ),
       );
 
@@ -280,8 +280,12 @@ void main() {
       );
 
       final VideoBookRow hosted = (await hostDb.allVideoBooks()).single;
-      final String hostedDir = p.dirname(hosted.videoPath);
-      final String hostedStem = p.basenameWithoutExtension(hosted.videoPath);
+      final String hostedDir = p.dirname(
+        rootRegistry.readPathOrEmpty(hosted.videoPath),
+      );
+      final String hostedStem = p.basenameWithoutExtension(
+        rootRegistry.readPathOrEmpty(hosted.videoPath),
+      );
       expect(File(p.join(hostedDir, '$hostedStem.srt')).existsSync(), isTrue);
       expect(
         File(p.join(hostedDir, '$hostedStem.ja.ass')).existsSync(),
@@ -322,7 +326,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep1',
           title: 'Ep1',
-          videoPath: vid.path,
+          videoPath: rootRegistry.toStored(vid.path),
         ),
       );
 
@@ -334,7 +338,7 @@ void main() {
       await _orchestrator(db: localDb, backend: backend, tmp: work).run();
       final VideoBookRow hosted = (await hostDb.allVideoBooks()).single;
       final int videoMtime = File(
-        hosted.videoPath,
+        rootRegistry.readPathOrEmpty(hosted.videoPath),
       ).lastModifiedSync().millisecondsSinceEpoch;
 
       // 本地补了字幕后再 sweep：字幕补推、视频不重传。
@@ -345,16 +349,23 @@ void main() {
         tmp: work,
       ).run();
       expect(report2.videosExported, 0, reason: '同尺寸视频不得重传');
-      final String hostedStem = p.basenameWithoutExtension(hosted.videoPath);
+      final String hostedStem = p.basenameWithoutExtension(
+        rootRegistry.readPathOrEmpty(hosted.videoPath),
+      );
       expect(
         File(
-          p.join(p.dirname(hosted.videoPath), '$hostedStem.ja.srt'),
+          p.join(
+            p.dirname(rootRegistry.readPathOrEmpty(hosted.videoPath)),
+            '$hostedStem.ja.srt',
+          ),
         ).existsSync(),
         isTrue,
         reason: 'host 缺字幕时后续 sweep 必须补推',
       );
       expect(
-        File(hosted.videoPath).lastModifiedSync().millisecondsSinceEpoch,
+        File(
+          rootRegistry.readPathOrEmpty(hosted.videoPath),
+        ).lastModifiedSync().millisecondsSinceEpoch,
         videoMtime,
       );
     });

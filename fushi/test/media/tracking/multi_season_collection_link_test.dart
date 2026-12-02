@@ -85,7 +85,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: '$name-$i',
           title: titles[i],
-          videoPath: 'C:/anime/${titles[i]}.mkv',
+          videoPath: rootRegistry.toStored('C:/anime/${titles[i]}.mkv'),
           completedAt: Value<DateTime?>(i == 0 ? DateTime(2026, 11) : null),
         ),
       );

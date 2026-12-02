@@ -138,7 +138,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title),
-      videoPath: Value<String>('/abs/$title.mp4'),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
       lastPositionMs: const Value<int>(60000),
     ),
   );
@@ -154,7 +154,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/hero-decoy'),
         title: const Value<String>('HeroDecoy Ep1'),
-        videoPath: const Value<String>('/abs/hero-decoy.mp4'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/hero-decoy.mp4'),
+        ),
         lastPositionMs: const Value<int>(60000),
         lastPlayedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
       ),
@@ -239,7 +241,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/fresh'),
         title: const Value<String>('Fresh Show'),
-        videoPath: const Value<String>('/abs/fresh.mp4'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/fresh.mp4')),
         importedAt: Value<int>(nowMs),
       ),
     );
@@ -274,7 +276,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/next-ep1'),
         title: const Value<String>('NextShow Ep1'),
-        videoPath: const Value<String>('/abs/next-ep1.mp4'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/next-ep1.mp4'),
+        ),
         lastPositionMs: const Value<int>(60000),
         completedAt: Value<DateTime>(DateTime.now()),
       ),
@@ -283,7 +287,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/next-ep2'),
         title: const Value<String>('NextShow Ep2'),
-        videoPath: const Value<String>('/abs/next-ep2.mp4'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/next-ep2.mp4'),
+        ),
       ),
     );
     await db.addToCollection(cid, MediaKind.video, 'video/next-ep1');
@@ -318,7 +324,9 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/fresh-ep1'),
         title: const Value<String>('FreshShow Ep1'),
-        videoPath: const Value<String>('/abs/fresh-ep1.mp4'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('/abs/fresh-ep1.mp4'),
+        ),
         importedAt: Value<int>(nowMs),
       ),
     );

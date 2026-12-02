@@ -52,7 +52,7 @@ class _Device {
           bookKey: title,
           title: title,
           epubPath: '/b/$title',
-          extractDir: '/b/$title',
+          extractDir: rootRegistry.toStored('/b/$title'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1000,

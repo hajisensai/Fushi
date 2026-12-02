@@ -124,7 +124,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: _videoUid,
         title: 'race',
-        videoPath: videoFile.path,
+        videoPath: rootRegistry.toStored(videoFile.path),
       ),
     );
     server = partialSyncServer(

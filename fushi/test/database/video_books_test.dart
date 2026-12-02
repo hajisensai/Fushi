@@ -39,10 +39,10 @@ Future<FushiDatabase> _openDb() async {
   return db;
 }
 
-VideoBooksCompanion _book() => const VideoBooksCompanion(
+VideoBooksCompanion _book() => VideoBooksCompanion(
   bookUid: Value('video/1'),
   title: Value('Sample'),
-  videoPath: Value('/abs/sample.mp4'),
+  videoPath: Value(rootRegistry.toStored('/abs/sample.mp4')),
   subtitleFormat: Value('srt'),
 );
 
@@ -71,10 +71,10 @@ void main() {
         final db = await _openDb();
         await db.upsertVideoBook(_book());
         await db.upsertVideoBook(
-          const VideoBooksCompanion(
+          VideoBooksCompanion(
             bookUid: Value('video/1'),
             title: Value('Updated'),
-            videoPath: Value('/abs/sample2.mp4'),
+            videoPath: Value(rootRegistry.toStored('/abs/sample2.mp4')),
             lastPositionMs: Value(999),
           ),
         );
@@ -178,7 +178,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'video/$i',
               title: 'T$i',
-              videoPath: 'D:/v/$i.mkv',
+              videoPath: rootRegistry.toStored('D:/v/$i.mkv'),
             ),
           ),
       ]);
@@ -235,7 +235,10 @@ void main() {
         addTearDown(sub.cancel);
         await pumpEventQueue();
 
-        await db.updateVideoBookCover('video/1', '/abs/cover.jpg');
+        await db.updateVideoBookCover(
+          'video/1',
+          rootRegistry.toStored('/abs/cover.jpg'),
+        );
         await db.updateVideoBookSubtitleSource('video/1', 'embedded:0');
         db.notifyVideoLibraryChanged();
         await pumpEventQueue();

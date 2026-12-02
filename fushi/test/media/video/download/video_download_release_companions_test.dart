@@ -654,10 +654,12 @@ class _Env {
       originalRelativePath: original,
       currentRelativePath: current,
       targetRelativePath: Value<String?>(target),
-      finalAbsolutePath: Value<String?>(
-        target == null
-            ? null
-            : p.joinAll(<String>[root.path, ...target.split('/')]),
+      finalAbsolutePath: Value<StoredPath?>(
+        rootRegistry.toStoredNullable(
+          target == null
+              ? null
+              : p.joinAll(<String>[root.path, ...target.split('/')]),
+        ),
       ),
       kind: Value<String>(kind),
       status: Value<String>(

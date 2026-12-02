@@ -79,7 +79,7 @@ void main() {
           bookKey: 'かがみの孤城',
           title: 'かがみの孤城',
           epubPath: '/fake/kagami.epub',
-          extractDir: '/fake/extract',
+          extractDir: rootRegistry.toStored('/fake/extract'),
           chapterCount: 12,
           chaptersJson: '[]',
           importedAt: DateTime.now().millisecondsSinceEpoch,

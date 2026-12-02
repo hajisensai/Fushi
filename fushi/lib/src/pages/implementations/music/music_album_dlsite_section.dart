@@ -38,7 +38,9 @@ DlsiteWorkId? _workIdOf(MusicAlbumRow album, List<MusicTrackRow> tracks) =>
     musicAlbumDlsiteWorkId(
       title: album.title,
       catalogNo: album.catalogNo,
-      trackPaths: <String>[for (final MusicTrackRow t in tracks) t.path],
+      trackPaths: <String>[
+        for (final MusicTrackRow t in tracks) rootRegistry.readPath(t.path),
+      ],
     );
 
 /// 专辑页 DLsite 区块。[album] / [tracks] 换了（重扫）会重新认编号、重读缓存。

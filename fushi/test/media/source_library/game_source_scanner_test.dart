@@ -205,7 +205,10 @@ void main() {
       await db.upsertGalgame(
         first
             .toCompanion(true)
-            .copyWith(exePath: Value<String>(alt), name: const Value('Mine')),
+            .copyWith(
+              exePath: Value<StoredPath?>(rootRegistry.toStored(alt)),
+              name: const Value('Mine'),
+            ),
       );
       touch('NewGame/new.exe');
 

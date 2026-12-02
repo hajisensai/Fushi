@@ -68,8 +68,10 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: 'video-$uid',
-          videoPath: media.path,
-          coverPath: Value<String?>(cover.path),
+          videoPath: rootRegistry.toStored(media.path),
+          coverPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(cover.path),
+          ),
           lastPositionMs: const Value<int>(4321),
           sourceId: Value<int?>(sourceId),
         ),
@@ -89,8 +91,10 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'external-auto',
         title: 'video-external-auto',
-        videoPath: externalMedia.path,
-        coverPath: Value<String?>(externalCover.path),
+        videoPath: rootRegistry.toStored(externalMedia.path),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(externalCover.path),
+        ),
         lastPositionMs: const Value<int>(4321),
         sourceId: Value<int?>(sourceId),
       ),
@@ -178,7 +182,7 @@ void main() {
           MediaImagesCompanion.insert(
             collectionId: Value<int?>(collectionId),
             kind: MediaImageKind.backdrop.dbValue,
-            path: manualBackdrop.path,
+            path: rootRegistry.toStored(manualBackdrop.path),
           ),
         ]);
     // 即使历史 ledger 错误残留，sourceUrl=null 的手动附加图也必须优先受保护。
@@ -237,7 +241,7 @@ void main() {
     await modifiedPoster.writeAsBytes(modifiedPosterBytes);
     await database.updateMediaCollectionCoverPath(
       collectionId,
-      modifiedPoster.path,
+      rootRegistry.toStored(modifiedPoster.path),
     );
 
     // 即使历史 ledger 损坏并指向真实媒体，类型/扩展名与 media path 双护栏都必须
@@ -366,8 +370,10 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'ep01',
         title: 'ep01',
-        videoPath: media.path,
-        coverPath: Value<String?>(poster.path),
+        videoPath: rootRegistry.toStored(media.path),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(poster.path),
+        ),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -375,8 +381,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'legacy',
         title: 'legacy',
-        videoPath: p.join(sourceDirectory.path, 'legacy.mkv'),
-        coverPath: Value<String?>(legacyCover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, 'legacy.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(legacyCover.path),
+        ),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -640,8 +650,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -694,8 +708,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -751,8 +769,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(legacyCover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(legacyCover.path),
+        ),
       ),
     );
     await CoverMetaStore(coversDirectory).set(
@@ -789,8 +811,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -972,8 +998,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -1072,8 +1102,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -1154,8 +1188,12 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: bookUid,
         title: bookUid,
-        videoPath: p.join(sourceDirectory.path, '$bookUid.mkv'),
-        coverPath: Value<String?>(cover.path),
+        videoPath: rootRegistry.toStored(
+          p.join(sourceDirectory.path, '$bookUid.mkv'),
+        ),
+        coverPath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(cover.path),
+        ),
       ),
     );
     final CoverMetaStore store = CoverMetaStore(coversDirectory);
@@ -1226,7 +1264,7 @@ Future<void> _insertArtifact(
       sourceId: Value<int?>(sourceId),
       runId: Value<int?>(runId),
       artifactKind: artifactKind,
-      path: p.normalize(p.absolute(file.path)),
+      path: rootRegistry.toStored(p.normalize(p.absolute(file.path))),
       sha256: sha256.convert(recordedBytes).toString(),
       fileSize: Value<int?>(recordedBytes.length),
       generatorVersion: 'test',

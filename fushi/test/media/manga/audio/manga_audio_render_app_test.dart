@@ -41,7 +41,7 @@ Future<String> _insertBook(
       bookKey: bookKey,
       title: bookKey,
       epubPath: 'manga.json',
-      extractDir: '/x/$bookKey',
+      extractDir: rootRegistry.toStored('/x/$bookKey'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 1000,

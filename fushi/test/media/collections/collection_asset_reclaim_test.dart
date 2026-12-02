@@ -41,7 +41,10 @@ Future<File> _giveCover(
 ) async {
   final File file = File(p.join(coversDir.path, '$collectionId.jpg'));
   await file.writeAsBytes(<int>[0xFF, 0xD8, 0xFF]);
-  await db.updateMediaCollectionCoverPath(collectionId, file.path);
+  await db.updateMediaCollectionCoverPath(
+    collectionId,
+    rootRegistry.toStored(file.path),
+  );
   return file;
 }
 
@@ -105,7 +108,10 @@ void main() {
       final int victim = await db.createMediaCollection('victim');
       final int sharer = await db.createMediaCollection('sharer');
       final File shared = await _giveCover(db, covers, victim);
-      await db.updateMediaCollectionCoverPath(sharer, shared.path);
+      await db.updateMediaCollectionCoverPath(
+        sharer,
+        rootRegistry.toStored(shared.path),
+      );
 
       await deleteMediaCollectionWithAssets(
         db,
@@ -128,7 +134,10 @@ void main() {
       final File external = File(p.join(outside.path, 'my_photo.jpg'));
       await external.writeAsBytes(<int>[1, 2, 3]);
       final int id = await db.createMediaCollection('A');
-      await db.updateMediaCollectionCoverPath(id, external.path);
+      await db.updateMediaCollectionCoverPath(
+        id,
+        rootRegistry.toStored(external.path),
+      );
 
       await deleteMediaCollectionWithAssets(
         db,
@@ -317,7 +326,10 @@ void main() {
       final int a = await db.createMediaCollection('A');
       final int b = await db.createMediaCollection('B');
       final File shared = await _giveCover(db, covers, a);
-      await db.updateMediaCollectionCoverPath(b, shared.path);
+      await db.updateMediaCollectionCoverPath(
+        b,
+        rootRegistry.toStored(shared.path),
+      );
 
       await clearCollectionOwnCover(db, a, collectionCoversDirectory: covers);
 
@@ -338,7 +350,10 @@ void main() {
       final File userImage = File(p.join(outside.path, 'my.jpg'));
       await userImage.writeAsBytes(<int>[0xFF, 0xD8, 0xFF]);
       final int id = await db.createMediaCollection('A');
-      await db.updateMediaCollectionCoverPath(id, userImage.path);
+      await db.updateMediaCollectionCoverPath(
+        id,
+        rootRegistry.toStored(userImage.path),
+      );
 
       await clearCollectionOwnCover(db, id, collectionCoversDirectory: covers);
 

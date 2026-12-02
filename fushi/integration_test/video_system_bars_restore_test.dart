@@ -64,7 +64,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value(bookUid),
         title: const Value('system bars probe'),
-        videoPath: Value(video.path),
+        videoPath: Value(rootRegistry.toStored(video.path)),
       ),
     );
     unawaited(

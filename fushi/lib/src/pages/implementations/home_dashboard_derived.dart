@@ -10,7 +10,8 @@
 ///   成员、合集 → 组内序排好的成员、散视频），取代逐条全库扫描。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show MediaKind, VideoBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show MediaKind, VideoBookRow, rootRegistry;
 
 /// 单槽记忆：[get] 的依赖列表与上次逐项相同（引用身份；字符串 / 数值 / 布尔 /
 /// 枚举按值）就直接返回上次的结果，否则重算并记住。
@@ -169,6 +170,6 @@ class HomeDashboardVideoIndex {
   List<String?> memberCoversOf(int collectionId, {required String except}) =>
       <String?>[
         for (final VideoBookRow v in membersOf(collectionId))
-          if (v.bookUid != except) v.coverPath,
+          if (v.bookUid != except) rootRegistry.readPathNullable(v.coverPath),
       ];
 }

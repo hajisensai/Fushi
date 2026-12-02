@@ -502,7 +502,9 @@ void main() {
           // 2 部直扫单集 + 清单拆出的 2 集。
           expect(videos, hasLength(4));
           final VideoBookRow e01 = videos.singleWhere(
-            (VideoBookRow v) => v.videoPath == '$root/Show A/Show A S01E01.mkv',
+            (VideoBookRow v) =>
+                rootRegistry.readPathOrEmpty(v.videoPath) ==
+                '$root/Show A/Show A S01E01.mkv',
           );
           expect(
             e01.title,
@@ -536,7 +538,9 @@ void main() {
 
           // 清单集：相对明文条目解析成编码后的远端 URL（可直接喂播放器）。
           final VideoBookRow clip1 = videos.singleWhere(
-            (VideoBookRow v) => v.videoPath == '$root/Lists/clip%201.mkv',
+            (VideoBookRow v) =>
+                rootRegistry.readPathOrEmpty(v.videoPath) ==
+                '$root/Lists/clip%201.mkv',
           );
           expect(clip1.sourceId, sid);
 
@@ -639,7 +643,8 @@ void main() {
           expect(videos, hasLength(2));
           final VideoBookRow e01 = videos.singleWhere(
             (VideoBookRow v) =>
-                v.videoPath == '$root/罗比哈奇 RobiHachi/#01 旅は道連れ.mkv',
+                rootRegistry.readPathOrEmpty(v.videoPath) ==
+                '$root/罗比哈奇 RobiHachi/#01 旅は道連れ.mkv',
           );
           expect(e01.sourceId, sid);
           expect(e01.title, '#01 旅は道連れ');
@@ -1025,7 +1030,11 @@ void main() {
       expect(books.single.coverPath, 'images/DLRAW.TO_00001.jpeg');
       expect(
         File(
-          p.join(books.single.extractDir, 'images', 'DLRAW.TO_00001.jpeg'),
+          p.join(
+            rootRegistry.readPathOrEmpty(books.single.extractDir),
+            'images',
+            'DLRAW.TO_00001.jpeg',
+          ),
         ).readAsBytesSync(),
         <int>[7, 7],
       );
@@ -1135,7 +1144,10 @@ void main() {
         final Map<String, Object?> manifest =
             jsonDecode(
                   File(
-                    p.join(books.first.extractDir, 'manga.json'),
+                    p.join(
+                      rootRegistry.readPathOrEmpty(books.first.extractDir),
+                      'manga.json',
+                    ),
                   ).readAsStringSync(),
                 )
                 as Map<String, Object?>;
@@ -1465,7 +1477,9 @@ void main() {
         ).listAll();
         expect(videos, hasLength(4), reason: '2 部直扫单集 + 清单拆出的 2 集');
         final VideoBookRow e01 = videos.singleWhere(
-          (VideoBookRow v) => v.videoPath == '$root/Show A/Show A S01E01.mkv',
+          (VideoBookRow v) =>
+              rootRegistry.readPathOrEmpty(v.videoPath) ==
+              '$root/Show A/Show A S01E01.mkv',
         );
         expect(e01.title, 'Show A S01E01');
         expect(e01.sourceId, sid);
@@ -1588,7 +1602,10 @@ void main() {
         const String urlRoot = 'sftp://nas.local:22';
         expect(movie.videoPath, '$urlRoot/~/Videos/Movie.mkv');
         expect(
-          sftpRemotePathOf(movie.videoPath, urlRoot),
+          sftpRemotePathOf(
+            rootRegistry.readPathOrEmpty(movie.videoPath),
+            urlRoot,
+          ),
           'Videos/Movie.mkv',
           reason: '起播按这个路径读字节，必须仍是相对路径',
         );

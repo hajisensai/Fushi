@@ -384,10 +384,10 @@ void main() {
       await sourceDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'ttu-42',
-          audioRoot: Value(sourceAudio.path),
+          audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
           audioPathsJson: Value(jsonEncode(<String>[track.path])),
           alignmentFormat: 'srt',
-          alignmentPath: alignment.path,
+          alignmentPath: rootRegistry.toStored(alignment.path),
           healthKindRaw: const Value('healthy'),
           matchRatePct: const Value(98),
           healthMeasuredAt: Value(DateTime.utc(2026, 6)),
@@ -400,10 +400,10 @@ void main() {
           uid: 'srt-42',
           title: 'Standalone',
           author: const Value('Author'),
-          audioRoot: Value(sourceAudio.path),
+          audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
           audioPathsJson: Value(jsonEncode(<String>[track.path])),
-          srtPath: alignment.path,
-          coverPath: Value(cover.path),
+          srtPath: rootRegistry.toStored(alignment.path),
+          coverPath: Value(rootRegistry.toStored(cover.path)),
           importedAt: 1234,
           bookKey: const Value('ttu-42'),
         ),
@@ -448,7 +448,9 @@ void main() {
         p.join(targetAudio.path, 'ttu-42', 'track01.m4b'),
       ]);
       expect(
-        await File(audiobook.alignmentPath).readAsString(),
+        await File(
+          rootRegistry.readPathOrEmpty(audiobook.alignmentPath),
+        ).readAsString(),
         contains('hello'),
       );
       expect(
@@ -499,10 +501,10 @@ void main() {
             uid: 'srt-standalone-1',
             title: 'Standalone SRT',
             author: const Value('Voice Author'),
-            audioRoot: Value(sourceAudio.path),
+            audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
             audioPathsJson: Value(jsonEncode(<String>[track.path])),
-            srtPath: subs.path,
-            coverPath: Value(cover.path),
+            srtPath: rootRegistry.toStored(subs.path),
+            coverPath: Value(rootRegistry.toStored(cover.path)),
             importedAt: 4242,
             bookKey: const Value(''),
           ),
@@ -628,19 +630,19 @@ void main() {
         await sourceDb.upsertAudiobook(
           AudiobooksCompanion.insert(
             bookKey: 'ttu-big',
-            audioRoot: Value(sourceAudio.path),
+            audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
             audioPathsJson: Value(jsonEncode(<String>[track.path])),
             alignmentFormat: 'srt',
-            alignmentPath: alignment.path,
+            alignmentPath: rootRegistry.toStored(alignment.path),
           ),
         );
         await sourceDb.upsertSrtBook(
           SrtBooksCompanion.insert(
             uid: 'srt-big',
             title: 'Big',
-            audioRoot: Value(sourceAudio.path),
+            audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
             audioPathsJson: Value(jsonEncode(<String>[track.path])),
-            srtPath: alignment.path,
+            srtPath: rootRegistry.toStored(alignment.path),
             importedAt: 1,
             bookKey: const Value('ttu-big'),
           ),
@@ -713,9 +715,9 @@ void main() {
             SrtBooksCompanion.insert(
               uid: 'srt-ok',
               title: 'T',
-              audioRoot: Value(sourceAudio.path),
+              audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
               audioPathsJson: Value(jsonEncode(<String>[track.path])),
-              srtPath: subs.path,
+              srtPath: rootRegistry.toStored(subs.path),
               importedAt: 1,
               bookKey: const Value(''),
             ),
@@ -767,19 +769,19 @@ void main() {
           await sourceDb.upsertAudiobook(
             AudiobooksCompanion.insert(
               bookKey: 'key-ok',
-              audioRoot: Value(sourceAudio.path),
+              audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
               audioPathsJson: Value(jsonEncode(<String>[track.path])),
               alignmentFormat: 'srt',
-              alignmentPath: alignment.path,
+              alignmentPath: rootRegistry.toStored(alignment.path),
             ),
           );
           await sourceDb.upsertSrtBook(
             SrtBooksCompanion.insert(
               uid: 'srt-key-ok',
               title: 'T',
-              audioRoot: Value(sourceAudio.path),
+              audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
               audioPathsJson: Value(jsonEncode(<String>[track.path])),
-              srtPath: alignment.path,
+              srtPath: rootRegistry.toStored(alignment.path),
               importedAt: 1,
               bookKey: const Value('key-ok'),
             ),

@@ -57,7 +57,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: const Value('DVD menu integration fixture'),
-          videoPath: Value(titlePath),
+          videoPath: Value(rootRegistry.toStored(titlePath)),
         ),
       );
 

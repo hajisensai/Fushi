@@ -178,7 +178,7 @@ class VideoMetadataCreditRepository {
       originalName: row.originalName,
       biography: row.biography,
       profileUrl: _dropPlaceholder(row.profileUrl),
-      profilePath: row.profilePath,
+      profilePath: rootRegistry.readPathNullable(row.profilePath),
       identities: _identities(
         await _database.getVideoMetadataProviderIdentities(
           personKey: personKey,
@@ -204,7 +204,7 @@ class VideoMetadataCreditRepository {
       name: row.name,
       description: row.description,
       imageUrl: _dropPlaceholder(row.imageUrl),
-      imagePath: row.imagePath,
+      imagePath: rootRegistry.readPathNullable(row.imagePath),
       identities: _identities(
         await _database.getVideoMetadataProviderIdentities(
           characterKey: characterKey,

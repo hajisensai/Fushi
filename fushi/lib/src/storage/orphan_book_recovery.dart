@@ -200,14 +200,17 @@ class OrphanBookRecovery {
     final List<EpubBookMeta> books = await database.getEpubBookMetas();
     await EpubStorage.sweepImportResidue(
       booksRoot: booksRoot,
-      liveExtractDirs: books.map((EpubBookMeta b) => b.extractDir),
+      liveExtractDirs: books.map(
+        (EpubBookMeta b) => rootRegistry.readPathOrEmpty(b.extractDir),
+      ),
     );
     final Set<String> liveKeys = <String>{
       for (final EpubBookMeta b in books) b.bookKey,
     };
     final List<String> liveDirs = <String>[
       for (final EpubBookMeta b in books)
-        if (b.extractDir.isNotEmpty) p.normalize(b.extractDir),
+        if (rootRegistry.readPathOrEmpty(b.extractDir).isNotEmpty)
+          p.normalize(rootRegistry.readPathOrEmpty(b.extractDir)),
     ];
     final Set<String> tombstoned = (await database.getBookTombstoneKeys())
         .toSet();
@@ -357,7 +360,10 @@ class OrphanBookRecovery {
       throw StateError('directory belongs to a live book: $directory');
     }
     final List<EpubBookMeta> books = await database.getEpubBookMetas();
-    if (books.any((EpubBookMeta b) => p.equals(b.extractDir, directory))) {
+    if (books.any(
+      (EpubBookMeta b) =>
+          p.equals(rootRegistry.readPathOrEmpty(b.extractDir), directory),
+    )) {
       throw StateError('directory belongs to a live book: $directory');
     }
     await EpubStorage.deleteBookDir(directory);

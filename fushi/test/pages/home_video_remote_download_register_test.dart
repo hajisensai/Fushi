@@ -250,17 +250,17 @@ void main() {
   // tap，故去重不靠 UI 二次点击而靠稳定身份 + upsert）。
   test('重复下载同一对端视频 upsert 同一行（同 video.id 不新增条目）', () async {
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('remote-clip'),
         title: Value('Remote Clip'),
-        videoPath: Value('/dl/remote-clip.mp4'),
+        videoPath: Value(rootRegistry.toStored('/dl/remote-clip.mp4')),
       ),
     );
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('remote-clip'),
         title: Value('Remote Clip Re-downloaded'),
-        videoPath: Value('/dl/remote-clip-2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/dl/remote-clip-2.mp4')),
       ),
     );
     final List<VideoBookRow> rows = await repo.listAll();
@@ -342,7 +342,10 @@ void main() {
       'http://x/videos/remote-clip/cover',
     }, reason: 'host 有 coverUrl 时先拉 host 封面');
     expect(row.coverPath, isNotNull);
-    expect(File(row.coverPath!).readAsBytesSync(), decodableTinyPngBytes());
+    expect(
+      File(rootRegistry.readPath(row.coverPath!)).readAsBytesSync(),
+      decodableTinyPngBytes(),
+    );
     await releaseCoverFileHandles(tester);
   });
 
@@ -388,7 +391,10 @@ void main() {
     final VideoBookRow? row = await repo.getByBookUid('remote-clip');
     expect(row, isNotNull);
     expect(row!.coverPath, isNotNull);
-    expect(File(row.coverPath!).readAsBytesSync(), decodableTinyPngBytes());
+    expect(
+      File(rootRegistry.readPath(row.coverPath!)).readAsBytesSync(),
+      decodableTinyPngBytes(),
+    );
   });
 }
 

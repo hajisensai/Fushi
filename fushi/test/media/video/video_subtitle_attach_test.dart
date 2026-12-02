@@ -39,10 +39,10 @@ void main() {
 
       // 现有单视频卡（无字幕）。
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/My Movie'),
           title: Value('My Movie'),
-          videoPath: Value('/movies/My Movie.mkv'),
+          videoPath: Value(rootRegistry.toStored('/movies/My Movie.mkv')),
         ),
       );
       final VideoBookRow book = (await repo.getByBookUid('video/My Movie'))!;
@@ -89,10 +89,10 @@ void main() {
       final repo = VideoBookRepository(db);
 
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/playlist/Show'),
           title: Value('Show'),
-          videoPath: Value('/show/e0.mkv'),
+          videoPath: Value(rootRegistry.toStored('/show/e0.mkv')),
           playlistJson: Value(
             '[{"title":"e0","path":"/show/e0.mkv"},'
             '{"title":"e1","path":"/show/e1.mkv"}]',
@@ -128,10 +128,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/x'),
         title: Value('X'),
-        videoPath: Value('/x.mkv'),
+        videoPath: Value(rootRegistry.toStored('/x.mkv')),
       ),
     );
     final book = (await repo.getByBookUid('video/x'))!;
@@ -156,10 +156,10 @@ void main() {
       addTearDown(db.close);
       final repo = VideoBookRepository(db);
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value('video/e'),
           title: Value('E'),
-          videoPath: Value('/e.mkv'),
+          videoPath: Value(rootRegistry.toStored('/e.mkv')),
         ),
       );
       final book = (await repo.getByBookUid('video/e'))!;
@@ -192,10 +192,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/m'),
         title: Value('M'),
-        videoPath: Value('/m.mkv'),
+        videoPath: Value(rootRegistry.toStored('/m.mkv')),
       ),
     );
     final book = (await repo.getByBookUid('video/m'))!;
@@ -218,10 +218,10 @@ void main() {
     addTearDown(db.close);
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/r'),
         title: Value('R'),
-        videoPath: Value('/r.mkv'),
+        videoPath: Value(rootRegistry.toStored('/r.mkv')),
       ),
     );
     final book = (await repo.getByBookUid('video/r'))!;
@@ -249,10 +249,10 @@ void main() {
     final db = FushiDatabase.forTesting(NativeDatabase.memory());
     final repo = VideoBookRepository(db);
     await repo.saveVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/s'),
         title: Value('S'),
-        videoPath: Value('/s.mkv'),
+        videoPath: Value(rootRegistry.toStored('/s.mkv')),
       ),
     );
     final book = (await repo.getByBookUid('video/s'))!;

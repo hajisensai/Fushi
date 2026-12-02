@@ -43,11 +43,11 @@ void main() {
     AudiobooksCompanion.insert(
       bookKey: bookKey,
       alignmentFormat: 'srt',
-      alignmentPath: p.join(tmp.path, 'align.srt'),
+      alignmentPath: rootRegistry.toStored(p.join(tmp.path, 'align.srt')),
       audioPathsJson: Value<String?>(
         audioPaths == null ? null : jsonEncode(audioPaths),
       ),
-      audioRoot: Value<String?>(audioRoot),
+      audioRoot: Value<StoredPath?>(rootRegistry.toStoredNullable(audioRoot)),
     ),
   );
 
@@ -107,9 +107,11 @@ void main() {
       AudiobooksCompanion.insert(
         bookKey: 'book/broken',
         alignmentFormat: 'srt',
-        alignmentPath: p.join(tmp.path, 'align.srt'),
+        alignmentPath: rootRegistry.toStored(p.join(tmp.path, 'align.srt')),
         audioPathsJson: const Value<String?>('{not json'),
-        audioRoot: Value<String?>(music.path),
+        audioRoot: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(music.path),
+        ),
       ),
     );
 
@@ -120,10 +122,12 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt/broken',
         title: 'broken',
-        srtPath: p.join(tmp.path, 'x.srt'),
+        srtPath: rootRegistry.toStored(p.join(tmp.path, 'x.srt')),
         importedAt: 0,
         audioPathsJson: const Value<String?>('{not json'),
-        audioRoot: Value<String?>(music.path),
+        audioRoot: Value<StoredPath?>(
+          rootRegistry.toStoredNullable(music.path),
+        ),
       ),
     );
     final SrtBookDeleteResult result = await srt.delete(

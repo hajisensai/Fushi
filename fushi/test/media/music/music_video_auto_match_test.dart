@@ -56,7 +56,7 @@ void main() {
       tracks: <MusicTracksCompanion>[
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: path,
+          path: rootRegistry.toStored(path),
           title: 'song-$uid',
           albumUid: const Value<String?>('album'),
           durationMs: const Value<int?>(90000),
@@ -132,7 +132,7 @@ void main() {
     expect(a.single.ref, stream);
     expect(a.single.offsetMs, 5000);
     expect(await db.listMusicVideos('b'), isEmpty);
-    final Map<(String, String), MusicVideoMatchCheckRow> checks = await db
+    final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
         .allMusicVideoMatchChecks();
     expect(
       checks.keys,
@@ -318,8 +318,10 @@ void main() {
           originalRelativePath: '[Grp] Show/SPs/[Grp] Show [NCOP].mkv',
           currentRelativePath: relNcop,
           kind: const Value<String>('extra'),
-          finalAbsolutePath: Value<String?>(
-            p.joinAll(<String>[oldRoot, ...relNcop.split('/')]),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(
+              p.joinAll(<String>[oldRoot, ...relNcop.split('/')]),
+            ),
           ),
           createdAt: 1,
           updatedAt: 1,
@@ -372,7 +374,7 @@ void main() {
     await matcher.schedule();
 
     expect(svc.attempted, <String>['a', 'b'], reason: 'a 出错后接着对 b');
-    final Map<(String, String), MusicVideoMatchCheckRow> checks = await db
+    final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
         .allMusicVideoMatchChecks();
     expect(checks.keys, contains(('b', stream)));
     expect(checks.keys, isNot(contains(('a', stream))), reason: '出错不算对过');

@@ -49,7 +49,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value(uid),
           title: const Value('AACS test'),
-          videoPath: Value(playlist),
+          videoPath: Value(rootRegistry.toStored(playlist)),
         ),
       );
       final NavigatorState navigator = tester.state<NavigatorState>(

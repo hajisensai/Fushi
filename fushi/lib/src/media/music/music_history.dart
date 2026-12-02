@@ -125,7 +125,7 @@ MusicPlaySource? _sourceOfEvent(
     id: id,
     title: e.sourceTitle,
     cover: _resolveCover(
-      e.sourceCover,
+      rootRegistry.readPathNullable(e.sourceCover),
       servers,
       sourceId: _isServerSourceKind(kind) ? id : null,
     ),
@@ -196,10 +196,12 @@ MusicPlayItem? musicPlayItemOfRecent(
     return musicPlayItemOf(
       track,
       album: play.album,
-      coverPath: play.album?.coverPath ?? _resolveCover(e.coverPath, servers),
+      coverPath:
+          rootRegistry.readPathNullable(play.album?.coverPath) ??
+          _resolveCover(rootRegistry.readPathNullable(e.coverPath), servers),
     );
   }
-  final String? path = e.path;
+  final String? path = rootRegistry.readPathNullable(e.path);
   if (path == null) return null;
   final MusicServerRef? ref = parseMusicServerRef(path);
   if (ref != null) {
@@ -209,7 +211,9 @@ MusicPlayItem? musicPlayItemOfRecent(
       e.trackUid,
       servers,
     );
-    final MusicServerRef? cover = parseMusicServerRef(e.coverPath);
+    final MusicServerRef? cover = parseMusicServerRef(
+      rootRegistry.readPathNullable(e.coverPath),
+    );
     if (binding == null) {
       // 配置删了 / 没配那台服务器：下好的离线副本照样能放（与曲库里的这首同一条路）。
       final MusicServerLocalCopy? local = musicServerLocalCopyLookup?.call(
@@ -259,7 +263,10 @@ MusicPlayItem? musicPlayItemOfRecent(
     album: e.album,
     albumUid: e.albumUid,
     durationMs: e.durationMs,
-    coverPath: _resolveCover(e.coverPath, servers),
+    coverPath: _resolveCover(
+      rootRegistry.readPathNullable(e.coverPath),
+      servers,
+    ),
   );
 }
 
@@ -294,9 +301,9 @@ Future<List<MusicRecentTrack>> loadRecentMusicTracks(
   final Map<String, MusicServerBinding> bound = await _bindingsIfNeeded(
     plays.any(
       (MusicRecentPlay p) =>
-          _isServerRef(p.event.path) ||
-          _isServerRef(p.event.coverPath) ||
-          _isServerRef(p.event.sourceCover),
+          _isServerRef(rootRegistry.readPathNullable(p.event.path)) ||
+          _isServerRef(rootRegistry.readPathNullable(p.event.coverPath)) ||
+          _isServerRef(rootRegistry.readPathNullable(p.event.sourceCover)),
     ),
     servers,
   );

@@ -447,7 +447,7 @@ class ThemeSongDetector {
       final Uint32List? hot = _lruGet(_mvPrints, key);
       if (hot != null) return hot;
       final Uint8List? stored = await database.getMusicVideoPrint(
-        mvPath,
+        rootRegistry.toStored(mvPath),
         fileSizeBytes: stamp.size,
         fileModifiedAt: stamp.mtimeMs,
       );
@@ -470,7 +470,7 @@ class ThemeSongDetector {
     }
     if (stamp == null || key == null) return print;
     await database.putMusicVideoPrint(
-      mvPath,
+      rootRegistry.toStored(mvPath),
       fileSizeBytes: stamp.size,
       fileModifiedAt: stamp.mtimeMs,
       print: encodeMusicVideoPrint(print),

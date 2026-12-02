@@ -73,7 +73,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value(_kBookUid),
           title: const Value('itest reopen same episode'),
-          videoPath: const Value(_kEpisode),
+          videoPath: Value(rootRegistry.toStored(_kEpisode)),
           lastPositionMs: const Value(0),
         ),
       );

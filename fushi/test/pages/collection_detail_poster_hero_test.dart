@@ -104,13 +104,13 @@ void main() {
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(cid),
         kind: MediaImageKind.backdrop.dbValue,
-        path: '${dir.path}/gone.png',
+        path: rootRegistry.toStored('${dir.path}/gone.png'),
       ),
       MediaImagesCompanion.insert(
         collectionId: Value<int?>(cid),
         kind: MediaImageKind.backdrop.dbValue,
         position: const Value<int>(1),
-        path: backdrop.path,
+        path: rootRegistry.toStored(backdrop.path),
       ),
     ]);
     final MediaCollectionRow collection = (await db.getMediaCollectionById(
@@ -270,7 +270,7 @@ void main() {
             uid: Value<String>(uid),
             title: bookKey,
             epubPath: '/x/$bookKey.cbz',
-            extractDir: '/x/$bookKey',
+            extractDir: rootRegistry.toStored('/x/$bookKey'),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: 1000,
@@ -328,7 +328,7 @@ void main() {
         MediaImagesCompanion.insert(
           collectionId: Value<int?>(cid),
           kind: MediaImageKind.backdrop.dbValue,
-          path: own.path,
+          path: rootRegistry.toStored(own.path),
         ),
       ]);
       final CollectionArtScrape art = artFor(db);

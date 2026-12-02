@@ -306,7 +306,7 @@ void main() {
           bookKey: 'Ajin 02',
           title: 'Ajin 02',
           epubPath: '/books/ajin02.epub',
-          extractDir: '/books/ajin02',
+          extractDir: rootRegistry.toStored('/books/ajin02'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,
@@ -418,7 +418,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: title,
-            videoPath: '/v/$uid.mkv',
+            videoPath: rootRegistry.toStored('/v/$uid.mkv'),
           ),
         );
       }
@@ -489,7 +489,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'a1',
           title: 'Frieren 01',
-          videoPath: '/v/a1.mkv',
+          videoPath: rootRegistry.toStored('/v/a1.mkv'),
         ),
       );
       await linkVideo('a1', 'Frieren 01', 101);
@@ -520,7 +520,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'v$i',
             title: 'Show $i',
-            videoPath: '/v/v$i.mkv',
+            videoPath: rootRegistry.toStored('/v/v$i.mkv'),
           ),
         );
       }
@@ -585,7 +585,7 @@ void main() {
           bookKey: 'Ajin 02',
           title: 'Ajin 02',
           epubPath: '/books/ajin02.epub',
-          extractDir: '/books/ajin02',
+          extractDir: rootRegistry.toStored('/books/ajin02'),
           chapterCount: 1,
           chaptersJson: '[]',
           importedAt: 1,

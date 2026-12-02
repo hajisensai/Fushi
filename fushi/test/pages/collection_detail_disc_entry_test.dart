@@ -67,7 +67,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(uid),
-        videoPath: Value(path),
+        videoPath: Value(rootRegistry.toStored(path)),
         lastPlayedAt: Value(playedAt),
         lastPositionMs: Value(positionMs),
       ),

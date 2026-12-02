@@ -109,7 +109,7 @@ void main() {
         bookKey: 'book/x',
         title: 'x',
         epubPath: '/abs/x.epub',
-        extractDir: '/abs/x',
+        extractDir: rootRegistry.toStored('/abs/x'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,

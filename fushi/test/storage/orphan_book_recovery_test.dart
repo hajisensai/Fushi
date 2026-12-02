@@ -94,7 +94,7 @@ void main() {
         bookKey: '活着的书',
         title: '活着的书',
         epubPath: 'x.epub',
-        extractDir: p.join(booksRoot, '活着的书'),
+        extractDir: rootRegistry.toStored(p.join(booksRoot, '活着的书')),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
@@ -160,7 +160,13 @@ void main() {
     expect(epub.format, 'epub');
     expect(epub.author, '作者');
     expect(epub.chapterCount, 1);
-    expect(p.equals(epub.extractDir, p.join(booksRoot, '猫%3F 物語')), isTrue);
+    expect(
+      p.equals(
+        rootRegistry.readPathOrEmpty(epub.extractDir),
+        p.join(booksRoot, '猫%3F 物語'),
+      ),
+      isTrue,
+    );
     final EpubBookRow manga = (await db.getEpubBook('漫画卷一'))!;
     expect(manga.format, 'manga');
     expect(manga.chapterCount, 1);

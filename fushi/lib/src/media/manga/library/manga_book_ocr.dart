@@ -155,12 +155,14 @@ Future<List<MangaOcrTarget>> mangaOcrTargetsForBook(
     row.sourceMetadata,
   );
   if (entry == null) {
-    final File json = File(p.join(row.extractDir, row.epubPath));
+    final File json = File(
+      p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+    );
     if (!await wanted(json)) return const <MangaOcrTarget>[];
     return <MangaOcrTarget>[
       MangaOcrTarget(
         bookKey: row.bookKey,
-        directory: row.extractDir,
+        directory: rootRegistry.readPathOrEmpty(row.extractDir),
         mangaJsonPath: json.path,
         title: row.title,
         onlyMissing: !force,
@@ -168,7 +170,7 @@ Future<List<MangaOcrTarget>> mangaOcrTargetsForBook(
     ];
   }
   // [row] 是书架行本身（不是章目录副本），extractDir 就是书目录。
-  final String bookDir = row.extractDir;
+  final String bookDir = rootRegistry.readPathOrEmpty(row.extractDir);
   final List<MangaOcrTarget> targets = <MangaOcrTarget>[];
   for (final OnlineMangaChapter chapter in entry.chapters.reversed) {
     if (!await isChapterDownloaded(bookDir, chapter.key)) continue;

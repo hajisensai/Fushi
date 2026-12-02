@@ -277,7 +277,7 @@ void main() {
         bookKey: bookKey,
         title: '第1巻',
         epubPath: 'manga.json',
-        extractDir: volDir.path,
+        extractDir: rootRegistry.toStored(volDir.path),
         // 漫画卷的 chapterCount 是页数（MangaImporter 落库约定）。
         chapterCount: 3,
         chaptersJson: '[]',
@@ -290,7 +290,7 @@ void main() {
         bookKey: 'novel',
         title: '小説',
         epubPath: 'x.epub',
-        extractDir: '/x/novel',
+        extractDir: rootRegistry.toStored('/x/novel'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,

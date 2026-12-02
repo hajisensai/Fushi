@@ -198,9 +198,9 @@ void main() {
       expect(transferred.single, contains('/Items/trk1/Download'));
       final MusicServerDownloadRow row = index.rowOf(uid)!;
       expect(row.filePath, endsWith('.flac'));
-      expect(File(row.filePath).existsSync(), isTrue);
+      expect(File(rootRegistry.readPath(row.filePath)).existsSync(), isTrue);
       expect(row.coverPath, endsWith('cover.jpg'));
-      expect(File(row.coverPath!).existsSync(), isTrue);
+      expect(File(rootRegistry.readPath(row.coverPath!)).existsSync(), isTrue);
       expect(row.codec, 'flac');
       expect(row.sourceKey, server.serverId);
       expect(row.itemId, 'trk1');
@@ -234,9 +234,11 @@ void main() {
       expect(offline?.serverTrack?.serverId, server.serverId);
       expect(offline?.serverTrack?.trackId, 'trk1');
       // 服务器没给曲目增益：下完对本机文件测一次，存进 sidecar 的 measured（不进播放项的 rg）。
-      expect(measured, <String>[row.filePath]);
+      expect(measured, <String>[rootRegistry.readPath(row.filePath)]);
       final MusicServerDownloadSidecar? sidecar =
-          await readMusicServerDownloadLoudness(row.filePath);
+          await readMusicServerDownloadLoudness(
+            rootRegistry.readPath(row.filePath),
+          );
       expect(sidecar?.server, isNull);
       expect(sidecar?.measured?.trackGainDb, closeTo(-6, 1e-9));
       expect(
@@ -289,11 +291,15 @@ void main() {
 
       expect(saved, <String>['$uid 歌詞']);
       final MusicServerDownloadRow row = index.rowOf(uid)!;
-      final File sidecar = File(musicServerDownloadLoudnessPath(row.filePath));
+      final File sidecar = File(
+        musicServerDownloadLoudnessPath(rootRegistry.readPath(row.filePath)),
+      );
       expect(sidecar.existsSync(), isTrue);
       expect(sidecar.readAsStringSync(), isNot(contains('api_key')));
       expect(
-        (await readMusicServerDownloadLoudness(row.filePath))?.server,
+        (await readMusicServerDownloadLoudness(
+          rootRegistry.readPath(row.filePath),
+        ))?.server,
         const MusicServerLoudness(
           trackGainDb: -3,
           trackPeak: 0.9,
@@ -334,9 +340,12 @@ void main() {
 
       expect(await service.removeDownloads(<String>[uid]), 1);
       await settle(() => !index.isDownloaded(uid));
-      expect(File(row.filePath).existsSync(), isFalse);
+      expect(File(rootRegistry.readPath(row.filePath)).existsSync(), isFalse);
       // 专辑目录只剩封面 → 连封面与空目录一起删。
-      expect(Directory(p.dirname(row.filePath)).existsSync(), isFalse);
+      expect(
+        Directory(p.dirname(rootRegistry.readPath(row.filePath))).existsSync(),
+        isFalse,
+      );
       expect((await db.getMusicRemoteTrack(uid))?.libraryAddedAt, 1000);
       expect(
         musicServerPlayItem(server, track).path,
@@ -350,7 +359,7 @@ void main() {
       final String uid = musicServerTrackUid(server.serverId, track.id);
       await service.download(server, track, album: album);
       await settle(() => index.isDownloaded(uid));
-      final String path = index.rowOf(uid)!.filePath;
+      final String path = rootRegistry.readPath(index.rowOf(uid)!.filePath);
 
       await db.removeMusicRemoteTracksFromLibrary(<String>[uid], at: 2000);
       // 撤销窗口内：副本还在。
@@ -364,7 +373,7 @@ void main() {
       final String uid = musicServerTrackUid(server.serverId, track.id);
       await service.download(server, track, album: album);
       await settle(() => index.isDownloaded(uid));
-      final String path = index.rowOf(uid)!.filePath;
+      final String path = rootRegistry.readPath(index.rowOf(uid)!.filePath);
       // 例如合并进来的较新一行清了入库时刻，或撤销窗口里进程被杀。
       await db.removeMusicRemoteTracksFromLibrary(<String>[uid], at: 2000);
 
@@ -437,7 +446,7 @@ void main() {
           trackUid: uid,
           sourceKey: server.serverId,
           itemId: track.id,
-          filePath: p.join(root.path, 'x.flac'),
+          filePath: rootRegistry.toStored(p.join(root.path, 'x.flac')),
           downloadedAt: 1,
         ),
         track: musicServerRemoteTrackCompanion(server, track)!,
@@ -456,7 +465,7 @@ void main() {
           trackUid: uid,
           sourceKey: server.serverId,
           itemId: track.id,
-          filePath: p.join(root.path, 'missing.flac'),
+          filePath: rootRegistry.toStored(p.join(root.path, 'missing.flac')),
           downloadedAt: 1,
         ),
         track: musicServerRemoteTrackCompanion(server, track)!,

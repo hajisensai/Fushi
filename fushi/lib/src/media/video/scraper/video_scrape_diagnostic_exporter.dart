@@ -153,9 +153,12 @@ class VideoScrapeDiagnosticExporter {
         };
     final List<Map<String, Object?>> scrapeData = <Map<String, Object?>>[];
     for (final VideoBookRow book in books) {
-      final String? relative = _safeRelativePath(root, book.videoPath);
+      final String? relative = _safeRelativePath(
+        root,
+        rootRegistry.readPathOrEmpty(book.videoPath),
+      );
       final ParsedMediaName parsed = FilenameParser.parse(
-        p.basename(book.videoPath),
+        p.basename(rootRegistry.readPathOrEmpty(book.videoPath)),
       );
       final VideoScrapeMetaRow? meta = metaByUid[book.bookUid];
       scrapeData.add(<String, Object?>{

@@ -155,7 +155,7 @@ void main() {
               bookKey: 'book$imports',
               title: p.basenameWithoutExtension(fileName),
               epubPath: fileName,
-              extractDir: dir,
+              extractDir: rootRegistry.toStored(dir),
               chapterCount: count,
               chaptersJson: '[]',
               importedAt: 0,
@@ -226,8 +226,10 @@ void main() {
     ),
   );
 
-  String chapterText(EpubBookRow row, int index) =>
-      lnReaderOnlineChapterFile(row.extractDir, index).readAsStringSync();
+  String chapterText(EpubBookRow row, int index) => lnReaderOnlineChapterFile(
+    rootRegistry.readPathOrEmpty(row.extractDir),
+    index,
+  ).readAsStringSync();
 
   test('新书：正文进第 1 章，末尾挂「下一章」占位，快照原样进书行', () async {
     final WebNovelLibrary lib = library();
@@ -250,7 +252,11 @@ void main() {
     expect(chapterText(row, 1), contains(pending));
     // 书名取作品名，dc:identifier 是作品身份。
     final String opf = File(
-      p.join(row.extractDir, 'OEBPS', 'content.opf'),
+      p.join(
+        rootRegistry.readPathOrEmpty(row.extractDir),
+        'OEBPS',
+        'content.opf',
+      ),
     ).readAsStringSync();
     expect(opf, contains('web-novel:ncode.syosetu.com/n9669bk'));
     expect(opf, contains('無職転生'));
@@ -311,12 +317,12 @@ void main() {
       library: lib,
       fetcher: fetcher,
       bookKey: bookKey,
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     );
     final String placeholder = lnReaderOnlineChapterFile(
-      row.extractDir,
+      rootRegistry.readPathOrEmpty(row.extractDir),
       1,
     ).path;
     expect(loader.chapterIndexForFile(placeholder), 1);
@@ -373,8 +379,9 @@ void main() {
 
     // 会话内续挂出来的目录三件套 == 整本重建装出来的（除 OPF 修改时间）：
     // 刚取回那一章的目录标题已从占位标题换成章名，新占位在末尾。
-    String package(String name) =>
-        File(p.join(row.extractDir, 'OEBPS', name)).readAsStringSync();
+    String package(String name) => File(
+      p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'OEBPS', name),
+    ).readAsStringSync();
     String withoutModified(String opf) => opf.replaceFirst(
       RegExp(r'<meta property="dcterms:modified">[^<]*</meta>'),
       '',
@@ -431,23 +438,39 @@ void main() {
         url: Uri.parse(ch2Url),
       ),
     });
-    final OnlineNovelChapterLoaded? loaded = await WebNovelChapterLoader(
-      database: db,
-      library: lib,
-      fetcher: fetcher,
-      bookKey: bookKey,
-      extractDir: row.extractDir,
-      pendingText: pending,
-      nextChapterTitle: nextTitle,
-    ).ensureLoaded(lnReaderOnlineChapterFile(row.extractDir, 1).path);
+    final OnlineNovelChapterLoaded? loaded =
+        await WebNovelChapterLoader(
+          database: db,
+          library: lib,
+          fetcher: fetcher,
+          bookKey: bookKey,
+          extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+          pendingText: pending,
+          nextChapterTitle: nextTitle,
+        ).ensureLoaded(
+          lnReaderOnlineChapterFile(
+            rootRegistry.readPathOrEmpty(row.extractDir),
+            1,
+          ).path,
+        );
     expect(loaded?.index, 1);
     final EpubBookRow after = (await db.getEpubBook(bookKey))!;
     expect(WebNovelSnapshot.tryParse(after.sourceMetadata)!.tailNext, isNull);
     expect(after.chapterCount, 2);
     expect(loaded?.grownSpineCharacters, isNull);
-    expect(lnReaderOnlineChapterFile(row.extractDir, 2).existsSync(), isFalse);
+    expect(
+      lnReaderOnlineChapterFile(
+        rootRegistry.readPathOrEmpty(row.extractDir),
+        2,
+      ).existsSync(),
+      isFalse,
+    );
     final String nav = File(
-      p.join(row.extractDir, 'OEBPS', 'nav.xhtml'),
+      p.join(
+        rootRegistry.readPathOrEmpty(row.extractDir),
+        'OEBPS',
+        'nav.xhtml',
+      ),
     ).readAsStringSync();
     expect(nav, isNot(contains('>$nextTitle<')));
   });
@@ -472,7 +495,7 @@ void main() {
       ),
     });
     final String placeholder = lnReaderOnlineChapterFile(
-      before.extractDir,
+      rootRegistry.readPathOrEmpty(before.extractDir),
       1,
     ).path;
     final OnlineNovelChapterLoaded? first = await WebNovelChapterLoader(
@@ -480,7 +503,7 @@ void main() {
       library: lib,
       fetcher: fetcherFor(),
       bookKey: bookKey,
-      extractDir: before.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(before.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     ).ensureLoaded(placeholder);
@@ -516,7 +539,7 @@ void main() {
       library: lib,
       fetcher: fetcher,
       bookKey: bookKey,
-      extractDir: stale.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(stale.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     ).ensureLoaded(placeholder);
@@ -561,14 +584,17 @@ void main() {
       library: lib,
       fetcher: fetcher,
       bookKey: bookKey,
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     );
     // 第 1 章：快照里有、文件是正文。
     expect(
       await loader.ensureLoaded(
-        lnReaderOnlineChapterFile(row.extractDir, 0).path,
+        lnReaderOnlineChapterFile(
+          rootRegistry.readPathOrEmpty(row.extractDir),
+          0,
+        ).path,
       ),
       isNull,
     );
@@ -595,12 +621,12 @@ void main() {
         ),
       }),
       bookKey: bookKey,
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     );
     final String placeholder = lnReaderOnlineChapterFile(
-      row.extractDir,
+      rootRegistry.readPathOrEmpty(row.extractDir),
       1,
     ).path;
     await expectLater(
@@ -663,7 +689,10 @@ void main() {
     );
     final EpubBookRow row = (await db.getEpubBook(bookKey))!;
     // 第 1 章里放两张没取到的图：一张带引用页（新占位），一张没有（兜底用章节页）。
-    final File file = lnReaderOnlineChapterFile(row.extractDir, 0);
+    final File file = lnReaderOnlineChapterFile(
+      rootRegistry.readPathOrEmpty(row.extractDir),
+      0,
+    );
     const String withReferer = 'https://img.example/a.png';
     const String withoutReferer = 'https://img.example/b.png';
     final String markers =
@@ -693,7 +722,7 @@ void main() {
       library: lib,
       fetcher: fetcher,
       bookKey: bookKey,
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     );
@@ -722,7 +751,12 @@ void main() {
     final String name = webNovelImageFileName(withReferer, 'image/png');
     expect(xhtml, contains('src="$name"'));
     expect(xhtml, isNot(contains(kLnReaderMissingImageAttribute)));
-    expect(File(p.join(row.extractDir, 'OEBPS', name)).readAsBytesSync(), _png);
+    expect(
+      File(
+        p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'OEBPS', name),
+      ).readAsBytesSync(),
+      _png,
+    );
     expect(fetcher.requested, isEmpty);
   });
 
@@ -737,7 +771,10 @@ void main() {
       ch1Url,
     );
     final EpubBookRow row = (await db.getEpubBook(bookKey))!;
-    final File file = lnReaderOnlineChapterFile(row.extractDir, 0);
+    final File file = lnReaderOnlineChapterFile(
+      rootRegistry.readPathOrEmpty(row.extractDir),
+      0,
+    );
     const String imageUrl = 'https://img.example/a.png';
     final String marker = lnReaderMissingImageMarker(
       LnReaderMissingImage(
@@ -756,7 +793,7 @@ void main() {
       library: lib,
       fetcher: _FakeFetcher(<String, WebNovelFetchedPage>{}),
       bookKey: bookKey,
-      extractDir: row.extractDir,
+      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     );
@@ -804,7 +841,7 @@ void main() {
     expect(
       webNovelChapterLoaderFor(
         row: row,
-        extractDir: row.extractDir,
+        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
         database: db,
         pendingText: pending,
         nextChapterTitle: nextTitle,
@@ -817,7 +854,7 @@ void main() {
     expect(
       webNovelChapterLoaderFor(
         row: plain,
-        extractDir: row.extractDir,
+        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
         database: db,
         pendingText: pending,
         nextChapterTitle: nextTitle,
@@ -852,17 +889,23 @@ void main() {
     expect(preview.index, 1);
     // 预览对话框开着时，阅读器读到末尾占位、追回第 2 话并提交。
     final EpubBookRow before = (await db.getEpubBook(bookKey))!;
-    final OnlineNovelChapterLoaded? loaded = await WebNovelChapterLoader(
-      database: db,
-      library: lib,
-      fetcher: _FakeFetcher(<String, WebNovelFetchedPage>{
-        ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
-      }),
-      bookKey: bookKey,
-      extractDir: before.extractDir,
-      pendingText: pending,
-      nextChapterTitle: nextTitle,
-    ).ensureLoaded(lnReaderOnlineChapterFile(before.extractDir, 1).path);
+    final OnlineNovelChapterLoaded? loaded =
+        await WebNovelChapterLoader(
+          database: db,
+          library: lib,
+          fetcher: _FakeFetcher(<String, WebNovelFetchedPage>{
+            ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
+          }),
+          bookKey: bookKey,
+          extractDir: rootRegistry.readPathOrEmpty(before.extractDir),
+          pendingText: pending,
+          nextChapterTitle: nextTitle,
+        ).ensureLoaded(
+          lnReaderOnlineChapterFile(
+            rootRegistry.readPathOrEmpty(before.extractDir),
+            1,
+          ).path,
+        );
     expect(loaded?.index, 1);
 
     // 用户确认预览。
@@ -911,17 +954,23 @@ void main() {
     await rebuildEntered!.future;
 
     bool loaderDone = false;
-    final Future<OnlineNovelChapterLoaded?> loading = WebNovelChapterLoader(
-      database: db,
-      library: lib,
-      fetcher: _FakeFetcher(<String, WebNovelFetchedPage>{
-        ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
-      }),
-      bookKey: bookKey,
-      extractDir: before.extractDir,
-      pendingText: pending,
-      nextChapterTitle: nextTitle,
-    ).ensureLoaded(lnReaderOnlineChapterFile(before.extractDir, 1).path);
+    final Future<OnlineNovelChapterLoaded?> loading =
+        WebNovelChapterLoader(
+          database: db,
+          library: lib,
+          fetcher: _FakeFetcher(<String, WebNovelFetchedPage>{
+            ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
+          }),
+          bookKey: bookKey,
+          extractDir: rootRegistry.readPathOrEmpty(before.extractDir),
+          pendingText: pending,
+          nextChapterTitle: nextTitle,
+        ).ensureLoaded(
+          lnReaderOnlineChapterFile(
+            rootRegistry.readPathOrEmpty(before.extractDir),
+            1,
+          ).path,
+        );
     unawaited(loading.whenComplete(() => loaderDone = true));
     // 等阅读器的提交排进这本书的提交队列（不串行的实现会不等、直接写完）。
     final Stopwatch waited = Stopwatch()..start();
@@ -961,7 +1010,7 @@ void main() {
     EpubBookRow row = (await db.getEpubBook(bookKey))!;
     // 书行换成真实导入口径的 chaptersJson（测试的假重建不数字数）。
     final RebuiltEpubTree reparsed = await EpubImporter.reparseExtractedBook(
-      row.extractDir,
+      rootRegistry.readPathOrEmpty(row.extractDir),
     );
     await db.updateEpubBookMihonState(
       bookKey,
@@ -976,7 +1025,10 @@ void main() {
     final int firstCount = charactersOf(reparsed.chaptersJson, 0);
     expect(firstCount, greaterThan(100));
     // 第 1 章的文件被改大、书行没变：追章后它的字数仍是书行里的，说明没被重读。
-    final File first = lnReaderOnlineChapterFile(row.extractDir, 0);
+    final File first = lnReaderOnlineChapterFile(
+      rootRegistry.readPathOrEmpty(row.extractDir),
+      0,
+    );
     first.writeAsStringSync(
       first.readAsStringSync().replaceFirst(
         '</section>',
@@ -984,17 +1036,23 @@ void main() {
       ),
     );
 
-    final OnlineNovelChapterLoaded? loaded = await WebNovelChapterLoader(
-      database: db,
-      library: lib,
-      fetcher: _FakeFetcher(<String, WebNovelFetchedPage>{
-        ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
-      }),
-      bookKey: bookKey,
-      extractDir: row.extractDir,
-      pendingText: pending,
-      nextChapterTitle: nextTitle,
-    ).ensureLoaded(lnReaderOnlineChapterFile(row.extractDir, 1).path);
+    final OnlineNovelChapterLoaded? loaded =
+        await WebNovelChapterLoader(
+          database: db,
+          library: lib,
+          fetcher: _FakeFetcher(<String, WebNovelFetchedPage>{
+            ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
+          }),
+          bookKey: bookKey,
+          extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+          pendingText: pending,
+          nextChapterTitle: nextTitle,
+        ).ensureLoaded(
+          lnReaderOnlineChapterFile(
+            rootRegistry.readPathOrEmpty(row.extractDir),
+            1,
+          ).path,
+        );
 
     row = (await db.getEpubBook(bookKey))!;
     expect(row.chapterCount, 3);

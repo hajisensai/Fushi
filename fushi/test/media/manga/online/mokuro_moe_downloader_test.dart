@@ -216,7 +216,12 @@ void main() {
     expect(row, isNotNull);
     expect(row!.format, 'manga');
     expect(row.chapterCount, 2);
-    expect(File(p.join(row.extractDir, 'manga.json')).existsSync(), isTrue);
+    expect(
+      File(
+        p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),
+      ).existsSync(),
+      isTrue,
+    );
     // 成功后 staging（cbz/.mokuro/extract）整体清理。
     expect(stagingDir().existsSync(), isFalse);
   });
@@ -397,7 +402,7 @@ void main() {
         bookKey: sanitizeTtuFilename(legacy),
         title: legacy,
         epubPath: '/m/legacy',
-        extractDir: '/m/legacy',
+        extractDir: rootRegistry.toStored('/m/legacy'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,

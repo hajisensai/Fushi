@@ -446,7 +446,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     final WebVideoPlaybackState? state = _webSession?.lastState;
     final String href = state != null && state.href.isNotEmpty
         ? state.href
-        : row.videoPath;
+        : rootRegistry.readPathOrEmpty(row.videoPath);
     final String bookUid = _activeBookUid;
     final String videoKey = _webTrackSel.videoKey;
     Future<void> enqueue() async {
@@ -688,7 +688,9 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     // 关掉。
     RemoteVideoClient? handedOverClient;
     if (row != null) {
-      if (await isLocalVideoResourceMissing(row.videoPath)) {
+      if (await isLocalVideoResourceMissing(
+        rootRegistry.readPathNullable(row.videoPath),
+      )) {
         throw favoriteSourceUnavailableException(
           FavoriteVideoOriginFailure.localFileMissing,
         );

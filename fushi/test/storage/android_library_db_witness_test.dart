@@ -184,7 +184,7 @@ void main() {
               bookKey: e.key,
               title: e.key,
               epubPath: p.join(dir, 'o.epub'),
-              extractDir: dir,
+              extractDir: rootRegistry.toStored(dir),
               chapterCount: 1,
               chaptersJson: '["c"]',
               importedAt: 0,
@@ -201,7 +201,7 @@ void main() {
       try {
         return <String, String>{
           for (final EpubBookRow r in await db.getAllEpubBooks())
-            r.bookKey: r.extractDir,
+            r.bookKey: rootRegistry.readPathOrEmpty(r.extractDir),
         };
       } finally {
         await db.close();
@@ -428,7 +428,9 @@ void main() {
         await db.updateEpubBookContentPaths(
           'New',
           epubPath: p.join(externalRoot.path, 'fushi_books', 'New', 'o.epub'),
-          extractDir: p.join(externalRoot.path, 'fushi_books', 'New'),
+          extractDir: rootRegistry.toStored(
+            p.join(externalRoot.path, 'fushi_books', 'New'),
+          ),
         );
       } finally {
         await db.close();

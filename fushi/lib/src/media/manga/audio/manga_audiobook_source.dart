@@ -154,8 +154,12 @@ class MangaAudiobookSourceService {
   /// `manga.json`、演出稿的页下标没有统一坐标，不支持——返回 null，读不出来也返回 null。
   Future<MokuroPayload?> loadPayload(String bookKey) async {
     final EpubBookRow? row = await _db.getEpubBook(bookKey);
-    if (row == null || row.extractDir.isEmpty) return null;
-    final File json = File(p.join(row.extractDir, row.epubPath));
+    if (row == null || rootRegistry.readPathOrEmpty(row.extractDir).isEmpty) {
+      return null;
+    }
+    final File json = File(
+      p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+    );
     if (!await json.exists()) return null;
     try {
       return parseMangaJson(await json.readAsString());

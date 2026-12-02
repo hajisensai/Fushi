@@ -134,7 +134,7 @@ MusicDiscImportRows musicDiscImportRows(
         MusicTracksCompanion.insert(
           trackUid: uid,
           sourceId: const Value<int?>(null),
-          path: title.titlePath,
+          path: rootRegistry.toStored(title.titlePath),
           cueStartMs: Value<int?>(c.start.inMilliseconds),
           // title 的最后一章播到 title 结尾（与 CUE 最后一轨同理：不在段尾截掉样本）。
           cueEndMs: Value<int?>(lastOfTitle ? null : c.end.inMilliseconds),
@@ -160,14 +160,14 @@ MusicDiscImportRows musicDiscImportRows(
     album: MusicAlbumsCompanion.insert(
       albumUid: albumUid,
       title: info.name,
-      coverPath: Value<String?>(coverPath),
+      coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(coverPath)),
       discUid: Value<String?>(discUid),
       addedAt: now,
       updatedAt: now,
     ),
     disc: MusicDiscSourcesCompanion.insert(
       discUid: discUid,
-      path: info.rootPath,
+      path: rootRegistry.toStored(info.rootPath),
       kind: info.kind.wire,
       volumeId: Value<String?>(info.volumeLabel),
       hasMenu: const Value<bool>(true),

@@ -56,7 +56,7 @@ Future<File> _seedVideo(
     VideoBooksCompanion.insert(
       bookUid: 'video/movie',
       title: 'Movie',
-      videoPath: video.path,
+      videoPath: rootRegistry.toStored(video.path),
       subtitleSource: Value<String?>(subtitleSource),
       subtitleFormat: Value<String?>(subtitleSource == null ? null : 'srt'),
       secondarySubtitleSource: Value<String?>(secondarySubtitleSource),

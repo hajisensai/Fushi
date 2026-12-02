@@ -425,7 +425,7 @@ void main() {
           bookKey: 'b',
           title: 'b',
           epubPath: 'b.epub',
-          extractDir: '/b',
+          extractDir: rootRegistry.toStored('/b'),
           chapterCount: 3,
           chaptersJson: jsonEncode(<Object?>[
             for (int i = 0; i < 3; i++)

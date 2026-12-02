@@ -136,7 +136,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value(_bookUid),
           title: const Value('Source return video fixture'),
-          videoPath: Value(video.absolute.path),
+          videoPath: Value(rootRegistry.toStored(video.absolute.path)),
           lastPositionMs: const Value(_savedPositionMs),
         ),
       );

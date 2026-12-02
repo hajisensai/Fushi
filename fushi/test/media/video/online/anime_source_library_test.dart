@@ -151,7 +151,10 @@ void main() {
     for (int i = 0; i < ids.length; i++) {
       final VideoBookRow row = (await repository.getByBookUid(ids[i]))!;
       expect(row.title, 'Episode ${i + 1}');
-      expect(isAnimeSourceVideoPath(row.videoPath), isTrue);
+      expect(
+        isAnimeSourceVideoPath(rootRegistry.readPathNullable(row.videoPath)),
+        isTrue,
+      );
       expect(row.videoPath, 'anime-source://$pkg/42/Fixture Show - E0${i + 1}');
       final AnimeSourceBookSpec spec = AnimeSourceBookSpec.tryParse(
         row.streamSpecJson,
@@ -243,7 +246,10 @@ void main() {
     expect(row.bookUid, first.id);
     expect(row.videoPath, file.path);
     expect(row.streamSpecJson, isNull);
-    expect(isNetworkOnlyVideoPath(row.videoPath), isFalse);
+    expect(
+      isNetworkOnlyVideoPath(rootRegistry.readPathNullable(row.videoPath)),
+      isFalse,
+    );
     expect((await library.episodeStatus(c)).downloaded, <String>{first.id});
     expect((await database.allVideoBooks()).length, 3);
     // 仍在作品合集里、顺序不变。
@@ -403,7 +409,9 @@ void main() {
     ];
     final Set<String?> covers = <String?>{
       for (final String id in ids)
-        (await repository.getByBookUid(id))!.coverPath,
+        rootRegistry.readPathNullable(
+          (await repository.getByBookUid(id))!.coverPath,
+        ),
     };
     expect(covers.length, 1, reason: 'every episode points at one file');
     final String cover = covers.single!;
@@ -417,7 +425,10 @@ void main() {
     expect(runtime.coverFetches, 1);
     final MediaCollectionRow collection = await playlist();
     expect(collection.coverPath, isNotNull);
-    expect(await File(collection.coverPath!).exists(), isTrue);
+    expect(
+      await File(rootRegistry.readPath(collection.coverPath!)).exists(),
+      isTrue,
+    );
 
     // 删一集：别的集还引用着，共用封面留着。
     await repository.deleteVideoBooksAndReclaimAssets(<String>[ids.first]);

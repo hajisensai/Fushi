@@ -72,7 +72,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('movie-1'),
           title: const Value<String>('Example Movie'),
-          videoPath: const Value<String>('D:/Movies/Example Movie (2025).mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('D:/Movies/Example Movie (2025).mkv'),
+          ),
           sourceId: Value<int?>(sourceId),
         ),
       );

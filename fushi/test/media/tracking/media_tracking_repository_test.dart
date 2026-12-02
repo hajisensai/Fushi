@@ -26,7 +26,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'old-video',
         title: '以前看过的番剧',
-        videoPath: 'C:/video/old.mkv',
+        videoPath: rootRegistry.toStored('C:/video/old.mkv'),
         completedAt: Value<DateTime?>(completedAt),
       ),
     );
@@ -58,7 +58,7 @@ void main() {
         bookKey: '化物語（上）',
         title: '化物語（上）',
         epubPath: 'x',
-        extractDir: 'd',
+        extractDir: rootRegistry.toStored('d'),
         chapterCount: 10,
         chaptersJson: '[]',
         importedAt: 0,
@@ -69,8 +69,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'sstx',
         name: 'sstx',
-        exePath: 'C:\\games\\sstx.exe',
-        workdir: 'C:\\games',
+        exePath: rootRegistry.toStored('C:\\games\\sstx.exe'),
+        workdir: rootRegistry.toStored('C:\\games'),
         addedAt: 1000,
         playStatus: const Value<int>(2),
       ),
@@ -121,7 +121,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: 'x',
-        extractDir: 'd',
+        extractDir: rootRegistry.toStored('d'),
         chapterCount: 300,
         chaptersJson: '[]',
         importedAt: 0,
@@ -530,8 +530,8 @@ void main() {
       GalgamesCompanion.insert(
         id: id,
         name: name,
-        exePath: 'C:\\games\\$id.exe',
-        workdir: 'C:\\games',
+        exePath: rootRegistry.toStored('C:\\games\\$id.exe'),
+        workdir: rootRegistry.toStored('C:\\games'),
         addedAt: addedAt,
         playStatus: Value<int>(playStatus),
       ),
@@ -712,7 +712,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: uid,
-          videoPath: 'C:/Anime/$uid.mkv',
+          videoPath: rootRegistry.toStored('C:/Anime/$uid.mkv'),
           lastPositionMs: Value<int>(positionMs),
           lastPlayedAt: Value<int?>(lastPlayedAt),
           completedAt: Value<DateTime?>(completedAt),

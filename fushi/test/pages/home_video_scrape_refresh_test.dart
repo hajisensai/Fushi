@@ -116,7 +116,7 @@ void main() {
     VideoBooksCompanion.insert(
       bookUid: 'video/loose',
       title: '散片',
-      videoPath: '/abs/video/loose.mp4',
+      videoPath: rootRegistry.toStored('/abs/video/loose.mp4'),
     ),
   );
 

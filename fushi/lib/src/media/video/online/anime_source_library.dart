@@ -117,9 +117,13 @@ class AnimeSourceLibrary {
       final VideoBookRow? row = await repository.getByBookUid(info.id);
       if (row == null) {
         missing.add(info.id);
-      } else if (isAnimeSourceVideoPath(row.videoPath)) {
+      } else if (isAnimeSourceVideoPath(
+        rootRegistry.readPathNullable(row.videoPath),
+      )) {
         online.add(info.id);
-      } else if (!isNetworkOnlyVideoPath(row.videoPath)) {
+      } else if (!isNetworkOnlyVideoPath(
+        rootRegistry.readPathNullable(row.videoPath),
+      )) {
         downloaded.add(info.id);
       }
     }
@@ -167,11 +171,13 @@ class AnimeSourceLibrary {
           VideoBooksCompanion(
             bookUid: Value<String>(info.id),
             title: Value<String>(info.title),
-            videoPath: Value<String>(
-              animeSourceVideoPath(
-                extensionPackage: client.context.source.extensionPackage,
-                sourceId: client.context.source.id,
-                label: animeSourceEpisodeLabel(client.anime, episode),
+            videoPath: Value<StoredPath?>(
+              rootRegistry.toStored(
+                animeSourceVideoPath(
+                  extensionPackage: client.context.source.extensionPackage,
+                  sourceId: client.context.source.id,
+                  label: animeSourceEpisodeLabel(client.anime, episode),
+                ),
               ),
             ),
             streamSpecJson: Value<String?>(_specFor(client, episode).encode()),
@@ -201,7 +207,10 @@ class AnimeSourceLibrary {
     final List<String> online = <String>[];
     for (final RemoteVideoInfo info in client.remoteVideos) {
       final VideoBookRow? row = await repository.getByBookUid(info.id);
-      if (row != null && isAnimeSourceVideoPath(row.videoPath)) {
+      if (row != null &&
+          isAnimeSourceVideoPath(
+            rootRegistry.readPathNullable(row.videoPath),
+          )) {
         online.add(info.id);
       }
     }
@@ -247,7 +256,7 @@ class AnimeSourceLibrary {
       VideoBooksCompanion(
         bookUid: Value<String>(info.id),
         title: Value<String>(info.title),
-        videoPath: Value<String>(file.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
         // 已是本地文件：不再是流媒体书，重开规格清掉。
         streamSpecJson: const Value<String?>(null),
         // 源没有默认字幕轨时保留行上原有的字幕（用户在线时挂的外挂字幕等），
@@ -450,7 +459,10 @@ buildAnimeSourceLaunch({
       final VideoBookRow? member = item.entryKey == row.bookUid
           ? row
           : await repository.getByBookUid(item.entryKey);
-      if (member == null || !isAnimeSourceVideoPath(member.videoPath)) {
+      if (member == null ||
+          !isAnimeSourceVideoPath(
+            rootRegistry.readPathNullable(member.videoPath),
+          )) {
         continue;
       }
       final AnimeSourceBookSpec? memberSpec = AnimeSourceBookSpec.tryParse(
@@ -531,7 +543,10 @@ Future<void> startAnimeEpisodeDownloads({
         if (await dest.exists()) {
           try {
             final VideoBookRow? row = await library.repository.getByBookUid(id);
-            if (row == null || isNetworkOnlyVideoPath(row.videoPath)) {
+            if (row == null ||
+                isNetworkOnlyVideoPath(
+                  rootRegistry.readPathNullable(row.videoPath),
+                )) {
               await library.registerDownloaded(client, info, dest);
             }
           } on Object catch (error, stack) {

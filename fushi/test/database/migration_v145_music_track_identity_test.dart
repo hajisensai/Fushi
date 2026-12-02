@@ -32,7 +32,7 @@ MusicTracksCompanion _track(
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
   sourceId: Value<int?>(sourceId),
-  path: path,
+  path: rootRegistry.toStored(path),
   durationMs: Value<int?>(durationMs),
   sampleRate: const Value<int?>(44100),
   channels: const Value<int?>(2),

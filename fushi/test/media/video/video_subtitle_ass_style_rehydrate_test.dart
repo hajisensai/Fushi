@@ -79,7 +79,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/rehy'),
           title: const Value('Rehy'),
-          videoPath: const Value('/v.mkv'),
+          videoPath: Value(rootRegistry.toStored('/v.mkv')),
           subtitleSource: Value(assFile.path),
         ),
       );

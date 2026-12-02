@@ -34,19 +34,24 @@ const String kMusicVideoTagName = 'MV';
 
 /// 这首曲目是不是 MV（视频容器），只看扩展名：本地与网络来源（SFTP / WebDAV / AList，
 /// path 是 `https://…` / `sftp://…`）的 MV 都算，曲目行都标「MV」。纯函数，不碰文件系统。
-bool isMusicVideoTrack(MusicTrackRow track) => isVideoMediaPath(track.path);
+bool isMusicVideoTrack(MusicTrackRow track) =>
+    isVideoMediaPath(rootRegistry.readPath(track.path));
 
 /// 这首曲目是不是**本地 MV**：视频容器且 path 是本机绝对路径——看画面时登记进视频库、
 /// 按视频库行播放。纯函数，不碰文件系统。
 bool isMusicLocalVideoTrack(MusicTrackRow track) =>
-    isMusicVideoTrack(track) && isMusicLocalFilePath(track.path);
+    isMusicVideoTrack(track) &&
+    isMusicLocalFilePath(rootRegistry.readPath(track.path));
 
 /// 这首曲目是不是**网络音乐来源里的 MV**（有 sourceId、path 是 `sftp://` / http(s) 条目
 /// 地址）：看画面时起播期按来源取流、交给视频播放页串流，不登记进视频库。服务器曲库
 /// （Jellyfin / Subsonic，没有 sourceId）的曲目不算。纯函数。
 bool isMusicStreamVideoTrack(MusicTrackRow track) =>
     isMusicVideoTrack(track) &&
-    isMusicRemoteSourceTrack(sourceId: track.sourceId, path: track.path);
+    isMusicRemoteSourceTrack(
+      sourceId: track.sourceId,
+      path: rootRegistry.readPath(track.path),
+    );
 
 /// 这首 MV 能不能在视频播放页里看画面（本地或网络音乐来源）。曲目菜单 / 曲目详情的
 /// 「在视频播放器中观看」看它。

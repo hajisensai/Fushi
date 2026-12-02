@@ -595,7 +595,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/manual'),
           title: const Value('Manual'),
-          videoPath: const Value('/m/manual.mp4'),
+          videoPath: Value(rootRegistry.toStored('/m/manual.mp4')),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
       );
@@ -623,7 +623,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/scanned'),
           title: const Value('Scanned'),
-          videoPath: const Value('/srv/vids/scanned.mp4'),
+          videoPath: Value(rootRegistry.toStored('/srv/vids/scanned.mp4')),
           importedAt: Value(DateTime.now().millisecondsSinceEpoch),
         ),
         sourceId: sid,
@@ -1711,7 +1711,8 @@ sub_a/ep2.mp4
         final List<VideoBookRow> first = await repo.listAll();
         expect(first, hasLength(2)); // 2 集拆成 2 行
         final Map<String, String> firstPathByUid = <String, String>{
-          for (final VideoBookRow r in first) r.bookUid: r.videoPath,
+          for (final VideoBookRow r in first)
+            r.bookUid: rootRegistry.readPathOrEmpty(r.videoPath),
         };
 
         // The user edits the manifest so every episode path differs (here a
@@ -1743,7 +1744,8 @@ sub_b/ep2.mp4
         // still point at sub_a, not the edited sub_b.
         expect(
           <String, String>{
-            for (final VideoBookRow r in after) r.bookUid: r.videoPath,
+            for (final VideoBookRow r in after)
+              r.bookUid: rootRegistry.readPathOrEmpty(r.videoPath),
           },
           firstPathByUid,
           reason: 're-scan skips (does not rewrite) the already-imported rows',

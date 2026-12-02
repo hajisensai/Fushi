@@ -145,15 +145,18 @@ class MusicTagWriteback {
     if (track.cueStartMs != null) {
       return MusicTagPreview(
         trackUid: trackUid,
-        path: track.path,
+        path: rootRegistry.readPath(track.path),
         changes: const <MusicTagChange>[],
         blockedReason: MusicTagBlocked.cueTrack,
       );
     }
-    if (isMusicRemoteSourceTrack(sourceId: track.sourceId, path: track.path)) {
+    if (isMusicRemoteSourceTrack(
+      sourceId: track.sourceId,
+      path: rootRegistry.readPath(track.path),
+    )) {
       return MusicTagPreview(
         trackUid: trackUid,
-        path: track.path,
+        path: rootRegistry.readPath(track.path),
         changes: const <MusicTagChange>[],
         blockedReason: MusicTagBlocked.remoteFile,
       );
@@ -164,12 +167,12 @@ class MusicTagWriteback {
     if (meta == null || meta.status != 'matched') {
       return MusicTagPreview(
         trackUid: trackUid,
-        path: track.path,
+        path: rootRegistry.readPath(track.path),
         changes: const <MusicTagChange>[],
         blockedReason: MusicTagBlocked.notIdentified,
       );
     }
-    final String path = track.path;
+    final String path = rootRegistry.readPath(track.path);
     final Map<MusicTagField, String> current;
     try {
       current = await Isolate.run(

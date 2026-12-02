@@ -72,7 +72,7 @@ Future<List<String>> _memberPaths(FushiDatabase db, int collectionId) async {
     collectionId,
   )) {
     final VideoBookRow? row = await db.getVideoBookByBookUid(item.entryKey);
-    if (row != null) out.add(row.videoPath);
+    if (row != null) out.add(rootRegistry.readPathOrEmpty(row.videoPath));
   }
   return out;
 }

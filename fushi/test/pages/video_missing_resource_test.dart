@@ -90,7 +90,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(bookUid),
         title: Value(title),
-        videoPath: Value(videoPath),
+        videoPath: Value(rootRegistry.toStored(videoPath)),
       ),
     );
   }

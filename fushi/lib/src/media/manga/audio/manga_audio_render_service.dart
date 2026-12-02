@@ -83,7 +83,9 @@ Future<MangaAudioVolume?> loadMangaAudioVolume(
 ) async {
   final EpubBookRow? row = await appModel.database.getEpubBook(bookKey);
   if (row == null || !isLocalMangaVolume(row)) return null;
-  final File json = File(p.join(row.extractDir, row.epubPath));
+  final File json = File(
+    p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+  );
   if (!await json.exists()) return null;
   final String raw = await json.readAsString();
   final MokuroPayload payload;

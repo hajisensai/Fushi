@@ -280,7 +280,7 @@ class WebNovelLibrary {
         pendingText: merge.pendingText,
         previous: (
           sourceMetadata: latest.sourceMetadata,
-          extractDir: latest.extractDir,
+          extractDir: rootRegistry.readPathOrEmpty(latest.extractDir),
         ),
         fresh: (index: merge.chapterIndex, content: merge.content),
       ),
@@ -375,7 +375,7 @@ class WebNovelLibrary {
           pendingText: pendingText,
           previous: (
             sourceMetadata: latest.sourceMetadata,
-            extractDir: latest.extractDir,
+            extractDir: rootRegistry.readPathOrEmpty(latest.extractDir),
           ),
         ),
       );
@@ -402,7 +402,7 @@ class WebNovelLibrary {
       await epub.writeAsBytes(bytes, flush: true);
       final RebuiltEpubTree rebuilt = await _rebuildInPlace(
         epubFilePath: epub.path,
-        extractDir: row.extractDir,
+        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
       );
       await database.updateEpubBookMihonState(
         row.bookKey,

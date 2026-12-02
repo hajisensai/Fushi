@@ -89,7 +89,7 @@ Future<void> _setProgress(FushiDatabase db, String bookUid, int ms) =>
 Future<void> _recordSpec(FushiDatabase db, String path, int bytes) =>
     db.upsertVideoFileSpec(
       VideoFileSpecsCompanion.insert(
-        filePath: path,
+        filePath: rootRegistry.toStored(path),
         fileSizeBytes: bytes,
         fileModifiedAt: 1,
         probedAt: 1,
@@ -252,7 +252,9 @@ void main() {
         db.videoBooks,
       )..where((t) => t.bookUid.equals('video/ep10'))).write(
         VideoBooksCompanion(
-          coverPath: Value<String?>(oldCover),
+          coverPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(oldCover),
+          ),
           subtitleSource: Value<String?>(oldSub),
         ),
       );
@@ -279,7 +281,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: 'playlist/mix',
               title: 'mix',
-              videoPath: otherEp,
+              videoPath: rootRegistry.toStored(otherEp),
               playlistJson: Value<String?>(playlist),
             ),
           );
@@ -348,7 +350,7 @@ void main() {
             VideoBooksCompanion.insert(
               bookUid: uid,
               title: uid,
-              videoPath: path,
+              videoPath: rootRegistry.toStored(path),
               sourceId: Value<int?>(owner),
             ),
           );
@@ -559,7 +561,8 @@ void main() {
       expect(rows.keys.toSet(), <String>{'video/ep', 'video/ep (2)'});
       final String staleUid = rows.entries
           .firstWhere(
-            (MapEntry<String, VideoBookRow> e) => e.value.videoPath == oldFile,
+            (MapEntry<String, VideoBookRow> e) =>
+                rootRegistry.readPathOrEmpty(e.value.videoPath) == oldFile,
           )
           .key;
       await _setProgress(db, staleUid, 9000);
@@ -818,7 +821,9 @@ void main() {
                   ..where(($VideoBooksTable t) => t.bookUid.equals('video/01')))
                 .write(
                   VideoBooksCompanion(
-                    videoPath: Value<String>(p.join(tmp.path, 'C', '01.mkv')),
+                    videoPath: Value<StoredPath?>(
+                      rootRegistry.toStored(p.join(tmp.path, 'C', '01.mkv')),
+                    ),
                   ),
                 );
           } else {
@@ -903,7 +908,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/01'),
           title: const Value<String>('01'),
-          videoPath: Value<String>(oldFile),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(oldFile)),
         ),
       );
       await _setProgress(db, 'video/01', 4500);

@@ -307,7 +307,12 @@ void main() {
         );
         final EpubBookRow row = (await db.getEpubBook(key))!;
         final List<String> pages =
-            Directory(p.join(row.extractDir, 'images'))
+            Directory(
+                  p.join(
+                    rootRegistry.readPathOrEmpty(row.extractDir),
+                    'images',
+                  ),
+                )
                 .listSync()
                 .map((FileSystemEntity e) => p.basename(e.path))
                 .toList()
@@ -315,7 +320,13 @@ void main() {
         expect(pages, <String>['page_000000.png', 'page_000001.png']);
         for (final String page in pages) {
           expect(
-            File(p.join(row.extractDir, 'images', page)).readAsBytesSync(),
+            File(
+              p.join(
+                rootRegistry.readPathOrEmpty(row.extractDir),
+                'images',
+                page,
+              ),
+            ).readAsBytesSync(),
             shared,
             reason: page,
           );
@@ -453,7 +464,10 @@ void main() {
       expect(row.title, 'Book 1');
       expect(
         File(
-          p.join(row.extractDir, MangaStorage.kMangaJsonFileName),
+          p.join(
+            rootRegistry.readPathOrEmpty(row.extractDir),
+            MangaStorage.kMangaJsonFileName,
+          ),
         ).existsSync(),
         isTrue,
       );

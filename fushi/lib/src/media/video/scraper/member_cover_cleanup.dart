@@ -34,7 +34,7 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart'
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show MediaCollectionRow, VideoBookRow;
+    show MediaCollectionRow, VideoBookRow, rootRegistry;
 import 'package:path/path.dart' as p;
 
 /// 一条存量清理动作：把 [bookUid] 这个子篇身上的作品海报摘掉。
@@ -175,11 +175,12 @@ Future<int> _runMemberCoverCleanupUnlocked({
     multiMemberCollectionIdByVideoUid: memberCollectionIds,
     coverMetaByUid: await coverMeta.all(),
     coverPathByUid: <String, String?>{
-      for (final VideoBookRow b in books) b.bookUid: b.coverPath,
+      for (final VideoBookRow b in books)
+        b.bookUid: rootRegistry.readPathNullable(b.coverPath),
     },
     collectionsWithOwnCover: <int>{
       for (final MediaCollectionRow c in collections)
-        if ((c.coverPath ?? '').isNotEmpty) c.id,
+        if (c.coverPath != null) c.id,
     },
     coversDirectoryPath: covers.path,
   );

@@ -102,10 +102,10 @@ void main() {
   /// 本地没有视频行——详情页解析成员时必然要问远端清单。
   Future<int> seedCollectionWithRemoteOnlyMember() async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value('video/ep1'),
         title: Value('第1集'),
-        videoPath: Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
       ),
     );
     final int cid = await db.createMediaCollection(

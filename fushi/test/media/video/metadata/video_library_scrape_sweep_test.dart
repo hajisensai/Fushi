@@ -220,7 +220,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title ?? uid),
-      videoPath: Value<String>(path),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
       sourceId: Value<int?>(sourceId),
     ),
   );
@@ -248,7 +248,7 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(title ?? uid),
-      videoPath: Value<String>(path),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
       videoGroupingMode: Value<String?>(groupingMode),
     ),
   );
@@ -557,13 +557,15 @@ void main() {
     );
     await seedIdentityForBook('movie-c');
     await db.upsertAnidbFileIdentity(
-      const AnidbFileIdentitiesCompanion(
+      AnidbFileIdentitiesCompanion(
         ed2k: Value<String>('0123456789abcdef0123456789abcdef'),
         fileSize: Value<int>(1),
         anidbFileId: Value<int?>(1),
         anidbAnimeId: Value<int?>(2),
         anidbEpisodeId: Value<int?>(3),
-        filePath: Value<String?>('D:/A/Known Movie (2022).mkv'),
+        filePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable('D:/A/Known Movie (2022).mkv'),
+        ),
         resolvedAt: Value<int>(1),
         updatedAt: Value<int>(1),
       ),
@@ -1199,7 +1201,9 @@ void main() {
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: 'S01E01.mkv',
         currentRelativePath: 'S01E01.mkv',
-        finalAbsolutePath: const Value<String?>('D:/A/S01E01.mkv'),
+        finalAbsolutePath: Value<StoredPath?>(
+          rootRegistry.toStoredNullable('D:/A/S01E01.mkv'),
+        ),
         kind: const Value<String>('video'),
         status: const Value<String>(VideoDownloadJobFileStatus.imported),
         createdAt: now,
@@ -1546,7 +1550,9 @@ void main() {
             VideoBooksCompanion(
               bookUid: Value<String>('$root-$i'),
               title: Value<String>('Movie $root $i'),
-              videoPath: Value<String>('$root/Movie $i (202$i).mkv'),
+              videoPath: Value<StoredPath?>(
+                rootRegistry.toStored('$root/Movie $i (202$i).mkv'),
+              ),
               sourceId: Value<int?>(sourceId),
             ),
           );

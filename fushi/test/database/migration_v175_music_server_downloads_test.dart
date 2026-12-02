@@ -45,7 +45,7 @@ void main() {
         trackUid: Value<String>('srv-$id'),
         sourceKey: const Value<String>('jf-1'),
         itemId: Value<String>(id),
-        filePath: Value<String>(path),
+        filePath: Value<StoredPath>(rootRegistry.toStored(path)),
         codec: const Value<String?>('flac'),
         sizeBytes: const Value<int?>(1234),
       );

@@ -12,7 +12,7 @@ library;
 
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show AudiobookRow;
+import 'package:fushi_core/fushi_core.dart' show AudiobookRow, rootRegistry;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart';
@@ -128,7 +128,7 @@ Future<MangaAudioEditTarget> mangaAudioEditTarget(
   if (row == null ||
       !audiobookRowHasRegistration(row) ||
       row.alignmentFormat != kMangaAlignmentFormat ||
-      row.alignmentPath.isEmpty) {
+      rootRegistry.readPathOrEmpty(row.alignmentPath).isEmpty) {
     return MangaAudioEditTarget(
       manifestFile: mangaRenderManifestFile(appModel, bookKey),
       kind: MangaAudioProductKind.rendered,
@@ -137,7 +137,7 @@ Future<MangaAudioEditTarget> mangaAudioEditTarget(
   final MangaAudioEditTarget registered = MangaAudioEditTarget.forManifest(
     appModel,
     bookKey,
-    File(row.alignmentPath),
+    File(rootRegistry.readPathOrEmpty(row.alignmentPath)),
   );
   if (registered.kind != MangaAudioProductKind.drama) return registered;
   // 广播剧成品不能按句改：改的仍是本机生成的那份（与登记广播剧之前一样），种类记成

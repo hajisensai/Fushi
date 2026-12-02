@@ -212,7 +212,7 @@ extension _VideoCompanion on _HomeVideoPageState {
           )
         : _bookPositionFraction(book);
     final bool started = fraction != null && fraction > 0;
-    final String? cover = book.coverPath;
+    final String? cover = rootRegistry.readPathNullable(book.coverPath);
     return CompanionLibraryItem(
       ref: CompanionLibraryRef.video(book.bookUid),
       kind: CompanionLibraryItemKind.video,

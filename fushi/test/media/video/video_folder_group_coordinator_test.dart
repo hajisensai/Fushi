@@ -49,9 +49,9 @@ void main() {
     VideoBooksCompanion(
       bookUid: Value<String>(uid),
       title: Value<String>(path.split('/').last.split('.').first),
-      videoPath: Value<String>(path),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
       lastPositionMs: Value<int>(position),
-      coverPath: Value<String?>(coverPath),
+      coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(coverPath)),
       subtitleSource: Value<String?>(subtitlePath),
     ),
     sourceId: sourceId,
@@ -707,8 +707,10 @@ void main() {
       await (db.update(
         db.mediaCollections,
       )..where((tbl) => tbl.id.equals(legacy))).write(
-        const MediaCollectionsCompanion(
-          sourceFolderPath: Value<String?>('$root/CDs'),
+        MediaCollectionsCompanion(
+          sourceFolderPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable('$root/CDs'),
+          ),
         ),
       );
       for (final String uid in <String>['v0', 'v1', 'v2', 'v3']) {
@@ -920,7 +922,7 @@ void main() {
       );
       final List<String> newPaths = <String>[
         for (final VideoBookRow row in await repository.listAll())
-          row.videoPath,
+          rootRegistry.readPathOrEmpty(row.videoPath),
       ];
       expect(newPaths, everyElement(contains('Season 01')));
 

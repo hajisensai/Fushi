@@ -22,7 +22,7 @@ MusicTrackRow _track(
   int? sourceId,
 }) => MusicTrackRow(
   trackUid: path,
-  path: path,
+  path: rootRegistry.toStored(path),
   sourceId: sourceId,
   title: 't',
   codec: codec,
@@ -196,10 +196,10 @@ void main() {
     test('文件已在视频库（别的身份导入）：复用那一行，不动用户标签', () async {
       const String path = '/video/Song MV.mkv';
       await repo.saveVideoBook(
-        const VideoBooksCompanion(
+        VideoBooksCompanion(
           bookUid: Value<String>('video/Song MV.mkv'),
           title: Value<String>('Song MV'),
-          videoPath: Value<String>(path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
         ),
       );
       final String uid = await ensureMusicVideoInVideoLibrary(db, path);

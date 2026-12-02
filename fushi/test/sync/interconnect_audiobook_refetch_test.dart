@@ -68,10 +68,10 @@ Future<void> _seedHost(FushiDatabase db, Directory dir) async {
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: _bookKey,
-      audioRoot: Value(dir.path),
+      audioRoot: Value(rootRegistry.toStored(dir.path)),
       audioPathsJson: Value(jsonEncode(<String>[track.path])),
       alignmentFormat: 'srt',
-      alignmentPath: subs.path,
+      alignmentPath: rootRegistry.toStored(subs.path),
       matchRatePct: const Value(80),
     ),
   );
@@ -79,9 +79,9 @@ Future<void> _seedHost(FushiDatabase db, Directory dir) async {
     SrtBooksCompanion.insert(
       uid: _srtUid,
       title: '吾輩は猫である',
-      audioRoot: Value(dir.path),
+      audioRoot: Value(rootRegistry.toStored(dir.path)),
       audioPathsJson: Value(jsonEncode(<String>[track.path])),
-      srtPath: subs.path,
+      srtPath: rootRegistry.toStored(subs.path),
       importedAt: 1,
       bookKey: const Value(_bookKey),
     ),
@@ -121,9 +121,9 @@ Future<void> _seedHostStandalone(FushiDatabase db, Directory dir) async {
     SrtBooksCompanion.insert(
       uid: _soloUid,
       title: 'ソロ',
-      audioRoot: Value(dir.path),
+      audioRoot: Value(rootRegistry.toStored(dir.path)),
       audioPathsJson: Value(jsonEncode(<String>[track.path])),
-      srtPath: subs.path,
+      srtPath: rootRegistry.toStored(subs.path),
       importedAt: 2,
     ),
   );
@@ -280,15 +280,28 @@ void main() {
       'どこで生れたかとんと見当がつかぬ。',
     ]);
     final SrtBookRow srt = (await clientDb.getSrtBookByBookKey(_bookKey))!;
-    expect(File(srt.srtPath).readAsStringSync(), contains('とんと見当がつかぬ'));
+    expect(
+      File(rootRegistry.readPathOrEmpty(srt.srtPath)).readAsStringSync(),
+      contains('とんと見当がつかぬ'),
+    );
     final AudiobookRow after = (await clientDb.getAudiobookByBookKey(
       _bookKey,
     ))!;
-    expect(File(after.alignmentPath).readAsStringSync(), contains('とんと見当がつかぬ'));
+    expect(
+      File(
+        rootRegistry.readPathOrEmpty(after.alignmentPath),
+      ).readAsStringSync(),
+      contains('とんと見当がつかぬ'),
+    );
     expect(after.matchRatePct, 97);
     // token sidecar 跟着字幕一起落在字幕旁边（重新匹配时 attachAsrCueTokenTiming 读它）。
     expect(
-      File(p.setExtension(srt.srtPath, '.tokens.jsonl')).existsSync(),
+      File(
+        p.setExtension(
+          rootRegistry.readPathOrEmpty(srt.srtPath),
+          '.tokens.jsonl',
+        ),
+      ).existsSync(),
       isTrue,
     );
 
@@ -318,7 +331,12 @@ void main() {
   // 上一版的 sidecar 不能留在新字幕旁边——行数恰等于 cue 数时会被挂到新 cue 上。
   test('host 没有 tokens sidecar 了 → 更新字幕 / 重新下载都删掉本机旧 sidecar', () async {
     final SrtBookRow first = (await clientDb.getSrtBookByBookKey(_bookKey))!;
-    final File sidecar = File(p.setExtension(first.srtPath, '.tokens.jsonl'));
+    final File sidecar = File(
+      p.setExtension(
+        rootRegistry.readPathOrEmpty(first.srtPath),
+        '.tokens.jsonl',
+      ),
+    );
     expect(sidecar.existsSync(), isTrue, reason: '整包下载也带 sidecar（与字幕包同口径）');
 
     // host 换了一份行数相同、但不是转录产物的字幕：没有 sidecar。
@@ -335,9 +353,17 @@ void main() {
     final SrtBookRow refreshed = (await clientDb.getSrtBookByBookKey(
       _bookKey,
     ))!;
-    expect(File(refreshed.srtPath).readAsStringSync(), contains('！'));
     expect(
-      File(p.setExtension(refreshed.srtPath, '.tokens.jsonl')).existsSync(),
+      File(rootRegistry.readPathOrEmpty(refreshed.srtPath)).readAsStringSync(),
+      contains('！'),
+    );
+    expect(
+      File(
+        p.setExtension(
+          rootRegistry.readPathOrEmpty(refreshed.srtPath),
+          '.tokens.jsonl',
+        ),
+      ).existsSync(),
       isFalse,
       reason: '旧 sidecar 残留会把旧逐 token 时间挂到新 cue 上',
     );
@@ -349,7 +375,12 @@ void main() {
       _bookKey,
     ))!;
     expect(
-      File(p.setExtension(redownloaded.srtPath, '.tokens.jsonl')).existsSync(),
+      File(
+        p.setExtension(
+          rootRegistry.readPathOrEmpty(redownloaded.srtPath),
+          '.tokens.jsonl',
+        ),
+      ).existsSync(),
       isFalse,
     );
   });
@@ -536,7 +567,10 @@ void main() {
         isNot(contains(after.bookKey)),
         reason: '纯字幕书不能被导入成配对书',
       );
-      expect(File(after.srtPath).readAsStringSync(), contains('三行目'));
+      expect(
+        File(rootRegistry.readPathOrEmpty(after.srtPath)).readAsStringSync(),
+        contains('三行目'),
+      );
       expect(after.audioPathsJson, before.audioPathsJson);
       expect(File(audioBefore.single).readAsBytesSync(), audioBytes);
       expect(

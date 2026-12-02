@@ -73,7 +73,7 @@ class _SlowFfmpeg implements FfmpegBackend {
 
 MusicTracksCompanion _track(String uid) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/m/$uid.flac',
+  path: rootRegistry.toStored('/m/$uid.flac'),
   title: uid,
   durationMs: const Value<int?>(2000),
   fileMtimeAt: 1,
@@ -214,7 +214,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/01',
             title: '01',
-            videoPath: video.path,
+            videoPath: rootRegistry.toStored(video.path),
           ),
         );
     final VideoContentFingerprint? sampled =

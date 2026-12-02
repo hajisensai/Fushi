@@ -43,7 +43,7 @@ void main() {
         isNull,
       );
       await migrated.upsertAnidbFileIdentity(
-        const AnidbFileIdentitiesCompanion(
+        AnidbFileIdentitiesCompanion(
           ed2k: Value('0123456789ABCDEF0123456789abcdef'),
           fileSize: Value(1),
           anidbFileId: Value(200),
@@ -51,7 +51,7 @@ void main() {
           anidbEpisodeId: Value(300),
           episodeNumber: Value('S1'),
           romajiTitle: Value('Show'),
-          filePath: Value('/v/Show.mkv'),
+          filePath: Value(rootRegistry.toStored('/v/Show.mkv')),
           fileModifiedAt: Value(1000),
           resolvedAt: Value(2000),
           updatedAt: Value(2000),
@@ -59,10 +59,10 @@ void main() {
       );
       // 未收录（320）也落行：三个 AniDB id 同时为空。
       await migrated.upsertAnidbFileIdentity(
-        const AnidbFileIdentitiesCompanion(
+        AnidbFileIdentitiesCompanion(
           ed2k: Value('ffffffffffffffffffffffffffffffff'),
           fileSize: Value(2),
-          filePath: Value('/v/Unknown.mkv'),
+          filePath: Value(rootRegistry.toStored('/v/Unknown.mkv')),
           resolvedAt: Value(3000),
           updatedAt: Value(3000),
         ),
@@ -105,7 +105,10 @@ void main() {
         reason: '写侧归一化成小写，读侧按小写查',
       );
       final AnidbFileIdentityRow? byPath = await reopened
-          .anidbFileIdentityByPath(filePath: '/v/Show.mkv', fileSize: 1);
+          .anidbFileIdentityByPath(
+            filePath: rootRegistry.toStored('/v/Show.mkv'),
+            fileSize: 1,
+          );
       expect(byPath?.anidbAnimeId, 100);
       expect(byPath?.fileModifiedAt, 1000);
       final AnidbFileIdentityRow? miss = await reopened.anidbFileIdentityByHash(
@@ -116,12 +119,18 @@ void main() {
       expect(miss!.anidbFileId, isNull);
       expect(miss.resolvedAt, 3000);
       expect(
-        await reopened.anidbFileIdentityPaths(<String>[
-          '/v/Show.mkv',
-          '/v/Unknown.mkv',
-          '/v/New.mkv',
+        await reopened.anidbFileIdentityPaths(<StoredPath>[
+          for (final String path in <String>[
+            '/v/Show.mkv',
+            '/v/Unknown.mkv',
+            '/v/New.mkv',
+          ])
+            rootRegistry.toStored(path),
         ]),
-        <String>{'/v/Show.mkv', '/v/Unknown.mkv'},
+        <StoredPath>{
+          rootRegistry.toStored('/v/Show.mkv'),
+          rootRegistry.toStored('/v/Unknown.mkv'),
+        },
       );
     },
   );

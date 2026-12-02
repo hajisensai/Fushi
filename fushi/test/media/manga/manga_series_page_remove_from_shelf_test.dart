@@ -222,8 +222,11 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       bookUid = row.uid;
-      extractDir = row.extractDir;
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      extractDir = rootRegistry.readPathOrEmpty(row.extractDir);
+      await _writeDownloadedChapter(
+        rootRegistry.readPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
       await db.saveMangaChapterState(
         bookUid: row.uid,
         chapterKey: '/chapter/1',
@@ -318,8 +321,11 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       bookUid = row.uid;
-      extractDir = row.extractDir;
-      await _writeDownloadedChapter(row.extractDir, '/chapter/1');
+      extractDir = rootRegistry.readPathOrEmpty(row.extractDir);
+      await _writeDownloadedChapter(
+        rootRegistry.readPathOrEmpty(row.extractDir),
+        '/chapter/1',
+      );
       await tester.pumpWidget(_harness(appModel, bookKey));
       await _pumpUntil(
         tester,

@@ -183,9 +183,11 @@ void main() {
         final MusicServerDownloadRow row1 = index.rowOf(uid1)!;
         expect(row1.serverKind, 'jellyfin');
         final MusicServerDownloadSidecar? sidecar1 =
-            await readMusicServerDownloadLoudness(row1.filePath);
+            await readMusicServerDownloadLoudness(
+              rootRegistry.readPath(row1.filePath),
+            );
         debugPrint(
-          '[srv-offline] downloaded ${p(row1.filePath)} sidecar: '
+          '[srv-offline] downloaded ${p(rootRegistry.readPath(row1.filePath))} sidecar: '
           'server=${sidecar1?.server} measured=${sidecar1?.measured}',
         );
         expect(sidecar1?.server, isNull);

@@ -96,7 +96,7 @@ MusicLoudnessMeasurement? parseEbur128Summary(String output) {
 
 /// FFmpeg 参数：测一首曲目（CUE 虚拟曲目带起止）。
 List<String> musicEbur128Args(MusicTrackRow track) => musicEbur128ArgsFor(
-  track.path,
+  rootRegistry.readPath(track.path),
   startMs: track.cueStartMs,
   endMs: track.cueEndMs,
 );
@@ -283,10 +283,13 @@ class MusicLoudnessScanner extends ChangeNotifier {
   Future<MusicLoudnessMeasurement?> _measure(MusicTrackRow track) async {
     // 音频 CD 曲目：FFmpeg 没有 cdda 协议，光驱里的盘也随时会换——不测，按 0 dB 播
     // （记成已扫描、增益为空，信号路径面板照实显示没有 ReplayGain）。
-    if (isMusicCddaPath(track.path)) return null;
+    if (isMusicCddaPath(rootRegistry.readPath(track.path))) return null;
     // 网络音乐来源的曲目（反馈 QAondMh4M5）：FFmpeg 拿不到 SFTP 连接 / WebDAV 认证 /
     // AList 临期直链，测了只会每首失败一次——同样记成已扫描、按 0 dB 播。
-    if (isMusicRemoteSourceTrack(sourceId: track.sourceId, path: track.path)) {
+    if (isMusicRemoteSourceTrack(
+      sourceId: track.sourceId,
+      path: rootRegistry.readPath(track.path),
+    )) {
       return null;
     }
     final FfmpegRunResult r = await _ffmpeg().run(

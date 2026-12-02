@@ -54,7 +54,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srtbook_1',
         title: 'Audio Book',
-        audioRoot: Value(p.join(srcAudio, 'u1')),
+        audioRoot: Value(rootRegistry.toStored(p.join(srcAudio, 'u1'))),
         audioPathsJson: Value(
           audioPathsJsonOverride ??
               jsonEncode(<String>[
@@ -62,8 +62,10 @@ void main() {
                 p.join(srcAudio, 'u1', '02.mp3'),
               ]),
         ),
-        srtPath: p.join(srcAudio, 'u1', 'sub.srt'),
-        coverPath: Value(p.join(srcAudio, 'u1', 'cover.jpg')),
+        srtPath: rootRegistry.toStored(p.join(srcAudio, 'u1', 'sub.srt')),
+        coverPath: Value(
+          rootRegistry.toStored(p.join(srcAudio, 'u1', 'cover.jpg')),
+        ),
         importedAt: 0,
       ),
     );
@@ -110,7 +112,10 @@ void main() {
           p.join(dstAudio, 'u1', '02.mp3'),
         ]);
         // 文件也真的落在新根下：rebase 后的路径必须解析得开，否则书架照样断链。
-        expect(File(row.srtPath).existsSync(), isTrue);
+        expect(
+          File(rootRegistry.readPathOrEmpty(row.srtPath)).existsSync(),
+          isTrue,
+        );
         expect(
           File(jsonDecode(row.audioPathsJson!)[0] as String).existsSync(),
           isTrue,

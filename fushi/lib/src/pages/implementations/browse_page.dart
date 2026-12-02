@@ -79,7 +79,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_services.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show VideoDownloadJobFileRow, VideoDownloadJobRow;
+    show VideoDownloadJobFileRow, VideoDownloadJobRow, rootRegistry;
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_layout.dart'
     show appleSidebarHostsLibrarySections;
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_title_menu.dart';
@@ -611,11 +611,17 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     final List<String> audioPaths = <String>[
       for (final VideoDownloadJobFileRow row in rows)
         if (row.selected &&
-            (row.finalAbsolutePath?.trim().isNotEmpty ?? false) &&
+            (rootRegistry
+                    .readPathNullable(row.finalAbsolutePath)
+                    ?.trim()
+                    .isNotEmpty ??
+                false) &&
             AudiobookStorage.audioExtensions.contains(
-              p.extension(row.finalAbsolutePath!).toLowerCase(),
+              p
+                  .extension(rootRegistry.readPath(row.finalAbsolutePath!))
+                  .toLowerCase(),
             ))
-          row.finalAbsolutePath!,
+          rootRegistry.readPath(row.finalAbsolutePath!),
     ]..sort();
     final AudiobookMaterialMatch match = await _matchAudiobookMaterials(
       appModel,

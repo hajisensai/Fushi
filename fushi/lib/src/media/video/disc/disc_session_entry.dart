@@ -1,4 +1,4 @@
-import 'package:fushi_core/fushi_core.dart' show VideoBookRow;
+import 'package:fushi_core/fushi_core.dart' show VideoBookRow, rootRegistry;
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
 import 'package:fushi_engine/media/video/bluray/bluray_menu_info.dart';
@@ -113,7 +113,9 @@ List<String> discLabelsForRoots(List<String> roots) {
 List<DiscRef> collectDiscRefs(Iterable<VideoBookRow> members) {
   final Map<String, List<VideoBookRow>> byRoot = <String, List<VideoBookRow>>{};
   for (final VideoBookRow book in members) {
-    final String? root = discRootForMemberPath(book.videoPath);
+    final String? root = discRootForMemberPath(
+      rootRegistry.readPathOrEmpty(book.videoPath),
+    );
     if (root == null) continue;
     byRoot.putIfAbsent(root, () => <VideoBookRow>[]).add(book);
   }

@@ -126,7 +126,7 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
   MusicPlaySource get _source => MusicPlaySource.album(
     album.albumUid,
     title: album.title,
-    cover: album.coverPath,
+    cover: rootRegistry.readPathNullable(album.coverPath),
   );
   late List<MusicTrackRow> tracks = widget.tracks;
   late MusicDiscSourceRow? disc = widget.disc;
@@ -482,7 +482,7 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
       ),
       // 广播剧 CD 一类整张专辑：一键排队生成日语字幕（已有生成字幕的曲目跳过）。
       if (musicSubtitleGenerationAvailableForAny(<String>[
-        for (final MusicTrackRow t in tracks) t.path,
+        for (final MusicTrackRow t in tracks) rootRegistry.readPath(t.path),
       ]))
         FushiPressScale(
           child: FushiFilledButton.tonalIcon(
@@ -572,7 +572,7 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
 
     final Widget header = MusicDetailHero(
       title: album.title,
-      coverPath: album.coverPath,
+      coverPath: rootRegistry.readPathNullable(album.coverPath),
       embeddedFromPath: embeddedCoverPath,
       eyebrow: t.music_section_albums,
       meta: meta,
@@ -590,7 +590,7 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage> {
           // 徽标挪到右侧格式徽章那一排。
           musicAlbumDetailCover(
             MusicCover(
-              coverPath: album.coverPath,
+              coverPath: rootRegistry.readPathNullable(album.coverPath),
               embeddedFromPath: embeddedCoverPath,
               size: kMusicAlbumDetailCoverSize,
             ),
@@ -828,7 +828,7 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList> {
         source: MusicPlaySource.album(
           album.albumUid,
           title: album.title,
-          cover: album.coverPath,
+          cover: rootRegistry.readPathNullable(album.coverPath),
         ),
       ),
     );
@@ -891,8 +891,10 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList> {
                               tracks[i].artistCredit != album.albumArtistCredit)
                             tracks[i].artistCredit!,
                         ].join(' · '),
-                        coverPath: album.coverPath,
-                        embeddedFromPath: tracks[i].path,
+                        coverPath: rootRegistry.readPathNullable(
+                          album.coverPath,
+                        ),
+                        embeddedFromPath: rootRegistry.readPath(tracks[i].path),
                         durationText: musicTrackTimeLabel(
                           tracks[i].durationMs,
                           resumes[i],
@@ -925,8 +927,8 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList> {
                       title: tracks[i].title,
                       subtitleWidget: subtitleOf(i),
                       ordinal: tracks[i].trackNo?.toString() ?? '',
-                      coverPath: album.coverPath,
-                      embeddedFromPath: tracks[i].path,
+                      coverPath: rootRegistry.readPathNullable(album.coverPath),
+                      embeddedFromPath: rootRegistry.readPath(tracks[i].path),
                       durationText: musicTrackTimeLabel(
                         tracks[i].durationMs,
                         resumes[i],
