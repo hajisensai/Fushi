@@ -6,7 +6,7 @@ import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show createScratchTemp, parseContract;
+    show InvariantError, createScratchTemp, parseContract;
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -189,18 +189,21 @@ class MigrationManifest {
         final sqlite.ResultSet rs = db.select(
           'SELECT COUNT(*) AS c FROM "$table"',
         );
-        // SQLite 的 COUNT(*) 恒为整数：形状不符是驱动契约破了（编程错误）。
-        counts[table] = parseContract(
-          'COUNT(*) of $table',
-          rs,
-          (Object? _) => rs.first['c'] as int,
-        );
+        counts[table] = _singleInt(rs, 'COUNT(*) of $table');
       }
       return counts;
     } finally {
       db.dispose();
     }
   }
+
+  /// 只有一行一列整数的查询结果（`COUNT(*)`、`PRAGMA user_version`）：SQLite 恒给出这一形状，
+  /// 不符是驱动契约破了（编程错误）。按行的形状取，不用 `.first`（空结果是 `StateError`，
+  /// 解析层接不住）。
+  static int _singleInt(sqlite.ResultSet rs, String what) => switch (rs.rows) {
+    [[final int value]] => value,
+    _ => throw InvariantError('$what: expected one integer, got ${rs.rows}'),
+  };
 
   /// 读取 SQLite 库的 `PRAGMA user_version`（Drift schema 版本落在这里）。
   static int schemaVersionOfDb(String dbPath) {
@@ -209,11 +212,9 @@ class MigrationManifest {
       mode: sqlite.OpenMode.readOnly,
     );
     try {
-      final sqlite.ResultSet rs = db.select('PRAGMA user_version');
-      return parseContract(
+      return _singleInt(
+        db.select('PRAGMA user_version'),
         'PRAGMA user_version',
-        rs,
-        (Object? _) => rs.first.values.first as int,
       );
     } finally {
       db.dispose();
