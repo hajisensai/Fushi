@@ -306,7 +306,7 @@ class Repo {
       patterns.keys,
       containsAll(<String>[
         'video_danmaku_episode/*',
-        'audiobook_pos_*',
+        'video_orientation::*',
         'bookmarks_*',
         'video_duration_ms_*',
       ]),
@@ -596,7 +596,7 @@ const int _kEnumeratedDynamicPrefKeysCeiling = 5;
 /// 把 `preferences` 表读写调用点上的**动态键**解析成「写死的前缀 * 写死的后缀」模式。
 ///
 /// 认得的第一参形态：
-///  - 插值字面量 `'audiobook_pos_$bookKey'`；开头的插值若是字符串常量
+///  - 插值字面量 `'video_danmaku_episode/$bookUid'`；开头的插值若是字符串常量
 ///    （`'$kFooPrefix$id'`）或另一个键构造函数（`'${fooKey(id)}~'`）就继续解析下去；
 ///  - 键构造函数 / getter（`fooKey(id)`、`_key(legacy)`）：函数体是单个表达式或单条
 ///    `return`。本文件的优先，跨文件按写法收窄（见 `_buildersNamed`）；

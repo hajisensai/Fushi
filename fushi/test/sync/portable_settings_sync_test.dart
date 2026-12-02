@@ -68,7 +68,6 @@ void main() {
       'src:reader_fushi:font_catalog': 'font files on this device',
       'favorite_sentences': 'content',
       // 按条目的内容状态
-      'audiobook_pos_book1': 'reading progress',
       'src:reader_fushi:override_title://fushi://book/abc': 'book rename',
     };
     for (final MapEntry<String, String> e in nonPortable.entries) {

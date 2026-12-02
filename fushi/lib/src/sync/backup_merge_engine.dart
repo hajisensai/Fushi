@@ -338,7 +338,7 @@ class BackupMergeEngine {
       await _insertMissing('anki_mappings', 'label');
       if (_wants('progress')) {
         await _mergeBookmarks();
-        await _mergeAudiobookPositionPrefs();
+        await _mergeAudiobookProgress();
         await _mergeWebBrowserHistory();
         await _mergeWebBrowserBookmarks();
       }
@@ -356,7 +356,10 @@ class BackupMergeEngine {
       if (_mergePortableSettings && _wants('settings')) {
         await _mergePortableSettingsFromSource();
       }
-      if (_adoptSourcePreferences) await _adoptMissingPreferences();
+      if (_adoptSourcePreferences) {
+        await _adoptMissingPreferences();
+        await _adoptMissingAudiobookPlaybackSettings();
+      }
       // 本机曲库并掉过重复曲目（v145）：合进来的歌单项 / 歌词 / 播放记录 / 收藏句可能
       // 还挂着败者 uid（别的设备或旧备份），按别名表改指胜者。放在全部合并之后。
       await _db.applyMusicTrackUidAliases();
@@ -2389,43 +2392,40 @@ class BackupMergeEngine {
     );
   }
 
-  /// Preferences are device settings -> kept (non-merge by default). The single
-  /// exception is audiobook positions (per-book content): UNION push-only so the
-  /// backup positions for books the device lacks are added, without clobbering
-  /// the device's existing positions.
+  /// 有声书播放位置（`audiobook_progress`，逐本的内容，不是设备设置）：UNION
+  /// push-only——本机没有的书补上备份里的位置，本机已有的位置不动（v182 合并偏好行
+  /// 的同一语义）。
   ///
   /// 与书库行同一道「这本书不得落进本库」闸（[_blockedBookKeysSubquery]：删除墓碑 +
   /// `excludedBookKeys`）：被挡住的书，它的进度也不落，否则恢复后留下没有书的孤儿
-  /// 进度，按同一 key 重新导入时还会捡回删除前的旧进度。
-  Future<void> _mergeAudiobookPositionPrefs() async {
+  /// 进度，按同一 key 重新导入时还会捡回删除前的旧进度。progress key 对普通有声书
+  /// 就是 bookKey，对字幕书是 `srt_books.uid`，经源库 `srt_books` 换成该行的
+  /// `book_key` 再比。
+  Future<void> _mergeAudiobookProgress() async {
     await _db.customStatement(
-      'INSERT INTO preferences ("key", "value") '
-      'SELECT "key", "value" FROM $_srcAlias.preferences AS s '
-      "WHERE s.\"key\" LIKE 'audiobook_pos_%' "
-      'AND NOT EXISTS (SELECT 1 FROM preferences AS t WHERE t."key" = s."key") '
-      'AND $_audiobookPositionBookKey NOT IN $_blockedBookKeysSubquery',
+      'INSERT INTO audiobook_progress (progress_key, position_ms, position_at) '
+      'SELECT s.progress_key, s.position_ms, ${_landedStamp('s.position_at')} '
+      'FROM $_srcAlias.audiobook_progress AS s '
+      'WHERE NOT EXISTS (SELECT 1 FROM audiobook_progress AS t '
+      'WHERE t.progress_key = s.progress_key) '
+      'AND COALESCE((SELECT sb.book_key FROM $_srcAlias.srt_books AS sb '
+      'WHERE sb.uid = s.progress_key), s.progress_key) '
+      'NOT IN $_blockedBookKeysSubquery',
     );
   }
 
-  /// `audiobook_pos_<身份>` / `audiobook_pos_at_<身份>`（位置与它的 LWW 时间戳孪生
-  /// 键）行 `s` 所属书的 bookKey。身份对普通有声书就是 bookKey
-  /// （`AudiobookRepository`），对字幕书是 `srt_books.uid`（`SrtBookRepository`），
-  /// 经源库 `srt_books` 换成该行的 `book_key` 再比。
-  static const String _audiobookPositionIdentity =
-      "CASE WHEN substr(s.\"key\", 1, 17) = 'audiobook_pos_at_' "
-      'THEN substr(s."key", 18) ELSE substr(s."key", 15) END';
-
-  String get _audiobookPositionBookKey =>
-      'COALESCE((SELECT sb.book_key FROM $_srcAlias.srt_books AS sb '
-      'WHERE sb.uid = $_audiobookPositionIdentity), '
-      '$_audiobookPositionIdentity)';
+  /// 有声书逐本播放设置（`audiobook_playback_settings`）是设备设置：与偏好表同一律，
+  /// 平时不合并；只有同机换包名的迁移（[_adoptSourcePreferences]）补本机没有的行
+  /// （v182 时这些是偏好键，走的正是 [_adoptMissingPreferences] 的 insert-if-absent）。
+  Future<void> _adoptMissingAudiobookPlaybackSettings() =>
+      _insertMissing('audiobook_playback_settings', 'progress_key');
 
   /// 用户给书改的名字（BUG-1488）。
   ///
   /// 改名不写 `epub_books.title`（那一列派生主键 `bookKey`，改列 = 换身份），而是
   /// 往 `preferences` 写一行 `…override_title://fushi://book/<bookKey>` 覆盖。
   /// 于是它撞上了本引擎「preferences 是设备设置 → 不合并」的默认律：母设备改过名
-  /// 的书合并到子设备后，子设备显示的仍是导入时的原始书名。它和 `audiobook_pos_%`
+  /// 的书合并到子设备后，子设备显示的仍是导入时的原始书名。它和有声书播放位置
   /// 一样是**内容**（跟着书走，不是这台设备的偏好），必须合并。
   ///
   /// 裁决 last-write-wins（BUG-1502），与 [_mergeReaderPositions] /

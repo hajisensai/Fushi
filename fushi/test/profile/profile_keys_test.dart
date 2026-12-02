@@ -60,21 +60,6 @@ void main() {
       expect(ProfileKeys.isExcludedPref('reader_vertical'), isFalse);
     });
 
-    test('BUG-1019: per-book audiobook playback state is progress, '
-        'never profile-snapshotted', () {
-      expect(ProfileKeys.isExcludedPref('audiobook_pos_bookA'), isTrue);
-      expect(ProfileKeys.isExcludedPref('audiobook_pos_at_bookA'), isTrue);
-      expect(ProfileKeys.isExcludedPref('audiobook_speed_bookA'), isTrue);
-      expect(ProfileKeys.isExcludedPref('audiobook_follow_bookA'), isTrue);
-      expect(ProfileKeys.isExcludedPref('audiobook_delay_bookA'), isTrue);
-      expect(ProfileKeys.isExcludedPref('audiobook_volume_bookA'), isTrue);
-      expect(ProfileKeys.isExcludedPref('audiobook_image_pause_bookA'), isTrue);
-      expect(
-        ProfileKeys.isExcludedPref('audiobook_health_overlay_bookA'),
-        isTrue,
-      );
-    });
-
     test(
       'BUG-1018 (A4): override_title prefs are content, never snapshotted',
       () {

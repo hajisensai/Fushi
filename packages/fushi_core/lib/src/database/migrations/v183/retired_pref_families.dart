@@ -18,7 +18,39 @@ import '../../../prefs/pref_key.dart';
 
 /// 已退役的偏好键族（见库文档）。P0 落地时为空，各项 PR 追加。
 final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
-    List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[]);
+    List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[
+      // I2（设计 §3.8，段 `i2/state`）：有声书位置进 `audiobook_progress`，逐本播放设置
+      // 进 `audiobook_playback_settings`，健康度覆盖并回 `audiobooks` 的 health 列。
+      // `audiobook_pos_` 也覆盖它的戳键 `audiobook_pos_at_`（同理 `audiobook_delay_`）。
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_pos_',
+        movedTo: 'audiobook_progress',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_delay_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_speed_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_volume_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_follow_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_image_pause_',
+        movedTo: 'audiobook_playback_settings',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'audiobook_health_overlay_',
+        movedTo: 'audiobooks',
+      ),
+    ]);
 
 /// [key] 属于哪个退役键族；不属于任何一族时 null。[families] 只给测试注入，默认
 /// [kV183RetiredPrefKeyFamilies]（唯一来源）。

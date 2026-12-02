@@ -32,6 +32,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -917,22 +918,19 @@ void main() {
       await _seedHostAudiobook(hostDb, 'abk-push');
       await _seedHostAudiobook(hostDb, 'abk-pull');
       // host 侧 abk-pull 有带戳调轴（host 本机 updateDelayMs 盖戳的效果）。
-      await hostDb.setPrefTyped<int>(audiobookDelayPrefKey('abk-pull'), 800);
-      await hostDb.setPrefTyped<int>(audiobookDelayAtPrefKey('abk-pull'), 9000);
+      await hostDb.seedAudiobookDelay('abk-pull', 800);
+      await hostDb.seedAudiobookDelayStamp('abk-pull', 9000);
 
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       // 两本都进 sweep 基底（有听书位置 prefs）。
       for (final String key in <String>['abk-push', 'abk-pull']) {
-        await localDb.setPrefTyped<int>(audiobookPositionPrefKey(key), 1000);
-        await localDb.setPrefTyped<int>(audiobookPositionAtPrefKey(key), 500);
+        await localDb.seedAudiobookPosition(key, 1000);
+        await localDb.seedAudiobookPositionStamp(key, 500);
       }
       // 本地 abk-push 有带戳调轴。
-      await localDb.setPrefTyped<int>(audiobookDelayPrefKey('abk-push'), -700);
-      await localDb.setPrefTyped<int>(
-        audiobookDelayAtPrefKey('abk-push'),
-        8000,
-      );
+      await localDb.seedAudiobookDelay('abk-push', -700);
+      await localDb.seedAudiobookDelayStamp('abk-push', 8000);
 
       final Directory tmp = Directory(p.join(work.path, 'tabd'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -955,23 +953,17 @@ void main() {
       await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
 
       expect(
-        await hostDb.getPrefTyped<int>(audiobookDelayPrefKey('abk-push'), 0),
+        await hostDb.audiobookDelayOr('abk-push', 0),
         -700,
         reason: '本地较新调轴须收敛到 host',
       );
+      expect(await hostDb.audiobookDelayStampOr('abk-push', 0), 8000);
       expect(
-        await hostDb.getPrefTyped<int>(audiobookDelayAtPrefKey('abk-push'), 0),
-        8000,
-      );
-      expect(
-        await localDb.getPrefTyped<int>(audiobookDelayPrefKey('abk-pull'), 0),
+        await localDb.audiobookDelayOr('abk-pull', 0),
         800,
         reason: 'host 较新调轴须回灌本地',
       );
-      expect(
-        await localDb.getPrefTyped<int>(audiobookDelayAtPrefKey('abk-pull'), 0),
-        9000,
-      );
+      expect(await localDb.audiobookDelayStampOr('abk-pull', 0), 9000);
     });
   });
 
@@ -989,14 +981,8 @@ void main() {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       // 本地听过：进度 prefs 按 uid 键（standalone 的 identity）。
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('srt-uid-1'),
-        123000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('srt-uid-1'),
-        7000,
-      );
+      await localDb.seedAudiobookPosition('srt-uid-1', 123000);
+      await localDb.seedAudiobookPositionStamp('srt-uid-1', 7000);
 
       final Directory tmp = Directory(p.join(work.path, 'tsrt'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -1012,22 +998,13 @@ void main() {
       await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
 
       expect(
-        await hostDb.getPrefTyped<int>(
-          audiobookPositionPrefKey('srt-uid-1'),
-          0,
-        ),
+        await hostDb.audiobookPositionOr('srt-uid-1', 0),
         123000,
         reason:
             '此前 hostKeys 用裸 bookKey（standalone 恒空串）建交集，'
             '纯 SRT 的进度永远不同步；必须用 identity（bookKey ?? uid）',
       );
-      expect(
-        await hostDb.getPrefTyped<int>(
-          audiobookPositionAtPrefKey('srt-uid-1'),
-          0,
-        ),
-        7000,
-      );
+      expect(await hostDb.audiobookPositionStampOr('srt-uid-1', 0), 7000);
     });
   });
 
@@ -1427,14 +1404,8 @@ void main() {
         await _seedHostAudiobook(hostDb, 'AB1');
         final FushiDatabase localDb = _memDb();
         addTearDown(localDb.close);
-        await localDb.setPrefTyped<int>(
-          audiobookPositionPrefKey('AB1'),
-          480000,
-        );
-        await localDb.setPrefTyped<int>(
-          audiobookPositionAtPrefKey('AB1'),
-          3000,
-        );
+        await localDb.seedAudiobookPosition('AB1', 480000);
+        await localDb.seedAudiobookPositionStamp('AB1', 3000);
 
         final Directory tmp = Directory(p.join(work.path, 'ta1'))..createSync();
         final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -1451,26 +1422,20 @@ void main() {
         await orch.syncAudiobookProgressLiveForTest(report, backend);
         expect(report.errors, isEmpty, reason: '${report.errors}');
 
-        expect(
-          await hostDb.getPrefTyped<int>(audiobookPositionPrefKey('AB1'), 0),
-          480000,
-        );
-        expect(
-          await hostDb.getPrefTyped<int>(audiobookPositionAtPrefKey('AB1'), 0),
-          3000,
-        );
+        expect(await hostDb.audiobookPositionOr('AB1', 0), 480000);
+        expect(await hostDb.audiobookPositionStampOr('AB1', 0), 3000);
       },
     );
 
     test('host newer audiobook progress -> apply to local prefs', () async {
       await _seedHostAudiobook(hostDb, 'AB2');
-      await hostDb.setPrefTyped<int>(audiobookPositionPrefKey('AB2'), 990000);
-      await hostDb.setPrefTyped<int>(audiobookPositionAtPrefKey('AB2'), 8000);
+      await hostDb.seedAudiobookPosition('AB2', 990000);
+      await hostDb.seedAudiobookPositionStamp('AB2', 8000);
 
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(audiobookPositionPrefKey('AB2'), 100000);
-      await localDb.setPrefTyped<int>(audiobookPositionAtPrefKey('AB2'), 2000);
+      await localDb.seedAudiobookPosition('AB2', 100000);
+      await localDb.seedAudiobookPositionStamp('AB2', 2000);
       await localDb.setSyncBaseline(
         'AB2',
         kInterconnectAudiobookPositionDimension,
@@ -1490,25 +1455,19 @@ void main() {
 
       await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
 
-      expect(
-        await localDb.getPrefTyped<int>(audiobookPositionPrefKey('AB2'), 0),
-        990000,
-      );
-      expect(
-        await localDb.getPrefTyped<int>(audiobookPositionAtPrefKey('AB2'), 0),
-        8000,
-      );
+      expect(await localDb.audiobookPositionOr('AB2', 0), 990000);
+      expect(await localDb.audiobookPositionStampOr('AB2', 0), 8000);
     });
 
     test('local newer not rolled back by host old', () async {
       await _seedHostAudiobook(hostDb, 'AB3');
-      await hostDb.setPrefTyped<int>(audiobookPositionPrefKey('AB3'), 1000);
-      await hostDb.setPrefTyped<int>(audiobookPositionAtPrefKey('AB3'), 1000);
+      await hostDb.seedAudiobookPosition('AB3', 1000);
+      await hostDb.seedAudiobookPositionStamp('AB3', 1000);
 
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(audiobookPositionPrefKey('AB3'), 700000);
-      await localDb.setPrefTyped<int>(audiobookPositionAtPrefKey('AB3'), 9000);
+      await localDb.seedAudiobookPosition('AB3', 700000);
+      await localDb.seedAudiobookPositionStamp('AB3', 9000);
       await localDb.setSyncBaseline(
         'AB3',
         kInterconnectAudiobookPositionDimension,
@@ -1528,33 +1487,21 @@ void main() {
 
       await orch.syncAudiobookProgressLiveForTest(SyncRunReport(), backend);
 
+      expect(await localDb.audiobookPositionOr('AB3', 0), 700000);
       expect(
-        await localDb.getPrefTyped<int>(audiobookPositionPrefKey('AB3'), 0),
-        700000,
-      );
-      expect(
-        await hostDb.getPrefTyped<int>(audiobookPositionPrefKey('AB3'), 0),
+        await hostDb.audiobookPositionOr('AB3', 0),
         700000,
         reason: 'local newer must propagate to host',
       );
-      expect(
-        await hostDb.getPrefTyped<int>(audiobookPositionAtPrefKey('AB3'), 0),
-        9000,
-      );
+      expect(await hostDb.audiobookPositionStampOr('AB3', 0), 9000);
     });
 
     test('local has audiobook but host does not -> skip (no error)', () async {
       // host 没有这本有声书：listAudiobooks 不含它 → 跳过，不报错。
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('AB_local_only'),
-        60000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('AB_local_only'),
-        4000,
-      );
+      await localDb.seedAudiobookPosition('AB_local_only', 60000);
+      await localDb.seedAudiobookPositionStamp('AB_local_only', 4000);
 
       final Directory tmp = Directory(p.join(work.path, 'ta4'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -1571,13 +1518,7 @@ void main() {
       await orch.syncAudiobookProgressLiveForTest(report, backend);
       expect(report.errors, isEmpty);
       // host 无该有声书 → 不写脏 prefs。
-      expect(
-        await hostDb.getPrefTyped<int>(
-          audiobookPositionPrefKey('AB_local_only'),
-          0,
-        ),
-        0,
-      );
+      expect(await hostDb.audiobookPositionOr('AB_local_only', 0), 0);
     });
   });
 
@@ -1775,24 +1716,12 @@ void main() {
 
     test('audiobook: both moved off the baseline -> conflict', () async {
       await _seedHostAudiobook(hostDb, 'ABFork');
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('ABFork'),
-        200000,
-      );
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('ABFork'),
-        9000,
-      );
+      await hostDb.seedAudiobookPosition('ABFork', 200000);
+      await hostDb.seedAudiobookPositionStamp('ABFork', 9000);
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('ABFork'),
-        700000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('ABFork'),
-        5000,
-      );
+      await localDb.seedAudiobookPosition('ABFork', 700000);
+      await localDb.seedAudiobookPositionStamp('ABFork', 5000);
       await localDb.setSyncBaseline(
         'ABFork',
         kInterconnectAudiobookPositionDimension,
@@ -1817,28 +1746,16 @@ void main() {
         report.conflicts.single.dimension,
         kInterconnectAudiobookPositionDimension,
       );
-      expect(
-        await localDb.getPrefTyped<int>(audiobookPositionPrefKey('ABFork'), 0),
-        700000,
-      );
-      expect(
-        await hostDb.getPrefTyped<int>(audiobookPositionPrefKey('ABFork'), 0),
-        200000,
-      );
+      expect(await localDb.audiobookPositionOr('ABFork', 0), 700000);
+      expect(await hostDb.audiobookPositionOr('ABFork', 0), 200000);
     });
 
     test('push records the agreed position as the new baseline', () async {
       await _seedHostAudiobook(hostDb, 'ABBase');
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('ABBase'),
-        480000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('ABBase'),
-        3000,
-      );
+      await localDb.seedAudiobookPosition('ABBase', 480000);
+      await localDb.seedAudiobookPositionStamp('ABBase', 3000);
 
       final Directory tmp = Directory(p.join(work.path, 'tab'))..createSync();
       final InterconnectSyncBackend backend = await _buildClientBackend(
@@ -1873,14 +1790,8 @@ void main() {
       await _seedBook(hostDb, 'BookRun');
       await _seedBook(localDb, 'BookRun');
       await _seedHostAudiobook(hostDb, 'ABRun');
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('ABRun'),
-        360000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('ABRun'),
-        4000,
-      );
+      await localDb.seedAudiobookPosition('ABRun', 360000);
+      await localDb.seedAudiobookPositionStamp('ABRun', 4000);
       await _seedPosition(
         localDb,
         'BookRun',
@@ -1930,10 +1841,7 @@ void main() {
       );
       expect(hostVidPos, 450000);
 
-      final int hostAbPos = await hostDb.getPrefTyped<int>(
-        audiobookPositionPrefKey('ABRun'),
-        0,
-      );
+      final int hostAbPos = await hostDb.audiobookPositionOr('ABRun', 0);
       expect(
         hostAbPos,
         360000,
@@ -2257,46 +2165,22 @@ void main() {
     test('audiobook: host-newer pull counts as received, local-newer push '
         'as sent', () async {
       await _seedHostAudiobook(hostDb, 'SumAbIn');
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('SumAbIn'),
-        990000,
-      );
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('SumAbIn'),
-        8000,
-      );
+      await hostDb.seedAudiobookPosition('SumAbIn', 990000);
+      await hostDb.seedAudiobookPositionStamp('SumAbIn', 8000);
       await _seedHostAudiobook(hostDb, 'SumAbOut');
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('SumAbOut'),
-        1000,
-      );
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('SumAbOut'),
-        1000,
-      );
+      await hostDb.seedAudiobookPosition('SumAbOut', 1000);
+      await hostDb.seedAudiobookPositionStamp('SumAbOut', 1000);
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('SumAbIn'),
-        100000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('SumAbIn'),
-        2000,
-      );
+      await localDb.seedAudiobookPosition('SumAbIn', 100000);
+      await localDb.seedAudiobookPositionStamp('SumAbIn', 2000);
       await localDb.setSyncBaseline(
         'SumAbIn',
         kInterconnectAudiobookPositionDimension,
         100000,
       );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionPrefKey('SumAbOut'),
-        700000,
-      );
-      await localDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('SumAbOut'),
-        9000,
-      );
+      await localDb.seedAudiobookPosition('SumAbOut', 700000);
+      await localDb.seedAudiobookPositionStamp('SumAbOut', 9000);
       await localDb.setSyncBaseline(
         'SumAbOut',
         kInterconnectAudiobookPositionDimension,

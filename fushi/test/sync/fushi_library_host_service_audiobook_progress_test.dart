@@ -3,13 +3,14 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// host-apply 测试（BUG-471）：互联有声书进度 live 端点必须真读写 host 自己的
-/// `audiobook_pos_<bookKey>` + `audiobook_pos_at_<bookKey>` prefs（修复根因：互联
-/// 角色非对称，host 从不回灌自己的有声书位置 pref）。与视频 position host-apply 对称。
+/// `audiobook_progress` 行（修复根因：互联角色非对称，host 从不回灌自己的有声书
+/// 位置）。与视频 position host-apply 对称。v183 前存在 `audiobook_pos_` /
+/// `audiobook_pos_at_` 两条偏好里，`i2/state` 段搬进了表。
 LocalLibraryHostService _svc(FushiDatabase db) => partialLibraryHost(
   database: () => db,
   dictionaryResourceRoot: Directory.systemTemp,
@@ -95,8 +96,8 @@ void main() {
     });
 
     test('host 有 prefs → 返回真实位置 + 时间戳', () async {
-      await db.setPrefTyped<int>(audiobookPositionPrefKey('book/a'), 42000);
-      await db.setPrefTyped<int>(audiobookPositionAtPrefKey('book/a'), 9999);
+      await db.seedAudiobookPosition('book/a', 42000);
+      await db.seedAudiobookPositionStamp('book/a', 9999);
       final LocalLibraryHostService svc = _svc(db);
       final ({int positionMs, int updatedAtMs}) p = await svc
           .getAudiobookPosition('book/a');
@@ -105,7 +106,7 @@ void main() {
     });
 
     test('旧数据只有位置无时间戳 → 时间戳记 0（降级）', () async {
-      await db.setPrefTyped<int>(audiobookPositionPrefKey('book/old'), 12345);
+      await db.seedAudiobookPosition('book/old', 12345);
       final LocalLibraryHostService svc = _svc(db);
       final ({int positionMs, int updatedAtMs}) p = await svc
           .getAudiobookPosition('book/old');
@@ -121,14 +122,8 @@ void main() {
       await svc.putAudiobookPosition('book/b', 55000, 3000);
 
       // 直查 prefs：真写（这正是旧路径缺失的——host 从不回灌有声书位置 pref）。
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionPrefKey('book/b'), 0),
-        55000,
-      );
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionAtPrefKey('book/b'), 0),
-        3000,
-      );
+      expect(await db.audiobookPositionOr('book/b', 0), 55000);
+      expect(await db.audiobookPositionStampOr('book/b', 0), 3000);
 
       final ({int positionMs, int updatedAtMs}) got = await svc
           .getAudiobookPosition('book/b');
@@ -138,48 +133,33 @@ void main() {
 
     test('上报旧时间戳 → 不覆盖 host 已存新进度（取较新）', () async {
       await _seedHostAudiobook(db, 'book/c');
-      await db.setPrefTyped<int>(audiobookPositionPrefKey('book/c'), 90000);
-      await db.setPrefTyped<int>(audiobookPositionAtPrefKey('book/c'), 5000);
+      await db.seedAudiobookPosition('book/c', 90000);
+      await db.seedAudiobookPositionStamp('book/c', 5000);
       final LocalLibraryHostService svc = _svc(db);
 
       await svc.putAudiobookPosition('book/c', 100, 1000); // 更旧
 
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionPrefKey('book/c'), 0),
-        90000,
-      );
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionAtPrefKey('book/c'), 0),
-        5000,
-      );
+      expect(await db.audiobookPositionOr('book/c', 0), 90000);
+      expect(await db.audiobookPositionStampOr('book/c', 0), 5000);
     });
 
     test('上报新时间戳 → 覆盖 host 旧进度', () async {
       await _seedHostAudiobook(db, 'book/d');
-      await db.setPrefTyped<int>(audiobookPositionPrefKey('book/d'), 100);
-      await db.setPrefTyped<int>(audiobookPositionAtPrefKey('book/d'), 1000);
+      await db.seedAudiobookPosition('book/d', 100);
+      await db.seedAudiobookPositionStamp('book/d', 1000);
       final LocalLibraryHostService svc = _svc(db);
 
       await svc.putAudiobookPosition('book/d', 66000, 8000); // 更新
 
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionPrefKey('book/d'), 0),
-        66000,
-      );
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionAtPrefKey('book/d'), 0),
-        8000,
-      );
+      expect(await db.audiobookPositionOr('book/d', 0), 66000);
+      expect(await db.audiobookPositionStampOr('book/d', 0), 8000);
     });
 
     test('负位置 clamp 到 0', () async {
       await _seedHostAudiobook(db, 'book/e');
       final LocalLibraryHostService svc = _svc(db);
       await svc.putAudiobookPosition('book/e', -50, 1234);
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionPrefKey('book/e'), -1),
-        0,
-      );
+      expect(await db.audiobookPositionOr('book/e', -1), 0);
     });
 
     test('host 库无该有声书 → PUT 被闸门挡掉（不写孤儿 pref）', () async {
@@ -187,39 +167,12 @@ void main() {
       await svc.putAudiobookPosition('book/orphan', 77000, 9000);
 
       // 闸门 no-op：未 seed Audiobooks 行 → 不写 pref（默认 0 表示未写）。
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionPrefKey('book/orphan'), 0),
-        0,
-      );
-      expect(
-        await db.getPrefTyped<int>(
-          audiobookPositionAtPrefKey('book/orphan'),
-          0,
-        ),
-        0,
-      );
+      expect(await db.audiobookPositionOr('book/orphan', 0), 0);
+      expect(await db.audiobookPositionStampOr('book/orphan', 0), 0);
 
       final ({int positionMs, int updatedAtMs}) got = await svc
           .getAudiobookPosition('book/orphan');
       expect(got.positionMs, 0);
-    });
-  });
-
-  group('audiobookKeyFromPositionPrefKey 反解', () {
-    test('位置键反解出 bookKey', () {
-      expect(audiobookKeyFromPositionPrefKey('audiobook_pos_book/x'), 'book/x');
-    });
-    test('时间戳键不被误当成 bookKey', () {
-      expect(
-        audiobookKeyFromPositionPrefKey('audiobook_pos_at_book/x'),
-        isNull,
-      );
-    });
-    test('无关键返回 null', () {
-      expect(
-        audiobookKeyFromPositionPrefKey('video_remote_position_v'),
-        isNull,
-      );
     });
   });
 }

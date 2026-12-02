@@ -17,6 +17,7 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// BUG-3367：互联视频 / 有声书播放位置此前是纯「取较新时间戳」LWW——两台设备在
 /// 两次同步之间各自看过同一条目，后同步的一端被静默盖掉，用户毫无察觉。现在按
@@ -315,19 +316,13 @@ void main() {
 
     test('有声书：同样截断未来戳、毒戳可自愈', () async {
       final int now = DateTime.now().millisecondsSinceEpoch;
-      await hostDb.setPrefTyped<int>(audiobookPositionPrefKey('AB'), 100);
-      await hostDb.setPrefTyped<int>(
-        audiobookPositionAtPrefKey('AB'),
-        now + 86400000,
-      );
+      await hostDb.seedAudiobookPosition('AB', 100);
+      await hostDb.seedAudiobookPositionStamp('AB', now + 86400000);
       await host.putAudiobookPosition('AB', 330000, now);
-      expect(
-        await hostDb.getPrefTyped<int>(audiobookPositionPrefKey('AB'), 0),
-        330000,
-      );
+      expect(await hostDb.audiobookPositionOr('AB', 0), 330000);
       await host.putAudiobookPosition('AB', 340000, now + 86400000);
       expect(
-        await hostDb.getPrefTyped<int>(audiobookPositionAtPrefKey('AB'), 0),
+        await hostDb.audiobookPositionStampOr('AB', 0),
         lessThanOrEqualTo(
           DateTime.now().millisecondsSinceEpoch + kSyncFutureStampToleranceMs,
         ),
@@ -515,8 +510,8 @@ void main() {
     test('有声书 alignSynced：同位置时把较新时间戳对齐到本端并记基线', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
-      await db.setPrefTyped<int>(audiobookPositionPrefKey('AB'), 5000);
-      await db.setPrefTyped<int>(audiobookPositionAtPrefKey('AB'), 10);
+      await db.seedAudiobookPosition('AB', 5000);
+      await db.seedAudiobookPositionStamp('AB', 10);
       final _FakePositionBackend backend = _FakePositionBackend();
       final InterconnectPlaybackPositionSync sync =
           InterconnectPlaybackPositionSync(
@@ -531,10 +526,7 @@ void main() {
         remote: _pos(5000, 20),
       );
       expect(changed, isTrue);
-      expect(
-        await db.getPrefTyped<int>(audiobookPositionAtPrefKey('AB'), 0),
-        20,
-      );
+      expect(await db.audiobookPositionStampOr('AB', 0), 20);
       expect(await sync.baseline('AB'), 5000);
       expect(backend.puts, isEmpty);
     });

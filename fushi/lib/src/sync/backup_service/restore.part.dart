@@ -277,9 +277,17 @@ class BackupRestoreService {
           videos: _countTableIfPresent(db, 'video_books'),
           audiobooks: _countTableIfPresent(db, 'audiobooks'),
           games: _countTableIfPresent(db, 'galgames'),
+          // 与导出侧剥离 / 本机计数同一份表清单（规则表派生）。
           progress:
-              _countTableIfPresent(db, 'reader_positions') +
-              _countTableIfPresent(db, 'bookmarks'),
+              <String>[
+                for (final String t in backupTablesFollowing(
+                  BackupCategory.progress,
+                ))
+                  t,
+              ].fold<int>(
+                0,
+                (int sum, String t) => sum + _countTableIfPresent(db, t),
+              ),
           statistics:
               _countTableIfPresent(db, 'reading_statistics') +
               _countTableIfPresent(db, 'video_watch_statistics') +
@@ -2528,8 +2536,8 @@ class BackupRestoreService {
       await db.customStatement("ATTACH DATABASE '$safeBak' AS bak");
       await db.transaction(() async {
         // preferences: keep this device's SETTINGS from bak, but let CONTENT
-        // prefs (audiobook positions, favorites, local-audio / audio-source
-        // registry, font registry, 书名改名) follow the imported backup — the
+        // prefs (favorites, local-audio / audio-source registry, font registry,
+        // 书名改名) follow the imported backup — the
         // same content-vs-settings split as the export strip
         // ([settingsPrefPredicate], derived from the pref-key registry), so the
         // two restore paths stay symmetric. Device-local `sync_*` config is
@@ -2544,13 +2552,12 @@ class BackupRestoreService {
           table: 'preferences',
           where: settingsPrefPredicate,
         );
-        // 制卡映射归 settings（[backupTableRules]）：保留本机设置时一并保留。
-        await db.customStatement('DELETE FROM anki_mappings');
-        await _copyTableByColumnNames(
-          db,
-          schema: 'bak',
-          table: 'anki_mappings',
-        );
+        // 跟「设置」走的表（制卡映射、逐本播放设置……，[backupTablesFollowing]）：
+        // 保留本机设置时一并保留。
+        for (final String t in backupTablesFollowing(BackupCategory.settings)) {
+          await db.customStatement('DELETE FROM $t');
+          await _copyTableByColumnNames(db, schema: 'bak', table: t);
+        }
         // profiles before its FK dependents.
         for (final String t in _settingsLayerTables) {
           await db.customStatement('DELETE FROM $t');
@@ -2570,8 +2577,9 @@ class BackupRestoreService {
   /// device's settings/profiles to empty (TODO-1193). The exact mirror of the
   /// export strip:
   ///  - [reapplySettings]: the pure-settings preference rows
-  ///    ([settingsPrefPredicate]) — progress / favorites / content-registry /
-  ///    sync prefs stay from the backup (they are content or handled elsewhere).
+  ///    ([settingsPrefPredicate]) plus the tables following the `settings`
+  ///    category — favorites / content-registry / sync prefs stay from the
+  ///    backup (they are content or handled elsewhere).
   ///  - [reapplyProfiles]: the four profile-layer tables (child-first DELETE
   ///    then parent-first INSERT for FK-safety).
   /// Runs while both DBs are at the current schema (bak is a copy of the live
@@ -2615,13 +2623,14 @@ class BackupRestoreService {
             table: 'preferences',
             where: settingsPrefPredicate,
           );
-          // 制卡映射归 settings（[backupTableRules]）：导出侧整表剥离，这里对称回灌。
-          await db.customStatement('DELETE FROM anki_mappings');
-          await _copyTableByColumnNames(
-            db,
-            schema: 'setbak',
-            table: 'anki_mappings',
-          );
+          // 跟「设置」走的表（制卡映射、逐本播放设置……，[backupTablesFollowing]）：
+          // 导出侧整表剥离，这里对称回灌。
+          for (final String t in backupTablesFollowing(
+            BackupCategory.settings,
+          )) {
+            await db.customStatement('DELETE FROM $t');
+            await _copyTableByColumnNames(db, schema: 'setbak', table: t);
+          }
         }
         if (reapplyProfiles) {
           // Child-first DELETE so an enforced FK to `profiles` never blocks the

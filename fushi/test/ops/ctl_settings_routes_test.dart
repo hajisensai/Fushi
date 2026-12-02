@@ -588,9 +588,6 @@ void main() {
 
   test('机密判定：内容键族的运行时段带 secret / token / password 不打码（BUG-5618）', () {
     for (final String key in <String>[
-      'audiobook_pos_The Secret Garden',
-      'audiobook_pos_at_token-ring',
-      'audiobook_speed_Password Recovery 101',
       'src:reader_fushi:override_title://fushi://book/The Secret Garden',
       'video_watch_coverage_video/My Secret Password - S01E01',
       'bookmarks_The Secret Garden',

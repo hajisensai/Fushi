@@ -7,6 +7,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
 import '../helpers/interconnect_legacy_host_scope.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// gap-novelmisc-6：互联下载编排里「拉回 host 端听书断点」三处收成一个函数后的契约。
 class _Host extends InterconnectSyncBackend with LegacyInterconnectHostScope {
@@ -49,31 +50,28 @@ void main() {
     logSource: 'test.backfill',
   );
 
-  test('用 host 端 key 拉、写本机 key 的断点与时间戳两键', () async {
+  test('用 host 端 key 拉、写本机 key 的断点与时间戳', () async {
     host.audio['host-key'] = (positionMs: 4321, updatedAtMs: 99);
     await backfill();
     expect(host.asked, <String>['host-key']);
-    expect(
-      await db.getPrefTyped<int>(audiobookPositionPrefKey('local-key'), 0),
-      4321,
-    );
-    expect(
-      await db.getPrefTyped<int>(audiobookPositionAtPrefKey('local-key'), 0),
-      99,
-    );
-    expect(
-      await db.getPrefTyped<int>(audiobookPositionPrefKey('host-key'), -1),
-      -1,
-    );
+    expect(await db.audiobookPositionOr('local-key', 0), 4321);
+    expect(await db.audiobookPositionStampOr('local-key', 0), 99);
+    expect(await db.audiobookPositionOr('host-key', -1), -1);
+  });
+
+  test('本机断点的戳更新时不被 host 的旧断点盖掉（LWW）', () async {
+    await db.seedAudiobookPosition('local-key', 777);
+    await db.seedAudiobookPositionStamp('local-key', 500);
+    host.audio['host-key'] = (positionMs: 4321, updatedAtMs: 99);
+    await backfill();
+    expect(await db.audiobookPositionOr('local-key', 0), 777);
+    expect(await db.audiobookPositionStampOr('local-key', 0), 500);
   });
 
   test('host 没有记录不写，本机已有断点保留', () async {
-    await db.setPrefTyped<int>(audiobookPositionPrefKey('local-key'), 777);
+    await db.seedAudiobookPosition('local-key', 777);
     await backfill();
-    expect(
-      await db.getPrefTyped<int>(audiobookPositionPrefKey('local-key'), 0),
-      777,
-    );
+    expect(await db.audiobookPositionOr('local-key', 0), 777);
   });
 
   test('拉取出错记日志后吞掉，不阻断下载', () async {

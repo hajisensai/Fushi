@@ -229,8 +229,8 @@ class AudiobookRepository {
     );
   }
 
-  /// 回写 health 四列（唯一写 health 列的入口）。与 [updateHealthOverlay]
-  /// 的 pref overlay 是两回事：这里落的是 audiobooks 行上的持久值。
+  /// 回写 health 四列（唯一写 health 列的入口，也是健康度的唯一真相：v182 另有一份
+  /// `audiobook_health_overlay_` 偏好覆盖，v183 `i2/state` 已把它并回这四列）。
   Future<void> writeHealth({
     required String bookKey,
     required AudiobookHealth health,
@@ -299,247 +299,103 @@ class AudiobookRepository {
     return deleteAudiobookLocalFiles(before.audioPaths);
   }
 
-  // ── playback position (preferences) ────────────────────────────
+  // ── playback state (audiobook_progress / audiobook_playback_settings) ──
+  //
+  // 逐本播放状态的唯一真相在 fushi_core [AudiobookStateStore]（设计 §3.8 I2）：位置与它的
+  // LWW 戳、调轴与它的戳各是同一行的两列，一条语句写下。键 = progress key（有正文书取
+  // bookKey，纯字幕书取 `srt_books.uid`），与互联 / 云同步的有声书身份同口径。
 
-  static const String _kPositionMsKeyPrefix = 'audiobook_pos_';
+  AudiobookStateStore get _state => AudiobookStateStore(_db);
 
-  /// 位置最后写入时刻（epoch 毫秒）pref 前缀。与 `audiobook_pos_<bookKey>` 配套，
-  /// 供互联（LAN）live 进度同步做「取较新时间戳」LWW（BUG-471）。云后端 SyncManager
-  /// 路径不读此键（其时间戳借用阅读进度 `lastBookmarkModified`），互不影响。
-  static const String _kPositionAtMsKeyPrefix = 'audiobook_pos_at_';
+  Future<int> readPositionMs(String bookKey) async =>
+      (await _state.position(bookKey)).positionMs;
 
-  Future<int> readPositionMs(String bookKey) async {
-    return _db.getPrefTyped('$_kPositionMsKeyPrefix$bookKey', 0);
-  }
+  /// 读位置最后变动时刻（epoch 毫秒）；无记录返回 0，让任何带时间戳的对端进度在 LWW
+  /// 中胜出（BUG-471）。
+  Future<int> readPositionUpdatedAtMs(String bookKey) async =>
+      (await _state.position(bookKey)).updatedAtMs;
 
-  /// 读位置最后写入时刻（epoch 毫秒）；无记录（旧数据未写过时间戳）返回 0，让任何
-  /// 带时间戳的对端进度在 LWW 中胜出（向后兼容降级，BUG-471）。
-  Future<int> readPositionUpdatedAtMs(String bookKey) async {
-    return _db.getPrefTyped('$_kPositionAtMsKeyPrefix$bookKey', 0);
-  }
-
-  /// 写位置（毫秒）并同时写入当前时刻为更新时间戳（BUG-471）。位置与时间戳是同一
-  /// 进度的两个 pref，必须一起写，否则 LWW 无依据。
-  ///
-  /// 位置**没变就什么都不写**（BUG-2328）：时间戳的语义是「位置最后一次变动的时刻」，
-  /// 不是「最后一次有人调本方法的时刻」。控制器在暂停 / 退后台 / 关书 / stop 都会强制
-  /// flush 一次（durability 契约，见 [AudiobookPlayerController.flushPosition]），而 reader
-  /// 关书时先落阅读位置再 flush 音频——若每次 flush 都重盖时间戳，音频进度就永远比
-  /// 阅读进度「更新」，开书 LWW 仲裁会被写入顺序而不是用户行为决定（暂停在第 3 章、
-  /// 静读到第 10 章关书，重开跳回第 3 章）。
-  ///
-  /// 「比位置 → 写位置 → 写时间戳」在**同一个事务**里（BUG-4825）：同步侧的「比较后
-  /// 写入」（`FushiDatabase.runIfIntPrefUnchanged`）把这两个键当一对读写，这里若是
-  /// 两次独立提交，对端断点就能插进两次写之间——落下「对端的位置 + 本机的时间戳」，
-  /// 进程在两次写之间被杀则是「新位置 + 旧时间戳」，LWW 拿一个不属于这个位置的时刻
-  /// 去比。播放中每个整秒走一次这里，合成一次提交也少一次 fsync 与一次偏好版本号
-  /// 自增。与调轴 [updateDelayMs] 共用同一原语
-  /// [FushiDatabase.writeLocalStampedIntPref]（BUG-5610）。
+  /// 写位置（毫秒）并盖戳（BUG-471）。位置**没变就什么都不写**（BUG-2328）：戳的语义是
+  /// 「位置最后一次变动的时刻」，控制器在暂停 / 退后台 / 关书 / stop 都会强制 flush 一次
+  /// （durability 契约，见 `AudiobookPlayerController.flushPosition`），每次 flush 都重盖
+  /// 戳的话开书 LWW 会被写入顺序而不是用户行为决定。纪律见
+  /// [AudiobookStateStore.recordLocalPosition]。
   Future<void> updatePositionMs({
     required String bookKey,
     required int positionMs,
-  }) => _db.writeLocalStampedIntPref(
-    valueKey: '$_kPositionMsKeyPrefix$bookKey',
-    stampKey: '$_kPositionAtMsKeyPrefix$bookKey',
-    value: positionMs,
-  );
+  }) => _state.recordLocalPosition(bookKey, positionMs);
 
-  /// BUG-3197：cue 整组换过之后，把 `audiobook_pos_<positionKey>` 存着的全书毫秒
-  /// 从 [oldDurationsMs] 编码换算到 [newDurationsMs] 编码（真实时间位置不变，见
-  /// [rebaseAudiobookGlobalPositionMs]）。
-  ///
-  /// **不盖时间戳**：`audiobook_pos_at_` 的语义是「位置最后一次变动的时刻」
-  /// （BUG-2328），这里用户听到的地方一毫秒没动，只是同一个位置换了个写法；
-  /// 盖了新戳，开书 LWW 会让音频进度无故压过阅读进度。
+  /// BUG-3197：cue 整组换过之后，把 [positionKey] 存着的全书毫秒从 [oldDurationsMs] 编码
+  /// 换算到 [newDurationsMs] 编码（真实时间位置不变，见 [rebaseAudiobookGlobalPositionMs]）。
+  /// **不盖戳**（见 [AudiobookStateStore.rebasePosition]）。
   Future<void> rebaseStoredPositionForCueChange({
     required String positionKey,
     required List<int> oldDurationsMs,
     required List<int> newDurationsMs,
   }) async {
-    final String posKey = '$_kPositionMsKeyPrefix$positionKey';
-    final int current = await _db.getPrefTyped<int>(posKey, 0);
-    if (current <= 0) return;
-    final int rebased = rebaseAudiobookGlobalPositionMs(
-      current,
-      oldDurationsMs,
-      newDurationsMs,
+    final ({int before, int after})? changed = await _state.rebasePosition(
+      positionKey,
+      (int current) => rebaseAudiobookGlobalPositionMs(
+        current,
+        oldDurationsMs,
+        newDurationsMs,
+      ),
     );
-    if (rebased == current) return;
-    await _db.setPrefTyped(posKey, rebased);
+    if (changed == null) return;
     fushiDebugPrint(
       '[fushi-audiobook] rebase position key=$positionKey '
-      '$current -> $rebased (cue durations changed)',
+      '${changed.before} -> ${changed.after} (cue durations changed)',
     );
   }
 
-  // ── follow audio (preferences) ─────────────────────────────────
-
-  static const String _kFollowAudioKeyPrefix = 'audiobook_follow_';
-  static const String _kDelayMsKeyPrefix = 'audiobook_delay_';
-
-  /// 调轴最后写入时刻（epoch 毫秒）pref 前缀。与 `audiobook_delay_<bookKey>` 配套，
-  /// 供互联（LAN）调轴同步做「严格较新时间戳者胜」LWW（互联完整支持批次；与
-  /// [_kPositionAtMsKeyPrefix] 同范式，键公式与 sync 侧 audiobookDelayAtPrefKey
-  /// 逐字节一致）。无戳（旧数据）在 LWW 中输给任何带戳对端值。
-  static const String _kDelayAtMsKeyPrefix = 'audiobook_delay_at_';
-  static const String _kSpeedKeyPrefix = 'audiobook_speed_';
-  static const String _kVolumeKeyPrefix = 'audiobook_volume_';
-  static const String _kImagePauseSecKeyPrefix = 'audiobook_image_pause_';
-  static const String _kHealthOverlayKeyPrefix = 'audiobook_health_overlay_';
-
-  Future<bool> readFollowAudio(String bookKey) async {
-    return _db.getPrefTyped('$_kFollowAudioKeyPrefix$bookKey', true);
-  }
+  Future<bool> readFollowAudio(String bookKey) async =>
+      (await _state.playbackPrefs(bookKey)).followAudio;
 
   Future<void> updateFollowAudio({
     required String bookKey,
     required bool value,
-  }) => _db.setPrefTyped('$_kFollowAudioKeyPrefix$bookKey', value);
+  }) => _state.setFollowAudio(bookKey, value);
 
-  Future<int> readDelayMs(String bookKey) async {
-    return _db.getPrefTyped('$_kDelayMsKeyPrefix$bookKey', 0);
-  }
+  Future<int> readDelayMs(String bookKey) async =>
+      (await _state.delay(bookKey)).delayMs;
 
-  /// 写调轴（毫秒）并同时盖更新时间戳（互联 LWW 用，与 [updatePositionMs] 同
-  /// 纪律：值与时间戳是同一调轴的两个 pref，必须一起写，否则 LWW 无依据——本机
-  /// 调整无戳恒 0，会永远输给对端旧戳、再也传不出去）。
-  ///
-  /// BUG-5610：值与戳**一次提交**（旧实现是两次独立 `setPrefTyped`，同步落地能插进
-  /// 中间、进程死在中间留下「新值 + 旧戳」）；值没变不重盖戳（否则会无故压过对端
-  /// 真实的更新调轴）；戳严格晚于已存戳（见 [FushiDatabase.writeLocalStampedIntPref]）。
+  /// 写调轴（毫秒）并盖戳（互联 LWW 用，与 [updatePositionMs] 同纪律）：值没变不重盖戳；
+  /// 戳严格晚于已存戳（BUG-5610，见 [AudiobookStateStore.recordLocalDelay]）。
   Future<void> updateDelayMs({required String bookKey, required int ms}) =>
-      _db.writeLocalStampedIntPref(
-        valueKey: '$_kDelayMsKeyPrefix$bookKey',
-        stampKey: '$_kDelayAtMsKeyPrefix$bookKey',
-        value: ms,
-      );
+      _state.recordLocalDelay(bookKey, ms);
 
   /// 读调轴最后写入时刻（epoch 毫秒）；无记录返回 0。
-  Future<int> readDelayUpdatedAtMs(String bookKey) async {
-    return _db.getPrefTyped('$_kDelayAtMsKeyPrefix$bookKey', 0);
-  }
+  Future<int> readDelayUpdatedAtMs(String bookKey) async =>
+      (await _state.delay(bookKey)).updatedAtMs;
 
-  Future<double> readSpeed(String bookKey) async {
-    final raw = await _db.getPref('$_kSpeedKeyPrefix$bookKey');
-    if (raw == null) return 1.0;
-    return double.tryParse(raw) ?? 1.0;
-  }
+  Future<double> readSpeed(String bookKey) async =>
+      (await _state.playbackPrefs(bookKey)).speed;
 
   Future<void> updateSpeed({required String bookKey, required double speed}) =>
-      _db.setPref('$_kSpeedKeyPrefix$bookKey', speed.toString());
+      _state.setSpeed(bookKey, speed);
 
-  Future<double> readVolume(String bookKey) async {
-    final raw = await _db.getPref('$_kVolumeKeyPrefix$bookKey');
-    if (raw == null) return 1.0;
-    return double.tryParse(raw) ?? 1.0;
-  }
+  Future<double> readVolume(String bookKey) async =>
+      (await _state.playbackPrefs(bookKey)).volume;
 
   Future<void> updateVolume({
     required String bookKey,
     required double volume,
-  }) => _db.setPref('$_kVolumeKeyPrefix$bookKey', volume.toString());
+  }) => _state.setVolume(bookKey, volume);
 
   // ── image pause ─────────────────────────────────────────────────
 
-  /// 插图停留秒数的默认值：0 = 关（所有者 2026-10-31 拍板「默认关」，撤回同日的
-  /// 2 秒默认）。打开时从几秒起见 `AudiobookPlayerController.imagePauseOnSec`。
-  ///
-  /// 只作用于**从未设置过**的书：偏好表里没有这本书的行时才回落到它（唯一写入方
-  /// 是设置项经 `AudiobookPlayerController.setImagePauseSec` →
-  /// [updateImagePauseSec]，载入不回写）。
-  static const int defaultImagePauseSec = 0;
+  /// 插图停留秒数的默认值（见 [AudiobookStateStore.defaultImagePauseSec]）。打开时从几秒
+  /// 起见 `AudiobookPlayerController.imagePauseOnSec`。
+  static const int defaultImagePauseSec =
+      AudiobookStateStore.defaultImagePauseSec;
 
-  Future<int> readImagePauseSec(String bookKey) async {
-    return _db.getPrefTyped(
-      '$_kImagePauseSecKeyPrefix$bookKey',
-      defaultImagePauseSec,
-    );
-  }
+  Future<int> readImagePauseSec(String bookKey) async =>
+      (await _state.playbackPrefs(bookKey)).imagePauseSec;
 
   Future<void> updateImagePauseSec({
     required String bookKey,
     required int sec,
-  }) => _db.setPrefTyped('$_kImagePauseSecKeyPrefix$bookKey', sec);
-
-  // ── health overlay ──────────────────────────────────────────────
-
-  Future<AudiobookHealth?> readHealthOverlay(String bookKey) async {
-    final raw = await _db.getPref('$_kHealthOverlayKeyPrefix$bookKey');
-    return _parseHealthOverlay(raw);
-  }
-
-  /// 全部健康度覆盖一次取完（bookKey → 覆盖）。书架列表页为每本有声书各查一次
-  /// [readHealthOverlay] 是 N+1（每次都是一条真 SELECT），这里一条前缀查询取完。
-  Future<Map<String, AudiobookHealth>> readAllHealthOverlays() async {
-    final Map<String, String> raw = await _db.getPrefsByPrefix(
-      _kHealthOverlayKeyPrefix,
-    );
-    final Map<String, AudiobookHealth> result = <String, AudiobookHealth>{};
-    for (final MapEntry<String, String> e in raw.entries) {
-      final AudiobookHealth? health = _parseHealthOverlay(e.value);
-      if (health == null) continue;
-      result[e.key.substring(_kHealthOverlayKeyPrefix.length)] = health;
-    }
-    return result;
-  }
-
-  static AudiobookHealth? _parseHealthOverlay(String? raw) {
-    if (raw == null || raw.isEmpty) return null;
-    try {
-      final m = jsonDecode(raw) as Map<String, dynamic>;
-      final kindRaw = (m['kind'] as String?) ?? 'unrun';
-      final kind = HealthKind.values.firstWhere(
-        (k) => k.name == kindRaw,
-        orElse: () => HealthKind.unrun,
-      );
-      final pct = (m['pct'] as num?)?.toInt();
-      final pctSafe = (pct == null || pct < 0 || pct > 100) ? null : pct;
-      final atMs = (m['at'] as num?)?.toInt();
-      return AudiobookHealth(
-        kind: kind,
-        ratePct: pctSafe,
-        reason: m['reason'] as String?,
-        measuredAt: atMs != null
-            ? DateTime.fromMillisecondsSinceEpoch(atMs)
-            : DateTime.now(),
-      );
-    } catch (e, stack) {
-      fushiDebugPrint('AudiobookRepository.healthOverlay: $e\n$stack');
-      fushiDebugPrint('[fushi-audiobook] readHealthOverlay parse failed: $e');
-      return null;
-    }
-  }
-
-  Future<void> updateHealthOverlay({
-    required String bookKey,
-    required AudiobookHealth health,
-  }) async {
-    final m = <String, dynamic>{
-      'kind': health.kind.name,
-      'pct': health.ratePct,
-      'reason': health.reason,
-      'at': health.measuredAt.millisecondsSinceEpoch,
-    };
-    await _db.setPref('$_kHealthOverlayKeyPrefix$bookKey', jsonEncode(m));
-  }
-
-  Future<AudiobookHealth> resolveHealth(Audiobook ab) async {
-    final overlay = await readHealthOverlay(ab.bookKey);
-    if (overlay != null) return overlay;
-    return AudiobookHealth.fromAudiobook(ab);
-  }
-
-  /// [resolveHealth] 的批量口径（书架一次算完全部有声书）：覆盖一次前缀查询取完，
-  /// 判据与单本版逐字一致——有覆盖用覆盖，否则按行自身推导。
-  Future<Map<String, AudiobookHealth>> resolveAllHealth(
-    Map<String, Audiobook> byBookKey,
-  ) async {
-    final Map<String, AudiobookHealth> overlays = await readAllHealthOverlays();
-    return <String, AudiobookHealth>{
-      for (final MapEntry<String, Audiobook> e in byBookKey.entries)
-        e.key: overlays[e.key] ?? AudiobookHealth.fromAudiobook(e.value),
-    };
-  }
+  }) => _state.setImagePauseSec(bookKey, sec);
 
   // ── conversions ─────────────────────────────────────────────────
 
@@ -557,7 +413,6 @@ class AudiobookRepository {
     ab.matchRatePct = r.matchRatePct;
     ab.healthMeasuredAt = r.healthMeasuredAt;
     ab.healthReason = r.healthReason;
-    ab.followAudio = r.followAudio;
     return ab;
   }
 

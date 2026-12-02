@@ -507,6 +507,17 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'lnreader_stores': BackupTableRule.deviceLocal(),
 };
 
+/// 跟着 [category] 走的表（[backupTableRules] 里 `follows` 且含该类别），按规则表顺序
+/// （同组子表在前）。类别的剥离面、计数面与「保留本机」回灌面都从这里派生，不再各自
+/// 手写表名：新表登记进规则表就自动跟上（以前进度类别的计数只数 `reader_positions` +
+/// `bookmarks`，剥离却另有一份名单，两边一漂移就静默丢数据）。
+List<String> backupTablesFollowing(BackupCategory category) => <String>[
+  for (final MapEntry<String, BackupTableRule> e in backupTableRules.entries)
+    if (e.value.fate == BackupTableFate.followsCategories &&
+        e.value.categories.contains(category))
+      e.key,
+];
+
 /// 守卫测试用：各段专门剥离逻辑点名的表清单，用来核对与 [backupTableRules]
 /// 不漂移。
 @visibleForTesting

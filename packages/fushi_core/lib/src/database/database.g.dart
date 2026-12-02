@@ -1721,20 +1721,6 @@ class $AudiobooksTable extends Audiobooks
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _followAudioMeta = const VerificationMeta(
-    'followAudio',
-  );
-  @override
-  late final GeneratedColumn<bool> followAudio = GeneratedColumn<bool>(
-    'follow_audio',
-    aliasedName,
-    true,
-    type: DriftSqlType.bool,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'CHECK ("follow_audio" IN (0, 1))',
-    ),
-  );
   static const VerificationMeta _audiobookIdMeta = const VerificationMeta(
     'audiobookId',
   );
@@ -1759,7 +1745,6 @@ class $AudiobooksTable extends Audiobooks
     matchRatePct,
     healthMeasuredAt,
     healthReason,
-    followAudio,
     audiobookId,
   ];
   @override
@@ -1858,15 +1843,6 @@ class $AudiobooksTable extends Audiobooks
         ),
       );
     }
-    if (data.containsKey('follow_audio')) {
-      context.handle(
-        _followAudioMeta,
-        followAudio.isAcceptableOrUnknown(
-          data['follow_audio']!,
-          _followAudioMeta,
-        ),
-      );
-    }
     if (data.containsKey('audiobook_id')) {
       context.handle(
         _audiobookIdMeta,
@@ -1925,10 +1901,6 @@ class $AudiobooksTable extends Audiobooks
         DriftSqlType.string,
         data['${effectivePrefix}health_reason'],
       ),
-      followAudio: attachedDatabase.typeMapping.read(
-        DriftSqlType.bool,
-        data['${effectivePrefix}follow_audio'],
-      ),
       audiobookId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}audiobook_id'],
@@ -1953,7 +1925,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
   final int? matchRatePct;
   final DateTime? healthMeasuredAt;
   final String? healthReason;
-  final bool? followAudio;
 
   /// v183（I1）：有声书单一身份 `audiobook_identities.audiobook_id`；`''` = 尚未绑定。
   /// 部分唯一索引 `idx_audiobooks_audiobook_id`（`WHERE audiobook_id != ''`）。
@@ -1969,7 +1940,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     this.matchRatePct,
     this.healthMeasuredAt,
     this.healthReason,
-    this.followAudio,
     required this.audiobookId,
   });
   @override
@@ -1996,9 +1966,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     }
     if (!nullToAbsent || healthReason != null) {
       map['health_reason'] = Variable<String>(healthReason);
-    }
-    if (!nullToAbsent || followAudio != null) {
-      map['follow_audio'] = Variable<bool>(followAudio);
     }
     map['audiobook_id'] = Variable<String>(audiobookId);
     return map;
@@ -2028,9 +1995,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
       healthReason: healthReason == null && nullToAbsent
           ? const Value.absent()
           : Value(healthReason),
-      followAudio: followAudio == null && nullToAbsent
-          ? const Value.absent()
-          : Value(followAudio),
       audiobookId: Value(audiobookId),
     );
   }
@@ -2053,7 +2017,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
         json['healthMeasuredAt'],
       ),
       healthReason: serializer.fromJson<String?>(json['healthReason']),
-      followAudio: serializer.fromJson<bool?>(json['followAudio']),
       audiobookId: serializer.fromJson<String>(json['audiobookId']),
     );
   }
@@ -2071,7 +2034,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
       'matchRatePct': serializer.toJson<int?>(matchRatePct),
       'healthMeasuredAt': serializer.toJson<DateTime?>(healthMeasuredAt),
       'healthReason': serializer.toJson<String?>(healthReason),
-      'followAudio': serializer.toJson<bool?>(followAudio),
       'audiobookId': serializer.toJson<String>(audiobookId),
     };
   }
@@ -2087,7 +2049,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     Value<int?> matchRatePct = const Value.absent(),
     Value<DateTime?> healthMeasuredAt = const Value.absent(),
     Value<String?> healthReason = const Value.absent(),
-    Value<bool?> followAudio = const Value.absent(),
     String? audiobookId,
   }) => AudiobookRow(
     id: id ?? this.id,
@@ -2106,7 +2067,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
         ? healthMeasuredAt.value
         : this.healthMeasuredAt,
     healthReason: healthReason.present ? healthReason.value : this.healthReason,
-    followAudio: followAudio.present ? followAudio.value : this.followAudio,
     audiobookId: audiobookId ?? this.audiobookId,
   );
   AudiobookRow copyWithCompanion(AudiobooksCompanion data) {
@@ -2135,9 +2095,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
       healthReason: data.healthReason.present
           ? data.healthReason.value
           : this.healthReason,
-      followAudio: data.followAudio.present
-          ? data.followAudio.value
-          : this.followAudio,
       audiobookId: data.audiobookId.present
           ? data.audiobookId.value
           : this.audiobookId,
@@ -2157,7 +2114,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
           ..write('matchRatePct: $matchRatePct, ')
           ..write('healthMeasuredAt: $healthMeasuredAt, ')
           ..write('healthReason: $healthReason, ')
-          ..write('followAudio: $followAudio, ')
           ..write('audiobookId: $audiobookId')
           ..write(')'))
         .toString();
@@ -2175,7 +2131,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
     matchRatePct,
     healthMeasuredAt,
     healthReason,
-    followAudio,
     audiobookId,
   );
   @override
@@ -2192,7 +2147,6 @@ class AudiobookRow extends DataClass implements Insertable<AudiobookRow> {
           other.matchRatePct == this.matchRatePct &&
           other.healthMeasuredAt == this.healthMeasuredAt &&
           other.healthReason == this.healthReason &&
-          other.followAudio == this.followAudio &&
           other.audiobookId == this.audiobookId);
 }
 
@@ -2207,7 +2161,6 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
   final Value<int?> matchRatePct;
   final Value<DateTime?> healthMeasuredAt;
   final Value<String?> healthReason;
-  final Value<bool?> followAudio;
   final Value<String> audiobookId;
   const AudiobooksCompanion({
     this.id = const Value.absent(),
@@ -2220,7 +2173,6 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     this.matchRatePct = const Value.absent(),
     this.healthMeasuredAt = const Value.absent(),
     this.healthReason = const Value.absent(),
-    this.followAudio = const Value.absent(),
     this.audiobookId = const Value.absent(),
   });
   AudiobooksCompanion.insert({
@@ -2234,7 +2186,6 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     this.matchRatePct = const Value.absent(),
     this.healthMeasuredAt = const Value.absent(),
     this.healthReason = const Value.absent(),
-    this.followAudio = const Value.absent(),
     this.audiobookId = const Value.absent(),
   }) : bookKey = Value(bookKey),
        alignmentFormat = Value(alignmentFormat),
@@ -2250,7 +2201,6 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     Expression<int>? matchRatePct,
     Expression<DateTime>? healthMeasuredAt,
     Expression<String>? healthReason,
-    Expression<bool>? followAudio,
     Expression<String>? audiobookId,
   }) {
     return RawValuesInsertable({
@@ -2264,7 +2214,6 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
       if (matchRatePct != null) 'match_rate_pct': matchRatePct,
       if (healthMeasuredAt != null) 'health_measured_at': healthMeasuredAt,
       if (healthReason != null) 'health_reason': healthReason,
-      if (followAudio != null) 'follow_audio': followAudio,
       if (audiobookId != null) 'audiobook_id': audiobookId,
     });
   }
@@ -2280,7 +2229,6 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     Value<int?>? matchRatePct,
     Value<DateTime?>? healthMeasuredAt,
     Value<String?>? healthReason,
-    Value<bool?>? followAudio,
     Value<String>? audiobookId,
   }) {
     return AudiobooksCompanion(
@@ -2294,7 +2242,6 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
       matchRatePct: matchRatePct ?? this.matchRatePct,
       healthMeasuredAt: healthMeasuredAt ?? this.healthMeasuredAt,
       healthReason: healthReason ?? this.healthReason,
-      followAudio: followAudio ?? this.followAudio,
       audiobookId: audiobookId ?? this.audiobookId,
     );
   }
@@ -2332,9 +2279,6 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
     if (healthReason.present) {
       map['health_reason'] = Variable<String>(healthReason.value);
     }
-    if (followAudio.present) {
-      map['follow_audio'] = Variable<bool>(followAudio.value);
-    }
     if (audiobookId.present) {
       map['audiobook_id'] = Variable<String>(audiobookId.value);
     }
@@ -2354,7 +2298,6 @@ class AudiobooksCompanion extends UpdateCompanion<AudiobookRow> {
           ..write('matchRatePct: $matchRatePct, ')
           ..write('healthMeasuredAt: $healthMeasuredAt, ')
           ..write('healthReason: $healthReason, ')
-          ..write('followAudio: $followAudio, ')
           ..write('audiobookId: $audiobookId')
           ..write(')'))
         .toString();
@@ -93695,19 +93638,6 @@ class $AudiobookPlaybackSettingsTable extends AudiobookPlaybackSettings
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
-  static const VerificationMeta _healthOverlayHiddenMeta =
-      const VerificationMeta('healthOverlayHidden');
-  @override
-  late final GeneratedColumn<bool> healthOverlayHidden = GeneratedColumn<bool>(
-    'health_overlay_hidden',
-    aliasedName,
-    true,
-    type: DriftSqlType.bool,
-    requiredDuringInsert: false,
-    defaultConstraints: GeneratedColumn.constraintIsAlways(
-      'CHECK ("health_overlay_hidden" IN (0, 1))',
-    ),
-  );
   static const VerificationMeta _updatedAtMeta = const VerificationMeta(
     'updatedAt',
   );
@@ -93728,7 +93658,6 @@ class $AudiobookPlaybackSettingsTable extends AudiobookPlaybackSettings
     volume,
     followAudio,
     imagePauseSec,
-    healthOverlayHidden,
     updatedAt,
   ];
   @override
@@ -93796,15 +93725,6 @@ class $AudiobookPlaybackSettingsTable extends AudiobookPlaybackSettings
         ),
       );
     }
-    if (data.containsKey('health_overlay_hidden')) {
-      context.handle(
-        _healthOverlayHiddenMeta,
-        healthOverlayHidden.isAcceptableOrUnknown(
-          data['health_overlay_hidden']!,
-          _healthOverlayHiddenMeta,
-        ),
-      );
-    }
     if (data.containsKey('updated_at')) {
       context.handle(
         _updatedAtMeta,
@@ -93853,10 +93773,6 @@ class $AudiobookPlaybackSettingsTable extends AudiobookPlaybackSettings
         DriftSqlType.int,
         data['${effectivePrefix}image_pause_sec'],
       ),
-      healthOverlayHidden: attachedDatabase.typeMapping.read(
-        DriftSqlType.bool,
-        data['${effectivePrefix}health_overlay_hidden'],
-      ),
       updatedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}updated_at'],
@@ -93893,9 +93809,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
   /// 插图暂停秒数。
   final int? imagePauseSec;
 
-  /// 对齐健康度浮层已隐藏。
-  final bool? healthOverlayHidden;
-
   /// 最近更新时刻（毫秒）。
   final int updatedAt;
   const AudiobookPlaybackSettingsRow({
@@ -93906,7 +93819,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
     this.volume,
     this.followAudio,
     this.imagePauseSec,
-    this.healthOverlayHidden,
     required this.updatedAt,
   });
   @override
@@ -93928,9 +93840,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
     }
     if (!nullToAbsent || imagePauseSec != null) {
       map['image_pause_sec'] = Variable<int>(imagePauseSec);
-    }
-    if (!nullToAbsent || healthOverlayHidden != null) {
-      map['health_overlay_hidden'] = Variable<bool>(healthOverlayHidden);
     }
     map['updated_at'] = Variable<int>(updatedAt);
     return map;
@@ -93955,9 +93864,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
       imagePauseSec: imagePauseSec == null && nullToAbsent
           ? const Value.absent()
           : Value(imagePauseSec),
-      healthOverlayHidden: healthOverlayHidden == null && nullToAbsent
-          ? const Value.absent()
-          : Value(healthOverlayHidden),
       updatedAt: Value(updatedAt),
     );
   }
@@ -93975,9 +93881,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
       volume: serializer.fromJson<double?>(json['volume']),
       followAudio: serializer.fromJson<bool?>(json['followAudio']),
       imagePauseSec: serializer.fromJson<int?>(json['imagePauseSec']),
-      healthOverlayHidden: serializer.fromJson<bool?>(
-        json['healthOverlayHidden'],
-      ),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
     );
   }
@@ -93992,7 +93895,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
       'volume': serializer.toJson<double?>(volume),
       'followAudio': serializer.toJson<bool?>(followAudio),
       'imagePauseSec': serializer.toJson<int?>(imagePauseSec),
-      'healthOverlayHidden': serializer.toJson<bool?>(healthOverlayHidden),
       'updatedAt': serializer.toJson<int>(updatedAt),
     };
   }
@@ -94005,7 +93907,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
     Value<double?> volume = const Value.absent(),
     Value<bool?> followAudio = const Value.absent(),
     Value<int?> imagePauseSec = const Value.absent(),
-    Value<bool?> healthOverlayHidden = const Value.absent(),
     int? updatedAt,
   }) => AudiobookPlaybackSettingsRow(
     progressKey: progressKey ?? this.progressKey,
@@ -94017,9 +93918,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
     imagePauseSec: imagePauseSec.present
         ? imagePauseSec.value
         : this.imagePauseSec,
-    healthOverlayHidden: healthOverlayHidden.present
-        ? healthOverlayHidden.value
-        : this.healthOverlayHidden,
     updatedAt: updatedAt ?? this.updatedAt,
   );
   AudiobookPlaybackSettingsRow copyWithCompanion(
@@ -94039,9 +93937,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
       imagePauseSec: data.imagePauseSec.present
           ? data.imagePauseSec.value
           : this.imagePauseSec,
-      healthOverlayHidden: data.healthOverlayHidden.present
-          ? data.healthOverlayHidden.value
-          : this.healthOverlayHidden,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
   }
@@ -94056,7 +93951,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
           ..write('volume: $volume, ')
           ..write('followAudio: $followAudio, ')
           ..write('imagePauseSec: $imagePauseSec, ')
-          ..write('healthOverlayHidden: $healthOverlayHidden, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
@@ -94071,7 +93965,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
     volume,
     followAudio,
     imagePauseSec,
-    healthOverlayHidden,
     updatedAt,
   );
   @override
@@ -94085,7 +93978,6 @@ class AudiobookPlaybackSettingsRow extends DataClass
           other.volume == this.volume &&
           other.followAudio == this.followAudio &&
           other.imagePauseSec == this.imagePauseSec &&
-          other.healthOverlayHidden == this.healthOverlayHidden &&
           other.updatedAt == this.updatedAt);
 }
 
@@ -94098,7 +93990,6 @@ class AudiobookPlaybackSettingsCompanion
   final Value<double?> volume;
   final Value<bool?> followAudio;
   final Value<int?> imagePauseSec;
-  final Value<bool?> healthOverlayHidden;
   final Value<int> updatedAt;
   final Value<int> rowid;
   const AudiobookPlaybackSettingsCompanion({
@@ -94109,7 +94000,6 @@ class AudiobookPlaybackSettingsCompanion
     this.volume = const Value.absent(),
     this.followAudio = const Value.absent(),
     this.imagePauseSec = const Value.absent(),
-    this.healthOverlayHidden = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -94121,7 +94011,6 @@ class AudiobookPlaybackSettingsCompanion
     this.volume = const Value.absent(),
     this.followAudio = const Value.absent(),
     this.imagePauseSec = const Value.absent(),
-    this.healthOverlayHidden = const Value.absent(),
     required int updatedAt,
     this.rowid = const Value.absent(),
   }) : progressKey = Value(progressKey),
@@ -94134,7 +94023,6 @@ class AudiobookPlaybackSettingsCompanion
     Expression<double>? volume,
     Expression<bool>? followAudio,
     Expression<int>? imagePauseSec,
-    Expression<bool>? healthOverlayHidden,
     Expression<int>? updatedAt,
     Expression<int>? rowid,
   }) {
@@ -94146,8 +94034,6 @@ class AudiobookPlaybackSettingsCompanion
       if (volume != null) 'volume': volume,
       if (followAudio != null) 'follow_audio': followAudio,
       if (imagePauseSec != null) 'image_pause_sec': imagePauseSec,
-      if (healthOverlayHidden != null)
-        'health_overlay_hidden': healthOverlayHidden,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -94161,7 +94047,6 @@ class AudiobookPlaybackSettingsCompanion
     Value<double?>? volume,
     Value<bool?>? followAudio,
     Value<int?>? imagePauseSec,
-    Value<bool?>? healthOverlayHidden,
     Value<int>? updatedAt,
     Value<int>? rowid,
   }) {
@@ -94173,7 +94058,6 @@ class AudiobookPlaybackSettingsCompanion
       volume: volume ?? this.volume,
       followAudio: followAudio ?? this.followAudio,
       imagePauseSec: imagePauseSec ?? this.imagePauseSec,
-      healthOverlayHidden: healthOverlayHidden ?? this.healthOverlayHidden,
       updatedAt: updatedAt ?? this.updatedAt,
       rowid: rowid ?? this.rowid,
     );
@@ -94203,9 +94087,6 @@ class AudiobookPlaybackSettingsCompanion
     if (imagePauseSec.present) {
       map['image_pause_sec'] = Variable<int>(imagePauseSec.value);
     }
-    if (healthOverlayHidden.present) {
-      map['health_overlay_hidden'] = Variable<bool>(healthOverlayHidden.value);
-    }
     if (updatedAt.present) {
       map['updated_at'] = Variable<int>(updatedAt.value);
     }
@@ -94225,7 +94106,6 @@ class AudiobookPlaybackSettingsCompanion
           ..write('volume: $volume, ')
           ..write('followAudio: $followAudio, ')
           ..write('imagePauseSec: $imagePauseSec, ')
-          ..write('healthOverlayHidden: $healthOverlayHidden, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -100908,7 +100788,6 @@ typedef $$AudiobooksTableCreateCompanionBuilder =
       Value<int?> matchRatePct,
       Value<DateTime?> healthMeasuredAt,
       Value<String?> healthReason,
-      Value<bool?> followAudio,
       Value<String> audiobookId,
     });
 typedef $$AudiobooksTableUpdateCompanionBuilder =
@@ -100923,7 +100802,6 @@ typedef $$AudiobooksTableUpdateCompanionBuilder =
       Value<int?> matchRatePct,
       Value<DateTime?> healthMeasuredAt,
       Value<String?> healthReason,
-      Value<bool?> followAudio,
       Value<String> audiobookId,
     });
 
@@ -100983,11 +100861,6 @@ class $$AudiobooksTableFilterComposer
 
   ColumnFilters<String> get healthReason => $composableBuilder(
     column: $table.healthReason,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<bool> get followAudio => $composableBuilder(
-    column: $table.followAudio,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -101056,11 +100929,6 @@ class $$AudiobooksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<bool> get followAudio => $composableBuilder(
-    column: $table.followAudio,
-    builder: (column) => ColumnOrderings(column),
-  );
-
   ColumnOrderings<String> get audiobookId => $composableBuilder(
     column: $table.audiobookId,
     builder: (column) => ColumnOrderings(column),
@@ -101120,11 +100988,6 @@ class $$AudiobooksTableAnnotationComposer
     builder: (column) => column,
   );
 
-  GeneratedColumn<bool> get followAudio => $composableBuilder(
-    column: $table.followAudio,
-    builder: (column) => column,
-  );
-
   GeneratedColumn<String> get audiobookId => $composableBuilder(
     column: $table.audiobookId,
     builder: (column) => column,
@@ -101172,7 +101035,6 @@ class $$AudiobooksTableTableManager
                 Value<int?> matchRatePct = const Value.absent(),
                 Value<DateTime?> healthMeasuredAt = const Value.absent(),
                 Value<String?> healthReason = const Value.absent(),
-                Value<bool?> followAudio = const Value.absent(),
                 Value<String> audiobookId = const Value.absent(),
               }) => AudiobooksCompanion(
                 id: id,
@@ -101185,7 +101047,6 @@ class $$AudiobooksTableTableManager
                 matchRatePct: matchRatePct,
                 healthMeasuredAt: healthMeasuredAt,
                 healthReason: healthReason,
-                followAudio: followAudio,
                 audiobookId: audiobookId,
               ),
           createCompanionCallback:
@@ -101200,7 +101061,6 @@ class $$AudiobooksTableTableManager
                 Value<int?> matchRatePct = const Value.absent(),
                 Value<DateTime?> healthMeasuredAt = const Value.absent(),
                 Value<String?> healthReason = const Value.absent(),
-                Value<bool?> followAudio = const Value.absent(),
                 Value<String> audiobookId = const Value.absent(),
               }) => AudiobooksCompanion.insert(
                 id: id,
@@ -101213,7 +101073,6 @@ class $$AudiobooksTableTableManager
                 matchRatePct: matchRatePct,
                 healthMeasuredAt: healthMeasuredAt,
                 healthReason: healthReason,
-                followAudio: followAudio,
                 audiobookId: audiobookId,
               ),
           withReferenceMapper: (p0) => p0
@@ -160317,7 +160176,6 @@ typedef $$AudiobookPlaybackSettingsTableCreateCompanionBuilder =
       Value<double?> volume,
       Value<bool?> followAudio,
       Value<int?> imagePauseSec,
-      Value<bool?> healthOverlayHidden,
       required int updatedAt,
       Value<int> rowid,
     });
@@ -160330,7 +160188,6 @@ typedef $$AudiobookPlaybackSettingsTableUpdateCompanionBuilder =
       Value<double?> volume,
       Value<bool?> followAudio,
       Value<int?> imagePauseSec,
-      Value<bool?> healthOverlayHidden,
       Value<int> updatedAt,
       Value<int> rowid,
     });
@@ -160376,11 +160233,6 @@ class $$AudiobookPlaybackSettingsTableFilterComposer
 
   ColumnFilters<int> get imagePauseSec => $composableBuilder(
     column: $table.imagePauseSec,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<bool> get healthOverlayHidden => $composableBuilder(
-    column: $table.healthOverlayHidden,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -160434,11 +160286,6 @@ class $$AudiobookPlaybackSettingsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<bool> get healthOverlayHidden => $composableBuilder(
-    column: $table.healthOverlayHidden,
-    builder: (column) => ColumnOrderings(column),
-  );
-
   ColumnOrderings<int> get updatedAt => $composableBuilder(
     column: $table.updatedAt,
     builder: (column) => ColumnOrderings(column),
@@ -160478,11 +160325,6 @@ class $$AudiobookPlaybackSettingsTableAnnotationComposer
 
   GeneratedColumn<int> get imagePauseSec => $composableBuilder(
     column: $table.imagePauseSec,
-    builder: (column) => column,
-  );
-
-  GeneratedColumn<bool> get healthOverlayHidden => $composableBuilder(
-    column: $table.healthOverlayHidden,
     builder: (column) => column,
   );
 
@@ -160543,7 +160385,6 @@ class $$AudiobookPlaybackSettingsTableTableManager
                 Value<double?> volume = const Value.absent(),
                 Value<bool?> followAudio = const Value.absent(),
                 Value<int?> imagePauseSec = const Value.absent(),
-                Value<bool?> healthOverlayHidden = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => AudiobookPlaybackSettingsCompanion(
@@ -160554,7 +160395,6 @@ class $$AudiobookPlaybackSettingsTableTableManager
                 volume: volume,
                 followAudio: followAudio,
                 imagePauseSec: imagePauseSec,
-                healthOverlayHidden: healthOverlayHidden,
                 updatedAt: updatedAt,
                 rowid: rowid,
               ),
@@ -160567,7 +160407,6 @@ class $$AudiobookPlaybackSettingsTableTableManager
                 Value<double?> volume = const Value.absent(),
                 Value<bool?> followAudio = const Value.absent(),
                 Value<int?> imagePauseSec = const Value.absent(),
-                Value<bool?> healthOverlayHidden = const Value.absent(),
                 required int updatedAt,
                 Value<int> rowid = const Value.absent(),
               }) => AudiobookPlaybackSettingsCompanion.insert(
@@ -160578,7 +160417,6 @@ class $$AudiobookPlaybackSettingsTableTableManager
                 volume: volume,
                 followAudio: followAudio,
                 imagePauseSec: imagePauseSec,
-                healthOverlayHidden: healthOverlayHidden,
                 updatedAt: updatedAt,
                 rowid: rowid,
               ),

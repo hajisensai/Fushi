@@ -19,6 +19,7 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 const String _token = 'live-write-contract-token';
 const String _header = 'x-fushi-live-write';
@@ -256,8 +257,8 @@ void main() {
     late int storedAt;
 
     Future<({int pos, int at})> stored() async => (
-      pos: await hostDb.getPrefTyped<int>(audiobookPositionPrefKey(key), 0),
-      at: await hostDb.getPrefTyped<int>(audiobookPositionAtPrefKey(key), 0),
+      pos: await hostDb.audiobookPositionOr(key, 0),
+      at: await hostDb.audiobookPositionStampOr(key, 0),
     );
 
     setUp(() async {
@@ -269,8 +270,8 @@ void main() {
         ),
       );
       storedAt = _now() - const Duration(hours: 1).inMilliseconds;
-      await hostDb.setPrefTyped<int>(audiobookPositionPrefKey(key), 3000);
-      await hostDb.setPrefTyped<int>(audiobookPositionAtPrefKey(key), storedAt);
+      await hostDb.seedAudiobookPosition(key, 3000);
+      await hostDb.seedAudiobookPositionStamp(key, storedAt);
     });
 
     test('GET announces the live-write contract header', () async {

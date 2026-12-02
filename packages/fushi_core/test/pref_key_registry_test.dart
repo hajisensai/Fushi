@@ -18,12 +18,12 @@ void main() {
       const PrefKeyFamily<int>(
         prefix: 'audiobook_pos_',
         defaultValue: 0,
-        policy: PrefPolicy.progress,
+        policy: PrefPolicy.unscoped,
         kind: PrefKind.state,
       ),
       PrefKeyFamily.untyped(
         prefix: 'audiobook_pos_at_',
-        policy: PrefPolicy.progress,
+        policy: PrefPolicy.unscoped,
         kind: PrefKind.state,
       ),
       PrefKeyFamily.openNamespace(
@@ -64,7 +64,7 @@ void main() {
     test('policyOf：命中的登记按更严合并', () {
       final PrefPolicy p = registry.policyOf('audiobook_pos_at_book');
       expect(p.profileScoped, isFalse);
-      expect(p.backup, PrefBackup.progress);
+      expect(p.backup, PrefBackup.settings);
       // src: 默认随 Profile，书名改名 marker 收紧成内容。
       final PrefPolicy title = registry.policyOf('src:1:override_title://x');
       expect(title.profileScoped, isFalse);
@@ -107,7 +107,7 @@ void main() {
         }
         expect(
           registry.policyOf('audiobook_pos_$id'),
-          PrefPolicy.progress,
+          PrefPolicy.unscoped,
           reason: id,
         );
         expect(
@@ -248,15 +248,15 @@ void main() {
       }
     });
 
-    test('备份类别的严格顺序：进度 > 内容 > 设置（同时落在进度族和内容族里仍算进度）', () {
+    test('备份类别的严格顺序：内容 > 设置（同时落在设置族和内容族里算内容）', () {
+      // 没有「进度」档：偏好表里不再存进度（v183 `i2/state` 把唯一的进度键族搬进了
+      // `audiobook_progress`）。
       expect(PrefBackup.values, <PrefBackup>[
         PrefBackup.settings,
         PrefBackup.content,
-        PrefBackup.progress,
       ]);
       const String key = 'audiobook_pos_src:1:override_title://x';
-      expect(registry.policyOf(key).backup, PrefBackup.progress);
-      expect(registry.has(key, PrefTrait.progressBackup), isTrue);
+      expect(registry.policyOf(key).backup, PrefBackup.content);
       expect(registry.has(key, PrefTrait.outsideSettingsBackup), isTrue);
     });
 
@@ -358,7 +358,7 @@ void main() {
         () => PrefKeyRegistry(<PrefKeyDef>[
           PrefKeyFamily.untyped(
             prefix: 'pos_',
-            policy: PrefPolicy.progress,
+            policy: PrefPolicy.unscoped,
             kind: PrefKind.state,
           ),
           PrefKeyFamily.untyped(
@@ -369,17 +369,17 @@ void main() {
         ]),
         throwsStateError,
       );
-      // 备份类别冲突同理：内容类固定键落在进度族里，生效是进度，声明不符。
+      // 备份类别冲突同理：设置类固定键落在内容族里，生效是内容，声明不符。
       expect(
         () => PrefKeyRegistry(<PrefKeyDef>[
           PrefKeyFamily.untyped(
             prefix: 'pos_',
-            policy: PrefPolicy.progress,
+            policy: PrefPolicy.content,
             kind: PrefKind.state,
           ),
           PrefKey.untyped(
             'pos_title',
-            policy: PrefPolicy.content,
+            policy: PrefPolicy.unscoped,
             kind: PrefKind.state,
           ),
         ]),

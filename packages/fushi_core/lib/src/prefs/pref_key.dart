@@ -46,11 +46,12 @@ enum PrefKind {
 /// 键在备份里归哪一类（勾选导出类别时跟着谁走）。进不进备份是另一个正交字段
 /// [PrefPolicy.backedUp]。
 ///
-/// **声明顺序就是 [PrefPolicy.merge] 的严格顺序**（越靠后越严，`settings < content <
-/// progress`），改顺序等于改合并结果。进度排在内容之后是因为进度类按键族整族处理
-/// （不勾进度导出 = 整族剔除）：一个键同时落在进度族和内容族里时必须仍算进度，
-/// [PrefTrait.progressBackup] 与 [PrefTrait.outsideSettingsBackup] 才都满足
-/// 「合并后成立 ⇔ 命中的某条声明成立」，派生出的名单 / SQL 才和逐键判定一致。
+/// **声明顺序就是 [PrefPolicy.merge] 的严格顺序**（越靠后越严，`settings < content`），
+/// 改顺序等于改合并结果。
+///
+/// 没有「进度」档：偏好表里不再存任何进度（v182 唯一的进度键族 `audiobook_pos_` 已由
+/// v183 `i2/state` 搬进 `audiobook_progress`，备份进度类别全部是表，见 app 的
+/// `backupTablesFollowing`）。
 enum PrefBackup {
   /// 归「设置」类别：不勾设置导出时剔除、导入时从备份取。
   settings,
@@ -58,9 +59,6 @@ enum PrefBackup {
   /// 内容或内容注册表（收藏句、本地音频库、字体目录、书名改名）：不归设置类别，
   /// 跟各自的资产通道走。
   content,
-
-  /// 归「进度」类别（有声书播放位置）。
-  progress,
 }
 
 /// 一个键在各条出境 / 切换通道上的策略。字段彼此正交，[PrefPolicy.merge] 按「更严」合并。
@@ -142,14 +140,6 @@ final class PrefPolicy {
     syncable: false,
     backedUp: true,
     backup: PrefBackup.content,
-  );
-
-  /// 进度：不随 Profile、不同步、归备份进度类。
-  static const PrefPolicy progress = PrefPolicy(
-    profileScoped: false,
-    syncable: false,
-    backedUp: true,
-    backup: PrefBackup.progress,
   );
 
   /// 不随 Profile、不同步、不进备份，但不是机密（ctl 照常读值）：功能模块开关这类。
@@ -264,11 +254,8 @@ enum PrefTrait {
   /// 任何类别组合下都不进备份、导入时保留本机值。
   notBackedUp,
 
-  /// 备份里不归「设置」类别（内容或进度）。
+  /// 备份里不归「设置」类别（内容）。
   outsideSettingsBackup,
-
-  /// 备份里归「进度」类别。
-  progressBackup,
 
   /// 设备本地。
   deviceLocal,
@@ -288,7 +275,6 @@ enum PrefTrait {
     PrefTrait.unsyncable => !policy.syncable,
     PrefTrait.notBackedUp => !policy.backedUp,
     PrefTrait.outsideSettingsBackup => policy.backup != PrefBackup.settings,
-    PrefTrait.progressBackup => policy.backup == PrefBackup.progress,
     PrefTrait.deviceLocal => policy.deviceLocal,
     PrefTrait.credential => policy.credential,
     PrefTrait.installScoped => policy.installScoped,

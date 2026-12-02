@@ -10,8 +10,8 @@ import 'temp_dir_cleanup.dart';
 ///
 /// 这两者原来各写各的：`statistics` 裁 `_statisticsTables` 的 12 张表，判据只数其中
 /// 4 张（reading_statistics / video_watch_statistics / mining_statistics /
-/// study_segments）；`progress` 裁 reader_positions + bookmarks + `preferences` 里的
-/// `audiobook_pos_*`，判据只数前两张。
+/// study_segments）；`progress` 当时裁 reader_positions + bookmarks + `preferences` 里的
+/// `audiobook_pos_*`（v183 起是 `audiobook_progress` 等表），判据只数前两张。
 ///
 /// 差集里的数据会被**静默删掉**：判据算出 0 → 该类别不进 `summary.present` → 导入 UI
 /// 上根本不出现这个开关 → 不进用户的 chosen set → 覆盖导入按「用户没选这个类别」把包里
@@ -87,20 +87,20 @@ void main() {
     });
   });
 
-  test('progress：只有 audiobook_pos_* 偏好 → progress 仍算 present', () async {
+  test('progress：只有有声书进度行 → progress 仍算 present', () async {
     final BackupContentSummary summary = await summarizeWith((
       FushiDatabase db,
     ) async {
       await db.customStatement(
-        'INSERT INTO preferences (key, value) '
-        "VALUES ('audiobook_pos_abc', '12345')",
+        'INSERT INTO audiobook_progress (progress_key, position_ms, position_at) '
+        "VALUES ('abc', 12345, 1)",
       );
     });
     expect(
       summary.countFor(BackupCategory.progress),
       greaterThan(0),
       reason:
-          'progress 的裁剪面含 preferences 里的 audiobook_pos_*；判据漏掉它，'
+          'progress 的裁剪面含 audiobook_progress；判据漏掉它，'
           '纯有声书用户的听书进度会在覆盖导入时静默丢失',
     );
     expect(summary.present, contains(BackupCategory.progress));

@@ -251,7 +251,7 @@ void main() {
             updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
           ),
         );
-        await SyncRepository(db).setAudiobookPosition(book.bookKey, 42000);
+        await AudiobookStateStore(db).recordLocalPosition(book.bookKey, 42000);
 
         final _RecordingBackend backend = _RecordingBackend();
         final SyncManager manager = SyncManager(db: db, backend: backend);
@@ -293,7 +293,7 @@ void main() {
             updatedAt: Value(DateTime.now().millisecondsSinceEpoch),
           ),
         );
-        await SyncRepository(db).setAudiobookPosition(book.bookKey, 42000);
+        await AudiobookStateStore(db).recordLocalPosition(book.bookKey, 42000);
 
         final _RecordingBackend backend = _RecordingBackend();
         final SyncManager manager = SyncManager(db: db, backend: backend);

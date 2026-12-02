@@ -187,7 +187,7 @@ class AppFontLoader {
     // 装自己的 P2。改成并发 + 共享 future 之后，B 在 `_inFlight` 里拿到的是 A 的
     // future，得到 null 就直接返回——**P2 永不被尝试**，family F 整条不可用，
     // UI/字幕/游戏文本一起回落到主题字体。
-    // 触发条件不窄：`resolveAllHealth` 内部就是 Future.wait（同一条链的条目全部同时
+    // 触发条件不窄：`resolveAndLoadAll` 内部就是 Future.wait（同一条链的条目全部同时
     // 在飞），AppModel 又把 appUiFonts / videoSubtitleFonts / gameLookupFonts 三条链
     // 并发跑，而「跨链同名家族」正是 `_inFlight` 存在的理由。
     final Future<String?>? pending = _inFlight[family];

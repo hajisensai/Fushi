@@ -502,7 +502,6 @@ class SyncAssetPackageService {
           matchRatePct: Value(_nullableInt(audiobook, 'matchRatePct')),
           healthMeasuredAt: Value(_nullableDate(audiobook, 'healthMeasuredAt')),
           healthReason: Value(_nullableString(audiobook, 'healthReason')),
-          followAudio: Value(_nullableBool(audiobook, 'followAudio')),
         ),
       );
 
@@ -1028,7 +1027,7 @@ class SyncAssetPackageService {
     );
     await _dropStaleTokenSidecar(srtPath, resources);
     await _db.transaction(() async {
-      // 只写字幕侧的列：audioRoot / audioPathsJson / followAudio（用户的本机设置）
+      // 只写字幕侧的列：audioRoot / audioPathsJson（用户的本机文件）
       // 原样不动。健康度是对齐质量的度量，跟着新对齐一起换。
       await _db.patchAudiobook(
         bookKey,
@@ -1209,7 +1208,8 @@ class SyncAssetPackageService {
       'matchRatePct': row.matchRatePct,
       'healthMeasuredAt': row.healthMeasuredAt?.toIso8601String(),
       'healthReason': row.healthReason,
-      'followAudio': row.followAudio,
+      // 不带 `followAudio`：正文跟随是本机的逐本播放设置（v183 起只在
+      // `audiobook_playback_settings`），不随包出境；旧版包里的这个字段读到也不用。
     };
   }
 

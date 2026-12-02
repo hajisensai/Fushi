@@ -454,49 +454,6 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.unscoped,
     kind: PrefKind.setting,
   ),
-  // BUG-1019: per-book audiobook playback STATE lives in prefs
-  // (`audiobook_<kind>_<bookKey>`, see AudiobookRepository). These are
-  // progress/content data — the same family backup_service already treats as
-  // the `progress` category (`key NOT LIKE 'audiobook_pos_%'` in
-  // settingsPrefPredicate) — NOT per-profile reading preferences. Snapshotting
-  // them meant a profile switch pruned the position prefs (progress reset to
-  // 0) while restoring a stale speed snapshot (playback suddenly fast/slow).
-  // `audiobook_pos_` also covers `audiobook_pos_at_` (its LWW timestamp twin).
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_pos_',
-    policy: PrefPolicy.progress,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_follow_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_delay_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_speed_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_volume_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_image_pause_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_health_overlay_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.state,
-  ),
   // TODO-2487: airing calendar fetch cache is device-local network cache,
   // not a reading preference. Snapshotting it per profile would restore
   // stale schedules on profile switch for zero benefit.
@@ -524,7 +481,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.unscoped,
     kind: PrefKind.state,
   ),
-  // 每本书独立记忆的歌词模式与 audiobook_follow_ 同族：按书的阅读状态，不是
+  // 每本书独立记忆的歌词模式：按书的阅读状态，不是
   // 阅读偏好。进快照的话切 Profile（进出歌词模式本身就会切到 lyrics 媒体类型
   // 的 Profile）会把这本书刚写下的模式剪掉或换回旧值。
   PrefKeyFamily.untyped(
@@ -575,17 +532,6 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   PrefKeyFamily.untyped(
     prefix: 'media_source_secret_',
     policy: PrefPolicy.credentialOnly,
-    kind: PrefKind.state,
-  ),
-  // 调轴 LWW 时间戳孪生键（互联完整支持批次；与 audiobook_pos_at_ 同范式）。
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_delay_at_',
-    policy: PrefPolicy.unscoped,
-    kind: PrefKind.setting,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'audiobook_pos_at_',
-    policy: PrefPolicy.progress,
     kind: PrefKind.state,
   ),
   // 这两族的运行时段是游戏 exe 的**本机全路径**（`_captureMemoryKeyForGame` /
