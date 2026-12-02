@@ -13,7 +13,6 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
-import 'ast_receiver.dart';
 import 'pref_entry_points.dart';
 
 CompilationUnit _parse(String source) =>
@@ -389,13 +388,13 @@ final class DynamicPrefKeyScanner {
   }) {
     final List<String>? local = _fileBuilders[path]?[name];
     final List<String> global = _globalBuilders[name] ?? const <String>[];
-    final List<String> picked = local != null
-        ? local
-        : receiver == null
-        ? (isCall ? global : const <String>[])
-        : _typeName.hasMatch(receiver) || global.length == 1
-        ? global
-        : const <String>[];
+    final List<String> picked =
+        local ??
+        (receiver == null
+            ? (isCall ? global : const <String>[])
+            : _typeName.hasMatch(receiver) || global.length == 1
+            ? global
+            : const <String>[]);
     return <Expression>[for (final String code in picked) _bodyNode(code)];
   }
 

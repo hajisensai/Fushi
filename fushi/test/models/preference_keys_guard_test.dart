@@ -684,7 +684,6 @@ _DefaultBindingScan _scanDefaultBindings(Map<String, String> sources) {
     final Object? declared = switch (def) {
       final PrefKey<Object?> k => k.defaultValue,
       final PrefKeyFamily<Object?> f => f.defaultValue,
-      _ => null,
     };
     if (declared == null) return;
     checked++;
