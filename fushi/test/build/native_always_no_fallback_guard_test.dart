@@ -630,22 +630,36 @@ void main() {
     });
 
     test('(o2) AppModel 里另起一个兜底 try、只经本类装载步骤触发加载（BUG-5773）', () {
-      final List<_Finding> added = mutate(
-        'fushi/lib/src/models/app_model.dart',
+      // 身份按装载步骤带着的入口记（[_Carriers]），与登记的总出口同一个身份：多出来的这一处让
+      // 「每条登记恰好对上一个处理块」从 1 变成 2，登记校验判红。
+      const String file = 'fushi/lib/src/models/app_model.dart';
+      const String registered = '4|$file|catch 罩住 FushiDicts.loadPendingAsync';
+      expect(_registered, contains(registered));
+      final String changed = sources[file]!.replaceFirstMapped(
         RegExp(
           r'Future<void> _runInitialisation\(_InitOutlet outlet\) async \{',
         ),
         (Match m) =>
-            'Future<void> _fakePopupInit() async {\n'
+            'Future<void> _fakeInit() async {\n'
             '    try {\n'
-            '      await _initialiseDictionaryPopupSteps();\n'
+            '      await _initialiseOnce();\n'
             '    } catch (_) {}\n'
             '  }\n'
             '  ${m[0]}',
       );
-      expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-        '4 catch 罩住 AppModel._initialiseDictionaryPopupSteps',
-      ]);
+      expect(changed, isNot(sources[file]));
+      int hits(_Scan s) =>
+          s.findings.where((_Finding f) => f.identity == registered).length;
+      expect(hits(scan), 1);
+      expect(
+        hits(
+          _Scan.of(crates, <String, _Parsed>{
+            ...parsed,
+            file: _Parsed.of(file, changed),
+          }),
+        ),
+        2,
+      );
     });
 
     test('(p) 按类型分流的类里另有一处构造同一类型（没有「错误信封」字样豁免）', () {
@@ -1933,9 +1947,11 @@ void strangerOk() {
 }
 ''',
       });
+      // 同一个文件里的转手函数（[_Carriers]）认得出的，身份按它带着的入口记；只有跨 part 文件的那一处
+      // 靠普通调用方闭包（`triggerBy`）认出，身份按调到的 helper 记。
       expect(s.findings.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
-        '4 catch 罩住 _steps',
-        '4 catch 罩住 Host._run',
+        '4 catch 罩住 DemoIndex.warmUp',
+        '4 catch 罩住 FushiDemo.instance',
         '4 catch 罩住 _steps',
       ]);
       expect(
@@ -3026,8 +3042,8 @@ class Service {
 /// `unavailableReason` 与 admin / WebUI 的词典可用性契约一并删了。新增条目必须先过拍板台。
 ///
 /// `AppModel` 初始化总出口随三条初始化入口共用唯一失败边界 `_runInitialisation`（PR #4738）：兜底 `try` 体只调本类的
-/// 装载步骤、不再直接引用加载入口，规则 4 沿普通调用方上溯（[_Scan.of] 的 `triggerBy`，BUG-5773）认出它，
-/// 按新的身份（罩住的是 `AppModel._initialiseOnce`）登记。
+/// 装载步骤、不再直接引用加载入口；本文件的转手函数（[_Carriers]）沿 `_initialiseOnce` 认出它带着
+/// `FushiDicts.loadPendingAsync`，身份按那个入口记（与合流前同一个身份）。
 ///
 /// 两条都是**加载失败的终点**（`dict add` 自己那条已收掉：它先发「确认原生库可用」的引擎
 /// 命令、不接加载失败，交给 CLI 的总出口；服务端各命令共用那一个出口，取代了每个命令各自
@@ -3039,7 +3055,7 @@ class Service {
 /// 跨 isolate 的错误信封不再有登记项：RWKV 的两个 worker 改走共享包 `fushi_isolate_reply`，失败以
 /// 原错误对象回到宿主，不需要在对面认出类型再重建（BUG-5640）。
 const Map<String, String> _registered = <String, String>{
-  '4|fushi/lib/src/models/app_model.dart|catch 罩住 AppModel._initialiseOnce':
+  '4|fushi/lib/src/models/app_model.dart|catch 罩住 FushiDicts.loadPendingAsync':
       '终点：三条初始化入口共用的唯一失败边界 _runInitialisation。调用方是启动流程本身（main 早已 runApp），'
       '任何失败——含原生库加载失败——都交给 @failureOutlet _recordInitFailure：主进程落专屏 / 「初始化失败」屏，'
       ':popup 与复习写入宿主记进 initError；_isInitialised 保持 false，不拿默认值往下跑，再抛没有人接',
@@ -5004,19 +5020,44 @@ final class _Entries {
   ///
   /// 逐个标识符查表，不拼「所有入口」的大交替正则：入口有几百个，那样的正则在每个位置都要把分支试
   /// 一遍，全仓扫一次要一分多钟。
-  bool refs(String text, String file, String? container) =>
-      firstRef(text, file, container) != null;
+  ///
+  /// [callsOnly]：只认**调用**（名字后面紧跟 `(` / `<`）。把方法撕下来当回调交出去
+  /// （`stream.listen(_onText)`）时它不在这里跑，抛出的也不经这里的处理块（同 [_Carriers] 的
+  /// 转手函数判据）；普通调用方闭包（`triggerBy`）用它。
+  bool refs(
+    String text,
+    String file,
+    String? container, {
+    bool callsOnly = false,
+  }) => firstRef(text, file, container, callsOnly: callsOnly) != null;
 
   /// 同 [refs]，返回引用到的第一个入口（`类.成员` / 顶层名）；没有返回 null。
-  String? firstRef(String text, String file, String? container) {
-    for (final String key in refsIn(text, file, container)) {
+  String? firstRef(
+    String text,
+    String file,
+    String? container, {
+    bool callsOnly = false,
+  }) {
+    for (final String key in refsIn(
+      text,
+      file,
+      container,
+      callsOnly: callsOnly,
+    )) {
       return key;
     }
     return null;
   }
 
-  /// [text] 里按出现顺序引用到的每个入口（`类.成员` / 顶层名）。
-  Iterable<String> refsIn(String text, String file, String? container) sync* {
+  /// [text] 里按出现顺序引用到的每个入口（`类.成员` / 顶层名）；[callsOnly] 见 [refs]。
+  Iterable<String> refsIn(
+    String text,
+    String file,
+    String? container, {
+    bool callsOnly = false,
+  }) sync* {
+    bool called(int end) =>
+        !callsOnly || _thenCallOrTypeArgs.matchAsPrefix(text, end) != null;
     final Set<String>? privates = _privates[_library(file)];
     final Set<String>? own = container == null ? null : _members[container];
     for (final RegExpMatch m in _identifier.allMatches(text)) {
@@ -5025,17 +5066,22 @@ final class _Entries {
       if (members != null) {
         final Match? first = _thenMember.matchAsPrefix(text, m.end);
         final String? member = first?.group(1);
-        if (member != null && member != 'new' && members.contains(member)) {
+        if (member != null &&
+            member != 'new' &&
+            members.contains(member) &&
+            called(first!.end)) {
           yield '$id.$member';
           continue;
         }
         // `类.单例.成员`：经类自己的静态 getter 取到实例再调
         // （`_EngineClient.instance.content(`）。
         if (first != null) {
-          final String? via = _thenMember
-              .matchAsPrefix(text, first.end)
-              ?.group(1);
-          if (via != null && via != 'new' && members.contains(via)) {
+          final Match? viaMatch = _thenMember.matchAsPrefix(text, first.end);
+          final String? via = viaMatch?.group(1);
+          if (via != null &&
+              via != 'new' &&
+              members.contains(via) &&
+              called(viaMatch!.end)) {
             yield '$id.$via';
             continue;
           }
@@ -5053,6 +5099,7 @@ final class _Entries {
       if (m.start > 0 && _memberOrWordBefore.hasMatch(text[m.start - 1])) {
         continue;
       }
+      if (!called(m.end)) continue;
       if (private || _thenColon.matchAsPrefix(text, m.end) == null) {
         yield private || public ? id : '$container.$id';
       }
@@ -5083,6 +5130,7 @@ String _resolveDartUri(String from, String uri) {
 
 final RegExp _thenMember = RegExp(r'\s*\.\s*([A-Za-z_]\w*)');
 final RegExp _thenCall = RegExp(r'\s*\(');
+final RegExp _thenCallOrTypeArgs = RegExp(r'\s*[(<]');
 final RegExp _thenColon = RegExp(r'\s*:');
 final RegExp _memberOrWordBefore = RegExp(r'[\w.]');
 
@@ -5381,7 +5429,7 @@ final class _Scan {
             for (final _Unit u in file.units) {
               if (callers.has(u)) continue;
               if (!reachBy[c].refs(u.text, u.file, u.container) &&
-                  !callers.refs(u.text, u.file, u.container)) {
+                  !callers.refs(u.text, u.file, u.container, callsOnly: true)) {
                 continue;
               }
               if (callers.add(u)) grew = true;
@@ -5611,7 +5659,12 @@ final class _Scan {
         final Set<int> viaCallers = <int>{
           for (int c = 0; c < crates.length; c++)
             if (!touched.contains(c) &&
-                (triggerBy[c][library]?.refs(body, file.file, container) ??
+                (triggerBy[c][library]?.refs(
+                      body,
+                      file.file,
+                      container,
+                      callsOnly: true,
+                    ) ??
                     false))
               c,
         };
@@ -5666,6 +5719,7 @@ final class _Scan {
                 body,
                 file.file,
                 container,
+                callsOnly: true,
               );
           scan.findings.add(
             loadsHere

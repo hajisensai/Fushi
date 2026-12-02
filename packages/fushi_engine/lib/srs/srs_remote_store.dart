@@ -24,7 +24,7 @@ import 'dart:typed_data';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show FushiCardItem, kFushiCardDefaultBackItems, kFushiCardDefaultFrontItems;
 import 'package:fushi_core/fushi_core.dart'
-    show InvariantError, SrsCardCacheRow;
+    show InvariantError, NativeLibraryUnavailableError, SrsCardCacheRow;
 import 'package:fushi_engine/srs/srs_canonical_ids.dart'
     show srsCanonicalIdIn, srsCanonicalIdMap;
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -1284,6 +1284,10 @@ class SrsRemoteStoreService {
       rethrow;
     } on SrsRemoteWireError catch (e) {
       throw SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest, '$e');
+    } on NativeLibraryUnavailableError {
+      // 复习内核是硬依赖：加载不了是部署缺陷，不并进下面「参数不对 → 400」。`ArgumentError` 那一支
+      // 只给 store 的参数校验（找不到 / 越界），原生库加载失败原样抛给 host 的总出口。
+      rethrow;
     } on ArgumentError catch (e) {
       throw SrsRemoteStoreError(400, SrsRemoteStoreError.failed, '$e');
     } on SrsCoreClosedException catch (e) {
