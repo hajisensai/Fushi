@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -29,12 +30,15 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 import '../helpers/video_header_more.dart';
 import '../helpers/pump_real_until.dart';
 
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
