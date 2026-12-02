@@ -31,6 +31,7 @@ import 'package:fushi_audio/fushi_audio_core.dart'
         AudiobookIdentity,
         AudiobookIdentityRows,
         AudiobookRepository,
+        BookTextBinding,
         StandaloneSrtTextBinding,
         loadAllAudiobookIdentityRows,
         loadAudiobookIdentityRowsByWireIdentity,

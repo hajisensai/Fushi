@@ -11,6 +11,7 @@ import 'audiobook_local_files.dart';
 import 'audiobook_playback_files.dart';
 import 'audiobook_position_rebase.dart';
 import 'audiobook_storage.dart';
+import 'srt_book_model.dart';
 import 'srt_book_repository.dart';
 
 class AudiobookRepository {

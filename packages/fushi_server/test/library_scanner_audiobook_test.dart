@@ -426,11 +426,15 @@ void main() {
     Future<void> expectEpubAligned(int count) async {
       final List<AudioCue> cues = await repo.cuesForBook(bookKey);
       expect(cues, hasLength(count));
+      // EPUB 对齐把命中的正文位置编进每条 cue 的 textFragmentId；独立字幕书的重新导入
+      // 只按字幕解析出扁平 cue，没有命中位置。
       expect(
-        cues.where((AudioCue c) => c.chapterHref == SrtParser.defaultChapter),
-        isEmpty,
-        reason: '正文书的配音 cue 走 EPUB 对齐，不是独立字幕书的扁平章节',
+        SubtitleRematchCodec.computeMatchRate(cues),
+        1.0,
+        reason: '正文书的配音 cue 走 EPUB 对齐，不是独立字幕书的扁平 cue',
       );
+      // 对齐落库回写健康度（独立字幕书的重新导入不碰 audiobooks 行）。
+      expect((await db.getAudiobookByBookKey(bookKey))?.matchRatePct, 100);
     }
 
     final List<String> both = <String>[
