@@ -177,6 +177,28 @@ abstract final class StatFactReads {
   static const String _backupMerge =
       '备份合并：按表把来源库的原始行 MERGE 进本库（整库备份的本职，搬行不派生统计）';
 
+  static const String _backupMergeFacadeRow =
+      '备份合并门面：把一行收藏句原始列解成模型（只借表访问器的行映射，不读行）';
+
+  /// 备份合并门面（`BackupMergeTarget`）：它的可直写表登记（`BackupMergeTable`）就是
+  /// 备份合并碰这几张统计表的定义处，只登记表名、不读行，这些表在这个文件里不计数；
+  /// 引擎（`backup_merge/`）里每条读写这些表的 SQL 照常计数（[exemptions]）。
+  static const String backupMergeFacade =
+      'fushi/lib/src/sync/backup_merge_target.dart';
+
+  /// [backupMergeFacade] 的可直写表登记里列出的统计表。
+  static const Set<String> backupMergeFacadeTables = <String>{
+    'activity_events',
+    'galgame_sessions',
+    'lookup_mining_counters',
+    'mining_statistics',
+    'reading_hourly_logs',
+    'reading_statistics',
+    'study_segments',
+    'video_hourly_logs',
+    'video_watch_statistics',
+  };
+
   static const String _backupService =
       '备份：按表名清单导出 / 分类，按游戏 / 媒体删统计行（整库备份的本职，不派生统计）';
 
@@ -311,64 +333,58 @@ abstract final class StatFactReads {
       _changeTrigger,
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'activity_events',
       2,
       _backupMerge,
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'favorite_sentences',
-      3,
+      2,
       _backupMerge,
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'galgame_sessions',
       1,
       _backupMerge,
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'lookup_mining_counters',
       2,
       _backupMerge,
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'mining_statistics',
       2,
       _backupMerge,
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
-      'reading_hourly_logs',
-      1,
-      _backupMerge,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'reading_statistics',
       2,
       _backupMerge,
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'study_segments',
       5,
       _backupMerge,
     ),
     Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
-      'video_hourly_logs',
-      1,
-      _backupMerge,
-    ),
-    Allowance(
-      'fushi/lib/src/sync/backup_merge_engine.dart',
+      'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'video_watch_statistics',
       2,
       _backupMerge,
+    ),
+    Allowance(
+      'fushi/lib/src/sync/backup_merge_target.dart',
+      'favorite_sentences',
+      1,
+      _backupMergeFacadeRow,
     ),
     Allowance(
       'fushi/lib/src/sync/backup_service.dart',
@@ -544,7 +560,11 @@ abstract final class StatFactReads {
     uncounted: <String, List<String>>{
       for (final String read in factReads)
         read: <String>[...statsModules, databaseDir],
-      for (final String table in tableKinds) table: <String>[databaseDir],
+      for (final String table in tableKinds)
+        table: <String>[
+          databaseDir,
+          if (backupMergeFacadeTables.contains(table)) backupMergeFacade,
+        ],
     },
   );
 }
