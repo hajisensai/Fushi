@@ -205,9 +205,14 @@ class BackupRestoreService {
   /// Reads a backup ZIP's central directory (never its file bodies) and returns
   /// the "what's inside" manifest for the import dialog (TODO-1358). Streams like
   /// [validateBackup]; returns an empty summary on any read error.
+  ///
+  /// [peekHostContext] 仅测试：窥探时把包内库迁到当前 schema 用的开库上下文，缺省是覆盖 /
+  /// 合并导入同一个入口 `AppDatabaseHostContexts.backupBlob(meta.sourceRoots)`。第 3 批各段
+  /// 落齐前生产上下文拒绝升级真实旧库，测试借它走通迁移成功的分支。
   static Future<BackupContentSummary> summarizeBackupFile(
-    String zipPath,
-  ) async {
+    String zipPath, {
+    @visibleForTesting DatabaseHostContext? peekHostContext,
+  }) async {
     InputFileStream? input;
     try {
       input = InputFileStream(zipPath);
@@ -233,7 +238,15 @@ class BackupRestoreService {
               )) &&
           dbEntry != null;
       if (needPeek) {
-        peek = await _peekContentRowCounts(zipPath, dbEntry.name);
+        peek = await _peekContentRowCounts(
+          zipPath,
+          dbEntry.name,
+          hostContext:
+              peekHostContext ??
+              AppDatabaseHostContexts.backupBlob(
+                meta?.sourceRoots ?? StorageRootTable.none,
+              ),
+        );
       }
       return summarizeBackupEntries(
         names,
@@ -262,7 +275,15 @@ class BackupRestoreService {
 
   /// Streams the backup's main-DB blob (entry [dbEntryName]; the small metadata
   /// DB — media lives in separate zip entries) to a temp file and returns its
-  /// `video_books` and `audiobooks` row counts, or null on any failure. Used by
+  /// `video_books` and `audiobooks` row counts, or null on any failure.
+  ///
+  /// 数之前先用 [hostContext]（与覆盖 / 合并导入打开包内库同一个入口）把临时副本迁到当前
+  /// schema：计数用的是本版规则表的表名（[backupTablesFollowing]），覆盖导入剥离的也是迁移
+  /// 之后的库，窥探必须看到同一形状。旧库不迁就数不到 v183 才搬进表里的数据（v182 的
+  /// `audiobook_pos_*` / `tts_resume_*` 偏好键 → `audiobook_progress` / `tts_resume_points`，
+  /// `*_coverage_*` → `media_play_coverage`），会把只有这些数据的包判成「没有进度 / 统计」。
+  /// 迁移失败（如第 3 批段未齐时的 `Batch3IncompleteError`）返回 null，调用方按未知处理。
+  /// Used by
   /// [summarizeBackupFile] to offer the video / audiobooks import toggles for
   /// OLD backups that predate [BackupMeta.videoBookCount] /
   /// [BackupMeta.audiobookCount] (BUG-779 / BUG-781). Reuses the isolate-backed
@@ -270,8 +291,9 @@ class BackupRestoreService {
   /// the UI isolate.
   static Future<_ContentRowCounts?> _peekContentRowCounts(
     String zipPath,
-    String dbEntryName,
-  ) async {
+    String dbEntryName, {
+    required DatabaseHostContext hostContext,
+  }) async {
     final Directory tmp = await createScratchTemp('fushi_content_peek_');
     final String dbTmp = p.join(tmp.path, _dbName);
     try {
@@ -281,6 +303,16 @@ class BackupRestoreService {
           MapEntry<String, String>(dbEntryName, dbTmp),
         ],
       );
+      // 迁到当前 schema（已是当前版本时开库即关，无改写）。
+      final FushiDatabase migrate = FushiDatabase.atFile(
+        dbTmp,
+        hostContext: hostContext,
+      );
+      try {
+        await migrate.customStatement('PRAGMA user_version');
+      } finally {
+        await migrate.close();
+      }
       final sqlite.Database db = sqlite.sqlite3.open(
         dbTmp,
         mode: sqlite.OpenMode.readOnly,

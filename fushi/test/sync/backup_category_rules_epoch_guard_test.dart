@@ -8,7 +8,10 @@ import 'package:fushi_core/fushi_core.dart';
 /// 数的。某类别的表集合一变，旧包清单里那一项就不再是本版口径：导入若照信，就会把换了类别
 /// 的表数漏、不出开关、覆盖导入时整表剥掉（v182 包不勾「进度」时随「书」走的
 /// `manga_chapter_states` 就是这么丢的）。[BackupMeta.currentRuleRowCount] 靠
-/// [backupCategoryRulesSince] 认出这种旧口径、改为窥探包内库现数。
+/// [backupCategoryRulesSince] 认出这种旧口径、改为窥探（包内库先迁到当前 schema）现数。
+///
+/// 门控只对 [BackupMeta.rowCountedCategories] 生效；其余类别（「书」「设置」）也钉在这里，
+/// 是为了让表集合的每次变动都留下登记，读代码时不要以为它们的开关受版本门控。
 ///
 /// 这里钉住每个类别的表集合和它登记的版本：改了某类别的表集合，这个用例红；修法是把
 /// [backupCategoryRulesSince] 里该类别登记成改动所在的 schema 版本（[kFushiDbSchemaVersion]），

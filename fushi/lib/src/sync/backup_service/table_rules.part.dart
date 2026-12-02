@@ -519,6 +519,10 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
 /// 窥探包内库、按本版口径现数。否则旧包里那张换了类别的表会被数漏：类别不出开关 → 覆盖
 /// 导入当成未勾 → 整表剥掉。
 ///
+/// **生效范围**：只有 [BackupMeta.rowCountedCategories] 里的类别（清单记了行数、导入按行数
+/// 决定开关）参与这道版本门控（[BackupMeta.currentRuleRowCount] 只查它们）。「书」「设置」
+/// 等其余类别不按清单行数出开关，这里的登记只是给守卫留的表集合变动记录，不改变导入行为。
+///
 /// 改某类别的表集合时必须把它登记成那一版的 schema（守卫
 /// `test/sync/backup_category_rules_epoch_guard_test.dart` 钉住各类别的表集合，变了就红）。
 const Map<BackupCategory, int> backupCategoryRulesSince = <BackupCategory, int>{

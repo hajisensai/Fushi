@@ -290,7 +290,8 @@ class BackupMeta {
 
   /// 清单里 [category]（[rowCountedCategories] 之一）的行数，**仅当**它是按本版类别口径数出
   /// 来的；字段缺失（老格式），或导出方 schema 早于该类别表集合最近一次变动
-  /// （[backupCategoryRulesSince]）时返回 null，导入回退窥探包内库按本版口径现数。
+  /// （[backupCategoryRulesSince]）时返回 null，导入回退窥探：把包内库的临时副本用导入同一个
+  /// 开库入口迁到当前 schema，再按本版口径现数（迁移失败则该类别按「存在」处理，不当成 0）。
   ///
   /// 例：v182 导出时 `manga_chapter_states` 随「书」走，不勾「进度」的包照样带着章状态，
   /// 而清单的 [progressCount] 不数它（= 0）。信了这个 0，覆盖导入就不出「进度」开关、把
