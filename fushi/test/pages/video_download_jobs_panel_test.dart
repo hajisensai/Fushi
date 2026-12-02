@@ -2,14 +2,13 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../helpers/fake_task_snapshot_source.dart';
 import 'package:fushi_core/fushi_core.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi/src/media/video/download/video_download_error_presentation.dart';
 import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart';
+
+import '../helpers/fake_task_snapshot_source.dart';
 import '../helpers/glass_unwrap.dart';
 
 final class _MemoryJobsStore implements VideoDownloadJobsPanelStore {

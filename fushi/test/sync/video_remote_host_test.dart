@@ -71,6 +71,37 @@ void main() {
   });
 
   test(
+    'lookupEnd with resume: false lets go of the pause without resuming',
+    () async {
+      // 手机上制卡后选「关闭弹窗、不续播」：电脑放掉这次查词的按住，但不替用户播起来；
+      // 之后的查词照常按住、照常续播（按住没有残留）。
+      final Map<String, Object?> lookup = await call(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      expect(player.commands, <String>['pause']);
+      await call('lookupEnd', <String, dynamic>{
+        'contextId': lookup['contextId'],
+        'resume': false,
+      });
+      expect(player.playing, false);
+      expect(player.commands, <String>['pause']);
+
+      player.playing = true;
+      player.notify();
+      final Map<String, Object?> next = await call(
+        'lookupBegin',
+        <String, dynamic>{'cueId': 'primary'},
+      );
+      await call('lookupEnd', <String, dynamic>{
+        'contextId': next['contextId'],
+      });
+      expect(player.playing, true);
+      expect(player.commands, <String>['pause', 'pause', 'play']);
+    },
+  );
+
+  test(
     'switching rows with replaceContextId hands the pause over without resuming',
     () async {
       final Map<String, Object?> first = await call(

@@ -2,9 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 import 'widget_test_helpers.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
 
 // FushiTextField 的 M3E 状态契约：filled / outlined 两类、尺寸三档（单行最小
 // 高度 + 文字竖直居中）、帮助 / 错误 / 计数文本、清空钮、密码显隐、悬停状态层。

@@ -9,11 +9,10 @@
 ///   更新日志」页同一个版本卡片）。
 library;
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async' show unawaited;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/fushi_page_placeholders.dart';
 import 'package:fushi/src/pages/implementations/changelog_page.dart';

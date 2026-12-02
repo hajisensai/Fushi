@@ -5,7 +5,6 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import '../../pages/reader_history_source_corpus.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';
@@ -24,6 +23,7 @@ import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dar
     show InterconnectMangaCatalog;
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
+import '../../pages/reader_history_source_corpus.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// deleteBook 必须带 AppModel（清 override 封面要它的 thumbnails 目录，BUG-4979）。

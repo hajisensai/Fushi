@@ -852,6 +852,10 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   @override
   ModuleId? get lookupHostModule => ModuleId.games;
 
+  /// 台词页查词不按住任何播放（游戏语音由游戏自己出声），没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   /// 「高级制卡」对话框打开时为当前台词冻结的那一帧（对话框里预览 / 打码的就是它）。
   /// 确认制卡且打了码时作为出卡源图交给协调器——预览与出卡同源。下一次开对话框时
   /// 重置；没打码的制卡不读它（照旧现抓 / 录动图）。
