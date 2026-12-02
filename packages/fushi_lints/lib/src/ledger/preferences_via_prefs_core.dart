@@ -193,13 +193,12 @@ abstract final class PreferencesViaPrefsCore {
     Allowance(
       'fushi/lib/src/models/app_model.dart',
       readyCheck,
-      27,
-      '初始化总出口的三个调用方（各是所在函数体最后一条语句的 try、catch-all 体只调失败出口 '
-          '_recordInitFailure，函数返回 Future<void>）：① _initialiseOnce（主进程）——失败落到专屏（数据根不可用 / '
-          '降级 / 库太老 / 库坏了）或「初始化失败」屏；② initialiseForDictionaryPopup（:popup 进程）——落 initError，'
-          '查词弹窗画初始化失败；③ initialiseForSrsWriteHost（无界面复习写入宿主）——落 initError，转交写入回失败、'
-          '不执行。三处都含原生库加载失败、初始化途中读了没装载的偏好这类编程错误，_isInitialised 保持 false，'
-          '不拿默认值往下跑；'
+      24,
+      '初始化总出口的唯一调用方 _runInitialisation（三条初始化入口共用的失败边界：所在函数体最后一条语句的 '
+          'try、catch-all 体只调失败出口 _recordInitFailure，函数返回 Future<void>）：主进程的失败落到专屏（数据根'
+          '不可用 / 降级 / 库太老 / 库坏了）或「初始化失败」屏；:popup 进程与无界面复习写入宿主落 initError（查词弹窗'
+          '画初始化失败、转交写入回失败不执行）。含原生库加载失败、初始化途中读了没装载的偏好这类编程错误，'
+          '_isInitialised 保持 false，不拿默认值往下跑（1 处）；'
           'AppModel 自己的装载 / 关库流程：初始化幂等与串行（重复调 initialise* 直接返回、复习写入'
           '转交等初始化完成、第二块屏控制器初始化完再起）、dispose 只释放已装载的仓库（装载前退出也要释放）；库的生命周期门'
           '（绑库服务的 database 闭包换库窗口给 null、换库窗口不开新的库工作、通知落点 / 互联 / '
