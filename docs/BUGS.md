@@ -41,7 +41,7 @@
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-5768](bugs/BUG-5768-fushi-database-not-final.md) | ✅ | ✅ | fushi-database-not-final |
-| [BUG-5765](bugs/BUG-5765-lints-dynamic-calls-invisible.md) | 🚧 | 🚧 | lints-dynamic-calls-invisible |
+| [BUG-5765](bugs/BUG-5765-lints-dynamic-calls-invisible.md) | ✅ | ✅ | lints-dynamic-calls-invisible |
 | [BUG-5763](bugs/BUG-5763-heavy-dart-test-server-local-pub-flutter-sdk.md) | 🚧 | 🚧 | heavy-dart-test-server-local-pub-flutter-sdk |
 | [BUG-5761](bugs/BUG-5761-bug-index-concurrent-reindex-windows.md) | 🚧 | 🚧 | 并行 bug.dart new 在 Windows 上偶发读不到 docs/BUGS.md（writeIndex 与另一进程的改名覆盖交错） |
 | [BUG-5756](bugs/BUG-5756-pdf-companion-lookup-no-pause.md) | 🚧 | 🚧 | PDF 阅读器有声书伴读不接「查词时暂停」 |

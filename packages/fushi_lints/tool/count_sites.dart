@@ -28,6 +28,7 @@ import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:analyzer/workspace/workspace.dart';
 import 'package:fushi_lints/src/ratchet.dart';
 import 'package:fushi_lints/src/rules/episode_session_threading.dart';
+import 'package:fushi_lints/src/rules/no_dynamic_calls.dart';
 import 'package:fushi_lints/src/rules/playback_play_sites.dart';
 import 'package:fushi_lints/src/rules/seek_landing_guess.dart';
 import 'package:path/path.dart' as p;
@@ -35,6 +36,7 @@ import 'package:path/path.dart' as p;
 Map<String, RatchetedRule Function()> _rules =
     <String, RatchetedRule Function()>{
       EpisodeSessionThreadingRule.ruleName: EpisodeSessionThreadingRule.new,
+      NoDynamicCallsRule.ruleName: NoDynamicCallsRule.new,
       PlaybackPlaySitesRule.ruleName: PlaybackPlaySitesRule.new,
       SeekLandingGuessRule.ruleName: SeekLandingGuessRule.new,
     };
@@ -62,7 +64,7 @@ Future<void> main(List<String> args) async {
     exit(2);
   }
 
-  // 作用域里的全部 .dart 文件（目前三条规则都只管 fushi/lib/）。
+  // 作用域里的全部 .dart 文件。
   final Set<String> files = <String>{};
   for (final RatchetedRule rule in rules) {
     for (final String place in rule.ledger.scope) {
@@ -86,8 +88,21 @@ Future<void> main(List<String> args) async {
       if (only.isEmpty || only.any((String o) => rel(f).startsWith(o))) f,
   ]..sort();
 
+  // 分析上下文按作用域所在的包建（`fushi/…` → fushi，`packages/<包>/…` → 那个包）。
+  final Set<String> packageRoots = <String>{
+    for (final RatchetedRule rule in rules)
+      for (final String place in rule.ledger.scope)
+        p.normalize(
+          p.join(
+            repo,
+            place.startsWith('packages/')
+                ? place.split('/').take(2).join('/')
+                : place.split('/').first,
+          ),
+        ),
+  };
   final AnalysisContextCollection collection = AnalysisContextCollection(
-    includedPaths: <String>[p.join(repo, 'fushi')],
+    includedPaths: packageRoots.toList()..sort(),
     resourceProvider: PhysicalResourceProvider.INSTANCE,
   );
   // rule -> path -> kind -> count

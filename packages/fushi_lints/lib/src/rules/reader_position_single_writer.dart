@@ -80,8 +80,9 @@ import 'sql_text.dart';
 /// **dynamic 调用**：判据按解析出的元素认，`dynamic` 接收者上的成员访问没有元素。进度仓
 /// 文件里一律不许 dynamic 成员访问（[ReaderPositionWriters.unmarkedKind]：
 /// `(this as dynamic)._commit(w)` 在同库里运行期能解析到私有落库内核）；进度仓外故意
-/// 转成 `dynamic` 再调写口 / 写入 API 不进账，这是所有按元素判的 ratchet 规则共有的盲区，
-/// 按类的解（全仓启用 `avoid_dynamic_calls` 并 ratchet 存量）登记在 BUG-5765。
+/// 转成 `dynamic` 再调写口 / 写入 API 本规则看不见——这是所有按元素判的规则共有的盲区，
+/// 由 `fushi_no_dynamic_calls`（`avoid_dynamic_calls` 的棘轮版，全部挂载包的 lib/，
+/// 存量登记在账、新增一律报）按类堵住（BUG-5765）。
 ///
 /// 放行只在账本：进度仓写口里的写入与表不报；每个向进度仓提交的地方各一行额度；页面的位置
 /// 所有者额度 1；手写 SQL 只有备份导出时清空副本里的进度（不是本库的进度写者）。额度按
