@@ -2245,41 +2245,61 @@ class VideoPlaybackSyncState {
         completedMarkedAt: _jsonInt(json['completedMarkedAt']) ?? 0,
       );
 
-  /// 逐字段「严格较新时间戳者胜」合并：[incoming] 某字段 at 严格大于 [held] 才
+  /// 逐字段「严格较新时间戳者胜」合并：[incoming] 某字段 at 严格新于 [held] 才
   /// 覆盖该字段（平局保守持有侧——host 收 PUT 时 held=已存，client 起播决议时
   /// held=host 下发值，与 [resolveDelayLww] 同一平局哲学）。纯函数。
+  ///
+  /// 「严格新于」按 [compareSyncStamps] 的全序（超出未来余量的毒戳按 0，BUG-3367；平手再比
+  /// 原始值，所以从未设过的字段仍收下对端带毒戳的值），胜出字段的
+  /// 戳截到 [capFutureSyncStamp]：时钟走快的设备调过的轴不会永远压住别的设备之后的调整，
+  /// 已存的毒戳也会被下一次正常值盖掉。
   static VideoPlaybackSyncState merge(
     VideoPlaybackSyncState held,
-    VideoPlaybackSyncState incoming,
-  ) => VideoPlaybackSyncState(
-    delayMs: incoming.delayAt > held.delayAt ? incoming.delayMs : held.delayMs,
-    delayAt: incoming.delayAt > held.delayAt ? incoming.delayAt : held.delayAt,
-    audioTrackId: incoming.audioTrackAt > held.audioTrackAt
-        ? incoming.audioTrackId
-        : held.audioTrackId,
-    audioTrackAt: incoming.audioTrackAt > held.audioTrackAt
-        ? incoming.audioTrackAt
-        : held.audioTrackAt,
-    secondarySubtitleSource:
-        incoming.secondarySubtitleAt > held.secondarySubtitleAt
-        ? incoming.secondarySubtitleSource
-        : held.secondarySubtitleSource,
-    secondarySubtitleAt: incoming.secondarySubtitleAt > held.secondarySubtitleAt
-        ? incoming.secondarySubtitleAt
-        : held.secondarySubtitleAt,
-    secondaryDelayMs: incoming.secondaryDelayAt > held.secondaryDelayAt
-        ? incoming.secondaryDelayMs
-        : held.secondaryDelayMs,
-    secondaryDelayAt: incoming.secondaryDelayAt > held.secondaryDelayAt
-        ? incoming.secondaryDelayAt
-        : held.secondaryDelayAt,
-    completedAt: incoming.completedMarkedAt > held.completedMarkedAt
-        ? incoming.completedAt
-        : held.completedAt,
-    completedMarkedAt: incoming.completedMarkedAt > held.completedMarkedAt
-        ? incoming.completedMarkedAt
-        : held.completedMarkedAt,
-  );
+    VideoPlaybackSyncState incoming, {
+    required int nowMs,
+  }) {
+    // 全序：毒戳按 0 比，平手再比原始值——字段从未设过（戳 0）时对端带毒戳的值仍并入
+    // （落地截戳），已存真实戳时毒戳压不过它。
+    bool wins(int incomingAt, int heldAt) =>
+        compareSyncStamps(incomingAt, heldAt, nowMs: nowMs) > 0;
+    int cap(int at) => capFutureSyncStamp(at, nowMs: nowMs);
+    final bool delay = wins(incoming.delayAt, held.delayAt);
+    final bool audio = wins(incoming.audioTrackAt, held.audioTrackAt);
+    final bool secondary = wins(
+      incoming.secondarySubtitleAt,
+      held.secondarySubtitleAt,
+    );
+    final bool secondaryDelay = wins(
+      incoming.secondaryDelayAt,
+      held.secondaryDelayAt,
+    );
+    final bool completed = wins(
+      incoming.completedMarkedAt,
+      held.completedMarkedAt,
+    );
+    return VideoPlaybackSyncState(
+      delayMs: delay ? incoming.delayMs : held.delayMs,
+      delayAt: delay ? cap(incoming.delayAt) : held.delayAt,
+      audioTrackId: audio ? incoming.audioTrackId : held.audioTrackId,
+      audioTrackAt: audio ? cap(incoming.audioTrackAt) : held.audioTrackAt,
+      secondarySubtitleSource: secondary
+          ? incoming.secondarySubtitleSource
+          : held.secondarySubtitleSource,
+      secondarySubtitleAt: secondary
+          ? cap(incoming.secondarySubtitleAt)
+          : held.secondarySubtitleAt,
+      secondaryDelayMs: secondaryDelay
+          ? incoming.secondaryDelayMs
+          : held.secondaryDelayMs,
+      secondaryDelayAt: secondaryDelay
+          ? cap(incoming.secondaryDelayAt)
+          : held.secondaryDelayAt,
+      completedAt: completed ? incoming.completedAt : held.completedAt,
+      completedMarkedAt: completed
+          ? cap(incoming.completedMarkedAt)
+          : held.completedMarkedAt,
+    );
+  }
 
   @override
   bool operator ==(Object other) =>

@@ -1,6 +1,10 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, SimpleStringLiteral;
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-2143 守卫：attached 状态机里凡是「非终态、需要排障」的状态，`_setStatus`
 /// 都必须带 reason。
@@ -50,12 +54,16 @@ void main() {
   });
 
   test('reason token 互不重复，一处一因', () {
-    final Iterable<RegExpMatch> matches = RegExp(
-      r"reason:\s*'([a-z0-9_]+)'",
-    ).allMatches(source);
-    final List<String> tokens = matches
-        .map((RegExpMatch m) => m.group(1)!)
-        .toList(growable: false);
+    // 按语法树取 `reason:` 实参里的字符串 token（注释掉的调用点不算）。
+    final List<String> tokens = <String>[
+      for (final Expression e in namedArgumentNodes(
+        DartSource(source).unit,
+        'reason',
+      ))
+        if (e is SimpleStringLiteral &&
+            RegExp(r'^[a-z0-9_]+$').hasMatch(e.value))
+          e.value,
+    ];
     expect(
       tokens.length,
       greaterThanOrEqualTo(12),

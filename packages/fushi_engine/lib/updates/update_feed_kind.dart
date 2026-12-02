@@ -25,7 +25,11 @@ enum UpdateFeedKind {
   ///
   /// **追加在末尾**：`updateNotificationId` 的分组 id 用 `index` 占高位，插在
   /// 中间会让既有域的分组通知 id 跨版本漂移，撤不掉上个进程发的那条。
-  animeExtension('animeExtension', 'updates_notify_anime_extension');
+  animeExtension('animeExtension', 'updates_notify_anime_extension'),
+
+  /// 已装小说（LNReader）插件有新版本。同样**追加在末尾**（理由见
+  /// [animeExtension]）；与漫画 / 视频扩展各自成域，开关独立。
+  novelExtension('novelExtension', 'updates_notify_novel_extension');
 
   const UpdateFeedKind(this.dbValue, this.enabledPrefKey);
 
@@ -76,23 +80,24 @@ String mangaChapterTargetKey({
   required String chapterKey,
 }) => '$bookKey|$chapterKey';
 
-/// 扩展新版的域内身份（漫画与视频扩展两个域共用）。带 versionCode：同一扩展的
-/// 下一个版本是另一条事件。
-String mangaExtensionTargetKey({
-  required String packageName,
-  required int versionCode,
-}) => '$packageName|$versionCode';
+/// 扩展新版的域内身份（漫画 / 视频 / 小说扩展三个域共用）。带版本令牌：同一
+/// 扩展的下一个版本是另一条事件。[versionKey] 是宿主的稳定版本令牌（Mihon =
+/// versionCode 的十进制串，与 v101 起落库的身份同形；LNReader = 版本号串）。
+String extensionTargetKey({
+  required String extensionId,
+  required String versionKey,
+}) => '$extensionId|$versionKey';
 
 /// 后台自动更新扩展的结果（[ExtensionAutoUpdateOutcome]）在更新中心的身份：
 /// 在「有新版」那条身份后缀结果名。与「有新版」**不是同一条**事件——那条可能
 /// 早就投递过（自动更新关着时、或上次被推迟），插入是幂等的，复用同一身份结果就
 /// 永远落不进去。
 String extensionAutoUpdateTargetKey({
-  required String packageName,
-  required int versionCode,
+  required String extensionId,
+  required String versionKey,
   required ExtensionAutoUpdateOutcome outcome,
 }) =>
-    '${mangaExtensionTargetKey(packageName: packageName, versionCode: versionCode)}'
+    '${extensionTargetKey(extensionId: extensionId, versionKey: versionKey)}'
     '|${outcome.name}';
 
 /// 后台自动更新一个扩展的结局。

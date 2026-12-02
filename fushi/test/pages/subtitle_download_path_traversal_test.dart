@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi/src/pages/implementations/jimaku_subtitle_dialog.dart';
+import '../helpers/pump_real_until.dart';
 
 /// BUG-1845：在线字幕落盘不得让**远端给的文件名**逃出保存目录。
 ///
@@ -143,12 +144,13 @@ void main() {
     // 永远不会完成，必须交替「假时钟 pump」与「真事件循环」推进。推进到下载真的
     // 落地（弹窗带着路径关掉）为止，上限约 4 秒真时间：固定 20 轮（~100 ms）在负载重的
     // 机器上 I/O 还没落盘就断言，偶发红。
-    for (int i = 0; i < 400 && popped == null; i++) {
-      await tester.pump(const Duration(milliseconds: 20));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-    }
+    await pumpRealUntil(
+      tester,
+      () => popped != null,
+      what: 'popped != null',
+      realStep: const Duration(milliseconds: 5),
+      pumpStep: const Duration(milliseconds: 20),
+    );
     await tester.pump();
 
     expect(popped, isNotNull, reason: '下载本身要成功，只是文件名被消毒');

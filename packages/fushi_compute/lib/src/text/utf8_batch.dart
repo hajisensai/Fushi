@@ -33,14 +33,13 @@ typedef ByteBatchDart =
       Pointer<Size>,
     );
 
-/// 把 [items] 按协议拼好交给 [entry]（符号名 [symbol] 只用于报错），输出非空时交给 [parse] 解析、
+/// 把 [items] 按协议拼好交给 [entry]（失败报告里的调用名取它的符号名），输出非空时交给 [parse] 解析、
 /// 返回它的结果；原生侧回「没有结果」（输出为 NULL）时返回 null。状态码非 OK 经
 /// [NativeCalls.check] 抛带原生原因的异常（与包内其余调用同一套返回码）。
 /// 输出缓冲在 [parse] 返回后释放，[parse] 不得留存视图。调用方保证 [items] 非空。
 T? callByteBatch<T>(
   FushiCompute compute,
-  ByteBatchDart entry,
-  String symbol,
+  NativeFn<ByteBatchDart> entry,
   List<Uint8List> items,
   T Function(Uint8List output) parse,
 ) {
@@ -64,8 +63,7 @@ T? callByteBatch<T>(
       cursor += items[i].length;
     }
     offsetsView[count] = cursor;
-    final int status = entry(bytes, offsets, count, outPtr, outLen);
-    compute.calls.check(symbol, status);
+    compute.calls.check(entry, (f) => f(bytes, offsets, count, outPtr, outLen));
     final Pointer<Uint8> out = outPtr.value;
     final int len = outLen.value;
     if (out == nullptr) return null;

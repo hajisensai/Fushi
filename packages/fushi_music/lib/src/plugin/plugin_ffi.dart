@@ -123,28 +123,41 @@ typedef _CloseDart = void Function(Pointer<Void>);
 class _PluginBindings {
   _PluginBindings(this._lib) {
     try {
-      apiVersion = _lib.library.lookupFunction<_ApiC, _ApiDart>(
+      apiVersion = NativeFn(
         'ffm_plugin_api_version',
+        (String s) => _lib.library.lookupFunction<_ApiC, _ApiDart>(s),
       );
-      inspect = _lib.library.lookupFunction<_Bin1C, _Bin1Dart>(
+      inspect = NativeFn(
         'ffm_plugin_inspect',
+        (String s) => _lib.library.lookupFunction<_Bin1C, _Bin1Dart>(s),
       );
-      verify = _lib.library.lookupFunction<_Bin1C, _Bin1Dart>(
+      verify = NativeFn(
         'ffm_plugin_verify',
+        (String s) => _lib.library.lookupFunction<_Bin1C, _Bin1Dart>(s),
       );
-      install = _lib.library.lookupFunction<_InstallC, _InstallDart>(
+      install = NativeFn(
         'ffm_plugin_install',
+        (String s) => _lib.library.lookupFunction<_InstallC, _InstallDart>(s),
       );
-      open = _lib.library.lookupFunction<_OpenC, _OpenDart>('ffm_plugin_open');
-      step = _lib.library.lookupFunction<_StepC, _StepDart>('ffm_plugin_step');
-      checkUrls = _lib.library.lookupFunction<_CheckUrlC, _CheckUrlDart>(
+      open = NativeFn(
+        'ffm_plugin_open',
+        (String s) => _lib.library.lookupFunction<_OpenC, _OpenDart>(s),
+      );
+      step = NativeFn(
+        'ffm_plugin_step',
+        (String s) => _lib.library.lookupFunction<_StepC, _StepDart>(s),
+      );
+      checkUrls = NativeFn(
         'ffm_plugin_check_urls',
+        (String s) => _lib.library.lookupFunction<_CheckUrlC, _CheckUrlDart>(s),
       );
-      close = _lib.library.lookupFunction<_CloseC, _CloseDart>(
+      close = NativeFn(
         'ffm_plugin_close',
+        (String s) => _lib.library.lookupFunction<_CloseC, _CloseDart>(s),
       );
-      vault = _lib.library.lookupFunction<_Bin2C, _Bin2Dart>(
+      vault = NativeFn(
         'ffm_plugin_vault',
+        (String s) => _lib.library.lookupFunction<_Bin2C, _Bin2Dart>(s),
       );
     } on ArgumentError catch (e) {
       throw _lib.missingSymbols('plugin', e);
@@ -152,36 +165,44 @@ class _PluginBindings {
   }
 
   final FushiMusic _lib;
-  late final _ApiDart apiVersion;
-  late final _Bin1Dart inspect;
-  late final _Bin1Dart verify;
-  late final _InstallDart install;
-  late final _OpenDart open;
-  late final _StepDart step;
-  late final _CheckUrlDart checkUrls;
-  late final _CloseDart close;
-  late final _Bin2Dart vault;
+  late final NativeFn<_ApiDart> apiVersion;
+  late final NativeFn<_Bin1Dart> inspect;
+  late final NativeFn<_Bin1Dart> verify;
+  late final NativeFn<_InstallDart> install;
+  late final NativeFn<_OpenDart> open;
+  late final NativeFn<_StepDart> step;
+  late final NativeFn<_CheckUrlDart> checkUrls;
+  late final NativeFn<_CloseDart> close;
+  late final NativeFn<_Bin2Dart> vault;
 
   static _PluginBindings? _instance;
   static _PluginBindings get instance =>
       _instance ??= _PluginBindings(FushiMusic.instance);
 
   /// 跑一次调用：分配输出指针，取回 JSON 并释放 Rust 缓冲区。
-  Map<String, Object?> callJson(
-    String what,
-    int Function(Arena arena, Pointer<Pointer<Uint8>> out, Pointer<Size> len)
+  Map<String, Object?> callJson<F extends Object>(
+    NativeFn<F> fn,
+    int Function(
+      F f,
+      Arena arena,
+      Pointer<Pointer<Uint8>> out,
+      Pointer<Size> len,
+    )
     body,
   ) => using((Arena arena) {
     final Pointer<Pointer<Uint8>> out = arena<Pointer<Uint8>>();
     final Pointer<Size> len = arena<Size>();
     out.value = nullptr;
     len.value = 0;
-    final int rc = body(arena, out, len);
+    final NativeCallException? failed = _lib.calls.failure(
+      fn,
+      (F f) => body(f, arena, out, len),
+    );
     final Uint8List bytes = out.value == nullptr
         ? Uint8List(0)
         : Uint8List.fromList(out.value.asTypedListOutOfLine(len.value));
     if (out.value != nullptr) _lib.freeBytes(out.value, len.value);
-    _lib.calls.check(what, rc);
+    if (failed != null) throw failed;
     return (jsonDecode(utf8.decode(bytes)) as Map<Object?, Object?>)
         .cast<String, Object?>();
   });
@@ -202,14 +223,14 @@ abstract final class MusicPluginNative {
   static bool get isSupported =>
       FushiMusic.instance.library.providesSymbol('ffm_plugin_api_version');
 
-  static int get apiVersion => _PluginBindings.instance.apiVersion();
+  static int get apiVersion => _PluginBindings.instance.apiVersion.fn();
 
   static Map<String, Object?> inspect(Uint8List zip) {
     final _PluginBindings b = _PluginBindings.instance;
     return b.callJson(
-      'ffm_plugin_inspect',
-      (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
-          b.inspect(_copyIn(zip, a), zip.length, out, len),
+      b.inspect,
+      (f, Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
+          f(_copyIn(zip, a), zip.length, out, len),
     );
   }
 
@@ -217,9 +238,9 @@ abstract final class MusicPluginNative {
     final _PluginBindings b = _PluginBindings.instance;
     final Uint8List d = utf8.encode(dir);
     return b.callJson(
-      'ffm_plugin_verify',
-      (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
-          b.verify(_copyIn(d, a), d.length, out, len),
+      b.verify,
+      (f, Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
+          f(_copyIn(d, a), d.length, out, len),
     );
   }
 
@@ -232,8 +253,8 @@ abstract final class MusicPluginNative {
     final Uint8List r = utf8.encode(root);
     final Uint8List d = utf8.encode(digest);
     return b.callJson(
-      'ffm_plugin_install',
-      (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) => b.install(
+      b.install,
+      (f, Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) => f(
         _copyIn(zip, a),
         zip.length,
         _copyIn(r, a),
@@ -254,14 +275,15 @@ abstract final class MusicPluginNative {
     final _PluginBindings b = _PluginBindings.instance;
     final Uint8List d = utf8.encode(dir);
     int handle = 0;
-    final Map<String, Object?> summary = b.callJson('ffm_plugin_open', (
+    final Map<String, Object?> summary = b.callJson(b.open, (
+      f,
       Arena a,
       Pointer<Pointer<Uint8>> out,
       Pointer<Size> len,
     ) {
       final Pointer<Pointer<Void>> h = a<Pointer<Void>>();
       h.value = nullptr;
-      final int rc = b.open(_copyIn(d, a), d.length, budgetMs, h, out, len);
+      final int rc = f(_copyIn(d, a), d.length, budgetMs, h, out, len);
       handle = h.value.address;
       return rc;
     });
@@ -283,18 +305,18 @@ abstract final class MusicPluginNative {
       final Pointer<Size> len = a<Size>();
       out.value = nullptr;
       len.value = 0;
-      final int rc = b.step(
-        Pointer<Void>.fromAddress(handle),
-        _copyIn(o, a),
-        o.length,
-        blob.isEmpty ? nullptr : _copyIn(blob, a),
-        blob.length,
-        out,
-        len,
-      );
+
       final NativeCallException? failed = b._lib.calls.failure(
-        'ffm_plugin_step',
-        rc,
+        b.step,
+        (f) => f(
+          Pointer<Void>.fromAddress(handle),
+          _copyIn(o, a),
+          o.length,
+          blob.isEmpty ? nullptr : _copyIn(blob, a),
+          blob.length,
+          out,
+          len,
+        ),
       );
       if (failed != null) {
         if (out.value != nullptr) b._lib.freeBytes(out.value, len.value);
@@ -334,8 +356,8 @@ abstract final class MusicPluginNative {
     final _PluginBindings b = _PluginBindings.instance;
     final Uint8List u = utf8.encode(jsonEncode(urls));
     final Map<String, Object?> r = b.callJson(
-      'ffm_plugin_check_urls',
-      (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) => b.checkUrls(
+      b.checkUrls,
+      (f, Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) => f(
         Pointer<Void>.fromAddress(handle),
         _copyIn(u, a),
         u.length,
@@ -356,15 +378,15 @@ abstract final class MusicPluginNative {
     final Uint8List r = utf8.encode(root);
     final Uint8List o = utf8.encode(jsonEncode(op));
     return b.callJson(
-      'ffm_plugin_vault',
-      (Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
-          b.vault(_copyIn(r, a), r.length, _copyIn(o, a), o.length, out, len),
+      b.vault,
+      (f, Arena a, Pointer<Pointer<Uint8>> out, Pointer<Size> len) =>
+          f(_copyIn(r, a), r.length, _copyIn(o, a), o.length, out, len),
     );
   }
 
   static void close(int handle) {
     if (handle == 0) return;
-    _PluginBindings.instance.close(Pointer<Void>.fromAddress(handle));
+    _PluginBindings.instance.close.fn(Pointer<Void>.fromAddress(handle));
   }
 }
 

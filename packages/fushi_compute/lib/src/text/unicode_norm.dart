@@ -16,15 +16,18 @@ import 'utf8_batch.dart';
 
 /// Unicode NFKC 正规化（Unicode 版本由原生侧钉死，见 unicode_norm.rs）。
 abstract final class UnicodeNormalizer {
-  static ByteBatchDart? _batch;
+  static NativeFn<ByteBatchDart>? _batch;
 
-  static ByteBatchDart _load() {
+  static NativeFn<ByteBatchDart> _load() {
     final FushiCompute compute = FushiCompute.require();
-    // lookup 名写成字符串字面量：verify_abi.sh 从绑定源码抓期望符号集。
+    // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
-      return compute.library.lookupFunction<ByteBatchC, ByteBatchDart>(
+      return NativeFn(
         'ffc_text_nfkc_batch',
-        isLeaf: true,
+        (String s) => compute.library.lookupFunction<ByteBatchC, ByteBatchDart>(
+          s,
+          isLeaf: true,
+        ),
       );
     } on ArgumentError catch (e) {
       throw compute.missingSymbols('text', e.message ?? e);
@@ -38,11 +41,10 @@ abstract final class UnicodeNormalizer {
   static List<String> nfkcBatch(List<String> texts) {
     final int count = texts.length;
     if (count == 0) return const <String>[];
-    final ByteBatchDart batch = _batch ??= _load();
+    final NativeFn<ByteBatchDart> batch = _batch ??= _load();
     return callByteBatch<List<String>>(
       FushiCompute.require(),
       batch,
-      'ffc_text_nfkc_batch',
       <Uint8List>[for (final String text in texts) utf8.encode(text)],
       (Uint8List output) => decodeUtf8Batch(output, 0, count),
     )!;

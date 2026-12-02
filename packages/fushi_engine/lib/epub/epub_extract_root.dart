@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
 /// 一个已经过 [EpubExtractRoot.resolve] 越界校验、落在解压根之内的盘上绝对路径
@@ -24,19 +25,20 @@ extension type const EpubResolvedPath._(String path) implements Object {
 ///
 /// 书里的引用（manifest / spine / TOC / 正文里的 src、zip 条目名）都是不可信数据，
 /// 越出根目录的一律得 null。解析器、阅读器资源服务、图片查看器、合集卷、漫画导入、
-/// 网文插图落盘都走这里；架构守卫 `fushi/test/reader/epub_path_resolution_guard_test.dart`
-/// 禁止书 / 漫画模块以及任何摸到书解压树的文件（白名单外）自己写包含判据——`isWithin(`、
-/// `relative(…)` 后比前导 `..`、按分隔符做前缀比较，不论内联还是分步。
+/// 网文插图落盘都走这里；边界判断本身经 `PathContainment`（storage/path_containment.dart）。
+/// 架构守卫 `fushi/test/reader/epub_path_resolution_guard_test.dart` 在书 / 漫画模块以及
+/// 任何摸到书解压树的文件里禁止路径判别原语本身（`startsWith` / `indexOf` / `isWithin` /
+/// `relative` / `..` 段 / 动态正则…，不论值从哪来），非包含用途逐条登记。
 final class EpubExtractRoot {
   EpubExtractRoot(String directory)
     : directory = p.normalize(directory),
-      _canonical = p.canonicalize(directory);
+      _root = PathContainment.local(directory);
 
   /// 解压根（normalize 形式，保留大小写）。
   final String directory;
 
   /// 越界判据用的根（canonicalize 一次，解压几千个条目时不重复算）。
-  final String _canonical;
+  final PathContainment _root;
 
   /// [href] 对应的根内盘上路径；落到根之外（含根本身）为 null。[href] 相对 [from]
   /// 拼接（OPF 目录、章节所在目录…，与 [directory] 同一参照系），缺省相对解压根。
@@ -45,15 +47,15 @@ final class EpubExtractRoot {
   /// 需要时先过 `normalizeHref`；URL 路径解码后的文件名可能真的含 `#`。
   EpubResolvedPath? resolve(String href, {String? from}) {
     final String joined = p.join(from ?? directory, href);
-    if (!p.isWithin(_canonical, p.canonicalize(joined))) return null;
+    if (!_root.contains(joined)) return null;
     return EpubResolvedPath._(p.normalize(joined));
   }
 
   /// [path] 是否严格落在根之内（不含根本身）。
-  bool contains(String path) => p.isWithin(_canonical, p.canonicalize(path));
+  bool contains(String path) => _root.contains(path);
 
   /// [path] 相对解压根、正斜杠的形式（大小写保留）。这就是解析器资源表
   /// （`EpubBook.resources`）的键的构造方式，资源服务按它回查 OPF 声明的 media-type。
   String relativeHref(EpubResolvedPath path) =>
-      p.relative(path.path, from: directory).replaceAll('\\', '/');
+      _root.segmentsOf(path.path)!.join('/');
 }

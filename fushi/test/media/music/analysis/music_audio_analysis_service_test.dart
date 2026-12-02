@@ -548,23 +548,18 @@ void main() {
         ortPath: () async => null,
         desktop: false,
         threads: 1,
-        download:
-            (
-              Directory dir,
-              List<MusicAnalysisModelFile> files,
-              onProgress,
-            ) async {
-              dir.createSync(recursive: true);
-              for (final MusicAnalysisModelFile f in files) {
-                downloaded.add(f.fileName);
-                final RandomAccessFile raf = File(
-                  p.join(dir.path, f.fileName),
-                ).openSync(mode: FileMode.write);
-                raf
-                  ..truncateSync(f.expectedBytes)
-                  ..closeSync();
-              }
-            },
+        download: (Directory dir, List<MusicAnalysisModelFile> files) async* {
+          dir.createSync(recursive: true);
+          for (final MusicAnalysisModelFile f in files) {
+            downloaded.add(f.fileName);
+            final RandomAccessFile raf = File(
+              p.join(dir.path, f.fileName),
+            ).openSync(mode: FileMode.write);
+            raf
+              ..truncateSync(f.expectedBytes)
+              ..closeSync();
+          }
+        },
       );
       final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
         track('d'),

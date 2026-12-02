@@ -16,6 +16,7 @@ import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 游戏统一刮削弹窗守卫：
 /// 1. 打开即按预填词自动首搜，候选带「源 · ID · 发行日」副行与每行「使用」按钮；
@@ -209,16 +210,11 @@ void main() {
     // 循环让下载/写盘完成，再回 pump 收 UI 帧，直到弹窗关闭。上限给足 250
     // 次（约 5s 真实时间）：批量套件并行抢磁盘时单次写盘可能明显变慢，上限
     // 太紧会偶发超时（本测试首版 50 次在混跑下真踩过）。
-    for (
-      int i = 0;
-      i < 250 && find.byType(GalgameScrapeDialog).evaluate().isNotEmpty;
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => find.byType(GalgameScrapeDialog).evaluate().isEmpty,
+      what: 'find.byType(GalgameScrapeDialog).evaluate().isEmpty',
+    );
     await tester.pumpAndSettle();
 
     expect(
@@ -294,16 +290,11 @@ void main() {
     expect(bgm.searchedNames, <String>['alpha']);
 
     await tester.tap(find.text(t.game_scrape_use));
-    for (
-      int i = 0;
-      i < 250 && find.byType(GalgameScrapeDialog).evaluate().isNotEmpty;
-      i++
-    ) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => find.byType(GalgameScrapeDialog).evaluate().isEmpty,
+      what: 'find.byType(GalgameScrapeDialog).evaluate().isEmpty',
+    );
     await tester.pumpAndSettle();
 
     expect(find.byType(GalgameScrapeDialog), findsNothing);

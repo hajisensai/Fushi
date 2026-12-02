@@ -39,6 +39,8 @@ import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart'
+    show kLocalOnnxSignaturePrefix;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
     show kMangaOcrPipelineRevision;
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
@@ -300,7 +302,7 @@ MangaOcrModelGeneration customMangaOcrGeneration(MangaOcrCustomModelInfo info) {
       ),
     ],
     cacheSignature:
-        'local-onnx-ctc-custom-${info.modelSha256.substring(0, 12)}'
+        '${kLocalOnnxSignaturePrefix}ctc-custom-${info.modelSha256.substring(0, 12)}'
         '${info.dictSha256.substring(0, 12)}-$kMangaOcrPipelineRevision',
     recFileName: kCustomMangaOcrRecFileName,
     recDictFileName: info.storedDictFileName,

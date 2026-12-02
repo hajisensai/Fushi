@@ -16,7 +16,8 @@ import 'package:fushi/src/reader/image_actions_sheet.dart'
 import 'package:fushi/src/reader/masked_illustration_cover.dart'
     show maskedIllustrationCover;
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
-    show ContextMenuTrigger, kReaderMouseLadder;
+    show ContextMenuTrigger;
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show isWindowsPlatform;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -1238,7 +1239,7 @@ Widget _illustrationContextMenu(
             ),
           )
         : null,
-    ladder: kReaderMouseLadder,
+    surface: ShortcutSurface.reader,
     child: child,
   );
 }

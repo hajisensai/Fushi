@@ -56,5 +56,5 @@ class FushiP2p {
   );
 
   /// 原生库版本串。
-  String version() => bindings.fp2p_version().cast<Utf8>().toDartString();
+  String version() => bindings.fp2p_version.fn().cast<Utf8>().toDartString();
 }

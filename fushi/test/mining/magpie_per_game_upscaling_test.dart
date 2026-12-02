@@ -17,6 +17,8 @@ import 'package:fushi/src/mining/magpie_upscaling.dart';
 import 'package:fushi/src/mining/magpie_upscaling_prompt.dart';
 import 'package:fushi/src/mining/magpie_upscaling_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/glass_unwrap.dart';
 
 void main() {
@@ -326,21 +328,12 @@ void main() {
       );
       // 目录名不再在测试里硬编码：从运行期真相源常量读出来，再要求安装脚本用的是
       // 同一个名字。这样「改布局漏改一处」会红，而「改布局两处都改了」不会假红。
-      final String installerSource = await File(
-        'lib/src/mining/galgame_helper_installer.dart',
-      ).readAsString();
-      final RegExp nameLiteral = RegExp(
-        r"kGalgameHelperInstallDirectoryName\s*=\s*'([^']+)'",
+      // 按语法树取常量初值（注释掉的诱饵声明不算）；不是单一字符串常量就 fail。
+      final String bundledDirName = stringValue(
+        DartSource.file(
+          'lib/src/mining/galgame_helper_installer.dart',
+        ).initializer('kGalgameHelperInstallDirectoryName'),
       );
-      final RegExpMatch? match = nameLiteral.firstMatch(installerSource);
-      expect(
-        match,
-        isNotNull,
-        reason:
-            '运行期落点目录名必须仍是单一常量'
-            '（kGalgameHelperInstallDirectoryName）',
-      );
-      final String bundledDirName = match!.group(1)!;
       final String installScript = await File(
         '../native/galgame_hook/tools/install_into_bundle.ps1',
       ).readAsString();

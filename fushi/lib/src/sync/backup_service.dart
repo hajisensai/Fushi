@@ -13,7 +13,9 @@ import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath, kSourceLibrarySftpScheme;
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
+import 'package:fushi/src/sync/backup_srs_merge.dart';
 import 'package:fushi/src/sync/backup_srs_tables.dart';
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart' show SrsMediaStore;
@@ -34,6 +36,7 @@ import 'package:fushi_srs/fushi_srs.dart'
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/download_layout.dart';
@@ -2497,7 +2500,7 @@ class BackupService {
   /// not treated as under `/a/books`.
   static bool _isUnderRoot(String path, String rootNorm) {
     final String pNorm = path.replaceAll(r'\', '/');
-    return pNorm == rootNorm || pNorm.startsWith('$rootNorm/');
+    return pNorm == rootNorm || slashPathUnder(rootNorm, pNorm) != null;
   }
 
   /// Maps [filePath] to its `hoshi_books/<relative-to-root>` archive key and

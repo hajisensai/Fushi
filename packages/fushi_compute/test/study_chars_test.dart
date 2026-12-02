@@ -97,13 +97,25 @@ void main() {
       isEmpty,
     );
     expect(
+      // 偏移倒退：原生返回 INVALID_ARGUMENT，经 NativeCalls.check 抛 NativeCallException（#4727）。
       () => StudyCharsNative.instance.prefixTotals(text, const <int>[5, 2]),
       throwsA(
-        isA<NativeCallException>().having(
-          (NativeCallException e) => e.status,
-          'status',
-          FfiStatus.invalidArgument,
-        ),
+        isA<NativeCallException>()
+            .having(
+              (NativeCallException e) => e.operation,
+              'operation',
+              'ffc_parse_study_char_prefixes',
+            )
+            .having(
+              (NativeCallException e) => e.status,
+              'status',
+              FfiStatus.invalidArgument,
+            )
+            .having(
+              (NativeCallException e) => e.error?.kind,
+              'error.kind',
+              'invalid_argument',
+            ),
       ),
     );
   });

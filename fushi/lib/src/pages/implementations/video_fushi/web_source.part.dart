@@ -405,15 +405,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     _setLoadingPhase(_VideoLoadPhase.connecting);
     _delayMs = row.delayMs;
     _secondaryDelayMs = row.secondaryDelayMs;
-    _playbackSpeed = _readPersistedSpeed();
-    _playbackVolume = _readPersistedVolume();
-    _subtitleStyle = VideoSubtitleStyle.decode(appModel.videoSubtitleStyle);
-    _asbConfig = VideoAsbplayerConfig.decode(appModel.videoAsbplayerConfig);
-    _controlLayoutNotifier.value = appModel.videoControlLayout;
-    _immersiveControlLayoutJson.value =
-        appModel.videoImmersiveControlLayoutJson;
-    _customActionBindingsNotifier.value = appModel.videoCustomActionBindings;
-    _videoFitMode = appModel.videoFitMode;
+    _restorePagePlaybackPreferences();
     // 浏览器共享的站点设置（广告拦截 / 网页深色 / 网站设置）：与 app 内浏览器同一个服务、同一份
     // 偏好，见 `web_video_browser_settings.dart`。与浏览器标签页同法：建 WebView 前先等缓存
     // 引擎进内存（本地反序列化，不等网络），否则首页子资源请求与 documentStart 取的
@@ -1777,7 +1769,7 @@ extension _VideoWebSource on _VideoFushiPageState {
     final ShortcutAction? action = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.video,
+      surface: ShortcutSurface.video,
     );
     if (action == null) return;
     // 网页档里 Esc 归站点自己（关站内弹窗 / 菜单），不当成「退一级」。

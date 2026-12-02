@@ -16,7 +16,6 @@ import 'package:fushi_engine/media/cover_file_writer.dart'
     show CoverImageInvalidException, writeCoverBytesAtomically;
 import 'package:fushi_engine/pdf/pdf_raster.dart';
 import 'package:fushi_engine/pdf/src/pdf_document_open.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:pdfrx_engine/pdfrx_engine.dart';
@@ -238,9 +237,6 @@ class PdfImporter {
           mediaType: kActivityMediaBook,
           title: placed.storedTitle,
           mediaKey: placed.bookKey,
-          dateKey: FushiTimeFormat.dayKey(
-            DateTime.fromMillisecondsSinceEpoch(placed.importedAtMs),
-          ),
           timestampMs: placed.importedAtMs,
         );
       } catch (e) {

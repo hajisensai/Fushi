@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 
 /// 漫画导入失败时抛出的领域异常：非法的 Mokuro 文件夹、路径穿越、缺图等。
@@ -65,12 +66,10 @@ class MangaStorage {
   /// （非已 join 的路径）让调用方既能 `p.joinAll` 落盘（平台分隔符），又能 `'/'.join`
   /// 写进 manga.json 的 `url`（跨平台正斜杠）。
   static List<String> sanitizeRelSegments(String raw) {
-    final List<String> rawSegments = raw.split(RegExp(r'[\\/]+'));
-    for (final String s in rawSegments) {
-      if (s.trim() == '..') {
-        throw MangaImportException('Unsafe manga image path (traversal): $raw');
-      }
+    if (hasParentSegment(raw)) {
+      throw MangaImportException('Unsafe manga image path (traversal): $raw');
     }
+    final List<String> rawSegments = raw.split(RegExp(r'[\\/]+'));
     final List<String> segments = rawSegments
         .where((String s) => s.isNotEmpty && s != '.')
         .map((String s) => safeWindowsFileName(s).trim())
@@ -133,7 +132,7 @@ class MangaStorage {
     while (normalized.startsWith('./')) {
       normalized = normalized.substring(2);
     }
-    if (normalized.toLowerCase().startsWith('$kImagesDirName/')) {
+    if (slashPathUnder(kImagesDirName, normalized.toLowerCase()) != null) {
       return normalized.substring(kImagesDirName.length + 1);
     }
     return normalized;

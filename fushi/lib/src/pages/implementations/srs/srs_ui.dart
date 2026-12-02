@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
@@ -591,27 +592,21 @@ Future<bool> confirmSrsNoteDelete(BuildContext context) =>
       destructive: true,
     );
 
-/// Lapis 里最常用、放在编辑页最前面的字段（其余折进「更多字段」）。
-const List<String> kSrsLapisPrimaryFields = <String>[
-  'Expression',
-  'ExpressionReading',
-  'MainDefinition',
-  'Sentence',
-];
+/// Lapis 里最常用、放在编辑页最前面的字段（其余折进「更多字段」）。由
+/// [FushiFieldRole.lapisEditorPrimary] 派生。
+final List<String> kSrsLapisPrimaryFields = List<String>.unmodifiable(<String>[
+  for (final FushiFieldRole r in FushiFieldRole.values)
+    if (r.lapisEditorPrimary && r.lapisName != null) r.lapisName!,
+]);
 
 /// Fushi 卡片编辑页默认展开的字段（按卡面区块分组显示，其余折进「更多字段」）：
-/// 词条、读音与单词音频、图片、例句（含翻译 / 音频）、主释义。
-const Set<String> kSrsFushiCardPrimaryFields = <String>{
-  'Term',
-  'TermFurigana',
-  'TermReading',
-  'TermAudio',
-  'Media',
-  'Sentence',
-  'SentenceTranslation',
-  'SentenceAudio',
-  'MainDefinition',
-};
+/// 词条、读音与单词音频、图片、例句（含翻译 / 音频）、主释义。由
+/// [FushiFieldRole.fushiCardEditorPrimary] 派生。
+final Set<String> kSrsFushiCardPrimaryFields =
+    Set<String>.unmodifiable(<String>{
+      for (final FushiFieldRole r in FushiFieldRole.values)
+        if (r.fushiCardEditorPrimary) r.fushiCardName,
+    });
 
 /// 旗标值 → 标签（0 = 无旗标；1–7 与 Anki 同序）。
 String srsFlagLabel(int flag) => switch (flag) {

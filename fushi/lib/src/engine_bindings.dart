@@ -4,7 +4,7 @@
 /// 引擎包不依赖 Flutter，它需要的日志、数据根、ffmpeg 平台后端、图片缓存失效、
 /// 调试打印全靠宿主在进程入口装配。与 `installAsrHostBindings()` 同一范式，两者经
 /// [installEntryPointHostBindings] 一起装，**每个** Dart entry point（`main`、
-/// `popupMain`、`secondScreenMain`、`floatingDictMain`）在 `runApp` 前各调一次——
+/// `popupMain`、`secondScreenMain`）在 `runApp` 前各调一次——
 /// Dart 全局按 isolate 隔离，副 FlutterEngine（Android `:popup` / `:second_screen`
 /// 进程）不跑 `main()`，只装在 `main()` 里那些入口就全是未装配的默认值（BUG-4940：
 /// `:popup` 的 `enginePaths` 未装，在线 TTS 兜底取缓存目录即抛，app 外查词永远

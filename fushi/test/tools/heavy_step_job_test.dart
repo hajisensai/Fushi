@@ -15,6 +15,7 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_job.dart';
+import '../helpers/real_until.dart';
 
 bool _alive(int pid) {
   final ProcessResult r = Process.runSync('tasklist', <String>[
@@ -73,9 +74,7 @@ void main() {
       await parent.exitCode.timeout(const Duration(seconds: 30)),
       isNot(0),
     );
-    for (int i = 0; i < 50 && _alive(child); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
+    await untilReal(() => !(_alive(child)), what: '!(_alive(child))');
     expect(_alive(child), isFalse, reason: '步骤留下的子进程没被收掉');
 
     // 关了之后不再接进程，再关一次也没事。

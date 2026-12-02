@@ -32,32 +32,38 @@ enum LegacyTextEncoding { shiftJis, gbk, eucJp, big5 }
 /// 本地多字节编码的探测与解码：一批同源短字节串（如同一个 zip 里没带 UTF-8 标志的条目名）
 /// 走 [decodeBatch]，一整份文本文件走 [decodeDocument]。
 abstract final class LegacyTextDecoder {
-  static ByteBatchDart? _decode;
-  static _LegacyDecodeDocumentDart? _decodeDocument;
+  static NativeFn<ByteBatchDart>? _decode;
+  static NativeFn<_LegacyDecodeDocumentDart>? _decodeDocument;
 
-  static ByteBatchDart _load() {
+  static NativeFn<ByteBatchDart> _load() {
     final FushiCompute compute = FushiCompute.require();
-    // lookup 名写成字符串字面量：verify_abi.sh 从绑定源码抓期望符号集。
+    // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
-      return compute.library.lookupFunction<ByteBatchC, ByteBatchDart>(
+      return NativeFn(
         'ffc_text_legacy_decode',
-        isLeaf: true,
+        (String s) => compute.library.lookupFunction<ByteBatchC, ByteBatchDart>(
+          s,
+          isLeaf: true,
+        ),
       );
     } on ArgumentError catch (e) {
       throw compute.missingSymbols('text', e.message ?? e);
     }
   }
 
-  static _LegacyDecodeDocumentDart _loadDocument() {
+  static NativeFn<_LegacyDecodeDocumentDart> _loadDocument() {
     final FushiCompute compute = FushiCompute.require();
     // 故意不是 leaf 调用：整份文档的解码与输入等长（1 MB 约 55～95 ms），调用方把大输入放
     // 后台 isolate，而 leaf 调用期间线程到不了 safepoint，同一 isolate group 的 GC（含 UI
     // isolate 触发的）要等它返回。输入已拷进原生内存、原生侧不回调 Dart，不需要 leaf。
     try {
-      return compute.library
-          .lookupFunction<_LegacyDecodeDocumentC, _LegacyDecodeDocumentDart>(
-            'ffc_text_decode_document',
-          );
+      return NativeFn(
+        'ffc_text_decode_document',
+        (String s) => compute.library
+            .lookupFunction<_LegacyDecodeDocumentC, _LegacyDecodeDocumentDart>(
+              s,
+            ),
+      );
     } on ArgumentError catch (e) {
       throw compute.missingSymbols('text', e.message ?? e);
     }
@@ -78,7 +84,7 @@ abstract final class LegacyTextDecoder {
   static ({String encoding, String text})? decodeDocument(Uint8List bytes) {
     final int length = bytes.length;
     if (length == 0) return null;
-    final _LegacyDecodeDocumentDart decode = _decodeDocument ??=
+    final NativeFn<_LegacyDecodeDocumentDart> decode = _decodeDocument ??=
         _loadDocument();
     final FushiCompute compute = FushiCompute.require();
     final Pointer<Uint8> input = calloc<Uint8>(length);
@@ -86,8 +92,7 @@ abstract final class LegacyTextDecoder {
     final Pointer<Size> outLen = calloc<Size>();
     try {
       input.asTypedListOutOfLine(length).setAll(0, bytes);
-      final int status = decode(input, length, outPtr, outLen);
-      FushiCompute.require().calls.check('ffc_text_decode_document', status);
+      compute.calls.check(decode, (f) => f(input, length, outPtr, outLen));
       final Pointer<Uint8> out = outPtr.value;
       final int len = outLen.value;
       if (out == nullptr) return null;
@@ -120,11 +125,10 @@ abstract final class LegacyTextDecoder {
   ) {
     final int count = raw.length;
     if (count == 0) return null;
-    final ByteBatchDart decode = _decode ??= _load();
+    final NativeFn<ByteBatchDart> decode = _decode ??= _load();
     return callByteBatch<({LegacyTextEncoding encoding, List<String> texts})>(
       FushiCompute.require(),
       decode,
-      'ffc_text_legacy_decode',
       raw,
       (Uint8List output) {
         final int code = ByteData.sublistView(

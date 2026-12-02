@@ -171,7 +171,6 @@ void main() {
       'lib/src/pages/implementations/dictionary_page_mixin.dart',
       'lib/src/pages/implementations/reader_fushi_page.dart',
       'lib/src/pages/implementations/video_fushi_page.dart',
-      'lib/src/pages/implementations/floating_dict_page.dart',
       'lib/src/models/app_model.dart',
     ];
     for (final site in sites) {

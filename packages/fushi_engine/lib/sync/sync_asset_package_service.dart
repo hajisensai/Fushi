@@ -19,6 +19,7 @@ import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
 /// [SyncAssetPackageService.importLocalAudioPackage] 的解析结果：已解压到本机
@@ -1271,8 +1272,7 @@ Directory _audioBookDir(Directory root, String id, String field) {
   if (name.replaceAll(RegExp(r'[. ]+$'), '').isEmpty) {
     throw FormatException('Invalid package $field: $id');
   }
-  final String rootPath = p.normalize(p.absolute(root.path));
-  if (!p.isWithin(rootPath, p.normalize(p.join(rootPath, name)))) {
+  if (!PathContainment.local(root.path).contains(p.join(root.path, name))) {
     throw FormatException('Invalid package $field: $id');
   }
   return Directory(p.join(root.path, name));
@@ -1287,7 +1287,7 @@ Directory _audioBookDir(Directory root, String id, String field) {
 String _requireSinglePathSegment(String value, String field) {
   if (value.isEmpty ||
       value == '.' ||
-      value == '..' ||
+      hasParentSegment(value) ||
       value.contains('/') ||
       value.contains(r'\') ||
       value.contains('\u0000') ||
@@ -1650,25 +1650,14 @@ Future<void> _extractResourcesInIsolate({
     final InputFileStream input = InputFileStream(packagePath);
     try {
       final Archive archive = ZipDecoder().decodeBuffer(input);
-      final String canonicalRoot = p.canonicalize(targetDirPath);
+      final PathContainment target = PathContainment.local(targetDirPath);
       for (final ArchiveFile file in archive.files) {
         if (!file.isFile) continue;
         final String rawName = file.name.replaceAll(r'\', '/');
-        if (!rawName.startsWith('$prefix/')) continue;
-        final String relativePath = rawName.substring(prefix.length + 1);
-        final String normalizedRelative = p.posix.normalize(relativePath);
-        if (relativePath.isEmpty ||
-            p.posix.isAbsolute(relativePath) ||
-            normalizedRelative == '..' ||
-            normalizedRelative.startsWith('../')) {
-          throw FormatException('Invalid package path: ${file.name}');
-        }
-        final String targetPath = p.normalize(
-          p.join(targetDirPath, normalizedRelative),
-        );
-        final String canonicalTarget = p.canonicalize(targetPath);
-        if (canonicalTarget != canonicalRoot &&
-            !p.isWithin(canonicalRoot, canonicalTarget)) {
+        final String? relativePath = slashPathUnder(prefix, rawName);
+        if (relativePath == null) continue;
+        final String? targetPath = target.untrustedTarget(relativePath);
+        if (targetPath == null) {
           throw FormatException('Invalid package path: ${file.name}');
         }
         File(targetPath).parent.createSync(recursive: true);

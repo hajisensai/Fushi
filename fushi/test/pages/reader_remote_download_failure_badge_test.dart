@@ -23,6 +23,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-1693 批审计 P1（BUG-1561 书侧补齐）：远端书 / 纯 SRT 有声书下载此前挂在书架页
 /// State（`_downloadingBooks`），失败反馈只有一条被 `if (!mounted) return;` 守着的
@@ -194,13 +195,13 @@ void main() {
     // getTemporaryDirectory / 临时文件删除是真实 IO，须在 runAsync 里驱动。
     await tester.runAsync(() async {
       await tester.tap(find.byKey(ValueKey<String>('remote_srt_card_$key')));
-      for (int i = 0; i < 100; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        if (manager.taskFor(taskId)?.status ==
-            InterconnectDownloadStatus.failed) {
-          break;
-        }
-      }
+      await untilReal(
+        () =>
+            manager.taskFor(taskId)?.status ==
+            InterconnectDownloadStatus.failed,
+        what: 'download task $taskId failed',
+        interval: const Duration(milliseconds: 20),
+      );
     });
     await tester.pump();
 

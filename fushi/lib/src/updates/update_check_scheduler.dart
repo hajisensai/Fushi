@@ -66,6 +66,7 @@ class UpdateCheckScheduler {
         UpdateFeedKind.mangaChapter: Duration(hours: 6),
         UpdateFeedKind.mangaExtension: Duration(hours: 24),
         UpdateFeedKind.animeExtension: Duration(hours: 24),
+        UpdateFeedKind.novelExtension: Duration(hours: 24),
         UpdateFeedKind.appRelease: Duration(hours: 24),
       };
 

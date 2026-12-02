@@ -357,11 +357,13 @@ mixin _FushiDbStatistics
     return next.difference(now);
   }
 
+  /// 追加一条活动事件。`date_key` 由 DB 层从 [timestampMs] 经 [statDateKeyOf]
+  /// 派生（统计日，跟随重置整点），与学习段 / 游玩会话同一语义——调用方不传日键，
+  /// 也就没法再按日历日自算一份（BUG-5700）。
   Future<void> addActivityEvent({
     required String eventType,
     required String mediaType,
     required String title,
-    required String dateKey,
     required int timestampMs,
     String? mediaKey,
     int? durationMs,
@@ -371,7 +373,7 @@ mixin _FushiDbStatistics
       eventType: eventType,
       mediaType: mediaType,
       title: title,
-      dateKey: dateKey,
+      dateKey: statDateKeyOf(DateTime.fromMillisecondsSinceEpoch(timestampMs)),
       timestampMs: timestampMs,
       mediaKey: Value(mediaKey),
       durationMs: Value(durationMs),
@@ -403,50 +405,6 @@ mixin _FushiDbStatistics
       query.where((t) => t.dateKey.isBiggerOrEqualValue(fromDateKey));
     }
     return query.get();
-  }
-
-  /// 按 date_key 聚合某类活动（首页热力图/趋势按天消费）：返回每天的字符增量与
-  /// 时长合计，`chars_delta` / `duration_ms` 为 null 记 0。在 SQL 侧先聚合，避免把
-  /// 整表活动行拉进内存再分组。
-  Future<List<(String dateKey, int charsDelta, int durationMs)>>
-  getActivityDailyTotals(String eventType) async {
-    final List<QueryRow> rows = await customSelect(
-      'SELECT date_key, '
-      'COALESCE(SUM(chars_delta), 0) AS chars_total, '
-      'COALESCE(SUM(duration_ms), 0) AS duration_total '
-      'FROM activity_events WHERE event_type = ? GROUP BY date_key',
-      variables: [Variable.withString(eventType)],
-    ).get();
-    return [
-      for (final QueryRow row in rows)
-        (
-          row.read<String>('date_key'),
-          row.read<int>('chars_total'),
-          row.read<int>('duration_total'),
-        ),
-    ];
-  }
-
-  /// 某日某类活动按 title 聚合（首页某天详情消费）：返回每个标题的字符/时长合计，
-  /// 按时长（duration_ms 合计）降序。null 记 0。
-  Future<List<(String title, int charsDelta, int durationMs)>>
-  getActivityTitleTotalsForDay(String eventType, String dateKey) async {
-    final List<QueryRow> rows = await customSelect(
-      'SELECT title, '
-      'COALESCE(SUM(chars_delta), 0) AS chars_total, '
-      'COALESCE(SUM(duration_ms), 0) AS duration_total '
-      'FROM activity_events WHERE event_type = ? AND date_key = ? '
-      'GROUP BY title ORDER BY duration_total DESC',
-      variables: [Variable.withString(eventType), Variable.withString(dateKey)],
-    ).get();
-    return [
-      for (final QueryRow row in rows)
-        (
-          row.read<String>('title'),
-          row.read<int>('chars_total'),
-          row.read<int>('duration_total'),
-        ),
-    ];
   }
 
   // ── 活动事件的删除对称性(P4 B2,2026-08-10 用户拍板) ──────────────
@@ -709,9 +667,15 @@ mixin _FushiDbStatistics
   /// 批量形态（聚合同步首轮要落上万段）：墓碑表与激活 Profile 在事务内各读一次，
   /// upsert 走一次 [batch]，不再逐行跨 isolate 查碑 + 插入。事务内只写段、不写碑，
   /// 所以一次读出的墓碑集合与逐行查询看到的完全相同。
+  ///
+  /// 「更新」按 [storedSyncStampOlderThan] 判、落地戳截到 [capFutureSyncStamp]
+  /// （BUG-3367 毒戳纪律，与聚合同步的并集、备份合并同一口径）：对端的毒戳段压不住
+  /// 本机已有段，本机已存的毒戳段会被下一次正常值盖掉。
   Future<void> upsertStudySegmentsIfNewer(
-    Iterable<StudySegmentsCompanion> rows,
-  ) => transaction(() async {
+    Iterable<StudySegmentsCompanion> rows, {
+    int? nowMs,
+  }) => transaction(() async {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final List<StudySegmentsCompanion> inputs = rows.toList();
     if (inputs.isEmpty) return;
     final int? activeProfileId =
@@ -737,7 +701,11 @@ mixin _FushiDbStatistics
         );
     if (writable.isEmpty) return;
     await batch((Batch b) {
-      for (final StudySegmentsCompanion row in writable) {
+      for (final StudySegmentsCompanion input in writable) {
+        final int incomingAt = input.updatedAt.value;
+        final StudySegmentsCompanion row = input.copyWith(
+          updatedAt: Value(capFutureSyncStamp(incomingAt, nowMs: now)),
+        );
         b.insert(
           studySegments,
           row,
@@ -745,7 +713,7 @@ mixin _FushiDbStatistics
             (old) => row.copyWith(profileId: const Value.absent()),
             target: [studySegments.uid],
             where: (old) =>
-                old.updatedAt.isSmallerThanValue(row.updatedAt.value),
+                storedSyncStampOlderThan(old.updatedAt, incomingAt, nowMs: now),
           ),
         );
       }
@@ -766,20 +734,24 @@ mixin _FushiDbStatistics
     required String mediaKey,
     required int deletedAt,
     int? profileId,
+    int? nowMs,
   }) => transaction(() async {
     final int scope = profileId ?? await resolveActiveProfileId();
-    await upsertStudySegmentTombstone(
+    // 按碑实际存着的删除戳压段：对端的毒戳碑没压过已存碑时不多删，落地时也已截过，
+    // 不会把删除之后才开始的段一并删掉。
+    final int landed = await upsertStudySegmentTombstone(
       mediaKind: mediaKind,
       mediaKey: mediaKey,
       deletedAt: deletedAt,
       profileId: scope,
+      nowMs: nowMs,
     );
     await (delete(studySegments)..where(
           (t) =>
               t.profileId.equals(scope) &
               t.mediaKind.equals(mediaKind) &
               t.mediaKey.equals(mediaKey) &
-              t.startAt.isSmallerThanValue(deletedAt),
+              t.startAt.isSmallerThanValue(landed),
         ))
         .go();
   });
@@ -789,27 +761,6 @@ mixin _FushiDbStatistics
 
   Future<List<StudySegmentTombstoneRow>> getStudySegmentTombstones() =>
       select(studySegmentTombstones).get();
-
-  /// 某媒体种类每个 media_key 的最后一段 end_at（书架 / 视频页「最近阅读 / 观看」
-  /// 时刻；legacy 行的 lastModified 由调用方另并）。被用户删成零值的段
-  /// （[zeroStudySegmentsOnDays]）不算「最近看过」。
-  /// v105：只看当前激活 Profile 的段（B Profile 没看过的，在 B 的书架上就不算
-  /// 「最近看过」）。
-  Future<Map<String, int>> getLatestStudyEndAtByMedia(String mediaKind) async {
-    final int profileId = await resolveActiveProfileId();
-    final List<QueryRow> rows = await customSelect(
-      'SELECT media_key, MAX(end_at) AS last_end FROM study_segments '
-      'WHERE profile_id = ? AND media_kind = ? '
-      'AND (duration_ms > 0 OR chars > 0 OR pages > 0) '
-      'GROUP BY media_key',
-      variables: [Variable.withInt(profileId), Variable.withString(mediaKind)],
-      readsFrom: {studySegments},
-    ).get();
-    return <String, int>{
-      for (final QueryRow row in rows)
-        row.read<String>('media_key'): row.read<int>('last_end'),
-    };
-  }
 
   /// v178：段内查词（`study_segments.lookups`）按（媒体种类, 媒体, 统计日）聚合成与
   /// `lookup_mining_counters` **同形**的行（拍板台 4KOWK3c2mn）。
@@ -1058,13 +1009,32 @@ mixin _FushiDbStatistics
     galgameSources,
   )..where((t) => t.gameId.equals(gameId) & t.source.equals(source))).go();
 
-  /// 落一条游玩会话。返回自增 id。v105：`profile_id` 缺席时盖当前激活 Profile。
-  Future<int> insertGalgameSession(GalgameSessionsCompanion entry) async {
-    final GalgameSessionsCompanion row = entry.profileId.present
-        ? entry
-        : entry.copyWith(profileId: Value(await resolveActiveProfileId()));
-    return into(galgameSessions).insert(row);
-  }
+  /// 落一条游玩会话。返回自增 id。v105：[profileId] 缺省时盖当前激活 Profile。
+  ///
+  /// `date_key` 由 DB 层从 [endMs] 经 [statDateKeyOf] 派生（统计日，跟随重置整点），
+  /// 与学习段（含同一次游玩的 hook 字数段）同一语义：调用方不传日键，同一次游玩的
+  /// 时长与字数不会因一边按日历日、一边按统计日而落到相邻两天（BUG-5700）。
+  Future<int> insertGalgameSession({
+    required String gameId,
+    required int startMs,
+    required int endMs,
+    required int durationSeconds,
+    int? profileId,
+  }) async => into(galgameSessions).insert(
+    GalgameSessionsCompanion.insert(
+      gameId: gameId,
+      startMs: startMs,
+      endMs: endMs,
+      durationSeconds: durationSeconds,
+      dateKey: galgameSessionDateKeyOf(endMs),
+      profileId: Value(profileId ?? await resolveActiveProfileId()),
+    ),
+  );
+
+  /// 游玩会话行的 `date_key`：会话结束时刻所属的统计日。落库与编辑会话
+  /// （[updateStudySession]）共用这一个派生，别处不另算。
+  static String galgameSessionDateKeyOf(int endMs) =>
+      statDateKeyOf(DateTime.fromMillisecondsSinceEpoch(endMs));
 
   /// 某游戏的会话流水，按起始时间倒序（详情页时间线，支持分页）。v105：只看
   /// [profileId]（null = 当前激活 Profile）。
@@ -1169,42 +1139,6 @@ mixin _FushiDbStatistics
       for (final QueryRow row in rows)
         row.read<String>('date_key'): row.read<int>('total_seconds'),
     };
-  }
-
-  /// 全部游戏按天的游玩时长（秒）与会话数。
-  ///
-  /// 游戏统计页与首页汇总只认 [galgameSessions] 事实表；`activity_events` 是时间线，
-  /// 不能反过来充当时长统计投影。返回全部历史日期，读取端按今日/周/月窗口筛选。
-  Future<Map<String, (int totalSeconds, int sessionCount)>>
-  getAllGalgameDailyTotals() async {
-    final int profileId = await resolveActiveProfileId();
-    final List<QueryRow> rows = await customSelect(
-      'SELECT date_key, '
-      'COALESCE(SUM(duration_seconds), 0) AS total_seconds, '
-      'COUNT(*) AS session_count '
-      'FROM galgame_sessions WHERE profile_id = ? GROUP BY date_key',
-      variables: [Variable.withInt(profileId)],
-      readsFrom: {galgameSessions},
-    ).get();
-    return <String, (int, int)>{
-      for (final QueryRow row in rows)
-        row.read<String>('date_key'): (
-          row.read<int>('total_seconds'),
-          row.read<int>('session_count'),
-        ),
-    };
-  }
-
-  /// 某天全部游戏的时长合计（秒），供首页「今日游戏时长」。
-  Future<int> getGalgameSecondsForDay(String dateKey) async {
-    final int profileId = await resolveActiveProfileId();
-    final List<QueryRow> rows = await customSelect(
-      'SELECT COALESCE(SUM(duration_seconds), 0) AS total_seconds '
-      'FROM galgame_sessions WHERE profile_id = ? AND date_key = ?',
-      variables: [Variable.withInt(profileId), Variable.withString(dateKey)],
-      readsFrom: {galgameSessions},
-    ).get();
-    return rows.isEmpty ? 0 : rows.first.read<int>('total_seconds');
   }
 
   /// 首页仪表盘的「数据变了」信号：activity_events / reading_statistics /
@@ -1562,7 +1496,8 @@ mixin _FushiDbStatistics
     }
   });
 
-  /// 取某来源（'book' / 'video'）的全部制卡计数行，供统计页按 dateKey 分桶。
+  /// 取某来源（'book' / 'video'）的全部制卡计数行。统计行读取：生产代码一律经事实面
+  /// （`fushi_stat_fact_reads_via_service`），这里只剩库测试按来源断言用。
   Future<List<MiningStatisticRow>> getMiningStatisticsBySource(
     String sourceType,
   ) => (select(
@@ -1844,8 +1779,8 @@ mixin _FushiDbStatistics
     );
   });
 
-  /// 取某来源（'book' / 'video'）的全部查词/制卡计数行，供统计页汇总 + per-book
-  /// tile 按 title 聚合。
+  /// 取某来源（'book' / 'video'）的全部查词/制卡计数行。统计行读取：生产代码一律经
+  /// 事实面（`fushi_stat_fact_reads_via_service`），这里只剩库测试按来源断言用。
   Future<List<LookupMiningCounterRow>> getLookupMiningCountersBySource(
     String sourceType,
   ) => (select(

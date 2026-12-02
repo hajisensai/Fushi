@@ -75,7 +75,7 @@ int _atLeastOne(int count) => count < 1 ? 1 : count;
 final class TtsSplitNative {
   TtsSplitNative._(this._split);
 
-  final _SplitDart _split;
+  final NativeFn<_SplitDart> _split;
 
   static TtsSplitNative? _instance;
 
@@ -84,12 +84,15 @@ final class TtsSplitNative {
 
   static TtsSplitNative _load() {
     final FushiCompute compute = FushiCompute.require();
-    // lookup 名写成字符串字面量：verify_abi.sh 从绑定源码抓期望符号集。
+    // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
       return TtsSplitNative._(
-        compute.library.lookupFunction<_SplitC, _SplitDart>(
+        NativeFn(
           'ffc_parse_tts_split_utf16',
-          isLeaf: true,
+          (String s) => compute.library.lookupFunction<_SplitC, _SplitDart>(
+            s,
+            isLeaf: true,
+          ),
         ),
       );
     } on ArgumentError catch (e) {
@@ -166,24 +169,26 @@ final class TtsSplitNative {
       breakValues.setAll(0, blockEnds);
       breakValues.setAll(blockEnds.length, sceneBreaks);
 
-      final int status = _split(
-        textPtr,
-        length,
-        rubyPtr,
-        rubies.length,
-        readingPtr,
-        readingsLength,
-        breakPtr,
-        breakCount,
-        maxLength,
-        recordPtr,
-        recordCapacity,
-        poolPtr,
-        poolCapacity,
-        countPtr,
-        poolLengthPtr,
+      FushiCompute.require().calls.check(
+        _split,
+        (f) => f(
+          textPtr,
+          length,
+          rubyPtr,
+          rubies.length,
+          readingPtr,
+          readingsLength,
+          breakPtr,
+          breakCount,
+          maxLength,
+          recordPtr,
+          recordCapacity,
+          poolPtr,
+          poolCapacity,
+          countPtr,
+          poolLengthPtr,
+        ),
       );
-      FushiCompute.require().calls.check('ffc_parse_tts_split_utf16', status);
       final int count = countPtr.value;
       final Int32List records = recordPtr.asTypedListOutOfLine(count * 4);
       final Uint16List pool = poolPtr.asTypedListOutOfLine(poolLengthPtr.value);

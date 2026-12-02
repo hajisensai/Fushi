@@ -100,30 +100,35 @@ typedef _DownsampleDart =
 
 /// native/fushi_compute/src/signal.rs 的 `ffc_signal_*` 绑定（每个库实例 lookup 一次）。
 ///
-/// lookup 名写成字符串字面量：`native/fushi_compute/verify_abi.sh` 从这里抓期望符号集。
+/// 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
 final class _SignalBindings {
   _SignalBindings._(DynamicLibrary lib)
-    : xcorr = lib.lookupFunction<_XcorrC, _XcorrDart>(
+    : xcorr = NativeFn(
         'ffc_signal_xcorr_best_shift',
+        (String s) => lib.lookupFunction<_XcorrC, _XcorrDart>(s),
       ),
-      pcmRms = lib.lookupFunction<_PcmRmsC, _PcmRmsDart>(
+      pcmRms = NativeFn(
         'ffc_signal_pcm_rms_db',
+        (String s) => lib.lookupFunction<_PcmRmsC, _PcmRmsDart>(s),
       ),
-      parseLog = lib.lookupFunction<_ParseLogC, _ParseLogDart>(
+      parseLog = NativeFn(
         'ffc_signal_parse_rms_log',
+        (String s) => lib.lookupFunction<_ParseLogC, _ParseLogDart>(s),
       ),
-      dbToAmp = lib.lookupFunction<_DbToAmpC, _DbToAmpDart>(
+      dbToAmp = NativeFn(
         'ffc_signal_db_to_amplitude',
+        (String s) => lib.lookupFunction<_DbToAmpC, _DbToAmpDart>(s),
       ),
-      downsample = lib.lookupFunction<_DownsampleC, _DownsampleDart>(
+      downsample = NativeFn(
         'ffc_signal_downsample_peaks',
+        (String s) => lib.lookupFunction<_DownsampleC, _DownsampleDart>(s),
       );
 
-  final _XcorrDart xcorr;
-  final _PcmRmsDart pcmRms;
-  final _ParseLogDart parseLog;
-  final _DbToAmpDart dbToAmp;
-  final _DownsampleDart downsample;
+  final NativeFn<_XcorrDart> xcorr;
+  final NativeFn<_PcmRmsDart> pcmRms;
+  final NativeFn<_ParseLogDart> parseLog;
+  final NativeFn<_DbToAmpDart> dbToAmp;
+  final NativeFn<_DownsampleDart> downsample;
 
   static final Expando<_SignalBindings> _cache = Expando<_SignalBindings>();
 
@@ -141,20 +146,20 @@ final class _SignalBindings {
 }
 
 /// 失败时抛带 `ffc_last_error` 原因的异常：参数非法是 [ArgumentError]，其余是 [NativeCallException]。
-void _check(int status, String what) {
+void _check<F extends Object>(NativeFn<F> fn, int Function(F f) invoke) {
   final NativeCallException? failed = FushiCompute.require().calls.failure(
-    what,
-    status,
+    fn,
+    invoke,
   );
-  if (failed != null) _throwFailure(failed, what);
+  if (failed != null) _throwFailure(failed);
 }
 
 /// [_check] 的抛出半边：已经拿到 [failed]（调用点先按自己的失败码分流过）时直接用它，不再读第二次
 /// `ffc_last_error`（读一次就取走）。
-Never _throwFailure(NativeCallException failed, String what) {
+Never _throwFailure(NativeCallException failed) {
   if (failed.status == FfiStatus.invalidArgument) {
     throw ArgumentError(
-      'fushi_compute $what: ${failed.error ?? 'invalid argument'}',
+      'fushi_compute ${failed.operation}: ${failed.error ?? 'invalid argument'}',
     );
   }
   throw failed;
@@ -186,7 +191,8 @@ Pointer<Double> _doublesIn(Arena arena, List<double> values) {
     final Pointer<Int64> shift = arena<Int64>();
     final Pointer<Double> confidence = arena<Double>();
     _check(
-      b.xcorr(
+      b.xcorr,
+      (f) => f(
         _doublesIn(arena, audio),
         audio.length,
         _doublesIn(arena, cue),
@@ -197,7 +203,6 @@ Pointer<Double> _doublesIn(Arena arena, List<double> values) {
         shift,
         confidence,
       ),
-      'ffc_signal_xcorr_best_shift',
     );
     if (hasData.value == 0) return null;
     return (shiftBins: shift.value, confidence: confidence.value);
@@ -222,27 +227,32 @@ Float64List ffcPcmRmsDb(
     final Pointer<Uint8> input = arena<Uint8>(pcm.isEmpty ? 1 : pcm.length);
     if (pcm.isNotEmpty) input.asTypedListOutOfLine(pcm.length).setAll(0, pcm);
     final Pointer<Size> need = arena<Size>();
-    int call(Pointer<Double> out, int cap) => b.pcmRms(
-      input,
-      pcm.length,
-      sampleRate,
-      channels,
-      bitsPerSample,
-      isFloat ? 1 : 0,
-      windowMs,
-      silenceDb,
-      out,
-      cap,
-      need,
-    );
-    final int first = call(nullptr, 0);
-    if (first != FfiStatus.bufferTooSmall) {
-      _check(first, 'ffc_signal_pcm_rms_db');
+    NativeCallException? call(Pointer<Double> out, int cap) =>
+        FushiCompute.require().calls.failure(
+          b.pcmRms,
+          (f) => f(
+            input,
+            pcm.length,
+            sampleRate,
+            channels,
+            bitsPerSample,
+            isFloat ? 1 : 0,
+            windowMs,
+            silenceDb,
+            out,
+            cap,
+            need,
+          ),
+        );
+    final NativeCallException? first = call(nullptr, 0);
+    if (first == null || first.status != FfiStatus.bufferTooSmall) {
+      if (first != null) _throwFailure(first);
       if (need.value == 0) return Float64List(0);
     }
     final int count = need.value;
     final Pointer<Double> out = arena<Double>(count);
-    _check(call(out, count), 'ffc_signal_pcm_rms_db');
+    final NativeCallException? second = call(out, count);
+    if (second != null) _throwFailure(second);
     return Float64List.fromList(out.asTypedListOutOfLine(count));
   }, malloc); // 输入整段拷进来就覆盖，不需要 calloc 先清零（10 s 立体声 float32 = 3.8 MB）。
 }
@@ -268,16 +278,10 @@ Float64List ffcParseRmsLog(
     }
     final Pointer<Pointer<Uint8>> outPtr = arena<Pointer<Uint8>>();
     final Pointer<Size> outLen = arena<Size>();
-    final int status = b.parseLog(
-      input,
-      utf8Bytes.length,
-      silenceDb,
-      outPtr,
-      outLen,
-    );
+
     final NativeCallException? failed = FushiCompute.require().calls.failure(
-      'ffc_signal_parse_rms_log',
-      status,
+      b.parseLog,
+      (f) => f(input, utf8Bytes.length, silenceDb, outPtr, outLen),
     );
     if (failed != null) {
       if (failed.status == FfiStatus.badInput) {
@@ -285,7 +289,7 @@ Float64List ffcParseRmsLog(
           failed.explain('ffmpeg RMS log is not valid UTF-8'),
         );
       }
-      _throwFailure(failed, 'ffc_signal_parse_rms_log');
+      _throwFailure(failed);
     }
     final int bytes = outLen.value;
     if (bytes == 0) return Float64List(0);
@@ -316,7 +320,7 @@ final class FfcEnergyEnvelope implements Finalizable {
     final NativeScratch amp = NativeScratch.fixed((n == 0 ? 1 : n) * 8);
     final Pointer<Double> ptr = amp.pointer.cast<Double>();
     ptr.asTypedListOutOfLine(n).setAll(0, db);
-    _check(b.dbToAmp(ptr, ptr, n), 'ffc_signal_db_to_amplitude');
+    _check(b.dbToAmp, (f) => f(ptr, ptr, n));
     return FfcEnergyEnvelope._(b, amp, n);
   }
 
@@ -340,8 +344,8 @@ final class FfcEnergyEnvelope implements Finalizable {
       final Pointer<Double> out = arena<Double>(count);
       final Pointer<Size> outLen = arena<Size>();
       _check(
-        _b.downsample(amp, n, targetBuckets, percentile, out, count, outLen),
-        'ffc_signal_downsample_peaks',
+        _b.downsample,
+        (f) => f(amp, n, targetBuckets, percentile, out, count, outLen),
       );
       return Float64List.fromList(out.asTypedListOutOfLine(outLen.value));
     });

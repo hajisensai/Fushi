@@ -47,6 +47,7 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_tts.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/real_until.dart';
 
 /// 只覆盖漫画有声路由用到的 AppModel 面：库、数据目录、模块门、只读态。
 class _TtsTestModel extends AppModel {
@@ -452,10 +453,7 @@ void main() {
 
   /// 等到 [condition] 成立（任务 / 队列落盘是真 IO，不能只转微任务）。
   Future<void> until(bool Function() condition) async {
-    for (int i = 0; i < 400 && !condition(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    expect(condition(), isTrue, reason: '等待超时');
+    await untilReal(condition, what: '等待超时');
   }
 
   Matcher failure(int status) => throwsA(

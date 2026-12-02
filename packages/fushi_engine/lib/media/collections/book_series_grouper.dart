@@ -313,6 +313,19 @@ class BookSeriesGrouper {
     final String rawName = '${first.key.seriesTitle}$suffix';
     final String name = '${readableSeriesTitle(first.key.seriesTitle)}$suffix';
     collection ??= playlistByName[name] ?? playlistByName[rawName];
+    final Set<String> removed = await _removedMembers(
+      collection?.name ?? name,
+      collection?.collectionType ?? 'playlist',
+    );
+    // 用户移出过的卷不放回。一卷都放不进去就到此为止——尤其不先建行：用户把系列
+    // 合集移空（行已移空自删、只剩移出墓碑）后再归组，先建行再逐卷跳过会留下一行
+    // 空的规则合集（BUG-5715 复审）。
+    final List<_Member> toAdd = <_Member>[
+      for (final _Volume v in volumes)
+        for (final _Member m in v.members)
+          if (!removed.contains('${m.kind.dbValue}|${m.tombstoneKey}')) m,
+    ];
+    if (toAdd.isEmpty) return null;
     if (collection == null) {
       if (volumes.length < 2) return null;
       for (final String n in <String>{name, rawName}) {
@@ -337,21 +350,14 @@ class BookSeriesGrouper {
       collection = (await _database.getMediaCollectionById(id))!;
       playlistByName[name] = collection;
     }
-    final Set<String> removed = await _removedMembers(collection);
-    bool added = false;
-    for (final _Volume v in volumes) {
-      for (final _Member m in v.members) {
-        if (removed.contains('${m.kind.dbValue}|${m.tombstoneKey}')) continue;
-        await _database.addToCollection(
-          collection.id,
-          m.kind,
-          m.uid,
-          userIntent: false,
-        );
-        added = true;
-      }
+    for (final _Member m in toAdd) {
+      await _database.addToCollection(
+        collection.id,
+        m.kind,
+        m.uid,
+        userIntent: false,
+      );
     }
-    if (!added) return null;
     if (collection.orderUpdatedAt == 0) {
       await _sortMembers(collection.id, groupKey);
     }
@@ -420,12 +426,11 @@ class BookSeriesGrouper {
     return best == null ? null : _database.getMediaCollectionById(best);
   }
 
-  Future<Set<String>> _removedMembers(MediaCollectionRow collection) async {
+  Future<Set<String>> _removedMembers(String name, String type) async {
     final List<CollectionMemberTombstoneRow> rows =
         await (_database.select(_database.collectionMemberTombstones)..where(
               (t) =>
-                  t.collectionName.equals(collection.name) &
-                  t.collectionType.equals(collection.collectionType),
+                  t.collectionName.equals(name) & t.collectionType.equals(type),
             ))
             .get();
     return <String>{

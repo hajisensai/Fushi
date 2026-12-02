@@ -10,6 +10,7 @@ import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 
 import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-1315 的**另一个方向**：放开无线程身份的行时不能连带放开「已选线程」这一支。
 ///
@@ -119,9 +120,7 @@ void main() {
   });
 
   Future<void> waitUntil(bool Function() done) async {
-    for (int i = 0; i < 100 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    await untilReal(done, what: 'done()');
   }
 
   test('已选定引擎线程后，WebSocket 无身份行不得混进浮窗与正式消费面', () async {

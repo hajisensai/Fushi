@@ -27,9 +27,11 @@ typedef OpHandler = Future<Object?> Function(OpArgs args);
 
 /// 一个操作的声明。const、纯数据，CLI 与 app 共用同一个对象。
 ///
-/// 构造期约束（[validateOpSpec]，在 [OpSpec.bind] / 组目录时执行，违反即抛
-/// [ArgumentError]）：
-/// - `inPath` 参数与 [pattern] 的 `:段` 一一对应；参数名不重复；
+/// 构造期约束（[validateOpSpec]，在每个登记入口——[OpSpec.bind] / [bindRoute] /
+/// [bindRaw] / 组目录——执行，违反即抛 [ArgumentError]；全部已声明的 OpSpec 由
+/// `test/ops/op_spec_declarations_guard_test.dart` 逐条过一遍）：
+/// - `inPath` 参数与 [pattern] 的 `:段` 一一对应；参数正式名 + 旧名
+///   （[OpParam.legacyNames]）在同一条声明里全局唯一（[opParamsByWireName]）；
 /// - 名字是地址类（[kAddressParamName]）的参数必须显式选语义角色（[OpParamRole]），
 ///   不许是 `plain`——默认拒绝；
 /// - id 是「装第三方代码」形状（[kCodeInstallOpId]）的操作必须声明 [installsCode]；
@@ -204,6 +206,7 @@ class OpSpec {
         '$id：只有 OpSpec.raw 声明的端点能 bindRaw（JSON 端点不许绕过分发层自己读写 shelf）',
       );
     }
+    validateOpSpec(this);
     return CtlRoute.raw(
       method,
       pattern,
@@ -270,19 +273,34 @@ const Set<OpParamType> _addressCapableTypes = <OpParamType>{
   OpParamType.objectList,
 };
 
+/// [spec] 的参数按「线上收的名字」索引：每个参数的正式名与旧名（[OpParam.legacyNames]）
+/// 都指向它自己。这是参数名唯一的**唯一**判据：同一条声明里正式名 + 旧名必须全局唯一
+/// （含 `inPath` 参数），撞名抛 [ArgumentError]——[validateOpSpec]（登记期）与
+/// [OpArgs.parse]（每次调用）都经这里建表，旧名盖掉别的参数的静默覆盖写不出来。
+Map<String, OpParam> opParamsByWireName(OpSpec spec) {
+  final Map<String, OpParam> byName = <String, OpParam>{};
+  for (final OpParam p in spec.params) {
+    for (final String name in <String>[p.name, ...p.legacyNames]) {
+      final OpParam? clash = byName[name];
+      if (clash == null) {
+        byName[name] = p;
+        continue;
+      }
+      if (name == p.name && clash.name == p.name) {
+        throw ArgumentError('${spec.id}：参数 ${p.name} 重复声明');
+      }
+      throw ArgumentError(
+        '${spec.id}：参数名 $name 撞名（${clash.name} 与 ${p.name} 的正式名 / 旧名）',
+      );
+    }
+  }
+  return byName;
+}
+
 /// [OpSpec] 的构造期约束（见 [OpSpec] 文档）。违反抛 [ArgumentError]。
 void validateOpSpec(OpSpec spec) {
-  final Set<String> names = <String>{};
+  opParamsByWireName(spec);
   for (final OpParam p in spec.params) {
-    if (!names.add(p.name)) {
-      throw ArgumentError('${spec.id}：参数 ${p.name} 重复声明');
-    }
-    // 旧名与别的参数的正式名 / 旧名撞了，[OpArgs.parse] 建映射时会静默覆盖。
-    for (final String legacy in p.legacyNames) {
-      if (!names.add(legacy)) {
-        throw ArgumentError('${spec.id}：参数 ${p.name} 的旧名 $legacy 与别的参数名重复');
-      }
-    }
     if (p.userGate && p.type != OpParamType.boolean) {
       throw ArgumentError('${spec.id}：表态参数 ${p.name} 必须是布尔');
     }
@@ -382,11 +400,10 @@ class OpArgs extends CtlCall {
   /// 带 `spread` 参数的操作按动态键名读 body，顶层的未声明键归进那个参数，不算未知。
   static OpArgs parse(OpSpec spec, CtlCall call, {required bool typedHandler}) {
     final Map<String, OpParam> declared = <String, OpParam>{
-      for (final OpParam p in spec.params)
-        if (!p.inPath) ...<String, OpParam>{
-          p.name: p,
-          for (final String legacy in p.legacyNames) legacy: p,
-        },
+      for (final MapEntry<String, OpParam> e in opParamsByWireName(
+        spec,
+      ).entries)
+        if (!e.value.inPath) e.key: e.value,
     };
     for (final OpParam p in spec.params) {
       for (final String legacy in p.legacyNames) {

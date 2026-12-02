@@ -8,6 +8,9 @@ import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression, PrefixedIdentifier;
+
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/ttf_cmap.dart';
@@ -137,20 +140,22 @@ final apple = CupertinoIcons.chat_bubble;
     });
 
     test('设置分类（SettingsDestination）图标不再直接写 Icons.*', () {
-      final RegExp destIcon = RegExp(
-        r'SettingsDestination\([\s\S]*?\bicon:\s*([^,\n]+)',
-      );
       final List<String> hits = <String>[];
       for (final FileSystemEntity f in Directory(
         'lib/src/settings',
       ).listSync()) {
         if (f is! File || !f.path.endsWith('.dart')) continue;
-        for (final RegExpMatch m in destIcon.allMatches(
-          maskCommentsAndStrings(f.readAsStringSync()),
+        // 按语法树取 SettingsDestination(...) 的 `icon:` 实参（注释里的不算）。
+        for (final Expression dest in callsNamed(
+          DartSource(f.readAsStringSync()).unit,
+          'SettingsDestination',
         )) {
-          final String expr = m.group(1)!.trim();
-          if (RegExp(r'(?<![\w.])Icons\.').hasMatch(expr)) {
-            hits.add('${f.uri.pathSegments.last}: $expr');
+          final Expression? icon = namedArgumentOf(dest, 'icon');
+          if (icon != null &&
+              nodesOf<PrefixedIdentifier>(
+                icon,
+              ).any((PrefixedIdentifier i) => i.prefix.name == 'Icons')) {
+            hits.add('${f.uri.pathSegments.last}: ${icon.toSource()}');
           }
         }
       }

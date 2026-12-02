@@ -261,6 +261,24 @@ FushiToast.show(
       expect(body.contains('sentinel'), isFalse);
     });
 
+    test('返回的体不带注释：注释掉的要求行不能喂绿 contains（复审 #4778）', () {
+      const String src = '''
+  void a() {
+    // _flag = true;
+    /* _flag = true; */
+    final String s = '// kept: string';
+  }
+''';
+      final String body = methodBody(src, 'void a()');
+      expect(body.contains('_flag = true;'), isFalse);
+      expect(body.contains("'// kept: string'"), isTrue, reason: '字符串原样');
+      expect(body.trimRight(), endsWith('}'));
+      final String? named = topLevelFunctionBody(src, 'a');
+      expect(named, isNotNull);
+      expect(named!.contains('_flag = true;'), isFalse);
+      expect(named.contains("'// kept: string'"), isTrue);
+    });
+
     test('单引号串里的花括号不参与配对', () {
       const String src = '''
   void a() {

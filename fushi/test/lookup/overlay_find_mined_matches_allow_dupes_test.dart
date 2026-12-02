@@ -8,6 +8,7 @@ import 'package:fushi/src/platform/desktop/desktop_lifecycle_service.dart';
 import 'package:fushi/src/platform/desktop/desktop_permission_service.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import '../helpers/real_until.dart';
 
 /// 反馈 E0sdqm4h-F / PR #2980 审查：app 外裸 WebView（剪贴板面板 / 瞬态查词窗）点已制卡 ✓
 /// 走 popup.js 页内面板，数据桥是 `findMinedMatches`。此前它不读「允许重复」，与 app 内
@@ -89,10 +90,7 @@ Future<Object?> _ask(_Repo repo, {bool? openChooser}) async {
     },
   );
   expect(handled, isTrue);
-  for (int i = 0; i < 100 && !replied; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  expect(replied, isTrue, reason: '桥必须回包，✓ 不能挂');
+  await untilReal(() => replied, what: '桥必须回包，✓ 不能挂');
   return reply;
 }
 

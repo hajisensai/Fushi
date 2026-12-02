@@ -17,6 +17,7 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/glass_unwrap.dart';
+import '../helpers/pump_real_until.dart';
 
 /// BUG-4496：「整个合集」批量下载只写存储，播放页内存里的字幕列表不会自己变。
 /// 面板必须在每集持久化之后回调，播放页（工作台的订阅方）据此把当前集的新字幕
@@ -140,12 +141,11 @@ void main() {
     expect(tester.widget<FilledButton>(download).onPressed, isNotNull);
     await tester.tap(download);
     // 落盘与解析 cue 是真文件 IO，在 runAsync 里让它们跑完。
-    for (int i = 0; i < 50 && persisted.isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => persisted.isNotEmpty,
+      what: 'persisted.isNotEmpty',
+    );
     await tester.pumpAndSettle();
 
     expect(persisted, hasLength(1));
@@ -219,12 +219,11 @@ void main() {
     expect(appliedLate, isEmpty);
 
     gate.complete();
-    for (int i = 0; i < 50 && appliedLate.isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => appliedLate.isNotEmpty,
+      what: 'appliedLate.isNotEmpty',
+    );
 
     expect(appliedLate, hasLength(1));
     final VideoBookRow? saved = await repo.getByBookUid('video/show-01');
