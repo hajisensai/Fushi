@@ -36,15 +36,21 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5003 条。点号进各自文件。
+> 共 5009 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5797](bugs/BUG-5797-mac-worker-peak-underreported.md) | ✅ | ✅ | 远端 worker 的内存峰值在 macOS 上缺报 / 严重少报，短作业报出几 MB 的假峰值 |
+| [BUG-5796](bugs/BUG-5796-heavy-cache-green-on-changed-tree.md) | ✅ | ✅ | heavy 的绿结果缓存会把运行中被改 / 被删的树记成绿 |
+| [BUG-5791](bugs/BUG-5791-remote-analyze-red-verdict-lost.md) | ✅ | ✅ | 远端跑的 analyze 有 issue 时，结论行「N issues found.」传不回来 |
+| [BUG-5787](bugs/BUG-5787-analyze-split-part-many-roots.md) | ✅ | ✅ | 拆分 analyze 的一份带几十条路径：每条路径各编一遍 fushi_lints 插件、各开一个分析驱动，空等二十多分钟后撞 16 GB 上限 |
 | [BUG-5786](bugs/BUG-5786-secret-files-tracked.md) | ✅ | ✅ | 烘进包的密钥真值经 skip-worktree 被提交进 develop |
+| [BUG-5777](bugs/BUG-5777-analyze-junction-stale-lint-plugin.md) | ✅ | ✅ | 经 analyze junction 跑的 analyze 可能用别的提交编出的 fushi_lints 插件，lint 结论错 |
 | [BUG-5776](bugs/BUG-5776-ffi-error-label-detached-from-lookup.md) | ✅ | ✅ | FFI 报错标签与实际调用的绑定函数分开写，能错配成另一个真实符号 |
 | [BUG-5774](bugs/BUG-5774-ffi-label-not-exported-native-jobs-red.md) | ✅ | ✅ | FFI 报错标签与期望符号集脱节，develop 上全线原生作业变红 |
 | [BUG-5772](bugs/BUG-5772-host-test-libs-hash-labels-not-real-exports.md) | 🚧 | 🚧 | host-test-libs：fushi_compute 校验把哈希绑定的报错标签当成缺失导出（ffc_hash_file / ffc_hash_update） |
 | [BUG-5771](bugs/BUG-5771-path-containment-duplicated-outside-book-guard.md) | 🚧 | 🚧 | 守卫范围外仍有多份手写路径包含判定（_isInside / _within / isWithinOrEqual…） |
+| [BUG-5769](bugs/BUG-5769-wight-mac-worker-low-disk.md) | 🚧 | 🚧 | wight-mac dist worker 空闲磁盘不足，节点长期不健康 |
 | [BUG-5767](bugs/BUG-5767-real-wait-return-exit-budget.md) | 🚧 | ✅ | 测试里以 `return` 跳出（或墙钟出口写在循环体里）的预算封顶真实时钟等待，存量 36 个文件 39 处 |
 | [BUG-5766](bugs/BUG-5766-regex-capture-dart-source-ledger.md) | 🚧 | ✅ | 源码守卫拿正则捕获 Dart 源码原文（非抠值档）存量 136 个测试文件 244 处 |
 | [BUG-5765](bugs/BUG-5765-lints-dynamic-calls-invisible.md) | 🚧 | 🚧 | lints-dynamic-calls-invisible |

@@ -1,6 +1,7 @@
 // tool/test_flow/heavy_history.dart heavyMeasuredBookMb: what a run books
 // once enough runs of its class were measured on this machine.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -230,5 +231,102 @@ void main() {
     // A line from before bookings were measured: bookMb was the class.
     expect(back[1].staticMb, isNull);
     expect(back[1].bookingClassMb, 8192);
+  });
+
+  group('heavyLocalBook: the class, its prior, a run that met the ceiling', () {
+    HeavyHistoryEntry scoped(
+      String? scope,
+      int peakMb, {
+      int? capMb,
+      int? staticMb,
+    }) => HeavyHistoryEntry(
+      at: _now.subtract(const Duration(hours: 1)),
+      kind: 'analyze',
+      label: 'flutter analyze',
+      where: HeavyRanWhere.here,
+      queued: Duration.zero,
+      ran: const Duration(seconds: 300),
+      exitCode: 0,
+      bookMb: 8192,
+      staticMb: staticMb,
+      peakMb: peakMb,
+      capMb: capMb,
+      scope: scope,
+    );
+    HeavyLocalBook book(List<HeavyHistoryEntry> h, {String? scope}) =>
+        heavyLocalBook(
+          h,
+          kind: 'analyze',
+          scope: scope,
+          staticMb: 16384,
+          kindCapMb: 16384,
+          limitMb: 48640,
+          now: _now,
+        );
+
+    test('a part never measured books what the whole package measured, '
+        'not a fixed number', () {
+      final List<HeavyHistoryEntry> whole = <HeavyHistoryEntry>[
+        for (int i = 0; i < kHeavyMeasuredMinSamples; i++)
+          scoped('fushi', 12000),
+      ];
+      final HeavyLocalBook b = book(whole, scope: 'fushi:0123abcd');
+      expect(b.bookMb, heavyPadMb(12000));
+      expect(b.measured, isFalse, reason: 'a prior, not its measurement');
+      expect(b.capMb, 16384);
+      expect(b.why, contains('fushi'));
+    });
+
+    test('the whole kind is the last prior: lines before scopes, whatever '
+        'fixed booking they had', () {
+      final List<HeavyHistoryEntry> old = <HeavyHistoryEntry>[
+        for (int i = 0; i < kHeavyMeasuredMinSamples; i++)
+          scoped(null, 14000, staticMb: 8192),
+      ];
+      expect(book(old, scope: 'fushi:0123abcd').bookMb, heavyPadMb(14000));
+      expect(book(old, scope: 'fushi').bookMb, heavyPadMb(14000));
+    });
+
+    test('a part measured enough books its own p95 + 10%', () {
+      final List<HeavyHistoryEntry> h = <HeavyHistoryEntry>[
+        for (int i = 0; i < kHeavyMeasuredMinSamples; i++)
+          scoped('fushi', 15000),
+        for (int i = 0; i < kHeavyMeasuredMinSamples; i++)
+          scoped('fushi:0123abcd', 7000),
+      ];
+      final HeavyLocalBook b = book(h, scope: 'fushi:0123abcd');
+      expect(b.bookMb, heavyPadMb(7000));
+      expect(b.measured, isTrue);
+    });
+
+    test('nothing measured: the ceiling, no fixed 8 GB', () {
+      expect(
+        book(<HeavyHistoryEntry>[], scope: 'fushi:0123abcd').bookMb,
+        16384,
+      );
+    });
+
+    test('a run that met its ceiling: books past it and is held to the '
+        'machine\'s limit, so the next run finishes and measures', () {
+      final HeavyLocalBook b = book(<HeavyHistoryEntry>[
+        scoped('fushi:0123abcd', 16384, capMb: 16384),
+      ], scope: 'fushi:0123abcd');
+      expect(b.bookMb, heavyPadMb(16384));
+      expect(b.capMb, 48640);
+      expect(b.measured, isTrue, reason: 'checked against the budget');
+      expect(b.why, contains('ceiling'));
+      final HeavyLocalBook below = book(<HeavyHistoryEntry>[
+        scoped('fushi:0123abcd', 9000, capMb: 16384),
+      ], scope: 'fushi:0123abcd');
+      expect(below.capMb, 16384, reason: 'under its ceiling: no escalation');
+    });
+
+    test('capMb survives the file', () {
+      final HeavyHistoryEntry e = scoped('fushi', 16384, capMb: 16384);
+      final HeavyHistoryEntry back = HeavyHistoryEntry.tryParse(
+        jsonEncode(e.toJson()),
+      )!;
+      expect(back.capMb, 16384);
+    });
   });
 }

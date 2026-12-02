@@ -538,18 +538,64 @@ void main() {
       'anything else is output', () {
     expect(distWorkerMemoryLine('$kDistPeakMarker 9876'), (
       peakMb: 9876,
+      peakNone: null,
       overCap: null,
       memShort: null,
+      oomKills: null,
+      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistOverCapMarker 13928 14100'), (
       peakMb: null,
+      peakNone: null,
       overCap: (capMb: 13928, seenMb: 14100),
       memShort: null,
+      oomKills: null,
+      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908 1000 1024'), (
       peakMb: null,
+      peakNone: null,
       overCap: null,
       memShort: (needMb: 9040, availMb: 9908, heldMb: 1000, floorMb: 1024),
+      oomKills: null,
+      killedExit: null,
+    ));
+    expect(distWorkerMemoryLine('$kDistOomKillMarker 2'), (
+      peakMb: null,
+      peakNone: null,
+      overCap: null,
+      memShort: null,
+      oomKills: 2,
+      killedExit: null,
+    ));
+    expect(distWorkerMemoryLine('$kDistKilledMarker 247'), (
+      peakMb: null,
+      peakNone: null,
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: 247,
+    ));
+    // Not sampled is said as such, never as a peak: no measurement.
+    expect(
+      distWorkerMemoryLine('$kDistPeakNoneMarker ended before a second look'),
+      (
+        peakMb: null,
+        peakNone: 'ended before a second look',
+        overCap: null,
+        memShort: null,
+        oomKills: null,
+        killedExit: null,
+      ),
+    );
+    // A 0 (an older sampler, anything) measured nothing: not a sample.
+    expect(distWorkerMemoryLine('$kDistPeakMarker 0'), (
+      peakMb: null,
+      peakNone: 'reported 0 MB',
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908'), isNull);
     expect(distWorkerMemoryLine('$kDistPeakMarker lots'), isNull);
@@ -560,61 +606,37 @@ void main() {
     ).readAsStringSync();
     expect(proc, contains("WP_PEAK='$kDistPeakMarker'"));
     expect(proc, contains("WP_OVER_CAP='$kDistOverCapMarker'"));
+    expect(proc, contains("WP_PEAK_NONE='$kDistPeakNoneMarker'"));
     expect(proc, contains("WP_MEM_SHORT='$kDistMemShortMarker'"));
     expect(proc, contains('WP_MEM_SHORT_EXIT=$kDistMemShortExit'));
+    expect(proc, contains("WP_OOM_KILL='$kDistOomKillMarker'"));
+    expect(proc, contains("WP_KILLED='$kDistKilledMarker'"));
   });
 
-  test('a snapshot\'s worker scripts are known to admit by the machine\'s '
-      'memory by the copy in that snapshot, not by this tool', () async {
-    final String proc = File(
-      kDistWorkerProcPath.substring('fushi/'.length),
-    ).readAsStringSync();
-    expect(distWorkerProcAdmitsMemory(proc), isTrue);
-    expect(
-      distWorkerProcAdmitsMemory(
-        proc.replaceAll(RegExp(r'^WP_MEM_SHORT=.*$', multiLine: true), ''),
-      ),
-      isFalse,
-    );
-
-    final Directory repo = Directory.systemTemp.createTempSync('snap_adm_');
-    addTearDown(() => repo.deleteSync(recursive: true));
-    Future<String> git(List<String> args) async {
-      final ProcessResult r = await Process.run('git', <String>[
-        '-C',
-        repo.path,
-        '-c',
-        'user.name=t',
-        '-c',
-        'user.email=t@t',
-        ...args,
-      ]);
-      expect(r.exitCode, 0, reason: '${r.stderr}');
-      return '${r.stdout}'.trim();
+  test('memBudgetShare: a fraction of the RAM per worker, 3/4 when not '
+      'given, never on the local entry', () {
+    Map<String, Object?> w(Object? share, {String kind = 'ssh-trusted'}) =>
+        <String, Object?>{
+          'name': 'self-linux',
+          'kind': kind,
+          'os': 'linux',
+          if (kind != 'local') 'host': 'fushi@192.168.1.42',
+          if (share != null) 'memBudgetShare': share,
+        };
+    expect(DistWorkerConfig.fromJson(w(null)).memBudgetShare, (num: 3, den: 4));
+    final DistWorkerConfig two = DistWorkerConfig.fromJson(w('2/3'));
+    expect(two.memBudgetShare, (num: 2, den: 3));
+    expect(two.slot(2).memBudgetShare, (num: 2, den: 3));
+    for (final Object bad in <Object>['0/3', '4/3', 'two thirds', 0.66]) {
+      expect(
+        () => DistWorkerConfig.fromJson(w(bad)),
+        throwsA(isA<DistConfigError>()),
+        reason: '$bad',
+      );
     }
-
-    await git(<String>['init', '-q']);
-    final File f = File('${repo.path}/$kDistWorkerProcPath')
-      ..createSync(recursive: true)
-      ..writeAsStringSync("WP_ALIVE='$kDistAliveMarker'\n");
-    await git(<String>['add', '.']);
-    await git(<String>['commit', '-q', '-m', 'old']);
-    final String old = await git(<String>['rev-parse', 'HEAD']);
-    f.writeAsStringSync(proc);
-    await git(<String>['add', '.']);
-    await git(<String>['commit', '-q', '-m', 'new']);
-    final String fresh = await git(<String>['rev-parse', 'HEAD']);
     expect(
-      await distSnapshotAdmitsMemory(repoRoot: repo.path, commit: old),
-      isFalse,
-    );
-    expect(
-      await distSnapshotAdmitsMemory(repoRoot: repo.path, commit: fresh),
-      isTrue,
-    );
-    await expectLater(
-      distSnapshotAdmitsMemory(repoRoot: repo.path, commit: '0' * 40),
-      throwsA(isA<DistWorkerError>()),
+      () => DistWorkerConfig.fromJson(w('2/3', kind: 'local')),
+      throwsA(isA<DistConfigError>()),
     );
   });
 

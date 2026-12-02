@@ -10,16 +10,22 @@
 //    job.localAllowed, remote only if job.remoteAllowed; platform /
 //    capabilities of the unit; remote node's flutterVersion == job's;
 //    job.prepareKey not in node.cannotPrepare; unit not in job.avoid[node];
-//    a free slot (analyze: light lane first, then a regular slot; others:
-//    regular slots only; foreignSlots count as taken); on nodes with a
-//    memBudgetMb: booked (running + foreignBookedMb) + memMb <= budget,
-//    except that an idle node (nothing running, nothing foreign, no busy
-//    remote slot -- a busy slot does not count on a node whose worker
-//    admits by the machine's memory, checksMemory, for a job whose
-//    snapshot's scripts do, workerAdmitsMemory) always admits one task;
-//    a remote node whose worker found the machine short of memory
-//    (memShortWhy) takes nothing until its backoff ends; worktreeExclusive local tasks of the same worktree
-//    never overlap.
+//    on a node with a memBudgetMb, what one batch of the job books there
+//    (SchedJob.memMbOn: what it measured there, else an estimate held to
+//    the budget, so only a measurement can exceed it) within that budget
+//    -- a job past a node's limit cannot run there at all: it is not queued for it, not counted in its
+//    ETA, and every kind of job is judged by this one rule (2026-12-02: a
+//    full analyze booking 14 GB queued for the 10 GB workers as "remote
+//    slots busy" and waited 72 min); a free slot (analyze: light lane first,
+//    then a regular slot; others: regular slots only; foreignSlots count as
+//    taken); booked (running + foreignBookedMb) + memMb <= budget (less
+//    what a reserving job holds here); a remote node whose worker found the
+//    machine short of memory (memShortWhy) takes nothing until its backoff
+//    ends -- memory nobody here booked there (a slot someone else holds) is
+//    the worker's to judge by what the machine has available
+//    (worker_proc.sh wp_mem_admit); worktreeExclusive local tasks of the
+//    same worktree never overlap. [schedWaits] says which of these keeps a
+//    job off each node, for its queued line.
 //  - Fairness: repeatedly pick the job with the fewest running
 //    (non-speculative) batches, then the least pending weight, then the
 //    earliest submission, and give it its best feasible slot. A job no node
@@ -88,8 +94,8 @@ const Duration kSchedReserveAfter = Duration(minutes: 5);
 /// taking first turns the reason into "all slots busy" for a round; had
 /// that reset the clock (2026-11-30, review of #4694), a steady stream of
 /// small jobs kept a big one from ever reserving. A job whose booking is
-/// more than the whole budget is blocked by memory too, so once reserving
-/// it holds others back until the machine drains and it runs alone.
+/// more than the whole budget is never blocked by memory: it cannot run
+/// here at all ([schedWaits] SchedWaitKind.cannot) and reserves nothing.
 int? schedBlockedSince({
   required int? previousUs,
   required bool memoryBlocked,
@@ -376,6 +382,109 @@ Set<String> schedFeasibleNodes(SchedJob job, List<SchedNode> nodes) => <String>{
       n.name,
 };
 
+/// The other machines among [nodes] that could run some pending unit of
+/// [job] at all: healthy, their Flutter known and the job's, and nothing
+/// that does not change by itself keeping the job off ([_nodeBar] with
+/// `now: false`: the job's nodes, its memory measured past the node's
+/// budget, no platform / capability for any unit). What runs there now does
+/// not count. heavy.dart splits a whole-app analyze into parts only when one
+/// part has such a machine (sched_daemon.dart `placeable`): without one the
+/// parts all run here, and each resolves nearly the whole app, together far
+/// more than the one whole run (review of #4794).
+Set<String> schedRemoteCandidates(SchedJob job, List<SchedNode> nodes) =>
+    <String>{
+      for (final SchedNode n in nodes)
+        if (!n.local &&
+            n.healthy &&
+            n.flutterVersion != null &&
+            _nodeBar(job, n, now: false) == null &&
+            job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null))
+          n.name,
+    };
+
+/// What keeps a job off a node now ([schedWaits]).
+enum SchedWaitKind {
+  /// The job leaves the node out: not in its nodes, local or remote not
+  /// allowed. Nothing to say about it in a queued line.
+  excluded,
+
+  /// The node can never run the job as things are: past its memory limit,
+  /// another Flutter, no platform / capability for any pending unit, every
+  /// pending unit failed there.
+  cannot,
+
+  /// Not now: unhealthy, a failed prepare, its Flutter not known yet, every
+  /// slot held by someone else's run, its worker found it short of memory.
+  unavailable,
+
+  /// Every slot (and light lane) taken.
+  slots,
+
+  /// A slot is free but the job's booking does not fit next to what runs.
+  memory,
+
+  /// A run of the same worktree is going on this machine.
+  worktree,
+}
+
+/// Why [job] does not start on [node] now ([schedWaits]).
+class SchedNodeWait {
+  const SchedNodeWait(this.node, this.kind, this.why);
+
+  final String node;
+  final SchedWaitKind kind;
+  final String why;
+}
+
+/// Why job [jobId] of [world] does not start on each node now, by the very
+/// rules [schedPlace] applies -- the daemon's queued line and the
+/// reservation clock read it, so what they say cannot drift from what the
+/// policy does (2026-12-02: they had their own copy, which kept telling a
+/// job past every remote node's limit that the "remote slots" were busy).
+/// A node the job could start on this moment is left out (the job then
+/// waits for its turn, or holds back for a faster node). Empty for an
+/// unknown job.
+List<SchedNodeWait> schedWaits(SchedWorld world, String jobId) {
+  final _Round round = _Round(world, const SchedWorldExtras());
+  _JobState? state;
+  for (final _JobState s in round.states) {
+    if (s.job.id == jobId) state = s;
+  }
+  if (state == null) return const <SchedNodeWait>[];
+  final SchedJob job = state.job;
+  final List<SchedNodeWait> out = <SchedNodeWait>[];
+  for (final SchedNode n in world.nodes) {
+    final String? scope = _scopeBar(job, n);
+    if (scope != null) {
+      out.add(SchedNodeWait(n.name, SchedWaitKind.excluded, scope));
+      continue;
+    }
+    final String? never =
+        _nodeBar(job, n, now: false) ??
+        (job.pending.isEmpty ||
+                job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null)
+            ? null
+            : _unitBar(job, job.pending.first, n));
+    if (never != null) {
+      out.add(SchedNodeWait(n.name, SchedWaitKind.cannot, never));
+      continue;
+    }
+    final String? now = _nodeBar(job, n, now: true);
+    if (now != null) {
+      out.add(SchedNodeWait(n.name, SchedWaitKind.unavailable, now));
+      continue;
+    }
+    final ({SchedWaitKind kind, String why})? slot = _slotBar(
+      job,
+      n,
+      round.runs,
+      round.reservedOn(n, state),
+    );
+    if (slot != null) out.add(SchedNodeWait(n.name, slot.kind, slot.why));
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Feasibility.
 
@@ -387,10 +496,8 @@ int _endUs(SchedRunning r) => r.startedUs + r.estMs * 1000;
 /// Why [node] cannot take any unit of [job]; [now] adds the conditions that
 /// may change by themselves (health, a failed prepare, an unprobed Flutter).
 String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
-  final Set<String>? only = job.nodes;
-  if (only != null && !only.contains(node.name)) return 'not in job nodes';
-  if (node.local && !job.localAllowed) return 'local not allowed';
-  if (!node.local && !job.remoteAllowed) return 'remote not allowed';
+  final String? scope = _scopeBar(job, node);
+  if (scope != null) return scope;
   if (now && !node.healthy) {
     return 'unhealthy${node.unhealthyWhy == null ? '' : ': ${node.unhealthyWhy}'}';
   }
@@ -402,6 +509,8 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
       return 'Flutter $v, job needs ${job.flutterVersion}';
     }
   }
+  final String? limit = _memoryLimitBar(job, node);
+  if (limit != null) return limit;
   final String? key = job.prepareKey;
   if (now && key != null && node.cannotPrepare.contains(key)) {
     return 'cannot prepare $key';
@@ -414,6 +523,28 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   final bool lanes = job.light && node.local && node.lightSlots > 0;
   if (node.slots <= 0 && !lanes) return 'no slots';
   return null;
+}
+
+/// Why [job] leaves [node] out by its own scope (its nodes, local / remote
+/// allowed).
+String? _scopeBar(SchedJob job, SchedNode node) {
+  final Set<String>? only = job.nodes;
+  if (only != null && !only.contains(node.name)) return 'not in job nodes';
+  if (node.local && !job.localAllowed) return 'local not allowed';
+  if (!node.local && !job.remoteAllowed) return 'remote not allowed';
+  return null;
+}
+
+/// Why [node] cannot run any batch of [job] by memory: one batch books more
+/// there ([SchedJob.memMbOn]) than the node's whole budget, its limit. Null
+/// when it fits or the node's RAM is unknown. The one feasibility rule by
+/// memory, for every kind of job and every node, this machine included.
+String? _memoryLimitBar(SchedJob job, SchedNode node) {
+  final int? budget = node.memBudgetMb;
+  if (budget == null) return null;
+  final int need = job.memMbOn(node);
+  if (need <= budget) return null;
+  return 'its limit $budget MB < the $need MB this needs';
 }
 
 /// Why [node] lacks what [unit] itself needs (platform, capabilities).
@@ -467,9 +598,94 @@ class _Run {
 /// A free slot a job may take.
 typedef _Slot = ({int slot, bool light});
 
-/// The slot [job] would take on [node] given [runs], or null when none is
-/// free, memory does not fit (keeping [reservedMb] for others), or a
-/// worktree-exclusive run of the same worktree is on this machine.
+/// Why [job] gets no slot on [node] given [runs] (keeping [reservedMb] of
+/// its memory for others), or null when [_slotFor] has one: a
+/// worktree-exclusive run of the same worktree is on this machine, the
+/// booking does not fit next to what runs there, or every slot is taken.
+/// A job past the node's limit never gets here ([_memoryLimitBar]).
+({SchedWaitKind kind, String why})? _slotBar(
+  SchedJob job,
+  SchedNode node,
+  List<_Run> runs,
+  int reservedMb,
+) {
+  final Set<int> regular = <int>{};
+  final Set<int> lanes = <int>{};
+  int booked = 0;
+  for (final _Run r in runs) {
+    if (r.node == node.name) {
+      (r.light ? lanes : regular).add(r.slot);
+      booked += r.memMb;
+    }
+  }
+  final SchedWorktree? wx = job.worktreeExclusive;
+  if (node.local && wx != null) {
+    for (final _Run r in runs) {
+      if (r.node == node.name && r.worktreeExclusive == wx) {
+        return (
+          kind: SchedWaitKind.worktree,
+          why: 'this worktree already has a run going',
+        );
+      }
+    }
+  }
+  final bool lane =
+      job.light &&
+      node.local &&
+      <int>[
+        for (int i = 0; i < node.lightSlots; i++) kLightSlotBase + i,
+      ].any((int l) => !lanes.contains(l) && !node.foreignLanes.contains(l));
+  final Set<int> busy = node.busySlots;
+  final int free =
+      node.slots -
+      node.foreignSlots -
+      regular.length -
+      busy.where((int i) => !regular.contains(i)).length;
+  if (!lane && free <= 0) {
+    return (kind: SchedWaitKind.slots, why: 'all ${node.slots} slots busy');
+  }
+  final int? budget = node.memBudgetMb;
+  final int need = job.memMbOn(node);
+  if (budget != null &&
+      !schedBudgetFits(
+        node,
+        bookedMb: booked,
+        needMb: need,
+        reservedMb: reservedMb,
+      )) {
+    final int taken = booked + node.foreignBookedMb;
+    return (
+      kind: SchedWaitKind.memory,
+      why:
+          '$taken/$budget MB booked, needs $need MB'
+          '${reservedMb > 0 ? ' ($reservedMb MB held for a job waiting longer)' : ''}',
+    );
+  }
+  return null;
+}
+
+/// Whether a batch booking [needMb] fits [node]'s budget next to the
+/// [bookedMb] this scheduler's tasks book there, what others booked there
+/// ([SchedNode.foreignBookedMb]) and [reservedMb] held for a job waiting
+/// longer. A node without a budget (RAM unknown) always fits. The one
+/// budget rule: the policy's slot choice and the daemon's last check before
+/// starting a local task (sched_daemon.dart _fitsBudget) both ask this.
+/// Slots someone else holds on a remote node carry memory nobody here
+/// booked: the node's worker admits by what the machine really has
+/// (worker_proc.sh wp_mem_admit).
+bool schedBudgetFits(
+  SchedNode node, {
+  required int bookedMb,
+  required int needMb,
+  int reservedMb = 0,
+}) {
+  final int? budget = node.memBudgetMb;
+  return budget == null ||
+      bookedMb + node.foreignBookedMb + needMb <= budget - reservedMb;
+}
+
+/// The slot [job] would take on [node] given [runs], or null when
+/// [_slotBar] says why none.
 _Slot? _slotFor(
   SchedJob job,
   SchedNode node,
@@ -477,41 +693,11 @@ _Slot? _slotFor(
   int reservedMb,
   String? commit,
 ) {
+  if (_slotBar(job, node, runs, reservedMb) != null) return null;
   final Set<int> regular = <int>{};
   final Set<int> lanes = <int>{};
-  int booked = 0;
-  int count = 0;
   for (final _Run r in runs) {
-    if (r.node == node.name) {
-      (r.light ? lanes : regular).add(r.slot);
-      booked += r.memMb;
-      count++;
-    }
-  }
-  final SchedWorktree? wx = job.worktreeExclusive;
-  if (node.local && wx != null) {
-    for (final _Run r in runs) {
-      if (r.node == node.name && r.worktreeExclusive == wx) return null;
-    }
-  }
-  final int? budget = node.memBudgetMb;
-  if (budget != null) {
-    // Slots someone else holds (local foreign, remote busy) carry memory
-    // nobody here booked: the node is not idle while one is taken -- unless
-    // its worker admits by what the machine really has free
-    // (SchedNode.checksMemory), which counts them, and the job's snapshot
-    // carries the scripts that do (SchedJob.workerAdmitsMemory).
-    final bool idle =
-        count == 0 &&
-        node.foreignSlots == 0 &&
-        node.foreignLanes.isEmpty &&
-        node.foreignBookedMb == 0 &&
-        (node.busySlots.isEmpty ||
-            (node.checksMemory && job.workerAdmitsMemory));
-    final bool fits =
-        booked + node.foreignBookedMb + job.memMbOn(node) <=
-        budget - reservedMb;
-    if (!fits && !(idle && reservedMb == 0)) return null;
+    if (r.node == node.name) (r.light ? lanes : regular).add(r.slot);
   }
   if (job.light && node.local) {
     for (int i = 0; i < node.lightSlots; i++) {
@@ -522,13 +708,6 @@ _Slot? _slotFor(
     }
   }
   final Set<int> busy = node.busySlots;
-  if (node.slots -
-          node.foreignSlots -
-          regular.length -
-          busy.where((int i) => !regular.contains(i)).length <=
-      0) {
-    return null;
-  }
   int? first;
   for (int i = 0; i < node.slots; i++) {
     if (regular.contains(i) || busy.contains(i)) continue;
@@ -670,14 +849,17 @@ class _Round {
   final List<_Run> runs;
   final List<_JobState> states;
 
-  /// Local memory [s] must leave free: what reserving jobs hold, minus its
-  /// own and those blocked after it (the earliest blocked goes first).
-  int reservedFor(_JobState s) {
+  /// Memory [s] must leave free on this machine ([local]): what reserving
+  /// jobs hold, minus its own and those blocked after it (the earliest
+  /// blocked goes first). A job past this machine's limit holds nothing: it
+  /// can never run here.
+  int reservedFor(_JobState s, SchedNode local) {
     int sum = 0;
     for (final _JobState r in states) {
       if (!r.reserving || identical(r, s)) continue;
+      if (_memoryLimitBar(r.job, local) != null) continue;
       if (s.reserving && !_blockedBefore(r.job, s.job)) continue;
-      sum += r.job.memMb;
+      sum += r.job.memMbOn(local);
     }
     return sum;
   }
@@ -688,7 +870,7 @@ class _Round {
   }
 
   int reservedOn(SchedNode node, _JobState s) =>
-      node.local ? reservedFor(s) : 0;
+      node.local ? reservedFor(s, node) : 0;
 
   List<SchedUnit> eligibleOn(_JobState s, SchedNode node) => <SchedUnit>[
     for (final SchedUnit u in s.pending)
@@ -933,13 +1115,14 @@ SchedJob _jobWith(
   avoid: j.avoid,
   memMb: j.memMb,
   capMb: j.capMb,
+  memMeasured: j.memMeasured,
+  memScope: j.memScope,
   light: j.light,
   worktreeExclusive: j.worktreeExclusive,
   flutterVersion: j.flutterVersion,
   prepareKey: j.prepareKey,
   blockedSinceUs: j.blockedSinceUs,
   runningUnits: runningUnits,
-  workerAdmitsMemory: j.workerAdmitsMemory,
 );
 
 SchedJob _jobStarted(SchedJob j, SchedPlacement p) {

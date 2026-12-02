@@ -149,6 +149,10 @@ class FakeClient implements SchedClient {
   Future<SchedStatus> status() async => const SchedStatus(<String>[]);
 
   @override
+  Future<List<Set<String>>> placeable(SchedPlaceableRequest request) =>
+      throw UnimplementedError();
+
+  @override
   Future<void> close() async {}
 }
 
