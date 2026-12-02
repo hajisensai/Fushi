@@ -158,6 +158,102 @@ void main() {
       );
     });
 
+    // 「先问长度」协议的唯一入口：容量不够是协议里的正常应答（false，且把这次记下的原因读走），
+    // 成功是 true，其余失败与 check 同一套定性（inputStatuses / path 原样透传）。
+    test('checkFits: bufferTooSmall answers false and drains last_error', () {
+      final _FakeExports fake = _FakeExports();
+      int calls = 0;
+      final NativeFn<_Op> fn = NativeFn<_Op>(
+        'fdemo_fit',
+        (_) => (int x) {
+          calls++;
+          return x;
+        },
+      );
+
+      expect(fake.calls.checkFits(fn, (_Op f) => f(FfiStatus.ok)), isTrue);
+      expect(fake.calls.checkFits(fn, (_Op f) => f(12)), isTrue);
+      expect(calls, 2);
+      expect(fake.stringsFreed, 0, reason: '成功不读 last_error');
+
+      fake.pendingError =
+          '{"kind":"buffer_too_small","message":"need 64","status":-4}';
+      expect(
+        fake.calls.checkFits(fn, (_Op f) => f(FfiStatus.bufferTooSmall)),
+        isFalse,
+      );
+      expect(calls, 3, reason: '只调一次，不自己重试');
+      expect(fake.pendingError, isNull, reason: '容量不够时导出记下的原因要读走');
+      expect(fake.stringsFreed, 1);
+
+      // 下一次失败读到的是它自己的原因，不是上面那条陈旧的。
+      fake.pendingError = '{"kind":"io","message":"disk gone","status":-5}';
+      expect(
+        () => fake.calls.checkFits(
+          fn,
+          (_Op f) => f(FfiStatus.ioError),
+          path: '/tmp/fit.bin',
+        ),
+        throwsA(
+          isA<NativeIoFailure>()
+              .having((NativeIoFailure e) => e.path, 'path', '/tmp/fit.bin')
+              .having(
+                (NativeIoFailure e) => e.operation,
+                'operation',
+                'fdemo_fit',
+              )
+              .having(
+                (NativeIoFailure e) => e.error?.message,
+                'error.message',
+                'disk gone',
+              ),
+        ),
+      );
+    });
+
+    test('checkFits: other failures are classified like check', () {
+      final _FakeExports fake = _FakeExports();
+      final NativeFn<_Op> fn = NativeFn<_Op>(
+        'fdemo_fit',
+        (_) =>
+            (int x) => x,
+      );
+      fake.pendingError =
+          '{"kind":"invalid_argument","message":"bad dims","status":-2}';
+      expect(
+        () => fake.calls.checkFits(
+          fn,
+          (_Op f) => f(FfiStatus.invalidArgument),
+          inputStatuses: const <int>{FfiStatus.invalidArgument},
+        ),
+        throwsA(
+          isA<NativeInputRejected>()
+              .having(
+                (NativeInputRejected e) => e.status,
+                'status',
+                FfiStatus.invalidArgument,
+              )
+              .having(
+                (NativeInputRejected e) => e.error?.message,
+                'error.message',
+                'bad dims',
+              ),
+        ),
+      );
+      expect(
+        () => fake.calls.checkFits(fn, (_Op f) => f(FfiStatus.invalidArgument)),
+        throwsA(isA<ContractError>()),
+      );
+      expect(
+        () => fake.calls.checkFits(fn, (_Op f) => f(FfiStatus.badInput)),
+        throwsA(isA<NativeInputRejected>()),
+      );
+      expect(
+        () => fake.calls.checkFits(fn, (_Op f) => f(FfiStatus.panic)),
+        throwsA(isA<InvariantError>()),
+      );
+    });
+
     test(
       'callBytes copies and frees on success, frees and labels on failure',
       () {
