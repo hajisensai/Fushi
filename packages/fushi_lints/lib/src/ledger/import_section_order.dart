@@ -10,7 +10,10 @@ abstract final class ImportSectionOrder {
 
   /// 挂了插件的全部包（`fushi/` 与 `packages/` 下的纯 Dart 包），整包——`lib/`、
   /// `test/`、`tool/`、`bin/`、`integration_test/` 都管。插件没挂的包（Flutter
-  /// 插件包、`fushi_lints` 自己）不在内；挂载列表变了门会提示这里跟上。
+  /// 插件包、`fushi_lints` 自己）不在内。账本声明了
+  /// [RuleLedger.coversEveryMount]，门（`everyMountScopeProblems`）拿这份清单与各包
+  /// `analysis_options.yaml` 的真实挂载对账：新挂上插件的包没加进来、或这里留着
+  /// 已摘掉插件的包，`tool/gate.dart` 与 `test/allowance_table_test.dart` 都红。
   static const List<String> packages = <String>[
     'fushi/',
     'packages/fushi_anki/',
@@ -36,5 +39,6 @@ abstract final class ImportSectionOrder {
     scope: packages,
     kinds: <String>{outOfSection},
     allowances: <Allowance>[],
+    coversEveryMount: true,
   );
 }
