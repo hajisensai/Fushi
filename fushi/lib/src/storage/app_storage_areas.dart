@@ -128,6 +128,17 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.libraryContent,
   ),
 
+  /// 改下载根时「搬已下载内容」的进行中记录 `<support>/download_root_move.json`
+  /// （`DownloadRootMigrator.move`）：动任何文件之前写下，搬完删掉。中途崩溃留下的由启动时
+  /// `DownloadRootMigrator.recoverInterruptedMove` 按库里的下载根是否已提交续完或撤回。
+  downloadRootMoveJournal(
+    id: 'download_root_move_journal',
+    root: StorageRootId.support,
+    relativePath: 'download_root_move.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// iOS「文件」App 收件箱收进来的文件（拍板台 nLXhu0d7gV，`inbox_imports/<域>/<批次>/`）。
   inboxImports(
     id: 'inbox_imports',

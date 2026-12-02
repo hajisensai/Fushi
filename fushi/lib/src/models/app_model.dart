@@ -6360,6 +6360,17 @@ class AppModel
       // 这一代库走；同一个实例也是各步骤消费端的重试入口（LNReader 面的「状态读取失败 →
       // 重试」），见 [_runHostStep]。
       await _runHostSteps(session);
+      // 上次改下载根「搬已下载内容」中途崩溃：在任何读写下载目录的服务起来之前，按库里的
+      // 下载根是否已提交续完或撤回（[DownloadRootMigrator.recoverInterruptedMove]）。
+      final DownloadRootMoveRecovery? downloadRootRecovery = await session
+          .whileOpen(_downloadRootMigrator().recoverInterruptedMove());
+      if (downloadRootRecovery != null) {
+        ErrorLogService.instance.log(
+          'AppModel.downloadRootMoveRecovery',
+          downloadRootRecovery.toString(),
+          StackTrace.current,
+        );
+      }
       _startLibraryEnrichment(session);
       _installMediaServerRouteFailover(session);
       // 服务器曲目的离线副本（v175）：进程内索引跟着表走，播放项据此换成本地文件。
@@ -9798,8 +9809,12 @@ class AppModel
   Future<bool> downloadRootHasMovableContent() async => _downloadRootMigrator()
       .hasMovableContent(await _effectiveDownloadSaveRoot());
 
-  DownloadRootMigrator _downloadRootMigrator() =>
-      DownloadRootMigrator(database: database);
+  DownloadRootMigrator _downloadRootMigrator() => DownloadRootMigrator(
+    database: database,
+    journal: File(
+      AppStorageArea.downloadRootMoveJournal.pathUnder(_databaseDirectory.path),
+    ),
+  );
 
   /// 设置页的改下载根入口：[newRoot] 空串 = 恢复默认根。
   ///
