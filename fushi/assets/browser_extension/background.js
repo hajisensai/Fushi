@@ -2166,6 +2166,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         connection,
       });
     }
-  })();
+  })().catch((e) => {
+    // catch 分支自身（连接诊断 / 记 perf）再抛时兜底：仍给页面回一个失败结果，消息通道不挂住
+    // （sendResponse 已回过时，重复调用由 Chrome 忽略）。
+    sendResponse({ ok: false, error: String(e) });
+  });
   return true;
 });

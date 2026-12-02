@@ -140,6 +140,11 @@ window.__fushiReportJsError = function(source, message, stack) {
         }
     } catch (_) { /* 上报失败静默，避免二次错误 */ }
 };
+// catch 到的错误值（Error、被 reject 的任意值，含 null / undefined）一律经这里拆出
+// message + stack 再上报：取值规则只写这一处，各 catch 与 unhandledrejection 不各拼一份。
+window.__fushiReportCaughtError = function(source, error) {
+    window.__fushiReportJsError(source, error?.message || String(error), error?.stack || '');
+};
 // 只在真浏览器 / WebView（window.addEventListener 存在）注册全局监听。Node 行为测试
 // harness（vm.runInContext + stub window，无 addEventListener）与任何非浏览器宿主下跳过——
 // __fushiReportJsError 仍已定义（渲染 catch 直接调），只是这里不挂 window 事件，故 popup.js
@@ -160,10 +165,7 @@ window.__fushiReportJsError = function(source, message, stack) {
         window.__fushiReportJsError('window.onerror', message, stack);
     });
     window.addEventListener('unhandledrejection', function(e) {
-        var reason = e && e.reason;
-        var message = (reason && reason.message) ? reason.message : String(reason);
-        var stack = (reason && reason.stack) ? reason.stack : '';
-        window.__fushiReportJsError('unhandledrejection', message, stack);
+        window.__fushiReportCaughtError('unhandledrejection', e?.reason);
     });
 })();
 
@@ -3262,7 +3264,7 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
         try {
             await open(options);
         } catch (e) {
-            window.__fushiReportJsError('secondaryAction', (e && e.message) || String(e), e && e.stack);
+            window.__fushiReportCaughtError('secondaryAction', e);
         }
     };
     let pressTimer = 0;
@@ -10389,7 +10391,7 @@ window.renderPopup = function() {
         kanjiSection = buildKanjiCards();
     } catch (e) {
         console.error('[popup] renderPopup kanji card render failed', e);
-        window.__fushiReportJsError('renderPopup.kanjiCard', (e && e.message) || String(e), e && e.stack);
+        window.__fushiReportCaughtError('renderPopup.kanjiCard', e);
         kanjiSection = null;
     }
 
@@ -10472,7 +10474,7 @@ window.renderPopup = function() {
     } catch (e) {
         // 渲染抛错也发信号让 Dart 翻可见（哪怕内容不全），杜绝永久挂起。
         console.error('[popup] renderPopup first-entry render failed', e);
-        window.__fushiReportJsError('renderPopup.firstEntry', (e && e.message) || String(e), e && e.stack);
+        window.__fushiReportCaughtError('renderPopup.firstEntry', e);
         try { firstEntry?.remove(); } catch (_) { /* partially appended first card */ }
         window._renderedGlossaryCounts = [];
         window._entryDomIndex = [];
@@ -10607,7 +10609,7 @@ window.renderPopup = function() {
                 }
             } catch (e) {
                 console.error('[popup] renderPopup rest-entries render failed', e);
-                window.__fushiReportJsError('renderPopup.restEntries', (e && e.message) || String(e), e && e.stack);
+                window.__fushiReportCaughtError('renderPopup.restEntries', e);
                 // Partial cards cannot satisfy the count/map contract. Remove the
                 // current card and publish only the trustworthy completed prefix.
                 rollbackActiveEntry();
