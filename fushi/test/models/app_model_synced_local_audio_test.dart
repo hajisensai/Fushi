@@ -84,7 +84,8 @@ void main() {
 
   late FushiDatabase db;
   late PreferencesRepository prefs;
-  late Directory libraryDir; // == databaseDirectory，库目录
+  late Directory
+  libraryDir; // == databaseDirectory（support 根）；库副本在它的 local_audio/ 下
   late Directory stagingDir; // 模拟 orchestrator 的 _tempDir，解压落点
   late AppModel appModel;
 
@@ -145,7 +146,7 @@ void main() {
     // (a) path 指向库目录下的 local_audio_*.db，而非 staging 源路径。
     expect(
       p.canonicalize(p.dirname(path)),
-      p.canonicalize(libraryDir.path),
+      p.canonicalize(p.join(libraryDir.path, 'local_audio')),
       reason: 'path 必须重建到库目录',
     );
     expect(p.basename(path), matches(RegExp(r'^local_audio_\d+\.db$')));
@@ -246,7 +247,7 @@ void main() {
     expect(repointed.enabled, isFalse, reason: '保留用户的开关');
     expect(
       p.canonicalize(p.dirname(repointed.path!)),
-      p.canonicalize(libraryDir.path),
+      p.canonicalize(p.join(libraryDir.path, 'local_audio')),
     );
     expect(
       await appModel.isLocalAudioDbAvailable(repointed.path!),

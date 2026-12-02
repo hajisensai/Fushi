@@ -2,10 +2,11 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:fushi_core/fushi_core.dart'
-    show ExternalPath, RootedPath, StorageRootId, StoredPath;
+    show ExternalPath, PathPrefixAlias, RootedPath, StorageRootId, StoredPath;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
@@ -122,8 +123,13 @@ class AndroidLibraryDbWitness {
   ///  - v183 起的逻辑路径（第 3 批 D2）：归 documents / 落选书库根（`androidAltDocuments`）的
   ///    `fushi-root://<根>/<rel>` 直接取 rel（[managedRelativeTail]）；
   ///  - v182 的裸绝对路径与 `fushi-ext:`：只认落在某个候选根 [roots] 之下的，取它相对那个根
-  ///    （最长前缀）的 rel。不在任何候选根下的不是书库证据。
-  static String? libraryRelativeTail(String storedPath, List<String> roots) {
+  ///    （最长前缀）的 rel。不在任何候选根下的不是书库证据。同一处的别名写法按 [aliases]
+  ///    归一（缺省是本宿主的 [AppDatabaseHostContexts.pathAliases]，与开库根表同一份）。
+  static String? libraryRelativeTail(
+    String storedPath,
+    List<String> roots, {
+    List<PathPrefixAlias>? aliases,
+  }) {
     if (storedPath.isEmpty) return null;
     final String? absolute;
     if (StoredPath.isFushiForm(storedPath)) {
@@ -142,9 +148,11 @@ class AndroidLibraryDbWitness {
     }
     String? best;
     String? bestRel;
-    final String target = _canon(absolute);
+    final List<PathPrefixAlias> sameDirectory =
+        aliases ?? AppDatabaseHostContexts.pathAliases;
+    final String target = _canon(absolute, sameDirectory);
     for (final String root in roots) {
-      final String base = _canon(root);
+      final String base = _canon(root, sameDirectory);
       if (base.isEmpty || !target.startsWith('$base/')) continue;
       if (best != null && best.length >= base.length) continue;
       best = base;
@@ -198,15 +206,19 @@ class AndroidLibraryDbWitness {
     return <String>[owned, ...segments.sublist(1)].join('/');
   }
 
-  /// 比较用的规范形：`/` 分隔、去尾 `/`；Android 内部存储 `/data/data/<包名>` 与
-  /// `/data/user/0/<包名>` 是同一处。
-  static String _canon(String path) {
+  /// 比较用的规范形：`/` 分隔、去尾 `/`；同一处的别名写法（Android 内部存储
+  /// `/data/data/<包名>` 与 `/data/user/0/<包名>`）按 [aliases] 换成规范前缀——别名知识只在
+  /// 宿主根表那一份（[AppDatabaseHostContexts.pathAliases]）。
+  static String _canon(String path, List<PathPrefixAlias> aliases) {
     String text = path.replaceAll(r'\', '/');
     while (text.length > 1 && text.endsWith('/')) {
       text = text.substring(0, text.length - 1);
     }
-    if (text.startsWith('/data/data/')) {
-      text = '/data/user/0/${text.substring('/data/data/'.length)}';
+    for (final PathPrefixAlias alias in aliases) {
+      if (text == alias.alias || text.startsWith('${alias.alias}/')) {
+        text = '${alias.canonical}${text.substring(alias.alias.length)}';
+        break;
+      }
     }
     return text;
   }
@@ -237,12 +249,13 @@ class AndroidLibraryDbWitness {
     required Iterable<String> storedPaths,
     required List<String> roots,
     required bool Function(String path) exists,
+    List<PathPrefixAlias>? aliases,
   }) {
     int sampled = 0;
     final List<int> onlyIn = List<int>.filled(roots.length, 0);
     final Set<String> seen = <String>{};
     for (final String stored in storedPaths) {
-      final String? tail = libraryRelativeTail(stored, roots);
+      final String? tail = libraryRelativeTail(stored, roots, aliases: aliases);
       if (tail == null || !seen.add(tail)) continue;
       sampled++;
       final List<String> parts = tail.split('/');

@@ -131,7 +131,6 @@ import 'package:fushi_platform/fushi_platform.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';

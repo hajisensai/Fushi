@@ -93,7 +93,7 @@ enum V183HostStepId {
     'd2/layout_app',
     HostStepSide.app,
     owner: 'D2-app',
-    implemented: false,
+    implemented: true,
   ),
 
   /// v182 服务端目录布局 → 与 app 同布局（词典、互联基目录、下载、本地音频库…；D2-server，§10 Q9）。

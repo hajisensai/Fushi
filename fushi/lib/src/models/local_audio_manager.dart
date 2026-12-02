@@ -30,15 +30,31 @@ class InvalidLocalAudioDbException implements Exception {
       '($sourcePath)';
 }
 
+/// 本地发音库的登记（偏好 `local_audio_dbs` / `audio_source_configs`）与库副本。
+///
+/// 复制模式导入的库副本落在库目录 [libraryDirectory]（`<support>/local_audio/`，
+/// [EngineStorageArea.localAudioLibraries]，与无头服务端 `LocalAudioLibraryStore` 同一个
+/// 落点）；引用模式（BUG-483）指向用户原文件。登记里的 `path` 在库里是逻辑路径，偏好读边界
+/// 已按本机的根解析成本机路径——这里拿到的就是文件位置，不再按文件名倒推（第 3 批 D2）。
 class LocalAudioManager {
   LocalAudioManager({
     required PreferencesRepository prefsRepo,
     required Directory databaseDirectory,
   }) : _prefsRepo = prefsRepo,
-       _databaseDirectory = databaseDirectory;
+       _databaseDirectory = databaseDirectory,
+       libraryDirectory = Directory(
+         EngineStorageArea.localAudioLibraries.pathUnder(
+           databaseDirectory.path,
+         ),
+       );
 
   final PreferencesRepository _prefsRepo;
+
+  /// support 根（跨进程迁移锁在这里）。
   final Directory _databaseDirectory;
+
+  /// 复制模式的库副本目录（[EngineStorageArea.localAudioLibraries]）。
+  final Directory libraryDirectory;
 
   /// 上一次分配的内部副本时间戳。仅用毫秒时间戳做文件名时，连续两次导入若落在
   /// 同一毫秒（在快机器/CI 上很常见）会撞出相同 internalPath → 后一个覆盖前一个，
@@ -87,54 +103,14 @@ class LocalAudioManager {
 
   /// 内部副本命名（[importFile] 生成、[pruneOrphans] 回收的形状）：
   /// `local_audio_<数字标识>.db`（兼容旧时间戳；新文件附加进程 ID）。
-  /// 是判定「可跨机按文件名归一」的唯一真值。
   static final RegExp _internalCopyNamePattern = RegExp(
     r'^local_audio_\d+\.db$',
   );
 
-  /// 同时容忍 `/` 与 `\` 的 basename（不依赖运行平台的 [path.basename] 语义，
-  /// 兼容跨 OS 备份：Windows 备份在 POSIX 机导入时反斜杠也要被切掉）。
-  static String _basenameAnySep(String p) {
-    int cut = -1;
-    for (int i = p.length - 1; i >= 0; i--) {
-      final String c = p[i];
-      if (c == '/' || c == '\\') {
-        cut = i;
-        break;
-      }
-    }
-    return cut < 0 ? p : p.substring(cut + 1);
-  }
-
-  /// [dbPath] 的 basename 是否是内部副本命名。跨机导入后目录前缀是**源机**的，
-  /// 只有文件名可信，故只按 basename 判断（[resolveInternalPath] 据此归一）。
-  static bool isInternalCopyName(String dbPath) =>
-      dbPath.isNotEmpty &&
-      _internalCopyNamePattern.hasMatch(_basenameAnySep(dbPath));
-
-  /// 把一条存储的 localAudio 库路径归一到本机库目录 [dir]：内部副本命名的路径按
-  /// **文件名**重挂到 `<dir>/<basename>`（跨机可移植——丢弃源机绝对前缀，修
-  /// TODO-1171：换机后源机绝对 path 不存在导致本地发音静默消失）；外部引用
-  /// （BUG-483 引用模式，命名不匹配）原样返回（本就无法跨机，保留原值等重指）。
-  ///
-  /// 文件名只是「可能是内部副本」的线索，不是归属证明（BUG-3269）：用户从别的设备
-  /// 拷出 `local_audio_<数字>.db` 放进 Download 再以引用模式选中，旧实现无条件
-  /// 重挂到 `<dir>` 下一个不存在的文件，设置页恒报「不可用」、native 也拿到错路径。
-  /// 所以重挂是「找文件」：`<dir>` 里有这份副本（本机导入 / 还原 / 迁移落地的）就
-  /// 用它；没有而存的路径在本机就是真文件，那就是引用，原样返回；两处都没有才
-  /// 回到 `<dir>` 路径（调用方照常报缺失）。
-  static String resolveInternalPath(String storedPath, String dir) {
-    if (!isInternalCopyName(storedPath)) return storedPath;
-    final String rehomed = path.join(dir, _basenameAnySep(storedPath));
-    if (File(rehomed).existsSync()) return rehomed;
-    return File(storedPath).existsSync() ? storedPath : rehomed;
-  }
-
-  /// 把一个库 entry 转成喂 native 的配置：path 先按 [resolveInternalPath] 归一到
-  /// 本机库目录（内部副本认文件名，跨机安全），sourceOrder 只含**启用**的子来源，
+  /// 把一个库 entry 转成喂 native 的配置：sourceOrder 只含**启用**的子来源，
   /// 按存储顺序（=优先级）。空 sources → 空 order → native 退回全启用自然序。
   LocalAudioDbConfig _configFor(LocalAudioDbEntry e) => LocalAudioDbConfig(
-    path: resolveInternalPath(e.path, _databaseDirectory.path),
+    path: e.path,
     sourceOrder: e.sources
         .where((LocalAudioSourcePref s) => s.enabled)
         .map((LocalAudioSourcePref s) => s.name)
@@ -170,16 +146,6 @@ class LocalAudioManager {
     }
   }
 
-  /// [entries] 的 path 逐条经 [resolveInternalPath] 归一到**本机实际文件位置**。
-  ///
-  /// 存储的 path 可能带源机绝对前缀（Profile 分享 JSON / 备份从别的设备带过来，
-  /// BUG-3702）：互联同步判「本端有没有这份库」、推送时打包文件，都必须看本机
-  /// 真实落点，而不是那串源机路径。
-  List<LocalAudioDbEntry> get entriesOnThisDevice => <LocalAudioDbEntry>[
-    for (final LocalAudioDbEntry e in entries)
-      e.copyWith(path: resolveInternalPath(e.path, _databaseDirectory.path)),
-  ];
-
   Future<void> setEntries(List<LocalAudioDbEntry> input) async {
     // 唯一的登记写入口顺手补内容身份（拍板 pr3481）：调用方从音频源配置重建
     // 条目时手里没有身份（AudioSourceConfig 不带它），这里从进程内缓存取——
@@ -189,11 +155,7 @@ class LocalAudioManager {
       for (final LocalAudioDbEntry e in input)
         isLocalAudioContentId(e.contentId)
             ? e
-            : e.copyWith(
-                contentId: cachedLocalAudioContentId(
-                  resolveInternalPath(e.path, _databaseDirectory.path),
-                ),
-              ),
+            : e.copyWith(contentId: cachedLocalAudioContentId(e.path)),
     ];
     await _prefsRepo.setPref(
       'local_audio_dbs',
@@ -329,12 +291,12 @@ class LocalAudioManager {
     await setEntries(dbs);
   }
 
-  /// 路径是否落在库目录 [_databaseDirectory] 内部（=我们自己复制的内部副本）。
+  /// 路径是否落在库目录 [libraryDirectory] 内部（=我们自己复制的内部副本）。
   /// 引用模式下 entry.path 指向用户原文件，天然落在库目录之外 → 返回 false，
   /// [pruneOrphans] / [remove] 据此跳过删除，绝不动用户原文件。
   bool _isInternalCopy(String dbPath) {
     if (dbPath.isEmpty) return false;
-    final String dir = path.canonicalize(_databaseDirectory.path);
+    final String dir = path.canonicalize(libraryDirectory.path);
     final String parent = path.canonicalize(path.dirname(dbPath));
     return path.equals(dir, parent);
   }
@@ -387,11 +349,9 @@ class LocalAudioManager {
     // Android 主进程与 :popup 可同毫秒复制；数字段附加 pid 隔离两者，
     // 仍满足既有内部副本识别/孤儿清理的 local_audio_\d+.db 契约。
     final String internalName = 'local_audio_$stamp$pid.db';
-    final String internalPath = path.join(
-      _databaseDirectory.path,
-      internalName,
-    );
+    final String internalPath = path.join(libraryDirectory.path, internalName);
     try {
+      await libraryDirectory.create(recursive: true);
       await sourceFile.copy(internalPath);
     } on FileSystemException catch (e) {
       // copy 失败（磁盘满 / 无写权限 / 目录不存在 / 源被占用）：带上真 errno
@@ -420,13 +380,9 @@ class LocalAudioManager {
     final Map<String, String> computed = <String, String>{};
     for (final LocalAudioDbEntry e in entries) {
       if (isLocalAudioContentId(e.contentId) || e.path.isEmpty) continue;
-      final String resolved = resolveInternalPath(
-        e.path,
-        _databaseDirectory.path,
-      );
       // 启动绑定会在库上后台补索引（持写锁）：等它结束再扫，不和它抢锁。
-      await LocalAudioDb.waitForPendingIndexing(resolved);
-      final String? id = await computeLocalAudioContentIdInBackground(resolved);
+      await LocalAudioDb.waitForPendingIndexing(e.path);
+      final String? id = await computeLocalAudioContentIdInBackground(e.path);
       if (id != null) computed[e.path] = id;
     }
     if (computed.isEmpty) return 0;
@@ -451,8 +407,8 @@ class LocalAudioManager {
     return filled;
   }
 
-  /// 删除库目录里所有不被 [keepPaths] 引用的本地音频副本文件
-  /// （只动 `local_audio_*.db` 及其 -wal/-shm 旁文件，绝不碰其它文件，如主库 fushi.db）。
+  /// 删除库目录 [libraryDirectory] 里所有不被 [keepPaths] 引用的本地音频副本文件
+  /// （只动 `local_audio_*.db` 及其 -wal/-shm 旁文件）。
   /// 用于回收"拷贝了但从未持久化"的孤儿文件。
   Future<void> pruneOrphans(Iterable<String> keepPaths) async {
     final List<String> requestedKeep = List<String>.of(keepPaths);
@@ -468,20 +424,15 @@ class LocalAudioManager {
 
   Future<void> _pruneOrphansLocked(Iterable<String> keepPaths) async {
     // 规范化引用路径，避免 Windows 反斜杠 / 正斜杠 + 大小写差异导致误删被引用文件。
-    // 归一后再规范化：跨机导入后 keepPaths 里内部副本仍带**源机**绝对前缀，
-    // 若不归一，本机已落地的同名副本会被判为孤儿误删（TODO-1171 数据丢失）。
     final Set<String> keep = keepPaths
-        .map(
-          (String p) => path.canonicalize(
-            resolveInternalPath(p, _databaseDirectory.path),
-          ),
-        )
+        .where((String p) => p.isNotEmpty)
+        .map(path.canonicalize)
         .toSet();
-    if (!await _databaseDirectory.exists()) return;
+    if (!await libraryDirectory.exists()) return;
     final RegExp namePattern = _internalCopyNamePattern;
-    // BUG-483：本方法只遍历 [_databaseDirectory] 自身、且只匹配 `local_audio_<ts>.db`
+    // BUG-483：本方法只遍历 [libraryDirectory] 自身、且只匹配 `local_audio_<ts>.db`
     // 内部副本命名，故引用模式落在库目录之外的用户原文件天然不会进入此循环、不被回收。
-    await for (final FileSystemEntity entity in _databaseDirectory.list()) {
+    await for (final FileSystemEntity entity in libraryDirectory.list()) {
       if (entity is! File) continue;
       final String name = path.basename(entity.path);
       if (!namePattern.hasMatch(name)) continue; // 只清本地音频副本，跳过 -wal/-shm 和其它文件
@@ -558,16 +509,9 @@ class LocalAudioManager {
     final configs = <LocalAudioDbConfig>[];
     for (final entry in dbs) {
       if (!entry.enabled) continue;
-      // 存在性判定认归一后的本机路径（内部副本按文件名重挂），而非可能来自别机
-      // 的存储 path——否则跨机导入的同名库虽已落地却被判缺失静默跳过（TODO-1171）。
-      final String resolved = resolveInternalPath(
-        entry.path,
-        _databaseDirectory.path,
-      );
-      if (!await File(resolved).exists()) {
+      if (!await File(entry.path).exists()) {
         debugPrint(
-          '[fushi-audio] DB missing, retaining source slot: $resolved'
-          '${resolved == entry.path ? '' : ' (stored: ${entry.path})'}',
+          '[fushi-audio] DB missing, retaining source slot: ${entry.path}',
         );
       }
       // BUG-2265: resolver 的 dbIndex 按启用来源计数，缺失项也必须占位；

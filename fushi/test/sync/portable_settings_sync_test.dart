@@ -53,7 +53,6 @@ void main() {
       // 本机路径
       'download_save_root': 'local path',
       'video_screenshot_directory': 'local path',
-      'app_icon_custom_path': 'local path',
       'data_root': 'local data directory',
       // 窗口 / 平台专属
       'desktop_main_window_width': 'window geometry',

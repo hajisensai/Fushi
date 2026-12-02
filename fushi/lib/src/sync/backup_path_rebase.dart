@@ -1,7 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:fushi/src/models/audio_source_config.dart';
-import 'package:fushi/src/models/local_audio_manager.dart';
+import 'package:path/path.dart' as p;
 
 // 备份导入 / 数据目录迁移共用的路径改写原语（纯函数，不依赖 BackupService 本体）：
 // 存储层的 DataRootMigrator 与同步层的 BackupService 都经这里改写落库路径。
@@ -139,7 +140,7 @@ String joinPrefTag(String tag, String body) =>
 
 /// Re-homes every internal local-audio copy path (`local_audio_<ts>.db`) inside
 /// a stored `local_audio_dbs` pref value onto [newRoot] by FILENAME (see
-/// [LocalAudioManager.resolveInternalPath]), preserving the PrefCodec tag.
+/// [_rehomeLocalAudioCopy]), preserving the PrefCodec tag.
 ///
 /// Import used to rebase by source-root prefix (TODO-941) but (a) that never ran
 /// in production: the pref is PrefCodec-tagged and the old code json-decoded the
@@ -165,7 +166,7 @@ String _rehomeLocalAudioBody(String jsonBody, String newRoot) {
       if (path is! String) return e;
       return <String, dynamic>{
         ...Map<String, dynamic>.from(e),
-        'path': LocalAudioManager.resolveInternalPath(path, newRoot),
+        'path': _rehomeLocalAudioCopy(path, newRoot),
       };
     }).toList();
     return jsonEncode(out);
@@ -196,11 +197,25 @@ String _rehomeAudioConfigsBody(String jsonBody, String newRoot) {
       if (path is! String) return e;
       return <String, dynamic>{
         ...Map<String, dynamic>.from(e),
-        'path': LocalAudioManager.resolveInternalPath(path, newRoot),
+        'path': _rehomeLocalAudioCopy(path, newRoot),
       };
     }).toList();
     return jsonEncode(out);
   } catch (_) {
     return jsonBody; // never throw on a corrupt pref value
   }
+}
+
+/// v182 备份包的本地发音库内部副本（`local_audio_<数字>.db`）按文件名重挂到 [dir]：备份把
+/// 它们平铺在源设备的 support 下，导入时同名放进本机 [dir]。只服务旧包导入（第 3 批
+/// D2-backup 删除这条路径时一并删）；运行期的登记已经是逻辑路径，不再按文件名倒推。
+String _rehomeLocalAudioCopy(String storedPath, String dir) {
+  final int cut = storedPath.lastIndexOf('/') > storedPath.lastIndexOf(r'\')
+      ? storedPath.lastIndexOf('/')
+      : storedPath.lastIndexOf(r'\');
+  final String name = cut < 0 ? storedPath : storedPath.substring(cut + 1);
+  if (!RegExp(r'^local_audio_\d+\.db$').hasMatch(name)) return storedPath;
+  final String rehomed = p.join(dir, name);
+  if (File(rehomed).existsSync()) return rehomed;
+  return File(storedPath).existsSync() ? storedPath : rehomed;
 }

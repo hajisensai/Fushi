@@ -152,6 +152,10 @@ void main() {
         AndroidLibraryDbWitness.libraryRelativeTail(
           '/data/data/app/app_flutter/fushi_books/Bk',
           roots,
+          // 别名知识来自宿主根表（生产缺省 `AppDatabaseHostContexts.pathAliases`）。
+          aliases: const <PathPrefixAlias>[
+            PathPrefixAlias('/data/data/app', '/data/user/0/app'),
+          ],
         ),
         'fushi_books/Bk',
       );

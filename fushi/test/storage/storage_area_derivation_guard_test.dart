@@ -1062,12 +1062,9 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 /// 一个登记过的目录，那是改磁盘布局（并入发版前那一次迁移）。在那之前它们留在存储页的
 /// 「数据库 · 只读」里。
 ///
-/// - `local_audio_library_store.dart` / `local_audio_manager.dart`：
-///   `local_audio_<时间戳>.db`（本地音频库，文件名带导入时间戳；引擎那份落
-///   `<support>/local_audio`，库里存成 `fushi-root://`，不再按文件名找回；app 那份
-///   还在 `<support>` 顶层，外加按库里存的文件名找回它的那一处）。
-/// - `app_icon_preferences.dart`：`<平台 support>/window_icon_<预设>.png`（预设窗口图标的
-///   导出副本，每个预设一个文件）。
+/// - `local_audio_library_store.dart`：`local_audio_<时间戳>.db`（本地音频库，文件名带导入
+///   时间戳；落 `<support>/local_audio`，库里存成 `fushi-root://`，不再按文件名找回；app 的
+///   `LocalAudioManager` 同样落库目录，v182 的顶层副本由 `d2/layout_app` 收进来）。
 /// - `shortcut_icon_sync.dart`：`<平台 support>/shortcut_icon_<内容哈希>.ico`（快捷方式
 ///   图标，按源图内容哈希命名，旧哈希的文件写新文件前清掉）。
 /// - `audio_recorder_enhancement.dart`：`<平台 support>/<字段 key>/audioRecorder[Temp]`
@@ -1086,10 +1083,6 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   'lib/src/creator/enhancements/audio_recorder_enhancement.dart': <String, int>{
     r'${field.uniqueKey}': 2,
   },
-  'lib/src/models/local_audio_manager.dart': <String, int>{
-    r'internalName': 1,
-    r'_basenameAnySep(storedPath)': 1,
-  },
   'lib/src/settings/database_check_action.dart': <String, int>{
     r'databaseCheckBackupFileName(DateTime.now().millisecondsSinceEpoch)': 1,
   },
@@ -1097,9 +1090,6 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   'lib/src/sync/backup_service/srs_restore.part.dart': <String, int>{
     r'rollbackName': 1,
     r"'$rollbackName-$i'": 1,
-  },
-  'lib/src/utils/misc/app_icon_preferences.dart': <String, int>{
-    r'window_icon_$presetKey.png': 1,
   },
   'lib/src/utils/misc/shortcut_icon_sync.dart': <String, int>{r'$name': 1},
 };

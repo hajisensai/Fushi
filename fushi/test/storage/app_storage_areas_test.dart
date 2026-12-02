@@ -485,55 +485,52 @@ void main() {
   });
 
   test('平台 support 目录下每个区域的类目与区域级可删性', () {
-    expect(
-      under(StorageRootId.platformSupport),
-      <String, (StorageCategoryId, StorageEntryDeletability)>{
-        'camera': (StorageCategoryId.cache, StorageEntryDeletability.no),
-        'copyCrop': (StorageCategoryId.cache, StorageEntryDeletability.no),
-        'crop': (StorageCategoryId.cache, StorageEntryDeletability.no),
-        'audioRecorder': (StorageCategoryId.cache, StorageEntryDeletability.no),
-        'imagePicker': (StorageCategoryId.cache, StorageEntryDeletability.no),
-        'visualizer_assets': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'widget_covers': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'anki_mined_expression_cache': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'voice_hook_runtime': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'logs': (StorageCategoryId.database, StorageEntryDeletability.no),
-        'fushi-browser-extension': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'srs_starter_packs': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'shared_preferences.json': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'ankimobile_imported_expressions.json': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        'window_icon_custom.png': (
-          StorageCategoryId.database,
-          StorageEntryDeletability.no,
-        ),
-        // 下载到一半的安装包：安装交接时还要用，不进一键清缓存。
-        'updates': (StorageCategoryId.cache, StorageEntryDeletability.no),
-      },
-    );
+    expect(under(StorageRootId.platformSupport), <
+      String,
+      (StorageCategoryId, StorageEntryDeletability)
+    >{
+      'camera': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      'copyCrop': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      'crop': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      'audioRecorder': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      'imagePicker': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      'visualizer_assets': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'widget_covers': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'anki_mined_expression_cache': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'voice_hook_runtime': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'logs': (StorageCategoryId.database, StorageEntryDeletability.no),
+      'fushi-browser-extension': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'srs_starter_packs': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'shared_preferences.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'ankimobile_imported_expressions.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'window_icons': (StorageCategoryId.database, StorageEntryDeletability.no),
+      // 下载到一半的安装包：安装交接时还要用，不进一键清缓存。
+      'updates': (StorageCategoryId.cache, StorageEntryDeletability.no),
+    });
   });
 
   test('缓存根下登记的区域都是纯缓存', () {

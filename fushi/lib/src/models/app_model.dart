@@ -87,6 +87,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:remove_emoji/remove_emoji.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:fushi/src/utils/misc/app_icon_apply.dart'
+    show reloadAppIconAfterLayoutMove;
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart'
     show systemTtsDictionaryLanguages;
@@ -1551,8 +1553,8 @@ class AppModel
             },
             // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后
             // 新增 / 删除的本地音频库在对端清单与导出里都看不见。
-            // BUG-3702：path 归一到本机落点，别的设备带来的库引用才能按本机文件导出。
-            localAudioEntries: () => localAudioDbsOnThisDevice,
+            // BUG-3702：path 是本机落点（偏好读边界按本机的根解析逻辑路径）。
+            localAudioEntries: () => localAudioDbs,
             localAudioStagingDir: temporaryDirectory,
             onLocalAudioImported: importSyncedLocalAudioDb,
             audioDatabaseRoot: Directory(
@@ -1720,7 +1722,7 @@ class AppModel
     };
     // 本地音频库：itemKey 是内容身份（HBK-AUDIT-022），展示本机这份库的显示名。
     final Map<String, String> localAudioTitles = <String, String>{};
-    for (final LocalAudioDbEntry e in localAudioDbsOnThisDevice) {
+    for (final LocalAudioDbEntry e in localAudioDbs) {
       final String? id = await resolveLocalAudioContentId(e);
       if (id != null) localAudioTitles.putIfAbsent(id, () => e.displayName);
     }
@@ -2142,11 +2144,14 @@ class AppModel
     final Directory animeDownloadsDirectory = await AppPaths.areaDirectory(
       AppStorageArea.animeDownloads,
     );
+    final Directory platformSupportDirectory =
+        await AppPaths.platformSupportRootDirectory();
     final HostStepRunner runner = _hostStepRunnerSlot.obtain(
       session,
       () => buildAppHostStepRunner(
         database: session.database,
         databaseDirectory: _databaseDirectory.path,
+        platformSupportDirectory: platformSupportDirectory.path,
         animeDownloadsDirectory: animeDownloadsDirectory,
         resolveLegacyDownloadBackend: () =>
             _legacyDownloadBackend(session.database),
@@ -2167,6 +2172,11 @@ class AppModel
         failure.error,
         failure.stackTrace,
       );
+    }
+    // `d2/layout_app` 刚把自选窗口图标搬进 `window_icons/`：启动早期（开库之前）按新落点
+    // 读选择时文件还在旧处，这里按新落点重读并重设一次窗口图标。
+    if (report.applied.contains(V183HostStepId.d2LayoutApp)) {
+      unawaited(reloadAppIconAfterLayoutMove());
     }
   }
 
@@ -15163,17 +15173,10 @@ class AppModel
     );
   }
 
-  /// 登记条目 [e]（存储 path）的内容身份：登记里存了就用，否则按本机实际落点现算
-  /// （后台 isolate，带进程内缓存）。文件不在本机也没存身份返回 null。
+  /// 登记条目 [e] 的内容身份：登记里存了就用，否则按本机落点现算（后台 isolate，带
+  /// 进程内缓存）。文件不在本机也没存身份返回 null。
   Future<String?> _localAudioContentIdOf(LocalAudioDbEntry e) =>
-      resolveLocalAudioContentId(
-        e.copyWith(
-          path: LocalAudioManager.resolveInternalPath(
-            e.path,
-            databaseDirectory.path,
-          ),
-        ),
-      );
+      resolveLocalAudioContentId(e);
 
   /// 删掉内容身份为 [contentId] 的所有本地音频登记（含内部副本文件），返回删掉的
   /// 条数。删除墓碑与互联删除端点只认内容身份（HBK-AUDIT-022）：显示名在各端可以
@@ -15890,13 +15893,8 @@ class AppModel
 
   // ── local audio DB (delegated to LocalAudioManager) ─────────────────
 
+  /// 本地发音库登记（`path` 是本机路径：库里存逻辑路径，偏好读边界按本机的根解析）。
   List<LocalAudioDbEntry> get localAudioDbs => _localAudioManager.entries;
-
-  /// [localAudioDbs] 的 path 归一到本机实际文件位置（见
-  /// [LocalAudioManager.entriesOnThisDevice]）。互联同步只认这份：存储 path 可能
-  /// 是别的设备的（BUG-3702）。
-  List<LocalAudioDbEntry> get localAudioDbsOnThisDevice =>
-      _localAudioManager.entriesOnThisDevice;
 
   /// 把外部音频库文件拷进库目录，返回内部副本 entry（不写 prefs、不通知 native）。
   /// 持久化交给后续 [setAudioSourceConfigs]。
@@ -15927,13 +15925,8 @@ class AppModel
     await _localAudioManager.bindForNativeHandler();
   }
 
-  Future<bool> isLocalAudioDbAvailable(String storedPath) async {
-    final String resolved = LocalAudioManager.resolveInternalPath(
-      storedPath,
-      databaseDirectory.path,
-    );
-    return File(resolved).exists();
-  }
+  /// 登记里的 [path]（偏好读边界已解析成本机路径）在本机有没有文件。
+  Future<bool> isLocalAudioDbAvailable(String path) => File(path).exists();
 
   /// 枚举一个本地音频库内的全部子来源名（用于「编辑来源」对话框）。
   Future<List<String>> listLocalAudioSources(String path) =>
@@ -15993,10 +15986,7 @@ class AppModel
       final String? id = available
           ? await resolveLocalAudioContentId(
               LocalAudioDbEntry(
-                path: LocalAudioManager.resolveInternalPath(
-                  stored,
-                  databaseDirectory.path,
-                ),
+                path: stored,
                 displayName: s.displayLabel,
                 contentId: storedId,
               ),
