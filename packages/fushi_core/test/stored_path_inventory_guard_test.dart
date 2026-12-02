@@ -73,13 +73,33 @@ void main() {
                 .converter
           : null;
       if (spec.typed) {
+        // 可空列上 drift 把转换器包一层 null 透传（`NullAwareTypeConverter.wrap`），按行为
+        // 判：读出 StoredPath，哨兵列把空串读成 null。
         expect(
           converter,
-          spec.empty == EmptyStoredPath.sentinel
-              ? isA<OptionalStoredPathConverter>()
-              : isA<StoredPathConverter>(),
+          isA<TypeConverter<Object?, Object?>>(),
           reason: '$name：整值路径列必须用 StoredPath 转换器',
         );
+        final TypeConverter<Object?, Object?> c =
+            converter! as TypeConverter<Object?, Object?>;
+        expect(
+          c.fromSql('fushi-ext:/x'),
+          StoredPath.external('/x'),
+          reason: '$name：整值路径列必须用 StoredPath 转换器',
+        );
+        if (spec.empty == EmptyStoredPath.sentinel) {
+          expect(
+            converter,
+            isA<OptionalStoredPathConverter>(),
+            reason: '$name：空串哨兵列用 OptionalStoredPathConverter',
+          );
+        } else {
+          expect(
+            () => c.fromSql(''),
+            throwsFormatException,
+            reason: '$name：非哨兵列不把空串当「没有」',
+          );
+        }
       } else {
         expect(converter, isNull, reason: '$name：编码 / 条件路径列保持文本');
       }

@@ -307,7 +307,7 @@ class PreferencesRepository extends ChangeNotifier
   /// [UnsupportedError]——视图绝不能改动 App 当前生效的偏好。
   PreferencesRepository.readOnlySnapshot(this._db, Map<String, String> prefs)
     : _readOnly = true,
-      _core = PrefsCore.fixed(prefs);
+      _core = _db.fixedPrefsCore(prefs);
 
   /// true = [PreferencesRepository.readOnlySnapshot] 建的只读视图。
   final bool _readOnly;

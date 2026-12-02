@@ -11,7 +11,10 @@ library;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart'
-    show kLyricsModeBookPrefDbPrefix;
+    show
+        dbSourcePrefKey,
+        kLyricsModeBookPrefDbPrefix,
+        kReaderSourcePersistedKey;
 import 'package:fushi_engine/media/override_title_key.dart';
 import 'package:fushi_engine/media/source_library/book_library_prune.dart'
     show kBookSourceScanIndexPrefKeyPrefix;
@@ -36,6 +39,7 @@ import 'package:fushi/src/models/preference_keys.dart'
         kVideoOrientationPrefKeyPrefix;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
+import 'package:fushi/src/prefs/pref_path_shapes.dart';
 
 /// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
 /// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。随 Profile、进备份、
@@ -50,6 +54,11 @@ const PrefKey<bool> kDesktopCloseToTrayPref = PrefKey<bool>(
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
+  // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
+  // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」
+  // 形状的按 profileUnsynced），只是补上形态。
+  // 下载根两键在 SyncRepository.prefKeyDefs 登记（设备本地）。
+  ..._pathPrefKeyDefs,
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────
   // qBittorrent WebUI 连接配置：{host, port, username, password} JSON，密码明文。
   PrefKey<String>(
@@ -790,5 +799,69 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     suffix: kTrackingSeriesMergeDeclinedPrefSuffix,
     policy: PrefPolicy.local,
     kind: PrefKind.state,
+  ),
+];
+
+/// 路径类偏好的字体键（`src:reader_fushi:<短键>`，经单一编码器 [dbSourcePrefKey] 生成）。
+const List<String> _fontListPrefShortKeys = <String>[
+  'custom_fonts',
+  'app_ui_fonts',
+  'dict_fonts',
+  'video_sub_fonts',
+  'game_lookup_fonts',
+  'floating_lyric_fonts',
+  'srs_card_fonts',
+];
+
+/// 路径类偏好键（下载根两键除外，见 [kAppPrefKeyDefs] 里的说明）。
+final List<PrefKeyDef> _pathPrefKeyDefs = <PrefKeyDef>[
+  PrefKey.untyped(
+    dbSourcePrefKey(kReaderSourcePersistedKey, 'font_catalog'),
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+    pathShape: kFontCatalogPathShape,
+  ),
+  for (final String shortKey in _fontListPrefShortKeys)
+    PrefKey.untyped(
+      dbSourcePrefKey(kReaderSourcePersistedKey, shortKey),
+      policy: PrefPolicy.profile,
+      kind: PrefKind.setting,
+      pathShape: kFontListPathShape,
+    ),
+  PrefKey.untyped(
+    'local_audio_dbs',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+    pathShape: kLocalAudioDbsPathShape,
+  ),
+  PrefKey.untyped(
+    'audio_source_configs',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+    pathShape: kAudioSourceConfigsPathShape,
+  ),
+  PrefKey.untyped(
+    'local_audio_db_path',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+    pathShape: kLocalAudioDbPathShape,
+  ),
+  PrefKey.untyped(
+    'galgame_library',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+    pathShape: kLegacyGalgameLibraryPathShape,
+  ),
+  PrefKey.untyped(
+    'video_remote_subtitle',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+    pathShape: kVideoRemoteSubtitlePathShape,
+  ),
+  PrefKey.untyped(
+    'video_remote_subtitle_files',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+    pathShape: kVideoRemoteSubtitleFilesPathShape,
   ),
 ];
