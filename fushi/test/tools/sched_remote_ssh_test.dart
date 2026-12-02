@@ -19,6 +19,7 @@ import '../../tool/sched/sched_remote_ssh.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/sched/sched_worker_config.dart';
+import '../../tool/sched/sched_worker_scripts.dart';
 
 const String _a = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const String _b = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -43,6 +44,18 @@ final RegExp _tenure = RegExp(r'^\d{8}-\d{6}-[0-9a-f]{4}$');
 final String _slotScript = File(
   'tool/dist_test/worker_slot.sh',
 ).readAsStringSync().replaceAll('\r\n', '\n');
+
+/// develop's worker files as the daemon would hold them.
+final SchedWorkerFiles _files = SchedWorkerFiles(
+  version: 'f' * 40,
+  files: <String, List<int>>{
+    'worker_run.sh': utf8.encode('echo run\n'),
+    'worker_prepare.sh': utf8.encode('echo prepare\n'),
+  },
+);
+
+({SchedWorkerFiles? files, String? why}) _haveFiles() =>
+    (files: _files, why: null);
 
 /// One process the code under test started.
 class _Call {
@@ -202,6 +215,7 @@ void main() {
   SshSchedRemote make(DistWorkerConfig config) => SshSchedRemote(
     config,
     slotScript: _slotScript,
+    workerFiles: _haveFiles,
     start: t.start,
     killTree: (Process p) async => p.kill(),
   );
@@ -845,9 +859,15 @@ void main() {
         'lock', () async {
       await node.ready(1, _snapA, log: log);
       final String tenure = node.tenureOf(1)!;
-      final _Call take = t.calls.first;
+      // develop's worker files go first, under their version; never a
+      // snapshot's own.
+      final String scripts = schedTrustedScriptsDir(_files.version);
+      final _Call install = t.calls.first;
+      expect(install.stdin, schedTrustedInstallScript(_files));
+      final _Call take = t.calls[1];
       expect(take.remote, contains('fushi-dist/work-2'));
       expect(take.remote, contains('bash -s -- take'));
+      expect(take.remote, contains('DIST_SCRIPTS=$scripts '));
       expect(take.remote, endsWith('$tenure 0'));
       expect(take.stdin, _slotScript);
       expect(t.pushes.single.args, contains('me@mac:fushi-dist/work-2'));
@@ -860,6 +880,8 @@ void main() {
         (_Call c) => !c.isGit && c.remote.contains('worker_prepare.sh'),
       );
       expect(prepare.remote, contains("HTTPS_PROXY='http://p:1'"));
+      expect(prepare.remote, contains('bash $scripts/worker_prepare.sh'));
+      expect(prepare.remote, contains('DIST_CHECKOUT="\$HOME"/'));
       expect(prepare.remote, contains('DIST_NATIVE_PEER="\$HOME"/'));
       expect(node.runsItests, isTrue);
 
@@ -871,7 +893,10 @@ void main() {
         onLine: (_) {},
         log: log,
       );
-      expect(t.calls.last.remote, contains('worker_run.sh itest'));
+      expect(
+        t.calls.last.remote,
+        contains('bash $scripts/worker_run.sh itest'),
+      );
       expect(t.calls.last.remote, contains(tenure));
 
       // The ceiling goes to the worker; what its work took comes back and
@@ -908,7 +933,7 @@ void main() {
         t.calls.last.remote,
         contains(
           'DIST_MEM_CAP_MB=13928 DIST_MEM_NEED_MB=9984 '
-          'DIST_MEM_FLOOR_MB=2048 bash',
+          'DIST_MEM_FLOOR_MB=2048 DIST_CHECKOUT=',
         ),
       );
       expect(capped.peakMb, 14100);
@@ -971,6 +996,43 @@ void main() {
       expect(p.unhealthyWhy, isNull);
     });
 
+    test('a trusted worker that lacks what its prepare needs, or a daemon '
+        'without develop\'s worker files, is no place to run', () async {
+      t.reply = (_Call c) =>
+          _ok('flutter=3.50.0\nfree_disk_gb=300\nprepare_missing=python\n');
+      expect(
+        (await node.probe()).unhealthyWhy,
+        contains('missing python, which its worker_prepare.sh needs'),
+      );
+
+      final SshSchedRemote bare = SshSchedRemote(
+        mac,
+        slotScript: _slotScript,
+        workerFiles: () => (files: null, why: 'develop unreachable'),
+        start: t.start,
+        killTree: (Process p) async => p.kill(),
+      );
+      t.reply = (_Call c) => _ok('flutter=3.50.0\nfree_disk_gb=300\n');
+      expect(
+        (await bare.probe()).unhealthyWhy,
+        contains('develop unreachable'),
+      );
+      t.calls.clear();
+      t.reply = trusted;
+      await expectLater(
+        bare.ready(0, _snapA, log: log),
+        throwsA(
+          isA<SchedRemoteFailure>().having(
+            (SchedRemoteFailure f) => '$f',
+            'text',
+            contains('a snapshot\'s own are never run'),
+          ),
+        ),
+      );
+      // Nothing was taken, pushed or run.
+      expect(t.calls, isEmpty);
+    });
+
     test(
       'probe with executables sends worker_slot.sh and asks `exes`',
       () async {
@@ -1015,6 +1077,7 @@ void main() {
     final List<SchedRemote> nodes = createSchedRemotes(
       config.absolute.path,
       slotScript: _slotScript,
+      workerFiles: _haveFiles,
     );
     expect(nodes.map((SchedRemote n) => '${n.name}:${n.slots}'), <String>[
       'mac:3',
@@ -1024,12 +1087,17 @@ void main() {
       () => createSchedRemotes(
         '${dir.absolute.path}/missing.json',
         slotScript: _slotScript,
+        workerFiles: _haveFiles,
       ),
       throwsFormatException,
     );
     config.writeAsStringSync('{"workers": [{"name": "x"}]}');
     expect(
-      () => createSchedRemotes(config.absolute.path, slotScript: _slotScript),
+      () => createSchedRemotes(
+        config.absolute.path,
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+      ),
       throwsFormatException,
     );
   });
@@ -1077,6 +1145,7 @@ void main() {
     final SchedRemote linux = createSchedRemotes(
       config.path,
       slotScript: loaded.slotScript,
+      workerFiles: _haveFiles,
       start: t.start,
       killTree: (Process p) async => p.kill(),
     ).single;
@@ -1089,7 +1158,11 @@ void main() {
     // Relative paths are refused, not resolved against the cwd.
     expect(() => SchedResources.load('tool'), throwsStateError);
     expect(
-      () => createSchedRemotes('workers.local.json', slotScript: _slotScript),
+      () => createSchedRemotes(
+        'workers.local.json',
+        slotScript: _slotScript,
+        workerFiles: _haveFiles,
+      ),
       throwsFormatException,
     );
   });

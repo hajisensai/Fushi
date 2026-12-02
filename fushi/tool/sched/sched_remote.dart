@@ -39,6 +39,8 @@ class SchedProbe {
     this.why,
     this.executables,
     this.scripts,
+    this.prepareMissing,
+    this.workerScriptsWhy,
   });
 
   /// ssh answered.
@@ -72,6 +74,17 @@ class SchedProbe {
   /// sched_worker_scripts.dart); null for a trusted worker.
   final SchedWorkerScripts? scripts;
 
+  /// What the worker's worker_prepare.sh needs that the machine lacks
+  /// (`prepare_missing`: `python`), null when nothing or not reported. Every
+  /// job is prepared first, so such a node takes no work (2026-12-02:
+  /// wight-win, without python, failed every prepare at "vendored
+  /// binaries" and was handed one after another).
+  final String? prepareMissing;
+
+  /// Non-null: a trusted worker the daemon cannot give develop's worker
+  /// scripts yet (it has not read them); says why.
+  final String? workerScriptsWhy;
+
   /// The reason this node takes no work, or null when it may.
   String? get unhealthyWhy {
     if (!reachable) return 'unreachable${why == null ? '' : ': $why'}';
@@ -83,6 +96,11 @@ class SchedProbe {
       return 'only $free GB free disk (needs $min)';
     }
     if (flutterVersion == null) return 'Flutter version unknown';
+    final String? missing = prepareMissing;
+    if (missing != null) {
+      return 'missing $missing, which its worker_prepare.sh needs';
+    }
+    if (workerScriptsWhy != null) return workerScriptsWhy;
     return null;
   }
 }

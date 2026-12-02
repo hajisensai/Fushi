@@ -559,14 +559,19 @@ class SchedDaemon {
     this.onLog,
   }) : heavyDir = heavyDir ?? stateDir.parent,
        env = environment ?? Platform.environment,
-       remotes = remotes ?? _remotesWith(resources),
+       _workerFiles = SchedWorkerFilesBox(
+         files: SchedWorkerFiles.load(_keptWorkerFiles(stateDir)),
+         why: 'not read yet',
+       ),
+       _remotesGiven = remotes,
+       _resources = resources,
        // Only a real daemon (its resources loaded) goes to the network for
        // develop's worker scripts; one with injected remotes is told how.
        officialScripts =
            officialScripts ??
            (resources == null
                ? null
-               : () => schedFetchOfficialScriptsVersion(
+               : () => schedFetchOfficialScripts(
                    tempParent: Directory('${stateDir.path}/worker-scripts'),
                  )),
        localExecutables =
@@ -590,14 +595,28 @@ class SchedDaemon {
   final SchedPlaceFn place;
 
   final SchedEtaFn eta;
-  final SchedRemotesFn remotes;
+  final SchedRemotesFn? _remotesGiven;
+  final SchedResources? _resources;
+
+  /// The remote nodes of a workers config: injected, or the real ones with
+  /// the loaded resources and [_workerFiles].
+  late final SchedRemotesFn remotes =
+      _remotesGiven ?? _remotesWith(_resources, _workerFiles);
 
   /// Probes this machine's host executables once, at [start].
   final SchedLocalExesFn localExecutables;
 
-  /// Reads the version of develop's worker files, which shim workers that
-  /// allow it are brought to (sched_worker_scripts.dart); null: never.
+  /// Reads develop's worker files: their version, which shim workers that
+  /// allow it are brought to, and the files themselves, which trusted
+  /// workers are given (sched_worker_scripts.dart); null: never.
   final SchedOfficialScriptsFn? officialScripts;
+
+  /// develop's worker files as this daemon has them (kept under
+  /// [_keptWorkerFiles] across restarts); what trusted workers run.
+  final SchedWorkerFilesBox _workerFiles;
+
+  static Directory _keptWorkerFiles(Directory stateDir) =>
+      Directory('${stateDir.path}/worker-scripts/kept');
   String? _officialScripts;
   String? _officialScriptsWhy = 'not checked yet';
   int _officialCheckedUs = 0;
@@ -605,15 +624,21 @@ class SchedDaemon {
 
   /// The real remote nodes ([createSchedRemotes]) with the daemon's loaded
   /// resources; without them only injected [remotes] work.
-  static SchedRemotesFn _remotesWith(SchedResources? resources) {
+  static SchedRemotesFn _remotesWith(
+    SchedResources? resources,
+    SchedWorkerFilesBox box,
+  ) {
     if (resources == null) {
       throw ArgumentError(
         'SchedDaemon needs resources (SchedResources.load) unless remotes '
         'are injected',
       );
     }
-    return (String path) =>
-        createSchedRemotes(path, slotScript: resources.slotScript);
+    return (String path) => createSchedRemotes(
+      path,
+      slotScript: resources.slotScript,
+      workerFiles: () => box.read(),
+    );
   }
 
   /// Hold slot-N.lock for local grants and count other holders (the
@@ -2984,28 +3009,44 @@ class SchedDaemon {
     }
   }
 
-  /// Reads develop's worker-files version, at most every
-  /// [kSchedScriptsCheckEvery] and only while some node is a shim worker
-  /// that reports its installed files; then asks every node behind it.
+  /// Reads develop's worker files, at most every [kSchedScriptsCheckEvery]
+  /// and only while there are remote nodes (sooner while a trusted one has
+  /// none to run); then asks every shim node behind them to update, and
+  /// keeps them for the trusted ones.
   void _checkOfficialScripts() {
     final SchedOfficialScriptsFn? read = officialScripts;
     if (read == null || _officialChecking) return;
-    if (!_remotes.values.any((_RemoteNode n) => n.scripts != null)) return;
+    if (_remotes.isEmpty) return;
+    final Duration every = _workerFiles.files == null
+        ? kSchedScriptsRetryEvery
+        : kSchedScriptsCheckEvery;
     if (_officialCheckedUs != 0 &&
-        _nowUs - _officialCheckedUs < kSchedScriptsCheckEvery.inMicroseconds) {
+        _nowUs - _officialCheckedUs < every.inMicroseconds) {
       return;
     }
     _officialChecking = true;
     _officialCheckedUs = _nowUs;
     read()
         .then(
-          (String v) {
+          (SchedWorkerFiles f) {
+            final String v = f.version;
             if (v != _officialScripts) _log('worker scripts on develop: $v');
             _officialScripts = v;
             _officialScriptsWhy = null;
+            if (f.files.isNotEmpty) {
+              _workerFiles
+                ..files = f
+                ..why = null;
+              try {
+                f.save(_keptWorkerFiles(stateDir));
+              } on FileSystemException catch (e) {
+                _log('keeping the worker scripts: $e');
+              }
+            }
           },
           onError: (Object e) {
             _officialScriptsWhy = '$e';
+            _workerFiles.why = '$e';
             _log('worker scripts on develop: $e');
           },
         )

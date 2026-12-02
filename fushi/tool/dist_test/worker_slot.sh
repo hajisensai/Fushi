@@ -38,6 +38,16 @@
 # Reached over stdin (`bash -s -- take ...`) on a trusted machine and as
 # ~/.fushi-worker/slot.sh behind the shim, so it reads nothing from the
 # checkout and its arguments are checked here.
+
+# The installed worker scripts: DIST_SCRIPTS when the caller names them,
+# else the directory this file is in (empty on stdin: none).
+if [ -n "${DIST_SCRIPTS:-}" ]; then
+  SCRIPTS=$DIST_SCRIPTS
+elif [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+else
+  SCRIPTS=/nonexistent
+fi
 set -uo pipefail
 
 EX_BUSY=75
@@ -472,9 +482,12 @@ cmd_take() {
     fi
     echo "$run" > "$state/lock/owner"
     # Leftover batch processes are only killed once the lock is ours:
-    # before that they may be another live run's.
-    if [ -f fushi/tool/dist_test/worker_kill.sh ]; then
-      bash fushi/tool/dist_test/worker_kill.sh
+    # before that they may be another live run's. By the installed
+    # worker_kill.sh (beside this file behind the shim; DIST_SCRIPTS, the
+    # scheduler's install, on a trusted machine that gets this on stdin),
+    # never a snapshot's.
+    if [ -f "$SCRIPTS/worker_kill.sh" ]; then
+      DIST_CHECKOUT="$(pwd)" bash "$SCRIPTS/worker_kill.sh"
     fi
     echo "locked $dir"
     exit 0

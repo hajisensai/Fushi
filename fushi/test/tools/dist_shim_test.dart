@@ -68,6 +68,9 @@ void main() {
     home = Directory.systemTemp.createTempSync('dist_shim_');
     // Room for the checkout lock regardless of the test machine's disk.
     File('${home.path}/limits').writeAsStringSync('MIN_FREE_DISK_GB=0\n');
+    // The job scripts the shim runs are its installed ones (worker_setup);
+    // slot.sh is each test's own choice.
+    installWorkerFiles(home, except: const <String>{'shim', 'slot.sh'});
   });
 
   tearDown(() => home.deleteSync(recursive: true));

@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_remote_ssh.dart' show schedTrustedInstallScript;
 import '../../tool/sched/sched_worker_scripts.dart';
 import '../helpers/git_https_server.dart';
 
@@ -159,12 +160,10 @@ void main() {
       final String repo = '${server.root}/$name';
       final String dir = '$repo/$kWorkerScriptsDir';
       Directory(dir).createSync(recursive: true);
-      for (final String f in <String>[
-        'worker_shim.sh',
-        'worker_slot.sh',
-        kWorkerFilesManifest,
-      ]) {
-        File('$_dist/$f').copySync('$dir/$f');
+      for (final ({String source, String installed}) e in parseWorkerFiles(
+        File('$_dist/$kWorkerFilesManifest').readAsStringSync(),
+      )) {
+        File('$_dist/${e.source}').copySync('$dir/${e.source}');
       }
       File(
         '$dir/worker_slot.sh',
@@ -194,6 +193,12 @@ void main() {
     publish('evil', '# EVIL\n');
     final String bash = _bash();
     final String fakeGit = _slash('${tmp.path}/fakebin/git');
+    Future<SchedWorkerFiles> fetchFiles(Map<String, String> extra) =>
+        schedFetchOfficialScripts(
+          tempParent: Directory('${tmp.path}/state'),
+          environment: <String, String>{...Platform.environment, ...extra},
+          gitCommand: <String>[bash, fakeGit],
+        );
     void pointOfficialAt(String to) => GitHttpsServer.writeFakeGit(
       fakeGit,
       bash: bash,
@@ -201,12 +206,8 @@ void main() {
       to: to,
     );
     pointOfficialAt(server.urlOf('official'));
-    Future<String> fetch(Map<String, String> extra) =>
-        schedFetchOfficialScriptsVersion(
-          tempParent: Directory('${tmp.path}/state'),
-          environment: <String, String>{...Platform.environment, ...extra},
-          gitCommand: <String>[bash, fakeGit],
-        );
+    Future<String> fetch(Map<String, String> extra) async =>
+        (await fetchFiles(extra)).version;
     final String manifest = File(
       '$dir/$kWorkerFilesManifest',
     ).readAsStringSync();
@@ -224,6 +225,19 @@ void main() {
     expect(got, isNot(workerScriptsVersion(manifest, _read)));
     // Nothing of the fetch is kept.
     expect(Directory('${tmp.path}/state').listSync(), isEmpty);
+    // The files themselves come along, by their installed names: what a
+    // trusted worker is given.
+    final SchedWorkerFiles files = await fetchFiles(const <String, String>{});
+    expect(files.version, official);
+    for (final ({String source, String installed}) e in parseWorkerFiles(
+      manifest,
+    )) {
+      expect(
+        files.files[e.installed],
+        File('$dir/${e.source}').readAsBytesSync(),
+        reason: e.installed,
+      );
+    }
 
     // No config file is read: the account's allowing file:// and
     // rewriting the URL to the evil copy changes nothing.
@@ -255,6 +269,104 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('git sees the same environment on both sides: the shim\'s '
+      'GIT_ENV_KEEP / GIT_ENV_PROXY are the scheduler\'s lists', () {
+    final String shim = File('$_dist/worker_shim.sh').readAsStringSync();
+    List<String> words(String name) => RegExp(
+      "^$name='([^']*)'",
+      multiLine: true,
+    ).firstMatch(shim)!.group(1)!.split(' ');
+    expect(words('GIT_ENV_KEEP'), kWorkerGitEnvKeep);
+    expect(words('GIT_ENV_PROXY'), kWorkerGitEnvProxy);
+    expect(
+      workerGitEnvironment(const <String, String>{
+        'PATH': '/bin',
+        'https_proxy': 'http://p:1',
+        'No_Proxy': 'localhost',
+        'GIT_DIR': '/evil',
+        'HOME': '/home/x',
+        'ANDROID_HOME': '/sdk',
+      }),
+      <String, String>{
+        'PATH': '/bin',
+        'https_proxy': 'http://p:1',
+        'No_Proxy': 'localhost',
+      },
+    );
+  });
+
+  test('a set of worker files is kept across restarts, and one that does '
+      'not add up to its version is not', () {
+    final String manifest = File(
+      '$_dist/$kWorkerFilesManifest',
+    ).readAsStringSync();
+    final List<({String source, String installed})> entries = parseWorkerFiles(
+      manifest,
+    );
+    final SchedWorkerFiles files = SchedWorkerFiles(
+      version: workerScriptsVersion(manifest, _read),
+      files: <String, List<int>>{
+        for (final ({String source, String installed}) e in entries)
+          e.installed: _read(e.source),
+      },
+    );
+    final Directory kept = Directory('${tmp.path}/kept');
+    expect(SchedWorkerFiles.load(kept), isNull);
+    files.save(kept);
+    final SchedWorkerFiles? back = SchedWorkerFiles.load(kept);
+    expect(back?.version, files.version);
+    expect(back?.files.keys.toSet(), files.files.keys.toSet());
+    File(
+      '${kept.path}/${files.version}/worker_run.sh',
+    ).writeAsStringSync('# changed\n', mode: FileMode.append);
+    expect(SchedWorkerFiles.load(kept), isNull);
+  });
+
+  test('a trusted worker gets the files byte for byte under its version, '
+      'once; the installed prepare says what the machine lacks', () {
+    final String manifest = File(
+      '$_dist/$kWorkerFilesManifest',
+    ).readAsStringSync();
+    final List<({String source, String installed})> entries = parseWorkerFiles(
+      manifest,
+    );
+    final SchedWorkerFiles files = SchedWorkerFiles(
+      version: workerScriptsVersion(manifest, _read),
+      files: <String, List<int>>{
+        for (final ({String source, String installed}) e in entries)
+          e.installed: _read(e.source),
+      },
+    );
+    final String home = _slash('${tmp.path}/home');
+    Directory(home).createSync();
+    File(
+      '${tmp.path}/install.sh',
+    ).writeAsStringSync(schedTrustedInstallScript(files));
+    ProcessResult run() => Process.runSync(_bash(), <String>[
+      '-c',
+      'HOME="\$1" bash "\$2"',
+      'x',
+      home,
+      _slash('${tmp.path}/install.sh'),
+    ]);
+    final ProcessResult r = run();
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    final String dir = '$home/.fushi-dist/scripts/${files.version}';
+    for (final MapEntry<String, List<int>> f in files.files.entries) {
+      expect(File('$dir/${f.key}').readAsBytesSync(), f.value, reason: f.key);
+    }
+    // Once: an install that is there is kept as it is.
+    File('$dir/worker_run.sh').writeAsStringSync('# mine\n');
+    expect(run().exitCode, 0);
+    expect(File('$dir/worker_run.sh').readAsStringSync(), '# mine\n');
+    final ProcessResult missing = Process.runSync(_bash(), <String>[
+      '$dir/worker_prepare.sh',
+      '--missing',
+    ]);
+    expect(missing.exitCode, 0, reason: '${missing.stderr}');
+    expect('${missing.stdout}'.trim(), anyOf('', 'python'));
   });
 
   test('status: version, behind or current, and what the owner has to do', () {
@@ -303,6 +415,18 @@ void main() {
       contains('predate auto-update'),
     );
     expect(schedScriptsStatus(null, official: b, officialWhy: null), '');
+    // prepare.env lines the shim cannot read are said, not dropped quietly.
+    expect(
+      schedScriptsStatus(
+        SchedWorkerScripts.fromHello(const <String, String>{
+          'scripts_version': a,
+          'prepare_env_ignored': 'line 2',
+        }),
+        official: a,
+        officialWhy: null,
+      ),
+      contains('prepare.env ignores line 2 (not KEY=value)'),
+    );
     // What `git hash-object` gives.
     expect(
       gitBlobId(const <int>[]),

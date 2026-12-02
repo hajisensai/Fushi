@@ -1597,7 +1597,8 @@ void main() {
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
     });
 
-    test('without shim nodes the scripts on develop are never read', () async {
+    test('with trusted nodes only, the worker files on develop are read too '
+        '(they run them), once, not on every probe', () async {
       int reads = 0;
       final _FakeRemote trusted = _FakeRemote('trusted');
       await startDaemon(
@@ -1605,12 +1606,12 @@ void main() {
         probeEvery: const Duration(milliseconds: 100),
         officialScripts: () async {
           reads++;
-          return 'b' * 40;
+          return SchedWorkerFiles(version: 'b' * 40);
         },
       );
       await connect();
       await _until(() => trusted.probes >= 3);
-      expect(reads, 0);
+      expect(reads, 1);
     });
 
     test(
@@ -1629,7 +1630,7 @@ void main() {
           probeEvery: const Duration(milliseconds: 100),
           officialScripts: () async {
             reads++;
-            return develop;
+            return const SchedWorkerFiles(version: develop);
           },
         );
         await connect();
@@ -1659,7 +1660,7 @@ void main() {
       final SchedDaemon d = await startDaemon(
         remotes: <SchedRemote>[allows, off, older, trusted],
         probeEvery: const Duration(milliseconds: 200),
-        officialScripts: () async => develop,
+        officialScripts: () async => const SchedWorkerFiles(version: develop),
       );
       await connect();
       await _until(() => allows.updateAsks == 1);

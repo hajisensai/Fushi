@@ -93,7 +93,7 @@ import 'sched_worker_config.dart'
         shimCheckoutName,
         shimRequest;
 import 'sched_work.dart';
-import 'sched_worker_scripts.dart' show SchedWorkerScripts;
+import 'sched_worker_scripts.dart' show SchedWorkerFiles, SchedWorkerScripts;
 
 /// Starts a process (Process.start); tests hand in a fake transport.
 typedef SchedProcessStart =
@@ -106,6 +106,59 @@ typedef SchedProcessStart =
 
 /// Kills a local process with its children (git push's ssh).
 typedef SchedProcessKill = Future<void> Function(Process process);
+
+/// develop's worker files as the daemon has them now
+/// ([SchedWorkerFiles.files] empty: none yet), and why not when there are
+/// none.
+typedef SchedWorkerFilesFn =
+    ({SchedWorkerFiles? files, String? why}) Function();
+
+/// Where a trusted worker keeps the worker files of [version], under its
+/// account's home (shell words: `"$HOME"/...`).
+String schedTrustedScriptsDir(String version) =>
+    '"\$HOME"/.fushi-dist/scripts/$version';
+
+/// The bash script (sent on stdin) that installs [files] on a trusted
+/// worker under [schedTrustedScriptsDir], once per version: written to a
+/// temp directory, then renamed into place; an install that is already
+/// there is kept. Each file goes in a quoted here-document whose end line
+/// does not occur in any of them. Older versions beyond the newest five go.
+String schedTrustedInstallScript(SchedWorkerFiles files) {
+  final String dir = schedTrustedScriptsDir(files.version);
+  String end = 'FUSHI_WORKER_FILE_END';
+  while (files.files.values.any(
+    (List<int> b) => utf8.decode(b, allowMalformed: true).contains(end),
+  )) {
+    end = '${end}_';
+  }
+  final StringBuffer b = StringBuffer()
+    ..writeln('set -e')
+    ..writeln('d=$dir')
+    ..writeln('[ -f "\$d/files.txt" ] && exit 0')
+    ..writeln('mkdir -p "\$HOME"/.fushi-dist/scripts')
+    ..writeln(r't=$(mktemp -d "$HOME"/.fushi-dist/scripts/.new.XXXXXX)');
+  final List<String> names = files.files.keys.toList()..sort();
+  for (final String name in names) {
+    if (!RegExp(r'^(shim|[a-z][a-z_]*\.(sh|txt))$').hasMatch(name)) {
+      throw ArgumentError.value(name, 'files', 'not a worker file name');
+    }
+    String text = utf8.decode(files.files[name]!);
+    if (!text.endsWith('\n')) text = '$text\n';
+    b
+      ..writeln('cat > "\$t/$name" <<\'$end\'')
+      ..write(text)
+      ..writeln(end);
+  }
+  b
+    ..writeln(r'mv "$t" "$d" 2>/dev/null || rm -rf "$t"')
+    ..writeln(r'[ -f "$d/files.txt" ]')
+    ..writeln(
+      r'ls -1dt "$HOME"/.fushi-dist/scripts/*/ 2>/dev/null | '
+      r'tail -n +6 | while IFS= read -r o; do rm -rf "$o"; done',
+    )
+    ..writeln('exit 0');
+  return b.toString();
+}
 
 /// The most a probe may take (connection included).
 const Duration kSchedProbeCeiling = Duration(seconds: 20);
@@ -144,9 +197,14 @@ const String kSchedLockLostMarker = 'slot is not locked';
 /// start (sched_launch.dart SchedResources), never read from a checkout:
 /// the daemon runs outside every checkout, and the lock protocol belongs to
 /// the daemon (its owner check is Dart code here), not to a job's snapshot.
+///
+/// [workerFiles] gives develop's worker files as the daemon last read them
+/// (sched_worker_scripts.dart), which a trusted worker gets installed and
+/// runs; required, so no trusted node can run without them by omission.
 List<SchedRemote> createSchedRemotes(
   String configPath, {
   required String slotScript,
+  required SchedWorkerFilesFn workerFiles,
   SchedProcessStart? start,
   SchedProcessKill? killTree,
 }) {
@@ -171,6 +229,7 @@ List<SchedRemote> createSchedRemotes(
         SshSchedRemote(
           c,
           slotScript: slotScript,
+          workerFiles: workerFiles,
           start: start,
           killTree: killTree,
         ),
@@ -231,10 +290,12 @@ class SshSchedRemote implements SchedRemote {
   SshSchedRemote(
     this.config, {
     required String slotScript,
+    required SchedWorkerFilesFn workerFiles,
     SchedProcessStart? start,
     SchedProcessKill? killTree,
     DateTime Function()? clock,
   }) : _slotScript = slotScript.replaceAll('\r\n', '\n'),
+       _workerFiles = workerFiles,
        _start = start ?? _processStart,
        _killTree = killTree ?? distKillStepTree,
        _clock = clock ?? DateTime.now,
@@ -244,6 +305,13 @@ class SshSchedRemote implements SchedRemote {
 
   /// worker_slot.sh with LF line ends (see [createSchedRemotes]).
   final String _slotScript;
+
+  /// develop's worker files for a trusted worker ([createSchedRemotes]).
+  final SchedWorkerFilesFn _workerFiles;
+
+  /// The version of them installed on this trusted worker by this object,
+  /// whose directory its steps run the scripts from.
+  String? _scriptsVersion;
   final SchedProcessStart _start;
   final SchedProcessKill _killTree;
   final DateTime Function() _clock;
@@ -441,6 +509,8 @@ class SshSchedRemote implements SchedRemote {
               r'''df -Pk "$HOME" | awk 'NR == 2 { printf "free_disk_gb=%d\n", $4 / 1048576 }'; '''
               r'''if [ -r /proc/meminfo ]; then awk '/^MemTotal:/ { printf "mem_total_mb=%d\n", $2 / 1024 }' /proc/meminfo; '''
               r'''else printf 'mem_total_mb=%s\n' "$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 ))"; fi '''
+              '${_scriptsVersion == null ? '' : '; d=${schedTrustedScriptsDir(_scriptsVersion!)}; '
+                        r'''[ ! -f "$d/worker_prepare.sh" ] || printf 'prepare_missing=%s\n' "$(bash "$d/worker_prepare.sh" --missing 2>/dev/null < /dev/null)"'''}'
               '${specs.isEmpty ? '' : '; bash -s -- exes ${specs.map(shellQuote).join(' ')}'}';
     final ({ProcessResult result, bool stalled, bool overran}) done;
     try {
@@ -470,7 +540,27 @@ class SshSchedRemote implements SchedRemote {
         why: 'probe exit ${r.exitCode}: ${_tail('${r.stderr}')}',
       );
     }
-    return schedProbeOf(parseDistHello('${r.stdout}'), shim: _shim);
+    final SchedProbe p = schedProbeOf(
+      parseDistHello('${r.stdout}'),
+      shim: _shim,
+    );
+    if (_shim || p.workerScriptsWhy != null) return p;
+    final ({SchedWorkerFiles? files, String? why}) have = _workerFiles();
+    if (have.files != null) return p;
+    return SchedProbe(
+      reachable: p.reachable,
+      flutterVersion: p.flutterVersion,
+      paused: p.paused,
+      freeDiskGb: p.freeDiskGb,
+      minFreeDiskGb: p.minFreeDiskGb,
+      memTotalMb: p.memTotalMb,
+      setupWhy: p.setupWhy,
+      why: p.why,
+      executables: p.executables,
+      prepareMissing: p.prepareMissing,
+      workerScriptsWhy:
+          'develop\'s worker scripts not read yet (${have.why ?? 'not checked'})',
+    );
   }
 
   // ---------------------------------------------------------------- ready
@@ -521,7 +611,14 @@ class SshSchedRemote implements SchedRemote {
     final bool stale =
         s.confirmed == null ||
         _clock().difference(s.confirmed!) > kSchedLockRefresh;
-    if (s.tenure != null && s.warm == snapshot.commit && !stale) return;
+    if (s.tenure != null && s.warm == snapshot.commit && !stale) {
+      if (_shim || _scriptsVersion == _workerFiles().files?.version) {
+        return;
+      }
+      // develop's scripts changed: installed by the take below.
+      await _take(s, log);
+      return;
+    }
     if (s.tenure == null || (stale && s.process == null)) {
       await _take(s, log);
       // Closed while taking: close()'s release is queued right behind.
@@ -531,9 +628,61 @@ class SshSchedRemote implements SchedRemote {
     if (s.warm != snapshot.commit) await _onto(s, snapshot.commit, log);
   }
 
+  /// Installs develop's worker files on this trusted worker when the
+  /// version the daemon has is not the one installed by this object
+  /// ([schedTrustedInstallScript]; a no-op on the worker when it is there
+  /// already). Without any: [SchedRemoteFailure] other -- a snapshot's own
+  /// scripts are never run instead.
+  Future<void> _installScripts(_Slot s, void Function(String line) log) async {
+    final ({SchedWorkerFiles? files, String? why}) have = _workerFiles();
+    final SchedWorkerFiles? files = have.files;
+    if (files == null) {
+      throw SchedRemoteFailure(
+        SchedRemoteFailureKind.other,
+        '$name: develop\'s worker scripts not read yet '
+        '(${have.why ?? 'not checked yet'}); a snapshot\'s own are never run',
+      );
+    }
+    if (_scriptsVersion == files.version) return;
+    final ({ProcessResult result, bool stalled, bool overran}) done;
+    try {
+      done = await _ssh(
+        '${_pathPrefix}bash -s',
+        input: schedTrustedInstallScript(files),
+        ceiling: kSchedControlCeiling,
+      );
+    } on Object catch (e) {
+      throw SchedRemoteFailure(
+        SchedRemoteFailureKind.other,
+        'installing the worker scripts on $name: $e',
+      );
+    }
+    final ProcessResult r = done.result;
+    if (done.overran || r.exitCode != 0) {
+      throw SchedRemoteFailure(
+        r.exitCode == kSshConnectionFailure
+            ? SchedRemoteFailureKind.unreachable
+            : SchedRemoteFailureKind.other,
+        'installing the worker scripts ${files.version} on $name failed '
+        '(exit ${r.exitCode}): ${_tail('${r.stderr}')}',
+      );
+    }
+    log('$name: worker scripts ${files.version} (develop)');
+    _scriptsVersion = files.version;
+  }
+
+  /// The trusted worker's installed copy of worker script [script] run in
+  /// the slot's checkout (cwd), as shell words.
+  String _trustedScript(_Slot s, String script) =>
+      'DIST_CHECKOUT="\$HOME"/${shellQuote(_workdir(s))} '
+      'bash ${schedTrustedScriptsDir(_scriptsVersion!)}/$script';
+
   /// Takes (or, by its own tenure, refreshes) the slot's lock, never
   /// waiting.
   Future<void> _take(_Slot s, void Function(String line) log) async {
+    // A trusted worker gets develop's worker files first: slot.sh ends a
+    // dead holder's leftovers with the installed worker_kill.sh.
+    if (!_shim) await _installScripts(s, log);
     final String tenure = s.tenure ?? schedTenureId();
     final String step = _shim ? 'lock' : 'take';
     final Stopwatch watch = Stopwatch()..start();
@@ -568,6 +717,7 @@ class SshSchedRemote implements SchedRemote {
           // No gc inside receive-pack (kDistPushStall); worker_prepare.sh
           // runs `git gc --auto` itself.
           'git config receive.autogc false && '
+          '${_scriptsVersion == null ? '' : 'DIST_SCRIPTS=${schedTrustedScriptsDir(_scriptsVersion!)} '}'
           'bash -s -- take "\$HOME"/$workdir $tenure 0',
           input: _slotScript,
           ceiling: kDistTakeGrace,
@@ -730,7 +880,7 @@ class SshSchedRemote implements SchedRemote {
         s,
         'prepare',
         '${_prefix(s)}${env.isEmpty ? '' : 'env $env '}'
-            'bash fushi/tool/dist_test/worker_prepare.sh',
+            '${_trustedScript(s, 'worker_prepare.sh')}',
         log,
         dependencies: true,
       );
@@ -1096,7 +1246,7 @@ class SshSchedRemote implements SchedRemote {
           return (
             remote:
                 '${_prefix(s)}${_ownerCheck(tenure)}'
-                '${cap}bash fushi/tool/dist_test/worker_run.sh itest',
+                '$cap${_trustedScript(s, 'worker_run.sh')} itest',
             input: '${units.join('\n')}\n',
           );
         }
@@ -1113,7 +1263,7 @@ class SshSchedRemote implements SchedRemote {
           remote: _shim
               ? shimRequest('run', <String>[slotWord, conc, ...args])
               : '${_prefix(s)}${_ownerCheck(tenure)}'
-                    '${cap}bash fushi/tool/dist_test/worker_run.sh '
+                    '$cap${_trustedScript(s, 'worker_run.sh')} '
                     '${<String>[conc, ...args.map(shellQuote)].join(' ')}',
           input: '${units.join('\n')}\n',
         );
@@ -1123,7 +1273,7 @@ class SshSchedRemote implements SchedRemote {
           remote: _shim
               ? shimRequest('analyze', <String>[slotWord, ...work.options])
               : '${_prefix(s)}${_ownerCheck(tenure)}'
-                    '${cap}bash fushi/tool/dist_test/worker_analyze.sh '
+                    '$cap${_trustedScript(s, 'worker_analyze.sh')} '
                     '${work.options.map(shellQuote).join(' ')}',
           input: input,
         );
@@ -1135,7 +1285,7 @@ class SshSchedRemote implements SchedRemote {
               ? shimRequest('build', <String>[slotWord, ...work.build.request])
               : '${_prefix(s)}${_ownerCheck(tenure)}'
                     '$cap${env.isEmpty ? '' : 'env $env '}'
-                    'bash fushi/tool/dist_test/worker_build.sh '
+                    '${_trustedScript(s, 'worker_build.sh')} '
                     '${work.build.request.map(shellQuote).join(' ')}',
           input: '',
         );
@@ -1188,8 +1338,9 @@ class SshSchedRemote implements SchedRemote {
       await _ssh(
         _shim
             ? shimRequest('kill', <String>['${s.index + 1}'])
-            : '${_prefix(s)}[ ! -f fushi/tool/dist_test/worker_kill.sh ] || '
-                  'bash fushi/tool/dist_test/worker_kill.sh',
+            : _scriptsVersion == null
+            ? 'true'
+            : '${_prefix(s)}${_trustedScript(s, 'worker_kill.sh')}',
         ceiling: kSchedControlCeiling,
       );
     } on Object {
@@ -1332,5 +1483,9 @@ SchedProbe schedProbeOf(Map<String, String> hello, {bool shim = false}) {
     },
     executables: schedExesOf(hello['exes']),
     scripts: shim ? SchedWorkerScripts.fromHello(hello) : null,
+    prepareMissing: switch (hello['prepare_missing']) {
+      final String m when m.trim().isNotEmpty => m.trim(),
+      _ => null,
+    },
   );
 }

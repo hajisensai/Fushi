@@ -9,7 +9,9 @@
 
     - installs the files worker_files.txt lists: worker_shim.sh as
       ~\.fushi-worker\shim (read it first: it is the whole interface the key
-      gets), worker_slot.sh as slot.sh, the list itself as files.txt; and
+      gets), worker_slot.sh as slot.sh, the job scripts (worker_prepare.sh,
+      worker_run.sh, ...: every step runs these, never a snapshot's own),
+      the list itself as files.txt; and
       writes ~\.fushi-worker\shim.cmd, which starts the shim with Git Bash;
     - writes ~\.fushi-worker\limits and ~\.fushi-worker\path if missing;
     - -AutoUpdate sets AUTO_UPDATE=1 in limits (-NoAutoUpdate: 0; neither
@@ -29,7 +31,9 @@
 
   Prerequisites it checks but does not install: OpenSSH Server (sshd running),
   Git for Windows (its bash runs the shim), Flutter (fushi/.fvmrc's version),
-  Rust (cargo) with the MSVC build tools.
+  Rust (cargo) with the MSVC build tools. Python is needed by
+  worker_prepare.sh; `shim status` says `prepare_missing=python` when it is
+  not there, and the scheduler gives the machine no work until it is.
 
   Afterwards, from Git Bash:  bash ~/.fushi-worker/shim pause|resume|status|update
 
@@ -83,7 +87,7 @@ $sshDir = Join-Path $env:USERPROFILE '.ssh'
 New-Item -ItemType Directory -Force -Path $w, $sshDir | Out-Null
 
 # The installed worker files (worker_files.txt): the shim, its checkout lock
-# (slot.sh: take / drop, stale-lock takeover), the list. Each is copied next
+# (slot.sh: take / drop, stale-lock takeover), the job scripts, the list. Each is copied next
 # to its place and renamed over it, so a batch running the old one now keeps it.
 foreach ($entry in [IO.File]::ReadAllLines((Join-Path $here 'worker_files.txt'))) {
     $entry = $entry.Trim()
