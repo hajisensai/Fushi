@@ -164,6 +164,14 @@ void main() {
             '"merge.x.driver", "dart fushi/tool/x.dart %O %A %B"])',
         'Command::new("git").args(&["-c", '
             '"merge.x.driver=dart fushi/tool/x.dart %O %A %B", "merge"])',
+        // Python 名字带 git 的变参包装（tool/native_crates_test.py 的
+        // self.git、tool/gen_dev_activity_svg_test.py 的 _git(repo, …)）。
+        'self.git("config", "merge.x.driver", '
+            '"dart fushi/tool/x.dart %O %A %B")',
+        '_git(repo, "config", "merge.x.driver", '
+            '"dart fushi/tool/x.dart %O %A %B", when="x")',
+        'git(\n    "-c",\n    "merge.x.driver=dart fushi/tool/x.dart %O %A %B",\n'
+            '    "merge",\n)',
       ]) {
         final GitConfigVerdict v = judgeGitConfigWrites(
           scanGitConfigRegistrations(src),
@@ -210,6 +218,13 @@ void main() {
         'Command::new("ffmpeg").args(["-i", a, "-c", "copy", out])',
         '-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory '
             "-e GIT_CONFIG_VALUE_0='*'",
+        'self.git("config", "user.email", "t@example.invalid")',
+        '_git(repo, "commit", "-qm", "base", when="2026-08-10")',
+        'def git(self, *args: str) -> str:',
+        'def _git(repo: str, *args: str, when: str = "") -> None:',
+        r"throw ProcessException('git', args, '${r.stderr}', r.exitCode);",
+        'print(*args)',
+        "Process.run('dart', args)",
       ]) {
         expect(problemsOf(src), isEmpty, reason: src);
         expect(commandsOf(src), isEmpty, reason: src);
@@ -238,6 +253,18 @@ void main() {
         r'$env:GIT_CONFIG_KEY_0 = $key',
         'export GIT_CONFIG_GLOBAL=tool/fushi.gitconfig',
         "export GIT_CONFIG_PARAMETERS=\"'alias.x=!dart'\"",
+        // 与 shell 的 `git $args` 同一类：git 的参数来自变量 / 展开。
+        "Process.runSync('git', args, workingDirectory: d);",
+        "Process.runSync(\n  'git',\n  args,\n  stdoutEncoding: null,\n);",
+        "spawnSync('git', args)",
+        'runProcess(gitExe, args)',
+        'subprocess.run(["git"] + args, cwd=repo)',
+        'subprocess.run(["git", "-C", d] + list(args))',
+        'run(["git", *args], self.tmp)',
+        "Process.run('git', <String>['-C', d, ...rest]);",
+        'self.git(*args)',
+        '_git(repo, *args)',
+        '_git(repo, "config", key, "dart x")',
       ]) {
         expect(problemsOf(src), isNotEmpty, reason: src);
       }
@@ -794,15 +821,133 @@ final Map<String, Map<String, RegExp>> _reviewedNonCommandWrites =
       },
     };
 
-/// 逐文件核过的「参数看不出来」的 git 调用（文件 → 行原文 → 理由）：只放转发
-/// 参数的包装函数本体，它的调用点由名字带 git 的调用规则按参数表扫描。
-const Map<String, Map<String, String>> _reviewedOpaqueGitCalls =
-    <String, Map<String, String>>{
-      'tool/native_crates_test.py': <String, String>{
-        '& git @Arguments 2>&1 | Out-Null':
-            'Invoke-Git 的转发本体；调用点 `Invoke-Git @(…)` 按 PowerShell 数组参数扫描',
+/// 逐文件核过的「参数看不出来」的 git 调用（文件 → 行原文 → 调用点写法）：只放把
+/// 参数原样转给 git 的包装本体（与 shell 的 `git "$@"` 转发同一类）。登记的前提是
+/// 包装名字带 git，它的调用点（值里写的写法）照常由名字带 git 的调用规则按参数表
+/// 扫描；名字不带 git 的包装先改名，不登记（否则调用点整段扫不到）。行原文是
+/// 报错里的行（多行调用压成一行）。
+const Map<String, Map<String, String>>
+_reviewedOpaqueGitCalls = <String, Map<String, String>>{
+  'fushi/test/build/native_license_symlink_test.dart': <String, String>{
+    '...args,': '转发本体；调用点 _git(dir, <String>[…])',
+  },
+  'fushi/test/build/release_sequence_floor_guard_test.dart': <String, String>{
+    "Process.runSync( 'git', args,": '转发本体；调用点 _git(repo, <String>[…])',
+  },
+  'fushi/test/build/standalone_packages_guard_test.dart': <String, String>{
+    "Process.runSync('git', args, workingDirectory: repo.path);":
+        '转发本体；调用点 git(<String>[…])',
+  },
+  'fushi/test/build/vendored_binaries_manifest_guard_test.dart':
+      <String, String>{
+        "Process.runSync( 'git', args,": '转发本体；调用点 git(<String>[…])',
       },
-    };
+  'fushi/test/tools/bug_index_merge_test.dart': <String, String>{
+    '...args,': '转发本体；调用点 git(<String>[…])',
+  },
+  'fushi/test/tools/bug_tool_number_pool_test.dart': <String, String>{
+    "Process.runSync('git', args, workingDirectory: dir.path);":
+        '转发本体；调用点 git(dir, <String>[…])',
+  },
+  'fushi/test/tools/bug_tool_renumber_scope_test.dart': <String, String>{
+    "Process.runSync('git', args, workingDirectory: dir.path);":
+        '转发本体；调用点 git(dir, <String>[…])',
+  },
+  'fushi/test/tools/dist_snapshot_test.dart': <String, String>{
+    "Process.run( 'git', args,": '转发本体；调用点 _git(repo, <String>[…])',
+  },
+  'fushi/test/tools/feedback_mark_released_script_test.dart': <String, String>{
+    "Process.run( 'git', args,": '转发本体；调用点 _git(<String>[…])',
+  },
+  'fushi/test/tools/heavy_entry_test.dart': <String, String>{
+    "Process.runSync( 'git', args,": '转发本体；调用点 git(<String>[…])',
+  },
+  'fushi/test/tools/heavy_result_cache_test.dart': <String, String>{
+    '...args,': '转发本体；调用点 _git(repo, <String>[…])',
+  },
+  'fushi/test/tools/i18n_sync_ops_test.dart': <String, String>{
+    '...args,': '转发本体；调用点 git(<String>[…])',
+  },
+  'fushi/test/tools/sched_dist_job_test.dart': <String, String>{
+    "Process.run('git', <String>['-C', repo, ...args]);":
+        '转发本体；调用点 git(<String>[…])',
+  },
+  'fushi/test/tools/sched_worker_config_test.dart': <String, String>{
+    '...args,': '转发本体；调用点 git(<String>[…])',
+  },
+  'fushi/test/tools/settings_catalog_publish_script_test.dart':
+      <String, String>{
+        "Process.run( 'git', args,": '转发本体；调用点 git(<String>[…])',
+      },
+  'fushi/test/tools/update_manifest_publish_race_test.dart': <String, String>{
+    "Process.run( 'git', args,": '转发本体；调用点 _git(cwd, <String>[…])',
+  },
+  'fushi/tool/sched/sched_dist_job.dart': <String, String>{
+    "<String>['-C', repoRoot, ...args],": '转发本体；调用点 git(<String>[…])',
+  },
+  'fushi/tool/test_flow/dist_snapshot.dart': <String, String>{
+    "=> Process.run( 'git', args,":
+        '转发本体；调用点 gitIn(root) 得到的 GitRunner，调用点 git(<String>[…])',
+  },
+  'packages/fushi_anki/tool/gen_fushi_card_template_history.dart':
+      <String, String>{
+        "Process.runSync( 'git', args,":
+            '转发本体；调用点 _gitRun(…) / _gitText(<String>[…])',
+      },
+  'packages/fushi_lints/lib/src/gate/base_ledger.dart': <String, String>{
+    "Process.runSync( 'git', args,": '转发本体；调用点 ledgerAt 里的局部 git(<String>[…])',
+  },
+  'packages/fushi_lints/test/resolve_base_test.dart': <String, String>{
+    '...args,': '转发本体；调用点 git(dir, <String>[…])',
+  },
+  'packages/fushi_lints/tool/gate.dart': <String, String>{
+    "Process.runSync('git', args, workingDirectory: repoRoot.path).exitCode == 0;":
+        '转发本体；调用点 _git(repoRoot, <String>[…])',
+  },
+  'tool/bug.dart': <String, String>{
+    "Process.start( 'git', args,": '转发本体；调用点 runGit(<String>[…])',
+  },
+  'tool/gen_debug_pulse.py': <String, String>{
+    '["git", "-C", self.repo_dir, *args],': '转发本体；调用点 self._git([…])',
+  },
+  'tool/gen_debug_pulse_test.py': <String, String>{
+    '["git", "-C", repo, *args], check=True, env=env,':
+        '转发本体；调用点 _git(repo, "…", …)',
+  },
+  'tool/gen_dev_activity_svg.py': <String, String>{
+    '["git"] + args,': '转发本体；调用点 _run_git([…], repo_root)',
+  },
+  'tool/gen_dev_activity_svg_test.py': <String, String>{
+    '["git"] + list(args),': '转发本体；调用点 _git(repo, "…", …)',
+  },
+  'tool/native_crates.py': <String, String>{
+    'proc = subprocess.run(["git", "-C", str(root), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE)':
+        '转发本体；调用点 _git(root, "…", …)',
+  },
+  'tool/native_crates_test.py': <String, String>{
+    '& git @Arguments 2>&1 | Out-Null':
+        '转发本体；调用点 Invoke-Git @(…)（PowerShell 数组参数）',
+    'return run(["git", *args], self.tmp).stdout.decode()':
+        '转发本体；调用点 self.git("…", …)',
+  },
+  'tool/server_release_plan_test.py': <String, String>{
+    '["git", "-C", root, *args], capture_output=True, text=True':
+        '转发本体；调用点 git("…", …)',
+  },
+  'tool/symindex/build.py': <String, String>{
+    "return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, encoding='utf-8', check=True).stdout.strip()":
+        "转发本体；调用点 git(repo, '…', …)",
+  },
+  'tool/symindex/symdb.py': <String, String>{
+    "return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, encoding='utf-8', errors='replace')":
+        "转发本体；调用点 git(repo, '…', …)",
+    'r = git(repo, *args)': "转发本体；调用点 git_paths(repo, '…', …)",
+  },
+  'tool/symindex/symdb_test.py': <String, String>{
+    "return subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True, check=True).stdout.strip()":
+        "转发本体；调用点 git(repo, '…', …)",
+  },
+};
 
 /// 写进去不会让 git 执行任何东西的配置键（git 的节名与键名不分大小写）。不在
 /// 这里的键一律当成 git 会执行的命令——宁可误判成要进场景，也不默默放行。只放
@@ -1203,7 +1348,7 @@ bool _atGitTopLevel(String src, int at) {
     src,
     open + 1,
     64,
-    newlineSeparates: src[open] == '(',
+    newlineSeparates: _isPsArray(src, open),
   ).where((_Element e) => e.start < at).toList();
   int j = 0;
   if (before.isNotEmpty &&
@@ -1218,8 +1363,42 @@ bool _atGitTopLevel(String src, int at) {
   return j == before.length;
 }
 
+/// [open] 处的 `(` 是不是 PowerShell 的 `@( … )` 数组（元素可以换行分隔）。
+bool _isPsArray(String src, int open) =>
+    src[open] == '(' && open > 0 && src[open - 1] == '@';
+
+/// [s] 处的元素是不是字符串字面量（含 Dart 的 `r'…'`）。
+bool _quotedAt(String src, int s) =>
+    "'\"".contains(src[s]) ||
+    (src[s] == 'r' && s + 1 < src.length && "'\"".contains(src[s + 1]));
+
+/// 名字带 git 的调用名紧挨在 `(` 前（`self.git(`、`_git(`、`runGit(`）。
+final RegExp _gitCallName = RegExp(r'(?:^|[^\w])\w*[gG]it\w*\s*$');
+
+/// 函数定义（`def git(self, *args)`、`fn git(`、`function git(`）的形参表不是调用。
+final RegExp _definitionName = RegExp(r'\b(?:def|fn|function)\s+\w+\s*$');
+
+/// [open] 处的 `(` 是不是名字带 git 的变参调用的实参表、[at] 落在 git 收到的
+/// 参数里：Python `self.git("config", …)`、`_git(repo, "config", …)` 这类包装
+/// 把实参原样转给 git（本仓 tool/native_crates_test.py、
+/// tool/gen_dev_activity_svg_test.py 在用）。[at] 之前最多一个非字符串的首参
+/// （仓库 / 目录），再多就认不出哪个是 git 的参数。
+bool _gitVariadicCall(String src, int open, int at) {
+  final String before = src.substring(open < 200 ? 0 : open - 200, open);
+  if (!_gitCallName.hasMatch(before) || _definitionName.hasMatch(before)) {
+    return false;
+  }
+  final List<_Element> lead = _elementsFrom(
+    src,
+    open + 1,
+    64,
+  ).where((_Element e) => e.start < at).toList();
+  return lead.length <= 1 &&
+      lead.every((_Element e) => !_quotedAt(src, e.start));
+}
+
 /// [at] 所在参数表的开括号偏移（Dart / JS / Python / Rust 的 `[`、PowerShell
-/// `@(` 的 `(`）；表不是交给 git 的就返回 -1。
+/// `@(` 的 `(`、名字带 git 的变参调用的 `(`）；表不是交给 git 的就返回 -1。
 int _gitListOpen(String src, int at) {
   int depth = 0;
   int open = -1;
@@ -1229,6 +1408,9 @@ int _gitListOpen(String src, int at) {
     if (c == '(' && depth == 0 && i > 0 && src[i - 1] == '@') {
       final String before = src.substring(i < 201 ? 0 : i - 201, i - 1);
       return _psGitBeforeArray.hasMatch(before) ? i : -1;
+    }
+    if (c == '(' && depth == 0) {
+      return _gitVariadicCall(src, i, at) ? i : -1;
     }
     if (c == '(' || c == '{' || c == ';') {
       if (depth == 0) break;
@@ -1274,7 +1456,7 @@ void _scanArgLists(String src, GitConfigScan scan) {
       src,
       m.end,
       8,
-      newlineSeparates: src[_gitListOpen(src, m.start)] == '(',
+      newlineSeparates: _isPsArray(src, _gitListOpen(src, m.start)),
     );
     switch (m.group(2)) {
       case '--config-env':
@@ -1293,6 +1475,50 @@ void _scanArgLists(String src, GitConfigScan scan) {
       case 'config':
         _scanConfigElements(els, line: line, scan: scan);
     }
+  }
+}
+
+/// git 的整份参数表来自变量：`Process.runSync('git', args)`、
+/// `spawnSync('git', args)`、`runProcess(gitExe, args)`、Python 的
+/// `["git"] + args` / `["git", "-C", d] + args`。`ProcessException('git', args, …)`
+/// 只是报错对象，不起进程。
+final RegExp _gitArgsFromVariable = RegExp(
+  r'''(?<!ProcessException)\(\s*(?:['"]git(?:\.exe)?['"]|\w*[gG]it(?:Exe|Executable|Bin)\b)\s*,\s*(?:\.\.\.|\*)?(?=[A-Za-z_][\w.]*\s*[,)])'''
+  r'''|\[\s*['"]git(?:\.exe)?['"][^\[\]\n]*\]\s*\+\s*(?=\S)''',
+);
+
+/// 参数表里在 git 子命令位置之前的展开：`["git", *args]`、`['git', ...rest]`、
+/// `self.git(*args)`、`_git(repo, *args)`（Dart 的 `...` / `...?`、Python 的 `*`）。
+final RegExp _spreadElement = RegExp(
+  r'(?<=[(\[,]\s*)(?:\*|\.\.\.\??)(?=[A-Za-z_])',
+);
+
+/// 把 [from] 所在行起到 [to] 所在行止的源码压成一行（报错定位与逐文件核过的
+/// 例外都按它认）。
+String _spanLine(String src, int from, int to) {
+  final int s = src.lastIndexOf('\n', from) + 1;
+  final int e = src.indexOf('\n', to);
+  return src
+      .substring(s, e < 0 ? src.length : e)
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+}
+
+/// Dart / JS / Python 里 git 收到的参数来自变量 / 展开：与 shell 的 `git $args`、
+/// PowerShell 的 `git @args` 同一类，看不出 git 会跑什么（可能就是 `config …`），
+/// 一律判红。转发参数的包装本体逐条核过后登记进 [_reviewedOpaqueGitCalls]，它的
+/// 调用点（名字带 git 的调用）照常按参数表扫。
+void _scanOpaqueArgSources(String src, GitConfigScan scan) {
+  for (final RegExpMatch m in _gitArgsFromVariable.allMatches(src)) {
+    final String line = _spanLine(src, m.start, m.end);
+    if (line.startsWith('//') || line.startsWith('#')) continue;
+    scan.problems.add('git 的参数来自变量 / 展开，看不出 git 会跑什么：$line');
+  }
+  for (final RegExpMatch m in _spreadElement.allMatches(src)) {
+    final String line = _lineAt(src, m.start);
+    if (line.startsWith('//') || line.startsWith('#')) continue;
+    if (!_atGitTopLevel(src, m.start)) continue;
+    scan.problems.add('git 的参数来自变量 / 展开，看不出 git 会跑什么：$line');
   }
 }
 
@@ -1416,6 +1642,7 @@ GitConfigScan scanGitConfigRegistrations(String source) {
     _scanShellLine(line, scan);
   }
   _scanArgLists(source, scan);
+  _scanOpaqueArgSources(source, scan);
   _scanEnvInjection(source, scan);
   return scan;
 }

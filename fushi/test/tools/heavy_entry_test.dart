@@ -358,22 +358,26 @@ String _miniCheckout(Directory tmp, String repoRoot) {
   File(
     '$root/tool/native_libs.sh',
   ).writeAsStringSync('printf "status\\tfresh\\n"\n');
-  for (final List<String> git in <List<String>>[
-    <String>['init', '-q'],
-    <String>['add', '-A'],
-    <String>[
-      '-c',
-      'user.email=t@t',
-      '-c',
-      'user.name=t',
-      'commit',
-      '-qm',
-      'init',
-    ],
-  ]) {
-    final ProcessResult r = Process.runSync('git', git, workingDirectory: root);
-    expect(r.exitCode, 0, reason: 'git ${git.join(' ')}: ${r.stderr}');
+  void git(List<String> args) {
+    final ProcessResult r = Process.runSync(
+      'git',
+      args,
+      workingDirectory: root,
+    );
+    expect(r.exitCode, 0, reason: 'git ${args.join(' ')}: ${r.stderr}');
   }
+
+  git(<String>['init', '-q']);
+  git(<String>['add', '-A']);
+  git(<String>[
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-qm',
+    'init',
+  ]);
   return pkg;
 }
 
