@@ -6,6 +6,8 @@ import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
+
 /// 等异步结果只看状态，不按「轮数 / 墙钟预算」封顶：
 ///
 /// ```dart
@@ -188,7 +190,7 @@ bool _hasDirectRealWait(AstNode scope) =>
     _all<MethodInvocation>(scope).any(
       (MethodInvocation m) =>
           _realClockWaits.contains(m.methodName.name) ||
-          (m.target == null && m.methodName.name == 'Future'),
+          (isBareCall(m) && m.methodName.name == 'Future'),
     ) ||
     _all<InstanceCreationExpression>(scope).any(
       (InstanceCreationExpression c) =>
@@ -201,7 +203,7 @@ bool _waitsOnRealClock(Statement body, Set<String> waitFunctions) =>
     _hasDirectRealWait(body) ||
     _all<MethodInvocation>(body).any(
       (MethodInvocation m) =>
-          m.target == null && waitFunctions.contains(m.methodName.name),
+          isBareCall(m) && waitFunctions.contains(m.methodName.name),
     );
 
 /// 循环体在驱动被测对象，而不只是在等：
@@ -361,7 +363,7 @@ Iterable<Expression> _orChain(Expression e) sync* {
 /// 作用域为止）里 `add` / `addAll` / `insert` / `insertAll` / `write` / `writeln` /
 /// `writeAll`。往 `StreamController` 之类别的对象里 `add` 是在喂被测对象，算驱动。
 bool _recordsObservation(MethodInvocation m) {
-  final Expression? target = m.target;
+  final Expression? target = receiverOf(m);
   if (target == null) {
     return const <String>{
       'print',
@@ -407,9 +409,9 @@ bool _isObservationBuffer(VariableDeclaration v) {
     TypedLiteral() => true,
     InstanceCreationExpression(:final ConstructorName constructorName) =>
       _bufferTypes.contains(constructorName.type.name.lexeme),
-    MethodInvocation(target: null, :final SimpleIdentifier methodName) =>
+    MethodInvocation(realTarget: null, :final SimpleIdentifier methodName) =>
       _bufferTypes.contains(methodName.name),
-    MethodInvocation(target: SimpleIdentifier(:final String name)) =>
+    MethodInvocation(realTarget: SimpleIdentifier(:final String name)) =>
       _bufferTypes.contains(name),
     _ => false,
   };
@@ -483,7 +485,7 @@ bool _readsClock(Expression e) =>
       }
       if (parent is MethodInvocation &&
           identical(parent.methodName, i) &&
-          parent.target == null) {
+          isBareCall(parent)) {
         if (_localFunctionBodies(i).any(_readsClockDirectly)) return true;
       }
       final Expression? init = _declarationOf(i)?.initializer;
