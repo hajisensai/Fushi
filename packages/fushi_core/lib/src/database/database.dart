@@ -1344,7 +1344,7 @@ class FushiDatabase extends _$FushiDatabase
          // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
          // 测试开放。
          // ignore: invalid_use_of_visible_for_testing_member
-         hostContext: hostContext ?? DatabaseHostContext.forTests(),
+         hostContext: _testOpenContext(hostContext),
          isMainProcess: isMainProcess,
        );
 
@@ -1396,7 +1396,7 @@ class FushiDatabase extends _$FushiDatabase
          // 只从本身标了 @visibleForTesting 的测试构造器里取默认测试上下文，链条仍只对
          // 测试开放。
          // ignore: invalid_use_of_visible_for_testing_member
-         hostContext: hostContext ?? DatabaseHostContext.forTests(),
+         hostContext: _testOpenContext(hostContext),
          isMainProcess: isMainProcess,
        );
 
@@ -1409,7 +1409,7 @@ class FushiDatabase extends _$FushiDatabase
         true,
         // 同上：默认测试上下文只经本测试构造器取得。
         // ignore: invalid_use_of_visible_for_testing_member
-        hostContext ?? DatabaseHostContext.forTests(),
+        _testOpenContext(hostContext),
         null,
         DatabaseBackgroundWork(),
       );
@@ -4223,6 +4223,21 @@ int _epubBookUidCounter = 0;
 String generateEpubBookUid() =>
     'book_${DateTime.now().microsecondsSinceEpoch}_'
     '${_epubBookUidCounter++}';
+
+/// 测试开库（`FushiDatabase.forTesting*`）的上下文：缺省 [DatabaseHostContext.forTests]。
+///
+/// 本 isolate 还没登记受管根时先登记一张空根表——与生产宿主「开库前 `registerRoots`」
+/// 同一套装配，测试库读写路径列不会因没登记而抛 [StateError]。空根表下本机路径存成外部
+/// 路径（`fushi-ext:`）、读回原样。要验判根的测试在开库前自己登记根表（已登记的不动）。
+@visibleForTesting
+DatabaseHostContext _testOpenContext(DatabaseHostContext? hostContext) {
+  if (!rootRegistry.isRegistered) {
+    rootRegistry.registerRoots(StorageRootTable.none);
+  }
+  // 本函数只被标了 @visibleForTesting 的测试构造器调用。
+  // ignore: invalid_use_of_visible_for_testing_member
+  return hostContext ?? DatabaseHostContext.forTests();
+}
 
 /// 交给别的 isolate 的本库连接：drift 后台连接的端口 + 本库的开库上下文（见
 /// [FushiDatabase.backgroundConnection]）。两者都可跨 isolate 发送。

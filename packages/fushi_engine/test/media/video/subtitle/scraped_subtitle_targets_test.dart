@@ -11,7 +11,7 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
 VideoBookRow _book(String uid, String path) => VideoBookRow(
   bookUid: uid,
   title: uid,
-  videoPath: path,
+  videoPath: rootRegistry.toStored(path),
   lastPositionMs: 0,
   delayMs: 0,
   currentEpisode: 0,

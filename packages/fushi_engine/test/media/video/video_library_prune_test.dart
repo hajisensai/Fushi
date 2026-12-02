@@ -52,7 +52,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(p.basenameWithoutExtension(path)),
-        videoPath: Value(path),
+        videoPath: Value(rootRegistry.toStored(path)),
         importedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
     );
@@ -66,10 +66,13 @@ void main() {
       await addVideo('/other/c.mkv');
       await addVideo('/libx/d.mkv'); // 前缀相同但不是子路径
 
-      final List<String> got = videoRowsWithinRoot(
-        await repo.listAll(),
-        '/lib',
-      ).map((VideoBookRow r) => r.videoPath).toList()..sort();
+      final List<String> got =
+          videoRowsWithinRoot(await repo.listAll(), '/lib')
+              .map(
+                (VideoBookRow r) => rootRegistry.readPathOrEmpty(r.videoPath),
+              )
+              .toList()
+            ..sort();
 
       expect(got, <String>['/lib/a.mkv', '/lib/sub/b.mkv']);
     });

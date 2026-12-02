@@ -146,7 +146,10 @@ void main() {
     expect(second.errors, isEmpty);
     expect(second.booksPruned, 1);
     expect(await titles(), <String>['Keep']);
-    expect(Directory(drop.extractDir).existsSync(), isFalse);
+    expect(
+      Directory(rootRegistry.readPathOrEmpty(drop.extractDir)).existsSync(),
+      isFalse,
+    );
     expect(File(p.join(libraryRoot.path, 'keep.epub')).existsSync(), isTrue);
     expect((await BookSourceIndex.load(db, sourceId)).entries.keys, <String>[
       'keep.epub',

@@ -136,7 +136,7 @@ void main() {
     )).single;
     expect(row.kind, MediaImageKind.backdrop.dbValue);
     expect(row.sourceUrl, 'https://example.invalid/shot.jpg');
-    expect(File(row.path).existsSync(), isTrue);
+    expect(File(rootRegistry.readPath(row.path)).existsSync(), isTrue);
   });
 
   test('删宿主后 reclaimUnreferencedFiles 只删没人引用的文件', () async {

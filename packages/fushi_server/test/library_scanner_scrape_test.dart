@@ -129,7 +129,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value('legacy/${p.basename(f.path)}'),
           title: Value(p.basenameWithoutExtension(f.path)),
-          videoPath: Value(f.path),
+          videoPath: Value(rootRegistry.toStored(f.path)),
           importedAt: const Value(1),
         ),
       );

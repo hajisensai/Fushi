@@ -181,7 +181,10 @@ void main() {
     expect(books, hasLength(1));
     final SrtBookRow? srt = await db.getSrtBookByBookKey(books.single.bookKey);
     expect(srt, isNotNull);
-    expect(File(srt!.srtPath).readAsStringSync(), contains('吾輩は猫である'));
+    expect(
+      File(rootRegistry.readPathOrEmpty(srt!.srtPath)).readAsStringSync(),
+      contains('吾輩は猫である'),
+    );
   });
 
   test('EPUB + 字幕 + 音频走对齐落库：有声书行引用库根里的音频', () async {
@@ -334,7 +337,7 @@ void main() {
     final EpubBookRow body = (await db.getEpubBook(before.bookKey))!;
     final String bodyText = <String>[
       for (final FileSystemEntity e in Directory(
-        body.extractDir,
+        rootRegistry.readPathOrEmpty(body.extractDir),
       ).listSync(recursive: true))
         if (e is File && e.path.endsWith('html')) e.readAsStringSync(),
     ].join();

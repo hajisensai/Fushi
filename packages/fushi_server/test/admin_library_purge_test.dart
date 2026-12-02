@@ -117,7 +117,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(uid),
         title: Value(p.basenameWithoutExtension(path)),
-        videoPath: Value(path),
+        videoPath: Value(rootRegistry.toStored(path)),
         importedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
     );

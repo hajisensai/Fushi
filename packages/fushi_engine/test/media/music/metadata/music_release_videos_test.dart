@@ -19,7 +19,7 @@ VideoDownloadJobFileRow _row(
   jobId: 'job',
   originalRelativePath: rel,
   currentRelativePath: rel,
-  finalAbsolutePath: finalPath,
+  finalAbsolutePath: rootRegistry.toStoredNullable(finalPath),
   kind: kind,
   sizeBytes: size,
   selected: selected,

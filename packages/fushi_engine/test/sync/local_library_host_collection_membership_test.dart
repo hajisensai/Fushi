@@ -69,7 +69,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: '${root.path}/$uid.epub',
-        extractDir: '',
+        extractDir: rootRegistry.toStored(''),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
@@ -84,7 +84,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt-c',
         title: 'Charlie',
-        srtPath: '${root.path}/c.srt',
+        srtPath: rootRegistry.toStored('${root.path}/c.srt'),
         importedAt: 1,
         bookKey: const Value<String>('Charlie'),
       ),
@@ -94,7 +94,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: uid,
-          videoPath: '${root.path}/$uid.mkv',
+          videoPath: rootRegistry.toStored('${root.path}/$uid.mkv'),
         ),
       );
     }

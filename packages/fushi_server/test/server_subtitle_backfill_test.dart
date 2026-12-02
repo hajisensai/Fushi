@@ -91,7 +91,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/$name',
         title: name,
-        videoPath: video.path,
+        videoPath: rootRegistry.toStored(video.path),
       ),
     );
     return (await db.getVideoBookByBookUid('video/$name'))!;
@@ -120,9 +120,13 @@ void main() {
       VideoDownloadJobFilesCompanion.insert(
         jobId: jobId,
         backendFileIndex: const Value<int?>(0),
-        originalRelativePath: p.basename(book.videoPath),
-        currentRelativePath: p.basename(book.videoPath),
-        finalAbsolutePath: Value<String?>(book.videoPath),
+        originalRelativePath: p.basename(
+          rootRegistry.readPathOrEmpty(book.videoPath),
+        ),
+        currentRelativePath: p.basename(
+          rootRegistry.readPathOrEmpty(book.videoPath),
+        ),
+        finalAbsolutePath: Value<StoredPath?>(book.videoPath),
         kind: const Value<String>('video'),
         season: const Value<int?>(1),
         episode: const Value<int?>(3),

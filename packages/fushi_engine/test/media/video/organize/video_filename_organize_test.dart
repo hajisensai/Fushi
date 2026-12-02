@@ -307,7 +307,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/re',
           title: 'ぼっち・ざ・ろっく！ Re:',
-          videoPath: video,
+          videoPath: rootRegistry.toStored(video),
           subtitleSource: Value<String?>(subtitle),
           secondarySubtitleSource: const Value<String?>('embedded:2'),
           lastPositionMs: const Value<int>(12345),
@@ -328,7 +328,7 @@ void main() {
           .into(db.videoFileSpecs)
           .insert(
             VideoFileSpecsCompanion.insert(
-              filePath: video,
+              filePath: rootRegistry.toStored(video),
               fileSizeBytes: 4,
               fileModifiedAt: 1,
               probedAt: 1,
@@ -406,7 +406,9 @@ void main() {
           fingerprint: 'fp',
           torrentHash: const Value<String?>('abc123'),
           backendTaskId: const Value<String?>('abc123'),
-          observedSavePath: Value<String?>(p.join(tmp.path, 'dl')),
+          observedSavePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(p.join(tmp.path, 'dl')),
+          ),
           createdAt: 1,
           updatedAt: 1,
         ),
@@ -417,7 +419,9 @@ void main() {
           backendFileIndex: const Value<int?>(0),
           originalRelativePath: 'Bocchi/${p.basename(video)}',
           currentRelativePath: 'Bocchi/${p.basename(video)}',
-          finalAbsolutePath: Value<String?>(video),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(video),
+          ),
           createdAt: 1,
           updatedAt: 1,
         ),
@@ -554,7 +558,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/ep3',
           title: 'Episode title',
-          videoPath: ep,
+          videoPath: rootRegistry.toStored(ep),
         ),
       );
       await db
@@ -589,7 +593,7 @@ void main() {
       File(fanart).writeAsStringSync('fanart');
       // 共享目录电影：封面就是视频旁的 <stem>-poster.jpg（刮削经
       // updateVideoBookCover 写入）。
-      await db.updateVideoBookCover('video/re', poster);
+      await db.updateVideoBookCover('video/re', rootRegistry.toStored(poster));
       final int workId =
           (await db.select(db.videoMetadataWorks).get()).single.id;
       await db
@@ -598,7 +602,7 @@ void main() {
             MediaImagesCompanion.insert(
               bookUid: const Value<String?>('video/re'),
               kind: 'backdrop',
-              path: fanart,
+              path: rootRegistry.toStored(fanart),
             ),
           );
       await db
@@ -609,7 +613,9 @@ void main() {
               provider: 'tmdb',
               kind: 'cover',
               remoteUrl: 'https://image.example/poster.jpg',
-              localPath: Value<String?>(poster),
+              localPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(poster),
+              ),
               updatedAt: 1,
             ),
           );
@@ -698,7 +704,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/raw',
           title: 'raw',
-          videoPath: p.join(dir, 'raw.mkv'),
+          videoPath: rootRegistry.toStored(p.join(dir, 'raw.mkv')),
         ),
       );
       File(p.join(dir, 'raw.mkv')).writeAsStringSync('x');
@@ -855,7 +861,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: movieTitle,
-          videoPath: path ?? video,
+          videoPath: rootRegistry.toStored(path) ?? video,
           subtitleSource: Value<String?>(path == null ? subtitle : null),
           sourceId: Value<int?>(sourceId),
           lastPositionMs: const Value<int>(777),
@@ -1094,8 +1100,10 @@ void main() {
             MediaCollectionsCompanion.insert(
               name: 'dl',
               createdAt: 1,
-              sourceFolderPath: Value<String?>(
-                videoSourceFolderPath(video, root),
+              sourceFolderPath: Value<StoredPath?>(
+                rootRegistry.toStoredNullable(
+                  videoSourceFolderPath(video, root),
+                ),
               ),
             ),
           );
@@ -1129,7 +1137,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/other',
           title: 'other',
-          videoPath: other,
+          videoPath: rootRegistry.toStored(other),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -1177,7 +1185,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: 'video/pl',
           title: 'Show',
-          videoPath: a,
+          videoPath: rootRegistry.toStored(a),
           sourceId: Value<int?>(sourceId),
           playlistJson: Value<String?>(
             jsonEncode(<Object?>[
@@ -1209,7 +1217,7 @@ void main() {
             VideoSidecarArtifactsCompanion.insert(
               workId: Value<int?>(workId),
               artifactKind: 'nfo',
-              path: nfo,
+              path: rootRegistry.toStored(nfo),
               sha256: 'x',
               generatorVersion: '1',
               writePolicy: 'managed',

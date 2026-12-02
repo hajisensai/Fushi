@@ -71,7 +71,7 @@ void main() {
         bookKey: title,
         title: title,
         epubPath: epubPath ?? p.basename(rel),
-        extractDir: extractDir,
+        extractDir: rootRegistry.toStored(extractDir),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 0,
@@ -120,7 +120,10 @@ void main() {
     expect(report.deleted, 1);
     expect(await db.getEpubBook('drop'), isNull);
     expect(await db.getEpubBook('keep'), isNotNull);
-    expect(Directory(dropRow.extractDir).existsSync(), isFalse);
+    expect(
+      Directory(rootRegistry.readPathOrEmpty(dropRow.extractDir)).existsSync(),
+      isFalse,
+    );
     expect(File(p.join(libraryRoot.path, 'keep.epub')).existsSync(), isTrue);
     expect(
       await db.select(db.bookTombstones).get(),

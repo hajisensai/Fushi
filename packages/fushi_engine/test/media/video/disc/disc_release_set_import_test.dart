@@ -63,7 +63,9 @@ void main() {
   /// 合集 [id] 的成员路径，按合集内顺序。
   Future<List<String>> memberPaths(int id) async => <String>[
     for (final MediaCollectionItemRow item in await db.getCollectionItems(id))
-      (await db.getVideoBookByBookUid(item.entryKey))!.videoPath,
+      rootRegistry.readPathOrEmpty(
+        (await db.getVideoBookByBookUid(item.entryKey))!.videoPath,
+      ),
   ];
 
   /// 待确认的「移出成员」建议（原盘入库记的）。
@@ -185,7 +187,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00001 (13)'),
         title: const Value<String>('魔女の旅々　上巻 - 01'),
-        videoPath: Value<String>(whole),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
         lastPositionMs: const Value<int>(positionMs),
         lastPlayedAt: const Value<int?>(1794318869583),
       ),
@@ -194,7 +196,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00008 (5)'),
         title: const Value<String>('魔女の旅々　上巻 - 02'),
-        videoPath: Value<String>(loop),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(loop)),
       ),
     );
     final int oldCollection = await db.createMediaCollection(
@@ -235,7 +237,7 @@ void main() {
 
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
       for (final VideoBookRow row in await db.allVideoBooks())
-        row.videoPath: row,
+        rootRegistry.readPathOrEmpty(row.videoPath): row,
     };
     expect(byPath[episodePath(disc1, 2)]!.completedAt, isNotNull);
     final VideoBookRow third = byPath[episodePath(disc1, 3)]!;
@@ -256,7 +258,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00001'),
         title: const Value<String>('魔女の旅々　上巻 - 00001'),
-        videoPath: Value<String>(whole),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
         lastPositionMs: const Value<int>(600 * 1000),
       ),
     );
@@ -267,7 +269,8 @@ void main() {
       for (int i = 1; i <= 6; i++) episodePath(disc1, i),
     ]);
     final VideoBookRow first = (await db.allVideoBooks()).singleWhere(
-      (VideoBookRow row) => row.videoPath == episodePath(disc1, 1),
+      (VideoBookRow row) =>
+          rootRegistry.readPathOrEmpty(row.videoPath) == episodePath(disc1, 1),
     );
     expect(first.lastPositionMs, 600 * 1000);
   });
@@ -275,7 +278,8 @@ void main() {
   test('菜单整卷行上的断点比分集行新：折算时覆盖那一集的旧断点（新者胜）', () async {
     await import(<String>[disc1]);
     final VideoBookRow third = (await db.allVideoBooks()).singleWhere(
-      (VideoBookRow row) => row.videoPath == episodePath(disc1, 3),
+      (VideoBookRow row) =>
+          rootRegistry.readPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
     // 早先在分集行上看到第 3 集的第 300 秒。
     await db.updateVideoBookPosition(
@@ -289,7 +293,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00001'),
         title: const Value<String>('魔女の旅々　上巻 - 00001'),
-        videoPath: Value<String>(whole),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
         lastPositionMs: const Value<int>((2864 + 900) * 1000),
         lastPlayedAt: const Value<int?>(1794318869583),
       ),
@@ -304,7 +308,8 @@ void main() {
   test('菜单整卷行上的断点比分集行旧：分集行自己的断点不被覆盖', () async {
     await import(<String>[disc1]);
     final VideoBookRow third = (await db.allVideoBooks()).singleWhere(
-      (VideoBookRow row) => row.videoPath == episodePath(disc1, 3),
+      (VideoBookRow row) =>
+          rootRegistry.readPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
     await db.updateVideoBookPosition(
       third.bookUid,
@@ -316,7 +321,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00001'),
         title: const Value<String>('魔女の旅々　上巻 - 00001'),
-        videoPath: Value<String>(whole),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
         lastPositionMs: const Value<int>((2864 + 900) * 1000),
         lastPlayedAt: const Value<int?>(1794318000000),
       ),
@@ -334,7 +339,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('video/00001 (13)'),
         title: const Value<String>('魔女の旅々　上巻 - 01'),
-        videoPath: Value<String>(whole),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(whole)),
       ),
     );
     final int oldCollection = await db.createMediaCollection(
@@ -364,7 +369,8 @@ void main() {
     expect(untouched.videoPath, whole, reason: '被删的那张盘一行都不碰');
     expect(
       (await db.allVideoBooks()).where(
-        (VideoBookRow row) => row.videoPath.startsWith(disc1),
+        (VideoBookRow row) =>
+            rootRegistry.readPathOrEmpty(row.videoPath).startsWith(disc1),
       ),
       hasLength(1),
     );
@@ -384,7 +390,8 @@ void main() {
       disc1,
     ])).discs.single.collectionId;
     final VideoBookRow third = (await db.allVideoBooks()).singleWhere(
-      (VideoBookRow row) => row.videoPath == episodePath(disc1, 3),
+      (VideoBookRow row) =>
+          rootRegistry.readPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
     await db.updateVideoBookPosition(
       third.bookUid,
@@ -411,8 +418,12 @@ void main() {
       disc1,
     ])).discs.single.collectionId;
     final List<VideoBookRow> before = await db.allVideoBooks();
-    String uidAt(String path) =>
-        before.singleWhere((VideoBookRow row) => row.videoPath == path).bookUid;
+    String uidAt(String path) => before
+        .singleWhere(
+          (VideoBookRow row) =>
+              rootRegistry.readPathOrEmpty(row.videoPath) == path,
+        )
+        .bookUid;
     final String firstUid = uidAt(episodePath(disc1, 1));
     final String thirdUid = uidAt(episodePath(disc1, 3));
     await db.markVideoCompleted(firstUid, DateTime(2026, 11, 1));
@@ -553,7 +564,9 @@ void main() {
             VideoBooksCompanion(
               bookUid: Value<String>(uid),
               title: Value<String>('BOCCHI THE ROCK! $n - 0$i'),
-              videoPath: Value<String>(episodePath(volume(n), i)),
+              videoPath: Value<StoredPath?>(
+                rootRegistry.toStored(episodePath(volume(n), i)),
+              ),
             ),
           );
           await db.addToCollection(id, MediaKind.video, uid, userIntent: false);
@@ -642,7 +655,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/interview'),
           title: const Value<String>('BOCCHI THE ROCK! 1 - 03'),
-          videoPath: Value<String>(interview),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(interview)),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -650,7 +663,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/live'),
           title: const Value<String>('用户改过的名字'),
-          videoPath: Value<String>(live),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(live)),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -659,7 +672,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/legacy-ep1'),
           title: const Value<String>('BOCCHI THE ROCK! 1 - 01'),
-          videoPath: Value<String>(episodePath(volume(1), 1)),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(episodePath(volume(1), 1)),
+          ),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -875,8 +890,10 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/bonus-mp4'),
           title: const Value<String>('Bocchi the Rock! - S01E13'),
-          videoPath: Value<String>(
-            p.join(temp.path, 'loose', 'Bocchi the Rock! - S01E13.mp4'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(
+              p.join(temp.path, 'loose', 'Bocchi the Rock! - S01E13.mp4'),
+            ),
           ),
         ),
       );
@@ -900,7 +917,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('video/interview'),
           title: const Value<String>('BOCCHI THE ROCK! 1 - 03'),
-          videoPath: Value<String>(interview),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(interview)),
         ),
       );
       await db.addToCollection(
@@ -950,7 +967,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(v.$1),
             title: Value<String>(v.$2),
-            videoPath: Value<String>(loose(v.$2)),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(loose(v.$2))),
             sourceId: Value<int?>(sourceId),
           ),
         );
@@ -1025,7 +1042,9 @@ void main() {
               VideoBooksCompanion(
                 bookUid: Value<String>(uid),
                 title: Value<String>('$name $n-$i'),
-                videoPath: Value<String>(episodePath(volume(n), i)),
+                videoPath: Value<StoredPath?>(
+                  rootRegistry.toStored(episodePath(volume(n), i)),
+                ),
               ),
             );
             await db.addToCollection(
@@ -1068,7 +1087,9 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: Value<String>('BOCCHI THE ROCK! 1 - 0$i'),
-            videoPath: Value<String>(episodePath(volume(1), i)),
+            videoPath: Value<StoredPath?>(
+              rootRegistry.toStored(episodePath(volume(1), i)),
+            ),
           ),
         );
         await db.addToCollection(
