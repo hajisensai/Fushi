@@ -278,36 +278,52 @@ String torrentLegacyStateWord(TorrentSnapshot s) {
 /// 编码时不上 wire、解码时不认（远端借来的引擎不可能是本机会话）。
 enum TorrentEngineFeature {
   /// 真实取消 / 删除种子（[TorrentBackend.removeTorrent]）。
-  removal,
+  removal(TorrentFeatureScope.holder),
 
   /// 暂停 / 恢复单个种子（[TorrentBackend.pauseTorrent] /
   /// [TorrentBackend.resumeTorrent]）。
-  pause,
+  pause(TorrentFeatureScope.holder),
 
   /// 详情数据面（peers / trackers / 文件优先级 / 会话状态 / piece 位图）。
-  detail,
+  detail(TorrentFeatureScope.holder),
 
   /// 直接摄入已校验的 metainfo 字节（[TorrentBackend.addTorrentMetainfo]）。
-  metainfo,
+  metainfo(TorrentFeatureScope.enqueue),
 
   /// metainfo 以暂停态添加（[TorrentBackend.addTorrentMetainfoPaused]）：选合集
   /// 内单个文件时先暂停添加、再写优先级，避免 add→pause 窗口拉下整颗合集。
-  pausedMetainfo,
+  pausedMetainfo(TorrentFeatureScope.enqueue),
 
   /// 给已有种子追加 tracker（[TorrentBackend.addTrackers]）。
-  trackers,
+  trackers(TorrentFeatureScope.holder),
 
   /// 一次写多个文件优先级（[TorrentBackend.setFilePriorities]）。
-  bulkPriority,
+  bulkPriority(TorrentFeatureScope.holder),
 
   /// 这个后端就是**本机**内置引擎会话：会话级网络诊断（BUG-2950，
   /// `AppModel.torrentNetworkIssue`）适用于它。本机事实，不上 wire。
-  localSessionDiagnostics(onWire: false);
+  localSessionDiagnostics(TorrentFeatureScope.holder, onWire: false);
 
-  const TorrentEngineFeature({this.onWire = true});
+  const TorrentEngineFeature(this.scope, {this.onWire = true});
+
+  /// 这一位由哪台后端回答（见 [TorrentFeatureScope]）。构造参数必填：新加的能力位
+  /// 必须先说清它属于投递还是属于某一颗已有种子。
+  final TorrentFeatureScope scope;
 
   /// 是否出现在远程引擎 wire 的 `features` 里。
   final bool onWire;
+}
+
+/// 一个能力位由哪台后端回答。只对「把几台后端合成一个视图」的
+/// `RoutedTorrentBackend` 有区别：单台后端两类都自己答。
+enum TorrentFeatureScope {
+  /// 投递新任务：问新任务落点那一台。合成视图的顶层能力位只含这一类。
+  enqueue,
+
+  /// 对某一颗已有种子的操作或读数：问种子所在那一台。合成视图的顶层能力位不含
+  /// 这一类，只能经 `RoutedTorrentBackend.capabilitiesOf` 按种子取——写错了读顶层
+  /// 最多表现为「不支持」，不会套用另一台后端的能力。
+  holder,
 }
 
 /// 某个后端此刻具备的可选能力（不可变值对象）。调用方只问
@@ -366,6 +382,13 @@ class TorrentBackendCapabilities {
       TorrentBackendCapabilities(<TorrentEngineFeature>{
         for (final TorrentEngineFeature f in features)
           if (f.onWire) f,
+      });
+
+  /// 只留 [scope] 这一类的能力位。
+  TorrentBackendCapabilities scoped(TorrentFeatureScope scope) =>
+      TorrentBackendCapabilities(<TorrentEngineFeature>{
+        for (final TorrentEngineFeature f in features)
+          if (f.scope == scope) f,
       });
 
   /// [required] 全部具备。

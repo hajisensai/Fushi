@@ -56,14 +56,18 @@
 > 共 4941 条。点号进各自文件。
 > 共 4907 条。点号进各自文件。
 > 共 4957 条。点号进各自文件。
+> 共 4960 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5761](bugs/BUG-5761-bug-index-concurrent-reindex-windows.md) | 🚧 | 🚧 | 并行 bug.dart new 在 Windows 上偶发读不到 docs/BUGS.md（writeIndex 与另一进程的改名覆盖交错） |
 | [BUG-5746](bugs/BUG-5746-sched-remote-no-measured-peaks.md) | ✅ | ✅ | 远端批次不回报内存峰值、无上限：analyze 在 16 GB Linux 上被 OOM 杀而非按实测记账 |
 | [BUG-5745](bugs/BUG-5745-windows-ssh-untrusted-junction.md) | ✅ | ✅ | wight-win 准备 pub get 报不受信任的装入点（errno 448），节点被反复派活 |
 | [BUG-5744](bugs/BUG-5744-worker-orphan-test-process.md) | ✅ | ✅ | dist worker 作业子进程不在自己的进程组：结束/取消后留下父进程为 init 的 flutter_tester |
+| [BUG-5743](bugs/BUG-5743-server-peer-lease-backend-flip.md) | 🚧 | 🚧 | 服务端借给已配对设备的引擎按启动时落点取后端：auto 落点在重启间翻转后，旧租约所在后端上的远程任务够不着 |
 | [BUG-5741](bugs/BUG-5741-sched-remote-no-memory-budget.md) | ✅ | ✅ | dist 远端节点无内存预算：self-linux 上全量 flutter analyze 被 OOM killer 杀（exit 247） |
 | [BUG-5737](bugs/BUG-5737-sched-legacy-analyze-compat.md) | 🚧 | ✅ | 调度器代数 11 analyze 旧格式兼容层（SchedAnalyzeWork.legacy）待清理 |
+| [BUG-5731](bugs/BUG-5731-download-identity-vs-ready-rule.md) | ✅ | ✅ | app 新任务落点身份按精确后端算、就绪判据按投递规则算：选内置但运行库缺失且配了 qB 时两者不一致 |
 | [BUG-5729](bugs/BUG-5729-manga-continue-reading-unawaited-chapter-error.md) | ✅ | ✅ | 漫画阅读器 fire-and-forget 的选章 / 换章入口漏接错误，章被移出章表时冒未处理异步错误 |
 | [BUG-5724](bugs/BUG-5724-typed-throw-receivers-missed.md) | ✅ | ✅ | 抛出点改成类型化异常后，靠 on StateError 接它的接收方静默漏接 |
 | [BUG-5714](bugs/BUG-5714-cross-host-download-job-ops-triplicated.md) | ✅ | ✅ | 下载任务 / 宿主任务能力在 app ctl、服务端 admin、互联 host 各写一份 |
@@ -78,7 +82,7 @@
 | [BUG-5698](bugs/BUG-5698-cloud-tags-legacy-carriers.md) | 🚧 | 🚧 | 云通道标签三份载体双写双读，旧载体待退役 |
 | [BUG-5697](bugs/BUG-5697-sync-kind-register-shape-column.md) | 🚧 | 🚧 | 同步种类描述表没有标注进度类种类的寄存器形态 |
 | [BUG-5695](bugs/BUG-5695-popup-host-os-focus-not-reclaimed.md) | 🚧 | 🚧 | 非持焦的查词弹窗宿主页关掉弹窗后，OS 键盘焦点可能留在已隐藏的 WebView |
-| [BUG-5692](bugs/BUG-5692-torrent-retention-per-tick-full-rederive.md) | 🚧 | 🚧 | torrent-retention-per-tick-full-rederive |
+| [BUG-5692](bugs/BUG-5692-torrent-retention-per-tick-full-rederive.md) | ✅ | ✅ | torrent-retention-per-tick-full-rederive |
 | [BUG-5690](bugs/BUG-5690-host-manifest-object-path-dual-track.md) | 🚧 | 🚧 | host-manifest-object-path-dual-track |
 | [BUG-5689](bugs/BUG-5689-subtitle-slot-controller-pairs.md) | 🚧 | 🚧 | 字幕主/副两槽的挂载链按「槽 × 后端」成对复制（SubtitleSlotController 未落地） |
 | [BUG-5688](bugs/BUG-5688-migration-tests-partial-fixture-guards.md) | 🚧 | 🚧 | 迁移测试手搭局部表，生产迁移台阶反过来为夹具写存在性守卫（v182 的 9 个 _tableExists） |

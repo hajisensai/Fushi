@@ -41,6 +41,7 @@ class EmbeddedTorrentHostOpenArgs {
     this.retention = TorrentRetention.incomplete,
     this.listenInterfaces = '0.0.0.0:6881,[::]:6881',
     this.enableDht = true,
+    this.maintenanceInterval = EmbeddedTorrentHost.maintenanceInterval,
   });
 
   final String? libraryPath;
@@ -52,6 +53,9 @@ class EmbeddedTorrentHostOpenArgs {
   final TorrentRetention retention;
   final String listenInterfaces;
   final bool enableDht;
+
+  /// 宿主自己的维护时钟周期（[EmbeddedTorrentHost.runMaintenance]）。
+  final Duration maintenanceInterval;
 }
 
 /// 生产工厂：真 DLL + 真 session（[EmbeddedTorrentHost.open]）。
@@ -125,6 +129,16 @@ class _EmbeddedTorrentWorkerState implements EmbeddedTorrentWorkerState {
 
   bool _hostDisposed = false;
 
+  /// 维护时钟的一拍；宿主已释放（关闭命令之后还排着的拍子）时什么也不做。
+  void runMaintenance() {
+    if (_hostDisposed) return;
+    try {
+      host.runMaintenance();
+    } on Object catch (e, s) {
+      engineLog.log('EmbeddedTorrentWorker.maintenance', e, s);
+    }
+  }
+
   @override
   void disposeHost() {
     if (_hostDisposed) return;
@@ -138,6 +152,12 @@ class _Shutdown {
   const _Shutdown(this.id);
 
   final int id;
+}
+
+/// 维护时钟的一拍：工作 isolate 自己的定时器发给自己的请求端口，与主 isolate 的命令
+/// 排在同一条队列里逐条执行（原生桥无锁、依赖调用方串行，定时器不能直接调宿主）。
+class _MaintenanceTick {
+  const _MaintenanceTick();
 }
 
 /// 发往工作 isolate 的一条请求。
@@ -271,10 +291,21 @@ Future<void> _serveWorker(_WorkerBoot boot, ReceivePort requests) async {
   // 包住同步 add 的不变量，交错执行会让并发 add 提前收回发现协议。
   SendPort? replyPort;
   int? shutdownId;
+  // 宿主自己的维护时钟（反吸血 / 上传策略扫描 + resume 周期落盘）：app 与服务端都不再
+  // 各起一个定时器往里投扫描。
+  final SendPort self = requests.sendPort;
+  final Timer maintenance = Timer.periodic(
+    boot.args.maintenanceInterval,
+    (_) => self.send(const _MaintenanceTick()),
+  );
   try {
     await for (final Object? message in requests) {
       if (message is SendPort) {
         replyPort = message;
+        continue;
+      }
+      if (message is _MaintenanceTick) {
+        state.runMaintenance();
         continue;
       }
       if (message is _Shutdown) {
@@ -296,6 +327,7 @@ Future<void> _serveWorker(_WorkerBoot boot, ReceivePort requests) async {
       replyPort?.send(_Response(message.id, value, error, stack));
     }
   } finally {
+    maintenance.cancel();
     requests.close();
     // 无论怎么离开循环（正常关闭 / 命令处理之外的未捕获错误 / 请求端口被守护
     // zone 关掉），session 都在本 isolate 退出前关掉。正常关闭路径上关闭前的

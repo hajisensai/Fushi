@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 
@@ -148,15 +149,14 @@ class MangaStorage {
   /// 图名含 `%`（`100%.jpg`）时翻页/选字/制卡三条链全抛
   /// `Illegal percent encoding`，形如 `%41.jpg` 的合法名还会被静默解码成 `A.jpg`。
   ///
-  /// BUG-1221 的两种路径形式必须并存：越界判定用 `p.canonicalize`（Windows 上整体
-  /// 小写化，`../` 逃逸不会被大小写差异绕过），返回值用 `p.absolute` + `p.normalize`
-  /// （同样绝对化并折叠 `.`/`..`，但保留大小写——返回值会流出本次读取，被制卡当作
-  /// Anki 封面源路径，小写化会让大小写敏感平台上 `existsSync` 直接 false）。
+  /// BUG-1221 的两种路径形式（越界判定用 `p.canonicalize`、返回值保留大小写）由
+  /// [EpubExtractRoot.resolve] 一处持有；这里只在它的结果上再绝对化（返回值会流出
+  /// 本次读取，被制卡当作 Anki 封面源路径）。
   ///
   /// 归位到本层（原先是阅读器 widget 的静态方法）是因为互联 host 供图必须用**同一条**
   /// 穿越守卫：安全边界靠复制粘贴维持，抄漏一处就是真漏洞。
   static String? resolvePageFilePath(String imagesRoot, String relative) {
-    final String? filePath = _pageFileCandidate(imagesRoot, relative);
+    final String? filePath = pageFileCandidate(imagesRoot, relative);
     if (filePath == null || !File(filePath).existsSync()) return null;
     return filePath;
   }
@@ -167,17 +167,18 @@ class MangaStorage {
     String imagesRoot,
     String relative,
   ) async {
-    final String? filePath = _pageFileCandidate(imagesRoot, relative);
+    final String? filePath = pageFileCandidate(imagesRoot, relative);
     if (filePath == null || !await File(filePath).exists()) return null;
     return filePath;
   }
 
-  /// 穿越守卫过关的页图绝对路径（不判存在）；越界 null。
-  static String? _pageFileCandidate(String imagesRoot, String relative) {
-    final String joined = p.join(imagesRoot, relative);
-    if (!p.isWithin(p.canonicalize(imagesRoot), p.canonicalize(joined))) {
-      return null;
-    }
-    return p.normalize(p.absolute(joined));
+  /// 穿越守卫过关的页图绝对路径（不判存在、保留大小写）；越界 null。阅读器拦截器
+  /// 用它区分「穿越企图」（null → 403）与「缺文件」（非 null 但不存在 → 404），
+  /// 本地漫画页源（Mihon）也只经这里取页图路径——调用点不再各自手写越界判据。
+  static String? pageFileCandidate(String imagesRoot, String relative) {
+    final EpubResolvedPath? path = EpubExtractRoot(
+      imagesRoot,
+    ).resolve(relative);
+    return path == null ? null : p.normalize(p.absolute(path.path));
   }
 }

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
+import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
+import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/headless_host.dart';
@@ -27,6 +29,7 @@ import 'support/fake_rwkv.dart';
 const String _kDocPath = '../../docs/agent/server-parity-gaps.md';
 const String _kInterconnectBlock = 'server-interconnect-host-slots';
 const String _kEngineBlock = 'server-engine-host-bindings';
+const String _kDownloadBlock = 'server-download-runtime-slots';
 
 String _blockOf(String document, String block) {
   final String begin = hostSlotDocBegin(block);
@@ -84,15 +87,27 @@ void main() {
       h.syncServer!.host.slots,
     ).trim();
     final String engineTable = renderHostSlotGapTable(engine.slots).trim();
+    // 下载运行时的装配不依赖后端起没起：同一个方法就是 start 时交给引擎的那一份。
+    final VideoResourceRegistry registry = VideoResourceRegistry(
+      const <VideoResourceProvider>[],
+    );
+    final String downloadTable = renderHostSlotGapTable(
+      h.downloads!.downloadRuntimeAssembly(registry).slots,
+    ).trim();
+    registry.close();
 
     final File doc = File(_kDocPath);
     final String current = doc.readAsStringSync().replaceAll('\r\n', '\n');
     if (Platform.environment['FUSHI_UPDATE_PARITY_DOC'] == '1') {
       doc.writeAsStringSync(
         replaceHostSlotDocBlock(
-          replaceHostSlotDocBlock(current, _kInterconnectBlock, interconnect),
-          _kEngineBlock,
-          engineTable,
+          replaceHostSlotDocBlock(
+            replaceHostSlotDocBlock(current, _kInterconnectBlock, interconnect),
+            _kEngineBlock,
+            engineTable,
+          ),
+          _kDownloadBlock,
+          downloadTable,
         ),
       );
       return;
@@ -102,5 +117,6 @@ void main() {
         'test/host_assembly_parity_doc_test.dart 重新生成';
     expect(_blockOf(current, _kInterconnectBlock), interconnect, reason: hint);
     expect(_blockOf(current, _kEngineBlock), engineTable, reason: hint);
+    expect(_blockOf(current, _kDownloadBlock), downloadTable, reason: hint);
   });
 }

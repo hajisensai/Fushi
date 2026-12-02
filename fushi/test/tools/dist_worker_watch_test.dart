@@ -14,8 +14,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_worker_config.dart';
+import '../helpers/dist_worker_scripts.dart';
 
-const String _scripts = 'tool/dist_test';
 const String _runA = '20261129-120000-aaaa';
 const String _runB = '20261129-120001-bbbb';
 
@@ -64,15 +64,16 @@ void main() {
     expect(init.exitCode, 0, reason: '${init.stderr}');
     state = '$checkout/.git/fushi-dist';
     Directory(state).createSync(recursive: true);
-    tool = '$checkout/fushi/tool/dist_test';
-    Directory(tool).createSync(recursive: true);
+    // 只列本文件直接执行或 source 的脚本；它们 source 的同伴由夹具按真实引入
+    // 关系补齐（worker_slot.sh 是直接执行的，不被谁 source，所以单列）。
+    tool = '$checkout/fushi/$distWorkerScriptsDir';
     for (final String f in <String>[
-      'worker_proc.sh',
       'worker_watch.sh',
       'worker_kill.sh',
       'worker_slot.sh',
+      'worker_proc.sh',
     ]) {
-      File('$_scripts/$f').copySync('$tool/$f');
+      installWorkerScript(f, Directory(checkout));
     }
   });
 
@@ -544,7 +545,9 @@ wp_reap "\$pid"
         'redirect where it does not source worker_proc.sh)', () {
       final RegExp bare = RegExp(r'^\s*(\{\s*)?(kill [^;]*;\s*)?wait\s');
       final List<String> found = <String>[];
-      for (final FileSystemEntity e in Directory(_scripts).listSync()) {
+      for (final FileSystemEntity e in Directory(
+        distWorkerScriptsDir,
+      ).listSync()) {
         if (!e.path.endsWith('.sh')) continue;
         final List<String> lines = File(e.path).readAsLinesSync();
         for (int i = 0; i < lines.length; i++) {
@@ -567,7 +570,7 @@ wp_reap "\$pid"
 
     test('the probe line is the one the coordinator drops', () {
       expect(
-        File('$_scripts/worker_proc.sh').readAsStringSync(),
+        File('$distWorkerScriptsDir/worker_proc.sh').readAsStringSync(),
         contains("WP_ALIVE='$kDistAliveMarker'"),
       );
     });
@@ -578,7 +581,7 @@ wp_reap "\$pid"
         'worker_analyze.sh',
         'worker_build.sh',
       ]) {
-        final String text = File('$_scripts/$f').readAsStringSync();
+        final String text = File('$distWorkerScriptsDir/$f').readAsStringSync();
         expect(text, contains('wp_work_begin "\$state"'), reason: f);
         expect(text, contains('wp_work_end "\$state"'), reason: f);
         // No heartbeat of its own that could outlive it or the session.
@@ -593,7 +596,7 @@ wp_reap "\$pid"
         'worker_build.sh',
         'worker_watch.sh',
       ]) {
-        final String text = File('$_scripts/$f').readAsStringSync();
+        final String text = File('$distWorkerScriptsDir/$f').readAsStringSync();
         expect(text, contains('wp_spawn '), reason: f);
         expect(text, contains('wp_reap "'), reason: f);
         expect(
@@ -603,7 +606,7 @@ wp_reap "\$pid"
         );
       }
       final String prepare = File(
-        '$_scripts/worker_prepare.sh',
+        '$distWorkerScriptsDir/worker_prepare.sh',
       ).readAsStringSync();
       expect(prepare, contains('worker_watch.sh "\$state" prepare'));
       expect(prepare, isNot(contains('while sleep')));

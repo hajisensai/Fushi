@@ -21,7 +21,7 @@ assembler has to say "provided", "not applicable" (with the reason) or "not yet 
 what tracks it), so a new hook breaks both builds until each side decides. A slot that isn't
 provided turns its endpoints into 404/501 and clears its `/api/capabilities` bit.
 
-The four tables below are **generated** from the real assemblies. Don't edit them by hand.
+The tables below are **generated** from the real assemblies. Don't edit them by hand.
 Slots that are not listed are provided.
 
 - Server: `packages/fushi_server/test/host_assembly_parity_doc_test.dart` boots a headless host
@@ -71,6 +71,30 @@ ffmpeg / ffprobe rows read "not applicable" only while `fushi_server.yaml` doesn
 | `platformSystemProxyReader` | 不适用 | 服务端只跑在桌面三平台，引擎自己有原生的系统代理读取 |
 <!-- END GENERATED: server-engine-host-bindings -->
 
+Download runtime (`DownloadRuntimeAssembly`, the dependencies `ServerDownloadHost` hands to the
+engine's `DownloadRuntime`; the app's assembly in `AppModel` provides every slot). The pipeline's
+host capabilities are `VideoDownloadPipelineHooks` (also `@hostAssembly`, required by the pipeline
+constructor), so a new pipeline hook breaks both assemblies and every test until it is spelled
+out. Both hosts build the download pipeline and subscriptions only through `DownloadRuntime.start`
+(`download_runtime_assembly_guard_test.dart`), and the backend choice (one placement rule,
+`resolveTorrentBackendForPlacement`: an explicitly chosen backend that is unavailable is
+unavailable, only `auto` falls back to qBittorrent) and construction come from
+`torrent_backend_selection.dart` on both sides. Tracker subscription (auto-add trackers from a
+public list) is on by default on both sides; the server switch is `torrent.tracker_subscription`
+/ `torrent.tracker_subscription_url` (yaml, admin API, WebUI). Preference switches the runtime reads
+itself from the shared `preferences` table (skip extras, subscription auto-disable) are not
+slots: they work the same on the server.
+
+<!-- BEGIN GENERATED: server-download-runtime-slots -->
+| 槽位 | 状态 | 说明 |
+|---|---|---|
+| `downloadOnlyCompleted` | 未接 | 有声书「只下载」完成后的转录后入库队列：服务端没有转录队列（server-parity-gaps.md「Download runtime」） |
+| `updateFeed` | 不适用 | 更新提醒是 app 的通知 / 首页卡片；服务端没有界面可投递 |
+| `discArtwork` | 未接 | 原盘盘面图写入走 app 的 MediaCoverService（server-parity-gaps.md「Download runtime」）；合集照常入库，回落刮削图 |
+| `releaseAudio` | 未接 | 服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」） |
+| `releaseCompanionsRelocated` | 未接 | 服务端没有音乐库（server-parity-gaps.md「Music libraries: deliberately deferred」） |
+<!-- END GENERATED: server-download-runtime-slots -->
+
 ### App
 
 Interconnect host (`app.*` rows are `AppHostServices`, the per-start service factories
@@ -110,7 +134,7 @@ transfer, live positions), each holding its own dependencies; a module whose dep
 missing is not constructed, and `LibraryHostModules` lists which ones exist. Nothing throws
 `UnsupportedError` at request time (`local_library_host_assembly_guard_test.dart`).
 
-Every class marked `@hostAssembly` (`FushiSyncServer`, `FushiHostInternals`,
+Every class marked `@hostAssembly` (`FushiSyncServer`, `FushiHostInternals`, `DownloadRuntimeAssembly`, `VideoDownloadPipelineHooks`,
 `FushiHostAssembly`, `LibraryHostModules`, `LibraryHostDependencies`, `EngineHostBindings`,
 `AppHostServices`, `AppLibraryHost`, `InterconnectHostRuntime`, the library modules) is checked
 by shape by the fushi_lints rule `fushi_host_assembly_shape` (AST and resolved elements, so
