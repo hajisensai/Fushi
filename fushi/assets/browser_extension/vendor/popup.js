@@ -205,7 +205,7 @@ function wordAudioRequestOf(entry) {
     const hiddenDictionaryNames = window.hiddenDictionaryNames || [];
     let dictionary = '';
     for (const g of (Array.isArray(source.glossaries) ? source.glossaries : [])) {
-        const name = g && g.dictionary;
+        const name = g?.dictionary;
         if (typeof name === 'string' && name && !hiddenDictionaryNames.includes(name)) {
             dictionary = name;
             break;
@@ -3245,7 +3245,8 @@ const MINED_ACTION_OPEN_CLASS = 'mined-action-open';
 //   - 键盘：按钮聚焦时 ContextMenu 键 / Shift+F10（打开后焦点进菜单首项）。
 // [isActive]：此刻是否提供次级菜单（未制卡的「+」不提供，原生菜单与单击照常）。
 // [isOpen]：菜单已开着时右键只吞原生菜单、不重复打开。
-// [open]({focusFirst})：打开次级菜单。
+// [open]({focusFirst})：打开次级菜单；可以是 async——返回的 Promise 由这里统一接住，失败经
+//   __fushiReportJsError 按「secondaryAction」上报，调用方不必各自处理（也不许丢掉返回值）。
 // 新增「长按 / 右键」次级动作的弹窗按钮一律走这里，不再自己挂 pointerdown 计时。
 const POPUP_LONG_PRESS_MS = 450;
 const POPUP_LONG_PRESS_MOVE_TOLERANCE_PX = 10;
@@ -3257,6 +3258,13 @@ function isPopupLongPressPointer(e) {
 function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
     const active = typeof isActive === 'function' ? isActive : () => true;
     const alreadyOpen = typeof isOpen === 'function' ? isOpen : () => false;
+    const invokeOpen = async (options) => {
+        try {
+            await open(options);
+        } catch (e) {
+            window.__fushiReportJsError('secondaryAction', (e && e.message) || String(e), e && e.stack);
+        }
+    };
     let pressTimer = 0;
     let pressStart = null;
     const cancelPress = () => {
@@ -3275,7 +3283,7 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
             pressStart = null;
             if (!active()) return;
             button.dataset.fushiSuppressClick = '1';
-            open({ focusFirst: false });
+            void invokeOpen({ focusFirst: false });
         }, POPUP_LONG_PRESS_MS);
     });
     button.addEventListener('pointermove', (e) => {
@@ -3298,14 +3306,14 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
         if (e.pointerType === 'touch' || e.pointerType === 'pen') {
             button.dataset.fushiSuppressClick = '1';
         }
-        open({ focusFirst: false });
+        void invokeOpen({ focusFirst: false });
     });
     button.addEventListener('keydown', (e) => {
         const isMenuKey = e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey);
         if (!isMenuKey || !active()) return;
         e.preventDefault();
         e.stopPropagation();
-        open({ focusFirst: true });
+        void invokeOpen({ focusFirst: true });
     });
 }
 
@@ -3316,7 +3324,7 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
 function bindMinedCardManageTriggers(button, openManage) {
     bindPopupSecondaryActionTriggers(button, {
         isActive: () => button.dataset.mined === '1' && button.dataset.mining !== '1',
-        open: () => { openManage(); },
+        open: () => openManage(),
     });
 }
 
@@ -6167,9 +6175,7 @@ function bindAudioSourceMenuTriggers(button, request) {
     button.setAttribute('aria-expanded', 'false');
     bindPopupSecondaryActionTriggers(button, {
         isOpen: () => !!(__fushiAudioMenu && __fushiAudioMenu.button === button),
-        open: ({ focusFirst }) => {
-            openAudioSourceMenu(button, request, { focusFirst });
-        },
+        open: ({ focusFirst }) => openAudioSourceMenu(button, request, { focusFirst }),
     });
 }
 
