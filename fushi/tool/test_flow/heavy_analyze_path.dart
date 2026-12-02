@@ -228,6 +228,22 @@ void pointHeavyAnalyzeLink(String link, String target) {
       link,
     );
   }
+  // The analyze goes through the junction as a process this one starts, and
+  // those inherit this process's RedirectionGuard: under it (an OpenSSH
+  // session, a parent that opted in) a junction a non-admin account made is
+  // refused with errno 448 (BUG-5805). What this process cannot go through,
+  // the run could not either: then no junction, the run goes from the real
+  // path.
+  try {
+    Directory(link).listSync();
+  } on FileSystemException catch (e) {
+    Link(link).deleteSync();
+    throw FileSystemException(
+      'this process may not go through the junction it made',
+      link,
+      e.osError,
+    );
+  }
 }
 
 /// Deletes the junction [link] if there is one, never what it points at.

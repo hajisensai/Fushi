@@ -4,6 +4,7 @@ import 'dart:io';
 import 'comprehensive_test_matrix.dart';
 import 'comprehensive_test_reporter.dart';
 import 'flutter_sdk_executables.dart';
+import 'step_processes.dart';
 
 typedef ComprehensiveCommandRunner =
     Future<CommandResult> Function(CommandRequest request);
@@ -242,52 +243,59 @@ Future<CommandResult> runProcessCommand(CommandRequest request) async {
   // diagnostic escape hatch for jobs where live logs are more useful than a
   // concise failure summary.
   // .codex-test/ — which CI never uploads — so a failing `flutter drive`
-  final Process process = await Process.start(
-    request.invocation.executable,
-    request.invocation.args,
-    workingDirectory: request.workingDirectory,
-    runInShell: Platform.isWindows,
-  );
-
-  final StringBuffer outBuffer = StringBuffer();
-  final StringBuffer errBuffer = StringBuffer();
-  const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
-  final String tag = '[${request.platform.name}/${request.scenario.name}] ';
-
-  final Future<void> stdoutDone = process.stdout.transform(decoder).forEach((
-    String chunk,
-  ) {
-    outBuffer.write(chunk);
-    if (request.streamOutput) {
-      stdout.write(chunk);
-    }
-  });
-  final Future<void> stderrDone = process.stderr.transform(decoder).forEach((
-    String chunk,
-  ) {
-    errBuffer.write(chunk);
-    if (request.streamOutput) {
-      stderr.write(chunk);
-    }
-  });
-
-  final int exitCode = await process.exitCode;
-  await Future.wait(<Future<void>>[stdoutDone, stderrDone]);
-  stopwatch.stop();
-
-  if (exitCode != 0) {
-    stderr.writeln(
-      '${tag}exited with $exitCode '
-      '(${request.invocation.displayCommand})',
+  // Tied to all it starts (step_processes.dart): a `flutter drive`'s app and
+  // tester end with it.
+  return inStepProcesses((StepProcesses steps) async {
+    final Process process = await steps.start(
+      request.invocation.executable,
+      request.invocation.args,
+      workingDirectory: request.workingDirectory,
+      shellOnWindows: true,
     );
-  }
 
-  return CommandResult(
-    exitCode: exitCode,
-    stdout: outBuffer.toString(),
-    stderr: errBuffer.toString(),
-    duration: stopwatch.elapsed,
-  );
+    final StringBuffer outBuffer = StringBuffer();
+    final StringBuffer errBuffer = StringBuffer();
+    const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
+    final String tag = '[${request.platform.name}/${request.scenario.name}] ';
+
+    final Future<void> stdoutDone = process.stdout.transform(decoder).forEach((
+      String chunk,
+    ) {
+      outBuffer.write(chunk);
+      if (request.streamOutput) {
+        stdout.write(chunk);
+      }
+    });
+    final Future<void> stderrDone = process.stderr.transform(decoder).forEach((
+      String chunk,
+    ) {
+      errBuffer.write(chunk);
+      if (request.streamOutput) {
+        stderr.write(chunk);
+      }
+    });
+
+    final int exitCode = await process.exitCode;
+    // What it left behind first: a leftover holding the pipes would keep
+    // them open.
+    await steps.end(process);
+    await Future.wait(<Future<void>>[stdoutDone, stderrDone]);
+    stopwatch.stop();
+
+    if (exitCode != 0) {
+      stderr.writeln(
+        '${tag}exited with $exitCode '
+        '(${request.invocation.displayCommand})',
+      );
+    }
+
+    return CommandResult(
+      exitCode: exitCode,
+      stdout: outBuffer.toString(),
+      stderr: errBuffer.toString(),
+      duration: stopwatch.elapsed,
+    );
+  });
 }
 
 bool _isFlutterDrive(List<String> tokens) {

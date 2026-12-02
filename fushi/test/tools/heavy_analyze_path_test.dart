@@ -4,6 +4,7 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/heavy_analyze_path.dart';
 import '../../tool/test_flow/heavy_budget.dart' show HeavyKind;
+import '../helpers/redirection_guard.dart';
 
 /// tool/heavy.dart 在本机跑 analyze 时经轻槽的固定 junction 跑（分析缓存按绝对路径记，
 /// 新 worktree 第一次跑是冷的）。改指 junction 时只能删 junction 本身，删到目标
@@ -178,6 +179,50 @@ void main() {
       expect(logs.single, contains('analyzing from the real path'));
       expect(File('$link/mine.txt').readAsStringSync(), 'mine');
       Directory(link).deleteSync(recursive: true);
+    });
+
+    test('RedirectionGuard 下（errno 448，BUG-5805）建出的 junction 自己走不通：'
+        '删掉它，open 退回真实路径', () async {
+      final String? sdk = Platform.environment['FLUTTER_ROOT'];
+      expect(sdk, isNotNull, reason: 'flutter test 会把 FLUTTER_ROOT 传给测试进程');
+      final String dart = '$sdk/bin/cache/dart-sdk/bin/dart.exe';
+      final File child = File('${tmp.path}/open_via.dart')
+        ..writeAsStringSync('''
+import '${File('tool/test_flow/heavy_analyze_path.dart').absolute.uri}';
+void main(List<String> a) {
+  final HeavyAnalyzeVia? v = openHeavyAnalyzeVia(
+    HeavyAnalyzeVia(link: a[0], checkout: a[1], cwd: a[0]),
+    log: print,
+  );
+  print(v == null ? 'via: none' : 'via: junction');
+}
+''');
+      final ProcessResult r = await redirectionGuarded(dart, <String>[
+        'run',
+        dart,
+        '--packages=${File('../.dart_tool/package_config.json').absolute.path}',
+        child.path,
+        link,
+        a,
+      ]);
+      if (r.exitCode == kRedirectionGuardUnavailable) {
+        markTestSkipped('this Windows has no RedirectionGuard');
+        return;
+      }
+      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+      if ('${r.stdout}'.contains('via: junction')) {
+        // An elevated token makes trusted junctions: nothing to refuse.
+        markTestSkipped('junctions made by this (admin) token are trusted');
+        return;
+      }
+      expect('${r.stdout}', contains('via: none'));
+      expect('${r.stdout}', contains('analyzing from the real path'));
+      expect(
+        FileSystemEntity.typeSync(link, followLinks: false),
+        FileSystemEntityType.notFound,
+        reason: '走不通的 junction 不留下',
+      );
+      expect(File('$a/fushi/lib/keep.dart').readAsStringSync(), 'A');
     });
 
     test('closeHeavyAnalyzeVia 跑完删掉 junction，目标不动', () {
