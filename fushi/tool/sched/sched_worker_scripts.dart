@@ -1,6 +1,15 @@
 // The dist workers' installed files (tool/dist_test/worker_files.txt: the
-// shim, slot.sh, the list) as the scheduler sees them
-// (docs/specs/2026-10-24-distributed-unit-tests.md §7.2 自动更新).
+// shim, slot.sh, the job scripts a step runs, the list) as the scheduler
+// sees them (docs/specs/2026-10-24-distributed-unit-tests.md §7.2 自动更新).
+//
+// One source for every worker: the official repository's develop. A shim
+// worker installs them from there itself (`update`, or its owner's
+// worker_setup); a trusted worker gets the copy the daemon read from there
+// ([schedFetchOfficialScripts], kept under the daemon's state directory
+// across restarts) installed under ~/.fushi-dist/scripts/<version>. No
+// worker ever runs the scripts of the snapshot a run pushed (2026-12-02: an
+// old snapshot had no memory sampler, a branch could change the scheduler's
+// protocol for whoever ran it).
 //
 // A shim worker reports in hello which version of them it has
 // (`scripts_version`, worker_shim.sh scripts_version_of), where it got them
@@ -28,12 +37,111 @@ const String kWorkerScriptsBranch = 'develop';
 const String kWorkerScriptsDir = 'fushi/tool/dist_test';
 const String kWorkerFilesManifest = 'worker_files.txt';
 
-/// Reads develop's worker-files version ([schedFetchOfficialScriptsVersion]
-/// for a real daemon); throws when it cannot.
-typedef SchedOfficialScriptsFn = Future<String> Function();
+/// Reads develop's worker files ([schedFetchOfficialScripts] for a real
+/// daemon); throws when it cannot.
+typedef SchedOfficialScriptsFn = Future<SchedWorkerFiles> Function();
+
+/// What of its environment git gets when the worker files are read from
+/// develop, here and in worker_shim.sh sgit (GIT_ENV_KEEP / GIT_ENV_PROXY;
+/// sched_worker_scripts_test.dart holds the two together), each in any case
+/// (the shim also takes the proxy variables from the owner's prepare.env).
+/// Nothing else: no GIT_* variable, no home.
+const List<String> kWorkerGitEnvKeep = <String>[
+  'PATH',
+  'SYSTEMROOT',
+  'WINDIR',
+  'TEMP',
+  'TMP',
+];
+const List<String> kWorkerGitEnvProxy = <String>[
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
+];
+
+/// Of [from], what git may see ([kWorkerGitEnvKeep], [kWorkerGitEnvProxy]
+/// in any case).
+Map<String, String> workerGitEnvironment(Map<String, String> from) =>
+    <String, String>{
+      for (final MapEntry<String, String> e in from.entries)
+        if (kWorkerGitEnvKeep.contains(e.key.toUpperCase()) ||
+            kWorkerGitEnvProxy.contains(e.key.toUpperCase()))
+          e.key: e.value,
+    };
+
+/// A set of worker files: their [version] ([workerScriptsVersion]) and the
+/// bytes of each by its installed name (worker_files.txt), the list itself
+/// as `files.txt`.
+class SchedWorkerFiles {
+  const SchedWorkerFiles({
+    required this.version,
+    this.files = const <String, List<int>>{},
+  });
+
+  final String version;
+  final Map<String, List<int>> files;
+
+  static const String _current = 'current';
+
+  /// Keeps them under [dir] (`<version>/<name>`, then `current` naming the
+  /// version), so a daemon started without the network still has the last
+  /// set it read.
+  void save(Directory dir) {
+    final Directory to = Directory('${dir.path}/$version');
+    if (!File('${to.path}/.complete').existsSync()) {
+      to.createSync(recursive: true);
+      for (final MapEntry<String, List<int>> f in files.entries) {
+        File('${to.path}/${f.key}').writeAsBytesSync(f.value, flush: true);
+      }
+      File('${to.path}/.complete').writeAsStringSync('');
+    }
+    final File tmp = File('${dir.path}/$_current.$pid.tmp')
+      ..writeAsStringSync(version, flush: true);
+    tmp.renameSync('${dir.path}/$_current');
+  }
+
+  /// The set [save] kept last under [dir], null when there is none (or it
+  /// does not add up to its version).
+  static SchedWorkerFiles? load(Directory dir) {
+    try {
+      final String version = File(
+        '${dir.path}/$_current',
+      ).readAsStringSync().trim();
+      final Directory from = Directory('${dir.path}/$version');
+      if (!File('${from.path}/.complete').existsSync()) return null;
+      final Map<String, List<int>> files = <String, List<int>>{
+        for (final FileSystemEntity e in from.listSync())
+          if (e is File && !e.path.endsWith('.complete'))
+            e.uri.pathSegments.last: e.readAsBytesSync(),
+      };
+      final List<int>? list = files['files.txt'];
+      if (list == null) return null;
+      final Map<String, String> sourceOf = <String, String>{
+        for (final ({String source, String installed}) e in parseWorkerFiles(
+          utf8.decode(list),
+        ))
+          e.source: e.installed,
+      };
+      final String got = workerScriptsVersion(
+        utf8.decode(list),
+        (String source) => files[sourceOf[source]]!,
+      );
+      return got == version
+          ? SchedWorkerFiles(version: version, files: files)
+          : null;
+    } on Object {
+      return null;
+    }
+  }
+}
 
 /// How often the daemon reads develop's version.
 const Duration kSchedScriptsCheckEvery = Duration(hours: 1);
+
+/// How often it tries again while it has no worker files at all (a trusted
+/// worker runs nothing without them).
+const Duration kSchedScriptsRetryEvery = Duration(minutes: 5);
 
 /// How often the daemon asks one worker to update (the worker itself goes
 /// to the repository at most every 10 minutes, worker_shim.sh
@@ -102,6 +210,7 @@ class SchedWorkerScripts {
     this.from,
     this.autoUpdate = false,
     this.updateError,
+    this.prepareEnvIgnored,
   });
 
   /// From hello lines; a shim older than auto-update says none of them.
@@ -115,6 +224,7 @@ class SchedWorkerScripts {
       from: word('scripts_from'),
       autoUpdate: hello['auto_update'] == 'yes',
       updateError: word('update_error'),
+      prepareEnvIgnored: word('prepare_env_ignored'),
     );
   }
 
@@ -130,6 +240,10 @@ class SchedWorkerScripts {
 
   /// Why the worker's last update failed (it kept the files it had).
   final String? updateError;
+
+  /// The owner's prepare.env lines the shim ignores (`line 3, line 7`: not
+  /// KEY=value), null when none.
+  final String? prepareEnvIgnored;
 }
 
 /// Whether the daemon should ask the worker to update: its owner allows
@@ -172,18 +286,19 @@ String schedScriptsStatus(
   }
   return 'scripts ${_short(v)} $state, $auto'
       '${s.updateError == null ? '' : ', last update failed: ${s.updateError}'}'
+      '${s.prepareEnvIgnored == null ? '' : ', prepare.env ignores ${s.prepareEnvIgnored} (not KEY=value)'}'
       '${lastAsk == null ? '' : ', last asked: $lastAsk'}';
 }
 
-/// Reads develop's worker-files version where a worker's `update` would
-/// fetch it: a shallow, blob-less bare clone in a temp directory under
+/// Reads develop's worker files where a worker's `update` would fetch
+/// them: a shallow, blob-less bare clone in a temp directory under
 /// [tempParent] (a few MB of trees, then the few files), removed
 /// afterwards. Throws [StateError] saying what failed.
 ///
 /// Git runs as worker_shim.sh sgit runs it: of [environment] (this
-/// process's by default) only PATH, what Windows needs to open a socket and
-/// the proxy variables (http_proxy, https_proxy, all_proxy, no_proxy, any
-/// case) -- no GIT_* variable picks a repository, config or object store,
+/// process's by default) only [workerGitEnvironment] -- PATH, what Windows
+/// needs to open a socket and the proxy variables in any case; no GIT_*
+/// variable picks a repository, config or object store,
 /// and no config file is read: GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL is the
 /// empty /dev/null (Git for Windows reads it as NUL), and HOME / the Windows
 /// profile variables are not passed (a git too old for GIT_CONFIG_GLOBAL
@@ -194,26 +309,13 @@ String schedScriptsStatus(
 ///
 /// [gitCommand] is the git to run (tests put one in front that points the
 /// fixed URL at a local server; nothing else may).
-Future<String> schedFetchOfficialScriptsVersion({
+Future<SchedWorkerFiles> schedFetchOfficialScripts({
   required Directory tempParent,
   Map<String, String>? environment,
   List<String> gitCommand = const <String>['git'],
 }) async {
-  final Map<String, String> from = environment ?? Platform.environment;
   final Map<String, String> env = <String, String>{
-    for (final MapEntry<String, String> e in from.entries)
-      if (const <String>{
-        'PATH',
-        'SYSTEMROOT',
-        'WINDIR',
-        'TEMP',
-        'TMP',
-        'HTTP_PROXY',
-        'HTTPS_PROXY',
-        'ALL_PROXY',
-        'NO_PROXY',
-      }.contains(e.key.toUpperCase()))
-        e.key: e.value,
+    ...workerGitEnvironment(environment ?? Platform.environment),
     'GIT_CONFIG_NOSYSTEM': '1',
     'GIT_CONFIG_GLOBAL': '/dev/null',
     'GIT_TERMINAL_PROMPT': '0',
@@ -274,13 +376,20 @@ Future<String> schedFetchOfficialScriptsVersion({
     }
 
     final String manifest = utf8.decode(await show(kWorkerFilesManifest));
+    final List<({String source, String installed})> entries = parseWorkerFiles(
+      manifest,
+    );
     final Map<String, List<int>> files = <String, List<int>>{
-      for (final ({String source, String installed}) e in parseWorkerFiles(
-        manifest,
-      ))
+      for (final ({String source, String installed}) e in entries)
         e.source: await show(e.source),
     };
-    return workerScriptsVersion(manifest, (String s) => files[s]!);
+    return SchedWorkerFiles(
+      version: workerScriptsVersion(manifest, (String s) => files[s]!),
+      files: <String, List<int>>{
+        for (final ({String source, String installed}) e in entries)
+          e.installed: files[e.source]!,
+      },
+    );
   } finally {
     try {
       tmp.deleteSync(recursive: true);
@@ -289,4 +398,17 @@ Future<String> schedFetchOfficialScriptsVersion({
       // differs, and the state dir is ours.
     }
   }
+}
+
+/// develop's worker files as a daemon has them: the last set it read (or
+/// kept from an earlier run), and why it has none or could not read them
+/// again. Trusted workers are given [files] (sched_remote_ssh.dart).
+class SchedWorkerFilesBox {
+  SchedWorkerFilesBox({this.files, this.why});
+
+  SchedWorkerFiles? files;
+  String? why;
+
+  /// What the remotes are given ([SchedWorkerFilesBox] as a function).
+  ({SchedWorkerFiles? files, String? why}) read() => (files: files, why: why);
 }

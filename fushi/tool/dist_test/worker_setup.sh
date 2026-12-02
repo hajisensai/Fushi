@@ -9,7 +9,9 @@
 # What it does, all inside this account's home:
 #   - installs the files worker_files.txt lists: worker_shim.sh as
 #     ~/.fushi-worker/shim (read it first: it is the whole interface the key
-#     gets), worker_slot.sh as slot.sh, the list itself as files.txt;
+#     gets), worker_slot.sh as slot.sh, the job scripts (worker_prepare.sh,
+#     worker_run.sh, ...: every step runs these, never a snapshot's own),
+#     the list itself as files.txt;
 #   - writes ~/.fushi-worker/limits and ~/.fushi-worker/path if missing;
 #   - --auto-update sets AUTO_UPDATE=1 in limits (--no-auto-update: 0; neither
 #     leaves it as it is, off by default): the requester may then ask the
@@ -25,7 +27,9 @@
 #
 # Afterwards: `bash ~/.fushi-worker/shim pause|resume|status|update`.
 # Prerequisites it checks but does not install: git, Flutter (the version in
-# fushi/.fvmrc), Rust (cargo).
+# fushi/.fvmrc), Rust (cargo). Python is needed by worker_prepare.sh;
+# `shim status` says `prepare_missing=python` when it is not there, and the
+# scheduler gives the machine no work until it is.
 set -euo pipefail
 
 usage() {

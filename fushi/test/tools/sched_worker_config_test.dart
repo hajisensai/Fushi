@@ -11,6 +11,7 @@ import '../../tool/sched/sched_worker_config.dart';
 import '../../tool/test_flow/dist_console.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/flutter_sdk_executables.dart';
+import '../../tool/test_flow/step_processes.dart';
 
 void main() {
   test('every ssh call turns off agent / X11 / port forwarding', () {
@@ -318,8 +319,15 @@ void main() {
 
   group('prepare step stall watchdog (kDistPushStall)', () {
     late Directory scratch;
-    setUp(() => scratch = Directory.systemTemp.createTempSync('dist_stall_'));
-    tearDown(() => scratch.deleteSync(recursive: true));
+    late StepProcesses steps;
+    setUp(() {
+      scratch = Directory.systemTemp.createTempSync('dist_stall_');
+      steps = StepProcesses();
+    });
+    tearDown(() async {
+      await steps.close();
+      scratch.deleteSync(recursive: true);
+    });
 
     /// A dart script printing `start`, then [body]; started the way a
     /// prepare step is (dart.bat on Windows needs the shell).
@@ -333,16 +341,16 @@ void main() {
           '}\n',
         );
       final String dart = FlutterSdkExecutables.current().dart();
-      return Process.start(
+      return steps.start(
         dart,
         <String>[f.path],
         // A .bat launcher (the SDK's dart on Windows) needs the shell.
-        runInShell: dart.toLowerCase().endsWith('.bat'),
+        shellOnWindows: dart.toLowerCase().endsWith('.bat'),
       );
     }
 
-    // The production kill: the whole tree, so a shell's dart child goes too.
-    Future<void> killTree(Process p) => distKillStepTree(p);
+    // The production end: the whole step, so a shell's dart child goes too.
+    Future<void> killTree(Process p) => steps.end(p);
 
     test(
       'a step silent for the whole limit is killed and says stalled',
@@ -443,9 +451,9 @@ void main() {
           '}\n',
         );
       final String dart = FlutterSdkExecutables.current().dart();
-      final Process p = await Process.start(dart, <String>[
+      final Process p = await steps.start(dart, <String>[
         f.path,
-      ], runInShell: dart.toLowerCase().endsWith('.bat'));
+      ], shellOnWindows: dart.toLowerCase().endsWith('.bat'));
       final ({ProcessResult result, bool stalled, bool overran}) r =
           await collectDistProcess(
             p,
@@ -648,7 +656,32 @@ void main() {
         "\\fushi_patched\\fushi-subtitles\\packages\\asr_subtitles' (OS Error: "
         '无法遍历该路径，因为它包含不受信任的装入点。, errno = 448)\n'
         'Failed to update packages.\n';
-    expect(distMachineFailureLine(wightWin), startsWith('Exists failed'));
+    // Under .dart_tool/fushi_patched: the snapshot's own (pre-BUG-5805)
+    // patched_pub.dart made those junctions; the current one copies there.
+    expect(
+      distMachineFailureLine(wightWin),
+      isNull,
+      reason: 'an old snapshot, not the machine',
+    );
+    expect(
+      distMachineFailureLine(
+        'FileSystemException: Windows refuses to traverse the junction this '
+        'process just made (ERROR_UNTRUSTED_MOUNT_POINT, errno = 448: the '
+        'path contains an untrusted mount point): patched packages cannot be '
+        "linked in this session., path = 'C:/Users/fushitest/.fushi-worker/"
+        "work/.dart_tool/fushi_patched/archive'",
+      ),
+      isNull,
+    );
+    // Anywhere else (the pub cache, the checkout itself): the machine.
+    expect(
+      distMachineFailureLine(
+        r"Exists failed, path = 'C:\Users\fushitest\AppData\Local\Pub\Cache"
+        r"\hosted\pub.dev\path-1.9.1' (OS Error: 无法遍历该路径，"
+        '因为它包含不受信任的装入点。, errno = 448)',
+      ),
+      startsWith('Exists failed'),
+    );
     expect(
       distMachineFailureLine(
         'The path cannot be traversed because it contains an untrusted '

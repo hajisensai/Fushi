@@ -37,11 +37,13 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5034 条。点号进各自文件。
+> 共 5036 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5809](bugs/BUG-5809-worker-loopback-through-proxy.md) | ✅ | ✅ | worker 环境带代理时 flutter_tester 连回 127.0.0.1 也走代理，测试文件全部加载失败（errno 1225） |
 | [BUG-5808](bugs/BUG-5808-ps1-utf8-bom-ansi-codepage.md) | ✅ | ✅ | ps1-utf8-bom-ansi-codepage |
+| [BUG-5805](bugs/BUG-5805-windows-patched-pub-junction-untrusted.md) | ✅ | ✅ | Windows 上补丁包与工具目录不得依赖 junction 遍历（RedirectionGuard，errno 448） |
 | [BUG-5804](bugs/BUG-5804-reader-audiobook-anchor-seek-test-missing-study-offset.md) | 🚧 | 🚧 | reader-audiobook-anchor-seek-test-missing-study-offset |
 | [BUG-5803](bugs/BUG-5803-dist-macos-only-batch-admission-livelock.md) | 🚧 | 🚧 | dist-macos-only-batch-admission-livelock |
 | [BUG-5800](bugs/BUG-5800-app-icon-custom-support-notify-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notify-during-build |

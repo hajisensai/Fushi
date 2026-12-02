@@ -9,6 +9,7 @@ import 'package:test/test.dart';
 
 import '../../tool/patched_pub.dart';
 import '../helpers/real_until.dart';
+import '../helpers/redirection_guard.dart';
 
 /// fushi/tool/patched_pub.dart：打过补丁的第三方包按内容寻址放在 pub cache 之外，
 /// 每个 checkout 用自己的链接指过去；全局 pub cache 永远不被补丁改写。
@@ -152,10 +153,14 @@ void main() {
         ),
   };
 
+  /// [copy]: the layout a checkout gets ([placeEntry]); the link layout by
+  /// default (the tests that read link targets), null = this host's default
+  /// (what the CLI does: Windows copies).
   PatchedPubEnv env(
     String repo,
     List<String> log, {
     Duration stall = const Duration(seconds: 60),
+    bool? copy = false,
   }) => PatchedPubEnv(
     repoRoot: repo,
     pubCache: cacheDir(),
@@ -163,10 +168,17 @@ void main() {
     hostedUrl: hosted,
     log: log.add,
     httpStall: stall,
+    copyEntries: copy,
   );
 
   String linkTarget(String repo) =>
       Link('$repo/$kLinkDir/foo').targetSync().replaceAll(r'\', '/');
+
+  String dartExe() {
+    final String? sdk = Platform.environment['FLUTTER_ROOT'];
+    expect(sdk, isNotNull, reason: 'flutter test 会把 FLUTTER_ROOT 传给测试进程');
+    return '$sdk/bin/cache/dart-sdk/bin/dart${Platform.isWindows ? '.exe' : ''}';
+  }
 
   test('sha256 与 package:crypto 逐位一致（含 55/56/64 字节边界）', () {
     final Random r = Random(7);
@@ -260,25 +272,27 @@ void main() {
     );
   });
 
-  test('会话不让走自己建的 junction（errno 448，BUG-5745）：改放条目的完整副本，'
-      'check 认它；键不变就复用，补丁一变就换成新条目的副本', () async {
+  test('副本布局（Windows 一律如此，BUG-5805）：完整副本、check 认它；键不变就复用，'
+      '补丁一变换成新条目的副本；旧版本留下的链接 / junction 换成副本', () async {
     seedPristineCache();
     final String a = checkout(
       'a',
       patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
     );
     final List<String> log = <String>[];
-    PatchedPubEnv refusing() => PatchedPubEnv(
-      repoRoot: a,
-      pubCache: cacheDir(),
-      store: '${tmp.path}/store',
-      hostedUrl: hosted,
-      log: log.add,
-      linkTraversable: (String _) => false,
-    );
-    await linkAll(refusing());
+    PatchedPubEnv copying() => env(a, log, copy: true);
+    // 旧版本（链接布局）留下的：指向条目的链接（Windows 上是 junction）。
+    await linkAll(env(a, log));
     final String foo = '$a/$kLinkDir/foo';
-    expect(FileSystemEntity.isLinkSync(foo), isFalse, reason: '不留走不通的链接');
+    expect(FileSystemEntity.isLinkSync(foo), isTrue);
+    expect(
+      checkLinks(copying()),
+      contains(contains('is a link')),
+      reason: '副本布局下链接本身就是问题',
+    );
+
+    await linkAll(copying());
+    expect(FileSystemEntity.isLinkSync(foo), isFalse, reason: '不留链接');
     expect(
       File('$foo/lib/foo.dart').readAsStringSync(),
       'int answer() => 42;\n',
@@ -288,10 +302,10 @@ void main() {
       'int util() => 2;\n',
     );
     expect(File('$foo/$kEntryManifest').existsSync(), isTrue);
-    expect(checkLinks(refusing()), isEmpty);
+    expect(checkLinks(copying()), isEmpty);
     expect(log.where((String l) => l.contains('a copy of')), hasLength(1));
     // 同一个键：原样复用，不再复制，也不留临时目录。
-    await linkAll(refusing());
+    await linkAll(copying());
     expect(log.where((String l) => l.contains('a copy of')), hasLength(1));
     expect(
       Directory('$a/$kLinkDir').listSync().map(
@@ -303,17 +317,126 @@ void main() {
     File(
       '$a/ci/patches/hosted/foo-1.0.0/lib/foo.dart',
     ).writeAsStringSync('int answer() => 43;\n');
-    expect(checkLinks(refusing()), isNotEmpty, reason: '旧副本的键已过期');
-    await linkAll(refusing());
+    expect(
+      checkLinks(copying()),
+      contains(contains('not a complete copy')),
+      reason: '旧副本的键已过期',
+    );
+    await linkAll(copying());
     expect(
       File('$foo/lib/foo.dart').readAsStringSync(),
       'int answer() => 43;\n',
     );
-    expect(checkLinks(refusing()), isEmpty);
-    // 能走 junction 的会话里，键对的副本照样算数（不来回折腾）。
-    await linkAll(env(a, log));
-    expect(checkLinks(env(a, log)), isEmpty);
+    expect(checkLinks(copying()), isEmpty);
+    // 本机默认布局就是 CLI 的布局：Windows 副本、其余链接。
+    expect(env(a, log, copy: null).copyEntries, Platform.isWindows);
   });
+
+  test('副本布局：副本完好时 store 里的条目被 gc 掉、又断网，link 照样成功（副本就是条目）', () async {
+    seedPristineCache();
+    final String a = checkout(
+      'a',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
+    );
+    final List<String> log = <String>[];
+    await linkAll(env(a, log, copy: true));
+    final String store = '${tmp.path}/store';
+    final List<Directory> entries = Directory(store)
+        .listSync()
+        .whereType<Directory>()
+        .where((Directory d) => d.path.contains('foo-1.0.0-'))
+        .toList();
+    expect(entries, hasLength(1));
+    // 闲置过 14 天：副本不算「链着」，条目与归档都被回收。
+    gcStore(
+      env(a, log, copy: true),
+      now: DateTime.now().add(const Duration(days: 15)),
+    );
+    expect(entries.single.existsSync(), isFalse, reason: 'gc 回收了条目');
+    expect(File('$store/archives/foo-1.0.0.tar.gz').existsSync(), isFalse);
+    // 断网（hosted 指向没人听的端口）：仍不需要 store。
+    final PatchedPubEnv offline = PatchedPubEnv(
+      repoRoot: a,
+      pubCache: cacheDir(),
+      store: store,
+      hostedUrl: 'http://127.0.0.1:9',
+      log: log.add,
+      httpStall: const Duration(seconds: 2),
+      copyEntries: true,
+    );
+    await linkAll(offline);
+    expect(
+      File('$a/$kLinkDir/foo/lib/foo.dart').readAsStringSync(),
+      'int answer() => 42;\n',
+    );
+    expect(checkLinks(offline), isEmpty);
+    expect(log.where((String l) => l.contains('a copy of')), hasLength(1));
+  });
+
+  test('RedirectionGuard 强制拒走非管理员建的 junction（errno 448，BUG-5805）：'
+      '这样的进程里跑 link，再由同样的进程读补丁包，照样读得到', () async {
+    seedPristineCache();
+    final String a = checkout(
+      'a',
+      patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
+    );
+    final Map<String, String> pubEnv = <String, String>{
+      'PUB_CACHE': cacheDir(),
+      'FUSHI_PATCHED_PUB_STORE': '${tmp.path}/store',
+      'PUB_HOSTED_URL': hosted,
+    };
+    // 对照：先证明这台机器上这条缓解真的生效——同样的进程走不通一个
+    // junction（否则下面的「读得到」什么也证明不了）。
+    final Directory target = Directory('${tmp.path}/junction-target')
+      ..createSync();
+    File('${target.path}/ok').writeAsStringSync('ok');
+    // A junction explicitly (Link.create makes a symlink under Developer
+    // Mode, which RedirectionGuard does not cover), as this account.
+    final String junction = '${tmp.path}/junction';
+    final ProcessResult made = Process.runSync('cmd', <String>[
+      '/c',
+      'mklink',
+      '/J',
+      junction.replaceAll('/', r'\'),
+      target.path.replaceAll('/', r'\'),
+    ]);
+    expect(made.exitCode, 0, reason: '${made.stdout}${made.stderr}');
+    final ProcessResult control = await redirectionGuarded(dartExe(), <String>[
+      'read',
+      '$junction/ok',
+    ]);
+    if (control.exitCode == kRedirectionGuardUnavailable) {
+      markTestSkipped('this Windows has no RedirectionGuard');
+      return;
+    }
+    if (control.exitCode == 0) {
+      // An elevated token makes trusted junctions: nothing to refuse.
+      markTestSkipped('junctions made by this (admin) token are trusted');
+      return;
+    }
+    expect(
+      control.exitCode,
+      kRedirectionGuardRefused,
+      reason: '强制的进程必须拒走 junction：${control.stdout}${control.stderr}',
+    );
+    expect('${control.stdout}', contains('errno 448'));
+
+    final ProcessResult link = await redirectionGuarded(dartExe(), <String>[
+      'run',
+      dartExe(),
+      'tool/patched_pub.dart',
+      'link',
+      '--repo=$a',
+    ], environment: pubEnv);
+    expect(link.exitCode, 0, reason: '${link.stdout}${link.stderr}');
+    final ProcessResult read = await redirectionGuarded(dartExe(), <String>[
+      'read',
+      '$a/$kLinkDir/foo/lib/foo.dart',
+    ]);
+    expect(read.exitCode, 0, reason: '${read.stdout}${read.stderr}');
+    expect('${read.stdout}', contains('int answer() => 42;'));
+    expect(checkLinks(env(a, <String>[], copy: true)), isEmpty);
+  }, skip: Platform.isWindows ? false : 'RedirectionGuard is Windows only');
 
   test('补丁内容一变就是新条目：旧条目不被改写（别的 checkout 还在用）', () async {
     seedPristineCache();
@@ -471,7 +594,7 @@ void main() {
     held.closeSync();
     expect(await p.exitCode, 0, reason: '$out');
     await drained;
-    expect(checkLinks(env(a, <String>[])), isEmpty);
+    expect(checkLinks(env(a, <String>[], copy: null)), isEmpty);
     expect(
       File('$a/$kLinkDir/foo/lib/foo.dart').readAsStringSync(),
       'int answer() => 42;\n',
@@ -564,12 +687,6 @@ void main() {
       'int answer() => 43;\n',
     );
   });
-
-  String dartExe() {
-    final String? sdk = Platform.environment['FLUTTER_ROOT'];
-    expect(sdk, isNotNull, reason: 'flutter test 会把 FLUTTER_ROOT 传给测试进程');
-    return '$sdk/bin/cache/dart-sdk/bin/dart${Platform.isWindows ? '.exe' : ''}';
-  }
 
   test('下载卡住：无进展超时即失败，临时目录清掉，不留条目', () async {
     stallArchive = true;

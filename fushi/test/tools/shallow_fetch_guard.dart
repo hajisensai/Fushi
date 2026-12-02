@@ -641,6 +641,21 @@ final List<Reviewed> reviewedLines = <Reviewed>[
           1,
     },
   ),
+  ...reviewedIn(
+    'fushi/tool/dist_test/worker_shim.sh',
+    ReviewedKind.newDirectory,
+    r'do_update 的 git clone --bare 进 "$tmp/repo"：$tmp 由 mktemp -d "$u/fetch.XXXXXX" 新建（worker 账户的 ~/.fushi-worker/update 下），用完 trap 删掉；只取官方 develop 尖端的树与清单里几个文件，从不碰任何已有仓库',
+    <String, int>{
+      r'sgit clone --quiet --bare -¦-depth 1 --filter=blob:none --single-branch \':
+          1,
+    },
+  ),
+  ...reviewedIn(
+    'fushi/tool/sched/sched_worker_scripts.dart',
+    ReviewedKind.newDirectory,
+    r'schedFetchOfficialScripts 的 git clone --bare 进 tempParent.createTempSync 新建的目录，用完删掉；与 worker_shim.sh do_update 同一取法（只要官方 develop 尖端的几个文件）',
+    <String, int>{r"'-¦-depth',": 1},
+  ),
 ];
 
 /// [reviewedLines] 的总次数，必须**恰好相等**：加一条登记就加上它的次数，删一条

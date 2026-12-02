@@ -255,13 +255,15 @@ class SchedRemoteLost extends SchedJobEvent {
   final String why;
 }
 
-/// No node can run these units (nothing with that platform / capability,
-/// or every candidate failed them); the client reports them.
+/// No node runs these units: none ever can (nothing with that platform /
+/// capability, every candidate barred for the job or failed them), or none
+/// was available for kSchedStalledFor ([stalled]); the client reports them.
 class SchedUnplaceable extends SchedJobEvent {
   const SchedUnplaceable({
     required this.units,
     required this.why,
     this.noNode = false,
+    this.stalled = false,
   });
   final List<int> units;
   final String why;
@@ -271,6 +273,13 @@ class SchedUnplaceable extends SchedJobEvent {
   /// suite with no Linux node is then left to CI instead of counted as not
   /// run (dist_plan DistNoWorker.leftToCi).
   final bool noNode;
+
+  /// True: some node could run these units, but none was available to
+  /// (unhealthy, every slot someone else's, its worker short of memory,
+  /// failed to prepare) for kSchedStalledFor in total -- they may run once
+  /// a node is back (kSchedHopelessExit). False: no node ever can as things
+  /// are (kSchedUnplaceableExit).
+  final bool stalled;
 }
 
 /// Every unit added so far has a result (or was unplaceable). The job stays
@@ -1061,6 +1070,7 @@ class _DaemonJob implements SchedJobHandle {
             units: schedIntList(m['units']),
             why: '${m['why']}',
             noNode: m['noNode'] == true,
+            stalled: m['stalled'] == true,
           ),
         );
       case 'jobDone':

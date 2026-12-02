@@ -55,8 +55,11 @@ void main() {
   final RegExp quotedStart = RegExp(
     r'''["']flutter(\.bat|\.cmd)?\s+(test|drive|run)\b''',
   );
-  // Dart: a process start whose argument list carries the verb.
-  final RegExp dartProcess = RegExp(r'Process\.(start|run)(Sync)?\(');
+  // Dart: a process start whose argument list carries the verb (tool/ starts
+  // its processes through test_flow/step_processes.dart: `steps.start(`).
+  final RegExp dartProcess = RegExp(
+    r'Process\.(start|run)(Sync)?\(|\bsteps\.start\(',
+  );
   final RegExp dartVerb = RegExp(
     r"""^\s*'(test|drive)',\s*$""",
     multiLine: true,
