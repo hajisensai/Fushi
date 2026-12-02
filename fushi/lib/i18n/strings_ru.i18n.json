@@ -1811,6 +1811,7 @@
   "backup_export_videos_all": "Все видео",
   "backup_export_videos_selected": "Выбрано видео: $count",
   "backup_exporting": "Создание копии…",
+  "backup_format_newer": "This backup was made by a newer version of the app (backup format $version). Please update first.",
   "backup_import": "Импорт копии",
   "backup_import_confirm": "Это заменит все текущие данные копией от $date.\\n\\nКниг: $bookCount, записей статистики: $statsCount.\\n\\nПосле восстановления приложение перезапустится.",
   "backup_import_confirm_title": "Восстановить копию?",

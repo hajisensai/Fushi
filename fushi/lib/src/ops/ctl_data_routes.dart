@@ -241,8 +241,9 @@ List<CtlRoute> _backupRoutes(
       'path': path,
       'bytes': await File(path).length(),
       ...backupMetaToWire(meta),
-      'newerThanApp':
-          meta.schemaVersion > context.appModel.database.schemaVersion,
+      'newerThanApp': meta.isFromNewerApp(
+        context.appModel.database.schemaVersion,
+      ),
       'counts': backupSummaryToWire(summary),
     };
   }),
@@ -416,6 +417,11 @@ List<CtlRoute> _backupRoutes(
     if (preset != null) {
       final BackupMeta? meta = await BackupRestoreService.validateBackup(path);
       if (meta == null) throw const CtlFailure.rejected('不是有效的 Fushi 备份包');
+      if (meta.formatVersion > kBackupFormatVersion) {
+        throw CtlFailure.rejected(
+          '备份来自更新版本的 Fushi（备份格式 ${meta.formatVersion}），先升级 app',
+        );
+      }
       if (meta.schemaVersion > appModel.database.schemaVersion) {
         throw CtlFailure.rejected(
           '备份来自更新版本的 Fushi（schema ${meta.schemaVersion}），先升级 app',

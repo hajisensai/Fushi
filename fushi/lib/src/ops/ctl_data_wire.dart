@@ -94,6 +94,8 @@ String resolveBackupOutputPath(
 Map<String, Object?> backupMetaToWire(BackupMeta meta) => <String, Object?>{
   'appVersion': meta.appVersion,
   'schemaVersion': meta.schemaVersion,
+  // 备份格式版本（第 3 批设计 §5：只增字段）；清单里没有它的旧包为 1。
+  'formatVersion': meta.formatVersion,
   'createdAt': meta.createdAt.millisecondsSinceEpoch,
   'bookCount': meta.bookCount,
   'statsCount': meta.statsCount,

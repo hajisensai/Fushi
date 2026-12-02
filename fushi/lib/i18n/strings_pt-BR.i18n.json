@@ -1811,6 +1811,7 @@
   "backup_export_videos_all": "Todos os vídeos",
   "backup_export_videos_selected": "$count vídeos selecionados",
   "backup_exporting": "Criando backup…",
+  "backup_format_newer": "This backup was made by a newer version of the app (backup format $version). Please update first.",
   "backup_import": "Importar backup",
   "backup_import_confirm": "Isto substituirá todos os dados atuais pelo backup de $date.\\n\\n$bookCount livros, $statsCount registros de estatísticas.\\n\\nO app será reiniciado após a restauração.",
   "backup_import_confirm_title": "Restaurar backup?",

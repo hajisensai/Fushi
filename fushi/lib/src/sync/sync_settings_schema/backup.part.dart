@@ -1088,6 +1088,15 @@ Future<void> runBackupImportFlowForFile({
       await _endValidatingThenSnack(appModel, overlay, t.backup_import_invalid);
       return;
     }
+    // 格式版本比本版新（第 3 批设计 §4.1）：与 schema 更新同一类拒绝，提示写明是格式。
+    if (validated.formatVersion > kBackupFormatVersion) {
+      await _endValidatingThenSnack(
+        appModel,
+        overlay,
+        t.backup_format_newer(version: validated.formatVersion.toString()),
+      );
+      return;
+    }
     if (validated.schemaVersion > appModel.database.schemaVersion) {
       await _endValidatingThenSnack(
         appModel,

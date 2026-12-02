@@ -1811,6 +1811,7 @@
   "backup_export_videos_all": "Alle video's",
   "backup_export_videos_selected": "$count video's geselecteerd",
   "backup_exporting": "Back-up maken…",
+  "backup_format_newer": "This backup was made by a newer version of the app (backup format $version). Please update first.",
   "backup_import": "Back-up importeren",
   "backup_import_confirm": "Dit vervangt alle huidige gegevens door de back-up van $date.\\n\\n$bookCount boeken, $statsCount statistiekrecords.\\n\\nDe app wordt na het herstellen opnieuw gestart.",
   "backup_import_confirm_title": "Back-up herstellen?",

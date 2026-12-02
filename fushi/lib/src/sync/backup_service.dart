@@ -6,12 +6,10 @@ import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:flutter/foundation.dart';
-import 'package:fushi/src/models/audio_source_config.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkOnlyVideoPath, kSourceLibrarySftpScheme;
-import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/prefs/pref_path_shapes.dart';
 import 'package:fushi/src/sync/backup_merge_engine.dart';
@@ -35,13 +33,12 @@ import 'package:fushi_srs/fushi_srs.dart'
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
-import 'package:fushi/src/sync/backup_path_rebase.dart';
 import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 
+part 'backup_service/blob_paths.part.dart';
 part 'backup_service/fs_retry.part.dart';
-part 'backup_service/path_rebase.part.dart';
 part 'backup_service/restore.part.dart';
 part 'backup_service/srs_restore.part.dart';
 part 'backup_service/table_rules.part.dart';
@@ -211,6 +208,34 @@ class OverwriteSnapshotBook {
   final bool filesPresent;
 }
 
+/// 本版写出的备份格式版本（第 3 批设计 §4.1，[BackupMeta.formatVersion]）。
+///
+/// - 1：v182 及以前（清单里没有 `formatVersion` 字段）。包内库存**源设备的绝对路径**；清单记
+///   源设备的内容根（`booksRoot` / `audiobooksRoot` / `fontsRoot` / `localAudioRoot` /
+///   `gameCoversRoot`）与随包视频 `videoFiles`（源绝对路径 → `videos/` 下的相对路径）。新版
+///   导入时包内库按这些根做一遍 v183（[BackupMeta.sourceRoots]），之后与 2 无差别。
+/// - 2：包内库存逻辑路径（`StoredPath`），换设备不改写一个字节；清单不再记内容根，随包散文件
+///   记在 [BackupMeta.externalFiles]（库内路径文本 → 包内路径）。
+///
+/// 读到比本值大的包显式拒绝（[BackupMeta.isFromNewerApp]、[UnsupportedBackupFormatException]）。
+const int kBackupFormatVersion = 2;
+
+/// 备份包的格式比本版认识的新（[BackupMeta.formatVersion] > [kBackupFormatVersion]）。
+/// 恢复 / 合并在动任何文件之前抛它；界面与 ctl 入口在校验阶段按
+/// [BackupMeta.isFromNewerApp] 先拦。
+final class UnsupportedBackupFormatException implements Exception {
+  /// 见字段。
+  const UnsupportedBackupFormatException(this.formatVersion);
+
+  /// 包里的格式版本。
+  final int formatVersion;
+
+  @override
+  String toString() =>
+      'UnsupportedBackupFormatException: backup format $formatVersion is newer '
+      'than this app supports ($kBackupFormatVersion)';
+}
+
 class BackupMeta {
   BackupMeta({
     required this.appVersion,
@@ -218,6 +243,8 @@ class BackupMeta {
     required this.createdAt,
     required this.bookCount,
     required this.statsCount,
+    this.formatVersion = kBackupFormatVersion,
+    this.externalFiles = const <String, String>{},
     this.booksRoot,
     this.audiobooksRoot,
     this.fontsRoot,
@@ -231,13 +258,42 @@ class BackupMeta {
     this.progressCount,
     this.srsNoteCount,
     this.musicCount,
-  });
+  }) : assert(
+         formatVersion == 1 ||
+             (booksRoot == null &&
+                 audiobooksRoot == null &&
+                 fontsRoot == null &&
+                 localAudioRoot == null &&
+                 gameCoversRoot == null &&
+                 videoFiles.isEmpty),
+         'source content roots / videoFiles only exist in format-1 backups',
+       ),
+       assert(
+         formatVersion >= 2 || externalFiles.isEmpty,
+         'externalFiles only exists from format 2 on',
+       );
 
   final String appVersion;
   final int schemaVersion;
   final DateTime createdAt;
   final int bookCount;
   final int statsCount;
+
+  /// 备份格式版本（见 [kBackupFormatVersion]）。清单里没有这个字段的旧包为 1。
+  final int formatVersion;
+
+  /// 包是不是比本机这版 app 新：格式版本更大，或包内库 schema 比本机库新。校验阶段（导入
+  /// 界面、ctl `backup validate` / `backup restore`）按它拒绝，提示先升级 app。
+  bool isFromNewerApp(int localSchemaVersion) =>
+      formatVersion > kBackupFormatVersion ||
+      schemaVersion > localSchemaVersion;
+
+  /// 格式比本版新时抛 [UnsupportedBackupFormatException]（恢复 / 合并在动任何文件前调）。
+  void checkFormatSupported() {
+    if (formatVersion > kBackupFormatVersion) {
+      throw UnsupportedBackupFormatException(formatVersion);
+    }
+  }
 
   /// Number of `video_books` rows carried in this backup's DB blob (0 when the
   /// video category was unticked → every row was stripped on export). Lets the
@@ -315,55 +371,77 @@ class BackupMeta {
     };
   }
 
-  /// Absolute root of the extracted-books tree on the SOURCE device
-  /// (`<appDoc>/hoshi_books`), captured so import can rebase stored book paths
-  /// to this device's root. Null for legacy (db-only) backups → import skips
-  /// path rebasing.
+  /// 随包的**散文件 / 散目录**（格式 2 起）：库内路径文本（[StoredPath.encode]，导出时这一行
+  /// 存的值）→ 包内路径（`videos/<书 uid>/<序号>-<文件名>`、`download_manga/<bookKey>`）。
+  ///
+  /// 按类目整树打包的内容（书、有声书、字体、游戏封面、复习媒体、本地发音库）落回本机同一个
+  /// 区域，库里的逻辑路径原样就能解析，不需要记。这里只记**不按树打包**、恢复后落点与原值
+  /// 不同的那些：导入视频（用户自己的文件，库里多是 `fushi-ext:`，恢复进本机的
+  /// `videos/` 区域）与下载根里的在线漫画（恢复进本机当前下载根）。恢复时**只改这些值**
+  /// （[BackupRestoreService] 的 `_relocatePackedPaths`），不是旧意义上的全库路径改写。
+  final Map<String, String> externalFiles;
+
+  /// 格式 1 才有：源设备上书库正文根 `<documents>/fushi_books`（更老的包是 `hoshi_books`）。
+  /// 只用来拼 [sourceRoots]；格式 2 不再写。
   final String? booksRoot;
 
-  /// Absolute root of the audiobook-audio tree on the SOURCE device
-  /// (`<appDoc>/audiobooks`). Null for legacy backups.
+  /// 格式 1 才有：源设备上的 `<documents>/audiobooks`（同上）。
   final String? audiobooksRoot;
 
-  /// Absolute root of the custom-font tree on the SOURCE device
-  /// (`<appDoc>/custom_fonts`), captured so import can rebase the stored
-  /// font-config paths (`font_catalog` plus legacy shadow prefs) to
-  /// this device's root. Null for legacy backups → import skips font rebasing.
+  /// 格式 1 才有：源设备上的 `<documents>/custom_fonts`（同上）。
   final String? fontsRoot;
 
-  /// Absolute root of the support/database directory on the SOURCE device,
-  /// where the local-audio pronunciation databases (`local_audio_*.db`) live
-  /// flat alongside `fushi.db`. Captured so import can rebase the stored
-  /// `local_audio_dbs` preference paths onto this device's root. Null when the
-  /// local-audio category was not packed (or a legacy backup).
+  /// 格式 1 才有：源设备上本地发音库（`local_audio_*.db`）所在的支持目录（同上）。
   final String? localAudioRoot;
 
-  /// Absolute root of the game-cover tree on the SOURCE device
-  /// (`<documents>/game_covers`), captured so import can rebase the stored
-  /// `galgames.cover_path` values onto this device's root. Null when the games
-  /// category was not packed (or a legacy backup).
+  /// 格式 1 才有：源设备上的 `<documents>/game_covers`（同上）。
   final String? gameCoversRoot;
 
-  /// 源设备的根表（第 3 批设计 §4.1 `forBackupBlob`）：documents = [booksRoot] 的父目录
-  /// （`<documents>/hoshi_books` 或 `fushi_books`），support = [localAudioRoot]。字段缺失
-  /// 的旧包只剩旧根提示，其余路径落 `fushi-ext:`（与「前缀对不上原样保留」一致）。
+  /// 格式 1 才有：随包视频的源绝对路径 → `videos/` 下的相对路径。导入时经包内库同一个换算器
+  /// 归一成 [externalFiles] 的形态（`_PackedPaths`），之后与格式 2 无差别。
+  final Map<String, String> videoFiles;
+
+  /// 随包视频文件个数（导入对话框的「视频」计数回退）。
+  int get packedVideoFileCount => formatVersion >= 2
+      ? externalFiles.values
+            .where((String v) => v.startsWith('$_videosPrefix/'))
+            .length
+      : videoFiles.length;
+
+  /// 格式 1 的包内库做 v183 时用的**源设备**根表（第 3 批设计 §4.1 `forBackupBlob`）。
+  ///
+  /// documents 取任何一个记了的 documents 子区域根的父目录（书库根、有声书根、字体根、游戏
+  /// 封面根都是 `<documents>/<一段>`：只勾了有声书的包也认得出 documents），support 取
+  /// [localAudioRoot]。几个根给出的 documents 不一致（清单坏了）时不认 documents，相应的
+  /// 值落 `fushi-ext:`（无损，与「前缀对不上原样保留」一致）。字段都缺的包只剩旧容器提示。
+  /// 格式 2 的包内库已是逻辑路径，v183 的 D2 段对它是空操作，这里返回空表。
   ///
   /// 打开包内库（会触发 v183 改写）时用 `AppDatabaseHostContexts.backupBlob(sourceRoots)`。
-  StorageRootTable get sourceRoots => StorageRootTable(<StorageRootId, String>{
-    if (booksRoot case final String books when books.isNotEmpty)
-      StorageRootId.documents: p.dirname(books),
-    if (localAudioRoot case final String support when support.isNotEmpty)
-      StorageRootId.support: support,
-  });
+  StorageRootTable get sourceRoots {
+    if (formatVersion >= 2) return StorageRootTable.none;
+    final Set<String> documents = <String>{
+      for (final String? child in <String?>[
+        booksRoot,
+        audiobooksRoot,
+        fontsRoot,
+        gameCoversRoot,
+      ])
+        if (child != null && child.isNotEmpty) _parentOf(child),
+    };
+    return StorageRootTable(<StorageRootId, String>{
+      if (documents.length == 1) StorageRootId.documents: documents.single,
+      if (localAudioRoot case final String support when support.isNotEmpty)
+        StorageRootId.support: support,
+    });
+  }
 
-  /// Exact source video path -> archive-relative path under `videos/`.
-  ///
-  /// Imported videos are not copied into one stable app directory today; the DB
-  /// stores the user's original absolute file paths. A single source root is
-  /// therefore not enough to rebase them after restore, so the backup records
-  /// the exact paths it packed and import rewrites matching DB paths onto the
-  /// chosen local video restore root.
-  final Map<String, String> videoFiles;
+  /// [path] 的父目录，按它自己的形态（Windows 盘符 / UNC 或 POSIX）切，不跟本机平台走：
+  /// 包可能来自任何平台。
+  static String _parentOf(String path) {
+    final bool windows =
+        RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path) || path.startsWith(r'\\');
+    return (windows ? p.windows : p.posix).dirname(path);
+  }
 
   /// Enum names ([BackupCategory.name]) of the categories the user UNTICKED for
   /// this export (TODO-1193). Import reads `settings` / `profiles` from here to
@@ -374,9 +452,12 @@ class BackupMeta {
   Map<String, dynamic> toJson() => {
     'appVersion': appVersion,
     'schemaVersion': schemaVersion,
+    // 格式 1 的清单没有这个字段（读侧缺省即 1）；写格式 1 只发生在测试夹具里。
+    if (formatVersion >= 2) 'formatVersion': formatVersion,
     'createdAt': createdAt.toIso8601String(),
     'bookCount': bookCount,
     'statsCount': statsCount,
+    if (externalFiles.isNotEmpty) 'externalFiles': externalFiles,
     if (booksRoot != null) 'booksRoot': booksRoot,
     if (audiobooksRoot != null) 'audiobooksRoot': audiobooksRoot,
     if (fontsRoot != null) 'fontsRoot': fontsRoot,
@@ -393,35 +474,48 @@ class BackupMeta {
     if (musicCount != null) 'musicCount': musicCount,
   };
 
-  factory BackupMeta.fromJson(Map<String, dynamic> json) => BackupMeta(
-    appVersion: json['appVersion'] as String,
-    schemaVersion: json['schemaVersion'] as int,
-    createdAt: DateTime.parse(json['createdAt'] as String),
-    // Optional for backward compatibility with older backups.
-    bookCount: json['bookCount'] as int? ?? 0,
-    statsCount: json['statsCount'] as int? ?? 0,
-    booksRoot: json['booksRoot'] as String?,
-    audiobooksRoot: json['audiobooksRoot'] as String?,
-    fontsRoot: json['fontsRoot'] as String?,
-    localAudioRoot: json['localAudioRoot'] as String?,
-    gameCoversRoot: json['gameCoversRoot'] as String?,
-    videoFiles:
-        (json['videoFiles'] as Map?)?.map(
+  /// 解析清单。格式 1 的字段（内容根、`videoFiles`）只在格式 1 的包里读；格式 2 起的包里
+  /// 出现它们是坏包，按缺失处理（不拿它们去拼根）。
+  factory BackupMeta.fromJson(Map<String, dynamic> json) {
+    final int formatVersion = json['formatVersion'] as int? ?? 1;
+    final bool legacy = formatVersion == 1;
+    Map<String, String> stringMap(Object? raw) =>
+        (raw as Map?)?.map(
           (dynamic k, dynamic v) => MapEntry(k as String, v as String),
         ) ??
-        const <String, String>{},
-    excludedCategories:
-        (json['excludedCategories'] as List?)
-            ?.map((dynamic e) => e as String)
-            .toSet() ??
-        const <String>{},
-    videoBookCount: json['videoBookCount'] as int?,
-    audiobookCount: json['audiobookCount'] as int?,
-    gameCount: json['gameCount'] as int?,
-    progressCount: json['progressCount'] as int?,
-    srsNoteCount: json['srsNoteCount'] as int?,
-    musicCount: json['musicCount'] as int?,
-  );
+        const <String, String>{};
+    return BackupMeta(
+      appVersion: json['appVersion'] as String,
+      schemaVersion: json['schemaVersion'] as int,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+      formatVersion: formatVersion,
+      // Optional for backward compatibility with older backups.
+      bookCount: json['bookCount'] as int? ?? 0,
+      statsCount: json['statsCount'] as int? ?? 0,
+      externalFiles: legacy
+          ? const <String, String>{}
+          : stringMap(json['externalFiles']),
+      booksRoot: legacy ? json['booksRoot'] as String? : null,
+      audiobooksRoot: legacy ? json['audiobooksRoot'] as String? : null,
+      fontsRoot: legacy ? json['fontsRoot'] as String? : null,
+      localAudioRoot: legacy ? json['localAudioRoot'] as String? : null,
+      gameCoversRoot: legacy ? json['gameCoversRoot'] as String? : null,
+      videoFiles: legacy
+          ? stringMap(json['videoFiles'])
+          : const <String, String>{},
+      excludedCategories:
+          (json['excludedCategories'] as List?)
+              ?.map((dynamic e) => e as String)
+              .toSet() ??
+          const <String>{},
+      videoBookCount: json['videoBookCount'] as int?,
+      audiobookCount: json['audiobookCount'] as int?,
+      gameCount: json['gameCount'] as int?,
+      progressCount: json['progressCount'] as int?,
+      srsNoteCount: json['srsNoteCount'] as int?,
+      musicCount: json['musicCount'] as int?,
+    );
+  }
 
   static BackupMeta? tryParse(String source) {
     try {
@@ -1745,9 +1839,10 @@ class BackupService {
         _dbName: cleanDbPath,
         ...srsEntries,
       };
-      Map<String, String> videoFiles = const <String, String>{};
+      // 随包散文件（[BackupMeta.externalFiles]）：库内路径文本 → 包内路径。
+      final Map<String, String> externalFiles = <String, String>{};
       if (includeVideos) {
-        videoFiles = await _collectVideoFiles(files, videoKeys: videoKeys);
+        await _collectVideoFiles(files, externalFiles, videoKeys: videoKeys);
       }
       if (wants(BackupCategory.localAudio)) {
         await _collectLocalAudioFiles(files);
@@ -1756,7 +1851,7 @@ class BackupService {
       // TODO-1261: the confirm dialog's "N books" must count EVERY shelf item
       // that will travel usably, not just EPUBs. A video book travels usably iff
       // it is selected (video category on + not filtered out by [videoKeys]) AND
-      // either its file was packed (in [videoFiles]) or it is a streaming book
+      // either its file was packed (in [externalFiles]) or it is a streaming book
       // (network stream URL — http(s) / rtsp …, self-contained) — the SAME
       // reachability the merge/preview enforce, so a video-only backup no
       // longer reports "0 books" while 19 videos land, and an
@@ -1764,10 +1859,9 @@ class BackupService {
       bool videoTravels(VideoBookRow v) {
         if (!includeVideos) return false;
         if (videoKeys != null && !videoKeys.contains(v.bookUid)) return false;
-        return _isStreamingVideoPath(
-              rootRegistry.localPathOrEmpty(v.videoPath),
-            ) ||
-            videoFiles.containsKey(rootRegistry.localPathOrEmpty(v.videoPath));
+        final StoredPath? path = v.videoPath;
+        return _isStreamingVideoPath(rootRegistry.localPathOrEmpty(path)) ||
+            (path != null && externalFiles.containsKey(path.encode()));
       }
 
       final List<VideoBookRow> allVideos = await _db.allVideoBooks();
@@ -1808,9 +1902,16 @@ class BackupService {
           ? await _countMusicRows()
           : 0;
 
-      // Record the SOURCE-device content roots so import can rebase the stored
-      // absolute paths (epubPath/extractDir/coverPath/audioRoot/...) onto the
-      // importing device's roots. Null roots → legacy db-only backup.
+      // 格式 2：库里是逻辑路径，换设备不改写，清单不记内容根；只记随包散文件的落点。
+      if (includeBooks) {
+        await _collectDownloadMangaFiles(
+          bookKeys,
+          books,
+          _booksRootDirectory,
+          files,
+          externalFiles,
+        );
+      }
       final meta = BackupMeta(
         appVersion: _appVersion,
         schemaVersion: _db.schemaVersion,
@@ -1819,18 +1920,7 @@ class BackupService {
         // Honest to what actually travels: a statistics-excluded backup reports
         // zero even though the live library has stats (mirrors bookCount).
         statsCount: totalStatsCount,
-        // Only record a tree's source root when that tree is actually packed,
-        // so import never rebases stored paths against a tree the backup never
-        // carried (a no-op for the missing tree either way, but keeping the
-        // meta honest avoids surprising the restore code).
-        booksRoot: wants(BackupCategory.books) ? _booksRootDirectory : null,
-        audiobooksRoot: wants(BackupCategory.audiobooks)
-            ? _audiobooksRootDirectory
-            : null,
-        fontsRoot: wants(BackupCategory.fonts) ? _fontsRootDirectory : null,
-        localAudioRoot: wants(BackupCategory.localAudio) ? _dbDirectory : null,
-        gameCoversRoot: includeGames ? _gameCoversRootDirectory : null,
-        videoFiles: videoFiles,
+        externalFiles: externalFiles,
         videoBookCount: blobVideoBookCount,
         audiobookCount: blobAudiobookCount,
         gameCount: blobGameCount,
@@ -1873,14 +1963,6 @@ class BackupService {
             files,
           );
         }
-      }
-      if (includeBooks) {
-        await _collectDownloadMangaFiles(
-          bookKeys,
-          books,
-          _booksRootDirectory,
-          files,
-        );
       }
       if (_audiobooksRootDirectory != null &&
           wants(BackupCategory.audiobooks)) {
@@ -2499,16 +2581,20 @@ class BackupService {
   /// 打包下载根里的在线漫画书目录（[_downloadMangaPrefix]）。只收书目录形如
   /// `<某个下载根>/manga/<bookKey>`（[DownloadLayout.isMangaBookDirectory]）且不在
   /// 书库根下的行——还在 `fushi_books` 里的旧条目已随书库树打包。[bookKeys] 非空时
-  /// 只收选中的书（按书导出）。
+  /// 只收选中的书（按书导出）。收进来的书目录记进 [externalFiles]（`extract_dir` 的库内
+  /// 文本 → `download_manga/<bookKey>`）：恢复时落进本机当前下载根，只改这些行。
   static Future<void> _collectDownloadMangaFiles(
     Set<String>? bookKeys,
     List<EpubBookRow> allBooks,
     String? booksRootDirectory,
     Map<String, String> into,
+    Map<String, String> externalFiles,
   ) async {
     final String? rootNorm = booksRootDirectory?.replaceAll(r'\', '/');
     for (final EpubBookRow b in allBooks) {
       if (bookKeys != null && !bookKeys.contains(b.bookKey)) continue;
+      final StoredPath? extractDir = b.extractDir;
+      if (extractDir == null) continue;
       if (!DownloadLayout.isMangaBookDirectory(
         rootRegistry.localPathOrEmpty(b.extractDir),
         b.bookKey,
@@ -2523,6 +2609,10 @@ class BackupService {
         rootRegistry.localPathOrEmpty(b.extractDir),
       );
       if (!await dir.exists()) continue;
+      externalFiles[extractDir.encode()] = p.posix.join(
+        _downloadMangaPrefix,
+        b.bookKey,
+      );
       await for (final FileSystemEntity entity in dir.list(recursive: true)) {
         if (entity is! File) continue;
         final String relative = p
@@ -2613,55 +2703,68 @@ class BackupService {
     }
   }
 
-  /// Packs the referenced video files into [into] under the `videos/` prefix.
-  /// [videoKeys] (by `video_books.book_uid`) restricts packing to the selected
-  /// videos (per-video export); null packs every video (legacy full export).
-  Future<Map<String, String>> _collectVideoFiles(
-    Map<String, String> into, {
+  /// Packs the referenced video files into [into] under the `videos/` prefix
+  /// and records each in [externalFiles] (库内路径文本 → 包内路径，
+  /// [BackupMeta.externalFiles])。[videoKeys] (by `video_books.book_uid`)
+  /// restricts packing to the selected videos (per-video export); null packs
+  /// every video (legacy full export).
+  Future<void> _collectVideoFiles(
+    Map<String, String> into,
+    Map<String, String> externalFiles, {
     Set<String>? videoKeys,
   }) async {
-    final Map<String, String> sourcePathToArchiveRelative = <String, String>{};
     final Set<String> usedArchiveRelativePaths = <String>{};
     final List<VideoBookRow> rows = await _db.allVideoBooks();
     for (final VideoBookRow row in rows) {
       if (videoKeys != null && !videoKeys.contains(row.bookUid)) continue;
       int index = 0;
-      for (final String videoPath in _videoPathsForRow(row)) {
-        if (videoPath.isEmpty ||
-            sourcePathToArchiveRelative.containsKey(videoPath)) {
-          continue;
-        }
+      for (final StoredPath stored in _videoPathsForRow(row)) {
+        final String key = stored.encode();
+        if (externalFiles.containsKey(key)) continue;
+        final String? videoPath = rootRegistry.tryResolve(stored);
+        if (videoPath == null || videoPath.isEmpty) continue;
         // 打包的是这个路径上的文件本身（本地 .strm 指针照打）；DVD title 是虚拟路径，没有可打包的文件。
         if (!await videoPathFileExists(videoPath)) continue;
-        final String relativePath = _videoArchiveRelativePath(
-          bookUid: row.bookUid,
-          sourcePath: videoPath,
-          index: index,
-          used: usedArchiveRelativePaths,
+        final String archivePath = p.posix.join(
+          _videosPrefix,
+          _videoArchiveRelativePath(
+            bookUid: row.bookUid,
+            sourcePath: videoPath,
+            index: index,
+            used: usedArchiveRelativePaths,
+          ),
         );
-        sourcePathToArchiveRelative[videoPath] = relativePath;
-        into[p.posix.join(_videosPrefix, relativePath)] = videoPath;
+        externalFiles[key] = archivePath;
+        into[archivePath] = videoPath;
         index++;
       }
     }
-    return sourcePathToArchiveRelative;
   }
 
-  static Iterable<String> _videoPathsForRow(VideoBookRow row) sync* {
+  /// 一行视频引用的本地文件（主文件 + 播放列表各集），按库内形态给出：随包散文件以库内路径
+  /// 文本为键（[BackupMeta.externalFiles]），与恢复侧改写的值逐字节相同。
+  ///
+  /// `playlist_json` 的读口交本机形态（列转换器解析过），各集按写入边界同一个换算
+  /// （[RootRegistry.toStored]）换回库内形态。
+  static Iterable<StoredPath> _videoPathsForRow(VideoBookRow row) sync* {
     final StoredPath? videoPath = row.videoPath;
-    if (videoPath != null) yield rootRegistry.localPathOrEmpty(videoPath);
+    if (videoPath != null) yield videoPath;
     final String? playlistJson = row.playlistJson;
     if (playlistJson == null || playlistJson.isEmpty) return;
+    final List<String> paths = <String>[];
     try {
       final dynamic decoded = jsonDecode(playlistJson);
       if (decoded is! List) return;
       for (final dynamic entry in decoded) {
         if (entry is! Map) continue;
         final Object? path = entry['path'];
-        if (path is String) yield path;
+        if (path is String && path.isNotEmpty) paths.add(path);
       }
     } catch (_) {
       return;
+    }
+    for (final String path in paths) {
+      yield rootRegistry.toStored(path);
     }
   }
 

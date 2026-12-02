@@ -829,6 +829,18 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 覆盖导入暂存的包内库 `<support>/fushi.db.restore-src`：备份里的主库先解到这里、迁到
+  /// 当前 schema（格式 1 的包按源设备根做 v183），迁好了才改名换进主库；换进去之前崩掉
+  /// 留下的由启动恢复清掉（第 3 批 D2-backup）。
+  restoreSourceDatabase(
+    id: 'restore_source_database',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-src',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 覆盖导入动手前验备份库 schema 版本用的探针副本 `<support>/fushi.db.restore-probe`
   /// （只解出库文件头那一段，验完就删；崩在中途才留得下来）。
   restoreSchemaProbe(
