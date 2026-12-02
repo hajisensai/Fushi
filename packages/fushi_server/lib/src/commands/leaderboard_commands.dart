@@ -45,9 +45,8 @@ import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:fushi_engine/leaderboard/local_shelf.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/video_cli_support.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/leaderboard_store.dart';
-import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:http/http.dart' as http;
 import 'package:image/image.dart' as img;
@@ -61,20 +60,11 @@ const String kLeaderboardRecoveryCodeEnv = 'FUSHI_LEADERBOARD_RECOVERY_CODE';
 /// 邮箱验证码的环境变量。
 const String kLeaderboardEmailCodeEnv = 'FUSHI_LEADERBOARD_EMAIL_CODE';
 
-/// 账户文件损坏（EX_DATAERR）。
-const int kExitDataError = 65;
-
-/// 暂时失败，稍后重试（EX_TEMPFAIL）。
-const int kExitTempFail = 75;
-
-/// 鉴权失败（EX_NOPERM）。
-const int kExitNoPerm = 77;
-
 /// ISBN 回填重跑间隔（与 app `kLeaderboardIsbnBackfillInterval` 同值）。
 const Duration kServerLeaderboardIsbnBackfillInterval = Duration(days: 7);
 
 /// 一次排行榜调用失败 → 退出码 + 给人看的原因。
-({int code, String message}) describeLeaderboardError(Object e) {
+({ExitCode code, String message}) describeLeaderboardError(Object e) {
   if (e is LeaderboardUploadOwnedElsewhere) {
     return (
       code: kExitTempFail,
@@ -244,17 +234,12 @@ leaderboard (leaderboard account and shelf sync):
 
 class LeaderboardModule extends CliModule {
   const LeaderboardModule({
-    this.out,
-    this.err,
     this.env,
     this.readSecret,
     this.httpClientFactory,
     this.clockMs,
     this.coverThumb = serverLeaderboardCoverThumb,
   });
-
-  final StringSink? out;
-  final StringSink? err;
 
   /// 测试注入点：环境变量 / stdin / 出站 client / 时钟 / 封面缩略图。
   final Map<String, String>? env;
@@ -400,16 +385,11 @@ class LeaderboardModule extends CliModule {
   }
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
     final ArgResults? sub = command.command;
-    final CliIo io = CliIo(
-      out: out ?? stdout,
-      err: err ?? stderr,
-      json: sub != null && jsonFlag(sub),
-    );
+    final CommandIo io = ctx.io;
     if (sub == null) {
-      io.err.writeln(_usage);
-      return kExitUsage;
+      return io.fail(kExitUsage, _usage);
     }
     final int? profileArg = _intOption(sub, 'profile');
     if (sub.options.contains('profile') &&
@@ -460,7 +440,7 @@ class LeaderboardModule extends CliModule {
     });
   }
 
-  Future<int> _requestCode(ArgResults sub, CliIo io) async {
+  Future<ExitCode> _requestCode(ArgResults sub, CommandIo io) async {
     final String email = ((sub['email'] as String?) ?? '').trim();
     if (!isPlausibleLeaderboardEmail(email)) {
       return io.fail(
@@ -489,7 +469,7 @@ class LeaderboardModule extends CliModule {
         lang: sub['lang'] as String?,
       );
     } on Object catch (e) {
-      final ({int code, String message}) d = describeLeaderboardError(e);
+      final ({ExitCode code, String message}) d = describeLeaderboardError(e);
       return io.fail(d.code, d.message);
     }
     if (io.json) {
@@ -560,16 +540,16 @@ class _Session {
 
   final LeaderboardModule module;
   final ServerRuntime rt;
-  final CliIo io;
+  final CommandIo io;
   final int profileId;
   final ServerLeaderboardStore store;
 
-  int fail(Object e) {
-    final ({int code, String message}) d = describeLeaderboardError(e);
+  ExitCode fail(Object e) {
+    final ({ExitCode code, String message}) d = describeLeaderboardError(e);
     return io.fail(d.code, d.message);
   }
 
-  int noAccount() => io.fail(
+  ExitCode noAccount() => io.fail(
     kExitUnavailable,
     tr(
       'Profile $profileId 没有排行榜账户：先 leaderboard import（恢复码经 $kLeaderboardRecoveryCodeEnv / stdin），'
@@ -614,7 +594,7 @@ class _Session {
     );
   }
 
-  Future<int> status({required bool offline}) async {
+  Future<ExitCode> status({required bool offline}) async {
     final ServerLeaderboardAccount? account = await store.read();
     if (account == null) {
       if (io.json) {
@@ -668,7 +648,7 @@ class _Session {
         remoteError = e;
       }
     }
-    final ({int code, String message})? failure = remoteError == null
+    final ({ExitCode code, String message})? failure = remoteError == null
         ? null
         : describeLeaderboardError(remoteError);
     if (io.json) {
@@ -716,13 +696,12 @@ class _Session {
       }
     }
     if (failure != null) {
-      io.err.writeln(failure.message);
-      return failure.code;
+      return io.fail(failure.code, failure.message);
     }
     return kExitOk;
   }
 
-  Future<int> sync({required bool claim, required bool consent}) async {
+  Future<ExitCode> sync({required bool claim, required bool consent}) async {
     ServerLeaderboardAccount? account = await store.read();
     if (account == null) return noAccount();
     if (account.consentAt == null && !consent) {
@@ -861,7 +840,7 @@ class _Session {
     return next;
   }
 
-  Future<int> rank(ArgResults sub) async {
+  Future<ExitCode> rank(ArgResults sub) async {
     final int? limit = LeaderboardModule._intOption(sub, 'limit');
     if (limit == null || limit < 1 || limit > 100) {
       return io.fail(
@@ -936,7 +915,7 @@ class _Session {
   }
 
   /// register / login / import：建本机账户。
-  Future<int> adopt(ArgResults sub) async {
+  Future<ExitCode> adopt(ArgResults sub) async {
     final String kind = sub.name!;
     final ServerLeaderboardAccount? existing = await store.read();
     if (existing != null && !(sub['force'] as bool)) {
@@ -1107,7 +1086,7 @@ class _Session {
     return (module.readSecret ?? _readSecretFromStdin)(prompt);
   }
 
-  Future<int> logout() async {
+  Future<ExitCode> logout() async {
     final bool removed = await store.delete();
     if (io.json) {
       io.writeJson(<String, Object?>{

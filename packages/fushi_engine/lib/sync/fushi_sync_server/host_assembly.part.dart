@@ -8,8 +8,9 @@ part of '../fushi_sync_server.dart';
 /// 都是 required 的 [HostSlot]，装配方必须明说「接了 / 不适用 / 未接」，新增钩子时两处装配都编不过；服务器
 /// 起来之后钩子不可再改。没接的槽位由 [FushiHostAssembly.slots] 列出，`docs/agent/server-parity-gaps.md`
 /// 的钩子表从它生成。
+/// 词典媒体字节：可以异步（app 的词典引擎在自己的 isolate 里，字节是一条命令的回信）。
 typedef HostDictionaryMediaProvider =
-    Uint8List? Function(String dictionary, String path);
+    FutureOr<Uint8List?> Function(String dictionary, String path);
 typedef HostDictionaryStylesProvider = Map<String, String> Function();
 typedef HostPairApproval = Future<bool> Function(FushiPairRequest request);
 typedef HostPairPinSupplier = String Function(FushiPairSession session);

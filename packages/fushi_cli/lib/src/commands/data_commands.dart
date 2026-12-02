@@ -1,11 +1,12 @@
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
-import '../ctl_commands.dart';
-import '../ops/fushi_op.dart' show OpParam;
-import '../ops/specs/download_ops.dart';
-import '../ops/specs/subscription_ops.dart';
-import 'settings_ops_commands.dart' show plexLoginCommands, syncCompareCommands;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
+import 'package:fushi_cli/src/ops/specs/download_ops.dart';
+import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
+import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
+    show plexLoginCommands, syncCompareCommands;
 
 /// data 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_data_routes.dart`）：
 /// 备份、云同步、下载中心、媒体服务器、互联对端、存储。
@@ -397,8 +398,9 @@ void _requireYes(CtlCommandContext c, String what) {
 String _seg(String raw) => Uri.encodeComponent(raw);
 
 String _renderMessage(Object? data) {
-  if (data is Map && data['message'] is String)
+  if (data is Map && data['message'] is String) {
     return data['message'] as String;
+  }
   return renderCtlJson(data);
 }
 

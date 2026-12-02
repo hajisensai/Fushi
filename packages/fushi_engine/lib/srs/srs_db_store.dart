@@ -702,10 +702,10 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final (String collection, String dir, String device) = parseContract(
       'sync2 identity',
       id,
-      (_) => (
-        id['collection']! as String,
-        id['dir']! as String,
-        id['device']! as String,
+      (reply) => (
+        reply['collection']! as String,
+        reply['dir']! as String,
+        reply['device']! as String,
       ),
     );
     // 盐集合不在 identity 回包里：补盐不换集合也不换目录，却会改别名表（规范 ID 可能变），所以绑定代号要带上它。
@@ -713,7 +713,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final List<String> salts = parseContract(
       'sync2 collection_info',
       info,
-      (_) => (info['salts']! as List<Object?>).cast<String>().toList(),
+      (reply) => (reply['salts']! as List<Object?>).cast<String>().toList(),
     )..sort();
     _sync2Device = device;
     _sync2Collection = collection;
@@ -5226,18 +5226,18 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         parseContract(
           'study counts row',
           c,
-          (_) => c.length > i ? c[i] as int? : null,
+          (reply) => reply.length > i ? reply[i] as int? : null,
         ) ??
         fallback;
     final String? reason = parseContract(
       'study counts row',
       c,
-      (_) => c.length > 7 ? c[7] as String? : null,
+      (reply) => reply.length > 7 ? reply[7] as String? : null,
     );
     final int? minutesLeft = parseContract(
       'study counts row',
       c,
-      (_) => c.length > 8 ? c[8] as int? : null,
+      (reply) => reply.length > 8 ? reply[8] as int? : null,
     );
     return SrsDeckSummary(
       deck: d,
@@ -5362,7 +5362,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final Map<Object?, Object?> counts = parseContract(
       'sync2 study',
       studied,
-      (_) => (studied['counts'] as Map?) ?? const <Object?, Object?>{},
+      (reply) => (reply['counts'] as Map?) ?? const <Object?, Object?>{},
     );
     final Map<String?, List<SrsDeckView>> children =
         <String?, List<SrsDeckView>>{};
@@ -5761,6 +5761,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     if (source == null) return pending;
     if (!source.ready) {
       // 不读候选卡：没准备好时 [SrsRwkvScheduling.instantRetrievability] 只触发准备并返回 null。
+      // 它按契约不以错误结束（内核起不来 / 出错只走状态事件），不等它不会把错误漏进 zone。
       unawaited(
         source.instantRetrievability(const <SrsRwkvCandidate>[], atMs: nowMs),
       );

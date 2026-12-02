@@ -28,7 +28,7 @@ import 'package:fushi_server/src/server_gpu_budget.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_pdfium.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// 服务端这一侧的引擎装配：每个钩子都要在这里明说（接了 / 不适用），新增钩子时这里编不过。
 EngineHostBindings serverEngineHostBindings({

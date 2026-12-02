@@ -334,7 +334,7 @@ void main() {
     );
   });
 
-  test('Dart 负数字面量判定式自检：比较任一侧、模式都认得出，减法不误报', () {
+  test('Dart 负数字面量判定式自检：比较任一侧、模式、交给异常 / 报错入口都认得出，减法不误报', () {
     const List<String> uses = <String>[
       'if (status == -5) throw x;',
       'if (-6 == status) throw x;',
@@ -351,8 +351,17 @@ void main() {
       'if (-6\n    != rc) return;',
       // switch 表达式的第二个及以后的分支（同一段里前面是逗号）。
       'return switch (status) {\n  FfiStatus.ok => a,\n  -402 => b,\n};',
+      // 负数字面量当返回码交给异常 / 报错入口。
+      'throw b.error(-1);',
+      'throw RwkvNativeException(-4, message);',
+      'IsolateReply.sendError(port, 0, RwkvNativeException(\n  -4,\n  m,\n), s);',
+      'calls.check(-2);',
+      'throw NativeLibraryError(-(3));',
     ];
     const List<String> fine = <String>[
+      'throw b.error(FfiStatus.rwkvData);',
+      'final Offset o = Offset(-1, 0);',
+      'throw RwkvNativeException(code - 1, m);',
       'if (a - 6 == b) return;',
       'final int x = -6;',
       'if (status == FfiStatus.ioError) return;',
@@ -373,7 +382,7 @@ void main() {
     }
   });
 
-  test('Dart：处理返回码的文件里不拿负数字面量比较 / 做模式', () {
+  test('Dart：处理返回码的文件里不拿负数字面量比较 / 做模式 / 当返回码交给异常', () {
     final List<String> stray = <String>[];
     final List<Directory> roots = <Directory>[
       Directory(p.join(repo, 'fushi', 'lib')),
@@ -453,9 +462,10 @@ const String _negativeLiteral = r'-\s*\(?\s*(?:\d|0x)[\w]*\s*\)?';
 const String _comparison =
     r'(?:==|!=|<=|>=|(?<![<=-])<(?![<=])|(?<![>=-])>(?![>=]))';
 
-/// 拿负数字面量比较（比较运算符任一侧）或做模式（`-4 =>`、`, -4 =>`、`-4 ||`、`case -4`）。左侧只认
-/// 一元负号（前面是语句开头、括号、逗号、运算符或 `return`），`a - 6 == b` 这种减法不算。[statement] 是
-/// [dartStatements] 切出的一段（注释、字符串已掩掉，折行已拼回）。
+/// 拿负数字面量比较（比较运算符任一侧）、做模式（`-4 =>`、`, -4 =>`、`-4 ||`、`case -4`），或当返回码
+/// 交给异常 / 报错入口（`XxxException(-4, …)`、`XxxError(-1)`、`.error(-1)`、`.check(-2)`、`.failure(-3)`
+/// 的第一个实参）。左侧只认一元负号（前面是语句开头、括号、逗号、运算符或 `return`），`a - 6 == b` 这种
+/// 减法不算。[statement] 是 [dartStatements] 切出的一段（注释、字符串已掩掉，折行已拼回）。
 bool _usesNegativeLiteral(String statement) =>
     _negativeLiteralUse.hasMatch(statement);
 
@@ -465,5 +475,8 @@ final RegExp _negativeLiteralUse = RegExp(
     '(?:^|[(\\[{,;:?!&|=]|\\breturn\\b)\\s*$_negativeLiteral\\s*$_comparison',
     '(?:^|,)\\s*$_negativeLiteral\\s*(?:=>|\\|\\||&&|:)',
     '\\bcase\\s+$_negativeLiteral',
+    // rwkv_sched 合 develop 后留下的 `RwkvNativeException(-4, …)`：FfiStatus 统一后 -4 从 panic 变成了
+    // bufferTooSmall，只查比较 / 模式查不出这种写法。
+    '\\b(?:\\w*(?:Exception|Error)|error|check|failure)\\s*\\(\\s*$_negativeLiteral\\s*[,)]',
   ].join('|'),
 );

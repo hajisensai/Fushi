@@ -38,6 +38,7 @@ workspace:
   - packages/fushi_engine
   - packages/fushi_failures
   - packages/fushi_ffi_view
+  - packages/fushi_isolate_reply
   - packages/fushi_launch_presence
   - packages/fushi_music
   - packages/fushi_server

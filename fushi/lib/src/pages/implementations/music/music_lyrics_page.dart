@@ -30,7 +30,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
+import 'package:fushi_dictionary/fushi_dictionary.dart'
+    show FushiRubySpan, TokenizationService;
 import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show immersionMiningAudioExtension;

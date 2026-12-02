@@ -84,7 +84,6 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 import 'package:path/path.dart' as path;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:http/http.dart' as http;
-import 'package:remove_emoji/remove_emoji.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
@@ -226,7 +225,6 @@ import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/startup/startup_timeline.dart';
 import 'package:fushi/src/utils/misc/error_details_dialog.dart';
-import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
 import 'package:fushi/src/utils/net/app_network_bindings.dart';
 import 'package:fushi/src/media/drag_drop/desktop_drop_reinitializer.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -268,7 +266,6 @@ import 'package:fushi/src/lookup/advanced_mining_handoff.dart';
 import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/effective_lookup_size.dart';
-import 'package:fushi/src/lookup/lookup_edge_punctuation.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
 import 'package:fushi/src/lookup/lookup_ime_language.dart';
@@ -334,10 +331,7 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_slot.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart'
-    show
-        EmbeddedTorrentHostOpenArgs,
-        EmbeddedTorrentWorkerClosed,
-        EmbeddedTorrentWorkerError;
+    show EmbeddedTorrentHostOpenArgs, EmbeddedTorrentWorkerClosed;
 import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
@@ -873,45 +867,19 @@ enum BackgroundListenResult {
   loadFailed,
 }
 
-/// 词典查询前的查询串清洗单一真相：换行折空格 → emoji 去除 → 首尾标点/符号剥离 →
-/// 孤立代理项替换。此前 4 步 replaceAll 散在 [AppModel.searchDictionary] 内，无法单测
-/// （依赖整页 AppModel + FFI）。纯逻辑（输入→输出确定）凿到这里，返回清洗后的查询串。
-///
-/// 替换契约逐字不变（变=查询语义/缓存键漂移）：`\n`→`' '`、[emojiRegex]→`' '`、
-/// [punctuationRegex]→`''`、[loneSurrogateRegex]→`' '`，顺序固定。
-@visibleForTesting
-String normalizeSearchTerm(
-  String searchTerm, {
-  required RegExp emojiRegex,
-  required RegExp punctuationRegex,
-  required RegExp loneSurrogateRegex,
-}) {
-  // BUG-442：词典查询前先按同一码点上限截断（用 characters 不切碎代理对 / 字素簇）。
-  // 防止超长串（如误把整章文本送进查词）让后续逐次 replaceAll 线性清洗卡顿，也与
-  // 渲染层 / 排队层共用同一上限，单一真相。
-  if (searchTerm.characters.length > kMaxLookupInputChars) {
-    searchTerm = searchTerm.characters.take(kMaxLookupInputChars).toString();
-  }
-  searchTerm = searchTerm.replaceAll('\n', ' ');
-  searchTerm = searchTerm.replaceAll(emojiRegex, ' ');
-  searchTerm = searchTerm.replaceAll(punctuationRegex, '');
-  searchTerm = searchTerm.replaceAll(loneSurrogateRegex, ' ');
-  return searchTerm;
-}
-
-/// [normalizeSearchTerm] 在查词前用 [punctuationRegex]（`^[\p{P}\p{S}]+|[\p{P}\p{S}]+$`）
+/// [normalizeLookupTerm] 在查词前用 [lookupEdgePunctuationRegex]（`^[\p{P}\p{S}]+|[\p{P}\p{S}]+$`）
 /// 剥掉查询串的**句首/句尾**标点/符号（『「"( 等），引擎才从剥离串的 0 位去屈折/前缀
 /// 匹配，`bestLength` 也以剥离串为坐标系。返回原始串**句首**被剥掉的 UTF-16 code unit
 /// 数（无句首标点=0）。剪贴板面板的句子横幅显示的是**原始**句子（含句首标点），整词
 /// 高亮起点必须右移这段长度，否则高亮左移吞进句首括号、右缺词尾（BUG-773）。
 ///
-/// 与 [normalizeSearchTerm] 共用同一 [punctuationRegex]（单一真相）：只取句首分支
+/// 与 [normalizeLookupTerm] 共用同一条正则（单一真相）：只取句首分支
 /// （`match.start == 0` 的命中）；只有句尾标点时命中不在句首，返回 0。
 ///
 /// 实现与正则住在 `lookup/lookup_edge_punctuation.dart`（取词层也要用），此处 re-export。
 
 /// 词典搜索结果缓存键的单一真相，逐字不变（变=缓存击穿/旧条目命中不了）。格式：
-/// `<term.length>:<term>/<maxTerms>/<maxResults>`。此前是 [AppModel.searchDictionary]
+/// `<term.length>:<term>/<maxTerms>/<maxResults>`。此前是 [AppModel.lookup]
 /// 内联插值，无法独立断言「键格式不漂移」。
 ///
 /// [scanLength]：本次查词交给引擎的扫描窗口（[FushiDicts.scanLength]，反馈
@@ -935,7 +903,7 @@ String buildSearchCacheKey({
 /// * 查词语言已知（[lookupLanguage] 非空：远端声明 / 媒体页登记 / 全局默认内容语言）→
 ///   只看它是不是中文。日语书里查「学生」不会因为装了中文词典就多出繁體变体。
 /// * 查词语言未知 → 看启用的 term 词典里有没有声明为中文的
-///   （[DictionaryLookupFilters.hasChineseTermDictionary]）。首页 / 查词页的独立查词
+///   （[DictionarySelection.hasChineseTermDictionary]）。首页 / 查词页的独立查词
 ///   没有任何媒体页登记语言，全局默认内容语言出厂为空——此前这里一律 false，学中文、
 ///   没去设「默认内容语言」的用户在查词页永远查不到另一种字形的词条。
 ///   语言未知时查词集合里的中文词典就是「这次可能是中文」的唯一可读证据；App 里
@@ -948,7 +916,7 @@ String buildSearchCacheKey({
 bool lookupUsesChineseScriptVariants({
   required bool enabled,
   required String? lookupLanguage,
-  required DictionaryLookupFilters filters,
+  required DictionarySelection filters,
 }) {
   if (!enabled) return false;
   if (lookupLanguage != null && lookupLanguage.trim().isNotEmpty) {
@@ -957,32 +925,7 @@ bool lookupUsesChineseScriptVariants({
   return filters.hasChineseTermDictionary;
 }
 
-/// 把阅读器传来的原文振假名区间（以清洗前的 [raw] 为坐标系）对齐到 [normalizeSearchTerm]
-/// 之后的 [normalized]：减去句首被剥掉的标点长度，丢掉越界 / 被截断 / 清洗后基字对不上
-/// 的段（emoji 换空格等改变长度的清洗会让后续坐标失真，宁可不用也不错配）。
-@visibleForTesting
-List<FushiRubySpan> alignRubySpansToSearchTerm({
-  required String raw,
-  required String normalized,
-  required List<FushiRubySpan> spans,
-  required RegExp punctuationRegex,
-}) {
-  if (spans.isEmpty) return spans;
-  final int lead = leadingPunctuationStripUnits(raw, punctuationRegex);
-  return <FushiRubySpan>[
-    for (final FushiRubySpan span in shiftRubySpans(
-      spans,
-      leadingStrip: lead,
-      length: normalized.length,
-    ))
-      if (span.end + lead <= raw.length &&
-          raw.substring(span.start + lead, span.end + lead) ==
-              normalized.substring(span.start, span.end))
-        span,
-  ];
-}
-
-/// [AppModel.searchDictionary] 本机部分的结局。
+/// [AppModel.lookup] 本机部分的结局。
 class _LocalDictionaryLookup {
   const _LocalDictionaryLookup(DictionarySearchResult this.result)
     : isTerminal = false;
@@ -995,65 +938,6 @@ class _LocalDictionaryLookup {
 
   final DictionarySearchResult? result;
   final bool isTerminal;
-}
-
-/// 词典目录里装记录的文件，按优先级：导入写的 `blobs.bin`，没有时是存量升级把纯
-/// freq / pitch / ipa 词典的记录重写进去的 `blobs3.bin`（升级提交后 `blobs.bin` 被删；
-/// Windows 上删不掉时两份并存，内容是同一本词典，取哪份结论都一样）。
-const List<String> kDictRecordFileNames = <String>['blobs.bin', 'blobs3.bin'];
-
-/// [dictDir] 里现存的记录文件（见 [kDictRecordFileNames]），都没有时为 null。
-/// 「记录文件是哪一个」只在这里判一次。
-@visibleForTesting
-File? dictRecordFileIn(String dictDir) {
-  for (final String name in kDictRecordFileNames) {
-    final File file = File(path.join(dictDir, name));
-    if (file.existsSync()) return file;
-  }
-  return null;
-}
-
-/// 从记录文件（[dictRecordFileIn]）头部字节解码词典实际类型（freq/pitch），供 term
-/// 词典的类型回填迁移。
-/// 此前解析与 `RandomAccessFile` 的分次读/定位深交织（[AppModel._migrateDictionaryTypes]），
-/// 无法单测（依赖真文件）。纯逻辑吃**已读入的字节**（调用方负责打开/读盘/关闭），按
-/// 相同偏移解析，返回检测到的类型；非 freq/pitch 或头部不合法返回 `null`（调用方
-/// `continue` 跳过该词典，保持 term 类型不动）。
-///
-/// 布局（与原 raf 逐次读逐字对齐）：
-/// - `bytes[0]` 是记录类型，必须是 meta 记录：`0x01`（原样 JSON）或 `0x03`（预解析，
-///   新导入 / 存量升级后的纯 freq / pitch / ipa 词典）。两者前缀相同（
-///   `native/fushidicts/fushidicts_src/json/meta_record.hpp`），否则 `null`；
-/// - `bytes[1] | (bytes[2] << 8)` 是 exprLen（小端 16 位）；
-/// - modeLen 在偏移 `3 + exprLen` 处单字节，越界或 `0` 返回 `null`；
-/// - mode 串是其后**至多** `modeLen` 字节（`String.fromCharCodes`）。原逻辑用
-///   `raf.readSync(modeLen)`：文件到末尾时只返回剩余字节、不报错，故这里同样截断到
-///   `bytes` 末尾（不因 modeLen 越界而提前返 `null`），逐字复刻原行为。
-///   `'freq'`→frequency、`'pitch'`/`'ipa'`→pitch，其余 `null`。
-@visibleForTesting
-DictionaryType? decodeDictTypeFromBlobHeader(List<int> bytes) {
-  if (bytes.length < 4) return null;
-  if (bytes[0] != 0x01 && bytes[0] != 0x03) return null;
-
-  final exprLen = bytes[1] | (bytes[2] << 8);
-  final modeLenIndex = 3 + exprLen;
-  if (modeLenIndex >= bytes.length) return null;
-  final modeLen = bytes[modeLenIndex];
-  if (modeLen == 0) return null;
-
-  // 与原 raf.readSync(modeLen) 的截断语义一致：文件不足 modeLen 时取剩余字节。
-  final modeStart = modeLenIndex + 1;
-  final int modeEnd = (modeStart + modeLen) <= bytes.length
-      ? (modeStart + modeLen)
-      : bytes.length;
-  final mode = String.fromCharCodes(bytes.sublist(modeStart, modeEnd));
-
-  if (mode == 'freq') return DictionaryType.frequency;
-  // 'ipa' 音标词典与 'pitch' 共用 pitch 存储/查询通道（native query_pitch 同时读
-  // pitch + ipa meta 记录），故归入 pitch 桶，否则迁移期判不出类型、不会被注册成
-  // pitch 词典，IPA 数据查不出来（TODO-687 块3）。
-  if (mode == 'pitch' || mode == 'ipa') return DictionaryType.pitch;
-  return null;
 }
 
 /// TODO-1151：本地备份导入/恢复的全屏遮罩阶段。[validating] 选完文件后正在读取/校验
@@ -2912,7 +2796,7 @@ class AppModel
   /// 本机查词传 null，替对端查词传对端声明的语言。判据本身在
   /// [lookupUsesChineseScriptVariants]：语言已知看语言，未知看启用词典里有没有中文词典。
   ///
-  /// [filters]：按哪份词典过滤快照判「有没有中文词典」；null = App 当前生效的词典
+  /// [filters]：按哪份词典过滤快照判「有没有中文词典」；null = [lookupSelection]
   /// （浏览器扩展所选非激活配置传它的 `lookupFilters`，与查词用的过滤同一份）。
   ///
   /// [requestedScriptVariants]：对端请求里带的**对端用户的开关**（`zhScriptVariants`），
@@ -2921,7 +2805,7 @@ class AppModel
   bool lookupChineseSimpToTradFor(
     String? requested, {
     PreferencesRepository? prefs,
-    DictionaryLookupFilters? filters,
+    DictionarySelection? filters,
     bool? requestedScriptVariants,
   }) {
     return lookupUsesChineseScriptVariants(
@@ -2932,7 +2816,8 @@ class AppModel
         requested: requested,
         prefs: prefs,
       ),
-      filters: filters ?? dictRepo.lookupFilters,
+      // 与本机查词、弹窗投影同一份选择（[lookupSelection]）。
+      filters: filters ?? lookupSelection,
     );
   }
 
@@ -4037,16 +3922,9 @@ class AppModel
     dictionaryMenuNotifier.notifyListeners();
   }
 
-  static RegExp? _emojiRegexInstance;
-  static RegExp get _emojiRegex =>
-      _emojiRegexInstance ??= RegExp(RemoveEmoji().getRegexString());
-
   static final RegExp _punctuationRegex = lookupEdgePunctuationRegex;
-  static final RegExp _loneSurrogateRegex = RegExp(
-    '[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]',
-  );
 
-  /// 剪贴板面板句子横幅整词高亮定位（BUG-773）：查词前 [normalizeSearchTerm] 用
+  /// 剪贴板面板句子横幅整词高亮定位（BUG-773）：查词前 [normalizeLookupTerm] 用
   /// [_punctuationRegex] 剥掉 [rawQuery] 的句首标点/符号，引擎才从剥离串 0 位匹配、
   /// `bestLength` 以剥离串为坐标系。横幅显示原始句（含句首标点），故高亮起点须右移
   /// 这段被剥长度。委托 [leadingPunctuationStripUnits]（同一正则=单一真相），返回
@@ -4518,26 +4396,24 @@ class AppModel
   List<Dictionary> get kanjiSectionDictionaries =>
       dictRepo.kanjiSectionDictionaries;
 
-  /// 被用户在词典管理里关掉的词典名集合，查词结果生成与弹窗注入共用这一个真相源。
+  /// 宿主交给渲染方的词典可见性：此刻生效的词典选择（关掉的词典、汉字部分关掉的
+  /// 词典），与本机查词同一份（[DictionaryRepository.lookupFilters]）。
   ///
-  /// 隐藏词典已不进 FFI 引擎（[bucketDictPaths]，BUG-3454），这份名单只是查询后
-  /// 过滤的第二道保险：引擎重载是排期的，切换开关到下次装载之间引擎里仍是旧集合。
-  /// 收口到这里是为了防漂移：之前这个表达式只在 `popup_settings_injection` 里有一份，
-  /// 别的消费者（浏览器扩展的 HTTP 路径）拿不到它。
+  /// 本机新查询在引擎里就按它排除了；它是**一切**结果（含查词历史回放、对端 / 串流
+  /// 结果这类不经引擎的）交给渲染方之前那一道过滤的入参
+  /// （`DictionarySearchResult.popupJsonFor` / `visibleUnder`，释义 / 频率 / 音高 /
+  /// 汉字条目一起摘）——渲染方（popup.js、原生卡片）自己不过滤。
   ///
-  /// 打开的作品带着作品级配置时按那份配置的视图（与本机查词同一份过滤，反馈 r9SgiayKxa）：
-  /// 按激活配置给，作品配置开着、激活配置关着的词典查出来也会被弹窗滤掉。
-  Set<String> get hiddenDictionaryNames {
-    final ProfileSettingsView? workView = WorkProfileScope.instance.lookupView;
-    if (workView != null) return workView.lookupFilters.hiddenDictionaryNames;
-    return dictionaries
-        .where((Dictionary d) => d.isHidden(JapaneseLanguage.instance))
-        .map((Dictionary d) => d.name)
-        .toSet();
-  }
+  /// 打开的作品带着作品级配置时按那份配置的视图（与本机查词同一份过滤，反馈 r9SgiayKxa）。
+  ///
+  /// 词典仓库没装载就抛（[dictRepo]，BUG-5637）：不拿「什么都不藏」冒充一份选择——那会把
+  /// 关掉的词典原样交给渲染方。
+  DictionarySelection get lookupSelection =>
+      WorkProfileScope.instance.lookupView?.lookupFilters ??
+      dictRepo.lookupFilters;
 
   /// 弹窗呈现（折叠 / 展开）该看的词典列表：打开的作品带着作品级配置时是那份配置的视图，
-  /// 否则是激活配置（与 [hiddenDictionaryNames] 同一口径，反馈 r9SgiayKxa）。
+  /// 否则是激活配置（与 [lookupSelection] 同一口径，反馈 r9SgiayKxa）。
   ///
   /// 词典仓库没装载就抛（BUG-5637），不给空表冒充「没装词典」。
   List<Dictionary> get lookupViewDictionaries =>
@@ -4553,27 +4429,30 @@ class AppModel
   ///
   /// **每本词典一生只探一次**（[kDictTypeProbeKey] 标记，探测器版本变了才重探）。
   /// 这不是省几毫秒的优化，是本函数能不能在词典多的设备上跑完的问题：kanji 分支的
-  /// [FushiDicts.probeDictContent] 会把整张 hash 表扫完、逐槽随机跳读 blobs.bin，
+  /// [FushiDicts.probeDictContent] 会把整张 hash 表扫完、逐槽随机跳读记录文件，
   /// 而纯 kanji 词典永远触发不了「term+kanji 都找到」的提前退出，扫的就是全表。
   /// 旧实现只在「需要改判」时才写标记，于是「探过、无需改判」和「没探过」在数据上
-  /// 不可区分，纯 kanji 词典每次启动全表重扫一遍。这些扫描是同步 FFI，跑在 UI
-  /// isolate 上，词典一多就把启动整个吞掉（用户报告：导入很多词典后 app 打不开）。
+  /// 不可区分，纯 kanji 词典每次启动全表重扫一遍。
   ///
-  /// 探测结果无论是否导致改判都会落库，所以第二次启动开始，这个循环对存量词典是
-  /// 纯内存遍历、零 IO。
+  /// 探测本身是词典引擎 isolate 的维护命令（[FushiDicts.probeDictContent] /
+  /// [FushiDicts.probeDictMetaType]，在维护 isolate 里读盘、登记在借用账本里），UI
+  /// isolate 上没有任何同步读盘 / FFI。探测结果无论是否导致改判都会落库，所以第二次
+  /// 启动开始，这个循环对存量词典是纯内存遍历。
   ///
-  /// BUG-4510：探测是主 isolate 上的同步读（`probeDictContent` / `blobs.bin`
-  /// openSync+readSync），只对 [_dictResources] **已证明物化**的目录做——OneDrive
-  /// 「按需文件」/ iCloud 驱逐成 dataless 的文件同步读会在内核里等云端回填，Timer
-  /// 看门狗全失效。没证明物化的本次不探、不落标记，等物化探测证明之后的下一次重建
-  /// 再探（两条重建路径都会调到这里）。
-  void _migrateDictionaryTypes() {
+  /// BUG-4510：只对 [_dictResources] **已证明物化**的目录探——OneDrive「按需文件」/
+  /// iCloud 驱逐成 dataless 的文件一读就在内核里等云端回填，维护 isolate 会被拖住，
+  /// 而释放映射（删 / 覆盖词典）要等它。没证明物化的本次不探、不落标记，等物化探测
+  /// 证明之后的下一次重建再探（两条重建路径都会调到这里）。
+  ///
+  /// 逐本串行发命令（每本一个维护 isolate）。原生库加载失败（kanji 分支的探测可能是
+  /// 本进程第一个碰原生库的调用）不在这里兜底：Future 以错误结束，交给调用方的
+  /// 未处理错误通道——那是硬依赖缺失，不是「这一本改判失败」。
+  Future<void> _migrateDictionaryTypes() async {
     if (!_dictSourceBackfillStarted) {
       _dictSourceBackfillStarted = true;
       unawaited(_backfillDictionarySourceMetadata());
     }
-    final dicts = dictRepo.dictionaries;
-    for (final d in dicts) {
+    for (final Dictionary d in dictRepo.dictionaries) {
       // 探过就跳过——包括「探过、结论是什么都不用改」。
       if (d.isTypeProbed) continue;
       final String probeDir = path.join(
@@ -4586,68 +4465,42 @@ class AppModel
       // TODO-622 self-heal: a mixed JA-JA dictionary (term + embedded kanji
       // appendix) was misclassified as 'kanji' by the old detect_type, so its
       // 80k+ term entries only ever reached the kanji bucket and word lookup
-      // returned nothing. Re-probe such dictionaries' on-disk blobs.bin via the
+      // returned nothing. Re-probe such dictionaries' on-disk records via the
       // native single source of truth: if it actually contains term records,
       // demote it back to 'term' and tag metadata['hasKanji'] so the bucket
       // router also registers it as a kanji dict. A genuine KANJIDIC (kanji
       // records only, no term) keeps type 'kanji' and is left untouched.
       if (d.type == DictionaryType.kanji) {
         _dictTypeProbeAttempted.add(probeDir);
-        // 目录不在（词典文件已被删/未落盘）时不落标记：这本压根没被探过，
-        // 等文件回来再探。
-        if (!Directory(probeDir).existsSync()) continue;
-        // 探测放在下面的兜底之外：内容读不了它返回 0、不抛；能从这里抛出来的只有
-        // 原生库加载失败（它不需要引擎句柄，可能是本进程第一个碰原生库的调用）。
-        // 那是硬依赖缺失，不是「这一本改判失败」，照常抛给启动 / 重建路径。
-        final int mask = FushiDicts.probeDictContent(probeDir);
-        try {
-          const int hasTerm = 0x1;
-          const int hasKanji = 0x2;
-
-          final bool mixed = mask & hasTerm != 0;
-          // 纯 kanji 词典（mask 里没有 term）保持 kanji 类型不动，但**同样**要把
-          // 标记写下去——这正是旧实现漏掉的那一半，也是每次启动全表重扫的来源。
-          //
-          // copyWith 而不是 new：构造器漏填的用户设置列会被
-          // _dictionaryToCompanion 显式写成 NULL（不是 absent），这里只想换
-          // type/metadata，逐字段重建会把用户手动指定的内容语言和改名一起抹掉。
-          unawaited(
-            dictRepo
-                .updateDictionaryMetadata({
-                  d.name: (current) {
-                    final meta = Map<String, String>.of(current.metadata)
-                      ..[kDictTypeProbeKey] = kDictTypeProbeVersion;
-                    if (mixed && mask & hasKanji != 0) {
-                      meta['hasKanji'] = 'true';
-                    } else if (mixed) {
-                      meta.remove('hasKanji');
-                    }
-                    return current.copyWith(
-                      type: mixed ? DictionaryType.term : current.type,
-                      metadata: meta,
-                    );
-                  },
-                })
-                .catchError((Object error, StackTrace stack) {
-                  ErrorLogService.instance.log(
-                    'AppModel.dictKanjiReclassify',
-                    error,
-                    stack,
-                  );
-                }),
-          );
-          if (mixed) {
-            debugPrint(
-              '[Fushi] reclassified kanji→term (mixed dict): ${d.name}',
-            );
+        // null = 这次没探（目录不在 / 映射释放作用域内）：不落标记，下次再探。
+        final int? mask = await FushiDicts.probeDictContent(probeDir);
+        if (mask == null) {
+          _dictTypeProbeAttempted.remove(probeDir);
+          continue;
+        }
+        const int hasTerm = 0x1;
+        const int hasKanji = 0x2;
+        final bool mixed = mask & hasTerm != 0;
+        // 纯 kanji 词典（mask 里没有 term）保持 kanji 类型不动，但**同样**要把
+        // 标记写下去——这正是旧实现漏掉的那一半，也是每次启动全表重扫的来源。
+        _recordDictTypeProbe(d.name, 'AppModel.dictKanjiReclassify', (
+          Dictionary current,
+        ) {
+          final Map<String, String> meta = Map<String, String>.of(
+            current.metadata,
+          )..[kDictTypeProbeKey] = kDictTypeProbeVersion;
+          if (mixed && mask & hasKanji != 0) {
+            meta['hasKanji'] = 'true';
+          } else if (mixed) {
+            meta.remove('hasKanji');
           }
-        } on Exception catch (e, stack) {
-          ErrorLogService.instance.log(
-            'AppModel.dictKanjiReclassify',
-            e,
-            stack,
+          return current.copyWith(
+            type: mixed ? DictionaryType.term : current.type,
+            metadata: meta,
           );
-          debugPrint('[Fushi] kanji reclassify error for ${d.name}: $e');
+        });
+        if (mixed) {
+          debugPrint('[Fushi] reclassified kanji→term (mixed dict): ${d.name}');
         }
         continue;
       }
@@ -4656,57 +4509,58 @@ class AppModel
       // 也就不落标记：这条分支不做任何 IO，重跑的代价是零。
       if (d.type != DictionaryType.term) continue;
       _dictTypeProbeAttempted.add(probeDir);
-
-      final File? blobsFile = dictRecordFileIn(probeDir);
-      if (blobsFile == null) continue;
-
-      final raf = blobsFile.openSync();
-      DictionaryType? detected;
+      final ({DictionaryType? type})? probe;
       try {
-        final int len = raf.lengthSync();
-        if (len < 4) continue;
-        // 读一个覆盖到 mode 串末尾的连续前缀（modeLen 单字节、上界 255，故 mode
-        // 最长 255），把逐次 raf 读换成「读足够前缀 + 纯函数按相同偏移解析」。先读
-        // 4 字节 header 拿 exprLen，再从头读到 modeEnd 上界，截断到文件长度。
-        final header = raf.readSync(4);
-        final exprLen = header[1] | (header[2] << 8);
-        final int prefixLen = 3 + exprLen + 1 + 255;
-        raf.setPositionSync(0);
-        final List<int> head = raf.readSync(prefixLen < len ? prefixLen : len);
-        detected = decodeDictTypeFromBlobHeader(head);
-      } catch (e, stack) {
+        probe = await FushiDicts.probeDictMetaType(probeDir);
+      } on FileSystemException catch (e, stack) {
+        // 读盘失败（这一本读不了；维护 isolate 里抛的原异常经回信信封原样到这里）：留痕，
+        // 本次不落标记。原生库加载失败是 Error，不在这里接，沿迁移链抛出。
         ErrorLogService.instance.log('AppModel.dictTypeMigration', e, stack);
-        debugPrint('[Fushi] dict type migration error for ${d.name}: $e');
         continue;
-      } finally {
-        raf.closeSync();
       }
-
+      // null = 这次没探（记录文件不在 / 不足一个头 / 映射释放作用域内）。
+      if (probe == null) {
+        _dictTypeProbeAttempted.remove(probeDir);
+        continue;
+      }
+      final DictionaryType? detected = probe.type;
       // 与 kanji 分支同理：探过就落标记，哪怕结论是「类型没错，不用改」。
-      // 同上：copyWith 而不是逐字段 new（见 Dictionary.copyWith 的说明）。
-      unawaited(
-        dictRepo
-            .updateDictionaryMetadata({
-              d.name: (current) => current.copyWith(
-                type: detected ?? current.type,
-                metadata: <String, String>{
-                  ...current.metadata,
-                  kDictTypeProbeKey: kDictTypeProbeVersion,
-                },
-              ),
-            })
-            .catchError((Object error, StackTrace stack) {
-              ErrorLogService.instance.log(
-                'AppModel.dictTypeMigration',
-                error,
-                stack,
-              );
-            }),
+      _recordDictTypeProbe(
+        d.name,
+        'AppModel.dictTypeMigration',
+        (Dictionary current) => current.copyWith(
+          type: detected ?? current.type,
+          metadata: <String, String>{
+            ...current.metadata,
+            kDictTypeProbeKey: kDictTypeProbeVersion,
+          },
+        ),
       );
       if (detected != null) {
         debugPrint('[Fushi] migrated dict type: ${d.name} → ${detected.name}');
       }
     }
+  }
+
+  /// 把一次类型探测的结论落库（[DictionaryRepository.updateDictionaryMetadata] 的写入
+  /// 失败留痕，不抛）。
+  ///
+  /// copyWith 而不是 new：构造器漏填的用户设置列会被 `_dictionaryToCompanion` 显式写成
+  /// NULL（不是 absent），这里只想换 type / metadata，逐字段重建会把用户手动指定的内容
+  /// 语言和改名一起抹掉。
+  void _recordDictTypeProbe(
+    String name,
+    String logSource,
+    Dictionary Function(Dictionary current) update,
+  ) {
+    unawaited(
+      dictRepo.updateDictionaryMetadata({name: update}).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        ErrorLogService.instance.log(logSource, error, stack);
+      }),
+    );
   }
 
   /// 启动期一次性：给在线更新功能之前导入的词典从磁盘 index.json 补来源字段
@@ -4764,114 +4618,58 @@ class AppModel
     WorkProfileScope.instance.lookupView?.dictionaries,
   );
 
-  // 隐藏的词典（四种类型）一律不进引擎（BUG-177/TODO-094/BUG-3454）；「隐藏」= 激活配置与
-  // 当前作品会话视图都关着（[_engineLoadStates]）。always rebuild 即使全空：删掉最后一本要落进空引擎让
-  // 旧 in-memory 索引失效，查询不再命中（BUG-171）。分桶 switch 收口在 [bucketDictPaths]。
-  void _rebuildDictPathsCache() {
-    _migrateDictionaryTypes();
-    final List<Dictionary> dictList = dictRepo.dictionaries;
-    final states = _engineLoadStates(dictList);
-    final List<DictPathEntry> entries = <DictPathEntry>[];
-    for (var i = 0; i < dictList.length; i++) {
-      final Dictionary d = dictList[i];
-      final p = path.join(dictionaryResourceDirectory.path, d.name);
-      entries.add(
-        dictPathEntryOf(
-          type: d.type,
-          path: p,
-          exists: Directory(p).existsSync() && _dictResources.isLoadable(p),
-          hidden: states[i].hidden,
-          metadata: states[i].metadata,
-          order: d.order,
-          languageOverride: d.languageOverride,
-        ),
-      );
-    }
-    _recheckDictionaryFileHealthSync(dictList, states);
-    // 排期而不是就地重建：这个回调挂在**每一次**词典元数据写入上（导入每本、
-    // 类型自愈每本、隐藏/折叠/语言开关），就地重建会把总代价推成 O(N²)。真正的
-    // 装载推迟到下次要用引擎时，批量写入期间的 N 次排期塌成 1 次装载。
-    final b = bucketDictPaths(entries);
-    final Map<String, String> termLanguages = termDictLanguagesOf(entries);
-    dictRepo.noteEngineTermDictionaries(<String>[
-      for (final String p in b.term) path.basename(p),
-    ]);
-    FushiDicts.scheduleTyped(
-      termPaths: b.term,
-      freqPaths: b.freq,
-      pitchPaths: b.pitch,
-      kanjiPaths: b.kanji,
-      termLanguages: termLanguages,
-    );
-    _lastScheduledDictBuckets = b;
-    _lastScheduledTermLanguages = termLanguages;
-  }
-
-  /// 最近一次排期给引擎的分桶结果（两条装载路径排期时都记下）。
+  /// 词典元数据写了一笔**可能影响装载**的改动（导入每本、类型自愈每本、隐藏 / 语言
+  /// 开关、删除；纯显示写入根本不会走到这里，见 [DictionaryRepository] 的
+  /// `_publishDictionaries`）：请求重新派生一次引擎装载 spec。
   ///
-  /// 只服务「查词视图换了」这一种重排（[_rescheduleDictsForLookupView]）：作品会话进出、
-  /// `:popup` 进程镜像会话每次换新对象都会触发它，装载集合多半没变（作品配置开着的词典
-  /// 常是激活配置的子集），没变就不该把整套词典卸了重装。元数据写入路径不比较——同名
-  /// 词典重导入后路径不变、字节变了，必须照样重装（BUG-171）。
-  ({
-    List<String> term,
-    List<String> freq,
-    List<String> pitch,
-    List<String> kanji,
-  })?
-  _lastScheduledDictBuckets;
-
-  /// 最近一次排期时随 term 桶交给引擎的词典语言（[termDictLanguagesOf]）。语言是装载
-  /// 时的属性，变了就得重装，所以与分桶一起比较。
-  Map<String, String> _lastScheduledTermLanguages = const <String, String>{};
-
-  /// [b] 与 [_lastScheduledDictBuckets] 逐桶相同（同序同路径），且 term 词典的语言
-  /// [termLanguages] 也没变。
-  bool _sameAsLastScheduledDictBuckets(
-    ({
-      List<String> term,
-      List<String> freq,
-      List<String> pitch,
-      List<String> kanji,
-    })
-    b,
-    Map<String, String> termLanguages,
-  ) {
-    final last = _lastScheduledDictBuckets;
-    return last != null &&
-        _samePaths(last.term, b.term) &&
-        _samePaths(last.freq, b.freq) &&
-        _samePaths(last.pitch, b.pitch) &&
-        _samePaths(last.kanji, b.kanji) &&
-        mapEquals(_lastScheduledTermLanguages, termLanguages);
+  /// **只登记请求，立刻返回**。盘点（逐本目录 exists、物化探测、内容版本）与装载
+  /// 都不在调用方这一帧里做：此前这里同步逐本 `existsSync` + `statSync`，再把整套
+  /// 重装推给下一次查词在 UI isolate 上同步做完。现在盘点走 [_scheduleDictPathsAsync]
+  /// （与启动 / 视图切换同一条），装载走 [FushiDicts.loadPendingAsync] 的后台 isolate。
+  ///
+  /// 连续写入塌成一次：已有一次盘点排着队还没开始读元数据时，它会读到这次写入，
+  /// 不再另排（批量导入 N 本不是 N 次盘点叠着跑）。查词不会跑在盘点前面——
+  /// [FushiDicts.noteSpecDerivation] 让 [FushiDicts.loadPendingAsync] 先等盘点落定。
+  ///
+  /// 隐藏的词典（四种类型）一律不进引擎（BUG-177/TODO-094/BUG-3454），全空也照样
+  /// 排期（删掉最后一本要落进空引擎，BUG-171）——都由 [_scheduleDictPathsAsync] 派生。
+  void _rebuildDictPathsCache() {
+    if (_engineRescheduleQueued) return;
+    _engineRescheduleQueued = true;
+    // 运行期失败（[Exception]）记日志；原生库加载失败等 [Error] 不在这里吞掉，交给 zone。
+    unawaited(
+      _scheduleDictPathsAsync().then<void>((bool _) {}).onError<Exception>((
+        Exception e,
+        StackTrace st,
+      ) {
+        ErrorLogService.instance.log('AppModel.engineReschedule', e, st);
+      }),
+    );
   }
 
-  static bool _samePaths(List<String> a, List<String> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
-  }
+  /// 已有一次由元数据写入请求的盘点排着队、还没开始读元数据（见
+  /// [_rebuildDictPathsCache]）。
+  bool _engineRescheduleQueued = false;
+
+  /// 盘点一次只跑一份、按请求顺序串行：两份并发的盘点谁后落定谁说了算，较早读的
+  /// 元数据可能把较新的排期盖掉。
+  Future<void> _engineScheduleChain = Future<void>.value();
 
   /// 查词视图换了一份（作品会话装上 / 撤下 / 弹窗进程镜像了新会话）后的引擎重排：
-  /// 装载集合（激活配置 ∪ 作品会话视图）与上次排期相同就什么都不做（返回 false）；
-  /// 变了就走异步排期（物化探测同启动路径），返回 true，由调用方分批让出地装载
-  /// （[FushiDicts.loadPendingAsync]）——不能用同步排期把整套重装推给下一次查词，
-  /// 那会在 UI isolate 上一口气装完全部词典（反馈 r9SgiayKxa 修复的审查意见）。
-  Future<bool> _rescheduleDictsForLookupView() => _scheduleDictPathsAsync(true);
+  /// 派生出的装载 spec 与引擎当前那份相等就什么都不做（返回 false，
+  /// [FushiDicts.schedule]）；变了就排期（物化探测同启动路径），返回 true。装载由
+  /// 下一条内容命令（或调用方显式的 [FushiDicts.loadPendingAsync]）在词典引擎 isolate
+  /// 里做，UI isolate 不参与（反馈 r9SgiayKxa）。
+  Future<bool> _rescheduleDictsForLookupView() => _scheduleDictPathsAsync();
 
   /// 测试观察点：[_rescheduleDictsForLookupView]（只排期，不装载）。
   @visibleForTesting
   Future<bool> debugRescheduleDictsForLookupViewForTest() =>
       _rescheduleDictsForLookupView();
 
-  /// BUG-2504 不变式「同步 FFI 装载只碰已物化的字节」对**两条**装载路径都成立。
-  /// [_rebuildDictPathsCacheAsync] 经 [_dictResources] 探；同步的
-  /// [_rebuildDictPathsCache] 挂在每一次词典元数据写入上（隐藏 / 折叠 / 语言开关 /
-  /// 导入每本），它没有预算再探一遍，就复用 [_dictResources] 的结论
-  /// （[DictResourceAvailability.isLoadable]）：探过且没证明可读的目录不进引擎；
-  /// **没探过的目录放行**（刚导入 / 互联传输落盘的词典是本进程自己写的字节）。
+  /// BUG-2504 不变式「引擎装载只碰已物化的字节」：装载 spec 只有
+  /// [_scheduleDictPathsAsync] 一条派生路径，每次都经 [_dictResources] 探，预算内
+  /// 没证明可读的目录不进引擎。
   ///
   /// BUG-4510：物化状态只在这一个对象里，单调累积、同一目录至多一个在途探测；
   /// 在途探测全部回报完且有新目录变可读时只重装一次引擎（[_reloadDictsAfterLateMaterialize]），
@@ -4894,6 +4692,7 @@ class AppModel
       dictRepo.clearDictionaryResultsCache();
       dictionarySearchAgainNotifier.notifyListeners();
     } on Exception catch (e, st) {
+      // 业务失败（读库 / 解析）只记日志；词典引擎加载失败是 Error，抛到 zone 总出口（BUG-5633）。
       ErrorLogService.instance.log('AppModel.lateDictReload', e, st);
     }
   }
@@ -4923,19 +4722,17 @@ class AppModel
         ('$warmupChar*', true),
       ];
       for (final (String term, bool wildcards) in warmups) {
-        await searchDictionary(
-          searchTerm: term,
-          searchWithWildcards: wildcards,
+        await lookup(
+          LookupQuery(
+            rawTerm: term,
+            maxTerms: maximumTerms,
+            wildcards: wildcards,
+          ),
           useCache: false,
         );
         await Future<void>.delayed(Duration.zero);
       }
-    } on NativeLibraryUnavailableError {
-      // 实际不可达：预热只在初始化成功之后发起，那时 fushidicts 已经加载过，这里不会再
-      // 抛加载失败。转抛只表达分类——fushidicts 是硬依赖，加载不了是部署缺陷，不并进
-      // 「预热失败只记日志」；不是把它交给谁处理（预热是 unawaited 发起的，没人接）。
-      rethrow;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AppModel.searchWarmup', e, stack);
       debugPrint('[Fushi] search warmup failed (non-fatal): $e');
     }
@@ -5081,10 +4878,9 @@ class AppModel
           '${upgraded.upgraded.map(path.basename).join(', ')}',
         );
       }
-    } on NativeLibraryUnavailableError {
-      // fushidicts 是硬依赖：加载不了是部署缺陷，不并进「格式升级不适用只记日志」。
-      rethrow;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
+      // 升级的业务失败（读写词典文件）只记日志，下次启动再试；词典引擎加载失败是 Error，抛到
+      // zone 总出口（BUG-5633）。
       ErrorLogService.instance.log(
         DictionaryFormatUpgradeCoordinator.logTag,
         e,
@@ -5149,21 +4945,18 @@ class AppModel
 
   /// 启动/Profile 切换用的词典引擎装载。
   ///
-  /// 与同步的 [_rebuildDictPathsCache] 的区别不只是「用 await 包一层」：装载本身
-  /// 是分批让出的（[FushiDicts.loadPendingAsync]），每装一本把控制权还给事件循环
-  /// 一次。词典多的设备上这一步可能要好几秒，一口气同步跑完会连带冻掉两层启动
-  /// 看门狗（它们都是 Timer），把「慢」变成「无逃生口地卡死」。
+  /// 装载本身在后台 isolate 里做（[FushiDicts.loadPendingAsync]）：词典多的设备上
+  /// 这一步可能要好几秒，放在 UI isolate 上会连带冻掉两层启动看门狗（它们都是
+  /// Timer），把「慢」变成「无逃生口地卡死」。
   ///
-  /// 分批让出解决的是「慢」，解决不了「单本装载本身卡死」：每本 `addTermDict` 仍是
-  /// 主 isolate 上的同步 FFI，C++ 侧整读 + mmap 触页。BUG-2504：macOS iCloud
-  /// 「优化储存空间」/ Windows OneDrive「按需文件」会把 `~/Documents` 下的词典文件
-  /// 驱逐成 dataless（「仅云端」），同步读它会在内核里无限期等云端回填，两层 Timer
-  /// 看门狗在同步阻塞期间根本不会触发。所以装载前先在后台 isolate 做触读物化探测
-  /// （[materializeDictResources]），本次只装预算内证明了「字节在本地」的词典。
+  /// BUG-2504：macOS iCloud「优化储存空间」/ Windows OneDrive「按需文件」会把
+  /// `~/Documents` 下的词典文件驱逐成 dataless（「仅云端」），读它会在内核里无限期
+  /// 等云端回填。所以装载前先做触读物化探测（[materializeDictResources]），本次只装
+  /// 预算内证明了「字节在本地」的词典。
   Future<void> _rebuildDictPathsCacheAsync() async {
     await _scheduleDictPathsAsync();
-    // 在这里就把它装完（而不是留给第一次查词）：启动期是有预算做这件事的地方，
-    // 而且分批让出后它不再阻塞首帧。
+    // 在这里就把它装完（而不是留给第一次查词）：装载在词典引擎 isolate 里，不占
+    // UI isolate。
     await FushiDicts.loadPendingAsync();
   }
 
@@ -5188,13 +4981,53 @@ class AppModel
 
   /// [_rebuildDictPathsCacheAsync] 的前半段：目录 exists + 物化探测 + 类型自愈 +
   /// 排期，**不装载**。启动期只有这一段是「数据根 IO、可能因盘掉线永不返回」，
-  /// 套 12s 看门狗；装载本身（[FushiDicts.loadPendingAsync]）每本之间让出、耗时随
-  /// 词典数线性增长，不是挂死，套看门狗只会把「词典多、盘慢」误判成启动失败
+  /// 套 12s 看门狗；装载本身（[FushiDicts.loadPendingAsync]，在词典引擎 isolate 里）
+  /// 耗时随词典数线性增长，不是挂死，套看门狗只会把「词典多、盘慢」误判成启动失败
   /// （BUG-4510：121 本词典、8s 物化预算之后只剩 4s 给装载，启动直接进错误屏）。
   ///
-  /// 返回是否真的排了期：[onlyIfChanged] 为真且分桶结果与上次排期相同
-  /// （[_sameAsLastScheduledDictBuckets]）时不排期，返回 false。
-  Future<bool> _scheduleDictPathsAsync([bool onlyIfChanged = false]) async {
+  /// 返回是否真的排了期：派生出的 spec（含磁盘内容版本）与引擎当前那份相等时不排期，
+  /// 返回 false（[FushiDicts.schedule]）。
+  ///
+  /// 串行（[_engineScheduleChain]）并登记给引擎（[FushiDicts.noteSpecDerivation]）：
+  /// 盘点在飞期间发起的查词先等它落定，不会拿旧集合的结果当新集合的。
+  ///
+  /// **有界**（[kEngineSpecDerivationBudget]）：盘点里的目录 exists / stat 在掉线盘
+  /// 上可能永不返回，而这条链后面排着之后的每一次盘点、引擎那边排着之后的每一次
+  /// 查词。超出预算就以「维持原 spec」落定并留痕；迟到的那一份自己跑完后，若期间没有
+  /// 更新的盘点就照常交给引擎，否则作废、另排一次（[_deriveEngineLoadSpecAndSchedule]
+  /// 的代次检查）。
+  Future<bool> _scheduleDictPathsAsync() async {
+    final Future<void> previous = _engineScheduleChain;
+    final Completer<void> settled = Completer<void>();
+    _engineScheduleChain = settled.future;
+    FushiDicts.noteSpecDerivation(settled.future);
+    try {
+      await previous;
+      // 从这里往后读到的元数据都算数：之后的写入要另排一次盘点。
+      _engineRescheduleQueued = false;
+      final int epoch = ++_engineDerivationEpoch;
+      return await _deriveEngineLoadSpecAndSchedule(epoch).timeout(
+        kEngineSpecDerivationBudget,
+        onTimeout: () {
+          ErrorLogService.instance.log(
+            'AppModel.engineReschedule',
+            '词典盘点超出 ${kEngineSpecDerivationBudget.inSeconds}s 预算（数据根 IO '
+                '未返回），引擎维持原集合；盘点跑完后会补排一次',
+          );
+          return false;
+        },
+      );
+    } finally {
+      settled.complete();
+    }
+  }
+
+  /// 盘点的代次：每开始一次 +1。一份盘点跑完时代次已经变了，说明它超过了预算、期间
+  /// 又开始过更新的一份——它读到的元数据可能更旧，不交给引擎，另排一次。
+  int _engineDerivationEpoch = 0;
+
+  /// [_scheduleDictPathsAsync] 的本体（不串行、不登记）：只由它调用。
+  Future<bool> _deriveEngineLoadSpecAndSchedule(int epoch) async {
     await _ensureDictIndexCacheDirectory();
     final dictList = dictRepo.dictionaries;
     final List<String> paths = <String>[
@@ -5204,7 +5037,7 @@ class AppModel
     final existsResults = await Future.wait([
       for (final p in paths) Directory(p).exists(),
     ]);
-    // BUG-2504：不变式「同步 FFI 装载只碰已物化的字节」。对存在的目录逐文件在后台
+    // BUG-2504：不变式「引擎装载只碰已物化的字节」。对存在的目录逐文件在后台
     // isolate 触读 1 字节（File Provider / OneDrive 读任意字节就把整个文件拉回本地），
     // 预算内确认全部可读的才进本次装载；超时 / 读失败的本次跳过（它们的探测 isolate
     // 继续跑完把文件拉回来，下次启动就能装）。所有平台统一走这条，毫秒级代价。
@@ -5216,8 +5049,9 @@ class AppModel
       existingDirs,
     );
     final Set<String> readyDirs = materialized.ready.toSet();
-    // 类型自愈只探已证明物化的目录（同步读，见 [_migrateDictionaryTypes]）。
-    _migrateDictionaryTypes();
+    // 类型自愈只探已证明物化的目录（见 [_migrateDictionaryTypes]）。逐本在引擎的维护
+    // isolate 里探，不挡这次派生；结论落库后照常触发下一次派生。
+    unawaited(_migrateDictionaryTypes());
     if (materialized.pending.isNotEmpty || materialized.failed.isNotEmpty) {
       final String summary = <String>[
         if (materialized.pending.isNotEmpty)
@@ -5260,22 +5094,32 @@ class AppModel
     ];
     final b = bucketDictPaths(entries);
     final Map<String, String> termLanguages = termDictLanguagesOf(entries);
-    if (onlyIfChanged && _sameAsLastScheduledDictBuckets(b, termLanguages)) {
+    final List<String> loaded = <String>{
+      ...b.term,
+      ...b.freq,
+      ...b.pitch,
+      ...b.kanji,
+    }.toList();
+    final List<String> stamps = await Future.wait(<Future<String>>[
+      for (final String p in loaded) engineContentStampOf(p),
+    ]);
+    if (epoch != _engineDerivationEpoch) {
+      // 超过预算后才跑完，期间已有更新的盘点：这份作废，按最新元数据再排一次。
+      _rebuildDictPathsCache();
       return false;
     }
-    dictRepo.noteEngineTermDictionaries(<String>[
-      for (final String p in b.term) path.basename(p),
-    ]);
-    FushiDicts.scheduleTyped(
-      termPaths: b.term,
-      freqPaths: b.freq,
-      pitchPaths: b.pitch,
-      kanjiPaths: b.kanji,
-      termLanguages: termLanguages,
+    return FushiDicts.schedule(
+      EngineLoadSpec(
+        termPaths: b.term,
+        freqPaths: b.freq,
+        pitchPaths: b.pitch,
+        kanjiPaths: b.kanji,
+        termLanguages: termLanguages,
+        contentStamps: <String, String>{
+          for (int i = 0; i < loaded.length; i++) loaded[i]: stamps[i],
+        },
+      ),
     );
-    _lastScheduledDictBuckets = b;
-    _lastScheduledTermLanguages = termLanguages;
-    return true;
   }
 
   /// BUG-5489：已登记词典的文件状态判定（异步装载路径，每次排期都重判一遍）。
@@ -5310,31 +5154,6 @@ class AppModel
         probeError: probeFailed[paths[i]],
       );
       if (issue != null) issues[dictList[i].name] = issue;
-    }
-    _publishDictionaryFileHealth(dictList, states, issues);
-  }
-
-  /// 同步重建路径（每次词典元数据写入都会走）上的复查：**只撤销、不新增**——重新导入 /
-  /// 删除之后，已标出问题的那几本若文件回来了（或词典已不在列表里）就撤掉标记；新问题
-  /// 只由异步路径判（它有资源根可读性与物化探测的结论）。没有问题时零 IO。
-  void _recheckDictionaryFileHealthSync(
-    List<Dictionary> dictList,
-    List<({bool hidden, Map<String, String> metadata})> states,
-  ) {
-    final DictionaryFileHealth current =
-        DictionaryFileHealthMonitor.instance.value;
-    if (current.isHealthy) return;
-    final Map<String, DictionaryFileIssue> issues =
-        <String, DictionaryFileIssue>{};
-    for (final Dictionary d in dictList) {
-      final DictionaryFileIssue? issue = current.issueOf(d.name);
-      if (issue == null) continue;
-      final String p = path.join(dictionaryResourceDirectory.path, d.name);
-      final bool recovered =
-          Directory(p).existsSync() &&
-          _dictResources.isLoadable(p) &&
-          dictionaryFilesCompleteSync(p);
-      if (!recovered) issues[d.name] = issue;
     }
     _publishDictionaryFileHealth(dictList, states, issues);
   }
@@ -6745,7 +6564,7 @@ class AppModel
       'rebuild-dict-paths（词典资源目录 exists + 物化探测）',
     );
     await _guardInitIo('rebuild-dict-paths', _scheduleDictPathsAsync());
-    // 装载不套看门狗：逐本让出、只是慢不是挂（见 [_scheduleDictPathsAsync]）。
+    // 装载不套看门狗：在词典引擎 isolate 里、只是慢不是挂（见 [_scheduleDictPathsAsync]）。
     ErrorLogService.instance.markInitStep('load-dicts（词典引擎装载）');
     await FushiDicts.loadPendingAsync();
 
@@ -7006,10 +6825,11 @@ class AppModel
     // （browserExtension 模块仅桌面存在）。挂 browserExtension 门会一次犯两个错：
     // 移动端直接失去该服务，桌面端则开关显示「开」而服务不跑。
     if (fushiApiServerEnabled) {
-      // fail-open：自启动失败绝不阻塞 init、不改开关语义，但必须留痕（BUG-911），
-      // 与邻居 startSyncServer / refreshBrowserExtensionCopy 一致记日志，避免静默吞异常。
+      // fail-open：自启动的业务失败（端口被占等）绝不阻塞 init、不改开关语义，但必须留痕
+      // （BUG-911），与邻居 startSyncServer / refreshBrowserExtensionCopy 一致记日志。原生库
+      // 加载失败是 Error，不在这里接，抛到 zone 总出口。
       unawaited(
-        startFushiApiServer().catchError((Object e, StackTrace s) {
+        startFushiApiServer().onError<Exception>((Exception e, StackTrace s) {
           ErrorLogService.instance.log(
             'AppModel.startFushiApiServer.autostart',
             e,
@@ -7419,9 +7239,9 @@ class AppModel
       }
     },
     // 装载集合没变（多数情况：作品配置开着的是激活配置的子集；弹窗进程每次镜像会话写入）
-    // 就不动引擎、不清缓存（查词缓存键带视图命名空间）。变了就在这里分批让出地装完，不把
-    // 同步全量装载推给下一次查词；按旧集合算出的结果装完后一并作废（与词典开关切换走
-    // `_onCacheRebuild` 清缓存同口径）。
+    // 就不动引擎、不清缓存（查词缓存键带视图命名空间）。变了就在这里等引擎装完（装载在引擎
+    // isolate 里）；按旧集合算出的结果装完后一并作废（与词典开关切换走 `_onCacheRebuild`
+    // 清缓存同口径）。
     AppPrefMirror.dictionaryLookupViewLoadSet => (_) async {
       if (await _rescheduleDictsForLookupView()) {
         await FushiDicts.loadPendingAsync();
@@ -7618,7 +7438,7 @@ class AppModel
   /// 三镜像消费方是同一份 `popup.js`，不得只喂其中一处。
   ///
   /// 实例按三个数据源缓存，避免在查词热路径上重复哈希数百 KB 的词典 CSS：
-  /// 词典自带样式（可达数百 KB）按 **map 身份** 判——`FushiDicts._rebuildStylesCache` 只在
+  /// 词典自带样式（可达数百 KB）按 **map 身份** 判——引擎快照（`FushiDicts.snapshot`）只在
   /// 词典集合变化时整体换新实例；用户自定义 CSS（每次读偏好都重新 jsonDecode，身份必变但
   /// 体量极小）按 **内容** 判。任一变化即重建实例 ⇒ 新 revision ⇒ 扩展下次查词全量取一次。
   RemotePopupDictionaryCss? _browserExtensionPopupCss;
@@ -9707,8 +9527,9 @@ class AppModel
       status = await host.sessionStatus();
     } on EmbeddedTorrentWorkerClosed {
       return; // 宿主在这次查询途中被释放。
-    } on EmbeddedTorrentWorkerError catch (e, stack) {
-      // 定时器里 unawaited 跑的：不接住就是 zone 未处理异步错误。
+    } on Exception catch (e, stack) {
+      // 业务失败（工作 isolate 里命令抛出的原 Exception）：记日志、这一轮不判。定时器里
+      // unawaited 跑的，不接住就是 zone 未处理异步错误；Error（加载失败 / 程序错误）照常抛。
       ErrorLogService.instance.log('AppModel.torrentNetworkTick', e, stack);
       return;
     }
@@ -12356,135 +12177,71 @@ class AppModel
 
   void clearDictionaryResultsCache() => dictRepo.clearDictionaryResultsCache();
 
-  /// Gets the raw unprocessed entries straight from a dictionary database
-  /// given a search term. This will be processed later for user viewing.
-  /// True when [text] is exactly one CJK ideograph (a single kanji), counted by
-  /// runes so astral-plane characters (CJK Extension B+, encoded as a surrogate
-  /// pair in a Dart String) are treated as one character rather than two. Only a
-  /// single-kanji lookup is eligible for a kanji-dictionary query; multi-character
-  /// terms and kana/latin singletons skip it so the term-lookup path keeps its
-  /// current zero-overhead behaviour.
-  static bool isSingleKanji(String text) {
-    final List<int> runes = text.runes.toList();
-    if (runes.length != 1) return false;
-    return _isKanjiCodePoint(runes.single);
-  }
-
-  /// Unicode block test for Han ideographs (no kana_kit dependency in this
-  /// layer). Covers the CJK Unified Ideographs block, its common extensions, and
-  /// compatibility ideographs — the same ranges a kanji dictionary indexes.
-  static bool _isKanjiCodePoint(int cp) {
-    return (cp >= 0x4E00 && cp <= 0x9FFF) || // CJK Unified Ideographs
-        (cp >= 0x3400 && cp <= 0x4DBF) || // Extension A
-        (cp >= 0x20000 && cp <= 0x2A6DF) || // Extension B
-        (cp >= 0x2A700 && cp <= 0x2EBEF) || // Extensions C–F
-        (cp >= 0x30000 && cp <= 0x3134F) || // Extensions G–H
-        (cp >= 0xF900 && cp <= 0xFAFF) || // CJK Compatibility Ideographs
-        (cp >= 0x2F800 && cp <= 0x2FA1F); // Compatibility Ideographs Supplement
-  }
-
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  /// **本机用户查词的唯一入口**：查词页、弹窗、悬浮词典、批量制卡、控制通道
+  /// （fushi_cli / AI 助手的 `dict search`、`anki mine`、`video mine`、`game mine`，
+  /// BUG-4321）都是这一次调用。远端（已配对电脑 / 服务器）与本机并发、两边都有结果
+  /// 就合并；本机这一路按打开的作品的作品级配置过滤词典（反馈 kEFPY4cuKZ）。
+  ///
+  /// 维度全在 [query] 上（与替对端查词的 [FushiRemoteLookupService.lookup] 同一个请求
+  /// 类型，加维度只加字段、不再长出新的入口）：
+  /// * [LookupQuery.rubySpans]：原文自带的振假名（以 [LookupQuery.rawTerm] 为坐标系）。
+  ///   同匹配长度的候选里读音与原文 ruby 吻合的排前面（`<ruby>忙<rt>せわ</rt></ruby>しい`
+  ///   先出「せわしい」而不是高频的「いそがしい」）；只用来源自带的读音，不推断读音。
+  ///   远端那一路把对齐后的区间随请求带给对端（`ruby` 字段）。
+  /// * [LookupQuery.language]：调用方声明的查词语言；null = 本机当前查词语言。
+  /// * [LookupQuery.chineseScriptVariants]：null = 本机用户自己的简繁互查开关。
+  /// * [LookupQuery.dictionaryConfig] / [LookupQuery.popupOnly] / [LookupQuery.timing]
+  ///   是「替别人查」才有的维度，这里不读：本机用户的词典选择就是本机的设置。
+  ///
+  /// 替**对端 / 浏览器扩展 / Yomitan API** 查词不走这里，走 [createRemoteLookupService]
+  /// （只查本机词典、不再转问已配对的电脑——否则两台互为 host 的设备会互相转发；也不
+  /// 叠本机打开作品的作品级配置）。反过来控制通道也不能用那个服务：瘦客户端（本机
+  /// 没有词典、开着「远端查词」）经它查词永远是空的。
+  @override
+  Future<DictionarySearchResult> lookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) => _searchDictionaryInLanguage(
-    searchTerm: searchTerm,
-    searchWithWildcards: searchWithWildcards,
-    overrideMaximumTerms: overrideMaximumTerms,
+    searchTerm: query.rawTerm,
+    searchWithWildcards: query.wildcards,
+    maximumTerms: query.maxTerms,
     useCache: useCache,
     allowRemoteLookup: allowRemoteLookup,
-    // 反馈 kEFPY4cuKZ：本机查词在打开的作品带着作品级配置时按那份配置的词典过滤。
-    // 这是**本机**查词入口。替对端 / 浏览器扩展 / Yomitan API 查词的
-    // [_AppModelRemoteLookupService] 一律直接调 [_searchDictionaryInLanguage]（按请求方
-    // 所选配置的视图或 live 设置），不经这里，所以本机作品会话不会漏给它们。
+    lookupLanguage: query.language,
+    requestedScriptVariants: query.chineseScriptVariants,
+    rubySpans: query.rubySpans,
     profileView: WorkProfileScope.instance.lookupView,
   );
 
-  /// [searchDictionary] 加上原文自带的振假名（[rubySpans]，以 [searchTerm] 为坐标系）：
-  /// 同匹配长度的候选里，读音与原文 ruby 吻合的排前面（`<ruby>忙<rt>せわ</rt></ruby>しい`
-  /// 先出「せわしい」而不是高频的「いそがしい」）。只用来源自带的读音，不推断读音。
-  ///
-  /// 单独一个入口而不是给 [searchDictionary] 加参数：后者是测试替身普遍覆写的面。
-  /// [rubySpans] 为空时与 [searchDictionary] 完全等价。远端查词（remote-first）把对齐后的
-  /// 区间随请求带给对端（`ruby` 字段），认识它的对端同样按读音排序。
-  @override
-  Future<DictionarySearchResult> searchDictionaryWithRuby({
-    required String searchTerm,
-    required List<FushiRubySpan> rubySpans,
-    bool searchWithWildcards = false,
-    int? overrideMaximumTerms,
-  }) => rubySpans.isEmpty
-      ? searchDictionary(
-          searchTerm: searchTerm,
-          searchWithWildcards: searchWithWildcards,
-          overrideMaximumTerms: overrideMaximumTerms,
-        )
-      : _searchDictionaryInLanguage(
-          searchTerm: searchTerm,
-          searchWithWildcards: searchWithWildcards,
-          overrideMaximumTerms: overrideMaximumTerms,
-          rubySpans: rubySpans,
-          profileView: WorkProfileScope.instance.lookupView,
-        );
-
-  /// 控制通道（fushi_cli / AI 助手）替**本机用户**查词：`dict search`、`anki mine`、`video mine`、`game mine`
-  /// （BUG-4321）。与查词页同一条链（[searchDictionary]：远端优先、本机作品级配置），多一个调用方声明的
-  /// [lookupLanguage]（null = 本机当前查词语言，与 [searchDictionary] 完全等价）。
-  ///
-  /// 不能用 [createRemoteLookupService]：那是**替对端 / 浏览器扩展**查词的服务，只查本机词典、不再转问
-  /// 已配对的电脑（否则两台互为 host 的设备会互相转发）。瘦客户端（本机没有词典、开着「远端查词」）经它
-  /// 查词永远是空的，CLI 制卡的释义因此全空。
-  Future<DictionarySearchResult> searchDictionaryForUser({
-    required String searchTerm,
-    required int maximumTerms,
-    bool searchWithWildcards = false,
-    String? lookupLanguage,
-  }) => _searchDictionaryInLanguage(
-    searchTerm: searchTerm,
-    searchWithWildcards: searchWithWildcards,
-    overrideMaximumTerms: maximumTerms,
-    lookupLanguage: lookupLanguage,
-    profileView: WorkProfileScope.instance.lookupView,
-  );
-
-  /// [searchDictionary] 的本体，多一个 [lookupLanguage]：替对端查词时传对端声明的查词
-  /// 语言（见 [effectiveLookupLanguage]）；本机查词为 null，按本机当前查词语言。
-  ///
-  /// 不把 [lookupLanguage] 加到公开的 [searchDictionary] 上：那是测试替身普遍覆写的
-  /// 面，加参数会让全部替身失配。只有同库的 [_AppModelRemoteLookupService] 用它。
+  /// [lookup] 的本体，多出「替谁查」的两个维度：[profileView]（本机用户 = 打开的作品的
+  /// 配置视图；替对端 = 请求方所选配置的视图）与 [filtersOverride]（请求方带来的词典
+  /// 选择）。只有 [lookup] 与同库的 [_AppModelRemoteLookupService] 调它。
   Future<DictionarySearchResult> _searchDictionaryInLanguage({
     required String searchTerm,
     required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+    required int maximumTerms,
     bool useCache = true,
     bool allowRemoteLookup = true,
     String? lookupLanguage,
     bool? requestedScriptVariants,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     ProfileSettingsView? profileView,
-    DictionaryLookupFilters? filtersOverride,
+    DictionarySelection? filtersOverride,
   }) async {
-    final String rawSearchTerm = searchTerm;
-    searchTerm = normalizeSearchTerm(
+    // 清洗 + 振假名对齐只在本机查词管线的入口做一次（与服务端 host 同一份）。
+    final PreparedLookupText prepared = prepareLookupText(
       searchTerm,
-      emojiRegex: _emojiRegex,
-      punctuationRegex: _punctuationRegex,
-      loneSurrogateRegex: _loneSurrogateRegex,
+      rubySpans: rubySpans,
     );
-    rubySpans = alignRubySpansToSearchTerm(
-      raw: rawSearchTerm,
-      normalized: searchTerm,
-      spans: rubySpans,
-      punctuationRegex: _punctuationRegex,
-    );
+    searchTerm = prepared.term;
+    rubySpans = prepared.rubySpans;
 
-    if (searchTerm.trim().isEmpty) {
+    if (prepared.isBlank) {
       return DictionarySearchResult(searchTerm: searchTerm);
     }
 
-    final int effectiveMaxTerms = overrideMaximumTerms ?? maximumTerms;
+    final int effectiveMaxTerms = maximumTerms;
     // 全部查词 host 都已判为不可达（BUG-4692）：远端这一路根本不发起，本机结果不等它。
     // 恢复由后台探测 / 目录刷新发现，下一次查词立刻重新并发远端。
     final bool tryRemoteFirst =
@@ -12506,12 +12263,11 @@ class AppModel
           )
         : null;
     final Future<_LocalDictionaryLookup> local = _searchLocalDictionary(
-      searchTerm: searchTerm,
+      text: prepared,
       effectiveMaxTerms: effectiveMaxTerms,
       useCache: useCache,
       lookupLanguage: lookupLanguage,
       requestedScriptVariants: requestedScriptVariants,
-      rubySpans: rubySpans,
       profileView: profileView,
       filtersOverride: filtersOverride,
     );
@@ -12521,7 +12277,7 @@ class AppModel
         final _LocalDictionaryLookup localLookup;
         try {
           localLookup = await local;
-        } catch (e, stack) {
+        } on Exception catch (e, stack) {
           // 本机这份失败不拖垮远端已给出的结果（与以前「远端命中就不看本地」同口径），
           // 但要留痕。
           ErrorLogService.instance.log('localDictionaryLookup', e, stack);
@@ -12535,21 +12291,23 @@ class AppModel
         }
         // 合并结果不进缓存（远端结果本来就不缓存）；本机那份已在
         // [_searchLocalDictionary] 里照旧写进本机缓存。
-        final DictionaryLookupFilters filters =
+        final DictionarySelection filters =
             filtersOverride ??
             profileView?.lookupFilters ??
             dictRepo.lookupFilters;
-        // 去重名单 = 本机这次**真能查出来**的词典：引擎术语桶里的（激活配置或当前作品
-        // 会话视图开着、目录在且已物化，[DictionaryRepository.engineTermDictionaryNames]）∩ 这次
-        // 查词视图开着的。只按视图开关算会把「工作配置开着、激活配置关着」或目录
-        // 缺失 / 未物化的词典也当成本机已有，服务器那份被去重丢掉，整本消失。
-        final Set<String> engineNames = dictRepo.engineTermDictionaryNames;
+        // 去重名单 = 本机这次**真能查出来**的词典：引擎此刻装着的术语词典（引擎快照，
+        // 跟引擎代次走：本机这次查词的回信之前快照就已换到它用的那一代；引擎只装激活
+        // 配置或当前作品会话视图开着、目录在且已物化的）∩ 这次查词视图开着的。只按视图
+        // 开关算会把「工作配置开着、激活配置关着」或目录缺失 / 未物化的词典也当成本机
+        // 已有，服务器那份被去重丢掉，整本消失。
+        final Set<String> engineNames = <String>{
+          for (final String dir in FushiDicts.snapshot.termDictionaryPaths)
+            path.basename(dir),
+        };
         final Set<String> localDictionaryNames = <String>{
           for (final Dictionary d
               in profileView?.dictionaries ?? dictRepo.dictionaries)
-            if (!d.isHidden(JapaneseLanguage.instance) &&
-                engineNames.contains(d.name))
-              d.name,
+            if (!d.isTermHidden && engineNames.contains(d.name)) d.name,
         };
         // 大结果的合并（两份弹窗文档整份编解码）在后台 isolate 里做，见
         // [mergeDictionarySearchResultsAsync]。
@@ -12588,19 +12346,18 @@ class AppModel
     return DictionarySearchResult(searchTerm: searchTerm);
   }
 
-  /// [searchDictionary] 的本机部分：结果缓存 → 后台查词 isolate。
+  /// [lookup] 的本机部分：结果缓存 → 词典引擎 isolate。
   ///
-  /// 原生 lookup、FFI 结构转 Dart、[buildResultFromLookup]、[buildPopupJsonFromLookup]、
-  /// 汉字桶查询整段在常驻后台 isolate 里跑
-  /// （[FushiDicts.lookupInBackground]），UI isolate 只发请求、收成品——以前这段在
-  /// UI isolate 上同步跑，每次查词 10-60ms。
+  /// 原生 lookup、FFI 结构转 Dart、结果文档与两个投影、汉字桶查询整段在常驻后台
+  /// isolate 里跑（本机查词管线 [runLocalLookup]，与服务端 host 同一条），UI isolate
+  /// 只发请求、收成品。
   ///
   /// 🔴 引擎上限 == 本次真正要消费的词头预算（[effectiveMaxTerms]，BUG-1307）：
   /// `lookup.cpp` 在 `partial_sort` + `resize(max_results)` **之后**才逐条解压
   /// glossary，传大于预算的上限就是在整条链路最贵的一段上白解压。后台原始结果缓存
   /// 的键（[buildFfiLookupCacheKey]）同样带这个上限，load-more 才不会命中短结果集。
   ///
-  /// 汉字桶与 term 索引正交（TODO-094 S4）：单个汉字（[isSingleKanji]）时后台顺带
+  /// 汉字桶与 term 索引正交（TODO-094 S4）：单个汉字（`isSingleKanji`）时后台顺带
   /// 查汉字桶，结果经 `withKanjiResults(...)` 挂在词条结果上；没有词条命中时返回
   /// 带 `kanjiResults: kanjiResults` 的纯汉字结果，照常缓存。
   ///
@@ -12608,17 +12365,16 @@ class AppModel
   /// 的默认内容语言都取它，缓存键带它的命名空间；null = App 当前生效的设置（键不变）。
   ///
   /// [filtersOverride]：替对端查词时按**请求方**的词典选择改写过的过滤
-  /// （[DictionaryLookupFilters.forRequesterConfig]）。给了就用它查，缓存键另加它的
+  /// （[DictionarySelection.forRequester]）。给了就用它查，缓存键另加它的
   /// 指纹命名空间（[_requesterFiltersNamespace]），不与本机 / 配置视图的结果串键。
   Future<_LocalDictionaryLookup> _searchLocalDictionary({
-    required String searchTerm,
+    required PreparedLookupText text,
     required int effectiveMaxTerms,
     required bool useCache,
     String? lookupLanguage,
     bool? requestedScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     ProfileSettingsView? profileView,
-    DictionaryLookupFilters? filtersOverride,
+    DictionarySelection? filtersOverride,
   }) async {
     // maxTerms 与 maxResults 现在恒等（引擎上限已对齐词头预算），键格式保持不变以免
     // 旧键格式守卫漂移。
@@ -12636,45 +12392,32 @@ class AppModel
         (profileView?.lookupCacheNamespace ?? '') +
         _requesterFiltersNamespace(filtersOverride) +
         buildSearchCacheKey(
-          term: searchTerm,
+          term: text.term,
           maxTerms: effectiveMaxTerms,
           maxResults: effectiveMaxTerms,
           scanLength: scanLength,
           chineseSimpToTrad: simpToTrad,
         ) +
-        rubySpansCacheSuffix(rubySpans);
+        rubySpansCacheSuffix(text.rubySpans);
     final DictionarySearchResult? cached = dictRepo.getCachedSearch(cacheKey);
     if (useCache && cached != null) {
       return _LocalDictionaryLookup(cached);
     }
 
-    if (!FushiDicts.isInitialized) {
-      return const _LocalDictionaryLookup.finalEmpty();
-    }
-
-    final DictionaryLookupFilters filters =
+    final DictionarySelection filters =
         filtersOverride ?? profileView?.lookupFilters ?? dictRepo.lookupFilters;
     // 查询在飞期间词典集合可能变了、缓存已清：回来时代次不同就不写缓存。
     final int cacheEpoch = dictRepo.resultsCacheEpoch;
-    final FushiLookupOutcome? outcome = await FushiDicts.instance
-        .lookupInBackground(
-          FushiLookupRequest(
-            text: searchTerm,
-            maxResults: effectiveMaxTerms,
-            scanLength: scanLength,
-            includeKanji: isSingleKanji(searchTerm),
-            hiddenDictionaries: filters.hiddenDictionaryNames,
-            // 纯汉字词典的排除单独一个集合：hiddenDictionaries 是术语开关，混合
-            // 词典可以「术语关、汉字开」（BUG-3573），按它剔汉字结果会误删。
-            hiddenKanjiDictionaries: filters.hiddenKanjiDictionaryNames,
-            dictionaryOrder: filters.termDictionaryOrder,
-            ffiCacheMaxBytes: dictRepo.ffiLookupCacheBudgetBytes,
-            chineseSimpToTrad: simpToTrad,
-            rubySpans: rubySpans,
-          ),
-        );
-    // 后台关停（disposeInstance）时还没开始的请求以 superseded 结束：没有结果，也
-    // 不得当成「查不到」写缓存。
+    final FushiLookupOutcome? outcome = await runLocalLookup(
+      text: text,
+      maxTerms: effectiveMaxTerms,
+      selection: filters,
+      chineseSimpToTrad: simpToTrad,
+      scanLength: scanLength,
+      ffiCacheMaxBytes: dictRepo.ffiLookupCacheBudgetBytes,
+    );
+    // 引擎里没有装任何集合（outcome 为 null），或引擎关停时还没开始的请求以
+    // superseded 结束：都没有结果，也不得当成「查不到」写缓存。
     if (outcome == null || outcome.superseded) {
       return const _LocalDictionaryLookup.finalEmpty();
     }
@@ -12688,7 +12431,7 @@ class AppModel
 
   /// [_searchLocalDictionary] 的 `filtersOverride` 缓存键命名空间；没有覆盖时为空串
   /// （键与此前逐字相同）。
-  static String _requesterFiltersNamespace(DictionaryLookupFilters? filters) =>
+  static String _requesterFiltersNamespace(DictionarySelection? filters) =>
       filters == null ? '' : 'xrequester:${filters.fingerprint}|';
 
   /// 词典服务器可达性的唯一真相源（BUG-4692）：查词客户端按它跳过判死的 host、把
@@ -13148,9 +12891,9 @@ class AppModel
       return;
     }
 
-    segmentedText ??= JapaneseLanguage.instance.textToWords(sourceText);
+    segmentedText ??= await JapaneseLanguage.instance.textToWords(sourceText);
     final ctx = _ctx;
-    if (ctx == null) return;
+    if (ctx == null || !ctx.mounted) return;
     await showAppDialog(
       context: ctx,
       builder: (context) => TextSegmentationDialogPage(
@@ -14034,8 +13777,8 @@ class AppModel
 
   Future<void> closeForPopup() async {
     await _closeDatabaseSession();
-    // 词典引擎实例是进程级的（不绑这一代连接）：弹窗进程随后结束，这里一并释放。
-    FushiDicts.disposeInstance();
+    // 词典引擎是进程级的（不绑这一代连接）：弹窗进程随后结束，这里一并释放。
+    await FushiDicts.disposeInstance();
   }
 
   @override
@@ -15733,7 +15476,7 @@ class AppModel
       profileApi: browserExtensionProfileApi,
       // 上面四个扩展端点依赖的同一份核心：server 与 app 内浏览器共用一个实例。
       extensionApiCore: extensionApiCore,
-      tokenizer: JapaneseLanguage.instance.textsToWordsWithReadingsInBackground,
+      tokenizer: JapaneseLanguage.instance.textsToWordsWithReadings,
     )..ankiConnectEndpoint = _srsAnkiConnectEndpoint;
   }
 
@@ -16523,9 +16266,8 @@ class AppModel
   void _setupFloatingDictHandlers() {
     FloatingDictChannel.setEventHandlers(
       onSearch: (String term) async {
-        final DictionarySearchResult result = await searchDictionary(
-          searchTerm: term,
-          searchWithWildcards: false,
+        final DictionarySearchResult result = await lookup(
+          LookupQuery(rawTerm: term, maxTerms: maximumTerms),
         );
         return result;
       },
@@ -16999,10 +16741,6 @@ class _AppModelRemoteLookupService
     implements
         FushiRemoteLookupService,
         FushiRemoteAudioListService,
-        FushiRemoteTimedPopupLookupService,
-        FushiRemoteLanguageLookupService,
-        FushiRemoteRubyLookupService,
-        FushiRemoteFilteredLookupService,
         FushiRemoteMiningService,
         FushiRemoteMiningTargetService,
         FushiRemoteDuplicatePolicyService,
@@ -17673,220 +17411,73 @@ class _AppModelRemoteLookupService
   }
 
   @override
-  Future<DictionarySearchResult?> searchDictionary({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-  }) => _searchDictionary(
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-  );
-
-  @override
-  Future<DictionarySearchResult?> searchDictionaryInLanguage({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required String? language,
-    bool? chineseScriptVariants,
-  }) => _searchDictionary(
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-    language: language,
-    chineseScriptVariants: chineseScriptVariants,
-  );
-
-  @override
-  Future<DictionarySearchResult?> searchDictionaryWithRuby({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required List<FushiRubySpan> rubySpans,
-    String? language,
-    bool? chineseScriptVariants,
-  }) => _searchDictionary(
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-    language: language,
-    chineseScriptVariants: chineseScriptVariants,
-    rubySpans: rubySpans,
-  );
-
-  @override
-  Future<DictionarySearchResult?> searchDictionaryFiltered({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteLookupDictionaryConfig dictionaryConfig,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-  }) => _searchDictionary(
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-    language: language,
-    chineseScriptVariants: chineseScriptVariants,
-    rubySpans: rubySpans,
-    dictionaryConfig: dictionaryConfig,
-  );
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupFiltered({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteLookupDictionaryConfig dictionaryConfig,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    RemoteDictionaryPopupTiming? timing,
-  }) => _searchDictionaryPopup(
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-    timing: timing,
-    language: language,
-    chineseScriptVariants: chineseScriptVariants,
-    rubySpans: rubySpans,
-    dictionaryConfig: dictionaryConfig,
-  );
+  Future<LookupOutcome> lookup(LookupQuery query) async {
+    // App 当 host 时请求方的词典选择一定生效（[_requesterFilters]），回执据此报告。
+    final bool configApplied = query.dictionaryConfig != null;
+    if (query.popupOnly) {
+      return LookupOutcome(
+        popup: await _searchDictionaryPopup(query),
+        dictionaryConfigApplied: configApplied,
+      );
+    }
+    return LookupOutcome(
+      result: await _searchDictionary(query),
+      dictionaryConfigApplied: configApplied,
+    );
+  }
 
   /// 请求方的词典选择 [config] 套在本机（或请求方所选配置视图）的过滤上；null = 请求
   /// 没带选择，按原过滤。
-  DictionaryLookupFilters? _requesterFilters(
+  DictionarySelection? _requesterFilters(
     RemoteLookupDictionaryConfig? config,
   ) => config == null
       ? null
-      : (_view?.lookupFilters ?? _appModel.dictRepo.lookupFilters)
-            .forRequesterConfig(config);
+      : (_view?.lookupFilters ?? _appModel.dictRepo.lookupFilters).forRequester(
+          excluded: config.excluded,
+          order: config.order,
+        );
 
-  /// [language]：请求方声明的查词语言；null = 旧请求，按本机当前查词语言。
-  /// [chineseScriptVariants]：请求方用户的简繁互查开关；null = 用本机开关。
-  /// [rubySpans]：请求方原文自带的振假名（以 [term] 为坐标系）；对齐与 ruby 缓存键由
+  /// 完整结果。[LookupQuery.language] / `chineseScriptVariants` / `rubySpans` /
+  /// `dictionaryConfig` 为缺省值时按本机当前设置；清洗、对齐与缓存键由
   /// [AppModel._searchDictionaryInLanguage] 负责。
-  /// [dictionaryConfig]：请求方配置的词典选择（`dictionaries` 字段）；给了就按它排除与
-  /// 排序（[DictionaryLookupFilters.forRequesterConfig]），不叠本机开关。
-  Future<DictionarySearchResult?> _searchDictionary({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    RemoteLookupDictionaryConfig? dictionaryConfig,
-  }) async {
+  Future<DictionarySearchResult?> _searchDictionary(LookupQuery query) async {
     // 浏览器 Shift 与 Side Panel 都会在同一词上反复落点。禁用结果缓存会在 FFI
     // 原始结果已命中时仍重复构造 DictionaryEntry 和 popupJson（冷后每次仍需数十
     // 毫秒）；词典/排序/隐藏项设置的所有写路径都会统一清该缓存，因此这里安全复用。
-    // 一律走 [_searchDictionaryInLanguage]，不走公开的 [AppModel.searchDictionary]：后者
+    // 一律走 [_searchDictionaryInLanguage]，不走公开的 [AppModel.lookup]：后者
     // 是本机查词入口，会叠上本机打开作品的作品级配置（[WorkProfileScope.lookupView]，
     // 反馈 kEFPY4cuKZ）。替对端查词只按请求方所选配置的视图（反馈 biLEesNqWb）查，
     // 没选配置（[_view] 为 null）就按 App 的 live 设置——带不带 language 都是同一套词典。
     final DictionarySearchResult source = await _appModel
         ._searchDictionaryInLanguage(
-          searchTerm: term,
-          searchWithWildcards: wildcards,
-          overrideMaximumTerms: maximumTerms,
+          searchTerm: query.rawTerm,
+          searchWithWildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
           useCache: true,
           allowRemoteLookup: false,
-          lookupLanguage: language,
-          requestedScriptVariants: chineseScriptVariants,
-          rubySpans: rubySpans,
+          lookupLanguage: query.language,
+          requestedScriptVariants: query.chineseScriptVariants,
+          rubySpans: query.rubySpans,
           profileView: _view,
-          filtersOverride: _requesterFilters(dictionaryConfig),
+          filtersOverride: _requesterFilters(query.dictionaryConfig),
         );
     if (source.entries.isEmpty) return null;
     // scrollPosition 是 DictionarySearchResult 唯一的可变字段。远端传输复用缓存内容，
     // 但不能把本地历史/页面滚动位置的对象别名暴露给远端 record/full-result 调用方。
-    final DictionarySearchResult result = DictionarySearchResult(
+    return DictionarySearchResult.ofDocument(
       searchTerm: source.searchTerm,
-      entries: source.entries,
-      bestLength: source.bestLength,
+      document: source.document,
       scrollPosition: 0,
-      kanjiResults: source.kanjiResults,
-      truncated: source.truncated,
-      headwordCount: source.headwordCount,
     );
-    result.popupJson = source.popupJson;
-    return result;
   }
 
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopup({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-  }) => _searchDictionaryPopup(
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-  );
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupWithTiming({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required RemoteDictionaryPopupTiming timing,
-  }) => _searchDictionaryPopup(
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-    timing: timing,
-  );
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupInLanguage({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required String? language,
-    bool? chineseScriptVariants,
-    RemoteDictionaryPopupTiming? timing,
-  }) => _searchDictionaryPopup(
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-    timing: timing,
-    language: language,
-    chineseScriptVariants: chineseScriptVariants,
-  );
-
-  @override
-  Future<RemoteDictionaryPopupLookup?> searchDictionaryPopupWithRuby({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    required List<FushiRubySpan> rubySpans,
-    String? language,
-    bool? chineseScriptVariants,
-    RemoteDictionaryPopupTiming? timing,
-  }) => _searchDictionaryPopup(
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-    timing: timing,
-    language: language,
-    chineseScriptVariants: chineseScriptVariants,
-    rubySpans: rubySpans,
-  );
-
-  /// [language] / [chineseScriptVariants] / [rubySpans] / [dictionaryConfig] 同
-  /// [_searchDictionary]。
-  Future<RemoteDictionaryPopupLookup?> _searchDictionaryPopup({
-    required String term,
-    required bool wildcards,
-    required int maximumTerms,
-    RemoteDictionaryPopupTiming? timing,
-    String? language,
-    bool? chineseScriptVariants,
-    List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
-    RemoteLookupDictionaryConfig? dictionaryConfig,
-  }) async {
+  /// 只要弹窗投影的窄结果（浏览器扩展 `popupOnly`，BUG-1525）：与 [_searchDictionary]
+  /// 同一套清洗、缓存键与词典选择，后台只投影弹窗 JSON、不物化词条。
+  Future<RemoteDictionaryPopupLookup?> _searchDictionaryPopup(
+    LookupQuery query,
+  ) async {
+    final RemoteDictionaryPopupTiming? timing = query.timing;
+    final int maximumTerms = query.maxTerms;
     timing?.reset();
     final Stopwatch? serviceWatch = timing == null
         ? null
@@ -17898,37 +17489,28 @@ class _AppModelRemoteLookupService
     }
 
     try {
-      // 与 AppModel.searchDictionary 完全相同的规范化与缓存键；wildcards 当前在本地 FFI
+      // 与 AppModel.lookup 完全相同的规范化与缓存键；wildcards 当前在本地 FFI
       // 路径没有不同语义，未来若实现本地通配符，须将它纳入两种缓存键。
       final Stopwatch? normalizeWatch = startPhase();
-      final String searchTerm = normalizeSearchTerm(
-        term,
-        emojiRegex: AppModel._emojiRegex,
-        punctuationRegex: AppModel._punctuationRegex,
-        loneSurrogateRegex: AppModel._loneSurrogateRegex,
+      final PreparedLookupText text = prepareLookupText(
+        query.rawTerm,
+        rubySpans: query.rubySpans,
       );
-      // 原文振假名与 AppModel._searchDictionaryInLanguage 同一套对齐（剥句首标点平移、
-      // 清洗后基字对不上的段丢弃）。
-      final List<FushiRubySpan> alignedRuby = alignRubySpansToSearchTerm(
-        raw: term,
-        normalized: searchTerm,
-        spans: rubySpans,
-        punctuationRegex: AppModel._punctuationRegex,
-      );
+      final String searchTerm = text.term;
       if (timing != null) {
         timing.normalizeMicros = finishPhase(normalizeWatch);
       }
-      if (searchTerm.trim().isEmpty) return null;
+      if (text.isBlank) return null;
 
       final ProfileSettingsView? view = _view;
-      final DictionaryLookupFilters? requesterFilters = _requesterFilters(
-        dictionaryConfig,
+      final DictionarySelection? requesterFilters = _requesterFilters(
+        query.dictionaryConfig,
       );
       final bool simpToTrad = _appModel.lookupChineseSimpToTradFor(
-        language,
+        query.language,
         prefs: view?.prefs,
         filters: requesterFilters ?? view?.lookupFilters,
-        requestedScriptVariants: chineseScriptVariants,
+        requestedScriptVariants: query.chineseScriptVariants,
       );
       // 与 _searchLocalDictionary 同键：带 ruby 的查询单独成键（无 ruby 后缀为空）；
       // 按配置视图查时带它的命名空间（App 自己的键不变），按请求方词典选择查时再加
@@ -17944,7 +17526,7 @@ class _AppModelRemoteLookupService
             scanLength: scanLength,
             chineseSimpToTrad: simpToTrad,
           ) +
-          rubySpansCacheSuffix(alignedRuby);
+          rubySpansCacheSuffix(text.rubySpans);
       final Stopwatch? popupCacheWatch = startPhase();
       final DictionaryPopupCacheEntry? cachedPopup = _appModel.dictRepo
           .getCachedPopupSearch(searchCacheKey);
@@ -17967,12 +17549,10 @@ class _AppModelRemoteLookupService
       if (timing != null) {
         timing.fullCacheMicros = finishPhase(fullCacheWatch);
       }
-      if (cachedFull != null &&
-          cachedFull.entries.isNotEmpty &&
-          cachedFull.popupJson != null) {
+      if (cachedFull != null && cachedFull.entries.isNotEmpty) {
         if (timing != null) timing.cache = 'full';
         final DictionaryPopupCacheEntry entry = (
-          popupJson: cachedFull.popupJson!,
+          popupJson: cachedFull.document.toPopupJson(),
           bestLength: cachedFull.bestLength,
         );
         _appModel.dictRepo.cachePopupSearch(searchCacheKey, entry);
@@ -17982,28 +17562,22 @@ class _AppModelRemoteLookupService
         );
       }
 
-      if (!FushiDicts.isInitialized) return null;
-      // 后台查词 isolate 只做 popupOnly：原始结果（后台缓存键带上限 maximumTerms，
-      // BUG-1307）→ buildPopupJsonFromLookup，不物化 DictionaryEntry（BUG-1525）。
-      final DictionaryLookupFilters filters =
+      // 词典引擎 isolate 只做 popupOnly：原始结果（后台缓存键带上限 maximumTerms，
+      // BUG-1307）→ 结果文档的弹窗投影，不物化 DictionaryEntry（BUG-1525）。
+      final DictionarySelection filters =
           requesterFilters ??
           view?.lookupFilters ??
           _appModel.dictRepo.lookupFilters;
       final int cacheEpoch = _appModel.dictRepo.resultsCacheEpoch;
-      final FushiLookupOutcome? outcome = await FushiDicts.instance
-          .lookupInBackground(
-            FushiLookupRequest(
-              text: searchTerm,
-              maxResults: maximumTerms,
-              scanLength: scanLength,
-              popupOnly: true,
-              hiddenDictionaries: filters.hiddenDictionaryNames,
-              dictionaryOrder: filters.termDictionaryOrder,
-              ffiCacheMaxBytes: _appModel.dictRepo.ffiLookupCacheBudgetBytes,
-              chineseSimpToTrad: simpToTrad,
-              rubySpans: alignedRuby,
-            ),
-          );
+      final FushiLookupOutcome? outcome = await runLocalLookup(
+        text: text,
+        maxTerms: maximumTerms,
+        selection: filters,
+        chineseSimpToTrad: simpToTrad,
+        popupOnly: true,
+        scanLength: scanLength,
+        ffiCacheMaxBytes: _appModel.dictRepo.ffiLookupCacheBudgetBytes,
+      );
       if (timing != null && outcome != null) {
         if (outcome.ffiCacheHit) timing.cache = 'ffi';
         timing.ffiCacheMicros = outcome.ffiCacheMicros;

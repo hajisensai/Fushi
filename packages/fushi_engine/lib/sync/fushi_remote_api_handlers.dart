@@ -205,79 +205,38 @@ Future<Map<String, dynamic>> buildRemoteDictionaryLookupResponse(
   // 显式请求时收窄 result；默认仍返回旧契约，避免影响同步端与第三方客户端。
   final bool popupOnly = body['popupOnly'] as bool? ?? false;
   final bool record = body['record'] as bool? ?? false;
-  // BUG-1525：浏览器扩展只消费 popupJson + bestLength。若实现方提供窄快路径，
-  // 不再先构造完整 DictionaryEntry（其中每条 glossary 都会额外 jsonEncode），再把
-  // 同一份 FFI 结果遍历一次生成 popupJson。record=true 必须保留完整结果供历史使用。
-  // 请求方的查词语言（可选）：中文 → host 开简体 → 繁體回落。缺省 = 旧行为，按 host
-  // 本机当前查词语言；旧 host 不认该字段，同样是旧行为。
-  final String? language = remoteLookupLanguageOf(body);
-  // 请求方用户的简繁互查开关（可选 bool）。缺省 = host 用自己的开关。
-  final bool? chineseScriptVariants = remoteLookupChineseScriptVariantsOf(body);
-  // 原文自带振假名（可选，`[{s, e, r}]` 以 term 为坐标系）：认识它的 host 让引擎按读音
-  // 一致度排同长度候选；缺省 / 旧 host = 旧排序。
-  final List<FushiRubySpan> rubySpans = remoteLookupRubySpansOf(body);
-  // 请求方配置（Profile）的词典选择（可选，畸形当没给）：认识它的 host 按它排除 / 排序、
-  // 不叠加自己的全局隐藏；回执 [kRemoteLookupDictionaryConfigAppliedField] 只在真走了
-  // 这条路时回 true，旧 host / 没带选择的请求一律不带回执。
-  final RemoteLookupDictionaryConfig? dictionaryConfig =
-      remoteLookupDictionaryConfigOf(body);
-  final Map<String, Object?> configReceipt = <String, Object?>{
-    if (usesRemoteFilteredLookup(lookup, dictionaryConfig))
-      kRemoteLookupDictionaryConfigAppliedField: true,
-  };
-  if (popupOnly &&
-      !record &&
-      hasPopupFastPath(
-        lookup,
-        language: language,
-        chineseScriptVariants: chineseScriptVariants,
-        rubySpans: rubySpans,
-        dictionaryConfig: dictionaryConfig,
-      )) {
-    final RemoteDictionaryPopupLookup? popup =
-        await searchRemoteDictionaryPopupForRequest(
-          lookup,
-          term: term,
-          wildcards: wildcards,
-          maximumTerms: maximumTerms,
-          language: language,
-          chineseScriptVariants: chineseScriptVariants,
-          timing: popupTiming,
-          rubySpans: rubySpans,
-          dictionaryConfig: dictionaryConfig,
-        );
-    return <String, dynamic>{
-      'type': 'dictionaryResult',
-      'result': popup == null
-          ? null
-          : <String, dynamic>{'bestLength': popup.bestLength},
-      'popupJson': popup?.popupJson,
-      ...configReceipt,
-      ...envelope,
-    };
-  }
-  final DictionarySearchResult? result = await searchRemoteDictionaryForRequest(
-    lookup,
-    term: term,
-    wildcards: wildcards,
-    maximumTerms: maximumTerms,
-    language: language,
-    chineseScriptVariants: chineseScriptVariants,
-    rubySpans: rubySpans,
-    dictionaryConfig: dictionaryConfig,
+  // BUG-1525：浏览器扩展只消费 popupJson + bestLength——`popupOnly && !record` 时
+  // 告诉实现方可以只回弹窗投影、不物化完整词条；record=true 必须是完整结果（写历史）。
+  // 语言 / 简繁开关 / 振假名 / 请求方词典选择都是可选字段（缺省 = 旧行为），原样交给
+  // 实现方；回执 [kRemoteLookupDictionaryConfigAppliedField] 由实现方报告「真按请求方
+  // 选择查了」才回，旧 host / 没带选择的请求一律不带。
+  final LookupOutcome outcome = await lookup.lookup(
+    LookupQuery(
+      rawTerm: term,
+      maxTerms: maximumTerms,
+      wildcards: wildcards,
+      language: remoteLookupLanguageOf(body),
+      chineseScriptVariants: remoteLookupChineseScriptVariantsOf(body),
+      rubySpans: remoteLookupRubySpansOf(body),
+      dictionaryConfig: remoteLookupDictionaryConfigOf(body),
+      popupOnly: popupOnly && !record,
+      timing: popupTiming,
+    ),
   );
+  final DictionarySearchResult? result = outcome.result;
   if (result != null && history != null && record) {
     history.recordHistory(result);
   }
   return <String, dynamic>{
     'type': 'dictionaryResult',
-    'result': result == null
+    'result': outcome.isEmpty
         ? null
-        : popupOnly
-        ? <String, dynamic>{'bestLength': result.bestLength}
+        : popupOnly || result == null
+        ? <String, dynamic>{'bestLength': outcome.bestLength}
         : jsonDecode(result.toJson()),
-    'popupJson': result?.popupJson,
-    ...configReceipt,
+    'popupJson': outcome.popupJson,
+    if (outcome.dictionaryConfigApplied)
+      kRemoteLookupDictionaryConfigAppliedField: true,
     ...envelope,
   };
 }

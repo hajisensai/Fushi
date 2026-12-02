@@ -1,6 +1,6 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `collection` 组的定序子命令：手动定序 `order`、一键排序 `sort`（含 AI）。
 ///

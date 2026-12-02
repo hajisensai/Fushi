@@ -765,6 +765,9 @@ class FushiSyncServer {
   /// Injected rather than depending on the FushiDicts singleton directly, so
   /// the server has no compile-time coupling to the dictionary engine and
   /// stays unit-testable. Returns null -> the media endpoint answers 404.
+  ///
+  /// 可以异步：宿主的词典引擎在它自己的 isolate 里，媒体字节是一条命令的回信，
+  /// HTTP isolate 上不做词典 FFI。
   HostDictionaryMediaProvider? get _dictionaryMediaProvider =>
       host.dictionaryMediaProvider.valueOrNull;
 

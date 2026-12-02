@@ -1835,7 +1835,7 @@ Future<AdaptiveNavPeekData> _loadDictionary({
     recent: <AdaptiveNavPeekEntry>[
       for (final Dictionary d
           in appModel.dictRepo.termDictionaries
-              .where((Dictionary d) => !d.isHidden(JapaneseLanguage.instance))
+              .where((Dictionary d) => !d.isTermHidden)
               .take(_kPeekListCount))
         AdaptiveNavPeekEntry.noCover(
           title: names[d.name] ?? d.name,

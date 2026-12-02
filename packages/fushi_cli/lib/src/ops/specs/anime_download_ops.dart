@@ -6,8 +6,8 @@
 /// 没有可撤回的前态；计划仍在下载中、照常轮询。
 library;
 
-import '../fushi_op.dart';
-import '../op_spec.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
+import 'package:fushi_cli/src/ops/op_spec.dart';
 
 abstract final class AnimeDownloadOps {
   /// 路由根。

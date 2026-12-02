@@ -1,31 +1,28 @@
 import 'dart:convert';
 
-import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
+import 'wire_fields.dart';
 
 class DictionaryEntry {
-  /// 过进程 / 设备边界的序列化（不可信数据）：形状不符抛 [FormatException]。
-  factory DictionaryEntry.fromJson(String json) => parseUntrusted(
-    'dictionary entry',
-    jsonDecode(json),
-    (Object? m) => DictionaryEntry._decode(m! as Map<String, dynamic>),
-  );
+  /// [toJson] 写出的 JSON 文本。不是 JSON 对象、或字段类型不对时抛 [FormatException]
+  /// （见 [fromMap]）。
+  factory DictionaryEntry.fromJson(String json) =>
+      DictionaryEntry._fromFields(WireFields.decode(json, 'DictionaryEntry'));
 
-  /// [toJson] 那个 JSON 对象解码后的 Map（[fromJson] 的后半步）。缺的字段取空；有但形状不符
-  /// 经 [parseUntrusted] 抛 [FormatException]。
-  factory DictionaryEntry.fromMap(Map<String, dynamic> map) => parseUntrusted(
-    'dictionary entry',
-    map,
-    (Object? _) => DictionaryEntry._decode(map),
-  );
+  /// [toJson] 那个 JSON 对象解码后的 Map（[fromJson] 的后半步）。字段缺省取默认值，
+  /// 类型不对抛 [FormatException]：与 `DictionarySearchResult.fromMap` 同一个 wire
+  /// 契约、同一种失败形态（[WireFields]）。
+  factory DictionaryEntry.fromMap(Map<String, dynamic> map) =>
+      DictionaryEntry._fromFields(WireFields(map, 'DictionaryEntry'));
 
-  factory DictionaryEntry._decode(Map<String, dynamic> map) {
+  factory DictionaryEntry._fromFields(WireFields f) {
     return DictionaryEntry(
-      dictionaryName: map['dictionaryName'] as String? ?? '',
-      word: map['word'] as String? ?? '',
-      reading: map['reading'] as String? ?? '',
-      meaning: map['meaning'] as String? ?? '',
-      extra: (map['extra'] ?? '').toString(),
-      popularity: (map['popularity'] as num?)?.toDouble() ?? 0,
+      dictionaryName: f.string('dictionaryName'),
+      word: f.string('word'),
+      reading: f.string('reading'),
+      meaning: f.string('meaning'),
+      // 存量历史里出现过非字符串的标量（老版本写入时没转串），按原样转成串读回。
+      extra: f.scalarText('extra'),
+      popularity: f.real('popularity'),
     );
   }
   DictionaryEntry({

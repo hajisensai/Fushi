@@ -97,6 +97,10 @@ jobs:
       - name: Symbol index unit tests
         if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
         run: python3 tool/symindex/symdb_test.py
+      # 无头服务端 job 的 Dart 包路径过滤（build-multiplatform.yml 的 changes job）：按行解析 pubspec 的
+      # dependencies 段，段边界 / 注释 / dev_dependencies 不漏不多。
+      - name: Server path filter unit tests
+        run: python3 .github/scripts/server_path_filter_test.py
       # 下面的磁盘枚举按「引用了 .github / tool 文件」整文件收测试，其中有十几个会 import
       # package:fushi、pump 真页面（如 test/reader/continuous_*_test.dart 构建设置 schema）。
       # app 代码对主机测试库（登记表 native/crates.json 的 host_test_lib）是硬依赖，与 main.yml unit-tests
@@ -151,6 +155,11 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
+      # 不参加根 workspace 的包（tool/barrel_imports、tool/symindex 等，清单在
+      # tool/pub_get_standalone.sh）：改 tool/** 的 PR 不触发 main.yml，它们的 analyze 在这里跑。
+      - name: Analyze the standalone packages (not workspace members)
+        shell: bash
+        run: bash tool/analyze_standalone.sh
       - name: Run workflow / release-script guard tests
         if: ${{ !cancelled() && steps.i18n.outcome == 'success' }}
         working-directory: fushi

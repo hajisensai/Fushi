@@ -1,12 +1,13 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'settings_ops_commands.dart' show videoSettingsOpsCommands;
-import 'video_organize_commands.dart';
-import 'video_player_commands.dart';
-import 'video_subtitle_commands.dart';
-import 'video_subtitle_fetch_commands.dart';
-import 'video_subtitle_fill_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
+    show videoSettingsOpsCommands;
+import 'package:fushi_cli/src/commands/video_organize_commands.dart';
+import 'package:fushi_cli/src/commands/video_player_commands.dart';
+import 'package:fushi_cli/src/commands/video_subtitle_commands.dart';
+import 'package:fushi_cli/src/commands/video_subtitle_fetch_commands.dart';
+import 'package:fushi_cli/src/commands/video_subtitle_fill_commands.dart';
 
 /// video 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_video_routes.dart`）：
 /// 视频库刮削（作品列表 / 重刮 / 回答待确认 / 手动候选 / 手动指定身份）、视频发现
@@ -128,8 +129,9 @@ String _workId(CtlCommandContext context) {
 }
 
 String _provider(String? raw) {
-  if (raw == null)
+  if (raw == null) {
     throw const CtlUsageError('缺少 --provider（anidb | mal | tmdb）');
+  }
   final String name = raw.toLowerCase();
   if (!_providers.contains(name)) {
     throw CtlUsageError('不支持的资料源：$raw（anidb | mal | tmdb）');

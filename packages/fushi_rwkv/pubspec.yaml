@@ -20,6 +20,9 @@ dependencies:
   # 后台 isolate 随所有者退出（spawnOwnedIsolate，owned_isolate.dart）。
   fushi_core:
     path: ../fushi_core
+  # 跨 isolate 请求 / 回信的错误信封（唯一实现：原错误对象回到宿主、worker 死亡让在等的请求失败）。
+  fushi_isolate_reply:
+    path: ../fushi_isolate_reply
 
 dev_dependencies:
   test: ^1.24.0
