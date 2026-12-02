@@ -48,7 +48,6 @@ void main() {
     String? audioPathsJsonOverride,
   }) async {
     final String srcDbDir = p.join(src.path, 'db');
-    final String srcBooks = p.join(src.path, 'fushi_books');
     Directory(srcDbDir).createSync(recursive: true);
     registerTestStorageRoots(documents: src.path, support: srcDbDir);
     await writeFile(p.join(srcAudio, 'u1', '01.mp3'), 'MP3-1');
@@ -105,7 +104,6 @@ void main() {
       final String zipPath = await buildSourceBackup(srcAudio: srcAudio);
 
       final String dstDbDir = p.join(dst.path, 'db');
-      final String dstBooks = p.join(dst.path, 'fushi_books');
       final String dstAudio = p.join(dst.path, 'audiobooks');
       Directory(dstDbDir).createSync(recursive: true);
 

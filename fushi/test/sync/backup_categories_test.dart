@@ -651,7 +651,6 @@ void main() {
       // Destination already has a local-audio DB + matching pref that must
       // survive the books-only restore.
       final String dstDbDir = p.join(dst.path, 'db');
-      final String dstBooks = p.join(dst.path, 'fushi_books');
       Directory(dstDbDir).createSync(recursive: true);
       registerTestStorageRoots(documents: dst.path, support: dstDbDir);
       await writeFile(p.join(dstDbDir, 'local_audio_999.db'), 'KEEPLA');

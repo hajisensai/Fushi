@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';

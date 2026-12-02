@@ -603,7 +603,7 @@ enum BackupArchiveTree {
 
   /// 这棵树在 D1 登记表里的区域。
   StorageArea get area => switch (this) {
-    dictionaries => kAppHostAreas[HostSubsystemArea.dictionaryResources],
+    dictionaries => EngineStorageArea.dictionaryResources,
     books => EngineStorageArea.epubBooks,
     audiobooks => EngineStorageArea.audiobooks,
     fonts => AppStorageArea.customFonts,

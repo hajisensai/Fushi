@@ -180,9 +180,7 @@ void main() {
     addTearDown(() => cleanupTempDir(srcDir));
     final srcDictResDirDocs = await _tempDir('fushi_src_dictres_');
     addTearDown(() => cleanupTempDir(srcDictResDirDocs));
-    final srcDictResDir = Directory(
-      '${srcDictResDirDocs.path}/dictionaryResources',
-    )..createSync();
+    Directory('${srcDictResDirDocs.path}/dictionaryResources').createSync();
     final srcDb = FushiDatabase.forTestingDirectory(srcDir.path);
     // Source HAS a dictionary, but we export with categories that EXCLUDE it,
     // so the export strips its rows + packs no resource files.
