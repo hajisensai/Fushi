@@ -496,7 +496,9 @@ final class VideoRemoteHost implements VideoRemoteService {
 
   /// 查词上下文 id 的发号口（手机按 contextId 继续 / 结束这次查词）：带本进程纪元，
   /// 重启后手机手里的旧 contextId 撞不上新进程里同号的查词。只留最近一条，查词本身的
-  /// 存亡仍由 [_lookup] 管。
+  /// 存亡仍由 [_lookup] 管：`lookupBegin` 在发号之后还要 await 一轮所有权 / 租约 /
+  /// 会话复核，复核过了才把它设成 [_lookup]；收进这张表就会让这条还没确认的查词在
+  /// 那几个 await 里被别的请求（停止、超时、换行）当成当前查词处理掉，所以表只发号。
   final ProcessLocalTable<_RemoteLookup> _lookupIds =
       ProcessLocalTable<_RemoteLookup>('lookup', capacity: 1);
 
