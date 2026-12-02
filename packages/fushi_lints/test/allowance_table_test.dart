@@ -43,6 +43,19 @@ void main() {
     );
   });
 
+  test('声明管全部挂载点的账本，作用域与各包 analysis_options.yaml 的真实挂载一致', () {
+    expect(
+      fushiLedgers().where((RuleLedger l) => l.coversEveryMount),
+      isNotEmpty,
+      reason: 'fushi_import_section_order 应声明 coversEveryMount',
+    );
+    final List<String> problems = everyMountScopeProblems(
+      survey.mounted,
+      fushiLedgers(),
+    );
+    expect(problems, isEmpty, reason: problems.join('\n'));
+  });
+
   test('作用域内的源文件里没有能压掉插件诊断的 ignore 注释', () {
     final Set<String> codeNames = pluginCodeNames(rules);
     final Set<String> ignorableTypes = pluginIgnorableTypes(rules);

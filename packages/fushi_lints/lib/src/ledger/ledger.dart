@@ -30,6 +30,7 @@ final class RuleLedger {
     required this.kinds,
     required this.allowances,
     this.uncounted = const <String, List<String>>{},
+    this.coversEveryMount = false,
   });
 
   /// 规则名（也是违规诊断的 code）。
@@ -53,6 +54,12 @@ final class RuleLedger {
   /// 是以 `/` 结尾的目录（它下面的全部文件），要么是一个 `.dart` 文件的完整路径
   /// （只那一个文件）；怎么算「盖住」见 [placeCovers]。
   final Map<String, List<String>> uncounted;
+
+  /// 规则要管每一个挂了插件的包（整包）。为真时 [scope] 必须恰好是全部挂载点
+  /// 各自的 `<包目录>/`：门（`everyMountScopeProblems`）拿它与各包 `analysis_options.yaml`
+  /// 的真实挂载对账，新挂上插件的包没进作用域、或作用域里留着已摘掉插件的包都红。
+  /// [scope] 仍写成数据（插件运行时不扫文件系统），对账只在门里做。
+  final bool coversEveryMount;
 
   bool appliesTo(String repoPath) =>
       scope.any((String place) => placeCovers(place, repoPath));

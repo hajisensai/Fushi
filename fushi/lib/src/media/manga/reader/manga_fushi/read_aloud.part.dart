@@ -571,6 +571,11 @@ class _MangaReadAloudSupport implements MangaReadAloudHost {
         restartSentence: ReaderFushiSource.instance.restartSentenceAfterLookup,
       );
 
+  /// 制卡后「关闭弹窗、不续播」：撤掉查词按住的标记、保持暂停，随后关栈时的
+  /// [lookupClosed] 就不会恢复朗读 / 漫画有声。与视频页一样整份放手（含副屏那份）：
+  /// 用户这次明确选了不续播，副屏查词随后关掉也不该替他播起来。
+  void dropLookupPauseMark() => _lookupPause.drop();
+
   /// 停掉成品音频的会话（不是暂停：播放条的「停止」与工具栏再点一次）。
   void stopAudio() {
     _lookupPause.drop();

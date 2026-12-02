@@ -92,6 +92,21 @@ void main() {
       _close(hold, _page, playback);
       expect(playback.resumes, isEmpty);
     });
+
+    test('制卡后「关闭弹窗、不续播」：撤掉标记后关栈不恢复，保持暂停', () {
+      // 页面的 dropLookupPauseMark → _MangaReadAloudSupport.dropLookupPauseMark →
+      // drop()；随后关栈汇聚点 onAllPopupsDismissed 照常以 resume: true 放手。
+      final MangaLookupPause hold = MangaLookupPause();
+      final _Playback playback = _Playback(isRunning: true);
+      hold.lookupOpened(_page, playback, enabled: true);
+      hold.lookupOpened(_companion, playback, enabled: true);
+      hold.drop();
+      _close(hold, _page, playback);
+      _close(hold, _companion, playback);
+      expect(playback.resumes, isEmpty);
+      expect(playback.isRunning, isFalse);
+      expect(hold.held, isFalse);
+    });
   });
 
   group('第二块屏（BUG-4908）', () {

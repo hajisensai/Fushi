@@ -11,6 +11,8 @@ import 'package:fushi/src/pages/implementations/subtitle_search_panel.dart'
 import 'package:fushi/src/sync/video_remote_host.dart'
     show VideoRemoteOnlineSubtitle, VideoRemoteOnlineSubtitleSearch;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalId, ProcessLocalTable;
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
@@ -70,9 +72,11 @@ class RemoteOnlineSubtitleSearch {
   /// 下载落盘前按视频内嵌字幕轨对时间轴；null = 不对齐。
   final Future<Uint8List> Function(Uint8List bytes, String videoPath)? aligner;
 
-  Map<String, VideoSubtitleCandidate> _candidates =
-      <String, VideoSubtitleCandidate>{};
-  int _generation = 0;
+  /// 最近一次检索的候选。候选 id 发给手机、手机按它下载：id 必须带本进程纪元
+  /// （[ProcessLocalTable]），页面重开 / app 重启后手机手里的旧 id 查不到（404），
+  /// 不会落到新检索里恰好同号的另一份字幕上。每次检索换一张新表，旧候选随之作废。
+  ProcessLocalTable<VideoSubtitleCandidate> _candidates =
+      ProcessLocalTable<VideoSubtitleCandidate>('subcand');
 
   /// 检索。[query] / [episode] 为 null = 用 [context] 的默认值（身份种子、季号、
   /// 备选词只在检索词就是默认词时生效：手机改了词说明要按自己的词搜）。
@@ -139,20 +143,18 @@ class RemoteOnlineSubtitleSearch {
         context.seriesQuery.trim().toLowerCase(),
       ),
     );
-    final int generation = ++_generation;
-    final Map<String, VideoSubtitleCandidate> byId =
-        <String, VideoSubtitleCandidate>{};
+    final ProcessLocalTable<VideoSubtitleCandidate> byId =
+        ProcessLocalTable<VideoSubtitleCandidate>('subcand');
     final List<VideoRemoteOnlineSubtitle> offers =
         <VideoRemoteOnlineSubtitle>[];
     for (int i = 0; i < sorted.length; i++) {
       final JimakuCandidate candidate = sorted[i];
       final VideoSubtitleCandidate? source = candidate.source;
       if (source == null) continue;
-      final String id = '$generation.$i';
-      byId[id] = source;
+      final ProcessLocalId id = byId.put(source);
       offers.add(
         VideoRemoteOnlineSubtitle(
-          id: id,
+          id: id.value,
           fileName: candidate.name,
           provider: candidate.providerId,
           language: candidate.language,

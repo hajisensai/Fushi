@@ -5042,6 +5042,11 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _focusOwnership.reclaim(FocusReclaimCause.popupRendered);
   }
 
+  /// 查词会按住朗读 / 漫画有声（[_MangaReadAloudSupport.lookupOpened]）：制卡后
+  /// 「关闭弹窗、不续播」先撤掉那份标记，随后 [onAllPopupsDismissed] 就不恢复播放。
+  @override
+  void dropLookupPauseMark() => _readAloud.dropLookupPauseMark();
+
   /// 整条查词弹窗栈关闭：键盘所有权无条件回到正文，否则用户被困死（收不到任何键）。
   /// BUG-2554：同时清掉覆盖层里的被查词高亮（fire-and-forget，半销毁 WebView 上
   /// eval 抛也不能阻断焦点归还）。

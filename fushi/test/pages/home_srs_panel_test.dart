@@ -47,11 +47,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import '../srs/srs_test_support.dart' show SrsTestEngine, openSrsTestStorage;
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../srs/srs_test_support.dart' show SrsTestEngine, openSrsTestStorage;
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/test_platform_services.dart';

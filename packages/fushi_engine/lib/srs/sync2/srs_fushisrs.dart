@@ -34,11 +34,11 @@
 /// 主 isolate 只发内核命令（导出时内核直接把 `ops.bin` 写进临时文件，导入时内核直接读临时文件——操作字节不经 Dart 内存）。
 library;
 
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:archive/archive_io.dart' hide ZLibDecoder;
 import 'package:crypto/crypto.dart';
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;

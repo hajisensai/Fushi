@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'dart:io';
 
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';

@@ -15,6 +15,7 @@ import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/types/dictionary_media_type.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart'
     show lookupHighlightCharCount;
 import 'package:fushi/src/pages/base_tab_page.dart';
@@ -187,6 +188,14 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     implements HomeDictionarySearchDebug {
   @override
   AppModel get mixinAppModel => appModel;
+
+  /// 首页查词不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  /// 首页查词没有自己的播放，查词不按住任何东西，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
 
   @override
   ThemeData get mixinTheme => theme;

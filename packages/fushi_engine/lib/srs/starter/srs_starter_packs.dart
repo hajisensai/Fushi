@@ -13,11 +13,11 @@
 /// `StoreRestrictedCapability` 的任何一类，五个平台都提供。
 library;
 
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart' as crypto show sha256;
 import 'package:crypto/crypto.dart' show Digest;
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
