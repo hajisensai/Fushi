@@ -581,8 +581,10 @@ const int _kServerSubtitlePrefConstsCeiling = 8;
 /// 迁到 `prefs.get(PrefKey)` 后自然变少，届时跟着调低）。
 const int _kDefaultBindingMinChecked = 90;
 
-/// 动态键守卫至少要解析出的模式数（2026-11-28 实测 39，防解析塌掉）。
-const int _kDynamicPrefKeyPatternsFloor = 30;
+/// 动态键守卫至少要解析出的模式数（防解析塌掉）。2026-11-28 实测 39；2026-12-02 实测 30：
+/// 第 3 批 F5b 把 17 个状态键族搬进专用表、删掉了它们的键构造函数，扫描器也不再把字段读取
+/// 误认成同名函数调用（少了两个假模式）。下限取现值的八成。
+const int _kDynamicPrefKeyPatternsFloor = 24;
 
 /// 拼出来、却**不按键族登记**的动态键：运行时段是有限枚举或哈希，不是内容标识，名字形状
 /// 兜底在它们身上判不出别的结果（或者正是靠兜底才判对）。只减不增——新的动态键族一律登记成
