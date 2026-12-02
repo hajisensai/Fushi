@@ -538,7 +538,7 @@ final class MusicPluginStepWorker implements MusicPluginStepper {
       Future<({Map<String, Object?> out, Uint8List blob})> result,
     })
     request = _pending.open();
-    _send.send((id: request.id, handle: handle, ops: ops, blob: blob));
+    _send.send(_StepRequest(request.id, handle, ops, blob));
     return request.result;
   }
 
@@ -555,12 +555,12 @@ final class MusicPluginStepWorker implements MusicPluginStepper {
     final ReceivePort inbox = ReceivePort();
     replies.send(inbox.sendPort);
     inbox.listen((Object? raw) {
-      final (
-        :IsolateRequestId id,
-        :int handle,
-        :List<Map<String, Object?>> ops,
-        :TransferableTypedData blob,
-      ) = raw! as _StepRequest;
+      if (raw is! _StepRequest) {
+        // 宿主只发 [_StepRequest]：别的消息是程序错误，抛成未捕获错误让宿主经 onError 结束在等的
+        // step，不猜它的编号。
+        throw ArgumentError.value(raw, 'raw', 'not a _StepRequest');
+      }
+      final _StepRequest(:id, :handle, :ops, :blob) = raw;
       try {
         final ({Map<String, Object?> out, Uint8List blob}) r =
             MusicPluginNative.step(
@@ -582,9 +582,11 @@ final class MusicPluginStepWorker implements MusicPluginStepper {
 }
 
 /// 发给插件后台 isolate 的一次 step 请求（编号由 [PendingIsolateReplies.open] 发）。
-typedef _StepRequest = ({
-  IsolateRequestId id,
-  int handle,
-  List<Map<String, Object?>> ops,
-  TransferableTypedData blob,
-});
+final class _StepRequest {
+  const _StepRequest(this.id, this.handle, this.ops, this.blob);
+
+  final IsolateRequestId id;
+  final int handle;
+  final List<Map<String, Object?>> ops;
+  final TransferableTypedData blob;
+}

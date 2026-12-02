@@ -13,8 +13,10 @@
 ///   照样接不进 `on Exception`。
 /// - 不属于任何一条请求的 worker 级失败（启动失败、流式 worker 的流错误）走 [IsolateFailure]，
 ///   按信封类型区分，不占请求编号、不靠哨兵号。
-/// - 请求编号是 [IsolateRequestId]，只由 [PendingIsolateReplies.open] 发：字面量、手挑的常量号
-///   编不过。回信端口本身就是那条请求的单请求通道用 [IsolateSoleReply]，同样不占编号。
+/// - 请求编号是 [IsolateRequestId]，只由 [PendingIsolateReplies.open] 发：它是带私有构造函数的
+///   类，字面量、手挑的常量号编不过，把 `int` 转过去在运行期就失败。请求消息是字段声明成
+///   [IsolateRequestId] 的类，worker 按类收下、把编号原样交回。回信端口本身就是那条请求的单请求
+///   通道用 [IsolateSoleReply]，同样不占编号。
 /// - worker 死亡（spawn 时把 `onError` / `onExit` 挂到同一个端口）：宿主用 [isolateDeath] 把那条
 ///   消息变成错误，[PendingIsolateReplies.failAll] 让全部在等的请求以它结束。
 library;
@@ -24,16 +26,33 @@ import 'dart:isolate';
 
 /// 一条请求的编号：**只由 [PendingIsolateReplies.open] 发**。
 ///
-/// 表示类型是 `int`（同一 isolate 组里随消息原样过边界），但构造函数是库私有的：worker 一侧
-/// 只能把宿主发来的编号原样交回 [IsolateReply.sendValue] / [IsolateReply.sendError]，写不出
-/// 字面量或手挑的常量号（`-1` 当「整个 worker 失败」、`0` 当「唯一一条回信」这类哨兵）。
-/// worker 级失败走 [IsolateFailure]，单请求通道（回信端口本身就是那条请求）走
-/// [IsolateSoleReply]，都不占编号。
+/// 是一个类（不是表示类型为 `int` 的扩展类型），构造函数库私有：worker 一侧只能把宿主发来的
+/// 编号原样交回 [IsolateReply.sendValue] / [IsolateReply.sendError]，写不出字面量或手挑的常量号
+/// （`-1` 当「整个 worker 失败」、`0` 当「唯一一条回信」这类哨兵）。扩展类型的转换运行期只查
+/// `int`，`(-1 as Object) as IsolateRequestId`、`dynamic` 的隐式下转都能把一个 `int` 冒充成编号；
+/// 类的类型测试是真的，这些写法在运行期就以 `TypeError` 失败，伪造的编号走不到回信。
 ///
-/// worker 从消息里取回编号：用带类型的消息（字段声明成 [IsolateRequestId] 的类 / record），或把
-/// 收到的消息本身转成它。扩展类型的转换在运行期只查 `int`，把字面量 / 常量转过去编得过——
-/// `fushi/test/build/isolate_reply_alignment_guard_test.dart` 按语法树拦这种写法。
-extension type const IsolateRequestId._(int _value) {}
+/// 宿主发给 worker 的请求消息是**字段声明成 [IsolateRequestId] 的类**，worker 只按类收下（`is` /
+/// 对象模式），不对编号本身做类型转换；`fushi/test/build/isolate_reply_alignment_guard_test.dart`
+/// 拦 `as` / `is` / 模式里出现这个类型的写法。worker 级失败走 [IsolateFailure]，单请求通道（回信
+/// 端口本身就是那条请求）走 [IsolateSoleReply]，都不占编号。
+///
+/// 过 isolate 边界时消息会被复制，所以按编号值比较相等（[PendingIsolateReplies] 拿它当键）。
+final class IsolateRequestId {
+  const IsolateRequestId._(this._value);
+
+  final int _value;
+
+  @override
+  bool operator ==(Object other) =>
+      other is IsolateRequestId && other._value == _value;
+
+  @override
+  int get hashCode => _value.hashCode;
+
+  @override
+  String toString() => 'IsolateRequestId($_value)';
+}
 
 /// worker → 宿主的一封回信的成败与内容：带请求编号的 [IsolateReply]，或单请求通道的
 /// [IsolateSoleReply]。

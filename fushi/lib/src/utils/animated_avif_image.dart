@@ -500,7 +500,13 @@ class _AvifOpened {
 }
 
 /// 发给解码 isolate 的一条请求：编号（[PendingIsolateReplies.open] 发的）+ `[op, 参数…]`。
-typedef _AvifCommand = ({IsolateRequestId id, List<Object?> message});
+/// 编号字段声明成 [IsolateRequestId]：宿主只能填 open() 发的那个，worker 按类收下。
+final class _AvifRequest {
+  const _AvifRequest(this.id, this.message);
+
+  final IsolateRequestId id;
+  final List<Object?> message;
+}
 
 /// 让解码 isolate 关掉全部句柄并退出（不是请求，没有回信、不占编号）。
 final class _AvifExit {
@@ -530,7 +536,7 @@ class _AvifWorker {
 
   late final RawReceivePort _receive;
 
-  /// worker 的命令端口；就绪前的请求排在 [_queued] 里（[_AvifCommand] 或 [_AvifExit]）。
+  /// worker 的命令端口；就绪前的请求排在 [_queued] 里（[_AvifRequest] 或 [_AvifExit]）。
   SendPort? _commands;
   final List<Object> _queued = <Object>[];
   Object? _spawnError;
@@ -589,7 +595,7 @@ class _AvifWorker {
     if (spawnError != null) return Future<Object?>.error(spawnError);
     final ({IsolateRequestId id, Future<Object?> result}) request = _pending
         .open();
-    _send((id: request.id, message: message));
+    _send(_AvifRequest(request.id, message));
     return request.result;
   }
 
@@ -676,8 +682,12 @@ void _avifWorkerMain(SendPort reply) {
       port.close();
       return;
     }
-    final (id: IsolateRequestId id, message: List<Object?> m) =
-        message! as _AvifCommand;
+    if (message is! _AvifRequest) {
+      // 宿主只发 [_AvifRequest] / [_AvifExit]：别的消息是程序错误，抛成未捕获错误让宿主经
+      // onError 把在等的请求全部结束，不猜它的编号。
+      throw ArgumentError.value(message, 'message', 'not an _AvifRequest');
+    }
+    final _AvifRequest(:id, message: m) = message;
     final String op = m[0]! as String;
     Object? body;
     try {

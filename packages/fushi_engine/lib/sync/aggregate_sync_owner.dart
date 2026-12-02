@@ -126,7 +126,7 @@ final class AggregateSyncOwner {
     }
     final ({IsolateRequestId id, Future<Object?> result}) reply = _pending
         .open();
-    commands.send((reply.id, command));
+    commands.send(_OwnerRequest(reply.id, command));
     return (await reply.result) as R;
   }
 
@@ -171,6 +171,14 @@ final class AggregateSyncOwner {
   Isolate? get isolateForTesting => _isolate;
 }
 
+/// 发给所有者 isolate 的一条命令（编号由 [PendingIsolateReplies.open] 发）。
+final class _OwnerRequest {
+  const _OwnerRequest(this.id, this.command);
+
+  final IsolateRequestId id;
+  final AggregateOwnerCommand<Object?> command;
+}
+
 Future<void> _ownerMain((SendPort, FushiSharedConnection) args) async {
   final (SendPort replies, FushiSharedConnection connection) = args;
   final FushiDatabase db;
@@ -188,8 +196,12 @@ Future<void> _ownerMain((SendPort, FushiSharedConnection) args) async {
   try {
     await for (final Object? message in commands) {
       if (message == null) break; // close()
-      final (IsolateRequestId id, AggregateOwnerCommand<Object?> command) =
-          message as (IsolateRequestId, AggregateOwnerCommand<Object?>);
+      if (message is! _OwnerRequest) {
+        // 宿主只发 [_OwnerRequest] / null：别的消息是程序错误，抛出让所有者退出（宿主经 onExit
+        // 把在等的请求全部结束），不猜它的编号。
+        throw ArgumentError.value(message, 'message', 'not an _OwnerRequest');
+      }
+      final _OwnerRequest(:id, :command) = message;
       try {
         IsolateReply.sendValue(replies, id, await command(context));
       } catch (e, stack) {

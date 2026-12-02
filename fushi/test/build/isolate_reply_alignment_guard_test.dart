@@ -20,13 +20,13 @@
 //   恰好经同名方法互相「借」到共享回信时看不出来；
 // - 只看 worker 一侧有没有走到共享回信，不看宿主一侧端口是不是交给了 PendingIsolateReplies。
 //
-// 请求编号只由 `PendingIsolateReplies.open` 发：编号的类型 `IsolateRequestId` 构造函数库私有，
-// 字面量 / 手挑的常量号（`-1` 当「整个 worker 失败」、`0` 当「唯一一条回信」）直接编不过。
-// 类型挡不住的只有两条后门，由第二组用例按语法树拦：
-// - `as IsolateRequestId`（含 record 类型里的）：扩展类型的转换运行期只查 `int`，把字面量 / 常量
-//   转过去编得过；
-// - `IsolateReply.sendValue` / `sendError` 的编号实参写成字面量、常量或就地转换（`dynamic`
-//   隐式下转也走这条）。
+// 请求编号只由 `PendingIsolateReplies.open` 发：编号的类型 `IsolateRequestId` 是构造函数库私有
+// 的类，字面量 / 手挑的常量号（`-1` 当「整个 worker 失败」、`0` 当「唯一一条回信」）直接编不过，
+// 把 `int` 转过去（含 `dynamic` 隐式下转）运行期就以 `TypeError` 失败。带编号的请求消息一律是字段
+// 声明成 `IsolateRequestId` 的类，worker 按类收下（`is` / 对象模式不写编号的类型），编号原样交回。
+// 第二组用例按语法树把「对编号做类型转换 / 类型测试」整类判红：`as` / `is` / 模式 / `cast<…>()`
+// 里出现 `IsolateRequestId`（含提到它的 typedef、record 类型）一律红，不逐个枚举字面量、常量、
+// `?? -1`、局部变量中转这些形态——编号只该从 open() 来、从请求类的字段里取。
 // worker 级失败走 `IsolateFailure`，单请求通道（回信端口本身就是那条请求）走
 // `IsolateSoleReply`，都不占编号。
 import 'dart:io';
@@ -197,100 +197,78 @@ Map<String, String> _libSources() {
 /// 请求编号的类型名。
 const String _kRequestId = 'IsolateRequestId';
 
-/// [source] 里伪造请求编号的写法（`行号: 原文`）：
-/// - 目标类型含 [_kRequestId] 的 `as` 转换，被转的是字面量 / 常量（record 字面量逐字段看）；
-/// - `IsolateReply.sendValue` / `sendError` 的编号实参（第二个位置实参）是字面量 / 常量 /
-///   就地 `as` 转换。
+/// 定义请求编号的共享包：它自己的 `==` 里要测 `other is IsolateRequestId`，不扫。
+const String _kRequestIdOwner =
+    'packages/fushi_isolate_reply/lib/fushi_isolate_reply.dart';
+
+/// 按类型参数做转换的集合 / 流方法（`list.cast<IsolateRequestId>()` 与 `as` 同义）。
+const Set<String> _kCastingMethods = <String>{
+  'cast',
+  'castFrom',
+  'whereType',
+  'retype',
+};
+
+/// [source] 里对请求编号做类型转换 / 类型测试的地方（`行号: 原文`）：类型里提到
+/// [_kRequestId]（或本文件里提到它的 typedef，传递地算）的
+/// - `as` 转换、`is` / `is!` 测试；
+/// - 模式里写明的类型：变量模式（`IsolateRequestId id`）、通配（`IsolateRequestId _`）、转换模式
+///   （`x as IsolateRequestId`）、对象模式（`IsolateRequestId()`）；
+/// - `cast` / `castFrom` / `whereType` / `retype` 的类型实参。
 ///
-/// 「常量」= 本文件里的顶层变量、静态字段、`const` 局部变量（按名字认，不跨文件）。
-List<String> _forgedRequestIds(String source) {
+/// 编号只该从 `PendingIsolateReplies.open()` 来、从请求类的字段里原样取，这些写法一律不需要；
+/// 出现就是在把别处来的值认成编号，被转 / 被测的是什么（字面量、`?? -1`、局部变量）不再区分。
+List<String> _requestIdTypeTests(String source) {
   final String text = source.replaceAll('\r\n', '\n');
   final CompilationUnit unit = DartSource(text).unit;
-  final Set<String> constants = <String>{
-    for (final VariableDeclaration v in nodesOf<VariableDeclaration>(unit))
-      if (_isConstantDeclaration(v)) v.name.lexeme,
-  };
 
-  bool forged(Expression e, {required bool castIsForged}) {
-    final Expression x = e.unParenthesized;
-    return switch (x) {
-      IntegerLiteral() || DoubleLiteral() || NullLiteral() => true,
-      PrefixExpression(:final Expression operand) => forged(
-        operand,
-        castIsForged: castIsForged,
-      ),
-      PostfixExpression(:final Expression operand) => forged(
-        operand,
-        castIsForged: castIsForged,
-      ),
-      SimpleIdentifier(:final String name) => constants.contains(name),
-      // `Cls.kConst`：前缀是类型名（去掉前导 `_` 后首字母大写）才按静态常量认，`request.id`
-      // 这类实例成员不算。
-      PrefixedIdentifier(
-        :final SimpleIdentifier prefix,
-        :final SimpleIdentifier identifier,
-      ) =>
-        _isTypeName(prefix.name) && constants.contains(identifier.name),
-      RecordLiteral(:final NodeList<RecordLiteralField> fields) => fields.any(
-        (RecordLiteralField f) =>
-            forged(f.fieldExpression, castIsForged: castIsForged),
-      ),
-      AsExpression() => castIsForged,
-      _ => false,
-    };
-  }
-
-  // 编号类型与本文件里提到它的 typedef（`typedef _Msg = (IsolateRequestId, String);`）。
+  // 编号类型与本文件里提到它的 typedef（传递：`typedef _B = ({_A a});` 里的 `_A` 也算）。
   final Set<String> requestTypes = <String>{_kRequestId};
-  for (final GenericTypeAlias alias in nodesOf<GenericTypeAlias>(unit)) {
-    if (_mentionsAny(alias.type.toSource(), requestTypes)) {
-      requestTypes.add(alias.name.lexeme);
+  final List<GenericTypeAlias> aliases = nodesOf<GenericTypeAlias>(unit);
+  bool grew = true;
+  while (grew) {
+    grew = false;
+    for (final GenericTypeAlias alias in aliases) {
+      if (!requestTypes.contains(alias.name.lexeme) &&
+          _mentionsAny(alias.type.toSource(), requestTypes)) {
+        requestTypes.add(alias.name.lexeme);
+        grew = true;
+      }
     }
   }
+  bool mentions(AstNode? type) =>
+      type != null && _mentionsAny(type.toSource(), requestTypes);
 
   String at(AstNode node) =>
       '${unit.lineInfo.getLocation(node.offset).lineNumber}: ${node.toSource()}';
 
-  return <String>[
-    for (final AsExpression cast in nodesOf<AsExpression>(unit))
-      if (_mentionsAny(cast.type.toSource(), requestTypes) &&
-          forged(cast.expression, castIsForged: false))
-        at(cast),
-    for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
-      if (call.target case SimpleIdentifier(name: 'IsolateReply'))
-        if (const <String>{
-          'sendValue',
-          'sendError',
-        }.contains(call.methodName.name))
-          if (call.argumentList.arguments.length >= 2 &&
-              forged(
-                call.argumentList.arguments[1].argumentExpression,
-                castIsForged: true,
-              ))
-            at(call),
-  ];
+  final List<AstNode> hits = <AstNode>[
+    for (final AsExpression e in nodesOf<AsExpression>(unit))
+      if (mentions(e.type)) e,
+    for (final IsExpression e in nodesOf<IsExpression>(unit))
+      if (mentions(e.type)) e,
+    for (final CastPattern e in nodesOf<CastPattern>(unit))
+      if (mentions(e.type)) e,
+    for (final DeclaredVariablePattern e in nodesOf<DeclaredVariablePattern>(
+      unit,
+    ))
+      if (mentions(e.type)) e,
+    for (final WildcardPattern e in nodesOf<WildcardPattern>(unit))
+      if (mentions(e.type)) e,
+    for (final ObjectPattern e in nodesOf<ObjectPattern>(unit))
+      if (mentions(e.type)) e,
+    for (final MethodInvocation e in nodesOf<MethodInvocation>(unit))
+      if (_kCastingMethods.contains(e.methodName.name) &&
+          mentions(e.typeArguments))
+        e,
+  ]..sort((AstNode a, AstNode b) => a.offset.compareTo(b.offset));
+  return <String>[for (final AstNode node in hits) at(node)];
 }
 
 /// [type] 的原文里有没有 [names] 中的某个类型名（整词）。
 bool _mentionsAny(String type, Set<String> names) => RegExp(
   r'[A-Za-z0-9_$]+',
 ).allMatches(type).any((Match m) => names.contains(m[0]));
-
-/// `Foo` / `_Foo`：去掉前导 `_` 后首字母大写。
-bool _isTypeName(String name) {
-  final String bare = name.replaceFirst(RegExp(r'^_+'), '');
-  return bare.isNotEmpty && bare[0] != bare[0].toLowerCase();
-}
-
-/// 顶层变量、静态字段、`const` 局部变量。
-bool _isConstantDeclaration(VariableDeclaration v) {
-  final AstNode? list = v.parent;
-  if (list is! VariableDeclarationList) return false;
-  if (list.isConst) return true;
-  final AstNode? owner = list.parent;
-  return owner is TopLevelVariableDeclaration ||
-      (owner is FieldDeclaration && owner.isStatic);
-}
 
 void main() {
   test('判据自检：按 spawn 点判，同库第二个入口手写信封也红；经 helper 转手的不红', () {
@@ -466,66 +444,76 @@ class _Worker {
     }
   });
 
-  test('判据自检：伪造请求编号（字面量 / 常量 / 就地转换）红，open() 发的编号原样交回不红', () {
+  test('判据自检：对编号做类型转换 / 类型测试一律红（不分被转的是什么），按类收下不红', () {
     const String demo = r"""
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
-const int _kSole = 0;
+typedef _Msg = (IsolateRequestId, String);
+typedef _Wrapped = ({_Msg msg});
 
-class _Worker {
-  static const int failed = -1;
+final class _Req {
+  const _Req(this.id, this.op);
+  final IsolateRequestId id;
+  final String op;
 }
 
-typedef _Msg = (IsolateRequestId, String);
+void host(SendPort worker, ({IsolateRequestId id, Future<Object?> result}) r) {
+  // 宿主一侧：record 字面量里写 -1 编得过（send 收 Object?），但 worker 不按 record 收就到不了回信。
+  worker.send((id: -1, op: 'exit'));
+  worker.send(_Req(r.id, 'open'));
+}
 
-void worker(SendPort reply, Object? message, List<Object?> m, dynamic raw) {
-  // 反例：字面量 / 常量 / 就地转换。
-  IsolateReply.sendValue(reply, 0 as IsolateRequestId, null);
-  IsolateReply.sendError(reply, -1 as IsolateRequestId, e, s);
-  IsolateReply.sendValue(reply, _kSole as IsolateRequestId, null);
-  IsolateReply.sendError(reply, (_Worker.failed as IsolateRequestId), e, s);
-  final _Msg forged = (0, 'exit') as _Msg;
-  IsolateReply.sendValue(reply, raw as IsolateRequestId, null);
-  IsolateReply.sendValue(reply, _kSole, null);
-  // 正例：宿主发来的编号原样交回。
-  final IsolateRequestId id = message! as IsolateRequestId;
-  final (IsolateRequestId id2, String op) = message as _Msg;
-  final IsolateRequestId id3 = m[0]! as IsolateRequestId;
+void worker(SendPort reply, Object? message, List<Object?> m) {
+  // 反例：缺省给哨兵、局部变量中转、record / typedef、类型测试、模式、cast。
+  final IsolateRequestId a = (message as int? ?? -1) as IsolateRequestId;
+  final int raw = -1;
+  final IsolateRequestId b = raw as IsolateRequestId;
+  final (IsolateRequestId c, String op) = message! as _Msg;
+  final _Wrapped w = message as _Wrapped;
+  if (message is IsolateRequestId) IsolateReply.sendValue(reply, message, null);
+  if (message case (IsolateRequestId d, String _)) {}
+  if (message case (final e as IsolateRequestId, _)) {}
+  if (message case (IsolateRequestId _, 'x')) {}
+  final List<IsolateRequestId> ids = m.cast<IsolateRequestId>();
+  // 正例：按类收下，编号从字段里原样取。
+  if (message is! _Req) throw ArgumentError.value(message);
+  final _Req(:id, :op) = message;
   IsolateReply.sendValue(reply, id, null);
-  IsolateReply.sendError(reply, request.id, e, s);
+  IsolateReply.sendError(reply, message.id, e, s);
+  final ({IsolateRequestId id, Future<Object?> result}) opened = pending.open();
   IsolateFailure.send(reply, e, s);
-  // 注释里的 IsolateReply.sendValue(reply, 0 as IsolateRequestId, null) 不算。
+  // 注释里的 message as IsolateRequestId 不算。
 }
 """;
-    expect(_forgedRequestIds(demo), <String>[
-      '13: 0 as IsolateRequestId',
-      '14: -1 as IsolateRequestId',
-      '15: _kSole as IsolateRequestId',
-      '16: _Worker.failed as IsolateRequestId',
-      "17: (0, 'exit') as _Msg",
-      '13: IsolateReply.sendValue(reply, 0 as IsolateRequestId, null)',
-      '14: IsolateReply.sendError(reply, -1 as IsolateRequestId, e, s)',
-      '15: IsolateReply.sendValue(reply, _kSole as IsolateRequestId, null)',
-      '16: IsolateReply.sendError(reply, (_Worker.failed as IsolateRequestId), e, s)',
-      '18: IsolateReply.sendValue(reply, raw as IsolateRequestId, null)',
-      '19: IsolateReply.sendValue(reply, _kSole, null)',
+    expect(_requestIdTypeTests(demo), <String>[
+      '20: (message as int? ?? -1) as IsolateRequestId',
+      '22: raw as IsolateRequestId',
+      '23: IsolateRequestId c',
+      '23: message! as _Msg',
+      '24: message as _Wrapped',
+      '25: message is IsolateRequestId',
+      '26: IsolateRequestId d',
+      '27: final e as IsolateRequestId',
+      '28: IsolateRequestId _',
+      '29: m.cast<IsolateRequestId>()',
     ]);
   });
 
-  test('请求编号只由 PendingIsolateReplies.open 发：app 与各包里没有伪造的编号', () {
+  test('请求编号只由 PendingIsolateReplies.open 发：app 与各包里没有对编号的类型转换 / 测试', () {
     final Map<String, String> sources = _libSources();
-    final List<String> forged = <String>[
+    final List<String> hits = <String>[
       for (final MapEntry<String, String> e in sources.entries)
-        if (e.value.contains('IsolateReply') || e.value.contains(_kRequestId))
-          for (final String hit in _forgedRequestIds(e.value)) '${e.key}:$hit',
+        if (e.key != _kRequestIdOwner && e.value.contains(_kRequestId))
+          for (final String hit in _requestIdTypeTests(e.value))
+            '${e.key}:$hit',
     ];
     expect(
-      forged,
+      hits,
       isEmpty,
       reason:
-          '请求编号必须是 PendingIsolateReplies.open 发的那个，原样交回：不属于请求的失败走 '
-          'IsolateFailure，回信端口本身就是那条请求的单请求通道走 IsolateSoleReply，不要约定哨兵号。'
-          '\n${forged.join('\n')}',
+          '带编号的请求消息写成字段声明为 IsolateRequestId 的类，worker 用 is / 对象模式按类收下、'
+          '编号从字段原样交回；不要把别处来的值转成 / 测成编号。不属于请求的失败走 IsolateFailure，'
+          '回信端口本身就是那条请求的单请求通道走 IsolateSoleReply。\n${hits.join('\n')}',
     );
     // 规模哨兵：确实扫到了按编号回信的 worker。
     expect(

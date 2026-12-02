@@ -20,13 +20,20 @@ final class _Unsendable extends Error {
   String toString() => '_Unsendable: holds a port';
 }
 
+/// 发给 [_worker] 的一条请求：编号字段声明成 [IsolateRequestId]，宿主只能填 open() 发的那个。
+final class _Ask {
+  const _Ask(this.id, this.what);
+  final IsolateRequestId id;
+  final String what;
+}
+
 /// worker：按命令抛出 / 回结果。
 void _worker(SendPort host) {
   final ReceivePort inbox = ReceivePort();
   host.send(inbox.sendPort);
   inbox.listen((Object? raw) {
-    final (IsolateRequestId id, String what) =
-        raw! as (IsolateRequestId, String);
+    if (raw is! _Ask) throw ArgumentError.value(raw, 'raw', 'not an _Ask');
+    final _Ask(:id, :what) = raw;
     try {
       switch (what) {
         case 'value':
@@ -129,7 +136,7 @@ void main() {
 
   Future<Object?> ask(String what) {
     final ({IsolateRequestId id, Future<Object?> result}) r = pending.open();
-    worker.send((r.id, what));
+    worker.send(_Ask(r.id, what));
     return r.result;
   }
 
@@ -205,6 +212,42 @@ void main() {
     final ({IsolateRequestId id, Future<int> result}) r = typed.open();
     IsolateReply.sendValue(local.sendPort, r.id, <String, int>{'n': 1});
     await expectLater(r.result, throwsA(isA<TypeError>()));
+  });
+
+  group('请求编号伪造不出来（IsolateRequestId 是类，类型测试是真的）', () {
+    // 扩展类型时代这三条都能把一个 int 冒充成编号（转换运行期只查 int）；换成类以后在运行期
+    // 就失败，伪造的编号走不到 IsolateReply.sendValue / sendError。
+    final Object forged = -1;
+
+    test('int 转不成编号', () {
+      expect(forged is IsolateRequestId, isFalse);
+      expect(() => forged as IsolateRequestId, throwsA(isA<TypeError>()));
+    });
+
+    test('dynamic 的隐式下转同样失败', () {
+      final dynamic raw = forged;
+      expect(() {
+        final IsolateRequestId id = raw;
+        return id;
+      }, throwsA(isA<TypeError>()));
+    });
+
+    test('宿主发的 record 带 -1：按 record 类型收不下', () {
+      final Object message = (-1, 'value');
+      expect(message is (IsolateRequestId, String), isFalse);
+    });
+
+    test('过 isolate 边界复制后编号仍按值相等，回信对得上', () async {
+      final PendingIsolateReplies<int> p = PendingIsolateReplies<int>();
+      final ({IsolateRequestId id, Future<int> result}) r = p.open();
+      final IsolateRequestId id = r.id;
+      // 闭包连同捕获的编号被复制进新 isolate，再带回来：已经不是同一个对象。
+      final IsolateRequestId copied = await Isolate.run(() => id);
+      expect(identical(copied, id), isFalse);
+      expect(copied, r.id);
+      expect(copied.hashCode, r.id.hashCode);
+      expect(p.open().id, isNot(r.id));
+    });
   });
 
   group('IsolateSoleReply（单请求通道，不带编号）', () {

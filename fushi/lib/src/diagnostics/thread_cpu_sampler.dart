@@ -660,7 +660,7 @@ final class ThreadCpuWorker implements ThreadCpuSource {
     if (_closed) throw StateError('ThreadCpuWorker closed');
     final ({IsolateRequestId id, Future<List<ThreadCpuTime>> result}) request =
         _pending.open();
-    port.send(request.id);
+    port.send(_ThreadCpuRead(request.id));
     return request.result;
   }
 
@@ -697,14 +697,26 @@ final class ThreadCpuWorker implements ThreadCpuSource {
   }
 }
 
-/// 后台 isolate 入口：先回传自己的请求端口，之后每收到一个请求（编号）读一次，结果或原错误
-/// 对象经 [IsolateReply] 送回。
+/// 发给线程 CPU 采样 isolate 的一次读取（编号由 [PendingIsolateReplies.open] 发）。
+final class _ThreadCpuRead {
+  const _ThreadCpuRead(this.id);
+
+  final IsolateRequestId id;
+}
+
+/// 后台 isolate 入口：先回传自己的请求端口，之后每收到一个请求（[_ThreadCpuRead]）读一次，结果
+/// 或原错误对象经 [IsolateReply] 送回。
 void _threadCpuWorkerMain((SendPort, int?) args) {
   final (SendPort reply, int? uiThreadId) = args;
   final ReceivePort requests = ReceivePort();
   reply.send(requests.sendPort);
   requests.listen((Object? message) {
-    final IsolateRequestId id = message! as IsolateRequestId;
+    if (message is! _ThreadCpuRead) {
+      // 宿主只发 [_ThreadCpuRead]：别的消息是程序错误，抛成未捕获错误让宿主经 onError 结束在等的
+      // 读取，不猜它的编号。
+      throw ArgumentError.value(message, 'message', 'not a _ThreadCpuRead');
+    }
+    final IsolateRequestId id = message.id;
     try {
       IsolateReply.sendValue(
         reply,
