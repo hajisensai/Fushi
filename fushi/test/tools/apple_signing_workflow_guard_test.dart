@@ -18,6 +18,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 Directory _repoRoot() {
   var dir = Directory.current;
   for (var i = 0; i < 6; i++) {
@@ -103,10 +105,12 @@ void main() {
     // 上传步骤本身必须挂在门的输出上，不能是 always() 或无条件。签名 IPA 的构建走
     // `signed`（build_only 也签、不传），上传只认 `testflight`。
     expect(
-      RegExp(
-        r"- name: Upload to TestFlight\n\s+if: needs\.ios\.outputs\.testflight == 'true'",
-      ).hasMatch(content),
-      isTrue,
+      ciConditionSelection(
+        RegExp(
+          r'- name: Upload to TestFlight\n\s+if: (.*)\n',
+        ).firstMatch(content)?.group(1),
+      ),
+      "needs.ios.outputs.testflight == 'true'",
       reason: 'TestFlight 上传步骤必须由 ios job 的 testflight 输出把关',
     );
     expect(

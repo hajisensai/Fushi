@@ -82,9 +82,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Check Cloudflare credentials
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         id: guard
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -99,7 +101,7 @@ jobs:
 
       - name: Resolve target release
         id: target
-        if: steps.guard.outputs.ready == 'true' && github.event.inputs.bootstrap_empty_ledger != 'true'
+        if: ${{ !cancelled() && steps.guard.outcome == 'success' && steps.guard.outputs.ready == 'true' && github.event.inputs.bootstrap_empty_ledger != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_TAG: ${{ github.event.inputs.tag }}
@@ -218,7 +220,7 @@ jobs:
         run: npm install --ignore-scripts --no-save --package-lock=false wrangler@4.125.0
 
       - name: Bootstrap verified-empty R2 ledger
-        if: steps.guard.outputs.ready == 'true' && github.event.inputs.bootstrap_empty_ledger == 'true'
+        if: ${{ success() && steps.guard.outputs.ready == 'true' && github.event.inputs.bootstrap_empty_ledger == 'true' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -293,6 +295,7 @@ jobs:
           fi
 
       - name: Read current R2 ledger
+        id: ledger
         if: steps.guard.outputs.ready == 'true' && steps.target.outputs.skip == 'false' && github.event.inputs.bootstrap_empty_ledger != 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -307,7 +310,7 @@ jobs:
 
       - name: Plan bounded R2 mirror
         id: capacity
-        if: steps.guard.outputs.ready == 'true' && steps.target.outputs.skip == 'false'
+        if: ${{ !cancelled() && steps.manifest.outcome == 'success' && steps.ledger.outcome == 'success' && steps.guard.outputs.ready == 'true' && steps.target.outputs.skip == 'false' }}
         run: |
           set -euo pipefail
           node --test tool/r2_mirror_plan.test.mjs
@@ -331,7 +334,7 @@ jobs:
           echo "::warning::R2 镜像预计 ${PLANNED} bytes（保留 ${RETAINED} + 新增 ${INCOMING}），超过 ${MAX_BUCKET_BYTES} bytes 安全线；整次跳过，下载回退 GitHub。"
 
       - name: Prune old releases before uploading
-        if: steps.capacity.outputs.allowed == 'true'
+        if: ${{ success() && steps.capacity.outputs.allowed == 'true' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -346,7 +349,7 @@ jobs:
           fi
 
       - name: Upload assets and commit ledger
-        if: steps.capacity.outputs.allowed == 'true'
+        if: ${{ success() && steps.capacity.outputs.allowed == 'true' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart' as ci;
+
 /// 根 pubspec 用 path override 把打过补丁的第三方包指到 `.dart_tool/fushi_patched/`
 /// 下的链接，链接由 `bash ci/apply-patches.sh`（fushi/tool/patched_pub.dart）建。
 /// 所以 workspace 里**任何会解析依赖的命令**之前都必须先跑它：缺了解析直接报
@@ -685,7 +687,11 @@ CiStep _step(List<String> item) {
     final RegExpMatch? u = RegExp(r'^\s*uses:\s*(\S+)').firstMatch(l);
     if (u != null) uses = u.group(1);
     final RegExpMatch? c = RegExp(r'^\s*if:\s*(.*)$').firstMatch(l);
-    if (c != null) cond = c.group(1)!.trim();
+    // 只认 if 的「选择」部分：`!cancelled()` / `success()` /
+    // `steps.<id>.outcome == 'success'` 只管 job 内先后
+    // （tool/test_flow/ci_step_independence.dart），备补丁步与解析步点名同一条
+    // 先后链时仍是「同一个条件」。
+    if (c != null) cond = ci.ciConditionSelection(c.group(1)!.trim()) ?? '';
     final RegExpMatch? w = RegExp(
       r'^\s*working-directory:\s*(\S+)',
     ).firstMatch(l);

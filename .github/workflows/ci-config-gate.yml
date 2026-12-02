@@ -111,6 +111,7 @@ jobs:
         if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
         uses: ./.github/actions/host-test-libs
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        id: flutter
         if: ${{ !cancelled() }}
         with:
           flutter-version: '3.50.0'
@@ -118,18 +119,20 @@ jobs:
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache
+        id: pdfium
         if: ${{ !cancelled() }}
         with:
           purpose: test
       # 少数被选中的守卫会 import package:fushi 编 app 代码，需要与 main.yml 同样的补丁。
       - name: Patched pub packages + Flutter SDK patches (before pub get)
+        id: patches
         if: ${{ !cancelled() }}
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
       - name: Flutter pub get
         id: pubget
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.flutter.outcome == 'success' && steps.pdfium.outcome == 'success' && steps.patches.outcome == 'success' }}
         working-directory: fushi
         run: flutter pub get
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).

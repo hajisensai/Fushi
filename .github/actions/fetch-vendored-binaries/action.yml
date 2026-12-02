@@ -92,7 +92,7 @@ runs:
           find "$STORE_CACHE" -maxdepth 1 -type f \( -name '*.lock' -o -name '*.part*' \) -delete
         fi
     - name: Save vendored binaries to native artifact store
-      if: inputs.durable == 'true' && steps.restore.outputs.hit != 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
+      if: ${{ success() && inputs.durable == 'true' && steps.restore.outputs.hit != 'true' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
       uses: ./.github/actions/native-artifact-store
       with:
         mode: save

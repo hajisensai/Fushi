@@ -123,17 +123,23 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        id: flutter
         with:
           flutter-version: '3.50.0'
           cache: true
       - name: Build fushi_compute (macOS arm64 dylib)
+        id: compute
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         uses: ./.github/actions/setup-fushi-compute
       # Before any pub get in the workspace: the root pubspec overrides the patched
       # packages with links under .dart_tool/fushi_patched/ that this creates.
       - name: Patched pub packages + Flutter SDK patches (before pub get)
+        id: patches
         run: bash ci/apply-patches.sh
       - name: Subtitle native parity (arm64 digests)
+        if: ${{ !cancelled() && steps.compute.outcome == 'success' && steps.flutter.outcome == 'success' && steps.patches.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_audio
         run: |

@@ -56,6 +56,7 @@ jobs:
       SMOKE_URL: https://rank.fushi.moe/v1/health
     steps:
       - name: Checkout
+        id: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
@@ -65,14 +66,18 @@ jobs:
           node-version: '24'
 
       - name: Install dependencies
+        id: deps
         working-directory: services/leaderboard
         run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Test
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         working-directory: services/leaderboard
         run: npm test
 
       - name: Check Cloudflare credentials
+        id: creds
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -123,6 +128,7 @@ jobs:
 
       # 必须在 Deploy 之前：新 Worker 一上线就读新列 / 新表。迁移失败则不部署。
       - name: Apply D1 migrations
+        if: ${{ success() }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -134,6 +140,8 @@ jobs:
       # token 缺 zone 级「Workers Routes」权限时 Worker 已上线、整次部署却报红（BUG-3661）。
       # 拆成 versions upload（保留现有 secrets）+ versions deploy（100%，不碰触发器），触发器单独一步。
       - name: Deploy
+        id: deploy
+        if: ${{ success() }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -154,6 +162,7 @@ jobs:
       # 触发器（自定义域名 / crons / workers.dev）与 wrangler.toml 一致就不动；不一致或核不了才 triggers deploy，
       # 那一步仍需 zone 级「Workers Routes」权限，缺了照样报红——此时是真的有变更没生效。
       - name: Sync triggers
+        if: ${{ success() }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_WORKERS_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -170,6 +179,7 @@ jobs:
 
       # 公开健康端点（src/worker.js：GET /v1/health → {"ok":true}），只看状态码。
       - name: Smoke test
+        if: ${{ !cancelled() && steps.deploy.outcome == 'success' }}
         run: |
           set -euo pipefail
           status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 "$SMOKE_URL")"

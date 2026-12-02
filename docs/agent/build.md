@@ -684,9 +684,17 @@ Linux 静态 torrent bridge。规则：
 - 回放最近 80 个已合并 PR：72 个会触发主门，其中 50 个走快门、22 个走全量。
 - 守卫：`fushi/test/build/pr_tiered_gate_guard_test.dart`（两层互斥、判不出来一律全量、全量 pattern 是 R8 门的超集、合并后的全量兜底还在）。
 
-## 一个检查红了不吞别的检查（2026-12-02）
+## 一个检查红了不吞别的检查，红了绝不发布（2026-12-02）
 
-步骤不写 `if:` 是隐式 `success()`：前面任何一步红就跳过。PR #4776 的 `ci-config-gate.yml` guards job 里主机库构建先红，后面的 workflow 守卫被整步跳过，没登记进 pre-push 账本的新步骤带着红 CI 合进了 develop。所以**跑两个及以上检查（测试 / analyze / 守卫 / verify / smoke）的 job，每个检查步骤都写 `if: ${{ !cancelled() && steps.<它真正要的步骤>.outcome == 'success' && <原来的选择条件> }}`**，被检查依赖、又排在别的检查后面的准备 / 构建步骤同样写 `!cancelled() && …`；job 的最终红绿不变（任一步红 job 仍红）。条件写成单行、包 `${{ }}`。`!cancelled()` / `steps.<id>.outcome == 'success'` 只管 job 内先后，不算「选择条件」：pre-push 本机门照样能重现这种步骤的命令（`CiStep.selection`）。发布 / 部署 job（`release.yml` build、`release-desktop.yml`、`release-server.yml`、`native-cache-warm.yml` 等，`kCiPipelineJobs`）检查后面就是发布本身，豁免；PR 门不许豁免。判定器与规则 `fushi/tool/test_flow/ci_step_independence.dart`（`dart tool/test_flow/ci_step_independence.dart` 秒级列违规），守卫 `fushi/test/tools/ci_independent_checks_guard_test.dart`。
+步骤不写 `if:` 是隐式 `success()`：前面任何一步红就跳过。PR #4776 的 `ci-config-gate.yml` guards job 里主机库构建先红，后面的 workflow 守卫被整步跳过，没登记进 pre-push 账本的新步骤带着红 CI 合进了 develop。规则对**全部 workflow 的全部 job 与 `.github/actions/*` 的 composite action** 一视同仁，发布流水线不豁免：
+
+- **跑两个及以上检查的 job**，每个检查步骤写 `if: ${{ !cancelled() && steps.<它真正要的步骤>.outcome == 'success' && <原来的选择条件> }}`；被检查依赖、又排在别的检查后面的准备 / 构建步骤同样写 `!cancelled() && …`（缓存命中时跳过的构建写成 `(steps.x_build.outcome == 'success' || steps.x_store.outputs.hit == 'true')`）。
+- **有副作用的步骤**（发布 / 上传 release / 部署 / push / 写持久缓存或制品库 / 交给发布 job 下载的 artifact）显式写 `if: ${{ success() && <原条件> }}`：前面任何检查红了都不跑；只在 `failure()` 跑的回滚可以。不能靠隐式 `success()`，也不许 `always()` / `!cancelled()`。
+- 失败后照跑、又不是检查的步骤，要么有后面的步骤点名依赖它，要么只是记录本次运行（上传诊断 artifact / 打印 / 摘要）。`if` 里读的 `steps.<id>` 必须是本 job 前面真有的步骤。
+- job 的最终红绿不变（任一步红 job 仍红）。条件写成单行、包 `${{ }}`。`!cancelled()` / `always()` / `success()` / `steps.<id>.outcome == 'success'` 只管 job 内先后，不算「选择条件」：pre-push 本机门与按 `if` 断言的守卫读 `CiStep.selection`，不逐字比 `if` 字面量。
+- 「是不是检查 / 副作用」按步骤实际跑的命令认（`flutter test`、`verify_abi.sh`、`-RunTests`、`gh release`、`wrangler deploy`、`git push` …；composite action 按调用传的 inputs 看里面能跑到的步骤），名字只是补充；仓库自己的发布脚本靠文件名约定（`publish_*` / `deploy_*` / `upload_*` / `notarize_*` / `bump_*`）认，新写这类脚本照这个起名。
+
+判定器与规则 `fushi/tool/test_flow/ci_step_independence.dart`（`dart tool/test_flow/ci_step_independence.dart` 秒级列违规），守卫 `fushi/test/tools/ci_independent_checks_guard_test.dart`。
 
 ## PR 平台 job 的路径门（2026-09-30）
 

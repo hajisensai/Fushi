@@ -134,7 +134,7 @@ jobs:
       # 公开仓 60 天没有活动会停掉定时 workflow；每轮 auto 调一次 enable（已启用时是空操作）
       # 续期。失败不影响发布。
       - name: Keep the schedule alive
-        if: inputs.channel == 'auto'
+        if: ${{ success() && inputs.channel == 'auto' }}
         continue-on-error: true
         shell: bash
         env:
@@ -384,6 +384,7 @@ jobs:
       # dart build cli + 上面几件 .so 进 bundle/lib + onnxruntime（microsoft/onnxruntime 的
       # GitHub release 自 2026-11-17 起 404，脚本改走 NuGet、钉 sha256）。
       - name: Build fushi_server bundle
+        id: bundle_cli
         shell: bash
         run: bash packages/fushi_server/tool/build_linux_bundle.sh cli
       # 词典引擎 libfushidicts_ffi.so：服务端查词按 bin/../lib/ 定位、变形表按
@@ -401,6 +402,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends gcc-14 g++-14 libstdc++-14-dev
           g++-14 --version | head -n 1
       - name: Build and bundle fushidicts (Linux x64)
+        id: bundle_fushidicts
         shell: bash
         env:
           CC: gcc-14
@@ -413,17 +415,21 @@ jobs:
       - name: Set up fushi-anki-sync toolchain
         uses: ./.github/actions/setup-fushi-anki-sync
       - name: Build and bundle fushi-anki-sync
+        id: bundle_anki_sync
         shell: bash
         run: bash packages/fushi_server/tool/build_linux_bundle.sh anki-sync
       - name: Verify bundle contents
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' && steps.bundle_fushidicts.outcome == 'success' && steps.bundle_anki_sync.outcome == 'success' }}
         shell: bash
         run: bash packages/fushi_server/tool/build_linux_bundle.sh verify
       # README 声明的 glibc 基线（BUG-4843）：bundle 里每个 ELF（含 fushi-anki-sync、
       # onnxruntime、sqlite3 native asset）的最大 GLIBC_ 符号版本都不得超过它，超了不发版。
       - name: Verify glibc baseline of bundled ELFs
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' && steps.bundle_fushidicts.outcome == 'success' && steps.bundle_anki_sync.outcome == 'success' }}
         shell: bash
         run: bash .github/scripts/check_glibc_baseline.sh build/fushi_server_linux/bundle
       - name: Smoke (serve + embedded engine + models)
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -456,6 +462,7 @@ jobs:
       # 地址互拨，不依赖外网）：验的是要发出去的文件能 dlopen、与 Dart 绑定的 ABI 对得上。
       # 原生库是硬依赖：加载不了测试直接红，退出码就是判据。
       - name: fushi_p2p FFI tests against the bundled .so
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_p2p
         env:
@@ -467,6 +474,7 @@ jobs:
           dart test --reporter expanded
       # 同上：拿 bundle 里那一份 .so 跑 packages/fushi_srs 的真 FFI 测试。
       - name: fushi_fsrs FFI tests against the bundled .so
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_srs
         env:
@@ -478,6 +486,7 @@ jobs:
           dart test test/ffi_fsrs_engine_test.dart --reporter expanded
       # 同上：拿 bundle 里那一份 .so 跑 packages/fushi_compute 的整个 test 目录。
       - name: fushi_compute FFI tests against the bundled .so
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_compute
         env:
@@ -489,6 +498,7 @@ jobs:
           dart test --reporter expanded
       # 拿 bundle 里那一份 libfushi_rwkv.so 做 dlopen 冒烟（ABI 版本取自 src/lib.rs）。
       - name: fushi_rwkv smoke-load from the bundle (Linux)
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -523,6 +533,7 @@ jobs:
           tar -C stage -czf "build/release-artifacts/fushi_server-${VERSION}-${SEQ}-linux-x64.tar.gz" fushi_server
           ls -la build/release-artifacts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ success() }}
         with:
           name: fushi_server-linux-x64
           path: build/release-artifacts/*.tar.gz
@@ -635,6 +646,7 @@ jobs:
           powershell -ExecutionPolicy Bypass -File native/fushi_rwkv/build_windows_dll.ps1
           if ($LASTEXITCODE -ne 0) { throw "build_windows_dll.ps1 (fushi_rwkv) failed" }
       - name: Build fushi_server bundle
+        id: bundle_cli
         shell: pwsh
         run: |
           dart build cli --target packages/fushi_server/bin/fushi_server.dart --output build/fushi_server_win
@@ -691,6 +703,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File native/fushi_anki_sync/build.ps1 -InstallDirectory "$PWD\build\fushi_server_win\bundle\bin"
           if ($LASTEXITCODE -ne 0) { throw "fushi_anki_sync build.ps1 failed ($LASTEXITCODE)" }
       - name: Smoke (serve + embedded engine)
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' }}
         shell: pwsh
         run: |
           $cfg = "$env:RUNNER_TEMP/smoke"
@@ -723,6 +736,7 @@ jobs:
           }
       # 同 linux job：拿 bundle 里那一份 DLL 跑真隧道测试（加载不了直接红）。
       - name: fushi_p2p FFI tests against the bundled DLL
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_p2p
         env:
@@ -733,6 +747,7 @@ jobs:
           dart pub get
           dart test --reporter expanded
       - name: fushi_fsrs FFI tests against the bundled DLL
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_srs
         env:
@@ -744,6 +759,7 @@ jobs:
           dart test test/ffi_fsrs_engine_test.dart --reporter expanded
       # 同上：拿 bundle 里那一份 DLL 跑 packages/fushi_compute 的整个 test 目录。
       - name: fushi_compute FFI tests against the bundled DLL
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_compute
         env:
@@ -755,6 +771,7 @@ jobs:
           dart test --reporter expanded
       # 拿 bundle 里那一份 fushi_rwkv.dll 做 dlopen 冒烟（ABI 版本取自 src/lib.rs）。
       - name: fushi_rwkv smoke-load from the bundle (Windows)
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -789,6 +806,7 @@ jobs:
           Compress-Archive -Path stage/fushi_server -DestinationPath "build/release-artifacts/fushi_server-$env:VERSION-$env:SEQ-windows-x64.zip" -Force
           Get-ChildItem build/release-artifacts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ success() }}
         with:
           name: fushi_server-windows-x64
           path: build/release-artifacts/*.zip
@@ -815,6 +833,7 @@ jobs:
       - name: List assets
         run: ls -la release-artifacts
       - name: Publish GitHub Release
+        if: ${{ success() }}
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: ${{ needs.channel.outputs.tag }}
@@ -831,7 +850,7 @@ jobs:
       # 滚动 debug release 每次只留这一轮的两个包：新包先传上去，再删旧序号的，
       # 中途失败也不会出现「release 里一个包都没有」的窗口。
       - name: Drop superseded debug assets
-        if: needs.channel.outputs.channel == 'debug'
+        if: ${{ success() && needs.channel.outputs.channel == 'debug' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -904,6 +923,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Push
+        if: ${{ success() }}
         shell: bash
         env:
           IMAGE: ${{ steps.build.outputs.image }}

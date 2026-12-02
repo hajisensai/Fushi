@@ -25,6 +25,7 @@ class CiStep {
     this.condition,
     this.continueOnError = false,
     this.env = const <String, String>{},
+    this.inputs = const <String, String>{},
   });
 
   /// The step's `name:`, or `run: <first line>` / `uses: <action>` for an
@@ -52,6 +53,9 @@ class CiStep {
 
   /// The step's `if:` as written; null when it has none.
   final String? condition;
+
+  /// A `uses:` step's `with:` inputs (one level, as written).
+  final Map<String, String> inputs;
 
   /// `continue-on-error: true`: its failure does not fail the job.
   final bool continueOnError;
@@ -108,10 +112,10 @@ List<String> ciConditionConjuncts(String condition) {
 }
 
 /// A conjunct that only orders a step after others of its job: it runs
-/// after an earlier failure (`!cancelled()`, `always()`) and only once the
-/// steps it needs succeeded.
+/// after an earlier failure (`!cancelled()`, `always()`) or only when all of
+/// them succeeded (`success()`), and only once the steps it needs succeeded.
 final RegExp kCiRunOrderConjunct = RegExp(
-  r"^(!cancelled\(\)|always\(\)|steps\.[A-Za-z0-9_-]+\.(outcome|conclusion) == 'success')$",
+  r"^(!cancelled\(\)|always\(\)|success\(\)|steps\.[A-Za-z0-9_-]+\.(outcome|conclusion) == 'success')$",
 );
 
 /// [condition] without its run-order conjuncts ([kCiRunOrderConjunct]);
@@ -127,9 +131,17 @@ String? ciConditionSelection(String? condition) {
 
 /// One job of a workflow.
 class CiJob {
-  const CiJob(this.id, this.sequence, {this.runsOn});
+  const CiJob(
+    this.id,
+    this.sequence, {
+    this.runsOn,
+    this.inputDefaults = const <String, String>{},
+  });
 
   final String id;
+
+  /// For a composite action: its `inputs.<name>.default` values.
+  final Map<String, String> inputDefaults;
 
   /// The job's `runs-on:` as written (`windows-latest`, `${{ matrix.os }}`);
   /// null for a job that calls another workflow.
@@ -230,6 +242,52 @@ RegExp ciPathGlob(String glob) {
   return RegExp(out.toString());
 }
 
+/// The steps of a composite action (`runs.steps` of an action.yml) as a job
+/// whose id is [name]; a job without steps for any other kind of action.
+CiJob parseCiCompositeAction(String name, String text) {
+  final List<String> lines = text.replaceAll('\r\n', '\n').split('\n');
+  final int runs = lines.indexWhere((String l) => l.trimRight() == 'runs:');
+  if (runs < 0) return CiJob(name, const <CiStep>[]);
+  final Map<String, String> defaults = <String, String>{};
+  final int inputs = lines.indexWhere((String l) => l.trimRight() == 'inputs:');
+  if (inputs >= 0) {
+    final List<String> body = _block(lines, inputs);
+    for (int i = 0; i < body.length; i++) {
+      if (_indent(body[i]) != 2) continue;
+      final String key = body[i].trim();
+      final String value = _map(body, i, comments: true)['default'] ?? '';
+      defaults[key.substring(0, key.length - 1)] = value;
+    }
+  }
+  return CiJob(
+    name,
+    inputDefaults: defaults,
+    _steps(
+      <String>[lines[runs], ..._block(lines, runs)],
+      const _RunScope(),
+      stepsKey: '  steps:',
+    ),
+  );
+}
+
+/// Every composite action under [repoRoot]/.github/actions, by directory
+/// name (`./.github/actions/<name>`).
+Map<String, CiJob> readCiCompositeActions(String repoRoot) {
+  final Directory dir = Directory('$repoRoot/.github/actions');
+  final List<Directory> dirs = dir.listSync().whereType<Directory>().toList()
+    ..sort((Directory a, Directory b) => a.path.compareTo(b.path));
+  return <String, CiJob>{
+    for (final Directory d in dirs)
+      if (File('${d.path}/action.yml').existsSync())
+        d.uri.pathSegments
+            .where((String p) => p.isNotEmpty)
+            .last: parseCiCompositeAction(
+          d.uri.pathSegments.where((String p) => p.isNotEmpty).last,
+          File('${d.path}/action.yml').readAsStringSync(),
+        ),
+  };
+}
+
 /// Every workflow under [repoRoot]/.github/workflows, by file name.
 Map<String, CiWorkflow> readCiWorkflows(String repoRoot) {
   final Directory dir = Directory('$repoRoot/.github/workflows');
@@ -255,9 +313,16 @@ bool _blank(String line) =>
     line.trim().isEmpty || line.trimLeft().startsWith('#');
 
 /// A scalar with a trailing ` # comment` removed, unquoted.
+/// A scalar as written, without a trailing ` # comment` (a quoted scalar
+/// keeps what is inside its quotes).
 String _value(String value) {
-  final int comment = value.indexOf(' #');
-  return _unquote(comment < 0 ? value : value.substring(0, comment));
+  final String v = value.trim();
+  if (v.startsWith("'") || v.startsWith('"')) {
+    final int close = v.indexOf(v[0], 1);
+    if (close > 0) return v.substring(1, close);
+  }
+  final int comment = v.indexOf(' #');
+  return (comment < 0 ? v : v.substring(0, comment)).trim();
 }
 
 String _unquote(String value) {
@@ -302,16 +367,18 @@ List<String> _list(List<String> lines, int at) {
 
 /// A `KEY: value` map: the lines of the block under `lines[at]` that are one
 /// level deeper than it.
-Map<String, String> _map(List<String> lines, int at) {
+/// [comments]: drop trailing ` # comment`s ([_value]); `env:` keeps the
+/// value as written.
+Map<String, String> _map(List<String> lines, int at, {bool comments = false}) {
   final List<String> body = _block(lines, at);
   if (body.isEmpty) return const <String, String>{};
   final int indent = _indent(body.first);
   return <String, String>{
     for (final String line in body)
       if (_indent(line) == indent && line.contains(':'))
-        line.substring(0, line.indexOf(':')).trim(): _unquote(
-          line.substring(line.indexOf(':') + 1),
-        ),
+        line.substring(0, line.indexOf(':')).trim(): (comments
+            ? _value
+            : _unquote)(line.substring(line.indexOf(':') + 1)),
   };
 }
 
@@ -435,10 +502,12 @@ CiWorkflow parseCiWorkflow(String file, String text) {
   );
 }
 
-List<CiStep> _steps(List<String> job, _RunScope scope) {
-  final int stepsAt = job.indexWhere(
-    (String l) => RegExp(r'^    steps:\s*$').hasMatch(l),
-  );
+List<CiStep> _steps(
+  List<String> job,
+  _RunScope scope, {
+  String stepsKey = '    steps:',
+}) {
+  final int stepsAt = job.indexWhere((String l) => l.trimRight() == stepsKey);
   if (stepsAt < 0 || stepsAt + 1 >= job.length) return const <CiStep>[];
   // The list's dashes sit either deeper than `steps:` or at its own column
   // (main.yml); both are YAML for the same list.
@@ -471,6 +540,7 @@ List<CiStep> _steps(List<String> job, _RunScope scope) {
     String? workingDirectory;
     bool continueOnError = false;
     Map<String, String> env = const <String, String>{};
+    Map<String, String> inputs = const <String, String>{};
     for (int j = 0; j < step.length; j++) {
       if (_indent(step[j]) != dash + 2) continue;
       final String key = step[j].trim();
@@ -486,6 +556,7 @@ List<CiStep> _steps(List<String> job, _RunScope scope) {
         workingDirectory = _unquote(key.substring(18));
       }
       if (key.startsWith('env:')) env = _map(step, j);
+      if (key.startsWith('with:')) inputs = _map(step, j, comments: true);
       if (key.startsWith('run:')) {
         final String inline = key.substring(4).trim();
         script = RegExp(r'^[|>][+-]?$').hasMatch(inline)
@@ -511,6 +582,7 @@ List<CiStep> _steps(List<String> job, _RunScope scope) {
         condition: condition,
         continueOnError: continueOnError,
         env: own.env,
+        inputs: inputs,
       ),
     );
   }

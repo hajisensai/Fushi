@@ -163,10 +163,13 @@ jobs:
 
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      id: checkout
       with:
         fetch-depth: 0
     # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
     - name: Fetch vendored binaries
+      id: vendored
+      if: ${{ success() }}
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: android
@@ -187,21 +190,28 @@ jobs:
       run: bash tool/publish_debug_pulse.sh
 
     - name: Validate unified release policy
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       shell: pwsh
       run: ./tool/check_release_policy.ps1
 
     - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      id: setup_java
+      if: ${{ !cancelled() }}
       with:
         distribution: 'zulu'
         java-version: '21'
 
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      id: setup_flutter
+      if: ${{ !cancelled() }}
       with:
         flutter-version: '3.50.0'
         cache: true
     # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
     # runner; restore it so a release-asset hiccup cannot fail the build.
     - uses: ./.github/actions/pdfium-hook-cache
+      id: pdfium_cache
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       with:
         purpose: android
 
@@ -210,6 +220,7 @@ jobs:
     # 会把它解析成不存在的 fushi/tool/（exit 127，自动发布恢复当天首跑即红）。
     - name: Resolve Android release channel
       id: channel
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       shell: bash
       env:
         INPUT_CHANNEL: ${{ github.event.inputs.channel }}
@@ -459,12 +470,14 @@ jobs:
         } >> "$GITHUB_OUTPUT"
 
     - name: Decode keystore
-      if: steps.channel.outputs.needs_release_keystore == 'true'
+      id: keystore
+      if: ${{ !cancelled() && steps.channel.outcome == 'success' && steps.channel.outputs.needs_release_keystore == 'true' }}
       run: |
         echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > fushi/android/fushi-release.jks
 
     - name: Create key.properties
-      if: steps.channel.outputs.needs_release_keystore == 'true'
+      id: key_properties
+      if: ${{ !cancelled() && steps.keystore.outcome == 'success' && steps.channel.outputs.needs_release_keystore == 'true' }}
       working-directory: fushi/android
       run: |
         cat > key.properties <<EOF
@@ -475,6 +488,8 @@ jobs:
         EOF
 
     - name: Remove local proxy from gradle.properties
+      id: strip_gradle_proxy
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       working-directory: fushi/android
       run: |
         sed -i '/systemProp\.http\.proxyHost/d' gradle.properties
@@ -487,6 +502,8 @@ jobs:
     # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
     # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
     - name: Provide baked-in secret stubs
+      id: baked_secrets
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       uses: ./.github/actions/provide-baked-secrets
       with:
         google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
@@ -504,6 +521,8 @@ jobs:
     # 两条各 2.7 GB 的缓存。理由见 docs/agent/build.md 的「CI 缓存配额」，守卫见
     # fushi/test/build/workflow_cache_quota_guard_test.dart。
     - name: Cache Gradle caches
+      id: gradle_cache
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |
@@ -515,21 +534,29 @@ jobs:
           ${{ runner.os }}-gradle-v2-
 
     - name: Remove aliyun mirrors from gradle files
+      id: strip_aliyun_mirrors
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       working-directory: fushi/android
       run: |
         sed -i "/maven.*aliyun/d" build.gradle
         sed -i "/maven.*aliyun/d" settings.gradle
 
     - name: Patched pub packages + Flutter SDK patches (before pub get)
+      id: pub_patches
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_flutter.outcome == 'success' }}
       run: |
         chmod +x ci/apply-patches.sh
         bash ci/apply-patches.sh
     - name: Flutter pub get
+      id: pubget
+      if: ${{ !cancelled() && steps.pub_patches.outcome == 'success' }}
       working-directory: fushi
       run: flutter pub get
 
     # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
     - name: Generate i18n
+      id: i18n
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
       uses: ./.github/actions/gen-i18n
 
     # 内置 libtorrent 引擎的 Android .so：vcpkg 交叉编 libtorrent + bridge，产物落
@@ -547,7 +574,7 @@ jobs:
     # 「新镜像上线那一次必然冷编」的高危外网取件。
     - name: Resolve vcpkg cache identity
       id: vcpkg_cache_id
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       shell: bash
       run: |
         image="${ImageVersion:-unknown-image}"
@@ -570,7 +597,7 @@ jobs:
     # 任何 miss（没有、过期、非可信来源、SHA256SUMS 不符、下载失败）都回落到现编。
     - name: Resolve native artifact store names (Android)
       id: native_store
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       # 名字配方只在 .github/actions/native-store-names/names.sh 写一次（与桌面 / PR 各端
       # 同源；Rust / cargo-ndk 钉版也从这里读），守卫 native_store_names_single_source_guard。
       uses: ./.github/actions/native-store-names
@@ -578,14 +605,15 @@ jobs:
         platform: android
     - name: Restore libtorrent Android .so from native artifact store
       id: torrent_store
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && steps.native_store.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       uses: ./.github/actions/native-artifact-store
       with:
         mode: restore
         name: ${{ steps.native_store.outputs.torrent }}
         path: native/fushi_torrent/prebuilt/android
     - name: Cache vcpkg source distfiles (libtorrent android)
-      if: ${{ (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' }}
+      id: vcpkg_downloads_cache
+      if: ${{ !cancelled() && steps.vcpkg_cache_id.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' }}
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |
@@ -595,7 +623,8 @@ jobs:
         restore-keys: |
           ${{ runner.os }}-vcpkg-downloads-libtorrent-android-v1-
     - name: Cache vcpkg binary archives (libtorrent android)
-      if: ${{ (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' }}
+      id: vcpkg_archives_cache
+      if: ${{ !cancelled() && steps.vcpkg_cache_id.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' }}
       uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ~/.cache/vcpkg/archives
@@ -607,7 +636,8 @@ jobs:
         restore-keys: |
           ${{ runner.os }}-vcpkg-libtorrent-arm64-android-v2-${{ steps.vcpkg_cache_id.outputs.image }}
     - name: Build embedded libtorrent Android .so (vcpkg)
-      if: ${{ (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' }}
+      id: torrent_build
+      if: ${{ !cancelled() && steps.vcpkg_downloads_cache.outcome == 'success' && steps.vcpkg_archives_cache.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' }}
       timeout-minutes: 90
       shell: bash
       env:
@@ -621,7 +651,7 @@ jobs:
     # 恢复来的件只核过 SHA256SUMS（= 与存入时逐字节一致），这里再验它确实是我们要的
     # 东西——在、导出头文件声明的每个 ht_* 符号、AArch64、LOAD 段 16KB 对齐。
     - name: Verify libtorrent Android .so
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       shell: bash
       run: |
         set -euo pipefail
@@ -650,7 +680,7 @@ jobs:
         fi
         ls -lh "$so"
     - name: Save libtorrent Android .so to native artifact store
-      if: ${{ (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' }}
+      if: ${{ success() && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' }}
       continue-on-error: true
       uses: ./.github/actions/native-artifact-store
       with:
@@ -669,31 +699,35 @@ jobs:
     # 持久库命中时 Rust 工具链 / rust-cache / cargo-ndk 一概不装（名字里已钉它们的版本）。
     - name: Restore fushi_p2p Android .so from native artifact store
       id: p2p_store
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && steps.native_store.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       uses: ./.github/actions/native-artifact-store
       with:
         mode: restore
         name: ${{ steps.native_store.outputs.p2p }}
         path: native/fushi_p2p/prebuilt/android
     - name: Set up Rust (fushi_p2p, Android targets)
-      if: ${{ (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
+      id: p2p_rust
+      if: ${{ !cancelled() && steps.native_store.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
       uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
       with:
         toolchain: ${{ steps.native_store.outputs.p2p_rust }}
         targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
     - name: Cache Rust build (fushi_p2p)
-      if: ${{ (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
+      id: p2p_rust_cache
+      if: ${{ !cancelled() && steps.p2p_rust.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: native/fushi_p2p -> target
         key: fushi-p2p-android
     - name: Install cargo-ndk
-      if: ${{ (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
+      id: p2p_cargo_ndk
+      if: ${{ !cancelled() && steps.native_store.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
       uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
       with:
         tool: cargo-ndk@${{ steps.native_store.outputs.cargo_ndk }}
     - name: Build fushi_p2p Android .so (cargo-ndk)
-      if: ${{ (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
+      id: p2p_build
+      if: ${{ !cancelled() && steps.p2p_rust.outcome == 'success' && steps.p2p_rust_cache.outcome == 'success' && steps.p2p_cargo_ndk.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
       timeout-minutes: 45
       shell: bash
       run: |
@@ -701,7 +735,7 @@ jobs:
         bash native/fushi_p2p/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
     # 现编与恢复共用：每个 ABI 的 .so 都要导出 Dart 绑定 lookup 的全部 fp2p_* 符号。
     - name: Verify fushi_p2p Android .so
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.p2p_build.outcome == 'success' || steps.p2p_store.outputs.hit == 'true') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       shell: bash
       run: |
         set -euo pipefail
@@ -711,7 +745,7 @@ jobs:
           bash native/fushi_p2p/verify_abi.sh "native/fushi_p2p/prebuilt/android/$abi/libfushi_p2p.so" "$nm_bin"
         done
     - name: Save fushi_p2p Android .so to native artifact store
-      if: ${{ (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
+      if: ${{ success() && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
       continue-on-error: true
       uses: ./.github/actions/native-artifact-store
       with:
@@ -729,24 +763,28 @@ jobs:
     # rust-cache。fushi_p2p 持久库命中时它那组 Rust / cargo-ndk 安装步骤被跳过，所以这里
     # 无条件再装一次（同版本，幂等）。
     - name: Set up Rust (fushi_fsrs, Android targets)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: fsrs_rust
+      if: ${{ !cancelled() && steps.native_store.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
       with:
         toolchain: ${{ steps.native_store.outputs.p2p_rust }}
         targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
     - name: Cache Rust build (fushi_fsrs)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: fsrs_rust_cache
+      if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: native/fushi_fsrs -> target
         key: fushi-fsrs-android
     - name: Install cargo-ndk (fushi_fsrs)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: fsrs_cargo_ndk
+      if: ${{ !cancelled() && steps.native_store.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
       with:
         tool: cargo-ndk@${{ steps.native_store.outputs.cargo_ndk }}
     - name: Build fushi_fsrs Android .so (cargo-ndk)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: fsrs_build
+      if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' && steps.fsrs_rust_cache.outcome == 'success' && steps.fsrs_cargo_ndk.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       timeout-minutes: 45
       shell: bash
       run: |
@@ -754,7 +792,7 @@ jobs:
         bash native/fushi_fsrs/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
     # 每个 ABI 的 .so：ELF 架构对得上，且导出 Dart 绑定 lookup 的全部 ffsrs_* 符号。
     - name: Verify fushi_fsrs Android .so
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && steps.fsrs_build.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       shell: bash
       run: |
         set -euo pipefail
@@ -782,24 +820,28 @@ jobs:
     # rust-cache。fushi_p2p 持久库命中时它那组 Rust / cargo-ndk 安装步骤被跳过，所以这里
     # 无条件再装一次（同版本，幂等）。
     - name: Set up Rust (fushi_web_core, Android targets)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: web_core_rust
+      if: ${{ !cancelled() && steps.native_store.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
       with:
         toolchain: ${{ steps.native_store.outputs.p2p_rust }}
         targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
     - name: Cache Rust build (fushi_web_core)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: web_core_rust_cache
+      if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: native/fushi_web_core -> target
         key: fushi-web-core-android
     - name: Install cargo-ndk (fushi_web_core)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: web_core_cargo_ndk
+      if: ${{ !cancelled() && steps.native_store.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
       with:
         tool: cargo-ndk@${{ steps.native_store.outputs.cargo_ndk }}
     - name: Build fushi_web_core Android .so (cargo-ndk)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: web_core_build
+      if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' && steps.web_core_rust_cache.outcome == 'success' && steps.web_core_cargo_ndk.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       timeout-minutes: 45
       shell: bash
       run: |
@@ -807,7 +849,7 @@ jobs:
         bash native/fushi_web_core/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
     # 每个 ABI 的 .so：ELF 架构对得上，且导出 Dart 绑定 lookup 的全部 fwc_* 符号。
     - name: Verify fushi_web_core Android .so
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && steps.web_core_build.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       shell: bash
       run: |
         set -euo pipefail
@@ -832,13 +874,15 @@ jobs:
     # 核对 APK 里确有 libfushi_compute.so。不进原生产物持久库，只靠 rust-cache。Rust /
     # cargo-ndk 已由 fushi_fsrs 那组无条件装好，这里不再重复安装。
     - name: Cache Rust build (fushi_compute)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: compute_rust_cache
+      if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: native/fushi_compute -> target
         key: fushi-compute-android
     - name: Build fushi_compute Android .so (cargo-ndk)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: compute_build
+      if: ${{ !cancelled() && steps.compute_rust_cache.outcome == 'success' && steps.fsrs_rust.outcome == 'success' && steps.fsrs_cargo_ndk.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       timeout-minutes: 45
       shell: bash
       run: |
@@ -846,7 +890,7 @@ jobs:
         bash native/fushi_compute/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
     # 每个 ABI 的 .so：ELF 架构对得上，且导出 Dart 绑定 lookup 的全部 ffc_* 符号。
     - name: Verify fushi_compute Android .so
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && steps.compute_build.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       shell: bash
       run: |
         set -euo pipefail
@@ -869,13 +913,15 @@ jobs:
     # fushi_compute 同一口径——cargo-ndk 三个 ABI，产物落 native/fushi_rwkv/prebuilt/android/<abi>/，
     # build.gradle 的 checkFushiNativeLibs 缺 ABI 即失败；出包后逐 ABI 核对 APK 里确有 libfushi_rwkv.so。
     - name: Cache Rust build (fushi_rwkv)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: rwkv_rust_cache
+      if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: native/fushi_rwkv -> target
         key: fushi-rwkv-android
     - name: Build fushi_rwkv Android .so (cargo-ndk)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: rwkv_build
+      if: ${{ !cancelled() && steps.rwkv_rust_cache.outcome == 'success' && steps.fsrs_rust.outcome == 'success' && steps.fsrs_cargo_ndk.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       timeout-minutes: 45
       shell: bash
       run: |
@@ -883,7 +929,8 @@ jobs:
         bash native/fushi_rwkv/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
     # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
     - name: Build fushi_music Android .so (cargo-ndk)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: music_build
+      if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' && steps.fsrs_cargo_ndk.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       timeout-minutes: 45
       shell: bash
       run: |
@@ -891,7 +938,8 @@ jobs:
         bash native/fushi_music/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
     # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_corpus 同一口径。
     - name: Build fushi_corpus Android .so (cargo-ndk)
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      id: corpus_build
+      if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' && steps.fsrs_cargo_ndk.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       timeout-minutes: 45
       shell: bash
       run: |
@@ -899,7 +947,7 @@ jobs:
         bash native/fushi_corpus/build_android_so.sh "$ANDROID_NDK_LATEST_HOME" arm64-v8a armeabi-v7a x86_64
     # 每个 ABI 的 .so：ELF 架构对得上，且导出全部 frwkv_* 符号（src/ 声明 ∪ Dart 绑定 lookup）。
     - name: Verify fushi_rwkv Android .so
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && steps.rwkv_build.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       shell: bash
       run: |
         set -euo pipefail
@@ -919,7 +967,7 @@ jobs:
         done
     # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
     - name: Verify fushi_music Android .so
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && steps.music_build.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       shell: bash
       run: |
         set -euo pipefail
@@ -939,7 +987,7 @@ jobs:
         done
     # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_corpus 同一口径。
     - name: Verify fushi_corpus Android .so
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && steps.corpus_build.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       shell: bash
       run: |
         set -euo pipefail
@@ -970,7 +1018,7 @@ jobs:
     # The workflow_dispatch skip_tests input now governs whether the `tests` job
     # runs (see its job-level `if`), keeping the manual fast-release path intact.
     - name: Collect Android release build diagnostics
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1000,7 +1048,8 @@ jobs:
         echo "::endgroup::"
 
     - name: Build debug APK
-      if: steps.channel.outputs.build_debug_apk == 'true'
+      id: debug_apk
+      if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.setup_java.outcome == 'success' && steps.pdfium_cache.outcome == 'success' && steps.strip_gradle_proxy.outcome == 'success' && steps.baked_secrets.outcome == 'success' && steps.gradle_cache.outcome == 'success' && steps.strip_aliyun_mirrors.outcome == 'success' && steps.i18n.outcome == 'success' && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && (steps.p2p_build.outcome == 'success' || steps.p2p_store.outputs.hit == 'true') && steps.fsrs_build.outcome == 'success' && steps.web_core_build.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' && steps.music_build.outcome == 'success' && steps.corpus_build.outcome == 'success' && steps.channel.outputs.build_debug_apk == 'true' }}
       working-directory: fushi
       timeout-minutes: 20
       shell: bash
@@ -1012,7 +1061,8 @@ jobs:
           --dart-define="FUSHI_BUILD_VERSION=${{ steps.channel.outputs.build_version_name }}"
 
     - name: Prepare debug APK release asset
-      if: steps.channel.outputs.build_debug_apk == 'true'
+      id: debug_apk_asset
+      if: ${{ !cancelled() && steps.debug_apk.outcome == 'success' && steps.channel.outputs.build_debug_apk == 'true' }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1031,7 +1081,8 @@ jobs:
         cp "$DEBUG_APK" "$OUT_DIR/fushi-${BUILD_VERSION_NAME}-${SHORT_SHA}-debug.apk"
 
     - name: Build release-signed debug-channel APK
-      if: steps.channel.outputs.build_debug_channel_apk == 'true'
+      id: debug_channel_apk
+      if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.setup_java.outcome == 'success' && steps.pdfium_cache.outcome == 'success' && steps.strip_gradle_proxy.outcome == 'success' && steps.baked_secrets.outcome == 'success' && steps.gradle_cache.outcome == 'success' && steps.strip_aliyun_mirrors.outcome == 'success' && steps.i18n.outcome == 'success' && steps.key_properties.outcome == 'success' && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && (steps.p2p_build.outcome == 'success' || steps.p2p_store.outputs.hit == 'true') && steps.fsrs_build.outcome == 'success' && steps.web_core_build.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' && steps.music_build.outcome == 'success' && steps.corpus_build.outcome == 'success' && steps.channel.outputs.build_debug_channel_apk == 'true' }}
       working-directory: fushi
       timeout-minutes: 30
       shell: bash
@@ -1045,7 +1096,8 @@ jobs:
         bash tool/android_dart_symbols.sh stash android-arm64
 
     - name: Prepare release-signed debug-channel APK asset
-      if: steps.channel.outputs.build_debug_channel_apk == 'true'
+      id: debug_channel_apk_asset
+      if: ${{ !cancelled() && steps.debug_channel_apk.outcome == 'success' && steps.channel.outputs.build_debug_channel_apk == 'true' }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1067,7 +1119,7 @@ jobs:
     # 调试包曾带着 armeabi-v7a / x86_64 两套起不来的原生库（459 MB，近一半死重）。过滤由
     # build.gradle 的 ndk.abiFilters 按 target-platform 收；这里在出包后钉死结果。
     - name: Verify debug-channel APK is arm64-only
-      if: steps.channel.outputs.build_debug_channel_apk == 'true'
+      if: ${{ !cancelled() && steps.debug_channel_apk_asset.outcome == 'success' && steps.channel.outputs.build_debug_channel_apk == 'true' }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1092,7 +1144,8 @@ jobs:
     # 后台每 15 s 打一行内存 / 磁盘采样进本步日志：runner 被掐时 post 步骤不会跑，
     # 只有实时打进本步的行能留下来。
     - name: Build release APK (split per ABI)
-      if: steps.channel.outputs.build_split_release_apk == 'true'
+      id: split_release_apk
+      if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.setup_java.outcome == 'success' && steps.pdfium_cache.outcome == 'success' && steps.strip_gradle_proxy.outcome == 'success' && steps.baked_secrets.outcome == 'success' && steps.gradle_cache.outcome == 'success' && steps.strip_aliyun_mirrors.outcome == 'success' && steps.i18n.outcome == 'success' && steps.key_properties.outcome == 'success' && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && (steps.p2p_build.outcome == 'success' || steps.p2p_store.outputs.hit == 'true') && steps.fsrs_build.outcome == 'success' && steps.web_core_build.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' && steps.music_build.outcome == 'success' && steps.corpus_build.outcome == 'success' && steps.channel.outputs.build_split_release_apk == 'true' }}
       working-directory: fushi
       timeout-minutes: 80
       shell: bash
@@ -1132,7 +1185,7 @@ jobs:
     # 它连带 DWARF 栈，会让 app 内诊断的 Dart 栈与调用点归因退化。核对 build-id 与包里一致；
     # 只是诊断件，不挡发版（continue-on-error），也不进 Release 资产。
     - name: Verify Android Dart symbols match APKs
-      if: ${{ steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.debug_channel_apk.outcome == 'success' || steps.split_release_apk.outcome == 'success') && (steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       continue-on-error: true
       working-directory: fushi
       shell: bash
@@ -1163,7 +1216,8 @@ jobs:
         echo "::endgroup::"
 
     - name: Prepare release APK assets
-      if: steps.channel.outputs.build_split_release_apk == 'true'
+      id: split_release_apk_assets
+      if: ${{ !cancelled() && steps.split_release_apk.outcome == 'success' && steps.channel.outputs.build_split_release_apk == 'true' }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1183,7 +1237,7 @@ jobs:
     # （release-signed 调试通道包与 split release 包；Gradle 出的 `*-release.apk`，debug 签名
     # 的 `*-debug.apk` 不在其列）跑 apksigner，三种方案缺一个就挡在发布前。
     - name: Verify release APK signing schemes (v1 + v2 + v3)
-      if: ${{ steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.debug_channel_apk.outcome == 'success' || steps.split_release_apk.outcome == 'success') && (steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1227,7 +1281,7 @@ jobs:
     # 挡在发布前。判据用 libflutter.so 而不是「任何 lib/ 目录」：第三方插件可能自带
     # Flutter 根本不支持的 ABI 目录（如 x86），那上面 app 本身就起不来。
     - name: Verify fushi_p2p is packaged in every APK ABI
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.debug_apk_asset.outcome == 'success' || steps.debug_channel_apk_asset.outcome == 'success' || steps.split_release_apk_assets.outcome == 'success') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1262,7 +1316,7 @@ jobs:
     # APK 里确有 libfushi_fsrs.so，把「编了但没进包」挡在发布前。判据与 here-string
     # 理由（BUG-2804）同上一步。
     - name: Verify fushi_fsrs is packaged in every APK ABI
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.debug_apk_asset.outcome == 'success' || steps.debug_channel_apk_asset.outcome == 'success' || steps.split_release_apk_assets.outcome == 'success') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1292,7 +1346,7 @@ jobs:
     # APK 里确有 libfushi_web_core.so，把「编了但没进包」挡在发布前。判据与 here-string
     # 理由（BUG-2804）同上一步。
     - name: Verify fushi_web_core is packaged in every APK ABI
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.debug_apk_asset.outcome == 'success' || steps.debug_channel_apk_asset.outcome == 'success' || steps.split_release_apk_assets.outcome == 'success') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1321,7 +1375,7 @@ jobs:
 
     # 同上，fushi_compute（计算内核）同样逐包、逐 ABI 核对。
     - name: Verify fushi_compute is packaged in every APK ABI
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.debug_apk_asset.outcome == 'success' || steps.debug_channel_apk_asset.outcome == 'success' || steps.split_release_apk_assets.outcome == 'success') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1350,7 +1404,7 @@ jobs:
 
     # 同上，fushi_rwkv（RWKV 排程推理，硬依赖）：逐包、逐 ABI 核对。
     - name: Verify fushi_rwkv is packaged in every APK ABI
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.debug_apk_asset.outcome == 'success' || steps.debug_channel_apk_asset.outcome == 'success' || steps.split_release_apk_assets.outcome == 'success') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1378,7 +1432,7 @@ jobs:
         done
     # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
     - name: Verify fushi_music is packaged in every APK ABI
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.debug_apk_asset.outcome == 'success' || steps.debug_channel_apk_asset.outcome == 'success' || steps.split_release_apk_assets.outcome == 'success') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1406,7 +1460,7 @@ jobs:
         done
     # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_corpus 同一口径。
     - name: Verify fushi_corpus is packaged in every APK ABI
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.debug_apk_asset.outcome == 'success' || steps.debug_channel_apk_asset.outcome == 'success' || steps.split_release_apk_assets.outcome == 'success') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1436,7 +1490,7 @@ jobs:
     # libbluray opens the Blu-ray libaacs module as soname libaacs.so.0; the app
     # preloads libfushi_aacs.so (native/fushi_aacs) from every ABI it runs on.
     - name: Verify fushi_aacs is packaged in every APK ABI
-      if: ${{ steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true' }}
+      if: ${{ !cancelled() && (steps.debug_apk_asset.outcome == 'success' || steps.debug_channel_apk_asset.outcome == 'success' || steps.split_release_apk_assets.outcome == 'success') && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       working-directory: fushi
       shell: bash
       run: |
@@ -1473,6 +1527,7 @@ jobs:
     # 通道解析结果交给 publish-android 的唯一通道（不走 job outputs，原因见本 job 的
     # outputs 注释）。一键一文件，原样写值：不经 shell 展开、不怕多行公告。
     - name: Save Android release channel for publish job
+      id: save_channel
       if: always() && steps.channel.outcome == 'success'
       shell: bash
       env:
@@ -1500,7 +1555,7 @@ jobs:
         done
 
     - name: Upload Android release channel to workflow run
-      if: always() && steps.channel.outcome == 'success'
+      if: ${{ success() && steps.save_channel.outcome == 'success' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: fushi-release-channel-${{ github.sha }}
@@ -1509,7 +1564,7 @@ jobs:
         retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
 
     - name: Upload APK artifacts to workflow run
-      if: always()
+      if: ${{ success() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: fushi-${{ steps.channel.outputs.channel }}-apk-${{ github.sha }}
@@ -1614,7 +1669,7 @@ jobs:
         path: fushi/build/release-artifacts
 
     - name: Upload APKs to GitHub Release event
-      if: github.event_name == 'release'
+      if: ${{ success() && github.event_name == 'release' }}
       uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
       with:
         tag_name: ${{ steps.channel.outputs.tag }}
@@ -1638,7 +1693,7 @@ jobs:
     # unless this run is the rolling debug channel. Missing release / nothing to
     # prune is a no-op.
     - name: Prune stale assets from rolling debug release
-      if: steps.channel.outputs.publish_managed_release == 'true' && steps.channel.outputs.rolling_debug == 'true'
+      if: ${{ success() && steps.channel.outputs.publish_managed_release == 'true' && steps.channel.outputs.rolling_debug == 'true' }}
       shell: bash
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1733,7 +1788,7 @@ jobs:
         done
 
     - name: Publish Android channel release
-      if: steps.channel.outputs.publish_managed_release == 'true'
+      if: ${{ success() && steps.channel.outputs.publish_managed_release == 'true' }}
       uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
       with:
         tag_name: ${{ steps.channel.outputs.publish_tag }}
@@ -1756,7 +1811,7 @@ jobs:
     # 「现在」的提交（tree = 默认分支），让调试版排在 Releases 顶部附近；只挪 tag，
     # release id / 资产 / 下载链接不动。失败只 ::warning，下一次发布自愈。
     - name: Bump rolling debug tag to keep it near the top of Releases
-      if: steps.channel.outputs.publish_managed_release == 'true' && steps.channel.outputs.rolling_debug == 'true'
+      if: ${{ success() && steps.channel.outputs.publish_managed_release == 'true' && steps.channel.outputs.rolling_debug == 'true' }}
       continue-on-error: true
       shell: bash
       env:
@@ -1783,7 +1838,7 @@ jobs:
     # NOT match, so the rolling release is never deleted. A release failing
     # either filter is left untouched.
     - name: Prune legacy versioned debug prereleases
-      if: github.event_name == 'push' && steps.channel.outputs.channel == 'debug'
+      if: ${{ success() && github.event_name == 'push' && steps.channel.outputs.channel == 'debug' }}
       shell: bash
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1832,7 +1887,7 @@ jobs:
       # BUG-869: gate on publish_manifest (decoupled from publish_managed_release)
       # and use manifest_channel so the `release` event emits latest-stable.json
       # without re-touching the manually-created Release.
-      if: steps.channel.outputs.publish_manifest == 'true'
+      if: ${{ success() && steps.channel.outputs.publish_manifest == 'true' }}
       shell: bash
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1869,7 +1924,7 @@ jobs:
     # 绝不能让发布变红：步骤 continue-on-error，脚本内部失败也只打 ::warning。
     # 守卫：fushi/test/build/feedback_workflow_guard_test.dart。
     - name: Backfill feedback fix releases (Android)
-      if: steps.channel.outputs.publish_manifest == 'true'
+      if: ${{ success() && steps.channel.outputs.publish_manifest == 'true' }}
       continue-on-error: true
       shell: bash
       env:
@@ -1900,7 +1955,7 @@ jobs:
     # 从 main 发的正式版不同步（用户 2026-10-22：「正式版的代码应该是 main 的」）：
     # 此时 main 本身就是正式版代码，再把 develop 合进来会让测试版代码整批落进 main。
     - name: Sync main to develop after formal release
-      if: steps.channel.outputs.manifest_channel == 'formal' && github.ref_name != 'main'
+      if: ${{ success() && steps.channel.outputs.manifest_channel == 'formal' && github.ref_name != 'main' }}
       shell: bash
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1994,6 +2049,7 @@ jobs:
     needs: [host-test-libs]
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      id: checkout
     # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
     - name: Fetch vendored binaries
       uses: ./.github/actions/fetch-vendored-binaries
@@ -2042,6 +2098,7 @@ jobs:
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
       id: hostlibs
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
@@ -2049,7 +2106,7 @@ jobs:
     # build/shaderbundles/*.shaderbundle is hook output listed in pubspec assets; analyze runs no hook.
     - name: Generate Flutter GPU shader bundles
       id: shaders
-      if: matrix.part == 'checks'
+      if: ${{ !cancelled() && steps.pubget.outcome == 'success' && matrix.part == 'checks' }}
       uses: ./.github/actions/gen-shader-bundles
 
     - name: Run dart analyze
@@ -2074,7 +2131,7 @@ jobs:
     # continue-on-error：同一条测试在单测分片里照常当守卫跑，红在那里；这里失败只是这次不更新目录。
     - name: Export settings catalog
       id: settings_catalog
-      if: matrix.part == 'checks' && github.event_name == 'push'
+      if: ${{ !cancelled() && steps.i18n.outcome == 'success' && matrix.part == 'checks' && github.event_name == 'push' }}
       continue-on-error: true
       timeout-minutes: 10
       working-directory: fushi
@@ -2083,7 +2140,7 @@ jobs:
       # 经失败过滤包装器跑（零执行不算绿）；单独的输出目录，不与分片的事件日志混。
       run: dart run tool/flutter_test_failures.dart --output-dir=../.codex-test/settings-catalog test/settings/settings_catalog_export_test.dart
     - name: Upload settings catalog
-      if: matrix.part == 'checks' && github.event_name == 'push' && steps.settings_catalog.outcome == 'success'
+      if: ${{ success() && matrix.part == 'checks' && github.event_name == 'push' && steps.settings_catalog.outcome == 'success' }}
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -2112,6 +2169,7 @@ jobs:
     # 只读 native-rwkv-gate 写的同一个缓存条目（key 是五个钉死的 SHA-256，与 fetch_model.sh
     # 一致），未命中时 fetch_model.sh 按钉死 URL 下载并校验（~13 MB）。
     - name: Restore RWKV weights cache
+      id: rwkv_cache
       if: ${{ !cancelled() && matrix.part == 'checks' }}
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
@@ -2119,7 +2177,7 @@ jobs:
         key: fushi-rwkv-model-749ad1ad18d5b6ef8c4185802fa0c1e4a14e67cd7874f3efeaae355fffb1b9ec-87bce8dbb48a11dd599646547d241b39b6c881a8f7702aacd6284f6a9d1ecc54-d54978f43e1f89c75ef0f72dd438789d378ffddd96667eef0908c86a7813830e-24b39f61129bd9eb45156f45a32e749e1a0cf8d75e9271c2ed7038f9d6265771-19711eb2c0c4a4de84f36d66c3a829e748548be4e7b35dc8604e3ea795b7af3b
     - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
       id: rwkv
-      if: ${{ !cancelled() && matrix.part == 'checks' }}
+      if: ${{ !cancelled() && steps.rwkv_cache.outcome == 'success' && matrix.part == 'checks' }}
       run: bash native/fushi_rwkv/fetch_model.sh
 
     - name: Run package tests
@@ -2190,7 +2248,7 @@ jobs:
       run: |
         echo "::notice title=Settings catalog::本 run 没有 settings-catalog artifact（tests (checks) 被跳过 / 没跑到导出，或导出失败），本次不更新。"
     - name: Publish settings catalog to update-manifest
-      if: steps.fetch.outcome == 'success'
+      if: ${{ success() && steps.fetch.outcome == 'success' }}
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}

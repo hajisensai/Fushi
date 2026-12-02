@@ -66,6 +66,7 @@ jobs:
             --out docs/assets/dev-activity.svg
 
       - name: Commit refreshed chart
+        if: ${{ success() }}
         shell: bash
         run: |
           # Capture git status into a variable before testing it. Inlining the

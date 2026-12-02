@@ -42,6 +42,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Mark linked feedback as fixed
+        if: ${{ success() }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FEEDBACK_CI_TOKEN: ${{ secrets.FEEDBACK_CI_TOKEN }}

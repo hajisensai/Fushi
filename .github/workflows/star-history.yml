@@ -44,6 +44,7 @@ jobs:
             --out docs/assets/star-history.svg
 
       - name: Commit refreshed chart
+        if: ${{ success() }}
         shell: bash
         run: |
           # `set -euo pipefail` + 先把 git status 的结果落到变量再判空。

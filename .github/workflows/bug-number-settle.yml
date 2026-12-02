@@ -54,6 +54,7 @@ jobs:
         with:
           sdk: '3.12.0'
       - name: Settle on the latest develop tip
+        if: ${{ success() }}
         run: |
           set -euo pipefail
           git config user.name 'github-actions[bot]'

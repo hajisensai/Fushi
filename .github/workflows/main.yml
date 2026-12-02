@@ -398,6 +398,7 @@ jobs:
     # 同一个缓存条目（key 是五个钉死的 SHA-256，与 fetch_model.sh 一致），不另占配额；未命中时
     # fetch_model.sh 按钉死 URL 下载并校验（~13 MB）。
     - name: Restore RWKV weights cache
+      id: rwkv_cache
       if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' }}
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
@@ -405,7 +406,7 @@ jobs:
         key: fushi-rwkv-model-749ad1ad18d5b6ef8c4185802fa0c1e4a14e67cd7874f3efeaae355fffb1b9ec-87bce8dbb48a11dd599646547d241b39b6c881a8f7702aacd6284f6a9d1ecc54-d54978f43e1f89c75ef0f72dd438789d378ffddd96667eef0908c86a7813830e-24b39f61129bd9eb45156f45a32e749e1a0cf8d75e9271c2ed7038f9d6265771-19711eb2c0c4a4de84f36d66c3a829e748548be4e7b35dc8604e3ea795b7af3b
     - name: Fetch RWKV weights (pinned URL, SHA-256 checked)
       id: rwkv
-      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.checkout.outcome == 'success' }}
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.checkout.outcome == 'success' && steps.rwkv_cache.outcome == 'success' }}
       run: bash native/fushi_rwkv/fetch_model.sh
 
     - name: Run package tests
@@ -544,7 +545,7 @@ jobs:
     # host-test-libs 同源（native-store-names/names.sh）。
     - name: Build the required Android libraries (arm64-v8a)
       id: android_libs
-      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' }}
+      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && steps.checkout.outcome == 'success' }}
       uses: ./.github/actions/android-native-libs
       with:
         abis: arm64-v8a
@@ -645,6 +646,7 @@ jobs:
     name: unit-tests (${{ matrix.shard }}/4)
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      id: checkout
     # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
     - name: Fetch vendored binaries
       uses: ./.github/actions/fetch-vendored-binaries
@@ -694,6 +696,7 @@ jobs:
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       id: hostlibs
       uses: ./.github/actions/host-test-libs
       with:
@@ -830,6 +833,7 @@ jobs:
       pull-requests: read
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      id: checkout
     - name: Fetch vendored binaries
       uses: ./.github/actions/fetch-vendored-binaries
       with:
@@ -870,6 +874,7 @@ jobs:
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
     - name: Fetch the host test libraries (native/crates.json)
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       id: hostlibs
       uses: ./.github/actions/host-test-libs
       with:

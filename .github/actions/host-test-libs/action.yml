@@ -119,6 +119,7 @@ runs:
         } >> "$GITHUB_OUTPUT"
         cut -f1 <<< "$libs" | sed 's/^/host test library: /'
     - name: Install pinned Rust toolchain
+      id: rust
       if: inputs.from-artifact == ''
       shell: bash
       env:
@@ -142,7 +143,8 @@ runs:
         workspaces: ${{ steps.plan.outputs.workspaces }}
         key: host-test-libs-${{ steps.plan.outputs.platform }}${{ steps.plan.outputs.server_flag }}-rust${{ steps.plan.outputs.toolchain }}
     - name: Build the host test libraries
-      if: inputs.from-artifact == ''
+      id: build
+      if: ${{ !cancelled() && inputs.from-artifact == '' && steps.plan.outcome == 'success' && steps.rust.outcome == 'success' }}
       shell: bash
       env:
         PY: ${{ steps.plan.outputs.py }}
@@ -216,6 +218,7 @@ runs:
         if-no-files-found: error
         retention-days: 3
     - name: Fetch the host test libraries
+      id: fetch
       if: inputs.from-artifact != ''
       uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
       with:
@@ -224,6 +227,8 @@ runs:
     # Runs in producer and consumer jobs alike (after the build, after the download): what the
     # tests are about to load is what the registry describes. No `if:` on purpose.
     - name: Verify the test features of the host test libraries
+      id: verify
+      if: ${{ !cancelled() && (steps.build.outcome == 'success' || steps.fetch.outcome == 'success') }}
       shell: bash
       env:
         PY: ${{ steps.plan.outputs.py }}
@@ -241,6 +246,7 @@ runs:
     # Fails when a library is missing (a producer that built a different set, a wrong artifact):
     # the tests must not start and then report the library as unavailable suite by suite.
     - name: Point the tests at the libraries
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
       shell: bash
       env:
         PY: ${{ steps.plan.outputs.py }}

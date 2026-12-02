@@ -58,6 +58,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Sync unfixed BUGs into feedback
+        if: ${{ success() }}
         env:
           FEEDBACK_CI_TOKEN: ${{ secrets.FEEDBACK_CI_TOKEN }}
           FEEDBACK_API_BASE: ${{ vars.FEEDBACK_API_BASE }}
