@@ -3,10 +3,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 /// 测试夹具：本机 HTTPS 上的 git 智能 HTTP 服务（`git http-backend` 当 CGI），
-/// 加一个只含 `.gitconfig` 的假 HOME，把官方仓 URL 用 `url.<base>.insteadOf`
-/// 改向到这里。worker 自动更新只许 https（`protocol.allow=never`），环境变量又被
-/// 整个清掉，所以测试只能像机器主人那样，经账户自己的 git 配置改向、经 https
-/// 取——与真实路径同一条。纯测试工具，与设计系统无关。
+/// 加一个空的假 HOME。worker 自动更新的 git 不读任何配置文件
+/// （GIT_CONFIG_NOSYSTEM、GIT_CONFIG_GLOBAL=/dev/null、不传 HOME）、只许 https、
+/// 环境变量整个清掉，所以测试改向官方仓 URL 只能靠 PATH 前面的假 git
+/// （[writeFakeGit]）：它把参数里的官方 URL 换成这里，再交给真 git。纯测试工具，
+/// 与设计系统无关。
 class GitHttpsServer {
   GitHttpsServer._(this._server, this.root, this.home);
 
@@ -15,17 +16,65 @@ class GitHttpsServer {
   /// 被服务的仓库都放在这里（`<root>/<名>` 即 `https://127.0.0.1:<port>/<名>`）。
   final String root;
 
-  /// 假 HOME：`.gitconfig` 里只关证书校验（自签证书）。
+  /// 假 HOME：起服务时是空的，测试可往里写 `.gitconfig`（验证它不被读）。
   final String home;
 
   String urlOf(String name) => 'https://127.0.0.1:${_server.port}/$name';
 
-  /// 让 HOME 下的 git 把 [from] 改向到 [name]。
-  void redirect(String from, String name) {
-    File('$home/.gitconfig').writeAsStringSync(
-      '[http]\n\tsslVerify = false\n'
-      '[url "${urlOf(name)}"]\n\tinsteadOf = $from\n',
-    );
+  /// 在 [path] 写一个假 git（bash 脚本，可执行）：参数里以 [from] 开头的换成
+  /// [to] 开头，加 `-c http.sslVerify=false`（本服务是自签证书），其余原样交给
+  /// 真 git（写脚本时 [bash] 里 `command -v git` 找到的那个），并先把自己所在目录移出
+  /// PATH（真 git 再起的子 git——部分克隆的按需取对象——不会撞上它）。放进 PATH 最前面，
+  /// 或当 `gitCommand: [bash, path]` 用。再写一次即改向别处。
+  static void writeFakeGit(
+    String path, {
+    required String bash,
+    required String from,
+    required String to,
+  }) {
+    final ProcessResult which = Process.runSync(bash, <String>[
+      '-c',
+      'command -v git',
+    ]);
+    final String real = '${which.stdout}'.trim();
+    if (which.exitCode != 0 || real.isEmpty) {
+      throw StateError('no git for the fake one: ${which.stderr}');
+    }
+    for (final String v in <String>[real, from, to]) {
+      if (v.contains("'")) throw ArgumentError.value(v, 'quote');
+    }
+    File(path)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(
+        '#!/usr/bin/env bash\n'
+        // Out of PATH for what the real git starts (a partial clone\'s
+        // lazy fetch): Git for Windows would find this script and fail on
+        // its #! line. The children keep the -c options anyway.
+        'self=\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)\n'
+        'IFS=: read -ra dirs <<< "\$PATH"\n'
+        'keep=\n'
+        'for d in "\${dirs[@]}"; do\n'
+        '  [ "\$d" = "\$self" ] || keep="\${keep:+\$keep:}\$d"\n'
+        'done\n'
+        'export PATH="\$keep"\n'
+        "from='$from'\n"
+        "to='$to'\n"
+        'args=()\n'
+        'for a in "\$@"; do\n'
+        '  case "\$a" in "\$from"*) a="\$to\${a#"\$from"}" ;; esac\n'
+        '  args+=("\$a")\n'
+        'done\n'
+        "exec '$real' -c http.sslVerify=false \"\${args[@]}\"\n",
+      );
+    final ProcessResult mode = Process.runSync(bash, <String>[
+      '-c',
+      r'chmod +x "$1"',
+      'chmod',
+      path,
+    ]);
+    if (mode.exitCode != 0) {
+      throw StateError('chmod failed: ${mode.stderr}');
+    }
   }
 
   Future<void> close() => _server.close(force: true);

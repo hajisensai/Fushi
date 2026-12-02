@@ -181,42 +181,57 @@ String schedScriptsStatus(
 /// afterwards. Throws [StateError] saying what failed.
 ///
 /// Git runs as worker_shim.sh sgit runs it: of [environment] (this
-/// process's by default) only PATH, HOME (or Windows' profile variables)
-/// and what Windows needs to open a socket -- no GIT_* variable picks a repository, config or object store
-/// -- only https, the repository named with --git-dir.
+/// process's by default) only PATH, what Windows needs to open a socket and
+/// the proxy variables (http_proxy, https_proxy, all_proxy, no_proxy, any
+/// case) -- no GIT_* variable picks a repository, config or object store,
+/// and no config file is read: GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL is the
+/// empty /dev/null (Git for Windows reads it as NUL), and HOME / the Windows
+/// profile variables are not passed (a git too old for GIT_CONFIG_GLOBAL
+/// finds no ~/.gitconfig). A config file could otherwise outrank the
+/// command line (protocol.file.allow=always over -c protocol.allow=never,
+/// url.<x>.insteadOf). Only https, no credential asked for or stored, the
+/// repository named with --git-dir.
+///
+/// [gitCommand] is the git to run (tests put one in front that points the
+/// fixed URL at a local server; nothing else may).
 Future<String> schedFetchOfficialScriptsVersion({
   required Directory tempParent,
   Map<String, String>? environment,
+  List<String> gitCommand = const <String>['git'],
 }) async {
   final Map<String, String> from = environment ?? Platform.environment;
   final Map<String, String> env = <String, String>{
     for (final MapEntry<String, String> e in from.entries)
       if (const <String>{
         'PATH',
-        'HOME',
         'SYSTEMROOT',
         'WINDIR',
         'TEMP',
         'TMP',
-        // Where git looks for the account's config when HOME is unset
-        // (a daemon started on Windows).
-        'USERPROFILE',
-        'HOMEDRIVE',
-        'HOMEPATH',
+        'HTTP_PROXY',
+        'HTTPS_PROXY',
+        'ALL_PROXY',
+        'NO_PROXY',
       }.contains(e.key.toUpperCase()))
         e.key: e.value,
+    'GIT_CONFIG_NOSYSTEM': '1',
+    'GIT_CONFIG_GLOBAL': '/dev/null',
+    'GIT_TERMINAL_PROMPT': '0',
   };
   tempParent.createSync(recursive: true);
   final Directory tmp = tempParent.createTempSync('worker-scripts-');
   try {
     final String repo = '${tmp.path}/repo';
     Future<ProcessResult> git(List<String> args) => Process.run(
-      'git',
+      gitCommand.first,
       <String>[
+        ...gitCommand.skip(1),
         '-c',
         'protocol.allow=never',
         '-c',
         'protocol.https.allow=always',
+        '-c',
+        'credential.helper=',
         '-c',
         'http.lowSpeedLimit=1000',
         '-c',

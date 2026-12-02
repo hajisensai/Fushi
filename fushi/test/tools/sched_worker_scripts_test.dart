@@ -149,7 +149,7 @@ void main() {
   });
 
   test('develop\'s version is read over https from the fixed official URL; '
-      'GIT_* variables cannot point it elsewhere', () async {
+      'GIT_* variables and config files cannot point it elsewhere', () async {
     final GitHttpsServer server = await GitHttpsServer.start(
       _slash('${tmp.path}/srv'),
       bash: _bash(),
@@ -192,47 +192,68 @@ void main() {
 
     final String dir = publish('official', '# develop\n');
     publish('evil', '# EVIL\n');
-    server.redirect(kWorkerScriptsUrl, 'official');
-    final Map<String, String> env = <String, String>{
-      ...Platform.environment,
-      'HOME': server.home,
-      'GIT_CONFIG_COUNT': '1',
-      'GIT_CONFIG_KEY_0': 'url.${server.urlOf('evil')}.insteadOf',
-      'GIT_CONFIG_VALUE_0': kWorkerScriptsUrl,
-      'GIT_DIR': '${server.root}/evil/.git',
-    };
-    final String got = await schedFetchOfficialScriptsVersion(
-      tempParent: Directory('${tmp.path}/state'),
-      environment: env,
+    final String bash = _bash();
+    final String fakeGit = _slash('${tmp.path}/fakebin/git');
+    void pointOfficialAt(String to) => GitHttpsServer.writeFakeGit(
+      fakeGit,
+      bash: bash,
+      from: kWorkerScriptsUrl,
+      to: to,
     );
+    pointOfficialAt(server.urlOf('official'));
+    Future<String> fetch(Map<String, String> extra) =>
+        schedFetchOfficialScriptsVersion(
+          tempParent: Directory('${tmp.path}/state'),
+          environment: <String, String>{...Platform.environment, ...extra},
+          gitCommand: <String>[bash, fakeGit],
+        );
     final String manifest = File(
       '$dir/$kWorkerFilesManifest',
     ).readAsStringSync();
-    expect(
-      got,
-      workerScriptsVersion(
-        manifest,
-        (String s) => File('$dir/$s').readAsBytesSync(),
-      ),
+    final String official = workerScriptsVersion(
+      manifest,
+      (String s) => File('$dir/$s').readAsBytesSync(),
     );
+    final String got = await fetch(<String, String>{
+      'GIT_CONFIG_COUNT': '1',
+      'GIT_CONFIG_KEY_0': 'url.${server.urlOf('evil')}.insteadOf',
+      'GIT_CONFIG_VALUE_0': server.urlOf('official'),
+      'GIT_DIR': '${server.root}/evil/.git',
+    });
+    expect(got, official);
     expect(got, isNot(workerScriptsVersion(manifest, _read)));
     // Nothing of the fetch is kept.
     expect(Directory('${tmp.path}/state').listSync(), isEmpty);
 
-    // Not https: refused, whatever the config rewrites the URL to.
+    // No config file is read: the account's allowing file:// and
+    // rewriting the URL to the evil copy changes nothing.
+    final String evilFile = Uri.directory('${server.root}/evil').toString();
     File('${server.home}/.gitconfig').writeAsStringSync(
-      '[url "${Uri.directory('${server.root}/official')}"]\n'
+      '[protocol "file"]\n\tallow = always\n'
+      '[protocol]\n\tallow = always\n'
+      '[url "$evilFile"]\n'
+      '\tinsteadOf = ${server.urlOf('official')}\n'
       '\tinsteadOf = $kWorkerScriptsUrl\n',
     );
+    expect(
+      await fetch(<String, String>{
+        'HOME': server.home,
+        'USERPROFILE': server.home,
+      }),
+      official,
+    );
+
+    // Not https: refused, whatever the URL is rewritten to.
+    pointOfficialAt(evilFile);
     await expectLater(
-      schedFetchOfficialScriptsVersion(
-        tempParent: Directory('${tmp.path}/state'),
-        environment: <String, String>{
-          ...Platform.environment,
-          'HOME': server.home,
-        },
+      fetch(const <String, String>{}),
+      throwsA(
+        isA<StateError>().having(
+          (StateError e) => e.message,
+          'message',
+          contains("transport 'file' not allowed"),
+        ),
       ),
-      throwsA(isA<StateError>()),
     );
   });
 

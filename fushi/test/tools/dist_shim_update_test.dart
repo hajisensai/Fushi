@@ -3,10 +3,11 @@
 // worker's installed files are replaced only with the owner's consent
 // (AUTO_UPDATE=1), only from the official repository's develop branch over
 // https (the URL is a constant in the shim; these tests point that very URL
-// at a local HTTPS git server through the account's own ~/.gitconfig, the
-// one way an owner could), never from anything the request names, pushed or
-// put into the environment, never in the middle of a run, only after the new
-// scripts parse, and never touching the owner's own files.
+// at a local HTTPS git server with a git in front on PATH that rewrites it,
+// since the shim's git reads no config file), never from anything the
+// request names, pushed, put into the environment or into a config file,
+// never in the middle of a run, only after the new scripts parse and the
+// new shim answers hello, and never touching the owner's own files.
 
 // Every test drives bash, git and a local https server; a step is a few
 // seconds on Windows with suites running side by side.
@@ -48,6 +49,33 @@ ProcessResult _git(String dir, List<String> args) {
     fail('git ${args.join(' ')}: ${r.stderr}');
   }
   return r;
+}
+
+/// This process's PATH without the directories that hold a Flutter or Dart
+/// SDK. The shim's `hello` asks `flutter --version`; on Windows flutter.bat
+/// runs PowerShell scripts that call `git`, and PowerShell, finding the
+/// extensionless fake git ahead on PATH, hands it to the shell to open
+/// ("choose an app to open git" dialogs on the desktop). Without Flutter on
+/// PATH no native program looks for git there; hello just reports
+/// `flutter=` empty, which none of these tests reads.
+String _pathWithoutSdks() {
+  final String sep = Platform.isWindows ? ';' : ':';
+  final String path =
+      Platform.environment['PATH'] ?? Platform.environment['Path'] ?? '';
+  return path
+      .split(sep)
+      .where(
+        (String d) =>
+            d.isNotEmpty &&
+            !<String>[
+              'flutter',
+              'flutter.bat',
+              'dart',
+              'dart.exe',
+              'dart.bat',
+            ].any((String exe) => File('$d/$exe').existsSync()),
+      )
+      .join(sep);
 }
 
 String _slot() => File('$_dist/worker_slot.sh').readAsStringSync();
@@ -102,13 +130,23 @@ void main() {
     }
   }
 
+  /// The git in front on PATH: [_officialUrl] goes to [to].
+  late String fakeBin;
+  void pointOfficialAt(String to) => GitHttpsServer.writeFakeGit(
+    '$fakeBin/git',
+    bash: bash,
+    from: _officialUrl,
+    to: to,
+  );
+
   setUp(() async {
     bash = _bash();
     root = Directory.systemTemp.createTempSync('dist_update_');
     home = _slash('${root.path}/worker');
     Directory(home).createSync();
     server = await GitHttpsServer.start(_slash(root.path), bash: bash);
-    server.redirect(_officialUrl, 'official');
+    fakeBin = _slash('${root.path}/fakebin');
+    pointOfficialAt(server.urlOf('official'));
     publish(const <String, String?>{});
     installCurrent();
   });
@@ -119,18 +157,32 @@ void main() {
   });
 
   /// Runs the installed shim ([request] null: by its owner, with [args]);
-  /// asynchronously, so the server in this isolate can answer.
+  /// asynchronously, so the server in this isolate can answer. [fakeBin]
+  /// goes first on PATH from inside bash: Git for Windows' bash.exe puts
+  /// its own bin directories in front of whatever PATH it is given.
   Future<ProcessResult> shim(
     String? request, {
     List<String> args = const <String>[],
     Map<String, String> extra = const <String, String>{},
   }) => Process.run(
     bash,
-    <String>['$home/shim', ...args],
+    <String>[
+      '-c',
+      r'p=$1; shift; '
+          r'if command -v cygpath > /dev/null; then p=$(cygpath -u "$p"); fi; '
+          r'PATH="$p:$PATH" exec bash "$@"',
+      'shim',
+      fakeBin,
+      '$home/shim',
+      ...args,
+    ],
     environment: <String, String>{
       for (final MapEntry<String, String> e in Platform.environment.entries)
-        if (e.key != 'SSH_ORIGINAL_COMMAND' && !e.key.startsWith('GIT_'))
+        if (e.key != 'SSH_ORIGINAL_COMMAND' &&
+            !e.key.startsWith('GIT_') &&
+            e.key.toUpperCase() != 'PATH')
           e.key: e.value,
+      'PATH': _pathWithoutSdks(),
       'HOME': server.home,
       'FUSHI_WORKER_HOME': home,
       'SSH_ORIGINAL_COMMAND': ?request,
@@ -280,7 +332,8 @@ void main() {
         'GIT_ALTERNATE_OBJECT_DIRECTORIES': '$evilBare/objects',
         'GIT_CONFIG_COUNT': '2',
         'GIT_CONFIG_KEY_0': 'url.${server.urlOf('evil')}.insteadOf',
-        'GIT_CONFIG_VALUE_0': _officialUrl,
+        // What the git in front turns the official URL into.
+        'GIT_CONFIG_VALUE_0': server.urlOf('official'),
         'GIT_CONFIG_KEY_1': 'protocol.file.allow',
         'GIT_CONFIG_VALUE_1': 'always',
       },
@@ -292,17 +345,128 @@ void main() {
     expect((await hello())['scripts_from'], commit);
   });
 
+  /// A local (file://) repository whose develop has a complete set of
+  /// worker files marked EVIL: what a rewrite to a non-https URL would get.
+  String publishLocalEvil() {
+    publish(<String, String?>{
+      'worker_slot.sh': '${_slot()}# EVIL\n',
+      'worker_shim.sh':
+          '${File('$_dist/worker_shim.sh').readAsStringSync()}# EVIL\n',
+    }, name: 'local');
+    return Uri.directory('${server.root}/local').toString();
+  }
+
+  /// The installed worker files, byte for byte.
+  Map<String, List<int>> installedBytes() => <String, List<int>>{
+    for (final String f in <String>['shim', 'slot.sh', 'files.txt'])
+      f: File('$home/$f').readAsBytesSync(),
+  };
+
   test('only https is fetched, whatever the URL is rewritten to', () async {
     writeOwnerFiles(autoUpdate: true);
-    final String local = _slash('${root.path}/local');
-    Directory(local).createSync();
-    _git(local, <String>['init', '-q', '-b', 'develop']);
-    File('${server.home}/.gitconfig').writeAsStringSync(
-      '[url "${Uri.directory(local)}"]\n\tinsteadOf = $_officialUrl\n',
-    );
+    final Map<String, List<int>> before = installedBytes();
+    // The URL git is handed ends up a file:// one, with a develop that
+    // would install: only the transport rule turns it down.
+    pointOfficialAt(publishLocalEvil());
     final ProcessResult r = await shim(null, args: <String>['update']);
     expect(r.exitCode, 1, reason: '${r.stdout}${r.stderr}');
-    expect((await hello())['update_error'], contains('fetching'));
+    expect(installedBytes(), before);
+    expect(installed('shim'), isNot(contains('EVIL')));
+    expect(
+      (await hello())['update_error'],
+      contains("transport 'file' not allowed"),
+    );
+  });
+
+  test('no config file is read: the account\'s ~/.gitconfig allowing file:// '
+      'and rewriting the URL changes nothing', () async {
+    writeOwnerFiles(autoUpdate: true);
+    final String local = publishLocalEvil();
+    final String commit = publish(<String, String?>{
+      'worker_slot.sh': '${_slot()}# official\n',
+    });
+    File('${server.home}/.gitconfig').writeAsStringSync(
+      '[protocol "file"]\n\tallow = always\n'
+      '[protocol]\n\tallow = always\n'
+      '[url "$local"]\n'
+      '\tinsteadOf = ${server.urlOf('official')}\n'
+      '\tinsteadOf = $_officialUrl\n',
+    );
+    final ProcessResult r = await shim(null, args: <String>['update']);
+    expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+    expect(installed('slot.sh'), endsWith('# official\n'));
+    expect(installed('slot.sh'), isNot(contains('EVIL')));
+    expect(installed('shim'), isNot(contains('EVIL')));
+    expect((await hello())['scripts_from'], commit);
+  });
+
+  test('a new shim that does not answer hello here is not installed', () async {
+    writeOwnerFiles(autoUpdate: true);
+    final Map<String, List<int>> before = installedBytes();
+    final List<String> shimLines = File(
+      '$_dist/worker_shim.sh',
+    ).readAsLinesSync();
+    String broken(String line) =>
+        <String>[shimLines.first, line, ...shimLines.skip(1), ''].join('\n');
+    for (final String bad in <String>[
+      // Parses, dies at start.
+      r'[ "${SSH_ORIGINAL_COMMAND:-}" = hello ] && exit 3',
+      // Parses, answers, but not as a shim.
+      r'[ "${SSH_ORIGINAL_COMMAND:-}" = hello ] && { echo os=x; exit 0; }',
+    ]) {
+      publish(<String, String?>{
+        'worker_slot.sh': '${_slot()}# v2\n',
+        'worker_shim.sh': broken(bad),
+      });
+      final ProcessResult r = await shim(null, args: <String>['update']);
+      expect(r.exitCode, 1, reason: '$bad\n${r.stdout}${r.stderr}');
+      expect('${r.stderr}', contains('does not answer hello'));
+      expect(installedBytes(), before, reason: bad);
+      expect(
+        (await hello())['update_error'],
+        contains('does not answer hello'),
+      );
+    }
+  });
+
+  test('a run that takes its checkout while an update starts gives the '
+      'lock back (slot.sh looks again with the lock held)', () async {
+    writeOwnerFiles(autoUpdate: true);
+    // The two sides agree on when an update lock is a killed update's.
+    String staleMin(String script) => RegExp(
+      r'^UPDATE_STALE_MIN=(\d+)$',
+      multiLine: true,
+    ).firstMatch(script)!.group(1)!;
+    expect(staleMin(_slot()), staleMin(installed('shim')));
+
+    final String dir = '$home/work-2';
+    Directory('$dir/.git/fushi-dist').createSync(recursive: true);
+    Future<ProcessResult> take() => Process.run(
+      bash,
+      <String>['$home/slot.sh', 'take', dir, '20261025-120000-aaaa', '0'],
+      environment: <String, String>{
+        'FUSHI_DIST_UPDATE_LOCK': '$home/update/lock',
+      },
+    );
+    // The update began after the shim's own check, before the take.
+    Directory('$home/update/lock').createSync(recursive: true);
+    final ProcessResult turned = await take();
+    expect(turned.exitCode, 75, reason: '${turned.stdout}${turned.stderr}');
+    expect('${turned.stderr}', contains('updating'));
+    expect(Directory('$dir/.git/fushi-dist/lock').existsSync(), isFalse);
+
+    Directory('$home/update/lock').deleteSync();
+    final ProcessResult ok = await take();
+    expect(ok.exitCode, 0, reason: '${ok.stdout}${ok.stderr}');
+    expect(Directory('$dir/.git/fushi-dist/lock').existsSync(), isTrue);
+
+    // The shim tells slot.sh where the update lock is.
+    File(
+      '$home/slot.sh',
+    ).writeAsStringSync('echo "update_lock=\$FUSHI_DIST_UPDATE_LOCK"\n');
+    final ProcessResult lock = await shim('lock 1 20261025-120000-bbbb');
+    expect(lock.exitCode, 0, reason: '${lock.stderr}');
+    expect('${lock.stdout}', contains('update_lock=$home/update/lock'));
   });
 
   test('not while a checkout is locked by a run, nor while paused; a run is '

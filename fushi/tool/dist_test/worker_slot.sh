@@ -44,6 +44,13 @@ EX_BUSY=75
 EX_REFUSED=2
 LOCK_STALE_MIN=15
 HOLDER_GRACE=${DIST_HOLDER_GRACE:-120}
+# worker_shim.sh `update` holds this directory while it replaces the
+# installed scripts (the shim passes its path; unset when slot.sh is reached
+# over stdin on a trusted machine, which has no update). An update lock
+# older than UPDATE_STALE_MIN is a killed update's (worker_shim.sh
+# UPDATE_STALE_MIN, the same).
+UPDATE_LOCK=${FUSHI_DIST_UPDATE_LOCK:-}
+UPDATE_STALE_MIN=30
 
 die() { echo "error: $*" >&2; exit "$EX_REFUSED"; }
 
@@ -453,6 +460,16 @@ cmd_take() {
     exit 0
   fi
   if try_lock; then
+    # The shim turned the run down if an update was working, but one may
+    # have started since: looked at again now that the lock is held. The
+    # update checks the checkout locks right before it replaces anything,
+    # so one of the two always sees the other.
+    if [ -n "$UPDATE_LOCK" ] && [ -d "$UPDATE_LOCK" ] &&
+       [ -n "$(find "$UPDATE_LOCK" -maxdepth 0 -mmin -$UPDATE_STALE_MIN 2>/dev/null)" ]; then
+      rm -rf "$state/lock"
+      echo "busy: updating its worker scripts" >&2
+      exit "$EX_BUSY"
+    fi
     echo "$run" > "$state/lock/owner"
     # Leftover batch processes are only killed once the lock is ours:
     # before that they may be another live run's.
