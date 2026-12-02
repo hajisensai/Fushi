@@ -29,6 +29,43 @@
 // [endEveryStepProcessNow] first. The groups ignore SIGTTOU / SIGTTIN, so a
 // command that sets terminal modes from what is now a background group is
 // not stopped for it.
+//
+// Daemons a step starts to outlive it (POSIX): ending a step signals its own
+// group and nothing else (kill(-pgid)), so what left the group is not hit.
+// Checked against the sources (2026-12-02), no command-line matching here:
+//
+//   * Gradle daemon: it leaves on its own. DaemonMain.doAction calls
+//     ProcessEnvironment.maybeDetachProcess() ("Detach the process from the
+//     parent terminal/console") before daemonStarted() sends the client its
+//     address (gradle/gradle 9a5654f4b9,
+//     platforms/core-runtime/daemon-server/.../bootstrap/DaemonMain.java);
+//     that is NativePlatformBackedProcessEnvironment.detachProcess ->
+//     native-platform PosixProcessFunctions.detach -> setsid()
+//     (gradle/native-platform 3b1f536851, native-platform/src/main/cpp/
+//     posix.cpp). The client waits for that address, so once `gradlew`
+//     returns the daemon is in a session -- and a group -- of its own, and
+//     the step's end does not reach it. Only with native integration off
+//     (org.gradle.native=false: UnsupportedEnvironment.maybeDetachProcess
+//     returns false) does it stay in the step's group, and is then ended
+//     with the step like any other leftover.
+//   * Kotlin compile daemon: started by KotlinCompilerClient.startDaemon
+//     with a plain ProcessBuilder.start() (JetBrains/kotlin 9d59942af7,
+//     compiler/daemon/daemon-client/src/main/kotlin/KotlinCompilerClient.kt)
+//     -- no setsid of its own, so it is in its starter's group. Its starter
+//     is the Kotlin Gradle plugin inside the Gradle daemon, which setsid'd
+//     above: not the step's group either. Only a build that ran inside the
+//     step's own processes (`--no-daemon` building in the client JVM) starts
+//     it in the step's group, and that build's step ends it.
+//
+// On Windows the Job Object is kill-on-close for everything started inside
+// it (Java's ProcessBuilder does not ask for breakaway): a daemon a step
+// starts ends with the step there, as it did before this file.
+//
+// Under tool/ Process.start is this file's alone, and ending by the
+// momentary tree (killProcessTree) too: every other start goes through
+// [StepProcesses] / [inStepProcesses] (test/tools/
+// step_processes_guard_test.dart holds that, with the structural exceptions
+// it names: detached starts, short probes).
 import 'dart:async';
 import 'dart:io';
 
@@ -131,6 +168,22 @@ void _untrack(_Unit u) {
     for (final StreamSubscription<ProcessSignal> s in w) {
       unawaited(s.cancel());
     }
+  }
+}
+
+/// Runs [body] with a [StepProcesses] of its own ([capMb] its ceiling) and
+/// closes it after, also when [body] throws: whatever the processes [body]
+/// started left behind ends with it. The form for a tool that starts one
+/// command (or a few, one after another) and waits for it.
+Future<T> inStepProcesses<T>(
+  Future<T> Function(StepProcesses steps) body, {
+  int? capMb,
+}) async {
+  final StepProcesses steps = StepProcesses(capMb: capMb);
+  try {
+    return await body(steps);
+  } finally {
+    await steps.close();
   }
 }
 
