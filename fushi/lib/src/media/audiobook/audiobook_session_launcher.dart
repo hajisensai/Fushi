@@ -46,30 +46,39 @@ class AudiobookSessionLauncher {
     );
     if (record == null) return null;
     return switch (record.identity.binding) {
-      StandaloneSrtTextBinding() => _resolveStandaloneSrt(
-        record,
-        statsMediaKey: bookKey,
-      ),
+      StandaloneSrtTextBinding() =>
+        record.srtBook == null
+            ? Future<AudiobookSessionStartRequest?>.value()
+            : _resolveSrtDriven(record.srtBook!, statsMediaKey: bookKey),
       EpubTextBinding() ||
       MangaTextBinding() => _resolveBookBound(record, statsMediaKey: bookKey),
     };
   }
 
-  /// EPUB / 漫画有声书：播放来源是 `audiobooks` 行。音频登记以它为准；它一个可播放文件
-  /// 都解析不到时，才看同一身份的配对 `srt_books` 行（同一批文件的第二份登记，书架
-  /// 「导入音频」曾只写这一份）——无论音频从哪份登记来，身份、cue、进度都还是正文书的。
+  /// EPUB / 漫画有声书。
+  ///
+  /// - 有 `audiobooks` 行：它是播放来源，cue 与进度挂在正文 bookKey（身份的
+  ///   `progressKey`）。音频登记以它为准；它一个可播放文件都解析不到时，才用同一身份的
+  ///   配对 `srt_books` 行登记的那批文件（同一批文件的第二份登记）——音频从哪份来，身份
+  ///   都还是正文书的。以前这里退到配对行就改按 uid 身份起播：字幕不跟、进度归零
+  ///   （反馈 XDtB1kYT0C 那一类）。
+  /// - 只有配对行（书架给 EPUB 配对字幕书导入音频、旧版 audioOnly 脏行被愈合删掉后的
+  ///   状态）：配对行自己驱动，cue 与进度在它的 uid 命名空间——与它的写入口
+  ///   （`SrtBookRepository.saveCues` / `replaceAudio`）同源。
   Future<AudiobookSessionStartRequest?> _resolveBookBound(
     AudiobookSessionRecord record, {
     required String statsMediaKey,
   }) async {
     final Audiobook? audiobook = record.audiobook;
-    // 只有配对行、没有 audiobooks 行：不是可播放的有声书（没有对齐来源）。
-    if (audiobook == null) return null;
+    final SrtBook? paired = record.srtBook;
+    if (audiobook == null) {
+      if (paired == null) return null;
+      return _resolveSrtDriven(paired, statsMediaKey: statsMediaKey);
+    }
     List<File> audioFiles = await _resolveAudioFiles(
       audioPaths: audiobook.audioPaths,
       audioRoot: audiobook.audioRoot,
     );
-    final SrtBook? paired = record.srtBook;
     if (audioFiles.isEmpty && paired != null) {
       audioFiles = await _resolveAudioFiles(
         audioPaths: paired.audioPaths,
@@ -85,31 +94,24 @@ class AudiobookSessionLauncher {
     );
   }
 
-  /// 独立字幕书：播放来源是 `srt_books` 行；本机没有音频时看是不是绑在服务器上的流式书
-  /// （本机有音频的书永远走本机，远端绑定只在「没有本机音频」时才起作用）。
-  Future<AudiobookSessionStartRequest?> _resolveStandaloneSrt(
-    AudiobookSessionRecord record, {
+  /// 由 `srt_books` 行驱动的会话（独立字幕书，或只有配对行的 EPUB 有声书）：cue 与进度
+  /// 挂在行的 uid 上。本机没有音频时看是不是绑在服务器上的流式书（本机有音频的书永远
+  /// 走本机，远端绑定只在「没有本机音频」时才起作用）。
+  Future<AudiobookSessionStartRequest?> _resolveSrtDriven(
+    SrtBook srtBook, {
     required String statsMediaKey,
   }) async {
-    final SrtBook? srtBook = record.srtBook;
-    if (srtBook == null) return null;
     final List<File> audioFiles = await _resolveAudioFiles(
       audioPaths: srtBook.audioPaths,
       audioRoot: srtBook.audioRoot,
     );
     if (audioFiles.isNotEmpty) {
-      return _resolveSrtBook(
-        srtBook,
-        record.identity,
-        audioFiles,
-        statsMediaKey,
-      );
+      return _resolveSrtBook(srtBook, audioFiles, statsMediaKey);
     }
     final AudiobookRemotePlayback? remote = await _resolveRemote(srtBook.uid);
     if (remote == null) return null;
     return _resolveSrtBook(
       srtBook,
-      record.identity,
       remote.placeholderFiles,
       statsMediaKey,
       remote: remote,
@@ -182,21 +184,20 @@ class AudiobookSessionLauncher {
 
   Future<AudiobookSessionStartRequest?> _resolveSrtBook(
     SrtBook srtBook,
-    AudiobookIdentity identity,
     List<File> audioFiles,
     String statsMediaKey, {
     AudiobookRemotePlayback? remote,
   }) async {
     final AudiobookRepository repo = AudiobookRepository(_db);
-    final String key = identity.progressKey;
+    final String key = srtBook.uid;
     final SessionPrefs prefs = await _readPrefs(repo, key);
     final SessionPersistCallbacks persist = _persistFor(repo, key);
     // 独立字幕书的 cue 全挂在 SrtParser.defaultChapter 下（扁平），按 uid 取（与 reader
     // `_primeAudioCuesForCurrentBook` 的 `_srtBookUid` 分支同源）。
     final List<AudioCue> cues = await SrtBookRepository(_db).cuesFor(key);
 
-    // BUG-1018 (A1)：override 书名按身份取——有生成正文的挂在正文 bookKey 上，没有的挂在
-    // `hoshi://srtbook/<uid>` 身份上（A3）。
+    // BUG-1018 (A1)：override 书名按身份取——配对行 / 有生成正文的挂在正文 bookKey 上，
+    // 没有正文的挂在 `hoshi://srtbook/<uid>` 身份上（A3）。
     final String? overrideTitle = srtBook.bookKey.isNotEmpty
         ? ReaderFushiSource.instance.overrideTitleForBookKey(srtBook.bookKey)
         : ReaderFushiSource.instance.overrideTitleForSrtUid(srtBook.uid);
