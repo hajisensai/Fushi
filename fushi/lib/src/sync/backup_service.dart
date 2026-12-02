@@ -99,7 +99,8 @@ enum BackupCategory {
   music,
 
   /// Reading progress: where you left off in every book. Covers the
-  /// `reader_positions` + `bookmarks` tables and the `audiobook_pos_*`
+  /// `reader_positions` + `manga_chapter_states` + `bookmarks` tables (manga
+  /// progress lives only in its chapter states since v183) and the `audiobook_pos_*`
   /// preference rows. When unticked these rows are stripped from the exported
   /// DB copy, so the backup carries the library WITHOUT any position/bookmark.
   /// Included by default.
@@ -259,7 +260,8 @@ class BackupMeta {
   /// a DB-blob peek.
   final int? gameCount;
 
-  /// Number of progress rows (`reader_positions` + `bookmarks`) carried in this
+  /// Number of progress rows (`reader_positions` + `manga_chapter_states` +
+  /// `bookmarks`) carried in this
   /// backup's DB blob (0 when the progress category was unticked). Progress is
   /// DB-only — it has no archive file tree to count — so without this the
   /// import dialog could never tell whether the backup carries any progress and
@@ -850,7 +852,7 @@ String prefSelectionSql(PrefKeySelection selection, {required bool matching}) {
 /// migration runs). Operates ONLY on the export copy — the live user DB is
 /// never touched.
 ///
-/// - [stripProgress]   : `reader_positions`, `bookmarks`, and the
+/// - [stripProgress]   : `reader_positions`, `manga_chapter_states`, `bookmarks`, and the
 ///   `audiobook_pos_*` preference rows.
 /// - [stripStatistics] : [_statisticsTables].
 /// - [stripSettings]   : the pure-settings `preferences` rows
@@ -885,6 +887,7 @@ Future<void> _stripExcludedDataCategories(
   try {
     if (stripProgress) {
       await db.customStatement('DELETE FROM reader_positions');
+      await db.customStatement('DELETE FROM manga_chapter_states');
       await db.customStatement('DELETE FROM bookmarks');
       await db.customStatement(
         'DELETE FROM preferences WHERE $progressPrefPredicate',
@@ -1204,6 +1207,7 @@ class BackupService {
   /// 把包里的听书进度裁掉。静默丢数据。
   Future<int> _countProgressRows() async =>
       await _countRows('reader_positions') +
+      await _countRows('manga_chapter_states') +
       await _countRows('bookmarks') +
       await _countRowsWhere('preferences', progressPrefPredicate);
 

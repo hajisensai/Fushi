@@ -38,8 +38,6 @@ import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dar
     show InterconnectMangaCatalog;
 import 'package:fushi/src/media/manga/library/manga_resume_point.dart'
     show onlineMangaShelfProgress;
-import 'package:fushi/src/media/collections/book_continue.dart'
-    show mergeMangaChapterReadRecency;
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
@@ -137,32 +135,20 @@ final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
   return SrtBookMissingAudio.probeMissingUids(books);
 });
 
-/// 每本书的「最后阅读时间」（`reader_positions.updatedAt` 毫秒，key=书稳定身份：
+/// 每本书的「最后阅读时间」（毫秒，key=书稳定身份：
 /// v82 起 epub 行 = `EpubBooks.uid`，非 epub 遗留行沿用其原键。EPUB/SRT 同源——
 /// SRT 书经阅读器落位置也用其配对 epub 行的 uid）。消费方手里是 bookKey 时先经
 /// [epubBookUidByKeyProvider] 换算再查。BUG-777：继续阅读 hero 与书架「最近阅读」
 /// 排序的唯一 recency 真相源；关书时与 [fushiBooksProvider] 同点失效
 /// （[ReaderFushiSource.onSourceExit]），不会陈旧。
 ///
-/// BUG-5332：在线漫画只在作品页「标记已读」（或 Kavita 对齐）过的章不写
-/// `reader_positions`，这里与各章 `manga_chapter_states.readAt` 取大
-/// （[mergeMangaChapterReadRecency]）。章已读集合一变由 [fushiBooksProvider] 转手
-/// 失效本表（它本来就订着那条流），本表不再自己订 drift 流。
+/// 唯一来源 [FushiDatabase.getBookLastReadAt]：`reader_positions` 与漫画章状态
+/// （`updatedAt` / `readAt`）取大——漫画的进度只在章上（设计 §3.9），在线漫画只在作品页
+/// 「标记已读」（或 Kavita 对齐）过的章也算读过（BUG-5332）。章状态一变由
+/// [fushiBooksProvider] 转手失效本表（它本来就订着那条流），本表不再自己订 drift 流。
 final bookLastReadAtProvider = FutureProvider<Map<String, int>>((ref) async {
   final FushiDatabase db = ref.watch(appProvider).database;
-  final List<ReaderPositionRow> rows = await db.getAllReaderPositions();
-  final Map<String, Map<String, MangaChapterStateRow>> chapterStates = await db
-      .getAllMangaChapterStatesByBook();
-  return mergeMangaChapterReadRecency(
-    readerPositionUpdatedAt: <String, int>{
-      for (final ReaderPositionRow r in rows) r.bookUid: r.updatedAt,
-    },
-    chapterStates: <({String bookUid, int? readAt})>[
-      for (final Map<String, MangaChapterStateRow> book in chapterStates.values)
-        for (final MangaChapterStateRow s in book.values)
-          (bookUid: s.bookUid, readAt: s.readAt),
-    ],
-  );
+  return db.getBookLastReadAt();
 });
 
 /// 「读完」的书的 bookKey 集合（`EpubBooks.completedAt` 非 null：手动标记或读到
@@ -262,7 +248,8 @@ int? lastReadAtForBookKey(
 
 /// 页式书（漫画 / PDF）的位置行是不是「重置阅读状态」写回的开头位置。
 ///
-/// 页式阅读器落位置恒显式传 `charOffset >= 0`（翻页 0、条漫存页内千分比），只有
+/// 页式阅读器落位置恒显式传 `charOffset >= 0`（翻页 0、条漫存页内千分比；漫画落在章状态
+/// 的 `lastFraction`，书级位置是它的逐位投影），只有
 /// `library_progress_reset.dart` 的重置会写「第 0 页 + 精确锚缺席（-1）」——重置不能
 /// 删行（两条同步通道都会把对端位置灌回来），只能写一条新位置，这一形状就是它的
 /// 标记。书架按 1-based 页序算进度（停在第 1 页也算在读），不认这一形状的话重置后

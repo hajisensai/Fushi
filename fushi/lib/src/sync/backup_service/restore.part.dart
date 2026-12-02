@@ -279,6 +279,7 @@ class BackupRestoreService {
           games: _countTableIfPresent(db, 'galgames'),
           progress:
               _countTableIfPresent(db, 'reader_positions') +
+              _countTableIfPresent(db, 'manga_chapter_states') +
               _countTableIfPresent(db, 'bookmarks'),
           statistics:
               _countTableIfPresent(db, 'reading_statistics') +

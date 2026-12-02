@@ -613,8 +613,9 @@ class SyncManager {
     required BookFolderListingObservations? observations,
   }) async {
     final Map<String, int> stamps = <String, int>{
-      for (final ReaderPositionRow row in await _db.getAllReaderPositions())
-        row.bookUid: row.updatedAt,
+      for (final BookPosition position
+          in (await _db.getAllBookPositions()).values)
+        position.bookUid: position.updatedAt,
     };
     final Map<String, String> cached = _backend.cachedFolderIds;
     String? rootId;
@@ -854,8 +855,15 @@ class SyncManager {
     required bool syncContent,
     required bool importOnly,
   }) async {
-    // v82：子表键 = 书稳定 uid（wire/assetKey 仍是 title 派生键，不动）。
-    final localPosition = await _db.getReaderPosition(book.uid);
+    // 章节式漫画没有书级进度（设计 §3.9，[BookProgressShape]）：进度只在各章上，云盘的
+    // 书级进度文件装不下「哪一章」，此前同步的「上一章读到哪」会把 A 章的页码落到 B 章
+    // （BUG-5352 同类）。不收也不发。
+    if (!book.progressShape.hasBookLevel) {
+      return SyncBookResult(direction: SyncResult.skipped, title: book.title);
+    }
+    // v82：子表键 = 书稳定 uid（wire/assetKey 仍是 title 派生键，不动）。单卷漫画的书级
+    // 进度是它那一章状态的投影。
+    final BookPosition? localPosition = await _db.getBookPosition(book.uid);
     // BUG-3537：有声书断点随本书进度方向一起导入，它的「决策时快照」就在这里取，
     // 落地时据此比较后写入（中间可能有互联对端 PUT 进更新的断点）。
     final int audiobookStamp = syncAudioBook
@@ -1124,7 +1132,7 @@ class SyncManager {
   /// 单一阅读位置列；同步精度退化为 normCharOffset 的 0-10000 粒度，可接受）。
   double? _localProgressFraction(
     EpubBookRow book,
-    ReaderPositionRow localPosition,
+    BookPosition localPosition,
     List<ChapterCharInfo> chapters,
   ) {
     // 页式书（漫画 / PDF）没有字符表，按页折算（见 paged_book_sync_position）。
@@ -1207,12 +1215,16 @@ class SyncManager {
     // （host PUT 只持同步状态窄锁，不再排在整轮同步锁后），本机阅读器也可能刚存过
     // 进度。本地时间戳一变，这次导入的决策就作废：放弃落地、不记基线，下一轮按
     // 新的本地事实重新判定——绝不能用远端旧值盖掉它。
-    final bool landed = await _db.upsertReaderPositionIfUnchanged(
-      ReaderPositionsCompanion(
-        bookUid: Value(book.uid),
-        sectionIndex: Value(pos.sectionIndex),
-        normCharOffset: Value(pos.normCharOffset),
-        updatedAt: Value(remoteProgress.lastBookmarkModified),
+    //
+    // 远端只带 (章, 章内比例)，没有章内精确锚：`charOffset` 记 -1，恢复回退比例——留着
+    // 本地旧锚会让阅读器恢复到旧位置（锚比比例陈旧，TODO-1292 同一不变量）。
+    final bool landed = await _db.putBookPositionIfUnchanged(
+      BookPosition(
+        bookUid: book.uid,
+        sectionIndex: pos.sectionIndex,
+        normCharOffset: pos.normCharOffset,
+        charOffset: -1,
+        updatedAt: remoteProgress.lastBookmarkModified,
       ),
       expectedUpdatedAt: expectedLocalUpdatedAt,
     );
@@ -1273,7 +1285,7 @@ class SyncManager {
     required String assetKey,
     required String folderId,
     required List<ChapterCharInfo> chapters,
-    required ReaderPositionRow? localPosition,
+    required BookPosition? localPosition,
     required String? progressFileId,
     required String? statsFileId,
     required String? audioBookFileId,

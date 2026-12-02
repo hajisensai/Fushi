@@ -907,7 +907,7 @@ class MediaTrackingRepository {
   ], mangaProgress: mangaProgress))[book.bookKey]!;
 
   /// [loadBookReadState] of every book in [books]: book key -> its state.
-  /// Reader positions come in one query per [_kInChunk] books; only online
+  /// Book positions come in one bulk read; only online
   /// manga ask [mangaProgress] one by one.
   Future<Map<String, ({bool started, bool finished, int evidenceAt})>>
   loadBookReadStates(
@@ -918,18 +918,17 @@ class MediaTrackingRepository {
       for (final EpubBookRow book in books)
         if (book.uid.isNotEmpty) book.uid,
     }.toList();
-    final Map<String, ReaderPositionRow> positions =
-        <String, ReaderPositionRow>{
-          for (final List<String> chunk in _chunks(uids))
-            for (final ReaderPositionRow row in await (_db.select(
-              _db.readerPositions,
-            )..where((t) => t.bookUid.isIn(chunk))).get())
-              row.bookUid: row,
-        };
+    // 书级进度（单卷漫画是它那一章状态的投影，设计 §3.9）一次读齐。
+    final Map<String, BookPosition> allPositions = await _db
+        .getAllBookPositions();
+    final Map<String, BookPosition> positions = <String, BookPosition>{
+      for (final String uid in uids)
+        if (allPositions[uid] case final BookPosition p) uid: p,
+    };
     final Map<String, ({bool started, bool finished, int evidenceAt})> out =
         <String, ({bool started, bool finished, int evidenceAt})>{};
     for (final EpubBookRow book in books) {
-      final ReaderPositionRow? position = book.uid.isEmpty
+      final BookPosition? position = book.uid.isEmpty
           ? null
           : positions[book.uid];
       final MangaReadProgress? manga =
@@ -1278,15 +1277,11 @@ class MediaTrackingRepository {
       );
     }
 
-    // v82：reader_positions 键 = 书 uid，按行 uid 直查（空 uid 视同无阅读记录）。
-    final Map<String, ReaderPositionRow> positions =
-        <String, ReaderPositionRow>{
-          for (final ReaderPositionRow position
-              in await _db.getAllReaderPositions())
-            position.bookUid: position,
-        };
+    // v82：进度键 = 书 uid，按行 uid 直查（空 uid 视同无阅读记录）；单卷漫画的书级
+    // 进度是它那一章状态的投影（设计 §3.9）。
+    final Map<String, BookPosition> positions = await _db.getAllBookPositions();
     for (final EpubBookMeta book in await _db.getEpubBookMetas()) {
-      final ReaderPositionRow? position = book.uid.isEmpty
+      final BookPosition? position = book.uid.isEmpty
           ? null
           : positions[book.uid];
       final DateTime? completedAt = book.completedAt;
@@ -2231,9 +2226,9 @@ class MediaTrackingRepository {
       return (format: format, chapterProgress: null);
     }
     // v82：位置键 = 书 uid（行在手直接取；空 uid 视同无阅读记录）。
-    final ReaderPositionRow? position = book.uid.isEmpty
+    final BookPosition? position = book.uid.isEmpty
         ? null
-        : await _db.getReaderPosition(book.uid);
+        : await _db.getBookPosition(book.uid);
     if (position == null) {
       return (format: format, chapterProgress: math.max(0, fallbackProgress));
     }
@@ -2434,9 +2429,9 @@ class MediaTrackingRepository {
       if (book == null) continue;
       // v82：mapping.mediaKey 是 bookKey（映射面貌冻结）；位置键 = 书 uid，
       // 从刚查到的行取（空 uid 视同无阅读记录）。
-      final ReaderPositionRow? position = book.uid.isEmpty
+      final BookPosition? position = book.uid.isEmpty
           ? null
-          : await _db.getReaderPosition(book.uid);
+          : await _db.getBookPosition(book.uid);
       final MangaReadProgress? manga =
           BookFormat.parseOrEpub(book.format) == BookFormat.manga
           ? await mangaProgress?.call(book)

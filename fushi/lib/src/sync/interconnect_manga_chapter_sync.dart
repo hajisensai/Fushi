@@ -1,4 +1,4 @@
-import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
+import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -12,9 +12,9 @@ typedef MangaChapterSyncStep = ({bool supported, int pulled, int pushed});
 
 /// 互联同步分章漫画的每章阅读进度（拍板台 design-ic-manga-chapter-progress，反馈 2bNEiehLgw）。
 ///
-/// 只管**章节式**互联漫画（host 端是 Mihon / Aidoku 等分章条目）：书级 `reader_positions` 对它们不带
-/// 章身份、不参与书进度同步（[InterconnectBookProgressSync.hostBookKeyOf]，BUG-5352），真正的进度在
-/// `manga_chapter_states`。两端章 key 逐字相同，所以按章取 `updatedAt` 较新的一方（判定在引擎
+/// 只管**章节式**互联漫画（host 端是 Mihon / Aidoku 等分章条目）：它们没有书级进度、不参与书进度
+/// 同步（[InterconnectBookProgressSync.hostBookKeyOf]，BUG-5352），进度只在 `manga_chapter_states`。
+/// 两端章 key 逐字相同，所以按章取 `updatedAt` 较新的一方（判定在引擎
 /// [planMangaChapterStateSync] / [mangaChapterStateReplaces]，与 host 合并 PUT 同一个函数）：
 ///
 /// 1. `GET` host 这本书的章状态（404 = 老 host / host 上没这本 → 静默跳过）；
@@ -42,14 +42,12 @@ class InterconnectMangaChapterSync {
 
   /// 这本书在 host 上的 wire 键；null = 不是章节式互联漫画，不走章级同步。
   ///
-  /// 单卷互联漫画不在这里：它唯一那章的进度随书级进度落地（BUG-5352），host 端单卷书也没有章状态。
+  /// 单卷互联漫画不在这里：它唯一那章的进度就是它的书级进度（[BookProgressShape]，设计
+  /// §3.9），随书级进度同步；host 端单卷书的书级进度同样由它那一章投影。
   static String? hostBookKeyOf(EpubBookRow book) {
-    final OnlineMangaLibraryEntry? entry =
-        InterconnectBookProgressSync.interconnectMangaEntryOf(book);
-    if (entry == null || entry.series.raw['chaptered'] != true) return null;
     if (book.uid.isEmpty) return null;
-    final String peerKey = entry.series.key;
-    return peerKey.isEmpty ? null : peerKey;
+    if (book.progressShape is! MangaChapteredProgress) return null;
+    return InterconnectMangaCatalog.peerBookKeyOf(book.sourceMetadata);
   }
 
   /// 这本书是否走章级同步（[hostBookKeyOf] 非 null）。

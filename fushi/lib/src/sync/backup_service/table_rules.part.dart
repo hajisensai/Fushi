@@ -104,9 +104,6 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'revealed_images': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.books,
   }),
-  'manga_chapter_states': BackupTableRule.follows(<BackupCategory>{
-    BackupCategory.books,
-  }),
   'manga_reader_overrides': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.books,
   }),
@@ -279,6 +276,11 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
 
   // ── 进度 ──
   'reader_positions': BackupTableRule.follows(<BackupCategory>{
+    BackupCategory.progress,
+  }),
+  // v183（设计 §3.9）：漫画的进度只在章状态上（本地卷是单章作品），它就是进度，不再
+  // 随书走。
+  'manga_chapter_states': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.progress,
   }),
   'bookmarks': BackupTableRule.follows(<BackupCategory>{

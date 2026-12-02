@@ -154,7 +154,6 @@ void main() {
     expect(pos.normCharOffset, 3000);
     expect(pos.charOffset, 250);
     expect(pos.updatedAt, greaterThan(0));
-    expect(pos.id, isNotNull);
   });
 
   test('normCharOffset boundary: chapter start (0)', () async {

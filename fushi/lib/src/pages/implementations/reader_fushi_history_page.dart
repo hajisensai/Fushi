@@ -869,11 +869,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       _onCollectionTablesChanged,
     );
     // 阅读进度同理：本机作为互联 host 时，对端推来的进度经 putBookProgress 直接
-    // 落 reader_positions，不经本机同步收尾的 refreshTab，书架进度条与「继续阅读」
+    // 落书级进度（reader_positions / 漫画章状态），不经本机同步收尾的 refreshTab，书架进度条与「继续阅读」
     // 会一直停在旧值（手机读到 2%，电脑书架仍显示 17%）。订阅表信号，任何写入者
     // 天然覆盖。
     _readerPositionsSub = appModelNoUpdate.database
-        .watchReaderPositionsChanged()
+        .watchBookPositionsChanged()
         .listen(_onReaderPositionsChanged);
     // 统一下载中心：mokuro.moe 卷经漫画下载服务后台落库（可能在「在线目录」
     // 页关闭后才完成）。监听 mokuroImportedCount 增量失效书架 provider，取代旧的

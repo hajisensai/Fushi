@@ -1,0 +1,144 @@
+import 'dart:io';
+
+import 'package:sqlite3/sqlite3.dart' as sqlite3;
+import 'package:test/test.dart';
+
+import 'support/fixture_db.dart';
+
+/// `l1/manga`（设计 §3.9）：v182 发版 fixture 升级后，漫画的书级行全部搬进 / 并进章状态，
+/// `reader_positions` 里一行漫画都不剩，文字书的行一字不动。
+void main() {
+  late Directory tmp;
+  late String dbPath;
+
+  setUpAll(() async {
+    tmp = Directory.systemTemp.createTempSync('l1_manga_');
+    final Directory dir = Directory('${tmp.path}/db')..createSync();
+    dbPath = materializeFixture(ReleaseFixture.v182, dir);
+    await openWithCurrentCode(dir);
+  });
+
+  tearDownAll(() => deleteTempDir(tmp));
+
+  Map<String, Object?>? state(String uid, String key) =>
+      readDatabase(dbPath, (sqlite3.Database db) {
+        final sqlite3.ResultSet rows = db.select(
+          'SELECT last_page, last_fraction, page_count, read_at, updated_at '
+          'FROM manga_chapter_states WHERE book_uid = ? AND chapter_key = ?',
+          <Object?>[uid, key],
+        );
+        return rows.isEmpty ? null : Map<String, Object?>.of(rows.first);
+      });
+
+  test('reader_positions 里不剩漫画行，文字书的行原样', () {
+    final List<String> left = readDatabase(
+      dbPath,
+      (sqlite3.Database db) => <String>[
+        for (final sqlite3.Row r in db.select(
+          'SELECT p.book_uid FROM reader_positions p '
+          "JOIN epub_books b ON b.uid = p.book_uid WHERE b.format = 'manga'",
+        ))
+          r['book_uid'] as String,
+      ],
+    );
+    expect(left, isEmpty);
+    final Map<String, Object?> epub = readDatabase(
+      dbPath,
+      (sqlite3.Database db) => Map<String, Object?>.of(
+        db
+            .select(
+              'SELECT section_index, norm_char_offset, char_offset, updated_at '
+              "FROM reader_positions WHERE book_uid = 'u-b-win-epub'",
+            )
+            .first,
+      ),
+    );
+    expect(epub, <String, Object?>{
+      'section_index': 1,
+      'norm_char_offset': 120,
+      'char_offset': 130,
+      'updated_at': 1764000100000,
+    });
+  });
+
+  test('本地卷：书级行 → fushi:volume；读完的书带 read_at', () {
+    expect(state('u-m-local', 'fushi:volume'), <String, Object?>{
+      'last_page': 17,
+      'last_fraction': 450,
+      'page_count': null,
+      // completed_at 是秒（drift DateTime 列），read_at 是毫秒。
+      'read_at': 1764000500000,
+      'updated_at': 1764000200000,
+    });
+  });
+
+  test('互联单卷没有章状态：落到它唯一那一章（对端 bookKey），不是 fushi:volume', () {
+    expect(state('u-m-single', 'host-vol-9'), <String, Object?>{
+      'last_page': 8,
+      'last_fraction': 120,
+      'page_count': null,
+      'read_at': null,
+      'updated_at': 1764000400000,
+    });
+    expect(state('u-m-single', 'fushi:volume'), isNull);
+  });
+
+  test('互联单卷章状态比书级行旧：书级行胜出，页数沿用', () {
+    expect(state('u-m-single-cloud', 'host-vol-10'), <String, Object?>{
+      'last_page': 9,
+      'last_fraction': 0,
+      'page_count': 40,
+      'read_at': null,
+      'updated_at': 1764000450000,
+    });
+  });
+
+  test('互联单卷章状态不比书级行旧：章状态不动', () {
+    expect(state('u-m-single-synced', 'host-vol-11'), <String, Object?>{
+      'last_page': 5,
+      'last_fraction': 200,
+      'page_count': 40,
+      'read_at': null,
+      'updated_at': 1764000600000,
+    });
+  });
+
+  test('章节式条目（Mihon / 互联章节式）：书级派生行删掉，章状态不动、不加 fushi:volume', () {
+    expect(state('u-m-chapters', 'ch-2'), <String, Object?>{
+      'last_page': 4,
+      'last_fraction': 133,
+      'page_count': 30,
+      'read_at': null,
+      'updated_at': 1764000300000,
+    });
+    expect(state('u-m-chapters', 'fushi:volume'), isNull);
+    expect(state('u-m-online', 'fushi:volume'), isNull);
+    expect(
+      state('u-m-online', 'https://example.org/series/1/ch/2')?['last_page'],
+      2,
+    );
+  });
+
+  test('账本记下 l1/manga 与计数', () {
+    final Map<String, Object?> row = readDatabase(
+      dbPath,
+      (sqlite3.Database db) => Map<String, Object?>.of(
+        db
+            .select(
+              'SELECT kind, detail_json FROM schema_migration_segments '
+              "WHERE segment_id = 'l1/manga'",
+            )
+            .first,
+      ),
+    );
+    expect(row['kind'], 'db');
+    expect(
+      row['detail_json'],
+      allOf(
+        contains('"moved":3'),
+        contains('"dropped":3'),
+        contains('"deleted":6'),
+      ),
+    );
+  });
+}

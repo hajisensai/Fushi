@@ -3,6 +3,7 @@ library fushi_core;
 export 'src/database/activity_event_types.dart';
 export 'src/database/batch3_tables.dart';
 export 'src/database/book_format.dart';
+export 'src/database/book_progress_shape.dart';
 export 'src/database/collection_order.dart';
 export 'src/database/collection_organize.dart';
 export 'src/database/collection_book_identity.dart';
