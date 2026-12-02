@@ -23,13 +23,15 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
         videoRemoteAudioTrackPrefKey,
         videoRemoteDelayAtPrefKey,
         videoRemoteDelayPrefKey,
-        videoRemotePositionAtPrefKey,
-        videoRemotePositionPrefKey,
         videoRemoteSecondaryDelayAtPrefKey,
         videoRemoteSecondaryDelayPrefKey;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+import '../../helpers/video_progress_seed.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../../helpers/video_progress_fields.dart';
 
 class _PausingDeleteVideoBookRepository extends VideoBookRepository {
   _PausingDeleteVideoBookRepository(super.db);
@@ -88,7 +90,11 @@ void main() {
       expect(cues, hasLength(1));
       expect(cues.first.text, 'hello');
 
-      await repo.updatePosition('video/1', 5000);
+      await repo.progress.putPosition(
+        VideoProgressKey('video/1'),
+        positionMs: 5000,
+        at: DateTime.now().millisecondsSinceEpoch,
+      );
       final row2 = await repo.getByBookUid('video/1');
       expect(row2!.lastPositionMs, 5000);
     },
@@ -137,10 +143,10 @@ void main() {
           title: Value('Relocated'),
           videoPath: Value('/old/movie.mp4'),
           subtitleSource: Value('/old/movie.srt'),
-          lastPositionMs: Value(1234),
           delayMs: Value(250),
         ),
       );
+      await seedVideoProgress(db, 'video/relocated', positionMs: 1234);
 
       await repo.updateLocalMediaPaths(
         'video/relocated',
@@ -169,10 +175,10 @@ void main() {
         videoPath: Value('/cleared/cache/movie.mp4'),
         subtitleSource: Value('/keep/movie.srt'),
         audioTrackId: Value('aid1'),
-        lastPositionMs: Value(4321),
         delayMs: Value(180),
       ),
     );
+    await seedVideoProgress(db, 'video/relink', positionMs: 4321);
 
     // Missing-video relink: only videoPath is passed (subtitleSource absent).
     // Everything else must survive so playback resumes with prior state.
@@ -399,10 +405,17 @@ void main() {
       ),
     );
     // 本机播放路径留下的进度 + 镜像键（video_fushi_page._persistPosition 同形）。
-    await repo.updatePosition('video/ep2', 2000, playedAt: 5000);
-    await db.markVideoCompleted('video/ep2', DateTime(2026, 1, 1));
-    await db.setPrefTyped<int>(videoRemotePositionPrefKey('video/ep2'), 2000);
-    await db.setPrefTyped<int>(videoRemotePositionAtPrefKey('video/ep2'), 5000);
+    await repo.progress.putPosition(
+      const VideoProgressKey('video/ep2'),
+      positionMs: 2000,
+      at: 5000,
+    );
+    await VideoProgressStore.of(db).markCompleted(
+      'video/ep2',
+      at: (DateTime(2026, 1, 1)).millisecondsSinceEpoch,
+    );
+    await setTestVideoPositionMs(db, 'video/ep2', 2000);
+    await setTestVideoPositionAt(db, 'video/ep2', 5000);
 
     final int before = DateTime.now().millisecondsSinceEpoch;
     await repo.clearWatchProgress('video/ep2');
@@ -413,12 +426,12 @@ void main() {
     expect(row.completedAt, isNull);
     expect(row.currentEpisode, 0);
     expect(
-      await db.getPrefTyped<int>(videoRemotePositionPrefKey('video/ep2'), -1),
+      await testVideoPositionMs(db, 'video/ep2'),
       0,
       reason: '镜像位置也归零，否则 host 清单读到的还是旧进度',
     );
     expect(
-      await db.getPrefTyped<int>(videoRemotePositionAtPrefKey('video/ep2'), 0),
+      await testVideoPositionAt(db, 'video/ep2'),
       greaterThanOrEqualTo(before),
       reason:
           '时间戳必须盖成现在：LWW 里「清除」要严格新于 host 的旧进度才推得出去，'

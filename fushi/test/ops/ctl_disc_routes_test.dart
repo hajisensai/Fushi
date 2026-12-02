@@ -21,6 +21,8 @@ import 'package:fushi/src/ops/op_descriptions_disc.dart';
 
 import '../helpers/test_platform_services.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 Matcher _status(int status) => throwsA(
   isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', status),
 );
@@ -103,15 +105,16 @@ void main() {
     return root;
   }
 
-  Future<void> addVideo(String uid, String path, {int? lastPlayedAt}) =>
-      db.upsertVideoBook(
-        VideoBooksCompanion(
-          bookUid: Value<String>(uid),
-          title: Value<String>(uid),
-          videoPath: Value<String>(path),
-          lastPlayedAt: Value<int?>(lastPlayedAt),
-        ),
-      );
+  Future<void> addVideo(String uid, String path, {int? lastPlayedAt}) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(uid),
+        videoPath: Value<String>(path),
+      ),
+    );
+    await seedVideoProgress(db, uid, playedAt: lastPlayedAt);
+  }
 
   setUp(() async {
     enabled = true;

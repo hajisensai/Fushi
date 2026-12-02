@@ -7,6 +7,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:fushi_engine/leaderboard/local_shelf.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 引擎 `buildLocalShelf`：本机库 + 统计事实面 → 排行榜书架（真内存库，flutter test
 /// 下才有 sqlite 原生库）。
 void main() {
@@ -73,17 +75,19 @@ void main() {
     ),
   );
 
-  Future<void> video(String uid, {DateTime? completedAt, String? cover}) => db
-      .into(db.videoBooks)
-      .insert(
-        VideoBooksCompanion.insert(
-          bookUid: uid,
-          title: 'file $uid',
-          videoPath: '/v/$uid.mkv',
-          completedAt: Value<DateTime?>(completedAt),
-          coverPath: Value<String?>(cover),
-        ),
-      );
+  Future<void> video(String uid, {DateTime? completedAt, String? cover}) async {
+    await db
+        .into(db.videoBooks)
+        .insert(
+          VideoBooksCompanion.insert(
+            bookUid: uid,
+            title: 'file $uid',
+            videoPath: '/v/$uid.mkv',
+            coverPath: Value<String?>(cover),
+          ),
+        );
+    await seedVideoProgress(db, uid, completedAt: completedAt);
+  }
 
   Future<void> extension(String pkg, int warning, {String kind = 'manga'}) => db
       .into(db.mangaExtensions)

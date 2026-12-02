@@ -13,6 +13,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
 
+import '../helpers/video_progress_fields.dart';
+
 /// BUG-3528：互联推送「写入已落地、确认丢失」被误判成冲突。
 ///
 /// 实测时间线（手机 → 电脑 host）：15:39 读到第 87 页，15:40 sweep 推给 host，
@@ -221,8 +223,8 @@ void main() {
     tearDown(() => db.close());
 
     Future<void> setLocal(int positionMs, int at) async {
-      await db.setPrefTyped<int>(videoRemotePositionPrefKey('v'), positionMs);
-      await db.setPrefTyped<int>(videoRemotePositionAtPrefKey('v'), at);
+      await setTestVideoPositionMs(db, 'v', positionMs);
+      await setTestVideoPositionAt(db, 'v', at);
     }
 
     test('sweep 推送确认丢失 → 下一轮推送而不是冲突', () async {

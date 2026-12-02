@@ -12,6 +12,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
+import '../helpers/video_progress_seed.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../helpers/video_progress_fields.dart';
+
 /// 最小 LocalLibraryHostService 实例（不需要词典/书籍功能）。
 LocalLibraryHostService _makeService({
   required FushiDatabase db,
@@ -519,10 +523,12 @@ void main() {
           videoPath: '/tmp/s1.mp4',
           delayMs: const Value(-100),
           audioTrackId: const Value<String?>('1'),
-          completedAt: Value<DateTime?>(
-            DateTime.fromMillisecondsSinceEpoch(1700000000000),
-          ),
         ),
+      );
+      await seedVideoProgress(
+        db,
+        'video/s1',
+        completedAt: DateTime.fromMillisecondsSinceEpoch(1700000000000),
       );
       final int cid = await db.createMediaCollection('Series S');
       await db.upsertCollectionItemAt(cid, 'video', 'video/s1', 0);
@@ -809,14 +815,8 @@ void main() {
 
     test('per-episode progress prefs keys are isolated by episode', () async {
       await seedSeries();
-      await db.setPrefTyped<int>(
-        videoRemotePositionEpisodePrefKey('video/series2', 1),
-        50000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionEpisodeAtPrefKey('video/series2', 1),
-        9000,
-      );
+      await setTestVideoPositionMs(db, 'video/series2', 50000, episode: 1);
+      await setTestVideoPositionAt(db, 'video/series2', 9000, episode: 1);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) ep1 = await svc
@@ -1138,9 +1138,9 @@ void main() {
           bookUid: 'video/local',
           title: 'Local',
           videoPath: '/tmp/local.mp4',
-          lastPositionMs: const Value(360000),
         ),
       );
+      await seedVideoProgress(db, 'video/local', positionMs: 360000);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) progress = await svc
@@ -1162,10 +1162,10 @@ void main() {
           bookUid: 'video/legacy',
           title: 'Legacy',
           videoPath: '/tmp/legacy.mp4',
-          lastPositionMs: const Value(900746),
           importedAt: const Value(importedMs),
         ),
       );
+      await seedVideoProgress(db, 'video/legacy', positionMs: 900746);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) progress = await svc
@@ -1181,17 +1181,11 @@ void main() {
           bookUid: 'video/both',
           title: 'Both',
           videoPath: '/tmp/both.mp4',
-          lastPositionMs: const Value(100000),
         ),
       );
-      await db.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/both'),
-        800000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/both'),
-        7000,
-      );
+      await seedVideoProgress(db, 'video/both', positionMs: 100000);
+      await setTestVideoPositionMs(db, 'video/both', 800000);
+      await setTestVideoPositionAt(db, 'video/both', 7000);
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 
       final ({int positionMs, int updatedAtMs}) progress = await svc
@@ -1245,10 +1239,10 @@ void main() {
     test('host 本机行进度较旧时被对端推进（用户场景：手机看完后续集数）', () async {
       await seedRow('video/ep15');
       // host 本机曾播过一点（行级进度 + 本机时刻）。
-      await db.updateVideoBookPosition(
-        'video/ep15',
-        300000,
-        playedAt: importedMs + 1000,
+      await VideoProgressStore.of(db).putPosition(
+        VideoProgressKey('video/ep15'),
+        positionMs: 300000,
+        at: importedMs + 1000,
       );
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
 

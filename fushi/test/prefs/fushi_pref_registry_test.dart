@@ -150,9 +150,6 @@ void main() {
             'video_watch_coverage_$id',
             'video_volume_$id',
             'video_speed_$id',
-            'video_remote_position_$id',
-            'video_remote_position_at_$id',
-            'video_duration_ms_$id',
             'spread_match:$id',
             'tts_resume_$id',
             'bookmarks_$id',
@@ -177,8 +174,6 @@ void main() {
             'video_watch_coverage_$id',
             'video_volume_$id',
             'video_speed_$id',
-            'video_remote_position_$id',
-            'video_duration_ms_$id',
             'music_lyric_coverage_$id',
             'tts_resume_$id',
           ]) {

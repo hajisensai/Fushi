@@ -21,6 +21,9 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../helpers/video_progress_fields.dart';
+
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
@@ -218,12 +221,11 @@ void main() {
     );
     // 本机看到 6:20（resume 路径写的位置 + 戳）。
     final int at = DateTime.now().millisecondsSinceEpoch - 60000;
-    await local.updateVideoBookPosition(_streamUid, 380000, playedAt: at);
-    await local.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_streamUid),
-      380000,
-    );
-    await local.setPrefTyped<int>(videoRemotePositionAtPrefKey(_streamUid), at);
+    await VideoProgressStore.of(
+      local,
+    ).putPosition(VideoProgressKey(_streamUid), positionMs: 380000, at: at);
+    await setTestVideoPositionMs(local, _streamUid, 380000);
+    await setTestVideoPositionAt(local, _streamUid, at);
 
     final InterconnectSyncBackend backend = await _clientBackend(base, token);
     final SyncRunReport report = await _orchestrator(
@@ -320,14 +322,8 @@ void main() {
       ),
     );
     final int at = DateTime.now().millisecondsSinceEpoch - 60000;
-    await hostDb.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_streamUid),
-      380000,
-    );
-    await hostDb.setPrefTyped<int>(
-      videoRemotePositionAtPrefKey(_streamUid),
-      at,
-    );
+    await setTestVideoPositionMs(hostDb, _streamUid, 380000);
+    await setTestVideoPositionAt(hostDb, _streamUid, at);
 
     final FushiDatabase local = _memDb();
     addTearDown(local.close);

@@ -357,7 +357,11 @@ void main() {
       expect(signals, greaterThan(0), reason: '加入要通知压在栈里的详情页');
 
       signals = 0;
-      await repository.updatePosition('e1', 42000);
+      await repository.progress.putPosition(
+        VideoProgressKey('e1'),
+        positionMs: 42000,
+        at: DateTime.now().millisecondsSinceEpoch,
+      );
       await flush();
       expect(signals, 0, reason: '播放进度写入不改变在库与否，不该触发全表重读');
 

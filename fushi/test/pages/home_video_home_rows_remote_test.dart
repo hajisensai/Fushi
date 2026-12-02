@@ -28,6 +28,8 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 视频首页（[VideoLibrarySection.home]）三条横滚行的互联覆盖面。
 ///
 /// 「继续观看」一直认远端，「下一集」「最近添加」此前结构上只装本地行——同一个
@@ -133,10 +135,14 @@ void main() {
         bookUid: const Value('video/local-ep1'),
         title: const Value('Local Ep1'),
         videoPath: const Value('/abs/ep1.mp4'),
-        lastPositionMs: const Value(60000),
-        completedAt: Value(DateTime.now()),
-        lastPlayedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      'video/local-ep1',
+      positionMs: 60000,
+      playedAt: DateTime.now().millisecondsSinceEpoch,
+      completedAt: DateTime.now(),
     );
     await db.addToCollection(cid, MediaKind.video, 'video/local-ep1');
 

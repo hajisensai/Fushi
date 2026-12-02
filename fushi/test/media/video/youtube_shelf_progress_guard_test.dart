@@ -10,7 +10,7 @@ import '../../helpers/source_guard.dart' show compactCode;
 /// prefs 不写 `lastPositionMs`/`lastPlayedAt`，观看统计采集器也被 `!_isRemote` 一刀切
 /// 关掉——书架「继续观看 / 在看筛选 / 看完角标 / 合集续播选集」与观看统计对在 app 内
 /// 看 YouTube 全部失明。修复统一判据 `_bookRow != null`（= 书架书）：
-/// ① [_persistRemotePosition] 对书架流媒体书补写 DB 行（updatePosition）；
+/// ① [_persistRemotePosition] 与书架读同一条进度（第 3 批 H1 起进度只在 `video_progress`）；
 /// ② 观看统计采集器按 `_bookRow != null` 建（互联远端仍不采集）。
 ///
 /// 页面依赖 media_kit 原生播放器，widget 层不可离线测试 → 落最强可落地层：源码切片守卫
@@ -27,37 +27,37 @@ void main() {
   // [_persistRemotePosition] 函数体切片（到下一个方法 doc 注释为止的窄窗口，避免同形
   // token 在别处抢匹配）。
   String persistRemoteSlice() {
-    final int start = pageSrc.indexOf(
-      'Future<void> _persistRemotePosition(String uid',
-    );
+    final int start = pageSrc.indexOf('Future<void> _persistRemotePosition(');
     expect(start, greaterThan(0), reason: '_persistRemotePosition 必须存在');
     final int end = pageSrc.indexOf('Future<void> _loadSingle', start);
     expect(end, greaterThan(start));
     return pageSrc.substring(start, end);
   }
 
-  test('① 书架流媒体书位置写穿 DB：_persistRemotePosition 含 _bookRow 门 + updatePosition', () {
+  test('① 书架流媒体书的断点与书架读同一条进度：_persistRemotePosition 经唯一写入口记 '
+      '(keyUid, 集号)', () {
+    // 第 3 批 H1：断点只在 `video_progress`，书架（经视图 `video_book_entries`）与远端
+    // 续播读同一行，不再有「prefs 一份 + 行上一份」的写穿。
     final String slice = persistRemoteSlice();
     expect(
-      slice.contains('if (_bookRow != null)'),
-      isTrue,
-      reason: '书架书判据必须是 _bookRow != null（本地/流媒体书有行，互联远端无行）',
+      _flat(slice),
+      contains(
+        _flat(
+          'final int? nowMs = await _recordProgress( '
+          'VideoProgressKey(keyUid, episodeIndex: episodeIndex),',
+        ),
+      ),
+      reason: '远端 / 书架流媒体书的断点必须经 _recordProgress 落进度表',
     );
     expect(
-      // dart format 会按行宽折行，**并在拆行时补尾随逗号**——所以归一化要同时
-      // 压掉空白和把 `,)` 收成 `)`，否则「差一个逗号」就让守卫假红（实测过一次）。
-      // PR #1707（9036953d68b）：在线视频源入库集合集连播时写当前成员自己那一行
-      // （keyUid），非合集经 _activeBookUid；无原盘选片时回落 widget.bookUid。两路都在 _bookRow 门内。
-      _flat(slice).contains(
-        'if(_bookRow!=null){'
-        'finalStringrowUid=_isRemoteCollection?keyUid:_activeBookUid;'
-        'awaitwidget.repo.updatePosition(rowUid,clamped,playedAt:nowMs);',
-      ),
+      slice.contains('streamProgressSource('),
       isTrue,
-      reason:
-          '书架流媒体书必须把断点写穿 VideoBooks（lastPositionMs/lastPlayedAt），'
-          '否则书架「继续观看/在看筛选/合集续播」对流媒体书失明；'
-          '非合集写当前视频身份，远端合集写当前成员行',
+      reason: 'BUG-996 近起点门槛与直播频道判定交给进度表的写入策略（ProgressPolicy）',
+    );
+    expect(
+      slice.contains('if (_bookRow != null)'),
+      isFalse,
+      reason: '不再有第二份写穿：书架读的就是这一行',
     );
     expect(
       _flat(pageSrc),
@@ -68,16 +68,6 @@ void main() {
       ),
       reason:
           'YouTube / remote entries have no disc override and keep their original row identity',
-    );
-    // DB 写必须在「真观看」阈值之后（BUG-996 同款考虑：近起点假进度不落 DB）。
-    final int iThreshold = slice.indexOf('kMeaningfulRemoteWatchMs');
-    // 折行安全锚：方法名带左括号（widget.repo 与 .updatePosition 可能被 format 拆行）。
-    final int iDbWrite = slice.indexOf('.updatePosition(');
-    expect(iThreshold, greaterThan(0));
-    expect(
-      iDbWrite,
-      greaterThan(iThreshold),
-      reason: 'DB 写穿必须在 5s 真观看阈值之后（避免慢流 resume 未落地时的 ~0 假进度）',
     );
   });
 

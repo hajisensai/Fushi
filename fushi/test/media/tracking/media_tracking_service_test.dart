@@ -9,6 +9,9 @@ import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../helpers/video_progress_seed.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 class _FakeBangumiApi implements BangumiTrackingApi {
   BangumiUserCollection? collection;
   List<BangumiEpisode> episodes = const <BangumiEpisode>[];
@@ -370,9 +373,9 @@ void main() {
           bookUid: 'legacy-episode-2',
           title: 'Legacy anime 02',
           videoPath: r'C:\Anime\Legacy\02.mkv',
-          completedAt: Value<DateTime?>(completedAt),
         ),
       );
+      await seedVideoProgress(db, 'legacy-episode-2', completedAt: completedAt);
       await repository.saveMapping(
         mediaType: TrackingMediaType.video,
         mediaKey: 'legacy-episode-2',
@@ -424,13 +427,15 @@ void main() {
             bookUid: uid,
             title: 'Episode ${index + 1}',
             videoPath: 'C:/Anime/Legacy/${index + 1}.mkv',
-            completedAt: index < 2
-                ? Value<DateTime?>(
-                    DateTime.fromMillisecondsSinceEpoch(3000 + index),
-                  )
-                : const Value<DateTime?>.absent(),
           ),
         );
+        if (index < 2) {
+          await seedVideoProgress(
+            db,
+            uid,
+            completedAt: DateTime.fromMillisecondsSinceEpoch(3000 + index),
+          );
+        }
         await db.addToCollection(collectionId, MediaKind.video, uid);
       }
       await repository.saveMapping(
@@ -2142,7 +2147,9 @@ void main() {
       // 三集全部标完成：修复前会以 highestCompletedIndex=2 →「整部完结」补发给
       // 第一季 subject。
       for (final String uid in <String>['s1e1', 's1e2', 's2e1']) {
-        await db.markVideoCompleted(uid, DateTime.now());
+        await VideoProgressStore.of(
+          db,
+        ).markCompleted(uid, at: (DateTime.now()).millisecondsSinceEpoch);
       }
 
       final List<CompletedVideoTrackingProgress> progress = await repository

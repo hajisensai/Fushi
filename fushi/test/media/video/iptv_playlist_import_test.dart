@@ -389,7 +389,11 @@ void main() {
         source.sourceKey,
         'http://c.example/ch3/index.m3u8',
       );
-      await repo.updatePosition(cUid, 42000);
+      await repo.progress.putPosition(
+        VideoProgressKey(cUid),
+        positionMs: 42000,
+        at: DateTime.now().millisecondsSinceEpoch,
+      );
 
       final IptvPlaylistImportResult second = await importIptvChannels(
         db: db,

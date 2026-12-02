@@ -29,6 +29,8 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shortcut_scope.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 合集封面卡渲染守卫（用户拍板 2026-07-22：视频页合集从全宽横排行改回封面卡，
 /// 「一进去就是封面，跟小说那种一样，一眼认出是哪部」）：
 ///  - 有封面成员 → 卡显该成员封面（借用组内首个有封面的本地成员）；
@@ -109,11 +111,15 @@ void main() {
         title: Value(title),
         videoPath: Value('/abs/$uid.mp4'),
         coverPath: Value(coverPath),
-        completedAt: Value(completedAt),
-        lastPositionMs: Value(lastPositionMs),
-        lastPlayedAt: Value(lastPlayedAt),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: lastPositionMs,
+      playedAt: lastPlayedAt,
+      completedAt: completedAt,
     );
   }
 
@@ -400,10 +406,10 @@ void main() {
         bookUid: const Value('video/ep2'),
         title: const Value('第2集'),
         videoPath: const Value('/abs/video/ep2.mp4'),
-        completedAt: Value(DateTime(2026, 1, 3)),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
     );
+    await seedVideoProgress(db, 'video/ep2', completedAt: DateTime(2026, 1, 3));
     HomeVideoPage.debugRefreshVideos?.call();
     await tester.pumpAndSettle();
     expect(

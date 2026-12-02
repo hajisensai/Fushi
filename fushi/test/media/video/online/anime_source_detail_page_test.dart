@@ -26,6 +26,8 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import '../../../helpers/test_platform_services.dart';
 
+import '../../../helpers/video_progress_seed.dart';
+
 /// 视频源扩展的浏览 → 作品页 → 起播链路（播放页本体被 openPlayer 桩替换：widget
 /// 测试里起不了 libmpv）。
 void main() {
@@ -352,9 +354,11 @@ void main() {
       Map<String, int> atByEpisodeUrl,
     ) => tester.runAsync(() async {
       for (final MapEntry<String, int> entry in atByEpisodeUrl.entries) {
-        await prefs.setPref(
-          videoRemotePositionEpisodeAtPrefKey(episodeId(entry.key), 0),
-          entry.value,
+        await seedVideoProgress(
+          database,
+          episodeId(entry.key),
+          positionMs: 60000,
+          playedAt: entry.value,
         );
       }
     });

@@ -273,7 +273,7 @@ void main() {
 
     expect(job.mirror.kind, VideoRemoteJobKind.musicSubtitleGenerate);
     expect(job.mirror.bookUid, 'music:album:alb');
-    expect(await db.select(db.videoBooks).get(), isEmpty);
+    expect(await db.select(db.videoBookEntries).get(), isEmpty);
 
     // 批量重开：已有 asr 行全部跳过；已导出的文件在面板里也算「已有」。
     final AppVideoSubtitleTarget again = await targets().forAlbum('alb');

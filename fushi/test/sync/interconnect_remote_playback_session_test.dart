@@ -25,6 +25,8 @@ import 'package:path/path.dart' as p;
 import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
 
+import '../helpers/video_progress_fields.dart';
+
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
@@ -144,8 +146,8 @@ void main() {
       );
 
   Future<void> setLocal(String uid, int pos, int at) async {
-    await clientDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), pos);
-    await clientDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), at);
+    await setTestVideoPositionMs(clientDb, uid, pos);
+    await setTestVideoPositionAt(clientDb, uid, at);
   }
 
   Future<PlaybackPosition> local(String uid) => videoSync().localPosition(uid);
@@ -299,25 +301,13 @@ void main() {
         );
     await host.putVideoPosition(_videoUid, 10000, now - 120000);
     await hookSync.recordBaseline(_videoUid, 10000);
-    await hookDb.setPrefTyped<int>(
-      videoRemotePositionPrefKey(_videoUid),
-      10000,
-    );
-    await hookDb.setPrefTyped<int>(
-      videoRemotePositionAtPrefKey(_videoUid),
-      now - 5000,
-    );
+    await setTestVideoPositionMs(hookDb, _videoUid, 10000);
+    await setTestVideoPositionAt(hookDb, _videoUid, now - 5000);
     await host.putVideoPosition(_videoUid, 30000, now - 60000);
     // 本机播放器恰在落地前写进 50000（比较后写入的那一刻）。
     hookDb.beforeCas = () async {
-      await hookDb.setPrefTyped<int>(
-        videoRemotePositionPrefKey(_videoUid),
-        50000,
-      );
-      await hookDb.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey(_videoUid),
-        now,
-      );
+      await setTestVideoPositionMs(hookDb, _videoUid, 50000);
+      await setTestVideoPositionAt(hookDb, _videoUid, now);
     };
     final InterconnectRemotePlaybackSession hookSession =
         InterconnectRemotePlaybackSession(db: hookDb, backend: backend);

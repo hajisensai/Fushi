@@ -21,6 +21,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+
 /// 浏览阶段 2b：在线作品「加入媒体库 / 移出 / 下载后入库 / 从库重开」。
 void main() {
   // 封面落盘后要驱逐解码缓存（PaintingBinding）。
@@ -322,17 +324,10 @@ void main() {
   });
 
   group('online watch position carries over to the downloaded row', () {
-    Future<VideoBookRow> register(
-      AnimeSourceVideoClient c,
-      AnimeOnlinePosition? position,
-    ) async {
-      final AnimeSourceLibrary withPosition = AnimeSourceLibrary(
-        database: database,
-        repository: repository,
-        onlinePositionReader: (String id) =>
-            id == c.remoteVideos.first.id ? position : null,
-      );
-      await withPosition.registerDownloaded(
+    // 在线看与下载后本地看是同一个 bookUid、同一条进度行（`video_progress`），
+    // 登记成本地行不搬进度，原样接着看。
+    Future<VideoBookRow> register(AnimeSourceVideoClient c) async {
+      await library.registerDownloaded(
         c,
         c.remoteVideos.first,
         File(p.join(root.path, 'ep1.mp4'))..writeAsBytesSync(<int>[1]),
@@ -340,49 +335,33 @@ void main() {
       return (await repository.getByBookUid(c.remoteVideos.first.id))!;
     }
 
-    test('a never-played row takes the online position and time', () async {
-      final VideoBookRow row = await register(await client(), (
+    test('a never-registered episode keeps its online position', () async {
+      final AnimeSourceVideoClient c = await client();
+      await repository.progress.putPosition(
+        VideoProgressKey(c.remoteVideos.first.id),
         positionMs: 90000,
-        playedAt: 1700000000000,
-      ));
+        at: 1700000000000,
+      );
+      final VideoBookRow row = await register(c);
       expect(row.lastPositionMs, 90000);
       expect(row.lastPlayedAt, 1700000000000);
     });
 
-    test('a row with a newer position of its own keeps it', () async {
+    test('an online row keeps its position through the download', () async {
       final AnimeSourceVideoClient c = await client();
       await library.addToLibrary(c);
-      await repository.updatePosition(
-        c.remoteVideos.first.id,
-        30000,
-        playedAt: 1800000000000,
+      await repository.progress.putPosition(
+        VideoProgressKey(c.remoteVideos.first.id),
+        positionMs: 30000,
+        at: 1800000000000,
       );
-      final VideoBookRow row = await register(c, (
-        positionMs: 90000,
-        playedAt: 1700000000000,
-      ));
+      final VideoBookRow row = await register(c);
       expect(row.lastPositionMs, 30000);
       expect(row.lastPlayedAt, 1800000000000);
     });
 
-    test('a newer online position replaces an older row position', () async {
-      final AnimeSourceVideoClient c = await client();
-      await library.addToLibrary(c);
-      await repository.updatePosition(
-        c.remoteVideos.first.id,
-        30000,
-        playedAt: 1600000000000,
-      );
-      final VideoBookRow row = await register(c, (
-        positionMs: 90000,
-        playedAt: 1700000000000,
-      ));
-      expect(row.lastPositionMs, 90000);
-      expect(row.lastPlayedAt, 1700000000000);
-    });
-
-    test('no online position leaves the row alone', () async {
-      final VideoBookRow row = await register(await client(), null);
+    test('no online position leaves the row at zero', () async {
+      final VideoBookRow row = await register(await client());
       expect(row.lastPositionMs, 0);
       expect(row.lastPlayedAt, isNull);
     });

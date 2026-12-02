@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 /// v85（BUG-1542）：`video_books` 加 `last_played_at`，给「有进度」这个事实补上
 /// 时刻维度。
@@ -73,14 +74,18 @@ CREATE TABLE video_watch_statistics (
   rawDb.execute('PRAGMA user_version = 84');
 }
 
+/// 回填的时刻：v183 起进度在 `video_progress`（第 3 批 H1，`last_played_at` 搬成
+/// `position_at`，0 = 时刻未知），v85 回填的值随整条阶梯走到那里。
 Future<int?> _lastPlayedAt(FushiDatabase db, String uid) async {
   final QueryRow row = await db
       .customSelect(
-        'SELECT last_played_at FROM video_books WHERE book_uid = ?',
+        'SELECT position_at FROM video_progress WHERE video_uid = ? '
+        'AND episode_index = 0',
         variables: <Variable<Object>>[Variable<String>(uid)],
       )
       .getSingle();
-  return row.readNullable<int>('last_played_at');
+  final int at = row.read<int>('position_at');
+  return at == 0 ? null : at;
 }
 
 void main() {
@@ -101,7 +106,7 @@ void main() {
     expect(version.read<int>('user_version'), kFushiDbSchemaVersion);
     expect(db.schemaVersion, kFushiDbSchemaVersion);
 
-    final List<VideoBookRow> rows = await db.select(db.videoBooks).get();
+    final List<VideoBookRow> rows = await db.allVideoBooks();
     expect(rows, hasLength(4), reason: '迁移丢一行就是丢一部视频的观看记录');
     final VideoBookRow ep0 = rows.firstWhere(
       (VideoBookRow r) => r.bookUid == 'video/ep0',
@@ -133,7 +138,9 @@ void main() {
 
   test('回填后新写入照常覆盖（迁移不是终点，只是起点）', () async {
     final FushiDatabase db = openUpgraded();
-    await db.updateVideoBookPosition('video/ep2', 3000, playedAt: 20000);
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey('video/ep2'), positionMs: 3000, at: 20000);
     expect(await _lastPlayedAt(db, 'video/ep2'), 20000);
   });
 }

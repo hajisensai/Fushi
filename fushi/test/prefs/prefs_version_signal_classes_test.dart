@@ -37,9 +37,6 @@ void main() {
     for (final String key in <String>[
       'audiobook_pos_book',
       'audiobook_pos_at_book',
-      'video_remote_position_host/item',
-      'video_remote_position_at_host/item',
-      'video_duration_ms_host/item',
       'tts_resume_book',
     ]) {
       expect(signals(key), isFalse, reason: key);

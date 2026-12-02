@@ -4,7 +4,7 @@ import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 /// TODO-559 守卫：远端（在线）视频断点恢复。
 ///
@@ -13,22 +13,16 @@ import 'package:fushi/src/models/preferences_repository.dart';
 /// - 保存侧 `onPositionWrite = _isRemote ? null : _persistPosition`，远端为 null
 ///   永不落库。
 /// 远端在线视频在 client 本地 DB 没有 VideoBooks 行（书架不收录远端在线视频），
-/// 故本地的 `VideoBooks.lastPositionMs` 链路对远端不可用。修复改用与 speed/volume
-/// 同款 per-book prefs（key `video_remote_position_<bookUid>`，落 Drift preferences
-/// 表跨重启保留），按稳定的 `RemoteVideoInfo.id` 存取。
+/// 故当时改用 per-book prefs 存远端断点；第 3 批 H1 起断点统一落 `video_progress`
+/// （没有视频行也能存），按稳定的 `RemoteVideoInfo.id` 存取。
 ///
 /// 两层守卫：
-/// 1. 行为往返：用真 [PreferencesRepository] 验「保存远端位置 → 重开读回到该位置」，
-///    模拟修复的 [_persistRemotePosition] 写 + [_readPersistedRemotePosition] 读。
+/// 1. 行为往返：用真 [VideoProgressStore] 验「保存远端位置 → 重开读回到该位置」。
 /// 2. 源码守卫：断言 `_initRemote` 读 prefs 而非硬编码 0、`onPositionWrite` 远端走
 ///    `_persistRemotePosition` 而非 null。撤任一修复即转红。
 
 FushiDatabase _testDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
-
-/// 远端位置 prefs key（与 video_fushi_page.dart 的同一公式，单一真相）。
-String remotePositionPrefKey(String bookUid) =>
-    'video_remote_position_$bookUid';
 
 /// 源码扫描的归一化：压掉全部空白，并把 tall-style 拆行补出来的尾随逗号
 /// （`,)`）收回 `)`。钉调用形态本身，不钉它当天被 dart format 排成什么样。
@@ -38,44 +32,30 @@ String _flat(String v) =>
 void main() {
   group('TODO-559 remote video resume — behavioral round-trip', () {
     late FushiDatabase db;
-    late PreferencesRepository repo;
 
-    setUp(() async {
-      db = _testDb();
-      repo = PreferencesRepository(db);
-      await repo.loadFromDb();
-    });
+    setUp(() => db = _testDb());
 
-    tearDown(() async {
-      repo.dispose();
-      await db.close();
-    });
+    tearDown(() => db.close());
 
     test(
       'saved remote position persists across reopen (was always 0)',
       () async {
-        const String bookUid = 'video/remote-movie';
+        const VideoProgressKey key = VideoProgressKey('video/remote-movie');
         // 远端在线视频从无 VideoBooks 行：未存过时默认 0（从头），与修复前行为一致。
         expect(
-          repo.getPref(remotePositionPrefKey(bookUid), defaultValue: 0),
+          (await VideoProgressStore(db).read(key)).positionMs,
           0,
           reason: 'a never-watched remote video must start at 0',
         );
 
         // _persistRemotePosition：播放到 73210ms 时落库。
-        await repo.setPref(remotePositionPrefKey(bookUid), 73210);
+        await VideoProgressStore(
+          db,
+        ).record(key, 73210, source: VideoProgressSource.remotePlayback);
 
-        // 重开：跨 PreferencesRepository 实例 reload，模拟 app 重启后再次打开。
-        final PreferencesRepository repo2 = PreferencesRepository(db);
-        await repo2.loadFromDb();
-        addTearDown(repo2.dispose);
-
-        // _readPersistedRemotePosition：恢复到上次位置，而不是 0。
-        final int restored =
-            repo2.getPref(remotePositionPrefKey(bookUid), defaultValue: 0)
-                as int;
+        // 重开：另一个 store 实例从库里读，模拟 app 重启后再次打开。
         expect(
-          restored,
+          (await VideoProgressStore(db).read(key)).positionMs,
           73210,
           reason: 'remote resume must read back the persisted position, not 0',
         );
@@ -85,19 +65,24 @@ void main() {
     test(
       'two remote videos keep independent positions (keyed by bookUid)',
       () async {
-        await repo.setPref(remotePositionPrefKey('video/a'), 1000);
-        await repo.setPref(remotePositionPrefKey('video/b'), 2000);
-
-        final PreferencesRepository repo2 = PreferencesRepository(db);
-        await repo2.loadFromDb();
-        addTearDown(repo2.dispose);
-
+        final VideoProgressStore store = VideoProgressStore(db);
+        await store.putPosition(
+          const VideoProgressKey('video/a'),
+          positionMs: 1000,
+          at: 1,
+        );
+        await store.putPosition(
+          const VideoProgressKey('video/b'),
+          positionMs: 2000,
+          at: 1,
+        );
+        final VideoProgressStore reopened = VideoProgressStore(db);
         expect(
-          repo2.getPref(remotePositionPrefKey('video/a'), defaultValue: 0),
+          (await reopened.read(const VideoProgressKey('video/a'))).positionMs,
           1000,
         );
         expect(
-          repo2.getPref(remotePositionPrefKey('video/b'), defaultValue: 0),
+          (await reopened.read(const VideoProgressKey('video/b'))).positionMs,
           2000,
         );
       },
@@ -251,9 +236,8 @@ void main() {
         ),
         reason: '非原盘会话必须仍回落 widget.bookUid，不能改变远端断点身份',
       );
-      // 读侧用这一程身份里的键读按集断点（BUG-4304：经 resolveRemoteVideoResumeMs →
-      // readLocalRemoteVideoPosition 直接读库，键由它按 videoRemotePositionEpisodePrefKey
-      // 构造）。
+      // 读侧用这一程身份里的键读按集断点（BUG-4304：经 resolveRemoteVideoResumeMs 直接
+      // 读进度表 `video_progress (uid, 集号)`）。
       expect(
         _flat(src),
         contains(
@@ -265,7 +249,7 @@ void main() {
       );
       // 写侧（_persistRemotePosition）用 helper 结果构造同一按集 key。
       expect(
-        src.contains('videoRemotePositionEpisodePrefKey(keyUid, episodeIndex)'),
+        src.contains('VideoProgressKey(keyUid, episodeIndex: episodeIndex)'),
         isTrue,
         reason:
             'write-side key must use the same helper-derived bookUid + episode',
@@ -279,11 +263,11 @@ void main() {
           'Future<void> _persistRemotePosition(',
           'Future<void> _persistPosition',
         );
-        // 写侧仍落本地按集 prefs（离线可用，TODO-885 / BUG-1011：键是这一程的身份
+        // 写侧仍落本机按集进度（离线可用，TODO-885 / BUG-1011：键是这一程的身份
         // [_remoteEpisodeIdentity]，合集连播按成员 id 隔离）。
         expect(
           persist.contains(
-            'videoRemotePositionEpisodePrefKey(keyUid, episodeIndex)',
+            'VideoProgressKey(keyUid, episodeIndex: episodeIndex)',
           ),
           isTrue,
           reason:
@@ -299,34 +283,29 @@ void main() {
       },
     );
 
-    test('TODO-816: host self-play also writes video_remote_position prefs '
-        '(unified key space)', () {
-      // 断点②：host 本机播放（_persistPosition 单视频路径）此前只写
-      // VideoBooks.lastPositionMs，不写 video_remote_position_<uid> prefs；而
-      // getVideoPosition 读 prefs → client 拉清单拿不到 host 本机进度。修复让本机
-      // 单视频播放也落同一键空间（带时间戳），消除「两套键」特殊情况。
+    test('TODO-816 / H1: host self-play writes the same progress table as the '
+        'remote path (single store)', () {
+      // 断点②：host 本机播放此前只写行上的 lastPositionMs、对端经 host 端点读的是另一套
+      // 偏好键，client 拿不到 host 本机进度。第 3 批 H1 起本机与远端写同一张
+      // `video_progress`（同一个写入口 _recordProgress），不再有两套键。
       final String persist = region(
         'Future<void> _persistPosition(String uid, int posMs) async {',
         'void _prewarmNextEpisodeSubtitleCache()',
       );
       expect(
-        persist.contains('updatePosition(uid, posMs)'),
+        persist.contains('_recordProgress('),
         isTrue,
-        reason:
-            'single video must still write lastPositionMs (backward compat)',
-      );
-      // TODO-885 / 统一合集 Phase 3：镜像用按集 key 函数（episodeIndex 0 等价整书 key）。
-      // 拆集后每集是独立 VideoBooks 行 → 恒按集 0 镜像（不再按 _currentEpisode 分集）。
-      expect(
-        persist.contains('videoRemotePositionEpisodePrefKey(uid, 0)'),
-        isTrue,
-        reason: 'host self-play must mirror into the remote-position key space',
+        reason: 'local playback must go through the single progress writer',
       );
       expect(
-        persist.contains('videoRemotePositionEpisodeAtPrefKey(uid, 0)'),
+        persist.contains('VideoProgressKey(episode?.uid ?? uid)'),
         isTrue,
-        reason:
-            'host self-play must stamp an updatedAt for conflict resolution',
+        reason: 'single video / episode rows are keyed (uid, 0)',
+      );
+      expect(
+        persist.contains('VideoProgressSource.localPlayback'),
+        isTrue,
+        reason: 'local playback records every tick (no remote threshold)',
       );
     });
   });

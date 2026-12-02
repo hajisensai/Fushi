@@ -5,7 +5,7 @@
 ///
 /// 修复：卡片断点 = 清单快照与本机库断点取较新（[withLocalRemoteVideoPositions]，
 /// 与开播判定共用 [newestRemoteVideoPosition]）；本机断点一变就发信号
-/// （[watchLocalRemoteVideoPositionsChanged]）让页面重算。这里用真 host
+/// （[VideoProgressStore.watch]）让页面重算。这里用真 host
 /// （`FushiSyncServer` + `LocalLibraryHostService`）、真互联后端与真 sweep。
 library;
 
@@ -28,6 +28,9 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../helpers/video_progress_fields.dart';
+
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
@@ -40,9 +43,11 @@ const int _t1 = 2000;
 const int _t2 = 3000;
 
 Future<void> _hostWatches(FushiDatabase hostDb, int positionMs, int at) async {
-  await hostDb.updateVideoBookPosition(_uid, positionMs, playedAt: at);
-  await hostDb.setPrefTyped<int>(videoRemotePositionPrefKey(_uid), positionMs);
-  await hostDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(_uid), at);
+  await VideoProgressStore.of(
+    hostDb,
+  ).putPosition(VideoProgressKey(_uid), positionMs: positionMs, at: at);
+  await setTestVideoPositionMs(hostDb, _uid, positionMs);
+  await setTestVideoPositionAt(hostDb, _uid, at);
 }
 
 Future<InterconnectSyncBackend> _clientBackend(String base) async {
@@ -155,8 +160,9 @@ void main() {
           backend: backend,
           kind: PlaybackPositionKind.video,
         );
-    await prefs.setPref(videoRemotePositionEpisodePrefKey(_uid, 0), 20000);
-    await prefs.setPref(videoRemotePositionEpisodeAtPrefKey(_uid, 0), _t1);
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey(_uid), positionMs: 20000, at: _t1);
     expect(
       await sync.reportLive(_uid, (positionMs: 20000, updatedAtMs: _t1)),
       LiveReportResult.confirmed,
@@ -228,8 +234,8 @@ void main() {
       isTrue,
     );
 
-    await db.setPrefTyped<int>(videoRemotePositionPrefKey(_uid), 20000);
-    await db.setPrefTyped<int>(videoRemotePositionAtPrefKey(_uid), _t1);
+    await setTestVideoPositionMs(db, _uid, 20000);
+    await setTestVideoPositionAt(db, _uid, _t1);
     final List<RemoteVideoInfo> shown = await withLocalRemoteVideoPositions(
       db,
       <RemoteVideoInfo>[listed, other],
@@ -254,22 +260,16 @@ void main() {
       ],
     );
     // 整书键（第 0 集）更新但不是 host 当前集：不采用。
-    await db.setPrefTyped<int>(videoRemotePositionPrefKey('video/pl'), 99000);
-    await db.setPrefTyped<int>(videoRemotePositionAtPrefKey('video/pl'), _t2);
+    await setTestVideoPositionMs(db, 'video/pl', 99000);
+    await setTestVideoPositionAt(db, 'video/pl', _t2);
     expect(
       (await withLocalRemoteVideoPositions(db, <RemoteVideoInfo>[
         playlist,
       ])).single.positionMs,
       10000,
     );
-    await db.setPrefTyped<int>(
-      videoRemotePositionEpisodePrefKey('video/pl', 2),
-      33000,
-    );
-    await db.setPrefTyped<int>(
-      videoRemotePositionEpisodeAtPrefKey('video/pl', 2),
-      _t1,
-    );
+    await setTestVideoPositionMs(db, 'video/pl', 33000, episode: 2);
+    await setTestVideoPositionAt(db, 'video/pl', _t1, episode: 2);
     expect(
       (await withLocalRemoteVideoPositions(db, <RemoteVideoInfo>[
         playlist,
@@ -280,14 +280,8 @@ void main() {
 
   group('BUG-4436：互联卡片与开播同一份三方判定', () {
     Future<void> clientWatched(FushiDatabase db, int positionMs, int at) async {
-      await db.setPrefTyped<int>(
-        videoRemotePositionEpisodePrefKey(_uid, 0),
-        positionMs,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionEpisodeAtPrefKey(_uid, 0),
-        at,
-      );
+      await setTestVideoPositionMs(db, _uid, positionMs);
+      await setTestVideoPositionAt(db, _uid, at);
     }
 
     Future<RemoteVideoInfo> listed(InterconnectSyncBackend backend) async =>
@@ -385,14 +379,8 @@ void main() {
           RemoteVideoEpisode(index: HostEpisodeIndex(2), title: 'e3'),
         ],
       );
-      await db.setPrefTyped<int>(
-        videoRemotePositionEpisodePrefKey('video/pl', 2),
-        33000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionEpisodeAtPrefKey('video/pl', 2),
-        _t1,
-      );
+      await setTestVideoPositionMs(db, 'video/pl', 33000, episode: 2);
+      await setTestVideoPositionAt(db, 'video/pl', _t1, episode: 2);
       // 无基线、两端不同：三方判定会判冲突取本机 33 s；这一集不归它管，取较新 → host。
       const PlaybackBaselineSnapshot none = (
         baselines: <String, int>{},
@@ -509,13 +497,14 @@ void main() {
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     final InterconnectSyncBackend backend = await _clientBackend(base);
-    await prefs.setPref(videoRemotePositionEpisodePrefKey(_uid, 0), 20000);
-    await prefs.setPref(videoRemotePositionEpisodeAtPrefKey(_uid, 0), _t1);
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey(_uid), positionMs: 20000, at: _t1);
     await db.setSyncBaseline(_uid, kInterconnectVideoPositionDimension, 20000);
     await _hostWatches(hostDb, 50000, _t2);
 
     final int Function() events = await _countEvents(
-      watchLocalRemoteVideoPositionsChanged(db),
+      VideoProgressStore.of(db).watch(),
     );
     expect(events(), 0, reason: '首次查询只登记基线');
 
@@ -546,8 +535,9 @@ void main() {
     expect(afterSweep, greaterThanOrEqualTo(1), reason: 'sweep 落地 host 断点');
 
     // 播放页经偏好仓库写断点（看完回来时最后一次落盘）。
-    await prefs.setPref(videoRemotePositionEpisodePrefKey(_uid, 0), 61000);
-    await prefs.setPref(videoRemotePositionEpisodeAtPrefKey(_uid, 0), _t2 + 1);
+    await VideoProgressStore.of(
+      db,
+    ).putPosition(VideoProgressKey(_uid), positionMs: 61000, at: _t2 + 1);
     await _settle();
     expect(events(), greaterThan(afterSweep), reason: '播放页写断点');
   });

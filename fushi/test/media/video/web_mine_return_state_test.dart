@@ -361,18 +361,18 @@ void main() {
         'Future<void> _persistPosition(int posMs) async {',
         'Future<void> _flushPosition() async {',
       );
-      final int gate = persist.indexOf('if (!_playheadIsUsers) return;');
+      final int gate = persist.indexOf(
+        'if (!_playheadIsUsers || _row == null) return;',
+      );
       expect(gate, greaterThanOrEqualTo(0));
-      expect(gate, lessThan(persist.indexOf('setPref(')));
-      expect(gate, lessThan(persist.indexOf('updatePosition(')));
+      expect(gate, lessThan(persist.indexOf('.record(')));
       final String flush = body(
         page,
         'Future<void> _flushPosition() async {',
         '/// 每条站点播放快照都过一次',
       );
       expect(flush, contains('await _persistPosition(pos);'));
-      expect(flush, isNot(contains('setPref(')));
-      expect(flush, isNot(contains('updatePosition(')));
+      expect(flush, isNot(contains('.record(')));
     });
 
     test('background mining page closes its own route', () {

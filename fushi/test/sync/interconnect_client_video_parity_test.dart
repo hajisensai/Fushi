@@ -21,6 +21,9 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
+import '../helpers/video_progress_seed.dart';
+import '../helpers/video_progress_fields.dart';
+
 /// iPad 经互联看电脑上的视频，与「下载到本机再看」的三处差异（反馈 _sZllpFQWm）：
 ///
 /// - BUG-3613：host 刮削把 `VideoBooks.title` 改成分集名后，client 按标题解析季号
@@ -589,10 +592,10 @@ void main() {
           bookUid: 'video/row-only',
           title: 'Row only',
           videoPath: writeVideo('RowOnly.mkv', 16).path,
-          lastPositionMs: const Value(90000),
           importedAt: const Value(importedMs),
         ),
       );
+      await seedVideoProgress(db, 'video/row-only', positionMs: 90000);
 
       final ({int positionMs, int updatedAtMs}) listed = await listedPosition(
         'video/row-only',
@@ -611,18 +614,12 @@ void main() {
           bookUid: 'video/both',
           title: 'Both',
           videoPath: writeVideo('Both.mkv', 16).path,
-          lastPositionMs: const Value(90000),
           importedAt: const Value(importedMs),
         ),
       );
-      await db.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/both'),
-        30000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/both'),
-        importedMs - 1000,
-      );
+      await seedVideoProgress(db, 'video/both', positionMs: 90000);
+      await setTestVideoPositionMs(db, 'video/both', 30000);
+      await setTestVideoPositionAt(db, 'video/both', importedMs - 1000);
 
       final ({int positionMs, int updatedAtMs}) listed = await listedPosition(
         'video/both',
@@ -641,18 +638,12 @@ void main() {
           bookUid: 'video/newer',
           title: 'Newer',
           videoPath: writeVideo('Newer.mkv', 16).path,
-          lastPositionMs: const Value(90000),
           importedAt: const Value(importedMs),
         ),
       );
-      await db.setPrefTyped<int>(
-        videoRemotePositionPrefKey('video/newer'),
-        120000,
-      );
-      await db.setPrefTyped<int>(
-        videoRemotePositionAtPrefKey('video/newer'),
-        importedMs + 5000,
-      );
+      await seedVideoProgress(db, 'video/newer', positionMs: 90000);
+      await setTestVideoPositionMs(db, 'video/newer', 120000);
+      await setTestVideoPositionAt(db, 'video/newer', importedMs + 5000);
 
       final ({int positionMs, int updatedAtMs}) listed = await listedPosition(
         'video/newer',

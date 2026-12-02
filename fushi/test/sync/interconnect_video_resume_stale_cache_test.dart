@@ -30,6 +30,9 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import '../helpers/video_progress_fields.dart';
+
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
@@ -58,20 +61,16 @@ Future<void> _seedHostVideo(FushiDatabase db, Directory dir) async {
 /// host 本机播放写断点：与 host 端 `VideoFushiPage._persistPosition` 同样写行
 /// 并镜像到远端断点键对。
 Future<void> _hostWatches(FushiDatabase hostDb, int positionMs, int at) async {
-  await hostDb.updateVideoBookPosition(_uid, positionMs, playedAt: at);
-  await hostDb.setPrefTyped<int>(videoRemotePositionPrefKey(_uid), positionMs);
-  await hostDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(_uid), at);
+  await VideoProgressStore.of(
+    hostDb,
+  ).putPosition(VideoProgressKey(_uid), positionMs: positionMs, at: at);
+  await setTestVideoPositionMs(hostDb, _uid, positionMs);
+  await setTestVideoPositionAt(hostDb, _uid, at);
 }
 
 Future<PlaybackPosition> _hostPosition(FushiDatabase hostDb) async => (
-  positionMs: await hostDb.getPrefTyped<int>(
-    videoRemotePositionPrefKey(_uid),
-    0,
-  ),
-  updatedAtMs: await hostDb.getPrefTyped<int>(
-    videoRemotePositionAtPrefKey(_uid),
-    0,
-  ),
+  positionMs: await testVideoPositionMs(hostDb, _uid),
+  updatedAtMs: await testVideoPositionAt(hostDb, _uid),
 );
 
 Future<InterconnectSyncBackend> _clientBackend(String base) async {
@@ -108,15 +107,16 @@ class _UnreachableHostBackend extends InterconnectSyncBackend {
 }
 
 /// 客户端在播放页里看到 [positionMs]：与 `VideoFushiPage._persistRemotePosition`
-/// 同一写法——经偏好仓库写本地键对（库 + 内存缓存），再走 sweep 同一入口上报。
+/// 同一写法——写本机进度表（`video_progress`），再走 sweep 同一入口上报。
 Future<void> _clientWatches(
-  PreferencesRepository prefs,
+  FushiDatabase db,
   InterconnectPlaybackPositionSync sync,
   int positionMs,
   int at,
 ) async {
-  await prefs.setPref(videoRemotePositionEpisodePrefKey(_uid, 0), positionMs);
-  await prefs.setPref(videoRemotePositionEpisodeAtPrefKey(_uid, 0), at);
+  await VideoProgressStore.of(
+    db,
+  ).putPosition(VideoProgressKey(_uid), positionMs: positionMs, at: at);
   await sync.reportLive(_uid, (positionMs: positionMs, updatedAtMs: at));
 }
 
@@ -205,7 +205,7 @@ void main() {
           backend: backend,
           kind: PlaybackPositionKind.video,
         );
-    await _clientWatches(prefs, sync, 20000, _t1);
+    await _clientWatches(db, sync, 20000, _t1);
     expect(await _hostPosition(hostDb), (positionMs: 20000, updatedAtMs: _t1));
 
     await _hostWatches(hostDb, 50000, _t2);
@@ -237,14 +237,14 @@ void main() {
     await orch.syncVideoProgressLiveForTest(report, backend);
     expect(report.errors, isEmpty, reason: '${report.errors}');
     expect(report.conflicts, isEmpty);
-    expect(await readLocalRemoteVideoPosition(db, _uid), (
-      positionMs: 50000,
-      updatedAtMs: _t2,
-    ), reason: 'sweep 已把 host 的新断点落进本机库');
-    // 修复前的根因现场是「sweep 只写库，偏好仓库的内存缓存仍是本机自己写的旧断点」。
-    // 偏好缓存现在跟着本连接的提交走（PrefsCore 的提交报告），sweep 落库后缓存也是新断点；
-    // 开播判定照旧读库，不依赖这一点。下面那次 LWW 是修复前拿旧断点算出的 20 s。
-    expect(prefs.getPref(videoRemotePositionPrefKey(_uid)), 50000);
+    expect(
+      (await VideoProgressStore.of(db).read(VideoProgressKey(_uid))).position,
+      (positionMs: 50000, updatedAtMs: _t2),
+      reason: 'sweep 已把 host 的新断点落进本机进度表',
+    );
+    // 修复前的根因现场是「sweep 只写库，偏好仓库的内存缓存仍是本机自己写的旧断点」；
+    // 第 3 批 H1 起断点只在进度表，没有第二份缓存。下面那次 LWW 是修复前拿旧断点算出的
+    // 20 s。
     expect(
       resolvePositionLww(
         localPositionMs: 20000,
@@ -324,7 +324,7 @@ void main() {
     // 播放器从续播点走了 2 s 后的那次上报（Phase 4 里这一步把 22 s 写回了 host）。
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
     await _clientWatches(
-      prefs,
+      db,
       InterconnectPlaybackPositionSync(
         db: db,
         backend: backend,

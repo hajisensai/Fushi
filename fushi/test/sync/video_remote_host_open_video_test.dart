@@ -9,6 +9,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 
+import '../helpers/video_progress_seed.dart';
+
 /// 点播（`library` / `openVideo`）：电脑上没开视频时，手机也能从电脑视频库里
 /// 选片让电脑播放。
 void main() {
@@ -277,16 +279,23 @@ void main() {
         int? playedAt,
         int? importedAt,
         int positionMs = 0,
-      }) => db.upsertVideoBook(
-        VideoBooksCompanion.insert(
-          bookUid: uid,
-          title: title,
-          videoPath: '/videos/$uid.mp4',
-          lastPlayedAt: Value<int?>(playedAt),
-          importedAt: Value<int?>(importedAt),
-          lastPositionMs: Value<int>(positionMs),
-        ),
-      );
+      }) async {
+        await db.upsertVideoBook(
+          VideoBooksCompanion.insert(
+            bookUid: uid,
+            title: title,
+            videoPath: '/videos/$uid.mp4',
+            importedAt: Value<int?>(importedAt),
+          ),
+        );
+        await seedVideoProgress(
+          db,
+          uid,
+          positionMs: positionMs,
+          playedAt: playedAt,
+        );
+      }
+
       await insert('old', 'Old import', importedAt: 1);
       await insert('new', 'New import', importedAt: 5);
       await insert('played', 'Episode 3', playedAt: 100, positionMs: 4200);
