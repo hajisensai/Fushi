@@ -1223,7 +1223,7 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/profile/profile_repository.dart|ProfileRepository.writeWorkScopedPref|key':
       1,
-  r"lib/src/settings/settings_schema_video.dart|buildVideoDestination|limit.$1":
+  r'lib/src/settings/settings_schema_video.dart|buildVideoDestination|limit.$1':
       2,
   'lib/src/storage/data_root_migrator.dart|DataRootMigrator._rebasePreferences|spec.key':
       1,
