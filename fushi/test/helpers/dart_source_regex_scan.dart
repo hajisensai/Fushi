@@ -54,8 +54,11 @@
 ///   类；树外的 `recv[k] = g` 同样归不了类；变量初值、`=` 右侧追那个变量的全部引用；return /
 ///   getter 交出去的追函数的调用结果；放进集合字面量、async 返回等归不了类；
 /// - 变量（及它的成员链 `c.sink`、`c.future`）的来源除初值与 `=` 赋值外，还有同作用域里往
-///   它写的东西：返回 `void`（或解析不出返回类型）的方法调用的实参（`add`、`complete`、
-///   `sink.add`、`writeln`，不按方法名认；回调实参除外）、成员赋值 `c.value = x` 的右侧；
+///   它写的东西：对它带实参的调用都算潜在写入（不按方法名、也不按返回类型认：`add`、
+///   `complete`、`sink.add`、`writeln`、`putIfAbsent`……），每个实参都算来源；唯一例外是
+///   元素回调（形参类型正是接收者类型参数、返回的不是元素：`map` / `where` / `forEach` /
+///   `listen` 是读），交给别的回调的闭包取它的返回值（`putIfAbsent(k, () => x)`）；成员
+///   赋值 `c.value = x`、下标赋值 `m[k] = x` / `xs[i] = x` 的右侧同样算；
 /// - 子类构造器的隐式 `super(…)` 把 `super.x` 形参转过来：来源取子类构造器那个形参的来源；
 /// - 实例成员还可能经 `dynamic` 接收者按名字调到：同名、解析不到元素、实参形状对得上的成员
 ///   访问归不了类；
@@ -471,24 +474,21 @@ class _Flow {
   }
 
   /// 作用域 [scope] 里往名为 [name] 的对象（或它的成员链 `name.sink`）写的东西，不按方法名
-  /// 认：返回 `void` 的方法调用（`add`、`complete`、`sink.add`、`writeln`……）的实参（回调
-  /// 除外，[_isCallback]）、成员
-  /// 赋值 `name.value = x` 的右侧；调用解析不出返回类型（`dynamic`、没解析到）的也算。
-  /// 有返回值的调用（`contains`、`future.then`）是读，不算。
+  /// 也不按返回类型认：对它带实参的调用都算潜在写入（[_written]）；成员赋值
+  /// `name.value = x`、下标赋值 `name[k] = x` 的右侧。
   List<AstNode> _writesInto(AstNode scope, String name) => <AstNode>[
     for (final MethodInvocation m in _all<MethodInvocation>(scope))
-      if (_rootName(m.realTarget) == name && _mayWrite(m))
-        for (final Argument a in m.argumentList.arguments)
-          if (!_isCallback(a.argumentExpression)) a.argumentExpression,
+      if (_rootName(m.realTarget) == name) ..._written(m),
     for (final AssignmentExpression a in _all<AssignmentExpression>(scope))
-      if (a.operator.lexeme == '=' &&
-          switch (a.leftHandSide) {
-            PrefixedIdentifier(:final SimpleIdentifier prefix) =>
-              prefix.name == name,
-            PropertyAccess(:final Expression? realTarget) =>
-              _rootName(realTarget) == name,
-            _ => false,
-          })
+      if (switch (a.leftHandSide) {
+        PrefixedIdentifier(:final SimpleIdentifier prefix) =>
+          prefix.name == name,
+        PropertyAccess(:final Expression? realTarget) =>
+          _rootName(realTarget) == name,
+        IndexExpression(:final Expression realTarget) =>
+          _rootName(realTarget) == name,
+        _ => false,
+      })
         a.rightHandSide,
   ];
 
@@ -497,24 +497,44 @@ class _Flow {
     SimpleIdentifier(:final String name) => name,
     PrefixedIdentifier(:final SimpleIdentifier prefix) => prefix.name,
     PropertyAccess(:final Expression? realTarget) => _rootName(realTarget),
+    IndexExpression(:final Expression realTarget) => _rootName(realTarget),
     _ => null,
   };
 
-  /// 实参 [e] 是交给方法去调的回调（闭包、函数类型的值）：`xs.forEach(cb)` 不是往 `xs`
-  /// 里写内容；回调形参的来源另按 [_value] 归类。
-  bool _isCallback(Expression e) =>
-      e is FunctionExpression ||
-      _resolved<Expression>(e)?.staticType is FunctionType;
-
-  /// 方法调用 [m] 可能是写入：解析出来返回 `void`，或解析不出返回类型。
-  bool _mayWrite(MethodInvocation m) {
-    if (m.argumentList.arguments.isEmpty) return false;
-    final MethodInvocation? r = _resolved<MethodInvocation>(m);
-    final DartType? type = r?.staticType;
-    return type == null ||
-        type is VoidType ||
-        type is DynamicType ||
-        type is InvalidType;
+  /// 对象上的调用 [m] 可能写进对象的东西：每个实参都算，回调例外——吃接收者元素、又不产出
+  /// 元素的回调（`map` / `where` / `forEach` / `listen` / `then` 的，[_fedByReceiver]）是读，
+  /// 不算；别的回调（`putIfAbsent` 的 `ifAbsent`、`update` 的 `update`、`addListener`）的
+  /// 返回值可能被存进对象，闭包取它的返回值，别的函数值取它本身。
+  List<AstNode> _written(MethodInvocation m) {
+    final MethodInvocation? call = _resolved<MethodInvocation>(m);
+    final List<Argument> args = m.argumentList.arguments;
+    final List<Argument>? resolved = call?.argumentList.arguments;
+    final List<AstNode> out = <AstNode>[];
+    for (int i = 0; i < args.length; i++) {
+      final Expression e = args[i].argumentExpression;
+      final Argument? r = resolved != null && i < resolved.length
+          ? resolved[i]
+          : null;
+      final FormalParameterElement? param = switch (r) {
+        NamedArgument() => r.correspondingParameter,
+        null => null,
+        _ => r.argumentExpression.correspondingParameter,
+      };
+      final bool callback =
+          e is FunctionExpression ||
+          r?.argumentExpression.staticType is FunctionType;
+      if (!callback) {
+        out.add(e);
+      } else if (call != null &&
+          param != null &&
+          _fedByReceiver(call, param) &&
+          !_returnsElement(call, param)) {
+        continue;
+      } else {
+        out.addAll(e is FunctionExpression ? _returnsOf(e) : <AstNode>[e]);
+      }
+    }
+    return out;
   }
 
   /// `name = …` 或 `this.name = …` 的左侧。
@@ -1142,6 +1162,30 @@ class _Flow {
         _ => false,
       },
     );
+  }
+
+  /// 树外方法调用 [call] 的回调形参 [param] 在声明上返回接收者所属类的类型参数（`Map<K, V>`
+  /// 的 `putIfAbsent(K, V ifAbsent())`、`update(K, V update(V))`）：它的返回值是存进对象的
+  /// 元素。
+  static bool _returnsElement(
+    MethodInvocation call,
+    FormalParameterElement param,
+  ) {
+    final Element? invoked = call.methodName.element;
+    if (invoked is! MethodElement) return false;
+    final MethodElement method = invoked.baseElement;
+    final Element? owner = method.enclosingElement;
+    final DartType? type = method.formalParameters
+        .where((FormalParameterElement x) => x.name == param.name)
+        .firstOrNull
+        ?.type;
+    if (type is! FunctionType || owner is! InterfaceElement) return false;
+    final DartType ret = type.returnType;
+    return ret is TypeParameterType &&
+        owner.typeParameters.any(
+          (TypeParameterElement t) =>
+              canonicalElement(t) == canonicalElement(ret.element),
+        );
   }
 
   /// 函数值经 return（[at] 是 return 语句或箭头函数体）交出去：交给具名函数 / 方法 / getter

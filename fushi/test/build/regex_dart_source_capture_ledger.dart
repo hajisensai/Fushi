@@ -9,8 +9,8 @@
 /// 重定基线）：
 /// - 「回调形参由树外代码喂入」：回调交给树外方法，形参类型不是接收者的类型参数；
 /// - 「覆写树外接口的替身」：树外代码可能按接口调它；
-/// - 「同对象写入方法的实参算来源」：对象上返回 `void` 的方法 / 成员赋值写进去的东西
-///   一律算它的来源，其中有判不了的。
+/// - 「写入同一对象算来源」：对象上带实参的调用、成员 / 下标赋值写进去的东西一律算它的
+///   来源（元素回调除外），其中有判不了的。
 /// 它们的出路是**改进判据**让它能证明来源（降下来再改登记数），不是把测试挪出 `test/`、
 /// 换写法躲开判据。
 const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
@@ -26,15 +26,21 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/build/ffi_status_parity_guard_test.dart': 1,
   'test/build/ffi_typed_list_view_guard_test.dart': 1,
   'test/build/gal_hook_toolbar_tooltip_guard_test.dart': 2,
+  // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
+  'test/build/golden_tests_location_guard_test.dart': 1,
   'test/build/gpu_texture_from_image_engine_guard_test.dart': 1,
   'test/build/host_route_sync_io_guard_test.dart': 2,
   'test/build/import_cycle_guard_test.dart': 1,
+  // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
+  'test/build/isolate_reply_alignment_guard_test.dart': 2,
   'test/build/lib_test_reference_guard_test.dart': 1,
   'test/build/linux_floating_lyric_runner_guard_test.dart': 3,
   'test/build/native_always_no_fallback_guard_test.dart': 4,
   'test/build/native_library_spec_registry_guard_test.dart': 1,
   'test/build/online_source_gate_guard_test.dart': 1,
   'test/build/online_source_session_guard_test.dart': 1,
+  // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
+  'test/build/patched_pub_test.dart': 2,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/build/patched_pub_workflow_order_guard_test.dart': 2,
   'test/build/pubspec_lock_parsing_guard_test.dart': 2,
@@ -64,9 +70,11 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/helpers/motion_gate_scan.dart': 1,
   'test/helpers/reader_js_event_source.dart': 2,
   'test/helpers/scratch_root_reach.dart': 1,
-  'test/helpers/storage_derivation_scan.dart': 18,
+  'test/helpers/storage_derivation_scan.dart': 17,
   'test/i18n/ja_appearance_nav_peek_localization_guard_test.dart': 1,
   'test/i18n/onboarding_localization_guard_test.dart': 2,
+  // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
+  'test/lookup/local_lookup_single_entry_guard_test.dart': 1,
   'test/media/audiobook/audiobook_highlight_unawaited_error_test.dart': 1,
   'test/media/audiobook/reader_quick_settings_sheet_static_test.dart': 1,
   'test/media/discovery/sources/opds_atom_namespace_test.dart': 1,
@@ -80,6 +88,8 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/media/manga/mihon_manager_install_test.dart': 1,
   'test/media/media_cover_write_guard_test.dart': 2,
+  // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
+  'test/media/music/visualizer/modes/hanabi_scene_test.dart': 1,
   // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/media/novel/fake_lnreader_runtime.dart': 1,
   // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
@@ -88,6 +98,8 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/media/playback/playback_hold_set_guard_test.dart': 1,
   'test/media/sources/book_history_split_guard_test.dart': 1,
   'test/media/torrent/embedded_torrent_off_ui_isolate_guard_test.dart': 2,
+  // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
+  'test/media/torrent/torrent_backend_type_probe_guard_test.dart': 3,
   'test/media/torrent/torrent_ffi_bindings_parity_guard_test.dart': 2,
   'test/media/torrent/torrent_json_utf8_guard_test.dart': 1,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
@@ -125,7 +137,10 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/ocr/onnxruntime_r8_keep_guard_test.dart': 1,
   'test/ops/ctl_settings_body_anki_test.dart': 1,
   'test/ops/ctl_ui_action_facade_coverage_guard_test.dart': 1,
-  'test/ops/ctl_ui_flow_cli_coverage_guard_test.dart': 1,
+  // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
+  'test/ops/ctl_ui_flow_cli_coverage_guard_test.dart': 2,
+  // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
+  'test/ops/process_local_id_guard_test.dart': 14,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
   'test/pages/anime_download_dialog_discovery_ux_test.dart': 1,
   'test/pages/anki_mined_card_action_wiring_static_test.dart': 1,
@@ -194,6 +209,8 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/tools/media_kind_persistence_guard_test.dart': 2,
   'test/tools/pre_push_ci_gate_parity_guard_test.dart': 2,
   'test/tools/sched_daemon_cwd_guard_test.dart': 1,
+  // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
+  'test/tools/shallow_fetch_guard.dart': 1,
   'test/tools/subtitle_menu_reenumerate_guard_test.dart': 1,
   'test/tools/test_source_path_exists_guard_test.dart': 1,
   'test/utils/components/fushi_menu_presence_test.dart': 1,
