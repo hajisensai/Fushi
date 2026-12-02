@@ -328,7 +328,10 @@ Future<List<MusicRecentPlaySource>> loadRecentMusicSources(
         : <String>{for (final MusicPlaySourceKind k in kinds) k.wire},
   );
   final Map<String, MusicServerBinding> bound = await _bindingsIfNeeded(
-    rows.any((MusicRecentSource r) => _isServerRef(r.cover)),
+    rows.any(
+      (MusicRecentSource r) =>
+          _isServerRef(rootRegistry.readPathNullable(r.cover)),
+    ),
     servers,
   );
   return <MusicRecentPlaySource>[
@@ -339,7 +342,7 @@ Future<List<MusicRecentPlaySource>> loadRecentMusicSources(
           id: r.id,
           title: r.title,
           cover: _resolveCover(
-            r.cover,
+            rootRegistry.readPathNullable(r.cover),
             bound,
             sourceId: _isServerSourceKind(r.kind) ? r.id : null,
           ),

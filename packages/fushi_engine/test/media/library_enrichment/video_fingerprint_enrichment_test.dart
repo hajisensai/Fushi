@@ -18,9 +18,10 @@ void main() {
   late int upgradeRequests;
   bool computeSucceeds = true;
 
+  // 裸 SQL 写库内形态（`video_path` 存 `StoredPath` 文本）。
   Future<void> insertVideo(String uid, String path) => db.customStatement(
     'INSERT INTO video_books (book_uid, title, video_path) VALUES (?, ?, ?)',
-    <Object?>[uid, uid, path],
+    <Object?>[uid, uid, rootRegistry.toStored(path).encode()],
   );
 
   Future<Map<String, VideoContentFingerprintRow>> fingerprints() =>
@@ -82,6 +83,41 @@ void main() {
     expect((await fingerprints()).keys, <String>['ep']);
     expect(await jobs(), isEmpty);
     expect(upgradeRequests, greaterThanOrEqualTo(2), reason: '起动一次 + 记下采样指纹一次');
+  });
+
+  test('库内形态是逻辑路径（fushi-root）的行照常解析、算指纹（BUG-5788）', () async {
+    rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{
+        StorageRootId.documents: tmp.path,
+      }),
+    );
+    addTearDown(() => rootRegistry.registerRoots(StorageRootTable.none));
+    final File ep = File(p.join(tmp.path, 'rooted.mkv'))
+      ..writeAsStringSync('xx');
+    await insertVideo('rooted', ep.path);
+    final String stored =
+        (await db
+                .customSelect(
+                  "SELECT video_path FROM video_books WHERE book_uid = 'rooted'",
+                )
+                .getSingle())
+            .read<String>('video_path');
+    expect(stored, startsWith(StoredPath.rootPrefix));
+    worker.start();
+    await worker.drain();
+    expect(computed, <String>[ep.path]);
+    expect((await fingerprints()).keys, <String>['rooted']);
+  });
+
+  test('逻辑路径在本宿主解析不了：记 file-missing，不当成流静默放过（BUG-5788）', () async {
+    await db.customStatement(
+      'INSERT INTO video_books (book_uid, title, video_path) VALUES (?, ?, ?)',
+      <Object?>['gone', 'gone', '${StoredPath.sourcePrefix}999/ep.mkv'],
+    );
+    worker.start();
+    await worker.drain();
+    expect(computed, isEmpty);
+    expect((await jobs()).single['last_error'], 'file-missing');
   });
 
   test('已有指纹（扫描当场记的）不重算', () async {

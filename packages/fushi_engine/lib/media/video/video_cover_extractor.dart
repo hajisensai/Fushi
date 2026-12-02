@@ -30,6 +30,8 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart'
+    show StoredPath, UriPath, storedPathNamingText;
 import 'package:fushi_engine/media/cover_file_writer.dart';
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/media_extensions.dart'
@@ -201,6 +203,16 @@ bool isLocalFrameExtractableVideoSource(String videoPath) {
   if (isPlaylistManifestPath(path)) return false;
   return true;
 }
+
+/// [isLocalFrameExtractableVideoSource] 的库内形态版：[path] 是 `video_books.video_path`
+/// 读出的值。「是不是本地媒体文件」只看值本身——URI 形态按流判，逻辑路径按它的文件名判清单 /
+/// `.strm` / DVD 标题——不看本宿主此刻能否解析：解析不了的本地文件（盘没挂、宿主没有该根）
+/// 仍是本地文件，之后按「文件不在」处理，不能被当成「没有本地帧可抽」静默放过（BUG-5788）。
+bool isLocalFrameExtractableStoredVideo(StoredPath? path) => switch (path) {
+  null => false,
+  UriPath(:final String uri) => isLocalFrameExtractableVideoSource(uri),
+  _ => isLocalFrameExtractableVideoSource(storedPathNamingText(path)),
+};
 
 /// 封面回填候选判据默认探测的头部字节数（[hasHollowMediaHeader]）。
 const int kHollowMediaHeaderProbeBytes = 64 * 1024;

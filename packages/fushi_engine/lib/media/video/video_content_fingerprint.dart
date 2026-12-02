@@ -205,10 +205,15 @@ Future<void> recordVideoContentFingerprint(
 /// [row] 是不是能记内容指纹的视频：本地普通文件（不是流媒体 / 播放列表 / URL）、
 /// 绝对路径。
 bool isVideoContentFingerprintCandidate(VideoBookRow row) {
-  final String path = rootRegistry.readPathOrEmpty(row.videoPath);
   if (row.playlistJson != null || row.streamSpecJson != null) return false;
-  if (path.isEmpty || path.contains('://')) return false;
-  return p.isAbsolute(path);
+  // 判「是不是本地文件」只看库内形态，不看本宿主此刻能否解析：解析不了的本地文件之后按
+  // 「文件不在」记失败，不被当成流静默放过（BUG-5788）。
+  return switch (row.videoPath) {
+    null || UriPath() => false,
+    ExternalPath(:final String absolute) =>
+      !absolute.contains('://') && p.isAbsolute(absolute),
+    RootedPath() || SourcePath() => true,
+  };
 }
 
 /// 给库里的视频行补算 / 重算内容指纹，返回写入的行数。

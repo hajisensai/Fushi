@@ -277,6 +277,41 @@ Future<({int rewritten, int undecodable})> rewritePathPrefRows(
   return (rewritten: rewritten, undecodable: undecodable);
 }
 
+/// 把一行**裸 SQL 形态**的表行（列名 → 值，例如撤销快照整行抓下、之后整行插回的行）里
+/// 清单登记的路径列换成库内形态，供裸 SQL 写回前调用。
+///
+/// 裸 SQL 写口不经列转换器：快照若抓于 v183 之前（值是本机绝对路径），原样写回就把绝对路径
+/// 写进了路径列。这里按清单的形态换算——已是库内形态的值不变（换算幂等），绝对路径换成逻辑
+/// 路径；[EmptyStoredPath.toNull] 列的空串写成 NULL（与 v183 同口径）。带行条件
+/// （[StoredPathColumn.rowFilter]）的列在 SQL 外判不了，遇到直接抛 [ArgumentError]。
+Map<String, Object?> storeRawPathColumns(
+  FushiDatabase db,
+  String table,
+  Map<String, Object?> row,
+) {
+  final Map<String, Object?> out = <String, Object?>{...row};
+  for (final StoredPathColumn spec in kStoredPathColumns) {
+    final GeneratedColumn<Object> column = spec.of(db);
+    if (column.tableName != table || !out.containsKey(column.name)) continue;
+    final Object? value = out[column.name];
+    if (value is! String) continue;
+    if (spec.rowFilter != null) {
+      throw ArgumentError.value(
+        table,
+        'table',
+        '${column.name} is a path only under a row filter; a raw row cannot '
+            'be classified outside SQL',
+      );
+    }
+    if (value.isEmpty) {
+      if (spec.empty == EmptyStoredPath.toNull) out[column.name] = null;
+      continue;
+    }
+    out[column.name] = storePathValue(spec.shape, value);
+  }
+  return out;
+}
+
 /// 删来源 [source] 前，把库里每一处 `fushi-src://<source.id>/…`（路径列清单的整值列与
 /// JSON 形态列、两张偏好表里的路径类键）先解析成本机绝对路径，再按**去掉这条来源后**的根
 /// 重新判根：交给仍覆盖它的来源、受管根，或落 `fushi-ext:`（无损）。必须在删来源的同一

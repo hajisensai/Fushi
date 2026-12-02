@@ -319,7 +319,7 @@ Future<VideoWorkClaimSnapshot> captureVideoWorkClaimSnapshot(
     int index = 0;
     for (final VideoClaimSqlRow row in ledger) {
       final String path = row['path']! as String;
-      final File file = File(path);
+      final File file = File(_ledgerFilePath(path));
       if (!file.existsSync()) continue;
       final String backup = p.join(
         backupDirectory.path,
@@ -455,7 +455,7 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
       row['path']! as String: row,
   };
   for (final VideoClaimSqlRow row in currentLedger) {
-    final File file = File(row['path']! as String);
+    final File file = File(_ledgerFilePath(row['path']! as String));
     if (file.existsSync() && await _sha256(file) != row['sha256']) {
       return VideoWorkClaimRevertResult(
         VideoWorkClaimRevertStatus.superseded,
@@ -463,12 +463,12 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
       );
     }
   }
+  // [path] 是库内形态（封面列与账本 `path` 列同一口径，裸 SQL 读出），直接按值查账本。
   Future<bool> isGenerated(String? path) async {
     if (path == null) return false;
-    final VideoClaimSqlRow? row =
-        ledgerByPath[p.normalize(p.absolute(path))] ?? ledgerByPath[path];
+    final VideoClaimSqlRow? row = ledgerByPath[path];
     if (row == null) return false;
-    final File file = File(row['path']! as String);
+    final File file = File(_ledgerFilePath(row['path']! as String));
     return file.existsSync() && await _sha256(file) == row['sha256'];
   }
 
@@ -503,7 +503,13 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
       );
     }
     final String? cover = rows.single['cover_path'] as String?;
-    if (cover != e.value['coverPath'] && !await isGenerated(cover)) {
+    final String? before = _storedPathText(
+      db,
+      'video_books',
+      'cover_path',
+      e.value['coverPath'] as String?,
+    );
+    if (cover != before && !await isGenerated(cover)) {
       return const VideoWorkClaimRevertResult(
         VideoWorkClaimRevertStatus.superseded,
         '认领后手动换过封面',
@@ -524,7 +530,13 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
       );
     }
     final String? cover = rows.single['cover_path'] as String?;
-    if (cover != e.value && !await isGenerated(cover)) {
+    final String? before = _storedPathText(
+      db,
+      'media_collections',
+      'cover_path',
+      e.value,
+    );
+    if (cover != before && !await isGenerated(cover)) {
       return const VideoWorkClaimRevertResult(
         VideoWorkClaimRevertStatus.superseded,
         '认领后手动换过合集封面',
@@ -771,13 +783,25 @@ Future<void> _restoreDatabase(
       in snapshot.books.entries) {
     await db.customStatement(
       'UPDATE video_books SET title = ?, cover_path = ? WHERE book_uid = ?',
-      <Object?>[e.value['title'], e.value['coverPath'], e.key],
+      <Object?>[
+        e.value['title'],
+        _storedPathText(
+          db,
+          'video_books',
+          'cover_path',
+          e.value['coverPath'] as String?,
+        ),
+        e.key,
+      ],
     );
   }
   for (final MapEntry<int, String?> e in snapshot.collectionCovers.entries) {
     await db.customStatement(
       'UPDATE media_collections SET cover_path = ? WHERE id = ?',
-      <Object?>[e.value, e.key],
+      <Object?>[
+        _storedPathText(db, 'media_collections', 'cover_path', e.value),
+        e.key,
+      ],
     );
   }
   final (String imageWhere, List<Object?> imageArgs) = _scrapedImagesWhere(
@@ -802,7 +826,13 @@ Future<void> _restoreDatabase(
     'path',
     <String>{
       for (final VideoClaimSqlRow row in currentLedger) row['path']! as String,
-      for (final VideoClaimSqlRow row in oldLedger) row['path']! as String,
+      for (final VideoClaimSqlRow row in oldLedger)
+        _storedPathText(
+          db,
+          'video_sidecar_artifacts',
+          'path',
+          row['path']! as String,
+        )!,
     }.toList(),
   );
   for (final VideoClaimSqlRow row in oldLedger) {
@@ -832,9 +862,12 @@ Future<void> _restoreFiles(
 ) async {
   final Set<String> handled = <String>{};
   for (final VideoClaimSqlRow row in currentLedger) {
-    final String path = row['path']! as String;
+    final String path = _ledgerFilePath(row['path']! as String);
     handled.add(path);
-    final String? backup = snapshot.fileBackups[path];
+    final String? backup = snapshot.fileBackups.entries
+        .where((MapEntry<String, String> e) => _ledgerFilePath(e.key) == path)
+        .firstOrNull
+        ?.value;
     if (backup != null) {
       await journal.replace(path, backup);
     } else {
@@ -842,8 +875,9 @@ Future<void> _restoreFiles(
     }
   }
   for (final MapEntry<String, String> e in snapshot.fileBackups.entries) {
-    if (handled.contains(e.key) || File(e.key).existsSync()) continue;
-    await journal.replace(e.key, e.value);
+    final String path = _ledgerFilePath(e.key);
+    if (handled.contains(path) || File(path).existsSync()) continue;
+    await journal.replace(path, e.value);
   }
 }
 
@@ -1229,7 +1263,31 @@ Future<void> _delete(
   }
 }
 
-Future<void> _insert(FushiDatabase db, String table, VideoClaimSqlRow row) {
+/// 账本 `video_sidecar_artifacts.path`（与快照里 `fileBackups` 的键）是库内形态；v183 之前
+/// 抓的快照里是本机绝对路径。两种都换成本机文件路径（解析不了的保留逻辑路径文本，文件探测
+/// 照常走「不在」）。
+String _ledgerFilePath(String stored) =>
+    rootRegistry.readPath(rootRegistry.toStored(stored));
+
+/// 快照里单个路径列的值 → 库内形态（见 [storeRawPathColumns]：已是库内形态的不变，v183
+/// 之前抓的绝对路径换成逻辑路径）。
+String? _storedPathText(
+  FushiDatabase db,
+  String table,
+  String column,
+  String? value,
+) =>
+    storeRawPathColumns(db, table, <String, Object?>{column: value})[column]
+        as String?;
+
+/// 快照行整行插回 / 改回。快照是裸 SQL 抓的，写回也走裸 SQL，路径列先换成库内形态
+/// （[storeRawPathColumns]）——不然 v183 之前抓的快照会把本机绝对路径写进路径列。
+Future<void> _insert(
+  FushiDatabase db,
+  String table,
+  VideoClaimSqlRow snapshotRow,
+) {
+  final VideoClaimSqlRow row = storeRawPathColumns(db, table, snapshotRow);
   final List<String> columns = row.keys.toList();
   return db.customStatement(
     'INSERT INTO $table (${columns.map((String c) => '"$c"').join(', ')}) '
@@ -1242,8 +1300,9 @@ Future<void> _update(
   FushiDatabase db,
   String table,
   String keyColumn,
-  VideoClaimSqlRow row,
+  VideoClaimSqlRow snapshotRow,
 ) {
+  final VideoClaimSqlRow row = storeRawPathColumns(db, table, snapshotRow);
   final List<String> columns = <String>[
     for (final String c in row.keys)
       if (c != keyColumn) c,

@@ -1200,7 +1200,10 @@ mixin _FushiDbMusic on _$FushiDatabase {
           kind: r.read<String>('source_kind'),
           id: r.read<String>('source_id'),
           title: r.readNullable<String>('source_title'),
-          cover: r.readNullable<String>('source_cover'),
+          // 裸 SQL 读出的是库内形态：经本列的转换器还原成 [StoredPath]（与表行读出同一口径）。
+          cover: $MusicPlayEventsTable.$convertersourceCovern.fromSql(
+            r.readNullable<String>('source_cover'),
+          ),
           lastPlayedAt: r.read<int>('last_at'),
         ),
     ];
@@ -2113,7 +2116,9 @@ class MusicRecentSource {
   final String kind;
   final String id;
   final String? title;
-  final String? cover;
+
+  /// 来源封面（本机路径或 URL，库内形态见 `MusicPlayEvents.sourceCover`）。
+  final StoredPath? cover;
   final int lastPlayedAt;
 }
 
