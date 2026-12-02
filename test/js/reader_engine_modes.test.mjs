@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { dartStringLiterals } from "./dart_string_literals.mjs";
+import { DartLibraryIndex, dartStringExpressions, dartStringLiterals } from "./dart_string_literals.mjs";
 import {
   DART_FIXTURE,
   ENGINE_DIR,
@@ -263,7 +263,7 @@ test("the non-body text rule is written once in JS (selection.js)", () => {
 
 // 注入阅读器正文文档的脚本不止引擎文件：Dart 里还内嵌着不少（有声书句子标注、收藏高亮桥、
 // 阅读页 evaluateJavascript 的片段……）。它们与引擎文件同受下面的约束（非正文判据只写一次、
-// TreeWalker 委托唯一判据、ruby 不自判），判据作用在**字符串字面量的值**上（见
+// TreeWalker 委托唯一判据、ruby 不自判），判据作用在**字符串表达式折叠后的值**上（见
 // dart_string_literals.mjs：注入 WebView 的就是这段文本），不在 Dart 源码里找特征。
 //
 // 默认拒绝：fushi/lib 下每个 Dart 文件都查，只有写明「只注入别的文档」的文件豁免
@@ -297,11 +297,19 @@ function dartFilesUnder(dir, rel = "") {
   return out;
 }
 
-/** fushi/lib 下每个 Dart 文件：`[路径, 字符串字面量的值]`（相邻字面量已拼接）。 */
-function libDartLiterals() {
-  return dartFilesUnder(FUSHI_LIB)
-    .sort()
-    .map((path) => [path, dartStringLiterals(readFileSync(join(FUSHI_LIB, path), "utf8"))]);
+/**
+ * fushi/lib 下每个 Dart 文件：`[路径, 字符串表达式的值]`（相邻字面量、插值、`+` 拼接已按常量折叠，
+ * 名字按 import / export / part 追到定义，见 dart_string_literals.mjs）。折叠不了的拼接
+ * `[路径, 原文]` 收进 [unfoldable]。
+ */
+function libDartLiterals(unfoldable = []) {
+  const files = dartFilesUnder(FUSHI_LIB).sort();
+  const index = new DartLibraryIndex(files, (path) => readFileSync(join(FUSHI_LIB, path), "utf8"), "fushi");
+  return files.map((path) => {
+    const { literals, unfoldable: open } = index.expressionsOf(path);
+    for (const text of open) unfoldable.push([path, text]);
+    return [path, literals];
+  });
 }
 
 /** 受正文约束的 Dart 文件（没写明只注入别的文档的一律算），每段字面量单独一项。 */
@@ -327,10 +335,24 @@ function treeWalkerCalls(source) {
   return calls;
 }
 
+/**
+ * JS 里相邻字符串字面量的 `+` 拼接按值折叠（`'r' + 't'` → `'rt'`），判据看的是拼出来的值：
+ * 不折叠的话把标签名拆成两段就绕过了按字面量判的规则。
+ */
+function foldJsStringConcat(source) {
+  const pair = /(['"])((?:\\.|(?!\1)[^\\\n])*)\1\s*\+\s*(['"])((?:\\.|(?!\3)[^\\\n])*)\3/g;
+  let out = source;
+  for (let prev = null; prev !== out; ) {
+    prev = out;
+    out = out.replace(pair, (_, q, a, _q2, b) => `${q}${a}${b}${q}`);
+  }
+  return out;
+}
+
 /** 一段注入脚本违反正文约束的地方（非正文判据自写、walker 不委托、ruby 自判），没有时空数组。 */
 function readerBodyViolations(source) {
   const out = [];
-  const rule = source.match(OWN_NON_BODY_RULE);
+  const rule = foldJsStringConcat(source).match(OWN_NON_BODY_RULE);
   if (rule) out.push(`non-body rule: ${rule[0]}`);
   for (const args of treeWalkerCalls(source)) {
     if (/\bisNonBodyText\b|\bisUnrendered\b/.test(args)) continue;
@@ -353,18 +375,51 @@ test("Dart string literals are read back as the runtime text that gets injected"
     // 三引号可跨行、可含单个同种引号。
     ["const k = '''a\n'b'\nc''';", ["a\n'b'\nc"]],
     ['const k = """x "y" z""";', ['x "y" z']],
-    // 插值换占位符，插值表达式里的字面量另算一段。
+    // 运行期值的插值换占位符，插值表达式里的字面量另算一段。
     ["final k = 'a${m['k']}b$c d';", ["k", "a_b_ d"]],
+    // 常量折叠：插值里的字符串表达式、追得到定义的名字（同文件 / 类成员）、`+` 拼接都代入值。
+    ["final k = \"n.closest('${'RT'}')\";", ["RT", "n.closest('RT')"]],
+    ["const s = 'rt'; final k = \"n.closest('$s')\";", ["rt", "n.closest('rt')"]],
+    ["class S { static const rt = 'r' + 't'; } final k = \"n.closest('${S.rt}')\";", ["rt", "n.closest('rt')"]],
+    [`final k = "n.matches('rt" + ", rp')";`, ["n.matches('rt, rp')"]],
     // 注释里的引号不开字面量；块注释可嵌套。
     ["// it's\n/* a /* 'b' */ c' */ final k = 'x';", ["x"]],
   ];
   for (const [src, want] of cases) assert.deepEqual(dartStringLiterals(src), want, src);
   assert.throws(() => dartStringLiterals("final k = 'open;"), /unterminated/);
+  // 折叠不了的拼接（运行期值、调用、成员访问、`+=`、追不到定义的名字）单列出来，守卫在作用域内判红。
+  assert.deepEqual(
+    dartStringExpressions("final a = 'x' + f(); final b = o.p + 'y'; var c = 'a'; c += 'b'; final d = 'm' + kNope;")
+      .unfoldable,
+    ["'x' + f()", "o.p + 'y'", "c += 'b'", "'m' + kNope"],
+  );
+  assert.deepEqual(dartStringExpressions("const k = 'a'; final x = [if (c) 'b' + k];").unfoldable, []);
+});
+
+test("names in Dart string expressions are traced through parts, imports and exports", () => {
+  const sources = {
+    "a/sel.dart": "export 'more.dart';\nconst String kRt = 'rt';\nclass Sel { static const String rp = 'rp'; }",
+    "a/more.dart": "const String kRuby = 'ru' 'by';",
+    "b/host.dart": "import '../a/sel.dart';\nimport 'package:fushi/a/sel.dart' as s;\npart 'host_part.dart';",
+    "b/host_part.dart":
+      "part of 'host.dart';\nfinal String q = \"n.closest('$kRt, ${Sel.rp}, ${s.kRuby}')\" + kRt;",
+  };
+  const index = new DartLibraryIndex(Object.keys(sources), (path) => sources[path], "fushi");
+  const { literals, unfoldable } = index.expressionsOf("b/host_part.dart");
+  assert.ok(literals.includes("n.closest('rt, rp, ruby')rt"), JSON.stringify(literals));
+  assert.deepEqual(unfoldable, []);
 });
 
 test("every Dart script injected into the reader body obeys the reader-body rules", () => {
   // 词法对整个 fushi/lib 都要读得通（字面量不收尾就抛），不然后面的判据看的是错切的文本。
-  const entries = libDartLiterals();
+  const unfoldable = [];
+  const entries = libDartLiterals(unfoldable);
+  // 折叠不了的字符串拼接在作用域内直接判红：拼出来的值看不见，判据就落空（要拼运行期值写插值，
+  // 插值里的运行期值按数据处理）。只注入别的文档的文件不在作用域内。
+  assert.deepEqual(
+    unfoldable.filter(([path]) => !(path in OTHER_DOCUMENT_DART)).map(([path, text]) => `${path}: ${text}`),
+    [],
+  );
   const scripts = readerBodyDartScripts(entries);
   const violations = scripts.flatMap(([path, js]) =>
     readerBodyViolations(js).map((v) => `${path}: ${v}`),
@@ -399,6 +454,11 @@ test("the reader-body Dart guard judges the injected text, not a list of DOM spe
     interpolated: `final String k = "if (\${node}.closest('rt')) return;";`,
     walker: `const String k = "var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);";`,
     nonBodyList: `const String k = "if (n.closest('script, style')) return;";`,
+    // 复审变异：Dart 常量插值、Dart `+` 拼接、插值里的字面量、JS 内 `+` 拼接。
+    constInterpolated: `const String kRubySel = 'rt';\nfinal String k = "if (n.closest('$kRubySel')) return;";`,
+    dartPlus: `const String k = "if (n.matches('rt" + ", rp')) return;";`,
+    interpolatedLiteral: `final String k = "if (n.closest('\${'RT'}')) return;";`,
+    jsPlus: `const String k = "if (n.closest('r' + 't')) return;";`,
   };
   const missed = Object.entries(caught).filter(
     ([, src]) => readerBodyDartScripts([[path, dartStringLiterals(src)]]).every(([, js]) => readerBodyViolations(js).length === 0),
@@ -453,7 +513,7 @@ function stripComments(source) {
 
 /** 源码里第一处按标签名自判 ruby 的片段，没有时 null。 */
 function ownRubyTagHit(source) {
-  const code = stripComments(source);
+  const code = foldJsStringConcat(stripComments(source));
   for (const rule of ownRubyTagRules) {
     const hit = code.match(rule);
     if (hit) return hit[0];
