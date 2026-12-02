@@ -533,6 +533,9 @@ void main() {
         globToRegExp('fushi/lib/**').hasMatch('fushi/lib/a/b.dart'),
         isTrue,
       );
+      // `:(icase)` 前缀（同 git pathspec magic）不区分大小写，不带的区分。
+      expect(globToRegExp(':(icase)**/*.ps1').hasMatch('tool/A.PS1'), isTrue);
+      expect(globToRegExp('**/*.ps1').hasMatch('tool/A.PS1'), isFalse);
     });
 
     test('--scope-guards 按有效声明派生（含 helper 写死的根），只用 LF 断行', () {

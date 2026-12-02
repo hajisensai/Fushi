@@ -25,7 +25,8 @@ typedef ScanScopeReport = ({List<String> problems, int scanned, int scanning});
 /// 宽泛声明：一段字面段（不含通配的段）都没有的（`**`、`**/*.ps1`、`*`、`*/*`——仓库根下
 /// 改什么都跑它），或带 `**`、字面段只有 `fushi` / `packages` 一段的（`fushi/**`、
 /// `packages/**`、`fushi/*/**`——整个 app / 全部包里改什么都跑它）。
-bool isBroadScopeGlob(String glob) {
+bool isBroadScopeGlob(String raw) {
+  final String glob = globBody(raw);
   final List<String> literal = <String>[
     for (final String s in glob.split('/'))
       if (s.isNotEmpty && !_wild(s)) s,
@@ -86,7 +87,8 @@ List<String> scanProbes(
 }
 
 /// 跑一遍判定。[tests] 是要查的测试（仓库根相对）；[unscoped] / [broad] 是豁免账本；
-/// [summaries] 是测试经 `package:` 引到的产品代码里列目录函数的形参摘要（[listingSummaries]）。
+/// [summaries] 是测试经 `package:` 引到的产品代码里列目录函数的形参摘要（[listingSummaries]）；
+/// [parsed] 是与生成摘要共用的语法树缓存（不给就自建一份）。
 ScanScopeReport checkScanScopes({
   required Iterable<String> tests,
   required RepoSourceReader read,
@@ -95,10 +97,12 @@ ScanScopeReport checkScanScopes({
   required Map<String, UnscopedListing> unscoped,
   required Map<String, BroadScope> broad,
   ListingSummaries summaries = const <String, List<ListingSummary>>{},
+  Map<String, CompilationUnit?>? parsed,
 }) {
   final Map<String, String?> sources = <String, String?>{};
   String? cachedRead(String p) => sources.putIfAbsent(p, () => read(p));
-  final Map<String, CompilationUnit?> parsed = <String, CompilationUnit?>{};
+  final Map<String, CompilationUnit?> units =
+      parsed ?? <String, CompilationUnit?>{};
   final Map<String, List<RegExp>> globs = <String, List<RegExp>>{};
   List<RegExp> globsOf(String origin) => globs.putIfAbsent(
     origin,
@@ -115,7 +119,7 @@ ScanScopeReport checkScanScopes({
       test,
       read: cachedRead,
       isDir: isDir,
-      parsed: parsed,
+      parsed: units,
       summaries: summaries,
     );
     scanned++;
@@ -141,10 +145,16 @@ ScanScopeReport checkScanScopes({
       // git pathspec 的 `*` 跨目录：建议的 glob 把带 `*` 的段写成 `**/<段>`。
       final String? pattern = s.pattern == null || !s.pathspec
           ? s.pattern
-          : s.pattern!
-                .split('/')
-                .map((String g) => g != '**' && g.contains('*') ? '**/$g' : g)
-                .join('/');
+          : s.pattern!.substring(
+                  0,
+                  s.pattern!.length - globBody(s.pattern!).length,
+                ) +
+                globBody(s.pattern!)
+                    .split('/')
+                    .map(
+                      (String g) => g != '**' && g.contains('*') ? '**/$g' : g,
+                    )
+                    .join('/');
       final String want =
           pattern ??
           (s.recursive

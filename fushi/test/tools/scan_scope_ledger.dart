@@ -326,7 +326,11 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
     reason: '找 lib 里引用测试代码的地方，递归扫整个 fushi/ 与 packages/',
   ),
   'fushi/test/build/powershell_utf8_bom_guard_test.dart': (
-    globs: <String>{'**/*.ps1', '**/*.psm1', '**/*.psd1'},
+    globs: <String>{
+      ':(icase)**/*.ps1',
+      ':(icase)**/*.psm1',
+      ':(icase)**/*.psd1',
+    },
     reason: '全仓 PowerShell 脚本的编码守卫：git ls-files 按扩展名列全仓，哪里新增脚本都要查',
   ),
   'fushi/test/build/shell_pipefail_grep_q_guard_test.dart': (

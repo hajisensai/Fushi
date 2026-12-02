@@ -291,6 +291,13 @@ final Map<String, _Case> _cases = <String, _Case>{
     roots: <String>['fushi/lib/*.dart@$_t'],
     declare: <String>['fushi/lib/**/*.dart'],
   ),
+  'git ls-files 不区分大小写的 pathspec': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ Process.runSync('git', <String>['ls-files', '--', ':(icase)lib/*.dart']); }",
+    },
+    roots: <String>[':(icase)fushi/lib/*.dart@$_t'],
+    declare: <String>[':(icase)fushi/lib/**/*.dart'],
+  ),
   'git ls-files 不带 pathspec（工作目录是仓库根）': (
     files: <String, String>{
       _t: "import 'dart:io'; void main(){ Process.runSync('git', <String>['ls-files'], workingDirectory: '..'); }",
@@ -514,6 +521,17 @@ void main() {
           _t: r"import 'dart:io'; void main() { final Directory tmp = Directory.systemTemp.createTempSync('x'); tmp.listSync(); Directory('${tmp.path}/lib').listSync(); Directory.systemTemp.listSync(); }",
         }),
         isEmpty,
+      );
+    });
+
+    test('不区分大小写列的，区分大小写的声明盖不住（大写扩展名的文件选不中）', () {
+      final Map<String, String> files =
+          _cases['git ls-files 不区分大小写的 pathspec']!.files;
+      expect(
+        _problems(<String, String>{
+          _t: '// tests-for-changes: fushi/lib/**/*.dart\n${files[_t]!}',
+        }),
+        isNotEmpty,
       );
     });
 
@@ -874,18 +892,16 @@ void main() {
     });
   });
 
+  // 下面两条全仓检查共用一份：读过的源码、语法树、经 `package:` 引到的产品代码只算一次。
+  final _RepoScan repo = _RepoScan(RepoFs(locateRepoRoot(Directory.current)));
+
   test('列仓库目录的测试都声明了扫描面（选测器按声明选中它们）', () {
-    final RepoFs fs = RepoFs(locateRepoRoot(Directory.current));
-    final String root = fs.root.path.replaceAll(r'\', '/');
-    final RepoDirProbe probe = diskDirProbe(root);
-    final List<String> tests = listAppTestFiles(fs);
-    bool isDir(String p) =>
-        probe(p) && !p.split('/').any(kNonSourceDirs.contains);
     // 测试经 `package:` 引到的产品代码：列目录函数的形参摘要（测试传仓库路径进去也算扫描）。
     final ListingSummaries summaries = listingSummaries(
-      packageReachableLibs(tests, diskReader(root)),
-      read: diskReader(root),
-      isDir: isDir,
+      repo.libs,
+      read: repo.read,
+      isDir: repo.isDir,
+      parsed: repo.parsed,
     );
     expect(
       summaries.length,
@@ -893,13 +909,14 @@ void main() {
       reason: '产品代码里形参决定根的列目录实测三百多处，塌了是摘要坏了',
     );
     final ScanScopeReport report = checkScanScopes(
-      tests: tests,
-      read: diskReader(root),
-      isDir: isDir,
-      filesUnder: gitFilesUnder(root),
+      tests: repo.tests,
+      read: repo.read,
+      isDir: repo.isDir,
+      filesUnder: gitFilesUnder(repo.root),
       unscoped: kUnscopedListings,
       broad: kBroadScopeGlobs,
       summaries: summaries,
+      parsed: repo.parsed,
     );
     expect(report.scanned, greaterThan(3000), reason: '测试文件枚举塌了');
     expect(
@@ -922,24 +939,43 @@ void main() {
     // 要是列了仓库目录（`Directory('lib')` 这种），上面那条看不见。这里把测试可传递引到的
     // 产品代码逐个求一遍：追得到仓库根的一处都不许有（产品代码列的是运行时目录，追不到根的
     // 不算）。真出现了，就把那段扫描挪进 test/ 下的 helper（相对 import，判据看得见）。
-    final RepoFs fs = RepoFs(locateRepoRoot(Directory.current));
-    final String root = fs.root.path.replaceAll(r'\', '/');
-    final RepoDirProbe probe = diskDirProbe(root);
-    final RepoSourceReader read = diskReader(root);
-    final Set<String> libs = packageReachableLibs(listAppTestFiles(fs), read);
+    final Set<String> libs = repo.libs;
     expect(libs.length, greaterThan(3000), reason: '引到的产品代码枚举塌了');
-    final Map<String, CompilationUnit?> parsed = <String, CompilationUnit?>{};
     final List<String> traced = <String>[
       for (final String lib in libs.toList()..sort())
         for (final DirectoryScan s in repoDirectoryScans(
           lib,
-          read: read,
-          isDir: (String p) =>
-              probe(p) && !p.split('/').any(kNonSourceDirs.contains),
-          parsed: parsed,
+          read: repo.read,
+          isDir: repo.isDir,
+          parsed: repo.parsed,
         ))
           if (s.root != null) '${s.file}:${s.line} 列了 ${s.pattern ?? s.root}',
     ];
     expect(traced, isEmpty);
   });
+}
+
+/// 全仓检查共用的一份仓库视图：源码读一次、语法树解析一次、经 `package:` 引到的产品代码
+/// 只枚举一次（都按需在第一次用到时才算）。
+final class _RepoScan {
+  _RepoScan(this.fs) : root = fs.root.path.replaceAll(r'\', '/');
+
+  final RepoFs fs;
+  final String root;
+  final Map<String, String?> _sources = <String, String?>{};
+  final Map<String, CompilationUnit?> parsed = <String, CompilationUnit?>{};
+  late final RepoDirProbe _probe = diskDirProbe(root);
+  late final RepoSourceReader _disk = diskReader(root);
+
+  String? read(String path) => _sources.putIfAbsent(path, () => _disk(path));
+
+  bool isDir(String path) =>
+      _probe(path) && !path.split('/').any(kNonSourceDirs.contains);
+
+  late final List<String> tests = listAppTestFiles(fs);
+  late final Set<String> libs = packageReachableLibs(
+    tests,
+    read,
+    parsed: parsed,
+  );
 }

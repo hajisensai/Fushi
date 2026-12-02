@@ -18,6 +18,10 @@
 //   （派发层按初始化式读到底）。平台检查包括 `Platform.isX` 与 `Platform.operatingSystem`；
 // - 每个按用例限定的测试，它能跑的 Windows / macOS 都在文件的排布里。
 // 判据与派发层是同一份代码（distTestGates / scanSuiteRequirement），这里不另写求值。
+//
+// 扫描面：fushi/lib 与 fushi/test 整棵树（找顶层平台谓词）。
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
 
 import 'dart:io';
 

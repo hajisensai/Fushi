@@ -35,6 +35,7 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import '../../tool/tests_for_changes.dart' show globBody, kIcaseGlobMagic;
 import 'ast_receiver.dart';
 
 /// 按路径（仓库根相对、`/` 分隔）读文件原文；读不到返回 null。
@@ -893,32 +894,56 @@ class _Resolver {
     // 不给 pathspec：列基准目录下的全部文件。
     if (specs.isEmpty) specs.add(<_Val>[_Path('**', origin: file)]);
     for (final List<_Val> spec in specs) {
-      final List<_Val> vals = <_Val>[];
-      for (final _Val b in base) {
-        for (final _Val s in spec.isEmpty ? <_Val>[_unknown] : spec) {
-          if (b is _Path &&
-              s is _Path &&
-              !b.prefixUnknown &&
-              !s.prefixUnknown) {
-            vals.add(
-              _Path(
-                b.text.isEmpty ? s.text : '${b.text}/${s.text}',
-                origin: s.origin ?? file,
-              ),
-            );
-          } else {
-            vals.add(b is _Temp || s is _Temp ? _temp : _unknown);
+      // `:(icase)` 不区分大小写：去掉再拼基准目录，列出的模式再带回去（探针与声明据此
+      // 要求不区分大小写的 glob）。
+      for (final bool icase in <bool>[false, true]) {
+        final List<_Val> vals = <_Val>[];
+        for (final _Val b in base) {
+          for (final _Val s in spec.isEmpty ? <_Val>[_unknown] : spec) {
+            if (s is _Path && s.text.startsWith(kIcaseGlobMagic) != icase) {
+              continue;
+            }
+            if (b is _Path &&
+                s is _Path &&
+                !b.prefixUnknown &&
+                !s.prefixUnknown) {
+              final String body = globBody(s.text);
+              vals.add(
+                _Path(
+                  b.text.isEmpty ? body : '${b.text}/$body',
+                  origin: s.origin ?? file,
+                ),
+              );
+            } else if (!icase) {
+              vals.add(b is _Temp || s is _Temp ? _temp : _unknown);
+            }
           }
         }
+        // 这一组（区分 / 不区分大小写）没有 pathspec：不是一处列目录。
+        if (vals.isEmpty) continue;
+        for (final DirectoryScan d in _emit(
+          file,
+          line,
+          vals,
+          recursive: true,
+          pattern: true,
+          pathspec: true,
+        )) {
+          final String? p = d.pattern;
+          yield icase && p != null
+              ? (
+                  file: d.file,
+                  line: d.line,
+                  root: d.root,
+                  recursive: d.recursive,
+                  pattern: '$kIcaseGlobMagic$p',
+                  pathspec: d.pathspec,
+                  origin: d.origin,
+                  filesOnly: d.filesOnly,
+                )
+              : d;
+        }
       }
-      yield* _emit(
-        file,
-        line,
-        vals,
-        recursive: true,
-        pattern: true,
-        pathspec: true,
-      );
     }
   }
 
@@ -3074,7 +3099,16 @@ String concreteGlob(String pattern) => pattern
 /// 按模式列（glob / `ls-files` pathspec）的 [scan]：照模式本身造的探针路径（通配段换成
 /// 占位名；`**` 取零到两层；git pathspec 的 `*` 跨目录，另取前面再深两层）。
 List<String> patternProbes(DirectoryScan scan) {
-  final String pattern = scan.pattern!;
+  final String raw = scan.pattern!;
+  final String pattern = globBody(raw);
+  final List<String> probes = _patternProbes(pattern, scan.pathspec);
+  // 不区分大小写列的：再要一份大写的探针，只有不区分大小写的声明盖得住。
+  return raw == pattern
+      ? probes
+      : <String>[...probes, for (final String p in probes) p.toUpperCase()];
+}
+
+List<String> _patternProbes(String pattern, bool pathspec) {
   List<String> acc = <String>[''];
   for (final String seg in pattern.split('/')) {
     // git pathspec 的 `*` 也匹配 `/`：带 `*` 的段另取「前面再深两层」。
@@ -3082,7 +3116,7 @@ List<String> patternProbes(DirectoryScan scan) {
         ? <String>['', '__d1__', '__d1__/__d2__']
         : <String>[
             concreteGlob(seg),
-            if (scan.pathspec && seg.contains('*')) ...<String>[
+            if (pathspec && seg.contains('*')) ...<String>[
               '__d1__/${concreteGlob(seg)}',
               '__d1__/__d2__/${concreteGlob(seg)}',
             ],

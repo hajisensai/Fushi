@@ -368,7 +368,16 @@ Set<RepoPath> extractDeclaredIgnoredPaths(String source) {
 }
 
 /// 最小 glob：`**` 跨目录、`*` 单层、`?` 单字符，其余按字面量转义。
-RegExp globToRegExp(String glob) {
+/// glob 前缀 `:(icase)`（与 git pathspec 的同名 magic 一致）：不区分大小写匹配。
+const String kIcaseGlobMagic = ':(icase)';
+
+/// [glob] 去掉 [kIcaseGlobMagic] 前缀后的模式本身。
+String globBody(String glob) => glob.startsWith(kIcaseGlobMagic)
+    ? glob.substring(kIcaseGlobMagic.length)
+    : glob;
+
+RegExp globToRegExp(String raw) {
+  final String glob = globBody(raw);
   final StringBuffer out = StringBuffer('^');
   for (int i = 0; i < glob.length; i++) {
     final String c = glob[i];
@@ -392,7 +401,7 @@ RegExp globToRegExp(String glob) {
     }
   }
   out.write(r'$');
-  return RegExp(out.toString());
+  return RegExp(out.toString(), caseSensitive: glob == raw);
 }
 
 /// 一个测试文件的触发面：源码里提取到的路径引用 + 显式声明的 glob。
