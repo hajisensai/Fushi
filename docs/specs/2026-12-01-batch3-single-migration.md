@@ -314,7 +314,8 @@ E1（扫描器进引擎）还没做，所以本 PR 在 `fushi_engine` 建 `Sourc
 | 键族 | 去处 | 所属段 |
 |---|---|---|
 | `audiobook_pos_` / `audiobook_pos_at_` | `audiobook_progress` | i2 |
-| `audiobook_delay_` / `audiobook_delay_at_` / `audiobook_speed_` / `audiobook_volume_` / `audiobook_follow_` / `audiobook_image_pause_` / `audiobook_health_overlay_` | `audiobook_playback_settings` | i2 |
+| `audiobook_delay_` / `audiobook_delay_at_` / `audiobook_speed_` / `audiobook_volume_` / `audiobook_follow_` / `audiobook_image_pause_` | `audiobook_playback_settings` | i2 |
+| `audiobook_health_overlay_` | `audiobooks` 的 health 四列（`health_kind_raw` / `match_rate_pct` / `health_reason` / `health_measured_at`，见 §3.8 落地偏离） | i2 |
 | `video_remote_position_` / `_at_`（含 `#ep<n>`）、`video_remote_completed_` / `_at_`、`video_duration_ms_` | `video_progress` | h1 |
 | `srt_book_audio_missing_dismissed_`、`srt_book_detached_audio_paths_` | `srt_books` 新列 `audio_missing_dismissed_paths_json` / `detached_audio_paths_json`（P0 落地，见 §3.7） | i1 |
 | `media_source_scan_index_` 及其 `~` 日志键 | `source_entries` | e3 |
@@ -415,8 +416,9 @@ wire 不变：host 清单继续发 `bookKey` / `uid`，进出边界用 `audioboo
 | `volume` | REAL | NULL | |
 | `follow_audio` | BOOLEAN | NULL | 吸收 `audiobook_follow_` 偏好与 `audiobooks.follow_audio` 列 |
 | `image_pause_sec` | INTEGER | NULL | |
-| `health_overlay_hidden` | BOOLEAN | NULL | |
 | `updated_at` | INTEGER | NOT NULL | |
+
+**I2 落地偏离（PR #4803）——健康度覆盖并回 `audiobooks`**：原表里的 `health_overlay_hidden BOOLEAN` 是把 `audiobook_health_overlay_` 的语义读错了。v182 `audiobook_repository.dart` 的 `updateHealthOverlay` 写的是一份对齐健康度 JSON `{kind,pct,reason,at}`，不是开关；读口 `resolveHealth` 的规则是「有覆盖用覆盖，否则用 `audiobooks` 行的 health 列」。所以这一族本质是 health 列的第二份真相，根本解是并回去：`i2/state` 把覆盖解码后写进对应 `audiobooks` 行的 `health_kind_raw` / `match_rate_pct` / `health_reason` / `health_measured_at`（与 v182 `_parseHealthOverlay` 读出的值一致，迁移后用户看到的健康度不变），找不到 `audiobooks` 行的覆盖丢弃并计数（`healthOrphaned`；v182 没有行就不显示健康度，同样不可见），`audiobook_playback_settings` 不设健康度列，`resolveHealth` 删掉，原先写覆盖的调用点改走 `writeHealth`。**去向变化**：健康度从此只在 `audiobooks` 行上，跟着同步资产包的有声书 manifest（`healthKindRaw` / `matchRatePct` / `healthMeasuredAt` / `healthReason`，字段原本就有）出境、按书库类别进备份；v182 时覆盖是不随 Profile / 不出境的本机偏好。健康度是对齐质量的度量，跟着对齐文件走才是对的，不另设开关。
 
 用 `progress_key` 而不是 `audiobook_id` 作键：本机没有实体的远端书也要有进度，而它们只有 wire 身份。这也让 i2 段与 i1 段在数据上互不依赖（只差「删 `follow_audio` 列之前要先读它」）。
 
@@ -548,6 +550,7 @@ Jimaku 意图、非视频内容种类已被导入器映射进 `video_download_jo
 | 互联配对 / 能力 | 无（B5 用现有配对与能力里公布的 hostId） |
 | 云同步（Drive 进度文件） | 无（有声书仍是 `playbackPositionSec`；漫画经投影） |
 | 设置同步 / Profile 快照 | 删掉已退役键族（自由映射里少几个键，旧对端不受影响），入站丢弃 |
+| 同步资产包（有声书 manifest） | 删 `followAudio`（I2，PR #4803）：只出境、没人读的字段——v182 读端 `_nullableBool(audiobook, 'followAudio')` 缺字段写 null，而 v182 行为只看偏好、从不读这一列，旧对端零影响。是本批唯一一处「删」wire 字段，登记在此 |
 | app 备份 | `formatVersion` 新增；`*Root` 不再写；`videoFiles` → `externalFiles` |
 | 服务端备份 | `formatVersion` 3 |
 | ctl / CLI | 输出里的路径在边界解析成绝对路径；备份元数据线上形态（`ctl_data_wire.dart:93`）加 `formatVersion` 字段 |
