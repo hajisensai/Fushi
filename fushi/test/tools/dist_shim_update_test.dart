@@ -80,6 +80,8 @@ String _pathWithoutSdks() {
 
 String _slot() => File('$_dist/worker_slot.sh').readAsStringSync();
 
+String _shim() => File('$_dist/worker_shim.sh').readAsStringSync();
+
 void main() {
   late Directory root;
   late String home;
@@ -432,12 +434,13 @@ void main() {
   test('a run that takes its checkout while an update starts gives the '
       'lock back (slot.sh looks again with the lock held)', () async {
     writeOwnerFiles(autoUpdate: true);
-    // The two sides agree on when an update lock is a killed update's.
+    // The two sides agree on when an update lock is a killed update's (the
+    // installed shim is this checkout's worker_shim.sh, see installCurrent).
     String staleMin(String script) => RegExp(
       r'^UPDATE_STALE_MIN=(\d+)$',
       multiLine: true,
     ).firstMatch(script)!.group(1)!;
-    expect(staleMin(_slot()), staleMin(installed('shim')));
+    expect(staleMin(_slot()), staleMin(_shim()));
 
     final String dir = '$home/work-2';
     Directory('$dir/.git/fushi-dist').createSync(recursive: true);

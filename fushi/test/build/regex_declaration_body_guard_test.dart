@@ -28,7 +28,10 @@ import 'regex_dart_source_capture_ledger.dart';
 /// `if (x case …)`）出来的变量追到被解构的值。数据流跨文件：相对 import 进来的 helper
 /// （`readVideoFushiSource()` 这类零参语料 helper、顶层变量、类的 static 成员）一并解析，
 /// 读 `.dart` 的就判 Dart（复审 #4785 第六轮：经语料 helper 抠值曾漏判）；tear-off
-/// `xs.map(re.firstMatch)` 与级联 `re..firstMatch(s)` 同一用途表。
+/// `xs.map(re.firstMatch)` 与级联 `re..firstMatch(s)` 同一用途表。反方向同样跨文件：被扫文件
+/// 自己的公开顶层函数 / static 方法的形参，到 test/ 下 import 了它（含经 export 转出）的文件里
+/// 找调用点逐个判——`test/helpers/**` 里扫 workflow YAML / shell / C++ 的 helper，调用方喂的
+/// 是 `.yml` / `.sh` / `.cpp` 就不算，不必逐条豁免；全树都找不到调用点的才按来源未知算。
 ///
 /// **不在本守卫范围内**（复审 #4785 nit，口径维持「捕获组」）：不带捕获组、只拿
 /// `group(0)` / `stringMatch` 的整段匹配，以及 `hasMatch` / `contains(RegExp)` 一类存在性
@@ -43,14 +46,11 @@ import 'regex_dart_source_capture_ledger.dart';
 ///   `regex_dart_source_capture_ledger.dart`，只减不增、登记数与现状相等，按批改走
 ///   语法树（BUG-5766）。
 ///
-/// [_notDartSource]：判据看不出语料是 Dart 以外（调用方在别的文件，或 Dart 文件里拼进来
-/// 的 JS 语料），按「文件 → 正则原文 → 实际语料」逐条写明。
+/// [_notDartSource]：判据看不出语料是 Dart 以外（Dart 文件里拼进来的 JS 语料这类），按
+/// 「文件 → 正则原文 → 实际语料」逐条写明。调用方在别的测试文件的 helper 不用登记，判据会
+/// 追到调用点（见上）。
 const Map<String, Map<String, String>>
 _notDartSource = <String, Map<String, String>>{
-  'test/helpers/native_registry.dart': <String, String>{
-    r'^(\s*)paths:\s*(.*)$':
-        'YAML（workflowPathFilters 扫 workflow 触发器；调用方在别的测试文件）',
-  },
   'test/lookup/sentence_extraction_test.dart': <String, String>{
     // `\$field: '([^']*)'` 的 `$field` 追到两处调用点的实参。
     r"sentenceDelimiters: '([^']*)'": 'JS（readReaderSources 拼进来的阅读器引擎脚本对象字段）',
@@ -365,18 +365,106 @@ void main() {
     );
   });
 
+  test('判据自检：被扫文件的公开入口到 import 它的文件里找调用点', () {
+    // 被扫的是 helper 本身：入口形参逐个绑定到 corpus 里各调用点的实参。只认 import 了它
+    // （含经 export 转出）的文件里、按那个文件的作用域确实解析到它的调用；同名的本地函数、
+    // 带前缀导入的另一个文件的同名函数、没 import 它只在注释里提到它的文件，都不算。
+    const String helper = r"""
+import 'dart:io';
+List<String> jobs(String t) => <String>[for (final RegExpMatch m in RegExp(r'^  (\w+):$').allMatches(t)) m[1]!];
+List<String> keys(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\w+):').allMatches(t)) m[1]!];
+List<String> vals(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\w+)=').allMatches(t)) m[1]!];
+class Scan {
+  static List<String> names(String t) => <String>[for (final RegExpMatch m in RegExp(r'class (\w+)').allMatches(t)) m[1]!];
+}
+List<String> unused(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\w+);').allMatches(t)) m[1]!];
+""";
+    const Map<String, String> files = <String, String>{
+      'test/a/a_test.dart': r"""
+import 'dart:io';
+import '../helpers/yaml_scan.dart';
+void main() {
+  jobs(File('.github/workflows/x.yml').readAsStringSync());
+  keys(File('lib/a.dart').readAsStringSync());
+  vals(File('pubspec.yaml').readAsStringSync());
+  Scan.names(File('ci.yml').readAsStringSync());
+}
+""",
+      'test/helpers/other.dart': 'List<String> jobs(String t) => <String>[];',
+      'test/b/b_test.dart': r"""
+import 'dart:io';
+import '../helpers/yaml_scan.dart';
+import '../helpers/other.dart' as o;
+List<String> vals(String t) => <String>[];
+void main() {
+  vals(File('lib/b.dart').readAsStringSync());
+  o.jobs(File('lib/c.dart').readAsStringSync());
+}
+""",
+      'test/helpers/barrel.dart': r"""
+export 'yaml_scan.dart';
+""",
+      'test/c/c_test.dart': r"""
+import 'dart:io';
+import '../helpers/barrel.dart';
+void main() {
+  Scan.names(File('lib/e.dart').readAsStringSync());
+}
+""",
+      'test/d/d_test.dart': r"""
+// 只在注释里提到 yaml_scan.dart，没 import 它。
+import 'dart:io';
+void main() {
+  vals(File('lib/f.dart').readAsStringSync());
+}
+""",
+    };
+    final List<RegexCapture> hits = dartSourceRegexCaptures(
+      helper,
+      path: 'test/helpers/yaml_scan.dart',
+      readFile: (String path) => files[path],
+      corpus: files.keys,
+    );
+    expect(
+      <String>[
+        for (final RegexCapture c in hits)
+          '${c.line}${c.valueCapture ? ' value' : ''}',
+      ],
+      <String>[
+        // 第 2 行 `jobs` 只被喂过 YAML（b_test 的 `o.jobs` 是 other.dart 的）：不算。
+        // `keys` 在 a_test 被喂了 `.dart`。
+        '3',
+        // 第 4 行 `vals`：a_test 喂 YAML；b_test 的同名本地函数、d_test 没 import：都不算。
+        // static 方法经 barrel.dart 的 export 被 c_test 喂了 `.dart`。
+        '6',
+        // 全树没有调用点：来源未知，保守算。
+        '8',
+      ],
+    );
+  });
+
   test('test/ 下不拿正则从 Dart 源码原文抠值；其余正则捕获只减不增', () {
     final Map<String, List<RegexCapture>> found =
         <String, List<RegexCapture>>{};
-    for (final FileSystemEntity e in Directory(
-      'test',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String path = e.path.replaceAll(r'\', '/');
+    final List<String> corpus = <String>[
+      for (final FileSystemEntity e in Directory(
+        'test',
+      ).listSync(recursive: true))
+        if (e is File && e.path.endsWith('.dart')) e.path.replaceAll(r'\', '/'),
+    ];
+    // 反方向找调用点时各文件要反复读：同一次扫描里按路径缓存。
+    final Map<String, String?> texts = <String, String?>{};
+    String? read(String path) => texts.putIfAbsent(path, () {
+      final File f = File(path);
+      return f.existsSync() ? f.readAsStringSync() : null;
+    });
+    for (final String path in corpus) {
       if (_self.contains(path)) continue;
       final List<RegexCapture> hits = dartSourceRegexCaptures(
-        e.readAsStringSync(),
+        read(path)!,
         path: path,
+        readFile: read,
+        corpus: corpus,
       );
       if (hits.isNotEmpty) found[path] = hits;
     }

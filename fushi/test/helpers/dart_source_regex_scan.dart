@@ -35,6 +35,13 @@
 /// 语料 helper（`readVideoFushiSource()`）自然判成 Dart，拼 CSS / 生成文本的 helper 追进去
 /// 看不到 `.dart` 路径自然不算。`package:` / `dart:` 导入追不进去，按上面「追不进去」处理。
 ///
+/// 反方向也跨文件：被扫文件自己的公开顶层函数、公开类的 static 方法的形参，调用点除了
+/// 本文件，还有 `corpus` 里 import 了它（或 import 了 export 它的文件）的文件——被扫的是
+/// `test/helpers/**` 这类 helper 时，它的入口形参追到各测试文件里的实参分别判（喂 workflow
+/// YAML 的不算、喂 `.dart` 的照算）。只有 `corpus` 里也找不到调用点的入口形参才按「来源
+/// 未知」保守算 Dart。别的文件里的调用点按那个文件的作用域认：同名的本地函数遮住了它、
+/// 或带前缀导入的是另一个文件的，都不算它的调用点。
+///
 /// 不带捕获组的整段匹配（`group(0)` / `stringMatch`）与存在性断言（`hasMatch`）不在判据内
 /// （守卫文件头写明口径，BUG-5766 跟踪）。
 ///
@@ -48,6 +55,7 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
 import 'ast_receiver.dart';
@@ -75,13 +83,16 @@ String? _readFromDisk(String path) {
 }
 
 /// [source]（一份测试文件，路径 [path]，相对工作目录、`/` 分隔）里对 Dart 源码原文做
-/// 正则捕获的调用，源码顺序。相对 import 的文件经 [readFile] 读进来一并追数据流。
+/// 正则捕获的调用，源码顺序。相对 import 的文件经 [readFile] 读进来一并追数据流；
+/// [corpus] 是同一棵树里别的文件的路径（同样经 [readFile] 读），公开入口的形参到其中
+/// import 了它的文件里找调用点（文件头「反方向也跨文件」）。
 List<RegexCapture> dartSourceRegexCaptures(
   String source, {
   String path = 'test/scanned_test.dart',
   DartSourceReader readFile = _readFromDisk,
+  Iterable<String> corpus = const <String>[],
 }) {
-  final _Program program = _Program(readFile);
+  final _Program program = _Program(readFile, corpus);
   final _Unit main = program.add(path, source);
   final _Flow flow = _Flow(program, main);
   final List<RegexCapture> out = <RegexCapture>[];
@@ -309,11 +320,43 @@ String _resolvePath(String from, String rel) {
 
 /// 参与数据流的全部文件，按路径缓存。
 class _Program {
-  _Program(this.read);
+  _Program(this.read, this.corpus);
 
   final DartSourceReader read;
+
+  /// 程序外、可能 import 了程序里文件的文件路径（[importersOf] 从这里找）。
+  final Iterable<String> corpus;
   final Map<String, _Unit?> _byPath = <String, _Unit?>{};
   final Map<CompilationUnit, _Unit> _byUnit = <CompilationUnit, _Unit>{};
+  final Map<_Unit, List<_Unit>> _importers = <_Unit, List<_Unit>>{};
+
+  /// [corpus] 里能不带限定看到 [target] 的公开声明的文件：直接 import 它的（含带前缀的），
+  /// 与 import 了「export 它的文件」的（传递）。先按文件名粗筛原文，再按语法树的指令确认。
+  List<_Unit> importersOf(_Unit target) =>
+      _importers[target] ??= _findImporters(target, <_Unit>{}).toList();
+
+  Set<_Unit> _findImporters(_Unit target, Set<_Unit> visiting) {
+    if (!visiting.add(target)) return const <_Unit>{};
+    final String base = target.path.split('/').last;
+    final Set<_Unit> out = <_Unit>{};
+    for (final String path in corpus) {
+      if (path == target.path) continue;
+      final String? text = read(path);
+      if (text == null || !text.contains(base)) continue;
+      final _Unit? u = load(path);
+      if (u == null || identical(u, target)) continue;
+      if (<_Unit>[
+        ...u.imports,
+        ...u.prefixed.values,
+      ].any((_Unit i) => i.exported.contains(target))) {
+        out.add(u);
+      }
+      if (u.exported.contains(target)) {
+        out.addAll(_findImporters(u, visiting));
+      }
+    }
+    return out;
+  }
 
   _Unit add(String path, String source) {
     final CompilationUnit cu = parseString(
@@ -345,9 +388,41 @@ class _Flow {
   final _Program program;
   final _Unit main;
 
-  /// [fn] 的调用点所在的文件：它自己的文件与被扫文件。
-  List<_Unit> _siteUnits(AstNode fn) =>
-      <_Unit>{program.unitOf(fn), main}.toList();
+  /// [fn] 的调用点所在的文件：它自己的文件与被扫文件；被扫文件自己的公开入口
+  /// （[_isPublicEntry]）再加上 import 了被扫文件的文件（[_Program.importersOf]）。
+  ///
+  /// 只给被扫文件的入口找外部调用点：要判的是被扫文件里那处匹配的文本，未知只出在它自己
+  /// 的入口形参上。import 进来的 helper 的形参不往外扩——那会把接收者追不到时按名字撞上的
+  /// 任意同名实例方法（`x.toString()` 撞进某个 helper 类）的构造来源，连同那个 helper 在
+  /// 全树的调用点一起拉进来，与被扫文件的文本无关。
+  List<_Unit> _siteUnits(AstNode fn) => <_Unit>{
+    program.unitOf(fn),
+    main,
+    if (identical(program.unitOf(fn), main) && _isPublicEntry(fn))
+      ...program.importersOf(main),
+  }.toList();
+
+  /// 别的文件能调到的入口：公开顶层函数，公开类的公开 static 方法。
+  bool _isPublicEntry(AstNode fn) {
+    final AstNode f = _functionOf(fn);
+    final AstNode? owner = _ownerOf(f);
+    final bool publicOwner =
+        owner is ClassDeclaration &&
+        !owner.namePart.typeName.lexeme.startsWith('_');
+    return switch (f) {
+      FunctionDeclaration(:final Token name) =>
+        f.parent is CompilationUnit && !name.lexeme.startsWith('_'),
+      MethodDeclaration(:final Token name) =>
+        f.isStatic && publicOwner && !name.lexeme.startsWith('_'),
+      _ => false,
+    };
+  }
+
+  /// [site] 在 [decl] 的文件与被扫文件之外（只有公开入口的调用点会在这里）。
+  bool _foreign(AstNode site, AstNode decl) {
+    final _Unit u = program.unitOf(site);
+    return !identical(u, program.unitOf(decl)) && !identical(u, main);
+  }
 
   /// [name] 在 [at] 处的定义来源，按词法作用域从里往外找最近的声明：块里排在前面的
   /// 局部变量、`for` 的循环变量（for-in 取迭代对象与循环体里 `if` 条件中的
@@ -587,8 +662,8 @@ class _Flow {
         // 调用点没传（或追不到调用点）时取默认值。
         if (given == null) ?fp.defaultClause?.value,
       ];
-      // 顶层函数 / 静态方法在本文件里追不到实参（调用方在别的文件，如 helpers 里的
-      // 扫描器）：留下形参本身，按「来源未知」算。闭包回调与实例方法（多是替身类覆写的
+      // 顶层函数 / 静态方法在本文件与 import 了本文件的文件里都追不到实参（调用方在
+      // corpus 之外）：留下形参本身，按「来源未知」算。闭包回调与实例方法（多是替身类覆写的
       // 接口方法，由产品代码喂数据）的形参不在此列。
       if (call == null &&
           found!.isEmpty &&
@@ -599,8 +674,8 @@ class _Flow {
     return found;
   }
 
-  /// [node] 所在具名函数 / 方法在本文件的每个调用点各给一份形参绑定；没有调用点（或
-  /// 不在具名函数里）只给一份空绑定。
+  /// [node] 所在具名函数 / 方法的每个调用点（本文件，公开入口再加 import 了本文件的文件，
+  /// [_siteUnits]）各给一份形参绑定；没有调用点（或不在具名函数里）只给一份空绑定。
   List<_Bound> callSiteBindings(AstNode node) {
     for (AstNode? p = node.parent; p != null; p = p.parent) {
       if (p is FunctionExpression && p.parent is! FunctionDeclaration) break;
@@ -611,8 +686,9 @@ class _Flow {
       };
       if (name == null) continue;
       final List<_Bound> out = <_Bound>[
-        for (final MethodInvocation m in main.calls)
-          if (_calls(m, p, name)) <AstNode, AstNode>{p: m.argumentList},
+        for (final _Unit u in _siteUnits(p))
+          for (final MethodInvocation m in u.calls)
+            if (_calls(m, p, name)) <AstNode, AstNode>{p: m.argumentList},
       ];
       return out.isEmpty ? <_Bound>[const {}] : out;
     }
@@ -655,9 +731,17 @@ class _Flow {
   }
 
   /// [m] 可能是对 [decl]（名为 [name]）的调用：方法不看接收者；顶层 / 局部函数只认不带
-  /// 接收者的调用与带导入前缀的调用（`xs.add(x)` 不是对局部函数 `add` 的调用）。
+  /// 接收者的调用与带导入前缀的调用（`xs.add(x)` 不是对局部函数 `add` 的调用）。别的文件
+  /// 里的调用点（[_foreign]）按那个文件的作用域解析，解析到的正是 [decl] 才算。
   bool _calls(MethodInvocation m, AstNode decl, String name) {
     if (m.methodName.name != name) return false;
+    if (_foreign(m, decl)) {
+      return _functions(
+        name,
+        m,
+        receiverOf(m),
+      ).any((AstNode f) => identical(f, decl));
+    }
     if (decl is! FunctionDeclaration) return true;
     final Expression? target = receiverOf(m);
     return target == null ||
