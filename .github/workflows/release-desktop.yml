@@ -183,6 +183,8 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         with:
+          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          persist-credentials: false
           fetch-depth: 0
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries
@@ -602,6 +604,8 @@ jobs:
       - name: Save libtorrent DLLs to native artifact store
         if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
         env:
+          # torrent_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -652,6 +656,8 @@ jobs:
       - name: Save fushi_p2p DLL to native artifact store
         if: ${{ !cancelled() && steps.p2p_build.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
         env:
+          # p2p_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: p2p_build
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -1049,6 +1055,8 @@ jobs:
       - name: Save galgame helper archives to native artifact store
         if: ${{ !cancelled() && steps.galgame_bundle.outcome == 'success' && steps.galgame_helper_store.outputs.hit != 'true' }}
         env:
+          # galgame_bundle 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: galgame_bundle
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -1136,6 +1144,8 @@ jobs:
       - name: Save fushi-anki-sync to native artifact store
         if: ${{ !cancelled() && steps.anki_bundle.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
         env:
+          # anki_bundle 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_bundle
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -1695,7 +1705,8 @@ jobs:
     # 只在 native/fushi_torrent 改动或 runner 镜像更新后的首跑发生，其余命中持久库。
     timeout-minutes: 120
     permissions:
-      contents: write
+      # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。
+      contents: read
       # native-artifact-store 按名字查 / 下载本仓历史 run 的产物。
       actions: read
     steps:
@@ -2932,6 +2943,8 @@ jobs:
       - name: Save fushi-anki-sync to native artifact store
         if: ${{ !cancelled() && steps.anki_bundle.outcome == 'success' && (steps.pin_adhoc.outcome == 'success' || steps.sign_app.outcome == 'success') && steps.anki_sync_store.outputs.hit != 'true' }}
         env:
+          # anki_bundle 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_bundle
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -3615,7 +3628,8 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     permissions:
-      contents: write
+      # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。
+      contents: read
       # native-artifact-store 按名字查 / 下载本仓历史 run 的产物。
       actions: read
     # 签名 IPA 在本 job 里构建好，上传 TestFlight 在下面的 `testflight` job（审批门）。
@@ -3971,6 +3985,8 @@ jobs:
       - name: Save iOS umbrella staticlib to native artifact store
         if: ${{ !cancelled() && steps.ios_umbrella_build.outcome == 'success' && steps.ios_native_store.outputs.hit != 'true' && github.event.inputs.testflight_only != 'true' }}
         env:
+          # ios_umbrella_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: ios_umbrella_build
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -4617,6 +4633,8 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         with:
+          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          persist-credentials: false
           fetch-depth: 0
       - name: Validate unified release policy
         if: ${{ success() }}

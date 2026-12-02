@@ -41,8 +41,13 @@
 // 4. Declarations. A step must declare when
 //    - it is not a check and its job can write (the job token has a write
 //      scope, or the step holds a write credential: a secret outside
-//      [kCiReadOnlySecrets], or `github.token` / `GITHUB_TOKEN` while the
-//      token can write);
+//      [kCiReadOnlySecrets], the whole secrets context or a dynamic
+//      `secrets[...]`, or the job token while it can write. The token is
+//      held when named (`github.token` / `GITHUB_TOKEN`), by every run step
+//      and local-action call after a checkout without
+//      `persist-credentials: false` (the token stays in `.git/config`), and
+//      by a call to any action not of this repo that [kCiTokenFreeActions]
+//      does not list (its token input defaults to the job token));
 //    - it is a step of a composite action and not a check (a composite runs
 //      with whatever its caller can write);
 //    - it runs after a failure (`always()` / `!cancelled()`) and is not a
@@ -59,7 +64,9 @@
 //      (or `failure()`: a rollback) as a top-level conjunct;
 //    - `cache` is only an input-addressed cache save ([kCiCacheActions]):
 //      it runs after failures (`!cancelled()`), names the step that produced
-//      what it stores, and names every check that names that step (the
+//      what it stores (one whose outputs its path reads or whose text names
+//      the path, else declared in `FUSHI_CI_CACHE_PRODUCER`), and names
+//      every check that names that step (the
 //      product's own verification), all before it. A red elsewhere in the
 //      job does not stop it: what it stores is fixed by its inputs, and the
 //      next run (a PR re-push) reuses it instead of rebuilding;
@@ -86,8 +93,9 @@
 //    job-level `always()` / `!cancelled()`) proves, for every job it needs,
 //    that the upstream's failure stops it: a top-level conjunct of its `if:`
 //    whose every `||` branch holds `needs.<job>.result == 'success'`,
-//    `needs.<job>.result == 'skipped'` beside an input / vars test (a skip
-//    the run asked for), or `needs.<job>.outputs.<o> == …` where `<o>` reads
+//    `needs.<job>.result == 'skipped'` beside terms that negate a top-level
+//    conjunct of that job's own `if:` (a skip it was told to make, never a
+//    red), or `needs.<job>.outputs.<o> == …` where `<o>` reads
 //    the outcome of a `success()` store / publish step of that job (the
 //    upload it consumes, named). A `!=` on `needs.<job>.result` proves
 //    nothing (`!= 'cancelled'` is true on failure) and is a violation.
@@ -101,6 +109,9 @@
 //    effect needs (transitively) a job that runs a check under job-level
 //    `continue-on-error`: a failed one reports `needs.<job>.result ==
 //    'success'` (actions/runner#1161).
+// 10. Least privilege. A job whose token can write has at least one
+//    `publish` / `deploy` / `store` / `notify` / `report` step that holds
+//    the token; otherwise its `permissions:` drop to read.
 // The job's own verdict does not change: any failed step still fails it.
 //
 // Composite actions: a composite's steps evaluate `success()` against the
@@ -221,6 +232,16 @@ const Set<CiEffect> _verified = <CiEffect>{
 
 /// Effects that put the run's product in front of users (rule 9).
 const Set<CiEffect> _shipping = <CiEffect>{CiEffect.publish, CiEffect.deploy};
+
+/// The effects that write with the job token (rule 10: a job whose token can
+/// write has at least one step of these holding it).
+const Set<CiEffect> _tokenWrites = <CiEffect>{
+  CiEffect.publish,
+  CiEffect.deploy,
+  CiEffect.store,
+  CiEffect.notify,
+  CiEffect.report,
+};
 
 /// Secrets that grant no write anywhere: keys baked into the app build and
 /// signing material (signing changes nothing outside the run; shipping the
@@ -590,27 +611,90 @@ Set<String> _outcomeRefsOf(String? condition) => <String>{
     for (final RegExpMatch m in _outcomeRef.allMatches(condition)) m.group(1)!,
 };
 
+/// Actions (by `uses:` prefix) known not to write with the job token they
+/// could read, each with why. A step of a job that can write which calls any
+/// other action not of this repo holds the token (an action reads
+/// `github.token` without the workflow naming it: `actions/github-script`,
+/// `softprops/action-gh-release`, `actions/deploy-pages` default their token
+/// input to it). The guard keeps a snapshot of the keys: adding one is a
+/// reviewed change.
+const Map<String, String> kCiTokenFreeActions = <String, String>{
+  'actions/checkout@': '只用 token 拉代码；持久化进 .git/config 的凭据按「checkout 持久化」另算',
+  'actions/cache@':
+      '读写 Actions 缓存用的是 runner 的 ACTIONS_RUNTIME_TOKEN，不是 job token',
+  'actions/cache/restore@': '同上，只读缓存',
+  'actions/upload-artifact@': '上传 run artifact 用 ACTIONS_RUNTIME_TOKEN',
+  'actions/download-artifact@': '只下载；没传 github-token 时用 ACTIONS_RUNTIME_TOKEN',
+  'actions/upload-pages-artifact@': '只打包成 run artifact，部署是 deploy-pages',
+  'actions/setup-java@': '只装工具链',
+  'actions/setup-node@': 'token 只用来读 node-versions 清单',
+  'actions/setup-python@': 'token 只用来读 python-versions 清单',
+  'dart-lang/setup-dart@': '只装 SDK',
+  'subosito/flutter-action@': '只装 SDK（不读 token）',
+  'dtolnay/rust-toolchain@': '只跑 rustup',
+  'Swatinem/rust-cache@': '走 actions/cache，用 ACTIONS_RUNTIME_TOKEN',
+  'taiki-e/install-action@': '只下载工具；token 只用来读 release',
+  'msys2/setup-msys2@': '只装 MSYS2',
+  'reactivecircus/android-emulator-runner@': '只起模拟器跑脚本',
+  'docker/login-action@': '只用 with 里显式传的凭据（显式引用另算）',
+};
+
+/// The token credential [step] holds through no reference of its own, or
+/// null: in a job whose token can write (a composite: its caller's), a run
+/// step or local-action call after a checkout that left the token in
+/// `.git/config` (no `persist-credentials: false`), or a call to an action
+/// not of this repo that [kCiTokenFreeActions] does not list.
+String? _ambientTokenOf(CiJob job, CiStep step) {
+  if (!job.isComposite && !job.tokenWrites) return null;
+  final String? uses = step.uses;
+  if (uses != null &&
+      !uses.startsWith('./') &&
+      !uses.startsWith('docker://') &&
+      !kCiTokenFreeActions.keys.any(uses.startsWith)) {
+    return 'github.token（$uses 默认拿 job token）';
+  }
+  if (uses != null && _localAction(step) == null) return null;
+  for (final CiStep s in job.sequence) {
+    if (identical(s, step)) break;
+    if ((s.uses ?? '').startsWith('actions/checkout@') &&
+        s.inputs['persist-credentials'] != 'false') {
+      return 'github.token（「${s.name}」没写 persist-credentials: false，'
+          'token 留在 .git/config）';
+    }
+  }
+  return null;
+}
+
 /// Whether [step] holds a credential that can write: a secret outside
-/// [kCiReadOnlySecrets], or the job token (`github.token`,
-/// `secrets.GITHUB_TOKEN`) when it can write (a composite's token is its
-/// caller's, so it can).
+/// [kCiReadOnlySecrets], or the job token when it can write (a composite's
+/// token is its caller's, so it can): named (`github.token`,
+/// `secrets.GITHUB_TOKEN`) or ambient ([_ambientTokenOf]).
 bool ciHoldsWriteCredential(CiJob job, CiStep step) =>
     _credentialsOf(job, step).isNotEmpty;
 
-/// The write credentials [step] holds, by name (`github.token` for the
+/// The write credentials [step] holds, by name (`github.token…` for the
 /// job token).
-List<String> _credentialsOf(CiJob job, CiStep step) => <String>[
-  ...step.secrets.where(
-    (String s) => s != 'GITHUB_TOKEN' && !kCiReadOnlySecrets.contains(s),
-  ),
-  if ((job.isComposite || job.tokenWrites) &&
-      <String>[
-        ...step.script,
-        ...step.env.values,
-        ...step.inputs.values,
-      ].any(_tokenRef.hasMatch))
-    'github.token',
-];
+List<String> _credentialsOf(CiJob job, CiStep step) {
+  final String? ambient = _ambientTokenOf(job, step);
+  return <String>[
+    ...step.secrets.where(
+      (String s) => s != 'GITHUB_TOKEN' && !kCiReadOnlySecrets.contains(s),
+    ),
+    if ((job.isComposite || job.tokenWrites) &&
+        <String>[
+          ...step.script,
+          ...step.env.values,
+          ...step.inputs.values,
+        ].any(_tokenRef.hasMatch))
+      'github.token'
+    else if (ambient != null)
+      ambient,
+  ];
+}
+
+/// Whether [step] holds the job token (named or ambient).
+bool _holdsToken(CiJob job, CiStep step) =>
+    _credentialsOf(job, step).any((String c) => c.startsWith('github.token'));
 
 /// Whether a step of [job] can write outside the run: the job token has a
 /// write scope, or [step] holds a write credential.
@@ -746,8 +830,8 @@ List<String> ciIndependenceViolations(
       }
       if (declared == CiEffect.none && credential && !check[i]) {
         out.add(
-          '「${s.name}」持有能写的凭据（写类 secret，或 token 可写时的 github.token / '
-          'GITHUB_TOKEN）却声明 $kCiEffectEnv: none：按它能做的归类，'
+          '「${s.name}」持有能写的凭据（${_credentialsOf(job, s).join('；')}）'
+          '却声明 $kCiEffectEnv: none：按它能做的归类，'
           '或只给它判断「配没配」的布尔值（`secrets.X != \'\'`）',
         );
       }
@@ -830,6 +914,20 @@ List<String> ciIndependenceViolations(
   // Rule 7 (job level).
   if (!job.isComposite && jobHasEffect) {
     out.addAll(_needsViolations(job, jobs, actions));
+  }
+
+  // Rule 10: least privilege.
+  if (!job.isComposite && job.tokenWrites && steps.isNotEmpty) {
+    final bool usesWrite = <int>[for (int i = 0; i < steps.length; i++) i].any(
+      (int i) => _tokenWrites.contains(effect[i]) && _holdsToken(job, steps[i]),
+    );
+    if (!usesWrite) {
+      out.add(
+        'job 的 token 能写（permissions ${job.permissions ?? '未写 = 仓库默认 write'}），'
+        '却没有一个拿着 token 的 ${_tokenWrites.map((CiEffect e) => e.name).join(' / ')} '
+        '步骤用到它：权限降到只读（`permissions: contents: read`，按需加 actions: read）',
+      );
+    }
   }
 
   // Rule 6.
@@ -924,6 +1022,36 @@ List<String> ciIndependenceViolations(
   return out;
 }
 
+/// On a `cache` step: the ids (comma-separated) of the steps that write its
+/// `with.path` when nothing in the text shows it (a build script that writes
+/// there without naming the path).
+const String kCiCacheProducerEnv = 'FUSHI_CI_CACHE_PRODUCER';
+
+/// Whether [producer] visibly writes what [cache] saves: the save's path
+/// reads the producer's outputs, or the producer's script / inputs / env /
+/// working directory name a literal part of that path.
+bool _writesPath(CiStep producer, CiStep cache) {
+  final String path = cache.inputs['path'] ?? '';
+  final String? id = producer.id;
+  if (id != null && path.contains('steps.$id.outputs.')) return true;
+  String norm(String t) => t.replaceAll(r'\', '/');
+  final String text = norm(
+    <String>[
+      ...producer.script,
+      ...producer.inputs.values,
+      ...producer.ownEnv.values,
+      producer.workingDirectory ?? '',
+    ].join('\n'),
+  );
+  for (final String line in path.split('\n')) {
+    final String literal = norm(
+      line.replaceAll(RegExp(r'\$\{\{.*?\}\}'), '').trim(),
+    ).replaceFirst(RegExp(r'^\./|^/'), '');
+    if (literal.isNotEmpty && text.contains(literal)) return true;
+  }
+  return false;
+}
+
 /// Rule 4 for the `cache` step at [k]: it runs after failures, names what
 /// produced its content, and names every check that names a producer (the
 /// product's verification), each of them before it.
@@ -960,6 +1088,27 @@ List<String> _cacheViolations(
     out.add(
       "缓存入库「${cache.name}」没点名产出它内容的步骤（steps.<id>.outcome == 'success'）："
       '产出红了也会把半成品入库',
+    );
+  }
+  final Set<String> declared = <String>{
+    for (final String id in (cache.ownEnv[kCiCacheProducerEnv] ?? '').split(
+      ',',
+    ))
+      if (id.trim().isNotEmpty) id.trim(),
+  };
+  for (final String id in declared.difference(producers)) {
+    out.add(
+      '缓存入库「${cache.name}」的 $kCiCacheProducerEnv 写了 $id，但它不是 if 里点名的产出步骤',
+    );
+  }
+  for (final String id in producers) {
+    if (declared.contains(id) || _writesPath(steps[indexOfId[id]!], cache)) {
+      continue;
+    }
+    out.add(
+      '缓存入库「${cache.name}」点名的产出步骤 $id 看不出写了 with.path'
+      '（path 不读它的 outputs，它的脚本 / 输入也不提这个路径）：点名真正写出内容的'
+      '那一步；它经脚本间接写出时在入库步骤的 env 里写 $kCiCacheProducerEnv: $id',
     );
   }
   for (int c = 0; c < steps.length; c++) {
@@ -1016,7 +1165,8 @@ List<String> _needsViolations(
     out.add(
       '有副作用的 job 用 ${job.condition!.contains('always()') ? 'always()' : '!cancelled()'} '
       '在上游失败后照跑，却证明不了 $need 红了它不跑：if 里要有一个顶层合取项，它的每个 || '
-      "分支都含 needs.$need.result == 'success'、受输入门控的 == 'skipped' 或点名 $need "
+      "分支都含 needs.$need.result == 'success'、旁边的项是 $need 自身 if 某个顶层合取项"
+      "取反的 == 'skipped'（有意跳过，不是红了），或点名 $need "
       '上传步骤的 needs.$need.outputs.<o>；或者只经 artifact 消费 $need、每个下载都这样门控',
     );
   }
@@ -1034,7 +1184,11 @@ bool _gatesNeed(String part, String need, CiJob? upstream) {
         return true;
       }
       if (RegExp("^needs\\.$n\\.result == 'skipped'\$").hasMatch(t) &&
-          terms.any((String o) => o != t && _inputOrVar.hasMatch(o))) {
+          upstream != null &&
+          _provesIntendedSkip(<String>[
+            for (final String o in terms)
+              if (o != t) o,
+          ], upstream)) {
         return true;
       }
       final RegExpMatch? out = RegExp(
@@ -1048,6 +1202,51 @@ bool _gatesNeed(String part, String need, CiJob? upstream) {
     }
     return false;
   });
+}
+
+/// [e] with whitespace runs collapsed and redundant outer parentheses
+/// removed.
+String _canonical(String e) =>
+    _unwrap(e.trim().replaceAll(RegExp(r'\s+'), ' '));
+
+/// A comparison of one operand with a quoted literal (`a == 'x'`): its
+/// negation flips the operator.
+final RegExp _comparison = RegExp(r"^(\S+) (==|!=) ('[^']*')$");
+
+/// Whether the terms [rest] of a `needs.X.result == 'skipped'` branch are
+/// the negation of a top-level conjunct of [upstream]'s own `if`: then the
+/// branch holds only when X was skipped on purpose, never when X went red
+/// (an unrelated input test would let a red X through as `skipped` too).
+/// Either a single term negates the conjunct (`!C` / `!(C)` for `C`; `C`'s
+/// operand for `!(C)`; `a != 'x'` for `a == 'x'` and back), or the conjunct is `!(A && B …)` and the rest holds
+/// all of `A`, `B`, ….
+bool _provesIntendedSkip(List<String> rest, CiJob upstream) {
+  final String? c = upstream.condition;
+  if (c == null || rest.isEmpty) return false;
+  final Set<String> mine = <String>{for (final String r in rest) _canonical(r)};
+  for (final String conjunct in ciConditionConjuncts(c)) {
+    final String k = _canonical(conjunct);
+    if (mine.contains(_canonical('!($k)')) || mine.contains('!$k')) {
+      return true;
+    }
+    final RegExpMatch? cmp = _comparison.firstMatch(k);
+    if (cmp != null &&
+        mine.contains(
+          '${cmp.group(1)} ${cmp.group(2) == '==' ? '!=' : '=='} ${cmp.group(3)}',
+        )) {
+      return true;
+    }
+    if (k.startsWith('!')) {
+      final String inner = _canonical(k.substring(1));
+      if (mine.contains(inner)) return true;
+      final List<String> parts = _splitOn(inner, '&&');
+      if (parts.length > 1 &&
+          parts.every((String p) => mine.contains(_canonical(p)))) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /// Whether [upstream]'s output [name] reads the outcome of one of its

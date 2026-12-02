@@ -141,9 +141,9 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: write
-      # publish_update_manifest.sh 推完正式版清单要 `gh workflow run` 唤醒 R2 镜像；
-      # job 级 permissions 会把没列出的 scope 置 none，缺 actions: write 则 dispatch 403。
-      actions: write
+      # debug pulse 列 run / job（gen_debug_pulse.py）。对外发布与唤醒 R2 镜像的
+      # `gh workflow run` 都在 publish-android，这里不要 actions: write（规则 10 盘点）。
+      actions: read
       # debug pulse（tool/publish_debug_pulse.sh）用 GraphQL 读 PR 标题 / 作者 / 标签；没列出的
       # scope 会被置 none，缺它 PR 元数据整批退回 #N 占位。
       pull-requests: read
@@ -167,6 +167,8 @@ jobs:
       env:
         FUSHI_CI_EFFECT: none
       with:
+        # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+        persist-credentials: false
         fetch-depth: 0
     # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
     - name: Fetch vendored binaries
@@ -737,6 +739,8 @@ jobs:
     - name: Save libtorrent Android .so to native artifact store
       if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_verify.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.torrent_store.outputs.hit != 'true' }}
       env:
+        # torrent_build 经构建脚本写出 path（脚本里不出现这个路径）。
+        FUSHI_CI_CACHE_PRODUCER: torrent_build
         FUSHI_CI_EFFECT: cache
       continue-on-error: true
       uses: ./.github/actions/native-artifact-store
@@ -816,6 +820,8 @@ jobs:
     - name: Save fushi_p2p Android .so to native artifact store
       if: ${{ !cancelled() && steps.p2p_build.outcome == 'success' && steps.p2p_verify.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && steps.p2p_store.outputs.hit != 'true' }}
       env:
+        # p2p_build 经构建脚本写出 path（脚本里不出现这个路径）。
+        FUSHI_CI_CACHE_PRODUCER: p2p_build
         FUSHI_CI_EFFECT: cache
       continue-on-error: true
       uses: ./.github/actions/native-artifact-store
@@ -1806,6 +1812,8 @@ jobs:
       env:
         FUSHI_CI_EFFECT: none
       with:
+        # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+        persist-credentials: false
         fetch-depth: 0
 
     # 把 build job 的通道解析结果还原成 steps.channel.outputs.*（不在这里重新解析：
@@ -2205,6 +2213,11 @@ jobs:
   host-test-libs:
     if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
+    # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。
+    permissions:
+      contents: read
+      # native-artifact-store 按名字查 / 下载本仓历史 run 的产物。
+      actions: read
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -2238,6 +2251,11 @@ jobs:
     # 守卫 fushi/test/build/release_event_app_tag_guard_test.dart 钉住每个 job 都带它。
     if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
+    # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。
+    permissions:
+      contents: read
+      # native-artifact-store 按名字查 / 下载本仓历史 run 的产物。
+      actions: read
     # 2026-09-12：60 → 90。全量套件（25k+ 条）实测 57~58 分钟跑完，60 分钟上限只剩
     # 2 分钟余量，合入 #1438/#1430② 多几条测试后连续四次 60 分钟整点被 cancel——
     # 表现与「某条测试挂死」一模一样，但同 run 的 build job（上限 90）14 分钟就绿。

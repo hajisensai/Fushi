@@ -506,10 +506,26 @@ final RegExp _secretRef = RegExp(
   r"(?<![\w.])secrets\.([A-Za-z0-9_]+)\b(?!\s*(?:==|!=)\s*'')",
 );
 
-/// The secrets [text] reads (`secrets.<NAME>`), presence tests excepted.
+/// An expression (`${{ … }}`).
+final RegExp _expression = RegExp(r'\$\{\{(.*?)\}\}');
+
+/// Inside an expression: the whole secrets context (`toJSON(secrets)`, a
+/// bare `secrets`) or a dynamic lookup (`secrets[...]`), which can be any
+/// secret whatever its name.
+final RegExp _allSecretsRef = RegExp(r'(?<![\w.])secrets(?![\w.])');
+
+/// What [ciSecretsIn] reports for [_allSecretsRef]: not a secret name, so no
+/// read-only list can hold it.
+const String kCiAllSecrets = 'secrets[*]';
+
+/// The secrets [text] reads (`secrets.<NAME>`), presence tests excepted;
+/// [kCiAllSecrets] when an expression reads the whole context or indexes it.
 Set<String> ciSecretsIn(Iterable<String> text) => <String>{
-  for (final String line in text)
+  for (final String line in text) ...<String>{
     for (final RegExpMatch m in _secretRef.allMatches(line)) m.group(1)!,
+    for (final RegExpMatch e in _expression.allMatches(line))
+      if (_allSecretsRef.hasMatch(e.group(1)!)) kCiAllSecrets,
+  },
 };
 
 /// Parses one workflow's text. Throws [FormatException] for a shape this

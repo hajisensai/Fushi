@@ -299,6 +299,8 @@ jobs:
       - name: Save fushi-anki-sync to native artifact store
         if: ${{ !cancelled() && steps.anki_build.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
         env:
+          # anki_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_build
           FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/native-artifact-store
         with:
@@ -342,6 +344,8 @@ jobs:
       - name: Save fushi-anki-sync to native artifact store
         if: ${{ !cancelled() && steps.anki_build.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
         env:
+          # anki_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_build
           FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/native-artifact-store
         with:
@@ -384,6 +388,8 @@ jobs:
       - name: Save fushi-anki-sync to native artifact store
         if: ${{ !cancelled() && steps.anki_build.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
         env:
+          # anki_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_build
           FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/native-artifact-store
         with:

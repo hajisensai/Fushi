@@ -377,34 +377,47 @@ void main() {
   });
 
   test('Apple 凭据缺失时不得让发布链路失败', () {
-    // 每个签名步骤都必须带条件；无条件的签名步骤会让 fork 和无账号状态下的
-    // 发布直接红掉。按解析出的步骤读 if（id / env 等键在 if 前后的顺序不限）。
-    final List<CiStep> steps = <CiStep>[
-      for (final CiJob job in parseCiWorkflow(
-        'release-desktop.yml',
-        content,
-      ).jobs)
-        ...job.steps,
-    ];
-    for (final String step in const <String>[
-      'Import iOS distribution certificate',
-      'Install provisioning profile and signing xcconfig',
-      'Build signed iOS App Store IPA',
-      'Upload to TestFlight',
-      'Import Developer ID certificate',
-      'Sign macOS app with Developer ID',
-      'Notarize and staple macOS app',
-      'Sign and notarize macOS dmg',
-    ]) {
+    // 每个签名步骤的 if 都要有一个顶层 && 合取项读「签名模式」探测的输出：没配凭据时
+    // 探测出 false，签名链整段跳过，fork 和无账号状态下的发布不会红。只看 if 不为空
+    // 不够（`!cancelled() && steps.x.outcome == 'success'` 也不为空），按解析出的步骤读
+    // 它的合取项（id / env 等键在 if 前后的顺序不限）。
+    final CiWorkflow workflow = parseCiWorkflow('release-desktop.yml', content);
+    const String iosSigned = "steps.signing.outputs.signed == 'true'";
+    const String macosSigned = "steps.signing.outputs.macos_signed == 'true'";
+    const Map<String, String> gate = <String, String>{
+      'Import iOS distribution certificate': iosSigned,
+      'Install provisioning profile and signing xcconfig': iosSigned,
+      'Build signed iOS App Store IPA': iosSigned,
+      'Upload to TestFlight': "needs.ios.outputs.testflight == 'true'",
+      'Import Developer ID certificate': macosSigned,
+      'Sign macOS app with Developer ID': macosSigned,
+      'Notarize and staple macOS app': macosSigned,
+      'Sign and notarize macOS dmg': macosSigned,
+    };
+    for (final MapEntry<String, String> e in gate.entries) {
       final List<CiStep> named = <CiStep>[
-        for (final CiStep s in steps)
-          if (s.name == step) s,
+        for (final CiJob job in workflow.jobs)
+          for (final CiStep s in job.steps)
+            if (s.name == e.key) s,
       ];
-      expect(named, isNotEmpty, reason: 'release-desktop.yml 里找不到步骤「$step」');
+      expect(named, isNotEmpty, reason: 'release-desktop.yml 里找不到步骤「${e.key}」');
       for (final CiStep s in named) {
-        expect(s.condition, isNotNull, reason: '步骤「$step」必须带 if: 条件');
+        expect(
+          s.condition == null
+              ? const <String>[]
+              : ciConditionConjuncts(s.condition!),
+          contains(e.value),
+          reason: '步骤「${e.key}」的 if 必须有顶层合取项 ${e.value}（签名模式探测的输出）',
+        );
       }
     }
+    // TestFlight 的门是 ios job 的输出，它必须就是签名模式探测的结果。
+    final CiJob ios = workflow.jobs.singleWhere((CiJob j) => j.id == 'ios');
+    expect(
+      ios.outputs['testflight'],
+      r'${{ steps.signing.outputs.testflight }}',
+      reason: 'ios job 的 testflight 输出必须取签名模式探测（steps.signing）',
+    );
   });
 
   test('ITSAppUsesNonExemptEncryption 已声明，TestFlight 不卡出口合规', () {

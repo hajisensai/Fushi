@@ -15,18 +15,23 @@
 // 3. 检查点名的步骤，若前面还有它没声明依赖的检查，不许挂 success()（publish / deploy / sign
 //    结构化放行：验证它们的检查需要它们）；
 // 4. 副作用由步骤自己在 env 里声明 FUSHI_CI_EFFECT（publish / deploy / sign / store / cache /
-//    notify / report / read / none），声明要对得上它能做的事：持写凭据的非检查步骤不许 none；
+//    notify / report / read / none），声明要对得上它能做的事：持写凭据的非检查步骤不许 none
+//    （凭据不只看显式引用：token 可写的 job 里，没写 persist-credentials: false 的 checkout
+//    之后的 run 步骤、免 token 名单之外的非本仓 action、toJSON(secrets) / secrets[...] 都算）；
 //    跑检查命令的步骤不许声明副作用；cache 只给按输入寻址的缓存入库，点名产出与校验它的检查、
-//    `!cancelled()`；report 只挂 always() / !cancelled() / failure()、没有检查点名它；read 只给
+//    `!cancelled()`，产出步骤要看得出写了 path（或 FUSHI_CI_CACHE_PRODUCER 显式写明）；report 只挂 always() / !cancelled() / failure()、没有检查点名它；read 只给
 //    持写凭据只用来读的步骤。sign / report / read / diagnostic 在本文件的棘轮快照里逐条登记；
 // 5. 有副作用的 job 里检查不许 continue-on-error（除字面量 false 外都算）；
 // 6. 检查不许排在同 job 有副作用的步骤之后（验证 publish / deploy / sign 的除外）；
 // 7. 有副作用、job 级 always() / !cancelled() 的 job，对每个 needs 证明「上游红了它不跑」：
-//    if 的某个顶层合取项每个 || 分支都含 == 'success'、受输入门控的 == 'skipped' 或点名上游
+//    if 的某个顶层合取项每个 || 分支都含 == 'success'、旁边是上游自身 if 某个顶层合取项取反的
+//    == 'skipped'（有意跳过），或点名上游
 //    上传步骤的 outputs；或逐 artifact 门控下载。needs.<job>.result != 一律红；
 // 8. if 里读的 steps.<id> 必须是本 job 前面真有的步骤；
 // 9. 发布 / 部署的 job 传递 needs 本 workflow 全部跑检查的 job，或只消费 store artifact；有副作用
-//    的 job 不依赖 job 级 continue-on-error 的检查 job（它红了 result 照样是 success）。
+//    的 job 不依赖 job 级 continue-on-error 的检查 job（它红了 result 照样是 success）；
+// 10. token 能写的 job 至少有一个拿着 token 的 publish / deploy / store / notify / report 步骤，
+//    否则权限降到只读。免 token 的 action 名单（kCiTokenFreeActions）也在本文件的棘轮快照里。
 //
 // 红了怎么办：照报错改那一步的 if / env；不要给步骤改名、把命令包进脚本或乱声明 none 绕过
 // 判定器（声明是给审查看的契约，写错就是撒谎）。
@@ -59,6 +64,28 @@ const Set<String> kDeclaredRoleSnapshot = <String>{
   'release.yml/build: Verify Android Dart symbols match APKs [diagnostic]',
   'release.yml/publish-android: Debug pulse (publish result) [report]',
   'star-history.yml/update-star-history: Generate star history SVG [read]',
+};
+
+/// [kCiTokenFreeActions] 的键（棘轮）：往免 token 名单里加 action 要同时改这里，
+/// 写明它为什么不拿 job token 写东西，过审查。
+const Set<String> kTokenFreeActionSnapshot = <String>{
+  'actions/checkout@',
+  'actions/cache@',
+  'actions/cache/restore@',
+  'actions/upload-artifact@',
+  'actions/download-artifact@',
+  'actions/upload-pages-artifact@',
+  'actions/setup-java@',
+  'actions/setup-node@',
+  'actions/setup-python@',
+  'dart-lang/setup-dart@',
+  'subosito/flutter-action@',
+  'dtolnay/rust-toolchain@',
+  'Swatinem/rust-cache@',
+  'taiki-e/install-action@',
+  'msys2/setup-msys2@',
+  'reactivecircus/android-emulator-runner@',
+  'docker/login-action@',
 };
 
 void main() {
@@ -518,7 +545,7 @@ void main() {
     });
   });
 
-  group('变异 N1–N10（第三轮复审）：每个都必须报违规', () {
+  group('变异 N1–N15 与 nit（第三、四轮复审）：每个都必须报违规', () {
     void red(String label, List<String> v, Matcher m) {
       expect(v, isNotEmpty, reason: label);
       expect(v, contains(m), reason: '$label\n${v.join('\n')}');
@@ -697,6 +724,167 @@ void main() {
         contains('「Sync translations」持有能写的凭据'),
       );
     });
+
+    // 第四轮复审（N11 / N12 / N14）与 nit 的反例。
+    const String pulse = '    - name: Debug pulse (build failed)\n';
+    const String persist =
+        '        # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。\n'
+        '        persist-credentials: false\n';
+
+    test('N11：checkout 持久化的 token + git push 声明 none', () {
+      const String push =
+          '    - name: Push rolling tag\n'
+          r'      if: ${{ always() }}'
+          '\n      env:\n        FUSHI_CI_EFFECT: none\n'
+          '      run: git push -f origin HEAD:refs/tags/debug\n';
+      // 复审原样：build 的 checkout 已不留 token，这一步推不上去（没有凭据），不是漏洞。
+      expect(
+        violationsWith(
+          file: 'release.yml',
+          text: mutate('release.yml', pulse, '$push$pulse'),
+        ),
+        isEmpty,
+      );
+      // checkout 一旦又留下 token（去掉 persist-credentials: false），它就持有凭据。
+      final String persisted = mutate(
+        'release.yml',
+        pulse,
+        '$push$pulse',
+      ).replaceFirst(persist, '');
+      red(
+        'N11',
+        violationsWith(file: 'release.yml', text: persisted),
+        allOf(
+          contains('「Push rolling tag」持有能写的凭据'),
+          contains('persist-credentials: false'),
+        ),
+      );
+    });
+
+    test('N12：actions/github-script 默认拿 job token，声明 none', () {
+      red(
+        'N12',
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            pulse,
+            '    - name: Make release\n'
+                r'      if: ${{ always() }}'
+                '\n      env:\n        FUSHI_CI_EFFECT: none\n'
+                '      uses: actions/github-script@v7\n'
+                '      with:\n'
+                "        script: github.rest.repos.createRelease({owner:'o',repo:'r',tag_name:'x'})\n"
+                '$pulse',
+          ),
+        ),
+        allOf(
+          contains('「Make release」持有能写的凭据'),
+          contains('actions/github-script@v7 默认拿 job token'),
+        ),
+      );
+    });
+
+    test('N14：放行 skipped 的门控项不是上游自身 if 的取反', () {
+      red(
+        'N14',
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            "(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')",
+            "(github.event.inputs.channel != 'formal' && needs.tests.result == 'skipped')",
+          ),
+        ),
+        contains('证明不了 tests 红了它不跑'),
+      );
+      // 只取上游取反的一半也不行：tests 的 if 是 !(dispatch && skip_tests)。
+      red(
+        'N14b',
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            "(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')",
+            "(github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')",
+          ),
+        ),
+        contains('证明不了 tests 红了它不跑'),
+      );
+    });
+
+    test('最小权限：不用 token 写的 job 拿回写权限就红', () {
+      red(
+        'N15',
+        violationsWith(
+          file: 'release-desktop.yml',
+          text: mutate(
+            'release-desktop.yml',
+            '      # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。\n'
+                '      contents: read\n',
+            '      contents: write\n',
+          ),
+        ),
+        contains('权限降到只读'),
+      );
+      red(
+        'N15b',
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            '    # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。\n'
+                '    permissions:\n'
+                '      contents: read\n'
+                '      # native-artifact-store 按名字查 / 下载本仓历史 run 的产物。\n'
+                '      actions: read\n',
+            '',
+          ),
+        ),
+        contains('权限降到只读'),
+      );
+    });
+
+    test('nit：缓存入库的产出步骤要看得出写了 path', () {
+      red(
+        'nit-cache',
+        violationsWith(
+          file: 'release.yml',
+          text: mutate(
+            'release.yml',
+            '        # torrent_build 经构建脚本写出 path（脚本里不出现这个路径）。\n'
+                '        FUSHI_CI_CACHE_PRODUCER: torrent_build\n',
+            '',
+          ),
+        ),
+        contains('点名的产出步骤 torrent_build 看不出写了 with.path'),
+      );
+    });
+
+    test('nit：toJSON(secrets) / secrets[...] 也是凭据', () {
+      for (final String expr in <String>[
+        r'${{ toJSON(secrets) }}',
+        r"${{ secrets[format('{0}_TOKEN', 'NPM')] }}",
+      ]) {
+        red(
+          'nit-secrets $expr',
+          violationsWith(
+            file: 'release.yml',
+            text: mutate(
+              'release.yml',
+              pulse,
+              '    - name: Dump config\n'
+                  r'      if: ${{ success() }}'
+                  '\n      env:\n        FUSHI_CI_EFFECT: none\n'
+                  '        ALL: $expr\n'
+                  '      run: ./tool/x.sh\n'
+                  '$pulse',
+            ),
+          ),
+          contains('「Dump config」持有能写的凭据（$kCiAllSecrets）'),
+        );
+      }
+    });
   });
 
   group('判定器', () {
@@ -739,6 +927,12 @@ void main() {
 
     const Map<String, String> none = <String, String>{kCiEffectEnv: 'none'};
     Map<String, String> fx(String kind) => <String, String>{kCiEffectEnv: kind};
+
+    /// 发布步骤拿着 job token（规则 10：token 能写的 job 至少有一步拿它真写）。
+    const Map<String, String> shipWithToken = <String, String>{
+      kCiEffectEnv: 'publish',
+      'GH_TOKEN': r'${{ github.token }}',
+    };
 
     /// 只读 job（显式 contents: read）。
     List<String> judge(List<CiStep> steps) => ciIndependenceViolations(
@@ -1127,12 +1321,18 @@ void main() {
         './.github/actions/native-artifact-store',
         name: 'Save lib',
         condition: condition,
-        inputs: const <String, String>{'mode': 'save'},
+        inputs: const <String, String>{'mode': 'save', 'path': 'lib/out'},
         env: fx('cache'),
       );
       List<String> cacheJob(List<CiStep> tail) => judge(<CiStep>[
         run('Set it up', id: 'setup'),
-        run('Build lib', id: 'build', condition: ok, env: none),
+        run(
+          'Build lib',
+          id: 'build',
+          condition: ok,
+          env: none,
+          script: const <String>['make OUT=lib/out'],
+        ),
         ...tail,
       ]);
       const String verify =
@@ -1371,12 +1571,20 @@ runs:
           'publish',
           <CiStep>[
             run('Set it up', env: none),
-            run('Ship', condition: s, env: fx('publish')),
+            run('Ship', condition: s, env: shipWithToken),
           ],
           condition: condition,
           needs: const <String>['build', 'tests'],
           permissions: const <String, String>{'contents': 'write'},
         ),
+        jobs: <String, CiJob>{
+          'tests': CiJob(
+            'tests',
+            <CiStep>[run('Test', env: none)],
+            condition:
+                r"${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && github.event_name != 'schedule' }}",
+          ),
+        },
       );
       expect(
         jobWith(r"${{ always() && needs.build.result == 'success' }}"),
@@ -1404,7 +1612,8 @@ runs:
           reason: loose,
         );
       }
-      // 每个 || 分支都要门控：恒真式红，受输入门控的 skipped 绿。
+      // 每个 || 分支都要门控：恒真式红；放行 skipped 的门控项必须是上游 tests 自身 if
+      // 某个顶层合取项的取反（证明它是被有意跳过，不是红了）。
       expect(
         jobWith(
           r"${{ !cancelled() && needs.build.result == 'success' && (needs.tests.result == 'success' || needs.build.result == 'success') }}",
@@ -1413,10 +1622,36 @@ runs:
       );
       expect(
         jobWith(
-          r"${{ !cancelled() && needs.build.result == 'success' && (needs.tests.result == 'success' || (github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')) }}",
+          r"${{ !cancelled() && needs.build.result == 'success' && (needs.tests.result == 'success' || (github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true' && needs.tests.result == 'skipped')) }}",
         ),
         isEmpty,
       );
+      expect(
+        jobWith(
+          r"${{ !cancelled() && needs.build.result == 'success' && (needs.tests.result == 'success' || (github.event_name == 'schedule' && needs.tests.result == 'skipped')) }}",
+        ),
+        isEmpty,
+      );
+      expect(
+        jobWith(
+          r"${{ !cancelled() && needs.build.result == 'success' && (needs.tests.result == 'success' || !!(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && needs.tests.result == 'skipped') }}",
+        ),
+        isEmpty,
+      );
+      // 只取一半、或任意一个输入项（N14）都证明不了。
+      for (final String weak in <String>[
+        "github.event.inputs.skip_tests == 'true'",
+        "github.event.inputs.channel != 'formal'",
+        "vars.X == 'true'",
+      ]) {
+        expect(
+          jobWith(
+            "\${{ !cancelled() && needs.build.result == 'success' && (needs.tests.result == 'success' || ($weak && needs.tests.result == 'skipped')) }}",
+          ),
+          contains(contains('证明不了 tests')),
+          reason: weak,
+        );
+      }
       expect(
         jobWith(
           r"${{ !cancelled() && needs.build.result == 'success' && (needs.tests.result == 'success' || needs.tests.result == 'skipped') }}",
@@ -1452,7 +1687,7 @@ runs:
             'publish',
             <CiStep>[
               run('Set it up', env: none),
-              run('Ship', condition: s, env: fx('publish')),
+              run('Ship', condition: s, env: shipWithToken),
             ],
             condition:
                 r"${{ always() && needs.tests.outputs.catalog == 'uploaded' }}",
@@ -1492,7 +1727,7 @@ runs:
               },
               env: none,
             ),
-            run('Ship', condition: s, env: fx('publish')),
+            run('Ship', condition: s, env: shipWithToken),
           ],
           condition:
               r"${{ always() && (needs.windows.result == 'success' || needs.macos.result == 'success') }}",
@@ -1575,6 +1810,7 @@ ${checkout ? '      - uses: actions/checkout@abc\n        env:\n          FUSHI_
         if: \${{ success() }}
         env:
           FUSHI_CI_EFFECT: publish
+          GH_TOKEN: \${{ github.token }}
         run: gh release upload v1 app
 """;
         expect(judgeWorkflow(flow()), isEmpty);
@@ -1604,6 +1840,176 @@ ${checkout ? '      - uses: actions/checkout@abc\n        env:\n          FUSHI_
         );
       },
     );
+
+    test('规则 4：凭据不只认显式引用（checkout 持久化、非本仓 action、整包 secrets）', () {
+      const Map<String, String> write = <String, String>{'contents': 'write'};
+      // 有一步真拿 token 发布，规则 10 不报；下面只看被测那一步。
+      final CiStep ship = run(
+        'Ship',
+        condition: s,
+        env: <String, String>{
+          kCiEffectEnv: 'publish',
+          'GH_TOKEN': r'${{ github.token }}',
+        },
+      );
+      List<String> inWriteJob(List<CiStep> steps) => ciIndependenceViolations(
+        CiJob('j', <CiStep>[...steps, ship], permissions: write),
+      );
+      final CiStep persisted = uses(
+        'actions/checkout@abc',
+        name: 'Checkout',
+        env: none,
+      );
+      final CiStep notPersisted = uses(
+        'actions/checkout@abc',
+        name: 'Checkout',
+        env: none,
+        inputs: const <String, String>{'persist-credentials': 'false'},
+      );
+      final CiStep push = run('Push', condition: s, env: none);
+      expect(
+        inWriteJob(<CiStep>[persisted, push]),
+        contains(
+          allOf(
+            contains('「Push」持有能写的凭据'),
+            contains('persist-credentials: false'),
+          ),
+        ),
+      );
+      expect(inWriteJob(<CiStep>[notPersisted, push]), isEmpty);
+      // 只读 job 里留下的 token 写不了东西。
+      expect(judge(<CiStep>[persisted, push]), isEmpty);
+      // 不在免 token 名单里的 action 默认拿 job token。
+      expect(
+        inWriteJob(<CiStep>[
+          notPersisted,
+          uses(
+            'actions/github-script@v7',
+            name: 'Script',
+            condition: s,
+            env: none,
+          ),
+        ]),
+        contains(contains('actions/github-script@v7 默认拿 job token')),
+      );
+      expect(
+        inWriteJob(<CiStep>[
+          notPersisted,
+          uses('actions/setup-java@x', name: 'Java', condition: s, env: none),
+        ]),
+        isEmpty,
+      );
+      // 整包 / 动态下标的 secrets 也是凭据；存在性判断与普通文字不是。
+      expect(ciSecretsIn(<String>[r'${{ toJSON(secrets) }}']), <String>{
+        kCiAllSecrets,
+      });
+      expect(ciSecretsIn(<String>[r"${{ secrets['DEPLOY_KEY'] }}"]), <String>{
+        kCiAllSecrets,
+      });
+      expect(ciSecretsIn(<String>['echo "(no secrets)"']), isEmpty);
+      expect(ciSecretsIn(<String>[r"${{ secrets.X != '' }}"]), isEmpty);
+      expect(
+        judge(<CiStep>[
+          run('Set it up', env: none),
+          run(
+            'Dump',
+            condition: s,
+            env: none,
+            secrets: const <String>{kCiAllSecrets},
+          ),
+        ]),
+        contains(contains('「Dump」持有能写的凭据（$kCiAllSecrets）')),
+      );
+    });
+
+    test('规则 4：免 token 的 action 名单是棘轮（加一个要改快照、过审查）', () {
+      expect(kCiTokenFreeActions.keys.toSet(), kTokenFreeActionSnapshot);
+    });
+
+    test('规则 10：token 能写的 job 至少有一步拿着 token 真写', () {
+      List<String> job(List<CiStep> steps, Map<String, String>? perms) =>
+          ciIndependenceViolations(CiJob('j', steps, permissions: perms));
+      final List<CiStep> buildOnly = <CiStep>[
+        run('Set it up', env: none),
+        uses(
+          'actions/upload-artifact@x',
+          name: 'Upload',
+          condition: s,
+          env: fx('store'),
+        ),
+      ];
+      // upload-artifact 不用 job token：写权限多余。
+      expect(
+        job(buildOnly, const <String, String>{'contents': 'write'}),
+        contains(contains('权限降到只读')),
+      );
+      expect(job(buildOnly, null), contains(contains('权限降到只读')));
+      expect(
+        job(buildOnly, const <String, String>{'contents': 'read'}),
+        isEmpty,
+      );
+      expect(
+        job(
+          <CiStep>[
+            run('Set it up', env: none),
+            run(
+              'Report',
+              condition: r'${{ failure() }}',
+              env: <String, String>{
+                kCiEffectEnv: 'report',
+                'GH_TOKEN': r'${{ github.token }}',
+              },
+            ),
+          ],
+          const <String, String>{'contents': 'write'},
+        ),
+        isEmpty,
+      );
+    });
+
+    test('规则 4：缓存入库点名的产出步骤看得出写了 path，或显式写明', () {
+      List<String> save(
+        String path, {
+        Map<String, String> extra = const <String, String>{},
+      }) => judge(<CiStep>[
+        run('Set it up', id: 'setup', env: none),
+        run(
+          'Build',
+          id: 'b',
+          condition: ok,
+          env: none,
+          script: const <String>['cargo build --out-dir out/lib'],
+        ),
+        uses(
+          './.github/actions/native-artifact-store',
+          name: 'Save',
+          condition: r"${{ !cancelled() && steps.b.outcome == 'success' }}",
+          inputs: <String, String>{'mode': 'save', 'name': 'n', 'path': path},
+          env: <String, String>{...fx('cache'), ...extra},
+        ),
+      ]);
+      expect(save('out/lib'), isEmpty);
+      expect(save('./out/lib'), isEmpty);
+      expect(save(r'out\lib'), isEmpty);
+      expect(
+        save('elsewhere/lib'),
+        contains(contains('点名的产出步骤 b 看不出写了 with.path')),
+      );
+      expect(
+        save(
+          'elsewhere/lib',
+          extra: const <String, String>{kCiCacheProducerEnv: 'b'},
+        ),
+        isEmpty,
+      );
+      expect(
+        save(
+          'out/lib',
+          extra: const <String, String>{kCiCacheProducerEnv: 'zz'},
+        ),
+        contains(contains('写了 zz，但它不是 if 里点名的产出步骤')),
+      );
+    });
 
     test('continue-on-error：除字面量 false 外都当可能为真（步骤级与 job 级）', () {
       final CiWorkflow w = parseCiWorkflow('x.yml', r"""

@@ -32,6 +32,8 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         with:
+          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          persist-credentials: false
           sparse-checkout: tool/cleanup_pr_ci.sh
           sparse-checkout-cone-mode: false
       # 「与提交关联的 PR」对 merge / squash / rebase 三种合并都认；push 的最后一个

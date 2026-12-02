@@ -229,6 +229,11 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
+    # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。
+    permissions:
+      contents: read
+      # native-artifact-store 按名字查 / 下载本仓历史 run 的产物。
+      actions: read
     timeout-minutes: 60
     # Still non-blocking (TODO-624 / BUG-365), but the original rationale here was
     # wrong and has been corrected - see the "Enable KVM group permissions" step
@@ -1008,6 +1013,8 @@ jobs:
       - name: Save fushi-anki-sync to native artifact store
         if: ${{ !cancelled() && steps.anki_sync_build.outcome == 'success' && steps.glibc_check.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
         env:
+          # anki_sync_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_sync_build
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -1508,6 +1515,8 @@ jobs:
       - name: Save fushi-anki-sync to native artifact store
         if: ${{ !cancelled() && steps.anki_sync_build.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
         env:
+          # anki_sync_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_sync_build
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -1921,6 +1930,8 @@ jobs:
       - name: Save iOS umbrella staticlib to native artifact store
         if: ${{ !cancelled() && steps.ios_umbrella_build.outcome == 'success' && steps.ios_native_store.outputs.hit != 'true' }}
         env:
+          # ios_umbrella_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: ios_umbrella_build
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -2161,6 +2172,8 @@ jobs:
       - name: Save libtorrent DLLs to native artifact store
         if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
         env:
+          # torrent_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -2224,6 +2237,8 @@ jobs:
       - name: Save fushi_p2p DLL to native artifact store
         if: ${{ !cancelled() && steps.p2p_build.outcome == 'success' && steps.p2p_ffi.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
         env:
+          # p2p_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: p2p_build
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -2685,6 +2700,8 @@ jobs:
       - name: Save galgame helper archives to native artifact store
         if: ${{ !cancelled() && steps.galgame_bundle.outcome == 'success' && steps.galgame_helper_store.outputs.hit != 'true' }}
         env:
+          # galgame_bundle 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: galgame_bundle
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
@@ -2756,6 +2773,8 @@ jobs:
       - name: Save fushi-anki-sync to native artifact store
         if: ${{ !cancelled() && steps.anki_sync_build.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
         env:
+          # anki_sync_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_sync_build
           FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store

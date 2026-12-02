@@ -84,6 +84,11 @@ jobs:
   # run 的 referenced_workflows 读本文件被解析到的提交，经 workflow_sha 输出给 docker job。
   plan:
     runs-on: ubuntu-latest
+    # 最小权限（ci_step_independence 规则 10）：只有「Keep the schedule alive」用 token 写
+    # （enable 定时 workflow 要 actions: write，含读 run 的 actions: read）。
+    permissions:
+      contents: read
+      actions: write
     timeout-minutes: 10
     outputs:
       channel: ${{ steps.plan.outputs.channel }}
@@ -115,6 +120,8 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         with:
+          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          persist-credentials: false
           repository: hajisensai/Fushi
           ref: ${{ steps.self.outputs.sha }}
           sparse-checkout: tool/server_release_plan.py
@@ -157,6 +164,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.channel != ''
     runs-on: ubuntu-latest
+    # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。
+    permissions:
+      contents: read
     timeout-minutes: 15
     outputs:
       channel: ${{ steps.resolve.outputs.channel }}
@@ -297,6 +307,9 @@ jobs:
     name: linux [target:${{ needs.channel.outputs.target }}]
     needs: channel
     runs-on: ubuntu-22.04
+    # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env:
@@ -635,6 +648,9 @@ jobs:
     name: windows [target:${{ needs.channel.outputs.target }}]
     needs: channel
     runs-on: windows-2022
+    # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env:
@@ -1054,6 +1070,8 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         with:
+          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          persist-credentials: false
           repository: hajisensai/Fushi
           ref: ${{ needs.channel.outputs.workflow_sha }}
           sparse-checkout: packages/fushi_server/docker
