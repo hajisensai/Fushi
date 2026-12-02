@@ -37,21 +37,28 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5025 条。点号进各自文件。
+> 共 5039 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5809](bugs/BUG-5809-worker-loopback-through-proxy.md) | ✅ | ✅ | worker 环境带代理时 flutter_tester 连回 127.0.0.1 也走代理，测试文件全部加载失败（errno 1225） |
+| [BUG-5808](bugs/BUG-5808-ps1-utf8-bom-ansi-codepage.md) | ✅ | ✅ | ps1-utf8-bom-ansi-codepage |
+| [BUG-5805](bugs/BUG-5805-windows-patched-pub-junction-untrusted.md) | ✅ | ✅ | Windows 上补丁包与工具目录不得依赖 junction 遍历（RedirectionGuard，errno 448） |
+| [BUG-5804](bugs/BUG-5804-reader-audiobook-anchor-seek-test-missing-study-offset.md) | 🚧 | 🚧 | reader-audiobook-anchor-seek-test-missing-study-offset |
+| [BUG-5803](bugs/BUG-5803-dist-macos-only-batch-admission-livelock.md) | 🚧 | 🚧 | dist-macos-only-batch-admission-livelock |
 | [BUG-5802](bugs/BUG-5802-git-wrapper-scan-lexer-limits.md) | 🚧 | 🚧 | git 登记面守卫的包装扫描是语言无关的近似词法，几处边界会放过包装名的出现 |
 | [BUG-5800](bugs/BUG-5800-app-icon-custom-support-notify-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notify-during-build |
 | [BUG-5799](bugs/BUG-5799-nativefn-lookup-closure-unsendable.md) | 🚧 | 🚧 | nativefn-lookup-closure-unsendable |
 | [BUG-5798](bugs/BUG-5798-wait-constant-predicate.md) | ✅ | ✅ | 测试等待交给恒值判据：() => false 必然超时、() => true 退回按轮数猜 |
 | [BUG-5797](bugs/BUG-5797-mac-worker-peak-underreported.md) | ✅ | ✅ | 远端 worker 的内存峰值在 macOS 上缺报 / 严重少报，短作业报出几 MB 的假峰值 |
 | [BUG-5796](bugs/BUG-5796-heavy-cache-green-on-changed-tree.md) | ✅ | ✅ | heavy 的绿结果缓存会把运行中被改 / 被删的树记成绿 |
+| [BUG-5794](bugs/BUG-5794-seek-lint-const-duration-reading.md) | ✅ | ✅ | fushi_seek_landing_guess 不把常量 Duration 的读数认作常量 |
 | [BUG-5791](bugs/BUG-5791-remote-analyze-red-verdict-lost.md) | ✅ | ✅ | 远端跑的 analyze 有 issue 时，结论行「N issues found.」传不回来 |
 | [BUG-5789](bugs/BUG-5789-hook-block-downgraded-by-old-ref-setup.md) | 🚧 | 🚧 | 停在 BUG-5749 修复前提交上的 worktree 跑 setup，会把全机共用的 git 钩子块降级回不清 GIT_DIR 的旧版 |
 | [BUG-5787](bugs/BUG-5787-analyze-split-part-many-roots.md) | ✅ | ✅ | 拆分 analyze 的一份带几十条路径：每条路径各编一遍 fushi_lints 插件、各开一个分析驱动，空等二十多分钟后撞 16 GB 上限 |
 | [BUG-5786](bugs/BUG-5786-secret-files-tracked.md) | ✅ | ✅ | 烘进包的密钥真值经 skip-worktree 被提交进 develop |
 | [BUG-5783](bugs/BUG-5783-injected-script-guard-dataflow-edges.md) | 🚧 | 🚧 | injected-script-guard-dataflow-edges |
+| [BUG-5779](bugs/BUG-5779-torrent-dht-aggregate-test-depends-on-bootstrap-dns.md) | 🚧 | 🚧 | torrent-dht-aggregate-test-depends-on-bootstrap-dns |
 | [BUG-5778](bugs/BUG-5778-fushi-database-subclass-overrides.md) | 🚧 | 🚧 | fushi-database-subclass-overrides |
 | [BUG-5777](bugs/BUG-5777-analyze-junction-stale-lint-plugin.md) | ✅ | ✅ | 经 analyze junction 跑的 analyze 可能用别的提交编出的 fushi_lints 插件，lint 结论错 |
 | [BUG-5776](bugs/BUG-5776-ffi-error-label-detached-from-lookup.md) | ✅ | ✅ | FFI 报错标签与实际调用的绑定函数分开写，能错配成另一个真实符号 |
@@ -60,6 +67,7 @@
 | [BUG-5773](bugs/BUG-5773-rule4-catch-via-helper.md) | ✅ | ✅ | native_always 守卫规则 4 看不见经本仓库函数转一手罩住加载入口的兜底 catch |
 | [BUG-5772](bugs/BUG-5772-host-test-libs-hash-labels-not-real-exports.md) | 🚧 | 🚧 | host-test-libs：fushi_compute 校验把哈希绑定的报错标签当成缺失导出（ffc_hash_file / ffc_hash_update） |
 | [BUG-5771](bugs/BUG-5771-path-containment-duplicated-outside-book-guard.md) | 🚧 | 🚧 | 守卫范围外仍有多份手写路径包含判定（_isInside / _within / isWithinOrEqual…） |
+| [BUG-5770](bugs/BUG-5770-dist-worker-flutter-cache-growth.md) | ✅ | ✅ | dist worker 上 Flutter 的按配置构建缓存只增不减，吃掉十几 GB |
 | [BUG-5769](bugs/BUG-5769-wight-mac-worker-low-disk.md) | 🚧 | 🚧 | wight-mac dist worker 空闲磁盘不足，节点长期不健康 |
 | [BUG-5768](bugs/BUG-5768-fushi-database-not-final.md) | ✅ | ✅ | fushi-database-not-final |
 | [BUG-5767](bugs/BUG-5767-real-wait-return-exit-budget.md) | 🚧 | ✅ | 测试里以 `return` 跳出（或墙钟出口写在循环体里）的预算封顶真实时钟等待，存量 36 个文件 39 处 |
@@ -102,11 +110,13 @@
 | [BUG-5716](bugs/BUG-5716-audiobook-delay-poison-stamp.md) | ✅ | 🚧 | 有声书调轴延迟在线同步的推/拉判定裸比较时间戳，毒戳会每轮推送 |
 | [BUG-5715](bugs/BUG-5715-sync-empty-collection-pruned.md) | ✅ | ✅ | 合集同步内核表达不了空合集：新建未放内容的合集不会同步到对端 |
 | [BUG-5714](bugs/BUG-5714-cross-host-download-job-ops-triplicated.md) | ✅ | ✅ | 下载任务 / 宿主任务能力在 app ctl、服务端 admin、互联 host 各写一份 |
+| [BUG-5712](bugs/BUG-5712-rust-fullwidth-ascii-shift-cross-crate-copies.md) | 🚧 | ✅ | rust-fullwidth-ascii-shift-cross-crate-copies |
 | [BUG-5711](bugs/BUG-5711-boundary-runtime-error-stock.md) | 🚧 | 🚧 | fushi_boundary_failures_are_exceptions 账本存量待逐批清零（457 → 0，待全量重盘确认） |
 | [BUG-5710](bugs/BUG-5710-implicit-downcast-invisible-to-boundary-guard.md) | 🚧 | 🚧 | 收窄边界守卫看不见没写 as 的隐式下转型（需 strict-casts） |
 | [BUG-5709](bugs/BUG-5709-motion-style-objects-ungated.md) | 🚧 | 🚧 | 样式对象（AnimationStyle / ButtonStyle）携带的动画时长没有统一门控，减弱动态效果下菜单 / 弹层 / 按钮状态补间照样播放 |
 | [BUG-5708](bugs/BUG-5708-srt-path-heal-only-on-shelf.md) | 🚧 | 🚧 | srt-path-heal-only-on-shelf |
 | [BUG-5707](bugs/BUG-5707-remote-music-scan-refetch-unchanged-cue.md) | 🚧 | 🚧 | remote-music-scan-refetch-unchanged-cue |
+| [BUG-5706](bugs/BUG-5706-image-chapter-pause-test-wallclock-flake.md) | 🚧 | 🚧 | image-chapter-pause-test-wallclock-flake |
 | [BUG-5705](bugs/BUG-5705-srt-listall-read-path-writes.md) | ✅ | ✅ | srt-listall-read-path-writes |
 | [BUG-5704](bugs/BUG-5704-server-video-library-maintenance-missing.md) | 🚧 | 🚧 | server-video-library-maintenance-missing |
 | [BUG-5703](bugs/BUG-5703-video-library-maintenance-ui-isolate.md) | 🚧 | 🚧 | video-library-maintenance-ui-isolate |
@@ -119,12 +129,14 @@
 | [BUG-5696](bugs/BUG-5696-model-downloads-outside-model-asset-manager.md) | 🚧 | ✅ | model-downloads-outside-model-asset-manager |
 | [BUG-5695](bugs/BUG-5695-popup-host-os-focus-not-reclaimed.md) | 🚧 | 🚧 | 非持焦的查词弹窗宿主页关掉弹窗后，OS 键盘焦点可能留在已隐藏的 WebView |
 | [BUG-5694](bugs/BUG-5694-online-source-layer-ops-twin-branches.md) | 🚧 | 🚧 | online-source-layer-ops-twin-branches |
+| [BUG-5693](bugs/BUG-5693-pdf-to-manga-orchestration-app-only.md) | 🚧 | 🚧 | pdf-to-manga-orchestration-app-only |
 | [BUG-5692](bugs/BUG-5692-torrent-retention-per-tick-full-rederive.md) | ✅ | ✅ | torrent-retention-per-tick-full-rederive |
 | [BUG-5691](bugs/BUG-5691-video-recency-profile-bypass.md) | ✅ | ✅ | video-recency-profile-bypass |
 | [BUG-5690](bugs/BUG-5690-host-manifest-object-path-dual-track.md) | 🚧 | 🚧 | host-manifest-object-path-dual-track |
 | [BUG-5689](bugs/BUG-5689-subtitle-slot-controller-pairs.md) | 🚧 | 🚧 | 字幕主/副两槽的挂载链按「槽 × 后端」成对复制（SubtitleSlotController 未落地） |
 | [BUG-5688](bugs/BUG-5688-migration-tests-partial-fixture-guards.md) | 🚧 | 🚧 | 迁移测试手搭局部表，生产迁移台阶反过来为夹具写存在性守卫（v182 的 9 个 _tableExists） |
 | [BUG-5687](bugs/BUG-5687-fushi-db-read-pool-unmeasured.md) | 🚧 | 🚧 | fushi.db 只有一条连接，长读（统计聚合、库管家扫描）与 UI 短读、写事务同一条队列排队；读池接不接待实测 |
+| [BUG-5686](bugs/BUG-5686-audiobook-image-dwell-into-coordinator.md) | ✅ | ✅ | audiobook-image-dwell-into-coordinator |
 | [BUG-5685](bugs/BUG-5685-previous-exit-log-platform-split.md) | 🚧 | 🚧 | previous-exit-log-platform-split |
 | [BUG-5684](bugs/BUG-5684-ai-protocol-cli-literal-copies.md) | 🚧 | 🚧 | ai-protocol-cli-literal-copies |
 | [BUG-5683](bugs/BUG-5683-server-model-downloads-not-on-model-asset-manager.md) | 🚧 | 🚧 | server-model-downloads-not-on-model-asset-manager |
@@ -138,6 +150,8 @@
 | [BUG-5675](bugs/BUG-5675-torrent-detail-dialog-own-poll.md) | 🚧 | 🚧 | torrent-detail-dialog-own-poll |
 | [BUG-5674](bugs/BUG-5674-sha256-hex-validators-scattered.md) | ✅ | ✅ | sha256-hex-validators-scattered |
 | [BUG-5673](bugs/BUG-5673-update-race-not-in-engine-ledger.md) | ✅ | ✅ | update-race-not-in-engine-ledger |
+| [BUG-5672](bugs/BUG-5672-manga-js-bridge-untyped.md) | 🚧 | 🚧 | manga-js-bridge-untyped |
+| [BUG-5671](bugs/BUG-5671-manga-page-bytes-through-plugin-channel.md) | 🚧 | 🚧 | manga-page-bytes-through-plugin-channel |
 | [BUG-5670](bugs/BUG-5670-dead-platform-channels-no-native.md) | 🚧 | 🚧 | dead-platform-channels-no-native |
 | [BUG-5669](bugs/BUG-5669-platform-channel-method-contract-remaining.md) | 🚧 | 🚧 | platform-channel-method-contract-remaining |
 | [BUG-5668](bugs/BUG-5668-manga-ocr-system-rerun-keeps-stale-cache.md) | ✅ | ✅ | 系统 OCR「重新识别」不清旧逐页缓存，中途取消后重开书旧页被当成本轮成果恢复 |

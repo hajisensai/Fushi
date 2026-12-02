@@ -38,12 +38,29 @@
 # Reached over stdin (`bash -s -- take ...`) on a trusted machine and as
 # ~/.fushi-worker/slot.sh behind the shim, so it reads nothing from the
 # checkout and its arguments are checked here.
+
+# The installed worker scripts: DIST_SCRIPTS when the caller names them,
+# else the directory this file is in (empty on stdin: none).
+if [ -n "${DIST_SCRIPTS:-}" ]; then
+  SCRIPTS=$DIST_SCRIPTS
+elif [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+  SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+else
+  SCRIPTS=/nonexistent
+fi
 set -uo pipefail
 
 EX_BUSY=75
 EX_REFUSED=2
 LOCK_STALE_MIN=15
 HOLDER_GRACE=${DIST_HOLDER_GRACE:-120}
+# worker_shim.sh `update` holds this directory while it replaces the
+# installed scripts (the shim passes its path; unset when slot.sh is reached
+# over stdin on a trusted machine, which has no update). An update lock
+# older than UPDATE_STALE_MIN is a killed update's (worker_shim.sh
+# UPDATE_STALE_MIN, the same).
+UPDATE_LOCK=${FUSHI_DIST_UPDATE_LOCK:-}
+UPDATE_STALE_MIN=30
 
 die() { echo "error: $*" >&2; exit "$EX_REFUSED"; }
 
@@ -453,11 +470,24 @@ cmd_take() {
     exit 0
   fi
   if try_lock; then
+    # The shim turned the run down if an update was working, but one may
+    # have started since: looked at again now that the lock is held. The
+    # update checks the checkout locks right before it replaces anything,
+    # so one of the two always sees the other.
+    if [ -n "$UPDATE_LOCK" ] && [ -d "$UPDATE_LOCK" ] &&
+       [ -n "$(find "$UPDATE_LOCK" -maxdepth 0 -mmin -$UPDATE_STALE_MIN 2>/dev/null)" ]; then
+      rm -rf "$state/lock"
+      echo "busy: updating its worker scripts" >&2
+      exit "$EX_BUSY"
+    fi
     echo "$run" > "$state/lock/owner"
     # Leftover batch processes are only killed once the lock is ours:
-    # before that they may be another live run's.
-    if [ -f fushi/tool/dist_test/worker_kill.sh ]; then
-      bash fushi/tool/dist_test/worker_kill.sh
+    # before that they may be another live run's. By the installed
+    # worker_kill.sh (beside this file behind the shim; DIST_SCRIPTS, the
+    # scheduler's install, on a trusted machine that gets this on stdin),
+    # never a snapshot's.
+    if [ -f "$SCRIPTS/worker_kill.sh" ]; then
+      DIST_CHECKOUT="$(pwd)" bash "$SCRIPTS/worker_kill.sh"
     fi
     echo "locked $dir"
     exit 0

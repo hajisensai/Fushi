@@ -7,7 +7,7 @@ import 'package:fushi_engine/sync/manga_sync_package.dart'
 import 'package:fushi_engine/sync/pdf_sync_package.dart' show isPdfFile;
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 
 /// 从对端下载下来的一份书包落库，返回本机入库的 bookKey。
 ///

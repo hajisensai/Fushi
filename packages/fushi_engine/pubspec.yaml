@@ -69,6 +69,10 @@ dependencies:
   image: ^4.3.0
   meta: ^1.9.0
   path: ^1.8.2
+  # PDF 的打开 / 栅格化 / 文本层（pdf/）：PDFium 的纯 Dart FFI 绑定，不依赖 Flutter，app 与服务端
+  # 共用。与 fushi/pubspec.yaml 的 pdfrx 2.4.5 配套钉 0.4.4（工作区 dependency_overrides 指向打过
+  # 补丁的副本，见 ci/patches/hosted/pdfrx_engine-0.4.4）。
+  pdfrx_engine: 0.4.4
   shelf: ^1.4.0
   # Anki 包导入 / 导出读写来源 SQLite（与 fushi_core 同一约束）。
   sqlite3: ">=3.4.0 <4.0.0"

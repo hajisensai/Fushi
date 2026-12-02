@@ -1516,6 +1516,71 @@ class Guess {
         t.lintAt(src, '_ticks++'),
       ]);
     },
+    // BUG-5794：常量 Duration 的读数与字面量同判（`kSettle.inMilliseconds` ≡ 30000）。
+    // 往上数的步长是常量或经过的时间才算拍数；累计后端回报的实测位置差（播放方式
+    // 探针的 `_playedMs += pos - last`，到定值才下结论）是实测进度，不算。
+    'tickCounter_constDurationReading_measuredProgress_elapsedTime':
+        (_SeekTest t) async {
+          t.patchSdkForDuration();
+          const String src = '''
+const Duration kSettle = Duration(seconds: 30);
+class Probe {
+  int _ticks = 0;
+  int _playedMs = 0;
+  int _waitedMs = 0;
+  int? _last;
+  void observe(int pos, int sinceLastMs) {
+    _ticks++;
+    if (_ticks >= kSettle.inMilliseconds) {}
+    final int? last = _last;
+    if (last != null && pos > last) _playedMs += pos - last;
+    _last = pos;
+    if (_playedMs >= kSettle.inMilliseconds) {}
+    _waitedMs += DateTime.now().millisecondsSinceEpoch - sinceLastMs;
+    if (_waitedMs >= kSettle.inMilliseconds) {}
+  }
+}
+''';
+          final String path = t.writePackageFile(_seekFile, src);
+          await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+            t.lintAt(src, '_ticks++'),
+            t.lintAt(
+              src,
+              '_waitedMs += DateTime.now().millisecondsSinceEpoch - sinceLastMs',
+            ),
+          ]);
+        },
+    // BUG-5794 只排除「两个非时钟的实测量相减」这一种步长：非常量的局部变量 / 字段 /
+    // 参数（回调传进来的帧数是典型的按拍数计）与常量一样算拍数。
+    'tickCounter_nonConstantSteps_reported': (_SeekTest t) async {
+      const String src = '''
+class Probe {
+  int _n = 0;
+  int _m = 0;
+  int _q = 0;
+  int _r = 0;
+  int _step = 2;
+  void observe(int frames) {
+    final int k = 1;
+    _n += k;
+    if (_n > 5) {}
+    _m += _step;
+    if (_m > 30) {}
+    _q += frames;
+    if (_q > 30) {}
+    _r += 1;
+    if (_r > 30) {}
+  }
+}
+''';
+      final String path = t.writePackageFile(_seekFile, src);
+      await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+        t.lintAt(src, '_n += k'),
+        t.lintAt(src, '_m += _step'),
+        t.lintAt(src, '_q += frames'),
+        t.lintAt(src, '_r += 1'),
+      ]);
+    },
     'oneSidedTolerance_reported_indexBound_clean': (_SeekTest t) async {
       const String src = '''
 const int _kToleranceMs = 300;

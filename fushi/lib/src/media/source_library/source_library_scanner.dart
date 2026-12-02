@@ -24,6 +24,7 @@ import 'package:fushi_engine/media/library_scan/source_library_scanner.dart'
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart'
     show MangaSevenZipExtractor;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart' show PdfImporter;
 import 'package:fushi_music/fushi_music.dart'
     show MusicScanRootError, NativeLibraryUnavailableError;
 
@@ -45,7 +46,6 @@ import 'package:fushi/src/media/source_library/source_scan_activity.dart'
     show sourceScanActivity;
 import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi/src/media/video/bluray_disc_collection_artwork.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
 
 export 'package:fushi_engine/media/library_scan/source_library_scanner.dart'
     hide SourceLibraryScanner;

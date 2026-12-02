@@ -14,9 +14,18 @@
 # libraries are built here (cached per crate source and ABI); the key is a
 # throwaway one made here, so a compile check never needs the real one.
 set -uo pipefail
-cd "$(dirname "$0")/../../.."
+# The worker scripts' directory (installed: ~/.fushi-worker, the official
+# develop's copies, worker_files.txt; in a checkout: fushi/tool/dist_test) and
+# the checkout to work on: DIST_CHECKOUT (the shim / scheduler sets it), else
+# the checkout this copy sits in. Never a snapshot's own scripts: the
+# scheduler's protocol (heartbeat, holder, peaks, process groups) must not
+# depend on which commit a run pushed.
+WD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "${DIST_CHECKOUT:-$WD/../../..}" || { echo "error: no checkout ${DIST_CHECKOUT:-}" >&2; exit 2; }
+DIST_CHECKOUT=$(pwd)
+export DIST_CHECKOUT
 # shellcheck source=worker_proc.sh
-. fushi/tool/dist_test/worker_proc.sh
+. "$WD/worker_proc.sh"
 root=$(pwd)
 # .git/fushi-dist in a worker checkout; also right in a git worktree.
 state="$(git rev-parse --absolute-git-dir)/fushi-dist"

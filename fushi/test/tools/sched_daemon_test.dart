@@ -14,6 +14,7 @@ import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_work.dart';
+import '../../tool/sched/sched_worker_scripts.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistMemShort;
 import '../../tool/test_flow/dist_plan.dart'
     show DistPlatform, kDistHostExecutables;
@@ -75,6 +76,9 @@ void main() {
     Set<String> localExes = const <String>{},
     Duration scanEvery = const Duration(milliseconds: 100),
     String stateName = 'sched',
+    SchedOfficialScriptsFn? officialScripts,
+    String? Function()? stepProcessesWhy,
+    void Function(String line)? onLog,
   }) async {
     if (remotes.isNotEmpty) {
       File(configPath()).writeAsStringSync(
@@ -107,6 +111,9 @@ void main() {
       busyBackoff: busyBackoff,
       remoteIdleRelease: remoteIdleRelease,
       stalledFor: stalledFor,
+      officialScripts: officialScripts,
+      stepProcessesWhy: stepProcessesWhy ?? () => null,
+      onLog: onLog,
     );
     await d.start();
     daemons.add(d);
@@ -370,6 +377,30 @@ void main() {
     expect(journal, hasLength(2));
     expect(journal.first['legacyAnalyzeFrom'], kSchedGeneration);
     expect(journal.last.containsKey('legacyAnalyzeFrom'), isFalse);
+  });
+
+  // Review of #4821: on a POSIX machine without perl no step process can
+  // start, local or ssh; that is said once for the machine, not as every
+  // remote node being unreachable.
+  test('a machine that cannot start steps says so at start and in its '
+      'status', () async {
+    final List<String> logs = <String>[];
+    const String why = 'this machine has no perl (test)';
+    final SchedDaemon d = await startDaemon(
+      stepProcessesWhy: () => why,
+      onLog: logs.add,
+    );
+    final String line = schedNoStepsLine(why)!;
+    expect(line, startsWith('this machine cannot start steps: $why'));
+    expect(d.statusLines(), contains(line));
+    expect(logs.where((String l) => l.endsWith(line)), hasLength(1));
+
+    final SchedDaemon fine = await startDaemon(stateName: 'fine');
+    expect(
+      fine.statusLines().where((String l) => l.contains('cannot start')),
+      isEmpty,
+    );
+    expect(schedNoStepsLine(null), isNull);
   });
 
   group('local leases', () {
@@ -1221,11 +1252,18 @@ void main() {
       ]);
     });
 
-    test('a batch the machine has no memory for is no failure of its units: '
-        'the node rests for a backoff, then takes it (2026-12-02)', () async {
+    test('a batch the machine has no memory for only because other '
+        'admitted work holds it is no failure of its units: the node rests '
+        'for a backoff, then takes it (2026-12-02)', () async {
       final _FakeRemote r1 = _FakeRemote('r1', slots: 2)
         ..memTotalMb = 16384
-        ..shortOnce = (needMb: 1000, availMb: 2500, heldMb: 0, floorMb: 2048);
+        // 4000 - 2048 would do; 4000 - 2000 held - 2048 does not.
+        ..shortOnce = (
+          needMb: 1000,
+          availMb: 4000,
+          heldMb: 2000,
+          floorMb: 2048,
+        );
       final SchedDaemon d = await startDaemon(
         remotes: <SchedRemote>[r1],
         busyBackoff: const Duration(milliseconds: 600),
@@ -1264,6 +1302,146 @@ void main() {
           jsonDecode(l) as Map<String, Object?>,
       ];
       expect(journal.first['outcome'], 'busy', reason: 'not an infra failure');
+    });
+
+    test('a batch turned down for memory the machine did not have available '
+        'even with nothing else admitted (its owner\'s programs held it) is '
+        'still only a rest of the node, never a "cannot": after the backoff '
+        'the same node runs it, nothing comes back unplaceable (review of '
+        '#4821: a passing shortage ended suites NOT RUN, exit 72)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        // 2500 - 2048 < 1000 with nothing held: short for now, not for good.
+        ..shortOnce = (needMb: 1000, availMb: 2500, heldMb: 0, floorMb: 2048);
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(milliseconds: 300),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => d.debugWorld().nodes.last.memShortWhy != null);
+      expect(r1.runCount, 1);
+      final SchedNodeWait w = schedWaits(
+        d.debugWorld(),
+        d.debugWorld().jobs.single.id,
+      ).singleWhere((SchedNodeWait w) => w.node == 'r1');
+      expect(w.kind, SchedWaitKind.unavailable, reason: 'a rest, not "cannot"');
+      await _until(() => r1.running.isNotEmpty);
+      expect(r1.runCount, 2, reason: 'the same node, after the backoff');
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(ev.whereType<SchedUnplaceable>(), isEmpty);
+      expect(ev.whereType<SchedRemoteDone>().single.exitCode, 0);
+    });
+
+    test('a share of the whole RAM is held to what the worker could ever '
+        'admit: the node\'s limit, the ceiling and the need asked of it are '
+        'never past its RAM less what it keeps free', () async {
+      final _FakeRemote r1 = _FakeRemote('r1')
+        ..memTotalMb = 16384
+        ..memBudgetShare = (num: 1, den: 1);
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final int admissible = 16384 - schedRemoteReserveMb(16384);
+      expect(d.debugWorld().nodes.last.memBudgetMb, admissible);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(
+          SchedJobRequest(
+            kind: SchedJobKind.test,
+            label: 'job',
+            cwd: tmp.path,
+            worktreeRoot: null,
+            units: const <SchedUnit>[
+              SchedUnit(id: 0, path: 'test/u0_test.dart', weightMs: 1000),
+            ],
+            work: const SchedTestWork(package: 'fushi'),
+            localBookMb: 16000,
+            localCapMb: 16384,
+            localAllowed: false,
+            worktreeExclusive: false,
+            snapshot: SchedSnapshot(
+              repoRoot: tmp.path,
+              commit: 'c',
+              base: 'b',
+              tree: 't',
+            ),
+            flutterVersion: '3.50.0',
+          ),
+        ),
+      );
+      await _until(() => r1.running.isNotEmpty);
+      final SchedRemoteMemory asked = r1.memoryAsked.single!;
+      expect((asked.capMb, asked.needMb), (admissible, admissible));
+      r1.finish(r1.running.keys.single, exitCode: 0);
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(schedRemoteLimitMb(16384, share: (num: 1, den: 1)), admissible);
+      expect(schedRemoteLimitMb(16384), defaultHeavyBudgetMb(16384));
+    });
+
+    test('a node that keeps refusing for what other admitted work holds '
+        'cannot keep a unit forever: a refused batch never ran, so the stall '
+        'clock goes on across the backoffs and the unit comes back after '
+        'stalledFor', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)
+        ..memTotalMb = 16384
+        ..shortAlways = (
+          needMb: 1000,
+          availMb: 4000,
+          heldMb: 2000,
+          floorMb: 2048,
+        );
+      // Every backoff (50 ms, doubling to at most 400 ms) is shorter than
+      // stalledFor: only time summed over the backoffs reaches it.
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(milliseconds: 50),
+        stalledFor: const Duration(milliseconds: 1500),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(r1.runCount, greaterThan(1), reason: 'a transient refusal');
+      final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
+      expect(u.why, contains('short of memory'));
+      expect(u.why, contains('stalled for'));
+      expect(u.stalled, isTrue, reason: 'a wait that ran out, not "cannot"');
+    });
+
+    test('a batch the machine\'s memory ended twice on the same node (OOM '
+        'killer, jetsam) stops going there like any other end without a '
+        'verdict: with no other node it is handed back', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[r1],
+        busyBackoff: const Duration(milliseconds: 50),
+      );
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      final List<SchedJobEvent> ev = collect(
+        c.submit(jobReq(1, localAllowed: false)),
+      );
+      for (int i = 0; i < 2; i++) {
+        await _until(() => r1.running.isNotEmpty);
+        r1.finish(r1.running.keys.single, exitCode: 137, killedExit: 137);
+        await _until(() => r1.running.isEmpty);
+      }
+      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      expect(r1.runCount, 2);
+      expect(ev.whereType<SchedRemoteDone>(), isEmpty);
+      expect(
+        ev.whereType<SchedUnplaceable>().single.why,
+        contains('r1: avoided'),
+      );
     });
 
     test('maxRun ends the job: remote killed, local told to stop', () async {
@@ -1477,6 +1655,101 @@ void main() {
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
     });
 
+    test('with trusted nodes only, the worker files on develop are read too '
+        '(they run them), once, not on every probe', () async {
+      int reads = 0;
+      final _FakeRemote trusted = _FakeRemote('trusted');
+      await startDaemon(
+        remotes: <SchedRemote>[trusted],
+        probeEvery: const Duration(milliseconds: 100),
+        officialScripts: () async {
+          reads++;
+          return SchedWorkerFiles(version: 'b' * 40);
+        },
+      );
+      await connect();
+      await _until(() => trusted.probes >= 3);
+      expect(reads, 1);
+    });
+
+    test(
+      'a node holding a slot is asked to update only once it lets go',
+      () async {
+        const String develop = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+        int reads = 0;
+        final _FakeRemote holding = _FakeRemote('holding')
+          ..scripts = const SchedWorkerScripts(
+            version: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            autoUpdate: true,
+          )
+          ..held.add(0);
+        await startDaemon(
+          remotes: <SchedRemote>[holding],
+          probeEvery: const Duration(milliseconds: 100),
+          officialScripts: () async {
+            reads++;
+            return const SchedWorkerFiles(version: develop);
+          },
+        );
+        await connect();
+        await _until(() => holding.probes >= 4);
+        expect(reads, 1);
+        expect(holding.updateAsks, 0);
+        holding.held.clear();
+        await _until(() => holding.updateAsks == 1);
+      },
+    );
+
+    test('a shim worker behind develop\'s scripts is asked to update only '
+        'when its owner allows it; --status says which', () async {
+      const String develop = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      const String old = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      final _FakeRemote allows = _FakeRemote('allows')
+        ..scripts = const SchedWorkerScripts(version: old, autoUpdate: true)
+        ..scriptsAfterUpdate = const SchedWorkerScripts(
+          version: develop,
+          autoUpdate: true,
+        );
+      final _FakeRemote off = _FakeRemote('off')
+        ..scripts = const SchedWorkerScripts(version: old);
+      final _FakeRemote older = _FakeRemote('older')
+        ..scripts = const SchedWorkerScripts();
+      final _FakeRemote trusted = _FakeRemote('trusted');
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[allows, off, older, trusted],
+        probeEvery: const Duration(milliseconds: 200),
+        officialScripts: () async => const SchedWorkerFiles(version: develop),
+      );
+      await connect();
+      await _until(() => allows.updateAsks == 1);
+      // Probed again after the update: current now, and asked only once.
+      await _until(
+        () => d.statusLines().any(
+          (String l) =>
+              l.startsWith('node allows:') &&
+              l.contains('scripts ${develop.substring(0, 10)} current'),
+        ),
+      );
+      await _until(() => off.probes >= 3);
+      expect(allows.updateAsks, 1);
+      expect(off.updateAsks, 0);
+      expect(older.updateAsks, 0);
+      expect(trusted.updateAsks, 0);
+      String line(String node) =>
+          d.statusLines().firstWhere((String l) => l.startsWith('node $node:'));
+      expect(line('allows'), contains('auto-update on'));
+      expect(
+        line('off'),
+        allOf(
+          contains('behind develop ${develop.substring(0, 10)}'),
+          contains('auto-update off'),
+          contains('rerun worker_setup --auto-update'),
+        ),
+      );
+      expect(line('older'), contains('scripts predate auto-update'));
+      expect(line('trusted'), isNot(contains('scripts')));
+    });
+
     test('a unit no configured node can take comes back with noNode', () async {
       final SchedDaemon d = await startDaemon();
       final DistPlatform elsewhere = DistPlatform.values.firstWhere(
@@ -1504,6 +1777,7 @@ void main() {
       expect(u.units, <int>[1]);
       expect(u.why, contains('platform ${d.platform.name}'));
       expect(u.noNode, isTrue);
+      expect(u.stalled, isFalse);
       h.localDone(ev.whereType<SchedRunLocal>().single.task, exitCode: 0);
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
     });
@@ -1548,6 +1822,7 @@ void main() {
       expect(u.units, <int>[0]);
       expect(u.why, contains('only: avoided'));
       expect(u.noNode, isFalse);
+      expect(u.stalled, isFalse, reason: 'no node ever can: at once');
       expect(ev.whereType<SchedRunLocal>(), isEmpty);
     });
 
@@ -1605,6 +1880,7 @@ void main() {
       final SchedUnplaceable u = ev.whereType<SchedUnplaceable>().single;
       expect(u.why, contains('no node may run it now'));
       expect(u.why, contains('down: unhealthy'));
+      expect(u.stalled, isTrue);
       down.probeGate!.complete();
     });
 
@@ -2170,6 +2446,9 @@ class _FakeRemote implements SchedRemote {
   /// the machine's memory (then cleared).
   DistMemShort? shortOnce;
 
+  /// Set: every run() comes back so (after [shortOnce]).
+  DistMemShort? shortAlways;
+
   /// What probe() reports.
   String flutterVersion = '3.50.0';
   int? memTotalMb;
@@ -2179,6 +2458,14 @@ class _FakeRemote implements SchedRemote {
 
   /// The executables argument of every probe().
   final List<bool> exeAsks = <bool>[];
+
+  /// What probe() says of its installed worker files (a shim's hello).
+  SchedWorkerScripts? scripts;
+
+  /// updateScripts() calls; each sets [scripts] to [scriptsAfterUpdate]
+  /// when that is non-null.
+  int updateAsks = 0;
+  SchedWorkerScripts? scriptsAfterUpdate;
 
   /// Snapshots prefetch() was asked for; a prefetch takes slot 0's lock.
   final List<String> prefetched = <String>[];
@@ -2224,7 +2511,15 @@ class _FakeRemote implements SchedRemote {
       flutterVersion: flutterVersion,
       memTotalMb: memTotalMb,
       executables: executables ? exes : null,
+      scripts: scripts,
     );
+  }
+
+  @override
+  Future<String> updateScripts() async {
+    updateAsks++;
+    if (scriptsAfterUpdate != null) scripts = scriptsAfterUpdate;
+    return 'updated';
   }
 
   @override
@@ -2264,7 +2559,7 @@ class _FakeRemote implements SchedRemote {
   }) {
     runCount++;
     memoryAsked.add(memory);
-    final DistMemShort? short = shortOnce;
+    final DistMemShort? short = shortOnce ?? shortAlways;
     if (short != null) {
       shortOnce = null;
       return Future<SchedRemoteResult>.value(

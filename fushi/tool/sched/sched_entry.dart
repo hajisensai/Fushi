@@ -25,9 +25,11 @@ import '../test_flow/heavy_job.dart'
         holdHeavyWorktreeForRun,
         kHeavyCallerCheckEvery;
 import '../test_flow/heavy_budget.dart' show heavyLeaseSkipReason;
+import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import 'sched_client.dart';
 import 'sched_dist_job.dart' show kSchedUnavailableExit;
 import 'sched_launch.dart' show SchedScope, schedScope, schedToolDir;
+import 'sched_remote.dart' show schedNoStepsLine;
 
 /// The scheduler could not be reached, or went away twice for one request.
 class SchedUnavailable implements Exception {
@@ -258,6 +260,8 @@ Future<int> schedPrintStatus({
       '(${scope.stateDir.path}); '
       'the next heavy run starts one',
     );
+    final String? noSteps = schedNoStepsLine(stepProcessesUnavailable());
+    if (noSteps != null) out('heavy: $noSteps');
     return 0;
   }
   try {

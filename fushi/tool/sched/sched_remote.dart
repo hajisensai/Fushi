@@ -17,6 +17,7 @@
 import '../test_flow/dist_plan.dart' show DistPlatform;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import 'sched_work.dart';
+import 'sched_worker_scripts.dart' show SchedWorkerScripts;
 import 'sched_worker_config.dart' show DistMemShort;
 
 /// Let a remote slot's checkout lock go after this long with nothing to run.
@@ -37,6 +38,10 @@ class SchedProbe {
     this.setupWhy,
     this.why,
     this.executables,
+    this.scripts,
+    this.prepareMissing,
+    this.workerScriptsWhy,
+    this.localWhy,
   });
 
   /// ssh answered.
@@ -66,8 +71,30 @@ class SchedProbe {
   /// worker_setup).
   final Set<String>? executables;
 
+  /// What a shim worker said of its installed files (version, auto-update;
+  /// sched_worker_scripts.dart); null for a trusted worker.
+  final SchedWorkerScripts? scripts;
+
+  /// What the worker's worker_prepare.sh needs that the machine lacks
+  /// (`prepare_missing`: `python`), null when nothing or not reported. Every
+  /// job is prepared first, so such a node takes no work (2026-12-02:
+  /// wight-win, without python, failed every prepare at "vendored
+  /// binaries" and was handed one after another).
+  final String? prepareMissing;
+
+  /// Non-null: a trusted worker the daemon cannot give develop's worker
+  /// scripts yet (it has not read them); says why.
+  final String? workerScriptsWhy;
+
+  /// Non-null: this machine could not start the node's local end (ssh, git
+  /// push) -- the probe never reached the node, which says nothing about
+  /// it: no perl here ([schedNoStepsLine]), no ssh here.
+  final String? localWhy;
+
   /// The reason this node takes no work, or null when it may.
   String? get unhealthyWhy {
+    final String? local = localWhy;
+    if (local != null) return 'not reached from here: $local';
     if (!reachable) return 'unreachable${why == null ? '' : ': $why'}';
     if (setupWhy != null) return 'needs worker_setup: $setupWhy';
     if (paused) return 'paused by its owner';
@@ -77,9 +104,23 @@ class SchedProbe {
       return 'only $free GB free disk (needs $min)';
     }
     if (flutterVersion == null) return 'Flutter version unknown';
+    final String? missing = prepareMissing;
+    if (missing != null) {
+      return 'missing $missing, which its worker_prepare.sh needs';
+    }
+    if (workerScriptsWhy != null) return workerScriptsWhy;
     return null;
   }
 }
+
+/// The line the scheduler's log and status give when this machine cannot
+/// start step processes at all ([why]: test_flow/step_processes.dart
+/// stepProcessesUnavailable()), null when it can: then no local batch runs
+/// and no remote node is reached, and it is this machine, not the nodes.
+String? schedNoStepsLine(String? why) => why == null
+    ? null
+    : 'this machine cannot start steps: $why -- no local batch runs and no '
+          'remote node is reached until it is fixed';
 
 /// ready() could not bring the slot to the snapshot.
 class SchedRemoteFailure implements Exception {
@@ -266,6 +307,12 @@ abstract class SchedRemote {
   /// a run() whose process has not started yet included: it then does not
   /// start it, or kills it as soon as it has.
   Future<void> kill(int slot);
+
+  /// Asks a shim worker to replace its installed files with the official
+  /// develop's (worker_shim.sh `update`, which takes no argument: the
+  /// source is fixed on the worker and only its owner's AUTO_UPDATE=1
+  /// allows it). Returns what came of it in one line; never throws.
+  Future<String> updateScripts();
 
   /// Lets the slot's lock go (worker finish / drop). The daemon calls it
   /// after kSchedRemoteIdleRelease idle.

@@ -3,6 +3,7 @@
 // 高亮哪几块 / 翻到哪页、用户翻页重定位、纯听跳过页停留、占位句照常高亮）→
 // 后台入口（AudiobookSessionLauncher 遇到漫画格式走同一条编排）。
 // 翻页式（spread 两页一组）与条漫（spread 只有一页，isSameSpread 语义）各验一遍。
+import '../../../helpers/best_known_position.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -23,6 +24,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_session.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_silence.dart';
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
@@ -90,8 +92,15 @@ class _Player extends ChangeNotifier implements MangaAudioPlayerPort {
     notifyListeners();
   }
 
+  /// 跳转在途记账归播放器自己，与生产端（有声书控制器）同一个 [SeekTracker]。
+  late final SeekTracker _seekTracker = SeekTracker(
+    livePositionMs: () => LivePositionMs(pos),
+  );
+
   @override
-  int get positionMs => pos;
+  BestKnownPositionMs get positionMs => _seekTracker.bestKnownPosition()!;
+  @override
+  bool get seekInFlight => _seekTracker.inFlight != null;
   @override
   bool get isPlaying => playing;
   @override
@@ -115,10 +124,17 @@ class _Player extends ChangeNotifier implements MangaAudioPlayerPort {
 
   @override
   Future<void> seekMs(int ms) async {
-    seeks.add(ms);
+    final SeekRequest request = _seekTracker.begin(
+      kind: SeekKind.plain,
+      targetMs: ms,
+      fromMs: pos,
+    );
     final Completer<void>? gate = seekGate;
-    if (gate != null) await gate.future;
-    pos = ms;
+    await _seekTracker.awaitCommand(request, () async {
+      seeks.add(ms);
+      if (gate != null) await gate.future;
+      pos = ms;
+    });
     notifyListeners();
   }
 
@@ -402,7 +418,11 @@ void main() {
         driver.onPageChanged(4);
         await Future<void>.delayed(Duration.zero);
         expect(player.seeks, <int>[plan.pageStartMs(4)]);
-        expect(driver.positionMs, plan.pageStartMs(4), reason: '播放条先显示目标');
+        expect(
+          bestKnownMs(driver.positionMs),
+          plan.pageStartMs(4),
+          reason: '播放条先显示目标',
+        );
 
         // 旧文件还在往下播，跨进第 0 页第二句。
         final int shownBefore = host.shown.length;
@@ -438,7 +458,7 @@ void main() {
         driver.onPageChanged(4);
         await Future<void>.delayed(Duration.zero);
         expect(player.seeks, <int>[plan.pageStartMs(2), plan.pageStartMs(4)]);
-        expect(driver.positionMs, plan.pageStartMs(4));
+        expect(bestKnownMs(driver.positionMs), plan.pageStartMs(4));
 
         // 先发的那次落地：用户已经在第 4 页，不显示第 2 页、不翻回去。
         final int shownBefore = host.shown.length;
@@ -447,7 +467,11 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         expect(host.shown.length, shownBefore);
         expect(host.visible, 4);
-        expect(driver.positionMs, plan.pageStartMs(4), reason: '播放条仍显示最后一次目标');
+        expect(
+          bestKnownMs(driver.positionMs),
+          plan.pageStartMs(4),
+          reason: '播放条仍显示最后一次目标',
+        );
 
         player.seekGate = null;
         second.complete();
@@ -523,6 +547,8 @@ void main() {
       driver.setReaderVisible(false);
       expect(driver.mode, MangaPlaybackMode.listenOnly);
       expect(player.seeks, <int>[plan.lineStartMs(2)]);
+      // 跳过页时间的跳转也由播放器记在途：落地前的位置流不再触发显示 / 跳过。
+      await Future<void>.delayed(Duration.zero);
 
       // 阅读器离开（会话后台继续播）同样是纯听。
       driver.setReaderVisible(true);
@@ -530,6 +556,7 @@ void main() {
       player.seeks.clear();
       player.at(plan.pageStartMs(3) + 10);
       expect(player.seeks, <int>[plan.lineStartMs(3)]);
+      await Future<void>.delayed(Duration.zero);
       // 暂停中不跳（恢复播放时再跳）。
       player.playing = false;
       player.seeks.clear();

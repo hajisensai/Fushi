@@ -24,6 +24,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../test_flow/bounded_log.dart';
 import 'sched_stats.dart' show SchedTaskRecord, readSchedTasks;
 
 /// The shared file, under the heavy state directory.
@@ -129,9 +130,7 @@ class SchedPeakStore {
             ),
           );
         }
-        final File tmp = File('${file.path}.$pid.tmp')
-          ..writeAsStringSync(b.toString(), flush: true);
-        tmp.renameSync(file.path);
+        replaceFileWhole(file, b.toString());
       });
     } on FileSystemException {
       // Without the file every daemon books by priors until it has one.
@@ -142,20 +141,11 @@ class SchedPeakStore {
   void append(SchedPeak p) {
     try {
       _locked<void>(() {
-        file.writeAsStringSync(
+        appendBoundedLog(
+          file,
           '${jsonEncode(_toJson(p))}\n',
-          mode: FileMode.append,
-          flush: true,
+          maxBytes: kSchedPeaksMaxBytes,
         );
-        if (file.lengthSync() <= kSchedPeaksMaxBytes) return;
-        final String all = file.readAsStringSync();
-        final int cut = all.indexOf('\n', all.length ~/ 2);
-        final File tmp = File('${file.path}.$pid.tmp')
-          ..writeAsStringSync(
-            cut < 0 ? '' : all.substring(cut + 1),
-            flush: true,
-          );
-        tmp.renameSync(file.path);
       });
     } on FileSystemException {
       // A measurement lost is a prior kept longer.
@@ -176,12 +166,18 @@ class SchedPeakStore {
       modified: st.modified,
     );
     if (_seen == now) return null;
-    final List<String> lines;
+    final String text;
     try {
-      lines = file.readAsLinesSync();
+      text = file.readAsStringSync();
     } on FileSystemException {
       return null;
     }
+    // Readers take no lock: an append in progress can show as a last line
+    // without its newline. Only lines that end are read; the size the rest
+    // of it adds makes the next call read the file again, line and all.
+    final List<String> lines = const LineSplitter().convert(
+      text.substring(0, text.lastIndexOf('\n') + 1),
+    );
     _seen = now;
     final int from = DateTime.now().subtract(window).microsecondsSinceEpoch;
     final List<SchedPeak> out = <SchedPeak>[];

@@ -44,6 +44,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   PlaybackPlaySitesRule(),
   EpisodeSessionThreadingRule(),
   SeekLandingGuessRule(),
+  SeekTargetUnwrapRule(),
   StorageWriteAccessRule(),
   OpsGateReadsRule(),
   RawPrefAccessRule(),

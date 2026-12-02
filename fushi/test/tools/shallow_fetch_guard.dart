@@ -399,12 +399,32 @@ final List<Reviewed> reviewedLines = <Reviewed>[
     },
   ),
   ...reviewedIn(
+    'fushi/tool/dist_test/worker_shim.sh',
+    ReviewedKind.newDirectory,
+    r'worker 自动更新：git clone 进 $repo（:764，"$tmp/repo"），$tmp 只在 :751 赋值一次、取自 mktemp -d、'
+        'trap 退出即删；只取 develop 尖端的几份 worker 文件，不碰开发者的克隆',
+    <String, int>{
+      r'sgit clone --quiet --bare -¦-depth 1 --filter=blob:none --single-branch \':
+          1,
+    },
+  ),
+  ...reviewedIn(
     'fushi/tool/patched_pub.dart',
     ReviewedKind.ownRepository,
     'gitTree() 取补丁包上游提交：先 `git init --bare` 一个工具自建的临时仓库（OwnedTemp，'
         '<store>/.tmp/<包>-git-<pid>-<时间>），这一行的 fetch 带 --git-dir 指向它，只取那一个提交，'
         '用完整个目录删掉；不碰开发者的 .git',
     <String, int>{r"'-¦-depth',": 1},
+  ),
+  ...reviewedIn(
+    'fushi/tool/sched/sched_worker_scripts.dart',
+    ReviewedKind.newDirectory,
+    r'schedFetchOfficialScriptsVersion：git clone 进 repo（:224，${tmp.path}/repo），tmp 是 :222 '
+        'createTempSync 新建、finally 删掉的目录；clone 与这个参数同在这一行（dart format off）',
+    <String, int>{
+      r"'clone', '--quiet', '--bare', '-¦-depth', '1', '--filter=blob:none',":
+          1,
+    },
   ),
   ...reviewedIn(
     'native/fushi_anki_sync/build.ps1',
@@ -619,13 +639,28 @@ final List<Reviewed> reviewedLines = <Reviewed>[
           1,
     },
   ),
+  ...reviewedIn(
+    'fushi/tool/dist_test/worker_shim.sh',
+    ReviewedKind.newDirectory,
+    r'do_update 的 git clone --bare 进 "$tmp/repo"：$tmp 由 mktemp -d "$u/fetch.XXXXXX" 新建（worker 账户的 ~/.fushi-worker/update 下），用完 trap 删掉；只取官方 develop 尖端的树与清单里几个文件，从不碰任何已有仓库',
+    <String, int>{
+      r'sgit clone --quiet --bare -¦-depth 1 --filter=blob:none --single-branch \':
+          1,
+    },
+  ),
+  ...reviewedIn(
+    'fushi/tool/sched/sched_worker_scripts.dart',
+    ReviewedKind.newDirectory,
+    r'schedFetchOfficialScripts 的 git clone --bare 进 tempParent.createTempSync 新建的目录，用完删掉；与 worker_shim.sh do_update 同一取法（只要官方 develop 尖端的几个文件）',
+    <String, int>{r"'-¦-depth',": 1},
+  ),
 ];
 
 /// [reviewedLines] 的总次数，必须**恰好相等**：加一条登记就加上它的次数，删一条
 /// 就减掉。它不是配额，也不拦新增——用处是让登记的每一次增减在 diff 里多出一处
 /// 显眼的数字（登记本身可能埋在几百行的表中间），评审据此看到「这条 PR 新开 /
 /// 收掉了几处例外」。
-const int reviewedTotal = 53;
+const int reviewedTotal = 55;
 
 /// 守卫红了之后作者该做什么。失败输出与文件头只有这一份说法。
 const String howToResolve =

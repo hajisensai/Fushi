@@ -5,9 +5,18 @@
 # the lock). Only processes this checkout's own state names are touched, and
 # only when they are provably the ones it named.
 set -uo pipefail
-cd "$(dirname "$0")/../../.."
+# The worker scripts' directory (installed: ~/.fushi-worker, the official
+# develop's copies, worker_files.txt; in a checkout: fushi/tool/dist_test) and
+# the checkout to work on: DIST_CHECKOUT (the shim / scheduler sets it), else
+# the checkout this copy sits in. Never a snapshot's own scripts: the
+# scheduler's protocol (heartbeat, holder, peaks, process groups) must not
+# depend on which commit a run pushed.
+WD=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+cd "${DIST_CHECKOUT:-$WD/../../..}" || { echo "error: no checkout ${DIST_CHECKOUT:-}" >&2; exit 2; }
+DIST_CHECKOUT=$(pwd)
+export DIST_CHECKOUT
 # shellcheck source=worker_proc.sh
-. fushi/tool/dist_test/worker_proc.sh
+. "$WD/worker_proc.sh"
 state=.git/fushi-dist
 
 pids=

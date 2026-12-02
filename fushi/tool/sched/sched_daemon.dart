@@ -59,6 +59,7 @@ import '../test_flow/bounded_log.dart';
 import '../test_flow/heavy_budget.dart';
 import '../test_flow/heavy_history.dart'
     show heavyPadMb, heavyTypicalRuns, kHeavyTypicalWindow, readHeavyHistory;
+import '../test_flow/step_processes.dart' show stepProcessesUnavailable;
 import '../test_flow/heavy_job.dart'
     show heavyBudgetMb, heavySlotCount, readMemorySnapshot;
 import 'sched_exes.dart';
@@ -69,7 +70,7 @@ import 'sched_policy.dart';
 import 'sched_protocol.dart';
 import 'sched_remote.dart';
 import 'sched_remote_ssh.dart' show createSchedRemotes;
-import 'sched_worker_config.dart' show kSchedMachineFailureFor;
+import 'sched_worker_config.dart' show DistMemShort, kSchedMachineFailureFor;
 import 'sched_stats.dart'
     show
         SchedTaskOutcome,
@@ -77,6 +78,7 @@ import 'sched_stats.dart'
         kSchedMeasuredWindow,
         schedMeasuredBookMb;
 import 'sched_work.dart';
+import 'sched_worker_scripts.dart';
 
 /// The placement policy as the daemon calls it (sched_policy.dart).
 typedef SchedPlaceFn =
@@ -407,7 +409,8 @@ class _RemoteNode {
   String? flutterVersion;
 
   /// RAM its last probe reported (SchedProbe.memTotalMb): its memory budget
-  /// is defaultHeavyBudgetMb of it, as this machine's is of its own.
+  /// is schedRemoteLimitMb of it -- its share, as this machine's is of its
+  /// own, held to what its worker could ever admit.
   int? memTotalMb;
 
   /// Set when a prepare hit distMachineFailureLine: why, and until when
@@ -429,7 +432,7 @@ class _RemoteNode {
     final int? total = memTotalMb;
     return total == null
         ? null
-        : defaultHeavyBudgetMb(total, share: remote.memBudgetShare);
+        : schedRemoteLimitMb(total, share: remote.memBudgetShare);
   }
 
   int lastProbeUs = 0;
@@ -444,6 +447,14 @@ class _RemoteNode {
       DateTime.now().microsecondsSinceEpoch - exesProbedUs >
           kSchedExeProbeEvery.inMicroseconds;
   final Map<int, int> busyUntilUs = <int, int>{};
+
+  /// What a shim worker's last probe said of its installed files
+  /// (sched_worker_scripts.dart); when the daemon last asked it to update
+  /// them, whether that is under way, and what the last ask came to.
+  SchedWorkerScripts? scripts;
+  int scriptsAskedUs = 0;
+  bool updatingScripts = false;
+  String? scriptsLastAsk;
 
   /// Slot -> busy answers in a row (reset once a batch gets the slot):
   /// the backoff's doubling ([kSchedBusyBackoffMaxFactor]).
@@ -527,6 +538,7 @@ class SchedDaemon {
     SchedRemotesFn? remotes,
     SchedResources? resources,
     SchedLocalExesFn? localExecutables,
+    SchedOfficialScriptsFn? officialScripts,
     int? localSlots,
     int? localBudgetMb,
     bool budgetUnlimited = false,
@@ -539,9 +551,25 @@ class SchedDaemon {
     this.busyBackoff = kSchedBusyBackoff,
     this.stalledFor = kSchedStalledFor,
     this.onLog,
+    String? Function()? stepProcessesWhy,
   }) : heavyDir = heavyDir ?? stateDir.parent,
+       _stepsWhy = stepProcessesWhy ?? stepProcessesUnavailable,
        env = environment ?? Platform.environment,
-       remotes = remotes ?? _remotesWith(resources),
+       _workerFiles = SchedWorkerFilesBox(
+         files: SchedWorkerFiles.load(_keptWorkerFiles(stateDir)),
+         why: 'not read yet',
+       ),
+       _remotesGiven = remotes,
+       _resources = resources,
+       // Only a real daemon (its resources loaded) goes to the network for
+       // develop's worker scripts; one with injected remotes is told how.
+       officialScripts =
+           officialScripts ??
+           (resources == null
+               ? null
+               : () => schedFetchOfficialScripts(
+                   tempParent: Directory('${stateDir.path}/worker-scripts'),
+                 )),
        localExecutables =
            localExecutables ??
            (() => schedProbeLocalExecutables(environment: environment)) {
@@ -563,22 +591,50 @@ class SchedDaemon {
   final SchedPlaceFn place;
 
   final SchedEtaFn eta;
-  final SchedRemotesFn remotes;
+  final SchedRemotesFn? _remotesGiven;
+  final SchedResources? _resources;
+
+  /// The remote nodes of a workers config: injected, or the real ones with
+  /// the loaded resources and [_workerFiles].
+  late final SchedRemotesFn remotes =
+      _remotesGiven ?? _remotesWith(_resources, _workerFiles);
 
   /// Probes this machine's host executables once, at [start].
   final SchedLocalExesFn localExecutables;
 
+  /// Reads develop's worker files: their version, which shim workers that
+  /// allow it are brought to, and the files themselves, which trusted
+  /// workers are given (sched_worker_scripts.dart); null: never.
+  final SchedOfficialScriptsFn? officialScripts;
+
+  /// develop's worker files as this daemon has them (kept under
+  /// [_keptWorkerFiles] across restarts); what trusted workers run.
+  final SchedWorkerFilesBox _workerFiles;
+
+  static Directory _keptWorkerFiles(Directory stateDir) =>
+      Directory('${stateDir.path}/worker-scripts/kept');
+  String? _officialScripts;
+  String? _officialScriptsWhy = 'not checked yet';
+  int _officialCheckedUs = 0;
+  bool _officialChecking = false;
+
   /// The real remote nodes ([createSchedRemotes]) with the daemon's loaded
   /// resources; without them only injected [remotes] work.
-  static SchedRemotesFn _remotesWith(SchedResources? resources) {
+  static SchedRemotesFn _remotesWith(
+    SchedResources? resources,
+    SchedWorkerFilesBox box,
+  ) {
     if (resources == null) {
       throw ArgumentError(
         'SchedDaemon needs resources (SchedResources.load) unless remotes '
         'are injected',
       );
     }
-    return (String path) =>
-        createSchedRemotes(path, slotScript: resources.slotScript);
+    return (String path) => createSchedRemotes(
+      path,
+      slotScript: resources.slotScript,
+      workerFiles: () => box.read(),
+    );
   }
 
   /// Hold slot-N.lock for local grants and count other holders (the
@@ -617,6 +673,11 @@ class SchedDaemon {
   late final String token = schedNewToken();
   final Completer<void> _done = Completer<void>();
   final int _startedUs = DateTime.now().microsecondsSinceEpoch;
+
+  /// Why this machine cannot start step processes (test_flow/
+  /// step_processes.dart stepProcessesUnavailable; tests hand in their
+  /// own), said at start and in every status.
+  final String? Function() _stepsWhy;
   bool _retiring = false;
   bool _stopped = false;
   bool _kickQueued = false;
@@ -716,6 +777,8 @@ class SchedDaemon {
       '${schedInJob() ? 'yes' : 'no'}; host executables '
       '${_localExes.isEmpty ? 'none' : (_localExes.toList()..sort()).join(',')}',
     );
+    final String? noSteps = schedNoStepsLine(_stepsWhy());
+    if (noSteps != null) _log(noSteps);
     _readTypical();
     final String? fromEnv = env['FUSHI_DIST_CONFIG'];
     if (fromEnv != null && fromEnv.isNotEmpty) _useConfig(fromEnv);
@@ -1731,6 +1794,30 @@ class SchedDaemon {
     ];
   }
 
+  /// What a batch of [j] is held to and estimated to take on [n], and what
+  /// the machine keeps free (worker_proc.sh DIST_MEM_*): the one place the
+  /// numbers sent with a remote batch are made. The need is held to the
+  /// node's limit (schedRemoteCapMb, schedRemoteLimitMb), so its worker can
+  /// always admit it once the machine's memory is free enough.
+  SchedRemoteMemory _remoteMemory(_Job j, _RemoteNode n) {
+    _refreshPeaks();
+    final int capMb = schedRemoteCapMb(
+      j.localCapMb,
+      n.memTotalMb,
+      share: n.remote.memBudgetShare,
+      pastCapMb: _pastCap[n.name]?[j.memKey],
+    );
+    return SchedRemoteMemory(
+      capMb: capMb,
+      needMb: schedRemoteNeedMb(
+        measuredMb: schedMeasuredOrPrior(_measuredOn(n.name), j.memKeys),
+        memMb: j.memMb,
+        capMb: capMb,
+      ),
+      floorMb: schedRemoteReserveMb(n.memTotalMb),
+    );
+  }
+
   SchedJob _jobView(_Job j) {
     int speculative = 0;
     for (final String id in j.tasks) {
@@ -1829,8 +1916,11 @@ class SchedDaemon {
       }
       nodes ??= _nodes(now);
       final SchedJob view = _jobView(j);
-      // why -> (units, noNode: no configured node could ever take them).
-      final Map<String, (List<int>, bool)> gone = <String, (List<int>, bool)>{};
+      // why -> the units, whether no configured node could ever take them
+      // (noNode), and whether some node could but none was available for
+      // stalledFor (stalled) rather than none ever can.
+      final Map<String, ({List<int> ids, bool noNode, bool stalled})> gone =
+          <String, ({List<int> ids, bool noNode, bool stalled})>{};
       final Set<int> pendingIds = <int>{};
       for (final SchedUnit u in j.pending) {
         pendingIds.add(u.id);
@@ -1838,7 +1928,11 @@ class SchedDaemon {
         final String? never = o.never;
         final String? stalled = o.stalled;
         if (never != null) {
-          (gone[never] ??= (<int>[], o.noNode)).$1.add(u.id);
+          (gone[never] ??= (
+            ids: <int>[],
+            noNode: o.noNode,
+            stalled: false,
+          )).ids.add(u.id);
           continue;
         }
         if (stalled == null) {
@@ -1853,14 +1947,20 @@ class SchedDaemon {
         if (total >= stalledFor.inMicroseconds) {
           final String why =
               '$stalled, stalled for ${stalledFor.inSeconds} s in total';
-          (gone[why] ??= (<int>[], false)).$1.add(u.id);
+          (gone[why] ??= (
+            ids: <int>[],
+            noNode: false,
+            stalled: true,
+          )).ids.add(u.id);
         }
       }
       // Not pending (in flight): not stalled now.
       j.stalledSeenUs.removeWhere((int id, int _) => !pendingIds.contains(id));
       if (gone.isEmpty) continue;
-      for (final MapEntry<String, (List<int>, bool)> g in gone.entries) {
-        final List<int> ids = g.value.$1;
+      for (final MapEntry<String, ({List<int> ids, bool noNode, bool stalled})>
+          g
+          in gone.entries) {
+        final List<int> ids = g.value.ids;
         j.pending.removeWhere((SchedUnit u) => ids.contains(u.id));
         j.unresolved.removeAll(ids);
         j.ran(ids);
@@ -1872,7 +1972,8 @@ class SchedDaemon {
         _send(j, 'unplaceable', <String, Object?>{
           'units': ids,
           'why': g.key,
-          'noNode': g.value.$2,
+          'noNode': g.value.noNode,
+          'stalled': g.value.stalled,
         });
       }
       _maybeDone(j);
@@ -2468,7 +2569,6 @@ class SchedDaemon {
       _kick();
       return;
     }
-    j.ran(t.units);
     t.announced = true;
     _send(j, 'remoteStarted', <String, Object?>{
       'task': t.id,
@@ -2483,15 +2583,6 @@ class SchedDaemon {
       SchedAnalyzeWork(:final List<String> paths) => paths,
       SchedBuildWork() => const <String>[],
     };
-    final int remoteCapMb = schedRemoteCapMb(
-      j.localCapMb,
-      n.memTotalMb,
-      share: n.remote.memBudgetShare,
-      pastCapMb: (() {
-        _refreshPeaks();
-        return _pastCap[n.name]?[j.memKey];
-      })(),
-    );
     final SchedRemoteResult r;
     try {
       r = await n.remote.run(
@@ -2499,15 +2590,7 @@ class SchedDaemon {
         work,
         args,
         timeout: remoteTimeout(j.kind, work, _weight(j, t.units), n.name),
-        memory: SchedRemoteMemory(
-          capMb: remoteCapMb,
-          needMb: schedRemoteNeedMb(
-            measuredMb: schedMeasuredOrPrior(_measuredOn(n.name), j.memKeys),
-            memMb: j.memMb,
-            capMb: remoteCapMb,
-          ),
-          floorMb: schedRemoteReserveMb(n.memTotalMb),
-        ),
+        memory: _remoteMemory(j, n),
         onLine: (String line) {
           if (!t.killed) {
             _send(j, 'remoteLine', <String, Object?>{
@@ -2520,6 +2603,7 @@ class SchedDaemon {
       );
     } on Object catch (e, st) {
       _log('${n.name}#${t.slot} run threw: $e\n$st');
+      j.ran(t.units);
       _guard(
         'remote failure',
         () => _remoteFailed(t, n, SchedRemoteFailureKind.other, '$e'),
@@ -2548,10 +2632,22 @@ class SchedDaemon {
         _refreshPeaks();
       }
       final String? infra = r.infra;
-      if (r.memShort != null && infra != null) {
-        _remoteFailed(t, n, SchedRemoteFailureKind.memory, infra);
+      final DistMemShort? short = r.memShort;
+      if (short != null && infra != null) {
+        // Refused before it started: nothing ran, so the units' stall
+        // clocks go on (_Job.ran) -- a node that keeps refusing cannot keep
+        // a unit forever by taking it now and then.
+        _remoteFailed(
+          t,
+          n,
+          SchedRemoteFailureKind.memory,
+          infra,
+          memShort: short,
+        );
         return;
       }
+      // It ran (to whatever end): the units' stall clocks start over.
+      j.ran(t.units);
       n.memShortStreak = 0;
       if (infra != null) {
         _remoteFailed(t, n, SchedRemoteFailureKind.other, infra, peakMb: peak);
@@ -2645,6 +2741,7 @@ class SchedDaemon {
     String message, {
     int? peakMb,
     int? overCapMb,
+    DistMemShort? memShort,
   }) {
     _log('${n.name}#${t.slot} ${t.id} ${kind.name}: $message');
     _finishTask(
@@ -2677,6 +2774,15 @@ class SchedDaemon {
               busyBackoff.inMicroseconds *
                   schedBusyBackoffFactor(n.memShortStreak)
           ..memShortWhy = message;
+      // Whatever its numbers say, the node is only unavailable for now:
+      // what it was asked for is held to what it could ever admit
+      // (schedRemoteLimitMb), so its available memory is short only
+      // because something else holds it now -- other admitted batches,
+      // other runs, its owner's programs. A batch that could never fit
+      // there is never sent (sched_policy.dart _memoryLimitBar); one that
+      // keeps being refused is bounded by kSchedStalledFor, its units'
+      // stall clocks going on across the backoffs (_Job.ran is called
+      // only for a batch that ran).
       case SchedRemoteFailureKind.unreachable:
         n.healthy = false;
         n.unhealthyWhy = 'unreachable: $message';
@@ -2698,11 +2804,15 @@ class SchedDaemon {
       case SchedRemoteFailureKind.other:
         (j.avoid[n.name] ??= <int>{}).addAll(t.units);
     }
-    // Busy and memory are not failures of the units: someone else holds
-    // the slot, or the machine's memory, for now.
+    // Busy and a memory refusal are not failures of the units: someone
+    // else holds the slot, or the machine's memory, for now. A batch the
+    // machine's memory ended
+    // while it ran (the OOM killer, jetsam) did run there: like any other
+    // end without a verdict it counts against that node for its units, so
+    // one that keeps being killed there stops going there.
     final bool noFault =
         kind == SchedRemoteFailureKind.busy ||
-        kind == SchedRemoteFailureKind.memory;
+        (kind == SchedRemoteFailureKind.memory && memShort != null);
     if (!noFault) {
       for (final int id in t.units) {
         // Unreachable / prepare mark the node for a while; a unit that
@@ -2837,6 +2947,7 @@ class SchedDaemon {
   }
 
   void _probeAll() {
+    _checkOfficialScripts();
     for (final _RemoteNode n in _remotes.values) {
       if (n.probing) continue;
       n.probing = true;
@@ -2874,6 +2985,11 @@ class SchedDaemon {
               n.unhealthyWhy = why;
               n.flutterVersion = p.flutterVersion;
               n.memTotalMb = p.memTotalMb;
+              if (p.reachable) {
+                n.scripts = p.scripts;
+                _checkOfficialScripts();
+                _maybeUpdateScripts(n);
+              }
               _kick();
               _answerPlaceable();
             },
@@ -2888,6 +3004,87 @@ class SchedDaemon {
             },
           );
     }
+  }
+
+  /// Reads develop's worker files, at most every [kSchedScriptsCheckEvery]
+  /// and only while there are remote nodes (sooner while a trusted one has
+  /// none to run); then asks every shim node behind them to update, and
+  /// keeps them for the trusted ones.
+  void _checkOfficialScripts() {
+    final SchedOfficialScriptsFn? read = officialScripts;
+    if (read == null || _officialChecking) return;
+    if (_remotes.isEmpty) return;
+    final Duration every = _workerFiles.files == null
+        ? kSchedScriptsRetryEvery
+        : kSchedScriptsCheckEvery;
+    if (_officialCheckedUs != 0 &&
+        _nowUs - _officialCheckedUs < every.inMicroseconds) {
+      return;
+    }
+    _officialChecking = true;
+    _officialCheckedUs = _nowUs;
+    read()
+        .then(
+          (SchedWorkerFiles f) {
+            final String v = f.version;
+            if (v != _officialScripts) _log('worker scripts on develop: $v');
+            _officialScripts = v;
+            _officialScriptsWhy = null;
+            if (f.files.isNotEmpty) {
+              _workerFiles
+                ..files = f
+                ..why = null;
+              try {
+                f.save(_keptWorkerFiles(stateDir));
+              } on FileSystemException catch (e) {
+                _log('keeping the worker scripts: $e');
+              }
+            }
+          },
+          onError: (Object e) {
+            _officialScriptsWhy = '$e';
+            _workerFiles.why = '$e';
+            _log('worker scripts on develop: $e');
+          },
+        )
+        .whenComplete(() {
+          _officialChecking = false;
+          for (final _RemoteNode n in _remotes.values) {
+            _maybeUpdateScripts(n);
+          }
+        });
+  }
+
+  /// Asks [n] to update its installed files when its owner allows it and
+  /// develop's differ (at most every [kSchedScriptsUpdateEvery]); a probe
+  /// afterwards shows what it has. Only between runs: a run spans several
+  /// connections to the installed shim and slot.sh (lock, prepare, run,
+  /// finish), so not while this daemon holds a slot of the node or runs
+  /// anything there (the shim itself also turns `update` down while any
+  /// checkout is locked).
+  void _maybeUpdateScripts(_RemoteNode n) {
+    if (_stopped || n.updatingScripts) return;
+    if (!schedScriptsWantUpdate(n.scripts, _officialScripts)) return;
+    if (n.remote.heldSlots.isNotEmpty ||
+        _tasks.values.any((_Task t) => t.node == n.name)) {
+      return;
+    }
+    if (n.scriptsAskedUs != 0 &&
+        _nowUs - n.scriptsAskedUs < kSchedScriptsUpdateEvery.inMicroseconds) {
+      return;
+    }
+    n.updatingScripts = true;
+    n.scriptsAskedUs = _nowUs;
+    _log(
+      '${n.name}: worker scripts ${n.scripts!.version} behind develop '
+      '$_officialScripts; asking it to update',
+    );
+    n.remote.updateScripts().then((String r) {
+      n.updatingScripts = false;
+      n.scriptsLastAsk = r;
+      _log('${n.name}: update: $r');
+      if (!_stopped && _sessions.isNotEmpty) _probeAll();
+    });
   }
 
   void _onTick() {
@@ -3068,6 +3265,7 @@ class SchedDaemon {
           '$kSchedGeneration, build $hash), up ${mins(now - _startedUs)}, '
           '${_sessions.length} session(s), in a job: '
           '${schedInJob() ? 'yes' : 'no'}${_retiring ? ', RETIRING' : ''}',
+      ?schedNoStepsLine(_stepsWhy()),
     ];
     final List<_Task> local = <_Task>[
       for (final _Task t in _tasks.values)
@@ -3099,6 +3297,12 @@ class SchedDaemon {
           if (n.remote.warmCommit(i) != null)
             '#$i ${n.remote.warmCommit(i)!.substring(0, n.remote.warmCommit(i)!.length.clamp(0, 10))}',
       ];
+      final String scripts = schedScriptsStatus(
+        n.scripts,
+        official: _officialScripts,
+        officialWhy: _officialScriptsWhy,
+        lastAsk: n.updatingScripts ? 'updating now' : n.scriptsLastAsk,
+      );
       out.add(
         'node ${n.name}: ${n.healthy ? 'healthy' : 'unhealthy (${n.unhealthyWhy})'}'
         ', Flutter ${n.flutterVersion ?? '?'}, $used/${n.remote.slots} slots, '
@@ -3109,7 +3313,8 @@ class SchedDaemon {
         '${n.exesWhy == null ? '' : ' (host executables ${n.exesWhy})'}'
         '${warm.isEmpty ? '' : ', warm ${warm.join(' ')}'}'
         '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => '#$s').join(' ')}'}'
-        '${n.memShortWhy == null ? '' : ', short of memory (${n.memShortWhy})'}',
+        '${n.memShortWhy == null ? '' : ', short of memory (${n.memShortWhy})'}'
+        '${scripts.isEmpty ? '' : ', $scripts'}',
       );
     }
     for (final _Task t in _tasks.values) {

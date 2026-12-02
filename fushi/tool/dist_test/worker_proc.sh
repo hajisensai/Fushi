@@ -43,6 +43,28 @@ WP_OOM_KILL='::fushi-dist oom-kill::'
 # <exit>`. The OOM killer (Linux) and jetsam (macOS) end processes so.
 WP_KILLED='::fushi-dist killed::'
 
+# Loopback never goes through a proxy. Dart's HttpClient has no loopback
+# exemption of its own: it sends a request to 127.0.0.1 through http_proxy
+# unless no_proxy names the host. flutter_tester reaches `flutter test` over
+# a WebSocket on 127.0.0.1 (as do tests that talk to a local server), so on
+# a worker whose environment (the account's, prepareEnv, a shim's
+# prepare.env) has a proxy and no such entry, every test file failed to load
+# with errno 1225 (wight-win 2026-12-02, HTTP_PROXY=http://127.0.0.1:7890,
+# BUG-5809). Every step on a checkout sources this file (worker_watch.sh for
+# the prepare, worker_run / analyze / build.sh), after its environment is
+# set, so the loopback names are added here to both spellings, to whatever
+# list is there.
+wp_loopback_no_proxy() { # <list> -> the list with the loopback names added
+  local list="$1" h
+  for h in localhost 127.0.0.1 ::1 '[::1]'; do
+    case ",$list," in *",$h,"*) ;; *) list="${list:+$list,}$h" ;; esac
+  done
+  echo "$list"
+}
+no_proxy=$(wp_loopback_no_proxy "${no_proxy:-}${no_proxy:+${NO_PROXY:+,}}${NO_PROXY:-}")
+NO_PROXY=$no_proxy
+export no_proxy NO_PROXY
+
 # How many processes the kernel's OOM killer has ended since boot (Linux
 # /proc/vmstat oom_kill); empty where the machine does not say.
 wp_oom_kills() {

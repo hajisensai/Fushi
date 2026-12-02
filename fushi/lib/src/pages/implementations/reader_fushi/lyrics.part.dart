@@ -160,8 +160,10 @@ class _ReaderLyricsClock implements LyricsPlayerClock {
   final _ReaderFushiPageState _state;
 
   @override
-  Duration get position =>
-      _state._audiobookController?.globalPosition ?? Duration.zero;
+  Duration get position => Duration(
+    // 汇点：歌词模式播放时钟（进度显示）。
+    milliseconds: _state._audiobookController?.globalPosition.sinkMs ?? 0,
+  );
 
   @override
   Duration get duration =>
@@ -1400,13 +1402,13 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     // 歌词）。forceReveal（切「跟随音频」ON 触发的 snap 回中）也放行滚动。
     final bool scroll = controller.followAudio.value || forceReveal;
     final AudioCue cue = _lyricsCueList[idx];
-    _observeLyricsIllustrations(cue, controller.globalPosition);
+    // 汇点：歌词行进度（显示）与插图按位置弹出。
+    final int globalMs = controller.globalPosition.sinkMs;
+    _observeLyricsIllustrations(cue, Duration(milliseconds: globalMs));
     final int rawDurMs = cue.endMs - cue.startMs;
     final int durMs = rawDurMs > 0 ? rawDurMs : 1;
     final int posMs =
-        controller.globalPosition.inMilliseconds -
-        controller.delayMs.value -
-        controller.globalMsOfCue(cue);
+        globalMs - controller.delayMs.value - controller.globalMsOfCue(cue);
     final double fraction = (posMs / durMs).clamp(0.0, 1.0);
     final double ratePerSec = playing ? controller.speed * 1000 / durMs : 0;
     _evalLyrics(
@@ -1504,7 +1506,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           ..load(
             items,
             position: cue == null ? null : _lyricsBookPositionOfCue(cue),
-            audioPosition: ctrl?.globalPosition,
+            // 汇点：插图表按位置标记已听到的插图。
+            audioPosition: ctrl == null
+                ? null
+                : Duration(milliseconds: ctrl.globalPosition.sinkMs),
             revealed: _revealedImageKeys,
           );
     _rebuild(() => _lyricsIllustrations = illustrations);
