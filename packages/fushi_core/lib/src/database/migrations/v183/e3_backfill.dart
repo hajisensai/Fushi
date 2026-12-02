@@ -114,14 +114,9 @@ Future<int> _backfillScanIndex(FushiDatabase db, _SourceRoot source) async {
     });
   }
 
-  final QueryRow? snapshot = await db
-      .customSelect(
-        'SELECT value FROM preferences WHERE key = ?',
-        variables: <Variable<Object>>[Variable<String>(key)],
-      )
-      .getSingleOrNull();
+  final String? snapshot = await db.getPref(key);
   if (snapshot != null) {
-    final Object? decoded = _decodeJson(snapshot.read<String>('value'));
+    final Object? decoded = _decodeJson(snapshot);
     if (decoded is Map<String, dynamic>) {
       readMap(decoded['entries'], entries);
       readMap(decoded['rejected'], rejected);
@@ -129,16 +124,10 @@ Future<int> _backfillScanIndex(FushiDatabase db, _SourceRoot source) async {
     }
   }
   final String journalPrefix = '$key~';
-  final List<QueryRow> journal = await db
-      .customSelect(
-        'SELECT key, value FROM preferences '
-        'WHERE substr(key, 1, length(?1)) = ?1 ORDER BY key',
-        variables: <Variable<Object>>[Variable<String>(journalPrefix)],
-      )
-      .get();
-  for (final QueryRow row in journal) {
-    final String rel = row.read<String>('key').substring(journalPrefix.length);
-    final Object? decoded = _decodeJson(row.read<String>('value'));
+  final Map<String, String> journal = await db.getPrefsByPrefix(journalPrefix);
+  for (final MapEntry<String, String> row in journal.entries) {
+    final String rel = row.key.substring(journalPrefix.length);
+    final Object? decoded = _decodeJson(row.value);
     if (decoded is! Map<String, dynamic>) continue;
     void apply(String field, Map<String, String> into) {
       final Object? value = decoded[field];
@@ -406,20 +395,25 @@ Future<int> _insertEntry(
 /// 删掉 [snapshotKey] 与它的逐条日志（`<快照键>~…`）：`preferences` 与 `profile_settings`
 /// 两处（这族是设备本地状态，正常只在前者；后者按 z99 的口径一并清）。
 Future<void> _deleteIndexKeys(FushiDatabase db, String snapshotKey) async {
-  for (final String table in <String>['preferences', 'profile_settings']) {
-    await db.customStatement(
-      'DELETE FROM $table WHERE key = ?1 OR substr(key, 1, length(?2)) = ?2',
-      <Object>[snapshotKey, '$snapshotKey~'],
-    );
-  }
+  final Map<String, String> journal = await db.getPrefsByPrefix(
+    '$snapshotKey~',
+  );
+  await db.deletePrefs(<String>[snapshotKey, ...journal.keys]);
+  await db.customStatement(
+    'DELETE FROM profile_settings '
+    'WHERE key = ?1 OR substr(key, 1, length(?2)) = ?2',
+    <Object>[snapshotKey, '$snapshotKey~'],
+  );
 }
 
 /// `e3/retire_keys`：来源已被删掉、扫描索引键还留着的（旧版移除来源时没清干净），一并删。
 Future<void> _retireLeftoverKeys(V183SegmentContext ctx) async {
-  for (final String table in <String>['preferences', 'profile_settings']) {
-    await ctx.db.customStatement(
-      'DELETE FROM $table WHERE substr(key, 1, length(?1)) = ?1',
-      <Object>[kV182SourceScanIndexPrefix],
-    );
-  }
+  final Map<String, String> leftovers = await ctx.db.getPrefsByPrefix(
+    kV182SourceScanIndexPrefix,
+  );
+  await ctx.db.deletePrefs(leftovers.keys);
+  await ctx.db.customStatement(
+    'DELETE FROM profile_settings WHERE substr(key, 1, length(?1)) = ?1',
+    <Object>[kV182SourceScanIndexPrefix],
+  );
 }
