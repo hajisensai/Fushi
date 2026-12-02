@@ -285,11 +285,14 @@ final class ReaderProgressStore {
 /// 函数，否则报 `progressUnmarkedWriter`（额度恒为 0）；字段 / 构造函数持有落库路径一律
 /// 报。所以新写口忘了打注解写不出来，打了注解，外部对它的引用就进 `progressCommit` 的账。
 ///
-/// 写口只落这一次调用定下的东西：让出控制（`await`）之后不再读进度仓 / 会话的字段
-/// （final 也算）、静态 / 顶层变量，也不调读它们的本文件成员——否则一个长驻的写口
-/// 可以被不打注解的方法喂数据（`schedule(w) => _pending = w`），每喂一次都是没登记的
-/// 提交。数据库（`_db`）与落地广播（`_landings.add`）不在此列。规则同样在这里报
-/// `progressUnmarkedWriter`（BUG-5655 第 8 轮）。
+/// 写口只落这一次调用定下的东西：让出控制（`await`）之后不再读进度仓 / 会话实例上的
+/// 字段（final 也算，声明在父类 / mixin 里的也算）、静态 / 顶层变量，不调读它们的本文件
+/// 成员，不用 await 来的非数据库值（局部 `Completer` 的 future、参数传进来的 Future、
+/// `await for` 的元素），也不再读自己交出去过的局部量 / 形参（交给结果被丢掉的调用、
+/// tear-off、存进字段、被会离开的闭包捕获）——否则一个长驻的写口可以被不打注解的方法
+/// 喂数据（`schedule(w) => _pending = w`、`feed(w) => _waiter?.complete(w)`），每喂一次
+/// 都是没登记的提交。数据库（`_db`）与落地广播（`_landings.add`）不在此列。规则同样
+/// 在这里报 `progressUnmarkedWriter`（BUG-5655 第 8、9 轮）。
 final class ProgressWriter {
   const ProgressWriter._();
 }

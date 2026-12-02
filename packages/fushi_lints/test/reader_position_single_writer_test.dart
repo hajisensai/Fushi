@@ -736,21 +736,39 @@ class PageState {
               src,
             );
             const int kernel = '_commitInTransaction'.length;
+            // 第 9 轮判据另报：值被用到的 `await Future.value(…)`（await 来的是写口外的
+            // 输入），以及 w 被放进字段 `_lazy`（交出去）之后每一处再读 w。
+            const String escapeAwait =
+                'await Future.value(_commitInTransaction)';
+            final int lazyAwait = src.indexOf('await Future.value(\n');
             await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, escapeAwait, length: escapeAwait.length),
               t.lintAt(src, '_commitInTransaction);', length: kernel),
+              t.lint(lazyAwait, src.indexOf(';', lazyAwait) - lazyAwait),
               t.lintAt(src, '_commit(x)', length: '_commit'.length),
               t.lintAt(src, '_commit(y)', length: '_commit'.length),
+              t.lint(src.indexOf('[w].map((ReaderProgressWrite y)') + 1, 1),
               t.lintAt(
                 src,
                 '_commit(w));\n    await Future<void>.microtask',
                 length: '_commit'.length,
+              ),
+              t.lint(
+                src.indexOf('_commit(w));\n    await Future<void>.microtask') +
+                    8,
+                1,
               ),
               t.lintAt(
                 src,
                 '_commitInTransaction(w));\n    Stream',
                 length: kernel,
               ),
+              t.lint(
+                src.indexOf('_commitInTransaction(w));\n    Stream') + 21,
+                1,
+              ),
               t.lintAt(src, '_commit(w));\n    _rec', length: '_commit'.length),
+              t.lint(src.indexOf('_commit(w));\n    _rec') + 8, 1),
               t.lintAt(src, '_commitInTransaction, 1)', length: kernel),
               t.lintAt(
                 src,
@@ -758,6 +776,7 @@ class PageState {
                 length: kernel,
               ),
               t.lintAt(src, '_commit(w));\n  }', length: '_commit'.length),
+              t.lint(src.indexOf('_commit(w));\n  }') + 8, 1),
             ]);
           },
       // 进度仓只经 upsertReaderPosition 落库：表对象 / manager API 即便在写口里也报
@@ -899,6 +918,151 @@ class PageState {
               t.lintAt(src, 'r);', length: 1),
             ]);
           },
+      // 第 9 轮复审 1：进度仓状态按「是不是进度仓实例的成员」认，不按字段声明在哪个类
+      // 认。把 mutB 的两个字段挪进父类 / mixin（常见重构），同样报。
+      'store_writerLoopFedThroughInheritedState_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src =
+                '''
+${_store(extra: '''
+
+  @progressWriter
+  Future<void> pump() async {
+    while (!_closed) {
+      await Future<void>.delayed(Duration.zero);
+      final ReaderProgressWrite? w = _pending;
+      _pending = null;
+      if (w != null) await _commit(w);
+    }
+  }
+
+  void schedule(ReaderProgressWrite w) => _pending = w;
+''').replaceFirst('class Store {', 'class Store extends _Base with _Feed {')}
+class _Base {
+  bool _closed = false;
+}
+
+mixin _Feed {
+  ReaderProgressWrite? _pending;
+}
+''';
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, '_closed) {', length: '_closed'.length),
+              t.lint(src.indexOf('= _pending;') + 2, '_pending'.length),
+              t.lintAt(src, 'w != null', length: 1),
+              t.lint(src.indexOf('_commit(w);\n    }') + 8, 1),
+            ]);
+          },
+      // 第 9 轮复审 2：写口自己交出去的东西被写口外的人续上。(A) 局部 Completer 交给
+      // 字段、await 它的 future；(B) 局部容器的 tear-off 交给流；(D) 局部容器经「落地
+      // 广播」例外交出去；形参被写口自己交出去；经本文件 helper（结果被用到）交出去；
+      // 装着它的量被交出去；await 参数传进来的 Future；await for 参数流。
+      'store_writerPicksUpWhatItHandedOut_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  Completer<ReaderProgressWrite>? _waiter;
+  late final Stream<ReaderProgressWrite> _requests;
+  final List<List<ReaderProgressWrite>> _boxes = <List<ReaderProgressWrite>>[];
+
+  @progressWriter
+  Future<void> awaitLocalHandoff() async {
+    final Completer<ReaderProgressWrite> c = Completer<ReaderProgressWrite>();
+    _waiter = c;
+    final ReaderProgressWrite h = await c.future;
+    await _commit(h);
+  }
+
+  @progressWriter
+  Future<void> drainTornOff() async {
+    final List<ReaderProgressWrite> box = <ReaderProgressWrite>[];
+    _requests.listen(box.add);
+    while (true) {
+      await Future<void>.delayed(Duration.zero);
+      if (box.isNotEmpty) await _commit(box.removeLast());
+    }
+  }
+
+  @progressWriter
+  Future<void> drainPublished() async {
+    final List<ReaderProgressWrite> q = <ReaderProgressWrite>[];
+    _boxes.add(q);
+    await Future<void>.value();
+    for (final ReaderProgressWrite x in q) {
+      await _commit(x);
+    }
+  }
+
+  @progressWriter
+  Future<void> drainParam(List<ReaderProgressWrite> q) async {
+    _boxes.add(q);
+    await Future<void>.value();
+    await _commit(q.last);
+  }
+
+  bool _register(List<ReaderProgressWrite> q) {
+    _boxes.add(q);
+    return true;
+  }
+
+  @progressWriter
+  Future<void> drainRegistered() async {
+    final List<ReaderProgressWrite> q = <ReaderProgressWrite>[];
+    if (_register(q)) {
+      await Future<void>.value();
+      await _commit(q.first);
+    }
+  }
+
+  @progressWriter
+  Future<void> drainWrapped() async {
+    final List<ReaderProgressWrite> q = <ReaderProgressWrite>[];
+    final List<List<ReaderProgressWrite>> wrap = <List<ReaderProgressWrite>>[q];
+    _boxes.addAll(wrap);
+    await Future<void>.value();
+    await _commit(q[0]);
+  }
+
+  @progressWriter
+  Future<void> awaitParamFuture(Future<ReaderProgressWrite> next) async {
+    await _commit(await next);
+  }
+
+  @progressWriter
+  Future<void> awaitForParam(Stream<ReaderProgressWrite> s) async {
+    await for (final ReaderProgressWrite r in s) {
+      await _commit(r);
+    }
+  }
+
+  void feed(ReaderProgressWrite w) {
+    _waiter?.complete(w);
+    _boxes.last.add(w);
+  }
+''',
+            ).replaceFirst('import ', "import 'dart:async';\n\nimport ");
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, 'h);', length: 1),
+              t.lintAt(src, 'box.isNotEmpty', length: 'box'.length),
+              t.lintAt(src, 'box.removeLast', length: 'box'.length),
+              t.lint(src.indexOf('in q) {') + 3, 1),
+              t.lintAt(src, 'x);', length: 1),
+              t.lintAt(src, 'q.last', length: 1),
+              t.lintAt(src, 'q.first', length: 1),
+              t.lintAt(src, 'q[0]', length: 1),
+              t.lintAt(src, 'await next', length: 'await next'.length),
+              t.lintAt(src, 'r);', length: 1),
+            ]);
+          },
       // 生成器函数体由拿着 Iterable 的人推着跑，不在写口这一次调用里。
       'store_generatorWriter_reported': (ReaderProgressStoreFileTest t) async {
         final String src = _store(
@@ -960,8 +1124,10 @@ class _HoldDb extends FushiDatabase {
             ]);
           },
       // 真实进度仓的形状：让出控制之前读会话基线拼写入，之后只写基线；落地广播只往外
-      // 送；内核在库里读当前行后调本类的裁决（它只读值对象自己的字段）；事务 action
-      // 里逐条落库；附带写入是调用方给的回调。都不报。
+      // 送（连同形参 origin 交出去，之后不再读它）；内核在库里读当前行后调本类的裁决
+      // （它只读值对象自己的字段），由当前行算出的值在各分支里跨 await 用、写入在
+      // await 之后再读（都没交出去过）；事务 action 里逐条落库、把库里的结果收进局部
+      // 列表交回；附带写入是调用方给的回调、值丢掉的 await。都不报。
       'store_realShape_clean': (ReaderProgressStoreFileTest t) async {
         final String path = t.writePackageFile(
           ReaderProgressStoreFileTest.storeInPackage,
@@ -1086,11 +1252,17 @@ class Mark {
   Mark(this.stamp);
   final int stamp;
   bool same(int other) => stamp == other;
+  int note = 0;
 }
+
+/// 同 readerPositionOfRow：新建一个对象、往它的字段里抄行里的值（流进结果，不算交出去）。
+Mark markOf(int r) => Mark(0)..note = r;
+
+int _stampOf(Mark m) => markOf(m.stamp).stamp;
 
 class Landings {
   late final Stream<int> stream;
-  void add(int n) {}
+  void add(int n, Object? origin) {}
 }
 
 class Store {
@@ -1104,7 +1276,7 @@ class Store {
   Future<int> commit(
     ReaderProgressWrite w, {
     Future<void> Function()? alongside,
-  }) => _commit(w, alongside: alongside);
+  }) => _commit(w, alongside: alongside, origin: null);
 
   @progressWriter
   Future<int> commitAll(List<ReaderProgressWrite> ws) async {
@@ -1117,7 +1289,7 @@ class Store {
       return out;
     });
     for (final int n in landed) {
-      _landings.add(n);
+      _landings.add(n, null);
     }
     return landed.length;
   }
@@ -1126,11 +1298,12 @@ class Store {
   Future<int> _commit(
     ReaderProgressWrite w, {
     required Future<void> Function()? alongside,
+    required Object? origin,
   }) async {
     final int outcome = await _db.transaction<int>(
       () => _commitInTransaction(w, alongside: alongside),
     );
-    if (outcome > 0) _landings.add(outcome);
+    if (outcome > 0) _landings.add(outcome, origin);
     return outcome;
   }
 
@@ -1139,19 +1312,25 @@ class Store {
     ReaderProgressWrite w, {
     required Future<void> Function()? alongside,
   }) async {
-    final int? current = await _db.getReaderPosition('b');
+    final int? current = await _db.getReaderPosition(_book(w));
+    final Mark? currentMark = current == null ? null : Mark(current);
     switch (_decide(w, current)) {
       case 0:
-        return 0;
+        return currentMark?.stamp ?? 0;
+      case 1:
+        if (alongside != null) await alongside();
+        return _stampOf(currentMark!) + currentMark.stamp;
       default:
         await _db.upsertReaderPosition(
           const ReaderPositionsCompanion.insert(bookUid: 'b'),
         );
         if (alongside != null) await alongside();
-        final int? landed = await _db.getReaderPosition('b');
+        final int? landed = await _db.getReaderPosition(_book(w));
         return landed ?? 1;
     }
   }
+
+  static String _book(ReaderProgressWrite w) => 'b';
 
   int _decide(ReaderProgressWrite w, int? current) =>
       Mark(current ?? 0).same(_stamp(DateTime.now().millisecondsSinceEpoch))
@@ -1185,6 +1364,7 @@ class Session {
     final int outcome = await _store._commit(
       _tag(w, _base, bookUid),
       alongside: alongside,
+      origin: this,
     );
     if (outcome > 0) _base = Mark(outcome);
     return outcome;
