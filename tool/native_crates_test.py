@@ -34,6 +34,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -65,11 +66,16 @@ def clean_env(**extra: str) -> Dict[str, str]:
 
 
 def run(
-    args: List[str], cwd: Path, check: bool = True, env: Optional[Dict[str, str]] = None
+    args: List[str],
+    cwd: Path,
+    check: bool = True,
+    env: Optional[Dict[str, str]] = None,
+    stdin_text: Optional[str] = None,
 ) -> subprocess.CompletedProcess:
     return subprocess.run(
         args,
         cwd=str(cwd),
+        input=None if stdin_text is None else stdin_text.encode("utf-8"),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=check,
@@ -113,6 +119,76 @@ class RealRegistryTest(unittest.TestCase):
         for c in bound:
             for platform, entry in c.platforms.items():
                 self.assertEqual(entry.required, "always", f"{c.name}.{platform}")
+
+    def test_route_paths_carry_every_input_of_every_built_crate(self) -> None:
+        # build-multiplatform.yml's PR gate is `route-regex`: a crate input missing here is a PR that
+        # edits it and never builds the platform (native/fushi_ffi_core, a Cargo path dependency of
+        # five crates, was missing from the hand-copied iOS route).
+        crates = native_crates.load(ROOT)
+        for target in native_crates.ROUTE_TARGETS:
+            listed = native_crates.route_paths(crates, target)
+            regex = re.compile(native_crates.route_regex(listed))
+            built = [
+                c
+                for c in crates
+                if (c.server if target == "server" else target in c.platforms or target in c.build)
+            ]
+            self.assertTrue(built, target)
+            for c in built:
+                for path in (
+                    *native_crates.source_paths(crates, c),
+                    *([c.dart_package] if c.dart_package else []),
+                    *native_crates.abi_inputs(ROOT, c),
+                ):
+                    self.assertRegex(path, regex, f"{target}: {c.name} input {path}")
+                    self.assertRegex(f"{path}/x", regex, f"{target}: {c.name} input {path}")
+        ios = native_crates.route_paths(crates, "ios")
+        # Every verify_abi.sh / the umbrella's abi-verify reads the NativeCalls common export names from the
+        # shared FFI view: editing them changes every bound crate's verdict.
+        for target in native_crates.ROUTE_TARGETS:
+            self.assertIn(native_crates.FFI_COMMON_EXPORTS, native_crates.route_paths(crates, target), target)
+        self.assertIn("native/fushi_ffi_core", ios)
+        self.assertIn("native/fushi_ios_umbrella", ios)
+        self.assertNotIn("native/fushi_torrent", ios)
+        self.assertNotIn("native/fushi_web_core", native_crates.route_paths(crates, "server"))
+
+    def test_abi_inputs_are_what_abi_expected_reads(self) -> None:
+        # abi_inputs is the list CI path gates are held to; it must name every file the expected set is read
+        # from. Mutating the binding package / NativeCalls file / linked_symbols file moves the set, so each one
+        # listed is a real input, and a crate with a set but no inputs would be a gate that never fires.
+        crates = native_crates.load(ROOT)
+        bound = [c for c in crates if c.dart_package and c.abi_symbol]
+        self.assertGreaterEqual(len(bound), 7)
+        for c in bound:
+            inputs = native_crates.abi_inputs(ROOT, c)
+            self.assertIn(f"{c.dart_package}/lib", inputs, c.name)
+            # The common export names enter the set exactly when a spec in the package sets exportsPrefix.
+            uses_common = any(
+                "NativeCalls.commonSymbolsOf" in where
+                for sources in native_crates.abi_expected(ROOT, c).values()
+                for where in sources
+            )
+            self.assertEqual(native_crates.FFI_COMMON_EXPORTS in inputs, uses_common, c.name)
+            if c.linked_symbols:
+                self.assertIn(c.linked_symbols, inputs, c.name)
+            for rel in inputs:
+                self.assertTrue((ROOT / rel).exists(), f"{c.name}: {rel}")
+            listed = run([sys.executable, str(TOOL), "abi-inputs", c.name], ROOT).stdout.decode().split()
+            self.assertEqual(listed, inputs, c.name)
+        for c in crates:
+            if not (c.dart_package and c.abi_symbol):
+                self.assertEqual(native_crates.abi_inputs(ROOT, c), [], c.name)
+
+    def test_route_regex_matches_only_at_path_boundaries(self) -> None:
+        regex = re.compile(native_crates.route_regex(["native/a.b", "tool/x.py"]))
+        self.assertRegex("native/a.b/src/lib.rs", regex)
+        self.assertRegex("tool/x.py", regex)
+        self.assertNotRegex("native/a.bc/lib.rs", regex)
+        self.assertNotRegex("native/aXb/lib.rs", regex)
+        self.assertNotRegex("tool/x.pyc", regex)
+        self.assertNotRegex("sub/native/a.b/x", regex)
+        with self.assertRaises(native_crates.RegistryError):
+            native_crates.route_regex([])
 
     def test_wiring_scan_is_not_empty(self) -> None:
         scan = native_crates.scan_wiring(ROOT, native_crates.load(ROOT))
@@ -516,6 +592,327 @@ class RegistryRulesTest(FixtureTest):
         self.assertNotIn("platforms.linux.artifact", problems())
         self.write("packages/fushi_a/lib/a.dart", "String n(bool w) => w ? 'fushi_a.dll' : 'libfushi_a.so';\n")
         self.assertNotIn("never names", problems())
+
+    @staticmethod
+    def _fn(symbol: str) -> str:
+        """A NativeFn declaration of `symbol` (how every binding reaches a C function, BUG-5776)."""
+        return f"NativeFn('{symbol}', (String s) => l.lookupFunction<A, B>(s))"
+
+    def test_every_symbol_the_binding_names_is_exported_by_the_source(self) -> None:
+        # The artifact must export every NativeFn symbol under <dart_package>/lib; a name the Rust side does
+        # not export ('ffc_hash_update' as a call label, 2026-12-02) turned every artifact check red. check
+        # catches it from source, before anything is built.
+        self.registry["crates"][0]["dart_package"] = "packages/fushi_a"
+        self.registry["crates"][0]["abi_symbol"] = "fa_abi_version"
+        self.write_registry()
+        self.write("packages/fushi_a/pubspec.yaml", "name: fushi_a\n")
+        self.write(
+            "native/fushi_a/src/lib.rs",
+            "fushi_ffi_core::ffi_exports! {\n    abi_version: fa_abi_version = 1;\n    free_bytes: fa_free_bytes;\n"
+            "    free_string: fa_free_string;\n    last_error: fa_last_error;\n    kinds: status::kind_of;\n}\n"
+            "#[no_mangle]\npub unsafe extern \"C\" fn fa_hash_update(x: i32) -> i32 { x }\n"
+            "#[unsafe(no_mangle)]\n#[allow(clippy::x)]\npub extern \"C\" fn fa_hash_new() -> i32 { 0 }\n"
+            "extern \"C\" fn fa_callback(x: i32) -> i32 { x }\n",
+        )
+
+        def problems() -> str:
+            crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+            return "\n".join(native_crates._check_build_contract(self.tmp, crate))
+
+        self.write(
+            "packages/fushi_a/lib/a.dart",
+            f"// {self._fn('fa_only_in_a_comment')}\nconst spec = Spec(abiSymbol: 'fa_abi_version');\n"
+            + "".join(
+                f"final f{i} = {self._fn(n)};\n"
+                for i, n in enumerate(("fa_free_bytes", "fa_last_error", "fa_hash_update", "fa_hash_new", "fa_status_kind"))
+            ),
+        )
+        self.assertNotIn("fa_hash_update", problems())
+        self.assertNotIn("fa_hash_new", problems())
+        self.assertNotIn("fa_abi_version", problems())
+        self.assertNotIn("fa_only_in_a_comment", problems())
+        # A made-up name, and a callback that is not #[no_mangle], are not exports.
+        self.assertIn(
+            "fushi_a: packages/fushi_a/lib/a.dart names 'fa_status_kind', which native/fushi_a never exports", problems()
+        )
+        self.write("packages/fushi_a/lib/b.dart", f"final c = {self._fn('fa_callback')};\n")
+        self.assertIn("names 'fa_callback', which native/fushi_a never exports", problems())
+
+    def test_bindings_declare_every_lookup_through_native_fn(self) -> None:
+        # BUG-5776: the expected set comes only from NativeFn declarations, so a lookup it cannot see (raw, a
+        # symbol that is not a literal, a closure that resolves another name) is red at the source, and
+        # abi-expected / abi-verify refuse the incomplete set instead of passing it.
+        self._abi_fixture()
+        self.assertNotIn("NativeFn", self._problems())
+        self.assertNotIn("never exports", self._problems())
+        bad = {
+            "raw.dart": ("int r(l) => l.lookup<NativeFunction<F>>('fa_run');\n", "raw DynamicLibrary lookup outside NativeFn"),
+            "raw2.dart": ("final r = l.lookupFunction<A, B>(name);\n", "raw DynamicLibrary lookup outside NativeFn"),
+            # `lookup`'s type argument is inferred from the context: no `<` after the member.
+            "inferred.dart": (
+                "Pointer<NativeFunction<F>> m(DynamicLibrary l) => l.lookup('fa_bogus');\n",
+                "raw DynamicLibrary lookup outside NativeFn",
+            ),
+            "tearoff.dart": ("final t = l.lookup;\nfinal r = t('fa_bogus');\n", "torn-off DynamicLibrary lookup"),
+            "tearoff2.dart": (
+                "final r = NativeFn('fa_run', (String s) => resolve(l.lookupFunction, s));\n",
+                "torn-off DynamicLibrary lookup",
+            ),
+            "member.dart": ("final r = a.b.Foo.lookup('fa_bogus');\n", "raw DynamicLibrary lookup outside NativeFn"),
+            "optother.dart": (
+                "final r = NativeFn.optional('fa_run', l, (String s) => other.lookupFunction<A, B>(s));\n",
+                "NativeFn.optional probes `l`",
+            ),
+            "nonlit.dart": (
+                "const n = 'fa_run';\nfinal r = NativeFn(n, (String s) => l.lookupFunction<A, B>(s));\n",
+                "NativeFn's symbol must be a plain '<prefix>_...' string literal",
+            ),
+            "other.dart": (
+                "final r = NativeFn<D>('fa_run', (String s) => l.lookupFunction<A, B>('fa_other'));\n",
+                "must resolve the closure parameter `s`",
+            ),
+            "noclosure.dart": ("final r = NativeFn('fa_run', lookupIt);\n", "has no `(String s) => ...` lookup closure"),
+        }
+        for name, (code, message) in bad.items():
+            with self.subTest(name):
+                self._abi_fixture()
+                self.write(f"packages/fushi_a/lib/src/{name}", code)
+                self.assertIn(f"packages/fushi_a/lib/src/{name}:", self._problems())
+                self.assertIn(message, self._problems())
+                result = self.tool("abi-expected", "fushi_a", check=False)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr.decode())
+                self.write(f"packages/fushi_a/lib/src/{name}", "")
+        # Types, optional declarations, finalizer lookups and multi-line closures are all fine.
+        self._abi_fixture()
+        self.write(
+            "packages/fushi_a/lib/src/ok.dart",
+            "final NativeFn<Pointer<NativeFunction<F>>> free = NativeFn<Pointer<NativeFunction<F>>>(\n"
+            "  'fa_run',\n  (String symbol) =>\n      l.lookup<NativeFunction<F>>(symbol),\n);\n"
+            "final NativeFn<D>? opt = NativeFn.optional<D>('fa_run', l, (String s) => l.lookupFunction<A, B>(s, isLeaf: true));\n"
+            "NativeFn<D> get x => free as NativeFn<D>;\n"
+            # A static member of a type is not a DynamicLibrary lookup (fushi_music resolves hosts this way).
+            "final h = InternetAddress.lookup(host);\nfinal g = r ?? io.InternetAddress.lookup;\n",
+        )
+        self.assertNotIn("NativeFn", self._problems())
+        self.assertNotIn("DynamicLibrary lookup", self._problems())
+        self.assertNotIn("never exports", self._problems())
+
+    def test_native_calls_closure_calls_the_function_it_is_handed(self) -> None:
+        # BUG-5776: NativeCalls labels a failure with the NativeFn it is given and hands that function to the
+        # closure; a closure that ignores it calls another function under that label. The set is complete
+        # either way, so `check` reports it and abi-expected does not.
+        for code in (
+            "final r = calls.check(a, (_) => b.fn(1));\n",
+            "final r = calls.failure<D>(a, (D f) => b.fn(1));\n",
+            "final r = calls.callBytes(a, (f, out, len) {\n  return b.fn(out, len);\n});\n",
+        ):
+            with self.subTest(code):
+                self._abi_fixture()
+                self.write("packages/fushi_a/lib/src/label.dart", code)
+                self.assertIn("packages/fushi_a/lib/src/label.dart:1:", self._problems())
+                self.assertIn("must call the function it is handed", self._problems())
+                self.assertEqual(self.tool("abi-expected", "fushi_a", check=False).returncode, 0)
+        self._abi_fixture()
+        self.write(
+            "packages/fushi_a/lib/src/label.dart",
+            "final r = calls.check(a, (f) => f(1, g(2, 3)));\n"
+            "final s = calls.callJson(a, (F f, Pointer<Pointer<Uint8>> out, Pointer<Size> len) => call(f, out, len));\n"
+            "Uint8List t(NativeFn<F> fn, Invoke invoke) => calls.callBytes(fn, invoke);\n"
+            "void u(int code) => b.check(code);\n",
+        )
+        self.assertNotIn("must call the function", self._problems())
+
+    def _abi_fixture(self) -> None:
+        """fushi_a: binding package with an `exportsPrefix` spec, one linked-in upstream symbol list."""
+        self.registry["crates"][0]["dart_package"] = "packages/fushi_a"
+        self.registry["crates"][0]["abi_symbol"] = "fa_abi_version"
+        self.registry["crates"][0]["linked_symbols"] = "packages/fushi_a/lib/src/linked.dart"
+        self.write_registry()
+        self.write(
+            "packages/fushi_ffi_view/lib/src/native_call.dart",
+            "final class NativeCalls {\n  static List<String> commonSymbolsOf(String prefix) => <String>[\n"
+            "    '${prefix}_free_bytes',\n    '${prefix}_free_string',\n    '${prefix}_last_error',\n  ];\n}\n",
+        )
+        self.write("packages/fushi_a/pubspec.yaml", "name: fushi_a\n")
+        self.write(
+            "native/fushi_a/src/lib.rs",
+            "fushi_ffi_core::ffi_exports! {\n    abi_version: fa_abi_version = 1;\n    free_bytes: fa_free_bytes;\n"
+            "    free_string: fa_free_string;\n    last_error: fa_last_error;\n    kinds: status::kind_of;\n}\n"
+            "#[no_mangle]\npub extern \"C\" fn fa_run() -> i32 { 0 }\n",
+        )
+        self.write(
+            "packages/fushi_a/lib/src/spec.dart",
+            "const s = NativeLibrarySpec.rust(name: 'fushi_a', abiSymbol: 'fa_abi_version', exportsPrefix: 'fa');\n",
+        )
+        self.write("packages/fushi_a/lib/src/run.dart", f"final run = {self._fn('fa_run')};\n")
+        self.write("packages/fushi_a/lib/src/linked.dart", "const k = <String>['up_abi_version', 'up_process'];\n")
+        self.write("packages/fushi_a/lib/src/plugin/p.dart", f"final p = {self._fn('fa_run')};\n")
+
+    def _problems(self) -> str:
+        crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+        return "\n".join(native_crates._check_build_contract(self.tmp, crate))
+
+    def test_abi_expected_is_native_fns_common_exports_and_linked_symbols(self) -> None:
+        # The common exports are looked up by interpolation ('${prefix}_last_error' in fushi_ffi_view), so no
+        # binding spells them out; the per-script greps lost them and passed an artifact without fa_last_error.
+        self._abi_fixture()
+        expected = self.tool("abi-expected", "fushi_a").stdout.decode().split()
+        self.assertEqual(
+            expected,
+            ["fa_abi_version", "fa_free_bytes", "fa_free_string", "fa_last_error", "fa_run", "up_abi_version", "up_process"],
+        )
+        crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+        self.assertEqual(sorted(native_crates.abi_expected(self.tmp, crate)), expected)
+        # --without drops a directory's declarations (fushi_music's plugin bindings on iOS), nothing else.
+        self.write("packages/fushi_a/lib/src/plugin/p.dart", f"final p = {self._fn('fa_plugin_only')};\n")
+        self.assertIn("fa_plugin_only", self.tool("abi-expected", "fushi_a").stdout.decode().split())
+        self.assertNotIn(
+            "fa_plugin_only", self.tool("abi-expected", "fushi_a", "--without", "src/plugin").stdout.decode().split()
+        )
+
+    def test_abi_expected_refuses_a_collapsed_scan(self) -> None:
+        self._abi_fixture()
+        self.write(
+            "packages/fushi_a/lib/src/spec.dart",
+            "const s = NativeLibrarySpec.rust(name: 'fushi_a', abiSymbol: kAbi, exportsPrefix: 'fa');\n",
+        )
+        result = self.tool("abi-expected", "fushi_a", check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("'fa_abi_version' not found", result.stderr.decode())
+        # The common-export templates moved out of NativeCalls.commonSymbolsOf: refuse rather than drop them.
+        self._abi_fixture()
+        self.write("packages/fushi_ffi_view/lib/src/native_call.dart", "final class NativeCalls {}\n")
+        result = self.tool("abi-expected", "fushi_a", check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("NativeCalls.commonSymbolsOf", result.stderr.decode())
+
+    def test_check_and_verify_abi_hold_the_same_set(self) -> None:
+        # Review of #4792: a comment line counted for verify_abi.sh's grep but not for check (M2), and a
+        # linked prefix label ('fcp_bogus_label', M3) was invisible to check. Now both read abi_expected, and
+        # a string that is not a NativeFn symbol is no symbol at all (BUG-5776: labels come only from NativeFn).
+        self._abi_fixture()
+        self.assertNotIn("never exports", self._problems())
+        self.assertNotIn("does not register", self._problems())
+        self.write("packages/fushi_a/lib/src/doc.dart", "/// Calls 'fa_bogus_label' internally.\nvoid f() {}\n")
+        crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+        self.assertNotIn("fa_bogus_label", native_crates.abi_expected(self.tmp, crate))
+        self.assertNotIn("fa_bogus_label", self._problems())
+        self.write("packages/fushi_a/lib/src/doc.dart", "void f(c) => c.check('fa_any_string', 0);\n")
+        self.assertNotIn("fa_any_string", native_crates.abi_expected(self.tmp, crate))
+        self.write("packages/fushi_a/lib/src/doc.dart", f"final b = {self._fn('up_bogus_label')};\n")
+        self.assertIn(
+            "packages/fushi_a/lib/src/doc.dart names 'up_bogus_label', which native/fushi_a does not export and "
+            "packages/fushi_a/lib/src/linked.dart does not register",
+            self._problems(),
+        )
+        # An exportsPrefix whose common exports the crate does not define (no ffi_exports!) is caught too.
+        self.write("native/fushi_a/src/lib.rs", "#[no_mangle]\npub extern \"C\" fn fa_abi_version() -> i32 { 1 }\n")
+        self.assertIn("names 'fa_last_error', which native/fushi_a never exports", self._problems())
+
+    def test_comments_do_not_count_wherever_they_are(self) -> None:
+        # Review nit of #4792: only whole-line // comments were dropped; a block comment or a trailing comment
+        # still put its literal into the expected set (check and verify agreed, but on a name nothing loads).
+        self._abi_fixture()
+        self.write(
+            "packages/fushi_a/lib/src/doc.dart",
+            "/* 'fa_in_block' /* nested 'fa_in_nested' */ still 'fa_in_outer' */\n"
+            f"final r = {self._fn('fa_run')}; // {self._fn('fa_trailing')}\n"
+            f"final u = 'https://x/y'; final v = {self._fn('fa_after_url')};\n"
+            f"final w = r'/* raw */'; final x = 'a${{\"/*\"}}b'; final y = {self._fn('fa_after_tricky')};\n"
+            "final z = '''multi\n// 'fa_in_multiline' is string text, not a declaration\n''';\n",
+        )
+        crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+        expected = native_crates.abi_expected(self.tmp, crate)
+        for gone in ("fa_in_block", "fa_in_nested", "fa_in_outer", "fa_trailing"):
+            self.assertNotIn(gone, expected)
+        self.assertNotIn("fa_in_multiline", expected)
+        for kept in ("fa_run", "fa_after_url", "fa_after_tricky"):
+            self.assertIn(kept, expected)
+
+    def test_abi_verify_diffs_as_sets_not_by_collation(self) -> None:
+        # Review of #4792: the expected set came from Python (code point order) and the export table from the
+        # shell's `sort -u` (locale order); on macOS en_US.UTF-8 `comm -23` reported ffc_crypto_aes_cbc_*
+        # missing from a dylib that exported them. abi-verify compares sets, so no order is involved.
+        self._abi_fixture()
+        self.write(
+            "packages/fushi_a/lib/src/crypto.dart",
+            f"final a = {self._fn('fa_crypto_aes128_ctr')};\nfinal b = {self._fn('fa_crypto_aes_cbc_encrypt')};\n",
+        )
+        expected = self.tool("abi-expected", "fushi_a").stdout.decode().split()
+        self.assertLess(expected.index("fa_crypto_aes128_ctr"), expected.index("fa_crypto_aes_cbc_encrypt"))
+        # The artifact's table in a collation where '_' sorts before digits (what macOS en_US.UTF-8 does
+        # to this pair), unsorted noise and a Mach-O-style blank line included.
+        exported = ["zz_other", "fa_crypto_aes_cbc_encrypt", "fa_crypto_aes128_ctr", ""] + [
+            n for n in expected if not n.startswith("fa_crypto_")
+        ]
+        result = run(
+            [sys.executable, str(self.tmp / "tool" / "native_crates.py"), "abi-verify", "fushi_a", "--artifact", "x.dylib"],
+            self.tmp,
+            check=False,
+            stdin_text="\n".join(exported) + "\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(result.stdout.decode().strip(), str(len(expected)))
+        result = run(
+            [sys.executable, str(self.tmp / "tool" / "native_crates.py"), "abi-verify", "fushi_a", "--artifact", "x.dylib"],
+            self.tmp,
+            check=False,
+            stdin_text="\n".join(n for n in exported if n != "fa_crypto_aes_cbc_encrypt") + "\n",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            "::error title=fushi_a C ABI symbols missing::x.dylib does not export: fa_crypto_aes_cbc_encrypt",
+            result.stderr.decode(),
+        )
+        self.assertEqual(native_crates.abi_missing(["b_1", "b__"], ["b__", "b_1"]), [])
+        # --artifact is required: the error line must name what was checked.
+        self.assertEqual(self.tool("abi-verify", "fushi_a", check=False).returncode, 1)
+
+    def test_verify_abi_hands_the_export_table_to_abi_verify(self) -> None:
+        self._abi_fixture()
+        verify = "native/fushi_a/verify_abi.sh"
+        good = 'n="$(python3 tool/native_crates.py abi-verify fushi_a --artifact "$BIN" < raw)"\n'
+        self.write(verify, "# reads packages/fushi_a/lib, sort | comm -23 in a comment only\n" + good)
+        self.assertNotIn("verify_abi.sh", self._problems())
+        self.write(verify, "grep -rhoE --include='*.dart' \"'fa_[a-z_]+'\" packages/fushi_a/lib > e\n")
+        self.assertIn("verify_abi.sh must check the artifact with `tool/native_crates.py abi-verify fushi_a`", self._problems())
+        self.assertIn("verify_abi.sh reads the Dart bindings itself", self._problems())
+        self.write(verify, good + "grep -oE x packages/fushi_a/lib/x >> e\n")
+        self.assertIn("verify_abi.sh reads the Dart bindings itself", self._problems())
+        # Comparing in the shell again (the locale-collation bug), even next to abi-verify, is red.
+        for compare in (
+            'missing="$(comm -23 e x)"\n',
+            "join -v1 e x\n",
+            "diff <(sort e) <(sort x)\n",
+            "python3 tool/native_crates.py abi-expected fushi_a > e\n",
+        ):
+            self.write(verify, good + compare)
+            self.assertIn("native/fushi_a/verify_abi.sh", self._problems(), compare)
+            self.assertRegex(self._problems(), r"compares symbol lists in the shell|reads `abi-expected`")
+
+    def test_umbrella_build_hands_each_member_to_abi_verify(self) -> None:
+        rel = native_crates.IOS_UMBRELLA_BUILD
+        good = 'count="$("$py" "$SCRIPT_DIR/../../tool/native_crates.py" abi-verify "$crate" --artifact "$archive" <<< "$exported")"\n'
+        self.write(rel, good)
+        self.assertEqual(native_crates._check_umbrella_abi_script(self.tmp), [])
+        self.write(rel, good + 'missing="$(comm -23 <(echo "$expected") <(echo "$exported"))"\n')
+        self.assertIn("compares symbol lists in the shell", "\n".join(native_crates._check_umbrella_abi_script(self.tmp)))
+        self.write(rel, 'expected="$("$py" tool/native_crates.py abi-expected "$crate")"\n')
+        problems = "\n".join(native_crates._check_umbrella_abi_script(self.tmp))
+        self.assertIn("must check each member's exports with `tool/native_crates.py abi-verify`", problems)
+        self.assertIn("reads `abi-expected`", problems)
+
+    def test_linked_symbols_must_be_a_list_under_the_binding(self) -> None:
+        self._abi_fixture()
+        self.registry["crates"][0]["linked_symbols"] = "native/fushi_a/linked.dart"
+        self.write_registry()
+        self.write("native/fushi_a/linked.dart", "const k = <String>['up_process'];\n")
+        self.assertIn("fushi_a.linked_symbols: native/fushi_a/linked.dart is not a file under packages/fushi_a/lib/", self._problems())
+        self.registry["crates"][0]["linked_symbols"] = "packages/fushi_a/lib/src/linked.dart"
+        self.write_registry()
+        self.write("packages/fushi_a/lib/src/linked.dart", "const k = <String>[];\n")
+        self.assertIn("lists no C symbol", self._problems())
 
     def test_feature_without_an_artifact_check_fails_check(self) -> None:
         self.write("native/fushi_b/Cargo.toml", '[package]\nname = "fushi_b"\n\n[features]\nraw_sql = []\nid_audit = []\n')

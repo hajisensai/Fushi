@@ -39,6 +39,10 @@ on:
       # verify_abi.sh 的期望符号集（tool/native_crates.py abi-expected）也取自 Dart 绑定的 lookup 名：绑定新增符号要重新核对 .so。
       - 'packages/fushi_rwkv/**'
       # 门自己改了也要跑一遍。
+      # verify_abi.sh 交 tool/native_crates.py abi-verify 核对：登记表与它的读取实现也是判定输入
+      # （nativeVerifyAbiInputs，native_crate_registry_guard_test）。
+      - 'native/crates.json'
+      - 'tool/native_crates.py'
       - '.github/workflows/native-rwkv-gate.yml'
 
 permissions:

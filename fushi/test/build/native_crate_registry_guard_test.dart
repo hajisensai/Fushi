@@ -1480,8 +1480,9 @@ void main() {
   group('CI：native-<crate>-gate 的 paths 放行它编 / 测 / 核对的全部输入', () {
     // 门的 paths 是手写的，输入却来自两处派生（nativeCrateInputs，build-multiplatform 的平台 job 守卫
     // 用同一个实现）：源码键（`native_crates.py paths <crate>`：crate 目录、#[path] 外部源码、Cargo
-    // path 依赖如 fushi_ffi_core）与 verify_abi.sh 读的 crate 目录外文件（Dart 绑定、公共脚本及该脚本
-    // 读的 Dart 文件，如 fushi_ffi_view 的 native_call.dart）。任何一个不在 paths 里，只改它的 PR
+    // path 依赖如 fushi_ffi_core）与 verify_abi.sh 判定读的 crate 目录外文件（它交 tool/native_crates.py
+    // abi-verify 核对：登记表本身，加 `abi-inputs <crate>` 列出的绑定包 lib/、fushi_ffi_view 的
+    // native_call.dart 等）。任何一个不在 paths 里，只改它的 PR
     // 不触发这条门，缺口要等到下一次碰该 crate 的构建才暴露。
     int gates = 0;
     int verifyGates = 0;

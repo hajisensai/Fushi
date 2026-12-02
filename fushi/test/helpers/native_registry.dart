@@ -190,13 +190,16 @@ List<String> nativeCrateInputs(
   if (verifyAbi) ...nativeVerifyAbiInputs(repo, crate),
 ];
 
-/// `native/<crate>/verify_abi.sh` 读到的 crate 目录之外的文件：它经 `$SCRIPT_DIR/../…` 引用的
-/// Dart 绑定 / 公共脚本，以及这些脚本经 `$(dirname "${BASH_SOURCE[0]}")/../…` 读的文件
-/// （如 fushi_ffi_core/ffi_common_symbols.sh 读的 fushi_ffi_view native_call.dart）。
+/// `native/<crate>/verify_abi.sh` 的判定读到的 crate 目录之外的文件。
 ///
-/// 不认引用写法（`source` / `.` / `bash` 都行），只认「出现了 `../` 的行」：去注释后每一行带 `../`
-/// 的都必须解析成一条引用，解析不出来直接抛错（换了写法就红，不会把输入悄悄漏掉）；解析出来的
-/// 路径必须存在。
+/// 期望集只由 `tool/native_crates.py abi-verify <crate>` 派生（`native_crates.py check` 守着：脚本不许自己
+/// 读 Dart 绑定、不许自己求差），所以输入 = 登记表本身（[nativeRegistryFiles]）+ 它派生期望集读的文件
+/// （`native_crates.py abi-inputs <crate>`：绑定包 lib/、NativeCalls.commonSymbolsOf 所在文件、
+/// linked_symbols 文件）+ 脚本经 `$SCRIPT_DIR/../…` 另外引用的文件（及被引用的 .sh 再引用的）。
+///
+/// 后一项按行扫：去注释后每一行带 `../` 的都必须解析成一条引用，解析不出来直接抛错（换了写法就红，
+/// 不会把输入悄悄漏掉）；解析出来的路径必须存在。脚本不经 `tool/native_crates.py` 核对也抛错（那就
+/// 不知道它的期望集从哪来）。
 List<String> nativeVerifyAbiInputs(String repo, String crate) {
   final String verifyRel = 'native/$crate/verify_abi.sh';
   final List<String> out = <String>[];
@@ -238,8 +241,21 @@ List<String> nativeVerifyAbiInputs(String repo, String crate) {
   }
 
   scan(verifyRel, _verifyRelativeRef);
-  if (out.isEmpty) throw StateError('$verifyRel 没解析出任何 Dart 绑定 / 公共脚本引用');
-  return out;
+  if (!out.contains('tool/native_crates.py')) {
+    throw StateError(
+      '$verifyRel 没经 tool/native_crates.py abi-verify 核对产物，守卫不知道它的期望集读哪些文件',
+    );
+  }
+  final List<String> derived = nativeCrates(repo, <String>[
+    'abi-inputs',
+    crate,
+  ]);
+  if (derived.isEmpty) {
+    throw StateError(
+      'native_crates.py abi-inputs $crate 为空，但 $verifyRel 在核对 ABI',
+    );
+  }
+  return <String>{...out, ...nativeRegistryFiles, ...derived}.toList();
 }
 
 /// verify_abi.sh 里 `$SCRIPT_DIR/..`（或 `${SCRIPT_DIR}/..`）起头、到引号为止的引用；group(1)

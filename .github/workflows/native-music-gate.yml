@@ -29,6 +29,14 @@ on:
       - 'native/fushi_ffi_core/**'
       # #[path] 编进 fushi_music 的 crate 外源码（native/crates.json external_sources）。
       - 'native/fushi_compute/src/legacy_text.rs'
+      # verify_abi.sh 的期望集（native_crates.py abi-inputs fushi_music）：绑定包 lib/ 下的 NativeFn 声明，
+      # spec 设了 exportsPrefix 时另含 NativeCalls.commonSymbolsOf 的公共导出名。
+      - 'packages/fushi_music/lib/**'
+      - 'packages/fushi_ffi_view/lib/src/native_call.dart'
+      # verify_abi.sh 交 tool/native_crates.py abi-verify 核对：登记表与它的读取实现也是判定输入
+      # （nativeVerifyAbiInputs，native_crate_registry_guard_test）。
+      - 'native/crates.json'
+      - 'tool/native_crates.py'
       - '.github/workflows/native-music-gate.yml'
 
 permissions:

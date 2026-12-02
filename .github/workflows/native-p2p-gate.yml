@@ -28,6 +28,10 @@ on:
     paths:
       - 'native/fushi_p2p/**'
       - 'packages/fushi_p2p/**'
+      # verify_abi.sh 交 tool/native_crates.py abi-verify 核对：登记表与它的读取实现也是判定输入
+      # （nativeVerifyAbiInputs，native_crate_registry_guard_test）。
+      - 'native/crates.json'
+      - 'tool/native_crates.py'
       - '.github/workflows/native-p2p-gate.yml'
 
 permissions:

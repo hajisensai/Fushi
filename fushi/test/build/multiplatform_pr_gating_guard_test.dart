@@ -22,7 +22,8 @@ import '../helpers/native_registry.dart';
 /// package:yaml），从 changes job 的脚本里取出**真正生效的**正则与路由，用 Dart RegExp
 /// 回放（这几条正则只用 `^ $ | () [^/] \.`，ERE 与 Dart 语义一致），再对账每个平台
 /// job 正文调用到的仓库路径、它 restore 的持久库件的输入目录（names.sh），以及它编 / 核对的
-/// 原生 crate 的派生输入（nativeCrateInputs：Cargo path 依赖、verify_abi.sh 读的绑定 / 公共脚本）。
+/// 原生 crate 的派生输入（nativeCrateInputs：Cargo path 依赖、verify_abi.sh 经 native_crates.py
+/// abi-verify 读的登记表与 abi-inputs）。
 void main() {
   final File workflowFile = File(
     '../.github/workflows/build-multiplatform.yml',
@@ -511,8 +512,8 @@ void main() {
   test('每个平台 job 编 / 核对的原生 crate，其派生输入都被它的路由覆盖', () {
     // 上面两条只看得见 job 正文里写出来的路径与 names.sh 的数组。crate 的输入还有派生的一层：
     // Cargo path 依赖（compute / rwkv / music / corpus 都依赖 native/fushi_ffi_core）、#[path] 外部
-    // 源码、verify_abi.sh 读的 Dart 绑定与它 source 的公共脚本（ffi_common_symbols.sh → fushi_ffi_view
-    // 的 native_call.dart）。这些在 job 正文里一个字都没有，只改它们的 PR 却会改变该 job 编出的产物
+    // 源码、verify_abi.sh 的判定输入（它交 tool/native_crates.py abi-verify 核对：登记表本身，加
+    // `abi-inputs <crate>` 列出的绑定包 lib/、fushi_ffi_view 的 native_call.dart 等）。这些在 job 正文里一个字都没有，只改它们的 PR 却会改变该 job 编出的产物
     // 或 ABI 核对结果。所以：job 正文提到 `native/<crate>/`（编 / 测 / 核对 / restore 它）的每个登记
     // crate，都取 nativeCrateInputs（native-<crate>-gate 守卫用的同一个实现），要求路由全部覆盖。
     final Set<String> registered = nativeCrates(_repo, <String>[
