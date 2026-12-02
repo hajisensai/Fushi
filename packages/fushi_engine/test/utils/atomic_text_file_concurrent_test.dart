@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
@@ -77,8 +78,9 @@ void main() {
     final Directory cacheDir = Directory(p.join(temporary.path, 'cache'));
     MangaOcrFilePageCache cache() => MangaOcrFilePageCache(
       cacheDir: cacheDir,
-      pageNames: const <String>['p1.png'],
-      pageFiles: <File>[page],
+      pages: <MangaOcrPageFile>[
+        MangaOcrPageFile(file: page, relativeUrl: 'p1.png'),
+      ],
     );
     OcrPageResult result(int width) => OcrPageResult(
       pageIndex: 0,
@@ -98,12 +100,12 @@ void main() {
     final MangaOcrFilePageCache newJob = cache();
     await Future.wait(<Future<void>>[
       for (int i = 0; i < 6; i++) ...<Future<void>>[
-        oldJob.write('manga_ocr', result(40)),
-        newJob.write('manga_ocr', result(50)),
+        oldJob.write(0, result(40)),
+        newJob.write(0, result(50)),
       ],
     ]);
 
-    final OcrPageResult? read = await cache().read('manga_ocr', 0);
+    final OcrPageResult? read = await cache().read(0);
     expect(read, isNotNull, reason: '半截 JSON 会被当成缓存未命中');
     expect(read!.blocks, hasLength(400));
     expect(<int>[40, 50], contains(read.imageWidth));
@@ -191,8 +193,9 @@ void main() {
     final Directory cacheDir = Directory(p.join(temporary.path, 'cache'));
     MangaOcrFilePageCache cache() => MangaOcrFilePageCache(
       cacheDir: cacheDir,
-      pageNames: const <String>['p1.png'],
-      pageFiles: <File>[page],
+      pages: <MangaOcrPageFile>[
+        MangaOcrPageFile(file: page, relativeUrl: 'p1.png'),
+      ],
     );
     OcrPageResult result(int width) => OcrPageResult(
       pageIndex: 0,
@@ -210,12 +213,12 @@ void main() {
 
     final MangaOcrFilePageCache volumeJob = cache();
     final MangaOcrFilePageCache pageSession = cache();
-    await pageSession.write('manga_ocr', result(1));
+    await pageSession.write(0, result(1));
     bool writing = true;
     int hits = 0;
     Future<void> reader() async {
       while (writing) {
-        final OcrPageResult? read = await volumeJob.read('manga_ocr', 0);
+        final OcrPageResult? read = await volumeJob.read(0);
         expect(read, isNotNull);
         expect(read!.blocks, hasLength(400));
         hits += 1;
@@ -225,14 +228,14 @@ void main() {
     final Future<void> reading = reader();
     try {
       for (int i = 2; i <= 200; i++) {
-        await pageSession.write('manga_ocr', result(i));
+        await pageSession.write(0, result(i));
       }
     } finally {
       writing = false;
     }
     await reading;
     expect(hits, greaterThan(0));
-    expect((await cache().read('manga_ocr', 0))!.imageWidth, 200);
+    expect((await cache().read(0))!.imageWidth, 200);
     expect(_leftoverTemporaries(temporary), isEmpty);
   });
 
@@ -278,10 +281,11 @@ void main() {
       ..writeAsBytesSync(<int>[1, 2, 3]);
     final MangaOcrFilePageCache cache = MangaOcrFilePageCache(
       cacheDir: Directory(p.join(temporary.path, 'cache')),
-      pageNames: const <String>['p1.png'],
-      pageFiles: <File>[page],
+      pages: <MangaOcrPageFile>[
+        MangaOcrPageFile(file: page, relativeUrl: 'p1.png'),
+      ],
     );
-    expect(await cache.read('manga_ocr', 0), isNull);
+    expect(await cache.read(0), isNull);
   });
 
   test('readAtomicallyWrittenTextFileIfExists：不存在返回 null，存在返回内容', () async {

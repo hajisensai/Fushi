@@ -359,6 +359,8 @@ const Map<UpdateFeedKind, int> kUpdateNotificationBaseIds =
       UpdateFeedKind.mangaExtension: 9103,
       UpdateFeedKind.appRelease: 9104,
       UpdateFeedKind.animeExtension: 9105,
+      // 追加：不动既有值（M1 小说插件更新提醒）。
+      UpdateFeedKind.novelExtension: 9106,
     };
 
 /// 通知 id：无组 = 域固定 id；有组 = 域序号占高 4 位 + 组名 FNV-1a 哈希占低

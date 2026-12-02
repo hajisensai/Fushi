@@ -97,9 +97,6 @@ class _Collector extends CodeVisitor {
   }
 
   @override
-  void visitComment(Comment node) {}
-
-  @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
     final Element? element = node.element;
     if (element is MethodElement &&

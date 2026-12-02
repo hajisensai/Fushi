@@ -7,6 +7,7 @@ import 'package:analyzer/dart/element/type_system.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../code_visitor.dart';
+import '../syntactic_receiver.dart';
 import '../ledger/remote_json_parse.dart';
 import '../ratchet.dart';
 
@@ -767,7 +768,7 @@ final class _LazyFlow {
 
   /// 取值入口调用 [node] 里不是解析回调的部分（接收者、派生入口的普通实参）。
   void visitNonParseParts(MethodInvocation node, void Function(AstNode) visit) {
-    if (node.target case final AstNode target) visit(target);
+    if (syntacticReceiver(node) case final AstNode target) visit(target);
     for (final Argument a in node.argumentList.arguments) {
       if (!isParseArgument(node, a)) visit(a);
     }
@@ -1121,10 +1122,10 @@ final class _LazyFlow {
             ? null
             : _follow(parent, f);
       case MethodInvocation(:final SimpleIdentifier methodName):
-        if (!identical(parent.target, e)) return null;
+        if (!identical(syntacticReceiver(parent), e)) return null;
         return _receiver(parent, methodName.element, f);
       case PropertyAccess(:final SimpleIdentifier propertyName):
-        if (!identical(parent.target, e)) return null;
+        if (!identical(syntacticReceiver(parent), e)) return null;
         return _receiver(parent, propertyName.element, f);
       case PrefixedIdentifier(:final SimpleIdentifier identifier):
         if (!identical(parent.prefix, e)) return null;
@@ -2244,7 +2245,7 @@ class _Invoked extends CodeVisitor {
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    if (node.target == null) found.add(node.methodName.element);
+    if (node.realTarget == null) found.add(node.methodName.element);
     super.visitMethodInvocation(node);
   }
 
@@ -2301,7 +2302,8 @@ class _ThisUses extends CodeVisitor {
   static bool _implicitThis(SimpleIdentifier node) {
     final AstNode? p = node.parent;
     return switch (p) {
-      MethodInvocation() => !identical(p.methodName, node) || p.target == null,
+      MethodInvocation() =>
+        !identical(p.methodName, node) || p.realTarget == null,
       PropertyAccess() => !identical(p.propertyName, node),
       PrefixedIdentifier() => !identical(p.identifier, node),
       _ => true,

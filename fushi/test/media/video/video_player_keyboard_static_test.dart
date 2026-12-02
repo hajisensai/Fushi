@@ -452,7 +452,7 @@ void main() {
       // 仍不绑到裸箭头键（箭头是 time seek，TODO-090），故与既有 seek 语义不冲突。
       expect(page.contains('onSetDelay: _setDelayMs'), isTrue);
       expect(page.contains('_setDelayMs'), isTrue);
-      // 键盘默认：z = 减小字幕延迟、x = 增大（video co-active 组内无冲突）。
+      // 键盘默认：z = 减小字幕延迟、x = 增大（video 界面内无冲突）。
       expect(
         defaultHasKey(
           ShortcutAction.videoSubtitleDelayDecrease,

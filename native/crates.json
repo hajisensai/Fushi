@@ -21,6 +21,8 @@
     "host_test_lib = `flutter test` / `dart test` load it on the desktop hosts: tool/native_libs.ps1, tool/bootstrap.sh, the dist",
     "workers and .github/actions/host-test-libs build it with build.<platform> into native/<crate>/prebuilt/<host dir>/ and the",
     "tests are pointed at it through <CRATE>_LIB. <CRATE> is the crate name in upper case unless env_prefix names another prefix.",
+    "linked_symbols = a Dart file under the binding package listing the C symbols an upstream dependency crate links into",
+    "the library (source not in this repo); `tool/native_crates.py abi-expected` (what verify_abi.sh checks) includes them.",
     "Hand-written wiring that is not derived yet only shrinks: native/crates_wiring_baseline.json."
   ],
   "schema": 1,
@@ -31,6 +33,7 @@
       "server": true,
       "dart_package": "packages/fushi_compute",
       "abi_symbol": "ffc_abi_version",
+      "linked_symbols": "packages/fushi_compute/lib/src/linked_crates.dart",
       "host_test_lib": true,
       "build": {
         "windows": "build_windows_dll.ps1",

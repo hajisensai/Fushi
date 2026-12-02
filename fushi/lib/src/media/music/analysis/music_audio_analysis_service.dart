@@ -34,8 +34,10 @@ import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart'
     show appScratchDirectory;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/model_assets/app_model_assets.dart';
 
 /// 要分析的一首。
 @immutable
@@ -369,13 +371,14 @@ class MusicAudioAnalysisService {
     Future<int> Function()? backend,
     bool? desktop,
     int? threads,
-    Future<void> Function(
+    Stream<ModelDownloadEvent> Function(
       Directory dir,
       List<MusicAnalysisModelFile> files,
-      void Function(ModelDownloadEvent event) onProgress,
     )?
     download,
+    ModelAssetManager? assets,
   }) : _cacheDir = cacheDir,
+       _assets = assets ?? modelAssets,
        _modelsDir = modelsDir,
        _tempDir = tempDir,
        _engineFactory = engine,
@@ -385,10 +388,7 @@ class MusicAudioAnalysisService {
        _backend = backend ?? (ortPath == null ? _defaultBackend : _cpuBackend),
        _desktop = desktop ?? musicAnalysisIsDesktop,
        _threads = threads ?? math.max(1, Platform.numberOfProcessors ~/ 2),
-       _download =
-           download ??
-           ((Directory dir, List<MusicAnalysisModelFile> files, onProgress) =>
-               downloadMusicAnalysisModels(dir, files, onProgress: onProgress));
+       _download = download ?? downloadMusicAnalysisModels;
 
   static MusicAudioAnalysisService? _instance;
 
@@ -431,12 +431,14 @@ class MusicAudioAnalysisService {
   final Future<int> Function() _backend;
   final bool _desktop;
   final int _threads;
-  final Future<void> Function(
+  final Stream<ModelDownloadEvent> Function(
     Directory,
     List<MusicAnalysisModelFile>,
-    void Function(ModelDownloadEvent),
   )
   _download;
+
+  /// 模型安装调度（缺省全应用的 `modelAssets`）。
+  final ModelAssetManager _assets;
 
   MusicAudioAnalysisEngine? _engine;
   Future<bool>? _started;
@@ -910,52 +912,43 @@ class MusicAudioAnalysisService {
     );
   }
 
-  Future<void>? _downloading;
-
   /// 下载本平台要的模型（opt-in：只在用户点了才调）。完成后交给引擎；之后再请求的歌会补模型那几步。
-  Future<void> downloadModels() => _downloading ??= () async {
+  ///
+  /// 单飞、装完复核、进度归并、失败记录都归全应用 `modelAssets`（I4）：重复点 /
+  /// 别处同时在下只挂到同一份上，本服务只把它的快照映射成 [models]。
+  Future<void> downloadModels() async {
     final Directory dir = await _modelsDir();
+    final List<MusicAnalysisModelFile> files = requiredModels;
     _models.value = MusicAnalysisModelState(
       installed: false,
       downloading: true,
       totalBytes: requiredModelBytes,
     );
-    int done = 0;
-    String? current;
     try {
-      await _download(dir, requiredModels, (ModelDownloadEvent e) {
-        if (e.done) return;
-        if (current != e.fileName) {
-          if (current != null) {
-            done += requiredModels
-                .firstWhere((f) => f.fileName == current)
-                .expectedBytes;
-          }
-          current = e.fileName;
-        }
+      await for (final ModelAssetProgress p in _assets.ensure(
+        MusicAnalysisModelsAsset(dir: dir, files: files, download: _download),
+      )) {
         _models.value = MusicAnalysisModelState(
           installed: false,
           downloading: true,
-          receivedBytes: done + e.receivedBytes,
-          totalBytes: requiredModelBytes,
+          receivedBytes: p.receivedBytes,
+          totalBytes: p.totalBytes ?? requiredModelBytes,
         );
-      });
+      }
       _models.value = const MusicAnalysisModelState(
         installed: true,
         downloading: false,
       );
-    } on Object catch (e, st) {
-      _log('download', e, st);
+    } on Object catch (e) {
+      // 原因已由管理器记进错误日志（engineLog → ErrorLogService）。
       _models.value = MusicAnalysisModelState(
         installed: false,
         downloading: false,
         error: e.toString(),
       );
-    } finally {
-      _downloading = null;
     }
     await refreshModels();
-  }();
+  }
 
   /// 删掉模型（引擎退回只跑 DSP；已有结果里模型算的部分留着）。
   Future<void> deleteModels() async {
@@ -994,4 +987,51 @@ class MusicAudioAnalysisService {
   Future<void> dispose() async {
     await _sub?.cancel();
   }
+}
+
+/// 整首音频分析模型（本平台要的那几份）在 `ModelAssetManager` 上的 provider：就绪
+/// 判据是每份文件都在且字节数对（[musicAnalysisModelReady]），安装是
+/// [downloadMusicAnalysisModels]（测试注入替身）。
+class MusicAnalysisModelsAsset extends ModelAsset {
+  MusicAnalysisModelsAsset({
+    required this.dir,
+    required this.files,
+    required this.download,
+  });
+
+  final Directory dir;
+  final List<MusicAnalysisModelFile> files;
+  final Stream<ModelDownloadEvent> Function(
+    Directory dir,
+    List<MusicAnalysisModelFile> files,
+  )
+  download;
+
+  /// 单飞键：一个模型版本一个目录。
+  @override
+  String get id => 'music-analysis:$kMusicAnalysisModelsVersion';
+
+  @override
+  Future<ModelAssetReadiness> readiness() async => ModelAssetReadiness(
+    ready: files.every(
+      (MusicAnalysisModelFile f) => musicAnalysisModelReady(dir, f),
+    ),
+    totalBytes: files.fold<int>(
+      0,
+      (int sum, MusicAnalysisModelFile f) => sum + f.expectedBytes,
+    ),
+  );
+
+  /// 取消订阅即取消下载：[downloadMusicAnalysisModels] 的取消要等下载体关掉连接
+  /// 才返回，管理器据此等旧写者退出后再放出单飞键。
+  @override
+  @visibleForOverriding
+  Stream<ModelAssetItemProgress> install() => download(dir, files)
+      .where((ModelDownloadEvent e) => !e.done)
+      .map(
+        (ModelDownloadEvent e) => ModelAssetItemProgress(
+          item: e.fileName,
+          receivedBytes: e.receivedBytes,
+        ),
+      );
 }

@@ -7,6 +7,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 用户请求：一个键把 Fushi 主窗置顶并直接显示查词页
 /// （[ShortcutAction.globalExternalOpenLookupPage]）。
@@ -110,10 +111,9 @@ void main() {
             .keyboardBindings
             .first;
         expect(
-          registry.hasKeyboardConflict(
-            ShortcutScope.globalExternal,
+          registry.findConflict(
+            ShortcutAction.globalExternalOpenLookupPage,
             binding,
-            exclude: ShortcutAction.globalExternalOpenLookupPage,
           ),
           isNull,
           reason: '$platform 上默认键与 globalExternal 组内其它动作撞键了',
@@ -136,17 +136,13 @@ void main() {
           .first;
 
       expect(
-        registry.hasKeyboardConflict(
-          ShortcutScope.reader,
-          osHotKey,
-          exclude: ShortcutAction.readerPageForward,
-        ),
+        registry.findConflict(ShortcutAction.readerPageForward, osHotKey),
         ShortcutAction.globalExternalOpenLookupPage,
         reason: 'reader 的键撞上全系统级 OS 热键时必须能被检测到',
       );
     });
 
-    test('反向不报：OS 热键自己改键时只扫自己（抢占是单向的）', () {
+    test('反向也报：OS 热键改成页面已占的键时同样报冲突（冲突是一对绑定的性质）', () {
       final FushiShortcutRegistry registry = FushiShortcutRegistry();
       registry.loadDefaults(TargetPlatform.windows);
       final InputBinding readerKey = registry
@@ -155,15 +151,14 @@ void main() {
           .first;
 
       expect(
-        registry.hasKeyboardConflict(
-          ShortcutScope.globalExternal,
+        registry.findConflict(
+          ShortcutAction.globalExternalOpenLookupPage,
           readerKey,
-          exclude: ShortcutAction.globalExternalOpenLookupPage,
         ),
-        isNull,
+        isNotNull,
         reason:
-            'OS 热键抢的是页面的键，不是反过来；报成双向会让 globalExternal '
-            '几乎绑什么都提示冲突',
+            'OS 热键吞掉的是页面那条键：改热键时不报，用户只会发现阅读器的'
+            '这个键从此没反应了',
       );
     });
   });

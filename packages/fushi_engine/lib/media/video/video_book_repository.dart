@@ -37,7 +37,6 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
         videoRemotePositionPrefKey,
         videoRemoteSecondaryDelayAtPrefKey,
         videoRemoteSecondaryDelayPrefKey;
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 
@@ -206,9 +205,6 @@ class VideoBookRepository {
         // 过 cleanImportedTitle）：活动行的标题快照不带文件名残留的 CRC / 扩展名。
         title: cleanImportedTitle(title),
         mediaKey: bookUid,
-        dateKey: FushiTimeFormat.dayKey(
-          DateTime.fromMillisecondsSinceEpoch(nowMs),
-        ),
         timestampMs: nowMs,
       );
     } catch (e) {

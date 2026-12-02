@@ -98,8 +98,18 @@ void main() {
       isEmpty,
     );
     expect(
+      // 偏移倒退：原生返回 INVALID_ARGUMENT，经 NativeCalls.check 抛 NativeCallException（#4727）。
       () => StudyCharsNative.instance.prefixTotals(text, const <int>[5, 2]),
-      throwsA(isA<ContractError>()),
+      throwsA(
+        isA<ContractError>().having(
+          (ContractError e) => '${e.message}',
+          'message',
+          allOf(
+            contains('ffc_parse_study_char_prefixes'),
+            contains('invalid argument'),
+          ),
+        ),
+      ),
     );
   });
 

@@ -110,6 +110,7 @@ import 'package:fushi_engine/media/library_scan/source_file_system.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart'
     show LibraryPruneReport;
 import 'package:fushi_engine/media/video/stream_video_spec.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/media/video/video_library_import.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart'
@@ -531,7 +532,7 @@ class _MangaSourceIdentity {
     }
     final List<SourceFileEntry> out = <SourceFileEntry>[];
     for (int i = lo; i < files.length; i++) {
-      if (!files[i].path.startsWith(prefix)) break;
+      if (slashPathUnder(dir, files[i].path) == null) break;
       out.add(files[i]);
     }
     return out;
@@ -1148,9 +1149,7 @@ bool isSourceScanJunkPath(
 }) {
   String norm(String value) => value.replaceAll(r'\', '/');
   final String root = norm(scanRoot);
-  String rel = norm(path);
-  final String prefix = root.endsWith('/') ? root : '$root/';
-  if (rel.startsWith(prefix)) rel = rel.substring(prefix.length);
+  final String rel = slashPathUnder(root, norm(path)) ?? norm(path);
   final List<String> segments = rel
       .split('/')
       .where((String s) => s.isNotEmpty)
@@ -3038,8 +3037,8 @@ class SourceLibraryScanner {
     final Directory persistDir = await AudiobookStorage.ensurePersistDir(
       bookKey,
     );
-    final String persistRoot = p.canonicalize(persistDir.path);
-    bool managed(String path) => p.isWithin(persistRoot, p.canonicalize(path));
+    final PathContainment persistRoot = PathContainment.local(persistDir.path);
+    bool managed(String path) => persistRoot.contains(path);
     if ((alignmentMissing && !managed(alignment)) ||
         <String>[
           for (int i = 0; i < stored.length; i++)
@@ -3625,15 +3624,15 @@ class SourceLibraryScanner {
     final String prefix = parentDir.endsWith('/') ? parentDir : '$parentDir/';
     final Map<String, String> remoteByRel = <String, String>{};
     for (final SourceFileEntry e in remoteFiles) {
-      if (e.isDirectory || !e.path.startsWith(prefix)) continue;
+      final String? rest = slashPathUnder(parentDir, e.path);
+      if (e.isDirectory || rest == null) continue;
       // 段不再解码：[SourceFileEntry.path] 进到这里时**已经是解码态**——WebDAV
       // 的 PROPFIND href 在 webdav_ops.dart 里就 `Uri.decodeFull` 过了，SFTP/FTP
       // 路径本就不是百分号编码。再解一次会踩两个坑：真名含 `%`（`50% off.jpg`）
       // 时 `Uri.decodeComponent` 抛 ArgumentError（当时这里还没有逐卷兜底，整个
       // 来源的扫描当场中止）；真名是 `A%20B.jpg` 时被解成 `A B.jpg`，与下面按
       // payload.url 查表的键对不上，抛 `Missing manga page image`。
-      final List<String> segs = e.path
-          .substring(prefix.length)
+      final List<String> segs = rest
           .split('/')
           .where((String s) => s.isNotEmpty)
           .toList();
@@ -3675,7 +3674,7 @@ class SourceLibraryScanner {
             .split(RegExp(r'[\\/]+'))
             .where((String s) => s.isNotEmpty)
             .toList();
-        if (segs.isEmpty || segs.contains('..')) {
+        if (segs.isEmpty || hasParentSegment(page.url)) {
           throw MangaImportException('Invalid manga page path: ${page.url}');
         }
         final String rel = joinMokuroPageRoot(pageRoot, segs.join('/'));
@@ -3879,9 +3878,9 @@ class SourceLibraryScanner {
     Directory destRoot, {
     Set<String> extensions = kMangaImageExtensions,
   }) async {
-    final String prefix = remoteDir.endsWith('/') ? remoteDir : '$remoteDir/';
     for (final SourceFileEntry e in await id.filesUnder(fs, remoteDir)) {
-      if (e.isDirectory || !e.path.startsWith(prefix)) continue;
+      final String? rest = slashPathUnder(remoteDir, e.path);
+      if (e.isDirectory || rest == null) continue;
       if (!extensions.contains(p.extension(e.name).toLowerCase())) {
         continue;
       }
@@ -3895,13 +3894,12 @@ class SourceLibraryScanner {
       )) {
         continue;
       }
-      final List<String> segs = e.path
-          .substring(prefix.length)
+      final List<String> segs = rest
           .split('/')
           .where((String s) => s.isNotEmpty)
           .toList();
       if (segs.isEmpty) continue;
-      if (segs.contains('..') || segs.contains('.')) {
+      if (hasParentSegment(rest) || segs.contains('.')) {
         throw MangaImportException('Invalid manga page path: ${e.path}');
       }
       if (segs.sublist(0, segs.length - 1).contains(kMangaOcrOutDirName)) {

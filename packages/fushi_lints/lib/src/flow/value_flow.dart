@@ -161,10 +161,10 @@ final class _Expansion {
           expand(c.expression, out, seen);
         }
         return;
-      case PropertyAccess(target: final Expression target)
-          when unwrapValue(target) is RecordLiteral:
+      case PropertyAccess(:final Expression realTarget)
+          when unwrapValue(realTarget) is RecordLiteral:
         final Expression? field = _recordField(
-          unwrapValue(target) as RecordLiteral,
+          unwrapValue(realTarget) as RecordLiteral,
           x.propertyName.name,
         );
         if (field != null) {
@@ -317,7 +317,7 @@ PropertyInducingElement? selfStoredRead(Expression x) {
 Expression? selfReceiverOrNull(Expression x) {
   final Expression? receiver = switch (x) {
     PrefixedIdentifier() => x.prefix,
-    PropertyAccess() => x.target,
+    PropertyAccess() => x.realTarget,
     _ => null,
   };
   if (receiver == null ||
@@ -364,7 +364,7 @@ Expression? _listenedStream(AstNode node) {
       !identical(list.arguments.first, node)) {
     return null;
   }
-  final Expression? target = call.target;
+  final Expression? target = call.realTarget;
   return target != null && _isStream(target.staticType) ? target : null;
 }
 

@@ -165,6 +165,7 @@ void main() {
     expect(r.single.score, <double>[1]);
   });
 
+  // 失败只经 NativeCalls 判定（#4727）：非法参数按调用契约定性成带真实符号名与原因的 ContractError。
   test('非法输入返回错误码 → ContractError（不崩）', () {
     expect(
       () => text.match(
@@ -178,7 +179,13 @@ void main() {
         threshold: 0.8,
         startMinRemainingRatio: 0.5,
       ),
-      throwsA(isA<ContractError>()),
+      throwsA(
+        isA<ContractError>().having(
+          (ContractError e) => '${e.message}',
+          'message',
+          allOf(contains('ffc_text_cue_match'), contains('invalid argument')),
+        ),
+      ),
     );
   });
 }

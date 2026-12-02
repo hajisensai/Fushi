@@ -123,12 +123,6 @@ abstract final class PreferencesViaPrefsCore {
       _migration,
     ),
     Allowance(
-      'fushi/lib/floating_dict_main.dart',
-      readyCheck,
-      1,
-      '悬浮词典 engine 的根组件：初始化完成前只画加载态',
-    ),
-    Allowance(
       'fushi/lib/main.dart',
       readyCheck,
       17,
