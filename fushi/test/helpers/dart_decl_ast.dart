@@ -21,6 +21,7 @@ import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart' show fail;
 
@@ -288,3 +289,77 @@ bool hasAssignment(AstNode scope, String target, String value) =>
 int countExpressions(AstNode scope, String expression) => nodesOf<Expression>(
   scope,
 ).where((Expression e) => sameCode(e.toSource(), expression)).length;
+
+/// [call]（`f(...)`、`T.ctor(...)`、`new T(...)`）的命名实参：名字 → 表达式。
+/// [call] 不是调用就 `fail`。
+Map<String, Expression> namedArgumentsOf(Expression call) {
+  final ArgumentList args = switch (call) {
+    MethodInvocation() => call.argumentList,
+    InstanceCreationExpression() => call.argumentList,
+    FunctionExpressionInvocation() => call.argumentList,
+    _ => fail('`${call.toSource()}` 不是调用（${call.runtimeType}）'),
+  };
+  return <String, Expression>{
+    for (final Argument a in args.arguments)
+      if (a is NamedArgument) a.name.lexeme: a.argumentExpression,
+  };
+}
+
+/// [scope] 子树里那个**唯一**的命名实参 `label:` 的值；没有或多处一律 `fail`。
+Expression namedArgumentIn(AstNode scope, String label) {
+  final List<NamedArgument> found = <NamedArgument>[
+    for (final NamedArgument a in nodesOf<NamedArgument>(scope))
+      if (a.name.lexeme == label) a,
+  ];
+  if (found.length != 1) {
+    fail('命名实参 `$label:` 应恰有 1 处，实际 ${found.length} 处');
+  }
+  return found.single.argumentExpression;
+}
+
+/// [scope] 子树里那个**唯一**名为 [name] 的变量的初值；没有、没有初值或多处一律
+/// `fail`（[DartSource.initializer] 的子树版，用于方法体里的局部量）。
+Expression variableInitializerIn(AstNode scope, String name) {
+  final List<VariableDeclaration> found = <VariableDeclaration>[
+    for (final VariableDeclaration v in nodesOf<VariableDeclaration>(scope))
+      if (v.name.lexeme == name) v,
+  ];
+  if (found.length != 1) {
+    fail('变量 $name 应恰有 1 处声明，实际 ${found.length} 处');
+  }
+  final Expression? init = found.single.initializer;
+  if (init == null) fail('变量 $name 没有初值');
+  return init;
+}
+
+/// [scope] 子树里出现的全部标识符名（`A.b` 两段都算）。注释不是 AST 节点，不算。
+Set<String> identifiersIn(AstNode scope) => <String>{
+  for (final SimpleIdentifier i in nodesOf<SimpleIdentifier>(scope)) i.name,
+};
+
+/// 只由数字字面量、`+ - * /`、括号与一元负号组成的常量表达式的值（如 `40`、`5.0`、
+/// `48 * 1024 * 1024`）。含标识符 / 调用等别的成分一律 `fail`：守卫要钉的是字面量
+/// 初值，不替生产代码做常量传播。
+num numericValue(Expression e) => switch (e) {
+  IntegerLiteral(:final int? value) when value != null => value,
+  DoubleLiteral(:final double value) => value,
+  ParenthesizedExpression(:final Expression expression) => numericValue(
+    expression,
+  ),
+  PrefixExpression(:final Token operator, :final Expression operand)
+      when operator.lexeme == '-' =>
+    -numericValue(operand),
+  BinaryExpression(
+    :final Expression leftOperand,
+    :final Token operator,
+    :final Expression rightOperand,
+  ) =>
+    switch (operator.lexeme) {
+      '+' => numericValue(leftOperand) + numericValue(rightOperand),
+      '-' => numericValue(leftOperand) - numericValue(rightOperand),
+      '*' => numericValue(leftOperand) * numericValue(rightOperand),
+      '/' => numericValue(leftOperand) / numericValue(rightOperand),
+      _ => fail('`${e.toSource()}` 含不支持的运算符 ${operator.lexeme}'),
+    },
+  _ => fail('`${e.toSource()}` 不是数字字面量常量表达式'),
+};

@@ -21,11 +21,10 @@ import 'package:flutter_test/flutter_test.dart';
 /// 返回的体已掩掉注释）。
 ///
 /// 判据：`test/` 下 `RegExp(...)` 的首个实参是字符串字面量（含插值：插值按源码原样拼进
-/// 判定文本），且含下面任一形态——
-/// - 抓花括号体：`\{` 后紧跟捕获组，组里以惰性任意（`.*?`、`[\s\S]*?`）或「非右花括号」
-///   字符类（`[^}]`）打头；
-/// - 抓声明初值 / 箭头体：`=` 或 `=>`（可隔空白）后紧跟一个捕获组、组后（可隔空白）就是
-///   `;`，如 `=\s*([^;]+);`、`=>\s*([^;]+);`、`= ([0-9_*\s]+);`。
+/// 判定文本），且 `=` / `=>` / `\{`（可隔空白）后紧跟一个捕获组（详见
+/// [capturesDeclarationBody]）。判据在正则的**词元**上做、组边界按括号配对找，不再用
+/// 「匹配捕获组形状」的正则去判（那样 `(\d+(?:\.\d+)?)` 这种组里套组、`=\s*([\d.]+)`
+/// 写到结尾、`(\d+) \* 1024;` 组后不直接是 `;`、`\{([^{}]*)` 都会漏，复审 #4785 实测）。
 ///
 /// 只管**捕获**（取出体 / 初值再断言）；`(?:...)` 非捕获的整句匹配不在此列。
 ///
@@ -36,7 +35,16 @@ import 'package:flutter_test/flutter_test.dart';
 /// 按正则逐条豁免、不按文件整体豁免：同一文件里扫 Dart 的那条照样要改。新增条目必须属于
 /// 这三类之一。
 const Map<String, Map<String, String>> _nonDart = <String, Map<String, String>>{
+  'test/build/apple_pods_offline_guard_test.dart': <String, String>{
+    r'^    - UniversalDetector2 \(= ([^)]+)\)': 'Podfile.lock',
+  },
+  'test/build/apple_widgets_signing_guard_test.dart': <String, String>{
+    r'/\* (\w+) \*/ = \{\n\s+isa = XCBuildConfiguration;\n\s+baseConfigurationReference = \w+ /\* FushiWidgets\.xcconfig \*/;\n\s+buildSettings = \{\n([\s\S]*?)\n\s+\};\n\s+name = \1;':
+        'Xcode pbxproj',
+  },
   'test/build/ffi_status_parity_guard_test.dart': <String, String>{
+    r'^\s*([A-Z_0-9]+)\s*=\s*(-?\d+)\s*=>\s*"([^"]*)"\s*;':
+        'Rust（crate_status! 宏）',
     r'pub const ([A-Z_0-9]+): i32 = (-?\d+);': 'Rust（ffi_core status 常量）',
   },
   'test/build/gal_hook_toolbar_tooltip_guard_test.dart': <String, String>{
@@ -108,12 +116,18 @@ const Map<String, Map<String, String>> _nonDart = <String, Map<String, String>>{
       },
   'test/floating_ball/system_floating_ball_native_guard_test.dart':
       <String, String>{
+        r'static final float $name = ([\d.]+)f;': 'Java（Android 悬浮球服务）',
         r'static final int $name = (\d+);': 'Java（Android 悬浮球服务）',
       },
   'test/lookup/browser_extension_shadow_alignment_guard_test.dart':
       <String, String>{
         r'html\s*,\s*body\s*\{([^}]*)\}': 'CSS',
         r':where\(#entries-container\)\s*\{([^}]*)\}': 'CSS',
+      },
+  'test/lookup/gal_lookup_provider_allowlist_parity_test.dart':
+      <String, String>{
+        r'constexpr uint32_t (kLookupGeometryProvider\w+) = (\d+)u;':
+            'C++ 头文件（galgame hook）',
       },
   'test/lookup/global_lookup_media_resolve_test.dart': <String, String>{
     r'regs\[\]\s*=\s*\{([^}]*)\}': 'C++（runner 寄存器表）',
@@ -123,6 +137,9 @@ const Map<String, Map<String, String>> _nonDart = <String, Map<String, String>>{
         r'\.clip-cue\s*\{([^}]*)\}': 'CSS',
         r'\.clip-cue\.current\s*\{([^}]*)\}': 'CSS',
       },
+  'test/media/audiobook/lyrics_mode_feedback_batch_test.dart': <String, String>{
+    r'([^{}]+)\{([^{}]*)\}': 'CSS（歌词文档）',
+  },
   'test/media/audiobook/lyrics_past_dim_hover_css_test.dart': <String, String>{
     r'([^{}\n]*body\.ly-past-dim[^{}\n]*\.cue[^{}\n]*)\{([^}]*)\}': 'CSS',
   },
@@ -136,8 +153,18 @@ const Map<String, Map<String, String>> _nonDart = <String, Map<String, String>>{
   'test/media/manga/manga_reader_transforms_js_test.dart': <String, String>{
     r'var SPREAD_GUTTER = (true|false);': 'JS（漫画阅读器脚本）',
   },
+  'test/media/manga/mihon_image_pool_width_guard_test.dart': <String, String>{
+    r'const val $name\s*=\s*(\d+)\b': 'Kotlin（Mihon 宿主）',
+  },
   'test/media/video/subtitle_capture_align_test.dart': <String, String>{
     r'AUTO_MIN_CAPTURED_MS = (\d+);': 'JS（浏览器扩展）',
+  },
+  'test/mining/gal_audio_degrade_track_test.dart': <String, String>{
+    r'kRingSeconds\s*=\s*(\d+)': 'C++（Windows runner loopback 采集）',
+  },
+  'test/mining/gal_voice_pairing_window_parity_test.dart': <String, String>{
+    r'kKirikiriFollowingTextWindowMs\s*=\s*(\d+)':
+        'C++ 头文件（voice_resource_pairing.h）',
   },
   'test/mining/netflix_bug2170_intro_overlay_gate_test.dart': <String, String>{
     r'const kNfIntroOverlaySec = (\d+);': 'JS（浏览器扩展）',
@@ -147,11 +174,14 @@ const Map<String, Map<String, String>> _nonDart = <String, Map<String, String>>{
   'test/models/preference_keys_guard_test.dart': <String, String>{
     r'\bString\s+(?:get\s+)?(\w+)\s*(?:\([^)]*\))?\s*=>\s*([^;]+);':
         'Dart 全库扫描器（DynamicPrefKeyScanner，扫的是 maskComments 后的文本）；AST 化见 BUG-5762',
-    r'\$\{([^}]*)\}|\$([A-Za-z_]\w*)':
-        'Dart 全库扫描器（DynamicPrefKeyScanner，扫的是 maskComments 后的文本）；AST 化见 BUG-5762',
     r'\bString\s+${RegExp.escape(name)}\s*=\s*([^;]+);':
         'Dart 全库扫描器（DynamicPrefKeyScanner，扫的是 maskComments 后的文本）；AST 化见 BUG-5762',
   },
+  'test/native/linux_gamescope_overlay_guard_static_test.dart':
+      <String, String>{
+        r'constexpr uint32_t $name = (0x[0-9A-Fa-f]+)u;':
+            'C++（Linux gamescope overlay）',
+      },
   'test/pages/dictionary_popup_push_dedup_test.dart': <String, String>{
     r'window\.__fushiRenderToken = (\d+);': 'JS（弹窗脚本）',
   },
@@ -162,6 +192,9 @@ const Map<String, Map<String, String>> _nonDart = <String, Map<String, String>>{
     r':where\([^)]*\bglossary-group\b[^)]*\)\s*\.ruby-rt\s+rt\s*\{([^}]*)\}':
         'CSS',
     r':where\([^)]*\bglossary-group\b[^)]*\)\s*\.ruby-rt\s*\{([^}]*)\}': 'CSS',
+  },
+  'test/pages/popup_dict_unified_style_test.dart': <String, String>{
+    r'([^{}]+)\{([^{}]*)\}': 'CSS',
   },
   'test/pages/popup_glossary_dark_inline_bg_guard_test.dart': <String, String>{
     r'html\[data-theme="dark"\][^{]*\[class\^="gloss-sc-"\]\[style\*="background"\]\s*\{([^}]*)\}':
@@ -210,12 +243,19 @@ const Map<String, Map<String, String>> _nonDart = <String, Map<String, String>>{
         'CSS',
   },
   'test/pages/popup_ruby_single_scale_guard_test.dart': <String, String>{
+    r'([^{}]+)\{([^{}]*)\}': 'CSS',
     r':where\([^)]*\bglossary-group\b[^)]*,[^)]*\bglossary-content\b[^)]*\)\s*${RegExp.escape(selector)}\s*\{([^}]*)\}':
         'CSS',
   },
   'test/platform/exit_watchdog_runner_wait_guard_test.dart': <String, String>{
     r'constexpr\s+\w+\s+kPreviousInstanceWaitMs\s*=\s*(\d+)\s*;':
         'C++（Windows runner）',
+  },
+  'test/platform/home_widgets/apple_widget_contract_test.dart':
+      <String, String>{r'static let currentVersion = (\d+)': 'Swift（小组件）'},
+  'test/reader/audiobook_highlight_style_test.dart': <String, String>{
+    r'(?:^|\n)\.fushi-active \{([^{}]*)\}': 'CSS',
+    r'([^{}]+)\{([^{}]*)\}': 'CSS',
   },
   'test/reader/highlight_lanes_test.dart': <String, String>{
     r'var LANE_EM = ([0-9.]+);': 'JS（阅读器选区脚本）',
@@ -225,6 +265,15 @@ const Map<String, Map<String, String>> _nonDart = <String, Map<String, String>>{
   },
   'test/reader/popup_dict_card_guard_test.dart': <String, String>{
     r'\.gloss-image-scroll\s*\{([^}]*)\}': 'CSS',
+  },
+  'test/reader/popup_wheel_scroll_asset_test.dart': <String, String>{
+    r'const\s+$name\s*=\s*([0-9]+(?:\.[0-9]+)?);': 'JS（popup.js）',
+  },
+  'test/reader/reader_content_styles_test.dart': <String, String>{
+    r'([^{}]+)\{([^{}]*)\}': 'CSS',
+  },
+  'test/reader/reader_text_justify_bug3484_test.dart': <String, String>{
+    r'(?:^|\n)body \{\n([\s\S]*?)\n\}': 'CSS',
   },
   'test/reader/vertical_ruby_line_box_contain_guard_test.dart':
       <String, String>{
@@ -237,20 +286,39 @@ const Map<String, Map<String, String>> _nonDart = <String, Map<String, String>>{
   'test/srs/srs_card_clamp_toggle_test.dart': <String, String>{
     r'(^|\n)${RegExp.escape(selector)} \{([^}]*)\}': 'CSS',
   },
+  'test/srs/srs_fushi_card_template_test.dart': <String, String>{
+    r'([^{}]+)\{([^{}]*)\}': 'CSS',
+  },
   'test/startup/startup_stall_deadline_test.dart': <String, String>{
     r'kStartupRevealDeadlineMs = (\d+);': 'C++ 头文件（startup_reveal_policy.h）',
+  },
+  'test/tools/agent_docs_relative_links_guard_test.dart': <String, String>{
+    r'^\s*path\s*=\s*(.+?)\s*$': 'INI（子模块清单 .gitmodules）',
+  },
+  'test/tools/ffmpeg_unified_mobile_guard_test.dart': <String, String>{
+    r'^\s*s\.libraries\s*=\s*(.+)$': 'Ruby（iOS podspec）',
   },
   'test/tools/gal_hook_overlay_buttons_guard_test.dart': <String, String>{
     r'$countName\s*=\s*(\d+)\s*;': 'C++（hook 工具栏）',
   },
   'test/tools/gal_overlay_shift_hover_pin_guard_test.dart': <String, String>{
+    r'kHookTextButtonGapDip = ([\d.]+)f;': 'C++ 头文件（hook 工具栏）',
+    r'kHookTextButtonSizeDip = ([\d.]+)f;': 'C++ 头文件（hook 工具栏）',
+    r'kHookTextMinStripWidthDip = ([\d.]+)f;': 'C++ 头文件（hook 工具栏）',
     r'kGalHookSlotCount\s*=\s*(\d+)\s*;': 'C++ 头文件（hook 工具栏）',
     r'kAudiobookSlotCount\s*=\s*(\d+)\s*;': 'C++ 头文件（hook 工具栏）',
   },
+  'test/tools/hook_overlay_hittest_alpha_floor_guard_test.dart':
+      <String, String>{
+        r'constexpr\s+uint32_t\s+kHookTextMinCatchAlpha\s*=\s*(\d+)':
+            'C++（hook 覆盖层命中）',
+      },
   'test/tools/onnxruntime_apple_gate_guard_test.dart': <String, String>{
     r'$key = ([^;]+);': 'Xcode pbxproj',
   },
   'test/tools/voice_hook_ipc_contract_test.dart': <String, String>{
+    r'constexpr uint32_t kLookupBitmapBytes = (\d+)u \* 1024u \* 1024u;':
+        'C++ 头文件（voice hook IPC）',
     r'constexpr uint32_t kSharedVersion = (\d+);': 'C++ 头文件（voice hook IPC）',
   },
   'test/widgets/wgc_pump_interval_guard_test.dart': <String, String>{
@@ -259,18 +327,107 @@ const Map<String, Map<String, String>> _nonDart = <String, Map<String, String>>{
   },
 };
 
-final RegExp _braceBodyCapture = RegExp(
-  r'\\\{\((?:\.\*\?|\[\\s\\S\]\*\?|\[\^\}\])',
-);
+/// 正则原文切成词元：转义（`\x`）、字符类（`[...]`，含 `[^...]`）、其余单字符。
+/// 括号配对、「锚点后是不是捕获组」都在词元上判，转义的 `\(` 与字符类里的 `(` / `)`
+/// 不会被当成组边界。
+List<String> _regexTokens(String pattern) {
+  final List<String> tokens = <String>[];
+  int i = 0;
+  while (i < pattern.length) {
+    final String c = pattern[i];
+    if (c == r'\' && i + 1 < pattern.length) {
+      tokens.add(pattern.substring(i, i + 2));
+      i += 2;
+    } else if (c == '[') {
+      int j = i + 1;
+      if (j < pattern.length && pattern[j] == '^') j++;
+      while (j < pattern.length && pattern[j] != ']') {
+        if (pattern[j] == r'\') j++;
+        j++;
+      }
+      final int end = j < pattern.length ? j + 1 : pattern.length;
+      tokens.add(pattern.substring(i, end));
+      i = end;
+    } else {
+      tokens.add(c);
+      i++;
+    }
+  }
+  return tokens;
+}
 
-final RegExp _initializerCapture = RegExp(
-  r'=>?(?:\\s[*+?]?| )*\((?!\?)[^)]*\)(?:\\s[*+?]?| )*;',
-);
+/// 锚点与捕获组之间允许隔开的空白词元（后面可带 `* + ?` 量词）。
+const Set<String> _gapTokens = <String>{' ', r'\s', r'\n', r'\t', r'\r'};
 
-/// [pattern] 是「正则抓声明体 / 初值」的写法。
-bool capturesDeclarationBody(String pattern) =>
-    _braceBodyCapture.hasMatch(pattern) ||
-    _initializerCapture.hasMatch(pattern);
+/// 能跨过空白 / 任意字符的词元：组里有它，组才可能装下一段声明体。
+bool _spansText(String token) =>
+    token == '.' ||
+    token == r'\s' ||
+    token == r'\S' ||
+    token == r'\n' ||
+    (token.startsWith('[') &&
+        (token.startsWith('[^') ||
+            token.contains(r'\s') ||
+            token.contains(r'\n')));
+
+/// [pattern] 是「正则抓声明体 / 初值」的写法：锚点（可隔空白）后紧跟一个捕获组。
+///
+/// - 初值 / 箭头体：锚点是 `=`（不是 `==` / `<=` / `>=` / `!=` / `(?=` / `(?<=` 里的
+///   那个）或 `=>`。`=` 至少一侧挨着空白词元（Dart 声明 `x = v` 两边有空格；
+///   `bytes=(\d+)`、`id=(\d+)` 这类协议文本 `key=value` 不在此列），`=>` 不要求。组里
+///   是什么、组后是不是 `;` 都不管：`(\d+(?:\.\d+)?)`、`([\d.]+)` 写到结尾、
+///   `(\d+) \* 1024` 一律算。
+/// - 花括号体：锚点是 `\{`（或不构成量词的裸 `{`），但 `${` / `\$(?:\{` 是字符串插值，
+///   不是体；组里含能跨空白 / 任意字符的成分（`.`、`\s`、`[^...]`、`[\s\S]`）才算，
+///   `\{(\w+)\}` 这种占位符不算。
+///
+/// 组的边界按词元上的括号配对找，不靠 `[^)]*` 猜。
+bool capturesDeclarationBody(String pattern) {
+  final List<String> t = _regexTokens(pattern);
+  for (int i = 0; i < t.length; i++) {
+    final bool brace = t[i] == r'\{' || t[i] == '{';
+    final bool eq =
+        t[i] == '=' &&
+        (i == 0 || !const <String>{'<', '>', '!', '=', '?'}.contains(t[i - 1]));
+    if (!brace && !eq) continue;
+    if (brace) {
+      int b = i - 1;
+      if (b >= 2 && t[b] == ':' && t[b - 1] == '?' && t[b - 2] == '(') b -= 3;
+      if (b >= 0 && (t[b] == r'\$' || t[b] == r'$')) continue;
+    }
+    int j = i + 1;
+    bool arrow = false;
+    if (eq && j < t.length && t[j] == '>') {
+      arrow = true;
+      j++;
+      if (j < t.length && t[j] == '?') j++;
+    }
+    final int gapStart = j;
+    while (j < t.length &&
+        (_gapTokens.contains(t[j]) ||
+            (j > gapStart && const <String>{'*', '+', '?'}.contains(t[j])))) {
+      j++;
+    }
+    // `=` 两侧都没有空白（`bytes=(\d+)`）是协议文本的 key=value，不是 Dart 声明。
+    final bool gapBefore =
+        i > 0 &&
+        (_gapTokens.contains(t[i - 1]) ||
+            (i > 1 &&
+                const <String>{'*', '+', '?'}.contains(t[i - 1]) &&
+                _gapTokens.contains(t[i - 2])));
+    if (eq && !arrow && j == gapStart && !gapBefore) continue;
+    if (j >= t.length || t[j] != '(') continue;
+    if (j + 1 < t.length && t[j + 1] == '?') continue;
+    int depth = 0;
+    int k = j;
+    for (; k < t.length; k++) {
+      if (t[k] == '(') depth++;
+      if (t[k] == ')' && --depth == 0) break;
+    }
+    if (eq || t.sublist(j + 1, k).any(_spansText)) return true;
+  }
+  return false;
+}
 
 /// [source] 里「正则抓声明体 / 初值」的 `RegExp(`：行号（1 起算）→ 判定用的正则原文。
 List<({int line, String pattern})> declarationBodyRegexes(String source) {
@@ -344,6 +501,16 @@ final h = RegExp('const int $name = ([0-9_*\\s]+);');
 final i = RegExp(r'^\s*(\w+):\s*([0-9_*\s]+),', multiLine: true);
 final j = RegExp(r'(?<==)\s*(\w+)');
 final k = RegExp(r"key:\s*'(\w+)'");
+final l = RegExp(r'_opacity = (\d+(?:\.\d+)?);');
+final m = RegExp(r'_sensitivity\s*=\s*([\d.]+)');
+final n = RegExp(r'_bytes = (\d+) \* 1024;');
+final o = RegExp(r'<String>\{([^{}]*)\}');
+final p = RegExp(r'(?:^|\n)body \{\n([\s\S]*?)\n\}');
+final q = RegExp(r'^bytes=(\d+)-(\d*)$');
+final r = RegExp(r'\$(?:\{([^{}]+)\}|(\w+))');
+final s = RegExp(r'\{(\w+)\}');
+final t = RegExp(r'>=\s*(\d+)');
+final u = RegExp(r'x =>(\w+)');
 """;
     final List<({int line, String pattern})> hits = declarationBodyRegexes(src);
     expect(hits.map((({int line, String pattern}) r) => r.line).toList(), <int>[
@@ -354,6 +521,12 @@ final k = RegExp(r"key:\s*'(\w+)'");
       6,
       7,
       8,
+      12,
+      13,
+      14,
+      15,
+      16,
+      21,
     ]);
     expect(
       hits[5].pattern,
