@@ -17,7 +17,7 @@ void main() {
 
     setUpAll(() {
       // TODO-589 batch8: _interceptRequest / _cachedChapterHtml /
-      // _putChapterHtml / _buildSanitizedChapterHtmlBytes /
+      // _putChapterHtml / _buildSanitizedChapterHtml /
       // _prefetchAdjacentChapter / _onChapterLoadComplete 已搬到
       // reader_fushi/webview.part.dart，故改读「主壳 + 全部 part」合并语料。
       // TODO-2527: 语料先掩码 + 窗口改花括号配对。旧写法七个窗口全是「本方法名 →
@@ -32,7 +32,7 @@ void main() {
       expect(
         containsCodeLine(
           src,
-          'LinkedHashMap<EpubResolvedPath, Uint8List> _sanitizedHtmlCache',
+          'LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>',
         ),
         isTrue,
         reason: '跨章 HTML 缓存必须用 LinkedHashMap 维护 LRU 顺序',
@@ -101,7 +101,10 @@ void main() {
     });
 
     test('_cachedChapterHtml 命中即把条目顶到 MRU', () {
-      final String body = methodBody(src, 'Uint8List? _cachedChapterHtml(');
+      final String body = methodBody(
+        src,
+        'SanitizedChapterHtml? _cachedChapterHtml(',
+      );
       expect(
         containsCodeLine(body, '_sanitizedHtmlCache.remove(filePath)'),
         isTrue,
@@ -124,10 +127,13 @@ void main() {
         isTrue,
         reason: '超限时淘汰 keys.first（最旧/最久未用）',
       );
-      // 旧写法拿 `_buildSanitizedChapterHtmlBytes` 当右边界，顺带证明了它存在。
+      // 旧写法拿 `_buildSanitizedChapterHtml` 当右边界，顺带证明了它存在。
       // 换成花括号配对后不再需要它定边界，存在性单独锁住。
       expect(
-        containsCodeLine(src, 'Uint8List _buildSanitizedChapterHtmlBytes('),
+        containsCodeLine(
+          src,
+          'SanitizedChapterHtml _buildSanitizedChapterHtml(',
+        ),
         isTrue,
         reason: 'sanitize+inject 构建入口必须还在',
       );
