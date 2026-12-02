@@ -9,6 +9,8 @@ import 'package:test/test.dart';
 
 import '../helpers/native_registry.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 void main() {
   final String desktop = File(
     '../.github/workflows/release-desktop.yml',
@@ -121,7 +123,12 @@ void main() {
       const String name =
           'Strip local symbols from signed iOS archive and re-export IPA';
       final String s = step(name);
-      expect(s, contains("if: steps.signing.outputs.signed == 'true'"));
+      expect(
+        ciConditionSelection(
+          RegExp(r'^\s+if: (.*)$', multiLine: true).firstMatch(s)?.group(1),
+        ),
+        contains("steps.signing.outputs.signed == 'true'"),
+      );
       final int strip = s.indexOf('tool/ios_strip_local_symbols.sh" "\$app"');
       final int export = s.indexOf('xcodebuild -exportArchive');
       expect(strip, isNonNegative);

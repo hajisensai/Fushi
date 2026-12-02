@@ -1,5 +1,7 @@
-/// 日文归一化**码点原语**（G7 去重）：全角 ASCII 折叠、片假名→平假名平移、
-/// 半角片假名折叠查表。
+/// 日文归一化**码点原语**（G7 去重）：全角 ASCII 折叠、宽度折叠、片假名→平假名平移、
+/// 半角片假名折叠查表。全仓手写「全角 ASCII 平移 0xFEE0」只允许出现在本文件
+/// （守卫 `fushi/test/utils/jp_codepoint_fold_test.dart`）；完整 NFKC 在
+/// `package:fushi_compute` 的 `UnicodeNormalizer`（Rust，`ffc_text_nfkc_batch`）。
 ///
 /// 此前多套 normalizer——媒体库搜索 `normalizeMediaSearchText`、视频刮削
 /// `TitleNormalizer`、有声书/阅读器匹配 `AudioTextNormalizer` 及其
@@ -25,6 +27,18 @@ int fullwidthAsciiToHalfwidth(int codePoint) {
     return codePoint - 0xFEE0;
   }
   return codePoint;
+}
+
+/// 宽度折叠：全角 ASCII → 半角（[fullwidthAsciiToHalfwidth]），全角空格 U+3000 → 半角空格
+/// U+0020；其余码点原样返回。码点一对一、都在 BMP 内，按 UTF-16 码元逐个折也不错位。
+///
+/// 这是 NFKC 里书名 / 人名 / 查询词最常见的那一小部分，**刻意不是**完整 NFKC：不展开丸数字 /
+/// 罗马数字 / 合字 / `…` 等兼容字符，不合成半角片假名的浊点。用它的键（排行榜 `t:`、书系列、
+/// 人名、曲名、SRS termKey…）已经落库或上报，口径一变旧键就对不上，所以不升级成 NFKC。
+/// 需要完整 NFKC 的调 `package:fushi_compute` 的 `UnicodeNormalizer`。
+int foldWidthCodePoint(int codePoint) {
+  if (codePoint == 0x3000) return 0x20;
+  return fullwidthAsciiToHalfwidth(codePoint);
 }
 
 /// 片假名基本区（U+30A1..U+30F6 ァ..ヶ）→ 平假名（平移 -0x60）；范围外原样

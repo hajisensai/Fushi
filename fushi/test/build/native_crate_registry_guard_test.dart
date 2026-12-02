@@ -1272,10 +1272,20 @@ void main() {
       expect(fetch, greaterThan(build));
       expect(verify, greaterThan(fetch));
       expect(export, greaterThan(verify));
+      // 条件只写先后依赖（备库那一步成功），不按 job 种类（inputs.*）挑：两种 job 都跑。
+      final RegExpMatch? verifyIf = RegExp(
+        r'^\s+if:\s*(.+)$',
+        multiLine: true,
+      ).firstMatch(maskHashComments(steps[verify]));
+      expect(verifyIf, isNotNull, reason: '核对步骤要点名它核对的库从哪来');
+      expect(verifyIf!.group(1), isNot(contains('inputs.')));
       expect(
-        maskHashComments(steps[verify]),
-        isNot(contains(RegExp(r'^\s+if:', multiLine: true))),
-        reason: '核对步骤不带条件：两种 job 都跑',
+        verifyIf.group(1),
+        allOf(
+          contains("steps.build.outcome == 'success'"),
+          contains("steps.fetch.outcome == 'success'"),
+        ),
+        reason: '核对步骤不按 job 种类挑：两种 job 都跑',
       );
     });
     test('host-test-checks 对每个声明测试 feature 的主机测试库逐份核对', () {
@@ -1475,6 +1485,66 @@ void main() {
       '至少覆盖 build-multiplatform / main / release-desktop',
       () => expect(filtered, greaterThanOrEqualTo(3)),
     );
+  });
+
+  group('CI：native-<crate>-gate 的 paths 放行它编 / 测 / 核对的全部输入', () {
+    // 门的 paths 是手写的，输入却来自两处派生（nativeCrateInputs，build-multiplatform 的平台 job 守卫
+    // 用同一个实现）：源码键（`native_crates.py paths <crate>`：crate 目录、#[path] 外部源码、Cargo
+    // path 依赖如 fushi_ffi_core）与 verify_abi.sh 判定读的 crate 目录外文件（它交 tool/native_crates.py
+    // abi-verify 核对：登记表本身，加 `abi-inputs <crate>` 列出的绑定包 lib/、fushi_ffi_view 的
+    // native_call.dart 等）。任何一个不在 paths 里，只改它的 PR
+    // 不触发这条门，缺口要等到下一次碰该 crate 的构建才暴露。
+    // 门编 / 测 / 核对哪些 crate 按门的 job 正文认（nativeCratesUsedBy，与 build-multiplatform 平台 job
+    // 守卫同一判据），不只认门自己那一个：门里对别的登记 crate 跑的任何一步，它的输入同样要放行。
+    final Set<String> registered = <String>{
+      for (final _Crate c in crates) c.name,
+    };
+    int gates = 0;
+    int verifyGates = 0;
+    for (final _Crate c in crates) {
+      final String gateRel = '.github/workflows/native-${c.short}-gate.yml';
+      final String? gate = workflows['native-${c.short}-gate.yml'];
+      if (gate == null) continue;
+      gates++;
+      final int jobsAt = gate.indexOf('\njobs:\n');
+      final Map<String, bool> used = nativeCratesUsedBy(
+        jobsAt < 0 ? '' : gate.substring(jobsAt),
+        registered,
+      );
+      if (used[c.name] ?? false) verifyGates++;
+      test(gateRel, () {
+        expect(
+          used.keys,
+          contains(c.name),
+          reason: '$gateRel 的 job 正文里认不出它自己的 crate（native/${c.name}）；提取失效了？',
+        );
+        final List<String> inputs = <String>[
+          for (final MapEntry<String, bool> u in used.entries)
+            for (final String rel in nativeCrateInputs(
+              repo,
+              u.key,
+              verifyAbi: u.value,
+            ))
+              pathFilterProbe(repo, rel),
+        ];
+        final List<List<String>> filters = workflowPathFilters(gate);
+        expect(filters, isNotEmpty, reason: '$gateRel 没有 paths 过滤');
+        final List<String> missing = <String>[
+          for (final List<String> filter in filters)
+            for (final String input in inputs)
+              if (!githubPathFilterMatches(filter, input)) input,
+        ];
+        expect(
+          missing,
+          isEmpty,
+          reason: '$gateRel 的 paths 不放行这些输入：${missing.toSet().join(', ')}',
+        );
+      });
+    }
+    test('扫描器覆盖到门', () {
+      expect(gates, greaterThanOrEqualTo(6));
+      expect(verifyGates, greaterThanOrEqualTo(5));
+    });
   });
 }
 

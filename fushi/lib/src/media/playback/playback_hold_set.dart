@@ -174,6 +174,16 @@ class PlaybackHoldSet {
     return true;
   }
 
+  /// 有一个续播意图，但它不是用户显式的「播放」（有声书文字领读翻屏续播这类替用户
+  /// 起播）：还有持有者**按着**就把它记成一笔欠的续播，等最后一个按着的放手时由
+  /// [release] 续上，返回 true；没人按着返回 false，调用方自己起播。只登记、没要求
+  /// 暂停的持有者（`acquire(pause: false)`）不算按着。
+  bool deferResumeWhileHeld() {
+    if (_held.length <= _passive.length) return false;
+    _resumeOwed = true;
+    return true;
+  }
+
   /// 用户接管了播放（按住期间自己播 / 停，或选了「制卡后不续播」）：销账，持有者
   /// 照旧按着，但之后放手不再续播。
   void surrender() {

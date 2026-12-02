@@ -21,6 +21,7 @@ import 'raw_pref_access.dart';
 import 'reader_position_single_writer.dart';
 import 'remote_json_parse.dart';
 import 'seek_landing_guess.dart';
+import 'seek_target_unwrap.dart';
 import 'stat_fact_reads_via_service.dart';
 import 'storage_write_access.dart';
 import 'sync_stage_error_boundary.dart';
@@ -48,6 +49,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   EpisodeSessionThreading.ledger,
   ExitCodeFromTable.ledger,
   SeekLandingGuess.ledger,
+  SeekTargetUnwrap.ledger,
   StorageWriteAccessLedger.ledger,
   OpsGateReads.ledger,
   RawPrefAccessLedger.ledger,

@@ -26,6 +26,10 @@ dependencies:
   # 开库 isolate 的回信信封（src/database/database.dart）：失败以原异常对象过边界。
   fushi_isolate_reply:
     path: ../fushi_isolate_reply
+  # 日文码点折叠原语（全角 ASCII / 宽度折叠、片假名→平假名）的唯一实现在 fushi_compute 的
+  # text/jp_codepoint_fold.dart（零依赖叶子，fushi_srs 等不带数据库的包也从那里取）。
+  fushi_compute:
+    path: ../fushi_compute
   # `@nonVirtual`：FushiDatabase.transaction 不许子类覆写（进度仓的落库闭包只交给 drift 事务，
   # BUG-5655 复审）。
   meta: ^1.9.0

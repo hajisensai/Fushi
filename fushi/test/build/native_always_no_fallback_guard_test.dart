@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
@@ -3745,10 +3748,9 @@ final class _Unit {
 }
 
 final class _Container {
-  _Container(this.name, this.header, this.start, this.end);
+  _Container(this.name, this.start, this.end);
 
   final String name;
-  final String header;
 
   /// 类体在文件里的下标范围。
   final int start;
@@ -3757,16 +3759,18 @@ final class _Container {
 
 /// 一个文件的结构：掩码后的源码、声明、类范围、每个 `try`。
 final class _Parsed {
-  _Parsed._(this.file, this.code, this.withStrings);
+  _Parsed._(this.file, this._source, this.code, this.withStrings);
 
   factory _Parsed.of(String file, String source) {
     final _Parsed out = _Parsed._(
       file,
+      source,
       maskCommentsAndStrings(source),
       maskComments(source),
     );
-    if (out.code.length != out.withStrings.length) {
-      throw StateError('$file: 两种掩码不等长，下标对不上');
+    if (out.code.length != out.withStrings.length ||
+        out.code.length != source.length) {
+      throw StateError('$file: 掩码与原文不等长，下标对不上');
     }
     try {
       out._collect(out.code, 0, null);
@@ -3779,6 +3783,26 @@ final class _Parsed {
   }
 
   final String file;
+  final String _source;
+
+  /// 语法树（未解析 AST，下标与 [code] 一致）：类型测试、模式、返回类型、超类型子句按节点认，
+  /// 不拿正则从源码原文里抠（`regex_declaration_body_guard_test.dart`）。
+  late final CompilationUnit ast = parseString(
+    content: _source,
+    throwIfDiagnostics: false,
+  ).unit;
+
+  /// 顶层类型声明（class / mixin / enum / extension type）的 `extends` / `with` / `implements`
+  /// 子句里提到的类型名（含泛型实参），按声明名键。
+  late final Map<String, List<String>> supertypes = <String, List<String>>{
+    for (final CompilationUnitMember d in ast.declarations)
+      if (_supertypeClauses(d) case (final String name, final List<AstNode> cs))
+        name: <String>[
+          for (final AstNode clause in cs)
+            for (final NamedType t in _nodesOf<NamedType>(clause))
+              t.name.lexeme,
+        ],
+  };
 
   /// 注释与串内容都抹掉（结构扫描用）。
   final String code;
@@ -3854,12 +3878,7 @@ final class _Parsed {
         final int close = _matchBrace(decl, brace);
         if (container == null && name.isNotEmpty) {
           containers.add(
-            _Container(
-              name,
-              header,
-              base + start + brace,
-              base + start + close,
-            ),
+            _Container(name, base + start + brace, base + start + close),
           );
         }
         _collect(
@@ -5340,10 +5359,53 @@ final class _FlowScope {
   }
 }
 
-final RegExp _supertypes = RegExp(
-  r'\b(?:extends|implements|with)\s+([^{]*?)(?=\bextends\b|\bimplements\b|\bwith\b|$)',
-);
-final RegExp _typeName = RegExp(r'\b[A-Z]\w*');
+/// [d] 是类型声明时：（声明名, `extends` / `with` / `implements` 子句）。
+(String, List<AstNode>)? _supertypeClauses(CompilationUnitMember d) =>
+    switch (d) {
+      ClassDeclaration() => (
+        d.namePart.typeName.lexeme,
+        <AstNode>[?d.extendsClause, ?d.withClause, ?d.implementsClause],
+      ),
+      MixinDeclaration() => (d.name.lexeme, <AstNode>[?d.implementsClause]),
+      EnumDeclaration() => (
+        d.namePart.typeName.lexeme,
+        <AstNode>[?d.withClause, ?d.implementsClause],
+      ),
+      ExtensionTypeDeclaration() => (
+        d.namePart.typeName.lexeme,
+        <AstNode>[?d.implementsClause],
+      ),
+      ClassTypeAlias() => (
+        d.name.lexeme,
+        <AstNode>[d.superclass, d.withClause, ?d.implementsClause],
+      ),
+      _ => null,
+    };
+
+/// [scope] 子树里（含自身）的全部 [T] 节点，源码顺序。
+///
+/// 与 `test/helpers/dart_decl_ast.dart` 的 `nodesOf` 同义。暂不 import 它：import 之后
+/// `regex_declaration_body_guard_test.dart` 的数据流扫描会把 [_Entries.firstRef] 里
+/// `_thenMember` 的捕获也算成「对 Dart 源码原文的捕获」（实测账本数 +1）——那一处确实扫的是
+/// 掩码后的 Dart 源码，扫描器不 import 时没追到，是扫描器的漏判，改走语法树随 BUG-5766 一批做。
+List<T> _nodesOf<T extends AstNode>(AstNode scope) {
+  final List<T> out = <T>[];
+  scope.accept(_NodeCollector<T>(out));
+  return out;
+}
+
+final class _NodeCollector<T extends AstNode>
+    extends GeneralizingAstVisitor<void> {
+  _NodeCollector(this.out);
+
+  final List<T> out;
+
+  @override
+  void visitNode(AstNode node) {
+    if (node is T) out.add(node);
+    super.visitNode(node);
+  }
+}
 
 /// 表达式开头的一次构造：`[const|new] 类型[<…>][.命名构造](`。
 final RegExp _constructorAtStart = RegExp(
@@ -5813,21 +5875,16 @@ final class _Scan {
         }
       }
       // 它们在包内声明的接口 / 父类。
-      final Map<String, String> headers = <String, String>{
-        for (final String f in scope)
-          for (final _Container c in parsed[f]!.containers) c.name: c.header,
+      final Map<String, List<String>> supers = <String, List<String>>{
+        for (final String f in scope) ...parsed[f]!.supertypes,
       };
       final Set<String> withSupers = <String>{...handles};
       final List<String> queue = <String>[...handles];
       while (queue.isNotEmpty) {
-        final String? header = headers[queue.removeLast()];
-        if (header == null) continue;
-        for (final RegExpMatch m in _supertypes.allMatches(header)) {
-          for (final RegExpMatch t in _typeName.allMatches(m[1]!)) {
-            final String name = t[0]!;
-            if (headers.containsKey(name) && withSupers.add(name)) {
-              queue.add(name);
-            }
+        for (final String name
+            in supers[queue.removeLast()] ?? const <String>[]) {
+          if (supers.containsKey(name) && withSupers.add(name)) {
+            queue.add(name);
           }
         }
       }
@@ -6015,13 +6072,9 @@ final class _Scan {
             errorTypesBy[c].add(m[1]!);
           }
         }
-        for (final _Container c in file.containers) {
-          if (!scan.errorTypes.contains(c.name)) continue;
-          for (final RegExpMatch m in _supertypes.allMatches(c.header)) {
-            for (final RegExpMatch t in _typeName.allMatches(m[1]!)) {
-              errorSupers.add(t[0]!);
-            }
-          }
+        for (final MapEntry<String, List<String>> d
+            in file.supertypes.entries) {
+          if (scan.errorTypes.contains(d.key)) errorSupers.addAll(d.value);
         }
       }
     }
@@ -6112,35 +6165,6 @@ final class _Scan {
             '\\b(?:${loaderClasses.map(RegExp.escape).join('|')})'
             r'(?:\s*\.\s*_?\w*)?\s*\(',
           );
-    final RegExp nullableHandle = scan.handleTypes.isEmpty
-        ? RegExp(r'(?!)')
-        : RegExp(
-            '\\b(${scan.handleTypes.map(RegExp.escape).join('|')})'
-            r'\?\s+((?:get\s+)?[A-Za-z_]\w*)\s*(?:\(|=>|\{)',
-          );
-    final String errorAlt = scan.errorTypes.map(RegExp.escape).join('|');
-    final RegExp typeTest = scan.errorTypes.isEmpty
-        ? RegExp(r'(?!)')
-        : RegExp('\\b(is\\s*!?|as)\\s+($errorAlt)\\b');
-    // `e.runtimeType == XError` 是同一个类型测试换了写法（两个方向都认）。
-    final RegExp runtimeTypeTest = scan.errorTypes.isEmpty
-        ? RegExp(r'(?!)')
-        : RegExp(
-            '\\bruntimeType\\s*(==|!=)\\s*(?:[A-Za-z_]\\w*\\s*\\.\\s*)?($errorAlt)\\b'
-            '|\\b($errorAlt)\\s*(==|!=)\\s*[\\w.\\s]*?\\bruntimeType\\b',
-          );
-    // 模式匹配也是类型测试：`case XError():`、`case A() || XError():`、`case final XError e`；
-    // `switch` 表达式的分支 `XError() => …`、`XError e => …`、`XError() || A() => …`，以及对
-    // `runtimeType` 做 `switch` 时的类型常量分支 `XError => …`。
-    final RegExp typePattern = scan.errorTypes.isEmpty
-        ? RegExp(r'(?!)')
-        : RegExp(
-            '\\bcase\\b[^:;{}]*?\\b($errorAlt)\\b'
-            // `e is X || …`、`t == X && …` 是上面的类型测试，不是模式。
-            '|(?<!\\b(?:is|as)\\s*!?\\s*)(?<![=!]=\\s*)'
-            '\\b($errorAlt)(?:\\s*\\([^()]*\\))?(?:\\s+[A-Za-z_]\\w*)?'
-            '\\s*(?:=>|when\\b|\\|\\||&&)',
-          );
     // 类型测试（起于 [start]，测的是变量 [operand] 是不是 [type]）是某个 `if` 的条件，并且从那个
     // `if` 起，[type] 所属的库加载失败这条路径一定传出去。条件不恰好是这次测试
     // （`e is X && strict`）时判不出走哪边，两边都得传出去；`e is X == false`、`!(e is X)` 这些
@@ -6154,15 +6178,6 @@ final class _Scan {
       final int? at = _enclosingIf(file.code, start);
       return at != null &&
           flowOf(file, operand, familyOf(type), cratesOf(type)).passesFrom(at);
-    }
-
-    // [end] 之前紧挨着的那个单独的变量名（`e is X` 的 `e`）；是成员访问 / 调用结果则没有。
-    String? variableBefore(String code, int end) {
-      final int last = _skipSpaceBack(code, end - 1);
-      final String word = _wordEndingAt(code, last);
-      if (word.isEmpty || !RegExp(r'^[A-Za-z_]').hasMatch(word)) return null;
-      final int before = _skipSpaceBack(code, last - word.length);
-      return before >= 0 && code[before] == '.' ? null : word;
     }
 
     // 库 [c] 的入口产出的值在 [file] 里流进了哪些名字（规则 4 的 Future 数据流，[_Carriers]）。
@@ -6199,18 +6214,13 @@ final class _Scan {
       final bool isLoader = allLoaders.contains(file.file);
       final String library = scan.libraryOf[file.file] ?? file.file;
       // 规则 1：句柄类型不可空。绑定文件里私有的缓存槽除外。
-      for (final RegExpMatch m
-          in namesHandle
-              ? nullableHandle.allMatches(code)
-              : const <RegExpMatch>[]) {
-        scan.findings.add(
-          _Finding(
-            1,
-            file.file,
-            _lineOf(code, m.start),
-            m[0]!.replaceAll(RegExp(r'\s+'), ' '),
-          ),
-        );
+      if (namesHandle) {
+        for (final (int at, String what) in _nullableHandleOutlets(
+          file.ast,
+          scan.handleTypes,
+        )) {
+          scan.findings.add(_Finding(1, file.file, _lineOf(code, at), what));
+        }
       }
       // 规则 2 / 3 / 4：处理块。
       for (final _Try t in file.tries) {
@@ -6357,54 +6367,13 @@ final class _Scan {
       }
       // 规则 5：类型测试只能用来「测中了就报出去」。
       if (!namesError) continue;
-      for (final RegExpMatch m in typeTest.allMatches(code)) {
-        final String op = m[1]!.replaceAll(RegExp(r'\s+'), '');
-        if (op != 'as' &&
-            reportsWhenMatched(
-              file,
-              m.start,
-              variableBefore(code, m.start),
-              m[2]!,
-            )) {
+      for (final _TypeTest t in _typeTests(file.ast, scan.errorTypes)) {
+        if (t.conditional &&
+            reportsWhenMatched(file, t.at, t.operand, t.type)) {
           continue;
         }
         scan.findings.add(
-          _Finding(5, file.file, _lineOf(code, m.start), '$op ${m[2]}'),
-        );
-      }
-      for (final RegExpMatch m in runtimeTypeTest.allMatches(code)) {
-        final String op = (m[1] ?? m[4])!;
-        final String type = (m[2] ?? m[3])!;
-        final String? operand;
-        if (m[1] != null) {
-          // `<变量>.runtimeType == X`：匹配从 `runtimeType` 起，变量在它前面的 `.` 之前。
-          final int dot = _skipSpaceBack(code, m.start - 1);
-          operand = dot >= 0 && code[dot] == '.'
-              ? variableBefore(code, dot)
-              : null;
-        } else {
-          operand = RegExp(
-            r'(?:==|!=)\s*([A-Za-z_]\w*)\s*\.\s*runtimeType$',
-          ).firstMatch(m[0]!)?.group(1);
-        }
-        if (reportsWhenMatched(file, m.start, operand, type)) continue;
-        scan.findings.add(
-          _Finding(
-            5,
-            file.file,
-            _lineOf(code, m.start),
-            'runtimeType $op $type',
-          ),
-        );
-      }
-      for (final RegExpMatch m in typePattern.allMatches(code)) {
-        scan.findings.add(
-          _Finding(
-            5,
-            file.file,
-            _lineOf(code, m.start),
-            'pattern ${m[1] ?? m[2]}',
-          ),
+          _Finding(5, file.file, _lineOf(code, t.at), '${t.how} ${t.type}'),
         );
       }
     }
@@ -6537,6 +6506,141 @@ Set<String> _lossyTypes(
 
 /// 类型测试（起于 [from]）所在的 `if`：它位于某个 `if (…)` 的条件里时返回那个 `if` 的下标；不在
 /// 条件里（`final ok = e is X;`、三目、`=>`、条件里的闭包体）返回 null。
+/// 规则 1 的可空出口：返回类型恰是可空句柄类型（`H?`）的函数 / 方法 / getter、函数类型
+/// （`H? Function()`）、函数类型形参（`H? f()`）与旧式 typedef。`Future<H?>` 这类包在泛型里的
+/// 不认（见文件头）；字段（缓存槽）不是出口。返回（类型名的下标, 描述）。
+List<(int, String)> _nullableHandleOutlets(
+  CompilationUnit unit,
+  Set<String> handles,
+) => <(int, String)>[
+  for (final NamedType t in _nodesOf<NamedType>(unit))
+    if (t.question != null && handles.contains(t.name.lexeme))
+      if (_returnTypeOf(t) case final String owner)
+        (t.offset, '${t.name.lexeme}? $owner'),
+];
+
+/// [t] 是某个函数 / 函数类型的返回类型时，那个函数的名字（getter 带 `get `）。
+String? _returnTypeOf(NamedType t) => switch (t.parent) {
+  final FunctionDeclaration d when identical(d.returnType, t) =>
+    '${d.isGetter ? 'get ' : ''}${d.name.lexeme}',
+  final MethodDeclaration d when identical(d.returnType, t) =>
+    '${d.isGetter ? 'get ' : ''}${d.name.lexeme}',
+  final GenericFunctionType d when identical(d.returnType, t) => 'Function',
+  final FormalParameter d
+      when d.functionTypedSuffix != null && identical(d.type, t) =>
+    d.name?.lexeme ?? 'Function',
+  final FunctionTypeAlias d when identical(d.returnType, t) => d.name.lexeme,
+  _ => null,
+};
+
+/// 一处对加载异常类型 [type] 的类型测试（规则 5）。[at] 是下标；[conditional] 的测试（`is` /
+/// `is!` / `runtimeType` 比较）若是 `if` 条件且测中那条路径传出去就不红，[operand] 是被测的单独
+/// 变量名（成员访问 / 调用结果为 null）；`as` 与模式没有「测中了」那条路径，一律红。
+typedef _TypeTest = ({
+  int at,
+  String how,
+  String type,
+  String? operand,
+  bool conditional,
+});
+
+/// [unit] 里对 [errorTypes] 的类型测试：`e is X` / `e is! X` / `e as X`；`e.runtimeType == X`
+/// （两个方向、`==` / `!=`）；以及模式——`case` / `if-case` / `switch` 表达式分支的模式里提到 X
+/// （`X()`、`A() || X()`、`final X e`、`X _`、对 `runtimeType` 分支的类型常量 `X`）。
+/// 按语法树认：注释、串里的同名字样不算，`when` 守卫里的 `is` 只算类型测试、不算模式。
+List<_TypeTest> _typeTests(CompilationUnit unit, Set<String> errorTypes) {
+  String? named(TypeAnnotation t) =>
+      t is NamedType && errorTypes.contains(t.name.lexeme)
+      ? t.name.lexeme
+      : null;
+  String? variable(Expression e) => e is SimpleIdentifier ? e.name : null;
+  // 类型常量 `X` / `p.X`。
+  String? typeConstant(Expression e) => switch (e) {
+    SimpleIdentifier(:final String name) when errorTypes.contains(name) => name,
+    PrefixedIdentifier(:final SimpleIdentifier identifier)
+        when errorTypes.contains(identifier.name) =>
+      identifier.name,
+    _ => null,
+  };
+  // `runtimeType` / `e.runtimeType`：是则返回（被测的单独变量名或 null,）。
+  (String?,)? runtimeTypeOf(Expression e) => switch (e) {
+    SimpleIdentifier(name: 'runtimeType') => (null,),
+    PrefixedIdentifier(
+      :final SimpleIdentifier prefix,
+      identifier: SimpleIdentifier(name: 'runtimeType'),
+    ) =>
+      (prefix.name,),
+    PropertyAccess(propertyName: SimpleIdentifier(name: 'runtimeType')) => (
+      null,
+    ),
+    _ => null,
+  };
+  final List<_TypeTest> out = <_TypeTest>[
+    for (final IsExpression e in _nodesOf<IsExpression>(unit))
+      if (named(e.type) case final String type)
+        (
+          at: e.isOperator.offset,
+          how: e.notOperator == null ? 'is' : 'is!',
+          type: type,
+          operand: variable(e.expression),
+          conditional: true,
+        ),
+    for (final AsExpression e in _nodesOf<AsExpression>(unit))
+      if (named(e.type) case final String type)
+        (
+          at: e.asOperator.offset,
+          how: 'as',
+          type: type,
+          operand: null,
+          conditional: false,
+        ),
+  ];
+  for (final BinaryExpression b in _nodesOf<BinaryExpression>(unit)) {
+    final String op = b.operator.lexeme;
+    if (op != '==' && op != '!=') continue;
+    for (final (Expression probe, Expression other)
+        in <(Expression, Expression)>[
+          (b.leftOperand, b.rightOperand),
+          (b.rightOperand, b.leftOperand),
+        ]) {
+      final (String?,)? tested = runtimeTypeOf(probe);
+      final String? type = typeConstant(other);
+      if (tested == null || type == null) continue;
+      out.add((
+        at: b.offset,
+        how: 'runtimeType $op',
+        type: type,
+        operand: tested.$1,
+        conditional: true,
+      ));
+      break;
+    }
+  }
+  for (final GuardedPattern g in _nodesOf<GuardedPattern>(unit)) {
+    final Map<String, int> types = <String, int>{};
+    for (final NamedType t in _nodesOf<NamedType>(g.pattern)) {
+      if (named(t) case final String type) {
+        types.putIfAbsent(type, () => t.offset);
+      }
+    }
+    for (final Expression e in _nodesOf<Expression>(g.pattern)) {
+      if (typeConstant(e) case final String type) {
+        types.putIfAbsent(type, () => e.offset);
+      }
+    }
+    for (final MapEntry<String, int> t in types.entries) {
+      out.add((
+        at: t.value,
+        how: 'pattern',
+        type: t.key,
+        operand: null,
+        conditional: false,
+      ));
+    }
+  }
+  return out;
+}
+
 int? _enclosingIf(String code, int from) {
   int depth = 0;
   for (int i = from - 1; i >= 0; i--) {

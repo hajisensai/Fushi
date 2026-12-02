@@ -149,8 +149,9 @@ extension _VideoControlsTheme on _VideoFushiPageState {
       // 一律不进这些识别器；手势层在控制条下方、起点落在按钮 / 进度条上时让给控件。
       touchSeekGesture: true,
       horizontalSeekResolver: _resolveTouchSeekDelta,
-      relativeSeekBasePosition: () =>
-          Duration(milliseconds: controller.captureRelativeSeekBaseMs() ?? 0),
+      relativeSeekBasePosition: () => Duration(
+        milliseconds: controller.captureRelativeSeekBaseMs()?.sinkMs ?? 0,
+      ),
       seekIndicatorBuilder: (BuildContext context, Duration delta) =>
           _buildSeekIndicator(controller, delta),
       touchVolumeGesture: _asbConfig.volumeSwipeGesture,
@@ -442,8 +443,9 @@ extension _VideoControlsTheme on _VideoFushiPageState {
       // 远端流上一次 seek 还在缓冲时 player 位置仍是旧值，按它算第二次滑动会把第一次
       // 的位移整个抹掉（录屏里 HUD 一直 ±0:00、只能反复小幅滑动）。
       // fork 在一次横滑开始时只取一次（快照），HUD 经 lastRelativeSeekBaseMs 读同一值。
-      relativeSeekBasePosition: () =>
-          Duration(milliseconds: controller.captureRelativeSeekBaseMs() ?? 0),
+      relativeSeekBasePosition: () => Duration(
+        milliseconds: controller.captureRelativeSeekBaseMs()?.sinkMs ?? 0,
+      ),
       // BUG-2731 后续：fork 把横滑 / 双击 / 进度条落点那次 player.seek 的 Future 交过来，
       // 等它完成才开始按「正常推进」判 seek 收场（seek 还在排队时旧内容照常推进）。
       onSeekDispatched: controller.noteExternalSeekDispatched,
@@ -660,7 +662,9 @@ extension _VideoControlsTheme on _VideoFushiPageState {
     // 未落地时从那次 seek 的目标算起，拖动途中目标落地 / 清掉也不跳。
     final Duration position = Duration(
       milliseconds:
-          controller.lastRelativeSeekBaseMs ?? controller.resumePositionMs ?? 0,
+          (controller.lastRelativeSeekBaseMs ?? controller.resumePositionMs)
+              ?.sinkMs ??
+          0,
     );
     final Duration duration = Duration(
       milliseconds: controller.durationMs ?? 0,

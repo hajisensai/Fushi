@@ -48,6 +48,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   EpisodeSessionThreadingRule(),
   ExitCodeFromTableRule(),
   SeekLandingGuessRule(),
+  SeekTargetUnwrapRule(),
   StorageWriteAccessRule(),
   OpsGateReadsRule(),
   RawPrefAccessRule(),

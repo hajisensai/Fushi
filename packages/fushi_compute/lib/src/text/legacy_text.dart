@@ -6,6 +6,7 @@ import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
+import 'utf8_batch.dart';
 
 // 旧编码探测的绑定：短字节串整批（`ffc_text_legacy_decode`，判据在
 // native/fushi_compute/src/legacy_text.rs，与曲库 ID3 乱码修复同一份源码）与整份文档
@@ -14,23 +15,6 @@ import '../fushi_compute_library.dart';
 //
 // 唯一的运行时实现：没有 Dart 回退（Dart 本身也没有 Shift_JIS / GBK 解码器）。原生库或
 // 符号缺失时首次使用抛 [NativeLibraryUnavailableError]。
-
-typedef _LegacyDecodeC =
-    Int32 Function(
-      Pointer<Uint8>,
-      Pointer<Uint32>,
-      Size,
-      Pointer<Pointer<Uint8>>,
-      Pointer<Size>,
-    );
-typedef _LegacyDecodeDart =
-    int Function(
-      Pointer<Uint8>,
-      Pointer<Uint32>,
-      int,
-      Pointer<Pointer<Uint8>>,
-      Pointer<Size>,
-    );
 
 typedef _LegacyDecodeDocumentC =
     Int32 Function(
@@ -48,17 +32,19 @@ enum LegacyTextEncoding { shiftJis, gbk, eucJp, big5 }
 /// 本地多字节编码的探测与解码：一批同源短字节串（如同一个 zip 里没带 UTF-8 标志的条目名）
 /// 走 [decodeBatch]，一整份文本文件走 [decodeDocument]。
 abstract final class LegacyTextDecoder {
-  static NativeFn<_LegacyDecodeDart>? _decode;
+  static NativeFn<ByteBatchDart>? _decode;
   static NativeFn<_LegacyDecodeDocumentDart>? _decodeDocument;
 
-  static NativeFn<_LegacyDecodeDart> _load() {
+  static NativeFn<ByteBatchDart> _load() {
     final FushiCompute compute = FushiCompute.require();
     // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
       return NativeFn(
         'ffc_text_legacy_decode',
-        (String s) => compute.library
-            .lookupFunction<_LegacyDecodeC, _LegacyDecodeDart>(s, isLeaf: true),
+        (String s) => compute.library.lookupFunction<ByteBatchC, ByteBatchDart>(
+          s,
+          isLeaf: true,
+        ),
       );
     } on ArgumentError catch (e) {
       throw compute.missingSymbols('text', e.message ?? e);
@@ -139,59 +125,20 @@ abstract final class LegacyTextDecoder {
   ) {
     final int count = raw.length;
     if (count == 0) return null;
-    final NativeFn<_LegacyDecodeDart> decode = _decode ??= _load();
-    final FushiCompute compute = FushiCompute.require();
-    int total = 0;
-    for (final Uint8List item in raw) {
-      total += item.length;
-    }
-    final Pointer<Uint8> bytes = calloc<Uint8>(total == 0 ? 1 : total);
-    final Pointer<Uint32> offsets = calloc<Uint32>(count + 1);
-    final Pointer<Pointer<Uint8>> outPtr = calloc<Pointer<Uint8>>();
-    final Pointer<Size> outLen = calloc<Size>();
-    try {
-      final Uint8List bytesView = bytes.asTypedListOutOfLine(
-        total == 0 ? 1 : total,
-      );
-      final Uint32List offsetsView = offsets.asTypedListOutOfLine(count + 1);
-      int cursor = 0;
-      for (int i = 0; i < count; i++) {
-        offsetsView[i] = cursor;
-        bytesView.setAll(cursor, raw[i]);
-        cursor += raw[i].length;
-      }
-      offsetsView[count] = cursor;
-      FushiCompute.require().calls.check(
-        decode,
-        (f) => f(bytes, offsets, count, outPtr, outLen),
-      );
-      final Pointer<Uint8> out = outPtr.value;
-      final int len = outLen.value;
-      if (out == nullptr) return null;
-      try {
-        final Uint8List view = out.asTypedListOutOfLine(len);
-        final ByteData data = ByteData.sublistView(view);
-        final int code = data.getUint32(0, Endian.little);
-        final int base = 4 * (count + 2);
-        final List<String> texts = <String>[
-          for (int i = 0; i < count; i++)
-            utf8.decode(
-              Uint8List.sublistView(
-                view,
-                base + data.getUint32(4 * (1 + i), Endian.little),
-                base + data.getUint32(4 * (2 + i), Endian.little),
-              ),
-            ),
-        ];
-        return (encoding: LegacyTextEncoding.values[code - 1], texts: texts);
-      } finally {
-        compute.freeBytes(out, len);
-      }
-    } finally {
-      calloc.free(bytes);
-      calloc.free(offsets);
-      calloc.free(outPtr);
-      calloc.free(outLen);
-    }
+    final NativeFn<ByteBatchDart> decode = _decode ??= _load();
+    return callByteBatch<({LegacyTextEncoding encoding, List<String> texts})>(
+      FushiCompute.require(),
+      decode,
+      raw,
+      (Uint8List output) {
+        final int code = ByteData.sublistView(
+          output,
+        ).getUint32(0, Endian.little);
+        return (
+          encoding: LegacyTextEncoding.values[code - 1],
+          texts: decodeUtf8Batch(output, 4, count),
+        );
+      },
+    );
   }
 }

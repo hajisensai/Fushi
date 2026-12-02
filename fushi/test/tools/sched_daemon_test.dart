@@ -14,6 +14,7 @@ import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_protocol.dart';
 import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_work.dart';
+import '../../tool/sched/sched_worker_scripts.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistMemShort;
 import '../../tool/test_flow/dist_plan.dart'
     show DistPlatform, kDistHostExecutables;
@@ -75,6 +76,7 @@ void main() {
     Set<String> localExes = const <String>{},
     Duration scanEvery = const Duration(milliseconds: 100),
     String stateName = 'sched',
+    SchedOfficialScriptsFn? officialScripts,
   }) async {
     if (remotes.isNotEmpty) {
       File(configPath()).writeAsStringSync(
@@ -107,6 +109,7 @@ void main() {
       busyBackoff: busyBackoff,
       remoteIdleRelease: remoteIdleRelease,
       stalledFor: stalledFor,
+      officialScripts: officialScripts,
     );
     await d.start();
     daemons.add(d);
@@ -1477,6 +1480,100 @@ void main() {
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
     });
 
+    test('without shim nodes the scripts on develop are never read', () async {
+      int reads = 0;
+      final _FakeRemote trusted = _FakeRemote('trusted');
+      await startDaemon(
+        remotes: <SchedRemote>[trusted],
+        probeEvery: const Duration(milliseconds: 100),
+        officialScripts: () async {
+          reads++;
+          return 'b' * 40;
+        },
+      );
+      await connect();
+      await _until(() => trusted.probes >= 3);
+      expect(reads, 0);
+    });
+
+    test(
+      'a node holding a slot is asked to update only once it lets go',
+      () async {
+        const String develop = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+        int reads = 0;
+        final _FakeRemote holding = _FakeRemote('holding')
+          ..scripts = const SchedWorkerScripts(
+            version: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            autoUpdate: true,
+          )
+          ..held.add(0);
+        await startDaemon(
+          remotes: <SchedRemote>[holding],
+          probeEvery: const Duration(milliseconds: 100),
+          officialScripts: () async {
+            reads++;
+            return develop;
+          },
+        );
+        await connect();
+        await _until(() => holding.probes >= 4);
+        expect(reads, 1);
+        expect(holding.updateAsks, 0);
+        holding.held.clear();
+        await _until(() => holding.updateAsks == 1);
+      },
+    );
+
+    test('a shim worker behind develop\'s scripts is asked to update only '
+        'when its owner allows it; --status says which', () async {
+      const String develop = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      const String old = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      final _FakeRemote allows = _FakeRemote('allows')
+        ..scripts = const SchedWorkerScripts(version: old, autoUpdate: true)
+        ..scriptsAfterUpdate = const SchedWorkerScripts(
+          version: develop,
+          autoUpdate: true,
+        );
+      final _FakeRemote off = _FakeRemote('off')
+        ..scripts = const SchedWorkerScripts(version: old);
+      final _FakeRemote older = _FakeRemote('older')
+        ..scripts = const SchedWorkerScripts();
+      final _FakeRemote trusted = _FakeRemote('trusted');
+      final SchedDaemon d = await startDaemon(
+        remotes: <SchedRemote>[allows, off, older, trusted],
+        probeEvery: const Duration(milliseconds: 200),
+        officialScripts: () async => develop,
+      );
+      await connect();
+      await _until(() => allows.updateAsks == 1);
+      // Probed again after the update: current now, and asked only once.
+      await _until(
+        () => d.statusLines().any(
+          (String l) =>
+              l.startsWith('node allows:') &&
+              l.contains('scripts ${develop.substring(0, 10)} current'),
+        ),
+      );
+      await _until(() => off.probes >= 3);
+      expect(allows.updateAsks, 1);
+      expect(off.updateAsks, 0);
+      expect(older.updateAsks, 0);
+      expect(trusted.updateAsks, 0);
+      String line(String node) =>
+          d.statusLines().firstWhere((String l) => l.startsWith('node $node:'));
+      expect(line('allows'), contains('auto-update on'));
+      expect(
+        line('off'),
+        allOf(
+          contains('behind develop ${develop.substring(0, 10)}'),
+          contains('auto-update off'),
+          contains('rerun worker_setup --auto-update'),
+        ),
+      );
+      expect(line('older'), contains('scripts predate auto-update'));
+      expect(line('trusted'), isNot(contains('scripts')));
+    });
+
     test('a unit no configured node can take comes back with noNode', () async {
       final SchedDaemon d = await startDaemon();
       final DistPlatform elsewhere = DistPlatform.values.firstWhere(
@@ -2180,6 +2277,14 @@ class _FakeRemote implements SchedRemote {
   /// The executables argument of every probe().
   final List<bool> exeAsks = <bool>[];
 
+  /// What probe() says of its installed worker files (a shim's hello).
+  SchedWorkerScripts? scripts;
+
+  /// updateScripts() calls; each sets [scripts] to [scriptsAfterUpdate]
+  /// when that is non-null.
+  int updateAsks = 0;
+  SchedWorkerScripts? scriptsAfterUpdate;
+
   /// Snapshots prefetch() was asked for; a prefetch takes slot 0's lock.
   final List<String> prefetched = <String>[];
   final Set<int> held = <int>{};
@@ -2224,7 +2329,15 @@ class _FakeRemote implements SchedRemote {
       flutterVersion: flutterVersion,
       memTotalMb: memTotalMb,
       executables: executables ? exes : null,
+      scripts: scripts,
     );
+  }
+
+  @override
+  Future<String> updateScripts() async {
+    updateAsks++;
+    if (scriptsAfterUpdate != null) scripts = scriptsAfterUpdate;
+    return 'updated';
   }
 
   @override

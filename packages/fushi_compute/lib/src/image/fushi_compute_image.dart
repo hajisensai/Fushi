@@ -414,6 +414,43 @@ typedef _RgbaFitJpegDart =
       Pointer<Size>,
     );
 
+typedef _BgraEncodeC =
+    Int32 Function(
+      Pointer<Uint8>,
+      Size,
+      Uint32,
+      Uint32,
+      Size,
+      Uint32,
+      Uint32,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
+    );
+typedef _BgraEncodeDart =
+    int Function(
+      Pointer<Uint8>,
+      int,
+      int,
+      int,
+      int,
+      int,
+      int,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
+    );
+
+/// [FushiComputeImage.bgraEncode] 的输出格式（与 image.rs 的 `BGRA_ENCODE_*` 一致）。
+enum FfcBgraEncoding {
+  /// RGB JPEG（4:4:4，按 quality 有损）。
+  jpeg(0),
+
+  /// RGB PNG（无损）。
+  png(1);
+
+  const FfcBgraEncoding(this.code);
+  final int code;
+}
+
 /// 解码出的图像格式（与 image.rs 的 `FORMAT_*` 一致）。
 enum FfcImageFormat { jpeg, png, gif, webp, bmp, tiff, tga, ico, pnm, avif }
 
@@ -1196,6 +1233,72 @@ class FushiComputeImage {
       );
     } on ArgumentError catch (e) {
       throw _lib.missingSymbols('image ai crops rgba', e.message ?? e);
+    }
+  }
+
+  NativeFn<_BgraEncodeDart>? _bgraEncode;
+
+  NativeFn<_BgraEncodeDart> get _bgraEncodeFunction {
+    try {
+      return _bgraEncode ??= NativeFn(
+        'ffc_image_bgra_encode',
+        (String s) =>
+            _lib.library.lookupFunction<_BgraEncodeC, _BgraEncodeDart>(s),
+      );
+    } on ArgumentError catch (e) {
+      throw _lib.missingSymbols('image bgra encode', e.message ?? e);
+    }
+  }
+
+  /// 不透明 BGRA8888（[width]×[height]，行跨度 [stride]，缺省紧排 `width * 4`；PDFium 渲染出的
+  /// 页图就是这个布局）原尺寸编码成 [encoding]（JPEG 用 [quality] 1..100）。alpha 丢弃。
+  /// 一次跨 FFI 完成换通道与编码；整页 1600 宽约几十毫秒，调用方放后台 isolate。参数不合法抛
+  /// [ArgumentError]。
+  Uint8List bgraEncode(
+    Uint8List bgra, {
+    required int width,
+    required int height,
+    int? stride,
+    required FfcBgraEncoding encoding,
+    int quality = 90,
+  }) {
+    final int rowBytes = stride ?? width * 4;
+    if (width <= 0 ||
+        height <= 0 ||
+        width > 0xFFFF ||
+        height > 0xFFFF ||
+        rowBytes < width * 4 ||
+        bgra.length < (height - 1) * rowBytes + width * 4 ||
+        quality < 1 ||
+        quality > 100) {
+      throw ArgumentError(
+        'invalid BGRA encode: ${width}x$height stride $rowBytes '
+        '(${bgra.length} B) q$quality',
+      );
+    }
+    final NativeFn<_BgraEncodeDart> encode = _bgraEncodeFunction;
+    final Pointer<Uint8> src = _copyIn(bgra);
+    final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
+    final Pointer<Size> outLen = malloc<Size>();
+    try {
+      _check(
+        encode,
+        (f) => f(
+          src,
+          bgra.length,
+          width,
+          height,
+          rowBytes,
+          encoding.code,
+          quality,
+          outPtr,
+          outLen,
+        ),
+      );
+      return _takeBytes(outPtr, outLen);
+    } finally {
+      malloc.free(outPtr);
+      malloc.free(outLen);
     }
   }
 

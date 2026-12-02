@@ -69,8 +69,8 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
       AudiobookCompanionKeys.chapterCount: s._book?.chapters.length ?? 0,
       AudiobookCompanionKeys.playing: audio?.isPlaying ?? false,
       AudiobookCompanionKeys.speed: audio?.speed ?? 1.0,
-      AudiobookCompanionKeys.positionMs:
-          audio?.globalPosition.inMilliseconds ?? 0,
+      // 汇点：伴屏快照（wire）。
+      AudiobookCompanionKeys.positionMs: audio?.globalPosition.sinkMs ?? 0,
       AudiobookCompanionKeys.durationMs:
           audio?.totalDuration.inMilliseconds ?? 0,
       AudiobookCompanionKeys.current: current,

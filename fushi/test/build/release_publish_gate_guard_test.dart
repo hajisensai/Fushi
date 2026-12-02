@@ -97,7 +97,8 @@ void main() {
   // 发布 job 必须等哪些构建 job。
   const Map<String, Map<String, String>> publishJobs =
       <String, Map<String, String>>{
-        'release.yml': <String, String>{'publish-android': 'build'},
+        // tests 也得绿（ci_step_independence 规则 7：发布 job 显式依赖本平台构建与 tests）。
+        'release.yml': <String, String>{'publish-android': '[build, tests]'},
         'release-desktop.yml': <String, String>{
           'publish': '[windows, macos, ios, linux]',
           'testflight': 'ios',

@@ -21,28 +21,63 @@ function Read-RepoFile {
 }
 
 $failures = [System.Collections.Generic.List[string]]::new()
+# (Pattern, Violation) pairs whose sample has already been verified. Forbid-Pattern runs
+# once per workflow file, but the sample check is a property of the rule, not of the file:
+# a broken rule is reported once, not once per workflow it is applied to.
+$checkedViolationSamples = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+
+# Rule helpers validate their own arguments instead of relying on [Parameter(Mandatory)]:
+# a mandatory parameter left unbound makes PowerShell PROMPT for it, and on a host that is
+# not -NonInteractive (GitHub's `shell: pwsh` runs `pwsh -command`) that prompt reads
+# stdin instead of failing. Any rule written with a missing or merged argument (e.g. two
+# single-quoted args with no space between them, which PowerShell reads as ONE string with
+# an escaped quote) therefore throws here, on every run, on a clean tree.
+function Assert-RuleArgs {
+  param([string]$Rule, [hashtable]$Named, [object[]]$Extra)
+
+  foreach ($name in $Named.Keys) {
+    if ([string]::IsNullOrEmpty($Named[$name])) {
+      throw "check_release_policy.ps1: $Rule rule is missing -$name (check for merged or dropped arguments)"
+    }
+  }
+  if ($Extra.Count -gt 0) {
+    throw "check_release_policy.ps1: $Rule rule got unexpected extra argument(s): $($Extra -join ' | ')"
+  }
+}
 
 function Require-Text {
   param(
-    [Parameter(Mandatory = $true)][string]$RelativePath,
-    [Parameter(Mandatory = $true)][string]$Content,
-    [Parameter(Mandatory = $true)][string]$Needle,
-    [Parameter(Mandatory = $true)][string]$Reason
+    [string]$RelativePath,
+    [string]$Content,
+    [string]$Needle,
+    [string]$Reason
   )
 
+  Assert-RuleArgs 'Require-Text' @{ RelativePath = $RelativePath; Content = $Content; Needle = $Needle; Reason = $Reason } $args
+  # A literal Contains with a non-empty needle: a mistyped needle is missing from the
+  # clean tree and reports here, so this rule needs no separate violation sample.
   if (-not $Content.Contains($Needle)) {
     $failures.Add("${RelativePath}: missing '$Needle' ($Reason)")
   }
 }
 
+# Every forbidden pattern carries a -Violation sample, a minimal text the rule exists to
+# reject. The sample is matched on every run (once per pattern/sample pair): a regex that
+# cannot fire (typo, wrong escaping, two arguments merged into one pattern) fails the guard
+# instead of passing silently forever.
 function Forbid-Pattern {
   param(
-    [Parameter(Mandatory = $true)][string]$RelativePath,
-    [Parameter(Mandatory = $true)][string]$Content,
-    [Parameter(Mandatory = $true)][string]$Pattern,
-    [Parameter(Mandatory = $true)][string]$Reason
+    [string]$RelativePath,
+    [string]$Content,
+    [string]$Pattern,
+    [string]$Reason,
+    [string]$Violation
   )
 
+  Assert-RuleArgs 'Forbid-Pattern' @{ RelativePath = $RelativePath; Content = $Content; Pattern = $Pattern; Reason = $Reason; Violation = $Violation } $args
+  if ($checkedViolationSamples.Add("$Pattern`n$Violation") -and $Violation -notmatch $Pattern) {
+    $failures.Add("check_release_policy.ps1: forbidden pattern '$Pattern' (first applied to $RelativePath) does not match its own violation sample '$Violation'; the rule can never fire")
+  }
   if ($Content -match $Pattern) {
     $failures.Add("${RelativePath}: forbidden pattern '$Pattern' ($Reason)")
   }
@@ -78,16 +113,16 @@ foreach ($relativePath in $workflowPaths) {
 
   # 裸算式绕过地板：新增一处 rev-list 赋值就足以把序号打回倒退态，
   # 而症状要到用户装不上包、或永远收不到更新时才暴露。
-  Forbid-Pattern $relativePath $content 'RELEASE_SEQUENCE=\$\(git rev-list' 'release sequence must go through tool/release_sequence.sh (the one-time floor); a bare rev-list count regresses after any history rewrite'
-  Forbid-Pattern $relativePath $content '\bGITHUB_RUN_NUMBER\b' 'workflow-local run_number splits same-version Android and desktop releases'
-  Forbid-Pattern $relativePath $content 'github\.run_number' 'workflow-local run_number splits build numbers across release workflows'
+  Forbid-Pattern $relativePath $content 'RELEASE_SEQUENCE=\$\(git rev-list' 'release sequence must go through tool/release_sequence.sh (the one-time floor); a bare rev-list count regresses after any history rewrite' -Violation 'RELEASE_SEQUENCE=$(git rev-list --count HEAD)'
+  Forbid-Pattern $relativePath $content '\bGITHUB_RUN_NUMBER\b' 'workflow-local run_number splits same-version Android and desktop releases' -Violation 'BUILD=$GITHUB_RUN_NUMBER'
+  Forbid-Pattern $relativePath $content 'github\.run_number' 'workflow-local run_number splits build numbers across release workflows' -Violation 'build: ${{ github.run_number }}'
 
   # TODO-705: forbid a HARDCODED make_latest:true literal so a push/debug/beta
   # workflow can never promote a Latest release. The legitimate usage is
   # make_latest: ${{ steps.channel.outputs.make_latest }} (template
   # interpolation), which this literal pattern does not match -- it only fires
   # when true is written directly after make_latest:.
-  Forbid-Pattern $relativePath $content 'make_latest:\s*true\b' 'a hardcoded make_latest:true would force a Latest release on push/debug/beta; use the channel output (release-channel hard rule)'
+  Forbid-Pattern $relativePath $content 'make_latest:\s*true\b' 'a hardcoded make_latest:true would force a Latest release on push/debug/beta; use the channel output (release-channel hard rule)' -Violation 'make_latest: true'
 }
 
 $androidWorkflow = Read-RepoFile '.github/workflows/release.yml'
@@ -97,7 +132,7 @@ $androidWorkflow = Read-RepoFile '.github/workflows/release.yml'
 # (overflows int32 / exceeds Android's 2.1e9 ceiling), so the Android build
 # number must be the bare release sequence and never multiply by 1000000.
 Require-Text '.github/workflows/release.yml' $androidWorkflow 'ANDROID_BUILD_NUMBER=$RELEASE_SEQUENCE' 'Android build number must be the bare monotonic release sequence (versionCode base is applied in build.gradle)'
-Forbid-Pattern '.github/workflows/release.yml' $androidWorkflow 'PUBSPEC_BUILD \* 1000000' 'the *1000000 build number overflowed int32 / exceeded Android''s 2.1e9 versionCode ceiling (TODO-414)'
+Forbid-Pattern '.github/workflows/release.yml' $androidWorkflow 'PUBSPEC_BUILD \* 1000000' 'the *1000000 build number overflowed int32 / exceeded Android''s 2.1e9 versionCode ceiling (TODO-414)' -Violation 'BUILD=$((PUBSPEC_BUILD * 1000000))'
 
 # TODO-705: both release workflows must publish the mirror update manifest
 # (latest-<channel>.json on the update-manifest branch) so beta/debug in-China
@@ -113,8 +148,8 @@ $manifestScript = Read-RepoFile 'tool/publish_update_manifest.sh'
 Require-Text 'tool/publish_update_manifest.sh' $manifestScript 'releases/download/' 'manifest asset URLs must be releases/download/<tag>/<name> (TODO-705)'
 # The manifest is a DATA FILE on a git branch, NOT a GitHub Release: it must
 # never invoke the release API nor promote Latest.
-Forbid-Pattern 'tool/publish_update_manifest.sh' $manifestScript 'make_latest' 'the mirror manifest is a data file on a git branch, not a GitHub Release; it must never set make_latest (TODO-705)'
-Forbid-Pattern 'tool/publish_update_manifest.sh' $manifestScript '\brun_number\b' 'manifest sequence must be the shared git release sequence, never a workflow run_number (TODO-705)'
+Forbid-Pattern 'tool/publish_update_manifest.sh' $manifestScript 'make_latest' 'the mirror manifest is a data file on a git branch, not a GitHub Release; it must never set make_latest (TODO-705)' -Violation 'gh api -f make_latest=true'
+Forbid-Pattern 'tool/publish_update_manifest.sh' $manifestScript '\brun_number\b' 'manifest sequence must be the shared git release sequence, never a workflow run_number (TODO-705)' -Violation 'SEQ=${{ github.run_number }}'
 
 # TODO-1049: the debug channel publishes to ONE fixed rolling GitHub Release
 # tag (`debug-rolling`) so debug builds no longer pile up one prerelease per
@@ -208,8 +243,8 @@ Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow '/DFushiSi
 Require-Text '.github/workflows/release-desktop.yml' $desktopWorkflow '/Sfushisign=' 'ISCC must receive the fushisign sign command (BUG-5515)'
 # ISCC 的 /S 签名命令里不能写字面引号：pwsh 7 把内嵌 " 转义成 \" 传给原生 exe，ISCC 不认反斜杠转义，
 # 脚本路径会多出前后两个 \。引号一律写成 Inno 的 $q。
-Forbid-Pattern '.github/workflows/release-desktop.yml' $desktopWorkflow '/Sfushisign=[^\r\n]*`"' 'ISCC /S sign-tool commands must quote with Inno $q; pwsh 7 escapes an embedded " as \" and ISCC keeps the backslashes (BUG-5515)'
-Forbid-Pattern '.github/workflows/release-desktop.yml' $desktopWorkflow "-notlike 'unins\*\.exe'" 'installed-payload verification must not exempt the uninstaller from the signature check (BUG-5515)'
+Forbid-Pattern '.github/workflows/release-desktop.yml' $desktopWorkflow '/Sfushisign=[^\r\n]*`"' 'ISCC /S sign-tool commands must quote with Inno $q; pwsh 7 escapes an embedded " as \" and ISCC keeps the backslashes (BUG-5515)' -Violation '/Sfushisign=sign.exe sign `"$f`"'
+Forbid-Pattern '.github/workflows/release-desktop.yml' $desktopWorkflow "-notlike 'unins\*\.exe'" 'installed-payload verification must not exempt the uninstaller from the signature check (BUG-5515)' -Violation '$_.Name -notlike ''unins*.exe'''
 # Apple 签名链路：细粒度不变式由 fushi/test/tools/apple_signing_workflow_guard_test.dart
 # 守（每个 PR 都跑）。这里只锁发布策略层面的一条：手动 dispatch 那条门必须显式判事件。
 # develop 的 push debug 通道每次都传（2026-11-02 用户拍板，取代「发布序列 % 3 == 0 才传」），
@@ -269,10 +304,12 @@ foreach ($relativePath in $magpieBundleWorkflows.Keys) {
 # 与 release 事件一律不看它。每一处引用都必须是同一个「变量 && debug 入口」整体表达式，裸 vars.FUSHI_PAUSE_DEBUG_RELEASE 会把手动
 # beta / formal 一并停掉。release.yml 只挡 build / publish-android（tests 系 job 是 develop 唯一的
 # app 全量单测门，必须照跑）；release-desktop.yml 每个 job 都挡（publish 带 always()，不会随 needs 跳过）。
+# release.yml 第 3 处是 publish-settings-catalog 的取反 `!!(…)`：暂停时 build 被跳过，设置目录照发
+# （它 needs build 只为等全部检查 job，ci_step_independence 规则 9）。
 # Dart 侧同一不变式（逐 job 核对）：fushi/test/build/release_debug_pause_guard_test.dart。
 $debugPauseExpr = "!(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug'))"
 $debugPauseExpected = @{
-  '.github/workflows/release.yml'         = 2
+  '.github/workflows/release.yml'         = 3
   '.github/workflows/release-desktop.yml' = 7
 }
 foreach ($relativePath in $debugPauseExpected.Keys) {
@@ -304,28 +341,34 @@ Require-Text $serverWorkflow $serverContent 'RELEASE_SEQUENCE=$(bash tool/releas
 # SERVER_BUILD_FLOOR in tool/server_release_plan.py.
 Require-Text $serverWorkflow $serverContent 'run: bash packages/fushi_server/tool/build_linux_bundle.sh prepare' 'the linux server job prepares the workspace (patched packages before pub get) through the source tree''s bundle script'
 Require-Text $serverWorkflow $serverContent 'run: ./packages/fushi_server/tool/build_windows_bundle.ps1 prepare' 'the windows server job prepares the workspace (patched packages before pub get) through the source tree''s bundle script'
-Forbid-Pattern $serverWorkflow $serverContent 'ci/apply-patches\.sh' 'release-server.yml builds source_sha: the patch / pub get recipe must come from that checkout (build_*_bundle prepare), not from this workflow'
+# The bundle's required-file list (which libraries back the capabilities the server
+# advertises, e.g. PDFium for PDF import) changes with the source, so it lives in the
+# same scripts (verify subcommand).
+Require-Text $serverWorkflow $serverContent 'run: bash packages/fushi_server/tool/build_linux_bundle.sh verify' 'the linux server job checks the bundle against the source tree''s required-file list'
+Require-Text $serverWorkflow $serverContent 'run: ./packages/fushi_server/tool/build_windows_bundle.ps1 verify' 'the windows server job checks the bundle against the source tree''s required-file list'
+Forbid-Pattern $serverWorkflow $serverContent 'ci/apply-patches\.sh' 'release-server.yml builds source_sha: the patch / pub get recipe must come from that checkout (build_*_bundle prepare), not from this workflow' -Violation 'run: bash ci/apply-patches.sh'
 
 Require-Text $serverWorkflow $serverContent 'workflow_call:' 'the server publisher is a reusable workflow invoked from hajisensai/fushi-server'
 Require-Text $serverWorkflow $serverContent 'if [ "${CALLER_REPO,,}" = "${SOURCE_REPO,,}" ]; then' 'the channel job must refuse to publish a server release into the app repo (its releases/latest drives the app updater)'
 Require-Text $serverWorkflow $serverContent 'SOURCE_REPO: hajisensai/Fushi' 'the source repo identity must be one named constant'
 Require-Text $serverWorkflow $serverContent 'make_latest: ${{ needs.channel.outputs.make_latest }}' 'make_latest must flow from the channel output (never a literal)'
 Require-Text $serverWorkflow $serverContent 'v[0-9]*) : ;;' 'server release tags must be validated as v<version>[-beta.<seq>]'
-Forbid-Pattern $serverWorkflow $serverContent 'RELEASE_SEQUENCE=\$\(git rev-list' 'release sequence must go through tool/release_sequence.sh'
-Forbid-Pattern $serverWorkflow $serverContent 'GITHUB_RUN_NUMBER' 'workflow-local run_number is not a release sequence'
-Forbid-Pattern $serverWorkflow $serverContent 'github\.run_number' 'workflow-local run_number is not a release sequence'
-Forbid-Pattern $serverWorkflow $serverContent 'make_latest:\s*true' 'make_latest must be the channel output, never a literal'
-Forbid-Pattern $serverWorkflow $serverContent '(?m)^\s+push:' 'server releases come from hajisensai/fushi-server (schedule / dispatch there); no push trigger here'
+Forbid-Pattern $serverWorkflow $serverContent 'RELEASE_SEQUENCE=\$\(git rev-list' 'release sequence must go through tool/release_sequence.sh' -Violation 'RELEASE_SEQUENCE=$(git rev-list --count HEAD)'
+Forbid-Pattern $serverWorkflow $serverContent 'GITHUB_RUN_NUMBER' 'workflow-local run_number is not a release sequence' -Violation 'N=$GITHUB_RUN_NUMBER'
+Forbid-Pattern $serverWorkflow $serverContent 'github\.run_number' 'workflow-local run_number is not a release sequence' -Violation 'n: ${{ github.run_number }}'
+Forbid-Pattern $serverWorkflow $serverContent 'make_latest:\s*true' 'make_latest must be the channel output, never a literal' -Violation 'make_latest: true'
+Forbid-Pattern $serverWorkflow $serverContent '(?m)^\s+push:' 'server releases come from hajisensai/fushi-server (schedule / dispatch there); no push trigger here' -Violation "on:`n  push:`n"
 Require-Text $serverWorkflow $serverContent 'run: python3 tool/server_release_plan.py' 'automatic server releases are planned by tool/server_release_plan.py (single source of the polling rules)'
 Require-Text $serverWorkflow $serverContent 'VERSION=$(grep ''^version:'' fushi/pubspec.yaml' 'server releases carry the app version (fushi/pubspec.yaml)'
 # The image is pushed only after its GitHub Release exists, so every GHCR tag maps to a release.
 if ($serverContent -notmatch '(?ms)^  docker:\s*\n.*?needs:\s*\n\s+- channel\s*\n\s+- publish\s*\n') {
   $failures.Add("${serverWorkflow}: the docker job must need [channel, publish] (push the image only after the release is published)")
 }
-Forbid-Pattern $serverWorkflow $serverContent '(?m)^\s+workflow_dispatch:' 'no dispatch entry in the app repo: a server release here would become the app updater''s releases/latest; dispatch from hajisensai/fushi-server'
-# Every checkout must pin the source repo; a bare `actions/checkout` in a reusable
+Forbid-Pattern $serverWorkflow $serverContent '(?m)^\s+workflow_dispatch:' 'no dispatch entry in the app repo: a server release here would become the app updater''s releases/latest; dispatch from hajisensai/fushi-server' -Violation "on:`n  workflow_dispatch:`n"
+# Every checkout must pin the source repo (match the whole step block: `if:` / `env:` may come
+# before `with:`); a bare `actions/checkout` in a reusable
 # workflow checks out the CALLER (fushi-server), which has no source at all.
-$serverCheckouts = [regex]::Matches($serverContent, '(?m)^\s+- uses: actions/checkout@[0-9a-f]{40}[^\n]*\n(?:\s+with:\s*\n(?:\s+[a-z_-]+:.*\n)*)?')
+$serverCheckouts = [regex]::Matches($serverContent, '(?m)^(?<dash>[ ]+)- uses: actions/checkout@[0-9a-f]{40}[^\n]*\n(?:\k<dash>[ ]{2}[^\n]*\n)*')
 if ($serverCheckouts.Count -eq 0) {
   $failures.Add("${serverWorkflow}: no actions/checkout step found")
 }
