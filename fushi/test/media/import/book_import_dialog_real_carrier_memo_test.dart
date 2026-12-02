@@ -218,9 +218,9 @@ void main() {
         isNotNull,
         reason: 'EPUB+SRT 必须走 _importEpubWithAlignment 并落有声书对齐记录',
       );
-      final SrtBook? paired = await SrtBookRepository(
+      final SrtBook? paired = (await AudiobookRepository(
         db,
-      ).registrationForBook(books.single.bookKey);
+      ).resolveReaderBook(books.single.bookKey))?.srtBook;
       expect(paired, isNotNull, reason: '匹配字幕必须落配对 SRT 书记录');
     },
   );
