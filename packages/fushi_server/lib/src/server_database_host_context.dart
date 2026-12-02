@@ -26,7 +26,7 @@ StorageRootTable serverStorageRoots(ServerPaths paths) =>
       StorageRootId.support: paths.support.path,
       StorageRootId.temp: paths.temp.path,
       StorageRootId.appCache: paths.appCache.path,
-      StorageRootId.scratch: scratchRootDirectory().path,
+      StorageRootId.scratch: paths.scratch.path,
       StorageRootId.hostData: paths.dataDir,
       StorageRootId.downloads: paths.downloads.path,
     });

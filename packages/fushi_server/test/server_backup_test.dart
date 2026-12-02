@@ -224,8 +224,9 @@ void main() {
     });
 
     test('还原到另一个 data_dir：落在源数据目录里的来源根跟着换；格式 2 的包先按源布局迁移', () async {
-      final FushiDatabase db = h.openDb();
       final ServerPaths source = ServerPaths(h.dataDir);
+      await source.ensureLayout();
+      final FushiDatabase db = h.openDb();
       final int inside = await db.insertMediaSource(
         MediaSourcesCompanion(
           label: const Value('fushi_server downloads'),

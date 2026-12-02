@@ -553,12 +553,8 @@ Future<void> _rebaseSourceRoots(
         !source.equals(from, row.rootPath)) {
       continue;
     }
-    final String rebased = p.joinAll(<String>[
-      to,
-      ...source
-          .split(source.relative(row.rootPath, from: from))
-          .where((String s) => s != '.'),
-    ]);
+    final String relative = source.relative(row.rootPath, from: from);
+    final String rebased = p.joinAll(<String>[to, ...source.split(relative)]);
     await db.customStatement(
       'UPDATE media_sources SET root_path = ? WHERE id = ?',
       <Object?>[p.normalize(rebased), row.id],

@@ -144,23 +144,20 @@ final StorageAreaRegistry kServerStorageAreas = StorageAreaRegistry(
   <StorageArea>[...EngineStorageArea.values, ...ServerStorageArea.values],
 );
 
-/// 服务端数据目录下各根的目录名（[ServerPaths] 与 v182 布局的迁移根表共用）。
-const String _kDocumentsDirName = 'documents';
-const String _kSupportDirName = 'support';
-const String _kTempDirName = 'tmp';
-const String _kAppCacheDirName = 'cache';
-
 class ServerPaths extends EnginePaths {
   ServerPaths(this.dataDir);
 
   final String dataDir;
 
-  Directory get documents => Directory(p.join(dataDir, _kDocumentsDirName));
-  Directory get support => Directory(p.join(dataDir, _kSupportDirName));
-  Directory get temp => Directory(p.join(dataDir, _kTempDirName));
+  Directory get documents => Directory(p.join(dataDir, 'documents'));
+  Directory get support => Directory(p.join(dataDir, 'support'));
+  Directory get temp => Directory(p.join(dataDir, 'tmp'));
 
   /// 可重建缓存的根（词典过滤器、内容哈希缓存；对应 app 的 appCache）。
-  Directory get appCache => Directory(p.join(dataDir, _kAppCacheDirName));
+  Directory get appCache => Directory(p.join(dataDir, 'cache'));
+
+  /// 本机临时根（跨进程共享层，与 app 同一个，不在 [dataDir] 下）。
+  Directory get scratch => scratchRootDirectory();
 
   /// 内置下载引擎的落盘根（`fushi-root://downloads/…` 的根）。服务端没有「换下载目录」
   /// 的设置，恒为 [EngineStorageArea.downloadSaveRoot]。
@@ -174,7 +171,7 @@ class ServerPaths extends EnginePaths {
     StorageRootId.documents => documents,
     StorageRootId.support => support,
     StorageRootId.temp => temp,
-    StorageRootId.scratch => scratchRootDirectory(),
+    StorageRootId.scratch => scratch,
     StorageRootId.hostData => Directory(dataDir),
     StorageRootId.appCache => appCache,
     StorageRootId.downloads => downloads,
@@ -252,18 +249,146 @@ class ServerPaths extends EnginePaths {
 /// 本机临时根（`scratch`）不进表：那里的东西不该被持久引用，旧值落 `fushi-ext:` 原样保留。
 StorageRootTable serverV182MigrationRoots(String dataDir) {
   final p.Context ctx = dataDirPathContext(dataDir);
-  final String documents = ctx.join(dataDir, _kDocumentsDirName);
-  return StorageRootTable(<StorageRootId, String>{
-    StorageRootId.documents: documents,
-    StorageRootId.support: ctx.join(dataDir, _kSupportDirName),
-    StorageRootId.temp: ctx.join(dataDir, _kTempDirName),
+  final Map<StorageRootId, String> roots = <StorageRootId, String>{
+    StorageRootId.documents: ctx.join(dataDir, 'documents'),
+    StorageRootId.support: ctx.join(dataDir, 'support'),
+    StorageRootId.temp: ctx.join(dataDir, 'tmp'),
     StorageRootId.hostData: dataDir,
-    StorageRootId.downloads: ctx.join(documents, kServerV182DownloadsDirName),
-  });
+  };
+  roots[StorageRootId.downloads] = ctx.joinAll(<String>[
+    roots[ServerV182Area.downloads.root]!,
+    ...ServerV182Area.downloads.segments,
+  ]);
+  return StorageRootTable(roots);
 }
 
-/// v182 服务端下载落盘目录（`<documents>/downloads`）的名字：只给迁移根表与布局搬迁用。
-const String kServerV182DownloadsDirName = 'downloads';
+/// v182 服务端的旧落点（第 3 批 D2-server 收拢到 app 布局之前）。旧布局只在这里声明一次：
+/// v183 宿主步骤 `d2/layout_server`（`server_layout_step.dart`）按它搬，迁移根表
+/// [serverV182MigrationRoots] 按它认旧下载根。**不进**登记表 [kServerStorageAreas]：它们是要被
+/// 搬走的存量，不是运行期落点（存储页、清理、证据探测都不该认它们）。类目与性质随
+/// [successor]（搬到哪）。
+enum ServerV182Area implements StorageArea {
+  /// 互联基目录 `<data_dir>/interconnect`（`sync-data`、`sync-tls`、指纹表、远程 OCR 任务…）
+  /// → support 根本身（子项逐个搬过去）。
+  interconnect(
+    StorageRootId.hostData,
+    'interconnect',
+    EngineStorageArea.interconnectSyncData,
+    ServerV182Disposition.moveChildren,
+  ),
+
+  /// `<support>/dictionaries` → [EngineStorageArea.dictionaryResources]。
+  dictionaries(
+    StorageRootId.support,
+    'dictionaries',
+    EngineStorageArea.dictionaryResources,
+    ServerV182Disposition.moveChildren,
+  ),
+
+  /// `<support>/manual_torrents` → [EngineStorageArea.manualTorrents]。
+  manualTorrents(
+    StorageRootId.support,
+    'manual_torrents',
+    EngineStorageArea.manualTorrents,
+    ServerV182Disposition.moveChildren,
+  ),
+
+  /// `<support>/torrent`（`resume/`、`peer_leases.json`）→ 下载数据根
+  /// `<documents>/anime_downloads`（[EngineStorageArea.torrentFastResume] 的上一级）。
+  torrent(
+    StorageRootId.support,
+    'torrent',
+    EngineStorageArea.torrentFastResume,
+    ServerV182Disposition.moveChildren,
+  ),
+
+  /// 下载落盘根 `<documents>/downloads` → [EngineStorageArea.downloadSaveRoot]。
+  downloads(
+    StorageRootId.documents,
+    'downloads',
+    EngineStorageArea.downloadSaveRoot,
+    ServerV182Disposition.moveChildren,
+  ),
+
+  /// `<tmp>/content_hash_cache.json` → [EngineStorageArea.contentHashCache]（重算要把文件读一遍，
+  /// 搬过去而不是删）。
+  contentHashCache(
+    StorageRootId.temp,
+    'content_hash_cache.json',
+    EngineStorageArea.contentHashCache,
+    ServerV182Disposition.moveFile,
+  ),
+
+  /// `<tmp>/fushidicts`（缺了重建）：删。
+  dictionaryFilterCache(
+    StorageRootId.temp,
+    'fushidicts',
+    EngineStorageArea.dictionaryFilterCache,
+    ServerV182Disposition.delete,
+  ),
+
+  /// `<tmp>/graphic_sub_tracks`（缺了重抽）：删。
+  graphicSubTracks(
+    StorageRootId.temp,
+    'graphic_sub_tracks',
+    EngineStorageArea.graphicSubTracks,
+    ServerV182Disposition.delete,
+  ),
+
+  /// `<tmp>/screen_ocr`（请求期间的临时工作目录）：删。
+  screenOcr(
+    StorageRootId.temp,
+    'screen_ocr',
+    EngineStorageArea.screenOcr,
+    ServerV182Disposition.delete,
+  );
+
+  const ServerV182Area(
+    this.root,
+    this.relativePath,
+    this.successor,
+    this.disposition,
+  );
+
+  @override
+  final StorageRootId root;
+  @override
+  final String relativePath;
+
+  /// 现在的落点（类目与性质随它）。
+  final EngineStorageArea successor;
+
+  /// 怎么处理旧落点。
+  final ServerV182Disposition disposition;
+
+  @override
+  String get id => 'v182_$name';
+  @override
+  List<String> get legacyNames => const <String>[];
+  @override
+  StorageCategoryId get category => successor.category;
+  @override
+  StorageLifecycle get lifecycle => successor.lifecycle;
+  @override
+  StorageEntryDeletability? get deletabilityOverride =>
+      successor.deletabilityOverride;
+  @override
+  bool get countsAsLibraryEvidence => successor.countsAsLibraryEvidence;
+  @override
+  bool get staysBehindOnDataRootMove => false;
+}
+
+/// [ServerV182Area] 的旧落点怎么处理。
+enum ServerV182Disposition {
+  /// 目录：每个子项改名进新落点目录，挪空后删掉旧目录。
+  moveChildren,
+
+  /// 单个文件：改名成新落点。
+  moveFile,
+
+  /// 可重建的缓存 / 临时工作目录：删。
+  delete,
+}
 
 /// [path] 自己的路径形态（盘符 / UNC 判 Windows，否则 POSIX）：备份包里记的源 `data_dir` 可能
 /// 来自另一种系统，拼 / 比它的路径不能用本机的 `path` 上下文。

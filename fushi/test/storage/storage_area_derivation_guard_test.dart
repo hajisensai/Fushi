@@ -1063,8 +1063,9 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 /// 「数据库 · 只读」里。
 ///
 /// - `local_audio_library_store.dart` / `local_audio_manager.dart`：
-///   `<support>/local_audio_<时间戳>.db`（本地音频库，文件名带导入时间戳；两处是引擎与
-///   app 各一个派生点，外加按库里存的文件名找回它的那一处）。
+///   `local_audio_<时间戳>.db`（本地音频库，文件名带导入时间戳；引擎那份落
+///   `<support>/local_audio`，库里存成 `fushi-root://`，不再按文件名找回；app 那份
+///   还在 `<support>` 顶层，外加按库里存的文件名找回它的那一处）。
 /// - `app_icon_preferences.dart`：`<平台 support>/window_icon_<预设>.png`（预设窗口图标的
 ///   导出副本，每个预设一个文件）。
 /// - `shortcut_icon_sync.dart`：`<平台 support>/shortcut_icon_<内容哈希>.ico`（快捷方式
@@ -1081,10 +1082,7 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 ///   名字形状认领）。
 const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
   '../packages/fushi_engine/lib/sync/local_audio_library_store.dart':
-      <String, int>{
-        r"'local_audio_$stamp.db'": 2,
-        r'_basenameAnySep(storedPath)': 1,
-      },
+      <String, int>{r"'local_audio_$stamp.db'": 2},
   'lib/src/creator/enhancements/audio_recorder_enhancement.dart': <String, int>{
     r'${field.uniqueKey}': 2,
   },
@@ -1259,7 +1257,7 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         r'chunk.webm': 1,
       },
   'lib/src/pages/implementations/video_fushi/subtitle.part.dart': <String, int>{
-    r"'fushi_remote_graphic_${safeId}_e${episodeIndex}_s${track.streamIndex}' '_${DateTime.now().microsecondsSinceEpoch}'":
+    r"'fushi_remote_graphic_${safeId}_e${episodeIndex.value}_s${track.streamIndex}' '_${DateTime.now().microsecondsSinceEpoch}'":
         1,
   },
   'lib/src/sync/font_sync.dart': <String, int>{

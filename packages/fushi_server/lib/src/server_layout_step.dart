@@ -43,9 +43,6 @@ import 'package:fushi_engine/sync/local_audio_library_store.dart'
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 
-/// v182 的互联基目录名（`<data_dir>/interconnect`）。
-const String kServerV182InterconnectDirName = 'interconnect';
-
 /// 目标里已有同名的不同东西：不覆盖、不合并成谁也说不清的样子，交给管理员处理。
 final class ServerLayoutConflictException implements Exception {
   /// 见字段。
@@ -83,41 +80,36 @@ final class ServerLayoutStep extends FileHostStep {
   /// 数据目录。
   final ServerPaths paths;
 
-  String get _v182Interconnect =>
-      p.join(paths.dataDir, kServerV182InterconnectDirName);
-  String get _v182Dictionaries => p.join(paths.support.path, 'dictionaries');
-  String get _v182ManualTorrents =>
-      p.join(paths.support.path, 'manual_torrents');
-  String get _v182Torrent => p.join(paths.support.path, 'torrent');
-  String get _v182Downloads =>
-      p.join(paths.documents.path, kServerV182DownloadsDirName);
-  String get _v182ContentHashCache =>
-      p.join(paths.temp.path, 'content_hash_cache.json');
+  /// [area] 的新落点目录 / 文件（[ServerV182Area.interconnect] 搬进 support 根本身，
+  /// [ServerV182Area.torrent] 搬进下载数据根）。
+  String _targetOf(ServerV182Area area) => switch (area) {
+    ServerV182Area.interconnect => paths.syncData.path,
+    ServerV182Area.torrent => paths.torrentResume.parent.path,
+    _ => paths.area(area.successor).path,
+  };
 
-  /// 下载数据根 `<documents>/anime_downloads`（fastResume 与租约文件的上一级）。
-  String get _downloadDataRoot => paths.torrentResume.parent.path;
+  /// 目录 / 文件级搬迁（按 [ServerV182Area] 的声明顺序）。本地音频库副本是按文件名挑的一组
+  /// 文件，另算（[_localAudioMoves]）。
+  List<_Move> get _directoryMoves => <_Move?>[
+    for (final ServerV182Area area in ServerV182Area.values)
+      switch (area.disposition) {
+        ServerV182Disposition.moveChildren => _Move.children(
+          paths.area(area).path,
+          _targetOf(area),
+        ),
+        ServerV182Disposition.moveFile => _Move.file(
+          paths.area(area).path,
+          _targetOf(area),
+        ),
+        ServerV182Disposition.delete => null,
+      },
+  ].nonNulls.toList();
 
-  /// v182 留在临时根里的可重建缓存 / 临时工作目录（新布局在别处，旧的直接删）。
+  /// 要删的旧缓存 / 临时工作目录。
   List<String> get _v182Caches => <String>[
-    p.join(paths.temp.path, 'fushidicts'),
-    p.join(paths.temp.path, 'graphic_sub_tracks'),
-    p.join(paths.temp.path, 'screen_ocr'),
-  ];
-
-  /// 目录级搬迁（按顺序）。本地音频库副本是按文件名挑的一组文件，另算（[_localAudioMoves]）。
-  List<_Move> get _directoryMoves => <_Move>[
-    _Move.children(_v182Interconnect, paths.syncData.path),
-    _Move.children(_v182Dictionaries, paths.dictionaryResources.path),
-    _Move.children(
-      _v182ManualTorrents,
-      paths.area(EngineStorageArea.manualTorrents).path,
-    ),
-    _Move.children(_v182Torrent, _downloadDataRoot),
-    _Move.children(_v182Downloads, paths.downloads.path),
-    _Move.file(
-      _v182ContentHashCache,
-      paths.area(EngineStorageArea.contentHashCache).path,
-    ),
+    for (final ServerV182Area area in ServerV182Area.values)
+      if (area.disposition == ServerV182Disposition.delete)
+        paths.area(area).path,
   ];
 
   /// `<support>` 顶层的本地音频库副本（`local_audio_<n>.db` 与 `-wal` / `-shm`）→
@@ -185,7 +177,7 @@ final class ServerLayoutStep extends FileHostStep {
         for (final _Move m in _directoryMoves)
           <String, String>{'from': m.source, 'to': m.target},
         <String, String>{
-          'from': p.join(paths.support.path, 'local_audio_<n>.db'),
+          'from': 'support/local_audio_<n>.db',
           'to': paths.localAudioLibraries.path,
         },
       ],
