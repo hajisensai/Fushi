@@ -1,3 +1,5 @@
+// tests-for-changes: ci/patches/git/**
+// tests-for-changes: ci/patches/hosted/**
 // Patched third-party pub packages, isolated per checkout.
 //
 //   dart fushi/tool/patched_pub.dart sync    # heal the pub cache + link (bootstrap / prepare / CI)

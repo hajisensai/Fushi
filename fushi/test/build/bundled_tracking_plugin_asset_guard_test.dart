@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/assets/tracking_plugins/**
 // Every packed tracking plugin checked in as an app asset must be exactly its
 // source in plugins/tracking/<name>/ (spec
 // docs/specs/2026-11-11-bangumi-bundled-plugin.md §3 and §9), and the assets

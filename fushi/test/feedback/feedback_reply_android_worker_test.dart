@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 反馈 yjn-3h8B-7（BUG-4271 记下的遗留结构问题）：Android 的反馈回复后台检查改为纯原生
 // `FeedbackReplyWorker.kt`，不再经 workmanager 插件起一个自动注册全部插件的后台 Flutter 引擎
 // （audio_service 附着时会另起一个跑 main() 的主引擎常驻）。

@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/integration_test/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: third_party/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

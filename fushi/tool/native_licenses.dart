@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/assets/licenses/native/**
 // 原生依赖（Rust crate + 手写清单里的 C/C++ 库）许可汇编生成器。
 //
 // App 的「开源许可」页走 Flutter `LicenseRegistry`：pub 包自动收录，原生库没有自动机制。

@@ -1,3 +1,5 @@
+// tests-for-changes: docs/bugs/**
+// tests-for-changes: fushi/lib/**
 // 架构重构 I4（审计 model-provisioning-duplicated）对齐守卫：本机模型下载只经
 // `ModelAssetManager`。以前「单飞 + 进度 + 失败原因 + 取消」写了好几份，PR #4731
 // 复审时又在漫画分镜 / 超分模型里各找到一份没收编的单飞表——靠人盘点会漏，这里

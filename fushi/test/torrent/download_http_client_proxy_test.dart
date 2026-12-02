@@ -1,3 +1,9 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_platform/lib/**
+// tests-for-changes: packages/fushi_torrent/lib/**
+
 import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnection;

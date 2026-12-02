@@ -1,3 +1,4 @@
+// tests-for-changes: third_party/m_extension_server/overlay/server/src/main/kotlin/mextensionserver/controller/**
 // 守卫：Mihon 桌面 runtime 的 M-Extension-Server 源码必须来自仓库内 vendored 树，
 // 且 vendored 树 + 补丁 + 安全 overlay 三者始终自洽（BUG-1415）。
 //

@@ -1,3 +1,5 @@
+// tests-for-changes: .github/workflows/**
+
 import 'dart:convert';
 import 'dart:io';
 

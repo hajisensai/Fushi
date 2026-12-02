@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/test/**
 // 守卫：测试启动的宿主可执行程序（node、ffmpeg、python、headless Chrome……）都被派发层
 // 识别成能力要求，节点有没有这些程序由节点自己的探测实测得出。
 //

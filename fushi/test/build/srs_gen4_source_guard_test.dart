@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: native/fushi_fsrs/src/store/**
 // 换代整批的源码守卫（docs/specs/2026-11-15-srs-gen4-g7-g11-plan.md §6「源码守卫」）里 Dart 侧的三条；内核侧三条在
 // native/fushi_fsrs/src/store/gen4/guards_tests.rs，备份两条在 backup_srs_gen4_guard_test.dart。都按目录枚举生产源码
 // （fushi/lib 与各包 lib/），新加的文件自动进来；注释里提到不算。

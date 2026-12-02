@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+
 /// 守卫：漫画 OCR 逐页缓存的作废只许经 `MangaOcrVolume.discardPageCaches` /
 /// `discardCachedPages` 这一个入口。
 ///

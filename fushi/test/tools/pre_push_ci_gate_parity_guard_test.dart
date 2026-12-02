@@ -1,3 +1,4 @@
+// tests-for-changes: tools/browser-extension/**
 // 对齐守卫：CI 上「每推必跑」的 job 与 tool/pre_push_check.dart 的步骤一一对账。
 //
 // 背景（2026-11-29）：#4648 合入后 develop 的 Rust format 红——rust-format.yml 的门

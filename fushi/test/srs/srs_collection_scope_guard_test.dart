@@ -1,3 +1,9 @@
+// tests-for-changes: fushi/integration_test/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+// tests-for-changes: packages/fushi_srs/lib/**
 // 复习会话的库（SrsCollection）在作用域里怎么装、怎么过线的守卫。
 //
 // 远程复习时，复习页及它能打开的页面跑在主机的库上（SrsRemoteStore，srs_remote_store_client.dart）。「远程这边

@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/android/app/src/**
 // 平台通道契约的唯一源守卫（架构重构 Q3，审计 platform-channel-no-contract）。
 //
 // 通道名 / 平台 / Android 引擎矩阵 / 方法表只在 `tool/platform_channels/manifest.dart`

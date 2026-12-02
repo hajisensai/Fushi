@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/tool/**
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';

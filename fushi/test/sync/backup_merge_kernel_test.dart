@@ -1,3 +1,5 @@
+// tests-for-changes: docs/bugs/**
+
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;

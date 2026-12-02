@@ -1,3 +1,13 @@
+// tests-for-changes: .github/actions/**
+// tests-for-changes: .github/scripts/**
+// tests-for-changes: fushi/ios/**
+// tests-for-changes: fushi/linux/**
+// tests-for-changes: fushi/macos/**
+// tests-for-changes: fushi/tool/**
+// tests-for-changes: fushi/windows/**
+// tests-for-changes: packages/fushi_server/docker/**
+// tests-for-changes: packages/fushi_server/tool/**
+
 import 'dart:io';
 
 import 'package:path/path.dart' as p;

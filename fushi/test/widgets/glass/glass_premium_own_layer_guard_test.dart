@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // BUG-2957 守卫：premium 档的 [GlassContainer] 必须自带 LiquidGlassLayer。
 //
 // `liquid_glass_widgets` 的 premium 档在引擎支持着色器 ImageFilter（Impeller，
