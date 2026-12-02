@@ -33,6 +33,7 @@ import 'helpers/observe_capture.dart';
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import '../test/helpers/best_known_position.dart';
 
 /// 小说阅读器「跳转回退」胶囊的真机门（Windows 离屏 runner）。
 ///
@@ -328,10 +329,10 @@ Future<void> _audioRoundTrip(
     if (!ok) failures.add('$label: $what');
   }
 
-  final int originMs = controller.globalPosition.inMilliseconds;
+  final int originMs = bestKnownMs(controller.globalPosition)!;
   await controller.seekGlobalMs(targetMs);
   await _pumpFor(tester, const Duration(seconds: 1));
-  final int landedMs = controller.globalPosition.inMilliseconds;
+  final int landedMs = bestKnownMs(controller.globalPosition)!;
   evidence['$label.origin'] = originMs;
   evidence['$label.landed'] = landedMs;
   check((landedMs - targetMs).abs() < 1500, 'seek did not land ($landedMs)');
@@ -350,7 +351,7 @@ Future<void> _audioRoundTrip(
   }
   check(await _press(tester, _kBack), 'could not press back');
   await _pumpFor(tester, const Duration(seconds: 2));
-  final int backMs = controller.globalPosition.inMilliseconds;
+  final int backMs = bestKnownMs(controller.globalPosition)!;
   evidence['$label.back'] = backMs;
   check(
     (backMs - originMs).abs() < 1500,

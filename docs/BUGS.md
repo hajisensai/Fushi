@@ -37,15 +37,17 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5023 条。点号进各自文件。
+> 共 5027 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5804](bugs/BUG-5804-reader-audiobook-anchor-seek-test-missing-study-offset.md) | 🚧 | 🚧 | reader-audiobook-anchor-seek-test-missing-study-offset |
 | [BUG-5800](bugs/BUG-5800-app-icon-custom-support-notify-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notify-during-build |
 | [BUG-5799](bugs/BUG-5799-nativefn-lookup-closure-unsendable.md) | 🚧 | 🚧 | nativefn-lookup-closure-unsendable |
 | [BUG-5798](bugs/BUG-5798-wait-constant-predicate.md) | ✅ | ✅ | 测试等待交给恒值判据：() => false 必然超时、() => true 退回按轮数猜 |
 | [BUG-5797](bugs/BUG-5797-mac-worker-peak-underreported.md) | ✅ | ✅ | 远端 worker 的内存峰值在 macOS 上缺报 / 严重少报，短作业报出几 MB 的假峰值 |
 | [BUG-5796](bugs/BUG-5796-heavy-cache-green-on-changed-tree.md) | ✅ | ✅ | heavy 的绿结果缓存会把运行中被改 / 被删的树记成绿 |
+| [BUG-5794](bugs/BUG-5794-seek-lint-const-duration-reading.md) | ✅ | ✅ | fushi_seek_landing_guess 不把常量 Duration 的读数认作常量 |
 | [BUG-5791](bugs/BUG-5791-remote-analyze-red-verdict-lost.md) | ✅ | ✅ | 远端跑的 analyze 有 issue 时，结论行「N issues found.」传不回来 |
 | [BUG-5787](bugs/BUG-5787-analyze-split-part-many-roots.md) | ✅ | ✅ | 拆分 analyze 的一份带几十条路径：每条路径各编一遍 fushi_lints 插件、各开一个分析驱动，空等二十多分钟后撞 16 GB 上限 |
 | [BUG-5786](bugs/BUG-5786-secret-files-tracked.md) | ✅ | ✅ | 烘进包的密钥真值经 skip-worktree 被提交进 develop |
@@ -105,6 +107,7 @@
 | [BUG-5709](bugs/BUG-5709-motion-style-objects-ungated.md) | 🚧 | 🚧 | 样式对象（AnimationStyle / ButtonStyle）携带的动画时长没有统一门控，减弱动态效果下菜单 / 弹层 / 按钮状态补间照样播放 |
 | [BUG-5708](bugs/BUG-5708-srt-path-heal-only-on-shelf.md) | 🚧 | 🚧 | srt-path-heal-only-on-shelf |
 | [BUG-5707](bugs/BUG-5707-remote-music-scan-refetch-unchanged-cue.md) | 🚧 | 🚧 | remote-music-scan-refetch-unchanged-cue |
+| [BUG-5706](bugs/BUG-5706-image-chapter-pause-test-wallclock-flake.md) | 🚧 | 🚧 | image-chapter-pause-test-wallclock-flake |
 | [BUG-5705](bugs/BUG-5705-srt-listall-read-path-writes.md) | ✅ | ✅ | srt-listall-read-path-writes |
 | [BUG-5704](bugs/BUG-5704-server-video-library-maintenance-missing.md) | 🚧 | 🚧 | server-video-library-maintenance-missing |
 | [BUG-5703](bugs/BUG-5703-video-library-maintenance-ui-isolate.md) | 🚧 | 🚧 | video-library-maintenance-ui-isolate |
@@ -123,6 +126,7 @@
 | [BUG-5689](bugs/BUG-5689-subtitle-slot-controller-pairs.md) | 🚧 | 🚧 | 字幕主/副两槽的挂载链按「槽 × 后端」成对复制（SubtitleSlotController 未落地） |
 | [BUG-5688](bugs/BUG-5688-migration-tests-partial-fixture-guards.md) | 🚧 | 🚧 | 迁移测试手搭局部表，生产迁移台阶反过来为夹具写存在性守卫（v182 的 9 个 _tableExists） |
 | [BUG-5687](bugs/BUG-5687-fushi-db-read-pool-unmeasured.md) | 🚧 | 🚧 | fushi.db 只有一条连接，长读（统计聚合、库管家扫描）与 UI 短读、写事务同一条队列排队；读池接不接待实测 |
+| [BUG-5686](bugs/BUG-5686-audiobook-image-dwell-into-coordinator.md) | ✅ | ✅ | audiobook-image-dwell-into-coordinator |
 | [BUG-5685](bugs/BUG-5685-previous-exit-log-platform-split.md) | 🚧 | 🚧 | previous-exit-log-platform-split |
 | [BUG-5684](bugs/BUG-5684-ai-protocol-cli-literal-copies.md) | 🚧 | 🚧 | ai-protocol-cli-literal-copies |
 | [BUG-5683](bugs/BUG-5683-server-model-downloads-not-on-model-asset-manager.md) | 🚧 | 🚧 | server-model-downloads-not-on-model-asset-manager |

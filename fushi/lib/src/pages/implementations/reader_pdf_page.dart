@@ -1030,21 +1030,21 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
 
   /// 把控制器当前句同步成页上的高亮；需要时把句子滚进视口。
   ///
-  /// 显式跳句 / 刚打开跟随的那一次 reveal 每次通知都要读掉（一次性旗，留着会在之后
-  /// 某次通知迟到生效）；被动播放的 reveal 只在句子变了时做，不跟用户的手动滚动抢。
+  /// 这一次通知的 reveal 由状态机给出（[AudiobookPlayerController.revealDecision]）：
+  /// 显式跳句 / 强制对齐只随它发出的那一次通知生效；被动跟读只在句子变了时滚，不跟
+  /// 用户的手动滚动抢。
   void _syncCueHighlight({bool force = false}) {
     final AudiobookPlayerController? controller = _audiobookController;
     if (controller == null) return;
-    final bool forceReveal = controller.consumeForceReveal();
-    final bool navigationReveal = controller.consumeExplicitNavigationReveal();
     final AudioCue? cue = controller.currentCue;
     final bool cueChanged = !identical(cue, _highlightedCue);
-    if (!force && !cueChanged && !forceReveal && !navigationReveal) return;
+    final bool reveal = switch (controller.revealDecision) {
+      NoReveal() => false,
+      PassiveReveal() => cueChanged,
+      NavigationReveal() || ForceReveal() => true,
+    };
+    if (!force && !cueChanged && !reveal) return;
     _highlightedCue = cue;
-    final bool reveal =
-        forceReveal ||
-        navigationReveal ||
-        (cueChanged && controller.shouldRevealCurrentCue);
     final int generation = ++_cueHighlightGeneration;
     unawaited(_applyCueHighlight(cue, generation, reveal: reveal));
   }

@@ -364,7 +364,7 @@ class WebVideoPlatformPlayer extends PlatformPlayer
   @override
   Future<void> seek(Duration duration) async {
     final Duration target = duration < Duration.zero ? Duration.zero : duration;
-    final int id = _seekLedger.begin(target.inMilliseconds);
+    final int id = _seekLedger.begin();
     _anchor = target;
     _sinceAnchor
       ..reset()

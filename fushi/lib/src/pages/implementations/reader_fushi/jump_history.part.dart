@@ -162,7 +162,8 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
     final AudiobookPlayerController? ctrl = _audiobookController;
     if (kind == ReaderJumpKind.audio || _lyricsMode) {
       if (ctrl == null) return null;
-      return _audioJumpPointAt(ctrl.globalPosition.inMilliseconds);
+      // 汇点：跳转历史记下的音频点（持久化）。
+      return _audioJumpPointAt(ctrl.globalPosition.sinkMs);
     }
     final ({int chapter, double progress, int charOffset})? at =
         await _sampleTextPosition();
@@ -180,7 +181,8 @@ extension _ReaderJumpBack on _ReaderFushiPageState {
   ReaderJumpPoint _currentJumpPointSnapshot() {
     final AudiobookPlayerController? ctrl = _audiobookController;
     if (_lyricsMode && ctrl != null) {
-      return _audioJumpPointAt(ctrl.globalPosition.inMilliseconds);
+      // 汇点：跳转历史面板「当前位置」行（显示）。
+      return _audioJumpPointAt(ctrl.globalPosition.sinkMs);
     }
     final ReadingAnchor cached = _position.state.committedIn(_currentChapter);
     return ReaderJumpPoint(

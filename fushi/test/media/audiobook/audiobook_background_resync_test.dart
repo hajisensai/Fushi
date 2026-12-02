@@ -125,21 +125,17 @@ void main() {
   group('resyncReaderToAudio', () {
     test('跟随播放中：通知 reader 按正常跟随 reveal，不留强制旗', () async {
       final AudiobookPlayerController c = await _playingController();
-      int notifies = 0;
-      c.addListener(() => notifies++);
+      final List<RevealDecision> reveals = <RevealDecision>[];
+      c.addListener(() => reveals.add(c.revealDecision));
 
       c.resyncReaderToAudio();
 
-      expect(notifies, 1, reason: 'reader 的 _onCueChanged 据此把视口滚回当前句');
       expect(
-        c.shouldRevealCurrentCue,
-        isTrue,
-        reason: '_onCueChanged 靠正常跟随判据 reveal',
-      );
-      expect(
-        c.consumeForceReveal(),
-        isFalse,
-        reason: '强制旗会越过歌词覆盖层「跟随关」的自由滚动，resync 不得置它',
+        reveals,
+        const <RevealDecision>[PassiveReveal()],
+        reason:
+            'reader 的 _onCueChanged 据此按正常跟随把视口滚回当前句；强制对齐会越过'
+            '歌词层「跟随关」的自由滚动，resync 不得发它',
       );
       c.dispose();
     });
@@ -153,7 +149,6 @@ void main() {
       c.resyncReaderToAudio();
 
       expect(notifies, 0);
-      expect(c.consumeForceReveal(), isFalse);
       c.dispose();
     });
 
@@ -166,7 +161,6 @@ void main() {
       c.resyncReaderToAudio();
 
       expect(notifies, 0);
-      expect(c.consumeForceReveal(), isFalse);
       c.dispose();
     });
 
@@ -179,7 +173,6 @@ void main() {
       c.resyncReaderToAudio();
 
       expect(notifies, 0);
-      expect(c.consumeForceReveal(), isFalse);
       c.dispose();
     });
   });
@@ -202,7 +195,7 @@ void main() {
 
       // 播进第 13 章：发起跨章，正文 WebView 在后台迟迟完不成。
       c.debugUpdateCueForPosition(2500);
-      expect(c.chapterTransitionHeldForTesting, isTrue);
+      expect(c.coordinator.crossChapterPending, isTrue);
       expect(crossRequests, 1);
       expect(c.lyricsCueAllBookIdx, 2);
 
@@ -238,7 +231,7 @@ void main() {
       );
       c.debugUpdateCueForPosition(2500);
       c.debugUpdateCueForPosition(4200);
-      expect(c.chapterTransitionHeldForTesting, isTrue);
+      expect(c.coordinator.crossChapterPending, isTrue);
       expect(c.lyricsCueAllBookIdx, 4);
       expect(c.currentCue?.startMs, 2000, reason: '前提：正文跟随句冻结');
 
@@ -435,7 +428,7 @@ void main() {
       final int start = src.indexOf('void _startPositionTracking()');
       final String body = src.substring(
         start,
-        src.indexOf('void _updateCurrentCue(', start),
+        src.indexOf('bool get shouldRevealCurrentCue', start),
       );
       expect(body, contains('_player.playbackEventStream.listen('));
       expect(body, contains('onError:'));
@@ -532,7 +525,6 @@ Future<AudiobookPlayerController> _playingController({
   c.debugUpdateCueForPosition(1500);
   expect(c.currentCue?.startMs, 1000, reason: '前提：当前句就位');
   expect(c.isPlaying, isTrue, reason: '前提：正在播放');
-  c.consumeForceReveal();
   return c;
 }
 

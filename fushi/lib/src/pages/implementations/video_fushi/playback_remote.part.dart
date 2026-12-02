@@ -927,7 +927,7 @@ class _VideoPagePlaybackRemote
     final AudioCue? cue = resolveVideoLookupAnchorCue(
       currentCue: controller.currentCue,
       cues: controller.miningCues,
-      positionMs: controller.miningPositionMs ?? 0,
+      positionMs: controller.miningPositionMs?.sinkMs ?? 0,
       delayMs: controller.miningDelayMs,
     );
     _state._lastLookupCue = cue;

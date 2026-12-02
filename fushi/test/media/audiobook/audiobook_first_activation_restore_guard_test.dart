@@ -8,6 +8,7 @@ import 'package:fushi/src/media/video/seek_tracker.dart' show SeekKind;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import '../../helpers/real_until.dart';
+import '../../helpers/best_known_position.dart';
 
 /// BUG-3496：有声书播放中正文被拽回第 1 章、高亮「小学館eBooks」（全书第一句）。
 ///
@@ -115,7 +116,7 @@ void main() {
     final List<int> sampledPositions = <int>[];
     final List<int?> sampledBookCues = <int?>[];
     final Timer sampler = Timer.periodic(const Duration(milliseconds: 30), (_) {
-      sampledPositions.add(c.position.inMilliseconds);
+      sampledPositions.add(bestKnownMs(c.currentFilePosition)!);
       sampledBookCues.add(c.cueAtCurrentPositionInBook()?.sentenceIndex);
       sampledBookCues.add(c.displayCueForFloatingLyric?.sentenceIndex);
     });

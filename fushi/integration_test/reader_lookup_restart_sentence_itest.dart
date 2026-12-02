@@ -24,6 +24,7 @@ import 'helpers/observe_capture.dart';
 import 'support/itest_startup_guard.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import '../test/helpers/best_known_position.dart';
 
 /// 「查词后从句首重播」设备验收：真阅读器 + 真有声书播放器 + 键盘光标真查词。
 ///
@@ -237,7 +238,7 @@ Future<void> _runRound(
     tester,
     () =>
         controller.isPlaying &&
-        controller.position.inMilliseconds >=
+        bestKnownMs(controller.currentFilePosition)! >=
             _startCue * _cueDurationMs + _playIntoCueMs,
     '[$label] 音频必须播进句内',
   );
@@ -273,7 +274,7 @@ Future<void> _runRound(
     '[$label] 正文光标查词必须打开真实词典弹窗',
   );
   await _waitFor(tester, () => !controller.isPlaying, '[$label] 查词时必须暂停');
-  final int pausedMs = controller.position.inMilliseconds;
+  final int pausedMs = bestKnownMs(controller.currentFilePosition)!;
   final int pausedCue = controller.currentCue?.sentenceIndex ?? -1;
   final int pausedCueStartMs = pausedCue * _cueDurationMs;
   expect(
@@ -305,7 +306,7 @@ Future<void> _runRound(
   }
   await _waitFor(tester, () => controller.isPlaying, '[$label] 关弹窗后必须恢复播放');
   // 起播后马上采样（只差几百毫秒），还落在恢复点附近。
-  final int resumedMs = controller.position.inMilliseconds;
+  final int resumedMs = bestKnownMs(controller.currentFilePosition)!;
   final int resumedCue = controller.currentCue?.sentenceIndex ?? -1;
   await controller.pause();
   final ObserveShot afterShot = await captureReaderWebView(

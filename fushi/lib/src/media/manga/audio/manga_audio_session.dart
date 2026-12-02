@@ -36,7 +36,9 @@ class _ControllerPort implements MangaAudioPlayerPort {
   void removeListener(VoidCallback listener) => _c.removeListener(listener);
 
   @override
-  int get positionMs => _c.globalPosition.inMilliseconds;
+  // 汇点：播放器适配边界——漫画有声驱动的端口（驱动在这里把它读成实时位置交给
+  // 自己的 SeekTracker；有声书控制器在途时报的目标正是这次跳转要去的全书毫秒）。
+  int get positionMs => _c.globalPosition.sinkMs;
 
   @override
   bool get isPlaying => _c.isPlaying;

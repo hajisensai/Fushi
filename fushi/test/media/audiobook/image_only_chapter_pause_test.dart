@@ -199,49 +199,36 @@ void main() {
       ).readAsStringSync();
     });
 
-    test('awaitImageChapterPause 受 imagePauseSec>0 门控，复用 _imagePauseTimer', () {
+    test('awaitImageChapterPause 经状态机的整章停留，按 imagePauseSec 门控', () {
       final String body = methodBody(
         src,
         'Future<void> awaitImageChapterPause()',
       );
       expect(
-        containsCodeLine(body, 'if (sec <= 0) return'),
+        containsCodeLine(body, 'dwellSeconds: imagePauseSec.value,'),
         isTrue,
-        reason: 'imagePauseSec=0 时不停留',
+        reason: '停留秒数（0 = 不停留）交给状态机判，与同 DOM 插图同一设置',
       );
       expect(
-        containsCodeLine(body, '_imagePauseTimer'),
+        containsIdentifierCall(body, 'beginImageChapterDwell'),
         isTrue,
-        reason: '复用 triggerImagePause 同一 Timer 字段，不新造定时器语义',
+        reason: '阶段、作废与恢复播放都在状态机（ImageChapterDwell）',
+      );
+      // 恢复播放只经按住账（PlaybackHoldSet）放手 → 有声书的按住目标 resume() →
+      // _activateMainPlayer 这条**唯一激活通道**（内部串行 _playActivationTail + 检查
+      // _stopRequested），这里不得自己起播。
+      expect(containsCodeLine(body, '_activateMainPlayer()'), isFalse);
+      expect(containsCodeLine(body, '_player.play()'), isFalse);
+      final int target = src.indexOf('class _AudiobookMainHoldTarget');
+      expect(target, isNonNegative);
+      final String resume = methodBody(
+        src.substring(target),
+        'void resume() {',
       );
       expect(
-        containsCodeLine(
-          body,
-          '_mainHolds.acquire(PlaybackHoldReason.illustrationStay)',
-        ),
+        containsCodeLine(resume, 'unawaited(_c._activateMainPlayer());'),
         isTrue,
-        reason:
-            '主动暂停：与 triggerImagePause 同一个按住原因（H6 PlaybackHoldSet），'
-            '不自己记「是不是我停的」',
-      );
-      // 恢复播放必须经 _activateMainPlayer 这条**唯一激活通道**（内部串行
-      // _playActivationTail + 检查 _stopRequested），不得裸调 _player.play()——
-      // 裸调会绕过停止 fence，在停留窗口内被 stopPlayback 撞上就「停了又响」。
-      expect(
-        containsCodeLine(body, '_endIllustrationStay()'),
-        isTrue,
-        reason: '停留结束放开按住，续不续由 hold set 判',
-      );
-      final String resume = methodBody(src, 'void resume()');
-      expect(
-        containsCodeLine(resume, 'unawaited(_c._activateMainPlayer())'),
-        isTrue,
-        reason: 'hold set 的续播出口必须走 _activateMainPlayer 激活通道',
-      );
-      expect(
-        containsCodeLine(body, '_player.play()'),
-        isFalse,
-        reason: '不得绕过激活通道裸调 _player.play()（会丢 _stopRequested 门与串行化）',
+        reason: '停留结束的续播必须走 _activateMainPlayer 激活通道、且不阻塞',
       );
     });
 

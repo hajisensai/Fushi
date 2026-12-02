@@ -17,7 +17,6 @@ import 'package:fushi/src/media/video/seek_tracker.dart';
 class WebVideoSeekLedger implements SeekEventSource {
   int _seq = 0;
   int? _pendingId;
-  int _pendingTargetMs = 0;
   Object? _pendingTag;
   Object? _nextTag;
 
@@ -33,17 +32,13 @@ class WebVideoSeekLedger implements SeekEventSource {
   /// 有 seek 在途。
   bool get inFlight => _pendingId != null;
 
-  /// 在途 seek 的目标；没有为 null。
-  int? get pendingTargetMs => _pendingId == null ? null : _pendingTargetMs;
-
   /// 登记一条即将发给页面的 seek，返回要随命令带过去的序号。上一条在途的被顶替
   /// （glue 也只执行最后一条），先按它的身份发一项顶替——每条命令恰好收场一次：新这条
   /// 不带身份（回前台重建解码链的原地 seek）时，旧身份的在途记录不能没人收场。
-  int begin(int targetMs) {
+  int begin() {
     _end(SeekOutcome.superseded);
     final int id = ++_seq;
     _pendingId = id;
-    _pendingTargetMs = targetMs;
     _pendingTag = _nextTag;
     _nextTag = null;
     return id;

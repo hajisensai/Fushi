@@ -4,6 +4,7 @@
 // 控制器层钉死状态机：自动暂停与一次性「播完就停」走同一套句尾判定（相邻句 / gap 两条
 // 路径，同一句不停两次）；循环开着时自动暂停让位，有限次数用完的最后一遍照常往下（自动
 // 暂停开着就停在句尾）；A-B 只在自然播放越过 B 时回绕 A，显式 seek 撤武装，换片作废。
+import '../../helpers/best_known_position.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -366,7 +367,7 @@ void main() {
       c.debugUpdateCueForPosition(4100);
       expect(before.isLatestOf(c), isFalse);
       final SeekIssue wrap = c.latestSeekIssue;
-      expect(c.resumePositionMs, 1000);
+      expect(bestKnownMs(c.resumePositionMs), 1000);
       await _flush();
 
       // seek 在途的滞后 tick 不连发回绕。
