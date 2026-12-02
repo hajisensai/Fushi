@@ -2059,69 +2059,9 @@ String videoRemotePositionEpisodeAtPrefKey(String bookUid, int episodeIndex) =>
 String? videoUidFromRemotePositionPrefKey(String key) =>
     videoRemotePositionPrefKeys.idFromPositionKey(key);
 
-/// 视频字幕调轴（delayMs）跨设备三件套——键结构与断点三件套同构（复用
-/// [PositionPrefKeys]，值语义不同：断点是位置毫秒，这里是可负的调轴毫秒）。
-/// 前缀冻结：`video_remote_delay_`。
-///
-/// 为什么需要（互联远端调轴不持久化 bug）：断点有「本地 prefs + LWW + 上报 host」
-/// 三件套，而调轴此前只有 host→client 单向下发（BUG-996）——client 远端播放里调轴
-/// 写的是 `VideoBooks.delayMs` 的 UPDATE，但远端视频在 client 无行，静默 0 行写入；
-/// 重进又被 host 清单值覆盖归 0。本三件套补上 client 侧持久化与双向 LWW。
-const PositionPrefKeys videoRemoteDelayPrefKeys = PositionPrefKeys(
-  'video_remote_delay_',
-);
-
-/// 视频 [bookUid] 的字幕调轴 prefs key（值 = 调轴毫秒，可负）。client 远端播放与
-/// host 本机播放共用同一公式（与断点键空间同范式，TODO-816）。
-String videoRemoteDelayPrefKey(String bookUid) =>
-    videoRemoteDelayPrefKeys.positionKey(bookUid);
-
-/// [videoRemoteDelayPrefKey] 对应的「最后更新时间」prefs key（epoch 毫秒）。
-/// LWW 冲突解决用（见 [resolveDelayLww]）。
-String videoRemoteDelayAtPrefKey(String bookUid) =>
-    videoRemoteDelayPrefKeys.atKey(bookUid);
-
 /// 字幕调轴统一 clamp 界（±10 分钟，毫秒）。页面滑条 / host 端 PUT 收口共用，
 /// 防越界值经互联写进 DB/prefs。
 const int kVideoSubtitleDelayLimitMs = 600000;
-
-/// 视频「音轨选择」跨设备三件套（播放偏好同步泛化批）。值 = 轨 id 字符串（同一
-/// 文件的轨 id 跨设备同义）；空串 = 未选/已清除（跟随 libmpv 默认）。
-const PositionPrefKeys videoRemoteAudioTrackPrefKeys = PositionPrefKeys(
-  'video_remote_audio_track_',
-);
-
-String videoRemoteAudioTrackPrefKey(String bookUid) =>
-    videoRemoteAudioTrackPrefKeys.positionKey(bookUid);
-
-String videoRemoteAudioTrackAtPrefKey(String bookUid) =>
-    videoRemoteAudioTrackPrefKeys.atKey(bookUid);
-
-/// 视频「副字幕来源」跨设备三件套（TODO-2837 / 播放偏好同步泛化批）。值 = 四态
-/// 编码（本地字幕文件绝对路径 / `embedded:<n>` / `off:` 哨兵）；空串 = 未选。
-/// 本地绝对路径在对端解析不到文件时由恢复侧自然跳过（无特例分支）。
-const PositionPrefKeys videoRemoteSecondarySubtitlePrefKeys = PositionPrefKeys(
-  'video_remote_secondary_subtitle_',
-);
-
-String videoRemoteSecondarySubtitlePrefKey(String bookUid) =>
-    videoRemoteSecondarySubtitlePrefKeys.positionKey(bookUid);
-
-String videoRemoteSecondarySubtitleAtPrefKey(String bookUid) =>
-    videoRemoteSecondarySubtitlePrefKeys.atKey(bookUid);
-
-/// 视频「副字幕独立调轴」跨设备三件套（播放偏好同步泛化批）。值 = 毫秒（可负）；
-/// 空串 = 跟随主字幕（null）。「清除回跟随」也是一次带戳写（at 键存活），因此
-/// 清除同样跨设备收敛。
-const PositionPrefKeys videoRemoteSecondaryDelayPrefKeys = PositionPrefKeys(
-  'video_remote_secondary_delay_',
-);
-
-String videoRemoteSecondaryDelayPrefKey(String bookUid) =>
-    videoRemoteSecondaryDelayPrefKeys.positionKey(bookUid);
-
-String videoRemoteSecondaryDelayAtPrefKey(String bookUid) =>
-    videoRemoteSecondaryDelayPrefKeys.atKey(bookUid);
 
 /// 视频「看完标记」跨设备三件套（手动标记已看 / 未看）。值 = 看完时刻 epoch
 /// 毫秒；0 = 未看完（带戳 0 = 显式取消过已看）。行上的真相是
@@ -2142,9 +2082,9 @@ String videoRemoteCompletedAtPrefKey(String bookUid) =>
 ///
 /// 设计准则（用户拍板：**不应该让同步这件事变得困难**）：每个偏好 = (值, 时间戳)
 /// 一对，合并 = 逐字段「严格较新时间戳者胜」（[merge]）；两端存储 = 同一
-/// `video_remote_*_` prefs 键对；wire = 单一 `/playback` 端点 + 清单内联。新增
-/// 一个偏好字段只需：加一对键 + 本类加一对字段 + 写入点盖戳——不再每个偏好开
-/// 一条通道。
+/// `video_playback_settings` 行上的（值, 戳）列对（看完标记暂在 `video_remote_completed_`
+/// 键对）；wire = 单一 `/playback` 端点 + 清单内联。新增一个偏好字段只需：表上加一对
+/// 列 + 本类加一对字段 + 写入点盖戳——不再每个偏好开一条通道。
 ///
 /// 值语义：`null` 值 + `at>0` = 「已显式清除」（如副字幕调轴回跟随），与「从未
 /// 设过」（at==0）可区分——清除因此也能跨设备收敛。
@@ -3138,7 +3078,7 @@ class RemoteVideoInfo {
 
   /// host 端该视频的字幕时序偏移（毫秒，可负；BUG-996）。设备无关的纯时序设置，
   /// 跨端语义一致 → 远端播放时应用，使桌面设的字幕调轴在手机跟随。取值为 host 端
-  /// `video_remote_delay_` prefs（带戳，client 上报 / host 本机调轴写入）与旧
+  /// `video_playback_settings.delay_ms`（带戳，client 上报 / host 本机调轴写入）与旧
   /// `VideoBooks.delayMs`（无戳记 0）经 [resolveDelayLww] 的胜者。
   final int delayMs;
 

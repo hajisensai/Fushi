@@ -9,10 +9,12 @@ import '../../helpers/source_guard.dart' show compactCode;
 ///
 /// media_kit Player cannot be constructed in the host unit-test environment, so
 /// this locks the persistence wiring at source level. Behavior covered here:
-/// - inside a playlist collection the key is the series key (cehHSgF04K: since
-///   unified collections Phase 3 every episode is its own bookUid, so the old
-///   video_volume_<bookUid> key silently became per-episode); single videos keep
-///   video_volume_<bookUid>; reads fall back to the per-title key;
+/// - inside a playlist collection the value is the series value (cehHSgF04K: since
+///   unified collections Phase 3 every episode is its own bookUid, so a per-title
+///   value silently became per-episode); single videos keep a per-title value;
+///   reads fall back to the per-title value. Since F5b both live in tables
+///   (`video_collection_playback_settings` / `video_playback_settings`) behind
+///   `VideoPlaybackSettingsStore`;
 /// - local and remote loads read the value before controller.load;
 /// - controller.load receives and applies initialVolume before open / autoPlay;
 /// - real volume changes persist, but temporary M mute does not;
@@ -67,9 +69,8 @@ void main() {
         _flat(page),
         contains(
           _flat(
-            'String get _volumePrefKey => videoVolumeWriteKey('
-            'bookUid: _activeBookUid, '
-            'collectionId: widget.playlistCollectionId)',
+            '_playbackSettings.setVolume(videoUid: _activeBookUid, '
+            'collectionId: widget.playlistCollectionId, value: pending)',
           ),
         ),
         reason:
@@ -91,10 +92,9 @@ void main() {
         contains('_discBookUid=selected.bookUid;'),
         reason: 'disc volume keys must use the selected library row identity',
       );
-      final String keyRegion = region(
+      final String keyRegion = methodBody(
         page,
-        'String get _volumePrefKey',
-        'double _readPersistedVolume',
+        'Future<double> _readPersistedVolume() async',
       );
       expect(
         keyRegion,
@@ -114,18 +114,21 @@ void main() {
         contains('double _playbackVolume = 100.0'),
         reason: 'new videos default to 100 volume',
       );
-      final String read = methodBody(page, 'double _readPersistedVolume()');
+      final String read = methodBody(
+        page,
+        'Future<double> _readPersistedVolume() async',
+      );
       // dart format 的 tall style 会把这个调用拆成多行并补尾随逗号，逐字
       // contains 会假红（接线没动）。归一化后钉调用形态本身。
       expect(
         _flat(read),
         contains(
           _flat(
-            'videoVolumeReadKeys(bookUid: _activeBookUid, '
+            '_playbackSettings.volume(videoUid: _activeBookUid, '
             'collectionId: widget.playlistCollectionId)',
           ),
         ),
-        reason: 'series key first, then the per-title key (pre-fix values)',
+        reason: 'series value first, then the per-title value',
       );
       expect(_flat(read), contains(_flat('?? 100.0')));
       // 上限随 mpv 配置的「音量上限」（W-qZRr3lwK：100 / 150 / 200）。
@@ -142,7 +145,7 @@ void main() {
       // 统一合集 Phase 3：单视频与播放列表某一集都照 _loadSingle 加载（每集是独立
       // VideoBooks 行），故只需保证持久化音量在 _loadSingle 前读到。
       expect(
-        localInit.indexOf('_playbackVolume = _readPersistedVolume()'),
+        localInit.indexOf('_playbackVolume = await _readPersistedVolume()'),
         lessThan(localInit.indexOf('_loadSingle(row)')),
         reason: 'single-video / playlist-episode load must see volume first',
       );
@@ -150,10 +153,10 @@ void main() {
       final String remoteInit = region(
         page,
         'Future<void> _initRemote() async {',
-        'String get _speedPrefKey',
+        'Future<double> _readPersistedSpeed() async',
       );
       expect(
-        remoteInit.indexOf('_playbackVolume = _readPersistedVolume()'),
+        remoteInit.indexOf('_playbackVolume = await _readPersistedVolume()'),
         lessThan(remoteInit.indexOf('_applyLoad(')),
         reason: 'remote load must also apply the saved bookUid volume',
       );
@@ -322,8 +325,8 @@ void main() {
         page,
         'Future<void> _flushPersistedVideoVolume() async',
       );
-      expect(flush, contains('appModel.prefsRepo.setPref('));
-      expect(flush, contains('_volumePrefKey'));
+      expect(flush, contains('_playbackSettings.setVolume('));
+      expect(flush, contains('collectionId: widget.playlistCollectionId'));
       expect(flush, contains('_pendingVolumePersist'));
     });
 

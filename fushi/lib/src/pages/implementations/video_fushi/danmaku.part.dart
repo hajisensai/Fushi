@@ -126,7 +126,9 @@ extension _VideoDanmaku on _VideoFushiPageState {
 
     try {
       DandanplayFetchResult result;
-      final int? savedEpisodeId = appModel.getVideoDanmakuEpisodeId(episodeUid);
+      final int? savedEpisodeId = await _playbackSettings.danmakuEpisodeId(
+        episodeUid,
+      );
       if (savedEpisodeId != null) {
         final DandanplayFetchResult cached = await client.fetchCommentsForMatch(
           DandanplayMatch(episodeId: savedEpisodeId),
@@ -146,7 +148,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
           result.items.isNotEmpty) {
         final int? episodeId = result.match?.episodeId;
         if (episodeId != null) {
-          await appModel.setVideoDanmakuEpisodeId(episodeUid, episodeId);
+          await _playbackSettings.setDanmakuEpisodeId(episodeUid, episodeId);
         }
         if (seq != _danmakuLoadSeq || !mounted) return;
         _rebuild(() => _applyDanmakuItems(result.items));
@@ -269,7 +271,7 @@ extension _VideoDanmaku on _VideoFushiPageState {
         );
         return;
       }
-      await appModel.setVideoDanmakuEpisodeId(
+      await _playbackSettings.setDanmakuEpisodeId(
         _danmakuEpisodeUid,
         episode.episodeId,
       );

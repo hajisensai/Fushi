@@ -1264,6 +1264,7 @@ class DataRootMigrator {
       await _rebaseAudiobooks(db, docs);
       await _rebaseSrtBooks(db, docs);
       await _rebaseVideoBooks(db, docs);
+      await _rebaseVideoPlaybackSettings(db, docs);
       if (debugFailMidRebase) {
         throw StateError('debugFailMidRebase');
       }
@@ -1343,10 +1344,12 @@ class DataRootMigrator {
     }
   }
 
-  /// video_books：video_path / playlist_json / cover_path / subtitle_source ×2。
+  /// video_books：video_path / playlist_json / cover_path / subtitle_source。
+  /// （副字幕源 v183 起在 `video_playback_settings.secondary_subtitle`，由
+  /// [_rebaseVideoPlaybackSettings] 按同一套四态规则改写。）
   ///
   /// - cover_path 是应用自有资产（`<documents>/video_covers`），TODO-1255 补的漏项。
-  /// - **subtitle_source / secondary_subtitle_source 是 BUG-1174 补的漏项**：四态编码
+  /// - **subtitle_source 是 BUG-1174 补的漏项**：四态编码
   ///   里只有「外挂绝对路径」态该改写，`embedded:<n>` / `off:` 两个哨兵显式判掉。
   ///   `video_subtitles/` 在搬移白名单里，不改写 = 所有外挂字幕失联。
   static Future<void> _rebaseVideoBooks(
@@ -1358,29 +1361,45 @@ class DataRootMigrator {
       final String? newPlaylist = _rebasePlaylistJson(v.playlistJson, docs);
       final String? newCover = docs.rebaseNullable(v.coverPath);
       final String? newSubtitle = rebaseSubtitleSource(v.subtitleSource, docs);
-      final String? newSecondary = rebaseSubtitleSource(
-        v.secondarySubtitleSource,
-        docs,
-      );
       if (newVideoPath == v.videoPath &&
           newPlaylist == v.playlistJson &&
           newCover == v.coverPath &&
-          newSubtitle == v.subtitleSource &&
-          newSecondary == v.secondarySubtitleSource) {
+          newSubtitle == v.subtitleSource) {
         continue;
       }
       await db.customStatement(
         'UPDATE video_books SET video_path = ?, playlist_json = ?, '
-        'cover_path = ?, subtitle_source = ?, secondary_subtitle_source = ? '
+        'cover_path = ?, subtitle_source = ? '
         'WHERE book_uid = ?',
-        <Object?>[
-          newVideoPath,
-          newPlaylist,
-          newCover,
-          newSubtitle,
-          newSecondary,
-          v.bookUid,
-        ],
+        <Object?>[newVideoPath, newPlaylist, newCover, newSubtitle, v.bookUid],
+      );
+    }
+  }
+
+  /// video_playback_settings：secondary_subtitle（v183 F5b 从
+  /// `video_books.secondary_subtitle_source` 并进来的副字幕源，BUG-1174 漏项的同一列）。
+  ///
+  /// 与 `video_books.subtitle_source` 同款四态编码，只有「外挂绝对路径」态改写
+  /// （[rebaseSubtitleSource]）；`embedded:<n>` / `off:` / NULL 原样。远端视频（键是对端
+  /// 的视频 id）的值可能是对端设备的本地路径，不以本机旧根开头，天然跳过。
+  static Future<void> _rebaseVideoPlaybackSettings(
+    FushiDatabase db,
+    DocumentsPathRebaser docs,
+  ) async {
+    final List<QueryRow> rows = await db
+        .customSelect(
+          'SELECT video_uid, secondary_subtitle FROM video_playback_settings '
+          'WHERE secondary_subtitle IS NOT NULL',
+        )
+        .get();
+    for (final QueryRow row in rows) {
+      final String? oldValue = row.read<String?>('secondary_subtitle');
+      final String? newValue = rebaseSubtitleSource(oldValue, docs);
+      if (newValue == oldValue) continue;
+      await db.customStatement(
+        'UPDATE video_playback_settings SET secondary_subtitle = ? '
+        'WHERE video_uid = ?',
+        <Object?>[newValue, row.read<String>('video_uid')],
       );
     }
   }
@@ -2105,8 +2124,9 @@ class DocumentsPathRebaser {
   }
 }
 
-/// 改写一个 `subtitleSource` 四态编码值（`video_books.subtitle_source` /
-/// `secondary_subtitle_source` 列，以及 `video_remote_subtitle` pref map 的 value）。
+/// 改写一个 `subtitleSource` 四态编码值（`video_books.subtitle_source` 列、
+/// `video_playback_settings.secondary_subtitle` 列，以及 `video_remote_subtitle` pref map
+/// 的 value）。
 ///
 /// 只有「外挂绝对路径」态参与改写；`embedded:<n>` 与 `off:` 两个哨兵**显式**判掉。
 /// 它们本来也不以旧根开头（作用域谓词天然跳过），但那是巧合——显式判掉才是契约。

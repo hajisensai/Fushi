@@ -171,6 +171,10 @@ const Set<String> _kUpdateFeedKindDbValues = <String>{
 };
 
 /// 全部 F5b 状态键族（与 P0 `batch3_tables.dart` F5b 段各表注释列出的前缀一一对应）。
+///
+/// 复审后 F5b 还把遗留 `bookmarks_`（并进既有 `bookmarks` 表，不是 P0 新表）收进了
+/// `kF5bStateFamilies`；它不在本清单里（发版种子没有这族的行，改种子要重新生成 fixture），
+/// 由 `f5b_state_backfill_test.dart` 在 fixture 上补行覆盖。
 final List<V182StateKeyFamily> kV182StateKeyFamilies = <V182StateKeyFamily>[
   // ── video_playback_settings ──
   // 主字幕调轴：video_fushi_page.dart `setPref(videoRemoteDelayPrefKey(uid), clamped)`（int）。

@@ -1032,8 +1032,14 @@ void main() {
       for (final String uid in <String>[webUid, strmUid]) {
         await hostDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 900000);
         await hostDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 9000);
-        await hostDb.setPrefTyped<int>(videoRemoteDelayPrefKey(uid), 700);
-        await hostDb.setPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 9000);
+        await hostDb.patchVideoPlaybackSettings(
+          uid,
+          VideoPlaybackSettingsCompanion(delayMs: Value(700)),
+        );
+        await hostDb.patchVideoPlaybackSettings(
+          uid,
+          VideoPlaybackSettingsCompanion(delayAt: Value(9000)),
+        );
       }
 
       // client：同一条也在本机书架上（同 bookUid），进度落后。
@@ -1097,9 +1103,13 @@ void main() {
       for (final String uid in <String>[webUid, strmUid]) {
         final VideoBookRow? row = await localDb.getVideoBookByBookUid(uid);
         expect(row!.lastPositionMs, 900000, reason: '$uid：两端都有的条目进度必须照常同步');
-        expect(row.delayMs, 700, reason: '$uid：播放偏好必须照常同步');
         expect(
-          await localDb.getPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 0),
+          (await localDb.getVideoPlaybackSettings(uid))?.delayMs,
+          700,
+          reason: '$uid：播放偏好必须照常同步',
+        );
+        expect(
+          ((await localDb.getVideoPlaybackSettings(uid))?.delayAt ?? 0),
           9000,
         );
       }
@@ -1251,8 +1261,14 @@ void main() {
       addTearDown(localDb.close);
       await localDb.setPrefTyped<int>(videoRemotePositionPrefKey(uid), 1000);
       await localDb.setPrefTyped<int>(videoRemotePositionAtPrefKey(uid), 1000);
-      await localDb.setPrefTyped<int>(videoRemoteDelayPrefKey(uid), -1200);
-      await localDb.setPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 5000);
+      await localDb.patchVideoPlaybackSettings(
+        uid,
+        VideoPlaybackSettingsCompanion(delayMs: Value(-1200)),
+      );
+      await localDb.patchVideoPlaybackSettings(
+        uid,
+        VideoPlaybackSettingsCompanion(delayAt: Value(5000)),
+      );
 
       final Directory tmp = Directory(p.join(work.path, 't3875p'))
         ..createSync();
@@ -1268,11 +1284,11 @@ void main() {
       await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
 
       expect(
-        await hostDb.getPrefTyped<int>(videoRemoteDelayPrefKey(uid), 0),
+        ((await hostDb.getVideoPlaybackSettings(uid))?.delayMs ?? 0),
         -1200,
       );
       expect(
-        await hostDb.getPrefTyped<int>(videoRemoteDelayAtPrefKey(uid), 0),
+        ((await hostDb.getVideoPlaybackSettings(uid))?.delayAt ?? 0),
         5000,
       );
     });
@@ -1294,13 +1310,13 @@ void main() {
           videoRemotePositionAtPrefKey('video/d1'),
           1000,
         );
-        await localDb.setPrefTyped<int>(
-          videoRemoteDelayPrefKey('video/d1'),
-          -1500,
+        await localDb.patchVideoPlaybackSettings(
+          'video/d1',
+          VideoPlaybackSettingsCompanion(delayMs: Value(-1500)),
         );
-        await localDb.setPrefTyped<int>(
-          videoRemoteDelayAtPrefKey('video/d1'),
-          5000,
+        await localDb.patchVideoPlaybackSettings(
+          'video/d1',
+          VideoPlaybackSettingsCompanion(delayAt: Value(5000)),
         );
 
         final Directory tmp = Directory(p.join(work.path, 'td1'))..createSync();
@@ -1317,44 +1333,34 @@ void main() {
         await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
 
         expect(
-          await hostDb.getPrefTyped<int>(
-            videoRemoteDelayPrefKey('video/d1'),
-            0,
-          ),
+          ((await hostDb.getVideoPlaybackSettings('video/d1'))?.delayMs ?? 0),
           -1500,
           reason: '离线时段调的轴须在全量同步收敛到 host',
         );
         expect(
-          await hostDb.getPrefTyped<int>(
-            videoRemoteDelayAtPrefKey('video/d1'),
-            0,
-          ),
+          ((await hostDb.getVideoPlaybackSettings('video/d1'))?.delayAt ?? 0),
           5000,
-        );
-        // host 端写穿行值：host 本机播放（读 row.delayMs）跟随。
-        expect(
-          (await hostDb.getVideoBookByBookUid('video/d1'))!.delayMs,
-          -1500,
         );
       },
     );
 
     test(
-      'host stamped delay newer -> pull into local prefs (+ row if exists)',
+      'host stamped delay newer -> pull into local playback settings',
       () async {
         await _seedHostVideo(hostDb, work, 'video/d2', 'D2');
         // host 上有人带戳调过轴（如 host 本机播放镜像盖戳）。
-        await hostDb.setPrefTyped<int>(
-          videoRemoteDelayPrefKey('video/d2'),
-          800,
+        await hostDb.patchVideoPlaybackSettings(
+          'video/d2',
+          VideoPlaybackSettingsCompanion(delayMs: Value(800)),
         );
-        await hostDb.setPrefTyped<int>(
-          videoRemoteDelayAtPrefKey('video/d2'),
-          9000,
+        await hostDb.patchVideoPlaybackSettings(
+          'video/d2',
+          VideoPlaybackSettingsCompanion(delayAt: Value(9000)),
         );
         final FushiDatabase localDb = _memDb();
         addTearDown(localDb.close);
-        // 本地书架也有该视频（下载过），行值应被写穿。
+        // 本地书架也有该视频（下载过）：调轴只有 video_playback_settings 这一份（BUG-5781
+        // 删了 video_books 上的重复列），不再写穿行。
         await localDb.upsertVideoBook(
           VideoBooksCompanion.insert(
             bookUid: 'video/d2',
@@ -1377,22 +1383,15 @@ void main() {
         await orch.syncVideoProgressLiveForTest(SyncRunReport(), backend);
 
         expect(
-          await localDb.getPrefTyped<int>(
-            videoRemoteDelayPrefKey('video/d2'),
-            0,
-          ),
+          ((await localDb.getVideoPlaybackSettings('video/d2'))?.delayMs ?? 0),
           800,
           reason: 'host 的带戳调轴须回灌本地',
         );
         expect(
-          await localDb.getPrefTyped<int>(
-            videoRemoteDelayAtPrefKey('video/d2'),
-            0,
-          ),
+          ((await localDb.getVideoPlaybackSettings('video/d2'))?.delayAt ?? 0),
           9000,
           reason: '时间戳用对端的（不冒充 now），与进度写回同纪律',
         );
-        expect((await localDb.getVideoBookByBookUid('video/d2'))!.delayMs, 800);
       },
     );
   });

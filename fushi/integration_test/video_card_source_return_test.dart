@@ -143,8 +143,9 @@ void main() {
       final VideoBookRow before = (await videos.getByBookUid(_bookUid))!;
       final int statsBefore = await _count(db, 'study_segments');
       final int historyBefore = await _count(db, 'media_open_history');
-      final String? coverageBefore = await db.getPref(
-        videoWatchCoveragePrefKey(_bookUid),
+      final String? coverageBefore = await db.getMediaPlayCoverage(
+        kMediaPlayCoverageVideo,
+        _bookUid,
       );
       final WidgetRef ref =
           tester.element(find.byType(FushiReaderApp))
@@ -202,7 +203,7 @@ void main() {
       expect(await _count(db, 'study_segments'), statsBefore);
       expect(await _count(db, 'media_open_history'), historyBefore);
       expect(
-        await db.getPref(videoWatchCoveragePrefKey(_bookUid)),
+        await db.getMediaPlayCoverage(kMediaPlayCoverageVideo, _bookUid),
         coverageBefore,
       );
       debugPrint('[video-source-itest] manual review playback preserved DB');
@@ -258,8 +259,9 @@ void main() {
       expect(saved.completedAt, before.completedAt);
       final int normalStats = await _count(db, 'study_segments');
       expect(normalStats, greaterThan(statsBefore));
-      final String? normalCoverage = await db.getPref(
-        videoWatchCoveragePrefKey(_bookUid),
+      final String? normalCoverage = await db.getMediaPlayCoverage(
+        kMediaPlayCoverageVideo,
+        _bookUid,
       );
       expect(normalCoverage, isNot(coverageBefore));
 
@@ -284,7 +286,7 @@ void main() {
       );
       expect(await _count(db, 'study_segments'), normalStats);
       expect(
-        await db.getPref(videoWatchCoveragePrefKey(_bookUid)),
+        await db.getMediaPlayCoverage(kMediaPlayCoverageVideo, _bookUid),
         normalCoverage,
       );
       debugPrint(
