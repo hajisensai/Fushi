@@ -139,7 +139,7 @@ class JimakuPlanSubtitleResolver {
           contentLanguageByVersion,
         ),
       );
-    } catch (e) {
+    } on Exception catch (e) {
       return ResolvedPlanSubtitles.failed('jimaku fetch failed: $e');
     } finally {
       jimaku?.close();

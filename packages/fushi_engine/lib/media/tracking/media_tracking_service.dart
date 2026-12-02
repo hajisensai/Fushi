@@ -3277,6 +3277,8 @@ class MediaTrackingService {
         } else {
           _bookLinkMissAt[missKey] = DateTime.now().millisecondsSinceEpoch;
         }
+      } on NativeLibraryUnavailableError {
+        rethrow;
       } catch (error, stackTrace) {
         _bookLinkMissAt[missKey] = DateTime.now().millisecondsSinceEpoch;
         engineLog.log('MediaTrackingService.linkBook', error, stackTrace);
@@ -4365,7 +4367,7 @@ class MediaTrackingService {
       );
       _requestSync();
       return true;
-    } catch (error, stackTrace) {
+    } on Exception catch (error, stackTrace) {
       engineLog.log('MediaTrackingService.enqueue', error, stackTrace);
       return false;
     }

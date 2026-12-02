@@ -44,7 +44,7 @@ Future<String> importMangaFromPdf({
   try {
     final EpubBookRow? row = await db.getEpubBook(bookKey);
     if (row == null) {
-      throw StateError('PDF 行导入后立刻查不到：$bookKey');
+      throw InvariantError('PDF 行导入后立刻查不到：$bookKey');
     }
     await BookFormatRebuild.convert(
       db: db,

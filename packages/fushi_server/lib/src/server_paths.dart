@@ -8,7 +8,8 @@ library;
 
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show scratchRootDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show ContractError, scratchRootDirectory;
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart'
@@ -238,7 +239,7 @@ class ServerPaths extends EnginePaths {
     StorageRootId.hostData => Directory(dataDir),
     StorageRootId.platformSupport ||
     StorageRootId.appCache ||
-    StorageRootId.userExports => throw StateError(
+    StorageRootId.userExports => throw ContractError(
       'storage root ${root.name} is not available on the headless server',
     ),
   };

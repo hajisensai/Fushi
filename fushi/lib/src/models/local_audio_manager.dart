@@ -257,7 +257,7 @@ class LocalAudioManager {
           displayName: entry.displayName,
         );
         replacements[entry.path] = copied.path;
-      } catch (error, stack) {
+      } on Exception catch (error, stack) {
         ErrorLogService.instance.log(
           'LocalAudioManager.migrateTemporaryReferences',
           error,

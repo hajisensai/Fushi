@@ -280,9 +280,9 @@ class ExternalReaderImportService {
       // EPUB 自己的标题与 Hoshi 书名不同、却撞上库里已有的书：那本就是它。
       report.booksMatched++;
       return sanitizeTtuFilename(e.title);
-    } catch (e) {
-      // 单本失败（坏 EPUB、解析抛 Error 也算）不能中断整份导入：记进报告，
-      // 这本书的统计仍按书名挂上。
+    } on Exception catch (e) {
+      // 单本失败（坏 EPUB、解析出错）不能中断整份导入：记进报告，这本书的统计
+      // 仍按书名挂上。Error（编程错误、原生库加载失败）不在逐本失败之列，原样上抛。
       report.failures.add(
         ExternalReaderImportFailure(title: book.title, reason: '$e'),
       );

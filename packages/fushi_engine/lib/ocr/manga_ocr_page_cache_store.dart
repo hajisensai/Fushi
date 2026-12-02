@@ -17,6 +17,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -85,7 +86,8 @@ sealed class MangaOcrPageCacheStore<R extends Object> {
       directory: directory,
       pages: pages,
     ),
-    null => throw ArgumentError.value(
+    // 调用方契约：只给走逐页流水线的引擎开缓存（编程错误，不是运行期状态）。
+    null => throw ContractError.value(
       engine,
       'engine',
       'engine has no per-page cache',

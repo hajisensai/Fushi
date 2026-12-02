@@ -421,7 +421,7 @@ abstract final class BookFormatRebuild {
     if (!Directory(extractDir).existsSync()) return null;
     try {
       return EpubParser.parseFromExtracted(extractDir);
-    } catch (_) {
+    } on Exception {
       return null;
     }
   }

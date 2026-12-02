@@ -152,7 +152,11 @@ Future<Directory> extractMangaPackage(File zipFile) async {
       final File dest = File(destPath);
       await dest.parent.create(recursive: true);
       // 单条目 materialize（页图量级，MB 级峰值）；整包从不进内存。
-      await dest.writeAsBytes(f.content as List<int>, flush: true);
+      final Object? content = f.content;
+      if (content is! List<int>) {
+        throw FormatException('unreadable zip entry: $name');
+      }
+      await dest.writeAsBytes(content, flush: true);
     }
     return out;
   } catch (_) {

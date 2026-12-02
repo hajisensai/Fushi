@@ -161,6 +161,28 @@ final class SourceScanRejectedException implements Exception {
   String toString() => 'SourceScanRejectedException: $message';
 }
 
+/// 这个宿主装不了这一类条目（例如无头服务端没有 PDF 导入）：宿主能力的运行期状态，按逐本失败
+/// 记账，不是编程错误。
+final class SourceImportUnavailableException implements Exception {
+  const SourceImportUnavailableException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'SourceImportUnavailableException: $message';
+}
+
+/// 受管内容丢了、又不能就地重建（文件 / 书目录落在库外）：落库数据的运行期状态，按逐本失败
+/// 记账，不是编程错误。
+final class SourceContentMissingException implements Exception {
+  const SourceContentMissingException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'SourceContentMissingException: $message';
+}
+
 /// One pending book item: EPUB path + optional same-stem sidecar subtitle/audio.
 ///
 /// TODO-946：当 EPUB 旁有同名字幕**且**有同名音频时，[subtitlePath] / [audioPaths]
@@ -1890,7 +1912,9 @@ class SourceLibraryScanner {
   /// [planScanFromFileList] 的 `includePdf`）。
   PdfImportPort get _pdf =>
       _host.pdf ??
-      (throw StateError('PDF import is not available on ${_host.host.name}'));
+      (throw SourceImportUnavailableException(
+        'PDF import is not available on ${_host.host.name}',
+      ));
 
   /// Scans one source library.
   ///
@@ -2782,6 +2806,8 @@ class SourceLibraryScanner {
           hasBookmark: hasBookmark,
           tally: tally,
         );
+      } on NativeLibraryUnavailableError {
+        rethrow;
       } catch (e, stack) {
         // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
         if (e is DatabaseWorkCancelledException) rethrow;
@@ -2822,6 +2848,8 @@ class SourceLibraryScanner {
             hasBookmark: hasBookmark,
             tally: tally,
           );
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } catch (e, stack) {
           // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
           if (e is DatabaseWorkCancelledException) rethrow;
@@ -3044,7 +3072,7 @@ class SourceLibraryScanner {
           for (int i = 0; i < stored.length; i++)
             if (audioMissing[i]) stored[i],
         ].any((String path) => !managed(path))) {
-      throw StateError(
+      throw SourceContentMissingException(
         'audiobook files of $label are missing outside the app-managed '
         'folder; not rebuilt',
       );
@@ -4423,7 +4451,7 @@ const DuplicatePolicy _scanBookDuplicatePolicy = DuplicatePolicy.skip(
 Future<void> _throwIfOutsideLibrary(EpubBookRow row) async {
   if (await bookDirWithinLibrary(row.extractDir)) return;
   final String base = await EpubStorage.baseDirectory();
-  throw StateError(
+  throw SourceContentMissingException(
     'content of "${row.title}" is missing and its book folder '
     '(${row.extractDir}) is outside the library folder ($base); '
     'not rebuilt',

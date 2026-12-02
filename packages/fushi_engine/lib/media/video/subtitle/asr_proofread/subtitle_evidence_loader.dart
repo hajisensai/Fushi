@@ -300,7 +300,7 @@ class SubtitleEvidenceCollector implements SubtitleEvidenceSource {
           asrReference,
         );
         if (t != null) tracks.add(t);
-      } catch (e) {
+      } on Exception catch (e) {
         fushiDebugPrint('[SubtitleEvidence] skip sidecar "$path": $e');
       }
     }
@@ -320,7 +320,7 @@ class SubtitleEvidenceCollector implements SubtitleEvidenceSource {
         }
       } on SubtitlePipelineCancelled {
         rethrow;
-      } catch (e) {
+      } on Exception catch (e) {
         fushiDebugPrint('[SubtitleEvidence] embedded probe failed: $e');
       }
       final SubtitleBurnedInReader? hard = burnedIn;

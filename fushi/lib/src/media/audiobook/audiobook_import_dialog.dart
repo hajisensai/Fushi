@@ -818,7 +818,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
       // 按书的 format 取正文：EPUB 逐章、PDF 逐页文本层（PDF 行的 extractDir 里
       // 只有 document.pdf，不能当 EPUB 目录解析）。
       return await loadBookTextSections(widget.repo.database, widget.bookKey);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AudiobookImport.loadSections', e, stack);
       debugPrint('[fushi-audiobook] probe loadSections failed: $e');
       return const <EpubSection>[];
@@ -837,7 +837,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     }
     try {
       return await parseCuesForFormat(File(path), widget.bookKey, 0);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AudiobookImport.parseCues', e, stack);
       debugPrint('[fushi-audiobook] probe parseCues failed: $e');
       return const <AudioCue>[];
@@ -1047,7 +1047,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
           );
         }
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AudiobookImport.doImport', e, stack);
       debugPrint('AudiobookImportDialog import error: $e');
       if (mounted) {
@@ -1151,7 +1151,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
             '${result.matchedCues}/${result.totalCues} cues matched '
             '(window=$_searchWindow threshold=$_similarityThreshold)',
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AudiobookImport.epubCueMatcher', e, stack);
       debugPrint('EpubCueMatcher failed: $e');
       return AudiobookHealth.failed(reason: 'matcher threw: $e');

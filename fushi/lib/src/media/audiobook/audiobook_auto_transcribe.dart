@@ -47,7 +47,7 @@ Future<AsrLanguage> resolveAutoTranscribeLanguage({
       );
       final AsrLanguage? fromBook = AsrLanguage.fromBookLanguage(language);
       if (fromBook != null) return fromBook;
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 读不到书的语言只是少一个提示，不该挡住转录：按偏好继续，但留日志。
       engineLog.log('resolveAutoTranscribeLanguage', e, stack);
     }

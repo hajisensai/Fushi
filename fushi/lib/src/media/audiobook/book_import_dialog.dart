@@ -821,7 +821,7 @@ class _BookImportDialogState extends State<BookImportDialog>
         () => EpubParser.readLanguageSync(path),
       );
       return asrLanguageHintFromBookLanguage(language);
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       developer.log(
         'read EPUB language for ASR hint failed: $path',
         name: 'fushi.import',
@@ -842,7 +842,7 @@ class _BookImportDialogState extends State<BookImportDialog>
     final String? title;
     try {
       title = await readEpubTitleInBackground(path);
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       developer.log(
         'read EPUB title for import dialog failed: $path',
         name: 'fushi.import',

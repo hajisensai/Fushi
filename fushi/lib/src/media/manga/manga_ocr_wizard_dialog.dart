@@ -368,7 +368,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     if (widget.importOverride == null) {
       try {
         dir = await _ensureReadableImport();
-      } catch (error) {
+      } on Exception catch (error) {
         if (!mounted) return;
         setState(() {
           _stage = _WizardStage.configure;
@@ -438,7 +438,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     );
     final EpubBookRow? row = await widget.db.getEpubBook(bookKey);
     if (row == null) {
-      throw StateError('Imported manga row was not found');
+      throw InvariantError('Imported manga row was not found');
     }
     _createdBookKey = bookKey;
     _managedImageDir = row.extractDir;
@@ -452,7 +452,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
       await _ensureReadableImport();
       if (!mounted) return;
       navigator.pop(_createdBookKey);
-    } catch (error) {
+    } on Exception catch (error) {
       if (!mounted) return;
       setState(() {
         _stage = _WizardStage.configure;

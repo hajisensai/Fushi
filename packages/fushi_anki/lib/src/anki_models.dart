@@ -2476,6 +2476,14 @@ class AnkiCardDueWriteResult {
 /// `scheduling.repositionNewCards`（见 `AnkiConnectService.supportsNativeRepositionNewCards`）。
 /// 抛出时**一张卡都没写**——不会退回去逐卡写 `due`。UI 据此给出「需要支持该接口的
 /// AnkiConnect 版本」的提示，而不是笼统的「重排失败」。
+/// 要更新的既有笔记读不出来（Anki 那边删了 / 连接中途断了）：运行期状态，不是编程错误。
+class AnkiNoteUnreadableException implements Exception {
+  const AnkiNoteUnreadableException();
+
+  @override
+  String toString() => 'Existing note could not be read';
+}
+
 class AnkiRepositionUnsupportedException implements Exception {
   const AnkiRepositionUnsupportedException();
 

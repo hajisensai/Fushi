@@ -161,7 +161,7 @@ class LibraryCtlImporter {
             ],
           ),
         );
-      } catch (e) {
+      } on Exception catch (e) {
         results.add(
           LibraryCtlImportResult(
             path: path,

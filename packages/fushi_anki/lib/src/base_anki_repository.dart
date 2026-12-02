@@ -271,7 +271,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   }) async {
     final Map<String, String>? fields =
         existingFields ?? await noteFields(noteId);
-    if (fields == null) throw StateError('Existing note could not be read');
+    if (fields == null) throw const AnkiNoteUnreadableException();
     final Map<String, CardSourceLink> sources = <String, CardSourceLink>{
       for (final String field in fields.values)
         for (final CardSourceLink link in CardSourceLink.fromHtml(field))

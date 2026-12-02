@@ -1236,8 +1236,9 @@ class ServerSrs {
           _openFailed(wanted, e);
       }
       return null;
-    } catch (e, stack) {
-      // 原生库 libfushi_fsrs 不在 / srs.db 打不开：各份标成出错，服务照常起（其余功能不受影响），兜底定时器再试。
+    } on Exception catch (e, stack) {
+      // srs.db 打不开：各份标成出错，服务照常起（其余功能不受影响），兜底定时器再试。原生库
+      // libfushi_fsrs 加载失败是硬依赖缺失（Error），不在此列：原样上抛到服务的失败出口（BUG-5813）。
       engineLog.log('ServerSrs.storage', e, stack);
       _openFailed(wanted, e);
       return null;
@@ -1601,7 +1602,7 @@ class ServerSrs {
       return <String, SrsRemoteProfile>{
         for (final SrsRemoteProfile r in list) r.uid: r,
       };
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       engineLog.log('ServerSrs.discover', e, stack);
       return const <String, SrsRemoteProfile>{};
     }
@@ -1633,7 +1634,7 @@ class ServerSrs {
     } on SrsCoreException catch (e) {
       engineLog.logDiagnostic('ServerSrs.hostDir', 'refused $dir: $e');
       return const <String>[];
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 库目录正被关 / 后台 isolate 起不来：这次写入只是没叫醒同步，兜底定时器那一轮照样会同步；记日志带原栈。
       engineLog.log('ServerSrs.hostDir', e, stack);
       return const <String>[];

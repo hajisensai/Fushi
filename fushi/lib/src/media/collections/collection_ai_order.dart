@@ -528,7 +528,10 @@ Future<void> _runAutomaticBatch(
         if (outcome.persisted) {
           debugPrint('[collection-ai-order] collection $id: applied AI order');
         }
-      } on Object catch (error, stack) {
+      } on Exception catch (error, stack) {
+        // 一个合集的业务失败（读库、网络、AI 回包）不拦下后面的合集。Error（编程错误、
+        // 硬依赖原生库加载失败——`AiChatClient()` 建 HTTP 客户端会开库）原样上抛，进统一
+        // 失败出口，不当成「这个合集这次没排成」。
         ErrorLogService.instance.log(
           'collectionAiOrder.automatic',
           error,

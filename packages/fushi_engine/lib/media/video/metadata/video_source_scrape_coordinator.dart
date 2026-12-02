@@ -1292,6 +1292,8 @@ class VideoSourceScrapeCoordinator
           }
         } on VideoSourceScrapeCancelled {
           rethrow;
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } catch (error) {
           failed++;
           final bool transient = isTransientVideoMetadataFailure(error);

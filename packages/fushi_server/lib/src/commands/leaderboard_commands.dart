@@ -468,6 +468,9 @@ class LeaderboardModule extends CliModule {
         purpose: forLogin ? 'login' : 'register',
         lang: sub['lang'] as String?,
       );
+    } on NativeLibraryUnavailableError {
+      // 签名身份 / 封面哈希走原生内核：加载失败原样上抛（BUG-5822）；其余兜底待收窄（BUG-5816）。
+      rethrow;
     } on Object catch (e) {
       final ({ExitCode code, String message}) d = describeLeaderboardError(e);
       return io.fail(d.code, d.message);
@@ -644,6 +647,9 @@ class _Session {
     if (!offline) {
       try {
         self = await module._client(base, identity).me();
+      } on NativeLibraryUnavailableError {
+        // 签名身份走原生 p256：加载失败原样上抛（BUG-5822）；其余兜底待收窄（BUG-5816）。
+        rethrow;
       } on Object catch (e) {
         remoteError = e;
       }
@@ -814,6 +820,9 @@ class _Session {
         ),
       );
       return fail(e.error);
+    } on NativeLibraryUnavailableError {
+      // 签名身份 / 封面哈希走原生内核：加载失败原样上抛（BUG-5822）；其余兜底待收窄（BUG-5816）。
+      rethrow;
     } on Object catch (e) {
       return fail(e);
     }
@@ -876,6 +885,9 @@ class _Session {
             scope: scope,
             limit: limit,
           );
+    } on NativeLibraryUnavailableError {
+      // 签名身份 / 封面哈希走原生内核：加载失败原样上抛（BUG-5822）；其余兜底待收窄（BUG-5816）。
+      rethrow;
     } on Object catch (e) {
       return fail(e);
     }
@@ -1018,6 +1030,9 @@ class _Session {
         'login' => await client.login(email: email, code: secret),
         _ => await client.me(),
       };
+    } on NativeLibraryUnavailableError {
+      // 签名身份 / 封面哈希走原生内核：加载失败原样上抛（BUG-5822）；其余兜底待收窄（BUG-5816）。
+      rethrow;
     } on Object catch (e) {
       return fail(e);
     }

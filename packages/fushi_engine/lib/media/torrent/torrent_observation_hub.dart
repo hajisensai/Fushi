@@ -20,6 +20,7 @@ library;
 import 'dart:async';
 
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 
 /// 解析出某个绑定的真实后端（调用方负责后端的生命周期）。总线拿它列全量；
 /// 解析失败与列举失败一样向 [TorrentObservationHub.read] 的调用方抛出。
@@ -64,7 +65,7 @@ final class TorrentObservationHub {
     TorrentBindingResolver resolve, {
     DateTime? notBefore,
   }) {
-    if (_disposed) throw StateError('TorrentObservationHub is disposed');
+    if (_disposed) throw InvariantError('TorrentObservationHub is disposed');
     final _Binding binding = _binding(key);
     final TorrentObservation? cached = binding.latest;
     if (cached != null &&

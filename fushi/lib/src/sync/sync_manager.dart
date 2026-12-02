@@ -369,20 +369,22 @@ class SyncManager {
           return failure(retryError.message, retryStack);
         } on SyncAuthError {
           rethrow;
+        } on NativeLibraryUnavailableError {
+          rethrow;
         } catch (retryError, retryStack) {
-          if (retryError is Exception && syncErrorAbortsRound(retryError)) {
-            rethrow;
-          }
+          if (syncErrorAbortsRound(retryError)) rethrow;
           return failure(retryError.toString(), retryStack);
         }
       }
       return failure(e.message, stack);
     } on SyncAuthError {
       rethrow;
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       // 取消 / 对端整个探不到不是这一本书的失败：记成逐本失败会让后面每本书各撞一遍，
       // 取消也形同虚设。判据与编排器的阶段错误边界是同一个（BUG-5614）。
-      if (e is Exception && syncErrorAbortsRound(e)) rethrow;
+      if (syncErrorAbortsRound(e)) rethrow;
       return failure(e.toString(), stack);
     }
   }
