@@ -221,7 +221,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             kMangaPackageMarker,
           ),
         ).existsSync(),
@@ -230,7 +230,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             row.coverPath ?? '',
           ),
         ).existsSync(),

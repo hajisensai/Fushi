@@ -92,24 +92,18 @@ final class RootRegistry {
   String? tryResolveNullable(StoredPath? path) =>
       path == null ? null : mapper.tryResolve(path);
 
-  /// 仓库把一条逻辑路径交给**字符串形态的领域模型 / 调用方**时的读出换算：本机路径；解析
-  /// 不了（来源已删、宿主没有该根）时是逻辑路径文本本身。
+  /// 本机读文件 / 判存在用的路径文本：[path] 为 null（列里没有路径）或本机解析不了（来源已删、
+  /// 宿主没有该根）时是空串——两种情形在读者那里是同一个「本机没有这个文件」分支（空串哨兵
+  /// 列 `video_books.video_path`、`epub_books.extract_dir`……在 v182 就是这个约定）。
   ///
-  /// 与编码 / JSON 列的读出（[resolvePathValue]、`PathValueConverter`）是同一条规则（设计
-  /// §3.1「解析不了的单个元素保留逻辑路径文本」）：逻辑路径文本不可能是任何本机路径，读者的
-  /// 文件探测照常走「文件不在」；原样交回仓库写入口时经 [toStored] 还原成同一个逻辑路径，
-  /// 无损。要「解析不了就是 null」的读者用 [tryResolve]。
-  String readPath(StoredPath path) => mapper.tryResolve(path) ?? path.encode();
-
-  /// [path] 为 null 时 null，否则同 [readPath]。
-  String? readPathNullable(StoredPath? path) =>
-      path == null ? null : readPath(path);
-
-  /// 空串哨兵列（`OptionalStoredPathConverter`：`video_books.video_path`、
-  /// `epub_books.extract_dir`、`galgames.exe_path`……）交给字符串形态的读者：没有 = 空串
-  /// （与这些列在 v182 的约定相同），否则同 [readPath]。
-  String readPathOrEmpty(StoredPath? path) =>
-      path == null ? '' : readPath(path);
+  /// 没有「解析不了就返回逻辑路径文本」的回退（设计 §3.1）。用途限于本机文件：
+  /// - 只用来起名字（标题 / 文件名推断）用 [storedPathNamingText]；
+  /// - 出 wire 的字段用 [tryResolve]，解析不了就不发该字段（或按协议发 null）；
+  /// - 写回库传原来的 [StoredPath]，**不得**把这里的结果再经 [toStored] 写回（解析不了时
+  ///   是空串，会把路径抹掉）；
+  /// - 认身份（同一个文件）比 [StoredPath] 本身（值相等），不比这里的文本。
+  String localPathOrEmpty(StoredPath? path) =>
+      path == null ? '' : mapper.tryResolve(path) ?? '';
 
   /// 把一个本机绝对路径（或 URI、或已是逻辑路径的文本）换成要写进库的 [StoredPath]。
   /// [value] 不得为空。
@@ -153,14 +147,16 @@ final RootRegistry rootRegistry = RootRegistry._();
 
 /// 只用来**起名字**（标题、专辑名从文件名 / 目录名推断）的路径文本：本机解析得了用本机
 /// 路径，否则用逻辑路径里的相对段 / 外部路径 / URI——文件名与上级目录名在两种写法里相同。
-/// 不得拿它开文件。
-String storedPathNamingText(StoredPath path) =>
-    rootRegistry.tryResolve(path) ??
-    switch (path) {
-      RootedPath(:final String rel) || SourcePath(:final String rel) => rel,
-      ExternalPath(:final String absolute) => absolute,
-      UriPath(:final String uri) => uri,
-    };
+/// [path] 为 null（没有路径）时空串。不得拿它开文件、出 wire 或写回库。
+String storedPathNamingText(StoredPath? path) => path == null
+    ? ''
+    : rootRegistry.tryResolve(path) ??
+          switch (path) {
+            RootedPath(:final String rel) ||
+            SourcePath(:final String rel) => rel,
+            ExternalPath(:final String absolute) => absolute,
+            UriPath(:final String uri) => uri,
+          };
 
 /// [bindDatabaseDefinedRoots] 的绑定；这一代连接关闭时 [cancel]。
 final class DatabaseRootsBinding {

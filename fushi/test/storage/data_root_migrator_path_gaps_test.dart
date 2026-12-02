@@ -292,14 +292,14 @@ void main() {
     try {
       final Map<String, String?> out = <String, String?>{};
       final GalgameRow g = (await db.getAllGalgames()).single;
-      out['galgames.coverPath'] = rootRegistry.readPathNullable(g.coverPath);
-      out['galgames.exePath'] = rootRegistry.readPathNullable(g.exePath);
+      out['galgames.coverPath'] = rootRegistry.resolveNullable(g.coverPath);
+      out['galgames.exePath'] = rootRegistry.resolveNullable(g.exePath);
       for (final VideoBookRow v in await db.allVideoBooks()) {
-        out['video.${v.bookUid}.cover'] = rootRegistry.readPathNullable(
+        out['video.${v.bookUid}.cover'] = rootRegistry.resolveNullable(
           v.coverPath,
         );
         out['video.${v.bookUid}.sub'] = v.subtitleSource;
-        out['video.${v.bookUid}.path'] = rootRegistry.readPathNullable(
+        out['video.${v.bookUid}.path'] = rootRegistry.resolveNullable(
           v.videoPath,
         );
       }
@@ -653,7 +653,9 @@ void main() {
     }
   });
 
-  test('v145：数据根内的曲目改写路径时路径键跟着改；音乐来源的 owner 与「不再登记」不受影响', () async {
+  test('v145：数据根内的曲目随根搬家、路径键不变；音乐来源的 owner 与「不再登记」不受影响', () async {
+    // 生产宿主开库前按当前根登记根注册表：数据根内的曲目落 `fushi-root://documents/…`。
+    registerTestStorageRoots(documents: oldDocs.path, support: oldSupport.path);
     final FushiDatabase db = FushiDatabase.forTestingDirectory(oldSupport.path);
     final int video = await db.insertMediaSource(
       MediaSourcesCompanion.insert(
@@ -691,6 +693,8 @@ void main() {
         credits: const <MusicTrackCreditsCompanion>[],
       ),
     );
+    final String keyBefore =
+        (await db.select(db.musicTracks).getSingle()).pathKey!;
     await db.close();
 
     final String newDocs = p.join(tmp.path, 'NewDocs');
@@ -701,6 +705,8 @@ void main() {
       newSupportRoot: oldSupport.path,
       documentsScopeEntries: AppPaths.fushiOwnedDocumentsEntries,
     );
+    // 重启后宿主按新位置登记根。
+    registerTestStorageRoots(documents: newDocs, support: oldSupport.path);
 
     final FushiDatabase post = FushiDatabase.forTestingDirectory(
       oldSupport.path,
@@ -709,8 +715,10 @@ void main() {
       final MusicTrackRow t =
           (await post.select(post.musicTracks).get()).single;
       final String newTrack = p.join(newDocs, 'audio_cd', 'Disc', '01.flac');
-      expect(rootRegistry.readPathNullable(t.path), newTrack);
-      expect(t.pathKey, musicTrackPathKey(newTrack));
+      expect(rootRegistry.tryResolve(t.path), newTrack);
+      // 比较键按逻辑路径算（BUG-5806）：根搬了家，键与搬家前同一个。
+      expect(t.pathKey, musicTrackStoredPathKey(t.path));
+      expect(t.pathKey, keyBefore);
       expect((await post.getMediaSourceById(auto))!.autoOwnerSourceId, video);
       expect(await post.musicAutoSourceDismissalsOf(video), <String>[
         'E:/Anime/Other',
@@ -803,4 +811,4 @@ void main() {
 
 /// 裸 SQL 读到的整值路径列是库内文本（逻辑路径）；换成本机路径再断言。
 String? _localPathOf(String? stored) =>
-    stored == null ? null : rootRegistry.readPath(StoredPath.parse(stored));
+    stored == null ? null : rootRegistry.resolve(StoredPath.parse(stored));

@@ -54,7 +54,7 @@ class EpubImporter {
       EpubStorage.ensureImportResidueSwept(
         () async => <String>[
           for (final EpubBookMeta b in await db.getEpubBookMetas())
-            rootRegistry.readPathOrEmpty(b.extractDir),
+            rootRegistry.localPathOrEmpty(b.extractDir),
         ],
       );
 
@@ -188,11 +188,11 @@ class EpubImporter {
         restore: (EpubBookRow existing) async {
           // 插图索引缓存按解压目录路径记，跟着旧树一起作废（恢复后路径不变）。
           await deleteEpubImageIndexCache(
-            rootRegistry.readPathOrEmpty(existing.extractDir),
+            rootRegistry.localPathOrEmpty(existing.extractDir),
           );
           EpubStorage.moveDirIntoPlace(
             srcDir: Directory(tempDir),
-            targetDir: rootRegistry.readPathOrEmpty(existing.extractDir),
+            targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
           );
           await writeRestoredBookMetadata(
@@ -239,7 +239,7 @@ class EpubImporter {
                     targetDir: realDir,
                     liveExtractDirs: liveBooks.map(
                       (EpubBookMeta b) =>
-                          rootRegistry.readPathOrEmpty(b.extractDir),
+                          rootRegistry.localPathOrEmpty(b.extractDir),
                     ),
                   );
                 } catch (e) {

@@ -121,10 +121,10 @@ void main() {
         jobId: jobId,
         backendFileIndex: const Value<int?>(0),
         originalRelativePath: p.basename(
-          rootRegistry.readPathOrEmpty(book.videoPath),
+          rootRegistry.localPathOrEmpty(book.videoPath),
         ),
         currentRelativePath: p.basename(
-          rootRegistry.readPathOrEmpty(book.videoPath),
+          rootRegistry.localPathOrEmpty(book.videoPath),
         ),
         finalAbsolutePath: Value<StoredPath?>(book.videoPath),
         kind: const Value<String>('video'),
@@ -259,7 +259,7 @@ void main() {
       expect(row.subtitleId, subtitleId);
       expect(row.status, VideoDownloadJobSubtitleStatus.placed);
       final String sidecar = p.join(tmp.path, 'videos', 'Show - 03.ja.srt');
-      expect(rootRegistry.readPathNullable(row.finalPath), sidecar);
+      expect(rootRegistry.resolveNullable(row.finalPath), sidecar);
       expect(
         (await db.getVideoBookByBookUid(book.bookUid))!.subtitleSource,
         sidecar,

@@ -189,7 +189,7 @@ Future<String?> backfillStreamVideoThumbnailCover(
   final VideoBookRow? row = await db.getVideoBookByBookUid(bookUid);
   if (row == null) return null;
   if (row.coverPath != null &&
-      rootRegistry.readPath(row.coverPath!).isNotEmpty) {
+      rootRegistry.localPathOrEmpty(row.coverPath!).isNotEmpty) {
     return null;
   }
   final String? cover = await downloadVideoCoverToPath(

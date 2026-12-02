@@ -4,8 +4,8 @@
 ///
 /// 根表惰性解析（只有改写路径的 v183 段才调 [AppDatabaseHostContexts.liveRoots]），普通
 /// 开库不碰 `path_provider`。根表带同一处的别名写法（Android `/data/user/0/<包名>` 与
-/// `/data/data/<包名>`）；旧根提示按平台认旧容器（iOS 换容器 UUID，D2-core）；沙盒重定位台账里的
-/// 旧根由 D2-app 接进 [AppDatabaseHostContexts.legacyHints]；备份包的源设备根由
+/// `/data/data/<包名>`）；旧根提示按平台认旧容器（iOS 换容器 UUID，D2-core），并从被迁移的库里读
+/// 沙盒重定位台账记的旧根（[AppDatabaseHostContexts.legacyHints]）；备份包的源设备根由
 /// `BackupMeta.sourceRoots`（backup_service.dart）给。
 ///
 /// 运行期解析逻辑路径用同一张根表（[AppDatabaseHostContexts.liveRoots]），由
@@ -16,6 +16,8 @@ import 'dart:io';
 
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/data_root_migrator.dart'
+    show kSandboxLedgerDocumentsRootPrefKey, kSandboxLedgerSupportRootPrefKey;
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -100,9 +102,21 @@ abstract final class AppDatabaseHostContexts {
   /// 本设备库认旧容器的提示（设计 §3.1 改写规则第 4 步）：iOS 升级本身就会换容器 UUID，
   /// 不认就把整库路径落成 `fushi-ext:`。只给本机库（[live] / [localCopy]）；备份包内库用
   /// [backupBlobLegacyHints]。
+  ///
+  /// 沙盒重定位台账（上次启动时的 documents / support 根，存在库里）由 v183 从被迁移的库里
+  /// 现读、与当前根不同时当旧根认（[LegacyRootHints.ledgerPrefKeys]）：开库时根已漂移的
+  /// 安装，旧根下的值照样落到对应的根，不落成 `fushi-ext:`。
   static final LegacyRootHints legacyHints = LegacyRootHints(
     matchIosContainers: Platform.isIOS,
+    ledgerPrefKeys: sandboxLedgerRoots,
   );
+
+  /// 沙盒重定位台账的偏好键 → 它记的根。
+  static const Map<String, StorageRootId> sandboxLedgerRoots =
+      <String, StorageRootId>{
+        kSandboxLedgerDocumentsRootPrefKey: StorageRootId.documents,
+        kSandboxLedgerSupportRootPrefKey: StorageRootId.support,
+      };
 
   /// Android `applicationId`（`android/app/build.gradle`）：内部存储路径
   /// `/data/user/0/<它>` 与 `/data/data/<它>` 互为别名。

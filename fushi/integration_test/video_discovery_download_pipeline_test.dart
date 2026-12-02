@@ -189,7 +189,7 @@ void registerVideoDiscoveryDownloadPipelineTests() {
       expect(books, hasLength(2));
       final VideoBookRow firstBook = books.firstWhere(
         (VideoBookRow row) =>
-            rootRegistry.readPathOrEmpty(row.videoPath) == video.path,
+            rootRegistry.localPathOrEmpty(row.videoPath) == video.path,
       );
       expect(
         books.every((VideoBookRow row) => row.sourceId == sourceId),
@@ -209,7 +209,7 @@ void registerVideoDiscoveryDownloadPipelineTests() {
       expect(
         jobFiles.map(
           (VideoDownloadJobFileRow row) =>
-              rootRegistry.readPathNullable(row.finalAbsolutePath),
+              rootRegistry.resolveNullable(row.finalAbsolutePath),
         ),
         contains(video.path),
       );
@@ -226,7 +226,7 @@ void registerVideoDiscoveryDownloadPipelineTests() {
       expect(
         subtitles.map(
           (VideoDownloadJobSubtitleRow row) =>
-              rootRegistry.readPathNullable(row.finalPath),
+              rootRegistry.resolveNullable(row.finalPath),
         ),
         contains(subtitle.path),
       );

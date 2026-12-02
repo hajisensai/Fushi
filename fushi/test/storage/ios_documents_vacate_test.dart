@@ -385,12 +385,12 @@ void main() {
       expect(outcome.source, SandboxRelocationSource.ledger);
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
       expect(
-        p.isWithin(target.path, rootRegistry.readPathOrEmpty(row.extractDir)),
+        p.isWithin(target.path, rootRegistry.localPathOrEmpty(row.extractDir)),
         isTrue,
       );
       expect(
         File(
-          p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
         ).existsSync(),
         isTrue,
       );
@@ -421,7 +421,7 @@ void main() {
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
       expect(
         File(
-          p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
         ).existsSync(),
         isTrue,
       );

@@ -74,7 +74,7 @@ void main() {
     expect(row.chapterCount, greaterThan(0), reason: 'chapterCount=页数应>0');
     expect(row.epubPath, PdfImporter.kPdfFileName, reason: 'epubPath=PDF 文件名');
     final String pdfDiskPath = p.join(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
       row.epubPath,
     );
     expect(
@@ -90,7 +90,7 @@ void main() {
     // ── 封面（首页栅格化）落盘 ──────────────────────────────────────────
     if (row.coverPath != null) {
       final File cover = File(
-        p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.coverPath!),
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.coverPath!),
       );
       expect(cover.existsSync(), isTrue, reason: '首页封面应落盘');
       expect(cover.lengthSync(), greaterThan(0), reason: '封面 PNG 非空');

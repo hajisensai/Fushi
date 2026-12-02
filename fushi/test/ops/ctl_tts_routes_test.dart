@@ -1081,7 +1081,7 @@ void main() {
     AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
     expect(row!.alignmentFormat, kMangaAlignmentFormat);
     expect(
-      rootRegistry.readPathNullable(row.alignmentPath),
+      rootRegistry.resolveNullable(row.alignmentPath),
       first.absolute.path,
     );
     expect(await db.getCuesForBook(bookKey), hasLength(2));
@@ -1095,7 +1095,7 @@ void main() {
       coded(409, 'manga_audio_exists', first.absolute.path),
     );
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await db.getAudiobookByBookKey(bookKey))!.alignmentPath,
       ),
       first.absolute.path,
@@ -1119,7 +1119,7 @@ void main() {
     expect((await undoSecond()).status, OpUndoStatus.done);
     row = await db.getAudiobookByBookKey(bookKey);
     expect(
-      rootRegistry.readPathNullable(row!.alignmentPath),
+      rootRegistry.resolveNullable(row!.alignmentPath),
       first.absolute.path,
     );
     expect(jsonDecode(row.audioPathsJson!) as List<dynamic>, hasLength(2));

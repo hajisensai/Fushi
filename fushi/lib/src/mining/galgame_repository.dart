@@ -53,15 +53,15 @@ GalgameEntry galgameEntryFromRow(
   return GalgameEntry(
     id: row.id,
     name: row.name,
-    exePath: rootRegistry.readPathOrEmpty(row.exePath),
-    workdir: rootRegistry.readPathOrEmpty(row.workdir),
+    exePath: rootRegistry.localPathOrEmpty(row.exePath),
+    workdir: rootRegistry.localPathOrEmpty(row.workdir),
     launchArgs: row.launchArgs,
     upscalingMode: row.upscalingMode,
     japaneseLocaleMode: row.japaneseLocaleMode,
     language: row.language,
-    coverPath: (rootRegistry.readPathNullable(row.coverPath)?.isEmpty ?? true)
+    coverPath: (rootRegistry.tryResolveNullable(row.coverPath)?.isEmpty ?? true)
         ? null
-        : rootRegistry.readPathNullable(row.coverPath),
+        : rootRegistry.tryResolveNullable(row.coverPath),
     addedAt: DateTime.fromMillisecondsSinceEpoch(row.addedAt),
     playStatus: GalgamePlayStatus.fromValue(row.playStatus),
     primarySource: row.primarySource,
@@ -88,8 +88,10 @@ GalgamesCompanion galgamesCompanionFromEntry(GalgameEntry entry) {
   return GalgamesCompanion.insert(
     id: entry.id,
     name: entry.name,
-    exePath: rootRegistry.toStored(entry.exePath),
-    workdir: rootRegistry.toStored(entry.workdir),
+    // 空串 = 没有（仅元数据的游戏没有 exe）：列是空串哨兵（`OptionalStoredPathConverter`），
+    // 写 null；`toStored` 不收空串。
+    exePath: rootRegistry.toStoredNullable(entry.exePath),
+    workdir: rootRegistry.toStoredNullable(entry.workdir),
     launchArgs: Value<String>(entry.launchArgs),
     upscalingMode: Value<String>(entry.upscalingMode),
     japaneseLocaleMode: Value<String>(entry.japaneseLocaleMode),
@@ -147,7 +149,7 @@ class GalgameRepository extends ChangeNotifier {
         gameId,
       )) {
         if (row.kind == MediaImageKind.backdrop.dbValue &&
-            await File(rootRegistry.readPath(row.path)).exists()) {
+            await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
           return;
         }
       }

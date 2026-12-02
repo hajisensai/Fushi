@@ -90,7 +90,7 @@ void main() {
     final List<VideoMetadataImageRow> images = await database
         .getVideoMetadataImages(workId: second.workId);
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         images
             .singleWhere((VideoMetadataImageRow row) => row.kind == 'cover')
             .localPath,

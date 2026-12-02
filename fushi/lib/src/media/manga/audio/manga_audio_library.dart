@@ -84,7 +84,7 @@ Future<void> registerMangaAudio(
   await repo.replaceAlignment(
     bookKey: bookKey,
     format: kMangaAlignmentFormat,
-    path: manifestFile.absolute.path,
+    path: rootRegistry.toStored(manifestFile.absolute.path),
   );
   await repo.replaceAudio(
     bookKey: bookKey,
@@ -188,7 +188,7 @@ Future<MangaAudioRegistration?> loadMangaAudio(
   final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
   if (row == null || row.alignmentFormat != kMangaAlignmentFormat) return null;
   final File manifestFile = File(
-    rootRegistry.readPathOrEmpty(row.alignmentPath),
+    rootRegistry.localPathOrEmpty(row.alignmentPath),
   );
   final MangaRenderManifest? manifest = await MangaRenderManifest.load(
     manifestFile,
@@ -277,7 +277,7 @@ Future<MangaAudioManifestCheck> checkMangaAudioManifest(
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   if (row != null) {
     final File mangaJson = File(
-      p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
     );
     if (await mangaJson.exists()) {
       MokuroPayload? payload;
@@ -339,7 +339,7 @@ Future<MangaAudioImportResult> importMangaAudioManifest(
 
 /// [row] 是不是一份真的登记（`ensureAudiobookRow` 建出的空行不算）。
 bool audiobookRowHasRegistration(AudiobookRow row) =>
-    rootRegistry.readPathOrEmpty(row.alignmentPath).isNotEmpty ||
+    rootRegistry.localPathOrEmpty(row.alignmentPath).isNotEmpty ||
     row.audioRoot != null ||
     (row.audioPathsJson != null && row.audioPathsJson != '[]');
 
@@ -386,10 +386,10 @@ Future<Map<String, Object?>> captureAudiobookRegistration(
   }
   return <String, Object?>{
     'exists': true,
-    'audioRoot': rootRegistry.readPathNullable(row.audioRoot),
+    'audioRoot': rootRegistry.tryResolveNullable(row.audioRoot),
     'audioPathsJson': row.audioPathsJson,
     'alignmentFormat': row.alignmentFormat,
-    'alignmentPath': rootRegistry.readPathNullable(row.alignmentPath),
+    'alignmentPath': rootRegistry.tryResolveNullable(row.alignmentPath),
     'cues': <Map<String, Object?>>[
       for (final AudioCueRow c in await db.getCuesForBook(bookKey))
         <String, Object?>{

@@ -309,7 +309,7 @@ void main() {
         final List<String> pages =
             Directory(
                   p.join(
-                    rootRegistry.readPathOrEmpty(row.extractDir),
+                    rootRegistry.localPathOrEmpty(row.extractDir),
                     'images',
                   ),
                 )
@@ -322,7 +322,7 @@ void main() {
           expect(
             File(
               p.join(
-                rootRegistry.readPathOrEmpty(row.extractDir),
+                rootRegistry.localPathOrEmpty(row.extractDir),
                 'images',
                 page,
               ),
@@ -465,7 +465,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             MangaStorage.kMangaJsonFileName,
           ),
         ).existsSync(),

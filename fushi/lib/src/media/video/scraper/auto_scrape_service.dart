@@ -162,7 +162,7 @@ class VideoScrapeAutoService {
   /// 本地 `.strm` 流指针照常算本地：Kodi / Jellyfin 的 `.strm` 库常在同目录带
   /// 同名 NFO / 海报 sidecar，这里只找 sidecar、不读媒体本体。
   static bool _isLocal(VideoBookRow book) {
-    final String path = rootRegistry.readPathOrEmpty(book.videoPath);
+    final String path = rootRegistry.localPathOrEmpty(book.videoPath);
     return path.isNotEmpty && !isNetworkOnlyVideoPath(path);
   }
 

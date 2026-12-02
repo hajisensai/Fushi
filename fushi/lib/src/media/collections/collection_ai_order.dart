@@ -400,7 +400,7 @@ Future<List<_Unit>> _loadUnits(
             title: book?.title ?? titleOf(r),
             fileName: book == null
                 ? titleOf(r)
-                : p.basename(rootRegistry.readPathOrEmpty(book.videoPath)),
+                : p.basename(storedPathNamingText(book.videoPath)),
             metadata: collectionAiEpisodeMetadata(episodes, seasonNumberById),
           ),
           <MediaCollectionItemRow>[r],

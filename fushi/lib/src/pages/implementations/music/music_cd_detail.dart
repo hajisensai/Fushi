@@ -213,7 +213,7 @@ class _MusicCdDetailPanelState extends ConsumerState<MusicCdDetailPanel>
   MusicPlaySource get _source => MusicPlaySource.album(
     widget.album.albumUid,
     title: widget.album.title,
-    cover: rootRegistry.readPathNullable(widget.album.coverPath),
+    cover: rootRegistry.tryResolveNullable(widget.album.coverPath),
   );
 
   void _play(
@@ -501,7 +501,7 @@ class _MusicCdDetailPanelState extends ConsumerState<MusicCdDetailPanel>
                   ],
                 ),
                 child: MusicCover(
-                  coverPath: rootRegistry.readPathNullable(
+                  coverPath: rootRegistry.tryResolveNullable(
                     widget.album.coverPath,
                   ),
                   embeddedFromPath: widget.embeddedCoverPath,
@@ -740,11 +740,11 @@ class _CdPaletteState extends State<_CdPalette> {
     final ThemeData theme = Theme.of(context);
     final bool eink = isEinkTheme(context);
     final bool hasCover = musicHasCoverSource(
-      rootRegistry.readPathNullable(widget.album.coverPath),
+      rootRegistry.tryResolveNullable(widget.album.coverPath),
       widget.embeddedCoverPath,
     );
     return MusicCoverTintSource(
-      coverPath: rootRegistry.readPathNullable(widget.album.coverPath),
+      coverPath: rootRegistry.tryResolveNullable(widget.album.coverPath),
       embeddedFromPath: widget.embeddedCoverPath,
       builder: (BuildContext context, ImageProvider? tint) {
         _resolve(eink ? null : tint, theme.brightness);

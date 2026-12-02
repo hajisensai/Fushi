@@ -184,7 +184,7 @@ void main() {
     expect(imported['title'], 'movie');
     expect(imported['kind'], 'stream');
     final VideoBookRow row = (await VideoBookRepository(db).getByBookUid(uid))!;
-    expect(rootRegistry.readPathNullable(row.videoPath), url);
+    expect(rootRegistry.resolveNullable(row.videoPath), url);
     final Map<String, Object?> spec =
         jsonDecode(row.streamSpecJson!) as Map<String, Object?>;
     expect(spec.values, contains('https://cdn.example.com/a/movie.vtt'));

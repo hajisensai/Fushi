@@ -67,7 +67,7 @@ void main() {
       expect(row.title, '安達としまむら');
       expect(row.author, '入間人間');
       expect(
-        rootRegistry.readPathNullable(row.srtPath),
+        rootRegistry.resolveNullable(row.srtPath),
         '/abs/persist/$bookKey/aligned.srt',
         reason: 'srtPath 必须等于 audiobook.alignmentPath（同批落盘文件）',
       );

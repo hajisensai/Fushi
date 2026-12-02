@@ -395,7 +395,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'images',
             'p1.jpg',
           ),

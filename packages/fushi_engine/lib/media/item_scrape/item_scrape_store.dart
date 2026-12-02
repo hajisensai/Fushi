@@ -221,7 +221,7 @@ class ItemScrapeStore {
         deletedPaths: candidates,
         stillReferencedPaths: <String>[
           for (final ItemImageRow row in await _db.getAllItemImages())
-            rootRegistry.readPath(row.path),
+            rootRegistry.localPathOrEmpty(row.path),
         ],
         ownedDir: dir,
       );
@@ -237,7 +237,7 @@ class ItemScrapeStore {
       deletedPaths: paths,
       stillReferencedPaths: <String>[
         for (final ItemImageRow row in await _db.getAllItemImages())
-          rootRegistry.readPath(row.path),
+          rootRegistry.localPathOrEmpty(row.path),
       ],
       ownedDir: await _dir(),
     );

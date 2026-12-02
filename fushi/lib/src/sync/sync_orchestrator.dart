@@ -2455,25 +2455,27 @@ class SyncOrchestrator {
           // （video_member_file.dart 第 3 种问法）：网络流 / `.strm` / 原盘成员一律
           // 按缺失处理。
           if (!await hasLocalSingleMediaFile(
-            rootRegistry.readPathOrEmpty(v.videoPath),
+            rootRegistry.localPathOrEmpty(v.videoPath),
           )) {
             report.errors.add(
               'video "${v.title}": local file missing: '
-              '${rootRegistry.readPathNullable(v.videoPath)}',
+              '${rootRegistry.tryResolveNullable(v.videoPath)}',
             );
             index++;
             continue;
           }
-          final File file = File(rootRegistry.readPathOrEmpty(v.videoPath));
+          final File file = File(rootRegistry.localPathOrEmpty(v.videoPath));
           final int size = await file.length();
           final String assetName = videoAssetName(
             v.bookUid,
-            rootRegistry.readPathOrEmpty(v.videoPath),
+            rootRegistry.localPathOrEmpty(v.videoPath),
           );
 
           // 封面（可选、独立资产）：本地有文件且远端尚无同名资产才上传。
           String? coverAsset;
-          final String? coverPath = rootRegistry.readPathNullable(v.coverPath);
+          final String? coverPath = rootRegistry.tryResolveNullable(
+            v.coverPath,
+          );
           if (coverPath != null &&
               coverPath.isNotEmpty &&
               await File(coverPath).exists()) {
@@ -3118,7 +3120,7 @@ class SyncOrchestrator {
         if (srt == null) continue;
         if (!await audiobookAudioIsIntact(
           audioPathsJson: ab.audioPathsJson,
-          audioRoot: rootRegistry.readPathNullable(ab.audioRoot),
+          audioRoot: rootRegistry.tryResolveNullable(ab.audioRoot),
         )) {
           continue;
         }
@@ -3372,7 +3374,7 @@ Future<void> _applyRemoteBookFolderCss(
   final List<({String relativePath, String content, bool deleted})> changed =
       await db.mergeRemoteBookCss(book.uid, remote);
   if (changed.isEmpty) return;
-  final String extractDir = rootRegistry.readPathOrEmpty(book.extractDir);
+  final String extractDir = rootRegistry.localPathOrEmpty(book.extractDir);
   if (extractDir.isEmpty) return;
   final BookCssRepository repo = BookCssRepository(extractDir);
   final Map<String, CssFileEntry> byRel = <String, CssFileEntry>{

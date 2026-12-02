@@ -109,7 +109,7 @@ void main() {
     final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
       for (final VideoBookRow r in rows)
-        rootRegistry.readPathOrEmpty(r.videoPath): r,
+        rootRegistry.localPathOrEmpty(r.videoPath): r,
     };
 
     // .strm：videoPath 是 .strm 自身，标题取文件名，字幕 cue 照常解析。
@@ -122,7 +122,7 @@ void main() {
     expect(
       rows.where(
         (VideoBookRow r) =>
-            rootRegistry.readPathOrEmpty(r.videoPath).endsWith('.ts'),
+            rootRegistry.localPathOrEmpty(r.videoPath).endsWith('.ts'),
       ),
       isEmpty,
       reason: 'HLS 分片不是分集',

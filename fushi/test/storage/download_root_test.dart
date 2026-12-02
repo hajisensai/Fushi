@@ -139,12 +139,12 @@ void main() {
       final String root = p.join(temp.path, 'custom-dl');
       final EpubBookRow row = await serviceAt(root).add(entry('/s/1'));
       expect(
-        rootRegistry.readPathNullable(row.extractDir),
+        rootRegistry.resolveNullable(row.extractDir),
         p.join(root, 'manga', row.bookKey),
       );
       final OnlineMangaShelfSidecar? sidecar =
           await OnlineMangaShelfSidecar.read(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
           );
       expect(sidecar, isNotNull);
       expect(sidecar!.bookKey, row.bookKey);
@@ -162,7 +162,7 @@ void main() {
       );
       Directory(legacy).parent.createSync(recursive: true);
       Directory(
-        rootRegistry.readPathOrEmpty(added.extractDir),
+        rootRegistry.localPathOrEmpty(added.extractDir),
       ).renameSync(legacy);
       File(p.join(legacy, 'chapters', 'x', 'page.jpg'))
         ..createSync(recursive: true)
@@ -179,7 +179,7 @@ void main() {
         (await db.getEpubBook(added.bookKey))!,
       );
       expect(
-        rootRegistry.readPathNullable(moved.extractDir),
+        rootRegistry.resolveNullable(moved.extractDir),
         p.join(root, 'manga', added.bookKey),
       );
       expect(moved.uid, added.uid);
@@ -187,7 +187,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(moved.extractDir),
+            rootRegistry.localPathOrEmpty(moved.extractDir),
             'chapters',
             'x',
             'page.jpg',
@@ -198,7 +198,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(moved.extractDir),
+            rootRegistry.localPathOrEmpty(moved.extractDir),
             kOnlineMangaShelfSidecarFileName,
           ),
         ).existsSync(),
@@ -216,7 +216,7 @@ void main() {
       final EpubBookRow same = await newService.ensureBookDirectory(added);
       expect(same.extractDir, added.extractDir);
       expect(
-        Directory(rootRegistry.readPathOrEmpty(added.extractDir)).existsSync(),
+        Directory(rootRegistry.localPathOrEmpty(added.extractDir)).existsSync(),
         isTrue,
       );
     });
@@ -227,13 +227,13 @@ void main() {
       final EpubBookRow added = await serviceAt(oldRoot).add(entry('/s/4'));
       Directory(p.join(newRoot, 'manga')).createSync(recursive: true);
       Directory(
-        rootRegistry.readPathOrEmpty(added.extractDir),
+        rootRegistry.localPathOrEmpty(added.extractDir),
       ).renameSync(p.join(newRoot, 'manga', added.bookKey));
       final EpubBookRow healed = await serviceAt(
         newRoot,
       ).ensureBookDirectory(added);
       expect(
-        rootRegistry.readPathNullable(healed.extractDir),
+        rootRegistry.resolveNullable(healed.extractDir),
         p.join(newRoot, 'manga', added.bookKey),
       );
       expect(
@@ -256,7 +256,7 @@ void main() {
         ..createSync();
       File(
         p.join(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           kOnlineMangaShelfSidecarFileName,
         ),
       ).copySync(p.join(wrong.path, kOnlineMangaShelfSidecarFileName));
@@ -332,7 +332,7 @@ void main() {
       );
       expect(
         (await reshelf.scan()).recoverable.single.directory,
-        rootRegistry.readPathNullable(row.extractDir),
+        rootRegistry.resolveNullable(row.extractDir),
       );
     });
 
@@ -347,13 +347,13 @@ void main() {
       await reshelf.reshelve(item);
       await expectLater(reshelf.discard(item), throwsStateError);
       expect(
-        Directory(rootRegistry.readPathOrEmpty(row.extractDir)).existsSync(),
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir)).existsSync(),
         isTrue,
       );
       await db.deleteEpubBook(row.bookKey);
       await reshelf.discard(item);
       expect(
-        Directory(rootRegistry.readPathOrEmpty(row.extractDir)).existsSync(),
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir)).existsSync(),
         isFalse,
       );
     });
@@ -444,11 +444,11 @@ void main() {
         reason: 'torrent 分类目录不搬（做种中的任务握着句柄）',
       );
       expect(
-        rootRegistry.readPathNullable((await db.getEpubBook('k1'))!.extractDir),
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
         p.join(newRoot, 'manga', 'k1'),
       );
       expect(
-        rootRegistry.readPathNullable((await db.getEpubBook('k2'))!.extractDir),
+        rootRegistry.resolveNullable((await db.getEpubBook('k2'))!.extractDir),
         booksDir,
       );
     });
@@ -476,7 +476,7 @@ void main() {
       );
       expect(Directory(p.join(oldRoot, 'manga')).existsSync(), isFalse);
       expect(
-        rootRegistry.readPathNullable((await db.getEpubBook('k1'))!.extractDir),
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
         p.join(newRoot, 'manga', 'k1'),
       );
     });
@@ -505,7 +505,7 @@ void main() {
 
       expect(File(p.join(mangaDir, 'a.jpg')).existsSync(), isTrue);
       expect(
-        rootRegistry.readPathNullable((await db.getEpubBook('k1'))!.extractDir),
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
         mangaDir,
       );
     });
@@ -564,7 +564,7 @@ void main() {
       expect(report.movedDomains, isEmpty);
       expectUntouched(fx);
       expect(
-        rootRegistry.readPathNullable((await db.getEpubBook('k1'))!.extractDir),
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
         fx.mangaDir,
       );
     });
@@ -583,7 +583,7 @@ void main() {
       expectUntouched(fx);
       expect(Directory(p.join(fx.newRoot, 'music')).existsSync(), isFalse);
       expect(
-        rootRegistry.readPathNullable((await db.getEpubBook('k1'))!.extractDir),
+        rootRegistry.resolveNullable((await db.getEpubBook('k1'))!.extractDir),
         fx.mangaDir,
       );
     });
@@ -649,7 +649,7 @@ void main() {
     final FushiDatabase dstDb = FushiDatabase.forTestingDirectory(dstDbDir);
     try {
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await dstDb.getEpubBook('mihon-k'))!.extractDir,
         ),
         expected,

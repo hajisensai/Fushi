@@ -57,7 +57,7 @@ void main() {
         ],
       );
 
-  Future<String?> coverOf(String uid) async => rootRegistry.readPathNullable(
+  Future<String?> coverOf(String uid) async => rootRegistry.resolveNullable(
     (await VideoBookRepository(db).getByBookUid(uid))?.coverPath,
   );
 

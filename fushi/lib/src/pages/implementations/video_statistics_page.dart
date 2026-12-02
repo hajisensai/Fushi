@@ -203,8 +203,8 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
       final List<VideoBookRow> books = await VideoBookRepository(db).listAll();
       _coverPathByUid = <String, String>{
         for (final VideoBookRow b in books)
-          if (rootRegistry.readPathNullable(b.coverPath) case final String path
-              when path.isNotEmpty)
+          if (rootRegistry.tryResolveNullable(b.coverPath)
+              case final String path when path.isNotEmpty)
             b.bookUid: path,
       };
       final List<DateTime> completed = books

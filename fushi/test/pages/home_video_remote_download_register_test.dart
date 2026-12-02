@@ -240,7 +240,7 @@ void main() {
       row.bookUid,
     );
     expect(
-      rootRegistry.readPathNullable(row.videoPath),
+      rootRegistry.resolveNullable(row.videoPath),
       '${pathProviderDir.path}/${'remote-clip'.hashCode}.mp4',
     );
   });
@@ -273,7 +273,7 @@ void main() {
         await repo.getByBookUid('remote-clip') as VideoBookRow;
     expect(row.title, 'Remote Clip Re-downloaded');
     expect(
-      rootRegistry.readPathNullable(row.videoPath),
+      rootRegistry.resolveNullable(row.videoPath),
       '/dl/remote-clip-2.mp4',
     );
   });
@@ -347,7 +347,7 @@ void main() {
     }, reason: 'host 有 coverUrl 时先拉 host 封面');
     expect(row.coverPath, isNotNull);
     expect(
-      File(rootRegistry.readPath(row.coverPath!)).readAsBytesSync(),
+      File(rootRegistry.resolve(row.coverPath!)).readAsBytesSync(),
       decodableTinyPngBytes(),
     );
     await releaseCoverFileHandles(tester);
@@ -396,7 +396,7 @@ void main() {
     expect(row, isNotNull);
     expect(row!.coverPath, isNotNull);
     expect(
-      File(rootRegistry.readPath(row.coverPath!)).readAsBytesSync(),
+      File(rootRegistry.resolve(row.coverPath!)).readAsBytesSync(),
       decodableTinyPngBytes(),
     );
   });

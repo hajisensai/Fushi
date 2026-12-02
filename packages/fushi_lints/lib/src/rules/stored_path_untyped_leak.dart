@@ -16,7 +16,7 @@ import '../ratchet.dart';
 /// 原来把路径列直接塞进 `Map<String, Object?>` 再 `jsonEncode` 的（互联 / 备份清单、撤销
 /// 指纹），类型检查照样通过，运行时才抛「Converting object to an encodable object
 /// failed」；插值进字符串的则静默变成 `StoredPath(fushi-root://…)` 当路径用。调用方必须
-/// 显式选一种形态：本机路径 `rootRegistry.readPath*`，或库内文本 `encode()`。
+/// 显式选一种形态：本机路径 `rootRegistry.tryResolve` / `localPathOrEmpty`（起名字用 `storedPathNamingText`），或库内文本 `encode()`。
 class StoredPathUntypedLeak extends RatchetedRule {
   StoredPathUntypedLeak()
     : super(StoredPathUntypedLeaks.ledger, description: '路径值显式换算');
@@ -27,7 +27,7 @@ class StoredPathUntypedLeak extends RatchetedRule {
     ruleName,
     "Don't pass a StoredPath where any object is accepted ({0}): {1}",
     correctionMessage:
-        'Convert explicitly: rootRegistry.readPath / readPathNullable for the '
+        'Convert explicitly: rootRegistry.tryResolve / localPathOrEmpty for the '
         'local path, or encode() for the stored text.',
     severity: DiagnosticSeverity.WARNING,
   );

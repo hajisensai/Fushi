@@ -92,7 +92,7 @@ Future<int?> loadWatchedEpisode(
     final VideoBookRow? row = await db.getVideoBookByBookUid(adaptationKey);
     if (row == null || !_started(row)) return null;
     return parsedEpisodeNumbersOf(<String>[
-          rootRegistry.readPathOrEmpty(row.videoPath),
+          rootRegistry.localPathOrEmpty(row.videoPath),
         ]).first ??
         row.currentEpisode + 1;
   }
@@ -106,7 +106,7 @@ Future<int?> loadWatchedEpisode(
   }
   final List<int?> numbers = parsedEpisodeNumbersOf(<String>[
     for (final VideoBookRow r in rows)
-      rootRegistry.readPathOrEmpty(r.videoPath),
+      rootRegistry.localPathOrEmpty(r.videoPath),
   ]);
   return watchedEpisodeFrom(<WatchedEpisodeFact>[
     for (int i = 0; i < rows.length; i++)

@@ -40,17 +40,17 @@
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
-| [BUG-5806](bugs/BUG-5806-music-path-key-stale-after-root-move.md) | 🚧 | 🚧 | music_tracks.path_key 按「解析后的本机路径」落库，根一挪就过期 |
+| [BUG-5812](bugs/BUG-5812-stored-path-string-model-roundtrip.md) | 🚧 | 🚧 | app 领域模型以字符串路径整行写回，本机解析不了的逻辑路径会被抹掉 |
+| [BUG-5806](bugs/BUG-5806-music-path-key-stale-after-root-move.md) | ✅ | ✅ | music_tracks.path_key 按「解析后的本机路径」落库，根一挪就过期 |
 | [BUG-5801](bugs/BUG-5801-v183-s01-partial-schema-migration-tests.md) | 🚧 | 🚧 | v85 迁移测试按局部 v84 形状建库，走到 v183 S01 时 ALTER media_sources 报 no such table |
-| [BUG-5790](bugs/BUG-5790-old-ladder-migration-tests-cannot-cross-v183.md) | 🚧 | 🚧 | old-ladder-migration-tests-cannot-cross-v183 |
 | [BUG-5793](bugs/BUG-5793-v183-s01-ddl-breaks-minimal-ladder-fixtures.md) | 🚧 | 🚧 | v183-s01-ddl-breaks-minimal-ladder-fixtures |
-| [BUG-5781](bugs/BUG-5781-video-playback-settings-duplicated-in-video-books.md) | ✅ | ✅ | video-playback-settings-duplicated-in-video-books |
-| [BUG-5780](bugs/BUG-5780-f5b-state-tables-lost-cross-device-sync.md) | ✅ | ✅ | f5b-state-tables-lost-cross-device-sync |
-| [BUG-5788](bugs/BUG-5788-e5-enrichment-handlers-stored-path.md) | 🚧 | 🚧 | e5-enrichment-handlers-stored-path |
 | [BUG-5792](bugs/BUG-5792-unbounded-sql-in-lists.md) | 🚧 | 🚧 | unbounded-sql-in-lists |
+| [BUG-5790](bugs/BUG-5790-old-ladder-migration-tests-cannot-cross-v183.md) | 🚧 | 🚧 | old-ladder-migration-tests-cannot-cross-v183 |
 | [BUG-5788](bugs/BUG-5788-e5-enrichment-handlers-stored-path.md) | ✅ | ✅ | e5-enrichment-handlers-stored-path |
 | [BUG-5785](bugs/BUG-5785-b3-e3-video-scan-listall.md) | 🚧 | 🚧 | E3 视频扫描仍整表 listAll 两次（同名去重 / 搬家识别、指纹补算），成员表按来源替代不了 |
 | [BUG-5784](bugs/BUG-5784-b3-e3-audiobook-member-uid.md) | 🚧 | 🚧 | E3 有声书来源成员 media_uid 仍是正文 epub uid，待 I1 落地换成 audiobook_id |
+| [BUG-5781](bugs/BUG-5781-video-playback-settings-duplicated-in-video-books.md) | ✅ | ✅ | video-playback-settings-duplicated-in-video-books |
+| [BUG-5780](bugs/BUG-5780-f5b-state-tables-lost-cross-device-sync.md) | ✅ | ✅ | f5b-state-tables-lost-cross-device-sync |
 | [BUG-5758](bugs/BUG-5758-host-repair-legacy-rows-revoked.md) | 🚧 | ✅ | host-repair-legacy-rows-revoked |
 | [BUG-5753](bugs/BUG-5753-popup-host-state-key-kind-guard.md) | 🚧 | 🚧 | popup-host-state-key-kind-guard |
 | [BUG-5752](bugs/BUG-5752-update-feed-indexes-missing-on-fresh-install.md) | 🚧 | 🚧 | 新装库没有 `update_feed_entries` 的两条索引，只有从 v102 之前升级上来的库才有 |

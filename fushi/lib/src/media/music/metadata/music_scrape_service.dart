@@ -103,7 +103,7 @@ MusicAcoustidFingerprinter defaultMusicAcoustidFingerprinter({
   // AList 临期直链，不解码——没有声纹，识别走标签文本检索。
   if (isMusicRemoteSourceTrack(
     sourceId: track.sourceId,
-    path: rootRegistry.readPath(track.path),
+    path: rootRegistry.localPathOrEmpty(track.path),
   )) {
     return null;
   }
@@ -115,7 +115,7 @@ MusicAcoustidFingerprinter defaultMusicAcoustidFingerprinter({
   );
   try {
     await decoder.decodeToRawPcm(
-      input: rootRegistry.readPath(track.path),
+      input: rootRegistry.localPathOrEmpty(track.path),
       output: raw,
       startMs: track.cueStartMs,
       durationMs: durationMs < kMusicAcoustidFingerprintLength.inMilliseconds

@@ -512,7 +512,7 @@ class MusicLibraryScanner {
       final String? rel = sourceEntryRelPath(
         sourceId: sourceId,
         rootPath: rootPath,
-        path: rootRegistry.readPath(track.path),
+        path: rootRegistry.localPathOrEmpty(track.path),
         isLocal: isLocal,
       );
       if (rel == null) continue;

@@ -124,7 +124,7 @@ void main() {
       );
       expect(updated.configJson, isNull);
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await upgraded.select(upgraded.mediaCollections).getSingle())
               .sourceFolderPath,
         ),

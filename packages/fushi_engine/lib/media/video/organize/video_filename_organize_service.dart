@@ -861,7 +861,7 @@ class VideoFilenameOrganizeService {
   }
 
   static bool _isDiscEntry(VideoBookRow row) => <String>[
-    rootRegistry.readPathOrEmpty(row.videoPath),
+    rootRegistry.localPathOrEmpty(row.videoPath),
     ...playlistEntryPaths(row.playlistJson),
   ].any((String path) => isBlurayPlaylistPath(path) || isDvdTitlePath(path));
 
@@ -869,7 +869,7 @@ class VideoFilenameOrganizeService {
   /// 路径。流媒体 / 远端条目、播放列表里混着非本机集的返回空表。
   static List<String> _localFiles(VideoBookRow row) {
     final List<String> candidates = localVideoFileCandidates(
-      videoPath: rootRegistry.readPathOrEmpty(row.videoPath),
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       playlistJson: row.playlistJson,
     );
     if (playlistEpisodeCount(row.playlistJson) >= 2) {
@@ -882,11 +882,11 @@ class VideoFilenameOrganizeService {
     }
     if (candidates.length != 1) return const <String>[];
     if (platformPathKey(candidates.single) !=
-        platformPathKey(rootRegistry.readPathOrEmpty(row.videoPath))) {
+        platformPathKey(rootRegistry.localPathOrEmpty(row.videoPath))) {
       return const <String>[];
     }
     return <String>[
-      p.normalize(rootRegistry.readPathOrEmpty(row.videoPath).trim()),
+      p.normalize(rootRegistry.localPathOrEmpty(row.videoPath).trim()),
     ];
   }
 
@@ -986,7 +986,7 @@ class VideoFilenameOrganizeService {
             ? workBooks
             : seasonBooks[seasonId] ?? const <String>{};
         if (owners.isEmpty) continue;
-        final String name = p.basename(rootRegistry.readPath(artifact.path));
+        final String name = p.basename(storedPathNamingText(artifact.path));
         final String targetDir =
             seasonId == null || seasonSidecarBelongsInWorkDirectory(name)
             ? workDir
@@ -994,7 +994,9 @@ class VideoFilenameOrganizeService {
                 workDir,
                 canonicalVideoSeasonDirectoryName(seasonNumbers[seasonId]!),
               );
-        final String from = p.normalize(rootRegistry.readPath(artifact.path));
+        final String from = p.normalize(
+          rootRegistry.localPathOrEmpty(artifact.path),
+        );
         final String to = p.join(targetDir, name);
         if (platformPathKey(from) == platformPathKey(to)) continue;
         if (!await File(from).exists()) continue;
@@ -1036,7 +1038,7 @@ class VideoFilenameOrganizeService {
     }
     final Set<String> heldKeys = <String>{
       for (final MediaCollectionRow c in folderCollections)
-        rootRegistry.readPath(c.sourceFolderPath!),
+        rootRegistry.localPathOrEmpty(c.sourceFolderPath!),
     };
     while (true) {
       final Map<String, _Draft> ready = <String, _Draft>{
@@ -1048,7 +1050,9 @@ class VideoFilenameOrganizeService {
       final Set<String> blocked = <String>{};
       final Map<String, int> claimedKeys = <String, int>{};
       for (final MediaCollectionRow collection in folderCollections) {
-        final String key = rootRegistry.readPath(collection.sourceFolderPath!);
+        final String key = rootRegistry.localPathOrEmpty(
+          collection.sourceFolderPath!,
+        );
         final Set<String> members = membersOf[collection.id] ?? <String>{};
         final List<_Draft> moving = <_Draft>[
           for (final String uid in members)
@@ -1099,7 +1103,7 @@ class VideoFilenameOrganizeService {
     // 目录键按 `videoPath` 算（与目录分组同一口径）；多集播放列表的第一集可能
     // 本来就在规范目录里、不在搬动清单上。
     final String from = p.normalize(
-      rootRegistry.readPathOrEmpty(d.row.videoPath).trim(),
+      rootRegistry.localPathOrEmpty(d.row.videoPath).trim(),
     );
     final String to =
         d.moves

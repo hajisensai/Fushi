@@ -379,7 +379,7 @@ void main() {
       ]);
       expect(tracks.map((MusicTrackRow t) => t.trackNo), <int?>[1, 2, 3, 4]);
       expect(
-        rootRegistry.readPathNullable(tracks[1].path),
+        rootRegistry.resolveNullable(tracks[1].path),
         dvdTitlePath(root, 1),
       );
       expect(tracks[1].cueStartMs, 240000);
@@ -390,7 +390,7 @@ void main() {
       expect(tracks.every((MusicTrackRow t) => t.sourceId == null), isTrue);
       final MusicDiscSourceRow disc = (await db.listMusicDiscSources()).single;
       expect(disc.kind, 'dvd');
-      expect(rootRegistry.readPathNullable(disc.path), root);
+      expect(rootRegistry.resolveNullable(disc.path), root);
       expect(
         decodeMusicDiscTitleMap(
           disc.titleMapJson,

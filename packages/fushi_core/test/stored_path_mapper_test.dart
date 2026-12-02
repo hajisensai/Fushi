@@ -223,6 +223,58 @@ void main() {
     });
   });
 
+  group('LegacyRootHints.withDatabaseLedger', () {
+    const LegacyRootHints hints = LegacyRootHints(
+      ledgerPrefKeys: <String, StorageRootId>{
+        'docs': StorageRootId.documents,
+        'support': StorageRootId.support,
+      },
+    );
+    final StorageRootTable current = StorageRootTable(<StorageRootId, String>{
+      StorageRootId.documents: '/new/Documents',
+      StorageRootId.support: '/new/Support',
+    });
+
+    test('台账里与当前根不同的旧根成为别名，旧根下的值落到对应根', () {
+      final LegacyRootHints withLedger = hints.withDatabaseLedger(
+        <String, String?>{'docs': '/old/Documents', 'support': '/new/Support'},
+        current,
+      );
+      expect(withLedger.aliases, hasLength(1));
+      final StoredPathMapper mapper = StoredPathMapper(
+        roots: current,
+        legacyHints: withLedger,
+      );
+      expect(
+        mapper.classify('/old/Documents/books/a/x.epub'),
+        StoredPath.inRoot(StorageRootId.documents, 'books/a/x.epub'),
+      );
+      expect(
+        mapper.classify('/new/Documents/books/a/x.epub'),
+        StoredPath.inRoot(StorageRootId.documents, 'books/a/x.epub'),
+      );
+    });
+
+    test('空值、相对路径、与当前根相同或互相嵌套的台账值不加', () {
+      for (final String? recorded in <String?>[
+        null,
+        '',
+        'relative/docs',
+        '/new/Documents',
+        '/new/Documents/Fushi/data',
+        '/new',
+      ]) {
+        expect(
+          hints.withDatabaseLedger(<String, String?>{
+            'docs': recorded,
+          }, current).aliases,
+          isEmpty,
+          reason: '$recorded',
+        );
+      }
+    });
+  });
+
   group('StoredPathMapper.resolve', () {
     test('按宿主分隔符拼回绝对路径；外部路径与 URI 原样', () {
       final StoredPathMapper win = StoredPathMapper(

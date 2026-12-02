@@ -68,9 +68,9 @@ void main() {
     return GalgameScrapeAfter(
       primarySource: row.primarySource,
       releaseDate: row.releaseDate,
-      coverPath: rootRegistry.readPathNullable(row.coverPath),
+      coverPath: rootRegistry.resolveNullable(row.coverPath),
       coverStamp: galgameCoverStamp(
-        rootRegistry.readPathNullable(row.coverPath),
+        rootRegistry.resolveNullable(row.coverPath),
       ),
       externalId: externalId,
     );
@@ -184,7 +184,7 @@ void main() {
     expect(File(oldCover).readAsStringSync(), 'old-cover');
     expect(File(p.join(covers.path, 'g1.jpg')).existsSync(), isFalse);
     expect(
-      rootRegistry.readPathNullable((await db.getGalgame('g1'))!.coverPath),
+      rootRegistry.resolveNullable((await db.getGalgame('g1'))!.coverPath),
       oldCover,
     );
     expect(File(snap.coverBackup!).existsSync(), isFalse);

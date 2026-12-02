@@ -1745,13 +1745,13 @@ class BackupRestoreService {
       final List<String> missingVideoPaths = <String>[
         for (final VideoBookRow v in await src.allVideoBooks())
           if (!liveVideoUids.contains(v.bookUid))
-            rootRegistry.readPathOrEmpty(v.videoPath),
+            rootRegistry.localPathOrEmpty(v.videoPath),
       ];
       final _OverwriteSnapshotReachability reachable =
           await _overwriteSnapshotReachability(
             extractDirs: <String>[
               for (final EpubBookMeta b in missing)
-                rootRegistry.readPathOrEmpty(b.extractDir),
+                rootRegistry.localPathOrEmpty(b.extractDir),
             ],
             videoPaths: missingVideoPaths,
           );
@@ -1863,14 +1863,14 @@ class BackupRestoreService {
       ];
       final List<String> videoPaths = <String>[
         for (final StoredPath path in storedVideoPaths)
-          rootRegistry.readPath(path),
+          rootRegistry.localPathOrEmpty(path),
       ];
       final List<EpubBookMeta> books = await srcMigrate.getEpubBookMetas();
       final _OverwriteSnapshotReachability reachable =
           await _overwriteSnapshotReachability(
             extractDirs: <String>[
               for (final EpubBookMeta b in books)
-                rootRegistry.readPathOrEmpty(b.extractDir),
+                rootRegistry.localPathOrEmpty(b.extractDir),
             ],
             videoPaths: videoPaths,
           );
@@ -2398,13 +2398,13 @@ class BackupRestoreService {
     try {
       for (final EpubBookRow b in await db.getAllEpubBooks()) {
         if (!DownloadLayout.isMangaBookDirectory(
-          rootRegistry.readPathOrEmpty(b.extractDir),
+          rootRegistry.localPathOrEmpty(b.extractDir),
           b.bookKey,
         )) {
           continue;
         }
         if (Directory(
-          rootRegistry.readPathOrEmpty(b.extractDir),
+          rootRegistry.localPathOrEmpty(b.extractDir),
         ).existsSync()) {
           continue;
         }

@@ -25,6 +25,7 @@ import 'package:fushi_audio/fushi_audio.dart'
         AudioTextNormalizer,
         AudiobookRepository,
         SubtitleRematchCodec;
+import 'package:fushi_core/fushi_core.dart' show rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 
 import 'helpers/library_fixture.dart'
@@ -268,7 +269,7 @@ void main() {
           await audio.replaceAlignment(
             bookKey: bookKey,
             format: 'srt',
-            path: audioFile.path,
+            path: rootRegistry.toStored(audioFile.path),
           );
           await audio.replaceAudio(
             bookKey: bookKey,

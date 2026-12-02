@@ -612,16 +612,18 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       for (final VideoDownloadJobFileRow row in rows)
         if (row.selected &&
             (rootRegistry
-                    .readPathNullable(row.finalAbsolutePath)
+                    .tryResolveNullable(row.finalAbsolutePath)
                     ?.trim()
                     .isNotEmpty ??
                 false) &&
             AudiobookStorage.audioExtensions.contains(
               p
-                  .extension(rootRegistry.readPath(row.finalAbsolutePath!))
+                  .extension(
+                    rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+                  )
                   .toLowerCase(),
             ))
-          rootRegistry.readPath(row.finalAbsolutePath!),
+          rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
     ]..sort();
     final AudiobookMaterialMatch match = await _matchAudiobookMaterials(
       appModel,

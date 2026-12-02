@@ -305,7 +305,7 @@ void main() {
       expect(manga.importedAt, source.importedAt);
       expect(
         File(
-          p.join(rootRegistry.readPathOrEmpty(manga.extractDir), 'manga.json'),
+          p.join(rootRegistry.localPathOrEmpty(manga.extractDir), 'manga.json'),
         ).existsSync(),
         isTrue,
       );
@@ -318,7 +318,7 @@ void main() {
       final VideoBookRow? video = await b.getVideoBookByBookUid(_animeUid);
       expect(video, isNotNull);
       expect(
-        isAnimeSourceVideoPath(rootRegistry.readPathNullable(video!.videoPath)),
+        isAnimeSourceVideoPath(rootRegistry.resolveNullable(video!.videoPath)),
         isTrue,
       );
       expect(AnimeSourceBookSpec.tryParse(video.streamSpecJson), isNotNull);
@@ -408,7 +408,7 @@ void main() {
       ).apply(<OnlineLibraryManifest>[fromA], ownDeviceId: 'devB');
       expect(r.changed, 0);
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await b.getVideoBookByBookUid(_animeUid))!.videoPath,
         ),
         p.join(work.path, 'ep1.mp4'),

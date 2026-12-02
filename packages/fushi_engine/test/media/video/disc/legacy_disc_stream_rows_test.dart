@@ -128,7 +128,7 @@ void main() {
     final List<VideoBookRow> rows = await db.allVideoBooks();
     final Set<String> paths = <String>{
       for (final VideoBookRow row in rows)
-        rootRegistry.readPathOrEmpty(row.videoPath),
+        rootRegistry.localPathOrEmpty(row.videoPath),
     };
     expect(paths, <String>{
       p.join(temp.path, 'other.mkv'),
@@ -137,7 +137,7 @@ void main() {
     });
     final Map<String, String> pathByUid = <String, String>{
       for (final VideoBookRow row in rows)
-        row.bookUid: rootRegistry.readPathOrEmpty(row.videoPath),
+        row.bookUid: rootRegistry.localPathOrEmpty(row.videoPath),
     };
     final List<String> members = <String>[
       for (final MediaCollectionItemRow item in await db.getCollectionItems(

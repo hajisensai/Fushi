@@ -64,7 +64,7 @@ void main() {
     // 不该被动到的列。
     expect(row.bookKey, key, reason: '主键不变是整个转化设计的地基');
     expect(
-      rootRegistry.readPathNullable(row.extractDir),
+      rootRegistry.resolveNullable(row.extractDir),
       '/books/$key',
       reason: '三种格式共用同一个书目录',
     );

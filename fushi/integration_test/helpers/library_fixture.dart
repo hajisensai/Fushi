@@ -337,7 +337,11 @@ Future<String> seedAudiobook(
 
   final AudiobookRepository repo = AudiobookRepository(appModel.database);
   // 窄写入：repository 没有「写一整行」的入口（BUG-1678），播种也按动作拆开。
-  await repo.replaceAlignment(bookKey: bookKey, format: 'srt', path: audioPath);
+  await repo.replaceAlignment(
+    bookKey: bookKey,
+    format: 'srt',
+    path: rootRegistry.toStored(audioPath),
+  );
   await repo.replaceAudio(
     bookKey: bookKey,
     audioPaths: <String>[audioFile.path],

@@ -215,18 +215,19 @@ class AudiobookRepository {
     );
   });
 
-  /// 换对齐字幕（唯一写 alignment 两列的入口）。
+  /// 换对齐字幕（唯一写 alignment 两列的入口）。[path] 是逻辑路径：调用方在自己的边界
+  /// 把本机路径换成 [StoredPath]（`rootRegistry.toStored`），仓库不收字符串路径。
   Future<void> replaceAlignment({
     required String bookKey,
     required String format,
-    required String path,
+    required StoredPath path,
   }) async {
     await ensureAudiobook(bookKey);
     await _db.patchAudiobook(
       bookKey,
       AudiobooksCompanion(
         alignmentFormat: Value(format),
-        alignmentPath: Value(rootRegistry.toStoredNullable(path)),
+        alignmentPath: Value<StoredPath?>(path),
       ),
     );
   }
@@ -405,12 +406,12 @@ class AudiobookRepository {
     final ab = Audiobook();
     ab.id = r.id;
     ab.bookKey = r.bookKey;
-    ab.audioRoot = rootRegistry.readPathNullable(r.audioRoot);
+    ab.audioRoot = rootRegistry.tryResolveNullable(r.audioRoot);
     ab.audioPaths = r.audioPathsJson != null
         ? (jsonDecode(r.audioPathsJson!) as List).cast<String>()
         : null;
     ab.alignmentFormat = r.alignmentFormat;
-    ab.alignmentPath = rootRegistry.readPathNullable(r.alignmentPath) ?? '';
+    ab.alignmentPath = rootRegistry.tryResolveNullable(r.alignmentPath) ?? '';
     ab.healthKindRaw = r.healthKindRaw;
     ab.matchRatePct = r.matchRatePct;
     ab.healthMeasuredAt = r.healthMeasuredAt;

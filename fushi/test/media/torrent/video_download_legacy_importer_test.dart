@@ -291,7 +291,7 @@ void main() {
     expect(job.fingerprint, 'qb:local-instance');
     expect(job.torrentHash, legacy.id);
     expect(
-      rootRegistry.readPathNullable(job.observedSavePath),
+      rootRegistry.resolveNullable(job.observedSavePath),
       r'Z:\downloads\Example Show',
     );
 
@@ -299,7 +299,7 @@ void main() {
         (await database.getVideoDownloadJobSubtitles(job.jobId)).single;
     expect(subtitle.status, VideoDownloadJobSubtitleStatus.staged);
     expect(
-      rootRegistry.readPathNullable(subtitle.stagedPath),
+      rootRegistry.resolveNullable(subtitle.stagedPath),
       subtitleFile.path,
     );
     expect(subtitle.finalPath, isNull);
@@ -1325,7 +1325,7 @@ void main() {
           (await database.getVideoDownloadJobSubtitles(job.jobId)).single;
       shapes.add(
         '${job.subtitlePolicy}|${row.status}|'
-        '${rootRegistry.readPathNullable(row.stagedPath)}|'
+        '${rootRegistry.resolveNullable(row.stagedPath)}|'
         '${row.originalFileName}|${row.language}|${row.episode}',
       );
     }

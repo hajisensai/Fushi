@@ -693,7 +693,7 @@ class MangaImporter {
         restore: (EpubBookRow existing) async {
           EpubStorage.moveDirIntoPlace(
             srcDir: Directory(stagedDir!),
-            targetDir: rootRegistry.readPathOrEmpty(existing.extractDir),
+            targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
           );
           await writeRestoredBookMetadata(
@@ -736,7 +736,7 @@ class MangaImporter {
                 targetDir: await MangaStorage.bookPath(bookKey),
                 liveExtractDirs: liveBooks.map(
                   (EpubBookMeta b) =>
-                      rootRegistry.readPathOrEmpty(b.extractDir),
+                      rootRegistry.localPathOrEmpty(b.extractDir),
                 ),
               );
               placedDir = bookDir;

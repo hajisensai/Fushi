@@ -386,7 +386,7 @@ class DriftWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
         totalBytes: r.totalBytes,
         receivedBytes: r.receivedBytes,
         state: _downloadState(r.state),
-        savedPath: rootRegistry.readPathNullable(r.savedPath),
+        savedPath: rootRegistry.tryResolveNullable(r.savedPath),
       ),
   ];
 

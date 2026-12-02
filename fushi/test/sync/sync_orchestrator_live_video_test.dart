@@ -170,12 +170,12 @@ void main() {
     expect(
       p.isWithin(
         hostUploads.path,
-        rootRegistry.readPathOrEmpty(hosted.videoPath),
+        rootRegistry.localPathOrEmpty(hosted.videoPath),
       ),
       isTrue,
     );
     expect(
-      File(rootRegistry.readPathOrEmpty(hosted.videoPath)).readAsBytesSync(),
+      File(rootRegistry.localPathOrEmpty(hosted.videoPath)).readAsBytesSync(),
       <int>[1, 2, 3, 4, 5, 6, 7, 8],
     );
 

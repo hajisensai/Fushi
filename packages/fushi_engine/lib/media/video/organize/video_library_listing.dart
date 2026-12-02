@@ -96,7 +96,7 @@ Future<List<VideoLibraryFile>> listVideoLibraryFiles(FushiDatabase db) async {
         return VideoLibraryFile(
           bookUid: b.bookUid,
           title: b.title,
-          videoPath: rootRegistry.readPathOrEmpty(b.videoPath),
+          videoPath: rootRegistry.localPathOrEmpty(b.videoPath),
           workId: workId,
           minutes: ms == null ? null : (ms / 60000).round(),
           workTitle: work?.title,

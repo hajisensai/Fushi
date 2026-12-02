@@ -255,7 +255,8 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
       track.artistCredit ?? album?.albumArtistCredit ?? t.music_artist_unknown,
       if (album != null) album.title,
     ].join(' · ');
-    final String embedded = embeddedCover ?? rootRegistry.readPath(track.path);
+    final String embedded =
+        embeddedCover ?? rootRegistry.localPathOrEmpty(track.path);
     final List<Widget> actions = <Widget>[
       FushiPressScale(
         child: FushiFilledButton.icon(
@@ -299,7 +300,9 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
           ),
         ),
       ),
-      if (musicSubtitleGenerationAvailable(rootRegistry.readPath(track.path)))
+      if (musicSubtitleGenerationAvailable(
+        rootRegistry.localPathOrEmpty(track.path),
+      ))
         FushiPressScale(
           child: FushiFilledButton.tonalIcon(
             size: FushiButtonSize.m,
@@ -320,7 +323,7 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
     final List<Widget> children = <Widget>[
       MusicDetailHero(
         title: track.title,
-        coverPath: rootRegistry.readPathNullable(album?.coverPath),
+        coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
         embeddedFromPath: embedded,
         eyebrow: t.music_section_songs,
         meta: meta,
@@ -332,7 +335,7 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
           children: <Widget>[
             musicMaterialCover(
               MusicCover(
-                coverPath: rootRegistry.readPathNullable(album?.coverPath),
+                coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
                 embeddedFromPath: embedded,
                 size: 160,
               ),

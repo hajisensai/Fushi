@@ -111,7 +111,7 @@ void main() {
       (VideoBookRow r) => r.bookUid == 'video/ep0',
     );
     expect(ep0.title, 'PV 01');
-    expect(rootRegistry.readPathNullable(ep0.videoPath), '/abs/ep0.mkv');
+    expect(rootRegistry.resolveNullable(ep0.videoPath), '/abs/ep0.mkv');
     expect(ep0.lastPositionMs, 24000);
   });
 

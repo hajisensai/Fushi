@@ -85,10 +85,7 @@ void main() {
         await seedVideoProgress(db, 'video/1', positionMs: 999);
         final row = await db.getVideoBookByBookUid('video/1');
         expect(row!.title, 'Updated');
-        expect(
-          rootRegistry.readPathNullable(row.videoPath),
-          '/abs/sample2.mp4',
-        );
+        expect(rootRegistry.resolveNullable(row.videoPath), '/abs/sample2.mp4');
         expect(row.lastPositionMs, 999);
         final all = await db.select(db.videoBookEntries).get();
         expect(all, hasLength(1));

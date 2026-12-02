@@ -1892,11 +1892,11 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
       MusicPluginPlaylist p => p.coverUrl,
       MusicPluginAlbum a => a.coverUrl,
       MusicPluginTrack p => p.coverUrl,
-      MusicAlbumRow a => rootRegistry.readPathNullable(a.coverPath),
+      MusicAlbumRow a => rootRegistry.tryResolveNullable(a.coverPath),
       MusicTrackRow r =>
         r.albumUid == null
             ? null
-            : rootRegistry.readPathNullable(
+            : rootRegistry.tryResolveNullable(
                 widget.local.albumByUid[r.albumUid!]?.coverPath,
               ),
       _ => null,

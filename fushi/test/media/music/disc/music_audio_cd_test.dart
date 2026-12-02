@@ -47,14 +47,14 @@ void main() {
     );
     expect(rows.album.title.value, 'CD-TEXT Album');
     expect(rows.disc.kind.value, 'cdda');
-    expect(rootRegistry.readPathNullable(rows.disc.path.value), 'E:');
+    expect(rootRegistry.resolveNullable(rows.disc.path.value), 'E:');
     expect(rows.tracks.map((MusicTracksCompanion t) => t.title.value), <String>[
       'Intro',
       'Track 2',
       'Track 3',
     ]);
     expect(
-      rootRegistry.readPathNullable(rows.tracks[1].path.value),
+      rootRegistry.resolveNullable(rows.tracks[1].path.value),
       'cdda://E:',
     );
     expect(rows.tracks[1].cueStartMs.value, 13333);
@@ -164,9 +164,9 @@ void main() {
       'No. 2',
       'No. 3',
     ]);
-    expect(rootRegistry.readPathNullable(again.first.path), 'cdda://F:');
+    expect(rootRegistry.resolveNullable(again.first.path), 'cdda://F:');
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await db.listMusicDiscSources()).single.path,
       ),
       'F:',

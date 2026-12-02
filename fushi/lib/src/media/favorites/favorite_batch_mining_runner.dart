@@ -128,7 +128,7 @@ class FavoriteBatchMiningRunner {
       final FavoriteMiningMediaPlan plan = planVideoFavoriteMedia(
         item: item,
         videoTitle: row?.title,
-        videoPath: rootRegistry.readPathNullable(row?.videoPath),
+        videoPath: rootRegistry.tryResolveNullable(row?.videoPath),
         playlistJson: row?.playlistJson,
       );
       if (plan is FavoriteVideoClipPlan && !File(plan.filePath).existsSync()) {
@@ -321,7 +321,7 @@ class FavoriteBatchMiningRunner {
       if (book != null) {
         if (rawTitle.isEmpty) rawTitle = book.title;
         coverPath = ReaderFushiSource.resolveCoverFilePath(
-          extractDir: rootRegistry.readPathOrEmpty(book.extractDir),
+          extractDir: rootRegistry.localPathOrEmpty(book.extractDir),
           coverPath: book.coverPath,
         );
         // NSFW 书 +「制卡图片也模糊」：与阅读器制卡同一出口（失败则不带图）。

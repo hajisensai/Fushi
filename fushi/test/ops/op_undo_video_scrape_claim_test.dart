@@ -195,7 +195,7 @@ class _ClaimRunner
       db,
     ).apply(unit, metadata);
     final Directory dir = File(
-      rootRegistry.readPathOrEmpty(unit.members.first.videoPath),
+      rootRegistry.localPathOrEmpty(unit.members.first.videoPath),
     ).parent;
     final File nfo = File(p.join(dir.path, 'claim_$id.nfo'))
       ..writeAsStringSync('<id>$id</id>');

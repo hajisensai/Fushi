@@ -422,7 +422,7 @@ class VideoSpecsService extends ChangeNotifier {
   Future<bool> _rowIsFresh(VideoFileSpecRow row) async {
     if (row.probeVersion != kVideoProbeFieldSetVersion) return false;
     final FileStat stat = await FileStat.stat(
-      videoMemberPresencePath(rootRegistry.readPath(row.filePath)),
+      videoMemberPresencePath(rootRegistry.localPathOrEmpty(row.filePath)),
     );
     if (stat.type == FileSystemEntityType.notFound) return false;
     return stat.size == row.fileSizeBytes &&

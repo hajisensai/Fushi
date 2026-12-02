@@ -118,10 +118,10 @@ Future<MangaAnnotateVolume> loadMangaAnnotateVolume(
     throw const MangaAudioAnnotateError('online_unsupported');
   }
   final String jsonPath = p.join(
-    rootRegistry.readPathOrEmpty(row.extractDir),
+    rootRegistry.localPathOrEmpty(row.extractDir),
     row.epubPath,
   );
-  final String dir = rootRegistry.readPathOrEmpty(row.extractDir);
+  final String dir = rootRegistry.localPathOrEmpty(row.extractDir);
   final ({MokuroPayload payload, Map<String, String> files})? read =
       await Isolate.run(() => _readVolume(jsonPath, dir));
   if (read == null) throw const MangaAudioAnnotateError('unreadable');

@@ -690,7 +690,7 @@ Future<int> _applyIptvChannelLogosInWork(
                 videoCoverFileName(row.bookUid),
               );
               await writeCoverBytesAtomically(bytes: bytes, destPath: out);
-              await repo.updateCover(row.bookUid, out);
+              await repo.updateCover(row.bookUid, rootRegistry.toStored(out));
               await store.markAutoFrameAfterWrite(row.bookUid);
               return true;
             },

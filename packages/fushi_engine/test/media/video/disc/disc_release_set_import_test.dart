@@ -65,7 +65,7 @@ void main() {
   /// 合集 [id] 的成员路径，按合集内顺序。
   Future<List<String>> memberPaths(int id) async => <String>[
     for (final MediaCollectionItemRow item in await db.getCollectionItems(id))
-      rootRegistry.readPathOrEmpty(
+      rootRegistry.localPathOrEmpty(
         (await db.getVideoBookByBookUid(item.entryKey))!.videoPath,
       ),
   ];
@@ -235,7 +235,7 @@ void main() {
       'video/00001 (13)',
     ))!;
     expect(
-      rootRegistry.readPathNullable(first.videoPath),
+      rootRegistry.resolveNullable(first.videoPath),
       episodePath(disc1, 1),
       reason: '同一行，身份不变',
     );
@@ -246,7 +246,7 @@ void main() {
 
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
       for (final VideoBookRow row in await db.allVideoBooks())
-        rootRegistry.readPathOrEmpty(row.videoPath): row,
+        rootRegistry.localPathOrEmpty(row.videoPath): row,
     };
     expect(byPath[episodePath(disc1, 2)]!.completedAt, isNotNull);
     final VideoBookRow third = byPath[episodePath(disc1, 3)]!;
@@ -283,7 +283,7 @@ void main() {
     ]);
     final VideoBookRow first = (await db.allVideoBooks()).singleWhere(
       (VideoBookRow row) =>
-          rootRegistry.readPathOrEmpty(row.videoPath) == episodePath(disc1, 1),
+          rootRegistry.localPathOrEmpty(row.videoPath) == episodePath(disc1, 1),
     );
     expect(first.lastPositionMs, 600 * 1000);
   });
@@ -292,7 +292,7 @@ void main() {
     await import(<String>[disc1]);
     final VideoBookRow third = (await db.allVideoBooks()).singleWhere(
       (VideoBookRow row) =>
-          rootRegistry.readPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
+          rootRegistry.localPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
     // 早先在分集行上看到第 3 集的第 300 秒。
     await VideoProgressStore.of(db).putPosition(
@@ -325,7 +325,7 @@ void main() {
     await import(<String>[disc1]);
     final VideoBookRow third = (await db.allVideoBooks()).singleWhere(
       (VideoBookRow row) =>
-          rootRegistry.readPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
+          rootRegistry.localPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
     await VideoProgressStore.of(db).putPosition(
       VideoProgressKey(third.bookUid),
@@ -386,14 +386,14 @@ void main() {
       'video/00001 (13)',
     ))!;
     expect(
-      rootRegistry.readPathNullable(untouched.videoPath),
+      rootRegistry.resolveNullable(untouched.videoPath),
       whole,
       reason: '被删的那张盘一行都不碰',
     );
     expect(
       (await db.allVideoBooks()).where(
         (VideoBookRow row) =>
-            rootRegistry.readPathOrEmpty(row.videoPath).startsWith(disc1),
+            rootRegistry.localPathOrEmpty(row.videoPath).startsWith(disc1),
       ),
       hasLength(1),
     );
@@ -414,7 +414,7 @@ void main() {
     ])).discs.single.collectionId;
     final VideoBookRow third = (await db.allVideoBooks()).singleWhere(
       (VideoBookRow row) =>
-          rootRegistry.readPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
+          rootRegistry.localPathOrEmpty(row.videoPath) == episodePath(disc1, 3),
     );
     await VideoProgressStore.of(db).putPosition(
       VideoProgressKey(third.bookUid),
@@ -432,7 +432,7 @@ void main() {
     ]);
     final VideoBookRow after = (await db.getVideoBookByBookUid(third.bookUid))!;
     expect(
-      rootRegistry.readPathNullable(after.videoPath),
+      rootRegistry.resolveNullable(after.videoPath),
       episodePath(disc1, 3),
     );
     expect(after.lastPositionMs, 300 * 1000);
@@ -447,7 +447,7 @@ void main() {
     String uidAt(String path) => before
         .singleWhere(
           (VideoBookRow row) =>
-              rootRegistry.readPathOrEmpty(row.videoPath) == path,
+              rootRegistry.localPathOrEmpty(row.videoPath) == path,
         )
         .bookUid;
     final String firstUid = uidAt(episodePath(disc1, 1));
@@ -486,7 +486,7 @@ void main() {
     final String whole = p.join(disc1, 'BDMV', 'PLAYLIST', '00001.mpls');
     final VideoBookRow reverted = (await db.getVideoBookByBookUid(firstUid))!;
     expect(
-      rootRegistry.readPathNullable(reverted.videoPath),
+      rootRegistry.resolveNullable(reverted.videoPath),
       whole,
       reason: '同一行，身份不变',
     );
@@ -498,7 +498,7 @@ void main() {
 
     final VideoBookRow third = (await db.getVideoBookByBookUid(thirdUid))!;
     expect(
-      rootRegistry.readPathNullable(third.videoPath),
+      rootRegistry.resolveNullable(third.videoPath),
       episodePath(disc1, 3),
     );
     expect(third.lastPositionMs, 100 * 1000);

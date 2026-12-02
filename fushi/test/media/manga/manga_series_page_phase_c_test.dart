@@ -367,7 +367,7 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       await _writeDownloadedChapter(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         '/chapter/1',
       );
       await tester.pumpWidget(_harness(appModel, bookKey, registry: registry));
@@ -464,7 +464,7 @@ void main() {
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
-      bookDir = rootRegistry.readPathOrEmpty(row.extractDir);
+      bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
       await _writeDownloadedChapter(bookDir, '/chapter/1');
       await tester.pumpWidget(_harness(appModel, bookKey, registry: registry));
       await _pumpUntil(
@@ -516,7 +516,7 @@ void main() {
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
       await _writeDownloadedChapter(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         '/chapter/1',
       );
       await tester.pumpWidget(
@@ -582,7 +582,7 @@ void main() {
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
-      bookDir = rootRegistry.readPathOrEmpty(row.extractDir);
+      bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
       await _writeDownloadedChapter(bookDir, '/chapter/1', withBlocks: true);
       await _writeDownloadedChapter(bookDir, '/chapter/2');
       await tester.pumpWidget(_harness(appModel, bookKey, registry: registry));
@@ -699,11 +699,11 @@ void main() {
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
       await _writeDownloadedChapter(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         '/chapter/1',
       );
       await _writeDownloadedChapter(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         '/chapter/2',
         withBlocks: true,
       );
@@ -840,7 +840,7 @@ void main() {
     late String bookDir;
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
-      bookDir = rootRegistry.readPathOrEmpty(row.extractDir);
+      bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
       await _writeDownloadedChapter(bookDir, '/chapter/1');
       await _writeDownloadedChapter(bookDir, '/chapter/2', withBlocks: true);
       await tester.pumpWidget(
@@ -907,7 +907,7 @@ void main() {
     await tester.runAsync(() async {
       final EpubBookRow row = await library.add(_entry());
       await _writeDownloadedChapter(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         '/chapter/1',
       );
       await tester.pumpWidget(

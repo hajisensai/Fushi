@@ -159,17 +159,17 @@ Future<VideoBookRow> refreshWebVideoEpisodeBook(
       videoTitle != row.title &&
       webVideoEpisodeTitleIsPlaceholder(
         row.title,
-        rootRegistry.readPathOrEmpty(row.videoPath),
+        rootRegistry.localPathOrEmpty(row.videoPath),
       )) {
     await repo.updateTitle(row.bookUid, videoTitle);
     changed = true;
   }
   final String? coverUrl = webVideoEpisodeCoverUrl(
-    rootRegistry.readPathOrEmpty(row.videoPath),
+    rootRegistry.localPathOrEmpty(row.videoPath),
     pageImage: pageImage,
   );
   if ((row.coverPath == null ||
-          rootRegistry.readPath(row.coverPath!).isEmpty) &&
+          rootRegistry.localPathOrEmpty(row.coverPath!).isEmpty) &&
       coverUrl != null) {
     final String outputPath = p.join(
       (await AppPaths.videoCoversDirectory()).path,
@@ -180,7 +180,7 @@ Future<VideoBookRow> refreshWebVideoEpisodeBook(
       outputPath: outputPath,
     );
     if (cover != null) {
-      await repo.updateCover(row.bookUid, cover);
+      await repo.updateCover(row.bookUid, rootRegistry.toStored(cover));
       changed = true;
     }
   }

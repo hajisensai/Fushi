@@ -128,7 +128,7 @@ Future<MangaAudioEditTarget> mangaAudioEditTarget(
   if (row == null ||
       !audiobookRowHasRegistration(row) ||
       row.alignmentFormat != kMangaAlignmentFormat ||
-      rootRegistry.readPathOrEmpty(row.alignmentPath).isEmpty) {
+      rootRegistry.localPathOrEmpty(row.alignmentPath).isEmpty) {
     return MangaAudioEditTarget(
       manifestFile: mangaRenderManifestFile(appModel, bookKey),
       kind: MangaAudioProductKind.rendered,
@@ -137,7 +137,7 @@ Future<MangaAudioEditTarget> mangaAudioEditTarget(
   final MangaAudioEditTarget registered = MangaAudioEditTarget.forManifest(
     appModel,
     bookKey,
-    File(rootRegistry.readPathOrEmpty(row.alignmentPath)),
+    File(rootRegistry.localPathOrEmpty(row.alignmentPath)),
   );
   if (registered.kind != MangaAudioProductKind.drama) return registered;
   // 广播剧成品不能按句改：改的仍是本机生成的那份（与登记广播剧之前一样），种类记成

@@ -79,7 +79,7 @@ Future<Map<String, String>> videoSourceMembers(
     final String uid = row.read(t.bookUid)!;
     final bool unowned = row.read(t.sourceId) == null;
     for (final String path in <String>{
-      rootRegistry.readPathOrEmpty(
+      rootRegistry.localPathOrEmpty(
         row.readWithConverter<StoredPath?, String>(t.videoPath),
       ),
       ...playlistEntryPaths(
@@ -212,7 +212,7 @@ Future<Map<String, List<String>>> _videoRowMemberPaths(
     for (final TypedResult row in rows) {
       out[row.read(t.bookUid)!] = <String>[
         ...<String>{
-          rootRegistry.readPathOrEmpty(
+          rootRegistry.localPathOrEmpty(
             row.readWithConverter<StoredPath?, String>(t.videoPath),
           ),
           ...playlistEntryPaths(

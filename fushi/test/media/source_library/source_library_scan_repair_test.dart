@@ -227,12 +227,12 @@ void main() {
       await savePosition(db, before.uid);
 
       Directory(
-        rootRegistry.readPathOrEmpty(before.extractDir),
+        rootRegistry.localPathOrEmpty(before.extractDir),
       ).deleteSync(recursive: true);
       expect(
         await bookManagedContentIntact(
           format: before.format,
-          extractDir: rootRegistry.readPathOrEmpty(before.extractDir),
+          extractDir: rootRegistry.localPathOrEmpty(before.extractDir),
           epubPath: before.epubPath,
         ),
         false,
@@ -250,7 +250,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'META-INF',
             'container.xml',
           ),
@@ -281,7 +281,7 @@ void main() {
       // 同名书换成另一版（章数不同 → 大小 / 修改时刻都变）。
       _writeEpub(path, 'ChangedNovel', chapters: 3);
       Directory(
-        rootRegistry.readPathOrEmpty(before.extractDir),
+        rootRegistry.localPathOrEmpty(before.extractDir),
       ).deleteSync(recursive: true);
 
       await scan(tester, db, source);
@@ -292,7 +292,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'META-INF',
             'container.xml',
           ),
@@ -333,7 +333,7 @@ void main() {
       final EpubBookRow before = (await db.getEpubBook(bookKey))!;
       await savePosition(db, before.uid);
       Directory(
-        rootRegistry.readPathOrEmpty(before.extractDir),
+        rootRegistry.localPathOrEmpty(before.extractDir),
       ).deleteSync(recursive: true);
 
       _writeEpub(p.join(tmp.path, 'other.epub'), 'ManualNovel');
@@ -349,7 +349,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'META-INF',
             'container.xml',
           ),
@@ -379,7 +379,7 @@ void main() {
       });
       final EpubBookRow before = (await db.getEpubBook(bookKey))!;
       final File marker = File(
-        p.join(rootRegistry.readPathOrEmpty(before.extractDir), 'marker.txt'),
+        p.join(rootRegistry.localPathOrEmpty(before.extractDir), 'marker.txt'),
       )..writeAsStringSync('keep');
 
       _writeEpub(p.join(tmp.path, 'other.epub'), 'IntactNovel', chapters: 3);
@@ -408,7 +408,7 @@ void main() {
       expect(before.format, BookFormat.manga.dbValue);
       await savePosition(db, before.uid);
       Directory(
-        rootRegistry.readPathOrEmpty(before.extractDir),
+        rootRegistry.localPathOrEmpty(before.extractDir),
       ).deleteSync(recursive: true);
 
       _writeMokuro(tmp.path, title: 'ManualVolume', pages: 2);
@@ -422,7 +422,7 @@ void main() {
       expect(row.extractDir, before.extractDir);
       expect(
         File(
-          p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
         ).existsSync(),
         true,
       );
@@ -452,7 +452,7 @@ void main() {
       final EpubBookRow before = (await db.getEpubBook(firstKey))!;
       await savePosition(db, before.uid);
       Directory(
-        rootRegistry.readPathOrEmpty(before.extractDir),
+        rootRegistry.localPathOrEmpty(before.extractDir),
       ).deleteSync(recursive: true);
 
       int asked = 0;
@@ -477,7 +477,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'META-INF',
             'container.xml',
           ),
@@ -536,7 +536,7 @@ void main() {
       });
       final EpubBookRow before = (await db.getEpubBook(firstKey))!;
       Directory(
-        rootRegistry.readPathOrEmpty(before.extractDir),
+        rootRegistry.localPathOrEmpty(before.extractDir),
       ).deleteSync(recursive: true);
 
       late String againKey;
@@ -563,7 +563,7 @@ void main() {
       expect(row.chapterCount, 7);
       expect(
         File(
-          p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
         ).existsSync(),
         true,
       );
@@ -583,7 +583,7 @@ void main() {
       // 同来源里又放进一份同名、章数不同的文件，然后原条目的内容丢了。
       _writeEpub(p.join(tmp.path, 'b.epub'), 'TwinNovel', chapters: 3);
       Directory(
-        rootRegistry.readPathOrEmpty(before.extractDir),
+        rootRegistry.localPathOrEmpty(before.extractDir),
       ).deleteSync(recursive: true);
       await scan(tester, db, source);
 
@@ -593,7 +593,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'META-INF',
             'container.xml',
           ),
@@ -621,7 +621,7 @@ void main() {
       );
 
       Directory(
-        rootRegistry.readPathOrEmpty(twoPages.extractDir),
+        rootRegistry.localPathOrEmpty(twoPages.extractDir),
       ).deleteSync(recursive: true);
       await scan(tester, db, source);
 
@@ -634,7 +634,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(rebuilt.extractDir),
+            rootRegistry.localPathOrEmpty(rebuilt.extractDir),
             rebuilt.epubPath,
           ),
         ).existsSync(),
@@ -666,7 +666,7 @@ void main() {
 
       // 整个受管库丢了：解包目录 + 音频 + 字幕副本。
       Directory(
-        rootRegistry.readPathOrEmpty(book.extractDir),
+        rootRegistry.localPathOrEmpty(book.extractDir),
       ).deleteSync(recursive: true);
       File(audio.single).deleteSync();
       File(ab.alignmentPath).deleteSync();
@@ -677,7 +677,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(book.extractDir),
+            rootRegistry.localPathOrEmpty(book.extractDir),
             'META-INF',
             'container.xml',
           ),
@@ -776,7 +776,7 @@ void main() {
       expect(before.format, BookFormat.manga.dbValue);
       await savePosition(db, before.uid);
       Directory(
-        rootRegistry.readPathOrEmpty(before.extractDir),
+        rootRegistry.localPathOrEmpty(before.extractDir),
       ).deleteSync(recursive: true);
 
       await scan(tester, db, source);
@@ -789,7 +789,7 @@ void main() {
       expect(row.chapterCount, 2);
       expect(
         File(
-          p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
         ).existsSync(),
         true,
       );
@@ -812,7 +812,7 @@ void main() {
       final EpubBookRow before = (await db.getAllEpubBooks()).single;
       expect(before.chapterCount, 2);
       Directory(
-        rootRegistry.readPathOrEmpty(before.extractDir),
+        rootRegistry.localPathOrEmpty(before.extractDir),
       ).deleteSync(recursive: true);
       _writeCbz(cbz, pages: 3);
 
@@ -823,7 +823,7 @@ void main() {
       expect(row.chapterCount, 3);
       expect(
         File(
-          p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
         ).existsSync(),
         true,
       );

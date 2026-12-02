@@ -72,7 +72,7 @@ class VideoSourceMetadataIndexer {
         if (work.members.any(
           (VideoBookRow member) =>
               classifyLocalVideoExtra(
-                rootRegistry.readPathOrEmpty(member.videoPath),
+                rootRegistry.localPathOrEmpty(member.videoPath),
               ) ==
               null,
         ))
@@ -97,7 +97,7 @@ class VideoSourceMetadataIndexer {
             );
       final List<String> videoPaths = <String>[
         for (final VideoBookRow member in work.members)
-          rootRegistry.readPathOrEmpty(member.videoPath),
+          rootRegistry.localPathOrEmpty(member.videoPath),
       ];
       final String scopeRoot = videoScrapeRootFor(source, videoPaths);
       if (existing != null) {
@@ -162,22 +162,22 @@ class VideoSourceMetadataIndexer {
         .toList(growable: false);
     final Map<String, String> discExtras = await discMemberExtras(
       books.map(
-        (VideoBookRow row) => rootRegistry.readPathOrEmpty(row.videoPath),
+        (VideoBookRow row) => rootRegistry.localPathOrEmpty(row.videoPath),
       ),
     );
     for (final VideoBookRow book in books) {
       final VideoLocalExtraMatch? match = classifyLocalVideoExtra(
-        rootRegistry.readPathOrEmpty(book.videoPath),
+        rootRegistry.localPathOrEmpty(book.videoPath),
       );
       final String? discMain =
           discExtras[normalizeVideoPath(
-            rootRegistry.readPathOrEmpty(book.videoPath),
+            rootRegistry.localPathOrEmpty(book.videoPath),
           )];
       final _IndexedWorkRoot? owner;
       if (match != null) {
         owner = _ownerByDirectory(
           indexed.values,
-          rootRegistry.readPathOrEmpty(book.videoPath),
+          rootRegistry.localPathOrEmpty(book.videoPath),
         );
       } else if (discMain != null) {
         if (await _dropStaleDiscExtraEpisode(book)) changed = true;
@@ -283,24 +283,24 @@ class VideoSourceMetadataIndexer {
     final Map<String, String> discRootOf = <String, String>{};
     for (final VideoBookRow row in await database.allVideoBooks()) {
       if (row.sourceId != null ||
-          !isBlurayPlaylistPath(rootRegistry.readPathOrEmpty(row.videoPath))) {
+          !isBlurayPlaylistPath(rootRegistry.localPathOrEmpty(row.videoPath))) {
         continue;
       }
       if (!p.isWithin(
         root,
-        p.normalize(p.absolute(rootRegistry.readPathOrEmpty(row.videoPath))),
+        p.normalize(p.absolute(rootRegistry.localPathOrEmpty(row.videoPath))),
       )) {
         continue;
       }
       final String? discRoot = blurayDiscRootForPlaylistPath(
-        rootRegistry.readPathOrEmpty(row.videoPath),
+        rootRegistry.localPathOrEmpty(row.videoPath),
       );
       if (discRoot == null) continue;
       final String key = normalizeVideoPath(discRoot);
       discRootOf.putIfAbsent(key, () => discRoot);
       orphansByDisc
           .putIfAbsent(key, () => <String>[])
-          .add(rootRegistry.readPathOrEmpty(row.videoPath));
+          .add(rootRegistry.localPathOrEmpty(row.videoPath));
     }
     bool changed = false;
     for (final MapEntry<String, List<String>> entry in orphansByDisc.entries) {
@@ -322,7 +322,7 @@ class VideoSourceMetadataIndexer {
         <int, List<VideoMetadataEpisode>>{};
     for (final VideoBookRow member in work.members) {
       final VideoNameInfo parsed = parseVideoFilename(
-        p.basename(rootRegistry.readPathOrEmpty(member.videoPath)),
+        p.basename(storedPathNamingText(member.videoPath)),
       );
       if (parsed.episode == null) continue;
       final int season = parsed.season ?? 1;
@@ -360,7 +360,7 @@ class VideoSourceMetadataIndexer {
 
   static Set<String> _memberPaths(VideoSourceScrapeWork work) => <String>{
     for (final VideoBookRow member in work.members)
-      normalizeVideoPath(rootRegistry.readPathOrEmpty(member.videoPath)),
+      normalizeVideoPath(rootRegistry.localPathOrEmpty(member.videoPath)),
   };
 
   /// 路径型特典（NCOP / 预告 / Kodi extras 目录）的父作品：根目录离它最近的那一层
@@ -403,7 +403,7 @@ class VideoSourceMetadataIndexer {
     List<String> parts = p.split(
       p.dirname(
         p.normalize(
-          p.absolute(rootRegistry.readPathOrEmpty(members.first.videoPath)),
+          p.absolute(rootRegistry.localPathOrEmpty(members.first.videoPath)),
         ),
       ),
     );
@@ -411,7 +411,7 @@ class VideoSourceMetadataIndexer {
       final List<String> other = p.split(
         p.dirname(
           p.normalize(
-            p.absolute(rootRegistry.readPathOrEmpty(member.videoPath)),
+            p.absolute(rootRegistry.localPathOrEmpty(member.videoPath)),
           ),
         ),
       );

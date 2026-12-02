@@ -141,7 +141,7 @@ void main() {
       );
       expect(
         rows.map(
-          (ItemImageRow r) => (r.position, rootRegistry.readPath(r.path)),
+          (ItemImageRow r) => (r.position, rootRegistry.resolve(r.path)),
         ),
         <(int, String)>[(0, '/a.jpg'), (1, '/b.jpg')],
       );
@@ -153,7 +153,7 @@ void main() {
           (path: rootRegistry.toStored('/b.jpg'), sourceUrl: null),
         ],
       );
-      expect(dropped.map(rootRegistry.readPath), <String>['/a.jpg']);
+      expect(dropped.map(rootRegistry.resolve), <String>['/a.jpg']);
       expect(
         () => db.replaceItemImagesOfKind(
           mediaType: MediaKind.game,
@@ -168,7 +168,7 @@ void main() {
         reason: '只有 backdrop 允许多张',
       );
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getItemImagesOfKind(MediaImageKind.backdrop)).single.path,
         ),
         '/b.jpg',
@@ -247,7 +247,7 @@ void main() {
       expect(
         (await db.deleteItemScrapeDataFor(MediaKind.srt, <String>[
           's2',
-        ])).map(rootRegistry.readPath),
+        ])).map(rootRegistry.resolve),
         <String>['/img/s2.jpg'],
       );
       expect(await db.getItemScrapeMeta(MediaKind.srt, 's2'), isNull);

@@ -1361,16 +1361,16 @@ void main() {
       expect(row!.title, '映画タイトル');
       // 落在 uploadedVideoRoot 下，保留上传原始扩展名（media_kit 依赖）。
       expect(
-        p.isWithin(uploads.path, rootRegistry.readPathOrEmpty(row.videoPath)),
+        p.isWithin(uploads.path, rootRegistry.localPathOrEmpty(row.videoPath)),
         isTrue,
       );
-      expect(p.extension(rootRegistry.readPathOrEmpty(row.videoPath)), '.mkv');
+      expect(p.extension(rootRegistry.localPathOrEmpty(row.videoPath)), '.mkv');
       expect(
-        File(rootRegistry.readPathOrEmpty(row.videoPath)).existsSync(),
+        File(rootRegistry.localPathOrEmpty(row.videoPath)).existsSync(),
         isTrue,
       );
       expect(
-        File(rootRegistry.readPathOrEmpty(row.videoPath)).lengthSync(),
+        File(rootRegistry.localPathOrEmpty(row.videoPath)).lengthSync(),
         2048,
       );
       // 上传临时源已被搬走（rename/move 语义），不留孤儿。
@@ -1412,7 +1412,7 @@ void main() {
           await db.getVideoBookByBookUid('video/dup') as VideoBookRow;
       expect(row.title, 'Second');
       expect(
-        File(rootRegistry.readPathOrEmpty(row.videoPath)).lengthSync(),
+        File(rootRegistry.localPathOrEmpty(row.videoPath)).lengthSync(),
         200,
       );
     });
@@ -1440,7 +1440,7 @@ void main() {
 
       final VideoBookRow row =
           await db.getVideoBookByBookUid('video/withcover') as VideoBookRow;
-      expect(rootRegistry.readPathNullable(row.coverPath), coverFile.path);
+      expect(rootRegistry.resolveNullable(row.coverPath), coverFile.path);
     });
 
     test('videoExists 拒路径穿越 id', () async {

@@ -227,7 +227,7 @@ void main() {
       }
       expect(
         p.equals(
-          rootRegistry.readPathOrEmpty(
+          rootRegistry.localPathOrEmpty(
             (await repo.getByBookUid(titleUid))!.videoPath,
           ),
           expectedPath,

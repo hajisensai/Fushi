@@ -250,7 +250,10 @@ class MusicSubtitleTargets {
         <String, List<MusicTrackRow>>{};
     for (final MusicTrackRow r in rows) {
       byPath
-          .putIfAbsent(rootRegistry.readPath(r.path), () => <MusicTrackRow>[])
+          .putIfAbsent(
+            rootRegistry.localPathOrEmpty(r.path),
+            () => <MusicTrackRow>[],
+          )
           .add(r);
     }
     final List<AppVideoSubtitleEpisode> episodes = <AppVideoSubtitleEpisode>[];

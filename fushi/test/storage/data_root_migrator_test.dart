@@ -245,7 +245,7 @@ void main() {
             reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
           );
           expect(
-            rootRegistry.readPathNullable(b.extractDir),
+            rootRegistry.resolveNullable(b.extractDir),
             startsWith(newDocs.path),
           );
           expect(
@@ -256,11 +256,11 @@ void main() {
 
           final AudiobookRow a = (await db.getAllAudiobooks()).single;
           expect(
-            rootRegistry.readPathNullable(a.audioRoot),
+            rootRegistry.resolveNullable(a.audioRoot),
             startsWith(newDocs.path),
           );
           expect(
-            rootRegistry.readPathNullable(a.alignmentPath),
+            rootRegistry.resolveNullable(a.alignmentPath),
             startsWith(newDocs.path),
           );
           final List<dynamic> paths =
@@ -270,15 +270,15 @@ void main() {
           final SrtBookRow s = (await db.getAllSrtBooks()).single;
           expect(s.uid, equals('srtbook_1'));
           expect(
-            rootRegistry.readPathNullable(s.audioRoot),
+            rootRegistry.resolveNullable(s.audioRoot),
             startsWith(newDocs.path),
           );
           expect(
-            rootRegistry.readPathNullable(s.srtPath),
+            rootRegistry.resolveNullable(s.srtPath),
             startsWith(newDocs.path),
           );
           expect(
-            rootRegistry.readPathNullable(s.coverPath),
+            rootRegistry.resolveNullable(s.coverPath),
             startsWith(newDocs.path),
           );
           final List<dynamic> srtAudioPaths =
@@ -289,15 +289,15 @@ void main() {
           // 路径未变），且封面文件随迁移搬到新根。videoPath 是外部路径，仍留原位不变。
           final VideoBookRow vb = (await db.allVideoBooks()).single;
           expect(
-            rootRegistry.readPathNullable(vb.coverPath),
+            rootRegistry.resolveNullable(vb.coverPath),
             startsWith(newDocs.path),
           );
           expect(
-            File(rootRegistry.readPath(vb.coverPath!)).existsSync(),
+            File(rootRegistry.resolve(vb.coverPath!)).existsSync(),
             isTrue,
           );
           expect(
-            rootRegistry.readPathNullable(vb.videoPath),
+            rootRegistry.resolveNullable(vb.videoPath),
             equals(p.join('E:', 'anime', 'Bk.mkv')),
           );
 
@@ -408,18 +408,18 @@ void main() {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
         expect(b.epubPath, startsWith(oldDocsPath));
         expect(
-          rootRegistry.readPathNullable(b.extractDir),
+          rootRegistry.resolveNullable(b.extractDir),
           startsWith(oldDocsPath),
         );
         expect(b.coverPath, startsWith(oldDocsPath));
 
         final AudiobookRow a = (await db.getAllAudiobooks()).single;
         expect(
-          rootRegistry.readPathNullable(a.audioRoot),
+          rootRegistry.resolveNullable(a.audioRoot),
           startsWith(oldDocsPath),
         );
         expect(
-          rootRegistry.readPathNullable(a.alignmentPath),
+          rootRegistry.resolveNullable(a.alignmentPath),
           startsWith(oldDocsPath),
         );
         final List<dynamic> audioPaths =
@@ -428,15 +428,15 @@ void main() {
 
         final SrtBookRow s = (await db.getAllSrtBooks()).single;
         expect(
-          rootRegistry.readPathNullable(s.audioRoot),
+          rootRegistry.resolveNullable(s.audioRoot),
           startsWith(oldDocsPath),
         );
         expect(
-          rootRegistry.readPathNullable(s.srtPath),
+          rootRegistry.resolveNullable(s.srtPath),
           startsWith(oldDocsPath),
         );
         expect(
-          rootRegistry.readPathNullable(s.coverPath),
+          rootRegistry.resolveNullable(s.coverPath),
           startsWith(oldDocsPath),
         );
 
@@ -1335,7 +1335,7 @@ void main() {
         final EpubBookRow b = (await db.getAllEpubBooks()).single;
         expect(b.epubPath, startsWith(oldDocsPath));
         expect(
-          rootRegistry.readPathNullable(b.extractDir),
+          rootRegistry.resolveNullable(b.extractDir),
           startsWith(oldDocsPath),
         );
       } finally {

@@ -162,7 +162,7 @@ void main() {
     expect(w.tracks, hasLength(3));
     expect(w.albums, hasLength(1));
     expect(
-      rootRegistry.readPathNullable(w.albums.single.coverPath.value),
+      rootRegistry.resolveNullable(w.albums.single.coverPath.value),
       '/m/cover.jpg',
     );
     expect(w.albums.single.coverTrackUid.value, 't2');
@@ -587,7 +587,7 @@ void main() {
       'legacyB',
     });
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         rows.firstWhere((MusicTrackRow t) => t.trackUid == 'legacyB').path,
       ),
       canonB,
@@ -615,7 +615,7 @@ void main() {
       (MusicAlbumRow a) => a.title == 'Album A',
     );
     expect(
-      rootRegistry.readPathNullable(albumA.coverPath),
+      rootRegistry.resolveNullable(albumA.coverPath),
       endsWith('cover.png'),
     );
     expect(snap.tracksOfAlbum(albumA.albumUid), hasLength(2));

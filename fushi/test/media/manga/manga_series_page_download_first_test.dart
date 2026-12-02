@@ -329,7 +329,7 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       await _writeDownloadedChapter(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         '/chapter/1',
       );
       await tester.pumpWidget(_harness(appModel, bookKey));

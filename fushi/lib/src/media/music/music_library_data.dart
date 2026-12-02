@@ -86,7 +86,7 @@ class MusicLibrarySnapshot {
 
   /// 曲库里某首本地曲目的音频路径（[musicPlayItemOf] 的 `trackPathOf`）；不在曲库为 null。
   String? trackPathOf(String trackUid) =>
-      rootRegistry.readPathNullable(_trackByUid[trackUid]?.path);
+      rootRegistry.tryResolveNullable(_trackByUid[trackUid]?.path);
 
   /// 某张专辑的曲目，按碟号 / 轨号排。
   List<MusicTrackRow> tracksOfAlbum(String albumUid) =>
@@ -391,7 +391,7 @@ typedef MusicTrackPathOf = String? Function(String trackUid);
 MusicTrackPathOf musicTrackPathsOf(Iterable<MusicTrackRow> tracks) {
   final Map<String, String> byUid = <String, String>{
     for (final MusicTrackRow t in tracks)
-      t.trackUid: rootRegistry.readPath(t.path),
+      t.trackUid: rootRegistry.localPathOrEmpty(t.path),
   };
   return (String uid) => byUid[uid];
 }
@@ -412,7 +412,7 @@ MusicCoverSource musicLocalCoverSourceOf(
     albumEmbeddedPath: coverUid == null
         ? null
         : coverUid == track.trackUid
-        ? rootRegistry.readPath(track.path)
+        ? rootRegistry.localPathOrEmpty(track.path)
         : trackPathOf?.call(coverUid),
   );
 }
@@ -435,7 +435,7 @@ MusicPlayItem musicPlayItemOf(
       : coverPath;
   return MusicPlayItem(
     trackUid: track.trackUid,
-    path: rootRegistry.readPath(track.path),
+    path: rootRegistry.localPathOrEmpty(track.path),
     title: track.title,
     startMs: track.cueStartMs,
     endMs: track.cueEndMs,

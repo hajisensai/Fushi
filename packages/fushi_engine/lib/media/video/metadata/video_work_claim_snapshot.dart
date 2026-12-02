@@ -319,7 +319,9 @@ Future<VideoWorkClaimSnapshot> captureVideoWorkClaimSnapshot(
     int index = 0;
     for (final VideoClaimSqlRow row in ledger) {
       final String path = row['path']! as String;
-      final File file = File(_ledgerFilePath(path));
+      final String? local = _ledgerFilePath(path);
+      if (local == null) continue;
+      final File file = File(local);
       if (!file.existsSync()) continue;
       final String backup = p.join(
         backupDirectory.path,
@@ -455,7 +457,9 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
       row['path']! as String: row,
   };
   for (final VideoClaimSqlRow row in currentLedger) {
-    final File file = File(_ledgerFilePath(row['path']! as String));
+    final String? local = _ledgerFilePath(row['path']! as String);
+    if (local == null) continue;
+    final File file = File(local);
     if (file.existsSync() && await _sha256(file) != row['sha256']) {
       return VideoWorkClaimRevertResult(
         VideoWorkClaimRevertStatus.superseded,
@@ -468,7 +472,9 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
     if (path == null) return false;
     final VideoClaimSqlRow? row = ledgerByPath[path];
     if (row == null) return false;
-    final File file = File(_ledgerFilePath(row['path']! as String));
+    final String? local = _ledgerFilePath(row['path']! as String);
+    if (local == null) return false;
+    final File file = File(local);
     return file.existsSync() && await _sha256(file) == row['sha256'];
   }
 
@@ -862,7 +868,8 @@ Future<void> _restoreFiles(
 ) async {
   final Set<String> handled = <String>{};
   for (final VideoClaimSqlRow row in currentLedger) {
-    final String path = _ledgerFilePath(row['path']! as String);
+    final String? path = _ledgerFilePath(row['path']! as String);
+    if (path == null) continue;
     handled.add(path);
     final String? backup = snapshot.fileBackups.entries
         .where((MapEntry<String, String> e) => _ledgerFilePath(e.key) == path)
@@ -875,8 +882,10 @@ Future<void> _restoreFiles(
     }
   }
   for (final MapEntry<String, String> e in snapshot.fileBackups.entries) {
-    final String path = _ledgerFilePath(e.key);
-    if (handled.contains(path) || File(path).existsSync()) continue;
+    final String? path = _ledgerFilePath(e.key);
+    if (path == null || handled.contains(path) || File(path).existsSync()) {
+      continue;
+    }
     await journal.replace(path, e.value);
   }
 }
@@ -1264,10 +1273,10 @@ Future<void> _delete(
 }
 
 /// 账本 `video_sidecar_artifacts.path`（与快照里 `fileBackups` 的键）是库内形态；v183 之前
-/// 抓的快照里是本机绝对路径。两种都换成本机文件路径（解析不了的保留逻辑路径文本，文件探测
-/// 照常走「不在」）。
-String _ledgerFilePath(String stored) =>
-    rootRegistry.readPath(rootRegistry.toStored(stored));
+/// 抓的快照里是本机绝对路径。两种都换成本机文件路径；本机解析不了（宿主没有该根 / 来源）
+/// 时 null——那个文件不在本机，备份 / 校验 / 还原都跳过它。
+String? _ledgerFilePath(String stored) =>
+    rootRegistry.tryResolve(rootRegistry.toStored(stored));
 
 /// 快照里单个路径列的值 → 库内形态（见 [storeRawPathColumns]：已是库内形态的不变，v183
 /// 之前抓的绝对路径换成逻辑路径）。

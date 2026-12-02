@@ -410,7 +410,7 @@ class MusicHiddenTracksPage extends ConsumerWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(
-                  rootRegistry.readPath(rows[i].path),
+                  rootRegistry.localPathOrEmpty(rows[i].path),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),

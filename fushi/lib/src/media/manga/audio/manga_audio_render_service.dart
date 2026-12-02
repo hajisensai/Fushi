@@ -84,7 +84,7 @@ Future<MangaAudioVolume?> loadMangaAudioVolume(
   final EpubBookRow? row = await appModel.database.getEpubBook(bookKey);
   if (row == null || !isLocalMangaVolume(row)) return null;
   final File json = File(
-    p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+    p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
   );
   if (!await json.exists()) return null;
   final String raw = await json.readAsString();

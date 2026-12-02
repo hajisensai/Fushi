@@ -321,7 +321,7 @@ Future<PersonPageData?> loadPersonPage(
   for (final VideoMetadataPersonRow p in await db.videoPeopleByKeys(
     personKeys,
   )) {
-    photoPath ??= rootRegistry.readPathNullable(p.profilePath);
+    photoPath ??= rootRegistry.tryResolveNullable(p.profilePath);
     photoUrl ??= p.profileUrl;
   }
 
@@ -438,7 +438,7 @@ _videoRoles(FushiDatabase db, Set<String> personKeys) async {
         entry: entry,
         // 配音卡优先角色图，其余用作品封面（卡片组件按路径 / URL 回退）。
         imagePath:
-            rootRegistry.readPathNullable(isVoice ? ch?.imagePath : null) ??
+            rootRegistry.tryResolveNullable(isVoice ? ch?.imagePath : null) ??
             entry.coverPath,
         imageUrl: isVoice ? ch?.imageUrl : null,
       ),

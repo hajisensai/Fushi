@@ -658,7 +658,7 @@ Future<void> _sceneAudiobook(_Ctx c) async {
   await repo.replaceAlignment(
     bookKey: bookKey,
     format: 'srt',
-    path: audio.path,
+    path: rootRegistry.toStored(audio.path),
   );
   await repo.replaceAudio(bookKey: bookKey, audioPaths: <String>[audio.path]);
   await repo.saveCues(bookKey: bookKey, cues: audioCues);

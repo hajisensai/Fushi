@@ -94,7 +94,7 @@ void main() {
     expect(row.coverPath, 'cover.png');
     expect(
       File(
-        p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'cover.png'),
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'cover.png'),
       ).existsSync(),
       isTrue,
       reason: '封面必须落盘，否则作品页首屏就得依赖网络',
@@ -124,7 +124,7 @@ void main() {
 
     expect(row.coverPath, isNull);
     final List<String> coverFiles =
-        Directory(rootRegistry.readPathOrEmpty(row.extractDir))
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir))
             .listSync()
             .map((FileSystemEntity e) => p.basename(e.path))
             .where((String name) => name.startsWith('cover'))
@@ -147,7 +147,7 @@ void main() {
     expect(row.coverPath, isNull);
     expect(
       File(
-        p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'cover.png'),
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'cover.png'),
       ).existsSync(),
       isFalse,
     );
@@ -430,19 +430,19 @@ void main() {
   test('新条目直接落 <下载根>/manga/<bookKey>，带 chapters/ 与占位 manga.json', () async {
     final EpubBookRow row = await service.add(entryFor(chapters: chapters));
     expect(
-      rootRegistry.readPathNullable(row.extractDir),
+      rootRegistry.resolveNullable(row.extractDir),
       p.join(root.path, 'anime_downloads', 'content', 'manga', row.bookKey),
       reason: '没改过下载目录时落默认下载根 <documents>/anime_downloads/content',
     );
     expect(
       Directory(
-        p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'chapters'),
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'chapters'),
       ).existsSync(),
       isTrue,
     );
     expect(
       File(
-        p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
       ).readAsStringSync(),
       '{"pages":[]}',
     );
@@ -457,7 +457,7 @@ void main() {
     );
     await legacy.parent.create(recursive: true);
     await Directory(
-      rootRegistry.readPathOrEmpty(added.extractDir),
+      rootRegistry.localPathOrEmpty(added.extractDir),
     ).rename(legacy.path);
     File(p.join(legacy.path, 'note.txt')).writeAsStringSync('keep me');
     await database.updateEpubBookContentPaths(
@@ -473,26 +473,26 @@ void main() {
     );
 
     expect(
-      rootRegistry.readPathNullable(migrated.extractDir),
+      rootRegistry.resolveNullable(migrated.extractDir),
       p.join(root.path, 'anime_downloads', 'content', 'manga', added.bookKey),
     );
     expect(migrated.uid, added.uid, reason: '身份不变，进度零迁移');
     expect(legacy.existsSync(), isFalse, reason: '旧目录搬走，不是复制一份');
     expect(
       File(
-        p.join(rootRegistry.readPathOrEmpty(migrated.extractDir), 'cover.png'),
+        p.join(rootRegistry.localPathOrEmpty(migrated.extractDir), 'cover.png'),
       ).existsSync(),
       isTrue,
     );
     expect(
       File(
-        p.join(rootRegistry.readPathOrEmpty(migrated.extractDir), 'note.txt'),
+        p.join(rootRegistry.localPathOrEmpty(migrated.extractDir), 'note.txt'),
       ).readAsStringSync(),
       'keep me',
     );
     expect(
       Directory(
-        p.join(rootRegistry.readPathOrEmpty(migrated.extractDir), 'chapters'),
+        p.join(rootRegistry.localPathOrEmpty(migrated.extractDir), 'chapters'),
       ).existsSync(),
       isTrue,
     );

@@ -170,6 +170,6 @@ class HomeDashboardVideoIndex {
   List<String?> memberCoversOf(int collectionId, {required String except}) =>
       <String?>[
         for (final VideoBookRow v in membersOf(collectionId))
-          if (v.bookUid != except) rootRegistry.readPathNullable(v.coverPath),
+          if (v.bookUid != except) rootRegistry.tryResolveNullable(v.coverPath),
       ];
 }

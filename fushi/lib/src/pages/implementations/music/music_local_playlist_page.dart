@@ -226,7 +226,7 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
       for (final MusicPlaylistItem i in d.items)
         if (i.entry case MusicLocalEntry(:final MusicTrackRow track))
           MusicPlaylistExportItem(
-            location: rootRegistry.readPath(track.path),
+            location: rootRegistry.localPathOrEmpty(track.path),
             title: track.title,
             artist: track.artistCredit,
             durationMs: track.durationMs,
@@ -310,7 +310,7 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
               switch (i.entry) {
                 final MusicRemoteEntry e => e.coverUrl,
                 MusicLocalEntry(:final MusicTrackRow track) =>
-                  rootRegistry.readPathNullable(
+                  rootRegistry.tryResolveNullable(
                     d.albums[track.albumUid]?.coverPath,
                   ),
               },
@@ -380,7 +380,7 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
                         if (i.entry case MusicLocalEntry(
                           :final MusicTrackRow track,
                         ))
-                          rootRegistry.readPath(track.path),
+                          rootRegistry.localPathOrEmpty(track.path),
                     ].nonNulls.firstOrNull,
               eyebrow: t.music_playlists_local,
               meta: t.music_tracks_count(count: items.length),

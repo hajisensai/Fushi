@@ -782,11 +782,11 @@ LocalShelfEntry? _videoEntry(
       unit.members.map((VideoBookRow m) => m.bookUid),
     ),
     localCoverPath:
-        _nonEmpty(rootRegistry.readPathNullable(collection?.coverPath)) ??
+        _nonEmpty(rootRegistry.tryResolveNullable(collection?.coverPath)) ??
         unit.members
             .map(
               (VideoBookRow m) =>
-                  _nonEmpty(rootRegistry.readPathNullable(m.coverPath)),
+                  _nonEmpty(rootRegistry.tryResolveNullable(m.coverPath)),
             )
             .whereType<String>()
             .firstOrNull,
@@ -1070,7 +1070,7 @@ Future<List<LocalShelfEntry>> _gameEntries(
       chars: chars,
       ms: ms,
       counted: build.counts(kActivityMediaGame, <String>[g.id]),
-      localCoverPath: rootRegistry.readPathNullable(g.coverPath),
+      localCoverPath: rootRegistry.tryResolveNullable(g.coverPath),
       lastActiveAt: totals.lastActive(kActivityMediaGame, g.id),
     );
     if (e != null) out.add(e);

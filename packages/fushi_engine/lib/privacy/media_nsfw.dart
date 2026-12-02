@@ -121,7 +121,7 @@ class MediaNsfwSnapshot {
                 ..addColumns(<Expression<Object>>[db.musicAlbums.coverPath])
                 ..where(db.musicAlbums.albumUid.isIn(albumUids)))
               .get())
-        if (rootRegistry.readPathNullable(
+        if (rootRegistry.tryResolveNullable(
               r.readWithConverter<StoredPath?, String>(
                 db.musicAlbums.coverPath,
               ),
@@ -133,7 +133,7 @@ class MediaNsfwSnapshot {
                 ..addColumns(<Expression<Object>>[db.musicTracks.path])
                 ..where(db.musicTracks.albumUid.isIn(albumUids)))
               .get())
-        if (rootRegistry.readPathNullable(
+        if (rootRegistry.tryResolveNullable(
               r.readWithConverter<StoredPath, String>(db.musicTracks.path),
             )
             case final String path when path.isNotEmpty)

@@ -725,7 +725,7 @@ void _addSeriesSection({
                 source: r.source,
                 subjectId: r.subjectId,
                 title: r.title,
-                coverPath: rootRegistry.readPathNullable(r.coverPath),
+                coverPath: rootRegistry.tryResolveNullable(r.coverPath),
               ),
             ),
           )) {

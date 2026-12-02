@@ -1437,11 +1437,13 @@ class SyncManager {
     final bool exportable =
         format != BookFormat.pdf &&
         !isLnReaderOnlineBookMetadata(book.sourceMetadata) &&
-        rootRegistry.readPathOrEmpty(book.extractDir).isNotEmpty &&
-        Directory(rootRegistry.readPathOrEmpty(book.extractDir)).existsSync() &&
+        rootRegistry.localPathOrEmpty(book.extractDir).isNotEmpty &&
+        Directory(
+          rootRegistry.localPathOrEmpty(book.extractDir),
+        ).existsSync() &&
         (format != BookFormat.manga ||
             hasExportableMangaContent(
-              rootRegistry.readPathOrEmpty(book.extractDir),
+              rootRegistry.localPathOrEmpty(book.extractDir),
             ));
     if (exportable) {
       // 漫画包用漫画专属名 `<title>.manga.zip`（所有者 2026-10-21：书籍和漫画分开），
@@ -1496,11 +1498,11 @@ class SyncManager {
           // 漫画在所有云盘后端静默永不上传。
           final bool built = format == BookFormat.manga
               ? await repackageMangaBook(
-                  rootRegistry.readPathOrEmpty(book.extractDir),
+                  rootRegistry.localPathOrEmpty(book.extractDir),
                   epubTmp.path,
                 )
               : await repackageExtractedEpub(
-                  rootRegistry.readPathOrEmpty(book.extractDir),
+                  rootRegistry.localPathOrEmpty(book.extractDir),
                   epubTmp.path,
                 );
           if (built) {

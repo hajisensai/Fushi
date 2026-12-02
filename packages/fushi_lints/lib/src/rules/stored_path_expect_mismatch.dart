@@ -15,7 +15,7 @@ import 'stored_path_untyped_leak.dart';
 /// 被守住的那类问题：`expect` 的两个形参都是 `dynamic`，路径列换成 `StoredPath` 后
 /// `expect(row.videoPath, '/a.mkv')` 照样编过，跑起来才红（`not an <Instance of
 /// 'String'>`），而且只在真跑到那一条时才暴露——一次改不全，一轮轮按运行结果补。
-/// 由分析器一次把它们全找出来：要比本机路径就 `rootRegistry.readPath*(actual)`，要比
+/// 由分析器一次把它们全找出来：要比本机路径就 `rootRegistry.resolve(actual)` / `tryResolve(actual)`，要比
 /// 库内值就把期望写成 `rootRegistry.toStored(…)`。
 class StoredPathExpectMismatch extends RatchetedRule {
   StoredPathExpectMismatch()
@@ -27,7 +27,7 @@ class StoredPathExpectMismatch extends RatchetedRule {
     ruleName,
     "Don't compare a StoredPath with a string in expect ({0}): {1}",
     correctionMessage:
-        'Compare like with like: rootRegistry.readPathNullable(actual) against '
+        'Compare like with like: rootRegistry.tryResolveNullable(actual) against '
         'a local path, or rootRegistry.toStored(expected) against a StoredPath.',
     severity: DiagnosticSeverity.WARNING,
   );

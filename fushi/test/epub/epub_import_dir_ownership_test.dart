@@ -341,14 +341,14 @@ void main() {
   group('BUG-4837 并发导入同名书', () {
     Future<void> expectIntactBook(EpubBookRow row, String body) async {
       expect(
-        Directory(rootRegistry.readPathOrEmpty(row.extractDir)).existsSync(),
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir)).existsSync(),
         isTrue,
         reason: '${row.bookKey} 的行指向的目录必须还在',
       );
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'OEBPS',
             'chapter.xhtml',
           ),
@@ -377,7 +377,7 @@ void main() {
         rows
             .map(
               (EpubBookRow r) =>
-                  p.canonicalize(rootRegistry.readPathOrEmpty(r.extractDir)),
+                  p.canonicalize(rootRegistry.localPathOrEmpty(r.extractDir)),
             )
             .toSet(),
         hasLength(2),

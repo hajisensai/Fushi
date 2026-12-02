@@ -42,14 +42,14 @@ void main() {
       );
     });
 
-    test('旧根作用域里的外部路径改到新位置；作用域外、别的根、来源、URI 原样；幂等', () {
+    test('旧根作用域里的外部路径收编进新根（随根解析）；作用域外、别的根、来源、URI 原样；幂等', () {
       final StoredPath inScope = StoredPath.external(
         '$home/video_covers/old.jpg',
       );
       final StoredPath once = shared.rebaseStored(inScope);
       expect(
         once,
-        StoredPath.external('$home/Fushi/data/video_covers/old.jpg'),
+        StoredPath.inRoot(StorageRootId.documents, 'video_covers/old.jpg'),
       );
       expect(shared.rebaseStored(once), once);
       for (final StoredPath untouched in <StoredPath>[

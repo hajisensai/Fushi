@@ -70,7 +70,7 @@ class VideoFolderGroupCoordinator {
     List<VideoBookRow> books = await _repository.listAll();
     Map<String, VideoBookRow> booksByPath = <String, VideoBookRow>{
       for (final VideoBookRow row in books)
-        normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)): row,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final List<String> createdVideoUids = <String>[];
     final List<String> reusedVideoUids = <String>[];
@@ -97,7 +97,7 @@ class VideoFolderGroupCoordinator {
     books = await _repository.listAll();
     booksByPath = <String, VideoBookRow>{
       for (final VideoBookRow row in books)
-        normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)): row,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final Map<String, VideoBookRow> booksByUid = <String, VideoBookRow>{
       for (final VideoBookRow row in books) row.bookUid: row,
@@ -207,7 +207,7 @@ class VideoFolderGroupCoordinator {
           if (member == null) continue;
           if (groupUids.contains(member.bookUid)) overlap++;
           if (_seriesKeyForPath(
-                rootRegistry.readPathOrEmpty(member.videoPath),
+                rootRegistry.localPathOrEmpty(member.videoPath),
               ) ==
               seriesKey) {
             sameSeriesMembers++;
@@ -454,8 +454,8 @@ class VideoFolderGroupCoordinator {
               );
         entry.value.sort(
           (VideoBookRow a, VideoBookRow b) => rootRegistry
-              .readPathOrEmpty(a.videoPath)
-              .compareTo(rootRegistry.readPathOrEmpty(b.videoPath)),
+              .localPathOrEmpty(a.videoPath)
+              .compareTo(rootRegistry.localPathOrEmpty(b.videoPath)),
         );
         for (final VideoBookRow row in entry.value) {
           if (removedMembers.contains(row.bookUid)) continue;
@@ -532,10 +532,10 @@ int _compareVideoMembers(
     return a.entryKey.compareTo(b.entryKey);
   }
   final VideoNameInfo aInfo = parseVideoFilename(
-    p.basename(rootRegistry.readPathOrEmpty(aRow.videoPath)),
+    p.basename(storedPathNamingText(aRow.videoPath)),
   );
   final VideoNameInfo bInfo = parseVideoFilename(
-    p.basename(rootRegistry.readPathOrEmpty(bRow.videoPath)),
+    p.basename(storedPathNamingText(bRow.videoPath)),
   );
   int result = (aInfo.season ?? 1).compareTo(bInfo.season ?? 1);
   if (result != 0) return result;
@@ -543,9 +543,10 @@ int _compareVideoMembers(
   if (result != 0) return result;
   result = aRow.title.toLowerCase().compareTo(bRow.title.toLowerCase());
   if (result != 0) return result;
-  result = normalizeVideoPath(
-    rootRegistry.readPathOrEmpty(aRow.videoPath),
-  ).compareTo(normalizeVideoPath(rootRegistry.readPathOrEmpty(bRow.videoPath)));
+  result = normalizeVideoPath(rootRegistry.localPathOrEmpty(aRow.videoPath))
+      .compareTo(
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(bRow.videoPath)),
+      );
   if (result != 0) return result;
   return a.entryKey.compareTo(b.entryKey);
 }

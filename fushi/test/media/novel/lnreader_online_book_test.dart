@@ -356,7 +356,7 @@ void main() {
         database: db,
         download: download(),
         bookKey: bookKey,
-        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+        extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
         descriptor: LnReaderOnlineBookDescriptor.tryParse(row.sourceMetadata)!,
       );
       loaders.add(loader);
@@ -376,7 +376,7 @@ void main() {
       expect(descriptor.isNovel(plugin.id, novel.path), isTrue);
       for (int i = 0; i < chapters.length; i++) {
         final String xhtml = lnReaderOnlineChapterFile(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           i,
         ).readAsStringSync();
         expect(xhtml, contains(kLnReaderPendingChapterAttribute));
@@ -476,7 +476,7 @@ void main() {
       final LnReaderOnlineChapterLoader? loader =
           lnReaderOnlineChapterLoaderFor(
             row: row,
-            extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+            extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
             database: db,
             manager: () => manager,
             onlineSourcesAvailable: true,
@@ -1016,7 +1016,7 @@ void main() {
       expect(
         lnReaderOnlineChapterLoaderFor(
           row: row,
-          extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+          extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
           database: db,
           manager: () {
             touched = true;
@@ -1101,7 +1101,7 @@ void main() {
       );
       // 「二」原来是第 2 章、现在是第 3 章：正文与插图跟着章节路径走。
       final String moved = lnReaderOnlineChapterFile(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         2,
       ).readAsStringSync();
       expect(moved, contains('本文です'));
@@ -1109,7 +1109,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'OEBPS',
             imageName,
           ),
@@ -1118,14 +1118,14 @@ void main() {
       );
       expect(
         lnReaderOnlineChapterFile(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           0,
         ).readAsStringSync(),
         contains(kLnReaderPendingChapterAttribute),
       );
       expect(
         lnReaderOnlineChapterFile(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           4,
         ).readAsStringSync(),
         contains(kLnReaderPendingChapterAttribute),
@@ -1184,14 +1184,14 @@ void main() {
         database: db,
         download: download(),
         bookKey: key,
-        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+        extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
         descriptor: LnReaderOnlineBookDescriptor.tryParse(row.sourceMetadata)!,
       );
       loaders.add(loader);
       await expectLater(
         loader.ensureLoaded(
           lnReaderOnlineChapterFile(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             0,
           ).path,
         ),
@@ -1205,7 +1205,7 @@ void main() {
       );
       expect(
         lnReaderOnlineChapterFile(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           0,
         ).readAsStringSync(),
         contains('PENDING'),
@@ -1286,7 +1286,7 @@ void main() {
         final String image = '${lnReaderOnlineImagePrefix('/m$i')}0.png';
         File(
             p.join(
-              rootRegistry.readPathOrEmpty(row.extractDir),
+              rootRegistry.localPathOrEmpty(row.extractDir),
               'OEBPS',
               image,
             ),
@@ -1294,7 +1294,7 @@ void main() {
           ..createSync(recursive: true)
           ..writeAsBytesSync(bytes);
         lnReaderOnlineChapterFile(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           i,
         ).writeAsStringSync(
           '<html><body><section>\n<p>第$i話の本文<img src="$image"/></p>\n</section></body></html>',
@@ -1319,7 +1319,7 @@ void main() {
             ],
             pendingText: 'PENDING',
             reuse: (
-              extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+              extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
               previousChapterPaths: <String>[
                 for (final LnReaderChapter c in many) c.path,
               ],
@@ -1364,7 +1364,7 @@ void main() {
       // 原第 0 章现在排在新增各章之后，正文与插图跟着章节路径走；新章是占位页。
       expect(
         lnReaderOnlineChapterFile(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           kEventLoopStallSamples,
         ).readAsStringSync(),
         contains('第0話の本文'),
@@ -1372,7 +1372,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'OEBPS',
             '${lnReaderOnlineImagePrefix('/m0')}0.png',
           ),
@@ -1381,7 +1381,7 @@ void main() {
       );
       expect(
         lnReaderOnlineChapterFile(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           0,
         ).readAsStringSync(),
         contains(kLnReaderPendingChapterAttribute),

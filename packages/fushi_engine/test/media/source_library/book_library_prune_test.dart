@@ -151,7 +151,7 @@ void main() {
     expect(await db.getEpubBook('drop'), isNull);
     expect(await db.getEpubBook('keep'), isNotNull);
     expect(
-      Directory(rootRegistry.readPathOrEmpty(dropRow.extractDir)).existsSync(),
+      Directory(rootRegistry.localPathOrEmpty(dropRow.extractDir)).existsSync(),
       isFalse,
     );
     expect(File(p.join(libraryRoot.path, 'keep.epub')).existsSync(), isTrue);

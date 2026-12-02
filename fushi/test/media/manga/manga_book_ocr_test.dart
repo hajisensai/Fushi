@@ -96,11 +96,11 @@ void main() {
     expect(targets.single.bookKey, 'vol1');
     expect(
       targets.single.directory,
-      rootRegistry.readPathNullable(row.extractDir),
+      rootRegistry.resolveNullable(row.extractDir),
     );
     expect(
       targets.single.mangaJsonPath,
-      p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
     );
     expect(targets.single.onlyMissing, isTrue);
   });

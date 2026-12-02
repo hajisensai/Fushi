@@ -75,7 +75,7 @@ class CollectionEpisodeSlot {
   /// （[RemoteVideoInfo.parseName]：host 刮削后标题已是分集名，按标题解析季号会
   /// 让几十集排成一列，BUG-3613；旧 host / 媒体服务器回落标题）。
   String get filename =>
-      rootRegistry.readPathNullable(local?.videoPath) ?? remote!.parseName;
+      rootRegistry.tryResolveNullable(local?.videoPath) ?? remote!.parseName;
 
   /// 分栏键的底子：本地槽按文件路径派生（手动分栏 / 手动季集指定由调用方经
   /// `loadCollectionSections` 叠上去）；远端槽用 host 下发的生效分栏
@@ -83,7 +83,7 @@ class CollectionEpisodeSlot {
   /// 旧 host 不下发时按文件名派生。
   String get baseSectionKey => local != null
       ? collectionGroupKeyForFilename(
-          rootRegistry.readPathOrEmpty(local!.videoPath),
+          rootRegistry.localPathOrEmpty(local!.videoPath),
         )
       : remote!.collectionGroupKey;
 
@@ -103,7 +103,7 @@ class CollectionEpisodeSlot {
   int? get importedAt => local?.importedAt ?? remote?.importedAt;
 
   /// 封面本地路径（远端槽恒 null，封面走 [remoteCoverUrl]）。
-  String? get coverPath => rootRegistry.readPathNullable(local?.coverPath);
+  String? get coverPath => rootRegistry.tryResolveNullable(local?.coverPath);
 
   String? get remoteCoverUrl => remote?.coverUrl;
 }
@@ -249,7 +249,7 @@ Map<String, String> pairRemoteEpisodesWithLocal({
   if (local.isEmpty || remote.isEmpty) return const <String, String>{};
   final List<int?> localEpisodes = parsedEpisodeNumbersOf(<String>[
     for (final VideoBookRow row in local)
-      rootRegistry.readPathOrEmpty(row.videoPath),
+      rootRegistry.localPathOrEmpty(row.videoPath),
   ]);
   final Map<CollectionEpisodeIdentity, String?> localByIdentity =
       <CollectionEpisodeIdentity, String?>{};
@@ -259,7 +259,7 @@ Map<String, String> pairRemoteEpisodesWithLocal({
     final CollectionEpisodeIdentity identity = (
       season:
           parseVideoPath(
-            rootRegistry.readPathOrEmpty(local[i].videoPath),
+            rootRegistry.localPathOrEmpty(local[i].videoPath),
           ).season ??
           1,
       episode: episode,

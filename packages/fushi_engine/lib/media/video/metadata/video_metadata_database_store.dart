@@ -35,7 +35,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_manual_edit.dar
   final (int, int)? override = episodeOverrides[book.bookUid];
   if (override != null) return override;
   final VideoNameInfo parsed = parseVideoFilename(
-    p.basename(rootRegistry.readPathOrEmpty(book.videoPath)),
+    p.basename(storedPathNamingText(book.videoPath)),
   );
   final int? episode = parsed.episode;
   if (episode == null) return null;
@@ -1333,7 +1333,7 @@ class VideoMetadataDatabaseStore {
     final Map<(String, String, String), String> existingLocalPaths =
         <(String, String, String), String>{
           for (final VideoMetadataImageRow row in existing)
-            if (rootRegistry.readPathNullable(row.localPath)
+            if (rootRegistry.tryResolveNullable(row.localPath)
                 case final String localPath when localPath.isNotEmpty)
               (row.provider, row.kind, row.remoteUrl): localPath,
         };
@@ -1546,7 +1546,7 @@ class VideoMetadataDatabaseStore {
 
   static bool _isImportedFilenameTitle(VideoBookRow book) {
     final String stem = p
-        .basenameWithoutExtension(rootRegistry.readPathOrEmpty(book.videoPath))
+        .basenameWithoutExtension(rootRegistry.localPathOrEmpty(book.videoPath))
         .trim();
     return stem.isNotEmpty &&
         stem.toLowerCase() == book.title.trim().toLowerCase();

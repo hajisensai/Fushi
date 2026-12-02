@@ -126,7 +126,7 @@ class MusicKaraokeTrack {
   factory MusicKaraokeTrack.fromRow(MusicTrackRow row, {String? coverPath}) =>
       MusicKaraokeTrack(
         trackUid: row.trackUid,
-        path: rootRegistry.readPath(row.path),
+        path: rootRegistry.localPathOrEmpty(row.path),
         title: row.title,
         artist: row.artistCredit,
         durationMs: row.durationMs,
@@ -408,7 +408,7 @@ Future<void> openMusicTrackVideo({
     );
     return;
   }
-  if (!await File(rootRegistry.readPath(track.path)).exists()) {
+  if (!await File(rootRegistry.localPathOrEmpty(track.path)).exists()) {
     FushiToast.show(msg: t.video_file_not_found, severity: ToastSeverity.error);
     return;
   }
@@ -416,7 +416,7 @@ Future<void> openMusicTrackVideo({
   try {
     bookUid = await ensureMusicVideoInVideoLibrary(
       app.database,
-      rootRegistry.readPath(track.path),
+      rootRegistry.localPathOrEmpty(track.path),
     );
   } on Object catch (e, st) {
     ErrorLogService.instance.log('openMusicTrackVideo', e, st);

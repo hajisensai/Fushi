@@ -189,13 +189,13 @@ void main() {
       final MusicRecentPlay plugin = plays[1];
       expect(plugin.track, isNull);
       expect(
-        rootRegistry.readPathNullable(plugin.event.path),
+        rootRegistry.resolveNullable(plugin.event.path),
         'fushi-music-plugin://demo/123',
       );
       expect(plugin.event.title, '夜に駆ける');
       expect(plugin.event.durationMs, 261000);
       expect(
-        rootRegistry.readPathNullable(plugin.event.coverPath),
+        rootRegistry.resolveNullable(plugin.event.coverPath),
         'https://img.example/cover.jpg',
       );
 
@@ -254,7 +254,7 @@ void main() {
         ],
       );
       expect(sources.first.title, '新名');
-      expect(rootRegistry.readPathNullable(sources.first.cover), 'cover-新名');
+      expect(rootRegistry.resolveNullable(sources.first.cover), 'cover-新名');
       expect(sources.first.lastPlayedAt, 30);
 
       final List<MusicRecentSource> onlyPlaylists = await db

@@ -1788,7 +1788,7 @@ void main() {
     addTearDown(after.close);
     final List<EpubBookRow> rows = await after.getAllEpubBooks();
     expect(
-      rootRegistry.readPathNullable(rows.single.extractDir),
+      rootRegistry.resolveNullable(rows.single.extractDir),
       p.join(booksRoot.path, 'novel'),
       reason:
           'rebase 前缀失配时必须落回本机确定位置，'
@@ -1851,7 +1851,7 @@ void main() {
     addTearDown(after.close);
     final List<EpubBookRow> rows = await after.getAllEpubBooks();
     expect(
-      rootRegistry.readPathNullable(rows.single.extractDir),
+      rootRegistry.resolveNullable(rows.single.extractDir),
       p.join(booksRoot.path, 'sub', 'novel'),
       reason: '正常 rebase 的结果有效，兜底不得把它顶成 book_key 直落位置',
     );

@@ -101,7 +101,8 @@ class MusicDlsiteScraper {
         title: album.title,
         catalogNo: album.catalogNo,
         trackPaths: <String>[
-          for (final MusicTrackRow t in tracks) rootRegistry.readPath(t.path),
+          for (final MusicTrackRow t in tracks)
+            rootRegistry.localPathOrEmpty(t.path),
         ],
       );
 

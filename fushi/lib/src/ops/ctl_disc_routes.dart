@@ -174,7 +174,7 @@ class _DiscCtl {
       }
     }
     format ??= discFormatHintForMemberPath(
-      rootRegistry.readPathOrEmpty(disc.book.videoPath),
+      rootRegistry.localPathOrEmpty(disc.book.videoPath),
     );
     return <String, Object?>{
       'uid': disc.book.bookUid,
@@ -195,7 +195,7 @@ class _DiscCtl {
     ).getByBookUid(uid);
     if (row == null) throw CtlFailure.notFound('视频库里没有 $uid');
     final String? root = discRootForMemberPath(
-      rootRegistry.readPathOrEmpty(row.videoPath),
+      rootRegistry.localPathOrEmpty(row.videoPath),
     );
     if (root == null) throw CtlFailure.badRequest('$uid 不是原盘标题（disc ls 查看）');
     for (final DiscRef disc in await _discs()) {

@@ -116,7 +116,7 @@ final class VideoFingerprintEnrichment implements EnrichmentHandler {
   Future<String?> signatureOf(EnrichmentUnit unit) async {
     final VideoBookRow? row = await _repo.getByBookUid(unit.uid);
     if (row == null || !isVideoContentFingerprintCandidate(row)) return null;
-    return videoFileSignature(rootRegistry.readPath(row.videoPath!));
+    return videoFileSignature(rootRegistry.localPathOrEmpty(row.videoPath!));
   }
 
   @override
@@ -132,7 +132,7 @@ final class VideoFingerprintEnrichment implements EnrichmentHandler {
     if (await _hasFingerprint(bookUid)) return const EnrichmentOutcome.done();
     final StoredPath stored = row.videoPath!;
     // 解析不了时是逻辑路径文本：签名按「文件不在」记失败。
-    final String path = rootRegistry.readPath(stored);
+    final String path = rootRegistry.localPathOrEmpty(stored);
     final String signature = await videoFileSignature(path);
     if (signature == kVideoFileMissingSignature) {
       return const EnrichmentOutcome.failed(

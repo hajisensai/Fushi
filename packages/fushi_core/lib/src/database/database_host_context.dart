@@ -19,6 +19,7 @@
 library;
 
 import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:path/path.dart' as p;
 
 import '../prefs/pref_key.dart';
 import '../storage/storage_root_id.dart';
@@ -100,16 +101,65 @@ final class LegacyRootHints {
   const LegacyRootHints({
     this.aliases = const <LegacyRootAlias>[],
     this.matchIosContainers = false,
+    this.ledgerPrefKeys = const <String, StorageRootId>{},
   });
 
   /// 没有任何提示。
   static const LegacyRootHints none = LegacyRootHints();
 
-  /// 显式登记的旧根（沙盒重定位台账、数据根迁移记下的旧根）。
+  /// 显式登记的旧根（数据根迁移记下的旧根等宿主已知的旧位置）。
   final List<LegacyRootAlias> aliases;
 
   /// 是否按 iOS 应用容器模式（不论 UUID）把旧容器路径映射到对应根。
   final bool matchIosContainers;
+
+  /// **库里**记着旧根的偏好键 → 它记的是哪个根（app 的沙盒重定位台账：上次启动时的
+  /// documents / support 根）。台账跟库同生共死（恢复到别的设备、容器被系统挪走后它仍是
+  /// 写库那台的根），v183 开库时从被迁移的库里现读，与当前根不同、也不互相嵌套时作为
+  /// [LegacyRootAlias] 加进旧根提示（[withDatabaseLedger]）。
+  final Map<String, StorageRootId> ledgerPrefKeys;
+
+  /// 本提示加上 [ledger]（偏好键 → 库里记的值）里与 [current] 不同的旧根。值为空、不是绝对
+  /// 路径、与当前根相同或与当前根互相嵌套（数据根迁移把数据收进旧根内部 / 搬到旧根外层：
+  /// 那条路径当时已整库改写，台账停在旧根，按它认会把根外的东西误认成根内）时不加。
+  LegacyRootHints withDatabaseLedger(
+    Map<String, String?> ledger,
+    StorageRootTable current,
+  ) {
+    final List<LegacyRootAlias> extra = <LegacyRootAlias>[
+      for (final MapEntry<String, StorageRootId> e in ledgerPrefKeys.entries)
+        if (_ledgerAlias(e.value, ledger[e.key], current.pathOf(e.value))
+            case final LegacyRootAlias alias)
+          alias,
+    ];
+    if (extra.isEmpty) return this;
+    return LegacyRootHints(
+      aliases: <LegacyRootAlias>[...aliases, ...extra],
+      matchIosContainers: matchIosContainers,
+      ledgerPrefKeys: ledgerPrefKeys,
+    );
+  }
+
+  static LegacyRootAlias? _ledgerAlias(
+    StorageRootId root,
+    String? recorded,
+    String? current,
+  ) {
+    if (recorded == null || recorded.isEmpty) return null;
+    final p.Context ctx =
+        RegExp(r'^[A-Za-z]:[\\/]').hasMatch(recorded) ||
+            recorded.startsWith(r'\\')
+        ? p.windows
+        : p.posix;
+    if (!ctx.isAbsolute(recorded)) return null;
+    if (current != null &&
+        (ctx.equals(recorded, current) ||
+            ctx.isWithin(recorded, current) ||
+            ctx.isWithin(current, recorded))) {
+      return null;
+    }
+    return LegacyRootAlias(root, recorded);
+  }
 }
 
 /// v183 迁移与宿主文件步骤里可注入故障的位置（只给测试用，见 [MigrationFaultInjector]）。

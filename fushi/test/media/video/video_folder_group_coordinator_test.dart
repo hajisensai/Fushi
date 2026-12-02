@@ -174,7 +174,7 @@ void main() {
     final int collectionId = first.createdCollectionIds.single;
     expect((await db.getMediaCollectionById(collectionId))!.name, 'Easy');
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
       ),
       'd:/lessons/easy',
@@ -276,7 +276,7 @@ void main() {
     final VideoBookRow second = (await repository.getByBookUid('show-02'))!;
     expect(first.sourceId, sourceId);
     expect(first.lastPositionMs, 111);
-    expect(rootRegistry.readPathNullable(first.coverPath), '/covers/e01.jpg');
+    expect(rootRegistry.resolveNullable(first.coverPath), '/covers/e01.jpg');
     expect(first.subtitleSource, '/library/Show S01E01.srt');
     expect(second.sourceId, otherSourceId, reason: '不得抢占其它来源的既有归属');
     expect(second.lastPositionMs, 222);
@@ -654,7 +654,7 @@ void main() {
       for (final MediaCollectionRow c in await db.getAllMediaCollections()) {
         if (c.name == '聖域') {
           expect(c.collectionType, 'collection');
-          expect(rootRegistry.readPathNullable(c.sourceFolderPath), albumB);
+          expect(rootRegistry.resolveNullable(c.sourceFolderPath), albumB);
         }
       }
       final VideoFolderGroupSummary rescan = await coordinator.groupPaths(
@@ -928,7 +928,7 @@ void main() {
       );
       final List<String> newPaths = <String>[
         for (final VideoBookRow row in await repository.listAll())
-          rootRegistry.readPathOrEmpty(row.videoPath),
+          rootRegistry.localPathOrEmpty(row.videoPath),
       ];
       expect(newPaths, everyElement(contains('Season 01')));
 

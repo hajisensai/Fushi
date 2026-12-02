@@ -772,7 +772,7 @@ void main() {
       final List<VideoBookRow> videos = await VideoBookRepository(db).listAll();
       expect(
         videos.map(
-          (VideoBookRow v) => rootRegistry.readPathNullable(v.videoPath),
+          (VideoBookRow v) => rootRegistry.resolveNullable(v.videoPath),
         ),
         <String>[p.join(tmp.path, 'Show', 'ep01.mp4')],
         reason: 'no audio file becomes a video row',
@@ -817,7 +817,7 @@ void main() {
           reason: 'scanned video must be backfilled with its source id',
         );
         expect(
-          rootRegistry.readPathNullable(videos.single.videoPath),
+          rootRegistry.resolveNullable(videos.single.videoPath),
           p.join(tmp.path, 'movie.mp4'),
         );
         expect(videos.single.subtitleSource, p.join(tmp.path, 'movie.srt'));
@@ -1425,7 +1425,7 @@ ep2.mp4
         expect(r.playlistJson, isNull, reason: '拆集后不再写 playlistJson');
       }
       expect(
-        rootRegistry.readPathNullable(byUid['video/ep1']!.videoPath),
+        rootRegistry.resolveNullable(byUid['video/ep1']!.videoPath),
         p.normalize(p.join(tmp.path, 'ep1.mp4')),
       );
 
@@ -1719,7 +1719,7 @@ sub_a/ep2.mp4
         expect(first, hasLength(2)); // 2 集拆成 2 行
         final Map<String, String> firstPathByUid = <String, String>{
           for (final VideoBookRow r in first)
-            r.bookUid: rootRegistry.readPathOrEmpty(r.videoPath),
+            r.bookUid: rootRegistry.localPathOrEmpty(r.videoPath),
         };
 
         // The user edits the manifest so every episode path differs (here a
@@ -1752,7 +1752,7 @@ sub_b/ep2.mp4
         expect(
           <String, String>{
             for (final VideoBookRow r in after)
-              r.bookUid: rootRegistry.readPathOrEmpty(r.videoPath),
+              r.bookUid: rootRegistry.localPathOrEmpty(r.videoPath),
           },
           firstPathByUid,
           reason: 're-scan skips (does not rewrite) the already-imported rows',

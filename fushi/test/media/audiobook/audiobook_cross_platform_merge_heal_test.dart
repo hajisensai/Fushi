@@ -74,7 +74,7 @@ void main() {
       await abRepo.replaceAlignment(
         bookKey: bookKey,
         format: 'srt',
-        path: winSrt,
+        path: rootRegistry.toStored(winSrt),
       );
       // 直写路径列（= 合并引擎逐列插入 + rebase 之后的形态），不经 replaceAudio
       // 的「换音频即归零进度」语义。
@@ -114,7 +114,7 @@ void main() {
       expect(jsonDecode(abRow!.audioPathsJson!), <String>[
         audio.path,
       ], reason: 'audiobooks 行必须和配对 srt 行一起被修');
-      expect(rootRegistry.readPathNullable(abRow.alignmentPath), srt.path);
+      expect(rootRegistry.resolveNullable(abRow.alignmentPath), srt.path);
 
       final AudiobookSessionStartRequest? req = await AudiobookSessionLauncher(
         db,

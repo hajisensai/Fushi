@@ -61,7 +61,9 @@ Future<int> _refreshAnimeSourceWorks(
   // 一部作品取一份规格（同扩展、同源、同作品 URL 即同一部）。
   final List<AnimeSourceBookSpec> works = <AnimeSourceBookSpec>[];
   for (final VideoBookRow row in await database.allVideoBooks()) {
-    if (!isAnimeSourceVideoPath(rootRegistry.readPathNullable(row.videoPath))) {
+    if (!isAnimeSourceVideoPath(
+      rootRegistry.tryResolveNullable(row.videoPath),
+    )) {
       continue;
     }
     final AnimeSourceBookSpec? spec = AnimeSourceBookSpec.tryParse(
@@ -181,7 +183,7 @@ Future<void> _publish(
           );
     final int collectionId = collection?.id ?? 0;
     final VideoBookRow? row = await database.getVideoBookByBookUid(info.id);
-    final String? imagePath = rootRegistry.readPathNullable(
+    final String? imagePath = rootRegistry.tryResolveNullable(
       row?.coverPath ?? collection?.coverPath,
     );
     drafts.add(

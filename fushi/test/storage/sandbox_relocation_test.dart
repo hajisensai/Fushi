@@ -10,6 +10,8 @@ import 'package:fushi/src/storage/data_root_migrator.dart'
     show DocumentsPathRebaser;
 import 'package:fushi/src/storage/sandbox_relocation.dart';
 
+import '../helpers/test_storage_roots.dart';
+
 /// iOS「每次更新文件都失效」的回归。
 ///
 /// 根因：库里存绝对路径，而 iOS 的 app 容器 UUID **每次安装/更新都会变**。文件
@@ -145,6 +147,7 @@ void main() {
     });
 
     tearDown(() async {
+      restoreEmptyTestStorageRoots();
       await db.close();
       if (sandbox.existsSync()) sandbox.deleteSync(recursive: true);
     });
@@ -152,6 +155,11 @@ void main() {
     test('台账为空 + 存量已被挪走 → 反推并重基（补救已经坏掉的安装）', () async {
       final String staleDir = await seedMovedBook();
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -163,15 +171,15 @@ void main() {
       expect(outcome.source, SandboxRelocationSource.derivedFromData);
 
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
-      expect(rootRegistry.readPathNullable(row.extractDir), isNot(staleDir));
+      expect(rootRegistry.resolveNullable(row.extractDir), isNot(staleDir));
       expect(
-        Directory(rootRegistry.readPathOrEmpty(row.extractDir)).existsSync(),
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir)).existsSync(),
         isTrue,
         reason: '重基后的目录必须真的存在——否则等于把一种坏换成另一种坏',
       );
       expect(
         File(
-          p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
         ).existsSync(),
         isTrue,
         reason: '书的正文文件要能沿新路径打开，这才是用户口中的「书回来了」',
@@ -180,6 +188,11 @@ void main() {
 
     test('重基后写下台账：下一次漂移走精确路径，不再依赖反推', () async {
       await seedMovedBook();
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       await SandboxRelocation.reconcile(
         db: db,
         documentsRoot: newRoot.path,
@@ -201,6 +214,11 @@ void main() {
         p.join(thirdRoot.path, 'fushi_books', 'book1', 'manga.json'),
       ).writeAsStringSync('{}');
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: thirdRoot.path,
+        support: p.join(sandbox.path, 'CCCC-3333', 'Support'),
+      );
       final SandboxRelocationOutcome second = await SandboxRelocation.reconcile(
         db: db,
         documentsRoot: thirdRoot.path,
@@ -214,7 +232,7 @@ void main() {
       expect(
         p.isWithin(
           thirdRoot.path,
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
         ),
         isTrue,
       );
@@ -236,6 +254,11 @@ void main() {
         ),
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome first = await SandboxRelocation.reconcile(
         db: db,
         documentsRoot: newRoot.path,
@@ -244,6 +267,11 @@ void main() {
       expect(first.rebased, isFalse);
 
       // 第二次启动，根仍然没变。
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome second = await SandboxRelocation.reconcile(
         db: db,
         documentsRoot: newRoot.path,
@@ -251,7 +279,7 @@ void main() {
       );
       expect(second.rebased, isFalse);
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getAllEpubBooks()).single.extractDir,
         ),
         live.path,
@@ -259,6 +287,11 @@ void main() {
     });
 
     test('全新安装（库是空的）→ 无事发生，不炸', () async {
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -290,6 +323,11 @@ void main() {
         ),
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       await SandboxRelocation.reconcile(
         db: db,
         documentsRoot: newRoot.path,
@@ -300,7 +338,7 @@ void main() {
         (EpubBookRow r) => r.bookKey == 'external1',
       );
       expect(
-        rootRegistry.readPathNullable(kept.extractDir),
+        rootRegistry.resolveNullable(kept.extractDir),
         external.path,
         reason: '数据根之外的路径不在重基作用域内，改它就是数据损坏',
       );
@@ -327,6 +365,11 @@ void main() {
         ),
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: newRoot.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -339,7 +382,7 @@ void main() {
         (EpubBookRow r) => r.bookKey == 'foreign1',
       );
       expect(
-        rootRegistry.readPathNullable(kept.extractDir),
+        rootRegistry.resolveNullable(kept.extractDir),
         foreign.path,
         reason:
             'MyNasLibrary 不是 Fushi 的顶层项，重基不该碰它 —— '
@@ -372,6 +415,11 @@ void main() {
         ),
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: nested.path,
+        support: p.join(sandbox.path, 'BBBB-2222', 'Support'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -381,7 +429,7 @@ void main() {
 
       expect(outcome.rebased, isFalse, reason: '嵌套根不是容器漂移，不该重基');
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getAllEpubBooks()).single.extractDir,
         ),
         live.path,
@@ -412,6 +460,7 @@ void main() {
     });
 
     tearDown(() async {
+      restoreEmptyTestStorageRoots();
       await db.close();
       if (sandbox.existsSync()) sandbox.deleteSync(recursive: true);
     });
@@ -445,6 +494,11 @@ void main() {
         external.path,
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: internal.path,
+        support: p.join(sandbox.path, 'data', 'files'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -457,7 +511,7 @@ void main() {
       expect(outcome.refusedEvidence!.contradicted, 1);
       expect(outcome.isNoteworthy, isTrue, reason: '拒绝要进诊断日志');
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getAllEpubBooks()).single.extractDir,
         ),
         live,
@@ -484,6 +538,11 @@ void main() {
         internal.path,
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: external.path,
+        support: p.join(sandbox.path, 'data', 'files'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -492,7 +551,7 @@ void main() {
           );
 
       expect(outcome.rebased, isTrue);
-      final String repaired = rootRegistry.readPathOrEmpty(
+      final String repaired = rootRegistry.localPathOrEmpty(
         (await db.getAllEpubBooks()).single.extractDir,
       );
       expect(
@@ -514,6 +573,11 @@ void main() {
         external.path,
       );
 
+      // 生产上宿主先按当前根登记根注册表，再做启动期对账。
+      registerTestStorageRoots(
+        documents: internal.path,
+        support: p.join(sandbox.path, 'data', 'files'),
+      );
       final SandboxRelocationOutcome outcome =
           await SandboxRelocation.reconcile(
             db: db,
@@ -523,7 +587,7 @@ void main() {
 
       expect(outcome.rebased, isTrue);
       expect(outcome.refusedEvidence, isNull);
-      final String repaired = rootRegistry.readPathOrEmpty(
+      final String repaired = rootRegistry.localPathOrEmpty(
         (await db.getAllEpubBooks()).single.extractDir,
       );
       expect(p.isWithin(internal.path, repaired), isTrue);

@@ -259,7 +259,7 @@ void main() {
         videoCoverFileName('$a'),
       );
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getMediaCollectionById(a))!.coverPath,
         ),
         promoted,
@@ -276,10 +276,7 @@ void main() {
       ]) {
         final VideoBookRow row = (await db.getVideoBookByBookUid(uid))!;
         expect(row.coverPath, isNotNull, reason: '$uid 的封面被误清了');
-        expect(
-          File(rootRegistry.readPath(row.coverPath!)).existsSync(),
-          isTrue,
-        );
+        expect(File(rootRegistry.resolve(row.coverPath!)).existsSync(), isTrue);
       }
       expect((await coverMeta.get('video/ep2'))!.origin, CoverOrigin.autoFrame);
       expect(
@@ -313,7 +310,7 @@ void main() {
 
       expect(await run(), 1);
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getMediaCollectionById(cid))!.coverPath,
         ),
         own.path,
@@ -335,12 +332,12 @@ void main() {
       await db.addToCollection(cid, MediaKind.video, 'video/a2');
 
       expect(await run(), 1);
-      final String? after = rootRegistry.readPathNullable(
+      final String? after = rootRegistry.resolveNullable(
         (await db.getMediaCollectionById(cid))!.coverPath,
       );
       expect(await run(), 0);
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getMediaCollectionById(cid))!.coverPath,
         ),
         after,
@@ -363,14 +360,14 @@ void main() {
       await db.addToCollection(cid, MediaKind.video, 'video/g2');
       await run();
 
-      final String promoted = rootRegistry.readPath(
+      final String promoted = rootRegistry.resolve(
         (await db.getMediaCollectionById(cid))!.coverPath!,
       );
       // GC 的保留集只含全库 video_books.cover_path（清完 g1 后就剩 g2）。
       await VideoStorage.gcOrphanCovers(
         referencedCoverPaths: <String>[
           for (final VideoBookRow r in await db.allVideoBooks())
-            if (r.coverPath != null) rootRegistry.readPath(r.coverPath!),
+            if (r.coverPath != null) rootRegistry.resolve(r.coverPath!),
         ],
         coversDirectory: covers,
       );
@@ -381,7 +378,7 @@ void main() {
       );
       expect(
         File(
-          rootRegistry.readPath(
+          rootRegistry.resolve(
             (await db.getVideoBookByBookUid('video/g2'))!.coverPath!,
           ),
         ).existsSync(),

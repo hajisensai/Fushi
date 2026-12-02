@@ -154,11 +154,11 @@ void main() {
       final VideoBookRow row = (await repository.getByBookUid(ids[i]))!;
       expect(row.title, 'Episode ${i + 1}');
       expect(
-        isAnimeSourceVideoPath(rootRegistry.readPathNullable(row.videoPath)),
+        isAnimeSourceVideoPath(rootRegistry.resolveNullable(row.videoPath)),
         isTrue,
       );
       expect(
-        rootRegistry.readPathNullable(row.videoPath),
+        rootRegistry.resolveNullable(row.videoPath),
         'anime-source://$pkg/42/Fixture Show - E0${i + 1}',
       );
       final AnimeSourceBookSpec spec = AnimeSourceBookSpec.tryParse(
@@ -249,10 +249,10 @@ void main() {
 
     final VideoBookRow row = (await repository.getByBookUid(first.id))!;
     expect(row.bookUid, first.id);
-    expect(rootRegistry.readPathNullable(row.videoPath), file.path);
+    expect(rootRegistry.resolveNullable(row.videoPath), file.path);
     expect(row.streamSpecJson, isNull);
     expect(
-      isNetworkOnlyVideoPath(rootRegistry.readPathNullable(row.videoPath)),
+      isNetworkOnlyVideoPath(rootRegistry.resolveNullable(row.videoPath)),
       isFalse,
     );
     expect((await library.episodeStatus(c)).downloaded, <String>{first.id});
@@ -266,7 +266,7 @@ void main() {
     expect(await library.removeFromLibrary(c), 2);
     final List<VideoBookRow> left = await database.allVideoBooks();
     expect(left.map((VideoBookRow r) => r.bookUid), <String>[first.id]);
-    expect(rootRegistry.readPathNullable(left.single.videoPath), file.path);
+    expect(rootRegistry.resolveNullable(left.single.videoPath), file.path);
     expect(await file.exists(), isTrue);
     final AnimeSourceEpisodeStatus left2 = await library.episodeStatus(c);
     expect(left2.online, isEmpty);
@@ -297,7 +297,7 @@ void main() {
 
       expect(await library.addToLibrary(c), 2);
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await repository.getByBookUid(first.id))!.videoPath,
         ),
         file.path,
@@ -396,7 +396,7 @@ void main() {
     ];
     final Set<String?> covers = <String?>{
       for (final String id in ids)
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await repository.getByBookUid(id))!.coverPath,
         ),
     };
@@ -413,7 +413,7 @@ void main() {
     final MediaCollectionRow collection = await playlist();
     expect(collection.coverPath, isNotNull);
     expect(
-      await File(rootRegistry.readPath(collection.coverPath!)).exists(),
+      await File(rootRegistry.resolve(collection.coverPath!)).exists(),
       isTrue,
     );
 
@@ -458,7 +458,7 @@ void main() {
     expect(downloads.taskFor(first.id), isNull);
     expect(runtime.videoRequests, 0);
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await repository.getByBookUid(first.id))!.videoPath,
       ),
       dest.path,
@@ -475,7 +475,7 @@ void main() {
       ..writeAsBytesSync(<int>[9]);
     await library.registerDownloaded(c, second, file);
     final VideoBookRow row = (await repository.getByBookUid(second.id))!;
-    expect(rootRegistry.readPathNullable(row.videoPath), file.path);
+    expect(rootRegistry.resolveNullable(row.videoPath), file.path);
     expect(row.importedAt, isNotNull);
     expect(await playlistOrder(), <String>[second.id]);
   });

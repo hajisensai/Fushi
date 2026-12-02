@@ -81,7 +81,7 @@ Future<LegacyDiscStreamMigrationReport> migrateLegacyDiscStreamRows(
       <String, List<VideoBookRow>>{};
   for (final VideoBookRow row in await repo.listAll()) {
     final String? root = blurayDiscRootForStreamFilePath(
-      rootRegistry.readPathOrEmpty(row.videoPath),
+      rootRegistry.localPathOrEmpty(row.videoPath),
     );
     if (root == null) continue;
     final String key = normalizeVideoPath(root);
@@ -129,7 +129,7 @@ Future<LegacyDiscStreamMigrationReport> migrateLegacyDiscStreamRows(
 
   final Map<String, String> uidByPath = <String, String>{
     for (final VideoBookRow row in await repo.listAll())
-      normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)):
+      normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)):
           row.bookUid,
   };
   final Map<String, Set<int>> collectionsByEntry = <String, Set<int>>{};

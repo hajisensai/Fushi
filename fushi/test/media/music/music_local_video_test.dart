@@ -177,7 +177,7 @@ void main() {
       expect(uid, externalVideoBookUid(path));
       final VideoBookRow? row = await repo.getByBookUid(uid);
       expect(row, isNotNull);
-      expect(rootRegistry.readPathNullable(row!.videoPath), path);
+      expect(rootRegistry.resolveNullable(row!.videoPath), path);
       expect(row.title, 'Song MV');
       expect(await tagsOf(uid), <String>[kMusicVideoTagName]);
 

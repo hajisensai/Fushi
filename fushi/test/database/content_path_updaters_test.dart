@@ -36,7 +36,7 @@ void main() {
       final row = await db.getEpubBook('Bk');
       expect(row!.epubPath, '/new/fushi_books/Bk/original.epub');
       expect(
-        rootRegistry.readPathNullable(row.extractDir),
+        rootRegistry.resolveNullable(row.extractDir),
         '/new/fushi_books/Bk',
       );
       expect(row.coverPath, '/new/fushi_books/Bk/cover.jpg');
@@ -63,7 +63,7 @@ void main() {
       final row = await db.getEpubBook('Bk');
       expect(row!.epubPath, '/new/Bk.epub');
       expect(
-        rootRegistry.readPathNullable(row.extractDir),
+        rootRegistry.resolveNullable(row.extractDir),
         '/old/Bk',
         reason: 'null → unchanged',
       );
@@ -92,13 +92,10 @@ void main() {
       );
 
       final row = await db.getAudiobookByBookKey('Bk');
-      expect(
-        rootRegistry.readPathNullable(row!.audioRoot),
-        '/new/audiobooks/h',
-      );
+      expect(rootRegistry.resolveNullable(row!.audioRoot), '/new/audiobooks/h');
       expect(row.audioPathsJson, '["/new/audiobooks/h/a.mp3"]');
       expect(
-        rootRegistry.readPathNullable(row.alignmentPath),
+        rootRegistry.resolveNullable(row.alignmentPath),
         '/new/audiobooks/h/align.srt',
       );
       expect(row.alignmentFormat, 'srt', reason: 'non-path column untouched');

@@ -910,7 +910,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   /// (BUG-513).
   Future<String?> _resolveCoverUrl(EpubBookShelfRow book) async {
     final List<String> candidates = coverCandidatePaths(
-      extractDir: rootRegistry.readPathOrEmpty(book.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(book.extractDir),
       coverPath: book.coverPath,
     );
     final String? direct = await resolveCoverUrlFor(
@@ -936,7 +936,7 @@ class ReaderFushiSource extends ReaderMediaSource {
     // isolate 的书架加载里，用同一解析的异步版（目录枚举 / 存在性探测走异步 IO），
     // 不在帧里同步 listSync。
     final String? resolved = await resolveBookCoverFilePathAsync(
-      extractDir: rootRegistry.readPathOrEmpty(book.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(book.extractDir),
       coverPath: book.coverPath,
     );
     if (resolved != null) {
@@ -1208,7 +1208,7 @@ class ReaderFushiSource extends ReaderMediaSource {
         // folder name may still be the legacy int id; the column is the truth).
         if (bookRow != null && !keepFiles) {
           await EpubStorage.deleteBookDir(
-            rootRegistry.readPathOrEmpty(bookRow.extractDir),
+            rootRegistry.localPathOrEmpty(bookRow.extractDir),
           );
         }
         // v155：条目附加图（横版背景 / logo）行已随 deleteEpubBook 同事务删，文件

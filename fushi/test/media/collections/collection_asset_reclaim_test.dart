@@ -97,7 +97,7 @@ void main() {
         reason: '同目录里其余合集的封面必须原样保留——这是删文件代码的第一红线',
       );
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getMediaCollectionById(bystander))!.coverPath,
         ),
         bystanderCover.path,
@@ -337,7 +337,7 @@ void main() {
 
       expect((await db.getMediaCollectionById(a))!.coverPath, isNull);
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getMediaCollectionById(b))!.coverPath,
         ),
         shared.path,

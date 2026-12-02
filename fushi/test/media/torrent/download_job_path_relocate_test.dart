@@ -100,7 +100,7 @@ Future<int> _seedJobFile(
 }
 
 Future<String?> _jobPath(FushiDatabase db, String jobId) async =>
-    rootRegistry.readPathNullable(
+    rootRegistry.resolveNullable(
       (await db.getVideoDownloadJobFiles(jobId)).single.finalAbsolutePath,
     );
 
@@ -189,7 +189,7 @@ void main() {
       expect(outcome.status, RelocateStatus.success);
       final String renamed = p.join(root, 'Show', 'Show - 01.mkv');
       final VideoBookRow book = await _book(db, 'video/ep01');
-      expect(rootRegistry.readPathNullable(book.videoPath), renamed);
+      expect(rootRegistry.resolveNullable(book.videoPath), renamed);
       expect(
         book.subtitleSource,
         p.join(root, 'Show', 'ep01.zh.srt'),
@@ -245,7 +245,7 @@ void main() {
 
       final VideoBookRow book = await _book(db, 'video/ep01');
       expect(
-        rootRegistry.readPathNullable(book.videoPath),
+        rootRegistry.resolveNullable(book.videoPath),
         p.join(moved, 'Show', 'ep01.mkv'),
       );
       expect(
@@ -272,7 +272,7 @@ void main() {
       );
       for (final String jobId in <String>['job-ep01', 'job-ep02']) {
         expect(
-          rootRegistry.readPathNullable(
+          rootRegistry.resolveNullable(
             (await db.getVideoDownloadJob(jobId))!.observedSavePath,
           ),
           expectedRemote,
@@ -280,7 +280,7 @@ void main() {
         );
       }
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getVideoDownloadJob('job-other'))!.observedSavePath,
         ),
         p.dirname(elsewhere),
@@ -361,7 +361,7 @@ void main() {
             'job-remote',
             'job-external',
           ])
-            id: rootRegistry.readPathNullable(
+            id: rootRegistry.resolveNullable(
               (await post.getVideoDownloadJob(id))!.observedSavePath,
             ),
           'remote': remote,
@@ -456,19 +456,19 @@ void main() {
                 row.jobId: row,
             };
         expect(
-          rootRegistry.readPathNullable(subs['job-in']!.finalPath),
+          rootRegistry.resolveNullable(subs['job-in']!.finalPath),
           p.setExtension(rebased, '.ja.srt'),
         );
         expect(
-          rootRegistry.readPathNullable(subs['job-in']!.stagedPath),
+          rootRegistry.resolveNullable(subs['job-in']!.stagedPath),
           p.setExtension(rebased, '.ja.srt'),
         );
         expect(
-          rootRegistry.readPathNullable(subs['job-out']!.finalPath),
+          rootRegistry.resolveNullable(subs['job-out']!.finalPath),
           outsideSub,
         );
         expect(
-          rootRegistry.readPathNullable(subs['job-out']!.stagedPath),
+          rootRegistry.resolveNullable(subs['job-out']!.stagedPath),
           outsideSub,
         );
       } finally {

@@ -169,13 +169,11 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
       watchAt[w.mediaKey] = w.lastActiveMs;
     }
   }
-  final Map<String, VideoFileSpecRow> specs = await videoFileSpecsByLocalPath(
-    db,
-    <String>[
-      for (final VideoBookRow v in watching)
-        rootRegistry.readPathOrEmpty(v.videoPath),
-    ],
-  );
+  final Map<String, VideoFileSpecRow> specs =
+      await videoFileSpecsByLocalPath(db, <String>[
+        for (final VideoBookRow v in watching)
+          rootRegistry.localPathOrEmpty(v.videoPath),
+      ]);
   return <CompanionContinueCandidate>[
     for (final VideoBookRow v in watching)
       CompanionContinueCandidate(
@@ -186,7 +184,7 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
             completed: false,
             positionMs: v.lastPositionMs,
             durationMs:
-                specs[rootRegistry.readPathOrEmpty(v.videoPath)]?.durationMs,
+                specs[rootRegistry.localPathOrEmpty(v.videoPath)]?.durationMs,
             currentEpisode: v.currentEpisode,
             playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
           ).fraction,
@@ -200,7 +198,7 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
         resolveCover: () async =>
             await dashboardVideoCoverPath(
               collectionCovers: const <String?>[],
-              ownCover: rootRegistry.readPathNullable(v.coverPath),
+              ownCover: rootRegistry.tryResolveNullable(v.coverPath),
               exists: (String path) => File(path).exists(),
             ) ??
             '',

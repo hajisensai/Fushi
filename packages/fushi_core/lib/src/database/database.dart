@@ -47,6 +47,7 @@ import 'music_video_match_cache_tables.dart';
 import '../prefs/pref_key.dart';
 import '../prefs/prefs_core.dart';
 import '../storage/root_registry.dart';
+import '../storage/storage_root_id.dart';
 import '../storage/stored_path.dart';
 import 'stored_path_rewrite.dart';
 import 'stored_path_roots.dart';

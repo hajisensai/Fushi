@@ -3534,7 +3534,11 @@ mixin _FushiDbVideoDomain
           ..write('\u0001')
           ..write(row.read(videoBooks.currentEpisode))
           ..write('\u0001')
-          ..write(row.read(videoBooks.playlistJson)?.hashCode)
+          ..write(
+            row
+                .readWithConverter<String?, String>(videoBooks.playlistJson)
+                ?.hashCode,
+          )
           ..write('\u0002');
       }
       return buffer.toString();

@@ -140,7 +140,7 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
       if (!isLocalFrameExtractableStoredVideo(_videoPathOf(row))) continue;
       final StoredPath? storedCover = _coverPathOf(row);
       if (storedCover == null) continue;
-      final String cover = rootRegistry.readPath(storedCover);
+      final String cover = rootRegistry.localPathOrEmpty(storedCover);
       final bool usable;
       if (names != null && names.contains(p.basename(cover))) {
         usable = true;
@@ -244,7 +244,7 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
     }
     return _signature(
       unit.uid,
-      await videoFileSignature(rootRegistry.readPath(row.videoPath!)),
+      await videoFileSignature(rootRegistry.localPathOrEmpty(row.videoPath!)),
     );
   }
 
@@ -291,7 +291,7 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
       return const EnrichmentOutcome.done(); // 空 / 流 URL / 播放列表清单：无本地帧可抽。
     }
     // 解析不了（盘没挂、宿主没有该根）时是逻辑路径文本，下面的签名按「文件不在」记失败。
-    final String path = rootRegistry.readPath(stored!);
+    final String path = rootRegistry.localPathOrEmpty(stored!);
     // 文件不在磁盘上（外接盘没挂、已被移走）：抽不出帧，而下面的抽帧整个 ffmpeg 子进程
     // 期间都占着进程级封面写锁（VideoCoverMutationGate），白等一个必然失败的抽帧会把同期
     // 的删除、手选封面、刮削一起堵在后面。判据必须在进闸门之前。
@@ -338,7 +338,7 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
           signature: await _signature(bookUid, await videoFileSignature(path)),
         );
       }
-      await _repo.updateCover(bookUid, extracted);
+      await _repo.updateCover(bookUid, rootRegistry.toStored(extracted));
       if (!await _commitAutoFrame(coverMetaStore, bookUid)) {
         return EnrichmentOutcome.failed(
           'provenance-commit-failed',
@@ -350,7 +350,8 @@ final class VideoCoverEnrichment implements EnrichmentHandler {
   }
 
   static Future<bool> _hasUsableCover(StoredPath? cover) async =>
-      cover != null && await File(rootRegistry.readPath(cover)).exists();
+      cover != null &&
+      await File(rootRegistry.localPathOrEmpty(cover)).exists();
 
   Future<bool> _commitAutoFrame(CoverMetaStore store, String bookUid) async {
     try {

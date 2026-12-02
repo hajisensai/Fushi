@@ -204,10 +204,10 @@ void main() {
 
     final MusicAlbumRow? album = await db.getMusicAlbum('asmr');
     expect(
-      rootRegistry.readPathNullable(album!.coverPath),
+      rootRegistry.resolveNullable(album!.coverPath),
       endsWith('dlsite_$_rj.jpg'),
     );
-    expect(File(rootRegistry.readPath(album.coverPath!)).existsSync(), isTrue);
+    expect(File(rootRegistry.resolve(album.coverPath!)).existsSync(), isTrue);
 
     // 再读缓存不发请求。
     requests.clear();
@@ -225,9 +225,7 @@ void main() {
     coverFails = false;
     await scraper().scrapeAlbum('asmr');
     expect(
-      rootRegistry.readPathNullable(
-        (await db.getMusicAlbum('asmr'))!.coverPath,
-      ),
+      rootRegistry.resolveNullable((await db.getMusicAlbum('asmr'))!.coverPath),
       endsWith('dlsite_$_rj.jpg'),
     );
   });
@@ -261,7 +259,7 @@ void main() {
       await scraper().scrapeAlbum('asmr');
       expect(await nsfw('asmr'), isTrue);
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getMusicAlbum('asmr'))!.coverPath,
         ),
         endsWith('dlsite_$_rj.jpg'),
@@ -400,7 +398,7 @@ void main() {
     expect(productHits.where((String w) => w == _rj).length, 1);
     for (final String uid in <String>['asmr', 'asmr-bonus']) {
       expect(
-        rootRegistry.readPathNullable((await db.getMusicAlbum(uid))!.coverPath),
+        rootRegistry.resolveNullable((await db.getMusicAlbum(uid))!.coverPath),
         endsWith('dlsite_$_rj.jpg'),
         reason: '$uid 没有自己的封面，补 DLsite 主图',
       );

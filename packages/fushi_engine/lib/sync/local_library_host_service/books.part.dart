@@ -317,7 +317,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
       final Directory tmpDir = await createScratchTemp('fushi_book_export');
       final File out = File(p.join(tmpDir.path, '${row.bookKey}.epub'));
       final bool ok = await repackageMangaBook(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         out.path,
       );
       if (!ok) {
@@ -352,7 +352,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     // EPUB 根目录的判定与打包在同一个后台 isolate 里（repackageExtractedEpub）：
     // 找不到根 = 没有可导出的 EPUB 树，与旧行为一致抛 StateError → 404。
     final bool ok = await repackageExtractedEpub(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
       out.path,
     );
     if (!ok) {
@@ -463,9 +463,9 @@ final class LocalBookLibraryHost extends _LibraryHostModule
       }
 
       // extractDir 磁盘目录：DB 删除后再清理（与 reader_fushi_source 同顺序）。
-      if (rootRegistry.readPathOrEmpty(row.extractDir).isNotEmpty) {
+      if (rootRegistry.localPathOrEmpty(row.extractDir).isNotEmpty) {
         final Directory dir = Directory(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
         );
         if (await dir.exists()) await dir.delete(recursive: true);
       }
@@ -596,7 +596,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     row ??= _findBookByTitleOrKey(await _db.getAllEpubBooks(), id);
     if (row == null) return null;
     return resolveEpubCoverFilePathAsync(
-      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       coverPath: row.coverPath,
     );
   }

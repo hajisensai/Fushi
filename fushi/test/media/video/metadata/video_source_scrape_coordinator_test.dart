@@ -673,7 +673,7 @@ void main() {
       );
       final VideoBookRow book = (await db.getVideoBookByBookUid('movie-book'))!;
       final File nfo = File(
-        p.setExtension(rootRegistry.readPathOrEmpty(book.videoPath), '.nfo'),
+        p.setExtension(rootRegistry.localPathOrEmpty(book.videoPath), '.nfo'),
       );
       await nfo.writeAsString('''
 <movie>
@@ -1661,7 +1661,7 @@ void main() {
     expect(wrong.succeededWorks, 1, reason: '${wrong.errors}');
     expect(await poster.readAsString(), 'IMG https://images.test/1.jpg');
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await db.getVideoBookByBookUid('liz'))?.coverPath,
       ),
       poster.path,
@@ -1680,7 +1680,7 @@ void main() {
     );
     expect(evicted, contains(poster.path));
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await db.getVideoBookByBookUid('liz'))?.coverPath,
       ),
       poster.path,

@@ -249,7 +249,7 @@ class LibraryCtlShelf {
         'members': members,
         'manualOrder': row.orderUpdatedAt > 0,
         if (row.coverPath != null)
-          'coverPath': rootRegistry.readPathNullable(row.coverPath),
+          'coverPath': rootRegistry.tryResolveNullable(row.coverPath),
       };
 
   /// 全部合集（按排序权重）。[containing] 非空时只列含这个条目的合集。

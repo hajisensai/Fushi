@@ -43,7 +43,7 @@ import 'package:fushi_engine/sync/pdf_sync_package.dart'
 final class HostBookProbeInput {
   HostBookProbeInput.fromRow(EpubBookRow row)
     : format = row.format,
-      extractDir = rootRegistry.readPathOrEmpty(row.extractDir),
+      extractDir = rootRegistry.localPathOrEmpty(row.extractDir),
       coverPath = row.coverPath,
       epubPath = row.epubPath,
       sourceMetadata = row.sourceMetadata;

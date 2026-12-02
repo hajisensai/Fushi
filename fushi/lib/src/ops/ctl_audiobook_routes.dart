@@ -390,7 +390,7 @@ class _AudiobookHandlers {
       throw const CtlFailure.rejected('SMIL / JSON 对齐自带时间锚点，不需要重新匹配');
     }
     final EpubBookRow? row = await _db.getEpubBook(bookKey);
-    if (row == null || rootRegistry.readPathOrEmpty(row.extractDir).isEmpty) {
+    if (row == null || rootRegistry.localPathOrEmpty(row.extractDir).isEmpty) {
       throw const CtlFailure.rejected('这本有声书没有绑定正文，无法重新匹配');
     }
     final int? window = call.optInt('window');

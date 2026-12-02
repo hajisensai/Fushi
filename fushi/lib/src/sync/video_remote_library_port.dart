@@ -77,7 +77,7 @@ Future<List<VideoRemoteLibraryItem>> listVideoRemoteLibrary(
             collectionNames[primary[MediaKind.video.compositeKey(row.bookUid)]],
         positionMs: row.lastPositionMs,
         lastPlayedAt: row.lastPlayedAt,
-        coverPath: rootRegistry.readPathNullable(row.coverPath),
+        coverPath: rootRegistry.tryResolveNullable(row.coverPath),
       ),
   ];
 }
@@ -109,12 +109,12 @@ Future<void> _open({
   if (row == null) throw const VideoRemoteException(404, 'video_missing');
   // 原盘会话只对原盘标题有意义；普通视频按 `discMenu` 打开是调用方的错。
   if (discMenu &&
-      discRootForMemberPath(rootRegistry.readPathOrEmpty(row.videoPath)) ==
+      discRootForMemberPath(rootRegistry.localPathOrEmpty(row.videoPath)) ==
           null) {
     throw const VideoRemoteException(409, 'not_a_disc');
   }
   if (await isLocalVideoResourceMissing(
-    rootRegistry.readPathNullable(row.videoPath),
+    rootRegistry.tryResolveNullable(row.videoPath),
   )) {
     throw const VideoRemoteException(404, 'video_missing');
   }

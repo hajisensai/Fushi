@@ -136,9 +136,9 @@ VideoSeriesMetaPlan videoSeriesMetaPlan(VideoSeriesMetaInput input) {
   }) => <String>[
     for (final MediaImageRow row in mediaImages)
       if (row.kind == kind.dbValue &&
-          rootRegistry.readPath(row.path).isNotEmpty &&
+          rootRegistry.localPathOrEmpty(row.path).isNotEmpty &&
           (where == null || where(row)))
-        rootRegistry.readPath(row.path),
+        rootRegistry.localPathOrEmpty(row.path),
   ];
   List<({String? localPath, String remoteUrl})> workRows(
     List<String> kinds, {
@@ -148,7 +148,7 @@ VideoSeriesMetaPlan videoSeriesMetaPlan(VideoSeriesMetaInput input) {
       for (final VideoMetadataImageRow row in orderedWork)
         if (row.kind == kind && (where?.call(row) ?? true))
           (
-            localPath: rootRegistry.readPathNullable(row.localPath),
+            localPath: rootRegistry.tryResolveNullable(row.localPath),
             remoteUrl: row.remoteUrl,
           ),
   ];

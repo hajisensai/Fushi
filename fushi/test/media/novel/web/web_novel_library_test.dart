@@ -227,7 +227,7 @@ void main() {
   );
 
   String chapterText(EpubBookRow row, int index) => lnReaderOnlineChapterFile(
-    rootRegistry.readPathOrEmpty(row.extractDir),
+    rootRegistry.localPathOrEmpty(row.extractDir),
     index,
   ).readAsStringSync();
 
@@ -253,7 +253,7 @@ void main() {
     // 书名取作品名，dc:identifier 是作品身份。
     final String opf = File(
       p.join(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         'OEBPS',
         'content.opf',
       ),
@@ -317,12 +317,12 @@ void main() {
       library: lib,
       fetcher: fetcher,
       bookKey: bookKey,
-      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     );
     final String placeholder = lnReaderOnlineChapterFile(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
       1,
     ).path;
     expect(loader.chapterIndexForFile(placeholder), 1);
@@ -380,7 +380,7 @@ void main() {
     // 会话内续挂出来的目录三件套 == 整本重建装出来的（除 OPF 修改时间）：
     // 刚取回那一章的目录标题已从占位标题换成章名，新占位在末尾。
     String package(String name) => File(
-      p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'OEBPS', name),
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'OEBPS', name),
     ).readAsStringSync();
     String withoutModified(String opf) => opf.replaceFirst(
       RegExp(r'<meta property="dcterms:modified">[^<]*</meta>'),
@@ -444,12 +444,12 @@ void main() {
           library: lib,
           fetcher: fetcher,
           bookKey: bookKey,
-          extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+          extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
           pendingText: pending,
           nextChapterTitle: nextTitle,
         ).ensureLoaded(
           lnReaderOnlineChapterFile(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             1,
           ).path,
         );
@@ -460,14 +460,14 @@ void main() {
     expect(loaded?.grownSpineCharacters, isNull);
     expect(
       lnReaderOnlineChapterFile(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         2,
       ).existsSync(),
       isFalse,
     );
     final String nav = File(
       p.join(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         'OEBPS',
         'nav.xhtml',
       ),
@@ -495,7 +495,7 @@ void main() {
       ),
     });
     final String placeholder = lnReaderOnlineChapterFile(
-      rootRegistry.readPathOrEmpty(before.extractDir),
+      rootRegistry.localPathOrEmpty(before.extractDir),
       1,
     ).path;
     final OnlineNovelChapterLoaded? first = await WebNovelChapterLoader(
@@ -503,7 +503,7 @@ void main() {
       library: lib,
       fetcher: fetcherFor(),
       bookKey: bookKey,
-      extractDir: rootRegistry.readPathOrEmpty(before.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(before.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     ).ensureLoaded(placeholder);
@@ -539,7 +539,7 @@ void main() {
       library: lib,
       fetcher: fetcher,
       bookKey: bookKey,
-      extractDir: rootRegistry.readPathOrEmpty(stale.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(stale.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     ).ensureLoaded(placeholder);
@@ -584,7 +584,7 @@ void main() {
       library: lib,
       fetcher: fetcher,
       bookKey: bookKey,
-      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     );
@@ -592,7 +592,7 @@ void main() {
     expect(
       await loader.ensureLoaded(
         lnReaderOnlineChapterFile(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           0,
         ).path,
       ),
@@ -621,12 +621,12 @@ void main() {
         ),
       }),
       bookKey: bookKey,
-      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     );
     final String placeholder = lnReaderOnlineChapterFile(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
       1,
     ).path;
     await expectLater(
@@ -690,7 +690,7 @@ void main() {
     final EpubBookRow row = (await db.getEpubBook(bookKey))!;
     // 第 1 章里放两张没取到的图：一张带引用页（新占位），一张没有（兜底用章节页）。
     final File file = lnReaderOnlineChapterFile(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
       0,
     );
     const String withReferer = 'https://img.example/a.png';
@@ -722,7 +722,7 @@ void main() {
       library: lib,
       fetcher: fetcher,
       bookKey: bookKey,
-      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     );
@@ -753,7 +753,7 @@ void main() {
     expect(xhtml, isNot(contains(kLnReaderMissingImageAttribute)));
     expect(
       File(
-        p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'OEBPS', name),
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'OEBPS', name),
       ).readAsBytesSync(),
       _png,
     );
@@ -772,7 +772,7 @@ void main() {
     );
     final EpubBookRow row = (await db.getEpubBook(bookKey))!;
     final File file = lnReaderOnlineChapterFile(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
       0,
     );
     const String imageUrl = 'https://img.example/a.png';
@@ -793,7 +793,7 @@ void main() {
       library: lib,
       fetcher: _FakeFetcher(<String, WebNovelFetchedPage>{}),
       bookKey: bookKey,
-      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       pendingText: pending,
       nextChapterTitle: nextTitle,
     );
@@ -841,7 +841,7 @@ void main() {
     expect(
       webNovelChapterLoaderFor(
         row: row,
-        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+        extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
         database: db,
         pendingText: pending,
         nextChapterTitle: nextTitle,
@@ -854,7 +854,7 @@ void main() {
     expect(
       webNovelChapterLoaderFor(
         row: plain,
-        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+        extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
         database: db,
         pendingText: pending,
         nextChapterTitle: nextTitle,
@@ -897,12 +897,12 @@ void main() {
             ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
           }),
           bookKey: bookKey,
-          extractDir: rootRegistry.readPathOrEmpty(before.extractDir),
+          extractDir: rootRegistry.localPathOrEmpty(before.extractDir),
           pendingText: pending,
           nextChapterTitle: nextTitle,
         ).ensureLoaded(
           lnReaderOnlineChapterFile(
-            rootRegistry.readPathOrEmpty(before.extractDir),
+            rootRegistry.localPathOrEmpty(before.extractDir),
             1,
           ).path,
         );
@@ -962,12 +962,12 @@ void main() {
             ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
           }),
           bookKey: bookKey,
-          extractDir: rootRegistry.readPathOrEmpty(before.extractDir),
+          extractDir: rootRegistry.localPathOrEmpty(before.extractDir),
           pendingText: pending,
           nextChapterTitle: nextTitle,
         ).ensureLoaded(
           lnReaderOnlineChapterFile(
-            rootRegistry.readPathOrEmpty(before.extractDir),
+            rootRegistry.localPathOrEmpty(before.extractDir),
             1,
           ).path,
         );
@@ -1010,7 +1010,7 @@ void main() {
     EpubBookRow row = (await db.getEpubBook(bookKey))!;
     // 书行换成真实导入口径的 chaptersJson（测试的假重建不数字数）。
     final RebuiltEpubTree reparsed = await EpubImporter.reparseExtractedBook(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
     );
     await db.updateEpubBookMihonState(
       bookKey,
@@ -1026,7 +1026,7 @@ void main() {
     expect(firstCount, greaterThan(100));
     // 第 1 章的文件被改大、书行没变：追章后它的字数仍是书行里的，说明没被重读。
     final File first = lnReaderOnlineChapterFile(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
       0,
     );
     first.writeAsStringSync(
@@ -1044,12 +1044,12 @@ void main() {
             ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
           }),
           bookKey: bookKey,
-          extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+          extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
           pendingText: pending,
           nextChapterTitle: nextTitle,
         ).ensureLoaded(
           lnReaderOnlineChapterFile(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             1,
           ).path,
         );

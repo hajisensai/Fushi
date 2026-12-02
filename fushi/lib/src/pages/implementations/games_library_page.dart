@@ -2160,7 +2160,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     MediaCollectionRow collection,
   ) {
     final List<String?> candidates = <String?>[
-      rootRegistry.readPathNullable(collection.coverPath),
+      rootRegistry.tryResolveNullable(collection.coverPath),
       for (final CollectionOrderingItem<GalgameEntry> it in group.items)
         it.payload.coverPath,
     ];
@@ -2223,7 +2223,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       for (final CollectionOrderingItem<GalgameEntry> it in group.items)
         it.payload,
     ];
-    final String? own = rootRegistry.readPathNullable(collection.coverPath);
+    final String? own = rootRegistry.tryResolveNullable(collection.coverPath);
     final bool hasOwnCover =
         own != null && own.isNotEmpty && File(own).existsSync();
     // NSFW 逐张判定（拍板台 w04vrhUAaX）：合集自设封面按合集，成员封面按成员
@@ -2840,7 +2840,7 @@ class GameItemScrapeArt {
               .where(
                 (ItemImageRow r) =>
                     r.mediaType == game &&
-                    rootRegistry.readPath(r.path).isNotEmpty,
+                    rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
               )
               .toList()
             ..sort(
@@ -2850,8 +2850,8 @@ class GameItemScrapeArt {
       final Map<String, String> out = <String, String>{};
       for (final ItemImageRow row in rows) {
         if (out.containsKey(row.entryKey)) continue;
-        if (await File(rootRegistry.readPath(row.path)).exists()) {
-          out[row.entryKey] = rootRegistry.readPath(row.path);
+        if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+          out[row.entryKey] = rootRegistry.localPathOrEmpty(row.path);
         }
       }
       return out;
@@ -2901,7 +2901,7 @@ Future<Map<int, String>> _firstExistingGameCollectionImages(
           .where(
             (MediaImageRow r) =>
                 collectionIds.contains(r.collectionId) &&
-                rootRegistry.readPath(r.path).isNotEmpty,
+                rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
           )
           .toList()
         ..sort(
@@ -2912,8 +2912,8 @@ Future<Map<int, String>> _firstExistingGameCollectionImages(
   for (final MediaImageRow row in rows) {
     final int cid = row.collectionId!;
     if (out.containsKey(cid)) continue;
-    if (await File(rootRegistry.readPath(row.path)).exists()) {
-      out[cid] = rootRegistry.readPath(row.path);
+    if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+      out[cid] = rootRegistry.localPathOrEmpty(row.path);
     }
   }
   return out;

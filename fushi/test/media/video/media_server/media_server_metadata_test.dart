@@ -232,7 +232,7 @@ void main() {
         .getVideoMetadataImages(episodeId: e2.id);
     expect(still.single.kind, VideoMetadataImageKind.thumb.name);
     expect(
-      File(rootRegistry.readPath(still.single.localPath!)).existsSync(),
+      File(rootRegistry.resolve(still.single.localPath!)).existsSync(),
       isTrue,
     );
 
@@ -249,7 +249,7 @@ void main() {
       ...still,
     ]) {
       expect(row.remoteUrl, isNot(contains('SECRET')));
-      expect(File(rootRegistry.readPath(row.localPath!)).existsSync(), isTrue);
+      expect(File(rootRegistry.resolve(row.localPath!)).existsSync(), isTrue);
     }
 
     // 旧投影（合集资料行）同一份：首页 / 侧栏速览吃它。

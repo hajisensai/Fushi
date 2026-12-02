@@ -151,7 +151,7 @@ void main() {
     Future<String> extractDirInDb() async {
       final FushiDatabase db = FushiDatabase.forTestingDirectory(support.path);
       try {
-        return rootRegistry.readPathOrEmpty(
+        return rootRegistry.localPathOrEmpty(
           (await db.getAllEpubBooks()).single.extractDir,
         );
       } finally {

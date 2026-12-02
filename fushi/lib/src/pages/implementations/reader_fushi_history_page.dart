@@ -1899,7 +1899,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             .where(
               (MediaImageRow r) =>
                   collectionIds.contains(r.collectionId) &&
-                  rootRegistry.readPath(r.path).isNotEmpty,
+                  rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
             )
             .toList()
           ..sort(
@@ -1910,8 +1910,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     for (final MediaImageRow row in rows) {
       final int cid = row.collectionId!;
       if (out.containsKey(cid)) continue;
-      if (await File(rootRegistry.readPath(row.path)).exists()) {
-        out[cid] = rootRegistry.readPath(row.path);
+      if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+        out[cid] = rootRegistry.localPathOrEmpty(row.path);
       }
     }
     return out;
@@ -1932,7 +1932,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             .where(
               (ItemImageRow r) =>
                   _isShelfItemKind(r.mediaType) &&
-                  rootRegistry.readPath(r.path).isNotEmpty,
+                  rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
             )
             .toList()
           ..sort(
@@ -1943,8 +1943,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     for (final ItemImageRow row in rows) {
       final String key = '${row.mediaType}|${row.entryKey}';
       if (out.containsKey(key)) continue;
-      if (await File(rootRegistry.readPath(row.path)).exists()) {
-        out[key] = rootRegistry.readPath(row.path);
+      if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
+        out[key] = rootRegistry.localPathOrEmpty(row.path);
       }
     }
     return out;
@@ -3621,7 +3621,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final int? frontIndex;
     final Widget front;
     final MediaCollectionRow? collection = group.collection;
-    final String? own = rootRegistry.readPathNullable(collection?.coverPath);
+    final String? own = rootRegistry.tryResolveNullable(collection?.coverPath);
     if (own != null && own.isNotEmpty && File(own).existsSync()) {
       frontIndex = null;
       front = MediaNsfwCover(
@@ -3804,7 +3804,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   Future<ImageProvider?> _collectionMenuCoverImage(
     MediaCollectionRow collection,
   ) async {
-    final String? own = rootRegistry.readPathNullable(collection.coverPath);
+    final String? own = rootRegistry.tryResolveNullable(collection.coverPath);
     if (own != null && own.isNotEmpty && File(own).existsSync()) {
       return resizedFileImage(File(own));
     }

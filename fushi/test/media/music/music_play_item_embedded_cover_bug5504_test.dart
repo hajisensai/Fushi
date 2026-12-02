@@ -112,7 +112,7 @@ void main() {
           album: album,
           pathByUid: <String, String>{
             for (final MusicTrackRow t in tracks)
-              t.trackUid: rootRegistry.readPath(t.path),
+              t.trackUid: rootRegistry.resolve(t.path),
           },
         ).embeddedFromPath,
         item.embeddedCoverPath,

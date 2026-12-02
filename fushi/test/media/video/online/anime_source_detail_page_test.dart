@@ -463,9 +463,8 @@ void main() {
       expect(rows.length, 2);
       expect(
         rows.every(
-          (VideoBookRow r) => isAnimeSourceVideoPath(
-            rootRegistry.readPathNullable(r.videoPath),
-          ),
+          (VideoBookRow r) =>
+              isAnimeSourceVideoPath(rootRegistry.resolveNullable(r.videoPath)),
         ),
         isTrue,
       );
@@ -508,7 +507,7 @@ void main() {
           for (final VideoBookRow row in (await tester.runAsync(
             database.allVideoBooks,
           ))!)
-            row.bookUid: rootRegistry.readPathOrEmpty(row.videoPath),
+            row.bookUid: rootRegistry.localPathOrEmpty(row.videoPath),
         };
 
     testWidgets('a work with some episodes in the library and a new one '

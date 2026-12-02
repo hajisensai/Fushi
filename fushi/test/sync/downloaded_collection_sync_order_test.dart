@@ -343,7 +343,7 @@ void main() {
       for (final MediaCollectionItemRow item in await d.db.getCollectionItems(
         collectionId,
       ))
-        rootRegistry.readPathOrEmpty(
+        rootRegistry.localPathOrEmpty(
           (await d.db.getVideoBookByBookUid(item.entryKey))!.videoPath,
         ),
     ];

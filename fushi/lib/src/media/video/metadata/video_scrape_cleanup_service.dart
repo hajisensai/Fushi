@@ -331,7 +331,7 @@ class VideoScrapeCleanupService {
       // 也不能按旧 SHA 删除其当前文件。
       for (final MediaImageRow image in mediaImages)
         if (image.sourceUrl == null)
-          _pathKey(rootRegistry.readPath(image.path)),
+          _pathKey(rootRegistry.localPathOrEmpty(image.path)),
     };
     final _ArtifactCleanupSummary artifactSummary =
         await _deleteGeneratedArtifacts(
@@ -422,7 +422,7 @@ class VideoScrapeCleanupService {
     final Set<int> protectedArtifactIds = <int>{};
     for (final VideoSidecarArtifactRow artifact in artifacts) {
       final String target = p.normalize(
-        p.absolute(rootRegistry.readPath(artifact.path)),
+        p.absolute(rootRegistry.localPathOrEmpty(artifact.path)),
       );
       final String pathKey = _pathKey(target);
       final int? sourceId = artifact.sourceId;
@@ -649,7 +649,7 @@ class VideoScrapeCleanupService {
     for (final String bookUid in coverMeta.keys.toList(growable: false)) {
       CoverMeta meta = coverMeta[bookUid]!;
       final VideoBookRow? book = booksByUid[bookUid];
-      final String? path = rootRegistry.readPathNullable(book?.coverPath);
+      final String? path = rootRegistry.tryResolveNullable(book?.coverPath);
       if (path != null &&
           path.isNotEmpty &&
           (meta.origin == CoverOrigin.autoScraped ||
@@ -1151,8 +1151,8 @@ class VideoScrapeCleanupService {
   static Set<String> _mediaPathKeys(Iterable<VideoBookRow> books) {
     final Set<String> result = <String>{};
     for (final VideoBookRow book in books) {
-      if (!_isRemotePath(rootRegistry.readPathOrEmpty(book.videoPath))) {
-        result.add(_pathKey(rootRegistry.readPathOrEmpty(book.videoPath)));
+      if (!_isRemotePath(rootRegistry.localPathOrEmpty(book.videoPath))) {
+        result.add(_pathKey(rootRegistry.localPathOrEmpty(book.videoPath)));
       }
       final String? playlistJson = book.playlistJson;
       if (playlistJson == null || playlistJson.isEmpty) continue;
@@ -1182,7 +1182,7 @@ class VideoScrapeCleanupService {
 
   /// [_pathKey] 的库内形态版（解析成本机路径后同一口径）。
   static String _storedPathKey(StoredPath value) =>
-      _pathKey(rootRegistry.readPath(value));
+      _pathKey(rootRegistry.localPathOrEmpty(value));
 
   static String _pathKey(String value) {
     final String normalized = p.normalize(p.absolute(value));

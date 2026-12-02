@@ -142,12 +142,12 @@ void main() {
 
       await repo.updateLocalMediaPaths(
         'video/relocated',
-        videoPath: '/new/movie.mp4',
+        videoPath: rootRegistry.toStored('/new/movie.mp4'),
         subtitleSource: '/new/movie.srt',
       );
 
       final VideoBookRow row = (await repo.getByBookUid('video/relocated'))!;
-      expect(rootRegistry.readPathNullable(row.videoPath), '/new/movie.mp4');
+      expect(rootRegistry.resolveNullable(row.videoPath), '/new/movie.mp4');
       expect(row.subtitleSource, '/new/movie.srt');
       expect(row.title, 'Relocated');
       expect(row.lastPositionMs, 1234);
@@ -173,11 +173,11 @@ void main() {
     // Everything else must survive so playback resumes with prior state.
     await repo.updateLocalMediaPaths(
       'video/relink',
-      videoPath: '/new/real/movie.mp4',
+      videoPath: rootRegistry.toStored('/new/real/movie.mp4'),
     );
 
     final VideoBookRow row = (await repo.getByBookUid('video/relink'))!;
-    expect(rootRegistry.readPathNullable(row.videoPath), '/new/real/movie.mp4');
+    expect(rootRegistry.resolveNullable(row.videoPath), '/new/real/movie.mp4');
     expect(row.subtitleSource, '/keep/movie.srt');
     expect(row.lastPositionMs, 4321);
     expect(row.title, 'Relink');
@@ -737,7 +737,7 @@ void main() {
 
     // 其它列不被改名波及（只动 title）。
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await repo.getByBookUid('video/rename'))!.videoPath,
       ),
       '/e0.mkv',
@@ -840,7 +840,10 @@ void main() {
         VideoScrapeOperationGate.tryEnterMaintenance()!;
     try {
       await expectLater(
-        repo.updateCover('video/cover-gate', '/must-not-be-written.jpg'),
+        repo.updateCover(
+          'video/cover-gate',
+          rootRegistry.toStored('/must-not-be-written.jpg'),
+        ),
         throwsA(isA<VideoScrapeMaintenanceActiveError>()),
       );
     } finally {

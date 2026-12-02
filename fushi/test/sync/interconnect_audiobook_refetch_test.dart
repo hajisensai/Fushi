@@ -282,7 +282,7 @@ void main() {
     ]);
     final SrtBookRow srt = (await clientDb.getSrtBookByBookKey(_bookKey))!;
     expect(
-      File(rootRegistry.readPathOrEmpty(srt.srtPath)).readAsStringSync(),
+      File(rootRegistry.localPathOrEmpty(srt.srtPath)).readAsStringSync(),
       contains('とんと見当がつかぬ'),
     );
     final AudiobookRow after = (await clientDb.getAudiobookByBookKey(
@@ -290,7 +290,7 @@ void main() {
     ))!;
     expect(
       File(
-        rootRegistry.readPathOrEmpty(after.alignmentPath),
+        rootRegistry.localPathOrEmpty(after.alignmentPath),
       ).readAsStringSync(),
       contains('とんと見当がつかぬ'),
     );
@@ -299,7 +299,7 @@ void main() {
     expect(
       File(
         p.setExtension(
-          rootRegistry.readPathOrEmpty(srt.srtPath),
+          rootRegistry.localPathOrEmpty(srt.srtPath),
           '.tokens.jsonl',
         ),
       ).existsSync(),
@@ -328,7 +328,7 @@ void main() {
     final SrtBookRow first = (await clientDb.getSrtBookByBookKey(_bookKey))!;
     final File sidecar = File(
       p.setExtension(
-        rootRegistry.readPathOrEmpty(first.srtPath),
+        rootRegistry.localPathOrEmpty(first.srtPath),
         '.tokens.jsonl',
       ),
     );
@@ -349,13 +349,13 @@ void main() {
       _bookKey,
     ))!;
     expect(
-      File(rootRegistry.readPathOrEmpty(refreshed.srtPath)).readAsStringSync(),
+      File(rootRegistry.localPathOrEmpty(refreshed.srtPath)).readAsStringSync(),
       contains('！'),
     );
     expect(
       File(
         p.setExtension(
-          rootRegistry.readPathOrEmpty(refreshed.srtPath),
+          rootRegistry.localPathOrEmpty(refreshed.srtPath),
           '.tokens.jsonl',
         ),
       ).existsSync(),
@@ -372,7 +372,7 @@ void main() {
     expect(
       File(
         p.setExtension(
-          rootRegistry.readPathOrEmpty(redownloaded.srtPath),
+          rootRegistry.localPathOrEmpty(redownloaded.srtPath),
           '.tokens.jsonl',
         ),
       ).existsSync(),
@@ -557,7 +557,7 @@ void main() {
         reason: '纯字幕书不能被导入成配对书',
       );
       expect(
-        File(rootRegistry.readPathOrEmpty(after.srtPath)).readAsStringSync(),
+        File(rootRegistry.localPathOrEmpty(after.srtPath)).readAsStringSync(),
         contains('三行目'),
       );
       expect(after.audioPathsJson, before.audioPathsJson);

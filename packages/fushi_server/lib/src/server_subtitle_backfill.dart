@@ -155,13 +155,15 @@ class ServerSubtitleBackfill {
     final Set<String> downloaded = <String>{
       for (final VideoDownloadJobFileRow row
           in await db.getImportedVideoDownloadJobFiles())
-        normalizeVideoPath(rootRegistry.readPath(row.finalAbsolutePath!)),
+        normalizeVideoPath(
+          rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+        ),
     };
     return notice.work.members.any(
       (VideoBookRow book) =>
-          rootRegistry.readPathOrEmpty(book.videoPath).trim().isNotEmpty &&
+          rootRegistry.localPathOrEmpty(book.videoPath).trim().isNotEmpty &&
           downloaded.contains(
-            normalizeVideoPath(rootRegistry.readPathOrEmpty(book.videoPath)),
+            normalizeVideoPath(rootRegistry.localPathOrEmpty(book.videoPath)),
           ),
     );
   }

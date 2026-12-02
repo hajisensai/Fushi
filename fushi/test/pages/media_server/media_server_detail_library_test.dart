@@ -131,7 +131,7 @@ void main() {
     expect(
       rows.every(
         (VideoBookRow r) =>
-            isMediaServerVideoPath(rootRegistry.readPathNullable(r.videoPath)),
+            isMediaServerVideoPath(rootRegistry.resolveNullable(r.videoPath)),
       ),
       isTrue,
     );

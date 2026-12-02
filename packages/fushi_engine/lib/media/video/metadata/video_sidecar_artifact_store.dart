@@ -91,7 +91,7 @@ class DatabaseSidecarArtifactStore implements SidecarArtifactHashStore {
         );
     if (row == null || row.sourceId != sourceId) return null;
     return SidecarArtifactRecord(
-      path: rootRegistry.readPath(row.path),
+      path: rootRegistry.localPathOrEmpty(row.path),
       sha256: row.sha256,
       generatorVersion: row.generatorVersion,
       writtenAt: DateTime.fromMillisecondsSinceEpoch(

@@ -232,7 +232,7 @@ class AnidbFileIdentityDatabaseStore implements AnidbFileIdentityStore {
               fileState: row.fileState,
               animeType: row.animeType,
             ),
-      filePath: rootRegistry.readPathNullable(row.filePath),
+      filePath: rootRegistry.tryResolveNullable(row.filePath),
       fileModifiedAt: row.fileModifiedAt == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(row.fileModifiedAt!),

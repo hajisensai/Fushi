@@ -274,7 +274,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
       final AudiobookRow? ab = await _db.getAudiobookByBookKey(bookKey);
       if (ab != null) {
         // 先取 audioRoot，再删 DB 行（磁盘清理在 DB 删除后，同 deleteBook 顺序）。
-        final String? audioRoot = rootRegistry.readPathNullable(ab.audioRoot);
+        final String? audioRoot = rootRegistry.tryResolveNullable(ab.audioRoot);
 
         // 删除 SrtBooks 行（按 bookKey），其关联的 SrtBook 级别 audioCues 由事务处理。
         // getSrtBookByBookKey 先拿 uid，再用 deleteSrtBookByUid 级联删 audioCue 行。
@@ -299,7 +299,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
       // （级联 uid 命名空间的 audioCues）+ 其持久音频目录。
       final SrtBookRow? srt = await _db.getSrtBookByUid(bookKey);
       if (srt == null) return; // 幂等：都不存在则静默跳过
-      final String? audioRoot = rootRegistry.readPathNullable(srt.audioRoot);
+      final String? audioRoot = rootRegistry.tryResolveNullable(srt.audioRoot);
       // srtbook 墓碑只对 standalone 行写（bookKey 为空，身份 = uid），与
       // SrtBookRepository.delete / _collectPresentDeletionKeys 同一判据。
       if (await _db.deleteSrtBookByUid(srt.uid) > 0 && srt.bookKey.isEmpty) {

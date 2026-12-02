@@ -1644,7 +1644,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
       for (final VideoBookRow row in members) {
         if (row.bookUid == _activeBookUid ||
             (playingPath != null &&
-                rootRegistry.readPathNullable(row.videoPath) == playingPath)) {
+                rootRegistry.tryResolveNullable(row.videoPath) ==
+                    playingPath)) {
           playing = row;
           break;
         }

@@ -15,13 +15,13 @@ MusicCoverSource musicCoverSourceOf({
   MusicAlbumRow? album,
   String? albumEmbeddedPath,
 }) {
-  final String? dirCover = rootRegistry.readPathNullable(album?.coverPath);
+  final String? dirCover = rootRegistry.tryResolveNullable(album?.coverPath);
   return (
     coverPath: dirCover == null || dirCover.isEmpty ? null : dirCover,
     embeddedFromPath:
         albumEmbeddedPath ??
         (track != null && track.hasEmbeddedCover
-            ? rootRegistry.readPath(track.path)
+            ? rootRegistry.localPathOrEmpty(track.path)
             : null),
   );
 }
@@ -33,7 +33,7 @@ Future<String?> musicAlbumEmbeddedCoverPath(
 ) async {
   final String? uid = album?.coverTrackUid;
   if (uid == null) return null;
-  return rootRegistry.readPathNullable((await db.getMusicTrack(uid))?.path);
+  return rootRegistry.tryResolveNullable((await db.getMusicTrack(uid))?.path);
 }
 
 /// 查库版：[track] 与它的 [album]（专辑页只给 [album]）。

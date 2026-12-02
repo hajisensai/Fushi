@@ -184,10 +184,10 @@ void main() {
         expect(row1.serverKind, 'jellyfin');
         final MusicServerDownloadSidecar? sidecar1 =
             await readMusicServerDownloadLoudness(
-              rootRegistry.readPath(row1.filePath),
+              rootRegistry.resolve(row1.filePath),
             );
         debugPrint(
-          '[srv-offline] downloaded ${p(rootRegistry.readPath(row1.filePath))} sidecar: '
+          '[srv-offline] downloaded ${p(rootRegistry.resolve(row1.filePath))} sidecar: '
           'server=${sidecar1?.server} measured=${sidecar1?.measured}',
         );
         expect(sidecar1?.server, isNull);
@@ -203,7 +203,7 @@ void main() {
           lib1,
           server: (await musicServerBindingLoader!())[browser.serverId],
         )!;
-        expect(copy1.path, rootRegistry.readPathNullable(row1.filePath));
+        expect(copy1.path, rootRegistry.resolveNullable(row1.filePath));
         final double gain1 = await _playAndReadGain(tester, app, copy1);
         debugPrint(
           '[srv-offline] local copy play: volume-gain=$gain1 dB '

@@ -51,10 +51,12 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   // 网络只存凭据引用键，密码本体 M3 才落）。
 
   /// 插入一条来源，返回自增 id。返回时根注册表已登记这条来源（本地来源的根），紧接着
-  /// 写进来的来源下的路径就是 `fushi-src://<id>/…`。
+  /// 写进来的来源下的路径就是 `fushi-src://<id>/…`；库里此前判给别处、本机上落在它根下的
+  /// 值同一事务里改判到它名下（[adoptStoredPathsIntoSource]）。
   Future<int> insertMediaSource(MediaSourcesCompanion source) => transaction(
     () async {
       final int id = await into(mediaSources).insert(source);
+      await adoptStoredPathsIntoSource(this as FushiDatabase, id);
       await (this as FushiDatabase)._noteDefinedRootsChanged(bumpVersion: true);
       return id;
     },

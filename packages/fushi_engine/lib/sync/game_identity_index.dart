@@ -86,7 +86,7 @@ class GameIdentityIndex {
       }
     }
     final String exe = rootRegistry
-        .readPathOrEmpty(game.exePath)
+        .localPathOrEmpty(game.exePath)
         .trim()
         .replaceAll(r'\', '/')
         .toLowerCase();
@@ -99,7 +99,7 @@ class GameIdentityIndex {
     }
     if (!_isDefaultExeName(
       game.name,
-      rootRegistry.readPathOrEmpty(game.exePath),
+      rootRegistry.localPathOrEmpty(game.exePath),
     )) {
       add(_titleKey(game.name));
     }

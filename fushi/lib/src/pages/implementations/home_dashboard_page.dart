@@ -1486,7 +1486,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         await videoFileSpecsByLocalPath(db, <String>[
           for (final VideoBookRow v in videos)
             if (v.lastPositionMs > 0 && v.completedAt == null)
-              rootRegistry.readPathOrEmpty(v.videoPath),
+              rootRegistry.localPathOrEmpty(v.videoPath),
         ]);
     final Map<String, int> durationByPath = <String, int>{
       for (final MapEntry<String, VideoFileSpecRow> e in specs.entries)
@@ -2737,9 +2737,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           ? const <String>[]
           : _collectionCoverById[cid] ?? const <String>[];
       final Set<String> present = await existing(<String?>[
-        for (final MediaImageRow row in images) rootRegistry.readPath(row.path),
+        for (final MediaImageRow row in images)
+          rootRegistry.localPathOrEmpty(row.path),
         for (final VideoMetadataImageRow row in workImages)
-          rootRegistry.readPathNullable(row.localPath),
+          rootRegistry.tryResolveNullable(row.localPath),
         ...ownCovers,
       ]);
       final ImageProvider? Function(String? path) local = fileOf(present);
@@ -2810,7 +2811,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
               (
                 kind: r.kind,
                 position: r.position,
-                path: rootRegistry.readPath(r.path),
+                path: rootRegistry.localPathOrEmpty(r.path),
               ),
           ]);
       final FushiSeriesMeta? own = collectionSeriesMeta(
@@ -2830,7 +2831,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             (
               kind: r.kind,
               position: r.position,
-              path: rootRegistry.readPath(r.path),
+              path: rootRegistry.localPathOrEmpty(r.path),
             ),
         ]);
     return itemSeriesMeta(
@@ -4078,7 +4079,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       completed: v.completedAt != null,
       positionMs: v.lastPositionMs,
       durationMs:
-          _videoDurationMsByPath[rootRegistry.readPathOrEmpty(v.videoPath)],
+          _videoDurationMsByPath[rootRegistry.localPathOrEmpty(v.videoPath)],
       currentEpisode: v.currentEpisode,
       playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
       collectionEpisode: collectionEpisode,
@@ -4401,7 +4402,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final String cacheKey = '${cid ?? ''}|${video.bookUid}';
     final _VideoCoverCandidates? cached =
         _videoCoverCandidatesByEntry[cacheKey];
-    final String? ownCover = rootRegistry.readPathNullable(video.coverPath);
+    final String? ownCover = rootRegistry.tryResolveNullable(video.coverPath);
     if (cached != null && cached.own == ownCover) return cached;
     final List<String> collectionCovers = cid == null
         ? const <String>[]
@@ -4911,7 +4912,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
               return _localCover(
                 tokens,
                 kind: MediaKind.video,
-                path: rootRegistry.readPathNullable(v.coverPath),
+                path: rootRegistry.tryResolveNullable(v.coverPath),
                 title: item.mediaTitle,
               );
             }

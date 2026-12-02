@@ -337,7 +337,7 @@ void main() {
       final EpubBookRow row = (await from.getEpubBook(bookKey))!;
       final StringBuffer out = StringBuffer();
       await for (final FileSystemEntity e in Directory(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
       ).list(recursive: true)) {
         if (e is File && e.path.endsWith('.xhtml')) {
           out.write(await e.readAsString());

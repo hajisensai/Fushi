@@ -162,7 +162,7 @@ void main() {
     expect(epub.chapterCount, 1);
     expect(
       p.equals(
-        rootRegistry.readPathOrEmpty(epub.extractDir),
+        rootRegistry.localPathOrEmpty(epub.extractDir),
         p.join(booksRoot, '猫%3F 物語'),
       ),
       isTrue,

@@ -2144,8 +2144,29 @@ String? musicServerDownloadAlbumFromPath(String filePath) {
   return name.isEmpty || name == dir ? null : name;
 }
 
-/// 一条曲目逻辑路径的比较键（[musicTrackPathKey]）：按本机路径算；本机解析不了（来源已删、
-/// 宿主没有这个根）= 文件不在本机，按逻辑路径文本算——这样的行认不回任何本机文件，但整批
-/// 写入 / 比对不因一行失败。
-String musicTrackStoredPathKey(StoredPath path) =>
-    musicTrackPathKey(rootRegistry.tryResolve(path) ?? path.encode());
+/// 一条曲目逻辑路径的比较键（`music_tracks.path_key`）：**按逻辑路径算、与根表无关**
+/// （BUG-5806）。根下的路径（`fushi-root://` / `fushi-src://`）取「根 + rel」，rel 在
+/// Windows 宿主上转小写（文件系统大小写不敏感，同 [musicTrackPathKey]）；外部路径照旧按
+/// [musicTrackPathKey] 规范化；URI 原样。
+///
+/// 不按解析后的本机路径算：`path` 存的是随根表解析的逻辑路径，数据根迁移、iOS 换容器 UUID、
+/// 来源换挂载点之后同一行解析出的本机路径会变，按本机路径落库的键就过期了，重扫认不回旧行、
+/// 发新 `track_uid`（歌单 / 歌词 / 播放记录 / 绑定的 MV 全部脱钩）。逻辑路径在这些变化里
+/// 不变，键也就不变。同一个文件只要在库里是同一种逻辑形态就是同一个键：来源登记 / 删除时
+/// 库里的值跟着改判根（`adoptStoredPathsIntoSource` / `rehomeStoredPathsOfSource`），
+/// 同一事务里按新值重算键。[context] 只给测试锁定两种平台的口径用。
+String musicTrackStoredPathKey(StoredPath path, {p.Context? context}) {
+  final bool foldCase = (context ?? p.context).style == p.Style.windows;
+  String fold(String rel) => foldCase ? rel.toLowerCase() : rel;
+  return switch (path) {
+    RootedPath(:final StorageRootId root, :final String rel) =>
+      '${StoredPath.rootPrefix}${root.name}/${fold(rel)}',
+    SourcePath(:final int sourceId, :final String rel) =>
+      '${StoredPath.sourcePrefix}$sourceId/${fold(rel)}',
+    ExternalPath(:final String absolute) => musicTrackPathKey(
+      absolute,
+      context: context,
+    ),
+    UriPath(:final String uri) => uri,
+  };
+}

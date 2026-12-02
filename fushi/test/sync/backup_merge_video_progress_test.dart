@@ -16,7 +16,11 @@ import 'temp_dir_cleanup.dart';
 void main() {
   Future<void> addVideo(FushiDatabase db, String uid, String path) =>
       db.upsertVideoBook(
-        VideoBooksCompanion.insert(bookUid: uid, title: uid, videoPath: path),
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: uid,
+          videoPath: rootRegistry.toStored(path),
+        ),
       );
 
   Future<String> buildSrcDb(

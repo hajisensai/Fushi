@@ -127,7 +127,7 @@ void main() {
     expect(after.coverPath, payload.images.first.url);
     expect(after.mangaReadingMode, isNull, reason: 'null = 跟随页图比例自动判定');
     expect(
-      rootRegistry.readPathNullable(after.extractDir),
+      rootRegistry.resolveNullable(after.extractDir),
       bookDir,
       reason: '三种格式共用同一个书目录',
     );

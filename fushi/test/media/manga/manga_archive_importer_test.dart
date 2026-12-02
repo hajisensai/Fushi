@@ -324,7 +324,7 @@ void main() {
         expect(
           File(
             p.join(
-              rootRegistry.readPathOrEmpty(row.extractDir),
+              rootRegistry.localPathOrEmpty(row.extractDir),
               'images',
               name,
             ),
@@ -495,7 +495,7 @@ void main() {
         expect(
           File(
             p.join(
-              rootRegistry.readPathOrEmpty(row.extractDir),
+              rootRegistry.localPathOrEmpty(row.extractDir),
               'images',
               '001.png',
             ),
@@ -505,7 +505,7 @@ void main() {
         expect(
           File(
             p.join(
-              rootRegistry.readPathOrEmpty(row.extractDir),
+              rootRegistry.localPathOrEmpty(row.extractDir),
               'images',
               '002.png',
             ),
@@ -644,7 +644,7 @@ void main() {
       for (final MokuroImage image in payload.images) {
         expect(
           File(
-            p.join(rootRegistry.readPathOrEmpty(row.extractDir), image.url),
+            p.join(rootRegistry.localPathOrEmpty(row.extractDir), image.url),
           ).existsSync(),
           isTrue,
           reason: image.url,
@@ -669,7 +669,7 @@ void main() {
     final EpubBookRow row = (await db.getEpubBook(key))!;
     final String json = File(
       p.join(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         MangaStorage.kMangaJsonFileName,
       ),
     ).readAsStringSync();
@@ -1012,7 +1012,7 @@ Attributes = A
     final img.Image importedFirst = img.decodeImage(
       File(
         p.join(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           'images',
           'page_000000.png',
         ),
@@ -1054,14 +1054,14 @@ Attributes = A
     final EpubBookRow row = (await db.getEpubBook(key))!;
     final List<String> pages =
         Directory(
-            p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'images'),
+            p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'images'),
           ).listSync().map((FileSystemEntity e) => p.basename(e.path)).toList()
           ..sort();
     expect(pages, <String>['page_000000.png', 'page_000001.png']);
     final img.Image importedSecond = img.decodeImage(
       File(
         p.join(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           'images',
           'page_000001.png',
         ),
@@ -1267,7 +1267,7 @@ Future<MokuroPayload> _readImportedPayload(FushiDatabase db, String key) async {
   final EpubBookRow row = (await db.getEpubBook(key))!;
   final String json = File(
     p.join(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
       MangaStorage.kMangaJsonFileName,
     ),
   ).readAsStringSync();

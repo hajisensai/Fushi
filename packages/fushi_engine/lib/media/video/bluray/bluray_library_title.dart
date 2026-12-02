@@ -239,12 +239,12 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
     final List<VideoBookRow> onDisc = <VideoBookRow>[];
     for (final VideoBookRow book in books) {
       byUid[book.bookUid] = book;
-      if (!_onDisc(rootRegistry.readPathOrEmpty(book.videoPath), root)) {
+      if (!_onDisc(rootRegistry.localPathOrEmpty(book.videoPath), root)) {
         continue;
       }
       onDisc.add(book);
       byPath.putIfAbsent(
-        normalizeVideoPath(rootRegistry.readPathOrEmpty(book.videoPath)),
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(book.videoPath)),
         () => book,
       );
     }
@@ -256,7 +256,7 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
         onDisc
             .where(
               (VideoBookRow b) => !targets.contains(
-                normalizeVideoPath(rootRegistry.readPathOrEmpty(b.videoPath)),
+                normalizeVideoPath(rootRegistry.localPathOrEmpty(b.videoPath)),
               ),
             )
             .map((VideoBookRow b) => b.sourceId)
@@ -358,7 +358,7 @@ Future<int?> _discCollectionId(
     final bool allOnDisc = byCollection[id]!.every((MediaCollectionItemRow i) {
       final VideoBookRow? row = booksByUid[i.entryKey];
       return row == null ||
-          isDiscMemberPath(rootRegistry.readPathOrEmpty(row.videoPath));
+          isDiscMemberPath(rootRegistry.localPathOrEmpty(row.videoPath));
     });
     if (allOnDisc) return id;
   }
@@ -394,7 +394,7 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
   final List<VideoBookRow> targets = <VideoBookRow>[
     for (final VideoBookRow row in await db.getVideoBooksByBookUids(bookUids))
       // 蓝光与 DVD 的特典同一套墓碑（盘合集自然键 + 成员基身份）。
-      if (isDiscMemberPath(rootRegistry.readPathOrEmpty(row.videoPath))) row,
+      if (isDiscMemberPath(rootRegistry.localPathOrEmpty(row.videoPath))) row,
   ];
   if (targets.isEmpty) return const <BlurayExtraDeletionTombstone>[];
   final List<MediaCollectionItemRow> items = await db.getAllCollectionItems();
@@ -415,7 +415,7 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
       <BlurayExtraDeletionTombstone>[];
   for (final VideoBookRow row in extras) {
     final String? discRoot = discRootForMemberPath(
-      rootRegistry.readPathOrEmpty(row.videoPath),
+      rootRegistry.localPathOrEmpty(row.videoPath),
     );
     if (discRoot == null) continue;
     final String root = normalizeVideoPath(discRoot);
@@ -424,7 +424,7 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
         db,
         <String>{
           for (final VideoBookRow b in byUid.values)
-            if (_onDisc(rootRegistry.readPathOrEmpty(b.videoPath), root))
+            if (_onDisc(rootRegistry.localPathOrEmpty(b.videoPath), root))
               b.bookUid,
         },
         byUid,
@@ -440,7 +440,7 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
       bookUid: row.bookUid,
       collectionName: name,
       entryKey: blurayExtraTombstoneKey(
-        rootRegistry.readPathOrEmpty(row.videoPath),
+        rootRegistry.localPathOrEmpty(row.videoPath),
       ),
     ));
   }

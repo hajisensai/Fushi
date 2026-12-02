@@ -224,7 +224,7 @@ List<CollectionGroupRow<T>> groupCollectionItems<T>({
   if (episodeCount <= 0) {
     // 单视频：直接用 videoPath（与播放器单视频路径一致）。
     return (
-      filePath: rootRegistry.readPathOrEmpty(row.videoPath),
+      filePath: rootRegistry.localPathOrEmpty(row.videoPath),
       startMs: startMs,
       endMs: endMs,
     );

@@ -189,8 +189,7 @@ void main() {
       // 与生产连接同样开外键：删来源后保留条目靠 FK `ON DELETE SET NULL` 清空 source_id。
       db = FushiDatabase.forTesting(
         NativeDatabase.memory(
-          setup: (Database raw) =>
-              raw.execute('PRAGMA foreign_keys = ON'),
+          setup: (Database raw) => raw.execute('PRAGMA foreign_keys = ON'),
         ),
       );
       binding = await bindDatabaseDefinedRoots(db);
@@ -282,7 +281,7 @@ void main() {
 
       await db.deleteMediaSource(video);
 
-      final VideoBookRow row = await (db.select(
+      final VideoBookRecord row = await (db.select(
         db.videoBooks,
       )..where(($VideoBooksTable t) => t.bookUid.equals('v1'))).getSingle();
       expect(row.videoPath, StoredPath.inSource(book, 'a.mkv'));
@@ -335,8 +334,8 @@ void main() {
       await db.deleteMediaSource(id);
       await db.deleteMediaSource(inDocs);
 
-      final Map<String, VideoBookRow> rows = <String, VideoBookRow>{
-        for (final VideoBookRow r in await db.select(db.videoBooks).get())
+      final Map<String, VideoBookRecord> rows = <String, VideoBookRecord>{
+        for (final VideoBookRecord r in await db.select(db.videoBooks).get())
           r.bookUid: r,
       };
       expect(rows['kept']!.sourceId, isNull, reason: '条目保留（FK setNull）');
@@ -346,7 +345,7 @@ void main() {
         rows['docs']!.videoPath,
         StoredPath.inRoot(StorageRootId.documents, 'videos/x.mkv'),
       );
-      for (final VideoBookRow r in rows.values) {
+      for (final VideoBookRecord r in rows.values) {
         expect(rootRegistry.tryResolve(r.videoPath!), isNotNull);
       }
     });

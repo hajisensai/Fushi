@@ -201,7 +201,7 @@ void main() {
         collectionId,
       )) {
         final VideoBookRow? row = await repo.getByBookUid(m.entryKey);
-        if (row != null) out.add(rootRegistry.readPathOrEmpty(row.videoPath));
+        if (row != null) out.add(rootRegistry.localPathOrEmpty(row.videoPath));
       }
       return out;
     }

@@ -556,7 +556,7 @@ class _HomePageState extends BasePageState<HomePage>
           final VideoBookRow? row = await repo.getByBookUid(uid);
           if (row != null &&
               shouldOpenInWebVideoPlayer(
-                rootRegistry.readPathOrEmpty(row.videoPath),
+                rootRegistry.localPathOrEmpty(row.videoPath),
               )) {
             eligible.add(uid);
           }

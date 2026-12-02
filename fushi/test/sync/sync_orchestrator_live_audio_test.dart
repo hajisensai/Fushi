@@ -754,7 +754,7 @@ void main() {
       expect(
         await audiobookAudioIsIntact(
           audioPathsJson: pulled!.audioPathsJson,
-          audioRoot: rootRegistry.readPathNullable(pulled.audioRoot),
+          audioRoot: rootRegistry.resolveNullable(pulled.audioRoot),
         ),
         isTrue,
         reason: '拉回来的必须是一本能播的书，不是一本只有字幕的壳',
@@ -1065,7 +1065,7 @@ void main() {
       expect(
         await audiobookAudioIsIntact(
           audioPathsJson: healed!.audioPathsJson,
-          audioRoot: rootRegistry.readPathNullable(healed.audioRoot),
+          audioRoot: rootRegistry.resolveNullable(healed.audioRoot),
         ),
         isTrue,
         reason: '拉回后这本书应该真的能播',
@@ -1175,7 +1175,7 @@ void main() {
       expect(
         await audiobookAudioIsIntact(
           audioPathsJson: onHost!.audioPathsJson,
-          audioRoot: rootRegistry.readPathNullable(onHost.audioRoot),
+          audioRoot: rootRegistry.resolveNullable(onHost.audioRoot),
         ),
         isTrue,
         reason: 'host 上那本坏书应被一本能播的书覆盖',

@@ -68,7 +68,7 @@ Future<void> _rebaseGameCoverPaths({
   );
   try {
     for (final GalgameRow g in await db.getAllGalgames()) {
-      final String? cover = rootRegistry.readPathNullable(g.coverPath);
+      final String? cover = rootRegistry.tryResolveNullable(g.coverPath);
       if (cover == null) continue;
       final String rebased = rebasePath(cover, oldRoot, newGameCoversRoot);
       if (rebased == cover) continue;
@@ -135,7 +135,7 @@ Future<void> _rebaseContentPaths({
           extractDir: rootRegistry.toStoredNullable(
             _resolveExtractDirOnDevice(
               rebasePath(
-                rootRegistry.readPathOrEmpty(b.extractDir),
+                rootRegistry.localPathOrEmpty(b.extractDir),
                 oldBooks,
                 newBooksRoot,
               ),
@@ -163,7 +163,7 @@ Future<void> _rebaseContentPaths({
               ? null
               : rootRegistry.toStored(
                   rebasePath(
-                    rootRegistry.readPath(a.audioRoot!),
+                    rootRegistry.localPathOrEmpty(a.audioRoot!),
                     oldAudio,
                     newAudiobooksRoot,
                   ),
@@ -176,7 +176,7 @@ Future<void> _rebaseContentPaths({
           ),
           alignmentPath: rootRegistry.toStoredNullable(
             rebasePath(
-              rootRegistry.readPathOrEmpty(a.alignmentPath),
+              rootRegistry.localPathOrEmpty(a.alignmentPath),
               oldAudio,
               newAudiobooksRoot,
             ),
@@ -204,7 +204,7 @@ Future<void> _rebaseContentPaths({
               ? null
               : rootRegistry.toStored(
                   rebasePath(
-                    rootRegistry.readPath(srt.audioRoot!),
+                    rootRegistry.localPathOrEmpty(srt.audioRoot!),
                     oldAudio,
                     newAudiobooksRoot,
                   ),
@@ -217,7 +217,7 @@ Future<void> _rebaseContentPaths({
           ),
           srtPath: rootRegistry.toStoredNullable(
             rebasePath(
-              rootRegistry.readPathOrEmpty(srt.srtPath),
+              rootRegistry.localPathOrEmpty(srt.srtPath),
               oldAudio,
               newAudiobooksRoot,
             ),
@@ -226,7 +226,7 @@ Future<void> _rebaseContentPaths({
               ? null
               : rootRegistry.toStored(
                   _rebaseEither(
-                    rootRegistry.readPath(srt.coverPath!),
+                    rootRegistry.localPathOrEmpty(srt.coverPath!),
                     oldAudio,
                     newAudiobooksRoot,
                     oldBooks,
@@ -434,7 +434,7 @@ Future<void> _rebaseVideoPaths({
   try {
     for (final VideoBookRow row in await db.allVideoBooks()) {
       final String videoPath = _rebaseVideoPath(
-        rootRegistry.readPathOrEmpty(row.videoPath),
+        rootRegistry.localPathOrEmpty(row.videoPath),
         meta.videoFiles,
         newVideosRoot,
       );
@@ -443,7 +443,7 @@ Future<void> _rebaseVideoPaths({
         meta.videoFiles,
         newVideosRoot,
       );
-      if (videoPath == rootRegistry.readPathOrEmpty(row.videoPath) &&
+      if (videoPath == rootRegistry.localPathOrEmpty(row.videoPath) &&
           playlistJson == row.playlistJson) {
         continue;
       }

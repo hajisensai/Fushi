@@ -392,8 +392,8 @@ extension _VideoEpisode on _VideoFushiPageState {
           bookUid: er.bookUid,
           title: er.title,
           displayTitle: scrapedName,
-          path: rootRegistry.readPathOrEmpty(er.videoPath),
-          coverPath: rootRegistry.readPathNullable(er.coverPath),
+          path: rootRegistry.localPathOrEmpty(er.videoPath),
+          coverPath: rootRegistry.tryResolveNullable(er.coverPath),
           completed: er.completedAt != null,
           started: er.lastPositionMs > 0,
           sectionKey: sectionKeys[er.bookUid],
@@ -771,10 +771,10 @@ extension _VideoEpisode on _VideoFushiPageState {
     ]) {
       for (final MediaImageRow row in _playlistCollectionImages) {
         if (row.kind == kind.dbValue &&
-            rootRegistry.readPath(row.path).isNotEmpty) {
+            rootRegistry.localPathOrEmpty(row.path).isNotEmpty) {
           return resolveMediaCoverImage(
             kind: MediaKind.video,
-            localPath: rootRegistry.readPath(row.path),
+            localPath: rootRegistry.localPathOrEmpty(row.path),
           );
         }
       }

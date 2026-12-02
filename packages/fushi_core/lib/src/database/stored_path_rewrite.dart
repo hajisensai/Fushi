@@ -367,6 +367,61 @@ Future<int> rehomeStoredPathsOfSource(
       valueContains: prefix,
     )).rewritten;
   }
+  await refreshMusicTrackPathKeys(db);
+  return total;
+}
+
+/// 登记来源 [sourceId] 后（同一事务里、来源行已插入），把库里本机上落在它根下、此前判给
+/// 别处的值（`fushi-ext:`、包住它的受管根或更短的来源根）改判成 `fushi-src://<sourceId>/…`，
+/// 与换算器给新写入的判法一致。[rehomeStoredPathsOfSource] 的对称。
+///
+/// 为什么要做：库里的身份比较按逻辑路径（曲目 `path_key`、视频 / 书按路径认旧行）。来源删掉
+/// 时它名下的值落到 `fushi-ext:`；同一文件夹再登记成来源后，扫描器按新来源写
+/// `fushi-src://<新 id>/…`，不收编旧值就认不回旧行、发新身份（歌单 / 进度 / 绑定全部脱钩）。
+/// 解析不了的值（来源已删、宿主没有该根）与 URI 不动。返回改了的值个数（诊断）。
+Future<int> adoptStoredPathsIntoSource(FushiDatabase db, int sourceId) async {
+  final DatabaseDefinedRoots defined = await readDatabaseDefinedRoots(db);
+  if (!defined.sources.containsKey(sourceId)) return 0;
+  final _RehomeMappers mappers = _RehomeMappers(defined, sourceId);
+  final _AdoptingElements paths = _AdoptingElements(
+    sourceId,
+    () => mappers.withoutSource,
+    () => mappers.withSource,
+  );
+  final _AdoptingElements rootDefinitions = _AdoptingElements(
+    sourceId,
+    () => mappers.rootDefinitionsWithoutSource,
+    () => mappers.rootDefinitionsWithSource,
+  );
+  PathElementMapper elementsFor(PathValueShape shape) =>
+      shape is RootDefinitionShape ? rootDefinitions : paths;
+
+  final StoredPathColumnCounts counts = StoredPathColumnCounts();
+  for (final StoredPathColumn spec in kStoredPathColumns) {
+    final String col = storedPathColumnSql(db, spec).col;
+    await rewriteStoredPathColumn(
+      db,
+      spec,
+      where:
+          "instr($col, '${StoredPath.externalPrefix}') > 0 OR "
+          "instr($col, '${StoredPath.rootPrefix}') > 0 OR "
+          "instr($col, '${StoredPath.sourcePrefix}') > 0",
+      elements: elementsFor(spec.shape),
+      counts: counts,
+    );
+  }
+  int total = counts.distinctRewritten;
+  final Map<String, PathValueShape> shapes = pathPrefShapesOf(db.prefRegistry);
+  for (final PathPrefTable table in PathPrefTable.values) {
+    total += (await rewritePathPrefRows(
+      db,
+      table,
+      shapes,
+      elementsFor: elementsFor,
+      live: true,
+    )).rewritten;
+  }
+  await refreshMusicTrackPathKeys(db);
   return total;
 }
 
@@ -379,8 +434,8 @@ Future<int> rehomeStoredPathsOfSource(
 /// 覆盖面由清单保证（结构守卫断言每个文本列都在清单里），不另列表。[afterColumns] 在列改写
 /// 完、偏好改写前调一次（故障注入用）。须在调用方的事务里调。返回改了的不同值 + 偏好行数。
 ///
-/// 派生列跟着重算：`music_tracks.path_key` 是解析后本机路径的比较键
-/// （[musicTrackStoredPathKey]），列改写后同一事务里按改写后的值重算、只写有变化的行。
+/// 派生列跟着重算：`music_tracks.path_key` 是逻辑路径的比较键（[musicTrackStoredPathKey]，
+/// 不经根注册表），列改写后同一事务里按改写后的值重算、只写有变化的行。
 Future<int> rewriteAllStoredPaths(
   FushiDatabase db,
   StoredPath Function(StoredPath path) map, {
@@ -399,7 +454,7 @@ Future<int> rewriteAllStoredPaths(
       counts: counts,
     );
   }
-  await _refreshMusicTrackPathKeys(db);
+  await refreshMusicTrackPathKeys(db);
   afterColumns?.call();
   int total = counts.distinctRewritten;
   if (!includePreferences) return total;
@@ -416,8 +471,10 @@ Future<int> rewriteAllStoredPaths(
   return total;
 }
 
-/// 按当前 `path` 重算 `music_tracks.path_key`，只写有变化的行。
-Future<void> _refreshMusicTrackPathKeys(FushiDatabase db) async {
+/// 按当前 `path` 重算 `music_tracks.path_key`（[musicTrackStoredPathKey]：只看库内的逻辑
+/// 路径，不经根注册表），只写有变化的行。凡改写了 `music_tracks.path` 的地方（v183
+/// `d2/music_tracks` 段、换根改写、来源登记 / 删除时的改判根）都在同一事务里调它。
+Future<int> refreshMusicTrackPathKeys(FushiDatabase db) async {
   final List<TypedResult> rows =
       await (db.selectOnly(db.musicTracks)..addColumns(<Expression<Object>>[
             db.musicTracks.trackUid,
@@ -425,17 +482,29 @@ Future<void> _refreshMusicTrackPathKeys(FushiDatabase db) async {
             db.musicTracks.pathKey,
           ]))
           .get();
-  for (final TypedResult row in rows) {
-    final String key = musicTrackStoredPathKey(
-      row.readWithConverter(db.musicTracks.path)!,
-    );
-    if (row.read(db.musicTracks.pathKey) == key) continue;
-    await (db.update(db.musicTracks)..where(
-          ($MusicTracksTable t) =>
-              t.trackUid.equals(row.read(db.musicTracks.trackUid)!),
-        ))
-        .write(MusicTracksCompanion(pathKey: Value<String?>(key)));
+  final List<(String, String)> changed = <(String, String)>[
+    for (final TypedResult row in rows)
+      if (musicTrackStoredPathKey(row.readWithConverter(db.musicTracks.path)!)
+          case final String key when row.read(db.musicTracks.pathKey) != key)
+        (row.read(db.musicTracks.trackUid)!, key),
+  ];
+  for (int i = 0; i < changed.length; i += kStoredPathRewriteBatchSize) {
+    final int end = (i + kStoredPathRewriteBatchSize).clamp(0, changed.length);
+    await db.batch((Batch batch) {
+      for (final (String uid, String key) in changed.sublist(i, end)) {
+        batch.customStatement(
+          'UPDATE music_tracks SET path_key = ? WHERE track_uid = ?',
+          <Object?>[key, uid],
+        );
+      }
+    });
   }
+  if (changed.isNotEmpty) {
+    db.notifyUpdates(<TableUpdate>{
+      TableUpdate.onTable(db.musicTracks, kind: UpdateKind.update),
+    });
+  }
+  return changed.length;
 }
 
 /// 删来源时用的两组换算器（惰性：没有值要改时不碰根注册表）。
@@ -466,6 +535,39 @@ final class _RehomeMappers {
 
   late final StoredPathMapper rootDefinitionsWithoutSource =
       rootDefinitionMapper(rootRegistry.hostRoots, _without);
+
+  late final StoredPathMapper rootDefinitionsWithSource = rootDefinitionMapper(
+    rootRegistry.hostRoots,
+    _defined,
+  );
+}
+
+/// 来源 [_sourceId] 刚登记：逻辑路径值先用不含它的换算器解析成本机路径，再用含它的换算器
+/// 判根；判到这条来源名下才改，其余（解析不了、URI、仍归别处）原样。
+final class _AdoptingElements implements PathElementMapper {
+  _AdoptingElements(this._sourceId, this._without, this._with);
+
+  final int _sourceId;
+  final StoredPathMapper Function() _without;
+  final StoredPathMapper Function() _with;
+
+  String _adopt(String value) {
+    if (!StoredPath.isFushiForm(value)) return value;
+    final StoredPath stored = StoredPath.parse(value);
+    if (stored is SourcePath && stored.sourceId == _sourceId) return value;
+    final String? absolute = _without().tryResolve(stored);
+    if (absolute == null) return value;
+    final StoredPath adopted = _with().classify(absolute);
+    return adopted is SourcePath && adopted.sourceId == _sourceId
+        ? adopted.encode()
+        : value;
+  }
+
+  @override
+  String path(String value) => _adopt(value);
+
+  @override
+  String fileUri(String value) => _adopt(value);
 }
 
 /// 只动以 [_prefix]（`fushi-src://<被删来源>/`）开头的元素：先用含这条来源的换算器解析成

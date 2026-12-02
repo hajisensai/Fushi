@@ -369,7 +369,7 @@ Future<void> _openCardSource({
   if (link.kind == CardSourceKind.video) {
     final VideoBookRow? localRow = await videos.getByBookUid(link.uid);
     final CardSourceLocalVideoCheck local = await checkLocalCardSourceVideo(
-      videoPath: rootRegistry.readPathNullable(localRow?.videoPath),
+      videoPath: rootRegistry.tryResolveNullable(localRow?.videoPath),
       linkFingerprint: link.fingerprint,
       fingerprints: VideoSourceFingerprint.instance,
     );

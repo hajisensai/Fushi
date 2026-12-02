@@ -287,7 +287,7 @@ class VideoBookRepository {
       if (reuseExistingPaths) {
         for (final VideoBookRow row in existingBooks) {
           existingByPath.putIfAbsent(
-            normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)),
+            normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
             () => row,
           );
         }
@@ -328,7 +328,9 @@ class VideoBookRepository {
           // 同一份清单里同一路径出现两次：第二次复用本次刚建的那行。
           final VideoBookRow created = (await _db.getVideoBookByBookUid(uid))!;
           existingByPath.putIfAbsent(
-            normalizeVideoPath(rootRegistry.readPathOrEmpty(created.videoPath)),
+            normalizeVideoPath(
+              rootRegistry.localPathOrEmpty(created.videoPath),
+            ),
             () => created,
           );
         }
@@ -368,7 +370,7 @@ class VideoBookRepository {
       if (item.mediaType != MediaKind.video.dbValue) continue;
       final VideoBookRow? book = await _db.getVideoBookByBookUid(item.entryKey);
       if (book != null) {
-        videoPathByUid[book.bookUid] = rootRegistry.readPathOrEmpty(
+        videoPathByUid[book.bookUid] = rootRegistry.localPathOrEmpty(
           book.videoPath,
         );
       }
@@ -417,7 +419,7 @@ class VideoBookRepository {
       final VideoBookRow? row = await _db.getVideoBookByBookUid(item.entryKey);
       if (row != null) {
         memberBaseByUid[item.entryKey] = coreSingleVideoBookUid(
-          rootRegistry.readPathOrEmpty(row.videoPath),
+          rootRegistry.localPathOrEmpty(row.videoPath),
         );
         if (sourceId != null && row.sourceId == null) {
           await assignSourceIfNull(row.bookUid, sourceId);
@@ -437,7 +439,7 @@ class VideoBookRepository {
         .toSet();
     final Map<String, VideoBookRow> existingByPath = <String, VideoBookRow>{
       for (final VideoBookRow row in existingBooks)
-        normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)): row,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     await _db.transaction(() async {
       // 先加：清单有、成员没有的基身份。
@@ -616,12 +618,9 @@ class VideoBookRepository {
 
   /// 统一合集：写合集**自有**封面绝对路径（`MediaCollections.coverPath`）。
   /// 作品级竖版海报的唯一归宿（用户 2026-08-02）。
-  Future<void> updateMediaCollectionCoverPath(int id, String? coverPath) =>
+  Future<void> updateMediaCollectionCoverPath(int id, StoredPath? coverPath) =>
       VideoCoverMutationGate.runExclusive(
-        () => _db.updateMediaCollectionCoverPath(
-          id,
-          rootRegistry.toStoredNullable(coverPath),
-        ),
+        () => _db.updateMediaCollectionCoverPath(id, coverPath),
       );
 
   Future<List<VideoBookRow>> listAll() => _db.allVideoBooks();
@@ -709,7 +708,7 @@ class VideoBookRepository {
     final List<VideoBookRow> out = <VideoBookRow>[];
     final List<String> lostCovers = <String>[];
     for (final VideoBookRow row in rows) {
-      final String? cover = rootRegistry.readPathNullable(row.coverPath);
+      final String? cover = rootRegistry.tryResolveNullable(row.coverPath);
       if (cover == null || cover.isEmpty) {
         out.add(row);
         continue;
@@ -755,7 +754,7 @@ class VideoBookRepository {
               row.bookUid,
             );
             if (current == null ||
-                rootRegistry.readPathNullable(current.coverPath) != cover) {
+                rootRegistry.tryResolveNullable(current.coverPath) != cover) {
               return false;
             }
             await _db.updateVideoBookCover(
@@ -855,7 +854,7 @@ class VideoBookRepository {
   /// title, playlist state, audio preferences, and statistics untouched.
   Future<void> updateLocalMediaPaths(
     String bookUid, {
-    String? videoPath,
+    StoredPath? videoPath,
     String? subtitleSource,
   }) {
     if (videoPath == null && subtitleSource == null) {
@@ -867,7 +866,7 @@ class VideoBookRepository {
       VideoBooksCompanion(
         videoPath: videoPath == null
             ? const Value.absent()
-            : Value<StoredPath?>(rootRegistry.toStoredNullable(videoPath)),
+            : Value<StoredPath?>(videoPath),
         subtitleSource: subtitleSource == null
             ? const Value.absent()
             : Value<String?>(subtitleSource),
@@ -973,7 +972,7 @@ class VideoBookRepository {
         final String? secondarySubtitle =
             settings[row.bookUid]?.secondarySubtitle;
         final VideoPathRemap remap = remapVideoBookPaths(
-          videoPath: rootRegistry.readPathNullable(row.videoPath),
+          videoPath: rootRegistry.tryResolveNullable(row.videoPath),
           subtitleSource: row.subtitleSource,
           secondarySubtitleSource: secondarySubtitle,
           moved: moved,
@@ -982,13 +981,13 @@ class VideoBookRepository {
         final String? playlist = remapPlaylistJson(row.playlistJson, moved);
         if (playlist != null) pendingPlaylists[row.bookUid] = playlist;
         final String? cover = moved.newPathFor(
-          rootRegistry.readPathNullable(row.coverPath),
+          rootRegistry.tryResolveNullable(row.coverPath),
         );
         if (cover != null) pendingBookCovers[row.bookUid] = cover;
         pendingOverrideKeys.addAll(
           remapSubtitleOverrideSourceKeys(
             bookUid: row.bookUid,
-            videoPath: rootRegistry.readPathNullable(row.videoPath),
+            videoPath: rootRegistry.tryResolveNullable(row.videoPath),
             playlistJson: row.playlistJson,
             subtitleSource: row.subtitleSource,
             secondarySubtitleSource: secondarySubtitle,
@@ -999,35 +998,35 @@ class VideoBookRepository {
       for (final MediaCollectionRow collection
           in await _db.select(_db.mediaCollections).get()) {
         final String? remapped = moved.newPathFor(
-          rootRegistry.readPathNullable(collection.coverPath),
+          rootRegistry.tryResolveNullable(collection.coverPath),
         );
         if (remapped != null) pendingCollectionCovers[collection.id] = remapped;
       }
       for (final MediaImageRow image
           in await _db.select(_db.mediaImages).get()) {
         final String? remapped = moved.newPathFor(
-          rootRegistry.readPath(image.path),
+          rootRegistry.localPathOrEmpty(image.path),
         );
         if (remapped != null) pendingMediaImages[image.id] = remapped;
       }
       for (final VideoMetadataImageRow image
           in await _db.select(_db.videoMetadataImages).get()) {
         final String? remapped = moved.newPathFor(
-          rootRegistry.readPathNullable(image.localPath),
+          rootRegistry.tryResolveNullable(image.localPath),
         );
         if (remapped != null) pendingMetadataImages[image.id] = remapped;
       }
       for (final VideoDownloadJobFileRow file
           in await _db.select(_db.videoDownloadJobFiles).get()) {
         final String? remapped = moved.newPathFor(
-          rootRegistry.readPathNullable(file.finalAbsolutePath),
+          rootRegistry.tryResolveNullable(file.finalAbsolutePath),
         );
         if (remapped != null) pendingJobFiles[file.id] = remapped;
       }
       for (final VideoDownloadJobSubtitleRow subtitle
           in await _db.select(_db.videoDownloadJobSubtitles).get()) {
         final String? remapped = moved.newPathFor(
-          rootRegistry.readPathNullable(subtitle.finalPath),
+          rootRegistry.tryResolveNullable(subtitle.finalPath),
         );
         if (remapped != null) {
           pendingJobSubtitles[subtitle.subtitleId] = remapped;
@@ -1036,25 +1035,26 @@ class VideoBookRepository {
       for (final VideoFileSpecRow spec
           in await _db.select(_db.videoFileSpecs).get()) {
         final String? remapped = moved.newPathFor(
-          rootRegistry.readPath(spec.filePath),
+          rootRegistry.localPathOrEmpty(spec.filePath),
         );
         if (remapped != null) {
-          pendingSpecs[rootRegistry.readPath(spec.filePath)] = remapped;
+          pendingSpecs[rootRegistry.localPathOrEmpty(spec.filePath)] = remapped;
         }
       }
       for (final AnidbFileIdentityRow identity
           in await _db.select(_db.anidbFileIdentities).get()) {
         final String? remapped = moved.newPathFor(
-          rootRegistry.readPathNullable(identity.filePath),
+          rootRegistry.tryResolveNullable(identity.filePath),
         );
         if (remapped != null) {
-          pendingAnidb[rootRegistry.readPath(identity.filePath!)] = remapped;
+          pendingAnidb[rootRegistry.localPathOrEmpty(identity.filePath!)] =
+              remapped;
         }
       }
       for (final VideoSidecarArtifactRow artifact
           in await _db.select(_db.videoSidecarArtifacts).get()) {
         final String? remapped = moved.newPathFor(
-          rootRegistry.readPath(artifact.path),
+          rootRegistry.localPathOrEmpty(artifact.path),
         );
         if (remapped != null) pendingArtifacts[artifact.id] = remapped;
       }
@@ -1370,14 +1370,14 @@ class VideoBookRepository {
   }
 
   /// 更新视频封面图绝对路径（书架/视频库长按菜单手动设置封面）。
-  Future<void> updateCover(String bookUid, String coverPath) {
+  Future<void> updateCover(String bookUid, StoredPath coverPath) {
     final VideoScrapeOperationLease? lease =
         VideoScrapeOperationGate.tryEnterOperation();
     if (lease == null) {
       return Future<void>.error(VideoScrapeMaintenanceActiveError());
     }
     return VideoCoverMutationGate.runExclusive(
-      () => _db.updateVideoBookCover(bookUid, rootRegistry.toStored(coverPath)),
+      () => _db.updateVideoBookCover(bookUid, coverPath),
     ).whenComplete(lease.release);
   }
 
@@ -1557,7 +1557,7 @@ class VideoBookRepository {
         final String? owner = row.bookUid;
         if (owner == null || !targets.contains(owner)) continue;
         (imagePathsByBook[owner] ??= <String>[]).add(
-          rootRegistry.readPath(row.path),
+          rootRegistry.localPathOrEmpty(row.path),
         );
       }
     }
@@ -1610,11 +1610,11 @@ class VideoBookRepository {
       for (final VideoBookRow book in deletedRows)
         (
           bookUid: book.bookUid,
-          coverPath: rootRegistry.readPathNullable(book.coverPath),
+          coverPath: rootRegistry.tryResolveNullable(book.coverPath),
           subtitlePath: book.subtitleSource,
           secondarySubtitlePath:
               settingsByBook[book.bookUid]?.secondarySubtitle,
-          videoPath: rootRegistry.readPathOrEmpty(book.videoPath),
+          videoPath: rootRegistry.localPathOrEmpty(book.videoPath),
           playlistJson: book.playlistJson,
           imagePaths: imagePathsByBook[book.bookUid] ?? const <String>[],
         ),
@@ -1895,7 +1895,7 @@ class VideoBookRepository {
       try {
         final Set<String> survivingImagePaths = <String>{
           for (final MediaImageRow row in await _db.getAllMediaImages())
-            rootRegistry.readPath(row.path),
+            rootRegistry.localPathOrEmpty(row.path),
         };
         await VideoStorage.deleteOwnedImageFiles(
           deletedPaths: deletedImagePaths,
@@ -1919,7 +1919,7 @@ class VideoBookRepository {
     // 幸存路径集算一次、循环内查集合。
     final Set<String> survivingVideoPaths = <String>{
       for (final VideoBookRow row in others)
-        normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)),
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
     };
     int cacheDone = 0;
     for (final _DeletedVideoSnapshot snapshot in deleted) {
@@ -1974,7 +1974,7 @@ class VideoBookRepository {
           keepMemberPaths: <String>{
             for (final VideoBookRow row in others)
               for (final String path in <String>[
-                rootRegistry.readPathOrEmpty(row.videoPath),
+                rootRegistry.localPathOrEmpty(row.videoPath),
                 ...playlistEntryPaths(row.playlistJson),
               ])
                 if (isDiscMemberPath(path)) path,
@@ -2069,7 +2069,7 @@ class VideoBookRepository {
     final Set<String> covers = <String>{};
     final Set<String> subtitles = <String>{};
     for (final VideoBookRow row in rows) {
-      final String? cover = rootRegistry.readPathNullable(row.coverPath);
+      final String? cover = rootRegistry.tryResolveNullable(row.coverPath);
       if (cover != null && cover.isNotEmpty) covers.add(cover);
       // 主 + 副两条指针都进护栏：同一份 app 字幕副本可以是 A 的主字幕、同时是
       // 幸存行 B 的副字幕，只收主指针会在删 A 时把 B 的副字幕一起删掉。
@@ -2106,7 +2106,7 @@ class VideoBookRepository {
     final List<VideoBookRow> all = await listAll();
     for (final VideoBookRow row in all) {
       if (excludeBookUid != null && row.bookUid == excludeBookUid) continue;
-      if (normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)) ==
+      if (normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)) ==
           target) {
         return row;
       }
@@ -2172,7 +2172,7 @@ class VideoPathIndex {
   /// 同一归一路径已有行时保留先到的那条（与 [VideoBookRepository.findByVideoPath]
   /// 「表序第一条」一致）。
   void add(VideoBookRow row) => _byPath.putIfAbsent(
-    normalizeVideoPath(rootRegistry.readPathOrEmpty(row.videoPath)),
+    normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
     () => row,
   );
 

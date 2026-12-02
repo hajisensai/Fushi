@@ -39,8 +39,9 @@ List<MusicAlbumVersion> musicAlbumVersions(List<MusicTrackRow> sortedTracks) {
   final Map<String, List<MusicTrackRow>> byDir =
       <String, List<MusicTrackRow>>{};
   for (final MusicTrackRow t in sortedTracks) {
-    final String key = isLocalMusicTrackPath(rootRegistry.readPath(t.path))
-        ? musicTrackVersionDirectory(rootRegistry.readPath(t.path))
+    final String key =
+        isLocalMusicTrackPath(rootRegistry.localPathOrEmpty(t.path))
+        ? musicTrackVersionDirectory(rootRegistry.localPathOrEmpty(t.path))
         : '';
     byDir.putIfAbsent(key, () => <MusicTrackRow>[]).add(t);
   }

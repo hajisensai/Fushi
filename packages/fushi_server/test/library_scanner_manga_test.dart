@@ -136,7 +136,7 @@ void main() {
     expect(
       File(
         p.join(
-          rootRegistry.readPathOrEmpty(book.extractDir),
+          rootRegistry.localPathOrEmpty(book.extractDir),
           MangaStorage.kMangaJsonFileName,
         ),
       ).existsSync(),
@@ -146,14 +146,14 @@ void main() {
     expect(book.coverPath, startsWith('images/'));
     expect(
       File(
-        p.join(rootRegistry.readPathOrEmpty(book.extractDir), book.coverPath!),
+        p.join(rootRegistry.localPathOrEmpty(book.extractDir), book.coverPath!),
       ).existsSync(),
       isTrue,
     );
     expect(
       p.isWithin(
         p.join(tmp.path, 'data', 'documents', 'fushi_books'),
-        rootRegistry.readPathOrEmpty(book.extractDir),
+        rootRegistry.localPathOrEmpty(book.extractDir),
       ),
       isTrue,
       reason: '产物必须落在 ServerPaths.documents/fushi_books 下',

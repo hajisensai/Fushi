@@ -65,7 +65,7 @@ void main() {
     expect(rows['srv-a']?.serverKind, 'jellyfin');
     expect(rows['srv-b']?.serverKind, 'subsonic');
     expect(rows['srv-c']?.serverKind, isNull);
-    expect(rootRegistry.readPathNullable(rows['srv-a']?.filePath), '/m/a.flac');
+    expect(rootRegistry.resolveNullable(rows['srv-a']?.filePath), '/m/a.flac');
     await migrated.close();
 
     final sqlite.Database probe = sqlite.sqlite3.open(path);

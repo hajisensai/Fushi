@@ -30,10 +30,10 @@ Map<String, String?> animeSourceStreamingNames(
   return <String, String?>{
     for (final VideoBookRow member in members)
       if (isAnimeSourceVideoPath(
-        rootRegistry.readPathNullable(member.videoPath),
+        rootRegistry.tryResolveNullable(member.videoPath),
       ))
         member.bookUid: switch (parseAnimeSourceVideoPath(
-          rootRegistry.readPathNullable(member.videoPath),
+          rootRegistry.tryResolveNullable(member.videoPath),
         )) {
           (:final String extensionPackage, :final String sourceId) =>
             nameByRef['$extensionPackage/$sourceId'],
@@ -49,7 +49,7 @@ Future<Map<String, String?>> loadAnimeSourceStreamingNames(
 ) async {
   if (!members.any(
     (VideoBookRow m) =>
-        isAnimeSourceVideoPath(rootRegistry.readPathNullable(m.videoPath)),
+        isAnimeSourceVideoPath(rootRegistry.tryResolveNullable(m.videoPath)),
   )) {
     return const <String, String?>{};
   }

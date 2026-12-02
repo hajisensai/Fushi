@@ -247,7 +247,7 @@ Future<int> backfillVideoContentFingerprints(
     final VideoContentFingerprintRow? have = existing[row.bookUid];
     final bool recheck = recheckUids.contains(row.bookUid);
     if (have != null && !recheck) continue;
-    final String path = rootRegistry.readPathOrEmpty(row.videoPath);
+    final String path = rootRegistry.localPathOrEmpty(row.videoPath);
     final String root = p.rootPrefix(path);
     final bool online = rootOnline[root] ??= await _directoryExists(root);
     if (!online) continue;
@@ -313,12 +313,12 @@ Future<int> upgradeVideoContentFingerprintsToFullHash(
     if (isCancelled?.call() ?? false) break;
     if (!isVideoContentFingerprintCandidate(row)) continue;
     final String root = p.rootPrefix(
-      rootRegistry.readPathOrEmpty(row.videoPath),
+      rootRegistry.localPathOrEmpty(row.videoPath),
     );
     final bool online = rootOnline[root] ??= await _directoryExists(root);
     if (!online) continue;
     final VideoContentFingerprint? full = await fullHashOf(
-      rootRegistry.readPathOrEmpty(row.videoPath),
+      rootRegistry.localPathOrEmpty(row.videoPath),
     );
     if (full == null || !full.isFullHash) continue;
     if (isCancelled?.call() ?? false) break;

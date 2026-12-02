@@ -114,7 +114,7 @@ List<DiscRef> collectDiscRefs(Iterable<VideoBookRow> members) {
   final Map<String, List<VideoBookRow>> byRoot = <String, List<VideoBookRow>>{};
   for (final VideoBookRow book in members) {
     final String? root = discRootForMemberPath(
-      rootRegistry.readPathOrEmpty(book.videoPath),
+      rootRegistry.localPathOrEmpty(book.videoPath),
     );
     if (root == null) continue;
     byRoot.putIfAbsent(root, () => <VideoBookRow>[]).add(book);

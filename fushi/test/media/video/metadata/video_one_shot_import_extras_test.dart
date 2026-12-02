@@ -144,20 +144,20 @@ void main() {
       final VideoMetadataExtraRow? extra = await db.getVideoMetadataExtraByBook(
         book.bookUid,
       );
-      if (_isExtraFile(rootRegistry.readPathOrEmpty(book.videoPath))) {
+      if (_isExtraFile(rootRegistry.localPathOrEmpty(book.videoPath))) {
         extras++;
         expect(
           extra?.workId,
           work!.id,
           reason:
-              '${p.basename(rootRegistry.readPathOrEmpty(book.videoPath))} 没挂到作品下',
+              '${p.basename(rootRegistry.localPathOrEmpty(book.videoPath))} 没挂到作品下',
         );
       } else {
         expect(
           extra,
           isNull,
           reason:
-              '${p.basename(rootRegistry.readPathOrEmpty(book.videoPath))} 是正片',
+              '${p.basename(rootRegistry.localPathOrEmpty(book.videoPath))} 是正片',
         );
       }
     }
@@ -203,7 +203,7 @@ void main() {
         (await db.allVideoBooks())
             .firstWhere(
               (VideoBookRow b) =>
-                  _isExtraFile(rootRegistry.readPathOrEmpty(b.videoPath)),
+                  _isExtraFile(rootRegistry.localPathOrEmpty(b.videoPath)),
             )
             .bookUid,
       ),

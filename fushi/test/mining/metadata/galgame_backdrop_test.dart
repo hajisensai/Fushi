@@ -117,7 +117,7 @@ void main() {
         'g1',
       )).single;
       expect(row.sourceUrl, 'https://s/a.jpg');
-      expect(File(rootRegistry.readPath(row.path)).existsSync(), isTrue);
+      expect(File(rootRegistry.resolve(row.path)).existsSync(), isTrue);
 
       await repo.applyScrapedBackdrop(
         'g1',
@@ -128,7 +128,7 @@ void main() {
 
       await repo.remove('g1');
       expect(await db.getAllItemImages(), isEmpty);
-      expect(File(rootRegistry.readPath(row.path)).existsSync(), isFalse);
+      expect(File(rootRegistry.resolve(row.path)).existsSync(), isFalse);
     });
 
     test('游戏不在库：不下载', () async {

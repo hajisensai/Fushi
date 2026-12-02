@@ -109,7 +109,7 @@ StreamBookEpisode _youtubeEpisode(
   final String url = youtubeCanonicalWatchUrl(entry.videoId);
   final String uid = streamVideoBookUid(url);
   final VideoBookRow? row = rows[uid];
-  final String? coverPath = rootRegistry.readPathNullable(row?.coverPath);
+  final String? coverPath = rootRegistry.tryResolveNullable(row?.coverPath);
   final bool hasLocalCover = coverPath != null && coverPath.isNotEmpty;
   final int? durationMs = entry.durationMs;
   final int position = row?.lastPositionMs ?? 0;
@@ -143,13 +143,13 @@ Future<List<StreamBookEpisode>> loadCollectionStreamBookEpisodes(
     for (final VideoBookRow row in snapshot.episodes)
       StreamBookEpisode(
         bookUid: row.bookUid,
-        url: rootRegistry.readPathOrEmpty(row.videoPath),
+        url: rootRegistry.localPathOrEmpty(row.videoPath),
         title: row.title,
         displayTitle: _scrapedEpisodeName(
           snapshot.episodeMeta[row.bookUid],
           workTitle,
         ),
-        coverPath: rootRegistry.readPathNullable(row.coverPath),
+        coverPath: rootRegistry.tryResolveNullable(row.coverPath),
         sectionKey: snapshot.sectionKeys[row.bookUid],
         completed: row.completedAt != null,
         started: row.lastPositionMs > 0,

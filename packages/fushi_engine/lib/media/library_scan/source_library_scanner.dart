@@ -676,7 +676,7 @@ class _MangaSourceIdentity {
     }
     if (await bookManagedContentIntact(
       format: row.format,
-      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       epubPath: row.epubPath,
     )) {
       return null;
@@ -685,7 +685,7 @@ class _MangaSourceIdentity {
     return (
       target: MangaRebuildTarget(
         bookKey: row.bookKey,
-        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+        extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       ),
       pageCount: row.chapterCount,
     );
@@ -1757,7 +1757,7 @@ class _BookSourceIdentity {
       title: row.title,
       format: row.format,
       epubPath: row.epubPath,
-      extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
       sourceId: row.sourceId,
     );
   }
@@ -4057,7 +4057,7 @@ class SourceLibraryScanner {
     final Set<String> existingPaths = existingRows
         .map(
           (VideoBookRow r) =>
-              normalizeVideoPath(rootRegistry.readPathOrEmpty(r.videoPath)),
+              normalizeVideoPath(rootRegistry.localPathOrEmpty(r.videoPath)),
         )
         .toSet();
     // BUG-2979：文件被搬走（整个剧目录挪进另一个文件夹再加成来源）时，旧行的
@@ -4068,7 +4068,7 @@ class SourceLibraryScanner {
     };
     final Map<String, VideoBookRow> rowByPath = <String, VideoBookRow>{
       for (final VideoBookRow r in existingRows)
-        normalizeVideoPath(rootRegistry.readPathOrEmpty(r.videoPath)): r,
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(r.videoPath)): r,
     };
     List<MediaCollectionItemRow>? collectionItems;
     // 内容指纹（v165，搬家识别）：本地传输才有。整表一次取齐；本轮算过的新路径指纹
@@ -4163,7 +4163,7 @@ class SourceLibraryScanner {
             // 首次扫到搬家后的文件：原行改指新路径，进度 / 字幕 cue / 标签 /
             // 合集归属 / 统计全在原 bookUid 上，原样保住，不再另建 `X (2)`。
             // 字幕 sidecar 只在旧字幕已失效、新位置有字幕时才跟着换。
-            rebindMoves[rootRegistry.readPathOrEmpty(moved.videoPath)] =
+            rebindMoves[rootRegistry.localPathOrEmpty(moved.videoPath)] =
                 item.videoPath;
             if (await _isDeadLocalPath(moved.subtitleSource)) {
               if (await subtitleOf(item) case final String subtitle) {
@@ -4173,14 +4173,14 @@ class SourceLibraryScanner {
             sidecarArtifactPaths ??= <String>[
               for (final VideoSidecarArtifactRow a
                   in await _db.select(_db.videoSidecarArtifacts).get())
-                rootRegistry.readPath(a.path),
+                rootRegistry.localPathOrEmpty(a.path),
             ];
             rebindMoves.addAll(
               await movedVideoCompanionFiles(
-                oldVideoPath: rootRegistry.readPathOrEmpty(moved.videoPath),
+                oldVideoPath: rootRegistry.localPathOrEmpty(moved.videoPath),
                 newVideoPath: item.videoPath,
                 candidates: <String?>[
-                  rootRegistry.readPathNullable(moved.coverPath),
+                  rootRegistry.tryResolveNullable(moved.coverPath),
                   // 副字幕源在逐条播放设置里（v183 F5b）。
                   (await VideoPlaybackSettingsStore(
                     _db,
@@ -4752,7 +4752,7 @@ Future<VideoMoveEvidence> videoRowMoveEvidence(
   Future<VideoContentFingerprint?> Function(String newPath) fullContentOf =
       computeVideoContentFullHash,
 }) async {
-  final String oldPath = rootRegistry.readPathOrEmpty(row.videoPath);
+  final String oldPath = rootRegistry.localPathOrEmpty(row.videoPath);
   if (row.playlistJson != null || row.streamSpecJson != null) {
     return VideoMoveEvidence.none;
   }
@@ -4933,14 +4933,14 @@ const DuplicatePolicy _scanBookDuplicatePolicy = DuplicatePolicy.skip(
 /// 不重建：往那里写只会把书散落到库外，抛出交给逐本 / 逐卷失败记账提示出来。
 Future<void> _throwIfOutsideLibrary(EpubBookRow row) async {
   if (await bookDirWithinLibrary(
-    rootRegistry.readPathOrEmpty(row.extractDir),
+    rootRegistry.localPathOrEmpty(row.extractDir),
   )) {
     return;
   }
   final String base = await EpubStorage.baseDirectory();
   throw StateError(
     'content of "${row.title}" is missing and its book folder '
-    '(${rootRegistry.readPathNullable(row.extractDir)}) is outside the '
+    '(${rootRegistry.tryResolveNullable(row.extractDir)}) is outside the '
     'library folder ($base); '
     'not rebuilt',
   );

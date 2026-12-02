@@ -111,15 +111,15 @@ void main() {
         final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
         expect(row, isNotNull);
         expect(
-          rootRegistry.readPathNullable(row!.audioRoot),
+          rootRegistry.resolveNullable(row!.audioRoot),
           p.join(dstAudio, 'u1'),
         );
         expect(
-          rootRegistry.readPathNullable(row.srtPath),
+          rootRegistry.resolveNullable(row.srtPath),
           p.join(dstAudio, 'u1', 'sub.srt'),
         );
         expect(
-          rootRegistry.readPathNullable(row.coverPath),
+          rootRegistry.resolveNullable(row.coverPath),
           p.join(dstAudio, 'u1', 'cover.jpg'),
         );
         expect(jsonDecode(row.audioPathsJson!), <String>[
@@ -128,7 +128,7 @@ void main() {
         ]);
         // 文件也真的落在新根下：rebase 后的路径必须解析得开，否则书架照样断链。
         expect(
-          File(rootRegistry.readPathOrEmpty(row.srtPath)).existsSync(),
+          File(rootRegistry.localPathOrEmpty(row.srtPath)).existsSync(),
           isTrue,
         );
         expect(
@@ -160,15 +160,15 @@ void main() {
     try {
       final SrtBookRow? row = await dstDb.getSrtBookByUid('srtbook_1');
       expect(
-        rootRegistry.readPathNullable(row!.srtPath),
+        rootRegistry.resolveNullable(row!.srtPath),
         p.join(dstAudio, 'u1', 'sub.srt'),
       );
       expect(
-        rootRegistry.readPathNullable(row.audioRoot),
+        rootRegistry.resolveNullable(row.audioRoot),
         p.join(dstAudio, 'u1'),
       );
       expect(
-        rootRegistry.readPathNullable(row.coverPath),
+        rootRegistry.resolveNullable(row.coverPath),
         p.join(dstAudio, 'u1', 'cover.jpg'),
       );
       expect(jsonDecode(row.audioPathsJson!), <String>[
@@ -205,11 +205,11 @@ void main() {
       expect(row, isNotNull, reason: '坏 JSON 不得让整次导入失败');
       expect(row!.audioPathsJson, '{not json at all', reason: '坏值原样保留');
       expect(
-        rootRegistry.readPathNullable(row.srtPath),
+        rootRegistry.resolveNullable(row.srtPath),
         p.join(dstAudio, 'u1', 'sub.srt'),
       );
       expect(
-        rootRegistry.readPathNullable(row.coverPath),
+        rootRegistry.resolveNullable(row.coverPath),
         p.join(dstAudio, 'u1', 'cover.jpg'),
       );
     } finally {

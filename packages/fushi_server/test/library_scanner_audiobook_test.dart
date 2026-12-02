@@ -184,7 +184,7 @@ void main() {
     final SrtBookRow? srt = await db.getSrtBookByBookKey(books.single.bookKey);
     expect(srt, isNotNull);
     expect(
-      File(rootRegistry.readPathOrEmpty(srt!.srtPath)).readAsStringSync(),
+      File(rootRegistry.localPathOrEmpty(srt!.srtPath)).readAsStringSync(),
       contains('吾輩は猫である'),
     );
   });
@@ -342,7 +342,7 @@ void main() {
     final EpubBookRow body = (await db.getEpubBook(before.bookKey))!;
     final String bodyText = <String>[
       for (final FileSystemEntity e in Directory(
-        rootRegistry.readPathOrEmpty(body.extractDir),
+        rootRegistry.localPathOrEmpty(body.extractDir),
       ).listSync(recursive: true))
         if (e is File && e.path.endsWith('html')) e.readAsStringSync(),
     ].join();

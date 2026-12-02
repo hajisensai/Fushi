@@ -262,7 +262,7 @@ List<({String path, double score})> listLocalMusicVideoFiles(
   for (final ({MusicVideoFileStamp file, double score}) c
       in musicVideoCandidatesFor(
         collectMusicVideoFilesNear(
-          File(rootRegistry.readPath(track.path)).parent.path,
+          File(rootRegistry.localPathOrEmpty(track.path)).parent.path,
         ),
         title: track.title,
         artist: track.artistCredit,
@@ -439,7 +439,9 @@ class MusicVideoService {
     final MusicTrackRow? track = await database.getMusicTrack(trackUid);
     if (track == null) return const <MusicLocalVideoMatch>[];
     final List<MusicLocalVideoMatch> out = <MusicLocalVideoMatch>[];
-    final String dir = File(rootRegistry.readPath(track.path)).parent.path;
+    final String dir = File(
+      rootRegistry.localPathOrEmpty(track.path),
+    ).parent.path;
     final List<MusicReleaseVideoCandidate> release = musicReleaseVideosForDir(
       dir,
       await loadMusicReleases(database),

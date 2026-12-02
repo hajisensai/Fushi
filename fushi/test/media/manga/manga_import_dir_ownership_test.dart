@@ -83,13 +83,13 @@ void main() {
     final Set<int> widths = <int>{};
     for (final EpubBookRow row in rows) {
       expect(
-        Directory(rootRegistry.readPathOrEmpty(row.extractDir)).existsSync(),
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir)).existsSync(),
         isTrue,
       );
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             MangaStorage.kMangaJsonFileName,
           ),
         ).existsSync(),
@@ -97,7 +97,9 @@ void main() {
       );
       widths.add(
         img
-            .decodePng(firstPage(rootRegistry.readPathOrEmpty(row.extractDir)))!
+            .decodePng(
+              firstPage(rootRegistry.localPathOrEmpty(row.extractDir)),
+            )!
             .width,
       );
     }
@@ -136,7 +138,7 @@ void main() {
     expect(
       File(
         p.join(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           'images',
           '002.png',
         ),
@@ -221,7 +223,7 @@ void main() {
 
     final EpubBookRow row = (await db.getEpubBook(key))!;
     expect(
-      p.equals(rootRegistry.readPathOrEmpty(row.extractDir), orphan),
+      p.equals(rootRegistry.localPathOrEmpty(row.extractDir), orphan),
       isTrue,
     );
     expect(File(p.join(orphan, 'images', '999.png')).existsSync(), isFalse);

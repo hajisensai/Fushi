@@ -643,7 +643,7 @@ Future<_BookCtx> _importRealBook(AppModel appModel, _BookFiles files) async {
     'extractDir=${row.extractDir} in ${epubMs}ms',
   );
   expect(
-    _isUnder(rootRegistry.readPathOrEmpty(row.extractDir), _kTestRoot),
+    _isUnder(rootRegistry.localPathOrEmpty(row.extractDir), _kTestRoot),
     isTrue,
     reason: 'EPUB 解压目录 ${row.extractDir} 必须在隔离根内',
   );
@@ -677,10 +677,10 @@ Future<_BookCtx> _importRealBook(AppModel appModel, _BookFiles files) async {
   }
 
   final List<EpubSection> sections = await loadEpubSectionsInBackground(
-    rootRegistry.readPathOrEmpty(row.extractDir),
+    rootRegistry.localPathOrEmpty(row.extractDir),
   );
   final _ImageTarget? image = _findMidChapterImage(
-    rootRegistry.readPathOrEmpty(row.extractDir),
+    rootRegistry.localPathOrEmpty(row.extractDir),
     sections,
   );
   expect(

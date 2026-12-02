@@ -34,7 +34,7 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     if (v.streamSpecJson != null) return false;
     if (v.playlistJson != null) return false;
     if (videoPathLacksSingleMediaFile(
-      rootRegistry.readPathOrEmpty(v.videoPath),
+      rootRegistry.localPathOrEmpty(v.videoPath),
     )) {
       return false;
     }
@@ -349,19 +349,19 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
       final RemoteVideoInfo? host = hostByUid[v.bookUid];
       // 下面要按字节读：只认「路径本身就是装着全部媒体字节的单文件」。
       if (!await hasLocalSingleMediaFile(
-        rootRegistry.readPathOrEmpty(v.videoPath),
+        rootRegistry.localPathOrEmpty(v.videoPath),
       )) {
         // 文件不在（移动硬盘 / NAS 没挂）：host 已有这一项时既比不了大小也没东西
         // 可传，本轮对它无事可做，不是错误；host 没有才是真的传不上去。
         if (host == null) {
           report.errors.add(
             'live push video "${v.title}": local file missing: '
-            '${rootRegistry.readPathNullable(v.videoPath)}',
+            '${rootRegistry.tryResolveNullable(v.videoPath)}',
           );
         }
         continue;
       }
-      final File file = File(rootRegistry.readPathOrEmpty(v.videoPath));
+      final File file = File(rootRegistry.localPathOrEmpty(v.videoPath));
       final int? hostSize = host?.sizeBytes;
       final int localSize = await file.length();
       // host 已有：尺寸可比且相等 ⇒ 跳过（幂等）；host 尺寸不可知（null）也跳过（无从
@@ -374,7 +374,7 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
       final bool pushSubtitles =
           (pushVideo || !host.hasSubtitle) &&
           (await _localSidecarSubtitles(
-            rootRegistry.readPathOrEmpty(v.videoPath),
+            rootRegistry.localPathOrEmpty(v.videoPath),
             sidecarDirCache,
           )).isNotEmpty;
       if (!pushVideo && !pushSubtitles) continue;
@@ -452,10 +452,10 @@ extension _SyncOrchestratorVideos on SyncOrchestrator {
     required Map<String, List<String>?> sidecarDirCache,
   }) async {
     final String stem = p.basenameWithoutExtension(
-      rootRegistry.readPathOrEmpty(row.videoPath),
+      storedPathNamingText(row.videoPath),
     );
     for (final File sub in await _localSidecarSubtitles(
-      rootRegistry.readPathOrEmpty(row.videoPath),
+      rootRegistry.localPathOrEmpty(row.videoPath),
       sidecarDirCache,
     )) {
       final String suffix = p.basename(sub.path).substring(stem.length);

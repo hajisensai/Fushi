@@ -139,7 +139,7 @@ class PdfImporter {
         restore: (EpubBookRow existing) async {
           EpubStorage.moveDirIntoPlace(
             srcDir: Directory(stagedDir!),
-            targetDir: rootRegistry.readPathOrEmpty(existing.extractDir),
+            targetDir: rootRegistry.localPathOrEmpty(existing.extractDir),
             liveExtractDirs: const <String>[],
           );
           await writeRestoredBookMetadata(
@@ -190,7 +190,7 @@ class PdfImporter {
                 targetDir: await EpubStorage.bookPath(bookKey),
                 liveExtractDirs: liveBooks.map(
                   (EpubBookMeta b) =>
-                      rootRegistry.readPathOrEmpty(b.extractDir),
+                      rootRegistry.localPathOrEmpty(b.extractDir),
                 ),
               );
               placedDir = bookDir;

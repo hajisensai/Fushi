@@ -473,7 +473,7 @@ class _VideoOrganizeCtl {
       files.add(<String, Object?>{
         'uid': row.bookUid,
         'title': row.title,
-        'path': _relative(rootRegistry.readPathOrEmpty(row.videoPath), roots),
+        'path': _relative(rootRegistry.localPathOrEmpty(row.videoPath), roots),
         if (spec?.durationMs case final int ms)
           'durationMinutes': (ms / 60000).round(),
         'boundTo': boundTo[row.bookUid] ?? const <String>[],
@@ -536,7 +536,7 @@ class _VideoOrganizeCtl {
     // 原盘上分集进第 1 季、整条标题进 PV·特典（BUG-5391）。
     final List<String> derived = collectionGroupKeysForPaths(<String>[
       for (final VideoBookRow row in listed)
-        rootRegistry.readPathOrEmpty(row.videoPath),
+        rootRegistry.localPathOrEmpty(row.videoPath),
     ]);
     final Map<String, CollectionSectionResolution> resolved =
         await loadCollectionSections(_db, <String, String>{
@@ -565,14 +565,14 @@ class _VideoOrganizeCtl {
           if (seasonNumberById[e.seasonId] case final int n) n,
       ];
       final VideoNameInfo info = parseVideoPath(
-        rootRegistry.readPathOrEmpty(row.videoPath),
+        rootRegistry.localPathOrEmpty(row.videoPath),
       );
       final VideoEpisodeBindingOverrideRow? pin = pins[row.bookUid];
       final int? section = seasonNumberOfGroupKey(r.groupKey);
       files.add(<String, Object?>{
         'uid': row.bookUid,
         'title': row.title,
-        'path': _relative(rootRegistry.readPathOrEmpty(row.videoPath), roots),
+        'path': _relative(rootRegistry.localPathOrEmpty(row.videoPath), roots),
         'section': r.groupKey,
         'source': _sectionSourceName(r.source),
         if (r.derivedKey != r.groupKey) 'derivedSection': r.derivedKey,
@@ -651,7 +651,7 @@ class _VideoOrganizeCtl {
               'uid': row.bookUid,
               'title': row.title,
               'path': _relative(
-                rootRegistry.readPathOrEmpty(row.videoPath),
+                rootRegistry.localPathOrEmpty(row.videoPath),
                 roots,
               ),
             },
@@ -713,7 +713,7 @@ class _VideoOrganizeCtl {
     _db.notifyVideoLibraryChanged();
     final List<String> derived = collectionGroupKeysForPaths(<String>[
       for (final VideoBookRow row in rows)
-        rootRegistry.readPathOrEmpty(row.videoPath),
+        rootRegistry.localPathOrEmpty(row.videoPath),
     ]);
     final Map<String, CollectionSectionResolution> after =
         await loadCollectionSections(_db, <String, String>{
@@ -893,7 +893,10 @@ class _VideoOrganizeCtl {
       out.add(<String, Object?>{
         ...f.toJson(),
         if (row != null)
-          'path': _relative(rootRegistry.readPathOrEmpty(row.videoPath), roots),
+          'path': _relative(
+            rootRegistry.localPathOrEmpty(row.videoPath),
+            roots,
+          ),
       });
     }
     return <String, Object?>{

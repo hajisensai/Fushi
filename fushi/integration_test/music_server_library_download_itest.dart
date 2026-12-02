@@ -156,9 +156,9 @@ void main() {
     await captureFlutterFrame(tester, 'jf_album_downloaded', settle: false);
     for (final String uid in uids) {
       final MusicServerDownloadRow row = index.rowOf(uid)!;
-      expect(File(rootRegistry.readPath(row.filePath)).existsSync(), isTrue);
+      expect(File(rootRegistry.resolve(row.filePath)).existsSync(), isTrue);
       expect(
-        rootRegistry.readPathNullable(row.filePath),
+        rootRegistry.resolveNullable(row.filePath),
         isNot(contains('api_key')),
       );
       // ignore: avoid_print
@@ -171,7 +171,7 @@ void main() {
     ];
     expect(
       items.first.path,
-      rootRegistry.readPathNullable(index.rowOf(uids.first)!.filePath),
+      rootRegistry.resolveNullable(index.rowOf(uids.first)!.filePath),
     );
 
     // 4b. 同身份、地址不可达的客户端（等同服务器离线）：照样放本地文件。
@@ -207,7 +207,7 @@ void main() {
     print('[itest] offline playing ${current?.path} at $pos');
     expect(
       current?.path,
-      rootRegistry.readPathNullable(index.rowOf(uids.first)!.filePath),
+      rootRegistry.resolveNullable(index.rowOf(uids.first)!.filePath),
     );
     expect(File(current!.path).existsSync(), isTrue);
     expect(pos, greaterThan(Duration.zero), reason: '本地文件应在播放');
@@ -230,11 +230,11 @@ void main() {
     expect(mine.every((MusicRemoteEntry e) => e.server == null), isTrue);
     expect(
       mine.first.playItem(const <String, MusicAlbumRow>{})?.path,
-      rootRegistry.readPathNullable(index.rowOf(mine.first.trackUid)!.filePath),
+      rootRegistry.resolveNullable(index.rowOf(mine.first.trackUid)!.filePath),
     );
 
     // 收尾：移出曲库 → 离线副本连文件删掉（下载 ⊂ 音乐库）。
-    final String anyFile = rootRegistry.readPath(
+    final String anyFile = rootRegistry.resolve(
       index.rowOf(uids.first)!.filePath,
     );
     await tester.runAsync(() async {

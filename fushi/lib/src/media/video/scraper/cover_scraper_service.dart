@@ -123,7 +123,7 @@ class CoverScraperService {
     VideoBookRow book, {
     required bool requireBatchEligibility,
   }) async {
-    final String path = rootRegistry.readPathOrEmpty(book.videoPath);
+    final String path = rootRegistry.localPathOrEmpty(book.videoPath);
     if (path.isEmpty || _isRemotePath(path)) {
       return const ScrapeNotEligible('remote-or-empty-path');
     }
@@ -158,7 +158,7 @@ class CoverScraperService {
         const CoverMeta(origin: CoverOrigin.sidecar),
       );
       final String coverPath = await _copySidecarCover(poster, book.bookUid);
-      await _repo.updateCover(book.bookUid, coverPath);
+      await _repo.updateCover(book.bookUid, rootRegistry.toStored(coverPath));
       return ScrapeApplied(coverPath: coverPath);
     });
   }
@@ -174,8 +174,8 @@ class CoverScraperService {
       final VideoBookRow book = books[index];
       ScrapeOutcome outcome;
       try {
-        if (rootRegistry.readPathOrEmpty(book.videoPath).isEmpty ||
-            _isRemotePath(rootRegistry.readPathOrEmpty(book.videoPath))) {
+        if (rootRegistry.localPathOrEmpty(book.videoPath).isEmpty ||
+            _isRemotePath(rootRegistry.localPathOrEmpty(book.videoPath))) {
           outcome = const ScrapeNotEligible('remote-or-empty-path');
         } else {
           final CoverMeta? meta = await _coverMeta.get(book.bookUid);

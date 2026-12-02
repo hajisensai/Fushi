@@ -116,9 +116,9 @@ class _CoverRecordingVideoBookRepository extends VideoBookRepository {
       <({String bookUid, String coverPath})>[];
 
   @override
-  Future<void> updateCover(String bookUid, String coverPath) async {
+  Future<void> updateCover(String bookUid, StoredPath coverPath) async {
     await super.updateCover(bookUid, coverPath);
-    covers.add((bookUid: bookUid, coverPath: coverPath));
+    covers.add((bookUid: bookUid, coverPath: rootRegistry.resolve(coverPath)));
   }
 }
 

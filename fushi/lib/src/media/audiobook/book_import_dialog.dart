@@ -1205,7 +1205,7 @@ class _BookImportDialogState extends State<BookImportDialog>
     // folder name may still be a legacy int id; the column is the truth).
     final EpubBookRow? row = await widget.db.getEpubBook(bookKey);
     if (row == null) return;
-    final String extractDir = rootRegistry.readPathOrEmpty(row.extractDir);
+    final String extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
     final String ext = p.extension(source);
     final String dest = p.join(extractDir, 'cover$ext');
     if (!await _writeCoverOrSkip(source: source, destPath: dest)) return;

@@ -127,8 +127,8 @@ Future<DownloadSubtitleRetryReport> retryUnavailableDownloadSubtitles({
   // 任务文件行只记得最终路径，库里的视频按路径认（导入就是按这条路径落库的）。
   final Map<String, String> bookUidByPath = <String, String>{
     for (final VideoBookRow book in await database.allVideoBooks())
-      if (rootRegistry.readPathOrEmpty(book.videoPath).trim().isNotEmpty)
-        p.canonicalize(rootRegistry.readPathOrEmpty(book.videoPath)):
+      if (rootRegistry.localPathOrEmpty(book.videoPath).trim().isNotEmpty)
+        p.canonicalize(rootRegistry.localPathOrEmpty(book.videoPath)):
             book.bookUid,
   };
 
@@ -143,7 +143,7 @@ Future<DownloadSubtitleRetryReport> retryUnavailableDownloadSubtitles({
       in rows) {
     final String? bookUid =
         bookUidByPath[p.canonicalize(
-          rootRegistry.readPath(file.finalAbsolutePath!),
+          rootRegistry.localPathOrEmpty(file.finalAbsolutePath!),
         )];
     final int at = nowMs;
     // 路径对不上**不是**「视频已离库」的证据：app 内的改名 / 移动

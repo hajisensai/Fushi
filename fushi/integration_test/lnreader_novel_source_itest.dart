@@ -312,7 +312,7 @@ void main() {
     ))!;
     expect(onlineRow.chapterCount, novel.chapters.length);
     File chapterFile(int index) => lnReaderOnlineChapterFile(
-      rootRegistry.readPathOrEmpty(onlineRow.extractDir),
+      rootRegistry.localPathOrEmpty(onlineRow.extractDir),
       index,
     );
     bool pending(int index) => chapterFile(

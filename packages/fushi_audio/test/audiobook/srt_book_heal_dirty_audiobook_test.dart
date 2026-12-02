@@ -68,7 +68,7 @@ void main() {
       await repo.replaceAlignment(
         bookKey: bookKey,
         format: alignmentFormat,
-        path: alignmentPath,
+        path: rootRegistry.toStored(alignmentPath),
       );
     }
     if (audioPaths.isNotEmpty) {
@@ -156,7 +156,7 @@ void main() {
       reason: 'real audiobook (with alignment) must never be deleted',
     );
     expect(
-      rootRegistry.readPathNullable(abRow!.alignmentPath),
+      rootRegistry.resolveNullable(abRow!.alignmentPath),
       '/abs/persist/A/aligned.srt',
     );
   });

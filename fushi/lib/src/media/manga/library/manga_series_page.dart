@@ -2715,7 +2715,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     // AppModel（无 ProviderScope 的源浏览树）就只有这一档。
     if (appModel == null) {
       return ReaderFushiSource.resolveCoverFilePath(
-        extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+        extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
         coverPath: row.coverPath,
       );
     }
@@ -2723,7 +2723,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
         .displayCoverFileForBook(
           appModel: appModel,
           bookKey: row.bookKey,
-          extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+          extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
           coverPath: row.coverPath,
         )
         ?.path;
@@ -3295,7 +3295,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage> {
     final EpubBookRow? row = _row;
     final AppModel? appModel = _appModelOrNull;
     if (row == null || appModel == null || _busy) return;
-    final String directory = rootRegistry.readPathOrEmpty(row.extractDir);
+    final String directory = rootRegistry.localPathOrEmpty(row.extractDir);
     final MangaReaderVolumeOcrOutcome outcome = await startMangaReaderVolumeOcr(
       bookKey: row.bookKey,
       imageDirPath: directory,

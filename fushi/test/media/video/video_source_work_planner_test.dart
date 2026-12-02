@@ -424,7 +424,7 @@ void main() {
     expect(work.title, '魔女の旅々');
     expect(
       work.members.map(
-        (VideoBookRow row) => rootRegistry.readPathNullable(row.videoPath),
+        (VideoBookRow row) => rootRegistry.resolveNullable(row.videoPath),
       ),
       paths,
     );

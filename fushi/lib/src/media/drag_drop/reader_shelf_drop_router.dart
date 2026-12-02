@@ -343,7 +343,7 @@ class _ReaderShelfDropActions {
         prefs: appModel.prefsRepo,
         bookKey: bookKey,
         repo: AudiobookRepository(appModel.database),
-        extractDir: rootRegistry.readPathNullable(row?.extractDir),
+        extractDir: rootRegistry.tryResolveNullable(row?.extractDir),
         initialAudioPaths: audioPaths.isEmpty ? null : audioPaths,
         initialAlignmentPath: alignmentPath,
       ),

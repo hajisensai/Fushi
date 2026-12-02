@@ -109,7 +109,7 @@ libraryVideoSubtitleTarget(
   String? Function(String seriesKey)? seriesLanguage,
   bool embeddedSelectionBlocks = true,
 }) async {
-  if (rootRegistry.readPathOrEmpty(book.videoPath).trim().isEmpty) {
+  if (rootRegistry.localPathOrEmpty(book.videoPath).trim().isEmpty) {
     return (target: null, reason: 'video has no local file');
   }
   // 作品行要么挂在这一集上（单文件作品 / 按集刮的成员），要么挂在它的合集上。
@@ -161,15 +161,13 @@ libraryVideoSubtitleTarget(
   // 是碰运气。
   final bool single = own != null || memberCount <= 1;
   final bool disc = isDiscMemberPath(
-    rootRegistry.readPathOrEmpty(book.videoPath),
+    rootRegistry.localPathOrEmpty(book.videoPath),
   );
   final ({int season, int episode, int? runtimeMinutes})? bound =
       await libraryVideoEpisodeBinding(database, book.bookUid);
   final VideoNameInfo? parsed = disc
       ? null
-      : parseVideoFilename(
-          p.basename(rootRegistry.readPathOrEmpty(book.videoPath)),
-        );
+      : parseVideoFilename(p.basename(storedPathNamingText(book.videoPath)));
   // 单文件电影没有集号（「Doraemon Movie 25」的 25 是系列序号），同
   // scrapedSubtitleTargets。
   final bool movie = single && work.mediaType == 'movie';
@@ -201,14 +199,14 @@ libraryVideoSubtitleTarget(
   return (
     target: SubtitleBackfillTarget(
       bookUid: book.bookUid,
-      videoPath: rootRegistry.readPathOrEmpty(book.videoPath),
+      videoPath: rootRegistry.localPathOrEmpty(book.videoPath),
       hasExistingSubtitle: subtitleSourceBlocksBackfill(
         book.subtitleSource,
         embeddedSelectionBlocks: embeddedSelectionBlocks,
       ),
       media: await withDownloadConfirmedIdentity(
         confirmedIdentities,
-        videoPath: rootRegistry.readPathOrEmpty(book.videoPath),
+        videoPath: rootRegistry.localPathOrEmpty(book.videoPath),
         media: scraped,
       ),
       // 分集自己的时长比作品级 runtime 准（作品级常是「每集约 24 分钟」的均值，

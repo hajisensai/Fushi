@@ -695,7 +695,7 @@ Future<NavPeekFeed> _loadVideos({
   }
 
   ImageProvider? localCover(VideoBookRow v) {
-    final String? cover = rootRegistry.readPathNullable(v.coverPath);
+    final String? cover = rootRegistry.tryResolveNullable(v.coverPath);
     return cover == null || cover.isEmpty || !File(cover).existsSync()
         ? null
         : resolveMediaCoverImage(kind: MediaKind.video, localPath: cover);
@@ -1253,7 +1253,7 @@ Future<ImageProvider?> _videoCollectionCover(
   for (final String kind in const <String>['cover', 'poster']) {
     for (final VideoMetadataImageRow row in images) {
       if (row.kind != kind) continue;
-      final String? local = rootRegistry.readPathNullable(row.localPath);
+      final String? local = rootRegistry.tryResolveNullable(row.localPath);
       if (local != null && local.isNotEmpty && File(local).existsSync()) {
         return resizedFileImage(File(local));
       }
@@ -1401,7 +1401,7 @@ Future<AdaptiveNavPeekData> _loadHome({
       await videoFileSpecsByLocalPath(db, <String>[
         for (final HomeContinueUnit u in shown)
           if (u is HomeContinueVideoUnit)
-            rootRegistry.readPathOrEmpty(u.row.videoPath),
+            rootRegistry.localPathOrEmpty(u.row.videoPath),
       ]);
   // 合集卡用合集自己的封面（与视频库合集卡同一条链），只查要显示的几个。
   final Map<int, ImageProvider> collectionCovers = <int, ImageProvider>{};
@@ -1477,7 +1477,7 @@ Future<AdaptiveNavPeekData> _loadHome({
           completed: row.completedAt != null,
           positionMs: row.lastPositionMs,
           durationMs:
-              specs[rootRegistry.readPathOrEmpty(row.videoPath)]?.durationMs,
+              specs[rootRegistry.localPathOrEmpty(row.videoPath)]?.durationMs,
           currentEpisode: row.currentEpisode,
           playlistEpisodeCount: playlistEpisodeCount(row.playlistJson),
           collectionEpisode: unit.collectionEpisode,
@@ -1496,7 +1496,7 @@ Future<AdaptiveNavPeekData> _loadHome({
               collectionCover ??
               localCover(
                 MediaKind.video,
-                rootRegistry.readPathNullable(row.coverPath),
+                rootRegistry.tryResolveNullable(row.coverPath),
               ),
           blurCover:
               nsfw(MediaNsfwTarget.video(row.bookUid)) ||

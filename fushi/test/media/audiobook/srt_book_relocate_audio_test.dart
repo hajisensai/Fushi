@@ -73,7 +73,7 @@ void main() {
     await abRepo.replaceAlignment(
       bookKey: bookKey,
       format: 'srt',
-      path: alignment.path,
+      path: rootRegistry.toStored(alignment.path),
     );
     await abRepo.replaceAudio(bookKey: bookKey, audioPaths: paths);
     await abRepo.updatePositionMs(bookKey: bookKey, positionMs: 1234);

@@ -70,7 +70,7 @@ Future<void> applyScrapedCollectionCover(
     collectionId,
   );
   if (current == null) return;
-  final String? own = rootRegistry.readPathNullable(current.coverPath);
+  final String? own = rootRegistry.tryResolveNullable(current.coverPath);
   if (own != null && !await generated.isUnmodifiedGeneratedArtifact(own)) {
     return;
   }
@@ -98,7 +98,7 @@ Future<bool> yieldGeneratedCollectionCoverToDiscCover(
   final MediaCollectionRow? collection = await db.getMediaCollectionById(
     collectionId,
   );
-  final String? own = rootRegistry.readPathNullable(collection?.coverPath);
+  final String? own = rootRegistry.tryResolveNullable(collection?.coverPath);
   if (own == null || own.isEmpty) return false;
   if (!await collectionHasDiscCover(db, collectionId)) return false;
   if (!await (generated ?? DatabaseSidecarGeneratedArtifactChecker(db))

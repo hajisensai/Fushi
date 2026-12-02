@@ -240,7 +240,7 @@ class BookMetadataScrapeFacade {
     if (srtUid != null) {
       final SrtBookRow? row = await db.getSrtBookByUid(srtUid);
       return row != null &&
-          isLyricsSyncPath(rootRegistry.readPathOrEmpty(row.srtPath));
+          isLyricsSyncPath(rootRegistry.localPathOrEmpty(row.srtPath));
     }
     final String? bookKey = ReaderFushiSource.parseBookKey(
       item.mediaIdentifier,
@@ -249,7 +249,9 @@ class BookMetadataScrapeFacade {
     final AudiobookRow? audiobook = await db.getAudiobookByBookKey(bookKey);
     if (audiobook == null) return false;
     return audiobook.alignmentFormat.trim().toLowerCase() == 'lrc' ||
-        isLyricsSyncPath(rootRegistry.readPathOrEmpty(audiobook.alignmentPath));
+        isLyricsSyncPath(
+          rootRegistry.localPathOrEmpty(audiobook.alignmentPath),
+        );
   }
 
   /// 同步文件路径是不是 LRC 歌词（按扩展名，大小写不敏感）。

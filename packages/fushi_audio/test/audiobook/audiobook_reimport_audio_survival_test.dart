@@ -178,14 +178,14 @@ void main() {
     await repo.replaceAlignment(
       bookKey: 'Demo',
       format: 'srt',
-      path: '/persist/a.srt',
+      path: rootRegistry.toStored('/persist/a.srt'),
     );
 
     // 只换字幕（不带音频）—— 正是用户走的那条路径。
     await repo.replaceAlignment(
       bookKey: 'Demo',
       format: 'srt',
-      path: '/persist/new.srt',
+      path: rootRegistry.toStored('/persist/new.srt'),
     );
 
     final Audiobook after = (await repo.findByBookKey('Demo'))!;
@@ -202,7 +202,7 @@ void main() {
     await repo.replaceAlignment(
       bookKey: 'Demo',
       format: 'srt',
-      path: '/persist/a.srt',
+      path: rootRegistry.toStored('/persist/a.srt'),
     );
     await repo.replaceAudio(
       bookKey: 'Demo',
@@ -221,7 +221,7 @@ void main() {
       await repo.replaceAlignment(
         bookKey: 'Demo',
         format: 'srt',
-        path: '/persist/a.srt',
+        path: rootRegistry.toStored('/persist/a.srt'),
       );
       await repo.replaceAudio(
         bookKey: 'Demo',
@@ -294,7 +294,7 @@ void main() {
     await repo.replaceAlignment(
       bookKey: 'Demo',
       format: 'srt',
-      path: '/persist/new.srt',
+      path: rootRegistry.toStored('/persist/new.srt'),
     );
     await repo.writeHealth(
       bookKey: 'Demo',

@@ -33,7 +33,7 @@ class _VideoCompanionPageAdapter implements VideoCompanionPage {
       collectionId: _state.widget.playlistCollectionId,
       title: _state._title ?? '',
       series: _state._playlistTitle,
-      coverPath: rootRegistry.readPathNullable(_state._bookRow?.coverPath),
+      coverPath: rootRegistry.tryResolveNullable(_state._bookRow?.coverPath),
       episodeIndex: episodes > 1 ? _state._currentEpisode : -1,
       episodeCount: episodes,
       playing: controller.isPlaying,

@@ -216,9 +216,7 @@ void main() {
         isTrue,
       );
       expect(
-        rootRegistry.readPathNullable(
-          (await db.getMusicAlbum('a1'))?.coverPath,
-        ),
+        rootRegistry.resolveNullable((await db.getMusicAlbum('a1'))?.coverPath),
         '/covers/caa.jpg',
       );
       expect(

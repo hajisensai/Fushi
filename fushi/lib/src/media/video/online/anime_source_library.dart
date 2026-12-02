@@ -103,11 +103,11 @@ class AnimeSourceLibrary {
       if (row == null) {
         missing.add(info.id);
       } else if (isAnimeSourceVideoPath(
-        rootRegistry.readPathNullable(row.videoPath),
+        rootRegistry.tryResolveNullable(row.videoPath),
       )) {
         online.add(info.id);
       } else if (!isNetworkOnlyVideoPath(
-        rootRegistry.readPathNullable(row.videoPath),
+        rootRegistry.tryResolveNullable(row.videoPath),
       )) {
         downloaded.add(info.id);
       }
@@ -194,7 +194,7 @@ class AnimeSourceLibrary {
       final VideoBookRow? row = await repository.getByBookUid(info.id);
       if (row != null &&
           isAnimeSourceVideoPath(
-            rootRegistry.readPathNullable(row.videoPath),
+            rootRegistry.tryResolveNullable(row.videoPath),
           )) {
         online.add(info.id);
       }
@@ -351,7 +351,7 @@ class AnimeSourceLibrary {
           return false;
         }
         for (final String uid in bookUids) {
-          await repository.updateCover(uid, workCover);
+          await repository.updateCover(uid, rootRegistry.toStored(workCover));
         }
         final MediaCollectionRow? collection = await database
             .getMediaCollectionByNaturalKey(client.anime.title, 'playlist');
@@ -367,7 +367,10 @@ class AnimeSourceLibrary {
             source: File(workCover),
             destPath: path,
           );
-          await repository.updateMediaCollectionCoverPath(collection.id, path);
+          await repository.updateMediaCollectionCoverPath(
+            collection.id,
+            rootRegistry.toStoredNullable(path),
+          );
         }
         return true;
       });
@@ -430,7 +433,7 @@ buildAnimeSourceLaunch({
           : await repository.getByBookUid(item.entryKey);
       if (member == null ||
           !isAnimeSourceVideoPath(
-            rootRegistry.readPathNullable(member.videoPath),
+            rootRegistry.tryResolveNullable(member.videoPath),
           )) {
         continue;
       }
@@ -514,7 +517,7 @@ Future<void> startAnimeEpisodeDownloads({
             final VideoBookRow? row = await library.repository.getByBookUid(id);
             if (row == null ||
                 isNetworkOnlyVideoPath(
-                  rootRegistry.readPathNullable(row.videoPath),
+                  rootRegistry.tryResolveNullable(row.videoPath),
                 )) {
               await library.registerDownloaded(client, info, dest);
             }

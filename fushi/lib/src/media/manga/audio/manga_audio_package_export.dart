@@ -245,7 +245,7 @@ Future<MangaPackageExportVolume> _planVolume(
   }
   final String dir = mangaAudioPackageVolumeDir(id);
   final File mangaJson = File(
-    p.join(rootRegistry.readPathOrEmpty(row.extractDir), row.epubPath),
+    p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
   );
   final MokuroPayload payload;
   try {
@@ -325,7 +325,7 @@ Future<MangaPackageExportVolume> _planVolume(
     }
     final String active = p.normalize(
       File(
-        rootRegistry.readPathOrEmpty(registration.alignmentPath),
+        rootRegistry.localPathOrEmpty(registration.alignmentPath),
       ).absolute.path,
     );
     final File internalAudio = mangaRenderManifestFile(host, bookKey).absolute;

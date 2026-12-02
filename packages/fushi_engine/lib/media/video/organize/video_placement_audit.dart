@@ -294,13 +294,13 @@ Future<VideoPlacementAudit> auditVideoPlacement(
   final Set<String> reviewPaths = <String>{
     for (final _WorkSpecials w in candidates)
       for (final String uid in <String>[...w.specials.keys, ...w.unbound])
-        rootRegistry.readPathOrEmpty(books[uid]!.videoPath),
+        rootRegistry.localPathOrEmpty(books[uid]!.videoPath),
   };
   final Set<String> wanted = <String>{
     ...reviewPaths,
     for (final _WorkSpecials w in candidates)
       for (final String uid in w.regularUids)
-        rootRegistry.readPathOrEmpty(books[uid]!.videoPath),
+        rootRegistry.localPathOrEmpty(books[uid]!.videoPath),
   };
   Map<String, VideoFileSpecRow> specs = await videoFileSpecsByLocalPath(
     db,
@@ -318,7 +318,7 @@ Future<VideoPlacementAudit> auditVideoPlacement(
   }
   int? minutesOf(String uid) {
     final int? ms =
-        specs[rootRegistry.readPathOrEmpty(books[uid]!.videoPath)]?.durationMs;
+        specs[rootRegistry.localPathOrEmpty(books[uid]!.videoPath)]?.durationMs;
     return ms == null ? null : (ms / 60000).round();
   }
 
@@ -354,7 +354,7 @@ Future<VideoPlacementAudit> auditVideoPlacement(
             VideoPlacementReviewFile(
               bookUid: uid,
               title: books[uid]!.title,
-              videoPath: rootRegistry.readPathOrEmpty(books[uid]!.videoPath),
+              videoPath: rootRegistry.localPathOrEmpty(books[uid]!.videoPath),
               slot: _slot(0, w.specials[uid]!.episodeNumber),
               minutes: minutesOf(uid),
               episodeTitle: w.specials[uid]!.title,
@@ -364,7 +364,7 @@ Future<VideoPlacementAudit> auditVideoPlacement(
             VideoPlacementReviewFile(
               bookUid: uid,
               title: books[uid]!.title,
-              videoPath: rootRegistry.readPathOrEmpty(books[uid]!.videoPath),
+              videoPath: rootRegistry.localPathOrEmpty(books[uid]!.videoPath),
               minutes: minutesOf(uid),
             ),
         ],

@@ -197,19 +197,19 @@ void main() {
 
       expect(transferred.single, contains('/Items/trk1/Download'));
       final MusicServerDownloadRow row = index.rowOf(uid)!;
-      expect(rootRegistry.readPathNullable(row.filePath), endsWith('.flac'));
-      expect(File(rootRegistry.readPath(row.filePath)).existsSync(), isTrue);
+      expect(rootRegistry.resolveNullable(row.filePath), endsWith('.flac'));
+      expect(File(rootRegistry.resolve(row.filePath)).existsSync(), isTrue);
       expect(
-        rootRegistry.readPathNullable(row.coverPath),
+        rootRegistry.resolveNullable(row.coverPath),
         endsWith('cover.jpg'),
       );
-      expect(File(rootRegistry.readPath(row.coverPath!)).existsSync(), isTrue);
+      expect(File(rootRegistry.resolve(row.coverPath!)).existsSync(), isTrue);
       expect(row.codec, 'flac');
       expect(row.sourceKey, server.serverId);
       expect(row.itemId, 'trk1');
       // 不存任何带凭据的地址。
       expect(
-        rootRegistry.readPathNullable(row.filePath),
+        rootRegistry.resolveNullable(row.filePath),
         isNot(contains('api_key')),
       );
       final MusicRemoteTrackRow lib = (await db.getMusicRemoteTrack(uid))!;
@@ -224,17 +224,17 @@ void main() {
         albumTitle: album.title,
       );
       expect(item.trackUid, uid);
-      expect(item.path, rootRegistry.readPathNullable(row.filePath));
-      expect(item.coverPath, rootRegistry.readPathNullable(row.coverPath));
+      expect(item.path, rootRegistry.resolveNullable(row.filePath));
+      expect(item.coverPath, rootRegistry.resolveNullable(row.coverPath));
       expect(item.codec, 'flac');
 
       // 曲库里那一行：没有服务器配置（服务器删了 / 离线）也能放、可用。
       final MusicPlayItem? offline = musicPlayItemOfRemote(lib);
-      expect(offline?.path, rootRegistry.readPathNullable(row.filePath));
+      expect(offline?.path, rootRegistry.resolveNullable(row.filePath));
       expect(MusicRemoteEntry(lib).available, isTrue);
       expect(
         musicRemoteCoverUrlOf(lib),
-        rootRegistry.readPathNullable(row.coverPath),
+        rootRegistry.resolveNullable(row.coverPath),
       );
 
       // v176：副本行带服务器种类；服务器配置不在时的播放项照样带服务器身份（离线上报 / 收藏）。
@@ -243,10 +243,10 @@ void main() {
       expect(offline?.serverTrack?.serverId, server.serverId);
       expect(offline?.serverTrack?.trackId, 'trk1');
       // 服务器没给曲目增益：下完对本机文件测一次，存进 sidecar 的 measured（不进播放项的 rg）。
-      expect(measured, <String>[rootRegistry.readPath(row.filePath)]);
+      expect(measured, <String>[rootRegistry.resolve(row.filePath)]);
       final MusicServerDownloadSidecar? sidecar =
           await readMusicServerDownloadLoudness(
-            rootRegistry.readPath(row.filePath),
+            rootRegistry.resolve(row.filePath),
           );
       expect(sidecar?.server, isNull);
       expect(sidecar?.measured?.trackGainDb, closeTo(-6, 1e-9));
@@ -301,13 +301,13 @@ void main() {
       expect(saved, <String>['$uid 歌詞']);
       final MusicServerDownloadRow row = index.rowOf(uid)!;
       final File sidecar = File(
-        musicServerDownloadLoudnessPath(rootRegistry.readPath(row.filePath)),
+        musicServerDownloadLoudnessPath(rootRegistry.resolve(row.filePath)),
       );
       expect(sidecar.existsSync(), isTrue);
       expect(sidecar.readAsStringSync(), isNot(contains('api_key')));
       expect(
         (await readMusicServerDownloadLoudness(
-          rootRegistry.readPath(row.filePath),
+          rootRegistry.resolve(row.filePath),
         ))?.server,
         const MusicServerLoudness(
           trackGainDb: -3,
@@ -321,7 +321,7 @@ void main() {
       expect(copy.serverId, rich.serverId);
       expect(copy.trackId, track.id);
       final MusicPlayItem item = musicServerPlayItem(rich, track);
-      expect(item.path, rootRegistry.readPathNullable(row.filePath));
+      expect(item.path, rootRegistry.resolveNullable(row.filePath));
       expect(item.serverTrack?.trackId, track.id);
       expect(item.serverTrack?.serverId, rich.serverId);
       expect(item.rgTrackGain, -3);
@@ -349,10 +349,10 @@ void main() {
 
       expect(await service.removeDownloads(<String>[uid]), 1);
       await settle(() => !index.isDownloaded(uid));
-      expect(File(rootRegistry.readPath(row.filePath)).existsSync(), isFalse);
+      expect(File(rootRegistry.resolve(row.filePath)).existsSync(), isFalse);
       // 专辑目录只剩封面 → 连封面与空目录一起删。
       expect(
-        Directory(p.dirname(rootRegistry.readPath(row.filePath))).existsSync(),
+        Directory(p.dirname(rootRegistry.resolve(row.filePath))).existsSync(),
         isFalse,
       );
       expect((await db.getMusicRemoteTrack(uid))?.libraryAddedAt, 1000);
@@ -368,7 +368,7 @@ void main() {
       final String uid = musicServerTrackUid(server.serverId, track.id);
       await service.download(server, track, album: album);
       await settle(() => index.isDownloaded(uid));
-      final String path = rootRegistry.readPath(index.rowOf(uid)!.filePath);
+      final String path = rootRegistry.resolve(index.rowOf(uid)!.filePath);
 
       await db.removeMusicRemoteTracksFromLibrary(<String>[uid], at: 2000);
       // 撤销窗口内：副本还在。
@@ -382,7 +382,7 @@ void main() {
       final String uid = musicServerTrackUid(server.serverId, track.id);
       await service.download(server, track, album: album);
       await settle(() => index.isDownloaded(uid));
-      final String path = rootRegistry.readPath(index.rowOf(uid)!.filePath);
+      final String path = rootRegistry.resolve(index.rowOf(uid)!.filePath);
       // 例如合并进来的较新一行清了入库时刻，或撤销窗口里进程被杀。
       await db.removeMusicRemoteTracksFromLibrary(<String>[uid], at: 2000);
 

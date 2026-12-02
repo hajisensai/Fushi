@@ -197,9 +197,9 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           orElse: () => null,
         );
         if (row == null ||
-            rootRegistry.readPathOrEmpty(row.extractDir).isEmpty ||
+            rootRegistry.localPathOrEmpty(row.extractDir).isEmpty ||
             !Directory(
-              rootRegistry.readPathOrEmpty(row.extractDir),
+              rootRegistry.localPathOrEmpty(row.extractDir),
             ).existsSync()) {
           // 本地内容不可用，跳过（与 importRemoteBooks 对称语义）。
           report.errors.add(
@@ -240,7 +240,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         // 在线合集只有元数据占位，没有可上传的漫画页图。
         if (format == BookFormat.manga &&
             !hasExportableMangaContent(
-              rootRegistry.readPathOrEmpty(row.extractDir),
+              rootRegistry.localPathOrEmpty(row.extractDir),
             )) {
           index++;
           continue;
@@ -256,11 +256,11 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
           // EPUB → 既有 repackage。
           final bool built = format == BookFormat.manga
               ? await repackageMangaBook(
-                  rootRegistry.readPathOrEmpty(row.extractDir),
+                  rootRegistry.localPathOrEmpty(row.extractDir),
                   tmp.path,
                 )
               : await repackageExtractedEpub(
-                  rootRegistry.readPathOrEmpty(row.extractDir),
+                  rootRegistry.localPathOrEmpty(row.extractDir),
                   tmp.path,
                 );
           if (!built) {

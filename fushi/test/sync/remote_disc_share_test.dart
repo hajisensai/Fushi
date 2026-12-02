@@ -298,11 +298,11 @@ void main() {
       final VideoBookRow row = (await db.getVideoBookByBookUid('host/t1'))!;
       expect(row.title, 'Main feature');
       expect(
-        rootRegistry.readPathNullable(row.videoPath),
+        rootRegistry.resolveNullable(row.videoPath),
         p.join(root, 'BDMV', 'PLAYLIST', '00001.mpls'),
       );
       expect(
-        discRootForMemberPath(rootRegistry.readPathOrEmpty(row.videoPath)),
+        discRootForMemberPath(rootRegistry.localPathOrEmpty(row.videoPath)),
         root,
       );
       expect(row.importedAt, 42);

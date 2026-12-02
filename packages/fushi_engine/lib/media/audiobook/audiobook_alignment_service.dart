@@ -660,7 +660,7 @@ Future<AudiobookAlignmentResult> alignAndPersistAudiobook({
           await audiobookRepo.replaceAlignment(
             bookKey: bookKey,
             format: ext,
-            path: persistedSrt,
+            path: rootRegistry.toStored(persistedSrt),
           );
           if (landedAudio.isNotEmpty) {
             await audiobookRepo.replaceAudio(

@@ -272,7 +272,7 @@ void main() {
       );
       expect(cover.remoteUrl, 'https://image.example/old-poster.jpg');
       expect(
-        rootRegistry.readPathNullable(cover.localPath),
+        rootRegistry.resolveNullable(cover.localPath),
         'D:/Movies/old-poster.jpg',
         reason: '已下载的本地封面不能被重刮清掉',
       );

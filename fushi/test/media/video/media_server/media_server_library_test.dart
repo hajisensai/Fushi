@@ -211,7 +211,7 @@ void main() {
 
     final VideoBookRow row = (await repository.getByBookUid('e2'))!;
     expect(
-      isMediaServerVideoPath(rootRegistry.readPathNullable(row.videoPath)),
+      isMediaServerVideoPath(rootRegistry.resolveNullable(row.videoPath)),
       isTrue,
     );
     expect(isStreamVideoBook(row), isTrue);

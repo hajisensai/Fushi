@@ -229,8 +229,8 @@ class SandboxRelocation {
   static Future<List<String>> _sampleStoredPaths(FushiDatabase db) async {
     final List<String> paths = <String>[];
     for (final EpubBookRow row in await db.getAllEpubBooks()) {
-      if (rootRegistry.readPathOrEmpty(row.extractDir).isNotEmpty) {
-        paths.add(rootRegistry.readPathOrEmpty(row.extractDir));
+      if (rootRegistry.localPathOrEmpty(row.extractDir).isNotEmpty) {
+        paths.add(rootRegistry.localPathOrEmpty(row.extractDir));
       }
       if (paths.length >= deriveSampleLimit) break;
     }

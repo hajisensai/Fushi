@@ -281,10 +281,10 @@ void main() {
 
       final VideoBookRow hosted = (await hostDb.allVideoBooks()).single;
       final String hostedDir = p.dirname(
-        rootRegistry.readPathOrEmpty(hosted.videoPath),
+        rootRegistry.localPathOrEmpty(hosted.videoPath),
       );
       final String hostedStem = p.basenameWithoutExtension(
-        rootRegistry.readPathOrEmpty(hosted.videoPath),
+        rootRegistry.localPathOrEmpty(hosted.videoPath),
       );
       expect(File(p.join(hostedDir, '$hostedStem.srt')).existsSync(), isTrue);
       expect(
@@ -338,7 +338,7 @@ void main() {
       await _orchestrator(db: localDb, backend: backend, tmp: work).run();
       final VideoBookRow hosted = (await hostDb.allVideoBooks()).single;
       final int videoMtime = File(
-        rootRegistry.readPathOrEmpty(hosted.videoPath),
+        rootRegistry.localPathOrEmpty(hosted.videoPath),
       ).lastModifiedSync().millisecondsSinceEpoch;
 
       // 本地补了字幕后再 sweep：字幕补推、视频不重传。
@@ -350,12 +350,12 @@ void main() {
       ).run();
       expect(report2.videosExported, 0, reason: '同尺寸视频不得重传');
       final String hostedStem = p.basenameWithoutExtension(
-        rootRegistry.readPathOrEmpty(hosted.videoPath),
+        rootRegistry.localPathOrEmpty(hosted.videoPath),
       );
       expect(
         File(
           p.join(
-            p.dirname(rootRegistry.readPathOrEmpty(hosted.videoPath)),
+            p.dirname(rootRegistry.localPathOrEmpty(hosted.videoPath)),
             '$hostedStem.ja.srt',
           ),
         ).existsSync(),
@@ -364,7 +364,7 @@ void main() {
       );
       expect(
         File(
-          rootRegistry.readPathOrEmpty(hosted.videoPath),
+          rootRegistry.localPathOrEmpty(hosted.videoPath),
         ).lastModifiedSync().millisecondsSinceEpoch,
         videoMtime,
       );

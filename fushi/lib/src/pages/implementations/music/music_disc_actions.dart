@@ -39,9 +39,12 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 /// 光盘专辑的一条成员路径（给 `DiscFormatBadge` 判 DVD / BD / UHD 用；不是真实文件）。
 String? musicDiscBadgeMemberPath(MusicDiscSourceRow disc) =>
     switch (MusicDiscKind.fromWire(disc.kind)) {
-      MusicDiscKind.dvd => dvdTitlePath(rootRegistry.readPath(disc.path), 1),
+      MusicDiscKind.dvd => dvdTitlePath(
+        rootRegistry.localPathOrEmpty(disc.path),
+        1,
+      ),
       MusicDiscKind.bluray => p.join(
-        rootRegistry.readPath(disc.path),
+        rootRegistry.localPathOrEmpty(disc.path),
         'BDMV',
         'PLAYLIST',
         '00000.mpls',
@@ -168,17 +171,17 @@ Future<int?> importMusicDiscChapters({
   final MusicDiscImportService service = MusicDiscImportService(app.database);
   final MusicDiscInfo info;
   try {
-    info = await service.readDisc(rootRegistry.readPath(disc.path));
+    info = await service.readDisc(rootRegistry.localPathOrEmpty(disc.path));
   } on MusicDiscUnreadableException {
     FushiToast.show(
-      msg: await _unreadableMessage(rootRegistry.readPath(disc.path)),
+      msg: await _unreadableMessage(rootRegistry.localPathOrEmpty(disc.path)),
       severity: ToastSeverity.warning,
     );
     return null;
   } on Exception catch (e) {
     FushiToast.show(
       msg: t.music_disc_unreadable(
-        path: '${rootRegistry.readPath(disc.path)} ($e)',
+        path: '${rootRegistry.localPathOrEmpty(disc.path)} ($e)',
       ),
       severity: ToastSeverity.error,
     );
@@ -618,7 +621,7 @@ Future<void> runMusicAlbumMenuAction({
         await readAudioCdIntoLibrary(
           context: context,
           app: app,
-          device: rootRegistry.readPath(disc.path),
+          device: rootRegistry.localPathOrEmpty(disc.path),
         );
       } else {
         await importMusicDiscChapters(context: context, app: app, disc: disc);

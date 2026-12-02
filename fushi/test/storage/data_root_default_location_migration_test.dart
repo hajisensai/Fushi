@@ -147,10 +147,10 @@ void main() {
       final PrefsCore prefs = db.fixedPrefsCore(await db.getAllPrefs());
       return <String, String?>{
         'epubPath': b.epubPath,
-        'extractDir': rootRegistry.readPathNullable(b.extractDir),
+        'extractDir': rootRegistry.resolveNullable(b.extractDir),
         'coverPath': b.coverPath,
-        'videoPath': rootRegistry.readPathNullable(v.videoPath),
-        'videoCover': rootRegistry.readPathNullable(v.coverPath),
+        'videoPath': rootRegistry.resolveNullable(v.videoPath),
+        'videoCover': rootRegistry.resolveNullable(v.coverPath),
         'localAudioDbs': prefs.rawOf('local_audio_dbs'),
       };
     } finally {

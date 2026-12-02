@@ -50,8 +50,8 @@ Future<Map<String, MusicVideoNearbyFiles>> _collectInBackground(
 /// 这首曲目参不参加后台匹配：本机文件、本身不是视频。纯函数。
 bool musicTrackWantsAutoVideoMatch(MusicTrackRow track) =>
     track.deletedAt == null &&
-    isMusicLocalFilePath(rootRegistry.readPath(track.path)) &&
-    !isVideoMediaPath(rootRegistry.readPath(track.path));
+    isMusicLocalFilePath(rootRegistry.localPathOrEmpty(track.path)) &&
+    !isVideoMediaPath(rootRegistry.localPathOrEmpty(track.path));
 
 /// 已有的绑定还算不算数（算数就不再自动找）：用户确认过的、非本地的（在线 / 动画集）都
 /// 算；本地绑定只在文件还在时算。
@@ -134,7 +134,8 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
         <String, List<MusicTrackRow>>{};
     for (final MusicTrackRow t in await db.listMusicTracks()) {
       if (!musicTrackWantsAutoVideoMatch(t)) continue;
-      (byDir[p.dirname(rootRegistry.readPath(t.path))] ??= <MusicTrackRow>[])
+      (byDir[p.dirname(rootRegistry.localPathOrEmpty(t.path))] ??=
+              <MusicTrackRow>[])
           .add(t);
     }
     if (byDir.isEmpty) return;
@@ -189,7 +190,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
     final Stopwatch watch = Stopwatch()..start();
     ErrorLogService.instance.logDiagnostic(
       'MusicVideoAutoMatcher',
-      'align start: ${rootRegistry.readPath(track.path)} <-> ${video.path}',
+      'align start: ${rootRegistry.localPathOrEmpty(track.path)} <-> ${video.path}',
     );
     try {
       final bool bound = (await work.guard(
@@ -198,7 +199,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
       ErrorLogService.instance.logDiagnostic(
         'MusicVideoAutoMatcher',
         'align done in ${watch.elapsedMilliseconds} ms (bound=$bound): '
-            '${rootRegistry.readPath(track.path)} <-> ${video.path}',
+            '${rootRegistry.localPathOrEmpty(track.path)} <-> ${video.path}',
       );
       return bound;
     } on DatabaseWorkCancelledException {
@@ -207,7 +208,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
       ErrorLogService.instance.log(
         'MusicVideoAutoMatcher.align',
         'Failed after ${watch.elapsedMilliseconds} ms: '
-            '${rootRegistry.readPath(track.path)} <-> ${video.path}: $e',
+            '${rootRegistry.localPathOrEmpty(track.path)} <-> ${video.path}: $e',
         st,
       );
       return false;

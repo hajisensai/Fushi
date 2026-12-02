@@ -742,7 +742,7 @@ void main() {
       isTrue,
     );
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await db.getVideoBookByBookUid('ep2'))!.videoPath,
       ),
       moved,
@@ -778,7 +778,7 @@ void main() {
       isTrue,
     );
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await db.getVideoBookByBookUid('ep2'))!.videoPath,
       ),
       original,
@@ -813,7 +813,7 @@ void main() {
       isTrue,
     );
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await db.getVideoBookByBookUid('ep2'))!.videoPath,
       ),
       moved,
@@ -1107,7 +1107,7 @@ void main() {
 
     test('缺时长的第 0 季文件现探；探不出的计入 unknownDuration，不当成没问题', () async {
       // 规格缓存是懒探的：电影还没被探过。
-      final String moviePath = rootRegistry.readPathOrEmpty(
+      final String moviePath = rootRegistry.localPathOrEmpty(
         (await db.getVideoBookByBookUid('movie'))!.videoPath,
       );
       await db.deleteVideoFileSpec(rootRegistry.toStored(moviePath));

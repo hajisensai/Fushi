@@ -79,7 +79,7 @@ List<String> musicListenablePaths(Iterable<String> paths) {
   for (final MusicTrackRow t in library) {
     byKey
         .putIfAbsent(
-          musicTrackPathKey(rootRegistry.readPath(t.path)),
+          musicTrackPathKey(rootRegistry.localPathOrEmpty(t.path)),
           () => <MusicTrackRow>[],
         )
         .add(t);

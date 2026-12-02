@@ -45,7 +45,7 @@ SiblingSubtitleChoice? pickLatestSiblingSubtitleChoice(
   }
   if (best == null) return null;
   return (
-    videoPath: rootRegistry.readPathOrEmpty(best.videoPath),
+    videoPath: rootRegistry.localPathOrEmpty(best.videoPath),
     subtitleSource: best.subtitleSource!,
   );
 }

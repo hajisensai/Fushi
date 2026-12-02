@@ -178,7 +178,7 @@ Set<String> downloadJobImportedVideoPaths(
 ) => <String>{
   for (final VideoDownloadJobFileRow row in files)
     if (row.kind == 'video' && row.finalAbsolutePath != null)
-      normalizeVideoPath(rootRegistry.readPath(row.finalAbsolutePath!)),
+      normalizeVideoPath(rootRegistry.localPathOrEmpty(row.finalAbsolutePath!)),
 };
 
 /// 在 [works] 里包含任务导入文件的那些作品。
@@ -191,7 +191,7 @@ List<VideoSourceScrapeWork> downloadJobPathMatches(
       .where(
         (VideoSourceScrapeWork work) => work.members.any(
           (VideoBookRow member) => importedPaths.contains(
-            normalizeVideoPath(rootRegistry.readPathOrEmpty(member.videoPath)),
+            normalizeVideoPath(rootRegistry.localPathOrEmpty(member.videoPath)),
           ),
         ),
       )
@@ -239,7 +239,7 @@ List<VideoDownloadJobDisc> videoDownloadJobDiscs(
       if (row.kind == 'other' &&
           row.selected &&
           (rootRegistry
-                  .readPathNullable(row.finalAbsolutePath)
+                  .tryResolveNullable(row.finalAbsolutePath)
                   ?.trim()
                   .isNotEmpty ??
               false) &&
@@ -249,7 +249,7 @@ List<VideoDownloadJobDisc> videoDownloadJobDiscs(
   if (placed.isEmpty) return const <VideoDownloadJobDisc>[];
   final List<String> paths = <String>[
     for (final VideoDownloadJobFileRow row in placed)
-      rootRegistry.readPath(row.finalAbsolutePath!),
+      rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
   ];
   final Set<String> dvd = planDvdDiscRoots(paths).toSet();
   final List<String> folderRoots = <String>[
@@ -263,7 +263,7 @@ List<VideoDownloadJobDisc> videoDownloadJobDiscs(
   final Map<String, List<VideoDownloadJobFileRow>> byRoot =
       <String, List<VideoDownloadJobFileRow>>{};
   for (final VideoDownloadJobFileRow row in placed) {
-    final String path = rootRegistry.readPath(row.finalAbsolutePath!);
+    final String path = rootRegistry.localPathOrEmpty(row.finalAbsolutePath!);
     // 镜像自成一张盘——除非它躺在某张文件夹盘的 `BDMV` / `VIDEO_TS` 树里（那是
     // 盘自带的数据文件，与 `planDownloadDiscRoots` 同一口径）。
     final bool image =
@@ -296,7 +296,7 @@ List<VideoDownloadJobDisc> videoDownloadJobDiscs(
         : p
               .split(
                 p.relative(
-                  rootRegistry.readPath(sample.finalAbsolutePath!),
+                  rootRegistry.localPathOrEmpty(sample.finalAbsolutePath!),
                   from: root,
                 ),
               )
@@ -344,7 +344,7 @@ List<VideoSourceScrapeWork> downloadJobDiscWorks(
   if (roots.isEmpty) return const <VideoSourceScrapeWork>[];
   bool onJobDisc(VideoBookRow member) {
     final String? root = discRootForMemberPath(
-      rootRegistry.readPathOrEmpty(member.videoPath),
+      rootRegistry.localPathOrEmpty(member.videoPath),
     );
     return root != null && roots.contains(normalizeVideoPath(root));
   }
@@ -420,14 +420,14 @@ VideoSourceScrapeWork? downloadJobWork(
     );
     if (movieMain == null) return null;
     final String mainPath = normalizeVideoPath(
-      rootRegistry.readPath(movieMain.finalAbsolutePath!),
+      rootRegistry.localPathOrEmpty(movieMain.finalAbsolutePath!),
     );
     return pathMatches
         .where(
           (VideoSourceScrapeWork value) => value.members.any(
             (VideoBookRow member) =>
                 normalizeVideoPath(
-                  rootRegistry.readPathOrEmpty(member.videoPath),
+                  rootRegistry.localPathOrEmpty(member.videoPath),
                 ) ==
                 mainPath,
           ),
@@ -476,7 +476,7 @@ downloadConfirmedLookupListsForWorks(
   final Set<String> memberPaths = <String>{
     for (final VideoSourceScrapeWork work in works)
       for (final VideoBookRow member in work.members)
-        normalizeVideoPath(rootRegistry.readPathOrEmpty(member.videoPath)),
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(member.videoPath)),
   };
   final Map<String, List<VideoMetadataLookup>> result =
       <String, List<VideoMetadataLookup>>{};
@@ -578,7 +578,9 @@ final class DownloadConfirmedIdentityResolver {
         in await _database.getImportedVideoDownloadJobFiles()) {
       index
           .putIfAbsent(
-            normalizeVideoPath(rootRegistry.readPath(row.finalAbsolutePath!)),
+            normalizeVideoPath(
+              rootRegistry.localPathOrEmpty(row.finalAbsolutePath!),
+            ),
             () => <String>{},
           )
           .add(row.jobId);

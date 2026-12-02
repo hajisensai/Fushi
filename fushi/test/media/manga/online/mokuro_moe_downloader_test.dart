@@ -218,7 +218,7 @@ void main() {
     expect(row.chapterCount, 2);
     expect(
       File(
-        p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),
+        p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
       ).existsSync(),
       isTrue,
     );

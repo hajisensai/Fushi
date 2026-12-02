@@ -94,7 +94,7 @@ Future<OnlineLibraryManifest> buildLocalOnlineLibraryManifest(
   for (final VideoBookRow row in await _networkVideoRows(db)) {
     if (!isSyncableOnlineVideo(
       bookUid: row.bookUid,
-      videoPath: rootRegistry.readPathOrEmpty(row.videoPath),
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
     )) {
       continue;
     }
@@ -105,7 +105,7 @@ Future<OnlineLibraryManifest> buildLocalOnlineLibraryManifest(
         title: row.title,
         addedAt: row.importedAt ?? 0,
         payload: <String, Object?>{
-          'videoPath': rootRegistry.readPathOrEmpty(row.videoPath).trim(),
+          'videoPath': rootRegistry.localPathOrEmpty(row.videoPath).trim(),
           if (row.streamSpecJson != null) 'spec': row.streamSpecJson,
         },
       ),
@@ -433,7 +433,7 @@ class OnlineLibraryApplier {
         if (url == null || url.isEmpty) return;
         final VideoBookRow? row = await _db.getVideoBookByBookUid(bookUid);
         if (row == null ||
-            (rootRegistry.readPathNullable(row.coverPath)?.isNotEmpty ??
+            (rootRegistry.tryResolveNullable(row.coverPath)?.isNotEmpty ??
                 false)) {
           return;
         }

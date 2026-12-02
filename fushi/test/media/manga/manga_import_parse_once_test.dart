@@ -74,7 +74,7 @@ void main() {
       final EpubBookRow row = (await db.getEpubBook(key))!;
       final List<String> pages =
           Directory(
-                p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'images'),
+                p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'images'),
               )
               .listSync()
               .map((FileSystemEntity e) => p.basename(e.path))

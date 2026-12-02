@@ -287,7 +287,7 @@ void main() {
     expect(row.format, 'manga');
     final List<String> pages = <String>[
       for (final FileSystemEntity e in Directory(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
       ).listSync(recursive: true))
         if (e.path.endsWith('.jpg')) p.basename(e.path),
     ]..sort();
@@ -303,7 +303,7 @@ void main() {
     expect(audiobook, isNotNull);
     expect(await targetDb.getCuesForBook(newKey), hasLength(3));
     final MangaRenderManifest? rendered = await MangaRenderManifest.load(
-      File(rootRegistry.readPathOrEmpty(audiobook!.alignmentPath)),
+      File(rootRegistry.localPathOrEmpty(audiobook!.alignmentPath)),
     );
     expect(rendered!.lines, hasLength(3));
     for (final MangaRenderedLine line in rendered.lines) {
@@ -311,7 +311,7 @@ void main() {
         await File(
           p.join(
             File(
-              rootRegistry.readPathOrEmpty(audiobook.alignmentPath),
+              rootRegistry.localPathOrEmpty(audiobook.alignmentPath),
             ).parent.path,
             line.file,
           ),

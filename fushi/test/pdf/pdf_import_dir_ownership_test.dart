@@ -88,7 +88,7 @@ void main() {
       final EpubBookRow row = (await db.getEpubBook(key))!;
       final File pdf = File(
         p.join(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           PdfImporter.kPdfFileName,
         ),
       );
@@ -98,7 +98,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             PdfImporter.kCoverFileName,
           ),
         ).existsSync(),

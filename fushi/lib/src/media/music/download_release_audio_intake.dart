@@ -51,7 +51,7 @@ Future<MusicAudioIntakeResult> adoptDownloadedReleaseAudio({
   final Set<String> mediaDirs = <String>{};
   for (final VideoBookRow row in await db.allVideoBooks()) {
     if (row.sourceId != source.id) continue;
-    final String path = rootRegistry.readPathOrEmpty(row.videoPath);
+    final String path = rootRegistry.localPathOrEmpty(row.videoPath);
     if (path.contains('://')) continue;
     mediaDirs.add(videoMediaDirOfLibraryPath(path));
     if (!path.toUpperCase().contains('${p.separator}BDMV${p.separator}')) {
@@ -81,7 +81,9 @@ Future<int> rescanMusicSourcesOfMovedFiles({
     for (final MusicTrackRow t in await db.listMusicTracks())
       if (t.deletedAt == null &&
           t.sourceId != null &&
-          moved.contains(musicTrackPathKey(rootRegistry.readPath(t.path))))
+          moved.contains(
+            musicTrackPathKey(rootRegistry.localPathOrEmpty(t.path)),
+          ))
         t.sourceId!,
   };
   int done = 0;

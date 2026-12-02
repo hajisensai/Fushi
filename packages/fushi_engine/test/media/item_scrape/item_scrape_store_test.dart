@@ -109,7 +109,7 @@ void main() {
     expect(second, isNot(first));
     expect(File(first).existsSync(), isFalse, reason: '旧图随换图回收');
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await db.getItemImages(MediaKind.epub, 'uid-1')).single.path,
       ),
       second,
@@ -138,7 +138,7 @@ void main() {
     )).single;
     expect(row.kind, MediaImageKind.backdrop.dbValue);
     expect(row.sourceUrl, 'https://example.invalid/shot.jpg');
-    expect(File(rootRegistry.readPath(row.path)).existsSync(), isTrue);
+    expect(File(rootRegistry.resolve(row.path)).existsSync(), isTrue);
   });
 
   test('删宿主后 reclaimUnreferencedFiles 只删没人引用的文件', () async {

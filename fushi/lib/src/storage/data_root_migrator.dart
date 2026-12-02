@@ -1512,16 +1512,31 @@ class DocumentsPathRebaser {
   /// - [storedRoot] 下、首段**不在**作用域里的值（共享 Documents 里不属于 Fushi 的东西）：文件
   ///   留在原处，而这个根即将指向新位置，所以按原处的绝对路径落 `fushi-ext:`；根本身没换位置
   ///   （散书合并）时原样；
-  /// - 落在旧根作用域里的外部路径：改写成新位置的外部路径；
+  /// - 落在旧根作用域里的外部路径（开库时根已漂移、v183 认不出的旧根下的值）：文件随根搬到
+  ///   [newStoredRoot] 下，收编成 `RootedPath(newStoredRoot, rel)`——此后随根解析，不再停在
+  ///   `fushi-ext:`；rel 表达不了（含 `..` 等）时才落新位置的外部路径；
   /// - 别的根、来源、URI：原样（它们随各自的根解析）。
   StoredPath rebaseStored(StoredPath stored) => switch (stored) {
     RootedPath(:final StorageRootId root, :final String rel)
         when root == storedRoot =>
       _rebaseRooted(stored, rel),
     ExternalPath(:final String absolute) when isInScope(absolute) =>
-      ExternalPath(rebase(absolute)),
+      _adoptExternal(absolute),
     _ => stored,
   };
+
+  StoredPath _adoptExternal(String absolute) {
+    final String root = _stripTrailingSeparator(oldRoot.replaceAll(r'\', '/'));
+    final String normalized = absolute.replaceAll(r'\', '/');
+    final String rel = normalized == root
+        ? ''
+        : normalized.substring(root.length + 1);
+    try {
+      return RootedPath(newStoredRoot, rel);
+    } on ArgumentError {
+      return ExternalPath(rebase(absolute));
+    }
+  }
 
   StoredPath _rebaseRooted(RootedPath stored, String rel) {
     if (_relInScope(rel)) {

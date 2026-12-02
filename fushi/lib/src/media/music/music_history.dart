@@ -125,7 +125,7 @@ MusicPlaySource? _sourceOfEvent(
     id: id,
     title: e.sourceTitle,
     cover: _resolveCover(
-      rootRegistry.readPathNullable(e.sourceCover),
+      rootRegistry.tryResolveNullable(e.sourceCover),
       servers,
       sourceId: _isServerSourceKind(kind) ? id : null,
     ),
@@ -197,11 +197,11 @@ MusicPlayItem? musicPlayItemOfRecent(
       track,
       album: play.album,
       coverPath:
-          rootRegistry.readPathNullable(play.album?.coverPath) ??
-          _resolveCover(rootRegistry.readPathNullable(e.coverPath), servers),
+          rootRegistry.tryResolveNullable(play.album?.coverPath) ??
+          _resolveCover(rootRegistry.tryResolveNullable(e.coverPath), servers),
     );
   }
-  final String? path = rootRegistry.readPathNullable(e.path);
+  final String? path = rootRegistry.tryResolveNullable(e.path);
   if (path == null) return null;
   final MusicServerRef? ref = parseMusicServerRef(path);
   if (ref != null) {
@@ -212,7 +212,7 @@ MusicPlayItem? musicPlayItemOfRecent(
       servers,
     );
     final MusicServerRef? cover = parseMusicServerRef(
-      rootRegistry.readPathNullable(e.coverPath),
+      rootRegistry.tryResolveNullable(e.coverPath),
     );
     if (binding == null) {
       // 配置删了 / 没配那台服务器：下好的离线副本照样能放（与曲库里的这首同一条路）。
@@ -264,7 +264,7 @@ MusicPlayItem? musicPlayItemOfRecent(
     albumUid: e.albumUid,
     durationMs: e.durationMs,
     coverPath: _resolveCover(
-      rootRegistry.readPathNullable(e.coverPath),
+      rootRegistry.tryResolveNullable(e.coverPath),
       servers,
     ),
   );
@@ -301,9 +301,9 @@ Future<List<MusicRecentTrack>> loadRecentMusicTracks(
   final Map<String, MusicServerBinding> bound = await _bindingsIfNeeded(
     plays.any(
       (MusicRecentPlay p) =>
-          _isServerRef(rootRegistry.readPathNullable(p.event.path)) ||
-          _isServerRef(rootRegistry.readPathNullable(p.event.coverPath)) ||
-          _isServerRef(rootRegistry.readPathNullable(p.event.sourceCover)),
+          _isServerRef(rootRegistry.tryResolveNullable(p.event.path)) ||
+          _isServerRef(rootRegistry.tryResolveNullable(p.event.coverPath)) ||
+          _isServerRef(rootRegistry.tryResolveNullable(p.event.sourceCover)),
     ),
     servers,
   );
@@ -337,7 +337,7 @@ Future<List<MusicRecentPlaySource>> loadRecentMusicSources(
   final Map<String, MusicServerBinding> bound = await _bindingsIfNeeded(
     rows.any(
       (MusicRecentSource r) =>
-          _isServerRef(rootRegistry.readPathNullable(r.cover)),
+          _isServerRef(rootRegistry.tryResolveNullable(r.cover)),
     ),
     servers,
   );
@@ -349,7 +349,7 @@ Future<List<MusicRecentPlaySource>> loadRecentMusicSources(
           id: r.id,
           title: r.title,
           cover: _resolveCover(
-            rootRegistry.readPathNullable(r.cover),
+            rootRegistry.tryResolveNullable(r.cover),
             bound,
             sourceId: _isServerSourceKind(r.kind) ? r.id : null,
           ),

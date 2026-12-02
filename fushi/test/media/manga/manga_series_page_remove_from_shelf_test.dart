@@ -222,9 +222,9 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       bookUid = row.uid;
-      extractDir = rootRegistry.readPathOrEmpty(row.extractDir);
+      extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
       await _writeDownloadedChapter(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         '/chapter/1',
       );
       await db.saveMangaChapterState(
@@ -321,9 +321,9 @@ void main() {
       final EpubBookRow row = await library.add(_entry());
       bookKey = row.bookKey;
       bookUid = row.uid;
-      extractDir = rootRegistry.readPathOrEmpty(row.extractDir);
+      extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
       await _writeDownloadedChapter(
-        rootRegistry.readPathOrEmpty(row.extractDir),
+        rootRegistry.localPathOrEmpty(row.extractDir),
         '/chapter/1',
       );
       await tester.pumpWidget(_harness(appModel, bookKey));
@@ -373,7 +373,7 @@ void main() {
       final EpubBookRow back = await reshelf.reshelve(scan.recoverable.single);
       expect(back.bookKey, bookKey, reason: 'bookKey 不变');
       expect(back.uid, bookUid, reason: 'uid 不变：卡片来源先按 uid 找书');
-      expect(rootRegistry.readPathNullable(back.extractDir), extractDir);
+      expect(rootRegistry.resolveNullable(back.extractDir), extractDir);
       expect((await reshelf.scan()).recoverable, isEmpty);
     });
   });

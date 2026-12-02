@@ -61,10 +61,10 @@ Future<String> onlineMangaBookDirectory(
   String bookKey,
 ) async {
   final EpubBookRow? row = await database.getEpubBook(bookKey);
-  if (row == null || rootRegistry.readPathOrEmpty(row.extractDir).isEmpty) {
+  if (row == null || rootRegistry.localPathOrEmpty(row.extractDir).isEmpty) {
     throw StateError('The manga is not in the library: $bookKey');
   }
-  return rootRegistry.readPathOrEmpty(row.extractDir);
+  return rootRegistry.localPathOrEmpty(row.extractDir);
 }
 
 /// 要选的章已不在条目的章节表里（源站下架 / 换了章节身份）：源站数据的运行期状态，不是编程错误，
@@ -226,9 +226,9 @@ class OnlineMangaLibraryService {
   ) async {
     final EpubBookRow? row = await database.getEpubBook(bookKey);
     if (row == null || (row.coverPath?.isNotEmpty ?? false)) return;
-    if (rootRegistry.readPathOrEmpty(row.extractDir).isEmpty) return;
+    if (rootRegistry.localPathOrEmpty(row.extractDir).isEmpty) return;
     final String? cover = await _fetchCoverInto(
-      Directory(rootRegistry.readPathOrEmpty(row.extractDir)),
+      Directory(rootRegistry.localPathOrEmpty(row.extractDir)),
       entry,
     );
     if (cover == null) return;
@@ -490,7 +490,7 @@ class OnlineMangaLibraryService {
   /// 「只用于新下载」，旧根里的漫画就该留在旧根，不能在打开时被偷偷搬走。
   Future<EpubBookRow> ensureBookDirectory(EpubBookRow row) async {
     final bool alreadyInLayout = DownloadLayout.isMangaBookDirectory(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
       row.bookKey,
     );
     final EpubBookRow current = await relocateBookDirectory(
@@ -524,11 +524,11 @@ class OnlineMangaLibraryService {
   }) async {
     final String target = layout.mangaBookPath(row.bookKey);
     if (DownloadLayout.isMangaBookDirectory(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
       row.bookKey,
     )) {
       if (await Directory(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
           ).exists() ||
           !await Directory(target).exists()) {
         await _ensureSidecar(row);
@@ -546,10 +546,10 @@ class OnlineMangaLibraryService {
           );
     }
     final Directory source = Directory(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
     );
     final Directory destination = Directory(target);
-    if (rootRegistry.readPathOrEmpty(row.extractDir).isNotEmpty &&
+    if (rootRegistry.localPathOrEmpty(row.extractDir).isNotEmpty &&
         await source.exists()) {
       await moveDirectoryMerging(source, destination);
     } else {
@@ -578,7 +578,7 @@ class OnlineMangaLibraryService {
   /// 侧车缺失时补写（下载根里每部在线漫画都要能被「重新入库」认出来）。
   static Future<void> _ensureSidecar(EpubBookRow row) async {
     if (await onlineMangaShelfSidecarFile(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
     ).exists()) {
       return;
     }

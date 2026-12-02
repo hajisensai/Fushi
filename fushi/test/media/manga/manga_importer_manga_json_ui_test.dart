@@ -91,14 +91,14 @@ void main() {
       expect(row.coverPath, 'images/p001.png');
       expect(
         File(
-          p.join(rootRegistry.readPathOrEmpty(row.extractDir), 'manga.json'),
+          p.join(rootRegistry.localPathOrEmpty(row.extractDir), 'manga.json'),
         ).existsSync(),
         isTrue,
       );
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'images',
             'p001.png',
           ),
@@ -108,7 +108,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'images',
             'p002.png',
           ),
@@ -177,7 +177,7 @@ void main() {
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(row.extractDir),
+            rootRegistry.localPathOrEmpty(row.extractDir),
             'images',
             'p001.png',
           ),

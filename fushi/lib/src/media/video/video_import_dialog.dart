@@ -142,7 +142,7 @@ Future<String> setVideoCoverFromPickedFile({
     source: File(pickedPath),
     destPath: dest,
   );
-  await repo.updateCover(bookUid, dest);
+  await repo.updateCover(bookUid, rootRegistry.toStored(dest));
   return dest;
 }
 
@@ -557,7 +557,10 @@ class _VideoImportDialogState extends State<VideoImportDialog>
                       bookUid: firstUid,
                     );
               if (coverPath != null) {
-                await widget.repo.updateCover(firstUid, coverPath);
+                await widget.repo.updateCover(
+                  firstUid,
+                  rootRegistry.toStored(coverPath),
+                );
               }
               await _commitAutoFrameCoverWrite(
                 store: coverMetaStore,

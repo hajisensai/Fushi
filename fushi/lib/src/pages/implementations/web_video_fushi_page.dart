@@ -828,7 +828,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       setState(() => _failReason = t.video_load_failed_not_found);
       return;
     }
-    final Uri? uri = Uri.tryParse(rootRegistry.readPathOrEmpty(row.videoPath));
+    final Uri? uri = Uri.tryParse(rootRegistry.localPathOrEmpty(row.videoPath));
     if (uri == null || uri.host.isEmpty) {
       setState(() => _failReason = t.video_load_failed_not_found);
       return;
@@ -843,7 +843,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     if (!mounted) return;
     final WebVideoSession session = WebVideoSession(
       bookUid: widget.bookUid,
-      pageUrl: rootRegistry.readPathOrEmpty(row.videoPath),
+      pageUrl: rootRegistry.localPathOrEmpty(row.videoPath),
       hosting: WebVideoHosting.builtin,
       softwareDrm: _softwareDrm,
       // Flutter 叠层画在 WebView 上面、WebView 照常收输入，整页始终是播放页。
@@ -1279,7 +1279,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final String videoKey = _trackSel.videoKey;
     final String href = _state?.href.isNotEmpty == true
         ? _state!.href
-        : rootRegistry.readPathOrEmpty(row.videoPath);
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     final String sentence = fieldSentence.isEmpty
         ? simultaneousCueText(_controller.cueStreamOwning(cue), cue)
         : fieldSentence;
@@ -2571,7 +2571,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     if (row == null || state == null) return null;
     return webVideoBookSubtitleEpisode(
       bookUid: widget.bookUid,
-      bookVideoPath: rootRegistry.readPathOrEmpty(row.videoPath),
+      bookVideoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       title: row.title,
       href: state.href,
       audioTrack: state.siteAudioTrackCurrent,
@@ -2893,7 +2893,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       return;
     }
     if (await isLocalVideoResourceMissing(
-      rootRegistry.readPathNullable(row.videoPath),
+      rootRegistry.tryResolveNullable(row.videoPath),
     )) {
       throw favoriteSourceUnavailableException(
         FavoriteVideoOriginFailure.localFileMissing,
@@ -2933,7 +2933,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final String sentence = videoRemoteMineSentence(selection, parsed.sentence);
     final String href = _state?.href.isNotEmpty == true
         ? _state!.href
-        : rootRegistry.readPathOrEmpty(row.videoPath);
+        : rootRegistry.localPathOrEmpty(row.videoPath);
     final String videoKey = _trackSel.videoKey;
     Future<void> enqueue() async {
       await _mineQueue.enqueue(

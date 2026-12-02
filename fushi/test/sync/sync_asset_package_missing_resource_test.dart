@@ -265,7 +265,7 @@ void main() {
       final SrtBookRow srt = (await targetDb.getSrtBookByUid('srt-77'))!;
       expect(srt.coverPath, isNull, reason: '封面是装饰性资源：缺了置空，不编路径');
       expect(
-        File(rootRegistry.readPathOrEmpty(srt.srtPath)).existsSync(),
+        File(rootRegistry.localPathOrEmpty(srt.srtPath)).existsSync(),
         isTrue,
       );
     });
@@ -326,7 +326,7 @@ void main() {
       );
       expect(
         File(
-          rootRegistry.readPathOrEmpty(audiobook.alignmentPath),
+          rootRegistry.localPathOrEmpty(audiobook.alignmentPath),
         ).existsSync(),
         isTrue,
       );

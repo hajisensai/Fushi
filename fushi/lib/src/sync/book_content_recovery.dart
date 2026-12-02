@@ -37,7 +37,7 @@ class BookContentRecovery {
     return <EpubBookRow>[
       for (final EpubBookRow book in missing)
         if (_isManagedChild(
-              rootRegistry.readPathOrEmpty(book.extractDir),
+              rootRegistry.localPathOrEmpty(book.extractDir),
               root,
             ) &&
             !tombstones.contains(book.bookKey))
@@ -63,7 +63,10 @@ class BookContentRecovery {
   }) async {
     if (!_needsRecovery(book)) return false;
     final String root = p.normalize(await EpubStorage.baseDirectory());
-    if (!_isManagedChild(rootRegistry.readPathOrEmpty(book.extractDir), root)) {
+    if (!_isManagedChild(
+      rootRegistry.localPathOrEmpty(book.extractDir),
+      root,
+    )) {
       return false;
     }
     checkCanPlace?.call();
@@ -99,7 +102,7 @@ class BookContentRecovery {
           }
           checkCanPlace?.call();
           final Directory target = Directory(
-            p.normalize(rootRegistry.readPathOrEmpty(current.extractDir)),
+            p.normalize(rootRegistry.localPathOrEmpty(current.extractDir)),
           );
           if (FileSystemEntity.typeSync(target.path, followLinks: false) ==
               FileSystemEntityType.notFound) {
@@ -125,7 +128,7 @@ class BookContentRecovery {
         () => books.where((EpubBookRow book) {
           if (p.basename(
                 p.dirname(
-                  p.normalize(rootRegistry.readPathOrEmpty(book.extractDir)),
+                  p.normalize(rootRegistry.localPathOrEmpty(book.extractDir)),
                 ),
               ) !=
               EngineStorageArea.epubBooks.topLevelName) {
@@ -151,7 +154,7 @@ class BookContentRecovery {
 
   static bool _needsRecovery(EpubBookRow book) {
     final BookFormat? format = BookFormat.tryParse(book.format);
-    if (rootRegistry.readPathOrEmpty(book.extractDir).isEmpty ||
+    if (rootRegistry.localPathOrEmpty(book.extractDir).isEmpty ||
         book.bookKey.isEmpty ||
         book.uid.isEmpty ||
         book.chapterCount <= 0 ||
@@ -163,7 +166,7 @@ class BookContentRecovery {
     }
 
     final FileSystemEntityType type = FileSystemEntity.typeSync(
-      rootRegistry.readPathOrEmpty(book.extractDir),
+      rootRegistry.localPathOrEmpty(book.extractDir),
       followLinks: false,
     );
     if (type != FileSystemEntityType.directory &&
@@ -173,12 +176,12 @@ class BookContentRecovery {
     return switch (format) {
       BookFormat.epub =>
         resolveExtractedEpubRoot(
-              rootRegistry.readPathOrEmpty(book.extractDir),
+              rootRegistry.localPathOrEmpty(book.extractDir),
             ) ==
             null,
       BookFormat.manga => !File(
         p.join(
-          rootRegistry.readPathOrEmpty(book.extractDir),
+          rootRegistry.localPathOrEmpty(book.extractDir),
           kMangaPackageMarker,
         ),
       ).existsSync(),

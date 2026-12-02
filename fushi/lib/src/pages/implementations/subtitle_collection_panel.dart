@@ -317,14 +317,14 @@ Map<String, String> subtitleCollectionDerivedSeasonKeys(
 ) {
   final List<String> fromPaths = collectionGroupKeysForPaths(<String>[
     for (final VideoBookRow member in members)
-      rootRegistry.readPathOrEmpty(member.videoPath),
+      rootRegistry.localPathOrEmpty(member.videoPath),
   ]);
   return <String, String>{
     for (int i = 0; i < members.length; i++)
       members[i].bookUid:
           fromPaths[i] != kCollectionExtrasGroupKey ||
               isDiscMemberPath(
-                rootRegistry.readPathOrEmpty(members[i].videoPath),
+                rootRegistry.localPathOrEmpty(members[i].videoPath),
               )
           ? fromPaths[i]
           : collectionGroupKeyForFilename(members[i].title),
@@ -1052,7 +1052,7 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
 
   int? _seasonOfMemberPathOrTitle(VideoBookRow member) {
     final int? fromPath = parseVideoPath(
-      rootRegistry.readPathOrEmpty(member.videoPath),
+      rootRegistry.localPathOrEmpty(member.videoPath),
     ).season;
     if (fromPath != null && fromPath > 0) return fromPath;
     return subtitleSeasonFromName(member.title);
@@ -1351,7 +1351,7 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
     return SubtitleBatchTarget(
       bookUid: member.bookUid,
       title: member.title,
-      videoPath: rootRegistry.readPathOrEmpty(member.videoPath),
+      videoPath: rootRegistry.localPathOrEmpty(member.videoPath),
       sortIndex: index,
       isStream: isStreamVideoBook(member),
       season: _sectionSeasonOverride,

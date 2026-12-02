@@ -193,7 +193,7 @@ void main() {
     addTearDown(after.close);
     // 缺的补回来：bookKey 不变，进度与统计随之回来。
     final EpubBookRow a = (await after.getEpubBook('A'))!;
-    expect(rootRegistry.readPathNullable(a.extractDir), bookDirA);
+    expect(rootRegistry.resolveNullable(a.extractDir), bookDirA);
     expect((await after.getReaderPosition(a.uid))?.sectionIndex, 2);
     expect(await statChars(after, 'A'), 1234);
     // 书文件已不在盘上的 C 不恢复（维护者 2026-11-16）：不插打不开的空壳行，
@@ -283,7 +283,7 @@ void main() {
     addTearDown(after.close);
     expect(
       (await after.allVideoBooks()).map(
-        (VideoBookRow v) => rootRegistry.readPathNullable(v.videoPath),
+        (VideoBookRow v) => rootRegistry.resolveNullable(v.videoPath),
       ),
       <String>[dvdTitle],
     );
@@ -341,7 +341,7 @@ void main() {
     expect(await after.getEpubBook('A'), isNotNull);
     expect(
       (await after.allVideoBooks()).map(
-        (VideoBookRow v) => rootRegistry.readPathNullable(v.videoPath),
+        (VideoBookRow v) => rootRegistry.resolveNullable(v.videoPath),
       ),
       <String>[videoPath],
     );

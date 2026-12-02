@@ -410,7 +410,7 @@ class EngineMusicLibraryHost {
 
     switch (musicHostTrackOrigin(row)) {
       case MusicHostTrackOrigin.localFile:
-        final File f = File(rootRegistry.readPath(row.path));
+        final File f = File(rootRegistry.localPathOrEmpty(row.path));
         if (!await f.exists()) return null;
         // 下载要整首（CUE 虚拟曲目也截成单独的文件）；播放时整文件 + client 拼 EDL 段即可。
         final bool wantSegment =
@@ -446,13 +446,15 @@ class EngineMusicLibraryHost {
           ),
         );
       case MusicHostTrackOrigin.discTitle:
-        final String? input = _discTitleInput(rootRegistry.readPath(row.path));
+        final String? input = _discTitleInput(
+          rootRegistry.localPathOrEmpty(row.path),
+        );
         if (input == null) return null;
         return cut(MusicFfmpegInput(input, version: version));
       case MusicHostTrackOrigin.cdda:
         return cut(
           MusicCddaInput(
-            rootRegistry.readPath(row.path).substring('cdda://'.length),
+            rootRegistry.localPathOrEmpty(row.path).substring('cdda://'.length),
             discId: row.albumUid ?? row.trackUid,
           ),
         );
@@ -551,7 +553,7 @@ class EngineMusicLibraryHost {
       )) {
         if (t.hasEmbeddedCover &&
             musicHostTrackOrigin(t) == MusicHostTrackOrigin.localFile) {
-          embeddedPath = rootRegistry.readPath(t.path);
+          embeddedPath = rootRegistry.localPathOrEmpty(t.path);
           break;
         }
       }
@@ -604,7 +606,7 @@ class EngineMusicLibraryHost {
     }
     // 与 app 本机播放同一个本地歌词层：sidecar（含 UltraStar 头部识别）→ 文件内嵌。
     final LyricSidecarFile? side = (await _localLyrics.sidecars(
-      rootRegistry.readPath(track.path),
+      rootRegistry.localPathOrEmpty(track.path),
     )).primary;
     if (side != null) {
       try {
@@ -621,7 +623,7 @@ class EngineMusicLibraryHost {
     final EmbeddedLyrics? emb;
     try {
       emb = await _localLyrics.bestEmbedded(
-        rootRegistry.readPath(track.path),
+        rootRegistry.localPathOrEmpty(track.path),
         durationMs: track.durationMs,
       );
     } on Object {
@@ -912,7 +914,7 @@ class EngineMusicLibraryHost {
     required bool hasVideos,
   }) {
     final String ext = p
-        .extension(rootRegistry.readPath(t.path))
+        .extension(rootRegistry.localPathOrEmpty(t.path))
         .replaceFirst('.', '')
         .toLowerCase();
     return RemoteMusicTrack(
@@ -1124,9 +1126,9 @@ enum MusicHostTrackOrigin { localFile, networkSource, discTitle, cdda }
 
 /// 按路径判曲目来源：`cdda://` 整盘、光盘 title 身份路径、网络来源（有 sourceId 的远程地址）、本机文件。
 MusicHostTrackOrigin musicHostTrackOrigin(MusicTrackRow t) {
-  final String lower = rootRegistry.readPath(t.path).toLowerCase();
+  final String lower = rootRegistry.localPathOrEmpty(t.path).toLowerCase();
   if (lower.startsWith('cdda://')) return MusicHostTrackOrigin.cdda;
-  if (isMusicDiscTitlePath(rootRegistry.readPath(t.path))) {
+  if (isMusicDiscTitlePath(rootRegistry.localPathOrEmpty(t.path))) {
     return MusicHostTrackOrigin.discTitle;
   }
   if (t.sourceId != null &&

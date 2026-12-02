@@ -817,7 +817,7 @@ class AppVideoSubtitleService {
         _fallbackWork(
           title: row.title,
           videoPath: episodes.isEmpty
-              ? rootRegistry.readPathOrEmpty(row.videoPath)
+              ? rootRegistry.localPathOrEmpty(row.videoPath)
               : episodes.first.videoPath,
         );
     return AppVideoSubtitleTarget(
@@ -988,7 +988,7 @@ class AppVideoSubtitleService {
           bookUid: row.bookUid,
           title: row.title,
           reason:
-              isLocalVideoFilePath(rootRegistry.readPathOrEmpty(row.videoPath))
+              isLocalVideoFilePath(rootRegistry.localPathOrEmpty(row.videoPath))
               ? AppVideoSubtitleUnavailableReason.missingFile
               : AppVideoSubtitleUnavailableReason.remote,
         ),
@@ -1031,7 +1031,7 @@ class AppVideoSubtitleService {
           videoPath: mediaPath,
           title: playlist ? p.basenameWithoutExtension(path) : row.title,
           registersSubtitleSource:
-              p.equals(path, rootRegistry.readPathOrEmpty(row.videoPath)) &&
+              p.equals(path, rootRegistry.localPathOrEmpty(row.videoPath)) &&
               !playlist,
           replacesSubtitleSelection: replaceSelection,
           contentLanguage: row.language,
@@ -1049,7 +1049,7 @@ class AppVideoSubtitleService {
   static List<String> _pipelineMediaCandidates(VideoBookRow row) {
     final Set<String> files = <String>{
       for (final String path in localVideoFileCandidates(
-        videoPath: rootRegistry.readPathOrEmpty(row.videoPath),
+        videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
         playlistJson: row.playlistJson,
       ))
         platformPathKey(path),
@@ -1057,7 +1057,7 @@ class AppVideoSubtitleService {
     final Set<String> seen = <String>{};
     final List<String> out = <String>[];
     for (final String raw in <String>[
-      rootRegistry.readPathOrEmpty(row.videoPath),
+      rootRegistry.localPathOrEmpty(row.videoPath),
       ...playlistEntryPaths(row.playlistJson),
     ]) {
       final String path = raw.trim();

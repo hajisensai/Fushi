@@ -376,7 +376,7 @@ void main() {
       final List<EpubBookRow> books = await db.getAllEpubBooks();
       expect(books, hasLength(1));
       expect(
-        p.canonicalize(rootRegistry.readPathOrEmpty(books.single.extractDir)),
+        p.canonicalize(rootRegistry.localPathOrEmpty(books.single.extractDir)),
         p.canonicalize(realDir),
       );
       expect(
@@ -438,13 +438,13 @@ void main() {
         (EpubBookRow b) => b.bookKey == title,
       );
       expect(
-        p.canonicalize(rootRegistry.readPathOrEmpty(imported.extractDir)),
+        p.canonicalize(rootRegistry.localPathOrEmpty(imported.extractDir)),
         p.canonicalize('$realDir~2'),
       );
       expect(
         File(
           p.join(
-            rootRegistry.readPathOrEmpty(imported.extractDir),
+            rootRegistry.localPathOrEmpty(imported.extractDir),
             'OEBPS',
             'chapter.xhtml',
           ),

@@ -250,7 +250,7 @@ void main() {
       try {
         return <String, String>{
           for (final EpubBookRow r in await db.getAllEpubBooks())
-            r.bookKey: rootRegistry.readPathOrEmpty(r.extractDir),
+            r.bookKey: rootRegistry.localPathOrEmpty(r.extractDir),
         };
       } finally {
         await db.close();

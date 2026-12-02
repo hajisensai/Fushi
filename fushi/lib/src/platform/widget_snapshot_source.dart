@@ -1177,7 +1177,7 @@ class WidgetSnapshotSource {
     final Map<String, VideoFileSpecRow> specs =
         await videoFileSpecsByLocalPath(db, <String>[
           for (final VideoBookRow v in watching)
-            rootRegistry.readPathOrEmpty(v.videoPath),
+            rootRegistry.localPathOrEmpty(v.videoPath),
         ]);
     return <WidgetMediaInput>[
       for (final VideoBookRow v in watching)
@@ -1189,7 +1189,7 @@ class WidgetSnapshotSource {
               dashboardVideoContinueProgress(
                 completed: false,
                 positionMs: v.lastPositionMs,
-                durationMs: specs[rootRegistry.readPathOrEmpty(v.videoPath)]
+                durationMs: specs[rootRegistry.localPathOrEmpty(v.videoPath)]
                     ?.durationMs,
                 currentEpisode: v.currentEpisode,
                 playlistEpisodeCount: playlistEpisodeCount(v.playlistJson),
@@ -1197,13 +1197,13 @@ class WidgetSnapshotSource {
               0,
           recentAt: watchAt[v.bookUid] ?? v.importedAt ?? 0,
           // 视频封面候选先放在 coverPath，真正是否存在在 [_withCovers] 里探测。
-          coverPath: rootRegistry.readPathOrEmpty(v.coverPath),
+          coverPath: rootRegistry.localPathOrEmpty(v.coverPath),
           // Real playback time: duration - position of the single file. Playlists
           // (several episodes in one row) have no whole-playlist duration: omitted.
           remainingMs: playlistEpisodeCount(v.playlistJson) >= 2
               ? null
               : widgetRemainingPlaybackMs(
-                  durationMs: specs[rootRegistry.readPathOrEmpty(v.videoPath)]
+                  durationMs: specs[rootRegistry.localPathOrEmpty(v.videoPath)]
                       ?.durationMs,
                   positionMs: v.lastPositionMs,
                 ),

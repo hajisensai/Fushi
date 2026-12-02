@@ -208,7 +208,7 @@ class SubtitleFillItem {
   final bool isDisc;
 
   String get bookUid => book.bookUid;
-  String get videoPath => rootRegistry.readPathOrEmpty(book.videoPath);
+  String get videoPath => rootRegistry.localPathOrEmpty(book.videoPath);
   String get title => book.title;
 }
 
@@ -447,13 +447,15 @@ Future<List<SubtitleFillItem>> librarySubtitleFillItems(
       : await database.getVideoBooksByBookUids(bookUids.toList());
   final Set<String> splitVolumes = <String>{
     for (final VideoBookRow row in await database.allVideoBooks())
-      if (parseBlurayEpisodePath(rootRegistry.readPathOrEmpty(row.videoPath)) !=
+      if (parseBlurayEpisodePath(
+            rootRegistry.localPathOrEmpty(row.videoPath),
+          ) !=
           null)
-        _splitVolumeKey(rootRegistry.readPathOrEmpty(row.videoPath)),
+        _splitVolumeKey(rootRegistry.localPathOrEmpty(row.videoPath)),
   };
   final List<SubtitleFillItem> items = <SubtitleFillItem>[];
   for (final VideoBookRow row in rows) {
-    final String path = rootRegistry.readPathOrEmpty(row.videoPath).trim();
+    final String path = rootRegistry.localPathOrEmpty(row.videoPath).trim();
     if (path.isEmpty || isDiscStreamFilePath(path)) continue;
     if (!isLocalVideoFilePath(path) && !isDiscMemberPath(path)) continue;
     if (isBlurayPlaylistPath(path) &&

@@ -386,7 +386,7 @@ void main() {
       expect(File(video).existsSync(), isFalse);
       final VideoBookRow row = await book('video/re');
       expect(
-        rootRegistry.readPathNullable(row.videoPath),
+        rootRegistry.resolveNullable(row.videoPath),
         p.normalize(newVideo()),
       );
       expect(row.subtitleSource, p.normalize(newSubtitle()));
@@ -399,7 +399,7 @@ void main() {
           .select(db.videoFileSpecs)
           .get();
       expect(
-        rootRegistry.readPathNullable(specs.single.filePath),
+        rootRegistry.resolveNullable(specs.single.filePath),
         p.normalize(newVideo()),
       );
 
@@ -410,7 +410,7 @@ void main() {
       expect(File(video).existsSync(), isTrue);
       expect(File(subtitle).existsSync(), isTrue);
       expect(
-        rootRegistry.readPathNullable((await book('video/re')).videoPath),
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
         p.normalize(video),
       );
     });
@@ -484,7 +484,7 @@ void main() {
           (await db.getVideoDownloadJobFiles('job')).single;
       expect(jobFile.currentRelativePath, 'Bocchi/${p.basename(newVideo())}');
       expect(
-        rootRegistry.readPathNullable(jobFile.finalAbsolutePath),
+        rootRegistry.resolveNullable(jobFile.finalAbsolutePath),
         p.normalize(newVideo()),
       );
 
@@ -550,7 +550,7 @@ void main() {
       expect(File(subtitle).existsSync(), isTrue);
       expect(File(newVideo()).existsSync(), isFalse);
       expect(
-        rootRegistry.readPathNullable((await book('video/re')).videoPath),
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
         video,
       );
     });
@@ -685,17 +685,17 @@ void main() {
       final String newFanart = p.normalize(p.join(dir, '$newStem-fanart.jpg'));
       expect(File(newPoster).existsSync(), isTrue);
       expect(
-        rootRegistry.readPathNullable((await book('video/re')).coverPath),
+        rootRegistry.resolveNullable((await book('video/re')).coverPath),
         newPoster,
       );
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.select(db.mediaImages).get()).single.path,
         ),
         newFanart,
       );
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.select(db.videoMetadataImages).get()).single.localPath,
         ),
         newPoster,
@@ -723,11 +723,11 @@ void main() {
       // 撤销：全部回到旧路径 / 旧键。
       await service.apply(result.undoPlan!);
       expect(
-        rootRegistry.readPathNullable((await book('video/re')).coverPath),
+        rootRegistry.resolveNullable((await book('video/re')).coverPath),
         p.normalize(poster),
       );
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.select(db.videoMetadataImages).get()).single.localPath,
         ),
         p.normalize(poster),
@@ -979,7 +979,7 @@ void main() {
       expect(Directory(root).existsSync(), isTrue, reason: '库根本身绝不删');
       final VideoBookRow row = await book('video/re');
       expect(
-        rootRegistry.readPathNullable(row.videoPath),
+        rootRegistry.resolveNullable(row.videoPath),
         p.normalize(newVideo()),
       );
       expect(row.subtitleSource, p.normalize(newSubtitle()));
@@ -993,7 +993,7 @@ void main() {
       expect(File(subtitle).existsSync(), isTrue);
       expect(Directory(newDir()).existsSync(), isFalse);
       expect(
-        rootRegistry.readPathNullable((await book('video/re')).videoPath),
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
         p.normalize(video),
       );
     });
@@ -1071,7 +1071,7 @@ void main() {
       expect(File(video).existsSync(), isFalse);
       expect(File(newSubtitle()).existsSync(), isTrue, reason: '整条不动');
       expect(
-        rootRegistry.readPathNullable((await book('video/re')).videoPath),
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
         p.normalize(newVideo()),
       );
     });
@@ -1174,14 +1174,14 @@ void main() {
       final VideoFilenameOrganizeResult result = await service.apply(plan);
       expect(result.appliedCollectionMoves, hasLength(1));
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
         ),
         videoSourceFolderPath(newVideo(), root),
       );
       await service.apply(result.undoPlan!);
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getMediaCollectionById(collectionId))!.sourceFolderPath,
         ),
         videoSourceFolderPath(video, root),
@@ -1306,14 +1306,14 @@ void main() {
       final String newNfo = p.join(root, 'Show (2020)', 'tvshow.nfo');
       expect(File(newNfo).existsSync(), isTrue);
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.select(db.videoSidecarArtifacts).get()).single.path,
         ),
         p.normalize(newNfo),
       );
       final VideoBookRow row = await book('video/pl');
       expect(
-        rootRegistry.readPathNullable(row.videoPath),
+        rootRegistry.resolveNullable(row.videoPath),
         p.normalize(p.join(season, 'show 01.mkv')),
       );
       final List<Object?> entries =

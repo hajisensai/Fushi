@@ -109,19 +109,27 @@ Future<V183PathMappers> v183PathMappers(V183SegmentContext ctx) async {
   final DatabaseDefinedRoots databaseRoots = await readDatabaseDefinedRoots(
     ctx.db,
   );
+  final LegacyRootHints legacyHints = await _legacyHintsOf(ctx, roots);
   return V183PathMappers._(
-    buildStoredPathMapper(
-      roots,
-      databaseRoots,
-      legacyHints: ctx.host.legacyHints,
-    ),
-    rootDefinitionMapper(
-      roots,
-      databaseRoots,
-      legacyHints: ctx.host.legacyHints,
-    ),
+    buildStoredPathMapper(roots, databaseRoots, legacyHints: legacyHints),
+    rootDefinitionMapper(roots, databaseRoots, legacyHints: legacyHints),
     databaseRoots,
   );
+}
+
+/// 开库上下文的旧根提示，加上被迁移的库自己记的旧根（沙盒重定位台账，设计 §3.1 改写规则
+/// 第 4 步）：开库时根已漂移的安装（v183 先于启动期对账跑），台账里的旧根下的值照样落到
+/// 对应的根，不落成 `fushi-ext:`。
+Future<LegacyRootHints> _legacyHintsOf(
+  V183SegmentContext ctx,
+  StorageRootTable roots,
+) async {
+  final LegacyRootHints hints = ctx.host.legacyHints;
+  if (hints.ledgerPrefKeys.isEmpty) return hints;
+  return hints.withDatabaseLedger(<String, String?>{
+    for (final String key in hints.ledgerPrefKeys.keys)
+      key: await ctx.db.getPref(key),
+  }, roots);
 }
 
 /// 改写一张表上的 [columns]（都属于同一张表）。
@@ -140,6 +148,14 @@ Future<void> rewriteD2Table(
       StoringPathElements(mappers.forShape(spec.shape).classify),
     );
     ctx.detail[column.name] = counts.toJson();
+  }
+  // 派生列：`music_tracks.path_key` 从 v182 的「本机绝对路径规范形」换成逻辑路径的比较键
+  // （BUG-5806，与根表无关），同一段里按改写后的 `path` 重算整表。
+  if (columns.any(
+    (StoredPathColumn spec) =>
+        identical(spec.of(ctx.db), ctx.db.musicTracks.path),
+  )) {
+    ctx.detail['pathKeysRecomputed'] = await refreshMusicTrackPathKeys(ctx.db);
   }
 }
 

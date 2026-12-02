@@ -147,7 +147,7 @@ Future<MediaLinkEntry> resolveMediaLinkEntry(
         endpoint: endpoint,
         title: video.title,
         inLibrary: true,
-        coverPath: rootRegistry.readPathNullable(video.coverPath),
+        coverPath: rootRegistry.tryResolveNullable(video.coverPath),
       );
     case MediaLinkKind.videoCollection:
       final int? id = collectionIdOfTagEntryKey(endpoint.key);
@@ -176,7 +176,7 @@ Future<MediaLinkEntry> resolveMediaLinkEntry(
         endpoint: endpoint,
         title: galgameEntryFromRow(game, sources: sources).displayName,
         inLibrary: true,
-        coverPath: rootRegistry.readPathNullable(game.coverPath),
+        coverPath: rootRegistry.tryResolveNullable(game.coverPath),
       );
     case MediaLinkKind.musicAlbum:
       final MusicAlbumRow? album = await db.getMusicAlbum(endpoint.key);
@@ -185,7 +185,7 @@ Future<MediaLinkEntry> resolveMediaLinkEntry(
         endpoint: endpoint,
         title: album.title,
         inLibrary: true,
-        coverPath: rootRegistry.readPathNullable(album.coverPath),
+        coverPath: rootRegistry.tryResolveNullable(album.coverPath),
       );
     case MediaLinkKind.musicTrack:
       final MusicTrackRow? track = await db.getMusicTrack(endpoint.key);
@@ -200,7 +200,7 @@ Future<MediaLinkEntry> resolveMediaLinkEntry(
         endpoint: endpoint,
         title: track.title,
         inLibrary: true,
-        coverPath: rootRegistry.readPathNullable(album?.coverPath),
+        coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
       );
   }
 }
@@ -283,7 +283,7 @@ Future<List<MediaLinkEntry>> loadMediaLinkCandidates(
             endpoint: (kind: kind, key: v.bookUid),
             title: v.title,
             inLibrary: true,
-            coverPath: rootRegistry.readPathNullable(v.coverPath),
+            coverPath: rootRegistry.tryResolveNullable(v.coverPath),
           ),
         );
       }
@@ -323,7 +323,7 @@ Future<List<MediaLinkEntry>> loadMediaLinkCandidates(
               sources: sources[g.id] ?? const <GalgameSourceRow>[],
             ).displayName,
             inLibrary: true,
-            coverPath: rootRegistry.readPathNullable(g.coverPath),
+            coverPath: rootRegistry.tryResolveNullable(g.coverPath),
           ),
         );
       }
@@ -334,7 +334,7 @@ Future<List<MediaLinkEntry>> loadMediaLinkCandidates(
             endpoint: (kind: kind, key: a.albumUid),
             title: a.title,
             inLibrary: true,
-            coverPath: rootRegistry.readPathNullable(a.coverPath),
+            coverPath: rootRegistry.tryResolveNullable(a.coverPath),
           ),
         );
       }
@@ -353,7 +353,7 @@ Future<List<MediaLinkEntry>> loadMediaLinkCandidates(
             // 同名曲目（TV size / 完整版 / 伴奏）靠专辑名区分。
             title: album == null ? tr.title : '${tr.title} · ${album.title}',
             inLibrary: true,
-            coverPath: rootRegistry.readPathNullable(album?.coverPath),
+            coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
           ),
         );
       }
@@ -388,7 +388,7 @@ Future<_CollectionMembersScan> _scanCollectionMembers(
       }
       continue;
     }
-    final String? cover = rootRegistry.readPathNullable(row.coverPath);
+    final String? cover = rootRegistry.tryResolveNullable(row.coverPath);
     if (cover != null && cover.isNotEmpty) covers.add(cover);
   }
   return (localCoverCandidates: covers, remoteKeys: remote);
@@ -420,9 +420,9 @@ Future<String?> _videoCollectionPosterPath(
       for (final String kind in const <String>['cover', 'poster'])
         for (final VideoMetadataImageRow row in images)
           if (row.kind == kind &&
-              (rootRegistry.readPathNullable(row.localPath)?.isNotEmpty ??
+              (rootRegistry.tryResolveNullable(row.localPath)?.isNotEmpty ??
                   false))
-            rootRegistry.readPath(row.localPath!),
+            rootRegistry.localPathOrEmpty(row.localPath!),
     ]);
     if (scraped != null) return scraped;
   }

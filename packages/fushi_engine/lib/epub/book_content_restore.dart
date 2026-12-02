@@ -57,12 +57,12 @@ Future<bool> isRestorableBookRow(EpubBookRow row, String format) async {
   if (row.format != format) return false;
   if (await bookManagedContentIntact(
     format: row.format,
-    extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+    extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
     epubPath: row.epubPath,
   )) {
     return false;
   }
-  return bookDirWithinLibrary(rootRegistry.readPathOrEmpty(row.extractDir));
+  return bookDirWithinLibrary(rootRegistry.localPathOrEmpty(row.extractDir));
 }
 
 /// 书名 [proposedTitle] 撞上的那一行（与判重复同一口径：净化后的标题），且它能由
@@ -137,7 +137,7 @@ Future<void> writeRestoredBookMetadata({
       cover == null ||
       (!p.isAbsolute(cover) &&
           !File(
-            p.join(rootRegistry.readPathOrEmpty(existing.extractDir), cover),
+            p.join(rootRegistry.localPathOrEmpty(existing.extractDir), cover),
           ).existsSync());
   if (coverGone && coverPath != null) {
     await db.updateEpubBookContentPaths(existing.bookKey, coverPath: coverPath);

@@ -94,7 +94,7 @@ ImportCarrier _classify(String path) => classifyImportCarrier(
 MokuroPayload _readStoredPayload(EpubBookRow row) => parseMangaJson(
   File(
     p.join(
-      rootRegistry.readPathOrEmpty(row.extractDir),
+      rootRegistry.localPathOrEmpty(row.extractDir),
       MangaStorage.kMangaJsonFileName,
     ),
   ).readAsStringSync(),

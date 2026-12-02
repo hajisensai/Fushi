@@ -570,7 +570,9 @@ class VideoLibraryScrapeSweep {
   /// 碰一次文件系统，只有整部都不在的作品才会把成员判完。
   Future<bool> _hasPresentMember(VideoSourceScrapeWork work) async {
     for (final VideoBookRow member in work.members) {
-      if (await _memberExists(rootRegistry.readPathOrEmpty(member.videoPath))) {
+      if (await _memberExists(
+        rootRegistry.localPathOrEmpty(member.videoPath),
+      )) {
         return true;
       }
     }

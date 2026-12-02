@@ -2154,7 +2154,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   Future<void> _loadPairedSrtCover(FushiDatabase db) async {
     try {
       final SrtBookRow? row = await db.getSrtBookByBookKey(widget.bookKey);
-      final String? cover = rootRegistry.readPathNullable(row?.coverPath);
+      final String? cover = rootRegistry.tryResolveNullable(row?.coverPath);
       if (!mounted || cover == _pairedSrtCoverPath) return;
       setState(() => _pairedSrtCoverPath = cover);
     } catch (e, stack) {
@@ -3916,7 +3916,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // Locate the book on disk by its stored extract_dir column (the on-disk
     // folder name may still be a legacy int id; the column is the truth).
     final EpubBookRow? bookRow = await db.getEpubBook(widget.bookKey);
-    final String extractDir = rootRegistry.readPathOrEmpty(bookRow?.extractDir);
+    final String extractDir = rootRegistry.localPathOrEmpty(
+      bookRow?.extractDir,
+    );
     final bool exists = await EpubStorage.bookDirExists(extractDir);
     return _BookLocateResult(
       bookRow: bookRow,

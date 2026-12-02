@@ -172,7 +172,7 @@ void main() {
         rootRegistry.toStored('/abs/cover.jpg'),
       );
       final row = await db.getVideoBookByBookUid(uid);
-      expect(rootRegistry.readPathNullable(row!.coverPath), '/abs/cover.jpg');
+      expect(rootRegistry.resolveNullable(row!.coverPath), '/abs/cover.jpg');
     });
 
     test('deleteVideoBook removes the row', () async {

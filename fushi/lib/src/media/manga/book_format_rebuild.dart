@@ -124,7 +124,7 @@ abstract final class BookFormatRebuild {
             sourceExists: File(source).existsSync(),
             sourceIsImageArchive: false,
             recoverableOriginalPath: recoverableBookSource(
-              rootRegistry.readPathOrEmpty(row.extractDir),
+              rootRegistry.localPathOrEmpty(row.extractDir),
             ),
           ),
           sourcePath: source,
@@ -195,7 +195,7 @@ abstract final class BookFormatRebuild {
     required BookFormat sourceFormat,
     void Function(int done, int total)? onProgress,
   }) async {
-    final String bookDir = rootRegistry.readPathOrEmpty(row.extractDir);
+    final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
     final ({int pageCount, String coverRel})? reused = _reusableMangaArtifacts(
       bookDir,
     );
@@ -393,7 +393,7 @@ abstract final class BookFormatRebuild {
       epubPath = p.basename(sourcePath);
       final File cover = File(
         p.join(
-          rootRegistry.readPathOrEmpty(row.extractDir),
+          rootRegistry.localPathOrEmpty(row.extractDir),
           PdfImporter.kCoverFileName,
         ),
       );

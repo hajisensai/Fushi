@@ -76,11 +76,13 @@ bool videoSourcePlansScrapeWorks(SourceLibraryRow source) =>
 /// 00002.m2ts`，BUG-4245 修复前逐文件入库留下的行）同理：文件名只是片段号，盘由
 /// 它的标题代表，各自当一部作品只会堆出一串认不出的「待确认」（BUG-5280）。
 bool videoBookJoinsScrapePlan(VideoBookRow book) =>
-    !isAudioOnlyMediaPath(rootRegistry.readPathOrEmpty(book.videoPath)) &&
-    classifyLocalVideoExtra(rootRegistry.readPathOrEmpty(book.videoPath)) ==
+    !isAudioOnlyMediaPath(rootRegistry.localPathOrEmpty(book.videoPath)) &&
+    classifyLocalVideoExtra(rootRegistry.localPathOrEmpty(book.videoPath)) ==
         null &&
-    !isYtDlpYoutubeDownloadPath(rootRegistry.readPathOrEmpty(book.videoPath)) &&
-    !isDiscStreamFilePath(rootRegistry.readPathOrEmpty(book.videoPath));
+    !isYtDlpYoutubeDownloadPath(
+      rootRegistry.localPathOrEmpty(book.videoPath),
+    ) &&
+    !isDiscStreamFilePath(rootRegistry.localPathOrEmpty(book.videoPath));
 
 /// [VideoSourceWorkPlanner.plan] 要读的三张表的一次性快照。合集与成员只取含库内
 /// 视频的那些（[FushiDatabase.getCollectionItemsOfLibraryVideos]）：计划只为库内
@@ -136,7 +138,7 @@ class VideoSourceWorkPlanner {
     // 最长的那条特典顶上、照常进计划（[discMemberExtras]）。
     final Map<String, String> discExtras = await discMemberExtras(
       sourceBooks.map(
-        (VideoBookRow row) => rootRegistry.readPathOrEmpty(row.videoPath),
+        (VideoBookRow row) => rootRegistry.localPathOrEmpty(row.videoPath),
       ),
     );
 
@@ -163,20 +165,20 @@ class VideoSourceWorkPlanner {
       // 可独立识别的作品，不能让一次来源刮削多出四个必失败任务。
       if (!videoBookJoinsScrapePlan(book)) continue;
       if (discExtras.containsKey(
-        normalizeVideoPath(rootRegistry.readPathOrEmpty(book.videoPath)),
+        normalizeVideoPath(rootRegistry.localPathOrEmpty(book.videoPath)),
       )) {
         continue;
       }
       final int? collectionId = primaryCollections[book.bookUid];
       final VideoNameInfo parsed = parseVideoFilename(
-        p.basename(rootRegistry.readPathOrEmpty(book.videoPath)),
+        p.basename(storedPathNamingText(book.videoPath)),
       );
       // 原盘标题（BUG-4245）：盘合集整体是一部作品。成员名是 `00001.mpls` /
       // `TITLE_01.dvdtitle`，按文件名解集号要么解不出、要么把播放列表号当集号；
       // 修前每条标题被拆成一部单独的「作品」，各自拿盘名去搜、下载任务的确认身份
       // 也绑不回任何一部。
       final bool discMember = isDiscMemberPath(
-        rootRegistry.readPathOrEmpty(book.videoPath),
+        rootRegistry.localPathOrEmpty(book.videoPath),
       );
       if (collectionId == null ||
           collections[collectionId] == null ||
@@ -204,13 +206,13 @@ class VideoSourceWorkPlanner {
       // 其余合集沿用路径序。
       final bool discWork = entry.value.every(
         (VideoBookRow book) =>
-            isDiscMemberPath(rootRegistry.readPathOrEmpty(book.videoPath)),
+            isDiscMemberPath(rootRegistry.localPathOrEmpty(book.videoPath)),
       );
       // 盘合集里混着用户自己加进来的普通视频（BUG-5391）：仍是这部作品，按合集顺序
       // 排、不按「装着不同作品的清单」拆开。
       final bool hasDiscMember = entry.value.any(
         (VideoBookRow book) =>
-            isDiscMemberPath(rootRegistry.readPathOrEmpty(book.videoPath)),
+            isDiscMemberPath(rootRegistry.localPathOrEmpty(book.videoPath)),
       );
       if (discWork && entry.value.length == 1) {
         // 电影盘：盘合集里除正片外的标题都是特典（[discMemberExtras] 已剔除），
@@ -251,9 +253,11 @@ class VideoSourceWorkPlanner {
           if (byIndex != 0) return byIndex;
         }
         return rootRegistry
-            .readPathOrEmpty(a.videoPath)
+            .localPathOrEmpty(a.videoPath)
             .toLowerCase()
-            .compareTo(rootRegistry.readPathOrEmpty(b.videoPath).toLowerCase());
+            .compareTo(
+              rootRegistry.localPathOrEmpty(b.videoPath).toLowerCase(),
+            );
       });
       result.add(
         VideoSourceScrapeWork(
@@ -294,12 +298,12 @@ class VideoSourceWorkPlanner {
     bool slotConflict = false;
     for (final VideoBookRow member in members) {
       if (!roots.add(
-        videoWorkRootDirectory(rootRegistry.readPathOrEmpty(member.videoPath)),
+        videoWorkRootDirectory(rootRegistry.localPathOrEmpty(member.videoPath)),
       )) {
         return false;
       }
       final VideoNameInfo info = parseVideoPath(
-        rootRegistry.readPathOrEmpty(member.videoPath),
+        rootRegistry.localPathOrEmpty(member.videoPath),
       );
       final int? episode = info.episode;
       if (episode == null) continue;

@@ -98,7 +98,7 @@ void main() {
         (await db
                 .customSelect(
                   'SELECT video_path, cover_path, subtitle_source, '
-                  'secondary_subtitle_source, playlist_json FROM video_books '
+                  'playlist_json FROM video_books '
                   'WHERE book_uid = ?1',
                   variables: <Variable<Object>>[Variable<String>(uid)],
                 )
@@ -111,12 +111,11 @@ void main() {
     test('video_books：裸路径、字幕四态、播放列表按规则改写；重入是空操作', () async {
       await db.customStatement(
         'INSERT INTO video_books (book_uid, title, video_path, cover_path, '
-        'subtitle_source, secondary_subtitle_source, playlist_json) VALUES '
+        'subtitle_source, playlist_json) VALUES '
         "('a', 'A', '$docs/videos/a.mkv', '$docs/video_covers/a.jpg', "
-        "'$docs/video_subtitles/a.ass', 'embedded:2', ?1), "
-        "('b', 'B', '/mnt/anime/s1/b.mkv', '', 'off:', NULL, NULL), "
-        "('c', 'C', 'content://media/1', NULL, '', '/opt/subs/c.srt', "
-        "'not json')",
+        "'$docs/video_subtitles/a.ass', ?1), "
+        "('b', 'B', '/mnt/anime/s1/b.mkv', '', 'off:', NULL), "
+        "('c', 'C', 'content://media/1', NULL, '', 'not json')",
         <Object?>[
           jsonEncode(<Object?>[
             <String, Object?>{'path': '$docs/videos/a.mkv', 'title': 'x'},
@@ -125,8 +124,25 @@ void main() {
           ]),
         ],
       );
+      // 副字幕源（v183 起只在 video_playback_settings 上，F5b 并过来时仍是四态编码）。
+      await db.customStatement(
+        'INSERT OR REPLACE INTO video_playback_settings (video_uid, '
+        "secondary_subtitle, updated_at) VALUES ('a', 'embedded:2', 1), "
+        "('c', '/opt/subs/c.srt', 1)",
+      );
       final V183SegmentContext ctx = ctxFor('d2/video_books');
       await rewriteD2Table(ctx, columnsOf('video_books'));
+      final V183SegmentContext settings = ctxFor('d2/video_playback_settings');
+      await rewriteD2Table(settings, columnsOf('video_playback_settings'));
+      Future<Object?> secondaryOf(String uid) async =>
+          (await db
+                  .customSelect(
+                    'SELECT secondary_subtitle FROM video_playback_settings '
+                    'WHERE video_uid = ?1',
+                    variables: <Variable<Object>>[Variable<String>(uid)],
+                  )
+                  .getSingle())
+              .data['secondary_subtitle'];
 
       final Map<String, Object?> a = await videoRow('a');
       expect(a['video_path'], 'fushi-root://documents/videos/a.mkv');
@@ -135,7 +151,7 @@ void main() {
         a['subtitle_source'],
         'fushi-root://documents/video_subtitles/a.ass',
       );
-      expect(a['secondary_subtitle_source'], 'embedded:2');
+      expect(await secondaryOf('a'), 'embedded:2');
       expect(jsonDecode(a['playlist_json']! as String), <Object?>[
         <String, Object?>{
           'path': 'fushi-root://documents/videos/a.mkv',
@@ -153,11 +169,11 @@ void main() {
       final Map<String, Object?> c = await videoRow('c');
       expect(c['video_path'], 'content://media/1');
       expect(c['subtitle_source'], '', reason: '编码列的空串不动');
-      expect(c['secondary_subtitle_source'], 'fushi-ext:/opt/subs/c.srt');
+      expect(await secondaryOf('c'), 'fushi-ext:/opt/subs/c.srt');
       expect(c['playlist_json'], 'not json', reason: '坏 JSON 原样保留、计数');
 
       expect(countsOf(ctx, 'playlist_json')['undecodable'], 1);
-      expect(countsOf(ctx, 'secondary_subtitle_source')['external'], 1);
+      expect(countsOf(settings, 'secondary_subtitle')['external'], 1);
       expect(countsOf(ctx, 'cover_path')['emptiedToNull'], 1);
 
       final List<Map<String, Object?>> before = <Map<String, Object?>>[
@@ -582,6 +598,58 @@ void main() {
       expect(
         v['video.cover'],
         'fushi-root://documents/video_covers/v-ios-old.jpg',
+      );
+    });
+
+    test('开库时根已漂移：库里沙盒重定位台账记的旧根下的值落到对应根，不落 fushi-ext:', () async {
+      final Directory dir = Directory(p.join(tmp.path, 'ledger'))
+        ..createSync(recursive: true);
+      final String dbPath = materializeFixture(ReleaseFixture.v182, dir);
+      const String oldDocs = '/old/container/Documents';
+      final sqlite3.Database raw = sqlite3.sqlite3.open(dbPath);
+      final String bookUid = (sqlite3.Database db) {
+        db.execute(
+          "INSERT OR REPLACE INTO preferences (key, value) "
+          "VALUES ('sandbox_last_documents_root', '$oldDocs')",
+        );
+        final String uid =
+            db
+                    .select('SELECT book_uid FROM video_books LIMIT 1')
+                    .single
+                    .values
+                    .single!
+                as String;
+        db.execute(
+          "UPDATE video_books SET cover_path = "
+          "'$oldDocs/video_covers/ledger.jpg' WHERE book_uid = '$uid'",
+        );
+        return uid;
+      }(raw);
+      raw.close();
+      final DatabaseHostContext base = _hostFor(FixtureDevice.android);
+      final FushiDatabase db = FushiDatabase.forTestingDirectory(
+        dir.path,
+        hostContext: DatabaseHostContext.forTests(
+          resolveRoots: base.resolveRoots,
+          prefRegistry: _pathPrefRegistry,
+          legacyHints: const LegacyRootHints(
+            ledgerPrefKeys: <String, StorageRootId>{
+              'sandbox_last_documents_root': StorageRootId.documents,
+            },
+          ),
+        ),
+      );
+      try {
+        await db.customSelect('SELECT 1').get();
+      } finally {
+        await db.close();
+      }
+      expect(
+        _readValues(dbPath, <String, String>{
+          'cover':
+              "SELECT cover_path FROM video_books WHERE book_uid = '$bookUid'",
+        })['cover'],
+        'fushi-root://documents/video_covers/ledger.jpg',
       );
     });
 

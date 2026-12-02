@@ -439,11 +439,11 @@ void main() {
         'ttu-42',
       ))!;
       expect(
-        rootRegistry.readPathNullable(audiobook.alignmentPath),
+        rootRegistry.resolveNullable(audiobook.alignmentPath),
         p.join(targetAudio.path, 'ttu-42', 'align.srt'),
       );
       expect(
-        rootRegistry.readPathNullable(audiobook.audioRoot),
+        rootRegistry.resolveNullable(audiobook.audioRoot),
         p.join(targetAudio.path, 'ttu-42'),
       );
       expect(jsonDecode(audiobook.audioPathsJson!) as List<dynamic>, <String>[
@@ -451,7 +451,7 @@ void main() {
       ]);
       expect(
         await File(
-          rootRegistry.readPathOrEmpty(audiobook.alignmentPath),
+          rootRegistry.localPathOrEmpty(audiobook.alignmentPath),
         ).readAsString(),
         contains('hello'),
       );
@@ -469,11 +469,11 @@ void main() {
 
       final SrtBookRow srt = (await targetDb.getSrtBookByUid('srt-42'))!;
       expect(
-        rootRegistry.readPathNullable(srt.srtPath),
+        rootRegistry.resolveNullable(srt.srtPath),
         p.join(targetAudio.path, 'ttu-42', 'align.srt'),
       );
       expect(
-        rootRegistry.readPathNullable(srt.coverPath),
+        rootRegistry.resolveNullable(srt.coverPath),
         p.join(targetAudio.path, 'ttu-42', 'cover.jpg'),
       );
     });
@@ -576,11 +576,11 @@ void main() {
         expect(srt.title, 'Standalone SRT');
         // 持久目录键 = uid。
         expect(
-          rootRegistry.readPathNullable(srt.srtPath),
+          rootRegistry.resolveNullable(srt.srtPath),
           p.join(targetAudio.path, 'srt-standalone-1', 'subs.srt'),
         );
         expect(
-          rootRegistry.readPathNullable(srt.coverPath),
+          rootRegistry.resolveNullable(srt.coverPath),
           p.join(targetAudio.path, 'srt-standalone-1', 'cover.png'),
         );
         expect(jsonDecode(srt.audioPathsJson!) as List<dynamic>, <String>[

@@ -329,7 +329,7 @@ void main() {
 
       expect(dest, p.join(covers.path, videoCoverFileName('video/test_ep')));
       expect(File(dest).existsSync(), isTrue);
-      expect(rootRegistry.readPathNullable((await row()).coverPath), dest);
+      expect(rootRegistry.resolveNullable((await row()).coverPath), dest);
       final CoverMeta? meta = await CoverMetaStore(covers).get('video/test_ep');
       expect(
         meta?.origin,
@@ -552,7 +552,7 @@ void main() {
       expect(saved, p.join(covers.path, videoCoverFileName('$id')));
       expect(File(saved).existsSync(), isTrue);
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getMediaCollectionById(id))!.coverPath,
         ),
         saved,
@@ -581,7 +581,7 @@ void main() {
       );
 
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await db.getVideoBookByBookUid('video/e1'))!.coverPath,
         ),
         '/covers/e1.jpg',

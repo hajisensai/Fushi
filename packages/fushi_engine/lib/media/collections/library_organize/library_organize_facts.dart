@@ -373,17 +373,17 @@ Future<List<_Candidate>> _videoCandidates(
     // 媒体服务器 / 在线源条目的路径是自定义标识（`media-server://<条目 id>/…`），
     // 目录段是条目 id 而不是文件夹，不能当 `folder` 发给 AI。
     final bool remote =
-        rootRegistry.readPathOrEmpty(v.videoPath).startsWith('http://') ||
-        rootRegistry.readPathOrEmpty(v.videoPath).startsWith('https://') ||
-        isMediaServerVideoPath(rootRegistry.readPathNullable(v.videoPath)) ||
-        isAnimeSourceVideoPath(rootRegistry.readPathNullable(v.videoPath));
+        rootRegistry.localPathOrEmpty(v.videoPath).startsWith('http://') ||
+        rootRegistry.localPathOrEmpty(v.videoPath).startsWith('https://') ||
+        isMediaServerVideoPath(rootRegistry.tryResolveNullable(v.videoPath)) ||
+        isAnimeSourceVideoPath(rootRegistry.tryResolveNullable(v.videoPath));
     final String fileName = remote
         ? v.title
-        : p.basenameWithoutExtension(rootRegistry.readPathOrEmpty(v.videoPath));
+        : p.basenameWithoutExtension(storedPathNamingText(v.videoPath));
     final VideoNameInfo info = parseVideoFilename(fileName);
     final String folder = remote
         ? ''
-        : p.basename(p.dirname(rootRegistry.readPathOrEmpty(v.videoPath)));
+        : p.basename(p.dirname(rootRegistry.localPathOrEmpty(v.videoPath)));
     out.add(
       _Candidate(
         mediaType: MediaKind.video.dbValue,

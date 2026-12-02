@@ -176,7 +176,7 @@ Future<int> _runMemberCoverCleanupUnlocked({
     coverMetaByUid: await coverMeta.all(),
     coverPathByUid: <String, String?>{
       for (final VideoBookRow b in books)
-        b.bookUid: rootRegistry.readPathNullable(b.coverPath),
+        b.bookUid: rootRegistry.tryResolveNullable(b.coverPath),
     },
     collectionsWithOwnCover: <int>{
       for (final MediaCollectionRow c in collections)
@@ -205,7 +205,7 @@ Future<int> _runMemberCoverCleanupUnlocked({
           );
           await repo.updateMediaCollectionCoverPath(
             action.collectionId,
-            destPath,
+            rootRegistry.toStoredNullable(destPath),
           );
         }
       }

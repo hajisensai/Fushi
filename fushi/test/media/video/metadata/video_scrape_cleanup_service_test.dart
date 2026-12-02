@@ -287,7 +287,7 @@ void main() {
         .getMediaImagesForCollection(collectionId);
     expect(retainedManualImages, hasLength(1));
     expect(
-      rootRegistry.readPathNullable(retainedManualImages.single.path),
+      rootRegistry.resolveNullable(retainedManualImages.single.path),
       manualBackdrop.path,
     );
     expect(retainedManualImages.single.sourceUrl, isNull);
@@ -302,15 +302,15 @@ void main() {
     );
     expect(books['auto']!.coverPath, isNull);
     expect(
-      rootRegistry.readPathNullable(books['manual']!.coverPath),
+      rootRegistry.resolveNullable(books['manual']!.coverPath),
       coverFiles['manual']!.path,
     );
     expect(
-      rootRegistry.readPathNullable(books['user']!.coverPath),
+      rootRegistry.resolveNullable(books['user']!.coverPath),
       coverFiles['user']!.path,
     );
     expect(
-      rootRegistry.readPathNullable(books['external-auto']!.coverPath),
+      rootRegistry.resolveNullable(books['external-auto']!.coverPath),
       externalCover.path,
     );
     for (final VideoBookRow book in books.values) {
@@ -342,7 +342,7 @@ void main() {
     expect(collection.collectionType, 'playlist');
     expect(collection.audioTrackId, 'ja');
     expect(
-      rootRegistry.readPathNullable(collection.coverPath),
+      rootRegistry.resolveNullable(collection.coverPath),
       modifiedPoster.path,
     );
     expect(
@@ -489,12 +489,9 @@ void main() {
       for (final VideoBookRow row in await database.allVideoBooks())
         row.bookUid: row,
     };
+    expect(rootRegistry.resolveNullable(books['ep01']!.coverPath), poster.path);
     expect(
-      rootRegistry.readPathNullable(books['ep01']!.coverPath),
-      poster.path,
-    );
-    expect(
-      rootRegistry.readPathNullable(books['legacy']!.coverPath),
+      rootRegistry.resolveNullable(books['legacy']!.coverPath),
       legacyCover.path,
     );
     expect(
@@ -704,7 +701,7 @@ void main() {
     expect(first.protectedLegacyCoverFiles, 1);
     expect(await cover.readAsBytes(), userBytes);
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await database.getVideoBookByBookUid(bookUid))!.coverPath,
       ),
       cover.path,
@@ -717,7 +714,7 @@ void main() {
     ).clearAll();
     expect(await cover.readAsBytes(), userBytes);
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await database.getVideoBookByBookUid(bookUid))!.coverPath,
       ),
       cover.path,
@@ -755,7 +752,7 @@ void main() {
     expect(result.protectedLegacyCoverFiles, 1);
     expect(await cover.readAsBytes(), userBytes);
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await database.getVideoBookByBookUid(bookUid))!.coverPath,
       ),
       cover.path,
@@ -865,7 +862,7 @@ void main() {
     expect(await cover.readAsBytes(), userReplacementBytes);
     expect(await quarantine.exists(), isFalse);
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await database.getVideoBookByBookUid(bookUid))!.coverPath,
       ),
       cover.path,
@@ -882,7 +879,7 @@ void main() {
     expect(await cover.readAsBytes(), userReplacementBytes);
     expect(await quarantine.exists(), isFalse);
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await database.getVideoBookByBookUid(bookUid))!.coverPath,
       ),
       cover.path,
@@ -1064,7 +1061,7 @@ void main() {
     expect(await cover.readAsBytes(), lateUserBytes);
     expect(await quarantine.exists(), isFalse);
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await database.getVideoBookByBookUid(bookUid))!.coverPath,
       ),
       cover.path,
@@ -1165,7 +1162,7 @@ void main() {
     expect(await cover.readAsBytes(), occupyingUserBytes);
     expect(await quarantine.readAsBytes(), hiddenUserBytes);
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await database.getVideoBookByBookUid(bookUid))!.coverPath,
       ),
       cover.path,
@@ -1257,7 +1254,7 @@ void main() {
     expect(await cover.readAsBytes(), lateUserBytes);
     expect(await quarantine.readAsBytes(), generatedBytes);
     expect(
-      rootRegistry.readPathNullable(
+      rootRegistry.resolveNullable(
         (await database.getVideoBookByBookUid(bookUid))!.coverPath,
       ),
       cover.path,

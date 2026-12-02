@@ -387,11 +387,11 @@ void main() {
         );
         expect(row, isNotNull);
         expect(
-          rootRegistry.readPathNullable(row!.videoPath),
+          rootRegistry.resolveNullable(row!.videoPath),
           startsWith(dstVideos),
         );
         expect(
-          File(rootRegistry.readPathOrEmpty(row.videoPath)).readAsStringSync(),
+          File(rootRegistry.localPathOrEmpty(row.videoPath)).readAsStringSync(),
           'MP4',
         );
         final List<dynamic> playlist =

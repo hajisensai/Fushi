@@ -231,19 +231,19 @@ void main() {
     final MusicPlayEventRow row = await db
         .select(db.musicPlayEvents)
         .getSingle();
-    expect(parseMusicServerRef(rootRegistry.readPathNullable(row.path)), (
+    expect(parseMusicServerRef(rootRegistry.resolveNullable(row.path)), (
       kind: MusicServerRefKind.track,
       id: 'Tr-1',
       serverId: jf.serverId,
       albumId: 'Al-1',
     ));
     expect(
-      parseMusicServerRef(rootRegistry.readPathNullable(row.coverPath))?.kind,
+      parseMusicServerRef(rootRegistry.resolveNullable(row.coverPath))?.kind,
       MusicServerRefKind.cover,
     );
     expect(
       parseMusicServerRef(
-        rootRegistry.readPathNullable(row.sourceCover),
+        rootRegistry.resolveNullable(row.sourceCover),
       )?.serverId,
       jf.serverId,
     );
@@ -454,30 +454,30 @@ void main() {
     };
     expect(
       parseMusicServerRef(
-        rootRegistry.readPathNullable(rows[jfItem.trackUid]!.path),
+        rootRegistry.resolveNullable(rows[jfItem.trackUid]!.path),
       )?.id,
       'Tr-1',
     );
     expect(
       parseMusicServerRef(
-        rootRegistry.readPathNullable(rows[jfItem.trackUid]!.sourceCover),
+        rootRegistry.resolveNullable(rows[jfItem.trackUid]!.sourceCover),
       )?.serverId,
       jf.serverId,
       reason: '来源 id 里带着服务器身份',
     );
     expect(
       parseMusicServerRef(
-        rootRegistry.readPathNullable(rows[ssItem.trackUid]!.path),
+        rootRegistry.resolveNullable(rows[ssItem.trackUid]!.path),
       )?.id,
       'Tr-1',
     );
     expect(rows['weird']!.path, isNull);
     expect(
-      rootRegistry.readPathNullable(rows['weird']!.coverPath),
+      rootRegistry.resolveNullable(rows['weird']!.coverPath),
       'https://img.example/plain.jpg',
     );
     expect(
-      rootRegistry.readPathNullable(rows['plg']!.path),
+      rootRegistry.resolveNullable(rows['plg']!.path),
       'fushi-music-plugin://demo/1',
     );
 

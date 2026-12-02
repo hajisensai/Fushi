@@ -1209,7 +1209,7 @@ void main() {
       final EpubBookRow ambiguous = (await db.getEpubBook(ambiguousTitle))!;
       expect(
         await Directory(
-          rootRegistry.readPathOrEmpty(ambiguous.extractDir),
+          rootRegistry.localPathOrEmpty(ambiguous.extractDir),
         ).exists(),
         isFalse,
       );

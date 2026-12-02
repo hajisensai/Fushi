@@ -119,9 +119,9 @@ void main() {
     expect(rows, hasLength(20));
     for (final VideoBookRow row in rows) {
       expect(
-        p.split(rootRegistry.readPathOrEmpty(row.videoPath)),
+        p.split(rootRegistry.localPathOrEmpty(row.videoPath)),
         contains('B'),
-        reason: rootRegistry.readPathNullable(row.videoPath),
+        reason: rootRegistry.resolveNullable(row.videoPath),
       );
     }
   });
@@ -161,7 +161,7 @@ void main() {
     expect((await scan()).videosAdded, 20);
     final List<String> oldPaths = <String>[
       for (final VideoBookRow row in await VideoBookRepository(db).listAll())
-        rootRegistry.readPathOrEmpty(row.videoPath),
+        rootRegistry.localPathOrEmpty(row.videoPath),
     ];
     a.deleteSync(recursive: true);
     final Directory b = Directory(p.join(libraryRoot.path, 'B'))..createSync();
@@ -179,7 +179,7 @@ void main() {
     expect(second.pruneNotes.single, contains('exceeds threshold'));
     final Set<String> kept = <String>{
       for (final VideoBookRow row in await VideoBookRepository(db).listAll())
-        rootRegistry.readPathOrEmpty(row.videoPath),
+        rootRegistry.localPathOrEmpty(row.videoPath),
     };
     expect(kept, containsAll(oldPaths));
     expect(kept, hasLength(40));

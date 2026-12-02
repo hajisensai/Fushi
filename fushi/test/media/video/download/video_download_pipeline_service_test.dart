@@ -670,13 +670,13 @@ void main() {
       final VideoDownloadJobFileRow jobFile =
           (await environment.database.getVideoDownloadJobFiles(jobId)).single;
       expect(
-        rootRegistry.readPathNullable(jobFile.finalAbsolutePath),
+        rootRegistry.resolveNullable(jobFile.finalAbsolutePath),
         video.path,
       );
       expect(jobFile.status, VideoDownloadJobFileStatus.imported);
       final VideoBookRow book =
           (await environment.database.allVideoBooks()).single;
-      expect(rootRegistry.readPathNullable(book.videoPath), video.path);
+      expect(rootRegistry.resolveNullable(book.videoPath), video.path);
       expect(book.sourceId, isNull, reason: '旧任务保持手动导入的无来源语义');
       final File sidecar = File(
         p.join(downloadDirectory.path, 'Show.S01E01.zh.srt'),
@@ -688,8 +688,8 @@ void main() {
             jobId,
           )).single;
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
-      expect(rootRegistry.readPathNullable(subtitle.stagedPath), staged.path);
-      expect(rootRegistry.readPathNullable(subtitle.finalPath), sidecar.path);
+      expect(rootRegistry.resolveNullable(subtitle.stagedPath), staged.path);
+      expect(rootRegistry.resolveNullable(subtitle.finalPath), sidecar.path);
     },
   );
 
@@ -959,7 +959,7 @@ void main() {
       // BUG-3540：整理把种子 moveStorage 到了来源根，任务记的后端保存位置必须
       // 跟着换成来源根（后端坐标），否则 currentRelativePath 会拼回旧下载目录。
       expect(
-        rootRegistry.readPathNullable(
+        rootRegistry.resolveNullable(
           (await environment.database.getVideoDownloadJob(
             jobId,
           ))!.observedSavePath,
@@ -1432,7 +1432,7 @@ void main() {
             jobId,
           )).single;
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
-      expect(rootRegistry.readPathNullable(subtitle.finalPath), installed.path);
+      expect(rootRegistry.resolveNullable(subtitle.finalPath), installed.path);
       expect(subtitleProvider.searchCalls, 1);
       expect(subtitleProvider.downloadCalls, 1);
       final List<FileSystemEntity> sidecars = (await season.list().toList())
@@ -1525,7 +1525,7 @@ void main() {
         final VideoBookRow book = (await environment.database.allVideoBooks())
             .singleWhere((VideoBookRow r) => r.bookUid == 'video/relocate-e02');
         expect(
-          rootRegistry.readPathNullable(book.videoPath),
+          rootRegistry.resolveNullable(book.videoPath),
           p.join(saveRoot, 'Show', 'Show - 02.mkv'),
         );
       },
@@ -1664,7 +1664,7 @@ void main() {
           )).single;
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
       final String sidecar = p.join(folder.path, 'Show - 02.ja.srt');
-      expect(rootRegistry.readPathNullable(subtitle.finalPath), sidecar);
+      expect(rootRegistry.resolveNullable(subtitle.finalPath), sidecar);
       expect(await File(sidecar).readAsBytes(), aligned);
       expect(alignedFor, <String>[video.path]);
       expect(await stagedFile.readAsBytes(), staged, reason: '暂存件不被消费');
@@ -1778,7 +1778,7 @@ void main() {
             jobId,
           )).single;
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
-      expect(rootRegistry.readPathNullable(subtitle.finalPath), sidecar.path);
+      expect(rootRegistry.resolveNullable(subtitle.finalPath), sidecar.path);
       expect(await sidecar.readAsBytes(), firstRunAligned);
       expect(alignerCalls, 0, reason: '认领上一轮的产物，不重新对轴');
       final List<String> names = <String>[
@@ -1905,7 +1905,7 @@ void main() {
             jobId,
           )).single;
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
-      expect(rootRegistry.readPathNullable(subtitle.finalPath), installed.path);
+      expect(rootRegistry.resolveNullable(subtitle.finalPath), installed.path);
       expect(subtitleProvider.searchCalls, 1);
       expect(subtitleProvider.downloadCalls, 1);
       final List<FileSystemEntity> sidecars = (await season.list().toList())
@@ -2018,11 +2018,11 @@ void main() {
       expect(subtitle.status, VideoDownloadJobSubtitleStatus.placed);
       expect(subtitle.originalFileName, 'Show.S01E02.zh.ass');
       expect(
-        rootRegistry.readPathNullable(subtitle.finalPath),
+        rootRegistry.resolveNullable(subtitle.finalPath),
         p.join(season.path, 'Show (2026) - S01E02.zh-cn.ass'),
       );
       expect(
-        await File(rootRegistry.readPath(subtitle.finalPath!)).exists(),
+        await File(rootRegistry.resolve(subtitle.finalPath!)).exists(),
         isTrue,
       );
       expect(await File(guessedTarget).exists(), isFalse);
@@ -2311,7 +2311,7 @@ void main() {
     final VideoBookRow? book = await environment.database.getVideoBookByBookUid(
       detail['bookUid'] as String,
     );
-    expect(rootRegistry.readPathNullable(book?.coverPath), draft.imagePath);
+    expect(rootRegistry.resolveNullable(book?.coverPath), draft.imagePath);
   });
 
   test(
@@ -2848,7 +2848,7 @@ void main() {
       expect(books, hasLength(4));
       final Map<String, String> uidByName = <String, String>{
         for (final VideoBookRow book in books)
-          p.basename(rootRegistry.readPathOrEmpty(book.videoPath)):
+          p.basename(rootRegistry.localPathOrEmpty(book.videoPath)):
               book.bookUid,
       };
       final Set<String> jobMembers = <String>{
@@ -6222,7 +6222,7 @@ void main() {
           for (final MediaCollectionItemRow item
               in await environment.database.getCollectionItems(c.id)) {
             paths.add(
-              rootRegistry.readPathOrEmpty(
+              rootRegistry.localPathOrEmpty(
                 (await environment.database.getVideoBookByBookUid(
                   item.entryKey,
                 ))!.videoPath,

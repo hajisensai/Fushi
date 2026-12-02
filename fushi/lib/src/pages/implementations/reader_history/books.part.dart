@@ -1926,7 +1926,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
           // P4：页标题给人看，过门面；插画定位身份走 extractDir + uid（v82：
           // revealed_images 键 = EpubBooks.uid，行在手直接取）。
           bookTitle: displayTitleForBook(item: item, rawTitle: item.title),
-          extractDir: rootRegistry.readPathOrEmpty(row.extractDir),
+          extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
           bookUid: row.uid,
           database: appModel.database,
           // 「跳到此插图」：画廊已自行 pop，这里按插图所在章 / 章内位置开书
@@ -2065,7 +2065,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         prefs: appModel.prefsRepo,
         bookKey: bookKey,
         repo: AudiobookRepository(appModel.database),
-        extractDir: rootRegistry.readPathNullable(row?.extractDir),
+        extractDir: rootRegistry.tryResolveNullable(row?.extractDir),
       ),
     );
     if (mounted) {
@@ -2120,7 +2120,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   Future<void> _openCssEditor(String bookKey) async {
     final EpubBookRow? row = await appModel.database.getEpubBook(bookKey);
-    final String extractDir = rootRegistry.readPathOrEmpty(row?.extractDir);
+    final String extractDir = rootRegistry.localPathOrEmpty(row?.extractDir);
     final bool exists = await EpubStorage.bookDirExists(extractDir);
     if (!exists) {
       if (mounted) {

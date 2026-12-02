@@ -127,7 +127,7 @@ void main() {
         final book = await dstDb.getEpubBook('Bk');
         expect(book!.epubPath, p.join(dstBooks, 'Bk', 'original.epub'));
         expect(
-          rootRegistry.readPathNullable(book.extractDir),
+          rootRegistry.resolveNullable(book.extractDir),
           p.join(dstBooks, 'Bk'),
         );
         expect(book.coverPath, p.join(dstBooks, 'Bk', 'cover.jpg'));
@@ -139,11 +139,11 @@ void main() {
 
         final ab = await dstDb.getAudiobookByBookKey('Bk');
         expect(
-          rootRegistry.readPathNullable(ab!.audioRoot),
+          rootRegistry.resolveNullable(ab!.audioRoot),
           p.join(dstAudio, 'h'),
         );
         expect(
-          rootRegistry.readPathNullable(ab.alignmentPath),
+          rootRegistry.resolveNullable(ab.alignmentPath),
           p.join(dstAudio, 'h', 'align.srt'),
         );
         final List<dynamic> audioPaths =
