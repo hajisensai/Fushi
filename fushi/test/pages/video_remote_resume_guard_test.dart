@@ -10,7 +10,7 @@ import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 ///
 /// 回归根因（commit a1b4dc67f 远端功能诞生即如此）：
 /// - 恢复侧 `_initRemote` 硬编码 `initialPositionMs: 0`，不读任何存储；
-/// - 保存侧 `onPositionWrite = _isRemote ? null : _persistPosition`，远端为 null
+/// - 保存侧 `onPositionWrite = _isRemote ? null : _recordLocalProgress`，远端为 null
 ///   永不落库。
 /// 远端在线视频在 client 本地 DB 没有 VideoBooks 行（书架不收录远端在线视频），
 /// 故当时改用 per-book prefs 存远端断点；第 3 批 H1 起断点统一落 `video_progress`
@@ -19,7 +19,7 @@ import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 /// 两层守卫：
 /// 1. 行为往返：用真 [VideoProgressStore] 验「保存远端位置 → 重开读回到该位置」。
 /// 2. 源码守卫：断言 `_initRemote` 读 prefs 而非硬编码 0、`onPositionWrite` 远端走
-///    `_persistRemotePosition` 而非 null。撤任一修复即转红。
+///    `_recordAndReportRemoteProgress` 而非 null。撤任一修复即转红。
 
 FushiDatabase _testDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -48,7 +48,7 @@ void main() {
           reason: 'a never-watched remote video must start at 0',
         );
 
-        // _persistRemotePosition：播放到 73210ms 时落库。
+        // _recordAndReportRemoteProgress：播放到 73210ms 时落库。
         await VideoProgressStore(
           db,
         ).record(key, 73210, source: VideoProgressSource.remotePlayback);
@@ -194,12 +194,12 @@ void main() {
           _flat(
             // 写进 controller 装载时那一程的身份（[loadSeq]），不读 await 后的当前一程。
             '_isRemote ? (String _, int posMs) => _remoteTeardown.track( '
-            '() => _persistRemotePosition(loadSeq.identity, posMs), ) '
-            ': _persistPosition',
+            '() => _recordAndReportRemoteProgress(loadSeq.identity, posMs), ) '
+            ': _recordLocalProgress',
           ),
         ),
         isTrue,
-        reason: 'remote save must go through _persistRemotePosition',
+        reason: 'remote save must go through _recordAndReportRemoteProgress',
       );
       expect(
         region2.contains('_isRemote ? null'),
@@ -247,7 +247,7 @@ void main() {
         ),
         reason: 'read-side key must derive from the episode identity',
       );
-      // 写侧（_persistRemotePosition）用 helper 结果构造同一按集 key。
+      // 写侧（_recordAndReportRemoteProgress）用 helper 结果构造同一按集 key。
       expect(
         src.contains('VideoProgressKey(keyUid, episodeIndex: episodeIndex)'),
         isTrue,
@@ -260,8 +260,8 @@ void main() {
       'TODO-653: remote position is uploaded to host for cross-device sync',
       () {
         final String persist = region(
-          'Future<void> _persistRemotePosition(',
-          'Future<void> _persistPosition',
+          'Future<void> _recordAndReportRemoteProgress(',
+          'Future<void> _recordLocalProgress',
         );
         // 写侧仍落本机按集进度（离线可用，TODO-885 / BUG-1011：键是这一程的身份
         // [_remoteEpisodeIdentity]，合集连播按成员 id 隔离）。
@@ -289,7 +289,7 @@ void main() {
       // 偏好键，client 拿不到 host 本机进度。第 3 批 H1 起本机与远端写同一张
       // `video_progress`（同一个写入口 _recordProgress），不再有两套键。
       final String persist = region(
-        'Future<void> _persistPosition(String uid, int posMs) async {',
+        'Future<void> _recordLocalProgress(String uid, int posMs) async {',
         'void _prewarmNextEpisodeSubtitleCache()',
       );
       expect(

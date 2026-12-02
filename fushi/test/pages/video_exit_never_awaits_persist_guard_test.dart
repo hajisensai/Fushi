@@ -44,17 +44,26 @@ void main() {
         'lib/src/pages/implementations/video_fushi/episode.part.dart',
       ).readAsStringSync(),
     );
-    // 本地分支与远端分支各一处，两处都必须走后台落库。
-    expect(
-      'persistInBackground('.allMatches(source).length,
-      greaterThanOrEqualTo(2),
-      reason: '换集有本地 / 远端两条分支，两条都要不等落库',
-    );
+    // 换集收尾只有一个汇聚点：本地 / 网页档 / 远端三条写入路径都在同一个
+    // persistInBackground 的 persist 闭包里分派（播放内核合并后不再各写一处）。
+    final List<RegExpMatch> calls = RegExp(
+      r'persistInBackground\(\s*persist:\s*\(\)\s*=>([^;]*?)onPersistError:',
+    ).allMatches(source).toList();
+    expect(calls, hasLength(1), reason: '换集收尾只经一个 persistInBackground');
+    final String persist = calls.single.group(1)!;
+    for (final String writer in <String>[
+      '_recordLocalProgress(',
+      '_recordWebProgress(',
+      '_recordAndReportRemoteProgress(',
+    ]) {
+      expect(persist, contains(writer), reason: '换集的 $writer 分支要走后台落库');
+    }
     for (final String awaited in <String>[
       'await _recordLocalProgress(',
       // 远端分支此前漏在外面：守卫只查了本地那个符号，用例名却声称覆盖了整个
       // episode.part，于是远端 await 稳稳地绿着通过。
       'await _recordAndReportRemoteProgress(',
+      'await _recordWebProgress(',
     ]) {
       expect(
         source,

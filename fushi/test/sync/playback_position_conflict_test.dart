@@ -425,7 +425,7 @@ void main() {
       await syncA.recordBaseline('relay', 100);
 
       // A 串流看到 600：播放页写本地 pref 后走 reportLive 上报（与
-      // video_fushi_page._persistRemotePosition 同一入口）。
+      // video_fushi_page._recordAndReportRemoteProgress 同一入口）。
       await setTestVideoPositionMs(dbA, 'relay', 600);
       await setTestVideoPositionAt(dbA, 'relay', 2000);
       await syncA.reportLive('relay', _pos(600, 2000));

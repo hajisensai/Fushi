@@ -239,13 +239,13 @@ void main() {
     final sqlite3.Database db = sqlite3.sqlite3.open(dbPath);
     try {
       db.execute(
-        "INSERT INTO video_books (book_uid, title, video_path, current_episode, "
-        "delay_ms) VALUES ('h1-new', 'New', '/v/new.mkv', 0, 0)",
+        "INSERT INTO video_books (book_uid, title, video_path, current_episode) "
+        "VALUES ('h1-new', 'New', '/v/new.mkv', 0)",
       );
       // 远端看过、后来下载入库：同 uid 的进度原样接上。
       db.execute(
-        "INSERT INTO video_books (book_uid, title, video_path, current_episode, "
-        "delay_ms) VALUES ('r-remote1', 'Remote', '/v/r1.mkv', 0, 0)",
+        "INSERT INTO video_books (book_uid, title, video_path, current_episode) "
+        "VALUES ('r-remote1', 'Remote', '/v/r1.mkv', 0)",
       );
       final Map<(String, int), _Progress> rows = _readProgress(db);
       expect(rows[('h1-new', 0)], (

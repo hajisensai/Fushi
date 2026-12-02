@@ -58,7 +58,7 @@ Future<void> _seedHostVideo(FushiDatabase db, Directory dir) async {
   );
 }
 
-/// host 本机播放写断点：与 host 端 `VideoFushiPage._persistPosition` 同样写行
+/// host 本机播放写断点：与 host 端 `VideoFushiPage._recordLocalProgress` 同样写行
 /// 并镜像到远端断点键对。
 Future<void> _hostWatches(FushiDatabase hostDb, int positionMs, int at) async {
   await VideoProgressStore.of(
@@ -106,7 +106,7 @@ class _UnreachableHostBackend extends InterconnectSyncBackend {
   }
 }
 
-/// 客户端在播放页里看到 [positionMs]：与 `VideoFushiPage._persistRemotePosition`
+/// 客户端在播放页里看到 [positionMs]：与 `VideoFushiPage._recordAndReportRemoteProgress`
 /// 同一写法——写本机进度表（`video_progress`），再走 sweep 同一入口上报。
 Future<void> _clientWatches(
   FushiDatabase db,
