@@ -1417,7 +1417,22 @@ impl<'t, 'c> Index<'t, 'c> {
     /// 把 [Index::add] / [Index::remove] 攒下的变化判完：重算变了旧戳的设备的闭包，重判动过的寄存器，重选动过的
     /// 实体 / 日志 ID。闭包变了、或有旧戳被拿走过，就把写入不止一条的寄存器全部重判——不带旧戳的写入见过什么
     /// 依赖闭包（往日志末尾添旧戳而闭包没变时，任何前缀覆盖到的旧戳集合都没变，不用重判）。
+    ///
+    /// = [Index::settle_derived] + [Index::settle_caches]。
     pub fn settle(&mut self) -> Result<Settled, String> {
+        let mut out = self.settle_derived()?;
+        self.refresh_caches(&mut out)?;
+        Ok(out)
+    }
+
+    /// [Index::settle] 里缓存层（`notes` / `cards` / `stats` 三张物化表）以外的部分：派生索引（`ent_ix` / `reg_ix` /
+    /// `tag_ix` / `log_ix` / 别名表 / 摘要）判完，缓存层要重算的东西（[Index::dirt]、别名变动、写入者变动）攒着不动，
+    /// 留给之后的 [Index::settle_caches] / [Index::settle] 一次重算——缓存行只由最终的派生状态决定，攒几次再算一趟与
+    /// 每次都算逐行相同（别名表没重算时攒着本来就是 [Index::refresh_caches] 的做法）。
+    ///
+    /// 写命令里「先写后读」只读派生索引的那些读（实体定义、按类的修改行 / 标签、牌组树）用它（`cmd/writes.rs`
+    /// `Session::settled_derived`）：一批导入里每条笔记都要读一两次，以前每次都整趟重算缓存层，占导入原生耗时的七成。
+    pub fn settle_derived(&mut self) -> Result<Settled, String> {
         self.writing()?;
         let mut out = Settled::default();
         out.closures = self.settle_closures()?.1;
@@ -1456,6 +1471,14 @@ impl<'t, 'c> Index<'t, 'c> {
         }
         self.heads.clear();
         out.digests = self.digest_flush()?;
+        Ok(out)
+    }
+
+    /// 只重算缓存层：之前 [Index::settle_derived] 攒下的（见那里）。派生索引必须已经判完（调用方保证：两者之间没有
+    /// 新写入）。
+    pub fn settle_caches(&mut self) -> Result<Settled, String> {
+        self.writing()?;
+        let mut out = Settled::default();
         self.refresh_caches(&mut out)?;
         Ok(out)
     }

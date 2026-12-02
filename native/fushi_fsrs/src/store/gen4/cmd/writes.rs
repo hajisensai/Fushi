@@ -117,6 +117,8 @@ pub struct Session<'t, 'c> {
     native: Native<'t, 'c>,
     /// 上次收尾之后写过操作。
     dirty: bool,
+    /// 派生索引已判完（[Session::settled_derived]）、缓存层还没跟上：下一次 [Session::settled] / [Session::finish] 重算。
+    caches_stale: bool,
     /// 牌组树（日志的配置快照用）；落过非日志操作就作废重读（协议 3 `stamp_local_config` 同口径）。
     tree: Option<DeckTree>,
     edits: Vec<Value>,
@@ -177,6 +179,7 @@ impl<'t, 'c> Session<'t, 'c> {
             ix: Index::new(t, col),
             native,
             dirty: false,
+            caches_stale: false,
             tree: None,
             edits: Vec::new(),
             changed: BTreeSet::new(),
@@ -215,12 +218,34 @@ impl<'t, 'c> Session<'t, 'c> {
         &self.ix
     }
 
-    /// 先把这条命令已写的操作收尾，再交出索引（按类读、读缓存表之前都走这里）。
+    /// 先把这条命令已写的操作收尾（派生索引 + 缓存层），再交出索引：读缓存表（`notes` / `cards` / `stats`）之前走这里。
+    /// 只读派生索引的读用 [Session::settled_derived]。
     pub(super) fn settled(&mut self) -> Result<&mut Index<'t, 'c>, String> {
         if self.dirty {
             let st = self.ix.settle()?;
             absorb(&mut self.settled, &st);
             self.dirty = false;
+            self.caches_stale = false;
+        } else if self.caches_stale {
+            let st = self.ix.settle_caches()?;
+            absorb(&mut self.settled, &st);
+            self.caches_stale = false;
+        }
+        Ok(&mut self.ix)
+    }
+
+    /// 同 [Session::settled]，但只判派生索引（[Index::settle_derived]），缓存层留到下一次 [Session::settled] /
+    /// [Session::finish] 一次重算。只给**不读缓存表**的读用：实体定义（`ent_ix`）、按类的修改行 / 标签（`reg_ix` /
+    /// `tag_ix`）、别名类、牌组树。读到的与 [Session::settled] 之后读到的逐项相同（缓存层不是它们的输入）。
+    ///
+    /// 为什么分开：导入一批（约一千条修改记录、几十条笔记）里每条笔记都要「先写后读」一两次（身份记录在不在、此刻的标签），
+    /// 以前每次都把缓存层整趟重算一遍（每趟重建笔记类型视图），一批几十趟，占导入原生耗时的七成。
+    pub(super) fn settled_derived(&mut self) -> Result<&mut Index<'t, 'c>, String> {
+        if self.dirty {
+            let st = self.ix.settle_derived()?;
+            absorb(&mut self.settled, &st);
+            self.dirty = false;
+            self.caches_stale = true;
         }
         Ok(&mut self.ix)
     }
@@ -231,6 +256,7 @@ impl<'t, 'c> Session<'t, 'c> {
             super::super::ingest::ingest_settle(self.t, &mut self.ix, self.col, ingest_mode())?;
         absorb(&mut self.settled, &st);
         self.dirty = false;
+        self.caches_stale = false;
         self.tree = None;
         // 整层重建：按刷新键记的缓存全部作废。
         self.tally.invalidate();
@@ -347,9 +373,11 @@ impl<'t, 'c> Session<'t, 'c> {
 
     /// 收尾，补上统一的回包项（文件头「回包」）。
     fn finish(&mut self, v: &mut Value) -> Result<(), String> {
+        // 全量收尾：派生索引 + 缓存层（含 [Session::settled_derived] 攒下没重算的）。
         let st = self.native.finish(&mut self.ix)?;
         absorb(&mut self.settled, &st);
         self.dirty = false;
+        self.caches_stale = false;
         // 派生层判成「已清除」的操作在真相层落成空洞（设计 §3.2；`weigh.rs` [Index::execute_purges]）：本机的 `purge`、
         // 改信任放开了扣住的清除都在这里执行，同一个事务。发件按日志里的空洞条数重切、重传（`cmd/sync.rs` 已传水位）。
         if self.ix.execute_purges()? > 0 {
@@ -506,8 +534,8 @@ impl<'t, 'c> Session<'t, 'c> {
         entity: &str,
         now: i64,
     ) -> Result<(), String> {
-        // 先收尾：同一批前面的操作可能刚改过别名表，成员按收好的表取。
-        let ix = self.settled()?;
+        // 先收尾：同一批前面的操作可能刚改过别名表，成员按收好的表取（别名表是派生索引）。
+        let ix = self.settled_derived()?;
         let members = ix.class_of(&ref_of(entity))?;
         let canon = key_of(&members[0]);
         self.land(
@@ -591,7 +619,7 @@ impl<'t, 'c> Session<'t, 'c> {
 
     /// 一个实体（任何别名）按类判定活着的修改行（规范形）。读之前收尾（文件头「读现值」）。
     pub(super) fn lines(&mut self, kind: EntKind, id: &str) -> Result<Lines, String> {
-        let ix = self.settled()?;
+        let ix = self.settled_derived()?;
         Ok(ix.class_lines(kind, &ref_of(id))?.0)
     }
 
@@ -600,7 +628,7 @@ impl<'t, 'c> Session<'t, 'c> {
     /// 规范 ID。
     pub(super) fn note_info(&mut self, id: &str) -> Result<Option<NoteInfo>, String> {
         let r = ref_of(id);
-        let ix = self.settled()?;
+        let ix = self.settled_derived()?;
         let Some((kind, _, payload)) = ix.definition(&r)? else {
             return Ok(None);
         };
@@ -664,7 +692,7 @@ impl<'t, 'c> Session<'t, 'c> {
     pub(super) fn deck_tree(&mut self) -> Result<&DeckTree, String> {
         if self.tree.is_none() {
             let default = self.default_deck()?;
-            let ix = self.settled()?;
+            let ix = self.settled_derived()?;
             self.tree = Some(super::deck_tree(ix, default)?);
         }
         Ok(self.tree.as_ref().expect("tree just loaded"))
@@ -675,7 +703,7 @@ impl<'t, 'c> Session<'t, 'c> {
         self.deck_tree()?;
         let tree = self.tree.take().expect("tree just loaded");
         let r = self
-            .settled()
+            .settled_derived()
             .and_then(|ix| super::card_deck(ix, &tree, card, note));
         self.tree = Some(tree);
         r
@@ -949,7 +977,7 @@ pub(super) fn apply_in(
         // 已有的实体再发一遍身份记录：照样追加（同协议 3），但不算「落了」——协议 3 的 `landed` 是「投影里有东西
         // 变了」，身份记录只在实体第一次出现时投影（`Marks::entity`）。批内前面刚建的同一个实体也算已有。
         if let Body::Entity { id, .. } = &item.body {
-            let existed = s.settled()?.definition(&Ref::of(id))?.is_some();
+            let existed = s.settled_derived()?.definition(&Ref::of(id))?.is_some();
             s.land(item.body, now)?;
             landed[at] = !existed;
             continue;
@@ -957,6 +985,11 @@ pub(super) fn apply_in(
         // 整列表标签：展开成的标签操作在回包 `tagWrites` 里报一项（最后一条操作的 dot），不进 `edits`（不是修改记录）。
         let tags_of = match &item.body {
             Body::Edit(e) if e.kind == EntKind::Note && e.key == "tags" => Some(e.entity.text()),
+            _ => None,
+        };
+        // 卡片修改声明的笔记也是别名表增量证明要的新卡提示（`alias.rs` [Index::alias_card_hint]）。
+        let card_hint = match (&item.body, &item.card_note) {
+            (Body::Edit(e), Some(n)) => Some((e.entity.clone(), n.clone())),
             _ => None,
         };
         let bodies = match item.body {
@@ -973,6 +1006,9 @@ pub(super) fn apply_in(
         for b in bodies {
             last = Some(s.land(b, now)?);
             landed[at] = true;
+        }
+        if let Some((card, note)) = card_hint {
+            s.ix.alias_card_hint(&card, &note);
         }
         if let (Some(note), Some(id)) = (tags_of, last) {
             s.tag_writes
@@ -1032,7 +1068,7 @@ fn drop_noops(s: &mut Session<'_, '_>, items: &[Item]) -> Result<Vec<bool>, Stri
 /// 的 OR-Set，缓存层直接给结果），所以照协议 3 的口径单独判：这条笔记（别名类）有过标签操作（= 协议 3 有那行合成
 /// 行），且此刻的标签（[Index::class_tags]）与 [value] 逐值相同。从没碰过标签的笔记没有那行，协议 3 判「变了」，这里同。
 fn tags_unchanged(s: &mut Session<'_, '_>, note: &str, value: &Value) -> Result<bool, String> {
-    let ix = s.settled()?;
+    let ix = s.settled_derived()?;
     let canon = ix.canon(&ref_of(note))?;
     let mut touched = false;
     for m in ix.members(&canon)? {
@@ -1058,7 +1094,7 @@ fn expand_tags(
     let cur = match tags_now.get(&note) {
         Some(t) => t.clone(),
         None => {
-            let ix = s.settled()?;
+            let ix = s.settled_derived()?;
             ix.class_tags(&ref_of(&note))?
         }
     };
@@ -1184,7 +1220,7 @@ pub fn import_drafts(
             let Some(id) = it["e"]["x"]["id"].as_str() else {
                 continue;
             };
-            let ix = s.settled()?;
+            let ix = s.settled_derived()?;
             if ix.definition(&ref_of(id))?.is_some() {
                 existed.insert(id.to_owned());
             }
