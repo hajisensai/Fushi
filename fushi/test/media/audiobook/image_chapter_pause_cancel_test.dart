@@ -259,11 +259,22 @@ void main() {
     test('控制器的等待方只收尾返回：不自己起播、不 await 激活', () {
       final String body = methodBody(
         controller,
-        'Future<void> awaitImageChapterPause() {',
+        'Future<void> awaitImageChapterPause() async {',
       );
       expect(body, isNot(contains('_activateMainPlayer')));
       expect(body, isNot(contains('_player.play(')));
-      expect(body, isNot(contains('await ')));
+      // 只许等两样：主播放器的暂停落地（与放行竞速——停留在窗口里被作废时不干等
+      // 平台），以及状态机的放行。播放激活一律不等（TODO-2369）。
+      final List<String> awaited = <String>[
+        for (final RegExpMatch m in RegExp(
+          r'await\s+([^;]+);',
+        ).allMatches(body))
+          m.group(1)!.replaceAll(RegExp(r'\s+'), ''),
+      ];
+      expect(awaited, <String>[
+        'Future.any<void>(<Future<void>>[_holdPause,release.future])',
+        'release.future',
+      ]);
     });
 
     test('按住账的续播出口 unawaited 走 _activateMainPlayer', () {
