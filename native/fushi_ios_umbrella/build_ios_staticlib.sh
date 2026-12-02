@@ -63,20 +63,22 @@ build_target() {
 }
 
 # 归档必须同时导出每个带 ABI 握手的成员 crate 的期望符号集。成员取自登记表（`ios-checks`：伞形库成员里
-# 有 abi_symbol 的），期望集只在 `tool/native_crates.py abi-expected <crate>` 派生一次——与各 crate 的
+# 有 abi_symbol 的），核对走 `tool/native_crates.py abi-verify <crate>`：期望集只在那里派生一次——与各 crate 的
 # verify_abi.sh、`native_crates.py check` 的源码层核对是同一个集合（含 NativeCalls 用插值查的
-# <p>_free_bytes / _free_string / _last_error 与登记的链入符号）；它自己判扫描塌缩（缺 abi_symbol 就退 1）。
+# <p>_free_bytes / _free_string / _last_error 与登记的链入符号），求差也在那里按集合做；它自己判扫描塌缩
+# （缺 abi_symbol 就退 1）。这里只抽导出名，不 sort / comm（shell 的 sort 按 locale 排、期望集按码位排，
+# macOS en_US.UTF-8 上 comm 会把导出了的符号报成缺失）。
 verify_archive() {
-  local archive="$1" py candidate crate abi expected exported missing without
+  local archive="$1" py candidate crate abi count exported without
   py=""
   for candidate in python3 python; do
     if "$candidate" -c '' 2>/dev/null; then py="$candidate"; break; fi
   done
-  [[ -n "$py" ]] || { echo "::error::python3 not found (tool/native_crates.py abi-expected derives the expected symbol sets)" >&2; exit 1; }
+  [[ -n "$py" ]] || { echo "::error::python3 not found (tool/native_crates.py abi-verify checks the archive against the expected symbol sets)" >&2; exit 1; }
   # nm 的退出码不作数：rustc 的 compiler_builtins 成员是 bitcode，Xcode 自带 nm 的 LLVM 比
   # rustc 的旧时读不了（"Unknown attribute kind"）、整体退出 1，pipefail 下脚本会静默挂掉。
   # 那些成员里没有任何成员 crate 的导出；真正的门是下面的「期望符号一个不缺」。
-  exported="$({ nm -gU "$archive" 2>/dev/null || true; } | awk 'NF >= 2 { print $NF }' | sed 's/^_//' | sort -u)"
+  exported="$({ nm -gU "$archive" 2>/dev/null || true; } | awk 'NF >= 2 { print $NF }' | sed 's/^_//')"
   local members
   members="$("$py" "$SCRIPT_DIR/../../tool/native_crates.py" ios-checks)"
   [[ -n "$members" ]] || { echo "::error::tool/native_crates.py ios-checks listed no umbrella member" >&2; exit 1; }
@@ -85,13 +87,9 @@ verify_archive() {
     # 在线音源插件的 JS 运行时 iOS 合规不上），期望集不含插件绑定 lib/src/plugin/（同 verify_abi.sh --no-plugin）。
     without=()
     [[ "$crate" == fushi_music ]] && without=(--without src/plugin)
-    expected="$("$py" "$SCRIPT_DIR/../../tool/native_crates.py" abi-expected "$crate" ${without[@]+"${without[@]}"})"
-    missing="$(comm -23 <(echo "$expected") <(echo "$exported"))"
-    if [[ -n "$missing" ]]; then
-      echo "::error title=iOS umbrella symbols missing::$archive 没有导出 $crate 的：$(echo "$missing" | tr '\n' ' ')" >&2
-      exit 1
-    fi
-    echo "OK: $archive exports all $(echo "$expected" | grep -c .) $crate symbols (abi_symbol $abi)"
+    # 缺符号时 abi-verify 打 ::error（点名 crate 与缺的符号）并退 1，set -e 随之退出。
+    count="$("$py" "$SCRIPT_DIR/../../tool/native_crates.py" abi-verify "$crate" ${without[@]+"${without[@]}"} --artifact "$archive" <<< "$exported")"
+    echo "OK: $archive exports all $count $crate symbols (abi_symbol $abi)"
   done <<< "$members"
 }
 

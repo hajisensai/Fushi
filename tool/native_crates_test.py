@@ -65,11 +65,16 @@ def clean_env(**extra: str) -> Dict[str, str]:
 
 
 def run(
-    args: List[str], cwd: Path, check: bool = True, env: Optional[Dict[str, str]] = None
+    args: List[str],
+    cwd: Path,
+    check: bool = True,
+    env: Optional[Dict[str, str]] = None,
+    stdin_text: Optional[str] = None,
 ) -> subprocess.CompletedProcess:
     return subprocess.run(
         args,
         cwd=str(cwd),
+        input=None if stdin_text is None else stdin_text.encode("utf-8"),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=check,
@@ -638,16 +643,97 @@ class RegistryRulesTest(FixtureTest):
         self.write("native/fushi_a/src/lib.rs", "#[no_mangle]\npub extern \"C\" fn fa_abi_version() -> i32 { 1 }\n")
         self.assertIn("names 'fa_last_error', which native/fushi_a never exports", self._problems())
 
-    def test_verify_abi_must_read_abi_expected_and_nothing_else(self) -> None:
+    def test_comments_do_not_count_wherever_they_are(self) -> None:
+        # Review nit of #4792: only whole-line // comments were dropped; a block comment or a trailing comment
+        # still put its literal into the expected set (check and verify agreed, but on a name nothing loads).
+        self._abi_fixture()
+        self.write(
+            "packages/fushi_a/lib/src/doc.dart",
+            "/* 'fa_in_block' /* nested 'fa_in_nested' */ still 'fa_in_outer' */\n"
+            "void f(l) => l.lookup('fa_run'); // 'fa_trailing'\n"
+            "final u = 'https://x/y'; final v = l.lookup('fa_after_url');\n"
+            "final w = r'/* raw */'; final x = 'a${\"/*\"}b'; final y = l.lookup('fa_after_tricky');\n"
+            "final z = '''multi\n// 'fa_in_multiline' is string text, kept\n''';\n",
+        )
+        crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+        expected = native_crates.abi_expected(self.tmp, crate)
+        for gone in ("fa_in_block", "fa_in_nested", "fa_in_outer", "fa_trailing"):
+            self.assertNotIn(gone, expected)
+        for kept in ("fa_run", "fa_after_url", "fa_after_tricky", "fa_in_multiline"):
+            self.assertIn(kept, expected)
+
+    def test_abi_verify_diffs_as_sets_not_by_collation(self) -> None:
+        # Review of #4792: the expected set came from Python (code point order) and the export table from the
+        # shell's `sort -u` (locale order); on macOS en_US.UTF-8 `comm -23` reported ffc_crypto_aes_cbc_*
+        # missing from a dylib that exported them. abi-verify compares sets, so no order is involved.
+        self._abi_fixture()
+        self.write(
+            "packages/fushi_a/lib/src/crypto.dart",
+            "void c(l) { l.lookup('fa_crypto_aes128_ctr'); l.lookup('fa_crypto_aes_cbc_encrypt'); }\n",
+        )
+        expected = self.tool("abi-expected", "fushi_a").stdout.decode().split()
+        self.assertLess(expected.index("fa_crypto_aes128_ctr"), expected.index("fa_crypto_aes_cbc_encrypt"))
+        # The artifact's table in a collation where '_' sorts before digits (what macOS en_US.UTF-8 does
+        # to this pair), unsorted noise and a Mach-O-style blank line included.
+        exported = ["zz_other", "fa_crypto_aes_cbc_encrypt", "fa_crypto_aes128_ctr", ""] + [
+            n for n in expected if not n.startswith("fa_crypto_")
+        ]
+        result = run(
+            [sys.executable, str(self.tmp / "tool" / "native_crates.py"), "abi-verify", "fushi_a", "--artifact", "x.dylib"],
+            self.tmp,
+            check=False,
+            stdin_text="\n".join(exported) + "\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(result.stdout.decode().strip(), str(len(expected)))
+        result = run(
+            [sys.executable, str(self.tmp / "tool" / "native_crates.py"), "abi-verify", "fushi_a", "--artifact", "x.dylib"],
+            self.tmp,
+            check=False,
+            stdin_text="\n".join(n for n in exported if n != "fa_crypto_aes_cbc_encrypt") + "\n",
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            "::error title=fushi_a C ABI symbols missing::x.dylib does not export: fa_crypto_aes_cbc_encrypt",
+            result.stderr.decode(),
+        )
+        self.assertEqual(native_crates.abi_missing(["b_1", "b__"], ["b__", "b_1"]), [])
+        # --artifact is required: the error line must name what was checked.
+        self.assertEqual(self.tool("abi-verify", "fushi_a", check=False).returncode, 1)
+
+    def test_verify_abi_hands_the_export_table_to_abi_verify(self) -> None:
         self._abi_fixture()
         verify = "native/fushi_a/verify_abi.sh"
-        self.write(verify, "# reads packages/fushi_a/lib in a comment only\npython3 tool/native_crates.py abi-expected fushi_a > e\n")
+        good = 'n="$(python3 tool/native_crates.py abi-verify fushi_a --artifact "$BIN" < raw)"\n'
+        self.write(verify, "# reads packages/fushi_a/lib, sort | comm -23 in a comment only\n" + good)
         self.assertNotIn("verify_abi.sh", self._problems())
         self.write(verify, "grep -rhoE --include='*.dart' \"'fa_[a-z_]+'\" packages/fushi_a/lib > e\n")
-        self.assertIn("verify_abi.sh must take its expected symbols from `tool/native_crates.py abi-expected fushi_a`", self._problems())
+        self.assertIn("verify_abi.sh must check the artifact with `tool/native_crates.py abi-verify fushi_a`", self._problems())
         self.assertIn("verify_abi.sh reads the Dart bindings itself", self._problems())
-        self.write(verify, "python3 tool/native_crates.py abi-expected fushi_a > e\ngrep -oE x packages/fushi_a/lib/x >> e\n")
+        self.write(verify, good + "grep -oE x packages/fushi_a/lib/x >> e\n")
         self.assertIn("verify_abi.sh reads the Dart bindings itself", self._problems())
+        # Comparing in the shell again (the locale-collation bug), even next to abi-verify, is red.
+        for compare in (
+            'missing="$(comm -23 e x)"\n',
+            "join -v1 e x\n",
+            "diff <(sort e) <(sort x)\n",
+            "python3 tool/native_crates.py abi-expected fushi_a > e\n",
+        ):
+            self.write(verify, good + compare)
+            self.assertIn("native/fushi_a/verify_abi.sh", self._problems(), compare)
+            self.assertRegex(self._problems(), r"compares symbol lists in the shell|reads `abi-expected`")
+
+    def test_umbrella_build_hands_each_member_to_abi_verify(self) -> None:
+        rel = native_crates.IOS_UMBRELLA_BUILD
+        good = 'count="$("$py" "$SCRIPT_DIR/../../tool/native_crates.py" abi-verify "$crate" --artifact "$archive" <<< "$exported")"\n'
+        self.write(rel, good)
+        self.assertEqual(native_crates._check_umbrella_abi_script(self.tmp), [])
+        self.write(rel, good + 'missing="$(comm -23 <(echo "$expected") <(echo "$exported"))"\n')
+        self.assertIn("compares symbol lists in the shell", "\n".join(native_crates._check_umbrella_abi_script(self.tmp)))
+        self.write(rel, 'expected="$("$py" tool/native_crates.py abi-expected "$crate")"\n')
+        problems = "\n".join(native_crates._check_umbrella_abi_script(self.tmp))
+        self.assertIn("must check each member's exports with `tool/native_crates.py abi-verify`", problems)
+        self.assertIn("reads `abi-expected`", problems)
 
     def test_linked_symbols_must_be_a_list_under_the_binding(self) -> None:
         self._abi_fixture()

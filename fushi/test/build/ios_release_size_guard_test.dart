@@ -146,8 +146,8 @@ void main() {
       expect(script, isNot(matches(RegExp(r'strip[^\n]*\s-(S|u|r)\b'))));
       expect(script, contains('-gUj'));
       expect(script, contains('cmp -s "\$work/before.txt" "\$work/after.txt"'));
-      // FFI 前缀覆盖每个 verify_abi 校验的前缀：各 verify_abi.sh 的期望集只由
-      // `tool/native_crates.py abi-expected <crate>` 派生，前缀从它的每个符号取（含链入的 fcp_*）。
+      // FFI 前缀覆盖每个 verify_abi 校验的前缀：各 verify_abi.sh（经 `abi-verify`）的期望集只在
+      // tool/native_crates.py 派生、由 `abi-expected <crate>` 输出，前缀从它的每个符号取（含链入的 fcp_*）。
       final String prefixRe = RegExp(
         r"FFI_PREFIX_RE='\^_\(([a-z0-9|]+)\)_'",
       ).firstMatch(script)!.group(1)!;

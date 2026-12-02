@@ -319,14 +319,16 @@ void main() {
       reason: 'native/fushi_ios_umbrella/src/lib.rs 的 extern crate',
     );
     // 伞形库构建后的导出符号核对覆盖每个带 Dart 绑定包的成员：成员取自登记表（`ios-checks` = 有
-    // abi_symbol 的伞形库成员），每个成员的期望集取自 `abi-expected`（与各 verify_abi.sh、`check` 同一个
-    // 派生），脚本里不再手写成员 / 绑定路径 / 阈值。
+    // abi_symbol 的伞形库成员），每个成员交给 `abi-verify` 核对（期望集与各 verify_abi.sh、`check` 同一个
+    // 派生，求差也在那里按集合做），脚本里不再手写成员 / 绑定路径 / 阈值，也不自己 sort / comm
+    // （shell 的 sort 按 locale 排，macOS 上 comm 曾把导出了的符号报成缺失）。
     final String build = maskHashComments(
       read('native/fushi_ios_umbrella/build_ios_staticlib.sh'),
     );
     expect(build, contains('native_crates.py" ios-checks'));
-    expect(build, contains('native_crates.py" abi-expected "\$crate"'));
+    expect(build, contains('native_crates.py" abi-verify "\$crate"'));
     expect(build, isNot(contains('.dart')));
+    expect(build, isNot(matches(RegExp(r'\bcomm\s+-'))));
     for (final _Crate c in memberCrates) {
       if (c.dartPackage == null) continue;
       expect(

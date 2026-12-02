@@ -12,7 +12,7 @@
 #   的差来自上游的 libm / SIMD 求和顺序，靠 tests/common/mod.rs 的容差吸收。
 #   android：与 native-compute-gate.yml 同一形态——随包的 Android .so（build_android_so.sh，
 #            cargo-ndk 三个 ABI）是唯一没有别的 pull_request workflow 编的产物，这里真编一遍，
-#            核对 ELF 架构与 frwkv_* 符号（verify_abi.sh：tool/native_crates.py abi-expected）；
+#            核对 ELF 架构与 frwkv_* 符号（verify_abi.sh：tool/native_crates.py abi-verify）；
 #            iOS 目标只 cargo check（真正的 iOS 伞形库由 build-multiplatform.yml 的 ios job 编，
 #            路径门把 native/fushi_rwkv/** 路由给它）。
 #

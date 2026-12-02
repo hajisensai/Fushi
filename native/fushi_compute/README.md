@@ -39,8 +39,8 @@ Fushi 的 Rust 计算内核：CPU 密集操作（哈希 / 图像 / 文本匹配 
 | `ffc_hash_bytes_equal(const u8*, usize, const u8*, usize) -> i32` | 两段字节是否相同：1 / 0 / 负数 |
 
 `finish` 之后再 `update` / `finish` 返回 -2（INVALID_ARGUMENT）。Dart 侧 lookup 名都写成字符串
-字面量（报错标签也必须是真导出名），`verify_abi.sh` 的期望符号集由 `python tool/native_crates.py abi-expected
-fushi_compute` 派生（`lib/` 下所有 `'ffc_*'` ∪ NativeCalls 公共导出 ∪ 登记的 `fcp_*`），新增域自动跟上；
+字面量（报错标签也必须是真导出名），`verify_abi.sh` 把产物导出表交给 `python tool/native_crates.py abi-verify
+fushi_compute` 按集合求差（期望集同 `abi-expected`：`lib/` 下所有 `'ffc_*'` ∪ NativeCalls 公共导出 ∪ 登记的 `fcp_*`），新增域自动跟上；
 `native_crates.py check` 在每个 PR 的 guards 里拿同一个集合核对 Rust 源码。
 
 ## 哈希域
