@@ -9,6 +9,7 @@ import 'package:fushi_core/fushi_core.dart' show spawnOwnedIsolate;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_content_decoder.dart';
+import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
@@ -29,6 +30,8 @@ final class AacsStreamRelay {
   /// (its [AacsUnitDecryptException.failure] tells damaged data from a
   /// possible key mismatch) and [AacsConfigurationException] for any other
   /// setup failure (the worker could not open the stream with these keys).
+  /// [Error]s in the worker (programming errors, the hard-dependency crypto
+  /// library failing to load) cross back unchanged and are rethrown here.
   static Future<AacsStreamRelay> open({
     required String streamPath,
     required Uint8List unitKeyFile,
@@ -55,21 +58,19 @@ final class AacsStreamRelay {
         volumeUniqueKey,
         failures.sendPort,
       ], onExit: exited.sendPort);
-      final result = await ready.first as List<Object>;
-      if (result.length != 2) {
+      final reply = await ready.first as IsolateSoleReply;
+      if (!reply.ok) {
         await exitFuture;
-        if (result.length == 1 && result.single is AacsUnitDecryptException) {
-          final error = result.single as AacsUnitDecryptException;
+        final (Object error, StackTrace stack) = reply.failure;
+        if (error is AacsUnitDecryptException) {
           engineLog.log('AacsStreamRelay', error.message);
-          throw error;
         }
-        throw const AacsConfigurationException(
-          AacsConfigurationError.invalidConfiguration,
-        );
+        Error.throwWithStackTrace(error, stack);
       }
+      final endpoint = reply.payload! as List<Object>;
       return AacsStreamRelay._(
-        result[1] as String,
-        result[0] as SendPort,
+        endpoint[1] as String,
+        endpoint[0] as SendPort,
         exitFuture,
       );
     } catch (_) {
@@ -143,14 +144,30 @@ final class AacsStreamRelay {
         ).whenComplete(() => requests.remove(task));
         requests.add(task);
       });
-      ready.send([commands.sendPort, 'http://127.0.0.1:${server.port}$path']);
+      IsolateSoleReply.sendValue(ready, <Object>[
+        commands.sendPort,
+        'http://127.0.0.1:${server.port}$path',
+      ]);
       await commands.first;
-    } on AacsUnitDecryptException catch (error) {
+    } on AacsUnitDecryptException catch (error, stack) {
       // Carries only the bare stream file name and offsets.
-      ready.send(<Object>[error]);
-    } catch (_) {
-      // Neither paths, bearer URLs nor key bytes cross an error/log boundary.
-      ready.send(<Object>[]);
+      IsolateSoleReply.sendError(ready, error, stack);
+    } on Exception {
+      // Neither paths, bearer URLs nor key bytes cross an error/log boundary:
+      // any other setup failure (I/O, malformed key file) becomes one opaque
+      // configuration failure without the worker's stack.
+      IsolateSoleReply.sendError(
+        ready,
+        const AacsConfigurationException(
+          AacsConfigurationError.invalidConfiguration,
+        ),
+        StackTrace.empty,
+      );
+    } catch (error, stack) {
+      // Errors (programming errors, the crypto library failing to load) are
+      // not configuration outcomes: they cross unchanged so the opener
+      // rethrows them instead of reporting "wrong keys".
+      IsolateSoleReply.sendError(ready, error, stack);
     } finally {
       closing = true;
       await server?.close(force: true);

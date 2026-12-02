@@ -366,7 +366,15 @@ void main() {
         unitKeyFile: _keyFile(key, vuk),
         volumeUniqueKey: vuk,
       ),
-      throwsStateError,
+      // Any other setup failure is one opaque configuration failure: the
+      // worker never lets paths, URLs or key bytes cross the isolate boundary.
+      throwsA(
+        isA<AacsConfigurationException>().having(
+          (e) => e.code,
+          'code',
+          AacsConfigurationError.invalidConfiguration,
+        ),
+      ),
     );
   });
 

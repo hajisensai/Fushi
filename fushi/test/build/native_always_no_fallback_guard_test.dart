@@ -1030,6 +1030,23 @@ void main() {
       ], reason: added.join('\n'));
     });
 
+    test(
+      '(z2) 漫画分镜检测的兜底改回 on Object：compute 交出的 tear-off 照样追到，红（BUG-5813 复审）',
+      () {
+        // preprocessPanelPageBytes（fushi_engine 公开出口）经 compute 在后台 isolate 跑，fushi_compute
+        // 的加载失败原样带回 await 处；app 只许接 [Exception]。
+        final List<_Finding> added = mutate(
+          'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
+          '} on Exception catch (error, stack) {\n'
+              '      // 只接读页 / 检测途中的业务失败。',
+          (Match m) => m[0]!.replaceFirst('on Exception', 'on Object'),
+        );
+        expect(added.map((_Finding f) => '${f.rule} ${f.what}'), <String>[
+          '4 on Object 罩住 preprocessPanelPageBytes',
+        ], reason: added.join('\n'));
+      },
+    );
+
     test('(v) RWKV 起内核失败改回「转交后带值返回」/ 音乐插件改回「rethrow 进 unawaited 之外的吞法」', () {
       // 状态事件通道之后只许 `return null;`（「这次没有内核」），带别的值就是降级。
       final List<_Finding> rwkv = mutate(
@@ -2425,6 +2442,96 @@ void strangerOk() {
         );
         // 只给规则 4 用：出口不变成加载入口。
         expect(s.entryKeys, isNot(contains('renderKit')));
+      },
+    );
+
+    test(
+      '规则 4：包的公开构造算出口；tear-off 交给执行器（compute / Isolate.run / Future.sync）按调用算（BUG-5813 复审）',
+      () {
+        final _Scan s = run(<String, String>{
+          'packages/fushi_demo/lib/src/demo_library.dart':
+              '$demoLibrary$demoIndex',
+          'packages/fushi_kit/lib/kit.dart': '''
+import 'package:fushi_demo/src/demo_library.dart';
+int preprocess(int page) {
+  DemoIndex.warmUp();
+  return page;
+}
+void warmKit() => DemoIndex.warmUp();
+class Kit {
+  Kit() {
+    DemoIndex.warmUp();
+  }
+  Kit._quiet();
+  factory Kit.open() => Kit();
+  static int warm(int page) => preprocess(page);
+}
+''',
+          'fushi/lib/src/demo_app.dart': '''
+import 'dart:isolate';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' as foundation;
+import 'package:fushi_kit/kit.dart';
+Future<void> viaCompute() async {
+  try {
+    await compute(preprocess, 1);
+  } catch (_) {}
+}
+Future<void> viaPrefixedGeneric() async {
+  try {
+    await foundation.compute<int, int>(Kit.warm, 1);
+  } on Object {}
+}
+Future<void> viaIsolateRun() async {
+  try {
+    await Isolate.run(warmKit);
+  } catch (_) {}
+}
+Future<void> viaFutureSync() async {
+  try {
+    await Future.sync(warmKit);
+  } catch (_) {}
+}
+void viaConstructor() {
+  try {
+    Kit();
+  } catch (_) {}
+}
+void viaFactory() {
+  try {
+    Kit.open();
+  } catch (_) {}
+}
+Future<void> businessOnly() async {
+  try {
+    await compute(preprocess, 1);
+  } on Exception catch (_) {}
+}
+''',
+          // 交出去的回调不在这次调用里跑：失败不经这里的处理块。
+          'fushi/lib/src/demo_callbacks.dart': '''
+import 'dart:async';
+import 'package:fushi_kit/kit.dart';
+Future<void> later(Stream<int> pages) async {
+  try {
+    pages.listen(preprocess);
+    await Future<void>.delayed(Duration.zero, warmKit);
+  } catch (_) {}
+}
+''',
+        });
+        expect(
+          s.findings.map((_Finding f) => '${f.file} ${f.rule} ${f.what}'),
+          unorderedEquals(<String>[
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 preprocess',
+            'fushi/lib/src/demo_app.dart 4 on Object 罩住 Kit.warm',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 warmKit',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 warmKit',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 Kit.new',
+            'fushi/lib/src/demo_app.dart 4 catch 罩住 Kit.open',
+          ]),
+          reason: s.findings.join('\n'),
+        );
       },
     );
 
@@ -5515,7 +5622,9 @@ final class _Entries {
   ///
   /// [callsOnly]：只认**调用**（名字后面紧跟 `(` / `<`）。把方法撕下来当回调交出去
   /// （`stream.listen(_onText)`）时它不在这里跑，抛出的也不经这里的处理块（同 [_Carriers] 的
-  /// 转手函数判据）；普通调用方闭包（`triggerBy`）用它。
+  /// 转手函数判据）；普通调用方闭包（`triggerBy`）用它。例外是交给**执行器**的 tear-off
+  /// （[_handedToExecutor]：`compute(f, x)`、`Isolate.run(f)`、`Future.sync(f)` 等）：执行器在
+  /// 这次调用里就跑它，失败原样带回调用结果，与直接调用同口径。
   bool refs(
     _Parsed file,
     int start,
@@ -5553,8 +5662,12 @@ final class _Entries {
     String? container, {
     bool callsOnly = false,
   }) sync* {
-    bool called(Token t) =>
-        !callsOnly || t.next?.lexeme == '(' || t.next?.lexeme == '<';
+    // [start] 是这次引用的第一个记号（类名 / 导入前缀 / 名字本身），[name] 是被调用的那个名字。
+    bool called(Token start, Token name) =>
+        !callsOnly ||
+        name.next?.lexeme == '(' ||
+        name.next?.lexeme == '<' ||
+        _handedToExecutor(start, name, prefixes);
     // `t.名字`：返回那个名字的记号。
     Token? memberAfter(Token t) {
       final Token? dot = t.next;
@@ -5576,7 +5689,7 @@ final class _Entries {
         if (member != null &&
             member != 'new' &&
             members.contains(member) &&
-            called(first!)) {
+            called(t, first!)) {
           yield '$id.$member';
           continue;
         }
@@ -5586,7 +5699,7 @@ final class _Entries {
         if (via != null &&
             via.lexeme != 'new' &&
             members.contains(via.lexeme) &&
-            called(via)) {
+            called(t, via)) {
           yield '$id.${via.lexeme}';
           continue;
         }
@@ -5600,6 +5713,7 @@ final class _Entries {
       final bool member = own != null && id != 'new' && own.contains(id);
       if (!private && !public && !member) continue;
       final Token? before = t.previous;
+      Token start = t;
       if (const <String>{'.', '?.', '..', '?..'}.contains(before?.lexeme)) {
         // `前缀.名字`：导入前缀本身不能再是别人的成员。
         final Token? owner = before?.previous;
@@ -5615,8 +5729,9 @@ final class _Entries {
               '?..',
             }.contains(owner.previous?.lexeme);
         if (!viaPrefix) continue;
+        start = owner;
       }
-      if (!called(t)) continue;
+      if (!called(start, t)) continue;
       if (private || t.next?.lexeme != ':') {
         yield private || public ? id : '$container.$id';
       }
@@ -5625,6 +5740,55 @@ final class _Entries {
 }
 
 final RegExp _identifier = RegExp(r'[A-Za-z_]\w*');
+
+/// `[start, name]` 这段引用（tear-off）是不是**执行器**调用的第一个实参：`compute(f, …)`、
+/// `Isolate.run(f)`、`Future(f)`、`Future.sync(f)`、`Future.microtask(f)`（可带类型实参
+/// `compute<A, B>(f, …)`，`compute` / `Future` 可带 [prefixes] 里的导入前缀）。这些执行器在这次
+/// 调用里就跑 `f`，`f` 抛出的（包括跨 isolate 原样带回的 [Error]）成为这次调用结果的失败，
+/// `await` 它的 `try` 接得到——与直接调用 `f(…)` 同口径（BUG-5813 复审：
+/// `compute(preprocessPanelPageBytes, bytes)` 罩在 catch-all 里曾漏过）。只认第一个实参、且整段
+/// 就是那个实参（后面紧跟 `,` / `)`）；`Future.delayed(d, f)`、`scheduleMicrotask(f)`、
+/// `Zone.run` 这类不认（偏宽）。
+bool _handedToExecutor(Token start, Token name, Set<String> prefixes) {
+  if (!const <String>{',', ')'}.contains(name.next?.lexeme)) return false;
+  final Token? open = start.previous;
+  if (open == null || open.lexeme != '(') return false;
+  Token? callee = open.previous;
+  if (callee != null && (callee.lexeme == '>' || callee.lexeme == '>>')) {
+    // 跳过类型实参 `<A, B>`（嵌套的 `>>` 记两层）。
+    int depth = 0;
+    Token? cur = callee;
+    while (cur != null) {
+      depth += switch (cur.lexeme) {
+        '>' => 1,
+        '>>' => 2,
+        '<' => -1,
+        _ => 0,
+      };
+      if (depth <= 0) break;
+      cur = cur.previous;
+    }
+    callee = cur?.previous;
+  }
+  if (callee == null) return false;
+  const Set<String> access = <String>{'.', '?.', '..', '?..'};
+  final Token? dot = callee.previous;
+  switch (callee.lexeme) {
+    case 'compute' || 'Future':
+      if (!access.contains(dot?.lexeme)) return true;
+      // 经导入前缀：`foundation.compute(`；前缀本身不能再是别人的成员。
+      final Token? owner = dot!.previous;
+      return dot.lexeme == '.' &&
+          owner != null &&
+          prefixes.contains(owner.lexeme) &&
+          !access.contains(owner.previous?.lexeme);
+    case 'run':
+      return dot?.lexeme == '.' && dot?.previous?.lexeme == 'Isolate';
+    case 'sync' || 'microtask':
+      return dot?.lexeme == '.' && dot?.previous?.lexeme == 'Future';
+  }
+  return false;
+}
 
 /// 一条 `import` / `export`：指向的文件（仓库相对路径）、`show` 名单（没写为 null）、`hide` 名单、
 /// 导入前缀。
@@ -5670,8 +5834,12 @@ bool _passes(_Namespace ns, String name) =>
 bool _isPackageLib(String file) =>
     file.startsWith('packages/') && file.contains('/lib/');
 
-/// [u] 是对外的公开出口：公开的顶层函数，或公开类的公开静态方法（按 `类.成员` 调用，名字静态
-/// 可解析）。实例方法、字段不算（接收者的类型看不见）。
+/// [u] 是对外的公开出口：公开的顶层函数、公开类的公开静态方法（按 `类.成员` 调用），或公开类的
+/// 公开构造（默认 / 命名 / 工厂构造，按 `类(` / `类.名字(` 调用）——名字都静态可解析。
+///
+/// 已知盲区：实例方法（含单例上的 `Foo.instance.bar()`）与字段不算出口——接收者的类型要靠类型
+/// 推断才看得见，按名字认会和任何同名成员撞上。包里的实例方法会触发加载、app 又在 catch-all 里
+/// 调它的写法，靠各子系统的「原生库加载失败」行为测试兜住。
 bool _isPublicExit(_Parsed file, _Unit u) {
   if (u.isField || u.name.startsWith('_')) return false;
   final String? container = u.container;
@@ -5679,6 +5847,7 @@ bool _isPublicExit(_Parsed file, _Unit u) {
   return !container.startsWith('_') &&
       switch (file.declarationOf(u)) {
         MethodDeclaration(:final bool isStatic) => isStatic,
+        ConstructorDeclaration() => true,
         _ => false,
       };
 }
@@ -5972,9 +6141,9 @@ final class _Scan {
     // 规则 4「兜底 `try` 体会不会触发加载」，不进 [reach] / [acquire]（不变成拿句柄的入口，不影响
     // 规则 1 / 2 / 3）。
     //
-    // 跨库：包（`packages/*/lib/`）里公开的顶层函数 / 公开类的静态方法，在它自己的库里已经会触发
-    // 库 c 的加载（上面的闭包）——`renderPdfPage` 经 `_encodeInBackground` 用编码库
-    // `fushi_compute`，它自己的兜底只接 `Exception`、把加载失败原样放出去（BUG-5813）。别的库里
+    // 跨库：包（`packages/*/lib/`）里公开的顶层函数 / 公开类的静态方法与构造（[_isPublicExit]），
+    // 在它自己的库里已经会触发库 c 的加载（上面的闭包）——`renderPdfPage` 经
+    // `_encodeInBackground` 用编码库 `fushi_compute`，它自己的兜底只接 `Exception`、把加载失败原样放出去（BUG-5813）。别的库里
     // **import 了它**（直接导入它所在文件，或经 `export` 转出它的文件；`show` / `hide` 与导入前缀
     // 照算）的调用方再包一层兜底，同样吞掉那次加载失败：把调用方看得见的出口并进调用方所在库的
     // 上溯起点，在那个库里照常求不动点，与本库算出的调用方合在同一张表里。调用方自己若也是包里的
