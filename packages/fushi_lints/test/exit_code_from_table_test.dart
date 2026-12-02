@@ -168,7 +168,31 @@ List<T> none<T>() => List<T>.empty(growable: true);
 Completer<ExitCode> exitLater() => Completer<ExitCode>();
 Map<int, ExitCode> fed(List<int> xs) =>
     Map<int, ExitCode>.fromIterable(xs, value: (Object? _) => kExitOk);
+Iterable<ExitCode> noCodes() => Iterable<ExitCode>.empty();
+Map<int, ExitCode> byIdentity() => Map<int, ExitCode>.identity();
+Future<ExitCode> failed() => Future<ExitCode>.error(0);
+Future<ExitCode> fedLater(Duration d) =>
+    Future<ExitCode>.delayed(d, () => kExitOk);
 ''');
+      },
+      'sdkUnlisted_failClosed_reported': (ExitCodeFromTableTest t) async {
+        // SDK 被调方不在空容器表里就按签名判（fail-closed）：交出来的 T 没有任何 T 类型的入参喂，
+        // 照样报——不论名字是不是 cast / from 那一族（真 SDK 的 `Stream.eventTransformed`、
+        // `StreamTransformer.fromHandlers` 同理；mock SDK 里没有它们，用同形状的成员钉住）。
+        const String src = '''
+import 'dart:async';
+
+import 'package:fushi_cli/cli_output.dart';
+
+Future<ExitCode> a(Duration d) => Future<ExitCode>.delayed(d);
+Future<ExitCode> b(StreamSubscription<int> s) => s.asFuture<ExitCode>();
+Future<T> c<T>() => Future<T>.value();
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'ExitCode>.delayed', length: 8),
+          t.lintAt(src, 'ExitCode>()', length: 8),
+          t.lintAt(src, 'T>.value', length: 1),
+        ]);
       },
       'sdkIdentityDefaults_reported': (ExitCodeFromTableTest t) async {
         // 省掉回调时 SDK 按恒等未检查地转；List.unmodifiable 收不带元素类型的 Iterable。

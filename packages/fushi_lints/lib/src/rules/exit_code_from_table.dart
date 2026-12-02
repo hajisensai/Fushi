@@ -26,9 +26,9 @@ import '../ratchet.dart';
 ///   当值出现指：直接是值形参的类型（`T x`、`FutureOr<T>`、`Iterable<T>`），或回调的返回位置
 ///   （`map<T>(T Function(E))`）；只在回调的参数位置不算。构造按**这一个构造**的形参判
 ///   （`List.from(Iterable elements)` 不收 `E`，`List.filled(n, E fill)` 收）。SDK 的被调方体不可见，
-///   不按签名猜，只认把值未检查地转成类型形参的那一族（`cast` / `castFrom` / `whereType` / `from` /
-///   `unmodifiable` / `fromIterable` / `generate`，后两者省掉回调时才算）：`Completer<ExitCode>()`、
-///   `StreamController<T>()` 这类空容器的元素以后只能经 `T` 类型的入口写入，不算。
+///   同样按签名判（fail-closed），只是省掉的可选形参不算喂值（`fromIterable` / `generate` 省掉回调时
+///   按恒等转），点名的空容器构造（`Completer<ExitCode>()`、`StreamController<T>()`、`List<T>.empty()`
+///   等，元素以后只能经 `T` 类型的入口写入）不算。
 ///   `Future.value(kExitOk)`、`then((_) => kExitOk)`、`fold<ExitCode>(kExitOk, …)` 都是拿进
 ///   `ExitCode` 值，不算；
 /// - [ExitCodeFromTable.typeParameterTest]：作用域内「未检查地转成类型形参」——这是上一条里
@@ -381,13 +381,16 @@ class _Collector extends CodeVisitor {
   ///   [ExitCodeFromTable.typeParameterTest]：与 `x as T` 同一判据，在声明处管，不论谁来把 T
   ///   定成 `ExitCode`（外层再拿一个 `T seed` 当幌子也躲不过）。
   ///
-  /// [callee] 声明在 SDK（`dart:` 库）时不按签名猜，按 [_sdkUncheckedConverters] 认：SDK 的体不在
-  /// 扫描范围，「值形参里不出现 T」对它说明不了什么——`Completer<T>()`、`StreamController<T>()`、
-  /// `Queue<T>()`、`List<T>.empty()` 造的是空容器，之后的元素只能经 `T` 类型的入口（`complete`、
-  /// `add`）写进来，没有转换；反过来 `Iterable<E>.generate(n)`、`Map<K, V>.fromIterable(xs)` 签名
-  /// 里有返回 `E` / `V` 的回调，省掉它时 SDK 按恒等未检查地转。所以对 SDK 只认点名的那一族，且
-  /// 「当值喂到」只算必填形参与调用点 [args] 真给了的可选形参（tear-off 的 [args] 为 null，只算
-  /// 必填）。作用域内的被调方照旧按签名判：它们体内的转换另由 `as T` / `is T` 在声明处管。
+  /// [callee] 声明在 SDK（`dart:` 库）时同样按签名判（fail-closed：不认识的 SDK 泛型照判），只有两处
+  /// 不同：
+  /// - 「当值喂到」只算必填形参与调用点 [args] 真给了的可选形参（tear-off 的 [args] 为 null，只算
+  ///   必填）：`Iterable<E>.generate(n)`、`Map<K, V>.fromIterable(xs)` 签名里有返回 `E` / `V` 的
+  ///   回调，省掉它时 SDK 按恒等未检查地转；
+  /// - [_sdkEmptyContainers] 里点名的构造不判：它们造的是空容器（或只带错误的 future / stream），之后
+  ///   的元素只能经 `T` 类型的入口（`complete`、`add`）写进来，没有转换。
+  /// 别的 SDK 泛型一律按签名判：`Stream<T>.eventTransformed(source, …)`、
+  /// `StreamTransformer<S, T>.fromHandlers()` 里 `T` 只在回调的参数位置，照样报。作用域内的被调方
+  /// 照旧按签名判：它们体内的转换另由 `as T` / `is T` 在声明处管。
   void _judge(
     Element? callee,
     List<TypeParameterElement> formals,
@@ -399,7 +402,7 @@ class _Collector extends CodeVisitor {
   ) {
     if (actuals == null || actuals.length != formals.length) return;
     final bool sdk = callee?.library?.uri.isScheme('dart') ?? false;
-    if (sdk && !_sdkUncheckedConverters.contains(callee!.name)) return;
+    if (sdk && _isSdkEmptyContainer(callee!)) return;
     final Set<Element> supplied = <Element>{
       for (final Argument arg in args?.arguments ?? const <Argument>[])
         ?arg.correspondingParameter?.baseElement,
@@ -441,20 +444,47 @@ class _Collector extends CodeVisitor {
     }
   }
 
-  /// SDK 里把值**未检查地**转成类型形参的成员名（`dart:core` / `dart:async` / `dart:collection` 的
-  /// 声明）：`cast` / `castFrom`（`Iterable` / `List` / `Set` / `Map` / `Queue` / `Stream` /
-  /// `StreamTransformer` / `Converter`）、`whereType`、`from` 与 `unmodifiable`（收不带元素类型的
-  /// `Iterable` / `Map`）、`fromIterable` / `generate`（省掉 key / value / generator 时按恒等转）。
-  /// 别的 SDK 泛型交出来的值都来自 `T` 类型的入口。
-  static const Set<String> _sdkUncheckedConverters = <String>{
-    'cast',
-    'castFrom',
-    'whereType',
-    'from',
-    'unmodifiable',
-    'fromIterable',
-    'generate',
+  /// SDK 里造空容器（或只带错误）的构造：`<类>.<构造>`，无名构造写 `new`。造出来的对象里没有现成的
+  /// 元素，之后的值只能经 `T` 类型的入口写入，不是转换。只列确认如此的构造——不在表里的 SDK 被调方
+  /// 一律按签名判（fail-closed）。
+  static const Set<String> _sdkEmptyContainers = <String>{
+    'Completer.new',
+    'Completer.sync',
+    'StreamController.new',
+    'StreamController.broadcast',
+    'List.empty',
+    'Iterable.empty',
+    'Stream.empty',
+    'Future.error',
+    'Stream.error',
+    'Set.new',
+    'Set.identity',
+    'Map.new',
+    'Map.identity',
+    'HashSet.new',
+    'HashSet.identity',
+    'LinkedHashSet.new',
+    'LinkedHashSet.identity',
+    'SplayTreeSet.new',
+    'HashMap.new',
+    'HashMap.identity',
+    'LinkedHashMap.new',
+    'LinkedHashMap.identity',
+    'SplayTreeMap.new',
+    'Queue.new',
+    'ListQueue.new',
+    'DoubleLinkedQueue.new',
+    'Expando.new',
   };
+
+  static bool _isSdkEmptyContainer(Element callee) {
+    if (callee is! ConstructorElement) return false;
+    final String? name = callee.name;
+    final String ctor = name == null || name.isEmpty ? 'new' : name;
+    return _sdkEmptyContainers.contains(
+      '${callee.enclosingElement.name}.$ctor',
+    );
+  }
 
   static bool _sameFormal(TypeParameterElement a, TypeParameterElement b) =>
       a.baseElement == b.baseElement;
