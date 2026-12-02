@@ -1451,13 +1451,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final int generation = ++_lyricsIllustrationGeneration;
     _endLyricsIllustrationStay();
     _lyricsIllustrations = null;
-    final EpubBook? book = _book;
-    final String? extractDir = _extractDir;
-    if (book == null || extractDir == null) return;
-    final List<EpubImageRef> refs = await _loadBookImagesOffUiIsolate(
-      book,
-      extractDir,
-    );
+    final OpenedEpubBook? opened = _openedBook;
+    if (opened == null) return;
+    final EpubBook book = opened.book;
+    final String extractDir = opened.root.directory;
+    final List<EpubImageRef> refs = await opened.images();
     if (!mounted ||
         !_lyricsMode ||
         generation != _lyricsIllustrationGeneration) {

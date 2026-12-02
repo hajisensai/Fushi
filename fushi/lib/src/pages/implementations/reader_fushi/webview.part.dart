@@ -191,22 +191,20 @@ extension _ReaderWebView on _ReaderFushiPageState {
     }
 
     if (!path.startsWith('/epub/')) return _notFound('unknown path: $path');
-    if (_extractDir == null) return _notFound('extractDir not ready: $path');
+    final EpubExtractRoot? root = _extractRoot;
+    if (root == null) return _notFound('extractDir not ready: $path');
 
     final String epubPath = Uri.decodeComponent(
       path.substring('/epub/'.length),
     );
-    // BUG-1218：边界校验用 canonicalize（大小写折叠，`../` 逃逸不被大小写绕过），
-    // 真实读取路径用 normalize（**保留大小写**）。拿 canonicalize 的结果去 File()
-    // 会把 `OEBPS/Dick_x.htm` 折成 `oebps/dick_x.htm` —— Windows 侥幸能读，
-    // Android/Linux 上 existsSync 为 false，每个章节请求都 404。
-    // 与 EpubParser._resolveWithinExtract / _safeArchivePath 同款。
-    final String joinedPath = p.join(_extractDir!, epubPath);
-    final String normExtractDir = p.normalize(_extractDir!);
-    final String filePath = p.normalize(joinedPath);
-    if (!p.isWithin(p.canonicalize(_extractDir!), p.canonicalize(joinedPath))) {
+    // BUG-1218：越界判据与大小写规则只在 [EpubExtractRoot.resolve] 里（校验
+    // canonicalize、真实路径保留大小写）；章节 LRU / 样式表缓存的键也是同一个
+    // [EpubResolvedPath]，与预取（[_chapterFilePath]）算出的键必然一致。
+    final EpubResolvedPath? resolved = root.resolve(epubPath);
+    if (resolved == null) {
       return _forbidden('path traversal blocked: $epubPath');
     }
+    final String filePath = resolved.path;
     // 没有取章加载器的网文书（LNReader 下载成的 EPUB）：正文本来就在盘上，
     // 直接交给缺图接线（见 [prepareReaderChapterFile]）。
     await prepareReaderChapterFile(
@@ -214,9 +212,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
       chapterLoader: _onlineChapterLoader,
       missingImages: _onlineMissingImages,
       ensureOnlineChapter: (OnlineNovelChapterLoader loader) =>
-          _ensureOnlineChapter(loader, filePath),
+          _ensureOnlineChapter(loader, resolved),
     );
-    final File file = File(filePath);
+    final File file = resolved.file;
     if (!file.existsSync()) {
       return _notFound('resource not found: $epubPath (resolved: $filePath)');
     }
@@ -234,9 +232,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // （都被折成小写）也能互相匹配，但那让 filePath 在大小写敏感平台上根本读不到文件；
     // 现在 parser 的 resources 键与这里的 declaredHref 都是真实大小写，既能读到文件，
     // 也仍然对得上。
-    final String declaredHref = p
-        .relative(filePath, from: normExtractDir)
-        .replaceAll('\\', '/');
+    final String declaredHref = root.relativeHref(resolved);
     final String extMime = fallbackMimeType(filePath);
     // [EpubBook.mediaType] 自带「manifest 未声明就按扩展名兜底」，故 book 未就绪 /
     // 资源不在 manifest / OPF 缺 media-type 三种情况都自然退回 extMime。
@@ -258,8 +254,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // 不会把占位页的缓存当正文发出去。字体分支没有缓存，照常读字节。
     final bool servesStyledHtml = isHtmlDocument && _settings != null;
     final Uint8List? cachedBytes = servesStyledHtml
-        ? _cachedChapterHtml(filePath)?.bytes
-        : (mime == 'text/css' ? _sanitizedCssCache[filePath] : null);
+        ? _cachedChapterHtml(resolved)?.bytes
+        : (mime == 'text/css' ? _sanitizedCssCache[resolved] : null);
     if (cachedBytes != null) {
       return _ReaderResourceResponse(
         contentType: mime,
@@ -291,13 +287,13 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // 插入后按插入序逐出最老条目（[_kSanitizedCssCacheLimit] 封顶，见字段注释）。
       while (_sanitizedCssCache.length >=
               _ReaderFushiPageState._kSanitizedCssCacheLimit &&
-          !_sanitizedCssCache.containsKey(filePath)) {
+          !_sanitizedCssCache.containsKey(resolved)) {
         _sanitizedCssCache.remove(_sanitizedCssCache.keys.first);
       }
       // HBK-AUDIT-118: tolerate non-UTF-8 CSS bytes instead of throwing
       // (decode + rewrite + encode run natively in one FFI call).
       data = ReaderResourceSanitizer.sanitizeCssBytes(data);
-      _sanitizedCssCache[filePath] = data;
+      _sanitizedCssCache[resolved] = data;
     }
 
     if (servesStyledHtml) {
@@ -306,7 +302,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // disk read. Here is the cold miss: sanitize + inject once and cache. The
       // cache is dropped on every style change (_invalidateStyleCache), so a
       // cached entry always carries the current styleTag.
-      data = _buildAndCacheChapterHtml(filePath, data).bytes;
+      data = _buildAndCacheChapterHtml(resolved, data).bytes;
     }
 
     // TODO-1074 (root cause B): images are immutable on disk and carry no live
@@ -342,8 +338,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
   /// 已空（[_beginNavigation] 结算过了）。
   Future<void> _ensureOnlineChapter(
     OnlineNovelChapterLoader loader,
-    String filePath,
+    EpubResolvedPath chapterFile,
   ) async {
+    final String filePath = chapterFile.path;
     if (_restoreInFlight && _readLedger.current == null) {
       _applyDeferredOnlineChapterCharCounts();
     }
@@ -354,7 +351,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       );
       _onlineMissingImages?.chapterServed(chapterIndex);
       if (loaded == null) return;
-      _sanitizedHtmlCache.remove(filePath);
+      _sanitizedHtmlCache.remove(chapterFile);
       final EpubBook? book = _book;
       if (book == null || loaded.index >= book.chapters.length) return;
       book.chapters[loaded.index].discardCachedHtml();
@@ -424,7 +421,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final EpubBook? book = _book;
     if (book == null || index >= book.chapters.length) return false;
     _sanitizedHtmlCache.removeWhere(
-      (String path, SanitizedChapterHtml _) => inChapter(path),
+      (EpubResolvedPath path, SanitizedChapterHtml _) => inChapter(path.path),
     );
     book.chapters[index].discardCachedHtml();
     return true;
@@ -475,7 +472,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // BUG-270 (TODO-296 B): the LRU hit path for the sanitized + style-injected
   // chapter bytes of [filePath]. Looked up *before* any disk read (novel-17d);
   // a hit is moved to most-recently-used.
-  SanitizedChapterHtml? _cachedChapterHtml(String filePath) {
+  SanitizedChapterHtml? _cachedChapterHtml(EpubResolvedPath filePath) {
     final SanitizedChapterHtml? cached = _sanitizedHtmlCache.remove(filePath);
     if (cached != null) {
       _sanitizedHtmlCache[filePath] = cached; // bump to MRU
@@ -487,7 +484,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // branch read after [_cachedChapterHtml] missed; sanitize + inject once and
   // cache the result.
   SanitizedChapterHtml _buildAndCacheChapterHtml(
-    String filePath,
+    EpubResolvedPath filePath,
     Uint8List rawData,
   ) {
     final SanitizedChapterHtml built = _buildSanitizedChapterHtml(
@@ -504,7 +501,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   //
   // 路线图 m1 / novel-17e：查表而不是逐章重算路径（每章两次 canonicalize）。表按书建一次，
   // 章节列表换了（网文追加章节）或解包目录变了才重建，见 [ReaderChapterPathIndex]。
-  int _chapterIndexForFilePath(String filePath) {
+  int _chapterIndexForFilePath(EpubResolvedPath filePath) {
     final EpubBook? book = _book;
     final String? dir = _extractDir;
     if (book == null || dir == null) return -1;
@@ -526,7 +523,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // BUG-270: insert into the LRU, evicting the least-recently-used entry when
   // over the size limit. LinkedHashMap preserves insertion order; the oldest key
   // is removed first.
-  void _putChapterHtml(String filePath, SanitizedChapterHtml chapter) {
+  void _putChapterHtml(
+    EpubResolvedPath filePath,
+    SanitizedChapterHtml chapter,
+  ) {
     _sanitizedHtmlCache.remove(filePath);
     _sanitizedHtmlCache[filePath] = chapter;
     while (_sanitizedHtmlCache.length >
@@ -627,20 +627,15 @@ extension _ReaderWebView on _ReaderFushiPageState {
   }
 
   // BUG-270: resolve the absolute on-disk path of chapter [index]'s XHTML, or
-  // null when out of range / book not ready. Mirrors the path resolution in
-  // _interceptRequest (extractDir + chapter href) so cache keys line up.
-  String? _chapterFilePath(int index) {
+  // null when out of range / book not ready. BUG-1218：与资源服务
+  // （[_readerResourcePayload]）是同一个 [EpubExtractRoot.resolve]，LRU 缓存键
+  // 不可能一边折小写一边原样。
+  EpubResolvedPath? _chapterFilePath(int index) {
     final EpubBook? book = _book;
-    final String? dir = _extractDir;
-    if (book == null || dir == null) return null;
+    final EpubExtractRoot? root = _extractRoot;
+    if (book == null || root == null) return null;
     if (index < 0 || index >= book.chapters.length) return null;
-    final String href = normalizeHref(book.chapters[index].href);
-    // BUG-1218：必须与 [_readerResourcePayload] 用**同一种**路径形式（normalize，
-    // 保留大小写），否则两边算出的 LRU cache key 一个折成小写一个原样，BUG-270 的
-    // 章节缓存/预热永远不命中；在大小写敏感平台上更是直接指向不存在的文件。
-    final String joined = p.join(dir, href);
-    if (!p.isWithin(p.canonicalize(dir), p.canonicalize(joined))) return null;
-    return p.normalize(joined);
+    return root.resolve(normalizeHref(book.chapters[index].href));
   }
 
   // BUG-270: warm the LRU with the next chapter (in reading direction) so a
@@ -674,7 +669,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
 
   void _prefetchAdjacentChapter(int index) {
     if (_settings == null) return;
-    final String? filePath = _chapterFilePath(index);
+    final EpubResolvedPath? filePath = _chapterFilePath(index);
     if (filePath == null) return;
     if (_sanitizedHtmlCache.containsKey(filePath)) return;
     if (_prefetchingHtmlPath == filePath) return;
@@ -685,7 +680,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
         try {
           if (!mounted || _settings == null) return;
           if (_sanitizedHtmlCache.containsKey(filePath)) return;
-          final File file = File(filePath);
+          final File file = filePath.file;
           if (!await file.exists()) return;
           final Uint8List raw = await file.readAsBytes();
           if (!mounted || _settings == null) return;
@@ -745,7 +740,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     if (index < 0 || index >= book.chapters.length) return;
     final List<String> srcs = book.chapterImageSrcs(index);
     if (srcs.isEmpty) return;
-    final String? extractDir = _extractDir;
+    final EpubExtractRoot? root = _extractRoot;
     final String chapterDir = p.posix.dirname(
       normalizeHref(book.chapters[index].href),
     );
@@ -759,7 +754,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // data: / 绝对 URL 不经我们的拦截器，预热无意义。
       if (trimmed.startsWith('data:') || trimmed.contains('://')) continue;
       final String rel = p.posix.normalize(p.posix.join(chapterDir, trimmed));
-      budget -= _imageFileSizeBytes(extractDir, rel);
+      budget -= _imageFileSizeBytes(root, rel);
       urls.add(ReaderFushiSource.epubUrl(rel));
     }
     if (urls.isEmpty) return;
@@ -776,19 +771,13 @@ extension _ReaderWebView on _ReaderFushiPageState {
     );
   }
 
-  /// 预热配额用的磁盘体量（只 stat 不读内容）。解出的路径必须仍在 extractDir 内
-  /// （与 [_chapterFilePath] 同一条越界判据）；解析不到就按 0 计——配额是保护，不是
-  /// 正确性依赖，宁可少扣也不因为一次 stat 失败把整章预热掐掉。
-  int _imageFileSizeBytes(String? extractDir, String relativeHref) {
-    if (extractDir == null) return 0;
+  /// 预热配额用的磁盘体量（只 stat 不读内容）。解出的路径必须仍在解压根内
+  /// （[EpubExtractRoot.resolve]）；解析不到就按 0 计——配额是保护，不是正确性依赖，
+  /// 宁可少扣也不因为一次 stat 失败把整章预热掐掉。
+  int _imageFileSizeBytes(EpubExtractRoot? root, String relativeHref) {
+    final File? file = root?.resolve(relativeHref)?.file;
+    if (file == null) return 0;
     try {
-      // BUG-1218：真实 stat 路径保留大小写（越界判据仍走 canonicalize）。
-      final String joined = p.join(extractDir, relativeHref);
-      if (!p.isWithin(p.canonicalize(extractDir), p.canonicalize(joined))) {
-        return 0;
-      }
-      final String filePath = p.normalize(joined);
-      final File file = File(filePath);
       if (!file.existsSync()) return 0;
       return file.lengthSync();
     } catch (_) {
@@ -915,7 +904,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
   /// [_sanitizedHtmlCache]）的映射表总数，交引擎 install 时对账。只认**实际下发**的那份
   /// 条目：不在缓存里就不对账，不拿原始章节 HTML 现算（对账要比的是下发给 WebView 的 DOM）。
   ({int studyUnits, int matchableLength})? _servedTextMapTotals() {
-    final String? path = _chapterFilePath(_currentChapter);
+    final EpubResolvedPath? path = _chapterFilePath(_currentChapter);
     final ChapterTextMap? map = path == null
         ? null
         : _sanitizedHtmlCache[path]?.textMap;

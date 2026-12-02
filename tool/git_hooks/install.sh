@@ -21,6 +21,20 @@ if ! git rev-parse --git-dir >/dev/null 2>&1; then
   exit 0
 fi
 
+# Merge drivers named in .gitattributes (`merge=<name>`). The command itself can
+# only live in git config (not tracked); this is repository-level config, shared
+# by the main checkout and every worktree, idempotent. The one place that
+# registers them (tool/setup_worktree.ps1 and tool/bootstrap.sh both run this
+# script); guard: fushi/test/tools/git_merge_driver_registration_guard_test.dart.
+# Without a registration git falls back to its built-in line merge for the file.
+#   fushi-i18n-json   fushi/lib/i18n/*.i18n.json, merged by key
+#   fushi-bugs-index  docs/BUGS.md, merged by index row (count line regenerated)
+git config merge.fushi-i18n-json.name "Fushi i18n JSON key-level merge"
+git config merge.fushi-i18n-json.driver "sh tool/git_hooks/i18n_merge_driver.sh %O %A %B"
+git config merge.fushi-bugs-index.name "Fushi BUGS.md index row-level merge"
+git config merge.fushi-bugs-index.driver "sh tool/git_hooks/bugs_index_merge_driver.sh %O %A %B"
+echo "OK merge drivers registered (fushi-i18n-json, fushi-bugs-index)"
+
 hooks=$(git rev-parse --path-format=absolute --git-path hooks)
 mkdir -p "$hooks"
 begin='# >>> fushi gen-i18n (tool/git_hooks/install.sh rewrites this block) >>>'

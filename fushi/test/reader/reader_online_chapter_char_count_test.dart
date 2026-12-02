@@ -3,17 +3,16 @@ import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart'
-    show lnReaderPendingChapterBody;
+    show kLnReaderPendingChapterAttribute, lnReaderPendingChapterBody;
 import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show
         OnlineChapterCharCountAdoption,
         absoluteCharOffsetOf,
-        charCountsWithLoadedOnlineChapter,
-        countChapterCharsWithPending,
-        persistRecomputedChapterCharCounts;
+        charCountsWithLoadedOnlineChapter;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/epub/opened_epub_book.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
 
 import '../helpers/source_guard.dart';
@@ -460,7 +459,7 @@ void main() {
       before[1]['characters'] = 5000;
       await db.updateEpubBookChaptersJson('b', jsonEncode(before));
 
-      await persistRecomputedChapterCharCounts(
+      await OpenedEpubBook.persistChapterCharCounts(
         database: db,
         bookKey: 'b',
         counts: <int>[700, 9, 9],
@@ -482,7 +481,7 @@ void main() {
     test('写回与加载器的字数写入交错：读改写在事务里，不把中途写进来的正文字数盖掉', () async {
       final List<Map<String, Object?>> loaderView = await entries();
       loaderView[1]['characters'] = 5000;
-      final Future<void> persisting = persistRecomputedChapterCharCounts(
+      final Future<void> persisting = OpenedEpubBook.persistChapterCharCounts(
         database: db,
         bookKey: 'b',
         counts: <int>[700, 9, 9],
@@ -501,7 +500,7 @@ void main() {
     });
 
     test('章数对不上（换过书 / 脏数据）不写', () async {
-      await persistRecomputedChapterCharCounts(
+      await OpenedEpubBook.persistChapterCharCounts(
         database: db,
         bookKey: 'b',
         counts: <int>[1, 2],
@@ -534,7 +533,10 @@ void main() {
         ],
       );
       final ({List<int> counts, List<bool> pending}) result =
-          countChapterCharsWithPending(book);
+          OpenedEpubBook.recountChaptersSync(
+            book,
+            kLnReaderPendingChapterAttribute,
+          );
       expect(result.pending, <bool>[false, true]);
       expect(result.counts, <int>[
         book.chapterCharacterCount(0),

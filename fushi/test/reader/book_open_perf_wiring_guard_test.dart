@@ -43,21 +43,27 @@ void main() {
 
   test('开书优先复用 DB 已存的 per-chapter 字符数（跳过整本 html_parser 计数）', () {
     expect(
-      containsCodeLine(src, 'parseBookOnly'),
+      containsCodeLine(src, 'await OpenedEpubBook.open('),
       isTrue,
-      reason: '冷开首屏走 parseBookOnly（不在 isolate 里整本计数）',
+      reason: '冷开首屏走 OpenedEpubBook.open（只解析，不在 isolate 里整本计数）',
     );
     expect(
-      containsCodeLine(src, 'charCountsFromChaptersJson('),
+      containsCodeLine(src, 'opened.storedCharCounts'),
       isTrue,
-      reason: '必须从 chaptersJson 复用 DB 计数',
+      reason: '必须从书行 chaptersJson 复用 DB 计数',
     );
-    // 整本「解析+计数」入口 parseAndCountChapters 不应再出现在开书路径
-    // （只保留给等价性测试/旧路径），否则等于没省下计数。
+    // 整本重算只许出现在后台补算一处，否则等于没省下计数。
     expect(
-      containsCodeLine(src, 'compute(parseAndCountChapters'),
-      isFalse,
-      reason: '_initBook 不应再 compute(parseAndCountChapters)——那会整本计数',
+      'recountChapters('.allMatches(src).length,
+      1,
+      reason: '整本重算只能由 _recomputeCharCountsInBackground 发起',
+    );
+    expect(
+      containsCodeLine(
+        methodBody(src, 'void _recomputeCharCountsInBackground()'),
+        '.recountChapters(',
+      ),
+      isTrue,
     );
   });
 

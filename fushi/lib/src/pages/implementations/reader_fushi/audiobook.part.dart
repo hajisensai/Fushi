@@ -614,7 +614,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// [ReaderResourceSanitizer.chapterTextMap] 走同一条清洗链建，按章 LRU 缓存 3 章——当前章
   /// 与相邻章就够，长有声书一路播下去不该攒下整本书的逐字表。
   ChapterTextMap? _chapterTextMapFor(int section) {
-    final String? filePath = _chapterFilePath(section);
+    final EpubResolvedPath? filePath = _chapterFilePath(section);
     final SanitizedChapterHtml? served = filePath == null
         ? null
         : _sanitizedHtmlCache[filePath];
