@@ -18,7 +18,23 @@ import '../../../prefs/pref_key.dart';
 
 /// 已退役的偏好键族（见库文档）。P0 落地时为空，各项 PR 追加。
 final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
-    List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[]);
+    List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[
+      // H1（§3.6）：视频断点 / 看完标记 / 片长 → `video_progress`。前缀含各自的
+      // `_at_` 戳键（`video_remote_position_at_` / `video_remote_completed_at_`）与
+      // 按集键（`#ep<n>`）。
+      PrefKeyFamily.retired(
+        prefix: 'video_remote_position_',
+        movedTo: 'video_progress',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'video_remote_completed_',
+        movedTo: 'video_progress',
+      ),
+      PrefKeyFamily.retired(
+        prefix: 'video_duration_ms_',
+        movedTo: 'video_progress',
+      ),
+    ]);
 
 /// [key] 属于哪个退役键族；不属于任何一族时 null。[families] 只给测试注入，默认
 /// [kV183RetiredPrefKeyFamilies]（唯一来源）。

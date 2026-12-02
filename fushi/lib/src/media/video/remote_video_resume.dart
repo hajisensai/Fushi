@@ -1,14 +1,12 @@
-import 'dart:async';
-
-import 'package:fushi_engine/media/video/host_episode_index.dart';
-import 'package:drift/drift.dart' show TableUpdateQuery;
-import 'package:flutter/foundation.dart' show debugPrint, mapEquals;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show RemoteVideoInfo, resolvePositionLww, videoRemotePositionPrefKeys;
+    show RemoteVideoInfo, resolvePositionLww;
 
 /// 远端视频断点的 LWW 判定：本机库断点与一份已知的 host 断点「取较新时间戳」
 /// （[resolvePositionLww]）。非三方场景的库页卡片「看到 X」
@@ -42,10 +40,9 @@ HostEpisodeIndex remoteVideoListedEpisode(RemoteVideoInfo info) =>
 /// 用于非三方场景（媒体服务器、host-playlist 非首集），以及互联三方判定
 /// （BUG-4436）读 host 失败时的离线回退（此时 [askHost] 为 false）。
 ///
-/// - 本机断点从库里读（[readLocalRemoteVideoPosition]），与互联 sweep 同一口径。
-///   此前播放页读 `PreferencesRepository` 的内存缓存：sweep 把 host 的新断点写进库，
-///   缓存仍是本机上次自己看的旧断点，续播就从旧位置开始，随后的实时上报
-///   （戳 = now）又把旧位置写回 host、盖掉 host 的新进度。
+/// - 本机断点从进度表读（[VideoProgressStore.read]），与互联 sweep 同一口径：
+///   sweep 把 host 的新断点落进表，续播就从新位置开始，不会让本机旧断点经实时上报
+///   （戳 = now）盖掉 host 的新进度。
 /// - [listed] 是清单条目带回的 host 断点（清单不适用于这一集时传 `0@0`）。清单
 ///   有缓存（`RemoteLibraryCache`）且页面常驻，可能是几分钟前的快照。
 /// - 互联 host 是视频进度的真相端（sweep 的 `remotePosition` 读的就是它），开播
@@ -61,11 +58,9 @@ Future<int> resolveRemoteVideoResumeMs({
   required PlaybackPosition listed,
   bool askHost = true,
 }) async {
-  final PlaybackPosition local = await readLocalRemoteVideoPosition(
+  final PlaybackPosition local = (await VideoProgressStore.of(
     db,
-    uid,
-    episodeIndex: episodeIndex.value,
-  );
+  ).read(VideoProgressKey(uid, episodeIndex: episodeIndex.value))).position;
   PlaybackPosition host = listed;
   if (askHost && client is InterconnectSyncBackend) {
     try {
@@ -91,7 +86,7 @@ Future<int> resolveRemoteVideoResumeMs({
 /// 清单是 host 的快照，经 `RemoteLibraryCache`（TTL）缓存，页面又常驻：互联 sweep
 /// 把 host 更新的断点落进本机库、或本机刚看完回来，清单里仍是旧值。开播位置早已
 /// 认本机库断点（[resolveRemoteVideoResumeMs]），卡片却只认清单，两处显示与实际续播
-/// 对不上。这里与开播用同一份判定，本机断点一条前缀查询读齐：
+/// 对不上。这里与开播用同一份判定，本机断点一次查询读齐：
 ///
 /// - [threeWay] 非 null（互联 host 的位置基线，[remoteVideoCardBaselines]）且条目的
 ///   断点落在 sweep 同步的键上（集号 ≤ 0）→ 三方判定
@@ -106,13 +101,14 @@ Future<List<RemoteVideoInfo>> withLocalRemoteVideoPositions(
   PlaybackBaselineSnapshot? threeWay,
 }) async {
   if (videos.isEmpty) return videos;
-  final Map<String, String> prefs = await db.getPrefsByPrefix(
-    videoRemotePositionPrefKeys.positionPrefix,
-  );
-  if (prefs.isEmpty) return videos;
+  final Map<VideoProgressKey, VideoProgress> progress =
+      await VideoProgressStore.of(
+        db,
+      ).readMany(<String>[for (final RemoteVideoInfo v in videos) v.id]);
+  if (progress.isEmpty) return videos;
   return <RemoteVideoInfo>[
     for (final RemoteVideoInfo info in videos)
-      _withLocalPosition(info, prefs, threeWay),
+      _withLocalPosition(info, progress, threeWay),
   ];
 }
 
@@ -139,15 +135,14 @@ Future<PlaybackBaselineSnapshot?> remoteVideoCardBaselines(
 
 RemoteVideoInfo _withLocalPosition(
   RemoteVideoInfo info,
-  Map<String, String> prefs,
+  Map<VideoProgressKey, VideoProgress> progress,
   PlaybackBaselineSnapshot? threeWay,
 ) {
   final HostEpisodeIndex episode = remoteVideoListedEpisode(info);
-  final PlaybackPosition local = localRemoteVideoPositionFromPrefs(
-    prefs,
-    info.id,
-    episodeIndex: episode.value,
-  );
+  final PlaybackPosition local =
+      progress[VideoProgressKey(info.id, episodeIndex: episode.value)]
+          ?.position ??
+      (positionMs: 0, updatedAtMs: 0);
   final PlaybackPosition listed = (
     positionMs: info.positionMs,
     updatedAtMs: info.positionUpdatedAtMs,
@@ -166,15 +161,3 @@ RemoteVideoInfo _withLocalPosition(
     positionUpdatedAtMs: winner.updatedAtMs,
   );
 }
-
-/// 本机远端视频断点（`video_remote_position_*` 键族）变了就 emit（不带数据）。
-///
-/// 这组键的写者互不相识：播放页（经偏好仓库）、互联 sweep 与冲突弹窗（直接写库）、
-/// 本机作为互联 host 收到的对端 PUT（引擎层写库）。展示远端条目断点的页面靠这条
-/// 数据层信号重读（[withLocalRemoteVideoPositions]），不靠每个写者各自记得通知
-/// （BUG-4303）。
-///
-/// 「这族键变了才发、别的偏好写入不发、在途重查合并」由偏好入口
-/// [FushiDatabase.watchPrefsByPrefixChanged] 统一实现（表级订阅只在那里）。
-Stream<void> watchLocalRemoteVideoPositionsChanged(FushiDatabase db) =>
-    db.watchPrefsByPrefixChanged(videoRemotePositionPrefKeys.positionPrefix);

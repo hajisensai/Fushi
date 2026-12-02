@@ -27,6 +27,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
@@ -468,6 +469,7 @@ Future<void> importMediaServerProgress(
   FushiDatabase database,
   List<MediaServerLeafRow> leaves,
 ) async {
+  final VideoProgressStore store = VideoProgressStore.of(database);
   for (final MediaServerLeafRow leaf in leaves) {
     final VideoBookRow? row = await database.getVideoBookByBookUid(
       leaf.bookUid,
@@ -475,31 +477,24 @@ Future<void> importMediaServerProgress(
     if (row == null) continue;
     final MediaServerItem item = leaf.item;
     final int serverAt = item.lastPlayedAtMs;
-    final bool serverNewer = serverAt > 0 && serverAt > (row.lastPlayedAt ?? 0);
+    final VideoProgressKey key = VideoProgressKey(row.bookUid);
     if (item.played) {
       if (row.completedAt == null) {
-        await database.setVideoBooksWatched(
+        await store.setWatched(
           <String>[row.bookUid],
-          serverAt > 0
-              ? DateTime.fromMillisecondsSinceEpoch(serverAt)
-              : DateTime.now(),
+          watched: true,
+          at: serverAt > 0 ? serverAt : null,
         );
-      }
-      if (serverNewer) {
-        await database.updateVideoBookPosition(
-          row.bookUid,
-          0,
-          playedAt: serverAt,
-        );
+      } else if (serverAt > 0) {
+        await store.mergePosition(key, (positionMs: 0, updatedAtMs: serverAt));
       }
       continue;
     }
-    if (item.positionMs > 0 && serverNewer) {
-      await database.updateVideoBookPosition(
-        row.bookUid,
-        item.positionMs,
-        playedAt: serverAt,
-      );
+    if (item.positionMs > 0 && serverAt > 0) {
+      await store.mergePosition(key, (
+        positionMs: item.positionMs,
+        updatedAtMs: serverAt,
+      ));
     }
   }
 }

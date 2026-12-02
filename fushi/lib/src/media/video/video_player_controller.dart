@@ -5659,19 +5659,35 @@ class VideoPlayerController extends ChangeNotifier
   /// 吞掉这一程的进度（BUG-179）。
   bool get _restoreInFlight => _seekTracker.isInFlight(SeekKind.restore);
 
-  /// 整秒变化且 [_bookUid] 非空时，异步触发位置持久化（每秒至多一次）。
-  void _maybeSavePosition(int posMs) {
+  /// 此刻播放器吐出的位置能不能记成续播点——三个写入点（tick [_maybeSavePosition] /
+  /// [flushPosition] / [_forceSavePositionSync]）共用的唯一判据。能写返回位置所属的
+  /// 书 id，不能写返回 null：
+  /// - 没 [load] 过（无书 id）；
+  /// - 媒体没打开（open 失败 / VO 建不出来）：此刻的 position 不是「用户在片头」，是
+  ///   「没东西可播」，写它会把真实进度抹成 0（见 [mediaOpened]）；
+  /// - 恢复 seek 未落地（[_restoreInFlight]）：position 是过渡期小值，写它会覆盖真实
+  ///   进度。
+  ///
+  /// 「这类后端的断点记不记 / 近起点算不算」不在这里判，是进度表的写入策略
+  /// （`ProgressPolicy`）。
+  String? get _positionWriteTarget {
     final String? bookUid = _bookUid;
+    if (bookUid == null || !mediaOpened || _restoreInFlight) return null;
+    return bookUid;
+  }
+
+  /// 经 [onPositionWrite] 写一次 [posMs]，并把整秒节流的基准挪到它。
+  Future<void> _writePosition(String bookUid, int posMs) async {
+    _lastSavedSec = posMs ~/ 1000;
+    await onPositionWrite?.call(bookUid, posMs);
+  }
+
+  /// 整秒变化且可写（[_positionWriteTarget]）时，异步触发位置持久化（每秒至多一次）。
+  void _maybeSavePosition(int posMs) {
+    final String? bookUid = _positionWriteTarget;
     if (bookUid == null) return;
-    // 媒体没打开：此刻的 position 不是「用户在片头」，是「没东西可播」。写它会把
-    // 真实进度抹成 0。见 [mediaOpened]。
-    if (!mediaOpened) return;
-    // 恢复 seek 未落地：当前 position 是过渡期小值，写它会覆盖真实进度。跳过。
-    if (_restoreInFlight) return;
-    final int sec = posMs ~/ 1000;
-    if (sec == _lastSavedSec) return;
-    _lastSavedSec = sec;
-    unawaited(onPositionWrite?.call(bookUid, posMs));
+    if (posMs ~/ 1000 == _lastSavedSec) return;
+    unawaited(_writePosition(bookUid, posMs));
   }
 
   /// 强制把**当前**播放位置经 [onPositionWrite] 写一次并 **await 到落库**，
@@ -5700,16 +5716,10 @@ class VideoPlayerController extends ChangeNotifier
       await onPositionWrite?.call(uid, position);
       return;
     }
-    final String? bookUid = _bookUid;
+    final String? bookUid = _positionWriteTarget;
     final int? posMs = positionMs;
     if (bookUid == null || posMs == null) return;
-    // 媒体没打开（open 失败 / VO 建不出来）：退出时这里的 posMs 恒 0，写下去就是把
-    // 用户上一程的真实进度抹掉。见 [mediaOpened]。
-    if (!mediaOpened) return;
-    // 恢复 seek 未落地：退出瞬间的 position 仍是过渡期小值，写它会覆盖真实进度。跳过。
-    if (_restoreInFlight) return;
-    _lastSavedSec = posMs ~/ 1000;
-    await onPositionWrite?.call(bookUid, posMs);
+    await _writePosition(bookUid, posMs);
   }
 
   /// 播放控制修订号：每一次显式播放 / 暂停 / 跳转意图都 +1（含「重复暂停」这种不改
@@ -7421,15 +7431,9 @@ class VideoPlayerController extends ChangeNotifier
     // Disc transitions are atomic native snapshots; never save a stale cached
     // identity from synchronous dispose. The page awaits flushPosition first.
     if (isBlurayNavigationSession) return;
-    final String? bookUid = _bookUid;
+    final String? bookUid = _positionWriteTarget;
     final int? posMs = positionMs;
     if (bookUid == null || posMs == null) return;
-    // 媒体没打开：dispose 瞬间的 position 恒 0，写它等于用一次失败的打开清空进度。
-    // 见 [mediaOpened]。
-    if (!mediaOpened) return;
-    // 恢复 seek 未落地：dispose 瞬间的 position 仍是过渡期小值，勿覆盖真实进度。
-    if (_restoreInFlight) return;
-    _lastSavedSec = posMs ~/ 1000;
-    unawaited(onPositionWrite?.call(bookUid, posMs));
+    unawaited(_writePosition(bookUid, posMs));
   }
 }

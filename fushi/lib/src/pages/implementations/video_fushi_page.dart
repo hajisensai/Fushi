@@ -369,6 +369,7 @@ import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
 import 'package:fushi/src/media/video/video_seek_indicator_label.dart';
 import 'package:fushi_engine/media/video/series_playback_prefs.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_path_migration.dart'
     show MovedMediaFiles;
@@ -493,7 +494,6 @@ import 'package:fushi/src/media/video/video_thumbnail_preview_controller.dart';
 import 'package:fushi/src/media/video/video_thumbnail_preview_overlay.dart';
 import 'package:fushi/src/media/video/video_episode_axis_source.dart';
 import 'package:fushi/src/media/video/video_watch_tracker.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/media/video/remote_video_resume.dart';
 import 'package:fushi/src/media/video/subtitle/remote_online_subtitle_search.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_search_seed.dart';
@@ -6412,70 +6412,46 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   /// 远端视频断点位置持久化（controller 每秒至多一次回调 / flush / dispose）。
   ///
-  /// 与本地 [_persistPosition] 对应：远端无 DB 行，按集的偏好键 [key] 落 prefs（离线时
-  /// 仍可恢复）。[key] 是**这个位置所属那一程**的身份（载入时绑进控制器的写入回调、
-  /// 换集时由旧一程的收尾传入），不在写入时现读「当前集」——换集途中旧播放器的最后
-  /// 几拍不会落到新一集的键上。
+  /// 断点落本机进度表（[_recordProgress]，与本地 [_persistPosition] 同一个写入口；
+  /// 离线时仍可恢复）。[identity] 是**这个位置所属那一程**的身份（载入时绑进控制器的
+  /// 写入回调、换集时由旧一程的收尾传入），不在写入时现读「当前集」——换集途中旧播放器
+  /// 的最后几拍不会落到新一集的键上。键：合集模式 = (成员 id, 0)（成员天然隔离，书架
+  /// 上的在线源集就是它自己那一行）；单视频 / 书架流媒体书 = (_activeBookUid, 0)；
+  /// host-playlist = (_activeBookUid, 集号)。
   ///
-  /// TODO-653：同时把进度 best-effort 上报到 host（跨设备同步真相源）。上报失败
-  /// （离线 / 旧 host 无端点）只记日志不抛——本地 prefs 已写，不阻塞播放也不丢进度。
+  /// 门槛按后端（`ProgressPolicy`）：远端流近起点不记（BUG-996），直播频道（IPTV 频道
+  /// 列表导入的频道行，按条目来源判定）报不出总时长时不记（[streamProgressSource]）。
+  ///
+  /// TODO-653：落了本机就把同一拍（同一个戳）best-effort 上报到 host（跨设备同步真相
+  /// 源）。上报失败（离线 / 旧 host 无端点）只记日志不抛——本机已写，不阻塞播放也不丢
+  /// 进度。
   Future<void> _persistRemotePosition(
     EpisodeIdentity identity,
     int posMs,
   ) async {
-    if (_sourceReviewActive) return;
-    final int nowMs = DateTime.now().millisecondsSinceEpoch;
     final int clamped = posMs < 0 ? 0 : posMs;
-    // BUG-996：位置低于「真观看」阈值（近视频起点）时不落本地带戳断点、也不上报 host。
-    // 否则慢远端流 resume 未落地（BUG-179 恢复守护耗尽兜底到 ~0）时写入的 ~0 断点带
-    // now 戳，会在 LWW 里完胜 host 的真进度（host `lastPositionMs` 派生进度 updatedAtMs=0）
-    // → 下次打开从头播放。近起点不算有效进度，跳过不写即可。
-    const int kMeaningfulRemoteWatchMs = 5000;
-    if (clamped < kMeaningfulRemoteWatchMs) return;
-    // TODO-885 / 合集连播：按这一集的 key 落库 + 上报。合集模式键 = (成员 id, 0)（成员天然
-    // 隔离，与 host 按成员带回的 positionMs 对齐）；单视频/host-playlist = (_activeBookUid,
-    // 集号)。
     final String keyUid = identity.progressKey.uid;
     final int episodeIndex = identity.progressKey.episodeIndex;
     final HostEpisodeIndex hostEpisode =
         identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
-    // 直播频道（IPTV 频道列表导入的频道行，按条目来源判定）报不出总时长：它的
-    // position 只是「开播至今」，写下去下次会带着 start=<旧位置> 起播、跳出直播窗口。
-    // 其它远端（互联转码 / Jellyfin 渐进式 …）mpv 暂时报不出时长也照常写与上报。
-    // 见 [shouldPersistStreamPosition]。
-    if (!shouldPersistStreamPosition(
-      isLiveChannel:
-          isIptvChannelBookUid(keyUid) || isIptvChannelBookUid(_activeBookUid),
-      durationMs: _controller?.durationMs,
-    )) {
-      return;
-    }
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodePrefKey(keyUid, episodeIndex),
+    final int? nowMs = await _recordProgress(
+      VideoProgressKey(keyUid, episodeIndex: episodeIndex),
       clamped,
+      source: streamProgressSource(
+        isLiveChannel:
+            isIptvChannelBookUid(keyUid) ||
+            isIptvChannelBookUid(_activeBookUid),
+        durationMs: _controller?.durationMs,
+      ),
     );
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodeAtPrefKey(keyUid, episodeIndex),
-      nowMs,
-    );
-    // 书架流媒体书（YouTube/直链，TODO-1157）**有** VideoBooks 行（[_bookRow] 非空），
-    // 只写 prefs 会让书架的「继续观看 / 在看筛选 / 合集续播选集」对它全部失明——那些
-    // 读的是 `lastPositionMs` / `lastPlayedAt`。与本地 [_persistPosition] 对齐补写 DB 行
-    // （resume 仍走上面的 prefs LWW，两者读写路径互不干扰）。互联远端无行，保持原样。
-    //
-    // 合集连播（在线视频源入库集）时当前成员就是它自己那一行：写 keyUid，不是起播
-    // 那一集的 _activeBookUid——否则换集后的进度全写进第一集的行。
-    if (_bookRow != null) {
-      final String rowUid = _isRemoteCollection ? keyUid : _activeBookUid;
-      await widget.repo.updatePosition(rowUid, clamped, playedAt: nowMs);
-    }
+    if (nowMs == null) return;
     final RemoteVideoClient? client = _effectiveRemoteClient;
     if (client == null) return;
     try {
-      // BUG-3367：互联 host 的当前集 / 单视频（episodeIndex<=0，正是 sweep 用的
-      // `video_remote_position_<uid>` 键）走与 sweep 同一入口，上报成功即推进位置
-      // 基线——否则顺序接力（本机看完、另一台接着看）会被下轮 sweep 误判成冲突。
-      // host-playlist 的非首集（`#ep<n>` 键）sweep 不同步，也就不记基线。
+      // BUG-3367：互联 host 的当前集 / 单视频（集号 0，正是 sweep 同步的那一行）走与
+      // sweep 同一入口，上报成功即推进位置基线——否则顺序接力（本机看完、另一台接着
+      // 看）会被下轮 sweep 误判成冲突。host-playlist 的非首集 sweep 不同步，也就不记
+      // 基线。
       if (client is InterconnectSyncBackend && !hostEpisode.isPlaylistEpisode) {
         await _remoteSessionFor(
           client,
@@ -8136,77 +8112,41 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
   }
 
-  /// 位置持久化（controller 每秒至多一次回调）。
+  /// 本地片源的位置持久化（controller 每秒至多一次回调 / flush / dispose）。
   ///
-  /// 播放列表：把进度记到**当前集**的 [PlaylistEntry.positionMs] 并回写整段
-  /// playlistJson（每集各记自己的进度，换集互不干扰）。单视频：写
-  /// VideoBook.lastPositionMs，并镜像到 `video_remote_position_<uid>` +
-  /// `video_remote_position_at_<uid>` prefs（TODO-816 断点②）。
-  ///
-  /// 镜像目的：host 本机播放此视频时，client 拉清单经 host 的 getVideoPosition 读的是
-  /// prefs 键空间；若本机播放只写 lastPositionMs / playlistJson 不写 prefs，host 自看
-  /// 进度就进不了同步读取键 → client 拿不到（用户报「服务端看了视频，客户端再看进度是
-  /// 0」）。镜像后与远端 resume 路径（[_persistRemotePosition]）统一键空间。TODO-885：
-  /// 播放列表也按集镜像到 `video_remote_position_<uid>#ep<N>`，让 client 按集恢复 host
-  /// 自看进度（与远端剧集列表的按集 key 同源）。
+  /// 统一合集 Phase 3 起每集是独立视频行 → 恒按 `(uid, 0)` 记。本机作为互联 host
+  /// 时对端经 host 端点读的也是这一行（`video_progress`），本机自看的进度对端照样拿得到。
   Future<void> _persistPosition(String uid, int posMs) async {
-    if (_sourceReviewActive) return;
     // 原盘「全部播放」：位置在整条播放列表上，记到播放头所在的那一集、按那一集自己的
-    // 时间轴（BUG-5312 / BUG-5356）。
+    // 时间轴与片长（播放器的时长是整条播放列表，BUG-5312 / BUG-5356）。
     final ({String uid, int positionMs, int durationMs})? episode =
         _discMenuEpisodeProgress(uid, posMs);
-    if (episode != null) {
-      return _persistLibraryPosition(
-        episode.uid,
-        episode.positionMs,
-        durationMs: episode.durationMs,
-      );
-    }
-    return _persistLibraryPosition(uid, posMs);
+    await _recordProgress(
+      VideoProgressKey(episode?.uid ?? uid),
+      episode?.positionMs ?? posMs,
+      source: VideoProgressSource.localPlayback,
+      durationMs: episode?.durationMs,
+    );
   }
 
-  /// [_persistPosition] 的落库部分：[posMs] 已在库行 [uid] 自己的时间轴上。
-  /// [durationMs] 见 [_persistKnownDuration]。
-  Future<void> _persistLibraryPosition(
-    String uid,
+  /// 本页一切播放断点写入的唯一出口（本地片源 / 网页档 / 远端流）：写进进度表
+  /// （[VideoProgressStore.record]，门槛按 [source]），连同播放器此刻知道的真实片长
+  /// （BUG-3491：合集续播靠它分清「已打勾的集重看到一半」与「看完了」，集卡靠它算观看
+  /// 百分比）。[durationMs] 给了就用它（原盘「全部播放」里的一集）。源审阅期间不写。
+  /// 返回这一拍盖的戳（没写为 null）。
+  Future<int?> _recordProgress(
+    VideoProgressKey key,
     int posMs, {
+    required VideoProgressSource source,
     int? durationMs,
-  }) async {
-    final int clamped = posMs < 0 ? 0 : posMs;
-    final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    // 统一合集 Phase 3：每集是独立 VideoBooks 行 → 恒单视频持久化（写该集自己的
-    // lastPositionMs + 按集 0 镜像远端进度键）。播放列表不再靠 playlistJson 存每集进度。
-    await widget.repo.updatePosition(uid, posMs);
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodePrefKey(uid, 0),
-      clamped,
+  }) {
+    if (_sourceReviewActive) return Future<int?>.value();
+    return VideoProgressStore.of(appModel.database).record(
+      key,
+      posMs,
+      source: source,
+      durationMs: durationMs ?? _controller?.durationMs,
     );
-    await appModel.prefsRepo.setPref(
-      videoRemotePositionEpisodeAtPrefKey(uid, 0),
-      nowMs,
-    );
-    await _persistKnownDuration(uid, durationMs: durationMs);
-  }
-
-  /// 上次为哪一集记下了多长的片长（只在变化时重写，见 [_persistKnownDuration]）。
-  (String uid, int durationMs)? _persistedDuration;
-
-  /// BUG-3491：把本集**真实片长**记进 `video_duration_ms_<uid>`。库里没有片长列，
-  /// 合集续播要靠它分清「已打勾的集重看到一半」与「看完了」，集卡要靠它算观看
-  /// 百分比（见 video_duration_pref.dart）。片长是文件事实，同一集只写一次。
-  ///
-  /// [durationMs] 给了就用它（原盘「全部播放」里的一集：播放器的时长是整条播放列表）。
-  Future<void> _persistKnownDuration(String uid, {int? durationMs}) async {
-    durationMs ??= _controller?.durationMs;
-    if (durationMs == null || durationMs <= 0) return;
-    final (String uid, int durationMs)? last = _persistedDuration;
-    if (last != null && last.$1 == uid && last.$2 == durationMs) return;
-    final int? stored = videoDurationMsFromPref(
-      appModel.prefsRepo.getPref(videoDurationPrefKey(uid)),
-    );
-    _persistedDuration = (uid, durationMs);
-    if (stored == durationMs) return;
-    await appModel.prefsRepo.setPref(videoDurationPrefKey(uid), durationMs);
   }
 
   void _prewarmNextEpisodeSubtitleCache() {

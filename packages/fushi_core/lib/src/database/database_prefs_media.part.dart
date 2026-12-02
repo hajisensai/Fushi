@@ -929,11 +929,13 @@ mixin _FushiDbPrefsMedia
     return changed;
   }
 
+  /// 一行视频连同它 `(book_uid, 0)` 的进度投影（视图 `video_book_entries`）。
   Future<VideoBookRow?> getVideoBookByBookUid(String bookUid) => (select(
-    videoBooks,
+    videoBookEntries,
   )..where((t) => t.bookUid.equals(bookUid))).getSingleOrNull();
 
-  Future<List<VideoBookRow>> allVideoBooks() => select(videoBooks).get();
+  /// 全部视频行（含进度投影，见 [getVideoBookByBookUid]）。
+  Future<List<VideoBookRow>> allVideoBooks() => select(videoBookEntries).get();
 
   /// 全部视频行的瘦投影：只取 `book_uid` / `title` / `video_path`，顺序同
   /// [allVideoBooks]（rowid）。
@@ -970,7 +972,9 @@ mixin _FushiDbPrefsMedia
       _kVideoDeleteChunkSize,
     )) {
       rows.addAll(
-        await (select(videoBooks)..where((t) => t.bookUid.isIn(chunk))).get(),
+        await (select(
+          videoBookEntries,
+        )..where((t) => t.bookUid.isIn(chunk))).get(),
       );
     }
     return rows;

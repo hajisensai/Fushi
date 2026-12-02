@@ -553,12 +553,15 @@ extension _VideoWebSource on _VideoFushiPageState {
     }
   }
 
-  /// 进度写库：与本地书同一条 [_persistPosition]（lastPositionMs + 远端进度镜像 + 片长），
-  /// 但播放头不足 [kWebVideoMinPersistPositionMs] 不算「看过」（站点自己从片头起播 /
-  /// 片头广告，不能把已有进度抹成 0）。
+  /// 进度写库：与本地书同一个写入口 [_recordProgress]（断点 + 片长），按远端流的门槛
+  /// 记（[VideoProgressSource.remotePlayback]）：播放头近起点不算「看过」（站点自己从
+  /// 片头起播 / 片头广告，不能把已有进度抹成 0）。
   Future<void> _persistWebPosition(String uid, int posMs) async {
-    if (posMs < kWebVideoMinPersistPositionMs) return;
-    await _persistPosition(uid, posMs);
+    await _recordProgress(
+      VideoProgressKey(uid),
+      posMs,
+      source: VideoProgressSource.remotePlayback,
+    );
   }
 
   /// 页面快照 → 播放器状态；换集 / 有无视频的切换驱动选轨、输入归属与布局。

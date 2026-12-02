@@ -3414,7 +3414,7 @@ mixin _FushiDbVideoDomain
   /// 查询顺序发出、不会乱序。
   Stream<List<String>> watchVideoBookUids() {
     Future<List<String>> currentUids() async {
-      final JoinedSelectStatement<$VideoBooksTable, VideoBookRow> query =
+      final JoinedSelectStatement<$VideoBooksTable, VideoBookRecord> query =
           selectOnly(videoBooks)
             ..addColumns(<Expression<Object>>[videoBooks.bookUid]);
       return <String>[
@@ -3466,40 +3466,64 @@ mixin _FushiDbVideoDomain
     return controller.stream;
   }
 
-  /// 监听视频库**观看进度**变化（BUG-3610）：video_books 任一行的断点
-  /// （`lastPositionMs`）、断点时刻（`lastPlayedAt`）、看完标记（`completedAt`）、
-  /// 集指针（`currentEpisode`）或逐集进度（`playlistJson`）变了才 emit（不带数据，
-  /// 消费方自行重读列表）。行增删也算变化（uid 集合本身就在签名里）。
+  /// 监听视频库**观看进度**变化（BUG-3610）：任一视频的断点 / 时刻 / 看完标记 / 片长
+  /// （`video_progress`，含没有库行的远端条目）、或 video_books 的集指针
+  /// （`currentEpisode`）/ 逐集列表（`playlistJson`）变了才 emit（不带数据，消费方自行
+  /// 重读列表）。行增删也算变化（键集合本身就在签名里）。
   ///
   /// 库页列表是一次性快照，[watchVideoBookUids] 的消费方按 uid 集合去重、刻意忽略
-  /// 纯列更新——于是播放页（不论从库页、合集详情页、首页还是别的入口进入）写下的
-  /// 进度、同步回灌的对端进度都不会让库页重读，要下拉刷新或重启才看得到。这里在
-  /// 数据层把「进度变了」单独做成信号，与「集合变了」分开：封面回写、字幕源 /
-  /// 延迟等其余列的写入不改签名、不 emit，消费方不会因自愈回写陷入重刷环。
+  /// 纯列更新——于是播放页（不论从哪个入口进入）写下的进度、同步回灌的对端进度都不会
+  /// 让库页重读。这里在数据层把「进度变了」单独做成信号，与「集合变了」分开：封面回写、
+  /// 字幕源 / 延迟等其余列的写入不改签名、不 emit，消费方不会因自愈回写陷入重刷环。
   ///
   /// 首次查询只登记基线、不 emit（消费方进页时已首载）。同 [watchVideoBookUids]
   /// 用 [tableUpdates] + 手动 [StreamController]，不用 drift keyed `.watch()`
   /// （BUG-834：取消订阅遗留 `Timer.run` 挂死 widget 测试）。
   Stream<void> watchVideoWatchProgressChanged() {
     Future<String> currentSignature() async {
-      final List<VideoBookRow> rows = await (select(
-        videoBooks,
-      )..orderBy([(t) => OrderingTerm(expression: t.bookUid)])).get();
       final StringBuffer buffer = StringBuffer();
-      for (final VideoBookRow row in rows) {
+      for (final VideoProgressRow row
+          in await (select(videoProgressRecords)
+                ..orderBy(<OrderClauseGenerator<$VideoProgressRecordsTable>>[
+                  (t) => OrderingTerm(expression: t.videoUid),
+                  (t) => OrderingTerm(expression: t.episodeIndex),
+                ]))
+              .get()) {
         buffer
-          ..write(row.bookUid)
-          ..write('\u0001')
-          ..write(row.lastPositionMs)
-          ..write('\u0001')
-          ..write(row.lastPlayedAt)
-          ..write('\u0001')
-          ..write(row.completedAt?.millisecondsSinceEpoch)
-          ..write('\u0001')
-          ..write(row.currentEpisode)
-          ..write('\u0001')
-          ..write(row.playlistJson?.hashCode)
-          ..write('\u0002');
+          ..write(row.videoUid)
+          ..write('')
+          ..write(row.episodeIndex)
+          ..write('')
+          ..write(row.positionMs)
+          ..write('')
+          ..write(row.positionAt)
+          ..write('')
+          ..write(row.durationMs)
+          ..write('')
+          ..write(row.completedAt)
+          ..write('')
+          ..write(row.completedStampAt)
+          ..write('');
+      }
+      buffer.write('');
+      final JoinedSelectStatement<$VideoBooksTable, VideoBookRecord> books =
+          selectOnly(videoBooks)
+            ..addColumns(<Expression<Object>>[
+              videoBooks.bookUid,
+              videoBooks.currentEpisode,
+              videoBooks.playlistJson,
+            ])
+            ..orderBy(<OrderingTerm>[
+              OrderingTerm(expression: videoBooks.bookUid),
+            ]);
+      for (final TypedResult row in await books.get()) {
+        buffer
+          ..write(row.read(videoBooks.bookUid))
+          ..write('')
+          ..write(row.read(videoBooks.currentEpisode))
+          ..write('')
+          ..write(row.read(videoBooks.playlistJson)?.hashCode)
+          ..write('');
       }
       return buffer.toString();
     }
@@ -3527,11 +3551,17 @@ mixin _FushiDbVideoDomain
     controller = StreamController<void>(
       onListen: () {
         check();
-        updatesSub = tableUpdates(TableUpdateQuery.onTable(videoBooks)).listen((
-          _,
-        ) {
-          check();
-        });
+        updatesSub =
+            tableUpdates(
+              TableUpdateQuery.onAllTables(
+                <ResultSetImplementation<dynamic, dynamic>>[
+                  videoBooks,
+                  videoProgressRecords,
+                ],
+              ),
+            ).listen((_) {
+              check();
+            });
       },
       onCancel: () async {
         await updatesSub?.cancel();
@@ -3547,112 +3577,6 @@ mixin _FushiDbVideoDomain
       TableUpdate.onTable(videoBooks, kind: UpdateKind.update),
     });
   }
-
-  /// 写播放断点。[playedAt] = 这个断点是**什么时候**留下的毫秒时刻（本机播放传
-  /// now；远端进度回灌传对端的 `positionUpdatedAtMs`，别传 now——那会把「对方三天
-  /// 前看的」冒充成「本机刚看的」，直接污染合集续播锚点）。
-  ///
-  /// 位置与时刻同一条 UPDATE 落库：不存在「有进度但没时刻」的中间态，
-  /// [VideoBooks.lastPlayedAt] 的不变量由这里唯一保证（BUG-1542）。
-  Future<void> updateVideoBookPosition(
-    String bookUid,
-    int positionMs, {
-    required int playedAt,
-  }) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(
-      lastPositionMs: Value(positionMs),
-      lastPlayedAt: Value<int?>(playedAt > 0 ? playedAt : null),
-    ),
-  );
-
-  /// 清除一行视频的观看进度（用户显式操作：卡菜单「清除观看进度」）。
-  ///
-  /// 一条 UPDATE 同时归零 [VideoBooks.lastPositionMs] / [VideoBooks.lastPlayedAt] /
-  /// [VideoBooks.completedAt] / [VideoBooks.currentEpisode]——这四列合起来才是
-  /// 「这一集有没有看过的痕迹」（`CollectionMemberProgress.hasTrace` 三判据 +
-  /// 单行多集形态的集指针）。只清位置不清时刻会留下「位置 0 但有时刻」的痕迹，
-  /// 合集续播锚点照样钉在这一集上（BUG-1542 的时刻口径），用户看到的还是
-  /// 「继续看这一集」而不是回到上一集看完后的下一集。
-  ///
-  /// 不动观看时长统计（`video_watch_statistics` / `study_segments`）：那是
-  /// 「看了多久」的历史事实，不是「看到哪」的进度。互联 LWW 镜像键由仓库层
-  /// `VideoBookRepository.clearWatchProgress` 负责，这里只管行。
-  Future<void> clearVideoBookWatchProgress(String bookUid) =>
-      (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-        const VideoBooksCompanion(
-          lastPositionMs: Value(0),
-          lastPlayedAt: Value<int?>(null),
-          completedAt: Value<DateTime?>(null),
-          currentEpisode: Value(0),
-        ),
-      );
-
-  /// 手动「标记已看 / 未看」的行级部分：写 [VideoBooks.completedAt]（null = 取消
-  /// 已看）并把 [VideoBooks.lastPositionMs] 归零，一个事务。
-  ///
-  /// 位置必须一起收：已打勾但断点停在中途会被判成「重看到一半」
-  /// （`CollectionMemberProgress.isRewatching`），「下一集」不推进；取消已看时位置
-  /// 若还在片尾区也仍会被算成看完。已看过的再标已看保留原完成时刻。统计与最近
-  /// 播放时刻不动（完整重置走 [clearVideoBookWatchProgress]）。
-  ///
-  /// 互联 LWW 镜像键（位置 / 看完标记的 `_at_` 戳）由仓库层
-  /// `VideoBookRepository.setWatched` 在同一事务里盖，这里只管行。返回
-  /// completedAt 实际变了的条数与写后的行（不存在的 uid 不在其中）。
-  Future<({int changed, List<VideoBookRow> rows})> setVideoBooksWatched(
-    List<String> bookUids,
-    DateTime? completedAt,
-  ) {
-    if (bookUids.isEmpty) {
-      return Future<({int changed, List<VideoBookRow> rows})>.value((
-        changed: 0,
-        rows: const <VideoBookRow>[],
-      ));
-    }
-    return transaction(() async {
-      final int changed;
-      if (completedAt == null) {
-        changed =
-            await (update(videoBooks)..where(
-                  (t) => t.bookUid.isIn(bookUids) & t.completedAt.isNotNull(),
-                ))
-                .write(const VideoBooksCompanion(completedAt: Value(null)));
-      } else {
-        changed =
-            await (update(videoBooks)..where(
-                  (t) => t.bookUid.isIn(bookUids) & t.completedAt.isNull(),
-                ))
-                .write(VideoBooksCompanion(completedAt: Value(completedAt)));
-      }
-      await (update(videoBooks)..where((t) => t.bookUid.isIn(bookUids))).write(
-        const VideoBooksCompanion(lastPositionMs: Value(0)),
-      );
-      final List<VideoBookRow> rows = await (select(
-        videoBooks,
-      )..where((t) => t.bookUid.isIn(bookUids))).get();
-      return (changed: changed, rows: rows);
-    });
-  }
-
-  /// 原样写回一行的「看完标记 + 断点」（撤销「标记已看 / 未看」用）。只动这两列；
-  /// 互联镜像键由仓库层 `VideoBookRepository.restoreWatchState` 负责。
-  Future<void> restoreVideoBookWatchState(
-    String bookUid, {
-    required DateTime? completedAt,
-    required int positionMs,
-  }) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(
-      completedAt: Value<DateTime?>(completedAt),
-      lastPositionMs: Value(positionMs),
-    ),
-  );
-
-  /// 只写 [VideoBooks.completedAt]（互联把对端较新的看完标记落到本行时用）。
-  Future<void> updateVideoBookCompletedAt(
-    String bookUid,
-    DateTime? completedAt,
-  ) => (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
-    VideoBooksCompanion(completedAt: Value<DateTime?>(completedAt)),
-  );
 
   Future<void> updateVideoBookEpisode(String bookUid, int episodeIndex) =>
       (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
@@ -3774,7 +3698,9 @@ mixin _FushiDbVideoDomain
       final List<VideoBookRow> rows = <VideoBookRow>[];
       for (final List<String> chunk in uidChunks) {
         rows.addAll(
-          await (select(videoBooks)..where((t) => t.bookUid.isIn(chunk))).get(),
+          await (select(
+            videoBookEntries,
+          )..where((t) => t.bookUid.isIn(chunk))).get(),
         );
       }
       for (final List<String> chunk in uidChunks) {

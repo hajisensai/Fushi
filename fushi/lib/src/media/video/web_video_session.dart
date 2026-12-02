@@ -60,10 +60,6 @@ const String kWebVideoJsHandler = 'fushiWebVideo';
 /// WebView2 持焦时截获视频快捷键交回 Dart 的桥 handler 名。
 const String kWebVideoKeyBridgeHandler = 'fushiWebVideoKeys';
 
-/// 流媒体书断点写库的最小位置（与视频页远端分支 `_persistRemotePosition` 的 BUG-996 阈值
-/// 同口径）：播放头不足 5 秒不算「看过」，不覆盖已有进度。
-const int kWebVideoMinPersistPositionMs = 5000;
-
 // ── WebView2 环境 ─────────────────────────────────────────────────────────────
 
 /// 可捕获 WebView2 环境单例：`--disable-direct-composition`。fork 的显示链路本身就是 WGC 捕获，

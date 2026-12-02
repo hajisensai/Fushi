@@ -185,8 +185,8 @@ class CloudRemoteVideoClient implements RemoteVideoSource {
 ///
 /// 云清单没有外挂字幕、没有服务端断点，这两组方法按 [RemoteVideoClient] 契约给
 /// 「不支持」的答复：断点读回 (0, 0)、上报 no-op——进度由播放页按
-/// `videoRemotePositionEpisodePrefKey(<manifest uid>, 0)` 落本机 prefs，键只取
-/// 云端条目身份，与临期 URL / 本地端口无关；下载入库后由库页把它接到本地行。
+/// `(<manifest uid>, 0)` 落本机进度表（`video_progress`），键只取云端条目身份，与
+/// 临期 URL / 本地端口无关；下载入库后本地行用的是同一个 uid，进度原样接上。
 /// 流里的内嵌字幕照常由 libmpv 解出。
 class CloudStreamVideoClient extends RemoteVideoClient {
   CloudStreamVideoClient._(this._cloud, this._reader, this._relay);

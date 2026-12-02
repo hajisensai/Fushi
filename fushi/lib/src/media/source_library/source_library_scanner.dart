@@ -49,6 +49,7 @@ import 'package:fushi_music/fushi_music.dart'
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart'
@@ -3865,23 +3866,22 @@ class SourceLibraryScanner {
     required VideoBookRow live,
     required List<MediaCollectionItemRow> collectionItems,
   }) async {
-    final bool staleNewer =
-        (stale.lastPlayedAt ?? 0) > (live.lastPlayedAt ?? 0);
-    await (_db.update(
-      _db.videoBooks,
-    )..where((t) => t.bookUid.equals(live.bookUid))).write(
-      VideoBooksCompanion(
-        lastPositionMs: staleNewer
-            ? Value<int>(stale.lastPositionMs)
-            : const Value<int>.absent(),
-        lastPlayedAt: staleNewer
-            ? Value<int?>(stale.lastPlayedAt)
-            : const Value<int?>.absent(),
-        completedAt: live.completedAt == null && stale.completedAt != null
-            ? Value<DateTime?>(stale.completedAt)
-            : const Value<DateTime?>.absent(),
-      ),
+    // 进度按进度表自己的 LWW 并过去（断点：较新的戳胜；看完标记：较新的标记戳胜）。
+    final VideoProgressStore progress = VideoProgressStore.of(_db);
+    final VideoProgress staleProgress = await progress.read(
+      VideoProgressKey(stale.bookUid),
     );
+    await progress.mergePosition(
+      VideoProgressKey(live.bookUid),
+      staleProgress.position,
+    );
+    if (live.completedAt == null && staleProgress.completedAt != null) {
+      await progress.mergeCompleted(
+        live.bookUid,
+        completedAt: staleProgress.completedAt,
+        stampAt: staleProgress.completedStampAt,
+      );
+    }
     for (final BookTagRow tag in await _db.getTagsForVideoBook(stale.bookUid)) {
       await _db.addTagToVideoBook(live.bookUid, tag.id);
     }

@@ -3,16 +3,16 @@ import 'package:fushi/src/media/video/video_episode_start_policy.dart'
 import 'package:fushi/src/media/video/video_resume.dart'
     show VideoResumeMode, resolveVideoStart;
 import 'package:fushi/src/media/video/web_video_bridge.dart';
-import 'package:fushi/src/media/video/web_video_session.dart'
-    show kWebVideoMinPersistPositionMs;
 import 'package:fushi/src/media/video/web_video_sites.dart'
     show webVideoEpisodeUrl;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart'
+    show kRemoteProgressMinMeaningfulMs;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show isYoutubeUrl, youtubeVideoIdOrNull;
 
 /// 网页档（站点视频）一集打开后续播到 Fushi 记下的进度（反馈 2ajU2PuEDA）。
 ///
-/// 网页档每秒把播放头写进这一集书的 `lastPositionMs`（`_persistWebPosition`），但从前
+/// 网页档每秒把播放头写进这一集书的进度（`video_progress`，`_persistWebPosition`），但从前
 /// 打开时没有任何一处读它：续播只能靠站点账号自己的书签，不登录 YouTube 就每次从头。
 /// 本地 / mpv 流那条路径打开时按 `lastPositionMs` 起播，网页档在这里补上同一口径：
 /// 起点一律由 [resolveVideoStart] 定（用户的「断点续播」开关 [VideoResumeMode]、拍板台
@@ -30,7 +30,7 @@ class WebVideoResumeSeek {
     required this.mode,
   });
 
-  /// 按书的 [lastPositionMs] 建；进度不足 [kWebVideoMinPersistPositionMs]（等于没看过）时
+  /// 按书的 [lastPositionMs] 建；进度不足 [kRemoteProgressMinMeaningfulMs]（等于没看过）时
   /// 返回 null。[intent] 是打开意图（开页 [EpisodeStartIntent.initialOpen]、站内换集
   /// [EpisodeStartIntent.listSelect]），[mode] 取建对象这一刻的用户续播开关。
   static WebVideoResumeSeek? forBook({
@@ -39,7 +39,7 @@ class WebVideoResumeSeek {
     required EpisodeStartIntent intent,
     required VideoResumeMode mode,
   }) {
-    if (lastPositionMs < kWebVideoMinPersistPositionMs) return null;
+    if (lastPositionMs < kRemoteProgressMinMeaningfulMs) return null;
     return WebVideoResumeSeek(
       episodeUrl: episodeUrl,
       targetMs: lastPositionMs,
@@ -76,7 +76,7 @@ class WebVideoResumeSeek {
     // 站内已经点去了别的视频：这份进度不属于它。
     if (webVideoEpisodeUrl(state.href) != episodeUrl) return null;
     // 站点自己续播了 / 已经看了一会儿：不覆盖。
-    if (pos >= kWebVideoMinPersistPositionMs) return null;
+    if (pos >= kRemoteProgressMinMeaningfulMs) return null;
     // 续播开关、短视频门、片尾区从头：与 mpv 路径同一个判定。
     final int start = resolveVideoStart(
       intent: intent,

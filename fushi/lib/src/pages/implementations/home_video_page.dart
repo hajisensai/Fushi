@@ -81,7 +81,6 @@ import 'package:fushi/src/media/video/video_continue_watching.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
 import 'package:fushi/src/media/video/video_library_memo.dart';
 import 'package:fushi/src/media/video/video_library_scrape_maps.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/media/video/video_online_services_banner.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_services.dart';
@@ -102,6 +101,7 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show isLocalFrameExtractableVideoSource;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi/src/media/video/video_folder_collection_policy.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/disc/disc_share_manifest.dart'
     show DiscShareFile;
@@ -658,7 +658,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 再重读一次——不在播放期间隔几秒就在后台重列整个书架。
   bool _watchProgressStale = false;
 
-  /// BUG-4303：本机远端视频断点变化监听（[watchLocalRemoteVideoPositionsChanged]）。
+  /// BUG-4303：本机视频进度变化监听（[VideoProgressStore.watch]）。
   /// 远端卡的「看到 X」是清单快照与本机库断点取较新（[withLocalRemoteVideoPositions]）；
   /// 清单有 TTL 缓存、页面常驻，互联 sweep 落地 host 的新断点或本机刚看完回来时，
   /// 只有本机库断点变了——由它驱动重算远端卡，不等清单过期 / 下拉刷新。
@@ -1086,9 +1086,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
     // BUG-4303：本机远端断点（sweep / 冲突弹窗 / 播放页 / 对端 PUT 写入）变了 →
     // 远端卡的「看到 X」跟着重算。
-    _remotePositionsSub = watchLocalRemoteVideoPositionsChanged(
+    _remotePositionsSub = VideoProgressStore.of(
       appModelNoUpdate.database,
-    ).listen(_onRemotePositionsChanged);
+    ).watch().listen(_onRemotePositionsChanged);
     // BUG-1699：订阅合集两张表，任意写入者（后台合集同步/备份导入/合集编辑）
     // 落库后自动重载折叠映射——远端占位卡与新同步的合集立即成组。
     _collectionTablesSub = appModelNoUpdate.database
@@ -4691,12 +4691,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         importedAt: Value(
           video.importedAt ?? DateTime.now().millisecondsSinceEpoch,
         ),
-        completedAt: Value<DateTime?>(
-          video.completedAt == null
-              ? null
-              : DateTime.fromMillisecondsSinceEpoch(video.completedAt!),
-        ),
       ),
+    );
+    await widget.repo.progress.adoptRemoteCompleted(
+      bookUid,
+      completedAt: video.completedAt,
+      markedAt: video.completedMarkedAtMs,
     );
     await adoption.adoptVideo(video);
     if (subtitle.cues.isNotEmpty) {
@@ -4803,7 +4803,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         importedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
     );
-    await _adoptCloudStreamPosition(bookUid);
     await RemoteCollectionAdoptionService(
       appModelNoUpdate.database,
     ).adoptVideo(video);
@@ -4849,30 +4848,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     } finally {
       coverLease.release();
     }
-  }
-
-  /// 流播过的云视频下载入库后接着看：流播断点落在按云端条目 uid 记的 prefs
-  /// （`videoRemotePositionEpisodePrefKey(uid, 0)`，见 [CloudStreamVideoClient]），
-  /// 本地行的 bookUid 就是同一个 uid，这里把它写进本地行的 `lastPositionMs`——同一
-  /// 视频不会变成两条进度各走各的记录（流播卡在下载后本就被去重隐藏）。
-  Future<void> _adoptCloudStreamPosition(String bookUid) async {
-    final PreferencesRepository prefs = appModelNoUpdate.prefsRepo;
-    final Object? rawPos = prefs.getPref(
-      videoRemotePositionEpisodePrefKey(bookUid, 0),
-      defaultValue: 0,
-    );
-    final int positionMs = rawPos is num ? rawPos.toInt() : 0;
-    if (positionMs <= 0) return;
-    final Object? rawAt = prefs.getPref(
-      videoRemotePositionEpisodeAtPrefKey(bookUid, 0),
-      defaultValue: 0,
-    );
-    final int at = rawAt is num ? rawAt.toInt() : 0;
-    await widget.repo.updatePosition(
-      bookUid,
-      positionMs,
-      playedAt: at > 0 ? at : null,
-    );
   }
 
   Future<CoverMetaStore?> _prepareAutoFrameCover(String bookUid) async {
@@ -5632,7 +5607,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   bool _localCountsAsWatched(VideoBookRow book) => CollectionMemberProgress(
     positionMs: book.lastPositionMs,
     completed: book.completedAt != null,
-    durationMs: _knownDurationMs(book.bookUid),
+    durationMs: book.durationMs,
   ).countsAsWatched;
 
   /// 合集菜单「全部标记已看 / 未看」的目标：本地成员 + 媒体服务器上的成员。
@@ -6714,9 +6689,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         .clamp(0.0, double.infinity);
     final double cardWidth = videoHomePosterCardWidth(contentWidth);
     // 两份候选只在输入换掉时重算（[_continueItemsMemo] /
-    // [_subscriptionUpdatesMemo]）。片长（[_knownDurationMs]）读偏好、不进键：
-    // 它只在播放时写，播放回来的进度通知会重拉行列表（[_refreshAfterPlayback]），
-    // 行列表换代即重算。
+    // [_subscriptionUpdatesMemo]）。片长随视频行（`VideoBookRow.durationMs`）：
+    // 播放写下的片长经进度通知重拉行列表（[_refreshAfterPlayback]），行列表换代即
+    // 重算。
     final List<Object?> slotInputs = <Object?>[
       filtered,
       remoteVideos,
@@ -7081,15 +7056,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     sortIndexByUid: _sortIndexByUid,
     watchAtByUid: _watchAtByUid,
     legacyWatchAtByTitle: _legacyWatchAtByTitle,
-    durationMsOf: _knownDurationMs,
     excludedUids: _localExtraBookUids,
     metadataWorkByCollection: _metadataWorkByCollection,
     collectionScrapeMetaById: _collectionScrapeMetaById,
-  );
-
-  /// 播放器记下的片长（BUG-3491，见 video_duration_pref.dart）；没播过 → null。
-  int? _knownDurationMs(String bookUid) => videoDurationMsFromPref(
-    appModelNoUpdate.prefsRepo.getPref(videoDurationPrefKey(bookUid)),
   );
 
   // ── 首页横滚行的「本地 / 远端」统一槽位 ───────────────────────────────
@@ -7743,7 +7712,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (playlistEpisodeCount(book.playlistJson) > 1) return null;
     final int? runtimeMinutes = _runtimeMinutesByBookUid[book.bookUid];
     final int? durationMs =
-        _knownDurationMs(book.bookUid) ??
+        book.durationMs ??
         (runtimeMinutes != null && runtimeMinutes > 0
             ? runtimeMinutes * 60000
             : null);
@@ -9443,7 +9412,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         completed: isCompleted,
         lastPlayedAt: _slotWatchedAtMs(slot),
         durationMs: slot.local != null
-            ? _knownDurationMs(slot.local!.bookUid)
+            ? slot.local!.durationMs
             : slot.remote?.durationMs,
       );
       // 与详情页「已看完 x/N」同口径：手动标记或进度到片尾区（BUG-3491）。

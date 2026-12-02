@@ -73,8 +73,6 @@ import 'package:fushi/src/web_browser/web_browser_prefs.dart'
 import 'package:fushi/src/pages/implementations/home_video_page.dart'
     show openLocalVideoBook, openRemoteVideoStream;
 import 'package:fushi/src/media/video/video_continue_watching.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart'
-    show videoDurationMsFromPref, videoDurationPrefKey;
 import 'package:fushi/src/sync/remote_cover_image.dart';
 import 'package:fushi/src/sync/remote_video_client.dart'
     show RemoteVideoClient, RemoteVideoSource;
@@ -629,10 +627,7 @@ Future<NavPeekFeed> _loadVideos({
     appModel.database,
     listBooks: repo.listForShelf,
   );
-  int? durationMsOf(String bookUid) => videoDurationMsFromPref(
-    appModel.prefsRepo.getPref(videoDurationPrefKey(bookUid)),
-  );
-  final VideoContinueInputs inputs = library.inputs(durationMsOf: durationMsOf);
+  final VideoContinueInputs inputs = library.inputs();
   // 上锁（未解锁）的视频与上锁合集里的视频不进速览（与视频页同口径）。
   bool hiddenByCollection(VideoBookRow b) {
     final int? cid = inputs.collectionIdByUid[b.bookUid];
@@ -776,7 +771,7 @@ Future<NavPeekFeed> _loadVideos({
               (local != null ? localCover(local) : remoteCover(remote!)),
           progress:
               (local != null
-                  ? fraction(local.lastPositionMs, durationMsOf(local.bookUid))
+                  ? fraction(local.lastPositionMs, local.durationMs)
                   : fraction(remote!.positionMs, remote.durationMs)) ??
               c.completedCount / c.members.length,
           onOpen: () => local != null
@@ -791,7 +786,7 @@ Future<NavPeekFeed> _loadVideos({
           subtitle: t.video_watched_up_to(
             time: formatVideoPosition(book.lastPositionMs),
           ),
-          progress: fraction(book.lastPositionMs, durationMsOf(book.bookUid)),
+          progress: fraction(book.lastPositionMs, book.durationMs),
           onOpen: () => openLocal(book),
         );
       case VideoContinueRemoteCandidate(:final RemoteVideoInfo video):
@@ -1361,9 +1356,6 @@ Future<AdaptiveNavPeekData> _loadHome({
   final RemoteContinueFeed remoteFeed = RemoteContinueFeed.of(db);
   final ({bool mediaServers, bool audiobookshelf, String signature}) gates =
       serverContinueGates(prefs: appModel.prefsRepo, visibility: modules);
-  int? durationMsOf(String bookUid) => videoDurationMsFromPref(
-    appModel.prefsRepo.getPref(videoDurationPrefKey(bookUid)),
-  );
   final List<HomeContinueUnit> units = composeHomeContinue(
     HomeContinueInputs(
       books: books,
@@ -1382,7 +1374,6 @@ Future<AdaptiveNavPeekData> _loadHome({
         memberSortIndex: membership.sortIndex,
       ),
       videoWatchAtByUid: await watchAtF,
-      videoDurationMsOf: durationMsOf,
       localMediaServerItemKeyOf: localMediaServerItemKeyOfVideo,
       games: games,
       // 「显示远端条目」关着时首页不混排远端（首页取数前同一道门）。

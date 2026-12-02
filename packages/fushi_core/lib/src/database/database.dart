@@ -36,6 +36,7 @@ import 'media_link_kind.dart';
 import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;
 import 'migrations/v183/retired_pref_families.dart'
     show retiredPrefWriteError, v183RetiredPrefFamilyOf;
+import 'migrations/v183/h1_progress.dart' show createVideoProgressRowTrigger;
 import 'migrations/v183/runner.dart';
 import 'media_source_util.dart'
     show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
@@ -43,6 +44,7 @@ import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';
 import 'music_video_match_cache_tables.dart';
+import 'video_book_entries_view.dart';
 import '../prefs/pref_key.dart';
 import '../prefs/prefs_core.dart';
 import 'pref_codec.dart';
@@ -1279,6 +1281,10 @@ void _requireOneVideoMetadataOwner({
     GalgameCaptureMemories,
     GalgameLookupSurfaces,
   ],
+  views: [
+    // 第 3 批 H1：视频库读模型（`video_books` + `(book_uid, 0)` 的进度投影）。
+    VideoBookEntries,
+  ],
 )
 class FushiDatabase extends _$FushiDatabase
     with
@@ -2337,7 +2343,11 @@ class FushiDatabase extends _$FushiDatabase
       if (from < 85 &&
           await _tableExists('video_books') &&
           !await _columnExists('video_books', 'last_played_at')) {
-        await m.addColumn(videoBooks, videoBooks.lastPlayedAt);
+        // 列定义已随 v183 H1 删掉（进度搬进 video_progress）：阶梯这一步按 v85 的形状
+        // 写死 DDL，v183 的 `h1/progress` 段读完它再删。
+        await customStatement(
+          'ALTER TABLE video_books ADD COLUMN last_played_at INTEGER NULL',
+        );
         if (await _tableExists('video_watch_statistics')) {
           await customStatement('''
               UPDATE video_books SET last_played_at = (
@@ -4067,6 +4077,8 @@ class FushiDatabase extends _$FushiDatabase
       await _ensureStatIndexes();
       // v183：受管文件触发器 + 全部 v183 段记为完成（新库没有存量可搬）。
       await completeV183OnCreate(this, m);
+      // v183 H1：本地视频行插入即带 `(book_uid, 0)` 进度行（视图内连接的前提）。
+      await createVideoProgressRowTrigger(m);
     },
     beforeOpen: (details) async {
       // Second, belt-and-suspenders downgrade guard. drift calls beforeOpen

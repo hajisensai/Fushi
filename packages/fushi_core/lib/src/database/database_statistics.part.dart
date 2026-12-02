@@ -12,8 +12,8 @@ String videoWatchCoveragePrefKey(String bookUid) =>
 
 /// 远端 host-playlist（同一 id 多集，TODO-885）按集的覆盖并集键（BUG-2587）：
 /// [episodeIndex] == 0 回退到整书 [videoWatchCoveragePrefKey]（与单视频 / 合集成员
-/// 完全同键），index>0 才带 `#ep<index>` 后缀——与断点键
-/// `videoRemotePositionEpisodePrefKey` 同一约定。各集片内区间从 0 起算，共用一份
+/// 完全同键），index>0 才带 `#ep<index>` 后缀——与断点 `video_progress` 的
+/// `(uid, 集号)` 同一约定。各集片内区间从 0 起算，共用一份
 /// 并集会把第 2 集起整段判成「已看过」而一秒不计。
 String videoWatchCoverageEpisodePrefKey(String bookUid, int episodeIndex) =>
     episodeIndex <= 0
@@ -1234,6 +1234,8 @@ mixin _FushiDbStatistics
                   studySegments,
                   galgameSessions,
                   videoBooks,
+                  // v183 H1：视频进度不再写 video_books，「继续」的视频断点在这里。
+                  videoProgressRecords,
                   // 阅读位置是首页「继续」的数据源（MediaItem.position 与最近阅读时刻
                   // 均派生自它）。此前不在表集里：互联/云同步把更远的对端进度写回
                   // reader_positions 后，首页「继续」不刷新、要重启 app 才生效——
@@ -1354,12 +1356,6 @@ mixin _FushiDbStatistics
       target: [videoHourlyLogs.dateKey, videoHourlyLogs.hour],
     ),
   );
-
-  /// 仅当当前 completed_at 为 null 时写入（幂等首次完成；重看不覆盖）。
-  Future<void> markVideoCompleted(String bookUid, DateTime completedAt) =>
-      (update(videoBooks)
-            ..where((t) => t.bookUid.equals(bookUid) & t.completedAt.isNull()))
-          .write(VideoBooksCompanion(completedAt: Value(completedAt)));
 
   // ── favorite words ──────────────────────────────────────────────
   /// 收藏一个词条（幂等：(expression, reading, sourceType) 已存在则跳过）。

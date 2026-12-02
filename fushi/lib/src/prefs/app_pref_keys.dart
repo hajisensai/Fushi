@@ -655,8 +655,8 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ),
   // 视频远端断点/播放偏好三件套族（PositionPrefKeys，fushi_library_host_service.dart）：
   // `<前缀><bookUid>` 值键 + `<前缀>at_<bookUid>` 时间戳键，逐字段 LWW 跨设备同步
-  //（播放偏好同步泛化批：调轴/音轨/副字幕源/副字幕调轴；看完标记 = 手动标记已看 /
-  // 未看的 LWW 镜像，值是 completedAt 毫秒、0 = 未看完）。
+  //（播放偏好同步泛化批：调轴/音轨/副字幕源/副字幕调轴）。视频断点、看完标记与片长在
+  // `video_progress` 表（第 3 批 H1），不是偏好。
   PrefKeyFamily.untyped(
     prefix: 'video_remote_audio_track_',
     policy: PrefPolicy.profile,
@@ -668,31 +668,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     kind: PrefKind.state,
   ),
   PrefKeyFamily.untyped(
-    prefix: 'video_remote_completed_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_completed_at_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
     prefix: 'video_remote_delay_',
     policy: PrefPolicy.profile,
     kind: PrefKind.state,
   ),
   PrefKeyFamily.untyped(
     prefix: 'video_remote_delay_at_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  // int（毫秒）：`video_duration_ms_<bookUid>`——本机播放器记下的每集真实片长
-  // （engine 的 kVideoDurationPrefPrefix，BUG-3491）。一直经常量前缀读写、没登记过；按
-  // 现状（默认策略）登记。
-  PrefKeyFamily<int>(
-    prefix: 'video_duration_ms_',
-    defaultValue: 0,
     policy: PrefPolicy.profile,
     kind: PrefKind.state,
   ),
@@ -754,16 +735,6 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     prefix: 'srt_book_detached_audio_paths_',
     defaultValue: '',
     policy: PrefPolicy.profileUnsynced,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_position_',
-    policy: PrefPolicy.profile,
-    kind: PrefKind.state,
-  ),
-  PrefKeyFamily.untyped(
-    prefix: 'video_remote_position_at_',
-    policy: PrefPolicy.profile,
     kind: PrefKind.state,
   ),
   PrefKeyFamily.untyped(

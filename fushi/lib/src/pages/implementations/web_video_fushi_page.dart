@@ -119,8 +119,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
     show WindowFullscreenHost;
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show videoRemotePositionEpisodeAtPrefKey, videoRemotePositionEpisodePrefKey;
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi/src/utils/app_ui_scale.dart';
@@ -1144,23 +1143,17 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   }
 
   /// 续播点写库的唯一出口（每秒一次的 [_maybePersistPosition]、dispose / 切宿主档的
-  /// [_flushPosition] 都经这里），所以「不是用户的播放头不写」只在这里判一次。
+  /// [_flushPosition] 都经这里），所以「不是用户的播放头不写」只在这里判一次。进度表按
+  /// 远端流的门槛记（[VideoProgressSource.remotePlayback]：近起点不算看过）。
   Future<void> _persistPosition(int posMs) async {
-    if (!_playheadIsUsers) return;
-    if (posMs < kWebVideoMinPersistPositionMs || _row == null) return;
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    // 偏好在 try 外取：下面的 catch 只兜写库失败，不兜「偏好没装载」。
-    final PreferencesRepository prefs = _appModel.prefsRepo;
+    if (!_playheadIsUsers || _row == null) return;
     try {
-      await prefs.setPref(
-        videoRemotePositionEpisodePrefKey(widget.bookUid, 0),
+      await VideoProgressStore.of(_appModel.database).record(
+        VideoProgressKey(widget.bookUid),
         posMs,
+        source: VideoProgressSource.remotePlayback,
+        durationMs: _state?.durationMs,
       );
-      await prefs.setPref(
-        videoRemotePositionEpisodeAtPrefKey(widget.bookUid, 0),
-        now,
-      );
-      await widget.repo.updatePosition(widget.bookUid, posMs, playedAt: now);
     } catch (e) {
       ErrorLogService.instance.log('web_video', 'persist: $e');
     }

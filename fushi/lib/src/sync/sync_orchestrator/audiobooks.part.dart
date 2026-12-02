@@ -59,7 +59,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
       // 与 [InterconnectPlaybackPositionSync.localPosition] 同口径，读上面已取来
       // 的偏好快照，零查询。
       localFromSnapshot: (String identity) =>
-          sync.localPositionFromPrefs(identity, prefs: allPrefs),
+          sync.localPositionFromSnapshot(identity, prefs: allPrefs),
       errorLabel: 'live audiobook progress',
       localKeys: localKeys,
       hostKeys: hostById.keys.toSet(),

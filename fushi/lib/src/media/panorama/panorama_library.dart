@@ -477,7 +477,7 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
   }
 
   final List<PanoramaVideoInput> videos = <PanoramaVideoInput>[
-    for (final VideoBookRow v in await db.select(db.videoBooks).get())
+    for (final VideoBookRow v in await db.select(db.videoBookEntries).get())
       PanoramaVideoInput(
         bookUid: v.bookUid,
         title: v.title,
