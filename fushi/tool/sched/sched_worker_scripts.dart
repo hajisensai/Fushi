@@ -242,19 +242,17 @@ Future<String> schedFetchOfficialScriptsVersion({
       includeParentEnvironment: false,
       stdoutEncoding: null,
     );
+    // A shallow clone into `repo`, a new directory under the createTempSync
+    // dir above (never a developer's clone). The verb and the depth flag stay
+    // on one line: the shallow-fetch guard reviews this exact line
+    // (fushi/test/tools/shallow_fetch_guard.dart reviewedLines).
+    // dart format off
     final ProcessResult clone = await git(<String>[
-      'clone',
-      '--quiet',
-      '--bare',
-      '--depth',
-      '1',
-      '--filter=blob:none',
-      '--single-branch',
-      '--branch',
-      kWorkerScriptsBranch,
-      kWorkerScriptsUrl,
-      repo,
+      'clone', '--quiet', '--bare', '--depth', '1', '--filter=blob:none',
+      '--single-branch', '--branch', kWorkerScriptsBranch,
+      kWorkerScriptsUrl, repo,
     ]);
+    // dart format on
     if (clone.exitCode != 0) {
       throw StateError(
         'fetching $kWorkerScriptsUrl $kWorkerScriptsBranch failed: '
