@@ -14,7 +14,6 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart' show bestKnownPosition;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_timeline.dart';
 
@@ -97,9 +96,8 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   bool get isPlaying => _player.isPlaying;
 
   /// 播放条显示的位置：跳转在途时显示目标（播放器还在报旧位置）。目标与实时位置
-  /// 二选一的最佳已知位置，不是在途目标（`fushi_seek_landing_guess`）。
-  @bestKnownPosition
-  int get positionMs => _seeks.inFlightTargetMs ?? _player.positionMs;
+  /// 二选一的最佳已知位置（[SeekTracker.bestKnownPosition]），是位置不是目标。
+  int get positionMs => _seeks.bestKnownPosition(_player.positionMs);
   int get totalMs => plan.totalMs;
   double get speed => _player.speed;
   double get volume => _player.volume;

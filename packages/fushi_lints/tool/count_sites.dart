@@ -40,7 +40,7 @@ Map<String, RatchetedRule Function()> _rules =
       EpisodeSessionThreadingRule.ruleName: EpisodeSessionThreadingRule.new,
       PlaybackPlaySitesRule.ruleName: PlaybackPlaySitesRule.new,
       SeekLandingGuessRule.ruleName: SeekLandingGuessRule.new,
-      SeekTargetProjectionRule.ruleName: SeekTargetProjectionRule.new,
+      SeekTargetUnwrapRule.ruleName: SeekTargetUnwrapRule.new,
       BackupMergeDatabaseHandleRule.ruleName: BackupMergeDatabaseHandleRule.new,
       StatFactReadsViaService.ruleName: StatFactReadsViaService.new,
       VideoRowsViaIntakeRule.ruleName: VideoRowsViaIntakeRule.new,
@@ -105,7 +105,7 @@ Future<void> main(List<String> args) async {
   ]..sort();
 
   final AnalysisContextCollection collection = AnalysisContextCollection(
-    includedPaths: roots.toList()..sort(),
+    includedPaths: roots.toList(),
     resourceProvider: PhysicalResourceProvider.INSTANCE,
   );
   // rule -> path -> kind -> count

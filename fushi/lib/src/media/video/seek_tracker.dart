@@ -25,7 +25,7 @@ library;
 
 import 'dart:async';
 
-import 'package:fushi_core/fushi_core.dart' show bestKnownPosition, seekTarget;
+import 'package:fushi_core/fushi_core.dart' show SeekTargetMs;
 
 /// 这次 seek 是哪一类（决定在途期间位置怎么调和）。
 enum SeekKind {
@@ -63,10 +63,10 @@ class SeekRequest {
   final int id;
   final SeekKind kind;
 
-  /// 目标位置（毫秒，原始播放轴）。只用来发 seek 与在途期间报位置，不和位置比
-  /// （[seekTarget]）。
-  @seekTarget
-  final int targetMs;
+  /// 目标位置（原始播放轴）。只用来在途期间报位置（经 [SeekTracker.reconcile] /
+  /// [SeekTracker.peek] / [SeekTracker.bestKnownPosition]），不和位置比：它是
+  /// [SeekTargetMs]，不是 `int`。
+  final SeekTargetMs targetMs;
 
   /// 发出时播放器的位置；没有位置时为 null。
   final int? fromMs;
@@ -153,10 +153,6 @@ class SeekTracker {
   /// 在途（已发出、后端还没说落地或失败）的 seek；没有则为 null。
   SeekRequest? get inFlight => _inFlight;
 
-  /// 在途 seek 的目标；没有在途 seek 为 null。
-  @seekTarget
-  int? get inFlightTargetMs => _inFlight?.targetMs;
-
   /// [kind] 类的 seek 正在途。
   bool isInFlight(SeekKind kind) => _inFlight?.kind == kind;
 
@@ -165,15 +161,23 @@ class SeekTracker {
 
   /// 登记一次即将发出的 seek。必须在把命令交给后端**之前**调（[fromMs] 此刻还是
   /// 跳转前的位置）。上一条在途记录被顶替。
+  ///
+  /// [fileIndex] 是多文件媒体（有声书）的目标文件下标，单文件媒体为 0。
   SeekRequest begin({
     required SeekKind kind,
     required int targetMs,
     required int? fromMs,
+    int fileIndex = 0,
   }) {
     _settle(SeekOutcome.superseded);
     _landedPositionMs = null;
     _staleRawMs = null;
-    return _inFlight = SeekRequest._(_nextId++, kind, targetMs, fromMs);
+    return _inFlight = SeekRequest._(
+      _nextId++,
+      kind,
+      SeekTargetMs(targetMs, fileIndex: fileIndex),
+      fromMs,
+    );
   }
 
   /// 后端的一项回报。[rawPositionMs] 是此刻播放器还吐着的位置（落地那一刻可能仍是
@@ -244,12 +248,11 @@ class SeekTracker {
   /// - 刚落地、播放器的位置流还没更新（仍等于落地那一刻的旧值）：返回后端报的落点；
   /// - 其余：原样返回。
   ///
-  /// 目标与实时位置二选一的最佳已知位置，不是在途目标（`fushi_seek_landing_guess`）。
-  @bestKnownPosition
+  /// 目标与实时位置二选一的最佳已知位置（普通 `int`，是位置不是目标）。
   int reconcile(int rawMs) {
     final SeekRequest? request = _inFlight;
     if (request != null) {
-      return request.kind == SeekKind.cue ? rawMs : request.targetMs;
+      return request.kind == SeekKind.cue ? rawMs : _issuedMs(request);
     }
     final int? landed = _landedPositionMs;
     if (landed == null) return rawMs;
@@ -260,15 +263,28 @@ class SeekTracker {
   }
 
   /// [reconcile] 的无副作用版本（每帧读的时钟用）。
-  @bestKnownPosition
   int peek(int rawMs) {
     final SeekRequest? request = _inFlight;
     if (request != null) {
-      return request.kind == SeekKind.cue ? rawMs : request.targetMs;
+      return request.kind == SeekKind.cue ? rawMs : _issuedMs(request);
     }
     final int? landed = _landedPositionMs;
     return landed != null && rawMs == _staleRawMs ? landed : rawMs;
   }
+
+  /// 最佳已知位置：有 seek 在途（不分种类）时取它的目标，否则原样返回
+  /// [positionMs]——「按当前位置重开流」、相对 seek 的基准、播放条显示用。普通
+  /// `int`，是位置不是目标（与 [reconcile] 不同：跳句在途也报目标，不管落地后的
+  /// 旧值顶替）。
+  P bestKnownPosition<P extends int?>(P positionMs) {
+    final SeekRequest? request = _inFlight;
+    return request == null ? positionMs : _issuedMs(request) as P;
+  }
+
+  /// 在途目标取数的唯一一处（`fushi_seek_target_unwrap` 的账）：只给上面几个最佳已知
+  /// 位置出口用。
+  static int _issuedMs(SeekRequest request) =>
+      request.targetMs.issuedPosition.positionMs;
 
   void _settle(SeekOutcome outcome, {int? positionMs}) {
     final SeekRequest? request = _inFlight;

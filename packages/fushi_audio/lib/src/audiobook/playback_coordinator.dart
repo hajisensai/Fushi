@@ -32,7 +32,7 @@
 /// 个字段，不属于胖核心规则要求搬进 Rust 的计算型子系统（逐 tick 跨 FFI 反而更贵）。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show seekTarget;
+import 'package:fushi_core/fushi_core.dart' show SeekTargetMs;
 
 import 'audiobook_cue_index.dart';
 import 'audiobook_model.dart';
@@ -79,18 +79,16 @@ abstract interface class AudiobookPlayerFacts {
 /// load Future 恰在落地时完成），本类只读、不猜——不比较位置与目标的距离。
 final class AudioSeekInFlight {
   const AudioSeekInFlight({
-    required this.fileIndex,
-    required this.positionMs,
+    required this.target,
     required this.reportsTarget,
     this.targetCue,
   });
 
-  /// 目标文件下标与文件内毫秒。只用来在途期间对外报位置，不和播放器的位置比
-  /// （[seekTarget]：落没落地由 `SeekTracker` 按平台回报判）。
-  @seekTarget
-  final int fileIndex;
-  @seekTarget
-  final int positionMs;
+  /// 目标文件下标与文件内毫秒（就是控制器 `SeekRequest.targetMs` 那一份）。只用来
+  /// 在途期间对外报位置（[AudiobookPlaybackCoordinator.effectivePosition]），不和
+  /// 播放器的位置比：它是 [SeekTargetMs]，不是 `int`（落没落地由 `SeekTracker` 按
+  /// 平台回报判）。
+  final SeekTargetMs target;
 
   /// 在途期间对外位置报目标（按位置的 seek、首次激活的恢复点）；为假时原样报播放器的
   /// 值（跳句：当前句由落地后写入，与 `SeekTracker.reconcile` 同一口径）。
@@ -102,7 +100,7 @@ final class AudioSeekInFlight {
 
   @override
   String toString() =>
-      'AudioSeekInFlight($fileIndex, $positionMs, target: $reportsTarget)';
+      'AudioSeekInFlight($target, reportsTarget: $reportsTarget)';
 }
 
 // ── 端口：按住主播放器 ─────────────────────────────────────────────────────────
@@ -834,7 +832,8 @@ class AudiobookPlaybackCoordinator {
   ({int fileIndex, int positionMs}) get effectivePosition {
     final AudioSeekInFlight? pending = _facts.seekInFlight;
     if (pending != null && pending.reportsTarget) {
-      return (fileIndex: pending.fileIndex, positionMs: pending.positionMs);
+      // 在途目标取数的唯一一处（`fushi_seek_target_unwrap` 的账）：报位置，不比较。
+      return pending.target.issuedPosition;
     }
     return (fileIndex: _facts.fileIndex, positionMs: _facts.positionMs);
   }

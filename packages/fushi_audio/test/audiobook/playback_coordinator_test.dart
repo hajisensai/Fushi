@@ -1,4 +1,5 @@
 import 'package:fushi_audio/fushi_audio_core.dart';
+import 'package:fushi_core/fushi_core.dart' show SeekTargetMs;
 import 'package:test/test.dart';
 
 /// 有声书播放协调状态机（[AudiobookPlaybackCoordinator]）的表驱动测试。
@@ -14,8 +15,7 @@ void main() {
         arrange: (_H h) {
           h.playing = true;
           h.facts.seekInFlight = AudioSeekInFlight(
-            fileIndex: 1,
-            positionMs: 1000,
+            target: SeekTargetMs(1000, fileIndex: 1),
             reportsTarget: false,
             targetCue: h.cues[3],
           );
@@ -29,8 +29,7 @@ void main() {
         'BUG-112 暂停中 seek 在途：位置已在目标附近也不当落定（不比距离）',
         arrange: (_H h) {
           h.facts.seekInFlight = const AudioSeekInFlight(
-            fileIndex: 0,
-            positionMs: 1000,
+            target: SeekTargetMs(1000, fileIndex: 0),
             reportsTarget: true,
           );
           h.facts.positionMs = 1000;
@@ -44,8 +43,7 @@ void main() {
         arrange: (_H h) {
           h.playing = true;
           h.facts.seekInFlight = const AudioSeekInFlight(
-            fileIndex: 1,
-            positionMs: 1000,
+            target: SeekTargetMs(1000, fileIndex: 1),
             reportsTarget: true,
           );
           h.facts
@@ -64,8 +62,7 @@ void main() {
         arrange: (_H h) {
           h.facts
             ..seekInFlight = const AudioSeekInFlight(
-              fileIndex: 0,
-              positionMs: 5000,
+              target: SeekTargetMs(5000, fileIndex: 0),
               reportsTarget: true,
             )
             ..positionMs = 0;
@@ -80,8 +77,7 @@ void main() {
         arrange: (_H h) {
           h.facts
             ..seekInFlight = AudioSeekInFlight(
-              fileIndex: 1,
-              positionMs: 0,
+              target: SeekTargetMs(0, fileIndex: 1),
               reportsTarget: false,
               targetCue: h.cues[3],
             )
@@ -139,8 +135,7 @@ void main() {
         arrange: (_H h) {
           h.facts
             ..seekInFlight = AudioSeekInFlight(
-              fileIndex: 1,
-              positionMs: 0,
+              target: SeekTargetMs(0, fileIndex: 1),
               reportsTarget: false,
               targetCue: h.cues[3],
             )
@@ -158,8 +153,7 @@ void main() {
           h.coord.holdChapterTransition();
           h.facts
             ..seekInFlight = AudioSeekInFlight(
-              fileIndex: 1,
-              positionMs: 0,
+              target: SeekTargetMs(0, fileIndex: 1),
               reportsTarget: false,
               targetCue: h.cues[3],
             )

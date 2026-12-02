@@ -1291,13 +1291,13 @@ class AudiobookPlayerController extends ChangeNotifier {
     final SeekRequest request = _seekTracker.begin(
       kind: kind,
       targetMs: positionMs,
+      fileIndex: fileIndex,
       fromMs: _player.position.inMilliseconds,
     );
     _pendingSeekRecord = (
       request: request,
       target: AudioSeekInFlight(
-        fileIndex: fileIndex,
-        positionMs: positionMs,
+        target: request.targetMs,
         // 跳句（[SeekKind.cue]）在途时原样报位置：当前句由落地后写入，与
         // [SeekTracker.reconcile] 同一口径。
         reportsTarget: kind != SeekKind.cue,

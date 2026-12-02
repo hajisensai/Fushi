@@ -1,0 +1,47 @@
+import 'import_section_order.dart';
+import 'ledger.dart';
+
+/// `fushi_seek_target_unwrap` 的账。规则说明见
+/// `lib/src/rules/seek_landing_guess.dart` 的 `SeekTargetUnwrapRule`。
+///
+/// 在途 seek 的目标是 fushi_core 的 `SeekTargetMs`，不是 `int`：拿它和位置做算术 /
+/// 比较在编译期就写不出来。类型表达不了的只剩一件事——谁能读它唯一的取数出口
+/// `SeekTargetMs.issuedPosition`。这条规则逐文件登记每一处读：新增一处就红，要么
+/// 改走 `SeekTracker` 的最佳已知位置出口（`reconcile` / `peek` /
+/// `bestKnownPosition`），要么在这里写明它为什么只是报位置 / 发命令、不比较。
+///
+/// 作用域跟着类型走、不跟着 `fushi_seek_landing_guess` 的播放路径作用域走：看得到
+/// `SeekTargetMs` 的包（依赖闭包里有 fushi_core）都挂了插件，作用域就是挂了插件的
+/// 全部包（[RuleLedger.coversEveryMount]，与 [ImportSectionOrder.packages] 同一份
+/// 清单；`test/allowance_table_test.dart` 对齐），取数放在哪个文件都躲不掉。
+abstract final class SeekTargetUnwrap {
+  static const String ruleName = 'fushi_seek_target_unwrap';
+
+  /// 读 `SeekTargetMs.issuedPosition`（属性读、方法撕下、pattern 解构都算）。
+  static const String issuedPositionRead = 'issuedPositionRead';
+
+  static const RuleLedger ledger = RuleLedger(
+    name: ruleName,
+    scope: ImportSectionOrder.packages,
+    kinds: <String>{issuedPositionRead},
+    allowances: <Allowance>[
+      // ALLOWANCES-BEGIN
+      Allowance(
+        'fushi/lib/src/media/video/seek_tracker.dart',
+        issuedPositionRead,
+        1,
+        'SeekTracker 自己：reconcile / peek / bestKnownPosition 三个最佳已知位置出口'
+            '共用的取数（报位置，不比较；落没落地只听后端回报）',
+      ),
+      Allowance(
+        'packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
+        issuedPositionRead,
+        1,
+        '有声书协调器的 effectivePosition：在途时对外报目标（文件下标 + 文件内毫秒'
+            '两个数，SeekTracker 的 int 出口装不下文件下标），不比较',
+      ),
+      // ALLOWANCES-END
+    ],
+    coversEveryMount: true,
+  );
+}

@@ -11,7 +11,7 @@ void main() {
     test('在途：普通 / 恢复 seek 的位置调和成目标，跳句 seek 原样返回', () {
       final SeekTracker t = SeekTracker();
       t.begin(kind: SeekKind.plain, targetMs: 5000, fromMs: 1000);
-      expect(t.inFlightTargetMs, 5000);
+      expect(t.bestKnownPosition<int?>(null), 5000);
       expect(t.reconcile(1000), 5000);
       expect(t.peek(1125), 5000);
 
@@ -139,7 +139,7 @@ void main() {
         fromMs: 0,
       );
       t.abandon(first);
-      expect(t.inFlightTargetMs, 2);
+      expect(t.bestKnownPosition<int?>(null), 2);
       t.onBackendEvent(SeekBackendEvent.failed(tag: second));
       expect(t.inFlight, isNull);
       final SeekRequest third = t.begin(

@@ -5,7 +5,6 @@ import 'dart:isolate';
 import 'dart:ui' show Rect, Size;
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart' show bestKnownPosition;
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_diag_stats.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
@@ -1172,10 +1171,9 @@ class VideoPlayerController extends ChangeNotifier
   /// 远端流一次 seek 要重新发 Range 请求，缓冲几秒很常见，这期间 mpv 吐的 position
   /// 还是 seek 之前的旧值——拿它重开，用户刚滑到的位置就被抹掉（BUG-2731）。
   ///
-  /// 目标与实时位置二选一的最佳已知位置（A-B 端点、相对 seek 的基准按它算），不是
-  /// 在途目标（`fushi_seek_landing_guess`）。
-  @bestKnownPosition
-  int? get resumePositionMs => _seekTracker.inFlightTargetMs ?? positionMs;
+  /// 目标与实时位置二选一的最佳已知位置（[SeekTracker.bestKnownPosition]；A-B 端点、
+  /// 相对 seek 的基准按它算），是位置不是目标。
+  int? get resumePositionMs => _seekTracker.bestKnownPosition(positionMs);
 
   /// 取一次相对 seek 基准（= [resumePositionMs]）并记下（BUG-2731 后续）。
   ///

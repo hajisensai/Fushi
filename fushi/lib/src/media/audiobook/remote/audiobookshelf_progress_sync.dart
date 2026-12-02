@@ -206,13 +206,17 @@ class AudiobookshelfProgressSync {
     // 随后的同步会推上去）。
     if (!_serverMovedSinceSync(lastUpdateMs)) return;
     // 两边都动过（冲突）：只能按时刻比。服务器那条比本机（开书前）最后一次写入旧得
-    // 多 = 本机后听的，别拿旧位置覆盖它。
+    // 多 = 本机后听的，别拿旧位置覆盖它。两边都是墙钟时刻（不是播放位置），按
+    // DateTime 比。
     final int? localAt = _localProgressAtOnOpen;
     if (_localMovedSinceSync() &&
         localAt != null &&
         lastUpdateMs != null &&
-        lastUpdateMs <
-            localAt - kAudiobookshelfClockSkewTolerance.inMilliseconds) {
+        DateTime.fromMillisecondsSinceEpoch(lastUpdateMs).isBefore(
+          DateTime.fromMillisecondsSinceEpoch(
+            localAt,
+          ).subtract(kAudiobookshelfClockSkewTolerance),
+        )) {
       return;
     }
     await _jumpTo(serverSeconds);

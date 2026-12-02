@@ -1,41 +1,43 @@
-/// 「在途 seek 的目标」与「最佳已知位置」的类型标记（`fushi_seek_landing_guess` 认它们）。
+/// 在途 seek 的目标（架构重构 H4）。
 ///
-/// seek 落没落地只听播放后端的回报（`SeekTracker`，架构重构 H4）。在途 seek 的目标
-/// 只用来**发出 seek** 与**在途期间对外报位置**，不能拿来和位置做算术 / 比较去猜
-/// 「到没到」（「位置 >= 目标 − 容差」「|位置 − 目标| < k」「位置 == 目标」）。
+/// seek 落没落地只听播放后端的回报（`SeekTracker`）。在途 seek 的目标只用来**发出
+/// seek** 与**在途期间对外报位置**，不能拿来和位置做算术 / 比较去猜「到没到」
+/// （「位置 >= 目标 − 容差」「|位置 − 目标| < k」「位置 == 目标」）。
 ///
-/// 凡是把在途 seek 的目标投影出来的声明——`SeekRequest.targetMs`、
-/// `SeekTracker.inFlightTargetMs`、有声书 `AudioSeekInFlight.fileIndex` /
-/// `positionMs`——都带 [seekTarget]。规则**只认标记**：读到带标记声明的值（经局部
-/// 变量 / 私有形参 / pattern 解构 / 字段缓存流动的也算）做加减 / 比较一律报出；不沿
-/// 未标记的函数 / getter 的返回值展开，也不从返回表达式的形状推断它算不算目标。
+/// 这条边界写在类型里：在途目标是 [SeekTargetMs]，不是 `int`。它没有算术、没有
+/// 比较、不实现 `Comparable`、相等是对象身份（与任何 `int` 都不相等），也没有隐式
+/// 取值——`pos >= target - 300`、`pos.compareTo(target)`、
+/// `Duration(milliseconds: target)` 在编译期就写不出来。
 ///
-/// 因此返回值读了目标的函数 / 方法 / getter（含扩展成员、存进变量 / 字段的闭包、
-/// 返回闭包的工厂——标记写在外层声明上）必须
-/// 自己声明是什么，否则在声明处报（`fushi_seek_target_projection`；它管挂了插件的全部
-/// 包，不限播放路径——投影放在哪个文件都一样要标）：
-/// - 返回的就是目标（投影 / 改个名字露出去）→ 标 [seekTarget]，使用点照常按目标查；
-/// - 「目标或实时位置二选一」的最佳已知位置（`inFlightTargetMs ?? positionMs`：
-///   显示、相对 seek 的基准、A-B 端点按它算）→ 标 [bestKnownPosition]，它是位置不是
-///   目标，使用点不按目标查。标了 [bestKnownPosition] 的返回值必须有非目标的来源
-///   （运行期的实时位置兜底；`?? -1` / `?? 0` 这类常量是哨兵、不算兜底），来源全是
-///   目标的会被认成标错、要求改标 [seekTarget]。
+/// 需要普通 `int` 的只有两处，都经受控出口：
+/// - 「目标或实时位置二选一」的最佳已知位置（显示、相对 seek 的基准、A-B 端点、
+///   落库）由 `SeekTracker` 的 `reconcile` / `peek` / `bestKnownPosition` 产出，它们
+///   是普通 `int`、是位置而不是目标；
+/// - 真要拿目标本身的数（`SeekTracker` 实现上面那几个出口、有声书协调器报
+///   `effectivePosition`、测试替身模拟后端落在目标上）只能读 [issuedPosition]。
+///   Dart 管不住「谁能调这个 getter」，这是类型表达不了的剩余部分：
+///   `fushi_seek_target_unwrap`（fushi_lints）在挂了插件的全部包里逐文件登记每一处
+///   读，新增一处就红。
 ///
-/// 只是标记，与设计系统 / 运行期行为无关。
+/// 只是值类型，与设计系统 / 运行期行为无关。
 library;
 
-/// [seekTarget] 的类型；不对外构造。
-final class SeekTarget {
-  const SeekTarget._();
+/// 一次在途 seek 的目标：文件下标（单文件媒体为 0）与文件内毫秒（原始播放轴）。
+///
+/// 见本库说明：不可与 `int` 混算，取数只经 [issuedPosition]。
+final class SeekTargetMs {
+  const SeekTargetMs(int positionMs, {int fileIndex = 0})
+    : _positionMs = positionMs,
+      _fileIndex = fileIndex;
+
+  final int _fileIndex;
+  final int _positionMs;
+
+  /// 这次 seek 发往的位置。受控出口：每一处读都登记在
+  /// `fushi_seek_target_unwrap` 的账上（见本库说明），拿它和位置比就是猜落地。
+  ({int fileIndex, int positionMs}) get issuedPosition =>
+      (fileIndex: _fileIndex, positionMs: _positionMs);
+
+  @override
+  String toString() => 'SeekTargetMs($_fileIndex:$_positionMs)';
 }
-
-/// 标在「在途 seek 的目标」字段 / getter / 方法上，见本库说明。
-const SeekTarget seekTarget = SeekTarget._();
-
-/// [bestKnownPosition] 的类型；不对外构造。
-final class BestKnownPosition {
-  const BestKnownPosition._();
-}
-
-/// 标在「在途目标或实时位置二选一」的最佳已知位置 getter / 方法上，见本库说明。
-const BestKnownPosition bestKnownPosition = BestKnownPosition._();
