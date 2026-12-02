@@ -148,6 +148,22 @@ final Set<String> kScanMangaCarrierExtensions = <String>{
     if (extension != '.mokuro') extension.substring(1),
 };
 
+/// 一次来源扫描在开扫前就被拒（落库的媒体类型不认识或本宿主没接、来源的传输协议不在该种类
+/// 的白名单里——如网络视频来源走 FTP，读不了区间）。
+///
+/// 这是来源配置 / 落库数据的运行期状态，不是编程错误：[SourceLibraryScanner] 的整次扫描错误
+/// 边界（`on Exception`）把它记进来源的 `lastScanError`；宿主装配缺口（种类登记成已接却没给
+/// 扫描器）仍是 [StateError]，照常上抛。app 经 `source_library_scanner.dart` 的 re-export 拿到
+/// 同一个类型。
+final class SourceScanRejectedException implements Exception {
+  const SourceScanRejectedException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'SourceScanRejectedException: $message';
+}
+
 /// One pending book item: EPUB path + optional same-stem sidecar subtitle/audio.
 ///
 /// TODO-946：当 EPUB 旁有同名字幕**且**有同名音频时，[subtitlePath] / [audioPaths]
@@ -2073,17 +2089,15 @@ class SourceLibraryScanner {
     final _KindScanOutcome out = _KindScanOutcome();
     try {
       if (kind == null || !kind.isHostedOn(_host.host)) {
-        throw ArgumentError.value(
-          source.mediaKind,
-          'mediaKind',
-          'Unsupported media kind for scan on this host '
-              '(expected ${SourceLibraryKind.hostedOn(_host.host).map((SourceLibraryKind k) => k.dbValue).join(' | ')})',
+        throw SourceScanRejectedException(
+          'Unsupported media kind for scan on this host: ${source.mediaKind} '
+          '(expected ${SourceLibraryKind.hostedOn(_host.host).map((SourceLibraryKind k) => k.dbValue).join(' | ')})',
         );
       }
       // 传输白名单取自种类登记：视频网络来源支持 SFTP、WebDAV 与 AList/OpenList，按流
       // 媒体书原地入库播放（FTP 读不了区间、拖不了进度条）；有声书只收本地。
       if (!kind.allowsTransport(source.transport)) {
-        throw StateError(
+        throw SourceScanRejectedException(
           'Sources of kind ${kind.dbValue} support '
           '${<String>['local', ...kind.networkTransports].join('/')} only',
         );
@@ -2176,7 +2190,9 @@ class SourceLibraryScanner {
         ),
         out,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
+      // 只收运行期失败（含开扫前被拒的 [SourceScanRejectedException]）；编程错误（Error）
+      // 照常上抛，不记成 lastScanError 后吞掉。
       // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
       if (e is DatabaseWorkCancelledException) rethrow;
       scanError = e.toString();
