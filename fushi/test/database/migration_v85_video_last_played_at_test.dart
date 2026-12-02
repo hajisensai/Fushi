@@ -74,18 +74,17 @@ CREATE TABLE video_watch_statistics (
   rawDb.execute('PRAGMA user_version = 84');
 }
 
-/// 回填的时刻：v183 起进度在 `video_progress`（第 3 批 H1，`last_played_at` 搬成
-/// `position_at`，0 = 时刻未知），v85 回填的值随整条阶梯走到那里。
+/// 回填的时刻：v183 起进度在 `video_progress`（第 3 批 H1，`last_played_at` 原样搬成
+/// `played_at`），v85 回填的值随整条阶梯走到那里。
 Future<int?> _lastPlayedAt(FushiDatabase db, String uid) async {
   final QueryRow row = await db
       .customSelect(
-        'SELECT position_at FROM video_progress WHERE video_uid = ? '
+        'SELECT played_at FROM video_progress WHERE video_uid = ? '
         'AND episode_index = 0',
         variables: <Variable<Object>>[Variable<String>(uid)],
       )
       .getSingle();
-  final int at = row.read<int>('position_at');
-  return at == 0 ? null : at;
+  return row.readNullable<int>('played_at');
 }
 
 void main() {

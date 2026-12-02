@@ -77,7 +77,9 @@ PlaybackPositionKind? playbackPositionKindOfDimension(String dimension) =>
 ///
 /// 时间戳纪律：host 端 PUT 仍是防御性的「严格较新时间戳者胜」，所以 [pushLocal]
 /// 在本端时间戳不新于 host 时把它抬到 `host + 1`，并把这个戳写回本端（视频是
-/// `video_progress.position_at`，有声书是 `_at_` pref），位置不变。
+/// `video_progress.position_at`，有声书是 `_at_` pref），位置不变。视频只改戳、不动
+/// `video_progress.played_at`：那一列是「这一集是什么时候看的」，抬戳不是一次观看，
+/// 写进去会污染合集续播锚点（BUG-1542，[_restampLocalIfUnchanged]）。
 ///
 /// 基线按 host 分槽（BUG-4434）：一个实例一生只绑一台 host（[bind]），基线读写都落
 /// 那台 host 的存储维度，host 读写都钉住它（[InterconnectHostPin]）；会话中途换了
@@ -462,10 +464,7 @@ class InterconnectPlaybackPositionSync {
     if (hostTs != local.updatedAtMs) {
       // 比较后写入（BUG-3537）：PUT 期间本端断点若已被改写，抬戳作废，本端留着
       // 更新的那份，下一轮照常再推；host 已确认停在 [agreed]，基线照记。
-      await _writeLocalIfUnchanged(key, (
-        positionMs: local.positionMs,
-        updatedAtMs: hostTs,
-      ), expected: local);
+      await _restampLocalIfUnchanged(key, hostTs, expected: local);
     }
     await recordBaseline(key, agreed.positionMs);
     return (status: LivePushStatus.confirmed, agreed: agreed);
@@ -638,9 +637,29 @@ class InterconnectPlaybackPositionSync {
     ),
   };
 
+  /// 本端只抬戳（位置不变）：仅当本端时间戳仍是判定时读到的 [expected] 才写（BUG-3537）。
+  /// 视频走 [VideoProgressStore.restampPositionIfUnchanged]，只改断点戳、不动播放时刻
+  /// （抬戳不是一次观看，BUG-1542）；有声书没有播放时刻，就是写回同一位置 + 新戳。
+  Future<bool> _restampLocalIfUnchanged(
+    String key,
+    int newAt, {
+    required PlaybackPosition expected,
+  }) => switch (kind) {
+    PlaybackPositionKind.video =>
+      VideoProgressStore.of(_db).restampPositionIfUnchanged(
+        VideoProgressKey(key),
+        expectedAt: expected.updatedAtMs,
+        newAt: newAt,
+      ),
+    PlaybackPositionKind.audiobook => _writeLocalIfUnchanged(key, (
+      positionMs: expected.positionMs,
+      updatedAtMs: newAt,
+    ), expected: expected),
+  };
+
   /// 本端落地的唯一写口：仅当本端时间戳仍是判定时读到的 [expected] 才写（重读与
   /// 写入同一事务，BUG-3537）。视频落 `video_progress`（[VideoProgressStore]，书架
-  /// 视频与流式视频同一行，戳用**对端的**时刻而不是 now，BUG-1542）；有声书落
+  /// 视频与流式视频同一行，戳与播放时刻用**对端的**时刻而不是 now，BUG-1542）；有声书落
   /// `audiobook_pos_` 键对。
   Future<bool> _writeLocalIfUnchanged(
     String key,

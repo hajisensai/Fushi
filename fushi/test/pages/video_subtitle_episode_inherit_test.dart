@@ -139,13 +139,10 @@ void main() {
             ),
           ),
         );
-        // 「看过」= 留下了断点：视图只在有断点时投影 lastPlayedAt（BUG-1542）。
-        final int? playedAt = uid == 'ep1' ? ep1PlayedAt : null;
         await seedVideoProgress(
           db,
           uid,
-          positionMs: playedAt == null ? 0 : 60000,
-          playedAt: playedAt,
+          playedAt: uid == 'ep1' ? ep1PlayedAt : null,
         );
         await db.upsertCollectionItemAt(
           id,

@@ -20,8 +20,7 @@ SELECT
   vb.embedded_subtitle_track,
   vb.cover_path,
   COALESCE(vp.position_ms, 0) AS last_position_ms,
-  CASE WHEN vp.position_ms > 0 AND vp.position_at > 0
-    THEN vp.position_at END AS last_played_at,
+  vp.played_at AS last_played_at,
   vb.imported_at,
   vb.local_added_at,
   vb.playlist_json,

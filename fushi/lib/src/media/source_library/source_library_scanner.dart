@@ -3866,15 +3866,13 @@ class SourceLibraryScanner {
     required VideoBookRow live,
     required List<MediaCollectionItemRow> collectionItems,
   }) async {
-    // 进度按进度表自己的 LWW 并过去（断点：较新的戳胜；看完标记：较新的标记戳胜）。
+    // 进度按进度表自己的 LWW 并过去（断点：较新的戳胜，连同它的播放时刻；看完标记：
+    // 较新的标记戳胜）。
     final VideoProgressStore progress = VideoProgressStore.of(_db);
     final VideoProgress staleProgress = await progress.read(
       VideoProgressKey(stale.bookUid),
     );
-    await progress.mergePosition(
-      VideoProgressKey(live.bookUid),
-      staleProgress.position,
-    );
+    await progress.mergeFrom(VideoProgressKey(live.bookUid), staleProgress);
     if (live.completedAt == null && staleProgress.completedAt != null) {
       await progress.mergeCompleted(
         live.bookUid,

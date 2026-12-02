@@ -225,6 +225,93 @@ void main() {
     );
   });
 
+  test('标记正在看的一集已看 → 续播推进到下一集，不退回这一集', () async {
+    final FushiDatabase db = openDb();
+    final List<String> uids = await seedCollection(db, count: 4);
+    final VideoProgressStore store = VideoProgressStore(db, clock: () => 9000);
+
+    // 第 1 集早就看完；第 2 集刚看到 1 分钟。
+    await store.putPosition(
+      VideoProgressKey(uids[0]),
+      positionMs: 1400000,
+      at: 1000,
+    );
+    await store.markCompleted(uids[0], at: 1100);
+    await store.putPosition(
+      VideoProgressKey(uids[1]),
+      positionMs: 60000,
+      at: 5000,
+    );
+    expect(await resumeIndex(db, uids), 1);
+
+    // 用户把第 2 集标成已看：断点归零、盖新戳，但「最近播放的是第 2 集」不变。
+    await store.setWatched(<String>[uids[1]], watched: true);
+    final VideoBookRow marked = (await db.getVideoBookByBookUid(uids[1]))!;
+    expect(marked.lastPositionMs, 0);
+    expect(marked.completedAt, isNotNull);
+    expect(
+      marked.lastPlayedAt,
+      5000,
+      reason: '标记不是一次观看，播放时刻不动（v182 setVideoBooksWatched 同口径）',
+    );
+    expect(
+      await resumeIndex(db, uids),
+      2,
+      reason: '锚点仍是刚标成已看的第 2 集，它已看完 → 推进到第 3 集（BUG-1542）',
+    );
+
+    // 撤销（取消已看并恢复断点）：锚点还在第 2 集，续播回到它。
+    await store.restoreWatchState((
+      videoUid: uids[1],
+      completedAt: null,
+      positionMs: 60000,
+    ));
+    expect((await db.getVideoBookByBookUid(uids[1]))!.lastPlayedAt, 5000);
+    expect(await resumeIndex(db, uids), 1);
+  });
+
+  test('互联抬戳只改断点戳，不动播放时刻（续播锚点不被拽走）', () async {
+    final FushiDatabase db = openDb();
+    final List<String> uids = await seedCollection(db, count: 3);
+    final VideoProgressStore store = VideoProgressStore.of(db);
+    await store.putPosition(
+      VideoProgressKey(uids[0]),
+      positionMs: 600000,
+      at: 1000,
+    );
+    await store.putPosition(
+      VideoProgressKey(uids[1]),
+      positionMs: 30000,
+      at: 2000,
+    );
+    expect(await resumeIndex(db, uids), 1);
+
+    // 第 1 集上报后对齐到 host 写后的戳（host + 1，远大于第 2 集的播放时刻）。
+    expect(
+      await store.restampPositionIfUnchanged(
+        VideoProgressKey(uids[0]),
+        expectedAt: 1000,
+        newAt: 9000001,
+      ),
+      isTrue,
+    );
+    final VideoBookRow bumped = (await db.getVideoBookByBookUid(uids[0]))!;
+    expect(bumped.lastPositionMs, 600000);
+    expect(bumped.lastPlayedAt, 1000, reason: '抬戳不是一次观看（BUG-1542）');
+    expect((await store.read(VideoProgressKey(uids[0]))).positionAt, 9000001);
+    expect(await resumeIndex(db, uids), 1, reason: '锚点仍是真正最近播放的第 2 集');
+
+    // 前置条件不符（戳已被改写）就不写。
+    expect(
+      await store.restampPositionIfUnchanged(
+        VideoProgressKey(uids[0]),
+        expectedAt: 1000,
+        newAt: 9999999,
+      ),
+      isFalse,
+    );
+  });
+
   test('整个合集从没播过 → 从第 0 集开始', () async {
     final FushiDatabase db = openDb();
     final List<String> uids = await seedCollection(db, count: 4);

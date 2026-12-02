@@ -44,7 +44,6 @@ import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';
 import 'music_video_match_cache_tables.dart';
-import 'video_book_entries_view.dart';
 import '../prefs/pref_key.dart';
 import '../prefs/prefs_core.dart';
 import 'pref_codec.dart';
@@ -4076,7 +4075,8 @@ class FushiDatabase extends _$FushiDatabase
       await _ensureStatIndexes();
       // v183：受管文件触发器 + 全部 v183 段记为完成（新库没有存量可搬）。
       await completeV183OnCreate(this, m);
-      // v183 H1：本地视频行插入即带 `(book_uid, 0)` 进度行（视图内连接的前提）。
+      // v183 H1：本地视频行插入即带 `(book_uid, 0)` 进度行。插入触发器只是写口便利，
+      // 视图 `video_book_entries` 左连接进度表、不依赖它。
       await createVideoProgressRowTrigger(m);
     },
     beforeOpen: (details) async {

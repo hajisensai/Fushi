@@ -3,12 +3,16 @@
 /// 输入是 182 的形状，一个事务：
 ///
 /// 1. 本地行：每个 `video_books` 行一条 `(book_uid, 0)` ← `last_position_ms`、
-///    `position_at = last_played_at ?? 0`、`completed_at`（drift `DateTimeColumn` 存的
-///    Unix 秒，换成毫秒；看完标记的戳取看完时刻）。没有进度的行也建零值行：视图
-///    `video_book_entries` 内连接靠它。
+///    `position_at = last_played_at ?? 0`、`played_at = last_played_at`（原样，含断点
+///    已归零的「标记过已看」行：合集续播锚点靠它，BUG-1542）、`completed_at`（drift
+///    `DateTimeColumn` 存的 Unix 秒，换成毫秒；看完标记的戳取看完时刻）。没有进度的行也
+///    建零值行：插入触发器只是写口便利，视图 `video_book_entries` 左连接、不依赖它，这里
+///    补齐只为与新装库同形。
 /// 2. `video_remote_position_<uid>[#ep<n>]` 与 `_at_` → `(uid, n)` 的断点，按 `position_at`
 ///    LWW（严格较新者胜，平局保留先到的：第 1 步的本机行 > `preferences` > 各 Profile 快照
-///    按 id 升序）。
+///    按 id 升序）。本地行的 `played_at` 不随断点胜者变（v182 `last_played_at` 只在
+///    本机播放 / 对端断点落进行里时才写，偏好键上的戳可能只是互联抬戳）；没有库行的远端
+///    条目在 v182 里「最近看过」就是断点戳，`played_at` 取胜出断点的戳（> 0 时）。
 /// 3. `video_remote_completed_<uid>` / `_at_` → `completed_at`（值 0 = 未看完）/
 ///    `completed_stamp_at`，与第 1 步行上的看完标记按戳合并（同一平局规则）。
 /// 4. `video_duration_ms_<uid>` → `(uid, 0).duration_ms`（`preferences` 优先，其次各
@@ -24,32 +28,25 @@ library;
 
 import 'package:drift/drift.dart';
 
+import '../../../prefs/pref_key.dart';
 import '../../database.dart';
 import '../../pref_codec.dart';
 import '../../video_book_entries_view.dart';
+import 'retired_pref_families.dart';
 import 'segment.dart';
 
-/// 断点键族前缀（含 `_at_` 戳键）。
-const String kV182VideoPositionPrefix = 'video_remote_position_';
+/// 断点戳键族前缀（[kV182VideoPositionPrefix] 族内的 `_at_` 戳键）。
+const String kV182VideoPositionAtPrefix = '${kV182VideoPositionPrefix}at_';
 
-/// 断点戳键族前缀。
-const String kV182VideoPositionAtPrefix = 'video_remote_position_at_';
+/// 看完标记戳键族前缀（[kV182VideoCompletedPrefix] 族内的 `_at_` 戳键）。
+const String kV182VideoCompletedAtPrefix = '${kV182VideoCompletedPrefix}at_';
 
-/// 看完标记键族前缀（含 `_at_` 戳键）。
-const String kV182VideoCompletedPrefix = 'video_remote_completed_';
-
-/// 看完标记戳键族前缀。
-const String kV182VideoCompletedAtPrefix = 'video_remote_completed_at_';
-
-/// 片长键族前缀。
-const String kV182VideoDurationPrefix = 'video_duration_ms_';
-
-/// 本段搬走并删除的全部键族前缀。
-const List<String> kH1RetiredPrefixes = <String>[
-  kV182VideoPositionPrefix,
-  kV182VideoCompletedPrefix,
-  kV182VideoDurationPrefix,
-];
+/// 本段搬走并删除的全部键族前缀：[kV183RetiredPrefKeyFamilies] 里搬去
+/// `video_progress` 的那几族（唯一登记源）。
+final List<String> kH1RetiredPrefixes = List<String>.unmodifiable(<String>[
+  for (final PrefKeyFamily<Object?> family in kV183RetiredPrefKeyFamilies)
+    if (family.retiredMovedTo == kV183VideoProgressTable) family.prefix,
+]);
 
 /// `video_books` 里被删的三列。
 const List<String> kH1DroppedVideoBookColumns = <String>[
@@ -74,6 +71,11 @@ final class _Stamped {
 /// 合并中的一行。
 final class _Row {
   _Stamped? position;
+
+  /// 本地行的 v182 `last_played_at`（只有本地行有；见库文档第 1、2 步）。
+  int? localPlayedAt;
+
+  bool isLocal = false;
   _Stamped? completed;
   int? durationMs;
 }
@@ -108,11 +110,10 @@ Future<void> runH1Progress(V183SegmentContext ctx) async {
       )
       .get();
   for (final QueryRow r in local) {
-    final _Row row = rowFor(r.read<String>('book_uid'), 0);
-    row.position = _Stamped(
-      r.read<int>('last_position_ms'),
-      r.readNullable<int>('last_played_at') ?? 0,
-    );
+    final _Row row = rowFor(r.read<String>('book_uid'), 0)..isLocal = true;
+    final int? playedAt = r.readNullable<int>('last_played_at');
+    row.localPlayedAt = playedAt != null && playedAt > 0 ? playedAt : null;
+    row.position = _Stamped(r.read<int>('last_position_ms'), playedAt ?? 0);
     final int? completedSec = r.readNullable<int>('completed_at');
     if (completedSec != null) {
       final int completedMs = completedSec * 1000;
@@ -195,17 +196,15 @@ Future<void> runH1Progress(V183SegmentContext ctx) async {
     }
   }
 
-  // 写表：本地行无条件写（视图内连接的前提），远端键只写带信息的。
-  final Set<String> localUids = <String>{
-    for (final QueryRow r in local) r.read<String>('book_uid'),
-  };
+  // 写表：本地行无条件写（与新装库的插入触发器同形；视图左连接不依赖它），远端键只写
+  // 带信息的。
   int written = 0;
   for (final MapEntry<(String, int), _Row> e in rows.entries) {
     final (String uid, int ep) = e.key;
     final _Row row = e.value;
     final _Stamped position = row.position ?? const _Stamped(0, 0);
     final _Stamped? completed = row.completed;
-    final bool isLocalRow = ep == 0 && localUids.contains(uid);
+    final bool isLocalRow = row.isLocal;
     if (!isLocalRow &&
         position.value <= 0 &&
         position.at <= 0 &&
@@ -215,13 +214,14 @@ Future<void> runH1Progress(V183SegmentContext ctx) async {
     }
     await db.customStatement(
       'INSERT OR IGNORE INTO video_progress (video_uid, episode_index, '
-      'position_ms, position_at, duration_ms, completed_at, completed_stamp_at) '
-      'VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'position_ms, position_at, played_at, duration_ms, completed_at, '
+      'completed_stamp_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       <Object?>[
         uid,
         ep,
         position.value < 0 ? 0 : position.value,
         position.at < 0 ? 0 : position.at,
+        isLocalRow ? row.localPlayedAt : (position.at > 0 ? position.at : null),
         row.durationMs,
         completed == null || completed.value <= 0 ? null : completed.value,
         completed == null || completed.at < 0 ? 0 : completed.at,

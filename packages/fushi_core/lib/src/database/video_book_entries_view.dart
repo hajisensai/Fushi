@@ -12,10 +12,9 @@
 ///
 /// 投影列（名字沿用 v182 的 `video_books` 列，读者不改口径）：
 /// - `last_position_ms` = `COALESCE(position_ms, 0)`；
-/// - `last_played_at` = 有断点（`position_ms > 0`）且时刻已知（`position_at > 0`）时的
-///   `position_at`，否则 NULL。`position_at` 同时是 LWW 戳：清除进度 / 标记已看会把
-///   位置归零并盖新戳，那不是「这一集是什么时候看的」，归零的位置不留观看痕迹（合集
-///   续播锚点，BUG-1542）；
+/// - `last_played_at` = `played_at`（这一集最近一次被播放的时刻，合集续播锚点，
+///   BUG-1542）。不从 `position_at` 推：那是断点的 LWW 戳，标记已看 / 未看、互联抬戳都会
+///   改它，「何时看的」与「两份断点谁新」是两件事，各存一列；
 /// - `completed_at` = `completed_at`（毫秒）按 drift `DateTime` 的秒口径投影；
 /// - `duration_ms` = 本机播放器记下的真实片长。
 library;

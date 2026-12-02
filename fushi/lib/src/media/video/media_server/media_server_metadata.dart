@@ -479,14 +479,17 @@ Future<void> importMediaServerProgress(
     final int serverAt = item.lastPlayedAtMs;
     final VideoProgressKey key = VideoProgressKey(row.bookUid);
     if (item.played) {
+      // 服务器的最近播放较新：断点归零并记下那次播放的时刻（播放时刻随断点落地，合集
+      // 续播锚点认它）；再补看完标记（标记不动播放时刻）。
+      if (serverAt > 0) {
+        await store.mergePosition(key, (positionMs: 0, updatedAtMs: serverAt));
+      }
       if (row.completedAt == null) {
         await store.setWatched(
           <String>[row.bookUid],
           watched: true,
           at: serverAt > 0 ? serverAt : null,
         );
-      } else if (serverAt > 0) {
-        await store.mergePosition(key, (positionMs: 0, updatedAtMs: serverAt));
       }
       continue;
     }

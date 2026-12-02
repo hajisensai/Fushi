@@ -1,6 +1,5 @@
 // T1 finding F1: one link for a video collection that holds more than one
 // season was saved and then never sent anything, silently.
-import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/tracking/page/tracking_page_data.dart';

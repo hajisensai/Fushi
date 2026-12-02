@@ -3491,21 +3491,23 @@ mixin _FushiDbVideoDomain
               .get()) {
         buffer
           ..write(row.videoUid)
-          ..write('')
+          ..write('\u0001')
           ..write(row.episodeIndex)
-          ..write('')
+          ..write('\u0001')
           ..write(row.positionMs)
-          ..write('')
+          ..write('\u0001')
           ..write(row.positionAt)
-          ..write('')
+          ..write('\u0001')
+          ..write(row.playedAt)
+          ..write('\u0001')
           ..write(row.durationMs)
-          ..write('')
+          ..write('\u0001')
           ..write(row.completedAt)
-          ..write('')
+          ..write('\u0001')
           ..write(row.completedStampAt)
-          ..write('');
+          ..write('\u0002');
       }
-      buffer.write('');
+      buffer.write('\u0003');
       final JoinedSelectStatement<$VideoBooksTable, VideoBookRecord> books =
           selectOnly(videoBooks)
             ..addColumns(<Expression<Object>>[
@@ -3519,11 +3521,11 @@ mixin _FushiDbVideoDomain
       for (final TypedResult row in await books.get()) {
         buffer
           ..write(row.read(videoBooks.bookUid))
-          ..write('')
+          ..write('\u0001')
           ..write(row.read(videoBooks.currentEpisode))
-          ..write('')
+          ..write('\u0001')
           ..write(row.read(videoBooks.playlistJson)?.hashCode)
-          ..write('');
+          ..write('\u0002');
       }
       return buffer.toString();
     }

@@ -294,7 +294,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
     }
   }
 
-  /// 按断点时刻找最近看过的一集。键与播放页合集模式的落盘同式：
+  /// 按最近播放时刻（`video_progress.played_at`）找最近看过的一集。键与播放页合集模式的落盘同式：
   /// `(成员 id, 0)`（见 `_VideoFushiPageState._remoteEpisodeIdentity`）。
   Future<void> _reloadResumeIndex() async {
     final AnimeSourceVideoClient? client = _client;
@@ -309,7 +309,7 @@ class _AnimeSourceDetailPageState extends ConsumerState<AnimeSourceDetailPage> {
     int bestAt = 0;
     for (int index = 0; index < members.length; index++) {
       final VideoProgress? p = progress[VideoProgressKey(members[index].id)];
-      final int atMs = p == null || p.positionMs <= 0 ? 0 : p.positionAt;
+      final int atMs = p?.playedAt ?? 0;
       if (atMs > bestAt) {
         bestAt = atMs;
         best = index;

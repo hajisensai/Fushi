@@ -144,6 +144,39 @@ void main() {
     expect(tie.positionAt, 50);
   });
 
+  test('播放时刻随断点胜者走：备份里「标记已看」的断点胜出时带它自己的播放时刻', () async {
+    final String src = await buildSrcDb((FushiDatabase db) async {
+      await addVideo(db, 'v-mark', 'https://example.com/mark.m3u8');
+      final VideoProgressStore store = VideoProgressStore(
+        db,
+        clock: () => 5000,
+      );
+      await store.putPosition(
+        const VideoProgressKey('v-mark'),
+        positionMs: 60000,
+        at: 1000,
+      );
+      // 标记已看：断点归零盖戳 5000，播放时刻仍是 1000。
+      await store.setWatched(<String>['v-mark'], watched: true);
+    });
+    final FushiDatabase target = await buildTarget((FushiDatabase db) async {
+      await addVideo(db, 'v-mark', 'https://example.com/mark.m3u8');
+      await VideoProgressStore.of(db).putPosition(
+        const VideoProgressKey('v-mark'),
+        positionMs: 300,
+        at: 2000,
+      );
+    });
+
+    await merge(target, src);
+
+    final VideoProgress p = await progressOf(target, 'v-mark');
+    expect(p.positionMs, 0);
+    expect(p.positionAt, 5000);
+    expect(p.playedAt, 1000, reason: '断点胜出连同它的播放时刻一起落，不拿戳冒充播放时刻');
+    expect((await target.getVideoBookByBookUid('v-mark'))!.lastPlayedAt, 1000);
+  });
+
   test('远端条目的进度照并；没落到本机的本地视频不留孤儿进度', () async {
     final String src = await buildSrcDb((FushiDatabase db) async {
       // 本地文件没随备份来：视频行不落，进度也不落。

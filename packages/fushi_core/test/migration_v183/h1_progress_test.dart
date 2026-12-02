@@ -14,6 +14,7 @@ import 'support/fixture_db.dart';
 typedef _Progress = ({
   int positionMs,
   int positionAt,
+  int? playedAt,
   int? durationMs,
   int? completedAt,
   int completedStampAt,
@@ -27,6 +28,7 @@ Map<(String, int), _Progress> _readProgress(sqlite3.Database db) =>
         (r['video_uid'] as String, r['episode_index'] as int): (
           positionMs: r['position_ms'] as int,
           positionAt: r['position_at'] as int,
+          playedAt: r['played_at'] as int?,
           durationMs: r['duration_ms'] as int?,
           completedAt: r['completed_at'] as int?,
           completedStampAt: r['completed_stamp_at'] as int,
@@ -51,11 +53,13 @@ void main() {
       _readProgress,
     );
 
-    // 本机行 3600000@…600000 被 preferences 里更新的 3700000@…650000 盖过；看完时刻
-    // 由 drift 的秒口径换成毫秒，戳取看完时刻。
+    // 本机行 3600000@…600000 被 preferences 里更新的 3700000@…650000 盖过；播放时刻
+    // 仍是本机行的 last_played_at（偏好键上的戳可能只是互联抬戳，v182 的行列不随它
+    // 变）；看完时刻由 drift 的秒口径换成毫秒，戳取看完时刻。
     expect(rows[('v-win-local', 0)], (
       positionMs: 3700000,
       positionAt: 1764000650000,
+      playedAt: 1764000600000,
       durationMs: null,
       completedAt: 1764000600000,
       completedStampAt: 1764000600000,
@@ -63,17 +67,22 @@ void main() {
     // 平局（同戳 …700000）保留先到的本机行 45000，不让 preferences 的 1000 顶替。
     expect(rows[('v-src-playlist', 0)]?.positionMs, 45000);
     expect(rows[('v-src-playlist', 0)]?.positionAt, 1764000700000);
-    // 没有戳的本机断点原样搬（戳 0 = 时刻未知）。
+    expect(rows[('v-src-playlist', 0)]?.playedAt, 1764000700000);
+    // 没有戳的本机断点原样搬（戳 0 = 时刻未知，没有播放时刻）。
     expect(rows[('v-src-ep', 0)]?.positionMs, 90000);
     expect(rows[('v-src-ep', 0)]?.positionAt, 0);
+    expect(rows[('v-src-ep', 0)]?.playedAt, isNull);
     expect(rows[('v-http', 0)]?.positionMs, 15000);
     expect(rows[('v-http', 0)]?.positionAt, 1764000800000);
+    expect(rows[('v-http', 0)]?.playedAt, 1764000800000);
 
     // 远端视频（本机没有行）：preferences 300000@…350000、Profile 1 290000@…340000、
-    // Profile 2 310000@…400000 → Profile 2 最新。看完镜像与片长来自 preferences。
+    // Profile 2 310000@…400000 → Profile 2 最新（没有库行的远端条目：播放时刻取胜出
+    // 断点的戳）。看完镜像与片长来自 preferences。
     expect(rows[('r-remote1', 0)], (
       positionMs: 310000,
       positionAt: 1764000400000,
+      playedAt: 1764000400000,
       durationMs: 1440000,
       completedAt: 1764000370000,
       completedStampAt: 1764000370000,
@@ -85,6 +94,7 @@ void main() {
     expect(rows[('r-remote2', 0)], (
       positionMs: 0,
       positionAt: 0,
+      playedAt: null,
       durationMs: null,
       completedAt: null,
       completedStampAt: 1764000380000,
@@ -117,7 +127,7 @@ void main() {
           )
           .single;
       expect(local['last_position_ms'], 3700000);
-      expect(local['last_played_at'], 1764000650000);
+      expect(local['last_played_at'], 1764000600000);
       // 视图把毫秒投影回 drift DateTime 的秒口径。
       expect(local['completed_at'], 1764000600);
       final sqlite3.Row nested = db
@@ -126,9 +136,52 @@ void main() {
             "WHERE book_uid = 'v-src-nested'",
           )
           .single;
-      // 没有断点的行不留观看时刻。
+      // 没看过的行没有观看时刻。
       expect(nested['last_position_ms'], 0);
       expect(nested['last_played_at'], isNull);
+    });
+  });
+
+  test('v182 标记过已看的一集（断点已归零、带 last_played_at）升级后锚点还在', () async {
+    // v182 `setVideoBooksWatched` 只写 completed_at 并把断点归零，last_played_at 不动：
+    // 合集续播锚点仍是这一集，它已看完，于是推进到下一集（BUG-1542）。升级后视图的
+    // last_played_at 必须原样保留，不能因断点为 0 丢掉。
+    final Directory own = Directory.systemTemp.createTempSync(
+      'fushi_h1_marked_',
+    );
+    addTearDown(() => deleteTempDir(own));
+    final String path = materializeFixture(ReleaseFixture.v182, own);
+    final sqlite3.Database raw = sqlite3.sqlite3.open(path);
+    try {
+      raw.execute(
+        "INSERT INTO video_books (book_uid, title, video_path, language, "
+        "last_position_ms, last_played_at, imported_at, local_added_at, "
+        "current_episode, delay_ms, completed_at) VALUES ('v-marked', "
+        "'Marked', 'D:/v/marked.mkv', 'ja', 0, 1764000500000, 1764000000000, "
+        "1764000000000, 0, 0, 1764000550)",
+      );
+    } finally {
+      raw.close();
+    }
+    await openWithCurrentCode(own);
+    readDatabase(path, (sqlite3.Database db) {
+      expect(_readProgress(db)[('v-marked', 0)], (
+        positionMs: 0,
+        positionAt: 1764000500000,
+        playedAt: 1764000500000,
+        durationMs: null,
+        completedAt: 1764000550000,
+        completedStampAt: 1764000550000,
+      ));
+      final sqlite3.Row view = db
+          .select(
+            'SELECT last_position_ms, last_played_at, completed_at FROM '
+            "video_book_entries WHERE book_uid = 'v-marked'",
+          )
+          .single;
+      expect(view['last_position_ms'], 0);
+      expect(view['last_played_at'], 1764000500000);
+      expect(view['completed_at'], 1764000550);
     });
   });
 
@@ -198,6 +251,7 @@ void main() {
       expect(rows[('h1-new', 0)], (
         positionMs: 0,
         positionAt: 0,
+        playedAt: null,
         durationMs: null,
         completedAt: null,
         completedStampAt: 0,

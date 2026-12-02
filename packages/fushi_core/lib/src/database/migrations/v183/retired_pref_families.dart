@@ -16,6 +16,18 @@ library;
 
 import '../../../prefs/pref_key.dart';
 
+/// H1：视频断点键族前缀（含 `_at_` 戳键与 `#ep<n>` 按集键）。
+const String kV182VideoPositionPrefix = 'video_remote_position_';
+
+/// H1：视频看完标记键族前缀（含 `_at_` 戳键）。
+const String kV182VideoCompletedPrefix = 'video_remote_completed_';
+
+/// H1：视频片长键族前缀。
+const String kV182VideoDurationPrefix = 'video_duration_ms_';
+
+/// H1 搬去的表（[kV183RetiredPrefKeyFamilies] 里这几族的 `movedTo`）。
+const String kV183VideoProgressTable = 'video_progress';
+
 /// 已退役的偏好键族（见库文档）。P0 落地时为空，各项 PR 追加。
 final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
     List<PrefKeyFamily<Object?>>.unmodifiable(<PrefKeyFamily<Object?>>[
@@ -23,16 +35,16 @@ final List<PrefKeyFamily<Object?>> kV183RetiredPrefKeyFamilies =
       // `_at_` 戳键（`video_remote_position_at_` / `video_remote_completed_at_`）与
       // 按集键（`#ep<n>`）。
       PrefKeyFamily.retired(
-        prefix: 'video_remote_position_',
-        movedTo: 'video_progress',
+        prefix: kV182VideoPositionPrefix,
+        movedTo: kV183VideoProgressTable,
       ),
       PrefKeyFamily.retired(
-        prefix: 'video_remote_completed_',
-        movedTo: 'video_progress',
+        prefix: kV182VideoCompletedPrefix,
+        movedTo: kV183VideoProgressTable,
       ),
       PrefKeyFamily.retired(
-        prefix: 'video_duration_ms_',
-        movedTo: 'video_progress',
+        prefix: kV182VideoDurationPrefix,
+        movedTo: kV183VideoProgressTable,
       ),
     ]);
 

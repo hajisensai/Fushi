@@ -113,13 +113,7 @@ void main() {
         videoPath: Value<String>(path),
       ),
     );
-    // 「最近看过」= 留下了断点的时刻：视图只在有断点时投影 lastPlayedAt（BUG-1542）。
-    await seedVideoProgress(
-      db,
-      uid,
-      positionMs: lastPlayedAt == null ? 0 : 60000,
-      playedAt: lastPlayedAt,
-    );
+    await seedVideoProgress(db, uid, playedAt: lastPlayedAt);
   }
 
   setUp(() async {

@@ -1,7 +1,7 @@
 /// 视频进度的唯一读写口（第 3 批 H1，设计 §3.6）。
 ///
-/// 真相在 `video_progress`（`(video_uid, episode_index)` 一行：断点 + LWW 戳、片长、看完
-/// 标记 + 它的 LWW 戳）。本地视频与远端视频同一命名空间：本地 = `video_books.book_uid`，
+/// 真相在 `video_progress`（`(video_uid, episode_index)` 一行：断点 + LWW 戳、最近播放
+/// 时刻、片长、看完标记 + 它的 LWW 戳）。本地视频与远端视频同一命名空间：本地 = `video_books.book_uid`，
 /// 远端 = `RemoteVideoInfo.id`；本地合集成员各自是独立 uid，集号恒 0，只有 host 播放列表
 /// 的非首集才带集号。
 ///
@@ -53,6 +53,7 @@ final class VideoProgress {
   VideoProgress._empty(this.key)
     : positionMs = 0,
       positionAt = 0,
+      playedAt = null,
       durationMs = null,
       completedAt = null,
       completedStampAt = 0;
@@ -61,6 +62,7 @@ final class VideoProgress {
     : key = VideoProgressKey(row.videoUid, episodeIndex: row.episodeIndex),
       positionMs = row.positionMs,
       positionAt = row.positionAt,
+      playedAt = row.playedAt,
       durationMs = row.durationMs,
       completedAt = row.completedAt,
       completedStampAt = row.completedStampAt;
@@ -71,8 +73,13 @@ final class VideoProgress {
   /// 断点（毫秒）。
   final int positionMs;
 
-  /// 断点的 LWW 戳（毫秒）；0 = 时刻未知 / 从没记过。
+  /// 断点的 LWW 戳（毫秒）；0 = 时刻未知 / 从没记过。只用来比「两份断点谁新」：标记
+  /// 已看 / 未看、清除进度、互联抬戳都会改它，它不是观看时刻（[playedAt]）。
   final int positionAt;
+
+  /// 这一集最近一次被播放的时刻（毫秒）；null = 没有观看痕迹。合集续播锚点、「最近
+  /// 看过」排序读它（BUG-1542）。
+  final int? playedAt;
 
   /// 本机播放器记下的真实片长（毫秒）；未知为 null。
   final int? durationMs;
@@ -92,8 +99,8 @@ final class VideoProgress {
 
   @override
   String toString() =>
-      'VideoProgress($key, $positionMs@$positionAt, duration=$durationMs, '
-      'completed=$completedAt@$completedStampAt)';
+      'VideoProgress($key, $positionMs@$positionAt, played=$playedAt, '
+      'duration=$durationMs, completed=$completedAt@$completedStampAt)';
 }
 
 /// 一次播放写入来自哪类后端（[ProgressPolicy] 按它取门槛）。
@@ -260,7 +267,8 @@ class VideoProgressStore {
       for (final VideoProgressRow r in await q.get()) {
         b.write(
           '${r.videoUid}\u0001${r.episodeIndex}\u0001${r.positionMs}\u0001'
-          '${r.positionAt}\u0001${r.durationMs}\u0001${r.completedAt}\u0001'
+          '${r.positionAt}\u0001${r.playedAt}\u0001${r.durationMs}\u0001'
+          '${r.completedAt}\u0001'
           '${r.completedStampAt}\u0002',
         );
       }
@@ -302,7 +310,7 @@ class VideoProgressStore {
   // ── 播放写入 ─────────────────────────────────────────────────────────
 
   /// 播放器的断点写入（每秒一拍 / 退出 flush）。门槛按 [source]
-  /// （[ProgressPolicy]）；戳 = 现在。[durationMs] 是播放器此刻知道的片长（文件事实，
+  /// （[ProgressPolicy]）；戳与播放时刻都 = 现在。[durationMs] 是播放器此刻知道的片长（文件事实，
   /// 变了才写）。同一条目的写入合并：在途时新值只顶替待写值，一个事务落位置 + 片长，
   /// 表级通知一次。返回这一拍盖的戳（被门槛挡下为 null）：调用方把同一拍上报给对端时
   /// 用它，本机断点与上报的戳一致。
@@ -360,6 +368,7 @@ class VideoProgressStore {
           VideoProgressRecordsCompanion(
             positionMs: Value<int>(w.positionMs),
             positionAt: Value<int>(w.at),
+            playedAt: Value<int?>(w.at),
             durationMs: w.durationMs == null || held?.durationMs == w.durationMs
                 ? const Value<int?>.absent()
                 : Value<int?>(w.durationMs),
@@ -384,7 +393,10 @@ class VideoProgressStore {
         );
       });
 
-  /// 原盘导入等「已知断点与时刻」的直写（[at] 是断点留下的时刻，不是现在）。
+  /// 一个「在 [at] 时刻播放留下的断点」的直写：原盘导入、对端 / 媒体服务器的断点落地
+  /// （[at] 是断点留下的那个时刻，不是现在——传 now 会把对方三天前看的冒充成本机刚看
+  /// 的，钉死合集续播锚点，BUG-1542）。戳与播放时刻都 = [at]；[at] 为 0（时刻未知）时
+  /// 不留播放时刻。
   Future<void> putPosition(
     VideoProgressKey key, {
     required int positionMs,
@@ -394,6 +406,7 @@ class VideoProgressStore {
     VideoProgressRecordsCompanion(
       positionMs: Value<int>(positionMs < 0 ? 0 : positionMs),
       positionAt: Value<int>(at < 0 ? 0 : at),
+      playedAt: Value<int?>(at > 0 ? at : null),
     ),
   );
 
@@ -418,6 +431,49 @@ class VideoProgressStore {
     await putPosition(key, positionMs: next.positionMs, at: next.updatedAtMs);
     return true;
   });
+
+  /// 只把断点的 LWW 戳从 [expectedAt] 改成 [newAt]（位置与播放时刻不动），断点戳已不是
+  /// [expectedAt] 就不写（读与写同一事务，BUG-3537）。互联上报后对齐 host 写后的戳
+  /// 用：抬戳不是一次观看，不能动播放时刻（BUG-1542）。返回是否写了。
+  Future<bool> restampPositionIfUnchanged(
+    VideoProgressKey key, {
+    required int expectedAt,
+    required int newAt,
+  }) => _db.transaction(() async {
+    final VideoProgressRow? held = await _row(key);
+    if ((held?.positionAt ?? 0) != expectedAt) return false;
+    await _upsert(
+      key,
+      VideoProgressRecordsCompanion(
+        positionAt: Value<int>(newAt < 0 ? 0 : newAt),
+      ),
+    );
+    return true;
+  });
+
+  /// 本机另一条进度（同一视频换了行：重复行合并）按断点 LWW 并进 [key]：[source] 的
+  /// 断点胜出（严格较新；平局取较大位置）就连同它的播放时刻一起落——那是本机自己的
+  /// 观看历史，播放时刻原样带过来，不拿戳冒充。
+  Future<void> mergeFrom(VideoProgressKey key, VideoProgress source) =>
+      _db.transaction(() async {
+        final VideoProgress held = await read(key);
+        final VideoPositionStamp winner = newestVideoPosition(
+          held.position,
+          source.position,
+        );
+        if (winner == held.position) return;
+        final bool sourceNewer = source.positionAt > held.positionAt;
+        await _upsert(
+          key,
+          VideoProgressRecordsCompanion(
+            positionMs: Value<int>(winner.positionMs),
+            positionAt: Value<int>(winner.updatedAtMs),
+            playedAt: sourceNewer
+                ? Value<int?>(source.playedAt)
+                : const Value<int?>.absent(),
+          ),
+        );
+      });
 
   /// 对端的断点按 LWW 落到本机（严格较新者胜，平局取较大位置——与
   /// `resolvePositionLww` 同口径）。返回落地后的值。
@@ -478,7 +534,9 @@ class VideoProgressStore {
 
   /// 手动「标记已看 / 未看」（视频库卡菜单、合集详情页、CLI / AI 操作共用的唯一写入
   /// 口）：看完标记按 [watched] 写（已看过的再标已看保留原完成时刻），断点归零；两者都
-  /// 盖戳 = 现在，同步时作为一次本机写入推给对端，对端的旧值不会被灌回来。
+  /// 盖戳 = 现在，同步时作为一次本机写入推给对端，对端的旧值不会被灌回来。播放时刻
+  /// 不动：标记不是一次观看，「最近播放的是这一集」仍成立——标记正在看的一集已看后，
+  /// 合集续播锚点还在它身上、推进到下一集（BUG-1542）。
   ///
   /// 断点必须一起收：已打勾但断点停在中途会被判成「重看到一半」，「下一集」不推进。
   /// 返回写前状态（撤销用，[restoreWatchState]）与看完标记真变了的条数。
@@ -522,7 +580,7 @@ class VideoProgressStore {
   }
 
   /// 原样恢复一条的「看完标记 + 断点」（撤销 [setWatched]）。恢复本身是一次新的本机
-  /// 写入，戳 = 现在。
+  /// 写入，戳 = 现在；播放时刻 [setWatched] 没动，这里也不动。
   Future<void> restoreWatchState(VideoWatchState state, {int? at}) {
     final int now = at ?? _clock();
     return _upsert(
@@ -536,8 +594,10 @@ class VideoProgressStore {
     );
   }
 
-  /// 清除观看进度（卡菜单「清除观看进度」）：断点归零、看完标记清掉，都盖戳 = 现在
-  /// ——同步时这是一次本机写入，对端的旧进度不会被灌回来。片长是文件事实，保留。
+  /// 清除观看进度（卡菜单「清除观看进度」）：断点归零、看完标记与播放时刻清掉（三者
+  /// 合起来才是「这一集有没有看过的痕迹」，只清位置会让合集续播锚点照样钉在这一集，
+  /// BUG-1542），戳都 = 现在——同步时这是一次本机写入，对端的旧进度不会被灌回来。片长
+  /// 是文件事实，保留。
   /// 只动整条视频（集号 0）；不动观看时长统计（那是「看了多久」的历史，不是进度）。
   Future<void> clear(String videoUid, {int? at}) {
     final int now = at ?? _clock();
@@ -546,6 +606,7 @@ class VideoProgressStore {
       VideoProgressRecordsCompanion(
         positionMs: const Value<int>(0),
         positionAt: Value<int>(now),
+        playedAt: const Value<int?>(null),
         completedAt: const Value<int?>(null),
         completedStampAt: Value<int>(now),
       ),

@@ -2269,6 +2269,17 @@ class $VideoProgressRecordsTable extends VideoProgressRecords
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _playedAtMeta = const VerificationMeta(
+    'playedAt',
+  );
+  @override
+  late final GeneratedColumn<int> playedAt = GeneratedColumn<int>(
+    'played_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _durationMsMeta = const VerificationMeta(
     'durationMs',
   );
@@ -2309,6 +2320,7 @@ class $VideoProgressRecordsTable extends VideoProgressRecords
     episodeIndex,
     positionMs,
     positionAt,
+    playedAt,
     durationMs,
     completedAt,
     completedStampAt,
@@ -2352,6 +2364,12 @@ class $VideoProgressRecordsTable extends VideoProgressRecords
       context.handle(
         _positionAtMeta,
         positionAt.isAcceptableOrUnknown(data['position_at']!, _positionAtMeta),
+      );
+    }
+    if (data.containsKey('played_at')) {
+      context.handle(
+        _playedAtMeta,
+        playedAt.isAcceptableOrUnknown(data['played_at']!, _playedAtMeta),
       );
     }
     if (data.containsKey('duration_ms')) {
@@ -2403,6 +2421,10 @@ class $VideoProgressRecordsTable extends VideoProgressRecords
         DriftSqlType.int,
         data['${effectivePrefix}position_at'],
       )!,
+      playedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}played_at'],
+      ),
       durationMs: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}duration_ms'],
@@ -2435,8 +2457,14 @@ class VideoProgressRow extends DataClass
   /// 断点（毫秒）。
   final int positionMs;
 
-  /// 断点的 LWW 戳（毫秒）；0 = 时刻未知。
+  /// 断点的 LWW 戳（毫秒）；0 = 时刻未知。只管「两份断点谁新」：标记已看 / 清除进度 /
+  /// 互联抬戳都会动它，它不是观看时刻（[playedAt]）。
   final int positionAt;
+
+  /// 这一集最近一次被播放的时刻（毫秒）；NULL = 没有观看痕迹。本机播放 = 当时；对端 /
+  /// 媒体服务器 / 导入落地的断点 = 它留下时的那个时刻。标记已看 / 未看、互联抬戳不动它
+  /// （v182 `video_books.last_played_at` 的语义，合集续播锚点，BUG-1542）；清除进度清掉。
+  final int? playedAt;
 
   /// 片长（毫秒）；未知为 NULL。
   final int? durationMs;
@@ -2451,6 +2479,7 @@ class VideoProgressRow extends DataClass
     required this.episodeIndex,
     required this.positionMs,
     required this.positionAt,
+    this.playedAt,
     this.durationMs,
     this.completedAt,
     required this.completedStampAt,
@@ -2462,6 +2491,9 @@ class VideoProgressRow extends DataClass
     map['episode_index'] = Variable<int>(episodeIndex);
     map['position_ms'] = Variable<int>(positionMs);
     map['position_at'] = Variable<int>(positionAt);
+    if (!nullToAbsent || playedAt != null) {
+      map['played_at'] = Variable<int>(playedAt);
+    }
     if (!nullToAbsent || durationMs != null) {
       map['duration_ms'] = Variable<int>(durationMs);
     }
@@ -2478,6 +2510,9 @@ class VideoProgressRow extends DataClass
       episodeIndex: Value(episodeIndex),
       positionMs: Value(positionMs),
       positionAt: Value(positionAt),
+      playedAt: playedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(playedAt),
       durationMs: durationMs == null && nullToAbsent
           ? const Value.absent()
           : Value(durationMs),
@@ -2498,6 +2533,7 @@ class VideoProgressRow extends DataClass
       episodeIndex: serializer.fromJson<int>(json['episodeIndex']),
       positionMs: serializer.fromJson<int>(json['positionMs']),
       positionAt: serializer.fromJson<int>(json['positionAt']),
+      playedAt: serializer.fromJson<int?>(json['playedAt']),
       durationMs: serializer.fromJson<int?>(json['durationMs']),
       completedAt: serializer.fromJson<int?>(json['completedAt']),
       completedStampAt: serializer.fromJson<int>(json['completedStampAt']),
@@ -2511,6 +2547,7 @@ class VideoProgressRow extends DataClass
       'episodeIndex': serializer.toJson<int>(episodeIndex),
       'positionMs': serializer.toJson<int>(positionMs),
       'positionAt': serializer.toJson<int>(positionAt),
+      'playedAt': serializer.toJson<int?>(playedAt),
       'durationMs': serializer.toJson<int?>(durationMs),
       'completedAt': serializer.toJson<int?>(completedAt),
       'completedStampAt': serializer.toJson<int>(completedStampAt),
@@ -2522,6 +2559,7 @@ class VideoProgressRow extends DataClass
     int? episodeIndex,
     int? positionMs,
     int? positionAt,
+    Value<int?> playedAt = const Value.absent(),
     Value<int?> durationMs = const Value.absent(),
     Value<int?> completedAt = const Value.absent(),
     int? completedStampAt,
@@ -2530,6 +2568,7 @@ class VideoProgressRow extends DataClass
     episodeIndex: episodeIndex ?? this.episodeIndex,
     positionMs: positionMs ?? this.positionMs,
     positionAt: positionAt ?? this.positionAt,
+    playedAt: playedAt.present ? playedAt.value : this.playedAt,
     durationMs: durationMs.present ? durationMs.value : this.durationMs,
     completedAt: completedAt.present ? completedAt.value : this.completedAt,
     completedStampAt: completedStampAt ?? this.completedStampAt,
@@ -2546,6 +2585,7 @@ class VideoProgressRow extends DataClass
       positionAt: data.positionAt.present
           ? data.positionAt.value
           : this.positionAt,
+      playedAt: data.playedAt.present ? data.playedAt.value : this.playedAt,
       durationMs: data.durationMs.present
           ? data.durationMs.value
           : this.durationMs,
@@ -2565,6 +2605,7 @@ class VideoProgressRow extends DataClass
           ..write('episodeIndex: $episodeIndex, ')
           ..write('positionMs: $positionMs, ')
           ..write('positionAt: $positionAt, ')
+          ..write('playedAt: $playedAt, ')
           ..write('durationMs: $durationMs, ')
           ..write('completedAt: $completedAt, ')
           ..write('completedStampAt: $completedStampAt')
@@ -2578,6 +2619,7 @@ class VideoProgressRow extends DataClass
     episodeIndex,
     positionMs,
     positionAt,
+    playedAt,
     durationMs,
     completedAt,
     completedStampAt,
@@ -2590,6 +2632,7 @@ class VideoProgressRow extends DataClass
           other.episodeIndex == this.episodeIndex &&
           other.positionMs == this.positionMs &&
           other.positionAt == this.positionAt &&
+          other.playedAt == this.playedAt &&
           other.durationMs == this.durationMs &&
           other.completedAt == this.completedAt &&
           other.completedStampAt == this.completedStampAt);
@@ -2600,6 +2643,7 @@ class VideoProgressRecordsCompanion extends UpdateCompanion<VideoProgressRow> {
   final Value<int> episodeIndex;
   final Value<int> positionMs;
   final Value<int> positionAt;
+  final Value<int?> playedAt;
   final Value<int?> durationMs;
   final Value<int?> completedAt;
   final Value<int> completedStampAt;
@@ -2609,6 +2653,7 @@ class VideoProgressRecordsCompanion extends UpdateCompanion<VideoProgressRow> {
     this.episodeIndex = const Value.absent(),
     this.positionMs = const Value.absent(),
     this.positionAt = const Value.absent(),
+    this.playedAt = const Value.absent(),
     this.durationMs = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.completedStampAt = const Value.absent(),
@@ -2619,6 +2664,7 @@ class VideoProgressRecordsCompanion extends UpdateCompanion<VideoProgressRow> {
     this.episodeIndex = const Value.absent(),
     this.positionMs = const Value.absent(),
     this.positionAt = const Value.absent(),
+    this.playedAt = const Value.absent(),
     this.durationMs = const Value.absent(),
     this.completedAt = const Value.absent(),
     this.completedStampAt = const Value.absent(),
@@ -2629,6 +2675,7 @@ class VideoProgressRecordsCompanion extends UpdateCompanion<VideoProgressRow> {
     Expression<int>? episodeIndex,
     Expression<int>? positionMs,
     Expression<int>? positionAt,
+    Expression<int>? playedAt,
     Expression<int>? durationMs,
     Expression<int>? completedAt,
     Expression<int>? completedStampAt,
@@ -2639,6 +2686,7 @@ class VideoProgressRecordsCompanion extends UpdateCompanion<VideoProgressRow> {
       if (episodeIndex != null) 'episode_index': episodeIndex,
       if (positionMs != null) 'position_ms': positionMs,
       if (positionAt != null) 'position_at': positionAt,
+      if (playedAt != null) 'played_at': playedAt,
       if (durationMs != null) 'duration_ms': durationMs,
       if (completedAt != null) 'completed_at': completedAt,
       if (completedStampAt != null) 'completed_stamp_at': completedStampAt,
@@ -2651,6 +2699,7 @@ class VideoProgressRecordsCompanion extends UpdateCompanion<VideoProgressRow> {
     Value<int>? episodeIndex,
     Value<int>? positionMs,
     Value<int>? positionAt,
+    Value<int?>? playedAt,
     Value<int?>? durationMs,
     Value<int?>? completedAt,
     Value<int>? completedStampAt,
@@ -2661,6 +2710,7 @@ class VideoProgressRecordsCompanion extends UpdateCompanion<VideoProgressRow> {
       episodeIndex: episodeIndex ?? this.episodeIndex,
       positionMs: positionMs ?? this.positionMs,
       positionAt: positionAt ?? this.positionAt,
+      playedAt: playedAt ?? this.playedAt,
       durationMs: durationMs ?? this.durationMs,
       completedAt: completedAt ?? this.completedAt,
       completedStampAt: completedStampAt ?? this.completedStampAt,
@@ -2682,6 +2732,9 @@ class VideoProgressRecordsCompanion extends UpdateCompanion<VideoProgressRow> {
     }
     if (positionAt.present) {
       map['position_at'] = Variable<int>(positionAt.value);
+    }
+    if (playedAt.present) {
+      map['played_at'] = Variable<int>(playedAt.value);
     }
     if (durationMs.present) {
       map['duration_ms'] = Variable<int>(durationMs.value);
@@ -2705,6 +2758,7 @@ class VideoProgressRecordsCompanion extends UpdateCompanion<VideoProgressRow> {
           ..write('episodeIndex: $episodeIndex, ')
           ..write('positionMs: $positionMs, ')
           ..write('positionAt: $positionAt, ')
+          ..write('playedAt: $playedAt, ')
           ..write('durationMs: $durationMs, ')
           ..write('completedAt: $completedAt, ')
           ..write('completedStampAt: $completedStampAt, ')
@@ -3019,7 +3073,7 @@ class VideoBookEntries extends ViewInfo<VideoBookEntries, VideoBookRow>
   @override
   Map<SqlDialect, String> get createViewStatements => {
     SqlDialect.sqlite:
-        'CREATE VIEW video_book_entries AS SELECT vb.video_grouping_mode, vb.book_uid, vb.title, vb.video_path, vb.language, vb.subtitle_source, vb.secondary_subtitle_source, vb.subtitle_format, vb.embedded_subtitle_track, vb.cover_path, COALESCE(vp.position_ms, 0) AS last_position_ms, CASE WHEN vp.position_ms > 0 AND vp.position_at > 0 THEN vp.position_at END AS last_played_at, vb.imported_at, vb.local_added_at, vb.playlist_json, vb.current_episode, vb.audio_track_id, vb.delay_ms, vb.secondary_delay_ms, CAST(vp.completed_at / 1000 AS INT) AS completed_at, vb.source_id, vb.stream_spec_json, vp.duration_ms AS duration_ms FROM video_books AS vb LEFT JOIN video_progress AS vp ON vp.video_uid = vb.book_uid AND vp.episode_index = 0',
+        'CREATE VIEW video_book_entries AS SELECT vb.video_grouping_mode, vb.book_uid, vb.title, vb.video_path, vb.language, vb.subtitle_source, vb.secondary_subtitle_source, vb.subtitle_format, vb.embedded_subtitle_track, vb.cover_path, COALESCE(vp.position_ms, 0) AS last_position_ms, vp.played_at AS last_played_at, vb.imported_at, vb.local_added_at, vb.playlist_json, vb.current_episode, vb.audio_track_id, vb.delay_ms, vb.secondary_delay_ms, CAST(vp.completed_at / 1000 AS INT) AS completed_at, vb.source_id, vb.stream_spec_json, vp.duration_ms AS duration_ms FROM video_books AS vb LEFT JOIN video_progress AS vp ON vp.video_uid = vb.book_uid AND vp.episode_index = 0',
   };
   @override
   VideoBookEntries get asDslTable => this;
@@ -103292,6 +103346,7 @@ typedef $$VideoProgressRecordsTableCreateCompanionBuilder =
       Value<int> episodeIndex,
       Value<int> positionMs,
       Value<int> positionAt,
+      Value<int?> playedAt,
       Value<int?> durationMs,
       Value<int?> completedAt,
       Value<int> completedStampAt,
@@ -103303,6 +103358,7 @@ typedef $$VideoProgressRecordsTableUpdateCompanionBuilder =
       Value<int> episodeIndex,
       Value<int> positionMs,
       Value<int> positionAt,
+      Value<int?> playedAt,
       Value<int?> durationMs,
       Value<int?> completedAt,
       Value<int> completedStampAt,
@@ -103335,6 +103391,11 @@ class $$VideoProgressRecordsTableFilterComposer
 
   ColumnFilters<int> get positionAt => $composableBuilder(
     column: $table.positionAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get playedAt => $composableBuilder(
+    column: $table.playedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -103383,6 +103444,11 @@ class $$VideoProgressRecordsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get playedAt => $composableBuilder(
+    column: $table.playedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get durationMs => $composableBuilder(
     column: $table.durationMs,
     builder: (column) => ColumnOrderings(column),
@@ -103425,6 +103491,9 @@ class $$VideoProgressRecordsTableAnnotationComposer
     column: $table.positionAt,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get playedAt =>
+      $composableBuilder(column: $table.playedAt, builder: (column) => column);
 
   GeneratedColumn<int> get durationMs => $composableBuilder(
     column: $table.durationMs,
@@ -103489,6 +103558,7 @@ class $$VideoProgressRecordsTableTableManager
                 Value<int> episodeIndex = const Value.absent(),
                 Value<int> positionMs = const Value.absent(),
                 Value<int> positionAt = const Value.absent(),
+                Value<int?> playedAt = const Value.absent(),
                 Value<int?> durationMs = const Value.absent(),
                 Value<int?> completedAt = const Value.absent(),
                 Value<int> completedStampAt = const Value.absent(),
@@ -103498,6 +103568,7 @@ class $$VideoProgressRecordsTableTableManager
                 episodeIndex: episodeIndex,
                 positionMs: positionMs,
                 positionAt: positionAt,
+                playedAt: playedAt,
                 durationMs: durationMs,
                 completedAt: completedAt,
                 completedStampAt: completedStampAt,
@@ -103509,6 +103580,7 @@ class $$VideoProgressRecordsTableTableManager
                 Value<int> episodeIndex = const Value.absent(),
                 Value<int> positionMs = const Value.absent(),
                 Value<int> positionAt = const Value.absent(),
+                Value<int?> playedAt = const Value.absent(),
                 Value<int?> durationMs = const Value.absent(),
                 Value<int?> completedAt = const Value.absent(),
                 Value<int> completedStampAt = const Value.absent(),
@@ -103518,6 +103590,7 @@ class $$VideoProgressRecordsTableTableManager
                 episodeIndex: episodeIndex,
                 positionMs: positionMs,
                 positionAt: positionAt,
+                playedAt: playedAt,
                 durationMs: durationMs,
                 completedAt: completedAt,
                 completedStampAt: completedStampAt,

@@ -318,7 +318,7 @@ void main() {
   });
 
   group('InterconnectPlaybackPositionSync', () {
-    test('视频 pushLocal：时间戳抬到 host+1，断点位置不动', () async {
+    test('视频 pushLocal：时间戳抬到 host+1，断点位置与播放时刻不动', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
       await _seedLocalVideoRow(
@@ -353,11 +353,11 @@ void main() {
         reason: 'host 端严格较新者胜，戳不抬就会被丢弃',
       );
       expect(await testVideoPositionAt(db, 'v1'), 5001);
-      // 第 3 批 H1：`position_at` 既是 LWW 戳又是「何时看的」（设计 §3.6 只有这一个
-      // 戳），视图的 lastPlayedAt 随抬戳一起变；位置本身不动。
+      // 抬戳只改断点的 LWW 戳（`position_at`），播放时刻（`played_at`，视图的
+      // lastPlayedAt）不动：抬戳不是一次观看，不能污染续播锚点（BUG-1542）。
       final VideoBookRow row = (await db.getVideoBookByBookUid('v1'))!;
       expect(row.lastPositionMs, 800000);
-      expect(row.lastPlayedAt, 5001);
+      expect(row.lastPlayedAt, 1000, reason: '抬戳不是一次观看，不能污染续播锚点（BUG-1542）');
       expect(await sync.baseline('v1'), 800000);
     });
 
