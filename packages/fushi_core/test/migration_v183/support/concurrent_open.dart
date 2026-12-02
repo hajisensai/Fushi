@@ -2,6 +2,7 @@
 // （`open_db_process.dart`）共用的协议：子进程的一行输出、开库结果的分类。
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show V183UpgradeBusyException;
 import 'package:path/path.dart' as p;
 
 import 'fixture_db.dart';
@@ -54,5 +55,6 @@ Future<String> openAndClassify(Directory dir, OpenRole role) async {
 /// 并发升级时后到一方允许得到的类型化失败：按**真实类型**判，不按类型名或消息字符串——
 /// 后者会把包着它的 `DriftRemoteException`（或任何消息里恰好带这个词的异常）一起放过。
 /// 开库方拿到的异常就是生产调用方拿到的那个（[openWithCurrentCode] 不拆包），所以生产
-/// 开库拦截器没把它还原成类型时这里照样红。P0 落地该异常类型前没有允许的失败。
-bool isTypedConcurrentUpgradeFailure(Object e) => false;
+/// 开库拦截器没把它还原成类型时这里照样红。唯一允许的失败是 P0 的
+/// [V183UpgradeBusyException]（另一进程持有升级锁）。
+bool isTypedConcurrentUpgradeFailure(Object e) => e is V183UpgradeBusyException;
