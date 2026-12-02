@@ -16,6 +16,7 @@ import '../anki_remote_media_http.dart';
 import '../base_anki_repository.dart';
 import '../ankiconnect/ankiconnect_repository.dart';
 import '../lapis_note_type.dart';
+import 'ankidroid_apps.dart';
 
 class AnkiRepository extends BaseAnkiRepository {
   AnkiRepository({super.settingsStore});
@@ -80,6 +81,29 @@ class AnkiRepository extends BaseAnkiRepository {
       return false;
     }
   }
+
+  /// 这台设备上装着的 AnkiDroid API 应用与用户的选择（「Anki 应用」设置行）。
+  /// 选择由 native 持有（`AnkiDroidTarget`），每次都当场取；非 Android 回 [AnkiDroidApps.none]。
+  static Future<AnkiDroidApps> listApps() async {
+    try {
+      return AnkiDroidApps.fromChannel(
+        await _channel.invokeMethod('listAnkiApps'),
+      );
+    } on MissingPluginException {
+      return AnkiDroidApps.none;
+    }
+  }
+
+  /// 指定制卡用哪一份（[packageName] 为 `null` = 自动），返回切换后的快照。
+  /// native 只收候选表里的包名，其余抛 `ANKI_APP_UNSUPPORTED`。之后所有 provider 调用
+  /// （加卡、查重、权限、媒体）都由 native 按新选择解析；牌组 / 笔记类型属于那一份的
+  /// 收藏，调用方随后要重新 [fetchConfiguration]。
+  static Future<AnkiDroidApps> chooseApp(String? packageName) async =>
+      AnkiDroidApps.fromChannel(
+        await _channel.invokeMethod('setAnkiApp', <String, Object?>{
+          'package': packageName,
+        }),
+      );
 
   @override
   Future<AnkiSettings> loadSettings() async {
@@ -808,13 +832,33 @@ class AnkiRepository extends BaseAnkiRepository {
   }
 
   /// AnkiDroid 的 `findDuplicateNotes` 按笔记类型在**整库**查（没有卡组维度，见
-  /// [isDuplicate] 上方说明），所以作用域只有笔记类型。
+  /// [isDuplicate] 上方说明），所以作用域是「哪一份应用的收藏 + 笔记类型」。
+  ///
+  /// 应用身份必须进作用域：官方 AnkiDroid、并行版、kuma3 Anki 各有各的收藏，同名笔记
+  /// 类型里的词并不相同；不分开时切换「Anki 应用」后离线 ✓ 会答出另一份收藏的结果。
+  /// 官方主包沿用改名前的键 `ankidroid|model:<名>`（磁盘上已有的缓存文件名由它派生，
+  /// 存量持久化名冻结），其余带上包名。没有任何一份可用时没有收藏可言，回 `null`。
   @override
   Future<String?> minedCacheScope() async {
     final AnkiNoteType? noteType = (await loadSettings()).selectedNoteType;
     if (noteType == null) return null;
-    return 'ankidroid|model:${noteType.name}';
+    final String? app;
+    try {
+      app = await _channel.invokeMethod<String>('activeAnkiApp');
+    } on PlatformException catch (e, stack) {
+      // 分不清是哪一份的收藏时不能挑一个作用域硬答（会答出别的收藏的 ✓）：回
+      // 「本后端此刻不支持缓存」，查重退回只用实时结果。
+      debugPrint('AnkiRepository.minedCacheScope: $e\n$stack');
+      return null;
+    }
+    if (app == null) return null;
+    if (app == _mainPackage) return 'ankidroid|model:${noteType.name}';
+    return 'ankidroid|$app|model:${noteType.name}';
   }
+
+  /// 官方 AnkiDroid 的包名（与 native `AnkiDroidTarget.MAIN_PACKAGE` 同值），只用来保留
+  /// 它在 [minedCacheScope] 里的旧键。
+  static const String _mainPackage = 'com.ichi2.anki';
 
   /// native `listFirstFields`：该笔记类型下全部笔记的第一字段原文。
   @override

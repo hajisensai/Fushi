@@ -75,12 +75,105 @@ void main() {
       expect(await repo.probeDuplicate('食べる', 'たべる'), isFalse);
     });
 
-    test('作用域只有笔记类型（AnkiDroid 判重没有卡组维度）', () async {
+    test('作用域 = 哪一份应用的收藏 + 笔记类型（AnkiDroid 判重没有卡组维度）', () async {
+      Object? active = 'com.ichi2.anki';
+      mockChannel((MethodCall call) async {
+        if (call.method == 'activeAnkiApp') {
+          if (active is PlatformException) throw active as PlatformException;
+          return active;
+        }
+        fail('unexpected channel call: ${call.method}');
+      });
+      // 官方主包沿用旧键：磁盘上已有的缓存文件名由它派生。
       expect(
         await _DroidRepo(settings).minedCacheScope(),
         'ankidroid|model:Fushi',
       );
+      // 并装的 kuma3 Anki / 并行版是另一份收藏，不能共用缓存。
+      active = 'io.github.pedrubik2000.kuma3';
+      expect(
+        await _DroidRepo(settings).minedCacheScope(),
+        'ankidroid|io.github.pedrubik2000.kuma3|model:Fushi',
+      );
+      active = 'com.ichi2.anki.e';
+      expect(
+        await _DroidRepo(settings).minedCacheScope(),
+        'ankidroid|com.ichi2.anki.e|model:Fushi',
+      );
+      // 一份都不可用、或问不出是哪一份：没有作用域，查重只用实时结果。
+      active = null;
+      expect(await _DroidRepo(settings).minedCacheScope(), isNull);
+      active = PlatformException(code: 'ANKI_PROVIDER_ERROR');
+      expect(await _DroidRepo(settings).minedCacheScope(), isNull);
       expect(await _DroidRepo(const AnkiSettings()).minedCacheScope(), isNull);
+    });
+
+    test('listApps / chooseApp：解析 native 快照，选择交给 native 持有', () async {
+      final List<MethodCall> calls = <MethodCall>[];
+      mockChannel((MethodCall call) async {
+        calls.add(call);
+        return <String, Object?>{
+          'apps': <Object?>[
+            <String, Object?>{
+              'package': 'com.ichi2.anki',
+              'label': 'AnkiDroid',
+              'granted': true,
+            },
+            <String, Object?>{
+              'package': 'io.github.pedrubik2000.kuma3',
+              'label': 'kuma3 Anki',
+              'granted': false,
+            },
+            'garbage',
+            <String, Object?>{'label': 'no package'},
+          ],
+          'preferred': call.method == 'setAnkiApp'
+              ? (call.arguments as Map<Object?, Object?>)['package']
+              : null,
+          'active': call.method == 'setAnkiApp'
+              ? (call.arguments as Map<Object?, Object?>)['package']
+              : 'com.ichi2.anki',
+        };
+      });
+      final AnkiDroidApps listed = await AnkiRepository.listApps();
+      expect(listed.apps.map((AnkiDroidApp a) => a.packageName), <String>[
+        'com.ichi2.anki',
+        'io.github.pedrubik2000.kuma3',
+      ]);
+      expect(listed.appFor('io.github.pedrubik2000.kuma3')!.granted, isFalse);
+      expect(listed.preferredPackage, isNull);
+      expect(listed.offersChoice, isTrue);
+      expect(listed.preferredUnavailable, isFalse);
+
+      final AnkiDroidApps chosen = await AnkiRepository.chooseApp(
+        'io.github.pedrubik2000.kuma3',
+      );
+      expect(calls.last.method, 'setAnkiApp');
+      expect(calls.last.arguments, <String, Object?>{
+        'package': 'io.github.pedrubik2000.kuma3',
+      });
+      expect(chosen.activePackage, 'io.github.pedrubik2000.kuma3');
+    });
+
+    test('只装一份时不出选择；指定的那份不在了仍出现并标出回退', () {
+      const AnkiDroidApp droid = AnkiDroidApp(
+        packageName: 'com.ichi2.anki',
+        label: 'AnkiDroid',
+        granted: true,
+      );
+      const AnkiDroidApps single = AnkiDroidApps(
+        apps: <AnkiDroidApp>[droid],
+        activePackage: 'com.ichi2.anki',
+      );
+      expect(single.offersChoice, isFalse);
+      const AnkiDroidApps fallback = AnkiDroidApps(
+        apps: <AnkiDroidApp>[droid],
+        preferredPackage: 'io.github.pedrubik2000.kuma3',
+        activePackage: 'com.ichi2.anki',
+      );
+      expect(fallback.preferredUnavailable, isTrue);
+      expect(fallback.offersChoice, isTrue);
+      expect(AnkiDroidApps.fromChannel(null).apps, isEmpty);
     });
 
     test('listFirstFields：按当前笔记类型请求，null 结果当失败抛出', () async {
