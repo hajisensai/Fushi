@@ -55,43 +55,48 @@ class AudiobookSessionLauncher {
     };
   }
 
-  /// EPUB / 漫画有声书。
+  /// EPUB / 漫画有声书（身份 `bk:<bookKey>`）。谁驱动会话：
   ///
-  /// - 有 `audiobooks` 行：它是播放来源，cue 与进度挂在正文 bookKey（身份的
-  ///   `progressKey`）。音频登记以它为准；它一个可播放文件都解析不到时，才用同一身份的
-  ///   配对 `srt_books` 行登记的那批文件（同一批文件的第二份登记）——音频从哪份来，身份
-  ///   都还是正文书的。以前这里退到配对行就改按 uid 身份起播：字幕不跟、进度归零
-  ///   （反馈 XDtB1kYT0C 那一类）。
-  /// - 只有配对行（书架给 EPUB 配对字幕书导入音频、旧版 audioOnly 脏行被愈合删掉后的
-  ///   状态）：配对行自己驱动，cue 与进度在它的 uid 命名空间——与它的写入口
-  ///   （`SrtBookRepository.saveCues` / `replaceAudio`）同源。
+  /// - `audiobooks` 行有可播放音频：它驱动，cue 与进度挂在正文 bookKey（身份的
+  ///   `progressKey`）。
+  /// - `audiobooks` 行带对齐字幕、但音频一个都解析不到：它仍驱动（cue / 进度还在正文
+  ///   bookKey 上），音频取同一身份配对行登记的那批文件（同一批文件的第二份登记）。以前
+  ///   这里退到配对行就改按 uid 身份起播：字幕不跟、进度归零（反馈 XDtB1kYT0C 那一类）。
+  /// - 没有 `audiobooks` 行，或只有不带对齐字幕的旧版 audioOnly 脏行且它放不出声：配对行
+  ///   自己驱动，cue 与进度在它的 uid 命名空间——与它的写入口（`SrtBookRepository.
+  ///   saveCues` / `replaceAudio`）同源。
   Future<AudiobookSessionStartRequest?> _resolveBookBound(
     AudiobookSessionRecord record, {
     required String statsMediaKey,
   }) async {
     final Audiobook? audiobook = record.audiobook;
     final SrtBook? paired = record.srtBook;
-    if (audiobook == null) {
-      if (paired == null) return null;
-      return _resolveSrtDriven(paired, statsMediaKey: statsMediaKey);
-    }
-    List<File> audioFiles = await _resolveAudioFiles(
-      audioPaths: audiobook.audioPaths,
-      audioRoot: audiobook.audioRoot,
-    );
-    if (audioFiles.isEmpty && paired != null) {
-      audioFiles = await _resolveAudioFiles(
-        audioPaths: paired.audioPaths,
-        audioRoot: paired.audioRoot,
+    if (audiobook != null) {
+      final List<File> own = await _resolveAudioFiles(
+        audioPaths: audiobook.audioPaths,
+        audioRoot: audiobook.audioRoot,
       );
+      final bool aligned =
+          audiobook.alignmentPath.isNotEmpty ||
+          audiobook.alignmentFormat.isNotEmpty;
+      final List<File> audioFiles = own.isNotEmpty || !aligned || paired == null
+          ? own
+          : await _resolveAudioFiles(
+              audioPaths: paired.audioPaths,
+              audioRoot: paired.audioRoot,
+            );
+      if (audioFiles.isNotEmpty) {
+        return _resolveAudiobook(
+          audiobook,
+          audioFiles,
+          record.identity.progressKey,
+          statsMediaKey: statsMediaKey,
+        );
+      }
+      if (aligned) return null;
     }
-    if (audioFiles.isEmpty) return null;
-    return _resolveAudiobook(
-      audiobook,
-      audioFiles,
-      record.identity.progressKey,
-      statsMediaKey: statsMediaKey,
-    );
+    if (paired == null) return null;
+    return _resolveSrtDriven(paired, statsMediaKey: statsMediaKey);
   }
 
   /// 由 `srt_books` 行驱动的会话（独立字幕书，或只有配对行的 EPUB 有声书）：cue 与进度

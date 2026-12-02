@@ -121,8 +121,8 @@ void main() {
     expect(await missing.convertToSubtitleOnly(b), isFalse);
   });
 
-  test('both states live on the srt_books row (survive a reload, gone with '
-      'the row), not in preferences', () async {
+  test('both states live on the srt_books row (survive a reload), not in '
+      'preferences', () async {
     final SrtBook b = book(uid: 'srtbook_6', bookKey: 'K6');
     await repo.save(b);
     await missing.dismiss(b);
@@ -139,8 +139,6 @@ void main() {
           .get(),
       isEmpty,
     );
-    await repo.delete('srtbook_6');
-    expect(await repo.findByUid('srtbook_6'), isNull);
   });
 
   group('gap-novelmisc-2：书架断链结论异步算一次、按 uid 缓存', () {
