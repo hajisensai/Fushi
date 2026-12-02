@@ -1775,7 +1775,11 @@ void ownTypeBuilt(SendPort port) {
 /// `ServerDictionaryHost.start` 加载失败直接抛（`NativeLibraryUnavailableError`），`available` /
 /// `unavailableReason` 与 admin / WebUI 的词典可用性契约一并删了。新增条目必须先过拍板台。
 ///
-/// 前三条是**加载失败的终点**：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
+/// `AppModel` 初始化总出口那一条（`catch 罩住 FushiDicts.loadPendingAsync`）随三条初始化入口共用唯一失败边界
+/// `_runInitialisation`（PR #4738）删掉：兜底 `try` 体现在只调本类的装载步骤，不再直接引用加载入口；规则 4 只看
+/// `try` 体里直接引用的入口、不沿普通调用方上溯（[_Entries] 只在拿句柄的声明与句柄类成员间闭包），这条盲区记在 BUG-5773。
+///
+/// 前两条是**加载失败的终点**：处理块所在的函数就是进程 / 启动链的最外层出口，失败在那里
 /// 变成用户看得见的终态（专屏、失败遮罩、非零退出码），程序没有带着「没加载上」继续跑，再往外抛只会
 /// 落到没人接的 zone。每条的理由写在表里。它们被登记而不是被规则放行：守卫认不出「这个函数是终点」，
 /// 所以由身份（规则|文件|处理块罩住的入口）逐条点名，同一个入口多一处兜底、或换一个入口，都会对不上。
@@ -1786,10 +1790,6 @@ void ownTypeBuilt(SendPort port) {
 /// 走另一条路——但「认出来、存成一个标志」在句法上与分流同形，规则 5 不为它开字样豁免，按身份登记：
 /// 同一个文件里再多一处同样的类型测试就对不上。
 const Map<String, String> _registered = <String, String>{
-  '4|fushi/lib/src/models/app_model.dart|catch 罩住 FushiDicts.loadPendingAsync':
-      '终点：AppModel.initialise 的总出口。启动链上任何失败（含原生库加载失败）都记进 _initError、'
-      '停在「初始化失败」专屏（main.dart 按 initError 渲染），_isInitialised 保持 false，app 不进入'
-      '可运行状态；它的调用方是启动流程本身，再抛没有人接',
   '4|fushi/lib/src/sync/sync_settings_schema/data_root.part.dart|catch 罩住 FushiDicts.withMappingsReleased':
       '终点：数据根迁移的失败出口。此时资源已全部关闭（_isInitialised=false），本进程无法原地恢复，'
       '任何失败都记 fatal 日志并切到要求重启的失败遮罩，返回 DataRootMigrationRunOutcome.failed；'
@@ -1808,7 +1808,7 @@ const Map<String, String> _registered = <String, String>{
 };
 
 /// [_registered] 的条数上限。只许调小。
-const int _registeredCeiling = 5;
+const int _registeredCeiling = 4;
 
 final class _AlwaysCrate {
   const _AlwaysCrate(this.name, this.dartPackage, this.artifacts);
