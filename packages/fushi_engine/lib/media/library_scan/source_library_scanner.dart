@@ -3923,11 +3923,10 @@ class SourceLibraryScanner {
   /// preserved (TODO-817 M1b TODO②).
   ///
   /// **封面不在这里抽（BUG-2569）。** 导入的契约是「把条目放进库」；封面是书架的
-  /// best-effort 增强，仓库里早有专门的增量产线做它——`HomeVideoPage`
-  /// `_maybeBackfillCovers` 扫「缺封面的本地可抽帧行」逐个补，带节流刷新、
-  /// 会话级失败账本（`CoverBackfillLedger`）与 `diagnosticOnly` 降级，并且由
-  /// `watchVideoBookUids` 流在**新行落库时**自动触发，所以本方法留空封面不会让
-  /// 任何条目漏掉。
+  /// best-effort 增强，归入库后增强队列（`library_enrichment/video_cover_enrichment.dart`，
+  /// app 与服务端各起一个 worker）：它在 `video_books` **新行落库时**对账入列「缺封面的
+  /// 本地可抽帧行」逐个补，失败连同文件签名持久记账、`diagnosticOnly` 降级，所以本方法
+  /// 留空封面不会让任何条目漏掉。
   ///
   /// 此前这里内联调 `extractVideoCover`，每个文件最坏两段 30s ffmpeg（内嵌封面 +
   /// 抽帧）、全部串行、全部裹在进程级 [VideoCoverMutationGate] 里、全部在 UI
@@ -4472,8 +4471,8 @@ class SourceLibraryScanner {
 
         // BUG-2569：清单封面同样不在扫描里抽。`extractPlaylistCover` 会**逐集重试**
         // 直到抽出一帧，每集最坏 30s，一个坏清单就能把整次扫描拖到分钟级；拆出来的
-        // 各集都是带真实路径的本地行，书架的封面补齐产线会逐个补上（那条产线本来
-        // 就是为「拆集导入只有首集有封面」写的，见 `_maybeBackfillCovers` 文档）。
+        // 各集都是带真实路径的本地行，入库后增强队列的封面作业会逐个补上（那条产线
+        // 本来就是为「拆集导入只有首集有封面」写的，见 `VideoCoverEnrichment`）。
         count++;
       }
       if (hlsStreams.isNotEmpty) {

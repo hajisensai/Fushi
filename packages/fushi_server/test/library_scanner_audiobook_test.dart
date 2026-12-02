@@ -62,11 +62,7 @@ void main() {
     );
     EpubStorage.debugBaseDirectoryOverride = null;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    scanner = LibraryScanner(
-      db: db,
-      subtitleLanguage: 'ja',
-      extractCovers: false,
-    );
+    scanner = LibraryScanner(db: db, subtitleLanguage: 'ja');
   });
 
   tearDown(() async {
@@ -171,11 +167,7 @@ void main() {
   });
 
   test('配置字幕语言留空（自动）：有声书仍按学习语言挑 .ja 字幕，不按字典序拿 .en（BUG-5465）', () async {
-    scanner = LibraryScanner(
-      db: db,
-      subtitleLanguage: '',
-      extractCovers: false,
-    );
+    scanner = LibraryScanner(db: db, subtitleLanguage: '');
     _write(p.join(root.path, 'Neko', 'neko.mp3'));
     _writeText(
       p.join(root.path, 'Neko', 'neko.en.srt'),
@@ -234,7 +226,6 @@ void main() {
         await LibraryScanner(
           db: db,
           subtitleLanguage: 'ja',
-          extractCovers: false,
           pruneForce: true,
         ).scanAll(<LibraryRootConfig>[
           LibraryRootConfig(

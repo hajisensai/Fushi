@@ -9,8 +9,9 @@
 ///   书 / 漫画的系列归组、有声书的入库与就地更新、按种类缺失策略的对账。
 /// - 服务端宿主 [ServerLibraryScanHost]：只认本地来源、没有 PDF 栅格化与音乐 / 游戏库，
 ///   缺失策略按种类登记取 `prune`（护栏取自配置 `scan_prune`）。
-/// - 扫描后：给本轮新入库的视频抽封面（[extractVideoCover]），再对本轮之后新入库的条目
-///   跑一次自动 AI 整理（配置 `ai.library_organize`）。
+/// - 扫描后：对本轮之后新入库的条目跑一次自动 AI 整理（配置 `ai.library_organize`）。
+///   新视频的封面不在扫描里抽：入库后增强队列（`library_enrichment_jobs`）由 runtime 起的
+///   worker 消费（`server_enrichment.dart`），扫描只管入库。
 ///
 /// 哪些种类能当库根取自种类登记（`SourceLibraryKind.hostedOn(LibraryHost.server)`，
 /// [kServerLibraryRootKinds]）。
@@ -31,8 +32,6 @@ import 'package:fushi_engine/media/library_scan/library_scan_host.dart';
 import 'package:fushi_engine/media/library_scan/source_library_scanner.dart';
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
-import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_cover_extractor.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_language.dart';
 import 'package:path/path.dart' as p;
@@ -172,19 +171,16 @@ class LibraryScanner {
   LibraryScanner({
     required this.db,
     required this.subtitleLanguage,
-    this.extractCovers = true,
     this.pruneMissing = true,
     this.pruneThreshold = const LibraryPruneThreshold(),
     this.pruneForce = false,
     this.organizer,
-  }) : _videos = VideoBookRepository(db);
+  });
 
   final FushiDatabase db;
 
   /// 配置 `subtitle_language`；空串 = 自动。
   final String subtitleLanguage;
-
-  final bool extractCovers;
 
   /// 扫描后是否对账回收「文件已消失」的条目（默认开）。
   ///
@@ -194,7 +190,6 @@ class LibraryScanner {
 
   /// 越过护栏阈值也照删（危险：库根整体不可达时会批量误删）。
   final bool pruneForce;
-  final VideoBookRepository _videos;
 
   /// 扫描后对本轮新入库、规则归不了组的条目跑一次自动 AI 整理（spec
   /// `docs/specs/2026-10-20-ai-library-organize-design.md` §10.2）；null = 不整理
@@ -242,9 +237,6 @@ class LibraryScanner {
       final SourceLibraryRow source = await _ensureSource(dir, root, kind);
       final SourceScanSummary result = await _engine.scan(source);
       _record(root.id, kind, result, summary);
-      if (extractCovers && result.newVideoUids.isNotEmpty) {
-        await _extractCovers(result.newVideoUids, summary);
-      }
     }
     await _organizeNewEntries(summary, scanStartedAt);
     engineLog.logDiagnostic('LibraryScanner', 'scan done: $summary');
@@ -364,24 +356,6 @@ class LibraryScanner {
     for (final String e in report.errors) {
       summary.errors.add('$rootId: prune: $e');
       engineLog.logDiagnostic('LibraryScanner.prune', '$rootId: $e');
-    }
-  }
-
-  /// 本轮新入库的视频抽一帧当封面（服务端没有 app 的封面回填服务）。
-  Future<void> _extractCovers(List<String> uids, ScanSummary summary) async {
-    for (final String uid in uids) {
-      final VideoBookRow? row = await _videos.getByBookUid(uid);
-      if (row == null || row.videoPath.isEmpty) continue;
-      try {
-        final String? cover = await extractVideoCover(
-          videoPath: row.videoPath,
-          bookUid: uid,
-        );
-        if (cover != null) await _videos.updateCover(uid, cover);
-      } catch (e, stack) {
-        summary.errors.add('${row.videoPath}: $e');
-        engineLog.log('LibraryScanner.cover', e, stack);
-      }
     }
   }
 

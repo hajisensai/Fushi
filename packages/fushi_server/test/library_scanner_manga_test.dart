@@ -111,11 +111,7 @@ void main() {
     // 测试的产物落进上一个已删除的临时目录。
     EpubStorage.debugBaseDirectoryOverride = null;
     db = FushiDatabase.forTesting(NativeDatabase.memory());
-    scanner = LibraryScanner(
-      db: db,
-      subtitleLanguage: 'ja',
-      extractCovers: false,
-    );
+    scanner = LibraryScanner(db: db, subtitleLanguage: 'ja');
   });
 
   tearDown(() async {

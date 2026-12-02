@@ -877,7 +877,6 @@ class AdminApi {
       LibraryScanner(
         db: ctx.db,
         subtitleLanguage: ctx.config.subtitleLanguage,
-        extractCovers: false,
       ).purgeRoot(library);
 
   shelf.Response _scan(Map<String, dynamic> body) {

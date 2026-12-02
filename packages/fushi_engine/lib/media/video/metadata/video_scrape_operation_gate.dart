@@ -19,6 +19,13 @@ abstract final class VideoScrapeOperationGate {
   /// 没有 await 时结论一致——门只在本 isolate 内同步变化）。
   static bool get isMaintenanceActive => _maintenanceActive;
 
+  static final StreamController<void> _maintenanceEnded =
+      StreamController<void>.broadcast();
+
+  /// maintenance 释放门时发一次：被它挡回的普通动作（入库后增强队列里返回
+  /// `EnrichmentOutcome.blocked` 的作业）据此重新认领，不靠定时重试。
+  static Stream<void> get maintenanceEnded => _maintenanceEnded.stream;
+
   static VideoScrapeOperationLease? tryEnterOperation() {
     if (_maintenanceActive) return null;
     _activeOperations++;
@@ -34,6 +41,7 @@ abstract final class VideoScrapeOperationGate {
   static void _release(bool maintenance) {
     if (maintenance) {
       _maintenanceActive = false;
+      _maintenanceEnded.add(null);
       return;
     }
     assert(_activeOperations > 0);

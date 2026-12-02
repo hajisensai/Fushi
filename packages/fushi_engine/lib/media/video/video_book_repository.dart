@@ -14,6 +14,8 @@ import 'package:fushi_engine/media/video/video_content_fingerprint.dart'
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
+import 'package:fushi_engine/media/library_enrichment/enrichment_job.dart';
+import 'package:fushi_engine/media/library_enrichment/library_enrichment_queue.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/collection_member_policy.dart'
     show multiMemberCollectionIdByVideoUid;
@@ -724,6 +726,7 @@ class VideoBookRepository {
     final _CoverDirSnapshot? snapshot = await _CoverDirSnapshot.take();
     Directory? coversDir = snapshot?.dir;
     final List<VideoBookRow> out = <VideoBookRow>[];
+    final List<String> lostCovers = <String>[];
     for (final VideoBookRow row in rows) {
       final String? cover = row.coverPath;
       if (cover == null || cover.isEmpty) {
@@ -738,8 +741,15 @@ class VideoBookRepository {
             candidate != cover && snapshot.names.contains(p.basename(cover));
         // 目录内的封面：在集合里就是存在；不在集合里时 candidate 就是它自己
         // （或同一文件的另一种写法），candidateExists 必为 false。
-        if (!candidateExists ||
-            (snapshot.contains(cover) ?? await File(cover).exists())) {
+        if (!candidateExists) {
+          // 封面在封面目录下、文件却没了（目录被清、被手动删）：交给入库后增强队列
+          // 重抽一帧（`VideoCoverEnrichment`）。目录外的封面（刮削写进来的 sidecar
+          // 海报）不在这里判，归刮削管。
+          if (snapshot.contains(cover) == false) lostCovers.add(row.bookUid);
+          out.add(row);
+          continue;
+        }
+        if (snapshot.contains(cover) ?? await File(cover).exists()) {
           out.add(row);
           continue;
         }
@@ -774,6 +784,11 @@ class VideoBookRepository {
       } else {
         out.add(row);
       }
+    }
+    if (lostCovers.isNotEmpty) {
+      await LibraryEnrichmentQueue(_db).enqueueAll(<EnrichmentUnit>[
+        for (final String uid in lostCovers) EnrichmentUnit.video(uid),
+      ], EnrichmentJobKind.cover);
     }
     return out;
   }

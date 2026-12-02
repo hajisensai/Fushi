@@ -109,7 +109,6 @@ void main() {
       LibraryScanner(
         db: db,
         subtitleLanguage: 'ja',
-        extractCovers: false,
         pruneMissing: prune,
       ).scanAll(<LibraryRootConfig>[
         LibraryRootConfig(id: kind.dbValue, path: libraryRoot.path, kind: kind),

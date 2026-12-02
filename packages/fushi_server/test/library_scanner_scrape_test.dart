@@ -68,7 +68,6 @@ void main() {
   Future<ScanSummary> scan() => LibraryScanner(
     db: db,
     subtitleLanguage: 'ja',
-    extractCovers: false,
   ).scanAll(<LibraryRootConfig>[root()]);
 
   void writeSeries(String series, int episodes) {

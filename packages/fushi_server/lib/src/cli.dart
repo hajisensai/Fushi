@@ -375,6 +375,8 @@ Future<int> _init(File configFile, ArgResults command) async {
 }
 
 Future<int> _serve(ServerRuntime rt, {required bool scan, bool? prune}) async {
+  // 入库后增强（新视频封面等）常驻消费：扫描、上传、admin 导入落库的行都由它补。
+  rt.enrichment.start();
   final HeadlessHost host = HeadlessHost(
     config: rt.config,
     paths: rt.paths,
@@ -517,12 +519,15 @@ Future<int> _scan(ServerRuntime rt, {bool? prune, bool? scrape}) async {
     );
     return 0;
   }
+  rt.enrichment.start();
   final ScanSummary summary = await LibraryScanner(
     db: rt.db,
     subtitleLanguage: rt.config.subtitleLanguage,
     pruneMissing: prune ?? rt.config.scanPrune,
     organizer: serverLibraryOrganizer(rt.db, rt.config.ai),
   ).scanAll(rt.config.libraries);
+  // 一次性命令：等本轮入列的增强（新视频的封面）做完再退出。
+  await rt.enrichment.drain();
   stdout.writeln(tr('库扫描完成: $summary', 'Library scan done: $summary'));
   for (final String err in summary.errors) {
     stdout.writeln('  ! $err');

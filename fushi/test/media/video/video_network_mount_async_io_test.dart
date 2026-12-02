@@ -15,7 +15,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/video/cover_backfill_ledger.dart';
+import 'package:fushi_engine/media/library_enrichment/video_cover_enrichment.dart'
+    show kVideoCoverMissingSignature, videoFileSignature;
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_danmaku_source.dart';
@@ -207,20 +208,19 @@ void main() {
       expect(mount.syncCalls, isEmpty);
     });
 
-    test('封面回填失败账本：记账与判重试都只 async stat', () async {
+    test('封面增强的文件签名（失败记账 / 复查）只 async stat', () async {
       final _FakeNetMount mount = _FakeNetMount(<String, String>{video: 'v'});
-      final CoverBackfillLedger ledger = CoverBackfillLedger.forTesting();
       await _withNetMount(mount, () async {
-        await _whileMountIsSlow(
+        final String signature = await _whileMountIsSlow(
           mount,
-          () => ledger.recordFailure(video, reason: 'extract-failed'),
+          () => videoFileSignature(video),
         );
-        expect(await ledger.shouldAttempt(video), isFalse);
+        expect(signature, isNot(kVideoCoverMissingSignature));
       });
       expect(mount.syncCalls, isEmpty);
       expect(
         mount.asyncCalls.where((String c) => c.startsWith('stat ')),
-        hasLength(2),
+        hasLength(1),
       );
     });
 

@@ -47,7 +47,6 @@ void main() {
       LibraryScanner(
         db: db,
         subtitleLanguage: 'ja',
-        extractCovers: false,
         pruneMissing: prune,
       ).scanAll(<LibraryRootConfig>[
         LibraryRootConfig(
