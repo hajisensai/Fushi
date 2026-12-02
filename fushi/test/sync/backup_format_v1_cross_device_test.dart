@@ -263,6 +263,178 @@ void main() {
     );
   });
 
+  test('覆盖导入（不导入设置）：从本机回灌的路径类偏好里的 fushi-src 换成换进来的库的形态，'
+      '解析到原文件', () async {
+    final String zip = buildFormat1Pack();
+    // 本机来源 1 是一个真实文件夹；包内库的来源 1 是 D:\Media\Anime。原样拷回来的
+    // `fushi-src://1/…` 会静默解析到 D:\Media\Anime 下。
+    final String localLib = p.join(tmp.path, 'LocalLib');
+    final String subtitle = p.join(localLib, 'subs', 'a.srt');
+    File(subtitle)
+      ..createSync(recursive: true)
+      ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\nhi\n');
+    await createLiveDb(<(String, String)>[('video', localLib)]);
+    final FushiDatabase live = FushiDatabase.forTestingDirectory(dstSupport);
+    try {
+      // 设置层的路径类偏好（`video_remote_subtitle`：远端视频手选字幕），库内形态。
+      await live.customStatement(
+        'INSERT INTO preferences (key, value, updated_at) VALUES (?, ?, 0)',
+        <Object?>[
+          'video_remote_subtitle',
+          PrefCodec.encode(
+            jsonEncode(<String, String>{'b1': 'fushi-src://1/subs/a.srt'}),
+          ),
+        ],
+      );
+    } finally {
+      await live.close();
+    }
+
+    await BackupRestoreService.restoreBackup(
+      dbDirectory: dstSupport,
+      zipPath: zip,
+      importSettings: false,
+    );
+
+    final String raw =
+        rawRow('SELECT value FROM preferences WHERE key = ?', <Object?>[
+              'video_remote_subtitle',
+            ])['value']!
+            as String;
+    final String stored =
+        (jsonDecode(PrefCodec.decode<String>(raw, ''))
+                as Map<String, Object?>)['b1']!
+            as String;
+    expect(
+      stored,
+      isNot(startsWith('fushi-src://1/')),
+      reason: r'换进来的库的来源 1 是 D:\Media\Anime，不是本机的 LocalLib',
+    );
+    final FushiDatabase after = FushiDatabase.forTestingDirectory(dstSupport);
+    try {
+      final StoredPathMapper mapper = buildStoredPathMapper(
+        rootRegistry.hostRoots,
+        await readDatabaseDefinedRoots(after),
+      );
+      expect(
+        p.equals(mapper.resolve(StoredPath.parse(stored)), subtitle),
+        isTrue,
+        reason: stored,
+      );
+    } finally {
+      await after.close();
+    }
+    expect(
+      File(AppStorageArea.restoreLocalLayer.pathUnder(dstSupport)).existsSync(),
+      isFalse,
+      reason: '回灌副本在成功收尾时删掉',
+    );
+    expect(
+      File(BackupRestoreService.overwriteSnapshotPath(dstSupport)).existsSync(),
+      isTrue,
+      reason: 'pre-restore.bak 本体原样留作覆盖前快照',
+    );
+  });
+
+  test('格式 2 清单里越界的包内路径：动任何文件之前整包拒绝', () async {
+    final Directory srcDir = Directory(p.join(tmp.path, 'src2'))..createSync();
+    final FushiDatabase src = FushiDatabase.forTestingDirectory(srcDir.path);
+    await src.customSelect('SELECT 1').get();
+    await src.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+    await src.close();
+    final List<int> meta = utf8.encode(
+      jsonEncode(
+        BackupMeta(
+          appVersion: '4.0.0',
+          schemaVersion: kFushiDbSchemaVersion,
+          createdAt: DateTime.utc(2026, 12, 3),
+          bookCount: 0,
+          statsCount: 0,
+          externalFiles: const <String, String>{
+            'fushi-ext:/x/a.mp4': 'videos/../../evil.mp4',
+          },
+        ).toJson(),
+      ),
+    );
+    final String zipPath = p.join(tmp.path, 'escape.zip');
+    final ZipFileEncoder enc = ZipFileEncoder()..create(zipPath);
+    enc.addFile(
+      File(p.join(srcDir.path, fushiDatabaseFileName)),
+      fushiDatabaseFileName,
+    );
+    enc.addArchiveFile(ArchiveFile('backup_meta.json', meta.length, meta));
+    enc.close();
+    await createLiveDb(const <(String, String)>[]);
+    final List<int> before = File(
+      p.join(dstSupport, fushiDatabaseFileName),
+    ).readAsBytesSync();
+
+    await expectLater(
+      BackupRestoreService.restoreBackup(
+        dbDirectory: dstSupport,
+        zipPath: zipPath,
+      ),
+      throwsA(isA<FormatException>()),
+    );
+    expect(
+      File(p.join(dstSupport, fushiDatabaseFileName)).readAsBytesSync(),
+      before,
+    );
+    expect(
+      File(
+        AppStorageArea.restoreSourceDatabase.pathUnder(dstSupport),
+      ).existsSync(),
+      isFalse,
+    );
+  });
+
+  test('合并预览：格式比本版新的包返回 null（同一道门），格式 1 的包照常预览', () async {
+    await createLiveDb(const <(String, String)>[]);
+    final String format1 = buildFormat1Pack();
+    // 同一个包内库，清单换成更新的格式号。
+    final Archive archive = ZipDecoder().decodeBytes(
+      File(format1).readAsBytesSync(),
+    );
+    final String newerZip = p.join(tmp.path, 'newer-preview.zip');
+    final ZipFileEncoder enc = ZipFileEncoder()..create(newerZip);
+    for (final ArchiveFile f in archive.files) {
+      if (f.name == 'backup_meta.json') {
+        final Map<String, dynamic> json =
+            jsonDecode(utf8.decode(f.content as List<int>))
+                as Map<String, dynamic>;
+        json['formatVersion'] = kBackupFormatVersion + 1;
+        final List<int> bytes = utf8.encode(jsonEncode(json));
+        enc.addArchiveFile(ArchiveFile(f.name, bytes.length, bytes));
+      } else {
+        final List<int> bytes = f.content as List<int>;
+        enc.addArchiveFile(ArchiveFile(f.name, bytes.length, bytes));
+      }
+    }
+    enc.close();
+
+    final FushiDatabase live = FushiDatabase.forTestingDirectory(dstSupport);
+    try {
+      expect(
+        await BackupRestoreService.previewMergeRestore(
+          liveDb: live,
+          dbDirectory: dstSupport,
+          zipPath: newerZip,
+        ),
+        isNull,
+      );
+      expect(
+        await BackupRestoreService.previewMergeRestore(
+          liveDb: live,
+          dbDirectory: dstSupport,
+          zipPath: format1,
+        ),
+        isNotNull,
+      );
+    } finally {
+      await live.close();
+    }
+  });
+
   test('格式比本版新的包：动任何文件之前拒绝', () async {
     final String zipPath = p.join(tmp.path, 'newer.zip');
     final List<int> meta = utf8.encode(

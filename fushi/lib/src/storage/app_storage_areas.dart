@@ -841,6 +841,20 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 覆盖导入时本机旧库的回灌副本 `<support>/fushi.db.restore-local`：与
+  /// `pre-restore.bak` 同一份内容，但 `fushi-src://<来源 id>` 已换成换进来的库的来源 id；
+  /// 设备本地表、设置层、档案、内容注册表偏好、保留的设备本地偏好、词典表的回灌与启动恢复
+  /// 都只读它（`pre-restore.bak` 本体原样留作覆盖前快照）。待恢复标记在时归启动恢复，标记
+  /// 不在时是残留、由启动恢复清掉（第 3 批 D2-backup）。
+  restoreLocalLayer(
+    id: 'restore_local_layer',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-local',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 覆盖导入动手前验备份库 schema 版本用的探针副本 `<support>/fushi.db.restore-probe`
   /// （只解出库文件头那一段，验完就删；崩在中途才留得下来）。
   restoreSchemaProbe(

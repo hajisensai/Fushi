@@ -424,7 +424,7 @@ class BackupRestoreService {
     }
   }
 
-  /// Restores [_deviceLocalTables] from [bakPath] (this device's pre-import
+  /// Restores [_deviceLocalTables] from [localLayerPath] (this device's pre-import
   /// snapshot) into the freshly-overwritten DB in [dbDirectory] (BUG-816). The
   /// backup carries these tables EMPTY by design (`_stripCredentials`), so
   /// without this the overwrite would wipe this device's LAN pairings and sync
@@ -433,23 +433,23 @@ class BackupRestoreService {
   /// (logged) if bak is gone.
   static Future<bool> _reapplyDeviceLocalTablesFromBak(
     String dbDirectory,
-    String bakPath,
+    String localLayerPath,
   ) async {
-    if (!File(bakPath).existsSync()) {
+    if (!File(localLayerPath).existsSync()) {
       debugPrint(
         'BackupRestoreService._reapplyDeviceLocalTablesFromBak: '
-        'pre-restore.bak missing — local pairing/baselines could not be '
+        'restore-local copy missing — local pairing/baselines could not be '
         'preserved on import.',
       );
       return false;
     }
     late final bool hasSqliteHeader;
     try {
-      hasSqliteHeader = await _hasSqliteHeader(bakPath);
+      hasSqliteHeader = await _hasSqliteHeader(localLayerPath);
     } catch (e, st) {
       debugPrint(
         'BackupRestoreService._reapplyDeviceLocalTablesFromBak: '
-        'pre-restore.bak could not be inspected: $e\n$st',
+        'restore-local copy could not be inspected: $e\n$st',
       );
       return false;
     }
@@ -459,7 +459,7 @@ class BackupRestoreService {
       // device-local rows, so there is nothing to retry or retain.
       debugPrint(
         'BackupRestoreService._reapplyDeviceLocalTablesFromBak: '
-        'pre-restore.bak is not a SQLite database; no local tables to '
+        'restore-local copy is not a SQLite database; no local tables to '
         'preserve.',
       );
       return true;
@@ -470,7 +470,7 @@ class BackupRestoreService {
         dbDirectory,
         hostContext: AppDatabaseHostContexts.live,
       );
-      final String safeBak = bakPath
+      final String safeBak = localLayerPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       await db.customStatement("ATTACH DATABASE '$safeBak' AS devbak");
@@ -495,19 +495,6 @@ class BackupRestoreService {
         await db!.reconcileMusicServerDownloadsIntoLibrary(
           at: DateTime.now().millisecondsSinceEpoch,
         );
-        // 回灌的设备本地行里 `fushi-src://<id>/` 的 id 是本机旧库的，来源表却已换成备份的：
-        // 按 bak 的来源根换成换进来的库的形态（第 3 批 D2-backup，BUG-5392 同类）。
-        final Map<int, String> bakSources = await _attachedLocalSourceRoots(
-          db!,
-          'devbak',
-        );
-        if (bakSources.isNotEmpty) {
-          await _rewriteSourcePaths(
-            db!,
-            _sourcePathTranslator(bakSources, await _mapperOf(db)),
-            tables: _deviceLocalTables.toSet(),
-          );
-        }
       });
       await db.customStatement('DETACH DATABASE devbak');
       await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -829,7 +816,7 @@ class BackupRestoreService {
   static String _quoteIdentifier(String value) =>
       '"${value.replaceAll('"', '""')}"';
 
-  /// BUG-816: restores the content-registry preference rows from [bakPath] when
+  /// BUG-816: restores the content-registry preference rows from [localLayerPath] when
   /// the backup EXCLUDED their owning category, so an overwrite import of a
   /// books / fonts / localAudio-excluded backup never wipes this device's
   /// favorites / font registry / local-audio registry to empty. Mirror of
@@ -840,7 +827,7 @@ class BackupRestoreService {
   /// is gone.
   static Future<void> _reapplyExcludedContentRegistry(
     String dbDirectory,
-    String bakPath, {
+    String localLayerPath, {
     required bool reapplyFavorites,
     required bool reapplyFonts,
     required bool reapplyLocalAudio,
@@ -857,10 +844,10 @@ class BackupRestoreService {
       ],
     ];
     if (keys.isEmpty) return;
-    if (!File(bakPath).existsSync()) {
+    if (!File(localLayerPath).existsSync()) {
       debugPrint(
         'BackupRestoreService._reapplyExcludedContentRegistry: '
-        'pre-restore.bak missing — local favorites/fonts/audio registry could '
+        'restore-local copy missing — local favorites/fonts/audio registry could '
         'not be preserved for a category-excluded backup.',
       );
       return;
@@ -871,7 +858,7 @@ class BackupRestoreService {
         dbDirectory,
         hostContext: AppDatabaseHostContexts.live,
       );
-      final String safeBak = bakPath
+      final String safeBak = localLayerPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       final String inList = keys
@@ -1217,6 +1204,18 @@ class BackupRestoreService {
         );
         final currentDb = File(dbPath);
         final bool haveCurrent = currentDb.existsSync();
+        // 本机旧库的回灌副本：`fushi-src://` 已换成换进来的库的来源 id（[_prepareLocalLayer]）。
+        // 下面所有从本机回灌的步骤与启动恢复只读它；`pre-restore.bak` 留作原样快照。在任何
+        // 破坏性动作之前做好，失败时本机什么都没动。
+        final String localLayerPath = AppStorageArea.restoreLocalLayer
+            .pathUnder(dbDirectory);
+        if (haveCurrent) {
+          await _prepareLocalLayer(
+            sourcePath: dbPath,
+            localLayerPath: localLayerPath,
+            incomingSources: blobPaths.sources,
+          );
+        }
         // 复习按 profile 归属。配置档案来自备份（全新安装，或勾了导入设置且备份带着档案）时，复习数据落进备份里的那些
         // profile；否则本机档案被保留（bak 回灌），复习数据按 uid / 名字对上本机档案（对不上的新建「（备份）」）。
         final bool srsProfilesFromBackup =
@@ -1265,7 +1264,7 @@ class BackupRestoreService {
         if (haveCurrent) {
           late final Map<String, dynamic> sidecarPayload;
           if (importSettings) {
-            preservedSync = await _readDeviceLocalPrefs(dbDirectory);
+            preservedSync = await _readDeviceLocalPrefs(localLayerPath);
             sidecarPayload = <String, dynamic>{
               'mode': 'prefs',
               'prefs': preservedSync,
@@ -1336,7 +1335,7 @@ class BackupRestoreService {
           // a null dir means the caller isn't managing dictionaries at all, so
           // there is nothing to preserve (and bak may not even be a real DB in
           // such minimal call sites).
-          await _reapplyDictionaryTablesFromBak(dbDirectory, bakPath);
+          await _reapplyDictionaryTablesFromBak(dbDirectory, localLayerPath);
         }
 
         // 2b) Restore the book + audiobook content trees (full-data backup).
@@ -1466,7 +1465,7 @@ class BackupRestoreService {
               haveCurrent) {
             await _reapplyExcludedSettingsLayers(
               dbDirectory,
-              bakPath,
+              localLayerPath,
               reapplySettings: backupSettingsExcluded,
               reapplyProfiles: backupProfilesExcluded,
             );
@@ -1482,7 +1481,7 @@ class BackupRestoreService {
           await _clearInstallScopedPrefs(dbDirectory);
         } else if (haveCurrent) {
           // Keep this device's whole settings layer.
-          await _reapplySettingsLayer(dbDirectory);
+          await _reapplySettingsLayer(dbDirectory, localLayerPath);
         }
 
         // 3a) BUG-816: the export wipes device-local tables (LAN pairing token +
@@ -1493,14 +1492,14 @@ class BackupRestoreService {
         if (haveCurrent) {
           deviceLocalTablesReapplied = await _reapplyDeviceLocalTablesFromBak(
             dbDirectory,
-            bakPath,
+            localLayerPath,
           );
           // BUG-816: preserve THIS device's content-registry prefs from bak when
           // the backup excluded their owning category (books/fonts/localAudio) —
           // runs in both importSettings branches, mirroring the export strip.
           await _reapplyExcludedContentRegistry(
             dbDirectory,
-            bakPath,
+            localLayerPath,
             reapplyFavorites: backupBooksExcluded,
             reapplyFonts: backupFontsExcluded,
             reapplyLocalAudio: backupLocalAudioExcluded,
@@ -1601,16 +1600,27 @@ class BackupRestoreService {
         if (deviceLocalTablesReapplied) {
           await _safeDelete(sidecar.path);
           await _retainOverwriteSnapshot(dbDirectory, bakPath);
+          await _deleteDbFileSet(localLayerPath);
         } else {
           debugPrint(
             'BackupRestoreService.restoreBackup: device-local tables were not '
-            'reapplied; retaining restore sidecar and pre-restore.bak for '
+            'reapplied; retaining restore sidecar, pre-restore.bak and the '
+            'restore-local copy for '
             'startup recovery.',
           );
         }
       } finally {
         // 换进主库之前失败（复习备料、快照……）时暂存的包内库还在；换进去之后这里是空操作。
         await _deleteDbFileSet(stagedDbPath);
+        // 回灌副本只在待恢复标记还在（启动恢复要读它）时留着：成功收尾已删，写标记之前失败
+        // 时它没有主人。
+        if (!File(
+          AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
+        ).existsSync()) {
+          await _deleteDbFileSet(
+            AppStorageArea.restoreLocalLayer.pathUnder(dbDirectory),
+          );
+        }
       }
     } finally {
       await input.close();
@@ -2405,6 +2415,9 @@ class BackupRestoreService {
       } finally {
         await input.close();
       }
+      // 格式比本版新的包不预览（与恢复 / 合并同一道门，第 3 批设计 §4.1）：按本版的格式读出的
+      // 计数没有意义。抛出后按本方法的约定返回 null。
+      meta?.checkFormatSupported();
       final ArchiveFile? dbFile = _findDbEntry(archive);
       if (dbFile == null) return null;
 
@@ -2565,19 +2578,49 @@ class BackupRestoreService {
     // first + return so a 'merge' marker can never fall through to the legacy
     // bare-map prefs path and get mis-applied. (recoverMergeRestore is reused by
     // tests; keep the sweep there.)
-    if (await recoverMergeRestore(dbDirectory)) return;
-    // 覆盖导入暂存的包内库（换进主库之前崩掉留下的）：不承载任何待恢复状态，直接清掉。
+    //
+    // 覆盖导入暂存的包内库（换进主库之前崩掉留下的）不承载任何待恢复状态：先于合并分支
+    // 清掉，合并分支提前返回时也不留下它。
     await _deleteDbFileSet(
       AppStorageArea.restoreSourceDatabase.pathUnder(dbDirectory),
     );
+    if (await recoverMergeRestore(dbDirectory)) return;
 
     final sidecar = File(
       AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
     );
-    if (!sidecar.existsSync()) return;
+    // 本机旧库的回灌副本（[_prepareLocalLayer]）：所有回灌只读它。没有待恢复标记时它没有
+    // 主人（写标记之前崩掉，或成功收尾删副本之前崩掉），清掉。
+    final String localLayerPath = AppStorageArea.restoreLocalLayer.pathUnder(
+      dbDirectory,
+    );
+    if (!sidecar.existsSync()) {
+      await _deleteDbFileSet(localLayerPath);
+      return;
+    }
     final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
       dbDirectory,
     );
+    // 回灌副本按「bak + 此刻主库的来源」重做，不沿用内联路径留下的那份：标记先于换库写下，
+    // 崩在换库之前时主库还是本机旧库，来源 id 要按它换（等于不换）；崩在换库之后才按换进来的
+    // 库换。bak 不在时没有可回灌的东西，下面各步按「副本不在」记日志。
+    if (File(bakPath).existsSync()) {
+      try {
+        await _prepareLocalLayer(
+          sourcePath: bakPath,
+          localLayerPath: localLayerPath,
+          incomingSources: (await _liveDefinedRoots(dbDirectory)).sources,
+        );
+      } catch (e, st) {
+        // 可重试（库 / 文件系统故障）：标记、bak 都留着，下次启动重来。
+        debugPrint(
+          'BackupRestoreService.recoverPendingRestore: restore-local copy '
+          'could not be prepared; retaining sidecar and pre-restore.bak: '
+          '$e\n$st',
+        );
+        return;
+      }
+    }
     bool sidecarStateApplied = false;
     bool shouldReapplyDeviceLocalTables = false;
     try {
@@ -2586,7 +2629,7 @@ class BackupRestoreService {
       shouldReapplyDeviceLocalTables =
           decoded['preserveDeviceLocalTables'] == true;
       if (decoded['mode'] == 'settings') {
-        await _reapplySettingsLayer(dbDirectory);
+        await _reapplySettingsLayer(dbDirectory, localLayerPath);
       } else {
         // 'prefs' mode, or a legacy bare-map sidecar (no 'mode' field).
         // TODO-1193: preserve the LOCAL settings/profiles layer from bak first
@@ -2597,7 +2640,7 @@ class BackupRestoreService {
         if (preserveSettings || preserveProfiles) {
           await _reapplyExcludedSettingsLayers(
             dbDirectory,
-            AppStorageArea.preRestoreSnapshot.pathUnder(dbDirectory),
+            localLayerPath,
             reapplySettings: preserveSettings,
             reapplyProfiles: preserveProfiles,
           );
@@ -2638,35 +2681,38 @@ class BackupRestoreService {
     if (!sidecarStateApplied) return;
     if (shouldReapplyDeviceLocalTables) {
       final bool deviceLocalTablesReapplied =
-          await _reapplyDeviceLocalTablesFromBak(dbDirectory, bakPath);
+          await _reapplyDeviceLocalTablesFromBak(dbDirectory, localLayerPath);
       if (!deviceLocalTablesReapplied) {
         debugPrint(
           'BackupRestoreService.recoverPendingRestore: retaining sidecar and '
-          'pre-restore.bak because device-local table replay did not finish.',
+          'pre-restore.bak / restore-local copy because device-local table '
+          'replay did not finish.',
         );
         return;
       }
     }
     await _safeDelete(sidecar.path);
     await _retainOverwriteSnapshot(dbDirectory, bakPath);
+    await _deleteDbFileSet(localLayerPath);
   }
 
   /// Restores the settings layer (preferences + profiles + bindings) from
-  /// pre-restore.bak into the freshly-imported DB, keeping the backup's content.
+  /// [localLayerPath] (this device's pre-import DB with its `fushi-src://` ids
+  /// re-keyed onto the imported DB, [_prepareLocalLayer]) into the freshly-imported DB, keeping the backup's content.
   /// Runs at startup, so both DBs are at the current schema → `SELECT *` columns
   /// align. audiobook positions are content and stay from the backup.
-  static Future<void> _reapplySettingsLayer(String dbDirectory) async {
-    final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
-      dbDirectory,
-    );
-    if (!File(bakPath).existsSync()) {
+  static Future<void> _reapplySettingsLayer(
+    String dbDirectory,
+    String localLayerPath,
+  ) async {
+    if (!File(localLayerPath).existsSync()) {
       // bak is the only copy of this device's settings layer (the main DB was
       // already overwritten with the backup). If it's gone we cannot restore —
       // surface it loudly rather than silently dropping the user's settings.
       // (Normal flow restores inline while bak definitely exists; reaching here
       // means a crash + external deletion of bak before the next launch.)
       debugPrint(
-        'BackupRestoreService._reapplySettingsLayer: pre-restore.bak missing '
+        'BackupRestoreService._reapplySettingsLayer: restore-local copy missing '
         '— local settings/profiles could not be preserved on import.',
       );
       return;
@@ -2676,7 +2722,7 @@ class BackupRestoreService {
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
-      final String safeBak = bakPath
+      final String safeBak = localLayerPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       await db.customStatement("ATTACH DATABASE '$safeBak' AS bak");
@@ -2717,7 +2763,7 @@ class BackupRestoreService {
     }
   }
 
-  /// Restores ONLY the excluded settings and/or profiles layers from [bakPath]
+  /// Restores ONLY the excluded settings and/or profiles layers from [localLayerPath]
   /// (this device's pre-import snapshot) into the freshly-overwritten DB, so a
   /// backup that UNTICKED the `settings` / `profiles` category never wipes this
   /// device's settings/profiles to empty (TODO-1193). The exact mirror of the
@@ -2733,18 +2779,18 @@ class BackupRestoreService {
   /// files' physical column order can differ. No-op (logged) if bak is gone.
   static Future<void> _reapplyExcludedSettingsLayers(
     String dbDirectory,
-    String bakPath, {
+    String localLayerPath, {
     required bool reapplySettings,
     required bool reapplyProfiles,
   }) async {
     if (!reapplySettings && !reapplyProfiles) return;
-    if (!File(bakPath).existsSync()) {
+    if (!File(localLayerPath).existsSync()) {
       // bak is the only copy of this device's settings/profiles after the
       // overwrite. Missing it means a crash + external deletion before this ran;
       // surface loudly rather than silently wiping the layer to empty.
       debugPrint(
         'BackupRestoreService._reapplyExcludedSettingsLayers: '
-        'pre-restore.bak missing — local settings/profiles could not be '
+        'restore-local copy missing — local settings/profiles could not be '
         'preserved for a settings/profiles-excluded backup.',
       );
       return;
@@ -2754,7 +2800,7 @@ class BackupRestoreService {
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
-      final String safeBak = bakPath
+      final String safeBak = localLayerPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       await db.customStatement("ATTACH DATABASE '$safeBak' AS setbak");
@@ -2808,21 +2854,21 @@ class BackupRestoreService {
     'dictionary_history',
   ];
 
-  /// Restores [_dictionaryLayerTables] from [bakPath] (this device's pre-import
+  /// Restores [_dictionaryLayerTables] from [localLayerPath] (this device's pre-import
   /// snapshot) into the freshly-overwritten DB in [dbDirectory]. Runs inline
   /// during import while both DBs are at the current schema (bak is a copy of
   /// the live DB), so `SELECT *` columns align. No-op (logged) if bak is gone.
   static Future<void> _reapplyDictionaryTablesFromBak(
     String dbDirectory,
-    String bakPath,
+    String localLayerPath,
   ) async {
-    if (!File(bakPath).existsSync()) {
+    if (!File(localLayerPath).existsSync()) {
       // bak is the only copy of this device's dictionary rows after the
       // overwrite. Missing it means a crash + external deletion before this
       // ran; surface loudly rather than silently dropping the dictionaries.
       debugPrint(
         'BackupRestoreService._reapplyDictionaryTablesFromBak: '
-        'pre-restore.bak missing — local dictionaries could not be '
+        'restore-local copy missing — local dictionaries could not be '
         'preserved on import.',
       );
       return;
@@ -2832,7 +2878,7 @@ class BackupRestoreService {
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
-      final String safeBak = bakPath
+      final String safeBak = localLayerPath
           .replaceAll(r'\', '/')
           .replaceAll("'", "''");
       await db.customStatement("ATTACH DATABASE '$safeBak' AS dictbak");
@@ -2849,8 +2895,10 @@ class BackupRestoreService {
     }
   }
 
-  /// Reads this device's device-local / credential prefs from the DB in
-  /// [dbDirectory] so an import can write them back afterwards.
+  /// Reads this device's device-local / credential prefs from the restore-local
+  /// copy of the pre-import DB ([_prepareLocalLayer]: its `fushi-src://` ids
+  /// already re-keyed onto the imported DB) so an import can write them back
+  /// afterwards.
   ///
   /// Filters by [BackupService._isDeviceLocalPrefKey] (the [PrefRedactionPolicy]
   /// shape plus the module switches) rather than enumerating
@@ -2862,13 +2910,13 @@ class BackupRestoreService {
   /// list did not name would be deleted from the imported DB and never restored,
   /// silently wiping this device's own SFTP passwords / API keys on import.
   static Future<Map<String, String>> _readDeviceLocalPrefs(
-    String dbDirectory,
+    String localLayerPath,
   ) async {
     FushiDatabase? db;
     try {
-      db = FushiDatabase(
-        dbDirectory,
-        hostContext: AppDatabaseHostContexts.live,
+      db = FushiDatabase.atFile(
+        localLayerPath,
+        hostContext: AppDatabaseHostContexts.localCopy,
       );
       final all = await db.getAllPrefs();
       final out = <String, String>{};

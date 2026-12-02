@@ -12,8 +12,8 @@ part of '../backup_service.dart';
 // 2. 随包散文件（导入视频、下载根里的在线漫画）恢复后的落点与原值不同：只改这些值
 //    （[_relocatePackedPaths]）。
 // 3. `fushi-src://<id>/` 的 id 是各库自己的 `media_sources` 自增 id。行跨库搬动时换成目标库
-//    的 id（[_sourcePathTranslator]）：合并时包内库副本 → 本机；覆盖时本机 bak 回灌的设备
-//    本地表 → 换进来的库。
+//    的 id（[_sourcePathTranslator]）：合并时包内库副本 → 本机；覆盖时本机旧库的回灌副本
+//    → 换进来的库（[_prepareLocalLayer]，所有回灌只读这份副本）。
 
 /// 打开包内库的开库上下文：恢复、合并、合并预览、清单窥探、复习备料同一个入口
 /// （[BackupRestoreService.debugBackupBlobHostContext] 只给测试换）。
@@ -58,7 +58,8 @@ final class _BackupBlobPaths {
 /// 定义的根、同一份旧容器提示）换成库内路径，与行里改写出的值逐字节相同；格式 1 不记下载根
 /// 漫画，按包里实际带着的 `download_manga/<bookKey>/` 认那几本书的 `extract_dir`。
 ///
-/// 迁移失败照常抛（调用方在任何破坏性动作之前调，抛了本机什么都没动）。
+/// 随包散文件的清单（键与包内路径）在这里一次校验完：坏键、越界的包内路径整包拒绝
+/// （[FormatException]）。迁移失败照常抛。调用方在任何破坏性动作之前调，抛了本机什么都没动。
 Future<_BackupBlobPaths> _migrateBackupBlob({
   required String dbPath,
   required BackupMeta? meta,
@@ -77,15 +78,9 @@ Future<_BackupBlobPaths> _migrateBackupBlob({
     final Map<StoredPath, String> packed = <StoredPath, String>{};
     if (meta != null && meta.formatVersion >= 2) {
       for (final MapEntry<String, String> e in meta.externalFiles.entries) {
-        final StoredPath key;
-        try {
-          key = StoredPath.parse(e.key);
-        } on FormatException catch (error) {
-          // 清单坏了一条：这条散文件找不到要改的行，文件照样解出来，行保持原值。
-          debugPrint('BackupRestoreService: bad externalFiles key: $error');
-          continue;
-        }
-        packed[key] = e.value;
+        // 清单是不可信数据：坏键整包拒绝（此刻还没动本机任何东西），不跳过——跳过的那条
+        // 散文件照样解出来，引用它的行却停在源设备的值上。
+        packed[StoredPath.parse(e.key)] = _checkedPackedArchivePath(e.value);
       }
     } else {
       final StoredPathMapper mapper = buildStoredPathMapper(
@@ -96,14 +91,18 @@ Future<_BackupBlobPaths> _migrateBackupBlob({
       for (final MapEntry<String, String> e
           in meta?.videoFiles.entries ?? <MapEntry<String, String>>[]) {
         if (e.key.isEmpty) continue;
-        packed[mapper.classify(e.key)] = p.posix.join(_videosPrefix, e.value);
+        packed[mapper.classify(e.key)] = _checkedPackedArchivePath(
+          '$_videosPrefix/${e.value}',
+        );
       }
       final Set<String> mangaKeys = _archiveDownloadMangaBookKeys(archive);
       if (mangaKeys.isNotEmpty) {
         for (final EpubBookRow b in await db.getAllEpubBooks()) {
           final StoredPath? extractDir = b.extractDir;
           if (extractDir == null || !mangaKeys.contains(b.bookKey)) continue;
-          packed[extractDir] = p.posix.join(_downloadMangaPrefix, b.bookKey);
+          packed[extractDir] = _checkedPackedArchivePath(
+            '$_downloadMangaPrefix/${b.bookKey}',
+          );
         }
       }
     }
@@ -156,33 +155,6 @@ Future<StoredPathMapper> _mapperOf(FushiDatabase db) async =>
       await readDatabaseDefinedRoots(db),
     );
 
-/// 把 [db] 里 `fushi-src://` 的值经 [translate] 换掉：[tables] 给了时只改这些表的路径列（不改
-/// 偏好），否则改全库路径列与路径类偏好（[rewriteAllStoredPaths]）。须在调用方的事务里调。
-Future<void> _rewriteSourcePaths(
-  FushiDatabase db,
-  StoredPath Function(StoredPath path) translate, {
-  Set<String>? tables,
-}) async {
-  if (tables == null) {
-    await rewriteAllStoredPaths(db, translate);
-    return;
-  }
-  final PathElementMapper elements = MappingStoredPathElements(translate);
-  final StoredPathColumnCounts counts = StoredPathColumnCounts();
-  for (final StoredPathColumn spec in kStoredPathColumns) {
-    if (!tables.contains(spec.of(db).tableName)) continue;
-    final String col = storedPathColumnSql(db, spec).col;
-    await rewriteStoredPathColumn(
-      db,
-      spec,
-      where: "instr($col, '${StoredPath.sourcePrefix}') > 0",
-      elements: elements,
-      counts: counts,
-    );
-  }
-  await refreshMusicTrackPathKeys(db);
-}
-
 /// 包内库副本（[db]，已迁到当前 schema）里的 `fushi-src://` 换成本机库（[liveDefined]）的
 /// 来源 id，再交给合并引擎 ATTACH：合并按值原样插行（引擎不搬 `media_sources`，来源整数 id
 /// 两库互不相干，BUG-5392 同类）。返回换过键的 [paths]。
@@ -201,7 +173,7 @@ Future<_BackupBlobPaths> _alignBlobSourcePathsWithLive(
     hostContext: AppDatabaseHostContexts.localCopy,
   );
   try {
-    await db.transaction(() => _rewriteSourcePaths(db, translate));
+    await db.transaction(() => rewriteAllStoredPaths(db, translate));
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
     await db.close();
@@ -228,33 +200,36 @@ Future<DatabaseDefinedRoots> _liveDefinedRoots(String dbDirectory) async {
 /// 随包散文件解到本机之后，把**引用它们的值**改到落点（设计 §4.1：外部文件天然要改写，只改
 /// 这些值，不是旧意义上的全库改写）。[targets] 是包内前缀 → 本机落点目录（`videos` →
 /// 恢复视频区域、`download_manga` → 本机当前下载根的 manga 域）；没给落点的前缀（该类别没勾 /
-/// 调用方不管这类文件）不改。落点按本机写入边界同一个换算（[RootRegistry.toStored]）存。
+/// 调用方不管这类文件）不改。
+///
+/// 落点按**落进去的这个库**判根（[_mapperOf]：本宿主的受管根 + 这个库定义的来源根与下载根），
+/// 不用进程里根注册表登记的那一份——覆盖导入时注册表登记的还是换库之前的来源与下载根。
 ///
 /// 改的是全库路径列与路径类偏好里与键相等的元素（主文件、播放列表各集、打开历史快照……都
-/// 跟着走，清单保证覆盖面），一个事务。
+/// 跟着走，清单保证覆盖面），一个事务。包内路径已在 [_migrateBackupBlob] 校验过。
 Future<void> _relocatePackedPaths({
   required String dbDirectory,
   required Map<StoredPath, String> packed,
   required Map<String, String> targets,
 }) async {
-  final Map<StoredPath, StoredPath> moves = <StoredPath, StoredPath>{};
-  for (final MapEntry<StoredPath, String> e in packed.entries) {
-    final String archivePath = e.value.replaceAll(r'\', '/');
-    final int slash = archivePath.indexOf('/');
-    if (slash <= 0) continue;
-    final String? target = targets[archivePath.substring(0, slash)];
-    if (target == null) continue;
-    final StoredPath landed = rootRegistry.toStored(
-      _landedPath(target, archivePath.substring(slash + 1)),
-    );
-    if (landed != e.key) moves[e.key] = landed;
-  }
-  if (moves.isEmpty) return;
+  if (packed.isEmpty) return;
   final FushiDatabase db = FushiDatabase(
     dbDirectory,
     hostContext: AppDatabaseHostContexts.live,
   );
   try {
+    final StoredPathMapper mapper = await _mapperOf(db);
+    final Map<StoredPath, StoredPath> moves = <StoredPath, StoredPath>{};
+    for (final MapEntry<StoredPath, String> e in packed.entries) {
+      final int slash = e.value.indexOf('/');
+      final String? target = targets[e.value.substring(0, slash)];
+      if (target == null) continue;
+      final StoredPath landed = mapper.classify(
+        p.joinAll(<String>[target, ...e.value.substring(slash + 1).split('/')]),
+      );
+      if (landed != e.key) moves[e.key] = landed;
+    }
+    if (moves.isEmpty) return;
     await db.transaction(
       () => rewriteAllStoredPaths(db, (StoredPath path) => moves[path] ?? path),
     );
@@ -264,43 +239,78 @@ Future<void> _relocatePackedPaths({
   }
 }
 
-/// 包内相对路径 [relative] 在本机落点目录 [targetRoot] 下的绝对路径。与解压时同一套越界校验
-/// （`..`、绝对路径、跳出落点目录都拒绝）：清单里的包内路径是不可信数据。
-String _landedPath(String targetRoot, String relative) {
+/// 随包散文件能落的包内前缀（[_relocatePackedPaths] 的 `targets` 键）。
+const Set<String> _packedFilePrefixes = <String>{
+  _videosPrefix,
+  _downloadMangaPrefix,
+};
+
+/// 校验清单里一条随包散文件的包内路径（不可信数据）并返回规范形态 `<前缀>/<相对路径>`：前缀
+/// 必须是 [_packedFilePrefixes] 之一，相对路径非空、不是绝对路径、规范化后不跳出前缀目录
+/// （与解压同一套越界规则）。不合格抛 [FormatException]——在 [_migrateBackupBlob] 里，早于
+/// 任何破坏性动作。
+String _checkedPackedArchivePath(String archivePath) {
+  final String slashed = archivePath.replaceAll(r'\', '/');
+  final int slash = slashed.indexOf('/');
+  final String prefix = slash <= 0 ? '' : slashed.substring(0, slash);
+  final String relative = slash <= 0 ? '' : slashed.substring(slash + 1);
   final String normalized = p.posix.normalize(relative);
-  if (relative.isEmpty ||
+  if (!_packedFilePrefixes.contains(prefix) ||
+      relative.isEmpty ||
       p.posix.isAbsolute(relative) ||
+      p.windows.isAbsolute(relative) ||
+      normalized == '.' ||
       normalized == '..' ||
       normalized.startsWith('../')) {
-    throw FormatException('Invalid backup archive path: $relative');
+    throw FormatException('Invalid backup archive path: $archivePath');
   }
-  final String target = p.normalize(
-    p.joinAll(<String>[targetRoot, ...normalized.split('/')]),
-  );
-  final String canonicalRoot = p.canonicalize(targetRoot);
-  final String canonicalTarget = p.canonicalize(target);
-  if (canonicalTarget != canonicalRoot &&
-      !p.isWithin(canonicalRoot, canonicalTarget)) {
-    throw FormatException('Invalid backup archive path: $relative');
-  }
-  return target;
+  return '$prefix/$normalized';
 }
 
-/// ATTACH 进来的库 [schema] 里的本地来源根（`media_sources` 里 `transport = 'local'`、根是
-/// 绝对路径的行：id → root_path），与 [databaseDefinedRootsFrom] 同一判据。
-Future<Map<int, String>> _attachedLocalSourceRoots(
-  FushiDatabase db,
-  String schema,
-) async {
-  final List<QueryRow> rows = await db
-      .customSelect(
-        'SELECT id, root_path FROM $schema.media_sources '
-        "WHERE transport = 'local' AND root_path <> ''",
-      )
-      .get();
-  return <int, String>{
-    for (final QueryRow row in rows)
-      if (isAbsoluteRootPath(row.read<String>('root_path')))
-        row.read<int>('id'): row.read<String>('root_path'),
-  };
+/// 覆盖导入：从本机旧库 [sourcePath]（主库换掉之前的那份，与 `pre-restore.bak` 同一份内容）
+/// 做出回灌用的工作副本 [localLayerPath]，副本里
+/// `fushi-src://<本机旧来源 id>/…` 一次换成换进来的库的形态（[_sourcePathTranslator]：按旧库
+/// 的来源根解析，再按换进来的库判根——登记了同一文件夹的落它的 id，否则落受管根或
+/// `fushi-ext:`）。之后所有从本机回灌的步骤（设备本地表、设置层、档案、内容注册表偏好、保留
+/// 的设备本地偏好、词典表）和启动恢复都只读这份副本，换 id 只有这一处；`pre-restore.bak` 本体
+/// 不改，成功后原样留作覆盖前快照。
+///
+/// 覆盖完成后库里的来源表是换进来的库的（[incomingSources]），下载根偏好是本机的
+/// （`download_save_root` 是设备本地键，导出时剔除、导入时从本机回灌），换算器按这个终态拼。
+/// 全库路径列与路径类偏好（含 `profile_settings` 快照）都换（[rewriteAllStoredPaths]）。
+///
+/// 快照不是 SQLite 库（少数低层调用方换的是不透明的测试字节）时原样复制：它没有可回灌的行。
+Future<void> _prepareLocalLayer({
+  required String sourcePath,
+  required String localLayerPath,
+  required Map<int, String> incomingSources,
+}) async {
+  await BackupRestoreService._deleteDbFileSet(localLayerPath);
+  await File(sourcePath).copy(localLayerPath);
+  if (!await BackupRestoreService._hasSqliteHeader(localLayerPath)) return;
+  final FushiDatabase db = FushiDatabase.atFile(
+    localLayerPath,
+    hostContext: AppDatabaseHostContexts.localCopy,
+  );
+  try {
+    final DatabaseDefinedRoots local = await readDatabaseDefinedRoots(db);
+    if (local.sources.isNotEmpty) {
+      final StoredPathMapper target = buildStoredPathMapper(
+        rootRegistry.hostRoots,
+        DatabaseDefinedRoots(
+          sources: incomingSources,
+          downloadSaveRoot: local.downloadSaveRoot,
+        ),
+      );
+      await db.transaction(
+        () => rewriteAllStoredPaths(
+          db,
+          _sourcePathTranslator(local.sources, target),
+        ),
+      );
+    }
+    await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+  } finally {
+    await db.close();
+  }
 }
