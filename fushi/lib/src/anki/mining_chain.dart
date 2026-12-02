@@ -17,7 +17,7 @@
 library;
 
 import 'package:fushi_anki/fushi_anki.dart' show BaseAnkiRepository;
-import 'package:fushi_core/fushi_core.dart' show InvariantError;
+import 'package:fushi_core/fushi_core.dart' show ContractError, InvariantError;
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
@@ -186,7 +186,8 @@ BaseAnkiRepository assembleMiningChain(
   MiningChainLayer? previous;
   for (final MiningChainLayer layer in layers) {
     if (previous != null && layer.index <= previous.index) {
-      throw ArgumentError.value(
+      // 层序由 [miningChainLayers] 派生；传进乱序的是调用方违约。
+      throw ContractError.value(
         layers,
         'layers',
         'must follow the MiningChainLayer order',
@@ -242,7 +243,7 @@ final class PairedHostBaseDeps {
 }
 
 /// [buildMiningChain] 各层 / 底座的依赖。某条链的形状用不到的给 null；形状要了却没给是装配错误
-/// （[StateError]）。
+/// （[InvariantError]）。
 final class MiningLayerDeps {
   const MiningLayerDeps({
     this.autoRepositionScheduler,

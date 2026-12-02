@@ -13,7 +13,7 @@ import 'package:fushi_anki/fushi_anki.dart'
         BaseAnkiRepository,
         CardSourceKind,
         CardSourceLink;
-import 'package:fushi_core/fushi_core.dart' show InvariantError;
+import 'package:fushi_core/fushi_core.dart' show ContractError, InvariantError;
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
 
@@ -410,7 +410,7 @@ void main() {
         (MiningChainLayer layer, BaseAnkiRepository inner) =>
             _Repo(layer.name, inner as _Repo),
       ),
-      throwsArgumentError,
+      throwsA(isA<ContractError>()),
     );
   });
 }
