@@ -79,6 +79,7 @@ import 'sched_stats.dart'
         readSchedTasks,
         schedMeasuredBookMb;
 import 'sched_work.dart';
+import 'sched_worker_scripts.dart';
 
 /// The placement policy as the daemon calls it (sched_policy.dart).
 typedef SchedPlaceFn =
@@ -394,6 +395,14 @@ class _RemoteNode {
           kSchedExeProbeEvery.inMicroseconds;
   final Map<int, int> busyUntilUs = <int, int>{};
 
+  /// What a shim worker's last probe said of its installed files
+  /// (sched_worker_scripts.dart); when the daemon last asked it to update
+  /// them, whether that is under way, and what the last ask came to.
+  SchedWorkerScripts? scripts;
+  int scriptsAskedUs = 0;
+  bool updatingScripts = false;
+  String? scriptsLastAsk;
+
   /// Slot -> busy answers in a row (reset once a batch gets the slot):
   /// the backoff's doubling ([kSchedBusyBackoffMaxFactor]).
   final Map<int, int> busyStreak = <int, int>{};
@@ -476,6 +485,7 @@ class SchedDaemon {
     SchedRemotesFn? remotes,
     SchedResources? resources,
     SchedLocalExesFn? localExecutables,
+    SchedOfficialScriptsFn? officialScripts,
     int? localSlots,
     int? localBudgetMb,
     bool budgetUnlimited = false,
@@ -492,6 +502,15 @@ class SchedDaemon {
   }) : heavyDir = heavyDir ?? stateDir.parent,
        env = environment ?? Platform.environment,
        remotes = remotes ?? _remotesWith(resources),
+       // Only a real daemon (its resources loaded) goes to the network for
+       // develop's worker scripts; one with injected remotes is told how.
+       officialScripts =
+           officialScripts ??
+           (resources == null
+               ? null
+               : () => schedFetchOfficialScriptsVersion(
+                   tempParent: Directory('${stateDir.path}/worker-scripts'),
+                 )),
        localExecutables =
            localExecutables ??
            (() => schedProbeLocalExecutables(environment: environment)) {
@@ -523,6 +542,14 @@ class SchedDaemon {
 
   /// Probes this machine's host executables once, at [start].
   final SchedLocalExesFn localExecutables;
+
+  /// Reads the version of develop's worker files, which shim workers that
+  /// allow it are brought to (sched_worker_scripts.dart); null: never.
+  final SchedOfficialScriptsFn? officialScripts;
+  String? _officialScripts;
+  String? _officialScriptsWhy = 'not checked yet';
+  int _officialCheckedUs = 0;
+  bool _officialChecking = false;
 
   /// The real remote nodes ([createSchedRemotes]) with the daemon's loaded
   /// resources; without them only injected [remotes] work.
@@ -2625,6 +2652,7 @@ class SchedDaemon {
   }
 
   void _probeAll() {
+    _checkOfficialScripts();
     for (final _RemoteNode n in _remotes.values) {
       if (n.probing) continue;
       n.probing = true;
@@ -2662,6 +2690,10 @@ class SchedDaemon {
               n.unhealthyWhy = why;
               n.flutterVersion = p.flutterVersion;
               n.memTotalMb = p.memTotalMb;
+              if (p.reachable) {
+                n.scripts = p.scripts;
+                _maybeUpdateScripts(n);
+              }
               _kick();
             },
             onError: (Object e, StackTrace st) {
@@ -2674,6 +2706,61 @@ class SchedDaemon {
             },
           );
     }
+  }
+
+  /// Reads develop's worker-files version, at most every
+  /// [kSchedScriptsCheckEvery]; then asks every node behind it.
+  void _checkOfficialScripts() {
+    final SchedOfficialScriptsFn? read = officialScripts;
+    if (read == null || _officialChecking) return;
+    if (_officialCheckedUs != 0 &&
+        _nowUs - _officialCheckedUs < kSchedScriptsCheckEvery.inMicroseconds) {
+      return;
+    }
+    _officialChecking = true;
+    _officialCheckedUs = _nowUs;
+    read()
+        .then(
+          (String v) {
+            if (v != _officialScripts) _log('worker scripts on develop: $v');
+            _officialScripts = v;
+            _officialScriptsWhy = null;
+          },
+          onError: (Object e) {
+            _officialScriptsWhy = '$e';
+            _log('worker scripts on develop: $e');
+          },
+        )
+        .whenComplete(() {
+          _officialChecking = false;
+          for (final _RemoteNode n in _remotes.values) {
+            _maybeUpdateScripts(n);
+          }
+        });
+  }
+
+  /// Asks [n] to update its installed files when its owner allows it and
+  /// develop's differ (at most every [kSchedScriptsUpdateEvery]); a probe
+  /// afterwards shows what it has.
+  void _maybeUpdateScripts(_RemoteNode n) {
+    if (_stopped || n.updatingScripts) return;
+    if (!schedScriptsWantUpdate(n.scripts, _officialScripts)) return;
+    if (n.scriptsAskedUs != 0 &&
+        _nowUs - n.scriptsAskedUs < kSchedScriptsUpdateEvery.inMicroseconds) {
+      return;
+    }
+    n.updatingScripts = true;
+    n.scriptsAskedUs = _nowUs;
+    _log(
+      '${n.name}: worker scripts ${n.scripts!.version} behind develop '
+      '$_officialScripts; asking it to update',
+    );
+    n.remote.updateScripts().then((String r) {
+      n.updatingScripts = false;
+      n.scriptsLastAsk = r;
+      _log('${n.name}: update: $r');
+      if (!_stopped && _sessions.isNotEmpty) _probeAll();
+    });
   }
 
   void _onTick() {
@@ -2881,6 +2968,12 @@ class SchedDaemon {
           if (n.remote.warmCommit(i) != null)
             '#$i ${n.remote.warmCommit(i)!.substring(0, n.remote.warmCommit(i)!.length.clamp(0, 10))}',
       ];
+      final String scripts = schedScriptsStatus(
+        n.scripts,
+        official: _officialScripts,
+        officialWhy: _officialScriptsWhy,
+        lastAsk: n.updatingScripts ? 'updating now' : n.scriptsLastAsk,
+      );
       out.add(
         'node ${n.name}: ${n.healthy ? 'healthy' : 'unhealthy (${n.unhealthyWhy})'}'
         ', Flutter ${n.flutterVersion ?? '?'}, $used/${n.remote.slots} slots, '
@@ -2891,7 +2984,8 @@ class SchedDaemon {
         '${n.exesWhy == null ? '' : ' (host executables ${n.exesWhy})'}'
         '${warm.isEmpty ? '' : ', warm ${warm.join(' ')}'}'
         '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => '#$s').join(' ')}'}'
-        '${n.memShortWhy == null ? '' : ', short of memory (${n.memShortWhy})'}',
+        '${n.memShortWhy == null ? '' : ', short of memory (${n.memShortWhy})'}'
+        '${scripts.isEmpty ? '' : ', $scripts'}',
       );
     }
     for (final _Task t in _tasks.values) {

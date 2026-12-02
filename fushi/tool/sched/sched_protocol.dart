@@ -141,7 +141,13 @@ const int kSchedProtocol = 1;
 /// worker_proc.sh admits (SchedJob.workerAdmitsMemory, read from the
 /// snapshot): an older snapshot keeps the older rule beside a slot someone
 /// else holds. Worker scripts wait for their children through wp_wait.
-const int kSchedGeneration = 19;
+///
+/// 20: the daemon reads develop's worker-files version and asks a shim
+/// worker whose owner allows it (AUTO_UPDATE=1) and that is behind to
+/// update its installed scripts (sched_worker_scripts.dart); --status
+/// shows each shim worker's version, whether it is behind and whether
+/// auto-update is on.
+const int kSchedGeneration = 20;
 
 /// Every message type and the fields it may carry (besides `t`). Encoders
 /// go through [schedMessage], which rejects a field not listed here, so this
