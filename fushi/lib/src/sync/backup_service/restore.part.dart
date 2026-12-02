@@ -1225,6 +1225,7 @@ class BackupRestoreService {
           await _prepareLocalLayer(
             sourcePath: dbPath,
             localLayerPath: localLayerPath,
+            hostRoots: treeRoots,
             incomingSources: blobPaths.sources,
           );
         }
@@ -1529,6 +1530,7 @@ class BackupRestoreService {
             : null;
         await _relocatePackedPaths(
           dbDirectory: dbDirectory,
+          hostRoots: treeRoots,
           packed: blobPaths.packed,
           targets: <String, String>{
             _videosPrefix: ?effVideosRoot,
@@ -1840,7 +1842,7 @@ class BackupRestoreService {
       // （与 [mergeFromOverwriteSnapshot] 同一个入口，预览说补回 N 本就补回 N 本）。
       final StoredPathMapper liveMapper = await _alignSnapshotCopyWithLive(
         srcPath,
-        await readDatabaseDefinedRoots(liveDb),
+        await _LiveRoots.of(liveDb, backupTreeRoots(dbDirectory)),
       );
       final Set<String> liveBookKeys = <String>{
         for (final EpubBookMeta b in await liveDb.getEpubBookMetas()) b.bookKey,
@@ -1967,7 +1969,7 @@ class BackupRestoreService {
     // 换过的值、按本机库解析。
     final StoredPathMapper liveMapper = await _alignSnapshotCopyWithLive(
       mergeSrcPath,
-      await _liveDefinedRoots(dbDirectory),
+      await _LiveRoots.read(dbDirectory, backupTreeRoots(dbDirectory)),
     );
     // 顺带取出还能播放的本地视频与书文件已不在盘上的书。
     final Set<StoredPath> reachableVideos = <StoredPath>{};
@@ -2180,7 +2182,7 @@ class BackupRestoreService {
         blobPaths = await _alignBlobSourcePathsWithLive(
           mergeSrcPath,
           blobPaths,
-          await _liveDefinedRoots(dbDirectory),
+          await _LiveRoots.read(dbDirectory, treeRoots),
         );
       } on Object {
         await _deleteDbFileSet(mergeSrcPath);
@@ -2382,6 +2384,7 @@ class BackupRestoreService {
           : null;
       await _relocatePackedPaths(
         dbDirectory: dbDirectory,
+        hostRoots: treeRoots,
         packed: blobPaths.packed,
         targets: <String, String>{
           if (wants(BackupCategory.videos)) _videosPrefix: ?videosRootDirectory,
@@ -2472,7 +2475,7 @@ class BackupRestoreService {
       final _BackupBlobPaths blobPaths = await _alignBlobSourcePathsWithLive(
         tmpSrc,
         await _migrateBackupBlob(dbPath: tmpSrc, meta: meta, archive: archive),
-        await readDatabaseDefinedRoots(liveDb),
+        await _LiveRoots.of(liveDb, backupTreeRoots(dbDirectory)),
       );
       final Set<StoredPath> carriedVideoSourcePaths = blobPaths.packedVideos;
       await _safeDelete('$tmpSrc-wal');
@@ -2641,10 +2644,15 @@ class BackupRestoreService {
     // 库换。bak 不在时没有可回灌的东西，下面各步按「副本不在」记日志。
     if (File(bakPath).existsSync()) {
       try {
+        final _LiveRoots incoming = await _LiveRoots.read(
+          dbDirectory,
+          backupTreeRoots(dbDirectory),
+        );
         await _prepareLocalLayer(
           sourcePath: bakPath,
           localLayerPath: localLayerPath,
-          incomingSources: (await _liveDefinedRoots(dbDirectory)).sources,
+          hostRoots: incoming.hostRoots,
+          incomingSources: incoming.defined.sources,
         );
       } catch (e, st) {
         // 可重试（库 / 文件系统故障）：标记、bak 都留着，下次启动重来。

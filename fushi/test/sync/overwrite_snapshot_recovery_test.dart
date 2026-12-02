@@ -416,8 +416,10 @@ void main() {
       );
 
       final FushiDatabase live = FushiDatabase.forTestingDirectory(curDir.path);
+      // 按这次操作的根表判（[backupTreeRoots]：support = 库目录）；本测试的库不在进程登记的
+      // support 下，快照里落在库目录下的值（Y 不再是来源）判成 `fushi-root://support/…`。
       final StoredPathMapper liveMapper = buildStoredPathMapper(
-        rootRegistry.hostRoots,
+        backupTreeRoots(curDir.path),
         await readDatabaseDefinedRoots(live),
       );
       expect(

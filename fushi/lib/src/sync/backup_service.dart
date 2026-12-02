@@ -1351,6 +1351,7 @@ class BackupService {
     required StorageRootTable treeRoots,
   }) : _db = db,
        _dbDirectory = dbDirectory,
+       _treeRoots = treeRoots,
        _srsStorage = srsStorage,
        _dictionaryResourceDirectory = BackupArchiveTree.dictionaries
            .directoryIn(treeRoots),
@@ -1367,6 +1368,10 @@ class BackupService {
 
   final FushiDatabase _db;
   final String _dbDirectory;
+
+  /// 这次导出的根表（[backupTreeRoots]，只拼一次）：按树打包与导出副本上删来源时的改判
+  /// （[_stripOrphanUserDataTables]）都从它取。
+  final StorageRootTable _treeRoots;
 
   /// 本机 SRS 存储（`srs.db`）；null 或返回 null = 本机没有可读的 srs.db（复习从没用过 /
   /// 非主进程）。SRS 仍在主库老表里（还没搬迁）时由主库副本按老形态带走。
@@ -1888,6 +1893,7 @@ class BackupService {
       // belong to the unticked content.
       await _stripOrphanUserDataTables(
         tmpDir.path,
+        hostRoots: _treeRoots,
         includeBooks: includeBooks,
         includeVideos: includeVideos,
         includeStatistics: includeStatistics,
@@ -2304,6 +2310,7 @@ class BackupService {
   /// with `foreign_key_check` against a real v44 export copy).
   static Future<void> _stripOrphanUserDataTables(
     String dbDirectory, {
+    required StorageRootTable hostRoots,
     required bool includeBooks,
     required bool includeVideos,
     required bool includeStatistics,
@@ -2359,28 +2366,52 @@ class BackupService {
       // the kind whose category is unticked. `epub_books`/`video_books.source_id
       // → media_sources` is `onDelete: setNull` and those content rows are
       // already stripped when the category is excluded, so this is FK-safe.
-      if (!includeBooks) {
-        await db.customStatement(
-          "DELETE FROM media_sources WHERE media_kind = 'book'",
-        );
-      }
-      if (!includeVideos) {
-        // 视频来源自动登记的音乐来源（v145 auto_owner_source_id）：音乐库本身不随视频
-        // 类别裁剪，这些来源照常导出，但 owner 不在包里——显式清空归属（不依赖导出库
-        // 是否开着外键 setNull），恢复后它们是普通的手动音乐来源；挂在被裁视频来源上
-        // 的「不再登记」清单一并去掉（没有 owner，清单无意义）。
-        await db.customStatement(
-          'UPDATE media_sources SET auto_owner_source_id = NULL '
-          'WHERE auto_owner_source_id IN '
-          "(SELECT id FROM media_sources WHERE media_kind = 'video')",
-        );
-        await db.customStatement(
-          'DELETE FROM music_auto_source_dismissals WHERE owner_source_id IN '
-          "(SELECT id FROM media_sources WHERE media_kind = 'video')",
-        );
-        await db.customStatement(
-          "DELETE FROM media_sources WHERE media_kind = 'video'",
-        );
+      //
+      // 删来源与运行期 [FushiDatabase.deleteMediaSource] 同一语义：删之前先把库里
+      // `fushi-src://<这条来源>/…` 改判到剩下的根（[rehomeStoredPathsOfSource]：别的来源、
+      // 受管根或 `fushi-ext:`），同一事务。不跟这两个类目走、照样留在包里的行（跟设置走的
+      // `video_playback_settings.secondary_subtitle`、跟音乐走的 `music_videos.ref`、恒随包的
+      // `srt_books`……）里不会剩下指向已删来源的值——导入侧按契约把这种值当错误
+      // （[_sourcePathTranslator]）。
+      final List<SourceLibraryKind> droppedKinds = <SourceLibraryKind>[
+        if (!includeBooks) SourceLibraryKind.book,
+        if (!includeVideos) SourceLibraryKind.video,
+      ];
+      if (droppedKinds.isNotEmpty) {
+        await db.transaction(() async {
+          if (!includeVideos) {
+            // 视频来源自动登记的音乐来源（v145 auto_owner_source_id）：音乐库本身不随视频
+            // 类别裁剪，这些来源照常导出，但 owner 不在包里——显式清空归属（不依赖导出库
+            // 是否开着外键 setNull），恢复后它们是普通的手动音乐来源；挂在被裁视频来源上
+            // 的「不再登记」清单一并去掉（没有 owner，清单无意义）。
+            await db.customStatement(
+              'UPDATE media_sources SET auto_owner_source_id = NULL '
+              'WHERE auto_owner_source_id IN '
+              '(SELECT id FROM media_sources WHERE media_kind = ?)',
+              <Object?>[SourceLibraryKind.video.dbValue],
+            );
+            await db.customStatement(
+              'DELETE FROM music_auto_source_dismissals WHERE owner_source_id IN '
+              '(SELECT id FROM media_sources WHERE media_kind = ?)',
+              <Object?>[SourceLibraryKind.video.dbValue],
+            );
+          }
+          final List<MediaSourceRow> dropped =
+              await (db.select(db.mediaSources)..where(
+                    (t) => t.mediaKind.isIn(<String>[
+                      for (final SourceLibraryKind k in droppedKinds) k.dbValue,
+                    ]),
+                  ))
+                  .get();
+          // 逐条改判再删：改判按库里当下还在的来源判根，先删的来源名下的值落到后删的
+          // 来源时，轮到后者再改判一次，删完不剩任何指向已删来源的值。
+          for (final MediaSourceRow source in dropped) {
+            await rehomeStoredPathsOfSource(db, source, hostRoots: hostRoots);
+            await (db.delete(
+              db.mediaSources,
+            )..where((t) => t.id.equals(source.id))).go();
+          }
+        });
       }
       // srt has no category checkbox, but `srt_books` is never category-stripped,
       // so a srt member/shelf row whose `entry_key` has no `srt_books.uid` match
