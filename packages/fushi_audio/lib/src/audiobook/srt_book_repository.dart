@@ -746,7 +746,7 @@ class SrtBookRepository {
     return rows.map(AudioCue.fromRow).toList();
   }
 
-  /// 整组替换字幕书 [uid] 的 cue；进度键 `audiobook_pos_<uid>` 按真实时间位置
+  /// 整组替换字幕书 [uid] 的 cue；`audiobook_progress` 里 [uid] 那行的位置按真实时间位置
   /// 换编码（BUG-3197，同 [AudiobookRepository.saveCues]；同一事务，BUG-3251）。
   Future<void> saveCues({required String uid, required List<AudioCue> cues}) =>
       _db.transaction(() async {

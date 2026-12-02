@@ -2068,7 +2068,7 @@ class SyncRepository {
   /// 故意不在其中：
   /// - 行为开关 `sync_auto_enabled`/`sync_stats_enabled`/`sync_audiobook_enabled`/
   ///   `sync_content_enabled`/`sync_manga_content_enabled` —— 当作用户设置，随备份恢复。
-  /// - 内容 `audiobook_pos_*` —— 随备份恢复。
+  /// - 有声书播放位置 —— 不在偏好表（v183 起是 `audiobook_progress` 表），随备份恢复。
   /// - folder cache `sync_root_folder_id`/`sync_folder_cache` —— 不还原，下次同步重建。
   static final PrefKeySelection deviceLocalPrefKeys = kFushiPrefRegistry.select(
     PrefTrait.deviceLocal,

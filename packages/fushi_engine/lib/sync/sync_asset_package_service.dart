@@ -1210,6 +1210,9 @@ class SyncAssetPackageService {
       'healthReason': row.healthReason,
       // 不带 `followAudio`：正文跟随是本机的逐本播放设置（v183 起只在
       // `audiobook_playback_settings`），不随包出境；旧版包里的这个字段读到也不用。
+      // wire 变更登记（PR #4803）：删的是只出境、没人读的字段——v182 读端是
+      // `_nullableBool(audiobook, 'followAudio')`，缺字段写 null，而 v182 的行为只看
+      // 偏好、从不读这一列，所以对旧版读端零影响。
     };
   }
 
