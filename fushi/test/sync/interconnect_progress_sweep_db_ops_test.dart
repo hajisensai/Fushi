@@ -319,10 +319,11 @@ void main() {
               '20 个视频的稳态 SQL 条数应与 4 个时相同：\n'
               '${counter.statements.join('\n')}',
         );
-        // 视频行 + 偏好快照 + 基线 / 待确认基线，各一条。
+        // 视频行 + 进度表（第 3 批 H1 起进度独立成表，不再在偏好快照里）+ 偏好快照
+        // （调轴等播放偏好）+ 基线 / 待确认基线，各一条。
         expect(
           smallRound,
-          lessThanOrEqualTo(4),
+          lessThanOrEqualTo(5),
           reason: counter.statements.join('\n'),
         );
       },
