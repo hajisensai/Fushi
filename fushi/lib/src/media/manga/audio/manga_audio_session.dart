@@ -36,7 +36,10 @@ class _ControllerPort implements MangaAudioPlayerPort {
   void removeListener(VoidCallback listener) => _c.removeListener(listener);
 
   @override
-  int get positionMs => _c.globalPosition.inMilliseconds;
+  BestKnownPositionMs get positionMs => _c.globalPosition;
+
+  @override
+  bool get seekInFlight => _c.seekInFlight;
 
   @override
   bool get isPlaying => _c.isPlaying;

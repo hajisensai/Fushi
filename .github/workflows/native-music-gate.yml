@@ -25,6 +25,8 @@ on:
     branches: ['main', 'develop']
     paths:
       - 'native/fushi_music/**'
+      # Cargo path 依赖（native_crates.py paths fushi_music）。
+      - 'native/fushi_ffi_core/**'
       # #[path] 编进 fushi_music 的 crate 外源码（native/crates.json external_sources）。
       - 'native/fushi_compute/src/legacy_text.rs'
       - '.github/workflows/native-music-gate.yml'

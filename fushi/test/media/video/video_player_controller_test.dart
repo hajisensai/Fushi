@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../helpers/best_known_position.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
@@ -220,8 +221,11 @@ void main() {
       c.setDelayMs(600);
       c.setSecondaryDelayMs(100);
       c.debugSetPositionForTesting(1500);
-      expect(c.effectivePositionMsForCue(c.cues.single), 900);
-      expect(c.effectivePositionMsForCue(c.secondaryCues.single), 1400);
+      expect(bestKnownMs(c.effectivePositionMsForCue(c.cues.single)), 900);
+      expect(
+        bestKnownMs(c.effectivePositionMsForCue(c.secondaryCues.single)),
+        1400,
+      );
     });
   });
 
@@ -2374,7 +2378,7 @@ void main() {
       addTearDown(c.dispose);
       c.debugSetIsPlayingForTesting(true);
       c.debugSetPositionForTesting(718760);
-      expect(c.resumePositionMs, 718760);
+      expect(bestKnownMs(c.resumePositionMs), 718760);
 
       SeekIssue generation = c.latestSeekIssue;
       c.notifyExternalSeek(705000);
@@ -2383,13 +2387,17 @@ void main() {
       // 40 拍 = 5 秒，远超字幕在途保护的 2 秒宽限。
       for (var i = 0; i < 40; i++) {
         c.debugUpdateCueForPosition(718760);
-        expect(c.resumePositionMs, 705000, reason: '第 $i 拍：seek 还没落地');
+        expect(
+          bestKnownMs(c.resumePositionMs),
+          705000,
+          reason: '第 $i 拍：seek 还没落地',
+        );
       }
 
       landSeek(c, positionMs: 705120);
       c.debugSetPositionForTesting(705120);
       c.debugUpdateCueForPosition(705120);
-      expect(c.resumePositionMs, 705120, reason: '落地后回到真实位置');
+      expect(bestKnownMs(c.resumePositionMs), 705120, reason: '落地后回到真实位置');
     });
 
     test('seekMs 同样登记在途目标与计数', () async {
@@ -2401,7 +2409,7 @@ void main() {
       expect(generation.isLatestOf(c), isFalse);
       generation = c.latestSeekIssue;
       c.debugUpdateCueForPosition(10000);
-      expect(c.resumePositionMs, 40000);
+      expect(bestKnownMs(c.resumePositionMs), 40000);
     });
 
     // BUG-2731 后续：录屏里「HUD 一直 ±0:00、只能反复小幅滑动」的形态——第一次 seek
@@ -2414,13 +2422,17 @@ void main() {
       c.debugSetPositionForTesting(100000);
 
       await c.seekRelative(10000);
-      expect(c.resumePositionMs, 110000);
+      expect(bestKnownMs(c.resumePositionMs), 110000);
       // 远端流缓冲中：真实位置还停在 seek 前。
       c.debugUpdateCueForPosition(100000);
       await c.seekRelative(10000);
-      expect(c.resumePositionMs, 120000, reason: '两次 +10 秒应累加成 +20 秒');
+      expect(
+        bestKnownMs(c.resumePositionMs),
+        120000,
+        reason: '两次 +10 秒应累加成 +20 秒',
+      );
       await c.seekRelative(-30000);
-      expect(c.resumePositionMs, 90000);
+      expect(bestKnownMs(c.resumePositionMs), 90000);
     });
 
     test('seek 没发生（不可 seek 的流 / 命令被拒）：后端报失败，在途目标立刻清掉', () async {
@@ -2429,11 +2441,11 @@ void main() {
       c.debugSetIsPlayingForTesting(true);
       c.debugSetPositionForTesting(300000);
       c.notifyExternalSeek(600000);
-      expect(c.resumePositionMs, 600000);
+      expect(bestKnownMs(c.resumePositionMs), 600000);
 
       failSeek(c);
       expect(c.seekInFlight, isFalse);
-      expect(c.resumePositionMs, 300000, reason: '换档应按真实播放位置重开');
+      expect(bestKnownMs(c.resumePositionMs), 300000, reason: '换档应按真实播放位置重开');
     });
 
     test('落地与否只听后端：旧内容照常推进多久都不算收场', () async {
@@ -2452,7 +2464,11 @@ void main() {
       c.debugUpdateCueForPosition(pos += 5000);
       c.debugSetIsPlayingForTesting(false);
       c.debugUpdateCueForPosition(pos);
-      expect(c.resumePositionMs, 600000, reason: 'seek 还在途，目标必须保留');
+      expect(
+        bestKnownMs(c.resumePositionMs),
+        600000,
+        reason: 'seek 还在途，目标必须保留',
+      );
 
       landSeek(c);
       expect(c.seekInFlight, isFalse);
@@ -2467,9 +2483,9 @@ void main() {
       final SeekRequest second = c.seekRequestInFlight!;
       // 第一次 seek 的收场事件迟到：不是在途的那条请求，忽略。
       seekBackendOf(c).land(first, positionMs: 600000);
-      expect(c.resumePositionMs, 700000);
+      expect(bestKnownMs(c.resumePositionMs), 700000);
       seekBackendOf(c).fail(first);
-      expect(c.resumePositionMs, 700000);
+      expect(bestKnownMs(c.resumePositionMs), 700000);
 
       seekBackendOf(c).land(second, positionMs: 700010);
       expect(c.seekInFlight, isFalse);
@@ -2495,7 +2511,7 @@ void main() {
       c.notifyExternalSeek(700000);
       first.completeError(StateError('seek failed'));
       await Future<void>.delayed(Duration.zero);
-      expect(c.resumePositionMs, 700000);
+      expect(bestKnownMs(c.resumePositionMs), 700000);
     });
 
     test('seekMs：命令交出去之后仍算在途，直到后端回报', () async {
@@ -2503,22 +2519,22 @@ void main() {
       addTearDown(c.dispose);
       c.debugSetPositionForTesting(10000);
       await c.seekMs(40000);
-      expect(c.resumePositionMs, 40000);
+      expect(bestKnownMs(c.resumePositionMs), 40000);
       expect(c.seekRequestInFlight!.kind, SeekKind.plain);
       landSeek(c);
-      expect(c.resumePositionMs, 10000, reason: '测试位置没动；落地后读真实位置');
+      expect(bestKnownMs(c.resumePositionMs), 10000, reason: '测试位置没动；落地后读真实位置');
     });
 
     test('相对 seek 基准快照：captureRelativeSeekBaseMs 记下的值供 HUD 读', () {
       final c = trackedVideoController();
       addTearDown(c.dispose);
       c.debugSetPositionForTesting(100000);
-      expect(c.lastRelativeSeekBaseMs, isNull);
+      expect(bestKnownMs(c.lastRelativeSeekBaseMs), isNull);
       c.notifyExternalSeek(150000);
-      expect(c.captureRelativeSeekBaseMs(), 150000);
+      expect(bestKnownMs(c.captureRelativeSeekBaseMs()), 150000);
       // 拖动途中在途目标变了，HUD 读的快照不跟着跳。
       c.notifyExternalSeek(90000);
-      expect(c.lastRelativeSeekBaseMs, 150000);
+      expect(bestKnownMs(c.lastRelativeSeekBaseMs), 150000);
     });
   });
 

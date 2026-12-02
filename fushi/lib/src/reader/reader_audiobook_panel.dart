@@ -145,24 +145,13 @@ class ReaderAudiobookPanel extends StatefulWidget {
 class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
   Timer? _ticker;
 
-  /// 拖动整书进度条期间 / 跨文件 seek 落定前本地保留的目标位置（毫秒），避免松手
-  /// 后拇指先跳回旧位置再追上。位置追上（±1.5s）或超过 2s 自动放手。
-  int? _scrubTargetMs;
-  DateTime? _scrubSetAt;
-
-  int? _effectiveScrubMs(Duration livePos) {
-    final int? target = _scrubTargetMs;
-    final DateTime? at = _scrubSetAt;
-    if (target == null || at == null) return null;
-    final bool stale = DateTime.now().difference(at).inMilliseconds > 2000;
-    final bool caughtUp = (livePos.inMilliseconds - target).abs() < 1500;
-    if (stale || caughtUp) {
-      _scrubTargetMs = null;
-      _scrubSetAt = null;
-      return null;
-    }
-    return target;
-  }
+  /// 正在拖整书进度条时手指所在的位置（毫秒）；没在拖为 null。
+  ///
+  /// 只管「拖动中」：松手即清空、交给 [AudiobookPlayerController.seekGlobalMs]。
+  /// seek 在途期间控制器的 [AudiobookPlayerController.globalPosition] 报的就是目标
+  /// （最佳已知位置），拇指不会跳回旧位置，也就不需要再拿「位置追上目标没有」去猜
+  /// 这次 seek 落没落地。
+  int? _dragMs;
 
   /// 侧板路由的进场动画是否已落定。错峰进场在它落定之后才开窗：之前进场窗口从
   /// 面板挂载起算（600ms），恰好和侧板自己的滑入（约 300–400ms）重叠，各卡的
@@ -475,13 +464,12 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
     Color fg,
   ) {
     final bool glass = isGlassDesign(context);
-    final Duration livePos = ctrl.globalPosition;
     final Duration dur = ctrl.totalDuration;
     final int durMs = dur.inMilliseconds;
-    final int? scrub = _effectiveScrubMs(livePos);
-    final Duration pos = scrub == null
-        ? livePos
-        : Duration(milliseconds: scrub);
+    final Duration pos = Duration(
+      // 汇点：整书进度条与大号时间（显示）。
+      milliseconds: _dragMs ?? ctrl.globalPosition.sinkMs,
+    );
     final double value = durMs > 0
         ? (pos.inMilliseconds / durMs).clamp(0.0, 1.0)
         : 0.0;
@@ -556,25 +544,17 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
                 year2023: glass ? null : false,
                 label: _formatDuration(pos),
                 onChangeStart: durMs > 0
-                    ? (double v) => setState(() {
-                        _scrubTargetMs = (v * durMs).round();
-                        _scrubSetAt = DateTime.now();
-                      })
+                    ? (double v) =>
+                          setState(() => _dragMs = (v * durMs).round())
                     : null,
                 onChanged: durMs > 0
-                    ? (double v) => setState(() {
-                        _scrubTargetMs = (v * durMs).round();
-                        _scrubSetAt = DateTime.now();
-                      })
+                    ? (double v) =>
+                          setState(() => _dragMs = (v * durMs).round())
                     : null,
                 onChangeEnd: durMs > 0
                     ? (double v) {
-                        final int target = (v * durMs).round();
-                        setState(() {
-                          _scrubTargetMs = target;
-                          _scrubSetAt = DateTime.now();
-                        });
-                        unawaited(ctrl.seekGlobalMs(target));
+                        setState(() => _dragMs = null);
+                        unawaited(ctrl.seekGlobalMs((v * durMs).round()));
                       }
                     : null,
               ),
@@ -972,7 +952,8 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel> {
     AudiobookPlayerController ctrl, {
     required int? chapterEndMs,
   }) {
-    final int posMs = ctrl.globalPosition.inMilliseconds;
+    // 汇点：概览卡的剩余时长（显示）。
+    final int posMs = ctrl.globalPosition.sinkMs;
     final int durMs = ctrl.totalDuration.inMilliseconds;
     final double speed = ctrl.speed > 0 ? ctrl.speed : 1.0;
     final int leftMs = durMs > posMs ? ((durMs - posMs) / speed).round() : 0;

@@ -828,6 +828,7 @@ jobs:
       # （VC++ 运行库）。失败即 job 失败，不发缺查词能力的包。
       - name: Build and bundle fushidicts (Windows x64)
         if: ${{ success() }}
+        id: bundle_fushidicts
         env:
           FUSHI_CI_EFFECT: none
         shell: pwsh
@@ -862,12 +863,21 @@ jobs:
         uses: ./.github/actions/setup-fushi-anki-sync
       - name: Build and bundle fushi-anki-sync
         if: ${{ success() }}
+        id: bundle_anki_sync
         env:
           FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File native/fushi_anki_sync/build.ps1 -InstallDirectory "$PWD\build\fushi_server_win\bundle\bin"
           if ($LASTEXITCODE -ne 0) { throw "fushi_anki_sync build.ps1 failed ($LASTEXITCODE)" }
+      # 必备文件清单随源码走（同 linux job 的 build_linux_bundle.sh verify）：服务端宣告了什么能力、
+      # bundle 里就得有对应的库（如 PDF 导入要 lib/pdfium.dll），缺了在这里红，不留到运行时。
+      - name: Verify bundle
+        if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' && steps.bundle_fushidicts.outcome == 'success' && steps.bundle_anki_sync.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: pwsh
+        run: ./packages/fushi_server/tool/build_windows_bundle.ps1 verify
       - name: Smoke (serve + embedded engine)
         if: ${{ !cancelled() && steps.bundle_cli.outcome == 'success' }}
         env:
