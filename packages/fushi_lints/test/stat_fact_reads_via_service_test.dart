@@ -158,6 +158,77 @@ String f(String x) => 'FROM study_' + x + 'segments';
 int g(int a) => a + 1;
 ''');
           },
+      'constObject_countsAtUse': (StatFactReadsInAppTest t) async {
+        // 表名登记在枚举值 / const 对象的字段里、再经插值拼 SQL：登记处（哪怕设成
+        // 不计数）挡不住，引用常量的地方按表计；对象列表同样。一次调用里引用两次
+        // 同一常量只算一处。
+        t.writePackageFile('lib/src/registry.dart', '''
+enum Table {
+  hourly('reading_hourly_logs'),
+  plain('epub_books');
+
+  const Table(this.sql);
+  final String sql;
+}
+
+class Entry {
+  const Entry(this.table);
+  final Table table;
+}
+
+const Entry wrapped = Entry(Table.hourly);
+const List<Table> all = Table.values;
+''');
+        const String src = r'''
+import 'package:test/src/registry.dart';
+
+void run(Object Function(Table t, String sql) write) {
+  write(Table.hourly, 'UPDATE ${Table.hourly.sql} SET x = 1');
+  write(Table.plain, 'DELETE FROM epub_books');
+}
+
+Object f() => <Object>[wrapped, all];
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, 'hourly,', length: 'hourly'.length),
+          t.lintAt(src, 'wrapped,', length: 'wrapped'.length),
+          t.lintAt(src, 'all]', length: 'all'.length),
+        ]);
+      },
+      'constObject_sameCall_once': (StatFactReadsInAppTest t) async {
+        // 同一次调用的字面量已经点出这张表：那条语句只算字面量那一处。
+        t.writePackageFile('lib/src/registry.dart', '''
+enum Table {
+  stats('reading_statistics');
+
+  const Table(this.sql);
+  final String sql;
+}
+''');
+        const String src = '''
+import 'package:test/src/registry.dart';
+
+void run(Object Function(Table t, String sql) write) {
+  write(Table.stats, 'INSERT INTO reading_statistics VALUES (1)');
+}
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, "'INSERT INTO reading_statistics VALUES (1)'"),
+        ]);
+      },
+      'constString_atDefinition': (StatFactReadsInAppTest t) async {
+        // 裸字符串常量（及字符串列表）的字面量在定义处已计；引用它不另算。
+        const String src = '''
+const String prefKey = 'favorite_sentences';
+const List<String> tables = <String>['study_segments'];
+
+Object f() => <Object>[prefKey, tables];
+''';
+        await t.assertDiagnostics(src, <ExpectedDiagnostic>[
+          t.lintAt(src, "'favorite_sentences'"),
+          t.lintAt(src, "'study_segments'"),
+        ]);
+      },
       'tableClass_byType_reported': (StatFactReadsInAppTest t) async {
         // 按 drift 表类取表（类型实参 / 变量类型）与表访问器同样是直接碰表。
         const String src = '''

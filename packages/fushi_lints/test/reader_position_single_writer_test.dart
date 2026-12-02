@@ -930,7 +930,7 @@ class _HoldDb extends FushiDatabase {
     expect(allowed('fushi/$_navigation', ReaderPositionWriters.commitKind), 1);
     expect(
       allowed(
-        'fushi/lib/src/sync/backup_merge_engine.dart',
+        'fushi/lib/src/sync/backup_merge_target.dart',
         ReaderPositionWriters.commitKind,
       ),
       1,

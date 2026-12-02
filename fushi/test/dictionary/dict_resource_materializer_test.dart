@@ -13,6 +13,7 @@ import 'package:fushi/src/dictionary/dict_resource_materializer.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/source_guard.dart';
+import '../helpers/real_until.dart';
 
 void main() {
   late Directory root;
@@ -121,11 +122,10 @@ void main() {
     expectPartition(r, dirs);
 
     // worker 继续跑：预算后 4 × 150ms 内全部回报都会经 onLateReport 到达。
-    final Stopwatch sw = Stopwatch()..start();
-    while (late.length < dirs.length &&
-        sw.elapsed < const Duration(seconds: 10)) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
+    await untilReal(
+      () => late.length >= dirs.length,
+      what: '预算耗尽后 worker 继续物化剩余目录并逐个回报',
+    );
     expect(late, dirs, reason: '预算耗尽后 worker 应继续物化剩余目录并逐个回报');
   });
 

@@ -41,6 +41,7 @@ import 'pref_codec.dart';
 import 'sql_functions.dart';
 import 'sqlite_busy_timeout.dart';
 import 'source_library_kind.dart';
+import 'sync_stamp.dart';
 import 'sync_tombstone_kind.dart';
 import 'tables.dart';
 import 'tag_host_kind.dart';
@@ -999,39 +1000,44 @@ class _MergedTagState {
   final Map<String, int> tombstones;
 }
 
-int _maxInt(int a, int b) => a > b ? a : b;
-
-/// LWW-element-set 逐名裁决：并集两端 add 时钟与墓碑时钟，某标签名 max(addedAt) 严格
-/// 大于 max(deletedAt) ⇒ present（否则 removed，含相等——remove-wins on tie，确定性）。
-/// present 名清其墓碑（add 戳已持久，未来第三端旧移除仍会被 add 戳压过），removed 名保
-/// 留墓碑防复活。
+/// LWW-element-set 逐名裁决：并集两端 add 时钟与墓碑时钟（各自按 [newerSyncStamp] 取新），
+/// 某标签名 add 严格新于移除（[compareSyncStamps]）⇒ present，否则 removed（含相等——
+/// remove-wins on tie，确定性）。present 名清其墓碑（add 戳已持久，未来第三端旧移除仍会
+/// 被 add 戳压过），removed 名保留墓碑防复活。
+///
+/// 毒戳纪律（BUG-3367）由这里持有：超出未来余量的戳按 0 比、落成 0（成对时钟的落地
+/// 口径，理由见 [mergeSyncClockStamps]）。对端带来的未来戳墓碑压不住本机真实的加入，
+/// 本机已存的毒戳也会被下一次正常的加入 / 移除盖掉；在线同步与备份合并都经这里落地。
 _MergedTagState _mergeTagClocks(
   Map<String, int> localAdded,
   Map<String, int> remoteAdded,
   Map<String, int> localTomb,
-  Map<String, int> remoteTomb,
-) {
-  final Map<String, int> add = <String, int>{...localAdded};
-  for (final MapEntry<String, int> e in remoteAdded.entries) {
-    add[e.key] = add.containsKey(e.key)
-        ? _maxInt(add[e.key]!, e.value)
-        : e.value;
-  }
-  final Map<String, int> tomb = <String, int>{...localTomb};
-  for (final MapEntry<String, int> e in remoteTomb.entries) {
-    tomb[e.key] = tomb.containsKey(e.key)
-        ? _maxInt(tomb[e.key]!, e.value)
-        : e.value;
-  }
+  Map<String, int> remoteTomb, {
+  required int nowMs,
+}) {
   final Map<String, int> present = <String, int>{};
   final Map<String, int> tombstones = <String, int>{};
-  for (final String name in <String>{...add.keys, ...tomb.keys}) {
-    final int? a = add[name];
-    final int? r = tomb[name];
-    if (a != null && (r == null || a > r)) {
-      present[name] = a;
+  for (final String name in <String>{
+    ...localAdded.keys,
+    ...remoteAdded.keys,
+    ...localTomb.keys,
+    ...remoteTomb.keys,
+  }) {
+    // 先按原始戳裁决（毒戳要以 0 参与比较），胜者落地时毒戳落成 0。
+    final int? a = newerSyncStamp(
+      localAdded[name],
+      remoteAdded[name],
+      nowMs: nowMs,
+    );
+    final int? r = newerSyncStamp(
+      localTomb[name],
+      remoteTomb[name],
+      nowMs: nowMs,
+    );
+    if (a != null && (r == null || compareSyncStamps(a, r, nowMs: nowMs) > 0)) {
+      present[name] = trustedStoredSyncStamp(a, nowMs: nowMs);
     } else if (r != null) {
-      tombstones[name] = r;
+      tombstones[name] = trustedStoredSyncStamp(r, nowMs: nowMs);
     }
   }
   return _MergedTagState(present, tombstones);

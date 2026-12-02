@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-1307 守卫：交给 C++ 引擎的结果上限必须**等于**本次真正要消费的词头预算
 /// （`effectiveMaxTerms`），不得再是硬编码常量。
@@ -240,23 +243,28 @@ void main() {
     ];
 
     test('每个引擎调用点的 maxResults 都是该路径本次消费的词头预算', () {
-      // 管线把调用方给的预算原样交给引擎……
+      // 按语法树取：管线把调用方给的预算原样交给引擎……
+      final List<Expression> engineCalls = callsNamed(
+        DartSource(pipeline).unit,
+        'FushiLookupRequest',
+      ).toList(growable: false);
       expect(
-        RegExp(
-          r'FushiLookupRequest\(\s*text:\s*text\.term,\s*maxResults:\s*maxTerms\s*,',
-        ).allMatches(pipeline).length,
-        1,
+        <String>[
+          for (final Expression call in engineCalls)
+            '${namedArgumentOf(call, 'text')?.toSource()}'
+                '/${namedArgumentOf(call, 'maxResults')?.toSource()}',
+        ],
+        <String>['text.term/maxTerms'],
         reason: '管线里只有一处拼引擎请求，上限就是调用方的 maxTerms',
       );
-      // ……调用方给的就是本次消费的词头预算。
-      final RegExp call = RegExp(
-        r'runLocalLookup\(\s*text:\s*[A-Za-z0-9_.]+,\s*maxTerms:\s*([A-Za-z0-9_]+)\s*,',
-        multiLine: true,
-      );
-      final List<String> budgets = call
-          .allMatches(source)
-          .map((RegExpMatch m) => m.group(1)!)
-          .toList(growable: false);
+      // ……调用方（每个 `runLocalLookup(…)`）给的 `maxTerms:` 就是本次消费的词头预算。
+      final List<String> budgets = <String>[
+        for (final Expression call in callsNamed(
+          DartSource(source).unit,
+          'runLocalLookup',
+        ))
+          namedArgumentOf(call, 'maxTerms')?.toSource() ?? '（没传）',
+      ];
       // 逐点列名（而不是「至少一个」）：新增第三条查词路径必须来这里登记，顺带把
       // 「传硬编码 200」挡在门外——数字字面量虽然也能被 `[A-Za-z0-9_]+` 捕获，
       // 但绝不会等于登记表里的任何一个变量名。

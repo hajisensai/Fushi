@@ -1,6 +1,8 @@
 import 'package:analyzer/analysis_rule/rule_context.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/constant/value.dart';
 import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/type.dart';
 import 'package:analyzer/error/error.dart';
 
 import '../code_visitor.dart';
@@ -30,7 +32,17 @@ import '../ratchet.dart';
 ///   插值与 `+` 拼接按最外层整串算一处，一串里的每张表各算一处）；kind = SQL
 ///   表名。import / part 的 URI 与注释不算。
 ///
-/// 判据只看单个表达式里的字面文本，不做数据流 / 常量求值：表名经运行时计算才拼成
+/// - **经常量对象转手的表名**：引用解析到数据库目录之外的常量（`const` 变量 / 静态
+///   常量 / 枚举值），其常量值是对象（或对象的列表 / 集合 / 映射），对象字段里（逐层）
+///   带含统计表名的字符串——表名登记在对象字段里、再拿对象拼 SQL（例：备份合并门面的
+///   `BackupMergeTable.readingHourlyLogs`，引擎写 `'UPDATE ${table.sql} SET ...'`）
+///   照样在**使用处**按表计，登记处设不计数也挡不住。同一次调用的实参里已有字面量点出
+///   这张表时（`write(BackupMergeTable.readingStatistics, 'INSERT INTO
+///   reading_statistics ...')`）只算那一处，不重复计。裸字符串常量（及字符串列表 /
+///   映射）不在此列：它的字面量在定义处已按整串计过。数据库目录里的常量由
+///   [StatFactReads.nonFactReads] 按名登记，也不在此列。kind = SQL 表名。
+///
+/// 判据只看字面文本与编译期常量值，不做运行时数据流：表名经运行时计算才拼成
 /// 的 SQL——经变量分几条语句拼（`sql += ...`）、集合拼（`[..].join()`）、字符码
 /// 构造（`String.fromCharCodes`）、`replaceAll` 等字符串变换——都不在判据内。这些
 /// 写法都是为了绕开规则，代码审查里按绕规则处理，不靠本规则兜。
@@ -112,6 +124,9 @@ class _Collector extends CodeVisitor {
   final String path;
   final List<RuleSite> sites = <RuleSite>[];
 
+  /// 已经因常量对象算过的（调用的实参表, 表）：同一次调用里同一张表只算一处。
+  final Set<(ArgumentList, String)> _constantCalls = <(ArgumentList, String)>{};
+
   void _add(AstNode node, String kind, String detail) {
     if (StatFactReads.ledger.isUncounted(path, kind)) return;
     sites.add(RuleSite(node, kind, detail));
@@ -132,6 +147,7 @@ class _Collector extends CodeVisitor {
 
   @override
   void visitSimpleIdentifier(SimpleIdentifier node) {
+    _constantCarrier(node);
     final String name = node.name;
     final String? table = StatFactReads.statTables[name];
     if (table == null && !StatFactReads.factReads.contains(name)) return;
@@ -153,6 +169,37 @@ class _Collector extends CodeVisitor {
         name,
         'it bypasses the shared stat facts (cache, in-flight merge, profile '
         'and legacy visibility rules).',
+      );
+    }
+  }
+
+  /// [node] 引用数据库目录之外的常量、常量对象的字段里带统计表名：每张表在使用处算一处
+  /// （同一次调用的实参里已有字面量点出同一张表的除外）。
+  void _constantCarrier(SimpleIdentifier node) {
+    if (node.inDeclarationContext()) return;
+    final Element? element = node.element;
+    final Element? variable = element is PropertyAccessorElement
+        ? element.variable
+        : element;
+    if (variable is! VariableElement || !variable.isConst) return;
+    final String? library = variable.library?.uri.toString();
+    if (library == null || library.startsWith(_databaseDirUri)) return;
+    final Set<String> tables = <String>{};
+    _collectTables(variable.computeConstantValue(), tables, 0, inObject: false);
+    if (tables.isEmpty) return;
+    final ArgumentList? call = _enclosingArguments(node);
+    final Set<String> spelled = call == null
+        ? const <String>{}
+        : _tablesSpelledBy(call);
+    for (final String table in tables.toList()..sort()) {
+      if (spelled.contains(table)) continue;
+      if (call != null && !_constantCalls.add((call, table))) continue;
+      _add(
+        node,
+        table,
+        'the constant `${node.name}` carries the stat fact table name '
+        '`$table` into SQL; read it through a registered fushi_core '
+        'database method.',
       );
     }
   }
@@ -218,6 +265,78 @@ class _Collector extends CodeVisitor {
       );
     }
   }
+}
+
+/// 常量值里由**对象字段**带着的统计表：对象（枚举值 / const 类实例）的实例字段逐层
+/// 翻（字段里的列表 / 集合 / 映射元素也翻），列表 / 集合 / 映射本身则逐个元素找对象。
+///
+/// 裸字符串（含字符串列表 / 映射里的字符串）不算：它们的字面量在定义处已按整串计过，
+/// 引用它只是同一处文本，名字恰好与表同名的偏好键这类也不是表。对象不同——表名登记在
+/// 对象字段里、登记处可以不计数，引用对象才是 SQL 真正点到这张表的地方。层数封顶，
+/// 常量图不会成环，封顶只防病态的深嵌套。
+void _collectTables(
+  DartObject? value,
+  Set<String> out,
+  int depth, {
+  required bool inObject,
+}) {
+  if (value == null || depth > 6) return;
+  final String? text = value.toStringValue();
+  if (text != null) {
+    if (!inObject) return;
+    for (final Match m in _statTableNames.allMatches(text)) {
+      out.add(m[1]!);
+    }
+    return;
+  }
+  final List<DartObject>? items =
+      value.toListValue() ?? value.toSetValue()?.toList();
+  if (items != null) {
+    for (final DartObject item in items) {
+      _collectTables(item, out, depth + 1, inObject: inObject);
+    }
+    return;
+  }
+  final Map<DartObject?, DartObject?>? map = value.toMapValue();
+  if (map != null) {
+    for (final MapEntry<DartObject?, DartObject?> e in map.entries) {
+      _collectTables(e.key, out, depth + 1, inObject: inObject);
+      _collectTables(e.value, out, depth + 1, inObject: inObject);
+    }
+    return;
+  }
+  final DartType? type = value.type;
+  if (type is! InterfaceType) return;
+  for (final InterfaceType t in <InterfaceType>[type, ...type.allSupertypes]) {
+    for (final FieldElement field in t.element.fields) {
+      final String? name = field.name;
+      if (field.isStatic || name == null) continue;
+      _collectTables(value.getField(name), out, depth + 1, inObject: true);
+    }
+  }
+}
+
+/// [node] 所在的那次调用的实参表（[node] 是实参或在实参里）；先碰到语句 / 声明 /
+/// 函数体边界就不在任何调用里。
+ArgumentList? _enclosingArguments(AstNode node) {
+  for (AstNode? p = node.parent; p != null; p = p.parent) {
+    if (p is ArgumentList) return p;
+    if (p is FunctionBody || p is Statement || p is Declaration) return null;
+  }
+  return null;
+}
+
+/// 实参表 [call] 里各实参的字面文本点出的统计表：那次调用已经由字面量算过一处。
+Set<String> _tablesSpelledBy(ArgumentList call) {
+  final _StringText text = _StringText();
+  for (final Argument argument in call.arguments) {
+    text.buffer.write('\n');
+    argument.accept(text);
+  }
+  return <String>{
+    for (final Match m in _statTableNames.allMatches(text.buffer.toString()))
+      m[1]!,
+  };
 }
 
 /// 一整串字符串的字面文本：相邻拼接的片段、`+` 两侧的字面量与插值两侧的文字按

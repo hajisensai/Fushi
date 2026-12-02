@@ -31,6 +31,7 @@ import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 弹框布局读到的那几项偏好；本机词典查询在遥控页里必须一次都不发生。
 class _RemotePageAppModel extends AppModel {
@@ -795,12 +796,14 @@ Future<void> _flush(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 100));
 }
 
-Future<void> _wait(WidgetTester tester, bool Function() ready) async {
-  for (int i = 0; i < 80 && !ready(); i++) {
-    await _flush(tester);
-  }
-  expect(ready(), isTrue);
-}
+/// 等手机端 / 宿主状态到位：只看 [ready]，真实时钟上不按轮数封顶（满载时伪红）。
+Future<void> _wait(WidgetTester tester, bool Function() ready) => pumpRealUntil(
+  tester,
+  ready,
+  what: '手机端 / 宿主状态到位（见调用处的条件）',
+  realStep: const Duration(milliseconds: 5),
+  pumpStep: const Duration(milliseconds: 100),
+);
 
 final class _PhoneHost {
   final List<String> operations = <String>[];

@@ -25,6 +25,7 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import '../../../helpers/test_platform_services.dart';
+import '../../../helpers/pump_real_until.dart';
 
 /// 视频源扩展的浏览 → 作品页 → 起播链路（播放页本体被 openPlayer 桩替换：widget
 /// 测试里起不了 libmpv）。
@@ -106,12 +107,7 @@ void main() {
     int maxRounds = 100,
   }) async {
     await settle(tester);
-    for (int i = 0; i < maxRounds && !done(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(tester, done, what: 'done()');
   }
 
   testWidgets('browse grid of an anime manager opens the anime detail page', (

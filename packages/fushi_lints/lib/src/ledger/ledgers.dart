@@ -1,3 +1,4 @@
+import 'backup_merge_database_handle.dart';
 import 'episode_session_threading.dart';
 import 'exit_code_from_table.dart';
 import 'host_assembly_shape.dart';
@@ -26,6 +27,7 @@ import 'video_rows_via_intake.dart';
 
 /// 全部规则的账。`lib/src/rules.dart` 的规则类各持其中一份，门校验两边一一对应。
 List<RuleLedger> fushiLedgers() => <RuleLedger>[
+  BackupMergeDatabaseHandle.ledger,
   HostAssemblyShapes.ledger,
   MangaChapterNavigationBoundary.ledger,
   LegacyDesignImports.ledger,

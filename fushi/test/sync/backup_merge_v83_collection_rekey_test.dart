@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 
 /// v83 备份合并合集换键回归测试（data-layer-stage2-plan.md §4/§6 缺口 2）。
@@ -21,7 +23,7 @@ import 'temp_dir_cleanup.dart';
 /// src epub 成员先归一到 bookKey 再与墓碑比（防旧备份复活已移出成员）。
 ///
 /// 变异实测（2026-08-10，临时破坏 lib 后确认转红、已还原，零 lib 残留）：
-///  - fushi/lib/src/sync/backup_merge_engine.dart 的 rekeyEpubEntryKey 改成
+///  - fushi/lib/src/sync/backup_merge/backup_merge_engine.dart 的 rekeyEpubEntryKey 改成
 ///    恒等返回（模拟三级回落断掉）→ 换键用例红：成员集合仍含 src uid、
 ///    cover_source 未换键；
 ///  - 同文件 normalizeEpubToBookKey 改成恒等返回（模拟墓碑域归一断掉）→
@@ -55,7 +57,10 @@ void main() {
   Future<void> attachAndMerge(FushiDatabase target, String srcDbPath) async {
     final String safe = srcDbPath.replaceAll(r'\', '/').replaceAll("'", "''");
     await target.customStatement("ATTACH DATABASE '$safe' AS mergesrc");
-    await BackupMergeEngine(target).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
   }
 

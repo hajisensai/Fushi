@@ -48,6 +48,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/inert_profile_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/real_until.dart';
 
 class _ReadyAppModel extends AppModel {
   _ReadyAppModel() : super(testPlatformServices());
@@ -826,9 +827,7 @@ void main() {
     /// 在真实异步里等 [done] 成立（起球要画图标 PNG、读球面资源，只在真实
     /// zone 里走得完）。
     Future<void> waitFor(bool Function() done) async {
-      for (int i = 0; i < 100 && !done(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(done, what: 'done()');
     }
 
     /// 原生报一条消息给 Dart（点了按钮 / 吸附了位置）。
