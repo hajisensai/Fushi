@@ -190,13 +190,18 @@ final class ReaderSanitizeNative implements Finalizable {
       }
       throw failed;
     }
-    final ChapterTextMap? textMap = withTextMap ? _takeTextMap() : null;
-    return (html: _takeBytes(_outPtr, _outLen), textMap: textMap);
-  }
-
-  ChapterTextMap? _takeTextMap() {
-    if (_mapLen.value == 0) return null;
-    return ChapterTextMap.decode(_takeBytes(_mapPtr, _mapLen));
+    // 两块原生缓冲先都拷进 Dart（[_takeBytes] 在 finally 里释放），再解码映射表：解码抛异常
+    // 时 HTML 缓冲也已释放，不泄漏。
+    final Uint8List html = _takeBytes(_outPtr, _outLen);
+    final Uint8List? textMapBytes = withTextMap && _mapLen.value != 0
+        ? _takeBytes(_mapPtr, _mapLen)
+        : null;
+    return (
+      html: html,
+      textMap: textMapBytes == null
+          ? null
+          : ChapterTextMap.decode(textMapBytes),
+    );
   }
 
   /// 书内 CSS 链：宽松解码后改写 `-epub-*` 前缀属性。[flags] 只认 [inputIsText]。
