@@ -36,7 +36,7 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 4980 条。点号进各自文件。
+> 共 4983 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
@@ -68,7 +68,7 @@
 | [BUG-5709](bugs/BUG-5709-motion-style-objects-ungated.md) | 🚧 | 🚧 | 样式对象（AnimationStyle / ButtonStyle）携带的动画时长没有统一门控，减弱动态效果下菜单 / 弹层 / 按钮状态补间照样播放 |
 | [BUG-5708](bugs/BUG-5708-srt-path-heal-only-on-shelf.md) | 🚧 | 🚧 | srt-path-heal-only-on-shelf |
 | [BUG-5707](bugs/BUG-5707-remote-music-scan-refetch-unchanged-cue.md) | 🚧 | 🚧 | remote-music-scan-refetch-unchanged-cue |
-| [BUG-5705](bugs/BUG-5705-srt-listall-read-path-writes.md) | ✅ | ✅ | srt-listall-read-path-writes |
+| [BUG-5705](bugs/BUG-5705-srt-listall-read-path-writes.md) | 🚧 | 🚧 | srt-listall-read-path-writes |
 | [BUG-5704](bugs/BUG-5704-server-video-library-maintenance-missing.md) | 🚧 | 🚧 | server-video-library-maintenance-missing |
 | [BUG-5703](bugs/BUG-5703-video-library-maintenance-ui-isolate.md) | 🚧 | 🚧 | video-library-maintenance-ui-isolate |
 | [BUG-5702](bugs/BUG-5702-video-remote-positions-prefix-scan.md) | 🚧 | 🚧 | video-remote-positions-prefix-scan |
@@ -77,6 +77,7 @@
 | [BUG-5699](bugs/BUG-5699-galgame-home-kpi-counts-hidden-games.md) | ✅ | ✅ | galgame-home-kpi-counts-hidden-games |
 | [BUG-5698](bugs/BUG-5698-cloud-tags-legacy-carriers.md) | 🚧 | 🚧 | 云通道标签三份载体双写双读，旧载体待退役 |
 | [BUG-5697](bugs/BUG-5697-sync-kind-register-shape-column.md) | 🚧 | 🚧 | 同步种类描述表没有标注进度类种类的寄存器形态 |
+| [BUG-5696](bugs/BUG-5696-model-downloads-outside-model-asset-manager.md) | 🚧 | ✅ | model-downloads-outside-model-asset-manager |
 | [BUG-5695](bugs/BUG-5695-popup-host-os-focus-not-reclaimed.md) | 🚧 | 🚧 | 非持焦的查词弹窗宿主页关掉弹窗后，OS 键盘焦点可能留在已隐藏的 WebView |
 | [BUG-5694](bugs/BUG-5694-online-source-layer-ops-twin-branches.md) | 🚧 | 🚧 | online-source-layer-ops-twin-branches |
 | [BUG-5692](bugs/BUG-5692-torrent-retention-per-tick-full-rederive.md) | ✅ | ✅ | torrent-retention-per-tick-full-rederive |
@@ -87,6 +88,8 @@
 | [BUG-5687](bugs/BUG-5687-fushi-db-read-pool-unmeasured.md) | 🚧 | 🚧 | fushi.db 只有一条连接，长读（统计聚合、库管家扫描）与 UI 短读、写事务同一条队列排队；读池接不接待实测 |
 | [BUG-5685](bugs/BUG-5685-previous-exit-log-platform-split.md) | 🚧 | 🚧 | previous-exit-log-platform-split |
 | [BUG-5684](bugs/BUG-5684-ai-protocol-cli-literal-copies.md) | 🚧 | 🚧 | ai-protocol-cli-literal-copies |
+| [BUG-5683](bugs/BUG-5683-server-model-downloads-not-on-model-asset-manager.md) | 🚧 | 🚧 | server-model-downloads-not-on-model-asset-manager |
+| [BUG-5682](bugs/BUG-5682-tts-local-installers-not-on-model-asset-manager.md) | 🚧 | 🚧 | tts-local-installers-not-on-model-asset-manager |
 | [BUG-5681](bugs/BUG-5681-ffi-core-adoption-remaining.md) | 🚧 | 🚧 | ffi-core-adoption-remaining |
 | [BUG-5680](bugs/BUG-5680-fsrs-store-error-kind-at-origin.md) | 🚧 | 🚧 | fsrs-store-error-kind-at-origin |
 | [BUG-5679](bugs/BUG-5679-online-source-session-detail-chapters.md) | 🚧 | 🚧 | OnlineSourceSession 未收编详情 / 章节取数与错误归一（ops getWork/addWork/downloadWork 仍按 kind switch，错误仍由各调用方各自归一） |

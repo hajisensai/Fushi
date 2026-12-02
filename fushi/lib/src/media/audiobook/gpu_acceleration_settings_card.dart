@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 
 import 'package:fushi/src/asr_host/gpu_acceleration.dart';
 import 'package:fushi/src/asr_host/gpu_runtime_pack.dart';
+import 'package:fushi/src/model_assets/app_model_assets.dart';
 import 'package:fushi/src/onnx/onnx_inference_ort.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -34,21 +36,46 @@ class GpuAccelerationSettingsCard extends StatefulWidget {
 class _GpuAccelerationSettingsCardState
     extends State<GpuAccelerationSettingsCard> {
   GpuAccelerationStatus? _status;
-  StreamSubscription<GpuRuntimeInstallProgress>? _install;
-  GpuRuntimeInstallProgress? _progress;
   String? _error;
   bool _removing = false;
+
+  /// 上一次通知时在装的环境：从「在装」变成「不在装」时重读状态、取失败原因。
+  /// 安装归全应用 `modelAssets`（不归本卡片）：离开设置页照常装完，回来接着看。
+  GpuRuntimeKind? _wasInstalling;
 
   @override
   void initState() {
     super.initState();
+    _wasInstalling = _installingKind();
+    modelAssets.addListener(_onAssetsChanged);
     unawaited(_refresh());
   }
 
   @override
   void dispose() {
-    unawaited(_install?.cancel());
+    modelAssets.removeListener(_onAssetsChanged);
     super.dispose();
+  }
+
+  /// 正在装的那种环境（同一时刻最多一种在写：一种环境一个单飞键）。
+  static GpuRuntimeKind? _installingKind() {
+    for (final GpuRuntimeKind kind in GpuRuntimeKind.values) {
+      if (modelAssets.isInstalling(GpuRuntimeAsset.idOf(kind))) return kind;
+    }
+    return null;
+  }
+
+  void _onAssetsChanged() {
+    if (!mounted) return;
+    final GpuRuntimeKind? installing = _installingKind();
+    final GpuRuntimeKind? finished = installing == null ? _wasInstalling : null;
+    _wasInstalling = installing;
+    setState(() {
+      if (finished != null) {
+        _error = modelAssets.lastErrorOf(GpuRuntimeAsset.idOf(finished));
+      }
+    });
+    if (finished != null) unawaited(_refresh());
   }
 
   Future<void> _refresh() async {
@@ -65,37 +92,13 @@ class _GpuAccelerationSettingsCardState
   Future<void> _download(GpuRuntimeKind kind) async {
     final GpuRuntimeStore store = await gpuRuntimeStore(kind);
     if (!mounted) return;
-    setState(() {
-      _error = null;
-      _progress = null;
-    });
-    _install = installGpuRuntime(store).listen(
-      (GpuRuntimeInstallProgress p) {
-        if (mounted) setState(() => _progress = p);
-      },
-      onError: (Object error) {
-        if (!mounted) return;
-        setState(() {
-          _install = null;
-          _error = '$error';
-        });
-      },
-      onDone: () {
-        _install = null;
-        unawaited(_refresh());
-      },
-      cancelOnError: true,
-    );
-    setState(() {});
+    setState(() => _error = null);
+    modelAssets.start(GpuRuntimeAsset(store));
   }
 
   Future<void> _cancel() async {
-    await _install?.cancel();
-    if (!mounted) return;
-    setState(() {
-      _install = null;
-      _progress = null;
-    });
+    final GpuRuntimeKind? kind = _installingKind();
+    if (kind != null) await modelAssets.cancel(GpuRuntimeAsset.idOf(kind));
   }
 
   Future<void> _remove(GpuRuntimeKind kind) async {
@@ -135,7 +138,8 @@ class _GpuAccelerationSettingsCardState
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiMotionScheme motion = context.fushiMotion;
     final GpuAccelerationStatus? status = _status;
-    final bool downloading = _install != null;
+    final GpuRuntimeKind? installing = _installingKind();
+    final bool downloading = installing != null;
     final GpuRuntimeKind? target = status?.target;
     final GpuRuntimeKind? active = status?.active;
     final (String badge, IconData badgeIcon, FushiTagTone tone) = downloading
@@ -158,7 +162,9 @@ class _GpuAccelerationSettingsCardState
             FushiTagTone.neutral,
           );
     final String? errorText = _error ?? status?.error;
-    final GpuRuntimeInstallProgress? progress = _progress;
+    final ModelAssetProgress? progress = installing == null
+        ? null
+        : modelAssets.progressOf(GpuRuntimeAsset.idOf(installing));
     final GpuRuntimeEnvironment? targetEnv = target == null
         ? null
         : gpuRuntimeEnvironmentOf(target);
@@ -293,12 +299,14 @@ class _GpuAccelerationSettingsCardState
                         const SizedBox(height: 6),
                         Text(
                           t.audiobook_transcribe_model_downloading(
-                            name: progress?.fileName ?? '',
+                            name: progress?.currentItem ?? '',
                             received: FushiByteFormat.bytes(
-                              progress?.received ?? 0,
+                              progress?.receivedBytes ?? 0,
                             ),
                             total: FushiByteFormat.bytes(
-                              progress?.total ?? targetEnv?.downloadBytes ?? 0,
+                              progress?.totalBytes ??
+                                  targetEnv?.downloadBytes ??
+                                  0,
                             ),
                           ),
                           style: type.bodySmall.tabular.copyWith(
