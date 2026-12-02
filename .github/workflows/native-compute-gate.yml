@@ -29,7 +29,7 @@ on:
     branches: ['main', 'develop']
     paths:
       - 'native/fushi_compute/**'
-      # verify_abi.sh 的期望符号集取自这里的 lookup 名：绑定新增符号也要重新核对 .so。
+      # verify_abi.sh 的期望符号集（tool/native_crates.py abi-expected）取自这里的 lookup 名：绑定新增符号也要重新核对 .so。
       - 'packages/fushi_compute/**'
       # subtitle-parity-arm64 的输入：Dart 侧字幕解析入口（委托 Rust）与逐位一致性测试 / 语料。
       - 'packages/fushi_audio/lib/src/parsers/**'
