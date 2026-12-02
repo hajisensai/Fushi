@@ -7,6 +7,8 @@ import 'package:drift/drift.dart' show QueryRow;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
+import 'package:fushi_engine/media/video/video_cover_extractor.dart'
+    show videoCoverFileName;
 import 'package:fushi_server/src/cli.dart' show runFushiServerCli;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:path/path.dart' as p;
@@ -47,7 +49,10 @@ void main() {
           extractCalls++;
           if (!extractSucceeds) return null;
           final Directory dir = await enginePaths.videoCoversDirectory();
-          final File cover = File(p.join(dir.path, '$bookUid.jpg'));
+          await dir.create(recursive: true);
+          final File cover = File(
+            p.join(dir.path, videoCoverFileName(bookUid)),
+          );
           await cover.writeAsBytes(<int>[1, 2, 3]);
           return cover.path;
         };
