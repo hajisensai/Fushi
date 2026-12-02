@@ -260,9 +260,13 @@ kUnscopedListings = <String, UnscopedListing>{
         '不列目录，工作目录是该文件最近的 git 检出根（运行时）；行 669 列各依赖包自己的目录找 '
         'LICENSE 文件，包目录是 cargo / pub 解析出的位置（运行时给）',
   ),
-  'fushi/tool/patched_pub.dart': (sites: 9, reason: _toolRuntime),
+  'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_dist_job.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_worker_scripts.dart': (
+    sites: 1,
+    reason: _toolRuntime,
+  ),
   'fushi/tool/sched/sched_launch.dart': (
     sites: 2,
     reason:
@@ -332,6 +336,10 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
       ':(icase)**/*.psd1',
     },
     reason: '全仓 PowerShell 脚本的编码守卫：git ls-files 按扩展名列全仓，哪里新增脚本都要查',
+  ),
+  'fushi/test/build/windows_junction_sites_guard_test.dart': (
+    globs: <String>{'packages/**'},
+    reason: '建目录链接的脚本 / 源码哪里都可能有：git ls-files 列整个 packages/（连同另外十一棵树）',
   ),
   'fushi/test/build/shell_pipefail_grep_q_guard_test.dart': (
     globs: <String>{'**'},

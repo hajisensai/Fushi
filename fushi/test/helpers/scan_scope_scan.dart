@@ -871,6 +871,26 @@ class _Resolver {
       (CollectionElement el) =>
           el is SimpleStringLiteral && el.value == 'ls-files',
     );
+    // `git -C <目录> ls-files`：pathspec 相对那个目录（它本身相对工作目录）。
+    for (int i = 0; i + 1 < at; i++) {
+      final CollectionElement c = els[i];
+      final CollectionElement d = els[i + 1];
+      if (c is! SimpleStringLiteral || c.value != '-C') continue;
+      final List<_Val> dirs = d is Expression
+          ? _eval(d, null, 0).toList()
+          : <_Val>[_unknown];
+      base = <_Val>[
+        for (final _Val b in base)
+          for (final _Val x in dirs)
+            if (b is _Path &&
+                x is _Path &&
+                !b.prefixUnknown &&
+                !x.prefixUnknown)
+              _Path(b.text.isEmpty ? x.text : '${b.text}/${x.text}')
+            else
+              b is _Temp || x is _Temp ? _temp : _unknown,
+      ];
+    }
     final List<List<_Val>> specs = <List<_Val>>[];
     bool afterDashes = false;
     for (final CollectionElement el in els.skip(at + 1)) {
@@ -887,6 +907,16 @@ class _Resolver {
         specs.add(<_Val>[_Path(el.value, origin: file)]);
       } else if (el is Expression) {
         specs.add(_eval(el, null, 0).toList());
+      } else if (el is SpreadElement) {
+        // `...roots`：集合里每个元素各是一条 pathspec；元素算不出就是追不到。
+        final List<_Src>? els = _elements(el.expression, null, 0);
+        if (els == null) {
+          specs.add(<_Val>[_unknown]);
+        } else {
+          for (final _Src s in els) {
+            specs.add(_srcVals(<_Src>[s], 0).toList());
+          }
+        }
       } else {
         specs.add(<_Val>[_unknown]);
       }

@@ -298,6 +298,20 @@ final Map<String, _Case> _cases = <String, _Case>{
     roots: <String>[':(icase)fushi/lib/*.dart@$_t'],
     declare: <String>[':(icase)fushi/lib/**/*.dart'],
   ),
+  'git -C 目录 ls-files（pathspec 相对 -C 的目录）': (
+    files: <String, String>{
+      _t: "import 'dart:io'; void main(){ Process.runSync('git', <String>['-C', '..', 'ls-files', '--', 'native/x']); }",
+    },
+    roots: <String>['native/x@$_t'],
+    declare: <String>['native/x/**'],
+  ),
+  'git ls-files 的 pathspec 从集合展开': (
+    files: <String, String>{
+      _t: "import 'dart:io'; const List<String> roots = <String>['lib', '../native/x']; void main(){ Process.runSync('git', <String>['ls-files', '--', ...roots]); }",
+    },
+    roots: <String>['fushi/lib@$_t', 'native/x@$_t'],
+    declare: <String>['fushi/lib/**', 'native/x/**'],
+  ),
   'git ls-files 不带 pathspec（工作目录是仓库根）': (
     files: <String, String>{
       _t: "import 'dart:io'; void main(){ Process.runSync('git', <String>['ls-files'], workingDirectory: '..'); }",

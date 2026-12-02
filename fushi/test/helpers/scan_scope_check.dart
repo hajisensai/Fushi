@@ -195,7 +195,7 @@ ScanScopeReport checkScanScopes({
   }
   // 宽泛声明：被查到的文件里的每条宽泛 glob 都要在账本里，账本不留过期条目。
   final Map<String, Set<String>> seenBroad = <String, Set<String>>{};
-  for (final MapEntry<String, CompilationUnit?> e in parsed.entries) {
+  for (final MapEntry<String, CompilationUnit?> e in units.entries) {
     if (e.value == null) continue;
     final Set<String> wide = <String>{
       for (final String g in extractDeclaredTriggerGlobs(

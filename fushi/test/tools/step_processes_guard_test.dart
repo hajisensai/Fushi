@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/tool/**
 // Ratchet: under fushi/tool/ every process is started through
 // tool/test_flow/step_processes.dart (StepProcesses / inStepProcesses; its
 // Windows half, step_processes_windows.dart, is the only CreateProcessW), so
