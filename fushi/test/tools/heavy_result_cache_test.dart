@@ -1,11 +1,13 @@
 // tool/test_flow/heavy_result_cache.dart: green test / analyze results
 // remembered by content, answered without queueing.
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/heavy_budget.dart';
+import '../../tool/test_flow/heavy_exit_codes.dart';
 import '../../tool/test_flow/heavy_result_cache.dart';
 
 bool _cacheable(
@@ -363,6 +365,85 @@ void main() {
       } finally {
         plain.deleteSync(recursive: true);
       }
+    });
+  });
+
+  group('the tree a run ended on (2026-12-02: a worktree removed mid-run '
+      'answered "No issues found!" and that green was kept)', () {
+    test('gone, changed, same, unchecked', () {
+      expect(
+        heavyTreeAfterRun(before: 'a', after: 'a', exists: false),
+        HeavyTreeAfterRun.gone,
+      );
+      expect(
+        heavyTreeAfterRun(before: null, after: null, exists: false),
+        HeavyTreeAfterRun.gone,
+      );
+      expect(
+        heavyTreeAfterRun(before: 'a', after: 'b', exists: true),
+        HeavyTreeAfterRun.changed,
+      );
+      expect(
+        heavyTreeAfterRun(before: 'a', after: null, exists: true),
+        HeavyTreeAfterRun.changed,
+        reason: 'no longer fingerprinted: not provably the same',
+      );
+      expect(
+        heavyTreeAfterRun(before: 'a', after: 'a', exists: true),
+        HeavyTreeAfterRun.same,
+      );
+      expect(
+        heavyTreeAfterRun(before: null, after: null, exists: true),
+        HeavyTreeAfterRun.unchecked,
+      );
+    });
+
+    test('a tree gone fails the run whatever it said; a green on a changed '
+        'tree is no verdict; only the same tree is remembered', () {
+      for (final int code in <int>[kHeavyOkExit, kHeavyRedExit, 79]) {
+        expect(
+          heavySettledExit(code, HeavyTreeAfterRun.gone),
+          kHeavyTreeGoneExit,
+        );
+        expect(heavySettledExit(code, HeavyTreeAfterRun.same), code);
+        expect(heavySettledExit(code, HeavyTreeAfterRun.unchecked), code);
+      }
+      expect(
+        heavySettledExit(kHeavyOkExit, HeavyTreeAfterRun.changed),
+        kHeavyTreeChangedExit,
+      );
+      expect(
+        heavySettledExit(kHeavyRedExit, HeavyTreeAfterRun.changed),
+        kHeavyRedExit,
+        reason: 'a red stays red',
+      );
+      expect(heavyMayRemember(HeavyTreeAfterRun.same), isTrue);
+      for (final HeavyTreeAfterRun t in <HeavyTreeAfterRun>[
+        HeavyTreeAfterRun.changed,
+        HeavyTreeAfterRun.gone,
+        HeavyTreeAfterRun.unchecked,
+      ]) {
+        expect(heavyMayRemember(t), isFalse, reason: '$t');
+      }
+      expect(kHeavyTreeChangedExit, isNot(kHeavyOkExit));
+      expect(kHeavyTreeGoneExit, isNot(kHeavyOkExit));
+    });
+
+    test('what heavy.dart itself writes into a checkout while it runs is '
+        'ignored by this repo, so it never reads as the tree changing', () {
+      // heavy_job.dart: the worktree lock and its holder record.
+      final ProcessResult r = Process.runSync('git', <String>[
+        'check-ignore',
+        '--no-index',
+        '../.codex-test/heavy/worktree.lock',
+        '../.codex-test/heavy/worktree.json',
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+      expect(
+        const LineSplitter().convert('${r.stdout}'),
+        hasLength(2),
+        reason: 'both ignored',
+      );
     });
   });
 }

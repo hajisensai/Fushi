@@ -241,12 +241,13 @@ Future<void> main(List<String> args) async {
   final String label =
       '${command.take(3).join(' ')}'
       '${part == null || part.isEmpty ? '' : ' [$part]'}';
-  final String? cacheKey = await _resultCacheKey(
+  final ({String key, String tree})? cache = await _resultCacheKey(
     kind: classified.kind,
     argv: sdk.command,
     own: own,
     checkout: checkout,
   );
+  final String? cacheKey = cache?.key;
   if (cacheKey != null) {
     final HeavyCachedResult? hit = readHeavyResult(
       heavyStateDir(),
@@ -278,6 +279,7 @@ Future<void> main(List<String> args) async {
     maxMinutes: maxMinutes,
     label: label,
     cacheKey: cacheKey,
+    startTree: cache?.tree,
     typical: heavyTypicalRuns(recent),
   );
   // A whole-app analyze goes out as its parts, each a heavy run of its own
@@ -290,13 +292,13 @@ Future<void> main(List<String> args) async {
   final List<String>? parts = run._analyzeParts(offload);
   if (parts != null) {
     run.job = joinHeavyJob(null, log: (String l) => stderr.writeln(l));
-    exit(await run._splitAnalyze(parts));
+    exit(await run.settle(await run._splitAnalyze(parts)));
   }
   // Joined before anything starts: the run here, and the scheduler job's
   // local batches, live in this Job (below-normal priority, memory ceiling,
   // whatever is left killed when this process ends).
   run.job = joinHeavyJob(need.capMb, log: (String l) => stderr.writeln(l));
-  exit(await run.run(offload));
+  exit(await run.settle(await run.run(offload)));
 }
 
 /// One heavy.dart run.
@@ -319,6 +321,7 @@ class _Heavy {
     required this.maxMinutes,
     required this.label,
     required this.cacheKey,
+    required this.startTree,
     required this.typical,
   }) : runKey = heavyRunKey(
          cwd: Directory.current.absolute.path,
@@ -354,6 +357,14 @@ class _Heavy {
   final int maxMinutes;
   final String label;
   final String? cacheKey;
+
+  /// The working tree's object when the run started (the tree [cacheKey]
+  /// is of); checked again when it ends ([settle]).
+  final String? startTree;
+
+  /// The green this run would remember, held until [settle] has checked
+  /// the tree it ran on is still the one it started on.
+  HeavyCachedResult? _green;
 
   /// This process's Job Object, joined once it is known the run is not
   /// split into parts (main).
@@ -560,28 +571,73 @@ class _Heavy {
     );
   }
 
-  /// Remembers a green run of a cacheable command.
+  /// Holds a green run of a cacheable command for [settle] to remember.
   void _remember(
     HeavyRanWhere where,
     int code, {
     required Duration ran,
     String tail = '',
   }) {
-    final String? key = cacheKey;
-    if (key == null || code != 0) return;
-    writeHeavyResult(
-      heavyStateDir(),
-      key,
-      HeavyCachedResult(
-        at: DateTime.now(),
-        label: command.join(' '),
-        ranS: ran.inSeconds,
-        where: where.name,
-        checkout: checkout ?? '',
-        tail: tail,
-      ),
-      now: DateTime.now(),
+    if (cacheKey == null || code != 0) return;
+    _green = HeavyCachedResult(
+      at: DateTime.now(),
+      label: command.join(' '),
+      ranS: ran.inSeconds,
+      where: where.name,
+      checkout: checkout ?? '',
+      tail: tail,
     );
+  }
+
+  /// The exit code of a run that ended with [code], once what became of
+  /// its tree is known (heavy_result_cache.dart heavyTreeAfterRun): the
+  /// checkout gone fails it, a green on a tree that changed under it is no
+  /// verdict, and only a green on the very tree it started on is
+  /// remembered. Every run that ran ends here (main).
+  Future<int> settle(int code) async {
+    final String? root = checkout;
+    if (root == null) return code;
+    final bool exists =
+        Directory(root).existsSync() &&
+        FileSystemEntity.typeSync('$root/.git') !=
+            FileSystemEntityType.notFound;
+    final String? before = startTree;
+    final String? after = !exists || before == null
+        ? null
+        : await heavyWorkingTree(
+            root,
+            scratch: Directory(
+              '${heavyStateDir().path}/$kHeavyResultDir/index',
+            ),
+          );
+    final HeavyTreeAfterRun t = heavyTreeAfterRun(
+      before: before,
+      after: after,
+      exists: exists,
+    );
+    final int settled = heavySettledExit(code, t);
+    switch (t) {
+      case HeavyTreeAfterRun.gone:
+        stderr.writeln(
+          'heavy: the checkout $root is gone (removed while $label ran): '
+          'whatever it said, this run failed -> exit $settled',
+        );
+      case HeavyTreeAfterRun.changed:
+        stderr.writeln(
+          'heavy: the working tree changed while $label ran '
+          '(${after == null ? 'it can no longer be fingerprinted' : 'tree $before at the start, $after at the end'}): '
+          '${code == kHeavyOkExit ? 'its green is no verdict and is not remembered -> exit $settled' : 'its red may come from the edits'}',
+        );
+      case HeavyTreeAfterRun.same:
+      case HeavyTreeAfterRun.unchecked:
+        break;
+    }
+    final HeavyCachedResult? green = _green;
+    final String? key = cacheKey;
+    if (green != null && key != null && heavyMayRemember(t)) {
+      writeHeavyResult(heavyStateDir(), key, green, now: DateTime.now());
+    }
+    return settled;
   }
 
   // ------------------------------------------------------ scheduler jobs
@@ -1523,9 +1579,9 @@ int? _intArg(List<String> args, String prefix) {
   return null;
 }
 
-/// The result-cache key of this run, or null when it is not cacheable or the
+/// The result-cache key of this run and the working tree it is of, or null when it is not cacheable or the
 /// content cannot be fingerprinted (test_flow/heavy_result_cache.dart).
-Future<String?> _resultCacheKey({
+Future<({String key, String tree})?> _resultCacheKey({
   required HeavyKind kind,
   required List<String> argv,
   required List<String> own,
@@ -1551,11 +1607,14 @@ Future<String?> _resultCacheKey({
     scratch: Directory('${heavyStateDir().path}/$kHeavyResultDir/index'),
   );
   if (tree == null) return null;
-  return heavyResultKey(
+  return (
+    key: heavyResultKey(
+      tree: tree,
+      argv: argv,
+      cwdInCheckout: rel,
+      environment: Platform.environment,
+    ),
     tree: tree,
-    argv: argv,
-    cwdInCheckout: rel,
-    environment: Platform.environment,
   );
 }
 

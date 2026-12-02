@@ -126,6 +126,7 @@ class SchedRemoteResult {
     required this.ran,
     this.infra,
     this.peakMb,
+    this.peakNone,
     this.overCap,
     this.memShort,
     this.oomKills,
@@ -144,6 +145,11 @@ class SchedRemoteResult {
   /// The most memory the batch's processes took, as its worker sampled it
   /// (worker_proc.sh); null when it did not say (Windows, an older script).
   final int? peakMb;
+
+  /// Why the worker measured no peak, when it said so
+  /// (kDistPeakNoneMarker): not sampled, which is no measurement -- never
+  /// a 0.
+  final String? peakNone;
 
   /// Non-null: the worker ended the batch for passing its ceiling.
   final ({int capMb, int seenMb})? overCap;

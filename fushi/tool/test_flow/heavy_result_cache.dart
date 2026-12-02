@@ -33,6 +33,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'heavy_budget.dart';
+import 'heavy_exit_codes.dart';
 
 /// Directory under the heavy state directory holding one file per result.
 const String kHeavyResultDir = 'results';
@@ -401,3 +402,52 @@ Future<String?> heavyWorkingTree(
     }
   }
 }
+
+/// What became of the tree a run started on, checked once it ended
+/// (heavy.dart _Heavy.settle). The cache key is taken when the run starts;
+/// a tree edited or removed while the run went on would otherwise have its
+/// green remembered for content it was not (2026-12-02: a reference
+/// worktree removed mid-run answered `No issues found!` and that green was
+/// kept).
+enum HeavyTreeAfterRun {
+  /// No tree was fingerprinted at the start (not cacheable, no git): only
+  /// [gone] can be told.
+  unchecked,
+
+  /// The same tree at the end as at the start.
+  same,
+
+  /// Different content at the end, or it could no longer be fingerprinted.
+  changed,
+
+  /// The checkout (or its `.git`) is gone.
+  gone,
+}
+
+/// [before] / [after]: the working tree's object at the start / end
+/// (heavyWorkingTree; null when not taken or git could not tell);
+/// [exists]: the checkout and its `.git` are still there.
+HeavyTreeAfterRun heavyTreeAfterRun({
+  required String? before,
+  required String? after,
+  required bool exists,
+}) {
+  if (!exists) return HeavyTreeAfterRun.gone;
+  if (before == null) return HeavyTreeAfterRun.unchecked;
+  return after == before ? HeavyTreeAfterRun.same : HeavyTreeAfterRun.changed;
+}
+
+/// The exit code a run that ended with [code] reports, given what became of
+/// its tree [t]: a run on a tree that is gone failed, whatever it said; a
+/// green on a tree that changed under it is no verdict (it may be about
+/// neither the old content nor the new). A red stays red (never
+/// remembered).
+int heavySettledExit(int code, HeavyTreeAfterRun t) => switch (t) {
+  HeavyTreeAfterRun.gone => kHeavyTreeGoneExit,
+  HeavyTreeAfterRun.changed when code == kHeavyOkExit => kHeavyTreeChangedExit,
+  _ => code,
+};
+
+/// Whether a green that ended with tree [t] may be remembered: only when
+/// the tree it started on is, provably, the one it ended on.
+bool heavyMayRemember(HeavyTreeAfterRun t) => t == HeavyTreeAfterRun.same;

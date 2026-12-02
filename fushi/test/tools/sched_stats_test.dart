@@ -380,5 +380,33 @@ void main() {
       'peakMb': 9876,
     });
     expect(r!.peakMb, 9876);
+    // Not sampled is no sample: a worker's `peakNone`, or a peak of 0.
+    for (final Map<String, Object?> unsampled in <Map<String, Object?>>[
+      <String, Object?>{'peakNone': 'ended before a second look'},
+      <String, Object?>{'peakMb': 0},
+    ]) {
+      final SchedTaskRecord? u = SchedTaskRecord.fromJson(<String, Object?>{
+        'node': 'self-mac',
+        'kind': 'test',
+        'queuedUs': 1,
+        'startedUs': 2,
+        'endedUs': 3,
+        'outcome': 'ok',
+        ...unsampled,
+      });
+      expect(u!.peakMb, isNull, reason: '$unsampled');
+    }
+    expect(
+      SchedTaskRecord.fromJson(<String, Object?>{
+        'node': 'self-mac',
+        'kind': 'test',
+        'queuedUs': 1,
+        'startedUs': 2,
+        'endedUs': 3,
+        'outcome': 'ok',
+        'peakNone': 'ended before a second look',
+      })!.peakNone,
+      'ended before a second look',
+    );
   });
 }

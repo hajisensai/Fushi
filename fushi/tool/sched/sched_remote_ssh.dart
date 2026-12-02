@@ -929,6 +929,7 @@ class SshSchedRemote implements SchedRemote {
     final Stopwatch quiet = Stopwatch()..start();
     final StringBuffer errors = StringBuffer();
     int? peakMb;
+    String? peakNone;
     ({int capMb, int seenMb})? overCap;
     int? oomKills;
     int? killedExit;
@@ -959,6 +960,7 @@ class SshSchedRemote implements SchedRemote {
           final DistWorkerMemory? said = distWorkerMemoryLine(line);
           if (said != null) {
             peakMb = said.peakMb ?? peakMb;
+            peakNone = said.peakNone ?? peakNone;
             overCap = said.overCap ?? overCap;
             oomKills = said.oomKills ?? oomKills;
             killedExit = said.killedExit ?? killedExit;
@@ -1044,6 +1046,7 @@ class SshSchedRemote implements SchedRemote {
       exitCode: code,
       ran: watch.elapsed,
       peakMb: peakMb,
+      peakNone: peakMb == null ? peakNone : null,
       overCap: overCap,
       oomKills: oomKills,
       killedExit: killedExit,

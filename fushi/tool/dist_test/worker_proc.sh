@@ -25,6 +25,9 @@ WP_ALIVE='::fushi-dist alive::'
 # kDistOverCapMarker), written to stderr as the work ends.
 WP_PEAK='::fushi-dist peak-mb::'
 WP_OVER_CAP='::fushi-dist over-cap::'
+# No peak was measured (kDistPeakNoneMarker): `<marker> <why>` in its place,
+# so "not sampled" never reads as a peak of 0 or as a missing line.
+WP_PEAK_NONE='::fushi-dist peak-none::'
 # The machine cannot give the work what it needs now (kDistMemShortMarker):
 # `<marker> <need> <available> <held> <floor>`, and the script exits
 # WP_MEM_SHORT_EXIT before it starts anything (wp_mem_admit).
@@ -132,10 +135,16 @@ wp_group_cpu() {
   esac
 }
 
-# Resident memory of the process group $1 now, in MB: every member's
-# resident set, summed. Empty where it cannot be read (Git Bash sees only
-# msys processes, not the dart / flutter_tester under them).
-wp_group_rss_mb() {
+# Memory the process group $1 takes now, in MB, summed over its members.
+# Linux: the resident set (/proc/<pid>/stat). macOS: the physical footprint
+# top reports (MEM: resident + compressed + swapped of the process), not
+# ps's rss -- macOS compresses a busy machine's memory, and a compressed page
+# leaves rss: 2026-12-02 self-mac held 14.5 GB in its compressor, and ps
+# gave 0.6 MB for each of ten flutter_tester processes top put at 590 MB to
+# 926 MB. A measurement that low books the next run far too small. Empty
+# where it cannot be read (Git Bash sees only msys processes, not the dart /
+# flutter_tester under them).
+wp_group_mem_mb() {
   case "$(uname -s)" in
     Linux)
       local page
@@ -145,9 +154,25 @@ wp_group_rss_mb() {
           { sub(/^.*\) /, ""); if ($3 == g) t += $22 }
           END { printf "%d\n", t * page / 1048576 }' ;;
     Darwin)
-      ps -A -o pgid=,rss= 2>/dev/null |
-        awk -v g="$1" '$1 == g { t += $2 } END { printf "%d\n", t / 1024 }' ;;
+      # `top -l 1` takes about 0.3 s.
+      top -l 1 -stats pgrp,mem 2>/dev/null | wp_top_group_mb "$1" ;;
   esac
+}
+
+# Sums the MEM column of `top -stats pgrp,mem` lines on stdin for process
+# group $1, in MB: a number with a unit (B, K, M, G, T; none: bytes) and
+# maybe a trailing +/- of change.
+wp_top_group_mb() {
+  awk -v g="$1" '
+    $1 == g {
+      v = $2; sub(/[+-]$/, "", v); u = substr(v, length(v)); n = v + 0
+      if (u == "K") n /= 1024
+      else if (u == "G") n *= 1024
+      else if (u == "T") n *= 1048576
+      else if (u != "M") n /= 1048576
+      t += n
+    }
+    END { printf "%d\n", t }'
 }
 
 # Memory the machine can give now, in MB: Linux MemAvailable; macOS the
@@ -263,25 +288,36 @@ wp_mem_admit() {
 }
 
 # The work's memory sampler (started by wp_spawn for a script that called
-# wp_work_begin): every DIST_MEM_EVERY seconds (2) while the process group $1
-# lives, keeps the most it took in $wp_peak_file and in the work's
-# reservation (wp_mem_admit). It ends the group, saying so in
-# $wp_peak_file.over, past DIST_MEM_CAP_MB (the ceiling the scheduler sets,
-# sched_model.dart schedRemoteCapMb), and past its estimate once the machine
+# wp_work_begin): while the process group $1 lives, every 0.2 s for its first
+# two seconds and every DIST_MEM_EVERY seconds (2) after, keeps the most it
+# took in $wp_peak_file and in the work's reservation (wp_mem_admit). The
+# first sample, taken as the group starts, is no peak (a process just
+# forked: a few MB) and is never kept: it once went down as "peak 1 MB" /
+# "peak 6 MB" of works that ended before a second look, measurements far
+# below what they took (2026-12-02). A group that cannot be read (Git Bash:
+# not its Windows programs) says so in $wp_peak_file.none. It ends the
+# group, saying so in $wp_peak_file.over, past DIST_MEM_CAP_MB (the ceiling
+# the scheduler sets, sched_model.dart schedRemoteCapMb), and past its estimate once the machine
 # has less than half of DIST_MEM_FLOOR_MB left: the work that took more than
 # it was admitted for goes, not the kernel's OOM killer's pick of whatever
 # runs there (2026-12-02: self-linux, 16 GB without swap, killed 36 of 64
 # full analyzes that way).
 wp_mem_watch() {
   local g=$1 rss peak avail cap=${DIST_MEM_CAP_MB:-0} floor=${DIST_MEM_FLOOR_MB:-1024}
-  local need=${wp_mem_need:-0}
+  local need=${wp_mem_need:-0} n=0
   case "$cap" in ''|*[!0-9]*) cap=0 ;; esac
   case "$floor" in ''|*[!0-9]*) floor=1024 ;; esac
   while wp_group_alive "$g"; do
-    rss=$(wp_group_rss_mb "$g")
-    [ -n "$rss" ] || return 0
+    rss=$(wp_group_mem_mb "$g")
+    if [ -z "$rss" ]; then
+      echo "process memory unreadable here" > "$wp_peak_file.none"
+      return 0
+    fi
+    n=$((n + 1))
     peak=$(cat "$wp_peak_file" 2>/dev/null || true)
-    [ "$rss" -gt "${peak:-0}" ] && echo "$rss" > "$wp_peak_file"
+    if [ "$n" -gt 1 ] && [ "$rss" -gt "${peak:-0}" ]; then
+      echo "$rss" > "$wp_peak_file"
+    fi
     wp_mem_renew "$rss"
     if [ "$cap" -gt 0 ] && [ "$rss" -gt "$cap" ]; then
       echo "$cap $rss" > "$wp_peak_file.over"
@@ -296,7 +332,7 @@ wp_mem_watch() {
         return 0
       fi
     fi
-    sleep "${DIST_MEM_EVERY:-2}"
+    if [ "$n" -le 10 ]; then sleep 0.2; else sleep "${DIST_MEM_EVERY:-2}"; fi
   done
 }
 
@@ -465,27 +501,39 @@ wp_stop() {
   return 0
 }
 
+# Writes the report line $1 to stderr for the coordinator. The session may
+# be gone (the trap of a HUP ends the work through wp_work_end): the write
+# then fails quietly instead of SIGPIPE ending the script before its own
+# exit -- every work now reports a line as it ends (a peak or
+# WP_PEAK_NONE), so that would turn every such end into a 141.
+wp_report() { ( trap '' PIPE; echo "$1" >&2 2> /dev/null ); }
+
 # The end of wp_work_begin, whichever way the work ended; $2: the work's
 # exit status when it ran to an end.
 wp_work_end() {
-  local peak over oom rc=${2:-}
+  local peak over none oom rc=${2:-}
   wp_stop "${wp_heartbeat:-}"
   wp_stop "${wp_mem_pid:-}"
   wp_mem_pid=
   if [ -n "${wp_peak_file:-}" ]; then
     over=$(cat "$wp_peak_file.over" 2>/dev/null || true)
     peak=$(cat "$wp_peak_file" 2>/dev/null || true)
-    [ -z "$over" ] || echo "$WP_OVER_CAP $over" >&2 2> /dev/null
+    none=$(cat "$wp_peak_file.none" 2>/dev/null || true)
+    [ -z "$over" ] || wp_report "$WP_OVER_CAP $over"
     if [ -z "$over" ] && { [ "$rc" = 137 ] || [ "$rc" = 247 ]; }; then
-      echo "$WP_KILLED $rc" >&2 2> /dev/null
+      wp_report "$WP_KILLED $rc"
     fi
-    [ -z "$peak" ] || echo "$WP_PEAK $peak" >&2 2> /dev/null
-    rm -f "$wp_peak_file" "$wp_peak_file.over"
+    if [ -n "$peak" ]; then
+      wp_report "$WP_PEAK $peak"
+    else
+      wp_report "$WP_PEAK_NONE ${none:-ended before a second look}"
+    fi
+    rm -f "$wp_peak_file" "$wp_peak_file.over" "$wp_peak_file.none"
   fi
   if [ -n "${wp_oom_from:-}" ]; then
     oom=$(wp_oom_kills)
     if [ -n "$oom" ] && [ "$oom" -gt "$wp_oom_from" ]; then
-      echo "$WP_OOM_KILL $((oom - wp_oom_from))" >&2 2> /dev/null
+      wp_report "$WP_OOM_KILL $((oom - wp_oom_from))"
     fi
   fi
   wp_oom_from=

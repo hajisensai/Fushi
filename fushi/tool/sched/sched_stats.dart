@@ -102,6 +102,7 @@ class SchedTaskRecord {
     this.infra,
     this.speculative = false,
     this.peakMb,
+    this.peakNone,
     String? memKey,
     this.overCapMb,
   }) : memKey = memKey ?? kind;
@@ -124,6 +125,11 @@ class SchedTaskRecord {
   /// worker's sampler saw its process group take (worker_proc.sh
   /// wp_mem_watch). Null when nothing measured it.
   final int? peakMb;
+
+  /// Why a remote worker measured no peak, when it said so (journal
+  /// `peakNone`, kDistPeakNoneMarker): not sampled -- no measurement, and
+  /// never read as a peak of 0.
+  final String? peakNone;
 
   /// What [peakMb] is a sample of (sched_model.dart schedMemKey): the
   /// kind, or kind and scope (journal `memKey`, absent for the kind alone
@@ -174,7 +180,12 @@ class SchedTaskRecord {
       exitCode: exitCode,
       infra: why,
       speculative: speculative,
-      peakMb: j['peakMb'] is int ? j['peakMb']! as int : null,
+      // A peak of 0 or less measured nothing (a sampler that never looked
+      // twice): it is no sample.
+      peakMb: j['peakMb'] is int && (j['peakMb']! as int) > 0
+          ? j['peakMb']! as int
+          : null,
+      peakNone: j['peakNone'] is String ? j['peakNone']! as String : null,
       memKey: j['memKey'] is String ? j['memKey']! as String : null,
       overCapMb: j['overCapMb'] is int ? j['overCapMb']! as int : null,
     );

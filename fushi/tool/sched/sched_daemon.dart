@@ -735,6 +735,7 @@ class SchedDaemon {
     )..sort((SchedTaskRecord a, SchedTaskRecord b) => a.endedUs - b.endedUs);
     for (final SchedTaskRecord r in records) {
       final int? peak = r.peakMb;
+      // Not sampled (no peakMb, or a peakNone) is no measurement.
       if (peak == null || r.node == kSchedLocalNode) continue;
       _notePeak(r.node, r.memKey, peak, overCap: r.overCapMb != null);
     }
@@ -776,6 +777,7 @@ class SchedDaemon {
     int? exitCode,
     String? infra,
     int? peakMb,
+    String? peakNone,
     int? overCapMb,
     bool busy = false,
   }) {
@@ -805,6 +807,10 @@ class SchedDaemon {
       'killed': t.killed ? true : null,
       'speculative': t.duplicateOf != null ? true : null,
       'peakMb': peakMb,
+      // The worker said it measured no peak, and why: not sampled, which is
+      // no 0 (kDistPeakNoneMarker). No `peakMb` and no `peakNone`: its
+      // scripts predate the sampler or nothing measures there.
+      'peakNone': peakMb == null ? peakNone : null,
       'overCapMb': overCapMb,
       // The generation of a client whose analyze came in the generation-11
       // form (SchedAnalyzeWork.legacy): the clean-up condition of that
@@ -1335,6 +1341,7 @@ class SchedDaemon {
     int? exitCode,
     String? infra,
     int? peakMb,
+    String? peakNone,
     int? overCapMb,
     bool busy = false,
   }) {
@@ -1344,6 +1351,7 @@ class SchedDaemon {
       exitCode: exitCode,
       infra: infra,
       peakMb: peakMb,
+      peakNone: peakNone,
       overCapMb: overCapMb,
       busy: busy,
     );
@@ -2432,7 +2440,7 @@ class SchedDaemon {
         );
         return;
       }
-      _finishTask(t, exitCode: r.exitCode, peakMb: peak);
+      _finishTask(t, exitCode: r.exitCode, peakMb: peak, peakNone: r.peakNone);
       final _Job? live = _jobs[j.key];
       if (live == null || live.ended) {
         _kick();

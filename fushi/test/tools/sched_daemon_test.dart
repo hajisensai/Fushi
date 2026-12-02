@@ -849,6 +849,40 @@ void main() {
       },
     );
 
+    test('a batch its worker did not sample books nothing: the journal says '
+        'why, with no peak, and a later daemon counts none of it '
+        '(2026-12-02: self-mac)', () async {
+      final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+      final SchedDaemon d = await startDaemon(remotes: <SchedRemote>[r1]);
+      final SchedClient c = await connect();
+      await _until(() => d.debugWorld().nodes.last.healthy);
+      for (int i = 0; i < 6; i++) {
+        final List<SchedJobEvent> ev = collect(
+          c.submit(jobReq(1, localAllowed: false)),
+        );
+        await _until(() => r1.running.containsKey(0));
+        r1.finish(0, exitCode: 0, peakNone: 'ended before a second look');
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      }
+      expect(d.debugWorld().nodes.last.measuredMb, isEmpty);
+      final List<Map<String, Object?>> journal = <Map<String, Object?>>[
+        for (final String l in File(
+          '${tmp.path}/sched/tasks.jsonl',
+        ).readAsLinesSync())
+          jsonDecode(l) as Map<String, Object?>,
+      ];
+      expect(journal, hasLength(6));
+      for (final Map<String, Object?> line in journal) {
+        expect(line.containsKey('peakMb'), isFalse, reason: '$line');
+        expect(line['peakNone'], 'ended before a second look');
+      }
+      await d.stop();
+      final SchedDaemon d2 = await startDaemon(remotes: <SchedRemote>[r1]);
+      await connect();
+      await _until(() => d2.debugWorld().nodes.last.healthy);
+      expect(d2.debugWorld().nodes.last.measuredMb, isEmpty);
+    });
+
     test('remote peaks book their node and kind; past its ceiling a batch '
         'is reported and goes elsewhere (2026-12-02)', () async {
       final _FakeRemote r1 = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
@@ -1904,6 +1938,7 @@ class _FakeRemote implements SchedRemote {
     int slot, {
     required int exitCode,
     int? peakMb,
+    String? peakNone,
     ({int capMb, int seenMb})? overCap,
     int? oomKills,
     int? killedExit,
@@ -1915,6 +1950,7 @@ class _FakeRemote implements SchedRemote {
             exitCode: exitCode,
             ran: const Duration(milliseconds: 50),
             peakMb: peakMb,
+            peakNone: peakNone,
             overCap: overCap,
             oomKills: oomKills,
             killedExit: killedExit,

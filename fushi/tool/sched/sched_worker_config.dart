@@ -500,10 +500,19 @@ const String kDistAliveMarker = '::fushi-dist alive::';
 
 /// The line a worker script writes to stderr as its work ends
 /// (worker_proc.sh `WP_PEAK`): `<marker> <MB>`, the most memory its work's
-/// process groups took together, sampled every 2 s (resident set of every
-/// process in the group: the remote counterpart of this machine's Job
-/// peak). Not part of the step's output.
+/// process groups took together, sampled every 0.2 s for the first two
+/// seconds and every 2 s after, the sample taken as it started left out
+/// (resident set of every process in the group: the remote counterpart of
+/// this machine's Job peak). Not part of the step's output. A value of 0 or
+/// less is no measurement ([distWorkerMemoryLine]).
 const String kDistPeakMarker = '::fushi-dist peak-mb::';
+
+/// The line a worker script writes in place of [kDistPeakMarker] when it
+/// measured no peak (worker_proc.sh `WP_PEAK_NONE`): `<marker> <why>` --
+/// the work ended before a second look, or this machine's process memory
+/// cannot be read (Git Bash). Not sampled is no measurement and never a 0:
+/// such a run adds nothing to what its memory key books.
+const String kDistPeakNoneMarker = '::fushi-dist peak-none::';
 
 /// The line a worker script writes to stderr when its sampler ended the
 /// work for passing its ceiling DIST_MEM_CAP_MB (worker_proc.sh
@@ -545,6 +554,7 @@ typedef DistMemShort = ({int needMb, int availMb, int heldMb, int floorMb});
 /// What a worker's memory lines say ([distWorkerMemoryLine]).
 typedef DistWorkerMemory = ({
   int? peakMb,
+  String? peakNone,
   ({int capMb, int seenMb})? overCap,
   DistMemShort? memShort,
   int? oomKills,
@@ -567,10 +577,24 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
     return <int>[for (final int? n in w) n!];
   }
 
+  if (l.startsWith('$kDistPeakNoneMarker ') || l == kDistPeakNoneMarker) {
+    final String why = l.substring(kDistPeakNoneMarker.length).trim();
+    return (
+      peakMb: null,
+      peakNone: why.isEmpty ? 'not sampled' : why,
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: null,
+    );
+  }
   final List<int>? peak = numbers(kDistPeakMarker, 1);
   if (peak != null) {
+    // A scheduler older than the sampler's first-sample rule (or anything
+    // else) saying 0: no process took nothing, so it measured nothing.
     return (
-      peakMb: peak[0],
+      peakMb: peak[0] > 0 ? peak[0] : null,
+      peakNone: peak[0] > 0 ? null : 'reported ${peak[0]} MB',
       overCap: null,
       memShort: null,
       oomKills: null,
@@ -581,6 +605,7 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
   if (over != null) {
     return (
       peakMb: null,
+      peakNone: null,
       overCap: (capMb: over[0], seenMb: over[1]),
       memShort: null,
       oomKills: null,
@@ -591,6 +616,7 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
   if (short != null) {
     return (
       peakMb: null,
+      peakNone: null,
       overCap: null,
       memShort: (
         needMb: short[0],
@@ -606,6 +632,7 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
   if (oom != null) {
     return (
       peakMb: null,
+      peakNone: null,
       overCap: null,
       memShort: null,
       oomKills: oom[0],
@@ -616,6 +643,7 @@ DistWorkerMemory? distWorkerMemoryLine(String line) {
   if (killed != null) {
     return (
       peakMb: null,
+      peakNone: null,
       overCap: null,
       memShort: null,
       oomKills: null,

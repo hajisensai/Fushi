@@ -538,6 +538,7 @@ void main() {
       'anything else is output', () {
     expect(distWorkerMemoryLine('$kDistPeakMarker 9876'), (
       peakMb: 9876,
+      peakNone: null,
       overCap: null,
       memShort: null,
       oomKills: null,
@@ -545,6 +546,7 @@ void main() {
     ));
     expect(distWorkerMemoryLine('$kDistOverCapMarker 13928 14100'), (
       peakMb: null,
+      peakNone: null,
       overCap: (capMb: 13928, seenMb: 14100),
       memShort: null,
       oomKills: null,
@@ -552,6 +554,7 @@ void main() {
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908 1000 1024'), (
       peakMb: null,
+      peakNone: null,
       overCap: null,
       memShort: (needMb: 9040, availMb: 9908, heldMb: 1000, floorMb: 1024),
       oomKills: null,
@@ -559,6 +562,7 @@ void main() {
     ));
     expect(distWorkerMemoryLine('$kDistOomKillMarker 2'), (
       peakMb: null,
+      peakNone: null,
       overCap: null,
       memShort: null,
       oomKills: 2,
@@ -566,10 +570,32 @@ void main() {
     ));
     expect(distWorkerMemoryLine('$kDistKilledMarker 247'), (
       peakMb: null,
+      peakNone: null,
       overCap: null,
       memShort: null,
       oomKills: null,
       killedExit: 247,
+    ));
+    // Not sampled is said as such, never as a peak: no measurement.
+    expect(
+      distWorkerMemoryLine('$kDistPeakNoneMarker ended before a second look'),
+      (
+        peakMb: null,
+        peakNone: 'ended before a second look',
+        overCap: null,
+        memShort: null,
+        oomKills: null,
+        killedExit: null,
+      ),
+    );
+    // A 0 (an older sampler, anything) measured nothing: not a sample.
+    expect(distWorkerMemoryLine('$kDistPeakMarker 0'), (
+      peakMb: null,
+      peakNone: 'reported 0 MB',
+      overCap: null,
+      memShort: null,
+      oomKills: null,
+      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908'), isNull);
     expect(distWorkerMemoryLine('$kDistPeakMarker lots'), isNull);
@@ -580,6 +606,7 @@ void main() {
     ).readAsStringSync();
     expect(proc, contains("WP_PEAK='$kDistPeakMarker'"));
     expect(proc, contains("WP_OVER_CAP='$kDistOverCapMarker'"));
+    expect(proc, contains("WP_PEAK_NONE='$kDistPeakNoneMarker'"));
     expect(proc, contains("WP_MEM_SHORT='$kDistMemShortMarker'"));
     expect(proc, contains('WP_MEM_SHORT_EXIT=$kDistMemShortExit'));
     expect(proc, contains("WP_OOM_KILL='$kDistOomKillMarker'"));
