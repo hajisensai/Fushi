@@ -228,17 +228,7 @@ class LocalMangaStreamPageRecognizer
     final String relativeUrl = normalizeMangaUrl(
       p.relative(pageFile.path, from: imageDirPath),
     );
-    final String cacheDir = await session.ocrPage(relativeUrl);
-    final OcrPageResult? result = await MangaOcrFilePageCache(
-      cacheDir: Directory(cacheDir),
-      pageNames: <String>[relativeUrl],
-      pageFiles: <File>[pageFile],
-    ).read('manga_ocr', 0);
-    if (result == null) {
-      // 逐页缓存刚写完却读不到（磁盘 / 缓存目录状态）：运行期文件状态，按文件缺失报，
-      // 调用方的 `on Exception` 错误边界接住它。
-      throw FileSystemException('OCR page cache missing', relativeUrl);
-    }
+    final OcrPageResult result = await session.ocrPage(relativeUrl);
     return buildMangaPayloadFromResults(
       <MangaOcrPageFile>[
         MangaOcrPageFile(file: pageFile, relativeUrl: relativeUrl),

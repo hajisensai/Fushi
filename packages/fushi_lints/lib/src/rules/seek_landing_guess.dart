@@ -283,8 +283,8 @@ class _ValueSources {
         }
         if (s is MethodInvocation &&
             (s.methodName.name == 'add' || s.methodName.name == 'subtract') &&
-            _isCoreType(s.target?.staticType, 'DateTime')) {
-          return _readsClock(s.target!, seen);
+            _isCoreType(s.realTarget?.staticType, 'DateTime')) {
+          return _readsClock(s.realTarget!, seen);
         }
         final Element? element = switch (s) {
           PropertyAccess() => s.propertyName.element,
@@ -327,9 +327,9 @@ class _ValueSources {
     }
     if (s is MethodInvocation &&
         (s.methodName.name == 'add' || s.methodName.name == 'subtract') &&
-        _isCoreType(s.target?.staticType, 'DateTime') &&
+        _isCoreType(s.realTarget?.staticType, 'DateTime') &&
         s.argumentList.arguments.length == 1) {
-      return readsClock(s.target!) &&
+      return readsClock(s.realTarget!) &&
           _isConstant(
             s.argumentList.arguments.single.argumentExpression,
             nonTrivial: true,
@@ -435,7 +435,7 @@ class _ValueSources {
         for (final Argument a in x.argumentList.arguments) a.argumentExpression,
       ];
     }
-    final Expression? target = x.target;
+    final Expression? target = x.realTarget;
     if (name == 'clamp' &&
         target != null &&
         (target.staticType?.isDartCoreInt == true ||
@@ -467,7 +467,7 @@ class _ValueSources {
         }
         final Expression? receiver = switch (s) {
           PrefixedIdentifier() => s.prefix,
-          PropertyAccess() => s.target,
+          PropertyAccess() => s.realTarget,
           _ => null,
         };
         if (receiver == null ||
@@ -741,7 +741,7 @@ class _Collector extends CodeVisitor {
     // 属性读：按解析出的 getter 所属的 dart:core 类认（不靠接收者的静态类型——
     // `_sw.elapsed` 这种前缀标识符的前缀不一定带类型）。
     final (Expression? target, Element? property) = switch (x) {
-      PropertyAccess() => (x.target, x.propertyName.element),
+      PropertyAccess() => (x.realTarget, x.propertyName.element),
       PrefixedIdentifier() => (x.prefix, x.identifier.element),
       _ => (null, null),
     };
@@ -761,7 +761,7 @@ class _Collector extends CodeVisitor {
     }
     if (x is MethodInvocation &&
         x.methodName.name == 'difference' &&
-        _isCoreType(x.target?.staticType, 'DateTime')) {
+        _isCoreType(x.realTarget?.staticType, 'DateTime')) {
       return true;
     }
     if (x is BinaryExpression &&
@@ -789,14 +789,14 @@ class _Collector extends CodeVisitor {
   void visitMethodInvocation(MethodInvocation node) {
     final String name = node.methodName.name;
     if (name == 'abs' && node.argumentList.arguments.isEmpty) {
-      final Expression? target = node.target;
+      final Expression? target = node.realTarget;
       if (target != null && _sources.any(target, _isDifference)) {
         _distance(node);
       }
     }
     // `posMs.compareTo(target) < 0`：num 的 `compareTo` 就是关系比较，一边是在途目标的，
     // 与关系运算同一条判据。
-    final Expression? receiver = node.target;
+    final Expression? receiver = node.realTarget;
     if (name == 'compareTo' &&
         receiver != null &&
         _isNum(receiver) &&
@@ -810,7 +810,7 @@ class _Collector extends CodeVisitor {
     }
     // `DateTime.now().isAfter(_deadline)`：DateTime 的比较方法，一边是截止时刻、另一边
     // 是时钟读数，与关系运算同一条判据。
-    final Expression? target = node.target;
+    final Expression? target = node.realTarget;
     if ((name == 'isAfter' || name == 'isBefore' || name == 'compareTo') &&
         target != null &&
         _isCoreType(target.staticType, 'DateTime') &&
@@ -943,7 +943,7 @@ class _Collector extends CodeVisitor {
     }
     if (x is PropertyAccess && x.propertyName.name.startsWith('in')) {
       return _sources.any(
-        x.target!,
+        x.realTarget,
         (Expression inner) =>
             inner is BinaryExpression &&
             inner.operator.type == TokenType.MINUS &&

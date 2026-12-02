@@ -35,11 +35,8 @@ void main() {
     // 静默消失，看起来就像「这个平台不支持」。
     // 折叠空白 + 剥注释后比对：`dart format` 会把这个构造调用拆行并补尾逗号，
     // 守卫只钉 channel 名语义，不钉排版。
-    expect(
-      compactCode(dart),
-      matches(RegExp(r"MethodChannel\('app\.fushi\.reader/system_ocr',?\)")),
-    );
-    expect(swift, contains('"app.fushi.reader/system_ocr"'));
+    expect(compactCode(dart), contains('FushiChannels.systemOcr'));
+    expect(swift, contains('FushiChannelName.systemOcr'));
   });
 
   test('iOS 与 macOS 两侧都注册了，不许只接一半', () {

@@ -17,7 +17,7 @@ import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart'
     show SrsHomeStats, srsHomeStatsProvider;
 import 'package:fushi/src/srs/srs_providers.dart'
-    show srsMiningToReviewProvider;
+    show miningDestinationProvider;
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_groups.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
@@ -702,10 +702,7 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
       context,
       listen: false,
     );
-    if (!studyGoalsUseBuiltInSrs(
-      _appModel.prefsRepo,
-      miningToReview: container.read(srsMiningToReviewProvider),
-    )) {
+    if (!container.read(miningDestinationProvider).reviewsInFushi) {
       return null;
     }
     final SrsHomeStats? stats = container.read(srsHomeStatsProvider).value;

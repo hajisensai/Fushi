@@ -5,6 +5,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// BUG-697（TODO-1378）：视频**全屏路由**内手柄只有 B（返回）可用，A / D-pad 静默
 /// no-op；窗口模式一切正常。
@@ -168,8 +169,8 @@ class _Rig {
     // 与页面 _handleVideoGamepadButton 同构：video scope 先解析，未命中兜底
     // universal（「返回上一级」，默认手柄 B）。
     final ShortcutAction? action =
-        registry.resolveGamepad(button, scope: ShortcutScope.video) ??
-        registry.resolveGamepad(button, scope: ShortcutScope.universal);
+        registry.resolve(ShortcutSurface.video, GamepadShortcutInput(button)) ??
+        registry.resolve(ShortcutSurface.appRoot, GamepadShortcutInput(button));
     if (action == null) return false;
     final VoidCallback? callback = videoActionCallbacks(_actions())[action];
     if (callback == null) return false;
@@ -193,7 +194,10 @@ class _Rig {
         Actions.maybeInvoke<ActivateIntent>(ctx, const ActivateIntent());
         return false;
       case GamepadButton.b:
-        if (registry.resolveGamepad(button, scope: ShortcutScope.universal) ==
+        if (registry.resolve(
+              ShortcutSurface.appRoot,
+              GamepadShortcutInput(button),
+            ) ==
             ShortcutAction.globalBack) {
           navKey.currentState?.maybePop();
         }

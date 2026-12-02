@@ -32,6 +32,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import '../helpers/fake_platform_services.dart';
 import '../srs/srs_test_support.dart';
 import '../support/app_host_test_assembly.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 const String _uidA = '01928c3e-0000-7000-8000-00000000000a';
 const String _uidB = '01928c3e-0000-7000-8000-00000000000b';
@@ -216,6 +217,7 @@ void main() {
     // 主机默认那条链（main.dart 里读 hostMiningAnkiRepositoryProvider）：目标是复习时套激活配置的复习。
     app.hostMiningRepositoryReader = () => app.target == SrsMiningTarget.srs
         ? SrsMiningAnkiRepository(
+            license: MiningChainLicense.forTesting,
             inner: anki,
             miner: () => stores.minerFor(
               profileUid: _uidA,

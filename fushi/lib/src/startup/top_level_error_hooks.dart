@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart' show FlutterError, FlutterErrorDetails;
 
 import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 
-/// 应用各个入口（`main` / `popupMain` / `floatingDictMain` / `secondScreenMain`）共用的
+/// 应用各个入口（`main` / `popupMain` / `secondScreenMain`，清单见平台通道清单的 `AndroidEngine`）共用的
 /// 顶层错误钩子：`FlutterError.onError`、`PlatformDispatcher.onError` 与 zone 的 onError
 /// 三处都先过 [absorbStorageReadonlyError]——只读拒绝不是崩溃前兆（提示已在拒绝那一刻
 /// 由判据出过，见 [showStorageReadonlyRejections]），只留诊断痕迹；别的错误交给各入口

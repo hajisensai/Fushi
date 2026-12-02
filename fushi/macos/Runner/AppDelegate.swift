@@ -73,54 +73,22 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
       FushiNativeMaterial.register(
         with: controller.registrar(forPlugin: "FushiNativeMaterial"))
       let startupWindowChannel = FlutterMethodChannel(
-        name: "app.fushi/window",
+        name: FushiChannelName.window,
         binaryMessenger: controller.engine.binaryMessenger)
-      startupWindowChannel.setMethodCallHandler { [weak self] call, result in
-        // App-owned borderless fullscreen (disc sessions); see
-        // MainFlutterWindow.setBorderlessFullscreen.
-        if call.method == "setBorderlessFullscreen"
-          || call.method == "isBorderlessFullscreen"
-        {
-          guard let window = self?.mainFlutterWindow as? MainFlutterWindow else {
-            result(FlutterError(code: "window_unavailable", message: nil, details: nil))
-            return
-          }
-          if call.method == "isBorderlessFullscreen" {
-            result(window.isBorderlessFullscreen)
-            return
-          }
-          let args = call.arguments as? [String: Any]
-          let enabled = args?["fullscreen"] as? Bool ?? false
-          result(window.setBorderlessFullscreen(enabled))
-          return
-        }
-        guard call.method == "showStartupWindow" else {
-          result(FlutterMethodNotImplemented)
-          return
-        }
-        guard let window = self?.mainFlutterWindow else {
-          result(FlutterError(code: "window_unavailable", message: nil, details: nil))
-          return
-        }
-        if !fushiHiddenTestMode() {
-          window.orderOut(nil)
-          window.alphaValue = 1
-          window.animationBehavior = .documentWindow
-          window.makeKeyAndOrderFront(nil)
-          NSApp.activate(ignoringOtherApps: true)
-        }
-        result(nil)
-      }
+      // 方法表由通道清单生成（FushiChannelNames.swift）：清单外的方法一律
+      // FlutterMethodNotImplemented，清单里的方法缺实现编译不过。
+      startupWindowChannel.setMethodCallHandler(
+        FushiChannelMethod.Window.dispatch(to: self))
 
       let sourceUrlChannel = FlutterEventChannel(
-        name: "app.fushi.reader/source_urls/stream",
+        name: FushiChannelName.sourceUrls,
         binaryMessenger: controller.engine.binaryMessenger)
       sourceUrlChannel.setStreamHandler(self)
       challengeBrowser = FushiChallengeBrowser(
         binaryMessenger: controller.engine.binaryMessenger
       ) { [weak self] in self?.mainFlutterWindow }
       let channel = FlutterMethodChannel(
-        name: "app.fushi/data_root_access",
+        name: FushiChannelName.dataRootAccess,
         binaryMessenger: controller.engine.binaryMessenger)
       channel.setMethodCallHandler { [weak self] call, result in
         self?.handleDataRootAccess(call, result: result)
@@ -134,7 +102,7 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
       // sentence trimmer. A failure returns null so Dart falls back to the
       // clipboard capture (never break the existing lookup path).
       let foregroundSelectionChannel = FlutterMethodChannel(
-        name: "app.fushi.reader/foreground_selection",
+        name: FushiChannelName.foregroundSelection,
         binaryMessenger: controller.engine.binaryMessenger)
       foregroundSelectionChannel.setMethodCallHandler { call, result in
         AppDelegate.handleForegroundSelection(call, result: result)
@@ -150,7 +118,7 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
       // selectText、真弹窗）全是真路径。点击与 flagsChanged 走 postEvent 即可到达。
       if ProcessInfo.processInfo.environment["FUSHI_TEST_INPUT"] != nil {
         let testInputChannel = FlutterMethodChannel(
-          name: "app.fushi.test/input",
+          name: FushiChannelName.testInput,
           binaryMessenger: controller.engine.binaryMessenger)
         testInputChannel.setMethodCallHandler { [weak self] call, result in
           self?.handleTestInput(call, result: result)
@@ -180,25 +148,15 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
       // 还必须「切回来」——页面走掉时 Dart 发 null，app 失去前台时我们自己还原
       // （见 applicationDidResignActive）。
       let lookupImeChannel = FlutterMethodChannel(
-        name: "app.fushi.reader/lookup_ime",
+        name: FushiChannelName.lookupIme,
         binaryMessenger: controller.engine.binaryMessenger)
-      lookupImeChannel.setMethodCallHandler { [weak self] call, result in
-        switch call.method {
-        case "setLanguage":
-          let tag = call.arguments as? String
-          self?.desiredLookupImeTag = (tag?.isEmpty ?? true) ? nil : tag
-          result(LookupImeLanguage.setLanguage(tag))
-        case "probe":
-          result(LookupImeLanguage.probeInfo())
-        default:
-          result(FlutterMethodNotImplemented)
-        }
-      }
+      lookupImeChannel.setMethodCallHandler(
+        FushiChannelMethod.LookupIme.dispatch(to: self))
 
       // 字体库「浏览系统字体」（四端同一契约，见 Windows system_font_list.cpp /
       // Android MainActivity / iOS AppDelegate）：返回 [{family, supportsJapanese?}]。
       let fontsChannel = FlutterMethodChannel(
-        name: "app.fushi.reader/fonts",
+        name: FushiChannelName.fonts,
         binaryMessenger: controller.engine.binaryMessenger)
       fontsChannel.setMethodCallHandler { call, result in
         switch call.method {
@@ -225,7 +183,7 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
   private func installSystemTransparencyChannel(binaryMessenger: FlutterBinaryMessenger) {
     guard systemTransparencyChannel == nil else { return }
     let channel = FlutterMethodChannel(
-      name: "app.fushi/system_transparency",
+      name: FushiChannelName.systemTransparency,
       binaryMessenger: binaryMessenger)
     channel.setMethodCallHandler { call, result in
       switch call.method {
@@ -812,5 +770,53 @@ enum ForegroundSelectionCapture {
     if reSelLen < 0 { reSelLen = 0 }
 
     return Result(contextText: ctxText, selStart: reSelStart, selLen: reSelLen)
+  }
+}
+
+/// `app.fushi/window` 的 macOS 实现（方法表由通道清单生成）。
+extension AppDelegate: FushiWindowMethodHandler {
+  /// 首帧就绪后的启动显窗（Dart `WindowCaptionChannel.showStartupWindow`）。
+  func windowShowStartupWindow(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let window = mainFlutterWindow else {
+      result(FlutterError(code: "window_unavailable", message: nil, details: nil))
+      return
+    }
+    if !fushiHiddenTestMode() {
+      window.orderOut(nil)
+      window.alphaValue = 1
+      window.animationBehavior = .documentWindow
+      window.makeKeyAndOrderFront(nil)
+      NSApp.activate(ignoringOtherApps: true)
+    }
+    result(nil)
+  }
+
+  /// App-owned borderless fullscreen (disc sessions); see
+  /// MainFlutterWindow.setBorderlessFullscreen.
+  func windowSetBorderlessFullscreen(
+    _ call: FlutterMethodCall, result: @escaping FlutterResult
+  ) {
+    guard let window = mainFlutterWindow as? MainFlutterWindow else {
+      result(FlutterError(code: "window_unavailable", message: nil, details: nil))
+      return
+    }
+    let args = call.arguments as? [String: Any]
+    let enabled = args?["fullscreen"] as? Bool ?? false
+    result(window.setBorderlessFullscreen(enabled))
+  }
+}
+
+/// `app.fushi.reader/lookup_ime` 的 macOS 实现（方法表由通道清单生成）。macOS 的输入源
+/// 是系统全局状态：记下期望语言，失去前台时还原、回到前台再切回（见
+/// applicationDidResignActive / applicationDidBecomeActive）。
+extension AppDelegate: FushiLookupImeMethodHandler {
+  func lookupImeSetLanguage(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let tag = call.arguments as? String
+    desiredLookupImeTag = (tag?.isEmpty ?? true) ? nil : tag
+    result(LookupImeLanguage.setLanguage(tag))
+  }
+
+  func lookupImeProbe(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    result(LookupImeLanguage.probeInfo())
   }
 }

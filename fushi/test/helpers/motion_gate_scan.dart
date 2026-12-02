@@ -57,6 +57,8 @@ import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/source/line_info.dart';
 
+import 'ast_receiver.dart';
+
 /// 一处没能证明已门控的动画时长。
 class UngatedMotionArg {
   UngatedMotionArg(this.path, this.line, this.call, this.arg, this.why);
@@ -559,7 +561,7 @@ class _SiteCollector extends RecursiveAstVisitor<void> {
   @override
   void visitMethodInvocation(MethodInvocation node) {
     final List<Argument> args = node.argumentList.arguments;
-    if (node.target == null &&
+    if (isBareCall(node) &&
         _gateFunctions.contains(node.methodName.name) &&
         args.length >= 2) {
       gateArgs.add(args[1].argumentExpression);
@@ -611,11 +613,8 @@ class _SiteCollector extends RecursiveAstVisitor<void> {
   void visitAssignmentExpression(AssignmentExpression node) {
     final Expression lhs = node.leftHandSide;
     final String? prop = switch (lhs) {
-      PropertyAccess(
-        :final Expression? target,
-        :final SimpleIdentifier propertyName,
-      )
-          when target is! ThisExpression =>
+      PropertyAccess(:final SimpleIdentifier propertyName)
+          when receiverOf(lhs) is! ThisExpression =>
         propertyName.name,
       PrefixedIdentifier(:final SimpleIdentifier identifier) => identifier.name,
       _ => null,
@@ -658,7 +657,7 @@ class _SiteCollector extends RecursiveAstVisitor<void> {
 /// `super.animateTo(…, duration: duration)` 写在 `animateTo` 的重写里：只是把调用方
 /// 的实参原样交给父类，时长的消费处是调用这个重写的地方（那里另被扫描）。
 bool _forwardsToSuper(AstNode? call) {
-  if (call is! MethodInvocation || call.target is! SuperExpression) {
+  if (call is! MethodInvocation || receiverOf(call) is! SuperExpression) {
     return false;
   }
   for (AstNode? n = call.parent; n != null; n = n.parent) {
@@ -680,7 +679,7 @@ String _callName(AstNode? call) {
       final SimpleIdentifier? ctor = c.name;
       return ctor == null ? type : '$type.${ctor.name}';
     case MethodInvocation():
-      final Expression? target = call.target;
+      final Expression? target = receiverOf(call);
       final String head = target == null ? '' : _dottedName(target);
       return head.isEmpty
           ? call.methodName.name
@@ -694,14 +693,10 @@ String _callName(AstNode? call) {
 String _dottedName(Expression e) => switch (e) {
   SimpleIdentifier() => e.name,
   PrefixedIdentifier() => '${e.prefix.name}.${e.identifier.name}',
-  PropertyAccess(
-    :final Expression? target,
-    :final SimpleIdentifier propertyName,
-  )
-      when target != null =>
-    _dottedName(target).isEmpty
+  PropertyAccess(:final SimpleIdentifier propertyName) =>
+    _dottedName(e.realTarget).isEmpty
         ? ''
-        : '${_dottedName(target)}.${propertyName.name}',
+        : '${_dottedName(e.realTarget)}.${propertyName.name}',
   _ => '',
 };
 
@@ -1135,7 +1130,7 @@ class _Resolver {
     if (lhs is SimpleIdentifier) {
       return identical(_declarationOf(name, lhs), decl);
     }
-    if (lhs is PropertyAccess && lhs.target is ThisExpression) {
+    if (lhs is PropertyAccess && receiverOf(lhs) is ThisExpression) {
       for (AstNode? n = a.parent; n != null; n = n.parent) {
         if (_isTypeDecl(n)) {
           return identical(_memberOf(n, name, <AstNode>{}), decl);
@@ -1537,7 +1532,7 @@ _Chain _chainOf(Expression e) {
         outerFirst.add('[]');
         v = _unwrap(v.realTarget);
       case CascadeExpression():
-        v = _unwrap(v.target);
+        v = _unwrap(receiverOf(v)!);
       case PrefixedIdentifier():
         outerFirst.add(v.identifier.name);
         v = v.prefix;
@@ -1577,7 +1572,7 @@ _Chain _chainOf(Expression e) {
   }
   final Expression base = c.base;
   if (base is MethodInvocation &&
-      base.realTarget == null &&
+      isBareCall(base) &&
       _gateFunctions.contains(base.methodName.name) &&
       !shadowed.contains(base.methodName.name)) {
     return (at: -1, type: 'Duration');
@@ -1592,7 +1587,7 @@ bool _isHandGate(ConditionalExpression c, Set<String> shadowed) {
   bool isEnabledCall(Expression e) {
     final Expression v = _unwrap(e);
     return v is MethodInvocation &&
-        v.target == null &&
+        isBareCall(v) &&
         v.methodName.name == 'fushiMotionEnabled';
   }
 
@@ -1619,7 +1614,7 @@ bool _isDurationLiteral(Expression v) {
         v.constructorName.name == null;
   }
   return v is MethodInvocation &&
-      v.target == null &&
+      isBareCall(v) &&
       v.methodName.name == 'Duration';
 }
 

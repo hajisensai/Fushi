@@ -36,6 +36,8 @@ import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 
+import 'ast_receiver.dart';
+
 /// [source] 里按原始返回码分流后抛的原始码引用所在行（1 起算），升序去重。
 List<int> rawStatusThrowLines(String source) {
   final CompilationUnit unit = parseString(
@@ -316,7 +318,7 @@ class _ScopeScan extends RecursiveAstVisitor<void> {
   @override
   void visitPropertyAccess(PropertyAccess node) {
     // `prefix.FfiStatus.x`（带 import 前缀）。
-    final Expression? t = node.target;
+    final Expression? t = receiverOf(node);
     if (t is PrefixedIdentifier &&
         t.identifier.name == 'FfiStatus' &&
         !_exempt(node)) {

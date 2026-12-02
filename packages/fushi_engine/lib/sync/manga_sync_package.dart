@@ -6,6 +6,7 @@ import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 
 /// 漫画互联包（互联完整支持批次：漫画此前在互联里完全不可下载/不可推送）。
 ///
@@ -140,7 +141,7 @@ Future<Directory> extractMangaPackage(File zipFile) async {
     for (final ArchiveFile f in archive.files) {
       final String name = f.name.replaceAll('\\', '/');
       if (name.isEmpty) continue;
-      if (p.isAbsolute(name) || p.posix.split(name).contains('..')) {
+      if (p.isAbsolute(name) || hasParentSegment(name)) {
         throw FormatException('unsafe zip entry: $name');
       }
       final String destPath = p.join(out.path, name);

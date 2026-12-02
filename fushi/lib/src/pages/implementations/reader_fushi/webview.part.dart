@@ -1380,7 +1380,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     return ContextMenuTrigger(
       // 右键菜单改由绑定表决定唤出键（默认仍是右键）；右键被别的动作占用时自动让位。
       onInvoke: (Offset position) => _showReaderTextContextMenu(position),
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
       child: keyed,
     );
   }
@@ -1816,10 +1816,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // BUG-1426：spread 独立文档的键桥落地点。JS 侧的表由 [spreadKeyBridgeTokens] 按
       // 注册表当前绑定导出（裸 Space 除外，那条归 onSpaceKey 桥），所以这里只做
       // 「token → 动作」的反解析，解析走的是与 Flutter 焦点路径**同一个**
-      // resolveKeyboard——改键对两条路一起生效。收尾 reclaim（BUG-136 同款）。
+      // resolve——改键对两条路一起生效。收尾 reclaim（BUG-136 同款）。
       //
       // BUG-1442：反解析的 scope **不在这里硬编码**，而是由
-      // [resolveSpreadKeyBridgeAction] 从 [kSpreadBridgedActions] 自身导出并逐个试。
+      // [resolveSpreadKeyBridgeAction] 走阅读器分派计划（[ShortcutSurface.reader]）。
       case ReaderSpreadKey():
         if (_lyricsMode) return null;
         final InputBinding? binding = InputBinding.deserialize(event.token);
@@ -2176,7 +2176,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final ShortcutAction? action = resolveMouseBindingActionForButton(
       registry: registry,
       button: button,
-      ladder: kReaderMouseLadder,
+      surface: ShortcutSurface.reader,
     );
     if (action == null) return;
     _executeShortcutAction(action);

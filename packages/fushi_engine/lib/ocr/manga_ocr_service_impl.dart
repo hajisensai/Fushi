@@ -218,7 +218,7 @@ class MangaOcrPageSessionRequest {
   final MangaOcrModelPaths modelPaths;
 
   /// 逐页缓存子目录名。由服务在主 isolate 按已安装模型解析一次后传入，会话
-  /// isolate 不再自行重算——保证与 [MangaOcrPageService.resolvePageCacheDirPath]
+  /// isolate 不再自行重算——保证与 [MangaOcrEngineSignatureSource.resolveEngineSignature]
   /// 同源，读缓存与写缓存永远是同一个目录。
   final String engineSignature;
 
@@ -862,11 +862,11 @@ class _PagePixelsDoneMessage {
   final OcrPageResult result;
 }
 
-/// 会话 isolate → 主 isolate：该页缓存已写好。
+/// 会话 isolate → 主 isolate：该页缓存已写好，附该页结果。
 class _PageDoneMessage {
-  const _PageDoneMessage(this.id, this.cacheDirPath);
+  const _PageDoneMessage(this.id, this.result);
   final int id;
-  final String cacheDirPath;
+  final OcrPageResult result;
 }
 
 /// 会话 isolate → 主 isolate：该文字图的整块识别结果。
@@ -1034,16 +1034,16 @@ Future<void> _pageSessionIsolateMain(_PageSessionIsolateArgs args) async {
             if (detector == null) {
               throw StateError(_kTextImagesOnlyPageError);
             }
-            final String cacheDirPath = await runMangaOcrFolderJob(
+            final OcrPageResult result = await runMangaOcrPageJob(
               imageDirPath: args.imageDirPath,
-              relativeUrls: <String>[request.relativeUrl],
+              relativeUrl: request.relativeUrl,
               detector: detector,
               recognizer: engine.recognizer!,
               sweeper: engine.sweeper,
               engineSignature: args.engineSignature,
               cancelToken: cancelToken,
             );
-            args.events.send(_PageDoneMessage(request.id, cacheDirPath));
+            args.events.send(_PageDoneMessage(request.id, result));
           case _PagePixelsRequestMessage():
             final OcrPageResult result = await _recognizeIsolatePagePixels(
               engine,
@@ -1113,7 +1113,8 @@ class _IsolatePageSession
   final ReceivePort _events = ReceivePort();
 
   /// 两种请求各自的挂起表；编号共用 [_nextId]，回发消息按编号找得到唯一一项。
-  final Map<int, Completer<String>> _pendingPages = <int, Completer<String>>{};
+  final Map<int, Completer<OcrPageResult>> _pendingPages =
+      <int, Completer<OcrPageResult>>{};
   final Map<int, Completer<OcrRecognition>> _pendingTextImages =
       <int, Completer<OcrRecognition>>{};
   final Map<int, Completer<OcrPageResult>> _pendingPixelPages =
@@ -1183,14 +1184,14 @@ class _IsolatePageSession
   }
 
   @override
-  Future<String> ocrPage(String relativeUrl) {
-    final Future<String>? rejected = _rejection<String>();
+  Future<OcrPageResult> ocrPage(String relativeUrl) {
+    final Future<OcrPageResult>? rejected = _rejection<OcrPageResult>();
     if (rejected != null) return rejected;
     if (textImagesOnly) {
-      return Future<String>.error(StateError(_kTextImagesOnlyPageError));
+      return Future<OcrPageResult>.error(StateError(_kTextImagesOnlyPageError));
     }
     final int id = _nextId++;
-    final Completer<String> completer = Completer<String>();
+    final Completer<OcrPageResult> completer = Completer<OcrPageResult>();
     _pendingPages[id] = completer;
     _send(_PageRequestMessage(id, relativeUrl));
     return completer.future;
@@ -1284,9 +1285,11 @@ class _IsolatePageSession
       return;
     }
     if (message is _PageDoneMessage) {
-      final Completer<String>? completer = _pendingPages.remove(message.id);
+      final Completer<OcrPageResult>? completer = _pendingPages.remove(
+        message.id,
+      );
       if (completer != null && !completer.isCompleted) {
-        completer.complete(message.cacheDirPath);
+        completer.complete(message.result);
       }
       return;
     }
@@ -1310,7 +1313,7 @@ class _IsolatePageSession
     }
     if (message is _PageErrorMessage) {
       final StackTrace stack = StackTrace.fromString(message.stackTrace);
-      final Completer<String>? page = _pendingPages.remove(message.id);
+      final Completer<OcrPageResult>? page = _pendingPages.remove(message.id);
       if (page != null && !page.isCompleted) {
         page.completeError(
           StateError('manga OCR page failed: ${message.message}'),
@@ -1374,7 +1377,7 @@ class _IsolatePageSession
   }
 
   void _failPending(Object error, StackTrace stack) {
-    final List<Completer<String>> pages = _pendingPages.values.toList();
+    final List<Completer<OcrPageResult>> pages = _pendingPages.values.toList();
     final List<Completer<OcrRecognition>> textImages = _pendingTextImages.values
         .toList();
     final List<Completer<OcrPageResult>> pixelPages = _pendingPixelPages.values
@@ -1385,7 +1388,7 @@ class _IsolatePageSession
     for (final Completer<OcrPageResult> completer in pixelPages) {
       if (!completer.isCompleted) completer.completeError(error, stack);
     }
-    for (final Completer<String> completer in pages) {
+    for (final Completer<OcrPageResult> completer in pages) {
       if (!completer.isCompleted) completer.completeError(error, stack);
     }
     for (final Completer<OcrRecognition> completer in textImages) {
@@ -1544,11 +1547,7 @@ class _IsolateVolumeJob implements MangaOcrVolumeJob {
 
 /// [MangaOcrService] 真实实现。
 class MangaOcrServiceImpl
-    implements
-        MangaOcrService,
-        MangaOcrFocusableService,
-        MangaOcrPageService,
-        MangaOcrEngineSignatureSource {
+    implements MangaOcrService, MangaOcrFocusableService, MangaOcrPageService {
   MangaOcrServiceImpl({
     Future<Directory> Function()? modelsDirProvider,
     MangaOcrModelDownloader? downloader,
@@ -1875,7 +1874,7 @@ class MangaOcrServiceImpl
     ignoreFurigana: ignoreFurigana,
   );
 
-  /// 只读缓存路径用的页缓存签名（[resolvePageCacheDirPath]）：模型没装齐时也要给出
+  /// 只读缓存用的页缓存签名（[resolveEngineSignature]）：模型没装齐时也要给出
   /// 「装齐后会用的」那个目录。开跑识别不走这里，走 [_checkedRun]——会话 isolate
   /// 直接用传进去的签名，不再按 detectorPath 重算，注入自定义模型目录时读写缓存也
   /// 不会分叉到两个目录。
@@ -1888,25 +1887,9 @@ class MangaOcrServiceImpl
     return _engineSignatureIn(dir, generation, ignoreFurigana: ignoreFurigana);
   }
 
-  static String _pageCacheDirPath(String imageDirPath, String signature) =>
-      p.join(
-        imageDirPath,
-        kMangaOcrOutDirName,
-        kMangaOcrPagesCacheDirName,
-        signature,
-      );
-
   @override
   Future<String> resolveEngineSignature() =>
       _pageEngineSignature(ignoreFurigana: _ignoreFurigana());
-
-  @override
-  Future<String> resolvePageCacheDirPath({
-    required String imageDirPath,
-  }) async => _pageCacheDirPath(
-    imageDirPath,
-    await _pageEngineSignature(ignoreFurigana: _ignoreFurigana()),
-  );
 
   @override
   Future<MangaOcrPageSession> openPageSession({

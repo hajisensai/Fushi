@@ -9,6 +9,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 /// 查词弹窗「上/下一个词条」（Yomitan 式 Alt+滚轮）的绑定通道守卫。
 ///
@@ -142,14 +143,14 @@ void main() {
       );
     });
 
-    test('dictionaryPopup 是独立 co-active 组，开滚轮 + 键盘 + 手柄三个通道', () {
-      expect(ShortcutScope.dictionaryPopup.coactiveScopes, <ShortcutScope>[
+    test('dictionaryPopup 自成一个界面，开滚轮 + 键盘 + 手柄三个通道', () {
+      expect(ShortcutSurface.dictionaryPopup.resolvedScopes, <ShortcutScope>[
         ShortcutScope.dictionaryPopup,
       ]);
       // 契约变更史：最早只开滚轮（唯一动作是词条导航）；加入 popupMineEntry 后键盘
       // 通道有了真实消费者（popup_settings_injection 注入 popup.js + 视频页 Dart 侧
       // 派发）；手柄重设计 P2 再开手柄——GamepadService 的弹窗兜底按
-      // `resolveGamepad(scope: dictionaryPopup)` 解析，经 DictionaryPopupGamepadRegistry
+      // `ShortcutSurface.dictionaryPopup` 解析，经 DictionaryPopupGamepadRegistry
       // 的钩子调进弹窗 JS。鼠标仍无解析入口，**不得**放开成四通道。
       expect(ShortcutScope.dictionaryPopup.channels, <ShortcutChannel>{
         ShortcutChannel.wheel,
@@ -181,31 +182,22 @@ void main() {
         modifiers: <ModifierKey>{ModifierKey.alt},
       );
       expect(
-        registry.hasWheelConflict(
-          ShortcutScope.dictionaryPopup,
-          altDown,
-          exclude: ShortcutAction.popupPrevEntry,
-        ),
+        registry.findConflict(ShortcutAction.popupPrevEntry, altDown),
         ShortcutAction.popupNextEntry,
       );
       // 排除自己时不算冲突（编辑自己的绑定不该报冲突）。
       expect(
-        registry.hasWheelConflict(
-          ShortcutScope.dictionaryPopup,
-          altDown,
-          exclude: ShortcutAction.popupNextEntry,
-        ),
+        registry.findConflict(ShortcutAction.popupNextEntry, altDown),
         isNull,
       );
       // 未被占用的组合无冲突。
       expect(
-        registry.hasWheelConflict(
-          ShortcutScope.dictionaryPopup,
+        registry.findConflict(
+          ShortcutAction.popupNextEntry,
           const WheelBinding(
             WheelDirection.down,
             modifiers: <ModifierKey>{ModifierKey.shift},
           ),
-          exclude: null,
         ),
         isNull,
       );

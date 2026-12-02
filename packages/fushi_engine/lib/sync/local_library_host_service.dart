@@ -150,6 +150,7 @@ import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
         readMangaChapterSourcePages,
         MangaChapterSourcePage;
 import 'package:fushi_engine/media/manga/manga_storage.dart' show MangaStorage;
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
     show MokuroImage, MokuroPayload;
 
@@ -173,7 +174,7 @@ void _assertSafeName(String name) {
   if (name.isEmpty ||
       name.contains('/') ||
       name.contains('\\') ||
-      name.contains('..')) {
+      hasParentSegment(name)) {
     throw ArgumentError.value(name, 'name', 'unsafe dictionary name');
   }
 }
