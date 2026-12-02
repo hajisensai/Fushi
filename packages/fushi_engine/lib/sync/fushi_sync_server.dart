@@ -572,7 +572,7 @@ final class _ListenAddressNic implements NetworkInterface {
 /// app 在 `<support>` 下（登记为 `AppStorageArea.interconnectSyncData`）。
 const String kInterconnectSyncDataDirName = 'sync-data';
 
-/// 互联 host 基目录下的视频来源指纹表文件名（[HostSubsystemArea.videoFingerprints]，
+/// 互联 host 基目录下的视频来源指纹表文件名（[EngineStorageArea.videoFingerprints]，
 /// 两个宿主的落点表都引用它）。
 const String kInterconnectVideoFingerprintsFileName = 'video_fingerprints.json';
 

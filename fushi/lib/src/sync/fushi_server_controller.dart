@@ -52,12 +52,11 @@ export 'package:fushi_engine/sync/interconnect_host_runtime.dart'
 
 /// app 当 host 时共用的一份图形字幕整轨抽取（`FushiSyncServer.graphicSubtitleTrackExporter`
 /// 在 app 上的生产实现，与无头服务端同一个引擎类）：导出缓存落登记的
-/// [HostSubsystemArea.graphicSubTracks]（app 上在临时根下），跨 host 重启保留。
+/// [EngineStorageArea.graphicSubTracks]（app 上在临时根下），跨 host 重启保留。
 final InterconnectGraphicSubtitleExporter _appGraphicSubtitleExporter =
     InterconnectGraphicSubtitleExporter(
-      locateExportDirectory: () => AppPaths.areaDirectory(
-        kAppHostAreas[HostSubsystemArea.graphicSubTracks],
-      ),
+      locateExportDirectory: () =>
+          AppPaths.areaDirectory(EngineStorageArea.graphicSubTracks),
     );
 
 /// Runs before a game stream session opens. [gameId] is the library id of a
@@ -977,7 +976,7 @@ class FushiSyncServerController extends ChangeNotifier {
           _services.mangaOcrModelServicesFactory.valueOrNull?.call() ??
           const <String, MangaOcrService>{},
       jobRoot: Directory(
-        kAppHostAreas[HostSubsystemArea.mangaOcrJobs].pathUnder(_syncDataDir()),
+        EngineStorageArea.mangaOcrJobs.pathUnder(_syncDataDir()),
       ),
       runAfter: _lastMangaOcrJobs?.whenExecutorsStopped,
     );
@@ -993,9 +992,7 @@ class FushiSyncServerController extends ChangeNotifier {
   ScreenOcrHost _buildScreenOcrHost(MangaOcrService Function() factory) {
     return ScreenOcrHost(
       service: factory(),
-      workDir: Directory(
-        kAppHostAreas[HostSubsystemArea.screenOcr].pathUnder(_syncDataDir()),
-      ),
+      workDir: Directory(EngineStorageArea.screenOcr.pathUnder(_syncDataDir())),
       externalEngine: _selectScreenOcrEngine,
     );
   }

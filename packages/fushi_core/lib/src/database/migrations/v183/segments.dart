@@ -97,12 +97,12 @@ enum V183HostStepId {
     implemented: false,
   ),
 
-  /// `<data_dir>/support/dictionaries` → 与 app 同布局（D2-server，§10 Q9）。
+  /// v182 服务端目录布局 → 与 app 同布局（词典、互联基目录、下载、本地音频库…；D2-server，§10 Q9）。
   d2LayoutServer(
     'd2/layout_server',
     HostStepSide.server,
     owner: 'D2-server',
-    implemented: false,
+    implemented: true,
   ),
 
   /// `<数据根>/lnreader/state.json` 与 `storage/*.json` → 三张 `lnreader_*` 表（M2b）。
