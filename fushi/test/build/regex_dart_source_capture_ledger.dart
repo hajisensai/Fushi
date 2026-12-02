@@ -26,6 +26,8 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/build/native_library_spec_registry_guard_test.dart': 1,
   'test/build/online_source_gate_guard_test.dart': 1,
   'test/build/online_source_session_guard_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/build/patched_pub_workflow_order_guard_test.dart': 2,
   'test/build/pubspec_lock_parsing_guard_test.dart': 2,
   'test/build/resize_before_first_frame_engine_guard_test.dart': 1,
   'test/build/srs_gen4_source_guard_test.dart': 4,
@@ -41,10 +43,14 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/database/schema_doc_version_matches_migration_guard_test.dart': 13,
   'test/dictionary/grammar_description_single_surface_guard_test.dart': 1,
   'test/dictionary/popup_touch_copy_actionmode_guard_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/feedback/feedback_video_account_pages_test.dart': 1,
   'test/focus/native_surface_focus_guard_test.dart': 4,
   'test/helpers/declaration_name.dart': 1,
   'test/helpers/design_predicate_scan.dart': 2,
+  // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/helpers/fake_ai_text_completer.dart': 1,
+  // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/helpers/fake_video_subtitle.dart': 1,
   'test/helpers/motion_gate_scan.dart': 1,
   'test/helpers/reader_js_event_source.dart': 2,
@@ -56,11 +62,18 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/media/audiobook/reader_quick_settings_sheet_static_test.dart': 1,
   'test/media/discovery/sources/opds_atom_namespace_test.dart': 1,
   'test/media/import/real_path_picker_growable_test.dart': 1,
+  // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/media/manga/manga_download_service_test.dart': 1,
   'test/media/manga/manga_global_search_runner_layering_guard_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/media/manga/manga_read_aloud_highlight_js_test.dart': 1,
   'test/media/manga/mihon_host_abi_keep_guard_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/media/manga/mihon_manager_install_test.dart': 1,
   'test/media/media_cover_write_guard_test.dart': 2,
+  // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/media/novel/fake_lnreader_runtime.dart': 1,
+  // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/media/novel/reader_missing_images_wiring_test.dart': 1,
   'test/media/online/online_source_host_guard_test.dart': 10,
   'test/media/playback/playback_hold_set_guard_test.dart': 1,
@@ -68,13 +81,25 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/media/torrent/embedded_torrent_off_ui_isolate_guard_test.dart': 2,
   'test/media/torrent/torrent_ffi_bindings_parity_guard_test.dart': 2,
   'test/media/torrent/torrent_json_utf8_guard_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/media/tracking/plugin/bangumi_plugin_path_test.dart': 3,
   'test/media/video/ffmpeg_backend_selection_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/media/video/mal_video_metadata_provider_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/media/video/online/anime_episode_downloader_test.dart': 1,
   'test/media/video/session/video_episode_session_guard_test.dart': 3,
+  // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/media/video/subtitle/asr_proofread/subtitle_frame_reference_test.dart':
       1,
+  // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/media/video/subtitle/asr_proofread/subtitle_song_lyrics_test.dart': 1,
+  // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/media/video/subtitle/asr_proofread/video_subtitle_pipeline_test.dart':
       2,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/media/video/subtitle/video_subtitle_backfill_work_identity_test.dart':
+      1,
   'test/media/video/video_control_layout_test.dart': 1,
   'test/media/video/video_import_dialog_error_handling_test.dart': 1,
   'test/mining/gal_hook_session_controller_test.dart': 1,
@@ -90,6 +115,8 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/ops/ctl_settings_body_anki_test.dart': 1,
   'test/ops/ctl_ui_action_facade_coverage_guard_test.dart': 1,
   'test/ops/ctl_ui_flow_cli_coverage_guard_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/pages/anime_download_dialog_discovery_ux_test.dart': 1,
   'test/pages/anki_mined_card_action_wiring_static_test.dart': 1,
   'test/pages/browser_extension_theme_var_parity_guard_test.dart': 2,
   'test/pages/home_dashboard_i18n_guard_test.dart': 1,
@@ -105,6 +132,8 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/platform/platform_channel_manifest_guard_test.dart': 38,
   'test/prefs/prefs_single_cache_guard_test.dart': 1,
   'test/reader/lyrics_highlight_color_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/reader/masked_illustration_cover_test.dart': 1,
   'test/reader/reader_image_multicol_fit_guard_test.dart': 2,
   'test/reader/reader_js_bridge_guard_test.dart': 1,
   'test/reader/reader_webview_overscroll_never_guard_test.dart': 1,
@@ -115,6 +144,8 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/settings/settings_schema_cache_test.dart': 3,
   'test/shortcuts/desktop_fullscreen_error_containment_guard_test.dart': 2,
   'test/shortcuts/shortcut_surface_plan_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/srs/srs_fushi_card_template_test.dart': 1,
   'test/startup/app_model_dispose_ratchet_test.dart': 2,
   'test/startup/root_app_view_test.dart': 1,
   'test/stats/study_char_caliber_guard_test.dart': 1,
@@ -122,9 +153,20 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/storage/path_rebase_coverage_guard_test.dart': 3,
   'test/storage/storage_owner_model_guard_test.dart': 1,
   'test/sync/app_host_assembly_parity_doc_test.dart': 3,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/sync/cloud_json_asset_transport_test.dart': 4,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/sync/fushi_api_server_access_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/sync/google_drive_listing_test.dart': 1,
+  // 覆写树外接口的替身，树外代码可能按接口调（#4830 接口分派判据）
   'test/sync/host_manifest_body_test.dart': 1,
   'test/sync/interconnect_host_sync_lock_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/sync/interconnect_package_download_resume_test.dart': 1,
   'test/sync/manga_ocr_output_atomic_readers_guard_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/sync/onedrive_upload_session_test.dart': 1,
   'test/tools/app_icon_guard_test.dart': 1,
   'test/tools/duplicate_policy_naming_guard_test.dart': 1,
   'test/tools/epub_chapter_parse_entry_guard_test.dart': 1,
@@ -139,6 +181,10 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   'test/tools/test_source_path_exists_guard_test.dart': 1,
   'test/utils/components/fushi_menu_presence_test.dart': 1,
   'test/utils/misc/desktop_audio_playback_focus_bug5505_test.dart': 1,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/utils/misc/update_checker_segmented_download_test.dart': 5,
+  // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
+  'test/utils/misc/update_download_sources_test.dart': 1,
   'test/utils/misc/update_stack_single_source_guard_test.dart': 6,
   'test/widgets/adaptive_modal_sheet_dismissible_test.dart': 1,
   'test/widgets/glass/fushi_icon_test.dart': 1,

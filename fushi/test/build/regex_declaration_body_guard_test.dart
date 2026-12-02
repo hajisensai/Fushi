@@ -69,6 +69,29 @@ _notDartSource = <String, Map<String, String>>{
     r"trailingSentenceChars: '([^']*)'":
         'JS（readReaderSources 拼进来的阅读器引擎脚本对象字段）',
   },
+  // 下面几条是判据收紧（#4830：覆写树外接口的替身、流进树外形参的回调来源未知）后证明不了
+  // 不是 Dart 的值捕获，语料按实际写明。
+  'test/srs/srs_card_tokens_test.dart': <String, String>{
+    r'--fushi-srs-radius:([0-9.]+)':
+        'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
+    r'--fushi-srs-surface-container:(#[0-9a-f]{6}|rgba\([^)]*\))':
+        'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
+  },
+  'test/srs/srs_card_appearance_test.dart': <String, String>{
+    r'--fushi-srs-accent:(#[0-9a-f]{6});':
+        'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
+  },
+  'test/utils/system_tts_voices_test.dart': <String, String>{
+    r"\$fushiToken = '([0-9a-f]+)'":
+        'PowerShell（startProcess 回调收到的 -EncodedCommand 解码出的 worker 启动脚本）',
+  },
+  'test/utils/desktop_audio_clipper_test.dart': <String, String>{
+    r'^0:s:(\d+)$': 'ffmpeg 命令行参数（FfmpegBackend.run 替身收到的 -map 实参）',
+  },
+  'test/sync/interconnect_torrent_engine_backend_test.dart': <String, String>{
+    r'btih:([0-9a-f]{40})':
+        'magnet URI（TorrentEngineBackend.addTorrent 替身收到的磁力链接）',
+  },
 };
 
 /// 本守卫与扫描器自身（样例都在字符串里，不是调用）。
