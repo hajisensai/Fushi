@@ -200,7 +200,22 @@ const int kSchedProtocol = 1;
 /// 25: a prepare's errno 448 on a path under .dart_tool/fushi_patched is
 /// that snapshot's failure (a pre-BUG-5805 patched_pub.dart made junctions
 /// there), no longer a machine failure that takes the node out for hours.
-const int kSchedGeneration = 25;
+///
+/// 26: a trusted worker runs develop's worker files, installed by the
+/// daemon under their version (sched_remote_ssh.dart
+/// schedTrustedInstallScript), a shim worker its installed copies; never a
+/// snapshot's own. A node whose worker_prepare.sh lacks something
+/// (`prepare_missing`) or that has no worker files yet gets no work; a
+/// remote node's limit is held to its RAM less what it keeps free
+/// (schedRemoteLimitMb), so a batch its worker turns down for memory is a
+/// rest of the node, never a "cannot"; a suite no node can ever run ends
+/// at once (`DIST TEST VERDICT: NOT RUN`, exit 72), one no node was
+/// available for during kSchedStalledFor ends with exit 75 (`unplaceable`
+/// carries `stalled`). A trusted take pins its worker-files version in
+/// the slot's lock and an install keeps every pinned version; a machine
+/// whose steps cannot start (no perl) says so in its log and --status, and
+/// its remotes are not reported unreachable.
+const int kSchedGeneration = 26;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.
@@ -285,7 +300,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   'note': <String>['id', 'text'],
   'remoteDone': <String>['id', 'task', 'node', 'exitCode', 'ranMs'],
   'remoteLost': <String>['id', 'task', 'node', 'why'],
-  'unplaceable': <String>['id', 'units', 'why', 'noNode'],
+  'unplaceable': <String>['id', 'units', 'why', 'noNode', 'stalled'],
   'jobDone': <String>['id', 'seq'],
   'jobEnded': <String>['id', 'reason', 'etaMs', 'waitedMs', 'limitMs', 'why'],
   'statusReply': <String>['id', 'lines'],

@@ -18,6 +18,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dist_worker_scripts.dart';
 import '../helpers/git_https_server.dart';
 
 const String _officialUrl = 'https://github.com/hajisensai/Fushi';
@@ -80,6 +81,22 @@ String _pathWithoutSdks() {
 
 String _slot() => File('$_dist/worker_slot.sh').readAsStringSync();
 
+/// worker_files.txt of this checkout: (source, installed name).
+List<(String, String)> _manifest() => <(String, String)>[
+  for (final String line in File('$_dist/worker_files.txt').readAsLinesSync())
+    if (line.trim().isNotEmpty && !line.trim().startsWith('#'))
+      (
+        line.trim().split(RegExp(r'\s+'))[0],
+        line.trim().split(RegExp(r'\s+'))[1],
+      ),
+];
+
+/// [shim] with [line] run first, before anything of it.
+String _shimWith(String line) {
+  final List<String> lines = File('$_dist/worker_shim.sh').readAsLinesSync();
+  return <String>[lines.first, line, ...lines.skip(1), ''].join('\n');
+}
+
 void main() {
   late Directory root;
   late String home;
@@ -100,11 +117,7 @@ void main() {
     }
     final String dir = '$repo/fushi/$_dist';
     Directory(dir).createSync(recursive: true);
-    for (final String f in <String>[
-      'worker_shim.sh',
-      'worker_slot.sh',
-      'worker_files.txt',
-    ]) {
+    for (final (String f, String _) in _manifest()) {
       if (!File('$dir/$f').existsSync()) {
         File('$_dist/$f').copySync('$dir/$f');
       }
@@ -120,15 +133,7 @@ void main() {
   }
 
   /// Installs this checkout's worker files the way worker_setup.sh does.
-  void installCurrent() {
-    for (final (String src, String dest) in <(String, String)>[
-      ('worker_shim.sh', 'shim'),
-      ('worker_slot.sh', 'slot.sh'),
-      ('worker_files.txt', 'files.txt'),
-    ]) {
-      File('$_dist/$src').copySync('$home/$dest');
-    }
-  }
+  void installCurrent() => installWorkerFiles(Directory(home));
 
   /// The git in front on PATH: [_officialUrl] goes to [to].
   late String fakeBin;
@@ -358,7 +363,7 @@ void main() {
 
   /// The installed worker files, byte for byte.
   Map<String, List<int>> installedBytes() => <String, List<int>>{
-    for (final String f in <String>['shim', 'slot.sh', 'files.txt'])
+    for (final (String _, String f) in _manifest())
       f: File('$home/$f').readAsBytesSync(),
   };
 
@@ -403,11 +408,6 @@ void main() {
   test('a new shim that does not answer hello here is not installed', () async {
     writeOwnerFiles(autoUpdate: true);
     final Map<String, List<int>> before = installedBytes();
-    final List<String> shimLines = File(
-      '$_dist/worker_shim.sh',
-    ).readAsLinesSync();
-    String broken(String line) =>
-        <String>[shimLines.first, line, ...shimLines.skip(1), ''].join('\n');
     for (final String bad in <String>[
       // Parses, dies at start.
       r'[ "${SSH_ORIGINAL_COMMAND:-}" = hello ] && exit 3',
@@ -416,7 +416,7 @@ void main() {
     ]) {
       publish(<String, String?>{
         'worker_slot.sh': '${_slot()}# v2\n',
-        'worker_shim.sh': broken(bad),
+        'worker_shim.sh': _shimWith(bad),
       });
       final ProcessResult r = await shim(null, args: <String>['update']);
       expect(r.exitCode, 1, reason: '$bad\n${r.stdout}${r.stderr}');
@@ -433,10 +433,19 @@ void main() {
       'lock back (slot.sh looks again with the lock held)', () async {
     writeOwnerFiles(autoUpdate: true);
     // The two sides agree on when an update lock is a killed update's.
-    String staleMin(String script) => RegExp(
-      r'^UPDATE_STALE_MIN=(\d+)$',
-      multiLine: true,
-    ).firstMatch(script)!.group(1)!;
+    // A shell assignment, read by its line (the scripts are bash, not
+    // Dart).
+    String staleMin(String script) {
+      const String key = 'UPDATE_STALE_MIN=';
+      final List<String> lines = script
+          .split('\n')
+          .map((String l) => l.trimRight())
+          .where((String l) => l.startsWith(key))
+          .toList();
+      expect(lines, hasLength(1));
+      return lines.single.substring(key.length);
+    }
+
     expect(staleMin(_slot()), staleMin(installed('shim')));
 
     final String dir = '$home/work-2';
@@ -467,6 +476,178 @@ void main() {
     final ProcessResult lock = await shim('lock 1 20261025-120000-bbbb');
     expect(lock.exitCode, 0, reason: '${lock.stderr}');
     expect('${lock.stdout}', contains('update_lock=$home/update/lock'));
+  });
+
+  test(
+    'the run that takes its checkout without slot.sh looks again with '
+    'the lock held, and gives it back to an update that began meanwhile',
+    () async {
+      writeOwnerFiles(autoUpdate: true);
+      File('$home/slot.sh').deleteSync();
+      // The update begins right after the shim's `updating` check: df (its
+      // disk check, the next step) starts it.
+      final File df = File('$fakeBin/df')
+        ..writeAsStringSync(
+          '#!/usr/bin/env bash\n'
+          'mkdir -p "\$FUSHI_WORKER_HOME/update/lock"\n'
+          'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
+          'echo "x 1 1 999999999 1% /"\n',
+        );
+      final ProcessResult turned = await shim('lock 1 20261025-120000-aaaa');
+      df.deleteSync();
+      expect(turned.exitCode, 75, reason: '${turned.stdout}${turned.stderr}');
+      expect('${turned.stderr}', contains('updating its worker scripts'));
+      expect(Directory('$home/update/lock').existsSync(), isTrue);
+      expect(Directory('$home/work/.git/fushi-dist').existsSync(), isTrue);
+      expect(
+        Directory('$home/work/.git/fushi-dist/lock').existsSync(),
+        isFalse,
+      );
+
+      Directory('$home/update/lock').deleteSync(recursive: true);
+      final ProcessResult ok = await shim('lock 1 20261025-120000-aaaa');
+      expect(ok.exitCode, 0, reason: '${ok.stdout}${ok.stderr}');
+      expect(Directory('$home/work/.git/fushi-dist/lock').existsSync(), isTrue);
+    },
+  );
+
+  test('a new shim whose hello hangs is ended at UPDATE_SMOKE_MAX_S with '
+      'what it started; nothing is replaced and the lock goes', () async {
+    writeOwnerFiles(autoUpdate: true);
+    final Map<String, List<int>> before = installedBytes();
+    final String pids = '$home/hung.pids';
+    publish(<String, String?>{
+      'worker_slot.sh': '${_slot()}# v2\n',
+      'worker_shim.sh': _shimWith(
+        '[ "\${SSH_ORIGINAL_COMMAND:-}" = hello ] && '
+        '{ sleep 600 & echo "\$\$ \$!" > \'$pids\'; wait; }',
+      ),
+    });
+    final Stopwatch took = Stopwatch()..start();
+    final ProcessResult r = await shim(
+      null,
+      args: <String>['update'],
+      extra: <String, String>{'UPDATE_SMOKE_MAX_S': '3'},
+    );
+    expect(r.exitCode, 1, reason: '${r.stdout}${r.stderr}');
+    expect('${r.stderr}', contains('did not answer hello within 3s'));
+    expect(took.elapsed, lessThan(const Duration(seconds: 90)));
+    expect(installedBytes(), before);
+    expect(Directory('$home/update/lock').existsSync(), isFalse);
+    expect((await hello())['update_error'], contains('within 3s'));
+    // The hung shim and the sleep it started are gone.
+    final List<String> started = File(
+      pids,
+    ).readAsStringSync().trim().split(' ');
+    expect(started, hasLength(2));
+    for (final String pid in started) {
+      final ProcessResult alive = await Process.run(bash, <String>[
+        '-c',
+        r'kill -0 "$1" 2> /dev/null',
+        'alive',
+        pid,
+      ]);
+      expect(alive.exitCode, isNot(0), reason: 'pid $pid still runs');
+    }
+  });
+
+  test('an update whose lock another took over meanwhile replaces nothing '
+      'and leaves the lock to its new owner', () async {
+    writeOwnerFiles(autoUpdate: true);
+    final Map<String, List<int>> before = installedBytes();
+    final String started = '$home/smoke.started';
+    publish(<String, String?>{
+      'worker_slot.sh': '${_slot()}# v2\n',
+      // Its hello answers, slowly: time for the takeover.
+      'worker_shim.sh': _shimWith(
+        '[ "\${SSH_ORIGINAL_COMMAND:-}" = hello ] && '
+        '{ touch \'$started\'; sleep 8; }',
+      ),
+    });
+    final Future<ProcessResult> update = shim(
+      null,
+      args: <String>['update'],
+      extra: <String, String>{'UPDATE_SMOKE_MAX_S': '120'},
+    );
+    final Stopwatch waited = Stopwatch()..start();
+    while (!File(started).existsSync()) {
+      expect(waited.elapsed, lessThan(const Duration(minutes: 2)));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    // What a later update writes once it took a lock older than
+    // UPDATE_STALE_MIN.
+    File('$home/update/lock/owner').writeAsStringSync('someone else\n');
+    final ProcessResult r = await update;
+    expect(r.exitCode, 75, reason: '${r.stdout}${r.stderr}');
+    expect('${r.stderr}', contains('another update took over'));
+    expect(installedBytes(), before);
+    expect(
+      File('$home/update/lock/owner').readAsStringSync(),
+      'someone else\n',
+    );
+  });
+
+  test('git gets the proxy variables in any case, from the environment and '
+      'prepare.env, and nothing else of prepare.env; lines that are not '
+      'KEY=value are said in hello and with a failed update', () async {
+    writeOwnerFiles(autoUpdate: true);
+    File('$home/prepare.env').writeAsStringSync(
+      '# proxies\n'
+      'no_proxy=127.0.0.1,localhost\n'
+      'export HTTP_PROXY=http://127.0.0.1:9\n'
+      'MY_SETTING=1\n',
+    );
+    // A git in front of the fake one that records what it is given.
+    final String seen = _slash('${root.path}/git.env');
+    final String inner = _slash('${root.path}/inner/git');
+    GitHttpsServer.writeFakeGit(
+      inner,
+      bash: bash,
+      from: _officialUrl,
+      to: server.urlOf('official'),
+    );
+    File('$fakeBin/git').writeAsStringSync(
+      '#!/usr/bin/env bash\n'
+      "env >> '$seen'\n"
+      'self=\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)\n'
+      'IFS=: read -ra dirs <<< "\$PATH"\n'
+      'keep=\n'
+      'for d in "\${dirs[@]}"; do\n'
+      '  [ "\$d" = "\$self" ] || keep="\${keep:+\$keep:}\$d"\n'
+      'done\n'
+      'PATH=\$keep\n'
+      "exec bash '$inner' \"\$@\"\n",
+    );
+    final String commit = publish(<String, String?>{
+      'worker_slot.sh': '${_slot()}# v2\n',
+    });
+    final ProcessResult r = await shim(
+      null,
+      args: <String>['update'],
+      extra: <String, String>{'https_proxy': 'http://127.0.0.1:9'},
+    );
+    expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+    expect((await hello())['scripts_from'], commit);
+    final List<String> env = File(seen).readAsLinesSync();
+    expect(env, contains('https_proxy=http://127.0.0.1:9'));
+    expect(env, contains('no_proxy=127.0.0.1,localhost'));
+    expect(env.where((String l) => l.startsWith('MY_SETTING=')), isEmpty);
+    expect(
+      env.where((String l) => l.toUpperCase().startsWith('HTTP_PROXY=')),
+      isEmpty,
+      reason: 'line 3 is not KEY=value',
+    );
+    expect((await hello())['prepare_env_ignored'], 'line 3');
+
+    // The ignored line is the likely cause of a fetch that fails: said
+    // with the failure.
+    pointOfficialAt(publishLocalEvil());
+    final ProcessResult failed = await shim(null, args: <String>['update']);
+    expect(failed.exitCode, 1);
+    expect(
+      (await hello())['update_error'],
+      contains('prepare.env: ignored line 3, not KEY=value'),
+    );
   });
 
   test('not while a checkout is locked by a run, nor while paused; a run is '

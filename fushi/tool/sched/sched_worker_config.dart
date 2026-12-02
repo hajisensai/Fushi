@@ -142,6 +142,10 @@ class DistWorkerConfig {
   /// owner sets its own share (2026-12-02: the dedicated workers self-linux,
   /// self-mac and wight-mac at 4/5, no desktop of anyone's to leave room
   /// for; their worker's admission by available memory stays the guard).
+  /// The node's limit is never more than its RAM less what it keeps free
+  /// (sched_model.dart schedRemoteLimitMb), whatever the share: a share
+  /// near the whole RAM would otherwise let the scheduler send batches the
+  /// worker could never admit.
   /// Not on a `kind: local` entry: this machine's budget is
   /// FUSHI_HEAVY_BUDGET_MB.
   final HeavyBudgetShare memBudgetShare;
