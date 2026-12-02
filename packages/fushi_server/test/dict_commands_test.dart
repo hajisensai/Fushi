@@ -75,20 +75,24 @@ void main() {
     });
 
     test('缺词典原生库：dict add 经 CLI 总出口退 69，stderr 点名库与修法（不导入）', () async {
-      // FUSHI_DICTS_LIB 是进程环境，测试进程里改不了：起一个子进程跑真正的 CLI 入口。
+      // FUSHI_DICTS_LIB 是进程环境，测试进程里改不了：起一个子进程跑真正的 CLI 入口。唯一加载器
+      // （NativeLibraryLoader）把环境变量当第一个候选、不行再试随包位置与测试宿主的本仓 prebuilt，
+      // 所以子进程的工作目录放到仓库外：环境变量指向不存在的文件、向上也找不到 prebuilt，每个候选都
+      // 加载不了。
       final File zip = File(p.join(tmp.path, 'any.zip'))
         ..writeAsBytesSync(ZipEncoder().encode(Archive())!);
       final String missing = p.join(tmp.path, 'no_such_fushidicts_ffi.dll');
       final ProcessResult r = await Process.run(
         Platform.resolvedExecutable,
         <String>[
-          p.join('bin', 'fushi_server.dart'),
+          p.absolute(p.join('bin', 'fushi_server.dart')),
           '-c',
           config.path,
           'dict',
           'add',
           zip.path,
         ],
+        workingDirectory: tmp.path,
         environment: <String, String>{kFushiDictsLibEnv: missing},
       );
       final String err = '${r.stderr}';
