@@ -161,6 +161,15 @@ class _CountingRuntime extends Fake implements MihonRuntime {
   int searches = 0;
   void Function()? onSearch;
 
+  // 全局搜索与浏览页 / AI 操作目录共用 MihonSourceSession：搜之前先 prepare() 取
+  // 源的默认筛选（PR #4724）。这个源没有筛选。
+  @override
+  Future<List<MihonFilter>> getFilters(
+    MihonExtensionRef extension,
+    MihonSource source, {
+    List<MihonPreference> preferences = const <MihonPreference>[],
+  }) async => const <MihonFilter>[];
+
   @override
   Future<MihonMangaPage> search(
     MihonExtensionRef extension,

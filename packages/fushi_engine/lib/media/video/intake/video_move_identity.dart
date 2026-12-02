@@ -13,8 +13,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
-import 'package:fushi_engine/media/video/video_member_file.dart'
-    show videoMemberExists;
+import 'package:fushi_engine/media/video/intake/video_storage_presence.dart';
 import 'package:fushi_engine/media/video/video_path_migration.dart'
     show MovedMediaFiles;
 import 'package:path/path.dart' as p;
@@ -145,14 +144,11 @@ Future<VideoMoveEvidence> videoRowMoveEvidence(
       _crossPlatformBasename(newPath).toLowerCase()) {
     return VideoMoveEvidence.none;
   }
-  if (!p.isAbsolute(oldPath)) return VideoMoveEvidence.none;
-  final String root = p.rootPrefix(oldPath);
-  if (root.isEmpty || !await Directory(root).exists()) {
+  // 旧文件还在、或它所在的存储不在线（盘没挂上时文件当然「不在」）都不是搬家；
+  // 判据与按内容认身份共用（[videoRowFilePresence]）。
+  if (await videoRowFilePresence(oldPath) != VideoRowFilePresence.missing) {
     return VideoMoveEvidence.none;
   }
-  // 原盘成员按它背后的真实文件判（DVD title 是虚拟路径，裸 File 恒「不存在」）；
-  // async：库根常在网络盘上（BUG-3756）。
-  if (await videoMemberExists(oldPath)) return VideoMoveEvidence.none;
 
   if (knownContent != null) {
     switch (await matchVideoContent(

@@ -110,9 +110,36 @@ void main() {
 
     test('app_icon picker is visible on Android and Windows', () {
       final String block = itemBlock('appearance.app_icon');
+      // The item's `visible:` gate is either the platform expression itself or
+      // a single named predicate (O3: the schema and the CLI escape hatch share
+      // `appIconSwitchSupported`). Resolve the named form to its declaration so
+      // the guard pins the same platform set whichever way it is spelled.
+      final RegExpMatch? visible = RegExp(
+        r'visible:\s*\((?:SettingsContext\s+)?_\)\s*=>\s*([^,]+),',
+      ).firstMatch(block);
       expect(
-        block.contains('hostPlatform.isAndroid || hostPlatform.isWindows'),
-        isTrue,
+        visible,
+        isNotNull,
+        reason: 'app_icon must declare a visible gate.',
+      );
+      String gate = visible!.group(1)!.trim();
+      if (RegExp(r'^[A-Za-z_]\w*$').hasMatch(gate)) {
+        final String predicateSrc = File(
+          'lib/src/utils/misc/app_icon_apply.dart',
+        ).readAsStringSync();
+        final RegExpMatch? decl = RegExp(
+          r'bool\s+get\s+' + RegExp.escape(gate) + r'\s*=>\s*([^;]+);',
+        ).firstMatch(predicateSrc);
+        expect(
+          decl,
+          isNotNull,
+          reason: 'visible gate $gate must be declared in app_icon_apply.dart.',
+        );
+        gate = decl!.group(1)!;
+      }
+      expect(
+        gate.replaceAll(RegExp(r'\s+'), ' ').trim(),
+        'hostPlatform.isAndroid || hostPlatform.isWindows',
         reason:
             'app_icon picker now supports Windows runtime icon switching '
             '(preset + custom image), so its gate widened from Android-only.',

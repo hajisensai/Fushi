@@ -12,7 +12,9 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { dartStringLiterals } from "./dart_string_literals.mjs";
 import {
+  DART_FIXTURE,
   ENGINE_DIR,
   MODES,
   ENGINE_CONSTANTS,
@@ -161,6 +163,409 @@ test("text semantics are core's single copy: ヽ ヾ ゟ ヿ match in every mode
   }
   assert.deepEqual(results, results.map(() => "こゝろヽヾゟヿテスト"));
   assert.ok(!readEngineFile("mode_vn").includes("readerRegex"), "VN keeps no regex copy");
+});
+
+// 章节坐标映射表对账（G4）：引擎里每条自建的正文遍历建好时都把自己的总数报进
+// R.reconcileTextMap——install 在任何 mode 改动 DOM 之前按 core 的文本节点序列
+// （R.bodyTextWalker，跳过 ruby 注释与 script / style，判据 selection.js isNonBodyText；分页 / 连续的坐标都出自
+// 它）数一遍（traversal 'document'），VN 的 contentStream 建好时按它自己的
+// walkTextNodes / isIgnoredNode（同样委托 isNonBodyText）再数一遍（'vn-source'）；与 Dart 下发的 C.textMap 不一致就发
+// onTextMapMismatch。期望总数来自跨语言共享夹具 fixtures/chapter_text_map_cases.json：由
+// Rust 映射表算出（Dart 的 chapter_text_map_test 钉住夹具与映射表逐字一致，Rust 测试钉住
+// 映射表与有声书匹配器的章节纯文本同口径）。这里三种 mode 各装一遍，除了「不发失步」，
+// 还直接断言 mode 自己回答的总数等于夹具值——JS 与 Rust 任一侧、任一条 mode 自建遍历改了
+// 「哪些文本算正文」或计数规则，这里就红。
+const TEXT_MAP_CASES = JSON.parse(
+  readFileSync(new URL("fixtures/chapter_text_map_cases.json", import.meta.url), "utf8"),
+).cases;
+// 每种 mode 的坐标出自哪几条遍历（对账事件的 traversal，按发出顺序）。
+const TEXT_MAP_TRAVERSALS = {
+  paginated: ["document"],
+  continuous: ["document"],
+  vn: ["document", "vn-source"],
+};
+
+/** mode 自己回答的章级总数：学习单位走契约 chapterCharTotal；VN 另有 contentStream 的可匹配总数。 */
+async function modeTextMapTotals(mode, window) {
+  const r = window.fushiReader;
+  if (mode === "vn") {
+    await r.ensureReady();
+    return { studyUnits: r.chapterCharTotal(), matchableLength: r.contentStream.totalMatchable };
+  }
+  return { studyUnits: r.chapterCharTotal() };
+}
+
+for (const mode of MODES) {
+  test(`${mode}: every text traversal reconciles the shared chapter text map fixture`, async () => {
+    assert.ok(TEXT_MAP_CASES.length >= 8);
+    for (const c of TEXT_MAP_CASES) {
+      const ok = await installEngine(mode, {
+        body: c.body,
+        config: { textMap: { studyUnits: c.studyUnits, matchableLength: c.matchableLength } },
+      });
+      assert.deepEqual(ok.errors, [], c.name);
+      const totals = await modeTextMapTotals(mode, ok.window);
+      assert.equal(totals.studyUnits, c.studyUnits, `${mode} ${c.name}: chapterCharTotal`);
+      if (totals.matchableLength !== undefined) {
+        assert.equal(totals.matchableLength, c.matchableLength, `${mode} ${c.name}: matchable total`);
+      }
+      assert.deepEqual(ok.calls.filter((call) => call[0] === "onTextMapMismatch"), [], c.name);
+    }
+
+    const sample = TEXT_MAP_CASES[0];
+    const off = await installEngine(mode, {
+      body: sample.body,
+      config: { textMap: { studyUnits: sample.studyUnits + 1, matchableLength: sample.matchableLength - 1 } },
+    });
+    await modeTextMapTotals(mode, off.window);
+    const mismatch = off.calls.filter((c) => c[0] === "onTextMapMismatch");
+    assert.deepEqual(mismatch.map((c) => c[5]), TEXT_MAP_TRAVERSALS[mode], JSON.stringify(off.calls));
+    for (const m of mismatch) {
+      assert.deepEqual(m.slice(1, 5), [
+        sample.studyUnits + 1, sample.studyUnits, sample.matchableLength - 1, sample.matchableLength,
+      ]);
+    }
+
+    const none = await installEngine(mode, { body: sample.body, config: { textMap: null } });
+    await modeTextMapTotals(mode, none.window);
+    assert.deepEqual(none.calls.filter((c) => c[0] === "onTextMapMismatch"), []);
+  });
+}
+
+// 辅助守卫（对齐的保证是上面的共享夹具）：「哪些文本算正文」的选择器（ruby 注释
+// rt / rp / rtc 与不渲染的 script / style）只在 selection.js 写一次，其余引擎文件一律经
+// fushiSelection.isNonBodyText / isFurigana / isUnrendered，不另写 rt / rp 列表，也不另立
+// script / style 的忽略选择器或标签集合（VN 曾自带 ignoredTags = ['script', 'style']，与
+// 映射表、分页 / 连续成了两套判据，见 BUG-5742）。
+/** 自写的非正文标签表（ruby 注释 / 不渲染元素），只许出现在 selection.js。 */
+const OWN_NON_BODY_RULE = new RegExp([
+  /['"]rt\s*,\s*rp\b/.source,
+  /['"]rt['"]\s*,\s*['"]rp['"]/.source,
+  /===\s*['"]rp['"]/.source,
+  /['"]script\s*,\s*style\b/.source,
+  /['"]style\s*,\s*script\b/.source,
+  /['"]script['"]\s*,\s*['"]style['"]/.source,
+  /['"]style['"]\s*,\s*['"]script['"]/.source,
+].join("|"));
+
+test("the non-body text rule is written once in JS (selection.js)", () => {
+  const files = readdirSync(ENGINE_DIR).filter((f) => f.endsWith(".js")).map((f) => f.slice(0, -3));
+  const writers = files.filter((name) => OWN_NON_BODY_RULE.test(readEngineFile(name)));
+  assert.ok(readManifest().modules.includes("selection"));
+  assert.deepEqual(writers, ["selection"]);
+  const selection = readEngineFile("selection");
+  assert.ok(selection.includes("rubyAnnotationSelector: 'rt, rp, rtc',"));
+  const unrendered = "script, style, noscript, template, title, noembed, noframes, datalist";
+  assert.ok(selection.includes(`unrenderedSelector: '${unrendered}',`));
+  assert.ok(selection.includes(`nonBodyTextSelector: 'rt, rp, rtc, ${unrendered}',`));
+  // 正文 Dart 脚本同受此约束，见下面的 readerBodyViolations。
+});
+
+// 注入阅读器正文文档的脚本不止引擎文件：Dart 里还内嵌着不少（有声书句子标注、收藏高亮桥、
+// 阅读页 evaluateJavascript 的片段……）。它们与引擎文件同受下面的约束（非正文判据只写一次、
+// TreeWalker 委托唯一判据、ruby 不自判），判据作用在**字符串字面量的值**上（见
+// dart_string_literals.mjs：注入 WebView 的就是这段文本），不在 Dart 源码里找特征。
+//
+// 默认拒绝：fushi/lib 下每个 Dart 文件都查，只有写明「只注入别的文档」的文件豁免
+// （OTHER_DOCUMENT_DART，同时注入正文与别的文档的算正文、不能豁免）。旧做法先用一张
+// DOM 访问写法特征表（walker / closest / querySelector / tagName …）挑出「要登记」的文件、
+// 只查登记进正文表的那些——特征表没收的写法就整份漏查：复审变异 `n.matches('rt, rp')`
+// （配 getSelection / parentElement）不命中任何特征、不必登记，ruby 自判照样过了守卫；而在
+// 整份 Dart 源码上找特征又把 package:html 的 Dart DOM、同名 Dart 字段当成 JS。
+const FUSHI_LIB = fileURLToPath(new URL("../../fushi/lib/", import.meta.url));
+/** 只注入阅读器正文以外文档、需要自己处理 ruby / 文本遍历的 Dart 文件（写明是哪个文档）。 */
+const OTHER_DOCUMENT_DART = {
+  "src/media/audiobook/lyrics_mode_html.dart": "歌词模式自己生成的歌词文档",
+  "src/reader/reader_lyrics_caret_scripts.dart": "歌词文档的光标",
+  "src/media/manga/manga_controller_cursor_scripts.dart": "漫画页（OCR 文字框）",
+  "src/mining/tyrano_dom/tyrano_dom_observer_script.dart": "TyranoScript 游戏页",
+  "src/pages/implementations/srs/srs_card_face.dart": "复习卡面",
+  "src/srs/srs_card_translation_blur.dart": "复习卡面",
+  "src/web_browser/features/reader_mode/web_reader_mode_document.dart":
+    "内置浏览器网页（阅读模式就地换 body）",
+  "src/web_browser/features/study/web_study_script.dart": "内置浏览器网页",
+  "src/web_browser/tab_view/web_browser_page_scripts.dart": "内置浏览器网页",
+};
+
+function dartFilesUnder(dir, rel = "") {
+  const out = [];
+  for (const name of readdirSync(join(dir, rel))) {
+    const relPath = rel ? `${rel}/${name}` : name;
+    if (statSync(join(dir, relPath)).isDirectory()) out.push(...dartFilesUnder(dir, relPath));
+    else if (name.endsWith(".dart")) out.push(relPath);
+  }
+  return out;
+}
+
+/** fushi/lib 下每个 Dart 文件：`[路径, 字符串字面量的值]`（相邻字面量已拼接）。 */
+function libDartLiterals() {
+  return dartFilesUnder(FUSHI_LIB)
+    .sort()
+    .map((path) => [path, dartStringLiterals(readFileSync(join(FUSHI_LIB, path), "utf8"))]);
+}
+
+/** 受正文约束的 Dart 文件（没写明只注入别的文档的一律算），每段字面量单独一项。 */
+function readerBodyDartScripts(entries = libDartLiterals()) {
+  return entries
+    .filter(([path]) => !(path in OTHER_DOCUMENT_DART))
+    .flatMap(([path, literals]) => literals.map((js) => [path, js]));
+}
+
+/** `createTreeWalker(` 每次调用的实参原文（按括号配对截取）。 */
+function treeWalkerCalls(source) {
+  const calls = [];
+  const head = "createTreeWalker(";
+  for (let at = source.indexOf(head); at >= 0; at = source.indexOf(head, at + head.length)) {
+    let depth = 0;
+    let end = at + head.length - 1;
+    for (; end < source.length; end++) {
+      if (source[end] === "(") depth++;
+      else if (source[end] === ")" && --depth === 0) break;
+    }
+    calls.push(source.slice(at + head.length, end));
+  }
+  return calls;
+}
+
+/** 一段注入脚本违反正文约束的地方（非正文判据自写、walker 不委托、ruby 自判），没有时空数组。 */
+function readerBodyViolations(source) {
+  const out = [];
+  const rule = source.match(OWN_NON_BODY_RULE);
+  if (rule) out.push(`non-body rule: ${rule[0]}`);
+  for (const args of treeWalkerCalls(source)) {
+    if (/\bisNonBodyText\b|\bisUnrendered\b/.test(args)) continue;
+    if (/reader-walker-exempt:\s*\S/.test(args)) out.push(`walker-exempt: ${args}`);
+    else out.push(`unfiltered walker: createTreeWalker(${args})`);
+  }
+  const ruby = ownRubyTagHit(source);
+  if (ruby !== null) out.push(`own ruby tag: ${ruby}`);
+  return out;
+}
+
+test("Dart string literals are read back as the runtime text that gets injected", () => {
+  const cases = [
+    // 相邻字面量拼成一段，判据跨在拆分边界上也看得见。
+    [`const k = 'if (n.matches(' \n  // c\n  "'rt, rp')) {}";`, ["if (n.matches('rt, rp')) {}"]],
+    // 反转义：\\' → '、\\n → 换行、\\x / \\u / \\u{} 码点、\\$ → $。
+    [String.raw`const k = 'a\'b\n\x41B\u{43}\$x';`, ["a'b\nABC$x"]],
+    // 原始字符串不反转义、不插值。
+    [String.raw`const k = r'\n$x';`, [String.raw`\n$x`]],
+    // 三引号可跨行、可含单个同种引号。
+    ["const k = '''a\n'b'\nc''';", ["a\n'b'\nc"]],
+    ['const k = """x "y" z""";', ['x "y" z']],
+    // 插值换占位符，插值表达式里的字面量另算一段。
+    ["final k = 'a${m['k']}b$c d';", ["k", "a_b_ d"]],
+    // 注释里的引号不开字面量；块注释可嵌套。
+    ["// it's\n/* a /* 'b' */ c' */ final k = 'x';", ["x"]],
+  ];
+  for (const [src, want] of cases) assert.deepEqual(dartStringLiterals(src), want, src);
+  assert.throws(() => dartStringLiterals("final k = 'open;"), /unterminated/);
+});
+
+test("every Dart script injected into the reader body obeys the reader-body rules", () => {
+  // 词法对整个 fushi/lib 都要读得通（字面量不收尾就抛），不然后面的判据看的是错切的文本。
+  const entries = libDartLiterals();
+  const scripts = readerBodyDartScripts(entries);
+  const violations = scripts.flatMap(([path, js]) =>
+    readerBodyViolations(js).map((v) => `${path}: ${v}`),
+  );
+  assert.deepEqual(violations, []);
+  // 判据确实看到了正文脚本（防词法退化成「什么都没读出来」的空绿）：有声书句子标注经
+  // fushiSelection 取 ruby，收藏高亮桥同样只走 fushiSelection。
+  const seen = (path, needle) => scripts.some(([p, js]) => p === path && js.includes(needle));
+  assert.ok(seen("src/media/audiobook/audiobook_bridge.dart", "window.fushiSelection.rubyForNode(textNode)"));
+  assert.ok(seen("src/media/audiobook/highlight_bridge.dart", "window.fushiSelection"));
+  // 豁免只给真需要的文件：文件还在，且它的脚本确实要自己处理 ruby / 文本遍历（不再需要就
+  // 从表里拿掉，免得豁免表变成绕开约束的白名单）。
+  const literalsOf = new Map(entries);
+  const stale = Object.keys(OTHER_DOCUMENT_DART).filter(
+    (path) => !(literalsOf.get(path) ?? []).some((js) => readerBodyViolations(js).length > 0),
+  );
+  assert.deepEqual(stale, []);
+});
+
+// 守卫自身的变异用例：任何一个没写明只注入别的文档的 Dart 文件，字面量里出现 ruby 自判 / 自写
+// 非正文判据 / 不带过滤的 walker 都必须红，不论脚本用的是哪种 DOM 访问写法；Dart 代码本身
+// （package:html 的 Dart DOM、按键名、CSS 字面量、注释）不得误报。
+test("the reader-body Dart guard judges the injected text, not a list of DOM spellings", () => {
+  const path = "src/pages/implementations/reader_fushi/zz_mut_a.dart";
+  const caught = {
+    // 复审变异：matches / getSelection / parentElement 都不在旧特征表里。
+    matchesRtRp: `const String k = "(function(){var n = window.getSelection().anchorNode.parentElement; if (n.matches('rt, rp')) return null; return n;})();";`,
+    dartEscaped: String.raw`const String k = 'if (el.matches(\'rt\')) {}';`,
+    splitLiterals: `const String k = 'var p = n.parentNode; if (p.nodeName === '\n    '"RT") {}';`,
+    tripleQuoted: `const String k = '''\n  if (n.tagName.toLowerCase() === 'ruby') {}\n''';`,
+    rawString: `const String k = r"document.body.querySelectorAll('rt').forEach(function(e){e.remove();});";`,
+    interpolated: `final String k = "if (\${node}.closest('rt')) return;";`,
+    walker: `const String k = "var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);";`,
+    nonBodyList: `const String k = "if (n.closest('script, style')) return;";`,
+  };
+  const missed = Object.entries(caught).filter(
+    ([, src]) => readerBodyDartScripts([[path, dartStringLiterals(src)]]).every(([, js]) => readerBodyViolations(js).length === 0),
+  );
+  assert.deepEqual(missed, []);
+  const clean = {
+    dartDom: "final List<Element> rts = doc.querySelectorAll('rt'); if (e.localName == 'ruby') {}",
+    keyName: "const Map<String, String> k = <String, String>{'RB': 'rightBumper', 'RT': 'rightTrigger'};",
+    css: "const String css = 'ruby rt { font-size: 0.5em; } rp { display: none; }';",
+    comment: "// el.matches('rt, rp')\n/* document.createTreeWalker(root) */ const int a = 1;",
+    api: `const String k = "var r = window.fushiSelection.rubyForNode(n); if (n.closest(window.fushiSelection.rubyAnnotationSelector)) {}";`,
+  };
+  const falseHits = Object.entries(clean).filter(([, src]) =>
+    readerBodyDartScripts([[path, dartStringLiterals(src)]]).some(([, js]) => readerBodyViolations(js).length > 0),
+  );
+  assert.deepEqual(falseHits, []);
+  // 写明只注入别的文档的文件豁免；同一段源码换到豁免路径上不算违规。
+  const exemptPath = Object.keys(OTHER_DOCUMENT_DART)[0];
+  assert.deepEqual(readerBodyDartScripts([[exemptPath, dartStringLiterals(caught.matchesRtRp)]]), []);
+});
+
+// 阅读器正文文档里的 TreeWalker 一律问唯一判据：过滤器里委托 isNonBodyText（正文）或
+// isUnrendered（量几何、要连振假名一起算），通常直接用 fushiSelection 的 bodyTextWalker /
+// createWalker / renderedTextWalker。不带过滤的 walker 会把 rt 与 <style> 的文字当正文（VN 的
+// 屏内搜索高亮曾这样把「東<rt>とう</rt>京」拼成「東とう京」）。唯一的例外是 caret.js 的回退：
+// ReaderCaretScripts 也注入词典弹窗文档，那里没有 fushiSelection，需在实参里写明
+// `reader-walker-exempt:` 理由（集成方拍板：这是唯一豁免）。ruby 的语义同样只经 fushiSelection
+// （rubyForNode / rubiesIn / containsRuby / rubyTextOf / rubyAnnotationSelector / isFurigana），
+// selection.js 以外不按标签名自判 ruby 与注释：源码里只要出现作标签名用的 ruby / rt / rp /
+// rtc / rb 字面量就算自判——nodeName / tagName 比对、closest / querySelector /
+// getElementsByTagName 的选择器、标签集合，以及把 'ruby' 当参数传给自写的祖先查找（VN 曾有
+// closestAncestor(node, root, 'ruby')，旧守卫只认「tagName === 'ruby'」这种写法，漏了它）。
+const ownRubyTagRules = [
+  // 引号里恰好是一个 ruby 标签名（Dart 内嵌 JS 里引号可能带反斜杠转义）：'ruby'、"RT"、\'rt\'。
+  /\\?(['"`])(?:ruby|rt|rp|rtc|rb)\\?\1/i,
+  // 选择器里排在别的片段后面的 ruby 标签，组合子含后代（空白）：'a[href], ruby, rt'、'p > rt'、
+  // 'p rt'、':scope rt'、'[lang] ruby'、':not(p) > rt'。前面必须已有一个选择器片段（词、`]`、
+  // `)`、`*`），后面必须是选择器的延续或字面量结尾。
+  /['"`][^'"`\n]*[\w\])*][,>+~\s]+(?:ruby|rt|rp|rtc|rb)(?=[\s,>+~'"`\\.:[#]|$)/im,
+  // 以 ruby 标签开头的选择器：'ruby rt'、'rt, rp'、'ruby.x'。
+  /['"`](?:ruby|rt|rp|rtc|rb)\s*[,>+~ .:[]/i,
+  // 正则字面量里的标签名分支：/^(ruby|rt)$/i.test(n.nodeName)、/(?:rt|rp)/。
+  /\/\^?\((?:\?:)?(?:ruby|rt|rp|rtc|rb)\|/i,
+  // 按节点名比对，不论字面量大小写。
+  /(?:nodeName|tagName|localName)\b[^;\n]{0,40}[!=]==?\s*\\?['"`](?:ruby|rt|rp|rtc|rb)\b/i,
+];
+
+/** 去掉块注释与 `//` 行注释（注释里的说明文字不算自判；`://` 不当注释）。 */
+function stripComments(source) {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1");
+}
+
+/** 源码里第一处按标签名自判 ruby 的片段，没有时 null。 */
+function ownRubyTagHit(source) {
+  const code = stripComments(source);
+  for (const rule of ownRubyTagRules) {
+    const hit = code.match(rule);
+    if (hit) return hit[0];
+  }
+  return null;
+}
+
+// 守卫自身的变异用例：这些写法都在按标签名自判 ruby，必须被抓到；对照组是正文脚本里合法出现
+// 的写法（经 fushiSelection 的 API、名字里带 ruby 的标识符、注释、无关的选择器），不得误报。
+test("the own-ruby-tag guard catches every selector and comparison spelling", () => {
+  const caught = {
+    closestUpper: "x.closest('RUBY')",
+    descendant: "root.querySelectorAll('p rt')",
+    scopeDescendant: "el.querySelector(':scope rt')",
+    attrDescendant: "el.closest('[lang] ruby')",
+    descendantChain: "el.querySelectorAll('div ruby span')",
+    notChild: "el.closest(':not(p) > rt')",
+    list: "target.closest('a[href], ruby, rt, rp')",
+    leading: "el.querySelectorAll('ruby rt')",
+    dartEscaped: String.raw`var r = el.closest(\'ruby\');`,
+    switchCase: "switch (n.localName) { case 'rt': return 1; }",
+    tagArray: "['RUBY','RT'].indexOf(n.nodeName)",
+    nodeNameCompare: "if (n.nodeName === 'RT') {}",
+    regexAlternation: "if (/^(ruby|rt)$/i.test(n.nodeName)) return n;",
+    regexNonCapturing: "if (/(?:rt|rp)/i.test(n.localName)) return n;",
+    ancestorHelper: "return closestAncestor(node, this.root, 'ruby');",
+    afterUrlLiteral: "var u = 'https://x'; el.closest('rt');",
+  };
+  const missed = Object.entries(caught).filter(([, code]) => ownRubyTagHit(code) === null);
+  assert.deepEqual(missed, []);
+  const clean = {
+    api: "const r = window.fushiSelection.rubyForNode(node);",
+    selectorConst: "el.closest(window.fushiSelection.rubyAnnotationSelector)",
+    identifiers: "const rubyText = rubyTextOf(ruby); if (containsRuby(root)) {}",
+    comment: "// skip <ruby> and closest('rt')\n/* querySelector('p rt') */ const a = 1;",
+    otherSelector: "doc.querySelectorAll('p span.word, div > a')",
+    logicalOr: "if (x || rt) return rt;",
+    prose: "const label = 'Hide furigana';",
+  };
+  const falseHits = Object.entries(clean)
+    .map(([name, code]) => [name, ownRubyTagHit(code)])
+    .filter(([, hit]) => hit !== null);
+  assert.deepEqual(falseHits, []);
+});
+
+test("every reader-body text walker delegates to the single non-body rule", () => {
+  const unfiltered = [];
+  const exempt = [];
+  const ownRubyRule = [];
+  for (const f of readdirSync(ENGINE_DIR).filter((name) => name.endsWith(".js"))) {
+    const path = `reader_engine/${f}`;
+    const source = readEngineFile(f.slice(0, -3));
+    for (const args of treeWalkerCalls(source)) {
+      if (/\bisNonBodyText\b|\bisUnrendered\b/.test(args)) continue;
+      if (/reader-walker-exempt:\s*\S/.test(args)) exempt.push(path);
+      else unfiltered.push(`${path}: createTreeWalker(${args})`);
+    }
+    if (path === "reader_engine/selection.js") continue;
+    const hit = ownRubyTagHit(source);
+    if (hit !== null) ownRubyRule.push(`${path}: ${hit}`);
+  }
+  assert.deepEqual(unfiltered, []);
+  assert.deepEqual(exempt, ["reader_engine/caret.js"]);
+  assert.deepEqual(ownRubyRule, []);
+});
+
+// 有声书本章没有 cue 时装章注入会并进 `__fushiAnnotate`（按句末标点把正文文本包进
+// data-fushi-sid span）。只包正文：<style> 的文字一被包进 span，样式表就整张失效；script /
+// title 的文字与 ruby 注释也不该编上句号。
+test("__fushiAnnotate wraps body text only and keeps the stylesheet working", async () => {
+  const annotate = `${DART_FIXTURE.audiobookAnnotate}\nwindow.__fushiAnnotate("ch1.xhtml");`;
+  const { window, errors, result } = await installEngine("paginated", {
+    body: "<style>p{color:red}</style><p>猫。犬。<ruby>東<rt>とう</rt></ruby>京</p>" +
+      "<script>var a = 1;</script><title>題</title>",
+    segments: { audiobookBridge: annotate },
+  });
+  assert.deepEqual(errors, []);
+  assert.equal(result.audiobookBridge, true, JSON.stringify(result));
+  const doc = window.document;
+  const style = doc.body.querySelector("style");
+  assert.equal(style.childNodes.length, 1);
+  assert.equal(style.firstChild.nodeType, window.Node.TEXT_NODE);
+  assert.equal(style.sheet.cssRules.length, 1);
+  assert.equal(window.getComputedStyle(doc.querySelector("p")).color, "rgb(255, 0, 0)");
+  const wrapped = [...doc.querySelectorAll("[data-fushi-sid]")].map((el) => el.textContent);
+  assert.deepEqual(wrapped, ["猫。", "犬。", "京"]);
+  assert.equal(doc.querySelector("rt").textContent, "とう");
+  assert.equal(doc.querySelector("rt").children.length, 0);
+  assert.equal(doc.body.querySelector("script").children.length, 0);
+  assert.equal(doc.body.querySelector("title").children.length, 0);
+});
+
+// VN 屏内搜索高亮按当前屏克隆的文本拼接坐标建 Range：克隆里照常保留 rt，拼接必须与
+// contentStream 同口径（跳过非正文），命中词跨在注音基字上才找得到。
+test("vn: the on-screen search highlight skips ruby annotations like the content stream", async () => {
+  const { window, errors } = await installEngine("vn", {
+    body: "<p>今日は<ruby>東<rt>とう</rt></ruby><ruby>京<rt>きょう</rt></ruby>へ行く。</p>",
+  });
+  assert.deepEqual(errors, []);
+  const registry = new Map();
+  window.CSS = window.CSS || {};
+  window.CSS.highlights = registry;
+  window.Highlight = function Highlight(range) { this.range = range; };
+  window.__fushiCssHighlightsSupported = true;
+  const r = window.fushiReader;
+  await r.ensureReady();
+  r.scrollToSearchMatch("東京");
+  const highlight = registry.get("fushi-search");
+  assert.ok(highlight, "search highlight was built");
+  const range = highlight.range;
+  assert.equal(range.startContainer.textContent, "東");
+  assert.equal(range.endContainer.textContent, "京");
 });
 
 test("every K.<name> the engine references has a constant", () => {

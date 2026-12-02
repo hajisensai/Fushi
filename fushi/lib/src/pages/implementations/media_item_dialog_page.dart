@@ -1,7 +1,7 @@
-import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';

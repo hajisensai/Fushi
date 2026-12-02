@@ -19,6 +19,8 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/epub/book_content_restore.dart'
+    show bookDirWithinLibrary;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
@@ -406,8 +408,7 @@ Future<void> _rollBackBook(FushiDatabase db, String bookKey) async {
   await db.deleteEpubBook(bookKey);
   await AudiobookStorage.deletePersistDir(bookKey);
   final String extractDir = row?.extractDir ?? '';
-  if (extractDir.isNotEmpty &&
-      p.isWithin(await EpubStorage.baseDirectory(), extractDir)) {
+  if (await bookDirWithinLibrary(extractDir)) {
     await EpubStorage.deleteBookDir(extractDir);
   }
 }

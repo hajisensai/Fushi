@@ -1,6 +1,6 @@
-import 'package:fushi_core/sha256_digest.dart';
 import 'dart:io';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';

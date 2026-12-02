@@ -1,3 +1,7 @@
+import 'dart:async' show StreamSubscription, Timer, unawaited;
+import 'dart:convert' show utf8;
+import 'dart:io';
+
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/links/media_link_entries.dart'
@@ -10,11 +14,6 @@ import 'package:fushi/src/media/links/media_links_section.dart'
     show showMediaLinksDialog;
 import 'package:fushi/src/media/links/work_kinds_badge.dart';
 import 'package:fushi/src/media/tags/tag_picker_sheet.dart';
-
-import 'dart:async' show StreamSubscription, Timer, unawaited;
-import 'dart:convert' show utf8;
-import 'dart:io';
-
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
@@ -3560,7 +3559,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       context: context,
       builder: (_) => VideoImportDialog(
         repo: widget.repo,
-        initialVideoPath: videoPath,
+        // 拖入的是用户原始位置上的文件。
+        initialVideo: PickedFilePath(path: videoPath, isRealPath: true),
         initialSubtitlePath: subtitlePath,
       ),
     );

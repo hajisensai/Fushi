@@ -664,7 +664,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   ///   （音频 UTF-16 坐标不能直接当学习单位用，BUG-2333）；
   /// - 独立 SRT 书 / SMIL：章号取 [_srtCueChapterMap] 分桶（与恢复路径同口径）或
   ///   cue 自带 `chapterHref`，区间按句文本在该章**唯一**命中取
-  ///   （[ReaderAudioPositionIndex.studyRangeForUniqueText]，多处命中不猜）。
+  ///   （[ChapterTextMap.studySpanOfUniqueText]，多处命中不猜）。
   /// 两条都解不出 → null（不计）。
   ({int chapter, int offset, int length})? _studyUnitForLyricsCue(
     AudioCue cue,
@@ -673,13 +673,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       cue.textFragmentId,
     );
     if (frag != null) {
-      final ({int offset, int length})? range = _studyRangeForAudioFragment(
-        frag,
-      );
+      final StudySpan? range = _studyRangeForAudioFragment(frag);
       if (range == null || range.length <= 0) return null;
       return (
         chapter: frag.sectionIndex,
-        offset: range.offset,
+        offset: range.offset.value,
         length: range.length,
       );
     }
@@ -688,11 +686,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     int chapter = _srtCueChapterMap?[cue.sentenceIndex] ?? -1;
     if (chapter < 0) chapter = _chapterIndexForCue(cue);
     if (chapter < 0 || chapter >= book.chapters.length) return null;
-    final ({int offset, int length})? range = _audioPositionIndexFor(
+    final StudySpan? range = _chapterTextMapFor(
       chapter,
-    ).studyRangeForUniqueText(cue.text);
+    )?.studySpanOfUniqueText(AudioTextNormalizer.normalize(cue.text));
     if (range == null || range.length <= 0) return null;
-    return (chapter: chapter, offset: range.offset, length: range.length);
+    return (chapter: chapter, offset: range.offset.value, length: range.length);
   }
 
   /// 歌词模式下用户在歌词文档上的输入（手动翻看歌词）：喂时钟的空闲门，与正文滚动
@@ -1453,13 +1451,11 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final int generation = ++_lyricsIllustrationGeneration;
     _endLyricsIllustrationStay();
     _lyricsIllustrations = null;
-    final EpubBook? book = _book;
-    final String? extractDir = _extractDir;
-    if (book == null || extractDir == null) return;
-    final List<EpubImageRef> refs = await _loadBookImagesOffUiIsolate(
-      book,
-      extractDir,
-    );
+    final OpenedEpubBook? opened = _openedBook;
+    if (opened == null) return;
+    final EpubBook book = opened.book;
+    final String extractDir = opened.root.directory;
+    final List<EpubImageRef> refs = await opened.images();
     if (!mounted ||
         !_lyricsMode ||
         generation != _lyricsIllustrationGeneration) {
@@ -1532,9 +1528,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       cue.textFragmentId,
     );
     if (frag != null && frag.sectionIndex >= 0) {
-      final int? offset = _studyRangeForAudioFragment(frag)?.offset;
+      final StudyOffset? offset = _studyRangeForAudioFragment(frag)?.offset;
       if (offset == null) return null;
-      return LyricsBookPosition(frag.sectionIndex, offset);
+      return LyricsBookPosition(frag.sectionIndex, offset.value);
     }
     final int chapter = _chapterIndexForCue(cue);
     return chapter >= 0 ? LyricsBookPosition(chapter, 0) : null;
@@ -2135,6 +2131,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       case ReaderSelectionDragStarted() ||
           ReaderSelectionCleared() ||
           ReaderInjectionSegmentFailed() ||
+          ReaderTextMapMismatch() ||
           ReaderRestoreComplete() ||
           ReaderRestoreFailed() ||
           ReaderSeamlessChapterActivated() ||

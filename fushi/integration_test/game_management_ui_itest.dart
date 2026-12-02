@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/pages/implementations/home_game_page.dart';
@@ -13,6 +12,7 @@ import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart' show readyAppModel;
 import 'helpers/observe_capture.dart';

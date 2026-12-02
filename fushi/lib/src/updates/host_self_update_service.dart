@@ -17,13 +17,12 @@
 ///     停在 awaitingHostConfirmation（error = install_permission）。
 library;
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
-
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/updates/app_update_check.dart';

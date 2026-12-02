@@ -2,12 +2,11 @@
 /// 必要时 UAC 提权、锁文件后复核哈希），并负责安装诊断（注册表安装位置、占用进程）。
 library;
 
-import 'package:fushi_engine/updates/release_model.dart';
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/mining/galgame_helper_installer.dart'
     show kGalgameHelperInstallDirectoryName;

@@ -4,6 +4,7 @@ import 'package:fushi_lints/src/gate/ledger_ratchet.dart';
 import 'package:fushi_lints/src/gate/repo_checks.dart';
 import 'package:fushi_lints/src/gate/sentinel_probe.dart';
 import 'package:fushi_lints/src/gate/suppressions.dart';
+import 'package:fushi_lints/src/ledger/import_section_order.dart';
 import 'package:fushi_lints/src/ledger/ledgers.dart';
 import 'package:fushi_lints/src/ledger/snapshot.dart';
 import 'package:fushi_lints/src/ratchet.dart';
@@ -838,6 +839,61 @@ plugins:
       expect(
         excludeProofFailure(ExcludeProof.generated, '\n// Generated file.\n'),
         isNull,
+      );
+    });
+    test('coversEveryMount：作用域与真实挂载点对账，漂移两个方向都红', () {
+      RuleLedger wide(List<String> scope, {bool every = true}) => RuleLedger(
+        name: 'fushi_wide',
+        scope: scope,
+        kinds: const <String>{'k'},
+        allowances: const <Allowance>[],
+        coversEveryMount: every,
+      );
+      const List<String> mounted = <String>['fushi', 'packages/fushi_core'];
+      expect(
+        everyMountScopeProblems(mounted, <RuleLedger>[
+          wide(<String>['packages/fushi_core/', 'fushi/']),
+        ]),
+        isEmpty,
+      );
+      final List<String> missing = everyMountScopeProblems(
+        mounted,
+        <RuleLedger>[
+          wide(<String>['fushi/']),
+        ],
+      );
+      expect(missing.single, contains('packages/fushi_core/'));
+      final List<String> stale = everyMountScopeProblems(mounted, <RuleLedger>[
+        wide(<String>['fushi/', 'packages/fushi_core/', 'packages/gone/']),
+      ]);
+      expect(stale.single, contains('packages/gone/'));
+      // 没声明的规则作用域随便写，不对账。
+      expect(
+        everyMountScopeProblems(mounted, <RuleLedger>[
+          wide(<String>['fushi/lib/'], every: false),
+        ]),
+        isEmpty,
+      );
+    });
+
+    test('surveyMounts 把新挂上插件、却不在 coversEveryMount 作用域里的包报出来', () {
+      write('fushi/pubspec.yaml', 'name: fushi\n');
+      write('packages/fushi_core/pubspec.yaml', 'name: fushi_core\n');
+      write('packages/fushi_core/analysis_options.yaml', mounted);
+      write('packages/fushi_core/lib/b.dart', '');
+      write('packages/fushi_new/pubspec.yaml', 'name: fushi_new\n');
+      write('packages/fushi_new/analysis_options.yaml', mounted);
+      write('packages/fushi_new/lib/c.dart', '');
+      final MountSurvey survey = check();
+      expect(survey.mounted, <String>[
+        'packages/fushi_core',
+        'packages/fushi_new',
+      ]);
+      expect(
+        everyMountScopeProblems(survey.mounted, <RuleLedger>[
+          ImportSectionOrder.ledger,
+        ]),
+        isNotEmpty,
       );
     });
   });

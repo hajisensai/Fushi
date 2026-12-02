@@ -20,7 +20,7 @@ import 'package:path/path.dart' as p;
 /// 盘合集用盘内自带的盘面图（`BDMV/META/DL`，见 [readBlurayDiscArtwork]）：
 /// 同一部作品的几张盘刮削出来是同一张海报，盘面图才分得开。来源扫描（扫描引擎经
 /// `LibraryScanHost.applyDiscArtwork` 接进来）与下载流水线入库原盘（BUG-4245：
-/// `VideoDownloadPipelineService.onDiscCollectionImported`）共用；新建与重扫的老合集
+/// `VideoDownloadPipelineHooks.discArtwork`）共用；新建与重扫的老合集
 /// 都走这里，老库重扫一次就补上。
 ///
 /// 按图头里的像素尺寸分流（阈值与卡片判横竖同一个
