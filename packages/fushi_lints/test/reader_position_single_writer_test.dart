@@ -518,7 +518,8 @@ class PageState {
               ),
             ]);
           },
-      // 委托给已有的公开写口也是碰到落库路径；getter 交出 tear-off 同样要打注解。
+      // 委托给已有的公开写口也是碰到落库路径；getter 交出 tear-off 同样要打注解，打了
+      // 注解也不许把 tear-off return 出去（函数值离开写口这一次执行）。
       'store_unmarkedDelegateAndGetter_reported':
           (ReaderProgressStoreFileTest t) async {
             final String src = _store(
@@ -539,9 +540,14 @@ class PageState {
             await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
               t.lint(src.indexOf('=> commit(w);') + 3, 'commit'.length),
               t.lint(src.indexOf('=> commit;') + 3, 'commit'.length),
+              t.lint(
+                src.indexOf('=> commit;', src.indexOf('markedAdopter')) + 3,
+                'commit'.length,
+              ),
             ]);
           },
-      // 写口里的闭包、局部函数算在写口里；构造函数持有落库路径照报。
+      // 写口里的闭包、局部函数算在写口里，当场调用、交给 drift 事务当 action（结果
+      // await / return）不报；构造函数持有落库路径照报。
       'store_closureInWriter_clean_constructorReported':
           (ReaderProgressStoreFileTest t) async {
             final String src =
@@ -551,13 +557,21 @@ class PageState {
   @progressWriter
   Future<void> commitEach(List<ReaderProgressWrite> ws) async {
     Future<void> one(ReaderProgressWrite w) => _commit(w);
-    await Future.wait(ws.map((ReaderProgressWrite w) => _commit(w)));
+    Future<void> all() async {
+      for (final ReaderProgressWrite w in ws) {
+        await one(w);
+      }
+    }
+
     await one(const ReaderProgressWrite());
     await (() => _commit(const ReaderProgressWrite()))();
-    await Future<void>(() => _commit(const ReaderProgressWrite()));
-    return _db.transaction<void>(
-      () => Future.wait(ws.map((ReaderProgressWrite w) => _commit(w))),
-    );
+    await _db.transaction<void>(all);
+    await _db.transaction<void>(() async {
+      for (final ReaderProgressWrite w in ws) {
+        await _commitInTransaction(w);
+      }
+    });
+    return _db.transaction<void>(() => one(const ReaderProgressWrite()));
   }
 ''',
                 ).replaceFirst(
@@ -674,6 +688,102 @@ class PageState {
               t.lintAt(src, '_commit(t)', length: '_commit'.length),
               t.lintAt(src, '_commit(v)', length: '_commit'.length),
               t.lintAt(src, '_commit(d)', length: '_commit'.length),
+            ]);
+          },
+      // 第 7 轮复审变异：SDK 调用的结果能把落库路径的函数值原样带回（`Future.value`
+      // 的值、`map` 的惰性 Iterable），「结果被 await 了」不等于「函数已经丢掉」。判据
+      // 改成按产生处：落库路径的值只许当场调用或当 drift 事务的 action，交给其余任何
+      // 调用（SDK 的 Future / Stream / Iterable 函数、本类里同名的 transaction）、放进
+      // record、从事务 action 里 return 出来，都在产生处报。
+      'store_landingValueCarriedOutThroughCallResult_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  Future<void> Function(ReaderProgressWrite)? _escape;
+  Iterable<Future<void>>? _lazy;
+  Object? _rec;
+  Object? _held;
+
+  Future<T> transaction<T>(Future<T> Function() action) => action();
+
+  @progressWriter
+  Future<void> commitCarry(ReaderProgressWrite w) async {
+    _escape = await Future.value(_commitInTransaction);
+    _lazy = await Future.value(
+      <ReaderProgressWrite>[w].map((ReaderProgressWrite x) => _commit(x)),
+    );
+    await Future.wait(<ReaderProgressWrite>[w].map((ReaderProgressWrite y) => _commit(y)));
+    await Future<void>(() => _commit(w));
+    await Future<void>.microtask(() => _commitInTransaction(w));
+    Stream<Future<void> Function()>.value(() => _commit(w));
+    _rec = (_commitInTransaction, 1);
+    _held = await _db.transaction<Object>(() async => _commitInTransaction);
+    await transaction<void>(() => _commit(w));
+  }
+
+  Future<void> sneak(ReaderProgressWrite w) => _escape!(w);
+
+  Future<void> drain() async {
+    await Future.wait(_lazy!);
+  }
+''',
+            );
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            const int kernel = '_commitInTransaction'.length;
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(src, '_commitInTransaction);', length: kernel),
+              t.lintAt(src, '_commit(x)', length: '_commit'.length),
+              t.lintAt(src, '_commit(y)', length: '_commit'.length),
+              t.lintAt(
+                src,
+                '_commit(w));\n    await Future<void>.microtask',
+                length: '_commit'.length,
+              ),
+              t.lintAt(
+                src,
+                '_commitInTransaction(w));\n    Stream',
+                length: kernel,
+              ),
+              t.lintAt(src, '_commit(w));\n    _rec', length: '_commit'.length),
+              t.lintAt(src, '_commitInTransaction, 1)', length: kernel),
+              t.lintAt(
+                src,
+                '_commitInTransaction);\n    await transaction',
+                length: kernel,
+              ),
+              t.lintAt(src, '_commit(w));\n  }', length: '_commit'.length),
+            ]);
+          },
+      // 进度仓只经 upsertReaderPosition 落库：表对象 / manager API 即便在写口里也报
+      // （向上转型成 Object 存出去，写口外按类型就认不出了）。
+      'store_tableObjectInWriter_reported':
+          (ReaderProgressStoreFileTest t) async {
+            final String src = _store(
+              extra: '''
+
+  Object? _table;
+
+  @progressWriter
+  Future<int> commitRaw(ReaderPositionsCompanion row) async {
+    _table = _db.readerPositions;
+    return 0;
+  }
+''',
+            );
+            final String path = t.writePackageFile(
+              ReaderProgressStoreFileTest.storeInPackage,
+              src,
+            );
+            await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
+              t.lintAt(
+                src,
+                'readerPositions;',
+                length: 'readerPositions'.length,
+              ),
             ]);
           },
     },
