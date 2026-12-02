@@ -448,7 +448,7 @@ Future<PanoramaLibrary> loadPanoramaLibrary({
   final List<PanoramaWork> works = <PanoramaWork>[];
 
   final Map<String, int> positionAt = <String, int>{
-    for (final ReaderPositionRow r in await db.select(db.readerPositions).get())
+    for (final ReaderPositionRow r in await db.getAllReaderPositions())
       r.bookUid: r.updatedAt,
   };
   final List<EpubBookRow> books = await db.select(db.epubBooks).get();

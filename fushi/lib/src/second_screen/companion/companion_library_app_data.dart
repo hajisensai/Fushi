@@ -71,7 +71,7 @@ import 'package:fushi/src/utils/misc/dashboard_server_continue_feed.dart'
 import 'package:fushi/src/utils/net/app_http_image.dart'
     show AppImageCacheManager;
 import 'package:fushi_audio/fushi_audio.dart'
-    show ReaderPosition, ReaderPositionRepository, SrtBook;
+    show ReaderPosition, ReaderProgressStore, SrtBook;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
@@ -938,7 +938,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
         : OnlineMangaLibraryEntry.tryParse(row.sourceMetadata);
     final ReaderPosition? position = row == null || row.uid.isEmpty
         ? null
-        : await ReaderPositionRepository(_db).findByBookUid(row.uid);
+        : await ReaderProgressStore(_db).findByBookUid(row.uid);
     final List<CompanionEntrySource> entries;
     final CompanionEntriesKind? entriesKind;
     if (online != null) {

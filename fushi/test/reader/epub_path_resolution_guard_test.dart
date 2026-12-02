@@ -258,8 +258,13 @@ bool i(String href) => href.startsWith('data:');
     );
     expect(
       page,
-      contains(
-        'LinkedHashMap<EpubResolvedPath, Uint8List> _sanitizedHtmlCache',
+      // 值是随 HTML 一起建的坐标映射表（SanitizedChapterHtml），声明较长会被
+      // dart format 折行，按空白不敏感匹配。
+      matches(
+        RegExp(
+          r'LinkedHashMap<EpubResolvedPath, SanitizedChapterHtml>\s+'
+          r'_sanitizedHtmlCache\b',
+        ),
       ),
     );
     final String index = File(
