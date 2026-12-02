@@ -1,3 +1,6 @@
+// tests-for-changes: packages/fushi_engine/lib/sync/fushi_sync_server/**
+// tests-for-changes: packages/fushi_engine/lib/sync/local_library_host_service/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

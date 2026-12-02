@@ -37,10 +37,13 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；改完跑 `dart run tool/bug.dart reindex`）-->
 
-> 共 5036 条。点号进各自文件。
+> 共 5044 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-5813](bugs/BUG-5813-native-always-rule4-cross-package-exits.md) | 🚧 | 🚧 | native-always-rule4-cross-package-exits |
+| [BUG-5811](bugs/BUG-5811-develop-regex-capture-ledger-bypassed.md) | 🚧 | 🚧 | develop-regex-capture-ledger-bypassed |
+| [BUG-5810](bugs/BUG-5810-native-always-guard-regex-captures-over-ledger.md) | ✅ | ✅ | native-always-guard-regex-captures-over-ledger |
 | [BUG-5809](bugs/BUG-5809-worker-loopback-through-proxy.md) | ✅ | ✅ | worker 环境带代理时 flutter_tester 连回 127.0.0.1 也走代理，测试文件全部加载失败（errno 1225） |
 | [BUG-5808](bugs/BUG-5808-ps1-utf8-bom-ansi-codepage.md) | ✅ | ✅ | ps1-utf8-bom-ansi-codepage |
 | [BUG-5805](bugs/BUG-5805-windows-patched-pub-junction-untrusted.md) | ✅ | ✅ | Windows 上补丁包与工具目录不得依赖 junction 遍历（RedirectionGuard，errno 448） |
@@ -167,17 +170,22 @@
 | [BUG-5655](bugs/BUG-5655-reader-position-db-writers-not-unified.md) | ✅ | ✅ | reader_positions 的 DB 层写者（同步 / 互联 / Kavita / 重置 / 导入）各写各的，没有单一进度仓 |
 | [BUG-5654](bugs/BUG-5654-reader-settle-window-needs-reanchor-seq.md) | 🚧 | 🚧 | 阅读器 settle 时间窗仍是 250ms 时钟判据，待 G3 信封带 reanchorSeq 后改为序号判据 |
 | [BUG-5653](bugs/BUG-5653-video-move-identity-only-in-app-scanner.md) | ✅ | ✅ | 视频搬家身份只在 app 来源扫描一个入口上认，其余入库路径照样另建 X 2 |
+| [BUG-5652](bugs/BUG-5652-popup-node-harness-families-outside-pages.md) | 🚧 | 🚧 | test/pages 之外的 popup.js node 测试各自另建 vm 宿主 |
 | [BUG-5651](bugs/BUG-5651-atomic-write-rename-denied-by-metadata-probe.md) | ✅ | ✅ | Windows 上原子写的替换撞上目标的元数据探测（existsSync / stat）以「拒绝访问」失败 |
 | [BUG-5649](bugs/BUG-5649-drift-background-isolate-unclosed-leak.md) | 🚧 | 🚧 | drift-background-isolate-unclosed-leak |
 | [BUG-5648](bugs/BUG-5648-sched-compat-layer-cleanup.md) | 🚧 | 🚧 | 调度器过渡兼容层（旧 heavy.dart 文件锁）待清理 |
+| [BUG-5646](bugs/BUG-5646-cli-json-render-not-unified.md) | ✅ | ✅ | CLI --json 结果渲染格式未收成一份 |
 | [BUG-5644](bugs/BUG-5644-shortcut-scope-absent-falls-back-to-defaults.md) | ✅ | ✅ | 快捷键注册表宿主（ShortcutBindingScope）缺席时回落平台默认 / 硬绑键：宿主缺席的问法兼作测试 seam |
+| [BUG-5643](bugs/BUG-5643-isolate-envelopes-torrent-aacs.md) | ✅ | ✅ | 内嵌 torrent worker 仍手写错误信封（失败只剩文本），没走 fushi_isolate_reply |
 | [BUG-5642](bugs/BUG-5642-web-video-poll-deadline-loops.md) | 🚧 | 🚧 | 网页播放页等站点状态用「截止时刻 + 定时轮询」：切音轨等 3 秒、制卡导航等 30 秒 |
 | [BUG-5641](bugs/BUG-5641-audiobook-two-hold-sets-one-player.md) | 🚧 | 🚧 | 有声书主播放器被两套 PlaybackHoldSet 各自按住：插图停留到点续播会顶掉查词弹窗的暂停 |
+| [BUG-5640](bugs/BUG-5640-isolate-error-envelopes-hand-rolled.md) | ✅ | ✅ | 其余 worker isolate 各自手写错误信封（丢类型 / 按标签重建 / 重复实现），没走共享的 fushi_isolate_reply |
 | [BUG-5639](bugs/BUG-5639-dist-plan-platform-text-pin.md) | 🚧 | 🚧 | dist 排布器按源码文本判平台：用例文件里出现一次 `Platform.isWindows` 就整个钉到 Windows，逐用例的 `testOn:` 不看 |
 | [BUG-5638](bugs/BUG-5638-ui-dbready-gates-as-test-seams.md) | 🚧 | 🚧 | 页面 / 任务区里的 `isDatabaseReady` 门兼作测试 seam（生产代码里的测试退回） |
 | [BUG-5637](bugs/BUG-5637-dictrepo-ready-load-state.md) | ✅ | ✅ | 词典仓库「就绪了没有」是没标记的第二个装载状态来源，读成值给默认值 |
 | [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |
 | [BUG-5634](bugs/BUG-5634-server-data-lock-file-unlink.md) | 🚧 | 🚧 | fushi_server 数据目录锁绑在锁文件上：POSIX 下锁文件被删后第二个进程能同时打开同一个数据库 |
+| [BUG-5633](bugs/BUG-5633-native-load-failure-swallowed-via-local-future-helper.md) | ✅ | ✅ | 原生库加载失败经本文件 Future 转手函数（AppModel.lookup 等）流进兜底 catch 被吞 |
 | [BUG-5632](bugs/BUG-5632-galhook-prefs-before-start.md) | 🚧 | 🚧 | galgame 台词浮窗控制器未启动时偏好读写退回默认值 / 静默丢弃 |
 | [BUG-5631](bugs/BUG-5631-wavy-seekbar-landing-guess.md) | 🚧 | 🚧 | 共用进度条 FushiWavySeekBar 松手后按位置差 / 时间寿命猜 seek 落地 |
 | [BUG-5630](bugs/BUG-5630-audiobook-seek-tracker-migration.md) | ✅ | ✅ | 有声书显式 seek 仍按位置猜落地，未收编进 SeekTracker |

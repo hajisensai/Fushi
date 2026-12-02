@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/media/source_library/**
 // TODO-817 M1a / TODO-1274 SourceFileSystem 测试：
 //  ① LocalSourceFileSystem 在临时目录建 epub/mp4/srt → listFiles 返回正确 entries
 //     （isDirectory 正确 + recursive 行为）

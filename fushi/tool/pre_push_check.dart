@@ -54,10 +54,12 @@
 // whose CI caught a regression they introduced, 15 were red only on source-scan
 // guards and 3 on guards plus other tests. Those guards name the files they
 // scan by path literal (tool/tests_for_changes.dart derives them), or scan whole
-// trees (the enumeration batch in docs/agent/fast-workflow.md, which the rules
-// only ran AFTER merging). This tool runs, in order:
+// trees (each declares its scan scope with `// tests-for-changes: <glob>`; the
+// rules used to run a hand-kept batch of them only AFTER merging). This tool
+// runs, in order:
 //   0. toolchain: the local Flutter must be the version CI pins (main.yml);
-//   1. app tests: the enumeration guard batch + path-literal-triggered tests
+//   1. app tests: the tests whose declared scan scope the change touches +
+//      path-literal-triggered tests
 //      (tests_for_changes, Dart trees included) + tests importing a changed
 //      library / helper + changed test files -- first, because the guards are
 //      where the regressions were caught;
@@ -415,23 +417,11 @@ Future<void> main(List<String> args) async {
     for (final String t in listAppTestFiles(fs))
       t: File('$root/$t').readAsStringSync(),
   };
-  final String fastWorkflow = File(
-    '$root/docs/agent/fast-workflow.md',
-  ).readAsStringSync();
-  final List<String> guards = parseEnumerationGuards(
-    fastWorkflow,
-  ).map((String t) => 'fushi/$t').where(testSources.containsKey).toList();
-  if (guards.length < 40) {
-    _fail(
-      'enumeration guard list in docs/agent/fast-workflow.md parsed to '
-      '${guards.length} entries (expected ~50): the table format changed?',
-    );
-  }
   // Budget mode (default) keeps the local run to a few minutes; --wide uses
   // tests_for_changes' full rule (siblings + any-size directories, all import
   // hubs), which on real PRs selected 600-1500 test files.
   final bool wide = args.contains('--wide');
-  // --quick: guards only (batch + exact path + via-helper + changed tests), no
+  // --quick: guards only (scan scope + exact path + via-helper + changed tests), no
   // import expansion -- for iterating; run the default mode before pushing.
   final bool quick = args.contains('--quick');
   final int maxDirFiles = _intArg(args, '--max-dir-files=', 60);
@@ -452,10 +442,18 @@ Future<void> main(List<String> args) async {
           dirFileCount: dirFileCount,
           maxDirFiles: maxDirFiles,
         );
+  // Path literals go through the budget rule; a declared scan scope
+  // (`// tests-for-changes: <glob>` in the test or a helper it imports
+  // relatively) always triggers: that is how a directory-enumerating guard is
+  // selected whatever tree it scans. Which guards must declare is enforced by
+  // test/tools/scan_scope_declaration_guard_test.dart (2026-12-02: the
+  // hand-kept batch table in docs/agent/fast-workflow.md missed
+  // regex_declaration_body_guard_test, which scans test/, so a PR that only
+  // added a test file did not select it).
   final Map<String, Set<String>> byPath = <String, Set<String>>{};
-  for (final MapEntry<String, TestTriggerFace> e in buildReferenceIndex(
-    fs,
-  ).entries) {
+  final Map<String, Set<String>> byScope = <String, Set<String>>{};
+  final Map<String, TestTriggerFace> index = buildReferenceIndex(fs);
+  for (final MapEntry<String, TestTriggerFace> e in index.entries) {
     for (final String c in changed) {
       for (final String ref in e.value.triggeringPaths) {
         if (triggers(c, ref)) {
@@ -464,10 +462,20 @@ Future<void> main(List<String> args) async {
       }
       for (final String g in e.value.declaredGlobs) {
         if (globToRegExp(g).hasMatch(c)) {
-          byPath.putIfAbsent(e.key, () => <String>{}).add('glob:$g');
+          byScope.putIfAbsent(e.key, () => <String>{}).add(g);
         }
       }
     }
+  }
+  final int scopeDeclared = index.values
+      .where((TestTriggerFace f) => f.declaredGlobs.isNotEmpty)
+      .length;
+  if (scopeDeclared < 100) {
+    _fail(
+      'only $scopeDeclared test files declare a scan scope '
+      '(`// tests-for-changes:`, expected several hundred): the declaration '
+      'parser or the import closure broke',
+    );
   }
   final Map<String, String> packageNames = _packageNames(root);
   final Set<String> importKeys = <String>{
@@ -519,7 +527,6 @@ Future<void> main(List<String> args) async {
         t.key,
   };
 
-  final bool runBatch = touchesDartTrees(changed);
   // ci-config-gate's guard tests: the app tests its step greps for (the
   // pattern is read from the step, so there is one copy of it).
   final Set<String> byCiConfig = <String>{};
@@ -540,7 +547,7 @@ Future<void> main(List<String> args) async {
     }
   }
   final List<String> appTests = <String>{
-    if (runBatch) ...guards,
+    ...byScope.keys.where(testSources.containsKey),
     ...byPath.keys.where(testSources.containsKey),
     ...byHelper,
     ...byImport,
@@ -584,8 +591,8 @@ Future<void> main(List<String> args) async {
     )
     ..writeln(
       '  app tests: ${appTests.length} = '
-      '${runBatch ? '${guards.length} enumeration guards' : 'no enumeration batch (no Dart tree changed)'}'
-      ' + ${byPath.length} path-literal + ${byHelper.length} via-helper'
+      '${byScope.length} scan-scope + ${byPath.length} path-literal'
+      ' + ${byHelper.length} via-helper'
       ' + ${byImport.length} import-impact'
       ' + ${byCiConfig.length} ci-config guards '
       '(deduplicated)',
@@ -623,7 +630,7 @@ Future<void> main(List<String> args) async {
   if (listOnly) {
     for (final String t in appTests) {
       final List<String> why = <String>[
-        if (runBatch && guards.contains(t)) 'batch',
+        if (byScope.containsKey(t)) 'scope',
         if (byPath.containsKey(t)) 'path',
         if (byHelper.contains(t)) 'helper',
         if (byImport.contains(t)) 'import',

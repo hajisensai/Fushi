@@ -192,15 +192,25 @@ void main() {
 
   test('buildPopupEntriesJs 不再按占位单例身份推 pending', () {
     expect(
-      buildPopupEntriesJs(kPopupSearchingPlaceholderResult),
+      buildPopupEntriesJs(
+        kPopupSearchingPlaceholderResult,
+        selection: _allVisible,
+      ),
       contains('window.lookupPending = false;'),
       reason: '停驻 / seed / 复位的占位是空闲',
     );
     expect(
-      buildPopupEntriesJs(kPopupSearchingPlaceholderResult, pending: true),
+      buildPopupEntriesJs(
+        kPopupSearchingPlaceholderResult,
+        selection: _allVisible,
+        pending: true,
+      ),
       contains('window.lookupPending = true;'),
     );
-    expect(buildPopupEntriesJs(hit), contains('window.lookupPending = false;'));
+    expect(
+      buildPopupEntriesJs(hit, selection: _allVisible),
+      contains('window.lookupPending = false;'),
+    );
   });
 
   // BUG-3274：换词时隐藏的热槽层先收到搜索期占位（pending=false），popup.js 曾把它画成
@@ -208,11 +218,15 @@ void main() {
   // 页面据此只画空占位盒。
   test('buildPopupEntriesJs 给空闲占位打 lookupIdle（BUG-3274）', () {
     expect(
-      buildPopupEntriesJs(kPopupSearchingPlaceholderResult, idle: true),
+      buildPopupEntriesJs(
+        kPopupSearchingPlaceholderResult,
+        selection: _allVisible,
+        idle: true,
+      ),
       contains('window.lookupIdle = true;'),
     );
     expect(
-      buildPopupEntriesJs(hit),
+      buildPopupEntriesJs(hit, selection: _allVisible),
       contains('window.lookupIdle = false;'),
       reason: '真实结果（含查完为空）不是空闲占位',
     );
@@ -242,3 +256,9 @@ void main() {
     );
   });
 }
+
+/// 不关任何词典的选择。
+const DictionarySelection _allVisible = DictionarySelection(
+  hiddenDictionaryNames: <String>{},
+  termDictionaryOrder: <String>[],
+);

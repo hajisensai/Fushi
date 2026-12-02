@@ -1,3 +1,9 @@
+// tests-for-changes: fushi/integration_test/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: fushi/test_driver/**
+// tests-for-changes: fushi/tool/**
+// tests-for-changes: fushi/assets/reader_engine/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

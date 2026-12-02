@@ -17,7 +17,7 @@ void main() {
 
   setUp(() async {
     h = await CommandHarness.create();
-    module = AudiobookCommands(io: h.io);
+    module = AudiobookCommands();
   });
 
   tearDown(() => h.dispose());
@@ -25,10 +25,7 @@ void main() {
   Future<String> importBook() async {
     final String epub = p.join(h.tmp.path, 'book.epub');
     writeTestEpub(epub, 'Neko', body: '吾輩は猫である。名前はまだ無い。');
-    expect(
-      await h.run(ImportCommands(io: h.io), <String>['import', 'epub', epub]),
-      0,
-    );
+    expect(await h.run(ImportCommands(), <String>['import', 'epub', epub]), 0);
     final FushiDatabase db = h.openDb();
     try {
       return (await db.getAllEpubBooks()).single.bookKey;

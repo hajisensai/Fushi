@@ -1,5 +1,6 @@
 // 扫的是 fushi/test 下全部 Dart 文件，任何测试文件被改都要跑它（tool/tests_for_changes.dart 认这行）。
 // tests-for-changes: fushi/test/**/*.dart
+// tests-for-changes: fushi/test/**
 
 import 'dart:io';
 

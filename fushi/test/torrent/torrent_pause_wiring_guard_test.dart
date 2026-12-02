@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // 守卫：app 层的暂停 / 恢复只经 `torrent_pause_control.dart` 的单一实现，下载任务面板
 // 三处入口确实接在它上面（PR #4758 复审 nit）。
 //

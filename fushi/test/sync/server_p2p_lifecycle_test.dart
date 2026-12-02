@@ -108,6 +108,15 @@ class _P2pPrefReadHook extends QueryInterceptor {
 
 class _NoopLookupService implements FushiRemoteLookupService {
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -247,7 +256,7 @@ void main() {
     final setup = await _setUp(
       p2pEnabled: true,
       broadcastFactory: (BonsoirService s) =>
-          throw StateError('broadcast exploded'),
+          throw const SocketException('broadcast exploded'),
     );
     final FushiSyncServerController controller = setup.controller;
     addTearDown(controller.dispose);

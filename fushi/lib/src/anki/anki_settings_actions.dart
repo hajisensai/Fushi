@@ -6,8 +6,7 @@ import 'package:fushi/src/anki/ankiconnect_port_repair.dart';
 import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart'
-    show Dictionary, JapaneseLanguage;
+import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 
 /// Anki 设置页里「无界面部分」的业务动作与文案映射。
 ///
@@ -147,7 +146,7 @@ String lapisBackupMessage(LapisBackupOutcome? outcome) {
 /// 隐藏的词频词典根本不进引擎（`AppModel.bucketDictPaths`），列表只给已装载的。
 List<String> loadedFrequencyDictionaryNames(AppModel appModel) {
   return appModel.freqDictionaries
-      .where((Dictionary d) => !d.isHidden(JapaneseLanguage.instance))
+      .where((Dictionary d) => !d.isTermHidden)
       .map((Dictionary d) => d.name)
       .toList();
 }

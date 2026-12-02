@@ -1,7 +1,7 @@
 import 'package:args/args.dart';
 
 import '../../subtitle_track_ref.dart';
-import '../ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli video` 组里的播放页命令（app 侧路由见
 /// `fushi/lib/src/ops/ctl_video_player_routes.dart`）：音量 / 音轨 /

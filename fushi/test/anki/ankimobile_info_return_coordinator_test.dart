@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/anki/**
+
 import 'dart:async';
 import 'dart:io';
 

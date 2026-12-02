@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // 种子快照总线（poll-fanout-full-list）：同一后端绑定只有一处在拉列表，
 // 观测方都从总线读或订阅。本文件守总线的合流 / 复用 / 订阅生命周期，以及
 // 「直接列全量」的调用点只减不增。

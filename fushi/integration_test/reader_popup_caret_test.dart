@@ -21,6 +21,7 @@ import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'test_helpers.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// Dictionary-popup char caret — real-WebView verification of the integration
 /// that the Dart unit tests cannot reach: that the SAME char caret
@@ -74,15 +75,13 @@ void main() {
       expect(appModel.isInitialised, isTrue);
 
       // ── Ensure a term dictionary with our known word exists ──────────
-      var probe = await appModel.searchDictionary(
-        searchTerm: knownWord,
-        searchWithWildcards: false,
+      var probe = await appModel.lookup(
+        LookupQuery(rawTerm: knownWord, maxTerms: appModel.maximumTerms),
       );
       if (probe.entries.isEmpty) {
         await _importTestDictionary(tester, appModel);
-        probe = await appModel.searchDictionary(
-          searchTerm: knownWord,
-          searchWithWildcards: false,
+        probe = await appModel.lookup(
+          LookupQuery(rawTerm: knownWord, maxTerms: appModel.maximumTerms),
         );
       }
       expect(

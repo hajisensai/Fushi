@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // v92 统计域守卫（2026-08-29 根本性重构）。
 //
 // 数据结构结论：学习时长 / 字数 / 页数只有**一张事实表** `study_segments`，只有

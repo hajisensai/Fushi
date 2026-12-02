@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/assets/licenses/**
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -22,6 +24,8 @@ import '../../tool/native_licenses.dart';
 /// `9894076fdf` 给 fushi_compute 加 dev-dependency 没重生成，红一路进了 develop。
 /// 所以在下面显式声明触发面（清单与许可原文目录在源码里有字面量，已能推出来）。
 // tests-for-changes: native/*/Cargo.lock native/*/Cargo.toml
+// tests-for-changes: native/*
+// tests-for-changes: native/*/*
 void main() {
   final Directory repoRoot = Directory('..');
   final Directory outDir = Directory(kNativeLicenseAssetDir);

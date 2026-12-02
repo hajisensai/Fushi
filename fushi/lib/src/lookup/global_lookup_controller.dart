@@ -7,7 +7,7 @@
 // is Esc / click-outside, handled natively).
 //
 // The main Dart engine owns the dictionary, so this controller does the lookup
-// (AppModel.searchDictionary -> popupJson), pushes it to the native overlay
+// (AppModel.lookup -> popupJson), pushes it to the native overlay
 // (GlobalLookupChannel), resolves gaiji bytes (image:// via FushiDicts) and the
 // deferred audio bridge calls (resolveWordAudio / queryLocalAudio).
 
@@ -74,6 +74,7 @@ import 'package:fushi_core/fushi_core.dart'
     show kStatSourceBook, kStatSourceGame, mimeTypeForFilePath;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// Per-lookup placement facts supplied by a native hit surface.
 ///
@@ -1536,8 +1537,13 @@ class GlobalLookupController {
     String text,
     List<FushiRubySpan> rubySpans,
   ) {
-    final Future<DictionarySearchResult> search = _appModel!
-        .searchDictionaryWithRuby(searchTerm: text, rubySpans: rubySpans);
+    final Future<DictionarySearchResult> search = _appModel!.lookup(
+      LookupQuery(
+        rawTerm: text,
+        maxTerms: _appModel!.maximumTerms,
+        rubySpans: rubySpans,
+      ),
+    );
     search.ignore();
     return search;
   }
@@ -1652,7 +1658,7 @@ class GlobalLookupController {
     }
     // 与 hide 往返重叠的搜索（见 [_lookupTextRouted]）；热键入口在这里发起。
     // 原文自带振假名（texthooker 行的 ruby 等）随查词带进引擎；查询串是 [text] 原样，
-    // AppModel 清洗查询串时会把区间对齐（alignRubySpansToSearchTerm）。
+    // AppModel 清洗查询串时会把区间对齐（alignLookupRubySpans）。
     final Future<DictionarySearchResult> search =
         pendingSearch ?? _startSearch(text, rubySpans);
     try {
@@ -1699,7 +1705,7 @@ class GlobalLookupController {
         GalLookupLatencyStage.search,
         detail:
             'entries=${result.entries.length} '
-            'json=${((result.popupJson?.length ?? 0) / 1024).toStringAsFixed(0)}K',
+            'json=${((result.document.popupJsonIfBuilt?.length ?? 0) / 1024).toStringAsFixed(0)}K',
       );
       // New card: forget the previous size + reveal state so the overlay
       // re-measures and reveals from scratch.
@@ -1928,16 +1934,26 @@ class GlobalLookupController {
       _scheduleReadyDrivenSafety(safeW, safeH, attempt: 0);
       return true;
     } on Exception catch (e, st) {
-      glog('lookup: EXCEPTION $e\n$st');
-      if (_isCurrentRoute) {
-        try {
-          await GlobalLookupChannel.hide(notify: false);
-        } catch (_) {
-          // The original failure remains authoritative. Cleanup is best effort
-          // and must not turn a rejected lookup into an unhandled exception.
-        }
-      }
+      // 业务失败（查词 / 渲染 / 窗口通道）：收起卡片，这次查词算没成。
+      await _abandonFailedLookup(e, st);
       return false;
+    } catch (e, st) {
+      // 原生库加载失败等 Error（BUG-5633）：卡片照样收起，然后抛到调用方 / zone 总出口，
+      // 不折成「这次没查到」。
+      await _abandonFailedLookup(e, st);
+      rethrow;
+    }
+  }
+
+  /// 查词中途失败：留痕并收起还挂着的卡片。
+  Future<void> _abandonFailedLookup(Object e, StackTrace st) async {
+    glog('lookup: EXCEPTION $e\n$st');
+    if (!_isCurrentRoute) return;
+    try {
+      await GlobalLookupChannel.hide(notify: false);
+    } on Exception {
+      // The original failure remains authoritative. Cleanup is best effort
+      // and must not turn a rejected lookup into an unhandled exception.
     }
   }
 
@@ -2051,22 +2067,19 @@ class GlobalLookupController {
       final Uint8List? entries = store.bytesFor(url);
       if (entries != null) return entries;
     }
-    if (!FushiDicts.isInitialized) return Uint8List(0);
-    // 取引擎放在 try 之外：结算待办时会加载 fushidicts，加载不了不是「这张图取不到」。
-    final FushiDicts dicts = FushiDicts.instance;
+    final GlobalLookupMediaRequest? request;
     try {
-      final GlobalLookupMediaRequest? request = resolveGlobalLookupMedia(url);
-      if (request == null) {
-        return Uint8List(0);
-      }
-      final Uint8List? bytes = dicts.getMediaFile(
-        request.dictionary,
-        request.path,
-      );
-      return bytes ?? Uint8List(0);
+      request = resolveGlobalLookupMedia(url);
     } catch (_) {
       return Uint8List(0);
     }
+    if (request == null) return Uint8List(0);
+    // 引擎命令不包进 try：装不了词典（待装集合在这条命令里结算）不是「这张图取不到」。
+    final Uint8List? bytes = await FushiDicts.mediaFile(
+      request.dictionary,
+      request.path,
+    );
+    return bytes ?? Uint8List(0);
   }
 
   bool _acceptsRoute(GlobalLookupRoute route) {
@@ -2736,9 +2749,8 @@ class GlobalLookupController {
     }
     try {
       _recordLookupCount();
-      final Future<DictionarySearchResult> search = model.searchDictionary(
-        searchTerm: query,
-        searchWithWildcards: false,
+      final Future<DictionarySearchResult> search = model.lookup(
+        LookupQuery(rawTerm: query, maxTerms: model.maximumTerms),
       );
       // Keep the old physical descendants mounted while the dictionary Future
       // is in flight, although the authoritative Dart stack is already pruned.

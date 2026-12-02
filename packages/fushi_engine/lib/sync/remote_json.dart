@@ -26,7 +26,7 @@ T parseRemoteJson<T>(
   String context,
   Object? document,
   T Function(Object? json) parse,
-) => parseUntrusted<T>(context, document, parse);
+) => parseUntrusted<Object?, T>(context, document, parse);
 
 /// 标记：这个声明会在别的库的解析回调里收到原始 JSON，fushi_lints
 /// `fushi_remote_json_parse` 在声明处把它当解析回调查（见 [parseRemoteJson]）。

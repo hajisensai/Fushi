@@ -66,7 +66,7 @@ void main() {
 
     setUp(() async {
       h = await CommandHarness.create();
-      module = BackupModule(out: h.out, err: h.err);
+      module = BackupModule();
     });
     tearDown(() => h.dispose());
 

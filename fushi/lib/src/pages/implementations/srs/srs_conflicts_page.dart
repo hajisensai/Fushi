@@ -237,8 +237,8 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
       ...parseContract(
         'sync2 held deletes',
         heldRaw,
-        (_) => <(SrsEntityKind?, String)>[
-          for (final Map<String, Object?> c in heldRaw)
+        (reply) => <(SrsEntityKind?, String)>[
+          for (final Map<String, Object?> c in reply)
             (
               SrsEntityKind.tryParse(c['entityKind'] as String?),
               c['entity'] as String? ?? '',
@@ -271,8 +271,8 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     final List<_HeldDelete> held = parseContract(
       'sync2 held deletes',
       heldRaw,
-      (_) => <_HeldDelete>[
-        for (final Map<String, Object?> c in heldRaw)
+      (reply) => <_HeldDelete>[
+        for (final Map<String, Object?> c in reply)
           _HeldDelete(
             id: c['id'] as String? ?? '',
             kind: c['kind'] as String? ?? '',

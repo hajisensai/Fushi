@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/test/**
+// tests-for-changes: packages/*/test/**
+// tests-for-changes: packages/*/*
 // 守卫：一个包的测试用哪个 runner 跑，全仓只有一条规则（按包的 pubspec，
 // tool/test_flow/test_entry.dart），每个会起测试的入口都走它。
 //

@@ -37,8 +37,10 @@ Uint8List fakeTerms(List<String> sentences) {
 }
 
 class FakeNormalizer implements CorpusNormalizer {
+  String? currentSignature = 'dict-v1';
+
   @override
-  String? signature = 'dict-v1';
+  Future<String?> signature() async => currentSignature;
 
   int backgroundRuns = 0;
 
@@ -202,7 +204,7 @@ void main() {
       await service.debugPut(
         legacyDoc(CorpusSourceKind.book, 'b1', 'orphan sentence'),
       );
-      normalizer.signature = null;
+      normalizer.currentSignature = null;
       await restart(dir.path);
       expect(await service.debugDocs(CorpusSourceKind.book), isEmpty);
       expect(docFiles(dir.path), 0);

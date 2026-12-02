@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/test/**
+// tests-for-changes: packages/*/test/**
+// tests-for-changes: packages/*/*
 // Contract of the dist_test batch planner: every suite runs exactly once per
 // required placement, platform gates and capability tags pin suites, and only
 // safe paths go on the wire. See docs/specs/2026-10-24-distributed-unit-tests.md §3.
@@ -325,10 +328,25 @@ void main() {
           null,
         ],
       );
-      // Outside a gate it pins like `Platform.isMacOS`.
+      // Outside a gate it pins like `Platform.isMacOS`, and `!=` like
+      // `!Platform.isMacOS`: to the platform compared with.
       expect(
         scanSuiteRequirement(
           "void main() { if (${_platform}operatingSystem == 'macos') {} }",
+        ).platforms,
+        <DistPlatform>{m},
+      );
+      expect(
+        scanSuiteRequirement(
+          "void main() { if (${_platform}operatingSystem != 'windows') {} }",
+        ).platforms,
+        scanSuiteRequirement(
+          'void main() { if (!${_platform}isWindows) {} }',
+        ).platforms,
+      );
+      expect(
+        scanSuiteRequirement(
+          "void main() { if ('macos' != ${_platform}operatingSystem) {} }",
         ).platforms,
         <DistPlatform>{m},
       );

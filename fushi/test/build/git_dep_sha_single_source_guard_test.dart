@@ -1,3 +1,8 @@
+// tests-for-changes: ci/patches/git/**
+// tests-for-changes: native/*
+// tests-for-changes: native/*/*
+// tests-for-changes: packages/*/*
+
 import 'dart:io';
 
 import 'package:test/test.dart';

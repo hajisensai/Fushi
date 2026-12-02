@@ -1,8 +1,12 @@
+// tests-for-changes: fushi/lib/src/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
+
+import '../../helpers/source_mask.dart';
 
 /// 在线源宿主（Mihon / LNReader / 以后的宿主）的扩展管理只有一套：仓库 / 目录 /
 /// 安装 / 更新 / 已装源列表的机制在 `lib/src/media/online/host/`，宿主只实现
@@ -162,9 +166,8 @@ void main() {
   // 用户侧只有 `OnlineHostSlot.obtain()`（取即标在用），后台检查的取法由槽位产出
   // 的登记行私有持有；剩下的不标在用的 API 只许出现在白名单成员里，按成员判。
 
-  /// 去掉 `//` 注释（含 `///`），只看代码。
-  String stripComments(String source) =>
-      source.replaceAll(RegExp(r'//[^\n]*'), '');
+  /// 注释（`//`、`///`、`/* */`）换成等长空白，只看代码；字符串里的 `//` 不受影响。
+  String stripComments(String source) => maskComments(source);
 
   /// [source] 里实现了宿主契约的类名。
   Set<String> hostClassNames(String source) => <String>{

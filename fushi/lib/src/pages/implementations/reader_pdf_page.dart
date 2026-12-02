@@ -1333,6 +1333,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   }
 
   /// 当前页栅格化成 PNG 字节（2x 提清晰度）。PDFium 渲染 + 原生编码，不依赖 GPU 帧回读。
+  ///
+  /// 运行期失败（[Exception]）记日志、返回 null（这页没图）；[Error]（编码库 `fushi_compute`
+  /// 加载失败的 `NativeLibraryUnavailableError`、编程错误）原样上抛，与 [renderPdfPage] 同一口径。
   Future<Uint8List?> _renderCurrentPagePng() async {
     try {
       if (!_pdfController.isReady) return null;
@@ -1347,7 +1350,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         targetWidth: page.width * 2,
         encoding: FfcBgraEncoding.png,
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderPdfPage.renderPage', e, stack);
       return null;
     }

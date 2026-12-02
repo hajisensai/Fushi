@@ -5,31 +5,26 @@
 /// 必须先停服。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:fushi_server/src/backup/server_backup.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
-import 'package:fushi_server/src/commands/command_io.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_data_lock.dart';
-import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 
 class BackupModule extends CliModule {
-  const BackupModule({this.out, this.err});
-
-  final StringSink? out;
-  final StringSink? err;
+  const BackupModule();
 
   @override
   List<String> get commands => const <String>['backup'];
 
   @override
   void register(ArgParser parser) {
-    parser.addCommand('backup')
+    addJsonFlag(parser.addCommand('backup'))
       ..addOption(
         'out',
         abbr: 'o',
@@ -68,8 +63,7 @@ class BackupModule extends CliModule {
           'restore：不还原配置文件，只还原数据',
           'restore: do not restore the config file, only the data',
         ),
-      )
-      ..addFlag('json', negatable: false, help: tr('输出 JSON', 'Output JSON'));
+      );
   }
 
   @override
@@ -87,62 +81,60 @@ backup restore <file> --yes [--no-config] [--json]
   );
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) async {
-    final StringSink o = out ?? stdout;
-    final StringSink e = err ?? stderr;
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) async {
+    final CommandIo io = ctx.io;
     final List<String> rest = command.rest;
     final String verb = rest.isEmpty ? '' : rest.first;
     switch (verb) {
       case 'create':
-        return _create(command, ctx, o, e);
+        return _create(command, ctx, io);
       case 'restore':
-        return _restore(command, ctx, o, e);
+        return _restore(command, ctx, io);
       default:
-        e.writeln(
+        return io.fail(
+          kExitUsage,
           tr(
             '用法: backup create -o <file> | backup restore <file> --yes',
             'Usage: backup create -o <file> | backup restore <file> --yes',
           ),
         );
-        return kExitUsage;
     }
   }
 
-  Future<int> _create(
+  Future<ExitCode> _create(
     ArgResults command,
     CliContext ctx,
-    StringSink o,
-    StringSink e,
+    CommandIo io,
   ) async {
     final String? outPath = command['out'] as String?;
     if (command.rest.length != 1 || outPath == null || outPath.isEmpty) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '用法: backup create -o <file> [--no-documents] [--force]',
           'Usage: backup create -o <file> [--no-documents] [--force]',
         ),
       );
-      return kExitUsage;
     }
     final File output = File(p.absolute(outPath));
     if (output.existsSync() && !(command['force'] as bool)) {
-      e.writeln(
+      return io.fail(
+        kExitFailure,
         tr(
           '已存在: ${output.path}（加 --force 覆盖）',
           'Already exists: ${output.path} (add --force to overwrite)',
         ),
       );
-      return kExitFailure;
     }
     return ctx.withRuntime((ServerRuntime rt) async {
       if (p.isWithin(rt.config.dataDir, output.path)) {
-        e.writeln(
+        return io.fail(
+          kExitUsage,
           tr(
             '输出文件不能放在数据目录里: ${output.path}',
             'The output file cannot be inside the data directory: ${output.path}',
           ),
         );
-        return kExitUsage;
       }
       final File written = await createServerBackup(
         db: rt.db,
@@ -152,18 +144,16 @@ backup restore <file> --yes [--no-config] [--json]
         includeDocuments: command['documents'] as bool,
       );
       final int bytes = await written.length();
-      if (command['json'] as bool) {
-        o.writeln(
-          jsonEncode(<String, Object?>{'file': written.path, 'bytes': bytes}),
-        );
+      if (io.json) {
+        io.writeJson(<String, Object?>{'file': written.path, 'bytes': bytes});
       } else {
-        o.writeln(
+        io.out.writeln(
           tr(
             '已备份 → ${written.path}（$bytes 字节）',
             'Backed up -> ${written.path} ($bytes bytes)',
           ),
         );
-        o.writeln(
+        io.out.writeln(
           tr(
             '备份里有配置文件（admin_token / 凭据），请当密钥保管。',
             'The backup contains the config file (admin_token / credentials); keep it as a secret.',
@@ -174,57 +164,56 @@ backup restore <file> --yes [--no-config] [--json]
     });
   }
 
-  Future<int> _restore(
+  Future<ExitCode> _restore(
     ArgResults command,
     CliContext ctx,
-    StringSink o,
-    StringSink e,
+    CommandIo io,
   ) async {
     if (command.rest.length != 2) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '用法: backup restore <file> --yes [--no-config]',
           'Usage: backup restore <file> --yes [--no-config]',
         ),
       );
-      return kExitUsage;
     }
     final File backup = File(p.absolute(command.rest[1]));
     if (!backup.existsSync()) {
-      e.writeln(
+      return io.fail(
+        kExitNoInput,
         tr('找不到备份文件: ${backup.path}', 'Backup file not found: ${backup.path}'),
       );
-      return kExitNoInput;
     }
     if (!(command['yes'] as bool)) {
-      e.writeln(
+      return io.fail(
+        kExitUsage,
         tr(
           '还原会用备份替换当前数据目录与配置（旧的会挪到旁边保留）。确认无误后加 --yes 再跑。',
           'Restoring replaces the current data directory and config with the backup (the old ones are moved aside and kept). Re-run with --yes once you are sure.',
         ),
       );
-      return kExitUsage;
     }
     if (!ctx.configFile.existsSync()) {
-      e.writeln(
+      return io.fail(
+        kExitNoInput,
         tr(
           '找不到配置文件 ${ctx.configFile.path}；先跑 fushi_server init',
           'Config file not found: ${ctx.configFile.path}; run fushi_server init first',
         ),
       );
-      return kExitNoInput;
     }
     final ServerConfig config;
     try {
       config = await ServerConfig.load(ctx.configFile);
     } on FormatException catch (x) {
-      e.writeln(
+      return io.fail(
+        kExitDataError,
         tr(
           '配置文件解析失败: ${x.message}',
           'Failed to parse the config file: ${x.message}',
         ),
       );
-      return kExitDataError;
     }
     // 不走 withRuntime：那会打开数据库（还原期间库必须关着），只拿锁。
     final ServerDataLock lock;
@@ -235,13 +224,13 @@ backup restore <file> --yes [--no-config] [--json]
         command: 'backup restore',
       );
     } on ServerDataLockedException catch (x) {
-      e.writeln(
+      return io.fail(
+        kExitConflict,
         tr(
           '${x.describe()}\n还原前先停掉 serve。',
           '${x.describe()}\nStop serve before restoring.',
         ),
       );
-      return kExitConflict;
     }
     try {
       final ServerRestoreResult r = await restoreServerBackup(
@@ -249,25 +238,23 @@ backup restore <file> --yes [--no-config] [--json]
         dataDir: config.dataDir,
         configFile: (command['no-config'] as bool) ? null : ctx.configFile,
       );
-      if (command['json'] as bool) {
-        o.writeln(
-          jsonEncode(<String, Object?>{
-            'createdAt': r.manifest.createdAt.toUtc().toIso8601String(),
-            'schemaVersion': r.manifest.schemaVersion,
-            'includesDocuments': r.manifest.includesDocuments,
-            'previousData': r.previousData?.path,
-            'previousConfig': r.previousConfig?.path,
-          }),
-        );
+      if (io.json) {
+        io.writeJson(<String, Object?>{
+          'createdAt': r.manifest.createdAt.toUtc().toIso8601String(),
+          'schemaVersion': r.manifest.schemaVersion,
+          'includesDocuments': r.manifest.includesDocuments,
+          'previousData': r.previousData?.path,
+          'previousConfig': r.previousConfig?.path,
+        });
       } else {
-        o.writeln(
+        io.out.writeln(
           tr(
             '已还原（备份时间 ${r.manifest.createdAt.toLocal()}）。',
             'Restored (backup time ${r.manifest.createdAt.toLocal()}).',
           ),
         );
         if (r.previousData != null) {
-          o.writeln(
+          io.out.writeln(
             tr(
               '原数据保留在 ${r.previousData!.path}，确认无误后可删除。',
               'The previous data is kept at ${r.previousData!.path}; delete it once you are sure.',
@@ -275,7 +262,7 @@ backup restore <file> --yes [--no-config] [--json]
           );
         }
         if (r.previousConfig != null) {
-          o.writeln(
+          io.out.writeln(
             tr(
               '原配置保留在 ${r.previousConfig!.path}。',
               'The previous config is kept at ${r.previousConfig!.path}.',
@@ -283,7 +270,7 @@ backup restore <file> --yes [--no-config] [--json]
           );
         }
         if (!r.manifest.includesDocuments) {
-          o.writeln(
+          io.out.writeln(
             tr(
               '这份备份不含 documents/：书 / 封面 / 下载需重新扫描或下载。',
               'This backup does not contain documents/: books / covers / downloads need to be rescanned or downloaded again.',
@@ -293,8 +280,10 @@ backup restore <file> --yes [--no-config] [--json]
       }
       return kExitOk;
     } on ServerBackupException catch (x) {
-      e.writeln(tr('还原失败: ${x.message}', 'Restore failed: ${x.message}'));
-      return kExitDataError;
+      return io.fail(
+        kExitDataError,
+        tr('还原失败: ${x.message}', 'Restore failed: ${x.message}'),
+      );
     } finally {
       await lock.release();
     }

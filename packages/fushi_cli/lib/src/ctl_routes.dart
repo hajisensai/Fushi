@@ -4,10 +4,8 @@ library;
 
 import 'dart:async';
 import 'dart:collection';
-
+import 'package:fushi_cli/src/ops/fushi_op.dart';
 import 'package:shelf/shelf.dart' as shelf;
-
-import 'ops/fushi_op.dart';
 
 /// 路由处理器主动拒绝请求。服务端把它映射成对应状态码 + `{error, message}`。
 class CtlFailure implements Exception {
@@ -159,8 +157,9 @@ class CtlCall {
   List<String> stringList(String name) {
     final Object? raw = body[name] ?? query[name];
     if (raw == null) return const <String>[];
-    if (raw is String)
+    if (raw is String) {
       return raw.trim().isEmpty ? const <String>[] : <String>[raw.trim()];
+    }
     if (raw is List) {
       return <String>[
         for (final Object? item in raw)

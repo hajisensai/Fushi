@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/tool/**
 // Ratchet: under fushi/tool/ every process is started through
 // tool/test_flow/step_processes.dart (StepProcesses / inStepProcesses; its
 // Windows half, step_processes_windows.dart, is the only CreateProcessW), so
@@ -29,6 +30,8 @@ library;
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_mask.dart';
 
 /// Why a site may start / end processes on its own.
 enum _Why {
@@ -113,30 +116,33 @@ List<(int, int)> _named(String source, List<String> names) {
   return out..sort(((int, int) a, (int, int) b) => a.$1 - b.$1);
 }
 
-/// The uses of [names] in [source] outside comments.
+/// The uses of [names] in [source] outside comments: line, trailing and
+/// block comments alike, through the shared lexical mask
+/// (helpers/source_mask.dart; same length, so an index into the masked
+/// [code] is the same place in [source]). The use's text ([_Use.call],
+/// [_Use.site]) is taken from [source]: an allowed site's anchor may be the
+/// comment above it.
 List<_Use> _uses(String source, List<String> names) {
+  final String code = maskComments(source);
   final List<_Use> out = <_Use>[];
-  for (final (int mStart, int mEnd) in _named(source, names)) {
-    final int lineStart = source.lastIndexOf('\n', mStart) + 1;
-    if (source.substring(lineStart, mStart).trimLeft().startsWith('//')) {
-      continue;
-    }
+  for (final (int mStart, int mEnd) in _named(code, names)) {
+    final int lineStart = code.lastIndexOf('\n', mStart) + 1;
     // Skip an import's show list (up to the statement's start) and the
     // identifier's own declaration.
-    final String statement = source.substring(
-      source.lastIndexOf(';', mStart) + 1,
+    final String statement = code.substring(
+      code.lastIndexOf(';', mStart) + 1,
       mStart,
     );
     if (RegExp(r'^\s*import\s', multiLine: true).hasMatch(statement)) {
       continue;
     }
-    final String before = source.substring(lineStart, mStart);
+    final String before = code.substring(lineStart, mStart);
     if (RegExp(r'\b(?:void|int)\s+$').hasMatch(before)) continue;
     int end = mEnd;
-    if (end < source.length && source[end] == '(') {
+    if (end < code.length && code[end] == '(') {
       int depth = 0;
-      for (; end < source.length; end++) {
-        final String c = source[end];
+      for (; end < code.length; end++) {
+        final String c = code[end];
         if (c == '(') depth++;
         if (c == ')' && --depth == 0) {
           end++;
@@ -298,6 +304,23 @@ Future<void> f() async {
           '/// Like Process.start, killProcessTree.\n',
         ),
         isEmpty,
+      );
+      // Block and trailing comments are comments too (the shared mask).
+      expect(
+        _violations(
+          'tool/x.dart',
+          '/* Process.start(exe, args)\n   killProcessTree(pid) */\n'
+              'void f() {} // then Process.start(exe, args)\n',
+        ),
+        isEmpty,
+      );
+      // ... and a real call next to one is still seen.
+      expect(
+        _violations(
+          'tool/x.dart',
+          '/* a probe */ final start = Process.start; // no\n',
+        ),
+        hasLength(1),
       );
       expect(
         _violations(

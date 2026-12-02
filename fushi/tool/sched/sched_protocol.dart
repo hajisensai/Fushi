@@ -215,7 +215,17 @@ const int kSchedProtocol = 1;
 /// the slot's lock and an install keeps every pinned version; a machine
 /// whose steps cannot start (no perl) says so in its log and --status, and
 /// its remotes are not reported unreachable.
-const int kSchedGeneration = 26;
+///
+/// 27: a suite's placement reads `Platform.operatingSystem != 'x'` outside
+/// a test's gate like `!Platform.isX`: it pins to the platform compared
+/// with, as `==` does (dist_plan.dart scanSuiteRequirement).
+///
+/// 28: a daemon made with neither injected remotes nor loaded resources is
+/// refused when it is made again (#4821 had deferred it to the first
+/// remote use), and a relative state directory before anything is read
+/// under it; a Windows step's pipes copy through package:fushi_ffi_view's
+/// out-of-line views (sched_daemon.dart, step_processes_windows.dart).
+const int kSchedGeneration = 28;
 
 /// How long a `placeable` question waits for remote nodes not yet probed
 /// (a daemon just started) before it is answered with what is known.

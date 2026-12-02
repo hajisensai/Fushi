@@ -1,3 +1,6 @@
+// tests-for-changes: **/pubspec.yaml
+// tests-for-changes: **/pubspec.lock
+// tests-for-changes: packages/*/*
 // 守卫：packages/ 下每个包要么参加根 pub workspace 的统一求解，要么登记在
 // tool/pub_get_standalone.sh 里各自求解——没有第三种状态；各自求解的包在每个
 // 「装依赖」的入口都真的被解析。
@@ -14,7 +17,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../../tool/test_flow/pre_push_ci_gates.dart' show resolveBash;
+import '../../tool/test_flow/git_bash.dart';
 import '../helpers/workspace_pubspec.dart';
 
 const String _script = 'tool/pub_get_standalone.sh';
@@ -33,6 +36,19 @@ const Map<String, String> _resolvers = <String, String>{
   // （bootstrap 解析过）排出来的不是同一种风格。
   '.github/workflows/dart-format.yml':
       'CI 的 dart format 门（tool/dart_format.sh）',
+  'tool/analyze_standalone.sh': 'CI 上各自求解的包的 analyze（main.yml 快门等）',
+};
+
+/// 跑 `tool/analyze_standalone.sh` 的 CI 步骤：workflow → 这一步是否必须无条件（不带 `if:`）。
+/// 各自求解的包不在 `fushi/` 的 `flutter analyze` 里，插件包自己也不在挂载点分析里（2026-12：
+/// fushi_lints/lib 的 analyze 红一路带进 develop，PR 上没有任何一步报）。
+const Map<String, bool> _analyzeSteps = <String, bool>{
+  // PR 快门：每条碰 fushi/ 或 packages/ 的 PR 都跑，不看 packages/ 有没有改动。
+  '.github/workflows/main.yml': true,
+  // 改 tool/** 的 PR（tool/barrel_imports、tool/symindex 不触发 main.yml）。
+  '.github/workflows/ci-config-gate.yml': true,
+  // 合并后的 develop 与直推（只在 checks 那一片跑）。
+  '.github/workflows/release.yml': false,
 };
 
 /// 一行是不是在**调** [_script]：命令位置（行首、workflow 步骤的 `run:` 之后，或
@@ -57,6 +73,35 @@ List<String> _standalone(String script) {
       if (line.trim().isNotEmpty && !line.trim().startsWith('#')) line.trim(),
   ];
 }
+
+/// workflow 里第 [at] 行（步骤的一个键）所在的整个步骤块：从本步骤的 `- ` 行到下一个同级
+/// 步骤（或缩进更浅的行：别的 job / 顶层键）之前。步骤的键写在 `run:` 前后都算进来。
+List<String> _stepBlock(List<String> lines, int at) {
+  int indentOf(String l) => l.length - l.trimLeft().length;
+  final int keyIndent = indentOf(lines[at]);
+  int start = at;
+  while (start >= 0 &&
+      !(lines[start].trimLeft().startsWith('- ') &&
+          indentOf(lines[start]) < keyIndent)) {
+    start--;
+  }
+  if (start < 0) fail('第 ${at + 1} 行不在任何步骤里');
+  final int dash = indentOf(lines[start]);
+  int end = start + 1;
+  while (end < lines.length &&
+      (lines[end].trim().isEmpty || indentOf(lines[end]) > dash)) {
+    end++;
+  }
+  return lines.sublist(start, end);
+}
+
+/// 步骤块里让它「不一定跑 / 红了也不算红」的键（`if:`、`continue-on-error:`），按出现顺序。
+List<String> _conditionalKeys(List<String> step) => <String>[
+  for (final String l in step)
+    if (RegExp(r'^\s*(?:- )?(if|continue-on-error):').firstMatch(l)
+        case final RegExpMatch m)
+      m[1]!,
+];
 
 void main() {
   // 测试的 cwd 是 fushi/，仓库根在上一级。
@@ -236,6 +281,154 @@ void main() {
       expect(_callsScript(line), isFalse, reason: line);
     }
   });
+
+  test('各自求解的包的 analyze 进 CI：清单经 --list 取自 $_script，快门无条件跑', () {
+    final ProcessResult listed = Process.runSync(resolveBash(), <String>[
+      _script,
+      '--list',
+    ], workingDirectory: '..');
+    expect(listed.exitCode, 0, reason: '${listed.stderr}');
+    expect(
+      <String>[
+        for (final String line in (listed.stdout as String).split('\n'))
+          if (line.trim().isNotEmpty) line.trim(),
+      ],
+      standalone,
+      reason: '$_script --list 与 standalone_packages 清单不一致',
+    );
+
+    final String analyze = read('tool/analyze_standalone.sh');
+    expect(
+      analyze,
+      contains('tool/pub_get_standalone.sh" --list'),
+      reason: 'tool/analyze_standalone.sh 要从 $_script --list 取清单，不另抄一份',
+    );
+    expect(analyze, contains('analyze --fatal-infos'));
+
+    final RegExp call = RegExp(
+      r'^\s*run:\s*bash\s+tool/analyze_standalone\.sh\s*$',
+    );
+    for (final MapEntry<String, bool> e in _analyzeSteps.entries) {
+      final List<String> lines = read(e.key).split('\n');
+      final int at = lines.indexWhere(call.hasMatch);
+      expect(
+        at,
+        isNonNegative,
+        reason: '${e.key} 没有跑 tool/analyze_standalone.sh 的步骤',
+      );
+      if (!e.value) continue;
+      expect(
+        _conditionalKeys(_stepBlock(lines, at)),
+        isEmpty,
+        reason:
+            '${e.key} 里跑 tool/analyze_standalone.sh 的步骤带了 if: / '
+            'continue-on-error:，快门得无条件跑、红了就红',
+      );
+    }
+  });
+
+  test('判据自检：快门步骤按整个步骤块判 if: / continue-on-error:', () {
+    List<String> keysOf(String yaml) {
+      final List<String> lines = yaml.split('\n');
+      return _conditionalKeys(
+        _stepBlock(
+          lines,
+          lines.indexWhere((String l) => l.contains('analyze_standalone')),
+        ),
+      );
+    }
+
+    const String before = '''
+    steps:
+    - name: Previous
+      if: always()
+      run: echo hi
+''';
+    const String after = '''
+    - name: Next
+      if: failure()
+      run: echo bye
+  other-job:
+    if: always()
+''';
+    // 前后步骤 / 别的 job 的 if: 不算本步骤的。
+    expect(
+      keysOf(
+        '$before    - name: Analyze\n'
+        '      shell: bash\n'
+        '      run: bash tool/analyze_standalone.sh\n\n$after',
+      ),
+      isEmpty,
+    );
+    for (final (String step, String key) in <(String, String)>[
+      (
+        '    - name: Analyze\n      if: false\n      run: bash tool/analyze_standalone.sh\n',
+        'if',
+      ),
+      (
+        '    - name: Analyze\n      run: bash tool/analyze_standalone.sh\n      if: false\n',
+        'if',
+      ),
+      (
+        '    - name: Analyze\n      run: bash tool/analyze_standalone.sh\n'
+            '      continue-on-error: true\n',
+        'continue-on-error',
+      ),
+      (
+        '    - if: github.event_name == \'push\'\n      run: bash tool/analyze_standalone.sh\n',
+        'if',
+      ),
+    ]) {
+      expect(keysOf('$before$step$after'), <String>[key], reason: step);
+    }
+  });
+
+  test(
+    '$_script --print-dart：设了 FLUTTER_ROOT、PATH 上没有 flutter 也选中 SDK 自带的 dart',
+    () {
+      final Directory sdk = Directory.systemTemp.createTempSync(
+        'fushi_fake_sdk',
+      );
+      addTearDown(() => sdk.deleteSync(recursive: true));
+      final File dart = File('${sdk.path}/bin/dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('#!/bin/sh\n');
+      if (!Platform.isWindows) {
+        expect(Process.runSync('chmod', <String>['+x', dart.path]).exitCode, 0);
+      }
+      final String bash = Platform.isWindows
+          ? resolveBash()
+          : (Process.runSync('sh', <String>['-c', 'command -v bash']).stdout
+                    as String)
+                .trim();
+      // PATH 只剩 bash 自己所在的目录（Windows：Git 的 bin/，没有 flutter），选择只能靠 FLUTTER_ROOT。
+      final String path = Platform.isWindows
+          ? File(bash).parent.path
+          : '/usr/bin:/bin';
+      // Windows 上 FLUTTER_ROOT 是反斜杠路径（CI 的 flutter-action、bootstrap.ps1 都这么设），POSIX 上
+      // 是正斜杠路径：两种都得原样认出来（2026-12：`${FLUTTER_ROOT//\//}` 把 POSIX 路径的 / 全删了）。
+      final ProcessResult printed = Process.runSync(
+        bash,
+        <String>[_script, '--print-dart'],
+        workingDirectory: '..',
+        environment: <String, String>{'FLUTTER_ROOT': sdk.path, 'PATH': path},
+      );
+      expect(printed.exitCode, 0, reason: '${printed.stderr}');
+      expect(
+        (printed.stdout as String).trim(),
+        '${sdk.path.replaceAll(r'\', '/')}/bin/dart',
+      );
+
+      final String analyze = read('tool/analyze_standalone.sh');
+      expect(
+        analyze,
+        contains('tool/pub_get_standalone.sh" --print-dart'),
+        reason:
+            'tool/analyze_standalone.sh 要经 $_script --print-dart 取 dart，SDK 选择不另抄一份',
+      );
+      expect(analyze, isNot(contains('FLUTTER_ROOT')));
+    },
+  );
 
   test('每个装依赖的入口都调 $_script', () {
     for (final MapEntry<String, String> e in _resolvers.entries) {

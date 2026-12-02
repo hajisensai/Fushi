@@ -1,3 +1,7 @@
+// tests-for-changes: .github/actions/**
+// tests-for-changes: .github/workflows/**
+// tests-for-changes: native/*/src/**
+
 import 'dart:convert';
 import 'dart:io';
 

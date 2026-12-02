@@ -12,11 +12,10 @@
 /// 远端同步 JSON 的取值入口 `parseRemoteJson`（`packages/fushi_engine/lib/sync/remote_json.dart`）
 /// 委托给本函数，另由 fushi_lints 的 `fushi_remote_json_parse` 钉住「原始 JSON 不出边界」；
 /// 两者是同一个形状边界，不是两套。
-T parseUntrusted<T>(
-  String context,
-  Object? document,
-  T Function(Object? json) parse,
-) {
+///
+/// [parse] 拿到的 `json` 就是 [document]，静态类型 [D] 跟着 [document] 走：回调对它取值，
+/// 不绕回外层变量（守卫 `fushi/test/build/shape_boundary_reads_document_guard_test.dart`）。
+T parseUntrusted<D, T>(String context, D document, T Function(D json) parse) {
   try {
     return parse(document);
     // 这里接的正是「不可信数据形状不符」这一类：[parse] 里只有对 [document] 的取值。

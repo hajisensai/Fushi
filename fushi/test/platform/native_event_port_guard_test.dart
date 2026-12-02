@@ -1,3 +1,5 @@
+// tests-for-changes: native/fushi_compute/src/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

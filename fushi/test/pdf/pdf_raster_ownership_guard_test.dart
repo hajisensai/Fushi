@@ -1,5 +1,10 @@
 // PDF 引擎收口守卫（架构审计 pdf-raster-dart-ui-app-only）。
 //
+// 扫描面：fushi/lib 与各包 lib（先列 packages/ 找包）。
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/*
+// tests-for-changes: packages/*/lib/**
+//
 // 根因：PDF 页图的渲染 + 编码曾散在 app 里（`PdfEngine.renderPagePng` 用 dart:ui 在 UI
 // isolate 上逐页编 PNG、`book_format_rebuild` 再各写一份），无头服务端因此拿不到 PDF 能力。
 // 现在 PDF 引擎整体在 `packages/fushi_engine/lib/pdf/`（pdfrx_engine），宿主只经 `pdfium`

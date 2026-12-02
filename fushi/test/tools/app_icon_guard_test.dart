@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/android/app/src/main/res/mipmap-anydpi-v26/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';

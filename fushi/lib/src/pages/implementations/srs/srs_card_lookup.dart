@@ -116,7 +116,7 @@ abstract interface class SrsCardLookupSurface {
   });
 }
 
-/// 查词结果的数据源（测试注入；生产走 [AppModel.searchDictionary]）。
+/// 查词结果的数据源（测试注入；生产走 [AppModel.lookup]）。
 typedef SrsCardLookupSearch =
     Future<DictionarySearchResult> Function(String term, int maximumTerms);
 

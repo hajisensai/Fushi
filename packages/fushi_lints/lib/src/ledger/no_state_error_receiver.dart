@@ -123,12 +123,6 @@ abstract final class StateErrorReceivers {
       'deleteVideoBooksAndReclaimAssets：刮削资料清理在跑',
     ),
     Allowance(
-      'packages/fushi_engine/lib/srs/srs_profile_link.dart',
-      StateErrorReceivers.onKind,
-      1,
-      'collection_adopt 意外结果（编程错误）重抛，不进收拾失败的日志',
-    ),
-    Allowance(
       'packages/fushi_engine/lib/srs/srs_remote_store.dart',
       StateErrorReceivers.onKind,
       2,

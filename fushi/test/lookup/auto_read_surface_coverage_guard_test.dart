@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -14,7 +17,7 @@ import '../helpers/scan_scale.dart';
 ///
 /// 当初判成「唯一漏接」是因为**扫的方向反了**：从 `autoRead` 符号侧去找调用点，只能看见
 /// 「已经调了朗读的地方」，天生看不见「没调的路径」——那是循环论证。正确的方向是从
-/// **查词结果的产生侧**穷举：所有查词表面最终都经 `AppModel.searchDictionary(`，把它的
+/// **查词结果的产生侧**穷举：所有查词表面最终都经 `AppModel.lookup(`，把它的
 /// 全部调用点列出来，逐个要求声明。本守卫把这个方向固化下来。
 ///
 /// 守的是：**新增一个查词表面时，必须在下面两张表之一里显式声明**，否则测试红。
@@ -49,6 +52,13 @@ void main() {
   /// 理由必须说清「为什么这里不该自动出声」，不能只写个文件名或「不需要」——
   /// 只有文件名的白名单过两个月就会退化成「往里塞一行」的橡皮图章。
   const Map<String, String> exemptCallSites = <String, String>{
+    'lib/src/lookup/lookup_match_measure.dart':
+        '只量命中长度（ruby 吸附判定、手柄查词模式算选区右端）：不建弹窗、不记查词历史，'
+        '没有任何呈现给用户的结果，自然也不朗读；真正呈现结果的那次查词由发起它的表面'
+        '自己声明。',
+    '../packages/fushi_engine/lib/sync/lookup_query.dart':
+        '不是查词表面：FushiRemoteLookupService 上「只要完整结果」的简写扩展'
+        '（searchDictionary → lookup），调用它的表面各自声明接不接朗读。',
     'lib/src/models/app_model.dart':
         '三类都不是查词表面：① 启动与切 profile 时的预热（Future.wait 里的 '
         'searchDictionary，没有任何 UI 呈现）；② _searchRemoteDictionary 是 '
@@ -94,8 +104,14 @@ void main() {
         '哪天要接，就把它挪进 wiredSurfaces 并在页面侧按偏好调 autoReadWord。',
   };
 
-  /// 收集 lib/ 下所有 `searchDictionary(` / `searchDictionaryForUser(`（控制通道替本机用户查词的同一条链，
-  /// BUG-4321）的**调用**点（排除声明/重写本身）。
+  /// 查词**调用**点：本机用户查词 / 替对端查词的 `lookup(LookupQuery(…))`，以及各
+  /// 远端客户端的 `searchDictionary(`（声明 / 重写本身不算）。
+  final RegExp lookupCall = RegExp(
+    r'\blookup\(\s*LookupQuery\(|(?<!Future<DictionarySearchResult>\s)'
+    r'(?<!Future<DictionarySearchResult\?>\s)\bsearchDictionary\(',
+  );
+
+  /// 收集 lib/ 与 fushi_engine/lib 下有查词调用点的文件。
   int scannedFiles = 0;
   Set<String> collectCallSiteFiles() {
     final Set<String> hits = <String>{};
@@ -112,28 +128,12 @@ void main() {
       // 便宜的预筛：掩码只会**减少**命中、绝不会新增，所以整文件连这个符号都没有
       // 就不必逐字符扫（lib/ 有好几 MB，全量词法掩码会明显拖慢这条守卫）。
       if (!source.contains('searchDictionary(') &&
-          !source.contains('searchDictionaryForUser(')) {
+          !source.contains('LookupQuery(')) {
         continue;
       }
-      // 注释里的同名文本不算调用点。旧写法是逐行 `startsWith('//')`，只堵住
-      // 「整行行注释」一种形态：`/* await searchDictionary(x); */` 这种块注释会被
-      // 当成真实调用点（把新表面塞进块注释就能绕过声明要求），反过来
-      // `foo(); // 见 searchDictionary(` 这种行尾注释也会凭空多报一个文件。
-      // maskComments 是词法扫描，三种形态一并换成等长空白。
-      for (final String line in maskComments(source).split('\n')) {
-        final String t = line.trim();
-        if (!t.contains('searchDictionary(') &&
-            !t.contains('searchDictionaryForUser(')) {
-          continue;
-        }
-        // 方法声明/接口签名本身不算调用点。
-        if (RegExp(
-          r'Future<DictionarySearchResult\??>\s+searchDictionary(ForUser)?\(',
-        ).hasMatch(t)) {
-          continue;
-        }
-        hits.add(rel);
-      }
+      // 注释里的同名文本不算调用点（maskComments 是词法扫描：行注释、行尾注释、
+      // 块注释一并换成等长空白）。调用可能被格式化成多行，所以按整份源码匹配。
+      if (lookupCall.hasMatch(maskComments(source))) hits.add(rel);
     }
     return hits;
   }

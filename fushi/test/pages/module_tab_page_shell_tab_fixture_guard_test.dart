@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
 // 单独 pump 顶层 tab 页的测试必须先把 shell tab 切到被测页（[showShellTabForTest]）。
 //
 // `BaseModuleTabPageState` 的子类按 `isShownToUser` 决定后台到达的库写入是立即上墙

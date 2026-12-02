@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/assets/reader_engine/**
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_fushi/**
+// tests-for-changes: fushi/lib/src/reader/**
+
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart';

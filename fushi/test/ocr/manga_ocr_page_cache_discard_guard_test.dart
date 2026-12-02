@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+
 /// 守卫：漫画 OCR 逐页缓存的作废只许经 `MangaOcrVolume.discardPageCaches` /
 /// `discardCachedPages` 这一个入口。
 ///
@@ -16,6 +20,8 @@ library;
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_mask.dart';
 
 /// 引用了这些 API 的文件就算「触碰逐页缓存」：逐页缓存的目录 / 文件推导、两种缓存
 /// 格式、整卷编排 [MangaOcrVolume]，以及能拿到缓存身份的入口——引擎签名
@@ -119,11 +125,8 @@ void main() {
       for (final File file in _dartFiles(root)) {
         final String key = _key(file);
         if (_owners.contains(key)) continue;
-        // 只看代码行：注释里提到缓存类名不算触碰。
-        final String source = file
-            .readAsLinesSync()
-            .where((String line) => !line.trimLeft().startsWith('//'))
-            .join('\n');
+        // 只看代码：注释（行注释、行尾注释、块注释）里提到缓存类名不算触碰。
+        final String source = maskComments(file.readAsStringSync());
         if (!_pageCacheApi.hasMatch(source)) continue;
         final List<String> deletes = <String>[
           for (final RegExpMatch m in _delete.allMatches(source))

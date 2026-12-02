@@ -434,7 +434,9 @@ class RwkvNativeRuntime implements Finalizable {
       precision.code,
       threads,
     );
-    if (handle == nullptr) throw b.error(-1);
+    // 空句柄不带返回码（Rust 侧 guarded 算出的码被丢掉，BUG-5681）。Dart 传的模型句柄与精度都合法，
+    // 剩下能失败的只有建线程池（RwkvError::Data）与 panic，按 rwkvData 报。
+    if (handle == nullptr) throw b.error(FfiStatus.rwkvData);
     final RwkvPrecision resolved = precision != RwkvPrecision.recommended
         ? precision
         : RwkvPrecision.int8;

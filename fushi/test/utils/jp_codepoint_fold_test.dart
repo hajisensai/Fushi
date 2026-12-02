@@ -1,3 +1,12 @@
+// 扫描面：Dart 侧列 fushi/lib 与各包 lib（先列 packages/ 找包），Rust 侧列各 crate 的 src
+// （先列 native/ 找 crate）。
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/*
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: native/*
+// tests-for-changes: native/*/*
+// tests-for-changes: native/*/src/**
+
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';

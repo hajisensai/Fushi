@@ -627,7 +627,10 @@ final class AniDbCatalogNative implements Finalizable {
   /// 接管 [AniDbCatalogBuilderNative.finish] 交出的句柄（通常来自后台 isolate）。
   /// 每个地址只能接管一次。
   factory AniDbCatalogNative.adopt(int address) {
-    if (address == 0) throw ArgumentError.value(address, 'address');
+    // 地址来自本进程 builder 的 finish（契约数据）：0 是调用方用错，编程错误。
+    if (address == 0) {
+      throw ContractError.value(address, 'address', 'must not be 0');
+    }
     return AniDbCatalogNative._(
       _AniDbNative.instance,
       Pointer<Void>.fromAddress(address),
@@ -638,7 +641,10 @@ final class AniDbCatalogNative implements Finalizable {
   /// 借来的对象失效（之后任何查询都抛 [StateError]）。供后台 isolate 在把句柄交出去之前
   /// 读记录表；接管仍由调用方 [AniDbCatalogNative.adopt] 恰好做一次。
   static R borrow<R>(int address, R Function(AniDbCatalogNative catalog) body) {
-    if (address == 0) throw ArgumentError.value(address, 'address');
+    // 地址来自本进程 builder 的 finish（契约数据）：0 是调用方用错，编程错误。
+    if (address == 0) {
+      throw ContractError.value(address, 'address', 'must not be 0');
+    }
     final AniDbCatalogNative catalog = AniDbCatalogNative._borrowed(
       _AniDbNative.instance,
       Pointer<Void>.fromAddress(address),

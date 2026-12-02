@@ -1,3 +1,13 @@
+// tests-for-changes: .github/workflows/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: native/*
+// tests-for-changes: native/*/*
+// tests-for-changes: native/*/src/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: tool/**
+// tests-for-changes: native/*/*/*
+// tests-for-changes: packages/*/*
+
 import 'dart:convert';
 import 'dart:io';
 

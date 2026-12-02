@@ -2,6 +2,7 @@ import 'ratchet.dart';
 import 'rules/backup_merge_database_handle.dart';
 import 'rules/boundary_failures_are_exceptions.dart';
 import 'rules/episode_session_threading.dart';
+import 'rules/exit_code_from_table.dart';
 import 'rules/host_assembly_shape.dart';
 import 'rules/import_section_order.dart';
 import 'rules/manga_chapter_navigation_boundary.dart';
@@ -12,6 +13,7 @@ import 'rules/no_state_error_receiver.dart';
 import 'rules/ops_gate_reads.dart';
 import 'rules/platform_dirs_via_app_paths.dart';
 import 'rules/playback_play_sites.dart';
+import 'rules/popup_projection_via_selection.dart';
 import 'rules/preferences_via_prefs_core.dart';
 import 'rules/process_entry_claims_scratch_session.dart';
 import 'rules/pure_dart_package_imports.dart';
@@ -35,6 +37,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   NoRawDesignControls(),
   NoStateErrorReceiver(),
   PlatformDirsViaAppPaths(),
+  PopupProjectionViaSelection(),
   PreferencesViaPrefsCoreRule(),
   ProcessEntryClaimsScratchSession(),
   PureDartPackageImports(),
@@ -43,6 +46,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   SyncStageErrorBoundaryRule(),
   PlaybackPlaySitesRule(),
   EpisodeSessionThreadingRule(),
+  ExitCodeFromTableRule(),
   SeekLandingGuessRule(),
   SeekTargetUnwrapRule(),
   StorageWriteAccessRule(),

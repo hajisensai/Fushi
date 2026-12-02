@@ -2640,9 +2640,10 @@ class GalHookTextOverlayController extends ChangeNotifier {
       );
       return;
     }
-    final String term = JapaneseLanguage.instance
-        .wordFromIndex(text: entry.text, index: index)
-        .trim();
+    final String term = (await JapaneseLanguage.instance.wordFromIndex(
+      text: entry.text,
+      index: index,
+    )).trim();
     if (term.isEmpty) return;
     await GlobalLookupController.instance.lookupText(
       term,

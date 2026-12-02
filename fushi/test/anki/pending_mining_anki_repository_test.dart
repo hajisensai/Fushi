@@ -110,7 +110,12 @@ void main() {
         inner: backend,
         store: store,
         payloadBuilder: ForwardedMinePayloadBuilder(
-          dictMediaLoader: (String d, String p) => null,
+          dictMediaLoader:
+              (List<({String dictionary, String path})> requests) async =>
+                  <Uint8List?>[
+                    for (final ({String dictionary, String path}) _ in requests)
+                      null,
+                  ],
         ),
         openUrl: (Uri uri) async {
           opened.add(uri);

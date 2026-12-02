@@ -16,6 +16,7 @@ import 'support/test_app_launcher.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'helpers/library_fixture.dart';
 import 'test_helpers.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// BUG-712 查词时延实测 itest —— 只产出计时数据，不做性能断言（避免机器差异假红）。
 ///
@@ -199,9 +200,8 @@ void main() {
       for (int pass = 0; pass < 2; pass++) {
         for (final String probe in probes) {
           final Stopwatch sw = Stopwatch()..start();
-          final result = await appModel.searchDictionary(
-            searchTerm: probe,
-            searchWithWildcards: false,
+          final result = await appModel.lookup(
+            LookupQuery(rawTerm: probe, maxTerms: appModel.maximumTerms),
           );
           sw.stop();
           final String head = probe.length > 8 ? probe.substring(0, 8) : probe;

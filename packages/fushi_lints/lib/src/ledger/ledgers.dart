@@ -1,6 +1,7 @@
 import 'backup_merge_database_handle.dart';
 import 'boundary_failures_are_exceptions.dart';
 import 'episode_session_threading.dart';
+import 'exit_code_from_table.dart';
 import 'host_assembly_shape.dart';
 import 'import_section_order.dart';
 import 'ledger.dart';
@@ -12,6 +13,7 @@ import 'no_raw_design_controls.dart';
 import 'no_state_error_receiver.dart';
 import 'platform_dirs_via_app_paths.dart';
 import 'playback_play_sites.dart';
+import 'popup_projection_via_selection.dart';
 import 'preferences_via_prefs_core.dart';
 import 'process_entry_claims_scratch_session.dart';
 import 'pure_dart_package_imports.dart';
@@ -36,6 +38,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   DesignControls.ledger,
   StateErrorReceivers.ledger,
   PlatformDirs.ledger,
+  PopupProjection.ledger,
   PreferencesViaPrefsCore.ledger,
   ProcessEntries.ledger,
   PureDartPackages.ledger,
@@ -44,6 +47,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   SyncStageErrorBoundary.ledger,
   PlaybackPlaySites.ledger,
   EpisodeSessionThreading.ledger,
+  ExitCodeFromTable.ledger,
   SeekLandingGuess.ledger,
   SeekTargetUnwrap.ledger,
   StorageWriteAccessLedger.ledger,

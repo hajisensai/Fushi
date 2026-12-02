@@ -1,7 +1,8 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'library_commands.dart' show libraryItemPath;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/library_commands.dart'
+    show libraryItemPath;
 
 /// 阅读会话遥控、有声书、漫画 OCR 命令组（app 侧路由见
 /// `fushi/lib/src/ops/ctl_reader_routes.dart` /
